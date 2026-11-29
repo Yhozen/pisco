@@ -5,10 +5,11 @@
 // one to the other, or through Turso's cloud. What is in it, all of it readable with AgentFS's own tools:
 //
 //   /machine/image.json             the image the machine runs (its manifest's digest): a snapshot goes on only in it
-//   /machine/snapshots/<id>.json    a snapshot: where the CPU goes on (pc), the memory's size, its 64 KiB chunks by
-//                                   hash (the chunks of zeros left out), the console's last screen, its programs'
-//                                   modules in the order they were loaded, which host and device took it and when,
-//                                   its parent (the snapshots are a tree: its leaves are the branches, listBranches)
+//   /machine/snapshots/<id>.json    a snapshot: where the CPU goes on (pc), the memory's size, its chunks by hash (their
+//                                   size, `chunk`: 64 KiB in S0's files, which do not say; the chunks of zeros left
+//                                   out), the console's last screen, its programs' modules in the order they were
+//                                   loaded, which host and device took it and when, whether it was an autosave, its
+//                                   parent (the snapshots are a tree: its leaves are the branches, listBranches)
 //   /machine/chunks/<sha256>        a chunk of memory, gzipped: kept once however many snapshots hold it
 //   kv machine:head:<device>        where each device last was (a snapshot it took or went on from)
 //   kv machine:head                 the last snapshot taken (S0's files have only this one)
@@ -18,33 +19,71 @@
 //   tool_calls                      every snapshot and every restore, every save and removal, by which host
 // Every row is numbered so that two devices' replicas of one file can both write and push it (writer, below).
 //
-// The machine's side (rt/microvm-x64/snapshot.c): all it is is in the module's memory at the points it snapshots at.
-export const CHUNK = 65536;
+// The machine's side (rt/microvm-x64/snapshot.c): all it is is in the module's memory at the points it snapshots at,
+// and it marks the pages of its RAM written since the last snapshot, so that the next copies only those chunks.
+export const CHUNK_S0 = 65536;   // the chunks of a manifest that does not say
+export const CHUNK = 16384;      // a new snapshot's (docs/linux.md#snapshots-smaller-and-in-the-background: why)
 
 const hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
-export const sha256 = async (bytes) => hex(await crypto.subtle.digest('SHA-256', bytes));
-const pipe = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+let hash = async (bytes) => hex(await crypto.subtle.digest('SHA-256', bytes));
+export const sha256 = (bytes) => hash(bytes);
+// (a host's own sha256: Node's node:crypto)
+export function useSha256(f) { hash = f; }
+// (the stream's writer and reader themselves: through a Blob and a Response it is twice as slow)
+async function pipe(bytes, stream) {
+  const w = stream.writable.getWriter(); w.write(bytes); w.close();
+  const parts = []; let n = 0; for (const r = stream.readable.getReader(); ;) { const { done, value } = await r.read(); if (done) break; parts.push(value); n += value.length; }
+  const out = new Uint8Array(n); let at = 0; for (const b of parts) { out.set(b, at); at += b.length; } return out;
+}
+// f over a list, so many at a time (thousands of streams at once are slower than a few)
+const eachOf = async (list, f, at = 8) => { const out = new Array(list.length); let next = 0; await Promise.all(Array.from({ length: at }, async () => { while (next < list.length) { const i = next++; out[i] = await f(list[i]); } })); return out; };
 let gzip = (bytes) => pipe(bytes, new CompressionStream('gzip'));
 let gunzip = (bytes) => pipe(bytes, new DecompressionStream('gzip'));
 // (a host's own gzip, faster than the streams: Node's zlib takes a fifth of their time for a chunk)
 export function useGzip(z, unz) { gzip = async (b) => z(b); gunzip = async (b) => unz(b); }
 
-// the memory as it is now: its size in wasm pages and its chunks that are not all zeros (copies). Synchronous: the
-// machine waits in host_snapshot while this runs
-export function captureMemory(memory) {
-  const buf = memory.buffer, pages = buf.byteLength / 65536, words = new BigUint64Array(buf), chunks = [];
-  const per = CHUNK / 8;
-  for (let i = 0; i < buf.byteLength / CHUNK; i++) {
-    let any = false; for (let k = i * per, e = k + per; k < e; k++) if (words[k] !== 0n) { any = true; break; }
-    if (any) chunks.push({ index: i, data: new Uint8Array(buf, i * CHUNK, CHUNK).slice() });
-  }
-  return { pages, chunks };
+// The machine's side of a snapshot, in the thread the machine runs in: the memory's chunks that are not all zeros,
+// copied (synchronously: the machine waits in host_snapshot while this runs). The first snapshot looks at all the
+// memory; each after it at what the runtime says may have changed (rt_snapshot_plan: the chunks with a page of RAM
+// written since, and the runtime's own memory), the rest being as in the one before (`base`: its seq, or 0 for the
+// snapshot this run went on from). full(): the next one looks at all of it again
+export function snapshotter(memory, exports, { chunk = CHUNK } = {}) {
+  let seq = 0, base = -1;
+  return {
+    restored(manifestChunk) { base = (manifestChunk || CHUNK_S0) === chunk ? 0 : -1; },
+    full() { base = -1; },
+    take() {
+      const t = performance.now(), ex = exports();
+      const plan = ex.rt_snapshot_plan ? ex.rt_snapshot_plan(chunk, base < 0 ? 1 : 0) : 0;
+      const buf = memory.buffer, n = buf.byteLength / chunk, chunks = [];
+      let map = null;
+      if (plan) { map = new Uint8Array(buf, plan, n).slice(); for (let i = 0; i < n; i++) if (map[i] === 2) chunks.push({ index: i, data: new Uint8Array(buf, i * chunk, chunk).slice() }); }
+      else {
+        const w = new Int32Array(buf), per = chunk / 4;
+        for (let i = 0; i < n; i++) { let k = i * per; const e = k + per; while (k < e && w[k] === 0) k++; if (k < e) chunks.push({ index: i, data: new Uint8Array(buf, i * chunk, chunk).slice() }); }
+      }
+      const ms = performance.now() - t, [r0, r1] = ex.rt_snapshot_ram ? (([a, p]) => [a, a + p * 4096])(new Uint32Array(memory.buffer, ex.rt_snapshot_ram(), 2)) : [0, 0];
+      const s = { seq: ++seq, base: map && base >= 0 ? base : -1, pages: buf.byteLength / 65536, chunk, chunks, scanned: map && base >= 0 ? map : null,
+        looked: map ? map.reduce((a, v) => a + (v !== 0), 0) : n, ms,
+        // (of the chunks copied, how many are the guest's RAM, the rest being the runtime's)
+        ram: r0 ? chunks.reduce((a, c) => a + (c.index * chunk >= r0 && c.index * chunk < r1), 0) : null };
+      base = s.seq;
+      return s;
+    },
+  };
 }
-// a snapshot's memory into a new instance's (it grows to the snapshot's size; what the snapshot does not hold is zeros)
-export function restoreMemory(memory, pages, chunks) {
-  const have = memory.buffer.byteLength / 65536; if (pages > have) memory.grow(pages - have);
-  const u8 = new Uint8Array(memory.buffer); u8.fill(0);
-  for (const [index, data] of chunks) u8.set(data, index * CHUNK);
+// a snapshot's memory into a new instance's (it grows to the snapshot's size; what the snapshot does not hold is zeros).
+// What the instance has written before (its data, its programs' modules) is zeroed where the snapshot has nothing:
+// with the runtime's plan (exports.rt_snapshot_plan), only the chunks that are not zeros, so that the pages of a fresh
+// memory nobody has touched are not touched now (a fill of all of it costs as much as the snapshot's own chunks)
+export function restoreMemory(memory, pages, chunks, chunk = CHUNK_S0, exports = null) {
+  const at = exports?.rt_snapshot_plan && chunk >= 4096 && chunk <= 65536 ? exports.rt_snapshot_plan(chunk, 1) : 0;   // (it may grow the memory)
+  const have = memory.buffer.byteLength / 65536, n = have * 65536 / chunk, map = at ? new Uint8Array(memory.buffer, at, n).slice() : null;
+  if (pages > have) memory.grow(pages - have);
+  const u8 = new Uint8Array(memory.buffer);
+  if (map) { const held = new Uint8Array(n); for (const [i] of chunks) if (i < n) held[i] = 1; for (let i = 0; i < n; i++) if (map[i] === 2 && !held[i]) u8.fill(0, i * chunk, (i + 1) * chunk); }
+  else u8.fill(0, 0, have * 65536);   // (what it grew by is zeros already)
+  for (const [index, data] of chunks) u8.set(data, index * chunk);
 }
 
 const enc = new TextEncoder(), dec = new TextDecoder();
@@ -79,6 +118,14 @@ const SPACE = 2 ** 52, SPAN = 2 ** 51;
 const rowId = async (key) => SPACE + (parseInt((await sha256(enc.encode(key))).slice(0, 13), 16) % SPAN);
 const randomId = () => SPACE + Number(crypto.getRandomValues(new BigUint64Array(1))[0] >> 13n);
 const FILE_MODE = 0o100644, DIR_MODE = 0o040755, ROOT = 1;
+async function insertRows(db, head, row, rows, per = 64) {
+  const stmt = new Map();
+  for (let i = 0; i < rows.length; i += per) {
+    const part = rows.slice(i, i + per);
+    if (!stmt.has(part.length)) stmt.set(part.length, db.prepare(head + Array(part.length).fill(row).join(', ')));
+    await stmt.get(part.length).run(...part.flat());
+  }
+}
 async function writer(afs) {
   const db = afs.getDatabase(), now = Math.floor(Date.now() / 1000);
   const size = +((await db.prepare("SELECT value FROM fs_config WHERE key = 'chunk_size'").get())?.value || 4096);
@@ -102,10 +149,35 @@ async function writer(afs) {
     if (!dirs.has(path)) dirs.set(path, await put(await dir(path.slice(0, path.lastIndexOf('/'))), path, null));
     return dirs.get(path);
   };
+  // new files of one folder, many rows a statement: through Turso's wasm build each statement is a round trip to
+  // its worker, and a snapshot is thousands of rows. Their numbers as put's (by path), those taken looked up at once
+  const files = async (folder, list) => {
+    if (!list.length) return;
+    const parent = await dir(folder), had = new Set();
+    for (let i = 0; i < list.length; i += 256) {
+      const part = list.slice(i, i + 256);
+      for (const r of await db.prepare(`SELECT name FROM fs_dentry WHERE parent_ino = ? AND name IN (${part.map(() => '?').join(', ')})`).all(parent, ...part.map(([n]) => n))) had.add(r.name);
+    }
+    const fresh = list.filter(([n]) => !had.has(n)), inos = await eachOf(fresh, ([n]) => rowId(`${folder}/${n}`), 32), clash = new Set();
+    for (let i = 0; i < inos.length; i += 256) {
+      const part = inos.slice(i, i + 256);
+      for (const r of await db.prepare(`SELECT ino FROM fs_inode WHERE ino IN (${part.map(() => '?').join(', ')})`).all(...part)) clash.add(Number(r.ino));
+    }
+    const inodes = [], dentries = [], rows = [], mine = new Set();
+    for (let k = 0; k < fresh.length; k++) {
+      const [name, bytes] = fresh[k]; let ino = inos[k];
+      for (let j = 1; clash.has(ino) || mine.has(ino); j++) { ino = await rowId(`${folder}/${name}#${j}`); if (await taken.get(ino)) clash.add(ino); }
+      mine.add(ino); inodes.push([ino, FILE_MODE, bytes.length, now, now, now]); dentries.push([ino, name, parent, ino]);
+      for (let c = 0, at = 0; at < bytes.length; c++, at += size) rows.push([ino, c, toBuffer(bytes.subarray(at, Math.min(at + size, bytes.length)))]);
+    }
+    await insertRows(db, 'INSERT INTO fs_inode (ino, mode, nlink, uid, gid, size, atime, mtime, ctime) VALUES ', '(?, ?, 1, 0, 0, ?, ?, ?, ?)', inodes);
+    await insertRows(db, 'INSERT INTO fs_dentry (id, name, parent_ino, ino) VALUES ', '(?, ?, ?, ?)', dentries);
+    await insertRows(db, 'INSERT INTO fs_data (ino, chunk_index, data) VALUES ', '(?, ?, ?)', rows, 32);
+  };
   const log = db.prepare('INSERT INTO tool_calls (id, name, parameters, result, error, status, started_at, completed_at, duration_ms) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)');
   const clear = db.prepare('DELETE FROM fs_data WHERE ino = ?'), resize = db.prepare('UPDATE fs_inode SET size = ?, mtime = ? WHERE ino = ?');
   return {
-    dir,
+    dir, files,
     file: async (path, bytes) => put(await dir(path.slice(0, path.lastIndexOf('/'))), path, bytes),
     // a file written whole again (an app's save): its bytes replaced when it is there (its number kept), or else a new
     // file numbered by its path, so that two devices' saves of one file are one row, the last pushed
@@ -123,11 +195,24 @@ async function writer(afs) {
   };
 }
 // the chunk files of a folder, by name: the ones named (a snapshot's), or all of them
+// which of these chunks' names are in the folder
+async function readChunkNames(afs, dir, names) {
+  const db = afs.getDatabase(), out = [];
+  for (let i = 0; i < names.length; i += 256) {
+    const part = names.slice(i, i + 256);
+    for (const r of await db.prepare(`SELECT name FROM fs_dentry WHERE parent_ino = ? AND name IN (${part.map(() => '?').join(', ')})`).all(dir, ...part)) out.push(r.name);
+  }
+  return out;
+}
 async function readChunkFiles(afs, dir, names = null) {
   const db = afs.getDatabase(), parts = new Map();
-  if (names) {
-    const one = db.prepare('SELECT f.data AS data FROM fs_dentry d JOIN fs_data f ON f.ino = d.ino WHERE d.parent_ino = ? AND d.name = ? ORDER BY f.chunk_index');
-    for (const name of names) { const rows = await one.all(dir, name); if (rows.length) parts.set(name, rows.map((r) => new Uint8Array(r.data))); }
+  if (names) {   // (256 names a statement: one statement each is a round trip each, through Turso's wasm build)
+    names = [...names];
+    for (let i = 0; i < names.length; i += 256) {
+      const part = names.slice(i, i + 256);
+      const rows = await db.prepare(`SELECT d.name AS name, f.data AS data FROM fs_dentry d JOIN fs_data f ON f.ino = d.ino WHERE d.parent_ino = ? AND d.name IN (${part.map(() => '?').join(', ')}) ORDER BY d.name, f.chunk_index`).all(dir, ...part);
+      for (const r of rows) { if (!parts.has(r.name)) parts.set(r.name, []); parts.get(r.name).push(new Uint8Array(r.data)); }
+    }
     return parts;
   }
   const rows = await db.prepare('SELECT d.name AS name, f.data AS data FROM fs_dentry d JOIN fs_data f ON f.ino = d.ino WHERE d.parent_ino = ? ORDER BY d.name, f.chunk_index').all(dir);
@@ -136,6 +221,26 @@ async function readChunkFiles(afs, dir, names = null) {
 }
 const join = (list) => { const n = list.reduce((a, b) => a + b.length, 0), out = new Uint8Array(n); let at = 0; for (const b of list) { out.set(b, at); at += b.length; } return out; };
 const tick = () => Math.floor(Date.now() / 1000);
+// a manifest, read once: one does not change but for its parent, which pruneSnapshots writes (and then sets here)
+const manifests = new WeakMap(), seen = (afs) => { if (!manifests.has(afs)) manifests.set(afs, new Map()); return manifests.get(afs); };
+async function readManifest(afs, id) {
+  const k = seen(afs); if (k.has(id)) return k.get(id);
+  const m = await readJSON(afs, `/machine/snapshots/${id}.json`); if (m) k.set(id, m); return m;
+}
+// a manifest's text: its list of chunks one to a line (it is most of the manifest), not one number to a line
+const manifestText = ({ chunks, ...m }) => enc.encode(`${JSON.stringify(m, null, 1).slice(0, -2)},\n "chunks": [\n${chunks.map((c) => `  ${JSON.stringify(c)}`).join(',\n')}\n ]\n}`);
+// chunks as they are in memory, by hash, the most recently used kept up to a budget of bytes: what a host that goes
+// back to a recent snapshot already has (the page: a timeline scrubbed reads nothing from the file)
+export class ChunkCache {
+  constructor(bytes = 512 << 20) { this.max = bytes; this.bytes = 0; this.map = new Map(); }
+  has(h) { return this.map.has(h); }
+  get(h) { const d = this.map.get(h); if (d) { this.map.delete(h); this.map.set(h, d); } return d; }
+  set(h, d) {
+    if (this.map.has(h)) return this.get(h);
+    this.map.set(h, d); this.bytes += d.length;
+    for (const [k, v] of this.map) { if (this.bytes <= this.max) break; this.map.delete(k); this.bytes -= v.length; }
+  }
+}
 
 // The snapshots form a tree by their parents. A branch is a leaf of it: a snapshot no other goes on from. Two devices
 // that go on from the same snapshot make two branches, and both are kept: each snapshot is its own file, its chunks
@@ -144,56 +249,114 @@ const tick = () => Math.floor(Date.now() / 1000);
 // snapshot taken anywhere (as S0's files have it; with two devices, whichever pushed last)
 const headKey = (device) => `machine:head:${device}`;
 
-// a snapshot kept: { pc, pages, chunks, screen, host, image, side, note, parent } -> its id. Its parent is the snapshot
-// the run went on from (null: it booted); when the caller does not say, this device's head. Only chunks no snapshot
-// holds yet are written; the rest is the manifest. One transaction, so that a snapshot is there whole or not at all
+// a snapshot kept: { pc, pages, chunk, chunks, scanned, seq, base, screen, host, image, side, note, parent, auto } -> its
+// id. Its parent is the snapshot the run went on from (null: it booted); when the caller does not say, this device's
+// head. A snapshot after the first (base >= 0) holds the chunks it was given and, of the others, its base's (bases:
+// each seq kept by this run -> its id, 0 the snapshot it went on from). Only the chunks given are hashed, only those no
+// snapshot holds yet are written; the rest is the manifest. One transaction, so that a snapshot is there whole or not
+// at all
 export const saveSnapshot = (afs, s, opts) => serial(afs, () => snapshotNow(afs, s, opts));
-async function snapshotNow(afs, s, { log = () => {}, device = 'local' } = {}) {
-  const t0 = Date.now(), db = afs.getDatabase();
+async function snapshotNow(afs, s, { log = () => {}, device = 'local', bases = new Map(), cache = null } = {}) {
+  const t0 = Date.now(), db = afs.getDatabase(), chunk = s.chunk || CHUNK_S0;
   // (the machine has moved to a device that holds the lease: no snapshot over it, unless this device forked)
   const lease = await leaseOf(afs, device), forked = !!(await afs.kv.get(forkKey(device)));
   if (lease?.held && !lease.mine && !forked) throw Object.assign(new Error(`moved to ${lease.device}: take it back (claimLease) or fork`), { code: 'MOVED', lease });
   const image = await readJSON(afs, '/machine/image.json');
   if (image && s.image && image.digest !== s.image.digest) throw new Error(`this state is of image ${image.digest}, not ${s.image.digest}`);
   const parent = s.parent !== undefined ? s.parent : (await afs.kv.get(headKey(device))) || (await afs.kv.get('machine:head')) || null;
-  let known = new Set(); try { known = new Set(await afs.fs.readdir('/machine/chunks')); } catch {}
-  const list = [], files = new Map();
-  const hashed = await Promise.all(s.chunks.map(async (c) => [c.index, await sha256(c.data), c.data]));
-  for (const [index, h, data] of hashed) { list.push([index, h]); if (!known.has(h) && !files.has(h)) files.set(h, data); }
-  const zipped = await Promise.all([...files].map(async ([h, data]) => [h, await gzip(data)]));
-  const fresh = zipped.length, freshBytes = zipped.reduce((n, [, z]) => n + z.length, 0);
+  let list = [];
+  if (s.base >= 0) {
+    const id = bases.get(s.base), b = id && await readManifest(afs, id);
+    if (!b || (b.chunk || CHUNK_S0) !== chunk) throw Object.assign(new Error(`the snapshot this one adds to (${id || `#${s.base}`}) is not in this state`), { base: true });
+    list = b.chunks.filter(([i]) => !s.scanned[i]);
+  }
+  const tk = Date.now(), hashed = await eachOf(s.chunks, async (c) => [c.index, await sha256(c.data), c.data], 32), th = Date.now();
+  // (whether a chunk is stored already: asked of the chunks given, not by listing the folder)
+  let known = new Set(); try { known = new Set((await readChunkNames(afs, (await afs.fs.stat('/machine/chunks')).ino, hashed.map(([, h]) => h)))); } catch {}
+  const files = new Map();
+  for (const [index, h, data] of hashed) { list.push([index, h]); if (!known.has(h) && !files.has(h)) files.set(h, data); cache?.set(h, data); }
+  list.sort((x, y) => x[0] - y[0]);
+  const zipped = await eachOf([...files], async ([h, data]) => [h, await gzip(data)]);
+  const fresh = zipped.length, freshBytes = zipped.reduce((n, [, z]) => n + z.length, 0), t1 = Date.now();
+  // (many new chunks, a snapshot's first: written first in transactions of their own, of 256 KiB each, so that no one
+  // commit holds the page for seconds (Turso's wasm build runs on its main thread). Should the snapshot not be kept,
+  // they are chunks no snapshot holds: the next pruneSnapshots deletes them)
+  if (freshBytes > 512 << 10) {
+    for (let i = 0; i < zipped.length;) {
+      let n = 0, j = i; while (j < zipped.length && n < 256 << 10) n += zipped[j++][1].length;
+      await db.exec('BEGIN');
+      try { await (await writer(afs)).files('/machine/chunks', zipped.slice(i, j)); await db.exec('COMMIT'); } catch (e) { await db.exec('ROLLBACK').catch(() => {}); throw e; }
+      i = j; await new Promise((r) => setTimeout(r, 0));
+    }
+  }
   await db.exec('BEGIN');
   try {
     const w = await writer(afs);
     if (!image && s.image) await w.json('/machine/image.json', s.image);
     await w.dir('/machine/snapshots');
-    for (const [h, z] of zipped) await w.file(`/machine/chunks/${h}`, z);
-    await w.dir('/machine/chunks');
+    await w.files('/machine/chunks', zipped);
     const id = `${new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '')}-${hex(crypto.getRandomValues(new Uint8Array(3)))}`;
-    await w.json(`/machine/snapshots/${id}.json`, { id, parent, created: new Date().toISOString(), host: s.host, device, note: s.note || '',
-      pc: '0x' + BigInt.asUintN(64, BigInt(s.pc)).toString(16), pages: s.pages, side: s.side || [], screen: s.screen || '', chunks: list });
+    const m = { id, parent, created: new Date().toISOString(), host: s.host, device, note: s.note || '', auto: !!s.auto,
+      pc: '0x' + BigInt.asUintN(64, BigInt(s.pc)).toString(16), pages: s.pages, chunk, side: s.side || [], screen: s.screen || '', chunks: list };
+    await w.files('/machine/snapshots', [[`${id}.json`, manifestText(m)]]);
     await afs.kv.set('machine:head', id); await afs.kv.set(headKey(device), id);
     if (!forked) await afs.kv.set(LEASE, leaseFor(device, id));   // (the lease's holder, or a device where no lease is held, holds it on)
-    await w.record('snapshot', Math.floor(t0 / 1000), tick(), { host: s.host, device, parent }, { id, chunks: list.length, new: fresh, bytes: freshBytes });
+    await w.record('snapshot', Math.floor(t0 / 1000), tick(), { host: s.host, device, parent, auto: !!s.auto }, { id, chunks: list.length, copied: s.chunks.length, new: fresh, bytes: freshBytes });
     await db.exec('COMMIT');
-    log(`snapshot ${id}: ${list.length} chunks of 64 KiB (${fresh} new, ${(freshBytes / 1048576).toFixed(1)} MiB gzipped) in ${Date.now() - t0} ms`);
+    seen(afs).set(id, m); if (s.seq !== undefined) bases.set(s.seq, id);
+    log(`snapshot ${id}${s.auto ? ' (autosave)' : ''}: ${list.length} chunks of ${chunk >> 10} KiB, ${s.chunks.length} copied (${fresh} new, ${(freshBytes / 1024).toFixed(0)} KiB gzipped); ${s.ms !== undefined ? `the machine waited ${s.ms.toFixed(1)} ms; ` : ''}read ${tk - t0} ms, hashed ${th - tk} ms, zipped ${t1 - th} ms, written ${Date.now() - t1} ms`);
     return id;
   } catch (e) { await db.exec('ROLLBACK').catch(() => {}); throw e; }
 }
 
+// Autosaves do not pile up: all but the newest `keep` of them go (never a snapshot someone took, never one a device's
+// head or the lease is at), a child of one that goes getting its parent, so that the tree stays a tree; then every
+// chunk no snapshot holds
+export const pruneSnapshots = (afs, opts) => serial(afs, () => pruneNow(afs, opts));
+async function pruneNow(afs, { keep = 30, log = () => {} } = {}) {
+  const db = afs.getDatabase();
+  let names = []; try { names = (await afs.fs.readdir('/machine/snapshots')).filter((n) => n.endsWith('.json')); } catch { return 0; }
+  const all = (await Promise.all(names.map((n) => readManifest(afs, n.slice(0, -5))))).filter(Boolean).sort((a, b) => a.created.localeCompare(b.created));
+  const autos = all.filter((m) => m.auto);
+  if (autos.length <= keep) return 0;
+  const pinned = new Set([await afs.kv.get('machine:head'), (await afs.kv.get(LEASE))?.head, ...(await afs.kv.list('machine:head:').catch(() => [])).map((h) => h.value)]);
+  const drop = new Set(autos.slice(0, autos.length - keep).map((m) => m.id).filter((id) => !pinned.has(id)));
+  if (!drop.size) return 0;
+  const byId = new Map(all.map((m) => [m.id, m])), up = (id) => { while (id && drop.has(id)) id = byId.get(id)?.parent || null; return id; };
+  const held = new Set(); for (const m of all) if (!drop.has(m.id)) for (const [, h] of m.chunks) held.add(h);
+  const chunks = (await afs.fs.stat('/machine/chunks')).ino, snaps = (await afs.fs.stat('/machine/snapshots')).ino;
+  const gone = (await db.prepare('SELECT name, ino FROM fs_dentry WHERE parent_ino = ?').all(chunks)).filter((r) => !held.has(r.name));
+  const inoOf = db.prepare('SELECT ino FROM fs_dentry WHERE parent_ino = ? AND name = ?');
+  const del = ['DELETE FROM fs_dentry WHERE ino = ?', 'DELETE FROM fs_data WHERE ino = ?', 'DELETE FROM fs_inode WHERE ino = ?'].map((q) => db.prepare(q));
+  const remove = async (ino) => { for (const d of del) await d.run(ino); };
+  const moved = all.filter((m) => !drop.has(m.id) && drop.has(m.parent)).map((m) => ({ ...m, parent: up(m.parent) }));
+  await db.exec('BEGIN');
+  try {
+    for (const id of [...drop, ...moved.map((m) => m.id)]) { const r = await inoOf.get(snaps, `${id}.json`); if (r) await remove(r.ino); }
+    const w = await writer(afs);
+    await w.files('/machine/snapshots', moved.map((m) => [`${m.id}.json`, manifestText(m)]));
+    for (const r of gone) await remove(r.ino);
+    await db.exec('COMMIT');
+  } catch (e) { await db.exec('ROLLBACK').catch(() => {}); throw e; }
+  for (const id of drop) seen(afs).delete(id); for (const m of moved) seen(afs).set(m.id, m);
+  log(`pruned ${drop.size} autosave${drop.size === 1 ? '' : 's'} and ${gone.length} chunks no snapshot holds`);
+  return drop.size;
+}
+
 // the snapshot to go on from (by id, or else where the machine is: the lease's head, or the newest branch): its
 // manifest and its chunks
-export async function loadSnapshot(afs, id = null, { log = () => {} } = {}) {
+// manifest and its chunks (those in the cache from it, the rest read from the file and unzipped)
+export async function loadSnapshot(afs, id = null, { log = () => {}, cache = null } = {}) {
   const t0 = Date.now();
   id = id || await whereNow(afs) || await afs.kv.get('machine:head'); if (!id) return null;
-  const m = await readJSON(afs, `/machine/snapshots/${id}.json`); if (!m) throw new Error(`no snapshot ${id} in this state`);
-  const stored = await readChunkFiles(afs, (await afs.fs.stat('/machine/chunks')).ino, new Set(m.chunks.map(([, h]) => h))), cache = new Map();
-  const chunks = await Promise.all(m.chunks.map(async ([index, h]) => {
-    if (!stored.has(h)) throw new Error(`snapshot ${id}: its chunk ${h} is not in this state`);
-    if (!cache.has(h)) cache.set(h, gunzip(join(stored.get(h))));
-    return [index, await cache.get(h)];
-  }));
-  log(`snapshot ${id} (from ${m.host}, ${m.created}): ${chunks.length} chunks read in ${Date.now() - t0} ms`);
+  const m0 = await readManifest(afs, id); if (!m0) throw new Error(`no snapshot ${id} in this state`);
+  const m = { ...m0, chunk: m0.chunk || CHUNK_S0 };
+  const need = [...new Set(m.chunks.map(([, h]) => h))].filter((h) => !cache?.has(h));
+  const stored = need.length ? await readChunkFiles(afs, (await afs.fs.stat('/machine/chunks')).ino, need) : new Map(), tr = Date.now();
+  const unzipped = new Map(await eachOf(need, async (h) => { if (!stored.has(h)) throw new Error(`snapshot ${id}: its chunk ${h} is not in this state`); return [h, await gunzip(join(stored.get(h)))]; }));
+  for (const [h, d] of unzipped) cache?.set(h, d);
+  const chunks = m.chunks.map(([index, h]) => [index, unzipped.get(h) || cache.get(h)]);
+  log(`snapshot ${id} (from ${m.host}, ${m.created}): ${chunks.length} chunks of ${m.chunk >> 10} KiB, ${need.length} read from the file in ${tr - t0} ms and unzipped in ${Date.now() - tr} ms`);
   return { manifest: m, chunks };
 }
 // a run went on from snapshot id: in the log, and as this device's head
@@ -203,7 +366,7 @@ export async function noteRestore(afs, id, host, { device = 'local' } = {}) {
 
 export async function listSnapshots(afs) {
   let names = []; try { names = await afs.fs.readdir('/machine/snapshots'); } catch { return []; }
-  const all = await Promise.all(names.filter((n) => n.endsWith('.json')).map((n) => readJSON(afs, `/machine/snapshots/${n}`)));
+  const all = await Promise.all(names.filter((n) => n.endsWith('.json')).map((n) => readManifest(afs, n.slice(0, -5))));
   return all.filter(Boolean).map(({ chunks, screen, ...m }) => ({ ...m, chunks: chunks.length })).sort((a, b) => a.created.localeCompare(b.created));
 }
 // the branches, the newest first: each a snapshot no other goes on from, with the devices whose head it is, and where

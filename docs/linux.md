@@ -574,6 +574,129 @@ gzipped: a 4.1 MB file. Node took one at frame 80 (`SW_STATE=<file> SW_SNAPSHOT_
 status line), and the page pulled it (`&pull=1`) and went on from frame 80 with the same plants, the same count of keys and the
 same time since boot.
 
+## Snapshots smaller and in the background
+
+S3: a snapshot after the first copies only what changed, the machine waits for it a few milliseconds, and snapshots
+are taken every few seconds without anyone asking (autosaves). Measured on this machine (4 cores, shared with other
+builds, so the times are high and vary), Node 24 and headless Chrome.
+
+- **The runtime marks the pages it writes** (`rt/microvm-x64/mmu.c`, `ram_dirty`): every write that is not a TLB
+  hit is marked (every page it covers: a device writes a buffer of many pages with one `phys_write`), and a TLB entry lets a page be written only once it is marked, so a page read since the last snapshot
+  misses once on its first write. After a snapshot the marks are cleared and the TLBs flushed; a restore does the
+  same. `rt_snapshot_plan(chunk, all)` tells the host, for each chunk of the module's memory, whether it is as it was
+  (RAM, no page written), zeros, or to be copied: a SIMD scan of what may have changed, and of the runtime's own memory
+  always. The host keeps a snapshot as its base's chunks plus the ones it copied (`web/state.mjs`, `snapshotter`).
+- **Chunks of 16 KiB** (`CHUNK`; `SW_SNAPSHOT_CHUNK=<KiB>` for another size). The manifest says its size; S0's
+  manifests, which do not, are 64 KiB and are still read.
+- **Autosaves**: `SW_AUTOSAVE=<seconds>` in Node, `&autosave=<seconds>` in the page (15 by default there, and one when
+  the page is hidden). The newest `SW_AUTOSAVE_KEEP` (`&autosave_keep=`, 30 by default) stay; older ones go (never a
+  snapshot someone took, never one a device's head or the lease is at), a child of one that goes gets its parent, and
+  every chunk no snapshot holds is deleted.
+- **Going back in the page without a reload** (`window.pisco.restoreAt(id)`, a message `{ restoreAt: id }` to the
+  window, a click in the panel or the timeline): the machine's worker ends, a new one starts on a new memory with the
+  module already compiled, and the snapshot's chunks come from memory when it was taken or gone to lately
+  (`ChunkCache`, content-addressed, 512 MiB at most).
+- **Writes in few statements.** Through Turso's wasm build each statement is a round trip to its worker: the chunks'
+  rows are inserted 32 to 64 a statement, chunks are looked up and read 256 names a statement, and a first snapshot's
+  chunks are written in transactions of 256 KiB, before the one that holds the manifest, so that no commit holds the
+  page for seconds.
+
+What a shell's snapshot is (256 MiB of RAM, `rdinit=/bin/sh`, a counter in the background): 249 MiB of RAM of which
+218 MiB free, 11.6 MiB cached, all of it the initramfs's files in the rootfs (`Shmem`; nothing reclaimable). The
+non-zero memory is 42 to 46 MiB: the kernel's image (7.1 MiB of text, 2 MiB of data), the rootfs, the kernel's own
+structures, and the runtime's memory outside RAM (21 MiB, mostly zeros).
+
+Chunk size, the same shell (the first snapshot, then a second run that goes on from it, runs `ls -R /` and writes a
+file, and snapshots again):
+
+| Chunk | Non-zero chunks | First, gzipped | Second: new | File after both | First: hashed and zipped, written |
+|---|---|---|---|---|---|
+| 64 KiB | 729 (45.6 MiB) | 8784 KiB | 126 chunks, 686 KiB | 11.6 MB | 1.8 s, 4.7 s |
+| 16 KiB | 2772 (43.3 MiB) | 9188 KiB | 286 chunks, 500 KiB | 13.2 MB | 1.7 s, 3.3 s |
+| 4 KiB | 10725 (41.9 MiB) | 9959 KiB | 741 chunks, 442 KiB | 19.0 MB | 4.7 s, 6.2 s |
+
+16 KiB: a second snapshot writes 27 % less than with 64 KiB, the first 5 % more; 4 KiB saves little more and costs
+four times the rows and a manifest four times as long.
+
+Free memory as zeros, the same shell (16 KiB chunks):
+
+| | Non-zero chunks | Distinct | Gzipped | Shell's uptime when it ran |
+|---|---|---|---|---|
+| as it was | 2772 | 1780 | 9188 KiB | 4.8 s |
+| `init_on_free=1` | 1893 | 1749 | 9172 KiB | 5.5 s |
+| `echo 3 > /proc/sys/vm/drop_caches` first | 2772 | 1780 | 9189 KiB | |
+
+Free memory is zeros already but for the initramfs's copy, freed after it is unpacked, and its chunks are the same as
+others kept anyway. `init_on_free=1` zeroes them (879 chunks fewer, 31 distinct ones) for 0.7 s more boot; dropping
+the caches drops nothing, the rootfs being in memory. Neither is in the recipe (its traces are unchanged). What would
+shrink a state file is leaving out what the image already has: a second snapshot of the shell writes 0.5 MiB after a
+9 MiB first one, so a snapshot of the image's own boot, kept with the image, would leave a device's file under 1 MiB.
+
+The machine's pause and the cost of each snapshot:
+
+| | The machine waited | Copied | New | Kept in |
+|---|---|---|---|---|
+| S0 (all the memory scanned in JavaScript, 64 KiB) | 400 to 1400 ms | 729 | | 7.7 s |
+| shell, the first (SIMD scan) | 17 to 68 ms | 891 to 1101 | 803 | 1.4 s |
+| shell, an autosave a second after | 1.4 to 1.6 ms | 198 (78 of RAM) | 65 to 73 (86 to 94 KiB) | 0.1 s |
+| demo image (48 MiB), Node, every 3 s | 1.3 to 1.8 ms | 158 (42 of RAM) | 40 to 48 (61 to 66 KiB) | 0.05 to 0.15 s |
+| demo image, the page, every 5 s | 1.6 to 3.1 ms | 151 | 34 to 50 (51 to 60 KiB) | 0.1 to 0.4 s |
+| demo image, the page, the first | 18 ms | 1093 | 794 (3.5 MiB) | 4.9 s |
+
+Where a page's save goes is Turso's wasm build writing to OPFS: 3.5 MB of rows take 6.1 s with its page cache as it
+is and 3.1 s with 64 MiB of it (the page sets that), and read back in 34 ms once cached. Hashing (WebCrypto) and
+gzip (the streams' own reader and writer, eight at a time) are 0.5 s of the first snapshot. During the first, the
+page's main thread stops for up to 1.3 s (3.4 s in one transaction). An autosave writes its manifest whole, 80 KB for
+1093 chunks, more than its new chunks: a manifest that lists only what changed is the next saving.
+
+Going on in the page (demo image, a 7 MB file):
+
+| | From | To the machine running |
+|---|---|---|
+| another snapshot of this page (a timeline's scrub) | the click | 121 to 134 ms (no chunk read from the file; memory put back in 20 to 26 ms) |
+| a file fetched from the server (`&pull=1`) | the page opened | 4.3 to 4.6 s to the first output (8.9 s before) |
+
+The fetched file's stages: AgentFS loaded 1.6 s, the file fetched 0.2 to 0.4 s and opened 0.3 to 0.4 s, 793 chunks
+read from OPFS 0.8 to 0.9 s and unzipped 0.1 s, the memory put back 0.1 to 0.2 s, the machine's first output 0.4 s
+later. What made it faster: the state is opened and read while the module compiles (it waited for the module), the
+machine's worker starts before the 32 workers of guest threads, the panel is drawn after, not before, the machine goes
+on, the chunks are read 256 a statement (one each before), and memory a new instance has not touched is not zeroed
+(only its chunks that are not zeros, by `rt_snapshot_plan`).
+
+A tab closed between two autosaves loses what the machine did since the last one, up to `&autosave` seconds (15 by
+default). The snapshot taken when the page is hidden copies in milliseconds, but its write takes 0.1 to 0.4 s, which
+a closing tab may not give it.
+
+`tests/run.sh snapshot` checks it: the first snapshot of the shell within 10 MiB gzipped; a shell autosaved every
+second for 12 s, at least four autosaves, the last three each copying less than a third of what the first did, the
+newest two kept and no chunk stored that no snapshot holds; the run killed between two autosaves, as a closed tab is,
+and a second process goes on from the last one, its counter still counting.
+
+## The clock after a snapshot
+
+The machine's clock has two paces (`rt/microvm-x64/apic.c`). Where someone types (`SW_CONSOLE=tty`: a terminal, the
+page) it is the host's, and an idle machine waits for its next timer. Fed from a pipe it is virtual: an idle machine
+jumps to its next timer at once. Both were kept in the snapshot's memory, with the rest of the runtime's state:
+`mc_paced`, set once at the start from the environment, and the console's end of input, set when the pipe that fed it
+ended. A snapshot taken by a run fed from a pipe went on in a terminal or the page with the virtual clock: the guest's
+uptime ran ahead of the host's by whatever the idle machine could jump. With a shell that sleeps a second at a time,
+`/proc/uptime` moved 10159 to 11037 s in 10 s of the host's (three snapshots, one taken in `call_timer_fn`, one at the
+halt in `default_idle`, one in busybox); with a program that draws its screen, less.
+
+- **What the snapshot's place has to do with it**: nothing, but a virtual clock's snapshots are taken in timer code
+  as often as not (of 11 autosaves of an idle shell, 3 in `hrtimer_interrupt`, `call_timer_fn` and
+  `run_timer_softirq`), where a paced machine's are nearly all at the halt (21 of 23 in `default_idle`, 2 in
+  `hrtimer_interrupt`). A paced machine went on at the host's pace from either place: 10 resumes, 1.001 to 1.013.
+- **The pace is the host's** (`rt_restore`): the environment is read again from the host that goes on
+  (`__wasilibc_initialize_environ`), `mc_paced` is decided from it as at the start (`machine_paced`), and the
+  console's input is open until that host says it ended. The clock goes on from the machine's time, as before.
+  Measured after it: five resumes of a virtual clock's autosaves (two in `run_timer_softirq`, one in
+  `hrtimer_interrupt`, one in `default_idle`, one in busybox) ran 1.002 to 1.008 times as fast as the host; two of a
+  paced run whose pipe had ended (10199 times before), 1.006 and 1.008.
+- **Checked** by `tests/run.sh snapshot`: a machine fed from a pipe that ends autosaves every second; the autosave
+  taken in timer code (or the last) goes on with `SW_CONSOLE=tty`, and the guest's uptime over 10 s is within 5 % of
+  the host's.
+
 ## Limits
 
 - In the page only programs lifted before it starts run: those of the build, and those an image carries already
@@ -592,8 +715,8 @@ same time since boot.
   disk's writes stay in memory: the file it was read from does not change.
 - Only what was lifted before the kernel starts can run: here the kernel and busybox.
 - Snapshots: none of a machine with a network (its peers' connections are the host's), none after a program was
-  lifted while the machine ran (its module is not in the image). A snapshot holds the whole memory but its zeros; the
-  kernel's caches are not dropped first.
+  lifted while the machine ran (its module is not in the image). A snapshot holds the whole memory but its zeros and,
+  after the first, what did not change.
 
 ## Progress
 
@@ -617,5 +740,6 @@ same time since boot.
 | S0 | the machine's state as one file: a running Linux snapshotted into an AgentFS database and gone on from it in another process, Node or the page | done (a proof of concept) |
 | S1 | an app's saves in the same file: what a Windows or console app keeps, as AgentFS files under `/saves/<app>/` ([research/game-state.md](research/game-state.md)) | done |
 | S2 | the file synced between devices through a Turso sync server: rows numbered by what they are, snapshots a tree of branches, a lease for the handoff, a plain `.db` exported and imported ([research/state-sync.md](research/state-sync.md)) | done (this machine's server; Turso's cloud not checked) |
+| S3 | snapshots smaller and in the background: dirty pages marked by the runtime, chunks of 16 KiB, autosaves and their pruning, going back in the page without a reload | done |
 | S4 | continue anywhere: the state panel, a dropped `.db`, Teleport (a link and its QR code), the timeline, autosave; `pisco run --state`, `pisco state` | done |
 | S6 | the demo image: the same kernel, a busybox of 49 applets and sprout, a garden, in 48 MiB of RAM; a 9.5 MB module in brotli | done |

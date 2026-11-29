@@ -43,7 +43,7 @@ if (cmd === 'tree' && a) {
   console.log(`${a}: ${MiB(size)}, ${image ? `the state of ${image.name || 'an image'} (${image.digest})` : 'no image yet'}, ${list.length} snapshot${list.length === 1 ? '' : 's'}, ${branches.length} branch${branches.length === 1 ? '' : 'es'}`);
   for (const [x, depth] of snapshotTree(list)) {
     const tip = tips.get(x.id);
-    console.log(`${x.id === head ? '*' : ' '} ${'  '.repeat(depth)}${x.parent ? '└ ' : '● '}${x.id}  ${x.created.replace('T', ' ').replace(/\..*/, '')} UTC  ${x.device && x.device !== 'local' ? `${x.device}, ` : ''}${x.host}  ${MiB(x.chunks * 65536)} of memory${tip?.devices.length ? `  (head of ${tip.devices.join(', ')})` : ''}`);
+    console.log(`${x.id === head ? '*' : ' '} ${'  '.repeat(depth)}${x.parent ? '└ ' : '● '}${x.id}  ${x.created.replace('T', ' ').replace(/\..*/, '')} UTC  ${x.device && x.device !== 'local' ? `${x.device}, ` : ''}${x.host}  ${MiB(x.chunks * (x.chunk || 65536))} of memory${tip?.devices.length ? `  (head of ${tip.devices.join(', ')})` : ''}`);
   }
   if (head) console.log(`* the newest branch: pisco run <image> --state ${a} goes on from it (--at <id>: another; --fresh: boot)`);
 } else if (cmd === 'branches' && a) {

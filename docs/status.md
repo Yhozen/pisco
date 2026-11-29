@@ -341,6 +341,12 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   devices that go on from one snapshot make two branches, both kept; a lease hands the machine over; a replica exports
   to one plain `.db` and imports back. A second snapshot with 3 of 64 chunks changed pushes 59 KiB, the first 987 KiB
   (`tests/run.sh sync`). Turso's cloud itself is not checked.
+- **S3, done**: snapshots smaller and in the background
+  ([linux.md](linux.md#snapshots-smaller-and-in-the-background)): the runtime marks the pages it writes
+  (`rt/microvm-x64/mmu.c`), so a snapshot after the first copies only what changed (158 of 1,092 chunks for the demo
+  image) and the machine waits about 1.5 ms for it, the first 17 to 68 ms instead of 0.4 to 1.4 s; chunks of 16 KiB;
+  autosaves (`SW_AUTOSAVE`, `&autosave=`), the newest 30 kept; going back in the page in an eighth of a second, without
+  a reload (`tests/run.sh snapshot`).
 - **S4, done in headless Chrome and Node**: continue anywhere
   ([linux.md](linux.md#continue-anywhere-one-file-opened-where-you-are)): the page's state panel says what the file
   is and takes a `.db` dropped on it; Teleport snapshots the machine and shows a link and its QR code, and the page

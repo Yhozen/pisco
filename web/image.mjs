@@ -219,7 +219,8 @@ export async function fetchImage(url, { compile = false } = {}) {
   const desc = manifestOf(index), manifest = JSON.parse(utf8.decode(await get(blobPath(desc.digest), desc.digest)));
   const { module } = checkManifest(manifest);
   const config = checkConfig(JSON.parse(utf8.decode(await get(blobPath(manifest.config.digest), manifest.config.digest))));
-  if (compile) return { url: base, digest: desc.digest, manifest, config, settings: settings(config), module: await compiled(blobPath(module.digest), module.digest), drive: `${base}c/` };
+  // (compile: 'later': the module a promise, so that what needs only the config can start while it compiles)
+  if (compile) { const m = compiled(blobPath(module.digest), module.digest); return { url: base, digest: desc.digest, manifest, config, settings: settings(config), module: compile === 'later' ? m : await m, drive: `${base}c/` }; }
   const wasm = await get(blobPath(module.digest), module.digest);
   return { url: base, digest: desc.digest, manifest, config, settings: settings(config), wasm, drive: `${base}c/` };
 }

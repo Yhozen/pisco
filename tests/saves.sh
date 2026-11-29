@@ -40,7 +40,7 @@ if [ -x "$h/hello" ] || fixtures/microvm-hello/build.sh $h > $d/hello-build.log 
   tools/build-app.sh $h/hello $h/wasm > $d/hello-lift.log 2>&1 || fail "the test kernel did not build ($d/hello-lift.log)"
   SW_STATE=$db SW_SNAPSHOT_ON="timer: 3 ticks" timeout 120 node web/run-node.mjs $h/wasm/app.wasm $h/hello > $d/hello1.txt 2>&1
   SW_STATE=$db timeout 120 node web/run-node.mjs $h/wasm/app.wasm $h/hello > $d/hello2.txt 2> $d/hello2.err
-  grep -q '^pisco: snapshot .* chunks read' $d/hello2.err && tr -d '\r' < $d/hello2.txt | grep -q '^microvm-hello: done' || fail "the test kernel did not go on from the shared file ($d/hello2.err)"
+  grep -q '^pisco: snapshot .* read from the file in' $d/hello2.err && tr -d '\r' < $d/hello2.txt | grep -q '^microvm-hello: done' || fail "the test kernel did not go on from the shared file ($d/hello2.err)"
   want 3 "$(SW_STATE=$db run)"
   got=$(list); [[ "$got" == *"pls/runs.txt=3 snapshots=1" ]] || fail "after the snapshot, the state file holds otherwise: $got"
   echo "the test kernel's snapshot in the same file went on to its end in another process, and the app counted on (run 3)"

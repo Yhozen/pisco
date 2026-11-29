@@ -23,6 +23,7 @@ extern Machine mc;
 
 // ---- memory (mmu.c) ----
 extern u8 *ram; extern u64 ram_size;
+extern u8 *ram_dirty;   // a byte for each 4 KiB page of RAM: 1 once written since the last snapshot (snapshot.c)
 enum { PF_P = 1, PF_W = 2, PF_U = 4, PF_I = 16 };
 // a virtual address's physical one through the page tables: 0, or a page fault's error code; *writable set
 int mmu_walk(u64 va, int write, int user, u64 *pa, int *writable);
@@ -85,6 +86,7 @@ void console_init(void);
 void console_poll(void);          // new bytes: the 16550's receive interrupt
 int console_pending(void);
 extern int mc_paced;              // someone types (SW_CONSOLE=tty): the clock is the host's, and idle waits for keys
+int machine_paced(void);          // whether this host paces it (at the start, and when a snapshot goes on)
 // the network's frames for the guest (net.c): a ring in this memory that the host writes. Records: a u32 length, then
 // the frame, to a multiple of 4 bytes; w and r count bytes (the host moves w, the machine r); the host adds 1 to
 // bell and wakes it for each frame and each key typed (what an idle machine with a network waits on)

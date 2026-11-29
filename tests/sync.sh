@@ -32,7 +32,7 @@ if [ -x "$h/hello" ] || fixtures/microvm-hello/build.sh $h > $d/hello-build.log 
   SW_STATE=$d/a.db SW_STATE_DEVICE=a SW_SNAPSHOT_ON="task A: first run" run > $d/a.txt 2>&1
   grep -q '^pisco: pushed to ' $d/a.txt || fail "device a pushed no snapshot ($d/a.txt)"
   SW_STATE=$d/b.db SW_STATE_DEVICE=b run > $d/b.txt 2> $d/b.err
-  grep -q '^pisco: snapshot .* chunks read' $d/b.err || fail "device b did not go on from a's snapshot ($d/b.err)"
+  grep -q '^pisco: snapshot .* read from the file in' $d/b.err || fail "device b did not go on from a's snapshot ($d/b.err)"
   cmp -s <(tr -d '\r' < $d/b.txt) fixtures/microvm-hello/expected.txt || fail "device b, gone on from a's snapshot, printed otherwise ($d/b.txt)"
   first=$(sed -n 's/^pisco: snapshot \([0-9T]*-[0-9a-f]*\): .*/\1/p' $d/a.txt)
   # two branches from that snapshot: b goes on from it and snapshots later, then a goes on from it too (SW_SNAPSHOT_AT)
@@ -74,7 +74,7 @@ if [ -x "$h/hello" ] || fixtures/microvm-hello/build.sh $h > $d/hello-build.log 
   grep -q 'pushed to' $d/offline.txt && fail "the offline run pushed"
   SW_STATE=$d/plain.db SW_STATE_DEVICE=back run > $d/back.txt 2> $d/back.err
   grep -q "is now a replica of $url/hello" $d/back.err || fail "the export did not become a replica again ($d/back.err)"
-  grep -q "^pisco: snapshot $off .* chunks read" $d/back.err || fail "the replica did not go on from the offline snapshot $off ($d/back.err)"
+  grep -q "^pisco: snapshot $off .* read from the file in" $d/back.err || fail "the replica did not go on from the offline snapshot $off ($d/back.err)"
   SW_STATE_URL=$url/hello node tools/state.mjs branches $d/z.db > $d/z.txt 2>&1
   grep -q "^$off .* by offline" $d/z.txt || fail "the offline snapshot $off did not reach the server ($d/z.txt)"
   echo "the server's state exported as one plain .db ($snaps snapshots; $tools), a snapshot taken in it offline, the file a replica again and that snapshot on the server"

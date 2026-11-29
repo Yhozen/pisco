@@ -3,10 +3,15 @@
 // 2 MiB and 1 GiB pages), with a software TLB for the kernel's code and one for user code (rt/cpu.h). A miss
 // walks the tables, sets their accessed and dirty bits, and fills the entry; one that faults runs the kernel's
 // page fault handler (cpu_deliver) and tries again when it comes back. An access to the APIC is never cached.
+// Which pages of RAM were written since the last snapshot is kept (ram_dirty, for snapshot.c): every write but a
+// TLB hit's is marked here, and a TLB entry lets a page be written only once it is marked.
 #include "machine.h"
 
 TlbEntry mmu_k[4096], mmu_u[4096];
 u8 *ram; u64 ram_size;
+u8 *ram_dirty;
+// (every page of the range: a device's write, a disk's sector or a 9P answer, may span many)
+static inline void dirty(u64 pa, unsigned n) { memset(ram_dirty + (pa >> 12), 1, (size_t)(((pa + n - 1) >> 12) - (pa >> 12) + 1)); }
 
 void mmu_flush(void) { memset(mmu_k, 0, sizeof mmu_k); memset(mmu_u, 0, sizeof mmu_u); machine_calls_forget(); }
 void rt_invlpg(Cpu *c, u64 a) {
@@ -18,7 +23,7 @@ void rt_invlpg(Cpu *c, u64 a) {
 
 static inline int in_ram(u64 pa, unsigned n) { return pa < ram_size && n <= ram_size - pa; }
 static u64 pt_read(u64 pa) { u64 v = ~0ull; if (in_ram(pa, 8)) memcpy(&v, ram + pa, 8); return v; }
-static void pt_write(u64 pa, u64 v) { if (in_ram(pa, 8)) memcpy(ram + pa, &v, 8); }
+static void pt_write(u64 pa, u64 v) { if (in_ram(pa, 8)) { memcpy(ram + pa, &v, 8); dirty(pa, 8); } }
 
 void phys_read(u64 pa, void *out, unsigned n) {
   if (in_ram(pa, n)) { memcpy(out, ram + pa, n); return; }
@@ -29,7 +34,7 @@ void phys_read(u64 pa, void *out, unsigned n) {
   memset(out, 0xFF, n);
 }
 void phys_write(u64 pa, const void *in, unsigned n) {
-  if (in_ram(pa, n)) { memcpy(ram + pa, in, n); return; }
+  if (in_ram(pa, n)) { if (n) { memcpy(ram + pa, in, n); dirty(pa, n); } return; }
   if ((pa & ~0xFFFull) == (mc.apic_base & ~0xFFFull)) { u32 v = 0; memcpy(&v, in, n < 4 ? n : 4); apic_write((u32)(pa & 0xFF0), v); return; }
   if ((pa & ~0xFFFull) == 0xFEC00000ull) { u32 v = 0; memcpy(&v, in, n < 4 ? n : 4); ioapic_write((u32)(pa & 0xFF), v); return; }
   VDev *d = virtio_at(pa);
@@ -60,11 +65,13 @@ int mmu_walk(u64 va, int write, int user, u64 *pa, int *writable) {
   return -1;
 }
 
-// the TLB entry of a page that is RAM; MMIO and pages beyond RAM are never cached
-static void fill(TlbEntry *t, u64 va, u64 pa, int writable) {
+// the TLB entry of a page that is RAM; MMIO and pages beyond RAM are never cached. Writable only once the page is
+// marked written (a read of a page not written since the last snapshot leaves it read-only: its first write misses)
+static void fill(TlbEntry *t, u64 va, u64 pa, int writable, int write) {
   if (!in_ram(pa & ~0xFFFull, 4096)) return;
   TlbEntry *e = &t[(va >> 12) & 4095]; u64 tag = (va >> 12) + 1;
-  e->rtag = tag; e->wtag = writable ? tag : 0;
+  if (write) ram_dirty[pa >> 12] = 1;
+  e->rtag = tag; e->wtag = writable && ram_dirty[pa >> 12] ? tag : 0;
   e->add = (u32)(uptr)(ram + (pa & ~0xFFFull)) - (u32)(va & ~0xFFFull);
 }
 
@@ -75,7 +82,7 @@ static void access(Cpu *c, TlbEntry *t, u64 a, unsigned n, u64 ip, void *buf, in
     u64 pa; int writable;
     int r = mmu_walk(a, write, user, &pa, &writable);
     if (r < 0) {
-      fill(t, a, pa, writable);
+      fill(t, a, pa, writable, write);
       if (write) phys_write(pa, buf, n); else phys_read(pa, buf, n);
       return;
     }

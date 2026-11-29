@@ -2722,6 +2722,11 @@
    "label": "Linux from the page to Node and back, one file (S4)",
    "value": "10.6 MiB, 2 snapshots",
    "ok": true
+  },
+  {
+   "label": "The machine's wait for an autosave (S3)",
+   "value": "about 1.5 ms (0.4 to 1.4 s before)",
+   "ok": true
   }
  ]
 }

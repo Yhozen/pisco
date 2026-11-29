@@ -46,7 +46,7 @@ module's functions, memory and table ([web/side.mjs](../../web/side.mjs)).
 | `proc_wait` | `s32 host_proc_wait(s32 pid, u32 nohang, u32 *code)` | linux-x64 | the child that ended (0: none yet with nohang; -ECHILD) |
 | `program_image` | `int host_program_image(u32 image, u32 len, u32 fns, u32 n_fns)` | microvm-x64 | the machine met code no program it has holds: the program's image, read from memory, and its functions' addresses (u64s); the host may lift it into a module of its own and load it (web/lift.mjs); 1 when it did |
 | `read_file` | `u32 host_read_file(const char *name, u32 name_len, u64 offset, u64 len, u64 dst)` | core | from the app's folder |
-| `snapshot` | `s32 host_snapshot(u64 pc)` | microvm-x64 | the machine's memory, as it is now, kept; it goes on at pc |
+| `snapshot` | `s32 host_snapshot(u64 pc)` | microvm-x64 | the machine's memory, as it is now, kept (the chunks rt_snapshot_plan says); it goes on at pc; 1 when taken |
 | `stat` | `s64 host_stat(const char *name, u32 len)` | linux-x64, microvm-x64, core | size, -1 missing, -2 directory |
 | `store_info` | `s64 host_store_info(u32 index, char *name, u32 cap)` | core | size of stored file `index` and its path, -1 after the last |
 | `store_read` | `void host_store_read(u32 index, void *dst)` | core | the bytes of stored file `index` |
@@ -77,6 +77,8 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 |---|---|---|
 | `SW_ARGV0` | process | the first argument of the program an execve starts |
 | `SW_AUDIO_WAV` | debug | write what the mixer mixes to this WAV file |
+| `SW_AUTOSAVE` | run | Node, with SW_STATE: a snapshot every this many seconds while the machine runs, kept as an autosave (the page: `&autosave=`, 15 by default there) |
+| `SW_AUTOSAVE_KEEP` | run | Node, with SW_AUTOSAVE: how many autosaves stay (default 30; older ones and the chunks only they held go; the page: `&autosave_keep=`) |
 | `SW_BREAK` | debug | with a lift traced by pc: the registers when the block at this address is entered |
 | `SW_CALL_STATS` | debug | count every import's calls |
 | `SW_CLOCK` | run | the virtual clock: microseconds a presented frame (a run is then the same every time) |
@@ -117,6 +119,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_SESSION_STEPS` | run | the steps of a session as the runtime's player reads them, separated by `;` |
 | `SW_SHOT_EVERY` | debug | the page saves every nth flip |
 | `SW_SNAPSHOT_AT` | run | Node, with SW_STATE: the snapshot to go on from, by its id (default: the newest branch's; a run lists the branches when there are several) |
+| `SW_SNAPSHOT_CHUNK` | run | the machine, with SW_STATE: the size of a snapshot's chunks in KiB, a power of two from 4 to 64 (default 16) |
 | `SW_SNAPSHOT_ON` | run | Node, with SW_STATE: a snapshot when the console prints this text, then the end of the run |
 | `SW_STATE` | run | Node: the app's state file, an AgentFS database (web/state.mjs): what the app writes is kept there, in `/saves/<app>/`; a machine's run takes its lease and goes on from where it is (the lease's head, or the newest branch), and Ctrl-] takes a snapshot; a sync server's URL instead: a replica of it in this machine's cache, as with SW_STATE_URL |
 | `SW_STATE_DEVICE` | run | Node, with SW_STATE: this device's name in the file (its head, machine:head:<device>; default: this machine's name and a hash of the file's path) |

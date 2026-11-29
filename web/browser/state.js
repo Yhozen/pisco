@@ -14,14 +14,15 @@
 //          &pull=1 (the server's file first), &state_url=<a state file's URL> (that file first, in place of this
 //          browser's, which is kept as <file>.previous: a link that resumes a fixed snapshot), &room=<id> (a teleport's:
 //          teleport.js), &autosave=<seconds> (a snapshot that often while the page is seen, and when it is hidden;
-//          default 15, 0: none), &snapshot_on=<text> (a snapshot when the console prints it, then &push=1 pushes it;
-//          &push=1 for an app that is not a machine: the file pushed when it ends),
+//          default 15, 0: none; the newest &autosave_keep=<n> autosaves are kept, 30 by default), &snapshot_on=<text> (a
+//          snapshot when the console prints it, then &push=1 pushes it; &push=1 for an app that is not a machine: the
+//          file pushed when it ends),
 //          &turso=<a database's URL on a Turso sync server or in Turso's cloud> (the file, pisco-<name>.<the URL's
 //          hash>.db, is its replica: pulled when the page opens, pushed after each snapshot or save; for the cloud its token is
 //          asked once and kept in localStorage, or given as &turso_token=, a server of this machine (http://) needs none).
 //          &pull, &state_url, &fresh and &at are taken once: the address bar drops them, so a reload goes on from the
 //          newest snapshot in OPFS
-import { saveSnapshot, loadSnapshot, listSnapshots, listBranches, noteRestore, readJSON, readSaves, writeSave, removeSave, forAgentFS, sha256, importState, stripSync, snapshotTree, leaseOf, claimLease, fork, whereNow, heads, syncUrl } from '../state.mjs';
+import { saveSnapshot, pruneSnapshots, ChunkCache, loadSnapshot, listSnapshots, listBranches, noteRestore, readJSON, readSaves, writeSave, removeSave, forAgentFS, sha256, importState, stripSync, snapshotTree, leaseOf, claimLease, fork, whereNow, heads, syncUrl } from '../state.mjs';
 import { startTeleport } from './teleport.js';
 import { startTimeline } from './timeline.js';
 import { el, MiB, MB, ms, when } from './ui.js';
@@ -61,7 +62,7 @@ const short = (digest) => (digest || '?').replace(/^sha256:/, '').slice(0, 12);
 // request(): a snapshot of the running machine (false: it is not running); stop(): the machine stops (its workers end);
 // restoreAt(id) (optional): go on from a snapshot in this page without loading it again; screen(text): what the
 // console shows (a preview while scrubbing; null: the live screen again)
-export async function openPageState({ q, image, app = null, machine = true, log, request, stop = () => {}, restoreAt = null, screen = () => {} }) {
+export async function openPageState({ q, image, app = null, machine = true, log, request, stop = () => {}, restoreAt = null, screen = () => {}, full = () => {} }) {
   const t0 = performance.now(), turso = q.get('turso') && syncUrl(q.get('turso')), given = q.get('state');
   const name = given && given !== '1' ? given : app || image?.settings.name || 'machine';
   const file = turso ? `pisco-${name}.${(await sha256(new TextEncoder().encode(turso))).slice(0, 6)}.db` : `pisco-${name}.db`;   // (a replica never takes a plain file's name: sync would replace it)
@@ -77,7 +78,7 @@ export async function openPageState({ q, image, app = null, machine = true, log,
   const device = localStorage.getItem('pisco-device') || `page-${[...crypto.getRandomValues(new Uint8Array(3))].map((x) => x.toString(16).padStart(2, '0')).join('')}`;
   localStorage.setItem('pisco-device', device);
   const host = `${navigator.userAgentData?.brands?.find((b) => /Chrom/.test(b.brand))?.brand || 'a browser'} on ${navigator.userAgentData?.platform || navigator.platform || 'a page'}${navigator.userAgentData?.mobile ? ' (mobile)' : ''}`;
-  const connect = () => (turso ? lib.connect({ path: file, url: turso, authToken: token || undefined, clientName: 'pisco-page' }) : lib.connect(file));
+  const connect = async () => { const c = await (turso ? lib.connect({ path: file, url: turso, authToken: token || undefined, clientName: 'pisco-page' }) : lib.connect(file)); await c.exec('PRAGMA cache_size=-65536').catch(() => {}); return c; };   // (a page cache of 64 MiB: through the wasm build, a snapshot written into a smaller one takes twice as long)
   const open = async (d) => lib.AgentFS.openWith(forAgentFS(d));
   const fileOf = async (f) => { try { return await (await opfs.getFileHandle(f)).getFile(); } catch { return null; } };
   const bytesOf = async (f = file) => new Uint8Array(await (await fileOf(f)).arrayBuffer());
@@ -144,7 +145,10 @@ export async function openPageState({ q, image, app = null, machine = true, log,
   // ---- snapshots: on request, now and then (autosave), and when the page is hidden ----
   let current = null, started = null, waiting = [], saveChain = Promise.resolve();   // the snapshot this run went on from (then its own last); who waits for the next
   const snapshot = (note = '') => new Promise((resolve, reject) => { if (!request()) { reject(new Error('the machine is not running yet')); return; } waiting.push({ note, resolve, reject, t: performance.now() }); });
-  const autosave = +(q.get('autosave') ?? 15);
+  const autosave = +(q.get('autosave') ?? 15), keepAuto = Math.max(1, +(q.get('autosave_keep') || 30));
+  // what each snapshot of this run adds to (web/state.mjs saveSnapshot: seq -> id, 0 the one it went on from), and the
+  // chunks of the snapshots taken and gone to lately (going back to one reads nothing from the file)
+  const bases = new Map(), cache = new ChunkCache();
   let lastSave = performance.now(), saving = false;
   const auto = () => { if (saving || teleport?.away()) return; saving = true; snapshot('auto').catch(() => {}).finally(() => { saving = false; lastSave = performance.now(); }); };
   if (machine && autosave > 0) setInterval(() => { if (document.visibilityState === 'visible' && performance.now() - lastSave > autosave * 1000) auto(); }, 1000);
@@ -193,7 +197,7 @@ export async function openPageState({ q, image, app = null, machine = true, log,
         const tip = tips.get(s.id), tags = [tip && (tip === branches[0] ? 'newest' : 'branch'), s.id === current && 'this run', !s.parent && 'booted', s.note === 'auto' && 'auto', ...(tip?.devices || []).filter((d) => d !== 'local').map((d) => (d === device ? 'this browser' : d))].filter(Boolean);
         ul.append(el('li', { className: tip === branches[0] ? 'head' : '', title: `${s.id}, pc ${s.pc}: click to go on from it`, onclick: () => goTo(s.id) },
           el('span', { textContent: `${' '.repeat(depth)}${s.parent ? '└ ' : '● '}` }), el('span', { className: 't', textContent: when(s.created) }),
-          el('span', { className: 'dim', textContent: ` ${s.host} · ${MiB(s.chunks * 65536)}` }), ...tags.map((x) => el('span', { className: 'tag', textContent: x }))));
+          el('span', { className: 'dim', textContent: ` ${s.host} · ${MiB(s.chunks * (s.chunk || 65536))}` }), ...tags.map((x) => el('span', { className: 'tag', textContent: x }))));
       }
       panel.append(ul); requestAnimationFrame(() => { ul.scrollTop = ul.scrollHeight; });
     }
@@ -221,7 +225,8 @@ export async function openPageState({ q, image, app = null, machine = true, log,
     teleport = startTeleport(api);
     timeline = startTimeline({ ...api, goTo, forkTab, manifest: (id) => readJSON(afs, `/machine/snapshots/${id}.json`) });
   }
-  await draw();
+  if (machine) draw().catch((e) => say(e.message, 'bad'));   // (not waited for: going on does not wait for the panel)
+  else await draw();
   const pushed = async () => { if (turso) { const b = await cloudPush(); say(`pushed to ${turso}: ${MB(b)}`); } };
 
   return {
@@ -235,8 +240,9 @@ export async function openPageState({ q, image, app = null, machine = true, log,
     async restore() {
       const fresh = async (why) => { started = why; await draw(); return null; };
       if (q.get('fresh') === '1') return fresh('started over (the file keeps its snapshots)');
-      const tr = performance.now(), got = await loadSnapshot(afs, q.get('at') || await whereNow(afs), { log: (s) => say(s) }); if (!got) return fresh('booted (the file had no snapshot)');
-      times.read = performance.now() - tr;
+      const tr = performance.now(), at = q.get('at') || await whereNow(afs), tw = performance.now();
+      const got = await loadSnapshot(afs, at, { log: (s) => say(s), cache }); if (!got) return fresh('booted (the file had no snapshot)');
+      times.read = performance.now() - tr; const tl = performance.now();
       const want = await readJSON(afs, '/machine/image.json');
       if (want && want.digest !== image.digest) { say(`${file} is the state of image ${want.digest}, not this one`, 'bad'); return fresh('booted: the file is of another image'); }
       // going on takes the machine's lease (web/state.mjs): it hops here, and the device that had it is told it moved
@@ -244,10 +250,22 @@ export async function openPageState({ q, image, app = null, machine = true, log,
       await noteRestore(afs, got.manifest.id, host, { device });
       if (turso) await db.push();
       current = got.manifest.id;
-      started = `went on from the snapshot of ${when(got.manifest.created)} by ${got.manifest.host}`; await draw();
+      started = `went on from the snapshot of ${when(got.manifest.created)} by ${got.manifest.host}`; draw().catch(() => {});   // (not waited for: the machine goes on first)
       teleport.arrived(got.manifest); times.restored = performance.now();
-      return { pc: got.manifest.pc, pages: got.manifest.pages, chunks: got.chunks, screen: got.manifest.screen, side: got.manifest.side, id: got.manifest.id, from: got.manifest.host };
+      console.log(`state: going on: where ${(tw - tr).toFixed(0)} ms, read ${(tl - tw).toFixed(0)} ms, the lease and the log ${(times.restored - tl).toFixed(0)} ms`);
+      bases.clear(); bases.set(0, current);
+      return { pc: got.manifest.pc, pages: got.manifest.pages, chunk: got.manifest.chunk, chunks: got.chunks, screen: got.manifest.screen, side: got.manifest.side, id: got.manifest.id, from: got.manifest.host };
     },
+    // a snapshot to go on from in this page, without a reload (main.js restoreAt): its chunks from the cache, the
+    // rest from the file
+    async load(id) {
+      const got = await loadSnapshot(afs, id, { log: (s) => say(s), cache }); if (!got) throw new Error(`no snapshot ${id}`);
+      if (q.get('fork') !== '1') await claimLease(afs, device, { head: id });
+      await noteRestore(afs, id, host, { device });
+      current = id; bases.clear(); bases.set(0, id);
+      return { pc: got.manifest.pc, pages: got.manifest.pages, chunk: got.manifest.chunk, chunks: got.chunks, screen: got.manifest.screen, side: got.manifest.side, id, from: got.manifest.host };
+    },
+    list: () => listSnapshots(afs),
     // the console's first output after going on: the end of the stages (times), on screen
     output() { if (times.output === undefined && current) { times.output = performance.now(); teleport.firstOutput(times); } },   // (ms since the page was opened)
     // the worker's snapshot (host_snapshot): kept in the file, its parent the snapshot this run went on from (or its last)
@@ -258,8 +276,10 @@ export async function openPageState({ q, image, app = null, machine = true, log,
       const ts = performance.now();
       try {
         if (turso) await db.pull();   // (has the machine moved to another device since?)
-        const id = await saveSnapshot(afs, { ...s, parent: current, note: w?.note || '', host, image: { digest: image.digest, name: image.settings.name } }, { log: say, device });
+        const auto = w?.note === 'auto';
+        const id = await saveSnapshot(afs, { ...s, auto, parent: current, note: w?.note || '', host, image: { digest: image.digest, name: image.settings.name } }, { log: say, device, bases, cache });
         current = id; const saved = performance.now() - ts;
+        if (auto) await pruneSnapshots(afs, { keep: keepAuto, log: say });
         if (!w?.note) say(`snapshot ${id} kept in ${file}`);
         if (q.get('push') === '1') await push();
         let pushed = null; if (turso) { const tp = performance.now(); pushed = { bytes: await cloudPush(), ms: performance.now() - tp }; if (!w?.note) say(`snapshot ${id} pushed to ${turso}: ${MB(pushed.bytes)}`); }
@@ -268,6 +288,7 @@ export async function openPageState({ q, image, app = null, machine = true, log,
         return id;
       } catch (e) {
         if (e.code === 'MOVED') { await draw(); teleport.movedAway(e.lease); w?.reject(e); return null; }   // (not kept: the machine runs elsewhere)
+        if (e.base) full();   // (the snapshot it adds to is not in the file: the next one looks at all the memory)
         w?.reject(e); throw e; }
   }
 }

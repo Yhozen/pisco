@@ -41,9 +41,9 @@ t=$(now)
 input() ({ printf '%s\n' 'echo "NODE_SEES $(cat /tmp/note) X=$X in $(pwd)"; echo "written in node" > /tmp/note2; echo NODE""_SNAP'; sleep 300; })
 SW_STATE=$db SW_SNAPSHOT_ON=NODE_SNAP SW_CONSOLE=tty timeout 300 node web/run-node.mjs $img < <(input) > $d/node.txt 2>&1
 out=$(tr -d '\r' < $d/node.txt)
-grep -q '^pisco: snapshot .* chunks read' <<< "$out" || fail "Node did not go on from the page's snapshot ($d/node.txt)"
+grep -q '^pisco: snapshot .* read from the file in' <<< "$out" || fail "Node did not go on from the page's snapshot ($d/node.txt)"
 grep -q '^NODE_SEES written in the page X=page in /tmp$' <<< "$out" || fail "Node did not find the page's shell ($d/node.txt)"
-grep -q '^pisco: snapshot .* chunks of 64 KiB' <<< "$out" || fail "Node took no snapshot ($d/node.txt)"
+grep -q '^pisco: snapshot .* chunks of [0-9]* KiB' <<< "$out" || fail "Node took no snapshot ($d/node.txt)"
 echo "Node: went on from the page's snapshot, snapshotted again, in $(secs $t) ms"
 
 # 4. the page pulls Node's file and goes on from it
