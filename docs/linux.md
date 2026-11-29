@@ -697,6 +697,70 @@ halt in `default_idle`, one in busybox); with a program that draws its screen, l
   taken in timer code (or the last) goes on with `SW_CONSOLE=tty`, and the guest's uptime over 10 s is within 5 % of
   the host's.
 
+## What it took (S5): the guest's files are AgentFS files
+
+With `SW_9P=<folder>` (and a state file, `SW_STATE`), that folder of the machine's state file is the guest's too: the
+machine has a virtio-9p device tagged `state`, and Linux mounts it with `mount -t 9p -o trans=virtio,version=9p2000.L
+state /mnt`. What the guest writes there is AgentFS's own rows (`fs_inode`, `fs_dentry`, `fs_data` in 4 KiB chunks,
+`fs_symlink`, as its `SPEC.md` and `agentfs-sdk` write them), so the host reads it with AgentFS's tools, and what the
+host writes there the guest reads.
+
+- **The kernel** gains `CONFIG_NET_9P`, `CONFIG_NET_9P_VIRTIO` and `CONFIG_9P_FS`, built in.
+- **The device** (`rt/microvm-x64/p9.c`): one queue, the tag in its configuration. A request's chain is the
+  T-message in the descriptors the device reads and room for the answer in those it writes; Linux's zero-copy reads
+  and writes spread a message over more descriptors, and the device reads it as their concatenation.
+- **The server** (`web/p9.mjs`, 9P2000.L) runs where the database is, on Node's main thread. The machine's worker
+  hands it a whole message (`host_p9`) and waits on a shared word (`Atomics.wait`) until the answer is in memory. A
+  JSPI import would have done too, but the wait is simpler, and a page's worker can wait the same way. Every message
+  that writes is one transaction. A qid's path is the inode's number.
+- **No request is in flight at a snapshot.** The device answers a request inside the guest's write to its notify
+  register: `host_p9` returns with the answer before the instruction that rang the device ends. A snapshot is taken
+  only at a poll or a halt (S0), so it never falls between a request and its answer, and the queue holds only
+  requests already answered.
+- **The fids are in the module's memory**: a table of 8192 (`P9Fid`: flags, uid, inode) that the device allocates and
+  the server reads and writes. A snapshot holds them with the rest of memory. A run that goes on from it tells the
+  host where the table is again (`host_p9_open`, from `rt_restore`), and the guest's open files go on: in
+  `tests/run.sh p9` a descriptor opened before the snapshot reads its next line in the second process.
+- **The files are not in a snapshot, and an older snapshot sees them as they are now.** A snapshot holds the guest's
+  memory, its fids among it, but not the files: they are the user's, and going back to an older memory must not roll
+  them back. A machine that goes on from any snapshot finds the share as the file has it then, as a machine whose
+  share is on a network finds it after a pause. Linux's v9fs with its default `cache=none` keeps no file's data and
+  asks for its attributes each time, so it reads what is there. A fid whose file was removed meanwhile answers
+  `ESTALE`. Unkernel does the opposite for its disks (a restore refuses a disk written since): a disk is a block
+  device the guest caches, a 9P share is not.
+
+```sh
+tools/setup-agentfs.sh cli                               # out/tools/agentfs: AgentFS's command, built from its source
+SW_STATE=out/states/linux.db SW_9P=/files SW_CMDLINE="$(cat recipes/linux/cmdline) rdinit=/bin/sh" target/release/pisco run out/images/linux
+# / # mount -t devtmpfs dev /dev; mount -t 9p -o trans=virtio,version=9p2000.L state /mnt; echo hi > /mnt/hello
+out/tools/agentfs fs out/states/linux.db ls              # (after the run) files, files/hello
+out/tools/agentfs fs out/states/linux.db cat /files/hello
+```
+
+Measured in Node on this machine (4 cores, shared): writing 16 MiB of zeros to the share takes 2.3 s (7.1 MB/s;
+into the guest's tmpfs, 0.12 s), reading them back 0.59 s, and 200 small files are made in 0.39 s, about 2 ms each.
+Each 128 KiB write is one message and one transaction of 32 chunk rows. The server was also checked against QEMU's
+Linux (the same kernel, `trans=fd` over a second serial port to a TCP socket on the host): the same files, links,
+renames, appends, truncation and `df`, in 1505 messages, read back by `agentfs fs <file> cat`.
+
+`tests/run.sh p9` checks it: the guest writes a file, a folder, a symbolic link and a file of 588,895 bytes (larger
+than a message), and `agentfs fs <file> cat` reads them out of the state file. A snapshot ends the run while a
+descriptor is open on that file and a loop appends a line at a time to another; the host then writes a file into the
+state file. In a second process the guest reads the host's file, reads the next line through the descriptor it had
+open, and the loop goes on: its file holds 1 to n in order, so no write was lost or made twice across the snapshot.
+
+Not done: the page (its worker answers every 9P message with an error: the server would run on its main thread,
+where `web/browser/state.js` keeps the database), extended attributes (none), locks (always granted), and a file the
+host writes while the machine runs (the CLI and the run would both have the file open; between runs it works).
+Files the guest makes on two replicas of one file that have diverged do not collide: Turso's sync keeps the last
+push of each row, so the server numbers a new file's inode and directory entry as `web/state.mjs` numbers its own
+(S2), by the hash of the file's path (`freeRowId`; the shared folder and its parents too), not one after another as
+AgentFS does. Two devices' new files at different paths are different rows, and both are kept. What is not merged is
+one file changed on both: a file made at one path on both devices is the same rows, the last push's, and a file both
+write is kept chunk by chunk (4 KiB rows), each the last push's, so it can hold some of each device's writes. A file
+renamed on one device and made again at its old path on the other gets the next hash (`<path>#1`) there, and both
+are kept.
+
 ## Limits
 
 - In the page only programs lifted before it starts run: those of the build, and those an image carries already
@@ -742,4 +806,5 @@ halt in `default_idle`, one in busybox); with a program that draws its screen, l
 | S2 | the file synced between devices through a Turso sync server: rows numbered by what they are, snapshots a tree of branches, a lease for the handoff, a plain `.db` exported and imported ([research/state-sync.md](research/state-sync.md)) | done (this machine's server; Turso's cloud not checked) |
 | S3 | snapshots smaller and in the background: dirty pages marked by the runtime, chunks of 16 KiB, autosaves and their pruning, going back in the page without a reload | done |
 | S4 | continue anywhere: the state panel, a dropped `.db`, Teleport (a link and its QR code), the timeline, autosave; `pisco run --state`, `pisco state` | done |
+| S5 | the guest's files are AgentFS files: a folder of the state file over virtio-9p, open files kept across a snapshot | done (Node) |
 | S6 | the demo image: the same kernel, a busybox of 49 applets and sprout, a garden, in 48 MiB of RAM; a 9.5 MB module in brotli | done |

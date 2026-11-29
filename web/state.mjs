@@ -118,6 +118,13 @@ const SPACE = 2 ** 52, SPAN = 2 ** 51;
 const rowId = async (key) => SPACE + (parseInt((await sha256(enc.encode(key))).slice(0, 13), 16) % SPAN);
 const randomId = () => SPACE + Number(crypto.getRandomValues(new BigUint64Array(1))[0] >> 13n);
 const FILE_MODE = 0o100644, DIR_MODE = 0o040755, ROOT = 1;
+// a number for what is at a path, free in its table (fs_inode's ino, or fs_dentry's id): the hash of the path, or of
+// `<path>#<k>` when that one is taken, as writer numbers its files (web/p9.mjs numbers the guest's files so)
+export async function freeRowId(db, path, table = 'fs_inode', column = 'ino') {
+  const taken = db.prepare(`SELECT 1 AS one FROM ${table} WHERE ${column} = ?`);
+  let id = await rowId(path); for (let k = 1; await taken.get(id); k++) id = await rowId(`${path}#${k}`);
+  return id;
+}
 async function insertRows(db, head, row, rows, per = 64) {
   const stmt = new Map();
   for (let i = 0; i < rows.length; i += per) {
@@ -489,6 +496,12 @@ const queues = new WeakMap();
 function serial(afs, fn) { const p = (queues.get(afs) || Promise.resolve()).then(fn); queues.set(afs, p.catch(() => {})); return p; }
 // everything written so far is in the file (the host waits for this before the process ends)
 export const settled = (afs) => queues.get(afs) || Promise.resolve();
+// a folder at a path, made with its parents as a snapshot's are (numbered by their paths): its inode
+export const makeFolder = (afs, path) => serial(afs, async () => {
+  const db = afs.getDatabase(); await db.exec('BEGIN');
+  try { const ino = await (await writer(afs)).dir(`/${path.split('/').filter(Boolean).join('/')}`); await db.exec('COMMIT'); return ino; }
+  catch (e) { await db.exec('ROLLBACK').catch(() => {}); throw e; }
+});
 
 // ---- an app's saves (rt/vfs.c: store_info, store_read, store_save, store_remove) ----
 // the app's folder: its name as a single path component

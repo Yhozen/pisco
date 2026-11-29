@@ -353,6 +353,12 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   that opens it goes on from the same moment while the first says where the machine went (take back, or fork); a
   timeline scrubs through the snapshots; autosave writes 26 to 45 of the demo image's 380 chunks; `pisco run --state`
   and `pisco state` in a terminal (`tests/run.sh continue`). Not yet tried on a real phone.
+- **S5, done in Node**: the guest's files are AgentFS files
+  ([linux.md](linux.md#what-it-took-s5-the-guests-files-are-agentfs-files)): with `SW_9P=/files`, Linux mounts that
+  folder of the state file over virtio-9p, and what it writes there `agentfs fs <file> cat` reads; a file the guest
+  held open reads on in another process after a snapshot; new files are numbered by their paths, so two diverged
+  replicas keep both devices' files. 16 MiB written in 2.3 s, 200 small files in 0.39 s (`tests/run.sh p9`). The page
+  answers 9P with an error.
 - **S6, done**: the demo image (`recipes/linux-demo`, [linux.md](linux.md#the-demo-image-s6-a-slim-linux-and-a-garden)):
   the same kernel, a busybox of 49 applets and sprout, a garden that grows in the terminal, in 48 MiB of RAM
   (`run.memory`). Its module is 76.7 MB, 9.5 MB in brotli (the full image's is 209 MB); the page compiles it as it

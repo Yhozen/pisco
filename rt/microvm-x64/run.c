@@ -428,7 +428,7 @@ int main(void) {
   mc.cr0 = 0x80050033; mc.cr4 = 0x20; mc.efer = 0xD01; mc.cpl = 0; mc.seg[S_CS] = 0x08; mc.seg[S_SS] = mc.seg[S_DS] = mc.seg[S_ES] = 0x10;
   mc.apic_base = 0xFEE00900; mc.pat = 0x0007040600070406ull;
   load(rt_modules[0].name);
-  virtio_init(); net_init();
+  virtio_init(); net_init(); p9_init();
   boot_params();
   console_init(); mc_paced = machine_paced();
   Cpu *c = &cpu; c->mxcsr = 0x1F80; c->fcw = 0x037F;

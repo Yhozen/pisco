@@ -14,7 +14,7 @@ module's functions, memory and table ([web/side.mjs](../../web/side.mjs)).
 
 ## `host` functions
 
-35 functions, by the runtime that imports them (a module imports only its base's).
+37 functions, by the runtime that imports them (a module imports only its base's).
 
 | Function | Signature (C) | Imported by | Means |
 |---|---|---|---|
@@ -34,6 +34,8 @@ module's functions, memory and table ([web/side.mjs](../../web/side.mjs)).
 | `net_open` | `void host_net_open(u32 ring)` | microvm-x64 | the host writes frames for the guest there |
 | `net_send` | `void host_net_send(u32 frame, u32 len)` | microvm-x64 | a frame the guest sends |
 | `now_us` | `double host_now_us(void)` | core | the host's clock, in microseconds |
+| `p9` | `u32 host_p9(u32 req, u32 len, u32 reply, u32 cap)` | microvm-x64 | a 9P2000.L T-message -> its R-message at reply (at most cap bytes), answered before it returns: its length |
+| `p9_open` | `void host_p9_open(u32 fids, u32 n, u32 msize)` | microvm-x64 | the 9P share: its fid table (n P9Fid: flags, uid, inode) and largest message; again after a restore |
 | `pipe_new` | `s32 host_pipe_new(void)` | linux-x64 | a pipe with one end of each kind |
 | `pipe_poll` | `u32 host_pipe_poll(s32 id, u32 end)` | linux-x64 | 1 when a read or write would not wait |
 | `pipe_read` | `s32 host_pipe_read(s32 id, u32 dst, u32 n)` | linux-x64 | waits for bytes; 0 when no writer is left |
@@ -75,6 +77,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 
 | Variable | Kind | Means |
 |---|---|---|
+| `SW_9P` | run | the machine, with a state file (Node's SW_STATE, the page's): this folder of the file (`/files`) shared with the guest, a virtio-9p device tagged `state` (9P2000.L; web/p9.mjs serves it) |
 | `SW_ARGV0` | process | the first argument of the program an execve starts |
 | `SW_AUDIO_WAV` | debug | write what the mixer mixes to this WAV file |
 | `SW_AUTOSAVE` | run | Node, with SW_STATE: a snapshot every this many seconds while the machine runs, kept as an autosave (the page: `&autosave=`, 15 by default there) |

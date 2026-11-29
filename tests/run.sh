@@ -68,6 +68,8 @@
 #   demo     tests/demo.sh: the demo image (recipes/linux-demo), when it is built into out/images/linux-demo: its /init
 #            draws 12 frames of sprout's garden and the machine ends; the first and the last frame, as text, must be
 #            fixtures/linux-sprout/expected.txt
+#   p9       tests/p9.sh: a folder of the machine's state file (an AgentFS database) mounted by Linux over virtio-9p:
+#            what the guest writes AgentFS reads, what the host writes the guest reads, across a snapshot
 #   changelog  tools/changelog.mjs: every entry in changelog/ (the changelog on GitHub Pages) is well formed
 #   chrome   hello, threads and cxx again in headless Chrome (WebGPU on SwiftShader), the 32-bit apps and linux-hello
 #   nd       Narbacular Drop, when the installed game is there (ND: its folder; default: the oracle's prefix):
@@ -448,6 +450,7 @@ for s in ${*:-build layout spec store node bench win32 linux microvm avx ffp glf
   snapshot) if [ -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then LINES_SHOWN=2 step snapshot tests/snapshot.sh; else echo "skip  snapshot: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"; fi ;;
   saves)  if [ -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then LINES_SHOWN=4 step saves tests/saves.sh; else echo "skip  saves: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"; fi ;;
   continue) if [ -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ] && [ -f out/images/linux/index.json ] && command -v google-chrome > /dev/null; then LINES_SHOWN=4 step continue tests/continue.sh; else echo "skip  continue: it needs the AgentFS SDK (tools/setup-agentfs.sh), the Linux image (pisco build recipes/linux) and google-chrome"; fi ;;
+  p9)     if [ -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then LINES_SHOWN=2 step p9 tests/p9.sh; else echo "skip  p9: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"; fi ;;
   chrome) LINES_SHOWN=6 step chrome chrome ;;
   nd)     if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=3 step nd nd; else echo "skip  nd: the game is not installed (ND=$ND)"; fi ;;
   ffp)    if command -v naga > /dev/null; then step ffp tests/gfx/d3d9-ffp.sh; else echo "skip  ffp: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;

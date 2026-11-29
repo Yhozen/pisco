@@ -48,6 +48,7 @@ const SW = {
   SW_STATE_URL: ['run', 'Node, with SW_STATE: a database on a Turso sync server (Turso\'s cloud, or tools/setup-turso.sh\'s) the file is a replica of: pulled first, pushed after each snapshot or save; a file that is not a replica yet is imported into one'],
   SW_STATE_FORK: ['run', 'Node, with SW_STATE: `1`, go on from this device\'s own head on a branch of its own, leaving the machine\'s lease where it is'],
   SW_STATE_DEVICE: ['run', 'Node, with SW_STATE: this device\'s name in the file (its head, machine:head:<device>; default: this machine\'s name and a hash of the file\'s path)'],
+  SW_9P: ['run', 'the machine, with a state file (Node\'s SW_STATE, the page\'s): this folder of the file (`/files`) shared with the guest, a virtio-9p device tagged `state` (9P2000.L; web/p9.mjs serves it)'],
   SW_STATE_TOKEN: ['run', 'Node, with SW_STATE_URL: its auth token'],
   SW_AUTOSAVE: ['run', 'Node, with SW_STATE: a snapshot every this many seconds while the machine runs, kept as an autosave (the page: `&autosave=`, 15 by default there)'],
   SW_AUTOSAVE_KEEP: ['run', 'Node, with SW_AUTOSAVE: how many autosaves stay (default 30; older ones and the chunks only they held go; the page: `&autosave_keep=`)'],

@@ -54,7 +54,7 @@ void apic_tsc_deadline(u64 v); u64 apic_tsc_deadline_get(void);
 u32 ioapic_read(u32 off); void ioapic_write(u32 off, u32 v);
 void ioapic_line(int pin, int level);   // a device's interrupt line, high or low
 
-// ---- virtio's devices on its MMIO transport (virtio.c): the block device (virtio.c), the network device (net.c) ----
+// ---- virtio's devices on its MMIO transport (virtio.c): the block device (virtio.c), the network device (net.c), 9P (p9.c) ----
 typedef struct { u32 num, ready; u64 desc, avail, used; u16 last; } VQueue;
 typedef struct { u64 addr; u32 len; u16 flags, next; } VDesc;   // (flags: 1 next, 2 the device writes it)
 typedef struct VDev {
@@ -76,6 +76,8 @@ void net_init(void);                      // the network device, with SW_NET
 void net_poll(void);                      // frames that arrived: into the driver's buffers
 int net_present(void);
 volatile u32 *net_bell(void);           // what an idle machine waits on with a network (0: none)
+void p9_init(void);                       // the 9P device, with SW_9P: a folder of the state file (web/p9.mjs serves it)
+void p9_restored(void);                   // a snapshot goes on: the host told where the fids are
 
 // ---- devices (devices.c) ----
 void uart_flush(void);

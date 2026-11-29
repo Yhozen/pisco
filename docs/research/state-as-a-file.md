@@ -112,9 +112,9 @@ What is outside memory, and what is done about it:
 
 ## What was not done
 
-- **The guest's own files in AgentFS.** The machine's disk and tmpfs live in its memory, in the snapshot's chunks, not
-  as AgentFS files. A virtio-9p (or virtio-fs) device whose files are AgentFS's would let the guest mount the database
-  and `agentfs mount` show the same tree on the host.
+- **The guest's own files in AgentFS**, done since in Node (S5, [linux.md](../linux.md#what-it-took-s5-the-guests-files-are-agentfs-files)):
+  a virtio-9p device whose files are AgentFS's rows, a folder of the state file the guest mounts. The machine's disk
+  and tmpfs still live in its memory, in the snapshot's chunks.
 - **The other runtimes' running state.** What a Windows or console app saves (`store_save`) is now AgentFS files in
   the same state file, under `/saves/<app>/` (S1, [game-state.md](game-state.md)). A snapshot of a running game is
   not done: it would also need its GPU's state, which lives in the host's back end and not in memory.

@@ -78,6 +78,7 @@ __attribute__((export_name("rt_restore"))) void rt_restore(u64 pc) {
   if (console) console->eof = 0;
   apic_clock_restored();
   if (console) host_console_open((u32)(uptr)console);
+  p9_restored();
   if (mc_trace) rt_log("machine: a snapshot goes on at 0x%llx, the clock at %llu ns", pc, mc.now);
   machine_restart(pc);
 }

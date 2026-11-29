@@ -6,6 +6,7 @@ import { loadSide } from '../side.mjs';
 import { driveName } from '../image.mjs';
 import { processImports } from '../kernel.mjs';
 import { snapshotter, restoreMemory, CHUNK } from '../state.mjs';
+import { p9Refuse } from '../p9.mjs';
 const bus = new BroadcastChannel(self.name || 'pisco');   // (the page's channel: main.js names each worker after it)
 bus.onmessage = (e) => { if (e.data.stop) close(); };
 const kinds = ['trap', 'instruction not lifted', 'import not implemented', 'indirect call to unknown code', 'image does not fit', 'fatal'];
@@ -138,6 +139,9 @@ function run(d) {
     // (a network needs a host that terminates its frames: Node only for now, web/net-node.mjs)
     host.net_open = () => bus.postMessage({ out: 'pisco: no network in the page yet (SW_NET is for Node)\n' });
     host.net_send = () => {};
+    // a 9P share of the state file (rt/microvm-x64/p9.c, SW_9P): Node only for now (web/p9.mjs); here every message fails
+    host.p9_open = () => bus.postMessage({ out: 'pisco: no 9P share in the page yet (SW_9P is for Node)\n' });
+    host.p9 = (req, len, reply) => p9Refuse(memory, req >>> 0, reply >>> 0);
     // a snapshot (rt/microvm-x64/snapshot.c): the memory copied here, kept by the page (web/browser/state.js)
     snap = snapshotter(memory, () => instance.exports, { chunk: env.SW_SNAPSHOT_CHUNK ? env.SW_SNAPSHOT_CHUNK * 1024 : CHUNK });
     host.snapshot = (pc) => {
