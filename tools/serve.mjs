@@ -8,6 +8,7 @@
 // is saved as <dir>/<name>.png.
 // An extra dir that is an app image (web/image.mjs) is served as it is (index.json, blobs/...), and its C: drive, the
 // file layers stacked, below /files/<n>/c/ (with ?stat and ?list as for a folder).
+// With --home <path>, GET / is sent there (a preview behind a sign-in comes back to /: the link it was opened with).
 // With --states <dir>, /state/<name> is a machine's state file there (web/state.mjs): GET it, PUT it (the page pushes
 // the state it keeps in OPFS, and pulls one Node made: a stand-in for Turso's cloud). /npm/ is out/npm (the AgentFS SDK
 // bundled for the page: docs/linux.md, snapshots).
@@ -21,6 +22,7 @@ import http from 'node:http'; import https from 'node:https'; import fs from 'no
 const argv = process.argv.slice(2);
 const ci = argv.indexOf('--capture'); const captureOut = ci >= 0 ? argv.splice(ci, 2)[1] : null;
 const si = argv.indexOf('--shots'); const shotsDir = si >= 0 ? argv.splice(si, 2)[1] : null;
+const hoi = argv.indexOf('--home'); const home = hoi >= 0 ? argv.splice(hoi, 2)[1] : null;   // (GET / goes there: a preview's sign-in comes back to /)
 const sti = argv.indexOf('--states'); const statesDir = sti >= 0 ? path.resolve(argv.splice(sti, 2)[1]) : null;
 const syi = argv.indexOf('--sync'); const syncArg = syi >= 0 ? argv.splice(syi, 2)[1] : null;
 let syncUp = null;   // the sync server's URL, which /sync/ goes to
@@ -135,6 +137,7 @@ const imageOf = (n) => { if (!images.has(n)) images.set(n, isImageDir(extra[n]).
 http.createServer(async (req, res) => {
   let p = decodeURIComponent(new URL(req.url, 'http://x').pathname), base = root;
   const head = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin', 'Content-Type': 'text/plain' };
+  if (home && p === '/' && (req.method === 'GET' || req.method === 'HEAD')) { res.writeHead(302, { ...head, Location: home }).end(); return; }
   if (req.method === 'POST' && p.startsWith('/capture/')) {
     const parts = []; req.on('data', (d) => parts.push(d));
     req.on('end', async () => {
@@ -199,9 +202,14 @@ http.createServer(async (req, res) => {
   if (query === '?exec') { fs.stat(file, (err, st) => res.writeHead(200, head).end(err || st.isDirectory() ? '-1' : st.mode & 0o100 ? '1' : '0')); return; }
   if (query === '?list') { fs.readdir(file, { withFileTypes: true }, (err, es) => { if (err) res.writeHead(404, head).end(); else res.writeHead(200, head).end(es.map((e) => e.name + (e.isDirectory() ? '/' : '') + '\n').join('')); }); return; }
   if (/\/blobs\/sha256\/[0-9a-f]{64}$/.test(file)) { serveBlob(req, res, file, head); return; }
-  fs.stat(file, (err, st) => {
+  fs.stat(file, async (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404, head).end(); return; }
-    res.writeHead(200, { ...head, 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Content-Length': st.size });
-    fs.createReadStream(file).pipe(res);
+    // a large file (the page's AgentFS bundle: 16 MB, 4 brotli) compressed when the browser takes it, once for its
+    // path, size and time
+    const accept = req.headers['accept-encoding'] || '', enc = st.size >= 65536 ? (/\bbr\b/.test(accept) ? 'br' : /\bgzip\b/.test(accept) ? 'gzip' : null) : null;
+    let send = file, h = { ...head, 'Content-Type': types[path.extname(file)] || 'application/octet-stream' };
+    if (enc) { try { send = await compressedBlob(file, crypto.createHash('sha256').update(`${file}:${st.size}:${st.mtimeMs}`).digest('hex'), enc === 'br'); h = { ...h, 'Content-Encoding': enc, Vary: 'Accept-Encoding' }; } catch (e) { console.error(`serve: ${e.message}`); } }
+    res.writeHead(200, { ...h, 'Content-Length': fs.statSync(send).size });
+    if (req.method === 'HEAD') res.end(); else fs.createReadStream(send).pipe(res);
   });
 }).listen(+port, '127.0.0.1');

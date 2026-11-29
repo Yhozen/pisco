@@ -19,9 +19,11 @@ import { startBackend } from '../gpu/backend.js';
 import { fetchImage, blobPath } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
 import { openPageState } from './state.js';
+import { problems, sharedMemory, explain, isolate } from './support.js';
 const q = new URLSearchParams(location.search);
 const status = document.getElementById('status'), out = document.getElementById('out'), canvas = document.getElementById('screen');
-const bus = new BroadcastChannel('pisco');
+// the page's own channel with its workers (each worker is told its name): two tabs of one origin do not hear each other
+const busName = `pisco-${crypto.getRandomValues(new Uint32Array(1))[0].toString(16)}`, bus = new BroadcastChannel(busName);
 const workers = [];
 let line = '';
 const POOL = 32; // guest threads come from workers the page starts ahead of time (see worker.js)
@@ -116,7 +118,7 @@ function render() {
   });
 }
 const log = (s) => { console.log(s); print(s + '\n'); };
-const startPooled = (slot) => { const w = new Worker('worker.js', { type: 'module' }); workers.push(w); w.postMessage({ ...boot, pool: { ctl, slot } }); };
+const startPooled = (slot) => { const w = new Worker('worker.js', { type: 'module', name: busName }); workers.push(w); w.postMessage({ ...boot, pool: { ctl, slot } }); };
 const capture = q.get('capture') === '1', hashFrames = q.get('hash') === '1', clockStep = +(q.get('SW_CLOCK') || 0), probe = q.get('probe');
 const post = (path, body, headers = {}) => fetch(path, { method: 'POST', body, headers }).catch(() => {});
 
@@ -277,7 +279,7 @@ bus.onmessage = (e) => {
   const m = e.data;
   if (m.out !== undefined) {
     if (!firstOut) { firstOut = true; console.log(`console: first output ${Math.round(performance.now())} ms after the page started`); }
-    print(m.out); line += m.out;
+    print(m.out); line += m.out; stateUI?.output();
     screen = (screen + m.out).slice(-65536);
     if (snapshotOn && screen.includes(snapshotOn) && requestSnapshot()) snapshotOn = null;
     const parts = line.split('\n'); line = parts.pop(); for (const l of parts) console.log(l);
@@ -306,7 +308,9 @@ bus.onmessage = (e) => {
       .then(() => { console.log(`pisco exit ${m.exit}`); bus.postMessage({ stop: true }); });
   }
 };
-if (!crossOriginIsolated) { status.textContent = 'not cross-origin isolated: shared memory is unavailable'; console.log('pisco exit 125'); }
+if (await isolate()) await new Promise(() => {});   // (loaded again under web/browser/coi-sw.js)
+const missing = problems({ jspi: false });   // (JSPI is asked of a machine only, below)
+if (missing.length) { status.textContent = missing.join('; '); explain(missing); console.log(`pisco: ${missing.join('; ')}`); console.log('pisco exit 125'); }
 else {
   // the image is fetched and compiled while the GPU starts (a software GPU takes seconds to)
   const t0 = performance.now(); let t1 = 0;
@@ -332,7 +336,8 @@ else {
   const lifted = new Map(await liftedP);
   if (image) { drive = image.drive; folder = image.settings.folder; dir = drive + folder.split('/').map(encodeURIComponent).join('/') + '/'; console.log(`image: ${image.settings.name} (manifest ${image.digest})`); }
   else dir = new URL(q.get('exe'), location.href).href.replace(/[^/]*$/, ''); // the app's folder
-  memory = new WebAssembly.Memory({ initial: 1024, maximum: 65536, shared: true });
+  const machine = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_co_entry');
+  if (machine && problems().length) { const p = problems(); explain(p); console.log(`pisco: ${p.join('; ')}`); console.log('pisco exit 125'); throw new Error(p[0]); }
   const tids = new Int32Array(new SharedArrayBuffer(4)); tids[0] = 1;
   const given = (q.get('args') || '').split(' ').filter(Boolean), args = given.length || !image ? given : image.settings.args;   // (arguments given replace the image's)
   status.textContent = 'running';
@@ -350,8 +355,7 @@ else {
   if (env.SW_CONSOLE === undefined) env.SW_CONSOLE = 'tty';   // a machine's console: someone may type (rt/microvm-x64)
   let store = [];
   // an app that is not a machine, with &state: its saves in the state file, by its name (the files of OPFS's folder
-  // copied in the first time); otherwise in OPFS's folder
-  const machine = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_snapshot_word');
+  // copied in the first time); otherwise in OPFS's folder (machine, above: a machine's app, which has snapshots instead)
   const appName = image ? image.settings.name : new URL(q.get('exe'), location.href).pathname.replace(/^.*\//, '').replace(/\.[^.]*$/, '').toLowerCase();
   const storeKey = image ? `image:${image.settings.name}` : new URL(q.get('exe'), location.href).pathname;
   if (!machine && q.get('state') && q.get('state') !== '0') {
@@ -375,18 +379,24 @@ else {
   let restore = null;
   if (image && machine && q.get('state') !== '0') {
     try {
-      stateUI = await openPageState({ q, image, app: image.settings.name, log: (s) => console.log(s), request: requestSnapshot });
+      stateUI = await openPageState({ q, image, app: image.settings.name, log: (s) => console.log(s), request: requestSnapshot, stop: () => { for (const w of workers) w.terminate(); status.textContent = 'stopped: the machine went on elsewhere'; } });
       restore = await stateUI.restore();
       if (restore) { screen = restore.screen || ''; print(screen); status.textContent = `going on from snapshot ${restore.id} (taken by ${restore.from})`; }
     } catch (e) { log(`state: ${e.message} (no snapshots in this run)`); stateUI = null; }
   }
+  // the memory: a machine's as large as its RAM (SW_MEMORY, MiB; 256 by default) and the runtime's own heap, or a
+  // snapshot's; other apps up to 4 GiB. A phone may refuse a large maximum: the largest it gives, down to what is needed
+  const need = machine ? Math.max(((+env.SW_MEMORY || 256) + 256) * 16, restore?.pages || 0) : 1024;
+  const made = sharedMemory(1024, machine ? [need, Math.ceil(need * 1.5 / 1024) * 1024] : [65536, 32768, 16384]);
+  memory = made.memory;
+  console.log(`memory: shared, up to ${made.maximum >> 4} MiB${made.refused.length ? ` (refused: ${made.refused.join('; ')})` : ''}`);
   boot = { module, memory, dir, drive, folder, tids, args, env, store, t0: performance.timeOrigin, kernel, programs, side, lifted };
   // (a machine's app runs on one CPU and starts no threads: no pool, whose workers cost memory: tens of MB a phone lacks)
   if (image?.config.os !== 'microvm') for (let i = 0; i < POOL; i++) startPooled(i);
   const compiled = new Map();
   const moduleOf = (digest) => { if (!compiled.has(digest)) compiled.set(digest, fetch(image.url + blobPath(digest)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b))); return compiled.get(digest); };
   const startProcess = (data) => {
-    const w = new Worker('worker.js', { type: 'module' }); workers.push(w);
+    const w = new Worker('worker.js', { type: 'module', name: busName }); workers.push(w);
     w.onmessage = async (e) => {
       const m = e.data, one = () => new Int32Array(new SharedArrayBuffer(4)).fill(1);
       if (m.snapshotWord !== undefined) snapWord = m.snapshotWord;

@@ -439,6 +439,77 @@ protocol, its conflicts and the measurements: [research/state-sync.md](research/
 `tests/run.sh sync` checks it: two replicas in Node, the test kernel snapshotted on one device and gone on from on
 another, and the page's replica in headless Chrome.
 
+## Continue anywhere: one file, opened where you are
+
+What S0 makes possible, as a user meets it: a machine left in one place is opened in another and goes on.
+
+- **The page.** Its panel (`web/browser/state.js`) says which file the page keeps (`pisco-<name>.db` in OPFS), how
+  big it is, which app and image it belongs to, its snapshots, and what this run did: went on from a snapshot (which,
+  by which host) or booted. The snapshots are a tree: each one's parent is the snapshot its run went on from, or that
+  run's previous snapshot, and a run that booted starts a new root, so going back to an old snapshot and taking another
+  makes a branch. "Continue from the last" and "Start over" are the two ways to load the page again; a click on a
+  snapshot goes on from that one. A reload always goes on from the file's last snapshot: `&fresh`, `&at`, `&pull` and
+  `&state_url` are used once and dropped from the address bar.
+- **A file dropped on the page** (or "Open…") is read first from a copy in OPFS and described: its name, size, app,
+  image, how many snapshots, the last one's time and host. A file of another image is refused, as is a file that is not
+  a state file. "Continue from it" puts it in place of the page's own file, which is kept as `<file>.previous`.
+- **Teleport** (`web/browser/teleport.js`): a click takes a snapshot, stops the machine, puts the file where another
+  device fetches it and shows a link and its QR code, with the bytes and the seconds it took. The page that opens the
+  link goes on from that snapshot and takes the machine's lease (web/state.mjs, `claimLease`); its toast says the
+  bytes fetched and the seconds from the click to its first output, stage by stage. The first page then says "moved to
+  <device>", with **Take back** (the holder snapshots and hands over; this page goes on from there) and **Fork here**
+  (this page goes on from its own last snapshot on a branch of its own). Without `&turso` the file and a small lease
+  record are the server's (`/state/room-<id>.db`, `/state/room-<id>.json`); with `&turso=<a sync server's URL>` they
+  are the replica and its key-value store.
+- **A link to a fixed snapshot**: `?image=<the image>&state_url=<a state file's URL>` fetches that file and goes on
+  from it on any device, every time it is opened (a reload goes on from where the page got to). `tools/serve.mjs --home
+  <that link>` sends `/` there, for a preview whose sign-in comes back to `/`.
+- **Autosave**: a snapshot every `&autosave=<seconds>` (default 15) while the page is seen, and one when it is
+  hidden, so a tab closed and opened again goes on. Only changed chunks are written: 26 to 45 of 380 for the demo
+  image, 0.3 to 0.5 s.
+- **The timeline** (`web/browser/timeline.js`): every snapshot along the bottom of the page, each branch a colour.
+  Dragging shows the console as it was at each snapshot (the screen kept with it); letting go goes on from there.
+  "Fork into a new tab" copies the file under another name (two tabs cannot hold one file in OPFS) and goes on from
+  the snapshot under the handle there.
+- **What the browser must have** is asked first (`web/browser/support.js`) and said plainly when it is missing: a
+  secure context, cross-origin isolation, SharedArrayBuffer and, for a machine, JSPI. The machine's shared memory asks
+  for its RAM (`SW_MEMORY`, 256 MiB by default) and 256 MiB more, 768 MiB at most, not 4 GiB: a phone may refuse a
+  large maximum.
+- **The terminal**: `pisco run <image> --state <file | a sync server's URL>` goes on from where the machine is (the
+  lease's head, else the newest branch; `--at <id>`: another; `--fresh`: boot), and Ctrl-] keeps the machine in the
+  file and ends the run. `pisco state <file>` prints the tree.
+
+```sh
+target/release/pisco run out/images/linux --state out/states/pisco-linux.db -- # Ctrl-] keeps it; the same again goes on
+target/release/pisco state out/states/pisco-linux.db
+  out/states/pisco-linux.db: 9.0 MiB, the state of linux (sha256:…), 2 snapshots
+    ● 20261128T…-1f05c6  2026-11-28 20:31:02 UTC  Chromium on Linux x86_64  76.9 MiB of memory
+  * └ 20261128T…-4d5067  2026-11-28 20:32:40 UTC  node v24.22.2 on linux  77.0 MiB of memory
+node tools/serve.mjs 8000 web out/images/linux --states out/states
+# http://127.0.0.1:8000/browser/index.html?image=/files/0/&state_url=/state/pisco-linux.db : that file, then on
+```
+
+`tests/run.sh continue` (`tests/continue.sh`) checks the round trip in headless Chrome and Node: the page boots Linux,
+a shell writes a file in its tmpfs and sets a variable, the page snapshots it and pushes the file; Chrome started again
+with the same profile goes on from OPFS; Node goes on from the pushed file, finds the file, the variable and the
+working folder, writes a second file and snapshots; the page pulls that and finds both files.
+
+What a real deployment would serve is three things, and only the third is new:
+
+| What | Here | A deployment |
+|---|---|---|
+| the page | `tools/serve.mjs`, 127.0.0.1 | any static host with HTTPS and the cross-origin isolation headers (COOP, COEP) |
+| the image | `/files/0/`, an OCI layout | the same layout on a static host or a CDN; a registry only if it answers the page's cross-origin requests (CORS) |
+| the state | `/state/<file>`, a folder, no authentication | an object store: the page uploads to a signed URL and the link carries a signed, expiring URL to read it; or Turso's cloud (`&turso=`), where the link names the database and the token travels apart |
+
+- **The link is a secret.** The file is the whole machine's memory: whatever was typed, a password too, is in it.
+  Anyone with the link has the machine.
+- **A phone needs HTTPS.** Shared memory needs cross-origin isolation, and that needs a secure context: a page at
+  `http://<a LAN address>` has neither, so the QR code reaches a phone only through HTTPS (a deployment, or a tunnel).
+  The browser also needs JSPI (Chrome 137 and later, on Android too); Safari has none yet.
+- **The file must be of the same image**, checked by its digest: an image rebuilt with other code cannot go on from
+  it. A share link therefore names the image by URL, and a deployment keeps old images as long as their states live.
+
 ## The demo image (S6): a slim Linux and a garden
 
 `recipes/linux-demo` is the image the demo video shows: the same kernel, a busybox with 49 applets, and sprout
@@ -546,4 +617,5 @@ same time since boot.
 | S0 | the machine's state as one file: a running Linux snapshotted into an AgentFS database and gone on from it in another process, Node or the page | done (a proof of concept) |
 | S1 | an app's saves in the same file: what a Windows or console app keeps, as AgentFS files under `/saves/<app>/` ([research/game-state.md](research/game-state.md)) | done |
 | S2 | the file synced between devices through a Turso sync server: rows numbered by what they are, snapshots a tree of branches, a lease for the handoff, a plain `.db` exported and imported ([research/state-sync.md](research/state-sync.md)) | done (this machine's server; Turso's cloud not checked) |
+| S4 | continue anywhere: the state panel, a dropped `.db`, Teleport (a link and its QR code), the timeline, autosave; `pisco run --state`, `pisco state` | done |
 | S6 | the demo image: the same kernel, a busybox of 49 applets and sprout, a garden, in 48 MiB of RAM; a 9.5 MB module in brotli | done |

@@ -341,6 +341,12 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   devices that go on from one snapshot make two branches, both kept; a lease hands the machine over; a replica exports
   to one plain `.db` and imports back. A second snapshot with 3 of 64 chunks changed pushes 59 KiB, the first 987 KiB
   (`tests/run.sh sync`). Turso's cloud itself is not checked.
+- **S4, done in headless Chrome and Node**: continue anywhere
+  ([linux.md](linux.md#continue-anywhere-one-file-opened-where-you-are)): the page's state panel says what the file
+  is and takes a `.db` dropped on it; Teleport snapshots the machine and shows a link and its QR code, and the page
+  that opens it goes on from the same moment while the first says where the machine went (take back, or fork); a
+  timeline scrubs through the snapshots; autosave writes 26 to 45 of the demo image's 380 chunks; `pisco run --state`
+  and `pisco state` in a terminal (`tests/run.sh continue`). Not yet tried on a real phone.
 - **S6, done**: the demo image (`recipes/linux-demo`, [linux.md](linux.md#the-demo-image-s6-a-slim-linux-and-a-garden)):
   the same kernel, a busybox of 49 applets and sprout, a garden that grows in the terminal, in 48 MiB of RAM
   (`run.memory`). Its module is 76.7 MB, 9.5 MB in brotli (the full image's is 209 MB); the page compiles it as it

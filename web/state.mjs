@@ -309,6 +309,16 @@ export const SYNC_TABLES = ['turso_cdc', 'turso_cdc_version', 'turso_sync_last_c
 export async function stripSync(db) {
   for (const t of SYNC_TABLES) await db.exec(`DROP TABLE IF EXISTS "${t}"`);
 }
+
+// the snapshots as a tree, by their parents, as rows [snapshot, depth]: oldest first; each boot's first snapshot at
+// depth 0, the newest child of a snapshot below it at its depth, older branches indented one more
+export function snapshotTree(list) {
+  const ids = new Set(list.map((s) => s.id)), kids = new Map(), rows = [];
+  for (const s of list) { const p = ids.has(s.parent) ? s.parent : null; if (!kids.has(p)) kids.set(p, []); kids.get(p).push(s); }
+  const walk = (s, depth) => { rows.push([s, depth]); const k = kids.get(s.id) || []; k.forEach((c, i) => walk(c, depth + (i < k.length - 1 ? 1 : 0))); };
+  for (const r of kids.get(null) || []) walk(r, 0);
+  return rows;
+}
 export { exists };
 
 // One write at a time on a file (a snapshot and a save each run in a transaction of their own, on one connection)

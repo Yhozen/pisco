@@ -51,7 +51,7 @@ else n=2; echo "no gcc for the test kernel: no machine in the shared file"; fi
 if command -v google-chrome > /dev/null; then
   STATES=$d/states PAGE='state=1&pull=1&push=1' TIMEOUT=180 node tools/run-chrome.mjs $d/wasm/app.wasm $d/game/saves.exe > $d/chrome.txt 2>&1
   line=$(grep '^saves: run' $d/chrome.txt | head -1); n=$((n + 1)); want $n "$line"
-  grep -q "^state: pushed pisco-saves.db" $d/chrome.txt || fail "the page did not push the file back ($d/chrome.txt)"
+  grep -q "^state: pushed .*pisco-saves.db" $d/chrome.txt || fail "the page did not push the file back ($d/chrome.txt)"
   n=$((n + 1)); want $n "$(SW_STATE=$db run)"
   echo "Chrome: the page pulled $db, its run was $((n - 1)), it pushed the file back, and Node's next run was $n"
 else echo "no google-chrome: the page not checked"; fi

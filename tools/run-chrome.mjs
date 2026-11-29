@@ -14,8 +14,10 @@
 //   there (OPFS: what apps stored) and use it again next time, with PORT=<n> for the same origin (OPFS is per origin);
 //   SCREENSHOT=<out.png> the page as it is when the app ends (an app that prints: its text, in the page's colours);
 //   TYPE=<text> typed into the page as key presses after TYPE_AT seconds (default 5), a newline as Enter (a machine's
-//   console, rt/microvm-x64), and TYPE2 after TYPE2_AT (default 10); STATES=<folder> the server keeps machines' state files there (tools/serve.mjs --states,
-//   web/browser/state.js); END_ON=<regex> end (and take SCREENSHOT) when a line of the page's console matches it
+//   console, rt/microvm-x64), or TYPE_AT seconds after the first line of the page's console that matches TYPE_ON=<regex>
+//   (default then 1), and TYPE2 after TYPE2_AT (default 10); and then EVAL=<expression> evaluated in the page (a click, a file dropped); STATES=<folder> the
+//   server keeps machines' state files there (tools/serve.mjs --states, web/browser/state.js); END_ON=<regex> end (and
+//   take SCREENSHOT) when a line of the page's console matches it
 import { spawn } from 'node:child_process'; import path from 'node:path'; import fs from 'node:fs'; import os from 'node:os';
 import { sessionEnv, sessionSteps } from '../web/session.mjs';
 import { isImageDir } from '../web/image.mjs';
@@ -56,12 +58,19 @@ let targets;
 for (let i = 0; i < 100 && !targets; i++) { await new Promise((r) => setTimeout(r, 200)); try { targets = await (await fetch(`http://127.0.0.1:${dbg}/json`)).json(); } catch {} }
 const page = targets.find((t) => t.type === 'page');
 const ws = new WebSocket(page.webSocketDebuggerUrl);
+const typing = process.env.TYPE || process.env.EVAL;
+let typeOn = typing && process.env.TYPE_ON ? new RegExp(process.env.TYPE_ON) : null;
+const type = () => { for (const ch of (process.env.TYPE || '').replace(/\\n/g, '\n')) {
+  const key = ch === '\n' ? 'Enter' : ch, text = ch === '\n' ? '\r' : ch;
+  send('Input.dispatchKeyEvent', { type: 'keyDown', key, text }); send('Input.dispatchKeyEvent', { type: 'keyUp', key });
+} if (process.env.EVAL) send('Runtime.evaluate', { expression: process.env.EVAL, awaitPromise: true }); };
 let id = 0, url = '', shotId = 0, textId = 0, exitCode = 0; const send = (method, params = {}) => ws.send(JSON.stringify({ id: ++id, method, params }));
 ws.onmessage = (e) => {
   const m = JSON.parse(e.data);
   if (m.method === 'Runtime.consoleAPICalled') {
     const s = m.params.args.map((a) => a.value ?? a.description ?? '').join(' ');
     const x = s.match(/^pisco exit (-?\d+)$/) || (process.env.END_ON && new RegExp(process.env.END_ON).test(s) && (console.log(s), [s, '0']));
+    if (typeOn && typeOn.test(s)) { typeOn = null; setTimeout(type, +(process.env.TYPE_AT || 1) * 1000); }
     if (x && process.env.SCREENSHOT) { shotId = ++id; exitCode = +x[1]; ws.send(JSON.stringify({ id: shotId, method: 'Page.captureScreenshot', params: { format: 'png', captureBeyondViewport: true } })); }
     else if (x) done(+x[1]); else console.log(s);
   }
@@ -74,12 +83,8 @@ ws.onopen = () => {
   url = `http://127.0.0.1:${port}/browser/index.html?${image ? 'image=/files/0/' : `wasm=/files/0/${path.basename(wasm)}&exe=/files/1/${path.basename(exe)}`}&args=${encodeURIComponent(args.join(' '))}${process.env.SW_TRACE ? `&trace=${process.env.SW_TRACE}` : ''}${capture ? '&capture=1' : ''}${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}`;
   send('Page.navigate', { url });
   if (process.env.KEYS) setTimeout(() => send('Runtime.evaluate', { expression: `window.swKeys && window.swKeys(${process.env.KEYS})` }), 3000);
-  const type = (t) => { for (const ch of t.replace(/\\n/g, '\n')) {
-    const key = ch === '\n' ? 'Enter' : ch, text = ch === '\n' ? '\r' : ch;
-    send('Input.dispatchKeyEvent', { type: 'keyDown', key, text }); send('Input.dispatchKeyEvent', { type: 'keyUp', key });
-  } };
-  if (process.env.TYPE) setTimeout(() => type(process.env.TYPE), +(process.env.TYPE_AT || 5) * 1000);
-  if (process.env.TYPE2) setTimeout(() => type(process.env.TYPE2), +(process.env.TYPE2_AT || 10) * 1000);
+  if (typing && !typeOn) setTimeout(type, +(process.env.TYPE_AT || 5) * 1000);
+  if (process.env.TYPE2) setTimeout(() => { for (const ch of process.env.TYPE2.replace(/\\n/g, '\n')) { const key = ch === '\n' ? 'Enter' : ch, text = ch === '\n' ? '\r' : ch; send('Input.dispatchKeyEvent', { type: 'keyDown', key, text }); send('Input.dispatchKeyEvent', { type: 'keyUp', key }); } }, +(process.env.TYPE2_AT || 10) * 1000);
   if (process.env.RELOAD_AT) setTimeout(async () => {
     console.log('reloading the page');
     if (capture) await fetch(`http://127.0.0.1:${port}/capture/mark`, { method: 'POST', body: JSON.stringify({ label: 'reload', time: Date.now() }) }).catch(() => {});

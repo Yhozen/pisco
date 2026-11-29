@@ -13,6 +13,8 @@ target/release/pisco run out/images/narbacular-drop --chrome                    
 target/release/pisco inspect out/images/narbacular-drop [--files]
 target/release/pisco census out/images/narbacular-drop      # or an app's .exe: what the base and its libraries answer for
 target/release/pisco install hello32 && target/release/pisco run hello32   # by name, from the store (below)
+target/release/pisco run out/images/linux --state out/states/pisco-linux.db   # a machine: goes on from its state file (--fresh, --at <id>)
+target/release/pisco state out/states/pisco-linux.db       # its snapshots, as a tree (docs/linux.md#continue-anywhere)
 ```
 
 The model is OCI's, with three differences:

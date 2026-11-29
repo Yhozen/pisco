@@ -2717,6 +2717,11 @@
    "label": "The demo image's module, in brotli (S6)",
    "value": "9.5 MB (76.7 MB raw)",
    "ok": true
+  },
+  {
+   "label": "Linux from the page to Node and back, one file (S4)",
+   "value": "10.6 MiB, 2 snapshots",
+   "ok": true
   }
  ]
 }

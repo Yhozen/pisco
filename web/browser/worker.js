@@ -6,7 +6,7 @@ import { loadSide } from '../side.mjs';
 import { driveName } from '../image.mjs';
 import { processImports } from '../kernel.mjs';
 import { captureMemory, restoreMemory } from '../state.mjs';
-const bus = new BroadcastChannel('pisco');
+const bus = new BroadcastChannel(self.name || 'pisco');   // (the page's channel: main.js names each worker after it)
 bus.onmessage = (e) => { if (e.data.stop) close(); };
 const kinds = ['trap', 'instruction not lifted', 'import not implemented', 'indirect call to unknown code', 'image does not fit', 'fatal'];
 // A pooled worker waits on its slot of `ctl` (state, tid, start argument): 1 = idle, 2 = claimed.

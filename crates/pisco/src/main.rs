@@ -7,7 +7,8 @@
 //   pisco push <image | name> <ref>; pisco pull <ref> [--as <name>]: a registry (ghcr.io/<owner>/<name>:<tag>), for
 //     apps made only from this repository's sources (docs/spec/distribution.md#registries)
 //   pisco list; pisco remove <name>; pisco search [words]; pisco source add <@ns> <git url> | remove <@ns> | list
-//   pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]
+//   pisco run <image | name> [--session <session.json>] [--saves <dir>] [--state <file | a database's URL> [--at <id> | --fresh]] [--chrome] [-- app arguments]
+//   pisco state <file> [--json]: a machine's state file (docs/linux.md#continue-anywhere): its image and its snapshots
 //   pisco census <image | title.exe> [--recipe <recipe dir> | --from base/windows-x86:1 --libraries a,b] [--dll-dir <system32>] [--all]
 //   pisco inspect <image> [--files]
 //   pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]: the runtime files an app of that base links
@@ -34,7 +35,7 @@ fn root() -> PathBuf {
     PathBuf::from(".")
 }
 fn usage() -> ! {
-    eprintln!("usage:\n  pisco build <recipe dir> [--input <id>=<path>]... [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir> [--rev <commit>] [--input <id>=<path>]...\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]");
+    eprintln!("usage:\n  pisco build <recipe dir> [--input <id>=<path>]... [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir> [--rev <commit>] [--input <id>=<path>]...\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--state <file | a database's URL> [--at <id> | --fresh]] [--chrome] [-- app arguments]\n  pisco state <file> [--json]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]");
     std::process::exit(2);
 }
 struct Args { pos: Vec<String>, opts: Vec<(String, Option<String>)>, rest: Vec<String> }
@@ -81,7 +82,8 @@ fn main() {
                     if oci::open(&app).is_ok_and(|i| i.config["permissions"]["network"] == true) { println!("{name}: may be given a network ([permissions] network): a run gives it one only when asked (SW_NET=1)"); }
                     println!("{name}: pulled into {} (pisco run {name})", app.display()) }) }) }
         "remove" => { let a = parse(&args[1..], &[]); let Some(n) = a.pos.first() else { usage() }; store::remove(n).map(|_| println!("{n}: removed")) }
-        "run" => run(&root, &parse(&args[1..], &["session", "saves"])),
+        "run" => run(&root, &parse(&args[1..], &["session", "saves", "state", "at"])),
+        "state" => state_cmd(&root, &parse(&args[1..], &[])),
         "recipe" => recipe_cmd(&parse(&args[1..], &[])),
         "base" => base_cmd(&root, &parse(&args[1..], &[])),
         "census" => census(&root, &parse(&args[1..], &["from", "libraries", "recipe", "dll-dir"])),
@@ -105,7 +107,24 @@ fn run(root: &Path, a: &Args) -> R<()> {
     cmd.arg(root.join(script)).arg(&image).args(&a.rest);
     if let Some(s) = a.get("session") { cmd.env("SW_SESSION", s); }
     if let Some(s) = saves { std::fs::create_dir_all(&s).map_err(|e| format!("{}: {e}", s.display()))?; cmd.env("SW_SAVES", s); }
+    // a machine's state file (SW_STATE): the run goes on from its last snapshot (--at: another; --fresh: it boots), and
+    // Ctrl-] keeps the machine in it. Node only: the page keeps its own in OPFS (docs/linux.md#continue-anywhere)
+    if let Some(s) = a.get("state") {
+        if a.flag("chrome") { return Err("--state is for Node: the page keeps its state in OPFS, and pulls a file with &state_url=<its URL>".into()); }
+        // a database's URL (a sync server's /sync/db/<name>, Turso's cloud): web/run-node.mjs keeps the replica itself
+        if !s.to_string_lossy().contains("://") { if let Some(p) = s.parent().filter(|p| !p.as_os_str().is_empty()) { std::fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?; } }
+        cmd.env("SW_STATE", &s);
+        if a.flag("fresh") { cmd.env("SW_FRESH", "1"); }
+        if let Some(id) = a.get("at") { cmd.env("SW_SNAPSHOT_AT", id); }
+    } else if a.flag("fresh") || a.get("at").is_some() { return Err("--fresh and --at go with --state <file>".into()); }
     let st = cmd.status().map_err(|e| format!("node: {e}"))?;
+    std::process::exit(st.code().unwrap_or(1));
+}
+
+/// `pisco state <file>`: what a machine's state file holds (tools/state.mjs): its image, its snapshots as a tree
+fn state_cmd(root: &Path, a: &Args) -> R<()> {
+    let Some(file) = a.pos.first() else { usage() };
+    let st = Command::new("node").arg(root.join("tools/state.mjs")).arg("tree").arg(file).args(a.flag("json").then_some("--json")).status().map_err(|e| format!("node: {e}"))?;
     std::process::exit(st.code().unwrap_or(1));
 }
 

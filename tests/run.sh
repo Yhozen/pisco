@@ -52,6 +52,10 @@
 #   net      the Linux app with a network (SW_NET=1: virtio's network device, unkernel's network stack in Node), when
 #            out/linux is built: typed into, the shell gets a DHCP lease, looks a name up and fetches a page from a web
 #            server on this machine's loopback (the guest's gateway, 10.0.2.2)
+#   continue tests/continue.sh: one machine's state file between the page and Node (docs/linux.md#continue-anywhere):
+#            in headless Chrome the page boots Linux, snapshots a shell into OPFS and pushes it to the server; Chrome
+#            again goes on from OPFS; Node goes on from the server's file and snapshots again; the page pulls that and
+#            goes on. Skipped without the Linux image, google-chrome or the AgentFS SDK
 #   saves    tests/saves.sh: an app's saves in its state file, an AgentFS database (SW_STATE; web/state.mjs): fixtures/saves
 #            counts its runs in S:\ and in its own folder, with SW_SAVES and with SW_STATE, a machine's snapshot shares
 #            the file, and with Chrome the page pulls the file, runs the app on it (&state=1) and pushes it back
@@ -443,6 +447,7 @@ for s in ${*:-build layout spec store node bench win32 linux microvm avx ffp glf
   demo)   if [ -f out/images/linux-demo/index.json ]; then step demo tests/demo.sh; else echo "skip  demo: out/images/linux-demo is not built (tools/build-linux-demo.sh, then pisco build recipes/linux-demo)"; fi ;;
   snapshot) if [ -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then LINES_SHOWN=2 step snapshot tests/snapshot.sh; else echo "skip  snapshot: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"; fi ;;
   saves)  if [ -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then LINES_SHOWN=4 step saves tests/saves.sh; else echo "skip  saves: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"; fi ;;
+  continue) if [ -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ] && [ -f out/images/linux/index.json ] && command -v google-chrome > /dev/null; then LINES_SHOWN=4 step continue tests/continue.sh; else echo "skip  continue: it needs the AgentFS SDK (tools/setup-agentfs.sh), the Linux image (pisco build recipes/linux) and google-chrome"; fi ;;
   chrome) LINES_SHOWN=6 step chrome chrome ;;
   nd)     if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=3 step nd nd; else echo "skip  nd: the game is not installed (ND=$ND)"; fi ;;
   ffp)    if command -v naga > /dev/null; then step ffp tests/gfx/d3d9-ffp.sh; else echo "skip  ffp: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;

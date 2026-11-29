@@ -28,4 +28,7 @@ An app that may use the machine's network device says `[permissions] network = t
 
 What `pisco` does for this base is its own: `[hints.pisco] programs`, `modules` and `lifted` (programs compiled ahead of time
 into the kernel's module, or into modules of their own), lifting a program when it first runs, the disk
-(`SW_DISK`), how the network is given (`SW_NET`). [docs/linux.md](../../linux.md) describes them.
+(`SW_DISK`), how the network is given (`SW_NET`), and a running machine's state as one file: an AgentFS database the
+run goes on from (`SW_STATE`; `pisco run <image> --state <file | a sync server's URL>`, with `--at <snapshot id>` for another snapshot than
+the last and `--fresh` to boot; `pisco state <file>` lists its snapshots; in the page, `&state_url=<a file's URL>`).
+[docs/linux.md](../../linux.md) describes them.
