@@ -11,12 +11,31 @@
 // With --states <dir>, /state/<name> is a machine's state file there (web/state.mjs): GET it, PUT it (the page pushes
 // the state it keeps in OPFS, and pulls one Node made: a stand-in for Turso's cloud). /npm/ is out/npm (the AgentFS SDK
 // bundled for the page: docs/linux.md, snapshots).
+// With --sync <url>, /sync/<path> is proxied to that Turso sync server's <url>/<path> (a database in Turso's cloud,
+// libsql:// or https://, with SW_STATE_TOKEN sent as its auth token: the token stays on this server), so the page and
+// Node reach it at <this server>/sync, on the same port as the page. With --sync <file.db> or --sync <dir>/, this server
+// starts one itself, out/tools/tursodb --sync-server on a port of its own (tools/setup-turso.sh): one database, or one
+// for each name below <dir>, at /sync/db/<name> (docs/research/state-sync.md).
 import { isImageDir, openImageDir } from '../web/image.mjs';
-import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:zlib'; import { spawn } from 'node:child_process';
+import http from 'node:http'; import https from 'node:https'; import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:zlib'; import { spawn } from 'node:child_process';
 const argv = process.argv.slice(2);
 const ci = argv.indexOf('--capture'); const captureOut = ci >= 0 ? argv.splice(ci, 2)[1] : null;
 const si = argv.indexOf('--shots'); const shotsDir = si >= 0 ? argv.splice(si, 2)[1] : null;
 const sti = argv.indexOf('--states'); const statesDir = sti >= 0 ? path.resolve(argv.splice(sti, 2)[1]) : null;
+const syi = argv.indexOf('--sync'); const syncArg = syi >= 0 ? argv.splice(syi, 2)[1] : null;
+let syncUp = null;   // the sync server's URL, which /sync/ goes to
+if (syncArg && /^(https?|libsql):\/\//.test(syncArg)) syncUp = new URL(syncArg.replace(/^libsql:/, 'https:'));
+else if (syncArg) {
+  const tursodb = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../out/tools/tursodb'), port = 20000 + Math.floor(Math.random() * 20000);
+  const dir = syncArg.endsWith('/') || (fs.existsSync(syncArg) && fs.statSync(syncArg).isDirectory());
+  if (dir) fs.mkdirSync(syncArg, { recursive: true });
+  const t = spawn(tursodb, ['--sync-server', `127.0.0.1:${port}`, ...(dir ? ['--sync-dir', path.resolve(syncArg)] : [path.resolve(syncArg)])], { stdio: ['ignore', 'ignore', 'inherit'] });
+  t.on('exit', (c) => { console.log(`serve: the sync server ended (${c})`); process.exit(1); });
+  process.on('exit', () => t.kill());
+  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(0));
+  syncUp = new URL(`http://127.0.0.1:${port}/`);
+  console.log(`serve: a sync server for ${syncArg} at /sync${dir ? '/db/<name>' : ''} (tursodb on port ${port})`);
+}
 const npmDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../out/npm');
 const [port, root, ...extra] = argv;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json', '.wgsl': 'text/plain' };
@@ -94,6 +113,15 @@ http.createServer(async (req, res) => {
       else if (p === '/capture/end') reply = await captureEnd();
       res.writeHead(200, head).end(reply);
     });
+    return;
+  }
+  if (syncUp && (p === '/sync' || p.startsWith('/sync/'))) {   // (as it is, streamed both ways: a pull may wait long)
+    const url = new URL(syncUp.pathname.replace(/\/$/, '') + req.url.slice('/sync'.length), syncUp), headers = { ...req.headers, host: syncUp.host };
+    delete headers.origin; delete headers.referer; delete headers.cookie;
+    if (process.env.SW_STATE_TOKEN && !headers.authorization) headers.authorization = `Bearer ${process.env.SW_STATE_TOKEN}`;
+    const up = (url.protocol === 'https:' ? https : http).request(url, { method: req.method, headers }, (r) => { res.writeHead(r.statusCode, { ...r.headers, ...head, 'Cross-Origin-Resource-Policy': 'cross-origin', 'Content-Type': r.headers['content-type'] || 'application/octet-stream' }); r.pipe(res); });
+    up.on('error', (e) => { if (!res.headersSent) res.writeHead(502, head); res.end(`sync: ${e.message}`); });
+    req.pipe(up);
     return;
   }
   const st = p.match(/^\/state\/([A-Za-z0-9_.-]{1,64})$/);

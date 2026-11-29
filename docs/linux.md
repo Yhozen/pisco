@@ -406,7 +406,8 @@ what unkernel and AgentFS taught: [research/state-as-a-file.md](research/state-a
   ends the run. The page keeps `pisco-<image>.db` in OPFS, with a panel to take a snapshot, go back to any snapshot,
   push the file to the server or pull one from it (`tools/serve.mjs --states <dir>`, the folder Node's runs read), and
   download or open the file. With `SW_STATE_URL` (Node) or `&turso=<url>` (the page) the file is a replica of a
-  database in Turso's cloud; that is wired but not checked yet.
+  database on a Turso sync server: checked against `tursodb --sync-server` on this machine (S2, below), not yet
+  against Turso's cloud.
 
 ```sh
 tools/setup-agentfs.sh                                   # out/npm: agentfs-sdk, Turso's engines, the page's bundle
@@ -419,6 +420,24 @@ node tools/serve.mjs 8000 web out/images/linux --states out/states   # the page:
 `tests/run.sh snapshot` checks it: the test kernel snapshotted in ring 3 goes on to its end in another process, as an
 unbroken run prints it, and a Linux shell's file in its tmpfs, its variable, its working folder and a counter in the
 background all go on in a second process.
+
+## Sync between devices (S2)
+
+The state file can be a replica of one database on a Turso sync server, on each device that runs the machine: Node
+with `SW_STATE_URL`, the page with `&turso=<url>`. A snapshot is pushed when it is taken, and a run pulls first. The
+protocol, its conflicts and the measurements: [research/state-sync.md](research/state-sync.md).
+
+- **The server**: `tursodb --sync-server <addr> <db>` (Turso's CLI, `tools/setup-turso.sh`), or Turso's cloud with
+  `SW_STATE_TOKEN`.
+- **Branches**: each snapshot's parent is the one its run went on from, so the snapshots are a tree, and two devices
+  that go on from one snapshot make two branches, both kept. A run goes on from the newest, and lists the others
+  (`SW_SNAPSHOT_AT=<id>` picks one); the page's panel marks them (⑂) with the devices whose head each is.
+- **Every row is numbered by what it is** (a file's inode by its path's hash), because sync pushes rows as upserts
+  and the last push wins: AgentFS's own numbering made one device's snapshot overwrite the other's. An app's saves
+  (S1) are numbered the same way, so a file saved on two devices is the last push's, and Node pushes after each save.
+
+`tests/run.sh sync` checks it: two replicas in Node, the test kernel snapshotted on one device and gone on from on
+another, and the page's replica in headless Chrome.
 
 ## Limits
 
@@ -462,3 +481,4 @@ background all go on in a second process.
 | K14 | a network: virtio's network device, unkernel's network stack in Node; a lease, a name and a page fetched | done |
 | S0 | the machine's state as one file: a running Linux snapshotted into an AgentFS database and gone on from it in another process, Node or the page | done (a proof of concept) |
 | S1 | an app's saves in the same file: what a Windows or console app keeps, as AgentFS files under `/saves/<app>/` ([research/game-state.md](research/game-state.md)) | done |
+| S2 | the file synced between devices through a Turso sync server: rows numbered by what they are, snapshots a tree of branches, a lease for the handoff, a plain `.db` exported and imported ([research/state-sync.md](research/state-sync.md)) | done (this machine's server; Turso's cloud not checked) |

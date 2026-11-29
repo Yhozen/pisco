@@ -55,6 +55,12 @@
 #   saves    tests/saves.sh: an app's saves in its state file, an AgentFS database (SW_STATE; web/state.mjs): fixtures/saves
 #            counts its runs in S:\ and in its own folder, with SW_SAVES and with SW_STATE, a machine's snapshot shares
 #            the file, and with Chrome the page pulls the file, runs the app on it (&state=1) and pushes it back
+#   sync     tests/sync.sh: a machine's state file on several devices, each a replica of one database on a Turso sync
+#            server of this machine (out/tools/tursodb: tools/setup-turso.sh; skipped without it). Two replicas in
+#            Node: a second snapshot's push carries only its changed chunks; two devices going on from one snapshot
+#            make two branches, both in both files, every chunk as written; an app's saves made on both are in both;
+#            an S0 file is imported. The test kernel snapshotted by one device and gone on from by another to its end;
+#            the page's replica in headless Chrome
 #   changelog  tools/changelog.mjs: every entry in changelog/ (the changelog on GitHub Pages) is well formed
 #   chrome   hello, threads and cxx again in headless Chrome (WebGPU on SwiftShader), the 32-bit apps and linux-hello
 #   nd       Narbacular Drop, when the installed game is there (ND: its folder; default: the oracle's prefix):
@@ -429,6 +435,8 @@ for s in ${*:-build layout spec store node bench win32 linux microvm avx ffp glf
   microvm) if command -v gcc > /dev/null && [ "$(uname -m)" = x86_64 ]; then step microvm microvm; else echo "skip  microvm: it needs gcc for x86-64 (fixtures/microvm-hello/build.sh)"; fi ;;
   kernel) if [ -f out/linux/vmlinux ]; then LINES_SHOWN=2 step kernel kernel; else echo "skip  kernel: out/linux is not built (tools/build-linux.sh)"; fi ;;
   net)    if [ -f out/linux/vmlinux ]; then LINES_SHOWN=3 step net net; else echo "skip  net: out/linux is not built (tools/build-linux.sh)"; fi ;;
+  sync)   if [ ! -f out/npm/node_modules/@tursodatabase/sync/dist/promise.js ]; then echo "skip  sync: no Turso sync SDK in out/npm (tools/setup-agentfs.sh)"
+          elif [ -x out/tools/tursodb ]; then LINES_SHOWN=6 step sync tests/sync.sh; else echo "skip  sync: no local sync server out/tools/tursodb (tools/setup-turso.sh)"; fi ;;
   snapshot) if [ -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then LINES_SHOWN=2 step snapshot tests/snapshot.sh; else echo "skip  snapshot: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"; fi ;;
   saves)  if [ -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then LINES_SHOWN=4 step saves tests/saves.sh; else echo "skip  saves: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"; fi ;;
   chrome) LINES_SHOWN=6 step chrome chrome ;;

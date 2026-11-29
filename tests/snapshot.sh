@@ -4,7 +4,8 @@
 # is snapshotted in ring 3 and goes on from the file in another process, to its end, as an unbroken run prints it. Then
 # Linux: a shell writes a file in its tmpfs, sets a variable and starts a counter in the background; a snapshot ends
 # the run; a second process goes on from the AgentFS file, where the file, the variable and the counter (still
-# counting) are all there. Skipped without the AgentFS SDK (tools/setup-agentfs.sh) or the Linux image.
+# counting) are all there, and the file appended to there reads back with both of its lines. Skipped without the
+# AgentFS SDK (tools/setup-agentfs.sh) or the Linux image.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 d=out/snapshot; mkdir -p $d
@@ -39,6 +40,7 @@ SW_STATE=$d/linux.db SW_SNAPSHOT_ON=READYSNAP SW_CONSOLE=tty SW_CMDLINE="$cmd" t
 grep -q '^pisco: snapshot .* chunks of 64 KiB' $d/linux1.txt || fail "Linux took no snapshot ($d/linux1.txt)"
 at=$(tr -d '\r' < $d/linux1.txt | sed -n 's/^count at the snapshot: \([0-9]*\)$/\1/p' | tail -1)
 input2() ({ printf '%s\n' 'echo "note: $(cat note), X=$X, count: $(cat count)"; sleep 2; echo "after 2 s: $(cat count), in $(pwd)"' \
+    'echo "written after going on" >> note; echo "read back: $(while read l; do printf "%s|" "$l"; done < note)"' \
     'printf "\000" | dd of=/dev/port bs=1 seek=244 count=1 2>/dev/null'; sleep 600; })
 SW_STATE=$d/linux.db SW_CONSOLE=tty timeout 600 node web/run-node.mjs $img < <(input2) > $d/linux2.txt 2>&1
 out=$(tr -d '\r' < $d/linux2.txt)
@@ -48,5 +50,6 @@ now=$(sed -n 's/.*count: \([0-9]*\)$/\1/p' <<< "$line")
 [[ "$line" == "note: written before the snapshot, X=42, count: "* ]] || fail "the shell's file or variable did not survive ($d/linux2.txt): ${line:-nothing}"
 [ -n "$at" ] && [ -n "$now" ] && [ -n "$after" ] && [ "$now" -ge "$at" ] && [ "$after" -gt "$now" ] || fail "the counter did not go on (at the snapshot ${at:-?}, then ${now:-?}, 2 s later ${after:-?}; $d/linux2.txt)"
 grep -q '^after 2 s: .*, in /tmp$' <<< "$out" || fail "the shell's working folder did not survive ($d/linux2.txt)"
+grep -q '^read back: written before the snapshot|written after going on|$' <<< "$out" || fail "a file written after going on did not read back in the same run ($d/linux2.txt)"
 size=$(du -k $d/linux.db | cut -f1)
 echo "Linux: a shell's file, variable, folder and background counter ($at, then $now, then $after) went on from $d/linux.db ($size KiB) in another process"

@@ -33,8 +33,9 @@ in Node or in the page. This page reports what was read before that design and w
   snapshot's manifest lists the chunks it holds. A second snapshot writes only the chunks that changed, which also
   suits Turso's sync, since it pushes changed rows.
 - **Turso's cloud is how the file crosses devices**: the page's file and Node's can each be a replica of one database
-  (`@tursodatabase/sync`, `sync-wasm`: `pull()`, `push()`). It is wired here, but no cloud database was at hand to
-  check it. The development server does the same for one machine: `/state/<file>`, which the page pushes and pulls and
+  (`@tursodatabase/sync`, `sync-wasm`: `pull()`, `push()`). It is checked against a Turso sync server on this machine
+  (`tursodb --sync-server`, S2: [state-sync.md](state-sync.md)), not yet against Turso's cloud, for which no database
+  was at hand. The development server does the same for one machine: `/state/<file>`, which the page pushes and pulls and
   Node reads.
 
 ## AgentFS
@@ -117,4 +118,5 @@ What is outside memory, and what is done about it:
 - **The other runtimes' running state.** What a Windows or console app saves (`store_save`) is now AgentFS files in
   the same state file, under `/saves/<app>/` (S1, [game-state.md](game-state.md)). A snapshot of a running game is
   not done: it would also need its GPU's state, which lives in the host's back end and not in memory.
-- **Turso's cloud** wired but not checked; **dropping caches** before a snapshot (unkernel's 593 to 65 MiB) not done.
+- **Turso's cloud**: the sync is checked against a local `tursodb --sync-server` (S2, [state-sync.md](state-sync.md)),
+  not yet against Turso's cloud. **Dropping caches** before a snapshot (unkernel's 593 to 65 MiB) not done.

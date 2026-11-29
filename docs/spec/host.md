@@ -116,11 +116,13 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_SESSION` | run | a session to play ([sessions.md](sessions.md)): the host turns it into SW_SESSION_STEPS |
 | `SW_SESSION_STEPS` | run | the steps of a session as the runtime's player reads them, separated by `;` |
 | `SW_SHOT_EVERY` | debug | the page saves every nth flip |
-| `SW_SNAPSHOT_AT` | run | Node, with SW_STATE: the snapshot to go on from, by its id (default: the last) |
+| `SW_SNAPSHOT_AT` | run | Node, with SW_STATE: the snapshot to go on from, by its id (default: the newest branch's; a run lists the branches when there are several) |
 | `SW_SNAPSHOT_ON` | run | Node, with SW_STATE: a snapshot when the console prints this text, then the end of the run |
-| `SW_STATE` | run | Node: the app's state file, an AgentFS database (web/state.mjs): what the app writes is kept there, in `/saves/<app>/`; a machine goes on from its last snapshot, and Ctrl-] takes one |
+| `SW_STATE` | run | Node: the app's state file, an AgentFS database (web/state.mjs): what the app writes is kept there, in `/saves/<app>/`; a machine's run takes its lease and goes on from where it is (the lease's head, or the newest branch), and Ctrl-] takes a snapshot; a sync server's URL instead: a replica of it in this machine's cache, as with SW_STATE_URL |
+| `SW_STATE_DEVICE` | run | Node, with SW_STATE: this device's name in the file (its head, machine:head:<device>; default: this machine's name and a hash of the file's path) |
+| `SW_STATE_FORK` | run | Node, with SW_STATE: `1`, go on from this device's own head on a branch of its own, leaving the machine's lease where it is |
 | `SW_STATE_TOKEN` | run | Node, with SW_STATE_URL: its auth token |
-| `SW_STATE_URL` | run | Node, with SW_STATE: a database in Turso's cloud the file is a replica of (pulled first, pushed after each snapshot) |
+| `SW_STATE_URL` | run | Node, with SW_STATE: a database on a Turso sync server (Turso's cloud, or tools/setup-turso.sh's) the file is a replica of: pulled first, pushed after each snapshot or save; a file that is not a replica yet is imported into one |
 | `SW_STRICT` | run | stop at the first call the runtime does not answer, instead of going on |
 | `SW_TRACE` | debug | trace system calls, the machine's events, side modules |
 | `SW_TRACE_DLL` | debug | trace the calls into these DLLs |

@@ -2707,6 +2707,11 @@
    "label": "An app's saves in its state file (S1)",
    "value": "5 runs, Node to Chrome and back",
    "ok": true
+  },
+  {
+   "label": "A second snapshot's push, 3 of 64 chunks changed (S2)",
+   "value": "59 KiB (the first: 987 KiB)",
+   "ok": true
   }
  ]
 }

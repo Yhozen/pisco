@@ -335,6 +335,12 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   (`SW_STATE`) and the page (`&state=1`); a small program counts its runs from Node to Chrome and back
   (`tests/run.sh saves`). A running game's own snapshot is researched, not built: Doom's memory is 14.1 MiB of
   non-zeros, and a replay of its input reaches the same 7,156 frames.
+- **S2, done against this machine's sync server**: the state file synced between devices
+  ([research/state-sync.md](research/state-sync.md)): each device's file a replica of one database on a Turso sync
+  server (`tursodb --sync-server`); every row numbered by what it is, since sync's last push wins row by row; two
+  devices that go on from one snapshot make two branches, both kept; a lease hands the machine over; a replica exports
+  to one plain `.db` and imports back. A second snapshot with 3 of 64 chunks changed pushes 59 KiB, the first 987 KiB
+  (`tests/run.sh sync`). Turso's cloud itself is not checked.
 - **Next**: the network in the page.
 
 ## Known limits

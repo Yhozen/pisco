@@ -301,7 +301,7 @@ bus.onmessage = (e) => {
     if (window.swGpu?.explicit?.draws) console.log(`gpu explicit records: ${JSON.stringify(window.swGpu.explicit)}, ${window.swGpu.presents} presents, ${window.swGpu.errors.count} WebGPU errors`);
     // what the app stored last is written to OPFS first (an app that saves as it quits: Narbacular Drop's system.opt)
     // (and with &push=1, the app's state file goes to the server: web/browser/state.js)
-    storeQueue.then(() => (stateSaves && q.get('push') === '1' ? stateUI.push() : null)).catch((err) => log(`state: ${err.message}`))
+    storeQueue.then(() => (stateSaves && q.get('push') === '1' ? stateUI.pushFile() : null)).catch((err) => log(`state: ${err.message}`))
       .then(() => { console.log(`pisco exit ${m.exit}`); bus.postMessage({ stop: true }); });
   }
 };
