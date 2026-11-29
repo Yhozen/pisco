@@ -18,7 +18,7 @@ text('Doom as an Xbox console app, running in a web browser', 0.3, 7, { y: '40',
 text('doomgeneric + Freedoom, built against D3D12.X, GameInput, XAudio2 and XGameSave', 0.3, 7, { y: '96', size: 24 });
 text('x86-64 code recompiled to WebAssembly  -  D3D12.X to WebGPU  -  XAudio2 to an AudioWorklet', 0.3, 7, { y: '140', size: 22 });
 text('Headless Chrome, WebGPU on SwiftShader (no GPU). Every frame here is read back from WebGPU.', 0.3, 7, { y: '180', size: 22 });
-text('App screen and attract demo', 7.2, (at('menu') ?? 14) - 0.2, { size: 24 });
+text('Title screen and attract demo', 7.2, (at('menu') ?? 14) - 0.2, { size: 24 });
 text('GameInput: keyboard - Esc, New Game, episode, skill', at('menu'), (at('new game') ?? at('menu')) + 2.5);
 text('Playing: move, fire (sound effects through XAudio2)', (at('new game') ?? 0) + 2.6, (at('automap') ?? 0) - 0.1);
 text('Automap', at('automap'), (at('automap') ?? 0) + 3);

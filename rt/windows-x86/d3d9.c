@@ -56,7 +56,7 @@ void d3d9_stats_print(const char *title, int since_mark) {
   qsort(v, n, sizeof *v, by_calls);
   for (unsigned i = 0; i < n; i++) if (v[i]->calls > v[i]->mark) { used++; total += v[i]->calls - v[i]->mark; }
   Text t = {0};
-  put(&t, "%s: %u methods, %llu calls", app, used, total); flush(&t);
+  put(&t, "%s: %u methods, %llu calls", title, used, total); flush(&t);
   put(&t, " ");
   for (unsigned i = 0; i < used; i++) put(&t, "%s %s %llu", i ? "," : "", v[i]->name, v[i]->calls - v[i]->mark);
   flush(&t);

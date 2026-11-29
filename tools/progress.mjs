@@ -84,16 +84,16 @@ function group(dll) {
 // ---- --refresh: the build outputs into docs/progress-data.json ----
 if (argv.includes('--refresh')) {
   const titles = {
-    'Doom (our console title)': 'out/doom/wasm/title.c',
-    "XCL's console test title": 'out/regress-xcl/title.c',
-    'Stockfish 19 (official build)': 'out/regress-sf/title.c',
-    'SimpleTriangleDesktop (clang-cl)': 'out/st-local/title.c',   // tests/gfx/st.sh builds both
-    'SimpleTriangleDesktop (MSVC)': 'out/st-boat-msvc/title.c',
-    'SimplePBR (clang-cl)': 'out/pbr/title.c',                    // tests/gfx/pbr.sh
-    'Narbacular Drop': 'out/nd/title.c',                          // tests/run.sh nd
-    'Tag: The Power of Paint': 'out/pc-tag/lift/*/title.c',       // tests/run.sh tag (pisco build's cache: the newest lift)
-    'Desire (DESI:Re v0.1)': 'out/pc-desire/lift/*/title.c',      // tests/run.sh desireplay
-    "Medal of Honor: Allied Assault's demo": 'out/pc-mohaa/lift/*/title.c',   // tests/run.sh mohaa (its static imports; OpenGL and DirectSound are found by name)
+    'Doom (our console title)': 'out/doom/wasm/app.c',
+    "XCL's console test title": 'out/regress-xcl/app.c',
+    'Stockfish 19 (official build)': 'out/regress-sf/app.c',
+    'SimpleTriangleDesktop (clang-cl)': 'out/st-local/app.c',   // tests/gfx/st.sh builds both
+    'SimpleTriangleDesktop (MSVC)': 'out/st-boat-msvc/app.c',
+    'SimplePBR (clang-cl)': 'out/pbr/app.c',                    // tests/gfx/pbr.sh
+    'Narbacular Drop': 'out/nd/app.c',                          // tests/run.sh nd
+    'Tag: The Power of Paint': 'out/pc-tag/lift/*/app.c',       // tests/run.sh tag (pisco build's cache: the newest lift)
+    'Desire (DESI:Re v0.1)': 'out/pc-desire/lift/*/app.c',      // tests/run.sh desireplay
+    "Medal of Honor: Allied Assault's demo": 'out/pc-mohaa/lift/*/app.c',   // tests/run.sh mohaa (its static imports; OpenGL and DirectSound are found by name)
   };
   const old = fs.existsSync(dataPath) ? JSON.parse(fs.readFileSync(dataPath, 'utf8')) : {};
   const data = { updated: new Date().toISOString().slice(0, 10), titles: old.titles || {}, xcl: old.xcl || [], ladder: old.ladder, facts: old.facts };

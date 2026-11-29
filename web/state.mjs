@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// A machine's state as one file: an AgentFS database (https://github.com/tursodatabase/agentfs, MIT: a file system, a
+// An app's state as one file: an AgentFS database (https://github.com/tursodatabase/agentfs, MIT: a file system, a
 // key-value store and a log of calls, in one SQLite file). Either host keeps it: Node in a file of this machine
 // (agentfs-sdk on Turso's engine), the page in OPFS (agentfs-sdk on Turso's wasm build), and the same file goes from
 // one to the other, or through Turso's cloud. What is in it, all of it readable with AgentFS's own tools:
@@ -10,7 +10,10 @@
 //                                   modules in the order they were loaded, which host took it and when, its parent
 //   /machine/chunks/<sha256>        a chunk of memory, gzipped: kept once however many snapshots hold it
 //   kv machine:head                 the snapshot to go on from
-//   tool_calls                      every snapshot and every restore, by which host
+//   /saves/<app>/<mount>/<path>     what an app keeps between runs (rt/vfs.c's store: "pls" is S:\, "game" a desktop
+//                                   app's own folder), by the app's name: any build of it finds them, another app has
+//                                   its own folder, and a machine's snapshots can share the file
+//   tool_calls                      every snapshot and every restore, every save and removal, by which host
 //
 // The machine's side (rt/microvm-x64/snapshot.c): all it is is in the module's memory at the points it snapshots at.
 export const CHUNK = 65536;
@@ -76,7 +79,8 @@ const join = (list) => { const n = list.reduce((a, b) => a + b.length, 0), out =
 
 // a snapshot kept: { pc, pages, chunks, screen, host, image, side, note } -> its id. Only chunks no snapshot holds yet
 // are written; the rest is the manifest. One transaction, so that a snapshot is there whole or not at all
-export async function saveSnapshot(afs, s, { log = () => {} } = {}) {
+export const saveSnapshot = (afs, s, opts) => serial(afs, () => snapshotNow(afs, s, opts));
+async function snapshotNow(afs, s, { log = () => {} } = {}) {
   const t0 = Date.now(), db = afs.getDatabase();
   const image = await readJSON(afs, '/machine/image.json');
   if (image && s.image && image.digest !== s.image.digest) throw new Error(`this state is of image ${image.digest}, not ${s.image.digest}`);
@@ -125,3 +129,38 @@ export async function listSnapshots(afs) {
   return all.filter(Boolean).map(({ chunks, screen, ...m }) => ({ ...m, chunks: chunks.length })).sort((a, b) => a.created.localeCompare(b.created));
 }
 export { exists };
+
+// One write at a time on a file (a snapshot and a save each run in a transaction of their own, on one connection)
+const queues = new WeakMap();
+function serial(afs, fn) { const p = (queues.get(afs) || Promise.resolve()).then(fn); queues.set(afs, p.catch(() => {})); return p; }
+// everything written so far is in the file (the host waits for this before the process ends)
+export const settled = (afs) => queues.get(afs) || Promise.resolve();
+
+// ---- an app's saves (rt/vfs.c: store_info, store_read, store_save, store_remove) ----
+// the app's folder: its name as a single path component
+export const savesDir = (app) => `/saves/${String(app).replace(/[\/\0]/g, '_') || 'app'}`;
+// every file the app kept, as the store's list: [{ name: "<mount>/<path>", data }] (data: false, only their names and sizes)
+export async function readSaves(afs, app, { data = true } = {}) {
+  const top = savesDir(app), out = [];
+  const walk = async (dir, rel) => {
+    let es = []; try { es = await afs.fs.readdirPlus(dir); } catch { return; }
+    for (const e of es) {
+      const p = `${dir}/${e.name}`, r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.stats.isDirectory()) await walk(p, r); else out.push(data ? { name: r, data: new Uint8Array(await afs.fs.readFile(p)) } : { name: r, size: e.stats.size });
+    }
+  };
+  await walk(top, '');
+  return out;
+}
+// what the app wrote at a path, whole (a transaction: the file is the old one or the new one, never half)
+export const writeSave = (afs, app, name, data, host) => serial(afs, async () => {
+  const db = afs.getDatabase(), t = Math.floor(Date.now() / 1000);
+  await db.exec('BEGIN');
+  try { await afs.fs.writeFile(`${savesDir(app)}/${name}`, toBuffer(data)); await db.exec('COMMIT'); } catch (e) { await db.exec('ROLLBACK').catch(() => {}); throw e; }
+  await afs.tools.record('save', t, t, { host, app, name }, { bytes: data.length });
+});
+export const removeSave = (afs, app, name, host) => serial(afs, async () => {
+  const t = Math.floor(Date.now() / 1000);
+  await afs.fs.rm(`${savesDir(app)}/${name}`, { force: true });
+  await afs.tools.record('remove', t, t, { host, app, name }, {});
+});

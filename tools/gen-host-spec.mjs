@@ -30,7 +30,7 @@ const SW = {
   SW_SESSION_STEPS: ['run', 'the steps of a session as the runtime\'s player reads them, separated by `;`'],
   SW_RANDOM: ['run', 'the values the app\'s random source answers first (a session\'s `random`)'],
   SW_SEED: ['run', 'the seed of the random source after SW_RANDOM\'s values (default 1)'],
-  SW_SAVES: ['run', 'Node: the folder that keeps what the app writes'],
+  SW_SAVES: ['run', 'Node: the folder that keeps what the app writes (without SW_STATE)'],
   SW_STRICT: ['run', 'stop at the first call the runtime does not answer, instead of going on'],
   SW_PACE: ['run', '`off`: a present does not wait for the next 60 Hz frame'],
   SW_EXIT_FRAMES: ['run', 'end the run after this many presents'],
@@ -41,7 +41,7 @@ const SW = {
   SW_NET: ['run', 'the machine: `1`, a virtio network (Node: the guest at 10.0.2.15, its TCP through this machine\'s sockets)'],
   SW_DISK: ['run', 'the machine: a virtio disk, a file or `<n>M` of zeros'],
   SW_MEMORY: ['run', 'the machine: its memory'],
-  SW_STATE: ['run', 'Node: the machine\'s state file, an AgentFS database (web/state.mjs): the run goes on from its last snapshot, and Ctrl-] takes one'],
+  SW_STATE: ['run', 'Node: the app\'s state file, an AgentFS database (web/state.mjs): what the app writes is kept there, in `/saves/<app>/`; a machine goes on from its last snapshot, and Ctrl-] takes one'],
   SW_SNAPSHOT_ON: ['run', 'Node, with SW_STATE: a snapshot when the console prints this text, then the end of the run'],
   SW_SNAPSHOT_AT: ['run', 'Node, with SW_STATE: the snapshot to go on from, by its id (default: the last)'],
   SW_FRESH: ['run', 'Node, with SW_STATE: `1`, boot instead of going on from a snapshot'],
@@ -83,7 +83,7 @@ const NOTES = {
   program_image: 'the machine met code no program it has holds: the program\'s image, read from memory, and its functions\' addresses (u64s); the host may lift it into a module of its own and load it (web/lift.mjs); 1 when it did',
   store_read: 'the bytes of stored file `index`',
   store_remove: 'what the app wrote at a path is gone',
-  store_save: 'what the app wrote at a path: kept by the host, apart from the image',
+  store_save: 'what the app wrote at a path: kept by the host, apart from the image (kept when the call returns)',
 };
 
 // ---- the host functions: HOST("name") in rt/

@@ -16,7 +16,7 @@
 #   ORACLE_QEMU_MACHINE=q35,hpet=off,pit=off,pic=off oracle.sh run linux tsc_early_khz=2900000
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd); . "$here/env.sh"
-cmd=${1:?usage: oracle.sh run|programs|dir <title> ...}; title=${2:?title}; shift 2
+cmd=${1:?usage: oracle.sh run|programs|dir <title> ...}; app=${2:?app}; shift 2
 run=${ORACLE_RUN:-$root/out/oracle/$app}; mkdir -p "$run"
 case $cmd in
   dir) echo "$run" ;;

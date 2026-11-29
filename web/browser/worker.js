@@ -21,7 +21,7 @@ onmessage = (e) => {
   } else run(e.data);
 };
 function run(d) {
-  const { module, memory, dir, drive = null, folder = null, tids, tid, args, env, start, pool, store = [], t0 = 0, kernel = null, programs = null, side = [], pid = 1, mode = 'start', restore = null, snapshots = false } = d;
+  const { module, memory, dir, drive = null, folder = null, tids, tid, args, env, start, pool, store = [], t0 = 0, kernel = null, programs = null, side = [], lifted = new Map(), pid = 1, mode = 'start', restore = null, snapshots = false } = d;
   // one monotonic clock for every thread: each worker's performance.now() counts from its own start
   const clock = () => performance.timeOrigin + performance.now() - t0;
   const u8 = () => new Uint8Array(memory.buffer), dv = () => new DataView(memory.buffer);
@@ -123,15 +123,27 @@ function run(d) {
   };
   // a machine (rt/microvm-x64): each of its kernel's tasks on a wasm stack of its own (JSPI), as in web/run-node.mjs
   const machine = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_co_entry');
-  let coEntry = null;
+  let coEntry = null, setInstance = () => {}, loadedLate = 0;
   if (machine) {
-    host.program_image = () => 0;   // (programs lifted when they first run need the lifter: Node only, web/lift.mjs)
+    // a program no module holds: one lifted ahead of time if the image has it, found by the sha256 of the image the
+    // machine took of it, as web/lift.mjs's cache is (lifting it here would need the lifter: Node only). The hash is
+    // async, so the machine's stack waits on it (JSPI)
+    let instance = null; const tried = new Set(); setInstance = (i) => { instance = i; };
+    host.program_image = new WebAssembly.Suspending(async (addr, len) => {
+      const bytes = new Uint8Array(memory.buffer, addr, len).slice();
+      const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
+      if (tried.has(sha) || !lifted.has(sha)) { tried.add(sha); bus.postMessage({ out: `pisco: a program no build lifted (sha256 ${sha.slice(0, 16)}): the page cannot lift it\n` }); return 0; }
+      tried.add(sha); loadSide(lifted.get(sha), instance, memory, `p_${sha.slice(0, 16)}`); loadedLate++; return 1;
+    });
     // (a network needs a host that terminates its frames: Node only for now, web/net-node.mjs)
     host.net_open = () => bus.postMessage({ out: 'pisco: no network in the page yet (SW_NET is for Node)\n' });
     host.net_send = () => {};
     // a snapshot (rt/microvm-x64/snapshot.c): the memory copied here, kept by the page (web/browser/state.js)
     host.snapshot = (pc) => {
       if (!snapshots) { bus.postMessage({ out: 'pisco: no snapshot: this page keeps no state (&state=0)\n' }); return 0; }
+      // (a program's module loaded while the machine ran sits where this run's heap had room: a new instance could not
+      // put it back there, so no snapshot after one, as in Node)
+      if (loadedLate) { bus.postMessage({ out: 'pisco: no snapshot: a program\'s module was loaded while the machine ran\n' }); return 0; }
       const t = performance.now(), cap = captureMemory(memory);
       console.log(`snapshot at 0x${BigInt.asUintN(64, pc).toString(16)}: ${cap.chunks.length} chunks of ${cap.pages} wasm pages copied in ${(performance.now() - t).toFixed(0)} ms`);
       postMessage({ snapshot: { pc: pc.toString(), pages: cap.pages, chunks: cap.chunks, side: side.map(([n]) => n) } }, cap.chunks.map((c) => c.data.buffer));
@@ -147,6 +159,7 @@ function run(d) {
   }
   const instance = new WebAssembly.Instance(module, { env: { memory }, wasi_snapshot_preview1: wasi, wasi: { 'thread-spawn': spawn }, host });
   if (machine) {
+    setInstance(instance);
     coEntry = WebAssembly.promising(instance.exports.rt_co_entry);
     for (const [n, bytes] of side) loadSide(bytes, instance, memory, n);   // its programs in modules of their own
     if (instance.exports.rt_snapshot_word) postMessage({ snapshotWord: instance.exports.rt_snapshot_word() });

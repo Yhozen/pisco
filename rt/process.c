@@ -201,7 +201,7 @@ void rt_call_stats_print(const char *title, const char *dlls) { // dlls: "d3d12.
     size_t need = n + strlen(bang) + 24; if (need > cap) { cap = need * 2; out = realloc(out, cap); }
     n += (size_t)sprintf(out + n, "%s%s x%u", n ? ", " : "", bang + 1, k);
   }
-  rt_log("%s: %s", app, n ? out : "(no calls)"); free(out);
+  rt_log("%s: %s", title, n ? out : "(no calls)"); free(out);
 }
 void rt_call(Cpu *c, u64 t) {
   if (t >= import_base && t < import_base + 8ull * import_total) {

@@ -28,7 +28,7 @@ aliases=$(grep -ho 'ALIAS([a-z0-9_]*, *"[^"]*", *[A-Za-z0-9_]*, *-\{0,1\}[0-9]*)
   echo 'const StdcallDef rt_stdcall_table[] = {'
   if [ "$bits" = 32 ]; then
     # first the runtime functions no import library describes (rt/windows-x86/stdcall.txt), then what the libraries say
-    { grep -v -e '^#' -e '^ *$' "$root/rt/windows-x86/stdcall.txt"; { awk '{print $1".dll!"$2}' "$list"; grep -ho '"[^"]*![^"]*",' "$lifted"/title*.c | tr -d '",'; } | LC_ALL=C "$root/tools/stdcall-sizes.sh"; } | awk '{print "  {\""$1"\", "$2"},"}'
+    { grep -v -e '^#' -e '^ *$' "$root/rt/windows-x86/stdcall.txt"; { awk '{print $1".dll!"$2}' "$list"; grep -ho '"[^"]*![^"]*",' "$lifted"/app*.c | tr -d '",'; } | LC_ALL=C "$root/tools/stdcall-sizes.sh"; } | awk '{print "  {\""$1"\", "$2"},"}'
   fi
   echo '  {0, 0}};'
   echo "const unsigned rt_stdcall_table_count = sizeof rt_stdcall_table / sizeof rt_stdcall_table[0] - 1;"

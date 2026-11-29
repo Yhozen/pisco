@@ -51,7 +51,7 @@ module's functions, memory and table ([web/side.mjs](../../web/side.mjs)).
 | `store_info` | `s64 host_store_info(u32 index, char *name, u32 cap)` | core | size of stored file `index` and its path, -1 after the last |
 | `store_read` | `void host_store_read(u32 index, void *dst)` | core | the bytes of stored file `index` |
 | `store_remove` | `void host_store_remove(const char *name, u32 len)` | core | what the app wrote at a path is gone |
-| `store_save` | `void host_store_save(const char *name, u32 len, const void *data, u32 n)` | core | what the app wrote at a path: kept by the host, apart from the image |
+| `store_save` | `void host_store_save(const char *name, u32 len, const void *data, u32 n)` | core | what the app wrote at a path: kept by the host, apart from the image (kept when the call returns) |
 | `win32_input_open` | `void host_win32_input_open(u32 ring)` | core | from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel (a: 120 a notch, positive away from the user). Node has no page: its ring stays empty. |
 
 ## WASI functions
@@ -111,14 +111,14 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_RANDOM` | run | the values the app's random source answers first (a session's `random`) |
 | `SW_REGISTRY` | config | the registry the app sees, from the config's `registry`: one value a line, `<key>\t<name>\tdword\|sz\t<value>` |
 | `SW_ROOT` | run | Node: a folder of this machine as a Linux app's root (without an image); for pisco, the repository |
-| `SW_SAVES` | run | Node: the folder that keeps what the app writes |
+| `SW_SAVES` | run | Node: the folder that keeps what the app writes (without SW_STATE) |
 | `SW_SEED` | run | the seed of the random source after SW_RANDOM's values (default 1) |
 | `SW_SESSION` | run | a session to play ([sessions.md](sessions.md)): the host turns it into SW_SESSION_STEPS |
 | `SW_SESSION_STEPS` | run | the steps of a session as the runtime's player reads them, separated by `;` |
 | `SW_SHOT_EVERY` | debug | the page saves every nth flip |
 | `SW_SNAPSHOT_AT` | run | Node, with SW_STATE: the snapshot to go on from, by its id (default: the last) |
 | `SW_SNAPSHOT_ON` | run | Node, with SW_STATE: a snapshot when the console prints this text, then the end of the run |
-| `SW_STATE` | run | Node: the machine's state file, an AgentFS database (web/state.mjs): the run goes on from its last snapshot, and Ctrl-] takes one |
+| `SW_STATE` | run | Node: the app's state file, an AgentFS database (web/state.mjs): what the app writes is kept there, in `/saves/<app>/`; a machine goes on from its last snapshot, and Ctrl-] takes one |
 | `SW_STATE_TOKEN` | run | Node, with SW_STATE_URL: its auth token |
 | `SW_STATE_URL` | run | Node, with SW_STATE: a database in Turso's cloud the file is a replica of (pulled first, pushed after each snapshot) |
 | `SW_STRICT` | run | stop at the first call the runtime does not answer, instead of going on |

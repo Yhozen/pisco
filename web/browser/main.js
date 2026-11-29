@@ -5,7 +5,8 @@
 // (web/gpu/backend.js, on this thread), the speakers (an AudioWorklet playing the app's mixer ring), and the
 // keyboard and gamepad (written into the app's input block), or for a Windows desktop app the keyboard and the
 // mouse under Pointer Lock (events into its input ring).
-// Options: &pace=off (no frame clock), &hash=1 (log a hash of every presented frame),
+// Options: &pace=off (no frame clock), &hash=1 (log a hash of every presented frame), &state=<name> or 1 (the app's saves in
+//          its state file, pisco-<name>.db in OPFS, web/browser/state.js; a machine's snapshots are there unless &state=0),
 //          &capture=1 (send presented frames and the audio to the server, which records them: tools/serve.mjs),
 //          &SW_<NAME>=<value>: the runtime's settings, as the Node host takes them from the environment. For
 //          Windows desktop apps: SW_CLOCK=16667 (a virtual clock: that many microseconds a presented frame) and
@@ -253,8 +254,8 @@ function startWin32Input(addr) {
 let scripted = null, playKeys = null;
 window.swKeys = (list) => { scripted = list; if (playKeys) playKeys(list); };
 
-// ---- the app's persistent storage (S:\): OPFS, one folder per app ----
-let storeDir = null, storeQueue = Promise.resolve();
+// ---- the app's persistent storage (S:\): OPFS, one folder per app; or, with &state, the app's state file (web/browser/state.js) ----
+let storeDir = null, storeQueue = Promise.resolve(), stateSaves = false;
 async function openStore(key) {
   const root = await navigator.storage.getDirectory();
   const top = await root.getDirectoryHandle('pisco', { create: true });
@@ -265,6 +266,7 @@ async function openStore(key) {
 }
 function persist(m) {
   storeQueue = storeQueue.then(async () => {
+    if (stateSaves) { if (m.save) { await stateUI.keep(m.save.name, m.save.data); console.log(`storage: saved ${m.save.name} (${m.save.data.length} bytes) in ${stateUI.file}`); } else { await stateUI.drop(m.remove); console.log(`storage: removed ${m.remove} from ${stateUI.file}`); } return; }
     if (!storeDir) return;
     if (m.save) { const h = await storeDir.getFileHandle(encodeURIComponent(m.save.name), { create: true }); const w = await h.createWritable(); await w.write(m.save.data); await w.close(); console.log(`storage: saved ${m.save.name} (${m.save.data.length} bytes)`); }
     else { await storeDir.removeEntry(encodeURIComponent(m.remove)).catch(() => {}); console.log(`storage: removed ${m.remove}`); }
@@ -298,7 +300,9 @@ bus.onmessage = (e) => {
     // an app drawn through the explicit records (Direct3D 9): what the back end made of them, in one line
     if (window.swGpu?.explicit?.draws) console.log(`gpu explicit records: ${JSON.stringify(window.swGpu.explicit)}, ${window.swGpu.presents} presents, ${window.swGpu.errors.count} WebGPU errors`);
     // what the app stored last is written to OPFS first (an app that saves as it quits: Narbacular Drop's system.opt)
-    storeQueue.then(() => { console.log(`pisco exit ${m.exit}`); bus.postMessage({ stop: true }); });
+    // (and with &push=1, the app's state file goes to the server: web/browser/state.js)
+    storeQueue.then(() => (stateSaves && q.get('push') === '1' ? stateUI.push() : null)).catch((err) => log(`state: ${err.message}`))
+      .then(() => { console.log(`pisco exit ${m.exit}`); bus.postMessage({ stop: true }); });
   }
 };
 if (!crossOriginIsolated) { status.textContent = 'not cross-origin isolated: shared memory is unavailable'; console.log('pisco exit 125'); }
@@ -316,7 +320,11 @@ else {
   // an app image: its module, its drive (the file layers, served below <image>/c/) and its settings (exe, registry)
   const image = q.get('image') ? await fetchImage(new URL(q.get('image'), location.href).href).catch((e) => { log(`image: ${e.message}`); return null; }) : null;
   if (q.get('image') && !image) { console.log('pisco exit 125'); throw new Error('no image'); }
+  // a machine's programs lifted ahead of time (the config's `lifted`, by the sha256 of their image): fetched and compiled
+  // beside the title's module, loaded by the worker when the machine first meets one (worker.js host.program_image)
+  const liftedP = Promise.all(Object.entries(image?.config.lifted || {}).map(async ([sha, d]) => [sha, await WebAssembly.compile(await (await fetch(image.url + blobPath(d))).arrayBuffer())]));
   const module = await WebAssembly.compile(image ? image.wasm : await (await fetch(q.get('wasm'))).arrayBuffer());
+  const lifted = new Map(await liftedP);
   if (image) { drive = image.drive; folder = image.settings.folder; dir = drive + folder.split('/').map(encodeURIComponent).join('/') + '/'; console.log(`image: ${image.settings.name} (manifest ${image.digest})`); }
   else dir = new URL(q.get('exe'), location.href).href.replace(/[^/]*$/, ''); // the app's folder
   memory = new WebAssembly.Memory({ initial: 1024, maximum: 65536, shared: true });
@@ -336,21 +344,38 @@ else {
   if (q.get('pace') === 'off') env.SW_PACE = 'off';
   if (env.SW_CONSOLE === undefined) env.SW_CONSOLE = 'tty';   // a machine's console: someone may type (rt/microvm-x64)
   let store = [];
-  try { store = await openStore(image ? `image:${image.settings.name}` : new URL(q.get('exe'), location.href).pathname); if (store.length) console.log(`storage: ${store.length} file(s) from earlier sessions`); } catch (e) { log(`storage: ${e.message} (saves will not survive a reload)`); }
+  // an app that is not a machine, with &state: its saves in the state file, by its name (the files of OPFS's folder
+  // copied in the first time); otherwise in OPFS's folder
+  const machine = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_snapshot_word');
+  const appName = image ? image.settings.name : new URL(q.get('exe'), location.href).pathname.replace(/^.*\//, '').replace(/\.[^.]*$/, '').toLowerCase();
+  const storeKey = image ? `image:${image.settings.name}` : new URL(q.get('exe'), location.href).pathname;
+  if (!machine && q.get('state') && q.get('state') !== '0') {
+    try {
+      stateUI = await openPageState({ q, image, app: appName, machine: false, log: (s) => console.log(s), request: () => false });
+      store = await stateUI.saves(); stateSaves = true;
+      if (store.length) console.log(`storage: ${store.length} file(s) of ${appName} from ${stateUI.file}`);
+      else {
+        const old = await openStore(storeKey).catch(() => []); storeDir = null;
+        for (const f of old) await stateUI.keep(f.name, f.data);
+        if (old.length) { store = old; console.log(`storage: ${old.length} file(s) copied from OPFS's folder into ${stateUI.file}`); }
+      }
+    } catch (e) { log(`state: ${e.message} (saves in OPFS's folder instead)`); stateUI = null; stateSaves = false; }
+  }
+  if (!stateSaves) try { store = await openStore(storeKey); if (store.length) console.log(`storage: ${store.length} file(s) from earlier sessions`); } catch (e) { log(`storage: ${e.message} (saves will not survive a reload)`); }
   // a Linux app: its processes (web/kernel.mjs), each a worker this page starts (the first, a fork's, an execve's)
   const kernel = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_fork_resume') ? createKernel() : null, programs = image?.config.programs || null;
   // a machine's programs in modules of their own (rt/microvm-x64): fetched here, loaded by the worker (web/side.mjs)
   const side = image?.config.side ? await Promise.all(Object.entries(image.config.side).map(async ([n, d]) => [n, await (await fetch(image.url + blobPath(d))).arrayBuffer()])) : [];
   // a machine's state: a snapshot to go on from, in the AgentFS file the page keeps in OPFS (&state=0: none)
   let restore = null;
-  if (image && WebAssembly.Module.exports(module).some((e) => e.name === 'rt_snapshot_word') && q.get('state') !== '0') {
+  if (image && machine && q.get('state') !== '0') {
     try {
-      stateUI = await openPageState({ q, image, log: (s) => console.log(s), request: requestSnapshot });
+      stateUI = await openPageState({ q, image, app: image.settings.name, log: (s) => console.log(s), request: requestSnapshot });
       restore = await stateUI.restore();
       if (restore) { screen = restore.screen || ''; print(screen); status.textContent = `going on from snapshot ${restore.id} (taken by ${restore.from})`; }
     } catch (e) { log(`state: ${e.message} (no snapshots in this run)`); stateUI = null; }
   }
-  boot = { module, memory, dir, drive, folder, tids, args, env, store, t0: performance.timeOrigin, kernel, programs, side };
+  boot = { module, memory, dir, drive, folder, tids, args, env, store, t0: performance.timeOrigin, kernel, programs, side, lifted };
   for (let i = 0; i < POOL; i++) startPooled(i);
   const compiled = new Map();
   const moduleOf = (digest) => { if (!compiled.has(digest)) compiled.set(digest, fetch(image.url + blobPath(digest)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b))); return compiled.get(digest); };
@@ -370,5 +395,5 @@ else {
     };
     w.postMessage(data);
   };
-  startProcess({ ...boot, tid: 0, pid: 1, mode: 'start', pool: { ctl, slot: -1 }, restore, snapshots: !!stateUI });
+  startProcess({ ...boot, tid: 0, pid: 1, mode: 'start', pool: { ctl, slot: -1 }, restore, snapshots: !!stateUI && machine });
 }

@@ -111,6 +111,7 @@ typedef struct Co {
 extern Co *co_cur;
 void run_level(Cpu *c, Level *l, u64 pc) __attribute__((noreturn));
 void machine_programs_forget(void);   // the address space changed: which program runs is found again
+void machine_calls_forget(void);     // the code at an address may have changed: indirect calls' targets are found again
 extern const u64 rt_machine_entry, rt_machine_pgt;
 int machine_enterable_kernel(u64 pc);   // the kernel's lifted code can be entered there: a function, or a return address
 int machine_is_function(Cpu *c, u64 pc);   // a lifted function starts there (in the address space that runs)

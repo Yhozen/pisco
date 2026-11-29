@@ -315,13 +315,26 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   first met (`fixtures/linux-dyn`), as on QEMU.
 - **K14, done**: a network in Node (`SW_NET=1`): virtio's network device and unkernel's network stack; a DHCP
   lease, a name looked up and a page fetched from the host.
+- **Research, the tabc PoC**: Docker Hub's `alpine:3.24.4` (amd64) as a container on the lifted Linux, in a tab,
+  its programs lifted ahead and carried by the image (`recipes/alpine`, `[lifter] lifted`), measured against tabc
+  on the same machine and browser ([research/tabc-poc.md](research/tabc-poc.md)): level with tabc's own arm64 on
+  compute, 6 to 50 times faster than tabc running the amd64 image, slower on processes, cold start and memory.
 - **Research, speed and native paths** ([research/microvm-speed.md](research/microvm-speed.md)): lifted user code
   on the machine is 2 to 3 times flat memory, most of it the TLB check on every access (a lifter fix); a lifted
   x86-64 program runs as a task of unkernel's kernel with forks at 0.12 ms against 9; native hosts run the image's
   own kernel under KVM or FEX, and the GPU ring stays the one GPU contract.
+- **Research, tabc with PISCO** ([research/tabc-pisco.md](research/tabc-pisco.md), `tools/tabc-pisco`): tabc 1.0.0
+  with an amd64 image's programs lifted and run as tasks of its own kernel (`kw_run` patched to ask PISCO first),
+  programs met for the first time lifted on the host by tabc's supervisor. Against tabc on the same machine and
+  browser: compute 1.4 to 4 times faster, processes and memory about level, cold start about level.
 - **S0, a proof of concept**: the machine's state as one file ([research/state-as-a-file.md](research/state-as-a-file.md)):
   a running Linux snapshotted into an AgentFS database and gone on from it in another process, Chrome to Node and back
   (`tests/run.sh snapshot`).
+- **S1, done**: an app's saves in its state file ([research/game-state.md](research/game-state.md)): what a Windows
+  or console app keeps goes into the same AgentFS file as a machine's snapshots, under `/saves/<app>/`, in Node
+  (`SW_STATE`) and the page (`&state=1`); a small program counts its runs from Node to Chrome and back
+  (`tests/run.sh saves`). A running game's own snapshot is researched, not built: Doom's memory is 14.1 MiB of
+  non-zeros, and a replay of its input reaches the same 7,156 frames.
 - **Next**: the network in the page.
 
 ## Known limits

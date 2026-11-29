@@ -114,7 +114,7 @@ What is outside memory, and what is done about it:
 - **The guest's own files in AgentFS.** The machine's disk and tmpfs live in its memory, in the snapshot's chunks, not
   as AgentFS files. A virtio-9p (or virtio-fs) device whose files are AgentFS's would let the guest mount the database
   and `agentfs mount` show the same tree on the host.
-- **The other runtimes.** The Windows and console runtimes keep what an app saves through `store_save` (OPFS, or
-  `SW_SAVES`), which could be AgentFS files just as easily. A snapshot of a running game would also need its GPU's
-  state, which lives in the host's back end and not in memory.
+- **The other runtimes' running state.** What a Windows or console app saves (`store_save`) is now AgentFS files in
+  the same state file, under `/saves/<app>/` (S1, [game-state.md](game-state.md)). A snapshot of a running game is
+  not done: it would also need its GPU's state, which lives in the host's back end and not in memory.
 - **Turso's cloud** wired but not checked; **dropping caches** before a snapshot (unkernel's 593 to 65 MiB) not done.

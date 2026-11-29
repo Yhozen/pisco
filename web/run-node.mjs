@@ -5,8 +5,8 @@
 // Environment: SW_* variables reach the runtime (SW_TRACE, SW_STRICT, SW_CLOCK, ...); SW_SAVES, SW_SESSION and SW_AUDIO_WAV
 // are the host's too. SW_DUMP_RAW=<file> writes each presented frame as packed RGBA (ffmpeg: -f rawvideo -pix_fmt rgba);
 // SW_KEYS=<json> is a scripted keyboard ([[ms, code, keyCode, down], ...], times on the virtual clock, as tools/run-chrome.mjs);
-// SW_MAX_FRAMES is the runtime's (videoout). SW_STATE=<file> (a machine): its state, an AgentFS database (web/state.mjs): the run
-// goes on from its last snapshot when it has one, and Ctrl-] in a terminal takes one before the run ends (SW_SNAPSHOT_ON=<text>: when
+// SW_MAX_FRAMES is the runtime's (videoout). SW_STATE=<file>: the app's state, an AgentFS database (web/state.mjs):
+// what an app keeps between runs (rt/vfs.c) is kept there instead of in SW_SAVES, in /saves/<the app's name>/; a machine's run goes on from its last snapshot when it has one, and Ctrl-] in a terminal takes one before the run ends (SW_SNAPSHOT_ON=<text>: when
 // the console prints that text, a snapshot, then the end; SW_SNAPSHOT_AT=<id>: another snapshot than the last; SW_FRESH=1: boot). SW_ROOT=<folder> (a Linux app): the folder is the root of its file system and every program
 // in it has its module beside it (bin/bash -> bin/bash.wasm), for execve; with SW_EXE=<path of the first program>.
 // The main thread only supervises: the app's threads (its main thread too) run in workers, so an exit
@@ -20,7 +20,7 @@ import { isImageDir, openImageDir, driveName, blobPath } from './image.mjs';
 import { createKernel, processImports } from './kernel.mjs';
 import { loadSide } from './side.mjs';
 import { programImage } from './lift.mjs';
-import { captureMemory, restoreMemory, saveSnapshot, loadSnapshot, noteRestore, useBuffer } from './state.mjs';
+import { captureMemory, restoreMemory, saveSnapshot, loadSnapshot, noteRestore, useBuffer, readSaves, writeSave, removeSave, settled } from './state.mjs';
 // the AgentFS SDK (npm agentfs-sdk, on Turso's engine): installed outside the repository by tools/setup-agentfs.sh.
 // With SW_STATE_URL (and SW_STATE_TOKEN), the file is a replica of a database in Turso's cloud: pulled first, pushed
 // after each snapshot (@tursodatabase/sync)
@@ -38,6 +38,7 @@ const openState = async (file) => {
 
 const EXIT = new BroadcastChannel('pisco-exit');
 const GPU_OPEN = new BroadcastChannel('pisco-gpu'); // an app thread opened the GPU ring: the supervisor runs the null back end
+const STORE = new BroadcastChannel('pisco-store');  // an app thread saved a file (SW_STATE): the supervisor writes it into the state file
 const STACK_MB = +(process.env.PISCO_STACK_MB || 64); // wasm frames of recursive guest code live on the worker's native stack
 
 if (isMainThread) {
@@ -68,7 +69,7 @@ if (isMainThread) {
   // the null GPU back end's account of the explicit records (Direct3D 9): a run in which any was inconsistent fails
   let gpu = null; const say = (s) => fs.writeSync(2, `pisco: ${s}\n`);
   let saving = Promise.resolve();   // (a snapshot being written: the run ends after it)
-  EXIT.onmessage = (e) => { const s = gpu?.summary(); if (s) say(s); saving.then(() => afs && checkpoint()).then(() => process.exit(e.data || (gpu?.errors ? 119 : 0))); };
+  EXIT.onmessage = (e) => { const s = gpu?.summary(); if (s) say(s); saving.then(() => afs && settled(afs)).then(() => afs && checkpoint()).then(() => process.exit(e.data || (gpu?.errors ? 119 : 0))); };
   // SW_SESSION=<session.json>: the runtime's session player gets its steps (rt/windows-x86/input.c)
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('SW_')));
   // the image's settings for the runtime (its registry values: SW_REGISTRY), with the environment's after them
@@ -94,9 +95,23 @@ if (isMainThread) {
   if (process.stdin.isTTY) env.SW_CONSOLE = 'tty';
   // SW_STATE: the machine's state file (web/state.mjs). A snapshot in it is where the run goes on from
   const stateFile = process.env.SW_STATE || null, afs = stateFile ? await openState(stateFile) : null;
+  // the app's saves in the state file instead of SW_SAVES: read now, written as the app saves (its thread waits until
+  // each is in the file, so that what an app saves as it quits is kept). By the app's name: an image's, or its exe's
+  const app = image ? image.config.name : path.basename(rest[0] || first, path.extname(rest[0] || first)).toLowerCase();
+  const stateHost = `node ${process.version} on ${process.platform}`;
+  const snapshots = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_snapshot_word');   // a machine (rt/microvm-x64/snapshot.c)
+  if (afs && !snapshots) {
+    if (saves) say(`SW_STATE is given: the app's saves are in ${stateFile}, not in SW_SAVES`);
+    store.length = 0; store.push(...await readSaves(afs, app));
+    STORE.onmessage = (e) => {
+      const { save, remove, done } = e.data;
+      const wrote = save ? writeSave(afs, app, save.name, save.data, stateHost) : removeSave(afs, app, remove, stateHost);
+      wrote.catch((err) => say(`state: ${save ? 'saving' : 'removing'} ${save?.name || remove}: ${err.message}`)).then(() => { Atomics.store(done, 0, 1); Atomics.notify(done, 0); });
+    };
+  }
   let restore = null, machineWorker = null;
   const stopAfter = new Int32Array(new SharedArrayBuffer(4));   // 1: the machine waits after its snapshot, and the run ends once it is kept
-  if (afs && process.env.SW_FRESH !== '1') {
+  if (afs && snapshots && process.env.SW_FRESH !== '1') {
     const got = await loadSnapshot(afs, process.env.SW_SNAPSHOT_AT || null, { log: say });
     if (got) {
       const m = got.manifest, img = { digest: image?.digest };
@@ -141,7 +156,7 @@ if (isMainThread) {
   let net = null;
   const startNetwork = (ring) => { net = startNet(memory, ring, { log: env.SW_TRACE ? say : null }); };
   const startProcess = (data) => {
-    const w = new Worker(new URL(import.meta.url), { workerData: { t0: performance.timeOrigin, dir, imageDir, folder, saves, store, kernel, programs, side, tid: 0, ...data },
+    const w = new Worker(new URL(import.meta.url), { workerData: { t0: performance.timeOrigin, dir, imageDir, folder, saves: afs ? null : saves, stateSaves: !!afs, store, kernel, programs, side, tid: 0, ...data },
       resourceLimits: { stackSizeMb: STACK_MB } });
     if (data.pid === 1 && data.mode === 'start') machineWorker = w;
     w.on('error', (e) => { console.error(e); process.exit(121); });
@@ -163,7 +178,7 @@ if (isMainThread) {
   };
   startProcess({ module, memory, tids, args, env, pid: 1, mode: 'start', restore, stopAfter, snapshotOn: afs ? process.env.SW_SNAPSHOT_ON || null : null });
 } else {
-  const { module, memory, dir, imageDir, folder, tids, tid, args, env, saves, store, t0, kernel, programs, side = null, pid = 1, mode = 'start', restore = null } = workerData;
+  const { module, memory, dir, imageDir, folder, tids, tid, args, env, saves, stateSaves, store, t0, kernel, programs, side = null, pid = 1, mode = 'start', restore = null } = workerData;
   let snapshotOn = workerData.snapshotOn || null;
   // the console's last output (a machine's): kept with a snapshot, shown again where it goes on
   let screen = restore?.screen || ''; const screenText = new TextDecoder();
@@ -227,6 +242,11 @@ if (isMainThread) {
   const fds = new Map(); let wav = null;
   // a stored file's name (its mount, then its path: "pls/...", "game/...") -> where it is kept in SW_SAVES
   const savedPath = (name) => { const [mount, ...rest] = name.split('/'); return path.join(saves, ...(mount === 'pls' ? [] : [`@${mount}`]), ...rest); };
+  // with SW_STATE, to the main thread, which holds the state file; this thread waits until it is written
+  const toState = (m) => {
+    const done = new Int32Array(new SharedArrayBuffer(4)); STORE.postMessage({ ...m, done });
+    if (Atomics.wait(done, 0, 0, 60000) === 'timed-out') fs.writeSync(2, `pisco: state: ${m.save?.name || m.remove} not written after 60 s\n`);
+  };
   const open = (name) => {
     if (!fds.has(name)) { const real = resolve(name); let fd = -1; try { if (real) fd = fs.openSync(real, 'r'); } catch {} fds.set(name, fd); }
     return fds.get(name);
@@ -288,8 +308,11 @@ if (isMainThread) {
     },
     store_info: (i, name, cap) => { const f = store[i]; if (!f) return -1n; const b = Buffer.from(f.name + '\0'); if (b.length <= cap) u8().set(b, name); return BigInt(f.data.length); },
     store_read: (i, dst) => { u8().set(store[i].data, dst); },
-    store_save: (name, len, data, n) => { if (!saves) return; const p = savedPath(text(name, len)); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, new Uint8Array(memory.buffer, data, n)); },
-    store_remove: (name, len) => { if (saves) fs.rmSync(savedPath(text(name, len)), { force: true }); },
+    store_save: (name, len, data, n) => {
+      if (stateSaves) return toState({ save: { name: text(name, len), data: new Uint8Array(memory.buffer, data, n).slice() } });
+      if (!saves) return; const p = savedPath(text(name, len)); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, new Uint8Array(memory.buffer, data, n));
+    },
+    store_remove: (name, len) => { if (stateSaves) return toState({ remove: text(name, len) }); if (saves) fs.rmSync(savedPath(text(name, len)), { force: true }); },
     frame_dump: (pixels, width, height, frame) => {
       if (!dumpRaw && env.SW_DUMP_RAW) dumpRaw = fs.openSync(env.SW_DUMP_RAW, 'w');
       if (dumpRaw) {
@@ -318,7 +341,7 @@ if (isMainThread) {
     } }), pid === 1 ? { exit: host.exit } : {});
   const spawn = (arg) => {
     const t = Atomics.add(tids, 0, 1);
-    new Worker(new URL(import.meta.url), { workerData: { t0, module, memory, dir, imageDir, folder, tids, tid: t, args, env, saves, store, start: arg }, resourceLimits: { stackSizeMb: STACK_MB } })
+    new Worker(new URL(import.meta.url), { workerData: { t0, module, memory, dir, imageDir, folder, tids, tid: t, args, env, saves, stateSaves, store, start: arg }, resourceLimits: { stackSizeMb: STACK_MB } })
       .on('error', (e) => { console.error(e); exit(122); });
     return t;
   };
