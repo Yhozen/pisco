@@ -45,8 +45,8 @@ export const blobPath = (digest) => `blobs/sha256/${digest.replace(/^sha256:/, '
 // 'Program Files/X/x.exe', 'Program Files/X'; a Linux app's '/usr/bin/x' -> 'usr/bin/x', 'usr/bin'), its arguments,
 // and the runtime's settings the image makes: SW_REGISTRY, the registry values rt/windows-x86/advapi32.c reads
 // ("<key>\t<name>\tdword|sz\t<value>" a line); for a Linux app SW_EXE, its path from the root, which tells the
-// runtime that its root is the image's drive (rt/linux-x64/fs.c); for a machine's app (rt/microvm-x64) SW_INITRD and
-// SW_CMDLINE, its kernel's initramfs and command line
+// runtime that its root is the image's drive (rt/linux-x64/fs.c); for a machine's app (rt/microvm-x64) SW_INITRD,
+// SW_CMDLINE and SW_MEMORY, its kernel's initramfs and command line and its RAM
 export function settings(config) {
   const linux = config.os === 'linux' || config.os === 'microvm';
   const exe = linux ? config.run.exe.split('/').filter(Boolean).join('/') : config.run.exe.replace(/^[cC]:\\/, '').split('\\').filter(Boolean).join('/');
@@ -58,6 +58,7 @@ export function settings(config) {
   if (config.os === 'microvm') {
     if (config.run.initrd) env.SW_INITRD = config.run.initrd.split('/').filter(Boolean).join('/');
     if (config.run.cmdline) env.SW_CMDLINE = config.run.cmdline;
+    if (config.run.memory) env.SW_MEMORY = String(config.run.memory);
   }
   // (text: a Linux app has no screen of its own, what it shows is what it prints; nor a machine's, its serial console)
   return { name: config.name, text: linux, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], display: config.run.display || null, env };
@@ -192,21 +193,33 @@ export async function isImageDir(p) {
 
 // ---- the browser: the page reads the documents and the module over HTTP (served by tools/serve.mjs, which serves the
 // drive below <image>/c/) ----
-export async function fetchImage(url) {
+// With { compile: true } the module is compiled as it arrives (WebAssembly.compileStreaming, when the server says it is
+// application/wasm, as tools/serve.mjs does): the browser keeps the compiled code beside the cached response (V8's
+// code cache), so a second open does not compile again. Its digest is checked on a copy of the stream (clone), and
+// the module is used only when it holds. The result then has `module` and no `wasm`.
+export async function fetchImage(url, { compile = false } = {}) {
   const base = url.endsWith('/') ? url : url + '/';
+  const check = async (bytes, digest) => {
+    const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    if (`sha256:${h}` !== digest) throw new Error(`image: blob ${digest} does not have that digest`);
+  };
   const get = async (rel, digest) => {
     const r = await fetch(base + rel); if (!r.ok) throw new Error(`image: ${base + rel}: ${r.status}`);
     const bytes = new Uint8Array(await r.arrayBuffer());
-    if (digest) {
-      const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
-      if (`sha256:${h}` !== digest) throw new Error(`image: blob ${digest} does not have that digest`);
-    }
+    if (digest) await check(bytes, digest);
     return bytes;
+  };
+  const compiled = async (rel, digest) => {
+    const r = await fetch(base + rel); if (!r.ok) throw new Error(`image: ${base + rel}: ${r.status}`);
+    if (!(r.headers.get('content-type') || '').startsWith('application/wasm')) { const bytes = new Uint8Array(await r.arrayBuffer()); await check(bytes, digest); return WebAssembly.compile(bytes); }
+    const copy = r.clone(), [module] = await Promise.all([WebAssembly.compileStreaming(r), copy.arrayBuffer().then((b) => check(b, digest))]);
+    return module;
   };
   const index = JSON.parse(utf8.decode(await get('index.json')));
   const desc = manifestOf(index), manifest = JSON.parse(utf8.decode(await get(blobPath(desc.digest), desc.digest)));
   const { module } = checkManifest(manifest);
   const config = checkConfig(JSON.parse(utf8.decode(await get(blobPath(manifest.config.digest), manifest.config.digest))));
+  if (compile) return { url: base, digest: desc.digest, manifest, config, settings: settings(config), module: await compiled(blobPath(module.digest), module.digest), drive: `${base}c/` };
   const wasm = await get(blobPath(module.digest), module.digest);
   return { url: base, digest: desc.digest, manifest, config, settings: settings(config), wasm, drive: `${base}c/` };
 }

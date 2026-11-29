@@ -439,6 +439,70 @@ protocol, its conflicts and the measurements: [research/state-sync.md](research/
 `tests/run.sh sync` checks it: two replicas in Node, the test kernel snapshotted on one device and gone on from on
 another, and the page's replica in headless Chrome.
 
+## The demo image (S6): a slim Linux and a garden
+
+`recipes/linux-demo` is the image the demo video shows: the same kernel, a busybox with 49 applets, and sprout
+(`fixtures/linux-sprout`, our own), a garden that grows in the terminal. `/init` (`recipes/linux-demo/init`) starts
+sprout at once; its `s` key drops to a busybox shell (`uptime`, `ps`, `dmesg | head` show the machine's boot), and
+`sprout` there, or `exit`, goes back to the garden as it was (its state is kept in `/tmp/sprout.state`). Without
+`/bin` (`rm -rf /bin`) `/init` waits for a line rather than spin.
+
+```sh
+tools/build-linux.sh                                       # out/linux: the kernel, and busybox's source
+tools/build-linux-demo.sh                                  # out/linux-demo/root: busybox with few applets, sprout, the initramfs
+target/release/pisco build recipes/linux-demo --out out/images/linux-demo   # 3 minutes when the kernel's lift is cached
+target/release/pisco run out/images/linux-demo             # the garden in this terminal; s: a shell
+node tools/serve.mjs 8000 web out/images/linux-demo --states out/states   # http://127.0.0.1:8000/browser/index.html?image=/files/0/
+tests/run.sh demo                                          # 12 frames of a fresh garden, as fixtures/linux-sprout/expected.txt
+```
+
+**sprout.** A gardener (`@`) walks on the ground (left, right) and plants a seed (space); up rains on the plants
+near it. Each plant grows a segment every 5 frames (2 when it rains), branches, puts out leaves and blooms; a seed
+falls by itself twice a day; a sun and a moon cross the sky (a day is 240 frames, a minute); a bee wanders by day and
+a firefly by night. The status line counts the frames, the days and the time since the machine booted
+(`CLOCK_BOOTTIME`), so the frame that goes on after a snapshot is resumed elsewhere is the next one, and the machine's
+age is the first host's. What grows depends on the keys (each plant draws from the garden's random numbers), so two
+machines resumed from one snapshot and given different keys grow apart.
+
+**Its output fits the console.** The 16550 is written a byte at a time by the kernel's 8250 driver, which moves
+130 to 170 KB/s to Node's standard output and 25 to 80 KB/s into the page (`sprout --bench <n>`, timed by the guest on
+the host's clock). sprout draws 4 frames a second and writes only the cells that changed: 70 bytes a frame, 280 bytes
+a second. Every 20 frames it clears the screen and writes every cell that is not blank (about 1 KB), so the last 4 KB
+of the console, which a host shows first when it goes on from a snapshot, always draw the whole screen.
+
+**What the module is made of** (`out/images/linux-demo`; the full image's is 209 MB):
+
+| | |
+|---|---|
+| the kernel's code | 69.7 MB: by its symbols, the network 21 % (14.7 MB), file systems and block devices 22 %, memory management 7 %, zstd, xz and crypto 4 %, perf 3 %, BPF 1 % |
+| busybox | 4.5 MB with 49 applets (18.9 MB with all 401) |
+| sprout, the runtime | 0.35 MB, 0.11 MB |
+| the module | 76.7 MB; 12.7 MB gzipped, 9.5 MB in brotli (quality 9; 11 at a window of 2^24 took 6 minutes for 20 % less) |
+| what a page downloads | the module 9.5 MB, the kernel's file 2.6 MB (13.0 MB raw), the initramfs 0.19 MB, all in brotli |
+
+clang's `-Os` and `-Oz` make the lifted C no smaller (a busybox part: 1.381 MB at `-O2`, 1.375 at `-Os`, 1.432 at
+`-Oz`). What is left to cut is the kernel: a configuration for the demo without the network, BPF, perf and the block
+layer would take a third of it out, at the price of a kernel of its own (a build and a 12-minute lift).
+
+**Memory.** `[run] memory = 48` (MiB; `run.memory` in the recipe, `SW_MEMORY` from the config): the kernel,
+busybox and sprout leave 28 MiB free (32 MiB boots too, with 14 free; 24 does not hold the kernel). In headless
+Chrome the page's renderer holds 303 MB of anonymous memory with sprout running; it held 589 MB at 256 MiB of RAM
+and with the 32 workers the page used to start ahead of time for guest threads, which a machine's app never starts
+(the page starts none for it now: 84 MB).
+
+**Opening the page** (headless Chrome, 4 cores, loopback): the module's fetch and compile take 0.8 to 1.5 s
+(`WebAssembly.compileStreaming` as it arrives; compiling from bytes takes 0.3 to 0.5 s, V8 compiles a function when
+it first runs), its sha256 0.3 s, the kernel's first line comes about 2 s after the page starts and sprout's first
+frame about 3 s after that. The page now fetches the image while the GPU starts (SwiftShader took up to 4.7 s), and
+`tools/serve.mjs` serves blobs as immutable, compressed once. Chrome keeps the compiled code (23 MB in its code cache
+after a run), but a second open in the same profile was no faster: with lazy compilation the code cache saves
+little of the open.
+
+**A snapshot** of the running garden is 297 chunks of 64 KiB (of 1,065 pages of the module's memory), 3.3 MiB
+gzipped: a 4.1 MB file. Node took one at frame 80 (`SW_STATE=<file> SW_SNAPSHOT_ON="frame 0000080"`, a keyframe's
+status line), and the page pulled it (`&pull=1`) and went on from frame 80 with the same plants, the same count of keys and the
+same time since boot.
+
 ## Limits
 
 - In the page only programs lifted before it starts run: those of the build, and those an image carries already
@@ -482,3 +546,4 @@ another, and the page's replica in headless Chrome.
 | S0 | the machine's state as one file: a running Linux snapshotted into an AgentFS database and gone on from it in another process, Node or the page | done (a proof of concept) |
 | S1 | an app's saves in the same file: what a Windows or console app keeps, as AgentFS files under `/saves/<app>/` ([research/game-state.md](research/game-state.md)) | done |
 | S2 | the file synced between devices through a Turso sync server: rows numbered by what they are, snapshots a tree of branches, a lease for the handoff, a plain `.db` exported and imported ([research/state-sync.md](research/state-sync.md)) | done (this machine's server; Turso's cloud not checked) |
+| S6 | the demo image: the same kernel, a busybox of 49 applets and sprout, a garden, in 48 MiB of RAM; a 9.5 MB module in brotli | done |

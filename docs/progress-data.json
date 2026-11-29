@@ -2712,6 +2712,11 @@
    "label": "A second snapshot's push, 3 of 64 chunks changed (S2)",
    "value": "59 KiB (the first: 987 KiB)",
    "ok": true
+  },
+  {
+   "label": "The demo image's module, in brotli (S6)",
+   "value": "9.5 MB (76.7 MB raw)",
+   "ok": true
   }
  ]
 }

@@ -834,7 +834,7 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
         "about": { "display_name": r.display_name, "version": r.version, "revision": r.revision },
         "architecture": base.architecture, "os": base.os, "base": base.reference(),
         "tree": { "digest": format!("sha256:{tree}"), "files": tree_files },
-        "run": { "exe": r.exe, "display": r.display, "args": r.args, "initrd": r.initrd, "cmdline": r.cmdline },
+        "run": { "exe": r.exe, "display": r.display, "args": r.args, "initrd": r.initrd, "cmdline": r.cmdline, "memory": r.memory },
         "guest": { "bits": lifted.bits, "image": [format!("0x{:x}", lifted.low), format!("0x{:x}", lifted.high)] },
         "cpu": { "features": features },
         "dll": r.dll, "libraries": r.libraries,

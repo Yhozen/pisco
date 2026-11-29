@@ -147,7 +147,7 @@ fn recipe_cmd(a: &Args) -> R<()> {
         "schema": 1, "name": r.name, "from": r.from, "platform": r.platform, "libraries": r.libraries,
         "about": { "display_name": r.display_name, "version": r.version, "revision": r.revision },
         "inputs": r.inputs.iter().map(|i| json!({ "id": i.id, "kind": if i.folder { "folder" } else { "file" }, "file": i.file, "files": i.files, "pin": pin(&i.pin), "url": i.url, "where": i.where_ })).collect::<Vec<_>>(),
-        "run": { "exe": r.exe, "display": r.display, "args": r.args, "initrd": r.initrd, "cmdline": r.cmdline },
+        "run": { "exe": r.exe, "display": r.display, "args": r.args, "initrd": r.initrd, "cmdline": r.cmdline, "memory": r.memory },
         "cpu": { "features": r.cpu }, "dll": r.dll, "files": r.files, "quirks": { "heap_fill": r.heap_fill }, "permissions": { "network": r.network },
         "registry": r.registry.iter().map(|v| match &v.data {
             recipe::RegData::Dword(n) => json!({ "key": v.key, "name": v.name, "type": "dword", "value": n }),

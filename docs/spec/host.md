@@ -103,7 +103,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_INITRD` | config | the machine: the kernel's initramfs, from `run.initrd` |
 | `SW_KEYS` | run | a scripted keyboard: `[[ms, code, keyCode, down], ...]` on the virtual clock |
 | `SW_MAX_FRAMES` | run | PS5: end the run after this many flips |
-| `SW_MEMORY` | run | the machine: its memory |
+| `SW_MEMORY` | config | the machine: its RAM in MiB (default 256), from `run.memory`; a run may set it too |
 | `SW_NET` | run | the machine: `1`, a virtio network (Node: the guest at 10.0.2.15, its TCP through this machine's sockets) |
 | `SW_NO_CARGO` | tool | pisco: do not build the lifter first |
 | `SW_PACE` | run | `off`: a present does not wait for the next 60 Hz frame |

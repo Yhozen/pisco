@@ -17,7 +17,7 @@
 // starts one itself, out/tools/tursodb --sync-server on a port of its own (tools/setup-turso.sh): one database, or one
 // for each name below <dir>, at /sync/db/<name> (docs/research/state-sync.md).
 import { isImageDir, openImageDir } from '../web/image.mjs';
-import http from 'node:http'; import https from 'node:https'; import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:zlib'; import { spawn } from 'node:child_process';
+import http from 'node:http'; import https from 'node:https'; import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:zlib'; import crypto from 'node:crypto'; import { Readable } from 'node:stream'; import { spawn } from 'node:child_process';
 const argv = process.argv.slice(2);
 const ci = argv.indexOf('--capture'); const captureOut = ci >= 0 ? argv.splice(ci, 2)[1] : null;
 const si = argv.indexOf('--shots'); const shotsDir = si >= 0 ? argv.splice(si, 2)[1] : null;
@@ -96,6 +96,40 @@ function saveShot(meta, body) {
   return `saved as ${path.relative(process.cwd(), file)}`;
 }
 
+// An image's blob is named by its sha256, so it never changes: it is served to be kept (immutable, its digest as
+// its ETag), a module as application/wasm (so the page compiles it as it arrives, and Chrome keeps the compiled code:
+// WebAssembly.compileStreaming), and compressed when the browser takes it: brotli (quality 9), else gzip, each made
+// once into out/serve-cache/<sha256>.br|.gz. A large file of an image's drive is compressed the same way.
+const zcache = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../out/serve-cache'), compressing = new Map();
+// (file: a path, or the bytes themselves)
+function compressedBlob(file, digest, br) {
+  const out = path.join(zcache, `${digest}.${br ? 'br' : 'gz'}`);
+  if (fs.existsSync(out)) return Promise.resolve(out);
+  if (!compressing.has(out)) compressing.set(out, new Promise((resolve, reject) => {
+    fs.mkdirSync(zcache, { recursive: true }); const t0 = Date.now(), size = Buffer.isBuffer(file) || file instanceof Uint8Array ? file.length : fs.statSync(file).size, tmp = `${out}.${process.pid}.part`;
+    const z = br ? zlib.createBrotliCompress({ params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: size } }) : zlib.createGzip({ level: 9 });
+    (typeof file === 'string' ? fs.createReadStream(file) : Readable.from([Buffer.from(file.buffer, file.byteOffset, file.length)])).pipe(z).pipe(fs.createWriteStream(tmp)).on('error', reject).on('finish', () => {
+      fs.renameSync(tmp, out); console.log(`serve: blob ${digest.slice(0, 12)} compressed (${br ? 'brotli' : 'gzip'}): ${size} -> ${fs.statSync(out).size} bytes in ${((Date.now() - t0) / 1000).toFixed(1)} s`); resolve(out);
+    });
+  }));
+  return compressing.get(out);
+}
+const compressedBytes = async (data, br) => fs.readFileSync(await compressedBlob(data, crypto.createHash('sha256').update(data).digest('hex'), br));
+function serveBlob(req, res, file, head) {
+  fs.stat(file, async (err, st) => {
+    if (err || !st.isFile()) { res.writeHead(404, head).end(); return; }
+    const digest = path.basename(file), magic = Buffer.alloc(4), fd = fs.openSync(file, 'r'); fs.readSync(fd, magic, 0, 4, 0); fs.closeSync(fd);
+    const h = { ...head, 'Content-Type': magic.equals(Buffer.from('\0asm', 'latin1')) ? 'application/wasm' : 'application/octet-stream',
+      'Cache-Control': 'public, max-age=31536000, immutable', ETag: `"${digest}"`, Vary: 'Accept-Encoding' };
+    if (req.headers['if-none-match'] === h.ETag) { res.writeHead(304, h).end(); return; }
+    const accept = req.headers['accept-encoding'] || '', br = /\bbr\b/.test(accept), gz = /\bgzip\b/.test(accept);
+    let send = file;
+    if (st.size >= 65536 && (br || gz)) { try { send = await compressedBlob(file, digest, br); h['Content-Encoding'] = br ? 'br' : 'gzip'; } catch (e) { console.error(`serve: ${e.message}`); } }
+    res.writeHead(200, { ...h, 'Content-Length': fs.statSync(send).size });
+    if (req.method === 'HEAD') res.end(); else fs.createReadStream(send).pipe(res);
+  });
+}
+
 const images = new Map(); // n -> the image in extra dir n (null: a plain folder)
 const imageOf = (n) => { if (!images.has(n)) images.set(n, isImageDir(extra[n]).then((is) => (is ? openImageDir(extra[n], { wasm: false }) : null))); return images.get(n); };
 http.createServer(async (req, res) => {
@@ -146,7 +180,10 @@ http.createServer(async (req, res) => {
     if (query === '?link') { const t = d.link(name); res.writeHead(t === null ? 404 : 200, head).end(t ?? ''); return; }
     if (query === '?exec') { res.writeHead(200, head).end(String(d.exec(name))); return; }
     const data = d.read(name); if (!data) { res.writeHead(404, head).end(); return; }
-    res.writeHead(200, { ...head, 'Content-Type': types[path.extname(name)] || 'application/octet-stream', 'Content-Length': data.length }).end(data);
+    // a large file of the drive (a machine's kernel: 13 MB, 2.8 gzipped) compressed when the browser takes it, once
+    const enc = data.length >= 65536 ? (/\bbr\b/.test(req.headers['accept-encoding'] || '') ? 'br' : /\bgzip\b/.test(req.headers['accept-encoding'] || '') ? 'gzip' : null) : null;
+    const body = enc ? await compressedBytes(data, enc === 'br') : data;
+    res.writeHead(200, { ...head, 'Content-Type': types[path.extname(name)] || 'application/octet-stream', 'Content-Length': body.length, ...(enc ? { 'Content-Encoding': enc } : {}) }).end(body);
     return;
   }
   // file names are matched without regard to case, as the app expects of Windows
@@ -161,6 +198,7 @@ http.createServer(async (req, res) => {
   if (query === '?link') { fs.readlink(file, (err, t) => { if (err) res.writeHead(404, head).end(); else res.writeHead(200, head).end(t); }); return; }
   if (query === '?exec') { fs.stat(file, (err, st) => res.writeHead(200, head).end(err || st.isDirectory() ? '-1' : st.mode & 0o100 ? '1' : '0')); return; }
   if (query === '?list') { fs.readdir(file, { withFileTypes: true }, (err, es) => { if (err) res.writeHead(404, head).end(); else res.writeHead(200, head).end(es.map((e) => e.name + (e.isDirectory() ? '/' : '') + '\n').join('')); }); return; }
+  if (/\/blobs\/sha256\/[0-9a-f]{64}$/.test(file)) { serveBlob(req, res, file, head); return; }
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404, head).end(); return; }
     res.writeHead(200, { ...head, 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Content-Length': st.size });

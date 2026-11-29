@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The demo image (docs/linux.md, "The demo image"): the Linux app's kernel with busybox and sprout
+# (fixtures/linux-sprout) only, which /init starts at once. The files are tools/build-linux-demo.sh's, from
+# tools/build-linux.sh's kernel and busybox. No sha256: built on this machine from checked sources.
+schema = 1
+name = "linux-demo"
+from = "base/microvm-x64:1"
+
+[about]
+display_name = "Linux (demo)"
+version = "6.18.65"
+revision = 1
+
+[[input]]
+id = "root"
+kind = "folder"
+file = "../../out/linux-demo/root"
+built_by = "tools/build-linux-demo.sh"
+
+[[extract]]
+kind = "folder"
+input = "root"
+app = "/"
+
+[run]
+kernel = "/vmlinux"
+initrd = "/initramfs.cpio"
+cmdline = "console=ttyS0,115200 panic=-1 no_timer_check vdso=0 tsc=reliable 8250.nr_uarts=1 norandmaps quiet"
+# 48 MiB: the kernel, busybox and sprout leave 28 MiB free (32 runs too, with 14 free)
+memory = 48
+
+[hints.pisco]
+split = 16
+programs = ["/busybox", "/sprout"]

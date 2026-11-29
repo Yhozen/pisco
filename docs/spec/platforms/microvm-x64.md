@@ -14,6 +14,7 @@ that the app is an operating system's kernel and the programs it runs: Linux 6.1
 | `kernel` | string | yes | the kernel the machine boots: an ELF on the drive (`/vmlinux`) |
 | `initrd` | string | no | the kernel's initramfs, on the drive (`/initramfs.cpio`) |
 | `cmdline` | string | no | the kernel's command line |
+| `memory` | integer | no | the machine's RAM in MiB, 32 to 3072 (default 256) |
 
 ## The drive
 

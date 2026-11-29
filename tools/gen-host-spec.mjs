@@ -40,7 +40,7 @@ const SW = {
   SW_CONSOLE: ['run', 'the machine: `tty` when someone may type into its console'],
   SW_NET: ['run', 'the machine: `1`, a virtio network (Node: the guest at 10.0.2.15, its TCP through this machine\'s sockets)'],
   SW_DISK: ['run', 'the machine: a virtio disk, a file or `<n>M` of zeros'],
-  SW_MEMORY: ['run', 'the machine: its memory'],
+  SW_MEMORY: ['config', 'the machine: its RAM in MiB (default 256), from `run.memory`; a run may set it too'],
   SW_STATE: ['run', 'Node: the app\'s state file, an AgentFS database (web/state.mjs): what the app writes is kept there, in `/saves/<app>/`; a machine\'s run takes its lease and goes on from where it is (the lease\'s head, or the newest branch), and Ctrl-] takes a snapshot; a sync server\'s URL instead: a replica of it in this machine\'s cache, as with SW_STATE_URL'],
   SW_SNAPSHOT_ON: ['run', 'Node, with SW_STATE: a snapshot when the console prints this text, then the end of the run'],
   SW_SNAPSHOT_AT: ['run', 'Node, with SW_STATE: the snapshot to go on from, by its id (default: the newest branch\'s; a run lists the branches when there are several)'],

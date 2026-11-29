@@ -341,6 +341,11 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   devices that go on from one snapshot make two branches, both kept; a lease hands the machine over; a replica exports
   to one plain `.db` and imports back. A second snapshot with 3 of 64 chunks changed pushes 59 KiB, the first 987 KiB
   (`tests/run.sh sync`). Turso's cloud itself is not checked.
+- **S6, done**: the demo image (`recipes/linux-demo`, [linux.md](linux.md#the-demo-image-s6-a-slim-linux-and-a-garden)):
+  the same kernel, a busybox of 49 applets and sprout, a garden that grows in the terminal, in 48 MiB of RAM
+  (`run.memory`). Its module is 76.7 MB, 9.5 MB in brotli (the full image's is 209 MB); the page compiles it as it
+  arrives and starts no worker pool for a machine's app, and its renderer holds 303 MB with sprout running, 589 MB
+  before (`tests/run.sh demo`).
 - **Next**: the network in the page.
 
 ## Known limits

@@ -98,6 +98,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `run.kernel` | string | microvm | the kernel the machine boots ([platforms/microvm-x64.md](platforms/microvm-x64.md)) |
 | `run.initrd` | string | no | microvm: the kernel's initramfs |
 | `run.cmdline` | string | no | microvm: the kernel's command line |
+| `run.memory` | integer | no | microvm: the machine's RAM in MiB, 32 to 3072 (default 256) |
 | `cpu.features` | list of strings | no | the virtual CPU's features: [the list](#cpu-features). Default: the base's |
 | `dll` | table of strings | no | a shipped DLL (lower-case name) and the [choice](#dll-choices) for it |
 | `registry` | table of tables | no | `'HKLM\Key' = { Name = value }`: a number is a REG_DWORD (0 to 4294967295), a string a REG_SZ. Added to the base's; the recipe's wins |

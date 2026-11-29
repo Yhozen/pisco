@@ -100,7 +100,7 @@ A JSON document, written with sorted keys and no white space, that depends only 
 | `architecture` | OCI's name of the CPU: `386`, `amd64` |
 | `os` | the system the base imitates: `windows`, `linux`, `microvm`, `ps5` |
 | `abi` | the host interface the modules are built for: `pisco.host/0` ([host.md](host.md)) |
-| `run` | `exe` (for the machine: the kernel), `args`, and the platform's own: `display`; `initrd`, `cmdline` |
+| `run` | `exe` (for the machine: the kernel), `args`, and the platform's own: `display`; `initrd`, `cmdline`, `memory` |
 | `libraries` | the libraries the recipe names |
 | `dll` | the recipe's `builtin` DLLs |
 | `registry` | the registry the app sees: the base's and the recipe's, as `{ key, name, type: dword \| sz, value }`, sorted |

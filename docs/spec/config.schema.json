@@ -28,7 +28,8 @@
         "args": { "type": "array", "items": { "type": "string" } },
         "display": { "type": ["string", "null"], "pattern": "^[0-9]+x[0-9]+$" },
         "initrd": { "type": ["string", "null"] },
-        "cmdline": { "type": ["string", "null"] }
+        "cmdline": { "type": ["string", "null"] },
+        "memory": { "type": ["integer", "null"], "minimum": 32, "maximum": 3072 }
       }
     },
     "libraries": { "type": "array", "items": { "type": "string" } },

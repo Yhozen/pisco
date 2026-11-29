@@ -61,6 +61,9 @@
 #            make two branches, both in both files, every chunk as written; an app's saves made on both are in both;
 #            an S0 file is imported. The test kernel snapshotted by one device and gone on from by another to its end;
 #            the page's replica in headless Chrome
+#   demo     tests/demo.sh: the demo image (recipes/linux-demo), when it is built into out/images/linux-demo: its /init
+#            draws 12 frames of sprout's garden and the machine ends; the first and the last frame, as text, must be
+#            fixtures/linux-sprout/expected.txt
 #   changelog  tools/changelog.mjs: every entry in changelog/ (the changelog on GitHub Pages) is well formed
 #   chrome   hello, threads and cxx again in headless Chrome (WebGPU on SwiftShader), the 32-bit apps and linux-hello
 #   nd       Narbacular Drop, when the installed game is there (ND: its folder; default: the oracle's prefix):
@@ -437,6 +440,7 @@ for s in ${*:-build layout spec store node bench win32 linux microvm avx ffp glf
   net)    if [ -f out/linux/vmlinux ]; then LINES_SHOWN=3 step net net; else echo "skip  net: out/linux is not built (tools/build-linux.sh)"; fi ;;
   sync)   if [ ! -f out/npm/node_modules/@tursodatabase/sync/dist/promise.js ]; then echo "skip  sync: no Turso sync SDK in out/npm (tools/setup-agentfs.sh)"
           elif [ -x out/tools/tursodb ]; then LINES_SHOWN=6 step sync tests/sync.sh; else echo "skip  sync: no local sync server out/tools/tursodb (tools/setup-turso.sh)"; fi ;;
+  demo)   if [ -f out/images/linux-demo/index.json ]; then step demo tests/demo.sh; else echo "skip  demo: out/images/linux-demo is not built (tools/build-linux-demo.sh, then pisco build recipes/linux-demo)"; fi ;;
   snapshot) if [ -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then LINES_SHOWN=2 step snapshot tests/snapshot.sh; else echo "skip  snapshot: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"; fi ;;
   saves)  if [ -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then LINES_SHOWN=4 step saves tests/saves.sh; else echo "skip  saves: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"; fi ;;
   chrome) LINES_SHOWN=6 step chrome chrome ;;

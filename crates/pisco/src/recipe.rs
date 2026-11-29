@@ -44,6 +44,8 @@ pub struct Recipe {
     /// a machine's app (base/microvm-x64): [run] initrd (its initramfs, on the drive) and cmdline (the kernel's); its
     /// kernel is `exe`
     pub initrd: Option<String>, pub cmdline: Option<String>,
+    /// a machine's app: [run] memory, its RAM in MiB (the host's SW_MEMORY; the machine's default is 256)
+    pub memory: Option<i64>,
     /// a machine's app: [hints.pisco] programs, lifted with the kernel at their own addresses (lifter --program)
     pub programs: Vec<String>,
     /// a machine's app: [hints.pisco] modules, programs each in a wasm module of its own (a side module the host loads)
@@ -139,7 +141,7 @@ pub const KEYS: &[&str] = &["schema", "name", "from", "libraries",
     "about.display_name", "about.version", "about.revision", "about.notes",
     "input.id", "input.kind", "input.file", "input.files", "input.sha256", "input.built_by", "input.unpinned", "input.url", "input.where",
     "extract.kind", "extract.input", "extract.app", "extract.map", "extract.root", "extract.groups", "extract.from", "extract.files", "extract.to",
-    "run.exe", "run.display", "run.args", "run.kernel", "run.initrd", "run.cmdline",
+    "run.exe", "run.display", "run.args", "run.kernel", "run.initrd", "run.cmdline", "run.memory",
     "cpu.features", "dll", "registry", "files", "quirks",
     "code.entries", "code.base", "code.load", "warmup.frames", "warmup.session", "permissions.network", "hints"];
 /// pisco's own options, [hints.pisco] (docs/spec/recipe.md)
@@ -269,7 +271,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
 
     // [run], by platform
     let run = table(&t, "run")?.ok_or(format!("{at}: no [run]"))?;
-    let run_keys: &[&str] = match platform.as_str() { "microvm-x64" => &["kernel", "initrd", "cmdline"], "linux-x64" | "ps5" => &["exe", "args"], _ => &["exe", "display", "args"] };
+    let run_keys: &[&str] = match platform.as_str() { "microvm-x64" => &["kernel", "initrd", "cmdline", "memory"], "linux-x64" | "ps5" => &["exe", "args"], _ => &["exe", "display", "args"] };
     if let Some(k) = run.keys().find(|k| !run_keys.contains(&k.as_str())) { return Err(format!("{at}: [run] {k}: not a key of {platform}'s [run] ({}; docs/spec/platforms/)", run_keys.join(", "))); }
     let exe = if platform == "microvm-x64" { s(run, "kernel").ok_or(format!("{at}: [run] kernel"))? } else { s(run, "exe").ok_or(format!("{at}: [run] exe"))? };
 
@@ -299,6 +301,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
         display: s(run, "display"),
         args: strs(run, "args")?.unwrap_or_default(),
         initrd: s(run, "initrd"), cmdline: s(run, "cmdline"),
+        memory: run.get("memory").map(|v| v.as_integer().filter(|n| (32..=3072).contains(n)).ok_or(format!("{at}: run.memory: the machine's RAM in MiB, 32 to 3072"))).transpose()?,
         programs: micro("programs")?, modules: micro("modules")?,
         lifted: { let v = s(&ours, "lifted"); if v.is_some() && platform != "microvm-x64" { return Err(format!("{at}: [hints.pisco] lifted: for a machine's app (base/microvm-x64)")); } v },
         cpu, dll, files,

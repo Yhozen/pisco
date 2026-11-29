@@ -1,0 +1,37 @@
+13 frames drawn
+-- the first
+sprout  frame 0000000  day 1   up --:--:--
+O
+
+
+
+
+                      +
+
+
+
+
+
+
+
+==================@=========================
+plants  1/12  blooms 0    keys 0
+<- -> walk  space plant  ^ rain  s shell
+-- the last
+sprout  frame 0000012  day 1   up --:--:--
+   O
+
+
+
+
+
+
+
+                     +
+
+
+                       |
+                       /
+==================@=========================
+plants  1/12  blooms 0    keys 0
+<- -> walk  space plant  ^ rain  s shell
