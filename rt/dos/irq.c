@@ -181,7 +181,8 @@ void dos_poll(Cpu *c) {
   if ((cmos_b & 0x40) && !(pic2_mask & 1) && !(pic_mask & 4) && dos_if && !in_irq) {
     double per2 = rtc_period_us();
     if (now - rtc_last_us > 200000) rtc_last_us = now - (u64)(per2 * 2);
-    if (now >= rtc_last_us + (u64)per2) { rtc_last_us += (u64)per2; cmos_c |= 0xC0; dos_call_vector(c, 0x70); }
+    if (now >= rtc_last_us + (u64)per2) { rtc_last_us += (u64)per2; cmos_c |= 0xC0; dos_call_vector(c, 0x70);
+      { static u32 n; if (!(n++ & 4095)) { u32 e = M32(4 * 0x70); DOS_LOG("dos: int 70h %u (%04x:%04x, its word 6 %u)", n, e >> 16, e & 0xFFFF, M16(((e >> 16) << 4) + 6)); } } }
   }
   // the Sound Blaster's (sb.c): IRQ 5, until the handler reads 22Eh
   if (!(pic_mask & 0x20) && dos_sb_irq() && dos_if && !in_irq) dos_call_vector(c, 0x0D);
