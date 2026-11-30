@@ -68,6 +68,16 @@ void rt_dispatch(Cpu *c, u64 t) {
 }
 
 volatile u32 rt_last_pc;
+// (--trace-pc: the last n blocks entered, oldest first, in the log: a run stopped by SW_MAX_FRAMES, to see where a
+// program that no longer draws is)
+void rt_log_pc_ring(int n) {
+  extern volatile u32 rt_pc_ring[257];
+  if (!rt_pc_ring[256]) return;
+  if (n > 255) n = 255;
+  char b[255 * 9 + 1]; int k = 0;
+  for (int i = n; i >= 1; i--) k += snprintf(b + k, sizeof b - k, " %x", rt_pc_ring[(rt_pc_ring[256] - i) & 255]);
+  rt_log("blocks before:%s", b);
+}
 // --trace-pc: the last 256 blocks entered, and SW_BREAK=<hex address>: when that block is entered, the registers,
 // the top of the stack and the blocks before it are logged (the run goes on); SW_BREAK_SKIP=<n>: from its n+1th time
 volatile u32 rt_pc_ring[257];   // (the host reads it after a trap: [256] is where the next one goes)
