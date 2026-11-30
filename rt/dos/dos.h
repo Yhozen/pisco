@@ -44,6 +44,7 @@ void dos_int2f(Cpu *c, RealRegs *r);
 void dos_int21(Cpu *c, Flags *f);          // int21.c: DOS, with protected-mode pointers (DS:EDX...)
 void dos_int21_real(Cpu *c, RealRegs *r);  // and the few a program asks through DPMI 0300h (real-mode pointers)
 void dos_int31(Cpu *c, Flags *f);          // dpmi.c
+void dos_int67(Cpu *c);                    // ems.c: expanded memory, for a real-mode program
 
 // ---- interrupts (irq.c) ----
 typedef struct { u16 sel; u32 off; } FarPtr;

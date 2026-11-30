@@ -119,8 +119,11 @@ void dos_int21(Cpu *c, Flags *f) {
   case 0x19: R[RAX] = (R[RAX] & ~0xFFull) | 2; return;    // the current drive: C
   case 0x1A: dta = DSX(RDX); return;
   case 0x2F: rt_wseg(c, 0, SEL_DATA); R[RBX] = dta; return;
-  case 0x25: dos_pm_vec[al].sel = c->sel[3]; dos_pm_vec[al].off = (u32)R[RDX]; DOS_LOG("dos: vector 0x%x -> %x:%x", al, c->sel[3], (u32)R[RDX]); return;
-  case 0x35: rt_wseg(c, 0, dos_pm_vec[al].sel); R[RBX] = dos_pm_vec[al].off; return;
+  case 0x25: dos_pm_vec[al].sel = c->sel[3]; dos_pm_vec[al].off = OFS(RDX); DOS_LOG("dos: vector 0x%x -> %x:%x", al, c->sel[3], (u32)R[RDX]); return;
+  case 0x35:
+    // (a real-mode program's default handler: F000:1000 + 16n, which rt_call runs as the stub: start.c)
+    if (dos_real && dos_is_stub(dos_pm_vec[al].off)) { rt_wseg(c, 0, 0xF000); R[RBX] = (R[RBX] & ~0xFFFFull) | (u16)(0x1000 + (dos_pm_vec[al].off - STUB_BASE)); return; }
+    rt_wseg(c, 0, dos_pm_vec[al].sel); if (dos_real) R[RBX] = (R[RBX] & ~0xFFFFull) | (u16)dos_pm_vec[al].off; else R[RBX] = dos_pm_vec[al].off; return;
   case 0x2A: { time_t t = (time_t)(rt_now_us() / 1000000); struct tm tm; gmtime_r(&t, &tm);
     R[RCX] = (R[RCX] & ~0xFFFFull) | (u16)(tm.tm_year + 1900); R[RDX] = (R[RDX] & ~0xFFFFull) | (u16)((tm.tm_mon + 1) << 8 | tm.tm_mday); R[RAX] = (R[RAX] & ~0xFFull) | (u8)tm.tm_wday; return; }
   case 0x2C: { u64 us = rt_now_us(); time_t t = (time_t)(us / 1000000); struct tm tm; gmtime_r(&t, &tm);

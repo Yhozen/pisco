@@ -76,8 +76,13 @@ void dos_call_vector(Cpu *c, u32 v) {
   Landing *landing = c->landing;
   if (!setjmp(vf.jb)) {
     vframe = &vf;
+    if (dos_real) {   // a real-mode handler: FLAGS, CS and IP, 16 bits each, and CS its segment's base
+      RPUSH16(c->eflags | (was_if ? 0x200 : 0)); RPUSH16(c->sb[1] >> 4); RPUSH16(0);
+      if (dos_is_stub(p.off)) dos_stub(c, p.off); else { u32 cs = c->sb[1]; c->sb[1] = (u32)p.sel << 4; c->sel[1] = p.sel; rt_call(c, ((u32)p.sel << 4) + (u16)p.off); c->sb[1] = cs; }
+    } else {
     PUSH32(c->eflags | (was_if ? 0x200 : 0)); PUSH32(SEL_CODE); PUSH32(0);
     if (dos_is_stub(p.off)) dos_stub(c, p.off); else dos_call_far(c, p.sel, p.off);
+    }
   }
   vframe = vf.prev; c->landing = landing;
   if ((u32)R[RSP] != sp) { rt_log("dos: the handler of interrupt 0x%x left the stack 0x%x off", v, (u32)R[RSP] - sp); R[RSP] = sp; }
@@ -96,7 +101,7 @@ void dos_stub(Cpu *c, u32 off) {
   case 0x1C: case 0x0A: case 0x0B: case 0x0C: case 0x0D: case 0x0E: case 0x0F: case 0x70: case 0x23: case 0x24: break;
   default: DOS_LOG("dos: the default handler of interrupt 0x%x", v); break;
   }
-  R[RSP] = (u32)(R[RSP] + 12);   // as iretd
+  if (dos_real) RSP16(6); else R[RSP] = (u32)(R[RSP] + 12);   // as iret (real mode) or iretd
   dos_iret(c);
 }
 
@@ -237,6 +242,7 @@ void rt_int(Cpu *c, u32 n, Flags *f) {
   case 0x1A: to_real(c, &r); dos_int1a(c, &r); from_real(c, &r, f); return;
   case 0x33: to_real(c, &r); dos_int33(c, &r, 1); from_real(c, &r, f); return;
   case 0x2F: to_real(c, &r); dos_int2f(c, &r); from_real(c, &r, f); return;
+  case 0x67: if (dos_real) { dos_int67(c); return; } break;   // expanded memory (ems.c)
   case 0x4B: f->cf = 1; return;   // virtual DMA services: none (memory is where it seems)
   case 0x03: return;
   case 0x08: case 0x1C: case 0x09: dos_call_vector(c, n); return;

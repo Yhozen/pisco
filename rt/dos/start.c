@@ -21,6 +21,7 @@ int dos_strict(void) { static int s = -1; if (s < 0) { const char *e = getenv("S
 void rt_call(Cpu *c, u64 t) {
   if (dos_blob_home && t < dos_blob_size) t += dos_blob_home;   // a loaded driver's own offset (blob.c)
   u32 a = (u32)t;
+  if (dos_real && a >= 0xF1000 && a < 0xF2000) a = STUB_BASE + (a - 0xF1000);   // (int 21h 35h's default handlers)
   if (dos_is_stub(a)) { dos_stub(c, a); return; }
   if (a < 0x100000000ull - 3 && M8(a) == 0xCD && M8(a + 2) == 0xC3 && a >= rt_modules[0].base && a < rt_modules[0].base + rt_modules[0].size) {
     Flags f; eflags_set(c, &f, c->eflags);
@@ -128,6 +129,7 @@ static void real_start(Cpu *c, const ModuleDef *m, int argc, char **argv) {
   if (n > 126) n = 126;
   M8(p + 0x80) = (u8)n; memcpy((void *)GP(p + 0x81), line, n); M8(p + 0x81 + n) = 0x0D;
   for (int k = 0; k < 6; k++) rt_wseg(c, (unsigned)k, 0);
+  memcpy((void *)GP(0xF000A), "EMMXXXX0", 8);   // (int 67h's segment is F000h: the expanded memory driver's name, ems.c)
   rt_wseg(c, 0, (u16)psp); rt_wseg(c, 3, (u16)psp);
   rt_wseg(c, 2, (u16)(rt_dos_stack >> 16)); R[RSP] = rt_dos_stack & 0xFFFF;
   rt_wseg(c, 1, (u16)(m->entry >> 4));   // (the lifter's CS for the entry: the paragraph its code segment starts at)
