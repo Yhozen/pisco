@@ -74,6 +74,8 @@ volatile u32 rt_pc_ring[257];   // (the host reads it after a trap: [256] is whe
 #define pc_ring rt_pc_ring
 #define pc_at rt_pc_ring[256]
 static s64 break_at = -2;
+// SW_BREAK_RING=<n>: how many of the blocks before a break are logged (32; at most 255)
+static int rt_break_ring(void) { const char *e = getenv("SW_BREAK_RING"); int n = e ? atoi(e) : 32; return n < 1 ? 1 : n > 255 ? 255 : n; }
 void rt_pc(Cpu *c, u32 pc) {
   rt_last_pc = pc; pc_ring[pc_at++ & 255] = pc;
   // SW_WATCH=<hex address>: a guest byte checked as each block is entered; a change is logged with the blocks before it
@@ -93,15 +95,16 @@ void rt_pc(Cpu *c, u32 pc) {
   static s64 skip = -1; if (skip < 0) { const char *e = getenv("SW_BREAK_SKIP"); skip = e ? strtoll(e, 0, 10) : 0; }   // (the first N times: not logged)
   if (skip > 0) { skip--; return; }
   rt_log("break at 0x%x: eax %08x ecx %08x edx %08x ebx %08x esp %08x ebp %08x esi %08x edi %08x", pc, (u32)R[0], (u32)R[1], (u32)R[2], (u32)R[3], (u32)R[4], (u32)R[5], (u32)R[6], (u32)R[7]);
-  char line[200]; int n = 0;
+  char line[2000]; int n = 0;
   u32 ssb = 0;
 #if GUEST_DOS
+  rt_log("  segments: es %x cs %x ss %x ds %x", (u32)c->sb[0] >> 4, (u32)c->sb[1] >> 4, (u32)c->sb[2] >> 4, (u32)c->sb[3] >> 4);
   ssb = (u32)c->sb[2]; if (ssb) { for (int i = 0; i < 12; i++) n += snprintf(line + n, sizeof line - n, " %04x", M16(ssb + (u16)R[4] + 2 * i)); rt_log("  stack (ss %x):%s", ssb >> 4, line); n = 0; }
 #endif
   if (!ssb) { for (int i = 0; i < 8; i++) n += snprintf(line + n, sizeof line - n, " %08x", M32(R[4] + 4 * i));
   rt_log("  stack:%s", line); }
   if (R[5] >= 0x1000) { n = 0; for (int i = 0; i < 8; i++) n += snprintf(line + n, sizeof line - n, " %08x", M32(R[5] + 4 * i)); rt_log("  [ebp]:%s", line); }
-  n = 0; for (int i = 32; i >= 1; i--) n += snprintf(line + n, sizeof line - n, " %x", pc_ring[(pc_at - 1 - i) & 255]);
+  n = 0; for (int i = rt_break_ring(); i >= 1; i--) n += snprintf(line + n, sizeof line - n, " %x", pc_ring[(pc_at - 1 - i) & 255]);
   rt_log("  blocks before:%s", line);
   // SW_BREAK_DUMP=<hex address or register name>[+<hex offset>],<bytes>: memory there too
   const char *d = getenv("SW_BREAK_DUMP");
