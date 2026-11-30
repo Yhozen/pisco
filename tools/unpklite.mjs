@@ -171,5 +171,7 @@ const askParas = Math.ceil(size / 16) + H(5), minalloc = Math.max(0, askParas - 
   .forEach((v, i) => o.writeUInt16LE(v & 0xffff, i * 2));
 relocs.forEach((r, i) => { o.writeUInt16LE(r & 0xf, 0x20 + i * 4); o.writeUInt16LE(r >> 4, 0x22 + i * 4); });
 Buffer.from(A.m.subarray(base, end)).copy(o, hdrParas * 16);
+// the relocated words, as they are in a program on disk: less the load segment of run A
+for (const r of relocs) { const at = hdrParas * 16 + r; o.writeUInt16LE((o.readUInt16LE(at) - A.load) & 0xffff, at); }
 fs.writeFileSync(out, o);
 console.log(`${out}: ${n} bytes of program, ${relocs.length} relocations, entry ${((A.cs - A.load) & 0xffff).toString(16)}:${A.ip.toString(16)}, stack ${((A.ss - A.load) & 0xffff).toString(16)}:${A.sp.toString(16)}`);

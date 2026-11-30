@@ -12,7 +12,7 @@ repository. This page holds names, sizes and hashes only.
 |---|---|
 | Steam | app 1812290, free; `ARENA/` (the game, 147 files) and a DOSBox 0.74 to run it, about 107 MB |
 | `ACD.EXE` | 174,429 bytes, sha256 `40dfed48a66154feeda2dc33b9549570b4392874750101f264e7de25ece98a7d`: an MZ program compressed by PKLITE 1.12 (its "extra" and "large" flags); one relocation, the stub's own |
-| `ACD.EXE`, unpacked | 318,480 bytes of program, 4046 relocations, entry 0000:0000, stack 4A8F:0080, sha256 `e1c7b019e34373257c06fd4483c9019c17a033724b9f8beea350f12244b28600` (`tools/unpklite.mjs`) |
+| `ACD.EXE`, unpacked | 318,480 bytes of program, 4046 relocations, entry 0000:0000, stack 4A8F:0080, sha256 `9ec3794265cb33d31e202253ca1f0f65d214220e4910607c875199f7c70e2bd5` (`tools/unpklite.mjs`; its program bytes are those of the MIT depklite, hackerb9/depklite with -d at offset 752, relocations unapplied) |
 | `*.ADV` | the Miles (AIL 2) sound drivers the game loads at run time: `SBPDIG.ADV` (digital), `GENMIDI.ADV`, `SBP2FM.ADV`... |
 | `VISION.EMS` | read into expanded memory |
 
