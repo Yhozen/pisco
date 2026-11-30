@@ -36,9 +36,37 @@ the segments' difference, its relocations. It writes them as an ordinary MZ prog
 |---|---|
 | Downloaded | yes (Steam) |
 | Unpacked | yes (`tools/unpklite.mjs`) |
-| Loads and lifts | no: needs the lifter's 16-bit real-mode path (below) |
-| Intro, main menu, character creation, the first dungeon | not yet |
-| Sound and music | not yet (Miles drivers, a Sound Blaster Pro, an OPL) |
+| Loads and lifts | yes: the lifter's real-mode path (`crates/lifter/src/dos.rs`), about 3800 functions with the Miles drivers |
+| Intro and main menu | yes, in Node and headless Chrome |
+| Character creation | class, name, gender, race (the province map), class advice and the stats screen, in Node |
+| The first dungeon | not yet |
+| Sound and music | in progress: the Miles drivers are lifted with the program and called (below) |
+
+## Running it
+
+```sh
+tools/arena-dir.sh "<Steam>/ARENA" /some/arena          # the folder pisco runs the game from (not in the repository)
+tools/build-app.sh /some/arena/ACD.EXE out/arena         # ~5 minutes
+SW_DOS_DRIVE=D SW_DOS_MOUSE=abs node web/run-node.mjs out/arena/app.wasm /some/arena/ACD.EXE
+```
+
+`SW_DOS_MOUSE=abs` makes the DOS mouse the host pointer's position (Arena reads x/2, y), which scripted sessions
+(`SW_SESSION`) need. In headless Chrome pass `CHROME_ARGS=--disable-extensions`: an extension that hooks requests
+breaks the page's synchronous reads of the game's files. Sound: `ACD -Ssbdig.adv -IOS220 -IRQS5 -DMAS1` (the
+emulated Sound Blaster is a DSP 2.01 at 220h, IRQ 5, DMA 1); without `-S`/`-M` the game runs silent.
+
+## What it took
+
+- **Interrupts and CS**: the game's int 8/9 handlers chain to the BIOS stub, whose `iret` longjmps out of
+  `dos_call_vector`; CS is restored after every interrupt (`rt/dos/irq.c`). Before, the FLC player read its frame
+  headers with the wrong CS, never closed its files and buffers, and the heap ran out ("stripes" after Select).
+- **Far pointers in data** anywhere in the image that point at code become soft entries (callbacks such as
+  0x15c2c).
+- **The Miles drivers** (`SB*.ADV`, `ADLIB*.ADV`) are lifted beside the program at 64 KiB homes from 0x200000
+  (`Image::add_ail_drivers`); a call into the segment the game loaded one at runs its home
+  (`rt/dos/blob.c dos_real_blob`), with CS and return addresses kept in the loaded segment's terms. The AIL
+  library calls a driver's function with a pushed address and `retf` (the caller's return still on the stack):
+  call sites run such a jump (`dos_rt_jump`) until the return is theirs.
 
 ## What the port needs
 
