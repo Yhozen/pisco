@@ -57,6 +57,8 @@ static u8 mixer_index, mixer_regs[256];
 static void put(u8 v) { out_q[out_tail++ & 15] = v; }
 static void start_output(void);
 static void command(void) {
+  { static int dbg = -1; static unsigned n; if (dbg < 0) dbg = getenv("SW_SB_LOG") != 0;   // (debugging: each command)
+    if (dbg && n++ < 2000) rt_log("dos: SB command %02x %02x %02x (DMA1 page %x addr %x count %x mode %x masked %d)", cmd, args[0], args[1], ch[1].page, ch[1].addr, ch[1].count, ch[1].mode, ch[1].masked); }
   switch (cmd) {
   case 0x10: level = (args[0] - 128) / 128.0f; break;             // direct output
   case 0x14: case 0x91: block = cmd == 0x14 ? (u32)(args[0] | args[1] << 8) : block; left = block + 1; playing = 1; autoinit = 0; start_output(); break;

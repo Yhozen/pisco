@@ -185,7 +185,11 @@ void dos_poll(Cpu *c) {
       { static u32 n; if (!(n++ & 4095)) { u32 e = M32(4 * 0x70); DOS_LOG("dos: int 70h %u (%04x:%04x, its word 6 %u)", n, e >> 16, e & 0xFFFF, M16(((e >> 16) << 4) + 6)); } } }
   }
   // the Sound Blaster's (sb.c): IRQ 5, until the handler reads 22Eh
-  if (!(pic_mask & 0x20) && dos_sb_irq() && dos_if && !in_irq) dos_call_vector(c, 0x0D);
+  if (!(pic_mask & 0x20) && dos_sb_irq() && dos_if && !in_irq) {
+    static int dbg = -1; static unsigned n; if (dbg < 0) dbg = getenv("SW_SB_LOG") != 0;
+    if (dbg && n++ < 2000) rt_log("dos: IRQ 5 -> %08x", M32(4 * 0x0D));
+    dos_call_vector(c, 0x0D);
+  }
 }
 void rt_hlt(Cpu *c) {
   // waits for the next interrupt: the next tick
@@ -219,7 +223,7 @@ static u32 in8(Cpu *c, u16 port) {
 static void out8(Cpu *c, u16 port, u8 v) {
   switch (port) {
   case 0x20: case 0xA0: return;   // end of interrupt (a handler runs to its end before the next one)
-  case 0x21: pic_mask = v; return; case 0xA1: pic2_mask = v; return;
+  case 0x21: if ((pic_mask ^ v) & 0x20) DOS_LOG("dos: IRQ 5 %s", v & 0x20 ? "masked" : "unmasked"); pic_mask = v; return; case 0xA1: pic2_mask = v; return;
   case 0x70: cmos_index = v & 0x7F; return; case 0x71: cmos_write(v); return;
   case 0x43: {
     int ch = v >> 6; if (ch == 3) return;
