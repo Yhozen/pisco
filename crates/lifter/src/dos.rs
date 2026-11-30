@@ -579,10 +579,11 @@ pub(super) fn real_insn(i: &Instruction, goto: &dyn Fn(u64) -> String, entries: 
     let reg = |n: u32| i.op_kind(n) == OpKind::Register;
     let sreg = |n: u32| reg(n) && i.op_register(n).is_segment_register();
     let seg_index = |r: Register| match r { Register::ES => 0, Register::CS => 1, Register::SS => 2, Register::DS => 3, Register::FS => 4, _ => 5 };
-    // a call: the program's return address pushed, the callee run, and this function returns too if the callee's
+    // a call: the program's return address pushed, the callee run (with the caller's flags; its flags come back, as
+    // helpers return a result in ZF or CF), and this function returns too if the callee's
     // return went elsewhere with this call's frame gone (main.rs dos_unwound, with SP's 16 bits)
     let call = |push: String, run: String| format!("{{u16 s_=(u16)R[RSP];{push}{run}if(__builtin_expect(dos_rt!=0x{next:x}u&&(u16)R[RSP]>s_,0))return;}}");
-    let run_at = |t: u64| if entries.contains(&t) { format!("f_{t:x}(c);") } else { format!("c->eflags=eflags_get(c,&f);rt_call(c,0x{t:x}u);eflags_set(c,&f,c->eflags);") };
+    let run_at = |t: u64| if entries.contains(&t) { format!("c->eflags=eflags_get(c,&f);f_{t:x}(c);eflags_set(c,&f,c->eflags);") } else { format!("c->eflags=eflags_get(c,&f);rt_call(c,0x{t:x}u);eflags_set(c,&f,c->eflags);") };
     let imm = if i.op_count() == 1 && matches!(i.op0_kind(), OpKind::Immediate16) { i.immediate(0) } else { 0 };
     Some(match i.mnemonic() {
         M::Push if sreg(0) => { let r = i.op_register(0); if r == Register::CS { format!("RPUSH16(0x{cs_seg:x});") } else { format!("RPUSH{b}(rt_rseg(c,{}));", seg_index(r), b = slot * 8) } }
