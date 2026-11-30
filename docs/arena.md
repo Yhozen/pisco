@@ -40,7 +40,7 @@ the segments' difference, its relocations. It writes them as an ordinary MZ prog
 | Intro and main menu | yes, in Node and headless Chrome |
 | Character creation | class, name, gender, race (the province map), class advice and the stats screen, in Node |
 | The first dungeon | not yet |
-| Sound and music | in progress: the Miles drivers are lifted with the program and called (below) |
+| Sound and music | music (SBFM, the main menu's and the intro's) plays; the vision's speech plays its blocks; in progress (below) |
 
 ## Running it
 
@@ -52,8 +52,9 @@ SW_DOS_DRIVE=D SW_DOS_MOUSE=abs node web/run-node.mjs out/arena/app.wasm /some/a
 
 `SW_DOS_MOUSE=abs` makes the DOS mouse the host pointer's position (Arena reads x/2, y), which scripted sessions
 (`SW_SESSION`) need. In headless Chrome pass `CHROME_ARGS=--disable-extensions`: an extension that hooks requests
-breaks the page's synchronous reads of the game's files. Sound: `ACD -Ssbdig.adv -IOS220 -IRQS5 -DMAS1` (the
-emulated Sound Blaster is a DSP 2.01 at 220h, IRQ 5, DMA 1); without `-S`/`-M` the game runs silent.
+breaks the page's synchronous reads of the game's files. Sound: `ACD -Ssbdig.adv -IOS220 -IRQS5 -DMAS1 -Msbfm.adv` (the
+emulated Sound Blaster is a DSP 2.01 at 220h, IRQ 5, DMA 1; `SBFM.ADV` drives its OPL; `SBP2FM.ADV`, the OPL3 one,
+plays no notes yet); without `-S`/`-M` the game runs silent.
 
 ## What it took
 
