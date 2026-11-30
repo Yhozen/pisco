@@ -4,6 +4,8 @@
 // range) and the multiplex interrupt's (int 2Fh: no Windows, no XMS; a CD-ROM drive D: as MSCDEX says, since the
 // game's folder is its CD's too). `pm`: called by the program's own `int` (pointers are selector:offset), else
 // through DPMI 0300h (real-mode segment:offset).
+#include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include "dos.h"
 #include "input.h"
@@ -75,8 +77,12 @@ void dos_mouse_poll(void) {
   if (!seen) { last_x = x; last_y = y; seen = 1; }
   s32 dx = x - last_x, dy = y - last_y; last_x = x; last_y = y;
   mick_x += dx; mick_y += dy;
-  mx += dx; my += dy;
+  // SW_DOS_MOUSE=abs (scripted sessions): the DOS mouse is where the host's pointer is (its total motion), as the
+  // program limits it; where the program puts it (function 4) is ignored. Else the pointer's motion moves it
+  static int abs_mode = -1; if (abs_mode < 0) { const char *e = getenv("SW_DOS_MOUSE"); abs_mode = e && !strcmp(e, "abs"); }
+  if (abs_mode) { mx = x; my = y; } else { mx += dx; my += dy; }
   if (mx < xmin) mx = xmin; if (mx > xmax) mx = xmax; if (my < ymin) my = ymin; if (my > ymax) my = ymax;
+  if (dx || dy) DOS_LOG("dos: the mouse moved by %d,%d to %d,%d", dx, dy, mx, my);
   const u8 *b = input_mouse_buttons(); u8 now = (b[0] ? 1 : 0) | (b[1] ? 2 : 0) | (b[2] ? 4 : 0);
   for (int i = 0; i < 3; i++) { u8 bit = (u8)(1 << i); if ((now & bit) && !(last_buttons & bit)) press_count[i]++; if (!(now & bit) && (last_buttons & bit)) release_count[i]++; }
   last_buttons = now;
@@ -89,7 +95,10 @@ void dos_int33(Cpu *c, RealRegs *r, int pm) {
   case 0x01: mouse_shown = 1; return;
   case 0x02: mouse_shown = 0; return;
   case 0x03: LO16(r->ebx, last_buttons); LO16(r->ecx, mx); LO16(r->edx, my); return;
-  case 0x04: mx = (s16)r->ecx; my = (s16)r->edx; DOS_LOG("dos: the mouse at %d,%d", mx, my); return;
+  case 0x04: {
+    static int abs_mode = -1; if (abs_mode < 0) { const char *e = getenv("SW_DOS_MOUSE"); abs_mode = e && !strcmp(e, "abs"); }
+    if (!abs_mode) { mx = (s16)r->ecx; my = (s16)r->edx; } DOS_LOG("dos: the mouse at %d,%d", (s16)r->ecx, (s16)r->edx); return;
+  }
   case 0x05: case 0x06: {
     u32 b = (u16)r->ebx; if (b > 2) b = 0;
     LO16(r->eax, last_buttons); LO16(r->ebx, (u16)r->eax == 5 ? press_count[b] : release_count[b]); LO16(r->ecx, mx); LO16(r->edx, my);
