@@ -1086,6 +1086,27 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                         if ins.op_kind(n) == OpKind::Immediate32 && img.is_code(u64::from(ins.immediate32())) {
                             refs.insert(u64::from(ins.immediate32()));
                         }
+                        // a real-mode program's: an offset in this function's code segment (`mov [p], offset f`
+                        // then `mov [p+2], cs`: a far pointer to f)
+                        if img.bits == 16 && ins.op_kind(n) == OpKind::Immediate16 {
+                            let t = dos::func_cs(entry) + u64::from(ins.immediate16());
+                            if img.is_code(t) { refs.insert(t); }
+                        }
+                    }
+                }
+                // a real-mode program's near call or jump through a word in its data segment: the words around it
+                // (dos::REAL_DS)
+                if img.bits == 16 && matches!(ins.flow_control(), FlowControl::IndirectCall | FlowControl::IndirectBranch) && !ins.is_call_far_indirect() && !ins.is_jmp_far_indirect()
+                    && ins.op0_kind() == OpKind::Memory && ins.memory_segment() == Register::DS {
+                    let ds = dos::REAL_DS.load(std::sync::atomic::Ordering::Relaxed);
+                    if ds != 0 {
+                        let (cs, p) = (dos::func_cs(entry), ds + (ins.memory_displacement64() & 0xFFFF));
+                        for k in 0..32u64 {
+                            let Some(b) = img.bytes(p.wrapping_sub(16) + 2 * k) else { break };
+                            if b.len() < 2 { break; }
+                            let t = cs + u64::from(u16::from_le_bytes([b[0], b[1]]));
+                            if img.is_code(t) && t != cs { refs.insert(t); }
+                        }
                     }
                 }
                 let next = ins.next_ip();

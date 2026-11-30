@@ -68,6 +68,11 @@ pub fn real_targets(i: &mut iced_x86::Instruction) {
     }
 }
 
+/// A real-mode program's data segment (DGROUP: Borland's startup loads it first, `mov dx, DGROUP`), linear; 0 unknown.
+/// A near call through a word in it (`call [p]`, `call [bx+table]`) goes to an offset in the caller's segment: the
+/// words around it are taken as soft entries (handlers a program keeps in a table and copies into its pointers)
+pub static REAL_DS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// A real-mode far call's or far jump's target, linear
 pub fn far_target(i: &iced_x86::Instruction) -> u64 { u64::from(i.far_branch_selector()) * 16 + u64::from(i.far_branch16()) }
 
@@ -100,6 +105,10 @@ impl Image {
             let mut segs = REAL_SEGS.lock().unwrap();
             segs.insert(entry - ip);
             FUNC_CS.lock().unwrap().insert(entry, entry - ip);
+            let e = (entry - base) as usize;
+            if bytes.get(e) == Some(&0xBA) && fixups.iter().any(|&(at, _, _)| at == entry + 1) {
+                REAL_DS.store(u64::from(u16::from_le_bytes([bytes[e + 1], bytes[e + 2]])) * 16, std::sync::atomic::Ordering::Relaxed);
+            }
             for &(at, v, _) in &fixups {
                 let o = (at - base) as usize;
                 if o >= 3 && matches!(bytes[o - 3], 0x9A | 0xEA) {

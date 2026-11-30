@@ -5,6 +5,16 @@
 // what is written to them goes to the log.
 #include <time.h>
 #include "dos.h"
+#include <stdlib.h>
+
+/// The current drive: C, or SW_DOS_DRIVE's letter (Arena runs from its CD, D:, as Steam's DOSBox starts it), or
+/// the one the program selects; every drive is the program's folder (dos_path)
+static int drive = -1;
+int dos_drive(void) {
+  if (drive < 0) { const char *e = getenv("SW_DOS_DRIVE"); drive = e && ((*e | 0x20) >= 'a' && (*e | 0x20) <= 'z') ? (*e | 0x20) - 'a' : 2; }
+  return drive;
+}
+
 #include "vfs.h"
 
 const int vfs_writable_game = 1;   // the game's saves and settings, in its own folder, persist (rt/vfs.c)
@@ -115,8 +125,8 @@ void dos_int21(Cpu *c, Flags *f) {
   case 0x0B: R[RAX] &= ~0xFFull; if (M16(BDA(0x1A)) != M16(BDA(0x1C))) R[RAX] |= 0xFF; return;
   case 0x0C: return;
   case 0x0D: return;
-  case 0x0E: R[RAX] = (R[RAX] & ~0xFFull) | 26; return;   // select a drive: 26 drives
-  case 0x19: R[RAX] = (R[RAX] & ~0xFFull) | 2; return;    // the current drive: C
+  case 0x0E: if ((u8)R[RDX] < 26) drive = (u8)R[RDX]; R[RAX] = (R[RAX] & ~0xFFull) | 26; return;   // select a drive: 26 drives
+  case 0x19: R[RAX] = (R[RAX] & ~0xFFull) | dos_drive(); return;    // the current drive (all of them are the program's folder)
   case 0x1A: dta = DSX(RDX); return;
   case 0x2F: rt_wseg(c, 0, SEL_DATA); R[RBX] = dta; return;
   case 0x25: dos_pm_vec[al].sel = c->sel[3]; dos_pm_vec[al].off = OFS(RDX); DOS_LOG("dos: vector 0x%x -> %x:%x", al, c->sel[3], (u32)R[RDX]); return;
@@ -239,7 +249,7 @@ void dos_int21_real(Cpu *c, RealRegs *r) {
   u8 ah = (u8)(r->eax >> 8);
   switch (ah) {
   case 0x30: r->eax = 0x0005; return;
-  case 0x19: r->eax = (r->eax & ~0xFFu) | 2; return;
+  case 0x19: r->eax = (r->eax & ~0xFFu) | dos_drive(); return;
   case 0x36: r->eax = 64; r->ebx = 0xFFFF; r->ecx = 512; r->edx = 0xFFFF; return;
   case 0x44: if ((u8)r->eax == 0x08) { r->eax = 1; return; } if ((u8)r->eax == 0x09) { r->edx = 0; return; } break;
   case 0x32: case 0x1F: r->eax |= 0xFF; return;
