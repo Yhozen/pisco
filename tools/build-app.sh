@@ -81,6 +81,7 @@ SIDE_LINK=""; [ -z "${side_exports// }" ] || SIDE_LINK="-Wl,--export-table,--gro
 big_unit() { awk -v big="${BIG:-400000}" '/^(static )?void [fb]_[0-9a-f]*\(Cpu\*__restrict/{n=0} {n+=length($0); if(n>big){found=1; exit}} END{exit !found}' "$1"; }
 for f in "$out"/app*.c $(for d in $progs; do ls "$d"/app*.c; done); do [ "$f.o" -nt "$f" ] && [ "$f.o" -nt "$root/rt/cpu.h" ] || echo "$f"; done > "$out/.todo"
 CF_BIG="${CF/${OPT:--O2}/${OPT_BIG:--O1}}"
+rm -f "$out/.todo-big" "$out/.todo-small"   # (lists a stopped build left)
 while read -r f; do if big_unit "$f"; then echo "$f" >> "$out/.todo-big"; else echo "$f" >> "$out/.todo-small"; fi; done < "$out/.todo"
 [ -f "$out/.todo-big" ] && xargs -r -P "$JOBS" -I{} sh -c '"$0"/clang $1 -ffreestanding -c "{}" -o "{}.o"' "$W" "$CF_BIG" < "$out/.todo-big" &
 [ -f "$out/.todo-small" ] && xargs -r -P "$JOBS" -I{} sh -c '"$0"/clang $1 -ffreestanding -c "{}" -o "{}.o"' "$W" "$CF" < "$out/.todo-small"
