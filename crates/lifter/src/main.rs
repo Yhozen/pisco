@@ -2475,7 +2475,7 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
         }
         // and near pointers in a code segment's own tables (Arena's table of two-letter commands and handlers at
         // 0x3b964, into segment 0x2f420): words of the segment that are the offsets of code right after a `ret` or
-        // `retf` (a routine nothing falls into), in a table: another such word 2 or 4 bytes away. (A word alone is
+        // `retf` (a routine nothing falls into; not the 00h/90h a word alignment pads with), in a table: another such word 2 or 4 bytes away. (A word alone is
         // too often a coincidence, and a wrong soft function can push out a right one that reads the same bytes.)
         let mut seen: BTreeSet<u64> = BTreeSet::new();
         for &sb in &segs {
@@ -2484,7 +2484,7 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
             let target = |at: u64| -> Option<u64> {
                 let w = u64::from(img.u8(at)?) | u64::from(img.u8(at + 1)?) << 8;
                 let t = sb + w;
-                (t > sb && t < end && matches!(img.u8(t - 1), Some(0xC3) | Some(0xCB)) && img.is_code(t)).then_some(t)
+                (t > sb && t < end && matches!(img.u8(t - 1), Some(0xC3) | Some(0xCB)) && !matches!(img.u8(t), Some(0x00) | Some(0x90) | Some(0xCC)) && img.is_code(t)).then_some(t)
             };
             let mut at = sb;
             while at + 2 <= end {
@@ -2493,7 +2493,7 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
                     if table && !seen.contains(&t) && !cand.contains(&t) {
                         seen.insert(t);
                         cand.insert(t);
-                        dos::FUNC_CS.lock().unwrap().entry(t).or_insert(sb);
+                        dos::NEAR_CS.lock().unwrap().entry(t).or_insert(sb);
                     }
                 }
                 at += 1;

@@ -49,7 +49,9 @@ pub fn real_cs(ip: u64) -> u64 { REAL_SEGS.lock().unwrap().range(..=ip).next_bac
 pub static FUNC_CS: std::sync::Mutex<BTreeMap<u64, u64>> = std::sync::Mutex::new(BTreeMap::new());
 thread_local! { static CUR_CS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) }; }
 /// A function's code segment (its far callers' segment, else its near callers', else the nearest below it)
-pub fn func_cs(entry: u64) -> u64 { FUNC_CS.lock().unwrap().get(&entry).copied().unwrap_or_else(|| real_cs(entry)) }
+pub fn func_cs(entry: u64) -> u64 { FUNC_CS.lock().unwrap().get(&entry).copied().or_else(|| NEAR_CS.lock().unwrap().get(&entry).copied()).unwrap_or_else(|| real_cs(entry)) }
+/// The segment of a near pointer found in a code segment's table (main.rs): a guess, after what calls say
+pub static NEAR_CS: std::sync::Mutex<BTreeMap<u64, u64>> = std::sync::Mutex::new(BTreeMap::new());
 /// Decoding a function of a real-mode program: its near branches are in `cs` (None: done)
 pub fn set_cur_cs(cs: Option<u64>) { CUR_CS.with(|c| c.set(cs)); }
 /// A near call's or jump's target outside the function: it runs in the caller's segment, unless a far call says otherwise
