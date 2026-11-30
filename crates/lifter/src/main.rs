@@ -2473,6 +2473,27 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
             let t = seg * 16 + off;
             if t < ds && img.is_code(t) && cand.insert(t) { dos::FUNC_CS.lock().unwrap().entry(t).or_insert(seg * 16); }
         }
+        // and near pointers in a code segment's own tables (Arena's table of two-letter commands and handlers at
+        // 0x3b964, into segment 0x2f420): a word of the segment that is the offset of code right after a `ret` or
+        // `retf` (a routine nothing falls into), in the same segment. A candidate inside an instruction is rejected
+        // below, as any.
+        let mut seen: BTreeSet<u64> = BTreeSet::new();
+        for &sb in &segs {
+            if sb >= ds || sb < img.base { continue; }
+            let end = (sb + 0x10000).min(ds);
+            let mut at = sb;
+            while at + 2 <= end {
+                if let (Some(lo), Some(hi)) = (img.u8(at), img.u8(at + 1)) {
+                    let t = sb + (u64::from(lo) | u64::from(hi) << 8);
+                    if t > sb && t < end && !seen.contains(&t) && matches!(img.u8(t - 1), Some(0xC3) | Some(0xCB)) && img.is_code(t) {
+                        seen.insert(t);
+                        if cand.insert(t) { dos::FUNC_CS.lock().unwrap().entry(t).or_insert(sb); }
+                    }
+                }
+                at += 1;
+            }
+        }
+        if !seen.is_empty() { eprintln!("real mode: {} near pointers after a ret, as soft candidates", seen.len()); }
     }
     let in_data = cand.clone();
     cand.extend(forced.iter().copied());
