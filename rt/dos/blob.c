@@ -53,7 +53,7 @@ int dos_real_blob(Cpu *c, u64 t) {
   int k = blob_at(base);
   if (k < 0) return 0;
   u32 home = dos_blob_home, size = dos_blob_size, delta = dos_blob_delta;
-  static int said; if (!said++) rt_log("dos: a call into code the program loaded: %x:%x, lifted at 0x%x", base >> 4, (u32)(t - base), rt_dos_blobs[2 * k]);
+  static u32 said; if (k < 32 && !(said & 1u << k)) { said |= 1u << k; rt_log("dos: a call into code the program loaded: %x:%x, lifted at 0x%x", base >> 4, (u32)(t - base), rt_dos_blobs[2 * k]); }
   dos_blob_home = rt_dos_blobs[2 * k]; dos_blob_size = rt_dos_blobs[2 * k + 1]; dos_blob_delta = base - dos_blob_home;
   rt_dispatch(c, dos_blob_home + (t - base));
   dos_blob_home = home; dos_blob_size = size; dos_blob_delta = delta;

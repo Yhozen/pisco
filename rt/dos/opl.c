@@ -45,6 +45,7 @@ void dos_opl_out(u16 port, u8 v) {
     timer_ctl = v; return;
   }
   start();
+  { static unsigned w; if (!(w++ & 1023)) rt_log("dos: OPL3 writes %u (%03x = %02x)", w, index_reg, v); }
   { static int dbg = -1; static unsigned n; if (dbg < 0) dbg = getenv("SW_OPL_LOG") != 0;   // (debugging: the writes from the first note on)
     if (dbg && (notes || ((index_reg & 0xF0) == 0xB0 && (v & 0x20))) && n++ < 4000) rt_log("dos: OPL3 %03x = %02x", index_reg, v); }
   if ((index_reg & 0xF0) == 0xB0 && (v & 0x20) && !(notes++ % 1000))   // a note on: the first, then every 1000th, in the log

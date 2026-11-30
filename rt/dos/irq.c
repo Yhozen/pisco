@@ -61,6 +61,27 @@ static u16 pit_count(int ch) {
   return (u16)(div - (u32)(fmod((double)now * 1.193182, (double)div)));
 }
 
+// The real-time clock's CMOS (ports 70h/71h): the date and time (BCD, the host's), and its periodic interrupt, IRQ 8
+// (int 70h) at 32768 >> (rate - 1) Hz when register B's bit 6 is on (the Miles library's timer: 1024 Hz by default)
+static u8 cmos_index, cmos_a = 0x26, cmos_b = 0x02, cmos_c; static u64 rtc_last_us;
+static double rtc_period_us(void) { u32 r = cmos_a & 15; if (r < 3) r = 6; return 1000000.0 / (32768 >> (r - 1)); }
+static u8 bcd(int v) { return (u8)((v / 10) << 4 | v % 10); }
+static u8 cmos_read(void) {
+  time_t t = (time_t)(rt_now_us() / 1000000); struct tm tm; gmtime_r(&t, &tm);
+  switch (cmos_index) {
+  case 0x00: return bcd(tm.tm_sec); case 0x02: return bcd(tm.tm_min); case 0x04: return bcd(tm.tm_hour);
+  case 0x06: return bcd(tm.tm_wday + 1); case 0x07: return bcd(tm.tm_mday); case 0x08: return bcd(tm.tm_mon + 1); case 0x09: return bcd(tm.tm_year % 100);
+  case 0x0A: return cmos_a & 0x7F; case 0x0B: return cmos_b;
+  case 0x0C: { u8 v = cmos_c; cmos_c = 0; return v; }   // the flags: read, they are off
+  case 0x0D: return 0x80;   // the battery: good
+  case 0x32: return bcd(19 + (tm.tm_year >= 100)) ; default: return 0;
+  }
+}
+static void cmos_write(u8 v) {
+  if (cmos_index == 0x0A) cmos_a = v;
+  else if (cmos_index == 0x0B) { if ((v & 0x40) && !(cmos_b & 0x40)) { rtc_last_us = rt_uptime_us(); DOS_LOG("dos: the clock's periodic interrupt at %.0f Hz", 1000000.0 / rtc_period_us()); } cmos_b = v; }
+}
+
 // ---- handlers ----
 // A handler ends with its iretd, which may be deep in the functions it called (Daggerfall's timer handler chains to
 // the vector it replaced from a function of its dispatcher: it puts its stack back, then `retf`s to the old handler,
@@ -71,6 +92,9 @@ static VecFrame *vframe;
 void dos_iret(Cpu *c) { if (vframe && (u32)R[RSP] == vframe->sp) longjmp(vframe->jb, 1); }
 void dos_call_vector(Cpu *c, u32 v) {
   FarPtr p = dos_pm_vec[v & 0xFF];
+  // (a real-mode program that set the vector in the interrupt table itself, not with int 21h 25h: the Miles
+  // library's int 70h; the table holds F000:FF53, the BIOS's iret, until then: start.c)
+  if (dos_real) { u32 e = M32(4 * (v & 0xFF)); if (e != 0xF000FF53u && (e >> 16 != p.sel || (e & 0xFFFF) != (u16)p.off)) { p.sel = (u16)(e >> 16); p.off = e & 0xFFFF; } }
   int was_if = dos_if; dos_if = 0; in_irq++;
   u32 sp = (u32)R[RSP];
   VecFrame vf; vf.sp = sp; vf.prev = vframe;
@@ -153,6 +177,12 @@ void dos_poll(Cpu *c) {
     port60 = kq[kq_head++ % sizeof kq];
     dos_call_vector(c, 9);
   }
+  // the clock's periodic interrupt (IRQ 8, on the second PIC)
+  if ((cmos_b & 0x40) && !(pic2_mask & 1) && !(pic_mask & 4) && dos_if && !in_irq) {
+    double per2 = rtc_period_us();
+    if (now - rtc_last_us > 200000) rtc_last_us = now - (u64)(per2 * 2);
+    if (now >= rtc_last_us + (u64)per2) { rtc_last_us += (u64)per2; cmos_c |= 0xC0; dos_call_vector(c, 0x70); }
+  }
   // the Sound Blaster's (sb.c): IRQ 5, until the handler reads 22Eh
   if (!(pic_mask & 0x20) && dos_sb_irq() && dos_if && !in_irq) dos_call_vector(c, 0x0D);
 }
@@ -166,6 +196,7 @@ void rt_hlt(Cpu *c) {
 static u32 in8(Cpu *c, u16 port) {
   switch (port) {
   case 0x20: return 0; case 0x21: return pic_mask; case 0xA0: return 0; case 0xA1: return pic2_mask;
+  case 0x70: return cmos_index; case 0x71: return cmos_read();
   case 0x40: case 0x41: case 0x42: {
     int ch = port - 0x40; u16 v = pit_count(ch);
     if ((pit_latch_mode[ch] & 3) == 3) { int hi = pit_read_hi[ch]; pit_read_hi[ch] ^= 1; return hi ? v >> 8 : v & 0xFF; }
@@ -188,6 +219,7 @@ static void out8(Cpu *c, u16 port, u8 v) {
   switch (port) {
   case 0x20: case 0xA0: return;   // end of interrupt (a handler runs to its end before the next one)
   case 0x21: pic_mask = v; return; case 0xA1: pic2_mask = v; return;
+  case 0x70: cmos_index = v & 0x7F; return; case 0x71: cmos_write(v); return;
   case 0x43: {
     int ch = v >> 6; if (ch == 3) return;
     if (!(v & 0x30)) return;   // a latch command: the next reads give the count
