@@ -15,7 +15,7 @@ static char cwd[128] = "\\DAGGER";   // the current directory of drive C (the on
 static u32 dta = DTA_DEFAULT;
 static u16 last_error;
 
-void dos_files_init(void) {}
+void dos_files_init(void) { if (dos_real) strcpy(cwd, "\\"); }
 
 // "C:\DAGGER\ARENA2\X.BSA", "ARENA2\X.BSA", "..\DAGGER\Z.CFG" -> "g:/arena2/x.bsa" (the app's folder), else "c:/..."
 void dos_path(const char *in, char *out, size_t cap) {
@@ -36,13 +36,15 @@ void dos_path(const char *in, char *out, size_t cap) {
     s = e;
   }
   norm[n] = 0;
+  if (dos_real) { snprintf(out, cap, "g:%s", n ? norm : "\\"); return; }   // (a real-mode program's C:\ and D:\ are its folder: Arena's)
   if (!strncmp(norm, "\\DAGGER", 7) && (!norm[7] || norm[7] == '\\')) snprintf(out, cap, "g:%s", norm[7] ? norm + 7 : "\\");
   else snprintf(out, cap, "c:%s", n ? norm : "\\");
 }
 
 static char *gstr(u32 linear) { return (char *)GP(linear); }
-#define DSX(r) ((u32)(c->sb[3] + (u32)R[r]))
-#define ESX(r) ((u32)(c->sb[0] + (u32)R[r]))
+#define OFS(r) (dos_real ? (u32)(u16)R[r] : (u32)R[r])   // (a real-mode program's offsets: 16 bits)
+#define DSX(r) ((u32)(c->sb[3] + OFS(r)))
+#define ESX(r) ((u32)(c->sb[0] + OFS(r)))
 static void ok(Flags *f) { f->cf = 0; }
 static void fail(Cpu *c, Flags *f, u16 err) { f->cf = 1; R[RAX] = (R[RAX] & ~0xFFFFull) | err; last_error = err; }
 static void set_ax(Cpu *c, u32 v) { R[RAX] = (R[RAX] & ~0xFFFFull) | (u16)v; }

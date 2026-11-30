@@ -540,3 +540,116 @@ pub(super) fn insn(i: &Instruction) -> Option<String> {
         _ => return None,
     })
 }
+
+/// A real-mode program's instructions where they differ from 32-bit code's (main.rs insn32): a 16-bit SP in SS's
+/// segment (rt/cpu.h RPUSH16...), near returns of 2 bytes in the code's own segment and far ones of 4, CX as the count
+/// of loops and strings, SI and DI that wrap at 64 KiB. A call's return address is pushed as the program's (offset, or
+/// segment and offset); the lifted callee returns to the C caller, and `dos_rt` says where the program's return went
+/// (linear), as for an LE program (main.rs dos_unwound).
+pub(super) fn real_insn(i: &Instruction, goto: &dyn Fn(u64) -> String, entries: &BTreeSet<u64>) -> Option<String> {
+    use Mnemonic as M;
+    let (ip, next) = (i.ip(), i.next_ip());
+    let cs = real_cs(ip);
+    let (cs_seg, ret_off) = (cs >> 4, (next - cs) & 0xFFFF);
+    let slot = i.stack_pointer_increment().unsigned_abs() as usize;
+    let reg = |n: u32| i.op_kind(n) == OpKind::Register;
+    let sreg = |n: u32| reg(n) && i.op_register(n).is_segment_register();
+    let seg_index = |r: Register| match r { Register::ES => 0, Register::CS => 1, Register::SS => 2, Register::DS => 3, Register::FS => 4, _ => 5 };
+    // a call: the program's return address pushed, the callee run, and this function returns too if the callee's
+    // return went elsewhere with this call's frame gone (main.rs dos_unwound, with SP's 16 bits)
+    let call = |push: String, run: String| format!("{{u16 s_=(u16)R[RSP];{push}{run}if(__builtin_expect(dos_rt!=0x{next:x}u&&(u16)R[RSP]>s_,0))return;}}");
+    let run_at = |t: u64| if entries.contains(&t) { format!("f_{t:x}(c);") } else { format!("c->eflags=eflags_get(c,&f);rt_call(c,0x{t:x}u);eflags_set(c,&f,c->eflags);") };
+    let imm = if i.op_count() == 1 && matches!(i.op0_kind(), OpKind::Immediate16) { i.immediate(0) } else { 0 };
+    Some(match i.mnemonic() {
+        M::Push if sreg(0) => { let r = i.op_register(0); if r == Register::CS { format!("RPUSH16(0x{cs_seg:x});") } else { format!("RPUSH{b}(rt_rseg(c,{}));", seg_index(r), b = slot * 8) } }
+        M::Pop if sreg(0) => format!("{{u16 t=(u16)RPOP{b}();rt_wseg(c,{},t);}}", seg_index(i.op_register(0)), b = slot * 8),
+        M::Push if slot == 2 || slot == 4 => {
+            let v = if is_imm(i.op_kind(0)) { format!("(u{})0x{:x}ull", slot * 8, i.immediate(0)) } else { rd(i, 0) };
+            format!("{{u{b} t={v};RPUSH{b}(t);}}", b = slot * 8)
+        }
+        M::Pop if slot == 2 || slot == 4 => format!("{{u{b} t=RPOP{b}();{}}}", wr(i, 0, "t"), b = slot * 8),
+        M::Mov if sreg(0) && i.op0_register() == Register::SS => format!("rt_wseg(c,2,(u16){});", rd(i, 1)),
+        M::Mov if sreg(1) && i.op_register(1) == Register::CS => wr(i, 0, &format!("(u16)0x{cs_seg:x}")),
+        M::Call if i.is_call_far() => { let t = far_target(i); call(format!("RPUSH16(0x{cs_seg:x});RPUSH16(0x{ret_off:x});"), format!("{{u32 cs_=c->sb[1];c->sb[1]=0x{:x};{}c->sb[1]=cs_;}}", u64::from(i.far_branch_selector()) << 4, run_at(t))) }
+        M::Call if i.is_call_far_indirect() => {
+            let w = if i.memory_size().size() == 6 { 4 } else { 2 };
+            call(format!("u32 a_={};u32 o_=M{}(a_);u16 g_=M16(a_+{w});RPUSH16(0x{cs_seg:x});RPUSH16(0x{ret_off:x});", ea(i), w * 8),
+                "{u32 cs_=c->sb[1];c->sb[1]=(u32)g_<<4;c->eflags=eflags_get(c,&f);rt_call(c,((u32)g_<<4)+(u16)o_);eflags_set(c,&f,c->eflags);c->sb[1]=cs_;}".into())
+        }
+        M::Call if is_near(i) => { let t = i.near_branch_target(); call(format!("RPUSH16(0x{ret_off:x});"), run_at(t)) }
+        M::Call => call(format!("u32 t_=0x{cs:x}u+(u16){};RPUSH16(0x{ret_off:x});", rd(i, 0)), "c->eflags=eflags_get(c,&f);rt_call(c,t_);eflags_set(c,&f,c->eflags);".into()),
+        M::Jmp if i.is_jmp_far() => goto(far_target(i)),
+        M::Jmp if i.is_jmp_far_indirect() => format!("{{u32 a_={};u16 o_=M16(a_);u16 g_=M16(a_+2);c->sb[1]=(u32)g_<<4;c->eflags=eflags_get(c,&f);rt_call(c,((u32)g_<<4)+o_);return;}}", ea(i)),
+        M::Jmp if !is_near(i) => format!("{{u32 t_=0x{cs:x}u+(u16){};c->eflags=eflags_get(c,&f);rt_call(c,t_);return;}}", rd(i, 0)),
+        // returns: the flags go back to the caller (as an LE program's: helpers return a result in CF)
+        M::Ret => format!("{{u16 t_=RPOP16();R[RSP]=(R[RSP]&~0xFFFFull)|(u16)(R[RSP]+{imm});c->eflags=eflags_get(c,&f);dos_rt=0x{cs:x}u+t_;return;}}"),
+        M::Retf => format!("{{u16 o_=RPOP16();u16 g_=RPOP16();R[RSP]=(R[RSP]&~0xFFFFull)|(u16)(R[RSP]+{imm});c->eflags=eflags_get(c,&f);dos_rt=((u32)g_<<4)+o_;return;}}"),
+        M::Iret => "{u16 o_=RPOP16();u16 g_=RPOP16();u16 t_=RPOP16();eflags_set(c,&f,(c->eflags&~0xFFFFu)|t_);dos_rt=((u32)g_<<4)+o_;dos_iret(c);return;}".into(),
+        M::Pushf => "{u16 t=(u16)eflags_get(c,&f);RPUSH16(t);}".into(),
+        M::Popf => "{u16 t=RPOP16();eflags_set(c,&f,(eflags_get(c,&f)&~0xFFFFu)|t);}".into(),
+        M::Pushfd => "{u32 t=eflags_get(c,&f);RPUSH32(t);}".into(),
+        M::Popfd => "{u32 t=RPOP32();eflags_set(c,&f,t);}".into(),
+        M::Pusha => "{u16 sp_=(u16)R[RSP];RPUSH16(R[0]);RPUSH16(R[1]);RPUSH16(R[2]);RPUSH16(R[3]);RPUSH16(sp_);RPUSH16(R[5]);RPUSH16(R[6]);RPUSH16(R[7]);}".into(),
+        M::Popa => { let w = |r: usize| format!("R[{r}]=(R[{r}]&~0xFFFFull)|RPOP16();"); format!("{}{}{}R[RSP]=(R[RSP]&~0xFFFFull)|(u16)(R[RSP]+2);{}{}{}{}", w(7), w(6), w(5), w(3), w(2), w(1), w(0)) }
+        M::Pushad => "{u32 sp_=(u32)R[RSP];RPUSH32(R[0]);RPUSH32(R[1]);RPUSH32(R[2]);RPUSH32(R[3]);RPUSH32(sp_);RPUSH32(R[5]);RPUSH32(R[6]);RPUSH32(R[7]);}".into(),
+        M::Popad => "R[7]=RPOP32();R[6]=RPOP32();R[5]=RPOP32();R[RSP]=(R[RSP]&~0xFFFFull)|(u16)(R[RSP]+4);R[3]=RPOP32();R[2]=RPOP32();R[1]=RPOP32();R[0]=RPOP32();".into(),
+        M::Leave => "R[RSP]=(R[RSP]&~0xFFFFull)|(u16)R[RBP];R[RBP]=(R[RBP]&~0xFFFFull)|RPOP16();".into(),
+        M::Enter => {
+            let (size, level) = (i.immediate(0) & 0xFFFF, i.immediate(1) & 31);
+            let mut s = String::from("{RPUSH16(R[RBP]);u16 fp=(u16)R[RSP];");
+            for _ in 1..level { s.push_str("R[RBP]=(R[RBP]&~0xFFFFull)|(u16)(R[RBP]-2);RPUSH16(M16(c->sb[2]+(u16)R[RBP]));"); }
+            if level > 0 { s.push_str("RPUSH16(fp);"); }
+            s.push_str(&format!("R[RBP]=(R[RBP]&~0xFFFFull)|fp;R[RSP]=(R[RSP]&~0xFFFFull)|(u16)(R[RSP]-{size});}}"));
+            s
+        }
+        M::Les | M::Lds | M::Lfs | M::Lgs | M::Lss => {
+            let s = match i.mnemonic() { M::Les => 0, M::Lss => 2, M::Lds => 3, M::Lfs => 4, _ => 5 };
+            let w = i.op0_register().size();
+            format!("{{u32 a_={};u16 s_=M16(a_+{w});{}rt_wseg(c,{s},s_);}}", ea(i), wr(i, 0, &format!("M{}(a_)", w * 8)))
+        }
+        // loops on CX (ECX with an address-size prefix)
+        M::Loop | M::Loope | M::Loopne | M::Jcxz | M::Jecxz => {
+            let ecx = format!("{:?}", i.code()).ends_with("_ECX") || i.mnemonic() == M::Jecxz;
+            let (cx, dec) = if ecx { ("(u32)R[RCX]", "R[RCX]=(u32)(R[RCX]-1);") } else { ("(u16)R[RCX]", "R[RCX]=(R[RCX]&~0xFFFFull)|(u16)(R[RCX]-1);") };
+            let t = goto(i.near_branch_target());
+            match i.mnemonic() {
+                M::Jcxz | M::Jecxz => format!("if(!{cx}){{{t}}}"),
+                M::Loop => format!("{dec}if({cx}){{{t}}}"),
+                M::Loope => format!("{dec}if({cx}&&f.zf){{{t}}}"),
+                _ => format!("{dec}if({cx}&&!f.zf){{{t}}}"),
+            }
+        }
+        // strings: DS:SI (or the override's segment) and ES:DI, 16-bit, CX the count
+        _ if i.is_string_instruction() => {
+            use M::*;
+            let (kind, n) = match i.mnemonic() {
+                Movsb => ("movs", 1), Movsw => ("movs", 2), Movsd => ("movs", 4), Stosb => ("stos", 1), Stosw => ("stos", 2), Stosd => ("stos", 4),
+                Lodsb => ("lods", 1), Lodsw => ("lods", 2), Lodsd => ("lods", 4), Cmpsb => ("cmps", 1), Cmpsw => ("cmps", 2), Cmpsd => ("cmps", 4),
+                Scasb => ("scas", 1), Scasw => ("scas", 2), Scasd => ("scas", 4),
+                Outsb => ("outs", 1), Outsw => ("outs", 2), Outsd => ("outs", 4), Insb => ("ins", 1), Insw => ("ins", 2), Insd => ("ins", 4), _ => return None,
+            };
+            if i.code_size() != iced_x86::CodeSize::Code16 || (0..i.op_count()).any(|k| matches!(i.op_kind(k), OpKind::MemorySegESI | OpKind::MemorySegEDI | OpKind::MemoryESEDI)) { return None; }
+            let src = match i.memory_segment() { Register::ES => "c->sb[0]", Register::CS => "c->sb[1]", Register::SS => "c->sb[2]", Register::FS => "c->fs_base", Register::GS => "c->gs_base", _ => "c->sb[3]" };
+            let u = n * 8;
+            let (di, si) = ("R[RDI]=(R[RDI]&~0xFFFFull)|(u16)(R[RDI]+d);", "R[RSI]=(R[RSI]&~0xFFFFull)|(u16)(R[RSI]+d);");
+            let (dst_a, src_a) = ("(u32)(c->sb[0]+(u16)R[RDI])".to_string(), format!("(u32)({src}+(u16)R[RSI])"));
+            let one = match kind {
+                "stos" => format!("M{u}({dst_a})=(u{u})R[0];{di}"),
+                "movs" => format!("M{u}({dst_a})=M{u}({src_a});{di}{si}"),
+                "lods" => format!("{}{si}", wreg(reg_of(n), &format!("M{u}({src_a})"))),
+                "cmps" => format!("(void)sub{u}(&f,M{u}({src_a}),M{u}({dst_a}),0);{di}{si}"),
+                "outs" => format!("rt_out(c,(u16)R[RDX],{n},M{u}({src_a}));{si}"),
+                "ins" => format!("M{u}({dst_a})=(u{u})rt_in(c,(u16)R[RDX],{n});{di}"),
+                _ => format!("(void)sub{u}(&f,(u{u})R[0],M{u}({dst_a}),0);{di}"),
+            };
+            let dir = format!("s32 d=f.df?-{n}:{n};");
+            let dec = "R[RCX]=(R[RCX]&~0xFFFFull)|(u16)(R[RCX]-1);";
+            let cmp = matches!(kind, "cmps" | "scas");
+            if i.has_repe_prefix() && cmp { format!("{{{dir}while((u16)R[RCX]){{{one}{dec}if(!f.zf)break;}}}}") }
+            else if i.has_repne_prefix() && cmp { format!("{{{dir}while((u16)R[RCX]){{{one}{dec}if(f.zf)break;}}}}") }
+            else if i.has_rep_prefix() || i.has_repne_prefix() { format!("{{{dir}while((u16)R[RCX]){{{one}{dec}}}}}") }
+            else { format!("{{{dir}{one}}}") }
+        }
+        _ => return None,
+    })
+}

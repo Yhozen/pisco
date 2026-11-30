@@ -10,6 +10,7 @@
 
 int rt_trace;
 const char *dos_exe;
+int dos_real;
 extern const u32 rt_dos_fixups[]; extern const unsigned rt_dos_fixup_count; extern const u32 rt_dos_stack;
 static Cpu cpu;
 
@@ -104,10 +105,43 @@ void dos_smc_init(void) {
   const char *e = getenv("SW_SMC"); if (!e || !*e || *e == '0') return;
   dos_smc_copy = malloc(0x160000); memcpy(dos_smc_copy, (void *)GP(0x110000), 0x160000);
 }
+// A real-mode program (rt_dos_real: its PSP's segment), as DOS starts an MZ program: its PSP before the image (int 20h,
+// the top of memory, the environment's segment, the command line), DS and ES the PSP's, SS:SP and CS:IP the header's
+static void real_start(Cpu *c, const ModuleDef *m, int argc, char **argv) {
+  dos_real = 1;
+  u32 psp = rt_dos_real, p = psp << 4, envseg = ENV_LINEAR >> 4;
+  // the environment (at ENV_LINEAR, below the PSP), then a count of 1 and the program's full name
+  u32 e = ENV_LINEAR;
+  static const char env[] = "COMSPEC=C:\\COMMAND.COM\0PATH=C:\\\0PROMPT=$P$G\0BLASTER=A220 I7 D1 H5 T4\0ARENADATA=C:\0\0";
+  memcpy((void *)GP(e), env, sizeof env - 1); e += sizeof env - 1;
+  M16(e) = 1; e += 2;
+  char full[80]; const char *base = strrchr(dos_exe, '/'); base = base ? base + 1 : dos_exe;
+  snprintf(full, sizeof full, "C:\\%s", base);
+  for (char *q = full; *q; q++) if (*q >= 'a' && *q <= 'z') *q -= 32;
+  strcpy((char *)GP(e), full);
+  memset((void *)GP(p), 0, 256);
+  M16(p) = 0x20CD; M16(p + 2) = 0x9FFF; M16(p + 0x2C) = (u16)envseg; M8(p + 0x50) = 0xCD; M8(p + 0x51) = 0x21; M8(p + 0x52) = 0xCB;
+  M16(p + 0x16) = (u16)psp;   // the parent's PSP: itself (COMMAND.COM's)
+  M16(p + 0x32) = 20; M32(p + 0x34) = (u32)psp << 16 | 0x18; memset((void *)GP(p + 0x18), 0xFF, 20);
+  char line[128] = ""; size_t n = 0;
+  for (int i = 1; i < argc && n < 120; i++) n += (size_t)snprintf(line + n, sizeof line - n, " %s", argv[i]);
+  if (n > 126) n = 126;
+  M8(p + 0x80) = (u8)n; memcpy((void *)GP(p + 0x81), line, n); M8(p + 0x81 + n) = 0x0D;
+  for (int k = 0; k < 6; k++) rt_wseg(c, (unsigned)k, 0);
+  rt_wseg(c, 0, (u16)psp); rt_wseg(c, 3, (u16)psp);
+  rt_wseg(c, 2, (u16)(rt_dos_stack >> 16)); R[RSP] = rt_dos_stack & 0xFFFF;
+  rt_wseg(c, 1, (u16)(m->entry >> 4));   // (the lifter's CS for the entry: the paragraph its code segment starts at)
+  c->fcw = 0x037F; c->mxcsr = 0x1F80; c->eflags = 0x202;
+  if (rt_trace) rt_log("dos: %s (real mode), PSP %04x, entry 0x%llx, stack %04x:%04x, %u relocations", m->name, psp, m->entry, rt_dos_stack >> 16, rt_dos_stack & 0xFFFF, rt_dos_fixup_count);
+  rt_call(c, m->entry);
+  dos_exit(0);
+}
+
 int main(int argc, char **argv) {
   const char *e = getenv("SW_TRACE"); rt_trace = e ? atoi(e) : 0;
   const ModuleDef *m = &rt_modules[0];
   dos_exe = m->name;
+  dos_real = rt_dos_real != 0;
   load(m);
   dos_smc_init();
   low_memory(argc, argv);
@@ -117,6 +151,7 @@ int main(int argc, char **argv) {
   dos_files_init();
   dos_sb_init();
   dos_vga_set_mode(3);
+  if (rt_dos_real) real_start(c, m, argc, argv);
   R[RSP] = rt_dos_stack;
   c->fcw = 0x037F; c->mxcsr = 0x1F80; c->eflags = 0x202;
   if (rt_trace) rt_log("dos: %s, entry 0x%llx, stack 0x%x, %u fixups", m->name, m->entry, rt_dos_stack, rt_dos_fixup_count);

@@ -104,6 +104,12 @@ u64 rt_rdtsc(void);
 #define POP32() (R[RSP] = (u32)(R[RSP] + 4), M32(R[RSP] - 4))
 #define PUSH16(v) do { u16 push_v_ = (v); R[RSP] = (u32)(R[RSP] - 2); M16(R[RSP]) = push_v_; } while (0)
 #define POP16() (R[RSP] = (u32)(R[RSP] + 2), M16(R[RSP] - 2))
+// a real-mode DOS program's stack (crates/lifter/src/dos.rs real_insn): SS:SP, SP 16 bits wide
+#define RSP16(d) (R[RSP] = (R[RSP] & ~0xFFFFull) | (u16)(R[RSP] + (d)))
+#define RPUSH16(v) do { u16 push_v_ = (u16)(v); RSP16(-2); M16(c->sb[2] + (u16)R[RSP]) = push_v_; } while (0)
+#define RPUSH32(v) do { u32 push_v_ = (u32)(v); RSP16(-4); M32(c->sb[2] + (u16)R[RSP]) = push_v_; } while (0)
+#define RPOP16() (RSP16(2), M16(c->sb[2] + (u16)(R[RSP] - 2)))
+#define RPOP32() (RSP16(4), M32(c->sb[2] + (u16)(R[RSP] - 4)))
 
 #ifdef GUEST_MACHINE
 // ---- a machine's image (rt/microvm-x64): guest addresses are virtual, translated by the machine's page tables ----

@@ -31,11 +31,11 @@ void rt_wseg(Cpu *c, unsigned seg, u16 sel) {
   (void)seg_slot;
   if (seg > 5) return;
   c->sel[seg] = sel;
-  u32 base = (sel >> 3) < DESCS ? dos_desc[sel >> 3].base : 0;
+  u32 base = dos_real ? (u32)sel << 4 : (sel >> 3) < DESCS ? dos_desc[sel >> 3].base : 0;   // (real mode: the value's paragraph)
   c->sb[seg] = base;
   if (seg == 4) c->fs_base = base;
   if (seg == 5) c->gs_base = base;
-  if (base && (seg == 2 || seg == 1)) rt_log("dos: %s loaded with selector 0x%x, base 0x%x (not modelled: SS and CS are flat)", seg == 2 ? "SS" : "CS", sel, base);
+  if (!dos_real && base && (seg == 2 || seg == 1)) rt_log("dos: %s loaded with selector 0x%x, base 0x%x (not modelled: SS and CS are flat)", seg == 2 ? "SS" : "CS", sel, base);
 }
 u16 rt_rseg(Cpu *c, unsigned seg) { return seg > 5 ? 0 : c->sel[seg]; }
 

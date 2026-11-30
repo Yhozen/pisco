@@ -43,7 +43,7 @@ CF="$TARGET -mllvm -wasm-enable-sjlj ${OPT:--O2} -fno-strict-aliasing -I$root/rt
 # relocations) gets a gap instead: the runtime's stack below it, the runtime's data and heap above it.
 LAYOUT="--stack-first,-z,stack-size=8388608"
 # (a Linux program that is not position-independent loads low too: 0x400000 unless its link said otherwise)
-if [ "$GUEST_BITS" = 32 ] || { [ "$OS" = linux ] && [ $((IMAGE_LOW)) -lt $((0x10000000)) ]; }; then
+if [ "$OS" != dos ] && { [ "$GUEST_BITS" = 32 ] || { [ "$OS" = linux ] && [ $((IMAGE_LOW)) -lt $((0x10000000)) ]; }; }; then
   [ $((IMAGE_LOW)) -ge $((0x100000)) ] || { echo "build-app.sh: an image at $IMAGE_LOW leaves no room for the runtime's stack below it" >&2; exit 1; }
   stack=$(( IMAGE_LOW < 0x800000 ? IMAGE_LOW : 0x800000 )); stack=$(( stack & ~0xFFFF ))
   LAYOUT="--stack-first,-z,stack-size=$stack,--global-base=$(( (IMAGE_HIGH + 0xFFFFF) & ~0xFFFFF ))"

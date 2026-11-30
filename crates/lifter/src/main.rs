@@ -1274,6 +1274,11 @@ fn dos_unwound(call: String, next: u64) -> String {
 /// A DOS app: the base a memory operand's segment adds (empty: none)
 fn dos_seg(i: &Instruction) -> &'static str {
     if !DOS.with(|d| d.get()) { return ""; }
+    // a real-mode program: every segment has its base (the value * 16), SS the default with BP, CS a constant (the
+    // code's own: rt/dos/seg.c keeps c->sb[1] for it as the call goes)
+    if REAL.with(|r| r.get()) {
+        return match i.memory_segment() { Register::ES => "c->sb[0]", Register::CS => "c->sb[1]", Register::SS => "c->sb[2]", Register::FS => "c->fs_base", Register::GS => "c->gs_base", _ => "c->sb[3]" };
+    }
     match i.segment_prefix() {
         Register::ES => "c->sb[0]",
         Register::FS => "c->fs_base",
@@ -1924,6 +1929,16 @@ impl Emit<'_> {
         use Mnemonic as M;
         let m = i.mnemonic();
         let (ip, next) = (i.ip(), i.next_ip());
+        if REAL.with(|r| r.get()) {
+            let cut = self.cut;
+            let goto = |t: u64| -> String {
+                if f.insns.contains_key(&t) && f.leaders.contains(&t) && (t == entry || !cut.contains(&t)) { format!("goto L_{t:x};") }
+                else if entries.contains(&t) { tail_jump(t, true) } else { format!("c->eflags=eflags_get(c,&f);rt_call(c,0x{t:x}u);return;") }
+            };
+            if let Some(s) = dos::real_insn(i, &goto, entries) {
+                return Some(s);
+            }
+        }
         if self.img.dos {
             if let Some(s) = dos::insn(i) {
                 return Some(s);
@@ -2738,6 +2753,8 @@ fn lift() {
     if let Some((name, m)) = mods.iter().find(|(_, m)| m.bits != bits) {
         panic!("{name}: a {}-bit image in a {bits}-bit app (32- and 64-bit images cannot be lifted together)", m.bits);
     }
+    // (a real-mode program's 16-bit code runs as a 32-bit app's: its addresses are linear, below 1 MiB)
+    let bits = if bits == 16 { 32 } else { bits };
     // where each image goes in guest memory (see docs/memory.md): the exe at 0x10000000 (or --base), the DLLs after it
     let first = args.iter().position(|a| a == "--base").map(|i| u64::from_str_radix(args[i + 1].trim_start_matches("0x"), 16).expect("--base hex"));
     let after = |m: &Image| (m.base + m.size + 0x10_FFFF) & !0xF_FFFF; // a 1 MiB gap between images
@@ -2990,8 +3007,9 @@ fn lift() {
     }
     if img.dos {
         // a DOS app: what its fixups write (address, value, width; the file has 0 there) and where its stack starts
-        writeln!(out, "const u32 rt_dos_fixups[]={{{}0}};const unsigned rt_dos_fixup_count={};const u32 rt_dos_stack=0x{:x}u;",
-            mods[0].1.dos_fixups.iter().map(|(a, v, w)| format!("0x{a:x},0x{v:x},{w},")).collect::<String>(), mods[0].1.dos_fixups.len(), mods[0].1.dos_stack).unwrap();
+        writeln!(out, "const u32 rt_dos_fixups[]={{{}0}};const unsigned rt_dos_fixup_count={};const u32 rt_dos_stack=0x{:x}u;const u32 rt_dos_real={};",
+            mods[0].1.dos_fixups.iter().map(|(a, v, w)| format!("0x{a:x},0x{v:x},{w},")).collect::<String>(), mods[0].1.dos_fixups.len(), mods[0].1.dos_stack,
+            if mods[0].1.bits == 16 { format!("0x{:x}u", dos::REAL_PSP) } else { "0".into() }).unwrap();
         // the HMI drivers lifted with it: home, size, and the first 64 bytes each (dos.rs BLOBS, rt/dos/blob.c)
         let blobs = dos::BLOBS.lock().unwrap();
         writeln!(out, "const u32 rt_dos_blobs[]={{{}0}};const unsigned rt_dos_blob_count={};const unsigned char rt_dos_blob_heads[][64]={{{}{{0}}}};",

@@ -85,7 +85,9 @@ void dos_sb_init(void);
 int dos_sb_irq(void);
 u32 dos_opl_in(u16 port); void dos_opl_out(u16 port, u8 v);   // the FM chip at 388h (opl.c)   // an IRQ the card raised that its handler has not acknowledged
 
-extern const char *dos_exe;                // the program's file in the app's folder
+extern const char *dos_exe;
+extern int dos_real;                       // a real-mode program (start.c): segments are paragraphs, no descriptors
+extern const u32 rt_dos_real;              // the lifter's: its PSP's segment (0: an LE program)                // the program's file in the app's folder
 void dos_exit(u32 code) __attribute__((noreturn));
 int dos_strict(void);                      // SW_STRICT=1: a service not answered stops the app
 #define DOS_LOG(...) do { if (rt_trace) rt_log(__VA_ARGS__); } while (0)
