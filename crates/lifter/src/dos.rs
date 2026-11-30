@@ -121,7 +121,11 @@ impl Image {
             }
             eprintln!("a real-mode program: {} bytes at {:x}, {} relocations, {} code segments, entry {:x}", n, base, fixups.len(), segs.len(), entry);
         }
-        let img = Image { bits: 16, base, entry, sections: vec![(base, bytes, n)], text: vec![(base, base + n)], pdata: BTreeMap::new(), unwind: BTreeMap::new(), imports: Vec::new(), relocs: Vec::new(), raw: vec![hdr as u64], orig_base: base,
+        // (the code ends where the data segment starts: what a program calls there it wrote itself at run time, Arena's
+        // 3D view's column drawers at DGROUP:929e, which the runtime runs as it finds them: rt/dos/gen.c)
+        let ds = REAL_DS.load(std::sync::atomic::Ordering::Relaxed);
+        let text_end = if ds > base && ds < base + n { ds } else { base + n };
+        let img = Image { bits: 16, base, entry, sections: vec![(base, bytes, n)], text: vec![(base, text_end)], pdata: BTreeMap::new(), unwind: BTreeMap::new(), imports: Vec::new(), relocs: Vec::new(), raw: vec![hdr as u64], orig_base: base,
             dirs: Vec::new(), stack_reserve: 1 << 16, fixed: true, size, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + size)], elf: false, seeds: Vec::new(), jumps: BTreeMap::new(),
             ps5: false, machine: false, named: BTreeMap::new(), patched: BTreeSet::new(), reloc_values: Vec::new(), dos: true, dos_fixups: fixups, dos_stack: stack };
         Ok(img)

@@ -245,6 +245,7 @@ extern u32 dos_code_delta;
 extern u32 dos_blob_delta;   // an HMI driver's patched fields: where the program loaded it - its home (rt/dos/blob.c)
 void dos_note_copy(u32 dst, u32 src, u32 bytes);
 int dos_call_copy(struct Cpu *c, u64 t);
+int dos_run_written(struct Cpu *c, u64 t);   // (code a real-mode program wrote at run time: blob.c)
 int dos_real_blob(struct Cpu *c, u64 t);   // (rt/dos/blob.c: a real-mode program's call into a Miles driver it loaded)
 void dos_call_far(struct Cpu *c, u16 sel, u32 off);   // a far call: to the program, or to a driver it loaded (rt/dos/blob.c)
 #define DOS_POLL() do { if (__builtin_expect(--dos_budget < 0, 0)) dos_poll(c); } while (0)
