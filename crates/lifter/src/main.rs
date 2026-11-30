@@ -1041,6 +1041,7 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
     let mut pending: Vec<u64> = Vec::new(); // 32-bit code: indirect jumps, resolved once what leads to them is decoded
     let mut work = vec![entry];
     f.leaders.insert(entry);
+    if REAL.with(|r| r.get()) { dos::set_cur_cs(Some(dos::func_cs(entry))); }
     let outside = |t: u64| (t != entry && entries.contains(&t)) || range_end.is_some_and(|e| t < entry || t >= e);
     for pad in landing_pads(img, entry) {
         if outside(pad) {
@@ -1099,10 +1100,12 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                     FlowControl::Call => {
                         if ins.is_call_far() {
                             calls.insert(dos::far_target(&ins));   // a real-mode program's far call
+                            dos::FUNC_CS.lock().unwrap().insert(dos::far_target(&ins), u64::from(ins.far_branch_selector()) << 4);
                         } else if !m32 {
                             calls.insert(ins.near_branch_target());
                         } else if is_near(&ins) && ins.near_branch_target() != next {
                             calls.insert(ins.near_branch_target()); // (`call $+5` only pushes its return address)
+                            dos::near_out(ins.near_branch_target());
                             if is_setjmp_thunk(img, ins.near_branch_target()) { f.pads.insert(next); work.push(next); }   // (a longjmp resumes there)
                         }
                         f.leaders.insert(next);
@@ -1129,6 +1132,7 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                         let t = ins.near_branch_target();
                         if m32 && outside(t) {
                             calls.insert(t); // emitted as a call: its code is not part of this function
+                            dos::near_out(t);
                         } else {
                             f.leaders.insert(t);
                             work.push(t);
@@ -1137,12 +1141,16 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                     }
                     FlowControl::UnconditionalBranch => {
                         if m32 && !is_near(&ins) {
-                            if ins.is_jmp_far() && img.bits == 16 { calls.insert(dos::far_target(&ins)); }   // (a real-mode program's: to another segment)
+                            if ins.is_jmp_far() && img.bits == 16 {   // (a real-mode program's: to another segment)
+                                calls.insert(dos::far_target(&ins));
+                                dos::FUNC_CS.lock().unwrap().insert(dos::far_target(&ins), u64::from(ins.far_branch_selector()) << 4);
+                            }
                             break; // a far jump: not lifted
                         }
                         let t = ins.near_branch_target();
                         if outside(t) {
                             calls.insert(t);
+                            dos::near_out(t);
                         } else {
                             f.leaders.insert(t);
                             work.push(t);
@@ -1935,7 +1943,7 @@ impl Emit<'_> {
                 if f.insns.contains_key(&t) && f.leaders.contains(&t) && (t == entry || !cut.contains(&t)) { format!("goto L_{t:x};") }
                 else if entries.contains(&t) { tail_jump(t, true) } else { format!("c->eflags=eflags_get(c,&f);rt_call(c,0x{t:x}u);return;") }
             };
-            if let Some(s) = dos::real_insn(i, &goto, entries) {
+            if let Some(s) = dos::real_insn(i, &goto, entries, dos::func_cs(entry)) {
                 return Some(s);
             }
         }

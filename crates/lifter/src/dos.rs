@@ -43,13 +43,24 @@ pub fn is_real_mz(data: &[u8]) -> bool {
 pub static REAL_SEGS: std::sync::Mutex<BTreeSet<u64>> = std::sync::Mutex::new(BTreeSet::new());
 /// The code segment an instruction of a real-mode program is in: the nearest segment below it that code is entered by
 pub fn real_cs(ip: u64) -> u64 { REAL_SEGS.lock().unwrap().range(..=ip).next_back().copied().unwrap_or(0) }
+/// The code segment each function of a real-mode program runs in, where it is known: a far call's target runs in the
+/// call's segment, and a near call's in its caller's. The same bytes can be in two segments (Borland's code runs
+/// across a later module's segment base), so a near branch is resolved in its function's segment, not the nearest
+pub static FUNC_CS: std::sync::Mutex<BTreeMap<u64, u64>> = std::sync::Mutex::new(BTreeMap::new());
+thread_local! { static CUR_CS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) }; }
+/// A function's code segment (its far callers' segment, else its near callers', else the nearest below it)
+pub fn func_cs(entry: u64) -> u64 { FUNC_CS.lock().unwrap().get(&entry).copied().unwrap_or_else(|| real_cs(entry)) }
+/// Decoding a function of a real-mode program: its near branches are in `cs` (None: done)
+pub fn set_cur_cs(cs: Option<u64>) { CUR_CS.with(|c| c.set(cs)); }
+/// A near call's or jump's target outside the function: it runs in the caller's segment, unless a far call says otherwise
+pub fn near_out(t: u64) { if let Some(cs) = CUR_CS.with(|c| c.get()) { FUNC_CS.lock().unwrap().entry(t).or_insert(cs); } }
 /// A real-mode program's instruction, decoded at its linear address: its near branch's target is an offset in its own
 /// segment (the decoder wraps it at 64 KiB as an address), made linear
 pub fn real_targets(i: &mut iced_x86::Instruction) {
     if !REAL.with(|r| r.get()) { return; }
     for n in 0..i.op_count() {
         if i.op_kind(n) == iced_x86::OpKind::NearBranch16 {
-            let base = real_cs(i.ip());
+            let base = CUR_CS.with(|c| c.get()).unwrap_or_else(|| real_cs(i.ip()));
             let t = base + (u64::from(i.near_branch16()).wrapping_sub(base) & 0xFFFF);
             i.set_op_kind(n, iced_x86::OpKind::NearBranch32);
             i.set_near_branch32(t as u32);
@@ -88,9 +99,14 @@ impl Image {
         {
             let mut segs = REAL_SEGS.lock().unwrap();
             segs.insert(entry - ip);
+            FUNC_CS.lock().unwrap().insert(entry, entry - ip);
             for &(at, v, _) in &fixups {
                 let o = (at - base) as usize;
-                if o >= 3 && matches!(bytes[o - 3], 0x9A | 0xEA) { segs.insert(v * 16); }
+                if o >= 3 && matches!(bytes[o - 3], 0x9A | 0xEA) {
+                    segs.insert(v * 16);
+                    let off = u64::from(u16::from_le_bytes([bytes[o - 2], bytes[o - 1]]));
+                    FUNC_CS.lock().unwrap().insert(v * 16 + off, v * 16);
+                }
             }
             eprintln!("a real-mode program: {} bytes at {:x}, {} relocations, {} code segments, entry {:x}", n, base, fixups.len(), segs.len(), entry);
         }
@@ -546,10 +562,9 @@ pub(super) fn insn(i: &Instruction) -> Option<String> {
 /// of loops and strings, SI and DI that wrap at 64 KiB. A call's return address is pushed as the program's (offset, or
 /// segment and offset); the lifted callee returns to the C caller, and `dos_rt` says where the program's return went
 /// (linear), as for an LE program (main.rs dos_unwound).
-pub(super) fn real_insn(i: &Instruction, goto: &dyn Fn(u64) -> String, entries: &BTreeSet<u64>) -> Option<String> {
+pub(super) fn real_insn(i: &Instruction, goto: &dyn Fn(u64) -> String, entries: &BTreeSet<u64>, cs: u64) -> Option<String> {
     use Mnemonic as M;
-    let (ip, next) = (i.ip(), i.next_ip());
-    let cs = real_cs(ip);
+    let next = i.next_ip();
     let (cs_seg, ret_off) = (cs >> 4, (next - cs) & 0xFFFF);
     let slot = i.stack_pointer_increment().unsigned_abs() as usize;
     let reg = |n: u32| i.op_kind(n) == OpKind::Register;
