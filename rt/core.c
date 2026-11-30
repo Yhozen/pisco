@@ -94,8 +94,12 @@ void rt_pc(Cpu *c, u32 pc) {
   if (skip > 0) { skip--; return; }
   rt_log("break at 0x%x: eax %08x ecx %08x edx %08x ebx %08x esp %08x ebp %08x esi %08x edi %08x", pc, (u32)R[0], (u32)R[1], (u32)R[2], (u32)R[3], (u32)R[4], (u32)R[5], (u32)R[6], (u32)R[7]);
   char line[200]; int n = 0;
-  for (int i = 0; i < 8; i++) n += snprintf(line + n, sizeof line - n, " %08x", M32(R[4] + 4 * i));
-  rt_log("  stack:%s", line);
+  u32 ssb = 0;
+#if GUEST_DOS
+  ssb = (u32)c->sb[2]; if (ssb) { for (int i = 0; i < 12; i++) n += snprintf(line + n, sizeof line - n, " %04x", M16(ssb + (u16)R[4] + 2 * i)); rt_log("  stack (ss %x):%s", ssb >> 4, line); n = 0; }
+#endif
+  if (!ssb) { for (int i = 0; i < 8; i++) n += snprintf(line + n, sizeof line - n, " %08x", M32(R[4] + 4 * i));
+  rt_log("  stack:%s", line); }
   if (R[5] >= 0x1000) { n = 0; for (int i = 0; i < 8; i++) n += snprintf(line + n, sizeof line - n, " %08x", M32(R[5] + 4 * i)); rt_log("  [ebp]:%s", line); }
   n = 0; for (int i = 32; i >= 1; i--) n += snprintf(line + n, sizeof line - n, " %x", pc_ring[(pc_at - 1 - i) & 255]);
   rt_log("  blocks before:%s", line);
