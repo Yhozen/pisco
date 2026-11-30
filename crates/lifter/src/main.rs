@@ -2475,7 +2475,7 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
         }
         // and near pointers in a code segment's own tables (Arena's table of two-letter commands and handlers at
         // 0x3b964, into segment 0x2f420): words of the segment that are the offsets of code right after a `ret` or
-        // `retf` (a routine nothing falls into; not the 00h/90h a word alignment pads with), in a table: another such word 2 or 4 bytes away. (A word alone is
+        // `retf` (a routine nothing falls into; not the 00h/90h a word alignment pads with), in a table: three such words in a row, 2 or 4 bytes apart. (A word alone is
         // too often a coincidence, and a wrong soft function can push out a right one that reads the same bytes.)
         let mut seen: BTreeSet<u64> = BTreeSet::new();
         for &sb in &segs {
@@ -2489,7 +2489,9 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
             let mut at = sb;
             while at + 2 <= end {
                 if let Some(t) = target(at) {
-                    let table = [2u64, 4].iter().any(|&d| (at >= sb + d && target(at - d).is_some()) || (at + d + 2 <= end && target(at + d).is_some()));
+                    // (three in a row, 2 or 4 bytes apart: two alone are too often bytes of code or data)
+                    let ok = |a: u64| a >= sb && a + 2 <= end && target(a).is_some();
+                    let table = [2u64, 4].iter().any(|&d| (ok(at + d) && ok(at + 2 * d)) || (at >= sb + d && ok(at - d) && ok(at + d)) || (at >= sb + 2 * d && ok(at - d) && ok(at - 2 * d)));
                     if table && !seen.contains(&t) && !cand.contains(&t) {
                         seen.insert(t);
                         cand.insert(t);

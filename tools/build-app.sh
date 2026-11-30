@@ -76,7 +76,16 @@ done
 [ "$OS" = microvm ] && side_exports="$side_exports $(grep -v '^#' "$root/rt/microvm-x64/side-exports.txt")"
 SIDE_LINK=""; [ -z "${side_exports// }" ] || SIDE_LINK="-Wl,--export-table,--growable-table,--export=__stack_pointer$(for x in $(echo $side_exports | tr ' ' '\n' | sort -u); do printf ',--export=%s' "$x"; done)"
 # lifted code: freestanding, no libc
-for f in "$out"/app*.c $(for d in $progs; do ls "$d"/app*.c; done); do [ "$f.o" -nt "$f" ] && [ "$f.o" -nt "$root/rt/cpu.h" ] || echo "$f"; done | xargs -r -P "$JOBS" -I{} sh -c '"$0"/clang $1 -ffreestanding -c "{}" -o "{}.o"' "$W" "$CF"
+# (a unit with a function of more than BIG bytes of C, 400000 by default, at OPT_BIG, -O1: clang's -O2 takes many
+# minutes over one such body, Arena's 0x34252)
+big_unit() { awk -v big="${BIG:-400000}" '/^(static )?void [fb]_[0-9a-f]*\(Cpu\*__restrict/{n=0} {n+=length($0); if(n>big){found=1; exit}} END{exit !found}' "$1"; }
+for f in "$out"/app*.c $(for d in $progs; do ls "$d"/app*.c; done); do [ "$f.o" -nt "$f" ] && [ "$f.o" -nt "$root/rt/cpu.h" ] || echo "$f"; done > "$out/.todo"
+CF_BIG="${CF/${OPT:--O2}/${OPT_BIG:--O1}}"
+while read -r f; do if big_unit "$f"; then echo "$f" >> "$out/.todo-big"; else echo "$f" >> "$out/.todo-small"; fi; done < "$out/.todo"
+[ -f "$out/.todo-big" ] && xargs -r -P "$JOBS" -I{} sh -c '"$0"/clang $1 -ffreestanding -c "{}" -o "{}.o"' "$W" "$CF_BIG" < "$out/.todo-big" &
+[ -f "$out/.todo-small" ] && xargs -r -P "$JOBS" -I{} sh -c '"$0"/clang $1 -ffreestanding -c "{}" -o "{}.o"' "$W" "$CF" < "$out/.todo-small"
+wait
+rm -f "$out/.todo" "$out/.todo-big" "$out/.todo-small"
 # XMA2 / Opus decoding: FFmpeg's decoders when tools/build-ffmpeg-audio.sh has built them (else silent voices)
 FF="$root/out/ffmpeg"; AUDIO_LIBS=""
 if [ -f "$FF/lib/libavcodec.a" ]; then AUDIO_LIBS="$FF/lib/libavcodec.a $FF/lib/libswresample.a $FF/lib/libavutil.a -lm"; fi
