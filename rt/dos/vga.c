@@ -111,7 +111,7 @@ void dos_vga_present(void) {
     u8 *q = rt_gpu_rec_begin(GPU_R_MARK, (u32)n + 1); memcpy(q, text, (size_t)n); rt_gpu_rec_end();
   }
   session_frame((u32)frames);
-  if (max_frames && frames >= max_frames) { rt_log("dos: %u frames presented (SW_MAX_FRAMES)", max_frames); { void rt_log_pc_ring(int); rt_log_pc_ring(255); } rt_gpu_drain(); rt_exit_process(0); }
+  if (max_frames && frames >= max_frames) { rt_log("dos: %u frames presented (SW_MAX_FRAMES)", max_frames); { void rt_log_pc_ring(int), dos_irq_state(void); rt_log_pc_ring(255); dos_irq_state(); } rt_gpu_drain(); rt_exit_process(0); }
 }
 void dos_vga_frame_due(void) {
   u64 now = rt_uptime_us();

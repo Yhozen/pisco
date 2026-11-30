@@ -24,7 +24,9 @@ static int in_irq;
 int dos_is_stub(u32 off) { return off >= STUB_BASE && off < STUB_BASE + 256 * 16; }
 void dos_irq_init(void) { for (int i = 0; i < 256; i++) { dos_pm_vec[i].sel = SEL_CODE; dos_pm_vec[i].off = STUB_BASE + 16u * i; dos_real_vec[i] = M32(4 * i); } }
 
-void rt_cli(Cpu *c) { (void)c; dos_if = 0; }
+extern volatile u32 rt_last_pc;
+static u32 cli_pc, mask_pc;   // (--trace-pc: where interrupts were last turned off, and the PIC's mask last set: dos_irq_state)
+void rt_cli(Cpu *c) { (void)c; dos_if = 0; cli_pc = rt_last_pc; }
 // (an interrupt waiting is taken right after `sti`: a driver that opens a window of a few instructions for its
 // card's interrupt, `sti ... cli` inside a loop whose jump back, where the poll is, has them off: Miles' SBDIG.ADV)
 static int sb_irq_now(void);
@@ -166,6 +168,8 @@ static void dos_smc_check(void) {
     memcpy(dos_smc_copy + i, now + i, j - i); i = j; if (++said > 200000) return;
   }
 }
+// (a run stopped by SW_MAX_FRAMES: why the timer may not be reaching the program)
+void dos_irq_state(void) { rt_log("dos: interrupts %s (last cli in block %x), in an interrupt %d, PIC masks %02x %02x (set in block %x)", dos_if ? "on" : "off", cli_pc, in_irq, pic_mask, pic2_mask, mask_pc); }
 static int sb_irq_now(void) { return !(pic_mask & 0x20) && dos_sb_irq() && !in_irq; }
 void dos_poll(Cpu *c) {
   dos_smc_check();
@@ -239,7 +243,7 @@ static u32 in8(Cpu *c, u16 port) {
 static void out8(Cpu *c, u16 port, u8 v) {
   switch (port) {
   case 0x20: case 0xA0: return;   // end of interrupt (a handler runs to its end before the next one)
-  case 0x21: if ((pic_mask ^ v) & 0x20) DOS_LOG("dos: IRQ 5 %s", v & 0x20 ? "masked" : "unmasked"); pic_mask = v; return; case 0xA1: pic2_mask = v; return;
+  case 0x21: if ((pic_mask ^ v) & 0x20) DOS_LOG("dos: IRQ 5 %s", v & 0x20 ? "masked" : "unmasked"); pic_mask = v; mask_pc = rt_last_pc; return; case 0xA1: pic2_mask = v; return;
   case 0x70: cmos_index = v & 0x7F; return; case 0x71: cmos_write(v); return;
   case 0x43: {
     int ch = v >> 6; if (ch == 3) return;
