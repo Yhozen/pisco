@@ -57,6 +57,9 @@ pub fn real_targets(i: &mut iced_x86::Instruction) {
     }
 }
 
+/// A real-mode far call's or far jump's target, linear
+pub fn far_target(i: &iced_x86::Instruction) -> u64 { u64::from(i.far_branch_selector()) * 16 + u64::from(i.far_branch16()) }
+
 impl Image {
     pub fn from_real_mz(data: &[u8]) -> Result<Image, String> {
         DOS.with(|d| d.set(true));

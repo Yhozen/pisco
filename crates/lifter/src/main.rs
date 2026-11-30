@@ -1032,7 +1032,7 @@ fn is_table_jump(i: &Instruction) -> bool {
 /// a jump to one of them leaves this function (it becomes a call). Returns the function, the entries it refers
 /// to by a call or a jump (hard ones) and, in 32-bit code, the code addresses it holds as immediates (soft ones).
 fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTreeSet<u64>, BTreeSet<u64>) {
-    let m32 = img.bits == 32;
+    let m32 = img.bits == 32 || img.bits == 16;   // (16: a real-mode program's code, lifted as 32-bit code is)
     let range_end = img.pdata.get(&entry).copied();
     let mut f = Func { insns: BTreeMap::new(), leaders: BTreeSet::new(), tables: BTreeMap::new(), pads: BTreeSet::new(), data: Vec::new(), bad: false, alts: BTreeSet::new(), rets: BTreeSet::new() };
     let mut calls = BTreeSet::new();
@@ -1097,7 +1097,9 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                         if img.machine { f.leaders.insert(ip); f.rets.insert(ip); }
                     }
                     FlowControl::Call => {
-                        if !m32 {
+                        if ins.is_call_far() {
+                            calls.insert(dos::far_target(&ins));   // a real-mode program's far call
+                        } else if !m32 {
                             calls.insert(ins.near_branch_target());
                         } else if is_near(&ins) && ins.near_branch_target() != next {
                             calls.insert(ins.near_branch_target()); // (`call $+5` only pushes its return address)
@@ -1135,6 +1137,7 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                     }
                     FlowControl::UnconditionalBranch => {
                         if m32 && !is_near(&ins) {
+                            if ins.is_jmp_far() && img.bits == 16 { calls.insert(dos::far_target(&ins)); }   // (a real-mode program's: to another segment)
                             break; // a far jump: not lifted
                         }
                         let t = ins.near_branch_target();
