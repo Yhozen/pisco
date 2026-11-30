@@ -25,7 +25,10 @@ int dos_is_stub(u32 off) { return off >= STUB_BASE && off < STUB_BASE + 256 * 16
 void dos_irq_init(void) { for (int i = 0; i < 256; i++) { dos_pm_vec[i].sel = SEL_CODE; dos_pm_vec[i].off = STUB_BASE + 16u * i; dos_real_vec[i] = M32(4 * i); } }
 
 void rt_cli(Cpu *c) { (void)c; dos_if = 0; }
-void rt_sti(Cpu *c) { (void)c; dos_if = 1; }
+// (an interrupt waiting is taken right after `sti`: a driver that opens a window of a few instructions for its
+// card's interrupt, `sti ... cli` inside a loop whose jump back, where the poll is, has them off: Miles' SBDIG.ADV)
+static int sb_irq_now(void);
+void rt_sti(Cpu *c) { int was = dos_if; dos_if = 1; if (!was && sb_irq_now()) dos_call_vector(c, 0x0D); }
 
 // ---- the keyboard controller ----
 static u8 kq[256]; static u32 kq_head, kq_tail; static u8 port60;
@@ -158,6 +161,7 @@ static void dos_smc_check(void) {
     memcpy(dos_smc_copy + i, now + i, j - i); i = j; if (++said > 200000) return;
   }
 }
+static int sb_irq_now(void) { return !(pic_mask & 0x20) && dos_sb_irq() && !in_irq; }
 void dos_poll(Cpu *c) {
   dos_smc_check();
   dos_budget = 4000;
@@ -166,6 +170,8 @@ void dos_poll(Cpu *c) {
   if (!last_tick_us) last_tick_us = now;
   input();
   dos_vga_frame_due();
+  { static int dbg = -1; static unsigned n; if (dbg < 0) dbg = getenv("SW_SB_LOG") != 0;
+    if (dbg && dos_sb_irq() && (!dos_if || in_irq) && n++ < 50) rt_log("dos: IRQ 5 pending, interrupts off: if %d in_irq %d", dos_if, in_irq); }
   if (!dos_if || in_irq) return;
   double per = tick_us();
   if (now - last_tick_us > 200000) last_tick_us = now - (u64)(per * 2);   // far behind (a load, a breakpoint): do not catch up for ever
