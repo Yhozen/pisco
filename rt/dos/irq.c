@@ -201,6 +201,9 @@ void rt_hlt(Cpu *c) {
 
 // ---- ports ----
 static u32 in8(Cpu *c, u16 port) {
+  // (a read from the ISA bus takes about a microsecond, 16 of the poll's budget of 4000 per 250: a driver that
+  // waits for its card's interrupt by counting reads waits as long as on a PC, the card's time going on meanwhile)
+  dos_budget -= 16;
   switch (port) {
   case 0x20: return 0; case 0x21: return pic_mask; case 0xA0: return 0; case 0xA1: return pic2_mask;
   case 0x70: return cmos_index; case 0x71: return cmos_read();
