@@ -669,11 +669,12 @@ pub(super) fn real_insn(i: &Instruction, goto: &dyn Fn(u64) -> String, entries: 
         // returns: the flags go back to the caller (as an LE program's: helpers return a result in CF)
         M::Ret => format!("{{u16 t_=RPOP16();R[RSP]=(R[RSP]&~0xFFFFull)|(u16)(R[RSP]+{imm});c->eflags=eflags_get(c,&f);dos_rt={near_base}+t_;dos_rt_cs=(u32)c->sb[1];return;}}"),
         M::Retf => format!("{{u16 o_=RPOP16();u16 g_=RPOP16();R[RSP]=(R[RSP]&~0xFFFFull)|(u16)(R[RSP]+{imm});c->eflags=eflags_get(c,&f);dos_rt=((u32)g_<<4)+o_;dos_rt_cs=(u32)g_<<4;return;}}"),
-        M::Iret => "{u16 o_=RPOP16();u16 g_=RPOP16();u16 t_=RPOP16();eflags_set(c,&f,(c->eflags&~0xFFFFu)|t_);dos_rt=((u32)g_<<4)+o_;dos_rt_cs=(u32)g_<<4;dos_iret(c);return;}".into(),
+        M::Iret => "{u16 o_=RPOP16();u16 g_=RPOP16();u16 t_=RPOP16();eflags_set(c,&f,(c->eflags&~0xFFFFu)|t_);dos_rt=((u32)g_<<4)+o_;dos_rt_cs=(u32)g_<<4;rt_if_set(c,(t_>>9)&1);dos_iret(c);return;}".into(),
         // (DS:BX+AL, or the override's segment: SBFM.ADV's velocity table is `xlat cs:[bx]`)
         M::Xlatb => format!("R[0]=(R[0]&~0xFFull)|M8((u32)({}+(u16)((u16)R[RBX]+(u8)R[0])));", super::dos_seg(i)),
-        M::Pushf => "{u16 t=(u16)eflags_get(c,&f);RPUSH16(t);}".into(),
-        M::Popf => "{u16 t=RPOP16();eflags_set(c,&f,(eflags_get(c,&f)&~0xFFFFu)|t);}".into(),
+        // (IF is the runtime's, rt/dos/irq.c: pushf saves it and popf, as iret, puts it back: `pushf; cli ... popf`)
+        M::Pushf => "{u16 t=(u16)((eflags_get(c,&f)&~0x200u)|(u32)rt_if_get()<<9);RPUSH16(t);}".into(),
+        M::Popf => "{u16 t=RPOP16();eflags_set(c,&f,(eflags_get(c,&f)&~0xFFFFu)|t);rt_if_set(c,(t>>9)&1);}".into(),
         M::Pushfd => "{u32 t=eflags_get(c,&f);RPUSH32(t);}".into(),
         M::Popfd => "{u32 t=RPOP32();eflags_set(c,&f,t);}".into(),
         M::Pusha => "{u16 sp_=(u16)R[RSP];RPUSH16(R[0]);RPUSH16(R[1]);RPUSH16(R[2]);RPUSH16(R[3]);RPUSH16(sp_);RPUSH16(R[5]);RPUSH16(R[6]);RPUSH16(R[7]);}".into(),

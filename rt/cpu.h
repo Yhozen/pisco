@@ -226,6 +226,7 @@ void rt_int(struct Cpu *c, u32 n, Flags *f);          // `int n`: CF (and ZF) co
 u32 rt_in(struct Cpu *c, u16 port, unsigned size);
 void rt_out(struct Cpu *c, u16 port, unsigned size, u32 v);
 void rt_cli(struct Cpu *c); void rt_sti(struct Cpu *c); void rt_hlt(struct Cpu *c);
+int rt_if_get(void); void rt_if_set(struct Cpu *c, int on);   // a real-mode program's IF (rt/dos/irq.c: pushf, popf, iret)
 void rt_wseg(struct Cpu *c, unsigned seg, u16 sel); u16 rt_rseg(struct Cpu *c, unsigned seg);
 // interrupts (the timer's, the keyboard's) are taken on jumps back, every so many (rt/dos/irq.c)
 extern int dos_budget;

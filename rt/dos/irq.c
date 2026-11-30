@@ -29,6 +29,8 @@ void rt_cli(Cpu *c) { (void)c; dos_if = 0; }
 // card's interrupt, `sti ... cli` inside a loop whose jump back, where the poll is, has them off: Miles' SBDIG.ADV)
 static int sb_irq_now(void);
 void rt_sti(Cpu *c) { int was = dos_if; dos_if = 1; if (!was && sb_irq_now()) dos_call_vector(c, 0x0D); }
+int rt_if_get(void) { return dos_if; }
+void rt_if_set(Cpu *c, int on) { if (on) rt_sti(c); else dos_if = 0; }
 
 // ---- the keyboard controller ----
 static u8 kq[256]; static u32 kq_head, kq_tail; static u8 port60;
