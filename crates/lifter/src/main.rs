@@ -2516,7 +2516,30 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
                 at += 1;
             }
         }
-        if !seen.is_empty() { eprintln!("real mode: {} near pointers after a ret, as soft candidates", seen.len()); }
+        // and such tables in the data segment (Arena's keywords of a dungeon's .INF and their handlers, string and
+        // handler pairs at 0x4b75d, into segment 0x1a00): four in a row, 2 or 4 bytes apart, into one code segment
+        let mut in_ds = 0usize;
+        for &sb in &segs {
+            if sb >= ds || sb < img.base { continue; }
+            let end = (sb + 0x10000).min(ds);
+            let target = |at: u64| -> Option<u64> {
+                let w = u64::from(img.u8(at)?) | u64::from(img.u8(at + 1)?) << 8;
+                let t = sb + w;
+                (t > sb && t < end && matches!(img.u8(t - 1), Some(0xC3) | Some(0xCB)) && !matches!(img.u8(t), Some(0x00) | Some(0x90) | Some(0xCC)) && img.is_code(t)).then_some(t)
+            };
+            let mut at = ds;
+            while at + 2 <= ds + 0x10000 {
+                for d in [2u64, 4] {
+                    let ts: Vec<u64> = (0..4).filter_map(|k| target(at + k * d)).collect();
+                    if ts.len() < 4 { continue; }
+                    for t in ts {
+                        if !seen.contains(&t) && !cand.contains(&t) { seen.insert(t); cand.insert(t); in_ds += 1; dos::NEAR_CS.lock().unwrap().entry(t).or_insert(sb); }
+                    }
+                }
+                at += 1;
+            }
+        }
+        if !seen.is_empty() { eprintln!("real mode: {} near pointers after a ret, as soft candidates ({in_ds} from tables in the data segment)", seen.len()); }
     }
     let in_data = cand.clone();
     cand.extend(forced.iter().copied());
