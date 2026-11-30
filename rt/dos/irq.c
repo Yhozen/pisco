@@ -262,7 +262,14 @@ void rt_int(Cpu *c, u32 n, Flags *f) {
 }
 
 // ---- code a program copies and runs where it copied it (rt/cpu.h dos_note_copy) ----
-u32 dos_code_delta, dos_rt;
+u32 dos_code_delta, dos_rt, dos_rt_cs;
+// a real-mode callee's return that was a jump (a pushed address and `retf`, with the caller's return address still
+// on the stack: the Miles library calling a driver's function): what it went to runs in its code segment, and its own
+// return is the caller's
+void dos_rt_jump(Cpu *c) {
+  u32 t = dos_rt; u64 cs = c->sb[1];
+  c->sb[1] = dos_rt_cs; rt_call(c, t); c->sb[1] = cs;
+}
 int rt_fn_index(u64 t);
 #define COPIES 8192
 static struct { u32 dst, src, bytes; } copies[COPIES];

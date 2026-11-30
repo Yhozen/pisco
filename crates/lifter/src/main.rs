@@ -2457,13 +2457,16 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
             }
         }
     }
-    // A real-mode program's far pointers in its data (DGROUP): a relocated segment that names a code segment, after
-    // its offset (Arena's tables of handlers); the function runs in that segment
+    // A real-mode program's far pointers in its data: a relocated segment that names a code segment, after its
+    // offset (Arena's tables of handlers, in DGROUP and in its far data); the function runs in that segment. Not a
+    // far call's or far jump's (9Ah, EAh), and not `mov word [mem], seg` (C7h 06h), whose word before is an address
     if REAL.with(|r| r.get()) {
         let ds = dos::REAL_DS.load(std::sync::atomic::Ordering::Relaxed);
         let segs = dos::REAL_SEGS.lock().unwrap().clone();
         for &(at, v, _) in &img.dos_fixups {
-            if ds == 0 || at < ds || at < 2 { continue; }
+            if ds == 0 || at < img.base + 4 { continue; }
+            let (b4, b3) = (img.u8(at - 4).unwrap_or(0), img.u8(at - 3).unwrap_or(0));
+            if matches!(b3, 0x9A | 0xEA) || (b4 == 0xC7 && b3 == 0x06) { continue; }
             let Some(w) = img.u32(at - 2) else { continue };
             let (off, seg) = (u64::from(w & 0xFFFF), u64::from(w >> 16));
             if seg != v || !segs.contains(&(seg * 16)) { continue; }
@@ -2791,7 +2794,7 @@ fn lift() {
         for (i, (a, ma)) in mods.iter().enumerate() { for (b, mb) in &mods[i + 1..] {
             if ma.base < mb.base + mb.size && mb.base < ma.base + ma.size { panic!("{b} overlaps {a} (one module holds programs at their own addresses)"); } } }
     }
-    if mods[0].1.dos { mods[0].1.add_hmi_drivers(dir); }
+    if mods[0].1.dos { if REAL.with(|r| r.get()) { mods[0].1.add_ail_drivers(dir); } else { mods[0].1.add_hmi_drivers(dir); } }
     let bits = mods[0].1.bits;
     if let Some((name, m)) = mods.iter().find(|(_, m)| m.bits != bits) {
         panic!("{name}: a {}-bit image in a {bits}-bit app (32- and 64-bit images cannot be lifted together)", m.bits);

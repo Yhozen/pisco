@@ -234,6 +234,8 @@ void dos_ret_int(Cpu *c, u32 stub); void dos_iret(Cpu *c); void dos_divide_error
 // a `ret` to an `int n; ret` stub (Watcom's int386x pushes the address of one and returns to it): the interrupt, then the
 // stub's own return (to where the lifted caller goes on)
 extern u32 dos_rt;   // where the last `ret` went (the lifter's dos_unwound)
+extern u32 dos_rt_cs;   // and, in real mode, the base of the code segment it went to
+void dos_rt_jump(struct Cpu *c);   // (rt/dos/irq.c: run where a `retf` went that was a jump, not this call's return)
 static inline void dos_ret(Cpu *c, u32 t) { dos_rt = t; if (__builtin_expect(t < 0xFFFFFFF0u && M8(t) == 0xCD && M8(t + 2) == 0xC3, 0)) dos_ret_int(c, t); }
 // code a program copies and runs where it copied it (Daggerfall's lighting: a routine patched, then copied to the
 // heap, once per light): a `rep movs` from a lifted function's first byte is noted, and a call into the copy runs the
@@ -242,6 +244,7 @@ extern u32 dos_code_delta;
 extern u32 dos_blob_delta;   // an HMI driver's patched fields: where the program loaded it - its home (rt/dos/blob.c)
 void dos_note_copy(u32 dst, u32 src, u32 bytes);
 int dos_call_copy(struct Cpu *c, u64 t);
+int dos_real_blob(struct Cpu *c, u64 t);   // (rt/dos/blob.c: a real-mode program's call into a Miles driver it loaded)
 void dos_call_far(struct Cpu *c, u16 sel, u32 off);   // a far call: to the program, or to a driver it loaded (rt/dos/blob.c)
 #define DOS_POLL() do { if (__builtin_expect(--dos_budget < 0, 0)) dos_poll(c); } while (0)
 #endif

@@ -408,7 +408,55 @@ pub fn hmi_drivers(d: &[u8]) -> Vec<(String, Vec<u8>)> {
     out
 }
 
+/// A Miles (AIL 2) driver, an `.ADV` file: real-mode code the program loads at a paragraph and far-calls; its first
+/// word is the offset of its table of functions, (number, offset) pairs up to a number of FFFFh. The offsets
+pub fn ail_functions(d: &[u8]) -> Vec<u64> {
+    let w = |o: usize| d.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as u64);
+    let mut out = Vec::new();
+    let Some(mut p) = w(0).map(|v| v as usize) else { return out };
+    if p < 2 || p >= d.len() { return out; }
+    while let (Some(n), Some(o)) = (w(p), w(p + 2)) {
+        if n == 0xFFFF || out.len() > 64 { break; }
+        if o >= 2 && (o as usize) < d.len() { out.push(o); }
+        p += 4;
+    }
+    out
+}
+
 impl Image {
+    /// Lifts the Miles drivers in `dir` (`SB*.ADV` and `ADLIB*.ADV`: the Sound Blaster's digital and FM ones; not
+    /// the AWE32's) with a real-mode program, each at a home address of its own (BLOBS), its code segment the home;
+    /// rt/dos/blob.c finds one by its first bytes where the program loaded it. The number of drivers
+    pub fn add_ail_drivers(&mut self, dir: &std::path::Path) -> usize {
+        let Ok(list) = std::fs::read_dir(dir) else { return 0 };
+        let mut files: Vec<std::path::PathBuf> = list.filter_map(|e| e.ok()).map(|e| e.path())
+            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| { let n = n.to_ascii_uppercase(); n.ends_with(".ADV") && (n.starts_with("SB") || n.starts_with("ADLIB")) && !n.starts_with("SBAWE") })).collect();
+        files.sort();
+        // (past the first megabyte and its HMA: no real-mode address names lifted code there)
+        let mut home = ((self.base + self.size + 0xFFFF) & !0xFFFF).max(0x200000);
+        let mut blobs = BLOBS.lock().unwrap();
+        let first = blobs.len();
+        for f in files {
+            let Ok(code) = std::fs::read(&f) else { continue };
+            let funcs = ail_functions(&code);
+            if code.len() < 0x40 || funcs.is_empty() || code.len() > 0xFFFF { continue; }
+            let size = code.len() as u64;
+            REAL_SEGS.lock().unwrap().insert(home);
+            for &o in &funcs { FUNC_CS.lock().unwrap().insert(home + o, home); self.seeds.push(home + o); }
+            self.sections.push((home, code.clone(), size));
+            self.text.push((home, home + size));
+            blobs.push((home, size, code));
+            home = (home + size + 0xFFFF) & !0xFFFF;
+        }
+        self.seeds.sort(); self.seeds.dedup();
+        let n = blobs.len() - first;
+        if n > 0 {
+            self.size = home - self.base;
+            self.ranges = vec![(self.base, self.base + self.size)];
+            eprintln!("Miles drivers: {n} lifted with the program, at 0x{:x}..0x{home:x}", blobs[first].0);
+        }
+        n
+    }
     /// Lifts the HMI drivers in `dir` with the program (BLOBS); the number of drivers
     pub fn add_hmi_drivers(&mut self, dir: &std::path::Path) -> usize {
         let Ok(list) = std::fs::read_dir(dir) else { return 0 };
@@ -582,7 +630,10 @@ pub(super) fn real_insn(i: &Instruction, goto: &dyn Fn(u64) -> String, entries: 
     // a call: the program's return address pushed, the callee run (with the caller's flags; its flags come back, as
     // helpers return a result in ZF or CF), and this function returns too if the callee's
     // return went elsewhere with this call's frame gone (main.rs dos_unwound, with SP's 16 bits)
-    let call = |push: String, run: String| format!("{{u16 s_=(u16)R[RSP];{push}{run}if(__builtin_expect(dos_rt!=0x{next:x}u&&(u16)R[RSP]>s_,0))return;}}");
+    // A callee whose return went elsewhere with this call's return address still on the stack jumped there (a pushed
+    // address and `retf`: the Miles library's way into a driver's function, which then returns here): that is run
+    // (rt/dos/irq.c dos_rt_jump) until the return is this call's.
+    let call = |push: String, run: String| format!("{{u16 s_=(u16)R[RSP];{push}{run}while(__builtin_expect(dos_rt!=0x{next:x}u&&(u16)R[RSP]<s_,0)){{c->eflags=eflags_get(c,&f);dos_rt_jump(c);eflags_set(c,&f,c->eflags);}}if(__builtin_expect(dos_rt!=0x{next:x}u&&(u16)R[RSP]>s_,0))return;}}");
     let run_at = |t: u64| if entries.contains(&t) { format!("c->eflags=eflags_get(c,&f);f_{t:x}(c);eflags_set(c,&f,c->eflags);") } else { format!("c->eflags=eflags_get(c,&f);rt_call(c,0x{t:x}u);eflags_set(c,&f,c->eflags);") };
     let imm = if i.op_count() == 1 && matches!(i.op0_kind(), OpKind::Immediate16) { i.immediate(0) } else { 0 };
     Some(match i.mnemonic() {
@@ -607,9 +658,9 @@ pub(super) fn real_insn(i: &Instruction, goto: &dyn Fn(u64) -> String, entries: 
         M::Jmp if i.is_jmp_far_indirect() => format!("{{u32 a_={};u16 o_=M16(a_);u16 g_=M16(a_+2);c->sb[1]=(u32)g_<<4;c->eflags=eflags_get(c,&f);rt_call(c,((u32)g_<<4)+o_);return;}}", ea(i)),
         M::Jmp if !is_near(i) => format!("{{u32 t_=0x{cs:x}u+(u16){};c->eflags=eflags_get(c,&f);rt_call(c,t_);return;}}", rd(i, 0)),
         // returns: the flags go back to the caller (as an LE program's: helpers return a result in CF)
-        M::Ret => format!("{{u16 t_=RPOP16();R[RSP]=(R[RSP]&~0xFFFFull)|(u16)(R[RSP]+{imm});c->eflags=eflags_get(c,&f);dos_rt=0x{cs:x}u+t_;return;}}"),
-        M::Retf => format!("{{u16 o_=RPOP16();u16 g_=RPOP16();R[RSP]=(R[RSP]&~0xFFFFull)|(u16)(R[RSP]+{imm});c->eflags=eflags_get(c,&f);dos_rt=((u32)g_<<4)+o_;return;}}"),
-        M::Iret => "{u16 o_=RPOP16();u16 g_=RPOP16();u16 t_=RPOP16();eflags_set(c,&f,(c->eflags&~0xFFFFu)|t_);dos_rt=((u32)g_<<4)+o_;dos_iret(c);return;}".into(),
+        M::Ret => format!("{{u16 t_=RPOP16();R[RSP]=(R[RSP]&~0xFFFFull)|(u16)(R[RSP]+{imm});c->eflags=eflags_get(c,&f);dos_rt=0x{cs:x}u+t_;dos_rt_cs=0x{cs:x}u;return;}}"),
+        M::Retf => format!("{{u16 o_=RPOP16();u16 g_=RPOP16();R[RSP]=(R[RSP]&~0xFFFFull)|(u16)(R[RSP]+{imm});c->eflags=eflags_get(c,&f);dos_rt=((u32)g_<<4)+o_;dos_rt_cs=(u32)g_<<4;return;}}"),
+        M::Iret => "{u16 o_=RPOP16();u16 g_=RPOP16();u16 t_=RPOP16();eflags_set(c,&f,(c->eflags&~0xFFFFu)|t_);dos_rt=((u32)g_<<4)+o_;dos_rt_cs=(u32)g_<<4;dos_iret(c);return;}".into(),
         M::Pushf => "{u16 t=(u16)eflags_get(c,&f);RPUSH16(t);}".into(),
         M::Popf => "{u16 t=RPOP16();eflags_set(c,&f,(eflags_get(c,&f)&~0xFFFFu)|t);}".into(),
         M::Pushfd => "{u32 t=eflags_get(c,&f);RPUSH32(t);}".into(),

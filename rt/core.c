@@ -49,7 +49,7 @@ void rt_dispatch(Cpu *c, u64 t) {
   int i = rt_fn_index(t);
   if (i >= 0) { fn_ptrs[i](c); return; }
 #ifdef GUEST_DOS
-  if (dos_call_copy(c, t)) return;
+  if (dos_real_blob(c, t) || dos_call_copy(c, t)) return;
 #endif
 #if GUEST_BITS == 32 && defined(__wasm__)
   // what is there (code the program made or loaded, or a pointer gone wrong) and the registers, to tell which
