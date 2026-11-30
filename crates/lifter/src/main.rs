@@ -70,6 +70,9 @@ impl Image {
         if dos::is_le(data) {
             return Image::from_le(data);
         }
+        if dos::is_real_mz(data) {
+            return Image::from_real_mz(data);
+        }
         if data.starts_with(b"\x7fELF") {
             return Image::from_elf(data, machine);
         }
@@ -1061,7 +1064,8 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                 }
                 let Some(bytes) = img.bytes(ip) else { f.bad = true; break };
                 let mut d = Decoder::with_ip(img.bits, &bytes[..bytes.len().min(16)], ip, DecoderOptions::NONE);
-                let ins = d.decode();
+                let mut ins = d.decode();
+                dos::real_targets(&mut ins);
                 if ins.is_invalid() {
                     f.bad = true;
                     break;
@@ -1243,6 +1247,8 @@ thread_local! {
     /// (DOS_DS), the only ones where it can be anything but the flat data selector.
     static DOS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static DOS_DS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A real-mode DOS program (dos.rs `from_real_mz`): 16-bit code, segments whose base is their value * 16
+    static REAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// A DOS app's self-modifying code (dos.rs `patched`): the instruction being lifted has a displacement or an
     /// immediate the program writes over, (address, size) of each or 0; they are read from memory where it runs
     static PATCH: std::cell::Cell<[u64; 4]> = const { std::cell::Cell::new([0; 4]) };
@@ -1279,7 +1285,8 @@ fn dos_seg(i: &Instruction) -> &'static str {
 }
 /// An instruction of 32-bit code (the decoder's mode is kept in each instruction).
 fn is32(i: &Instruction) -> bool {
-    i.code_size() == CodeSize::Code32
+    // (and 16-bit code, a real-mode program's: its operands' sizes are its registers', as in 32-bit code with 66h)
+    matches!(i.code_size(), CodeSize::Code32 | CodeSize::Code16)
 }
 
 fn gpr(r: Register) -> usize {
@@ -2848,8 +2855,11 @@ fn lift() {
                     }
                 }
             }
+            let mut round = 0;
             loop {
                 let before = entries.len();
+                round += 1;
+                if std::env::var_os("PISCO_ROUNDS").is_some() { eprintln!("round {round}: {before} entries"); }
                 funcs.clear();
                 for &e in &entries.clone() {
                     let (f, calls, _) = decode_func(&img, e, &entries);

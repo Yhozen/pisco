@@ -21,7 +21,82 @@ pub fn is_le(data: &[u8]) -> bool {
     data.get(o..o + 4).is_some_and(|s| s == b"LE\0\0")
 }
 
+/// A real-mode DOS program (16-bit, an MZ with no extender: Arena's ACD.EXE once tools/unpklite.mjs undid its
+/// PKLITE): where DOS would load it. The program segment prefix is at `REAL_PSP`, the image after it; segments are
+/// the relocated ones, and code is named by its linear address (segment * 16 + offset).
+pub const REAL_PSP: u64 = 0x0190;
+pub const REAL_LOAD: u64 = REAL_PSP + 0x10;
+
+/// An MZ program with no LE (or other "new") header after it: a real-mode program.
+pub fn is_real_mz(data: &[u8]) -> bool {
+    if data.len() < 0x1C || !data.starts_with(b"MZ") || is_le(data) { return false; }
+    let reloc_at = u16::from_le_bytes([data[0x18], data[0x19]]);
+    // (a "new" executable, NE, PE, LX, keeps its header's offset at 0x3C, after relocations that start at 0x40)
+    if reloc_at >= 0x40 && data.len() >= 0x40 {
+        let o = u32::from_le_bytes(data[0x3C..0x40].try_into().unwrap()) as usize;
+        if data.get(o..o + 2).is_some_and(|s| s == b"NE" || s == b"PE" || s == b"LX") { return false; }
+    }
+    true
+}
+
+/// A real-mode program's code segments (their bases, linear): the entry's and every far call's and far jump's
+pub static REAL_SEGS: std::sync::Mutex<BTreeSet<u64>> = std::sync::Mutex::new(BTreeSet::new());
+/// The code segment an instruction of a real-mode program is in: the nearest segment below it that code is entered by
+pub fn real_cs(ip: u64) -> u64 { REAL_SEGS.lock().unwrap().range(..=ip).next_back().copied().unwrap_or(0) }
+/// A real-mode program's instruction, decoded at its linear address: its near branch's target is an offset in its own
+/// segment (the decoder wraps it at 64 KiB as an address), made linear
+pub fn real_targets(i: &mut iced_x86::Instruction) {
+    if !REAL.with(|r| r.get()) { return; }
+    for n in 0..i.op_count() {
+        if i.op_kind(n) == iced_x86::OpKind::NearBranch16 {
+            let base = real_cs(i.ip());
+            let t = base + (u64::from(i.near_branch16()).wrapping_sub(base) & 0xFFFF);
+            i.set_op_kind(n, iced_x86::OpKind::NearBranch32);
+            i.set_near_branch32(t as u32);
+        }
+    }
+}
+
 impl Image {
+    pub fn from_real_mz(data: &[u8]) -> Result<Image, String> {
+        DOS.with(|d| d.set(true));
+        REAL.with(|r| r.set(true));
+        let w = |i: usize| -> Result<u64, String> { data.get(2 * i..2 * i + 2).map(|b| u64::from(u16::from_le_bytes([b[0], b[1]]))).ok_or_else(|| "the file ends early".to_string()) };
+        let (last, pages, nrel, hdr, ss, sp, ip, cs, rel_at) = (w(1)?, w(2)?, w(3)? as usize, w(4)? as usize * 16, w(7)?, w(8)?, w(10)?, w(11)?, w(12)? as usize);
+        let end = if last != 0 { (pages as usize - 1) * 512 + last as usize } else { pages as usize * 512 };
+        let mut bytes = data.get(hdr..end.min(data.len())).ok_or("the image is not in the file")?.to_vec();
+        let mut fixups = Vec::new();
+        for k in 0..nrel {
+            let e = rel_at + 4 * k;
+            let (o, s) = (u64::from(u16::from_le_bytes([data[e], data[e + 1]])), u64::from(u16::from_le_bytes([data[e + 2], data[e + 3]])));
+            let at = (s * 16 + o) as usize;
+            if at + 2 > bytes.len() { return Err(format!("relocation {k} is past the image")); }
+            let v = (u16::from_le_bytes([bytes[at], bytes[at + 1]]) as u64 + REAL_LOAD) & 0xFFFF;
+            bytes[at..at + 2].copy_from_slice(&(v as u16).to_le_bytes());
+            fixups.push((REAL_LOAD * 16 + at as u64, v, 2u8));
+        }
+        let base = REAL_LOAD * 16;
+        let n = bytes.len() as u64;
+        let entry = ((cs + REAL_LOAD) & 0xFFFF) * 16 + ip;
+        let stack = ((ss + REAL_LOAD) & 0xFFFF) << 16 | sp;   // (SS:SP, for the runtime)
+        let size = (n + 0xFFFF) & !0xFFFF;
+        // the code segments: the entry's, and those far calls and far jumps name (a relocation after a 9Ah or EAh and
+        // an offset; Borland's modules each have one)
+        {
+            let mut segs = REAL_SEGS.lock().unwrap();
+            segs.insert(entry - ip);
+            for &(at, v, _) in &fixups {
+                let o = (at - base) as usize;
+                if o >= 3 && matches!(bytes[o - 3], 0x9A | 0xEA) { segs.insert(v * 16); }
+            }
+            eprintln!("a real-mode program: {} bytes at {:x}, {} relocations, {} code segments, entry {:x}", n, base, fixups.len(), segs.len(), entry);
+        }
+        let img = Image { bits: 16, base, entry, sections: vec![(base, bytes, n)], text: vec![(base, base + n)], pdata: BTreeMap::new(), unwind: BTreeMap::new(), imports: Vec::new(), relocs: Vec::new(), raw: vec![hdr as u64], orig_base: base,
+            dirs: Vec::new(), stack_reserve: 1 << 16, fixed: true, size, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + size)], elf: false, seeds: Vec::new(), jumps: BTreeMap::new(),
+            ps5: false, machine: false, named: BTreeMap::new(), patched: BTreeSet::new(), reloc_values: Vec::new(), dos: true, dos_fixups: fixups, dos_stack: stack };
+        Ok(img)
+    }
+
     pub fn from_le(data: &[u8]) -> Result<Image, String> {
         DOS.with(|d| d.set(true)); // (what `odd` takes for code here)
         let o = u32::from_le_bytes(data[0x3C..0x40].try_into().unwrap()) as usize;
