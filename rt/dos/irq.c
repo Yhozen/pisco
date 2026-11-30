@@ -232,6 +232,10 @@ void rt_int(Cpu *c, u32 n, Flags *f) {
   dos_budget -= 50;
   static int ints = -1; if (ints < 0) ints = getenv("SW_DOS_INTS") != 0;   // (debugging: each software interrupt)
   if (ints && n != 0x08 && n != 0x1C) rt_log("dos: int %02x ax %04x bx %04x cx %04x dx %04x ds %04x es %04x", n, (u16)R[RAX], (u16)R[RBX], (u16)R[RCX], (u16)R[RDX], (u16)rt_rseg(c, 3), (u16)rt_rseg(c, 0));
+  if (ints && n == 0x21 && dos_real) {   // (and a path's name)
+    u8 ah = (u8)(R[RAX] >> 8);
+    if (ah == 0x3C || ah == 0x3D || ah == 0x41 || ah == 0x4E || ah == 0x39 || ah == 0x3B || ah == 0x43 || ah == 0x5B || ah == 0x56) rt_log("dos:   \"%.64s\"", (const char *)GP(((u32)rt_rseg(c, 3) << 4) + (u16)R[RDX]));
+  }
   if (!dos_is_stub(dos_pm_vec[n].off) && n != 0x21 && n != 0x31) {   // the program's own handler
     c->eflags = (c->eflags & ~0x8D5u) | f->cf | (u32)f->zf << 6 | (u32)f->sf << 7 | (u32)f->of << 11;
     int was = in_irq; in_irq = 0; dos_call_vector(c, n); in_irq = was; return;

@@ -60,6 +60,10 @@ void rt_dispatch(Cpu *c, u64 t) {
            (u32)R[RAX], (u32)R[RBX], (u32)R[RCX], (u32)R[RDX], (u32)R[RSI], (u32)R[RDI], (u32)R[RBP], (u32)R[RSP]);
   }
 #endif
+  {   // (--trace-pc: the blocks before it)
+    extern volatile u32 rt_pc_ring[257];
+    if (rt_pc_ring[256]) { char b[400]; int n = 0; for (int i = 32; i >= 1; i--) n += snprintf(b + n, sizeof b - n, " %x", rt_pc_ring[(rt_pc_ring[256] - i) & 255]); rt_log("blocks before:%s", b); }
+  }
   rt_fatal("indirect call or jump to 0x%llx, which is no lifted function (return address 0x%llx)", t, (u64)MP(R[RSP]));
 }
 

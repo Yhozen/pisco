@@ -1560,8 +1560,8 @@ impl Emit<'_> {
         if is32(i) {
             if let Some(s) = self.insn32(i, f, entries, entry) {
                 // a DOS program's call: the flags are the callee's (its `ret` left them in c->eflags)
-                // (and the callee's start with the caller's)
-                if self.img.dos && m == M::Call && (s.contains("rt_call(") || s.contains("dos_call_far(") || s.contains(");f_")) {
+                // (and the callee's start with the caller's; a real-mode program's calls do this themselves: dos.rs)
+                if self.img.dos && !REAL.with(|r| r.get()) && m == M::Call && (s.contains("rt_call(") || s.contains("dos_call_far(") || s.contains(");f_")) {
                     return if s.ends_with("return;") { format!("c->eflags=eflags_get(c,&f);{s}") } else { format!("c->eflags=eflags_get(c,&f);{s}eflags_set(c,&f,c->eflags);") };
                 }
                 return s;
