@@ -121,6 +121,7 @@ static void mix(Cpu *c, float *out, u32 frames, void *ctx) {
         if (dma_byte(SB_DMA, &b)) level = (b - 128) / 128.0f;
         if (--left == 0) {
           __atomic_store_n(&irq_pending, 1, __ATOMIC_SEQ_CST);
+          { static int dbg = -1; static unsigned n; if (dbg < 0) dbg = getenv("SW_SB_LOG") != 0; if (dbg && n++ < 200) rt_log("dos: SB block done (IRQ 5 raised)"); }
           if (autoinit) left = block + 1; else playing = 0;
         }
       }

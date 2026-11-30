@@ -185,6 +185,8 @@ void dos_poll(Cpu *c) {
       { static u32 n; if (!(n++ & 4095)) { u32 e = M32(4 * 0x70); DOS_LOG("dos: int 70h %u (%04x:%04x, its word 6 %u)", n, e >> 16, e & 0xFFFF, M16(((e >> 16) << 4) + 6)); } } }
   }
   // the Sound Blaster's (sb.c): IRQ 5, until the handler reads 22Eh
+  { static int dbg = -1; static unsigned n; if (dbg < 0) dbg = getenv("SW_SB_LOG") != 0;
+    if (dbg && dos_sb_irq() && (pic_mask & 0x20 || !dos_if || in_irq) && n++ < 50) rt_log("dos: IRQ 5 pending, held: mask %02x if %d in_irq %d", pic_mask, dos_if, in_irq); }
   if (!(pic_mask & 0x20) && dos_sb_irq() && dos_if && !in_irq) {
     static int dbg = -1; static unsigned n; if (dbg < 0) dbg = getenv("SW_SB_LOG") != 0;
     if (dbg && n++ < 2000) rt_log("dos: IRQ 5 -> %08x", M32(4 * 0x0D));
