@@ -217,7 +217,7 @@ void dos_int21(Cpu *c, Flags *f) {
     if (sl) sl[1] = 0; else dir[0] = 0;
     char d2[300]; snprintf(d2, sizeof d2, "%s.", dir); dos_path(d2, p, sizeof p);
     find_attr = (u16)R[RCX]; found_n = found_at = 0;
-    if (find_attr & 8) { fail(c, f, 0x12); return; }   // a volume label: none
+    if ((find_attr & 0x1F) == 8) { fail(c, f, 0x12); return; }   // only a volume label: none (with other bits, files: Arena asks for 0Ah)
     vfs_list(p, collect, 0);
     DOS_LOG("dos: find %s in %s: %u", find_pat, p, found_n);
     if (!find_next()) fail(c, f, 0x12);
