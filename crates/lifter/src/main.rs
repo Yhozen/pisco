@@ -2457,6 +2457,20 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
             }
         }
     }
+    // A real-mode program's far pointers in its data (DGROUP): a relocated segment that names a code segment, after
+    // its offset (Arena's tables of handlers); the function runs in that segment
+    if REAL.with(|r| r.get()) {
+        let ds = dos::REAL_DS.load(std::sync::atomic::Ordering::Relaxed);
+        let segs = dos::REAL_SEGS.lock().unwrap().clone();
+        for &(at, v, _) in &img.dos_fixups {
+            if ds == 0 || at < ds || at < 2 { continue; }
+            let Some(w) = img.u32(at - 2) else { continue };
+            let (off, seg) = (u64::from(w & 0xFFFF), u64::from(w >> 16));
+            if seg != v || !segs.contains(&(seg * 16)) { continue; }
+            let t = seg * 16 + off;
+            if t < ds && img.is_code(t) && cand.insert(t) { dos::FUNC_CS.lock().unwrap().entry(t).or_insert(seg * 16); }
+        }
+    }
     let in_data = cand.clone();
     cand.extend(forced.iter().copied());
     let mut soft: BTreeSet<u64> = BTreeSet::new();
