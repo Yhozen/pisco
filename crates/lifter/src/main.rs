@@ -2466,7 +2466,22 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
         for &(at, v, _) in &img.dos_fixups {
             if ds == 0 || at < img.base + 4 { continue; }
             let (b4, b3) = (img.u8(at - 4).unwrap_or(0), img.u8(at - 3).unwrap_or(0));
-            if matches!(b3, 0x9A | 0xEA) || (b4 == 0xC7 && b3 == 0x06) { continue; }
+            if matches!(b3, 0x9A | 0xEA) { continue; }
+            if b4 == 0xC7 && b3 == 0x06 {
+                // `mov word [m+2], seg` beside `mov word [m], offset` (before it or after): a far pointer the code
+                // stores (Arena's callback at DS:C3B0, 0x24463), the function in that segment
+                let w16 = |a: u64| -> Option<u64> { Some(u64::from(img.u8(a)?) | u64::from(img.u8(a + 1)?) << 8) };
+                let m2 = w16(at - 2);
+                let before = (img.u8(at - 10) == Some(0xC7) && img.u8(at - 9) == Some(0x06)).then(|| (w16(at - 8), w16(at - 6))).filter(|(m, _)| m.is_some() && m.map(|m| m + 2) == m2).and_then(|(_, o)| o);
+                let after = (img.u8(at + 2) == Some(0xC7) && img.u8(at + 3) == Some(0x06)).then(|| (w16(at + 4), w16(at + 6))).filter(|(m, _)| m.is_some() && m.map(|m| m + 2) == m2).and_then(|(_, o)| o);
+                if let Some(off) = before.or(after) {
+                    if segs.contains(&(v * 16)) {
+                        let t = v * 16 + off;
+                        if t < ds && img.is_code(t) && cand.insert(t) { dos::FUNC_CS.lock().unwrap().entry(t).or_insert(v * 16); }
+                    }
+                }
+                continue;
+            }
             let Some(w) = img.u32(at - 2) else { continue };
             let (off, seg) = (u64::from(w & 0xFFFF), u64::from(w >> 16));
             if seg != v || !segs.contains(&(seg * 16)) { continue; }
