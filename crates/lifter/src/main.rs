@@ -2531,7 +2531,9 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
             while at + 2 <= ds + 0x10000 {
                 for d in [2u64, 4] {
                     let ts: Vec<u64> = (0..4).filter_map(|k| target(at + k * d)).collect();
-                    if ts.len() < 4 { continue; }
+                    // (four different ones: a table of far pointers into one segment repeats its segment's word, 01A0h
+                    // for the first, which read as an offset of another segment was 0xe9b0 of segment 0xe810)
+                    if ts.len() < 4 || ts.iter().collect::<BTreeSet<_>>().len() < 4 { continue; }
                     for t in ts {
                         if !seen.contains(&t) && !cand.contains(&t) { seen.insert(t); cand.insert(t); in_ds += 1; dos::NEAR_CS.lock().unwrap().entry(t).or_insert(sb); }
                     }
