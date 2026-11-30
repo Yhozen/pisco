@@ -128,7 +128,8 @@ void dos_int21(Cpu *c, Flags *f) {
   case 0x0E: if ((u8)R[RDX] < 26) drive = (u8)R[RDX]; R[RAX] = (R[RAX] & ~0xFFull) | 26; return;   // select a drive: 26 drives
   case 0x19: R[RAX] = (R[RAX] & ~0xFFull) | dos_drive(); return;    // the current drive (all of them are the program's folder)
   case 0x1A: dta = DSX(RDX); return;
-  case 0x2F: rt_wseg(c, 0, SEL_DATA); R[RBX] = dta; return;
+  case 0x2F: if (dos_real) { rt_wseg(c, 0, (u16)(dta >> 4)); R[RBX] = (R[RBX] & ~0xFFFFull) | (dta & 0xF); return; }   // (a real-mode program's: segment:offset)
+    rt_wseg(c, 0, SEL_DATA); R[RBX] = dta; return;
   case 0x25: dos_pm_vec[al].sel = c->sel[3]; dos_pm_vec[al].off = OFS(RDX); DOS_LOG("dos: vector 0x%x -> %x:%x", al, c->sel[3], (u32)R[RDX]); return;
   case 0x35:
     // (a real-mode program's default handler: F000:1000 + 16n, which rt_call runs as the stub: start.c)
