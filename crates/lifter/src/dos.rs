@@ -622,7 +622,10 @@ pub(super) fn insn(i: &Instruction) -> Option<String> {
 pub(super) fn real_insn(i: &Instruction, goto: &dyn Fn(u64) -> String, entries: &BTreeSet<u64>, cs: u64) -> Option<String> {
     use Mnemonic as M;
     let next = i.next_ip();
-    let (cs_seg, ret_off) = (cs >> 4, (next - cs) & 0xFFFF);
+    let ret_off = (next - cs) & 0xFFFF;
+    // CS as the program sees it: the code's own segment, or for a driver lifted at a home above 1 MiB (add_ail_drivers)
+    // the segment it was loaded at, kept in c->sb[1] as it runs (rt/dos/blob.c dos_real_blob)
+    let cs_seg = if cs >= 0x100000 { "(u16)(c->sb[1]>>4)".to_string() } else { format!("0x{:x}", cs >> 4) };
     let slot = i.stack_pointer_increment().unsigned_abs() as usize;
     let reg = |n: u32| i.op_kind(n) == OpKind::Register;
     let sreg = |n: u32| reg(n) && i.op_register(n).is_segment_register();
@@ -633,11 +636,15 @@ pub(super) fn real_insn(i: &Instruction, goto: &dyn Fn(u64) -> String, entries: 
     // A callee whose return went elsewhere with this call's return address still on the stack jumped there (a pushed
     // address and `retf`: the Miles library's way into a driver's function, which then returns here): that is run
     // (rt/dos/irq.c dos_rt_jump) until the return is this call's.
-    let call = |push: String, run: String| format!("{{u16 s_=(u16)R[RSP];{push}{run}while(__builtin_expect(dos_rt!=0x{next:x}u&&(u16)R[RSP]<s_,0)){{c->eflags=eflags_get(c,&f);dos_rt_jump(c);eflags_set(c,&f,c->eflags);}}if(__builtin_expect(dos_rt!=0x{next:x}u&&(u16)R[RSP]>s_,0))return;}}");
+    // (a driver at a home: where returns go is said in the loaded segment's addresses, as its retf and iret do)
+    let home = cs >= 0x100000;
+    let back = if home { format!("((u32)c->sb[1]+0x{ret_off:x}u)") } else { format!("0x{next:x}u") };
+    let call = |push: String, run: String| format!("{{u16 s_=(u16)R[RSP];{push}{run}while(__builtin_expect(dos_rt!={back}&&(u16)R[RSP]<s_,0)){{c->eflags=eflags_get(c,&f);dos_rt_jump(c);eflags_set(c,&f,c->eflags);}}if(__builtin_expect(dos_rt!={back}&&(u16)R[RSP]>s_,0))return;}}");
+    let near_base = if home { "(u32)c->sb[1]".to_string() } else { format!("0x{cs:x}u") };
     let run_at = |t: u64| if entries.contains(&t) { format!("c->eflags=eflags_get(c,&f);f_{t:x}(c);eflags_set(c,&f,c->eflags);") } else { format!("c->eflags=eflags_get(c,&f);rt_call(c,0x{t:x}u);eflags_set(c,&f,c->eflags);") };
     let imm = if i.op_count() == 1 && matches!(i.op0_kind(), OpKind::Immediate16) { i.immediate(0) } else { 0 };
     Some(match i.mnemonic() {
-        M::Push if sreg(0) => { let r = i.op_register(0); if r == Register::CS { format!("RPUSH16(0x{cs_seg:x});") } else { format!("RPUSH{b}(rt_rseg(c,{}));", seg_index(r), b = slot * 8) } }
+        M::Push if sreg(0) => { let r = i.op_register(0); if r == Register::CS { format!("RPUSH16({cs_seg});") } else { format!("RPUSH{b}(rt_rseg(c,{}));", seg_index(r), b = slot * 8) } }
         M::Pop if sreg(0) => format!("{{u16 t=(u16)RPOP{b}();rt_wseg(c,{},t);}}", seg_index(i.op_register(0)), b = slot * 8),
         M::Push if slot == 2 || slot == 4 => {
             let v = if is_imm(i.op_kind(0)) { format!("(u{})0x{:x}ull", slot * 8, i.immediate(0)) } else { rd(i, 0) };
@@ -645,11 +652,11 @@ pub(super) fn real_insn(i: &Instruction, goto: &dyn Fn(u64) -> String, entries: 
         }
         M::Pop if slot == 2 || slot == 4 => format!("{{u{b} t=RPOP{b}();{}}}", wr(i, 0, "t"), b = slot * 8),
         M::Mov if sreg(0) && i.op0_register() == Register::SS => format!("rt_wseg(c,2,(u16){});", rd(i, 1)),
-        M::Mov if sreg(1) && i.op_register(1) == Register::CS => wr(i, 0, &format!("(u16)0x{cs_seg:x}")),
-        M::Call if i.is_call_far() => { let t = far_target(i); call(format!("RPUSH16(0x{cs_seg:x});RPUSH16(0x{ret_off:x});"), format!("{{u32 cs_=c->sb[1];c->sb[1]=0x{:x};{}c->sb[1]=cs_;}}", u64::from(i.far_branch_selector()) << 4, run_at(t))) }
+        M::Mov if sreg(1) && i.op_register(1) == Register::CS => wr(i, 0, &format!("(u16){cs_seg}")),
+        M::Call if i.is_call_far() => { let t = far_target(i); call(format!("RPUSH16({cs_seg});RPUSH16(0x{ret_off:x});"), format!("{{u32 cs_=c->sb[1];c->sb[1]=0x{:x};{}c->sb[1]=cs_;}}", u64::from(i.far_branch_selector()) << 4, run_at(t))) }
         M::Call if i.is_call_far_indirect() => {
             let w = if i.memory_size().size() == 6 { 4 } else { 2 };
-            call(format!("u32 a_={};u32 o_=M{}(a_);u16 g_=M16(a_+{w});RPUSH16(0x{cs_seg:x});RPUSH16(0x{ret_off:x});", ea(i), w * 8),
+            call(format!("u32 a_={};u32 o_=M{}(a_);u16 g_=M16(a_+{w});RPUSH16({cs_seg});RPUSH16(0x{ret_off:x});", ea(i), w * 8),
                 "{u32 cs_=c->sb[1];c->sb[1]=(u32)g_<<4;c->eflags=eflags_get(c,&f);rt_call(c,((u32)g_<<4)+(u16)o_);eflags_set(c,&f,c->eflags);c->sb[1]=cs_;}".into())
         }
         M::Call if is_near(i) => { let t = i.near_branch_target(); call(format!("RPUSH16(0x{ret_off:x});"), run_at(t)) }
@@ -658,7 +665,7 @@ pub(super) fn real_insn(i: &Instruction, goto: &dyn Fn(u64) -> String, entries: 
         M::Jmp if i.is_jmp_far_indirect() => format!("{{u32 a_={};u16 o_=M16(a_);u16 g_=M16(a_+2);c->sb[1]=(u32)g_<<4;c->eflags=eflags_get(c,&f);rt_call(c,((u32)g_<<4)+o_);return;}}", ea(i)),
         M::Jmp if !is_near(i) => format!("{{u32 t_=0x{cs:x}u+(u16){};c->eflags=eflags_get(c,&f);rt_call(c,t_);return;}}", rd(i, 0)),
         // returns: the flags go back to the caller (as an LE program's: helpers return a result in CF)
-        M::Ret => format!("{{u16 t_=RPOP16();R[RSP]=(R[RSP]&~0xFFFFull)|(u16)(R[RSP]+{imm});c->eflags=eflags_get(c,&f);dos_rt=0x{cs:x}u+t_;dos_rt_cs=0x{cs:x}u;return;}}"),
+        M::Ret => format!("{{u16 t_=RPOP16();R[RSP]=(R[RSP]&~0xFFFFull)|(u16)(R[RSP]+{imm});c->eflags=eflags_get(c,&f);dos_rt={near_base}+t_;dos_rt_cs=(u32)c->sb[1];return;}}"),
         M::Retf => format!("{{u16 o_=RPOP16();u16 g_=RPOP16();R[RSP]=(R[RSP]&~0xFFFFull)|(u16)(R[RSP]+{imm});c->eflags=eflags_get(c,&f);dos_rt=((u32)g_<<4)+o_;dos_rt_cs=(u32)g_<<4;return;}}"),
         M::Iret => "{u16 o_=RPOP16();u16 g_=RPOP16();u16 t_=RPOP16();eflags_set(c,&f,(c->eflags&~0xFFFFu)|t_);dos_rt=((u32)g_<<4)+o_;dos_rt_cs=(u32)g_<<4;dos_iret(c);return;}".into(),
         M::Pushf => "{u16 t=(u16)eflags_get(c,&f);RPUSH16(t);}".into(),
