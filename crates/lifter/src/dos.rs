@@ -49,7 +49,12 @@ pub fn real_cs(ip: u64) -> u64 { REAL_SEGS.lock().unwrap().range(..=ip).next_bac
 pub static FUNC_CS: std::sync::Mutex<BTreeMap<u64, u64>> = std::sync::Mutex::new(BTreeMap::new());
 thread_local! { static CUR_CS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) }; }
 /// A function's code segment (its far callers' segment, else its near callers', else the nearest below it)
-pub fn func_cs(entry: u64) -> u64 { FUNC_CS.lock().unwrap().get(&entry).copied().or_else(|| NEAR_CS.lock().unwrap().get(&entry).copied()).unwrap_or_else(|| real_cs(entry)) }
+/// (a segment the function can be in: at most 64 KiB below it; a guess that is not, from a caller decoded in a wrong
+/// segment, made Arena's 0x255a0.. call 0xe9b0 in segment 0xe810, whose own near call then went mid-instruction)
+pub fn func_cs(entry: u64) -> u64 {
+    let fits = |cs: &u64| *cs <= entry && entry - *cs <= 0xFFFF;
+    FUNC_CS.lock().unwrap().get(&entry).copied().filter(fits).or_else(|| NEAR_CS.lock().unwrap().get(&entry).copied().filter(fits)).unwrap_or_else(|| real_cs(entry))
+}
 /// The segment of a near pointer found in a code segment's table (main.rs): a guess, after what calls say
 pub static NEAR_CS: std::sync::Mutex<BTreeMap<u64, u64>> = std::sync::Mutex::new(BTreeMap::new());
 /// Decoding a function of a real-mode program: its near branches are in `cs` (None: done)
@@ -73,6 +78,12 @@ pub fn real_targets(i: &mut iced_x86::Instruction) {
 /// A real-mode program's data segment (DGROUP: Borland's startup loads it first, `mov dx, DGROUP`), linear; 0 unknown.
 /// A near call through a word in it (`call [p]`, `call [bx+table]`) goes to an offset in the caller's segment: the
 /// words around it are taken as soft entries (handlers a program keeps in a table and copies into its pointers)
+/// A far call or jump with an immediate segment that the program's relocations name (its segment word is one): a real
+/// one, not bytes decoded out of step (a far pointer's relocated segment after a 9Ah byte: `call 0e81:01a0` made
+/// 0xe9b0 a function of segment 0xe810). The drivers lifted beside the program have no relocations.
+pub fn far_is_real(i: &iced_x86::Instruction) -> bool { i.ip() >= 0x100000 || REAL_FIXUPS.lock().unwrap().contains(&(i.ip() + 3)) }
+/// A real-mode program's relocations: where its segment values are (an immediate there is a segment, not an offset)
+pub static REAL_FIXUPS: std::sync::Mutex<BTreeSet<u64>> = std::sync::Mutex::new(BTreeSet::new());
 pub static REAL_DS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// A real-mode far call's or far jump's target, linear
@@ -111,6 +122,7 @@ impl Image {
             if bytes.get(e) == Some(&0xBA) && fixups.iter().any(|&(at, _, _)| at == entry + 1) {
                 REAL_DS.store(u64::from(u16::from_le_bytes([bytes[e + 1], bytes[e + 2]])) * 16, std::sync::atomic::Ordering::Relaxed);
             }
+            REAL_FIXUPS.lock().unwrap().extend(fixups.iter().map(|&(at, _, _)| at));
             for &(at, v, _) in &fixups {
                 let o = (at - base) as usize;
                 if o >= 3 && matches!(bytes[o - 3], 0x9A | 0xEA) {

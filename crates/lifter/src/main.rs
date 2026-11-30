@@ -1088,7 +1088,9 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                         }
                         // a real-mode program's: an offset in this function's code segment (`mov [p], offset f`
                         // then `mov [p+2], cs`: a far pointer to f)
-                        if img.bits == 16 && ins.op_kind(n) == OpKind::Immediate16 {
+                        // (not a relocated immediate: a segment, `mov ax, seg x`, whose 01A0h read as an offset made
+                        // 0xe9b0 a function of segment 0xe810)
+                        if img.bits == 16 && ins.op_kind(n) == OpKind::Immediate16 && dos::REAL_FIXUPS.lock().unwrap().range(ins.ip()..ins.next_ip()).next().is_none() {
                             let t = dos::func_cs(entry) + u64::from(ins.immediate16());
                             if img.is_code(t) { refs.insert(t); }
                         }
@@ -1120,8 +1122,10 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                     }
                     FlowControl::Call => {
                         if ins.is_call_far() {
+                            if dos::far_is_real(&ins) {
                             calls.insert(dos::far_target(&ins));   // a real-mode program's far call
                             dos::FUNC_CS.lock().unwrap().insert(dos::far_target(&ins), u64::from(ins.far_branch_selector()) << 4);
+                            }
                         } else if !m32 {
                             calls.insert(ins.near_branch_target());
                         } else if is_near(&ins) && ins.near_branch_target() != next {
@@ -1162,7 +1166,7 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                     }
                     FlowControl::UnconditionalBranch => {
                         if m32 && !is_near(&ins) {
-                            if ins.is_jmp_far() && img.bits == 16 {   // (a real-mode program's: to another segment)
+                            if ins.is_jmp_far() && img.bits == 16 && dos::far_is_real(&ins) {   // (a real-mode program's: to another segment)
                                 calls.insert(dos::far_target(&ins));
                                 dos::FUNC_CS.lock().unwrap().insert(dos::far_target(&ins), u64::from(ins.far_branch_selector()) << 4);
                             }
