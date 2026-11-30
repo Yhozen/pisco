@@ -106,6 +106,9 @@ void dos_call_vector(Cpu *c, u32 v) {
   Landing *landing = c->landing;
   // (CS as the interrupt found it: an iret pops it, also when the handler's iret was reached through a longjmp)
   u64 cs_base = c->sb[1]; u16 cs_sel = c->sel[1];
+  // (and the return the interrupted code was making: an interrupt taken in an iret's or popf's own sti, rt_if_set,
+  // comes after that iret set dos_rt; the handler's iret would leave its own there: SBDIG's speech IRQ)
+  u32 rt_was = dos_rt, rt_cs_was = dos_rt_cs;
   if (!setjmp(vf.jb)) {
     vframe = &vf;
     if (dos_real) {   // a real-mode handler: FLAGS, CS and IP, 16 bits each, and CS its segment's base
@@ -116,7 +119,7 @@ void dos_call_vector(Cpu *c, u32 v) {
     if (dos_is_stub(p.off)) dos_stub(c, p.off); else dos_call_far(c, p.sel, p.off);
     }
   }
-  vframe = vf.prev; c->landing = landing; c->sb[1] = cs_base; c->sel[1] = cs_sel;
+  vframe = vf.prev; c->landing = landing; c->sb[1] = cs_base; c->sel[1] = cs_sel; dos_rt = rt_was; dos_rt_cs = rt_cs_was;
   if ((u32)R[RSP] != sp) { rt_log("dos: the handler of interrupt 0x%x left the stack 0x%x off", v, (u32)R[RSP] - sp); R[RSP] = sp; }
   in_irq--; dos_if = was_if;
 }
