@@ -177,6 +177,7 @@ static u32 in8(Cpu *c, u16 port) {
   case 0x201: return 0xFF;   // no joystick
   }
   if (port >= 0x3B0 && port <= 0x3DF) return dos_vga_in(port);
+  if (port == 0x228 || port == 0x229) return dos_opl_in(port + 0x160);   // the Sound Blaster's own FM ports
   if (port >= 0x220 && port <= 0x22F) return dos_sb_in(port);
   if (port >= 0x388 && port <= 0x38B) return dos_opl_in(port);   // the FM chip (opl.c)
   if (port <= 0x0F || (port >= 0x80 && port <= 0x8F) || (port >= 0xC0 && port <= 0xDF)) return dos_dma_in(port);
@@ -202,6 +203,7 @@ static void out8(Cpu *c, u16 port, u8 v) {
   case 0x60: case 0x61: case 0x64: return;
   }
   if (port >= 0x3B0 && port <= 0x3DF) { dos_vga_out(port, v); return; }
+  if (port == 0x228 || port == 0x229) { dos_opl_out(port + 0x160, v); return; }   // (the FM chip at 388h too)
   if (port >= 0x220 && port <= 0x22F) { dos_sb_out(port, v); return; }
   if (port >= 0x388 && port <= 0x38B) { dos_opl_out(port, v); return; }
   if (port <= 0x0F || (port >= 0x80 && port <= 0x8F) || (port >= 0xC0 && port <= 0xDF)) { dos_dma_out(port, v); return; }
