@@ -64,8 +64,15 @@ void dos_int67(Cpu *c) {
   case 0x4C: if (!dx || dx >= HANDLES || !handles[dx].used) { set_ah(c, 0x83); return; } set16(c, RBX, handles[dx].n); return;
   case 0x4E:                                           // the whole page map to (00h) or from (01h) memory, its size (03h)
     if (al == 3) { R[RAX] = (R[RAX] & ~0xFFull) | 16; return; }
-    if (al == 0 || al == 2) { u32 a = c->sb[0] + (u16)R[RDI]; for (int w = 0; w < 4; w++) M32(a + 4 * w) = (u32)mapped[w]; }
-    if (al == 1 || al == 2) { u32 a = c->sb[3] + (u16)R[RSI]; for (int w = 0; w < 4; w++) map(w, (int)M32(a + 4 * w)); }
+    if (al == 0 || al == 2) { u32 a = c->sb[0] + (u16)R[RDI]; for (int w = 0; w < 4; w++) M32(a + 4 * w) = (u32)mapped[w];
+      if (getenv("SW_EMS_LOG")) { static int n; if (n++ < 80) DOS_LOG("dos: EMS 4E%02x to %05x: %d %d %d %d", al, a, mapped[0], mapped[1], mapped[2], mapped[3]); } }
+    if (al == 1 || al == 2) { u32 a = c->sb[3] + (u16)R[RSI];
+      // SW_EMS_LOG: each page map the program hands back, and where it is
+      static int lg = -1; if (lg < 0) lg = getenv("SW_EMS_LOG") != 0;
+      if (lg) { static int n; int bad = 0; for (int w = 0; w < 4; w++) { int g = (int)M32(a + 4 * w); bad |= g >= TOTAL || g < -1; }
+        if (bad || n++ < 40) DOS_LOG("dos: EMS 4E%02x from %04x:%04x (%05x): %d %d %d %d%s", al, (u16)(c->sb[3] >> 4), (u16)R[RSI], a,
+          (int)M32(a), (int)M32(a + 4), (int)M32(a + 8), (int)M32(a + 12), bad ? " BAD" : ""); }
+      for (int w = 0; w < 4; w++) map(w, (int)M32(a + 4 * w)); }
     return;
   case 0x50: {                                         // map several: CX pairs (logical, window or segment) at DS:SI
     u32 a = c->sb[3] + (u16)R[RSI];
