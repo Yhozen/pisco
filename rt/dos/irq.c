@@ -106,12 +106,16 @@ void dos_watch(Cpu *c, const char *where, u32 n) {
   if (at == -2) { const char *e = getenv("SW_WATCH32"); at = e && *e ? (s64)strtoull(e, 0, 16) : -1; e = getenv("SW_WATCH_MAX"); if (e) max = atoi(e); if (at >= 0) was = M32((u64)at); }
   if (at < 0 || said >= max) return;
   u32 now = M32((u64)at); if (now == was) return;
-  said++; char b[200]; int k = 0; u32 ss = (u32)c->sb[2];
+  said++; char b[260]; int k = 0; u32 ss = (u32)c->sb[2];
   for (int i = 0; i < 12; i++) k += snprintf(b + k, sizeof b - k, " %04x", M16(ss + (u16)(R[RSP] + 2 * i)));
   rt_log("watch32 0x%llx: %08x -> %08x at %s %x (ticks %u): ax %04x bx %04x cx %04x dx %04x si %04x di %04x bp %04x sp %04x es %x cs %x ss %x ds %x; stack%s",
     (unsigned long long)at, was, now, where, n, (u32)dos_ticks, (u16)R[RAX], (u16)R[RBX], (u16)R[RCX], (u16)R[RDX], (u16)R[RSI], (u16)R[RDI], (u16)R[RBP], (u16)R[RSP],
     (u32)(c->sb[0] >> 4), (u32)(c->sb[1] >> 4), ss >> 4, (u32)(c->sb[3] >> 4), b);
   was = now;
+  // SW_WATCH32_DUMP=<hex address>,<bytes>: memory there too, at each change
+  const char *d = getenv("SW_WATCH32_DUMP");
+  if (d) { u32 a = (u32)strtoul(d, 0, 16), nb = 16; const char *cm = strchr(d, ','); if (cm) nb = (u32)atoi(cm + 1); if (nb > 64) nb = 64;
+    k = 0; for (u32 i = 0; i < nb; i++) k += snprintf(b + k, sizeof b - k, " %02x", M8(a + i)); rt_log("  at 0x%x:%s", a, b); }
 }
 void dos_call_vector(Cpu *c, u32 v) {
   dos_watch(c, "interrupt", v);
