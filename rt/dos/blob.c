@@ -111,19 +111,44 @@ int dos_run_written(Cpu *c, u64 t) {
       case 0x48: case 0x49: case 0x4A: case 0x4B: case 0x4C: case 0x4D: case 0x4E: case 0x4F: { u16 *d = r16(c, op & 7); (*d)--; zf_sf(c, *d, 16); break; }
       case 0x81: case 0x83: { m = M8(ip++); if (m < 0xC0) goto bad; u16 *d = r16(c, m & 7); u16 s = op == 0x83 ? (u16)(short)(signed char)M8(ip++) : M16(ip); if (op == 0x81) ip += 2;
         int k = m >> 3 & 7; u32 v;
-        if (k == 0) v = (u32)*d + s; else if (k == 5 || k == 7) v = (u32)*d - s; else if (k == 1) v = *d | s; else if (k == 4) v = *d & s; else goto bad;
-        c->eflags = (c->eflags & ~1u) | (k == 0 || k >= 5 ? v >> 16 & 1 : 0); if (k != 7) *d = (u16)v; zf_sf(c, v, 16); break; }
+        if (k == 0) v = (u32)*d + s; else if (k == 5 || k == 7) v = (u32)*d - s; else if (k == 1) v = *d | s; else if (k == 4) v = *d & s; else if (k == 6) v = *d ^ s; else goto bad;
+        c->eflags = (c->eflags & ~1u) | (k == 0 || k == 5 || k == 7 ? v >> 16 & 1 : 0); if (k != 7) *d = (u16)v; zf_sf(c, v, 16); break; }
       case 0xB0: case 0xB1: case 0xB2: case 0xB3: case 0xB4: case 0xB5: case 0xB6: case 0xB7: *r8(c, op & 7) = M8(ip++); break;
       case 0xB8: case 0xB9: case 0xBA: case 0xBB: case 0xBC: case 0xBD: case 0xBE: case 0xBF: *r16(c, op & 7) = M16(ip); ip += 2; break;
       case 0xD7: *r8(c, 0) = M8((u32)c->sb[seg >= 0 ? seg : 3] + (u16)(*r16(c, RBX) + *r8(c, 0))); break;
-      case 0xAA: case 0xAC: case 0xA4: {   // stosb, lodsb, movsb (DF clear: such code is made with cld)
-        u32 cnt = rep ? *r16(c, RCX) : 1;
+      case 0xAA: case 0xAC: case 0xA4: case 0xAB: case 0xAD: case 0xA5: {   // stos, lods, movs (bytes or words; DF)
+        u32 cnt = rep ? *r16(c, RCX) : 1; int w = op & 1, d = (c->eflags & 0x400 ? -1 : 1) << w; u32 src = (u32)c->sb[seg >= 0 ? seg : 3];
         for (; cnt; cnt--) {
-          if (op == 0xAC) *r8(c, 0) = M8((u32)c->sb[seg >= 0 ? seg : 3] + *r16(c, RSI));
-          else M8((u32)c->sb[0] + *r16(c, RDI)) = op == 0xAA ? *r8(c, 0) : M8((u32)c->sb[seg >= 0 ? seg : 3] + *r16(c, RSI));
-          if (op != 0xAA) (*r16(c, RSI))++; if (op != 0xAC) (*r16(c, RDI))++;
+          u32 sa = src + *r16(c, RSI), da = (u32)c->sb[0] + *r16(c, RDI);
+          if (op == 0xAC) *r8(c, 0) = M8(sa); else if (op == 0xAD) *r16(c, RAX) = M16(sa);
+          else if (op == 0xAA) M8(da) = *r8(c, 0); else if (op == 0xAB) M16(da) = *r16(c, RAX);
+          else if (op == 0xA4) M8(da) = M8(sa); else M16(da) = M16(sa);
+          if (op == 0xAC || op == 0xAD || op == 0xA4 || op == 0xA5) *r16(c, RSI) += d;
+          if (op != 0xAC && op != 0xAD) *r16(c, RDI) += d;
         }
         if (rep) *r16(c, RCX) = 0; break; }
+      case 0xFC: c->eflags &= ~0x400u; break;
+      case 0xFD: c->eflags |= 0x400u; break;
+      case 0x98: *r16(c, RAX) = (u16)(short)(signed char)*r8(c, 0); break;
+      case 0x86: case 0x87: { m = M8(ip++); if (m < 0xC0) goto bad;
+        if (op == 0x86) { u8 x = *r8(c, m & 7); *r8(c, m & 7) = *r8(c, m >> 3 & 7); *r8(c, m >> 3 & 7) = x; }
+        else { u16 x = *r16(c, m & 7); *r16(c, m & 7) = *r16(c, m >> 3 & 7); *r16(c, m >> 3 & 7) = x; } break; }
+      case 0x91: case 0x92: case 0x93: case 0x95: case 0x96: case 0x97: { u16 x = *r16(c, RAX); *r16(c, RAX) = *r16(c, op & 7); *r16(c, op & 7) = x; break; }
+      case 0x04: case 0x0C: case 0x24: case 0x2C: case 0x34: case 0x3C: { u8 i = M8(ip++), a = *r8(c, 0); u32 v;   // add/or/and/sub/xor/cmp al, imm8
+        switch (op) { case 0x04: v = (u32)a + i; break; case 0x0C: v = a | i; break; case 0x24: v = a & i; break; case 0x34: v = a ^ i; break; default: v = (u32)a - i; }
+        c->eflags = (c->eflags & ~1u) | (op == 0x04 || op == 0x2C || op == 0x3C ? v >> 8 & 1 : 0); if (op != 0x3C) *r8(c, 0) = (u8)v; zf_sf(c, v, 8); break; }
+      case 0x05: case 0x2D: case 0x3D: { u16 i = M16(ip); ip += 2; u32 v = op == 0x05 ? (u32)*r16(c, RAX) + i : (u32)*r16(c, RAX) - i;
+        c->eflags = (c->eflags & ~1u) | (v >> 16 & 1); if (op != 0x3D) *r16(c, RAX) = (u16)v; zf_sf(c, v, 16); break; }
+      case 0x80: { m = M8(ip++); if (m < 0xC0) goto bad; u8 *d = r8(c, m & 7), i = M8(ip++); int k = m >> 3 & 7; u32 v;
+        if (k == 0) v = (u32)*d + i; else if (k == 5 || k == 7) v = (u32)*d - i; else if (k == 1) v = *d | i; else if (k == 4) v = *d & i; else if (k == 6) v = *d ^ i; else goto bad;
+        c->eflags = (c->eflags & ~1u) | (k == 0 || k == 5 || k == 7 ? v >> 8 & 1 : 0); if (k != 7) *d = (u8)v; zf_sf(c, v, 8); break; }
+      case 0xD0: case 0xD1: case 0xC0: case 0xC1: {   // shl/shr/sar of a register, by 1 or an imm8
+        m = M8(ip++); if (m < 0xC0) goto bad; int n = op >= 0xD0 ? 1 : M8(ip++) & 31, k = m >> 3 & 7, w = op & 1; if (!n) break;
+        u32 x = w ? *r16(c, m & 7) : *r8(c, m & 7), v, cf;
+        if (k == 4 || k == 6) { v = x << n; cf = v >> (w ? 16 : 8) & 1; }
+        else if (k == 5) { v = x >> n; cf = x >> (n - 1) & 1; }
+        else if (k == 7) { int sx = w ? (short)x : (signed char)x; v = (u32)(sx >> n); cf = (u32)(sx >> (n - 1)) & 1; } else goto bad;
+        if (w) *r16(c, m & 7) = (u16)v; else *r8(c, m & 7) = (u8)v; c->eflags = (c->eflags & ~1u) | cf; zf_sf(c, v, w ? 16 : 8); break; }
       case 0x90: break;
       case 0x74: case 0x75: case 0xEB: case 0xE2: case 0x72: case 0x73: case 0x76: case 0x77: case 0x78: case 0x79: case 0xE3: {
         signed char d = (signed char)M8(ip++); int go;
