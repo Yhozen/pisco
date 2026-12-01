@@ -89,9 +89,11 @@ static int rt_break_ring(void) { const char *e = getenv("SW_BREAK_RING"); int n 
 void rt_pc(Cpu *c, u32 pc) {
   rt_last_pc = pc; pc_ring[pc_at++ & 255] = pc;
   // SW_WATCH=<hex address>: a guest byte checked as each block is entered; a change is logged with the blocks before it
-  static s64 watch = -2; static int watched = -1, watch_said;
-  if (watch == -2) { const char *e = getenv("SW_WATCH"); watch = e && *e ? (s64)strtoull(e, 0, 16) : -1; }
-  if (watch >= 0 && watch_said < 20) {
+  // (the first 20; SW_WATCH_MAX=<n>: n)
+  static s64 watch = -2; static int watched = -1, watch_said, watch_max = 20;
+  if (watch == -2) { const char *e = getenv("SW_WATCH"); watch = e && *e ? (s64)strtoull(e, 0, 16) : -1;
+    e = getenv("SW_WATCH_MAX"); if (e) watch_max = atoi(e); }
+  if (watch >= 0 && watch_said < watch_max) {
     int now = M8((u64)watch);
     if (watched >= 0 && now != watched) {
       char b[400]; int n = 0; watch_said++;

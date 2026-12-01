@@ -20,7 +20,12 @@ TARGET="--target=wasm32-wasip1-threads -matomics -mbulk-memory -msimd128 -mnontr
 # DLL_DIR=<folder>: the DLLs the app imports from its system folder (an image's C:\WINDOWS\system32), lifted with it
 PISCO=$root/target/release/pisco; [ -x "$PISCO" ] || { echo "build-app.sh: $PISCO is not built (cargo build --release -p pisco)" >&2; exit 2; }
 RJ=""; if [ -n "${RECIPE:-}" ]; then RJ=$out/recipe.json; "$PISCO" recipe "$RECIPE" --json > "$RJ" || exit 2; fi
-"$root/target/release/lifter" "$exe" "$out/app.c" --split "${SPLIT:-8}" ${TRACE_PC:+--trace-pc} ${DLL_DIR:+--dll-dir "$DLL_DIR=c:/WINDOWS/system32"} $([ -n "$RJ" ] && python3 "$root/tools/recipe-gen.py" --lifter-options "$RJ")
+# (lifted into $out/.lift, then only the files that changed are moved over: a runtime-only change recompiles no unit)
+rm -rf "$out/.lift"; mkdir -p "$out/.lift"
+"$root/target/release/lifter" "$exe" "$out/.lift/app.c" --split "${SPLIT:-8}" ${TRACE_PC:+--trace-pc} ${DLL_DIR:+--dll-dir "$DLL_DIR=c:/WINDOWS/system32"} $([ -n "$RJ" ] && python3 "$root/tools/recipe-gen.py" --lifter-options "$RJ")
+st=$?; [ $st = 0 ] || exit $st
+for f in "$out"/app*.c; do [ -e "$out/.lift/$(basename "$f")" ] || rm -f "$f" "$f.o"; done
+for f in "$out/.lift"/*; do t="$out/$(basename "$f")"; cmp -s "$f" "$t" || mv -f "$f" "$t"; done; rm -rf "$out/.lift"
 GUEST_BITS=64; IMAGE_LOW=0; IMAGE_HIGH=0; FIXED_BASE=0; OS=windows
 [ -f "$out/app.env" ] && . "$out/app.env"
 [ -z "${PROFILE:-}" ] || { echo "build-app.sh: PROFILE is gone; BASE=windows-x86, windows-x64, xbox-series or linux-x64" >&2; exit 2; }

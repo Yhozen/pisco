@@ -107,8 +107,8 @@ int dos_run_written(Cpu *c, u64 t) {
         u8 v = (op & 0xF8) == 0x08 ? *d | s : (op & 0xF8) == 0x30 ? *d ^ s : *d & s; if (op != 0x84) *d = v; zf_sf(c, v, 8); break; }
       case 0x03: case 0x2B: { m = M8(ip++); u16 s = m >= 0xC0 ? *r16(c, m & 7) : M16(ea16(c, &ip, m, seg)); u16 *d = r16(c, m >> 3 & 7);
         u32 v = op == 0x03 ? (u32)*d + s : (u32)*d - s; c->eflags = (c->eflags & ~1u) | (v >> 16 & 1); *d = (u16)v; zf_sf(c, v, 16); break; }
-      case 0x40: case 0x41: case 0x42: case 0x43: case 0x44: case 0x45: case 0x46: case 0x47: { u16 *d = r16(c, op & 7); (*d)++; zf_sf(c, *d, 16); break; }
-      case 0x48: case 0x49: case 0x4A: case 0x4B: case 0x4C: case 0x4D: case 0x4E: case 0x4F: { u16 *d = r16(c, op & 7); (*d)--; zf_sf(c, *d, 16); break; }
+      case 0x40: case 0x41: case 0x42: case 0x43: case 0x44: case 0x45: case 0x46: case 0x47: { u16 *d = r16(c, op & 7); u32 cf = c->eflags & 1; (*d)++; zf_sf(c, *d, 16); c->eflags |= cf; break; }   // (CF kept)
+      case 0x48: case 0x49: case 0x4A: case 0x4B: case 0x4C: case 0x4D: case 0x4E: case 0x4F: { u16 *d = r16(c, op & 7); u32 cf = c->eflags & 1; (*d)--; zf_sf(c, *d, 16); c->eflags |= cf; break; }
       case 0x81: case 0x83: { m = M8(ip++); if (m < 0xC0) goto bad; u16 *d = r16(c, m & 7); u16 s = op == 0x83 ? (u16)(short)(signed char)M8(ip++) : M16(ip); if (op == 0x81) ip += 2;
         int k = m >> 3 & 7; u32 v;
         if (k == 0) v = (u32)*d + s; else if (k == 5 || k == 7) v = (u32)*d - s; else if (k == 1) v = *d | s; else if (k == 4) v = *d & s; else if (k == 6) v = *d ^ s; else goto bad;
