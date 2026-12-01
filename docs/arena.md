@@ -52,7 +52,8 @@ SW_DOS_DRIVE=D SW_DOS_MOUSE=abs node web/run-node.mjs out/arena/app.wasm /some/a
 
 `SW_CLOCK=1` (a virtual clock: a poll is 250 us of it) makes a run the same every time and the same in Node and
 in Chrome, so one scripted session (`SW_SESSION`) drives both; on the host's clock the game paces itself on the
-real time and a script falls out of step. `SW_DOS_MOUSE=abs` makes the DOS mouse the host pointer's position (Arena reads x/2, y), which scripted sessions
+real time and a script falls out of step. A recording in the page under it: `CAPTURE=out.mp4 PAGE=frame_us=16667`
+(Arena presents 60 frames a second of the virtual clock; the recorder drops frames while it is busy). `SW_DOS_MOUSE=abs` makes the DOS mouse the host pointer's position (Arena reads x/2, y), which scripted sessions
 (`SW_SESSION`) need. In headless Chrome pass `CHROME_ARGS=--disable-extensions`: an extension that hooks requests
 breaks the page's synchronous reads of the game's files. Sound: `ACD -Ssbdig.adv -IOS220 -IRQS5 -DMAS1 -Msbfm.adv` (the
 emulated Sound Blaster is a DSP 2.01 at 220h, IRQ 5, DMA 1; `SBFM.ADV` drives its OPL; `SBP2FM.ADV`, the OPL3 one,
