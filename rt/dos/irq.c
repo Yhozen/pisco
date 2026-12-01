@@ -169,7 +169,7 @@ static void dos_smc_check(void) {
   }
 }
 // (a run stopped by SW_MAX_FRAMES: why the timer may not be reaching the program)
-void dos_irq_state(void) { rt_log("dos: interrupts %s (last cli in block %x), in an interrupt %d, PIC masks %02x %02x (set in block %x)", dos_if ? "on" : "off", cli_pc, in_irq, pic_mask, pic2_mask, mask_pc); }
+void dos_irq_state(void) { rt_log("dos: interrupts %s (last cli in block %x), in an interrupt %d, PIC masks %02x %02x (set in block %x); %llu timer ticks, int 8 at %08x, a tick %.0f us", dos_if ? "on" : "off", cli_pc, in_irq, pic_mask, pic2_mask, mask_pc, (unsigned long long)dos_ticks, M32(4 * 8), tick_us()); }
 static int sb_irq_now(void) { return !(pic_mask & 0x20) && dos_sb_irq() && !in_irq; }
 void dos_poll(Cpu *c) {
   dos_smc_check();
