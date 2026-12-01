@@ -98,7 +98,23 @@ static void cmos_write(u8 v) {
 typedef struct VecFrame { jmp_buf jb; u32 sp; struct VecFrame *prev; } VecFrame;
 static VecFrame *vframe;
 void dos_iret(Cpu *c) { if (vframe && (u32)R[RSP] == vframe->sp) longjmp(vframe->jb, 1); }
+// SW_WATCH32=<hex address>: a guest dword checked at each poll, software interrupt and hardware interrupt's entry and
+// end (any build, no --trace-pc); a change is logged with where it was seen, the registers, segments and the stack
+// (its return addresses name the callers); SW_WATCH_MAX=<n> changes (40)
+void dos_watch(Cpu *c, const char *where, u32 n) {
+  static s64 at = -2; static u32 was; static int said, max = 40;
+  if (at == -2) { const char *e = getenv("SW_WATCH32"); at = e && *e ? (s64)strtoull(e, 0, 16) : -1; e = getenv("SW_WATCH_MAX"); if (e) max = atoi(e); if (at >= 0) was = M32((u64)at); }
+  if (at < 0 || said >= max) return;
+  u32 now = M32((u64)at); if (now == was) return;
+  said++; char b[200]; int k = 0; u32 ss = (u32)c->sb[2];
+  for (int i = 0; i < 12; i++) k += snprintf(b + k, sizeof b - k, " %04x", M16(ss + (u16)(R[RSP] + 2 * i)));
+  rt_log("watch32 0x%llx: %08x -> %08x at %s %x (ticks %u): ax %04x bx %04x cx %04x dx %04x si %04x di %04x bp %04x sp %04x es %x cs %x ss %x ds %x; stack%s",
+    (unsigned long long)at, was, now, where, n, (u32)dos_ticks, (u16)R[RAX], (u16)R[RBX], (u16)R[RCX], (u16)R[RDX], (u16)R[RSI], (u16)R[RDI], (u16)R[RBP], (u16)R[RSP],
+    (u32)(c->sb[0] >> 4), (u32)(c->sb[1] >> 4), ss >> 4, (u32)(c->sb[3] >> 4), b);
+  was = now;
+}
 void dos_call_vector(Cpu *c, u32 v) {
+  dos_watch(c, "interrupt", v);
   FarPtr p = dos_pm_vec[v & 0xFF];
   // (a real-mode program that set the vector in the interrupt table itself, not with int 21h 25h: the Miles
   // library's int 70h; the table holds F000:FF53, the BIOS's iret, until then: start.c)
@@ -124,7 +140,7 @@ void dos_call_vector(Cpu *c, u32 v) {
   }
   vframe = vf.prev; c->landing = landing; c->sb[1] = cs_base; c->sel[1] = cs_sel; dos_rt = rt_was; dos_rt_cs = rt_cs_was;
   if ((u32)R[RSP] != sp) { rt_log("dos: the handler of interrupt 0x%x left the stack 0x%x off", v, (u32)R[RSP] - sp); R[RSP] = sp; }
-  in_irq--; dos_if = was_if;
+  in_irq--; dos_if = was_if; dos_watch(c, "interrupt end", v);
 }
 // a vector nobody set: what the BIOS (and DOS) would do; entered with EFLAGS, CS and EIP on the stack
 void dos_stub(Cpu *c, u32 off) {
@@ -186,6 +202,7 @@ void dos_irq_state(void) { rt_log("dos: interrupts %s (last cli in block %x), in
 static int sb_irq_now(void) { return !(pic_mask & 0x20) && dos_sb_irq() && !in_irq; }
 void dos_poll(Cpu *c) {
   poll_cpu = c; pc_samples[pc_sample_n++ & 0xFFFF] = rt_last_pc;
+  dos_watch(c, "poll", 0);
   dos_smc_check();
   dos_budget = 4000;
   if (rt_clock_virtual()) rt_clock_advance(250);
@@ -304,6 +321,7 @@ static void from_real(Cpu *c, const RealRegs *r, Flags *f) {
   f->cf = r->flags & 1; f->zf = (r->flags >> 6) & 1;
 }
 void rt_int(Cpu *c, u32 n, Flags *f) {
+  dos_watch(c, "int", n);
   dos_budget -= 50;
   static int ints = -1; if (ints < 0) ints = getenv("SW_DOS_INTS") != 0;   // (debugging: each software interrupt)
   if (ints && n != 0x08 && n != 0x1C) rt_log("dos: int %02x ax %04x bx %04x cx %04x dx %04x ds %04x es %04x", n, (u16)R[RAX], (u16)R[RBX], (u16)R[RCX], (u16)R[RDX], (u16)rt_rseg(c, 3), (u16)rt_rseg(c, 0));
