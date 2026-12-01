@@ -31,7 +31,7 @@ static void wave(Voice *s) {
   switch (s->audc) {
   case 0x0: case 0xB: s->out = 1; break;                                  // a level
   case 0x1: s->out = (u8)shift4(s); break;                                // 4-bit noise
-  case 0x2: if (s->step % 31 == 0) s->out = (u8)shift4(s); break;        // 4-bit noise, stepped once every 31 (Stella's div 31)
+  case 0x2: if (s->step % 31 == 0 || s->step % 31 == 18) s->out = (u8)shift4(s); break;   // 4-bit noise, stepped twice every 31 ticks, 13 and 18 apart (Stella's div 31: the 5-bit register at 0x08 and 0x18)
   case 0x3: if (shift5(s)) s->out = (u8)shift4(s); break;                 // 5-bit clocking 4-bit
   case 0x4: case 0x5: s->out ^= 1; break;                                 // pure tone: divider / 2
   case 0x6: case 0xA: if (s->step % 31 == 0 || s->step % 31 == 18) s->out ^= 1; break;   // divider / 31

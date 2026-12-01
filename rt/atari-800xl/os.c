@@ -16,7 +16,7 @@ static void set16(u16 a, u16 v) { a8_ram[a] = (u8)v; a8_ram[a + 1] = (u8)(v >> 8
 
 void a8_os_reset(void) {
   memset(a8_ram, 0, sizeof a8_ram);
-  a8.s = 0xFF; a8.i = 1;
+  a8.s = 0xFF; a8.i = 0;   // (the OS enables IRQs, CLI, before it starts the cartridge: AltirraOS $F145)
   set16(VDSLST, DLI_RTI); set16(VVBLKI, SYSVBV); set16(VVBLKD, XITVBV);
   a8_ram[RAMTOP] = 0x80; a8_ram[RAMSIZ] = 0x80; a8_ram[DRKMSK] = 0xFE; a8_ram[SDMCTL] = 0x22; a8_ram[CHBAS] = 0xE0; a8_ram[CHACT] = 2; a8_ram[CH] = 0xFF;
   a8_ram[STICK0] = a8_ram[STICK0 + 1] = 0x0F; a8_ram[STRIG0] = a8_ram[STRIG0 + 1] = 1;
@@ -48,7 +48,10 @@ int a8_os_call(void) {
   }
   case SYSVBV: {   // the vertical blank's work
     if (!++a8_ram[RTCLOK + 2] && !++a8_ram[RTCLOK + 1]) a8_ram[RTCLOK]++;
-    if (!a8_ram[CRITIC]) {
+    // the second stage (the shadow copies, the joystick, VVBLKD) is skipped when CRITIC is set or the interrupted code
+    // had I set (the flags a8_os_nmi pushed, above A, X and Y): A, X and Y back and RTI, as the OS does (AltirraOS $E75D)
+    if (a8_ram[CRITIC] || (a8_ram[0x100 | (u8)(a8.s + 4)] & 0x04)) { a8.cyc += 400; a8.y = PULL(); a8.x = PULL(); a8.a = PULL(); rti(); return 1; }
+    {
       a8_write(0xD402, a8_ram[SDLSTL]); a8_write(0xD403, a8_ram[SDLSTL + 1]);
       a8_write(0xD400, a8_ram[SDMCTL]); a8_write(0xD409, a8_ram[CHBAS]); a8_write(0xD401, a8_ram[CHACT]);
       a8_write(0xD01B, a8_ram[GPRIOR]);

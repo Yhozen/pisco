@@ -229,7 +229,8 @@ fn function(c: &mut String, f: &str, rom: &[u8], u: usize, s: usize, scheme: Sch
         let at = |k: usize| rom[u * 1024 + o + k];
         let b1 = if n > 1 && known { at(1) } else { 0 };
         let w = if n > 2 && known { u16::from(b1) | u16::from(at(2)) << 8 } else { 0 };
-        let peek = |k: u16| format!("PEEK(0x{:04x})", pc.wrapping_add(k) & 0x1FFF | 0x1000);
+        // (the 2600's window at 0x1000-0x1FFF; the 800XL's addresses as they are)
+        let peek = |k: u16| format!("PEEK(0x{:04x})", if m800 { pc.wrapping_add(k) } else { pc.wrapping_add(k) & 0x1FFF | 0x1000 });
         let bs = if known { format!("0x{b1:02x}") } else { peek(1) };
         let ws = if known { format!("0x{w:04x}") } else { format!("((u16)({}|{}<<8))", peek(1), peek(2)) };
         let next = pc.wrapping_add(n as u16);

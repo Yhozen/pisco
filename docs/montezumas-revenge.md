@@ -52,10 +52,13 @@ with its shadow copies, the clock and the joystick, then `VVBLKD`; a DLI to `VDS
 is lifted or needed. If the full census (with the tables followed) finds an OS routine after all, AltirraOS (free) is
 the fallback.
 
-The oracle is not settled. atari800 7.2.1 (Homebrew) will not start without the original OS ROMs: when none are
-configured it downloads them (`pcxf380.zip` from emulators.com, into `~/rom`) and stops if it cannot, even with
-`-xl-rev altirra`. That is not used here. The other ways: Altirra under Wine (AltirraOS built in), or atari800 built
-from source without the download.
+The oracle is atari800 built from source. atari800 7.2.1 (Homebrew) will not start without the original OS ROMs: when
+none are configured it downloads them (`pcxf380.zip` from emulators.com, into `~/rom`) and stops if it cannot, even
+with `-xl-rev altirra`; that is not used here. atari800 5.2.0 built from its source as a library
+(`./configure --target=libatari800`) starts with its built-in AltirraOS and downloads nothing: `-xl -xl-rev altirra
+-nobasic -ntsc -nopatchall -cart-type 2 -cart <rom>` is an 800XL with this cartridge. It seeds POKEY's random numbers
+from `time(NULL)`, so `POKEY_SetRandomCounter(0)` after `libatari800_init` makes two runs give the same RAM. With no
+OS ROM here, the OS's own RAM is not the oracle's, so the comparison is of the game's RAM and the picture.
 
 ## What the lift needs
 
