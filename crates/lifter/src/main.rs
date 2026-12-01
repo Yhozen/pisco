@@ -2253,7 +2253,7 @@ impl Emit<'_> {
             let mut patch = [0u64; 4];
             if self.img.dos && self.img.patched.range(ip..i.next_ip()).next().is_some() {
                 if let Some((a, d, _)) = self.img.sections.iter().find(|(a, d, _)| ip >= *a && ip < *a + d.len() as u64) {
-                    let mut dec = iced_x86::Decoder::with_ip(32, &d[(ip - a) as usize..], ip, iced_x86::DecoderOptions::NONE);
+                    let mut dec = iced_x86::Decoder::with_ip(if REAL.with(|r| r.get()) { 16 } else { 32 }, &d[(ip - a) as usize..], ip, iced_x86::DecoderOptions::NONE);
                     let ins = dec.decode();
                     let co = dec.get_constant_offsets(&ins);
                     let hit = |o: usize, n: usize| n > 0 && self.img.patched.range(ip + o as u64..ip + (o + n) as u64).next().is_some();
@@ -3014,6 +3014,22 @@ fn lift() {
             if found.is_subset(&slots) { break; }
             slots.extend(found);
         }
+    }
+    // a real-mode program's self-modifying code: a write through CS to a fixed offset (`mov cs:[8bd4], ax`: Arena's
+    // texture-mapping spans write their steps into their own `add bp, 1234h`) is a field the program writes over, read
+    // from memory where the instruction runs (PATCH), at the function's segment + the offset
+    if REAL.with(|r| r.get()) {
+        let mut n = 0;
+        for (e, f) in &funcs {
+            let cs = dos::func_cs(*e);
+            for i in f.insns.values() {
+                if i.op_count() == 0 || i.op0_kind() != OpKind::Memory || i.segment_prefix() != Register::CS { continue; }
+                if i.memory_base() != Register::None || i.memory_index() != Register::None { continue; }
+                if matches!(i.mnemonic(), Mnemonic::Cmp | Mnemonic::Test | Mnemonic::Push | Mnemonic::Call | Mnemonic::Jmp | Mnemonic::Lgdt | Mnemonic::Lidt) { continue; }
+                if img.patched.insert(cs + (i.memory_displacement64() & 0xFFFF)) { n += 1; }
+            }
+        }
+        if n > 0 { eprintln!("self-modifying code: {n} fields written through CS"); }
     }
     // a fallthrough into another function's entry is emitted as a call to it: make sure it exists
     let cut = found32.as_ref().map(|f| &f.hard).unwrap_or(&entries);
