@@ -6,6 +6,7 @@
 // keyboard and gamepad (written into the app's input block), or for a Windows desktop app the keyboard and the
 // mouse under Pointer Lock (events into its input ring).
 // Options: &pace=off (no frame clock), &hash=1 (log a hash of every presented frame),
+//          &frame_us=<n> (a frame's length on the virtual clock, for &capture),
 //          &capture=1 (send presented frames and the audio to the server, which records them: tools/serve.mjs),
 //          &SW_<NAME>=<value>: the runtime's settings, as the Node host takes them from the environment. For
 //          Windows desktop apps: SW_CLOCK=16667 (a virtual clock: that many microseconds a presented frame) and
@@ -113,6 +114,9 @@ function render() {
 const log = (s) => { console.log(s); print(s + '\n'); };
 const startPooled = (slot) => { const w = new Worker('worker.js', { type: 'module' }); workers.push(w); w.postMessage({ ...boot, pool: { ctl, slot } }); };
 const capture = q.get('capture') === '1', hashFrames = q.get('hash') === '1', clockStep = +(q.get('SW_CLOCK') || 0), probe = q.get('probe');
+// &frame_us=<n>: what a frame lasts on the virtual clock, where that is not SW_CLOCK (a DOS game's clock moves with its
+// polls, not its frames: Arena presents 60 a second of it under SW_CLOCK=1)
+const frameUs = +(q.get('frame_us') || clockStep);
 const post = (path, body, headers = {}) => fetch(path, { method: 'POST', body, headers }).catch(() => {});
 
 // ---- presented frames: hashes for tests, frames for recordings ----
@@ -130,7 +134,7 @@ function onFrame(f) {
   }
   // wall-clock times (they continue across a reload of the page); with a virtual clock (SW_CLOCK: microseconds a
   // frame) the app's: frame n shows from (n + 1) frames on, and the sound is placed on the same clock (startAudio)
-  const time = clockStep ? performance.timeOrigin + (f.index + 1) * clockStep / 1000 : performance.timeOrigin + f.time;
+  const time = clockStep ? performance.timeOrigin + (f.index + 1) * frameUs / 1000 : performance.timeOrigin + f.time;
   if (capture) post('/capture/frame', f.pixels, { 'x-frame': JSON.stringify({ index: f.index, time, width: f.width, height: f.height, format: f.format }) });
 }
 // a session's checkpoint: the frame it names, to the server; and how fast frames came since the one before
