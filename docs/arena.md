@@ -39,7 +39,7 @@ the segments' difference, its relocations. It writes them as an ordinary MZ prog
 | Loads and lifts | yes: the lifter's real-mode path (`crates/lifter/src/dos.rs`), about 4050 functions with the Miles drivers |
 | Intro and main menu | yes, in Node and headless Chrome |
 | Character creation | class, name, gender, race (the province map), class advice, the stats screen and the face, in Node |
-| The first dungeon | Ria Silmane's vision, then walking START.MIF (turning, corridors, a ramp) for about 15 seconds, in Node; then the view goes black and then to noise: the game's saved EMS page maps (a heap block) are overwritten (being traced) |
+| The first dungeon | Ria Silmane's vision, then walking START.MIF (corridors, a ramp, the rooms beyond), in Node and headless Chrome |
 | Sound and music | music (`SBFM.ADV`) and the vision's speech (`SBDIG.ADV`); `SBP2FM.ADV` (OPL3) plays no notes yet |
 
 ## Running it
@@ -50,7 +50,9 @@ tools/build-app.sh /some/arena/ACD.EXE out/arena         # ~5 minutes
 SW_DOS_DRIVE=D SW_DOS_MOUSE=abs node web/run-node.mjs out/arena/app.wasm /some/arena/ACD.EXE
 ```
 
-`SW_DOS_MOUSE=abs` makes the DOS mouse the host pointer's position (Arena reads x/2, y), which scripted sessions
+`SW_CLOCK=1` (a virtual clock: a poll is 250 us of it) makes a run the same every time and the same in Node and
+in Chrome, so one scripted session (`SW_SESSION`) drives both; on the host's clock the game paces itself on the
+real time and a script falls out of step. `SW_DOS_MOUSE=abs` makes the DOS mouse the host pointer's position (Arena reads x/2, y), which scripted sessions
 (`SW_SESSION`) need. In headless Chrome pass `CHROME_ARGS=--disable-extensions`: an extension that hooks requests
 breaks the page's synchronous reads of the game's files. Sound: `ACD -Ssbdig.adv -IOS220 -IRQS5 -DMAS1 -Msbfm.adv` (the
 emulated Sound Blaster is a DSP 2.01 at 220h, IRQ 5, DMA 1; `SBFM.ADV` drives its OPL; `SBP2FM.ADV`, the OPL3 one,
@@ -84,6 +86,10 @@ plays no notes yet); without `-S`/`-M` the game runs silent.
   row (a far-pointer table repeats its segment word); a far call's target only from a relocated far call (bytes out
   of step read `call 0e81:01a0` and put 0xe9b0 in the wrong segment: its near call went mid-instruction, to a `cli`
   that froze the first dungeon frame); a function's segment guess within 64 KiB below it.
+- **Self-modifying code**: the texture-mapping span filler (01a0:8af2) writes its steps into its own instructions
+  (`mov cs:[8bd4], ax` over the `add bp, 1234h` it then jumps into). The lifter takes every write through CS to a
+  fixed offset as a field read from memory where the instruction runs (as for Daggerfall's blitters); lifted as
+  constants, the steps ran the spans past the 64000-byte view into the heap, over the game's saved EMS page maps.
 - **EMS**: a page map naming a page no handle has unmaps the window.
 
 ## What the port needs
