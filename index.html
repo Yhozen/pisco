@@ -16,6 +16,19 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Montezuma's Revenge on the Atari 2600, the first app that is not x86 <span class="d">2026-12-01</span><span class="tag">PR #98</span></h3>
+<p>Parker Brothers' Montezuma's Revenge (1984), the Atari 2600's cartridge, runs lifted: its 6507 code (a 6502) becomes
+WebAssembly, once per build, and a new runtime is the console, with no emulator. Stella, through Farama's ALE, is the
+oracle: started the same way, all 128 bytes of the RAM and every pixel are Stella's at every frame, idle, through
+games played from seeds to their game over, and through the recipe's session. Played by hand in Chrome on a MacBook, with sound. The ROM stays outside the repository;
+<a href="docs/montezumas-revenge.md">docs/montezumas-revenge.md</a> has the details.</p>
+<ul>
+<li><b>A 6502 in the lifter</b> (<code>--platform atari-2600</code>): the cartridge lifted at every byte, once for each 1 KB window it can be seen in (2 KB, 4 KB, F8 and Parker Brothers' E0 bank switching), with the cycles counted as the TIA needs.</li>
+<li><b>An eighth runtime</b> (<code>base/atari-2600</code>): the cartridge's banks, the RIOT's RAM, timer and joystick, the TIA's picture drawn as the beam goes (Stella's NTSC palette) and its two voices.</li>
+<li><b>Checked</b>: <code>tests/run.sh montezuma2600</code> against Stella (<code>tools/oracle-stella</code>): the RAM and the picture, and <code>sessions/first-room.json</code> built by <code>pisco build</code> and played by <code>pisco run</code>, its config the spec's (the schema's <code>atari-2600</code>, <code>6502</code>, <code>atari2600</code>).</li>
+</ul>
+<p>Still missing: the sound set against Stella's, and the 800XL's version (next).</p>
+
 <h3>Daggerfall, a DOS game, into its first dungeon, with sound and music <span class="d">2026-11-28</span><span class="tag">PR #96</span></h3>
 <p>The Elder Scrolls II: Daggerfall (1996, free on Steam) runs lifted: <code>FALL.EXE</code> is a 32-bit DOS program under the
 CauseWay extender, and pisco lifts it to WebAssembly and runs it on a new DOS runtime, with no emulator. In Node and
