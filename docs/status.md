@@ -11,7 +11,7 @@ apps, its own next steps and its own goal:
 | [Linux x64](#linux-x64) | fastfetch 2.71.0; neofetch 7.1.0 (bash, busybox); cowsay 3.8.4 (perl) | threads, signals, writes | statically linked command-line programs |
 | [PS5](ps5.md) | the raymarching tech demo (CPU-drawn, AVX2): its three scenes, pad and music in the browser | more system functions, a GPU (AGC) app | PS5 homebrew |
 | [Microvm x64](#microvm-x64) | Linux 6.18 and busybox lifted, as an image: `/init`'s programs print what they print on QEMU; a shell typed into in a terminal or the page; a virtio disk; a network in Node | the network in the page | Linux itself, lifted, and its programs |
-| [DOS](daggerfall.md) | Daggerfall through character creation and into Privateer's Hold in Node and headless Chrome, with digital effects and FM music; [Arena](arena.md) (16-bit real mode) through its intro, character creation and the spoken vision into its first dungeon, walking, with music (Node) | saving and loading in the page | 32-bit DOS extender apps |
+| [DOS](daggerfall.md) | Daggerfall through character creation and into Privateer's Hold in Node and headless Chrome, with digital effects and FM music; [Arena](arena.md) (16-bit real mode) through its intro, character creation and the spoken vision into its first dungeon's first steps, with music (Node) | saving and loading in the page | 32-bit DOS extender apps |
 
 ## Levels
 

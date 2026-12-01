@@ -39,7 +39,7 @@ the segments' difference, its relocations. It writes them as an ordinary MZ prog
 | Loads and lifts | yes: the lifter's real-mode path (`crates/lifter/src/dos.rs`), about 4050 functions with the Miles drivers |
 | Intro and main menu | yes, in Node and headless Chrome |
 | Character creation | class, name, gender, race (the province map), class advice, the stats screen and the face, in Node |
-| The first dungeon | Ria Silmane's vision, then walking START.MIF (turning, corridors, ramps), in Node |
+| The first dungeon | Ria Silmane's vision, then walking START.MIF (turning, corridors, a ramp) for about 15 seconds, in Node; then the view goes black and then to noise: the game's saved EMS page maps (a heap block) are overwritten (being traced) |
 | Sound and music | music (`SBFM.ADV`) and the vision's speech (`SBDIG.ADV`); `SBP2FM.ADV` (OPL3) plays no notes yet |
 
 ## Running it
