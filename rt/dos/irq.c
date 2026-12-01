@@ -168,11 +168,11 @@ static void dos_smc_check(void) {
     memcpy(dos_smc_copy + i, now + i, j - i); i = j; if (++said > 200000) return;
   }
 }
+static Cpu *poll_cpu;
 // (a run stopped by SW_MAX_FRAMES: why the timer may not be reaching the program)
 void dos_irq_state(void) { rt_log("dos: interrupts %s (last cli in block %x), in an interrupt %d, PIC masks %02x %02x (set in block %x); %llu timer ticks, int 8 at %08x, a tick %.0f us", dos_if ? "on" : "off", cli_pc, in_irq, pic_mask, pic2_mask, mask_pc, (unsigned long long)dos_ticks, M32(4 * 8), tick_us());
   if (poll_cpu) { Cpu *c = poll_cpu; rt_log("dos: segments es %x cs %x ss %x ds %x fs %x; sp %x bp %x; DS:0151 %04x, 3d40:0151 %04x", (u32)(c->sb[0] >> 4), (u32)(c->sb[1] >> 4), (u32)(c->sb[2] >> 4), (u32)(c->sb[3] >> 4), (u32)(c->sb[4] >> 4), (u32)R[RSP] & 0xFFFF, (u32)R[RBP] & 0xFFFF, M16(c->sb[3] + 0x151), M16(0x3d400 + 0x151)); } }
 static int sb_irq_now(void) { return !(pic_mask & 0x20) && dos_sb_irq() && !in_irq; }
-static Cpu *poll_cpu;
 void dos_poll(Cpu *c) {
   poll_cpu = c;
   dos_smc_check();
