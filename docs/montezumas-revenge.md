@@ -16,8 +16,8 @@ The game's files stay outside the repository. This page holds names, sizes and h
 | Base | `base/atari-2600:1` (experimental) | `base/atari-800xl:1` (experimental) |
 | Runtime | `rt/atari-2600/` | `rt/atari-800xl/` |
 | Shared | `rt/m6502/` and `crates/lifter/src/m6502.rs` | the same |
-| The user's files | the cartridge's ROM | the game (cartridge or disk: the census says which) and the 800XL's OS ROM |
-| Oracle | Stella, or ALE (Stella as a library), headless (`tools/oracle-stella/`) | atari800 as an 800XL (`-xl`), headless (`tools/oracle-atari800/`); Altirra under Wine to settle a doubt |
+| The user's files | the cartridge's ROM | the cartridge's ROM (no OS ROM: the runtime does the OS's work) |
+| Oracle | Stella, or ALE (Stella as a library), headless (`tools/oracle-stella/`) | atari800 5.2.0 as an 800XL with its built-in AltirraOS (`-xl -xl-rev altirra`), headless (`tools/oracle-atari800/`) |
 | Milestones | V0 to V6 (VCS) | E0 to E6 (eight-bit) |
 
 The 800XL's version is the one ported. A game that runs on the XL usually runs on the 130XE too, but nothing
@@ -151,16 +151,24 @@ Each milestone is one pull request (rule 6). The working branch is `atari`; a mi
   its first room, the HUD and Panama Joe, in Node and in Chrome, with POKEY's sound and the joystick. The colours are
   NTSC worked out, not measured; DMA's stolen cycles and scrolling are not modelled; no oracle yet to check it against.
   `BASE=atari-800xl tools/build-app.sh ~/games/montezumas_revenge_800xl.rom out/m800` builds it.
-- **E0, in part**: the 800XL's cartridge pinned by its sha256 and read by `tools/census-atari8.py`: what it needs of the
-  OS is its vertical blank, which the runtime can imitate (above). Left: the oracle, the census with the tables
-  followed, and the recipe (`recipes/montezumas-revenge-800xl/`, once `base/atari-800xl` exists).
+- **E0**: the 800XL's cartridge pinned by its sha256 and read by `tools/census-atari8.py`: what it needs of the OS is
+  its vertical blank, which the runtime does (above). The oracle is atari800 5.2.0 built from source as libatari800
+  (`tools/setup-toolchain.sh atari800`, `tools/oracle-atari800/`), an 800XL with its built-in AltirraOS, POKEY's
+  random numbers from 0. Left: the census with the tables followed.
+- **E5, in part**: `pisco build recipes/montezumas-revenge-800xl --input rom=<rom>`, its config the spec's, and
+  `sessions/first-rooms.json` (the entrance, START, down the chain and the ladder, right along the platform) played
+  by `pisco run` to its end. `tests/run.sh montezuma800xl` plays it on atari800 too and measures: 19 of its 595
+  pictures are atari800's, the others differ by a median of 720 of 80,640 pixels (the sprites; ANTIC's DMA is not
+  counted yet, E3).
 - **V0, in part**: the 2600's ROM from `ale-py`; Stella, through ALE, is the oracle (`tools/oracle-stella/oracle.py`,
   `tools/setup-toolchain.sh stella`) and says what the census guessed: NTSC, 8 KB, bank switching E0. No recipe yet.
 - **V1, in part**: `crates/lifter/src/atari2600.rs` lifts the cartridge at every byte, once for each window a 1 KB
   unit can be seen in (25 functions for Montezuma, a file each, about 24,000 instructions), counting cycles. An instruction that
   ends in the next window reads its operand when it runs. The program counter's top three bits (the game runs at
-  0xF000) are kept, so the return addresses it pushes are Stella's. No interrupts yet (the 2600 has none) and no
-  `tests/atari.sh`.
+  0xF000) are kept, so the return addresses it pushes are Stella's. No interrupts yet (the 2600 has none).
+  `tests/run.sh atari2600` and `atari800xl` (default steps, no game files) lift cartridges of their own, made by the
+  test, and check the RAM their code works out: decimal arithmetic, tables of return addresses, indirect indexed
+  loads, PHP's flags, E0's banks.
 - **V2**: `rt/atari-2600/` and `base/atari-2600:1`: the cartridge's banks (2 KB, 4 KB, F8, E0), the RIOT, the TIA.
   Started as ALE starts it (RESET held for frames 64 to 67), the RAM at the end of each VSYNC (`SW_TRACE=3`) is
   Stella's, all 128 bytes, at every frame: `tests/run.sh montezuma2600` checks 500 frames with no input and two
@@ -173,7 +181,7 @@ Each milestone is one pull request (rule 6). The working branch is `atari`; a mi
 - **V4, in part**: the joystick (arrows or W A S D, Space; F1 select, F2 reset) from the page and from sessions, and
   the TIA's two voices into the mixer. `sessions/first-room.json` (Joe down part of the middle ladder, back up, a
   jump) is played by `pisco run` and by Stella (`oracle.py session`): RAM and picture equal at every frame. AUDC 2
-  steps its 4-bit register once every 31 ticks, as Stella's does; the sound is not yet compared with Stella's.
+  steps its 4-bit register twice every 31 ticks, 13 and 18 apart, as Stella's does; the sound is not yet compared with Stella's.
 - **V5**: `pisco build recipes/montezumas-revenge-2600 --input rom=<rom>`; its config conforms to
   `docs/spec/config.schema.json` (`atari-2600`, `6502`, `atari2600`), checked by the test.
 - **V6, in part**: played by hand in Chrome on an M1 MacBook: from the first room to the rooms below it, with sound.

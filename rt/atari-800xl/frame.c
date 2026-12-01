@@ -55,9 +55,20 @@ static void read_input(void) {
   a8_input(stick, k[0x39] != 0, consol);
 }
 
+// SW_TRACE=3: the RAM below the cartridge ($0000-$7FFF) at each vertical blank, as `ram <frame> <hex>` (tools/oracle-atari800)
+extern int rt_trace;
+static void ram_log(void) {
+  static char *line; if (!line) line = malloc(32 + 2 * 0x8000);
+  static const char hex[] = "0123456789abcdef";
+  int n = snprintf(line, 32, "ram %llu ", (unsigned long long)frames);
+  for (u32 i = 0; i < 0x8000; i++) { line[n++] = hex[a8_ram[i] >> 4]; line[n++] = hex[a8_ram[i] & 15]; }
+  line[n] = 0; rt_log("%s", line);
+}
+
 void a8_frame(void) {
   if (!palette[0]) colours();
   frames++;
+  if (rt_trace == 3) ram_log();
   enum { W = 768, H = 480 };
   if (!texture) {
     texture = 0x7001;

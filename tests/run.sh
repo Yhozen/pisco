@@ -12,6 +12,11 @@
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again)
 #   dos      two small LE programs in Node: a jump and fall-through into a separate lifted entry preserve the flags
+#   atari2600  tests/atari2600.sh: an Atari 2600 cartridge of our own (8 KB, E0 bank switching), made by the test,
+#            lifted and run in Node: its RAM holds the values its code works out (decimal arithmetic, a table of
+#            return addresses, an indirect indexed load, PHP's flags, a switched slice)
+#   atari800xl  tests/atari800xl.sh: an Atari 800XL cartridge of our own (16 KB), made by the test, lifted and run in
+#            Node: the runtime starts it as the OS would, and its RAM holds the values its code works out
 #   linux    fixtures/linux-hello, a Linux x86-64 program statically linked with musl (tools/setup-toolchain.sh musl;
 #            skipped without it): what it prints of its C library must be what it prints when run here, on Linux,
 #            and what it prints of the machine must be the machine rt/linux-x64/ describes (expected.txt). Then
@@ -55,6 +60,9 @@
 #            server on this machine's loopback (the guest's gateway, 10.0.2.2)
 #   changelog  tools/changelog.mjs: every entry in changelog/ (the changelog on GitHub Pages) is well formed
 #   chrome   hello, threads and cxx again in headless Chrome (WebGPU on SwiftShader), the 32-bit apps and linux-hello
+#   montezuma800xl  tests/gfx/montezuma800xl.sh: Montezuma's Revenge on the Atari 800XL, when its cartridge is there
+#            (MONTEZUMA_800XL_ROM): its recipe built by pisco build, its session played by pisco run to its end; with
+#            atari800 (tools/setup-toolchain.sh atari800) how many of its pictures are the oracle's (measured)
 #   montezuma2600  Montezuma's Revenge on the Atari 2600 (docs/montezumas-revenge.md), when its ROM is there
 #            (MONTEZUMA_2600_ROM, default ~/games/montezuma_revenge.bin; ale-py's wheel has it) and Stella is
 #            (tools/setup-toolchain.sh stella): lifted with base/atari-2600 and run in Node on the virtual clock, its
@@ -115,7 +123,7 @@
 #            screens close to the oracle's screenshots (needs out/img-desire: the desireplay step; half an hour)
 #   xcl      tests/gfx/xcl.sh: XCL's console test title in Chrome, when it has been built into out/xcltitle-game
 #   audio    tests/audio/run.sh: the XMA2 / Opus decoders (builds FFmpeg's the first time)
-# Default: build layout spec store node bench win32 dos linux microvm avx ffp glffp sm gdi changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
+# Default: build layout spec store node bench win32 dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
@@ -441,7 +449,7 @@ ND=${ND:-$HOME/.pisco/oracle/prefix-narbacular-drop/drive_c/Program Files (x86)/
 D3DX_DLL=${D3DX_DLL:-$HOME/untrusted/tag/cab/d3dx9_35.dll}
 REDIST=${REDIST:-$HOME/untrusted/vcredist/x/Contents/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT}; export REDIST
 WINSDK=${WINSDK:-$HOME/winsdk}
-for s in ${*:-build layout spec store node bench win32 dos linux microvm avx ffp glffp sm gdi changelog}; do case $s in
+for s in ${*:-build layout spec store node bench win32 dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi changelog}; do case $s in
   build)  step build build ;;
   layout) step layout tests/layout.sh ;;
   spec) step spec tests/spec.sh ;;
@@ -450,6 +458,9 @@ for s in ${*:-build layout spec store node bench win32 dos linux microvm avx ffp
   bench)  step bench bench ;;
   win32)  LINES_SHOWN=4 step win32 win32 ;;
   dos)    step dos bash tests/dos.sh ;;
+  atari2600) step atari2600 bash tests/atari2600.sh ;;
+  atari800xl) step atari800xl bash tests/atari800xl.sh ;;
+  montezuma800xl) if [ -f "${MONTEZUMA_800XL_ROM:-}" ]; then LINES_SHOWN=2 step montezuma800xl bash tests/gfx/montezuma800xl.sh; else echo "skip  montezuma800xl: no cartridge at MONTEZUMA_800XL_ROM"; fi ;;
   avx)    if [ -x "$MUSL/bin/musl-gcc" ]; then step avx tests/avx.sh; else echo "skip  avx: no musl in MUSL=$MUSL (tools/setup-toolchain.sh musl)"; fi ;;
   linux)  if [ -x "$MUSL/bin/musl-gcc" ]; then LINES_SHOWN=2 step linux linux; else echo "skip  linux: no musl in MUSL=$MUSL (tools/setup-toolchain.sh musl)"; fi ;;
   cowsay) if [ -x out/cowsay/root/usr/bin/perl ]; then step cowsay cowsay; else echo "skip  cowsay: out/cowsay/root is not built (tools/build-cowsay.sh)"; fi ;;

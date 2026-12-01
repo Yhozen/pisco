@@ -491,7 +491,7 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
     for (n, p) in &images { key.push_str(&format!("image {n} {}\n", oci::sha256(&io(std::fs::read(p), p)?))); }
     let mut args: Vec<String> = vec!["--split".into(), r.split.to_string()];
     // a cartridge has no header to know it by: the platform says what it is (crates/lifter/src/atari2600.rs)
-    if r.platform == "atari-2600" { args.extend(["--platform".into(), "atari-2600".into()]); }
+    if r.platform == "atari-2600" || r.platform == "atari-800xl" { args.extend(["--platform".into(), r.platform.clone()]); }
     for e in &r.entries { args.extend(["--entry".into(), format!("{e:x}")]); }
     if let Some(u) = user { args.extend(["--user".into(), u.to_string()]); }
     if pic { key.push_str("position-independent\n"); }

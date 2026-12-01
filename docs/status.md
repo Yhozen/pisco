@@ -13,7 +13,7 @@ apps, its own next steps and its own goal:
 | [Microvm x64](#microvm-x64) | Linux 6.18 and busybox lifted, as an image: `/init`'s programs print what they print on QEMU; a shell typed into in a terminal or the page; a virtio disk; a network in Node | the network in the page | Linux itself, lifted, and its programs |
 | [DOS](daggerfall.md) | Daggerfall through character creation and into Privateer's Hold in Node and headless Chrome, with digital effects and FM music | saving and loading in the page | 32-bit DOS extender apps |
 | [Atari 2600](montezumas-revenge.md) (experimental) | Montezuma's Revenge, playable in the page: its RAM and picture Stella's at every frame through two games to their end | its sound against Stella's | 2600 cartridges of the bank-switching schemes |
-| [Atari 800XL](montezumas-revenge.md) (experimental) | Montezuma's Revenge's cartridge starts, draws and plays in the page, with no OS ROM; not checked against an oracle yet | an oracle (atari800 or Altirra), a recipe | 8-bit cartridges |
+| [Atari 800XL](montezumas-revenge.md) (experimental) | Montezuma's Revenge's cartridge starts, draws and plays in the page, with no OS ROM; its recipe's session against atari800: 19 of 595 pictures equal | ANTIC's DMA, then pictures equal to atari800's | 8-bit cartridges |
 
 ## Levels
 
@@ -38,9 +38,11 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | cowsay | linux-x64 | starts | this Linux | `cowsay` |
 | linux | microvm-x64 (experimental) | starts (`/init`'s programs) | QEMU | `kernel` |
 | montezumas-revenge-2600 | atari-2600 (experimental) | plays (its session and two games, RAM and picture at every frame) | Stella (ale-py) | `montezuma2600` |
+| montezumas-revenge-800xl | atari-800xl (experimental) | starts (its session to its end; 19 of its 595 pictures atari800's) | atari800 (libatari800, AltirraOS) | `montezuma800xl` |
 
-No recipe is locked yet: the four whose inputs are pinned (narbacular-drop, tag, mohaa, desire's download) are
-locked with `pisco build --lock` from the user's own copies; desire's C++ runtime input is not pinned.
+montezumas-revenge-2600 and montezumas-revenge-800xl are locked. The four others whose inputs are pinned
+(narbacular-drop, tag, mohaa, desire's download) are locked with `pisco build --lock` from the user's own copies;
+desire's C++ runtime input is not pinned.
 
 ## Shared: the recompiler, the core runtime, the packages
 

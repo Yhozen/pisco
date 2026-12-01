@@ -1,0 +1,18 @@
+{
+ "schema": 1,
+ "app": "montezumas-revenge-800xl",
+ "about": "From power-on: the entrance screen, START, then Panama Joe climbs down the chain into the first room, down its ladder, and walks right along the platform. tests/run.sh montezuma800xl builds the recipe, plays it with pisco run to its end, and with atari800 there (tools/oracle-atari800) says how many of its pictures are the oracle's.",
+ "steps": [
+  {"wait": 2000},
+  {"shot": "entrance"},
+  {"key": "F2", "ms": 200},
+  {"wait": 2000},
+  {"key": "down", "ms": 2000},
+  {"wait": 500},
+  {"shot": "first-room"},
+  {"key": "right", "ms": 1500},
+  {"wait": 1500},
+  {"shot": "platform"},
+  {"wait": 200}
+ ]
+}

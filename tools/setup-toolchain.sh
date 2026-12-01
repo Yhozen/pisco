@@ -13,6 +13,8 @@
 #   upx    UPX in ~/tools/upx                              tools/oracle-wine: unpacking a packed DLL before +snoop
 #   reuse  the REUSE tool in ~/tools/reuse-venv             `reuse lint`: every file has a licence (LICENSING.md)
 #   stella Stella, through Farama's ale-py 0.12.1, in ~/tools/ale-venv   tools/oracle-stella: the Atari 2600's oracle
+#   atari800  atari800 5.2.0 built as libatari800, in ~/tools/atari800      tools/oracle-atari800: the Atari 800XL's oracle
+#          (needs cc, make, zlib's and libpng's headers)
 #   innoextract  innoextract 1.9 in ~/tools/innoextract     `pisco build`: a recipe's `innosetup` extract step (its
 #                                                          static Linux build, checked by sha256)
 #   cabextract  cabextract 1.11 in ~/tools/cabextract       `pisco build`: a recipe's cab extract step (built from its
@@ -42,7 +44,7 @@ untar() { # url, the folder under $T it unpacks to
   mv "$tmp/$2" "$T/$2"; rmdir "$tmp"
 }
 UPX=upx-5.3.0-amd64_linux
-for step in ${*:-wasi mingw rust naga dxil wine dxc upx reuse stella innoextract cabextract musl linux-headers kernel qemu}; do case $step in
+for step in ${*:-wasi mingw rust naga dxil wine dxc upx reuse stella atari800 innoextract cabextract musl linux-headers kernel qemu}; do case $step in
   linux-headers)
     HEADERS=linux-headers-6.6-r0; HEADERS_SHA=eac03f9d5ac52a86734f73bb444272aebf323e6dc03e9b69f87545f9da122f8a
     DRM=libdrm-dev-2.4.120-r0; DRM_SHA=b61c61279b28dc4827cf0b05f067a36bdf6a1672c4dfb2e07cee79b09307cdea
@@ -77,6 +79,7 @@ for step in ${*:-wasi mingw rust naga dxil wine dxc upx reuse stella innoextract
     fi ;;
   upx)   [ -x "$T/upx/upx" ] && echo "have $T/upx" || { untar "https://github.com/upx/upx/releases/download/v5.3.0/$UPX.tar.xz" "$UPX"; mv "$T/$UPX" "$T/upx"; } ;;
   reuse) [ -x "$T/reuse-venv/bin/reuse" ] && echo "have reuse" || { python3 -m venv "$T/reuse-venv"; "$T/reuse-venv/bin/pip" install -q reuse; } ;;
+  atari800) A800_DIR=$T/atari800 "$root/tools/oracle-atari800/setup.sh" ;;
   stella) "$T/ale-venv/bin/python" -c 'import ale_py' 2> /dev/null && echo "have ale-py" || { python3 -m venv "$T/ale-venv"; "$T/ale-venv/bin/pip" install -q ale-py==0.12.1; } ;;
   wasi)  untar "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/$WASI.tar.gz" "$WASI" ;;
   mingw) untar "https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/$MINGW.tar.xz" "$MINGW" ;;

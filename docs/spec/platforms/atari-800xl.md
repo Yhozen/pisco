@@ -10,5 +10,5 @@ a cartridge is done by the runtime at the OS's addresses (its reset, the cartrid
 SYSVBV's vertical blank with the shadow registers, XITVBV, SETVBV). A cartridge that calls other OS routines stops,
 saying where. [Montezuma's Revenge](../../montezumas-revenge.md) is its first app.
 
-Apps of this platform are not built from recipes yet: `BASE=atari-800xl tools/build-app.sh <cartridge> <out>` builds
-one. The page's keys: the arrows (or W A S D) and Space are joystick 0, F2 START, F3 SELECT, F4 OPTION.
+A recipe has the cartridge as one `[[input]]` (known by its sha256), an `[[extract]]` of kind `file`, and `[run]`
+`exe` alone (no display, no arguments), as on the 2600 (`recipes/montezumas-revenge-800xl/`). The page's keys: the arrows (or W A S D) and Space are joystick 0, F2 START, F3 SELECT, F4 OPTION.
