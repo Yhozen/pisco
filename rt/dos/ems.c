@@ -17,6 +17,8 @@ static u16 frees = TOTAL;
 
 static void unmap(int w) { if (mapped[w] >= 0) memcpy(pages[mapped[w]], (void *)GP(FRAME + PAGE * w), PAGE); mapped[w] = -1; }
 static void map(int w, int g) {
+  // (a page map from memory that isn't one of ours, or of a page since released: the window unmapped)
+  if (g >= TOTAL || g < -1 || (g >= 0 && !owner[g])) { static int said; if (!said++) DOS_LOG("dos: EMS map of window %d to page %d, which no handle has: unmapped", w, g); g = -1; }
   if (mapped[w] == g) return;
   unmap(w);
   if (g >= 0) { if (!pages[g]) pages[g] = calloc(1, PAGE); for (int k = 0; k < 4; k++) if (k != w && mapped[k] == g) unmap(k); memcpy((void *)GP(FRAME + PAGE * w), pages[g], PAGE); }
