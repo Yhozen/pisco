@@ -10,6 +10,7 @@
 #include <math.h>
 #include <setjmp.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include "dos.h"
 #include "input.h"
@@ -169,12 +170,22 @@ static void dos_smc_check(void) {
   }
 }
 static Cpu *poll_cpu;
+static int cmp_u32(const void *a, const void *b) { u32 x = *(const u32 *)a, y = *(const u32 *)b; return x < y ? -1 : x > y; }
+static u32 pc_samples[65536], pc_sample_n;   // (--trace-pc: the block each poll finds, the last 65536: dos_irq_state)
 // (a run stopped by SW_MAX_FRAMES: why the timer may not be reaching the program)
 void dos_irq_state(void) { rt_log("dos: interrupts %s (last cli in block %x), in an interrupt %d, PIC masks %02x %02x (set in block %x); %llu timer ticks, int 8 at %08x, a tick %.0f us", dos_if ? "on" : "off", cli_pc, in_irq, pic_mask, pic2_mask, mask_pc, (unsigned long long)dos_ticks, M32(4 * 8), tick_us());
+  if (pc_sample_n) {   // where the polls found the program, most often first (its last 65536 polls)
+    static u32 v[65536]; u32 n = pc_sample_n < 65536 ? pc_sample_n : 65536; memcpy(v, pc_samples, n * 4);
+    qsort(v, n, 4, cmp_u32);
+    u32 top[40][2] = {{0}}; for (u32 i = 0; i < n;) { u32 j = i; while (j < n && v[j] == v[i]) j++;
+      u32 k = j - i; for (int t = 0; t < 40; t++) if (k > top[t][1]) { memmove(top[t + 1], top[t], (39 - t) * 8); top[t][0] = v[i]; top[t][1] = k; break; } i = j; }
+    char b[1200]; int m = 0; for (int t = 0; t < 40 && top[t][1]; t++) m += snprintf(b + m, sizeof b - m, " %x:%u", top[t][0], top[t][1]);
+    rt_log("dos: polls found the program at (block:count, of %u):%s", n, b);
+  }
   if (poll_cpu) { Cpu *c = poll_cpu; rt_log("dos: segments es %x cs %x ss %x ds %x fs %x; sp %x bp %x; DS:0151 %04x, 3d40:0151 %04x", (u32)(c->sb[0] >> 4), (u32)(c->sb[1] >> 4), (u32)(c->sb[2] >> 4), (u32)(c->sb[3] >> 4), (u32)(c->sb[4] >> 4), (u32)R[RSP] & 0xFFFF, (u32)R[RBP] & 0xFFFF, M16(c->sb[3] + 0x151), M16(0x3d400 + 0x151)); } }
 static int sb_irq_now(void) { return !(pic_mask & 0x20) && dos_sb_irq() && !in_irq; }
 void dos_poll(Cpu *c) {
-  poll_cpu = c;
+  poll_cpu = c; pc_samples[pc_sample_n++ & 0xFFFF] = rt_last_pc;
   dos_smc_check();
   dos_budget = 4000;
   if (rt_clock_virtual()) rt_clock_advance(250);
