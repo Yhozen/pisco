@@ -36,11 +36,11 @@ the segments' difference, its relocations. It writes them as an ordinary MZ prog
 |---|---|
 | Downloaded | yes (Steam) |
 | Unpacked | yes (`tools/unpklite.mjs`) |
-| Loads and lifts | yes: the lifter's real-mode path (`crates/lifter/src/dos.rs`), about 3800 functions with the Miles drivers |
+| Loads and lifts | yes: the lifter's real-mode path (`crates/lifter/src/dos.rs`), about 4050 functions with the Miles drivers |
 | Intro and main menu | yes, in Node and headless Chrome |
-| Character creation | class, name, gender, race (the province map), class advice and the stats screen, in Node |
-| The first dungeon | not yet |
-| Sound and music | music (SBFM, the main menu's and the intro's) plays; the vision's speech plays its blocks; in progress (below) |
+| Character creation | class, name, gender, race (the province map), class advice, the stats screen and the face, in Node |
+| The first dungeon | Ria Silmane's vision, then walking START.MIF (turning, corridors, ramps), in Node |
+| Sound and music | music (`SBFM.ADV`) and the vision's speech (`SBDIG.ADV`); `SBP2FM.ADV` (OPL3) plays no notes yet |
 
 ## Running it
 
@@ -68,6 +68,23 @@ plays no notes yet); without `-S`/`-M` the game runs silent.
   (`rt/dos/blob.c dos_real_blob`), with CS and return addresses kept in the loaded segment's terms. The AIL
   library calls a driver's function with a pushed address and `retf` (the caller's return still on the stack):
   call sites run such a jump (`dos_rt_jump`) until the return is theirs.
+
+- **IF in real mode**: `pushf` pushes the program's own IF and `popf`/`iret` restore it (the Miles drivers'
+  `pushf; cli ... popf` left interrupts off for good before); an interrupt waiting is taken right after `sti` (SBDIG
+  opens a few instructions' window for the card's IRQ); port reads cost a microsecond of the virtual clock.
+- **An interrupt keeps the interrupted return**: driver functions end with `iret`; one taken in that `iret`'s own
+  `sti` would leave its handler's return in `dos_rt` (the speech's IRQ jumped to the driver's offset 0).
+- **`xlat`** with its segment and 16-bit BX+AL (SBFM's velocity table: the music was at TL 3Fh, silent).
+- **Code the game writes** (`rt/dos/blob.c dos_run_written`): the 3D view's column drawers (`mov al,[si]; or al,al;
+  jz; fs: xlat; mov es:[di],al; inc di; add si,n` ... `retf`) and floor/ceiling spans (`stosw`) are built at
+  DGROUP:929e when they are needed; a far call into memory no lifted function is at runs there in a small 8086
+  interpreter (the moves, ALU, string and short-jump instructions such code is made of; anything else stops the run
+  with its bytes). The lifter's real-mode code ends where the data segment starts.
+- **Entries the lifter must not make**: a data-segment table's near pointers count only four different ones in a
+  row (a far-pointer table repeats its segment word); a far call's target only from a relocated far call (bytes out
+  of step read `call 0e81:01a0` and put 0xe9b0 in the wrong segment: its near call went mid-instruction, to a `cli`
+  that froze the first dungeon frame); a function's segment guess within 64 KiB below it.
+- **EMS**: a page map naming a page no handle has unmaps the window.
 
 ## What the port needs
 
