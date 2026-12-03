@@ -10,6 +10,7 @@ cargo build --release -p pisco -p pisco-lifter
 target/release/pisco build recipes/narbacular-drop --source ~/Downloads/narbacular_drop_setup.exe   # -> out/images/narbacular-drop
 target/release/pisco run out/images/narbacular-drop --session recipes/narbacular-drop/sessions/menu-to-level.json   # Node
 target/release/pisco run out/images/narbacular-drop --chrome                                                    # headless Chrome
+target/release/pisco open out/images/narbacular-drop                                                            # in your browser: seen and played
 target/release/pisco inspect out/images/narbacular-drop [--files]
 target/release/pisco census out/images/narbacular-drop      # or an app's .exe: what the base and its libraries answer for
 target/release/pisco install hello32 && target/release/pisco run hello32   # by name, from the store (below)
@@ -147,6 +148,7 @@ its program. What the machine needs besides:
 | To | Needs |
 |---|---|
 | run an app (`pisco run`) | Node 24 (`--chrome`: Google Chrome too) |
+| see and play one (`pisco open`) | Node 24 (it serves the page) and a browser with WebGPU |
 | build one (`pisco build`, `pisco install` of an app that is built here) | bash and Python 3 (the import table, the recipe's CPU); curl, tar and xz. The compiler is fetched ([below](#the-toolchain)) |
 | take a recipe from a git source | git |
 
@@ -158,9 +160,19 @@ pisco install hello32                # made only from this repository's sources:
 pisco install narbacular-drop        # given away by its publisher: shown, asked, fetched from DigiPen, checked, built here
 pisco install mohaa --input installer=~/Downloads/mohaaspdemo.zip   # your own file: checked by its sha256, built here
 pisco install @ns/app                # a listed source's (sources.toml), or one you named: pisco source add @ns <git url>
-pisco run narbacular-drop            # in Node; --chrome: in headless Chrome
+pisco open narbacular-drop           # in your browser (WebGPU): its picture, its sound, the keyboard and the mouse
+pisco run hello32                    # in Node, in the terminal: what it prints (no screen: a game runs unseen there)
 pisco list; pisco remove hello32
 ```
+
+**Run or open.** `pisco run <app>` is the Node host. It has no screen and no keyboard: a program that prints
+(the hellos, fastfetch, cowsay) is all there, and an app that draws (Doom, Narbacular Drop, Tag) runs unseen, its
+frames going to a null GPU. That is what the tests and scripted sessions use, and `pisco run` says so when such an
+app is started from a terminal. `pisco open <app> [--port <n>] [--no-browser] [-- arguments]` is for a person: it
+serves the installed app and the page (`web/browser`) on this machine with `tools/serve.mjs`, prints the address,
+and opens it in the default browser (`open` on macOS, `xdg-open` on Linux; `--no-browser` only prints). The page
+draws with WebGPU, plays the app's sound and takes the keyboard and the mouse once clicked. It is tested in Chrome.
+What the app saves there stays in the browser's storage, not in `~/.pisco/saves`. Ctrl-C stops the server.
 
 The catalogue says, for each app, which of the three it is, the sha256 and `where` of each file it needs, how far it
 is checked, and the command. Nothing is built for an app that is pulled. An app that is built here needs the
@@ -274,8 +286,11 @@ Credentials: `PISCO_REGISTRY_TOKEN` (and `PISCO_REGISTRY_USER`), or for ghcr.io 
 
 The official images ([spec/distribution.md](spec/distribution.md#the-official-images)) are pushed by
 `.github/workflows/publish.yml` when a release is published: one job per app of `tools/publish.sh --list`, each
-making the app's inputs (the script its recipe's `built_by` names), building it, pushing `:<version>` and `:latest`
-and pulling it back into an empty store. By hand it is a dry run by default, and so it is on a pull request: the same
+making the app's inputs (the script its recipe's `built_by` names), building it, **running it once** (what it prints
+must be what the app is known to print: the hellos' checks, fastfetch's and neofetch's recorded output, a cow,
+Doom's timedemo, Linux as far as `/init`; an image that does not run is not pushed), pushing `:<version>` and
+`:latest` and pulling it back into an empty store. One image is published again by hand:
+`gh workflow run publish.yml -f dry_run=false -f apps=<app>`. By hand it is a dry run by default, and so it is on a pull request: the same
 builds, pushed to `tests/registry.mjs` inside the job. `tools/publish.sh <app>` does one app on any machine
 (`PISCO_REGISTRY=127.0.0.1:<port>/pisco PISCO_REGISTRY_TOKEN=secret` with `node tests/registry.mjs out out/rport`).
 

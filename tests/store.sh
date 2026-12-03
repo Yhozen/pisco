@@ -3,6 +3,7 @@
 # tests/store.sh: the store (docs/images.md#the-store, docs/spec/distribution.md), in a PISCO_HOME of its own.
 #   1. `pisco install hello32` (an official recipe, by its name) from another folder, then `pisco run hello32` there:
 #      it prints what hello prints
+#      `pisco open hello32 --no-browser` serves the installed app and the page on this machine, and prints the address
 #   2. a second app FROM the same base (the recipe copied under another name) shares the base's layer: one blob
 #   3. `pisco remove` of one keeps what the other uses, and frees the rest; installing again replaces, and leaves
 #      the app's saves alone
@@ -25,6 +26,8 @@
 #      archive whose sha256 is not SHA256SUMS' is refused). With SW_ROOT unset, its pisco, and a copy of the two
 #      programs elsewhere, run --version and list, and build and run hello32 from a recipe folder: the image is the
 #      one a checkout builds
+#      A 32-bit app's stdcall sizes: without llvm-mingw and without a kit's tables, tools/stdcall-sizes.sh stops
+#      and says so (it used to give an empty table, and an app that stopped at its first call); the kit's have them
 #   9. the toolchain (packaging/toolchain.lock): with no WASI_SDK and an empty toolchain folder, the kit's build of
 #      section 8 fetches wasi-sdk (the publisher's archive, served from this machine: tests/files.mjs) into
 #      $PISCO_HOME/toolchain, checked by its sha256; the same archive with one byte changed is refused and not kept
@@ -57,6 +60,13 @@ grep -q "PASS" $T/run.txt || bad "pisco run hello32 printed: $(head -3 $T/run.tx
 [ -d $PISCO_HOME/saves/hello32 ] || bad "no saves/hello32"
 grep -q "^hello32 .*official" <<< "$($P list)" || bad "pisco list: $($P list)"
 $P inspect hello32 > /dev/null || bad "pisco inspect hello32"
+# pisco open: the page and the installed image are served at the address it prints (no browser is started here)
+(cd $T/elsewhere && exec $P open hello32 --no-browser > $T/open.txt 2>&1) & opened=$!
+for _ in $(seq 50); do grep -q "^hello32: http://127.0.0.1:" $T/open.txt 2> /dev/null && break; sleep 0.1; done
+url=$(sed -n 's/^hello32: \(http:[^ ]*\)$/\1/p' $T/open.txt)
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$url")" = 200 ] || bad "pisco open: the page is not served at the address it prints: $(cat $T/open.txt)"
+curl -s "${url%%/browser/*}/files/0/index.json" | grep -q '"org.pisco.source":"official"' || bad "pisco open: the installed image is not served beside the page"
+pkill -P $opened 2> /dev/null; kill $opened 2> /dev/null
 
 # 2. another app FROM base/windows-x86:1 shares its layer
 mkdir -p $T/hello-again
@@ -209,6 +219,11 @@ for pisco in $PISCO_HOME/bin/pisco $K/elsewhere/bin/pisco; do
     $pisco run out/images/hello32 > $K/run.txt 2>&1; grep -q PASS $K/run.txt || echo "FAIL: $pisco run hello32 from the kit: $(tail -2 $K/run.txt)" ) > $K/fails.txt 2>&1
   [ -s $K/fails.txt ] && { cat $K/fails.txt; fail=1; }
 done
+# a 32-bit import's stdcall size: from the kit's tables with no llvm-mingw; with neither, an error, not an empty answer
+mkdir -p $K/bare/tools && cp tools/stdcall-sizes.sh $K/bare/tools/
+[ "$(echo 'kernel32.dll!GetStdHandle' | MINGW=/nonexistent $PISCO_HOME/kit/0.2.0/tools/stdcall-sizes.sh 2>&1)" = "kernel32.dll!GetStdHandle 4" ] || bad "the kit's stdcall tables do not answer without llvm-mingw"
+out=$(echo 'kernel32.dll!GetStdHandle' | MINGW=/nonexistent $K/bare/tools/stdcall-sizes.sh 2>&1) && bad "stdcall-sizes.sh answered without llvm-mingw and without a kit's tables: $out"
+echo "$out" | grep -q "no llvm-mingw" || bad "stdcall-sizes.sh without llvm-mingw: stopped, but not saying why: $out"
 [ -d $root/out/pisco-cache ] && [ -n "$(ls $PISCO_HOME/cache 2> /dev/null)" ] || bad "a build from the kit did not keep its cache in \$PISCO_HOME/cache"
 [ -x $PISCO_HOME/toolchain/${wasi%.tar.gz}/bin/clang ] || bad "the kit's build did not fetch wasi-sdk into \$PISCO_HOME/toolchain"
 [ "$(grep -c "^GET /$wasi" $K/files.log)" = 1 ] || bad "wasi-sdk was fetched $(grep -c "^GET /$wasi" $K/files.log) times, not once"

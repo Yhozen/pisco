@@ -2,8 +2,10 @@
 # The official images (docs/spec/distribution.md#registries): when a release of pisco is published, every official
 # recipe whose inputs are all built_by (tools/publish.sh --list; packaging/registry.toml says which are left out, and
 # why) is built and pushed to <images>/<app>:<pisco's version> and :latest, then pulled back. One job per app.
+# Each image is run once before it is pushed, and is not pushed if it does not print what it should.
 # By hand (workflow_dispatch, dry_run by default) and on a pull request that touches it, a dry run: the same builds,
-# pushed to the test registry (tests/registry.mjs) inside the job, never to ghcr.io.
+# pushed to the test registry (tests/registry.mjs) inside the job, never to ghcr.io. By hand, `apps` names the apps
+# to do (one image published again: gh workflow run publish.yml -f dry_run=false -f apps=hello32).
 name: publish
 on:
   release:
@@ -11,8 +13,9 @@ on:
   workflow_dispatch:
     inputs:
       dry_run: { description: "push to a test registry in the job, not to ghcr.io", type: boolean, default: true }
+      apps: { description: "only these apps (names with spaces between; empty: every app of tools/publish.sh --list)", type: string, default: "" }
   pull_request:
-    paths: ['packaging/registry.toml', 'packaging/toolchain.lock', 'tools/publish.sh', '.github/workflows/publish.yml', 'crates/pisco/src/registry.rs']
+    paths: ['packaging/registry.toml', 'packaging/toolchain.lock', 'tools/publish.sh', 'tools/stdcall-sizes.sh', 'tools/gen-imports.sh', '.github/workflows/publish.yml', 'crates/pisco/src/registry.rs']
 permissions:
   contents: read
 concurrency: { group: "publish-${{ github.ref }}", cancel-in-progress: true }
@@ -26,7 +29,14 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - id: list
-        run: echo "apps=$(tools/publish.sh --list | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+        env: { ONLY: "${{ inputs.apps }}" }
+        run: |
+          all=$(tools/publish.sh --list)
+          if [ -n "$ONLY" ]; then
+            for a in $ONLY; do grep -qx -- "$a" <<< "$all" || { echo "$a is not one of the apps published: $(echo $all)"; exit 1; }; done
+            all=$(printf '%s\n' $ONLY)
+          fi
+          echo "apps=$(jq -R . <<< "$all" | jq -sc .)" >> "$GITHUB_OUTPUT"
   app:
     needs: list
     strategy:
