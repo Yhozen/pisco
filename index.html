@@ -16,6 +16,18 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>pisco without the repository <span class="d">2026-12-03</span><span class="tag">PR #109</span></h3>
+<p><code>pisco</code> 0.2.0 installs and runs apps on a machine that has no checkout of this repository. Everything it needs comes
+from GitHub and from each file's publisher. There is no server of ours.</p>
+<ul>
+<li><b>Install pisco</b>: <code>curl -fsSL https://github.com/Yhozen/pisco/releases/latest/download/install.sh | sh</code>. That is one archive for Linux or macOS, x86-64 or arm64, checked by its sha256: <code>pisco</code>, the lifter and the <b>kit</b> (the bases, the runtimes' sources, the hosts). A build from a kit makes the same image, to the byte, as a checkout.</li>
+<li><b>One command, three paths</b>: <code>pisco install hello32</code> pulls the official image (an app made only from this repository's sources). <code>pisco install narbacular-drop</code> asks, then fetches the game from DigiPen's own download, checks its sha256 and builds it on your machine. <code>pisco install mohaa --input installer=&lt;your copy&gt;</code> checks and builds from your own file. No input, and nothing made from one, is ever kept or published by us.</li>
+<li><b>The compiler when a build first needs it</b>: wasi-sdk (and innoextract) fetched from their publishers by URL and sha256 (<code>packaging/toolchain.lock</code>); a download with a wrong byte is refused.</li>
+<li><b>Listed sources</b>: <code>sources.toml</code> names third parties' recipe repositories by <code>@ns</code>, added by pull request. Listed is not reviewed.</li>
+<li><b>A catalogue</b> of every app: what it needs, each file's sha256 and where it comes from, how far it is checked, and the command (<code>tools/catalogue.mjs</code>, on GitHub Pages; <code>pisco search</code> reads it).</li>
+<li>Nothing is published yet: the workflows ran as dry runs, and the first release is the owner's to cut.</li>
+</ul>
+
 <h3>Montezuma's Revenge, the review's fixes, and the 800XL's oracle and recipe <span class="d">2026-12-01</span><span class="tag">PR #101</span></h3>
 <p>What the review of the Atari 2600 and 800XL runtimes left open, and what the 800XL was missing to be built and
 checked like the 2600.</p>
