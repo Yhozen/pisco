@@ -150,6 +150,10 @@ its program. What the machine needs besides:
 | build one (`pisco build`, `pisco install` of an app that is built here) | bash and Python 3 (the import table, the recipe's CPU); curl, tar and xz. The compiler is fetched ([below](#the-toolchain)) |
 | take a recipe from a git source | git |
 
+A Homebrew formula over the same archives, `packaging/homebrew/pisco.rb`, declares Node, innoextract and
+cabextract; on macOS, bash, Python 3, curl, tar and git are the system's. It is not published (no tap yet).
+[research/homebrew.md](research/homebrew.md) has what it was tried on and what publishing it takes.
+
 ### Without the repository: a user's guide
 
 ```sh
