@@ -40,9 +40,9 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | montezumas-revenge-2600 | atari-2600 (experimental) | plays (its session and two games, RAM and picture at every frame) | Stella (ale-py) | `montezuma2600` |
 | montezumas-revenge-800xl | atari-800xl (experimental) | starts (its session to its end; 19 of its 595 pictures atari800's) | atari800 (libatari800, AltirraOS) | `montezuma800xl` |
 
-montezumas-revenge-2600 and montezumas-revenge-800xl are locked. The four others whose inputs are pinned
-(narbacular-drop, tag, mohaa, desire's download) are locked with `pisco build --lock` from the user's own copies;
-desire's C++ runtime input is not pinned.
+montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop and tag are locked (the last two from DigiPen's
+own download, which their recipes name as `url`). The two others whose inputs are pinned (mohaa, desire's download)
+are locked with `pisco build --lock` from the user's own copies; desire's C++ runtime input is not pinned.
 
 ## Shared: the recompiler, the core runtime, the packages
 
