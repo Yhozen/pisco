@@ -71,7 +71,7 @@ fn main() {
         "search" => { let a = parse(&args[1..], &[]); sources::search(&root, &a.pos).map(|found| {
             if found.is_empty() { println!("no recipe found"); }
             for (n, d, from, how) in found { println!("{n:24} {d:36} {from:22} pisco install {how}"); } }) }
-        "source" => source_cmd(&parse(&args[1..], &[])),
+        "source" => source_cmd(&root, &parse(&args[1..], &[])),
         "list" => list(),
         "push" => { let a = parse(&args[1..], &[]); let (Some(what), Some(to)) = (a.pos.first(), a.pos.get(1)) else { usage() };
             store::resolve_image(what).and_then(|img| registry::push(&img, to)).map(|d| println!("{what}: pushed to {to} ({d})")) }
@@ -215,11 +215,14 @@ fn install_pull(root: &Path, name: &str) -> R<()> {
     Ok(())
 }
 /// `pisco source add <@ns> <git url> | remove <@ns> | list`: the namespaces a name `@ns/app` is looked for in
-fn source_cmd(a: &Args) -> R<()> {
+fn source_cmd(root: &Path, a: &Args) -> R<()> {
     match (a.pos.first().map(|s| s.as_str()), a.pos.get(1), a.pos.get(2)) {
         (Some("add"), Some(ns), Some(url)) => { sources::add(ns, url)?; println!("{ns}: {url} (pisco install {ns}/<app>)"); }
         (Some("remove"), Some(ns), None) => { sources::remove(ns)?; println!("{ns}: removed"); }
-        (Some("list") | None, None, None) => { for (ns, url) in sources::namespaces()? { println!("{ns:16} {url}"); } }
+        (Some("list") | None, None, None) => {
+            let (mine, listed) = (sources::namespaces()?, sources::listed(root)?);
+            for (ns, url) in sources::all_namespaces(root)? { println!("{ns:16} {url}{}", if mine.contains_key(&ns) { if listed.contains_key(&ns) { "  (yours, over the listed one)" } else { "" } } else { "  (listed: sources.toml)" }); }
+        }
         _ => usage(),
     }
     Ok(())

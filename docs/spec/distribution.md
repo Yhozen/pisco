@@ -30,13 +30,29 @@ with its lock and sessions beside it. This repository is one.
 - **The official source** is this repository's `recipes/`: a checkout's, or, for a builder that has none, the
   repository's (`source` in `packaging/registry.toml`) at the tag of the builder's release (`v<version>`). Its recipes are reviewed in the pull request that adds
   them, and are checked by its tests (`tests/run.sh spec`, the lock, the levels in [status.md](../status.md#levels)).
-- **Any other git repository is a third party's.** No one registers it anywhere: a name leads to it directly, as
-  skills.sh names a skill by `owner/repo`, or through a namespace the user gives it, as shadcn's registries do.
+- **Any other git repository is a third party's.** No one needs to register it: a name leads to it directly, as
+  skills.sh names a skill by `owner/repo`, or through a namespace, as shadcn's registries do: one the user gives
+  it, or one listed in this repository's `sources.toml` ([below](#listed-sources)).
 
 A recipe is read at one commit of its source. A builder must record which commit (below) and should let the user
 choose it (`pisco install ... --rev <commit | branch | tag>`). Bases never come from a source: a recipe names one
 (`from`) and the builder's own base is used, so a source can change what an app is made from, but not what runs
 it.
+
+### Listed sources
+
+`sources.toml` at the root of this repository lists third parties' sources by namespace, as shadcn's registry
+directory lists registries:
+
+```toml
+[sources]
+"@ns" = "https://github.com/<owner>/<repository>.git"
+```
+
+A source is listed by a pull request that adds its line. Then `@ns/<app>` leads to it with no `pisco source add`:
+the builder carries the list (`pisco`'s kit does). The user's own namespaces win over listed ones, name by name.
+**Listed is not reviewed.** A listed source is still a third party's. Its recipes are read under the rules below,
+and the builder says whose recipe it is before it uses the user's files. Listing gives a short name, not trust.
 
 ### Third-party recipes
 
@@ -59,7 +75,7 @@ An app is installed by a **name** that leads to a recipe:
 |---|---|
 | `<app>` | `recipes/<app>/` of the official source (a checkout's, or the official repository's at `v<version>`) |
 | `<owner>/<repo>/<app>` | `recipes/<app>/` of `https://github.com/<owner>/<repo>` |
-| `@<ns>/<app>` | `recipes/<app>/` of the git repository the user named `@<ns>` (`pisco source add @<ns> <git url>`) |
+| `@<ns>/<app>` | `recipes/<app>/` of the git repository the user named `@<ns>` (`pisco source add @<ns> <git url>`), or else the one `sources.toml` lists as `@<ns>` ([listed sources](#listed-sources)) |
 | `<git url>#<app>` | `recipes/<app>/` of any git repository |
 | a folder | the recipe in that folder (`recipe.toml`) |
 

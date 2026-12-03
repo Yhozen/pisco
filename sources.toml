@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# sources.toml: the listed recipe sources (docs/spec/distribution.md#listed-sources), as shadcn's registry directory
+# lists registries. Each is a namespace and a git repository with a recipes/ folder:
+#
+#   "@ns" = "https://github.com/<owner>/<repository>.git"
+#
+# so that `pisco install @ns/<app>` finds it with no `pisco source add`. A source is added here by a pull request
+# (one line, in the order of the names). Listed is not reviewed: a listed source's recipes are a third party's, and
+# pisco treats them so (a third party's recipe may not run a script, and pisco says whose it is before it uses the
+# user's files). The kit carries this file; a user's own $PISCO_HOME/sources.toml wins over it, name by name.
+[sources]

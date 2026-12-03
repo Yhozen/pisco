@@ -4,7 +4,8 @@
 //                           git repository's at the tag of this pisco's release: packaging/registry.toml)
 //   <folder>                a recipe's folder
 //   owner/repo/tag          recipes/tag/ of github.com/owner/repo (as skills.sh names a skill)
-//   @ns/tag                 recipes/tag/ of the git repository `pisco source add @ns <url>` named (as shadcn's registries)
+//   @ns/tag                 recipes/tag/ of the git repository `pisco source add @ns <url>` named, or that this
+//                           repository's sources.toml lists (as shadcn's registry directory): the user's wins
 //   <git url>#tag           recipes/tag/ of any git repository
 // A git source is fetched (one commit, shallow, only its recipes/) into $PISCO_HOME/sources/, and the commit is what the app records.
 // A recipe from a source other than the official one is a third party's: no one here has read it, so it may not
@@ -18,16 +19,26 @@ use std::process::Command;
 pub struct Resolved { pub dir: PathBuf, pub source: String, pub third_party: bool }
 
 fn sources_file() -> PathBuf { store::home().join("sources.toml") }
-/// The namespaces `pisco source add` named: `@ns` -> a git URL
-pub fn namespaces() -> R<BTreeMap<String, String>> {
-    let f = sources_file();
-    let Ok(text) = std::fs::read_to_string(&f) else { return Ok(BTreeMap::new()) };
+fn read_namespaces(f: &Path) -> R<BTreeMap<String, String>> {
+    let Ok(text) = std::fs::read_to_string(f) else { return Ok(BTreeMap::new()) };
     let t: toml::Table = toml::from_str(&text).map_err(|e| format!("{}: {e}", f.display()))?;
     let mut out = BTreeMap::new();
     for (k, v) in t.get("sources").and_then(|v| v.as_table()).into_iter().flatten() {
-        out.insert(k.clone(), v.as_str().ok_or(format!("{}: sources.{k}: a git URL", f.display()))?.to_string());
+        check_ns(k).map_err(|e| format!("{}: {e}", f.display()))?;
+        let url = v.as_str().filter(|u| !u.is_empty()).ok_or(format!("{}: sources.{k}: a git URL", f.display()))?;
+        out.insert(k.clone(), url.to_string());
     }
     Ok(out)
+}
+/// The namespaces `pisco source add` named: `@ns` -> a git URL (the user's own, $PISCO_HOME/sources.toml)
+pub fn namespaces() -> R<BTreeMap<String, String>> { read_namespaces(&sources_file()) }
+/// The listed sources: sources.toml of the checkout or the kit (docs/spec/distribution.md#listed-sources)
+pub fn listed(root: &Path) -> R<BTreeMap<String, String>> { read_namespaces(&root.join("sources.toml")) }
+/// Every namespace a name `@ns/app` may lead to: the listed ones, and the user's, which win name by name
+pub fn all_namespaces(root: &Path) -> R<BTreeMap<String, String>> {
+    let mut n = listed(root)?;
+    n.extend(namespaces()?);
+    Ok(n)
 }
 fn save_namespaces(n: &BTreeMap<String, String>) -> R<()> {
     let mut s = String::from("# the recipe sources `pisco source add` named (docs/spec/distribution.md#sources)\n[sources]\n");
@@ -98,7 +109,7 @@ pub fn resolve(root: &Path, what: &str, rev: Option<&str>) -> R<Resolved> {
     if let Some(rest) = what.strip_prefix('@') {
         let (ns, app) = rest.split_once('/').ok_or(format!("{what}: @<namespace>/<app>"))?;
         let ns = format!("@{ns}");
-        let url = namespaces()?.get(&ns).cloned().ok_or(format!("{ns}: no such source (pisco source add {ns} <git url>)"))?;
+        let url = all_namespaces(root)?.get(&ns).cloned().ok_or(format!("{ns}: no such source: not listed (sources.toml), and not one of yours (pisco source add {ns} <git url>)"))?;
         return git(&url, app);
     }
     let parts: Vec<&str> = what.split('/').collect();
@@ -153,7 +164,7 @@ pub fn search(root: &Path, words: &[String]) -> R<Vec<(String, String, String, S
         }
     };
     match official_recipes(root) { Ok((dir, _)) => scan(&dir, &|n| n.to_string()), Err(e) => eprintln!("pisco: {e}") }
-    for (ns, url) in namespaces()? {
+    for (ns, url) in all_namespaces(root)? {
         match fetch(&url, None) { Ok((dir, _)) => scan(&dir.join("recipes"), &|n| format!("{ns}/{n}")), Err(e) => eprintln!("pisco: {ns}: {e}") }
     }
     Ok(found)

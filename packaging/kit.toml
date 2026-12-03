@@ -17,6 +17,7 @@ files = [
   "tools/run-chrome.mjs",      # pisco run --chrome
   "tools/serve.mjs",
   "packaging/registry.toml",   # where the official images and recipes are
+  "sources.toml",              # the listed recipe sources (@ns)
   "packaging/toolchain.lock",  # the compiler and the extractors, by URL and sha256: fetched when a build first needs them
   "LICENSE", "LICENSES", "LICENSING.md", "THIRD_PARTY.md",
 ]

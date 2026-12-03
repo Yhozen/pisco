@@ -190,8 +190,9 @@ recipe's folder. An official app whose inputs are all `built_by` is pulled
 ([spec/distribution.md](spec/distribution.md#installing-an-app)): always without a checkout, and in one with
 `--pull`; any other app is built on this machine. Without a checkout the official recipes are this repository's at
 the tag of `pisco`'s release (`packaging/registry.toml`; `PISCO_OFFICIAL_SOURCE` says another git repository),
-fetched as any git source: one commit, only its `recipes/`. `pisco search [words]` looks in the official source and
-every `@ns`. The store is `$PISCO_HOME`
+fetched as any git source: one commit, only its `recipes/`. `@ns` is the user's (`pisco source add`) or one the
+repository's `sources.toml` lists, which the kit carries ([spec/distribution.md](spec/distribution.md#listed-sources);
+`pisco source list` marks those). `pisco search [words]` looks in the official source and every `@ns`. The store is `$PISCO_HOME`
 (`~/.pisco`):
 
 ```
@@ -202,7 +203,7 @@ tmp/                    an install builds here, then moves the app into apps/ by
 inputs/sha256/<sha256>  each pinned file input an install was given or fetched (a hard link when it can be), so
                         installing again needs no --input; removing an app leaves them (they are the user's files)
 sources/                one checkout of each git source, at the commit last installed from
-sources.toml            the namespaces: @ns = "<git url>"
+sources.toml            the user's namespaces: @ns = "<git url>" (over the listed ones of the repository's sources.toml)
 kit/<version>/          pisco's files, without a checkout (packaging/install.sh)
 toolchain/              the compiler and the extractors, fetched when a build first needs them
 cache/                  the build's cache, without a checkout

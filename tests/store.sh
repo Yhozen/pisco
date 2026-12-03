@@ -32,6 +32,9 @@
 #      image (<images>/hello32:<version>: here the test registry) and fetches no toolchain; the official recipes are
 #      a git repository at the tag v<version> (here one made by the test: PISCO_OFFICIAL_SOURCE), which `pisco
 #      search` reads too. In the checkout, --pull pulls; --pull of an app made from other files is refused
+#  11. listed sources: the kit's sources.toml lists @listed (section 4's repository), and with an empty PISCO_HOME
+#      `pisco install @listed/hello-third` finds it with no `pisco source add`, as a third party's; the user's own
+#      sources.toml wins over the listed one
 # Needs hello's 32-bit build (tests/run.sh build).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
@@ -231,7 +234,19 @@ PISCO_REGISTRY_TOKEN=secret $kitpisco push $K/elsewhere/out/images/hello32 $PISC
   echo "$out" | grep -q "it is built" || echo "FAIL: --pull of tag refused, but not saying why: $out"
 ) > $K/fails.txt 2>&1; [ -s $K/fails.txt ] && { cat $K/fails.txt; fail=1; }
 kill $reg 2> /dev/null; unset PISCO_REGISTRY PISCO_OFFICIAL_SOURCE
+
+# 11. listed sources: the kit's sources.toml, and the user's over it
+printf '"@listed" = "file://%s"\n' $repo >> $PISCO_HOME/kit/0.2.0/sources.toml
+( export PISCO_HOME=$K/listed
+  $kitpisco source list | grep -q "^@listed .*(listed" || echo "FAIL: pisco source list does not show the listed source: $($kitpisco source list 2>&1)"
+  $kitpisco install @listed/hello-third --input program=$exe > $K/listed.log 2>&1 || echo "FAIL: pisco install @listed/hello-third: $(tail -2 $K/listed.log)"
+  grep -q "third party" $K/listed.log || echo "FAIL: a listed source's recipe was not said to be a third party's"
+  grep -q "git:file://$repo#hello-third@" $PISCO_HOME/apps/hello-third/index.json 2> /dev/null || echo "FAIL: the listed app does not record its source"
+  printf '[sources]\n"@listed" = "file://%s"\n' $K/official > $PISCO_HOME/sources.toml
+  out=$($kitpisco install @listed/hello-third --input program=$exe 2>&1) && echo "FAIL: the user's own @listed did not win over the listed one"
+  echo "$out" | grep -q "no recipes/hello-third" || echo "FAIL: the user's @listed: not the message expected: $out"
+) > $K/fails.txt 2>&1; [ -s $K/fails.txt ] && { cat $K/fails.txt; fail=1; }
 [ $fail = 0 ] && rm -rf $K
 
-[ $fail = 0 ] && echo "the store: installed by name, run from another folder, a base's layer shared by two apps, removed without what the other uses; a third party's recipe by URL, @ns and owner/repo, and what it may not do refused; inputs kept, and fetched from a url; pushed to a registry and pulled back, and the user's files never; a network only to an app that asks; a kit, installed as a release, builds and runs hello32 with no checkout, fetching wasi-sdk by its sha256 and refusing it with a byte changed; the official image pulled with no checkout and no toolchain"
+[ $fail = 0 ] && echo "the store: installed by name, run from another folder, a base's layer shared by two apps, removed without what the other uses; a third party's recipe by URL, @ns and owner/repo, and what it may not do refused; inputs kept, and fetched from a url; pushed to a registry and pulled back, and the user's files never; a network only to an app that asks; a kit, installed as a release, builds and runs hello32 with no checkout, fetching wasi-sdk by its sha256 and refusing it with a byte changed; the official image pulled with no checkout and no toolchain; a listed source by @ns, the user's own over it"
 exit $fail
