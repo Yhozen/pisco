@@ -288,7 +288,7 @@ The official images ([spec/distribution.md](spec/distribution.md#the-official-im
 `.github/workflows/publish.yml` when a release is published: one job per app of `tools/publish.sh --list`, each
 making the app's inputs (the script its recipe's `built_by` names), building it, **running it once** (what it prints
 must be what the app is known to print: the hellos' checks, fastfetch's and neofetch's recorded output, a cow,
-Doom's timedemo, Linux as far as `/init`; an image that does not run is not pushed), pushing `:<version>` and
+Doom's timedemo; an image that does not run is not pushed), pushing `:<version>` and
 `:latest` and pulling it back into an empty store. One image is published again by hand:
 `gh workflow run publish.yml -f dry_run=false -f apps=<app>`. By hand it is a dry run by default, and so it is on a pull request: the same
 builds, pushed to `tests/registry.mjs` inside the job. `tools/publish.sh <app>` does one app on any machine
