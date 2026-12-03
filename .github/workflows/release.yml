@@ -21,8 +21,8 @@ jobs:
         include:
           - { os: linux, cpu: x86_64, runner: ubuntu-24.04, target: x86_64-unknown-linux-musl }
           - { os: linux, cpu: arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
-          - { os: macos, cpu: arm64, runner: macos-14, target: aarch64-apple-darwin }
-          - { os: macos, cpu: x86_64, runner: macos-14, target: x86_64-apple-darwin }
+          - { os: macos, cpu: arm64, runner: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos, cpu: x86_64, runner: macos-latest, target: x86_64-apple-darwin }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -32,7 +32,7 @@ jobs:
       - name: the programs say their version
         run: |
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)
-          # (x86-64 macOS is built on an arm64 runner: run under Rosetta when it is there)
+          # (x86-64 macOS is built on an arm64 runner (macos-latest): run under Rosetta when it is there)
           run=target/${{ matrix.target }}/release/pisco; [ "${{ matrix.target }}" = x86_64-apple-darwin ] && run="arch -x86_64 $run"
           if $run --version > version.txt; then cat version.txt; grep -qx "pisco $v" version.txt; else file target/${{ matrix.target }}/release/pisco; fi
           if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$v" ]; then echo "the tag $GITHUB_REF_NAME is not v$v (crates/pisco/Cargo.toml)"; exit 1; fi
