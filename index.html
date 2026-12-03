@@ -16,6 +16,18 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>an experimental pisco that needs no Node <span class="d">2026-12-03</span><span class="tag">PR #112</span></h3>
+<p>An experimental release of <code>pisco</code> runs apps on a machine with no Node: its kit has <code>bin/pisco-host</code>, the Node host
+(<code>web/run-node.mjs</code>) compiled by Bun 1.4.5 into one program, and <code>pisco run</code> uses it.</p>
+<ul>
+<li><b>Highly experimental, and not tested</b>: Bun moves fast, so no test runs an app on this host. What follows was measured once, on 2026-12-03.</li>
+<li><b>Opt-in, beside the stable release</b>: tags <code>v&lt;version&gt;-bun.&lt;n&gt;</code>, published as prereleases. The default <code>install.sh</code> still installs the stable release; <code>install.sh 0.2.0-bun.1</code> installs this one, and the stable <code>install.sh</code> goes back.</li>
+<li><b>The same output as Node</b> that day, byte for byte, on Linux x86-64: hello32, hello64, linux-hello, fastfetch, neofetch, cowsay, Doom's timedemo (7,156 frame hashes) and Narbacular Drop's <code>level1-portals</code> session (the same sound samples). <code>pisco run --chrome</code> works through it too. It starts in about 0.1 s, Node in about 0.23 s.</li>
+<li><b>Not for Linux itself</b> (<code>linux</code>, <code>alpine</code>: <code>base/microvm-x64</code>): Bun 1.4.5 cannot switch its tasks. <code>pisco run</code> says so, and <code>PISCO_HOST=node</code> runs it with Node.</li>
+<li><b>Bigger</b>: each archive grows by about 40 to 50 MB (the host is 89 to 109 MB).</li>
+<li>Nothing is published yet: the owner cuts it (docs/images.md#cutting-a-release).</li>
+</ul>
+
 <h3>pisco open, and a hello32 that runs <span class="d">2026-12-03</span><span class="tag">PR #110</span></h3>
 <p>Three things the first release of <code>pisco</code> 0.2.0 showed, the day it was cut.</p>
 <ul>
