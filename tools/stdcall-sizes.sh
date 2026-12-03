@@ -6,17 +6,27 @@
 # as fmod.dll exports them) needs no library. The C runtime's DLLs export only cdecl functions besides their C++
 # ones (`?name@@...`): a plain name the library lacks (mingw keeps ldexp and others in its own static library) is
 # cdecl too. Names nothing knows are left out: the runtime stops if one is called.
-# The libraries are llvm-mingw's (MINGW); what each DLL exports is cached in out/apis/i686/.
+# The libraries are llvm-mingw's (MINGW); what each DLL exports is cached in out/apis/i686/. A kit has them all
+# already, in apis/i686/ (made by `stdcall-sizes.sh --all <folder>` when the kit is made: packaging/kit.toml), and
+# needs no llvm-mingw.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}; cache=$root/out/apis/i686; mkdir -p "$cache"
+MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}
+exports() { "$MINGW/bin/llvm-nm" "$1" 2>/dev/null | awk '$2 == "T" && $3 !~ /^__imp_/ {s = substr($3, 2); n = split(s, p, "@"); print p[1], (n > 1 ? p[2] : 0)}' | LC_ALL=C sort -u; }
+if [ "${1:-}" = --all ]; then   # every import library's table, into $2
+  [ -d "$MINGW/i686-w64-mingw32/lib" ] || { echo "stdcall-sizes.sh: no llvm-mingw in MINGW=$MINGW" >&2; exit 1; }
+  mkdir -p "$2"; for lib in "$MINGW"/i686-w64-mingw32/lib/lib*.a; do n=${lib##*/lib}; n=${n%.a}; exports "$lib" > "$2/$n.dll"; [ -s "$2/$n.dll" ] || rm "$2/$n.dll"; done
+  exit 0
+fi
+if [ -d "$root/apis/i686" ]; then cache=$root/apis/i686; kit=1; else cache=$root/out/apis/i686; kit=; mkdir -p "$cache"; fi
 names=$(mktemp); trap 'rm -f "$names"' EXIT; sort -u > "$names"
 for dll in $(cut -d! -f1 "$names" | sort -u); do
   lib=$MINGW/i686-w64-mingw32/lib/lib${dll%.dll}.a
-  [ -f "$cache/$dll" ] || { [ -f "$lib" ] && "$MINGW/bin/llvm-nm" "$lib" 2>/dev/null | awk '$2 == "T" && $3 !~ /^__imp_/ {s = substr($3, 2); n = split(s, p, "@"); print p[1], (n > 1 ? p[2] : 0)}' | sort -u > "$cache/$dll" || : > "$cache/$dll"; }
+  [ -f "$cache/$dll" ] || [ -n "$kit" ] || { [ -f "$lib" ] && exports "$lib" > "$cache/$dll" || : > "$cache/$dll"; }
+  tbl=$cache/$dll; [ -f "$tbl" ] || tbl=/dev/null   # (a kit's: no import library of that name)
   awk -v dll="$dll" 'FILENAME == ARGV[1] { size[$1] = $2; next }
     { split($0, a, "!"); if (a[1] != dll) next; n = a[2]
       if (n in size) print $0, size[n]
       else if (match(n, /@[0-9]+$/)) print $0, substr(n, RSTART + 1)
-      else if (dll ~ /^(msvcrt?[0-9]*d?|ucrtbase|api-ms-win-crt-.*)\.dll$/ && n !~ /^\?/) print $0, 0 }' "$cache/$dll" "$names"
+      else if (dll ~ /^(msvcrt?[0-9]*d?|ucrtbase|api-ms-win-crt-.*)\.dll$/ && n !~ /^\?/) print $0, 0 }' "$tbl" "$names"
 done

@@ -18,6 +18,11 @@
 #      into the store, and run. An app made from the user's files is refused: its layers are local-only
 #   7. permissions: SW_NET=1 is refused for hello32, which does not ask for a network, and given to a copy whose
 #      recipe says [permissions] network = true; pisco install says so
+#   8. no checkout (docs/images.md#installing-pisco): a kit made from packaging/kit.toml (pisco kit), packed as a
+#      release's archive and installed by packaging/install.sh into an empty PISCO_HOME outside the repository (an
+#      archive whose sha256 is not SHA256SUMS' is refused). With SW_ROOT unset, its pisco, and a copy of the two
+#      programs elsewhere, run --version and list, and build and run hello32 from a recipe folder: the image is the
+#      one a checkout builds
 # Needs hello's 32-bit build (tests/run.sh build).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
@@ -135,5 +140,32 @@ grep -q "may be given a network" $T/perm.log || bad "pisco install did not say t
 SW_NET=1 $P run hello-again > $T/net.txt 2>&1; grep -q PASS $T/net.txt || bad "SW_NET=1 refused to an app that asks for a network: $(tail -2 $T/net.txt)"
 $P remove hello-third > /dev/null; $P remove hello32 > /dev/null; $P remove hello-pinned > /dev/null; $P remove hello-again > /dev/null
 
-[ $fail = 0 ] && echo "the store: installed by name, run from another folder, a base's layer shared by two apps, removed without what the other uses; a third party's recipe by URL, @ns and owner/repo, and what it may not do refused; inputs kept, and fetched from a url; pushed to a registry and pulled back, and the user's files never; a network only to an app that asks"
+# 8. no checkout: a kit, installed as a release's archive, builds and runs hello32 alone
+K=$(mktemp -d /tmp/pisco-kit.XXXXXX)   # outside the repository: nothing of the checkout may be found from there
+unset SW_ROOT
+$P kit $K/kit > /dev/null || bad "pisco kit"
+rel=$K/rel/download/v0.2.0; mkdir -p $rel && tar -czf $rel/pisco-$(uname -s | sed 's/Linux/linux/;s/Darwin/macos/')-$(uname -m | sed 's/aarch64/arm64/;s/amd64/x86_64/').tar.gz -C $K/kit . && (cd $rel && sha256sum *.tar.gz > SHA256SUMS)
+mkdir -p $K/bad/download/v0.2.0 && cp $rel/*.tar.gz $K/bad/download/v0.2.0/ && sed 's/^[0-9a-f]*/0000000000000000000000000000000000000000000000000000000000000000/' $rel/SHA256SUMS > $K/bad/download/v0.2.0/SHA256SUMS
+PISCO_HOME=$K/refused PISCO_RELEASES=file://$K/bad sh packaging/install.sh 0.2.0 > $K/refused.log 2>&1 && bad "install.sh installed an archive whose sha256 is not SHA256SUMS'"
+grep -q "not installed" $K/refused.log || bad "install.sh refused, but not saying why: $(tail -1 $K/refused.log)"
+[ -e $K/refused/kit/0.2.0 ] && bad "install.sh kept a refused archive"
+export PISCO_HOME=$K/home
+PISCO_RELEASES=file://$K/rel sh packaging/install.sh 0.2.0 > $K/install.log 2>&1 || { cat $K/install.log; bad "packaging/install.sh"; }
+mkdir -p $K/elsewhere/bin $K/elsewhere/recipes/hello32 && cp target/release/pisco target/release/lifter $K/elsewhere/bin/
+sed -e "s|^file = \"../../|file = \"$root/|" recipes/hello32/recipe.toml > $K/elsewhere/recipes/hello32/recipe.toml
+want=$($P build recipes/hello32 --out $T/hello32-checkout 2> /dev/null | tail -1)
+for pisco in $PISCO_HOME/bin/pisco $K/elsewhere/bin/pisco; do
+  ( cd $K/elsewhere
+    $pisco --version | grep -q "pisco 0.2.0" || echo "FAIL: $pisco --version: $($pisco --version 2>&1)"
+    $pisco --version | grep -q "$PISCO_HOME/kit/0.2.0 (a kit)" || echo "FAIL: $pisco does not use the kit: $($pisco --version 2>&1 | tail -1)"
+    $pisco list | grep -q "no app is installed" || echo "FAIL: $pisco list: $($pisco list 2>&1)"
+    rm -rf out; got=$($pisco build recipes/hello32 2> $K/build.log | tail -1)
+    [ "$got" = "$want" ] || echo "FAIL: $pisco: hello32 from the kit is $got, from the checkout $want: $(tail -3 $K/build.log)"
+    $pisco run out/images/hello32 > $K/run.txt 2>&1; grep -q PASS $K/run.txt || echo "FAIL: $pisco run hello32 from the kit: $(tail -2 $K/run.txt)" ) > $K/fails.txt 2>&1
+  [ -s $K/fails.txt ] && { cat $K/fails.txt; fail=1; }
+done
+[ -d $root/out/pisco-cache ] && [ -n "$(ls $PISCO_HOME/cache 2> /dev/null)" ] || bad "a build from the kit did not keep its cache in \$PISCO_HOME/cache"
+[ $fail = 0 ] && rm -rf $K
+
+[ $fail = 0 ] && echo "the store: installed by name, run from another folder, a base's layer shared by two apps, removed without what the other uses; a third party's recipe by URL, @ns and owner/repo, and what it may not do refused; inputs kept, and fetched from a url; pushed to a registry and pulled back, and the user's files never; a network only to an app that asks; a kit, installed as a release, builds and runs hello32 with no checkout"
 exit $fail

@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# packaging/kit.toml: what a kit holds (docs/images.md#the-kit). A kit is what `pisco` needs outside a checkout to
+# build and run apps: a release's archive is one, and packaging/install.sh unpacks it into $PISCO_HOME/kit/<version>.
+# `pisco kit <folder>` makes one from a checkout; tests/store.sh makes one and builds and runs hello32 with it alone.
+schema = 1
+
+# the repository's files, copied as they are (a folder with everything in it)
+files = [
+  "bases",                     # the bases: base.toml and their files
+  "rt",                        # the runtimes' sources, compiled into each app
+  "web",                       # the hosts: Node (web/run-node.mjs) and the page (web/browser)
+  "tools/gen-imports.sh",      # a build: the import table
+  "tools/stdcall-sizes.sh",    # a build: what a 32-bit import removes from the stack (with apis/i686, below)
+  "tools/recipe-gen.py",       # a build: the recipe's CPU and quirks, as C
+  "tools/hlsl-prep.mjs",       # a build with [warmup]: the shaders an app compiles
+  "tools/shader-prep.mjs",
+  "tools/run-chrome.mjs",      # pisco run --chrome
+  "tools/serve.mjs",
+  "LICENSE", "LICENSES", "LICENSING.md", "THIRD_PARTY.md",
+]
+
+# made when the kit is made (pisco kit)
+made = [
+  "bin/pisco",                 # the two programs, for one OS and CPU
+  "bin/lifter",
+  "apis/i686",                 # every 32-bit import library's functions and stdcall sizes (llvm-mingw's), so that a
+                               # build needs no llvm-mingw (tools/stdcall-sizes.sh --all)
+  "kit.json",                  # pisco's version, the lifter's hash (in every lift key), the commit
+]

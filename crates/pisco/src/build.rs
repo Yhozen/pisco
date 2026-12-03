@@ -109,19 +109,8 @@ pub fn tools(root: &Path) -> R<Tools> {
     let clang = wasi.join("bin/clang");
     let v = Command::new(&clang).arg("--version").output().map_err(|e| format!("{}: {e} (tools/setup-toolchain.sh wasi)", clang.display()))?;
     let clang_version = String::from_utf8_lossy(&v.stdout).lines().next().unwrap_or("").to_string();
-    // the lifter: built from its sources first, so that the hash of the sources is the lifter's
-    if std::env::var_os("SW_NO_CARGO").is_none() {
-        let st = Command::new("cargo").args(["build", "-q", "--release", "-p", "pisco-lifter"]).current_dir(root).status().map_err(|e| format!("cargo: {e}"))?;
-        if !st.success() { return Err("cargo build -p pisco-lifter failed".into()); }
-    }
-    let lifter = root.join("target/release/lifter");
-    if !lifter.is_file() { return Err(format!("{}: not built (cargo build --release -p pisco-lifter)", lifter.display())); }
-    let mut h = String::new();
-    let mut files = vec![root.join("crates/lifter/Cargo.toml"), root.join("Cargo.lock")];
-    let mut src: Vec<PathBuf> = io(std::fs::read_dir(root.join("crates/lifter/src")), &root.join("crates/lifter/src"))?.filter_map(|e| e.ok()).map(|e| e.path()).collect();
-    src.sort(); files.extend(src);
-    for f in files { h.push_str(&format!("{} {}\n", f.strip_prefix(root).unwrap().display(), oci::sha256(&io(std::fs::read(&f), &f)?))); }
-    Ok(Tools { root: root.to_path_buf(), clang, clang_version, lifter, lifter_hash: oci::sha256(h.as_bytes()) })
+    let (lifter, lifter_hash) = crate::kit::lifter(root)?;
+    Ok(Tools { root: root.to_path_buf(), clang, clang_version, lifter, lifter_hash })
 }
 pub fn home() -> PathBuf { PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into())) }
 
@@ -593,13 +582,14 @@ fn compile_cached(t: &Tools, cache: &Path, kind: &str, items: Vec<(String, PathB
 // ---- the build ----
 pub fn build(root: &Path, o: &Opts) -> R<()> {
     let start = Instant::now();
+    crate::kit::require(root)?;
     let r = recipe::load_recipe(&o.recipe)?;
     let base = recipe::load_base(root, &r.from)?;
     for l in &r.libraries { if !base.libraries.contains_key(l) { return Err(format!("library {l} is not one of {}'s ({})", base.reference(), base.libraries.keys().cloned().collect::<Vec<_>>().join(", "))); } }
-    let cache = o.cache.clone().unwrap_or(root.join("out/pisco-cache"));
+    let cache = o.cache.clone().unwrap_or(crate::kit::cache(root));
     io(std::fs::create_dir_all(&cache), &cache)?;
     let cache = io(cache.canonicalize(), &cache)?;
-    let out = o.out.clone().unwrap_or(root.join("out/images").join(&r.name));
+    let out = o.out.clone().unwrap_or(crate::kit::images(root).join(&r.name));
     if out.exists() && !oci::is_image(&out) && io(std::fs::read_dir(&out), &out)?.next().is_some() { return Err(format!("{}: not an image, and not empty: not replaced", out.display())); }
     let t = tools(root)?;
     if base.stability == "experimental" { say(&format!("{} is experimental: what its platform page says may change in any pull request (docs/spec/README.md#stability)", base.reference())); }

@@ -11,10 +11,13 @@
 //   pisco census <image | title.exe> [--recipe <recipe dir> | --from base/windows-x86:1 --libraries a,b] [--dll-dir <system32>] [--all]
 //   pisco inspect <image> [--files]
 //   pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]: the runtime files an app of that base links
-// The repository is found from this program's own place (target/release/pisco), or SW_ROOT.
+//   pisco kit <folder> [--bin <folder>]: a kit (packaging/kit.toml) made from this checkout; pisco --version
+// Its files (bases/, rt/, web/, tools) are a checkout's, found from this program's own place (target/release/pisco) or
+// SW_ROOT, or a kit's ($PISCO_HOME/kit/<version>: crates/pisco/src/kit.rs).
 mod build;
 mod census;
 mod installers;
+mod kit;
 mod oci;
 mod recipe;
 mod registry;
@@ -26,15 +29,8 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn root() -> PathBuf {
-    if let Ok(r) = std::env::var("SW_ROOT") { return r.into(); }
-    let is_root = |p: &Path| p.join("bases").is_dir() && p.join("rt").is_dir() && p.join("crates/pisco").is_dir();
-    let starts = [std::env::current_exe().ok(), std::env::current_dir().ok()];
-    for s in starts.into_iter().flatten() { for a in s.ancestors() { if is_root(a) { return a.to_path_buf(); } } }
-    PathBuf::from(".")
-}
 fn usage() -> ! {
-    eprintln!("usage:\n  pisco build <recipe dir> [--input <id>=<path>]... [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir> [--rev <commit>] [--input <id>=<path>]...\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]");
+    eprintln!("usage:\n  pisco --version\n  pisco build <recipe dir> [--input <id>=<path>]... [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir> [--rev <commit>] [--input <id>=<path>]...\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]\n  pisco kit <folder> [--bin <folder>]");
     std::process::exit(2);
 }
 struct Args { pos: Vec<String>, opts: Vec<(String, Option<String>)>, rest: Vec<String> }
@@ -59,8 +55,10 @@ impl Args {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = args.first() else { usage() };
-    let root = root();
+    let root = kit::root();
     let r = match cmd.as_str() {
+        "--version" | "-V" | "version" => { version(&root); Ok(()) }
+        "kit" => { let a = parse(&args[1..], &["bin"]); let Some(out) = a.pos.first() else { usage() }; kit::make(&root, Path::new(out), a.get("bin").as_deref()) }
         "build" => { let a = parse(&args[1..], &["source", "out", "cache", "compare", "with", "input"]); let Some(p) = a.pos.first() else { usage() };
             build::build(&root, &build::Opts { recipe: p.into(), lock: a.flag("lock"), keep_inputs: false, source: a.get("source"), out: a.get("out"), cache: a.get("cache"), compare: a.get("compare"),
                 with: a.opts.iter().filter(|(n, _)| n == "with" || n == "input").filter_map(|(_, v)| v.as_ref()?.split_once('=').map(|(k, p)| (k.to_string(), PathBuf::from(p)))).collect() }) }
@@ -93,9 +91,17 @@ fn main() {
     if let Err(e) = r { eprintln!("pisco: {e}"); std::process::exit(1); }
 }
 
+/// `pisco --version`: its version, the host interface its images are built for, and where its files are
+fn version(root: &Path) {
+    println!("pisco {}", kit::VERSION);
+    println!("host interface {}", oci::ABI);
+    let what = if kit::is_checkout(root) { "a checkout" } else if kit::require(root).is_ok() { "a kit" } else { "missing" };
+    println!("files {} ({what})", root.display());
+}
 /// The image in Node (web/run-node.mjs) or in headless Chrome (tools/run-chrome.mjs): both read it with web/image.mjs
 fn run(root: &Path, a: &Args) -> R<()> {
     let Some(what) = a.pos.first() else { usage() };
+    kit::require(root)?;
     let image = store::resolve_image(what)?;
     let img = oci::open(&image)?;
     // an installed app keeps what it writes in the store (saves/<name>), unless --saves says where
@@ -214,7 +220,7 @@ fn census(root: &Path, a: &Args) -> R<()> {
         // an exe: lifted (with the recipe's builtin DLLs, if one is given) into a folder of its own to read its import table
         let rec = a.get("recipe").map(|r| recipe::load_recipe(&r)).transpose()?;
         let builtin: Vec<String> = rec.as_ref().map(|r| r.dll.keys().cloned().collect()).unwrap_or_default();
-        let tmp = root.join("out/pisco-census"); let _ = std::fs::remove_dir_all(&tmp); std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+        let tmp = kit::cache(root).join("census"); let _ = std::fs::remove_dir_all(&tmp); std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
         let t = build::tools(root)?;
         // --dll-dir <folder>: DLLs it imports from the system's folder (an image's C:\WINDOWS\system32) are lifted with it
         let dll_dir = a.get("dll-dir").map(|d| format!("{}=c:/WINDOWS/system32", d.canonicalize().unwrap_or(d.clone()).display()));

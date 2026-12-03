@@ -129,6 +129,39 @@ sources (`rt/*.c`, `rt/windows-x86/*.c` less the libraries'), their optimisation
 sources. `pisco build` refuses an app that imports from a library its recipe does not name, and says which ones it
 needs (`pisco census <exe>`); it says so when a base is experimental.
 
+## Installing pisco
+
+Without a checkout, `pisco` is one archive per OS and CPU (Linux and macOS, x86-64 and arm64) in this repository's
+GitHub releases, made by `.github/workflows/release.yml` on a tag `v<version>`:
+
+```sh
+curl -fsSL https://github.com/Yhozen/pisco/releases/latest/download/install.sh | sh   # or: sh packaging/install.sh [version]
+export PATH="$HOME/.pisco/bin:$PATH"
+pisco --version
+```
+
+`packaging/install.sh` fetches the archive for this machine and the release's `SHA256SUMS`, refuses the archive if
+its sha256 is not the one listed, unpacks it into `$PISCO_HOME/kit/<version>` and links `$PISCO_HOME/bin/pisco` to
+its program. What the machine needs besides:
+
+| To | Needs |
+|---|---|
+| run an app (`pisco run`) | Node 24 (`--chrome`: Google Chrome too) |
+| build one (`pisco build`, `pisco install` of an app that is built here) | bash and Python 3 (the import table, the recipe's CPU); curl and tar; the compiler, wasi-sdk (`WASI_SDK`, or `tools/setup-toolchain.sh wasi`) |
+| take a recipe from a git source | git |
+
+### The kit
+
+What `pisco` reads besides its recipe and inputs (the bases, the runtimes' sources, the hosts, the scripts a build
+runs) is a checkout's, or a **kit**'s: the files `packaging/kit.toml` lists, copied from a checkout by
+`pisco kit <folder> [--bin <folder>]`, with `bin/pisco`, `bin/lifter`, `apis/i686` (the 32-bit import libraries'
+functions, so that no llvm-mingw is needed) and `kit.json` (the version, and the lifter's hash, which every lift
+key holds). A release's archive is one kit. `pisco` uses, in order: `SW_ROOT`; the checkout it is in
+(`target/release/pisco`); the kit it is in (`<kit>/bin/pisco`); the checkout of the current folder;
+`$PISCO_HOME/kit/<its version>`. `pisco --version` says which. Outside a checkout there is no `cargo`: the lifter is
+the kit's, its cache is `$PISCO_HOME/cache`, and `pisco build` writes `out/images/<name>` in the current folder. A
+build from a kit makes the image a checkout of the same commit makes, to the byte (`tests/store.sh`).
+
 ## The store
 
 `pisco install <recipe>` builds an app into the store, and `pisco run <name>` runs it from any folder; `pisco list`
