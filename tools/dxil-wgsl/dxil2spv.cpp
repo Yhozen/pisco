@@ -5,6 +5,7 @@
 // Vertex inputs keep their signature row as location; the JSON lists them by semantic for the input layout.
 // D3D's SV_VertexID / SV_InstanceID do not count the base vertex / instance; WebGPU's indices do and WGSL
 // has no builtin for the base, so the base is taken as 0 (exact for draws that start at 0).
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
