@@ -202,6 +202,8 @@ PISCO_REGISTRY_TOKEN=secret $kitpisco push $K/elsewhere/out/images/hello32 $PISC
   $kitpisco run hello32 > $K/run.txt 2>&1; grep -q PASS $K/run.txt || echo "FAIL: the pulled hello32 does not run: $(tail -2 $K/run.txt)"
   grep -q "oci:$PISCO_REGISTRY/hello32:0.2.0@sha256:" $PISCO_HOME/apps/hello32/index.json || echo "FAIL: the pulled hello32 does not say where it came from"
   [ -z "$(ls -A $PISCO_HOME/toolchain 2> /dev/null)" ] || echo "FAIL: installing a pulled app fetched a toolchain: $(ls $PISCO_HOME/toolchain)"
+  out=$($kitpisco install simple-pbr 2>&1) && echo "FAIL: an unpublished app was installed with no checkout"
+  echo "$out" | grep -q "not published" || echo "FAIL: an unpublished app: not saying why: $out"
   $kitpisco search fetch > $K/search.txt 2>&1; grep -q "^fastfetch .*pisco install fastfetch" $K/search.txt || echo "FAIL: pisco search with no checkout: $(cat $K/search.txt)"
 ) > $K/fails.txt 2>&1; [ -s $K/fails.txt ] && { cat $K/fails.txt; fail=1; }
 ( export PISCO_HOME=$K/checkout-home

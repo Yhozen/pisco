@@ -202,6 +202,7 @@ fn install(root: &Path, a: &Args) -> R<()> {
 /// An official image pulled into the store: <images>/<name>:<version>, the one this pisco's release published
 fn install_pull(root: &Path, name: &str) -> R<()> {
     let o = kit::official(root)?;
+    if let Some(why) = o.unpublished.get(name) { return Err(format!("{name}: made only from this repository's sources, but not published ({why}): it is built in a checkout of the repository (pisco install {name} there)")); }
     let from = format!("{}/{name}:{}", o.images, kit::VERSION);
     build::say(&format!("{name}: made only from this repository's sources: pulling the official image {from}"));
     let (dir, title, digest) = registry::pull(&from).map_err(|e| format!("{e} (the official image of {name} for pisco {}: tools/publish.sh pushes it)", kit::VERSION))?;
