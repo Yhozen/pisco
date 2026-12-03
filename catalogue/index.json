@@ -1,0 +1,520 @@
+{
+ "schema": 1,
+ "pisco": "0.2.0",
+ "images": "ghcr.io/yhozen/pisco",
+ "apps": [
+  {
+   "name": "alpine",
+   "app": "alpine",
+   "source": "official",
+   "display_name": "Alpine 3.24.4, a container",
+   "version": "3.24.4",
+   "base": "base/microvm-x64:1",
+   "platform": "microvm-x64",
+   "needs": "checkout",
+   "image": null,
+   "unpublished": "its root is Alpine's packages from Docker Hub, not built from this repository's sources; and its build is the kernel's, then a run of every workload to lift what it runs (docs/research/tabc-poc.md)",
+   "level": null,
+   "inputs": [
+    {
+     "id": "root",
+     "kind": "folder",
+     "file": "../../out/tabc-poc/root",
+     "how": "built",
+     "sha256": null,
+     "unpinned": null,
+     "url": [],
+     "size": null,
+     "where": null
+    }
+   ],
+   "install": "pisco install alpine (in a checkout of the repository)"
+  },
+  {
+   "name": "alpine-k",
+   "app": "alpine-k",
+   "source": "official",
+   "display_name": "Alpine 3.24.4, the benchmark in the kernel's module",
+   "version": "3.24.4",
+   "base": "base/microvm-x64:1",
+   "platform": "microvm-x64",
+   "needs": "checkout",
+   "image": null,
+   "unpublished": "as alpine",
+   "level": null,
+   "inputs": [
+    {
+     "id": "root",
+     "kind": "folder",
+     "file": "../../out/tabc-poc/root-k",
+     "how": "built",
+     "sha256": null,
+     "unpinned": null,
+     "url": [],
+     "size": null,
+     "where": null
+    }
+   ],
+   "install": "pisco install alpine-k (in a checkout of the repository)"
+  },
+  {
+   "name": "cowsay",
+   "app": "cowsay",
+   "source": "official",
+   "display_name": "cowsay",
+   "version": "3.8.4",
+   "base": "base/linux-x64:1",
+   "platform": "linux-x64",
+   "needs": "pull",
+   "image": "ghcr.io/yhozen/pisco/cowsay:0.2.0",
+   "unpublished": null,
+   "level": "starts",
+   "inputs": [
+    {
+     "id": "root",
+     "kind": "folder",
+     "file": "../../out/cowsay/root",
+     "how": "built",
+     "sha256": null,
+     "unpinned": null,
+     "url": [],
+     "size": null,
+     "where": null
+    }
+   ],
+   "install": "pisco install cowsay"
+  },
+  {
+   "name": "desire",
+   "app": "desire",
+   "source": "official",
+   "display_name": "DESI:Re",
+   "version": "0.1",
+   "base": "base/windows-x64:1",
+   "platform": "windows-x64",
+   "needs": "yours",
+   "image": null,
+   "unpublished": null,
+   "level": "plays",
+   "inputs": [
+    {
+     "id": "download",
+     "kind": "file",
+     "file": "DESI-Re-v0.1-Windows-x64.zip",
+     "how": "yours",
+     "sha256": [
+      "98e6f722bdf5d6395e61742b45d2600cf2d2689ef79da3a1c79096cf8d7ff634"
+     ],
+     "unpinned": null,
+     "url": [],
+     "size": null,
+     "where": "https://satokundayo.itch.io/desire (free): DESI-Re-v0.1-Windows-x64.zip"
+    },
+    {
+     "id": "redist",
+     "kind": "folder",
+     "file": "REDIST",
+     "how": "yours",
+     "sha256": null,
+     "unpinned": "Microsoft's x64 C++ redistributable, 14.38 or later: any version of it",
+     "url": [],
+     "size": null,
+     "where": "the user's copy: pisco build --input redist=<folder> (or the environment variable REDIST)"
+    }
+   ],
+   "install": "pisco install desire --input download=<DESI-Re-v0.1-Windows-x64.zip> --input redist=<folder>"
+  },
+  {
+   "name": "doom",
+   "app": "doom",
+   "source": "official",
+   "display_name": "Doom (doomgeneric with Freedoom)",
+   "version": null,
+   "base": "base/xbox-series:1",
+   "platform": "xbox-series",
+   "needs": "pull",
+   "image": "ghcr.io/yhozen/pisco/doom:0.2.0",
+   "unpublished": null,
+   "level": "plays (its timedemo, frame by frame)",
+   "inputs": [
+    {
+     "id": "root",
+     "kind": "folder",
+     "file": "../../out/doom/game",
+     "how": "built",
+     "sha256": null,
+     "unpinned": null,
+     "url": [],
+     "size": null,
+     "where": null
+    }
+   ],
+   "install": "pisco install doom"
+  },
+  {
+   "name": "fastfetch",
+   "app": "fastfetch",
+   "source": "official",
+   "display_name": "fastfetch",
+   "version": "2.71.0",
+   "base": "base/linux-x64:1",
+   "platform": "linux-x64",
+   "needs": "pull",
+   "image": "ghcr.io/yhozen/pisco/fastfetch:0.2.0",
+   "unpublished": null,
+   "level": "starts",
+   "inputs": [
+    {
+     "id": "program",
+     "kind": "file",
+     "file": "../../out/fastfetch/fastfetch",
+     "how": "built",
+     "sha256": null,
+     "unpinned": null,
+     "url": [],
+     "size": null,
+     "where": null
+    }
+   ],
+   "install": "pisco install fastfetch"
+  },
+  {
+   "name": "hello32",
+   "app": "hello32",
+   "source": "official",
+   "display_name": "hello, 32-bit",
+   "version": null,
+   "base": "base/windows-x86:1",
+   "platform": "windows-x86",
+   "needs": "pull",
+   "image": "ghcr.io/yhozen/pisco/hello32:0.2.0",
+   "unpublished": null,
+   "level": "starts",
+   "inputs": [
+    {
+     "id": "program",
+     "kind": "file",
+     "file": "../../fixtures/hello/target/i686-pc-windows-msvc/release/hello.exe",
+     "how": "built",
+     "sha256": null,
+     "unpinned": null,
+     "url": [],
+     "size": null,
+     "where": null
+    }
+   ],
+   "install": "pisco install hello32"
+  },
+  {
+   "name": "hello64",
+   "app": "hello64",
+   "source": "official",
+   "display_name": "hello, 64-bit",
+   "version": null,
+   "base": "base/windows-x64:1",
+   "platform": "windows-x64",
+   "needs": "pull",
+   "image": "ghcr.io/yhozen/pisco/hello64:0.2.0",
+   "unpublished": null,
+   "level": "starts",
+   "inputs": [
+    {
+     "id": "program",
+     "kind": "file",
+     "file": "../../fixtures/hello/target/x86_64-pc-windows-msvc/release/hello.exe",
+     "how": "built",
+     "sha256": null,
+     "unpinned": null,
+     "url": [],
+     "size": null,
+     "where": null
+    }
+   ],
+   "install": "pisco install hello64"
+  },
+  {
+   "name": "linux",
+   "app": "linux",
+   "source": "official",
+   "display_name": "Linux",
+   "version": "6.18.65",
+   "base": "base/microvm-x64:1",
+   "platform": "microvm-x64",
+   "needs": "pull",
+   "image": "ghcr.io/yhozen/pisco/linux:0.2.0",
+   "unpublished": null,
+   "level": "starts (`/init`'s programs)",
+   "inputs": [
+    {
+     "id": "root",
+     "kind": "folder",
+     "file": "../../out/linux/root",
+     "how": "built",
+     "sha256": null,
+     "unpinned": null,
+     "url": [],
+     "size": null,
+     "where": null
+    }
+   ],
+   "install": "pisco install linux"
+  },
+  {
+   "name": "linux-hello",
+   "app": "linux-hello",
+   "source": "official",
+   "display_name": "hello, for Linux",
+   "version": null,
+   "base": "base/linux-x64:1",
+   "platform": "linux-x64",
+   "needs": "pull",
+   "image": "ghcr.io/yhozen/pisco/linux-hello:0.2.0",
+   "unpublished": null,
+   "level": "starts",
+   "inputs": [
+    {
+     "id": "program",
+     "kind": "file",
+     "file": "../../out/linux-hello/hello",
+     "how": "built",
+     "sha256": null,
+     "unpinned": null,
+     "url": [],
+     "size": null,
+     "where": null
+    }
+   ],
+   "install": "pisco install linux-hello"
+  },
+  {
+   "name": "mohaa",
+   "app": "mohaa",
+   "source": "official",
+   "display_name": "Medal of Honor: Allied Assault (single-player demo)",
+   "version": null,
+   "base": "base/windows-x86:1",
+   "platform": "windows-x86",
+   "needs": "yours",
+   "image": null,
+   "unpublished": null,
+   "level": "plays (menus and the level)",
+   "inputs": [
+    {
+     "id": "installer",
+     "kind": "file",
+     "file": "mohaaspdemo.zip",
+     "how": "yours",
+     "sha256": [
+      "236e23d9bcf07ac9a6b5a862a4b6f25f5566ceeab4072278b54407e9ffc22197"
+     ],
+     "unpinned": null,
+     "url": [],
+     "size": null,
+     "where": "the demo's download, mohaaspdemo.zip (docs/mohaa.md)"
+    }
+   ],
+   "install": "pisco install mohaa --input installer=<mohaaspdemo.zip>"
+  },
+  {
+   "name": "montezumas-revenge-2600",
+   "app": "montezumas-revenge-2600",
+   "source": "official",
+   "display_name": "Montezuma's Revenge (Atari 2600)",
+   "version": null,
+   "base": "base/atari-2600:1",
+   "platform": "atari-2600",
+   "needs": "yours",
+   "image": null,
+   "unpublished": null,
+   "level": "plays (its session and two games, RAM and picture at every frame)",
+   "inputs": [
+    {
+     "id": "rom",
+     "kind": "file",
+     "file": "montezuma_revenge.bin",
+     "how": "yours",
+     "sha256": [
+      "69d363a747549817599cace65572700dab9ea33f3a5f91979454fdfbeaa837c0"
+     ],
+     "unpinned": null,
+     "url": [],
+     "size": null,
+     "where": "Farama's ale-py 0.12.1 (pip install ale-py==0.12.1): ale_py/roms/montezuma_revenge.bin in its wheel"
+    }
+   ],
+   "install": "pisco install montezumas-revenge-2600 --input rom=<montezuma_revenge.bin>"
+  },
+  {
+   "name": "montezumas-revenge-800xl",
+   "app": "montezumas-revenge-800xl",
+   "source": "official",
+   "display_name": "Montezuma's Revenge (Atari 800XL)",
+   "version": null,
+   "base": "base/atari-800xl:1",
+   "platform": "atari-800xl",
+   "needs": "yours",
+   "image": null,
+   "unpublished": null,
+   "level": "starts (its session to its end; 19 of its 595 pictures atari800's)",
+   "inputs": [
+    {
+     "id": "rom",
+     "kind": "file",
+     "file": "montezuma.rom",
+     "how": "yours",
+     "sha256": [
+      "4e8218eb3c4be50493e6630a737956806490d1678653c4fce0e00961d7a3170d"
+     ],
+     "unpinned": null,
+     "url": [],
+     "size": null,
+     "where": "atarimania.com's dump of the cartridge: \"Montezuma's Revenge.rom\" in Montezuma_s_Revenge_Parker_Brothers.zip (https://www.atarimania.com/games/atari-400-800-xl-xe-games-montezuma-s-revenge-6762)"
+    }
+   ],
+   "install": "pisco install montezumas-revenge-800xl --input rom=<montezuma.rom>"
+  },
+  {
+   "name": "narbacular-drop",
+   "app": "narbacular-drop",
+   "source": "official",
+   "display_name": "Narbacular Drop",
+   "version": null,
+   "base": "base/windows-x86:1",
+   "platform": "windows-x86",
+   "needs": "publisher",
+   "image": null,
+   "unpublished": null,
+   "level": "plays",
+   "inputs": [
+    {
+     "id": "installer",
+     "kind": "file",
+     "file": "narbacular_drop_setup.exe",
+     "how": "publisher",
+     "sha256": [
+      "0966948f956c5e9362d465e749a70dbfd2be1baadd7104e67b257d73248d7121"
+     ],
+     "unpinned": null,
+     "url": [
+      "http://downloads.digipen.edu/arcade/downloads/047/narbacular_drop_setup.exe"
+     ],
+     "size": 26853453,
+     "where": "DigiPen's download of the game, narbacular_drop_setup.exe, on its showcase page: https://www.digipen.edu/showcase/student-games/narbacular-drop"
+    }
+   ],
+   "install": "pisco install narbacular-drop"
+  },
+  {
+   "name": "neofetch",
+   "app": "neofetch",
+   "source": "official",
+   "display_name": "neofetch",
+   "version": "7.1.0",
+   "base": "base/linux-x64:1",
+   "platform": "linux-x64",
+   "needs": "pull",
+   "image": "ghcr.io/yhozen/pisco/neofetch:0.2.0",
+   "unpublished": null,
+   "level": "starts",
+   "inputs": [
+    {
+     "id": "root",
+     "kind": "folder",
+     "file": "../../out/neofetch/root",
+     "how": "built",
+     "sha256": null,
+     "unpinned": null,
+     "url": [],
+     "size": null,
+     "where": null
+    }
+   ],
+   "install": "pisco install neofetch"
+  },
+  {
+   "name": "simple-pbr",
+   "app": "simple-pbr",
+   "source": "official",
+   "display_name": "SimplePBR (Microsoft's Xbox-GDK-Samples)",
+   "version": null,
+   "base": "base/windows-x64:1",
+   "platform": "windows-x64",
+   "needs": "checkout",
+   "image": null,
+   "unpublished": "as simple-triangle-desktop: Microsoft's DLLs in its folder, Microsoft's SDKs to build it",
+   "level": "starts",
+   "inputs": [
+    {
+     "id": "root",
+     "kind": "folder",
+     "file": "../../out/pbr-game",
+     "how": "built",
+     "sha256": null,
+     "unpinned": null,
+     "url": [],
+     "size": null,
+     "where": null
+    }
+   ],
+   "install": "pisco install simple-pbr (in a checkout of the repository)"
+  },
+  {
+   "name": "simple-triangle-desktop",
+   "app": "simple-triangle-desktop",
+   "source": "official",
+   "display_name": "SimpleTriangleDesktop (Microsoft's Xbox-GDK-Samples)",
+   "version": null,
+   "base": "base/windows-x64:1",
+   "platform": "windows-x64",
+   "needs": "checkout",
+   "image": null,
+   "unpublished": "its folder holds Microsoft's DLLs (the C++ runtime and the GDK's), not made from this repository's sources, and its build needs Microsoft's SDKs (xwin, the GDK's NuGet package) on the runner",
+   "level": "starts",
+   "inputs": [
+    {
+     "id": "root",
+     "kind": "folder",
+     "file": "../../out/st-game/local",
+     "how": "built",
+     "sha256": null,
+     "unpinned": null,
+     "url": [],
+     "size": null,
+     "where": null
+    }
+   ],
+   "install": "pisco install simple-triangle-desktop (in a checkout of the repository)"
+  },
+  {
+   "name": "tag",
+   "app": "tag",
+   "source": "official",
+   "display_name": "Tag: The Power of Paint",
+   "version": null,
+   "base": "base/windows-x86:1",
+   "platform": "windows-x86",
+   "needs": "publisher",
+   "image": null,
+   "unpublished": null,
+   "level": "plays (into level 2)",
+   "inputs": [
+    {
+     "id": "installer",
+     "kind": "file",
+     "file": "Tag_setup.exe",
+     "how": "publisher",
+     "sha256": [
+      "bb69d916e788c6a658e4b75e945efd6960ce4ddef1f5cc0ce6db86efccbe8113"
+     ],
+     "unpinned": null,
+     "url": [
+      "http://downloads.digipen.edu/arcade/downloads/043/Tag_setup.exe"
+     ],
+     "size": 58215165,
+     "where": "DigiPen's download of the game, Tag_setup.exe, on its showcase page: https://www.digipen.edu/showcase/student-games/tag-the-power-of-paint"
+    }
+   ],
+   "install": "pisco install tag"
+  }
+ ]
+}

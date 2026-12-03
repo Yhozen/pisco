@@ -1,0 +1,94 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- made by tools/catalogue.mjs; index.json beside it is the same list for pisco search -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PISCO: the catalogue</title>
+<style>
+body { font: 15px/1.5 system-ui, sans-serif; max-width: 1100px; margin: 2em auto; padding: 0 1em; color: #222; }
+table { border-collapse: collapse; width: 100%; } th, td { text-align: left; vertical-align: top; padding: .5em; border-bottom: 1px solid #ddd; }
+code { font-size: 13px; background: #f4f4f4; padding: 0 .2em; word-break: break-all; } ul { margin: 0; padding-left: 1.1em; }
+.needs { white-space: nowrap; } .pull { color: #176f2c; } .publisher { color: #1d4f91; } .yours { color: #8a4b00; } .checkout { color: #666; }
+.where { color: #555; font-size: 13px; }
+</style></head><body>
+<h1>The catalogue</h1>
+<p>Every app of PISCO's official recipes and of the listed sources (<code>sources.toml</code>), for <code>pisco</code> 0.2.0.
+<b>Ready to pull</b>: made only from this repository's sources, published as <code>ghcr.io/yhozen/pisco/&lt;app&gt;:0.2.0</code>.
+<b>Fetched from its publisher</b>: your machine fetches each file from where its publisher gives it away, checks its sha256 and builds the app.
+<b>Your own file</b>: you give it (<code>--input</code>), it is checked by its sha256, and the app is built on your machine.
+No input, and nothing made from one, is kept or published here. Install pisco: <code>curl -fsSL https://github.com/Yhozen/pisco/releases/latest/download/install.sh | sh</code>.
+The same list as JSON: <a href="index.json">index.json</a>.</p>
+<table><thead><tr><th>App</th><th>Base</th><th>Needs</th><th>Level</th><th>Install</th></tr></thead><tbody>
+<tr id="alpine"><td><b>Alpine 3.24.4, a container</b><br><code>alpine</code></td>
+<td><code>base/microvm-x64:1</code></td>
+<td class="needs checkout">built in a checkout<br><span class="where">not published: its root is Alpine's packages from Docker Hub, not built from this repository's sources; and its build is the kernel's, then a run of every workload to lift what it runs (docs/research/tabc-poc.md)</span><ul><li><code>root</code>: made from this repository's sources</li></ul></td>
+<td></td><td><code>pisco install alpine (in a checkout of the repository)</code></td></tr>
+<tr id="alpine-k"><td><b>Alpine 3.24.4, the benchmark in the kernel's module</b><br><code>alpine-k</code></td>
+<td><code>base/microvm-x64:1</code></td>
+<td class="needs checkout">built in a checkout<br><span class="where">not published: as alpine</span><ul><li><code>root</code>: made from this repository's sources</li></ul></td>
+<td></td><td><code>pisco install alpine-k (in a checkout of the repository)</code></td></tr>
+<tr id="cowsay"><td><b>cowsay</b><br><code>cowsay</code></td>
+<td><code>base/linux-x64:1</code></td>
+<td class="needs pull">ready to pull</td>
+<td>starts</td><td><code>pisco install cowsay</code></td></tr>
+<tr id="desire"><td><b>DESI:Re</b><br><code>desire</code></td>
+<td><code>base/windows-x64:1</code></td>
+<td class="needs yours">your own file<ul><li><code>DESI-Re-v0.1-Windows-x64.zip</code> (your own): sha256 <code>98e6f722bdf5d6395e61742b45d2600cf2d2689ef79da3a1c79096cf8d7ff634</code><br><span class="where">where: https://satokundayo.itch.io/desire (free): DESI-Re-v0.1-Windows-x64.zip</span></li><li><code>REDIST</code> (your own): not pinned: Microsoft's x64 C++ redistributable, 14.38 or later: any version of it<br><span class="where">where: the user's copy: pisco build --input redist=&lt;folder&gt; (or the environment variable REDIST)</span></li></ul></td>
+<td>plays</td><td><code>pisco install desire --input download=&lt;DESI-Re-v0.1-Windows-x64.zip&gt; --input redist=&lt;folder&gt;</code></td></tr>
+<tr id="doom"><td><b>Doom (doomgeneric with Freedoom)</b><br><code>doom</code></td>
+<td><code>base/xbox-series:1</code></td>
+<td class="needs pull">ready to pull</td>
+<td>plays (its timedemo, frame by frame)</td><td><code>pisco install doom</code></td></tr>
+<tr id="fastfetch"><td><b>fastfetch</b><br><code>fastfetch</code></td>
+<td><code>base/linux-x64:1</code></td>
+<td class="needs pull">ready to pull</td>
+<td>starts</td><td><code>pisco install fastfetch</code></td></tr>
+<tr id="hello32"><td><b>hello, 32-bit</b><br><code>hello32</code></td>
+<td><code>base/windows-x86:1</code></td>
+<td class="needs pull">ready to pull</td>
+<td>starts</td><td><code>pisco install hello32</code></td></tr>
+<tr id="hello64"><td><b>hello, 64-bit</b><br><code>hello64</code></td>
+<td><code>base/windows-x64:1</code></td>
+<td class="needs pull">ready to pull</td>
+<td>starts</td><td><code>pisco install hello64</code></td></tr>
+<tr id="linux"><td><b>Linux</b><br><code>linux</code></td>
+<td><code>base/microvm-x64:1</code></td>
+<td class="needs pull">ready to pull</td>
+<td>starts (`/init`'s programs)</td><td><code>pisco install linux</code></td></tr>
+<tr id="linux-hello"><td><b>hello, for Linux</b><br><code>linux-hello</code></td>
+<td><code>base/linux-x64:1</code></td>
+<td class="needs pull">ready to pull</td>
+<td>starts</td><td><code>pisco install linux-hello</code></td></tr>
+<tr id="mohaa"><td><b>Medal of Honor: Allied Assault (single-player demo)</b><br><code>mohaa</code></td>
+<td><code>base/windows-x86:1</code></td>
+<td class="needs yours">your own file<ul><li><code>mohaaspdemo.zip</code> (your own): sha256 <code>236e23d9bcf07ac9a6b5a862a4b6f25f5566ceeab4072278b54407e9ffc22197</code><br><span class="where">where: the demo's download, mohaaspdemo.zip (docs/mohaa.md)</span></li></ul></td>
+<td>plays (menus and the level)</td><td><code>pisco install mohaa --input installer=&lt;mohaaspdemo.zip&gt;</code></td></tr>
+<tr id="montezumas-revenge-2600"><td><b>Montezuma's Revenge (Atari 2600)</b><br><code>montezumas-revenge-2600</code></td>
+<td><code>base/atari-2600:1</code></td>
+<td class="needs yours">your own file<ul><li><code>montezuma_revenge.bin</code> (your own): sha256 <code>69d363a747549817599cace65572700dab9ea33f3a5f91979454fdfbeaa837c0</code><br><span class="where">where: Farama's ale-py 0.12.1 (pip install ale-py==0.12.1): ale_py/roms/montezuma_revenge.bin in its wheel</span></li></ul></td>
+<td>plays (its session and two games, RAM and picture at every frame)</td><td><code>pisco install montezumas-revenge-2600 --input rom=&lt;montezuma_revenge.bin&gt;</code></td></tr>
+<tr id="montezumas-revenge-800xl"><td><b>Montezuma's Revenge (Atari 800XL)</b><br><code>montezumas-revenge-800xl</code></td>
+<td><code>base/atari-800xl:1</code></td>
+<td class="needs yours">your own file<ul><li><code>montezuma.rom</code> (your own): sha256 <code>4e8218eb3c4be50493e6630a737956806490d1678653c4fce0e00961d7a3170d</code><br><span class="where">where: atarimania.com's dump of the cartridge: &quot;Montezuma's Revenge.rom&quot; in Montezuma_s_Revenge_Parker_Brothers.zip (https://www.atarimania.com/games/atari-400-800-xl-xe-games-montezuma-s-revenge-6762)</span></li></ul></td>
+<td>starts (its session to its end; 19 of its 595 pictures atari800's)</td><td><code>pisco install montezumas-revenge-800xl --input rom=&lt;montezuma.rom&gt;</code></td></tr>
+<tr id="narbacular-drop"><td><b>Narbacular Drop</b><br><code>narbacular-drop</code></td>
+<td><code>base/windows-x86:1</code></td>
+<td class="needs publisher">fetched from its publisher<ul><li><code>narbacular_drop_setup.exe</code> (from <a href="http://downloads.digipen.edu/arcade/downloads/047/narbacular_drop_setup.exe">downloads.digipen.edu</a>, 26.9 MB): sha256 <code>0966948f956c5e9362d465e749a70dbfd2be1baadd7104e67b257d73248d7121</code><br><span class="where">where: DigiPen's download of the game, narbacular_drop_setup.exe, on its showcase page: https://www.digipen.edu/showcase/student-games/narbacular-drop</span></li></ul></td>
+<td>plays</td><td><code>pisco install narbacular-drop</code></td></tr>
+<tr id="neofetch"><td><b>neofetch</b><br><code>neofetch</code></td>
+<td><code>base/linux-x64:1</code></td>
+<td class="needs pull">ready to pull</td>
+<td>starts</td><td><code>pisco install neofetch</code></td></tr>
+<tr id="simple-pbr"><td><b>SimplePBR (Microsoft's Xbox-GDK-Samples)</b><br><code>simple-pbr</code></td>
+<td><code>base/windows-x64:1</code></td>
+<td class="needs checkout">built in a checkout<br><span class="where">not published: as simple-triangle-desktop: Microsoft's DLLs in its folder, Microsoft's SDKs to build it</span><ul><li><code>root</code>: made from this repository's sources</li></ul></td>
+<td>starts</td><td><code>pisco install simple-pbr (in a checkout of the repository)</code></td></tr>
+<tr id="simple-triangle-desktop"><td><b>SimpleTriangleDesktop (Microsoft's Xbox-GDK-Samples)</b><br><code>simple-triangle-desktop</code></td>
+<td><code>base/windows-x64:1</code></td>
+<td class="needs checkout">built in a checkout<br><span class="where">not published: its folder holds Microsoft's DLLs (the C++ runtime and the GDK's), not made from this repository's sources, and its build needs Microsoft's SDKs (xwin, the GDK's NuGet package) on the runner</span><ul><li><code>root</code>: made from this repository's sources</li></ul></td>
+<td>starts</td><td><code>pisco install simple-triangle-desktop (in a checkout of the repository)</code></td></tr>
+<tr id="tag"><td><b>Tag: The Power of Paint</b><br><code>tag</code></td>
+<td><code>base/windows-x86:1</code></td>
+<td class="needs publisher">fetched from its publisher<ul><li><code>Tag_setup.exe</code> (from <a href="http://downloads.digipen.edu/arcade/downloads/043/Tag_setup.exe">downloads.digipen.edu</a>, 58.2 MB): sha256 <code>bb69d916e788c6a658e4b75e945efd6960ce4ddef1f5cc0ce6db86efccbe8113</code><br><span class="where">where: DigiPen's download of the game, Tag_setup.exe, on its showcase page: https://www.digipen.edu/showcase/student-games/tag-the-power-of-paint</span></li></ul></td>
+<td>plays (into level 2)</td><td><code>pisco install tag</code></td></tr>
+</tbody></table>
+</body></html>
