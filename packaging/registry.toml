@@ -11,6 +11,10 @@ images = "ghcr.io/yhozen/pisco"
 # PISCO_OFFICIAL_SOURCE says another.
 source = "https://github.com/Yhozen/pisco.git"
 
+# the catalogue (tools/catalogue.mjs, published by .github/workflows/catalogue.yml): pisco search reads it when there
+# is no checkout. PISCO_CATALOGUE says another (a URL, or a file).
+catalogue = "https://yhozen.github.io/pisco/catalogue/index.json"
+
 # official recipes whose inputs are all built_by, and that are not published, with why
 [unpublished]
 simple-triangle-desktop = "its folder holds Microsoft's DLLs (the C++ runtime and the GDK's), not made from this repository's sources, and its build needs Microsoft's SDKs (xwin, the GDK's NuGet package) on the runner"

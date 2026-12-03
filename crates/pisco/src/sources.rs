@@ -150,22 +150,54 @@ pub fn check_third_party(r: &Recipe, folder: &str) -> R<()> {
     Ok(())
 }
 
-/// The recipes of the official source and of every namespace, as (name, display name, base, how to install it)
+/// The recipes of the official source and of every namespace, as (name, display name, base, how to install it).
+/// Without a checkout the official and listed apps are the catalogue's (index.json: tools/catalogue.mjs), and the
+/// official source's recipes when it cannot be read
 pub fn search(root: &Path, words: &[String]) -> R<Vec<(String, String, String, String)>> {
     let mut found = Vec::new();
-    let mut scan = |dir: &Path, how: &dyn Fn(&str) -> String| {
+    let matches = |name: &str, display: &str| { let text = format!("{name} {display}").to_lowercase(); words.iter().all(|w| text.contains(&w.to_lowercase())) };
+    let scan = |dir: &Path, how: &dyn Fn(&str) -> String, found: &mut Vec<(String, String, String, String)>| {
         let Ok(rd) = std::fs::read_dir(dir) else { return };
         let mut names: Vec<String> = rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         names.sort();
         for n in names {
             let Ok(r) = recipe::load_recipe(&dir.join(&n)) else { continue };
-            let text = format!("{} {}", r.name, r.display_name.clone().unwrap_or_default()).to_lowercase();
-            if words.iter().all(|w| text.contains(&w.to_lowercase())) { found.push((r.name.clone(), r.display_name.clone().unwrap_or_default(), r.from.clone(), how(&r.name))); }
+            if matches(&r.name, r.display_name.as_deref().unwrap_or("")) { found.push((r.name.clone(), r.display_name.clone().unwrap_or_default(), r.from.clone(), how(&r.name))); }
         }
     };
-    match official_recipes(root) { Ok((dir, _)) => scan(&dir, &|n| n.to_string()), Err(e) => eprintln!("pisco: {e}") }
-    for (ns, url) in all_namespaces(root)? {
-        match fetch(&url, None) { Ok((dir, _)) => scan(&dir.join("recipes"), &|n| format!("{ns}/{n}")), Err(e) => eprintln!("pisco: {ns}: {e}") }
+    let mut nss = all_namespaces(root)?;
+    let catalogue = if crate::kit::is_checkout(root) { None } else { Some(catalogue(root)) };
+    match catalogue {
+        Some(Ok(apps)) => {
+            for a in apps {
+                let s = |k: &str| a[k].as_str().unwrap_or("").to_string();
+                if !matches(&s("name"), &s("display_name")) { continue; }
+                let how = s("install"); let how = how.strip_prefix("pisco install ").unwrap_or(&how).to_string();
+                found.push((s("name"), s("display_name"), s("base"), if how.is_empty() { "-".into() } else { how }));
+            }
+            // the listed sources are in the catalogue: only the user's own are read here
+            let mine = namespaces()?;
+            nss.retain(|ns, url| mine.get(ns) == Some(url));
+        }
+        other => {
+            if let Some(Err(e)) = other { eprintln!("pisco: the catalogue: {e}: the official recipes are read instead"); }
+            match official_recipes(root) { Ok((dir, _)) => scan(&dir, &|n| n.to_string(), &mut found), Err(e) => eprintln!("pisco: {e}") }
+        }
+    }
+    for (ns, url) in nss {
+        match fetch(&url, None) { Ok((dir, _)) => scan(&dir.join("recipes"), &|n| format!("{ns}/{n}"), &mut found), Err(e) => eprintln!("pisco: {ns}: {e}") }
     }
     Ok(found)
+}
+/// The catalogue's apps (packaging/registry.toml's catalogue, or PISCO_CATALOGUE: a URL or a file)
+fn catalogue(root: &Path) -> R<Vec<serde_json::Value>> {
+    let at = crate::kit::official(root)?.catalogue;
+    let data = if at.starts_with("https://") || at.starts_with("http://") {
+        let o = Command::new("curl").args(["-fsSL", "--proto", "=https,http", "--max-time", "30", &at]).output().map_err(|e| format!("curl: {e}"))?;
+        if !o.status.success() { return Err(format!("{at}: {}", String::from_utf8_lossy(&o.stderr).trim())); }
+        o.stdout
+    } else { std::fs::read(&at).map_err(|e| format!("{at}: {e}"))? };
+    let j: serde_json::Value = serde_json::from_slice(&data).map_err(|e| format!("{at}: {e}"))?;
+    if j["schema"] != 1 { return Err(format!("{at}: schema 1 expected")); }
+    Ok(j["apps"].as_array().cloned().unwrap_or_default())
 }

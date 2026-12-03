@@ -150,6 +150,56 @@ its program. What the machine needs besides:
 | build one (`pisco build`, `pisco install` of an app that is built here) | bash and Python 3 (the import table, the recipe's CPU); curl, tar and xz. The compiler is fetched ([below](#the-toolchain)) |
 | take a recipe from a git source | git |
 
+### Without the repository: a user's guide
+
+```sh
+pisco search                         # every app: the catalogue (https://yhozen.github.io/pisco/catalogue/)
+pisco install hello32                # made only from this repository's sources: the official image is pulled
+pisco install narbacular-drop        # given away by its publisher: shown, asked, fetched from DigiPen, checked, built here
+pisco install mohaa --input installer=~/Downloads/mohaaspdemo.zip   # your own file: checked by its sha256, built here
+pisco install @ns/app                # a listed source's (sources.toml), or one you named: pisco source add @ns <git url>
+pisco run narbacular-drop            # in Node; --chrome: in headless Chrome
+pisco list; pisco remove hello32
+```
+
+The catalogue says, for each app, which of the three it is, the sha256 and `where` of each file it needs, how far it
+is checked, and the command. Nothing is built for an app that is pulled. An app that is built here needs the
+toolchain, which `pisco` fetches the first time ([below](#the-toolchain)), and takes minutes the first time
+(Narbacular Drop: about 4 minutes on 4 cores; the cache makes a second install take seconds). Everything `pisco`
+keeps is in `~/.pisco` ([the store](#the-store)): removing that folder removes it all, the user's saves included.
+A new release is installed beside the old one (`kit/<version>`). Apps installed by the old one stay. Installing one
+again takes the new version's image, because an image and its host change together.
+
+### The catalogue
+
+`node tools/catalogue.mjs --out <dir>` writes `index.json` and `index.html` from the official recipes and the listed
+sources (`sources.toml`; `--sources <file>` reads another list). A listed source's recipe that a third party may
+not have is left out, and it says why. For each app: its base, what it needs (`pull`, `publisher`, `yours`, or
+`checkout` for one that is not published), each input's sha256, URLs, size and `where`, its level
+([status.md](status.md#levels)) and the command. `.github/workflows/catalogue.yml` publishes it to the `gh-pages`
+branch (`catalogue/`) when the recipes change on `main` and when a release is published. Without a checkout,
+`pisco search` reads that `index.json` (`catalogue` in `packaging/registry.toml`; `PISCO_CATALOGUE` says another
+URL or file), and the user's own namespaces from their git repositories. When the catalogue cannot be read, it
+reads the official recipes instead. `tests/store.sh` checks the page and `index.json` against the recipes.
+
+### Cutting a release
+
+What the owner does, once the version in `crates/pisco/Cargo.toml` (and `crates/lifter/Cargo.toml`) is the one to
+release, and is on `main`:
+
+1. `git tag v<version> && git push origin v<version>`. `release.yml` builds the four archives and makes a **draft**
+   release with them, `SHA256SUMS` and `install.sh`. It refuses a tag that is not `v` and the crate's version.
+2. Read the draft (`gh release view v<version>`), try `install.sh` from it, then publish it. Publishing starts
+   `publish.yml`, which builds and pushes the official images to ghcr.io, one job per app, and `catalogue.yml`.
+3. The first time only: each image is a package of the owner's on ghcr.io (`ghcr.io/yhozen/pisco/<app>`). Make each
+   package public (its settings on GitHub, "Change visibility"), so that a pull needs no login, and link it to the
+   repository if GitHub did not.
+4. Check from a machine with no checkout: `install.sh`, `pisco install hello32`, `pisco run hello32`,
+   `pisco search`.
+
+Both workflows can be run by hand as dry runs first (Actions, "Run workflow"): release.yml keeps the archives as
+the run's artifacts, and publish.yml pushes to a test registry inside each job.
+
 ### The kit
 
 What `pisco` reads besides its recipe and inputs (the bases, the runtimes' sources, the hosts, the scripts a build

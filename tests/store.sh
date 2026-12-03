@@ -35,6 +35,10 @@
 #  11. listed sources: the kit's sources.toml lists @listed (section 4's repository), and with an empty PISCO_HOME
 #      `pisco install @listed/hello-third` finds it with no `pisco source add`, as a third party's; the user's own
 #      sources.toml wins over the listed one
+#  12. the catalogue: node tools/catalogue.mjs makes index.json and index.html from the official recipes and a listed
+#      source (every official recipe in it; hello32 ready to pull, tag fetched from its publisher, mohaa the user's own
+#      file, each with its sha256 and where; a listed recipe that may not be installed is left out); with no checkout,
+#      pisco search reads index.json (PISCO_CATALOGUE) and finds an official and a listed app
 # Needs hello's 32-bit build (tests/run.sh build).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
@@ -246,7 +250,30 @@ printf '"@listed" = "file://%s"\n' $repo >> $PISCO_HOME/kit/0.2.0/sources.toml
   out=$($kitpisco install @listed/hello-third --input program=$exe 2>&1) && echo "FAIL: the user's own @listed did not win over the listed one"
   echo "$out" | grep -q "no recipes/hello-third" || echo "FAIL: the user's @listed: not the message expected: $out"
 ) > $K/fails.txt 2>&1; [ -s $K/fails.txt ] && { cat $K/fails.txt; fail=1; }
+# 12. the catalogue, and pisco search from it with no checkout
+printf '[sources]\n"@listed" = "file://%s"\n' $repo > $K/listed.toml
+node tools/catalogue.mjs --out $K/cat --sources $K/listed.toml > $K/cat.log 2>&1 || { cat $K/cat.log; bad "node tools/catalogue.mjs"; }
+node -e '
+const fs = require("fs"), [dir, recipes] = process.argv.slice(1), j = JSON.parse(fs.readFileSync(dir + "/index.json")), html = fs.readFileSync(dir + "/index.html", "utf8");
+const by = Object.fromEntries(j.apps.map((a) => [a.name, a])), bad = [];
+for (const r of fs.readdirSync(recipes)) if (!by[r]) bad.push(`no ${r}`);
+const want = (n, f, what) => { if (!by[n] || !f(by[n])) bad.push(`${n}: ${what}: ${JSON.stringify(by[n])}`); };
+want("hello32", (a) => a.needs === "pull" && a.image === `${j.images}/hello32:${j.pisco}` && a.install === "pisco install hello32", "ready to pull");
+want("tag", (a) => a.needs === "publisher" && a.inputs[0].url[0].startsWith("http") && a.inputs[0].size > 0 && a.inputs[0].sha256.length && a.inputs[0].where, "fetched from its publisher");
+want("mohaa", (a) => a.needs === "yours" && a.inputs[0].sha256.length && a.inputs[0].where && a.install.includes("--input installer="), "the user'"'"'s own file");
+want("narbacular-drop", (a) => a.level === "plays" && a.base === "base/windows-x86:1", "its level and base");
+want("simple-pbr", (a) => a.needs === "checkout" && a.unpublished, "not published, and why");
+want("@listed/hello-third", (a) => a.needs === "yours" && a.source.startsWith("git:file://"), "a listed source'"'"'s app");
+if (by["@listed/scripted"]) bad.push("a listed recipe with built_by is in the catalogue");
+for (const n of ["hello32", "tag", "mohaa", "@listed/hello-third"]) if (!html.includes(`id="${n}"`)) bad.push(`the page has no ${n}`);
+if (bad.length) { console.log(bad.join("\n")); process.exit(1); }' $K/cat $root/recipes || bad "the catalogue is not what the recipes say"
+grep -q "@listed: recipes/scripted: an input is built_by" $K/cat.log || bad "the catalogue did not say why it left @listed/scripted out: $(cat $K/cat.log)"
+( export PISCO_HOME=$K/search PISCO_CATALOGUE=$K/cat/index.json; cd $K
+  $kitpisco search paint > $K/search.txt 2>&1; grep -q "^tag .*pisco install tag" $K/search.txt || echo "FAIL: pisco search with no checkout, from the catalogue: $(cat $K/search.txt)"
+  $kitpisco search hello-third > $K/search.txt 2>&1; grep -q "^@listed/hello-third " $K/search.txt || echo "FAIL: pisco search does not find the catalogue's listed app: $(cat $K/search.txt)"
+  [ -d $PISCO_HOME/sources ] && echo "FAIL: pisco search fetched a git source although the catalogue had everything: $(ls $PISCO_HOME/sources)"
+) > $K/fails.txt 2>&1; [ -s $K/fails.txt ] && { cat $K/fails.txt; fail=1; }
 [ $fail = 0 ] && rm -rf $K
 
-[ $fail = 0 ] && echo "the store: installed by name, run from another folder, a base's layer shared by two apps, removed without what the other uses; a third party's recipe by URL, @ns and owner/repo, and what it may not do refused; inputs kept, and fetched from a url; pushed to a registry and pulled back, and the user's files never; a network only to an app that asks; a kit, installed as a release, builds and runs hello32 with no checkout, fetching wasi-sdk by its sha256 and refusing it with a byte changed; the official image pulled with no checkout and no toolchain; a listed source by @ns, the user's own over it"
+[ $fail = 0 ] && echo "the store: installed by name, run from another folder, a base's layer shared by two apps, removed without what the other uses; a third party's recipe by URL, @ns and owner/repo, and what it may not do refused; inputs kept, and fetched from a url; pushed to a registry and pulled back, and the user's files never; a network only to an app that asks; a kit, installed as a release, builds and runs hello32 with no checkout, fetching wasi-sdk by its sha256 and refusing it with a byte changed; the official image pulled with no checkout and no toolchain; a listed source by @ns, the user's own over it; the catalogue, and pisco search from it"
 exit $fail

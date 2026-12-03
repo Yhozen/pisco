@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// node tools/catalogue.mjs [--out <dir>] [--sources <sources.toml>]: the catalogue of apps, without a server
+// (docs/images.md#the-catalogue): <dir>/index.json and <dir>/index.html, from the official recipes (recipes/) and the
+// listed sources (sources.toml, or --sources: each fetched, one commit, only its recipes/). For each app: its base,
+// what it needs (ready to pull / fetched from its publisher / your own file, with each input's sha256 and where),
+// its level (docs/status.md#levels) and the command that installs it. Without --out it checks that every recipe is
+// read and prints the list. .github/workflows/catalogue.yml publishes it to the gh-pages branch (catalogue/), and
+// pisco search reads index.json when there is no checkout (packaging/registry.toml's catalogue).
+// Recipes are read by pisco itself (pisco recipe <dir> --json: the one reader of recipes); PISCO says which pisco.
+import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import { execFileSync } from 'node:child_process';
+const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const opt = (k) => { const i = process.argv.indexOf(k); return i < 0 ? null : process.argv[i + 1]; };
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const errors = [], warnings = [];   // an official recipe's problem fails the catalogue; a listed source's is left out, and said
+
+let pisco = process.env.PISCO || path.join(root, 'target/release/pisco');
+if (!process.env.PISCO) execFileSync('cargo', ['build', '-q', '--release', '-p', 'pisco'], { cwd: root, stdio: 'inherit' });
+const version = execFileSync(pisco, ['--version'], { encoding: 'utf8' }).match(/^pisco (\S+)/m)[1];
+const readRecipe = (dir) => JSON.parse(execFileSync(pisco, ['recipe', dir, '--json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+
+// packaging/registry.toml: where the official images are, and which official apps are not published (and why)
+const registry = fs.readFileSync(path.join(root, 'packaging/registry.toml'), 'utf8');
+const images = registry.match(/^images = "([^"]*)"/m)[1];
+const unpublished = Object.fromEntries([...(registry.split(/^\[unpublished\]$/m)[1] ?? '').split(/^\[/m)[0].matchAll(/^([a-z0-9-]+) = "([^"]*)"/gm)].map((m) => [m[1], m[2]]));
+
+// docs/status.md#levels: recipe -> level
+const status = fs.readFileSync(path.join(root, 'docs/status.md'), 'utf8').split(/^## Levels$/m)[1]?.split(/^## /m)[0] ?? '';
+const levels = Object.fromEntries([...status.matchAll(/^\| ([a-z0-9-]+) \| [^|]* \| ([^|]*) \|/gm)].map((m) => [m[1], m[2].trim()]));
+
+// sources.toml: "@ns" = "<git url>"
+const sourcesFile = opt('--sources') || path.join(root, 'sources.toml');
+const listed = [...fs.readFileSync(sourcesFile, 'utf8').matchAll(/^"(@[a-z0-9-]+)" = "([^"]+)"/gm)].map((m) => ({ ns: m[1], url: m[2] }));
+
+function entry(r, source, ns) {
+  const name = ns ? `${ns}/${r.name}` : r.name;
+  const builtBy = r.inputs.length > 0 && r.inputs.every((i) => i.pin.built_by);
+  const inputs = r.inputs.map((i) => ({
+    id: i.id, kind: i.kind, file: i.file,
+    how: i.pin.built_by ? 'built' : i.url.length ? 'publisher' : 'yours',
+    sha256: i.pin.sha256 ?? null, unpinned: i.pin.unpinned ?? null, url: i.url, size: i.size ?? null, where: i.where ?? null,
+  }));
+  let needs, install, image = null;
+  if (builtBy && !ns && !unpublished[r.name]) { needs = 'pull'; image = `${images}/${r.name}:${version}`; install = `pisco install ${name}`; }
+  else if (builtBy) { needs = 'checkout'; install = ns ? null : `pisco install ${name} (in a checkout of the repository)`; }
+  else if (inputs.every((i) => i.how !== 'yours')) { needs = 'publisher'; install = `pisco install ${name}`; }
+  else { needs = 'yours'; install = `pisco install ${name} ${inputs.filter((i) => i.how === 'yours').map((i) => `--input ${i.id}=<${i.kind === 'folder' ? 'folder' : i.file}>`).join(' ')}`; }
+  return {
+    name, app: r.name, source, display_name: r.about.display_name ?? null, version: r.about.version ?? null, base: r.from, platform: r.platform,
+    needs, image, unpublished: (!ns && unpublished[r.name]) || null, level: ns ? null : (levels[r.name] ?? null), inputs, install,
+  };
+}
+
+const apps = [];
+for (const d of fs.readdirSync(path.join(root, 'recipes')).sort()) {
+  try { apps.push(entry(readRecipe(path.join(root, 'recipes', d)), 'official', null)); } catch (e) { errors.push(`recipes/${d}: ${e.stderr?.toString().trim() || e.message}`); }
+}
+for (const { ns, url } of listed) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pisco-catalogue-'));
+  try {
+    const git = (...a) => execFileSync('git', ['-C', tmp, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    git('init', '-q'); git('remote', 'add', 'origin', url); git('config', 'core.sparseCheckout', 'true');
+    fs.writeFileSync(path.join(tmp, '.git/info/sparse-checkout'), '/recipes/\n');
+    git('fetch', '-q', '--depth', '1', '--filter=blob:none', 'origin', 'HEAD'); git('checkout', '-q', '--detach', 'FETCH_HEAD');
+    const commit = git('rev-parse', 'HEAD');
+    for (const d of fs.readdirSync(path.join(tmp, 'recipes')).sort()) {
+      // a third party's recipe: in the folder of its name, no built_by, inputs by a plain file name (docs/spec/distribution.md#third-party-recipes)
+      try {
+        const r = readRecipe(path.join(tmp, 'recipes', d));
+        const bad = r.name !== d ? 'not in the folder of its name' : r.inputs.some((i) => i.pin.built_by) ? 'an input is built_by: a third party\'s recipe may not run a script'
+          : r.inputs.some((i) => /[/\\]|^\.\.?$/.test(i.file)) ? 'an input is not named by a plain file name' : null;
+        if (bad) warnings.push(`${ns}: recipes/${d}: ${bad}: left out`); else apps.push(entry(r, `git:${url}@${commit}`, ns));
+      } catch (e) { warnings.push(`${ns}: recipes/${d}: ${e.stderr?.toString().trim() || e.message}: left out`); }
+    }
+  } catch (e) { warnings.push(`${ns} (${url}): ${e.stderr?.toString().trim() || e.message}: left out`); }
+  finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+
+const index = { schema: 1, pisco: version, images, apps };
+const NEEDS = { pull: 'ready to pull', publisher: 'fetched from its publisher', yours: 'your own file', checkout: 'built in a checkout' };
+const size = (n) => (n == null ? '' : `, ${(n / 1e6).toFixed(1)} MB`);
+const inputHtml = (i) => {
+  if (i.how === 'built') return `<li><code>${esc(i.id)}</code>: made from this repository's sources</li>`;
+  const sha = i.sha256 ? `sha256 <code>${esc(i.sha256.join(' or '))}</code>` : `not pinned: ${esc(i.unpinned)}`;
+  const from = i.how === 'publisher' ? `from ${i.url.map((u) => `<a href="${esc(u)}">${esc(new URL(u).host)}</a>`).join(' or ')}${size(i.size)}` : 'your own';
+  return `<li><code>${esc(i.file)}</code> (${from}): ${sha}${i.where ? `<br><span class="where">where: ${esc(i.where)}</span>` : ''}</li>`;
+};
+const page = `<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- made by tools/catalogue.mjs; index.json beside it is the same list for pisco search -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PISCO: the catalogue</title>
+<style>
+body { font: 15px/1.5 system-ui, sans-serif; max-width: 1100px; margin: 2em auto; padding: 0 1em; color: #222; }
+table { border-collapse: collapse; width: 100%; } th, td { text-align: left; vertical-align: top; padding: .5em; border-bottom: 1px solid #ddd; }
+code { font-size: 13px; background: #f4f4f4; padding: 0 .2em; word-break: break-all; } ul { margin: 0; padding-left: 1.1em; }
+.needs { white-space: nowrap; } .pull { color: #176f2c; } .publisher { color: #1d4f91; } .yours { color: #8a4b00; } .checkout { color: #666; }
+.where { color: #555; font-size: 13px; }
+</style></head><body>
+<h1>The catalogue</h1>
+<p>Every app of PISCO's official recipes and of the listed sources (<code>sources.toml</code>), for <code>pisco</code> ${esc(version)}.
+<b>Ready to pull</b>: made only from this repository's sources, published as <code>${esc(images)}/&lt;app&gt;:${esc(version)}</code>.
+<b>Fetched from its publisher</b>: your machine fetches each file from where its publisher gives it away, checks its sha256 and builds the app.
+<b>Your own file</b>: you give it (<code>--input</code>), it is checked by its sha256, and the app is built on your machine.
+No input, and nothing made from one, is kept or published here. Install pisco: <code>curl -fsSL https://github.com/Yhozen/pisco/releases/latest/download/install.sh | sh</code>.
+The same list as JSON: <a href="index.json">index.json</a>.</p>
+<table><thead><tr><th>App</th><th>Base</th><th>Needs</th><th>Level</th><th>Install</th></tr></thead><tbody>
+${apps.map((a) => `<tr id="${esc(a.name)}"><td><b>${esc(a.display_name ?? a.app)}</b><br><code>${esc(a.name)}</code>${a.source === 'official' ? '' : `<br><span class="where">a listed source's, not reviewed</span>`}</td>
+<td><code>${esc(a.base)}</code></td>
+<td class="needs ${a.needs}">${NEEDS[a.needs]}${a.unpublished ? `<br><span class="where">not published: ${esc(a.unpublished)}</span>` : ''}${a.needs === 'pull' ? '' : `<ul>${a.inputs.map(inputHtml).join('')}</ul>`}</td>
+<td>${esc(a.level ?? '')}</td><td>${a.install ? `<code>${esc(a.install)}</code>` : ''}</td></tr>`).join('\n')}
+</tbody></table>
+</body></html>
+`;
+
+for (const e of [...warnings, ...errors]) console.error(`catalogue: ${e}`);
+const out = opt('--out');
+if (out) {
+  fs.mkdirSync(out, { recursive: true });
+  fs.writeFileSync(path.join(out, 'index.json'), JSON.stringify(index, null, 1) + '\n');
+  fs.writeFileSync(path.join(out, 'index.html'), page);
+  console.log(`${out}: ${apps.length} apps (${Object.keys(NEEDS).map((k) => `${apps.filter((a) => a.needs === k).length} ${NEEDS[k]}`).join(', ')})`);
+} else for (const a of apps) console.log(`${a.name.padEnd(28)} ${NEEDS[a.needs].padEnd(26)} ${a.base.padEnd(24)} ${a.level ?? ''}`);
+process.exit(errors.length ? 1 : 0);

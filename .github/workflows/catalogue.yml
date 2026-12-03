@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The catalogue on GitHub Pages (the gh-pages branch's catalogue/: index.html and index.json, which pisco search reads
+# without a checkout), from the official recipes and the listed sources (tools/catalogue.mjs): when they change on
+# main, and when a release is published (the images it lists are that release's). One writer of gh-pages at a time,
+# with changelog.yml and progress.yml.
+name: catalogue
+on:
+  push:
+    branches: [main]
+    paths: ['recipes/**', 'sources.toml', 'docs/status.md', 'packaging/registry.toml', 'tools/catalogue.mjs', '.github/workflows/catalogue.yml']
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: { group: gh-pages, cancel-in-progress: false }
+jobs:
+  page:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: node tools/catalogue.mjs --out site/catalogue
+      - uses: actions/checkout@v4
+        with: { ref: gh-pages, path: pages }
+      - name: publish when it changed
+        run: |
+          mkdir -p pages/catalogue && cp site/catalogue/* pages/catalogue/
+          cd pages
+          git add -A
+          if git diff --cached --quiet; then echo "no change"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "catalogue for ${GITHUB_SHA::7}"
+          git push
