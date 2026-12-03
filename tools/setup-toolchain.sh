@@ -38,7 +38,7 @@ lock() { awk -v t="[$1]" -v k="$2" -v f="${3:-}" '$0 == t {on = 1; next} /^\[/ {
 # fetch <tool> <key> <file>: the archive, checked by its sha256
 fetch() { local url sum; url=$(lock "$1" "$2" url); sum=$(lock "$1" "$2" sha256)
   [ -n "$url" ] && [ -n "$sum" ] || { echo "packaging/toolchain.lock: no $1 $2" >&2; exit 1; }
-  echo "fetching $url"; curl -fsSL -o "$3" "$url"
+  echo "fetching $url"; curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o "$3" "$url"
   local got; got=$( (command -v sha256sum > /dev/null && sha256sum "$3" || shasum -a 256 "$3") | cut -d' ' -f1)
   [ "$got" = "$sum" ] || { echo "$url: sha256 $got, packaging/toolchain.lock says $sum: refused" >&2; rm -f "$3"; exit 1; }; }
 # untar <tool> <key> [folder under $T]: the archive unpacked, its folder (the lock's dir) put there
