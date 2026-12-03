@@ -52,8 +52,8 @@ The same list as JSON: <a href="index.json">index.json</a>.</p>
 <td>starts</td><td><code>pisco install hello64</code></td></tr>
 <tr id="linux"><td><b>Linux</b><br><code>linux</code></td>
 <td><code>base/microvm-x64:1</code></td>
-<td class="needs pull">ready to pull</td>
-<td>starts (`/init`'s programs)</td><td><code>pisco install linux</code></td></tr>
+<td class="needs checkout">built in a checkout<br><span class="where">not published: left out since 2026-12-03, its first image stays at ghcr.io for pisco 0.2.0: its job is the longest by far (26 minutes: the kernel, then its lift), its root needs four other programs' builds and their servers (two of its jobs failed that day on servers that did not answer), and it holds two files of Alpine's (busybox and musl's loader) beside what this repository builds</span><ul><li><code>root</code>: made from this repository's sources</li></ul></td>
+<td>starts (`/init`'s programs)</td><td><code>pisco install linux (in a checkout of the repository)</code></td></tr>
 <tr id="linux-hello"><td><b>hello, for Linux</b><br><code>linux-hello</code></td>
 <td><code>base/linux-x64:1</code></td>
 <td class="needs pull">ready to pull</td>

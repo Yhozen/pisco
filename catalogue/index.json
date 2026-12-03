@@ -240,9 +240,9 @@
    "version": "6.18.65",
    "base": "base/microvm-x64:1",
    "platform": "microvm-x64",
-   "needs": "pull",
-   "image": "ghcr.io/yhozen/pisco/linux:0.2.0",
-   "unpublished": null,
+   "needs": "checkout",
+   "image": null,
+   "unpublished": "left out since 2026-12-03, its first image stays at ghcr.io for pisco 0.2.0: its job is the longest by far (26 minutes: the kernel, then its lift), its root needs four other programs' builds and their servers (two of its jobs failed that day on servers that did not answer), and it holds two files of Alpine's (busybox and musl's loader) beside what this repository builds",
    "level": "starts (`/init`'s programs)",
    "inputs": [
     {
@@ -257,7 +257,7 @@
      "where": null
     }
    ],
-   "install": "pisco install linux"
+   "install": "pisco install linux (in a checkout of the repository)"
   },
   {
    "name": "linux-hello",
