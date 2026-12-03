@@ -21,6 +21,8 @@ pub struct Opts { pub recipe: PathBuf, pub source: Option<PathBuf>, pub out: Opt
     pub lock: bool,
     /// keep a pinned file input in the store's inputs (pisco install), so that the next install finds it
     pub keep_inputs: bool,
+    /// --yes: an input may be fetched from its url without asking
+    pub yes: bool,
     /// inputs named on the command line: --input <id>=<path> (and --with <ID>=<folder>), matched without regard to case
     pub with: Vec<(String, PathBuf)> }
 /// What a file of the builder's machine is on a drive with modes and links (`modes`: a Linux drive) or without:
@@ -63,25 +65,61 @@ fn check_pin(pin: &Pin, sha: &str, what: &str) -> R<()> {
 fn input_cache() -> PathBuf { crate::store::home().join("inputs/sha256") }
 /// Where a file input is when the command line does not say: beside the recipe (`file`), in the store's inputs (by
 /// one of its sha256s), or fetched from its `url` into them. The input is checked by its caller
-fn locate(r: &Recipe, i: &recipe::Input) -> R<PathBuf> {
+fn locate(r: &Recipe, i: &recipe::Input, yes: bool) -> R<PathBuf> {
     let beside = r.dir.join(&i.file);
     if beside.exists() || i.folder { return Ok(beside); }
     let shas: &[String] = match &i.pin { Pin::Sha256(l) => l, _ => &[] };
     if let Some(p) = shas.iter().map(|h| input_cache().join(h)).find(|p| p.is_file()) { say(&format!("input: {} from the store's inputs ({})", i.id, p.display())); return Ok(p); }
-    if let Some(url) = &i.url {
-        let dir = input_cache(); io(std::fs::create_dir_all(&dir), &dir)?;
-        let tmp = dir.join(format!(".fetch{}", std::process::id()));
-        say(&format!("input: {} fetched from {url}", i.id));
-        let st = Command::new("curl").args(["-fsSL", "--proto", "=https,http", "-o"]).arg(&tmp).arg(url).status().map_err(|e| format!("curl: {e}"))?;
-        if !st.success() { let _ = std::fs::remove_file(&tmp); return Err(format!("input {}: could not fetch {url}", i.id)); }
-        let sha = oci::sha256(&io(std::fs::read(&tmp), &tmp)?);
-        if !shas.contains(&sha) { let _ = std::fs::remove_file(&tmp); return Err(format!("input {}: {url} gave sha256 {sha}, the recipe wants {}: not kept", i.id, shas.join(" or "))); }
-        let dst = dir.join(&sha); io(std::fs::rename(&tmp, &dst), &dst)?;
-        return Ok(dst);
-    }
+    if !i.urls.is_empty() { return fetch_input(r, i, shas, yes); }
     let pin = match &i.pin { Pin::Sha256(l) => format!("sha256 {}", l.join(" or ")), Pin::BuiltBy(b) => format!("made by {b}"), Pin::Unpinned(w) => format!("any version: {w}") };
     Err(format!("input {id}: {file} is not beside the recipe, nor in the store's inputs. Give it: --input {id}=<path to {file}> ({pin}{wh})",
         id = i.id, file = i.file, wh = i.where_.as_ref().map(|w| format!("; where: {w}")).unwrap_or_default()))
+}
+/// An input fetched from its publisher (its `url`s, in order: docs/spec/recipe.md#inputs), as the AUR's sources are:
+/// first the user is asked (--yes answers; with no terminal to ask on, it is refused); a server that says another
+/// size than the recipe's is not downloaded from; what is downloaded is kept only if its sha256 is the recipe's
+fn fetch_input(r: &Recipe, i: &recipe::Input, shas: &[String], yes: bool) -> R<PathBuf> {
+    let size = i.size.map(|n| format!("{n} bytes ({:.1} MB)", n as f64 / 1e6)).unwrap_or("its size is not said".into());
+    let wh = i.where_.as_ref().map(|w| format!("\npisco:   where: {w}")).unwrap_or_default();
+    let urls = i.urls.iter().enumerate().map(|(n, u)| format!("\npisco:   {} {u}", if n == 0 { "from" } else { "  or" })).collect::<String>();
+    eprintln!("pisco: {}: input {} ({}) is not on this machine: its recipe says where it can be fetched, {size}{urls}{wh}", r.name, i.id, i.file);
+    if !yes {
+        use std::io::IsTerminal;
+        if !std::io::stdin().is_terminal() { return Err(format!("{}: input {} is fetched only when you say so, and there is no terminal to ask on: run again with --yes, or give the file (--input {}=<path>)", r.name, i.id, i.id)); }
+        eprint!("pisco: fetch it? [y/N] ");
+        let mut a = String::new(); let _ = std::io::stdin().read_line(&mut a);
+        if !matches!(a.trim(), "y" | "Y" | "yes") { return Err(format!("{}: input {} not fetched (--input {}=<path> gives the file)", r.name, i.id, i.id)); }
+    }
+    let dir = input_cache(); io(std::fs::create_dir_all(&dir), &dir)?;
+    let tmp = dir.join(format!(".fetch{}", std::process::id()));
+    let mut why = Vec::new();
+    for url in &i.urls {
+        let _ = std::fs::remove_file(&tmp);
+        // the size first, from the headers alone (the last answer after redirects): another size is not downloaded
+        if let Some(want) = i.size {
+            let h = Command::new("curl").args(["-sSIL", "--proto", "=https,http", "--max-time", "60", url]).output().map_err(|e| format!("curl: {e}"))?;
+            let text = String::from_utf8_lossy(&h.stdout);
+            let last = text.split("\r\n\r\n").filter(|b| b.trim_start().starts_with("HTTP/")).last().unwrap_or("");
+            let status = last.split_whitespace().nth(1).and_then(|c| c.parse::<u32>().ok()).unwrap_or(0);
+            let len = last.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("content-length")).and_then(|(_, v)| v.trim().parse::<u64>().ok()));
+            if !h.status.success() && status == 0 { why.push(format!("{url}: does not answer ({})", String::from_utf8_lossy(&h.stderr).trim())); continue; }
+            if status == 404 || status == 410 { why.push(format!("{url}: {status}, a dead link")); continue; }
+            if status == 200 { if let Some(n) = len.filter(|n| *n != want) { why.push(format!("{url}: the server says {n} bytes, the recipe {want}: not downloaded")); continue; } }
+        }
+        say(&format!("input: {} fetched from {url}", i.id));
+        let progress = std::io::IsTerminal::is_terminal(&std::io::stderr());
+        let mut c = Command::new("curl");
+        c.args(["-fL", "--proto", "=https,http", if progress { "--progress-bar" } else { "-sS" }]);
+        if let Some(n) = i.size { c.args(["--max-filesize", &n.to_string()]); }
+        let st = c.arg("-o").arg(&tmp).arg(url).status().map_err(|e| format!("curl: {e}"))?;
+        if !st.success() { why.push(format!("{url}: could not be fetched (curl: {})", st.code().unwrap_or(-1))); continue; }
+        let sha = oci::sha256(&io(std::fs::read(&tmp), &tmp)?);
+        if !shas.contains(&sha) { let _ = std::fs::remove_file(&tmp); why.push(format!("{url} gave sha256 {sha}, the recipe wants {}: not kept", shas.join(" or "))); continue; }
+        let dst = dir.join(&sha); io(std::fs::rename(&tmp, &dst), &dst)?;
+        return Ok(dst);
+    }
+    let _ = std::fs::remove_file(&tmp);
+    Err(format!("input {}: not fetched:\n  {}\n  give it with --input {}=<path to {}>{}", i.id, why.join("\n  "), i.id, i.file, i.where_.as_ref().map(|w| format!(" (where: {w})")).unwrap_or_default()))
 }
 /// A pinned file input kept in the store's inputs: a hard link when it can be, else a copy
 fn keep_input(src: &Path, sha: &str) -> R<()> {
@@ -588,7 +626,7 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     say(&format!("{}: FROM {}{}", r.name, base.reference(), if r.libraries.is_empty() { String::new() } else { format!(", libraries {}", r.libraries.join(" ")) }));
 
     // 1. the source, then its files
-    let src = match o.source.clone().or_else(|| bound(&o.with, &r.primary.id).cloned()) { Some(p) => p, None => locate(&r, &r.primary)? };
+    let src = match o.source.clone().or_else(|| bound(&o.with, &r.primary.id).cloned()) { Some(p) => p, None => locate(&r, &r.primary, o.yes)? };
     // a folder input (an app the user built or copied) is known by its tree digest
     let sha = if r.primary.folder {
         if !src.is_dir() { return Err(format!("{}: input {} is a folder", src.display(), r.primary.id)); }

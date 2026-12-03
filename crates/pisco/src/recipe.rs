@@ -18,8 +18,10 @@ pub enum Pin { Sha256(Vec<String>), BuiltBy(String), Unpinned(String) }
 /// [[input]]: a file or folder the user supplies
 #[derive(Clone, Debug)]
 pub struct Input { pub id: String, pub folder: bool, pub file: String, pub files: Option<Vec<String>>, pub pin: Pin,
-    /// where a builder may fetch it (a pinned file input only: docs/spec/recipe.md#inputs)
-    pub url: Option<String>,
+    /// where a builder may fetch it, tried in order (a pinned file input only: docs/spec/recipe.md#inputs)
+    pub urls: Vec<String>,
+    /// its size in bytes, as its publisher's server should say it (a pinned file input only)
+    pub size: Option<u64>,
     /// for a person: where it comes from
     pub where_: Option<String> }
 /// The recipe's steps as pisco runs them: the first ([[extract]] innosetup, zip, wise, file or folder) with what
@@ -137,7 +139,7 @@ pub fn drive_path(p: &str) -> R<String> {
 /// Every key a recipe of schema 1 may have, "table.key" (docs/spec/recipe.md has the same list: tests/run.sh spec)
 pub const KEYS: &[&str] = &["schema", "name", "from", "libraries",
     "about.display_name", "about.version", "about.revision", "about.notes",
-    "input.id", "input.kind", "input.file", "input.files", "input.sha256", "input.built_by", "input.unpinned", "input.url", "input.where",
+    "input.id", "input.kind", "input.file", "input.files", "input.sha256", "input.built_by", "input.unpinned", "input.url", "input.size", "input.where",
     "extract.kind", "extract.input", "extract.app", "extract.map", "extract.root", "extract.groups", "extract.from", "extract.files", "extract.to",
     "run.exe", "run.display", "run.args", "run.kernel", "run.initrd", "run.cmdline",
     "cpu.features", "dll", "registry", "files", "quirks",
@@ -210,12 +212,24 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
         if pins != 1 { return Err(format!("{at}: input {id}: say exactly one of sha256 (pinned), built_by (made here by a script) or unpinned (and why)")); }
         let pin = if let Some(v) = i.get("sha256") { Pin::Sha256(sha_list(v, &format!("{at}: input {id}: sha256"))?) }
             else if let Some(b) = s(i, "built_by") { Pin::BuiltBy(b) } else { Pin::Unpinned(s(i, "unpinned").ok_or(format!("{at}: input {id}: unpinned = \"why\""))?) };
-        let url = s(i, "url");
-        if let Some(u) = &url {
+        // url: one URL or a list of them (tried in order)
+        let urls: Vec<String> = match i.get("url") {
+            None => vec![],
+            Some(toml::Value::String(u)) => vec![u.clone()],
+            Some(toml::Value::Array(a)) if !a.is_empty() => a.iter().map(|v| v.as_str().map(String::from).ok_or(format!("{at}: input {id}: url: a string, or a list of strings"))).collect::<R<_>>()?,
+            Some(_) => return Err(format!("{at}: input {id}: url: a string, or a list of strings")),
+        };
+        for u in &urls {
             if !matches!(pin, Pin::Sha256(_)) || kind != "file" { return Err(format!("{at}: input {id}: url is for a file input pinned by its sha256")); }
             if !(u.starts_with("https://") || u.starts_with("http://")) { return Err(format!("{at}: input {id}: url = \"{u}\": an https:// (or http://) URL")); }
         }
-        inputs.push(Input { id: id.clone(), folder: kind == "folder", file: s(i, "file").ok_or(format!("{at}: input {id}: no file"))?, files, pin, url, where_: s(i, "where") });
+        let size = match i.get("size") {
+            None => None,
+            Some(toml::Value::Integer(n)) if *n > 0 => Some(*n as u64),
+            Some(_) => return Err(format!("{at}: input {id}: size: its size in bytes, an integer")),
+        };
+        if size.is_some() && (!matches!(pin, Pin::Sha256(_)) || kind != "file") { return Err(format!("{at}: input {id}: size is for a file input pinned by its sha256")); }
+        inputs.push(Input { id: id.clone(), folder: kind == "folder", file: s(i, "file").ok_or(format!("{at}: input {id}: no file"))?, files, pin, urls, size, where_: s(i, "where") });
     }
     let input = |id: &Option<String>, step: &str| -> R<Input> {
         let id = id.as_ref().ok_or(format!("{at}: [[extract]] {step}: no input"))?;

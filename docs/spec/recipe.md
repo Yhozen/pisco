@@ -81,7 +81,8 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `input.built_by` | string | one of three | the input is made on the builder's machine by this script of the repository (its bytes depend on the compiler) |
 | `input.unpinned` | string | one of three | the input is not pinned, and why (any version of a redistributable) |
 | `permissions.network` | boolean | no | the app may be given a network ([below](#permissions)) |
-| `input.url` | string | no | a file input pinned by `sha256`: where a builder may fetch it (`https://`, or `http://`) |
+| `input.url` | string, or list of strings | no | a file input pinned by `sha256`: where a builder may fetch it (`https://`, or `http://`), tried in order ([below](#inputs)) |
+| `input.size` | integer | no | a file input pinned by `sha256`: its size in bytes, as its publisher's server says it |
 | `input.where` | string | no | for a person: where the input comes from |
 | `extract.kind` | string | yes | what the step does: one of the [extract kinds](#extract-kinds) |
 | `extract.input` | string | some kinds | the input it reads, by `id` |
@@ -134,15 +135,31 @@ Each `[[input]]` is a file or a folder the user supplies. It has exactly one of:
   recipe: fastfetch, the hellos, Linux). Its bytes depend on the compiler, so the recipe has no lock.
 - `unpinned`: the input is any of several versions, and the recipe says why. Its recipe has no portable lock either.
 
-A file input pinned by its sha256 may say `url`: where anyone may fetch it (a freeware's or a shareware's own
-download, as Flathub's `extra-data`). A builder that fetches it must check its sha256 before it keeps it, and a
-recipe must not have a `url` for a file its makers do not give away ([distribution.md](distribution.md#what-may-be-published)).
+A file input pinned by its sha256 may say `url`: where anyone may fetch it, as the AUR's `source=()` and Flathub's
+`extra-data` say it. It is one URL or a list, tried in order. A `url` may be only:
+
+- **the publisher's own download** (the maker's site, or the store page's direct link that the maker gives), or
+- **a copy the publisher allows** (a mirror the maker names, or one the file's licence lets anyone keep).
+
+It is never a copy this repository or its builders keep ([distribution.md](distribution.md#what-may-be-published)),
+and a recipe must not have a `url` for a file its makers do not give away. Where no such link exists (a download
+behind a store's page, a file inside another package), the recipe says `where` and has no `url`. `size` is the
+file's size in bytes, which a builder may show before it fetches and check against what the server says.
+
+A builder that fetches an input:
+
+- must ask the user before it first fetches an input of an app, showing the URL, the size and `where`. `pisco`
+  asks on the terminal; `--yes` answers yes; with no terminal and no `--yes` it refuses, and says so;
+- tries the URLs in order, and goes on to the next when one does not answer, is a dead link, or (with `size`) its
+  server says another size, in which case it must not download the body;
+- must check the sha256 before it keeps the file, and keep nothing of a file with another one;
+- says, when no URL gives the file, why each did not, and the input's `where`.
 
 How the builder finds an input is otherwise not the recipe's business. `pisco` looks for it where the command line
 says (`pisco build <recipe> --input <id>=<path>`; `--source <path>` names the input the first step reads; `--with
 <ID>=<folder>` and the environment variable `<ID>`, upper-case, name a folder input), then for `file` beside the
 recipe, then in the store's inputs by its sha256 (`pisco install` keeps each pinned file input there), then at its
-`url`.
+`url`s.
 
 ## Extract steps
 

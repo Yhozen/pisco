@@ -14,7 +14,10 @@ revision = 1
 id = "installer"
 file = "narbacular_drop_setup.exe"
 sha256 = "0966948f956c5e9362d465e749a70dbfd2be1baadd7104e67b257d73248d7121"
-where = "DigiPen's download of the game: narbacular_drop_setup.exe"
+# DigiPen's own download (its showcase page links it; http only: the host has no certificate of its own), checked 2026-12-03
+url = "http://downloads.digipen.edu/arcade/downloads/047/narbacular_drop_setup.exe"
+size = 26853453
+where = "DigiPen's download of the game, narbacular_drop_setup.exe, on its showcase page: https://www.digipen.edu/showcase/student-games/narbacular-drop"
 
 [[extract]]
 kind = "innosetup"

@@ -15,7 +15,10 @@ revision = 1
 id = "installer"
 file = "Tag_setup.exe"
 sha256 = "bb69d916e788c6a658e4b75e945efd6960ce4ddef1f5cc0ce6db86efccbe8113"
-where = "DigiPen's download of the game: Tag_setup.exe"
+# DigiPen's own download (its showcase page links it; http only: the host has no certificate of its own), checked 2026-12-03
+url = "http://downloads.digipen.edu/arcade/downloads/043/Tag_setup.exe"
+size = 58215165
+where = "DigiPen's download of the game, Tag_setup.exe, on its showcase page: https://www.digipen.edu/showcase/student-games/tag-the-power-of-paint"
 
 [[extract]]
 kind = "innosetup"

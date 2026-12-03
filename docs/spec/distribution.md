@@ -11,6 +11,12 @@ may be published wherever recipes are kept. What is built from the user's files 
 files: the `app` layer, the `shaders` layer, and the modules (the app's code, translated). An image marks them
 `org.pisco.local-only` ([image.md](image.md#files)), and a builder or a store must not send them anywhere.
 
+A recipe may also say where the file is given away by its publisher (`url`, with its `sha256` and `size`:
+[recipe.md](recipe.md#inputs)). The user's machine fetches it from there, as an AUR package's `source=()` is fetched
+and checked against its `sha256sums=()`. **No copy of an input is ever kept by this repository or its registries**,
+and nothing built from one is published: a `url` is the publisher's own download or one the publisher allows,
+never a copy of ours.
+
 This is how the AUR, Lutris and Flathub's `extra-data` work with programs that cannot be redistributed: what is
 shared is how to install them, not them. An app whose inputs are all `built_by` (made from the source's own code:
 the hellos, fastfetch, cowsay, Linux, Doom with Freedoom) has no layer of the user's, and may be published whole, in

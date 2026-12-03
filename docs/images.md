@@ -203,7 +203,17 @@ inputs/sha256/<sha256>  each pinned file input an install was given or fetched (
                         installing again needs no --input; removing an app leaves them (they are the user's files)
 sources/                one checkout of each git source, at the commit last installed from
 sources.toml            the namespaces: @ns = "<git url>"
+kit/<version>/          pisco's files, without a checkout (packaging/install.sh)
+toolchain/              the compiler and the extractors, fetched when a build first needs them
+cache/                  the build's cache, without a checkout
 ```
+
+An input whose recipe says where its publisher gives it away (`url`: Tag and Narbacular Drop, from DigiPen) is
+fetched when it is not in the store's inputs ([spec/recipe.md](spec/recipe.md#inputs)). First `pisco` shows the
+URL, the size and `where` and asks; `--yes` answers. With no terminal and no `--yes` it refuses, so a script must
+say `--yes`. A list of URLs is tried in order. A server that says another size than the recipe's is not
+downloaded from, and a file with another sha256 is not kept. When nothing gives the file, `pisco` says why each URL
+did not and prints `where`. `pisco install narbacular-drop --yes` needs nothing else.
 
 `pisco push <name> ghcr.io/<owner>/<name>:<tag>` sends an app made only from this repository's sources to a
 registry, and `pisco pull <ref> [--as <name>]` installs one from there ([spec/distribution.md](spec/distribution.md#registries)).

@@ -11,8 +11,10 @@
 #      the image records the commit. Refused: a third party's recipe with built_by, with an input outside its folder,
 #      or in a folder that is not its name; and the input when its sha256 is not the recipe's
 #   5. inputs: installed again, the third party's app needs no --input (the store's inputs keep it by sha256); an
-#      input with a url is fetched from a web server on this machine, checked, and kept; one whose url gives other
-#      bytes is refused and nothing of it kept
+#      input with a url is fetched from a web server on this machine (tests/files.mjs), checked, and kept; one whose
+#      url gives other bytes is refused and nothing of it kept. Without a terminal and without --yes nothing is
+#      fetched; a list of urls whose first is dead falls to the second; a server that says another size than the
+#      recipe's is refused before the body (no GET); a dead link says so and prints the input's where
 #   6. a registry (tests/registry.mjs, with bearer tokens as ghcr.io's): hello32, made only from this repository's
 #      sources, pushed (not without credentials; a second push sends no blob), removed, pulled by tag and by digest
 #      into the store, and run. An app made from the user's files is refused: its layers are local-only
@@ -101,18 +103,34 @@ done
 # 5. inputs kept by sha256, and fetched from a url
 $P install @someone/hello-third > $T/again.log 2>&1 || { tail -3 $T/again.log; bad "installing hello-third again needed its input"; }
 grep -q "store's inputs" $T/again.log || bad "the second install did not take the input from the store's inputs"
-mkdir -p $T/web; cp $exe $T/web/hello.exe; cp $root/fixtures/hello/target/x86_64-pc-windows-msvc/release/hello.exe $T/web/other.exe
-node -e 'const h=require("http"),fs=require("fs"),p=require("path");const s=h.createServer((q,r)=>{const f=p.join(process.argv[1],p.basename(q.url));fs.existsSync(f)?r.end(fs.readFileSync(f)):r.writeHead(404).end()}).listen(0,"127.0.0.1",()=>fs.writeFileSync(process.argv[2],String(s.address().port)))' $T/web $T/port &
-web=$!; for _ in $(seq 50); do [ -s $T/port ] && break; sleep 0.1; done; port=$(cat $T/port)
-for n in fetched wrong-bytes; do mkdir -p $repo/recipes/$n; third $n > $repo/recipes/$n/recipe.toml; done
-sed -i "s|^file = .*|&\nurl = \"http://127.0.0.1:$port/hello.exe\"|" $repo/recipes/fetched/recipe.toml
-sed -i "s|^file = .*|&\nurl = \"http://127.0.0.1:$port/other.exe\"|" $repo/recipes/wrong-bytes/recipe.toml
+mkdir -p $T/web; cp $exe $T/web/hello.exe; cp $exe $T/web/sized.exe; cp $root/fixtures/hello/target/x86_64-pc-windows-msvc/release/hello.exe $T/web/other.exe
+node tests/files.mjs $T/web $T/port $T/web.log &
+web=$!; for _ in $(seq 50); do [ -s $T/port ] && break; sleep 0.1; done; W=http://127.0.0.1:$(cat $T/port)
+size=$(wc -c < $exe)
+for n in fetched wrong-bytes listed sized dead; do mkdir -p $repo/recipes/$n; third $n > $repo/recipes/$n/recipe.toml; done
+sed -i "s|^file = .*|&\nurl = \"$W/hello.exe\"|" $repo/recipes/fetched/recipe.toml
+sed -i "s|^file = .*|&\nurl = \"$W/other.exe\"|" $repo/recipes/wrong-bytes/recipe.toml
+sed -i "s|^file = .*|&\nurl = [\"$W/gone/hello.exe\", \"$W/hello.exe\"]\nsize = $size|" $repo/recipes/listed/recipe.toml
+sed -i "s|^file = .*|&\nurl = \"$W/sized.exe\"\nsize = $((size + 1))|" $repo/recipes/sized/recipe.toml
+sed -i "s|^file = .*|&\nurl = \"$W/gone/hello.exe\"\nwhere = \"the hello of this test\"|" $repo/recipes/dead/recipe.toml
 git -C $repo add -A && git -C $repo -c user.name=t -c user.email=t@t commit -qm urls
 rm -rf $PISCO_HOME/inputs
-out=$($P install @someone/wrong-bytes 2>&1) && bad "an input whose url gives other bytes was taken"
+out=$($P install @someone/fetched 2>&1 < /dev/null) && bad "an input was fetched with no terminal to ask on and no --yes"
+echo "$out" | grep -q "no terminal to ask on" || bad "no terminal and no --yes: refused, but not saying why: $out"
+grep -qs "hello.exe" $T/web.log && bad "with no terminal and no --yes, the input was fetched anyway"
+out=$($P install @someone/wrong-bytes --yes 2>&1) && bad "an input whose url gives other bytes was taken"
 echo "$out" | grep -q "the recipe wants" || bad "wrong bytes refused, but not saying why: $out"
 [ -z "$(ls -A $PISCO_HOME/inputs/sha256 2>/dev/null)" ] || bad "the wrong bytes were kept: $(ls -A $PISCO_HOME/inputs/sha256)"
-$P install @someone/fetched > $T/fetch.log 2>&1 || { tail -3 $T/fetch.log; bad "an input with a url was not fetched"; }
+out=$($P install @someone/sized --yes 2>&1) && bad "an input whose server says another size was taken"
+echo "$out" | grep -q "the server says $size bytes, the recipe $((size + 1))" || bad "another size refused, but not saying why: $out"
+grep -q "^HEAD /sized.exe" $T/web.log || bad "the size was not asked for first (no HEAD)"
+grep -q "^GET /sized.exe" $T/web.log && bad "the body was downloaded although the server said another size"
+out=$($P install @someone/dead --yes 2>&1) && bad "an input with a dead link was taken"
+echo "$out" | grep -q "could not be fetched" && echo "$out" | grep -q "where: the hello of this test" || bad "a dead link: not saying so, or not where the input comes from: $out"
+$P install @someone/listed --yes > $T/fetch.log 2>&1 || { tail -3 $T/fetch.log; bad "a list of urls whose first is dead"; }
+grep -q "^HEAD /gone/hello.exe" $T/web.log && grep -q "^GET /hello.exe" $T/web.log || bad "the list of urls was not tried in order: $(cat $T/web.log)"
+$P remove listed > /dev/null; rm -rf $PISCO_HOME/inputs
+$P install @someone/fetched --yes > $T/fetch.log 2>&1 || { tail -3 $T/fetch.log; bad "an input with a url was not fetched"; }
 [ -f $PISCO_HOME/inputs/sha256/$sha ] || bad "the fetched input is not kept by its sha256"
 kill $web 2>/dev/null
 $P remove fetched > /dev/null
