@@ -16,7 +16,7 @@
 //   pisco inspect <image> [--files]
 //   pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]: the runtime files an app of that base links
 //   pisco toolchain [fetch <tool>...]: the tools a build runs (packaging/toolchain.lock), where they are, fetched now
-//   pisco kit <folder> [--bin <folder>]: a kit (packaging/kit.toml) made from this checkout; pisco --version
+//   pisco kit <folder> [--bin <folder>] [--host <file>]: a kit (packaging/kit.toml) made from this checkout; pisco --version
 // Its files (bases/, rt/, web/, tools) are a checkout's, found from this program's own place (target/release/pisco) or
 // SW_ROOT, or a kit's ($PISCO_HOME/kit/<version>: crates/pisco/src/kit.rs).
 mod build;
@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn usage() -> ! {
-    eprintln!("usage:\n  pisco --version\n  pisco build <recipe dir> [--input <id>=<path>]... [--yes] [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir> [--rev <commit>] [--input <id>=<path>]... [--pull] [--yes]\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]\n  pisco open <image | name> [--port <n>] [--no-browser] [-- app arguments]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]\n  pisco toolchain [fetch <tool>...]\n  pisco kit <folder> [--bin <folder>]");
+    eprintln!("usage:\n  pisco --version\n  pisco build <recipe dir> [--input <id>=<path>]... [--yes] [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir> [--rev <commit>] [--input <id>=<path>]... [--pull] [--yes]\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]\n  pisco open <image | name> [--port <n>] [--no-browser] [-- app arguments]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]\n  pisco toolchain [fetch <tool>...]\n  pisco kit <folder> [--bin <folder>] [--host <file>]");
     std::process::exit(2);
 }
 struct Args { pos: Vec<String>, opts: Vec<(String, Option<String>)>, rest: Vec<String> }
@@ -65,7 +65,7 @@ fn main() {
     let r = match cmd.as_str() {
         "--version" | "-V" | "version" => { version(&root); Ok(()) }
         "toolchain" => toolchain::cmd(&root, &args[1..]),
-        "kit" => { let a = parse(&args[1..], &["bin"]); let Some(out) = a.pos.first() else { usage() }; kit::make(&root, Path::new(out), a.get("bin").as_deref()) }
+        "kit" => { let a = parse(&args[1..], &["bin", "host"]); let Some(out) = a.pos.first() else { usage() }; kit::make(&root, Path::new(out), a.get("bin").as_deref(), a.get("host").as_deref()) }
         "build" => { let a = parse(&args[1..], &["source", "out", "cache", "compare", "with", "input"]); let Some(p) = a.pos.first() else { usage() };
             build::build(&root, &build::Opts { recipe: p.into(), lock: a.flag("lock"), keep_inputs: false, yes: a.flag("yes"), source: a.get("source"), out: a.get("out"), cache: a.get("cache"), compare: a.get("compare"),
                 with: a.opts.iter().filter(|(n, _)| n == "with" || n == "input").filter_map(|(_, v)| v.as_ref()?.split_once('=').map(|(k, p)| (k.to_string(), PathBuf::from(p)))).collect() }) }
@@ -105,8 +105,10 @@ fn version(root: &Path) {
     println!("host interface {}", oci::ABI);
     let what = if kit::is_checkout(root) { "a checkout" } else if kit::require(root).is_ok() { "a kit" } else { "missing" };
     println!("files {} ({what})", root.display());
+    if let Ok((_, h)) = kit::host(root, &serde_json::Value::Null, "web/run-node.mjs") { println!("host {h}{}", if h == "node" { "" } else { " (experimental: Bun)" }); }
 }
-/// The image in Node (web/run-node.mjs) or in headless Chrome (tools/run-chrome.mjs): both read it with web/image.mjs
+/// The image in Node (web/run-node.mjs) or in headless Chrome (tools/run-chrome.mjs): both read it with web/image.mjs.
+/// Which program runs them is kit::host's (a kit's Bun host, or node)
 fn run(root: &Path, a: &Args) -> R<()> {
     let Some(what) = a.pos.first() else { usage() };
     kit::require(root)?;
@@ -116,14 +118,14 @@ fn run(root: &Path, a: &Args) -> R<()> {
     let saves = a.get("saves").or_else(|| image.starts_with(store::home().join("apps")).then(|| store::home().join("saves").join(img.config["name"].as_str().unwrap_or("app"))));
     // Node has no screen: an app that draws runs unseen there. Said to a person (a terminal), not into a test's log
     if !a.flag("chrome") && a.get("session").is_none() && has_screen(&img.config) && std::io::IsTerminal::is_terminal(&std::io::stderr()) {
-        build::say(&format!("{0} draws to a screen, and this host (Node) has none: it runs unseen, with no keyboard. To see and play it: pisco open {what}", img.config["name"].as_str().unwrap_or("it")));
+        build::say(&format!("{0} draws to a screen, and pisco run has none: it runs unseen, with no keyboard. To see and play it: pisco open {what}", img.config["name"].as_str().unwrap_or("it")));
     }
     let script = if a.flag("chrome") { "tools/run-chrome.mjs" } else { "web/run-node.mjs" };
-    let mut cmd = Command::new("node");
-    cmd.arg(root.join(script)).arg(&image).args(&a.rest);
+    let (mut cmd, host) = kit::host(root, &img.config, script)?;
+    cmd.arg(&image).args(&a.rest);
     if let Some(s) = a.get("session") { cmd.env("SW_SESSION", s); }
     if let Some(s) = saves { std::fs::create_dir_all(&s).map_err(|e| format!("{}: {e}", s.display()))?; cmd.env("SW_SAVES", s); }
-    let st = cmd.status().map_err(|e| format!("node: {e}"))?;
+    let st = cmd.status().map_err(|e| format!("{host}: {e}{}", if host == "node" { " (pisco run needs Node 24: docs/images.md#installing-pisco)" } else { "" }))?;
     std::process::exit(st.code().unwrap_or(1));
 }
 
@@ -145,8 +147,9 @@ fn open(root: &Path, a: &Args) -> R<()> {
         Some(p) => p.to_string_lossy().parse().map_err(|_| format!("--port {}: a port number", p.display()))?,
         None => std::net::TcpListener::bind(("127.0.0.1", 0)).and_then(|l| l.local_addr()).map(|a| a.port()).map_err(|e| format!("no free port: {e}"))?,
     };
-    let mut server = Command::new("node").arg(root.join("tools/serve.mjs")).arg(port.to_string()).arg(root.join("web")).arg(&image)
-        .stdout(std::process::Stdio::null()).spawn().map_err(|e| format!("node: {e} (the page is served by Node: docs/images.md#installing-pisco)"))?;
+    let (mut server, host) = kit::host(root, &img.config, "tools/serve.mjs")?;
+    let mut server = server.arg(port.to_string()).arg(root.join("web")).arg(&image)
+        .stdout(std::process::Stdio::null()).spawn().map_err(|e| format!("{host}: {e} (the page is served by Node: docs/images.md#installing-pisco)"))?;
     // the app's arguments: the page takes them as &args= (spaces between them)
     let enc = |s: &str| s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
     let url = format!("http://127.0.0.1:{port}/browser/index.html?image=/files/0/{}", if a.rest.is_empty() { String::new() } else { format!("&args={}", enc(&a.rest.join(" "))) });

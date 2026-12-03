@@ -2,20 +2,42 @@
 # A release of pisco (docs/images.md#installing-pisco): on a tag v<version>, pisco and the lifter for Linux and macOS,
 # x86-64 and arm64, each archive a kit (packaging/kit.toml), with SHA256SUMS and packaging/install.sh, in a draft
 # release the owner reads and publishes by hand (publishing it starts publish.yml: the official images).
-# By hand (workflow_dispatch) and on a pull request that touches packaging or this file it is a dry run: the same
-# archives, kept as the run's artifacts, and no release.
+# On a tag v<version>-bun.<n>, the experimental release instead (docs/images.md#the-experimental-bun-host): the same
+# kits with the Bun host in them (bin/pisco-host, tools/build-host.sh: all four built on one Linux runner), in a
+# draft *prerelease*: never the latest, so the default install.sh does not take it, and publish.yml and catalogue.yml
+# do nothing for it. The Bun host is highly experimental and is not tested here: no app is run on it.
+# By hand (workflow_dispatch) it is a dry run of both: the same archives, kept as the run's artifacts (release,
+# release-bun), and no release. On a pull request that touches packaging or this file, a dry run of the stable kits
+# only: Bun moves, and must not fail a pull request that has nothing to do with it.
 name: release
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
   pull_request:
-    paths: ['packaging/**', '.github/workflows/release.yml', 'crates/pisco/src/kit.rs', 'tools/stdcall-sizes.sh']
+    paths: ['packaging/**', '.github/workflows/release.yml', 'crates/pisco/src/kit.rs', 'tools/stdcall-sizes.sh', 'tools/build-host.sh']
 permissions:
   contents: read
 concurrency: { group: "release-${{ github.ref }}", cancel-in-progress: true }
 jobs:
+  what:
+    runs-on: ubuntu-24.04
+    outputs:
+      stable: ${{ steps.what.outputs.stable }}
+      bun: ${{ steps.what.outputs.bun }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: what
+        name: "which: a tag v<version> the stable kits, v<version>-bun.<n> the Bun host's, by hand both, a pull request the stable ones"
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then echo "stable=true" >> "$GITHUB_OUTPUT"; echo "bun=false" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_REF_TYPE" != tag ]; then echo "stable=true" >> "$GITHUB_OUTPUT"; echo "bun=true" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_REF_NAME" = "v$v" ]; then echo "stable=true" >> "$GITHUB_OUTPUT"; echo "bun=false" >> "$GITHUB_OUTPUT"
+          elif echo "$GITHUB_REF_NAME" | grep -Eqx "v$v-bun\.[0-9]+"; then echo "stable=false" >> "$GITHUB_OUTPUT"; echo "bun=true" >> "$GITHUB_OUTPUT"
+          else echo "the tag $GITHUB_REF_NAME is not v$v or v$v-bun.<n> (crates/pisco/Cargo.toml)"; exit 1; fi
   binaries:
+    needs: what
     strategy:
       matrix:
         include:
@@ -35,11 +57,27 @@ jobs:
           # (x86-64 macOS is built on an arm64 runner (macos-latest): run under Rosetta when it is there)
           run=target/${{ matrix.target }}/release/pisco; [ "${{ matrix.target }}" = x86_64-apple-darwin ] && run="arch -x86_64 $run"
           if $run --version > version.txt; then cat version.txt; grep -qx "pisco $v" version.txt; else file target/${{ matrix.target }}/release/pisco; fi
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$v" ]; then echo "the tag $GITHUB_REF_NAME is not v$v (crates/pisco/Cargo.toml)"; exit 1; fi
       - uses: actions/upload-artifact@v4
         with: { name: "bin-${{ matrix.os }}-${{ matrix.cpu }}", path: "target/${{ matrix.target }}/release/pisco\ntarget/${{ matrix.target }}/release/lifter", if-no-files-found: error }
+  hosts:
+    needs: what
+    if: needs.what.outputs.bun == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: "Bun for the four machines (packaging/toolchain.lock)"
+        uses: actions/cache@v4
+        with: { path: ~/tools, key: "toolchain-bun-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}" }
+      - run: tools/setup-toolchain.sh bun-all
+      - name: "the four hosts, on this one machine"
+        run: for m in x86_64-linux arm64-linux x86_64-macos arm64-macos; do tools/build-host.sh hosts/$m/pisco-host $m; done
+      - uses: actions/upload-artifact@v4
+        with: { name: hosts, path: hosts, if-no-files-found: error }
   kits:
-    needs: binaries
+    needs: [what, binaries, hosts]
+    if: ${{ !cancelled() && needs.binaries.result == 'success' && needs.hosts.result != 'failure' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -51,39 +89,61 @@ jobs:
       - run: tools/setup-toolchain.sh mingw
       - run: cargo build --release --locked -p pisco
       - uses: actions/download-artifact@v4
-        with: { path: bins }
-      - name: a kit for each OS and CPU, packed
+        with: { path: bins, pattern: "bin-*" }
+      - if: needs.what.outputs.bun == 'true'
+        uses: actions/download-artifact@v4
+        with: { name: hosts, path: hosts }
+      - name: a kit for each OS and CPU, packed (and with the Bun host, in dist-bun)
         run: |
-          mkdir -p dist
           for b in bins/bin-*; do
             n=${b#bins/bin-}; chmod +x $b/pisco $b/lifter
-            target/release/pisco kit kits/$n --bin $b
-            tar -czf dist/pisco-$n.tar.gz -C kits/$n .
+            if [ "${{ needs.what.outputs.stable }}" = true ]; then
+              mkdir -p dist; target/release/pisco kit kits/$n --bin $b
+              tar -czf dist/pisco-$n.tar.gz -C kits/$n .
+            fi
+            if [ "${{ needs.what.outputs.bun }}" = true ]; then
+              m=${n#*-}-${n%-*}; chmod +x hosts/$m/pisco-host   # linux-x86_64: the host for x86_64-linux
+              mkdir -p dist-bun; target/release/pisco kit kits-bun/$n --bin $b --host hosts/$m/pisco-host
+              tar -czf dist-bun/pisco-$n.tar.gz -C kits-bun/$n .
+            fi
           done
-          cp packaging/install.sh dist/
-          (cd dist && sha256sum pisco-*.tar.gz install.sh > SHA256SUMS && cat SHA256SUMS)
+          for d in dist dist-bun; do [ -d $d ] || continue; cp packaging/install.sh $d/; (cd $d && sha256sum pisco-*.tar.gz install.sh > SHA256SUMS && cat SHA256SUMS && ls -l); done
       - name: "install.sh, from these archives, into an empty PISCO_HOME outside the checkout"
         run: |
-          home=$(mktemp -d); export PISCO_HOME=$home/.pisco; v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)
-          mkdir -p $home/rel/download/v$v && cp dist/* $home/rel/download/v$v/
-          cd $home && PISCO_RELEASES=file://$home/rel sh $GITHUB_WORKSPACE/packaging/install.sh $v
-          $PISCO_HOME/bin/pisco --version
-          $PISCO_HOME/bin/pisco --version | grep -q "(a kit)"
-          $PISCO_HOME/bin/pisco list
-      - uses: actions/upload-artifact@v4
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)
+          for d in dist dist-bun; do
+            [ -d $d ] || continue; tag=$v; [ $d = dist-bun ] && tag=$v-bun.0
+            home=$(mktemp -d); export PISCO_HOME=$home/.pisco
+            mkdir -p $home/rel/download/v$tag && cp $d/* $home/rel/download/v$tag/
+            (cd $home && PISCO_RELEASES=file://$home/rel sh $GITHUB_WORKSPACE/packaging/install.sh $tag)
+            $PISCO_HOME/bin/pisco --version
+            $PISCO_HOME/bin/pisco --version | grep -q "(a kit)"
+            $PISCO_HOME/bin/pisco list
+            if [ $d = dist-bun ]; then $PISCO_HOME/bin/pisco --version | grep -q "^host .*/bin/pisco-host (experimental: Bun)"; else $PISCO_HOME/bin/pisco --version | grep -qx "host node"; fi
+          done
+      - if: needs.what.outputs.stable == 'true'
+        uses: actions/upload-artifact@v4
         with: { name: release, path: dist, if-no-files-found: error }
+      - if: needs.what.outputs.bun == 'true'
+        uses: actions/upload-artifact@v4
+        with: { name: release-bun, path: dist-bun, if-no-files-found: error }
   release:
-    needs: kits
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [what, kits]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' && needs.kits.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
-        with: { name: release, path: dist }
+        with: { name: "${{ needs.what.outputs.bun == 'true' && 'release-bun' || 'release' }}", path: dist }
       - name: "a draft release with the archives (the owner reads it and publishes it)"
         run: |
           v=${GITHUB_REF_NAME#v}
-          notes="pisco $v for Linux and macOS, x86-64 and arm64. Install: curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.sh | sh (docs/images.md#installing-pisco)"
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "pisco $v" --notes "$notes"
+          if [ "${{ needs.what.outputs.bun }}" = true ]; then
+            notes="pisco ${v%-bun.*} with the experimental Bun host: pisco run needs no Node (docs/images.md#the-experimental-bun-host). Linux and macOS, x86-64 and arm64. Not for base/microvm-x64 apps (linux, alpine). Install: curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/install.sh | sh -s $v; back to the stable release: the same with releases/latest/download/install.sh"
+            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --prerelease --verify-tag --title "pisco $v (experimental: the Bun host)" --notes "$notes"
+          else
+            notes="pisco $v for Linux and macOS, x86-64 and arm64. Install: curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.sh | sh (docs/images.md#installing-pisco)"
+            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "pisco $v" --notes "$notes"
+          fi
         env: { GH_TOKEN: "${{ github.token }}" }

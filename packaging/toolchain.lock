@@ -59,3 +59,15 @@ x86_64-linux = { url = "https://github.com/upx/upx/releases/download/v5.3.0/upx-
 version = "1.9.2609"
 x86_64-linux = { url = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/linux_dxc_2026_09_28.x86_x64.tar.gz", sha256 = "96faadc7f5c282d2ffda49804beb4c3ee38127bc252b723234e3c5cdf7aa39a1", dir = "." }
 windows = { url = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip", sha256 = "ad31b1fc8443175d204f77a611fdb3ef2ec42759bdc2f1167368de24a4a7e7f1", dir = "dxc" }
+
+# the experimental run host (tools/build-host.sh: web/run-node.mjs compiled by `bun build --compile` into one program,
+# the kit's bin/pisco-host; docs/images.md#the-experimental-bun-host). All four are fetched on the one machine
+# that builds the hosts (tools/setup-toolchain.sh bun-all). x86-64: the baseline builds (no AVX2 needed). license: Bun's
+# notice (its licence, JavaScriptCore's LGPL-2 and how to relink, the libraries it links), which a kit with the host carries
+[bun]
+version = "1.4.5"
+license = { url = "https://raw.githubusercontent.com/oven-sh/bun/bun-v1.4.5/LICENSE.md", sha256 = "362fe32c954ec829240bd7429c53d705eef08c6bfa45ffc2d02005f857cba4dd" }
+x86_64-linux = { url = "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-linux-x64-baseline.zip", sha256 = "dcb23a18a1c2fff12d57bcef696dbbb42eb67fde29f43816ecb595459a24c463", dir = "bun-linux-x64-baseline", bin = "bun" }
+arm64-linux = { url = "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-linux-aarch64.zip", sha256 = "18656a3bf0ea5641f5796ae4213b75255579a70a0fded2f337933785568cdf84", dir = "bun-linux-aarch64", bin = "bun" }
+x86_64-macos = { url = "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-darwin-x64-baseline.zip", sha256 = "fb0121739a7e80e7511b6bfe4d2116422b48ba18a013acadef0c425348e95891", dir = "bun-darwin-x64-baseline", bin = "bun" }
+arm64-macos = { url = "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-darwin-aarch64.zip", sha256 = "b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10", dir = "bun-darwin-aarch64", bin = "bun" }

@@ -2,7 +2,7 @@
 # The catalogue on GitHub Pages (the gh-pages branch's catalogue/: index.html and index.json, which pisco search reads
 # without a checkout), from the official recipes and the listed sources (tools/catalogue.mjs): when they change on
 # main, and when a release is published (the images it lists are that release's). One writer of gh-pages at a time,
-# with changelog.yml and progress.yml.
+# with changelog.yml and progress.yml. A prerelease (the experimental Bun host's) changes nothing here.
 name: catalogue
 on:
   push:
@@ -16,6 +16,7 @@ permissions:
 concurrency: { group: gh-pages, cancel-in-progress: false }
 jobs:
   page:
+    if: ${{ !(github.event_name == 'release' && github.event.release.prerelease) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

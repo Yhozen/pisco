@@ -26,6 +26,9 @@ files = [
 made = [
   "bin/pisco",                 # the two programs, for one OS and CPU
   "bin/lifter",
+  "bin/pisco-host",            # the experimental Bun host (tools/build-host.sh): only in a kit made with --host; pisco
+                               # run uses it instead of node (docs/images.md#the-experimental-bun-host)
+  "bin/pisco-host.LICENSE.md", # with it, Bun's licence notice (JavaScriptCore's LGPL-2, the libraries Bun links)
   "apis/i686",                 # every 32-bit import library's functions and stdcall sizes (llvm-mingw's), so that a
                                # build needs no llvm-mingw (tools/stdcall-sizes.sh --all)
   "kit.json",                  # pisco's version, the lifter's hash (in every lift key), the commit

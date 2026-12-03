@@ -29,6 +29,10 @@
 #   kernel  says which of the tools a kernel build needs are missing (gcc, make, flex, bison, bc, libelf's headers:
 #          system packages, so nothing is fetched)            tools/build-linux.sh
 #   qemu   says whether QEMU is there (a system package too)  tools/oracle-qemu: the Linux app's oracle
+#   bun    Bun 1.4.5 for this machine in ~/tools/bun-1.4.5-<os-cpu>, and its licence notice  tools/build-host.sh: the
+#          experimental run host
+#   bun-all  Bun 1.4.5 for each of the four machines a release is for   tools/build-host.sh, cross-compiling them on one
+#          (needs unzip)
 # Environment: TOOLS (default ~/tools), DEPS (default ~/scratch/deps)
 # Every archive fetched here is named, with its sha256, in packaging/toolchain.lock (the list pisco reads too), and
 # checked before it is used.
@@ -46,14 +50,19 @@ fetch() { local url sum; url=$(lock "$1" "$2" url); sum=$(lock "$1" "$2" sha256)
 # untar <tool> <key> [folder under $T]: the archive unpacked, its folder (the lock's dir) put there
 untar() { local dir; dir=$(lock "$1" "$2" dir); local to=${3:-$dir}
   [ -d "$T/$to" ] && { echo "have $T/$to"; return; }
-  local tmp; tmp=$(mktemp -d "$T/.fetch.XXXXXX"); fetch "$1" "$2" "$tmp/archive"; tar -xf "$tmp/archive" -C "$tmp"; rm "$tmp/archive"
+  local tmp; tmp=$(mktemp -d "$T/.fetch.XXXXXX"); fetch "$1" "$2" "$tmp/archive"
+  case $(lock "$1" "$2" url) in *.zip) unzip -q "$tmp/archive" -d "$tmp" ;; *) tar -xf "$tmp/archive" -C "$tmp" ;; esac; rm "$tmp/archive"
   if [ "$dir" = . ]; then mv "$tmp" "$T/$to"; else mv "$tmp/$dir" "$T/$to"; rm -rf "$tmp"; fi; }
 # this machine, as the lock names it (tools/build-app.sh looks for the same folder of wasi-sdk)
 case "$(uname -s)-$(uname -m)" in Darwin-arm64) HOST=arm64-macos ;; Darwin-*) HOST=x86_64-macos ;; *-aarch64|*-arm64) HOST=arm64-linux ;; *) HOST=x86_64-linux ;; esac
 DXIL_SPIRV_COMMIT=7c048638ab59bcdbb1c43c19af2c4a057038435f
 NAGA_VERSION=30.0.2
 . "$root/tools/oracle-wine/env.sh"
-for step in ${*:-wasi mingw rust naga dxil wine dxc upx reuse stella atari800 innoextract cabextract musl linux-headers kernel qemu}; do case $step in
+for step in ${*:-wasi mingw rust naga dxil wine dxc upx reuse stella atari800 innoextract cabextract musl linux-headers kernel qemu bun}; do case $step in
+  bun|bun-all)
+    v=$(lock bun version); [ $step = bun ] && machines=$HOST || machines="x86_64-linux arm64-linux x86_64-macos arm64-macos"
+    for m in $machines; do untar bun $m bun-$v-$m; chmod +x "$T/bun-$v-$m/bun"; done
+    [ -f "$T/bun-$v-LICENSE.md" ] || { fetch bun license "$T/bun-$v-LICENSE.md.part" && mv "$T/bun-$v-LICENSE.md.part" "$T/bun-$v-LICENSE.md"; } ;;
   linux-headers)
     HEADERS=$(lock linux-headers headers dir)
     if [ -d "$T/$HEADERS/include/drm" ]; then echo "have $T/$HEADERS"; else

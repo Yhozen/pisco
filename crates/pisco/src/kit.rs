@@ -6,6 +6,8 @@
 //   bin/ and kit.json (pisco's version, the lifter's hash). A release's archive is one kit; packaging/install.sh
 //   unpacks it into $PISCO_HOME/kit/<version>. Outside a checkout pisco looks for the kit around itself
 //   (<kit>/bin/pisco), then in $PISCO_HOME/kit/<its version>. No cargo there: the lifter's hash is kit.json's.
+//   A kit made with --host has bin/pisco-host, the experimental Bun host (tools/build-host.sh), which runs images
+//   without Node (host, below).
 use crate::recipe::R;
 use crate::{oci, store};
 use serde_json::json;
@@ -115,10 +117,11 @@ fn copy_tree(src: &Path, dst: &Path) -> R<usize> {
     Ok(1)
 }
 
-/// `pisco kit <folder> [--bin <folder>]`: a kit made from this checkout: packaging/kit.toml's files, the two
-/// programs (from --bin, default target/release), the 32-bit import libraries' stdcall sizes (apis/i686, from
-/// llvm-mingw: MINGW) and kit.json. The folder must not exist, or be empty
-pub fn make(root: &Path, out: &Path, bin: Option<&Path>) -> R<()> {
+/// `pisco kit <folder> [--bin <folder>] [--host <file>]`: a kit made from this checkout: packaging/kit.toml's files,
+/// the two programs (from --bin, default target/release), the 32-bit import libraries' stdcall sizes (apis/i686,
+/// from llvm-mingw: MINGW) and kit.json; with --host, the experimental run host as bin/pisco-host, and Bun's licence
+/// notice beside it (<file>.LICENSE.md, which tools/build-host.sh writes). The folder must not exist, or be empty
+pub fn make(root: &Path, out: &Path, bin: Option<&Path>, host: Option<&Path>) -> R<()> {
     if !is_checkout(root) { return Err(format!("{}: not a checkout of the repository: a kit is made from one", root.display())); }
     if out.exists() && io(std::fs::read_dir(out), out)?.next().is_some() { return Err(format!("{}: not empty", out.display())); }
     let l = list(root)?;
@@ -129,6 +132,12 @@ pub fn make(root: &Path, out: &Path, bin: Option<&Path>) -> R<()> {
         if !l.made.iter().any(|m| m == want) { return Err(format!("packaging/kit.toml: made has no {want}")); }
         n += copy_tree(&bin.join(name), &out.join(want))?;
     }
+    if let Some(h) = host {
+        if !l.made.iter().any(|m| m == HOST) { return Err(format!("packaging/kit.toml: made has no {HOST}")); }
+        let notice = PathBuf::from(format!("{}.LICENSE.md", h.display()));
+        if !notice.is_file() { return Err(format!("{}: no Bun licence notice beside the host (tools/build-host.sh writes it)", notice.display())); }
+        n += copy_tree(h, &out.join(HOST))? + copy_tree(&notice, &out.join(format!("{HOST}.LICENSE.md")))?;
+    }
     if l.made.iter().any(|m| m == "apis/i686") {
         let st = Command::new(root.join("tools/stdcall-sizes.sh")).arg("--all").arg(out.join("apis/i686")).status().map_err(|e| format!("tools/stdcall-sizes.sh: {e}"))?;
         if !st.success() { return Err("tools/stdcall-sizes.sh --all failed (it needs llvm-mingw: tools/setup-toolchain.sh mingw, or MINGW)".into()); }
@@ -136,9 +145,34 @@ pub fn make(root: &Path, out: &Path, bin: Option<&Path>) -> R<()> {
     let commit = Command::new("git").args(["rev-parse", "HEAD"]).current_dir(root).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
     let j = json!({ "schema": 1, "pisco": VERSION, "lifter": lifter_hash(root)?, "commit": commit, "abi": oci::ABI });
     io(std::fs::write(out.join("kit.json"), serde_json::to_string_pretty(&j).unwrap() + "\n"), out)?;
-    for m in &l.made { if !out.join(m).exists() { return Err(format!("packaging/kit.toml: {m} is in made, and was not made")); } }
-    println!("{}: a kit for pisco {VERSION}, {n} files", out.display());
+    for m in &l.made { if !out.join(m).exists() && !(m.starts_with(HOST) && host.is_none()) { return Err(format!("packaging/kit.toml: {m} is in made, and was not made")); } }
+    println!("{}: a kit for pisco {VERSION}{}, {n} files", out.display(), if host.is_some() { " with the Bun host" } else { "" });
     Ok(())
+}
+
+/// The experimental run host in a kit (made with pisco kit --host)
+pub const HOST: &str = "bin/pisco-host";
+/// The program that runs one of the kit's Node scripts (web/run-node.mjs: an image; tools/run-chrome.mjs, ...), and
+/// its name for messages (docs/images.md#the-experimental-bun-host). PISCO_HOST says which (`node`, or a host's
+/// file); otherwise the kit's bin/pisco-host when it has one, else node. The Bun host is web/run-node.mjs compiled,
+/// and runs another script as `bun <script>` (BUN_BE_BUN). It does not run a machine (base/microvm-x64): Bun 1.4.5's
+/// JSPI fails on Linux's task switches. The caller adds the script's arguments
+pub fn host(root: &Path, config: &serde_json::Value, script: &str) -> R<(Command, String)> {
+    let bun = match std::env::var("PISCO_HOST").ok().filter(|v| !v.is_empty()) {
+        Some(v) if v == "node" => None,
+        Some(v) => Some(PathBuf::from(v)),
+        None => Some(root.join(HOST)).filter(|h| h.is_file()),
+    };
+    let Some(bun) = bun else { let mut c = Command::new("node"); c.arg(root.join(script)); return Ok((c, "node".into())); };
+    let mut c = Command::new(&bun);
+    if script == "web/run-node.mjs" {
+        let name = config["name"].as_str().unwrap_or("app");
+        if config["base"].as_str().is_some_and(|b| b.starts_with("base/microvm-x64:")) {
+            return Err(format!("{name}: a machine (base/microvm-x64), which the experimental Bun host does not run: run it with Node 24 (PISCO_HOST=node pisco run {name})"));
+        }
+        c.env_remove("BUN_BE_BUN");
+    } else { c.env("BUN_BE_BUN", "1").arg(root.join(script)); }
+    Ok((c, bun.display().to_string()))
 }
 
 /// packaging/registry.toml (the kit carries it): where the official images are (PISCO_REGISTRY says another place)

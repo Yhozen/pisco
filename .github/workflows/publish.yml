@@ -44,6 +44,8 @@ jobs:
       matrix:
         app: ${{ fromJson(needs.list.outputs.apps) }}
     runs-on: ubuntu-24.04
+    # a prerelease (the experimental Bun host's, v<version>-bun.<n>) publishes nothing: its kits run v<version>'s images
+    if: ${{ !(github.event_name == 'release' && github.event.release.prerelease) }}
     timeout-minutes: 120
     permissions:
       contents: read

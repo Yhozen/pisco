@@ -152,6 +152,8 @@ its program. What the machine needs besides:
 | build one (`pisco build`, `pisco install` of an app that is built here) | bash and Python 3 (the import table, the recipe's CPU); curl, tar and xz. The compiler is fetched ([below](#the-toolchain)) |
 | take a recipe from a git source | git |
 
+The experimental release runs apps with no Node at all ([the Bun host](#the-experimental-bun-host)).
+
 ### Without the repository: a user's guide
 
 ```sh
@@ -212,6 +214,17 @@ release, and is on `main`:
 Both workflows can be run by hand as dry runs first (Actions, "Run workflow"): release.yml keeps the archives as
 the run's artifacts, and publish.yml pushes to a test registry inside each job.
 
+The experimental release (the Bun host, [below](#the-experimental-bun-host)) is cut the same way, from a commit of
+`main` whose crate version is that of the last stable release (its kits pull that release's images):
+
+1. `git tag v<version>-bun.<n> && git push origin v<version>-bun.<n>` (`v0.2.0-bun.1` first). `release.yml` builds
+   the four hosts on one Linux runner and the four kits with them, tries each on its own machine with no Node
+   (`try-bun`: Linux x86-64 and arm64, macOS arm64, and macOS x86-64 under Rosetta), and makes a **draft
+   prerelease**.
+2. Read it, try it (`curl -fsSL https://github.com/Yhozen/pisco/releases/download/v0.2.0-bun.1/install.sh | sh -s
+   0.2.0-bun.1`), and publish it as a prerelease. A prerelease is never `latest`: the default `install.sh` still
+   takes the stable release, and `publish.yml` and `catalogue.yml` do nothing for it.
+
 ### The kit
 
 What `pisco` reads besides its recipe and inputs (the bases, the runtimes' sources, the hosts, the scripts a build
@@ -223,6 +236,80 @@ key holds). A release's archive is one kit. `pisco` uses, in order: `SW_ROOT`; t
 `$PISCO_HOME/kit/<its version>`. `pisco --version` says which. Outside a checkout there is no `cargo`: the lifter is
 the kit's, its cache is `$PISCO_HOME/cache`, and `pisco build` writes `out/images/<name>` in the current folder. A
 build from a kit makes the image a checkout of the same commit makes, to the byte (`tests/store.sh`).
+
+### The experimental Bun host
+
+**Highly experimental, and not tested.** Bun moves fast, so nothing in `tests/run.sh` or in CI runs an app on this
+host: the release workflow only builds it and packs it. What is said below was measured once, on 2026-12-03, with
+Bun 1.4.5, and is not checked again. If it breaks, `PISCO_HOST=node` or the stable release is the answer.
+
+A kit made with `pisco kit <folder> --host <file>` has `bin/pisco-host`: `web/run-node.mjs` and what it imports,
+compiled by `bun build --compile` into one program (`tools/build-host.sh`). `pisco run` then runs the image with it,
+and the machine needs no Node. Only the experimental release has it (tags `v<version>-bun.<n>`, prereleases); the
+stable release and the default `install.sh` are as before. To install it, and to go back:
+
+```sh
+curl -fsSL https://github.com/Yhozen/pisco/releases/download/v0.2.0-bun.1/install.sh | sh -s 0.2.0-bun.1
+pisco --version        # host /home/<you>/.pisco/kit/0.2.0/bin/pisco-host (experimental: Bun)
+curl -fsSL https://github.com/Yhozen/pisco/releases/latest/download/install.sh | sh   # the stable release again
+```
+
+Both are pisco 0.2.0, so each replaces the other in `$PISCO_HOME/kit/0.2.0`; installed apps and saves stay.
+`PISCO_HOST=node` makes `pisco run` use `node` even when the kit has the host; `PISCO_HOST=<file>` uses that host
+(in a checkout: `tools/build-host.sh out/pisco-host`, then `PISCO_HOST=out/pisco-host pisco run <app>`).
+`pisco --version` says which one runs images.
+
+- **Bun 1.4.5**, pinned in `packaging/toolchain.lock` by URL and sha256 for each machine. The four hosts are
+  cross-compiled on one Linux runner (`tools/setup-toolchain.sh bun-all`, then `tools/build-host.sh <out> <os-cpu>`,
+  under a second each): the Bun that builds is the runner's, the Bun each host is made of is its machine's
+  (`--compile-executable-path`). x86-64 uses Bun's baseline builds (no AVX2). The host reads no `.env` or
+  `bunfig.toml`.
+- **Sizes:** the host is 109 MB on Linux (x86-64 and arm64), 98 MB on macOS x86-64, 89 MB on macOS arm64. It adds
+  40 to 51 MB to a kit's archive (gzip): Linux x86-64's goes from 3.7 MB to 55.0 MB.
+- **What ran (2026-12-03):** every app below printed what it prints in Node, byte for byte, and ended with the same exit code
+  (Linux x86-64, 4 cores, `SW_CLOCK=16667`; the official 0.2.0 images, hello32 built here, Narbacular Drop installed
+  from DigiPen's download; two runs each):
+
+  | App | Node 24.22 | The Bun host |
+  |---|---|---|
+  | hello64 (start-up and end) | 0.23 s | 0.10 s |
+  | hello32, linux-hello | 0.23 s, 0.27 s | 0.10 s, 0.13 s |
+  | fastfetch | 0.30 to 0.39 s | 0.25 to 0.34 s |
+  | neofetch (bash, busybox: processes, pipes) | 11.3 s | 8.6 s |
+  | cowsay (perl) | 2.3 s | 1.9 s |
+  | Doom, `-hashframes -timedemo demo1`, `SW_PACE=off` (7,156 frame hashes) | 25.5 s | 29.3 s |
+  | Narbacular Drop, `--session level1-portals.json` (7 checkpoints, 6,484 frames, the same sound samples) | 9.7 s | 10.6 s |
+  | Stockfish 19, `bench` (`tests/regress.sh sf`: 2,497,913 nodes) | 103k to 112k nodes/s | 102k nodes/s |
+
+  Bun's AVX2 build gave Doom 28.0 s, Narbacular Drop 10.8 s: not worth leaving out machines without AVX2. With
+  Bun standing in for `node` (`BUN_BE_BUN=1`), `tests/run.sh node bench win32 dos atari2600 atari800xl linux
+  microvm` passes as with Node: the threads fixture (shared memory, `Atomics.wait`), fork, execve and pipes, and our
+  own small kernel on the machine. A kit with the host, installed by `install.sh`, ran hello32, hello64, linux-hello
+  and Doom with an empty PATH (no node, no bun); in CI that day, hello64 and linux-hello on all four machines.
+- **What does not:** an app of `base/microvm-x64` (`linux`, `alpine`): Bun 1.4.5's JSPI fails on the machine's task
+  switches (`JSPI stack scan failed: unrecognized type of Wasm frame: RestoreFrameMode`, with Bun 1.4.4 and 1.4.5;
+  only a canary Bun fixes it). `pisco run` says so in one line and how to run it with Node (`PISCO_HOST=node`). Building still needs bash and
+  Python 3, and a `[warmup]` build (Desire's) still runs `tools/hlsl-prep.mjs` with `node` (it needs dxc and a
+  checkout anyway).
+- **The stack:** Bun ignores a worker's `resourceLimits.stackSizeMb`, so `PISCO_STACK_MB` does nothing there.
+  Node's default for pisco is 64 MB (`STACK_MB` in `web/run-node.mjs`, there since the first commit). No app we
+  could run needs it: on Node with `PISCO_STACK_MB=1`, every app in the table above, Stockfish 19's bench
+  (2,497,913 nodes) and the steps above give the same output as at 64 MB. A Bun worker went 179,614 wasm frames
+  deep, Node's 3.4 million at 64 MB. Not checked here, for want of their files: Tag, MOHAA, Desire, XCL's app,
+  Daggerfall and the PS5 demo.
+- **`--chrome`** runs `tools/run-chrome.mjs` through the host (`BUN_BE_BUN=1`: the host is then Bun itself), and
+  `tools/serve.mjs` the same way; with no node on the PATH, hello32 printed what it prints with Node. `pisco open`
+  starts `tools/serve.mjs` through the host too.
+- **Licence:** Bun is MIT, but it links JavaScriptCore and WebKit (LGPL-2.0-or-later and BSD), tinycc (LGPL-2.1) and
+  BSD, MIT and Apache libraries statically ([THIRD_PARTY.md](../THIRD_PARTY.md)). A kit with the host carries Bun's
+  notice beside it (`bin/pisco-host.LICENSE.md`, Bun's `LICENSE.md` at its tag, by sha256), and `LICENSES/` has the
+  LGPL-2.1 text. As we read the LGPL (2.1, section 6), shipping a program with it linked in obliges us to three
+  things: carry the notices (done); let a user change the library and relink (the host's own code is in the kit as
+  source, `web/`, and `BUN_RUNTIME=<their Bun> tools/build-host.sh` makes the host from another Bun); and give access
+  to the library's source from where the program is given. Bun's source is public at `bun-v1.4.5`, and WebKit's at
+  the commit Bun pins (`oven-sh/WebKit` `d6375c7`). The strict reading wants them beside the release: attaching
+  their source archives to the prerelease does that. Our own code in the host stays GPL-2.0-or-later, which the
+  LGPL allows.
 
 ### The toolchain
 
