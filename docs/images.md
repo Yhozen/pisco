@@ -182,11 +182,16 @@ them now, before the first build.
 
 ## The store
 
-`pisco install <recipe>` builds an app into the store, and `pisco run <name>` runs it from any folder; `pisco list`
+`pisco install <recipe>` puts an app in the store, and `pisco run <name>` runs it from any folder; `pisco list`
 says what is installed and `pisco remove <name>` takes it away. `<recipe>` is a name
 ([spec/distribution.md](spec/distribution.md#names)): `tag` for one of `recipes/` (the official source),
 `owner/repo/tag` for a GitHub repository's, `@ns/tag` after `pisco source add @ns <git url>`, `<git url>#tag`, or a
-recipe's folder. `pisco search [words]` looks in the official source and every `@ns`. The store is `$PISCO_HOME`
+recipe's folder. An official app whose inputs are all `built_by` is pulled
+([spec/distribution.md](spec/distribution.md#installing-an-app)): always without a checkout, and in one with
+`--pull`; any other app is built on this machine. Without a checkout the official recipes are this repository's at
+the tag of `pisco`'s release (`packaging/registry.toml`; `PISCO_OFFICIAL_SOURCE` says another git repository),
+fetched as any git source: one commit, only its `recipes/`. `pisco search [words]` looks in the official source and
+every `@ns`. The store is `$PISCO_HOME`
 (`~/.pisco`):
 
 ```

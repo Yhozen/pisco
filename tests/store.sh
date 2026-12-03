@@ -26,6 +26,10 @@
 #   9. the toolchain (packaging/toolchain.lock): with no WASI_SDK and an empty toolchain folder, the kit's build of
 #      section 8 fetches wasi-sdk (the publisher's archive, served from this machine: tests/files.mjs) into
 #      $PISCO_HOME/toolchain, checked by its sha256; the same archive with one byte changed is refused and not kept
+#  10. install pulls or builds: with no checkout and an empty PISCO_HOME, `pisco install hello32` pulls the official
+#      image (<images>/hello32:<version>: here the test registry) and fetches no toolchain; the official recipes are
+#      a git repository at the tag v<version> (here one made by the test: PISCO_OFFICIAL_SOURCE), which `pisco
+#      search` reads too. In the checkout, --pull pulls; --pull of an app made from other files is refused
 # Needs hello's 32-bit build (tests/run.sh build).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
@@ -184,7 +188,30 @@ done
 [ -x $PISCO_HOME/toolchain/${wasi%.tar.gz}/bin/clang ] || bad "the kit's build did not fetch wasi-sdk into \$PISCO_HOME/toolchain"
 [ "$(grep -c "^GET /$wasi" $K/files.log)" = 1 ] || bad "wasi-sdk was fetched $(grep -c "^GET /$wasi" $K/files.log) times, not once"
 kill $files 2> /dev/null; unset PISCO_TOOLCHAIN_LOCK
+
+# 10. install pulls or builds: the official image, pushed to a test registry; the official recipes, a git repository at v<version>
+kitpisco=$PISCO_HOME/kit/0.2.0/bin/pisco
+mkdir -p $K/official && cp -r recipes $K/official/ && git -C $K/official init -q && git -C $K/official add -A && git -C $K/official -c user.name=t -c user.email=t@t commit -qm recipes && git -C $K/official tag v0.2.0
+node tests/registry.mjs $K $K/rport & reg=$!
+for _ in $(seq 50); do [ -s $K/rport ] && break; sleep 0.1; done
+export PISCO_REGISTRY=127.0.0.1:$(cat $K/rport)/pisco PISCO_OFFICIAL_SOURCE=file://$K/official
+PISCO_REGISTRY_TOKEN=secret $kitpisco push $K/elsewhere/out/images/hello32 $PISCO_REGISTRY/hello32:0.2.0 > /dev/null 2>&1 || bad "pushing hello32 to the test registry"
+( export PISCO_HOME=$K/empty; cd $K/elsewhere
+  $kitpisco install hello32 > $K/pull.log 2>&1 || echo "FAIL: pisco install hello32 with no checkout: $(tail -2 $K/pull.log)"
+  grep -q "pulling the official image $PISCO_REGISTRY/hello32:0.2.0" $K/pull.log || echo "FAIL: pisco install hello32 did not pull the official image: $(tail -2 $K/pull.log)"
+  $kitpisco run hello32 > $K/run.txt 2>&1; grep -q PASS $K/run.txt || echo "FAIL: the pulled hello32 does not run: $(tail -2 $K/run.txt)"
+  grep -q "oci:$PISCO_REGISTRY/hello32:0.2.0@sha256:" $PISCO_HOME/apps/hello32/index.json || echo "FAIL: the pulled hello32 does not say where it came from"
+  [ -z "$(ls -A $PISCO_HOME/toolchain 2> /dev/null)" ] || echo "FAIL: installing a pulled app fetched a toolchain: $(ls $PISCO_HOME/toolchain)"
+  $kitpisco search fetch > $K/search.txt 2>&1; grep -q "^fastfetch .*pisco install fastfetch" $K/search.txt || echo "FAIL: pisco search with no checkout: $(cat $K/search.txt)"
+) > $K/fails.txt 2>&1; [ -s $K/fails.txt ] && { cat $K/fails.txt; fail=1; }
+( export PISCO_HOME=$K/checkout-home
+  $P install hello32 --pull > $K/pull2.log 2>&1 || echo "FAIL: pisco install hello32 --pull in the checkout: $(tail -2 $K/pull2.log)"
+  grep -q "oci:$PISCO_REGISTRY/hello32:0.2.0@" $PISCO_HOME/apps/hello32/index.json 2> /dev/null || echo "FAIL: --pull in the checkout did not pull"
+  out=$($P install tag --pull 2>&1) && echo "FAIL: --pull of tag, made from the user's files, did something"
+  echo "$out" | grep -q "it is built" || echo "FAIL: --pull of tag refused, but not saying why: $out"
+) > $K/fails.txt 2>&1; [ -s $K/fails.txt ] && { cat $K/fails.txt; fail=1; }
+kill $reg 2> /dev/null; unset PISCO_REGISTRY PISCO_OFFICIAL_SOURCE
 [ $fail = 0 ] && rm -rf $K
 
-[ $fail = 0 ] && echo "the store: installed by name, run from another folder, a base's layer shared by two apps, removed without what the other uses; a third party's recipe by URL, @ns and owner/repo, and what it may not do refused; inputs kept, and fetched from a url; pushed to a registry and pulled back, and the user's files never; a network only to an app that asks; a kit, installed as a release, builds and runs hello32 with no checkout, fetching wasi-sdk by its sha256 and refusing it with a byte changed"
+[ $fail = 0 ] && echo "the store: installed by name, run from another folder, a base's layer shared by two apps, removed without what the other uses; a third party's recipe by URL, @ns and owner/repo, and what it may not do refused; inputs kept, and fetched from a url; pushed to a registry and pulled back, and the user's files never; a network only to an app that asks; a kit, installed as a release, builds and runs hello32 with no checkout, fetching wasi-sdk by its sha256 and refusing it with a byte changed; the official image pulled with no checkout and no toolchain"
 exit $fail

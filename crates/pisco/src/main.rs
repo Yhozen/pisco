@@ -2,8 +2,10 @@
 // pisco: builds, runs and inspects app images (docs/images.md).
 //   pisco build <recipe dir> [--input <id>=<path>]... [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]
 //   pisco recipe <recipe dir> [--json | --keys]: the recipe as pisco reads it (JSON, for tools/recipe-gen.py), or the keys schema 1 knows
-//   pisco install <name | recipe dir> [--rev <commit>] [--input <id>=<path>]...: built into the store ($PISCO_HOME,
-//     ~/.pisco). A name: tag (official), owner/repo/tag (GitHub), @ns/tag, <git url>#tag (docs/spec/distribution.md)
+//   pisco install <name | recipe dir> [--rev <commit>] [--input <id>=<path>]... [--pull]: built into the store
+//     ($PISCO_HOME, ~/.pisco), or for an official app made only from this repository's sources, pulled (always
+//     without a checkout; with --pull in one). A name: tag (official), owner/repo/tag (GitHub), @ns/tag, <git url>#tag
+//     (docs/spec/distribution.md)
 //   pisco push <image | name> <ref>; pisco pull <ref> [--as <name>]: a registry (ghcr.io/<owner>/<name>:<tag>), for
 //     apps made only from this repository's sources (docs/spec/distribution.md#registries)
 //   pisco list; pisco remove <name>; pisco search [words]; pisco source add <@ns> <git url> | remove <@ns> | list
@@ -32,7 +34,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn usage() -> ! {
-    eprintln!("usage:\n  pisco --version\n  pisco build <recipe dir> [--input <id>=<path>]... [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir> [--rev <commit>] [--input <id>=<path>]...\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]\n  pisco toolchain [fetch <tool>...]\n  pisco kit <folder> [--bin <folder>]");
+    eprintln!("usage:\n  pisco --version\n  pisco build <recipe dir> [--input <id>=<path>]... [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir> [--rev <commit>] [--input <id>=<path>]... [--pull]\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]\n  pisco toolchain [fetch <tool>...]\n  pisco kit <folder> [--bin <folder>]");
     std::process::exit(2);
 }
 struct Args { pos: Vec<String>, opts: Vec<(String, Option<String>)>, rest: Vec<String> }
@@ -169,17 +171,25 @@ fn recipe_cmd(a: &Args) -> R<()> {
     Ok(())
 }
 
-/// `pisco install <recipe dir | name>`: the recipe (a folder, or the name of one of this repository's recipes/, the
-/// official ones: docs/spec/distribution.md) built into the store, where `pisco run <name>` finds it
+/// `pisco install <recipe dir | name>`: the recipe (a folder, or a name: docs/spec/distribution.md#names) built into
+/// the store, where `pisco run <name>` finds it. An official app whose inputs are all built_by is pulled instead
+/// (<images>/<name>:<pisco's version>, packaging/registry.toml) when there is no checkout, or with --pull
 fn install(root: &Path, a: &Args) -> R<()> {
     let Some(what) = a.pos.first() else { usage() };
     let rev = a.get("rev").map(|p| p.to_string_lossy().into_owned());
     let found = sources::resolve(root, what, rev.as_deref())?;
     let r = recipe::load_recipe(&found.dir)?;
+    let official = !found.third_party && !found.source.starts_with("dir:");
+    let built_by_only = !r.inputs.is_empty() && r.inputs.iter().all(|i| matches!(i.pin, recipe::Pin::BuiltBy(_)));
+    if a.flag("pull") && !(official && built_by_only) {
+        return Err(format!("{}: --pull is for an official app made only from this repository's sources; this one is made from {} here", r.name, if official { "files of the user's or of their publisher's: it is built" } else { "a recipe that is not official: it is built" }));
+    }
+    if official && built_by_only && (a.flag("pull") || !kit::is_checkout(root)) { return install_pull(root, &r.name); }
     if found.third_party {
         sources::check_third_party(&r, &found.dir.file_name().unwrap_or_default().to_string_lossy())?;
         build::say(&format!("{}: a third party's recipe ({}): PISCO's reviewers have not read it; read it before you give it your files", r.name, found.source));
     }
+    if official && built_by_only { build::say(&format!("{}: built here from this checkout's sources (pisco install {} --pull takes the official image instead)", r.name, r.name)); }
     let staging = store::staging(&r.name)?;
     let with = a.opts.iter().filter(|(n, _)| n == "with" || n == "input").filter_map(|(_, v)| v.as_ref()?.split_once('=').map(|(k, p)| (k.to_string(), PathBuf::from(p)))).collect();
     let res = build::build(root, &build::Opts { recipe: found.dir.clone(), lock: false, keep_inputs: true, source: a.get("source"), out: Some(staging.clone()), cache: a.get("cache"), compare: None, with });
@@ -187,6 +197,20 @@ fn install(root: &Path, a: &Args) -> R<()> {
     let app = store::adopt(&staging, &r.name, &[("org.pisco.source", found.source)])?;
     if r.network { println!("{}: may be given a network ([permissions] network): a run gives it one only when asked (SW_NET=1)", r.name); }
     println!("{}: installed in {} (pisco run {})", r.name, app.display(), r.name);
+    Ok(())
+}
+/// An official image pulled into the store: <images>/<name>:<version>, the one this pisco's release published
+fn install_pull(root: &Path, name: &str) -> R<()> {
+    let o = kit::official(root)?;
+    let from = format!("{}/{name}:{}", o.images, kit::VERSION);
+    build::say(&format!("{name}: made only from this repository's sources: pulling the official image {from}"));
+    let (dir, title, digest) = registry::pull(&from).map_err(|e| format!("{e} (the official image of {name} for pisco {}: tools/publish.sh pushes it)", kit::VERSION))?;
+    if title != name { let _ = std::fs::remove_dir_all(&dir); return Err(format!("{from}: its manifest names {title}, not {name}")); }
+    let app = store::adopt(&dir, name, &[("org.pisco.source", format!("oci:{from}@{digest}"))]);
+    if app.is_err() { let _ = std::fs::remove_dir_all(&dir); }
+    let app = app?;
+    if oci::open(&app).is_ok_and(|i| i.config["permissions"]["network"] == true) { println!("{name}: may be given a network ([permissions] network): a run gives it one only when asked (SW_NET=1)"); }
+    println!("{name}: installed in {} from {from} (pisco run {name})", app.display());
     Ok(())
 }
 /// `pisco source add <@ns> <git url> | remove <@ns> | list`: the namespaces a name `@ns/app` is looked for in

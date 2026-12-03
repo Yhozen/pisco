@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Recipe sources (docs/spec/distribution.md#sources): what a name given to `pisco install` leads to.
-//   tag                     the official source: this repository's recipes/
+//   tag                     the official source: this repository's recipes/ (a checkout's, or else the official
+//                           git repository's at the tag of this pisco's release: packaging/registry.toml)
 //   <folder>                a recipe's folder
 //   owner/repo/tag          recipes/tag/ of github.com/owner/repo (as skills.sh names a skill)
 //   @ns/tag                 recipes/tag/ of the git repository `pisco source add @ns <url>` named (as shadcn's registries)
 //   <git url>#tag           recipes/tag/ of any git repository
-// A git source is fetched (one commit, shallow) into $PISCO_HOME/sources/, and the commit is what the app records.
+// A git source is fetched (one commit, shallow, only its recipes/) into $PISCO_HOME/sources/, and the commit is what the app records.
 // A recipe from a source other than the official one is a third party's: no one here has read it, so it may not
 // run a script of its own (built_by) and its inputs are plain file names (docs/spec/distribution.md#third-party-recipes).
 use crate::recipe::{self, Pin, Recipe, R};
@@ -68,8 +69,11 @@ fn fetch(url: &str, rev: Option<&str>) -> R<(PathBuf, String)> {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         git(&["init", "-q"])?;
         git(&["remote", "add", "origin", url])?;
+        // only recipes/ is read: only its files are checked out, and only their blobs fetched (where the server can)
+        git(&["config", "core.sparseCheckout", "true"])?;
+        std::fs::write(dir.join(".git/info/sparse-checkout"), "/recipes/\n").map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    git(&["fetch", "-q", "--depth", "1", "origin", rev.unwrap_or("HEAD")]).map_err(|e| format!("{url}: {e}"))?;
+    git(&["fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", rev.unwrap_or("HEAD")]).map_err(|e| format!("{url}: {e}"))?;
     git(&["checkout", "-q", "--detach", "--force", "FETCH_HEAD"])?;
     let commit = git(&["rev-parse", "HEAD"])?;
     if !dir.join("recipes").is_dir() { return Err(format!("{url}: has no recipes/ folder: not a recipe source")); }
@@ -103,11 +107,22 @@ pub fn resolve(root: &Path, what: &str, rev: Option<&str>) -> R<Resolved> {
     }
     if store::check_name(what).is_ok() {
         if rev.is_some() { return Err(format!("{what}: an official recipe is this pisco's own: --rev is for a git source")); }
-        let d = root.join("recipes").join(what);
-        if d.join("recipe.toml").is_file() { return Ok(Resolved { dir: d, source: "official".into(), third_party: false }); }
+        let (recipes, source) = official_recipes(root)?;
+        let d = recipes.join(what);
+        if d.join("recipe.toml").is_file() { return Ok(Resolved { dir: d, source: source(what), third_party: false }); }
         return Err(format!("{what}: no official recipe of that name (pisco search), and not a folder"));
     }
     Err(format!("{what}: not a recipe's folder or a name (an app, owner/repo/app, @ns/app or <git url>#app: docs/spec/distribution.md#names)"))
+}
+
+/// The official recipes: a checkout's recipes/, or the official git repository's at this pisco's release tag (one
+/// commit, fetched into the store's sources/); and what an app built from one records as its source
+fn official_recipes(root: &Path) -> R<(PathBuf, Box<dyn Fn(&str) -> String>)> {
+    if crate::kit::is_checkout(root) { return Ok((root.join("recipes"), Box::new(|_| "official".to_string()))); }
+    let o = crate::kit::official(root)?;
+    let (dir, commit) = fetch(&o.source, Some(&o.tag)).map_err(|e| format!("the official recipes ({} at {}): {e}", o.source, o.tag))?;
+    let url = o.source.clone();
+    Ok((dir.join("recipes"), Box::new(move |app| format!("git:{url}#{app}@{commit}"))))
 }
 
 /// What a third party's recipe may not do (docs/spec/distribution.md#third-party-recipes)
@@ -137,7 +152,7 @@ pub fn search(root: &Path, words: &[String]) -> R<Vec<(String, String, String, S
             if words.iter().all(|w| text.contains(&w.to_lowercase())) { found.push((r.name.clone(), r.display_name.clone().unwrap_or_default(), r.from.clone(), how(&r.name))); }
         }
     };
-    scan(&root.join("recipes"), &|n| n.to_string());
+    match official_recipes(root) { Ok((dir, _)) => scan(&dir, &|n| n.to_string()), Err(e) => eprintln!("pisco: {e}") }
     for (ns, url) in namespaces()? {
         match fetch(&url, None) { Ok((dir, _)) => scan(&dir.join("recipes"), &|n| format!("{ns}/{n}")), Err(e) => eprintln!("pisco: {ns}: {e}") }
     }

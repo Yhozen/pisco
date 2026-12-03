@@ -21,7 +21,8 @@ a registry (below).
 A **source** is a git repository with a `recipes/` folder, each recipe in `recipes/<name>/` (its `name`'s folder),
 with its lock and sessions beside it. This repository is one.
 
-- **The official source** is this repository's `recipes/`. Its recipes are reviewed in the pull request that adds
+- **The official source** is this repository's `recipes/`: a checkout's, or, for a builder that has none, the
+  repository's (`source` in `packaging/registry.toml`) at the tag of the builder's release (`v<version>`). Its recipes are reviewed in the pull request that adds
   them, and are checked by its tests (`tests/run.sh spec`, the lock, the levels in [status.md](../status.md#levels)).
 - **Any other git repository is a third party's.** No one registers it anywhere: a name leads to it directly, as
   skills.sh names a skill by `owner/repo`, or through a namespace the user gives it, as shadcn's registries do.
@@ -50,7 +51,7 @@ An app is installed by a **name** that leads to a recipe:
 
 | Name | The recipe |
 |---|---|
-| `<app>` | `recipes/<app>/` of the official source |
+| `<app>` | `recipes/<app>/` of the official source (a checkout's, or the official repository's at `v<version>`) |
 | `<owner>/<repo>/<app>` | `recipes/<app>/` of `https://github.com/<owner>/<repo>` |
 | `@<ns>/<app>` | `recipes/<app>/` of the git repository the user named `@<ns>` (`pisco source add @<ns> <git url>`) |
 | `<git url>#<app>` | `recipes/<app>/` of any git repository |
@@ -60,8 +61,23 @@ An app is installed by a **name** that leads to a recipe:
 installed, the app is known by its `name` alone, whatever name led to it; a second install of that `name` replaces
 the first, and keeps what the app saved.
 
-An installed image's entry in `index.json` says where its recipe came from, as `org.pisco.source`: `official`,
-`dir:<the folder>`, `git:<url>#<app>@<commit>`, or `oci:<reference>@<digest>` (pulled from a registry, below).
+An installed image's entry in `index.json` says where its recipe came from, as `org.pisco.source`: `official` (a
+checkout's `recipes/`), `dir:<the folder>`, `git:<url>#<app>@<commit>` (the official repository's too, without a
+checkout), or `oci:<reference>@<digest>` (pulled from a registry, below).
+
+## Installing an app
+
+One command installs any app, by one of three paths, chosen by the recipe's inputs. This is Arch's split: binary
+repositories for what the project builds, the AUR for the rest.
+
+| The app's inputs | `pisco install <name>` | What this repository hosts |
+|---|---|---|
+| all `built_by` (made from this repository's sources) | pulls the official image ([below](#the-official-images)) | the image |
+| files their publisher gives away (`url` and `sha256`) | fetches each from its publisher, checks it, builds the app on the user's machine | the recipe only |
+| files the user owns | asks for each (`--input <id>=<path>`), checks it, builds the app on the user's machine | the recipe only |
+
+In a checkout, an app of the first row is built from the checkout's sources, as any other, unless the user asks for
+the official image (`pisco install <app> --pull`). `--pull` of an app of another row is refused: it is never pulled.
 
 ## Registries
 

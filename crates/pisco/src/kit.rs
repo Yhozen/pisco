@@ -140,3 +140,15 @@ pub fn make(root: &Path, out: &Path, bin: Option<&Path>) -> R<()> {
     println!("{}: a kit for pisco {VERSION}, {n} files", out.display());
     Ok(())
 }
+
+/// packaging/registry.toml (the kit carries it): where the official images are (PISCO_REGISTRY says another place)
+/// and the official source, read at the tag of this pisco's release outside a checkout (PISCO_OFFICIAL_SOURCE)
+pub struct Official { pub images: String, pub source: String, pub tag: String }
+pub fn official(root: &Path) -> R<Official> {
+    let f = root.join("packaging/registry.toml");
+    let t: toml::Table = toml::from_str(&io(std::fs::read_to_string(&f), &f)?).map_err(|e| format!("{}: {e}", f.display()))?;
+    let s = |k: &str| t.get(k).and_then(|v| v.as_str()).map(String::from).ok_or(format!("{}: no {k}", f.display()));
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    Ok(Official { images: env("PISCO_REGISTRY").map(Ok).unwrap_or_else(|| s("images"))?.trim_end_matches('/').to_string(),
+        source: env("PISCO_OFFICIAL_SOURCE").map(Ok).unwrap_or_else(|| s("source"))?, tag: format!("v{VERSION}") })
+}
