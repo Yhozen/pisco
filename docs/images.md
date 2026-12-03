@@ -206,6 +206,13 @@ Credentials: `PISCO_REGISTRY_TOKEN` (and `PISCO_REGISTRY_USER`), or for ghcr.io 
 (pushing needs `write:packages`); curl gets them in a file of headers, not on its command line. `localhost` and
 `127.0.0.1` are spoken to in http.
 
+The official images ([spec/distribution.md](spec/distribution.md#the-official-images)) are pushed by
+`.github/workflows/publish.yml` when a release is published: one job per app of `tools/publish.sh --list`, each
+making the app's inputs (the script its recipe's `built_by` names), building it, pushing `:<version>` and `:latest`
+and pulling it back into an empty store. By hand it is a dry run by default, and so it is on a pull request: the same
+builds, pushed to `tests/registry.mjs` inside the job. `tools/publish.sh <app>` does one app on any machine
+(`PISCO_REGISTRY=127.0.0.1:<port>/pisco PISCO_REGISTRY_TOKEN=secret` with `node tests/registry.mjs out out/rport`).
+
 `index.json`'s entry says where the app came from (`org.pisco.source`). `pisco inspect` and `pisco census` take an
 installed app's name too. Removing an app removes the blobs no other app names. `out/images` stays where the tests
 build.

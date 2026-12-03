@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# packaging/registry.toml: where the official images and the official recipes are (docs/spec/distribution.md). Said
+# once, here: the owner may move them (to an organisation) by changing this file. The kit carries it.
+schema = 1
+
+# the official images: <images>/<app>:<pisco's version> and :latest, for every official recipe whose inputs are all
+# built_by (.github/workflows/publish.yml, tools/publish.sh). PISCO_REGISTRY says another place.
+images = "ghcr.io/yhozen/pisco"
+
+# the official source: this repository, read at the tag of pisco's release (v<version>) when there is no checkout.
+# PISCO_OFFICIAL_SOURCE says another.
+source = "https://github.com/Yhozen/pisco.git"
+
+# official recipes whose inputs are all built_by, and that are not published, with why
+[unpublished]
+simple-triangle-desktop = "its folder holds Microsoft's DLLs (the C++ runtime and the GDK's), not made from this repository's sources, and its build needs Microsoft's SDKs (xwin, the GDK's NuGet package) on the runner"
+simple-pbr = "as simple-triangle-desktop: Microsoft's DLLs in its folder, Microsoft's SDKs to build it"
+alpine = "its root is Alpine's packages from Docker Hub, not built from this repository's sources; and its build is the kernel's, then a run of every workload to lift what it runs (docs/research/tabc-poc.md)"
+alpine-k = "as alpine"

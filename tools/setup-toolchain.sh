@@ -10,6 +10,8 @@
 #   wine   portable Wine in ~/opt                          tools/oracle-wine, and dxc below
 #   dxc    Microsoft's dxc in ~/tools/dxc                  fixtures/doom (its Linux build needs glibc 2.38,
 #                                                          so the Windows build runs under Wine)
+#   dxc-linux  Microsoft's dxc for Linux in ~/tools/dxc-linux  fixtures/doom where glibc is 2.38 or later (DXC=<it>/bin/dxc):
+#                                                          a GitHub runner (tools/publish.sh)
 #   upx    UPX in ~/tools/upx                              tools/oracle-wine: unpacking a packed DLL before +snoop
 #   reuse  the REUSE tool in ~/tools/reuse-venv             `reuse lint`: every file has a licence (LICENSING.md)
 #   stella Stella, through Farama's ale-py 0.12.1, in ~/tools/ale-venv   tools/oracle-stella: the Atari 2600's oracle
@@ -45,7 +47,7 @@ fetch() { local url sum; url=$(lock "$1" "$2" url); sum=$(lock "$1" "$2" sha256)
 untar() { local dir; dir=$(lock "$1" "$2" dir); local to=${3:-$dir}
   [ -d "$T/$to" ] && { echo "have $T/$to"; return; }
   local tmp; tmp=$(mktemp -d "$T/.fetch.XXXXXX"); fetch "$1" "$2" "$tmp/archive"; tar -xf "$tmp/archive" -C "$tmp"; rm "$tmp/archive"
-  mv "$tmp/$dir" "$T/$to"; rm -rf "$tmp"; }
+  if [ "$dir" = . ]; then mv "$tmp" "$T/$to"; else mv "$tmp/$dir" "$T/$to"; rm -rf "$tmp"; fi; }
 # this machine, as the lock names it (tools/build-app.sh looks for the same folder of wasi-sdk)
 case "$(uname -s)-$(uname -m)" in Darwin-arm64) HOST=arm64-macos ;; Darwin-*) HOST=x86_64-macos ;; *-aarch64|*-arm64) HOST=arm64-linux ;; *) HOST=x86_64-linux ;; esac
 DXIL_SPIRV_COMMIT=7c048638ab59bcdbb1c43c19af2c4a057038435f
@@ -81,6 +83,7 @@ for step in ${*:-wasi mingw rust naga dxil wine dxc upx reuse stella atari800 in
   stella) "$T/ale-venv/bin/python" -c 'import ale_py' 2> /dev/null && echo "have ale-py" || { python3 -m venv "$T/ale-venv"; "$T/ale-venv/bin/pip" install -q ale-py==0.12.1; } ;;
   wasi)  untar wasi-sdk "$HOST" ;;
   mingw) untar llvm-mingw x86_64-linux ;;
+  dxc-linux) [ -x "$T/dxc-linux/bin/dxc" ] && echo "have $T/dxc-linux" || untar dxc x86_64-linux dxc-linux ;;
   rust)  rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc ;;
   naga)  command -v naga >/dev/null && echo "have naga" || cargo install naga-cli --version "$NAGA_VERSION" --locked ;;
   dxil)

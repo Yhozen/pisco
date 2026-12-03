@@ -77,5 +77,15 @@ layers as blobs. ghcr.io is where this repository's are kept (`ghcr.io/<owner>/<
 - A pulled app is installed by the `name` its manifest says (`org.opencontainers.image.title`) unless the user gives
   another, and its `org.pisco.source` is `oci:<reference>@<manifest digest>`.
 
+### The official images
+
+The official source's apps whose inputs are all `built_by` are published by this repository, at the place
+`packaging/registry.toml` names (`images`: `ghcr.io/yhozen/pisco` today; `PISCO_REGISTRY` says another): an app as
+`<images>/<app>:<version>` and `<images>/<app>:latest`, where `<version>` is the version of the `pisco` that built it.
+An image is tagged with the builder's version, not the app's, because the host interface is still `pisco.host/0`
+([host.md](host.md)): an image and the host that runs it change together. The same file lists the official recipes
+whose inputs are all `built_by` and that are not published, each with why (`[unpublished]`). Nothing made from an
+input that is not `built_by` is published there, whoever made it.
+
 A pulled module is code someone else compiled: a host runs it as it runs any app, in its sandbox, for the host
 interface version its config says ([host.md](host.md)).

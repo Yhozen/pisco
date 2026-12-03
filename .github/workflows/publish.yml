@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The official images (docs/spec/distribution.md#registries): when a release of pisco is published, every official
+# recipe whose inputs are all built_by (tools/publish.sh --list; packaging/registry.toml says which are left out, and
+# why) is built and pushed to <images>/<app>:<pisco's version> and :latest, then pulled back. One job per app.
+# By hand (workflow_dispatch, dry_run by default) and on a pull request that touches it, a dry run: the same builds,
+# pushed to the test registry (tests/registry.mjs) inside the job, never to ghcr.io.
+name: publish
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      dry_run: { description: "push to a test registry in the job, not to ghcr.io", type: boolean, default: true }
+  pull_request:
+    paths: ['packaging/registry.toml', 'packaging/toolchain.lock', 'tools/publish.sh', '.github/workflows/publish.yml', 'crates/pisco/src/registry.rs']
+permissions:
+  contents: read
+concurrency: { group: "publish-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  list:
+    runs-on: ubuntu-24.04
+    outputs:
+      apps: ${{ steps.list.outputs.apps }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - id: list
+        run: echo "apps=$(tools/publish.sh --list | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+  app:
+    needs: list
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJson(needs.list.outputs.apps) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+    env:
+      DRY_RUN: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: the tag is pisco's version
+        if: github.event_name == 'release'
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)
+          [ "$GITHUB_REF_NAME" = "v$v" ] || { echo "the release's tag $GITHUB_REF_NAME is not v$v (crates/pisco/Cargo.toml)"; exit 1; }
+      - name: toolchains (cached)
+        uses: actions/cache@v4
+        with: { path: ~/tools, key: "publish-${{ matrix.app }}-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}" }
+      - name: what making its inputs needs
+        run: |
+          sudo apt-get install -y -q lld flex bison bc libelf-dev > /dev/null   # lld-link (the Windows fixtures), the kernel's build
+          tools/setup-toolchain.sh wasi $(tools/publish.sh --setup ${{ matrix.app }})
+      - name: the test registry (a dry run)
+        if: env.DRY_RUN == 'true'
+        run: |
+          mkdir -p out; node tests/registry.mjs out out/rport & for _ in $(seq 50); do [ -s out/rport ] && break; sleep 0.1; done
+          echo "PISCO_REGISTRY=127.0.0.1:$(cat out/rport)/pisco" >> "$GITHUB_ENV"; echo "PISCO_REGISTRY_TOKEN=secret" >> "$GITHUB_ENV"
+      - name: built, pushed to the test registry and pulled back
+        if: env.DRY_RUN == 'true'
+        run: tools/publish.sh ${{ matrix.app }}
+      - name: built, pushed to ghcr.io and pulled back
+        if: env.DRY_RUN != 'true'
+        run: tools/publish.sh ${{ matrix.app }}
+        env: { PISCO_REGISTRY_USER: "${{ github.actor }}", PISCO_REGISTRY_TOKEN: "${{ github.token }}" }
+      - name: logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: "publish-${{ matrix.app }}", path: "out/publish/*.log", if-no-files-found: ignore }
