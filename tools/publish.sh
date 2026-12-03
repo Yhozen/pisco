@@ -27,7 +27,7 @@ setup() { case $1 in
   linux-hello) echo musl ;;
   fastfetch) echo musl linux-headers mingw ;;
   neofetch|cowsay) echo musl linux-headers ;;
-  doom) echo mingw dxc-linux ;;
+  doom) echo mingw dxc-linux dxil naga ;;   # its shaders: dxc, then dxil2spv and naga (fixtures/doom/build.sh)
   linux) echo musl kernel ;;
   *) echo "tools/publish.sh: $1: no way to make its inputs here (say how in tools/publish.sh, or leave it out in packaging/registry.toml's [unpublished])" >&2; return 1 ;;
 esac; }

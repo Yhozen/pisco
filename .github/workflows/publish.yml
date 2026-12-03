@@ -51,10 +51,10 @@ jobs:
           [ "$GITHUB_REF_NAME" = "v$v" ] || { echo "the release's tag $GITHUB_REF_NAME is not v$v (crates/pisco/Cargo.toml)"; exit 1; }
       - name: toolchains (cached)
         uses: actions/cache@v4
-        with: { path: ~/tools, key: "publish-${{ matrix.app }}-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}" }
+        with: { path: ~/tools, key: "publish-${{ matrix.app }}-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock', 'tools/publish.sh') }}" }
       - name: what making its inputs needs
         run: |
-          sudo apt-get install -y -q lld flex bison bc libelf-dev > /dev/null   # lld-link (the Windows fixtures), the kernel's build
+          sudo apt-get update -q > /dev/null; sudo apt-get install -y -q lld flex bison bc libelf-dev > /dev/null   # lld-link (the Windows fixtures), the kernel's build
           tools/setup-toolchain.sh wasi $(tools/publish.sh --setup ${{ matrix.app }})
       - name: the test registry (a dry run)
         if: env.DRY_RUN == 'true'
