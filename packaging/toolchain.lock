@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# packaging/toolchain.lock: every tool a build fetches, and every one tools/setup-toolchain.sh fetches, by its
+# publisher's URL and sha256, for each OS and CPU it has a binary for (docs/images.md#the-toolchain). One list:
+# pisco reads it (crates/pisco/src/toolchain.rs) and so does tools/setup-toolchain.sh. A download whose sha256 is not
+# the one here is refused and not kept.
+#   [<tool>]           version: the publisher's
+#   <os-cpu> = {...}   x86_64-linux, arm64-linux, x86_64-macos, arm64-macos: the archive for that machine
+#                      url, sha256; dir: the folder the archive unpacks to; bin: the program in it (when it is not
+#                      found by its place in the folder: wasi-sdk's bin/clang)
+#   source = {...}     the source's archive, built on the machine (tools/setup-toolchain.sh only)
+#   package            where the publisher has no binary for a machine: the system's package that has the tool
+# Each line is one table on one line: tools/setup-toolchain.sh reads it with awk.
+schema = 1
+
+# the compiler: every build needs it (pisco fetches it into $PISCO_HOME/toolchain when a build first does; WASI_SDK
+# says another one)
+[wasi-sdk]
+version = "34.0"
+x86_64-linux = { url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz", sha256 = "b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4", dir = "wasi-sdk-34.0-x86_64-linux" }
+arm64-linux = { url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-arm64-linux.tar.gz", sha256 = "f7e243dff54d60bcc576e94d6166b69f410f2500ae4a9ceef34315be10e77971", dir = "wasi-sdk-34.0-arm64-linux" }
+x86_64-macos = { url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-macos.tar.gz", sha256 = "87d27fa8adc68dee59bfbf2e22a6d34ef717c34d6bf1d8af2a56fc929d9ce0eb", dir = "wasi-sdk-34.0-x86_64-macos" }
+arm64-macos = { url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-arm64-macos.tar.gz", sha256 = "9c59398106b417f8f14913380fdf0097a8cc0ff4af9eb3ce0065a859e88d49e9", dir = "wasi-sdk-34.0-arm64-macos" }
+
+# an extractor, when a recipe's step needs it: `innosetup` (its publisher has a static binary for x86-64 Linux only)
+[innoextract]
+version = "1.9"
+x86_64-linux = { url = "https://github.com/dscharrer/innoextract/releases/download/1.9/innoextract-1.9-linux.tar.xz", sha256 = "008efe5011476ccc4aae17c3e22038b5a1bc5c7aad2b9d4d869537bf3874d21f", dir = "innoextract-1.9-linux", bin = "bin/amd64/innoextract" }
+package = "innoextract"
+
+# an extractor, when a recipe's step needs it: `cab` (no binary from its publisher: the system's package, or built
+# from the source by tools/setup-toolchain.sh)
+[cabextract]
+version = "1.11"
+source = { url = "https://www.cabextract.org.uk/cabextract-1.11.tar.gz", sha256 = "b5546db1155e4c718ff3d4b278573604f30dd64c3c5bfd4657cd089b823a3ac6", dir = "cabextract-1.11" }
+package = "cabextract"
+
+# the rest are for building this repository's own apps and tests (tools/setup-toolchain.sh), not for pisco
+[llvm-mingw]
+version = "20261117"
+x86_64-linux = { url = "https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64.tar.xz", sha256 = "e7a15a49a2ea95e9f3d8a9d0cfabe5052a4b10fb4777cc54de5a8c27b64bb701", dir = "llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64" }
+
+[musl]
+version = "1.2.5"
+source = { url = "https://musl.libc.org/releases/musl-1.2.5.tar.gz", sha256 = "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4", dir = "musl-1.2.5" }
+
+# the Linux kernel's headers, as Alpine 3.20 packages them, and libdrm's (an .apk is a gzipped tar)
+[linux-headers]
+version = "6.6-r0"
+headers = { url = "https://dl-cdn.alpinelinux.org/alpine/v3.20/main/x86_64/linux-headers-6.6-r0.apk", sha256 = "eac03f9d5ac52a86734f73bb444272aebf323e6dc03e9b69f87545f9da122f8a", dir = "linux-headers-6.6-r0" }
+drm = { url = "https://dl-cdn.alpinelinux.org/alpine/v3.20/main/x86_64/libdrm-dev-2.4.120-r0.apk", sha256 = "b61c61279b28dc4827cf0b05f067a36bdf6a1672c4dfb2e07cee79b09307cdea", dir = "libdrm-dev-2.4.120-r0" }
+
+[upx]
+version = "5.3.0"
+x86_64-linux = { url = "https://github.com/upx/upx/releases/download/v5.3.0/upx-5.3.0-amd64_linux.tar.xz", sha256 = "79cea8a50b6fa102d10c7b79a419cd77dead3cc2d78661de2dc5e5815dc505c1", dir = "upx-5.3.0-amd64_linux" }
+
+# Microsoft's dxc for Windows (run under Wine: tools/setup-toolchain.sh dxc)
+[dxc]
+version = "1.9.2609"
+windows = { url = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip", sha256 = "ad31b1fc8443175d204f77a611fdb3ef2ec42759bdc2f1167368de24a4a7e7f1", dir = "dxc" }

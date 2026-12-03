@@ -11,6 +11,7 @@
 //   pisco census <image | title.exe> [--recipe <recipe dir> | --from base/windows-x86:1 --libraries a,b] [--dll-dir <system32>] [--all]
 //   pisco inspect <image> [--files]
 //   pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]: the runtime files an app of that base links
+//   pisco toolchain [fetch <tool>...]: the tools a build runs (packaging/toolchain.lock), where they are, fetched now
 //   pisco kit <folder> [--bin <folder>]: a kit (packaging/kit.toml) made from this checkout; pisco --version
 // Its files (bases/, rt/, web/, tools) are a checkout's, found from this program's own place (target/release/pisco) or
 // SW_ROOT, or a kit's ($PISCO_HOME/kit/<version>: crates/pisco/src/kit.rs).
@@ -23,6 +24,7 @@ mod recipe;
 mod registry;
 mod sources;
 mod store;
+mod toolchain;
 
 use recipe::R;
 use serde_json::json;
@@ -30,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn usage() -> ! {
-    eprintln!("usage:\n  pisco --version\n  pisco build <recipe dir> [--input <id>=<path>]... [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir> [--rev <commit>] [--input <id>=<path>]...\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]\n  pisco kit <folder> [--bin <folder>]");
+    eprintln!("usage:\n  pisco --version\n  pisco build <recipe dir> [--input <id>=<path>]... [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir> [--rev <commit>] [--input <id>=<path>]...\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]\n  pisco toolchain [fetch <tool>...]\n  pisco kit <folder> [--bin <folder>]");
     std::process::exit(2);
 }
 struct Args { pos: Vec<String>, opts: Vec<(String, Option<String>)>, rest: Vec<String> }
@@ -58,6 +60,7 @@ fn main() {
     let root = kit::root();
     let r = match cmd.as_str() {
         "--version" | "-V" | "version" => { version(&root); Ok(()) }
+        "toolchain" => toolchain::cmd(&root, &args[1..]),
         "kit" => { let a = parse(&args[1..], &["bin"]); let Some(out) = a.pos.first() else { usage() }; kit::make(&root, Path::new(out), a.get("bin").as_deref()) }
         "build" => { let a = parse(&args[1..], &["source", "out", "cache", "compare", "with", "input"]); let Some(p) = a.pos.first() else { usage() };
             build::build(&root, &build::Opts { recipe: p.into(), lock: a.flag("lock"), keep_inputs: false, source: a.get("source"), out: a.get("out"), cache: a.get("cache"), compare: a.get("compare"),

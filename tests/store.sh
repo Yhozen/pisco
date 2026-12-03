@@ -23,6 +23,9 @@
 #      archive whose sha256 is not SHA256SUMS' is refused). With SW_ROOT unset, its pisco, and a copy of the two
 #      programs elsewhere, run --version and list, and build and run hello32 from a recipe folder: the image is the
 #      one a checkout builds
+#   9. the toolchain (packaging/toolchain.lock): with no WASI_SDK and an empty toolchain folder, the kit's build of
+#      section 8 fetches wasi-sdk (the publisher's archive, served from this machine: tests/files.mjs) into
+#      $PISCO_HOME/toolchain, checked by its sha256; the same archive with one byte changed is refused and not kept
 # Needs hello's 32-bit build (tests/run.sh build).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
@@ -150,6 +153,19 @@ PISCO_HOME=$K/refused PISCO_RELEASES=file://$K/bad sh packaging/install.sh 0.2.0
 grep -q "not installed" $K/refused.log || bad "install.sh refused, but not saying why: $(tail -1 $K/refused.log)"
 [ -e $K/refused/kit/0.2.0 ] && bad "install.sh kept a refused archive"
 export PISCO_HOME=$K/home
+# 9. wasi-sdk from its publisher's archive (kept in $TOOLS/archives once fetched), served here: once with a byte changed
+host=$(case "$(uname -s)-$(uname -m)" in Darwin-arm64) echo arm64-macos ;; Darwin-*) echo x86_64-macos ;; *-aarch64|*-arm64) echo arm64-linux ;; *) echo x86_64-linux ;; esac)
+url=$(awk -v h="$host" '$0 == "[wasi-sdk]" {on = 1; next} /^\[/ {on = 0} on && $1 == h' packaging/toolchain.lock | sed 's/.*url = "\([^"]*\)".*/\1/')
+A=${TOOLS:-$HOME/tools}/archives; mkdir -p $A; wasi=${url##*/}
+[ -f $A/$wasi ] || curl -fsSL -o $A/$wasi.part "$url" && mv -f $A/$wasi.part $A/$wasi 2> /dev/null
+node tests/files.mjs $A $K/fport $K/files.log & files=$!
+for _ in $(seq 50); do [ -s $K/fport ] && break; sleep 0.1; done
+sed "s|${url%/*}/|http://127.0.0.1:$(cat $K/fport)/|" packaging/toolchain.lock > $K/toolchain.lock
+sed "s|${url%/*}/|http://127.0.0.1:$(cat $K/fport)/flip/|" packaging/toolchain.lock > $K/flipped.lock
+export PISCO_TOOLCHAIN_LOCK=$K/toolchain.lock; unset WASI_SDK
+out=$(PISCO_TOOLCHAIN_LOCK=$K/flipped.lock $P toolchain fetch wasi-sdk 2>&1) && bad "wasi-sdk with a byte changed was taken"
+echo "$out" | grep -q "refused, and not kept" || bad "wasi-sdk with a byte changed refused, but not saying why: $out"
+[ -z "$(ls -A $PISCO_HOME/toolchain 2> /dev/null)" ] || bad "a refused download was kept: $(ls -A $PISCO_HOME/toolchain)"
 PISCO_RELEASES=file://$K/rel sh packaging/install.sh 0.2.0 > $K/install.log 2>&1 || { cat $K/install.log; bad "packaging/install.sh"; }
 mkdir -p $K/elsewhere/bin $K/elsewhere/recipes/hello32 && cp target/release/pisco target/release/lifter $K/elsewhere/bin/
 sed -e "s|^file = \"../../|file = \"$root/|" recipes/hello32/recipe.toml > $K/elsewhere/recipes/hello32/recipe.toml
@@ -165,7 +181,10 @@ for pisco in $PISCO_HOME/bin/pisco $K/elsewhere/bin/pisco; do
   [ -s $K/fails.txt ] && { cat $K/fails.txt; fail=1; }
 done
 [ -d $root/out/pisco-cache ] && [ -n "$(ls $PISCO_HOME/cache 2> /dev/null)" ] || bad "a build from the kit did not keep its cache in \$PISCO_HOME/cache"
+[ -x $PISCO_HOME/toolchain/${wasi%.tar.gz}/bin/clang ] || bad "the kit's build did not fetch wasi-sdk into \$PISCO_HOME/toolchain"
+[ "$(grep -c "^GET /$wasi" $K/files.log)" = 1 ] || bad "wasi-sdk was fetched $(grep -c "^GET /$wasi" $K/files.log) times, not once"
+kill $files 2> /dev/null; unset PISCO_TOOLCHAIN_LOCK
 [ $fail = 0 ] && rm -rf $K
 
-[ $fail = 0 ] && echo "the store: installed by name, run from another folder, a base's layer shared by two apps, removed without what the other uses; a third party's recipe by URL, @ns and owner/repo, and what it may not do refused; inputs kept, and fetched from a url; pushed to a registry and pulled back, and the user's files never; a network only to an app that asks; a kit, installed as a release, builds and runs hello32 with no checkout"
+[ $fail = 0 ] && echo "the store: installed by name, run from another folder, a base's layer shared by two apps, removed without what the other uses; a third party's recipe by URL, @ns and owner/repo, and what it may not do refused; inputs kept, and fetched from a url; pushed to a registry and pulled back, and the user's files never; a network only to an app that asks; a kit, installed as a release, builds and runs hello32 with no checkout, fetching wasi-sdk by its sha256 and refusing it with a byte changed"
 exit $fail

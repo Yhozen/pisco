@@ -23,7 +23,7 @@ jobs:
           path: |
             ~/tools
             ~/.cargo/bin/naga
-          key: toolchain-${{ hashFiles('tools/setup-toolchain.sh') }}
+          key: toolchain-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}
       - name: setup
         run: |
           sudo apt-get install -y -q lld   # lld-link: the Rust fixtures' linker

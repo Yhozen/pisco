@@ -16,6 +16,7 @@ files = [
   "tools/shader-prep.mjs",
   "tools/run-chrome.mjs",      # pisco run --chrome
   "tools/serve.mjs",
+  "packaging/toolchain.lock",  # the compiler and the extractors, by URL and sha256: fetched when a build first needs them
   "LICENSE", "LICENSES", "LICENSING.md", "THIRD_PARTY.md",
 ]
 

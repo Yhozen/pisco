@@ -103,11 +103,10 @@ const TARGET: &[&str] = &["--target=wasm32-wasip1-threads", "-matomics", "-mbulk
 
 pub struct Tools { pub root: PathBuf, pub clang: PathBuf, pub clang_version: String, pub lifter: PathBuf, pub lifter_hash: String }
 pub fn tools(root: &Path) -> R<Tools> {
-    // the wasi-sdk of this machine, as tools/setup-toolchain.sh fetches it (Linux or macOS, x86-64 or arm64)
-    let host = match (std::env::consts::OS, std::env::consts::ARCH) { ("macos", "aarch64") => "arm64-macos", ("macos", _) => "x86_64-macos", (_, "aarch64") => "arm64-linux", _ => "x86_64-linux" };
-    let wasi = std::env::var("WASI_SDK").map(PathBuf::from).unwrap_or_else(|_| home().join(format!("tools/wasi-sdk-34.0-{host}")));
+    // the wasi-sdk of this machine (Linux or macOS, x86-64 or arm64): packaging/toolchain.lock's, fetched when a build first needs it
+    let wasi = crate::toolchain::wasi_sdk(root)?;
     let clang = wasi.join("bin/clang");
-    let v = Command::new(&clang).arg("--version").output().map_err(|e| format!("{}: {e} (tools/setup-toolchain.sh wasi)", clang.display()))?;
+    let v = Command::new(&clang).arg("--version").output().map_err(|e| format!("{}: {e} (WASI_SDK says another wasi-sdk)", clang.display()))?;
     let clang_version = String::from_utf8_lossy(&v.stdout).lines().next().unwrap_or("").to_string();
     let (lifter, lifter_hash) = crate::kit::lifter(root)?;
     Ok(Tools { root: root.to_path_buf(), clang, clang_version, lifter, lifter_hash })
@@ -145,11 +144,9 @@ fn tmp_name(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(
 
 // ---- 1. the source ----
 pub struct Extracted { pub files: BTreeMap<String, PathBuf>, pub dirs: Vec<String>, pub app_guest: String, pub added: Vec<String> }
-fn innoextract() -> PathBuf {
-    if let Ok(p) = std::env::var("INNOEXTRACT") { return p.into(); }
-    let p = home().join("tools/innoextract/bin/amd64/innoextract");
-    if p.is_file() { p } else { "innoextract".into() }
-}
+/// The extractors: packaging/toolchain.lock's, the system's, or INNOEXTRACT and CABEXTRACT (crates/pisco/src/toolchain.rs)
+fn innoextract(root: &Path) -> R<PathBuf> { crate::toolchain::extractor(root, "innoextract", "INNOEXTRACT", "innoextract/bin/amd64/innoextract") }
+fn cabextract(root: &Path) -> R<PathBuf> { crate::toolchain::extractor(root, "cabextract", "CABEXTRACT", "cabextract/bin/cabextract") }
 fn walk(dir: &Path, rel: &str, files: &mut Vec<(String, PathBuf)>, dirs: &mut Vec<String>) -> R<()> { walk_as(dir, rel, files, dirs, false) }
 /// With `links`, a symbolic link is an entry of its own (a Linux drive's), not what it points to
 fn walk_as(dir: &Path, rel: &str, files: &mut Vec<(String, PathBuf)>, dirs: &mut Vec<String>, links: bool) -> R<()> {
@@ -274,7 +271,7 @@ fn added(r: &Recipe, with: &[(String, PathBuf)]) -> R<(Vec<(String, PathBuf)>, S
     }
     Ok((out, key))
 }
-fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, PathBuf)]) -> R<Extracted> {
+fn extract(root: &Path, r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, PathBuf)]) -> R<Extracted> {
     let exe_guest = recipe::drive_path(&r.exe)?;
     let app_guest = match &r.source.app { Some(a) => recipe::drive_path(a)?, None => exe_guest.rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default() };
     // added files go into the extraction (the lifter takes the DLLs it finds beside the exe): its key says which
@@ -286,9 +283,9 @@ fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, Pat
         let tmp = tmp_name(&dir); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
         match r.source.extract.as_str() {
             "innosetup" => {
-                let ie = innoextract();
+                let ie = innoextract(root)?;
                 let o = Command::new(&ie).args(["--extract", "--silent", "--output-dir"]).arg(&tmp).arg(src).output()
-                    .map_err(|e| format!("{}: {e} (tools/setup-toolchain.sh innoextract)", ie.display()))?;
+                    .map_err(|e| format!("{}: {e} (INNOEXTRACT says another innoextract)", ie.display()))?;
                 if !o.status.success() { return Err(format!("innoextract failed: {}", String::from_utf8_lossy(&o.stderr))); }
             }
             "file" => {
@@ -333,15 +330,15 @@ fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, Pat
         dirs.push(join("")); for d in ds { dirs.push(join(&d)); }
         for (rel, host) in fs { files.insert(join(&rel), host); }
     }
-    for c in &r.source.cabs { uncab(c, &mut files, &mut dirs, &dir)?; }
+    for c in &r.source.cabs { uncab(root, c, &mut files, &mut dirs, &dir)?; }
     Ok(Extracted { files, dirs, app_guest, added: add_key.lines().map(String::from).collect() })
 }
 /// The versions of the extractors this recipe's steps ran (the config's build.tools: provenance, not identity)
-fn tool_versions(r: &Recipe) -> serde_json::Value {
-    let first = |p: PathBuf, arg: &str| Command::new(&p).arg(arg).output().ok().map(|o| String::from_utf8_lossy(if o.stdout.is_empty() { &o.stderr } else { &o.stdout }).lines().next().unwrap_or("").trim().to_string());
+fn tool_versions(root: &Path, r: &Recipe) -> serde_json::Value {
+    let first = |p: R<PathBuf>, arg: &str| -> Option<String> { let o = Command::new(p.ok()?).arg(arg).output().ok()?; Some(String::from_utf8_lossy(if o.stdout.is_empty() { &o.stderr } else { &o.stdout }).lines().next().unwrap_or("").trim().to_string()) };
     let mut m = serde_json::Map::new();
-    if r.source.extract == "innosetup" { if let Some(v) = first(innoextract(), "--version") { m.insert("innoextract".into(), json!(v)); } }
-    if !r.source.cabs.is_empty() { if let Some(v) = first(cabextract(), "--version") { m.insert("cabextract".into(), json!(v)); } }
+    if r.source.extract == "innosetup" { if let Some(v) = first(innoextract(root), "--version") { m.insert("innoextract".into(), json!(v)); } }
+    if !r.source.cabs.is_empty() { if let Some(v) = first(cabextract(root), "--version") { m.insert("cabextract".into(), json!(v)); } }
     serde_json::Value::Object(m)
 }
 /// recipe.lock (docs/spec/recipe.md#the-lock): checked when it is there; written with --lock, for a recipe whose
@@ -364,14 +361,9 @@ fn lock(r: &Recipe, tree: &str, files: usize, write: bool) -> R<()> {
     say(&format!("lock: the app's files are the lock's ({want})"));
     Ok(())
 }
-fn cabextract() -> PathBuf {
-    if let Ok(p) = std::env::var("CABEXTRACT") { return p.into(); }
-    let p = home().join("tools/cabextract/bin/cabextract");
-    if p.is_file() { p } else { "cabextract".into() }
-}
 /// [[extract]] cab: files taken out of a cabinet the installer carries (cabextract), once per cabinet and list,
 /// into a folder of their own beside the extraction's
-fn uncab(c: &recipe::Cab, files: &mut BTreeMap<String, PathBuf>, dirs: &mut Vec<String>, extracted: &Path) -> R<()> {
+fn uncab(root: &Path, c: &recipe::Cab, files: &mut BTreeMap<String, PathBuf>, dirs: &mut Vec<String>, extracted: &Path) -> R<()> {
     let cab_guest = recipe::drive_path(&c.cab)?;
     let to = recipe::drive_path(&c.to)?;
     let cab = files.iter().find(|(g, _)| g.eq_ignore_ascii_case(&cab_guest)).map(|x| x.1.clone()).ok_or(format!("[[extract]] cab {}: not among the installer's files", c.cab))?;
@@ -380,10 +372,10 @@ fn uncab(c: &recipe::Cab, files: &mut BTreeMap<String, PathBuf>, dirs: &mut Vec<
     let dir = PathBuf::from(name);
     if !dir.is_dir() {
         let tmp = tmp_name(&dir); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
-        let ce = cabextract();
+        let ce = cabextract(root)?;
         for f in &c.files {
             let o = Command::new(&ce).args(["-q", "-F", f, "-d"]).arg(&tmp).arg(&cab).output()
-                .map_err(|e| format!("{}: {e}: [[extract]] cab needs cabextract on this machine (tools/setup-toolchain.sh cabextract, or CABEXTRACT=<path>)", ce.display()))?;
+                .map_err(|e| format!("{}: {e}: [[extract]] cab needs cabextract on this machine (the system's package cabextract, or CABEXTRACT=<path>)", ce.display()))?;
             if !o.status.success() { return Err(format!("cabextract {f} from {}: {}", c.cab, String::from_utf8_lossy(&o.stderr).trim())); }
         }
         publish(&tmp, &dir)?;
@@ -604,7 +596,7 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     } else { let data = io(std::fs::read(&src), &src)?; oci::sha256(&data) };
     check_pin(&r.primary.pin, &sha, &format!("{} ({})", src.display(), r.primary.id))?;
     if o.keep_inputs && !r.primary.folder && matches!(r.primary.pin, Pin::Sha256(_)) { keep_input(&src, &sha)?; }
-    let mut ex = extract(&r, &src, &sha, &cache, &o.with)?;
+    let mut ex = extract(root, &r, &src, &sha, &cache, &o.with)?;
     if let Some(c) = &o.compare { compare(&ex, c)?; }
     // [files]: settings a setup step would write, put in the app's files (a file the installer has is replaced)
     for (place, text) in &r.files {
@@ -841,7 +833,7 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
         "side": if side_map.is_empty() { serde_json::Value::Null } else { json!(side_map) },
         "lifted": if lifted_map.is_empty() { serde_json::Value::Null } else { json!(lifted_map) },
         "source": { "sha256": sha, "extract": r.source.extract, "added": ex.added },
-        "build": { "lift": lifted.key, "lifter": t.lifter_hash, "clang": t.clang_version, "opt": r.opt, "runtime_opt": base.opt, "tools": tool_versions(&r),
+        "build": { "lift": lifted.key, "lifter": t.lifter_hash, "clang": t.clang_version, "opt": r.opt, "runtime_opt": base.opt, "tools": tool_versions(root, &r),
             "programs": if user_lifts.is_empty() { serde_json::Value::Null } else { json!(user_lifts.iter().map(|(n, l)| (n.clone(), l.key.clone())).collect::<BTreeMap<_, _>>()) } },
     });
     let cfg = lay.put_json(oci::CONFIG, &config, &[])?;

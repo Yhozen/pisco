@@ -102,7 +102,7 @@ What the steps do here:
   other than `{app}` must have a place in `map`.
 - `zip`: read by `pisco` (stored or deflated); `wise` and `installshield`: read by `pisco` too
   (`crates/pisco/src/installers.rs`), without running either installer.
-- `cab`: `cabextract` on the builder's machine (tools/setup-toolchain.sh cabextract, or CABEXTRACT).
+- `cab`: `cabextract` on the builder's machine (the system's package cabextract, or CABEXTRACT: [the toolchain](#the-toolchain)).
 - `copy`: from a folder input (`--input <id>=<folder>`, or the environment variable `<ID>`), into the app's folder
   or below it, where the lifter finds the DLLs beside the exe.
 - `[warmup]`: the image is run in Node until `frames` presents (SW_EXIT_FRAMES), D3DCompile logging each source
@@ -147,7 +147,7 @@ its program. What the machine needs besides:
 | To | Needs |
 |---|---|
 | run an app (`pisco run`) | Node 24 (`--chrome`: Google Chrome too) |
-| build one (`pisco build`, `pisco install` of an app that is built here) | bash and Python 3 (the import table, the recipe's CPU); curl and tar; the compiler, wasi-sdk (`WASI_SDK`, or `tools/setup-toolchain.sh wasi`) |
+| build one (`pisco build`, `pisco install` of an app that is built here) | bash and Python 3 (the import table, the recipe's CPU); curl, tar and xz. The compiler is fetched ([below](#the-toolchain)) |
 | take a recipe from a git source | git |
 
 ### The kit
@@ -161,6 +161,24 @@ key holds). A release's archive is one kit. `pisco` uses, in order: `SW_ROOT`; t
 `$PISCO_HOME/kit/<its version>`. `pisco --version` says which. Outside a checkout there is no `cargo`: the lifter is
 the kit's, its cache is `$PISCO_HOME/cache`, and `pisco build` writes `out/images/<name>` in the current folder. A
 build from a kit makes the image a checkout of the same commit makes, to the byte (`tests/store.sh`).
+
+### The toolchain
+
+The tools a build runs are listed in `packaging/toolchain.lock`, each by its publisher's URL and sha256 for each OS
+and CPU it has a binary for. `tools/setup-toolchain.sh` reads the same list. When a build first needs a tool that is
+not on the machine, `pisco` fetches it into `$PISCO_HOME/toolchain/`. It checks the sha256 before it unpacks the
+archive, and refuses a download with another sha256 without keeping it:
+
+| Tool | When | Where it comes from |
+|---|---|---|
+| wasi-sdk 34 (clang, wasm-ld) | every build | its publisher's archive, for all four machines (about 190 MB) |
+| innoextract 1.9 | a recipe's `innosetup` step | its publisher's static binary on x86-64 Linux; elsewhere the system's package `innoextract` |
+| cabextract 1.11 | a recipe's `cab` step | the system's package `cabextract` (its publisher has no binary) |
+
+When neither the publisher's binary nor the system's program is there, `pisco` names the package to install.
+`WASI_SDK`, `INNOEXTRACT` and `CABEXTRACT` name other copies. In a checkout, where `tools/setup-toolchain.sh` puts
+them (`~/tools`) comes first. `pisco toolchain` says where each tool is. `pisco toolchain fetch <tool>...` fetches
+them now, before the first build.
 
 ## The store
 
@@ -198,10 +216,10 @@ build.
 manifest digest is the last line on stdout):
 
 1. **the source**: its sha256 against the recipe's;
-2. **extraction**: `innoextract` into `<cache>/extract/<sha256>-innosetup`, once per installer. `--compare <folder>`
+2. **extraction** (the extractors: [the toolchain](#the-toolchain)): `innoextract` into `<cache>/extract/<sha256>-innosetup`, once per installer. `--compare <folder>`
    sets the extracted `{app}` against another installation (a Wine prefix's) and prints the differences. Each
    `cab` step is taken out of its cabinet with `cabextract`, once per cabinet and list of files, into
-   `<cache>/extract/<sha256>-innosetup-cab-<key>`; a missing `cabextract` stops the build and says how to get it.
+   `<cache>/extract/<sha256>-innosetup-cab-<key>`; a missing `cabextract` stops the build and names its package.
    A zip is read by `pisco` itself (`<cache>/extract/<sha256>-zip`). `copy` step's files are copied into the
    extraction, whose folder then ends in `-add-<key>`, the key being their names and sha256s;
 3. **lifting**: the lifter and clang on the lifted C, once per **lift key**: the sha256 of the images the lifter

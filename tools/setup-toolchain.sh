@@ -16,9 +16,9 @@
 #   atari800  atari800 5.2.0 built as libatari800, in ~/tools/atari800      tools/oracle-atari800: the Atari 800XL's oracle
 #          (needs cc, make, zlib's and libpng's headers)
 #   innoextract  innoextract 1.9 in ~/tools/innoextract     `pisco build`: a recipe's `innosetup` extract step (its
-#                                                          static Linux build, checked by sha256)
+#                                                          static Linux build; pisco fetches it itself when it is not here)
 #   cabextract  cabextract 1.11 in ~/tools/cabextract       `pisco build`: a recipe's cab extract step (built from its
-#                                                          source, checked by sha256; needs cc and make)
+#                                                          source; needs cc and make)
 #   linux-headers  the Linux kernel's headers (Alpine 3.20's linux-headers 6.6 and, for <drm/...>, its libdrm-dev, each
 #          checked by sha256) in ~/tools/linux-headers-6.6-r0      tools/build-fastfetch.sh, tools/build-neofetch.sh
 #   musl   musl 1.2.5 in ~/tools/musl-1.2.5                 fixtures/linux-hello, tools/build-fastfetch.sh: Linux apps are
@@ -28,30 +28,34 @@
 #          system packages, so nothing is fetched)            tools/build-linux.sh
 #   qemu   says whether QEMU is there (a system package too)  tools/oracle-qemu: the Linux app's oracle
 # Environment: TOOLS (default ~/tools), DEPS (default ~/scratch/deps)
+# Every archive fetched here is named, with its sha256, in packaging/toolchain.lock (the list pisco reads too), and
+# checked before it is used.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); T=${TOOLS:-$HOME/tools}; D=${DEPS:-$HOME/scratch/deps}; mkdir -p "$T" "$D"
-# wasi-sdk for this machine (tools/build-app.sh looks for the same folder)
-case "$(uname -s)-$(uname -m)" in Darwin-arm64) WASI=wasi-sdk-34.0-arm64-macos ;; Darwin-*) WASI=wasi-sdk-34.0-x86_64-macos ;; *-aarch64) WASI=wasi-sdk-34.0-arm64-linux ;; *) WASI=wasi-sdk-34.0-x86_64-linux ;; esac
-MINGW=llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64
+# lock <tool> <key> [field]: a value of packaging/toolchain.lock (each of its tables is on one line)
+lock() { awk -v t="[$1]" -v k="$2" -v f="${3:-}" '$0 == t {on = 1; next} /^\[/ {on = 0}
+  on && $1 == k { re = (f == "" ? "= \"[^\"]*\"" : f " = \"[^\"]*\""); if (match($0, re)) { s = substr($0, RSTART, RLENGTH); sub(/^[^"]*"/, "", s); sub(/"$/, "", s); print s; exit } }' "$root/packaging/toolchain.lock"; }
+# fetch <tool> <key> <file>: the archive, checked by its sha256
+fetch() { local url sum; url=$(lock "$1" "$2" url); sum=$(lock "$1" "$2" sha256)
+  [ -n "$url" ] && [ -n "$sum" ] || { echo "packaging/toolchain.lock: no $1 $2" >&2; exit 1; }
+  echo "fetching $url"; curl -fsSL -o "$3" "$url"
+  local got; got=$( (command -v sha256sum > /dev/null && sha256sum "$3" || shasum -a 256 "$3") | cut -d' ' -f1)
+  [ "$got" = "$sum" ] || { echo "$url: sha256 $got, packaging/toolchain.lock says $sum: refused" >&2; rm -f "$3"; exit 1; }; }
+# untar <tool> <key> [folder under $T]: the archive unpacked, its folder (the lock's dir) put there
+untar() { local dir; dir=$(lock "$1" "$2" dir); local to=${3:-$dir}
+  [ -d "$T/$to" ] && { echo "have $T/$to"; return; }
+  local tmp; tmp=$(mktemp -d "$T/.fetch.XXXXXX"); fetch "$1" "$2" "$tmp/archive"; tar -xf "$tmp/archive" -C "$tmp"; rm "$tmp/archive"
+  mv "$tmp/$dir" "$T/$to"; rm -rf "$tmp"; }
+# this machine, as the lock names it (tools/build-app.sh looks for the same folder of wasi-sdk)
+case "$(uname -s)-$(uname -m)" in Darwin-arm64) HOST=arm64-macos ;; Darwin-*) HOST=x86_64-macos ;; *-aarch64|*-arm64) HOST=arm64-linux ;; *) HOST=x86_64-linux ;; esac
 DXIL_SPIRV_COMMIT=7c048638ab59bcdbb1c43c19af2c4a057038435f
 NAGA_VERSION=30.0.2
-DXC_ZIP=https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip
 . "$root/tools/oracle-wine/env.sh"
-untar() { # url, the folder under $T it unpacks to
-  [ -d "$T/$2" ] && { echo "have $T/$2"; return; }
-  echo "fetching $1"; local tmp; tmp=$(mktemp -d "$T/.fetch.XXXXXX")
-  curl -fsSL -o "$tmp/archive" "$1"; tar -xf "$tmp/archive" -C "$tmp"; rm "$tmp/archive"
-  mv "$tmp/$2" "$T/$2"; rmdir "$tmp"
-}
-UPX=upx-5.3.0-amd64_linux
 for step in ${*:-wasi mingw rust naga dxil wine dxc upx reuse stella atari800 innoextract cabextract musl linux-headers kernel qemu}; do case $step in
   linux-headers)
-    HEADERS=linux-headers-6.6-r0; HEADERS_SHA=eac03f9d5ac52a86734f73bb444272aebf323e6dc03e9b69f87545f9da122f8a
-    DRM=libdrm-dev-2.4.120-r0; DRM_SHA=b61c61279b28dc4827cf0b05f067a36bdf6a1672c4dfb2e07cee79b09307cdea
+    HEADERS=$(lock linux-headers headers dir)
     if [ -d "$T/$HEADERS/include/drm" ]; then echo "have $T/$HEADERS"; else
-    tmp=$(mktemp -d "$T/.fetch.XXXXXX"); A=https://dl-cdn.alpinelinux.org/alpine/v3.20/main/x86_64
-    curl -fsSL -o "$tmp/h.apk" "$A/$HEADERS.apk"; curl -fsSL -o "$tmp/d.apk" "$A/$DRM.apk"
-    printf '%s  %s\n' "$HEADERS_SHA" "$tmp/h.apk" "$DRM_SHA" "$tmp/d.apk" | sha256sum -c --quiet
+    tmp=$(mktemp -d "$T/.fetch.XXXXXX"); fetch linux-headers headers "$tmp/h.apk"; fetch linux-headers drm "$tmp/d.apk"
     mkdir "$tmp/h" "$tmp/d"; tar -xzf "$tmp/h.apk" -C "$tmp/h" usr/include 2> /dev/null; tar -xzf "$tmp/d.apk" -C "$tmp/d" usr/include/libdrm 2> /dev/null   # (an .apk is a gzipped tar)
     rm -rf "$T/$HEADERS"; mkdir -p "$T/$HEADERS"; mv "$tmp/h/usr/include" "$T/$HEADERS/include"; mv "$tmp/d/usr/include/libdrm" "$T/$HEADERS/include/drm"; rm -rf "$tmp"
   fi ;;
@@ -59,30 +63,24 @@ for step in ${*:-wasi mingw rust naga dxil wine dxc upx reuse stella atari800 in
     # for the baseline x86-64 the runtime's virtual CPU is (rt/linux-x64/), whatever gcc defaults to (Ubuntu 26.04's
     # amd64v3 gcc emits AVX2 and MOVBE): musl itself, and musl-gcc's default for what it compiles
     if grep -qs -- -march=x86-64 "$T/musl-1.2.5/bin/musl-gcc"; then echo "have $T/musl-1.2.5"; else
-      tmp=$(mktemp -d "$T/.fetch.XXXXXX"); curl -fsSL -o "$tmp/musl.tar.gz" https://musl.libc.org/releases/musl-1.2.5.tar.gz
-      echo "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4  $tmp/musl.tar.gz" | sha256sum -c --quiet
+      tmp=$(mktemp -d "$T/.fetch.XXXXXX"); fetch musl source "$tmp/musl.tar.gz"
       tar -xzf "$tmp/musl.tar.gz" -C "$tmp"
       (cd "$tmp/musl-1.2.5" && CFLAGS="-march=x86-64 -mtune=generic" ./configure --prefix="$T/musl-1.2.5" --disable-shared > /dev/null && make -s -j "$(nproc)" > /dev/null && make -s install > /dev/null); rm -rf "$tmp"
       sed -i 's|" "\$@" -specs|" -march=x86-64 -mtune=generic "$@" -specs|' "$T/musl-1.2.5/bin/musl-gcc"
     fi ;;
   innoextract)
-    if [ -x "$T/innoextract/bin/amd64/innoextract" ]; then echo "have $T/innoextract"; else
-      tmp=$(mktemp -d "$T/.fetch.XXXXXX"); curl -fsSL -o "$tmp/ie.tar.xz" https://github.com/dscharrer/innoextract/releases/download/1.9/innoextract-1.9-linux.tar.xz
-      echo "008efe5011476ccc4aae17c3e22038b5a1bc5c7aad2b9d4d869537bf3874d21f  $tmp/ie.tar.xz" | sha256sum -c --quiet
-      tar -xf "$tmp/ie.tar.xz" -C "$tmp"; mv "$tmp/innoextract-1.9-linux" "$T/innoextract"; rm -rf "$tmp"
-    fi ;;
+    if [ -x "$T/innoextract/bin/amd64/innoextract" ]; then echo "have $T/innoextract"; else untar innoextract x86_64-linux innoextract; fi ;;
   cabextract)
     if [ -x "$T/cabextract/bin/cabextract" ]; then echo "have $T/cabextract"; else
-      tmp=$(mktemp -d "$T/.fetch.XXXXXX"); curl -fsSL -o "$tmp/ce.tar.gz" https://www.cabextract.org.uk/cabextract-1.11.tar.gz
-      echo "b5546db1155e4c718ff3d4b278573604f30dd64c3c5bfd4657cd089b823a3ac6  $tmp/ce.tar.gz" | sha256sum -c --quiet
+      tmp=$(mktemp -d "$T/.fetch.XXXXXX"); fetch cabextract source "$tmp/ce.tar.gz"
       tar -xzf "$tmp/ce.tar.gz" -C "$tmp"; (cd "$tmp/cabextract-1.11" && ./configure -q --prefix="$T/cabextract" && make -s && make -s install); rm -rf "$tmp"
     fi ;;
-  upx)   [ -x "$T/upx/upx" ] && echo "have $T/upx" || { untar "https://github.com/upx/upx/releases/download/v5.3.0/$UPX.tar.xz" "$UPX"; mv "$T/$UPX" "$T/upx"; } ;;
+  upx)   [ -x "$T/upx/upx" ] && echo "have $T/upx" || untar upx x86_64-linux upx ;;
   reuse) [ -x "$T/reuse-venv/bin/reuse" ] && echo "have reuse" || { python3 -m venv "$T/reuse-venv"; "$T/reuse-venv/bin/pip" install -q reuse; } ;;
   atari800) A800_DIR=$T/atari800 "$root/tools/oracle-atari800/setup.sh" ;;
   stella) "$T/ale-venv/bin/python" -c 'import ale_py' 2> /dev/null && echo "have ale-py" || { python3 -m venv "$T/ale-venv"; "$T/ale-venv/bin/pip" install -q ale-py==0.12.1; } ;;
-  wasi)  untar "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/$WASI.tar.gz" "$WASI" ;;
-  mingw) untar "https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/$MINGW.tar.xz" "$MINGW" ;;
+  wasi)  untar wasi-sdk "$HOST" ;;
+  mingw) untar llvm-mingw x86_64-linux ;;
   rust)  rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc ;;
   naga)  command -v naga >/dev/null && echo "have naga" || cargo install naga-cli --version "$NAGA_VERSION" --locked ;;
   dxil)
@@ -97,7 +95,7 @@ for step in ${*:-wasi mingw rust naga dxil wine dxc upx reuse stella atari800 in
   wine)  "$root/tools/oracle-wine/setup.sh" ;;
   dxc)
     if [ ! -f "$T/dxc/bin/x64/dxc.exe" ]; then
-      mkdir -p "$T/dxc"; curl -fsSL -o "$T/dxc/dxc.zip" "$DXC_ZIP"; unzip -q -o "$T/dxc/dxc.zip" -d "$T/dxc" || [ $? -eq 1 ]; rm "$T/dxc/dxc.zip"   # 1: a warning (its paths use backslashes)
+      mkdir -p "$T/dxc"; fetch dxc windows "$T/dxc/dxc.zip"; unzip -q -o "$T/dxc/dxc.zip" -d "$T/dxc" || [ $? -eq 1 ]; rm "$T/dxc/dxc.zip"   # 1: a warning (its paths use backslashes)
     fi
     cat > "$T/dxc/dxc" <<WRAP
 #!/bin/bash
