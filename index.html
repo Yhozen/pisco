@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>PISCO on this computer, for a page <span class="d">2026-12-04</span><span class="tag">PR #122</span></h3>
+<p><code>pisco</code> gets what the store's library and build pages will stand on. The pages themselves are not built yet.</p>
+<ul>
+<li><b>A build you can follow:</b> <code>pisco install --json</code> prints one event a line for each step, named as a person would name it: getting the compiler, downloading (with its bytes), checking, unpacking, reading its code, compiling piece n of m, adding the system it expects, putting it together. Each step says how long it took. The 408 s of compiling that printed nothing now have a count.</li>
+<li><b><code>pisco serve</code>:</b> <code>http://127.0.0.1:7472/</code> with an API under <code>/v1/</code>: the installed apps and the space they take, the catalogue, installs by name or by a dropped file with their events as a stream, cancel, remove. A token guards what changes something. Only the store's web page may ask it one thing: is PISCO here, and which version. docs/spec/local.md is the contract.</li>
+<li><b>Stopping is safe:</b> a cancelled install, or a Ctrl-C, leaves the app as it was. What was finished (a download, the compiler, compiled pieces) is kept, and what was half made is removed.</li>
+<li><b>Saves survive:</b> <code>pisco open</code> always uses port 7472. The page keeps an app's saves by its address, so a second run finds what the first one saved. Before, each run took a new port and lost them.</li>
+<li><b>No extractor to install:</b> Inno Setup installers and cabinets are read inside <code>pisco</code>, on Linux and macOS, x86-64 and arm64. Tag's first build on a clean machine used to stop for cabextract. Tag's and Narbacular Drop's files come out byte for byte as innoextract and cabextract gave them, and their locks still match.</li>
+</ul>
+
 <h3>an experimental pisco that needs no Node <span class="d">2026-12-03</span><span class="tag">PR #112</span></h3>
 <p>An experimental release of <code>pisco</code> runs apps on a machine with no Node: its kit has <code>bin/pisco-host</code>, the Node host
 (<code>web/run-node.mjs</code>) compiled by Bun 1.4.5 into one program, and <code>pisco run</code> uses it.</p>
