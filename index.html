@@ -26,6 +26,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <li><b>No extractor to install:</b> Inno Setup installers and cabinets are read inside <code>pisco</code>, on Linux and macOS, x86-64 and arm64. Tag's first build on a clean machine used to stop for cabextract. Tag's and Narbacular Drop's files come out byte for byte as innoextract and cabextract gave them, and their locks still match.</li>
 </ul>
 
+<h3>the page runs an app from plain files, and can be embedded <span class="d">2026-12-04</span><span class="tag">PR #125</span></h3>
+<p>The page that runs an app can now be served by any web server, and put in a frame of another page that it talks to.</p>
+<ul>
+<li><b>An image as plain files</b>: <code>node tools/web-export.mjs &lt;out&gt; &lt;image&gt;...</code> writes each image's documents and code below <code>images/&lt;app&gt;/&lt;version&gt;/</code>, its drive as <code>drive.json</code>, each of its files once below <code>files/sha256/</code> (named by their hash, so they never change and are shared between apps and versions), and the page below <code>play/&lt;version&gt;/</code>, which runs <code>?app=&lt;app&gt;</code> (<a href="https://github.com/Yhozen/pisco/blob/main/docs/spec/image.md#an-image-over-http">docs/spec/image.md</a>).</li>
+<li><b>Smaller and cached</b>: <code>tools/serve.mjs</code> compresses what shrinks and answers ranges. Doom's click fetches 31.3 MB of files, 9.9 MB sent; its first picture came 2.0 s after the click from a server on the same machine, 0.9 s the second time (headless Chrome, WebGPU on SwiftShader, 4 cores).</li>
+<li><b>The player, to embed</b> (<a href="https://github.com/Yhozen/pisco/blob/main/docs/player.md">docs/player.md</a>): <code>&amp;embed=1</code> shows only the screen or the terminal; it tells the page around it its state (checking, fetching with the bytes its workers read, compiling, starting, running), its first frame, a save, its exit or a crash with a report to copy, who has the keyboard, and takes <code>start</code>, <code>stop</code>, <code>restart</code>, arguments, mute and volume.</li>
+<li><b>Nothing fetched before a click</b>, and a browser without WebGPU is told so before the app is fetched.</li>
+<li><b>Esc</b>: a short press is the app's; held for a second it gives the keyboard back.</li>
+</ul>
+
 <h3>an experimental pisco that needs no Node <span class="d">2026-12-03</span><span class="tag">PR #112</span></h3>
 <p>An experimental release of <code>pisco</code> runs apps on a machine with no Node: its kit has <code>bin/pisco-host</code>, the Node host
 (<code>web/run-node.mjs</code>) compiled by Bun 1.4.5 into one program, and <code>pisco run</code> uses it.</p>
