@@ -200,7 +200,8 @@ if (isMainThread) {
     }
   };
   const applyKeys = (ms) => {
-    if (!inputBlock) { win32Keys(ms); return; }
+    win32Keys(ms);   // a console app has both: its keyboard is the ring's (rt/gdk/gameinput.c), the block's keys are libScePad's
+    if (!inputBlock) return;
     held.clear();
     for (const ev of keyScript) {
       const t = ev[0], code = ev[1], vk = ev[2], down = ev[3];
@@ -212,7 +213,7 @@ if (isMainThread) {
     const list = [...held.values()].slice(0, 16);
     view.setUint32(4, list.length, true);
     for (let i = 0; i < 16; i++) view.setUint32(8 + i * 4, i < list.length ? list[i] : 0, true);
-    view.setUint32(0, view.getUint32(0, true) + 1, true);
+    view.setUint32(0, view.getUint32(0, true) + 2, true);   // even: whole (odd is a write going on, rt/gdk/gameinput.c)
   };
 
   const host = {

@@ -13,17 +13,20 @@ The engine of Doom, as doomgeneric keeps it, built from its source as a program 
 levels, pictures and sounds are Freedoom's: a free set made by its community to stand in for the original's.
 
 PISCO runs the console program as it is. Its drawing goes to your graphics card through WebGPU, its sound to your
-speakers, and it reads the keyboard or a gamepad.
+speakers, and it reads the keyboard, the mouse or a gamepad. Click the picture to give it the mouse; Esc gives it
+back.
 """
-devices = ["keyboard", "gamepad"]
+devices = ["keyboard", "mouse", "gamepad"]
 controls = [
   ["Arrows", "move and turn"],
-  ["Ctrl", "fire"],
+  ["Ctrl, or the left mouse button", "fire"],
+  ["The mouse", "turn (and, as in 1993, move forward and back)"],
   ["Space", "open doors, use"],
   ["Shift", "run"],
   [", and .", "step aside"],
   ["Enter", "choose"],
   ["Esc", "the menu"],
   ["A gamepad", "sticks move, B or the right trigger fires, A uses"],
+  ["-modern (the app's arguments)", "W S A D move and step aside, E uses, the mouse only turns"],
 ]
 saves = "Saved games are kept in this browser, for this site; with pisco, in a folder of your computer."

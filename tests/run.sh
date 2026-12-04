@@ -109,6 +109,9 @@
 #            session in Node with the nd step's checkpoints, and the image's registry read by advapi32 (minutes). The
 #            nd, ndgfx and ndplay steps keep building from the installed folder with tools/build-app.sh
 #   doom     tests/gfx/doom.sh: Doom as a console app in Node and Chrome (minutes)
+#   doominput  tests/gfx/doominput.sh: Doom's controls by what the game does: shots, turns, moves, from keys, clicks
+#            and mouse motion in Node (two sessions, classic and -modern controls; native doomgeneric given the same
+#            events plays the same game), then in headless Chrome with DevTools input and a stand-in gamepad (minutes)
 #   st       tests/gfx/st.sh: Microsoft's SimpleTriangleDesktop (Windows x64) in Chrome, and fixtures/msvc/eh.exe with
 #            the real vcruntime140.dll in Node; skipped without the user-built sample (out/gdk-samples/local, from
 #            tools/build-gdk-sample.sh) or the MSVC runtime DLLs (REDIST)
@@ -488,6 +491,7 @@ for s in ${*:-build layout spec store node bench win32 dos atari2600 atari800xl 
   tag)    if [ -f "${TAG_SETUP:-$HOME/games/Tag_setup.exe}" ]; then LINES_SHOWN=10 step tag tests/gfx/tag.sh; else echo "skip  tag: no installer at TAG_SETUP=${TAG_SETUP:-$HOME/games/Tag_setup.exe}"; fi ;;
   tagplay) if [ -f out/img-tag/index.json ]; then LINES_SHOWN=4 step tagplay tests/gfx/tagplay.sh; else echo "skip  tagplay: out/img-tag is not built (the tag step builds it)"; fi ;;
   doom)   LINES_SHOWN=4 step doom tests/gfx/doom.sh ;;
+  doominput) LINES_SHOWN=4 IN_CHROME=1 step doominput tests/gfx/doominput.sh ;;
   st)     if [ ! -f "$REDIST/vcruntime140.dll" ]; then echo "skip  st: no MSVC runtime DLLs in REDIST=$REDIST"
           elif [ ! -f out/gdk-samples/local/SimpleTriangleDesktop.exe ]; then echo "skip  st: out/gdk-samples/local is not built (tools/build-gdk-sample.sh)"
           elif [ ! -f fixtures/msvc/eh.exe ]; then echo "skip  st: fixtures/msvc/eh.exe is not built (the build step, with clang-cl)"

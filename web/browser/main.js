@@ -5,8 +5,8 @@
 // images/<name>/<the page's version>/ of the same tree
 // The app's threads (its main thread too) run in workers; this page owns what a console would: the GPU
 // (web/gpu/backend.js, on this thread), the speakers (an AudioWorklet playing the app's mixer ring), and the
-// keyboard and gamepad (written into the app's input block), or for a Windows desktop app the keyboard and the
-// mouse under Pointer Lock (events into its input ring).
+// gamepad and the keys held (written into the app's input block) and, for a Windows app (desktop or console), the
+// keyboard and the mouse under Pointer Lock (events into its input ring).
 // Options: &pace=off (no frame clock), &hash=1 (log a hash of every presented frame),
 //          &capture=1 (send presented frames and the audio to the server, which records them: tools/serve.mjs),
 //          &SW_<NAME>=<value>: the runtime's settings, as the Node host takes them from the environment. For
@@ -176,21 +176,24 @@ async function startAudio(addr) {
 // ---- input: keys held and the first gamepad, into the app's input block (rt/gdk/gameinput.c) ----
 function startInput(addr) {
   const u32 = new Uint32Array(memory.buffer, addr, 32), f32 = new Float32Array(memory.buffer, addr, 32);
+  // word 0 is odd while the page writes (a reader that sees it change, or odd, takes its copy again)
   const held = new Map(); let seq = 0;
-  const keys = () => { const list = [...held.values()].slice(0, 16); u32[1] = list.length; list.forEach((k, i) => { u32[2 + i] = k; }); u32[0] = ++seq; };
+  const write = (f) => { Atomics.store(u32, 0, ++seq); f(); Atomics.store(u32, 0, ++seq); };
+  const keys = () => write(() => { const list = [...held.values()].slice(0, 16); u32[1] = list.length; list.forEach((k, i) => { u32[2 + i] = k; }); });
   const scan = (code) => ({ ArrowUp: 0x48, ArrowDown: 0x50, ArrowLeft: 0x4B, ArrowRight: 0x4D, Enter: 0x1C, Escape: 0x01, Space: 0x39 }[code] || 0);
   addEventListener('keydown', (e) => { held.set(e.code, e.keyCode | scan(e.code) << 8); keys(); if (e.keyCode >= 32 && e.keyCode <= 40) e.preventDefault(); });
   addEventListener('keyup', (e) => { held.delete(e.code); keys(); });
   addEventListener('blur', () => { held.clear(); keys(); });
   const poll = () => {
     const pad = navigator.getGamepads ? [...navigator.getGamepads()].find((p) => p && p.connected) : null;
-    if (pad) {
+    if (pad) write(() => {
       const b = (i) => pad.buttons[i]?.pressed;
       const bits = [[9, 1], [8, 2], [0, 4], [1, 8], [2, 0x10], [3, 0x20], [12, 0x40], [13, 0x80], [14, 0x100], [15, 0x200], [4, 0x400], [5, 0x800], [10, 0x1000], [11, 0x2000]];
       u32[18] = 1; u32[19] = bits.reduce((m, [i, bit]) => (b(i) ? m | bit : m), 0);
       f32[20] = pad.buttons[6]?.value ?? 0; f32[21] = pad.buttons[7]?.value ?? 0;
       f32[22] = pad.axes[0] ?? 0; f32[23] = -(pad.axes[1] ?? 0); f32[24] = pad.axes[2] ?? 0; f32[25] = -(pad.axes[3] ?? 0);
-    } else u32[18] = 0;
+    });
+    else if (u32[18]) write(() => { u32[18] = 0; });
     requestAnimationFrame(poll);
   };
   poll();
@@ -235,17 +238,21 @@ function startWin32Input(addr) {
     const at = 4 + 4 * (w % cap); i32[at] = kind; i32[at + 1] = a; i32[at + 2] = b; Atomics.store(i32, 0, w + 1);
   };
   const key = (code, down) => { const scan = DIK[code]; if (!scan || held.has(code) === down) return false; if (down) held.add(code); else held.delete(code); push(1, scan, down ? 1 : 0); return true; };
+  // the buttons held, so that each is released once: by its mouseup, or when the page loses the focus or the pointer
+  const buttons = new Set();
+  const press = (b, down) => { if (buttons.has(b) === down) return; if (down) buttons.add(b); else buttons.delete(b); push(3, b, down ? 1 : 0); };
+  const releaseAll = () => { for (const code of [...held]) key(code, false); for (const b of [...buttons]) press(b, false); };
   addEventListener('keydown', (e) => { if (DIK[e.code]) e.preventDefault(); if (!e.repeat) key(e.code, true); });
   addEventListener('keyup', (e) => { key(e.code, false); });
-  addEventListener('blur', () => { for (const code of [...held]) key(code, false); });
+  addEventListener('blur', releaseAll);
   const locked = () => document.pointerLockElement === canvas;
   canvas.addEventListener('click', () => { if (!locked()) canvas.requestPointerLock(); });
   let wasLocked = false;
-  document.addEventListener('pointerlockchange', () => { if (wasLocked && !locked()) { push(1, 0x01, 1); push(1, 0x01, 0); } wasLocked = locked(); });
+  document.addEventListener('pointerlockchange', () => { if (wasLocked && !locked()) { for (const b of [...buttons]) press(b, false); push(1, 0x01, 1); push(1, 0x01, 0); } wasLocked = locked(); });
   addEventListener('mousemove', (e) => { if (locked() && (e.movementX || e.movementY)) push(2, e.movementX, e.movementY); });
   const button = { 0: 0, 1: 2, 2: 1, 3: 3, 4: 4 };   // the browser's left, middle, right, back, forward -> DirectInput's 0 left, 1 right, 2 middle
-  canvas.addEventListener('mousedown', (e) => { if (locked()) { push(3, button[e.button] ?? 0, 1); e.preventDefault(); } });
-  addEventListener('mouseup', (e) => { if (locked()) push(3, button[e.button] ?? 0, 0); });
+  canvas.addEventListener('mousedown', (e) => { if (locked()) { press(button[e.button] ?? 0, true); e.preventDefault(); } });
+  addEventListener('mouseup', (e) => { press(button[e.button] ?? 0, false); });
   canvas.addEventListener('wheel', (e) => { if (locked()) { push(4, e.deltaY < 0 ? 120 : -120, 0); e.preventDefault(); } }, { passive: false });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   // scripted input (window.swKeys) for a title that reads only this ring (a DOS game, rt/dos/irq.c): the same list, as scan codes
@@ -253,11 +260,12 @@ function startWin32Input(addr) {
     key(code, !!down);
     if (label && capture) post('/capture/mark', JSON.stringify({ label, time: performance.timeOrigin + performance.now() }));
   }, ms); };
-  if (scripted && !playKeys) playWin32(scripted);
+  if (scripted) playWin32(scripted);
 }
-// window.swKeys([[ms, code, keyCode, down], ...]): key presses, played once the title reads its input
+// window.swKeys([[ms, code, keyCode, down], ...]): key presses, played once the title reads its input; into both the
+// input block and the event ring when the title has both (a console app: its gamepad and its keyboard)
 let scripted = null, playKeys = null, playWin32 = null;
-window.swKeys = (list) => { scripted = list; if (playKeys) playKeys(list); else if (playWin32) playWin32(list); };
+window.swKeys = (list) => { scripted = list; if (playKeys) playKeys(list); if (playWin32) playWin32(list); };
 
 // ---- the app's persistent storage (S:\): OPFS, one folder per app ----
 let storeDir = null, storeQueue = Promise.resolve();

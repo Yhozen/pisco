@@ -31,7 +31,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |
 | desire | windows-x64 | plays | Wine | `desireplay`, `desire` |
-| doom | xbox-series | plays (its timedemo, frame by frame) | the same Doom built natively | `doom`, `images` |
+| doom | xbox-series | plays (its timedemo, frame by frame; its controls, by what the game does) | the same Doom built natively | `doom`, `doominput`, `images` |
 | linux-hello | linux-x64 | starts | this Linux | `linux`, `images` |
 | fastfetch | linux-x64 | starts | this Linux | `fastfetch` |
 | neofetch | linux-x64 | starts | this Linux | `neofetch` |
@@ -58,7 +58,9 @@ are locked with `pisco build --lock` from the user's own copies; desire's C++ ru
 - **Graphics, sound, input and saves on a console app: Doom** (step 3 of the graphics ladder; `fixtures/doom`,
   `docs/journey.md` §3.9). D3D12.X → WebGPU in headless Chrome, XAudio2 → AudioWorklet, GameInput from the page,
   XGameSave's folder kept in OPFS. Its `-timedemo` frames, read back from WebGPU, equal native doomgeneric's on
-  every frame native draws deterministically. Video: `fixtures/doom/video.sh`.
+  every frame native draws deterministically. Video: `fixtures/doom/video.sh`. Its controls are checked by what the
+  game does (shots, turns, moves) from the keyboard, the mouse under Pointer Lock and a gamepad, and native Doom given
+  the same events plays the same game ([input.md](input.md)).
 - **XCL's console test app: 50 of 50 checks** in headless Chrome (step 4 of the ladder; `docs/journey.md`
   §3.10, `tests/gfx/xcl.sh`): D3D12.X's UMA memory and console methods, DirectStorage, MFPlat, XG, XAudio2
   with XMA2 / Opus. What passing does not cover is listed in §3.10 (no raytracing, our own XG layout, no
