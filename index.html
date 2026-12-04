@@ -25,6 +25,16 @@ machine.</p>
 <li><b>A build in a browser tab, measured</b>: the lifter, clang, innoextract and cabextract run as WebAssembly in Chrome. Narbacular Drop was built in a tab from its installer, and the result plays its session. Building in the page is in the backlog for now (<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/builder-in-the-page.md">docs/research/builder-in-the-page.md</a>).</li>
 </ul>
 
+<h3>the catalogue, for a person, with what each image holds <span class="d">2026-12-04</span><span class="tag">PR #119</span></h3>
+<p>The catalogue (<code>index.json</code>) now says what a person needs to know about each app, and what its image gives out.</p>
+<ul>
+<li><b>What each official image holds</b>: every part (busybox, bash, perl, doomgeneric, Freedoom, musl, ...), its licence and the exact source it is built from, written once in <code>parts.toml</code> and checked against the build scripts. The images carry the same as OCI annotations (<code>org.opencontainers.image.licenses</code>, <code>.source</code>). An app without them is not published.</li>
+<li><b>A listing beside each recipe</b> (<code>listing.toml</code>, for all 18 apps): what it is, who made it, its controls, where its saves go and where a person gets its file. Daggerfall, the PS5 demo and Stockfish, which run with no recipe yet, are listed as such.</li>
+<li><b>Measured per release</b>: when the images are published, each is run and timed, what a page fetches is counted (Doom: 31.3 MB, 11.4 MB compressed), and a poster and a short recording are made of the apps we build.</li>
+<li><b>A new home</b>: <code>https://pisco.rccpr.tech/catalogue/</code>, for the next release. The one on GitHub Pages stays as it is for <code>pisco</code> 0.2.x.</li>
+<li>Its format is specified, with a JSON Schema: <code>docs/spec/catalogue.md</code>.</li>
+</ul>
+
 <h3>PISCO on this computer, for a page <span class="d">2026-12-04</span><span class="tag">PR #122</span></h3>
 <p><code>pisco</code> gets what the store's library and build pages will stand on. The pages themselves are not built yet.</p>
 <ul>
