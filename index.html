@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>a recipe for every app that runs <span class="d">2026-12-04</span><span class="tag">PR #143</span></h3>
+<p>Stockfish, the PS5 raymarching demo and Daggerfall ran, but with no recipe: <code>pisco build</code> could not make their
+images, and the catalogue listed them apart. Each has a recipe now.</p>
+<ul>
+<li><b>Stockfish 19</b> (<code>recipes/stockfish</code>): its release zip, fetched from the project's GitHub release after asking and checked by its sha256. <code>pisco run</code> runs its bench: 2,497,913 nodes, the number the release publishes.</li>
+<li><b>The PS5 demo</b> (<code>recipes/ps5-raymarch</code>): its v1.4 zip, fetched from its author's release. <code>pisco build</code> makes PS5 images: the package's folder is the app's <code>/app0</code>, as on the console. Its smoke test (180 frames, its three scenes) passes through <code>pisco run</code>.</li>
+<li><b>Daggerfall</b> (<code>recipes/daggerfall</code>): Steam's <code>DAGGER</code> folder, as it is. <code>pisco build</code> makes DOS images: the program compiled for the DOS runtime, laid out above its first megabyte, with HMI's sound drivers lifted with it. Not checked with Steam's copy yet: only Bethesda's 1996 CD files were on hand, and that older <code>FALL.EXE</code> stops before its first picture, built either way.</li>
+<li><code>tests/run.sh stockfish ps5raymarch daggerfall</code> builds and runs each when its files are there.</li>
+</ul>
+
 <h3>builds two times faster, and a build in the page measured <span class="d">2026-12-04</span><span class="tag">PR #135</span></h3>
 <p><code>pisco build</code> of Narbacular Drop now takes 92.8 s with an empty cache, against 210.0 s before, on the same 4-thread
 machine.</p>
