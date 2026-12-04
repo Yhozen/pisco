@@ -1,0 +1,9 @@
+# Licences of the store's mocks (docs/design/store.md). Pictures and recordings with frames of Doom show Freedoom's
+# art (BSD-3-Clause), drawn by doomgeneric through PISCO; the rest is ours (the root REUSE.toml).
+version = 1
+
+[[annotations]]
+path = ["store/media/doom-frame.png", "store/media/doom-loop.mp4", "store/shots/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = ["2026 PISCO contributors", "1993-2024 Contributors to the Freedoom project"]
+SPDX-License-Identifier = "GPL-2.0-or-later AND BSD-3-Clause"

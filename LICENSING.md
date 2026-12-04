@@ -27,6 +27,7 @@ Every file's licence is recorded for tools in [`REUSE.toml`](REUSE.toml) and in 
 | `rt/windows-x86/third_party/minimp3.h` | CC0-1.0 | lieff's MP3 decoder, unchanged; FMOD 3 plays MP3 files with it |
 | `rt/windows-x64/third_party/stb_image.h` | MIT OR Unlicense | Sean Barrett's image loader, unchanged (built for PNG only); WIC reads Windows x64 titles' PNGs with it |
 | [`rt/windows-x86/fonts/`](rt/windows-x86/fonts) | OFL-1.1 | Liberation Sans 2.1.5, regular and italic, unchanged, with its `LICENSE`: the font gdi32 draws with, built into Windows desktop titles |
+| `docs/design/store/media/doom-*`, `docs/design/store/shots/` | GPL-2.0-or-later AND BSD-3-Clause | the store's mocks: pictures and a recording of Doom show Freedoom's art (BSD-3-Clause); [`docs/design/REUSE.toml`](docs/design/REUSE.toml) |
 
 When you add code from another project, keep its licence line, add a row here and in `REUSE.toml`, and credit
 it in [`THIRD_PARTY.md`](THIRD_PARTY.md).

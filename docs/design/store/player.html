@@ -1,0 +1,49 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>The player's states · PISCO</title>
+<link rel="stylesheet" href="store.css">
+<style>
+  .sheet-head { padding: var(--s-6) 0 var(--s-5); display: grid; gap: var(--s-3); }
+  .sheet { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 30rem), 1fr)); gap: var(--s-7) var(--s-6); padding-bottom: var(--s-7); }
+  .sheet figure { display: grid; gap: var(--s-3); }
+  .sheet figcaption { display: grid; gap: .25rem; font-size: var(--text-sm); color: var(--ink-2); }
+  .sheet figcaption b { color: var(--ink); font-weight: 600; }
+  .sheet .stage { font-size: 0.92rem; }
+</style>
+</head>
+<body>
+<main class="page">
+  <header class="sheet-head">
+    <h1 class="t-title">The player’s states</h1>
+    <p class="t-lede" style="font-size:var(--text-md)">Every state the stage can be in, for Doom (it draws) and fastfetch (it prints). The times are measured: pisco 0.2.0’s images in Chrome 158 on Linux, 4 cores, WebGPU on SwiftShader, served from the same machine. Each is also one click away on the home page with <span class="mono t-small">?state=</span>.</p>
+  </header>
+  <div class="sheet" id="sheet"></div>
+</main>
+<script type="module">
+  import { wire, stage, player, byName, $, $$ } from './store.js';
+  wire('');
+  const S = [
+    ['doom', 'idle', 'Ready', 'Nothing is fetched until the click. The note says what the click costs: 31 MB, and how soon the first picture came when we measured it.'],
+    ['doom', 'unsupported', 'The browser lacks something', 'No WebGPU: what to do, in one sentence, and a recording of Doom instead (recorded by PISCO itself, with its sound).'],
+    ['doom', 'recording', 'A recording, said to be one', 'The bar says plainly that this is not Doom running. 20 s of its demo loop with its sound: pisco 0.2.0 in Chrome, drawn on SwiftShader at about 19 frames a second.'],
+    ['doom', 'fetching', 'Fetching', 'From the click to its code: 0.5 to 0.6 s here for the first 2 MB. The game’s 28.8 MB of levels and sounds come while it starts.'],
+    ['doom', 'compiling', 'Preparing its code', 'The browser compiles 1.8 MB of WebAssembly, and the program starts its threads: about 0.6 s here.'],
+    ['doom', 'starting', 'Starting', 'The program runs: its console device, its sound, its first frame, 1.1 to 1.9 s after the click.'],
+    ['doom', 'running', 'Running', 'The bar keeps out of the way: the time to the first picture, who has the keyboard, start again, full screen, stop.'],
+    ['doom', 'fullscreen', 'Full screen', 'The screen and nothing else. Holding Esc leaves, as Chrome says it with Keyboard Lock; a short Esc is the game’s.'],
+    ['doom', 'saved', 'A save was kept', 'When the game writes a save, the page says where it went: this browser, for this site.'],
+    ['doom', 'stopped', 'It ended', 'How long it ran, where its saves are, and the same button to play again. A link to share.'],
+    ['doom', 'crashed', 'It crashed', 'What happened in one line a person can send us, and “Start again”. No stack, no jargon on the surface.'],
+    ['fastfetch', 'idle', 'A program, ready', 'A program that prints shows what it printed when we ran it, so the page says what it does before the click.'],
+    ['fastfetch', 'running', 'A program, running', 'Its output, in a terminal of the page. Its first line came 1.0 to 1.5 s after the click; it ended at 1.6 to 2.0 s.'],
+    ['fastfetch', 'unsupported', 'A program, cannot run here', 'Without shared memory (a page served without its headers): the output we recorded instead.'],
+  ];
+  $('#sheet').innerHTML = S.map(([a, st, t, d], i) => `<figure id="s-${a}-${st}">${stage(byName(a), { force: st })}<figcaption><b>${i + 1}. ${t}</b><span>${d}</span></figcaption></figure>`).join('');
+  $$('.stage').forEach((el, i) => player(el, byName(S[i][0])));
+</script>
+</body>
+</html>

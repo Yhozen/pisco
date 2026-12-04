@@ -1,0 +1,134 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Building · PISCO</title>
+<link rel="stylesheet" href="store.css">
+<style>
+  .build-page { display: grid; grid-template-columns: minmax(0, 1fr) 20rem; gap: var(--s-7); padding: var(--s-6) 0; align-items: start; }
+  .build-head { display: grid; grid-template-columns: 8rem 1fr; gap: var(--s-4); align-items: center; }
+  .build-head .poster { border-radius: var(--radius-sm); }
+  .build-head h1 { font: 600 var(--text-xl)/1.15 var(--font-serif); letter-spacing: -.015em; }
+  .overall { display: grid; gap: var(--s-2); padding: var(--s-4); border-radius: var(--radius-lg); background: var(--surface); border: 1px solid var(--rule); }
+  .overall__big { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s-3); flex-wrap: wrap; }
+  .overall__big b { font: 600 var(--text-lg)/1.2 var(--font-sans); }
+  .now-what { font-size: var(--text-sm); color: var(--ink-2); }
+  .log { font: 400 var(--text-xs)/1.55 var(--font-mono); white-space: pre-wrap; color: var(--muted); max-height: 16rem; overflow: auto; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius-sm); padding: var(--s-3); margin-top: var(--s-3); }
+  .done-card { display: grid; gap: var(--s-4); padding: var(--s-5); border-radius: var(--radius-lg); background: var(--surface); border: 1px solid var(--rule); }
+  @starting-style { .done-card { opacity: 0; transform: translateY(6px); } }
+  .done-card { transition: opacity var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-out); }
+  .compare { display: grid; gap: 0; font-size: var(--text-sm); }
+  .compare > div { display: grid; grid-template-columns: 7rem 1fr 1fr; gap: var(--s-3); padding: .6rem 0; border-top: 1px solid var(--rule); }
+  .compare > div:first-child { font-weight: 600; border-top: 0; }
+  .compare .est { color: var(--level-starts); }
+  .speed { display: flex; gap: var(--s-2); align-items: center; flex-wrap: wrap; }
+  @media (max-width: 60rem) { .build-page { grid-template-columns: 1fr; gap: var(--s-6); } }
+  @media (max-width: 36rem) { .build-head { grid-template-columns: 5rem 1fr; } .compare > div { grid-template-columns: 1fr 1fr; } .compare > div > :first-child { grid-column: 1 / -1; font-weight: 600; } }
+</style>
+</head>
+<body>
+<main class="page"><div class="build-page" id="page"></div></main>
+<script type="module">
+  import { wire, poster, byName, mb, esc, command, PLACE, toast, $, $$, q, ICON } from './store.js';
+  const web = q.get('where') === 'web';
+  wire(web ? 'apps.html' : 'library.html');
+  const app = byName(q.get('app') || 'narbacular-drop');
+  const failing = q.get('fail') === '1';
+  const tick = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`;
+  const from = app.kind === 'free' ? app.publisher : 'your file';
+  // The steps, with what each took when Narbacular Drop was installed by pisco 0.2.0 from nothing (2026-12-04, Linux,
+  // 4 cores shared with a browser: 431 s; docs/images.md says about 4 minutes on a quiet machine). In the tab, the
+  // numbers are estimates the experiment (rung 3) would replace.
+  const STEPS = [
+    { id: 'compiler', name: web ? 'Getting the compiler for this tab' : 'Getting the compiler', what: web ? 'Once. A C compiler that runs in the browser. The browser keeps it for next time.' : 'Once, for every app you build: 192 MB from its maker (wasi-sdk 34), checked, then kept.', t: 7.3, size: web ? '~60 MB (estimate)' : '192 MB', once: true },
+    { id: 'fetch', name: app.kind === 'free' ? `Downloading ${app.title} from ${app.publisher}` : `Reading ${app.input?.file || 'your file'}`, what: app.kind === 'free' ? `${mb(app.input.bytes)} from ${app.input.url.replace(/^https?:\/\//, '').split('/')[0]}, its maker’s own server.` : 'From your computer. It is not copied anywhere else.', t: 0.3, size: app.input?.bytes ? mb(app.input.bytes) : '' },
+    { id: 'check', name: 'Checking it is the right file', what: 'Its fingerprint (sha256) is the one the recipe names, to the last byte.', t: 0.4 },
+    { id: 'unpack', name: 'Unpacking the installer', what: 'The files it would have put in Program Files, without running it.', t: 2.7 },
+    { id: 'read', name: 'Reading its code', what: 'Its 1.45 MB Windows program, read and translated, one function at a time.', t: 2.9 },
+    { id: 'compile', name: web ? 'Compiling it for this tab' : 'Compiling it for your browser', what: 'The long part, once. 16 pieces of translated code become WebAssembly.', t: 408.5, parts: 16 },
+    { id: 'system', name: 'Adding the Windows it expects', what: 'Direct3D 9, DirectInput and FMOD, as PISCO imitates them: 36 files.', t: 7.7 },
+    { id: 'pack', name: 'Putting it together', what: web ? 'The app is kept in this browser’s storage.' : 'The app is kept on this computer: 51.6 MB.', t: 0.5 },
+  ];
+  // Tag's own install (705 s): the extract includes a cab file; its runtime was mostly cached by the build before
+  if (app.name === 'tag') Object.assign(STEPS[3], { t: 5.7, what: 'The files it would have put in Program Files, and Direct3D’s helper from its cab file, without running it.' }),
+    Object.assign(STEPS[4], { t: 28.1, what: 'Its Windows program, read and translated, one function at a time.' }), Object.assign(STEPS[5], { t: 673.7 }), Object.assign(STEPS[6], { t: 0.7, what: 'Direct3D 9, DirectInput and FMOD Ex, as PISCO imitates them: 36 files, 35 already built.' }),
+    Object.assign(STEPS[7], { what: web ? STEPS[7].what : 'The app is kept on this computer: 113.8 MB.' });
+  const native = STEPS.reduce((n, s) => n + s.t, 0);
+  if (web) STEPS[5].t *= 2.5;   // an estimate: clang in WebAssembly is slower than native (the experiment will measure it)
+  const total = STEPS.reduce((n, s) => n + s.t, 0);
+  const fmt = (s) => s < 60 ? `${s.toFixed(s < 10 ? 1 : 0)} s` : `${Math.floor(s / 60)} min ${String(Math.round(s % 60)).padStart(2, '0')} s`;
+  const left = (s) => s < 50 ? 'less than a minute left' : `about ${Math.ceil(s / 60)} min left`;
+
+  $('#page').innerHTML = `
+    <div class="build stack">
+      <div class="build-head">${poster(app)}<div class="stack" style="gap:var(--s-2)"><span class="t-label">${web ? 'Building in this tab · experiment' : 'Building on this computer'}</span><h1>${esc(app.title)}</h1>
+        <p class="t-small muted">${app.kind === 'free' ? `Free from ${esc(app.publisher)}` : 'From your copy'} · ${web ? 'keep this tab open' : 'you can close this window: it goes on'}</p></div></div>
+      <div class="overall" id="overall"></div>
+      <ol class="build-steps" role="list" id="steps">${STEPS.map((s) => `<li class="build-step" data-step="${s.id}" data-state="next"><span class="build-step__mark">${tick}</span>
+        <div><div class="build-step__name">${esc(s.name)}</div><div class="build-step__what">${esc(s.what)}</div><div data-bar></div></div><span class="build-step__time" data-time>${s.size || ''}</span></li>`).join('')}</ol>
+      <details><summary class="t-small">What PISCO is printing</summary><pre class="log" id="log"></pre></details>
+      <div id="result"></div>
+    </div>
+    <aside class="stack">
+      ${web ? `<div class="done-card" style="gap:var(--s-3)"><h2 class="t-heading">In the tab, or on your computer</h2><p class="t-small muted">What building here would change. Numbers in amber are estimates: the experiment (rung 3) is what would measure them.</p>
+        <div class="compare"><div><span></span><span>This tab</span><span>PISCO installed</span></div>
+          <div><span>Install</span><span>nothing</span><span>one line, 4 MB</span></div>
+          <div><span>Compiler</span><span class="est">~60 MB, kept by the browser</span><span>192 MB, once</span></div>
+          <div><span>Building</span><span class="est">~${Math.round(total / 60)} min, tab open</span><span>${fmt(native)}; the window can close</span></div>
+          <div><span>Your file</span><span>stays in the tab</span><span>stays on the computer</span></div>
+          <div><span>The app</span><span>this browser only</span><span>any browser, any folder</span></div>
+          <div><span>If the tab closes</span><span class="est">starts over (or resumes, if we keep parts)</span><span>goes on</span></div></div></div>`
+        : `<div class="done-card" style="gap:var(--s-3)"><h2 class="t-heading">While it builds</h2><p class="t-small">The game’s code is translated and compiled once, on this computer, so it can run in a browser without an emulator. Next time it starts at once.</p>
+          <p class="t-small muted">Nothing of ${esc(app.title)} is sent anywhere. Stopping is safe: what is done is kept, and building again starts from there.</p>
+          <button class="button" type="button" id="cancel">Stop building</button></div>`}
+      <div class="mock-note speed">The mock replays the real build’s times. Speed: <button class="chip" data-speed="1" type="button">real time</button><button class="chip" data-speed="20" type="button" data-pressed>20×</button><button class="chip" data-speed="200" type="button">200×</button></div>
+    </aside>`;
+
+  const LOG = (s) => { const l = $('#log'); l.textContent += s + '\n'; l.scrollTop = l.scrollHeight; };
+  let speed = +(q.get('speed') || 20), clock = +(q.get('at') || 0), last = performance.now(), ended = false;
+  $$('[data-speed]').forEach((b) => b.onclick = () => { speed = +b.dataset.speed; $$('[data-speed]').forEach((c) => c.toggleAttribute('data-pressed', c === b)); });
+  const logs = { compiler: 'pisco: toolchain: wasi-sdk 34.0 checked and unpacked', fetch: `pisco: input: installer fetched from ${app.input?.url || 'your file'}`, check: `pisco: input: (installer) has the recipe's sha256`, unpack: 'pisco: extract: with innosetup (2.4 s)', read: 'pisco: lift: lifted in 2.9 s', compile: 'pisco: lift: 16 files of C compiled in 408.5 s', system: 'pisco: runtime: 36 sources, 36 compiled, 0 cached (7.7 s)', pack: 'pisco: image: manifest sha256:9e0d019b… (430.7 s)' };
+  const logged = new Set();
+  function draw() {
+    let at = 0, nowStep = null;
+    for (const s of STEPS) {
+      const el = $(`[data-step="${s.id}"]`), start = at, end = at + s.t; at = end;
+      const failHere = failing && s.id === 'unpack';
+      if (failHere && clock >= start) { el.dataset.state = 'failed'; return fail(el, clock - start); }
+      if (clock >= end) { if (el.dataset.state !== 'done') { el.dataset.state = 'done'; $('[data-bar]', el).innerHTML = ''; $('[data-time]', el).textContent = fmt(s.t); if (!logged.has(s.id)) { logged.add(s.id); LOG(logs[s.id]); } } }
+      else if (clock >= start) {
+        nowStep = s; el.dataset.state = 'now';
+        const p = (clock - start) / s.t;
+        $('[data-time]', el).textContent = fmt(clock - start);
+        $('[data-bar]', el).innerHTML = s.parts ? `<div class="progress" data-progressing role="progressbar" aria-valuenow="${Math.floor(p * s.parts)}" aria-valuemax="${s.parts}"><div class="progress__head"><span class="t-small">${Math.floor(p * s.parts)} of ${s.parts} pieces</span><span class="t-small muted">${left(s.t - (clock - start) + STEPS.slice(STEPS.indexOf(s) + 1).reduce((n, x) => n + x.t, 0))}</span></div><div class="progress__track"><div class="progress__indicator" style="width:${(p * 100).toFixed(1)}%"></div></div></div>` : '';
+      } else { el.dataset.state = 'next'; }
+    }
+    const done = clock >= total, p = Math.min(1, clock / total);
+    $('#overall').innerHTML = done ? `<div class="overall__big"><b>Built in ${fmt(total)}.</b><span class="num t-small muted">${web ? 'kept in this browser' : (app.build?.size || '') + ' on this computer'}</span></div>`
+      : `<div class="overall__big"><b>${nowStep ? esc(nowStep.name) : 'Waiting'}…</b><span class="num t-small muted">${fmt(clock)} · ${left(total - clock)}</span></div>
+         <div class="progress" data-progressing role="progressbar" aria-label="Building ${esc(app.title)}" aria-valuenow="${Math.round(p * 100)}" aria-valuemax="100"><div class="progress__track"><div class="progress__indicator" style="width:${(p * 100).toFixed(1)}%"></div></div></div>`;
+    if (done && !ended) { ended = true; finish(); }
+  }
+  function finish() {
+    $('#result').innerHTML = `<div class="done-card"><h2 class="t-heading">${esc(app.title)} is ready.</h2>
+      <p class="t-small">${web ? 'It is kept in this browser, for this site. The installer is no longer needed.' : 'It is in your library. The installer is no longer needed; PISCO keeps it, so building again takes seconds.'}</p>
+      <div class="row"><a class="button button--power button--lg" href="${web ? 'app.html?app=doom' : 'library.html?place=machine&playing=' + app.name}">${ICON.play.replace('<svg', '<svg class="icon"')}<span>Play ${esc(app.title)}</span></a>${web ? '' : command(`pisco open ${app.name}`)}</div></div>`;
+    toast(`${app.title} is ready.`);
+  }
+  function fail(el) {
+    ended = true;
+    $('[data-bar]', el).innerHTML = `<div class="done-card" style="margin-top:var(--s-3);border-color:color-mix(in oklab,var(--danger) 40%,var(--rule))">
+      <b>PISCO needs one more tool to unpack ${esc(app.title)}: cabextract.</b>
+      <p class="t-small">Its maker has no ready-made copy for this computer, so it comes from your system’s packages. Install it, then press Continue: the download is kept, nothing starts over.</p>
+      ${command('brew install cabextract')}<div class="row"><button class="button button--primary" type="button" onclick="location.search=location.search.replace('fail=1','fail=0')">Continue</button></div></div>`;
+    $('#overall').innerHTML = `<div class="overall__big"><b>Waiting for a tool.</b><span class="num t-small muted">stopped at ${fmt(clock)}</span></div>`;
+    LOG(`pisco: cabextract is not on this machine, and its publisher has no binary for x86_64-linux: install the system's package cabextract (apt install cabextract, dnf install cabextract, brew install cabextract), or say where it is (CABEXTRACT=<path>)`);
+  }
+  const loop = (now) => { if (!ended) { clock += (now - last) / 1000 * speed; } last = now; draw(); if (!ended) requestAnimationFrame(loop); };
+  draw(); if (q.get('freeze') !== '1') requestAnimationFrame(loop); else if (clock >= total) { ended = true; }
+  $('#cancel')?.addEventListener('click', () => { ended = true; toast('Stopped. What was done is kept.'); });
+</script>
+</body>
+</html>

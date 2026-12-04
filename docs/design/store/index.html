@@ -1,0 +1,111 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PISCO: run anything, anywhere</title>
+<meta name="description" content="Programs made for other machines, rebuilt to run in your browser.">
+<link rel="stylesheet" href="store.css">
+<style>
+  .hero { display: grid; grid-template-columns: minmax(17rem, 0.78fr) 2fr; gap: var(--s-6); align-items: center; padding: var(--s-6) 0 var(--s-7); }
+  .hero__copy { display: grid; gap: var(--s-5); align-content: center; }
+  .hero .t-display { font-size: clamp(2.5rem, 1.2rem + 2.9vw, 3.6rem); }
+  .hero .t-lede { font-size: 1.125rem; }
+  .anywhere { display: grid; gap: 0; font-size: var(--text-sm); border-top: 1px solid var(--rule); }
+  .anywhere li { display: grid; grid-template-columns: 8.5rem 1fr; gap: var(--s-3); padding: 0.6rem 0; border-bottom: 1px solid var(--rule); }
+  .anywhere b { font-weight: 600; }
+  .anywhere code { font: 400 var(--text-xs)/1.5 var(--font-mono); }
+  .stage .tabs__list { background: #0c0c0b; }
+  .cow-say { display: none; gap: var(--s-2); align-items: center; padding: var(--s-2) var(--s-3); border-bottom: 1px solid rgba(255,255,255,.08); font-size: var(--text-xs); color: var(--stage-muted); }
+  .stage[data-app="cowsay"] .cow-say { display: flex; }
+  .cow-say input { flex: 1; max-width: 22rem; height: 2rem; border-radius: 6px; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.05); color: #fff; padding: 0 .6rem; font: 400 var(--text-sm)/1 var(--font-mono); }
+  .systems { columns: 2 22rem; column-gap: var(--s-7); }
+  .systems li { break-inside: avoid; display: grid; grid-template-columns: 11rem 1fr; gap: var(--s-3); padding: 0.7rem 0; border-top: 1px solid var(--rule); font-size: var(--text-sm); }
+  .systems li span:last-child { color: var(--ink-2); }
+  .levels { display: grid; gap: 0; border-top: 1px solid var(--rule); max-width: 52rem; }
+  .levels li { display: grid; grid-template-columns: 7rem 1fr; gap: var(--s-4); padding: 0.8rem 0; border-bottom: 1px solid var(--rule); font-size: var(--text-sm); align-items: baseline; }
+  .own { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-6); align-items: center; }
+  @media (max-width: 60rem) { .hero { grid-template-columns: 1fr; padding-top: var(--s-5); gap: var(--s-5); } .hero__copy { display: contents; } .hero h1 { order: 1; } .hero .t-lede { order: 2; } #stage-slot { order: 3; } .anywhere { order: 4; } .hero .row { order: 5; } .own { grid-template-columns: 1fr; } }
+  @media (max-width: 36rem) { .anywhere li { grid-template-columns: 1fr; gap: 0.1rem; } .systems li { grid-template-columns: 1fr; gap: .2rem; } .levels li { grid-template-columns: 1fr; gap: .3rem; } }
+</style>
+</head>
+<body>
+<main class="page">
+  <section class="hero" aria-labelledby="h1">
+    <div class="hero__copy">
+      <h1 id="h1" class="t-display">Run anything, anywhere.</h1>
+      <p class="t-lede">Programs made for other machines, rebuilt to run in a browser tab: a console game, a Windows game of 2005, a Linux program, an Atari cartridge. Nothing to install.</p>
+      <ul class="anywhere" role="list" aria-label="Where it runs">
+        <li><b>In this tab</b><span>Doom and three Linux programs run from a link. Try one here.</span></li>
+        <li><b>On your computer</b><span>Install PISCO once. It builds the games you own, or that their makers give away.</span></li>
+        <li><b>In a terminal</b><span><code>pisco run fastfetch</code> on a Mac or Linux.</span></li>
+      </ul>
+      <div class="row"><a class="button button--primary" href="apps.html">See every app</a><a class="button" href="check.html">I have a game file</a></div>
+    </div>
+    <div id="stage-slot"></div>
+  </section>
+
+  <section class="section" aria-labelledby="h-apps">
+    <div class="section-head"><h2 id="h-apps" class="t-title">Apps</h2><a href="apps.html" class="t-small">All 16, by system and by how far they are checked</a></div>
+    <div class="app-grid" id="cards"></div>
+  </section>
+
+  <section class="section" aria-labelledby="h-any">
+    <div class="section-head"><h2 id="h-any" class="t-title">Anything: nine machines so far</h2><span class="t-small muted">Each is imitated by a runtime of its own. A program’s code is compiled once, ahead of time; nothing is emulated while it runs.</span></div>
+    <ul class="systems" role="list" id="systems"></ul>
+  </section>
+
+  <section class="section own" aria-labelledby="h-own">
+    <div class="stack">
+      <h2 id="h-own" class="t-title">Have the game already?</h2>
+      <p class="t-lede">Drop its installer on the page and PISCO tells you whether it knows it, and what happens next. The file is checked on your computer and never leaves it.</p>
+      <p><a class="button button--primary" href="check.html">Check a file</a></p>
+    </div>
+    <div class="promise">${shield}<div><b>We never host a game.</b> For a game we cannot give you, PISCO downloads it from its maker’s own site, or uses the copy you have, and builds it on your computer.</div></div>
+  </section>
+
+  <section class="section" aria-labelledby="h-lv">
+    <div class="section-head"><h2 id="h-lv" class="t-title">How far each app is checked</h2></div>
+    <ul class="levels" role="list" id="levels"></ul>
+  </section>
+</main>
+<script type="module">
+  import { wire, stage, player, appCard, systemDot, levelMeter, byName, APPS, SYSTEMS, LEVELS, ICON, $, $$ } from './store.js';
+  wire('index.html');
+  document.querySelector('.promise').innerHTML = document.querySelector('.promise').innerHTML.replace('${shield}', ICON.shield);
+
+  // the stage: one app of each kind of machine that runs from a link, behind tabs (kit: Tabs)
+  const ON_STAGE = ['doom', 'fastfetch', 'cowsay', 'neofetch', 'hello32'];
+  const slot = $('#stage-slot');
+  const first = new URLSearchParams(location.search).get('app') || 'doom';
+  function mount(name) {
+    const app = byName(name);
+    slot.innerHTML = stage(app, { force: new URLSearchParams(location.search).get('state') || undefined });
+    const st = slot.firstElementChild; st.dataset.app = name;
+    st.insertAdjacentHTML('afterbegin', `<div class="tabs__list" role="tablist" aria-label="Apps that run from a link">${ON_STAGE.map((n, i) => {
+      const a = byName(n);
+      return `<button class="tabs__tab" role="tab" type="button" data-tab="${n}" aria-selected="${n === name}"${n === name ? ' data-active' : ''} tabindex="${n === name ? 0 : -1}" style="--dot:var(--sys-${a.system})">${a.title}<small>${SYSTEMS[a.system].label}</small></button>`; }).join('')}</div>
+      <label class="cow-say">The cow says <input value="${byName('cowsay').args}" maxlength="60" aria-label="What the cow says"></label>`);
+    player(st, app);
+    $('.cow-say input', st)?.addEventListener('input', (e) => { st.dataset.args = e.target.value; });
+  }
+  mount(first);
+  slot.addEventListener('click', (e) => { const t = e.target.closest('[data-tab]'); if (t && !t.hasAttribute('data-active')) { mount(t.dataset.tab); $(`[data-tab="${t.dataset.tab}"]`).focus(); } });
+  slot.addEventListener('keydown', (e) => {   // arrow keys move between tabs, as the kit's Tabs do; no animation on a key
+    const t = e.target.closest('[data-tab]'); if (!t || !['ArrowRight', 'ArrowLeft'].includes(e.key)) return;
+    const i = ON_STAGE.indexOf(t.dataset.tab), n = ON_STAGE[(i + (e.key === 'ArrowRight' ? 1 : ON_STAGE.length - 1)) % ON_STAGE.length];
+    mount(n); $(`[data-tab="${n}"]`).focus(); e.preventDefault();
+  });
+
+  const pick = ['doom', 'tag', 'narbacular-drop', 'fastfetch', 'mohaa', 'cowsay', 'montezumas-revenge-2600', 'desire'];
+  $('#cards').innerHTML = pick.map((n) => appCard(byName(n))).join('');
+
+  const what = {};
+  for (const a of APPS) (what[a.system] ||= []).push(a.title + (a.subtitle && a.system !== 'a2600' && a.system !== 'a800' ? '' : ''));
+  $('#systems').innerHTML = Object.keys(SYSTEMS).map((s) => `<li>${systemDot(s)}<span>${[...new Set(what[s] || [])].join(', ')}</span></li>`).join('');
+  $('#levels').innerHTML = ['plays', 'starts', 'builds'].map((l) => `<li>${levelMeter(l, true)}<span>${LEVELS[l].what}</span></li>`).join('') +
+    `<li><span class="t-small muted">Not checked</span><span class="muted">We have not seen it run. It is not in the store until we have.</span></li>`;
+</script>
+</body>
+</html>
