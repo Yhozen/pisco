@@ -12,9 +12,6 @@ A strong open-source chess engine, as its project builds it for 64-bit Windows. 
 benchmark, and finds the same number of positions as on Windows.
 """
 devices = ["keyboard"]
-base = "base/windows-x64:1"
-state = "Its benchmark searches 2,497,913 positions, the number its release publishes (docs/status.md)."
-why = "No recipe yet: it is run by tests/regress.sh from its own folder."
 
 [get.program]
 how = "The official Windows x64 build from its release page"

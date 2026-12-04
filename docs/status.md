@@ -31,17 +31,22 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |
 | desire | windows-x64 | plays | Wine | `desireplay`, `desire` |
+| stockfish | windows-x64 | starts (its bench: the nodes its release publishes) | its release's published bench | `stockfish`, `node` |
 | doom | xbox-series | plays (its timedemo, frame by frame; its controls, by what the game does) | the same Doom built natively | `doom`, `doominput`, `images` |
 | linux-hello | linux-x64 | starts | this Linux | `linux`, `images` |
 | fastfetch | linux-x64 | starts | this Linux | `fastfetch` |
 | neofetch | linux-x64 | starts | this Linux | `neofetch` |
 | cowsay | linux-x64 | starts | this Linux | `cowsay` |
+| ps5-raymarch | ps5 (experimental) | starts (its smoke test: 180 frames, 3 scenes) | the project's screenshots | `ps5raymarch` |
+| daggerfall | dos (experimental) | builds | DOSBox | `daggerfall` |
 | linux | microvm-x64 (experimental) | starts (`/init`'s programs) | QEMU | `kernel` |
 | montezumas-revenge-2600 | atari-2600 (experimental) | plays (its session and two games, RAM and picture at every frame) | Stella (ale-py) | `montezuma2600` |
 | montezumas-revenge-800xl | atari-800xl (experimental) | starts (its session to its end; 19 of its 595 pictures atari800's) | atari800 (libatari800, AltirraOS) | `montezuma800xl` |
 
-montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop and tag are locked (the last two from DigiPen's
-own download, which their recipes name as `url`). The two others whose inputs are pinned (mohaa, desire's download)
+montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, ps5-raymarch, stockfish and tag are locked
+(narbacular-drop and tag from DigiPen's own download, ps5-raymarch and stockfish from their projects' GitHub
+releases, which their recipes name as `url`). daggerfall's input, Steam's folder, is not pinned: the player's saves
+are written into it. The two others whose inputs are pinned (mohaa, desire's download)
 are locked with `pisco build --lock` from the user's own copies; desire's C++ runtime input is not pinned.
 
 ## Shared: the recompiler, the core runtime, the packages

@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The PS5 raymarching tech demo v1.4 (https://github.com/Alexius0815/ps5-raymarch-techdemo, GPL-3.0-or-later, by
+# Alexius0815): homebrew built with the open PS5 SDKs, drawn by the processor (docs/ps5.md). Its release zip is
+# fetched from its author's GitHub release, checked by its sha256; nothing of it is in the repository, and no Sony
+# firmware, keys or SDK files are needed. The zip's folder is the app's /app0, as on the console.
+schema = 1
+name = "ps5-raymarch"
+from = "base/ps5:1"
+
+[about]
+display_name = "Raymarching tech demo"
+version = "1.4"
+revision = 1
+
+[[input]]
+id = "release"
+file = "raymarch-techdemo-1.4.zip"
+sha256 = "2914476ea7712027c2aeaf248546b82c55e3ec047d4a0f9789ad43ff95b53a92"
+# its author's own download (the v1.4 release on GitHub), checked 2026-12-04
+url = "https://github.com/Alexius0815/ps5-raymarch-techdemo/releases/download/v1.4/raymarch-techdemo-1.4.zip"
+size = 17035487
+where = "its author's v1.4 release, raymarch-techdemo-1.4.zip: https://github.com/Alexius0815/ps5-raymarch-techdemo/releases"
+
+[[extract]]
+kind = "zip"
+input = "release"
+app = "/app0"
+root = "raymarch-techdemo-1.4"
+
+[run]
+exe = "/app0/eboot.elf"

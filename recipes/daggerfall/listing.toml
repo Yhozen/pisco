@@ -15,9 +15,6 @@ Its DOS program is compiled ahead of time to run in a browser; DOSBox is used on
 like.
 """
 devices = ["keyboard", "mouse"]
-base = "base/dos:1"
-state = "It starts, makes a character and goes into its first dungeon, with its sound effects and music (docs/daggerfall.md)."
-why = "No recipe yet: it is built by the scripts of its page, not by pisco build."
 
 [get.folder]
 how = "The game's folder from Steam (app 1812390), free"

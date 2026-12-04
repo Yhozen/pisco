@@ -73,6 +73,15 @@
 #            frames and through two games played from seeds (tools/oracle-stella/oracle.py) to their end or 1,500 frames;
 #            then the recipe built by pisco build and its session (sessions/first-room.json) played by pisco run, the
 #            same checks against Stella playing the same steps
+#   stockfish  Stockfish 19 from its recipe (recipes/stockfish), when its release zip is there (SF_ZIP, default
+#            ~/untrusted/stockfish19/stockfish-windows-x86-64-universal.zip): built by pisco build, its config the spec's,
+#            and its bench run by pisco run must search 2,497,913 nodes, the number the release publishes (minutes)
+#   ps5raymarch  the PS5 raymarching tech demo from its recipe (recipes/ps5-raymarch), when its v1.4 zip is there
+#            (PS5_ZIP, default out/ps5-raymarch/raymarch-techdemo-1.4.zip, where tools/build-ps5-raymarch.sh keeps it):
+#            built by pisco build, its config the spec's, and its smoke test (180 frames, 3 scenes) run by pisco run
+#   daggerfall  Daggerfall from its recipe (recipes/daggerfall), when Steam's DAGGER folder is there (DAGGER, default
+#            ~/games/daggerfall/DAGGER) and its FALL.EXE is Steam's 1.07.213: built by pisco build, its config the
+#            spec's, and 900 frames (its logos and intro) run by pisco run on the virtual clock without a fault
 #   nd       Narbacular Drop, when the installed game is there (ND: its folder; default: the oracle's prefix):
 #            built with its recipe and run in strict mode. Its calls until it asks for Direct3D 9 must be the
 #            ones it makes under Wine (recipes/narbacular-drop/traces/start.txt). Then the menu-to-level session
@@ -411,6 +420,36 @@ montezuma2600() {
   echo -n "session: "; "$py" -I tools/oracle-stella/oracle.py compare-screen $d/stella-session.rgb $d/pisco-session.rgba || return 1
   rm -f $d/stella-session.rgb $d/pisco-session.rgba
 }
+# a recipe's image built by pisco build and its config checked against the spec's: image_of <recipe> <out> [build options]
+image_of() {
+  local r=$1 d=$2; shift 2; mkdir -p $d
+  target/release/pisco build recipes/$r "$@" --out $d/image > $d/build.log 2>&1 || { echo "pisco build failed ($d/build.log)"; return 1; }
+  node tools/check-config.mjs $d/image > $d/check-config.log 2>&1 || { echo "the image's config is not the spec's ($d/check-config.log)"; return 1; }
+}
+stockfish() {
+  local d=out/stockfish nodes
+  image_of stockfish $d --input program="$SF_ZIP" || return 1
+  timeout 1800 target/release/pisco run $d/image > $d/run.log 2>&1   # (bench: the recipe's argument)
+  nodes=$(grep -o 'Nodes searched *: *[0-9]*' $d/run.log | grep -o '[0-9]*$')
+  [ "$nodes" = 2497913 ] || { echo "bench: ${nodes:-no} nodes, not 2,497,913 ($d/run.log)"; return 1; }
+  echo "bench: 2,497,913 nodes, the release's"
+}
+ps5raymarch() {
+  local d=out/ps5-raymarch-image
+  image_of ps5-raymarch $d --input release="$PS5_ZIP" || return 1
+  SW_CLOCK=16667 timeout 900 target/release/pisco run $d/image -- --smoke-test > $d/run.log 2>&1
+  grep -q '^\[showcase-smoke\] complete frames=180 scenes=3' $d/run.log || { echo "the smoke test did not complete ($d/run.log)"; return 1; }
+  echo "smoke test: 180 frames, 3 scenes"
+}
+daggerfall() {
+  local d=out/daggerfall-image sha
+  sha=$(sha256sum "$DAGGER/FALL.EXE" | cut -c1-64)
+  [ "$sha" = 0c89487dc2e08f5a811c548d509d873fc7c868c6ab5b191cdca087ccff4c1bea ] || { echo "$DAGGER/FALL.EXE is not Steam's 1.07.213 (sha256 $sha)"; return 1; }
+  image_of daggerfall $d --input folder="$DAGGER" || return 1
+  SW_CLOCK=16667 SW_MAX_FRAMES=900 timeout 900 target/release/pisco run $d/image > $d/run.log 2>&1
+  grep -q 'dos: 900 frames presented' $d/run.log || { echo "it stopped before 900 frames ($d/run.log)"; tail -3 $d/run.log; return 1; }
+  echo "900 frames presented"
+}
 nd() {
   RECIPE=recipes/narbacular-drop/recipe.toml SPLIT=16 OPT=-O1 tools/build-app.sh "$ND/Narbacular Drop.exe" out/nd > out/nd.build.log 2>&1 || { echo "build failed (out/nd.build.log)"; return 1; }
   # start-up, every call traced: a session of one empty step ends the run when the first frame has been presented
@@ -455,6 +494,9 @@ ND=${ND:-$HOME/.pisco/oracle/prefix-narbacular-drop/drive_c/Program Files (x86)/
 D3DX_DLL=${D3DX_DLL:-$HOME/untrusted/tag/cab/d3dx9_35.dll}
 REDIST=${REDIST:-$HOME/untrusted/vcredist/x/Contents/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT}; export REDIST
 WINSDK=${WINSDK:-$HOME/winsdk}
+SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.zip}
+PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
+DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
 for s in ${*:-build layout spec store node bench win32 dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi changelog}; do case $s in
   build)  step build build ;;
   layout) step layout tests/layout.sh ;;
@@ -480,6 +522,9 @@ for s in ${*:-build layout spec store node bench win32 dos atari2600 atari800xl 
   montezuma2600) if [ ! -f "${MONTEZUMA_2600_ROM:-$HOME/games/montezuma_revenge.bin}" ]; then echo "skip  montezuma2600: no ROM at MONTEZUMA_2600_ROM=${MONTEZUMA_2600_ROM:-$HOME/games/montezuma_revenge.bin}"
           elif ! "$HOME/tools/ale-venv/bin/python" -c 'import ale_py' 2> /dev/null; then echo "skip  montezuma2600: no Stella (tools/setup-toolchain.sh stella)"
           else LINES_SHOWN=8 step montezuma2600 montezuma2600; fi ;;
+  stockfish) if [ -f "$SF_ZIP" ]; then step stockfish stockfish; else echo "skip  stockfish: no release zip at SF_ZIP=$SF_ZIP"; fi ;;
+  ps5raymarch) if [ -f "$PS5_ZIP" ]; then step ps5raymarch ps5raymarch; else echo "skip  ps5raymarch: no v1.4 zip at PS5_ZIP=$PS5_ZIP (tools/build-ps5-raymarch.sh downloads it)"; fi ;;
+  daggerfall) if [ -f "$DAGGER/FALL.EXE" ]; then step daggerfall daggerfall; else echo "skip  daggerfall: no FALL.EXE in DAGGER=$DAGGER (Steam's DAGGER folder)"; fi ;;
   nd)     if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=3 step nd nd; else echo "skip  nd: the game is not installed (ND=$ND)"; fi ;;
   ffp)    if command -v naga > /dev/null; then step ffp tests/gfx/d3d9-ffp.sh; else echo "skip  ffp: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
   sm)     if command -v naga > /dev/null; then step sm tests/gfx/d3d9-sm.sh ${SM_CAPTURED:+$SM_CAPTURED/*}; else echo "skip  sm: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;

@@ -20,6 +20,15 @@ SW_SHOT_EVERY=30 node tools/run-chrome.mjs out/ps5-raymarch/app.wasm out/ps5-ray
 #   headless Chrome (WebGPU on SwiftShader); every 30th frame saved as out/ps5-raymarch/shots/flip-<n>.png
 ```
 
+As an image, from its recipe (`recipes/ps5-raymarch`: `pisco build` fetches the v1.4 zip from its release, after
+asking, and checks its SHA-256):
+
+```sh
+target/release/pisco build recipes/ps5-raymarch          # -> out/images/ps5-raymarch
+target/release/pisco run out/images/ps5-raymarch -- --smoke-test
+target/release/pisco open out/images/ps5-raymarch        # in a browser
+```
+
 In a browser of your own (WebGPU; cross-origin isolation comes from the server):
 
 ```sh
@@ -82,8 +91,7 @@ ffmpeg -f rawvideo -pix_fmt rgba -s 1920x1080 -r 60 -i frames.rgba -i audio.wav 
 | Speed | about 20–35 frames a second in Node on 8 cores at 480x270 (the demo lowers its resolution to keep up); 60 on a PS5 |
 
 Not done: only the system functions this demo calls (38 NIDs) are there, and an import without a name traps
-when called; no GPU (AGC) app runs — this one draws on the CPU; `pisco build` images of a PS5 app are not
-wired up (`tools/build-app.sh` is the way); `kern.proc.pathname` is not answered (the demo prints `path=-`).
+when called; no GPU (AGC) app runs — this one draws on the CPU; `kern.proc.pathname` is not answered (the demo prints `path=-`).
 
 ## Licensing
 
