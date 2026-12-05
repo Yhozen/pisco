@@ -16,6 +16,39 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Android, lifts kept across runs (work in progress) <span class="d">2026-12-05</span><span class="tag">PR #149</span></h3>
+<p>ART's threads map memory in another order each run, so a library was at another address each time and every run
+lifted everything again. A lifted program now runs wherever its image is mapped, and a lift is kept by the image's
+code and constants, not its addresses: a run with the lifts kept lifts nothing and shows the app's login screen
+40 s after the start, against 40 to 50 minutes when it lifts them (<a href="https://github.com/Yhozen/pisco/blob/main/docs/android.md">docs/android.md</a>).</p>
+<ul>
+<li><b><code>pic_delta</code></b>: the lifter writes each of the image's addresses as moved by the module's delta, which the machine sets when it loads a module lifted at another address. The modules are 12 % larger. The key leaves out the ELF and program headers, which the machine writes into; a library mapped twice (two linker namespaces) gets a module for each copy.</li>
+<li><b>IPv6 in the kernel</b>: Android's Java sockets are IPv6 ones; without it every connection failed.</li>
+<li><b>Input</b>: the runtime reads the input ring's events 96 bytes apart, as the hosts write them; keys and text had been misread. Typed into, the app's login request's answer on the machine is the oracle's to the pixel.</li>
+<li><b><code>SW_NET_SOCKS=&lt;host&gt;:&lt;port&gt;</code></b>: the machine's TCP through a SOCKS5 proxy, for a service that refuses the build machine's address. <code>PISCO_LIFT_LOG</code> lists the modules a run loads.</li>
+</ul>
+
+<h3>an Android app's login screen on the lifted machine <span class="d">2026-12-05</span><span class="tag">PR #148</span></h3>
+<p>A third-party Android app (the owner's; not named here) reaches its login screen on the lifted machine, in Node,
+with Android's own ART and framework in one process. Its frame is the native oracle's but for the text cursor's 20
+pixels, which blink (<a href="https://github.com/Yhozen/pisco/blob/main/docs/android.md">docs/android.md</a>).</p>
+<ul>
+<li><b>The Node host past 2 GiB</b>: its WASI calls take their addresses as unsigned.</li>
+<li><b>clang 23 and <code>cvtdq2ps</code></b>: an empty <code>asm</code> keeps clang from fusing an i16 interleave with the conversion it cannot select.</li>
+<li><b><code>phminposuw</code></b> in the lifter (FreeType).</li>
+<li><b>The first run lifts the 321 libraries the process meets</b>, about two hours on 8 cores; they are kept for the next.</li>
+</ul>
+
+<h3>ART on the lifted machine <span class="d">2026-12-05</span><span class="tag">PR #147</span></h3>
+<p>Android's own ART runs on Linux 6.18 lifted, in Node: <code>dalvikvm</code> prints a hello program, its second thread's line
+too, and exits 0. The machine is a new base, <code>base/android-x64</code>, and <code>recipes/android</code> is its kernel, initramfs and
+disk (<a href="https://github.com/Yhozen/pisco/blob/main/docs/android.md">docs/android.md</a>).</p>
+<ul>
+<li><b>The lifter, for bionic and ART</b>: SSE4.1, SSE3, <code>crc32</code>, <code>pclmulqdq</code>, <code>movbe</code>; <code>cmpxchg16b</code> in a machine's image; jump tables added by <code>lea</code> and tables shared by several jumps; ART's long jumps through a <code>ret</code>.</li>
+<li><b>Libraries lifted when first met</b>, a small one first from where the machine met it, then whole; a miss lifts it again with that address a function's start, and a relift compiles only the pieces that changed (linker64: 68 s against 189 s).</li>
+<li><b>ART interprets everything, from no boot image</b>: its assembly interpreter's computed jumps are not followed.</li>
+</ul>
+
 <h3>Android, the native oracle <span class="d">2026-12-05</span><span class="tag">PR #146</span></h3>
 <p>One Android process on the system image's own ART and framework, with no Android system under it: no zygote, no
 system_server, no binder driver, no SurfaceFlinger. It runs natively, in a chroot of Android 13's x86-64 image, and
