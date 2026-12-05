@@ -815,6 +815,21 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
     let inside = |t: u64| img.is_code(t) && t >= lo && t < hi && starts.as_ref().map_or(true, |s| s.contains(&t));
     let mut out = Vec::new();
     let in_func = |t: u64| range.is_some_and(|(a, b)| t >= a && t < b);
+    // A bound the index's type gives (a byte: 256) is only how far the table may go, read while its entries are code.
+    // Past the table's real end the next tables' entries, taken against this base, land in other functions, some
+    // mid-instruction (busybox's cmdtxt: 81 entries read for about 25, one inside a `cmp` of expand_one_var, decoded
+    // as a far jump). Such a read stops at the first entry outside the function or not where an instruction starts
+    // in a sweep of it.
+    let spec_starts: Option<BTreeSet<u64>> = (bit_index && !unbounded).then_some(range).flatten().map(|(a, b)| {
+        let mut set = BTreeSet::new();
+        if let Some(by) = img.bytes(a) {
+            let by = &by[..by.len().min(b.saturating_sub(a).min(1 << 20) as usize)];
+            let mut d = Decoder::with_ip(img.bits, by, a, DecoderOptions::NONE);
+            let mut i = Instruction::default();
+            while d.can_decode() { d.decode_out(&mut i); if i.is_invalid() { break; } set.insert(i.ip()); }
+        }
+        set
+    });
     let limit = if extend { bound.unwrap_or(0).max(256) } else { bound.unwrap_or(1024) };
     for k in 0..limit.min(4096) {
         let width = if load.memory_index_scale() == 8 { 8 } else { 4 };
@@ -834,6 +849,7 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
             let Some(e) = img.u32(table + k * 4) else { break };
             if load.mnemonic() == Mnemonic::Movsxd { rebase.wrapping_add(e as i32 as i64 as u64) } else { rebase.wrapping_add(u64::from(e)) }
         };
+        if out.len() >= 2 && spec_starts.as_ref().is_some_and(|s| !in_func(t) || !s.contains(&t)) { break; }
         if !inside(t) {
             // a table of absolute addresses bounded by a mask (`and eax,0x7f`) may be shorter than the mask says
             // (Lua's 83 opcodes in 128): its entries up to the first that is not code
