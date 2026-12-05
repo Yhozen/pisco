@@ -59,6 +59,15 @@ are locked with `pisco build --lock` from the user's own copies; desire's C++ ru
   app measured for a runtime with no kernel and no system image. The lifter reads its x86-64 libraries; its Dalvik
   bytecode goes to C and wasm (a fixture's output the JVM's); its own code starts on AOSP's framework under
   Robolectric, to the login screen. Not built: the class library, a collector, threads, the graphics natives.
+- **Research, a machine's state as one file** ([research/state-as-a-file.md](research/state-as-a-file.md) and the pages
+  it links): measured on a stack of pull requests (#85 to #90) kept at the tag `research/state-stack`, not merged. A
+  running Linux was snapshotted into an AgentFS database and went on from it in another process, Chrome to Node and
+  back; after the first, a snapshot of the demo image copied 158 of 1,092 chunks and the machine waited 1.3 to 1.8 ms;
+  a second snapshot with 3 of 64 chunks changed pushed 59 KiB through a Turso sync server on this machine (its cloud
+  not checked); the guest wrote 16 MiB into the file over virtio-9p in 2.3 s. An app's saves went into the same
+  file. A running game's own snapshot is researched only: Doom's memory is 14.1 MiB of non-zeros, and a replay of its
+  input reaches the same 7,156 frames. Nothing of it is on `main`; it is taken again in pieces, state off unless asked
+  for.
 - **The Android runtime** ([android.md](android.md)): one Android process on the system image's own ART and
   framework, with no Android system under it. Natively (the oracle, `android/`) a third-party app reaches its login
   screen and its login request is answered. On the lifted machine (`base/android-x64`, `recipes/android`, in Node)

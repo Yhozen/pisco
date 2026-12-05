@@ -396,6 +396,9 @@ terminates the frames there (unkernel's own does it through a Wisp server over a
 - One CPU. The network only in Node, IPv4 only, and of UDP only DHCP and DNS (unkernel's stack has no more). The
   disk's writes stay in memory: the file it was read from does not change.
 - Only what was lifted before the kernel starts can run: here the kernel and busybox.
+- No snapshot of a running machine on `main`. A stack of pull requests measured one (a running Linux in one AgentFS
+  file, gone on from in another process; snapshots of what changed; the guest's files over virtio-9p): research,
+  [research/state-on-the-machine.md](research/state-on-the-machine.md), its code at the tag `research/state-stack`.
 
 ## Progress
 
