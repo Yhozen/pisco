@@ -150,6 +150,33 @@ games played from seeds to their game over, and through the recipe's session. Pl
 </ul>
 <p>Still missing: the sound set against Stella's, and the 800XL's version (next).</p>
 
+<h3>An x86-64 Debian desktop in the tab, from Debian's own packages <span class="d">2026-11-30</span><span class="tag">PR #97</span></h3>
+<p>Research: Debian amd64 on our fork of the x86-64 emulator, in the page: X.Org, twm, xterm and GTK 3's demos,
+Debian's builds, nothing lifted or translated. GTK's start is now 14.8 s instead of 21.6 s, still 3.6 times arm64's.</p>
+<ul>
+<li><b>What made it faster</b>: compare, arithmetic and byte instructions with memory operands, and rotates, compiled instead of run one by one by the reference interpreter; checked against the CPU with every flag and condition</li>
+<li><b>box64 as the alternative</b>: it crashes on our test programs and starts programs 10 times slower</li>
+<li><b>Go</b>, on our fork; next is the interpreter for code that runs once</li>
+</ul>
+
+<h3>Our fork of the x86-64 emulator, and floating point 30 times faster <span class="d">2026-11-29</span><span class="tag">PR #97</span></h3>
+<p>Research: the x86-64 fork of unkernel's emulator, built from source with our patch on top. It runs scalar SSE float
+with wasm's own arithmetic wherever that gives the x86 result, so the benchmark's float part takes 1.8 s instead of
+55.6 s.</p>
+<ul>
+<li><b>Checked against the CPU</b>: every pair of 16 edge values through every form, under seven MXCSR settings, results and flags; in the fork's own test suite too</li>
+<li><b>Built from source</b>: <code>tools/x64/build-kernel.sh</code>, the same kernel bit for bit each time</li>
+</ul>
+
+<h3>A Linux desktop in a tab, and where x86-64 goes next <span class="d">2026-11-29</span><span class="tag">PR #97</span></h3>
+<p>Research: Xorg, JWM and GTK 3 run in a tab on unkernel, their x86-64 programs lifted (a first tier on qemu-user,
+shallow lifts in a second, one lift per library), faster than arm64 on kwemu on loops and slower to start the
+first time.</p>
+<ul>
+<li><b>What it cost</b>: a lift of 15 to 40 minutes per large library, a fix per new program, a system-call layer written by hand</li>
+<li><b>The direction</b>: an x86-64 front end in the emulator with the x86-64 ABI in the kernel, the lifter as an optional accelerator for hot functions, and how a random AppImage runs</li>
+</ul>
+
 <h3>Daggerfall, a DOS game, into its first dungeon, with sound and music <span class="d">2026-11-28</span><span class="tag">PR #96</span></h3>
 <p>The Elder Scrolls II: Daggerfall (1996, free on Steam) runs lifted: <code>FALL.EXE</code> is a 32-bit DOS program under the
 CauseWay extender, and pisco lifts it to WebAssembly and runs it on a new DOS runtime, with no emulator. In Node and
