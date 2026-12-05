@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>an Android runtime, a spike <span class="d">2026-12-05</span><span class="tag">PR #145</span></h3>
+<p>Can PISCO run one Android app (a third-party app, the owner's; not named here) with no kernel and no system image
+under it? A spike measured the four things such a runtime stands on (<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/android-runtime.md">docs/research/android-runtime.md</a>).</p>
+<ul>
+<li><b>The app's native libraries</b>: the lifter reads its x86-64 builds, 99.0 to 100 % of their instructions.</li>
+<li><b>Its Dalvik bytecode</b>: a throwaway translator turns it into C and wasm; a test program prints what the JVM prints, and all 78,113 of the app's methods translate.</li>
+<li><b>Its own code on Android's framework</b>, under Robolectric on a desktop JVM, reaches its login screen.</li>
+<li><b>Not built</b>: a runtime. The rungs are proposed.</li>
+</ul>
+
 <h3>Doom fires with the mouse, and its controls are checked by what the game does <span class="d">2026-12-04</span><span class="tag">PR #144</span></h3>
 <p>Doom's shooting was measured by the game's own state (ammunition, the weapon, the player's angle) with real browser
 input. Ctrl, a gamepad's B and its right trigger fired before this change, and had since the first commit. A click
