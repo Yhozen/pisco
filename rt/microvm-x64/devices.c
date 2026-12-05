@@ -91,8 +91,11 @@ u32 rt_in(Cpu *c, u16 port, unsigned size) {
   unknown("a read of", port);
   return size == 1 ? 0xFF : size == 2 ? 0xFFFF : 0xFFFFFFFFu;
 }
+// a device another runtime adds to the machine (rt/android-x64/host.c: the Android process's host, at port 0xE6)
+__attribute__((weak)) int machine_port_out(Cpu *c, u16 port, u32 v);
 void rt_out(Cpu *c, u16 port, unsigned size, u32 v) {
-  (void)c; (void)size;
+  (void)size;
+  if (machine_port_out && machine_port_out(c, port, v)) return;
   if (port >= 0x3F8 && port <= 0x3FF) { uart_out(port - 0x3F8, (u8)v); return; }
   if (port == 0xF4) { uart_flush(); rt_exit_process(v & 0xFF); }
   if ((port == 0x64 && (v & 0xFF) == 0xFE) || (port == 0xCF9 && (v & 4))) { uart_flush(); rt_log("machine: reset"); rt_exit_process(125); }

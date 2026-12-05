@@ -1,0 +1,37 @@
+roundps 2 -2 1 -1
+roundpd 4 -2
+roundps 2 -3 1 -1
+roundpd 3 -2
+roundps 3 -2 2 -0
+roundpd 4 -1
+roundps 2 -2 1 -0
+roundpd 3 -1
+roundss 2 20 30 40
+roundsd 4 200
+roundss-m -7 20 30 40
+blendvps 10 -2.5 30 -0.75
+blendvpd 3.5 200
+blendpd 3.5 200
+pmuldq fffffffffffffff4 ffffffffffffffe2
+extractps 3fa00000
+extractps-m -0.75
+insertps 0 30 1.25 0
+insertps-m 2.5 -2.5 99 -0.75
+dpps -17.5 0 0 0
+dpps2 62.5 62.5 0 0
+dppd 50 0
+movbe 44332211 0807060504030201 cdab
+movbe-st 44332211
+movshdup -2.5 -2.5 -0.75 -0.75
+movsldup 2.5 2.5 1.25 1.25
+haddps 0 0.5 30 70
+hsubps 5 2 -10 -10
+addsubps -7.5 17.5 -28.75 39.25
+haddpd 2 300
+addsubpd -96.5 198.5
+pclmulqdq b392c2d0de112da8 008860e96d0b8f91
+pclmulqdq 2334c49f1b32f4d4 0042ff603844cf2b
+pclmulqdq b8a6190545cd25a8 3f219e82c24aa22f
+pclmulqdq 2298d3b40ff6f0d4 1ea4ef8833cacce8
+crc32 25bcdcbb 0000000013c16fad
+jrcxz 2

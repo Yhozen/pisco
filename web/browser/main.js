@@ -255,6 +255,33 @@ function startWin32Input(addr) {
   }, ms); };
   if (scripted && !playKeys) playWin32(scripted);
 }
+// the Android runtime's input (rt/android-x64/host.c): a ring of pisco_host.h's events (96 bytes: type, action,
+// x, y, keycode, meta, 64 bytes of text). The canvas's pointer is a finger, in the frame's pixels; keys that are
+// Android's own (arrows, Enter, Backspace, Escape as Back) are keys; a printable character is committed text
+const ANDROID_KEYS = { ArrowUp: 19, ArrowDown: 20, ArrowLeft: 21, ArrowRight: 22, Enter: 66, Backspace: 67, Tab: 61, Escape: 4, Delete: 112, Home: 122, End: 123, PageUp: 92, PageDown: 93, ' ': 62 };
+function startAndroidInput(addr) {
+  const i32 = new Int32Array(memory.buffer, addr, 4), cap = i32[2], enc = new TextEncoder();
+  const push = (type, action, x, y, keycode, text) => {
+    const w = Atomics.load(i32, 0); if (w - Atomics.load(i32, 1) >= cap) return;
+    const at = addr + 16 + 96 * (w % cap), dv = new DataView(memory.buffer, at, 96);
+    dv.setInt32(0, type, true); dv.setInt32(4, action, true); dv.setFloat32(8, x, true); dv.setFloat32(12, y, true); dv.setInt32(16, keycode || 0, true); dv.setInt32(20, 0, true);
+    const t = new Uint8Array(memory.buffer, at + 24, 64); t.fill(0); if (text) t.set(enc.encode(text).subarray(0, 63));
+    Atomics.store(i32, 0, w + 1); Atomics.notify(i32, 0);
+  };
+  const at = (e) => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) * canvas.width / r.width, (e.clientY - r.top) * canvas.height / r.height]; };
+  let down = false;
+  canvas.addEventListener('pointerdown', (e) => { down = true; canvas.setPointerCapture(e.pointerId); push(1, 0, ...at(e)); e.preventDefault(); });
+  canvas.addEventListener('pointermove', (e) => { if (down) push(1, 2, ...at(e)); });
+  canvas.addEventListener('pointerup', (e) => { if (down) { down = false; push(1, 1, ...at(e)); } });
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = ANDROID_KEYS[e.key];
+    if (k && e.key !== ' ') { push(2, 0, 0, 0, k); push(2, 1, 0, 0, k); e.preventDefault(); }
+    else if (e.key.length === 1) { push(3, 0, 0, 0, 0, e.key); e.preventDefault(); }
+  });
+  addEventListener('paste', (e) => { const t = e.clipboardData?.getData('text'); if (t) for (let i = 0; i < t.length; i += 60) push(3, 0, 0, 0, 0, t.slice(i, i + 60)); });
+}
 // window.swKeys([[ms, code, keyCode, down], ...]): key presses, played once the title reads its input
 let scripted = null, playKeys = null, playWin32 = null;
 window.swKeys = (list) => { scripted = list; if (playKeys) playKeys(list); else if (playWin32) playWin32(list); };
@@ -388,6 +415,7 @@ bus.onmessage = (e) => {
   if (m.input !== undefined) startInput(m.input);
   if (m.win32input !== undefined) startWin32Input(m.win32input);
   if (m.console !== undefined) startConsole(m.console);
+  if (m.androidInput !== undefined) startAndroidInput(m.androidInput);
   if (m.exit !== undefined && !player.ended) {
     status.textContent = `exit ${m.exit}`; document.title = `exit ${m.exit}`;
     if (line) { console.log(line); printed(line); }

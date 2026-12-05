@@ -26,4 +26,5 @@ simple-triangle-desktop = "its folder holds Microsoft's DLLs (the C++ runtime an
 simple-pbr = "as simple-triangle-desktop: Microsoft's DLLs in its folder, Microsoft's SDKs to build it"
 alpine = "its root is Alpine's packages from Docker Hub, not built from this repository's sources; and its build is the kernel's, then a run of every workload to lift what it runs (docs/research/tabc-poc.md)"
 alpine-k = "as alpine"
+android = "its disk holds Google's Android system image and the APK the user gives tools/android/build.sh, which this repository may not publish; built on the user's machine only (docs/android.md)"
 linux = "left out since 2026-12-03, its first image stays at ghcr.io for pisco 0.2.0: its job is the longest by far (26 minutes: the kernel, then its lift), its root needs four other programs' builds and their servers (two of its jobs failed that day on servers that did not answer), and it holds two files of Alpine's (busybox and musl's loader) beside what this repository builds"

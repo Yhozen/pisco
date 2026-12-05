@@ -167,7 +167,7 @@ pub fn host(root: &Path, config: &serde_json::Value, script: &str) -> R<(Command
     let mut c = Command::new(&bun);
     if script == "web/run-node.mjs" {
         let name = config["name"].as_str().unwrap_or("app");
-        if config["base"].as_str().is_some_and(|b| b.starts_with("base/microvm-x64:")) {
+        if config["base"].as_str().is_some_and(|b| b.starts_with("base/microvm-x64:") || b.starts_with("base/android-x64:")) {
             return Err(format!("{name}: a machine (base/microvm-x64), which the experimental Bun host does not run: run it with Node 24 (PISCO_HOST=node pisco run {name})"));
         }
         c.env_remove("BUN_BE_BUN");

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "program"
+title = "Android runtime"
+subtitle = "one Android app on a lifted Linux kernel"
+maker = "PISCO"
+blurb = "An Android app on Android's own ART and framework, with no Android system under it."
+about = """
+Work in progress: an APK the user gives, run as one Android process on a lifted Linux kernel, with Android's
+system services imitated in that process.
+"""
+devices = ["mouse", "keyboard"]
+saves = "Nothing is kept: every run is a fresh device."

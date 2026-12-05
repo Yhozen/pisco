@@ -37,10 +37,20 @@ void rt_static_call(Cpu *c, u64 tramp) {
 // through (just below the stack) is this call's own: the callee moved the stack on purpose (Linux's error_entry
 // leaves the registers it saved there). Else the guest switched stacks in a way the machine did not see (only
 // __switch_to_asm's is a task switch), and the host's frames no longer match it
+static const ProgramDef *program_at(Cpu *c, u64 pc);
 void rt_check_return(Cpu *c, u64 call, u64 next, u64 sp) {
   if (vread64(R[RSP] - 8) == next) return;
+  u64 from = vread64(R[RSP] - 8);
+  // a program's own long jump (ART's exception delivery, art_quick_do_long_jump: the stack of a frame above, then a
+  // `ret` to its return address): what ran since is abandoned, and the program goes on there, in the loop that runs it
+  if (!(call >> 47) && !(from >> 47)) {
+    if (co_cur->levels) { co_cur->levels->loop_pc = from; longjmp(co_cur->levels->loop, 1); }
+    co_cur->root_pc = from; longjmp(co_cur->root, 1);
+  }
   uart_flush();
-  rt_fatal("machine: the call at 0x%llx came back with the stack at 0x%llx, not 0x%llx, from 0x%llx (a stack switch the machine does not know)", call, R[RSP], sp, vread64(R[RSP] - 8));
+  const ProgramDef *pc_ = (call >> 47) ? 0 : program_at(c, call), *pf = (from >> 47) ? 0 : program_at(c, from);
+  rt_fatal("machine: the call at 0x%llx (%s+0x%llx) came back with the stack at 0x%llx, not 0x%llx, from 0x%llx (%s+0x%llx; a stack switch the machine does not know)",
+    call, pc_ ? pc_->name : "?", pc_ ? call - pc_->lo : 0, R[RSP], sp, from, pf ? pf->name : "?", pf ? from - pf->lo : 0);
 }
 
 // ---- the programs the kernel runs, lifted on their own (lifter --user; their list: programs.gen.c) ----
@@ -52,14 +62,20 @@ __attribute__((weak)) extern const ProgramDef *const rt_programs[];
 __attribute__((weak)) extern const unsigned rt_program_count;
 // programs in modules of their own (a side module each: the host loads it into this memory and this table, then
 // registers it here), beside those linked into this module
-static const ProgramDef *side[256]; static unsigned n_side;
+// (an image may have two: a part of it lifted first, then the whole; the one registered last is looked in first)
+#define MAX_SIDE 4096
+static const ProgramDef *side[MAX_SIDE]; static unsigned n_side;
+static const ProgramDef *prog_cur;
 __attribute__((export_name("rt_program_register"))) void rt_program_register(const ProgramDef *p) {
-  if (n_side == 256) rt_fatal("machine: more than 256 programs in modules of their own");
-  side[n_side++] = p; machine_calls_forget(); if (mc_trace) rt_log("machine: program %s, a module of its own", p->name);
+  if (n_side == MAX_SIDE) rt_fatal("machine: more than %u programs in modules of their own", MAX_SIDE);
+  side[n_side++] = p; prog_cur = 0; machine_calls_forget(); if (mc_trace) rt_log("machine: program %s, a module of its own", p->name);
 }
+// ask_host for the whole image, the address it is asked at a function's start (the host's flag: the top bit of the
+// count of functions): a miss in a part of an image (web/lift.mjs: the functions from where it was first met), or
+// code a lift did not find
+static int want_whole;
 // the memory a side module's data and C stack frames need: the host asks for it before it instantiates the module
 __attribute__((export_name("rt_side_alloc"))) u32 rt_side_alloc(u32 size, u32 align) { void *p = aligned_alloc(align < 16 ? 16 : align, (size + 15) & ~15u); if (!p) rt_fatal("machine: no memory for a program's module"); memset(p, 0, size); return (u32)(uptr)p; }
-static const ProgramDef *prog_cur;
 void machine_programs_forget(void) { prog_cur = 0; }
 static u64 code_hash(Cpu *c, u64 pc, u64 lo, u64 hi) {
   u64 page = pc & ~0xFFFull, from = page > lo ? page : lo, to = page + 4096 < hi ? page + 4096 : hi; u8 b[4096];
@@ -75,7 +91,6 @@ static u64 code_hash(Cpu *c, u64 pc, u64 lo, u64 hi) {
 // as the file has them when it starts (the machine meets a program first at its entry point). The host lifts that
 // into a module of its own (web/lift.mjs, cached by the image's sha256), loads it and registers it; 1 when it did.
 HOST("program_image") int host_program_image(u32 image, u32 len, u32 fns, u32 n_fns);   // and its functions' addresses (u64s)
-static const ProgramDef *program_at(Cpu *c, u64 pc);
 // fault: a page not mapped yet is faulted in (only inside the program's segments: there the kernel maps it); else
 // 0 when a page is not there (the stack, which the kernel has just written at a program's start)
 static int user_read(Cpu *c, u64 va, void *out, unsigned n, int fault) {
@@ -87,6 +102,19 @@ static int user_read(Cpu *c, u64 va, void *out, unsigned n, int fault) {
   }
   return 1;
 }
+// a training run's modules (PISCO_PROFILE, rt/cpu.h): a lifted function that ran, for the host to note (SW_PROFILE)
+HOST("prof_fn") void host_prof_fn(const char *module, u32 len, u64 at);
+void rt_prof_fn(const char *module, u64 at) { host_prof_fn(module, (u32)strlen(module), at); }
+// the same for a device of another runtime's (rt/android-x64): the current process's memory, read and written
+int machine_user_read(Cpu *c, u64 va, void *out, unsigned n) { return user_read(c, va, out, n, 1); }
+int machine_user_write(Cpu *c, u64 va, const void *in, unsigned n) {
+  for (unsigned k = 0; k < n;) {
+    u64 a = va + k, pa; int w; unsigned m = 4096 - (unsigned)(a & 4095); if (m > n - k) m = n - k;
+    if (mmu_walk(a, 1, 1, &pa, &w) >= 0) { u8 b; mmu_read(c, mmu_u, a, 1, a, &b); if (mmu_walk(a, 1, 1, &pa, &w) >= 0) return 0; }
+    phys_write(pa, (const u8 *)in + k, m); k += m;
+  }
+  return 1;
+}
 // the file offset of a virtual address of an image (its PT_LOAD headers), or ~0
 static u64 off_of(const u8 *ph, unsigned phnum, u64 va) {
   for (unsigned i = 0; i < phnum; i++) { u32 t; u64 off, v, fs; memcpy(&t, ph + 56 * i, 4); memcpy(&off, ph + 56 * i + 8, 8); memcpy(&v, ph + 56 * i + 16, 8); memcpy(&fs, ph + 56 * i + 32, 8);
@@ -95,10 +123,11 @@ static u64 off_of(const u8 *ph, unsigned phnum, u64 va) {
 }
 // an image's functions, by its dynamic symbols (a loader calls its own through pointers it finds by name: musl's
 // __dls2b, __dls3), into fns (their addresses as loaded): the host tells the lifter of them
-static u64 fns[4096]; static unsigned n_fns;
+#define MAX_FNS 65536   // (libart names 5,000 functions; the address the image was met at always goes last)
+static u64 fns[MAX_FNS]; static unsigned n_fns;
 static void dynamic_functions(const u8 *img, u64 size, const u8 *ph, unsigned phnum, u64 bias, u64 symtab, u64 strtab) {
   u64 so = symtab ? off_of(ph, phnum, symtab) : ~0ull; if (so == ~0ull || strtab <= symtab) return;
-  for (u64 k = 0; k < (strtab - symtab) / 24 && so + 24 * (k + 1) <= size && n_fns < 4096; k++) {
+  for (u64 k = 0; k < (strtab - symtab) / 24 && so + 24 * (k + 1) <= size && n_fns < MAX_FNS - 1; k++) {
     u8 info = img[so + 24 * k + 4]; u16 shndx; u64 value; memcpy(&shndx, img + so + 24 * k + 6, 2); memcpy(&value, img + so + 24 * k + 8, 8);
     if ((info & 15) == 2 && shndx && value) fns[n_fns++] = bias + value;   // STT_FUNC, defined
   }
@@ -204,7 +233,7 @@ static int ask_host(Cpu *c, u64 pc) {
     if (t == 1 && fs && !user_read(c, va + bias, img + off, (unsigned)fs, 1)) { free(img); return 0; } }
   // (its relocations done in the copy when they have not run yet)
   n_fns = 0; relocate(img, size, ph, (unsigned)phnum, bias, apply);
-  if (n_fns < 4096) fns[n_fns++] = pc;   // (where it is met: a library's constructor, which no symbol may name)
+  if (n_fns == MAX_FNS) n_fns--; fns[n_fns++] = pc;   // (where it is met: a library's constructor, which no symbol may name)
   // as a program at the addresses it was loaded at: no dynamic headers, its addresses moved by its bias, no sections
   u64 po; memcpy(&po, h + 32, 8); u8 *p = img + po; u16 pn; memcpy(&pn, h + 56, 2);
   if (po + 56u * pn <= size) for (unsigned i = 0; i < pn; i++) {
@@ -215,7 +244,7 @@ static int ask_host(Cpu *c, u64 pc) {
   u16 exec = 2; memcpy(img + 16, &exec, 2); u64 e; memcpy(&e, h + 24, 8); e += bias; memcpy(img + 24, &e, 8);
   memset(img + 40, 0, 8); memset(img + 60, 0, 4);
   uart_flush();
-  int r = host_program_image((u32)(uptr)img, (u32)size, (u32)(uptr)fns, n_fns); free(img); return r;
+  int r = host_program_image((u32)(uptr)img, (u32)size, (u32)(uptr)fns, n_fns | (want_whole ? 0x80000000u : 0)); free(img); return r;
 }
 static const ProgramDef *program_at(Cpu *c, u64 pc) {
   unsigned linked = &rt_program_count ? rt_program_count : 0;
@@ -223,7 +252,7 @@ static const ProgramDef *program_at(Cpu *c, u64 pc) {
   if (prog_cur && pc >= prog_cur->lo && pc < prog_cur->hi) return prog_cur;
   prog_cur = 0;
   for (unsigned i = 0; i < linked + n_side; i++) {
-    const ProgramDef *p = i < linked ? rt_programs[i] : side[i - linked];
+    const ProgramDef *p = i < linked ? rt_programs[i] : side[n_side - 1 - (i - linked)];   // (the newest module first)
     if (pc < p->lo || pc >= p->hi) continue;
     if (code_hash(c, pc, p->lo, p->hi) == p->page_hashes[((pc & ~0xFFFull) - (p->lo & ~0xFFFull)) >> 12]) { prog_cur = p; break; }
   }
@@ -247,6 +276,11 @@ static void enter(Cpu *c, u64 pc) {
   Code k = code_of(c, pc); int i;
   if ((i = find(k.fn_addrs, k.fn_count, pc)) >= 0) { k.fn_ptrs[i](c); return; }
   if ((i = find(k.resume_at, k.resume_count, pc)) >= 0) { c->resume = pc; k.fn_ptrs[k.resume_fn[i]](c); return; }
+  // an image that does not hold this code (a part of it, or code its lift did not find: a switch's case past the
+  // bound the lifter found): the whole image lifted now, with this address a function's start (web/lift.mjs keeps
+  // it for the image's later lifts), and again
+  const ProgramDef *p = (pc >> 47) ? 0 : prog_cur;
+  if (p) { want_whole = 1; int r = ask_host(c, pc); want_whole = 0; if (r) { enter(c, pc); return; } }
   uart_flush();
   rt_fatal("machine: the CPU goes on at 0x%llx, which is no lifted function and no return address", pc);
 }
@@ -344,9 +378,11 @@ static void boot_params(void) {
   const char *line = getenv("SW_CMDLINE");
   if (!line) line = "console=ttyS0,115200 earlyprintk=serial,ttyS0,115200 panic=-1 no_timer_check vdso=0 tsc=reliable 8250.nr_uarts=1";
   char with[4096];
-  if (virtio_count()) {   // the virtio devices, announced
-    int k = snprintf(with, sizeof with, "%s", line);
+  if (virtio_count()) {   // the virtio devices, announced: before a " -- ", past which the words are /init's
+    const char *rest = strstr(line, " -- ");
+    int k = snprintf(with, sizeof with, "%.*s", rest ? (int)(rest - line) : (int)strlen(line), line);
     for (unsigned i = 0; i < virtio_count() && k < (int)sizeof with; i++) k += snprintf(with + k, sizeof with - k, " virtio_mmio.device=4K@0x%llx:%u", (unsigned long long)virtio_dev(i)->base, virtio_dev(i)->pin);
+    if (rest && k < (int)sizeof with) snprintf(with + k, sizeof with - k, "%s", rest);
     line = with;
   }
   size_t n = strlen(line); if (n > 4095) n = 4095;

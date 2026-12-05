@@ -118,6 +118,8 @@ function run(d) {
     input_open: (block) => bus.postMessage({ input: block >>> 0 }), // and writes the keyboard and gamepad here
     win32_input_open: (ring) => bus.postMessage({ win32input: ring >>> 0 }), // a desktop title's keyboard and mouse events (rt/windows-x86/input.c)
     console_open: (ring) => bus.postMessage({ console: ring >>> 0 }), // a machine's console (rt/microvm-x64): the page's keys go there
+    prof_fn: () => {}, // a training run is Node's (SW_PROFILE)
+    android_input_open: (ring) => bus.postMessage({ androidInput: ring >>> 0 }), // the Android process's touches, keys and text (rt/android-x64/host.c)
     exit: (code) => exit(code),
   };
   // a Linux app's process (web/kernel.mjs): the page starts the workers of a fork and of an execve

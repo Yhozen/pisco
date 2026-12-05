@@ -14,10 +14,11 @@ module's functions, memory and table ([web/side.mjs](../../web/side.mjs)).
 
 ## `host` functions
 
-34 functions, by the runtime that imports them (a module imports only its base's).
+36 functions, by the runtime that imports them (a module imports only its base's).
 
 | Function | Signature (C) | Imported by | Means |
 |---|---|---|---|
+| `android_input_open` | `void host_android_input_open(u32 ring)` | android-x64 | the host writes input events there |
 | `audio_dump` | `void host_audio_dump(const float *frames, u32 n)` | core | the frames the mixer mixed, for SW_AUDIO_WAV |
 | `audio_open` | `void host_audio_open(u32 ring)` | core | the host starts playing the mixer's ring (rt/mixer.h) |
 | `co_switch` | `void host_co_switch(int from, int to, int start, int dead)` | microvm-x64 | suspends `from` (or drops it: dead); resumes `to` or starts it |
@@ -25,7 +26,7 @@ module's functions, memory and table ([web/side.mjs](../../web/side.mjs)).
 | `exec` | `s32 host_exec(const char *name, u32 len)` | linux-x64 | whether the file at a name is executable: 1, 0, or -1 when the host does not know (a Linux drive) |
 | `exit` | `void host_exit(u32 code)` | core | ---- the end of the process ---- |
 | `fault` | `void host_fault(u32 kind, u64 addr)` | core | the module stops: a fault of this kind (a table rt/rt.h has) at this address |
-| `frame_dump` | `void host_frame_dump(u32 pixels, u32 width, u32 height, u32 frame)` | atari-2600, atari-800xl, dos, ps5 | a presented frame, for SW_DUMP_RAW |
+| `frame_dump` | `void host_frame_dump(u32 pixels, u32 width, u32 height, u32 frame)` | android-x64, atari-2600, atari-800xl, dos, ps5 | a presented frame, for SW_DUMP_RAW |
 | `gpu_open` | `void host_gpu_open(u32 ring)` | core | the GPU back end starts reading this ring (rt/d3d12_cmd.h) |
 | `input_open` | `void host_input_open(u32 block)` | gdk, ps5 | ---- GameInput: an IGameInput whose methods are runtime functions. The host writes the keyboard's and the gamepad's state into an input block in shared memory (see input_open in the hosts); a reading is a snapshot of it. Slots follow GameInput's v0 interface order. ---- |
 | `link` | `s32 host_link(const char *name, u32 len, char *buf, u32 cap)` | linux-x64 | A Linux drive has symbolic links and executable bits (docs/spec/image.md#files): the target of the link at a name (its length; -1: not a link), and whether the file at a name is executable (1, 0; -1: the host does not know) |
@@ -44,6 +45,7 @@ module's functions, memory and table ([web/side.mjs](../../web/side.mjs)).
 | `proc_pid` | `u32 host_proc_pid(void)` | linux-x64 | ---- processes: each its own module instance and memory, the host's (start.c, process.c) ---- |
 | `proc_ppid` | `u32 host_proc_ppid(void)` | linux-x64 | the number of the process that started this one |
 | `proc_wait` | `s32 host_proc_wait(s32 pid, u32 nohang, u32 *code)` | linux-x64 | the child that ended (0: none yet with nohang; -ECHILD) |
+| `prof_fn` | `void host_prof_fn(const char *module, u32 len, u64 at)` | microvm-x64 | a training run's modules (PISCO_PROFILE, rt/cpu.h): a lifted function that ran, for the host to note (SW_PROFILE) |
 | `program_image` | `int host_program_image(u32 image, u32 len, u32 fns, u32 n_fns)` | microvm-x64 | the machine met code no program it has holds: the program's image, read from memory, and its functions' addresses (u64s); the host may lift it into a module of its own and load it (web/lift.mjs); 1 when it did |
 | `read_file` | `u32 host_read_file(const char *name, u32 name_len, u64 offset, u64 len, u64 dst)` | core | from the app's folder |
 | `stat` | `s64 host_stat(const char *name, u32 len)` | linux-x64, microvm-x64, core | size, -1 missing, -2 directory |
@@ -94,6 +96,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_ENVIRON` | process | the environment of the program an execve starts, its values separated by 0x1e |
 | `SW_EXE` | config | a Linux app: the path of its program from the drive's root (`run.exe`), which says the root is the image's drive; then each execve's |
 | `SW_EXIT_FRAMES` | run | end the run after this many presents |
+| `SW_FAULT_ADDR` | debug | the machine: say the instruction of each page fault at this address (hex) |
 | `SW_FDS` | process | the open descriptors an execve passes on |
 | `SW_FILES` | debug | every file the app opens |
 | `SW_FMOD_TRACE` | debug | every FMOD call, to set against Wine's +snoop |
@@ -102,6 +105,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_GPU_TRACE_FRAME` | debug | the null GPU back end: the records of this frame |
 | `SW_HLSL_CAPTURE` | debug | D3DCompile logs each source it has no shader for (pisco's warm-up uses it) |
 | `SW_INITRD` | config | the machine: the kernel's initramfs, from `run.initrd` |
+| `SW_INPUT` | test | the Android runtime in Node: a file of input lines (`tap X Y`, `key CODE`, `text ...`) read as it grows |
 | `SW_KEYS` | run | a scripted keyboard: `[[ms, code, keyCode, down], ...]` on the virtual clock |
 | `SW_MAX_FRAMES` | run | PS5: end the run after this many flips |
 | `SW_MEMORY` | run | the machine: its memory |
@@ -109,14 +113,17 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_NO_CARGO` | tool | pisco: do not build the lifter first |
 | `SW_OPL_LOG` | debug | a DOS app: the OPL3's register writes from the first note on (rt/dos/opl.c) |
 | `SW_PACE` | run | `off`: a present does not wait for the next 60 Hz frame |
+| `SW_PROFILE` | debug | the machine in Node: each lifted function of a training run (PISCO_PROFILE) noted in this file as it first runs |
 | `SW_PROGRAMS` | config | the machine: programs in modules of their own to load (the config's `side`, and `<name>.wasm` files beside the module) |
 | `SW_RANDOM` | run | the values the app's random source answers first (a session's `random`) |
 | `SW_REGISTRY` | config | the registry the app sees, from the config's `registry`: one value a line, `<key>\t<name>\tdword\|sz\t<value>` |
 | `SW_ROOT` | run | Node: a folder of this machine as a Linux app's root (without an image); for pisco, the repository |
 | `SW_SAVES` | run | Node: the folder that keeps what the app writes |
+| `SW_SCREEN` | run | the Android runtime: the screen's size and density, `<w>x<h>@<dpi>` |
 | `SW_SEED` | run | the seed of the random source after SW_RANDOM's values (default 1) |
 | `SW_SESSION` | run | a session to play ([sessions.md](sessions.md)): the host turns it into SW_SESSION_STEPS |
 | `SW_SESSION_STEPS` | run | the steps of a session as the runtime's player reads them, separated by `;` |
+| `SW_SHOT` | test | the Android runtime in Node: the last frame presented, as a PNG file |
 | `SW_SHOT_EVERY` | debug | the page saves every nth flip |
 | `SW_SMC` | debug | a DOS app: the code objects compared with what was loaded, to find code the program writes over (rt/dos) |
 | `SW_STRICT` | run | stop at the first call the runtime does not answer, instead of going on |

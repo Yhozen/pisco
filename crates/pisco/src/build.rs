@@ -137,7 +137,7 @@ fn keep_input(src: &Path, sha: &str) -> R<()> {
     io(std::fs::rename(&tmp, &dst), &dst)
 }
 /// Whether the app's drive has modes and links (a Linux drive: docs/spec/image.md#files)
-fn modes(r: &Recipe) -> bool { matches!(r.platform.as_str(), "linux-x64" | "microvm-x64" | "ps5") }
+fn modes(r: &Recipe) -> bool { matches!(r.platform.as_str(), "linux-x64" | "microvm-x64" | "android-x64" | "ps5") }
 fn bound<'a>(with: &'a [(String, PathBuf)], id: &str) -> Option<&'a PathBuf> { with.iter().find(|(n, _)| n.eq_ignore_ascii_case(id)).map(|x| &x.1) }
 
 pub fn say(s: &str) { if crate::events::json() { crate::events::emit(json!({ "event": "log", "text": s })); } else { eprintln!("pisco: {s}"); } }

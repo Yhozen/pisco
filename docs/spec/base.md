@@ -86,6 +86,7 @@ When a base gets a new version, the old one stays (its folder in `bases/`) until
 | `base/xbox-series:1` | `xbox-series` | stable | the GDK's console build: kernelx, XMem, D3D12.X, DirectStorage, XAudio2 |
 | `base/linux-x64:1` | `linux-x64` | stable | Linux at its system calls, for statically linked x86-64 programs |
 | `base/microvm-x64:1` | `microvm-x64` | experimental | a small x86-64 machine, for a kernel and its programs |
+| `base/android-x64:1` | `android-x64` | experimental | the same machine with an Android process's screen and input, for one Android app |
 | `base/ps5:1` | `ps5` | experimental | the PS5's system libraries, for homebrew |
 | `base/dos:1` | `dos` | experimental | a DOS extender, DOS services and PC hardware for 32-bit protected-mode programs |
 | `base/atari-2600:1` | `atari-2600` | experimental | an Atari 2600: a cartridge's 6507 code lifted, its banks, the RIOT and the TIA |

@@ -54,10 +54,10 @@ are locked with `pisco build --lock` from the user's own copies; desire's C++ ru
   app measured for a runtime with no kernel and no system image. The lifter reads its x86-64 libraries; its Dalvik
   bytecode goes to C and wasm (a fixture's output the JVM's); its own code starts on AOSP's framework under
   Robolectric, to the login screen. Not built: the class library, a collector, threads, the graphics natives.
-- **The Android runtime** ([android/README.md](../android/README.md)): the native oracle. One Android process on
-  the system image's own ART and framework, with no Android system under it (the system services are Java objects
-  in the process), in a chroot of Android 13's x86-64 image on a Linux machine: a third-party app reaches its login
-  screen in about 2 s, takes typed text, and its login request is answered. Nothing of it runs lifted yet.
+- **The Android runtime** ([android.md](android.md)): one Android process on the system image's own ART and
+  framework, with no Android system under it. Natively (the oracle, `android/`) a third-party app reaches its login
+  screen and its login request is answered. On the lifted machine (`base/android-x64`, `recipes/android`, in Node)
+  ART prints a hello program, its second thread's line too, and exits 0. The app's screen on the machine is next.
 - **App images**: `pisco build` makes an image FROM one base per runtime (`bases/`), the only list of the
   runtime's files; one app of each base is built twice with empty caches to equal digests (`tests/run.sh images`).
 

@@ -612,6 +612,49 @@ static inline V palignr(V dst, V src, u8 n) { u8 t[32]; __builtin_memcpy(t, &src
 static inline V pblendw(V a, V b, u8 m) { V r; for (int i = 0; i < 8; i++) r.w[i] = (m >> i) & 1 ? b.w[i] : a.w[i]; return r; }
 static inline V blendps(V a, V b, u8 m) { V r; for (int i = 0; i < 4; i++) r.d[i] = (m >> i) & 1 ? b.d[i] : a.d[i]; return r; }
 static inline V pblendvb(V a, V b, V m) { return FROMV(wasm_v128_bitselect(TOV(b), TOV(a), wasm_i8x16_shr(TOV(m), 7))); }
+// SSE4.1's rounding (imm bits 1:0: to nearest even, down, up, toward zero; bit 2: MXCSR's mode, taken as nearest)
+static inline double sse_round(double x, u8 m) { switch (m & 4 ? 0 : m & 3) { case 1: return __builtin_floor(x); case 2: return __builtin_ceil(x); case 3: return __builtin_trunc(x); default: return __builtin_rint(x); } }
+static inline float sse_roundf(float x, u8 m) { switch (m & 4 ? 0 : m & 3) { case 1: return __builtin_floorf(x); case 2: return __builtin_ceilf(x); case 3: return __builtin_truncf(x); default: return __builtin_rintf(x); } }
+static inline V roundps(V a, u8 m) { V r; for (int i = 0; i < 4; i++) r.ps[i] = sse_roundf(a.ps[i], m); return r; }
+static inline V roundpd(V a, u8 m) { V r; for (int i = 0; i < 2; i++) r.pd[i] = sse_round(a.pd[i], m); return r; }
+static inline V blendpd(V a, V b, u8 m) { V r; for (int i = 0; i < 2; i++) r.q[i] = (m >> i) & 1 ? b.q[i] : a.q[i]; return r; }
+static inline V blendvps(V a, V b, V m) { V r; for (int i = 0; i < 4; i++) r.d[i] = m.d[i] >> 31 ? b.d[i] : a.d[i]; return r; }
+static inline V blendvpd(V a, V b, V m) { V r; for (int i = 0; i < 2; i++) r.q[i] = m.q[i] >> 63 ? b.q[i] : a.q[i]; return r; }
+static inline V pmuldq(V a, V b) { V r; r.sq[0] = (s64)a.sd[0] * b.sd[0]; r.sq[1] = (s64)a.sd[2] * b.sd[2]; return r; }
+static inline V insertps(V a, u32 v, u8 m) { V r = a; r.d[(m >> 4) & 3] = v; for (int i = 0; i < 4; i++) if ((m >> i) & 1) r.d[i] = 0; return r; }
+static inline V dpps(V a, V b, u8 m) { float s = 0; for (int i = 0; i < 4; i++) if ((m >> (4 + i)) & 1) s += a.ps[i] * b.ps[i]; V r; for (int i = 0; i < 4; i++) r.ps[i] = (m >> i) & 1 ? s : 0.0f; return r; }
+static inline V dppd(V a, V b, u8 m) { double s = 0; for (int i = 0; i < 2; i++) if ((m >> (4 + i)) & 1) s += a.pd[i] * b.pd[i]; V r; for (int i = 0; i < 2; i++) r.pd[i] = (m >> i) & 1 ? s : 0.0; return r; }
+// A training run (PISCO_PROFILE, tools/build-side.sh): each lifted function says once that it ran (rt_prof_fn), so
+// that a library can be lifted again with only the functions that run (lifter --only)
+#ifdef PISCO_PROFILE
+void rt_prof_fn(const char *module, u64 at);
+#ifndef PROF_NAME
+#define PROF_NAME "app"
+#endif
+#define PROF_FN(a) do { static unsigned char seen_; if (!seen_) { seen_ = 1; rt_prof_fn(PROF_NAME, a); } } while (0)
+#else
+#define PROF_FN(a) ((void)0)
+#endif
+// SSE3
+static inline V movshdup(V a) { V r; r.d[0] = r.d[1] = a.d[1]; r.d[2] = r.d[3] = a.d[3]; return r; }
+static inline V movsldup(V a) { V r; r.d[0] = r.d[1] = a.d[0]; r.d[2] = r.d[3] = a.d[2]; return r; }
+static inline V haddps(V a, V b) { V r; r.ps[0] = a.ps[0] + a.ps[1]; r.ps[1] = a.ps[2] + a.ps[3]; r.ps[2] = b.ps[0] + b.ps[1]; r.ps[3] = b.ps[2] + b.ps[3]; return r; }
+static inline V hsubps(V a, V b) { V r; r.ps[0] = a.ps[0] - a.ps[1]; r.ps[1] = a.ps[2] - a.ps[3]; r.ps[2] = b.ps[0] - b.ps[1]; r.ps[3] = b.ps[2] - b.ps[3]; return r; }
+static inline V haddpd(V a, V b) { V r; r.pd[0] = a.pd[0] + a.pd[1]; r.pd[1] = b.pd[0] + b.pd[1]; return r; }
+static inline V hsubpd(V a, V b) { V r; r.pd[0] = a.pd[0] - a.pd[1]; r.pd[1] = b.pd[0] - b.pd[1]; return r; }
+static inline V addsubps(V a, V b) { V r; r.ps[0] = a.ps[0] - b.ps[0]; r.ps[1] = a.ps[1] + b.ps[1]; r.ps[2] = a.ps[2] - b.ps[2]; r.ps[3] = a.ps[3] + b.ps[3]; return r; }
+static inline V addsubpd(V a, V b) { V r; r.pd[0] = a.pd[0] - b.pd[0]; r.pd[1] = a.pd[1] + b.pd[1]; return r; }
+// PCLMULQDQ: the carry-less product of a quadword of each (imm bit 0: a's high one, bit 4: b's)
+static inline V pclmulqdq(V a, V b, u8 m) {
+  u64 x = a.q[m & 1], y = b.q[(m >> 4) & 1], lo = 0, hi = 0;
+  for (int i = 0; i < 64; i++) if ((y >> i) & 1) { lo ^= x << i; if (i) hi ^= x >> (64 - i); }
+  V r; r.q[0] = lo; r.q[1] = hi; return r;
+}
+// SSE4.2's CRC32 (the Castagnoli polynomial, reflected), a byte at a time
+static inline u32 crc32c(u32 c, u64 v, int bytes) {
+  for (int k = 0; k < bytes; k++) { c ^= (u8)(v >> (8 * k)); for (int i = 0; i < 8; i++) c = c & 1 ? (c >> 1) ^ 0x82F63B78u : c >> 1; }
+  return c;
+}
 static inline V shufpd(V a, V b, u8 i) { V r; r.q[0] = a.q[i & 1]; r.q[1] = b.q[(i >> 1) & 1]; return r; }
 static inline V vlow64(u64 lo) { return vfrom64(lo); }
 #define PMOVX(NAME, OP) static inline V NAME(V s) { return FROMV(OP(TOV(s))); }

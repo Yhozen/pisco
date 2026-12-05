@@ -170,6 +170,8 @@ fn sha_list(v: &Value, what: &str) -> R<Vec<String>> {
     if list.is_empty() || list.iter().any(|x| x.len() != 64 || !x.bytes().all(|b| b.is_ascii_hexdigit())) { return Err(format!("{what}: 64 hex digits")); }
     Ok(list)
 }
+/// A machine's platform (rt/microvm-x64): its own, and the Android runtime's on it (base/android-x64)
+pub fn is_machine(platform: &str) -> bool { matches!(platform, "microvm-x64" | "android-x64") }
 /// The platform a base imitates, from its name (the [run] keys depend on it)
 pub fn platform_of(from: &str) -> &str {
     from.strip_prefix("base/").and_then(|x| x.split(':').next()).unwrap_or("")
@@ -283,9 +285,9 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
 
     // [run], by platform
     let run = table(&t, "run")?.ok_or(format!("{at}: no [run]"))?;
-    let run_keys: &[&str] = match platform.as_str() { "microvm-x64" => &["kernel", "initrd", "cmdline"], "linux-x64" | "ps5" => &["exe", "args"], "atari-2600" | "atari-800xl" => &["exe"], _ => &["exe", "display", "args"] };
+    let run_keys: &[&str] = match platform.as_str() { "microvm-x64" | "android-x64" => &["kernel", "initrd", "cmdline"], "linux-x64" | "ps5" => &["exe", "args"], "atari-2600" | "atari-800xl" => &["exe"], _ => &["exe", "display", "args"] };
     if let Some(k) = run.keys().find(|k| !run_keys.contains(&k.as_str())) { return Err(format!("{at}: [run] {k}: not a key of {platform}'s [run] ({}; docs/spec/platforms/)", run_keys.join(", "))); }
-    let exe = if platform == "microvm-x64" { s(run, "kernel").ok_or(format!("{at}: [run] kernel"))? } else { s(run, "exe").ok_or(format!("{at}: [run] exe"))? };
+    let exe = if is_machine(&platform) { s(run, "kernel").ok_or(format!("{at}: [run] kernel"))? } else { s(run, "exe").ok_or(format!("{at}: [run] exe"))? };
 
     let mut dll = BTreeMap::new();
     for (k, v) in table(&t, "dll")?.into_iter().flatten() {
@@ -302,7 +304,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
     for (k, v) in &hints { if !v.is_table() { return Err(format!("{at}: hints.{k}: a table, [hints.{k}]")); } }
     let ours = table(&hints, "pisco")?.cloned().unwrap_or_default();
     if let Some(k) = ours.keys().find(|k| !HINTS.contains(&k.as_str())) { return Err(format!("{at}: [hints.pisco] {k}: not one of pisco's ({})", HINTS.join(", "))); }
-    let micro = |k: &str| -> R<Vec<String>> { let v = strs(&ours, k)?.unwrap_or_default(); if !v.is_empty() && platform != "microvm-x64" { return Err(format!("{at}: [hints.pisco] {k}: for a machine's app (base/microvm-x64)")); } Ok(v) };
+    let micro = |k: &str| -> R<Vec<String>> { let v = strs(&ours, k)?.unwrap_or_default(); if !v.is_empty() && !is_machine(&platform) { return Err(format!("{at}: [hints.pisco] {k}: for a machine's app (base/microvm-x64)")); } Ok(v) };
     let mut files = BTreeMap::new();
     for (k, v) in table(&t, "files")?.into_iter().flatten() { files.insert(k.clone(), v.as_str().ok_or(format!("{at}: [files] {k}: a string"))?.to_string()); }
     let network = match table(&t, "permissions")?.and_then(|p| p.get("network")) { None => false, Some(Value::Boolean(b)) => *b, Some(_) => return Err(format!("{at}: permissions.network: true or false")) };
@@ -314,7 +316,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
         args: strs(run, "args")?.unwrap_or_default(),
         initrd: s(run, "initrd"), cmdline: s(run, "cmdline"),
         programs: micro("programs")?, modules: micro("modules")?,
-        lifted: { let v = s(&ours, "lifted"); if v.is_some() && platform != "microvm-x64" { return Err(format!("{at}: [hints.pisco] lifted: for a machine's app (base/microvm-x64)")); } v },
+        lifted: { let v = s(&ours, "lifted"); if v.is_some() && !is_machine(&platform) { return Err(format!("{at}: [hints.pisco] lifted: for a machine's app (base/microvm-x64)")); } v },
         cpu, dll, files,
         registry: registry(table(&t, "registry")?)?,
         split: ours.get("split").map(|v| v.as_integer().filter(|n| *n >= 1).ok_or(format!("{at}: hints.pisco.split: a number from 1"))).transpose()?.unwrap_or(8) as usize,

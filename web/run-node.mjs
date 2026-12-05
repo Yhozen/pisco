@@ -9,7 +9,7 @@
 // in it has its module beside it (bin/bash -> bin/bash.wasm), for execve; with SW_EXE=<path of the first program>.
 // The main thread only supervises: the app's threads (its main thread too) run in workers, so an exit
 // from any of them ends the process even while others are blocked.
-import fs from 'node:fs';
+import fs from 'node:fs'; import zlib from 'node:zlib';
 import path from 'node:path';
 import { Worker, isMainThread, workerData, parentPort } from 'node:worker_threads';
 import { startNet } from './net-node.mjs';
@@ -20,6 +20,16 @@ import { loadSide } from './side.mjs';
 import { programImage } from './lift.mjs';
 
 const EXIT = new BroadcastChannel('pisco-exit');
+// an RGBA picture as a PNG file (SW_SHOT)
+function writePng(file, rgba, w, h) {
+  const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (b) => { let c = ~0; for (const x of b) c = crcT[(c ^ x) & 255] ^ (c >>> 8); return (~c) >>> 0; };
+  const chunk = (t, d) => { const b = Buffer.alloc(12 + d.length); b.writeUInt32BE(d.length, 0); b.write(t, 4); d.copy(b, 8); b.writeUInt32BE(crc(b.subarray(4, 8 + d.length)), 8 + d.length); return b; };
+  const raw = Buffer.alloc((w * 4 + 1) * h); for (let y = 0; y < h; y++) Buffer.from(rgba.buffer, rgba.byteOffset + y * w * 4, w * 4).copy(raw, y * (w * 4 + 1) + 1);
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
+  fs.writeFileSync(file + '.part', Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw, { level: 1 })), chunk('IEND', Buffer.alloc(0))]));
+  fs.renameSync(file + '.part', file);
+}
 const GPU_OPEN = new BroadcastChannel('pisco-gpu'); // an app thread opened the GPU ring: the supervisor runs the null back end
 const STACK_MB = +(process.env.PISCO_STACK_MB || 64); // wasm frames of recursive guest code live on the worker's native stack
 
@@ -81,6 +91,32 @@ if (isMainThread) {
     process.stdin.on('data', (b) => { if (process.stdin.isTTY && b.includes(0x1d)) { process.stdin.setRawMode(false); process.exit(0); } put(b); });
     process.stdin.on('end', () => { Atomics.store(u32, 3, 1); Atomics.notify(i32, 0); net?.ring(); });
   };
+  // the Android runtime's input (rt/android-x64/host.c): lines of SW_INPUT=<file> as it grows, each an event into
+  // the process's ring (`tap X Y`, `touch down|move|up X Y`, `key CODE`, `key down|up CODE`, `text ...`)
+  const startAndroidInput = (addr) => {
+    const i32 = new Int32Array(memory.buffer, addr, 4), cap = i32[2];
+    const push = (type, action, x, y, keycode, text) => {
+      const w = Atomics.load(i32, 0); if (w - Atomics.load(i32, 1) >= cap) return;
+      const at = addr + 16 + 96 * (w % cap), dv = new DataView(memory.buffer, at, 96);
+      dv.setInt32(0, type, true); dv.setInt32(4, action, true); dv.setFloat32(8, x, true); dv.setFloat32(12, y, true); dv.setInt32(16, keycode, true); dv.setInt32(20, 0, true);
+      const t = new Uint8Array(memory.buffer, at + 24, 64); t.fill(0); t.set(Buffer.from(text || '').subarray(0, 63));
+      Atomics.store(i32, 0, w + 1); Atomics.notify(i32, 0); net?.ring();
+    };
+    if (!env.SW_INPUT) return;
+    let done = 0;
+    setInterval(() => {
+      let all; try { all = fs.readFileSync(env.SW_INPUT, 'utf8'); } catch { return; }
+      const lines = all.split('\n'); const whole = all.endsWith('\n') ? lines.length - 1 : lines.length - 1;
+      for (; done < whole; done++) {
+        const w = lines[done].trim().split(/\s+/);
+        if (w[0] === 'tap') { push(1, 0, +w[1], +w[2]); push(1, 1, +w[1], +w[2]); }
+        else if (w[0] === 'touch') push(1, { down: 0, up: 1, move: 2 }[w[1]] ?? 2, +w[2], +w[3]);
+        else if (w[0] === 'key' && (w[1] === 'down' || w[1] === 'up')) push(2, w[1] === 'up' ? 1 : 0, 0, 0, +w[2]);
+        else if (w[0] === 'key') { push(2, 0, 0, 0, +w[1]); push(2, 1, 0, 0, +w[1]); }
+        else if (w[0] === 'text') push(3, 0, 0, 0, 0, lines[done].trim().slice(5));
+      }
+    }, 100).unref();
+  };
   // a machine's network (SW_NET=1; rt/microvm-x64/net.c): its frames through web/net-node.mjs, on this thread
   let net = null;
   const startNetwork = (ring) => { net = startNet(memory, ring, { log: env.SW_TRACE ? say : null }); };
@@ -90,6 +126,7 @@ if (isMainThread) {
     w.on('error', (e) => { console.error(e); process.exit(121); });
     w.on('message', async (m) => {
       if (m.console !== undefined) startConsole(m.console);
+      if (m.androidInput !== undefined) startAndroidInput(m.androidInput);
       if (m.net !== undefined) startNetwork(m.net);
       if (m.frame) net?.send(m.frame);
       if (m.fork) startProcess({ module: m.fork.module, memory: m.fork.memory, pid: m.fork.pid, mode: 'fork', tids: new Int32Array(new SharedArrayBuffer(4)).fill(1), args: [], env });
@@ -110,7 +147,7 @@ if (isMainThread) {
   const kinds = ['trap', 'instruction not lifted', 'import not implemented', 'indirect call to unknown code', 'image does not fit', 'fatal'];
   const u8 = () => new Uint8Array(memory.buffer);
   const dv = () => new DataView(memory.buffer);
-  const text = (p, n) => Buffer.from(memory.buffer, p, n).toString();
+  const text = (p, n) => Buffer.from(memory.buffer, p >>> 0, n >>> 0).toString();   // (addresses past 2 GiB come as negative i32s)
   const exit = (code) => { EXIT.postMessage(code); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); };
   const argv = ['app.wasm', ...args], envv = Object.entries(env).map(([k, v]) => `${k}=${v}`);
   const strings = (list, ptrs, buf) => { let p = buf; list.forEach((s, i) => { dv().setUint32(ptrs + 4 * i, p, true); const b = Buffer.from(s + '\0'); u8().set(b, p); p += b.length; }); return 0; };
@@ -122,7 +159,7 @@ if (isMainThread) {
     fd_write: (fd, iovs, n, written) => {
       let total = 0;
       for (let i = 0; i < n; i++) { const p = dv().getUint32(iovs + 8 * i, true), len = dv().getUint32(iovs + 8 * i + 4, true);
-        if (fd === 1 || fd === 2) fs.writeSync(fd, new Uint8Array(memory.buffer, p, len).slice()); total += len; }
+        if (fd === 1 || fd === 2) fs.writeSync(fd, new Uint8Array(memory.buffer, p >>> 0, len).slice()); total += len; }
       dv().setUint32(written, total, true); return fd === 1 || fd === 2 ? 0 : 8;
     },
     fd_read: (fd, iovs, n, read) => {
@@ -140,7 +177,7 @@ if (isMainThread) {
     proc_exit: (code) => exit(code),
     clock_time_get: (id, prec, out) => { const ns = id === 0 ? BigInt(Date.now()) * 1000000n : BigInt(Math.round(clock() * 1e6)); dv().setBigUint64(out, ns, true); return 0; },
     clock_res_get: (id, out) => { dv().setBigUint64(out, 1000n, true); return 0; },
-    random_get: (p, n) => { crypto.getRandomValues(new Uint8Array(memory.buffer, p, n).subarray(0)); return 0; },
+    random_get: (p, n) => { crypto.getRandomValues(new Uint8Array(memory.buffer, p >>> 0, n).subarray(0)); return 0; },
     sched_yield: () => 0,
     poll_oneoff: (subs, events, n, nevents) => {
       // only clock subscriptions (nanosleep): block this worker
@@ -178,7 +215,7 @@ if (isMainThread) {
   // SW_KEYS=<json>: [[ms, code, keyCode, down], ...] times in milliseconds on the virtual clock (SW_CLOCK)
   // (the same list tools/run-chrome.mjs sends the page). Applied to the input block just after each flip, for the next frame.
   const keyScript = env.SW_KEYS ? JSON.parse(env.SW_KEYS) : [];
-  let inputBlock = 0, held = new Map(), dumpRaw = null;
+  let inputBlock = 0, held = new Map(), dumpRaw = null, shotAt = 0;
   // SW_KEYS into the event ring as DirectInput scan codes (the page's DIK table, web/browser/main.js), the ones due by ms
   let win32Ring = 0, keysSent = 0;
   const dik = (code) => {
@@ -244,9 +281,11 @@ if (isMainThread) {
     },
     store_info: (i, name, cap) => { const f = store[i]; if (!f) return -1n; const b = Buffer.from(f.name + '\0'); if (b.length <= cap) u8().set(b, name); return BigInt(f.data.length); },
     store_read: (i, dst) => { u8().set(store[i].data, dst); },
-    store_save: (name, len, data, n) => { if (!saves) return; const p = savedPath(text(name, len)); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, new Uint8Array(memory.buffer, data, n)); },
+    store_save: (name, len, data, n) => { if (!saves) return; const p = savedPath(text(name, len)); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, new Uint8Array(memory.buffer, data >>> 0, n)); },
     store_remove: (name, len) => { if (saves) fs.rmSync(savedPath(text(name, len)), { force: true }); },
     frame_dump: (pixels, width, height, frame) => {
+      // SW_SHOT=<file.png>: the last frame presented, as a PNG (written at most every half second)
+      if (env.SW_SHOT && (!shotAt || performance.now() - shotAt > 500)) { shotAt = performance.now(); writePng(env.SW_SHOT, new Uint8Array(memory.buffer, Number(pixels) >>> 0, Number(width) * Number(height) * 4).slice(), Number(width), Number(height)); }
       if (!dumpRaw && env.SW_DUMP_RAW) dumpRaw = fs.openSync(env.SW_DUMP_RAW, 'w');
       if (dumpRaw) {
         const n = Number(width) * Number(height) * 4;
@@ -259,6 +298,9 @@ if (isMainThread) {
     input_open: (block) => { inputBlock = block >>> 0; applyKeys(0); }, // SW_KEYS writes here; otherwise readings stay empty
     // a Windows desktop app's ring of events (rt/input.c; its sessions come from SW_SESSION); a DOS game reads only this, so SW_KEYS goes here too
     win32_input_open: (ring) => { win32Ring = ring >>> 0; },
+    // a training run's lifted functions, as they first run (rt/cpu.h PROF_FN): SW_PROFILE=<file> gets their addresses
+    prof_fn: (m, n, at) => { if (env.SW_PROFILE) fs.appendFileSync(env.SW_PROFILE, `${text(m, n)} ${BigInt.asUintN(64, at).toString(16)}\n`); },
+    android_input_open: (ring) => parentPort.postMessage({ androidInput: ring >>> 0 }),   // rt/android-x64/host.c: SW_INPUT's events go there
     console_open: (ring) => parentPort.postMessage({ console: ring >>> 0 }), // a machine's console (rt/microvm-x64): the main thread writes standard input there
     // a machine's network (rt/microvm-x64/net.c): the main thread writes the frames for the guest there, and takes those it sends
     net_open: (ring) => parentPort.postMessage({ net: ring >>> 0 }),

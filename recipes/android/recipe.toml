@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The Android runtime's machine (docs/android.md): one Android process (ART, bionic and the framework's own
+# libraries, from Android 13's x86-64 system image) on Linux 6.18 lifted, with no Android system under it: the
+# services an app asks for are imitated in that process. Each program and library is lifted when it first runs in
+# Node. Work in progress: the folder is built by tools/android/build.sh, with the APK it is given on the disk.
+schema = 1
+name = "android"
+from = "base/android-x64:1"
+
+[about]
+display_name = "Android runtime"
+version = "13"
+revision = 1
+
+[[input]]
+id = "root"
+kind = "folder"
+file = "../../out/android-vm/root"
+built_by = "tools/android/build.sh"
+
+[[extract]]
+kind = "folder"
+input = "root"
+app = "/"
+
+[permissions]
+network = true
+
+[run]
+kernel = "/vmlinux"
+initrd = "/initramfs.cpio"
+cmdline = "console=ttyS0,115200 panic=-1 no_timer_check vdso=0 tsc=reliable 8250.nr_uarts=1 norandmaps quiet"
+
+[hints.pisco]
+split = 16

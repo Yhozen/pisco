@@ -15,13 +15,16 @@
 # machine give the same files.
 # Needs gcc, make, flex, bison, bc and libelf's headers (tools/setup-toolchain.sh kernel says which are missing),
 # and musl for busybox. Environment: JOBS (default: every CPU), LINUX_VERSION and LINUX_SHA256 (another release),
-# KERNEL_ONLY=1 (stop after the kernel).
+# KERNEL_ONLY=1 (stop after the kernel), LINUX_CONFIG_EXTRA (a second fragment on top of the first, as the Android
+# runtime's recipes/android/kernel.config: its kernel is then built apart, in that out dir).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); out=$(mkdir -p "${1:-$root/out/linux}" && cd "${1:-$root/out/linux}" && pwd)
 V=${LINUX_VERSION:-6.18.65}; SHA=${LINUX_SHA256:-c92606f956f09dc50b5a0e2af9e86763fce27ada1647de97f8d1ac8cfc95801d}
 JOBS=${JOBS:-$(nproc)}
 for t in gcc make flex bison bc; do command -v $t > /dev/null || { echo "build-linux.sh: $t is missing (tools/setup-toolchain.sh kernel)" >&2; exit 2; }; done
 src=$out/build/linux-$V; obj=$out/build/obj-$V
+# another out dir builds from the source out/linux has already unpacked
+[ -f "$src/Makefile" ] || [ ! -f "$root/out/linux/build/linux-$V/Makefile" ] || src=$root/out/linux/build/linux-$V
 if [ ! -f "$src/Makefile" ]; then
   f=$out/src/linux-$V.tar.xz; mkdir -p "$out/src" "$out/build"
   [ -f "$f" ] || { curl -fsSL -o "$f.part" "https://cdn.kernel.org/pub/linux/kernel/v${V%%.*}.x/linux-$V.tar.xz"; echo "$SHA  $f.part" | sha256sum -c --quiet; mv "$f.part" "$f"; }
@@ -29,7 +32,8 @@ if [ ! -f "$src/Makefile" ]; then
 fi
 export KBUILD_BUILD_TIMESTAMP='Thu Jan  1 00:00:00 UTC 1970' KBUILD_BUILD_USER=pisco KBUILD_BUILD_HOST=pisco KBUILD_BUILD_VERSION=1 SOURCE_DATE_EPOCH=0
 mk() { make -C "$src" O="$obj" ARCH=x86_64 "$@"; }
-want=$root/recipes/linux/kernel.config
+want=$root/recipes/linux/kernel.config; extra=${LINUX_CONFIG_EXTRA:-}
+if [ -n "$extra" ]; then obj=$out/build/obj-$V-$(basename "$(dirname "$extra")"); cat "$want" "$extra" > "$out/kernel.config"; want=$out/kernel.config; fi
 if [ ! -f "$obj/.config" ] || [ "$want" -nt "$obj/.config" ]; then
   mkdir -p "$obj"; mk tinyconfig > "$out/config.log" 2>&1
   (cd "$obj" && "$src/scripts/kconfig/merge_config.sh" -m -O . .config "$want" >> "$out/config.log" 2>&1)

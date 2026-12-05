@@ -82,6 +82,9 @@ static void access(Cpu *c, TlbEntry *t, u64 a, unsigned n, u64 ip, void *buf, in
     if (r & 0x8000) rt_fatal("machine: a non-canonical address 0x%llx at 0x%llx", a, ip);
     if (tries > 8) rt_fatal("machine: the page fault at 0x%llx (address 0x%llx) does not go away", ip, a);
     mc.cr2 = a;
+    // SW_FAULT_ADDR=<hex>: the instruction of a page fault at that address, said (a process's SIGSEGV, found again)
+    static u64 watch = ~0ull; if (watch == ~0ull) { const char *e = getenv("SW_FAULT_ADDR"); watch = e ? strtoull(e, 0, 16) : 0; }
+    if (watch && a == watch) rt_log("machine: a page fault at 0x%llx, address 0x%llx (%s, %s)", ip, a, write ? "a write" : "a read", user ? "user" : "kernel");
     cpu_deliver(c, 14, 1, (u32)r, ip, ip);
   }
 }

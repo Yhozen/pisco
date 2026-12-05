@@ -112,3 +112,7 @@ void run_level(Cpu *c, Level *l, u64 pc) __attribute__((noreturn));
 void machine_programs_forget(void);   // the address space changed: which program runs is found again
 void machine_calls_forget(void);     // the code at an address may have changed: indirect calls' targets are found again
 extern const u64 rt_machine_entry, rt_machine_pgt;
+// the current process's memory, for a device of another runtime's (rt/android-x64): 1 when all of it was there.
+// A page not mapped yet is not faulted in for a write (the device's caller has touched its buffers)
+int machine_user_read(Cpu *c, u64 va, void *out, unsigned n);
+int machine_user_write(Cpu *c, u64 va, const void *in, unsigned n);
