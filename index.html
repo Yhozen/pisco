@@ -16,6 +16,17 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>a machine's state in a file, in Node <span class="d">2026-12-05</span><span class="tag">PR #155</span></h3>
+<p><code>SW_STATE=&lt;file&gt;</code> keeps a lifted Linux in one AgentFS file
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/linux.md#what-it-took-k15-the-machines-state-in-a-file-node">docs/linux.md</a>).
+The first piece of the state research back on <code>main</code>, Node only.</p>
+<ul>
+<li><b>Ctrl-] keeps the machine in the file</b>, and the next run goes on from it: a shell's files, variables and a counter in the background went on in another process.</li>
+<li><b>Autosaves copy only what changed</b>: after the first (131.8 ms), the machine waited 2.6 to 20.0 ms.</li>
+<li><b>A 9P share</b>: <code>SW_9P=&lt;folder&gt;</code> mounts that folder of the file in the guest. A loop writing to it went on across a snapshot, its lines in order.</li>
+<li><b>Off means off</b>: without <code>SW_STATE</code> or <code>SW_9P</code>, Node loads none of it (<code>tests/run.sh microvm</code> checks it).</li>
+</ul>
+
 <h3>a machine's state as one file (research) <span class="d">2026-12-05</span><span class="tag">PR #152</span></h3>
 <p>Can a running app be one file that goes on wherever it is opened? A stack of pull requests (#85 to #90) tried it on
 the lifted Linux and measured it (<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/state-as-a-file.md">docs/research/state-as-a-file.md</a>).</p>
