@@ -124,6 +124,13 @@ void (*rt_resolve(struct Cpu *c, u64 t))(struct Cpu *);   // the lifted function
   if (__builtin_expect(e_->rtag == ((a_ + (n) - 1) >> 12) + 1, 1)) v_ = *(T *)(uptr)((u32)a_ + e_->add); else mmu_read(c, tlb_, a_, (n), ip_, &v_); v_; })
 #define MWR(T, n, a, v) ({ u64 a_ = (u64)(a); T w_ = (v); TlbEntry *e_ = &tlb_[(a_ >> 12) & 4095]; \
   if (__builtin_expect(e_->wtag == ((a_ + (n) - 1) >> 12) + 1, 1)) *(T *)(uptr)((u32)a_ + e_->add) = w_; else mmu_write(c, tlb_, a_, (n), ip_, &w_); (void)0; })
+#ifdef GUEST_SLOW_MEM
+// (a program lifted to run at once, tools/tabc-pisco's shallow lift: each access a call, far less code to compile)
+#undef MR
+#undef MWR
+#define MR(T, n, a) ({ T v_; mmu_read(c, tlb_, (u64)(a), (n), ip_, &v_); v_; })
+#define MWR(T, n, a, v) ({ T w_ = (v); mmu_write(c, tlb_, (u64)(a), (n), ip_, &w_); (void)0; })
+#endif
 #undef GP
 #undef M8
 #undef M16

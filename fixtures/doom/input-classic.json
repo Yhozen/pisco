@@ -1,0 +1,13 @@
+{ "schema": 1, "app": "doom", "about": "tests/gfx/doominput.sh: Doom's classic controls on E1M1, each act after a pause. With SW_CLOCK=28571 a frame is a tic.",
+  "steps": [
+    {"wait": 3000}, {"shot": "ctrl-left"}, {"key": "Control_L", "ms": 150},
+    {"wait": 1500}, {"shot": "ctrl-right"}, {"key": "Control_R", "ms": 150},
+    {"wait": 1500}, {"shot": "ctrl-held"}, {"key": "Control_L", "down": true}, {"wait": 2000}, {"shot": "ctrl-released"}, {"key": "Control_L", "down": false},
+    {"wait": 1500}, {"shot": "click"}, {"click": "left", "ms": 150},
+    {"wait": 1500}, {"shot": "mouse-held"}, {"button": "left", "down": true}, {"wait": 1500}, {"shot": "mouse-released"}, {"button": "left", "down": false},
+    {"wait": 1500}, {"shot": "turn-right"}, {"move": [600, 0], "ms": 500},
+    {"wait": 1000}, {"shot": "turn-left"}, {"move": [-300, 0], "ms": 500},
+    {"wait": 1000}, {"shot": "move-fire"}, {"key": "up", "down": true}, {"key": "Control_L", "down": true}, {"wait": 1200}, {"key": "up", "down": false}, {"key": "Control_L", "down": false},
+    {"wait": 1500}, {"shot": "w"}, {"key": "w", "ms": 1000},
+    {"wait": 1000}, {"shot": "end"}
+  ] }

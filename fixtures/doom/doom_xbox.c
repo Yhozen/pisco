@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Doom (doomgeneric, GPL-2.0) as a console app: the platform layer of doomgeneric written against the console's
 // interfaces — D3D12.X (D3D12XboxCreateDevice, display back buffers, the frame clock, PresentX), GameInput
-// (keyboard and gamepad), XAudio2 (sound effects) and XGameRuntime (a user, the save folder).
+// (keyboard, mouse and gamepad), XAudio2 (sound effects) and XGameRuntime (a user, the save folder).
 // The structure (device, queue, a texture the frame is copied into, a fullscreen pass, PresentX) follows
 // OpenScarlett's tests/scarlett_game/scarlett_platform.cpp (MIT, github.com/californiaAlmonds/OpenScarlett);
 // no code is taken from it.
@@ -20,6 +20,9 @@
 #include "z_zone.h"
 #include "vs_blit.h"
 #include "ps_blit.h"
+#include "probe.h"
+#include "d_event.h"
+#include "m_controls.h"
 
 __declspec(dllimport) void __stdcall Sleep(uint32_t ms);
 __declspec(dllimport) int __stdcall QueryPerformanceCounter(int64_t *v);
@@ -124,6 +127,7 @@ void DG_DrawFrame(void) {
   int f = frame;
   if (hash_frames) printf("frame %u %08x\n", frames_drawn, frame_hash(DG_ScreenBuffer));
   dump(frames_drawn, DG_ScreenBuffer);
+  probe_frame(frames_drawn);
   frames_drawn++;
   wait_fence(frame_fence[f]);
   uint64_t token = 0;
@@ -173,8 +177,14 @@ void DG_SleepMs(uint32_t ms) { if (hash_frames) virtual_ms += ms; else Sleep(ms)
 void DG_SetWindowTitle(const char *title) { (void)title; }
 void DG_Init(void) {}
 
-// ---- input: GameInput's keyboard and gamepad, turned into Doom key events ----
+// ---- input: GameInput's keyboard, mouse and gamepad, turned into Doom's events ----
+// Keys go to Doom as doomgeneric's key codes (doomkeys.h); which key does what is Doom's (m_controls.c), so the
+// gamepad presses whatever key is bound to the action now. The mouse goes as Doom's own mouse event (ev_mouse:
+// buttons, then motion), with Chocolate Doom's acceleration. -modern binds W S A D, E and the mouse's turn the way
+// later games do (the classic keys stay as id's: arrows, Ctrl, Space, Shift, Alt).
+// -probe prints each event at the DG_GetKey call that gives it (probe.h), for doom_native.c to give the same.
 static void *gameinput;
+static int modern, getkey_calls;
 static unsigned char events[256][2]; static unsigned ev_head, ev_tail;
 static void push_key(int pressed, unsigned char key) { if (ev_head - ev_tail < 256) { events[ev_head % 256][0] = (unsigned char)pressed; events[ev_head % 256][1] = key; ev_head++; } }
 static unsigned char doom_key(uint8_t vk) {
@@ -191,7 +201,33 @@ static unsigned char doom_key(uint8_t vk) {
     return 0;
   }
 }
-static unsigned char held[256], held_pad[16];
+static void modern_controls(void) {
+  key_up = 'w'; key_down = 's'; key_strafeleft = 'a'; key_straferight = 'd'; key_use = 'e';
+}
+// the mouse: Chocolate Doom's acceleration (i_video.c), and the motion Doom has not used yet given again with the new
+// (G_Responder keeps only the last event's motion; G_BuildTiccmd zeroes mousex and mousey once it used them)
+extern float mouse_acceleration; extern int mouse_threshold; extern int mousex, mousey;
+static int accelerate(int v) { if (v < 0) return -accelerate(-v); return v > mouse_threshold ? (int)((v - mouse_threshold) * mouse_acceleration + mouse_threshold) : v; }
+static int64_t mouse_x, mouse_y; static int mouse_seen, mouse_buttons, motion_x, motion_y;
+static void poll_mouse(void) {
+  void *r = NULL;
+  if (VCALL(gameinput, GI_GetCurrentReading, HRESULT (*)(void *, uint32_t, void *, void **), GameInputKindMouse, NULL, &r) != 0 || !r) return;
+  GameInputMouseState m; memset(&m, 0, sizeof m);
+  int ok = VCALL(r, GIR_GetMouseState, int (*)(void *, GameInputMouseState *), &m);
+  VCALL(r, GIR_Release, uint32_t (*)(void *));
+  if (!ok) return;
+  if (!mouse_seen) { mouse_seen = 1; mouse_x = m.positionX; mouse_y = m.positionY; }
+  int dx = (int)(m.positionX - mouse_x), dy = (int)(m.positionY - mouse_y), b = (int)(m.buttons & 7);
+  mouse_x = m.positionX; mouse_y = m.positionY;
+  if (!dx && !dy && b == mouse_buttons) return;
+  if (!mousex && !mousey) motion_x = motion_y = 0;
+  motion_x += accelerate(dx); if (!modern) motion_y += -accelerate(dy);   // Doom's buttons: 1 fire, 2 strafe, 4 forward, as GameInput's
+  mouse_buttons = b;
+  event_t e = {ev_mouse, b, motion_x, motion_y, 0};
+  if (probe_on) printf("input %d mouse %d %d %d\n", getkey_calls, b, motion_x, motion_y);
+  D_PostEvent(&e);
+}
+static unsigned char held[256];
 static void poll_input(void) {
   if (!gameinput) return;
   unsigned char now[256] = {0};
@@ -207,28 +243,34 @@ static void poll_input(void) {
     GameInputGamepadState g; memset(&g, 0, sizeof g);
     if (VCALL(r, GIR_GetGamepadState, int (*)(void *, GameInputGamepadState *), &g)) {
       uint32_t b = g.buttons;
-      if (b & GP_Up || g.leftThumbstickY > 0.4f) now[KEY_UPARROW] = 1;
-      if (b & GP_Down || g.leftThumbstickY < -0.4f) now[KEY_DOWNARROW] = 1;
-      if (b & GP_Left || g.rightThumbstickX < -0.4f) now[KEY_LEFTARROW] = 1;
-      if (b & GP_Right || g.rightThumbstickX > 0.4f) now[KEY_RIGHTARROW] = 1;
-      if (g.leftThumbstickX < -0.4f || b & GP_LB) now[KEY_STRAFE_L] = 1;
-      if (g.leftThumbstickX > 0.4f || b & GP_RB) now[KEY_STRAFE_R] = 1;
-      if (b & GP_A) { now[KEY_USE] = 1; now[KEY_ENTER] = 1; }
-      if (b & GP_B || g.rightTrigger > 0.3f) now[KEY_FIRE] = 1;
-      if (b & GP_X) now[KEY_RSHIFT] = 1;
+      // the actions, by what is bound to them now; the d-pad and A also as the menus' keys
+      if (b & GP_Up || g.leftThumbstickY > 0.4f) now[key_up & 255] = now[key_menu_up & 255] = 1;
+      if (b & GP_Down || g.leftThumbstickY < -0.4f) now[key_down & 255] = now[key_menu_down & 255] = 1;
+      if (b & GP_Left || g.rightThumbstickX < -0.4f) now[key_left & 255] = now[key_menu_left & 255] = 1;
+      if (b & GP_Right || g.rightThumbstickX > 0.4f) now[key_right & 255] = now[key_menu_right & 255] = 1;
+      if (g.leftThumbstickX < -0.4f || b & GP_LB) now[key_strafeleft & 255] = 1;
+      if (g.leftThumbstickX > 0.4f || b & GP_RB) now[key_straferight & 255] = 1;
+      if (b & GP_A) now[key_use & 255] = now[key_menu_forward & 255] = 1;
+      if (b & GP_B || g.rightTrigger > 0.3f) now[key_fire & 255] = 1;
+      if (b & GP_X) now[key_speed & 255] = 1;
       if (b & GP_Y) now['y'] = 1;
-      if (b & GP_Menu) now[KEY_ESCAPE] = 1;
-      if (b & GP_View) now[KEY_TAB] = 1;
+      if (b & GP_Menu) now[key_menu_activate & 255] = 1;
+      if (b & GP_View) now[key_map_toggle & 255] = 1;
     }
     VCALL(r, GIR_Release, uint32_t (*)(void *));
   }
   for (int k = 1; k < 256; k++) if (now[k] != held[k]) { push_key(now[k], (unsigned char)k); held[k] = now[k]; }
-  (void)held_pad;
 }
+// I_GetEvent (i_input.c) calls this until it answers 0, or once more after a release; the mouse is read once a round,
+// so that the motion of one round reaches Doom before the next round's (D_ProcessEvents runs between them)
+static int round_start = 1;
 int DG_GetKey(int *pressed, unsigned char *key) {
+  getkey_calls++;
+  if (round_start && gameinput) { round_start = 0; poll_mouse(); }
   if (ev_head == ev_tail) poll_input();
-  if (ev_head == ev_tail) return 0;
+  if (ev_head == ev_tail) { round_start = 1; return 0; }
   *pressed = events[ev_tail % 256][0]; *key = events[ev_tail % 256][1]; ev_tail++;
+  if (probe_on) printf("input %d key %d %d\n", getkey_calls, *pressed, *key);
   return 1;
 }
 
@@ -258,6 +300,7 @@ static void set_params(int ch, int vol, int sep) {
 }
 static void Snd_UpdateSoundParams(int ch, int vol, int sep) { if (ch >= 0 && ch < 16 && voices[ch]) set_params(ch, vol, sep); }
 static int Snd_StartSound(sfxinfo_t *s, int ch, int vol, int sep) {
+  if (probe_on) printf("sound %u %s\n", frames_drawn, s->name);
   if (ch < 0 || ch >= 16 || !voices[ch]) return -1;
   int lump = s->lumpnum; if (lump < 0) lump = Snd_GetSfxLumpNum(s);
   const uint8_t *d = W_CacheLumpNum(lump, PU_STATIC); int len = W_LumpLength(lump);
@@ -302,7 +345,8 @@ static void wait_async(XAsyncBlock *b) { while (XAsyncGetStatus(b, 0) == (HRESUL
 int main(int argc, char **argv) {
   setvbuf(stdout, NULL, _IONBF, 0);
   for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "-hashframes")) hash_frames = 1;
-  dump_args(argc, argv);
+  dump_args(argc, argv); probe_args(argc, argv);
+  for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "-modern")) modern = 1;
   QueryPerformanceFrequency(&qpf); QueryPerformanceCounter(&qpc0);
   check(XGameRuntimeInitialize(), "XGameRuntimeInitialize");
   XAsyncBlock ab; memset(&ab, 0, sizeof ab); void *user = NULL;
@@ -323,5 +367,6 @@ int main(int argc, char **argv) {
   if (!has_iwad) { args[n++] = "-iwad"; args[n++] = "G:\\freedoom1.wad"; }
   args[n] = NULL;
   doomgeneric_Create(n, args);
+  if (modern) modern_controls();   // after Doom set its defaults
   for (;;) doomgeneric_Tick();
 }

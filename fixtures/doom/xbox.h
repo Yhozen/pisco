@@ -74,9 +74,13 @@ enum { ALLOC_Reset = 8, FENCE_GetCompletedValue = 8, FENCE_SetEventOnCompletion 
 __declspec(dllimport) HRESULT D3D12XboxCreateDevice(void *adapter, const D3D12XBOX_CREATE_DEVICE_PARAMETERS *params, const GUID *riid, void **device);
 
 // ---- GameInput ----
-enum { GI_GetCurrentReading = 4, GIR_Release = 2, GIR_GetKeyState = 15, GIR_GetGamepadState = 22 };
+enum { GI_GetCurrentReading = 4, GIR_Release = 2, GIR_GetKeyState = 15, GIR_GetMouseState = 16, GIR_GetGamepadState = 22 };
 #define GameInputKindKeyboard 0x10
+#define GameInputKindMouse 0x20
 #define GameInputKindGamepad 0x40000
+// v0: positions are the sum of every motion since the mouse was connected (a reading minus the one before is the motion)
+typedef struct { uint32_t buttons; int64_t positionX, positionY, wheelX, wheelY; } GameInputMouseState;
+enum { GIM_Left = 1, GIM_Right = 2, GIM_Middle = 4 };
 typedef struct { uint32_t scanCode, codePoint; uint8_t virtualKey; uint8_t isDeadKey; uint8_t pad[2]; } GameInputKeyState;
 typedef struct { uint32_t buttons; float leftTrigger, rightTrigger, leftThumbstickX, leftThumbstickY, rightThumbstickX, rightThumbstickY; } GameInputGamepadState;
 enum { GP_Menu = 1, GP_View = 2, GP_A = 4, GP_B = 8, GP_X = 0x10, GP_Y = 0x20, GP_Up = 0x40, GP_Down = 0x80, GP_Left = 0x100, GP_Right = 0x200, GP_LB = 0x400, GP_RB = 0x800 };

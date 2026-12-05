@@ -18,9 +18,6 @@ controls = [
   ["Arrows", "the right stick"],
   ["Enter", "the next scene"],
 ]
-base = "base/ps5:1"
-state = "Its three scenes, the pad and the music, in Node and Chrome (docs/ps5.md)."
-why = "No recipe yet: the PS5 runtime's images are not made by pisco build yet (tools/build-ps5-raymarch.sh)."
 
 [get.release]
 how = "Its author's v1.4 release"

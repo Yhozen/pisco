@@ -28,7 +28,7 @@ schema 1, and none is removed or changes its meaning. `pisco` 0.2.0 reads `schem
 | `pisco` | the version of the `pisco` that wrote it; the images it names are that version's |
 | `images` | where the official images are (`<images>/<app>:<pisco>`) |
 | `apps` | one entry per app, below |
-| `without_recipe` | added: apps that run but have no recipe yet (Daggerfall, the PS5 demo, Stockfish): each a [listing](#listings), with `app`, `base`, `platform`, `state` (how far it runs), `why` (why there is no recipe) and `needs_gpu`. `pisco install` cannot install them, so they are not in `apps` |
+| `without_recipe` | added: apps that run but have no recipe yet (none today: Daggerfall, the PS5 demo and Stockfish have recipes now): each a [listing](#listings), with `app`, `base`, `platform`, `state` (how far it runs), `why` (why there is no recipe) and `needs_gpu`. `pisco install` cannot install them, so they are not in `apps` |
 
 Each app:
 

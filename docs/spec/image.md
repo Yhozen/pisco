@@ -114,10 +114,10 @@ A JSON document, written with sorted keys and no white space, that depends only 
 | `schema` | 1 |
 | `name` | the app's name, the recipe's `name` |
 | `about` | the recipe's `[about]`: `display_name`, `version`, `revision` (each may be null) |
-| `platform` | the base's platform: `windows-x86`, `windows-x64`, `xbox-series`, `linux-x64`, `microvm-x64`, `ps5`, `atari-2600`, `atari-800xl` |
+| `platform` | the base's platform: `windows-x86`, `windows-x64`, `xbox-series`, `linux-x64`, `microvm-x64`, `ps5`, `dos`, `atari-2600`, `atari-800xl` |
 | `base` | `base/<name>:<version>` |
 | `architecture` | OCI's name of the CPU: `386`, `amd64`, `6502` (not OCI's: the Atari 2600's and 800XL's CPU) |
-| `os` | the system the base imitates: `windows`, `linux`, `microvm`, `ps5`, `atari2600`, `atari800xl` |
+| `os` | the system the base imitates: `windows`, `linux`, `microvm`, `ps5`, `dos`, `atari2600`, `atari800xl` |
 | `abi` | the host interface the modules are built for: `pisco.host/0` ([host.md](host.md)) |
 | `run` | `exe` (for the machine: the kernel), `args`, and the platform's own: `display`; `initrd`, `cmdline` |
 | `libraries` | the libraries the recipe names |

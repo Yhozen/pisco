@@ -51,13 +51,22 @@ enum { X_TAG = 13, X_FLAGS = 25, X_FP = 26, X_X87 = 27, X_GS = 28, X_PEND = 29, 
 // x30, sp and pc), fork copies them, exec clears them: so the tag says which CPU a task runs on. x[30]: the address a
 // pending system call returns to (a restart backs pc up by 4 from it).
 #define X64_TAG 0x5049534358363400ull
+// The red zone: x86-64 code may keep data in the 128 bytes below RSP (a leaf function's locals: zlib's inflate_fast),
+// and arm64's kernel puts a signal's frame right below the sp it has. So while a task is out of lifted code its sp
+// is kept 128 bytes lower (RZ in the tag says so; a signal frame, sigreturn and fork carry both): a signal no longer
+// writes over what the interrupted code had there (Xorg's SIGALRM every 20 ms broke inflate: fonts that would not
+// load). Not across rt_sigreturn, whose frame the kernel reads at sp, nor clone or clone3, whose child the kernel
+// gives the stack asked for.
+#define RZ 1ull
+#define RED_ZONE 128
 
 typedef struct Ctx {
   Cpu cpu; jmp_buf exit, root; volatile u64 root_pc, exit_rip; volatile u32 exit_ev;
   struct kw_cpu *kc; struct kw_regs *kr; u64 rflags; int budget_polls; int depth; int live_flags;
 } Ctx;
 static Ctx *cur;
-static const ProgramDef *progs[64]; static unsigned n_progs;
+enum { MAX_PROGS = 1024 };   // (a desktop maps more than 64: Xorg, its modules, the X libraries, each client)
+static const ProgramDef *progs[MAX_PROGS]; static unsigned n_progs;
 
 static void logf_(const char *fmt, ...) { char b[512]; va_list ap; va_start(ap, fmt); int n = vsnprintf(b, sizeof b, fmt, ap); va_end(ap); if (n > (int)sizeof b - 1) n = sizeof b - 1; host_log(b, (u32)n); }
 static int trace;
@@ -68,7 +77,7 @@ static u64 st_unwound, st_runs, st_syscalls, st_polls_out, st_misses, st_faults_
 
 static void load(Cpu *c, const struct kw_regs *k) {
   memset(c, 0, sizeof *c);
-  for (int i = 0; i < 16; i++) c->r[i] = i == RSP ? k->sp : k->x[XR(i)];
+  for (int i = 0; i < 16; i++) c->r[i] = i == RSP ? k->sp + (k->x[X_TAG] & RZ ? RED_ZONE : 0) : k->x[XR(i)];
   memcpy(c->x, k->v, 16 * 16);
   for (int i = 0; i < 8; i++) memcpy(&c->st[i], k->v[16 + i], 16);
   memcpy(c->mm, k->v[24], 64);
@@ -78,7 +87,8 @@ static void load(Cpu *c, const struct kw_regs *k) {
 }
 static void store(const Cpu *c, struct kw_regs *k, u64 rip, u64 rflags) {
   for (int i = 0; i < 16; i++) if (i != RSP) k->x[XR(i)] = c->r[i];
-  k->sp = c->r[RSP]; k->pc = MARK | rip;
+  int exact = k->x[X_PEND] == 15 + 1 || k->x[X_PEND] == 56 + 1 || k->x[X_PEND] == 435 + 1;   // rt_sigreturn, clone, clone3
+  k->sp = c->r[RSP] - (exact ? 0 : RED_ZONE); k->x[X_TAG] = exact ? X64_TAG : X64_TAG | RZ; k->pc = MARK | rip;
   memcpy(k->v, c->x, 16 * 16);
   for (int i = 0; i < 8; i++) memcpy(k->v[16 + i], &c->st[i], 16);
   memcpy(k->v[24], c->mm, 64);
@@ -154,7 +164,8 @@ static u64 rd64(Cpu *c, u64 a) { u64 v; mmu_read(c, mmu_u, a, 8, a, &v); return 
 // the one whose code page at the address that runs hashes as its file's (rt/microvm-x64/run.c). Found again after
 // each change of address space. A program no module holds is rebuilt from memory and handed to the host
 // (program_image), which lifts it (Node) or has it lifted already (the page), and registers it.
-IMPORT("host", "program_image") int host_program_image(u32 image, u32 len, u32 fns, u32 n_fns);
+// (wait 0: a program the host has not lifted yet is lifted in the background, and the answer is -1 at once)
+IMPORT("host", "program_image") int host_program_image(u32 image, u32 len, u32 fns, u32 n_fns, u32 wait);
 static u64 calls_gen = 1;   // the generation of identities: a program registered, a flush of all or of code, a fork
 static void programs_forget(void) { prog_cur = 0; calls_gen++; }
 static int code_in(u64 a, u64 b) { for (unsigned i = 0; i < n_progs; i++) if (a < progs[i]->hi && b > progs[i]->lo) return 1; return 0; }
@@ -167,8 +178,22 @@ static u64 prog_cur_gen, prog_cur_pgd;
 typedef struct { uptr frame; u64 page, sample; const ProgramDef *p; } FrameSlot;
 static FrameSlot frames[4096];
 static u64 sample_of(const u8 *b) { u64 h = 0xcbf29ce484222325ull; for (int k = 0; k < 16; k++) { u64 w; memcpy(&w, b + 256 * k + 8 * k, 8); h = (h ^ w) * 0x100000001b3ull; } return h; }
+static int same_code(const ProgramDef *a, const ProgramDef *b) {
+  return a->lo == b->lo && a->hi == b->hi && a->pages == b->pages && !memcmp(a->page_hashes, b->page_hashes, 8 * b->pages);
+}
 EXPORT("rt_program_register") void rt_program_register(const ProgramDef *p) {
-  if (n_progs < 64) progs[n_progs++] = p; else logf_("pisco: more than 64 programs");
+  // The same code at the same place can have several programs: shallow ones (named s_..., a few functions lifted in
+  // seconds for a task that waits), side by side, and the whole one, which takes the place of all of them (and of a
+  // whole one before it: a program lifted again with an entry it missed). The frames known go.
+  int shallow = p->name[0] == 's', placed = 0;
+  for (unsigned i = 0; i < n_progs; i++) {
+    if (!same_code(progs[i], p)) continue;
+    if (shallow ? !strcmp(progs[i]->name, p->name) : !placed) { progs[i] = p; placed = 1; }
+    else if (!shallow) progs[i--] = progs[--n_progs];   // (a shallow one, or a second: gone)
+  }
+  memset(frames, 0, sizeof frames); programs_forget();
+  if (placed) return;
+  if (n_progs < MAX_PROGS) progs[n_progs++] = p; else logf_("pisco: more than %d programs", MAX_PROGS);
   programs_forget();
   if (trace) logf_("pisco: program %s registered (0x%llx to 0x%llx, %u functions, %u resume points)", p->name, p->lo, p->hi, p->fn_count, p->resume_count);
 }
@@ -196,7 +221,9 @@ static u64 off_of(const u8 *ph, unsigned phnum, u64 va) {
     if (t == 1 && va >= v && va < v + fs) return off + (va - v); }
   return ~0ull;
 }
-enum { MAX_FNS = 16384 };
+// (libLLVM exports 35696 functions; the last slot is always the address a task waits at, which the page lifts
+// shallow: with the list full and that address dropped, it lifted an export instead, and the task met no function)
+enum { MAX_FNS = 1 << 17 };
 static u64 fns[MAX_FNS]; static unsigned n_fns;
 static void dynamic_functions(const u8 *img, u64 size, const u8 *ph, unsigned phnum, u64 bias, u64 symtab, u64 strtab) {
   u64 so = symtab ? off_of(ph, phnum, symtab) : ~0ull; if (so == ~0ull || strtab <= symtab) return;
@@ -215,6 +242,20 @@ static void relocate(u8 *img, u64 size, const u8 *ph, unsigned phnum, u64 bias, 
     if (tag == 23) jmprel = v; if (tag == 2) pltsz = v; if (tag == 6) symtab = v; if (tag == 5) strtab = v;
     if ((tag == 12 || tag == 13) && v && n_fns < MAX_FNS) fns[n_fns++] = bias + v; }   // DT_INIT, DT_FINI: the loader calls them
   dynamic_functions(img, size, ph, phnum, bias, symtab, strtab);
+  if (apply == 2) {
+    // a library, read from memory after the loader relocated it: its image made the same in every program (what
+    // its own base gives is kept, what another module gives is zeroed: a symbol's address, a TLS offset), so that
+    // the library is lifted once for every program that maps it at its address (lib_address)
+    for (int t = 0; t < 2; t++) {
+      u64 o = t ? (jmprel ? off_of(ph, phnum, jmprel) : ~0ull) : (rela ? off_of(ph, phnum, rela) : ~0ull), n = t ? pltsz : relasz;
+      for (u64 k = 0; o != ~0ull && k + 24 <= n && o + k + 24 <= size; k += 24) {
+        u64 where, info, add, val; memcpy(&where, img + o + k, 8); memcpy(&info, img + o + k + 8, 8); memcpy(&add, img + o + k + 16, 8);
+        u64 w = off_of(ph, phnum, where); if (w == ~0ull || w + 8 > size) continue;
+        val = (u32)info == 8 ? bias + add : 0; memcpy(img + w, &val, 8);
+      }
+    }
+    return;
+  }
   if (!apply) return;
   u64 so = symtab ? off_of(ph, phnum, symtab) : ~0ull;
   for (int t = 0; t < 2; t++) {
@@ -257,8 +298,9 @@ static u64 image_below(Cpu *c, u64 pc, u8 h[64], u8 *ph, u64 *phnum) {
   }
   return ~0ull;
 }
+static u64 aux_sp;   // (0: the task's RSP; a prefetch reads the first stack instead)
 static int auxv(Cpu *c, u64 *aphdr, u64 *aphnum, u64 *entry, u64 *ibase) {
-  u64 sp = R[RSP], argc, v;
+  u64 sp = aux_sp ? aux_sp : R[RSP], argc, v;
   if (!user_read(c, sp, &argc, 8, 0) || argc > 4096) return 0;
   u64 at = sp + 8 * (argc + 2);
   for (int k = 0; k < 4096; k++, at += 8) { if (!user_read(c, at, &v, 8, 0)) return 0; if (!v) break; }
@@ -268,7 +310,112 @@ static int auxv(Cpu *c, u64 *aphdr, u64 *aphnum, u64 *entry, u64 *ibase) {
   }
   return 0;
 }
-static u64 st_asked;
+static u64 st_asked, st_first_tier;
+// ---- the first tier: a program not lifted yet runs at once on qemu-user, and is lifted on the host meanwhile ----
+// A task that has only loaded so far (mapped, opened and read files: what a second start does again) and meets code
+// no lifted program holds is started again, the same program with the same arguments and environment, on
+// qemu-x86_64 (an aarch64 program, beside x86load: /.pisco in the container); the host lifts what it met in the
+// background, and the next run is lifted. A task that has done more waits for the lift, as before.
+// v[31][0]: 1 while the task is clean (2: it was sent to qemu-user and that failed); v[31][1]: its first stack.
+#define CLEAN(k) ((k)->v[31][0])
+#define FIRST_SP(k) ((k)->v[31][1])
+static int lift_pending;   // the host's -1: lifting it in the background
+static int relift_ask;     // ask_host for a miss in a registered program (wait 4): lifted again with the address
+static u64 relift_pc;      // the miss asked about (once a wake: a second answer of 1 that still misses is fatal)
+static u64 asked_pc;       // (one question per address: program_at asks again only elsewhere)
+// the system calls a program's loading makes, which a second start makes again (x86-64 numbers)
+static int harmless(u64 nr, u64 a0, u64 a1) {
+  switch (nr) {
+  case 0: case 17: return a0 != 0;            // read, pread64: not from standard input
+  case 16: return a1 == 0x5401 || a1 == 0x5413;   // ioctl: TCGETS, TIOCGWINSZ
+  case 2: case 257: case 3: case 4: case 5: case 6: case 262: case 8: case 9: case 10: case 11: case 12: case 13: case 14:
+  case 21: case 39: case 63: case 72: case 79: case 89: case 96: case 97: case 99: case 102: case 104: case 107: case 108:
+  case 110: case 137: case 158: case 186: case 201: case 204: case 218: case 228: case 273: case 302: case 318: case 334:
+  case 267: case 269: case 332: case 439:
+    return 1;
+  }
+  return 0;
+}
+static int ask_host(Cpu *c, u64 pc);
+// what else this run has mapped, lifted on the host too (no wait): the program, its loader, and each library musl's
+// loader has mapped (r_debug's link_map, which the program's DT_DEBUG points at), so that the next run meets them lifted
+static void prefetch(Cpu *c, u64 sp0) {
+  u64 aphdr = 0, aphnum = 0, entry = 0, ibase = 0, sv_asked = asked_pc;
+  aux_sp = sp0;
+  if (auxv(c, &aphdr, &aphnum, &entry, &ibase)) {
+    if (entry) ask_host(c, entry);
+    u8 h[64];
+    // (not the loader: it has run, and its memory is not the image met at its entry; met there, it was asked for)
+    u8 ph[64 * 56]; u64 bias = 0, dyn = 0;
+    if (aphnum && aphnum <= 64 && user_read(c, aphdr, ph, 56u * (unsigned)aphnum, 0)) {
+      for (unsigned i = 0; i < aphnum; i++) { u32 t; u64 va; memcpy(&t, ph + 56 * i, 4); memcpy(&va, ph + 56 * i + 16, 8); if (t == 6) bias = aphdr - va; }
+      for (unsigned i = 0; i < aphnum; i++) { u32 t; u64 va; memcpy(&t, ph + 56 * i, 4); memcpy(&va, ph + 56 * i + 16, 8); if (t == 2) dyn = va + bias; }
+    }
+    u64 dbg = 0;
+    for (int i = 0; dyn && i < 256; i++) { u64 d[2]; if (!user_read(c, dyn + 16 * i, d, 16, 0) || !d[0]) break; if (d[0] == 21) dbg = d[1]; }
+    u64 lm = 0; if (dbg) user_read(c, dbg + 8, &lm, 8, 0);
+    for (int n = 0; lm && n < 512; n++) {
+      u64 l[4]; if (!user_read(c, lm, l, 32, 0)) break;   // l_addr, l_name, l_ld, l_next
+      u64 base = l[0];
+      if (trace) { char nm[64] = {0}; if (l[1]) user_read(c, l[1], nm, 63, 0); logf_("pisco: prefetch: %s at 0x%llx (loader at 0x%llx, program at 0x%llx)", nm, base, ibase, bias); }
+      if (base && base != ibase && base != bias && user_read(c, base, h, 64, 0) && !memcmp(h, "\x7f" "ELF\x02\x01", 6)) {
+        u64 po; u16 pn; memcpy(&po, h + 32, 8); memcpy(&pn, h + 56, 2);
+        if (pn && pn <= 64 && po < 4096 && user_read(c, base + po, ph, 56u * pn, 0))
+          for (unsigned i = 0; i < pn; i++) { u32 t, fl; u64 va; memcpy(&t, ph + 56 * i, 4); memcpy(&fl, ph + 56 * i + 4, 4); memcpy(&va, ph + 56 * i + 16, 8);
+            if (t == 1 && (fl & 1)) { ask_host(c, va + base + 16); break; } }
+      }
+      lm = l[3];
+    }
+  }
+  aux_sp = 0; asked_pc = sv_asked;
+}
+static void first_tier(Cpu *c, u64 pc) {
+  Ctx *x = cur; struct kw_regs *k = x->kr; u64 sp0 = FIRST_SP(k), argc, v;
+  lift_pending = 0;
+  if (!sp0 || !user_read(c, sp0, &argc, 8, 0) || !argc || argc > 4096) return;
+  u64 envp = sp0 + 8 * (argc + 2), envc = 0;
+  while (envc < 65536 && user_read(c, envp + 8 * envc, &v, 8, 0) && v) envc++;
+  u64 auxp = envp + 8 * (envc + 1), path = 0;
+  for (int i = 0; i < 64; i++) { u64 kv[2]; if (!user_read(c, auxp + 16 * i, kv, 16, 0) || !kv[0]) break; if (kv[0] == 31) path = kv[1]; }
+  if (!path) return;
+  prefetch(c, sp0);
+  static const char qemu[] = "/.pisco/qemu-x86_64", zero[] = "-0";
+  u64 scr = (R[RSP] - 16384) & ~15ull, argv = scr + 64, w = argv, put;
+  mmu_write(c, mmu_u, scr, sizeof qemu, pc, qemu); mmu_write(c, mmu_u, scr + 32, sizeof zero, pc, zero);
+  #define PUT(val) do { put = (val); mmu_write(c, mmu_u, w, 8, pc, &put); w += 8; } while (0)
+  PUT(scr); PUT(scr + 32);
+  user_read(c, sp0 + 8, &v, 8, 0); PUT(v);   // -0 argv[0]
+  PUT(path);
+  for (u64 i = 1; i < argc; i++) { user_read(c, sp0 + 8 + 8 * i, &v, 8, 0); PUT(v); }
+  PUT(0);
+  #undef PUT
+  char name[96] = {0}; user_read(c, path, name, sizeof name - 1, 0);
+  for (unsigned i = 0; i < sizeof name - 1; i++) if (!name[i]) break; else if ((u8)name[i] < 32) name[i] = '?';
+  logf_("pisco: %s meets code not lifted yet: this run is on qemu-user, the next lifted", name);
+  st_first_tier++;
+  CLEAN(k) = 2; asked_pc = 0;
+  k->x[0] = scr; k->x[1] = argv; k->x[2] = envp; k->x[8] = 221; k->x[X_PEND] = 59 + 1; k->x[X_NEXT] = pc;
+  x->rflags = 0x202;
+  leave(x, EV_SYSCALL, pc);   // execve; should it fail, the task goes on here and waits for the lift
+}
+// A task that cannot be started again (it has done more than load) and meets code not lifted yet sleeps in the
+// kernel while the host lifts it, and tries again: 0.2 s of nanosleep, with RAX kept (v[29][0]) and given
+// back as it was. The kernel runs the other tasks meanwhile (waiting in the page would stop them all: the page's
+// answer suspends the kernel's one thread).
+enum { WAIT_PEND = 0x10000 };
+static u64 st_slept;
+static int diag_naps = 0;   // (a diagnosis, 1: every nap logged)
+static void sleep_retry(Cpu *c, u64 pc) {
+  Ctx *x = cur; struct kw_regs *k = x->kr;
+  lift_pending = 0; asked_pc = 0; relift_pc = 0;
+  if (!st_slept++ || trace || diag_naps) logf_("pisco: a task waits for the lift of code at 0x%llx, asleep (the others run; %llu naps)", pc, st_slept);
+  u64 ts[2] = { 0, 200000000 }, scr = (R[RSP] - 16384) & ~15ull;   // (0.2 s: a shallow lift takes about a second)
+  mmu_write(c, mmu_u, scr, 16, pc, ts);
+  k->v[29][0] = R[RAX];
+  k->x[0] = scr; k->x[1] = 0; k->x[8] = 101; k->x[X_PEND] = WAIT_PEND; k->x[X_NEXT] = pc;
+  x->rflags = mc_resume_flags;
+  leave(x, EV_SYSCALL, pc);
+}
 static int ask_host(Cpu *c, u64 pc) {
   u64 aphdr = 0, aphnum = 0, entry = 0, ibase = 0; int start = auxv(c, &aphdr, &aphnum, &entry, &ibase);
   u8 h[64], ph[64 * 56]; u64 phdr, phnum = 0, bias = 0; int apply = 0, found = 0;
@@ -296,8 +443,9 @@ static int ask_host(Cpu *c, u64 pc) {
   u8 *img = calloc(1, size); if (!img) return 0;
   for (unsigned i = 0; i < phnum; i++) { u32 t; u64 off, va, fs; memcpy(&t, ph + 56 * i, 4); memcpy(&off, ph + 56 * i + 8, 8); memcpy(&va, ph + 56 * i + 16, 8); memcpy(&fs, ph + 56 * i + 32, 8);
     if (t == 1 && fs && !user_read(c, va + bias, img + off, (unsigned)fs, 1)) { free(img); return 0; } }
-  n_fns = 0; relocate(img, size, ph, (unsigned)phnum, bias, apply);
-  if (n_fns < MAX_FNS) fns[n_fns++] = pc;
+  n_fns = 0; relocate(img, size, ph, (unsigned)phnum, bias, apply ? 1 : 2);
+  if (n_fns == MAX_FNS) n_fns--;
+  fns[n_fns++] = pc;
   u64 po; memcpy(&po, h + 32, 8); u8 *p = img + po; u16 pn; memcpy(&pn, h + 56, 2);
   if (po + 56u * pn <= size) for (unsigned i = 0; i < pn; i++) {
     u32 t; memcpy(&t, p + 56 * i, 4);
@@ -307,8 +455,9 @@ static int ask_host(Cpu *c, u64 pc) {
   u16 exec = 2; memcpy(img + 16, &exec, 2); u64 e; memcpy(&e, h + 24, 8); e += bias; memcpy(img + 24, &e, 8);
   memset(img + 40, 0, 8); memset(img + 60, 0, 4);
   Ctx *x = cur; int polls = mc_budget;
-  int r = host_program_image((u32)(uptr)img, (u32)size, (u32)(uptr)fns, n_fns); free(img);
+  int r = host_program_image((u32)(uptr)img, (u32)size, (u32)(uptr)fns, n_fns, relift_ask ? 4 : aux_sp ? 2 : CLEAN(x->kr) == 1 ? 0 : 3); free(img);
   cur = x; mc_budget = polls;
+  if (r < 0) { lift_pending = 1; return 0; }
   return r;
 }
 static const ProgramDef *program_at(Cpu *c, u64 pc) {
@@ -324,11 +473,21 @@ static const ProgramDef *program_at(Cpu *c, u64 pc) {
     if (code_hash(pc, p->lo, p->hi) == p->page_hashes[((pc & ~0xFFFull) - (p->lo & ~0xFFFull)) >> 12]) {
       prog_cur = p; if (fs) *fs = (FrameSlot){ (uptr)host, page, sample_of(host), p }; break; }
   }
-  if (!prog_cur) { static u64 asked; if (asked != pc) { asked = pc; if (ask_host(c, pc)) return program_at(c, pc); } return 0; }
+  if (!prog_cur) { if (asked_pc != pc) { asked_pc = pc; if (ask_host(c, pc)) return program_at(c, pc); } return 0; }
   *slot = (IdSlot){ page, cur_pgd, calls_gen, prog_cur }; prog_cur_gen = calls_gen; prog_cur_pgd = cur_pgd;
   return prog_cur;
 }
 static int find(const u64 *v, unsigned n, u64 pc) { unsigned lo = 0, hi = n; while (lo < hi) { unsigned m = (lo + hi) / 2; if (v[m] < pc) lo = m + 1; else hi = m; } return lo < n && v[lo] == pc ? (int)lo : -1; }
+// another program with p's code (shallow ones, tools/tabc-pisco's page) that has a function (or a resume point) at pc
+static const ProgramDef *other_of(const ProgramDef *p, u64 pc, int resume, int *i) {
+  for (unsigned k = 0; k < n_progs; k++) {
+    const ProgramDef *q = progs[k];
+    if (q == p || q->lo != p->lo || q->hi != p->hi || !same_code(q, p)) continue;
+    int j = resume ? find(q->resume_at, q->resume_count, pc) : find(q->fn_addrs, q->fn_count, pc);
+    if (j >= 0) { *i = j; return q; }
+  }
+  return 0;
+}
 // where a poll may leave lifted code for the kernel (its budget, an interrupt) and come back to later: a function's
 // start, or a jump back to a return address (a loop's head), which the function can be entered at. The loop's flags
 // are live there (a carry kept from one turn to the next in libcrypto's bignum loops): the poll hands them over
@@ -342,9 +501,26 @@ static int enterable(u64 pc) {
 u64 mc_resume_flags;
 static void enter(Cpu *c, u64 pc) {
   const ProgramDef *p = program_at(c, pc); int i;
+  if (!p && lift_pending && CLEAN(cur->kr) == 1) first_tier(c, pc);
+  if (!p && lift_pending) sleep_retry(c, pc);
   if (!p) fatal(cur, pc, "no lifted program holds the code");
+  const ProgramDef *q;
   if ((i = find(p->fn_addrs, p->fn_count, pc)) >= 0) { p->fn_ptrs[i](c); return; }
+  if ((q = other_of(p, pc, 0, &i))) { q->fn_ptrs[i](c); return; }
   if ((i = find(p->resume_at, p->resume_count, pc)) >= 0) { st_reenter++; c->resume = pc; p->fn_ptrs[p->resume_fn[i]](c); return; }
+  if ((q = other_of(p, pc, 1, &i))) { st_reenter++; c->resume = pc; q->fn_ptrs[q->resume_fn[i]](c); return; }
+  // a miss: the lifter did not see this function (an address taken it did not find). The host lifts the program
+  // again with it (and keeps it as an entry); meanwhile a clean task goes to qemu-user, another sleeps and asks again
+  if (relift_pc != pc && !aux_sp) {
+    relift_pc = pc; relift_ask = 1; prog_cur = 0; asked_pc = 0;
+    int r = ask_host(c, pc); relift_ask = 0;
+    if (r > 0 && (p = program_at(c, pc))) {
+      if ((i = find(p->fn_addrs, p->fn_count, pc)) >= 0) { relift_pc = 0; p->fn_ptrs[i](c); return; }
+      if ((q = other_of(p, pc, 0, &i))) { relift_pc = 0; q->fn_ptrs[i](c); return; }
+    }
+    if (lift_pending && CLEAN(cur->kr) == 1) first_tier(c, pc);
+    if (lift_pending) sleep_retry(c, pc);
+  }
   fatal(cur, pc, "the code goes on at an address that is no lifted function and no return address");
 }
 // indirect calls and jumps by address, cached for one generation of the address space (rt/microvm-x64/run.c)
@@ -362,8 +538,9 @@ void rt_call(Cpu *c, u64 t) {
   void (*fn)(Cpu *) = 0;
   if (s->pc == t && s->gen == calls_gen && s->pgd == cur_pgd) fn = s->fn;
   else {
-    const ProgramDef *p = program_at(c, t); int i;
+    const ProgramDef *p = program_at(c, t), *q; int i;
     if (p && (i = find(p->fn_addrs, p->fn_count, t)) >= 0) { fn = p->fn_ptrs[i]; *s = (CallSlot){ t, calls_gen, cur_pgd, fn }; }
+    else if (p && (q = other_of(p, t, 0, &i))) { fn = q->fn_ptrs[i]; *s = (CallSlot){ t, calls_gen, cur_pgd, fn }; }
   }
   if (!fn) { x->root_pc = t; longjmp(x->root, 1); }   // (a return address: what runs is abandoned, the code entered there)
   x->depth++; fn(c); x->depth--;
@@ -376,8 +553,9 @@ static void abandon(Cpu *c) { (void)c; cur->root_pc = abandon_pc; longjmp(cur->r
 void (*rt_resolve(Cpu *c, u64 t))(Cpu *) {
   CallSlot *s = &calls[((t >> 4) ^ (t >> 16)) & 4095];
   if (s->pc == t && s->gen == calls_gen && s->pgd == cur_pgd) return s->fn;
-  const ProgramDef *p = program_at(c, t); int i;
+  const ProgramDef *p = program_at(c, t), *q; int i;
   if (p && (i = find(p->fn_addrs, p->fn_count, t)) >= 0) { *s = (CallSlot){ t, calls_gen, cur_pgd, p->fn_ptrs[i] }; return s->fn; }
+  if (p && (q = other_of(p, t, 0, &i))) { *s = (CallSlot){ t, calls_gen, cur_pgd, q->fn_ptrs[i] }; return s->fn; }
   abandon_pc = t; return abandon;
 }
 void rt_check_return(Cpu *c, u64 call, u64 next, u64 sp) { (void)call; (void)next; (void)sp; (void)c; }
@@ -414,6 +592,31 @@ static u64 fl_a2x(u64 f) {
   return r;
 }
 // sets arm64's number and arguments; 0 when it is done here (RAX holds the result), 1 when the kernel does it
+// ---- a library at the same address in every program (and so one lifted module for it, apply == 2 above) ----
+// musl's loader opens a library and maps it with mmap(0, ...) at once; the runtime remembers the path of the last
+// library opened (v[30][0]: its hash; v[30][1]: its descriptor) and asks the kernel for an address of its own, from
+// the path's hash, as a hint: taken where it is free (else the kernel's choice, and a lift of its own)
+#define LIB_HASH(k) ((k)->v[30][0])
+#define LIB_FD(k) ((k)->v[30][1])
+static int diag_pending, diag_after; static s64 diag_fd = -1;
+static int diag_fonts = 0;   // (a diagnosis, 1: the font files programs open, a font's reads, the system calls after it, and mmap's failures)
+static void lib_opened(Cpu *c, struct kw_regs *k, u64 path) {
+  char p[256]; LIB_HASH(k) = 0;
+  if (!user_read(c, path, p, sizeof p, 0)) { unsigned n = 0; while (n < sizeof p && user_read(c, path + n, p + n, 1, 0) && p[n]) n++; if (n == sizeof p) return; p[n] = 0; }
+  p[sizeof p - 1] = 0;
+  if (diag_fonts && strstr(p, "font")) logf_("pisco: diag: open %s", p);
+  if (diag_fonts && strstr(p, "12x13ja")) diag_pending = 1;
+  if (!strstr(p, ".so")) return;
+  u64 h = 1469598103934665603ull; for (const char *q = p; *q; q++) h = (h ^ (u8)*q) * 1099511628211ull;
+  LIB_HASH(k) = h | 1; LIB_FD(k) = ~0ull;
+}
+static u64 lib_address(struct kw_regs *k, u64 fd) {
+  if (!LIB_HASH(k) || LIB_FD(k) != fd) return 0;
+  return 0x100000000000ull + ((LIB_HASH(k) >> 8) % 65536) * 0x10000000ull;   // a 256 MiB slot of 16 TiB, below 2^45
+}
+// epoll_wait's events in the kernel's layout, below the stack (under epoll_ctl's scratch): up to 64 of 16 bytes
+enum { EPOLL_BELOW = 64 };
+#define EPOLL_SCR(n) ((R[RSP] - 2048 - 16 * (u64)(n)) & ~15ull)
 static int translate(Ctx *x, Cpu *c, u64 *a) {
   u64 nr = R[RAX], p[6] = { R[RDI], R[RSI], R[RDX], R[10], R[8], R[9] };
   long n = -1;
@@ -421,13 +624,15 @@ static int translate(Ctx *x, Cpu *c, u64 *a) {
   #define SH(num) do { n = (num); a[0] = (u64)(s64)AT_FDCWD; for (int k_ = 0; k_ < 5; k_++) a[k_ + 1] = p[k_]; } while (0)
   switch (nr) {
   case 0: AS(63); break;   case 1: AS(64); break;   case 3: AS(57); break;
-  case 2: SH(56); a[2] = fl_x2a(a[2]); break;                       // open -> openat
-  case 257: AS(56); a[2] = fl_x2a(a[2]); break;                     // openat
+  case 2: SH(56); a[2] = fl_x2a(a[2]); lib_opened(c, x->kr, p[0]); break;   // open -> openat
+  case 257: AS(56); a[2] = fl_x2a(a[2]); lib_opened(c, x->kr, p[1]); break;  // openat
   case 4: SH(79); a[3] = 0; break;                                  // stat -> newfstatat
   case 6: SH(79); a[3] = 0x100; break;                              // lstat
   case 5: AS(80); break;                                            // fstat
   case 262: AS(79); break;                                          // newfstatat
-  case 8: AS(62); break;   case 9: AS(222); break;  case 10: AS(226); break; case 11: AS(215); break; case 12: AS(214); break;
+  case 8: AS(62); break;
+  case 9: AS(222); if (!a[0] && a[4] < 1024 && !a[5]) a[0] = lib_address(x->kr, a[4]); break;   // mmap (a library's first: lib_address)
+  case 10: AS(226); break; case 11: AS(215); break; case 12: AS(214); break;
   case 13: AS(134); break; case 14: AS(135); break; case 15: AS(139); break; case 16: AS(29); break;  case 17: AS(67); break;  case 18: AS(68); break;
   case 19: AS(65); break;  case 20: AS(66); break;
   case 21: SH(48); a[3] = 0; break;                                 // access -> faccessat
@@ -493,8 +698,19 @@ static int translate(Ctx *x, Cpu *c, u64 *a) {
     u64 scr = (R[RSP] - 1024) & ~15ull; AS(21);
     if (p[3]) { u8 e[12]; u64 g[2] = {0}; mmu_read(c, mmu_u, p[3], 12, p[3], e); memcpy(g, e, 4); memcpy(&g[1], e + 4, 8); mmu_write(c, mmu_u, scr, 16, scr, g); a[3] = scr; }
     break; }
-  case 232: case 281:                                               // epoll_wait, epoll_pwait: fewer events, so that 16 bytes each fit
-    AS(22); a[2] = p[2] * 12 / 16; if (!a[2] && p[2]) a[2] = 1; if (nr == 232) { a[4] = 0; a[5] = 8; } break;
+  case 232: case 281:                                               // epoll_wait, epoll_pwait
+    // (a few events: the kernel's 16-byte ones below the stack, copied as 12-byte ones after; more: in place, fewer
+    // of them so that 16 bytes each fit. In place, one event was 16 bytes in a 12-byte struct: libmount's
+    // mnt_new_monitor waits for one, on its stack, and its canary went: gtk3-widget-factory stopped in
+    // __stack_chk_fail)
+    AS(22); if (p[2] <= EPOLL_BELOW) a[1] = EPOLL_SCR(p[2]); else a[2] = p[2] * 12 / 16;
+    if (nr == 232) { a[4] = 0; a[5] = 8; } break;
+  case 441:                                                         // epoll_pwait2: the same events
+    AS(441); if (p[2] <= EPOLL_BELOW) a[1] = EPOLL_SCR(p[2]); else a[2] = p[2] * 12 / 16; break;
+  // System V IPC (the same structures on both): shared memory (MIT-SHM: GTK, cairo), semaphores, message queues
+  case 29: AS(194); break; case 30: AS(196); break; case 31: AS(195); break; case 67: AS(197); break;   // shmget, shmat, shmctl, shmdt
+  case 64: AS(190); break; case 65: AS(193); break; case 66: AS(191); break; case 220: AS(192); break;  // semget, semop, semctl, semtimedop
+  case 68: AS(186); break; case 69: AS(189); break; case 70: AS(188); break; case 71: AS(187); break;   // msgget, msgsnd, msgrcv, msgctl
   // the rest that are only renumbered
   case 73: AS(32); break; case 75: AS(83); break; case 76: AS(45); break; case 93: AS(55); break;
   case 94: SH(54); a[4] = 0x100; break;                             // lchown -> fchownat(AT_SYMLINK_NOFOLLOW)
@@ -520,7 +736,10 @@ static int translate(Ctx *x, Cpu *c, u64 *a) {
   case 285: AS(47); break; case 295: AS(69); break; case 296: AS(70); break; case 306: AS(267); break; case 309: AS(168); break;
   case 316: AS(276); break; case 317: AS(277); break; case 319: AS(279); break; case 322: AS(281); break; case 324: AS(283); break;
   case 326: AS(285); break; case 435: AS(435); break; case 436: AS(436); break; case 437: AS(437); break; case 439: AS(439); break;
-  default: { static u64 told[32]; static unsigned k; int seen = 0; for (unsigned i = 0; i < k; i++) seen |= told[i] == nr;
+  default:
+    // from 424 up the numbers are the same on every architecture (fchmodat2 452: GTK's file chooser, futex_waitv)
+    if (nr >= 424 && nr < 470) { AS(nr); break; }
+    { static u64 told[32]; static unsigned k; int seen = 0; for (unsigned i = 0; i < k; i++) seen |= told[i] == nr;
     if (!seen) { if (k < 32) told[k++] = nr; logf_("pisco: x86-64 system call %llu is not translated (ENOSYS)", nr); }
     R[RAX] = (u64)-38; return 0; }
   }
@@ -543,10 +762,20 @@ static void stat_a2x(Cpu *c, u64 buf) {
 }
 // what a system call returned (x0), as x86-64's result, its structures converted
 static void syscall_done(Cpu *c, struct kw_regs *k) {
+  if (k->x[X_PEND] == WAIT_PEND) { k->x[X_PEND] = 0; R[RAX] = k->v[29][0]; return; }   // (sleep_retry's)
   u64 nr = k->x[X_PEND] - 1; s64 r = (s64)k->x[0]; k->x[X_PEND] = 0;
+  if (diag_fonts && (nr == 2 || nr == 257) && diag_pending) { diag_pending = 0; diag_fd = r; logf_("pisco: diag: the font is fd %lld", r); }
+  if (diag_fonts && diag_fd >= 0 && (nr == 0 || nr == 17 || nr == 8 || nr == 3) && (s64)R[RDI] == diag_fd) {
+    logf_("pisco: diag: %s(fd %lld, 0x%llx) = %lld", nr == 0 ? "read" : nr == 17 ? "pread" : nr == 8 ? "lseek" : "close", diag_fd, nr == 8 ? R[RSI] : R[RDX], r);
+    if (nr == 3) { diag_fd = -1; diag_after = 80; }
+  } else if (diag_fonts && diag_after > 0) {   // (and the system calls after the font's close)
+    diag_after--; logf_("pisco: diag: after: %llu(0x%llx, 0x%llx, 0x%llx) = %lld", nr, R[RDI], R[RSI], R[RDX], r);
+  }
+  if (diag_fonts && (nr == 9 || nr == 25) && r < 0 && r > -4096) logf_("pisco: diag: %s failed: %lld (length 0x%llx)", nr == 9 ? "mmap" : "mremap", r, nr == 9 ? R[RSI] : R[RDX]);
   R[RAX] = (u64)r;
   if (r < 0 && r > -4096) return;
   switch (nr) {
+  case 2: case 257: if (LIB_HASH(k) && LIB_FD(k) == ~0ull) LIB_FD(k) = (u64)r; break;
   case 4: case 6: stat_a2x(c, R[RSI]); break;
   case 5: stat_a2x(c, R[RSI]); break;
   case 262: stat_a2x(c, R[RDX]); break;
@@ -554,15 +783,17 @@ static void syscall_done(Cpu *c, struct kw_regs *k) {
   case 72: if (R[RSI] == 3) R[RAX] = fl_a2x((u64)r); break;        // F_GETFL
   case 23: if (R[8]) { u64 scr = (R[RSP] - 1024) & ~15ull, ts[2]; mmu_read(c, mmu_u, scr, 16, scr, ts); ts[1] /= 1000; mmu_write(c, mmu_u, R[8], 16, R[8], ts); } break;
   case 37: { u64 scr = (R[RSP] - 1024) & ~15ull, old[4]; mmu_read(c, mmu_u, scr + 32, 32, scr + 32, old); R[RAX] = old[2] + (old[3] ? 1 : 0); break; }
-  case 232: case 281:                                               // 16-byte events as 12-byte ones, in place
-    for (s64 i = 0; i < r; i++) { u8 g[16]; mmu_read(c, mmu_u, R[RSI] + 16 * i, 16, R[RSI], g); u8 e[12]; memcpy(e, g, 4); memcpy(e + 4, g + 8, 8); mmu_write(c, mmu_u, R[RSI] + 12 * i, 12, R[RSI], e); }
-    break;
+  case 232: case 281: case 441: {                                   // 16-byte events as 12-byte ones
+    u64 from = R[RDX] <= EPOLL_BELOW ? EPOLL_SCR(R[RDX]) : R[RSI];
+    for (s64 i = 0; i < r; i++) { u8 g[16]; mmu_read(c, mmu_u, from + 16 * i, 16, from, g); u8 e[12]; memcpy(e, g, 4); memcpy(e + 4, g + 8, 8); mmu_write(c, mmu_u, R[RSI] + 12 * i, 12, R[RSI], e); }
+    break; }
   }
 }
 void rt_syscall_m(Cpu *c, u64 next, Flags *f) {
   Ctx *x = cur; u64 a[7] = {0};
   u64 rflags = flags_get64(f);
   if (trace > 1) logf_("pisco: system call %llu at 0x%llx", R[RAX], next);
+  if (CLEAN(x->kr) == 1 && !harmless(R[RAX], R[RDI], R[RSI])) CLEAN(x->kr) = 0;
   if (!translate(x, c, a)) return;   // done here: the code goes on
   st_syscalls++;
   u64 nr = R[RAX];
@@ -577,10 +808,23 @@ void rt_syscall_m(Cpu *c, u64 next, Flags *f) {
 void rt_syscall(Cpu *c, u64 next) { Flags f = {0}; rt_syscall_m(c, next, &f); }
 
 // ---- what user code may meet otherwise ----
-void rt_trap(u64 a) { leave(cur, EV_ILLEGAL, a); }
+void rt_trap(u64 a) {   // (the lifter's trap: a gap in the code it decoded, or ud2: SIGILL; said once per address)
+  static u64 said; if (said != a) { said = a; logf_("pisco: a trap in lifted code at 0x%llx (SIGILL)", a); }
+  leave(cur, EV_ILLEGAL, a);
+}
 void rt_unimpl(u64 a) { fatal(cur, a, "an instruction that is not lifted"); }
-void rt_hlt(Cpu *c, u64 next) { (void)c; leave(cur, EV_ILLEGAL, next); }
-void rt_exc(Cpu *c, u32 vector, u32 err, u64 rip, u64 next) { (void)c; (void)err; (void)next; leave(cur, vector == 3 ? EV_BREAKPOINT : EV_ILLEGAL, rip); }
+// (with the return address on top of the stack: musl's a_crash and __stack_chk_fail are a hlt, called from the
+// function that failed)
+void rt_hlt(Cpu *c, u64 next) {
+  u64 ret = 0; user_read(c, R[RSP], &ret, 8, 0);
+  logf_("pisco: hlt in lifted code before 0x%llx, called from 0x%llx (SIGILL)", next, ret);
+  leave(cur, EV_ILLEGAL, next);
+}
+void rt_exc(Cpu *c, u32 vector, u32 err, u64 rip, u64 next) {
+  (void)c; (void)err; (void)next;
+  static u64 said; if (vector != 3 && said != rip) { said = rip; logf_("pisco: exception %u in lifted code at 0x%llx (SIGILL)", vector, rip); }
+  leave(cur, vector == 3 ? EV_BREAKPOINT : EV_ILLEGAL, rip);
+}
 void flags_set64(Cpu *c, Flags *f, u64 v) { (void)c; f->cf = v & 1; f->pf = (v >> 2) & 1; f->af = (v >> 4) & 1; f->zf = (v >> 6) & 1; f->sf = (v >> 7) & 1; f->df = (v >> 10) & 1; f->of = (v >> 11) & 1; mc_rflags = (v & 0x240000) | 2; }
 void rt_cpuid(Cpu *c) {
   u32 leaf = (u32)R[RAX], a = 0, b = 0, cx = 0, d = 0;
@@ -637,7 +881,7 @@ static u32 run_on_own_stack(u64 cpu_, u64 regs_, u32 (*f)(u64, u64)) {
   sp_set(old); return r;
 }
 EXPORT("pisco_run") u32 pisco_run(u64 cpu_, u64 regs_) { return run_on_own_stack(cpu_, regs_, run_task); }
-EXPORT("pisco_mine") u32 pisco_mine(u64 regs) { return ((struct kw_regs *)(uptr)regs)->x[X_TAG] == X64_TAG; }
+EXPORT("pisco_mine") u32 pisco_mine(u64 regs) { return (((struct kw_regs *)(uptr)regs)->x[X_TAG] & ~RZ) == X64_TAG; }
 static void run_from(Ctx *x, u64 p) {
   Cpu *c = &x->cpu;
   x->root_pc = p;
@@ -699,11 +943,12 @@ EXPORT("pisco_after") u32 pisco_after(u64 cpu_, u64 regs_, u32 ev) {
   k->sp = sp; k->pc = MARK | entry; k->tpidr = 0; k->x[X_TAG] = X64_TAG;
   k->x[X_FP] = 0x1F80 | (u64)0x037F << 32; k->x[X_FLAGS] = 0x202;
   programs_forget();   // (a new program in this address space)
+  CLEAN(k) = 1; FIRST_SP(k) = sp;   // (it has only been loaded: the first tier may start it again on qemu-user)
   if (trace) logf_("pisco: a task becomes x86-64: entry 0x%llx, stack 0x%llx", entry, sp);
   return pisco_run(cpu_, regs_);
 }
 EXPORT("pisco_stats") void pisco_stats(void) {
-  logf_("pisco: %llu runs, %llu system calls to the kernel, %llu exits at polls, %llu TLB misses, %llu full TLB flushes, %llu entries at return addresses, %llu programs asked for, %u registered",
-        st_runs, st_syscalls, st_polls_out, st_misses, st_flushes, st_reenter, st_asked, n_progs);
+  logf_("pisco: %llu runs on qemu-user (first tier); %llu runs, %llu system calls to the kernel, %llu exits at polls, %llu TLB misses, %llu full TLB flushes, %llu entries at return addresses, %llu programs asked for, %u registered",
+        st_first_tier, st_runs, st_syscalls, st_polls_out, st_misses, st_flushes, st_reenter, st_asked, n_progs);
   logf_("pisco: flushes: %llu ranges, %llu all, %llu address spaces; %llu page hashes; %llu indirect calls too deep, unwound", st_fk[1], st_fk[2], st_fk[3], st_hash, st_unwound);
 }

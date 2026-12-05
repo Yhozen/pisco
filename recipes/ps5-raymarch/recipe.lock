@@ -1,0 +1,5 @@
+# recipe.lock: the tree digest of the app's files that this recipe's inputs gave (docs/spec/recipe.md#the-lock).
+# Written by `pisco build --lock`; any conforming builder must give the same.
+schema = 1
+tree = "sha256:431f257d2f491e71f9b69678eb9a547840b5c7a059cc3fe447754d72d4f7593a"
+files = 11

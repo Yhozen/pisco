@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Input for Windows desktop apps: one state (keys by DirectInput scan code, the mouse's motion and buttons) with
-// the events that changed it, read by DirectInput (rt/windows-x86/dinput8.c) and by user32's GetAsyncKeyState
-// (rt/gdk/window.c, through a table of virtual keys). And the session player, which feeds that state
+// The keyboard and the mouse of a Windows app, desktop or console: one state (keys by DirectInput scan code, the
+// mouse's motion and buttons) with the events that changed it, read by DirectInput (rt/windows-x86/dinput8.c), by
+// user32's GetAsyncKeyState (rt/gdk/window.c, through a table of virtual keys) and by GameInput's keyboard and mouse
+// readings (rt/gdk/gameinput.c). Each API keeps its own meaning; the state is only what the devices did. And the session player, which feeds that state
 // from a session script on the app's clock, so a run can be driven without a person and repeated exactly.
 //
 // A session (tools/oracle-wine/README.md has the format) reaches the runtime as the host's SW_SESSION_STEPS
@@ -62,9 +63,13 @@ const InputEvent *input_event(u32 number) { u32 n = input_event_count(); return 
 // (a: 120 a notch, positive away from the user). Node has no page: its ring stays empty.
 HOST("win32_input_open") void host_win32_input_open(u32 ring);
 enum { RING_EVENTS = 512 };
+// One reader at a time (DirectInput, user32, GameInput and a present may poll from different threads): a call that
+// finds another one reading returns, as that one is applying the same events.
 static u32 *ring;
+static pthread_mutex_t poll_lock = PTHREAD_MUTEX_INITIALIZER;
 void input_poll(void) {
-  if (!ring) { ring = calloc(4 + 4 * RING_EVENTS, 4); ring[2] = RING_EVENTS; host_win32_input_open((u32)(uptr)ring); return; }
+  if (pthread_mutex_trylock(&poll_lock)) return;
+  if (!ring) { ring = calloc(4 + 4 * RING_EVENTS, 4); ring[2] = RING_EVENTS; host_win32_input_open((u32)(uptr)ring); pthread_mutex_unlock(&poll_lock); return; }
   u32 w = __atomic_load_n(&ring[0], __ATOMIC_ACQUIRE), r = ring[1];
   for (; r != w; r++) {
     const s32 *e = (const s32 *)&ring[4 + 4 * (r % RING_EVENTS)];
@@ -76,6 +81,7 @@ void input_poll(void) {
     }
   }
   __atomic_store_n(&ring[1], r, __ATOMIC_RELEASE);
+  pthread_mutex_unlock(&poll_lock);
 }
 
 // ---- the session player ----
@@ -88,7 +94,7 @@ static int button_of(const char *s) { return !strcmp(s, "left") ? 0 : !strcmp(s,
 // A key by the name a session gives it (an X keysym name, or one of the oracle's player's own) -> its scan code
 static int scan_of(const char *s) {
   static const struct { const char *name; u8 scan; } named[] = {{"space", 0x39}, {"enter", 0x1C}, {"Return", 0x1C}, {"esc", 0x01}, {"escape", 0x01}, {"Escape", 0x01}, {"tab", 0x0F}, {"Tab", 0x0F},
-    {"shift", 0x2A}, {"Shift_L", 0x2A}, {"ctrl", 0x1D}, {"Control_L", 0x1D}, {"up", 0xC8}, {"Up", 0xC8}, {"down", 0xD0}, {"Down", 0xD0}, {"left", 0xCB}, {"Left", 0xCB}, {"right", 0xCD}, {"Right", 0xCD},
+    {"shift", 0x2A}, {"Shift_L", 0x2A}, {"Shift_R", 0x36}, {"ctrl", 0x1D}, {"Control_L", 0x1D}, {"Control_R", 0x9D}, {"alt", 0x38}, {"Alt_L", 0x38}, {"Alt_R", 0xB8}, {"up", 0xC8}, {"Up", 0xC8}, {"down", 0xD0}, {"Down", 0xD0}, {"left", 0xCB}, {"Left", 0xCB}, {"right", 0xCD}, {"Right", 0xCD},
     {"grave", 0x29}, {"`", 0x29}, {"~", 0x29}, {" ", 0x39},
     {"F1", 0x3B}, {"F2", 0x3C}, {"F3", 0x3D}, {"F4", 0x3E}, {"F5", 0x3F}, {"F6", 0x40}, {"F7", 0x41}, {"F8", 0x42}, {"F9", 0x43}, {"F10", 0x44}, {"F11", 0x57}, {"F12", 0x58}};
   static const char rows[] = "1234567890-=\0\0qwertyuiop[]\0\0asdfghjkl;'`\0\\zxcvbnm,./";   // scan codes 0x02..0x35, row by row
