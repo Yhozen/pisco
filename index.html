@@ -16,6 +16,26 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>a slim Linux for the demo <span class="d">2026-12-05</span><span class="tag">PR #157</span></h3>
+<p><code>recipes/linux-demo</code> is the image for the demo: the same kernel, a busybox with 49 applets, and sprout, a garden of
+our own that grows in the terminal
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/linux.md#the-demo-image">docs/linux.md</a>).</p>
+<ul>
+<li><b>A third of the module</b>: 78.3 MB (10.3 MB in brotli), against the full image's 229.3 MB. The page goes from fetching to starting in 3.2 to 3.7 s, against 9.6 to 9.7 s.</li>
+<li><b>48 MiB of RAM</b>: a recipe's new <code>run.memory</code>. With sprout running, Chrome's renderer holds 412 MB, against 697 MB for the same image at 256 MiB.</li>
+<li>Images that do not set <code>run.memory</code> are built byte for byte as before.</li>
+</ul>
+
+<h3>a machine's state in the page <span class="d">2026-12-05</span><span class="tag">PR #157</span></h3>
+<p>With <code>&amp;state=&lt;name&gt;</code> the player keeps a lifted Linux in one AgentFS file in the browser's OPFS, and goes on from the
+last snapshot when the page loads again
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/player.md#the-apps-state-version-2">docs/player.md</a>).</p>
+<ul>
+<li><b>A shell came back with its files and variables</b>: in a second page, <code>got 42 kept</code>.</li>
+<li><b>The page around can ask</b> for a snapshot, the list of snapshots, or a restore: version 2 of the player's messages.</li>
+<li><b>Off means off</b>: without <code>&amp;state=</code> the page fetches nothing of it. Where the 16 MB bundle is not served, the player says <code>no-state</code> and runs the app without it.</li>
+</ul>
+
 <h3>a machine's state in a file, in Node <span class="d">2026-12-05</span><span class="tag">PR #155</span></h3>
 <p><code>SW_STATE=&lt;file&gt;</code> keeps a lifted Linux in one AgentFS file
 (<a href="https://github.com/Yhozen/pisco/blob/main/docs/linux.md#what-it-took-k15-the-machines-state-in-a-file-node">docs/linux.md</a>).
