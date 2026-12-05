@@ -110,6 +110,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_MAX_FRAMES` | run | PS5: end the run after this many flips |
 | `SW_MEMORY` | run | the machine: its memory |
 | `SW_NET` | run | the machine: `1`, a virtio network (Node: the guest at 10.0.2.15, its TCP through this machine's sockets) |
+| `SW_NET_SOCKS` | run | the machine: `<host>:<port>`, its network's TCP through a SOCKS5 proxy there (Node; for a service that refuses this machine's address) |
 | `SW_NO_CARGO` | tool | pisco: do not build the lifter first |
 | `SW_OPL_LOG` | debug | a DOS app: the OPL3's register writes from the first note on (rt/dos/opl.c) |
 | `SW_PACE` | run | `off`: a present does not wait for the next 60 Hz frame |

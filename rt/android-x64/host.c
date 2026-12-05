@@ -20,8 +20,11 @@ HOST("android_input_open") void host_android_input_open(u32 ring);   // the host
 
 // the events the host writes (web/run-node.mjs, web/browser/main.js): a ring of 256 slots after a header of
 // four i32 (written, read, capacity, 0); a slot is pisco_host.h's struct pisco_event, 96 bytes
+// (88 bytes of event in a 96-byte slot: the hosts write the slots 96 bytes apart)
 typedef struct { s32 type, action; float x, y; s32 keycode, meta; char text[64]; } Event;
-typedef struct { volatile s32 written, read, cap, pad; Event ev[256]; } Ring;
+typedef struct { Event e; char pad[96 - sizeof(Event)]; } Slot;
+_Static_assert(sizeof(Slot) == 96, "an input slot is 96 bytes");
+typedef struct { volatile s32 written, read, cap, pad; Slot ev[256]; } Ring;
 static Ring *ring;
 
 static u32 screen_w = 960, screen_h = 540, screen_dpi = 160;
@@ -53,7 +56,7 @@ static void present(Cpu *c, u64 va, u32 w, u32 h, u32 stride) {
 static int poll_event(Cpu *c, u64 va) {
   if (!ring) { ring = calloc(1, sizeof *ring); ring->cap = 256; host_android_input_open((u32)(uptr)ring); }
   s32 r = ring->read; if (__atomic_load_n(&ring->written, __ATOMIC_ACQUIRE) == r) return 0;
-  Event e = ring->ev[(u32)r % 256]; e.text[63] = 0;
+  Event e = ring->ev[(u32)r % 256].e; e.text[63] = 0;
   __atomic_store_n(&ring->read, r + 1, __ATOMIC_RELEASE);
   return machine_user_write(c, va, &e, sizeof e) ? 1 : 0;
 }

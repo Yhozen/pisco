@@ -2241,13 +2241,13 @@ impl Emit<'_> {
         }
         let mut s = if !f.alts.is_empty() {
             // soft entries inside this function: one body, entered at the function's start or at one of them
-            let mut w = format!("static void b_{entry:x}(Cpu*__restrict c,u32 at);\nvoid f_{entry:x}(Cpu*__restrict c){{b_{entry:x}(c,0);}}\n");
+            let mut w = format!("static void b_{entry:x}(Cpu*__restrict c,u64 at);\nvoid f_{entry:x}(Cpu*__restrict c){{b_{entry:x}(c,0);}}\n");
             for a in &f.alts {
-                writeln!(w, "void f_{a:x}(Cpu*__restrict c){{b_{entry:x}(c,0x{a:x}u);}}").unwrap();
+                writeln!(w, "void f_{a:x}(Cpu*__restrict c){{b_{entry:x}(c,0x{a:x}ull);}}").unwrap();
             }
-            write!(w, "static void b_{entry:x}(Cpu*__restrict c,u32 at){{Flags f={{0}};(void)f;switch(at){{").unwrap();
+            write!(w, "static void b_{entry:x}(Cpu*__restrict c,u64 at){{Flags f={{0}};(void)f;switch(at){{").unwrap();
             for a in &f.alts {
-                write!(w, "case 0x{a:x}u:goto L_{a:x};").unwrap();
+                write!(w, "case 0x{a:x}ull:goto L_{a:x};").unwrap();
             }
             writeln!(w, "}}goto L_{entry:x};").unwrap();
             w
@@ -2454,9 +2454,9 @@ fn split_body(entry: u64, head: &str, body: &str, plain: bool) -> String {
     for k in 0..parts.len() { writeln!(s, "u64 p_{entry:x}_{k}(Cpu*__restrict c,u64 at,Flags*fp_);").unwrap(); }
     let (sig, first) = if plain { (format!("void f_{entry:x}(Cpu*__restrict c)"), format!("0x{entry:x}ull")) }
         else {
-            let def = format!("static void b_{entry:x}(Cpu*__restrict c,u32 at){{");
+            let def = format!("static void b_{entry:x}(Cpu*__restrict c,u64 at){{");
             s.push_str(&head[..head.find(&def).expect("the shared body's definition")]);
-            (format!("static void b_{entry:x}(Cpu*__restrict c,u32 at)"), format!("at?(u64)at:0x{entry:x}ull"))
+            (format!("static void b_{entry:x}(Cpu*__restrict c,u64 at)"), format!("at?at:0x{entry:x}ull"))
         };
     write!(s, "{sig}{{Flags f={{0}};u64 a={first};do{{").unwrap();
     for (k, (st, _)) in parts.iter().enumerate() {
@@ -3130,6 +3130,7 @@ fn lift() {
     // lift with a function more changes few parts' text and tools/build-side.sh compiles only those again
     let stable = user.is_some() && parts > 1;
     let mut decls = String::new();
+    if user.is_some() { decls.push_str("extern u64 pic_delta;\n"); }
     for e in &entries {
         writeln!(decls, "void f_{e:x}(Cpu*c);").unwrap();
     }
@@ -3155,6 +3156,13 @@ fn lift() {
             sizes[k] += piece.len();
             bodies[k].push_str(piece);
         }
+    }
+    // a machine's program: its code wherever the process maps the image (a library's address differs from run to run,
+    // and a lift is kept for the next): each of the image's addresses in a body is moved by the module's pic_delta (0
+    // where it was lifted; rt/microvm-x64/run.c sets it), and a switch on an address (a resume point, a jump table's
+    // target) is on the address as lifted. The tables stay as lifted: the machine moves what it looks up
+    if user.is_some() {
+        for b in bodies.iter_mut() { *b = rebase(b, image_low, image_high); }
     }
     let mut out = std::mem::take(&mut bodies[0]);
     // dispatch table for indirect calls, sorted by guest address
@@ -3185,8 +3193,9 @@ fn lift() {
             hashes.push(format!("0x{h:x}ull")); page += 4096;
         }
         writeln!(out, "static const u64 page_hashes[]={{{}}};", hashes.join(",")).unwrap();
-        writeln!(out, "const ProgramDef {p}_program={{\"{p}\",0x{:x}ull,0x{lo:x}ull,0x{hi:x}ull,page_hashes,{},fn_count,fn_addrs,fn_ptrs,rt_resume_count,rt_resume_at,rt_resume_fn}};", img.entry, hashes.len()).unwrap();
-        let names = ["fn_count", "fn_addrs", "fn_ptrs", "rt_resume_count", "rt_resume_at", "rt_resume_fn"];
+        writeln!(out, "u64 pic_delta;").unwrap();
+        writeln!(out, "const ProgramDef {p}_program={{\"{p}\",0x{:x}ull,0x{lo:x}ull,0x{hi:x}ull,page_hashes,{},fn_count,fn_addrs,fn_ptrs,rt_resume_count,rt_resume_at,rt_resume_fn,0x{image_low:x}ull,&pic_delta}};", img.entry, hashes.len()).unwrap();
+        let names = ["fn_count", "fn_addrs", "fn_ptrs", "rt_resume_count", "rt_resume_at", "rt_resume_fn", "pic_delta"];
         let rename = |s: &str| -> String {
             let b = s.as_bytes(); let mut o = String::with_capacity(s.len() + s.len() / 8); let mut k = 0;
             while k < b.len() {
@@ -3291,6 +3300,29 @@ fn lift() {
     for (m, n) in v.iter().take(200) {
         eprintln!("  {n:6}  {m}");
     }
+}
+
+/// A machine's program's C with its image's addresses moved by `pic_delta` (see the caller): each hex literal in
+/// [lo, hi) not a `case`'s, and the switches on an address (`switch(at)`, a resume point; `switch(t)`, a jump table's
+/// target) on the address less it
+fn rebase(s: &str, lo: u64, hi: u64) -> String {
+    let b = s.as_bytes(); let mut o = String::with_capacity(s.len() + s.len() / 16); let mut k = 0; let mut from = 0;
+    while k + 2 < b.len() {
+        if b[k] == b'0' && b[k + 1] == b'x' && (k == 0 || !(b[k - 1].is_ascii_alphanumeric() || b[k - 1] == b'_')) {
+            let mut e = k + 2; while e < b.len() && b[e].is_ascii_hexdigit() { e += 1; }
+            let v = u64::from_str_radix(&s[k + 2..e], 16).ok();
+            let ull = s[e..].starts_with("ull");
+            let suffix_ok = ull || !(e < b.len() && (b[e].is_ascii_alphanumeric() || b[e] == b'_'));
+            if let Some(v) = v.filter(|v| *v >= lo && *v < hi && suffix_ok && !s[..k].ends_with("case ")) {
+                o.push_str(&s[from..k]); o.push_str(&format!("(0x{v:x}ull+pic_delta)"));
+                k = if ull { e + 3 } else { e }; from = k; continue;
+            }
+            k = e; continue;
+        }
+        k += 1;
+    }
+    o.push_str(&s[from..]);
+    o.replace("switch(at)", "switch(at-pic_delta)").replace("switch(t)", "switch(t-pic_delta)")
 }
 
 /// The census of a 32-bit app: what was found and how, and what is left.

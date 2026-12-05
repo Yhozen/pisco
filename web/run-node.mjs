@@ -119,7 +119,7 @@ if (isMainThread) {
   };
   // a machine's network (SW_NET=1; rt/microvm-x64/net.c): its frames through web/net-node.mjs, on this thread
   let net = null;
-  const startNetwork = (ring) => { net = startNet(memory, ring, { log: env.SW_TRACE ? say : null }); };
+  const startNetwork = (ring) => { net = startNet(memory, ring, { log: env.SW_TRACE ? say : null, socks: env.SW_NET_SOCKS }); };
   const startProcess = (data) => {
     const w = new Worker(new URL(import.meta.url), { workerData: { t0: performance.timeOrigin, dir, imageDir, folder, saves, store, kernel, programs, side, tid: 0, ...data },
       resourceLimits: { stackSizeMb: STACK_MB } });

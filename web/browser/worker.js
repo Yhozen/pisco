@@ -4,7 +4,7 @@
 // The app's files come from its folder's URL (`dir`), or for an app image from its drive (`drive`: the file layers,
 // served by tools/serve.mjs) where its folder is `folder` (web/image.mjs), or, for an image exported for a web server, its
 // drive.json (`driveIndex`): what is on the drive is answered here, and a file is read from `files` by its sha256.
-import { loadSide } from '../side.mjs';
+import { loadSide, imageKeyParts } from '../side.mjs';
 import { driveName, Drive } from '../image.mjs';
 import { sha256 } from '../sha256.mjs';
 import { processImports } from '../kernel.mjs';
@@ -142,12 +142,13 @@ function run(d) {
   const machine = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_co_entry');
   let coEntry = null, setInstance = () => {};
   if (machine) {
-    // a program no module holds: one lifted ahead of time if the image has it, found by the sha256 of the image the
-    // machine took of it, as web/lift.mjs's cache is (lifting it here would need the lifter: Node only). The hash is
-    // async, so the machine's stack waits on it (JSPI)
+    // a program no module holds: one lifted ahead of time if the image has it, found by the hash of the image the
+    // machine took of it as web/lift.mjs's cache is (side.mjs imageKeyParts; lifting it here would need the lifter:
+    // Node only). The hash is async, so the machine's stack waits on it (JSPI)
     let instance = null; const tried = new Set(); setInstance = (i) => { instance = i; };
     host.program_image = new WebAssembly.Suspending(async (addr, len) => {
-      const bytes = new Uint8Array(memory.buffer, addr, len).slice();
+      const image = new Uint8Array(memory.buffer, addr >>> 0, len >>> 0), parts = imageKeyParts(image), bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+      parts.reduce((at, p) => { bytes.set(p, at); return at + p.length; }, 0);
       const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
       if (tried.has(sha) || !lifted.has(sha)) { tried.add(sha); bus.postMessage({ out: `pisco: a program no build lifted (sha256 ${sha.slice(0, 16)}): the page cannot lift it\n` }); return 0; }
       tried.add(sha); loadSide(lifted.get(sha), instance, memory, `p_${sha.slice(0, 16)}`); return 1;

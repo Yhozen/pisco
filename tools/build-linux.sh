@@ -39,14 +39,16 @@ if [ ! -f "$obj/.config" ] || [ "$want" -nt "$obj/.config" ]; then
   (cd "$obj" && "$src/scripts/kconfig/merge_config.sh" -m -O . .config "$want" >> "$out/config.log" 2>&1)
   mk olddefconfig >> "$out/config.log" 2>&1
 fi
-# every line of the recipe's configuration must be in the kernel's, as written
+# every line of the recipe's configuration must be in the kernel's, as written (an option's last line, when the
+# second fragment sets it again)
+last=$(awk '{ n = $0; sub(/^# /, "", n); sub(/[= ].*/, "", n) } n ~ /^CONFIG_/ { at[n] = NR } { l[NR] = $0; k[NR] = n } END { for (i = 1; i <= NR; i++) if (!(k[i] ~ /^CONFIG_/) || at[k[i]] == i) print l[i] }' "$want")
 bad=0
 while IFS= read -r line; do
   case $line in
     CONFIG_*=*) grep -qxF "$line" "$obj/.config" || { echo "build-linux.sh: the kernel did not take $line" >&2; bad=1; } ;;
     "# CONFIG_"*" is not set") n=${line#\# }; n=${n% is not set}; ! grep -q "^$n=" "$obj/.config" || { echo "build-linux.sh: the kernel kept $(grep "^$n=" "$obj/.config") ($line)" >&2; bad=1; } ;;
   esac
-done < "$want"
+done <<< "$last"
 [ $bad = 0 ] || exit 1
 mk -j "$JOBS" KCFLAGS=-fno-jump-tables vmlinux bzImage > "$out/make.log" 2>&1 || { echo "build-linux.sh: the kernel did not build (see $out/make.log)" >&2; tail -5 "$out/make.log" >&2; exit 1; }
 cp "$obj/vmlinux" "$out/vmlinux"; cp "$obj/arch/x86/boot/bzImage" "$out/bzImage"; cp "$obj/.config" "$out/config"

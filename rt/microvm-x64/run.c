@@ -50,7 +50,7 @@ void rt_check_return(Cpu *c, u64 call, u64 next, u64 sp) {
   uart_flush();
   const ProgramDef *pc_ = (call >> 47) ? 0 : program_at(c, call), *pf = (from >> 47) ? 0 : program_at(c, from);
   rt_fatal("machine: the call at 0x%llx (%s+0x%llx) came back with the stack at 0x%llx, not 0x%llx, from 0x%llx (%s+0x%llx; a stack switch the machine does not know)",
-    call, pc_ ? pc_->name : "?", pc_ ? call - pc_->lo : 0, R[RSP], sp, from, pf ? pf->name : "?", pf ? from - pf->lo : 0);
+    call, pc_ ? pc_->name : "?", pc_ ? call - pc_->base - *pc_->delta : 0, R[RSP], sp, from, pf ? pf->name : "?", pf ? from - pf->base - *pf->delta : 0);
 }
 
 // ---- the programs the kernel runs, lifted on their own (lifter --user; their list: programs.gen.c) ----
@@ -66,8 +66,15 @@ __attribute__((weak)) extern const unsigned rt_program_count;
 #define MAX_SIDE 4096
 static const ProgramDef *side[MAX_SIDE]; static unsigned n_side;
 static const ProgramDef *prog_cur;
+// A program's module may have been lifted from its image at another address (a library is mapped elsewhere from run
+// to run; web/lift.mjs keeps a lift for the next): registered while the machine asks for the image at `asking_base`,
+// the module's code is moved there (its pic_delta, which the lifted code adds to the image's addresses), and what is
+// looked up in its tables is moved back (D below)
+static u64 asking_base; static int asking;
+#define D(p) (*(p)->delta)
 __attribute__((export_name("rt_program_register"))) void rt_program_register(const ProgramDef *p) {
   if (n_side == MAX_SIDE) rt_fatal("machine: more than %u programs in modules of their own", MAX_SIDE);
+  if (asking) *p->delta = asking_base - p->base;
   side[n_side++] = p; prog_cur = 0; machine_calls_forget(); if (mc_trace) rt_log("machine: program %s, a module of its own", p->name);
 }
 // ask_host for the whole image, the address it is asked at a function's start (the host's flag: the top bit of the
@@ -244,38 +251,40 @@ static int ask_host(Cpu *c, u64 pc) {
   u16 exec = 2; memcpy(img + 16, &exec, 2); u64 e; memcpy(&e, h + 24, 8); e += bias; memcpy(img + 24, &e, 8);
   memset(img + 40, 0, 8); memset(img + 60, 0, 4);
   uart_flush();
-  int r = host_program_image((u32)(uptr)img, (u32)size, (u32)(uptr)fns, n_fns | (want_whole ? 0x80000000u : 0)); free(img); return r;
+  asking = 1; asking_base = base;
+  int r = host_program_image((u32)(uptr)img, (u32)size, (u32)(uptr)fns, n_fns | (want_whole ? 0x80000000u : 0)); free(img); asking = 0; return r;
 }
 static const ProgramDef *program_at(Cpu *c, u64 pc) {
   unsigned linked = &rt_program_count ? rt_program_count : 0;
   if (!linked && !n_side) { if (ask_host(c, pc)) return program_at(c, pc); return 0; }
-  if (prog_cur && pc >= prog_cur->lo && pc < prog_cur->hi) return prog_cur;
+  if (prog_cur && pc >= prog_cur->lo + D(prog_cur) && pc < prog_cur->hi + D(prog_cur)) return prog_cur;
   prog_cur = 0;
   for (unsigned i = 0; i < linked + n_side; i++) {
     const ProgramDef *p = i < linked ? rt_programs[i] : side[n_side - 1 - (i - linked)];   // (the newest module first)
-    if (pc < p->lo || pc >= p->hi) continue;
-    if (code_hash(c, pc, p->lo, p->hi) == p->page_hashes[((pc & ~0xFFFull) - (p->lo & ~0xFFFull)) >> 12]) { prog_cur = p; break; }
+    u64 lo = p->lo + D(p), hi = p->hi + D(p);
+    if (pc < lo || pc >= hi) continue;
+    if (code_hash(c, pc, lo, hi) == p->page_hashes[((pc & ~0xFFFull) - (lo & ~0xFFFull)) >> 12]) { prog_cur = p; break; }
   }
   if (mc_trace && prog_cur) rt_log("machine: user code at 0x%llx is %s's", pc, prog_cur->name);
   if (!prog_cur) { static u64 asked; if (asked != pc) { asked = pc; if (ask_host(c, pc)) return program_at(c, pc); } }
   if (mc_trace && !prog_cur) for (unsigned i = 0; i < linked + n_side; i++) { const ProgramDef *p = i < linked ? rt_programs[i] : side[i - linked];
-    rt_log("machine: user code at 0x%llx: not %s's (0x%llx to 0x%llx, page hash 0x%llx here, 0x%llx there)", pc, p->name, p->lo, p->hi, code_hash(c, pc, p->lo, p->hi), pc >= p->lo && pc < p->hi ? p->page_hashes[((pc & ~0xFFFull) - (p->lo & ~0xFFFull)) >> 12] : 0); }
+    rt_log("machine: user code at 0x%llx: not %s's (0x%llx to 0x%llx, page hash 0x%llx here, 0x%llx there)", pc, p->name, p->lo + D(p), p->hi + D(p), code_hash(c, pc, p->lo + D(p), p->hi + D(p)), pc >= p->lo + D(p) && pc < p->hi + D(p) ? p->page_hashes[((pc & ~0xFFFull) - ((p->lo + D(p)) & ~0xFFFull)) >> 12] : 0); }
   return prog_cur;
 }
 
 // ---- entering lifted code by address: a function's start, or a return address in one (c->resume) ----
 extern const unsigned rt_resume_count; extern const u64 rt_resume_at[]; extern const unsigned rt_resume_fn[];
-typedef struct { unsigned fn_count; const u64 *fn_addrs; void (*const *fn_ptrs)(Cpu *); unsigned resume_count; const u64 *resume_at; const unsigned *resume_fn; } Code;
+typedef struct { unsigned fn_count; const u64 *fn_addrs; void (*const *fn_ptrs)(Cpu *); unsigned resume_count; const u64 *resume_at; const unsigned *resume_fn; u64 d; } Code;
 static Code code_of(Cpu *c, u64 pc) {
   const ProgramDef *p = (pc >> 47) ? 0 : program_at(c, pc);
-  if (p) return (Code){ p->fn_count, p->fn_addrs, p->fn_ptrs, p->resume_count, p->resume_at, p->resume_fn };
-  return (Code){ fn_count, fn_addrs, fn_ptrs, rt_resume_count, rt_resume_at, rt_resume_fn };   // the kernel's (and programs lifted with it)
+  if (p) return (Code){ p->fn_count, p->fn_addrs, p->fn_ptrs, p->resume_count, p->resume_at, p->resume_fn, D(p) };
+  return (Code){ fn_count, fn_addrs, fn_ptrs, rt_resume_count, rt_resume_at, rt_resume_fn, 0 };   // the kernel's (and programs lifted with it)
 }
 static int find(const u64 *v, unsigned n, u64 pc) { unsigned lo = 0, hi = n; while (lo < hi) { unsigned m = (lo + hi) / 2; if (v[m] < pc) lo = m + 1; else hi = m; } return lo < n && v[lo] == pc ? (int)lo : -1; }
 static void enter(Cpu *c, u64 pc) {
   Code k = code_of(c, pc); int i;
-  if ((i = find(k.fn_addrs, k.fn_count, pc)) >= 0) { k.fn_ptrs[i](c); return; }
-  if ((i = find(k.resume_at, k.resume_count, pc)) >= 0) { c->resume = pc; k.fn_ptrs[k.resume_fn[i]](c); return; }
+  if ((i = find(k.fn_addrs, k.fn_count, pc - k.d)) >= 0) { k.fn_ptrs[i](c); return; }
+  if ((i = find(k.resume_at, k.resume_count, pc - k.d)) >= 0) { c->resume = pc; k.fn_ptrs[k.resume_fn[i]](c); return; }
   // an image that does not hold this code (a part of it, or code its lift did not find: a switch's case past the
   // bound the lifter found): the whole image lifted now, with this address a function's start (web/lift.mjs keeps
   // it for the image's later lifts), and again
@@ -299,7 +308,7 @@ void rt_call(Cpu *c, u64 t) {
   CallSlot *s = &calls[((t >> 4) ^ (t >> 16)) & 4095]; u64 gen = (t >> 47) ? 0 : calls_gen;
   if (s->pc == t && s->gen == gen) { s->fn(c); return; }
   Code k = code_of(c, t); int i;
-  if ((i = find(k.fn_addrs, k.fn_count, t)) >= 0) { *s = (CallSlot){ t, gen, k.fn_ptrs[i] }; k.fn_ptrs[i](c); return; }
+  if ((i = find(k.fn_addrs, k.fn_count, t - k.d)) >= 0) { *s = (CallSlot){ t, gen, k.fn_ptrs[i] }; k.fn_ptrs[i](c); return; }
   if (co_cur->levels) { co_cur->levels->loop_pc = t; longjmp(co_cur->levels->loop, 1); }
   co_cur->root_pc = t; longjmp(co_cur->root, 1);
 }

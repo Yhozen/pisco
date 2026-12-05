@@ -2,11 +2,11 @@
 // Programs lifted when they first run (Node only: it needs the lifter and wasi-sdk). When a machine (rt/microvm-x64)
 // meets a program no module of its holds, at the program's entry point, it rebuilds the program's ELF from memory
 // (its headers and segments, as the kernel loaded them from wherever the file was) and hands it to the host. This
-// lifts it into a module of its own (tools/build-side.sh, cached in out/lift-cache by the image's sha256 and the tools': the
+// lifts it into a module of its own (tools/build-side.sh, cached in out/lift-cache by the image's (imageKey) and the tools': the
 // lifter and rt/cpu.h, which make its code) and loads it
 // (web/side.mjs). Seconds for a small program the first time, nothing the next.
 import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import { execFileSync } from 'node:child_process';
-import { loadSide } from './side.mjs';
+import { loadSide, imageKeyParts } from './side.mjs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 
 // what makes a lift's code besides the image: another lifter, or another rt/cpu.h, makes another module
@@ -26,6 +26,10 @@ function codeHash(image) {
   }
   return 'code-' + h.digest('hex').slice(0, 32);
 }
+// where an ELF image is: its first loadable segment's address
+const imageBase = (image) => { const phoff = Number(image.readBigUInt64LE(32)), n = image.readUInt16LE(56); for (let i = 0; i < n; i++) { const p = phoff + 56 * i; if (image.readUInt32LE(p) === 1) return image.readBigUInt64LE(p + 16); } return 0n; };
+// what a lift is kept by (web/side.mjs imageKeyParts)
+const imageKey = (image) => { const h = crypto.createHash('sha256'); for (const p of imageKeyParts(image)) h.update(p); return h.digest('hex'); };
 export function programImage({ instance, memory, log }) {
   const tried = new Set(); let tools = null;
   // The machine meets an image first where it runs first: a program's entry, a library's constructor. What is lifted
@@ -38,22 +42,25 @@ export function programImage({ instance, memory, log }) {
     // the functions its dynamic symbols name (the machine read them): function starts the lifter is told of; the
     // last is where the machine met the image
     const entries = [...new BigUint64Array(memory.buffer.slice(fns >>> 0, (fns >>> 0) + 8 * nfns))].map((v) => v.toString(16));
-    const sha = crypto.createHash('sha256').update(image).digest('hex');
+    const sha = imageKey(image);
     tools ??= toolsHash();
     const dir = process.env.PISCO_LIFT_CACHE ? path.resolve(process.env.PISCO_LIFT_CACHE) : path.join(root, 'out/lift-cache');
     fs.mkdirSync(dir, { recursive: true });
     const met = entries[entries.length - 1];
+    // (where the image is this time: a library is mapped elsewhere from run to run, and its lifted code is moved
+    // wherever it is, rt/microvm-x64/run.c; what is kept of an address is its offset in the image)
+    const base = imageBase(image), off = (a) => (BigInt('0x' + a) - base).toString(16), at = (o) => (base + BigInt('0x' + o)).toString(16);
     // function starts its lifts did not find, found by running it (a switch's case past the bound the lifter saw):
     // kept by the image's code (its executable segments: the same library with other data), told to every lift
-    const code = codeHash(image), extraFile = path.join(dir, `${code}.entries`);
+    const code = codeHash(image), extraFile = path.join(dir, `${code}.offsets`);
     const extra = new Set(fs.existsSync(extraFile) ? fs.readFileSync(extraFile, 'utf8').split('\n').filter(Boolean) : []);
-    if (whole && met && !extra.has(met)) { extra.add(met); fs.writeFileSync(extraFile, [...extra].join('\n') + '\n'); }
+    if (whole && met && !extra.has(off(met))) { extra.add(off(met)); fs.writeFileSync(extraFile, [...extra].join('\n') + '\n'); }
     const extraKey = extra.size ? '-' + crypto.createHash('sha256').update([...extra].sort().join(',')).digest('hex').slice(0, 8) : '';
-    entries.push(...[...extra].filter((e) => !entries.includes(e)));
+    entries.push(...[...extra].map(at).filter((e) => !entries.includes(e)));
     const full = path.join(dir, `${sha}-${tools}${extraKey}.wasm`);
     const part = !whole && !fs.existsSync(full) && met && len < 1.5e6;   // (a large library's part from one function is most of it: whole at once)
-    const name = `p_${sha.slice(0, 16)}${part ? '_part' : ''}`, wasm = part ? path.join(dir, `${sha}-${tools}-at-${met}.wasm`) : full;
-    const key = `${sha} ${part ? met : 'whole' + extraKey}`;
+    const name = `p_${sha.slice(0, 16)}${part ? '_part' : ''}`, wasm = part ? path.join(dir, `${sha}-${tools}-at-${off(met)}.wasm`) : full;
+    const key = `${sha} ${part ? off(met) : 'whole' + extraKey}`;
     if (tried.has(key)) return 0; tried.add(key);
     if (!fs.existsSync(wasm)) {
       const tmp = path.join(dir, `${sha}.elf`); fs.writeFileSync(tmp, image);
@@ -66,6 +73,9 @@ export function programImage({ instance, memory, log }) {
       log(`lifted it in ${((Date.now() - t0) / 1000).toFixed(1)} s (out/lift-cache)`);
     }
     loadSide(fs.readFileSync(wasm), instance, memory, name);
+    // PISCO_LIFT_LOG=<file>: each module a run loads, a line (its key, whether a part, its file): what an image of
+    // the app needs lifted ahead for the page (tools/android/lifted.mjs)
+    if (process.env.PISCO_LIFT_LOG) fs.appendFileSync(process.env.PISCO_LIFT_LOG, `${sha} ${part ? 'part' : 'whole'} ${wasm}\n`);
     return 1;
   };
 }

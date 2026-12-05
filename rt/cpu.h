@@ -211,6 +211,9 @@ typedef struct ProgramDef {
   const char *name; u64 entry, lo, hi; const u64 *page_hashes; unsigned pages;
   unsigned fn_count; const u64 *fn_addrs; void (*const *fn_ptrs)(struct Cpu *);
   unsigned resume_count; const u64 *resume_at; const unsigned *resume_fn;
+  // where its image was when lifted (its first segment), and how far from there it is now: the lifted code adds
+  // *delta to the image's addresses (lifter rebase), the machine subtracts it from what it looks up (run.c)
+  u64 base; u64 *delta;
 } ProgramDef;
 #endif
 

@@ -39,6 +39,7 @@ const SW = {
   SW_TTY: ['run', 'a Linux app: the standard streams are a terminal (`1`, or `<columns>x<rows>`)'],
   SW_CONSOLE: ['run', 'the machine: `tty` when someone may type into its console'],
   SW_NET: ['run', 'the machine: `1`, a virtio network (Node: the guest at 10.0.2.15, its TCP through this machine\'s sockets)'],
+  SW_NET_SOCKS: ['run', 'the machine: `<host>:<port>`, its network\'s TCP through a SOCKS5 proxy there (Node; for a service that refuses this machine\'s address)'],
   SW_DISK: ['run', 'the machine: a virtio disk, a file or `<n>M` of zeros'],
   SW_SCREEN: ['run', 'the Android runtime: the screen\'s size and density, `<w>x<h>@<dpi>`'],
   SW_INPUT: ['test', 'the Android runtime in Node: a file of input lines (`tap X Y`, `key CODE`, `text ...`) read as it grows'],
