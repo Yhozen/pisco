@@ -26,6 +26,7 @@ event on its own window (for a page that opens it in a window of its own); it ta
 | `needs=webgpu` | the app draws (the catalogue knows it): if the browser has no WebGPU, the player says `unsupported` at once, before a click and before it fetches anything |
 | `args=<words>` | the app's arguments, replacing the image's |
 | `mute=1`, `volume=<0..1>` | the sound at the start |
+| `touch=<controls>` | experimental ([below](#touch)): the gamepad's controls to draw over the picture on a touchscreen, as the catalogue's `play` link gives them from the app's listing |
 
 The developer's options (`pace`, `hash`, `probe`, `capture`, `SW_*`) are in the header of `web/browser/main.js`.
 
@@ -106,6 +107,27 @@ The app has the keyboard while its frame has the focus: a click in the frame giv
   `navigator.keyboard.lock(['Escape'])` itself, and `unlock()` when it leaves. Chrome then leaves full screen when
   Esc is held for two seconds, after the player's one.
 
+## Touch
+
+**Experimental: the option and what is drawn may change in any pull request.** It is not part of version 1 of the
+messages, and the player says nothing of it to the page around.
+
+`touch=left-stick:Move,right-stick:Turn,b:Fire,a:Use,x:Run,menu:Menu` names the controls of a gamepad the app uses,
+each with the word to draw on it (a control, a colon, its label; commas between them). They are the listing's
+`[touch]` ([spec/catalogue.md](spec/catalogue.md#touch)); the catalogue's `play` link carries them.
+
+- The player draws them over the picture when the device's pointer is a finger (`any-pointer: coarse`), or from the
+  first touch on a device that did not say so. With a mouse only, nothing is drawn.
+- What is touched is the app's first gamepad, in the standard mapping: the runtime reads it as it reads a real one
+  (the input block, [spec/host.md](spec/host.md)). An app that takes no gamepad gets nothing from it.
+- A real gamepad, when one is connected, takes its place, and the controls are hidden.
+- Each control follows one finger, so two thumbs can hold a stick and a button at once.
+- The code is `web/browser/touch.js`, loaded only when the option is there.
+
+Beside it, for a phone's browser: the app's memory may be at most what the browser will set aside (4 GiB, then 2,
+1 and 0.5 GiB are tried; the player says in its console which it got), and sound starts when a finger is lifted,
+not when it lands (a browser counts that as the click).
+
 ## Sound
 
 A browser starts sound only after a click or a key. The click on the page around counts for the frame when the frame
@@ -122,3 +144,16 @@ started again and quit from its menu (`exit` 0), a program's arguments, its exit
 (an image made by the test whose module saves a file, then traps), an app that is not there. Not checked there:
 `isolation` (the test's server always sends the headers), full screen and the keyboard lock (headless Chrome), a
 gamepad.
+
+Touch is checked by `tests/gfx/doomtouch-chrome.mjs` (in `tests/run.sh doominput`): Doom with its listing's controls
+on a phone's screen in headless Chrome (844 by 390, touch emulation), touched with DevTools touch events, and what
+the game did read from its `-probe` lines: one press of Fire is one shot, Fire held fires until the finger lifts, the
+left stick moves, the right stick turns, a stick and Fire with two fingers do both, a gamepad that connects takes
+the controls' place and they come back when it goes, and a pointer that never ends is replaced by the next press.
+
+By hand, once (2026-12-05): an iPhone on iOS 26.7 in Chrome for iOS (WebKit), from a tree `tools/web-export.mjs`
+wrote. Doom ran at 57 to 59 frames a second with sound, the memory's 4 GiB maximum was accepted, and iOS cancelled
+3 of 73 touches. Not checked: an Android phone, Safari itself, an older iPhone.
+
+Known: when the page is hidden (another tab, another app) the browser takes the GPU device away (on that iPhone,
+about 11 s later) and the picture stops. The player logs `gpu: device lost` and says nothing else yet.

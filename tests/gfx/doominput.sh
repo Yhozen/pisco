@@ -8,7 +8,9 @@
 # calls (doom_native.c -events): its probe lines and frame hashes must be the console build's.
 # IN_CHROME=1 also plays real input in headless Chrome (DevTools key and mouse events, a stand-in gamepad:
 # tests/gfx/doominput-chrome.mjs): Ctrl left and right, B, the right trigger, a click under Pointer Lock, the mouse
-# turning, moving while firing, and the focus lost with keys held.
+# turning, moving while firing, and the focus lost with keys held. Then by touch (tests/gfx/doomtouch-chrome.mjs): the
+# controls of Doom's listing ([touch]) drawn on a phone's screen, touched with DevTools touch events: Fire, the two
+# sticks, a stick and Fire with two fingers, and a gamepad taking their place.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); d=$root/out/doom; mkdir -p "$d/input"
 "$root/fixtures/doom/build.sh" > "$d/input/build.log" 2>&1
@@ -90,4 +92,4 @@ for m in ('classic', 'modern'):
         check(f'{m} up', moved(marks['up']) == 0 and turned(marks['up']) == 0, 'Up arrow is not bound to moving in the modern controls (it still works in the menus)')
 print('PASS' if not fails else f'FAIL: {", ".join(fails)}'); raise SystemExit(1 if fails else 0)
 PY
-[ -z "${IN_CHROME:-}" ] || node "$root/tests/gfx/doominput-chrome.mjs"
+[ -z "${IN_CHROME:-}" ] || { rc=0; node "$root/tests/gfx/doominput-chrome.mjs" || rc=1; node "$root/tests/gfx/doomtouch-chrome.mjs" || rc=1; exit $rc; }

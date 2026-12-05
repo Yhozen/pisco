@@ -27,6 +27,19 @@ controls = [
   ["Enter", "choose"],
   ["Esc", "the menu"],
   ["A gamepad", "sticks move, B or the right trigger fires, A uses"],
+  ["A touchscreen", "two sticks and four buttons drawn over the picture: move, turn, Fire, Use, Run, Menu"],
   ["-modern (the app's arguments)", "W S A D move and step aside, E uses, the mouse only turns"],
 ]
 saves = "Saved games are kept in this browser, for this site; with pisco, in a folder of your computer."
+
+# Experimental (docs/spec/catalogue.md#touch): on a touchscreen with no gamepad, the player draws these controls of
+# the gamepad over the picture, and no others. What Doom reads of each is in fixtures/doom/doom_xbox.c.
+[touch]
+pad = [
+  ["left-stick", "Move"],
+  ["right-stick", "Turn"],
+  ["b", "Fire"],
+  ["a", "Use"],
+  ["x", "Run"],
+  ["menu", "Menu"],
+]

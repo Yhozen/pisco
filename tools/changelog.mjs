@@ -43,7 +43,8 @@ const entries = fs.readdirSync(dir).filter((f) => f.endsWith('.md') && f !== 'RE
 }).filter(Boolean).sort((a, b) => b.date.localeCompare(a.date) || b.n - a.n);
 if (errors.length) { console.error(errors.join('\n')); process.exit(1); }
 
-// a video is a file beside the page (doom-series-web.mp4) or a release tag: its .mp4, and poster.png if it has one
+// a video is a file beside the page (doom-series-web.mp4) or a release tag: its .mp4, and poster.png if it has one;
+// a release with no video and a picture (.png, .jpg, .webp) gives the picture instead
 const gh = (...a) => execFileSync('gh', a, { encoding: 'utf8' });
 const video = (e) => {
   if (!e.video) return '';
@@ -54,12 +55,14 @@ const video = (e) => {
     fs.writeFileSync(notes, e.body.trim() + '\n');
     // its tag is made when it is published, from the commit it targets: the merged one on main (a draft made on a
     // pull request's branch targets that branch, deleted by then)
-    gh('release', 'edit', e.video, '-R', repo, '--draft=false', '--target', process.env.GITHUB_SHA || 'main', '--title', `${e.title} (video)`, '--notes-file', notes);
+    gh('release', 'edit', e.video, '-R', repo, '--draft=false', '--target', process.env.GITHUB_SHA || 'main', '--title', `${e.title} (${r.assets.some((a) => /\.(mp4|webm)$/.test(a.name)) ? 'video' : 'picture'})`, '--notes-file', notes);
     console.log(`published the release ${e.video}`);
   } else if (r.isDraft) console.log(`${e.video} is still a draft (--publish publishes it)`);
   const url = (n) => `https://github.com/${repo}/releases/download/${e.video}/${n}`;
   const mp4 = r.assets.find((a) => /\.(mp4|webm)$/.test(a.name)), poster = r.assets.find((a) => a.name === 'poster.png');
-  if (!mp4) throw new Error(`${e.f}: the release ${e.video} has no video file`);
+  const picture = r.assets.find((a) => /\.(png|jpe?g|webp)$/.test(a.name) && a.name !== 'poster.png');
+  if (!mp4 && picture) return `<img src="${url(picture.name)}" alt="" loading="lazy" style="max-width:100%">\n`;
+  if (!mp4) throw new Error(`${e.f}: the release ${e.video} has no video file and no picture`);
   return `<video src="${url(mp4.name)}"${poster ? ` poster="${url(poster.name)}"` : ''} controls playsinline preload="metadata"></video>\n`;
 };
 

@@ -62,6 +62,8 @@ const done = async (code) => {
   process.exit(code);
 };
 setTimeout(() => { console.error('timed out'); done(124); }, +(process.env.TIMEOUT || 600) * 1000);
+// ended from outside (a test that has seen enough, Ctrl-C): Chrome and the server end with it, not after it
+for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130]]) process.on(signal, () => done(code));
 if (process.env.DURATION) setTimeout(() => { console.log(`stopping after ${process.env.DURATION} s`); done(0); }, +process.env.DURATION * 1000);
 let targets;
 for (let i = 0; i < 100 && !targets; i++) { await new Promise((r) => setTimeout(r, 200)); try { targets = await (await fetch(`http://127.0.0.1:${dbg}/json`)).json(); } catch {} }

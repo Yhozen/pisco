@@ -11,7 +11,7 @@
 // no checkout (packaging/registry.toml's catalogue).
 // Recipes are read by pisco itself (pisco recipe <dir> --json: the one reader of recipes); PISCO says which pisco.
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import { execFileSync } from 'node:child_process';
-import { readParts, appParts } from './parts.mjs'; import { readListing, needsGpu, levels as readLevels } from './listing.mjs';
+import { readParts, appParts } from './parts.mjs'; import { readListing, needsGpu, touchOption, levels as readLevels } from './listing.mjs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const opt = (k) => { const i = process.argv.indexOf(k); return i < 0 ? null : process.argv[i + 1]; };
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -96,8 +96,9 @@ for (const a of apps) {
   a.measured = m ? { date: m.date, machine: m.machine, host: m.host, how: m.how, first_seconds: m.first_seconds, end_seconds: m.end_seconds, image: m.image } : null;
   a.download = m?.download ?? null;
   a.media = m ? { poster: m.media?.poster ?? null, recording: m.media?.recording ?? null } : null;
-  // the player of this version, on the site (docs/player.md): a published app's link, which says before any fetch that it draws
-  a.play = a.source === 'official' && a.needs === 'pull' ? `/play/${version}/?app=${a.app}${a.needs_gpu ? '&needs=webgpu' : ''}` : null;
+  // the player of this version, on the site (docs/player.md): a published app's link, which says before any fetch that it
+  // draws, and which controls to draw on a touchscreen (its listing's [touch], experimental)
+  a.play = a.source === 'official' && a.needs === 'pull' ? `/play/${version}/?app=${a.app}${a.needs_gpu ? '&needs=webgpu' : ''}${a.touch ? `&touch=${touchOption(a.touch)}` : ''}` : null;
 }
 
 // apps that run but have no recipe yet (listings/<app>.toml): said apart, so that pisco search does not offer them

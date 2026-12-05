@@ -154,6 +154,10 @@ let catalogueApps = 0;
     if (cow?.measured?.first_seconds !== 1.5 || cow?.download?.files !== 2 || cow?.media?.poster !== `/media/cowsay/${version}/poster.txt` || !fs.existsSync(path.join(tmp, 'site', cow.media.poster))) fail(`index.json: cowsay's measurement is not what was recorded: ${JSON.stringify({ measured: cow?.measured, download: cow?.download, media: cow?.media })}`);
     for (const a of index.apps) if (apps[a.app] && a.licences !== licenceOf(a.parts.map((p) => p.licence))) fail(`index.json: ${a.app}: its licences are not its parts'`);
     for (const [app] of Object.entries(apps)) if (!index.apps.find((a) => a.app === app)?.parts) fail(`index.json: ${app}: no parts`);
+    // a listing's [touch] (experimental) is the entry's, and its play link gives it to the player
+    const doom = index.apps.find((a) => a.app === 'doom');
+    if (!doom?.touch?.pad.some((c) => c.control === 'b' && c.label === 'Fire') || !doom.play?.includes('&touch=left-stick:Move,') || !doom.play.includes(',b:Fire,')) fail(`index.json: doom: its listing's [touch] is not in its entry and its play link: ${JSON.stringify({ touch: doom?.touch, play: doom?.play })}`);
+    if (index.apps.some((a) => !a.touch && a.play?.includes('touch='))) fail('index.json: a play link has touch= for an app whose listing has no [touch]');
     // what pisco search reads (name, display_name, base, install), with no checkout: a folder with the registry's file
     fs.mkdirSync(path.join(tmp, 'kit/packaging'), { recursive: true }); fs.copyFileSync(path.join(root, 'packaging/registry.toml'), path.join(tmp, 'kit/packaging/registry.toml'));
     for (const p of [pisco, process.env.PISCO_RELEASED].filter(Boolean)) {
@@ -178,6 +182,17 @@ let catalogueApps = 0;
     if (!e.some((x) => x.includes(want))) fail(`a wrong listing (${want}) is not refused as it should be: ${e.join('; ') || 'accepted'}`);
   }
   if (readListing(path.join(root, 'recipes/tag/listing.toml'), inputs).errors.length) fail('recipes/tag/listing.toml is refused');
+  // [touch], experimental (recipes/doom/listing.toml has one): a control that is not a gamepad's, one given twice, a
+  // label a player cannot draw, a key it does not have, and an app that takes no gamepad
+  const doom = fs.readFileSync(path.join(root, 'recipes/doom/listing.toml'), 'utf8');
+  for (const [change, want] of [[(t) => t.replace('["b", "Fire"]', '["z", "Fire"]'), 'pad: z'], [(t) => t.replace('["a", "Use"]', '["b", "Use"]'), 'b is given twice'],
+    [(t) => t.replace('["b", "Fire"]', '["b", "Fire, twice"]'), 'its label'], [(t) => t.replace('["b", "Fire"]', '["b", ""]'), 'its label'],
+    [(t) => t.replace(/^pad = /m, 'buttons = '), 'buttons is not a key'], [(t) => t.replace(/^devices = .*$/m, 'devices = ["keyboard", "mouse"]'), 'devices does not have gamepad']]) {
+    fs.writeFileSync(path.join(tmp, 'listing.toml'), change(doom));
+    const { errors: e } = readListing(path.join(tmp, 'listing.toml'), []);
+    if (!e.some((x) => x.includes(want))) fail(`a wrong listing ([touch]: ${want}) is not refused as it should be: ${e.join('; ') || 'accepted'}`);
+  }
+  if (readListing(path.join(root, 'recipes/doom/listing.toml'), []).errors.length) fail('recipes/doom/listing.toml is refused');
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 

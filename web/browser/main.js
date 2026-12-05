@@ -16,6 +16,8 @@
 //          sent to the server (POST /capture/shot), which saves it as a PNG.
 //          &probe=<n> (log presented frame n's size, centre and corner pixels, and how many pixels differ from the
 //          corner: a check that needs no image file)
+//          &touch=<controls> (experimental, docs/player.md#touch: the app's gamepad drawn over the picture where there
+//          is a touchscreen and no gamepad; touch.js, loaded only then)
 import { startBackend } from '../gpu/backend.js';
 import { fetchImage, Drive, driveName } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
@@ -155,7 +157,13 @@ async function startAudio(addr) {
     audioCtx = ctx; gain = ctx.createGain(); applyVolume(); node.connect(gain).connect(ctx.destination);
     // a frame may play when the click was on the page around it (allow="autoplay"); otherwise its first key or click here
     ctx.onstatechange = soundState; soundState();
-    if (ctx.state !== 'running') { const resume = () => ctx.resume(); addEventListener('keydown', resume, { once: true }); addEventListener('pointerdown', resume, { once: true }); }
+    // (a finger's press counts as a click only when it is lifted: pointerup and touchend, as well as pointerdown. Each
+    // is tried until the browser lets the sound play)
+    if (ctx.state !== 'running') {
+      const types = ['keydown', 'pointerdown', 'pointerup', 'touchend'];
+      const resume = () => { if (ctx.state === 'running') for (const t of types) removeEventListener(t, resume); else ctx.resume().catch(() => {}); };
+      for (const t of types) addEventListener(t, resume);
+    }
   } catch (e) { log(`audio: ${e.message}`); }
   if (capture) {
     const u32 = new Uint32Array(memory.buffer, addr, 16), cap = u32[2], data = new Float32Array(memory.buffer, addr + 64, cap * 2);
@@ -184,8 +192,14 @@ function startInput(addr) {
   addEventListener('keydown', (e) => { held.set(e.code, e.keyCode | scan(e.code) << 8); keys(); if (e.keyCode >= 32 && e.keyCode <= 40) e.preventDefault(); });
   addEventListener('keyup', (e) => { held.delete(e.code); keys(); });
   addEventListener('blur', () => { held.clear(); keys(); });
+  // touch controls (&touch=<controls>, docs/player.md#touch): the gamepad drawn over the picture, read as the first
+  // gamepad while no real one is connected
+  let touch = null;
+  if (q.get('touch')) import('./touch.js').then((m) => { touch = m.touchPad(q.get('touch'), { log: (s) => console.log(s) }); }).catch((e) => log(`touch: ${e.message}`));
   const poll = () => {
-    const pad = navigator.getGamepads ? [...navigator.getGamepads()].find((p) => p && p.connected) : null;
+    const real = navigator.getGamepads ? [...navigator.getGamepads()].find((p) => p && p.connected) : null;
+    touch?.giveWay(!!real);
+    const pad = real || touch?.pad();
     if (pad) write(() => {
       const b = (i) => pad.buttons[i]?.pressed;
       const bits = [[9, 1], [8, 2], [0, 4], [1, 8], [2, 0x10], [3, 0x20], [12, 0x40], [13, 0x80], [14, 0x100], [15, 0x200], [4, 0x400], [5, 0x800], [10, 0x1000], [11, 0x2000]];
@@ -246,7 +260,7 @@ function startWin32Input(addr) {
   addEventListener('keyup', (e) => { key(e.code, false); });
   addEventListener('blur', releaseAll);
   const locked = () => document.pointerLockElement === canvas;
-  canvas.addEventListener('click', () => { if (!locked()) canvas.requestPointerLock(); });
+  canvas.addEventListener('click', () => { if (!locked()) canvas.requestPointerLock?.(); });   // (a phone's browser may have no Pointer Lock)
   let wasLocked = false;
   document.addEventListener('pointerlockchange', () => { if (wasLocked && !locked()) { for (const b of [...buttons]) press(b, false); push(1, 0x01, 1); push(1, 0x01, 0); } wasLocked = locked(); });
   addEventListener('mousemove', (e) => { if (locked() && (e.movementX || e.movementY)) push(2, e.movementX, e.movementY); });
@@ -465,6 +479,21 @@ async function start() {
   }
   try { await run(image); } catch (err) { log(`pisco: ${err.message}`); ended(125, err.message); console.log('pisco exit 125'); }
 }
+// An app's memory: up to 4 GiB. A browser that will not set that much address space aside for a shared memory (a
+// phone's) gives less, and the app runs until it asks for more than that. Said once, in the console and in a crash's
+// report, not in the app's terminal
+let memoryPages = [65536, 32768, 16384, 8192];
+function sharedMemory() {
+  let refused = null;
+  for (const maximum of [...memoryPages]) {
+    try {
+      const m = new WebAssembly.Memory({ initial: 1024, maximum, shared: true });
+      if (refused) { const l = `memory: at most ${maximum / 16} MiB here (this browser refused more: ${refused.message})`; console.log(l); player.recent.push(l); }
+      return m;
+    } catch (err) { refused = refused || err; memoryPages = memoryPages.filter((p) => p !== maximum); }
+  }
+  throw refused || new RangeError('this browser gives no shared memory');
+}
 async function run(image) {
   setState('fetching');
   // the GPU: what it can do is known before the app asks
@@ -500,7 +529,7 @@ async function run(image) {
     console.log(`image: ${image.settings.name} (manifest ${image.digest}${image.driveIndex ? `, drive.json: ${image.driveIndex.entries.length} entries` : ''})`);
   }
   else dir = new URL(q.get('exe'), location.href).href.replace(/[^/]*$/, ''); // the app's folder
-  memory = new WebAssembly.Memory({ initial: 1024, maximum: 65536, shared: true });
+  memory = sharedMemory();
   const tids = new Int32Array(new SharedArrayBuffer(4)); tids[0] = 1;
   const argText = nextArgs ?? q.get('args') ?? '';
   const given = argText.split(' ').filter(Boolean), args = given.length || !image ? given : image.settings.args;   // (arguments given replace the image's)
@@ -533,7 +562,7 @@ async function run(image) {
       if (m.fork) startProcess({ ...boot, module: m.fork.module, memory: m.fork.memory, pid: m.fork.pid, mode: 'fork', tids: one(), args: [], tid: 0, pool: { ctl, slot: -1 } });
       if (m.exec) {
         const mod = await moduleOf(m.exec.program.blob);
-        startProcess({ ...boot, module: mod, memory: new WebAssembly.Memory({ initial: 1024, maximum: 65536, shared: true }), pid: m.exec.pid, mode: 'exec', tids: one(),
+        startProcess({ ...boot, module: mod, memory: sharedMemory(), pid: m.exec.pid, mode: 'exec', tids: one(),
           args: m.exec.args, env: { ...env, ...m.exec.settings }, tid: 0, pool: { ctl, slot: -1 } });
         w.terminate();
       }

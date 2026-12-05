@@ -4,7 +4,7 @@
 // it: needs_gpu (whether it draws, as the player decides it: web/image.mjs's settings(config).draws) and the level apart
 // from its note, with its oracle, its tests and its date (docs/status.md#levels). tools/catalogue.mjs uses it.
 import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process';
-import { parseToml } from './toml.mjs'; import { settings } from '../web/image.mjs';
+import { parseToml } from './toml.mjs'; import { settings } from '../web/image.mjs'; import { CONTROLS } from '../web/browser/touch.js';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 
 export const TYPES = ['game', 'program', 'test'];
@@ -13,13 +13,18 @@ export const DEVICES = ['keyboard', 'mouse', 'gamepad'];
 const KEYS = {
   schema: [true, 'int'], type: [true, 'str'], title: [true, 'str'], subtitle: [false, 'str'], year: [false, 'int'],
   maker: [true, 'str'], publisher: [false, 'str'], blurb: [true, 'str'], about: [true, 'str'], devices: [true, 'list'],
-  controls: [false, 'pairs'], saves: [false, 'str'], get: [false, 'table'], build: [false, 'table'],
+  controls: [false, 'pairs'], saves: [false, 'str'], get: [false, 'table'], build: [false, 'table'], touch: [false, 'table'],
 };
 export const LISTING_KEYS = Object.keys(KEYS);
 // an app without a recipe has these as well
 const DRAFT_KEYS = { base: [true, 'str'], state: [true, 'str'], why: [true, 'str'] };
 const GET_KEYS = { how: [true, 'str'], page: [false, 'str'] };
 const BUILD_KEYS = { seconds: [true, 'num'], installed_bytes: [true, 'int'], machine: [true, 'str'], date: [true, 'date'] };
+// [touch], experimental: the gamepad's controls a player draws on a touchscreen (the names are the player's:
+// web/browser/touch.js), each with the word drawn on it
+const TOUCH_KEYS = { pad: [true, 'pairs'] };
+// the player's option for a listing's touch (&touch=<it>, docs/player.md#touch): control:label, separated by commas
+export const touchOption = (touch) => touch.pad.map(({ control, label }) => `${control}:${encodeURIComponent(label)}`).join(',');
 
 function check(t, keys, where, bad) {
   for (const [k, v] of Object.entries(t)) {
@@ -49,12 +54,24 @@ export function readListing(file, inputs) {
   }
   if (inputs) for (const i of inputs) if (i.how !== 'built' && !t.get?.[i.id]) bad.push(`${where}: no [get.${i.id}]: where a person gets ${i.file}`);
   if (t.build) check(t.build, BUILD_KEYS, `${where}: [build]`, bad);
+  if (t.touch) {
+    check(t.touch, TOUCH_KEYS, `${where}: [touch]`, bad);
+    const pad = Array.isArray(t.touch.pad) ? t.touch.pad.filter((p) => Array.isArray(p) && p.length === 2 && p.every((x) => typeof x === 'string')) : [];
+    if (Array.isArray(t.touch.pad) && !pad.length) bad.push(`${where}: [touch]: pad: no control`);
+    for (const [i, [control, label]] of pad.entries()) {
+      if (!CONTROLS.includes(control)) bad.push(`${where}: [touch]: pad: ${control}: one of ${CONTROLS.join(', ')}`);
+      else if (pad.findIndex((p) => p[0] === control) !== i) bad.push(`${where}: [touch]: pad: ${control} is given twice`);
+      if (!label.trim() || label.length > 12 || /[,:\n]/.test(label)) bad.push(`${where}: [touch]: pad: ${control}: its label is 1 to 12 characters, without a comma or a colon`);
+    }
+    if (!(t.devices ?? []).includes('gamepad')) bad.push(`${where}: [touch]: the pad drawn is the app's gamepad, and devices does not have gamepad`);
+  }
   const listing = {
     type: t.type, title: t.title, subtitle: t.subtitle ?? null, year: t.year ?? null, maker: t.maker, publisher: t.publisher ?? null,
     blurb: t.blurb, about: (t.about ?? '').trim().split(/\n\s*\n/).map((p) => p.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean),
     devices: t.devices ?? [], controls: (t.controls ?? []).map(([keys, does]) => ({ keys, does })), saves: t.saves ?? null,
     get: t.get ? Object.fromEntries(Object.entries(t.get).map(([id, g]) => [id, { how: g.how, page: g.page ?? null }])) : null,
     build: t.build ? { seconds: t.build.seconds, installed_bytes: t.build.installed_bytes, machine: t.build.machine, date: t.build.date } : null,
+    touch: Array.isArray(t.touch?.pad) ? { pad: t.touch.pad.filter((p) => Array.isArray(p)).map(([control, label]) => ({ control, label })) } : null,
   };
   if (!inputs) Object.assign(listing, { base: t.base, state: t.state, why: t.why });
   return { listing, errors: bad };

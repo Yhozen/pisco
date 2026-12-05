@@ -21,4 +21,6 @@ cowsay 3.8.4 on perl 5.44, built from source as a static Linux program: ...
   (`gh release create <tag> --draft --title "..." video.mp4 poster.png`) and name its tag in `video:`; the workflow
   publishes it, with the entry as its notes, when the entry is merged; its tag is made then, on the merged commit
   of `main` (whatever branch the draft was made from).
+- **A picture goes the same way**: a draft release with one picture (`.png`, `.jpg`, `.webp`) and no video, its tag
+  in `video:`. The page shows the picture where a video would be. Not for a game we do not build (rule 4).
 - **Check an entry:** `tests/run.sh changelog`, or `node tools/changelog.mjs` to list them all.

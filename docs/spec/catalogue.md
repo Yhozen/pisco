@@ -63,12 +63,13 @@ Each app:
 | `saves` | added: its [listing](#listings)'s, or null when it has none |
 | `get` | added: its listing's `[get.<input>]`, each `{ how, page }` (`page` null when there is none), or null |
 | `build` | added: its listing's `[build]`, or null |
+| `touch` | added, experimental: its listing's [`[touch]`](#touch), `{ pad: [{ control, label }] }`, or null when it has none |
 | `needs_gpu` | added, derived: whether it draws, so a page can say what is missing before it fetches anything (the player's `needs=webgpu`, [docs/player.md](../player.md)). Decided as the player decides it from the config (`web/image.mjs`: a Windows app draws when it has a `run.display`; a Linux app or a machine's does not; the consoles', the PS5's, DOS's and the Ataris' always do) |
 | `checked` | added, derived from [status.md](../status.md#levels): `level` (`builds`, `starts`, `plays`) apart from its `note`, the `oracle`, the `tests` (steps of `tests/run.sh`), and `date`, the day the app's row there last changed (from git; null where the history is not there) |
 | `measured` | added, measured when the release ran its image ([below](#what-a-release-measures)): `date`, `machine`, `host`, `how`, `first_seconds`, `end_seconds`, `image` (the manifest's digest); null when not measured |
 | `download` | added, derived from the image: what a page fetches, `bytes` and `gzip`, `files`, `file_bytes`, `module_bytes`; null when not measured |
 | `media` | added: the site's paths of its `poster` and `recording`, or null |
-| `play` | added: a published app's link to the player on the same site, `/play/<version>/?app=<app>`, with `&needs=webgpu` when it draws ([player.md](../player.md)); null otherwise |
+| `play` | added: a published app's link to the player on the same site, `/play/<version>/?app=<app>`, with `&needs=webgpu` when it draws and `&touch=<controls>` when its listing has [`[touch]`](#touch) ([player.md](../player.md)); null otherwise |
 <!-- /catalogue-app -->
 
 `tests/catalogue.mjs` (`tests/run.sh spec`) checks that what `tools/catalogue.mjs` writes is what the schema says,
@@ -100,10 +101,34 @@ them strictly (`tools/listing.mjs`): an unknown key, a missing one or a wrong ki
 | `saves` | no | what it keeps, and where: in the browser, on the computer |
 | `[get.<input>]` | for each input the person gives or that is fetched | `how`: where a person gets the file, in their words; `page`: the page for it (`https://`) |
 | `[build]` | no | measured: a build from nothing on a person's machine: `seconds`, `installed_bytes`, the `machine` and the `date` |
+| `[touch]` | no | experimental ([below](#touch)): `pad`, the gamepad's controls to draw on a touchscreen, `[control, label]` pairs |
 <!-- /listing-keys -->
 
 Nothing in a listing is copied from a game we do not build: no picture, and no words of its maker's. What is
 derived (`needs_gpu`, `checked`, and what a release measures) is never typed in a listing.
+
+### Touch
+
+**Experimental: `[touch]` may change at any time, without a new schema.** A reader that does not know its form
+leaves it out; nothing else of a listing depends on it.
+
+An app that takes a gamepad says which of its controls it uses, so that a player on a touchscreen draws those and
+no others (Doom: two sticks and four buttons, of a gamepad's two sticks, a d-pad and twelve buttons):
+
+```toml
+[touch]
+pad = [["left-stick", "Move"], ["right-stick", "Turn"], ["b", "Fire"], ["a", "Use"], ["x", "Run"], ["menu", "Menu"]]
+```
+
+- A control is one of the standard gamepad's, by these names: `left-stick`, `right-stick`, `dpad`, `a`, `b`, `x`,
+  `y`, `lb`, `rb`, `lt`, `rt`, `view`, `menu`, `l3`, `r3`. Each may be given once.
+- Its label is what the control does in the app, in a word: 1 to 12 characters, without a comma or a colon.
+- The listing's `devices` must have `gamepad`: what is touched reaches the app as its gamepad, so the app and its
+  runtime need nothing more.
+- **A listing says what, not where.** The place, the size and the look of each control are the player's
+  ([player.md](../player.md#touch)).
+
+There is no key yet for an app that takes only a keyboard and a mouse.
 
 ## What a release measures
 

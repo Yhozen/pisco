@@ -77,7 +77,8 @@ are locked with `pisco build --lock` from the user's own copies; desire's C++ ru
   XGameSave's folder kept in OPFS. Its `-timedemo` frames, read back from WebGPU, equal native doomgeneric's on
   every frame native draws deterministically. Video: `fixtures/doom/video.sh`. Its controls are checked by what the
   game does (shots, turns, moves) from the keyboard, the mouse under Pointer Lock and a gamepad, and native Doom given
-  the same events plays the same game ([input.md](input.md)).
+  the same events plays the same game ([input.md](input.md)). It plays by touch too: its listing's controls drawn on a
+  touchscreen as its gamepad, checked in headless Chrome and by hand on an iPhone ([player.md](player.md#touch)).
 - **XCL's console test app: 50 of 50 checks** in headless Chrome (step 4 of the ladder; `docs/journey.md`
   §3.10, `tests/gfx/xcl.sh`): D3D12.X's UMA memory and console methods, DirectStorage, MFPlat, XG, XAudio2
   with XMA2 / Opus. What passing does not cover is listed in §3.10 (no raytracing, our own XG layout, no

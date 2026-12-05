@@ -124,7 +124,8 @@
 #   doom     tests/gfx/doom.sh: Doom as a console app in Node and Chrome (minutes)
 #   doominput  tests/gfx/doominput.sh: Doom's controls by what the game does: shots, turns, moves, from keys, clicks
 #            and mouse motion in Node (two sessions, classic and -modern controls; native doomgeneric given the same
-#            events plays the same game), then in headless Chrome with DevTools input and a stand-in gamepad (minutes)
+#            events plays the same game), then in headless Chrome with DevTools input and a stand-in gamepad (minutes),
+#            and by touch: the controls of its listing's [touch] on a phone's screen, with DevTools touch events
 #   st       tests/gfx/st.sh: Microsoft's SimpleTriangleDesktop (Windows x64) in Chrome, and fixtures/msvc/eh.exe with
 #            the real vcruntime140.dll in Node; skipped without the user-built sample (out/gdk-samples/local, from
 #            tools/build-gdk-sample.sh) or the MSVC runtime DLLs (REDIST)
