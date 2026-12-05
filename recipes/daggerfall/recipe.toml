@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The Elder Scrolls II: Daggerfall (1996, Bethesda Softworks), the copy Steam gives away (app 1812390): the first DOS
+# game (docs/daggerfall.md). Its DOS program, FALL.EXE (Watcom C/C++ under the CauseWay extender), is lifted with
+# HMI's sound drivers beside it; DOSBox is used only as the oracle. Nothing of the game is in the repository.
+schema = 1
+name = "daggerfall"
+from = "base/dos:1"
+
+[about]
+display_name = "The Elder Scrolls II: Daggerfall"
+version = "1.07.213"
+revision = 1
+notes = "Steam's copy, patched to 1.07.213: its FALL.EXE has sha256 0c89487dc2e08f5a811c548d509d873fc7c868c6ab5b191cdca087ccff4c1bea"
+
+[[input]]
+# Steam's DAGGER folder, as it is: the game, its ARENA2 data, and its HMISET.CFG (a Sound Blaster at 220h, IRQ 5,
+# DMA 1, and HMI's FM driver: the sound effects and the music play). Not pinned: Steam's DOSBox writes the player's
+# saved games and settings into the same folder, so no two players' folders are the same
+id = "folder"
+kind = "folder"
+file = "DAGGER"
+unpinned = "Steam's DAGGER folder, which holds the player's saved games and settings as well as the game"
+where = "Steam, app 1812390 (free): .../steamapps/common/The Elder Scrolls II Daggerfall/DF/DAGGER (pisco build --input folder=<that folder>)"
+
+[[extract]]
+kind = "folder"
+input = "folder"
+app = 'C:\DAGGER'
+
+[run]
+# the runtime knows the game's folder as C:\DAGGER (rt/dos/int21.c). z.cfg: the argument DAGGER.EXE, the launcher
+# Steam's DOSBox runs, gives it (its path line names c:\dagger\arena2\)
+exe = 'C:\DAGGER\FALL.EXE'
+args = ["z.cfg"]

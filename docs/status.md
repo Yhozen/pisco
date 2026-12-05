@@ -31,17 +31,22 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |
 | desire | windows-x64 | plays | Wine | `desireplay`, `desire` |
-| doom | xbox-series | plays (its timedemo, frame by frame) | the same Doom built natively | `doom`, `images` |
+| stockfish | windows-x64 | starts (its bench: the nodes its release publishes) | its release's published bench | `stockfish`, `node` |
+| doom | xbox-series | plays (its timedemo, frame by frame; its controls, by what the game does) | the same Doom built natively | `doom`, `doominput`, `images` |
 | linux-hello | linux-x64 | starts | this Linux | `linux`, `images` |
 | fastfetch | linux-x64 | starts | this Linux | `fastfetch` |
 | neofetch | linux-x64 | starts | this Linux | `neofetch` |
 | cowsay | linux-x64 | starts | this Linux | `cowsay` |
+| ps5-raymarch | ps5 (experimental) | starts (its smoke test: 180 frames, 3 scenes) | the project's screenshots | `ps5raymarch` |
+| daggerfall | dos (experimental) | builds | DOSBox | `daggerfall` |
 | linux | microvm-x64 (experimental) | starts (`/init`'s programs) | QEMU | `kernel` |
 | montezumas-revenge-2600 | atari-2600 (experimental) | plays (its session and two games, RAM and picture at every frame) | Stella (ale-py) | `montezuma2600` |
 | montezumas-revenge-800xl | atari-800xl (experimental) | starts (its session to its end; 19 of its 595 pictures atari800's) | atari800 (libatari800, AltirraOS) | `montezuma800xl` |
 
-montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop and tag are locked (the last two from DigiPen's
-own download, which their recipes name as `url`). The two others whose inputs are pinned (mohaa, desire's download)
+montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, ps5-raymarch, stockfish and tag are locked
+(narbacular-drop and tag from DigiPen's own download, ps5-raymarch and stockfish from their projects' GitHub
+releases, which their recipes name as `url`). daggerfall's input, Steam's folder, is not pinned: the player's saves
+are written into it. The two others whose inputs are pinned (mohaa, desire's download)
 are locked with `pisco build --lock` from the user's own copies; desire's C++ runtime input is not pinned.
 
 ## Shared: the recompiler, the core runtime, the packages
@@ -67,7 +72,9 @@ are locked with `pisco build --lock` from the user's own copies; desire's C++ ru
 - **Graphics, sound, input and saves on a console app: Doom** (step 3 of the graphics ladder; `fixtures/doom`,
   `docs/journey.md` §3.9). D3D12.X → WebGPU in headless Chrome, XAudio2 → AudioWorklet, GameInput from the page,
   XGameSave's folder kept in OPFS. Its `-timedemo` frames, read back from WebGPU, equal native doomgeneric's on
-  every frame native draws deterministically. Video: `fixtures/doom/video.sh`.
+  every frame native draws deterministically. Video: `fixtures/doom/video.sh`. Its controls are checked by what the
+  game does (shots, turns, moves) from the keyboard, the mouse under Pointer Lock and a gamepad, and native Doom given
+  the same events plays the same game ([input.md](input.md)).
 - **XCL's console test app: 50 of 50 checks** in headless Chrome (step 4 of the ladder; `docs/journey.md`
   §3.10, `tests/gfx/xcl.sh`): D3D12.X's UMA memory and console methods, DirectStorage, MFPlat, XG, XAudio2
   with XMA2 / Opus. What passing does not cover is listed in §3.10 (no raytracing, our own XG layout, no
@@ -342,7 +349,36 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   with an amd64 image's programs lifted and run as tasks of its own kernel (`kw_run` patched to ask PISCO first),
   programs met for the first time lifted on the host by tabc's supervisor. Against tabc on the same machine and
   browser: compute 1.4 to 4 times faster, processes and memory about level, cold start about level.
-- **Next**: the network in the page.
+- **Research, a Linux desktop in a tab** ([research/linux-gui.md](research/linux-gui.md), `tools/tabc-pisco`): tabc's
+  page with a display (unkernel's framebuffer and evdev): Xorg, JWM or twm, xterm, xeyes and xclock, arm64 on kwemu
+  and amd64 with PISCO. A program not lifted yet starts at once on qemu-user in the guest while the host lifts it (and
+  its libraries) for the next run; a library is lifted once for every program (an address from its path, a canonical
+  image). A signal's frame goes below x86-64's red zone (the lifted Xorg loads every font), a function the lifter
+  missed is lifted again with the task asleep, and the lifter takes an address taken in code as an entry even inside
+  the function it decodes (JWM on x86-64). With Xorg drawing into the framebuffer itself (`ShadowFB` off), the lifted
+  desktop is faster than kwemu's on every measure (xterm's start, its scroll, `xsetroot`). A task that cannot go to
+  qemu-user gets the functions at its address lifted shallow in about a second. GTK 3's `gtk3-demo` (60 libraries,
+  glycin's Rust image loaders) maps its window; on the way, the lifter bounds Rust's jump tables (a range carried
+  back, a table read up to the next object) and the page and supervisor stop waiting on held connections and stale
+  locks.
+- **Research, x86-64 paths** ([research/x86-paths.md](research/x86-paths.md)): why the lifted path is rough (a
+  compiler in the run path, translation that must be complete, a foreign system-call ABI), why a lifted kernel is
+  not a CPU, and the direction: an x86-64 front end in kwemu with the x86-64 ABI in the kernel (a fork of unkernel,
+  pinned), unkernel's own SDK and page in tabc's place, the lifter as an optional accelerator for hot functions, a
+  hosted cache for free packages; how a random AppImage runs.
+- **Research, the fork measured** (x86-paths.md, section 8; `tests/run.sh x64`): it boots on unkernel's SDK and runs
+  our process and libc tests as natively; two bugs reduced to small programs (scalar SSE arithmetic reads 16 bytes;
+  `vdpps` and `vtestps` missing), integer code at 1.4 to 2.8 times aarch64's time, SHA-NI at about 1 MB/s.
+- **Research, our fork** (x86-paths.md, section 9; `tools/x64/build-kernel.sh`, `tools/x64/patches`): the fork's
+  head fixes both bugs and passes `tests/run.sh x64`. Our patch on it runs scalar SSE float in the decoded tier and
+  the JIT, with wasm float arithmetic where it is the x86 result: `bench.c`'s float part takes 1.8 s instead of
+  55.6 s (aarch64: 0.6 s). It is checked against the CPU on edge values and passes the fork's own suite.
+- **Research, the amd64 desktop and go or no-go** (x86-paths.md, section 10): Debian amd64 built by the fork's recipe
+  with our pins, X.Org, twm, xterm and GTK 3's demos on the fork's page in Chrome, nothing lifted. Memory operands, byte
+  compares, rotates and immediate stores in the decoded tier and JIT: gtk3-demo's start 21.6 s to 14.8 s (arm64: 4.1 s).
+  box64 crashes on our test programs and is 10 times slower to start one. Go, on our fork; the gap is the interpreter.
+- **Next**: the interpreter for code that runs once (flags when read, cheaper memory checks and dispatch), the
+  remaining generic ops (`add [mem], imm`, `bzhi`, `mul`), then SHA-NI and packed float.
 
 ## Known limits
 

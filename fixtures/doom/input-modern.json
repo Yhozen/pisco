@@ -1,0 +1,12 @@
+{ "schema": 1, "app": "doom", "about": "tests/gfx/doominput.sh: Doom's -modern controls on E1M1 (W S A D, E, the mouse turns). With SW_CLOCK=28571 a frame is a tic.",
+  "steps": [
+    {"wait": 3000}, {"shot": "w"}, {"key": "w", "ms": 1000},
+    {"wait": 1000}, {"shot": "s"}, {"key": "s", "ms": 500},
+    {"wait": 1000}, {"shot": "a"}, {"key": "a", "ms": 500},
+    {"wait": 1000}, {"shot": "d"}, {"key": "d", "ms": 500},
+    {"wait": 1000}, {"shot": "mouse-vertical"}, {"move": [0, -300], "ms": 500},
+    {"wait": 1000}, {"shot": "turn-right"}, {"move": [600, 0], "ms": 500},
+    {"wait": 1000}, {"shot": "click"}, {"click": "left", "ms": 150},
+    {"wait": 1500}, {"shot": "up"}, {"key": "up", "ms": 500},
+    {"wait": 1000}, {"shot": "end"}
+  ] }
