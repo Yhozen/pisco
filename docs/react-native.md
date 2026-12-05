@@ -25,12 +25,15 @@ this way; the Android runtime is for those.
 
 The module (`app.wasm`) is the same for every app of the base:
 
-- **Hermes 1.0.0's VM** (`hermesvmlean_a`: it runs bytecode, it has no compiler) and JSI, built for
-  wasm32-wasip1-threads from Meta's release by `tools/hermes/build.sh` (`tools/setup-toolchain.sh hermes`). The
-  patch (`tools/hermes/wasi.patch`) does for WASI what Hermes does for Emscripten, leaves out llvh's processes and
-  signals, and makes Hermes's fast double-to-integer conversions WebAssembly's saturating ones (with a C cast, LLVM
-  took `-1 >>> 0` to be 0, and every colour was transparent). JSI throws C++ exceptions: they are WebAssembly's
-  (`-fwasm-exceptions`, wasi-sdk's libc++ built for them, and its libunwind).
+- **Hermes's VM** (`hermesvmlean_a`: it runs bytecode, it has no compiler; release `hermes-v260318099.0.5`, bytecode
+  version 99, React Native 0.88's) and JSI, built for wasm32-wasip1-threads from Meta's release by
+  `tools/hermes/build.sh` (`tools/setup-toolchain.sh hermes`). The patch (`tools/hermes/wasi.patch`) does for WASI
+  what Hermes does for Emscripten, leaves out llvh's processes and signals, and makes Hermes's fast double-to-integer
+  conversions WebAssembly's saturating ones (with a C cast, LLVM took `-1 >>> 0` to be 0, and every colour was
+  transparent). JSI throws C++ exceptions: they are WebAssembly's
+  (`-fwasm-exceptions`, wasi-sdk's libc++ built for them, and its libunwind), with the instructions of now
+  (`try_table`, `-wasm-use-legacy-eh=false`) everywhere: Chrome refuses a module that mixes them with the legacy ones
+  (`try`), which Node accepts.
 - **`rt/react-native/env.js`**, compiled by `hermesc` into the module: what React Native's native side gives a
   bridgeless app, in JavaScript. Timers, `requestAnimationFrame`, the scheduler (`nativeRuntimeScheduler`), the
   TurboModules a bundle asks for at start (PlatformConstants, DeviceInfo, Appearance, the DOM module the responder
@@ -53,10 +56,10 @@ the app's files, the module.
 ## Building and running the counter
 
 ```sh
-tools/setup-toolchain.sh hermes                    # Hermes, JSI, Yoga: about 30 minutes, once
+tools/setup-toolchain.sh hermes                    # Hermes, JSI, Yoga: about 20 minutes, once
 tools/build-expo-counter.sh                        # npm ci and expo export: out/expo-counter/root
 target/release/pisco build recipes/expo-counter
-target/release/pisco open expo-counter              # or: pisco run, with SW_INPUT for taps in Node
+target/release/pisco open out/images/expo-counter   # in the browser; or pisco run, with SW_INPUT's taps in Node
 tests/run.sh expocounter
 ```
 
@@ -65,7 +68,27 @@ tests/run.sh expocounter
 The counter's components: `View` (background, border, radius, opacity), `Text` (size, weight, colour, alignment,
 line height; one style per text), `Pressable`. Layout is all of Yoga's. Not yet: images, `ScrollView` and scrolling,
 `TextInput` and the keyboard, fonts other than Liberation Sans, nested text styles, transforms, shadows, animations
-driven natively, sound, the network (`fetch` is there and fails). A TurboModule the runtime does not have is logged
+driven natively, sound, the network (Expo's fetch module is an empty object: no request leaves). A TurboModule the runtime does not have is logged
 once (`TurboModule not provided: ...`) and is null to the app, as on a build without that module.
 
 ## Measured
+
+On one 4-core x86-64 machine (2026-12-05), the counter's image of `pisco build recipes/expo-counter`:
+
+| What | Measured |
+|---|---|
+| the module (`app.wasm`) | 3.4 MB, 1.0 MB gzipped (2.0 MB of code); 7.2 MB with the DWARF that wasi-sdk's libc++ brings, now left out at the link |
+| the bundle | 1.5 MB, 0.7 MB gzipped |
+| in Node, `pisco run` to the first frame | 420 to 490 ms |
+| in Node, the module's start to the first frame | 97 to 114 ms: Hermes, env.js and reading the bundle 37 to 57 ms, the bundle 17 to 22 ms, then React's first render, Yoga and the drawing |
+| in headless Chrome (WebGPU on SwiftShader), the player's start to the first frame | 590 to 715 ms: the GPU's adapter 40 to 125 ms, the image fetched 200 to 300 ms (from `tools/serve.mjs` on the same machine), the module compiled 10 ms, the module's start to its first frame 140 to 240 ms |
+| a touch to its frame | 8 to 9 ms in Node, 8 to 17 ms in Chrome |
+| `tools/setup-toolchain.sh hermes` | 19 min 44 s |
+
+The player had started 32 workers for an app's threads before the app's own, as it does for every app; on 4 cores
+they put the first frame at 1030 to 1070 ms. A React Native app starts no threads (Hermes without its concurrent
+collector), so its image's pool is 2 workers (`web/image.mjs`). Starting the app's worker before the 32 was no better:
+the pool then slowed the module (its first frame 650 ms after its start).
+
+Not measured yet: a phone, a real GPU, and the counter against React Native on Android (no oracle: its frames are
+checked against the ones first recorded, `recipes/expo-counter/traces/frames.txt`).

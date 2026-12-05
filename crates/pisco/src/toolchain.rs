@@ -90,7 +90,7 @@ pub fn hermes(root: &Path) -> R<PathBuf> {
     let t = tool(root, "hermes")?;
     let p = tools_dir().join(format!("hermes-{}", t.version));
     if p.join("lib/libhermesvmlean_a.a").is_file() && p.join("bin/hermesc").is_file() { return Ok(p); }
-    Err(format!("Hermes {} is not built on this machine ({}): `tools/setup-toolchain.sh hermes` builds it from its source (about 30 minutes), or PISCO_HERMES says where it is", t.version, p.display()))
+    Err(format!("Hermes {} is not built on this machine ({}): `tools/setup-toolchain.sh hermes` builds it from its source (about 20 minutes), or PISCO_HERMES says where it is", t.version, p.display()))
 }
 /// tools/setup-toolchain.sh's folder: TOOLS, or ~/tools
 fn tools_dir() -> PathBuf { std::env::var_os("TOOLS").map(PathBuf::from).unwrap_or(crate::build::home().join("tools")) }

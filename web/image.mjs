@@ -65,7 +65,11 @@ export function settings(config) {
   // draws: it needs WebGPU. A Windows app draws when it has a display (a console program does not); the consoles'
   // and the PS5's apps always draw, with no display of their own: docs/player.md)
   const draws = linux ? false : config.os === 'windows' ? !!config.run.display : true;
-  return { name: config.name, text: linux, draws, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], display: config.run.display || null, env };
+  // (pool: the workers the page starts ahead of time for the app's threads. A React Native app's runtime starts none
+  // (Hermes without its concurrent collector), and 32 workers starting beside it on 4 cores put its first frame
+  // 0.45 s later in Chrome)
+  const pool = config.os === 'react-native' ? 2 : undefined;
+  return { name: config.name, text: linux, draws, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], display: config.run.display || null, env, pool };
 }
 // A name the runtime asks its host for (rt/vfs.c): "c:/<path>" is on the drive, anything else is in the app's folder
 export function driveName(name, folder) {

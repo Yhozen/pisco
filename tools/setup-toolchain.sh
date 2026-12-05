@@ -29,9 +29,9 @@
 #   kernel  says which of the tools a kernel build needs are missing (gcc, make, flex, bison, bc, libelf's headers:
 #          system packages, so nothing is fetched)            tools/build-linux.sh
 #   qemu   says whether QEMU is there (a system package too)  tools/oracle-qemu: the Linux app's oracle
-#   hermes  Hermes 1.0.0 (its compiler for this machine, its VM for WebAssembly), JSI and Yoga 3.2.1, built from their
+#   hermes  Hermes hermes-v260318099.0.5 (its compiler for this machine, its VM for WebAssembly), JSI and Yoga 3.2.1, built from their
 #          sources in ~/tools/hermes-<version> (tools/hermes/build.sh; needs cmake, ninja and a C++ compiler; about
-#          30 minutes)                                     pisco build of a React Native app (base/react-native)
+#          20 minutes)                                     pisco build of a React Native app (base/react-native)
 #   bun    Bun 1.4.5 for this machine in ~/tools/bun-1.4.5-<os-cpu>, and its licence notice  tools/build-host.sh: the
 #          experimental run host
 #   bun-all  Bun 1.4.5 for each of the four machines a release is for   tools/build-host.sh, cross-compiling them on one

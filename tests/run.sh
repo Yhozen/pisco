@@ -372,14 +372,16 @@ expocounter() {
   for e in 0.5:mousePressed 0.6:mouseReleased 1.5:mousePressed 1.6:mouseReleased; do
     input="$input,[${e%:*},\"Input.dispatchMouseEvent\",{\"type\":\"${e#*:}\",\"x\":$x,\"y\":$y,\"button\":\"left\",\"clickCount\":1}]"
   done
-  PAGE='hash=1' SW_EXIT_FRAMES=3 TIMEOUT=120 INPUT_AFTER='the first frame' INPUT="[${input#,}]" \
+  # (and the player's own time from its start to the first frame, as a page around it is told: web/browser/main.js)
+  local said="addEventListener('pisco', (e) => { if (e.detail.type === 'first-frame') console.log('player: the first frame ' + e.detail.ms + ' ms after it started') })"
+  PAGE='hash=1' SW_EXIT_FRAMES=3 TIMEOUT=120 INPUT_AFTER='the first frame' INPUT="[${input#,}]" INIT_SCRIPT="$said" \
     node tools/run-chrome.mjs out/images/expo-counter > $d/chrome.log 2>&1 || { echo "in Chrome it ended with an error:"; tail -3 $d/chrome.log; return 1; }
   node -e 'const d = require("fs").readFileSync(process.argv[1]), n = +process.argv[2];
     for (let f = 0; (f + 1) * n <= d.length; f++) { let h = 2166136261 >>> 0; for (let i = f * n; i < (f + 1) * n; i += 4) for (const k of [2, 1, 0]) h = Math.imul(h ^ d[i + k], 16777619) >>> 0; console.log(h.toString(16).padStart(8, "0")); }' $d/frames.raw $size > $d/node-hashes.txt
   grep -o 'gpu frame [0-9]* [0-9a-f]*' $d/chrome.log | awk '{print $4}' > $d/chrome-hashes.txt
   cmp -s $d/node-hashes.txt $d/chrome-hashes.txt || { echo "in Chrome the frames are not Node's (< Node, > Chrome):"; diff $d/node-hashes.txt $d/chrome-hashes.txt | head -6; return 1; }
   local ms='s/.*the first frame, \([0-9]*\) ms.*/\1 ms/p'
-  echo "expo-counter: 0, then 1 and 2 after two taps, the frames as recorded, the same three in Chrome; the first frame $first ms after pisco run started ($(sed -n "$ms" $d/run.log | head -1) in the module), in Chrome $(sed -n "$ms" $d/chrome.log | head -1) in the module"
+  echo "expo-counter: 0, then 1 and 2 after two taps, the frames as recorded, the same three in Chrome; the first frame $first ms after pisco run started ($(sed -n "$ms" $d/run.log | head -1) in the module), in Chrome $(sed -n "$ms" $d/chrome.log | head -1) in the module, $(sed -n 's/^player: the first frame \([0-9]*\) ms.*/\1 ms/p' $d/chrome.log | head -1) in the player"
 }
 neofetch() {
   local d=out/neofetch want=recipes/neofetch/traces/pipe.txt

@@ -11,7 +11,7 @@
 # Hermes is patched for WASI (tools/hermes/wasi.patch: what it does for Emscripten, and llvh's files about processes
 # and signals left out); what wasi-libc lacks is in tools/hermes/compat. Needs cmake, ninja, python3 and a C++
 # compiler for this machine; WASI_SDK (default: ~/tools/wasi-sdk-34.0-<os-cpu>, as tools/build-app.sh finds it).
-# About 30 minutes on 4 cores.
+# About 20 minutes on 4 cores.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
 [ $# = 3 ] || { echo "usage: tools/hermes/build.sh <hermes.tar.gz> <yoga.tar.gz> <out>" >&2; exit 2; }

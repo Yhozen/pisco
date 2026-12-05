@@ -282,7 +282,7 @@ int main(int argc, char **argv) {
   rt.drainMicrotasks();
   double t2 = rn_now_ms();
   char line[160];
-  int len = snprintf(line, sizeof line, "the bundle (%zu bytes) ran in %.0f ms; Hermes and env.js took %.0f ms", bundle->b.size(), t2 - t1, t1 - t0);
+  int len = snprintf(line, sizeof line, "the bundle (%zu bytes) ran in %.0f ms; Hermes, env.js and reading the bundle took %.0f ms", bundle->b.size(), t2 - t1, t1 - t0);
   rn_log(1, line, (uint32_t)len);
   bundle.reset();
 

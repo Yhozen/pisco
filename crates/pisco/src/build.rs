@@ -1002,9 +1002,10 @@ fn react_native(root: &Path, r: &Recipe, base: &Base, t: &Tools, cache: &Path, o
     let libs: Vec<PathBuf> = ["libhermesvmlean_a.a", "libjsi.a", "libyoga.a"].iter().map(|l| hermes.join("lib").join(l)).collect();
     let mut link: Vec<String> = TARGET.iter().map(|s| s.to_string()).collect();
     link.extend(["-pthread".into(), "-fwasm-exceptions".into()]);
-    // (clang links wasi-sdk's libc++ built for them with -fwasm-exceptions, but not its unwinder)
+    // (clang links wasi-sdk's libc++ built for them with -fwasm-exceptions, but not its unwinder). Without DWARF:
+    // wasi-sdk's libc++ brings 3.8 MB of it, more than the code (2 MB); the names section stays, for stack traces
     let tail: Vec<String> = ["-mllvm", "-wasm-enable-sjlj", "-mllvm", "-wasm-use-legacy-eh=false", "-lsetjmp", "-lunwind", "-lwasi-emulated-mman", "-lwasi-emulated-signal", "-lwasi-emulated-process-clocks", "-lwasi-emulated-getpid",
-        "-Wl,--import-memory,--shared-memory,--initial-memory=67108864,--max-memory=4294967296,--export=wasi_thread_start,--export=rt_last_pc,--stack-first,-z,stack-size=8388608", "-Wl,--export=__heap_base"]
+        "-Wl,--strip-debug", "-Wl,--import-memory,--shared-memory,--initial-memory=67108864,--max-memory=4294967296,--export=wasi_thread_start,--export=rt_last_pc,--stack-first,-z,stack-size=8388608", "-Wl,--export=__heap_base"]
         .iter().map(|s| s.to_string()).collect();
     let mut key = format!("link react-native 1 (as app.wasm)\nclang {}\nflags {} {}\n", t.clang_version, link.join(" "), tail.join(" "));
     for o in objs.iter().chain(&libs) { key.push_str(&format!("{}\n", oci::sha256(&io(std::fs::read(o), o)?))); }
