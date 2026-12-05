@@ -41,6 +41,8 @@ impl Census {
                 names.push(format!("ws2_32.dll!{n}"));
             }
             if dll == "psapi.dll" { names.push(format!("kernel32.dll!K32{name}")); }
+            // a PS5 executable names its libraries without ".dll" (libkernel!f), the runtime's table with it (rt/ps5/start.c)
+            if !dll.contains('.') { names.push(format!("{dll}.dll!{name}")); }
             match names.iter().find_map(|n| self.provider.get(n)) {
                 Some(p) if p.iter().any(|x| x == "base") => { *by.entry("base".into()).or_default() += 1; lines.push(format!("base     {imp}")); }
                 Some(p) => match p.iter().find(|x| self.selected.contains(x)) {

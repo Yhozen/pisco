@@ -1,0 +1,118 @@
+From b515121f5cc9508ded85e487bf8a4fa79e8ff110 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Gabriel=20P=C3=A9rez?= <gabriel@garox.org>
+Date: Mon, 30 Nov 2026 01:14:43 +0000
+Subject: [PATCH 3/4] guest: a Debian amd64 image for the x86-64 kernel
+ (KW_ARCH=x64)
+
+pins.sh: the amd64 inputs (debuerreotype's dist-amd64 build of 20261123,
+Debian 13.8, its package lists and Contents at that snapshot, wland's relay
+and xwayland-satellite for x86_64). build.sh reads the package list of the
+image's architecture and lays out no boot set yet (none recorded). kw-init
+registers box64 for x86 binaries only on aarch64. image.sh writes x64
+images to vendor/build/distro-x64, as kernel/build.sh says.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ guest/distro/debian/build.sh                  |  4 ++-
+ guest/distro/debian/pins.sh                   | 35 +++++++++++++++++++
+ .../debian/rootfs/usr/local/sbin/kw-init      |  4 +--
+ guest/lib/image.sh                            |  2 +-
+ 4 files changed, 41 insertions(+), 4 deletions(-)
+
+diff --git a/guest/distro/debian/build.sh b/guest/distro/debian/build.sh
+index bf064b2..cc6cb27 100755
+--- a/guest/distro/debian/build.sh
++++ b/guest/distro/debian/build.sh
+@@ -83,6 +83,8 @@ umask 022
+ here="$guest/distro/debian"
+ 
+ distro_unpack debian DEBIAN   # $stage, $DEBIAN_TARBALL
++# (the amd64 image: no recorded boot and warm sets yet, so no layout hint)
++[ "$DEBIAN_DEB_ARCH" = arm64 ] || export KW_DISTRO_HINT=0
+ 
+ # apt (no recommends, no pdiffs, no pty: rootfs/etc/apt/apt.conf.d/90kw,
+ # installed below) and debconf: it asks nothing (DEBIAN_FRONTEND=
+@@ -189,7 +191,7 @@ while read -r path sum; do
+ 	contents+=("$file")
+ done <<< "$DEBIAN_CONTENTS"
+ python3 -I "$here/tools/commands.py" \
+-	<(xz -dc "$dl/debian-lists/$DEBIAN_LISTS_SNAPSHOT/debian/trixie/main/binary-arm64/Packages.xz") \
++	<(xz -dc "$dl/debian-lists/$DEBIAN_LISTS_SNAPSHOT/debian/trixie/main/binary-$DEBIAN_DEB_ARCH/Packages.xz") \
+ 	"${contents[@]}" > "$stage/usr/lib/kw-commands"
+ grep -qx 'rg ripgrep' "$stage/usr/lib/kw-commands" ||
+ 	{ echo "debian: /usr/lib/kw-commands has no rg -> ripgrep" >&2; exit 1; }
+diff --git a/guest/distro/debian/pins.sh b/guest/distro/debian/pins.sh
+index 527c72d..8272dd1 100644
+--- a/guest/distro/debian/pins.sh
++++ b/guest/distro/debian/pins.sh
+@@ -73,3 +73,38 @@ XWS_VERSION=0.8.3-1.fc43
+ XWS_RPM="xwayland-satellite-$XWS_VERSION.aarch64.rpm"
+ XWS_URL="https://kojipkgs.fedoraproject.org/packages/xwayland-satellite/0.8.3/1.fc43/data/signed/31645531/aarch64/$XWS_RPM"
+ XWS_SHA256=e721c1efd1dee42f25763c3a132fc8d063cc3ae41c9ad6208683b30a19efb986
++# The amd64 image, for the x86-64 kernel (KW_ARCH=x64): the same three
++# inputs for amd64. debuerreotype's dist-amd64 branch keeps only its latest
++# build, so its snapshot is that one's (20261123, Debian 13.8), and its
++# package lists and Contents are at that snapshot; the mtimes are each
++# suite's InRelease Date. wland's relay and xwayland-satellite in their
++# x86_64 builds (the same releases).
++if [ "${KW_ARCH:-a64}" = x64 ]; then
++DEBIAN_DEB_ARCH=amd64
++DEBIAN_VERSION=13.8
++DEBIAN_EPOCH=20261123
++DEBIAN_ARTIFACTS_COMMIT=865e49bb5782df1fa4b4c4d8d474e3583b67bfda
++DEBIAN_TARBALL_NAME="debian-trixie-slim-$DEBIAN_EPOCH-amd64.tar.gz"
++DEBIAN_URL="https://raw.githubusercontent.com/debuerreotype/docker-debian-artifacts/$DEBIAN_ARTIFACTS_COMMIT/trixie/slim/oci/blobs/rootfs.tar.gz"
++DEBIAN_SHA256=40748add9f4f6f944f334cbfc286590d6e93f60fb06f6ee7ffa1b894080ad861
++DEBIAN_LISTS_SNAPSHOT="${DEBIAN_EPOCH}T000000Z"
++DEBIAN_LISTS="
++debian          trixie          InRelease                    bfacad4ca61899ce20d4a0d439f29339f66541561b67506364efb88e27dee870 1795252544
++debian          trixie          main/binary-amd64/Packages.xz be3d7d96a040eda0505c1808cccc67f183bbc05dff0842c50f88e6c396557412 1795252544
++debian          trixie-updates  InRelease                    076b8950d0c42ed99c37e0c689487eab8d4fc918bbe17a92995568ad2d357469 1795378284
++debian          trixie-updates  main/binary-amd64/Packages.xz eea860c5dea11680e64299adb2736c2367c4235763a66f2b70ca61ce1b51978a 1795378284
++debian-security trixie-security InRelease                    6594343424d41a49919534585b630ece98cdacf3ce0eb9a9000b77a215401399 1795377537
++debian-security trixie-security main/binary-amd64/Packages.xz 9b641b3080d3f78923cac1b24512399af75d743997174934d733f5cf9b6fabda 1795377537
++"
++DEBIAN_CONTENTS="
++main/Contents-amd64.gz 3fb7f46705dee87d0721df64b7bc461a862edb4933c358973d55954e1fb0db48
++main/Contents-all.gz   6e22294506feb918d3cd53c3296512911c2fb7ce6bb695d8ee6020a452b39094
++"
++WLANDR_TARBALL="wlandr-link-$WLANDR_VERSION-linux-x64.tar.gz"
++WLANDR_URL="https://github.com/pithings/wland/releases/download/$WLANDR_VERSION/wlandr-link-linux-x64.tar.gz"
++WLANDR_SHA256=f6187f2ac34a36880a09e9f0a23176de6e605335ec0e593f02cd1442eb32ae4d
++XWS_RPM="xwayland-satellite-$XWS_VERSION.x86_64.rpm"
++XWS_URL="https://kojipkgs.fedoraproject.org/packages/xwayland-satellite/0.8.3/1.fc43/data/signed/31645531/x86_64/$XWS_RPM"
++XWS_SHA256=a19250dc8bf12110fd33c9b587b22850cdbb61af9db49ee48f46341273d64eba
++fi
++DEBIAN_DEB_ARCH=${DEBIAN_DEB_ARCH:-arm64}
+diff --git a/guest/distro/debian/rootfs/usr/local/sbin/kw-init b/guest/distro/debian/rootfs/usr/local/sbin/kw-init
+index 9e6fe26..220ed70 100755
+--- a/guest/distro/debian/rootfs/usr/local/sbin/kw-init
++++ b/guest/distro/debian/rootfs/usr/local/sbin/kw-init
+@@ -27,9 +27,9 @@ fi
+ # /usr/local/libexec/kw-binfmt (box64), by binfmt_misc, which the
+ # rc has mounted. The magic/mask pairs are the ones from qemu's
+ # scripts/qemu-binfmt-conf.sh: 20 bytes, up to e_machine, matching ET_EXEC
+-# and ET_DYN.
++# and ET_DYN. Not on an x86-64 kernel, which runs them itself.
+ d=/proc/sys/fs/binfmt_misc
+-if [ -e $d/register ]; then
++if [ -e $d/register ] && [ "$(uname -m)" = aarch64 ]; then
+ 	reg() { [ -e $d/$1 ] || printf '%s\n' ":$1:M::$2:$3:/usr/local/libexec/kw-binfmt:" > $d/register; }
+ 	reg x86_64 '\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00' \
+ 		'\xff\xff\xff\xff\xff\xfe\xfe\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff'
+diff --git a/guest/lib/image.sh b/guest/lib/image.sh
+index 706d6cf..7a35c07 100644
+--- a/guest/lib/image.sh
++++ b/guest/lib/image.sh
+@@ -87,7 +87,7 @@ KW_WARM_SCRIPT="${KW_WARM_SCRIPT:-}"
+ KW_WARM_EXCLUDE="${KW_WARM_EXCLUDE:-}"
+ KW_WARM_FILES="${KW_WARM_FILES:-}"
+ 
+-distro_out="$(realpath -m "${KW_DISTRO_OUT:-$build/distro}")"
++if [ "$kw_arch" = x64 ]; then distro_out="$(realpath -m "${KW_DISTRO_OUT:-$build/distro-x64}")"; else distro_out="$(realpath -m "${KW_DISTRO_OUT:-$build/distro}")"; fi
+ 
+ # distro_report FILE: raw size and what it takes to download compressed.
+ distro_report() {
+-- 
+2.50.1
+

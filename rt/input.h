@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// rt/input.c: the one input state of a Windows desktop app (both desktop runtimes) and the session player.
+// rt/input.c: the one keyboard and mouse state of a Windows app (desktop and console runtimes) and the session player.
 #pragma once
 #include "rt.h"
 // ---- the one input state DirectInput and user32 (GetAsyncKeyState) read ----

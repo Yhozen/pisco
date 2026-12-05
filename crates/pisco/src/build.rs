@@ -460,6 +460,9 @@ fn cflags(t: &Tools, cache: &Path, opt: &str, bits: u32, os: &str) -> Vec<String
     if linux { f.push("-DGUEST_LINUX=1".into()); }
     // a machine's image: memory through its MMU (rt/cpu.h); its programs are Linux programs (the x87 at full precision)
     if os == "microvm" { f.push("-DGUEST_MACHINE=1".into()); f.push("-DGUEST_LINUX=1".into()); f.push("-mtail-call".into()); }   // the x87 at its full precision (rt/cpu.h fpx), in the lifted code and the runtime alike
+    // a DOS program (rt/dos): its interrupts, ports and segment registers are the runtime's calls (rt/cpu.h GUEST_DOS);
+    // its memory starts at 0 (the interrupt table), so an access there is not undefined
+    if os == "dos" { f.push("-DGUEST_DOS=1".into()); f.push("-fno-delete-null-pointer-checks".into()); }
     // no path of this machine in what is built: two checkouts give the same bytes
     f.push(format!("-ffile-prefix-map={}=/pisco-cache", cache.display()));
     f.push(format!("-ffile-prefix-map={}=/pisco", t.root.display()));
@@ -491,7 +494,9 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
     // the images the lifter reads: the exe and every DLL beside it that is not builtin, and the DLLs the image puts in
     // C:\WINDOWS\system32 (a [[extract]] cab's), which it may import too: the lifter looks in their folders
     let mut images: Vec<(String, PathBuf)> = io(std::fs::read_dir(dir), dir)?.filter_map(|e| e.ok()).map(|e| (e.file_name().to_string_lossy().to_ascii_lowercase(), e.path()))
-        .filter(|(n, p)| p == exe || (n.ends_with(".dll") && !r.dll.contains_key(n))).collect();
+        .filter(|(n, p)| p == exe || (n.ends_with(".dll") && !r.dll.contains_key(n))
+            // a DOS program's HMI sound drivers, which the lifter lifts with it (crates/lifter/src/dos.rs hmi_drivers)
+            || (r.platform == "dos" && n.starts_with("hmi") && n.ends_with(".386") && n != "hmidet.386")).collect();
     let mut sys_dirs: Vec<PathBuf> = Vec::new();
     for (g, h) in &ex.files {
         let Some((folder, name)) = g.rsplit_once('/') else { continue };
@@ -733,8 +738,8 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     for l in &r.libraries { sources.extend(base.libraries[l].sources.iter().cloned()); }
     sources.sort(); sources.dedup();   // (two libraries may share a file: the decoders of FMOD 3 and FMOD Ex)
     let deps = rt_deps(root)?;
-    if lifted.linux != (base.os == "linux") || (lifted.os == "microvm") != (base.os == "microvm") {
-        return Err(format!("{}: {} image, but {} is for {}", r.exe, match lifted.os.as_str() { "linux" => "a Linux program's", "microvm" => "a machine's (a kernel's)", _ => "a Windows" }, base.reference(), base.os));
+    if lifted.linux != (base.os == "linux") || (lifted.os == "microvm") != (base.os == "microvm") || (lifted.os == "dos") != (base.os == "dos") {
+        return Err(format!("{}: {} image, but {} is for {}", r.exe, match lifted.os.as_str() { "linux" => "a Linux program's", "microvm" => "a machine's (a kernel's)", "dos" => "a DOS program's", _ => "a Windows" }, base.reference(), base.os));
     }
     let rt_flags = cflags(&t, &cache, &base.opt, lifted.bits, &lifted.os);
     let items = sources.iter().map(|s| { let p = root.join(s); let c = std::fs::read(&p).map(|d| oci::sha256(&d)).unwrap_or_default(); (s.clone(), p, format!("source {s} {c}\ndeps {deps}")) }).collect();
@@ -797,6 +802,9 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
         let stack = lifted.low.min(0x800000) & !0xFFFF;
         layout_flags = format!("--stack-first,-z,stack-size={stack},--global-base={}", (lifted.high + 0xFFFFF) & !0xFFFFF);
     }
+    // a DOS program owns the first megabyte too (the interrupt table, the BIOS's data, DOS memory, the VGA at 0xA0000):
+    // the runtime's stack goes after its data instead of below the image
+    if lifted.os == "dos" { layout_flags = format!("-z,stack-size=8388608,--no-stack-first,--global-base={}", (lifted.high + 0xFFFFF) & !0xFFFFF); }
     let mut link: Vec<String> = TARGET.iter().map(|s| s.to_string()).collect();
     link.push("-pthread".into());
     let objects: Vec<&PathBuf> = lifted.objects.iter().chain(user_lifts.iter().flat_map(|(_, l)| l.objects.iter())).chain(&rt_objs).chain(&gen_objs).collect();

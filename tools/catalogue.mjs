@@ -102,7 +102,7 @@ for (const a of apps) {
 
 // apps that run but have no recipe yet (listings/<app>.toml): said apart, so that pisco search does not offer them
 const withoutRecipe = [];
-for (const f of fs.readdirSync(path.join(root, 'listings')).filter((f) => f.endsWith('.toml')).sort()) {
+for (const f of (fs.existsSync(path.join(root, 'listings')) ? fs.readdirSync(path.join(root, 'listings')) : []).filter((f) => f.endsWith('.toml')).sort()) {
   const { listing, errors: lerr } = readListing(path.join(root, 'listings', f), null);
   if (lerr.length) { errors.push(...lerr); continue; }
   const platform = /^base\/([a-z0-9-]+):/.exec(listing.base)?.[1];

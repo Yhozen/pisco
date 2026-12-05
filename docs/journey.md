@@ -697,6 +697,16 @@ OS ROM is needed. ANTIC reads the display list a line at a time, GTIA draws the 
 over the playfield, POKEY plays four voices. The game starts, draws and plays in the page; its colours are atari800's
 NTSC generator fitted to the screenshots people know. No oracle checks it yet.
 
+### 3.38 Doom's shooting, and GameInput's mouse (2026-12-04)
+
+Asked whether Doom shoots, we measured it by the game's own state: ammunition, the weapon's state and the player's
+angle after every frame (`-probe`). In headless Chrome with DevTools input, Ctrl (left or right), a gamepad's B and
+its right trigger fired on `main`, and had since the first commit; a click and the mouse's motion did nothing,
+because GameInput had no mouse. GameInput now answers mouse readings, and a console app's keyboard and mouse are the
+state desktop apps already read (`rt/input.c`), so sessions play on the console runtime too. Native doomgeneric,
+given the events the console build gave Doom, plays the same game, probe line for probe line. [input.md](input.md)
+has the table, the fixes and what is still missing.
+
 ## 4. Roadblocks
 
 ### Resolved
