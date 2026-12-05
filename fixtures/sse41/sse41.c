@@ -29,6 +29,7 @@ int main(void) {
   v2d kd = { 1, -1 }; v2d r2 = c; __asm__("movapd %2, %%xmm0; blendvpd %%xmm0, %1, %0" : "+x"(r2) : "x"(e), "x"(kd) : "xmm0"); pd("blendvpd", r2);
   v2d r3 = c; __asm__("blendpd $2, %1, %0" : "+x"(r3) : "x"(e)); pd("blendpd", r3);
   v4i p = { -3, 7, 5, -9 }, q = { 4, 2, -6, 1 }; v4i r4 = p; __asm__("pmuldq %1, %0" : "+x"(r4) : "x"(q)); pq("pmuldq", r4);
+  { v4i w = { 0x00090007, 0x00030005, 0x00030008, 0xffff0004 }, m; __asm__("phminposuw %1, %0" : "=x"(m) : "x"(w)); pq("phminposuw", m); }
   int ex; __asm__("extractps $2, %1, %0" : "=r"(ex) : "x"(a)); printf("extractps %08x\n", ex);
   float em; __asm__("extractps $3, %1, %0" : "=m"(em) : "x"(a)); printf("extractps-m %g\n", em);
   v4f r5 = a; __asm__("insertps $0x99, %1, %0" : "+x"(r5) : "x"(b)); pf("insertps", r5);

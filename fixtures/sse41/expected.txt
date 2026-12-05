@@ -13,6 +13,7 @@ blendvps 10 -2.5 30 -0.75
 blendvpd 3.5 200
 blendpd 3.5 200
 pmuldq fffffffffffffff4 ffffffffffffffe2
+phminposuw 0000000000030003 0000000000000000
 extractps 3fa00000
 extractps-m -0.75
 insertps 0 30 1.25 0

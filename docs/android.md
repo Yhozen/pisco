@@ -62,7 +62,7 @@ Each Android library is lifted when the machine first meets its code (`web/lift.
 ## What it took
 
 - **SSE4.1 in the lifter** (`roundss` and the rest of the rounding, `blendvps`, `blendvpd`, `blendpd`, `pmuldq`,
-  `extractps`, `insertps`, `dpps`, `dppd`) and `movbe`: Android's x86-64 ABI promises SSE4.2, and bionic's maths uses
+  `extractps`, `insertps`, `dpps`, `dppd`, `phminposuw`; FreeType) and `movbe`: Android's x86-64 ABI promises SSE4.2, and bionic's maths uses
   them. `fixtures/sse41` checks each against the CPU (`tests/run.sh avx`).
 - **Jump tables of bionic's hand-written string functions**: offsets from the table, added by `lea` rather than
   `add` (`movslq (%r11,%rdx,4),%rcx; lea (%r11,%rcx,1),%rcx; jmp *%rcx`), with either register as the base, and
@@ -102,13 +102,19 @@ Each Android library is lifted when the machine first meets its code (`web/lift.
 - **Crash reports**: `crash_dump64` and the runtime APEX's libraries are on the disk, so a crash in the process is
   reported as Android reports one; `SW_FAULT_ADDR` says which instruction faulted at an address.
 - **Addresses past 2 GiB in the Node host**: a 600 MB disk and a gigabyte of RAM put the machine's memory past
-  2 GiB, which the host's functions read as negative numbers.
+  2 GiB, which the host's functions (and, with 2 GiB of RAM, its WASI calls) read as negative numbers.
+- **clang 23 and `cvtdq2ps`**: wasi-sdk 34's clang stops with "Cannot select" on an int-to-float conversion of a
+  16-bit interleave (`punpcklwd` then `vcvtdq2ps`, in one of the framework's libraries). An empty `asm` on the
+  vector between them (no instruction) keeps clang from fusing the two.
+- **`phminposuw`** (FreeType).
 
 ## Limits
 
 - Lifted whole, the code is about 15 times its x86 size (linker64's 1.3 MB of code is an 18 MB module): the app's
   process maps 48 MB of code. The page needs only what runs, which is not done yet.
 - Every run is a fresh device: the disk's writes stay in memory.
+- The first run lifts the 321 libraries the process meets: about two hours on an 8-core machine. They are kept
+  (`PISCO_LIFT_CACHE`), and the next runs load them.
 
 ## Progress
 
@@ -117,7 +123,7 @@ Each Android library is lifted when the machine first meets its code (`web/lift.
 | AR0 | the spike ([research/android-runtime.md](research/android-runtime.md)) | done |
 | AR1 | the native oracle: the app's login screen, typed into, its login request answered, in one process on Android's own ART and framework with no Android system under it (`android/`) | done |
 | AR2 | ART on the machine: fixtures/android-hello printed by `dalvikvm` on the lifted Linux, its second thread's line too, and exit 0 | done |
-| AR3 | the app's login screen on the machine, in Node, against the oracle's | |
+| AR3 | the app's login screen on the machine, in Node, against the oracle's: the same but for the text cursor's 20 pixels (it blinks) | done |
 | AR4 | the login screen in the page, typed into; only the code that runs lifted | |
 | AR5 | signed in: the network in the page, the screen after the login | |
 | AR6 | its media plays: MediaCodec on WebCodecs, AudioTrack | |

@@ -187,6 +187,8 @@ if (isMainThread) {
       dv().setUint32(nevents, 0, true); return 0;
     },
   };
+  // (a machine of more than 2 GiB: its addresses come as negative i32s; as unsigned, each argument that is a number)
+  for (const [k, f] of Object.entries(wasi)) wasi[k] = (...a) => f(...a.map((x) => (typeof x === 'number' ? x >>> 0 : x)));
   // a path in the app's folder, matched without regard to case as Windows does: the real path or null
   const resolve = (name) => {
     let p = dir; name = name.replace(/^c:(\/|$)/i, '');   // (SW_ROOT: a Linux app's root is the folder)

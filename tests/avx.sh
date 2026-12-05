@@ -16,7 +16,7 @@ if grep -q avx2 /proc/cpuinfo && grep -q ' fma' /proc/cpuinfo && grep -q bmi2 /p
   "$out/avx" | diff fixtures/avx/expected.txt - || { echo "avx: this CPU prints something else"; exit 1; }
 fi
 echo "avx: $(tail -1 "$out/lifted.txt"), the same lifted as on the CPU"
-# fixtures/sse41: SSE4.1's rounding, blends, dot products, insertps/extractps and pmuldq, and movbe (Android's x86-64
+# fixtures/sse41: SSE4.1's rounding, blends, dot products, insertps/extractps, pmuldq and phminposuw, and movbe (Android's x86-64
 # libraries use them, docs/android.md), the same way
 s=out/sse41; rm -rf "$s"; mkdir -p "$s"
 fixtures/sse41/build.sh "$s" > /dev/null

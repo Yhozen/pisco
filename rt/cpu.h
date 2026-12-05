@@ -621,6 +621,8 @@ static inline V blendpd(V a, V b, u8 m) { V r; for (int i = 0; i < 2; i++) r.q[i
 static inline V blendvps(V a, V b, V m) { V r; for (int i = 0; i < 4; i++) r.d[i] = m.d[i] >> 31 ? b.d[i] : a.d[i]; return r; }
 static inline V blendvpd(V a, V b, V m) { V r; for (int i = 0; i < 2; i++) r.q[i] = m.q[i] >> 63 ? b.q[i] : a.q[i]; return r; }
 static inline V pmuldq(V a, V b) { V r; r.sq[0] = (s64)a.sd[0] * b.sd[0]; r.sq[1] = (s64)a.sd[2] * b.sd[2]; return r; }
+// phminposuw: the smallest of the eight unsigned words, and its index (the first, when several are)
+static inline V phminposuw(V a) { unsigned m = 0; for (int k = 1; k < 8; k++) if (a.w[k] < a.w[m]) m = k; V r = {0}; r.w[0] = a.w[m]; r.w[1] = m; return r; }
 static inline V insertps(V a, u32 v, u8 m) { V r = a; r.d[(m >> 4) & 3] = v; for (int i = 0; i < 4; i++) if ((m >> i) & 1) r.d[i] = 0; return r; }
 static inline V dpps(V a, V b, u8 m) { float s = 0; for (int i = 0; i < 4; i++) if ((m >> (4 + i)) & 1) s += a.ps[i] * b.ps[i]; V r; for (int i = 0; i < 4; i++) r.ps[i] = (m >> i) & 1 ? s : 0.0f; return r; }
 static inline V dppd(V a, V b, u8 m) { double s = 0; for (int i = 0; i < 2; i++) if ((m >> (4 + i)) & 1) s += a.pd[i] * b.pd[i]; V r; for (int i = 0; i < 2; i++) r.pd[i] = (m >> i) & 1 ? s : 0.0; return r; }

@@ -45,7 +45,8 @@ static inline V v_roundps(V a, u8 imm, u32 mxcsr) { V r; for (int i = 0; i < 4; 
 static inline V v_sqrtps(V a) { V r; for (int i = 0; i < 4; i++) r.ps[i] = __builtin_sqrtf(a.ps[i]); return r; }
 static inline V v_rcpps(V a) { V r; r.ps = 1.0f / a.ps; return r; }
 static inline V v_cvttps2dq(V a) { V r; for (int i = 0; i < 4; i++) r.sd[i] = cvt_f2i32(a.ps[i]); return r; }
-static inline V v_cvtdq2ps(V a) { V r; for (int i = 0; i < 4; i++) r.ps[i] = (float)a.sd[i]; return r; }
+// (the empty asm: clang 23 fails to select f32x4 conversions of an i16 interleave, punpcklwd then cvtdq2ps)
+static inline V v_cvtdq2ps(V a) { __asm__("" : "+r"(a.d)); V r; for (int i = 0; i < 4; i++) r.ps[i] = (float)a.sd[i]; return r; }
 static inline V v_movshdup(V a) { V r; r.d[0] = r.d[1] = a.d[1]; r.d[2] = r.d[3] = a.d[3]; return r; }
 static inline V v_movddup(V a) { V r; r.q[0] = r.q[1] = a.q[0]; return r; }
 static inline V v_splat32(u32 v) { V r; r.d[0] = r.d[1] = r.d[2] = r.d[3] = v; return r; }
