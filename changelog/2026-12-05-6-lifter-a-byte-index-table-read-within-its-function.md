@@ -8,4 +8,4 @@ which no runtime defines). cowsay's and neofetch's images, which carry that busy
 
 - Such a read now stops at the first entry outside the function, or not where an instruction starts in a sweep of
   it. `cmdtxt`'s table is 23 entries; the lifted busybox has no `M48`.
-- A table's case in another part of the function (GCC's `.cold`) is cut from such a read, and found as a miss.
+- Not handled: a case of such a table in another part of the function (GCC's `.cold`) is now cut from it.
