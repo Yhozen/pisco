@@ -3,7 +3,8 @@
 The player is the page that runs an app (`web/browser/`). Exported beside its images (`tools/web-export.mjs`,
 [spec/image.md](spec/image.md#an-image-over-http)) it is `/play/<version>/?app=<app>`, and a page around it (the
 store) puts it in a frame and talks to it with `postMessage`. This page is the contract between the two. It is
-version 1 of the messages; a message of another version is ignored (and said in the console).
+version 1 of the messages, and version 2 for a player given `state=` ([below](#the-apps-state-version-2)): version
+1's messages and the state's. A message of a version the player does not speak is ignored (and said in the console).
 
 ```html
 <iframe src="/play/0.2.0/?app=doom&embed=1&poster=/posters/doom.webp" allow="autoplay; fullscreen; gamepad"></iframe>
@@ -26,6 +27,7 @@ event on its own window (for a page that opens it in a window of its own); it ta
 | `needs=webgpu` | the app draws (the catalogue knows it): if the browser has no WebGPU, the player says `unsupported` at once, before a click and before it fetches anything |
 | `args=<words>` | the app's arguments, replacing the image's |
 | `mute=1`, `volume=<0..1>` | the sound at the start |
+| `state=<name>` | keep the app's state in a file in this browser ([below](#the-apps-state-version-2)); the player then speaks version 2 |
 
 The developer's options (`pace`, `hash`, `probe`, `capture`, `SW_*`) are in the header of `web/browser/main.js`.
 
@@ -113,12 +115,52 @@ has `allow="autoplay"` (checked in headless Chrome: the click on the page around
 Otherwise the player's sound starts at the first click or key in the frame, and says `sound` `state: suspended`
 until then.
 
+## The app's state (version 2)
+
+With `state=<name>` (or `state=1`: the app's own name) the player keeps the app's state in one file in OPFS,
+`pisco-<name>.db`: an AgentFS database, as `SW_STATE` keeps one in Node
+([linux.md](linux.md#what-it-took-k15-the-machines-state-in-a-file-node)). A machine's app (`base/microvm-x64`)
+keeps its snapshots there and goes on from the last one when the page loads again; any other app keeps its saves
+there (`/saves/<app>/`) instead of the OPFS folder. Without `state=` the player loads nothing of it (checked by
+`tests/player.mjs`). The player's code for it (`web/browser/state.js`) needs AgentFS and Turso's wasm build, one
+module of 16 MB (`npm/agentfs-browser.js` beside `browser/`: `tools/setup-agentfs.sh page`, then
+`tools/web-export.mjs --state`, or `tools/serve.mjs`, which serves `out/npm` at `/npm/`). Where it is not served
+(`pisco serve`), the player says `no-state` and runs the app without a state file.
+
+More options, for a machine: `fresh=1` (it boots, whatever the file holds), `at=<id>` (it goes on from that
+snapshot), `autosave=<seconds>` (a snapshot that often, the newest `autosave_keep=<n>`, 30, kept),
+`snapshot_on=<text>` (a snapshot when the console prints it). `fresh` and `at` are taken once: the player drops
+them from its address, so that a reload goes on from the last snapshot.
+
+With `state=` every message the player says is `{ player: 2, type, ... }`, and it takes messages of version 1 and 2.
+It says, besides version 1's:
+
+| `type` | Fields | When |
+|---|---|---|
+| `snapshot` | `id`, `chunks` (the memory's chunks copied), `ms` (how long the machine waited), `auto` | a snapshot is written in the file |
+| `restored` | `id`, `ms` (from reading the file to the CPU going on) | the machine went on from a snapshot |
+| `snapshots` | `head` (the last snapshot), `list`: each `id`, `parent`, `created`, `host`, `auto` | asked |
+| `no-state` | `why`; `asked`, when it answers a message | there is no state file in this run (no bundle served, a machine built before snapshots, a file of another image), or what was asked does not apply (an app that is not a machine has no snapshots) |
+
+`save` says `where: 'state'` for a save kept in the file.
+
+It takes, besides version 1's (each `{ player: 2, type, ... }`):
+
+| `type` | Fields | Does |
+|---|---|---|
+| `snapshot` | | asks the machine for a snapshot: it is taken at the next point it can be (a few ms), and said as `snapshot` |
+| `snapshots` | | says `snapshots` |
+| `restore` | `id` (optional) | loads the page again, going on from that snapshot (`at=<id>`); without `id`, booting afresh (`fresh=1`). What was saved is written first |
+
 ## Checked by
 
 `tests/player.mjs` (in `tests/run.sh web`): a page around the player (`tests/player/index.html`) drives it in
 headless Chrome through every state, and checks each message: without WebGPU (`unsupported`, and nothing of the
 image fetched), Doom from the click on the page around to its first picture, the keyboard, the sound, `stop`, Doom
 started again and quit from its menu (`exit` 0), a program's arguments, its exit and `restart`, a save and a crash
-(an image made by the test whose module saves a file, then traps), an app that is not there. Not checked there:
+(an image made by the test whose module saves a file, then traps), an app that is not there; that none of it
+fetched anything of the state, and `state=1` where the bundle is not served (`no-state`, the app runs as without).
+With `STATE_IMAGE=<a machine's image>` (and `STATE_MORE`, more options for it), a snapshot asked, listed and gone on
+from in the page loaded again. Not checked there:
 `isolation` (the test's server always sends the headers), full screen and the keyboard lock (headless Chrome), a
 gamepad.

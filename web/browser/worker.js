@@ -20,9 +20,10 @@ onmessage = (e) => {
     while (Atomics.load(ctl, at) !== 2) Atomics.wait(ctl, at, 1);
     bus.postMessage({ refill: slot }); // the page starts a new worker for this slot
     run({ ...e.data, tid: ctl[at + 1], start: ctl[at + 2] });
-  } else run(e.data);
+  } else if (e.data.state) import('./state.js').then((lib) => run(e.data, lib), (err) => { bus.postMessage({ out: `pisco: state: ${err.message}\n` }); run(e.data); });   // (&state=: main.js)
+  else run(e.data);
 };
-function run(d) {
+function run(d, stateLib = null) {
   const { module, memory, dir, drive = null, driveIndex = null, files: filesUrl = null, folder = null, tids, tid, args, env, start, pool, store = [], t0 = 0, kernel = null, programs = null, side = [], lifted = new Map(), pid = 1, mode = 'start' } = d;
   // one monotonic clock for every thread: each worker's performance.now() counts from its own start
   const clock = () => performance.timeOrigin + performance.now() - t0;
@@ -140,7 +141,7 @@ function run(d) {
   };
   // a machine (rt/microvm-x64): each of its kernel's tasks on a wasm stack of its own (JSPI), as in web/run-node.mjs
   const machine = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_co_entry');
-  let coEntry = null, setInstance = () => {};
+  let coEntry = null, setInstance = () => {}, machineState = null;
   if (machine) {
     // a program no module holds: one lifted ahead of time if the image has it, found by the hash of the image the
     // machine took of it as web/lift.mjs's cache is (side.mjs imageKeyParts; lifting it here would need the lifter:
@@ -153,13 +154,15 @@ function run(d) {
       if (tried.has(sha) || !lifted.has(sha)) { tried.add(sha); bus.postMessage({ out: `pisco: a program no build lifted (sha256 ${sha.slice(0, 16)}): the page cannot lift it\n` }); return 0; }
       tried.add(sha); loadSide(lifted.get(sha), instance, memory, `p_${sha.slice(0, 16)}`); return 1;
     });
+    // &state= (main.js, web/browser/state.js): this machine's snapshots taken here, and one put back before it goes on
+    if (stateLib) machineState = stateLib.workerState({ memory, state: d.state, post: (m, t) => postMessage(m, t), exports: () => instance.exports, lifted: () => [...tried].some((s) => lifted.has(s)) });
     // (a network needs a host that terminates its frames: Node only for now, web/net-node.mjs)
     host.net_open = () => bus.postMessage({ out: 'pisco: no network in the page yet (SW_NET is for Node)\n' });
     host.net_send = () => {};
-    // a snapshot and a 9P share (rt/microvm-x64/snapshot.c, p9.c) need a state file: Node only for now (web/state-node.mjs).
-    // The machine asks for a snapshot only when the host does, and has a 9P device only with SW_9P; that device's
-    // every message is answered Rlerror (EOPNOTSUPP): size[4] type 7 tag[2] errno[4]
-    host.snapshot = () => 0;
+    // a snapshot (rt/microvm-x64/snapshot.c) needs a state file: &state= (above). A 9P share (p9.c) is Node's only
+    // (web/state-node.mjs). The machine asks for a snapshot only when the host does, and has a 9P device only with
+    // SW_9P; that device's every message is answered Rlerror (EOPNOTSUPP): size[4] type 7 tag[2] errno[4]
+    host.snapshot = machineState ? machineState.snapshot : () => 0;
     host.p9_open = () => bus.postMessage({ out: 'pisco: no 9P share in the page yet (SW_9P is for Node)\n' });
     host.p9 = (req, len, reply) => { const v = new DataView(memory.buffer); req >>>= 0; reply >>>= 0;
       const tag = v.getUint16(req + 5, true); v.setUint32(reply, 11, true); v.setUint8(reply + 4, 7); v.setUint16(reply + 5, tag, true); v.setUint32(reply + 7, 95, true); return 11; };
@@ -176,7 +179,7 @@ function run(d) {
     setInstance(instance);
     coEntry = WebAssembly.promising(instance.exports.rt_co_entry);
     for (const [n, bytes] of side) loadSide(bytes, instance, memory, n);   // its programs in modules of their own
-    WebAssembly.promising(instance.exports._start)().then(() => exit(0), (err) => { bus.postMessage({ out: `pisco: ${err && err.stack || err}\n` }); exit(123, String(err && err.message || err)); });
+    (machineState?.restore(instance, side.map(([n]) => n)) || WebAssembly.promising(instance.exports._start)()).then(() => exit(0), (err) => { bus.postMessage({ out: `pisco: ${err && err.stack || err}\n` }); exit(123, String(err && err.message || err)); });
     return;
   }
   try {

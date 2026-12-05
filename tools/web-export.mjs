@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // An app image as plain files for a web server, and the page that runs it (docs/spec/image.md#an-image-over-http):
-//   node tools/web-export.mjs <out> [--version <v>] [--no-player] [<image dir>...]
+//   node tools/web-export.mjs <out> [--version <v>] [--no-player] [--state] [<image dir>...]
 // writes, below <out>,
 //   images/<app>/<v>/index.json           the image's index
 //   images/<app>/<v>/blobs/sha256/<d>     the manifest, the config and the modules (not the file layers)
 //   images/<app>/<v>/drive.json           the file layers stacked: every entry, a file by its sha256
 //   files/sha256/<hex>                    every file of every drive, once
 //   play/<v>/                             the page (web/: what the browser loads of it), which runs ?app=<app>
+//   play/<v>/npm/agentfs-browser.js       with --state: what the page's &state= needs (tools/setup-agentfs.sh page,
+//                                         16 MB). Without it, a page asked for &state= says `no-state` and runs as
+//                                         without
 // <v> is pisco's version (crates/pisco/Cargo.toml) unless --version says another: a page runs the images of its own
 // version. Every blob is checked against its digest as it is read. Files already in <out> are not written again (they
 // are named by their hash), so several images, and several runs, share one tree; the same image gives the same bytes.
@@ -17,8 +20,9 @@ const argv = process.argv.slice(2);
 const flag = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv.splice(i, 2)[1] : null; };
 const version = flag('--version') || fs.readFileSync(path.join(root, 'crates/pisco/Cargo.toml'), 'utf8').match(/^version\s*=\s*"([^"]+)"/m)[1];
 const np = argv.indexOf('--no-player'); const player = np < 0; if (np >= 0) argv.splice(np, 1);
+const si = argv.indexOf('--state'); const state = si >= 0; if (state) argv.splice(si, 1);
 const [out, ...images] = argv;
-if (!out || argv.some((a) => a.startsWith('--'))) { console.error('usage: node tools/web-export.mjs <out> [--version <v>] [--no-player] [<image dir>...]'); process.exit(2); }
+if (!out || argv.some((a) => a.startsWith('--'))) { console.error('usage: node tools/web-export.mjs <out> [--version <v>] [--no-player] [--state] [<image dir>...]'); process.exit(2); }
 if (!/^[0-9A-Za-z][0-9A-Za-z.+-]*$/.test(version)) { console.error(`web-export: ${version} is not a version`); process.exit(2); }
 
 // a file written whole or not at all (a reader never sees half of one)
@@ -67,5 +71,10 @@ if (player) {
     .replace(/(<script[^>]*\bsrc=")(?!\w+:|\/)/g, '$1browser/').replace(/(<link[^>]*\bhref=")(?!\w+:|\/)/g, '$1browser/')
     .replace('<meta charset="utf-8">', `<meta charset="utf-8">\n<meta name="pisco-version" content="${version}">`);
   write(path.join(dest, 'index.html'), html);
-  console.log(`page: play/${version}/, ${seen.size + 1} files`);
+  if (state) {
+    const b = path.join(root, 'out/npm/agentfs-browser.js');
+    if (!fs.existsSync(b)) { console.error('web-export: --state needs out/npm/agentfs-browser.js (tools/setup-agentfs.sh page)'); process.exit(1); }
+    write(path.join(dest, 'npm/agentfs-browser.js'), fs.readFileSync(b));
+  }
+  console.log(`page: play/${version}/, ${seen.size + 1} files${state ? ', and npm/agentfs-browser.js' : ''}`);
 }

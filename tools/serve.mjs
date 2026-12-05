@@ -11,12 +11,15 @@
 // A plain file is sent with its type, answers a Range, and is compressed (br or gzip, as the browser asks) when that
 // makes it smaller; a folder's index.html is sent for the folder. Files named by their hash (below blobs/sha256/ or
 // files/sha256/: an image exported by tools/web-export.mjs) are said never to change; the rest are checked each time.
+// /npm/ is out/npm, when the root has none of its own: the page's AgentFS bundle (&state=, web/browser/state.js;
+// tools/setup-agentfs.sh page), found from web/browser/ as ../npm/.
 import { isImageDir, openImageDir } from '../web/image.mjs';
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:zlib'; import { spawn } from 'node:child_process'; import { promisify } from 'node:util';
 const argv = process.argv.slice(2);
 const ci = argv.indexOf('--capture'); const captureOut = ci >= 0 ? argv.splice(ci, 2)[1] : null;
 const si = argv.indexOf('--shots'); const shotsDir = si >= 0 ? argv.splice(si, 2)[1] : null;
 const [port, root, ...extra] = argv;
+const npmDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../out/npm');
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json', '.wgsl': 'text/plain',
   '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.mp4': 'video/mp4', '.webm': 'video/webm', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8' };
 // already compressed: sent as they are
@@ -133,6 +136,7 @@ http.createServer(async (req, res) => {
     return;
   }
   const m = p.match(/^\/files\/(\d+)(\/.*)$/); if (m) { base = extra[+m[1]]; p = m[2]; }
+  if (p.startsWith('/npm/') && !fs.existsSync(path.join(root, 'npm'))) { base = npmDir; p = p.slice(4); }
   const image = m && /^\/c(\/|$)/.test(p) ? await imageOf(+m[1]).catch((e) => { console.error(`serve: ${e.message}`); return null; }) : null;
   if (image) {
     const d = image.drive, name = p.slice(3), query = new URL(req.url, 'http://x').search;

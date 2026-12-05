@@ -16,6 +16,8 @@
 //          sent to the server (POST /capture/shot), which saves it as a PNG.
 //          &probe=<n> (log presented frame n's size, centre and corner pixels, and how many pixels differ from the
 //          corner: a check that needs no image file)
+//          &state=<name> (the app's state in a file in OPFS: a machine's snapshots, an app's saves; web/browser/state.js,
+//          loaded only then)
 import { startBackend } from '../gpu/backend.js';
 import { fetchImage, Drive, driveName } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
@@ -295,7 +297,7 @@ let scripted = null, playKeys = null, playWin32 = null;
 window.swKeys = (list) => { scripted = list; if (playKeys) playKeys(list); if (playWin32) playWin32(list); };
 
 // ---- the app's persistent storage (S:\): OPFS, one folder per app ----
-let storeDir = null, storeQueue = Promise.resolve();
+let storeDir = null, storeQueue = Promise.resolve(), pageState = null;   // (pageState: &state=, web/browser/state.js)
 async function openStore(key) {
   const root = await navigator.storage.getDirectory();
   const top = await root.getDirectoryHandle('pisco', { create: true });
@@ -305,6 +307,7 @@ async function openStore(key) {
   return files;
 }
 function persist(m) {
+  if (pageState?.saves) { storeQueue = storeQueue.then(() => pageState.persist(m)).catch((e) => log(`state: ${e.message}`)); return; }
   storeQueue = storeQueue.then(async () => {
     if (!storeDir) return;
     if (m.save) { const h = await storeDir.getFileHandle(encodeURIComponent(m.save.name), { create: true }); const w = await h.createWritable(); await w.write(m.save.data); await w.close(); console.log(`storage: saved ${m.save.name} (${m.save.data.length} bytes)`); tell('save', { name: m.save.name, bytes: m.save.data.length, where: 'opfs' }); }
@@ -313,8 +316,9 @@ function persist(m) {
 }
 
 // ---- the player: what it tells the page around it, and takes from it (docs/player.md). Messages go to the parent
-// frame of the same origin (and as a `pisco` event on this window), each { player: 1, type, ... } ----
-const PLAYER = 1, version = document.querySelector('meta[name="pisco-version"]')?.content || null;
+// frame of the same origin (and as a `pisco` event on this window), each { player: 1, type, ... }; with &state=,
+// version 2: version 1's and the state's ----
+const PLAYER = q.get('state') ? 2 : 1, version = document.querySelector('meta[name="pisco-version"]')?.content || null;
 const tell = (type, fields = {}) => {
   const m = { player: PLAYER, type, ...fields };
   if (window.parent !== window) window.parent.postMessage(m, location.origin);
@@ -389,7 +393,7 @@ let nextArgs = null;
 addEventListener('message', (e) => {
   const m = e.data;
   if (e.source !== window.parent || e.origin !== location.origin || !m || m.player === undefined) return;
-  if (m.player !== PLAYER) { console.log(`player: a message of version ${m.player}; this player speaks ${PLAYER}`); return; }
+  if (!(m.player >= 1 && m.player <= PLAYER)) { console.log(`player: a message of version ${m.player}; this player speaks ${PLAYER}`); return; }
   const args = m.args === undefined ? undefined : Array.isArray(m.args) ? m.args.join(' ') : String(m.args);
   if (m.type === 'args') nextArgs = args;
   else if (m.type === 'start') { if (args !== undefined) nextArgs = args; start(); }
@@ -397,11 +401,16 @@ addEventListener('message', (e) => {
   else if (m.type === 'restart') again(true, args ?? nextArgs ?? undefined);
   else if (m.type === 'release-keyboard') releaseKeyboard('page');
   else if (m.type === 'mute') { muted = m.muted !== false; applyVolume(); if (audioCtx) soundState(); }
+  else if (PLAYER === 2 && ['snapshot', 'snapshots', 'restore'].includes(m.type)) {
+    const r = pageState ? pageState.command(m) : tell('no-state', { why: 'this run keeps no state file', asked: m.type });
+    if (r?.reload) { const p = new URLSearchParams(location.search); p.set('autostart', '1'); for (const [k, v] of Object.entries(r.reload)) p.set(k, v); storeQueue.then(() => pageState.settled()).then(() => location.replace(`${location.pathname}?${p}`)); }
+  }
   else if (m.type === 'volume') { volume = Math.max(0, Math.min(1, +m.volume || 0)); applyVolume(); if (audioCtx) soundState(); }
 });
 
 bus.onmessage = (e) => {
   const m = e.data;
+  pageState?.bus(m);
   if (m.out !== undefined) {
     print(m.out); line += m.out;
     const parts = line.split('\n'); line = parts.pop(); for (const l of parts) { console.log(l); printed(l); }
@@ -430,7 +439,7 @@ bus.onmessage = (e) => {
     // an app drawn through the explicit records (Direct3D 9): what the back end made of them, in one line
     if (window.swGpu?.explicit?.draws) console.log(`gpu explicit records: ${JSON.stringify(window.swGpu.explicit)}, ${window.swGpu.presents} presents, ${window.swGpu.errors.count} WebGPU errors`);
     // what the app stored last is written to OPFS first (an app that saves as it quits: Narbacular Drop's system.opt)
-    storeQueue.then(() => { ended(m.exit, m.crash); console.log(`pisco exit ${m.exit}`); bus.postMessage({ stop: true }); });
+    storeQueue.then(() => pageState?.settled()).then(() => { ended(m.exit, m.crash); console.log(`pisco exit ${m.exit}`); bus.postMessage({ stop: true }); });
   }
 };
 
@@ -517,8 +526,9 @@ async function run(image) {
   }
   if (q.get('pace') === 'off') env.SW_PACE = 'off';
   if (env.SW_CONSOLE === undefined) env.SW_CONSOLE = 'tty';   // a machine's console: someone may type (rt/microvm-x64)
+  if (q.get('state')) pageState = await (await import('./state.js')).openState({ q, image, module, app: image ? image.settings.name : q.get('exe'), log, tell, print });
   let store = [];
-  try { store = await openStore(image ? `image:${image.settings.name}` : new URL(q.get('exe'), location.href).pathname); if (store.length) console.log(`storage: ${store.length} file(s) from earlier sessions`); } catch (e) { log(`storage: ${e.message} (saves will not survive a reload)`); }
+  try { store = pageState?.saves ? await pageState.readSaves() : await openStore(image ? `image:${image.settings.name}` : new URL(q.get('exe'), location.href).pathname); if (store.length) console.log(`storage: ${store.length} file(s) from earlier sessions`); } catch (e) { log(`storage: ${e.message} (saves will not survive a reload)`); }
   // a Linux app: its processes (web/kernel.mjs), each a worker this page starts (the first, a fork's, an execve's)
   const kernel = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_fork_resume') ? createKernel() : null, programs = image?.config.programs || null;
   boot = { module, memory, dir: typeof dir === 'function' ? null : dir, drive, driveIndex: image?.driveIndex || null, files: image?.files || null, folder, tids, args, env, store,
@@ -530,6 +540,7 @@ async function run(image) {
     const w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' }); workers.push(w);
     w.onmessage = async (e) => {
       const m = e.data, one = () => new Int32Array(new SharedArrayBuffer(4)).fill(1);
+      pageState?.message?.(m);
       if (m.fork) startProcess({ ...boot, module: m.fork.module, memory: m.fork.memory, pid: m.fork.pid, mode: 'fork', tids: one(), args: [], tid: 0, pool: { ctl, slot: -1 } });
       if (m.exec) {
         const mod = await moduleOf(m.exec.program.blob);
@@ -540,7 +551,7 @@ async function run(image) {
     };
     w.postMessage(data);
   };
-  startProcess({ ...boot, tid: 0, pid: 1, mode: 'start', pool: { ctl, slot: -1 } });
+  startProcess({ ...boot, tid: 0, pid: 1, mode: 'start', pool: { ctl, slot: -1 }, ...pageState?.worker?.(memory) });
 }
 
 // ---- idle: a poster (&poster=<url>) and a start button until a click or a `start` message; the developer's page

@@ -353,8 +353,11 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   ([linux.md](linux.md#what-it-took-k15-the-machines-state-in-a-file-node)): with `SW_STATE=<file>` a running Linux is
   snapshotted into an AgentFS database and goes on from it in another process; after the first, a snapshot copies only
   the chunks whose pages were written; autosaves; an app's saves in the same file; a folder of the file shared with the
-  guest over virtio-9p (`SW_9P`). Without `SW_STATE` no state code is imported (`tests/run.sh microvm`). Not in the
-  page yet.
+  guest over virtio-9p (`SW_9P`). Without `SW_STATE` no state code is imported (`tests/run.sh microvm`).
+- **K16, done**: the same in the page, with `&state=` ([player.md](player.md#the-apps-state-version-2)): a
+  machine's snapshots in an AgentFS file in OPFS, gone on from when the page loads again; the player says `snapshot`,
+  `restored`, `snapshots` and `no-state`, and takes `snapshot`, `snapshots` and `restore` (version 2 of its
+  messages). Without `&state=` the page fetches nothing of it (`tests/player.mjs`). The 9P share stays Node's.
 - **Research, the tabc PoC**: Docker Hub's `alpine:3.24.4` (amd64) as a container on the lifted Linux, in a tab,
   its programs lifted ahead and carried by the image (`recipes/alpine`, `[lifter] lifted`), measured against tabc
   on the same machine and browser ([research/tabc-poc.md](research/tabc-poc.md)): level with tabc's own arm64 on
