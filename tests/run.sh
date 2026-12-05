@@ -27,6 +27,11 @@
 #            built by `pisco build`, run by `pisco run` in strict mode on the virtual clock, its output as for a pipe;
 #            it must print recipes/neofetch/traces/pipe.txt (NEOFETCH_RECORD=1 records it again), and the same in
 #            headless Chrome
+#   expocounter  the Expo counter, a React Native app (docs/react-native.md), when tools/build-expo-counter.sh has
+#            exported it into out/expo-counter/root and Hermes is built (tools/setup-toolchain.sh hermes): its image
+#            built by `pisco build` (its config the spec's), run by `pisco run` in Node and its button tapped twice:
+#            three frames, the count 0, 1 and 2, each the picture recorded in recipes/expo-counter/traces/frames.txt
+#            (EXPO_RECORD=1 records them again); then in headless Chrome, clicked twice: its third frame, and its end
 #   fastfetch  fastfetch as a Linux app (docs/fastfetch.md), when tools/build-fastfetch.sh has built it into
 #            out/fastfetch: lifted, run in Node in strict mode on the virtual clock with its logo left out and its
 #            output as for a pipe; what it prints must be recipes/fastfetch/traces/pipe.txt (FASTFETCH_RECORD=1
@@ -343,6 +348,39 @@ net() {
   grep -qx 'hello from the host' $d/net.txt || { echo "the page was not fetched from the host ($d/net.txt):"; tail -3 $d/net.txt; return 1; }
   echo "a network (SW_NET=1, virtio's network device): a DHCP lease, a name looked up, a page fetched from this machine"
 }
+expocounter() {
+  local d=out/expo-counter want=recipes/expo-counter/traces/frames.txt size=$((720 * 1280 * 4)) t0 first pid
+  target/release/pisco build recipes/expo-counter --out out/images/expo-counter > out/expo-counter.image.log 2>&1 || { echo "pisco build failed (out/expo-counter.image.log)"; return 1; }
+  node tools/check-config.mjs out/images/expo-counter > $d/config.log 2>&1 || { echo "its config does not conform to docs/spec/config.schema.json:"; tail -3 $d/config.log; return 1; }
+  # in Node: the button tapped once its frame is there, twice; it ends at the third frame (SW_EXIT_FRAMES)
+  : > $d/input.txt; rm -f $d/frames.raw
+  frames() { echo $(( $(stat -c %s $d/frames.raw 2> /dev/null || echo 0) / size )); }
+  t0=$(date +%s%N)
+  SW_INPUT=$d/input.txt SW_DUMP_RAW=$d/frames.raw SW_EXIT_FRAMES=3 timeout 120 target/release/pisco run out/images/expo-counter > $d/run.log 2>&1 & pid=$!
+  for n in 1 2; do
+    until [ "$(frames)" -ge $n ] || ! kill -0 $pid 2> /dev/null; do sleep 0.05; done
+    [ $n = 1 ] && first=$(( ($(date +%s%N) - t0) / 1000000 ))
+    echo "tap 360 740" >> $d/input.txt   # the button, in the frame's pixels (180, 370 dp)
+  done
+  wait $pid || { echo "it ended with an error:"; tail -3 $d/run.log; return 1; }
+  [ "$(frames)" = 3 ] || { echo "$(frames) frames, not 3 (out/expo-counter/run.log)"; return 1; }
+  for n in 0 1 2; do echo "count $n $(tail -c +$((n * size + 1)) $d/frames.raw | head -c $size | sha256sum | cut -c1-64)"; done > $d/frames.txt
+  [ -z "${EXPO_RECORD:-}" ] || cp $d/frames.txt $want
+  cmp -s $d/frames.txt $want || { echo "the frames are not the ones recorded in $want (< this run, > recorded):"; diff $d/frames.txt $want; return 1; }
+  # in Chrome: the button clicked twice where the page shows it, the frames hashed by the page (hash=1) as Node's are
+  local x=128 y=248 input=""   # the canvas is 227 by 404 at (14, 14) in the 1100 by 720 window: (360, 740) of the frame
+  for e in 0.5:mousePressed 0.6:mouseReleased 1.5:mousePressed 1.6:mouseReleased; do
+    input="$input,[${e%:*},\"Input.dispatchMouseEvent\",{\"type\":\"${e#*:}\",\"x\":$x,\"y\":$y,\"button\":\"left\",\"clickCount\":1}]"
+  done
+  PAGE='hash=1' SW_EXIT_FRAMES=3 TIMEOUT=120 INPUT_AFTER='the first frame' INPUT="[${input#,}]" \
+    node tools/run-chrome.mjs out/images/expo-counter > $d/chrome.log 2>&1 || { echo "in Chrome it ended with an error:"; tail -3 $d/chrome.log; return 1; }
+  node -e 'const d = require("fs").readFileSync(process.argv[1]), n = +process.argv[2];
+    for (let f = 0; (f + 1) * n <= d.length; f++) { let h = 2166136261 >>> 0; for (let i = f * n; i < (f + 1) * n; i += 4) for (const k of [2, 1, 0]) h = Math.imul(h ^ d[i + k], 16777619) >>> 0; console.log(h.toString(16).padStart(8, "0")); }' $d/frames.raw $size > $d/node-hashes.txt
+  grep -o 'gpu frame [0-9]* [0-9a-f]*' $d/chrome.log | awk '{print $4}' > $d/chrome-hashes.txt
+  cmp -s $d/node-hashes.txt $d/chrome-hashes.txt || { echo "in Chrome the frames are not Node's (< Node, > Chrome):"; diff $d/node-hashes.txt $d/chrome-hashes.txt | head -6; return 1; }
+  local ms='s/.*the first frame, \([0-9]*\) ms.*/\1 ms/p'
+  echo "expo-counter: 0, then 1 and 2 after two taps, the frames as recorded, the same three in Chrome; the first frame $first ms after pisco run started ($(sed -n "$ms" $d/run.log | head -1) in the module), in Chrome $(sed -n "$ms" $d/chrome.log | head -1) in the module"
+}
 neofetch() {
   local d=out/neofetch want=recipes/neofetch/traces/pipe.txt
   target/release/pisco build recipes/neofetch --out out/images/neofetch > out/neofetch.image.log 2>&1 || { echo "pisco build failed (out/neofetch.image.log)"; return 1; }
@@ -544,6 +582,9 @@ for s in ${*:-build layout spec store node bench win32 dos atari2600 atari800xl 
   linux)  if [ -x "$MUSL/bin/musl-gcc" ]; then LINES_SHOWN=2 step linux linux; else echo "skip  linux: no musl in MUSL=$MUSL (tools/setup-toolchain.sh musl)"; fi ;;
   cowsay) if [ -x out/cowsay/root/usr/bin/perl ]; then step cowsay cowsay; else echo "skip  cowsay: out/cowsay/root is not built (tools/build-cowsay.sh)"; fi ;;
   neofetch) if [ -x out/neofetch/root/bin/bash ]; then step neofetch neofetch; else echo "skip  neofetch: out/neofetch/root is not built (tools/build-neofetch.sh)"; fi ;;
+  expocounter) if [ ! -f out/expo-counter/root/assets/index.android.bundle ]; then echo "skip  expocounter: out/expo-counter/root is not built (tools/build-expo-counter.sh)"
+          elif [ ! -f "${PISCO_HERMES:-${TOOLS:-$HOME/tools}/hermes-$(awk '$0 == "[hermes]" {on = 1} on && $1 == "version" {gsub(/"/, "", $3); print $3; exit}' packaging/toolchain.lock)}/lib/libhermesvmlean_a.a" ]; then echo "skip  expocounter: Hermes is not built (tools/setup-toolchain.sh hermes)"
+          else LINES_SHOWN=4 step expocounter expocounter; fi ;;
   fastfetch) if [ -x out/fastfetch/fastfetch ]; then step fastfetch fastfetch; else echo "skip  fastfetch: out/fastfetch/fastfetch is not built (tools/build-fastfetch.sh)"; fi ;;
   microvm) if command -v gcc > /dev/null && [ "$(uname -m)" = x86_64 ]; then step microvm microvm; else echo "skip  microvm: it needs gcc for x86-64 (fixtures/microvm-hello/build.sh)"; fi ;;
   kernel) if [ -f out/linux/vmlinux ]; then LINES_SHOWN=2 step kernel kernel; else echo "skip  kernel: out/linux is not built (tools/build-linux.sh)"; fi ;;

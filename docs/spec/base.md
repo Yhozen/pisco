@@ -91,3 +91,4 @@ When a base gets a new version, the old one stays (its folder in `bases/`) until
 | `base/dos:1` | `dos` | experimental | a DOS extender, DOS services and PC hardware for 32-bit protected-mode programs |
 | `base/atari-2600:1` | `atari-2600` | experimental | an Atari 2600: a cartridge's 6507 code lifted, its banks, the RIOT and the TIA |
 | `base/atari-800xl:1` | `atari-800xl` | experimental | an Atari 800XL: a 16 KB cartridge's 6502 code lifted, ANTIC, GTIA, POKEY, the PIA and what the OS does for it |
+| `base/react-native:1` | `react-native` | experimental | React Native 0.88's native side for an app's JavaScript (Hermes bytecode): its views, texts and touches |

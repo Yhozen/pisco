@@ -42,14 +42,15 @@ export function checkConfig(config) {
 export const blobPath = (digest) => `blobs/sha256/${digest.replace(/^sha256:/, '')}`;
 
 // What a host needs to start the app: the exe and its folder on the drive ('C:\Program Files\X\x.exe' ->
-// 'Program Files/X/x.exe', 'Program Files/X'; a Linux or PS5 app's '/usr/bin/x' -> 'usr/bin/x', 'usr/bin'), its arguments,
+// 'Program Files/X/x.exe', 'Program Files/X'; a Linux or PS5 app's '/usr/bin/x' -> 'usr/bin/x', 'usr/bin', a React Native
+// app's bundle '/assets/index.android.bundle' -> 'assets/index.android.bundle', 'assets'), its arguments,
 // and the runtime's settings the image makes: SW_REGISTRY, the registry values rt/windows-x86/advapi32.c reads
 // ("<key>\t<name>\tdword|sz\t<value>" a line); for a Linux app SW_EXE, its path from the root, which tells the
 // runtime that its root is the image's drive (rt/linux-x64/fs.c); for a machine's app (rt/microvm-x64) SW_INITRD and
 // SW_CMDLINE and SW_MEMORY, its kernel's initramfs, its command line and its RAM (MiB)
 export function settings(config) {
   const linux = config.os === 'linux' || config.os === 'microvm';
-  const exe = linux || config.os === 'ps5' ? config.run.exe.split('/').filter(Boolean).join('/') : config.run.exe.replace(/^[cC]:\\/, '').split('\\').filter(Boolean).join('/');
+  const exe = linux || config.os === 'ps5' || config.os === 'react-native' ? config.run.exe.split('/').filter(Boolean).join('/') : config.run.exe.replace(/^[cC]:\\/, '').split('\\').filter(Boolean).join('/');
   const folder = exe.includes('/') ? exe.slice(0, exe.lastIndexOf('/')) : '';
   const env = {};
   const reg = (config.registry || []).map((v) => `${v.key}\t${v.name}\t${v.type}\t${v.value}`);

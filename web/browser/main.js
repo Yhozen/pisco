@@ -453,7 +453,8 @@ bus.onmessage = (e) => {
     // an app drawn through the explicit records (Direct3D 9): what the back end made of them, in one line
     if (window.swGpu?.explicit?.draws) console.log(`gpu explicit records: ${JSON.stringify(window.swGpu.explicit)}, ${window.swGpu.presents} presents, ${window.swGpu.errors.count} WebGPU errors`);
     // what the app stored last is written to OPFS first (an app that saves as it quits: Narbacular Drop's system.opt)
-    storeQueue.then(() => pageState?.settled()).then(() => { ended(m.exit, m.crash); console.log(`pisco exit ${m.exit}`); bus.postMessage({ stop: true }); });
+    // (and the frames still being read back are given to the page first: hash=1, capture=1)
+    storeQueue.then(() => pageState?.settled()).then(() => window.swGpu?.settled?.()).catch(() => {}).then(() => { ended(m.exit, m.crash); console.log(`pisco exit ${m.exit}`); bus.postMessage({ stop: true }); });
   }
 };
 

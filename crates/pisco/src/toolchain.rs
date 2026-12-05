@@ -83,6 +83,15 @@ pub fn wasi_sdk(root: &Path) -> R<PathBuf> {
     }
     fetch(&t)
 }
+/// Hermes, JSI and Yoga for the React Native runtime (base/react-native, docs/react-native.md): PISCO_HERMES; or
+/// where tools/setup-toolchain.sh hermes builds them from their sources (Meta publishes no WebAssembly build of them)
+pub fn hermes(root: &Path) -> R<PathBuf> {
+    if let Some(h) = std::env::var_os("PISCO_HERMES") { return Ok(h.into()); }
+    let t = tool(root, "hermes")?;
+    let p = tools_dir().join(format!("hermes-{}", t.version));
+    if p.join("lib/libhermesvmlean_a.a").is_file() && p.join("bin/hermesc").is_file() { return Ok(p); }
+    Err(format!("Hermes {} is not built on this machine ({}): `tools/setup-toolchain.sh hermes` builds it from its source (about 30 minutes), or PISCO_HERMES says where it is", t.version, p.display()))
+}
 /// tools/setup-toolchain.sh's folder: TOOLS, or ~/tools
 fn tools_dir() -> PathBuf { std::env::var_os("TOOLS").map(PathBuf::from).unwrap_or(crate::build::home().join("tools")) }
 

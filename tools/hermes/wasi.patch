@@ -1,0 +1,416 @@
+Hermes 1.0.0 (hermes-v260318099.0.5) for wasm32-wasip1-threads: what its sources do for Emscripten also for WASI,
+llvh's process and signal files left out (WASI.cpp: the few of their functions the rest calls), and its fast
+double-to-integer conversions as WebAssembly's saturating ones (a C cast is undefined out of range, and LLVM folded
+the check after it away: -1 >>> 0 gave 0). Applied by tools/hermes/build.sh with patch -p1.
+
+diff --git a/cmake/modules/Hermes.cmake b/cmake/modules/Hermes.cmake
+index 466b01d..714cdf9 100644
+--- a/cmake/modules/Hermes.cmake
++++ b/cmake/modules/Hermes.cmake
+@@ -49,7 +49,7 @@ if (WIN32)
+     set(LLVM_ON_UNIX 0)
+   endif (CYGWIN)
+ else (WIN32)
+-  if (FUCHSIA OR UNIX)
++  if (FUCHSIA OR UNIX OR WASI)
+     set(LLVM_ON_WIN32 0)
+     set(LLVM_ON_UNIX 1)
+     if (APPLE OR ${CMAKE_SYSTEM_NAME} MATCHES "AIX")
+diff --git a/external/llvh/include/llvh/Demangle/ItaniumDemangle.h b/external/llvh/include/llvh/Demangle/ItaniumDemangle.h
+index 4b56f9d..0d434c7 100644
+--- a/external/llvh/include/llvh/Demangle/ItaniumDemangle.h
++++ b/external/llvh/include/llvh/Demangle/ItaniumDemangle.h
+@@ -24,6 +24,7 @@
+ #include <cstdlib>
+ #include <cstring>
+ #include <numeric>
++#include <type_traits>
+ #include <utility>
+ 
+ #define FOR_EACH_NODE_KIND(X) \
+@@ -2017,7 +2018,7 @@ FOR_EACH_NODE_KIND(SPECIALIZATION)
+ 
+ template <class T, size_t N>
+ class PODSmallVector {
+-  static_assert(std::is_pod<T>::value,
++  static_assert(std::is_trivial<T>::value && std::is_standard_layout<T>::value,
+                 "T is required to be a plain old data type");
+ 
+   T* First;
+diff --git a/external/llvh/lib/Support/CMakeLists.txt b/external/llvh/lib/Support/CMakeLists.txt
+index 632f37c..497eee8 100644
+--- a/external/llvh/lib/Support/CMakeLists.txt
++++ b/external/llvh/lib/Support/CMakeLists.txt
+@@ -1,4 +1,13 @@
++# WASI has no processes or signals: what llvh has of them is left out there, but for the few functions the rest
++# calls (WASI.cpp)
++if (WASI)
++  set(LLVH_PROCESS_SOURCES WASI.cpp)
++else()
++  set(LLVH_PROCESS_SOURCES Process.cpp Program.cpp Signals.cpp Watchdog.cpp)
++endif()
++
+ add_hermes_library(LLVHSupport
++    ${LLVH_PROCESS_SOURCES}
+     APFloat.cpp
+     APInt.cpp
+     circular_raw_ostream.cpp
+@@ -27,8 +36,6 @@ add_hermes_library(LLVHSupport
+     NativeFormatting.cpp
+     Path.cpp
+     PrettyStackTrace.cpp
+-    Process.cpp
+-    Program.cpp
+     raw_ostream.cpp
+     raw_os_ostream.cpp
+     regcomp.c
+@@ -38,7 +45,6 @@ add_hermes_library(LLVHSupport
+     regexec.c
+     regstrlcpy.c
+     SHA1.cpp
+-    Signals.cpp
+     SmallVector.cpp
+     SmallPtrSet.cpp
+     SourceMgr.cpp
+@@ -55,7 +61,6 @@ add_hermes_library(LLVHSupport
+     Twine.cpp
+     Unicode.cpp
+     Valgrind.cpp
+-    Watchdog.cpp
+     WithColor.cpp
+     LINK_OBJLIBS LLVHDemangle ${TERMINFO_LIBS}
+ )
+diff --git a/external/llvh/lib/Support/Unix/Path.inc b/external/llvh/lib/Support/Unix/Path.inc
+index dd55605..06cb2bc 100644
+--- a/external/llvh/lib/Support/Unix/Path.inc
++++ b/external/llvh/lib/Support/Unix/Path.inc
+@@ -82,7 +82,7 @@
+ #define STATVFS_F_FRSIZE(vfs) static_cast<uint64_t>(vfs.f_bsize)
+ #endif
+ 
+-#if defined(__NetBSD__) || defined(__EMSCRIPTEN__)
++#if defined(__NetBSD__) || (defined(__EMSCRIPTEN__) || defined(__wasi__))
+ #define STATVFS_F_FLAG(vfs) (vfs).f_flag
+ #else
+ #define STATVFS_F_FLAG(vfs) (vfs).f_flags
+@@ -199,6 +199,8 @@ std::string getMainExecutable(const char *argv0, void *MainAddr) {
+   char link_path[MAXPATHLEN];
+   if (realpath(DLInfo.dli_fname, link_path))
+     return link_path;
++#elif defined(__wasi__)
++  // WASI: no executable path
+ #else
+ #error GetMainExecutable is not implemented on this host yet.
+ #endif
+@@ -379,7 +381,7 @@ static bool is_local_impl(struct STATVFS &Vfs) {
+   StringRef fstype(Vfs.f_basetype);
+   // NFS is the only non-local fstype??
+   return !fstype.equals("nfs");
+-#elif defined(__EMSCRIPTEN__)
++#elif (defined(__EMSCRIPTEN__) || defined(__wasi__))
+   return false;
+ #else
+   return !!(STATVFS_F_FLAG(Vfs) & MNT_LOCAL);
+diff --git a/external/llvh/lib/Support/WASI.cpp b/external/llvh/lib/Support/WASI.cpp
+new file mode 100644
+index 0000000..c576790
+--- /dev/null
++++ b/external/llvh/lib/Support/WASI.cpp
+@@ -0,0 +1,31 @@
++//===- WASI.cpp - what Process.cpp and Signals.cpp give, for WASI ---------===//
++//
++// WASI has no processes to start and no signals: llvh's Process.cpp, Program.cpp,
++// Signals.cpp and Watchdog.cpp are left out there, and these are the few of their
++// functions the rest calls. A file descriptor is never a terminal with colours.
++//
++//===----------------------------------------------------------------------===//
++#include "llvh/Support/Process.h"
++#include "llvh/Support/Program.h"
++#include "llvh/Support/Signals.h"
++#include <cerrno>
++#include <system_error>
++#include <unistd.h>
++
++using namespace llvh;
++using namespace llvh::sys;
++
++void llvh::sys::RunInterruptHandlers() {}
++std::error_code llvh::sys::ChangeStdoutToBinary() { return std::error_code(); }
++std::error_code Process::SafelyCloseFileDescriptor(int FD) {
++  if (::close(FD) < 0)
++    return std::error_code(errno, std::generic_category());
++  return std::error_code();
++}
++bool Process::FileDescriptorIsDisplayed(int) { return false; }
++bool Process::FileDescriptorHasColors(int) { return false; }
++bool Process::ColorNeedsFlush() { return false; }
++const char *Process::OutputColor(char, bool, bool) { return ""; }
++const char *Process::OutputBold(bool) { return ""; }
++const char *Process::OutputReverse() { return ""; }
++const char *Process::ResetColor() { return ""; }
+diff --git a/external/llvh/lib/Support/raw_ostream.cpp b/external/llvh/lib/Support/raw_ostream.cpp
+index 1877767..f6bb353 100644
+--- a/external/llvh/lib/Support/raw_ostream.cpp
++++ b/external/llvh/lib/Support/raw_ostream.cpp
+@@ -764,7 +764,7 @@ size_t raw_fd_ostream::preferred_buffer_size() const {
+   if (IsWindowsConsole)
+     return 0;
+   return raw_ostream::preferred_buffer_size();
+-#elif !defined(__minix) && !(defined(__APPLE__) && defined(HERMES_IS_MOBILE_BUILD)) && !defined(__EMSCRIPTEN__)
++#elif !defined(__minix) && !(defined(__APPLE__) && defined(HERMES_IS_MOBILE_BUILD)) && (!defined(__EMSCRIPTEN__) && !defined(__wasi__))
+   // Minix has no st_blksize.
+   assert(FD >= 0 && "File not yet open!");
+   struct stat statbuf;
+diff --git a/include/hermes/Platform/Unicode/PlatformUnicode.h b/include/hermes/Platform/Unicode/PlatformUnicode.h
+index cc88736..b26b89c 100644
+--- a/include/hermes/Platform/Unicode/PlatformUnicode.h
++++ b/include/hermes/Platform/Unicode/PlatformUnicode.h
+@@ -23,7 +23,7 @@
+ #define HERMES_PLATFORM_UNICODE HERMES_PLATFORM_UNICODE_JAVA
+ #elif defined(__APPLE__)
+ #define HERMES_PLATFORM_UNICODE HERMES_PLATFORM_UNICODE_CF
+-#elif defined(__EMSCRIPTEN__)
++#elif (defined(__EMSCRIPTEN__) || defined(__wasi__))
+ #define HERMES_PLATFORM_UNICODE HERMES_PLATFORM_UNICODE_EMSCRIPTEN
+ #else
+ #define HERMES_PLATFORM_UNICODE HERMES_PLATFORM_UNICODE_ICU
+diff --git a/include/hermes/Support/PerfSection.h b/include/hermes/Support/PerfSection.h
+index 9db45c0..a775014 100644
+--- a/include/hermes/Support/PerfSection.h
++++ b/include/hermes/Support/PerfSection.h
+@@ -14,7 +14,7 @@
+ #include <string>
+ 
+ #if defined(HERMES_FACEBOOK_BUILD) && !defined(_WINDOWS) &&      \
+-    !defined(__EMSCRIPTEN__) && !defined(HERMES_FBCODE_BUILD) && \
++    (!defined(__EMSCRIPTEN__) && !defined(__wasi__)) && !defined(HERMES_FBCODE_BUILD) && \
+     !defined(HERMES_HOST_BUILD)
+ #define HERMES_USE_FBSYSTRACE
+ #endif
+diff --git a/include/hermes/Support/SerialExecutor.h b/include/hermes/Support/SerialExecutor.h
+index 3de404f..44f7655 100644
+--- a/include/hermes/Support/SerialExecutor.h
++++ b/include/hermes/Support/SerialExecutor.h
+@@ -19,7 +19,7 @@
+ #include <memory>
+ #include <mutex>
+ #include <thread>
+-#if !defined(_WINDOWS) && !defined(__EMSCRIPTEN__)
++#if !defined(_WINDOWS) && (!defined(__EMSCRIPTEN__) && !defined(__wasi__))
+ #include <pthread.h>
+ #endif
+ 
+@@ -58,7 +58,7 @@ class SerialExecutor {
+   } threadState_{ThreadState::Uninitialized};
+ 
+   /// The thread on which all work is done.
+-#if !defined(_WINDOWS) && !defined(__EMSCRIPTEN__)
++#if !defined(_WINDOWS) && (!defined(__EMSCRIPTEN__) && !defined(__wasi__))
+   pthread_t tid_;
+ #else
+   std::thread workerThread_;
+diff --git a/include/hermes/Support/sh_tryfast_fp_cvt.h b/include/hermes/Support/sh_tryfast_fp_cvt.h
+index ec474ab..0ac6c1c 100644
+--- a/include/hermes/Support/sh_tryfast_fp_cvt.h
++++ b/include/hermes/Support/sh_tryfast_fp_cvt.h
+@@ -709,23 +709,25 @@ static inline unsigned _sh_tryfast_f64_to_u32_cvt(double x) {
+ //
+ // Wasm
+ //
+-// Fortunately Clang avoids UB when compiling the conversion to Wasm, so we
+-// don't need to do anything special.
++// A C cast of a double out of the integer's range is undefined, and LLVM folds
++// the round-trip check of sh_tryfast_* away on that ground (-1 >>> 0 gave 0).
++// WebAssembly's saturating conversions are defined for every input (NaN gives
++// 0, the rest clamps), so the check that follows each of them stays.
+ 
+ static inline int32_t _sh_tryfast_f64_to_i32_cvt(double x) {
+-  return (int32_t)x;
++  return __builtin_wasm_trunc_saturate_s_i32_f64(x);
+ }
+ static inline uint32_t _sh_tryfast_f64_to_u32_cvt(double x) {
+-  return (uint32_t)x;
++  return __builtin_wasm_trunc_saturate_u_i32_f64(x);
+ }
+ 
+ #define HERMES_TRYFAST_F64_TO_64_IS_FAST 1
+ 
+ static inline int64_t _sh_tryfast_f64_to_i64_cvt(double x) {
+-  return (int64_t)x;
++  return __builtin_wasm_trunc_saturate_s_i64_f64(x);
+ }
+ static inline uint64_t _sh_tryfast_f64_to_u64_cvt(double x) {
+-  return (uint64_t)x;
++  return __builtin_wasm_trunc_saturate_u_i64_f64(x);
+ }
+ 
+ #else
+diff --git a/include/hermes/VM/Profiler/SamplingProfilerDefs.h b/include/hermes/VM/Profiler/SamplingProfilerDefs.h
+index 9d9fe9f..87fe94a 100644
+--- a/include/hermes/VM/Profiler/SamplingProfilerDefs.h
++++ b/include/hermes/VM/Profiler/SamplingProfilerDefs.h
+@@ -8,9 +8,9 @@
+ #ifndef HERMES_VM_PROFILER_SAMPLINGPROFILERDEFS_H
+ #define HERMES_VM_PROFILER_SAMPLINGPROFILERDEFS_H
+ 
+-#if defined(__EMSCRIPTEN__)
++#if (defined(__EMSCRIPTEN__) || defined(__wasi__))
+ #define HERMESVM_SAMPLING_PROFILER_AVAILABLE 0
+-#else // !defined(__EMSCRIPTEN__)
++#else // (!defined(__EMSCRIPTEN__) && !defined(__wasi__))
+ 
+ #define HERMESVM_SAMPLING_PROFILER_AVAILABLE 1
+ 
+@@ -20,6 +20,6 @@
+ #define HERMESVM_SAMPLING_PROFILER_POSIX
+ #endif // !defined(_WINDOWS)
+ 
+-#endif // !defined(__EMSCRIPTEN__)
++#endif // (!defined(__EMSCRIPTEN__) && !defined(__wasi__))
+ 
+ #endif // HERMES_VM_PROFILER_SAMPLINGPROFILERDEFS_H
+diff --git a/include/hermes/VM/Runtime.h b/include/hermes/VM/Runtime.h
+index b58ab93..1c445fc 100644
+--- a/include/hermes/VM/Runtime.h
++++ b/include/hermes/VM/Runtime.h
+@@ -58,7 +58,7 @@ typedef struct SHJmpBuf SHJmpBuf;
+ typedef struct SHLocals SHLocals;
+ typedef struct SHUnit SHUnit;
+ 
+-#ifdef __EMSCRIPTEN__
++#if defined(__EMSCRIPTEN__) || defined(__wasi__)
+ /// In Emscripten builds, allow the integrator to provide a callback to
+ /// synchronously notify the VM that a timeout has occurred. This should be
+ /// checked whenever we check for timeouts.
+@@ -1477,7 +1477,7 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+   /// \return whether any async break is requested or not.
+   bool hasAsyncBreak() const {
+     return asyncBreakRequestFlag_.load(std::memory_order_relaxed) != 0
+-#ifdef __EMSCRIPTEN__
++#if defined(__EMSCRIPTEN__) || defined(__wasi__)
+         || test_wasm_host_timeout()
+ #endif
+         ;
+@@ -1505,7 +1505,7 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+   /// timeout request bit afterward.
+   bool testAndClearTimeoutAsyncBreakRequest() {
+     return testAndClearAsyncBreakRequest((uint8_t)AsyncBreakReasonBits::Timeout)
+-#ifdef __EMSCRIPTEN__
++#if defined(__EMSCRIPTEN__) || defined(__wasi__)
+         // Avoid the short-circuiting logic to make sure we clear both.
+         | test_and_clear_wasm_host_timeout()
+ #endif
+diff --git a/lib/Support/OSCompatEmscripten.cpp b/lib/Support/OSCompatEmscripten.cpp
+index a0c7d2d..4e307f4 100644
+--- a/lib/Support/OSCompatEmscripten.cpp
++++ b/lib/Support/OSCompatEmscripten.cpp
+@@ -5,7 +5,7 @@
+  * LICENSE file in the root directory of this source tree.
+  */
+ 
+-#ifdef __EMSCRIPTEN__
++#if defined(__EMSCRIPTEN__) || defined(__wasi__)
+ 
+ #include "hermes/Support/ErrorHandling.h"
+ #include "hermes/Support/OSCompat.h"
+@@ -13,7 +13,9 @@
+ #include <cassert>
+ #include <vector>
+ 
++#ifdef __EMSCRIPTEN__
+ #include <emscripten/stack.h>
++#endif
+ #include <signal.h>
+ #include <sys/mman.h>
+ #include <sys/resource.h>
+@@ -219,10 +221,15 @@ uint64_t global_thread_id() {
+ namespace detail {
+ 
+ std::pair<const void *, size_t> thread_stack_bounds_impl() {
++#ifdef __EMSCRIPTEN__
+   uintptr_t high = emscripten_stack_get_base();
+   uintptr_t low = emscripten_stack_get_end();
+   size_t sz = high - low;
+   return {(void *)high, sz};
++#else
++  // WASI: the native stack is not checked (HERMES_CHECK_NATIVE_STACK off)
++  return {nullptr, 0};
++#endif
+ }
+ 
+ } // namespace detail
+@@ -238,9 +245,13 @@ std::chrono::microseconds thread_cpu_time() {
+ 
+   struct timespec ts;
+ 
++#ifdef CLOCK_THREAD_CPUTIME_ID
+   if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) != 0) {
+     return microseconds::max();
+   }
++#else
++  return microseconds::max();
++#endif
+ 
+   microseconds::rep total = 0;
+   total += ts.tv_nsec / 1000;
+diff --git a/lib/Support/OSCompatPosix.cpp b/lib/Support/OSCompatPosix.cpp
+index e9b6692..b809876 100644
+--- a/lib/Support/OSCompatPosix.cpp
++++ b/lib/Support/OSCompatPosix.cpp
+@@ -5,7 +5,7 @@
+  * LICENSE file in the root directory of this source tree.
+  */
+ 
+-#if !defined(_WINDOWS) && !defined(__EMSCRIPTEN__)
++#if !defined(_WINDOWS) && (!defined(__EMSCRIPTEN__) && !defined(__wasi__))
+ 
+ #include "hermes/Support/Compiler.h"
+ #include "hermes/Support/ErrorHandling.h"
+diff --git a/lib/Support/SerialExecutor.cpp b/lib/Support/SerialExecutor.cpp
+index 5132823..8030ab7 100644
+--- a/lib/Support/SerialExecutor.cpp
++++ b/lib/Support/SerialExecutor.cpp
+@@ -22,7 +22,7 @@ SerialExecutor::~SerialExecutor() {
+   }
+   // If there was a thread, join it.
+   if (oldState != ThreadState::Uninitialized) {
+-#if !defined(_WINDOWS) && !defined(__EMSCRIPTEN__)
++#if !defined(_WINDOWS) && (!defined(__EMSCRIPTEN__) && !defined(__wasi__))
+     pthread_join(tid_, nullptr);
+ #else
+     workerThread_.join();
+@@ -52,7 +52,7 @@ void SerialExecutor::add(llvh::unique_function<void()> task) {
+       threadState_ != ThreadState::Terminating) {
+     assert(tasks_.empty() && "Exited thread should have drained tasks.");
+ 
+-#if !defined(_WINDOWS) && !defined(__EMSCRIPTEN__)
++#if !defined(_WINDOWS) && (!defined(__EMSCRIPTEN__) && !defined(__wasi__))
+     pthread_attr_t attr;
+ 
+     // Ensure the old thread is completely dead. Note that we don't need to
+diff --git a/lib/VM/Instrumentation/ProcessStats.cpp b/lib/VM/Instrumentation/ProcessStats.cpp
+index eef6b8c..9fb42a9 100644
+--- a/lib/VM/Instrumentation/ProcessStats.cpp
++++ b/lib/VM/Instrumentation/ProcessStats.cpp
+@@ -69,7 +69,7 @@ ProcessStats::Info getProcessStatSnapshot() {
+   const size_t PS = getpagesize();
+   rss *= PS / 1024;
+   va *= PS / 1024;
+-#elif defined(__EMSCRIPTEN__)
++#elif (defined(__EMSCRIPTEN__) || defined(__wasi__))
+   rss = va = 0;
+ #else
+ #error "Unsupported platform"
+diff --git a/lib/VM/Runtime.cpp b/lib/VM/Runtime.cpp
+index e940299..71a4fd7 100644
+--- a/lib/VM/Runtime.cpp
++++ b/lib/VM/Runtime.cpp
+@@ -64,7 +64,7 @@
+ #include <cstring>
+ #include <future>
+ 
+-#ifdef __EMSCRIPTEN__
++#if defined(__EMSCRIPTEN__) || defined(__wasi__)
+ /// Provide implementations with weak linkage that can serve as the default in a
+ /// wasm build, while allowing them to be overridden depending on the target.
+ /// Since Emscripten will effectively LTO, these should be inlined.

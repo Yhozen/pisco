@@ -157,7 +157,7 @@ fn app_words(a: &Args, cmd: &str) -> R<()> {
 }
 /// Whether the app draws to a screen: a Windows or console app with a display, or a machine that is one
 fn has_screen(config: &serde_json::Value) -> bool {
-    config["run"]["display"].is_string() || matches!(config["platform"].as_str(), Some("atari-2600" | "atari-800xl" | "ps5" | "dos"))
+    config["run"]["display"].is_string() || matches!(config["platform"].as_str(), Some("atari-2600" | "atari-800xl" | "ps5" | "dos" | "react-native"))
 }
 /// `pisco open <image | name>`: the app in the player (web/browser: WebGPU, sound, keyboard, mouse; docs/player.md),
 /// served from this machine by pisco itself until Ctrl-C (serve.rs, web.rs: docs/spec/image.md's tree), or by the

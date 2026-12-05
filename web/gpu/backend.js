@@ -102,7 +102,10 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
   const ctx = canvas.getContext('webgpu'), canvasFormat = navigator.gpu.getPreferredCanvasFormat();
   ctx.configure({ device, format: canvasFormat, alphaMode: 'opaque' });
   let samplerCache = new Map(), pipelineCache = new Map(), presents = 0;
-  const stats = { executes: 0, draws: 0, presents: 0, segments: 0, readbacks: 0, errors, skipped: {} };
+  // settled(): when the frames read back for onFrame so far have been given to it (the page waits for it before it
+  // says the app ended: an app that ends at a frame, SW_EXIT_FRAMES, would lose its last one)
+  const inflight = new Set();
+  const stats = { executes: 0, draws: 0, presents: 0, segments: 0, readbacks: 0, errors, skipped: {}, settled: () => Promise.all([...inflight]) };
   // bind groups: each pipeline's layouts kept, and within a segment a group of the same objects made once (a draw
   // each made one, at hundreds of draws a frame; resources are not destroyed inside a segment)
   const layouts = new WeakMap(), ids = new WeakMap(); let nextId = 1;
@@ -567,7 +570,9 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
     const r = res.get(w[0]);
     shown = r;
     if (r && r.dim !== 0) {
-      if (canvas.width !== r.width || canvas.height !== r.height) { canvas.width = r.width; canvas.height = r.height; }
+      // (the page fits the canvas to the window by the frame's aspect: a phone's portrait frame is as tall as a landscape
+      // one, and shown smaller than drawn, so smoothed rather than pixelated)
+      if (canvas.width !== r.width || canvas.height !== r.height) { canvas.width = r.width; canvas.height = r.height; canvas.style?.setProperty('--aspect', String(r.width / r.height)); if (canvas.style) canvas.style.imageRendering = r.height > r.width ? 'auto' : ''; }
       const enc = device.createCommandEncoder();
       const pass = enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', clearValue: [0, 0, 0, 1], storeOp: 'store' }] });
       pass.setPipeline(blit);
@@ -591,12 +596,13 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
       if (rb) {
         capturing++;
         const t = performance.now(), n = presents;
-        rb.mapAsync(GPUMapMode.READ).then(() => {
+        const read = rb.mapAsync(GPUMapMode.READ).then(() => {
           const src = new Uint8Array(rb.getMappedRange()), px = new Uint8Array(r.width * r.height * 4);
           for (let y = 0; y < r.height; y++) px.set(src.subarray(y * pitch, y * pitch + r.width * 4), y * r.width * 4);
           rb.unmap(); rb.destroy(); capturing--;
           onFrame({ index: n, time: t, width: r.width, height: r.height, format: rbFormat, pixels: px });
-        });
+        }).finally(() => inflight.delete(read));
+        inflight.add(read);
       }
     }
     presents++; stats.presents = presents;
