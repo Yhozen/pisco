@@ -75,7 +75,7 @@ static u64 asking_base; static int asking;
 __attribute__((export_name("rt_program_register"))) void rt_program_register(const ProgramDef *p) {
   if (n_side == MAX_SIDE) rt_fatal("machine: more than %u programs in modules of their own", MAX_SIDE);
   if (asking) *p->delta = asking_base - p->base;
-  side[n_side++] = p; prog_cur = 0; machine_calls_forget(); if (mc_trace) rt_log("machine: program %s, a module of its own", p->name);
+  side[n_side++] = p; prog_cur = 0; machine_calls_forget(); if (mc_trace) rt_log("machine: program %s, a module of its own (lifted at 0x%llx, moved by 0x%llx)", p->name, p->base, D(p));
 }
 // ask_host for the whole image, the address it is asked at a function's start (the host's flag: the top bit of the
 // count of functions): a miss in a part of an image (web/lift.mjs: the functions from where it was first met), or
@@ -266,7 +266,10 @@ static const ProgramDef *program_at(Cpu *c, u64 pc) {
     if (code_hash(c, pc, lo, hi) == p->page_hashes[((pc & ~0xFFFull) - (lo & ~0xFFFull)) >> 12]) { prog_cur = p; break; }
   }
   if (mc_trace && prog_cur) rt_log("machine: user code at 0x%llx is %s's", pc, prog_cur->name);
-  if (!prog_cur) { static u64 asked; if (asked != pc) { asked = pc; if (ask_host(c, pc)) return program_at(c, pc); } }
+  if (!prog_cur) { static u64 asked; if (asked != pc) { asked = pc; if (ask_host(c, pc)) {
+    const ProgramDef *r = program_at(c, pc), *q = n_side ? side[n_side - 1] : 0;
+    if (!r && q) rt_log("machine: the host gave %s for 0x%llx, which it does not hold: %s lifted at 0x%llx (0x%llx to 0x%llx), moved by 0x%llx, the image asked for at 0x%llx", q->name, pc, q->name, q->base, q->lo, q->hi, D(q), asking_base);
+    return r; } } }
   if (mc_trace && !prog_cur) for (unsigned i = 0; i < linked + n_side; i++) { const ProgramDef *p = i < linked ? rt_programs[i] : side[i - linked];
     rt_log("machine: user code at 0x%llx: not %s's (0x%llx to 0x%llx, page hash 0x%llx here, 0x%llx there)", pc, p->name, p->lo + D(p), p->hi + D(p), code_hash(c, pc, p->lo + D(p), p->hi + D(p)), pc >= p->lo + D(p) && pc < p->hi + D(p) ? p->page_hashes[((pc & ~0xFFFull) - ((p->lo + D(p)) & ~0xFFFull)) >> 12] : 0); }
   return prog_cur;
@@ -291,6 +294,8 @@ static void enter(Cpu *c, u64 pc) {
   const ProgramDef *p = (pc >> 47) ? 0 : prog_cur;
   if (p) { want_whole = 1; int r = ask_host(c, pc); want_whole = 0; if (r) { enter(c, pc); return; } }
   uart_flush();
+  // (the programs whose range holds it: where each was lifted and how far it is moved)
+  for (unsigned i = 0; i < n_side; i++) { const ProgramDef *q = side[i]; if (pc >= q->lo + D(q) && pc < q->hi + D(q)) rt_log("machine: 0x%llx is in %s's range (lifted at 0x%llx, moved by 0x%llx; its 0x%llx)", pc, q->name, q->base, D(q), pc - D(q)); }
   rt_fatal("machine: the CPU goes on at 0x%llx, which is no lifted function and no return address", pc);
 }
 // The functions indirect calls and jumps went to, by address: musl's PLT (`jmp *GOT`) and function pointers go to

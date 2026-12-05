@@ -60,7 +60,9 @@ export function programImage({ instance, memory, log }) {
     const full = path.join(dir, `${sha}-${tools}${extraKey}.wasm`);
     const part = !whole && !fs.existsSync(full) && met && len < 1.5e6;   // (a large library's part from one function is most of it: whole at once)
     const name = `p_${sha.slice(0, 16)}${part ? '_part' : ''}`, wasm = part ? path.join(dir, `${sha}-${tools}-at-${off(met)}.wasm`) : full;
-    const key = `${sha} ${part ? off(met) : 'whole' + extraKey}`;
+    // (asked once for each: a library can be mapped twice, in two of the linker's namespaces, and each copy has a
+    // module of its own, moved to where it is)
+    const key = `${sha} ${base.toString(16)} ${part ? off(met) : 'whole' + extraKey}`;
     if (tried.has(key)) return 0; tried.add(key);
     if (!fs.existsSync(wasm)) {
       const tmp = path.join(dir, `${sha}.elf`); fs.writeFileSync(tmp, image);

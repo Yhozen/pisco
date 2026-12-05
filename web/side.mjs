@@ -28,7 +28,8 @@ export function imageKeyParts(image) {
     if (dv.getUint32(p, true) !== 1) continue;
     const va = dv.getBigUint64(p + 16, true); first ??= va;
     const rel = new Uint8Array(8); new DataView(rel.buffer).setBigUint64(0, va - first, true); parts.push(rel);
-    if (!(dv.getUint32(p + 4, true) & 2)) { const off = Number(dv.getBigUint64(p + 8, true)), sz = Number(dv.getBigUint64(p + 32, true)); parts.push(image.subarray(off, off + sz)); }
+    // (not the ELF header and the program headers, in the first segment: the machine writes where the image is into them)
+    if (!(dv.getUint32(p + 4, true) & 2)) { const off = Number(dv.getBigUint64(p + 8, true)), sz = Number(dv.getBigUint64(p + 32, true)), skip = off === 0 ? phoff + 56 * n : 0; parts.push(image.subarray(off + skip, off + sz)); }
   }
   return parts;
 }
@@ -48,7 +49,8 @@ export function loadSide(bytes, main, memory, name) {
   }
   const side = new WebAssembly.Instance(module, { env, 'GOT.mem': got, 'GOT.func': gotFunc });
   side.exports.__wasm_apply_data_relocs?.(); side.exports.__wasm_call_ctors?.();
-  const def = side.exports[`${name}_program`];
+  // (its program by its name, or the one it has: a module kept under another key than the one it was lifted as)
+  const def = side.exports[`${name}_program`] ?? Object.entries(side.exports).find(([k]) => k.endsWith('_program'))?.[1];
   if (!def) throw new Error(`${name}: no ${name}_program`);
   const at = memBase + def.value;   // (a side module exports its data's addresses from its memory base)
   ex.rt_program_register(at);

@@ -113,9 +113,12 @@ Each Android library is lifted when the machine first meets its code (`web/lift.
   image's addresses in a machine's program as moved by the module's `pic_delta`, and a switch on an address (a
   resume point, a jump table) on the address less it; the machine sets the delta when it loads a module lifted at
   another address and subtracts it from what it looks up in the module's tables. A lift is kept by the image's
-  code and constants and the places of its segments (`web/side.mjs` `imageKeyParts`), not by its addresses or its
-  data (which the process writes: the same library's whole image differed between a part's lift and the whole's).
-  The modules are 12 % larger (linker64: 21.3 MB against 19.0 MB).
+  code and constants and the places of its segments (`web/side.mjs` `imageKeyParts`), not by its addresses, its
+  data (which the process writes: the same library's whole image differed between a part's lift and the whole's)
+  or its ELF and program headers (the machine writes the image's address into them). A library the linker maps
+  twice (in two of its namespaces) gets a module for each copy. The modules are 12 % larger (linker64: 21.3 MB
+  against 19.0 MB). A run with the lifts kept lifts nothing and shows the login screen 40 s after the start,
+  against 40 to 50 minutes when it lifts them.
 - **IPv6**: Android's Java sockets are IPv6 sockets (an IPv4 address as `::ffff:a.b.c.d`); without IPv6 in the
   kernel every connection failed with `EAFNOSUPPORT`.
 - **Input**: the hosts write the input ring's events 96 bytes apart, and the runtime read them 88 apart (the
@@ -130,7 +133,8 @@ Each Android library is lifted when the machine first meets its code (`web/lift.
   process maps 48 MB of code. The page needs only what runs, which is not done yet.
 - Every run is a fresh device: the disk's writes stay in memory.
 - The first run lifts the 321 libraries the process meets: about 45 minutes of lifting on an 8-core machine, and
-  the login screen 40 to 50 minutes after the start. They are kept (`PISCO_LIFT_CACHE`) for the next runs.
+  the login screen 40 to 50 minutes after the start. They are kept (`PISCO_LIFT_CACHE`); the next runs lift
+  nothing and show it in 40 s.
 
 ## Progress
 
@@ -139,7 +143,7 @@ Each Android library is lifted when the machine first meets its code (`web/lift.
 | AR0 | the spike ([research/android-runtime.md](research/android-runtime.md)) | done |
 | AR1 | the native oracle: the app's login screen, typed into, its login request answered, in one process on Android's own ART and framework with no Android system under it (`android/`) | done |
 | AR2 | ART on the machine: fixtures/android-hello printed by `dalvikvm` on the lifted Linux, its second thread's line too, and exit 0 | done |
-| AR3 | the app's login screen on the machine, in Node, against the oracle's: the same but for the text cursor's 20 pixels (it blinks) | done |
+| AR3 | the app's login screen on the machine, in Node, against the oracle's: the same but for the text cursor's 20 pixels (it blinks). Typed into, its login request answered by the service: the same pixels as the oracle's answer | done |
 | AR4 | the login screen in the page, typed into; only the code that runs lifted | |
 | AR5 | signed in: the network in the page, the screen after the login | |
 | AR6 | its media plays: MediaCodec on WebCodecs, AudioTrack | |
