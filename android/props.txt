@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Properties the runtime adds to the image's own (system, vendor, product, system_ext build.prop).
+# No vsync source (no SurfaceFlinger): Choreographer runs on a timer.
+debug.choreographer.vsync=false
+# No GPU: software rendering everywhere.
+ro.hwui.use_vulkan=false
+debug.hwui.renderer=skiagl
+# The locale an app sees.
+persist.sys.locale=en-US
+ro.product.locale=en-US
+# What init derives at boot from the partitions' own values (property_service.cpp), written out.
+ro.product.cpu.abilist=x86_64
+ro.product.cpu.abilist32=
+ro.product.cpu.abilist64=x86_64
+ro.product.brand=Android
+ro.product.device=emulator64_x86_64
+ro.product.manufacturer=unknown
+ro.product.model=Android SDK built for x86_64
+ro.product.name=sdk_phone64_x86_64
+ro.build.fingerprint=Android/sdk_phone64_x86_64/emulator64_x86_64:13/TE1A.220922.034/10940250:userdebug/test-keys
+ro.serialno=unknown
+ro.boot.serialno=unknown
+ro.hardware=ranchu
+ro.boot.hardware=ranchu
