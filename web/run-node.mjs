@@ -5,7 +5,8 @@
 // Environment: SW_* variables reach the runtime (SW_TRACE, SW_STRICT, SW_CLOCK, ...); SW_SAVES, SW_SESSION and SW_AUDIO_WAV
 // are the host's too. SW_DUMP_RAW=<file> writes each presented frame as packed RGBA (ffmpeg: -f rawvideo -pix_fmt rgba);
 // SW_KEYS=<json> is a scripted keyboard ([[ms, code, keyCode, down], ...], times on the virtual clock, as tools/run-chrome.mjs);
-// SW_MAX_FRAMES is the runtime's (videoout). SW_ROOT=<folder> (a Linux app): the folder is the root of its file system and every program
+// SW_MAX_FRAMES is the runtime's (videoout). SW_STATE=<file> and SW_9P=<folder>: the app's state file, an AgentFS database
+// (web/state-node.mjs, imported only then: an app's saves in it, a machine's snapshots, a 9P share). SW_ROOT=<folder> (a Linux app): the folder is the root of its file system and every program
 // in it has its module beside it (bin/bash -> bin/bash.wasm), for execve; with SW_EXE=<path of the first program>.
 // The main thread only supervises: the app's threads (its main thread too) run in workers, so an exit
 // from any of them ends the process even while others are blocked.
@@ -59,8 +60,8 @@ if (isMainThread) {
     if (e.isDirectory() && !rel && e.name.startsWith('@')) walk(p, '', e.name.slice(1)); else if (e.isDirectory()) walk(p, r, mount); else store.push({ name: `${mount}/${r}`, data: fs.readFileSync(p) }); } };
   if (saves) walk(saves, '', 'pls');
   // the null GPU back end's account of the explicit records (Direct3D 9): a run in which any was inconsistent fails
-  let gpu = null; const say = (s) => fs.writeSync(2, `pisco: ${s}\n`);
-  EXIT.onmessage = (e) => { const s = gpu?.summary(); if (s) say(s); process.exit(e.data || (gpu?.errors ? 119 : 0)); };
+  let gpu = null, state = null; const say = (s) => fs.writeSync(2, `pisco: ${s}\n`);
+  EXIT.onmessage = (e) => { const s = gpu?.summary(); if (s) say(s); const code = e.data || (gpu?.errors ? 119 : 0); if (state) state.end(code); else process.exit(code); };
   // SW_SESSION=<session.json>: the runtime's session player gets its steps (rt/windows-x86/input.c)
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('SW_')));
   // the image's settings for the runtime (its registry values: SW_REGISTRY), with the environment's after them
@@ -84,11 +85,15 @@ if (isMainThread) {
   // a machine's console (rt/microvm-x64/devices.c): standard input into its ring, a terminal's keys as they are typed
   // (raw; Ctrl-] ends the run), a pipe's bytes and then its end
   if (process.stdin.isTTY) env.SW_CONSOLE = 'tty';
+  // SW_STATE, SW_9P: the app's state file (web/state-node.mjs, loaded only when asked for)
+  if (process.env.SW_STATE || (env.SW_9P && env.SW_9P !== '0')) state = await (await import('./state-node.mjs')).startState({ env, say, image, module, memory, store, saves,
+    app: image ? image.config.name : path.basename(rest[0] || first, path.extname(rest[0] || first)).toLowerCase() });
   const startConsole = (addr) => {
+    state?.console(addr);
     const u32 = new Uint32Array(memory.buffer, addr, 4), i32 = new Int32Array(memory.buffer, addr, 4), data = new Uint8Array(memory.buffer, addr + 16, u32[2]);
     const put = (bytes) => { for (const b of bytes) { if (u32[0] - Atomics.load(u32, 1) >= u32[2]) break; data[u32[0] % u32[2]] = b; Atomics.store(u32, 0, u32[0] + 1); } Atomics.notify(i32, 0); net?.ring(); };
     if (process.stdin.isTTY) process.stdin.setRawMode(true);
-    process.stdin.on('data', (b) => { if (process.stdin.isTTY && b.includes(0x1d)) { process.stdin.setRawMode(false); process.exit(0); } put(b); });
+    process.stdin.on('data', (b) => { if (process.stdin.isTTY && b.includes(0x1d)) { if (state?.interrupt()) return; process.stdin.setRawMode(false); process.exit(0); } put(b); });
     process.stdin.on('end', () => { Atomics.store(u32, 3, 1); Atomics.notify(i32, 0); net?.ring(); });
   };
   // the Android runtime's input (rt/android-x64/host.c): lines of SW_INPUT=<file> as it grows, each an event into
@@ -121,10 +126,11 @@ if (isMainThread) {
   let net = null;
   const startNetwork = (ring) => { net = startNet(memory, ring, { log: env.SW_TRACE ? say : null, socks: env.SW_NET_SOCKS }); };
   const startProcess = (data) => {
-    const w = new Worker(new URL(import.meta.url), { workerData: { t0: performance.timeOrigin, dir, imageDir, folder, saves, store, kernel, programs, side, tid: 0, ...data },
+    const w = new Worker(new URL(import.meta.url), { workerData: { t0: performance.timeOrigin, dir, imageDir, folder, saves, store, kernel, programs, side, tid: 0, ...state?.workerData, ...data },
       resourceLimits: { stackSizeMb: STACK_MB } });
     w.on('error', (e) => { console.error(e); process.exit(121); });
     w.on('message', async (m) => {
+      state?.message(m, w);
       if (m.console !== undefined) startConsole(m.console);
       if (m.androidInput !== undefined) startAndroidInput(m.androidInput);
       if (m.net !== undefined) startNetwork(m.net);
@@ -140,7 +146,9 @@ if (isMainThread) {
   };
   startProcess({ module, memory, tids, args, env, pid: 1, mode: 'start' });
 } else {
-  const { module, memory, dir, imageDir, folder, tids, tid, args, env, saves, store, t0, kernel, programs, side = null, pid = 1, mode = 'start' } = workerData;
+  const { module, memory, dir, imageDir, folder, tids, tid, args, env, saves, store, t0, kernel, programs, side = null, pid = 1, mode = 'start', state = null } = workerData;
+  // the app's state file (SW_STATE, SW_9P): its side of this thread (web/state-node.mjs), loaded only then
+  const ws = state ? (await import('./state-node.mjs')).workerState({ memory, env, state, post: (m, t) => parentPort.postMessage(m, t), log: (s) => fs.writeSync(2, `pisco: ${s}\n`) }) : null;
   // an app image: its drive, read from the layers (the main thread has checked their digests)
   const drive = imageDir ? (await openImageDir(imageDir, { verify: false, wasm: false })).drive : null;
   const clock = () => performance.timeOrigin + performance.now() - t0; // one monotonic clock for every thread
@@ -159,7 +167,7 @@ if (isMainThread) {
     fd_write: (fd, iovs, n, written) => {
       let total = 0;
       for (let i = 0; i < n; i++) { const p = dv().getUint32(iovs + 8 * i, true), len = dv().getUint32(iovs + 8 * i + 4, true);
-        if (fd === 1 || fd === 2) fs.writeSync(fd, new Uint8Array(memory.buffer, p >>> 0, len).slice()); total += len; }
+        if (fd === 1 || fd === 2) { const b = new Uint8Array(memory.buffer, p >>> 0, len).slice(); fs.writeSync(fd, b); if (fd === 1 && ws?.seen) ws.seen(b); } total += len; }
       dv().setUint32(written, total, true); return fd === 1 || fd === 2 ? 0 : 8;
     },
     fd_read: (fd, iovs, n, read) => {
@@ -310,6 +318,7 @@ if (isMainThread) {
     net_send: (frame, n) => { const b = new Uint8Array(memory.buffer, frame >>> 0, n >>> 0).slice(); parentPort.postMessage({ frame: b }, [b.buffer]); },
     exit: (code) => exit(code),
     ...imageFiles,
+    ...ws?.host,
   };
   if (kernel) Object.assign(host, processImports(kernel, { pid, memory: () => memory, module, ask: (m) => parentPort.postMessage(m), end: () => process.exit(0),
     // where a program's module is: an app image's (its config), or beside the program in SW_ROOT
@@ -320,7 +329,7 @@ if (isMainThread) {
     } }), pid === 1 ? { exit: host.exit } : {});
   const spawn = (arg) => {
     const t = Atomics.add(tids, 0, 1);
-    new Worker(new URL(import.meta.url), { workerData: { t0, module, memory, dir, imageDir, folder, tids, tid: t, args, env, saves, store, start: arg }, resourceLimits: { stackSizeMb: STACK_MB } })
+    new Worker(new URL(import.meta.url), { workerData: { t0, module, memory, dir, imageDir, folder, tids, tid: t, args, env, saves, store, state, start: arg }, resourceLimits: { stackSizeMb: STACK_MB } })
       .on('error', (e) => { console.error(e); exit(122); });
     return t;
   };
@@ -339,18 +348,23 @@ if (isMainThread) {
   }
   const missing = { fn: null };
   if (machine) host.program_image = (addr, len, fns, n) => (missing.fn ? missing.fn(addr, len, fns, n) : 0);
+  // a machine's snapshot and 9P share (rt/microvm-x64/snapshot.c, p9.c): taken and answered only with a state file
+  // (web/state-node.mjs); without one the machine never asks for a snapshot, and has no 9P device
+  if (machine) { host.snapshot = () => 0; host.p9_open = () => {}; host.p9 = () => 0; ws?.machine?.(host, () => instance.exports); }
   const instance = new WebAssembly.Instance(module, { env: { memory }, wasi_snapshot_preview1: wasi, wasi: { 'thread-spawn': spawn }, host });
   try {
     if (machine) {
       coEntry = WebAssembly.promising(instance.exports.rt_co_entry);
       // its programs in modules of their own: its image's (config.side), and SW_PROGRAMS's (<name>.wasm files here)
-      for (const [n, digest] of Object.entries(side || {})) loadSide(fs.readFileSync(path.join(imageDir, blobPath(digest))), instance, memory, n);
+      const sideNames = [];
+      for (const [n, digest] of Object.entries(side || {})) { loadSide(fs.readFileSync(path.join(imageDir, blobPath(digest))), instance, memory, n); sideNames.push(n); }
       for (const f of (env.SW_PROGRAMS || '').split(/\s+/).filter(Boolean)) {
         const bytes = drive ? drive.read(driveName(f, folder), 0, Infinity) : fs.readFileSync(path.resolve(f));
-        loadSide(bytes, instance, memory, path.basename(f, '.wasm').replace(/[^A-Za-z0-9_]/g, '_').replace(/^(\d)/, '_$1'));
+        const n = path.basename(f, '.wasm').replace(/[^A-Za-z0-9_]/g, '_').replace(/^(\d)/, '_$1'); loadSide(bytes, instance, memory, n); sideNames.push(n);
       }
       // a program met when it first runs: lifted then, from its image in memory (web/lift.mjs)
       missing.fn = programImage({ instance, memory, log: (m) => fs.writeSync(2, `pisco: ${m}\n`) });
+      const going = ws?.restore?.(instance, sideNames); if (going) { await going; exit(0); }   // (a snapshot goes on)
       await WebAssembly.promising(instance.exports._start)(); exit(0);
     }
     else if (tid === 0 && mode === 'fork') { instance.exports.rt_fork_resume(); exit(0); }

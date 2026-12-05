@@ -298,6 +298,8 @@ static void enter(Cpu *c, u64 pc) {
   for (unsigned i = 0; i < n_side; i++) { const ProgramDef *q = side[i]; if (pc >= q->lo + D(q) && pc < q->hi + D(q)) rt_log("machine: 0x%llx is in %s's range (lifted at 0x%llx, moved by 0x%llx; its 0x%llx)", pc, q->name, q->base, D(q), pc - D(q)); }
   rt_fatal("machine: the CPU goes on at 0x%llx, which is no lifted function and no return address", pc);
 }
+int machine_enterable_kernel(u64 pc) { return find(fn_addrs, fn_count, pc) >= 0 || find(rt_resume_at, rt_resume_count, pc) >= 0; }
+int machine_is_function(Cpu *c, u64 pc) { Code k = code_of(c, pc); return find(k.fn_addrs, k.fn_count, pc - k.d) >= 0; }
 // The functions indirect calls and jumps went to, by address: musl's PLT (`jmp *GOT`) and function pointers go to
 // the same few again and again, and finding one (which program holds the address, the hash of its page, a binary
 // search) costs more than the call. A program's entries hold while the address space is the same: a write of CR3,
@@ -362,6 +364,29 @@ void rt_switch(Cpu *c, u64 rsp, u64 next) {
   if (dead) co_dead = me;
   host_co_switch(me->id, to->id, start, dead);
   rt_sp_set(me->sp); me->parked = 0; co_cur = me; reap();
+}
+
+// ---- snapshots (snapshot.c) ----
+// A parked task's host stack holds only what its guest stack holds too: it was left in __switch_to_asm, and the
+// address it goes on at, its registers and every return address are on the kernel's stack. What a host stack
+// started afresh could not do again is a level's way back into the code that raised it (a fault, retried at an
+// instruction nothing else enters): a snapshot waits until no task has one.
+int machine_resumable(void) {
+  for (int i = 0; i < n_co; i++) {
+    if (tasks[i]->free) continue;
+    for (Level *l = tasks[i]->levels; l; l = l->prev) if (!l->resumable) return 0;
+  }
+  return 1;
+}
+// a snapshot goes on: no host stack of before is there. Every task but this one is found by its kernel stack
+// pointer when it is switched to, as a task never run is: a new host stack that enters the code after the switch
+void machine_restart(u64 pc) {
+  for (int i = 0; i < n_co; i++) { Co *t = tasks[i]; if (t->cstack) free(t->cstack); t->cstack = 0; t->free = 1; t->parked = 0; t->levels = 0; }
+  co_dead = 0; machine_programs_forget();
+  Co *co = co_new(); co->started = 1; co_cur = co;   // (on the module's own C stack, as the boot task)
+  co->root_pc = pc;
+  root_loop(&cpu, co);
+  __builtin_unreachable();
 }
 
 // ---- the start ----
@@ -439,19 +464,23 @@ static void load(const char *name) {
   if (!pgt) rt_fatal("machine: %s has no early_top_pgt in a loaded segment", name);
   mc.cr3 = pgt;
 }
+// the clock's pace is the host's: someone types (SW_CONSOLE=tty), or a network, whose peers are on the host's clock
+int machine_paced(void) { const char *e = getenv("SW_CONSOLE"); return (e && !strcmp(e, "tty")) || net_present(); }
 int main(void) {
   const char *e = getenv("SW_TRACE"); mc_trace = e ? atoi(e) : 0;
   u64 mib = (e = getenv("SW_MEMORY")) ? strtoull(e, 0, 10) : 256;
   ram_size = mib << 20; ram = aligned_alloc(4096, ram_size);
   if (!ram) rt_fatal("machine: no room for %llu MiB of RAM", mib);
   memset(ram, 0, ram_size);
+  ram_dirty = malloc(ram_size >> 12); if (!ram_dirty) rt_fatal("machine: no room for %llu MiB of RAM", mib);
+  memset(ram_dirty, 1, ram_size >> 12);   // (all of it written: until the first snapshot, nothing is left out)
   // the CPU as the 64-bit boot protocol leaves it: long mode, paging, interrupts off, the kernel's segments
   mc.cr0 = 0x80050033; mc.cr4 = 0x20; mc.efer = 0xD01; mc.cpl = 0; mc.seg[S_CS] = 0x08; mc.seg[S_SS] = mc.seg[S_DS] = mc.seg[S_ES] = 0x10;
   mc.apic_base = 0xFEE00900; mc.pat = 0x0007040600070406ull;
   load(rt_modules[0].name);
-  virtio_init(); net_init();
+  virtio_init(); net_init(); p9_init();
   boot_params();
-  console_init(); mc_paced = ((e = getenv("SW_CONSOLE")) && !strcmp(e, "tty")) || net_present();   // (a network's peers are on the host's clock)
+  console_init(); mc_paced = machine_paced();
   Cpu *c = &cpu; c->mxcsr = 0x1F80; c->fcw = 0x037F;
   R[15] = ZERO_PAGE;   // where Linux's common_startup_64 finds the boot parameters (physical)
   Co *boot = co_new(); boot->started = 1; co_cur = boot;

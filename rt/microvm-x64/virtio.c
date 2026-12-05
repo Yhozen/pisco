@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // virtio's MMIO transport (virtio 1.2, section 4.2) for the machine's devices, a page each from 0xd0000000 and an
-// IOAPIC pin each from 5, in the order they are added: the block device (below) and the network device (net.c). The
-// kernel finds them on its command line (virtio_mmio.device=4K@<page>:<pin>, which the runtime adds for each).
+// IOAPIC pin each from 5, in the order they are added: the block device (below), the network device (net.c) and the
+// 9P device (p9.c). The kernel finds them on its command line (virtio_mmio.device=4K@<page>:<pin>, which the runtime
+// adds for each).
 // Requests are done when the kernel notifies (or, for frames that arrive, when the machine polls: net.c).
 //
 // The block device (section 5.2): SW_DISK=<file> (a file beside the kernel, read whole) or SW_DISK=<n>M (n MiB of

@@ -23,6 +23,7 @@ extern Machine mc;
 
 // ---- memory (mmu.c) ----
 extern u8 *ram; extern u64 ram_size;
+extern u8 *ram_dirty;   // a byte for each 4 KiB page of RAM: 1 once written since the last snapshot (snapshot.c)
 enum { PF_P = 1, PF_W = 2, PF_U = 4, PF_I = 16 };
 // a virtual address's physical one through the page tables: 0, or a page fault's error code; *writable set
 int mmu_walk(u64 va, int write, int user, u64 *pa, int *writable);
@@ -53,7 +54,7 @@ void apic_tsc_deadline(u64 v); u64 apic_tsc_deadline_get(void);
 u32 ioapic_read(u32 off); void ioapic_write(u32 off, u32 v);
 void ioapic_line(int pin, int level);   // a device's interrupt line, high or low
 
-// ---- virtio's devices on its MMIO transport (virtio.c): the block device (virtio.c), the network device (net.c) ----
+// ---- virtio's devices on its MMIO transport (virtio.c): the block device (virtio.c), the network device (net.c), 9P (p9.c) ----
 typedef struct { u32 num, ready; u64 desc, avail, used; u16 last; } VQueue;
 typedef struct { u64 addr; u32 len; u16 flags, next; } VDesc;   // (flags: 1 next, 2 the device writes it)
 typedef struct VDev {
@@ -75,6 +76,8 @@ void net_init(void);                      // the network device, with SW_NET
 void net_poll(void);                      // frames that arrived: into the driver's buffers
 int net_present(void);
 volatile u32 *net_bell(void);           // what an idle machine waits on with a network (0: none)
+void p9_init(void);                       // the 9P device, with SW_9P: a folder of the state file (web/p9.mjs serves it)
+void p9_restored(void);                   // a snapshot goes on: the host told where the fids are
 
 // ---- devices (devices.c) ----
 void uart_flush(void);
@@ -85,6 +88,7 @@ void console_init(void);
 void console_poll(void);          // new bytes: the 16550's receive interrupt
 int console_pending(void);
 extern int mc_paced;              // someone types (SW_CONSOLE=tty): the clock is the host's, and idle waits for keys
+int machine_paced(void);          // whether this host paces it (at the start, and when a snapshot goes on)
 // the network's frames for the guest (net.c): a ring in this memory that the host writes. Records: a u32 length, then
 // the frame, to a multiple of 4 bytes; w and r count bytes (the host moves w, the machine r); the host adds 1 to
 // bell and wakes it for each frame and each key typed (what an idle machine with a network waits on)
@@ -96,6 +100,7 @@ typedef struct Level {
   jmp_buf loop;        // the loop that runs its handler, entered again at loop_pc when the handler goes elsewhere
   volatile u64 loop_pc;
   u64 want_rip, alt_rip; int want_cpl;
+  int resumable;       // its handler can come back to want_rip on a host stack started afresh (a snapshot's: snapshot.c)
   struct Level *prev;
 } Level;
 typedef struct Co {
@@ -116,3 +121,12 @@ extern const u64 rt_machine_entry, rt_machine_pgt;
 // A page not mapped yet is not faulted in for a write (the device's caller has touched its buffers)
 int machine_user_read(Cpu *c, u64 va, void *out, unsigned n);
 int machine_user_write(Cpu *c, u64 va, const void *in, unsigned n);
+int machine_enterable_kernel(u64 pc);   // the kernel's lifted code can be entered there: a function, or a return address
+int machine_is_function(Cpu *c, u64 pc);   // a lifted function starts there (in the address space that runs)
+int machine_resumable(void);          // every task's host stack could be started afresh from the guest's own stack
+void machine_restart(u64 pc) __attribute__((noreturn));   // the tasks' host stacks dropped; the CPU goes on at pc
+
+// ---- snapshots (snapshot.c): the machine's state is its memory, taken where no host stack holds any of it ----
+int machine_snapshot_wanted(void);
+void machine_snapshot(Cpu *c, u64 pc);   // at a safe point (a poll at a function's start, a halt): pc is where it goes on
+void apic_clock_restored(void);          // the host's clock goes on from the machine's

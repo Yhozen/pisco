@@ -14,7 +14,7 @@ module's functions, memory and table ([web/side.mjs](../../web/side.mjs)).
 
 ## `host` functions
 
-36 functions, by the runtime that imports them (a module imports only its base's).
+39 functions, by the runtime that imports them (a module imports only its base's).
 
 | Function | Signature (C) | Imported by | Means |
 |---|---|---|---|
@@ -35,6 +35,8 @@ module's functions, memory and table ([web/side.mjs](../../web/side.mjs)).
 | `net_open` | `void host_net_open(u32 ring)` | microvm-x64 | the host writes frames for the guest there |
 | `net_send` | `void host_net_send(u32 frame, u32 len)` | microvm-x64 | a frame the guest sends |
 | `now_us` | `double host_now_us(void)` | core | the host's clock, in microseconds |
+| `p9` | `u32 host_p9(u32 req, u32 len, u32 reply, u32 cap)` | microvm-x64 | a 9P2000.L T-message -> its R-message at reply (at most cap bytes), answered before it returns: its length |
+| `p9_open` | `void host_p9_open(u32 fids, u32 n, u32 msize)` | microvm-x64 | the 9P share: its fid table (n P9Fid: flags, uid, inode) and largest message; again after a restore |
 | `pipe_new` | `s32 host_pipe_new(void)` | linux-x64 | a pipe with one end of each kind |
 | `pipe_poll` | `u32 host_pipe_poll(s32 id, u32 end)` | linux-x64 | 1 when a read or write would not wait |
 | `pipe_read` | `s32 host_pipe_read(s32 id, u32 dst, u32 n)` | linux-x64 | waits for bytes; 0 when no writer is left |
@@ -48,6 +50,7 @@ module's functions, memory and table ([web/side.mjs](../../web/side.mjs)).
 | `prof_fn` | `void host_prof_fn(const char *module, u32 len, u64 at)` | microvm-x64 | a training run's modules (PISCO_PROFILE, rt/cpu.h): a lifted function that ran, for the host to note (SW_PROFILE) |
 | `program_image` | `int host_program_image(u32 image, u32 len, u32 fns, u32 n_fns)` | microvm-x64 | the machine met code no program it has holds: the program's image, read from memory, and its functions' addresses (u64s); the host may lift it into a module of its own and load it (web/lift.mjs); 1 when it did |
 | `read_file` | `u32 host_read_file(const char *name, u32 name_len, u64 offset, u64 len, u64 dst)` | core | from the app's folder |
+| `snapshot` | `s32 host_snapshot(u64 pc)` | microvm-x64 | the machine's memory, as it is now, kept by the host (the chunks rt_snapshot_plan says), to go on at pc (rt_restore); 1 when taken, 0 when the host keeps no state |
 | `stat` | `s64 host_stat(const char *name, u32 len)` | linux-x64, microvm-x64, core | size, -1 missing, -2 directory |
 | `store_info` | `s64 host_store_info(u32 index, char *name, u32 cap)` | core | size of stored file `index` and its path, -1 after the last |
 | `store_read` | `void host_store_read(u32 index, void *dst)` | core | the bytes of stored file `index` |
@@ -76,8 +79,11 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 
 | Variable | Kind | Means |
 |---|---|---|
+| `SW_9P` | run | the machine in Node, with SW_STATE: a folder of the state file shared with the guest over virtio-9p, tag `state` |
 | `SW_ARGV0` | process | the first argument of the program an execve starts |
 | `SW_AUDIO_WAV` | debug | write what the mixer mixes to this WAV file |
+| `SW_AUTOSAVE` | run | the machine in Node, with SW_STATE: a snapshot every this many seconds |
+| `SW_AUTOSAVE_KEEP` | run | the machine in Node, with SW_AUTOSAVE: how many autosaves stay (default 30) |
 | `SW_BREAK` | debug | with a lift traced by pc: the registers when the block at this address is entered |
 | `SW_BREAK_DUMP` | debug | with SW_BREAK: memory logged too, <hex address or register>[+/-<hex>],<bytes> |
 | `SW_BREAK_SKIP` | debug | with SW_BREAK: the first this many times the block is entered are not logged |
@@ -100,6 +106,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_FDS` | process | the open descriptors an execve passes on |
 | `SW_FILES` | debug | every file the app opens |
 | `SW_FMOD_TRACE` | debug | every FMOD call, to set against Wine's +snoop |
+| `SW_FRESH` | run | the machine in Node, with SW_STATE: `1`, boot whatever the file holds |
 | `SW_GL_STATS` | debug | OpenGL's calls between checkpoints |
 | `SW_GPU_TRACE` | debug | the null GPU back end: every record |
 | `SW_GPU_TRACE_FRAME` | debug | the null GPU back end: the records of this frame |
@@ -119,7 +126,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_RANDOM` | run | the values the app's random source answers first (a session's `random`) |
 | `SW_REGISTRY` | config | the registry the app sees, from the config's `registry`: one value a line, `<key>\t<name>\tdword\|sz\t<value>` |
 | `SW_ROOT` | run | Node: a folder of this machine as a Linux app's root (without an image); for pisco, the repository |
-| `SW_SAVES` | run | Node: the folder that keeps what the app writes |
+| `SW_SAVES` | run | Node: the folder that keeps what the app writes (without SW_STATE) |
 | `SW_SCREEN` | run | the Android runtime: the screen's size and density, `<w>x<h>@<dpi>` |
 | `SW_SEED` | run | the seed of the random source after SW_RANDOM's values (default 1) |
 | `SW_SESSION` | run | a session to play ([sessions.md](sessions.md)): the host turns it into SW_SESSION_STEPS |
@@ -127,6 +134,10 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_SHOT` | test | the Android runtime in Node: the last frame presented, as a PNG file |
 | `SW_SHOT_EVERY` | debug | the page saves every nth flip |
 | `SW_SMC` | debug | a DOS app: the code objects compared with what was loaded, to find code the program writes over (rt/dos) |
+| `SW_SNAPSHOT_AT` | run | the machine in Node, with SW_STATE: the snapshot to go on from, by its id (default: the last taken) |
+| `SW_SNAPSHOT_CHUNK` | debug | the machine in Node: a snapshot's chunks in KiB, a power of two from 4 to 64 (default 16) |
+| `SW_SNAPSHOT_ON` | run | the machine in Node, with SW_STATE: a snapshot when the console prints this text, then the end of the run |
+| `SW_STATE` | run | Node: the app's state file, an AgentFS database (web/state-node.mjs): what the app writes is kept there, in `/saves/<app>/`; a machine goes on from its last snapshot, and Ctrl-] takes one |
 | `SW_STRICT` | run | stop at the first call the runtime does not answer, instead of going on |
 | `SW_TRACE` | debug | trace system calls, the machine's events, side modules |
 | `SW_TRACE_DLL` | debug | trace the calls into these DLLs |

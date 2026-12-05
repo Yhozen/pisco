@@ -44,7 +44,9 @@
 #            machine's image and run on rt/microvm-x64 in Node: paging, a page fault returned from and one fixed up,
 #            int3, ud2, the APIC's timer while halted, two tasks on their own stacks, a ring-3 task with system calls
 #            preempted by the timer. What it prints on the serial port must be fixtures/microvm-hello/expected.txt,
-#            which is what QEMU prints booting it (checked again when QEMU is there: tools/setup-toolchain.sh qemu)
+#            which is what QEMU prints booting it (checked again when QEMU is there: tools/setup-toolchain.sh qemu).
+#            Off means off: run without SW_STATE, Node loads none of the state code (web/state-node.mjs, state.mjs,
+#            p9.mjs; tests/loaded.mjs sees every module loaded), and with SW_STATE it does (when out/npm has the SDK)
 #   kernel   the Linux app's kernel (docs/linux.md), when tools/build-linux.sh has built it into out/linux: the
 #            lifter must read vmlinux as a machine's image (--machine) and say what it does not lift yet. With QEMU
 #            (tools/oracle-qemu; said in one line without it) the kernel must run /init to its end there, and its
@@ -62,6 +64,16 @@
 #   net      the Linux app with a network (SW_NET=1: virtio's network device, unkernel's network stack in Node), when
 #            out/linux is built: typed into, the shell gets a DHCP lease, looks a name up and fetches a page from a web
 #            server on this machine's loopback (the guest's gateway, 10.0.2.2)
+#   snapshot tests/snapshot.sh: a machine's state as one file, an AgentFS database (SW_STATE; web/state-node.mjs): the
+#            test kernel snapshotted in ring 3 goes on to its end in another process; with the Linux image, a shell's
+#            file, variable, folder and background counter go on in a second process, autosaves copy only what changed
+#            and the old ones go, the clock runs at the host's pace after going on, and a disk read after going on is
+#            in the next snapshot. Skipped without the AgentFS SDK (tools/setup-agentfs.sh)
+#   saves    tests/saves.sh: an app's saves in its state file: fixtures/saves (llvm-mingw) counts its runs in S:\ and in
+#            its own folder, with SW_SAVES and then with SW_STATE, and a machine's snapshot shares the file
+#   p9       tests/p9.sh: a folder of the state file mounted by Linux over virtio-9p (SW_9P): what the guest writes
+#            AgentFS reads, what the host writes the guest reads, a file open and a loop writing across a snapshot
+#            (needs the Linux image; out/tools/agentfs from tools/setup-agentfs.sh cli, or the SDK)
 #   changelog  tools/changelog.mjs: every entry in changelog/ (the changelog on GitHub Pages) is well formed
 #   chrome   hello, threads and cxx again in headless Chrome (WebGPU on SwiftShader), the 32-bit apps and linux-hello
 #   web      tests/web.sh: images exported for a web server (tools/web-export.mjs) the same twice, run in headless
@@ -248,6 +260,17 @@ microvm() {
     cmp -s $d/qemu.txt $want || { echo "microvm-hello under QEMU differs from expected.txt (< QEMU, > expected):"; diff $d/qemu.txt $want | head -12; return 1; }
     q="$q and under QEMU"
   fi
+  # off means off: without SW_STATE or SW_9P a run loads none of the state code (web/state-node.mjs, state.mjs, p9.mjs:
+  # imported only when asked for); with SW_STATE it does, which shows the hook sees what workers import too
+  local loaded=$d/loaded.txt; rm -f $loaded $d/state.db*
+  PISCO_LOADED=$loaded timeout 120 node --import ./tests/loaded.mjs web/run-node.mjs $d/wasm/app.wasm $d/hello > /dev/null 2>&1
+  [ -s $loaded ] || { echo "microvm-hello: no module was seen loading (tests/loaded.mjs)"; return 1; }
+  if grep -E '/web/(state-node|state|p9)\.mjs$' $loaded; then echo "microvm-hello: a run without SW_STATE loaded the state code above (web/run-node.mjs must import it only with SW_STATE or SW_9P)"; return 1; fi
+  if [ -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then
+    rm -f $loaded; PISCO_LOADED=$loaded SW_STATE=$d/state.db timeout 120 node --import ./tests/loaded.mjs web/run-node.mjs $d/wasm/app.wasm $d/hello > /dev/null 2>&1
+    [ "$(grep -cE '/web/(state-node|state|p9)\.mjs$' $loaded)" -ge 6 ] || { echo "microvm-hello: with SW_STATE the hook did not see the state code load on both threads ($loaded)"; return 1; }
+    q="$q; without SW_STATE no state code loaded, with it on both threads"
+  else q="$q; without SW_STATE no state code loaded"; fi
   echo "microvm-hello: $(wc -l < $want) lines equal expected.txt, $q"
 }
 kernel() {
@@ -521,6 +544,11 @@ for s in ${*:-build layout spec store node bench win32 dos atari2600 atari800xl 
   microvm) if command -v gcc > /dev/null && [ "$(uname -m)" = x86_64 ]; then step microvm microvm; else echo "skip  microvm: it needs gcc for x86-64 (fixtures/microvm-hello/build.sh)"; fi ;;
   kernel) if [ -f out/linux/vmlinux ]; then LINES_SHOWN=2 step kernel kernel; else echo "skip  kernel: out/linux is not built (tools/build-linux.sh)"; fi ;;
   net)    if [ -f out/linux/vmlinux ]; then LINES_SHOWN=3 step net net; else echo "skip  net: out/linux is not built (tools/build-linux.sh)"; fi ;;
+  snapshot) if [ -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then LINES_SHOWN=5 step snapshot tests/snapshot.sh; else echo "skip  snapshot: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"; fi ;;
+  saves)  if [ ! -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then echo "skip  saves: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"
+          elif [ -d "${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}" ]; then LINES_SHOWN=2 step saves tests/saves.sh; else echo "skip  saves: no llvm-mingw for fixtures/saves (tools/setup-toolchain.sh mingw)"; fi ;;
+  p9)     if [ ! -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then echo "skip  p9: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"
+          elif [ -f out/images/linux/index.json ]; then LINES_SHOWN=2 step p9 tests/p9.sh; else echo "skip  p9: out/images/linux is not built (pisco build recipes/linux)"; fi ;;
   chrome) LINES_SHOWN=6 step chrome chrome ;;
   web)    LINES_SHOWN=8 step web tests/web.sh ;;
   montezuma2600) if [ ! -f "${MONTEZUMA_2600_ROM:-$HOME/games/montezuma_revenge.bin}" ]; then echo "skip  montezuma2600: no ROM at MONTEZUMA_2600_ROM=${MONTEZUMA_2600_ROM:-$HOME/games/montezuma_revenge.bin}"

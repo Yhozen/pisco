@@ -156,6 +156,13 @@ function run(d) {
     // (a network needs a host that terminates its frames: Node only for now, web/net-node.mjs)
     host.net_open = () => bus.postMessage({ out: 'pisco: no network in the page yet (SW_NET is for Node)\n' });
     host.net_send = () => {};
+    // a snapshot and a 9P share (rt/microvm-x64/snapshot.c, p9.c) need a state file: Node only for now (web/state-node.mjs).
+    // The machine asks for a snapshot only when the host does, and has a 9P device only with SW_9P; that device's
+    // every message is answered Rlerror (EOPNOTSUPP): size[4] type 7 tag[2] errno[4]
+    host.snapshot = () => 0;
+    host.p9_open = () => bus.postMessage({ out: 'pisco: no 9P share in the page yet (SW_9P is for Node)\n' });
+    host.p9 = (req, len, reply) => { const v = new DataView(memory.buffer); req >>>= 0; reply >>>= 0;
+      const tag = v.getUint16(req + 5, true); v.setUint32(reply, 11, true); v.setUint8(reply + 4, 7); v.setUint16(reply + 5, tag, true); v.setUint32(reply + 7, 95, true); return 11; };
     const parked = new Map();
     host.co_switch = new WebAssembly.Suspending((from, to, begin, dead) => {
       const mine = new Promise((resolve) => { if (!dead) parked.set(from, resolve); });   // (a task that died is never resumed: its stack is dropped)

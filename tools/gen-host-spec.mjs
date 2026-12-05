@@ -30,7 +30,15 @@ const SW = {
   SW_SESSION_STEPS: ['run', 'the steps of a session as the runtime\'s player reads them, separated by `;`'],
   SW_RANDOM: ['run', 'the values the app\'s random source answers first (a session\'s `random`)'],
   SW_SEED: ['run', 'the seed of the random source after SW_RANDOM\'s values (default 1)'],
-  SW_SAVES: ['run', 'Node: the folder that keeps what the app writes'],
+  SW_SAVES: ['run', 'Node: the folder that keeps what the app writes (without SW_STATE)'],
+  SW_STATE: ['run', 'Node: the app\'s state file, an AgentFS database (web/state-node.mjs): what the app writes is kept there, in `/saves/<app>/`; a machine goes on from its last snapshot, and Ctrl-] takes one'],
+  SW_SNAPSHOT_ON: ['run', 'the machine in Node, with SW_STATE: a snapshot when the console prints this text, then the end of the run'],
+  SW_SNAPSHOT_AT: ['run', 'the machine in Node, with SW_STATE: the snapshot to go on from, by its id (default: the last taken)'],
+  SW_FRESH: ['run', 'the machine in Node, with SW_STATE: `1`, boot whatever the file holds'],
+  SW_AUTOSAVE: ['run', 'the machine in Node, with SW_STATE: a snapshot every this many seconds'],
+  SW_AUTOSAVE_KEEP: ['run', 'the machine in Node, with SW_AUTOSAVE: how many autosaves stay (default 30)'],
+  SW_SNAPSHOT_CHUNK: ['debug', 'the machine in Node: a snapshot\'s chunks in KiB, a power of two from 4 to 64 (default 16)'],
+  SW_9P: ['run', 'the machine in Node, with SW_STATE: a folder of the state file shared with the guest over virtio-9p, tag `state`'],
   SW_STRICT: ['run', 'stop at the first call the runtime does not answer, instead of going on'],
   SW_PACE: ['run', '`off`: a present does not wait for the next 60 Hz frame'],
   SW_EXIT_FRAMES: ['run', 'end the run after this many presents'],
@@ -90,6 +98,7 @@ const NOTES = {
   store_read: 'the bytes of stored file `index`',
   store_remove: 'what the app wrote at a path is gone',
   store_save: 'what the app wrote at a path: kept by the host, apart from the image',
+  snapshot: 'the machine\'s memory, as it is now, kept by the host (the chunks rt_snapshot_plan says), to go on at pc (rt_restore); 1 when taken, 0 when the host keeps no state',
 };
 
 // ---- the host functions: HOST("name") in rt/

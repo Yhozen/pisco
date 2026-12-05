@@ -349,6 +349,12 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   first met (`fixtures/linux-dyn`), as on QEMU.
 - **K14, done**: a network in Node (`SW_NET=1`): virtio's network device and unkernel's network stack; a DHCP
   lease, a name looked up and a page fetched from the host.
+- **K15, done in Node**: the machine's state in a file
+  ([linux.md](linux.md#what-it-took-k15-the-machines-state-in-a-file-node)): with `SW_STATE=<file>` a running Linux is
+  snapshotted into an AgentFS database and goes on from it in another process; after the first, a snapshot copies only
+  the chunks whose pages were written; autosaves; an app's saves in the same file; a folder of the file shared with the
+  guest over virtio-9p (`SW_9P`). Without `SW_STATE` no state code is imported (`tests/run.sh microvm`). Not in the
+  page yet.
 - **Research, the tabc PoC**: Docker Hub's `alpine:3.24.4` (amd64) as a container on the lifted Linux, in a tab,
   its programs lifted ahead and carried by the image (`recipes/alpine`, `[lifter] lifted`), measured against tabc
   on the same machine and browser ([research/tabc-poc.md](research/tabc-poc.md)): level with tabc's own arm64 on
