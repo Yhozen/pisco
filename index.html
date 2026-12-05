@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Android, the native oracle <span class="d">2026-12-05</span><span class="tag">PR #146</span></h3>
+<p>One Android process on the system image's own ART and framework, with no Android system under it: no zygote, no
+system_server, no binder driver, no SurfaceFlinger. It runs natively, in a chroot of Android 13's x86-64 image, and
+is what the lifted runtime will be compared with (<a href="https://github.com/Yhozen/pisco/blob/main/android/README.md">android/README.md</a>).</p>
+<ul>
+<li><b>A launcher of our own</b> (NDK) creates the VM, registers the framework's JNI and replaces the natives that would reach binder or SurfaceFlinger.</li>
+<li><b>The system services are Java objects in the process</b>: proxies of their AIDL interfaces. Windows are drawn in software by Skia and presented through one small host interface.</li>
+<li><b>A third-party app</b> (the owner's; not named here) reaches its login screen in about 2 s, takes typed text, and its login request is answered.</li>
+</ul>
+
 <h3>an Android runtime, a spike <span class="d">2026-12-05</span><span class="tag">PR #145</span></h3>
 <p>Can PISCO run one Android app (a third-party app, the owner's; not named here) with no kernel and no system image
 under it? A spike measured the four things such a runtime stands on (<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/android-runtime.md">docs/research/android-runtime.md</a>).</p>
