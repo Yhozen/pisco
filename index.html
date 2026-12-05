@@ -49,6 +49,23 @@ disk (<a href="https://github.com/Yhozen/pisco/blob/main/docs/android.md">docs/a
 <li><b>ART interprets everything, from no boot image</b>: its assembly interpreter's computed jumps are not followed.</li>
 </ul>
 
+<h3>Doom by touch, on a phone <span class="d">2026-12-05</span><span class="tag">PR #154</span></h3>
+<img src="https://github.com/Yhozen/pisco/releases/download/doom-touch-2026-12-05/doom-touch-iphone.jpg" alt="" loading="lazy" style="max-width:100%">
+<p>Doom played on an iPhone, in the browser, with two sticks and four buttons drawn over the picture. It is a tracer
+bullet: one thin path from an app's listing to a phone's screen. The picture is the owner's phone (iOS 26.7, Chrome
+for iOS, which is WebKit): 57 to 59 frames a second, with sound, no errors, and the full 4 GiB of address space
+accepted. The green line at the top left is the test's own diagnostics, not the player's.</p>
+<ul>
+<li><b>The listing says what, not where</b>: an experimental <code>[touch]</code> in <code>recipes/doom/listing.toml</code> names the gamepad's controls Doom uses and a word for each (Move, Turn, Fire, Use, Run, Menu). The catalogue's <code>play</code> link carries them. Where each is drawn is the player's choice.</li>
+<li><b>The app sees a gamepad</b>: what is touched is written where a real gamepad's state is. The recipe, the image and the runtime do not change, and a real gamepad, when connected, takes the controls' place.</li>
+<li><b>Off means off</b>: <code>web/browser/touch.js</code> is loaded only when the link has <code>&amp;touch=</code>.</li>
+<li><b>For a phone's browser</b>: the memory's maximum falls back when the browser refuses 4 GiB, sound starts when a finger lifts, and a finger the system takes away (iOS cancelled three touches in one session) no longer leaves a control dead.</li>
+<li><b>Checked</b>: <code>tests/run.sh doominput</code> plays Doom by touch in headless Chrome (a phone's screen, DevTools touch events) and reads what the game did: shots, moves, turns, two fingers at once, a lost finger.</li>
+<li><b>Found, not fixed</b>: a page that is hidden loses its GPU device after about 11 s, and the picture then stops without a word. Apps that take only a keyboard and a mouse have no touch controls.</li>
+</ul>
+<p>The details are in <a href="https://github.com/Yhozen/pisco/blob/main/docs/player.md#touch">docs/player.md</a> and
+<a href="https://github.com/Yhozen/pisco/blob/main/docs/spec/catalogue.md#touch">docs/spec/catalogue.md</a>.</p>
+
 <h3>Android, the native oracle <span class="d">2026-12-05</span><span class="tag">PR #146</span></h3>
 <p>One Android process on the system image's own ART and framework, with no Android system under it: no zygote, no
 system_server, no binder driver, no SurfaceFlinger. It runs natively, in a chroot of Android 13's x86-64 image, and
