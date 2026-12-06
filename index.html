@@ -16,6 +16,19 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>React Native, the Expo counter <span class="d">2026-12-05</span><span class="tag">PR #159</span></h3>
+<p>A React Native app's Android build carries its JavaScript as Hermes bytecode (<code>index.android.bundle</code>). A new
+experimental base, <code>base/react-native:1</code>, runs that bundle as it is on Hermes built for WebAssembly, with React
+Native's native side written for PISCO. No Android and no lifting under it. The first app is an Expo counter of
+ours: it starts, draws, and counts taps in Node and in Chrome, with the same frames in both
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/react-native.md">docs/react-native.md</a>).</p>
+<ul>
+<li><b>Hermes for WASI</b>: Meta's release, patched as Hermes is for Emscripten, built by <code>tools/setup-toolchain.sh hermes</code> with JSI and Yoga 3.2.1. C++ exceptions are WebAssembly's.</li>
+<li><b>The native side</b> (<code>rt/react-native</code>): timers, the scheduler, the TurboModules a bundle asks for at start, and Fabric's UI manager in JavaScript; Yoga's layout, frames drawn on the CPU, and touches from the hosts' input ring.</li>
+<li><b>Measured</b> on a 4-core machine: the first frame about 100 ms after the module starts in Node, and 0.6 to 0.7 s after the player starts in headless Chrome (1.0 MB of module and 0.7 MB of bundle, gzipped); a touch to its frame in 8 to 17 ms. The player starts 2 workers ahead for a React Native app's threads, not 32: they had put its first frame 0.45 s later.</li>
+<li><b><code>tests/run.sh expocounter</code></b>: the counter at 0, then 1 and 2 after two taps, against its recorded frames in Node, and the same three frames in headless Chrome.</li>
+</ul>
+
 <h3>a slim Linux for the demo <span class="d">2026-12-05</span><span class="tag">PR #157</span></h3>
 <p><code>recipes/linux-demo</code> is the image for the demo: the same kernel, a busybox with 49 applets, and sprout, a garden of
 our own that grows in the terminal
