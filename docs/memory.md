@@ -145,15 +145,13 @@ What was cut to 32 bits and showed under the high heap, or would have:
 - The addresses of the GPU ring, the mixer's ring and the two input blocks (`host_gpu_open`, `audio_open`,
   `win32_input_open`, `input_open`) were `u32`. They are `uptr` now: an i64 in wasm64, as for every other pointer
   ([spec/host.md](spec/host.md)).
-- A resource's guest backing went into the GPU ring as one 32-bit word. The record has a 15th word now, its high
-  half (`rt/d3d12_cmd.h`). The back ends read it, and take an address past 4 GiB as it is when the memory is that
-  large. A console's tagged address keeps only its low half, as before. On a PC device, buffers that live only on
-  the GPU get addresses from 1 TiB up in wasm64, above any guest address (8 GiB in wasm32).
+- The GPU ring's records carried guest addresses (a resource's backing, fences, read-backs) as one 32-bit word.
+  Widening them for wasm64 is #180's (`gpu/wasm64-ring`), not this change's.
 - `GetFileInformationByHandle`'s file index kept the low half of an address. It now writes both halves.
 
 Built this way, hello 7/7, threads 9/9, cxx 7/7 and dll 7/7 pass in Node (`WIDTH=wasm64 HIGH_HEAP=1
-tests/regress.sh`). The fixture's `--where` prints what Wine prints, in Node and in Chrome. Its `--lowmem` prints what Wine
-prints in Node.
+tests/regress.sh`). The fixture's `--where` prints what Wine prints, in Node and in Chrome. Its
+`--lowmem` prints what Wine prints in Node.
 
 **ezFoundation's start.** ezEngine's Dev build reserves all of the address space below 4 GiB when it starts
 (Bruce Dawson's trick). It calls `VirtualAlloc(MEM_RESERVE)` from 256 MiB down to 1 MiB, then `HeapAlloc` from 64 KiB
@@ -173,9 +171,8 @@ The reservations come from `memory.grow` and are never written, so 3.9 GB reserv
 tag names one of four 4 GiB windows, and the runtime and the GPU back ends keep only the low half (`lo32` in
 `web/gpu/memops.js`, `(u32)` in `rt/gdk/d3d12.c`). In wasm64 those bits are part of the address. Making it work
 needs another tag scheme (above 16 GiB, masked in `GP()` for that base alone), the back ends reading 64-bit
-addresses, and FFmpeg's decoders built for wasm64. That is not small. Doom as wasm32 is unchanged by the resource
-record's new word (`tests/run.sh doom`: 7,123 frames equal native's in Node and in Chrome, frame
-1817 differs as before).
+addresses, and FFmpeg's decoders built for wasm64. That is not small. Doom as wasm32 is unchanged by this change
+(`tests/run.sh doom`: 7,123 frames equal native's in Node and in Chrome, frame 1817 differs as before).
 
 Measured (Node 24, `pisco run`, the median of 5 on this shared 4-core machine):
 

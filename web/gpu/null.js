@@ -26,7 +26,7 @@ export function startNull(memory, addr, { dir, log }) {
   const trace = (s) => { if (out >= 0 && (onlyFrame === undefined || +onlyFrame === presents)) fs.writeSync(out, s + '\n'); };
   const fences = new Map(), res = new Map();
   const u64 = (lo, hi) => hi * 4294967296 + lo;
-  const copy = (d, doff, s, soff, n) => { if (!d?.backing || !s?.backing) return; g.refresh(); g.u8.copyWithin(d.backing + doff, s.backing + soff, s.backing + soff + n); };
+  const copy = (d, doff, s, soff, n) => { if (!d?.backing || !s?.backing) return; g.refresh(); g.u8.copyWithin((d.backing >>> 0) + doff, (s.backing >>> 0) + soff, (s.backing >>> 0) + soff + n); };
   async function execute(w) {
     let replay = 0;
     for (let i = 1; i < w.length;) {
@@ -132,7 +132,7 @@ export function startNull(memory, addr, { dir, log }) {
   ring.run(async (op, at, n) => {
     const w = words(g, at, isExplicit(op) ? Math.min(n >> 2, 16) : n >> 2);   // an explicit record's first words: its bytes (a texture's) are not copied
     switch (op) {
-    case GPU.R_RESOURCE: res.set(w[0], { dim: w[1], format: w[2], size: u64(w[3], w[4]), width: w[3], height: w[5], depth: w[6], mips: w[7], flags: w[9], backing: u64(w[11], w[14] ?? 0) }); trace(`resource ${w[0]} dim ${w[1]} format ${w[2]} ${w[3]}x${w[5]}x${w[6]} mips ${w[7]} flags ${w[9]} heap ${w[10]}`); break;
+    case GPU.R_RESOURCE: res.set(w[0], { dim: w[1], format: w[2], size: u64(w[3], w[4]), width: w[3], height: w[5], depth: w[6], mips: w[7], flags: w[9], backing: w[11] }); trace(`resource ${w[0]} dim ${w[1]} format ${w[2]} ${w[3]}x${w[5]}x${w[6]} mips ${w[7]} flags ${w[9]} heap ${w[10]}`); break;
     case GPU.R_DESTROY: res.delete(w[0]); trace(`destroy ${w[0]}`); break;
     case GPU.R_ROOTSIG: trace(`root signature ${w[0]} (${w[1]} bytes)`); break;
     case GPU.R_PSO: {
