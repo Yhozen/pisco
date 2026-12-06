@@ -218,6 +218,10 @@ IMP(ucrtbase, _get_wide_winmain_command_line) { // the command line after the pr
   static u64 p; if (!p) { const char *s = rt_command_line; int q = 0; while (*s && (q || (*s != ' ' && *s != '\t'))) { if (*s == '"') q = !q; s++; } while (*s == ' ' || *s == '\t') s++; p = (uptr)rt_widen_guest(s); }
   RET(p);
 }
+IMP(ucrtbase, _get_narrow_winmain_command_line) { // the same, narrow
+  static u64 p; if (!p) { const char *s = rt_command_line; int q = 0; while (*s && (q || (*s != ' ' && *s != '\t'))) { if (*s == '"') q = !q; s++; } while (*s == ' ' || *s == '\t') s++; p = (uptr)strdup(s); }
+  RET(p);
+}
 IMP(ucrtbase, wcscat_s) { // (dst, size, src)
   wchar16 *d = GWSTR(ARG(0)), *s = GWSTR(ARG(2)); u64 n = ARG(1), l = rt_wcslen(d), k = rt_wcslen(s);
   if (!ARG(0) || !ARG(2) || l + k + 1 > n) { if (ARG(0) && n) d[0] = 0; RET(34); return; } // ERANGE
