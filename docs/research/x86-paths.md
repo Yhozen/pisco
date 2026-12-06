@@ -4,7 +4,7 @@ sources:
   ours: this branch (conductor/linux-gui): docs/research/linux-gui.md, docs/research/tabc-pisco.md
   unkernel: https://github.com/pithings/unkernel at df6d726 (248 commits, 25 open issues, 21 open PRs read)
   unkernel-x64: https://github.com/JeremySu0818/unkernel branch x64-main at a95bde5 (issue 92 upstream)
-status: research and a decision; first measurements on the fork in section 8
+status: research and a decision; first measurements on the fork in section 8; the upstream base in section 11
 ---
 
 # x86-64 in the tab: an emulator underneath, the lifter as an optional cache on top
@@ -382,9 +382,65 @@ close in the emulator: the interpreter first (flags computed only when read, as 
 checks per memory access; a cheaper block dispatch), then the remaining `generic` ops. The lifter-as-accelerator
 of section 5 does not address it: start-up is code that runs once.
 
+## 11. Upstream's own x86-64, a launcher folder, and the interpreter again (2026-12-05)
+
+**The base moved.** unkernel's branch `x86-exp` (pull request 100 there) takes the fork's front end into upstream's tree
+in another shape: x86-64 programs are tasks of the same kernel as arm64 ones. `exec` picks the CPU from the ELF header,
+an x86-64 task gets the x86-64 system-call table, signal frames and vDSO, and both kinds share one block cache and one
+JIT. It carries the fork author's later speed work and chained JIT modules. That is section 5's direction without a
+second kernel or a second image: Debian's arm64 image stays, and amd64 packages come from Debian's multiarch (`apt-get
+install galculator:amd64`), with the image's box64 entry in binfmt_misc switched off so that `exec` reaches the kernel's
+loader. The branch merges without conflicts into `poc2` of Yhozen/unkernel (the page with machines kept in the cloud,
+forks and a Plasma-like desktop); that merge, branch `demo/poc2-x86` there, is the base now. Section 9's fork (commit
+`e284152` and `tools/x64/patches`) is not developed further; `tools/x64` and `tests/run.sh x64` still build and test it,
+and move to the new base when its branch is merged.
+
+**A launcher folder.** The page's launcher has an "x86-64" folder: Galculator and GTK 3's demo from Debian's amd64
+builds, and Sublime Text from its vendor's x64 archive (build 4200, fetched and checked against a SHA-256, run as it
+is). A helper script installs the amd64 packages on first use and starts the program; its window is a window of the
+page's desktop. In headless Chrome here (2 guest CPUs, software GL) the calculator's window comes 10.8 s after the click
+(12.3 s before the changes below) and Sublime Text's after 18 to 19 s; typing into it works.
+
+**Where a start goes now.** One start of the calculator is 344 million x86 instructions: 43 % in compiled code, 57 % in
+the decoded tier's interpreter. Per instruction the interpreter is near aarch64's (in Node: 2.4 ns for a nop, 4.3 ns for
+a register move; aarch64's move 2.6 ns). The loss is per block. An x86 block is decoded 14 instructions long on average
+and left after 3.6 (a taken conditional branch is a side exit), so a start enters blocks 55 million times, and each
+entry cost 28 ns in a loop and about 85 ns on a real start, where the block's entry and its ops are not in the host's
+cache. A profile of `gtk3-demo --autoquit` (8 s of x86 user time in Node): the interpreter 3.3 s, the run loop between
+blocks 1.35 s, compiled code 1.2 s, block decodes 1.1 s (2 million of them: the op nursery resets 114 times), `generic`
+ops 1.0 s (7 million).
+
+**What changed** (two commits on the base, checked by its suite: x86-64 and i386 test programs against this machine's
+CPU in six modes. 168 comparisons pass; the 9 that fail are this machine's: its CPU has no SHA-NI and reports another
+CPUID level, and two step-by-step comparisons pass the suite's 120 s limit and pass when run alone): the interpreter
+goes on with the next block itself when the block cache has it and nothing else is due (16 ns for a block entered that
+way); memory operands of a long-mode task skip the segment bookkeeping; flags are computed by a width known at compile
+time; `cdqe` is decoded (it was 16 % of the generic ops); and `pcmpeqb` and `pmovmskb` with a memory operand (glibc's
+`strlen` and `memchr`, half a million a start) work on 64 bits at a time instead of byte by byte.
+
+| Seconds | Before | After |
+| --- | --- | --- |
+| `gtk3-demo --autoquit` (amd64) in Node, one CPU: user time, median of 12 starts | 8.5 | 7.4 |
+| the same, the arm64 build of the program (3 starts) | | 3.9 to 4.7 |
+| The page, 2 CPUs: from the click to the amd64 calculator's window, median of 6 | 12.3 | 10.8 |
+| the same, the first start after a boot (2 each) | 14.6 | 12.5 |
+
+**Measured and not kept.** Compiling sooner (a threshold of 4,096 instructions instead of 131,072): 17 s, twice as slow;
+with the changes above, a start without the JIT at all is 0.6 s slower than with it. Shorter blocks: 16 instructions the
+same, 8 slower. A block cache of 4 times the sets with an op arena of 3.4 times the ops: 3 % for 31 MiB more per CPU.
+
+**What is left.** The same three places, in this order: the dispatch (one indirect jump for every op, which the host
+predicts badly on code that runs once), the block decodes, the generic ops. They are worth perhaps another 15 %, which
+does not reach aarch64: a profile of the arm64 build's start has 2.7 to 3 s in its interpreter and run loop against
+x86's 4.6 s before these changes, and its blocks follow direct jumps and calls where x86's end. The larger step is the
+one section 5 kept for later: translations kept across starts, keyed by the file they came from, so that a program's
+second start runs compiled code from its first instruction.
+
 ## Limits of this page
 
 - Section 8 is our test programs and busybox on one machine; the fork's other numbers are its author's.
+- Section 11's times are from one shared machine whose speed varies by 10 % between runs: the kernels compared took
+  turns, and the table has medians. The page's times are headless Chrome with software GL.
 - The README's "Nothing is interpreted or translated while the app runs" stays true of app images; this work is
   research beside them.
 - An x86 front end has a debt in the kernel: the kernel's own writes into user memory pass the code tracking, and
