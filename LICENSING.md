@@ -27,6 +27,7 @@ Every file's licence is recorded for tools in [`REUSE.toml`](REUSE.toml) and in 
 | `rt/windows-x86/third_party/minimp3.h` | CC0-1.0 | lieff's MP3 decoder, unchanged; FMOD 3 plays MP3 files with it |
 | `rt/windows-x64/third_party/stb_image.h` | MIT OR Unlicense | Sean Barrett's image loader, unchanged (built for PNG only); WIC reads Windows x64 titles' PNGs with it |
 | [`rt/windows-x86/fonts/`](rt/windows-x86/fonts) | OFL-1.1 | Liberation Sans 2.1.5, regular and italic, unchanged, with its `LICENSE`: the font gdi32 draws with, built into Windows desktop titles |
+| `tools/hermes/wasi.patch` | MIT | our changes to Hermes (MIT) for WASI, with lines of its source around them |
 | `docs/design/store/media/doom-*`, `docs/design/store/shots/` | GPL-2.0-or-later AND BSD-3-Clause | the store's mocks: pictures and a recording of Doom show Freedoom's art (BSD-3-Clause); [`docs/design/REUSE.toml`](docs/design/REUSE.toml) |
 
 When you add code from another project, keep its licence line, add a row here and in `REUSE.toml`, and credit
@@ -52,6 +53,7 @@ each **program**:
 | stb_vorbis | MIT OR Unlicense | yes, in any build (Windows desktop apps) | yes |
 | stb_image | MIT OR Unlicense | yes, in any build (Windows x64 apps) | yes |
 | unkernel's network stack (`web/third_party/unkernel/`) | MIT | yes, in any build (host code: Node's network for a machine, `web/net-node.mjs`) | yes |
+| Hermes, JSI, Yoga, libc++ and libunwind | MIT (Hermes, JSI, Yoga); Apache-2.0 WITH LLVM-exception (libc++, libunwind) | yes, in any build (React Native apps: base/react-native) | yes (`hermesc`) |
 | minimp3 | CC0-1.0 (public domain dedication) | yes, in any build (Windows desktop apps) | yes |
 | Liberation fonts | OFL-1.1 (a font embedded in a program: the OFL allows it with any software, the font itself staying under the OFL) | yes, in any build (Windows desktop apps) | yes |
 | XCL | GPL-2.0-only | only in a build with no GPL-3.0 or LGPL-3.0 code | yes (as today: `crates/shaders`) |

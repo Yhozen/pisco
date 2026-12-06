@@ -14,6 +14,7 @@ apps, its own next steps and its own goal:
 | [DOS](daggerfall.md) | Daggerfall through character creation and into Privateer's Hold in Node and headless Chrome, with digital effects and FM music | saving and loading in the page | 32-bit DOS extender apps |
 | [Atari 2600](montezumas-revenge.md) (experimental) | Montezuma's Revenge, playable in the page: its RAM and picture Stella's at every frame through two games to their end | its sound against Stella's | 2600 cartridges of the bank-switching schemes |
 | [Atari 800XL](montezumas-revenge.md) (experimental) | Montezuma's Revenge's cartridge starts, draws and plays in the page, with no OS ROM; its recipe's session against atari800: 19 of 595 pictures equal | ANTIC's DMA, then pictures equal to atari800's | 8-bit cartridges |
+| [React Native](react-native.md) (experimental) | the Expo counter, in Node and headless Chrome: its frames recorded, a touch to a frame in about 9 ms | images, `ScrollView`, `TextInput` | React Native apps without native code of their own |
 
 ## Levels
 
@@ -42,6 +43,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | linux | microvm-x64 (experimental) | starts (`/init`'s programs) | QEMU | `kernel` |
 | montezumas-revenge-2600 | atari-2600 (experimental) | plays (its session and two games, RAM and picture at every frame) | Stella (ale-py) | `montezuma2600` |
 | montezumas-revenge-800xl | atari-800xl (experimental) | starts (its session to its end; 19 of its 595 pictures atari800's) | atari800 (libatari800, AltirraOS) | `montezuma800xl` |
+| expo-counter | react-native (experimental) | plays (0, then 1 and 2 after two taps; the same frames in Node and Chrome) | none yet (its frames as first recorded, not against Android's) | `expocounter` |
 
 montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, ps5-raymarch, stockfish and tag are locked
 (narbacular-drop and tag from DigiPen's own download, ps5-raymarch and stockfish from their projects' GitHub

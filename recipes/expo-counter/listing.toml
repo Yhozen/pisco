@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "program"
+title = "Expo counter"
+year = 2026
+maker = "PISCO contributors"
+blurb = "A number and a button that adds one: a React Native app, from its Android bundle."
+about = """
+The smallest app Expo makes from its template, changed to count: a number, and a button under it that adds one to it.
+
+Here it runs as its Android build ships it: its JavaScript compiled by Hermes, run by Hermes itself built for
+WebAssembly, with React Native's native side written for PISCO. Nothing of it is lifted.
+"""
+devices = ["mouse"]   # a click is a touch
+saves = "It saves nothing."

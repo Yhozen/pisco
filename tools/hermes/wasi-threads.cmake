@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# CMake's toolchain for Hermes as WebAssembly (tools/hermes/build.sh): wasi-sdk's clang for wasm32-wasip1-threads,
+# the target PISCO's modules are linked for. WASI_SDK (the environment) is the wasi-sdk's folder. Hermes's CMake
+# knows a Unix, so the platform says it is one.
+set(W $ENV{WASI_SDK})
+list(APPEND CMAKE_MODULE_PATH ${W}/share/cmake)
+set(CMAKE_SYSTEM_NAME WASI)
+set(CMAKE_SYSTEM_VERSION 1)
+set(CMAKE_SYSTEM_PROCESSOR wasm32)
+set(triple wasm32-wasip1-threads)
+set(CMAKE_C_COMPILER ${W}/bin/clang)
+set(CMAKE_CXX_COMPILER ${W}/bin/clang++)
+set(CMAKE_ASM_COMPILER ${W}/bin/clang)
+set(CMAKE_AR ${W}/bin/llvm-ar)
+set(CMAKE_RANLIB ${W}/bin/llvm-ranlib)
+set(CMAKE_C_COMPILER_TARGET ${triple})
+set(CMAKE_CXX_COMPILER_TARGET ${triple})
+set(CMAKE_ASM_COMPILER_TARGET ${triple})
+set(CMAKE_SYSROOT ${W}/share/wasi-sysroot)
+set(CMAKE_C_FLAGS_INIT "-pthread")
+set(CMAKE_CXX_FLAGS_INIT "-pthread")
+set(CMAKE_EXE_LINKER_FLAGS_INIT "-pthread -Wl,--shared-memory,--import-memory,--max-memory=4294967296")
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+set(UNIX 1)

@@ -681,6 +681,7 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     let t = tools(root)?;
     let exe_guest = recipe::drive_path(&r.exe)?;
     let exe = ex.files.iter().find(|(g, _)| g.eq_ignore_ascii_case(&exe_guest)).map(|x| x.1.clone()).ok_or(format!("{}: not among the installer's files", r.exe))?;
+    if base.os == "react-native" { return react_native(root, &r, &base, &t, &cache, &out, &ex, &game, &tree, tree_files, &sha, &exe, start); }
 
     // 2. lifted: the exe, or every program of a Linux app (each ELF among its files: execve starts them; the same
     // program under two names is lifted once). A Linux app's exe may be a script: its first process starts in
@@ -937,6 +938,123 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
             d
         }
     };
+    say(&format!("image {}: manifest sha256:{} ({:.1} s)", out.display(), digest, start.elapsed().as_secs_f64()));
+    if crate::events::json() { crate::events::emit(json!({ "event": "built", "app": r.name, "image": out, "manifest": format!("sha256:{digest}"), "seconds": (start.elapsed().as_secs_f64() * 10.0).round() / 10.0 })); }
+    else { println!("sha256:{digest}"); }
+    Ok(())
+}
+
+/// A React Native app (base/react-native, docs/react-native.md): nothing of it is lifted. Its module is the base's
+/// runtime, the same for every app of the base: Hermes's VM, Yoga, rt/react-native (React Native's native side, the
+/// drawing, the host's calls) and env.js as Hermes's bytecode. The app is its files: the bundle (`run.exe`, Hermes's
+/// bytecode) that the runtime runs.
+#[allow(clippy::too_many_arguments)]
+fn react_native(root: &Path, r: &Recipe, base: &Base, t: &Tools, cache: &Path, out: &Path, ex: &Extracted, game: &Tree, tree: &str, tree_files: usize,
+                sha: &str, exe: &Path, start: Instant) -> R<()> {
+    // the bundle: named as in an APK's assets/ (the runtime finds it there, app.config beside it), Hermes's bytecode of
+    // the version the VM runs (a bundle of plain JavaScript would need the compiler)
+    if !r.exe.ends_with("/index.android.bundle") { return Err(format!("[run] exe = \"{}\": a React Native app's is its index.android.bundle (docs/spec/platforms/react-native.md)", r.exe)); }
+    let mut head = [0u8; 12];
+    std::io::Read::read_exact(&mut io(std::fs::File::open(exe), exe)?, &mut head).map_err(|_| format!("{}: not a Hermes bundle", r.exe))?;
+    if head[..8] != [0xc6, 0x1f, 0xbc, 0x03, 0xc1, 0x03, 0x19, 0x1f] { return Err(format!("{}: not Hermes bytecode (export the app with Hermes: `expo export --platform android`)", r.exe)); }
+    let v = u32::from_le_bytes(head[8..12].try_into().unwrap());
+    if v != 99 { return Err(format!("{}: Hermes bytecode version {v}; base/react-native:1 runs version 99 (React Native 0.88, Hermes 1.0.0)", r.exe)); }
+    let hermes = crate::toolchain::hermes(root)?;
+    let system = crate::events::step("system", json!({ "base": base.reference(), "libraries": [] }));
+    let t3 = Instant::now();
+    let deps = rt_deps(root)?;
+    // WebAssembly's exception instructions of now (try_table) for setjmp and C++ alike, as wasi-sdk's libc++ and
+    // Hermes (tools/hermes/build.sh) are built: Chrome refuses a module that mixes them with the legacy ones
+    let mut c_flags = cflags(t, cache, &base.opt, 32, &base.os);
+    c_flags.extend(["-std=gnu23".into(), "-mllvm".into(), "-wasm-use-legacy-eh=false".into()]);
+    let hermes_id = format!("hermes {}", oci::sha256(&io(std::fs::read(hermes.join("lib/libhermesvmlean_a.a")), &hermes)?));
+    let mut cxx_flags = cflags(t, cache, &base.opt, 32, &base.os);
+    cxx_flags.extend(["-std=c++20".into(), "-fwasm-exceptions".into(), "-mllvm".into(), "-wasm-use-legacy-eh=false".into(), format!("-I{}", hermes.join("include").display()), format!("-ffile-prefix-map={}=/hermes", hermes.display())]);
+    let (cs, cxxs): (Vec<&String>, Vec<&String>) = base.sources.iter().partition(|s| s.ends_with(".c"));
+    let item = |s: &String, extra: &str| { let p = root.join(s); let c = std::fs::read(&p).map(|d| oci::sha256(&d)).unwrap_or_default(); (s.clone(), p, format!("source {s} {c}\ndeps {deps}{extra}")) };
+    let (mut objs, n1) = compile_cached(t, cache, "rt", cs.iter().map(|s| item(s, "")).collect(), &c_flags, Some(&system))?;
+    let (o2, n2) = compile_cached(t, cache, "rt", cxxs.iter().map(|s| item(s, &format!("\n{hermes_id}"))).collect(), &cxx_flags, Some(&system))?;
+    objs.extend(o2);
+    // env.js: React Native's native modules and Fabric's UI manager in JavaScript, as Hermes's bytecode in a C array
+    let env = root.join("rt/react-native/env.js");
+    let env_src = io(std::fs::read(&env), &env)?;
+    let key = oci::sha256(format!("env {}\n{hermes_id}\n", oci::sha256(&env_src)).as_bytes());
+    let gen = cache.join("gen").join(format!("env-{}.c", &key[..32]));
+    if !gen.is_file() {
+        io(std::fs::create_dir_all(cache.join("gen")), cache)?;
+        let hbc = tmp_name(&gen.with_extension("hbc"));
+        let o = Command::new(hermes.join("bin/hermesc")).args(["-O", "-emit-binary", "-out"]).arg(&hbc).arg(&env).output().map_err(|e| format!("hermesc: {e}"))?;
+        if !o.status.success() { return Err(format!("hermesc rt/react-native/env.js: {}", String::from_utf8_lossy(&o.stderr).lines().take(8).collect::<Vec<_>>().join("\n"))); }
+        let b = io(std::fs::read(&hbc), &hbc)?; let _ = std::fs::remove_file(&hbc);
+        let mut c = String::from("const unsigned char rn_env_hbc[] __attribute__((aligned(16))) = {");
+        for (i, x) in b.iter().enumerate() { if i % 32 == 0 { c.push('\n'); } c.push_str(&x.to_string()); c.push(','); }
+        c.push_str(&format!("\n}};\nconst unsigned rn_env_hbc_size = {};\n", b.len()));
+        let tmp = tmp_name(&gen); io(std::fs::write(&tmp, c), &tmp)?; io(std::fs::rename(&tmp, &gen), &gen)?;
+    }
+    let (o3, n3) = compile_cached(t, cache, "gen", vec![("env.c".into(), gen.clone(), format!("generated {key}"))], &c_flags, None)?;
+    objs.extend(o3);
+    let n = n1 + n2 + n3;
+    say(&format!("runtime: {} sources and env.js, {n} compiled ({:.1} s)", base.sources.len(), t3.elapsed().as_secs_f64()));
+    if n == 0 { system.cached(); } else { system.done(); }
+
+    // the module: linked with C++'s libraries for WebAssembly's exceptions (JSI throws)
+    let pack = crate::events::step("pack", json!({}));
+    let libs: Vec<PathBuf> = ["libhermesvmlean_a.a", "libjsi.a", "libyoga.a"].iter().map(|l| hermes.join("lib").join(l)).collect();
+    let mut link: Vec<String> = TARGET.iter().map(|s| s.to_string()).collect();
+    link.extend(["-pthread".into(), "-fwasm-exceptions".into()]);
+    // (clang links wasi-sdk's libc++ built for them with -fwasm-exceptions, but not its unwinder). Without DWARF:
+    // wasi-sdk's libc++ brings 3.8 MB of it, more than the code (2 MB); the names section stays, for stack traces
+    let tail: Vec<String> = ["-mllvm", "-wasm-enable-sjlj", "-mllvm", "-wasm-use-legacy-eh=false", "-lsetjmp", "-lunwind", "-lwasi-emulated-mman", "-lwasi-emulated-signal", "-lwasi-emulated-process-clocks", "-lwasi-emulated-getpid",
+        "-Wl,--strip-debug", "-Wl,--import-memory,--shared-memory,--initial-memory=67108864,--max-memory=4294967296,--export=wasi_thread_start,--export=rt_last_pc,--stack-first,-z,stack-size=8388608", "-Wl,--export=__heap_base"]
+        .iter().map(|s| s.to_string()).collect();
+    let mut key = format!("link react-native 1 (as app.wasm)\nclang {}\nflags {} {}\n", t.clang_version, link.join(" "), tail.join(" "));
+    for o in objs.iter().chain(&libs) { key.push_str(&format!("{}\n", oci::sha256(&io(std::fs::read(o), o)?))); }
+    let key = oci::sha256(key.as_bytes());
+    let wasm = cache.join("link").join(format!("{key}.wasm"));
+    if wasm.is_file() { say(&format!("link: cached ({})", &key[..16])); } else {
+        io(std::fs::create_dir_all(cache.join("link")), cache)?;
+        let tmp = tmp_name(&wasm); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
+        let o = Command::new(t.clang.with_file_name("clang++")).args(&link).args(&objs).args(&libs).arg("-o").arg(tmp.join("app.wasm")).args(&tail).output().map_err(|e| e.to_string())?;
+        if !o.status.success() { return Err(format!("link failed: {}", String::from_utf8_lossy(&o.stderr).lines().take(12).collect::<Vec<_>>().join("\n"))); }
+        io(std::fs::rename(tmp.join("app.wasm"), &wasm), &wasm)?;
+        let _ = std::fs::remove_dir_all(&tmp);
+        say(&format!("link: {} objects and Hermes", objs.len()));
+    }
+
+    // the image: the base's layer, the app's files, the module
+    let local = !r.inputs.iter().all(|i| matches!(i.pin, Pin::BuiltBy(_)));
+    let tmp_out = tmp_name(out);
+    let lay = Layout::create(&tmp_out)?;
+    let base_tree = base_layer(root, base, &Census::new(root, base, &[], &[])?)?;
+    let base_blob = lay.put(LAYER, &base_tree.tar(), &[(ROLE, "base"), (TITLE, &base.reference())])?;
+    let own = |role: &'static str, title: String| -> Vec<(&'static str, String)> { let mut a = vec![(ROLE, role.to_string()), (TITLE, title)]; if local { a.push((LOCAL, "true".into())); } a };
+    let put = |media: &str, data: &[u8], a: Vec<(&'static str, String)>| { let v: Vec<(&str, &str)> = a.iter().map(|(k, v)| (*k, v.as_str())).collect(); lay.put(media, data, &v) };
+    let app = put(LAYER, &game.tar(), own("app", r.name.clone()))?;
+    let module = put(MODULE, &io(std::fs::read(&wasm), &wasm)?, own("module", "app.wasm".into()))?;
+    let config = json!({
+        "schema": 1, "name": r.name, "platform": r.platform, "abi": oci::ABI,
+        "about": { "display_name": r.display_name, "version": r.version, "revision": r.revision },
+        "architecture": base.architecture, "os": base.os, "base": base.reference(),
+        "tree": { "digest": format!("sha256:{tree}"), "files": tree_files },
+        "run": { "exe": r.exe, "args": r.args },
+        "guest": null, "cpu": { "features": [] }, "dll": {}, "libraries": [], "registry": [], "imports": [],
+        "permissions": if r.network { json!({ "network": true }) } else { serde_json::Value::Null },
+        "source": { "sha256": sha, "extract": r.source.extract, "added": ex.added },
+        "build": { "hermes": hermes_id.trim_start_matches("hermes "), "clang": t.clang_version, "runtime_opt": base.opt },
+    });
+    let cfg = lay.put_json(oci::CONFIG, &config, &[])?;
+    let manifest = json!({ "schemaVersion": 2, "mediaType": oci::MANIFEST, "artifactType": oci::ARTIFACT, "config": cfg.descriptor(),
+        "layers": [base_blob.descriptor(), app.descriptor(), module.descriptor()], "annotations": { TITLE: r.name, "org.pisco.base": base.reference() } });
+    let man = lay.put_json(oci::MANIFEST, &manifest, &[])?;
+    lay.finish(&man, &r.name)?;
+    if out.exists() { io(std::fs::remove_dir_all(out), out)?; }
+    if let Some(p) = out.parent() { io(std::fs::create_dir_all(p), p)?; }
+    io(std::fs::rename(&tmp_out, out), out)?;
+    for (b, what) in [(&base_blob, "layer"), (&app, "layer"), (&module, "module"), (&cfg, "config")] {
+        say(&format!("  {what:6} {:8} sha256:{} {:>10} bytes  {}", b.annotations.get(ROLE).map(|s| s.as_str()).unwrap_or(""), b.digest, b.size, b.annotations.get(TITLE).map(|s| s.as_str()).unwrap_or("")));
+    }
+    pack.done();
+    let digest = man.digest.clone();
     say(&format!("image {}: manifest sha256:{} ({:.1} s)", out.display(), digest, start.elapsed().as_secs_f64()));
     if crate::events::json() { crate::events::emit(json!({ "event": "built", "app": r.name, "image": out, "manifest": format!("sha256:{digest}"), "seconds": (start.elapsed().as_secs_f64() * 10.0).round() / 10.0 })); }
     else { println!("sha256:{digest}"); }

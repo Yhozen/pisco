@@ -18,7 +18,7 @@ module's functions, memory and table ([web/side.mjs](../../web/side.mjs)).
 
 | Function | Signature (C) | Imported by | Means |
 |---|---|---|---|
-| `android_input_open` | `void host_android_input_open(u32 ring)` | android-x64 | the host writes input events there |
+| `android_input_open` | `void host_android_input_open(u32 ring)` | android-x64, react-native | the host writes input events there |
 | `audio_dump` | `void host_audio_dump(const float *frames, u32 n)` | core | the frames the mixer mixed, for SW_AUDIO_WAV |
 | `audio_open` | `void host_audio_open(u32 ring)` | core | the host starts playing the mixer's ring (rt/mixer.h) |
 | `co_switch` | `void host_co_switch(int from, int to, int start, int dead)` | microvm-x64 | suspends `from` (or drops it: dead); resumes `to` or starts it |
@@ -26,7 +26,7 @@ module's functions, memory and table ([web/side.mjs](../../web/side.mjs)).
 | `exec` | `s32 host_exec(const char *name, u32 len)` | linux-x64 | whether the file at a name is executable: 1, 0, or -1 when the host does not know (a Linux drive) |
 | `exit` | `void host_exit(u32 code)` | core | ---- the end of the process ---- |
 | `fault` | `void host_fault(u32 kind, u64 addr)` | core | the module stops: a fault of this kind (a table rt/rt.h has) at this address |
-| `frame_dump` | `void host_frame_dump(u32 pixels, u32 width, u32 height, u32 frame)` | android-x64, atari-2600, atari-800xl, dos, ps5 | a presented frame, for SW_DUMP_RAW |
+| `frame_dump` | `void host_frame_dump(u32 pixels, u32 width, u32 height, u32 frame)` | android-x64, atari-2600, atari-800xl, dos, ps5, react-native | a presented frame, for SW_DUMP_RAW |
 | `gpu_open` | `void host_gpu_open(u32 ring)` | core | the GPU back end starts reading this ring (rt/d3d12_cmd.h) |
 | `input_open` | `void host_input_open(u32 block)` | gdk, ps5 | the host writes the first gamepad and the keys held into this block of 32 words: 0 a sequence, odd while the host writes, 1 the number of keys, 2..17 the keys (virtual key \| scan code << 8), 18 gamepad connected, 19 its buttons (GameInputGamepadButtons), 20..25 floats (left trigger, right trigger, left x, left y, right x, right y) |
 | `link` | `s32 host_link(const char *name, u32 len, char *buf, u32 cap)` | linux-x64 | A Linux drive has symbolic links and executable bits (docs/spec/image.md#files): the target of the link at a name (its length; -1: not a link), and whether the file at a name is executable (1, 0; -1: the host does not know) |
@@ -51,7 +51,7 @@ module's functions, memory and table ([web/side.mjs](../../web/side.mjs)).
 | `program_image` | `int host_program_image(u32 image, u32 len, u32 fns, u32 n_fns)` | microvm-x64 | the machine met code no program it has holds: the program's image, read from memory, and its functions' addresses (u64s); the host may lift it into a module of its own and load it (web/lift.mjs); 1 when it did |
 | `read_file` | `u32 host_read_file(const char *name, u32 name_len, u64 offset, u64 len, u64 dst)` | core | from the app's folder |
 | `snapshot` | `s32 host_snapshot(u64 pc)` | microvm-x64 | the machine's memory, as it is now, kept by the host (the chunks rt_snapshot_plan says), to go on at pc (rt_restore); 1 when taken, 0 when the host keeps no state |
-| `stat` | `s64 host_stat(const char *name, u32 len)` | linux-x64, microvm-x64, core | size, -1 missing, -2 directory |
+| `stat` | `s64 host_stat(const char *name, u32 len)` | linux-x64, microvm-x64, react-native, core | size, -1 missing, -2 directory |
 | `store_info` | `s64 host_store_info(u32 index, char *name, u32 cap)` | core | size of stored file `index` and its path, -1 after the last |
 | `store_read` | `void host_store_read(u32 index, void *dst)` | core | the bytes of stored file `index` |
 | `store_remove` | `void host_store_remove(const char *name, u32 len)` | core | what the app wrote at a path is gone |

@@ -114,10 +114,10 @@ A JSON document, written with sorted keys and no white space, that depends only 
 | `schema` | 1 |
 | `name` | the app's name, the recipe's `name` |
 | `about` | the recipe's `[about]`: `display_name`, `version`, `revision` (each may be null) |
-| `platform` | the base's platform: `windows-x86`, `windows-x64`, `xbox-series`, `linux-x64`, `microvm-x64`, `ps5`, `dos`, `atari-2600`, `atari-800xl` |
+| `platform` | the base's platform: `windows-x86`, `windows-x64`, `xbox-series`, `linux-x64`, `microvm-x64`, `ps5`, `dos`, `atari-2600`, `atari-800xl`, `react-native` |
 | `base` | `base/<name>:<version>` |
-| `architecture` | OCI's name of the CPU: `386`, `amd64`, `6502` (not OCI's: the Atari 2600's and 800XL's CPU) |
-| `os` | the system the base imitates: `windows`, `linux`, `microvm`, `ps5`, `dos`, `atari2600`, `atari800xl` |
+| `architecture` | OCI's name of the CPU: `386`, `amd64`, `6502` (not OCI's: the Atari 2600's and 800XL's CPU), `wasm` (a React Native app: its code is no machine's) |
+| `os` | the system the base imitates: `windows`, `linux`, `microvm`, `ps5`, `dos`, `atari2600`, `atari800xl`, `react-native` |
 | `abi` | the host interface the modules are built for: `pisco.host/0` ([host.md](host.md)) |
 | `run` | `exe` (for the machine: the kernel), `args`, and the platform's own: `display`; `initrd`, `cmdline` |
 | `libraries` | the libraries the recipe names |
@@ -126,7 +126,7 @@ A JSON document, written with sorted keys and no white space, that depends only 
 | `cpu` | `features`: the virtual CPU's |
 | `tree` | `digest`: the `app` layer's tree digest; `files`: how many files it has |
 | `source` | what the app was made from: the first input's `sha256` and the first step's `extract` kind, the `added` files (path and sha256) |
-| `guest` | `bits` (32 or 64) and `image` (the lowest and highest address of the app's code, hex): what a host needs to lay out memory |
+| `guest` | `bits` (32 or 64) and `image` (the lowest and highest address of the app's code, hex): what a host needs to lay out memory; null when nothing of the app is machine code (a React Native app) |
 | `imports` | the functions the app imports (`dll!name`), for a census |
 | `permissions` | what the app may be given beyond its drive ([recipe.md](recipe.md#permissions)): `network`; null for none |
 | `programs` | a Linux app's programs: each path and the digest of the module that holds it |
