@@ -20,8 +20,9 @@ apps/site/src/              the Worker (workers types; imports nothing of Alchem
 apps/site/public/           the static pages, served through the Worker
 apps/site/scripts/          Node scripts: put a tree in the bucket (put.ts), the site locally (dev.ts), the smoke file
 apps/site/test/             Vitest: the real Worker in miniflare; smoke.test.ts runs against a deployed site
-apps/store/                 the store's plan, owned by the planning workspace: leave it alone
-.agents/skills/             skills (learn-alchemy, test-behaviour, uncomplect, investigate-a-failure); UPSTREAM.md
+apps/store/                 the store's frontend (Effect UI, prerendered by Vite); its PLAN.md and AGENTS.md first
+.agents/skills/             skills (learn-alchemy, test-behaviour, uncomplect, investigate-a-failure; port-a-mock,
+                            embed-the-player, add-a-listing for the store); UPSTREAM.md
 ```
 
 ## Commands (from cloud/)
@@ -31,6 +32,10 @@ pnpm install                 # also installs the git hooks (lefthook.yml at the 
 pnpm check                   # types, lint, format
 pnpm test                    # the Worker in miniflare, the uploader, the rules
 CI=true pnpm infra:plan --stage prod   # read-only: what a deploy of prod would do
+pnpm --filter @pisco-cloud/store build # the store's pages, prerendered to apps/store/dist/
+pnpm --filter @pisco-cloud/store dev   # the store with Vite, rendered on each request
+# The store's pages are made from the site's catalogue. PISCO_SITE=<origin> takes another site's (and, in dev, its
+# player and files); PISCO_CATALOGUE=<URL or file> another index.json
 ```
 
 ## Rules

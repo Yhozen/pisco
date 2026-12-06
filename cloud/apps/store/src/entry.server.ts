@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Every page is made at build time (vite build prerenders these paths); there is no server of ours behind them.
+import { Effect, Layer } from "effect";
+import { layerHttp } from "effect/ui/html/HtmlServerHttp";
+import { document } from "virtual:effect/ui/document";
+import { App } from "./App.ts";
+import { Catalogue } from "./catalogue/Catalogue.ts";
+import { layerNode } from "./catalogue/server.ts";
+import { StoreRoute } from "./routes.ts";
+
+export default layerHttp(App, { routes: StoreRoute, document }).pipe(Layer.provide(layerNode));
+
+// One page per app of the catalogue. A catalogue that cannot be read fails here, and the build with it.
+export const prerender = Effect.gen(function* () {
+  const catalogue = yield* Catalogue;
+  const apps = yield* catalogue.apps;
+
+  return [
+    StoreRoute.Home.href(),
+    StoreRoute.Apps.href(),
+    ...apps.map(({ name }) => StoreRoute.App.href({ params: { name } })),
+    StoreRoute.Check.href(),
+    StoreRoute.Get.href(),
+  ];
+}).pipe(Effect.provide(layerNode));

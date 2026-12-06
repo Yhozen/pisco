@@ -14,6 +14,18 @@ they point to.
 | `uncomplect` | `skills/uncomplect/SKILL.md` | design reviews: finding braided responsibilities and fencing them apart |
 | `investigate-a-failure` | `skills/investigate-a-failure/SKILL.md` | crashes, flaky tests, wrong output, slow runs |
 
+## Written here
+
+Three skills are PISCO's own, written for the store (`apps/store/PLAN.md`), not copied: GPL-2.0-or-later, as the
+rest of the repository (`cloud/REUSE.toml`). No upstream skill for Effect UI existed when they were written; if one
+appears, take it and record it in the table above.
+
+| Skill | Use it for |
+| --- | --- |
+| `port-a-mock` | one mock screen to one Effect UI page: the mocks' CSS kept, compared with its screenshot |
+| `embed-the-player` | the player's frame and its messages (`docs/player.md`) in the Stage |
+| `add-a-listing` | a new app in the store: its `listing.toml`, what is derived and never typed, its picture |
+
 ## Ownership
 
 These are owned copies, adapted to cloud/. No skills CLI manages them: an update by a CLI would replace the
