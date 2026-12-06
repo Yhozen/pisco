@@ -402,8 +402,13 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   with our pins, X.Org, twm, xterm and GTK 3's demos on the fork's page in Chrome, nothing lifted. Memory operands, byte
   compares, rotates and immediate stores in the decoded tier and JIT: gtk3-demo's start 21.6 s to 14.8 s (arm64: 4.1 s).
   box64 crashes on our test programs and is 10 times slower to start one. Go, on our fork; the gap is the interpreter.
-- **Next**: the interpreter for code that runs once (flags when read, cheaper memory checks and dispatch), the
-  remaining generic ops (`add [mem], imm`, `bzhi`, `mul`), then SHA-NI and packed float.
+- **Research, upstream's x86-64 as the base** (x86-paths.md, section 11): unkernel's `x86-exp` runs x86-64 programs as
+  tasks beside arm64 ones on one kernel; merged into Yhozen/unkernel's `poc2` it is the base now, with an "x86-64"
+  folder in the page's launcher (Debian's amd64 Galculator and GTK 3 demo, Sublime Text's own x64 build). The
+  interpreter goes on with the next block itself and takes a short way for long-mode memory operands: gtk3-demo's start
+  8.5 s to 7.4 s in Node (arm64: 3.9 to 4.7 s), the calculator's window 12.3 s to 10.8 s after a click in the page.
+- **Next**: the decoded tier's dispatch and block decodes, the remaining generic ops; `tools/x64` and `tests/run.sh x64`
+  on the new base; translations kept across starts.
 
 ## Known limits
 
