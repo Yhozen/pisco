@@ -17,7 +17,7 @@ const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.
 //   none     not a variable: a Win32 constant, a C macro
 const SW = {
   SW_REGISTRY: ['config', 'the registry the app sees, from the config\'s `registry`: one value a line, `<key>\\t<name>\\tdword|sz\\t<value>`'],
-  SW_EXE: ['config', 'a Linux app: the path of its program from the drive\'s root (`run.exe`), which says the root is the image\'s drive; then each execve\'s'],
+  SW_EXE: ['config', 'a Linux app: the path of its program from the drive\'s root (`run.exe`), which says the root is the image\'s drive; then each execve\'s. A Windows app: its exe\'s path on C: (`run.exe`), whose folder is the title\'s folder by its own name, and its command line\'s and modules\' paths'],
   SW_INITRD: ['config', 'the machine: the kernel\'s initramfs, from `run.initrd`'],
   SW_CMDLINE: ['config', 'the machine: the kernel\'s command line, from `run.cmdline`'],
   SW_PROGRAMS: ['config', 'the machine: programs in modules of their own to load (the config\'s `side`, and `<name>.wasm` files beside the module)'],

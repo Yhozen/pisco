@@ -565,7 +565,9 @@ extern const char *rt_command_line;
 int main(int argc, char **argv) {
   // the app's command line: the program name, then the arguments the host was given
   { size_t n = 16; for (int i = 1; i < argc; i++) n += strlen(argv[i]) + 3;
-    char *cl = malloc(n + 300); snprintf(cl, 300, "\"C:\\title\\%s\"", rt_modules[0].name);
+    // (the program's path: where the image put it, SW_EXE, or the title's folder)
+    const char *exe = getenv("SW_EXE"); char *cl = malloc(n + 600);
+    if (exe && exe[0] && exe[1] == ':' && strlen(exe) < 500) snprintf(cl, 600, "\"%s\"", exe); else snprintf(cl, 300, "\"C:\\title\\%s\"", rt_modules[0].name);
     for (int i = 1; i < argc; i++) { strcat(cl, strchr(argv[i], ' ') ? " \"" : " "); strcat(cl, argv[i]); if (strchr(argv[i], ' ')) strcat(cl, "\""); }
     rt_command_line = cl; }
   const char *tr = getenv("SW_TRACE");

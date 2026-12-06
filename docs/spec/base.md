@@ -30,7 +30,7 @@ description = "Direct3D 9 on WebGPU: the fixed-function pipeline and shader mode
 provides = ["d3d9.dll"]
 
 [impl]
-sources = ["rt/*.c", "rt/windows-x86/*.c"]
+sources = ["rt/*.c", "rt/windows/*.c", "rt/windows-x86/*.c"]
 opt = "-O2"
 [impl.libraries.d3d9]
 sources = ["rt/windows-x86/d3d9*.c"]

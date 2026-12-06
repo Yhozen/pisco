@@ -504,7 +504,12 @@ pub fn sweep(root: &Path, pid: u32) -> (Vec<String>, ()) {
     let tmp = format!(".tmp{p}");
     for (n, path) in names(&cache) {
         if n.ends_with(&tmp) { rm(&path, &mut removed); continue; }
-        if path.is_dir() { for (m, q) in names(&path) { if m.ends_with(&tmp) { rm(&q, &mut removed); } } }
+        if path.is_dir() { for (m, q) in names(&path) { if m.ends_with(&tmp) {
+            // a lift whose C is whole (only some of it compiled): kept, for the next build of that key to take up
+            let keep = crate::build::partial_name(&q.with_file_name(m.trim_end_matches(&tmp)));
+            if q.join("lifted").is_file() { let _ = std::fs::remove_dir_all(&keep); if std::fs::rename(&q, &keep).is_ok() { removed.push(format!("{} (its lifted C kept as {}, for the next build)", q.display(), keep.display())); continue; } }
+            rm(&q, &mut removed);
+        } } }
     }
     let _ = store::gc();
     (removed, ())
