@@ -206,6 +206,16 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
     module: device.createShaderModule({ code: sh.code.replace(/@binding\((\d+)\)/g, (m, b) => `@binding(${+b + STAGE_SHIFT})`) }),
     types: Object.fromEntries(Object.entries(sh.types).map(([k, v]) => { const [g, b] = k.split('/'); return [`${g}/${+b + STAGE_SHIFT}`, v]; })),
   };
+  // a compute pipeline state's WebGPU pipeline, once
+  const computePipeline = async (p) => {
+    const key = `c${p.id}`; let pl = pipelineCache.get(key);
+    if (pl !== undefined) return pl;
+    const cs = p.cs ? await p.cs : null; if (!cs) { pipelineCache.set(key, null); return null; }
+    try { pl = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: cs.module, entryPoint: 'main' } }); } catch (e) { log(`gpu: compute pipeline ${p.id}: ${e.message}`); pl = null; }
+    pl && (pl.stages = [cs], pl.visibility = [0]);
+    pipelineCache.set(key, pl);
+    return pl;
+  };
   function createPSO(at, n) {
     g.refresh();
     const w = g.u32, h = at >>> 2, id = w[h], rootId = w[h + 1], kind = w[h + 2], ne = w[h + 3];
@@ -406,6 +416,12 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
             const d = rr.desc, f = isDepth(r.format) ? r.format : viewFormat(r, d[2]);
             resource = view(r, { format: f, dim: dimension, mip: d[4], mips: kind === 'uav' ? 1 : Math.min(d[5] === 0xFFFFFFFF || !d[5] ? r.mips - d[4] : d[5], r.mips - d[4]), slice: d[6], slices: dimension === '2d' || dimension === '3d' ? 1 : Math.max(1, Math.min(d[7] || r.depth, r.depth - d[6])), aspect: isDepth(r.format) ? 'depth-only' : 'all' });
           } else if (r) { useBuffer(r); if (kind === 'uav') wrote(r); resource = { buffer: r.gpu }; }
+        } else if (rr?.desc && rr.desc[0] && rr.desc[3] === 1) { // a buffer's view in a table: words first element, count, stride (0: 4 bytes)
+          const r = res.get(rr.desc[1]), e = rr.desc[6] || 4, off = rr.desc[4] * e, size = rr.desc[5] * e;
+          if (r && r.dim === 0 && off % 256 === 0 && off < r.size) {
+            useBuffer(r, off, size || undefined); if (kind === 'uav') wrote(r, off, size || undefined);
+            resource = { buffer: r.gpu, offset: off, size: Math.ceil(Math.min(size || r.size - off, r.size - off) / 4) * 4 };
+          }
         } else if (rr?.va) { const f = bufferAt(rr.va); if (f) { if (kind === 'uav') wrote(f.r); resource = { buffer: f.r.gpu, offset: f.offset }; } }
         groups[b.group].set(b.binding, resource);
       }
@@ -448,6 +464,16 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
         pass.drawIndexed(args[0], args[1], args[2], args[3] | 0, args[4]);
       } else pass.draw(args[0], args[1], args[2], args[3]);
       if (q >= 0) pass.endOcclusionQuery();
+    };
+    // a dispatch: its own compute pass, bound through the compute root signature (bind point 1)
+    const dispatch = async (a) => {
+      const p = psos.get(st.pso); if (!p || p.kind !== 1) return skip('no compute pipeline state');
+      const pl = await computePipeline(p); if (!pl) return skip('no compute pipeline');
+      endPass(); flushClears();
+      const bgs = bindGroups(pl, 1); if (!bgs) return skip('a binding is missing');
+      const cp = enc.beginComputePass(); cp.setPipeline(pl);
+      for (const [i, bg] of bgs) cp.setBindGroup(i, bg);
+      cp.dispatchWorkgroups(a[0], a[1], a[2]); cp.end(); stats.dispatches = (stats.dispatches || 0) + 1;
     };
     const location = (p) => ({ id: p[0], type: p[1], sub: p[2], offset: u64(p[3], p[4]), format: p[5], width: p[6], height: p[7], depth: p[8], pitch: p[9] });
     // the segment so far goes to the GPU; what it wrote of guest memory comes back before this returns
@@ -522,6 +548,7 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
         case GPU.L_CLEAR_RTV: { const c = rtView(a); if (!c) break; if (pass && passKey.split('|')[0].split(',').includes(c.key)) endPass(); const f = new Float32Array(a.buffer, a.byteOffset + 32, 4); clears.set(c.key, { r: f[0], g: f[1], b: f[2], a: f[3] }); break; }
         case GPU.L_CLEAR_DSV: { const d = dsView(a); if (!d) break; if (pass && passKey.endsWith(d.key)) endPass(); const cl = clears.get(d.key) || {}; if (a[8] & 1) cl.depth = new Float32Array(a.buffer, a.byteOffset + 36, 1)[0]; if (a[8] & 2) cl.stencil = a[10]; clears.set(d.key, cl); break; }
         case GPU.L_DRAW: await draw(false, a); break;
+        case GPU.L_DISPATCH: await dispatch(a); break;
         case GPU.L_DRAW_INDEXED: await draw(true, [a[0], a[1], a[2], a[3] | 0, a[4]]); break;
         case GPU.L_DRAW_INDEXED_X: { const format = a[2] === 57 ? 'uint16' : 'uint32', size = a[3] * (format === 'uint16' ? 2 : 4), va = u64(a[0], a[1]); await draw(true, [a[3], 1, 0, 0, 0], { va, size, format, at: bufferAt(va, size) }); break; }
         case GPU.L_COPY_BUFFER: {
