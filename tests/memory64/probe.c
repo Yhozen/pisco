@@ -8,6 +8,10 @@ extern const unsigned fn_count;
 extern const u64 fn_addrs[];
 extern void (*const fn_ptrs[])(Cpu *);
 
+// (what lifted code calls when it goes wrong: here, a trap)
+void rt_unimpl(u64 addr) { (void)addr; __builtin_trap(); }
+void rt_trap(u64 addr) { (void)addr; __builtin_trap(); }
+
 static Cpu cpu;
 static u64 guest_stack[128];
 static volatile u32 marker;

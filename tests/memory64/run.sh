@@ -1,13 +1,21 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Run from the repository root. WAMR and Wasmtime are optional (docs/research/wamr-unkernel-tabc.md).
+# Run from the repository root (tests/run.sh memory64; docs/memory.md). Two checks:
+#   1. lifted code alone (no runtime) at 5 GiB: the FNV workload above 5 GiB, in plain and shared memory, against its
+#      native checksum. WAMR and Wasmtime are optional (docs/research/wamr-unkernel-tabc.md).
+#   2. fixtures/memory64 (a mingw program, memory past 4 GiB) built with WIDTH=wasm64 and run in Node, one process per
+#      size (3.9, 4, 4.1, 5 and 8 GiB, then 12): what it prints must be what it prints under Wine
+#      (fixtures/memory64/expected.txt, Wine's run of the five; tools/oracle-wine/oracle.sh run makes it again), its
+#      highest address past 4 GiB from 4.1 GiB on, and the process's peak resident memory under MEM_PEAK_MIB (default
+#      3072: the regions are touched sparsely, a word every MiB). Skipped without llvm-mingw or the wasm64 C library
+#      (tools/setup-toolchain.sh mingw wasm64).
 set -euo pipefail
 out=out/memory64
 clang=${WASI_SDK:-$HOME/tools/wasi-sdk-34.0-x86_64-linux}/bin/clang
 want=48e7c13380222325   # fixtures/bench-native, FNV over 64 MiB
 limit=$(( (5 << 30) + (64 << 20) ))
 mkdir -p "$out"
-cargo build -q --release -p pisco-lifter
+cargo build -q --release -p pisco-lifter -p pisco
 rustc --edition=2021 --target=x86_64-unknown-linux-gnu --crate-type=lib --emit=obj \
     -C opt-level=3 -C panic=abort tests/memory64/fnv.rs -o "$out/fnv.o"
 ld -m elf_x86_64 --gc-sections -e hash "$out/fnv.o" -o "$out/fnv"
@@ -46,3 +54,25 @@ JS
     fi
 done
 echo "memory64: lifted FNV at 5 GiB matches the native checksum in plain and shared memory"
+
+# ---- the fixture, as a wasm64 app in Node ----
+MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}
+W64=${WASM64_SYSROOT:-$HOME/tools/wasm64-sysroot-34}
+if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  fixture: no llvm-mingw in MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; exit 0; fi
+if [ ! -f "$W64/sysroot/lib/wasm64-wasip1-threads/libc.a" ]; then echo "skip  fixture: no wasm64 C library in $W64 (tools/setup-toolchain.sh wasm64)"; exit 0; fi
+fixtures/memory64/build.sh "$out" > /dev/null
+WIDTH=wasm64 JOBS=${JOBS:-2} tools/build-app.sh "$out/memory64.exe" "$out/wasm64" > "$out/build64.log" 2>&1 || { tail -20 "$out/build64.log"; exit 1; }
+peak_max=${MEM_PEAK_MIB:-3072}; strip() { grep -v -e '^addr:' -e '^memory64: stride' -e ' failed$'; }
+: > "$out/node.txt"
+for s in 3.9 4 4.1 5 8 12; do
+    SW_STRICT=1 timeout 300 tests/memory64/peak.sh node web/run-node.mjs "$out/wasm64/app.wasm" "$out/memory64.exe" "$s" > "$out/node-$s.txt" 2> "$out/node-$s.err" || { cat "$out/node-$s.txt" "$out/node-$s.err"; exit 1; }
+    addr=$(grep '^addr:' "$out/node-$s.txt"); peak=$(sed -n 's/^peak: \([0-9]*\) MiB.*/\1/p' "$out/node-$s.err")
+    high=$(echo "$addr" | sed -n 's/.*highest \(0x[0-9a-f]*\).*/\1/p')
+    if [ "$s" != 3.9 ] && [ "$s" != 4 ] && [ $((high)) -le $((0xffffffff)) ]; then echo "memory64: $s GiB: the highest address $high is not past 4 GiB"; exit 1; fi
+    [ "$peak" -le "$peak_max" ] || { echo "memory64: $s GiB: $peak MiB resident, more than $peak_max"; exit 1; }
+    grep -q '^  ok$' "$out/node-$s.txt" || { cat "$out/node-$s.txt"; exit 1; }
+    [ "$s" = 12 ] || strip < "$out/node-$s.txt" >> "$out/node.txt"
+    echo "memory64: $s GiB in Node, wasm64: ${addr#addr: }; $(sed 's/^peak: //' "$out/node-$s.err" | tail -1)"
+done
+if ! diff <(strip < fixtures/memory64/expected.txt) "$out/node.txt" > "$out/node.diff"; then echo "memory64: differs from Wine's (< Wine, > ours):"; head -20 "$out/node.diff"; exit 1; fi
+echo "memory64: fixtures/memory64 at 3.9, 4, 4.1, 5 and 8 GiB prints what it prints under Wine; 12 GiB checks itself (Wine refuses 12 GiB on this 8 GB machine)"

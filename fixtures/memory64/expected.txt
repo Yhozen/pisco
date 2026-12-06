@@ -1,0 +1,42 @@
+memory64: stride 1048576 bytes
+memory64: 3.9 GiB (4187553792 bytes)
+  pattern: 3995 words, checksum c526b2f1f8730a4e
+  lines: 0 4 GiB offsets inside, checksum cbf29ce484222325
+  sse: checksum c9e00415fa01b304
+  atomics: add 400000 cas 800000 bits 00000000ffffffff swap ok cmpxchg16b 400000:1200000
+  threads: 4 quarters, checksum 895036e7916704af
+  chase: 16384 nodes, checksum 60340b60413f4dbd
+  ok
+memory64: 4.0 GiB (4294967296 bytes)
+  pattern: 4097 words, checksum 16c9fe3dc68e0ec9
+  lines: 0 4 GiB offsets inside, checksum cbf29ce484222325
+  sse: checksum c9e00415fa01b304
+  atomics: add 400000 cas 800000 bits 00000000ffffffff swap ok cmpxchg16b 400000:1200000
+  threads: 4 quarters, checksum fe764906f10eeb48
+  chase: 16384 nodes, checksum 60340b60413f4dbd
+  ok
+memory64: 4.1 GiB (4402315264 bytes)
+  pattern: 4200 words, checksum cfcf9098f7c4d282
+  lines: 1 4 GiB offsets inside, checksum 5f1747003451a544
+  sse: checksum c9e00415fa01b304
+  atomics: add 400000 cas 800000 bits 00000000ffffffff swap ok cmpxchg16b 400000:1200000
+  threads: 4 quarters, checksum 0cf0ad6bfaa6b699
+  chase: 16384 nodes, checksum 60340b60413f4dbd
+  ok
+memory64: 5.0 GiB (5368709120 bytes)
+  pattern: 5121 words, checksum 3d713b9f945d2b6e
+  lines: 1 4 GiB offsets inside, checksum 5f1747003451a544
+  sse: checksum c9e00415fa01b304
+  atomics: add 400000 cas 800000 bits 00000000ffffffff swap ok cmpxchg16b 400000:1200000
+  threads: 4 quarters, checksum 2e945661932a1a8b
+  chase: 16384 nodes, checksum 60340b60413f4dbd
+  ok
+memory64: 8.0 GiB (8589934592 bytes)
+  pattern: 8193 words, checksum 5486d8c751a81937
+  lines: 1 4 GiB offsets inside, checksum 5f1747003451a544
+  sse: checksum c9e00415fa01b304
+  atomics: add 400000 cas 800000 bits 00000000ffffffff swap ok cmpxchg16b 400000:1200000
+  threads: 4 quarters, checksum 5d60e7c576881dca
+  chase: 16384 nodes, checksum 60340b60413f4dbd
+  ok
+memory64: 0 failed

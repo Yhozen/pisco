@@ -10,6 +10,9 @@
 # PS5 executable (OS=ps5), microvm-x64 for a machine's image such as a kernel (OS=microvm), dos for a DOS extender's LE program (OS=dos),
 # windows-x86 for a 32-bit title, windows-x64 for another 64-bit one. A title links
 # only its base's files and every library of the base (LICENSING.md); with RECIPE, the recipe's base and libraries.
+# WIDTH=wasm64: the app built for a 64-bit memory (Memory64) of up to 16 GiB, so its guest memory can pass 4 GiB
+# (docs/memory.md); a 64-bit Windows app on base windows-x64 only, with the C library tools/setup-toolchain.sh wasm64
+# builds (WASM64_SYSROOT, default ~/tools/wasm64-sysroot-34). Default: wasm32, a memory of at most 4 GiB.
 # RECIPE=<recipe.toml>: the app's recipe (CPU features, registry values, builtin DLLs), as `pisco recipe --json` reads it
 # (pisco is the one reader of recipes); tools/recipe-gen.py takes that.
 set -euo pipefail
@@ -19,6 +22,18 @@ case "$(uname -s)-$(uname -m)" in Darwin-arm64) WASI_HOST=arm64-macos ;; Darwin-
 W=${WASI_SDK:-$HOME/tools/wasi-sdk-34.0-$WASI_HOST}/bin
 JOBS=${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}
 TARGET="--target=wasm32-wasip1-threads -matomics -mbulk-memory -msimd128 -mnontrapping-fptoint -msign-ext"
+WIDTH=${WIDTH:-wasm32}; MAX_MEMORY=4294967296
+case $WIDTH in
+  wasm32) ;;
+  wasm64) W64=${WASM64_SYSROOT:-$HOME/tools/wasm64-sysroot-34}
+    [ -f "$W64/sysroot/lib/wasm64-wasip1-threads/libc.a" ] || { echo "build-app.sh: no C library for wasm64 in $W64 (tools/setup-toolchain.sh wasm64)" >&2; exit 2; }
+    TARGET="--target=wasm64-wasip1-threads --sysroot=$W64/sysroot -resource-dir=$W64/resource -matomics -mbulk-memory -msimd128 -mnontrapping-fptoint -msign-ext"
+    MAX_MEMORY=17179869184 ;;   # 16 GiB: what the JS API allows a 64-bit memory
+  *) echo "build-app.sh: WIDTH is wasm32 or wasm64, not $WIDTH" >&2; exit 2 ;;
+esac
+# (objects of the other width are not linked: the lifted code's are compiled again)
+[ "$(cat "$out/width" 2>/dev/null || echo wasm32)" = "$WIDTH" ] || rm -f "$out"/app*.c.o "$out"/prog-*/app*.c.o
+echo "$WIDTH" > "$out/width"
 # DLL_DIR=<folder>: the DLLs the app imports from its system folder (an image's C:\WINDOWS\system32), lifted with it
 PISCO=$root/target/release/pisco; [ -x "$PISCO" ] || { echo "build-app.sh: $PISCO is not built (cargo build --release -p pisco)" >&2; exit 2; }
 RJ=""; if [ -n "${RECIPE:-}" ]; then RJ=$out/recipe.json; "$PISCO" recipe "$RECIPE" --json > "$RJ" || exit 2; fi
@@ -36,6 +51,9 @@ else
   RT_FILES=$("$PISCO" sources "base/$BASE:1" --all-libraries)
 fi
 RT_FILES=$(for f in $RT_FILES; do echo "$root/$f"; done)
+# (a 32-bit app has its 4 GiB already; the other runtimes' hosts and the console's address tags are wasm32's)
+if [ "$WIDTH" = wasm64 ] && { [ "$GUEST_BITS" != 64 ] || [ "$OS" != windows ] || ! echo "$RT_FILES" | grep -q '/rt/windows-x64/'; }; then
+  echo "build-app.sh: WIDTH=wasm64 is for a 64-bit Windows app on base windows-x64 only" >&2; exit 2; fi
 python3 "$root/tools/recipe-gen.py" ${RJ:+"$RJ"} > "$out/recipe.gen.c"
 # the import table: every IMP(dll, name) the runtime defines, and for a 32-bit app the stdcall sizes
 "$root/tools/gen-imports.sh" "$GUEST_BITS" "$out" "$out/imports.gen.c" $RT_FILES
@@ -90,13 +108,15 @@ for f in "$out"/app*.c $(for d in $progs; do ls "$d"/app*.c; done); do [ "$f.o" 
 FF="$root/out/ffmpeg"; AUDIO_LIBS=""
 if [ -f "$FF/lib/libavcodec.a" ]; then AUDIO_LIBS="$FF/lib/libavcodec.a $FF/lib/libswresample.a $FF/lib/libavutil.a -lm"; fi
 echo "$RT_FILES" | grep -q "/audio_codec\.c$" || AUDIO_LIBS=""
+[ "$WIDTH" = wasm32 ] || AUDIO_LIBS=""   # (FFmpeg's decoders are built for wasm32)
 rm -f "$out"/rt_*.o   # another base's objects must not be linked
 for f in $RT_FILES; do b=$(echo "${f#$root/rt/}" | tr / _ | sed "s/\.c$//"); X=""; [ "$(basename "$f" .c)" = audio_codec ] && [ -n "$AUDIO_LIBS" ] && X="-DSW_AUDIO_CODECS -I$FF/include"
+  [ "$(jobs -r | wc -l)" -lt "$JOBS" ] || wait   # (at most JOBS at a time)
   "$W/clang" $CF $X -c "$f" -o "$out/rt_$b.o" & done
 "$W/clang" $CF -c "$out/imports.gen.c" -o "$out/imports.gen.o"
 "$W/clang" $CF -c "$out/recipe.gen.c" -o "$out/recipe.gen.o"
 [ ! -f "$out/programs.gen.c" ] || "$W/clang" $CF -c "$out/programs.gen.c" -o "$out/programs.gen.o"
 wait
 "$W/clang" $TARGET -pthread "$out"/app*.c.o $(for d in $progs; do ls "$d"/app*.c.o; done) $([ -f "$out/programs.gen.o" ] && echo "$out/programs.gen.o") "$out"/rt_*.o "$out/imports.gen.o" "$out/recipe.gen.o" $AUDIO_LIBS -o "$out/app.wasm" -mllvm -wasm-enable-sjlj -lsetjmp \
-  -Wl,--import-memory,--shared-memory,--initial-memory=67108864,--max-memory=4294967296,--export=wasi_thread_start,--export=rt_last_pc,--export=rt_pc_ring,$LAYOUT \
+  -Wl,--import-memory,--shared-memory,--initial-memory=67108864,--max-memory=$MAX_MEMORY,--export=wasi_thread_start,--export=rt_last_pc,--export=rt_pc_ring,$LAYOUT \
   -Wl,--export=__heap_base $SIDE_LINK

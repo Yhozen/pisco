@@ -707,6 +707,17 @@ state desktop apps already read (`rt/input.c`), so sessions play on the console 
 given the events the console build gave Doom, plays the same game, probe line for probe line. [input.md](input.md)
 has the table, the fixes and what is still missing.
 
+### 3.39 Memory past 4 GiB, as wasm64 (2026-12-06)
+
+The wasm64 build of §3.2 had gone when the runtime moved to wasi-libc (§3.3), which is wasm32 only. MEM0 brings it
+back for 64-bit Windows apps: wasi-libc and compiler-rt's builtins built for wasm64 here (`tools/setup-toolchain.sh
+wasm64`, a port of about 60 lines of edits), hosts that give such a module a 64-bit memory, and `WIDTH=wasm64` in
+`tools/build-app.sh`. `fixtures/memory64` writes and checks 3.9 to 12 GiB sparsely (patterns across the 4 GiB
+line, SSE and atomics above it, 4 threads, a list over the whole region) and prints what it prints under Wine, in
+about 300 MiB resident. On the way: `rt_valloc` zeroed every region with `memset` (8 GiB resident for an 8 GiB
+VirtualAlloc), and `lock cmpxchg16b` was not lifted for desktop apps at all. [memory.md](memory.md#memory-past-4-gib-mem0-2026-12-06)
+has the numbers.
+
 ## 4. Roadblocks
 
 ### Resolved

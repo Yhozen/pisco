@@ -8,6 +8,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include "cpu.h"
+// (wasi-libc declares these only for _GNU_SOURCE; undeclared, a call returns an int, which a wasm64 build's linker
+// finds does not match libc's and turns into a trap)
+char *strcasestr(const char *haystack, const char *needle);
+size_t malloc_usable_size(void *p);
 
 #define HOST(name) __attribute__((import_module("host"), import_name(name)))
 HOST("fault") __attribute__((noreturn)) void host_fault(u32 kind, u64 addr);

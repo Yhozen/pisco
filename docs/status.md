@@ -145,6 +145,9 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   functions the base does not answer, `D3D11CreateDevice` among them; under Wine on llvmpipe the samples draw on
   Direct3D 11 from the release's precompiled shaders. Next: EZ1 (started in Node), with Direct3D 11 (DX) and DXBC
   shaders (SH) beside it.
+- **Memory past 4 GiB** ([memory.md](memory.md#memory-past-4-gib-mem0-2026-12-06)): a 64-bit app can be built as
+  wasm64 (`WIDTH=wasm64`); `fixtures/memory64` checks up to 12 GiB in Node and prints what it prints under Wine
+  (MEM0). Next: the same in Chrome (MEM1), `VirtualAlloc`'s reserve and decommit (MEM2).
 
 ## Windows x86
 

@@ -12,6 +12,15 @@ WASI functions below (`wasi_snapshot_preview1`) and the `host` functions below, 
 `rt_last_pc` and `__heap_base`. A program in a module of its own (a side module, `dylink.0`) imports the first
 module's functions, memory and table ([web/side.mjs](../../web/side.mjs)).
 
+A module built for wasm64 (`tools/build-app.sh` with `WIDTH=wasm64`, a 64-bit Windows app on `windows-x64` only;
+[docs/memory.md](../memory.md)) imports a 64-bit `env.memory` instead (Memory64: shared, up to 16 GiB, the JS API's
+cap). A host knows it from the import's limits in the module (their flag 4) and gives it a memory of that type
+([web/memory64.mjs](../../web/memory64.mjs)). In such a module every pointer and size the WASI functions and the
+`host` functions take is an i64, a WASI `iovec` is two u64s (address, length), `args_get`'s and
+`environ_get`'s arrays are of u64s, and a size a WASI function writes back (`args_sizes_get`, `fd_write`'s count,
+`poll_oneoff`'s) is a u64; `wasi_thread_start` takes its start argument as an i64. The other arguments are as
+listed below.
+
 ## `host` functions
 
 39 functions, by the runtime that imports them (a module imports only its base's).
