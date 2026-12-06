@@ -174,7 +174,9 @@ The GPU, sound and input go through rings in the module's memory, which a host r
 the GPU ring ([rt/gpu_ring.h](../../rt/gpu_ring.h), its records [rt/d3d12_cmd.h](../../rt/d3d12_cmd.h); the host's back
 end [web/gpu/](../../web/gpu/)), the mixer's ring ([rt/mixer.h](../../rt/mixer.h)) and the input block
 ([rt/input.h](../../rt/input.h)); a machine's console and network rings (\`ConsoleRing\`, \`NetRing\`:
-[rt/microvm-x64/machine.h](../../rt/microvm-x64/machine.h)). Their layouts are those headers' and are version 0 too.
+[rt/microvm-x64/machine.h](../../rt/microvm-x64/machine.h)). Their layouts are those headers' and are version 0 too. A guest address in a GPU record is two words, lo and hi; a host reads it as
+\`GP()\` does: in a 32-bit memory the low 32 bits, in a 64-bit one all of it (the high words were added after version 0's
+records, at their ends: a record without one has 0 there).
 
 ## \`SW_*\` variables
 

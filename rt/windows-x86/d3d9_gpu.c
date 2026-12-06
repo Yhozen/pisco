@@ -211,8 +211,8 @@ int d3d9_gpu_read(Surface9 *s, u8 *dst, u32 pitch) {
     id = t->gpu_id;
   } else id = s->gpu_id;
   if (!id || !dxgi_of(s->desc.format)) return 0;
-  u32 w[7] = {id, s->o.container ? s->level : 0, layer, s->desc.width, s->desc.height, pitch, (u32)(uptr)dst};
-  rec(GPU_R_READ_TEXTURE, w, 7); rt_gpu_drain(); stat.readbacks++;
+  u32 w[8] = {id, s->o.container ? s->level : 0, layer, s->desc.width, s->desc.height, pitch, (u32)(uptr)dst, 0};
+  rec(GPU_R_READ_TEXTURE, w, 8); rt_gpu_drain(); stat.readbacks++;
   return 1;
 }
 
