@@ -144,8 +144,8 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   Direct3D 11. Census and oracle done (EZ0): MeshRenderSample is 4.7 million lifted instructions and needs 211
   functions the base does not answer, `D3D11CreateDevice` among them; under Wine on llvmpipe the samples draw on
   Direct3D 11 from the release's precompiled shaders. Its shaders translate to WGSL (SH0): 183 of the 185
-  different ones, the other two geometry shaders. Next: EZ1 (started in Node), with Direct3D 11 (DX) beside it, and
-  SH1 (the image carries its shaders).
+  different ones, the other two geometry shaders. The image carries them, translated at build time from a recipe's
+  `[shaders] translate` (SH1). Next: EZ1 (started in Node), with Direct3D 11 (DX) beside it.
 
 ## Windows x86
 
