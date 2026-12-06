@@ -57,6 +57,31 @@ take about 30 CPU-minutes to build. The lifter did not finish `d3dcompiler_47.dl
 switch's bound taken from another value's compare); since LF0 it lifts in 13 seconds, 2.3 million instructions. It
 stays `builtin` in the recipes (shaders come from the cache).
 
+MeshRenderSample stopped in Node at `indirect call or jump to 0x12822282, which is no lifted function`: a case of a
+switch in `ezRendererDX11.dll` whose table the lifter had not found. LF1 counted every `jmp reg` left in the 18
+modules it loads, each lifted on its own (`LIFTER_LIST_JMP=1` lists them):
+
+| Module | Before LF1 | After | | Module | Before LF1 | After |
+|---|---|---|---|---|---|---|
+| MeshRenderSample.exe | 1 | 1 | | Lua | 16 | 5 |
+| vcruntime140 | 5 | 5 | | ezTexture | 53 | 1 |
+| vcruntime140_1 | 4 | 4 | | stb | 36 | 1 |
+| msvcp140 | 4 | 4 | | ezRendererFoundation | 1 | 1 |
+| ezFoundation | 15 | 9 | | ezRendererCore | 1 | 1 |
+| TracyClient | 4 | 1 | | ozz | 3 | 3 |
+| zlib | 8 | 1 | | ezRendererDX11 | 5 | 3 |
+| zstd | 21 | 20 | | ezShaderCompilerHLSL | 1 | 1 |
+| enet | 1 | 1 | | ezCore | 2 | 2 |
+
+181 before, 64 after (a jump counts once in each function that holds it); the tables recovered went from 608 to
+743. The 117 were switches in three forms: an index table whose address names the image base as its index register
+(`movzx eax,byte [rax+r13+itab]`, the one that stopped the run), a function in chunks whose chunk with the `jmp` has
+neither the compare nor the `lea` of the image base, and a compare on a path decoded after the jump (zlib's
+inflate). The 64 left are no switches: tail calls through a pointer after the epilogue (`pop rbx; jmp rax`, most of
+zstd's), Control Flow Guard's dispatch (`jmp rax` alone), the C runtime's `memcpy` and `longjmp` thunks. One table
+in ezFoundation had been found with 2 of its cases (read while its entries looked like code, in a chunk without the
+bound); it has all of them now. The lifted C of the 10 modules where no switch changed is byte for byte what it was.
+
 ### What they import
 
 `pisco census` of each program with its recipe (the plugins lifted with it, `[code] load`), against
@@ -165,6 +190,7 @@ Five lines of pull requests, each off `main`, each with its own gate. Only the E
 | | MEM3 | a high-heap mode: the guest's heap placed above 4 GiB in a wasm64 build | Doom's and then Asteroids' sessions unchanged | |
 | **AU** | AU0 | WASAPI's shared mode on `rt/mixer.c` | a tone fixture against Wine's recording | |
 | **LF** | LF0 | the lifter: the FMA crash OpenMW's FFmpeg found (`avx.rs`), `d3dcompiler_47.dll`'s time, `vpmaskmovd` and the other AVX2 moves | the three crash cases lift; ezEngine's modules lift with no new traps | |
+| | LF1 | the lifter: MSVC's switches (index tables of bytes or words, the image base as the address's index, functions in chunks, a compare on a path decoded late); `LIFTER_LIST_JMP` | `fixtures/switch` in Node; every switch in MeshRenderSample's modules recovered (done: [above](#the-samples)) | |
 
 Later, not planned in detail yet: Monster Attack (a separate repository with a 51 MB release zip, MIT), PacMan
 and RTS, the samples' shaders compiled at run time (Microsoft's `d3dcompiler_47.dll` lifted), and Skyrim Special
