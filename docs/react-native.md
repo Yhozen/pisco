@@ -90,5 +90,10 @@ they put the first frame at 1030 to 1070 ms. A React Native app starts no thread
 collector), so its image's pool is 2 workers (`web/image.mjs`). Starting the app's worker before the 32 was no better:
 the pool then slowed the module (its first frame 650 ms after its start).
 
-Not measured yet: a phone, a real GPU, and the counter against React Native on Android (no oracle: its frames are
-checked against the ones first recorded, `recipes/expo-counter/traces/frames.txt`).
+Played by hand on a real GPU (2026-12-06): in Chrome on an Apple silicon Mac (macOS 26.6), served from that Mac by
+`tools/serve.mjs` as `tools/web-export.mjs` wrote it, the counter draws and counts clicks. Through a free tunnel
+(localhost.run) it did not start: the tunnel slowed the bundle's 1.5 MB for about 4 minutes, the worker's synchronous
+request for it failed, and the app ended with exit 123.
+
+Not measured yet: a phone, and the counter against React Native on Android (no oracle: its frames are checked
+against the ones first recorded, `recipes/expo-counter/traces/frames.txt`).
