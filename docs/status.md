@@ -153,6 +153,10 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   deferred contexts answer `E_NOTIMPL`. Its shaders translate to WGSL (SH0): 183 of the 185 different ones, the
   other two geometry shaders. The image carries them, translated at build time from a recipe's
   `[shaders] translate` (SH1).
+- **WASAPI** (AU0, [ezengine.md](ezengine.md#sound)): Windows Core Audio's shared mode on the runtime's mixer, for
+  FMOD Studio and miniaudio, which ezEngine's samples play through. `fixtures/wasapi` (two tones, polled and
+  event-driven) prints Wine's 73 lines in Node, strict, on the virtual and the host's clock, and its sound is the
+  same samples on every run (`tests/run.sh wasapi`).
 
 ## Windows x86
 
