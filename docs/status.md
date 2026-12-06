@@ -409,8 +409,11 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   folder in the page's launcher (Debian's amd64 Galculator and GTK 3 demo, Sublime Text's own x64 build). The
   interpreter goes on with the next block itself and takes a short way for long-mode memory operands: gtk3-demo's start
   8.5 s to 7.4 s in Node (arm64: 3.9 to 4.7 s), the calculator's window 12.3 s to 10.8 s after a click in the page.
-- **Next**: the decoded tier's dispatch and block decodes, the remaining generic ops; `tools/x64` and `tests/run.sh x64`
-  on the new base; translations kept across starts.
+  A second pass (upstream's `main` merged, randomisation off, ops for the commonest generic instructions, jumps inside
+  a block, a block table and op arena of 16 MiB per CPU), measured again on a faster day: later starts 5.91 s to 4.27 s
+  in Node, the first of a boot 6.28 s to 5.01 s; the calculator's window 7.2 s to 5.2 s after a click.
+- **Next**: compiled code's calls out for the new ops, chains of blocks that end at compiled ones, the first start
+  after a boot; `tools/x64` and `tests/run.sh x64` on the new base; translations kept across starts.
 
 ## Known limits
 
