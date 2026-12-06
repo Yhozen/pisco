@@ -1,0 +1,5 @@
+copy: round 0 fence 2
+copy: round 0: 16384 words as written, sum f35de000
+copy: round 1 fence 4
+copy: round 1: 16384 words as written, sum ee5de000
+copy: done
