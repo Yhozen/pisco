@@ -25,7 +25,8 @@
 // ---- ring records ----
 #define GPU_R_WRAP 0
 // id, dimension (0 buffer, 2 tex2d, 3 tex3d, 1 tex1d), format, width lo, width hi, height, depth or array size,
-// mip levels, sample count, flags, heap type, guest backing (0: none), gpu va lo, gpu va hi.
+// mip levels, sample count, flags, heap type, guest backing lo (0: none), gpu va lo, gpu va hi, guest backing hi
+// (past 4 GiB in wasm64; a console's tagged address keeps its low half only).
 // A buffer with backing: guest memory holds its bytes (the GPU's copy is uploaded before work reads it and
 // read back after work writes it). A texture with backing: its texels sit in guest memory in the app
 // layout (subresources one after another, as GetCopyableFootprints places them) and the GPU follows them.

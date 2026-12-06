@@ -117,9 +117,11 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
     while (lo < hi) { const m = (lo + hi) >> 1; if (vas[m][0] <= va) lo = m + 1; else hi = m; }
     const e = vas[lo - 1]; return e && va < e[1] ? { r: e[2], offset: va - e[0] } : null;
   };
-  // an address in guest memory (untagged, or in the console's GPU-visible region), not a PC GPU-only buffer's
-  const isGuest = (va) => { const hi = Math.floor(va / 4294967296); return hi === 0 || (hi >= 4 && hi < 8); };
-  const guestBytes = (a, n) => { g.refresh(); return new Uint8Array(g.buf, a >>> 0, n); };
+  // a guest address: below 4 GiB, a console's tagged one (4 GiB windows 4..7: its low half is the address), or in a
+  // wasm64 memory anywhere in it (its addresses go past 4 GiB, and it has no tags)
+  const isGuest = (va) => { const hi = Math.floor(va / 4294967296); return hi === 0 || (hi >= 4 && hi < 8) || va < g.buf.byteLength; };
+  const guestAt = (a) => (a < g.buf.byteLength ? a : a % 4294967296);
+  const guestBytes = (a, n) => { g.refresh(); return new Uint8Array(g.buf, guestAt(a), n); };
   let writeShared = true; // writeBuffer / writeTexture straight from shared memory, until the browser refuses
   const writeBuf = (buf, off, src) => {
     if (writeShared) { try { device.queue.writeBuffer(buf, off, src); return; } catch (e) { writeShared = false; log(`gpu: writeBuffer from shared memory refused (${e.message}): copying`); } }
@@ -128,8 +130,8 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
 
   // ---- resources ----
   function createResource(w) {
-    const [id, dim, fmt, wlo, whi, height, depth, mips, samples, flags, heap, backing, valo, vahi] = w;
-    const r = { id, dim, dxgi: fmt, format: FORMATS[fmt], width: u64(wlo, whi), height, depth, mips, samples, flags, heap, backing, va: u64(valo, vahi), views: new Map() };
+    const [id, dim, fmt, wlo, whi, height, depth, mips, samples, flags, heap, blo, valo, vahi, bhi = 0] = w;
+    const r = { id, dim, dxgi: fmt, format: FORMATS[fmt], width: u64(wlo, whi), height, depth, mips, samples, flags, heap, backing: u64(blo, bhi), va: u64(valo, vahi), views: new Map() };
     if (dim === 0) {
       r.size = r.width;
       const usage = GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST | GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX | GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT;
@@ -166,7 +168,7 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
   const descriptor = (a) => { g.refresh(); return g.u32.slice(a >>> 2, (a >>> 2) + 8); };
   const viewFormat = (r, dxgi) => { const f = dxgi ? FORMATS[dxgi] : r.format; return f && (f === r.format || SRGB[r.format] === f) ? f : r.format; };
   // a texture in app memory: uploaded again when its bytes changed (no write protection in wasm: a hash)
-  const hashGuest = (a, n) => { g.refresh(); const w = new Uint32Array(g.buf, a >>> 0, n >>> 2); let h = 2166136261; for (let i = 0; i < w.length; i++) h = Math.imul(h ^ w[i], 16777619); return h >>> 0; };
+  const hashGuest = (a, n) => { g.refresh(); const w = new Uint32Array(g.buf, guestAt(a), n >>> 2); let h = 2166136261; for (let i = 0; i < w.length; i++) h = Math.imul(h ^ w[i], 16777619); return h >>> 0; };
   const syncTitleTexture = (r) => {
     if (!r?.app) return;
     const h = hashGuest(r.backing, r.app.size); if (h === r.hash) return;
@@ -459,7 +461,7 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
       if (staging) {
         await staging.mapAsync(GPUMapMode.READ); stats.readbacks++;
         const src = new Uint8Array(staging.getMappedRange()); g.refresh();
-        for (const [r, a, s, to] of back) if (r.backing) new Uint8Array(g.buf, (r.backing >>> 0) + a, s).set(src.subarray(to, to + s));
+        for (const [r, a, s, to] of back) if (r.backing) new Uint8Array(g.buf, r.backing + a, s).set(src.subarray(to, to + s));
         if (qAt >= 0) {
           const counts = new BigUint64Array(src.buffer.slice(qAt, qAt + 8 * qn));
           for (const [q, keys] of drawQueries) for (const k of keys) sums.set(k, (sums.get(k) ?? 0n) + counts[q]);
@@ -469,7 +471,7 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
       // ResolveQueryData: the sums so far, into the destination's guest memory
       for (const v of resolves) {
         const r = res.get(v.dst); if (!r?.backing) continue; g.refresh();
-        for (let i = 0; i < v.count; i++) { let x = sums.get(`${v.heap}/${v.first + i}`) ?? 0n; if (v.type === 1 && x) x = 1n; g.dv.setBigUint64((r.backing >>> 0) + v.offset + 8 * i, x, true); }
+        for (let i = 0; i < v.count; i++) { let x = sums.get(`${v.heap}/${v.first + i}`) ?? 0n; if (v.type === 1 && x) x = 1n; g.dv.setBigUint64(r.backing + v.offset + 8 * i, x, true); }
       }
       begin();
     };
