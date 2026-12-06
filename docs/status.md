@@ -143,8 +143,9 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
 - **ezEngine 26.9** ([ezengine.md](ezengine.md)), the reference engine before Skyrim: its release's samples on
   Direct3D 11. Census and oracle done (EZ0): MeshRenderSample is 4.7 million lifted instructions and needs 211
   functions the base does not answer, `D3D11CreateDevice` among them; under Wine on llvmpipe the samples draw on
-  Direct3D 11 from the release's precompiled shaders. Next: EZ1 (started in Node), with Direct3D 11 (DX) and DXBC
-  shaders (SH) beside it.
+  Direct3D 11 from the release's precompiled shaders. EZ1: MeshRenderSample runs in Node, strict, through
+  Tracy's start and ezFoundation's first lines, to its reservation of the address space below 4 GiB, which a
+  wasm32 build cannot give it; it is built as wasm64 next. Direct3D 11 (DX) and DXBC shaders (SH) beside it.
 
 ## Windows x86
 
