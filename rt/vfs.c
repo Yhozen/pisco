@@ -86,9 +86,24 @@ int vfs_path(const char *in, char *out, size_t cap) {
     tmp[n] = 0;
     s = e;
   }
+  // a Windows app from an image (SW_EXE, its exe's path on C:): its folder there is the title's folder, by either name
+  const char *td = vfs_title_dir();
+  if (td && !strncmp(tmp, "c/", 2)) { size_t tl = strlen(td); if (!strncmp(tmp + 2, td, tl) && (!tmp[2 + tl] || tmp[2 + tl] == '/')) { memmove(tmp + 4, tmp + 2 + tl, n - 2 - tl + 1); memcpy(tmp, "game", 4); n = n - 2 - tl + 4; } }
   if (n >= cap) return 0;
   memcpy(out, tmp, n + 1);
   return 1;
+}
+// The folder of a Windows app's exe on C: (SW_EXE 'C:\ezEngine\Bin\x.exe' -> "ezengine/bin"), or 0: lower case, as vfs_path's
+const char *vfs_title_dir(void) {
+  static char dir[512]; static int done;
+  if (!done) {
+    const char *e = getenv("SW_EXE"); const char *slash = e ? strrchr(e, '\\') : 0;
+    if (e && (e[0] == 'C' || e[0] == 'c') && e[1] == ':' && e[2] == '\\' && slash > e + 2 && (size_t)(slash - e) < sizeof dir) {
+      size_t k = 0; for (const char *q = e + 3; q < slash; q++) dir[k++] = *q == '\\' ? '/' : (char)tolower((u8)*q); dir[k] = 0;
+    }
+    done = 1;
+  }
+  return dir[0] ? dir : 0;
 }
 static const char *static_mount(const char *d) {
   static char names[26][4];

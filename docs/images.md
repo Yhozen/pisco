@@ -131,8 +131,8 @@ layout` checks that no other list exists and that every file is in a base):
 
 | Base | Runtime | Sources | Apps (recipes) |
 |---|---|---|---|
-| `base/windows-x86:1` | Windows x86 | `rt/*.c`, `rt/windows-x86/*.c` | hello32, Narbacular Drop |
-| `base/windows-x64:1` | Windows x64 | `rt/*.c`, `rt/gdk/*.c`, `rt/windows-x64/*.c` | hello64, SimpleTriangleDesktop, SimplePBR (folders the user built), Desire (a zip) |
+| `base/windows-x86:1` | Windows x86 | `rt/*.c`, `rt/windows/*.c`, `rt/windows-x86/*.c` | hello32, Narbacular Drop |
+| `base/windows-x64:1` | Windows x64 | `rt/*.c`, `rt/windows/*.c`, `rt/gdk/*.c`, `rt/windows-x64/*.c` | hello64, SimpleTriangleDesktop, SimplePBR (folders the user built), Desire (a zip) |
 | `base/xbox-series:1` | Xbox Series | `rt/*.c`, `rt/gdk/*.c`, `rt/xbox-series/*.c` | Doom (`out/doom/game`, built by tests/gfx/doom.sh) |
 
 What a base promises its apps (`platform`, `stability`, `provides`, `[cpu]`, `[registry]`, `[files]`, each
@@ -451,7 +451,10 @@ manifest digest is the last line on stdout):
 3. **lifting**: the lifter and clang on the lifted C, once per **lift key**: the sha256 of the images the lifter
    reads (the exe and every shipped DLL that is not `builtin`), the lifter (its version and a hash of its sources
    and `Cargo.lock`; `pisco` builds it first), `rt/cpu.h` and `rt/modules.h`, the lifter's options, clang's version and
-   the recipe's `opt`. `<cache>/lift/<key>/` holds the C and the objects;
+   the recipe's `opt`. `<cache>/lift/<key>/` holds the C and the objects. A build that stops while it compiles
+   (Ctrl-C, clang killed when memory runs out) leaves its lifted C and the objects it finished; the next build of the
+   same key takes them up and compiles only the rest. ezEngine's MeshRenderSample is 8 files of 25 MB of C, about 8
+   minutes each: one failed file used to cost all 40 minutes again;
 4. **the runtime**: each source compiled once per key: its own bytes, every header, table, included source and
    font under `rt/`, the flags and clang's version (`<cache>/rt/<key>.o`); the import table
    (`tools/gen-imports.sh`, which `tools/build-app.sh` uses too) and the CPU features are compiled once per content;
