@@ -279,7 +279,7 @@
         const p = n.props;
         if (p.opacity !== undefined) a *= p.opacity;
         if (p.backgroundColor !== undefined && p.backgroundColor !== 0) ops.push(['rect', x, y, l[2], l[3], p.backgroundColor | 0, p.borderRadius || 0, a]);
-        if (p.borderWidth > 0 && p.borderColor !== undefined) ops.push(['border', x, y, l[2], l[3], p.borderColor | 0, p.borderRadius || 0, p.borderWidth, a]);
+        if (p.borderWidth > 0) ops.push(['border', x, y, l[2], l[3], (p.borderColor ?? 0xff000000) | 0, p.borderRadius || 0, p.borderWidth, a]);
         if (t.text && t.text.string) {
           const s = t.text, pad = t.pad || [0, 0, 0, 0];
           ops.push(['text', x + pad[0], y + pad[1], l[2] - pad[0] - pad[2], l[3] - pad[1] - pad[3], s.string, s.fontSize, String(s.fontWeight || '400'), s.color | 0, s.textAlign || 'auto', s.lineHeight || 0, a]);

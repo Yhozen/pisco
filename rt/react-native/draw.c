@@ -123,11 +123,13 @@ void rn_text_measure(const char *s, uint32_t n, float size, int bold, float max_
   *w = ceilf(mw); *h = ceilf((float)k * (line_height > 0 ? line_height : natural_line(em)));
 }
 
-// one glyph's coverage at a size in pixels and a quarter-pixel offset, kept once drawn
+// one glyph's coverage at a size in pixels and a quarter-pixel offset, kept once drawn; the table is emptied when
+// three quarters full (many characters, or many sizes), so that a probe always ends at a free slot
 typedef struct { u32 cp, size4, shift; int x0, y0, w, h; unsigned char *bits; } Glyph;
-static Glyph cache[2048];
+static Glyph cache[2048]; static u32 cached;
 static Glyph *glyph(u32 cp, float px, float shift) {
   u32 size4 = (u32)(px * 4.f + .5f), sh = (u32)(shift * 4.f) & 3;
+  if (cached >= 1536) { for (u32 i = 0; i < 2048; i++) free(cache[i].bits); memset(cache, 0, sizeof cache); cached = 0; }
   u32 hsh = (cp * 2654435761u ^ size4 * 40503u ^ sh) & 2047;
   for (u32 probe = 0; probe < 2048; probe++, hsh = (hsh + 1) & 2047) {
     Glyph *g = &cache[hsh];
@@ -138,6 +140,7 @@ static Glyph *glyph(u32 cp, float px, float shift) {
       int w = x1 - x0, h = y1 - y0; if (w < 0) w = 0; if (h < 0) h = 0;
       g->bits = calloc(1, (size_t)(w * h) + 1);
       if (w && h) stbtt_MakeCodepointBitmapSubpixel(&font, g->bits, w, h, w, sc, sc, (float)sh / 4.f, 0, (int)cp);
+      cached++;
       g->cp = cp; g->size4 = size4; g->shift = sh; g->x0 = x0; g->y0 = y0; g->w = w; g->h = h;
       return g;
     }

@@ -119,7 +119,7 @@ void style(jsi::Runtime &rt, YGNodeRef n, const std::string &k, const jsi::Value
   } else if (k.rfind("padding", 0) == 0) {
     YGEdge e = edge_of(k.substr(7)); kind = length(rt, v, f);
     if (kind == Num) YGNodeStyleSetPadding(n, e, f); else if (kind == Pct) YGNodeStyleSetPaddingPercent(n, e, f);
-  } else if (k.rfind("border", 0) == 0 && k.size() > 11 && k.compare(k.size() - 5, 5, "Width") == 0 && v.isNumber()) {
+  } else if (k.rfind("border", 0) == 0 && k.size() >= 11 && k.compare(k.size() - 5, 5, "Width") == 0 && v.isNumber()) {
     YGNodeStyleSetBorder(n, edge_of(k.substr(6, k.size() - 11)), (float)v.getNumber());
   } else if (k == "top" || k == "left" || k == "right" || k == "bottom" || k == "start" || k == "end") {
     std::string e = k; e[0] = (char)(e[0] - 32); kind = length(rt, v, f);
