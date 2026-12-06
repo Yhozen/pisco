@@ -42,6 +42,17 @@ x86_64-linux = { url = "https://github.com/mstorsjo/llvm-mingw/releases/download
 version = "1.2.5"
 source = { url = "https://musl.libc.org/releases/musl-1.2.5.tar.gz", sha256 = "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4", dir = "musl-1.2.5" }
 
+# the React Native runtime's engine and layout (base/react-native, docs/react-native.md): built from their sources
+# (tools/setup-toolchain.sh hermes, tools/hermes/build.sh), Hermes's compiler for this machine and its VM for WebAssembly.
+# Hermes 1.0.0 is the release React Native 0.88 ships (bytecode version 99)
+[hermes]
+version = "260318099.0.5"
+source = { url = "https://github.com/facebook/hermes/archive/refs/tags/hermes-v260318099.0.5.tar.gz", sha256 = "3b40de638bb564005618d2fdadb8c0772358fc132fbf506060275fb3cb8891e3", dir = "hermes-hermes-v260318099.0.5" }
+
+[yoga]
+version = "3.2.1"
+source = { url = "https://github.com/facebook/yoga/archive/refs/tags/v3.2.1.tar.gz", sha256 = "86b399ac31fd820d8ffa823c3fae31bb690b6fc45301b2a8a966c09b5a088b55", dir = "yoga-3.2.1" }
+
 # the Linux kernel's headers, as Alpine 3.20 packages them, and libdrm's (an .apk is a gzipped tar)
 [linux-headers]
 version = "6.6-r0"

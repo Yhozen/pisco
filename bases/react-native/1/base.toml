@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# base/react-native:1, what a React Native app is built FROM (docs/react-native.md): no machine and nothing lifted.
+# The app is its JavaScript, as Hermes's bytecode (the bundle `expo export` or React Native's Gradle build writes into
+# an APK's assets); the runtime runs it on Hermes's VM compiled to WebAssembly, and is React Native's native side for
+# it (rt/react-native/: Fabric's UI manager and the native modules in env.js, layout by Yoga, the views and texts drawn
+# on the CPU into a frame on the GPU ring, the touches from the hosts' input ring). The module is the same for every
+# app of the base. Hermes, JSI and Yoga: tools/setup-toolchain.sh hermes.
+name = "base/react-native"
+version = 1
+platform = "react-native"
+stability = "experimental"
+architecture = "wasm"   # as OCI names it: the app's code is no machine's
+os = "react-native"
+
+[impl]
+sources = ["rt/builtins.c", "rt/core.c", "rt/clock.c", "rt/gpu_ring.c", "rt/react-native/*.c", "rt/react-native/main.cpp"]
+opt = "-O2"

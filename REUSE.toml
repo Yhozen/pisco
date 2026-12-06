@@ -74,3 +74,9 @@ path = "tools/x64/patches/**"
 precedence = "override"
 SPDX-FileCopyrightText = ["2026 unkernel contributors (https://github.com/pithings/unkernel)", "2026 Jeremy Su (https://github.com/JeremySu0818/unkernel)", "2026 PISCO contributors"]
 SPDX-License-Identifier = "GPL-2.0-or-later"
+
+[[annotations]]
+path = "tools/hermes/wasi.patch"
+precedence = "override"
+SPDX-FileCopyrightText = ["Meta Platforms, Inc. and affiliates", "2026 PISCO contributors"]
+SPDX-License-Identifier = "MIT"

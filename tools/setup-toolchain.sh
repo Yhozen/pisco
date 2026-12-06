@@ -29,6 +29,9 @@
 #   kernel  says which of the tools a kernel build needs are missing (gcc, make, flex, bison, bc, libelf's headers:
 #          system packages, so nothing is fetched)            tools/build-linux.sh
 #   qemu   says whether QEMU is there (a system package too)  tools/oracle-qemu: the Linux app's oracle
+#   hermes  Hermes hermes-v260318099.0.5 (its compiler for this machine, its VM for WebAssembly), JSI and Yoga 3.2.1, built from their
+#          sources in ~/tools/hermes-<version> (tools/hermes/build.sh; needs cmake, ninja and a C++ compiler; about
+#          20 minutes)                                     pisco build of a React Native app (base/react-native)
 #   bun    Bun 1.4.5 for this machine in ~/tools/bun-1.4.5-<os-cpu>, and its licence notice  tools/build-host.sh: the
 #          experimental run host
 #   bun-all  Bun 1.4.5 for each of the four machines a release is for   tools/build-host.sh, cross-compiling them on one
@@ -70,6 +73,12 @@ for step in ${*:-wasi mingw rust naga dxil wine dxc upx reuse stella atari800 in
     mkdir "$tmp/h" "$tmp/d"; tar -xzf "$tmp/h.apk" -C "$tmp/h" usr/include 2> /dev/null; tar -xzf "$tmp/d.apk" -C "$tmp/d" usr/include/libdrm 2> /dev/null   # (an .apk is a gzipped tar)
     rm -rf "$T/$HEADERS"; mkdir -p "$T/$HEADERS"; mv "$tmp/h/usr/include" "$T/$HEADERS/include"; mv "$tmp/d/usr/include/libdrm" "$T/$HEADERS/include/drm"; rm -rf "$tmp"
   fi ;;
+  hermes)
+    v=$(lock hermes version)
+    if [ -f "$T/hermes-$v/lib/libhermesvmlean_a.a" ]; then echo "have $T/hermes-$v"; else
+      tmp=$(mktemp -d "$T/.fetch.XXXXXX"); fetch hermes source "$tmp/hermes.tar.gz"; fetch yoga source "$tmp/yoga.tar.gz"
+      WASI_SDK=${WASI_SDK:-$T/$(lock wasi-sdk "$HOST" dir)} "$root/tools/hermes/build.sh" "$tmp/hermes.tar.gz" "$tmp/yoga.tar.gz" "$T/hermes-$v"; rm -rf "$tmp"
+    fi ;;
   musl)
     # for the baseline x86-64 the runtime's virtual CPU is (rt/linux-x64/), whatever gcc defaults to (Ubuntu 26.04's
     # amd64v3 gcc emits AVX2 and MOVBE): musl itself, and musl-gcc's default for what it compiles
