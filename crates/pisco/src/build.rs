@@ -677,8 +677,10 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     }
     let (tree, tree_files) = game.digest();
     lock(&r, &tree, tree_files, o.lock)?;
+    // [shaders]: the app's own shader bytecode, translated (a layer with the warm-up's, below)
+    let translated = translate_shaders(root, &r, &ex, &cache)?;
     if o.files_only {
-        say(&format!("{}: its files, {tree_files}, tree sha256:{tree}{} (--files-only: nothing compiled)", r.name, if r.dir.join("recipe.lock").is_file() { ", the lock's" } else { "" }));
+        say(&format!("{}: its files, {tree_files}, tree sha256:{tree}{} (--files-only: nothing compiled{})", r.name, if r.dir.join("recipe.lock").is_file() { ", the lock's" } else { "" }, if translated.is_some() { ", its shaders translated" } else { "" }));
         if crate::events::json() { crate::events::emit(json!({ "event": "built", "app": r.name, "tree": format!("sha256:{tree}"), "files": tree_files, "seconds": (start.elapsed().as_secs_f64() * 10.0).round() / 10.0 })); }
         else { println!("sha256:{tree}"); }
         return Ok(());
@@ -929,13 +931,16 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     }
     Ok(man.digest.clone())
     };
+    let folder = exe_guest.rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default();
+    let translated = translated.map(|d| shader_tree(&d, &folder)).transpose()?;
     let digest = match &r.shaders {
-        None => { let d = write(None)?; pack.done(); d }
+        None => { let d = write(translated.as_ref())?; pack.done(); d }
         Some(sh) => {
-            let first = write(None)?;
+            let first = write(translated.as_ref())?;
             pack.done();
             let s = crate::events::step("shaders", json!({}));
-            let tree = shaders_layer(root, &r, sh, &out, &first, &ex.app_guest, &cache)?;
+            let mut tree = shaders_layer(root, &r, sh, &out, &first, &folder, &cache)?;
+            if let Some(t) = translated { for (k, v) in t.entries { tree.entries.entry(k).or_insert(v); } }
             s.done();
             let pack = crate::events::step("pack", json!({}));
             let d = write(Some(&tree))?;
@@ -1066,10 +1071,52 @@ fn react_native(root: &Path, r: &Recipe, base: &Base, t: &Tools, cache: &Path, o
     Ok(())
 }
 
+/// [shaders] translate: the app's files below each place it names (an engine's shader cache), every shader container
+/// in them translated by tools/shader-prep.mjs (DXBC by tools/dxbc-wgsl, DXIL by dxil2spv and naga) into
+/// <cache>/shaders/files-<key>/shaders, once per set of files and version of the tools: that folder, or None
+fn translate_shaders(root: &Path, r: &Recipe, ex: &Extracted, cache: &Path) -> R<Option<PathBuf>> {
+    if r.translate.is_empty() { return Ok(None); }
+    let mut files: Vec<(&String, &PathBuf)> = Vec::new();
+    for p in &r.translate {
+        let g = recipe::drive_path(p)?.to_ascii_lowercase();
+        let below: Vec<_> = ex.files.iter().filter(|(f, _)| { let f = f.to_ascii_lowercase(); f == g || f.starts_with(&format!("{g}/")) }).collect();
+        if below.is_empty() { return Err(format!("[shaders] translate: {p} is not among the app's files")); }
+        files.extend(below);
+    }
+    files.sort(); files.dedup();
+    let mut key = String::from("shaders.translate\n");
+    for f in ["tools/shader-prep.mjs", "tools/dxbc-wgsl/dxbc2wgsl.mjs", "target/dxil2spv"] { if let Ok(d) = std::fs::read(root.join(f)) { key.push_str(&format!("{f} {}\n", oci::sha256(&d))); } }
+    for (g, h) in &files { key.push_str(&format!("{g} {}\n", oci::sha256(&io(std::fs::read(h), h)?))); }
+    let key = oci::sha256(key.as_bytes());
+    let dir = cache.join("shaders").join(format!("files-{}", &key[..32]));
+    let t = Instant::now();
+    if dir.is_dir() { say(&format!("shaders: {} files' shaders, cached ({})", files.len(), &key[..16])); return Ok(Some(dir.join("shaders"))); }
+    let tmp = tmp_name(&dir); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
+    let o = Command::new("node").arg(root.join("tools/shader-prep.mjs")).args(files.iter().map(|(_, h)| h.as_os_str())).arg("--out").arg(tmp.join("shaders"))
+        .output().map_err(|e| format!("node: {e}"))?;
+    let log = tmp.join("prep.log");
+    io(std::fs::write(&log, [&o.stdout[..], &o.stderr[..]].concat()), &log)?;
+    if !o.status.success() { return Err(format!("[shaders] translate: tools/shader-prep.mjs failed: see {}", log.display())); }
+    let line = String::from_utf8_lossy(&o.stdout).lines().last().unwrap_or("").split(" -> ").next().unwrap_or("").trim_start_matches("shader-prep: ").to_string();
+    publish(&tmp, &dir)?;
+    say(&format!("shaders: {line} ({:.1} s)", t.elapsed().as_secs_f64()));
+    Ok(Some(dir.join("shaders")))
+}
+/// The translated shaders as a layer's files: `shaders/` in the folder of the app's exe, where the GPU back end looks
+fn shader_tree(dir: &Path, folder: &str) -> R<Tree> {
+    let (mut fs, mut ds) = (Vec::new(), Vec::new());
+    if dir.is_dir() { walk(dir, "", &mut fs, &mut ds)?; }
+    let mut tree = Tree::default();
+    let at = |rel: &str| if folder.is_empty() { format!("shaders/{rel}") } else { format!("{folder}/shaders/{rel}") };
+    tree.dir(&at("").trim_end_matches('/').to_string());
+    for (rel, h) in fs { tree.file(&at(&rel), io(std::fs::read(&h), &h)?); }
+    Ok(tree)
+}
+
 /// [warmup]: the image run once in Node (SW_HLSL_CAPTURE: D3DCompile logs each source it has no shader for and
 /// answers with a placeholder; SW_EXIT_FRAMES: the run ends after that many presents), the logged sources compiled
 /// by tools/hlsl-prep.mjs (dxc, then tools/shader-prep.mjs: dxil2spv and naga) into <cache>/shaders/<key>, once per
-/// image and session; returned as a layer: the files under the app's folder, `shaders/`
+/// image and session; returned as a layer: the files under the folder of the app's exe, `shaders/`
 fn shaders_layer(root: &Path, r: &Recipe, sh: &recipe::Shaders, image: &Path, image_digest: &str, app_guest: &str, cache: &Path) -> R<Tree> {
     let session = sh.session.as_ref().map(|s| r.dir.join(s));
     let mut key = format!("image {image_digest}\nframes {}\n", sh.frames);
