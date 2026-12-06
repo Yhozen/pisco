@@ -1,0 +1,13 @@
+memory64: reserve 3.0 GiB (3221225472 bytes)
+  query reserved: +0x0 reserve 0xc0000000 bytes, protect 0x0
+  committed 4 pieces, checksum 662f5c4efc9ec20c
+  query first piece: +0x0 commit 0x100000 bytes, protect 0x4
+  query after it: +0x101000 reserve 0x3feff000 bytes, protect 0x0
+  query last byte: +0xbffff000 commit 0x1000 bytes, protect 0x4
+  query decommitted: +0x40000000 reserve 0x40000000 bytes, protect 0x0
+  query committed again: +0x40000000 commit 0x100000 bytes, protect 0x4
+  query all decommitted: +0x0 reserve 0xc0000000 bytes, protect 0x0
+  queries: checksum cf2fdd91b6843b7d
+  ok
+memory64: stride 1048576 bytes
+memory64: 0 failed

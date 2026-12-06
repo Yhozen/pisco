@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// memory64.exe [--stride=<bytes>|--dense] [<GiB>...]: guest memory past 4 GiB, checked (docs/memory.md). For each size
-// (default 3.9 4 4.1 5 8; tenths of a GiB), one VirtualAlloc'd region:
+// memory64.exe [--stride=<bytes>|--dense] [--reserve=<GiB>] [<GiB>...]: guest memory past 4 GiB, checked
+// (docs/memory.md). --reserve: a reservation committed in pieces (reserve() below). For each size (default 3.9 4 4.1
+// 5 8 unless --reserve is given; tenths of a GiB), one VirtualAlloc'd region:
 //   pattern  a word every <stride> bytes (default 1 MiB; --dense: every 8), each a function of its offset, read back
 //   lines    around every 4 GiB offset in the region: bytes, unaligned 8-byte and 16-byte (SSE) stores across it
 //   sse      aligned and unaligned SSE loads and stores, arithmetic and shuffles at the region's top
@@ -206,15 +207,74 @@ static int one(int tenths) {
   return 1;
 }
 
+// ---- --reserve=<GiB>: a reservation, committed in pieces (sparse), as an engine's own allocator does ----
+// Reserved with MEM_RESERVE alone; 1 MiB committed at every GiB, 128 KiB across every 4 GiB offset and the last 64 KiB,
+// each written and read back; VirtualQuery's state and region size at and between them; a piece decommitted (it is
+// reserved again) and committed again (it is zero); the whole region decommitted (size 0), then released.
+static const char *state_name(DWORD s) { return s == MEM_COMMIT ? "commit" : s == MEM_RESERVE ? "reserve" : s == MEM_FREE ? "free" : "?"; }
+static u64 query(u64 off, u64 *h, const char *what) {   // the state and size from the offset, in the checksum; prints it
+  MEMORY_BASIC_INFORMATION m;
+  if (VirtualQuery(base + off, &m, sizeof m) != sizeof m) { fail("VirtualQuery", off); return 0; }
+  u64 rel = (u64)((u8 *)m.BaseAddress - base);
+  if ((u8 *)m.AllocationBase != base) fail("VirtualQuery's allocation base", off);
+  *h = fnv(fnv(fnv(*h, m.State), m.RegionSize), m.Protect ^ ((u64)m.AllocationProtect << 32) ^ ((u64)rel << 8));
+  printf("  query %s: +0x%llx %s 0x%llx bytes, protect 0x%lx\n", what, rel, state_name(m.State), (u64)m.RegionSize, m.Protect);
+  return m.State;
+}
+static int reserve(int tenths) {
+  size = ((u64)tenths << 30) / 10 & ~0xffffull;
+  printf("memory64: reserve %d.%d GiB (%llu bytes)\n", tenths / 10, tenths % 10, size);
+  base = VirtualAlloc(0, size, MEM_RESERVE, PAGE_READWRITE);
+  if (!base) { printf("  VirtualAlloc(MEM_RESERVE) failed: %lu\n", GetLastError()); failures++; return 0; }
+  int before = failures; u64 h = FNV0, pieces = 0, sum = FNV0;
+  if (query(0, &h, "reserved") != MEM_RESERVE) fail("a reservation's state", 0);
+  u64 offs[64]; u64 lens[64]; int n = 0;
+  for (u64 g = 0; (g << 30) + (1 << 20) <= size && n < 40; g++) { offs[n] = g << 30; lens[n++] = 1 << 20; }
+  for (u64 k = 1; (k << 32) + 65536 <= size && n < 60; k++) { offs[n] = (k << 32) - 65536; lens[n++] = 131072; }
+  offs[n] = size - 65536; lens[n++] = 65536;
+  for (int i = 0; i < n; i++) {
+    u8 *p = VirtualAlloc(base + offs[i], lens[i], MEM_COMMIT, PAGE_READWRITE);
+    if (p != base + offs[i]) { fail("a commit inside the reservation", offs[i]); continue; }
+    for (u64 o = 0; o < lens[i]; o += 4096) *(volatile u64 *)(p + o + 8) = word(offs[i] + o, 7);
+    pieces++;
+  }
+  for (int i = 0; i < n; i++) for (u64 o = 0; o < lens[i]; o += 4096) {
+    u64 v = *(volatile u64 *)(base + offs[i] + o + 8), z = *(volatile u64 *)(base + offs[i] + o);
+    if (v != word(offs[i] + o, 7) || z) { fail("a committed piece", offs[i] + o); break; }
+    sum = fnv(sum, v);
+  }
+  printf("  committed %llu pieces, checksum %016llx\n", pieces, sum);
+  query(0, &h, "first piece");
+  query((1 << 20) + 4096, &h, "after it");
+  if (size > (5ull << 30)) query((4ull << 30) - 4096, &h, "across 4 GiB");
+  query(size - 1, &h, "last byte");
+  u64 at = size > (1ull << 30) + (1 << 20) ? 1ull << 30 : 0;   // the piece at 1 GiB
+  if (!VirtualFree(base + at, 1 << 20, MEM_DECOMMIT)) fail("VirtualFree(MEM_DECOMMIT)", at);
+  if (query(at, &h, "decommitted") != MEM_RESERVE) fail("a decommitted piece's state", at);
+  u8 *p = VirtualAlloc(base + at, 1 << 20, MEM_COMMIT, PAGE_READWRITE);
+  if (p != base + at) fail("a commit again", at);
+  else { u64 any = 0; for (u64 o = 0; o < (1 << 20); o += 8) any |= *(volatile u64 *)(p + o); if (any) fail("a piece committed again is zero", at); }
+  query(at, &h, "committed again");
+  if (!VirtualFree(base, 0, MEM_DECOMMIT)) fail("VirtualFree(MEM_DECOMMIT) of the whole region", 0);
+  if (query(0, &h, "all decommitted") != MEM_RESERVE) fail("the whole region's state after decommit", 0);
+  printf("  queries: checksum %016llx\n", h);
+  printf("  %s\n", failures == before ? "ok" : "FAILED");
+  printf("addr: base 0x%llx, highest 0x%llx\n", (u64)base, (u64)base + size - 1);
+  fflush(stdout);
+  if (!VirtualFree(base, 0, MEM_RELEASE)) fail("VirtualFree(MEM_RELEASE)", 0);
+  return 1;
+}
+
 int main(int argc, char **argv) {
-  int sizes[32], n = 0;
+  int sizes[32], n = 0, reserved = 0;
   for (int i = 1; i < argc; i++) {
     if (!strncmp(argv[i], "--stride=", 9)) stride = strtoull(argv[i] + 9, 0, 0) & ~7ull;
     else if (!strcmp(argv[i], "--dense")) stride = 8;
+    else if (!strncmp(argv[i], "--reserve=", 10)) { reserve((int)(atof(argv[i] + 10) * 10 + 0.5)); reserved = 1; }
     else if (n < 32) { double g = atof(argv[i]); sizes[n++] = (int)(g * 10 + 0.5); }
   }
   if (!stride) stride = 8;
-  if (!n) { int d[] = {39, 40, 41, 50, 80}; for (int i = 0; i < 5; i++) sizes[n++] = d[i]; }
+  if (!n && !reserved) { int d[] = {39, 40, 41, 50, 80}; for (int i = 0; i < 5; i++) sizes[n++] = d[i]; }
   printf("memory64: stride %llu bytes\n", stride);
   for (int i = 0; i < n; i++) one(sizes[i]);
   printf("memory64: %d failed\n", failures);

@@ -81,6 +81,47 @@ only the touched pages are resident. The 1 GiB case:
 wasm32 1,396 ms, wasm64 276 ms. As in Node, the regions are touched a word every MiB; a dense 8 GiB run in Chrome
 is still to do on a bigger machine.
 
+## Reserve, commit, decommit (MEM2, 2026-12-06)
+
+An engine reserves a big range and commits it in pieces as it needs them. `rt/kernel32.c` keeps, for each region
+VirtualAlloc gave, a bit a page (4 KiB) for committed and one for decommitted since last zeroed:
+
+- `VirtualAlloc(0, n, MEM_RESERVE)` takes the range (`rt_valloc`) and commits nothing. With `MEM_COMMIT` too, all
+  of it is committed. Either way the pages cost no memory until they are written.
+- `VirtualAlloc(a, n, MEM_COMMIT)` inside a region marks its pages committed and returns `a` rounded down to its
+  page. A page decommitted before is zeroed then (Windows gives it back zero).
+- `VirtualFree(a, n, MEM_DECOMMIT)` marks the pages reserved (size 0: from `a` to the region's end). `MEM_RELEASE`
+  gives the whole region back.
+- `VirtualQuery` answers the run of pages in the same state from the address: `MEM_COMMIT` with the commit's
+  protection, or `MEM_RESERVE` with none. Protection is one for the reservation and one for its commits;
+  `VirtualProtect` is not kept.
+
+A decommitted page is not given back to the system. Wasm has no way to do it: memory only grows, and the proposal
+that would discard pages (`memory.discard`) is not in browsers or Node. A decommitted page that was written stays
+resident until it is committed again or its region is released and reused; both zero it, writing only the pages
+that are not zero already (`rt_zero_pages`). A page that was never written costs nothing, committed or not.
+
+`memory64.exe --reserve=<GiB>` reserves, commits 1 MiB at every GiB, 128 KiB across every 4 GiB offset and the last
+64 KiB, writes and reads them, queries states and sizes at and between them, decommits one piece and commits it
+again (zero), then decommits the whole region (`fixtures/memory64/expected-reserve-*.txt`: Wine's output).
+
+| run | where | resident (whole process) | output |
+|---|---|---|---|
+| `--reserve=12` | Wine | 6 MiB | the reference |
+| `--reserve=12` | Node, wasm64 | 100 MiB | the same lines |
+| `--reserve=12` | headless Chrome, wasm64 | 1,730 MiB (every Chrome process) | the same lines |
+| `--reserve=3` | Wine | | the reference |
+| `--reserve=3` | Node, wasm32 | 85 MiB | the same lines |
+
+Wine refuses a 12 GiB `MEM_COMMIT` on this machine (above) but takes a 12 GiB reservation. Node's resident memory
+is mostly Node itself.
+
+A wasm32 build could not reserve 2 GiB or more at once before. The C library's `sbrk` takes a signed 32-bit size,
+so it refused 2 GiB or more. A 64-bit app's regions of 1 MiB or more now come from `memory.grow` in wasm32 too, as in
+wasm64 (`rt/core.c`, `RT_SPANS`). A region that malloc gave is no longer zeroed with `memset`: only pages that are
+not zero are written. The wasm32 apps run as before: `tests/run.sh node chrome doom` pass. Doom's 7,123 frames equal
+native's, and frame 1817 differs as it did before (journey.md §3).
+
 ## Measured (2026-11-24, Node 24 / V8, this VM, `fixtures/bench`, ms, best of 3)
 
 | workload | native x86-64 | wasm32 | wasm64 | wasm64, memory above 5 GiB |

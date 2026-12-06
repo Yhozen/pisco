@@ -9,6 +9,8 @@
 #      highest address past 4 GiB from 4.1 GiB on, and the process's peak resident memory under MEM_PEAK_MIB (default
 #      3072: the regions are touched sparsely, a word every MiB). Skipped without llvm-mingw or the wasm64 C library
 #      (tools/setup-toolchain.sh mingw wasm64).
+#      Then --reserve (VirtualAlloc's reserve, commit and decommit, VirtualQuery's states): 12 GiB as wasm64 and 3 GiB as
+#      wasm32, each as Wine prints it (fixtures/memory64/expected-reserve-<GiB>.txt).
 #   3. the same app in headless Chrome at 4.1 and 8 GiB (tools/run-chrome.mjs): what Node printed, and the peak resident
 #      memory of the whole browser (all its processes) under MEM_PEAK_MIB. Skipped without google-chrome (CHROME=).
 set -euo pipefail
@@ -78,6 +80,17 @@ for s in 3.9 4 4.1 5 8 12; do
 done
 if ! diff <(strip < fixtures/memory64/expected.txt) "$out/node.txt" > "$out/node.diff"; then echo "memory64: differs from Wine's (< Wine, > ours):"; head -20 "$out/node.diff"; exit 1; fi
 echo "memory64: fixtures/memory64 at 3.9, 4, 4.1, 5 and 8 GiB prints what it prints under Wine; 12 GiB checks itself (Wine refuses 12 GiB on this 8 GB machine)"
+
+# ---- a reservation committed in pieces (--reserve): 12 GiB as wasm64, 3 GiB as wasm32, each as Wine's ----
+JOBS=${JOBS:-2} tools/build-app.sh "$out/memory64.exe" "$out/wasm32" > "$out/build32.log" 2>&1 || { tail -20 "$out/build32.log"; exit 1; }
+for case in wasm64:12 wasm32:3; do
+    w=${case%:*} g=${case#*:}
+    SW_STRICT=1 timeout 300 tests/memory64/peak.sh node web/run-node.mjs "$out/$w/app.wasm" "$out/memory64.exe" --reserve="$g" > "$out/reserve-$w.txt" 2> "$out/reserve-$w.err" || { cat "$out/reserve-$w.txt" "$out/reserve-$w.err"; exit 1; }
+    peak=$(sed -n 's/^peak: \([0-9]*\) MiB.*/\1/p' "$out/reserve-$w.err")
+    [ "$peak" -le "$peak_max" ] || { echo "memory64: a $g GiB reservation: $peak MiB resident, more than $peak_max"; exit 1; }
+    if ! diff fixtures/memory64/expected-reserve-$g.txt <(grep -v '^addr:' "$out/reserve-$w.txt") > "$out/reserve-$w.diff"; then echo "memory64: --reserve=$g as $w differs from Wine's (< Wine, > ours):"; head -20 "$out/reserve-$w.diff"; exit 1; fi
+    echo "memory64: a $g GiB reservation committed in pieces, $w: as Wine's, $(sed -n 's/^peak: //p' "$out/reserve-$w.err")"
+done
 
 # ---- the same app in headless Chrome (tools/run-chrome.mjs): 4.1 and 8 GiB must print what Node printed ----
 CHROME=${CHROME:-$(command -v google-chrome || true)}

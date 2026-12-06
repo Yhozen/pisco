@@ -98,6 +98,7 @@ void rt_exit_process(u32 code);       // core.c: the hook, then the host ends th
 // ---- memory ----
 u64 rt_valloc(u64 size, u64 align); // zeroed guest memory, never freed (VirtualAlloc, stacks, TEBs)
 void rt_vfree(u64 addr);
+void rt_zero_pages(u64 at, u64 size); // whole pages, writing only those that are not zero (rt/core.c)
 // the console's GPU-visible region (gdk.c): zeroed blocks whose addresses carry a tag above 4 GiB (window 0..3)
 u64 rt_gfx_alloc(u64 size, u64 align, u32 window);
 int rt_gfx_free(u64 addr);   // 1 when addr starts a block (or an address-space-only reservation)
