@@ -126,7 +126,7 @@ A JSON document, written with sorted keys and no white space, that depends only 
 | `cpu` | `features`: the virtual CPU's |
 | `tree` | `digest`: the `app` layer's tree digest; `files`: how many files it has |
 | `source` | what the app was made from: the first input's `sha256` and the first step's `extract` kind, the `added` files (path and sha256) |
-| `guest` | `bits` (32 or 64) and `image` (the lowest and highest address of the app's code, hex): what a host needs to lay out memory; null when nothing of the app is machine code (a React Native app) |
+| `guest` | `bits` (32 or 64) and `image` (the lowest and highest address of the app's code, hex): what a host needs to lay out memory; `memory64`: `true` when the module imports a 64-bit memory (Memory64, up to 16 GiB: [host.md](host.md)), absent for a 32-bit one; null when nothing of the app is machine code (a React Native app) |
 | `imports` | the functions the app imports (`dll!name`), for a census |
 | `permissions` | what the app may be given beyond its drive ([recipe.md](recipe.md#permissions)): `network`; null for none |
 | `programs` | a Linux app's programs: each path and the digest of the module that holds it |

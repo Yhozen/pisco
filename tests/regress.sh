@@ -4,6 +4,7 @@
 # Names: hello threads cxx dll xcl sf (default: all). Logs: out/regress-<name>.{build,run}.log.
 # Expected: every [PASS] line of hello / threads / cxx / dll; XCL's test app 46 of 50 in Node (the 4 checks that
 # read pixels back need the WebGPU back end: tests/gfx/xcl.sh runs it in Chrome); Stockfish's bench 2,497,913 nodes.
+# WIDTH=wasm64 HIGH_HEAP=1: built with the heap above 4 GiB (docs/memory.md), into out/regress-<name>-high.
 # Environment: SF (Stockfish 19's Windows exe, default ~/untrusted/stockfish19/stockfish/stockfish-windows-x86-64-universal.exe)
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
@@ -14,7 +15,7 @@ declare -A ARGS=( [xcl]=--hello [sf]=bench )
 declare -A BASES=( [xcl]=xbox-series )   # the others are Windows x64 programs (the default base for 64-bit)
 names=${*:-hello threads cxx dll xcl sf}; fail=0
 for n in $names; do
-  exe=${EXE[$n]}; o=out/regress-$n
+  exe=${EXE[$n]}; o=out/regress-$n${HIGH_HEAP:+-high}   # (tools/build-app.sh reads WIDTH and HIGH_HEAP too)
   if [ ! -f "$exe" ]; then echo "$n: $exe missing, skipped"; continue; fi
   if ! BASE=${BASES[$n]:-windows-x64} tools/build-app.sh "$exe" "$o" > "$o.build.log" 2>&1; then echo "$n: build failed (see $o.build.log)"; fail=1; continue; fi
   timeout 1800 node web/run-node.mjs "$o/app.wasm" "$exe" ${ARGS[$n]:-} > "$o.run.log" 2>&1; code=$?

@@ -12,14 +12,17 @@ WASI functions below (`wasi_snapshot_preview1`) and the `host` functions below, 
 `rt_last_pc` and `__heap_base`. A program in a module of its own (a side module, `dylink.0`) imports the first
 module's functions, memory and table ([web/side.mjs](../../web/side.mjs)).
 
-A module built for wasm64 (`tools/build-app.sh` with `WIDTH=wasm64`, a 64-bit Windows app on `windows-x64` only;
-[docs/memory.md](../memory.md)) imports a 64-bit `env.memory` instead (Memory64: shared, up to 16 GiB, the JS API's
-cap). A host knows it from the import's limits in the module (their flag 4) and gives it a memory of that type
-([web/memory64.mjs](../../web/memory64.mjs)). In such a module every pointer and size the WASI functions and the
-`host` functions take is an i64, a WASI `iovec` is two u64s (address, length), `args_get`'s and
-`environ_get`'s arrays are of u64s, and a size a WASI function writes back (`args_sizes_get`, `fd_write`'s count,
-`poll_oneoff`'s) is a u64; `wasi_thread_start` takes its start argument as an i64. The other arguments are as
-listed below.
+A module built for wasm64 (a recipe's `[hints.pisco] width = "wasm64"`, or `tools/build-app.sh` with
+`WIDTH=wasm64`: a 64-bit Windows app on `windows-x64` only; [docs/memory.md](../memory.md)) imports a 64-bit
+`env.memory` instead (Memory64: shared, up to 16 GiB, the JS API's cap). Its image's config says so
+(`guest.memory64`, [image.md](image.md#the-config)), and the import's limits in the module say it too (their flag
+4): a host gives it a memory of that type, and refuses an image whose config and module disagree
+([web/memory64.mjs](../../web/memory64.mjs)). Its initial size is the module's: more than 4 GiB when the runtime's data
+and heap are above 4 GiB (pisco's high heap). In such a module every pointer and size the WASI functions and the
+`host` functions take is an i64 (a `uptr` too: an address in the module's memory, 32 bits in a wasm32 module),
+a WASI `iovec` is two u64s (address, length), `args_get`'s and `environ_get`'s arrays are of u64s, and a size a
+WASI function writes back (`args_sizes_get`, `fd_write`'s count, `poll_oneoff`'s) is a u64; `wasi_thread_start`
+takes its start argument as an i64. The other arguments are as listed below.
 
 ## `host` functions
 
@@ -29,15 +32,15 @@ listed below.
 |---|---|---|---|
 | `android_input_open` | `void host_android_input_open(u32 ring)` | android-x64, react-native | the host writes input events there |
 | `audio_dump` | `void host_audio_dump(const float *frames, u32 n)` | core | the frames the mixer mixed, for SW_AUDIO_WAV |
-| `audio_open` | `void host_audio_open(u32 ring)` | core | the host starts playing the mixer's ring (rt/mixer.h) |
+| `audio_open` | `void host_audio_open(uptr ring)` | core | the host starts playing the mixer's ring (rt/mixer.h) |
 | `co_switch` | `void host_co_switch(int from, int to, int start, int dead)` | microvm-x64 | suspends `from` (or drops it: dead); resumes `to` or starts it |
 | `console_open` | `void host_console_open(u32 ring)` | microvm-x64 | the host writes the console's input there |
 | `exec` | `s32 host_exec(const char *name, u32 len)` | linux-x64 | whether the file at a name is executable: 1, 0, or -1 when the host does not know (a Linux drive) |
 | `exit` | `void host_exit(u32 code)` | core | ---- the end of the process ---- |
 | `fault` | `void host_fault(u32 kind, u64 addr)` | core | the module stops: a fault of this kind (a table rt/rt.h has) at this address |
 | `frame_dump` | `void host_frame_dump(u32 pixels, u32 width, u32 height, u32 frame)` | android-x64, atari-2600, atari-800xl, dos, ps5, react-native | a presented frame, for SW_DUMP_RAW |
-| `gpu_open` | `void host_gpu_open(u32 ring)` | core | the GPU back end starts reading this ring (rt/d3d12_cmd.h) |
-| `input_open` | `void host_input_open(u32 block)` | gdk, ps5 | the host writes the first gamepad and the keys held into this block of 32 words: 0 a sequence, odd while the host writes, 1 the number of keys, 2..17 the keys (virtual key \| scan code << 8), 18 gamepad connected, 19 its buttons (GameInputGamepadButtons), 20..25 floats (left trigger, right trigger, left x, left y, right x, right y) |
+| `gpu_open` | `void host_gpu_open(uptr ring)` | core | the GPU back end starts reading this ring (rt/d3d12_cmd.h) |
+| `input_open` | `void host_input_open(uptr block)` | gdk, ps5 | the host writes the first gamepad and the keys held into this block of 32 words: 0 a sequence, odd while the host writes, 1 the number of keys, 2..17 the keys (virtual key \| scan code << 8), 18 gamepad connected, 19 its buttons (GameInputGamepadButtons), 20..25 floats (left trigger, right trigger, left x, left y, right x, right y) |
 | `link` | `s32 host_link(const char *name, u32 len, char *buf, u32 cap)` | linux-x64 | A Linux drive has symbolic links and executable bits (docs/spec/image.md#files): the target of the link at a name (its length; -1: not a link), and whether the file at a name is executable (1, 0; -1: the host does not know) |
 | `list` | `u32 host_list(const char *name, u32 len, char *buf, u32 cap)` | linux-x64, core | "name\n" lines, directories end in '/' |
 | `log` | `void host_log(const char *text, u32 len)` | core | a line for the host's log |
@@ -65,7 +68,7 @@ listed below.
 | `store_read` | `void host_store_read(u32 index, void *dst)` | core | the bytes of stored file `index` |
 | `store_remove` | `void host_store_remove(const char *name, u32 len)` | core | what the app wrote at a path is gone |
 | `store_save` | `void host_store_save(const char *name, u32 len, const void *data, u32 n)` | core | what the app wrote at a path: kept by the host, apart from the image |
-| `win32_input_open` | `void host_win32_input_open(u32 ring)` | core | from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel (a: 120 a notch, positive away from the user). Node has no page: its ring stays empty. |
+| `win32_input_open` | `void host_win32_input_open(uptr ring)` | core | from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel (a: 120 a notch, positive away from the user). Node has no page: its ring stays empty. |
 
 ## WASI functions
 

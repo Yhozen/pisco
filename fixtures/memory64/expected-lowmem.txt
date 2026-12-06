@@ -1,0 +1,3 @@
+memory64: lowmem: the low 4 GiB reserved, then VirtualAlloc and HeapAlloc past 4 GiB
+memory64: stride 1048576 bytes
+memory64: 0 failed

@@ -123,6 +123,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `programs` | list of strings | microvm: programs lifted ahead of time and linked with the kernel |
 | `modules` | list of strings | microvm: programs lifted ahead of time, each into a module of its own (kept apart for its licence) |
 | `lifted` | string | microvm: a folder of programs already lifted into modules of their own (`<sha256>-<tools>.wasm`, a run's lift cache): a layer each |
+| `width` | string | windows-x64: the module's memory, `wasm32` (the default: at most 4 GiB) or `wasm64` (Memory64: up to 16 GiB, for an app that needs more; Chrome and Firefox, not Safari). The config then says `guest.memory64` ([image.md](image.md#the-config)) |
 <!-- /hints.pisco -->
 
 ## Inputs

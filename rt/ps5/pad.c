@@ -10,7 +10,7 @@ static u32 *block;
 enum { L3 = 0x2, R3 = 0x4, OPTIONS = 0x8, UP = 0x10, RIGHT = 0x20, DOWN = 0x40, LEFT = 0x80, L2 = 0x100, R2 = 0x200, L1 = 0x400, R1 = 0x800,
        TRIANGLE = 0x1000, CIRCLE = 0x2000, CROSS = 0x4000, SQUARE = 0x8000, TOUCHPAD = 0x100000 };
 IMP(libscepad, scePadInit) {
-  if (!block) { block = aligned_alloc(64, 128); memset(block, 0, 128); host_input_open((u32)(uptr)block); }
+  if (!block) { block = aligned_alloc(64, 128); memset(block, 0, 128); host_input_open((uptr)block); }
   RET(0);
 }
 IMP(libscepad, scePadOpen) { RET(1); }

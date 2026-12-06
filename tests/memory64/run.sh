@@ -11,8 +11,14 @@
 #      (tools/setup-toolchain.sh mingw wasm64).
 #      Then --reserve (VirtualAlloc's reserve, commit and decommit, VirtualQuery's states): 12 GiB as wasm64 and 3 GiB as
 #      wasm32, each as Wine prints it (fixtures/memory64/expected-reserve-<GiB>.txt).
+#      Then the high heap (HIGH_HEAP=1): --where must print what Wine prints (fixtures/memory64/expected-where.txt) with
+#      every address it gives (the heap's, malloc's, VirtualAlloc's, the stacks') past 4 GiB, and hello, threads, cxx and
+#      dll (tests/regress.sh) must pass every check so built. Then the fixture as an image: tests/memory64/recipe
+#      ([hints.pisco] width = "wasm64") built by `pisco build`, its config saying a 64-bit memory, run by `pisco run`
+#      (--where and 4.1 GiB, as Wine and Node printed them), and again with PISCO_HIGH_HEAP=1 (its addresses past 4 GiB).
 #   3. the same app in headless Chrome at 4.1 and 8 GiB (tools/run-chrome.mjs): what Node printed, and the peak resident
-#      memory of the whole browser (all its processes) under MEM_PEAK_MIB. Skipped without google-chrome (CHROME=).
+#      memory of the whole browser (all its processes) under MEM_PEAK_MIB; then the high-heap image's --where. Skipped
+#      without google-chrome (CHROME=).
 set -euo pipefail
 out=out/memory64
 clang=${WASI_SDK:-$HOME/tools/wasi-sdk-34.0-x86_64-linux}/bin/clang
@@ -92,6 +98,33 @@ for case in wasm64:12 wasm32:3; do
     echo "memory64: a $g GiB reservation committed in pieces, $w: as Wine's, $(sed -n 's/^peak: //p' "$out/reserve-$w.err")"
 done
 
+# ---- the high heap: everything the app is given past 4 GiB ----
+high() {   # every address of the "addr: <what> 0x..., ..." lines in $1 past 4 GiB
+    local bad; bad=$(grep '^addr: HeapAlloc' "$1" | grep -o '0x[0-9a-f]*' | while read -r a; do [ $((a)) -gt $((0xffffffff)) ] || echo "$a"; done)
+    [ -z "$bad" ] || { echo "memory64: $2: below 4 GiB: $bad ($(grep '^addr: HeapAlloc' "$1"))"; return 1; }
+}
+WIDTH=wasm64 HIGH_HEAP=1 JOBS=${JOBS:-2} tools/build-app.sh "$out/memory64.exe" "$out/wasm64-high" > "$out/build64-high.log" 2>&1 || { tail -20 "$out/build64-high.log"; exit 1; }
+SW_STRICT=1 timeout 300 node web/run-node.mjs "$out/wasm64-high/app.wasm" "$out/memory64.exe" --where > "$out/where-high.txt" 2>&1 || { cat "$out/where-high.txt"; exit 1; }
+if ! diff fixtures/memory64/expected-where.txt <(grep -v '^addr:' "$out/where-high.txt") > "$out/where-high.diff"; then echo "memory64: --where with the high heap differs from Wine's (< Wine, > ours):"; cat "$out/where-high.diff"; exit 1; fi
+high "$out/where-high.txt" "the high heap" || exit 1
+echo "memory64: the high heap in Node: --where as Wine's, $(grep '^addr: HeapAlloc' "$out/where-high.txt" | sed 's/^addr: //')"
+code=0; WIDTH=wasm64 HIGH_HEAP=1 JOBS=${JOBS:-2} tests/regress.sh hello threads cxx dll > "$out/regress-high.txt" || code=$?
+sed 's/^/memory64: the high heap: /' "$out/regress-high.txt"; [ $code = 0 ] || exit 1
+
+# ---- the fixture as an image with a 64-bit memory ([hints.pisco] width = "wasm64"): pisco build, pisco run ----
+P=target/release/pisco
+for kind in low high; do
+    img=$out/image-$kind; hh=""; [ $kind = high ] && hh=1
+    PISCO_HIGH_HEAP=$hh JOBS=${JOBS:-2} $P build tests/memory64/recipe --out "$img" --cache "$out/pisco-cache" > "$out/image-$kind.log" 2>&1 || { tail -20 "$out/image-$kind.log"; exit 1; }
+    node tools/check-config.mjs "$img" > /dev/null || exit 1
+    node --input-type=module -e 'import { openImageDir } from "./web/image.mjs"; const i = await openImageDir(process.argv[1]); if (i.config.guest?.memory64 !== true) { console.error("memory64: its config does not say a 64-bit memory"); process.exit(1); }' "$img" || exit 1
+    SW_STRICT=1 timeout 300 $P run "$img" > "$out/image-$kind.txt" 2>&1 || { cat "$out/image-$kind.txt"; exit 1; }
+    if ! diff <(head -1 fixtures/memory64/expected-where.txt; strip < "$out/node-4.1.txt") <(strip < "$out/image-$kind.txt") > "$out/image-$kind.diff"; then
+        echo "memory64: the image ($kind heap) differs (< Wine's --where and Node's 4.1 GiB, > the image's):"; head -20 "$out/image-$kind.diff"; exit 1; fi
+    [ $kind = low ] || high "$out/image-$kind.txt" "the high-heap image" || exit 1
+    echo "memory64: tests/memory64/recipe as a wasm64 image, $kind heap: pisco run prints --where and 4.1 GiB as Wine and Node do; $(grep '^addr: HeapAlloc' "$out/image-$kind.txt" | cut -d, -f1 | sed 's/^addr: //')"
+done
+
 # ---- the same app in headless Chrome (tools/run-chrome.mjs): 4.1 and 8 GiB must print what Node printed ----
 CHROME=${CHROME:-$(command -v google-chrome || true)}
 if [ -z "$CHROME" ]; then echo "skip  Chrome: no google-chrome (CHROME=<binary>)"; exit 0; fi
@@ -103,3 +136,7 @@ for s in 4.1 8; do
     echo "memory64: $s GiB in Chrome, wasm64: $(grep '^addr:' "$out/chrome-$s.txt" | sed 's/^addr: //'); $(sed -n 's/^peak: //p' "$out/chrome-$s.err") (Chrome and all its processes)"
 done
 echo "memory64: Chrome prints what Node prints at 4.1 and 8 GiB"
+SW_STRICT=1 timeout 300 tests/memory64/peak.sh node tools/run-chrome.mjs "$out/image-high" --where > "$out/chrome-image.txt" 2> "$out/chrome-image.err" || { cat "$out/chrome-image.txt" "$out/chrome-image.err"; exit 1; }
+if ! diff fixtures/memory64/expected-where.txt <(grep -v -e '^gpu:' -e '^image:' -e '^addr:' "$out/chrome-image.txt") > "$out/chrome-image.diff"; then echo "memory64: the high-heap image in Chrome differs from Wine's --where (< Wine, > Chrome):"; cat "$out/chrome-image.diff"; exit 1; fi
+high "$out/chrome-image.txt" "the high-heap image in Chrome" || exit 1
+echo "memory64: the high-heap image in Chrome: --where as Wine's, $(grep '^addr: HeapAlloc' "$out/chrome-image.txt" | cut -d, -f1 | sed 's/^addr: //'); $(sed -n 's/^peak: //p' "$out/chrome-image.err") (Chrome and all its processes)"

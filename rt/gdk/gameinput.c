@@ -8,7 +8,7 @@
 // Lock, or a session's steps), the one DirectInput and user32 read too. The gamepad is the host's input block in
 // shared memory (below; libScePad reads its keys, rt/ps5/pad.c). A reading is a snapshot: what GetCurrentReading
 // saw, kept until it is released. ----
-HOST("input_open") void host_input_open(u32 block);   // the host writes the first gamepad and the keys held into this block of 32 words: 0 a sequence, odd while the host writes, 1 the number of keys, 2..17 the keys (virtual key | scan code << 8), 18 gamepad connected, 19 its buttons (GameInputGamepadButtons), 20..25 floats (left trigger, right trigger, left x, left y, right x, right y)
+HOST("input_open") void host_input_open(uptr block);   // the host writes the first gamepad and the keys held into this block of 32 words: 0 a sequence, odd while the host writes, 1 the number of keys, 2..17 the keys (virtual key | scan code << 8), 18 gamepad connected, 19 its buttons (GameInputGamepadButtons), 20..25 floats (left trigger, right trigger, left x, left y, right x, right y)
 static u32 *input_block;
 static u64 gameinput, vt_reading;
 #define KIND_KEYBOARD 0x10u
@@ -136,7 +136,7 @@ IMP(gameinput, GameInputCreate) {
     vt_reading = vt_of(rslots, sizeof rslots / sizeof *rslots, 32, "Reading_Zero");
     gameinput = (uptr)calloc(1, 16); M64(gameinput) = vt;
     input_block = aligned_alloc(64, 128); memset(input_block, 0, 128);
-    host_input_open((u32)(uptr)input_block);
+    host_input_open((uptr)input_block);
     input_poll();   // opens the keyboard's and the mouse's event ring: the page sends them from now on
   }
   M64(ARG(0)) = gameinput; RET(S_OK);

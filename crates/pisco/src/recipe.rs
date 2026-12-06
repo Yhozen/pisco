@@ -60,6 +60,9 @@ pub struct Recipe {
     pub lifted: Option<String>,
     pub cpu: Option<Vec<String>>, pub dll: BTreeMap<String, String>, pub registry: Vec<RegValue>,
     pub split: usize, pub entries: Vec<u64>, pub base_address: Option<u64>, pub opt: String,
+    /// [hints.pisco] width: the module's memory, "wasm32" (the default: at most 4 GiB) or "wasm64" (Memory64, up to
+    /// 16 GiB: a 64-bit Windows app on base/windows-x64; docs/memory.md)
+    pub width: String,
     /// [code] load: DLLs the app loads itself (LoadLibrary) from its folder or below it, lifted with it
     pub load: Vec<String>,
     /// [files]: small text files a setup step would write (settings), by their place on C:
@@ -149,7 +152,7 @@ pub const KEYS: &[&str] = &["schema", "name", "from", "libraries",
     "cpu.features", "dll", "registry", "files", "quirks",
     "code.entries", "code.base", "code.load", "warmup.frames", "warmup.session", "permissions.network", "hints"];
 /// pisco's own options, [hints.pisco] (docs/spec/recipe.md)
-pub const HINTS: &[&str] = &["split", "opt", "programs", "modules", "lifted"];
+pub const HINTS: &[&str] = &["split", "opt", "programs", "modules", "lifted", "width"];
 pub const EXTRACT_KINDS: &[&str] = &["innosetup", "zip", "wise", "installshield", "file", "folder", "cab", "copy"];
 pub const DLL_CHOICES: &[&str] = &["native", "builtin"];
 pub const QUIRKS: &[&str] = &["heap_fill"];
@@ -331,6 +334,15 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
         load: strs(&code, "load")?.unwrap_or_default(),
         base_address: code.get("base").map(|v| int(v, "code.base")).transpose()?,
         opt: s(&ours, "opt").unwrap_or("-O2".into()),
+        width: match ours.get("width") {
+            None => "wasm32".into(),
+            Some(v) => match v.as_str() {
+                Some("wasm32") => "wasm32".into(),
+                Some("wasm64") if platform == "windows-x64" => "wasm64".into(),
+                Some("wasm64") => return Err(format!("{at}: [hints.pisco] width = \"wasm64\": for a 64-bit Windows app (base/windows-x64)")),
+                _ => return Err(format!("{at}: hints.pisco.width: \"wasm32\" or \"wasm64\"")),
+            },
+        },
         heap_fill: match quirks.get("heap_fill") {
             None => None,
             Some(v) => Some(v.as_integer().filter(|n| (0..=255).contains(n)).ok_or(format!("{at}: quirks.heap_fill: a byte, 0 to 255"))? as u8),
