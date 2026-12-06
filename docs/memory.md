@@ -173,8 +173,9 @@ The reservations come from `memory.grow` and are never written, so 3.9 GB reserv
 tag names one of four 4 GiB windows, and the runtime and the GPU back ends keep only the low half (`lo32` in
 `web/gpu/memops.js`, `(u32)` in `rt/gdk/d3d12.c`). In wasm64 those bits are part of the address. Making it work
 needs another tag scheme (above 16 GiB, masked in `GP()` for that base alone), the back ends reading 64-bit
-addresses, and FFmpeg's decoders built for wasm64. That is not small. Doom's files are also not on this machine, so
-its session could not have been played here.
+addresses, and FFmpeg's decoders built for wasm64. That is not small. Doom as wasm32 is unchanged by the resource
+record's new word (`tests/run.sh doom`: 7,123 frames equal native's in Node and in Chrome, frame
+1817 differs as before).
 
 Measured (Node 24, `pisco run`, the median of 5 on this shared 4-core machine):
 

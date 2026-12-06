@@ -151,7 +151,7 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
       const size = { width: r.width, height: dim === 1 ? 1 : height, depthOrArrayLayers: depth };
       const viewFormats = SRGB[f] ? [SRGB[f]] : [];
       r.gpu = device.createTexture({ size, format: f, usage, mipLevelCount: mips, sampleCount: samples, dimension: dim === 3 ? '3d' : dim === 1 ? '1d' : '2d', viewFormats });
-      if (backing) { r.app = titleLayout(r); r.hash = -1; } // texels in app memory: the GPU follows them
+      if (r.backing) { r.app = titleLayout(r); r.hash = -1; } // texels in app memory: the GPU follows them
     }
     res.set(id, r);
   }
