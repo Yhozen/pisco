@@ -19,7 +19,7 @@ Direct3D 11 game uses. ezEngine needs what Skyrim needs:
 |---|---|---|
 | Graphics | Direct3D 11 (`-renderer DX11`; Vulkan by default) | OpenGL 2.1, GLSL 1.20 built-ins |
 | Shaders | 234 precompiled DXBC (shader model 5.0) in the release's cache | 64 GLSL files, assembled into variants at run time |
-| Lifted instructions | 5.7 million | about 18 million (two FFmpeg DLLs crash the lifter) |
+| Lifted instructions | 5.7 million | about 18 million, and 6.5 million more in two FFmpeg DLLs that crashed the lifter before LF0 |
 | System functions asked for | 458, 301 of them in the x64 runtime | 881, 373 of them in the x64 runtime |
 | Input | one zip, fetched by sha256 | an NSIS installer and a Git LFS checkout |
 | Wine (the oracle) | draws on llvmpipe | not tried |
@@ -49,11 +49,13 @@ module lifted on its own; `Lua.dll` not counted):
 | `AsteroidsGame.exe` | 20 | and `AsteroidsPlugin` (loaded as a copy it makes, `AsteroidsPlugin.loaded`), `ezInspectorPlugin`, `ezParticlePlugin` | 5.7 million | 411, mostly `vpmaskmovd` |
 | `ezPlayer.exe` with Testing Chambers | 37 | and twelve more (Jolt physics, AngelScript, visual scripts, RmlUi, FMOD, Kraut trees, procedural generation, terrain, AI) | 11.1 million | 1,166 |
 
-The instructions not lifted are AVX2 (`vpmaskmovd`, `vmaskmovps`, `vmovntdq`, `vphaddd`) behind CPU checks: the
-virtual CPU reports no AVX, so the engine takes its SSE paths. Compiled, the lifted C of four DLLs measured gave 16
+The instructions not lifted were AVX2 (`vpmaskmovd`, `vmaskmovps`, `vmovntdq`, `vphaddd`) behind CPU checks: the
+virtual CPU reports no AVX, so the engine takes its SSE paths. LF0 lifts them: of the 992 AVX traps in ezEngine's
+modules 3 are left (AVX-512 in `RmlCore.dll`), besides FMOD's AVX-512 code on `zmm` registers. Compiled, the lifted C of four DLLs measured gave 16
 to 18 bytes of wasm and 0.3 to 0.45 ms of clang per instruction: MeshRenderSample's module would be about 80 MB and
-take about 30 CPU-minutes to build. The lifter did not finish `d3dcompiler_47.dll` in four CPU-minutes; it is
-`builtin` in the recipes (shaders come from the cache).
+take about 30 CPU-minutes to build. The lifter did not finish `d3dcompiler_47.dll` in four CPU-minutes (a bug: a
+switch's bound taken from another value's compare); since LF0 it lifts in 13 seconds, 2.3 million instructions. It
+stays `builtin` in the recipes (shaders come from the cache).
 
 ### What they import
 

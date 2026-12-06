@@ -432,7 +432,9 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   and cleanup funclets and catch continuations, and FH4's compressed tables (handlers named by a local
   `__GSHandlerCheck_EH4` too). 32-bit apps have no exception
   dispatch yet.
-- AVX, AVX2, FMA and BMI are lifted (`avx.rs`, `rt/avx.h`; `tests/avx.sh` checks 120 results against the CPU). A VEX instruction `avx.rs` does not handle still traps. CPUID still does not report AVX, so apps that check it take their SSE paths; a PS5 app does not ask.
+- AVX, AVX2, FMA and BMI are lifted (`avx.rs`, `rt/avx.h`; `tests/avx.sh` checks 162 results against the CPU),
+  masked moves, non-temporal moves, gathers and `vfmaddsub` / `vfmsubadd` among them. A VEX instruction `avx.rs` does
+  not handle still traps, and so do FMA4 and XOP (AMD's), AVX-512 (EVEX) and AES-NI. CPUID still does not report AVX, so apps that check it take their SSE paths; a PS5 app does not ask.
 - x87 is emulated with doubles (no 80-bit precision) for Windows and console apps, which run it at 53 bits; a
   Linux app's registers keep 64 bits (`rt/cpu.h` `fpx`), its transcendental instructions compute in doubles.
 - Memory protection, guard pages and write watches do not exist; the VFS keeps S:\ and (Windows desktop apps) what a
