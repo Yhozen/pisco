@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/regress.sh [names...]: rebuilds the regression apps against the current runtime and runs them in Node.
-# Names: hello threads cxx dll xcl sf (default: all). Logs: out/regress-<name>.{build,run}.log.
-# Expected: every [PASS] line of hello / threads / cxx / dll; XCL's test app 46 of 50 in Node (the 4 checks that
+# Names: hello threads cxx dll switch xcl sf (default: all). Logs: out/regress-<name>.{build,run}.log.
+# Expected: every [PASS] line of hello / threads / cxx / dll / switch (MSVC's forms of a switch, fixtures/switch); XCL's test app 46 of 50 in Node (the 4 checks that
 # read pixels back need the WebGPU back end: tests/gfx/xcl.sh runs it in Chrome); Stockfish's bench 2,497,913 nodes.
 # WIDTH=wasm64 HIGH_HEAP=1: built with the heap above 4 GiB (docs/memory.md), into out/regress-<name>-high.
 # Environment: SF (Stockfish 19's Windows exe, default ~/untrusted/stockfish19/stockfish/stockfish-windows-x86-64-universal.exe)
@@ -10,10 +10,10 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 SF=${SF:-$HOME/untrusted/stockfish19/stockfish/stockfish-windows-x86-64-universal.exe}
 declare -A EXE=( [hello]=fixtures/hello/target/x86_64-pc-windows-msvc/release/hello.exe [threads]=fixtures/threads/target/x86_64-pc-windows-msvc/release/threads.exe
-  [cxx]=fixtures/cxx/eh.exe [dll]=fixtures/dll/game/title.exe [xcl]=out/xcltitle-game/xcl_testtitle.exe [sf]=$SF )
+  [cxx]=fixtures/cxx/eh.exe [dll]=fixtures/dll/game/title.exe [switch]=fixtures/switch/switch.exe [xcl]=out/xcltitle-game/xcl_testtitle.exe [sf]=$SF )
 declare -A ARGS=( [xcl]=--hello [sf]=bench )
 declare -A BASES=( [xcl]=xbox-series )   # the others are Windows x64 programs (the default base for 64-bit)
-names=${*:-hello threads cxx dll xcl sf}; fail=0
+names=${*:-hello threads cxx dll switch xcl sf}; fail=0
 for n in $names; do
   exe=${EXE[$n]}; o=out/regress-$n${HIGH_HEAP:+-high}   # (tools/build-app.sh reads WIDTH and HIGH_HEAP too)
   if [ ! -f "$exe" ]; then echo "$n: $exe missing, skipped"; continue; fi
