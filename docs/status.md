@@ -145,6 +145,10 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   functions the base does not answer, `D3D11CreateDevice` among them; under Wine on llvmpipe the samples draw on
   Direct3D 11 from the release's precompiled shaders. Next: EZ1 (started in Node), with Direct3D 11 (DX) and DXBC
   shaders (SH) beside it.
+- **WASAPI** (AU0, [ezengine.md](ezengine.md#sound)): Windows Core Audio's shared mode on the runtime's mixer, for
+  FMOD Studio and miniaudio, which ezEngine's samples play through. `fixtures/wasapi` (two tones, polled and
+  event-driven) prints Wine's 73 lines in Node, strict, on the virtual and the host's clock, and its sound is the
+  same samples on every run (`tests/run.sh wasapi`).
 
 ## Windows x86
 

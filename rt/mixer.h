@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The one sound output of an app (mixer.c): 48 kHz stereo float frames in a ring in shared memory that the host
-// plays (an AudioWorklet in the browser; Node has no output). Audio libraries (XAudio2, FMOD 3) register a source
+// plays (an AudioWorklet in the browser; Node has no output). Audio libraries (XAudio2, FMOD 3, WASAPI) register a source
 // that adds what they play into a block of frames; the mixer calls every source for each block.
 #pragma once
 #include "rt.h"
