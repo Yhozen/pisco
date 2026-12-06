@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Testing Chambers"
+subtitle = "ezEngine 26.9"
+maker = "the ezEngine developers"
+blurb = "ezEngine's first-person test level, in its standalone player."
+about = """
+ezEngine's Testing Chambers, its first-person test level, in its standalone player (ezPlayer): physics (Jolt), particles, decals, a user interface (RmlUi), AngelScript and visual scripts, FMOD's sound. ezEngine's own showcase of most of what the engine does.
+
+Its files come from ezEngine's release on GitHub; Microsoft's C++ runtime comes from a Windows PC.
+"""
+devices = ['keyboard', 'mouse']
+controls = [
+  ["W A S D", "move"],
+  ["Mouse", "look"],
+  ["Left button", "shoot"],
+  ["Esc", "quit"],
+]
+
+[get.release]
+how = "Fetched by PISCO from ezEngine's release 26.9 on GitHub"
+page = "https://github.com/ezEngine/ezEngine/releases/tag/release-26.9"
+
+[get.redist]
+how = "A folder with Microsoft's C++ runtime for 64-bit Windows (msvcp140.dll, msvcp140_1.dll, msvcp140_2.dll, vcruntime140.dll, vcruntime140_1.dll, version 14.44 or later), from a Windows PC's System32 or Microsoft's installer"
+page = "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist"

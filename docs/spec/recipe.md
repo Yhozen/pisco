@@ -91,7 +91,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `extract.root` | string | no | `zip`: only the files under this folder of the archive, without it |
 | `extract.groups` | table of strings | `installshield` | where each file group goes, below `{app}` (`''` the folder itself, `'-'` not installed) |
 | `extract.from` | string | `cab` | the cabinet, a file an earlier step placed |
-| `extract.files` | list of strings | `cab` | the files taken out of it |
+| `extract.files` | list of strings | `cab`; no for `zip` | `cab`: the files taken out of it. `zip`: only these files and folders of the archive (paths below `root`, `/` between names; a folder takes everything below it), each where the archive has it; one that is not in the archive is an error |
 | `extract.to` | string | `cab`, `copy` | the folder the files go to |
 | `run.exe` | string | windows, linux | the program the app starts with |
 | `run.display` | string | no | windows: the screen's size, `<width>x<height>` |
@@ -173,7 +173,7 @@ steps placed. What the steps place, with `[files]` after them, is the app's file
 | Kind | Reads | Places |
 |---|---|---|
 | `innosetup` | an Inno Setup installer | its files as innoextract 1.9 gives them with `--extract`: every file the installer carries data for, of every language and component, but its temporary ones (`deleteafterinstall`), and the folders of its `[Dirs]`; `{app}` at `app`, its other folders where `map` says. Every folder it has must be placed |
-| `zip` | a zip archive (stored or deflated) | its files at `app` (with `root`: those under that folder). A name that leaves the folder is refused |
+| `zip` | a zip archive (stored or deflated) | its files at `app` (with `root`: those under that folder; with `files`: only those). A name that leaves the folder is refused |
 | `wise` | a Wise installer, or a zip holding one `.exe` that is one | its files under `%MAINDIR%`, at `app` |
 | `installshield` | the InstallShield 5 or 6 setup a `wise` step just unpacked (`data1.hdr`, `data<N>.cab`) | instead of those files, its file groups, each where `groups` says. Every group must be placed |
 | `file` | a file | the file, as `run.exe` (or `run.kernel`) |

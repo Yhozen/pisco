@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Asteroids"
+subtitle = "ezEngine 26.9"
+maker = "the ezEngine developers"
+blurb = "ezEngine's sample game: four ships among rocks."
+about = """
+ezEngine's Asteroids sample: up to four ships, shooting rocks, each player with a gamepad or a share of the keyboard. Its game code is a plugin the engine loads (AsteroidsPlugin), as a copy it makes beside it.
+
+Its files come from ezEngine's release on GitHub; Microsoft's C++ runtime comes from a Windows PC.
+"""
+devices = ['keyboard', 'gamepad']
+controls = [
+  ["W A S D", "fly (player one)"],
+  ["Space", "shoot (player one)"],
+  ["Esc", "quit"],
+]
+
+[get.release]
+how = "Fetched by PISCO from ezEngine's release 26.9 on GitHub"
+page = "https://github.com/ezEngine/ezEngine/releases/tag/release-26.9"
+
+[get.redist]
+how = "A folder with Microsoft's C++ runtime for 64-bit Windows (msvcp140.dll, msvcp140_1.dll, msvcp140_2.dll, vcruntime140.dll, vcruntime140_1.dll, version 14.44 or later), from a Windows PC's System32 or Microsoft's installer"
+page = "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist"

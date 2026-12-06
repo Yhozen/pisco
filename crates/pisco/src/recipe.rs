@@ -28,6 +28,8 @@ pub struct Input { pub id: String, pub folder: bool, pub file: String, pub files
 /// follows it (installshield, cab, copy)
 pub struct Source { pub extract: String, pub app: Option<String>, pub map: BTreeMap<String, String>, pub cabs: Vec<Cab>,
     pub root: Option<String>, pub adds: Vec<Add>,
+    /// zip: only these files and folders of the archive (below `root`), with the archive's layout below them
+    pub only: Vec<String>,
     /// [source.installshield] groups: where each file group of an InstallShield 5 / 6 setup inside the installer
     /// goes, below the app's folder ("" the folder itself, "-" not installed); InstallShield's own script says
     /// it, and is not read
@@ -250,7 +252,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
         let kind = s(e, "kind").ok_or(format!("{at}: an [[extract]] step without kind"))?;
         if !EXTRACT_KINDS.contains(&kind.as_str()) { return Err(format!("{at}: [[extract]] kind = \"{kind}\": one of {}", EXTRACT_KINDS.join(", "))); }
         let allowed: &[&str] = match kind.as_str() {
-            "innosetup" => &["kind", "input", "app", "map"], "zip" => &["kind", "input", "app", "root"], "wise" | "folder" => &["kind", "input", "app"], "file" => &["kind", "input"],
+            "innosetup" => &["kind", "input", "app", "map"], "zip" => &["kind", "input", "app", "root", "files"], "wise" | "folder" => &["kind", "input", "app"], "file" => &["kind", "input"],
             "installshield" => &["kind", "groups"], "cab" => &["kind", "from", "files", "to"], _ => &["kind", "input", "to"],
         };
         if let Some(k) = e.keys().find(|k| !allowed.contains(&k.as_str())) { return Err(format!("{at}: [[extract]] {kind}: {k} is not one of its keys ({})", allowed.join(", "))); }
@@ -263,7 +265,9 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
                 let mut map = BTreeMap::new();
                 for (k, v) in table(e, "map")?.into_iter().flatten() { map.insert(k.clone(), v.as_str().ok_or(format!("{at}: [[extract]] map: strings"))?.to_string()); }
                 source = Some(Source { extract: kind.clone(), app: s(e, "app"), map, cabs: vec![],
-                    root: s(e, "root").map(|r| r.trim_matches('/').to_string()), adds: vec![], installshield: None });
+                    root: s(e, "root").map(|r| r.trim_matches('/').to_string()), adds: vec![], installshield: None,
+                    only: strs(e, "files")?.unwrap_or_default().into_iter().map(|f| f.replace('\\', "/").trim_matches('/').to_string()).collect() });
+                if kind == "zip" { if let Some(f) = source.as_ref().unwrap().only.iter().find(|f| f.is_empty() || f.split('/').any(|p| p == ".." || p == ".")) { return Err(format!("{at}: [[extract]] zip: files: \"{f}\" is not a path below the archive's root")); } }
                 primary = Some(i);
             }
             "installshield" => {

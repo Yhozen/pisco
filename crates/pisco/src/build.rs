@@ -208,8 +208,9 @@ fn walk_as(dir: &Path, rel: &str, files: &mut Vec<(String, PathBuf)>, dirs: &mut
     Ok(())
 }
 /// extract = "zip": the archive's files (stored or deflated) into `to`; with `root`, only those under that folder of
-/// the archive, without it. A name that leaves the folder (absolute, or with ..) is refused.
-fn unzip(src: &Path, root: Option<&str>, to: &Path) -> R<()> {
+/// the archive, without it; with `only`, only those files and folders (paths below `root`: a folder takes everything
+/// below it), each where the archive has it. A name that leaves the folder (absolute, or with ..) is refused.
+fn unzip(src: &Path, root: Option<&str>, only: &[String], to: &Path) -> R<()> {
     let z = io(std::fs::read(src), src)?;
     let u16at = |o: usize| -> R<usize> { z.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize).ok_or(format!("{}: not a zip archive (cut short)", src.display())) };
     let u32at = |o: usize| -> R<usize> { z.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize).ok_or(format!("{}: not a zip archive (cut short)", src.display())) };
@@ -227,6 +228,7 @@ fn unzip(src: &Path, root: Option<&str>, to: &Path) -> R<()> {
         if flags & 1 != 0 { return Err(format!("{}: {name} is encrypted", src.display())); }
         let rel = match root { Some(r) => match name.strip_prefix(r).and_then(|x| x.strip_prefix('/')) { Some(x) => x.to_string(), None => continue }, None => name.clone() };
         if rel.is_empty() { continue; }
+        if !only.is_empty() && !only.iter().any(|o| rel.trim_end_matches('/') == o || rel.starts_with(&format!("{o}/"))) { continue; }
         if rel.starts_with('/') || rel.split('/').any(|p| p == ".." || p.contains(':')) { return Err(format!("{}: {name} leaves the folder", src.display())); }
         let dst = to.join(rel.trim_end_matches('/'));
         if name.ends_with('/') { io(std::fs::create_dir_all(&dst), &dst)?; continue; }
@@ -242,6 +244,7 @@ fn unzip(src: &Path, root: Option<&str>, to: &Path) -> R<()> {
         io(std::fs::write(&dst, data), &dst)?;
         n += 1;
     }
+    if let Some(o) = only.iter().find(|o| !to.join(o).exists()) { return Err(format!("{}: files: {o} is not in the archive", src.display())); }
     if n == 0 { return Err(format!("{}: no files{}", src.display(), root.map(|r| format!(" under {r}/")).unwrap_or_default())); }
     Ok(())
 }
@@ -252,7 +255,7 @@ fn unwise(r: &Recipe, src: &Path, tmp: &Path) -> R<()> {
     let mut exe = io(std::fs::read(src), src)?;
     if exe.starts_with(b"PK\x03\x04") {
         let z = tmp.join("zip");
-        unzip(src, None, &z)?;
+        unzip(src, None, &[], &z)?;
         let (mut fs, mut ds) = (Vec::new(), Vec::new()); walk(&z, "", &mut fs, &mut ds)?;
         let exes: Vec<_> = fs.iter().filter(|(n, _)| n.to_ascii_lowercase().ends_with(".exe")).collect();
         if exes.len() != 1 { return Err(format!("{}: [[extract]] wise wants a zip with one .exe in it ({} found)", src.display(), exes.len())); }
@@ -324,7 +327,9 @@ fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, Pat
     // added files go into the extraction (the lifter takes the DLLs it finds beside the exe): its key says which
     let (adds, add_key) = added(r, with)?;
     let suffix = if adds.is_empty() { String::new() } else { format!("-add-{}", &oci::sha256(add_key.as_bytes())[..16]) };
-    let dir = cache.join("extract").join(format!("{sha}-{}{suffix}", r.source.extract));
+    // a zip step's root and files choose what is taken: they are in the folder's name, as the added files are
+    let only = if r.source.only.is_empty() { String::new() } else { format!("-only-{}", &oci::sha256(format!("{:?}\n{}", r.source.root, r.source.only.join("\n")).as_bytes())[..16]) };
+    let dir = cache.join("extract").join(format!("{sha}-{}{only}{suffix}", r.source.extract));
     let t = Instant::now();
     let step = crate::events::step("unpack", json!({ "kind": r.source.extract }));
     if dir.is_dir() { say(&format!("extract: cached ({})", dir.display())); step.cached(); } else {
@@ -348,7 +353,7 @@ fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, Pat
                     match found(&p, modes(r))? { Found::Link(t) => io(std::os::unix::fs::symlink(&t, &dst), &dst)?, Found::File(..) => { io(std::fs::copy(&p, &dst), &p)?; } }
                 }
             }
-            "zip" => unzip(src, r.source.root.as_deref(), &tmp.join("app"))?,
+            "zip" => unzip(src, r.source.root.as_deref(), &r.source.only, &tmp.join("app"))?,
             "wise" => unwise(r, src, &tmp)?,
             x => return Err(format!("[[extract]] {x}: not a first step")),
         }
@@ -1149,17 +1154,30 @@ mod tests {
         let d = tmp("zip");
         let text = b"maze maze maze maze maze maze".repeat(20);
         std::fs::write(d.join("a.zip"), zip(&[("Game/", b"", false), ("Game/Game.exe", b"MZ", false), ("Game/Assets/map.txt", &text, true), ("other.txt", b"x", false)])).unwrap();
-        unzip(&d.join("a.zip"), Some("Game"), &d.join("app")).unwrap();
+        unzip(&d.join("a.zip"), Some("Game"), &[], &d.join("app")).unwrap();
         assert_eq!(std::fs::read(d.join("app/Game.exe")).unwrap(), b"MZ");
         assert_eq!(std::fs::read(d.join("app/Assets/map.txt")).unwrap(), text);
         assert!(!d.join("app/other.txt").exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]
+    fn zip_only_some_files() {
+        let d = tmp("ziponly");
+        std::fs::write(d.join("a.zip"), zip(&[("R/Bin/game.exe", b"MZ", false), ("R/Bin/editor.dll", b"MZ", false), ("R/Data/Base/a.txt", b"a", false),
+            ("R/Data/Base/sub/b.txt", b"b", true), ("R/Data/Basement/c.txt", b"c", false), ("R/Code/x.cpp", b"x", false)])).unwrap();
+        let only = ["Bin/game.exe".to_string(), "Data/Base".to_string()];
+        unzip(&d.join("a.zip"), Some("R"), &only, &d.join("app")).unwrap();
+        assert!(d.join("app/Bin/game.exe").exists() && d.join("app/Data/Base/sub/b.txt").exists());
+        assert!(!d.join("app/Bin/editor.dll").exists() && !d.join("app/Data/Basement").exists() && !d.join("app/Code").exists());
+        let missing = unzip(&d.join("a.zip"), Some("R"), &["Data/Nope".to_string()], &d.join("app2")).unwrap_err();
+        assert!(missing.contains("Data/Nope is not in the archive"), "{missing}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
     fn zip_refuses_leaving_the_folder() {
         let d = tmp("zipslip");
         std::fs::write(d.join("b.zip"), zip(&[("../evil.txt", b"x", false)])).unwrap();
-        assert!(unzip(&d.join("b.zip"), None, &d.join("app")).unwrap_err().contains("leaves the folder"));
+        assert!(unzip(&d.join("b.zip"), None, &[], &d.join("app")).unwrap_err().contains("leaves the folder"));
         assert!(!d.join("evil.txt").exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
