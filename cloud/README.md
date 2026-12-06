@@ -9,19 +9,27 @@ objects. Until the catalogue's page replaces it (C2), the page at `/` is the "So
 
 | Path                                                    | From                                                                                                                                      | `Cache-Control`                       |
 | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| `/`                                                     | the catalogue's page (`catalogue/index.html` in the bucket, below), or the Soon page while there is none                                  | `no-cache`                            |
+| `/`                                                     | the store's first page (`store/index.html`), or else the catalogue's page (below), or else the Soon page                                  | `no-cache`                            |
 | `/catalogue/`                                           | the catalogue's page, as `tools/catalogue.mjs` writes it, with a link to run each published app (below); `/catalogue` is sent there (301) | `no-cache`                            |
 | `/files/sha256/<hex>`                                   | the bucket, key as the path                                                                                                               | `public, max-age=31536000, immutable` |
 | `/images/<app>/<version>/blobs/sha256/<hex>`            | the bucket                                                                                                                                | `public, max-age=31536000, immutable` |
 | `/images/…` (anything else: `index.json`, `drive.json`) | the bucket                                                                                                                                | `no-cache`                            |
 | `/play/<version>/`                                      | the bucket, `play/<version>/index.html`; `/play/<version>` is sent there (301)                                                            | `no-cache`                            |
 | `/play/…`, `/media/…`, `/catalogue/…`, `/measured/…`    | the bucket                                                                                                                                | `no-cache`                            |
-| anything else                                           | the static pages (`apps/site/public/`: the Soon page, its logo)                                                                           | Cloudflare's assets' own              |
+| anything else                                           | the store (below), or else the static pages (`apps/site/public/`: the Soon page, its logo), or else the store's `404.html` (status 404)   | the store's below; the assets' own    |
 
 This is the server [docs/spec/image.md](../docs/spec/image.md#an-image-over-http) asks for: content-addressed
 objects never change; the documents and the page are revalidated (`no-cache`, a 304 when they have not changed).
 
-**The first page.** Until the store exists, `/` is the catalogue's page, with `<base href="/catalogue/">` so that
+**The store.** Its pages (`apps/store`, built by Vite) are kept in the bucket under `store/`, put by `catalogue.yml`
+each time it writes a catalogue (the job `store`: the store's code from `main`, the pages made from that catalogue,
+pages put after the files they name). An address that is not one of the bucket's roots is the store's: `/apps/doom` is
+`store/apps/doom.html`, `/assets/<name>` is `store/assets/<name>` (`immutable`: Vite's names hold a hash of the
+content), every page is `no-cache`. An address with no file is the store's `404.html` with status 404: an app added
+to the catalogue after the pages were made is drawn there, in the browser. `/store/…` is not an address. Nothing is
+ever deleted from `store/`: an old page still finds its files.
+
+**The catalogue's page.** While the bucket has no store, `/` is the catalogue's page, with `<base href="/catalogue/">` so that
 its relative links (`index.json`) still work. The Worker adds "Run it here" below an app's name for each app the
 catalogue's `index.json` says is published (`needs` `pull`) whose image of the catalogue's `pisco` version is on the
 site (`images/<app>/<pisco>/index.json`): a link to `/play/<pisco>/?app=<app>`, with `&needs=webgpu` when the
@@ -31,7 +39,7 @@ Every response, errors included, carries `Cross-Origin-Opener-Policy: same-origi
 `Cross-Origin-Embedder-Policy: require-corp`, `Cross-Origin-Resource-Policy: same-origin` and
 `X-Content-Type-Options: nosniff` and `Referrer-Policy: strict-origin-when-cross-origin`: a page of this origin is cross-origin isolated, and the player can sit in an iframe
 of the same origin. Only `GET` and `HEAD` are answered (405 otherwise). A path segment must start with a letter or a
-digit and use only `A-Z a-z 0-9 . _ ~ + -`; anything else under the four roots is a 404.
+digit and use only `A-Z a-z 0-9 . _ ~ + -`; anything else under the bucket's roots is a plain 404.
 
 **Ranges.** One range per request (`bytes=a-b`, `bytes=a-`, `bytes=-n`): 206 with `Content-Range`. A range that starts
 past the end is 416 with `Content-Range: bytes */<size>`. Several ranges, or a malformed header, are answered whole
