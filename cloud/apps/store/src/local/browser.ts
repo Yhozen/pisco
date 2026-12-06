@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Asking whether PISCO runs on this computer (docs/spec/local.md, "Other origins"): the one question its server answers
+// to this site.
+import { Effect, Schema } from "effect";
+import { Command, Mount } from "effect/ui";
+
+export const LocalVersion = Schema.Struct({ pisco: Schema.String });
+
+// A browser may ask the person before a site reaches their own computer (Chrome's "loopback-network" permission).
+// "unknown" is a browser without that permission, which has nothing to ask.
+export const MayReach = Schema.Literals(["granted", "prompt", "denied", "unknown"]);
+
+type MayReach = typeof MayReach.Type;
+
+// Chrome's name for it, and the one before. TypeScript's DOM library has neither; a browser throws for one it does not
+// know.
+type Reaching = "loopback-network" | "local-network-access";
+
+declare global {
+  interface Permissions {
+    query(permission: { readonly name: Reaching }): Promise<PermissionStatus>;
+  }
+}
+
+const permission = async (name: Reaching): Promise<MayReach> => (await navigator.permissions.query({ name })).state;
+
+export const ReadMayReach = Mount.make("ReadMayReach", {}, (_: HTMLElement) =>
+  Effect.tryPromise(() => permission("loopback-network")).pipe(
+    Effect.catch(() => Effect.tryPromise(() => permission("local-network-access"))),
+    Effect.orElseSucceed((): MayReach => "unknown"),
+  ),
+);
+
+const decodeVersion = Schema.decodeUnknownEffect(LocalVersion);
+
+// Null when nothing answers, or something else does. The wait is long: the browser may be asking the person.
+export const AskLocal = Command.make("AskLocal", {}, () =>
+  Effect.tryPromise(async (signal) => {
+    const response = await fetch("http://127.0.0.1:7472/v1/version", {
+      cache: "no-store",
+      credentials: "omit",
+      signal,
+    });
+
+    const answer: unknown = await response.json();
+
+    return answer;
+  }).pipe(
+    Effect.flatMap(decodeVersion),
+    Effect.map(({ pisco }): string | null => pisco),
+    Effect.timeout("1 minute"),
+    Effect.orElseSucceed(() => null),
+  ),
+);

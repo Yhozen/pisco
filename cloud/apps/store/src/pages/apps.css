@@ -1,0 +1,95 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* The page's own rules, from the mock (docs/design/store/apps.html). */
+.cat-head {
+  padding: var(--s-6) 0 var(--s-5);
+  display: grid;
+  gap: var(--s-3);
+}
+.cat-head .t-lede {
+  font-size: var(--text-md);
+}
+.filters {
+  display: grid;
+  gap: var(--s-4);
+  padding: var(--s-4) 0 var(--s-5);
+  border-top: 1px solid var(--rule);
+  position: sticky;
+  top: 3.5rem;
+  z-index: 5;
+  background: var(--paper);
+}
+.filters__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3) var(--s-4);
+  align-items: center;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-5);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.legend > span {
+  display: inline-flex;
+  gap: 0.45em;
+  align-items: center;
+}
+.group-title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  margin: var(--s-6) 0 var(--s-4);
+}
+.group-title:first-child {
+  margin-top: 0;
+}
+.empty {
+  padding: var(--s-7) 0;
+  text-align: center;
+  color: var(--muted);
+}
+details.tests summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  gap: var(--s-3);
+  align-items: baseline;
+  margin: var(--s-6) 0 var(--s-4);
+}
+details.tests summary::-webkit-details-marker {
+  display: none;
+}
+details.tests summary::before {
+  content: "›";
+  display: inline-block;
+  transition: rotate var(--t-fast) var(--ease-out);
+  color: var(--muted);
+}
+details.tests[open] summary::before {
+  rotate: 90deg;
+}
+/* Not in the mock: without it the row of machines, which does not wrap here, makes the whole page as wide as it is. */
+.filters {
+  grid-template-columns: minmax(0, 1fr);
+}
+.filters__row > * {
+  min-width: 0;
+}
+@media (max-width: 52rem) {
+  .filters {
+    position: static;
+  }
+  .filters .chips,
+  .filters .toggle-group {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    max-width: 100%;
+  }
+  .filters .toggle-group button,
+  .filters .chip {
+    flex: none;
+  }
+}

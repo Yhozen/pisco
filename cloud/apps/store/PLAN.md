@@ -70,6 +70,11 @@ library Effect UI continues). If one appears, take it and record it in `UPSTREAM
 | S5 | The store on a person's computer: the same build carried in the kit, the library, a build followed step by step from `pisco`'s events | on a clean machine: start PISCO, drop Narbacular Drop's installer, watch it build, play |
 | S6 | Building in the page, only if X0 said yes | as X0's page sets it |
 
+When the site serves the store, an address with no file must answer with the store's `404.html`
+(`not_found_handling: "404-page"` in the Worker's assets): an app added after the pages were made is drawn there, from
+the site's catalogue. `catalogue.yml` makes the pages again from each catalogue it writes and keeps them as its
+artifact `store`; putting them on the site is still to do.
+
 S1 to S4 replace the plain catalogue page the site starts with. The old catalogue on GitHub Pages keeps answering:
 `pisco` 0.2.0 reads it.
 

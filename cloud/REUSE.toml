@@ -23,3 +23,17 @@ SPDX-FileCopyrightText = [
   "2023 Anthony Fu and ESLint Stylistic contributors",
 ]
 SPDX-License-Identifier = "MIT"
+
+# The store's skills are written here, not copied (.agents/skills/UPSTREAM.md): the repository's licence.
+[[annotations]]
+path = [
+  ".agents/skills/port-a-mock/**",
+  ".agents/skills/embed-the-player/**",
+  ".agents/skills/add-a-listing/**",
+  ".claude/skills/port-a-mock",
+  ".claude/skills/embed-the-player",
+  ".claude/skills/add-a-listing",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 PISCO contributors"
+SPDX-License-Identifier = "GPL-2.0-or-later"

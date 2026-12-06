@@ -1,3 +1,4 @@
 node_modules/
 .alchemy/
 *.log
+apps/store/dist/

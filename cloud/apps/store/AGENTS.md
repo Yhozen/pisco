@@ -2,9 +2,11 @@
 # Notes for agents: the store's frontend
 
 This folder is PISCO's store: the catalogue and the apps that run from a link on the web, and a person's library
-when PISCO serves it from their computer. It is not built yet. [PLAN.md](PLAN.md) says what waits for what, the
-order, and the skills to have; read it first. The design is decided: [docs/design/store.md](../../../docs/design/store.md)
-and the mocks beside it, direction "Index".
+when PISCO serves it from their computer. S0 to S4 are built: the frame, the catalogue, the apps' pages, the home
+page with the player (`src/player/`), the check of a person's file (`src/file/`), and "Get PISCO" with the release it
+installs (`src/release/`) and the PISCO it finds on the computer (`src/local/`). [PLAN.md](PLAN.md) says what waits
+for what, the order, and the skills to have; read it first. The design is decided: [docs/design/store.md](../../../docs/design/store.md) and the mocks beside it,
+direction "Index".
 
 ## Learning more about Effect
 
@@ -49,7 +51,8 @@ library, and do not take Effect UI code from memory or from the web.
   `PlayerReportedFirstFrame`), never orders. `init`, `update` and `view` are pure; everything else is a Command
   that comes back as a Message, a failure included. A page's state is a tagged union, never a set of booleans.
 - **No network in a view, no server of ours.** Every page is made at build time from the catalogue
-  ([docs/spec/](../../../docs/spec/README.md) has its format) and then hydrated. On a person's computer the same
+  ([docs/spec/](../../../docs/spec/README.md) has its format) and then hydrated; the browser then reads the site's
+  `index.json` once, and what it says wins (`src/catalogue/Catalogue.ts`). On a person's computer the same
   pages talk to `pisco`'s local server. There is no database and no analytics.
 - **A click costs what it says.** Nothing of an app is fetched before the click. A number on the screen (the
   megabytes a click fetches, the seconds to a first picture, a build's minutes) comes from the catalogue, where it

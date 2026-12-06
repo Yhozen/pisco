@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "check": "pnpm typecheck && pnpm lint && pnpm format:check",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p apps/site/tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p apps/site/tsconfig.json && tsc --noEmit -p apps/store/tsconfig.json",
     "lint": "vp lint",
     "format": "vp fmt",
     "format:check": "vp fmt --check",

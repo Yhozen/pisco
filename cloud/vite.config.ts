@@ -2,7 +2,14 @@
 import cloudflare from "@cloudflare/oxlint-config/vite-plus";
 import { defineConfig } from "vite-plus";
 
-const notOurs = [".agents/**", ".claude/**", "apps/store/**", "tools/oxlint/anti-slop/**", "pnpm-lock.yaml"];
+const notOurs = [
+  ".agents/**",
+  ".claude/**",
+  "apps/store/*.md",
+  "apps/store/dist/**",
+  "tools/oxlint/anti-slop/**",
+  "pnpm-lock.yaml",
+];
 
 export default defineConfig({
   lint: {

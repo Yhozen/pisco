@@ -46,3 +46,10 @@ jobs:
         if: env.SITE == 'true'
         env: { CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_API_TOKEN }}", CLOUDFLARE_ACCOUNT_ID: "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}", LEFTHOOK: "0" }
         run: corepack enable && cd cloud && pnpm install --frozen-lockfile && pnpm put ../out/site
+      # the store's pages are made from the catalogue just written, not from the one the site had (cloud/apps/store). Kept
+      # as the artifact `store`: the site does not serve them yet. Last, so that it cannot stop the catalogue
+      - name: the store's pages, from this catalogue
+        env: { LEFTHOOK: "0", PISCO_CATALOGUE: "${{ github.workspace }}/out/site/catalogue/index.json" }
+        run: corepack enable && cd cloud && pnpm install --frozen-lockfile && pnpm --filter @pisco-cloud/store build
+      - uses: actions/upload-artifact@v4
+        with: { name: store, path: cloud/apps/store/dist/, if-no-files-found: error }
