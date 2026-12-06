@@ -62,6 +62,25 @@ The regression apps built as wasm64 in Node: hello 7/7, threads 9/9, cxx 7/7, dl
 
 Times (ms) of the fixture's 1 GiB case, Node: wasm32 2,590 (the region zeroed by `memset`), wasm64 492.
 
+## In Chrome (MEM1, 2026-12-06)
+
+The page reads the memory import as Node does (`web/browser/main.js`): a 64-bit module gets a 64-bit shared memory
+of its maximum, or of 8 or 4 GiB if the browser refuses that. The workers take BigInt pointers as Node's do, and a
+pooled thread's start argument is passed as two 32-bit halves of the control array (`web/browser/worker.js`).
+Headless Chrome (Google Chrome on Linux, WebGPU on SwiftShader), `tools/run-chrome.mjs`, the same `app.wasm`:
+
+| size | highest address | resident (Chrome and all its processes) | fixture time |
+|---|---|---|---|
+| 4.1 GiB | `0x11677ffff` | 1,741 MiB | 502 ms |
+| 8 GiB | `0x21011ffff` | 1,725 MiB | 379 ms |
+| 12 GiB | `0x31011ffff` | 1,779 MiB | its checks pass |
+
+What it prints is what Node prints, so Wine's (`tests/run.sh memory64` checks 4.1 and 8 GiB). The sum is over
+every Chrome process (browser, GPU, renderer, utilities), counted each 50 ms; it does not grow from 4.1 to 12 GiB, as
+only the touched pages are resident. The 1 GiB case:
+wasm32 1,396 ms, wasm64 276 ms. As in Node, the regions are touched a word every MiB; a dense 8 GiB run in Chrome
+is still to do on a bigger machine.
+
 ## Measured (2026-11-24, Node 24 / V8, this VM, `fixtures/bench`, ms, best of 3)
 
 | workload | native x86-64 | wasm32 | wasm64 | wasm64, memory above 5 GiB |

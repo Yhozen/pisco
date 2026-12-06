@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Run from the repository root (tests/run.sh memory64; docs/memory.md). Two checks:
+# Run from the repository root (tests/run.sh memory64; docs/memory.md). Three checks:
 #   1. lifted code alone (no runtime) at 5 GiB: the FNV workload above 5 GiB, in plain and shared memory, against its
 #      native checksum. WAMR and Wasmtime are optional (docs/research/wamr-unkernel-tabc.md).
 #   2. fixtures/memory64 (a mingw program, memory past 4 GiB) built with WIDTH=wasm64 and run in Node, one process per
@@ -9,6 +9,8 @@
 #      highest address past 4 GiB from 4.1 GiB on, and the process's peak resident memory under MEM_PEAK_MIB (default
 #      3072: the regions are touched sparsely, a word every MiB). Skipped without llvm-mingw or the wasm64 C library
 #      (tools/setup-toolchain.sh mingw wasm64).
+#   3. the same app in headless Chrome at 4.1 and 8 GiB (tools/run-chrome.mjs): what Node printed, and the peak resident
+#      memory of the whole browser (all its processes) under MEM_PEAK_MIB. Skipped without google-chrome (CHROME=).
 set -euo pipefail
 out=out/memory64
 clang=${WASI_SDK:-$HOME/tools/wasi-sdk-34.0-x86_64-linux}/bin/clang
@@ -76,3 +78,15 @@ for s in 3.9 4 4.1 5 8 12; do
 done
 if ! diff <(strip < fixtures/memory64/expected.txt) "$out/node.txt" > "$out/node.diff"; then echo "memory64: differs from Wine's (< Wine, > ours):"; head -20 "$out/node.diff"; exit 1; fi
 echo "memory64: fixtures/memory64 at 3.9, 4, 4.1, 5 and 8 GiB prints what it prints under Wine; 12 GiB checks itself (Wine refuses 12 GiB on this 8 GB machine)"
+
+# ---- the same app in headless Chrome (tools/run-chrome.mjs): 4.1 and 8 GiB must print what Node printed ----
+CHROME=${CHROME:-$(command -v google-chrome || true)}
+if [ -z "$CHROME" ]; then echo "skip  Chrome: no google-chrome (CHROME=<binary>)"; exit 0; fi
+for s in 4.1 8; do
+    SW_STRICT=1 timeout 300 tests/memory64/peak.sh node tools/run-chrome.mjs "$out/wasm64/app.wasm" "$out/memory64.exe" "$s" > "$out/chrome-$s.txt" 2> "$out/chrome-$s.err" || { cat "$out/chrome-$s.txt" "$out/chrome-$s.err"; exit 1; }
+    peak=$(sed -n 's/^peak: \([0-9]*\) MiB.*/\1/p' "$out/chrome-$s.err")
+    [ "$peak" -le "$peak_max" ] || { echo "memory64: $s GiB in Chrome: $peak MiB resident (the whole browser), more than $peak_max"; exit 1; }
+    if ! diff <(grep -v '^gpu:' "$out/chrome-$s.txt" | strip) <(strip < "$out/node-$s.txt") > "$out/chrome-$s.diff"; then echo "memory64: $s GiB: Chrome differs from Node (< Chrome, > Node):"; head -20 "$out/chrome-$s.diff"; exit 1; fi
+    echo "memory64: $s GiB in Chrome, wasm64: $(grep '^addr:' "$out/chrome-$s.txt" | sed 's/^addr: //'); $(sed -n 's/^peak: //p' "$out/chrome-$s.err") (Chrome and all its processes)"
+done
+echo "memory64: Chrome prints what Node prints at 4.1 and 8 GiB"

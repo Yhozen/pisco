@@ -19,33 +19,38 @@ onmessage = (e) => {
     Atomics.store(ctl, at, 1);
     while (Atomics.load(ctl, at) !== 2) Atomics.wait(ctl, at, 1);
     bus.postMessage({ refill: slot }); // the page starts a new worker for this slot
-    run({ ...e.data, tid: ctl[at + 1], start: ctl[at + 2] });
+    // (a wasm64 build's start argument is 64 bits: its two halves)
+    run({ ...e.data, tid: ctl[at + 1], start: e.data.wide ? BigInt(ctl[at + 2] >>> 0) | (BigInt(ctl[at + 3] >>> 0) << 32n) : ctl[at + 2] });
   } else if (e.data.state) import('./state.js').then((lib) => run(e.data, lib), (err) => { bus.postMessage({ out: `pisco: state: ${err.message}\n` }); run(e.data); });   // (&state=: main.js)
   else run(e.data);
 };
 function run(d, stateLib = null) {
-  const { module, memory, dir, drive = null, driveIndex = null, files: filesUrl = null, folder = null, tids, tid, args, env, start, pool, store = [], t0 = 0, kernel = null, programs = null, side = [], lifted = new Map(), pid = 1, mode = 'start' } = d;
+  const { module, memory, dir, drive = null, driveIndex = null, files: filesUrl = null, folder = null, tids, tid, args, env, start, pool, store = [], t0 = 0, kernel = null, programs = null, side = [], lifted = new Map(), pid = 1, mode = 'start', wide = false } = d;
   // one monotonic clock for every thread: each worker's performance.now() counts from its own start
   const clock = () => performance.timeOrigin + performance.now() - t0;
   const u8 = () => new Uint8Array(memory.buffer), dv = () => new DataView(memory.buffer);
+  // a wasm64 build (docs/memory.md): its pointers and sizes are 64 bits, in WASI's structures too
+  const W = wide ? 8 : 4;
+  const getP = (a) => (wide ? Number(dv().getBigUint64(a, true)) : dv().getUint32(a, true));
+  const setP = (a, v) => (wide ? dv().setBigUint64(a, BigInt(v), true) : dv().setUint32(a, v, true));
   const dec = new TextDecoder(), enc = new TextEncoder();
   const text = (p, n) => dec.decode(new Uint8Array(memory.buffer, p, n).slice());
   // (crash: what went wrong, when the host ended the app rather than the app itself)
   const exit = (code, crash) => { bus.postMessage({ exit: code, ...(crash ? { crash } : {}) }); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); };
   const argv = ['app.wasm', ...args], envv = Object.entries(env).map(([k, v]) => `${k}=${v}`);
-  const strings = (list, ptrs, buf) => { let p = buf; list.forEach((s, i) => { dv().setUint32(ptrs + 4 * i, p, true); const b = enc.encode(s + '\0'); u8().set(b, p); p += b.length; }); return 0; };
-  const sizes = (list, a, b) => { dv().setUint32(a, list.length, true); dv().setUint32(b, list.reduce((n, s) => n + enc.encode(s).length + 1, 0), true); return 0; };
+  const strings = (list, ptrs, buf) => { let p = buf; list.forEach((s, i) => { setP(ptrs + W * i, p); const b = enc.encode(s + '\0'); u8().set(b, p); p += b.length; }); return 0; };
+  const sizes = (list, a, b) => { setP(a, list.length); setP(b, list.reduce((n, s) => n + enc.encode(s).length + 1, 0)); return 0; };
   const sleeper = new Int32Array(new SharedArrayBuffer(4));
   const wasi = {
     args_get: (p, b) => strings(argv, p, b), args_sizes_get: (a, b) => sizes(argv, a, b),
     environ_get: (p, b) => strings(envv, p, b), environ_sizes_get: (a, b) => sizes(envv, a, b),
     fd_write: (fd, iovs, n, written) => {
       let total = 0, s = '';
-      for (let i = 0; i < n; i++) { const p = dv().getUint32(iovs + 8 * i, true), len = dv().getUint32(iovs + 8 * i + 4, true); s += text(p, len); total += len; }
+      for (let i = 0; i < n; i++) { const p = getP(iovs + 2 * W * i), len = getP(iovs + 2 * W * i + W); s += text(p, len); total += len; }
       if (fd === 1 || fd === 2) bus.postMessage({ out: s });
-      dv().setUint32(written, total, true); return fd === 1 || fd === 2 ? 0 : 8;
+      setP(written, total); return fd === 1 || fd === 2 ? 0 : 8;
     },
-    fd_read: (fd, iovs, n, read) => { dv().setUint32(read, 0, true); return fd === 0 ? 0 : 8; },
+    fd_read: (fd, iovs, n, read) => { setP(read, 0); return fd === 0 ? 0 : 8; },
     fd_close: () => 0, fd_seek: () => 70, fd_sync: () => 0,
     fd_fdstat_get: (fd, p) => { if (fd > 2) return 8; u8().fill(0, p, p + 24); dv().setUint8(p, 2); return 0; },
     fd_fdstat_set_flags: () => 0, fd_filestat_get: () => 8,
@@ -58,7 +63,7 @@ function run(d, stateLib = null) {
     poll_oneoff: (subs, events, n, nevents) => {
       let ns = 0n;
       for (let i = 0; i < n; i++) { const base = subs + 48 * i; if (dv().getUint8(base + 8) === 0) { const t = dv().getBigUint64(base + 24, true); if (t > ns) ns = t; } }
-      Atomics.wait(sleeper, 0, 0, Number(ns) / 1e6); dv().setUint32(nevents, 0, true); return 0;
+      Atomics.wait(sleeper, 0, 0, Number(ns) / 1e6); setP(nevents, 0); return 0;
     },
   };
   // the app's files, fetched on first use (a synchronous request: workers may block)
@@ -132,7 +137,8 @@ function run(d, stateLib = null) {
     for (let i = 0; i < ctl.length / 4; i++) {
       if (Atomics.compareExchange(ctl, 4 * i, 1, 3) === 1) {
         const t = Atomics.add(tids, 0, 1);
-        ctl[4 * i + 1] = t; ctl[4 * i + 2] = arg;
+        ctl[4 * i + 1] = t;
+        if (wide) { ctl[4 * i + 2] = Number(BigInt.asUintN(32, arg)); ctl[4 * i + 3] = Number(arg >> 32n); } else ctl[4 * i + 2] = arg;
         Atomics.store(ctl, 4 * i, 2); Atomics.notify(ctl, 4 * i);
         return t;
       }
@@ -174,6 +180,8 @@ function run(d, stateLib = null) {
       return mine;
     });
   }
+  // a wasm64 build: its pointers and sizes come as BigInts, numbers here (fault's and prof_fn's addresses are the guest's)
+  if (wide) for (const o of [wasi, host]) for (const [k, f] of Object.entries(o)) if (k !== 'fault' && k !== 'prof_fn') o[k] = (...a) => f(...a.map((x) => (typeof x === 'bigint' ? Number(x) : x)));
   const instance = new WebAssembly.Instance(module, { env: { memory }, wasi_snapshot_preview1: wasi, wasi: { 'thread-spawn': spawn }, host });
   if (machine) {
     setInstance(instance);
