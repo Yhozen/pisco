@@ -143,8 +143,15 @@ fn bound<'a>(with: &'a [(String, PathBuf)], id: &str) -> Option<&'a PathBuf> { w
 pub fn say(s: &str) { if crate::events::json() { crate::events::emit(json!({ "event": "log", "text": s })); } else { eprintln!("pisco: {s}"); } }
 fn io<T>(r: std::io::Result<T>, what: &Path) -> R<T> { r.map_err(|e| format!("{}: {e}", what.display())) }
 const TARGET: &[&str] = &["--target=wasm32-wasip1-threads", "-matomics", "-mbulk-memory", "-msimd128", "-mnontrapping-fptoint", "-msign-ext"];
+/// clang's target: wasm32, or with `wasm64` (the folder of tools/setup-toolchain.sh wasm64's C library) wasm64
+fn target(t: &Tools) -> Vec<String> {
+    let mut f: Vec<String> = TARGET.iter().map(|s| s.to_string()).collect();
+    if let Some(w) = &t.wasm64 { f[0] = "--target=wasm64-wasip1-threads".into(); f.insert(1, format!("--sysroot={}", w.join("sysroot").display())); f.insert(2, format!("-resource-dir={}", w.join("resource").display())); }
+    f
+}
 
-pub struct Tools { pub root: PathBuf, pub clang: PathBuf, pub clang_version: String, pub lifter: PathBuf, pub lifter_hash: String }
+/// `wasm64`: a recipe's [hints.pisco] width = "wasm64" (docs/memory.md): what is compiled and linked is for a 64-bit memory
+pub struct Tools { pub root: PathBuf, pub clang: PathBuf, pub clang_version: String, pub lifter: PathBuf, pub lifter_hash: String, pub wasm64: Option<PathBuf> }
 pub fn tools(root: &Path) -> R<Tools> {
     // the wasi-sdk of this machine (Linux or macOS, x86-64 or arm64): packaging/toolchain.lock's, fetched when a build first needs it
     let wasi = crate::toolchain::wasi_sdk(root)?;
@@ -152,7 +159,7 @@ pub fn tools(root: &Path) -> R<Tools> {
     let v = Command::new(&clang).arg("--version").output().map_err(|e| format!("{}: {e} (WASI_SDK says another wasi-sdk)", clang.display()))?;
     let clang_version = String::from_utf8_lossy(&v.stdout).lines().next().unwrap_or("").to_string();
     let (lifter, lifter_hash) = crate::kit::lifter(root)?;
-    Ok(Tools { root: root.to_path_buf(), clang, clang_version, lifter, lifter_hash })
+    Ok(Tools { root: root.to_path_buf(), clang, clang_version, lifter, lifter_hash, wasm64: None })
 }
 pub fn home() -> PathBuf { PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into())) }
 
@@ -460,7 +467,7 @@ fn compare(ex: &Extracted, other: &Path) -> R<()> {
 pub struct Lifted { pub dir: PathBuf, pub bits: u32, pub low: u64, pub high: u64, pub linux: bool, pub os: String, pub imports: Vec<String>, pub key: String, pub objects: Vec<PathBuf> }
 fn cflags(t: &Tools, cache: &Path, opt: &str, bits: u32, os: &str) -> Vec<String> {
     let linux = os == "linux";
-    let mut f: Vec<String> = TARGET.iter().map(|s| s.to_string()).collect();
+    let mut f: Vec<String> = target(t);
     f.extend(["-mllvm", "-wasm-enable-sjlj", opt, "-fno-strict-aliasing", "-Wno-everything"].map(String::from));
     f.push(format!("-I{}", t.root.join("rt").display()));
     f.push(format!("-DGUEST_BITS={bits}"));
@@ -529,6 +536,7 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
     for e in &r.entries { args.extend(["--entry".into(), format!("{e:x}")]); }
     if let Some(u) = user { args.extend(["--user".into(), u.to_string()]); }
     if pic { key.push_str("position-independent\n"); }
+    if t.wasm64.is_some() { key.push_str("wasm64\n"); }
     if let Some(b) = r.base_address { args.extend(["--base".into(), format!("{b:x}")]); }
     for d in r.dll.keys() { args.extend(["--builtin".into(), d.clone()]); }
     if std::env::var_os("PISCO_TRACE_PC").is_some() { args.push("--trace-pc".into()); }   // each block notes its address (debugging a trap)
@@ -713,7 +721,11 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
         else { println!("sha256:{tree}"); }
         return Ok(());
     }
-    let t = tools(root)?;
+    let mut t = tools(root)?;
+    if r.width == "wasm64" { t.wasm64 = Some(crate::toolchain::wasm64_sysroot()?); }
+    // PISCO_HIGH_HEAP=1, with width = "wasm64": the runtime's data and heap above 4 GiB (docs/memory.md#the-high-heap-mem3-2026-12-06)
+    let high_heap = std::env::var_os("PISCO_HIGH_HEAP").is_some_and(|v| !v.is_empty() && v != "0");
+    if high_heap && t.wasm64.is_none() { return Err("PISCO_HIGH_HEAP: for a recipe whose [hints.pisco] width is \"wasm64\"".into()); }
     let exe_guest = recipe::drive_path(&r.exe)?;
     let exe = ex.files.iter().find(|(g, _)| g.eq_ignore_ascii_case(&exe_guest)).map(|x| x.1.clone()).ok_or(format!("{}: not among the installer's files", r.exe))?;
     if base.os == "react-native" { return react_native(root, &r, &base, &t, &cache, &out, &ex, &game, &tree, tree_files, &sha, &exe, start); }
@@ -777,6 +789,7 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     if lifted.linux != (base.os == "linux") || (lifted.os == "microvm") != (base.os == "microvm") || (lifted.os == "dos") != (base.os == "dos") {
         return Err(format!("{}: {} image, but {} is for {}", r.exe, match lifted.os.as_str() { "linux" => "a Linux program's", "microvm" => "a machine's (a kernel's)", "dos" => "a DOS program's", _ => "a Windows" }, base.reference(), base.os));
     }
+    if t.wasm64.is_some() && (lifted.bits != 64 || lifted.os != "windows") { return Err(format!("{}: [hints.pisco] width = \"wasm64\" is for a 64-bit Windows program", r.exe)); }
     let rt_flags = cflags(&t, &cache, &base.opt, lifted.bits, &lifted.os);
     let items = sources.iter().map(|s| { let p = root.join(s); let c = std::fs::read(&p).map(|d| oci::sha256(&d)).unwrap_or_default(); (s.clone(), p, format!("source {s} {c}\ndeps {deps}")) }).collect();
     let (rt_objs, rt_new) = compile_cached(&t, &cache, "rt", items, &rt_flags, Some(&system))?;
@@ -841,14 +854,20 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     // a DOS program owns the first megabyte too (the interrupt table, the BIOS's data, DOS memory, the VGA at 0xA0000):
     // the runtime's stack goes after its data instead of below the image
     if lifted.os == "dos" { layout_flags = format!("-z,stack-size=8388608,--no-stack-first,--global-base={}", (lifted.high + 0xFFFFF) & !0xFFFFF); }
-    let mut link: Vec<String> = TARGET.iter().map(|s| s.to_string()).collect();
+    // a 64-bit memory's maximum: 16 GiB, what the JS API allows. The high heap: the runtime's data at 4 GiB and its heap
+    // after it, the images in the gap below (a 32-bit app's layout); the memory starts 64 MiB past 4 GiB
+    let (mut initial, max): (u64, u64) = (64 << 20, if t.wasm64.is_some() { 16 << 30 } else { 4 << 30 });
+    if high_heap { layout_flags = "--stack-first,-z,stack-size=8388608,--global-base=4294967296".into(); initial = (4 << 30) + (64 << 20); }
+    let mut link: Vec<String> = target(&t);
     link.push("-pthread".into());
     let objects: Vec<&PathBuf> = lifted.objects.iter().chain(user_lifts.iter().flat_map(|(_, l)| l.objects.iter())).chain(&rt_objs).chain(&gen_objs).collect();
     let tail = ["-mllvm".to_string(), "-wasm-enable-sjlj".into(), "-lsetjmp".into(),
-        format!("-Wl,--import-memory,--shared-memory,--initial-memory=67108864,--max-memory=4294967296,--export=wasi_thread_start,--export=rt_last_pc,{layout_flags}"), "-Wl,--export=__heap_base".into(),
+        format!("-Wl,--import-memory,--shared-memory,--initial-memory={initial},--max-memory={max},--export=wasi_thread_start,--export=rt_last_pc,{layout_flags}"), "-Wl,--export=__heap_base".into(),
         if side_needs.is_empty() { String::new() } else { format!("-Wl,--export-table,--growable-table,--export=__stack_pointer{}", side_needs.iter().map(|f| format!(",--export={f}")).collect::<String>()) }];
     let tail: Vec<String> = tail.into_iter().filter(|s| !s.is_empty()).collect();
     let mut key = format!("link 2 (as app.wasm)\nclang {}\nflags {} {}\n", t.clang_version, link.join(" "), tail.join(" "));
+    // (wasm64's C library is built on this machine: its bytes, not only its folder)
+    if let Some(w) = &t.wasm64 { for f in ["sysroot/lib/wasm64-wasip1-threads/libc.a", "resource/lib/wasm64-unknown-wasip1-threads/libclang_rt.builtins.a"] { key.push_str(&format!("{f} {}\n", crate::toolchain::sha256_file(&w.join(f))?)); } }
     for o in &objects { key.push_str(&format!("{}\n", oci::sha256(&io(std::fs::read(o), o)?))); }
     let key = oci::sha256(key.as_bytes());
     let wasm = cache.join("link").join(format!("{key}.wasm"));
@@ -943,6 +962,9 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     });
     // (a machine's RAM: in the config only when the recipe says it, so that every other image is as it was)
     if let Some(m) = r.memory { config["run"]["memory"] = json!(m); }
+    // (a 64-bit memory: said only for such an image, as above. The high heap is this builder's own)
+    if t.wasm64.is_some() { config["guest"]["memory64"] = json!(true); config["build"]["width"] = json!("wasm64"); }
+    if high_heap { config["build"]["high_heap"] = json!(true); }
     let cfg = lay.put_json(oci::CONFIG, &config, &[])?;
     let mut descs: Vec<_> = layers.iter().map(|b| b.descriptor()).collect();
     descs.push(module.descriptor());

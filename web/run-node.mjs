@@ -19,7 +19,7 @@ import { isImageDir, openImageDir, driveName, blobPath } from './image.mjs';
 import { createKernel, processImports } from './kernel.mjs';
 import { loadSide } from './side.mjs';
 import { programImage } from './lift.mjs';
-import { memoryImport, appMemory } from './memory64.mjs';
+import { memoryImport, appMemory, checkMemory } from './memory64.mjs';
 
 const EXIT = new BroadcastChannel('pisco-exit');
 // an RGBA picture as a PNG file (SW_SHOT)
@@ -40,7 +40,7 @@ if (isMainThread) {
   let image = null, module, args, dir = null, mem = null;
   if (await isImageDir(first)) {
     image = await openImageDir(first);
-    mem = memoryImport(image.wasm); module = await WebAssembly.compile(image.wasm); image.wasm = null;
+    mem = checkMemory(image.config, memoryImport(image.wasm)); module = await WebAssembly.compile(image.wasm); image.wasm = null;
     args = rest.length ? rest : image.settings.args;   // (arguments given replace the image's, as a container's command does)
   } else {
     const [exePath, ...more] = rest; args = more;
@@ -151,6 +151,7 @@ if (isMainThread) {
   const { module, memory, dir, imageDir, folder, tids, tid, args, env, saves, store, t0, kernel, programs, side = null, pid = 1, mode = 'start', state = null, wide = false } = workerData;
   // an address from the app: wasm32's come as i32s (past 2 GiB negative), a wasm64 build's as i64s (BigInts); a number either way
   const U = wide ? (x) => Number(x) : (x) => Number(x) >>> 0;
+  const A = wide ? (x) => x : (x) => x >>> 0;   // an address the runtime gives (a ring, a block): a number by now, past 4 GiB in wasm64
   const W = wide ? 8 : 4;   // the bytes of a pointer or a size in the app's memory (WASI's iovecs, argv, the sizes it returns)
   const getP = (a) => (wide ? Number(dv().getBigUint64(a, true)) : dv().getUint32(a, true));
   const setP = (a, v) => (wide ? dv().setBigUint64(a, BigInt(v), true) : dv().setUint32(a, v, true));
@@ -290,7 +291,7 @@ if (isMainThread) {
       const b = Buffer.from(out); if (buf && cap >= b.length) u8().set(b, buf); return b.length;
     },
     log: (p, n) => { fs.writeSync(2, `pisco: ${text(p, n)}\n`); },
-    gpu_open: (ring) => { GPU_OPEN.postMessage(ring >>> 0); },
+    gpu_open: (ring) => { GPU_OPEN.postMessage(A(ring)); },
     audio_open: () => {}, // no output in Node: the mixer's ring turns on its own
     // SW_AUDIO_WAV=<file> (with a virtual clock): everything mixed, as a 48 kHz stereo 32-bit float WAV
     audio_dump: (p, n) => {
@@ -314,9 +315,9 @@ if (isMainThread) {
       const step = +(env.SW_CLOCK || 0);
       if (step) applyKeys(Number(frame) * step / 1000);
     },
-    input_open: (block) => { inputBlock = block >>> 0; applyKeys(0); }, // SW_KEYS writes here; otherwise readings stay empty
+    input_open: (block) => { inputBlock = A(block); applyKeys(0); }, // SW_KEYS writes here; otherwise readings stay empty
     // a Windows desktop app's ring of events (rt/input.c; its sessions come from SW_SESSION); a DOS game reads only this, so SW_KEYS goes here too
-    win32_input_open: (ring) => { win32Ring = ring >>> 0; },
+    win32_input_open: (ring) => { win32Ring = A(ring); },
     // a training run's lifted functions, as they first run (rt/cpu.h PROF_FN): SW_PROFILE=<file> gets their addresses
     prof_fn: (m, n, at) => { if (env.SW_PROFILE) fs.appendFileSync(env.SW_PROFILE, `${text(m, n)} ${BigInt.asUintN(64, at).toString(16)}\n`); },
     android_input_open: (ring) => parentPort.postMessage({ androidInput: ring >>> 0 }),   // rt/android-x64/host.c: SW_INPUT's events go there

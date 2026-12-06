@@ -14,7 +14,7 @@ void rt_gpu_open(void) {
   r[GPU_H_SIZE] = GPU_RING_BYTES;
   ring_data = (u8 *)(r + GPU_H_WORDS);
   ring = r;
-  host_gpu_open((u32)(uptr)r);
+  host_gpu_open((uptr)r);
 }
 static u32 rec_pos;
 // room for a record of `payload` bytes; the caller fills it and calls rt_gpu_rec_end. Holds ring_lock.

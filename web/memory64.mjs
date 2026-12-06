@@ -37,3 +37,11 @@ export function appMemory(info, maximum32 = 65536) {
   }
   return new WebAssembly.Memory({ initial: 1024, maximum: maximum32, shared: true });
 }
+
+// An image's config says which memory its module wants (docs/spec/image.md: `guest.memory64`); a host gives that one,
+// and refuses an image whose module imports another
+export function checkMemory(config, info) {
+  const want = !!config?.guest?.memory64, has = !!info?.memory64;
+  if (want !== has) throw new Error(`image: its config says a ${want ? '64' : '32'}-bit memory, its module imports a ${has ? '64' : '32'}-bit one`);
+  return info;
+}

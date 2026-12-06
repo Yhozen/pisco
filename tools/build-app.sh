@@ -13,6 +13,9 @@
 # WIDTH=wasm64: the app built for a 64-bit memory (Memory64) of up to 16 GiB, so its guest memory can pass 4 GiB
 # (docs/memory.md); a 64-bit Windows app on base windows-x64 only, with the C library tools/setup-toolchain.sh wasm64
 # builds (WASM64_SYSROOT, default ~/tools/wasm64-sysroot-34). Default: wasm32, a memory of at most 4 GiB.
+# HIGH_HEAP=1 (with WIDTH=wasm64): the runtime's data and heap above 4 GiB, so that everything malloc, HeapAlloc and
+# VirtualAlloc give is there and a pointer cut to 32 bits shows (docs/memory.md). The images and the runtime's stack
+# stay below.
 # RECIPE=<recipe.toml>: the app's recipe (CPU features, registry values, builtin DLLs), as `pisco recipe --json` reads it
 # (pisco is the one reader of recipes); tools/recipe-gen.py takes that.
 set -euo pipefail
@@ -31,6 +34,7 @@ case $WIDTH in
     MAX_MEMORY=17179869184 ;;   # 16 GiB: what the JS API allows a 64-bit memory
   *) echo "build-app.sh: WIDTH is wasm32 or wasm64, not $WIDTH" >&2; exit 2 ;;
 esac
+[ -z "${HIGH_HEAP:-}" ] || [ "$WIDTH" = wasm64 ] || { echo "build-app.sh: HIGH_HEAP is for WIDTH=wasm64" >&2; exit 2; }
 # (objects of the other width are not linked: the lifted code's are compiled again)
 [ "$(cat "$out/width" 2>/dev/null || echo wasm32)" = "$WIDTH" ] || rm -f "$out"/app*.c.o "$out"/prog-*/app*.c.o
 echo "$WIDTH" > "$out/width"
@@ -78,6 +82,9 @@ fi
 # a DOS program owns the first megabyte too (the interrupt table, the BIOS's data, DOS memory, the VGA at 0xA0000):
 # the runtime's stack goes after its data instead of below the image
 if [ "$OS" = dos ]; then LAYOUT="-z,stack-size=8388608,--no-stack-first,--global-base=$(( (IMAGE_HIGH + 0xFFFFF) & ~0xFFFFF ))"; fi
+# the high heap: the runtime's data at 4 GiB, its heap after it; the images in the gap below, as a 32-bit app's
+INITIAL_MEMORY=67108864
+if [ -n "${HIGH_HEAP:-}" ]; then LAYOUT="--stack-first,-z,stack-size=8388608,--global-base=4294967296"; INITIAL_MEMORY=4362076160; fi   # (4 GiB + 64 MiB)
 # PROGRAMS="<elf>...": a machine's programs (its kernel's initramfs), each lifted on its own under its name (lifter
 # --user; they may share addresses), in <out>/prog-<name>/, and listed in programs.gen.c for rt/microvm-x64/run.c
 progs=""; list=""; decl=""
@@ -118,5 +125,5 @@ for f in $RT_FILES; do b=$(echo "${f#$root/rt/}" | tr / _ | sed "s/\.c$//"); X="
 [ ! -f "$out/programs.gen.c" ] || "$W/clang" $CF -c "$out/programs.gen.c" -o "$out/programs.gen.o"
 wait
 "$W/clang" $TARGET -pthread "$out"/app*.c.o $(for d in $progs; do ls "$d"/app*.c.o; done) $([ -f "$out/programs.gen.o" ] && echo "$out/programs.gen.o") "$out"/rt_*.o "$out/imports.gen.o" "$out/recipe.gen.o" $AUDIO_LIBS -o "$out/app.wasm" -mllvm -wasm-enable-sjlj -lsetjmp \
-  -Wl,--import-memory,--shared-memory,--initial-memory=67108864,--max-memory=$MAX_MEMORY,--export=wasi_thread_start,--export=rt_last_pc,--export=rt_pc_ring,$LAYOUT \
+  -Wl,--import-memory,--shared-memory,--initial-memory=$INITIAL_MEMORY,--max-memory=$MAX_MEMORY,--export=wasi_thread_start,--export=rt_last_pc,--export=rt_pc_ring,$LAYOUT \
   -Wl,--export=__heap_base $SIDE_LINK
