@@ -1,12 +1,12 @@
 # Guest memory: wasm32 or wasm64
 
-A guest address is an offset in linear memory (`GP(a)` in `rt/cpu.h`). The build picks the width:
-`WIDTH=wasm64 tools/build-app.sh <exe> <out>` (default `wasm32`). The lifter moves images based above 4 GiB
-(`0x140000000`, the Windows default) to `0x10000000` using their relocations (`--base` overrides).
+A guest address is an offset in linear memory (`GP(a)` in `rt/cpu.h`). The build picks the width: a recipe's
+`[hints.pisco] width = "wasm64"` for `pisco build`, `WIDTH=wasm64 tools/build-app.sh <exe> <out>` without one
+(default `wasm32`). The lifter moves images based above 4 GiB (`0x140000000`, the Windows default) to `0x10000000`
+using their relocations (`--base` overrides).
 
 A wasm64 build is for a 64-bit Windows app on `base/windows-x64` only, and needs a C library for wasm64, which
-wasi-sdk does not ship: `tools/setup-toolchain.sh wasm64` builds one (below). `pisco build` has no width yet: a
-recipe cannot ask for wasm64, so an image is always wasm32.
+wasi-sdk does not ship: `tools/setup-toolchain.sh wasm64` builds one (below).
 
 ## Memory past 4 GiB (MEM0, 2026-12-06)
 
@@ -157,6 +157,71 @@ back end's trace every buffer's guest memory is above 4 GiB (the lowest at `0x10
 | msaa | the same / the same | 0.00 % / 0.00 %, its lines Wine's |
 | compute | the same / the same | its 64 items, sum and checksum Wine's, both |
 | copy (D3D12) | Wine's lines / the same | Wine's lines, both |
+## wasm64 images and the high heap (MEM3, 2026-12-06)
+
+**A recipe asks for wasm64** with `[hints.pisco] width = "wasm64"` (`windows-x64` only; [spec/recipe.md](spec/recipe.md)).
+`pisco build` then compiles the lifted code and the runtime for `wasm64-wasip1-threads` against the C library of
+`tools/setup-toolchain.sh wasm64` (or `WASM64_SYSROOT`), and links a 64-bit memory of at most 16 GiB. The lift key
+and the runtime objects' keys include the width, so wasm32 and wasm64 builds of the same app share no object. The
+image's config says `guest.memory64: true` ([spec/image.md](spec/image.md#the-config)). Node, the page and `pisco run`
+make a 64-bit memory for it, and refuse an image whose config and module disagree (`web/memory64.mjs`).
+`tests/memory64/recipe` is the fixture as such an image.
+
+**The high heap.** `PISCO_HIGH_HEAP=1 pisco build` (or `HIGH_HEAP=1` with `WIDTH=wasm64 tools/build-app.sh`) links the
+runtime's data at 4 GiB (`--global-base`), so its heap comes after it. Everything `malloc`, `HeapAlloc` and
+`VirtualAlloc` give, and the threads' stacks, are then past 4 GiB. The images stay at `0x10000000`, in the gap
+between the runtime's stack and its data, as a 32-bit app's do (`rt/process.c`). The memory starts at 4 GiB + 64
+MiB. Pages never touched cost nothing, so a run uses what it did before. Wine already places a 64-bit app's heap
+and regions above 4 GiB. `memory64.exe --where` printed `HeapAlloc 0x115b3c1720` there. Under the high heap the
+same call printed `0x100159010`.
+
+What was cut to 32 bits and showed under the high heap, or would have:
+
+- The addresses of the GPU ring, the mixer's ring and the two input blocks (`host_gpu_open`, `audio_open`,
+  `win32_input_open`, `input_open`) were `u32`. They are `uptr` now: an i64 in wasm64, as for every other pointer
+  ([spec/host.md](spec/host.md)).
+- The GPU ring's records carried guest addresses (a resource's backing, fences, read-backs) as one 32-bit word.
+  Widening them for wasm64 is #180's (`gpu/wasm64-ring`), not this change's.
+- `GetFileInformationByHandle`'s file index kept the low half of an address. It now writes both halves.
+
+Built this way, hello 7/7, threads 9/9, cxx 7/7 and dll 7/7 pass in Node (`WIDTH=wasm64 HIGH_HEAP=1
+tests/regress.sh`). The fixture's `--where` prints what Wine prints, in Node and in Chrome. Its
+`--lowmem` prints what Wine prints in Node.
+
+**ezFoundation's start.** ezEngine's Dev build reserves all of the address space below 4 GiB when it starts
+(Bruce Dawson's trick). It calls `VirtualAlloc(MEM_RESERVE)` from 256 MiB down to 1 MiB, then `HeapAlloc` from 64 KiB
+down to 16 bytes. Each size repeats until a block at or above 4 GiB comes back. In wasm32 no block is ever there,
+so it takes the whole memory and the app dies. `memory64.exe --lowmem` does the same:
+
+| run | reserved | first block past 4 GiB: VirtualAlloc, HeapAlloc | resident |
+|---|---|---|---|
+| Wine | 0 MB: its first blocks are already past 4 GiB | `0xf8ae410000`, `0xf8ae3126b0` | |
+| Node, wasm64 | 3,894 MB (15 reservations, 883 heap blocks) | `0x100120000`, `0x110120010` | 86 MiB |
+| Node, wasm64, high heap | 0 MB | past 4 GiB from the first | 84 MiB |
+
+The reservations come from `memory.grow` and are never written, so 3.9 GB reserved stays sparse.
+
+**Doom is not built as wasm64.** `tools/build-app.sh` still refuses it, and so does `pisco build` (`width` is for
+`windows-x64`). The Xbox's graphics memory (`rt/xbox-series/xmem.c`) gives addresses with a tag in bits 32 to 35. The
+tag names one of four 4 GiB windows, and the runtime and the GPU back ends keep only the low half (`lo32` in
+`web/gpu/memops.js`, `(u32)` in `rt/gdk/d3d12.c`). In wasm64 those bits are part of the address. Making it work
+needs another tag scheme (above 16 GiB, masked in `GP()` for that base alone), the back ends reading 64-bit
+addresses, and FFmpeg's decoders built for wasm64. That is not small. Doom as wasm32 is unchanged by this change
+(`tests/run.sh doom`: 7,123 frames equal native's in Node and in Chrome, frame 1817 differs as before).
+
+Measured (Node 24, `pisco run`, the median of 5 on this shared 4-core machine):
+
+| image | module | of it, code | first line printed | to the end |
+|---|---|---|---|---|
+| hello64, wasm32 | 936 KB | 328 KB | 221 ms | 373 ms |
+| hello64, wasm64 | 489 KB | 350 KB | 209 ms | 358 ms |
+| the fixture (`--where 1`), wasm32 | 956 KB | 344 KB | 323 ms | 1,299 ms |
+| the fixture (`--where 1`), wasm64 | 510 KB | 365 KB | 299 ms | 1,197 ms |
+
+The times are for `pisco run`, from start to the app's first line and to its end. wasm64's code is 6 to 7 %
+larger: its addresses are 64-bit constants and loads. Its modules are smaller because wasi-sdk's wasm32 C library
+carries DWARF (`.debug_*`, 420 KB here) and the wasm64 library built here does not. The start and run times are the
+same within this machine's spread. The 1 GiB region of the fixture is untouched memory either way.
 
 ## Measured (2026-11-24, Node 24 / V8, this VM, `fixtures/bench`, ms, best of 3)
 
