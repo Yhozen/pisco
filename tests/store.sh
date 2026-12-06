@@ -49,6 +49,10 @@
 #      source (every official recipe in it; hello32 ready to pull, tag fetched from its publisher, mohaa the user's own
 #      file, each with its sha256 and where; a listed recipe that may not be installed is left out); with no checkout,
 #      pisco search reads index.json (PISCO_CATALOGUE) and finds an official and a listed app
+#  13. Steam ([input.steam], docs/spec/recipe.md#steam): a Steam of the test's own (PISCO_STEAM) with two libraries;
+#      daggerfall's folder found in the second (by its appmanifest), the manifest that is not the recipe's said; then in a
+#      depot Steam's console downloaded; with neither, refused, saying how to get it. With no checkout, pisco steam
+#      --json finds it from the catalogue's apps
 # Needs hello's 32-bit build (tests/run.sh build).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
@@ -373,7 +377,32 @@ grep -q "@listed: recipes/scripted: an input is built_by" $K/cat.log || bad "the
   $kitpisco search hello-third > $K/search.txt 2>&1; grep -q "^@listed/hello-third " $K/search.txt || echo "FAIL: pisco search does not find the catalogue's listed app: $(cat $K/search.txt)"
   [ -d $PISCO_HOME/sources ] && echo "FAIL: pisco search fetched a git source although the catalogue had everything: $(ls $PISCO_HOME/sources)"
 ) > $K/fails.txt 2>&1; [ -s $K/fails.txt ] && { cat $K/fails.txt; fail=1; }
+
+# 13. Steam: a Steam of the test's own (PISCO_STEAM), its second library named by libraryfolders.vdf, its app's
+# folder by appmanifest_<app>.acf, a depot downloaded with the console (download_depot) in another place
+S=$K/steam; dag="$S/lib2/steamapps/common/The Elder Scrolls Daggerfall/DF/dagger"
+mkdir -p $S/root/steamapps "$dag/ARENA2" $S/root/ubuntu12_32/steamapps/content/app_1812390/depot_1812391/DF/DAGGER
+printf '"libraryfolders"\n{\n\t"0" { "path" "%s" }\n\t"1"\n\t{\n\t\t"path"\t\t"%s"\n\t\t"apps" { "1812390" "1" }\n\t}\n}\n' $S/root $S/lib2 > $S/root/steamapps/libraryfolders.vdf
+printf '"AppState"\n{\n\t"appid" "1812390"\n\t"StateFlags" "4"\n\t"installdir" "The Elder Scrolls Daggerfall"\n\t"buildid" "8808522"\n\t"InstalledDepots" { "1812391" { "manifest" "1" } }\n}\n' > $S/lib2/steamapps/appmanifest_1812390.acf
+echo installed > "$dag/FALL.EXE"; echo depot > $S/root/ubuntu12_32/steamapps/content/app_1812390/depot_1812391/DF/DAGGER/FALL.EXE
+export PISCO_STEAM=$S/root
+out=$($P build recipes/daggerfall --files-only --out $K/df 2>&1) || bad "daggerfall from Steam's library: $out"
+echo "$out" | grep -q "input: folder from Steam (installed app 1812390, Steam's build 8808522): $dag" || bad "daggerfall: not found in Steam's second library, or not said: $out"
+echo "$out" | grep -q "Steam has manifest 1 of depot 1812391, the recipe was checked with" || bad "daggerfall: another manifest than the recipe's, not said: $out"
+mv $S/lib2/steamapps/appmanifest_1812390.acf $S/
+out=$($P build recipes/daggerfall --files-only --out $K/df 2>&1) || bad "daggerfall from a downloaded depot: $out"
+echo "$out" | grep -q "the downloaded depot of app 1812390" || bad "daggerfall: the depot download_depot made not found: $out"
+rm -rf $S/root/ubuntu12_32
+out=$($P build recipes/daggerfall --files-only --out $K/df 2>&1) && bad "daggerfall built with no Steam copy and no --input"
+echo "$out" | grep -q "steam://install/1812390" && echo "$out" | grep -q "download_depot 1812390 1812391" || bad "no Steam copy: not saying how to get one: $out"
+mv $S/appmanifest_1812390.acf $S/lib2/steamapps/
+( export PISCO_HOME=$K/steam-home PISCO_CATALOGUE=$K/cat/index.json; cd $K
+  $kitpisco steam --json > $K/steam.json 2> $K/steam.err || echo "FAIL: pisco steam with no checkout: $(cat $K/steam.err)"
+  node -e 'const j = JSON.parse(require("fs").readFileSync(process.argv[1])), a = j.apps.find((x) => x.app === "daggerfall");
+    if (j.libraries.length !== 2 || !a || a.found?.how !== "installed" || a.found.same_manifest !== false) { console.log("FAIL: pisco steam from the catalogue: " + JSON.stringify(j)); }' $K/steam.json
+) > $K/fails.txt 2>&1; [ -s $K/fails.txt ] && { cat $K/fails.txt; fail=1; }
+unset PISCO_STEAM
 [ $fail = 0 ] && rm -rf $K
 
-[ $fail = 0 ] && echo "the store: installed by name, run from another folder, a base's layer shared by two apps, removed without what the other uses; a third party's recipe by URL, @ns and owner/repo, and what it may not do refused; inputs kept, and fetched from a url; installed, followed, cancelled and installed again through pisco serve, and pisco open on one port; pushed to a registry and pulled back, and the user's files never; a network only to an app that asks; a kit, installed as a release, builds and runs hello32 with no checkout, fetching wasi-sdk by its sha256 and refusing it with a byte changed; the official image pulled with no checkout and no toolchain; a listed source by @ns, the user's own over it; the catalogue, and pisco search from it"
+[ $fail = 0 ] && echo "the store: installed by name, run from another folder, a base's layer shared by two apps, removed without what the other uses; a third party's recipe by URL, @ns and owner/repo, and what it may not do refused; inputs kept, and fetched from a url; installed, followed, cancelled and installed again through pisco serve, and pisco open on one port; pushed to a registry and pulled back, and the user's files never; a network only to an app that asks; a kit, installed as a release, builds and runs hello32 with no checkout, fetching wasi-sdk by its sha256 and refusing it with a byte changed; the official image pulled with no checkout and no toolchain; a listed source by @ns, the user's own over it; the catalogue, and pisco search from it; an input in Steam's libraries, and in a depot downloaded with its console"
 exit $fail
