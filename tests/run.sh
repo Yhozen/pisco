@@ -179,6 +179,10 @@
 #   wasapi   tests/audio/wasapi.sh: fixtures/wasapi (WASAPI's shared mode, polled and event-driven) in Node, strict:
 #            what it prints Wine's (fixtures/wasapi/expected.txt) on the virtual and the host's clock, its two tones
 #            the same samples on two runs, their course Wine's recording's when the oracle's is there
+#   memory64 tests/memory64/run.sh: guest memory past 4 GiB (docs/memory.md): lifted code alone at 5 GiB, then
+#            fixtures/memory64 built as wasm64 (tools/build-app.sh WIDTH=wasm64), in Node, at 3.9 to 12 GiB touched
+#            sparsely: what it prints must be what it prints under Wine (fixtures/memory64/expected.txt). Skipped
+#            without the wasm64 C library (tools/setup-toolchain.sh wasm64). Not a default step
 # Default: build layout spec store node bench win32 wasapi dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
@@ -657,6 +661,7 @@ for s in ${*:-build layout spec store node bench win32 wasapi dos atari2600 atar
           else export D3DCOMPILER; LINES_SHOWN=4 step d3d11 tests/gfx/d3d11.sh; fi ;;
   audio)  step audio tests/audio/run.sh ;;
   wasapi) LINES_SHOWN=3 step wasapi tests/audio/wasapi.sh ;;
+  memory64) LINES_SHOWN=8 step memory64 bash tests/memory64/run.sh ;;
   x64)    if [ -x "${MUSL:-$HOME/tools/musl-1.2.5}/bin/musl-gcc" ]; then LINES_SHOWN=14 step x64 tests/x64.sh; else echo "skip  x64: no musl (tools/setup-toolchain.sh musl)"; fi ;;
   xcl)    if [ -f out/xcltitle-game/xcl_testtitle.exe ]; then LINES_SHOWN=3 step xcl tests/gfx/xcl.sh; else echo "skip  xcl: out/xcltitle-game/xcl_testtitle.exe is not built"; fi ;;
   *) echo "unknown step: $s"; fail=1 ;;

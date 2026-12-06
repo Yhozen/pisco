@@ -2119,8 +2119,9 @@ impl Emit<'_> {
             }
             M::Rdpmc => "R[RAX]=0;R[RDX]=0;".into(),
             M::Fxsave64 | M::Fxsave => format!("fxsave(c,{});", ea(i)),
-            // one CPU: compared and exchanged in two halves (no other CPU can see between them)
-            M::Cmpxchg16b => format!("{{u64 x16_={};u64 lo=M64(x16_),hi=M64(x16_+8);f.zf=lo==R[RAX]&&hi==R[RDX];if(f.zf){{MW64(x16_,R[RBX]);MW64(x16_+8,R[RCX]);}}else{{R[RAX]=lo;R[RDX]=hi;}}}}", ea(i)),
+            // compared and exchanged in two halves under one of the runtime's locks for 16-byte lines (rt/cpu.h X16_LOCK):
+            // wasm has no 16-byte atomic, and an app's threads run at once (fixtures/memory64 counts four of them)
+            M::Cmpxchg16b => format!("{{u64 x16_={};X16_LOCK(x16_);u64 lo=M64(x16_),hi=M64(x16_+8);f.zf=lo==R[RAX]&&hi==R[RDX];if(f.zf){{MW64(x16_,R[RBX]);MW64(x16_+8,R[RCX]);}}else{{R[RAX]=lo;R[RDX]=hi;}}X16_UNLOCK(x16_);}}", ea(i)),
             M::Fxrstor64 | M::Fxrstor => format!("fxrstor(c,{});", ea(i)),
             M::Rdfsbase => wr(i, 0, "c->fs_base"),
             M::Rdgsbase => wr(i, 0, "c->gs_base"),
@@ -3656,6 +3657,8 @@ fn extra(i: &Instruction, elf: bool, machine: bool) -> Option<String> {
                 format!("{{u{bits} e={},o={};(void)sub{bits}(&f,e,o,0);if(f.zf){{{}}}else{{{}}}}}", rreg(acc), rd(i, 0), wr(i, 0, &rd(i, 1)), wreg(acc, "o"))
             }
         }
+        // (as a machine's, machine_insn: two halves under the runtime's lock for the 16-byte line, rt/cpu.h X16_LOCK)
+        M::Cmpxchg16b => format!("{{u64 x16_={};X16_LOCK(x16_);u64 lo=M64(x16_),hi=M64(x16_+8);f.zf=lo==R[RAX]&&hi==R[RDX];if(f.zf){{MW64(x16_,R[RBX]);MW64(x16_+8,R[RCX]);}}else{{R[RAX]=lo;R[RDX]=hi;}}X16_UNLOCK(x16_);}}", ea(i)),
         M::Add | M::Sub | M::And | M::Or | M::Xor | M::Inc | M::Dec if i.has_lock_prefix() && mem0 => {
             let b = if matches!(m, M::Inc | M::Dec) { "1".to_string() } else { rd(i, 1) };
             let (op, fl) = match m {
