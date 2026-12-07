@@ -1727,6 +1727,8 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
 }
 
 struct Emit<'a> {
+    /// the import slots bound to a function of another image lifted with this one (LF6): slot -> function
+    bound: &'a BTreeMap<u64, u64>,
     trace_pc: bool,                    // --trace-pc: each block stores its address in rt_last_pc (the place a trap was)
     img: &'a Image,
     unimpl: BTreeMap<String, u32>,
@@ -2222,6 +2224,13 @@ impl Emit<'_> {
             }
             M::Call if i.op_kind(0) == OpKind::NearBranch64 && entries.contains(&i.near_branch_target()) => format!("PUSH64(0x{:x}ull);f_{:x}(c);", i.next_ip(), i.near_branch_target()),
             M::Call if i.op_kind(0) == OpKind::NearBranch64 => format!("PUSH64(0x{:x}ull);rt_call(c,0x{:x}ull);", i.next_ip(), i.near_branch_target()),
+            // a call through an import slot the lifter bound to a function of another image lifted with this one: that
+            // function, called by name while the slot still holds its address (the runtime wrote it at load); the
+            // runtime's search of every lifted function by address, rt_dispatch, is left for a slot the app changed (LF6)
+            M::Call if i.is_ip_rel_memory_operand() && self.bound.get(&i.ip_rel_memory_address()).is_some_and(|t| entries.contains(t)) => {
+                let t = self.bound[&i.ip_rel_memory_address()];
+                format!("{{u64 t={};PUSH64(0x{:x}ull);if(__builtin_expect(t==0x{t:x}ull,1))f_{t:x}(c);else rt_call(c,t);}}", rd(i, 0), i.next_ip())
+            }
             M::Call => format!("{{u64 t={};PUSH64(0x{:x}ull);rt_call(c,t);}}", rd(i, 0), i.next_ip()),
             M::Ret => format!("R[RSP]+={};return;", 8 + if i.op_count() == 1 { i.immediate(0) } else { 0 }),
             M::Jmp if i.op_kind(0) == OpKind::NearBranch64 => goto(i.near_branch_target()),
@@ -2248,6 +2257,12 @@ impl Emit<'_> {
                         } // else: no instruction starts there, the table was read too far; the runtime reports it if taken
                     }
                     s.push('}');
+                }
+                // (an import thunk, `jmp [slot]`, to a function of another image lifted with this one: LF6, as a call's)
+                if i.is_ip_rel_memory_operand() && !self.img.machine {
+                    if let Some(t) = self.bound.get(&i.ip_rel_memory_address()).filter(|t| entries.contains(t)) {
+                        write!(s, "if(__builtin_expect(t==0x{t:x}ull,1)){{{}}}", tail_jump(*t, false, self.flags_in.contains(t))).unwrap();
+                    }
                 }
                 s.push_str(if self.img.machine && musttail_indirect() { "{void(*fn_)(Cpu*)=rt_resolve(c,t);__attribute__((musttail)) return fn_(c);}}" } else { "rt_call(c,t);return;}" });
                 s
@@ -3560,7 +3575,7 @@ fn lift() {
     // the entries a jump passes the flags to (LF4); a DOS program passes them to every function already
     let fl_in = if img.dos { BTreeSet::new() } else { flags_in(&funcs, &entries, cut) };
     if std::env::var_os("LIFTER_LIST_FLAGS").is_some() { for e in &fl_in { eprintln!("flags in at 0x{e:x}"); } }
-    let mut em = Emit { trace_pc: args.iter().any(|a| a == "--trace-pc"), img: &img, unimpl: BTreeMap::new(), avx: 0, unresolved: 0, cut, flags_in: &fl_in, counted: BTreeSet::new(), unresolved_at: BTreeSet::new(), pointer_jumps: BTreeSet::new() };
+    let mut em = Emit { bound: &resolved, trace_pc: args.iter().any(|a| a == "--trace-pc"), img: &img, unimpl: BTreeMap::new(), avx: 0, unresolved: 0, cut, flags_in: &fl_in, counted: BTreeSet::new(), unresolved_at: BTreeSet::new(), pointer_jumps: BTreeSet::new() };
     let _ = em.img;
     let parts: usize = args.iter().position(|a| a == "--split").map(|i| args[i + 1].parse().expect("--split N")).unwrap_or(1).max(1);
     // (a 64-bit app's files stay as they were: cpu.h takes GUEST_BITS as 64 when it is not defined)
