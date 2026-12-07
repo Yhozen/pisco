@@ -49,6 +49,8 @@ const SW = {
   SW_NET: ['run', 'the machine: `1`, a virtio network (Node: the guest at 10.0.2.15, its TCP through this machine\'s sockets)'],
   SW_NET_SOCKS: ['run', 'the machine: `<host>:<port>`, its network\'s TCP through a SOCKS5 proxy there (Node; for a service that refuses this machine\'s address)'],
   SW_DISK: ['run', 'the machine: a virtio disk, a file or `<n>M` of zeros'],
+  SW_DISK_KEEP: ['run', 'the machine: `<file>`, the disk read from there and what the guest writes to it written there too (a copy of SW_DISK made the first time; Node)'],
+  SW_DATE: ['run', 'the machine: `<seconds since 1970>`, the date its CMOS clock starts at (default 2005-01-01 12:00 UTC)'],
   SW_SCREEN: ['run', 'the Android runtime: the screen\'s size and density, `<w>x<h>@<dpi>`'],
   SW_INPUT: ['test', 'the Android runtime in Node: a file of input lines (`tap X Y`, `key CODE`, `text ...`) read as it grows'],
   SW_SHOT: ['test', 'the Android runtime in Node: the last frame presented, as a PNG file'],

@@ -26,7 +26,7 @@ takes its start argument as an i64. The other arguments are as listed below.
 
 ## `host` functions
 
-40 functions, by the runtime that imports them (a module imports only its base's).
+41 functions, by the runtime that imports them (a module imports only its base's).
 
 | Function | Signature (C) | Imported by | Means |
 |---|---|---|---|
@@ -35,6 +35,7 @@ takes its start argument as an i64. The other arguments are as listed below.
 | `audio_open` | `void host_audio_open(uptr ring)` | core | the host starts playing the mixer's ring (rt/mixer.h) |
 | `co_switch` | `void host_co_switch(int from, int to, int start, int dead)` | microvm-x64 | suspends `from` (or drops it: dead); resumes `to` or starts it |
 | `console_open` | `void host_console_open(u32 ring)` | microvm-x64 | the host writes the console's input there |
+| `disk_keep` | `void host_disk_keep(u64 offset, u64 src, u32 len)` | microvm-x64 | a request: a header (type, sector), the data, a status byte; each a descriptor of the chain SW_DISK_KEEP=<file>: what the guest writes to the disk, written there by the host too (web/run-node.mjs), which reads the disk from there the next time: a machine whose disk keeps its writes from run to run |
 | `exec` | `s32 host_exec(const char *name, u32 len)` | linux-x64 | whether the file at a name is executable: 1, 0, or -1 when the host does not know (a Linux drive) |
 | `exit` | `void host_exit(u32 code)` | core | ---- the end of the process ---- |
 | `fault` | `void host_fault(u32 kind, u64 addr)` | core | the module stops: a fault of this kind (a table rt/rt.h has) at this address |
@@ -115,8 +116,10 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_D3D9_FRAMES` | debug | Direct3D 9's calls of every frame |
 | `SW_D3D9_SHADERS` | debug | each Direct3D 9 shader bytecode's length and hash |
 | `SW_D3D9_STATS` | debug | Direct3D 9's calls between checkpoints |
+| `SW_DATE` | run | the machine: `<seconds since 1970>`, the date its CMOS clock starts at (default 2005-01-01 12:00 UTC) |
 | `SW_DEBUG_READ` | debug | Node: every file read that finds nothing or less than asked |
 | `SW_DISK` | run | the machine: a virtio disk, a file or `<n>M` of zeros |
+| `SW_DISK_KEEP` | run | the machine: `<file>`, the disk read from there and what the guest writes to it written there too (a copy of SW_DISK made the first time; Node) |
 | `SW_DOS_DRIVER_LOG` | debug | a DOS app: each call into the HMI music driver (not volume changes), its arguments and what it returned (rt/dos/blob.c) |
 | `SW_DUMP_RAW` | debug | Node: every presented frame as packed RGBA, to this file |
 | `SW_ENVIRON` | process | the environment of the program an execve starts, its values separated by 0x1e |

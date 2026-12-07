@@ -83,6 +83,10 @@ HOST("stat") s64 host_stat(const char *name, u32 len);
 static u8 *disk; static u64 disk_size;
 
 // a request: a header (type, sector), the data, a status byte; each a descriptor of the chain
+// SW_DISK_KEEP=<file>: what the guest writes to the disk, written there by the host too (web/run-node.mjs), which
+// reads the disk from there the next time: a machine whose disk keeps its writes from run to run
+HOST("disk_keep") void host_disk_keep(u64 offset, u64 src, u32 len);
+static int keep;
 static u32 request(VQueue *q, u16 head) {
   VDesc d[64]; unsigned n = virtio_chain(q, head, d, 64);
   if (n < 2) rt_fatal("virtio: a request without a status");
@@ -92,7 +96,7 @@ static u32 request(VQueue *q, u16 head) {
     u32 len = d[k].len;
     if (h.type == 0 || h.type == 1) {
       if (at + len > disk_size) { st = 1; break; }
-      if (h.type == 0) phys_write(d[k].addr, disk + at, len); else phys_read(d[k].addr, disk + at, len);
+      if (h.type == 0) phys_write(d[k].addr, disk + at, len); else { phys_read(d[k].addr, disk + at, len); if (keep) host_disk_keep(at, (u64)(uptr)(disk + at), len); }
       at += len; if (h.type == 0) done += len;
     } else if (h.type == 8) { static const char id[20] = "pisco-disk"; phys_write(d[k].addr, id, len < 20 ? len : 20); done += len < 20 ? len : 20; }
     else if (h.type != 4) st = 2;   // (flush: nothing to do; anything else is not supported)
@@ -125,5 +129,6 @@ void virtio_init(void) {
     if (disk && host_read_file(e, (u32)strlen(e), 0, disk_size, (u64)(uptr)disk) != disk_size) rt_fatal("machine: cannot read the disk %s", e);
   }
   if (!disk) rt_fatal("machine: no memory for a disk of %llu bytes", disk_size);
+  const char *k = getenv("SW_DISK_KEEP"); keep = k && *k;
   virtio_add(&blk);
 }

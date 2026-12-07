@@ -126,12 +126,29 @@ Each Android library is lifted when the machine first meets its code (`web/lift.
 - **The service refuses some addresses**: the app's service is behind a CDN that answers the build machine
   (a cloud sandbox) with 403; the oracle's machine gets 200. `SW_NET_SOCKS=<host>:<port>` sends the machine's TCP
   through a SOCKS5 proxy (`ssh -R <port>` from a machine the service answers).
+- **Signed in, as one device**: the service lets an account have a few devices at once and knows each by an id
+  the app makes once (its device's name and the clock's milliseconds) and keeps in its data. A run that starts
+  from the same disk each time presents the same id, but the app makes a new one when the service activates it,
+  and with the disk's writes kept only in memory the next run was a new device again. `SW_DISK_KEEP=<file>` keeps
+  the disk's writes in a file from run to run (`rt/microvm-x64/virtio.c` hands each write to the host). The
+  account's data (the owner's `/data` export) goes on the disk at `/data/user/0/<package>` with `debugfs`.
+- **The date**: the machine's CMOS clock starts at 2005-01-01 for runs that repeat; the app named its device
+  with that year, and the step after the service's authorisation did not go on. `SW_DATE=<seconds since 1970>`
+  starts the clock at another date; `tools/android/run-machine.sh` gives it the host's.
+- **Room on the disk**: the app keeps what it downloads in a SQLite database; a disk sized to its files failed
+  with `SQLITE_FULL`. `tools/android/mkdisk.sh` leaves 512 MiB free (`DISK_FREE`).
+- **CA certificates**: the oracle's trace never opened `/system/etc/security/cacerts`, so the disk had none, and a
+  host the app checks the usual way failed with "Trust anchor for certification path not found"; they are in
+  `files.txt` now.
+- **Memory while lifting**: Node holds about 5.5 GB while the machine runs, and clang about 3 GB for each
+  256 KB piece of a library; lifting a large library during a run with 6 jobs went past the sandbox's 15 GB
+  and was killed. Runs lift with 3 jobs, and a large library met late is lifted on its own first.
 
 ## Limits
 
 - Lifted whole, the code is about 15 times its x86 size (linker64's 1.3 MB of code is an 18 MB module): the app's
   process maps 48 MB of code. The page needs only what runs, which is not done yet.
-- Every run is a fresh device: the disk's writes stay in memory.
+- Every run is a fresh device unless `SW_DISK_KEEP` keeps the disk's writes.
 - The first run lifts the 321 libraries the process meets: about 45 minutes of lifting on an 8-core machine, and
   the login screen 40 to 50 minutes after the start. They are kept (`PISCO_LIFT_CACHE`); the next runs lift
   nothing and show it in 40 s.

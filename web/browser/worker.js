@@ -101,6 +101,7 @@ function run(d, stateLib = null) {
   const host = {
     fault: (kind, a) => { const why = `${kinds[kind]}${kind === 5 ? '' : ` at 0x${BigInt.asUintN(64, a).toString(16)}`}`; bus.postMessage({ out: `pisco: ${why}\n` }); exit(120, why); },
     now_us: () => clock() * 1000,
+    disk_keep: () => {},   // (SW_DISK_KEEP: Node only)
     read_file: (name, nlen, off, len, dst) => {
       const f = file(text(name, nlen)); if (!f) return 0;
       const o = Number(off), src = f.subarray(o, o + Number(len)); u8().set(src, Number(dst)); return src.length;
