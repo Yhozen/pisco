@@ -26,7 +26,8 @@ or `web/` yet.
 | `build.sh` | Builds the launcher, the host library, `pisco.jar` and the test APK into `out/android/`. Compiles against the image's own framework, converted to class files by dex2jar. |
 | `root-overlay.sh` | Everything added to or changed in the image's root, from the pristine image: see its header. |
 | `props.txt`, `mkprops.py` | The properties added to the image's build.prop values, and the writer of `/dev/__properties__`. |
-| `run.sh` | Runs the launcher in the root (sudo chroot) with an app process's environment. |
+| `run.sh` | Runs the launcher in the root with an app process's environment; `run.sh --tool PROGRAM` runs one of the image's programs (`oatdump`, `dex2oat64`, `sh`) with the same environment. |
+| `in-root.sh` | The chroot itself, for `run.sh` and anything else: mounts the root's `/proc`, runs the program in a PID namespace of its own and caps its process numbers. |
 | `dnsproxyd.py` | A host-side stand-in for netd's DNS proxy (`/dev/socket/dnsproxyd`), answering bionic's `getaddrinfo` protocol with the host's resolver. |
 | `oracle.sh`, `pngpixel.py` | The native oracle: runs the test app or an app, drives it by the input file (the test app's session is built in; an app's is a script given), keeps the frames. |
 | `test-app/` | The test APK: an Activity with a text, a field and a button. `SignApk.java` signs it (v1 to v3) with apksig. |
@@ -50,3 +51,19 @@ look at `ROOT/data/pisco/host/latest.png`. `PISCO_RUN_MS` ends the run, `PISCO_V
 `PISCO_SCREEN=WxH@DPI` sets the screen. VM options go first: `run.sh -Xint /data/app/...`.
 
 DNS needs `sudo python3 -I android/dnsproxyd.py ROOT/dev/socket/dnsproxyd LOG` running (`oracle.sh` starts it).
+
+### Never a bare `sudo chroot ROOT`
+
+Enter the root only through `in-root.sh` (`run.sh` does). In a root without `/proc`, bionic's linker aborts before
+`main` ("unable to stat /proc/self/exe"). The abort's handler starts `crash_dump64`, which aborts the same way and
+starts another, each waiting for the next. Seen on an 8 GB machine, 6 December 2026, from
+`sudo chroot ROOT /system/bin/env -i ... oatdump` after a restart had dropped a `/proc` mounted by hand: 4,500
+processes about 20 s after the command and 33,000 at the next count, all memory gone, three times in one day.
+Killing the processes did not end it; the ones started meanwhile went on.
+
+`in-root.sh` mounts `/proc` itself in a mount namespace of its own, so a restart loses nothing and nothing stays
+mounted. The program runs in a PID namespace: when it ends, the kernel kills whatever it left. The namespace's
+process numbers are capped (`PISCO_ROOT_PIDS`, default 2048; needs Linux 6.14), and everything in it is stopped
+when the machine has less than `PISCO_ROOT_MIN_FREE_MB` left (default 1024; 0 turns it off). Checked with the chain started on
+purpose under a cap of 350: 153 `crash_dump64` after 80 ms, then the cap, then the chain ended by itself (a failed
+fork ends the last one, and each one before it in turn) and no process was left.
