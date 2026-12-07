@@ -165,7 +165,7 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   built before them draws too). On SwiftShader a full frame takes 3 to 8 seconds. For EZ4, the 14 UCRT functions
   Testing Chambers' `ezPlayer.exe` imported that nothing answered are answered: the wide file functions, `fgetwc` /
   `fputwc`, and the time names and `_Strftime` msvcp140 uses; `fixtures/ucrt` prints what it prints under Wine
-  (`tests/run.sh ucrt`), and the census of `ezPlayer.exe` ends `0 not implemented`.
+  (`tests/run.sh ucrt`), and the census of `ezPlayer.exe` names none missing (607 of its 4,971 imports answered by the base).
 - **WASAPI** (AU0, [ezengine.md](ezengine.md#sound)): Windows Core Audio's shared mode on the runtime's mixer, for
   FMOD Studio and miniaudio, which ezEngine's samples play through. `fixtures/wasapi` (two tones, polled and
   event-driven) prints Wine's 73 lines in Node, strict, on the virtual and the host's clock, and its sound is the

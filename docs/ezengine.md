@@ -695,7 +695,7 @@ that nothing answered. They are answered now, again without building the image:
 
 The check is `fixtures/ucrt` (`tests/run.sh ucrt`): a mingw x64 program that calls each through the API sets. Its
 183 lines under Wine's ucrtbase (5 dates, 8 formats, data of its own, the file calls and their errno) are what it
-prints in Node, strict. The census now ends `0 not implemented`.
+prints in Node, strict. The census now ends `4971 imports: 607 base, 4364 lifted with the app`: none missing.
 
 ## Asteroids' first frame on the GPU (DX3)
 
