@@ -26,6 +26,17 @@ Steam app ships its input (<a href="https://github.com/Yhozen/pisco/blob/main/do
 <li>Checked against a Steam laid out by the tests, not yet against a real one.</li>
 </ul>
 
+<h3>neofetch on an iPhone <span class="d">2026-12-06</span><span class="tag">PR #185</span></h3>
+<p>neofetch stopped on an iPhone with "Out of memory" (exit 123). Each of its 82
+forks made a shared memory of 4 GiB in the page, and WebKit sets address space aside for a memory's maximum: it gives
+about 13 of them at once. The memories of processes that had ended were not freed while neofetch ran, and the 13th
+fork was refused one. Playwright's WebKit on Linux stops the same way, in <code>web/kernel.mjs</code>'s <code>proc_fork</code>.</p>
+<ul>
+<li><b>A memory goes to the next process</b>: the page makes a fork's copy and an execve's memory while the process waits (<code>web/browser/main.js</code>); a process that has ended leaves its worker, and its memory goes to the next one of its size; an execve's program gets the process's own. neofetch's run makes 5 memories, against 93.</li>
+<li><b>A refusal is said</b>: a fork's memory falls back to a smaller maximum as the first process's does (down to 128 MiB now); one the browser refuses at every size stops the app with "fork: the host could not start a process", and an execve's fails with ENOMEM. Before, the fork trapped with "Out of memory".</li>
+<li>In that WebKit, neofetch, cowsay and fastfetch print what Chrome prints, neofetch byte for byte its recorded output, also with 12 memories of 4 GiB taken before it starts. Not yet tried on an iPhone.</li>
+</ul>
+
 <h3>React Native, the Expo counter <span class="d">2026-12-05</span><span class="tag">PR #159</span></h3>
 <p>A React Native app's Android build carries its JavaScript as Hermes bytecode (<code>index.android.bundle</code>). A new
 experimental base, <code>base/react-native:1</code>, runs that bundle as it is on Hermes built for WebAssembly, with React
