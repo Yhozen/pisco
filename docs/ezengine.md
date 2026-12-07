@@ -589,9 +589,9 @@ As wasm64, with LF1's switches, the image is 106.7 MB of wasm. It builds in abou
   second hidden by the first:
   - Every file in our runtime had the same time, and a cached permutation is rebuilt when its sources' times
     (in seconds, their sum and their latest) differ from the ones it stored. The image now keeps a zip's times
-    (PR #183). The times are the DOS ones, read as UTC: the release's zip also has NTFS times, 2 hours earlier
-    on all 17,330 entries (it was made at UTC+2), and the cache stores the DOS times, which is what `unzip`
-    gives Wine.
+    (PR #183), from each entry's NTFS field. Its DOS time is 2 hours later on all 17,330 entries (the zip was
+    made at UTC+2), and the cache stores the NTFS times: with the DOS ones ezEngine said `Detected file change in
+    'Shaders/Materials/DefaultMaterial.ezShader' (TimeStamp 1787150478 > MaxTimeStamp 1787143276)`.
   - The release's cache has no permutation for `Shaders/Sample1.ezShader` and `Sample2.ezShader`, the sample's
     own: the oracle compiled them at run time under Wine, with Microsoft's compiler. vkd3d 1.19 cannot compile
     them (`EvaluateAttributeAtSample` is not defined; an array size it cannot evaluate). dxc gives DXIL, which
