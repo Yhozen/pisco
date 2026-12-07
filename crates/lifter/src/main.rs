@@ -3917,6 +3917,9 @@ fn extra(i: &Instruction, elf: bool, machine: bool) -> Option<String> {
         M::Int => format!("rt_trap(0x{:x}ull);", i.ip()),
         M::Stmxcsr => format!("M32({})=c->mxcsr;", ea(i)),
         M::Ldmxcsr => format!("c->mxcsr=M32({});", ea(i)),
+        // the x87 and SSE state in 512 bytes (rt/cpu.h); FMOD reads MXCSR_MASK from it
+        M::Fxsave64 | M::Fxsave => format!("fxsave(c,{});", ea(i)),
+        M::Fxrstor64 | M::Fxrstor => format!("fxrstor(c,{});", ea(i)),
         // ---- x87 ----
         M::Fld if is_st(i, 0) => format!("{{fpx v=ST({});fpush(c,v);}}", sti(i.op_register(0))),
         M::Fld | M::Fild => format!("fpush(c,{});", fmem(i)),
