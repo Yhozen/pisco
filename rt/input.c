@@ -94,7 +94,7 @@ static u64 step_start; static s32 moved_x, moved_y;
 static int button_of(const char *s) { return !strcmp(s, "left") ? 0 : !strcmp(s, "right") ? 1 : !strcmp(s, "middle") ? 2 : -1; }
 // A key by the name a session gives it (an X keysym name, or one of the oracle's player's own) -> its scan code
 static int scan_of(const char *s) {
-  static const struct { const char *name; u8 scan; } named[] = {{"space", 0x39}, {"enter", 0x1C}, {"Return", 0x1C}, {"esc", 0x01}, {"escape", 0x01}, {"Escape", 0x01}, {"tab", 0x0F}, {"Tab", 0x0F},
+  static const struct { const char *name; u8 scan; } named[] = {{"space", 0x39}, {"enter", 0x1C}, {"Return", 0x1C}, {"esc", 0x01}, {"BackSpace", 0x0E}, {"backspace", 0x0E}, {"escape", 0x01}, {"Escape", 0x01}, {"tab", 0x0F}, {"Tab", 0x0F},
     {"shift", 0x2A}, {"Shift_L", 0x2A}, {"Shift_R", 0x36}, {"ctrl", 0x1D}, {"Control_L", 0x1D}, {"Control_R", 0x9D}, {"alt", 0x38}, {"Alt_L", 0x38}, {"Alt_R", 0xB8}, {"up", 0xC8}, {"Up", 0xC8}, {"down", 0xD0}, {"Down", 0xD0}, {"left", 0xCB}, {"Left", 0xCB}, {"right", 0xCD}, {"Right", 0xCD},
     {"grave", 0x29}, {"`", 0x29}, {"~", 0x29}, {" ", 0x39},
     {"F1", 0x3B}, {"F2", 0x3C}, {"F3", 0x3D}, {"F4", 0x3E}, {"F5", 0x3F}, {"F6", 0x40}, {"F7", 0x41}, {"F8", 0x42}, {"F9", 0x43}, {"F10", 0x44}, {"F11", 0x57}, {"F12", 0x58}};
@@ -177,6 +177,17 @@ u32 input_vk_of_scan(u32 scan) {
   case 0x29: return 0xC0; case 0x2B: return 0xDC; case 0x33: return 0xBC; case 0x34: return 0xBE; case 0x35: return 0xBF;
   }
   return 0;
+}
+// The character a key going down makes, as TranslateMessage posts it (a US keyboard, Caps Lock off), 0 for none:
+// Shift picks the upper row; Ctrl makes a letter its control code (Ctrl+A 1 ... Ctrl+Z 26) and the other keys of
+// the rows none. Esc 27, Backspace 8, Tab 9, Enter (the keypad's too) 13 and Space have theirs.
+u32 input_char_of(u32 scan, int shift, int ctrl) {
+  static const char plain[] = "1234567890-=\0\0qwertyuiop[]\0\0asdfghjkl;'`\0\\zxcvbnm,./", shifted[] = "!@#$%^&*()_+\0\0QWERTYUIOP{}\0\0ASDFGHJKL:\"~\0|ZXCVBNM<>?";
+  switch (scan) { case 0x01: return 27; case 0x0E: return 8; case 0x0F: return 9; case 0x1C: case 0x9C: return 13; case 0x39: return ' '; }
+  if (scan < 0x02 || scan > 0x35) return 0;
+  u32 ch = (u8)(shift ? shifted : plain)[scan - 2];
+  if (ctrl && ch) { if (ch >= 'a' && ch <= 'z') return ch - 'a' + 1; if (ch >= 'A' && ch <= 'Z') return ch - 'A' + 1; return 0; }
+  return ch;
 }
 int input_scan_of_vk(u32 vk) {
   static s16 table[256]; static int ready;

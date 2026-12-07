@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // fixtures/rawinput: a 64-bit Windows program that reads the keyboard and the mouse as ezEngine does (raw input:
 // RegisterRawInputDevices, then WM_INPUT read with GetRawInputData) and prints every input message its window gets,
-// raw and legacy. A Direct3D 11 swap chain presents a cleared frame each turn, so a session's steps are played
+// raw and legacy, and the WM_CHAR and WM_SYSCHAR that TranslateMessage makes of its keys. A Direct3D 11 swap chain presents a cleared frame each turn, so a session's steps are played
 // (rt/input.c plays them once a frame). When Q comes up it registers the keyboard again with RIDEV_NOLEGACY and
 // removes the mouse: from then on keys come only as WM_INPUT and the mouse only as legacy messages.
 // tests/rawinput.sh plays sessions/keys.json; the session's end ends the program.
@@ -46,6 +46,9 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
   case WM_INPUT: raw(lp); break;
   case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP:
     out("%s: vk 0x%02llx lParam 0x%08llx\n", m == WM_KEYDOWN ? "WM_KEYDOWN" : m == WM_KEYUP ? "WM_KEYUP" : m == WM_SYSKEYDOWN ? "WM_SYSKEYDOWN" : "WM_SYSKEYUP", (unsigned long long)wp, (unsigned long long)lp);
+    return 0;
+  case WM_CHAR: case WM_SYSCHAR:
+    out("%s: 0x%02llx lParam 0x%08llx\n", m == WM_CHAR ? "WM_CHAR" : "WM_SYSCHAR", (unsigned long long)wp, (unsigned long long)lp);
     return 0;
   case WM_MOUSEMOVE: GetCursorPos(&p); out("WM_MOUSEMOVE: %d,%d keys 0x%llx (cursor %ld,%ld)\n", (short)LOWORD(lp), (short)HIWORD(lp), (unsigned long long)wp, p.x, p.y); return 0;
   case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_RBUTTONDOWN: case WM_RBUTTONUP:

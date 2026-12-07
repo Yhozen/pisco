@@ -205,7 +205,8 @@
 #            what it prints Wine's (fixtures/wasapi/expected.txt) on the virtual and the host's clock, its two tones
 #            the same samples on two runs, their course Wine's recording's when the oracle's is there
 #   rawinput tests/rawinput.sh: fixtures/rawinput (raw input as ezEngine reads it) in Node, strict, playing its
-#            session: each key and mouse event as WM_INPUT and as the legacy message, then with RIDEV_NOLEGACY and
+#            session: each key and mouse event as WM_INPUT and as the legacy message (and TranslateMessage's
+#            WM_CHAR), then with RIDEV_NOLEGACY and
 #            the mouse removed; what it prints fixtures/rawinput/expected.txt, twice
 #   clockthreads  tests/clockthreads.sh: fixtures/clockthreads (a thread that calls Sleep(10) in a loop, one that
 #            sleeps and signals the main thread, one that spins on Sleep(0), while the main thread presents 120
