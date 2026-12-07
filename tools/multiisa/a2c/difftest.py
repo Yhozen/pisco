@@ -4,6 +4,8 @@
 # run the one instruction from the same random state in Unicorn and in a2c's C (compiled for the host),
 # and compare x0-x30, sp, NZCV, v0-v31, the data memory and whether a branch was taken.
 # Needs python3 with capstone and unicorn (e.g. a venv), and cc.
+# A2C_RUST=<lifter binary>: test the C of pisco's AArch64 front end (crates/lifter/src/a64.rs, `lifter --a64-one`)
+# instead of a2c.py's; a branch there is `return <target>;`, taken when the target is not the next instruction.
 # SPDX-License-Identifier: GPL-2.0-or-later
 import os, random, re, struct, subprocess, sys, tempfile
 import capstone
@@ -51,14 +53,23 @@ def main():
                 tests.append(ins)
     # C side
     body = []
+    tmp = tempfile.mkdtemp(prefix='a2cdiff.')
+    rust = os.environ.get('A2C_RUST')
+    if rust:
+        open(f'{tmp}/one.txt', 'w').write(''.join(f'{ins.address:x} {struct.unpack("<I", bytes(ins.bytes))[0]:x}\n' for ins in tests))
+        rc = subprocess.run([rust, '--a64-one', f'{tmp}/one.txt'], check=True, capture_output=True, text=True).stdout.split('\n')
     for n, ins in enumerate(tests):
+        if rust:
+            c = rc[n]
+            body.append(f'static u64 r{n}(void){{ {c} return 1; }}\n' if c != 'UNSUP' else f'static u64 r{n}(void){{ UNSUP=1; return 1; }}\n')
+            body.append(f'static void t{n}(void){{ u64 t_=r{n}(); if(t_!=1&&t_!=0x{ins.address + 4:x}ULL) TAKEN=1; }}')
+            continue
         lab = lambda t, n=n: f'{{TAKEN=1;return;}}'
         try:
             c = a2c.one(ins, ins.mnemonic, ins.operands, ins.address, ins.address + 4, a2c.opv, a2c.ea, lab, adrp_target)
         except Exception as ex:
             c = 'UNSUP=1;'
         body.append(f'static void t{n}(void){{ {c} }}')
-    tmp = tempfile.mkdtemp(prefix='a2cdiff.')
     here = os.path.dirname(os.path.abspath(__file__))
     nregs = 32 + 1 + 1 + 1
     harness = f'''#include "a2c-rt.h"
@@ -148,7 +159,7 @@ int main(void) {
         if ch != hh: diffs.append('memory differs')
         if diffs: bad.setdefault(ins.mnemonic, []).append((ins, diffs))
         else: ok += 1
-    print(f'difftest: {len(groups)} shapes, {len(tests)} runs, {ok} agree, unsupported in a2c: {unsup or "none"}')
+    print(f'difftest ({"pisco a64.rs" if rust else "a2c.py"}): {len(groups)} shapes, {len(tests)} runs, {ok} agree, unsupported: {unsup or "none"}')
     for m, l in sorted(bad.items()):
         ins, d = l[0]
         print(f'  {m}: {len(l)} differ, e.g. {ins.address:#x} {ins.mnemonic} {ins.op_str}: {d if isinstance(d, str) else "; ".join(d[:4])}')

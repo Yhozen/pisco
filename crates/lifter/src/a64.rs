@@ -724,8 +724,7 @@ fn parse_elf(d: &[u8]) -> Result<Elf, String> {
 
 pub struct Output { pub header: String, pub main: String, pub chunks: Vec<String> }
 
-pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Output, String> {
-    let e = parse_elf(data)?;
+fn cs_init() -> Result<(), String> {
     unsafe {
         if CSH == 0 {
             let mut h: cs::csh = 0;
@@ -734,6 +733,34 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
             CSH = h;
         }
     }
+    Ok(())
+}
+
+/// For a2c/difftest.py (`lifter --a64-one <in> -`): each input line `<hex address> <hex instruction word>`
+/// becomes one output line, the C this front end writes for that one instruction outside any chunk (so a
+/// branch is `return <target>;`), or `UNSUP` where it would write a "not translated" trap.
+pub fn one_lines(input: &str) -> Result<String, String> {
+    cs_init()?;
+    let labels = HashSet::new();
+    let mut out = String::new();
+    for l in input.lines() {
+        let mut f = l.split_whitespace();
+        let (Some(a), Some(w)) = (f.next(), f.next()) else { continue };
+        let a = u64::from_str_radix(a, 16).map_err(|e| e.to_string())?;
+        let w = u32::from_str_radix(w, 16).map_err(|e| e.to_string())?;
+        let c = disasm1(&w.to_le_bytes(), a).and_then(|ins| {
+            let mut cx = Cx { ins: &ins, ops: ins.ops.clone(), labels: &labels, cur: (0, 0) };
+            one(&mut cx, &ins.m, a, a + 4).ok()
+        });
+        out += c.as_deref().unwrap_or("UNSUP");
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Output, String> {
+    let e = parse_elf(data)?;
+    cs_init()?;
     // decode every word of the executable sections (or segments, without section headers)
     let mut code: HashMap<u64, Option<Ins>> = HashMap::new();
     for (va, b, _ms, fl) in &e.loads {

@@ -2895,6 +2895,22 @@ fn lift() {
             for v in std::fs::read_to_string(&f).expect("--entries <file>").split_whitespace() { args.push("--entry".into()); args.push(v.to_string()); }
         } else { args.push(a); }
     }
+    // a2c/difftest.py: the AArch64 front end's C for single instructions
+    if args.len() == 3 && args[1] == "--a64-one" {
+        match std::fs::read_to_string(&args[2]).map_err(|e| e.to_string()).and_then(|t| a64::one_lines(&t)) {
+            Ok(o) => print!("{o}"),
+            Err(e) => { eprintln!("lifter: {e}"); std::process::exit(1); }
+        }
+        return;
+    }
+    // rv2c/difftest.py: the RV64 front end's C for single instructions
+    if args.len() == 3 && args[1] == "--rv64-one" {
+        match std::fs::read_to_string(&args[2]) {
+            Ok(t) => print!("{}", rv64::one_lines(&t)),
+            Err(e) => { eprintln!("lifter: {e}"); std::process::exit(1); }
+        }
+        return;
+    }
     if args.len() < 3 {
         eprintln!("usage: lifter <image.exe> <out.c> [--split N] [--base hex] [--entry hex]... [--entries <file>] [--only] [--have <file>] [--builtin name.dll]... [--dll-dir <folder>=<guest folder>]... [--load <file>=<name>]... [--trace-pc] [--machine] [--program <elf>]... [--user <name>] [--platform atari-2600|atari-800xl]");
         std::process::exit(2);

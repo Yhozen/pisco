@@ -28,9 +28,18 @@ the shared boundary and runtime (steps 2, 3) are not done.
   The x86 path is untouched: x86-64 lifts byte-identical (the same 18 files).
 - Not done: step 2 (`Lifted`/`Body`), step 3 (`rt/linux` shared with x86-64: `rt/linux-rv64` and
   `rt/linux-a64` are their own, on WASI rather than pisco's host imports), the `GUEST_ISA` `struct Cpu` (rv64
-  keeps its own `struct rv_regs` and a64 its `X[]`/`VR[]`, as the 6502 base keeps its own CPU struct), and
-  busybox through `a2c/difftest.py`'s Unicorn comparison. `rv2c/rv2c.py` and `a2c/a2c.py` stay as the
-  references the Rust output is compared with.
+  keeps its own `struct rv_regs` and a64 its `X[]`/`VR[]`, as the 6502 base keeps its own CPU struct).
+  `rv2c/rv2c.py` and `a2c/a2c.py` stay as the references the Rust output is compared with.
+- The Rust front ends are difftested against Unicorn 2.1.4 instruction by instruction (2026-12-07 15:1x):
+  `lifter --a64-one` / `--rv64-one` write a front end's C for single instructions; `A2C_RUST=<lifter>
+  a2c/difftest.py ELF N` runs a2c's difftest on the Rust C, and `rv2c/difftest.py ELF <lifter> N` (new) does
+  the same for RV64 (x1-x31, f0-f31, next pc, memory). AArch64: CoreMark 413 shapes / 2,407 of 2,410 runs
+  agree, Doom 657 / 4,076 of 4,078, Alpine busybox 3,135 shapes / 4,549 runs agree and none differ (the
+  rest fault in Unicorn or are the ~110 rare SIMD/atomic shapes the port leaves as traps, as a2c.py). RV64:
+  CoreMark, isa, Doom and busybox (64 / 60 / 80 / 95 instruction names, 846 / 770 / 1,040 / 1,370 runs): no
+  differences except a NaN's sign (`fmul.d` of inf × 0 gives the host's default NaN 0xfff8…, RISC-V's
+  canonical NaN is 0x7ff8…; rv2c.py the same), fflags (not kept) and Unicorn's missing NaN-boxing of
+  single results (not compared). Negative controls (one operator flipped in the C) are caught.
 
 ## Why it is more than a port
 

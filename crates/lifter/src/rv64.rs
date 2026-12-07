@@ -763,6 +763,26 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
 }
 
 /// Is this file a riscv64 ELF (so this front end's)?
+/// For rv2c/difftest.py (`lifter --rv64-one <in>`): each input line `<hex address> <hex instruction>` (16 or
+/// 32 bits) becomes one output line, `<name>\t<C>`: the C this front end writes for that one instruction
+/// with no labels (a branch or jump is `{pc=<target>;goto dispatch;}`), or `UNSUP\t` when it does not decode.
+pub fn one_lines(input: &str) -> String {
+    let mut tr = Tr { ret_sites: HashMap::new(), local_jt: HashMap::new(), fr: Vec::new(), inline: 0, inline_sfx_out: String::new(), sfx: String::new(),
+        inline_ret: None, code: BTreeMap::new(), leaves: HashMap::new(), ret_ovr: None, back: HashSet::new() };
+    let mut out = String::new();
+    for l in input.lines() {
+        let mut f = l.split_whitespace();
+        let (Some(a), Some(w)) = (f.next(), f.next()) else { continue };
+        let (Ok(a), Ok(w)) = (u64::from_str_radix(a, 16), u32::from_str_radix(w, 16)) else { out += "UNSUP\t\n"; continue };
+        let (d, sz) = if w & 3 == 3 { (dec32(w), 4) } else { (dec16(w & 0xffff), 2) };
+        match d {
+            Some(d) => { let mut b = String::new(); tr.emit(a, &d, sz, &|_| false, &mut b); out += &format!("{}\t{}\n", d.n, b); }
+            None => out += "UNSUP\t\n",
+        }
+    }
+    out
+}
+
 pub fn is_riscv64_elf(data: &[u8]) -> bool { data.len() >= 20 && &data[..4] == b"\x7fELF" && data[4] == 2 && u16_(data, 18) == 243 }
 
 /// Lifts the riscv64 ELF `exe` to `out` (app.c): `app.c` (the memory image, the tables, the drivers), `app_rv64.h`
