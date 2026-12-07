@@ -102,8 +102,8 @@ Which loops count was settled by measuring what the wrong choices cost:
   calls another function on one round in 1,024, took 1.58 s where main's code took 1.12 s. Now 1.12 s. The call
   stores and loads the registers on every round anyway, so one more way in costs such a loop little, and a round
   of it may never end (a program's main loop around the loop that does the work), so the loops inside count for
-  themselves. Stockfish with this rule: 342,743 nodes a second against 334,079 without (5 runs each), and a module
-  of 33.2 MB against 34.8 MB.
+  themselves. Stockfish with this rule and the last one below: 342,743 nodes a second against 334,079 without
+  (5 runs each), and a module of 33.2 MB against 34.8 MB.
 - **The count is on the way back into the loop, not at its entry.** At the entry it is a way out of the loop ahead
   of the round's stores, and the compiler may not add a store to a path that had none: it kept every register of
   the benchmark's CRC loop in memory (8 stores a round). On the way back there are none, as with no count at all.
@@ -133,12 +133,12 @@ Both were built from the same Stockfish and the same benchmark, on the same mach
 
 - **Where a loop enters its function again.** #196 did it on every jump back whose target does not read the flags,
   in every function, after 1,048,576 rounds, at most 8 times per function in a run ("valves"): 54,616 places in
-  6,178 of Stockfish's 15,941 functions. This page's rule gives 1,655 loops in 689 functions, and that is most of
-  the difference in the module's size. The valves are gone.
+  6,178 of Stockfish's 15,941 functions. This page's rule gives 1,655 loops in 689 functions. The valves are gone.
 - **A crash the valves had.** A valve did not carry the flags, and the direction flag is one of a 32-bit function's
   flags that no instruction's list of flags names. A 32-bit program that copies 3,000,000 bytes backwards in one
-  loop (`std`, then `lodsb; stosb` a byte a round) ended with "pisco: fatal" at round 1,048,576. A loop in 32-bit
-  code keeps all its flags here (`AGAIN_F`), and `fixtures/loops` has that copy, with and without a call inside.
+  loop (`std`, then `lodsb; stosb` a byte a round) ended with "pisco: fatal": from round 1,048,576 on it copied
+  forwards. A loop in 32-bit code keeps all its flags here (`AGAIN_F`), and `fixtures/loops` has such a copy, with
+  and without a call inside.
 - **What #197 lacked**: the `pextrw` fix (its Stockfish computed the right nodes, but did the accumulators' work
   again), lazy flags, the direct call in `qsort`, the faster start, and loops with a call.
 - **What #196 lacked**: changes 3, 4, 7 and 8 above, and the cheaper `pmulhw`.

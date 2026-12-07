@@ -13,7 +13,7 @@ then 266,444, now 335,380, and Stockfish's module went from 52.1 MB to 33.2 MB.
 - **Fewer loops enter their function again, and they carry their flags.** A loop does it to reach V8's better
   compiler. It was every jump back in every function (54,616 places in Stockfish); now it is the loops of the
   functions nothing shows are called often (1,655). A 32-bit program that copied 3,000,000 bytes backwards in one
-  loop crashed at round 1,048,576, because the direction flag did not go with the loop; it does now.
+  loop crashed after round 1,048,576, because the direction flag did not go with the loop; it does now.
 - **Also**: the high half of a 64-bit product without a library call, `pmulhw` and `pmulhuw` in 3 operations, the
   compiler's memory analysis looking further into long functions, and a call through a pointer looking in a
   small table first.
