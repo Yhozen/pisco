@@ -6,4 +6,5 @@ session on the virtual clock and measured second by second beside Wine's recordi
 for Wine's -25.9 and -25.0, the same peak (-10.9 dB), the same on both channels. The shot at the end of the session
 is in ours (left -17.7 dB, right -22.4 dB); Wine on a software renderer was drawing one frame in minutes when the
 click came. The first recording was silence: in Node each thread kept its own place in the file, and ezEngine's
-threads wrote over each other. `tools/wav-levels.mjs` is the meter.
+threads wrote over each other. `tools/wav-levels.mjs` is the meter. On 64-bit Windows `PropVariantClear` now frees a
+string or a blob: the one that was linked only cleared the struct, so a device's name stayed allocated.

@@ -334,7 +334,15 @@ IMP(ole32, CoCreateGuid) {
   M8(g + 7) = (M8(g + 7) & 0x0F) | 0x40; M8(g + 8) = (M8(g + 8) & 0x3F) | 0x80;
   RET(0);
 }
-IMP(ole32, PropVariantClear) { if (ARG(0)) memset((void *)GP(ARG(0)), 0, 16 + PTR_SIZE); RET(0); }
+// (PROPVARIANT *): its type at 0, its value at 8; a string or a blob is the callee's CoTaskMemAlloc, freed here (as
+// wasapi.c's weak one does: this one is linked when both are, and a device's name read by FMOD was left allocated)
+IMP(ole32, PropVariantClear) {
+  u64 v = ARG(0); if (!v) { RET(0); return; }
+  u16 vt = M16(v);
+  if (vt == 31 || vt == 30) free((void *)GP(MP(v + 8)));             // VT_LPWSTR, VT_LPSTR
+  if (vt == 65) free((void *)GP(MP(v + 8 + PTR_SIZE)));               // VT_BLOB: size, then the bytes
+  memset((void *)GP(v), 0, 16 + PTR_SIZE); RET(0);
+}
 IMP(rpcrt4, UuidCreate) { // a random (version 4) UUID, as CoCreateGuid's: RPC_S_OK
   u64 g = ARG(0); for (int i = 0; i < 16; i++) M8(g + i) = (u8)rand();
   M8(g + 7) = (M8(g + 7) & 0x0F) | 0x40; M8(g + 8) = (M8(g + 8) & 0x3F) | 0x80;
