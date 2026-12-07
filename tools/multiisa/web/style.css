@@ -30,3 +30,8 @@ button#cold, button#bench { background:#30363d; }
 .note { color:var(--dim); font-size:12px; }
 .bar { height:4px; border-radius:2px; background:currentColor; opacity:.8; margin-top:2px; }
 td.rel { min-width:70px; }
+#clones { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px; }
+.clone { position:relative; background:#111; border:1px solid #8957e5; border-radius:4px; overflow:hidden; }
+.clone canvas { display:block; width:100%; aspect-ratio:1280/200; image-rendering:pixelated; }
+.clone .lab { color:#d2a8ff; }
+button#fork { background:#bf4b8a; }

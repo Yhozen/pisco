@@ -62,9 +62,10 @@ async function attach(k: KernelHandle) {
 	window.addEventListener("resize", () => { fit.fit(); k.resize(term.cols, term.rows); });
 }
 
+let kernelModule: WebAssembly.Module | undefined;
 async function fetchKernel() {
 	const a = performance.now();
-	const mod = await WebAssembly.compileStreaming(fetch("kernel.wasm"));
+	const mod = kernelModule = await WebAssembly.compileStreaming(fetch("kernel.wasm"));
 	mark("kernel.wasm fetch + compile", performance.now() - a);
 	return mod;
 }
@@ -188,10 +189,11 @@ for (const [i, c] of slots.entries()) {
 	c.fillText("press “Doom ×3 ISAs”", 160, 112);
 }
 let wadMounted: Promise<void> | undefined;
+let wadBytes: Uint8Array | undefined;
 function mountWad() {
 	return (wadMounted ??= (async () => {
 		const a = performance.now();
-		const wad = new Uint8Array(await (await fetch("freedoom1.wad")).arrayBuffer());
+		const wad = wadBytes = new Uint8Array(await (await fetch("freedoom1.wad")).arrayBuffer());
 		await vm!.mount("/wad", { "freedoom1.wad": wad }, { readOnly: true });
 		timings[`freedoom1.wad fetch + mount (${(wad.byteLength / 1048576).toFixed(1)} MiB)`] = performance.now() - a;
 	})());
@@ -261,6 +263,58 @@ async function race() {
 	timings["race done"] = performance.now();
 	lock(false);
 }
+// --- Fork: snapshot the running machine (Doom and all) and resume copies of it beside it --------------
+// The copies get the same WAD mounted again (a mount survives a restore with its open files). The pisco copy
+// of Doom does not come along: its program runs in a worker of the original's connection, so in a copy its
+// kwwasi finds no host and that slot stops; the three emulated ones go on in every copy.
+const clones: { k: KernelHandle; ctx: CanvasRenderingContext2D; fps: HTMLElement; last: number; lastT: number }[] = [];
+function paintClones() {
+	if (!clones.length) return;
+	requestAnimationFrame(paintClones);
+	const now = performance.now();
+	for (const c of clones) {
+		const f = c.k.frame();
+		if (!f || f.width < 1280 || f.height < 201) continue;
+		c.ctx.putImageData(new ImageData(f.data.slice(0, 1280 * 200 * 4), 1280, 200), 0, 0);
+		if (now - c.lastT >= 1000) {
+			const o = 200 * f.width * 4, n = (f.data[o] << 16) | (f.data[o + 1] << 8) | f.data[o + 2];
+			if (c.lastT) c.fps.textContent = `x86-64 ${(((n - c.last) * 1000) / (now - c.lastT)).toFixed(0)} fps`;
+			c.last = n; c.lastT = now;
+		}
+	}
+}
+async function fork(n = 2) {
+	if (busy || !vm || !kernelModule) return;
+	lock(true);
+	await narrate(`fork: snapshot this running machine and resume ${n} copies of it, here, beside it`);
+	const a = performance.now();
+	let snap: any;
+	// commit: the host file systems (the WAD) come along; hold "continue": the original goes on afterwards
+	await vm.snapshot({ commit: (s) => { snap = s; }, hold: () => "continue", dropCaches: false });
+	const b = performance.now();
+	timings["fork: snapshot of the running machine (ms)"] = b - a;
+	const box = document.getElementById("clones")!;
+	box.hidden = false;
+	for (let i = 0; i < n; i++) {
+		const c0 = performance.now();
+		// each copy in a worker of its own (the original runs inline, on this thread)
+		const k = await createKernel({ worker: true, kernel: kernelModule, restore: snap, memoryMiB: MEM, vsock: true, display: DISPLAY, jit: JIT,
+			...(wadBytes ? { mounts: { "/wad": { fs: { "freedoom1.wad": wadBytes }, readOnly: true } } } : {}) });
+		serveWasiPrograms(k.vsock!, { log: (m: string) => console.log(`[clone ${i + 1}] ${m}`) });
+		const ms = performance.now() - c0;
+		timings[`fork: copy ${i + 1} createKernel (restore) (ms)`] = ms;
+		const div = document.createElement("div");
+		div.className = "clone";
+		div.innerHTML = `<canvas width="1280" height="200"></canvas><div class="lab">copy ${i + 1} · snapshot ${(b - a).toFixed(0)} ms + resume ${ms.toFixed(0)} ms <b class="fps"></b></div>`;
+		box.appendChild(div);
+		clones.push({ k, ctx: div.querySelector("canvas")!.getContext("2d")!, fps: div.querySelector(".fps")!, last: 0, lastT: 0 });
+		if (clones.length === 1) requestAnimationFrame(paintClones);
+	}
+	term.write(`\r\x1b[2K\x1b[1;35m▸ ${n} copies running: snapshot ${(b - a).toFixed(0)} ms, resume ${clones.map((_, i) => (timings[`fork: copy ${i + 1} createKernel (restore) (ms)`] as number).toFixed(0)).join(" / ")} ms\x1b[0m`);
+	await type("", true);
+	lock(false);
+}
+document.getElementById("fork")!.onclick = () => fork();
 document.getElementById("doom")!.onclick = () => doom();
 document.getElementById("race")!.onclick = race;
 document.getElementById("demo")!.onclick = demo;
@@ -308,4 +362,5 @@ if (auto === "demo") await demo();
 if (auto === "bench") await bench();
 if (auto === "doom") await doom(Number(params.get("secs") ?? 0));
 if (auto === "race") await race();
+if (auto === "fork") { await doom(); await sleep(4000); await fork(); await sleep(Number(params.get("after") ?? 8) * 1000); }
 if (auto) timings.autoDone = "yes";

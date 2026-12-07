@@ -19,6 +19,11 @@ NODE_PATH="$NODE_MODULES" "$NODE_MODULES/.bin/esbuild" "$UNKERNEL/js/web/web-was
 	--target=es2023 --log-level=error --outfile="$SITE/wasi-worker.js" --minify
 grep -q '"./web-wasi-entry.ts"' "$SITE/app.js"
 sed -i 's#"./web-wasi-entry.ts"#"./wasi-worker.js"#' "$SITE/app.js"
+# The kernel worker (createKernel({ worker: true }): the page's forks run in one each), the same way.
+NODE_PATH="$NODE_MODULES" "$NODE_MODULES/.bin/esbuild" "$UNKERNEL/js/web/web-worker-entry.ts" --bundle --format=esm --platform=browser \
+	--target=es2023 --log-level=error --outfile="$SITE/kernel-worker.js" --minify --external:./virgl.mjs
+grep -q '"./web-worker-entry.ts"' "$SITE/app.js"
+sed -i 's#"./web-worker-entry.ts"#"./kernel-worker.js"#' "$SITE/app.js"
 cp "$here/index.html" "$here/style.css" "$SITE/"
 cp "$NODE_MODULES/@xterm/xterm/css/xterm.css" "$SITE/"
 cp "$KERNEL" "$SITE/kernel.wasm"
