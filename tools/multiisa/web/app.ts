@@ -180,6 +180,12 @@ async function bench() {
 // three slots and turns each counter into that process's own frame rate.
 const slots = [...document.querySelectorAll<HTMLCanvasElement>(".slot canvas")].map((c) => c.getContext("2d")!);
 const fpsEls = [...document.querySelectorAll<HTMLElement>(".slot .fps")];
+for (const [i, c] of slots.entries()) {
+	c.fillStyle = "#111"; c.fillRect(0, 0, 320, 200);
+	c.fillStyle = "#8b949e"; c.font = "13px system-ui, sans-serif"; c.textAlign = "center";
+	c.fillText(`${["x86-64", "AArch64", "RISC-V 64"][i]} build of doomgeneric`, 160, 92);
+	c.fillText("press “Doom ×3 ISAs”", 160, 112);
+}
 let wadMounted: Promise<void> | undefined;
 function mountWad() {
 	return (wadMounted ??= (async () => {
@@ -218,8 +224,6 @@ function paint() {
 	}
 }
 function startPaint() {
-	document.getElementById("doomwrap")!.hidden = false;
-	fit.fit(); vm!.resize(term.cols, term.rows);
 	lastCount.fill(-1); lastT = 0;
 	if (!painting) { painting = true; requestAnimationFrame(paint); }
 }
@@ -239,7 +243,6 @@ async function doom(seconds = 0) {
 	await mountWad();
 	if (doomRunning) { await type("kill %1; wait", true); doomRunning = false; }
 	startPaint();
-	await sleep(400); // the shell redraws its line for the new terminal size first
 	await narrate("Doom, built from the same C source for x86-64, AArch64 and RISC-V 64: three processes, one kernel");
 	await type("doom3 &");
 	doomRunning = true;
@@ -252,7 +255,6 @@ async function race() {
 	await mountWad();
 	if (doomRunning) { await type("kill %1; wait", true); doomRunning = false; }
 	startPaint();
-	await sleep(400); // the shell redraws its line for the new terminal size first
 	await narrate("the same 7117-tic demo, flat out, all three ISAs at once on one emulated CPU");
 	doomRows(await type("doom3 -- -timedemo demo1"), "(3 at once)");
 	timings["race done"] = performance.now();
