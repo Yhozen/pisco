@@ -709,8 +709,8 @@ IMP(msvcrt, _utime64) { RET(0); }   // (path, times): the times are not kept
 static int stat_into(Cpu *c, const char *path, u64 st, int i32) {
   u64 size = 0; u32 k = vfs_stat(path, &size);
   if (!k) { M32(THREAD(c)->teb + TEB_ERRNO) = 2; return -1; }   // ENOENT
-  u64 mt = 0; u32 e; VFile *f = vfs_open(path, 0x80000000u, 3, &e); if (f) { mt = vfs_mtime(f); vfs_close(f); }
-  s64 t = mt ? (s64)((mt - 116444736000000000ull) / 10000000) : 0;
+  u64 mt = vfs_time(path); if (!mt) mt = 132000000000000000ull;   // the file's own time, or the fixed one of a folder
+  s64 t = (s64)((mt - 116444736000000000ull) / 10000000);
   memset((void *)GP(st), 0, i32 ? 48 : 56);
   M16(st + 6) = k == 2 ? 0x41FF : 0x81B6; M16(st + 8) = 1; M32(st) = 2; M32(st + 16) = 2;   // drive C:
   if (i32) { M32(st + 20) = (u32)size; M64(st + 24) = M64(st + 32) = M64(st + 40) = (u64)t; }

@@ -10,7 +10,8 @@ s64 vfs_write(VFile *f, const void *src, u64 n);
 u64 vfs_size(VFile *f);
 u64 *vfs_pos(VFile *f);
 void vfs_truncate(VFile *f, u64 size);
-u64 vfs_mtime(VFile *f);
+u64 vfs_mtime(VFile *f);                     // a FILETIME: the file's own (rt/vfs.c), or a fixed one
+u64 vfs_time(const char *path);              // a file's FILETIME by name, or 0 when it has none (a folder, a file of no zip)
 const char *vfs_file_path(VFile *f);
 u32 vfs_stat(const char *path, u64 *size);   // 0 nothing, 1 file, 2 directory
 u32 vfs_mkdir(const char *path);

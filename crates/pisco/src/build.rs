@@ -219,7 +219,8 @@ fn tmp_name(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(
 pub fn partial_name(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(".partial"); PathBuf::from(s) }
 
 // ---- 1. the source ----
-pub struct Extracted { pub files: BTreeMap<String, PathBuf>, pub dirs: Vec<String>, pub app_guest: String, pub added: Vec<String> }
+/// `times`: a zip step's files' modification times (seconds since 1970), by their path here; any other file has none
+pub struct Extracted { pub files: BTreeMap<String, PathBuf>, pub dirs: Vec<String>, pub app_guest: String, pub added: Vec<String>, pub times: BTreeMap<PathBuf, u64> }
 fn walk(dir: &Path, rel: &str, files: &mut Vec<(String, PathBuf)>, dirs: &mut Vec<String>) -> R<()> { walk_as(dir, rel, files, dirs, false) }
 /// With `links`, a symbolic link is an entry of its own (a Linux drive's), not what it points to
 fn walk_as(dir: &Path, rel: &str, files: &mut Vec<(String, PathBuf)>, dirs: &mut Vec<String>, links: bool) -> R<()> {
@@ -233,10 +234,50 @@ fn walk_as(dir: &Path, rel: &str, files: &mut Vec<(String, PathBuf)>, dirs: &mut
     }
     Ok(())
 }
+/// A zip entry's modification time in seconds since 1970, from its central directory record at `o` (docs/spec/image.md#files):
+/// the NTFS extra field's (0x000a, tag 1: a FILETIME), else the extended timestamp's (0x5455), else the DOS date and
+/// time read as UTC. 0 when there is none (or it is before 1970)
+fn zip_time(z: &[u8], o: usize) -> u64 {
+    let u16at = |a: usize| z.get(a..a + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize).unwrap_or(0);
+    let (nlen, xlen) = (u16at(o + 28), u16at(o + 30));
+    let extra = z.get(o + 46 + nlen..o + 46 + nlen + xlen).unwrap_or(&[]);
+    let field = |id: u16| -> Option<&[u8]> {
+        let mut k = 0;
+        while k + 4 <= extra.len() {
+            let (fid, len) = (u16::from_le_bytes([extra[k], extra[k + 1]]), u16::from_le_bytes([extra[k + 2], extra[k + 3]]) as usize);
+            let body = extra.get(k + 4..k + 4 + len)?;
+            if fid == id { return Some(body); }
+            k += 4 + len;
+        }
+        None
+    };
+    if let Some(b) = field(0x000a) {   // 4 reserved bytes, then attributes: tag, size, value
+        let mut k = 4;
+        while k + 4 <= b.len() {
+            let (tag, len) = (u16::from_le_bytes([b[k], b[k + 1]]), u16::from_le_bytes([b[k + 2], b[k + 3]]) as usize);
+            if tag == 1 && len >= 24 && k + 12 <= b.len() {
+                let ft = u64::from_le_bytes(b[k + 4..k + 12].try_into().unwrap());
+                return (ft / 10_000_000).saturating_sub(11_644_473_600);
+            }
+            k += 4 + len;
+        }
+    }
+    if let Some(b) = field(0x5455) { if b.len() >= 5 && b[0] & 1 != 0 { return i32::from_le_bytes([b[1], b[2], b[3], b[4]]).max(0) as u64; } }
+    let (t, d) = (u16at(o + 12) as u64, u16at(o + 14) as u64);
+    if d == 0 { return 0; }
+    let (y, m, day) = (1980 + (d >> 9) as i64, ((d >> 5) & 15).clamp(1, 12) as i64, (d & 31).max(1) as i64);
+    // days since 1970 of a civil date (Howard Hinnant's days_from_civil)
+    let yy = if m <= 2 { y - 1 } else { y };
+    let (era, yoe) = (yy.div_euclid(400), yy.rem_euclid(400));
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day - 1;
+    let days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+    (days as u64) * 86400 + (t >> 11) * 3600 + ((t >> 5) & 63) * 60 + (t & 31) * 2
+}
 /// extract = "zip": the archive's files (stored or deflated) into `to`; with `root`, only those under that folder of
 /// the archive, without it; with `only`, only those files and folders (paths below `root`: a folder takes everything
 /// below it), each where the archive has it. A name that leaves the folder (absolute, or with ..) is refused.
-fn unzip(src: &Path, root: Option<&str>, only: &[String], to: &Path) -> R<()> {
+/// Returns each file's modification time (zip_time), by its path below `to`.
+fn unzip(src: &Path, root: Option<&str>, only: &[String], to: &Path) -> R<Vec<(String, u64)>> {
     let z = io(std::fs::read(src), src)?;
     let u16at = |o: usize| -> R<usize> { z.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize).ok_or(format!("{}: not a zip archive (cut short)", src.display())) };
     let u32at = |o: usize| -> R<usize> { z.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize).ok_or(format!("{}: not a zip archive (cut short)", src.display())) };
@@ -244,8 +285,9 @@ fn unzip(src: &Path, root: Option<&str>, only: &[String], to: &Path) -> R<()> {
     let lo = z.len().saturating_sub(65557);
     let eocd = (lo..z.len().saturating_sub(21)).rev().find(|&o| z[o..o + 4] == [0x50, 0x4b, 5, 6]).ok_or(format!("{}: not a zip archive", src.display()))?;
     let (count, mut o) = (u16at(eocd + 10)?, u32at(eocd + 16)?);
-    let mut n = 0;
+    let mut n = 0; let mut times = Vec::new();
     for _ in 0..count {
+        let rec = o;
         if u32at(o)? != 0x02014b50 { return Err(format!("{}: a broken central directory", src.display())); }
         let (flags, method, csize, size) = (u16at(o + 8)?, u16at(o + 10)?, u32at(o + 20)?, u32at(o + 24)?);
         let (nlen, xlen, clen, local) = (u16at(o + 28)?, u16at(o + 30)?, u16at(o + 32)?, u32at(o + 42)?);
@@ -268,11 +310,12 @@ fn unzip(src: &Path, root: Option<&str>, only: &[String], to: &Path) -> R<()> {
         if data.len() != size { return Err(format!("{}: {name}: {} bytes, the archive says {size}", src.display(), data.len())); }
         if let Some(p) = dst.parent() { io(std::fs::create_dir_all(p), p)?; }
         io(std::fs::write(&dst, data), &dst)?;
+        times.push((rel.clone(), zip_time(&z, rec)));
         n += 1;
     }
     if let Some(o) = only.iter().find(|o| !to.join(o).exists()) { return Err(format!("{}: files: {o} is not in the archive", src.display())); }
     if n == 0 { return Err(format!("{}: no files{}", src.display(), root.map(|r| format!(" under {r}/")).unwrap_or_default())); }
-    Ok(())
+    Ok(times)
 }
 /// extract = "wise": a Wise installer (or a zip around one: its one .exe), its files to the app's folder; with
 /// [[extract]] installshield, the InstallShield setup among them is read instead and its file groups go where the
@@ -360,8 +403,13 @@ fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, Pat
     let dir = cache.join("extract").join(format!("{sha}-{}{only}{suffix}", r.source.extract));
     let t = Instant::now();
     let step = crate::events::step("unpack", json!({ "kind": r.source.extract }));
+    // a zip's files' times are kept beside them, in TIMES ("<seconds>\t<path>" a line); an extraction made before
+    // pisco kept them is made again
+    let zip = r.source.extract == "zip";
+    if dir.is_dir() && zip && !dir.join(TIMES).is_file() { io(std::fs::remove_dir_all(&dir), &dir)?; }
     if dir.is_dir() { say(&format!("extract: cached ({})", dir.display())); step.cached(); } else {
         let tmp = tmp_name(&dir); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
+        let mut times = Vec::new();
         match r.source.extract.as_str() {
             // read inside pisco, as innoextract 1.9 gives it (crates/pisco/src/installers.rs): no outside tool
             "innosetup" => { crate::installers::innosetup(src, &tmp).map_err(|e| format!("{}: {e}", src.display()))?; }
@@ -381,7 +429,7 @@ fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, Pat
                     match found(&p, modes(r))? { Found::Link(t) => io(std::os::unix::fs::symlink(&t, &dst), &dst)?, Found::File(..) => { io(std::fs::copy(&p, &dst), &p)?; } }
                 }
             }
-            "zip" => unzip(src, r.source.root.as_deref(), &r.source.only, &tmp.join("app"))?,
+            "zip" => { times = unzip(src, r.source.root.as_deref(), &r.source.only, &tmp.join("app"))?; }
             "wise" => unwise(r, src, &tmp)?,
             x => return Err(format!("[[extract]] {x}: not a first step")),
         }
@@ -390,15 +438,23 @@ fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, Pat
             let dst = tmp.join("app").join(rel);
             if let Some(p) = dst.parent() { io(std::fs::create_dir_all(p), p)?; }
             io(std::fs::copy(host, &dst), host)?;
+            times.retain(|(t, _)| t != rel);   // a file the user adds has no time of its own
         }
+        if zip { let t: String = times.iter().map(|(p, s)| format!("{s}\tapp/{p}\n")).collect(); io(std::fs::write(tmp.join(TIMES), t), &tmp)?; }
         publish(&tmp, &dir)?;
         say(&format!("extract: {} with {} ({:.1} s)", src.display(), r.source.extract, t.elapsed().as_secs_f64()));
         step.done();
     }
     // innoextract's folders are the installer's constants ({app} -> app): each goes where the recipe says
     let (mut files, mut dirs) = (BTreeMap::new(), Vec::new());
+    let mut times = BTreeMap::new();
+    if zip {
+        let t = io(std::fs::read_to_string(dir.join(TIMES)), &dir.join(TIMES))?;
+        for l in t.lines() { if let Some((s, p)) = l.split_once('\t') { times.insert(dir.join(p), s.parse().unwrap_or(0)); } }
+    }
     for e in io(std::fs::read_dir(&dir), &dir)?.filter_map(|e| e.ok()) {
         let top = e.file_name().to_string_lossy().into_owned();
+        if top == TIMES { continue; }
         let guest = if top == "app" { app_guest.clone() } else {
             match r.source.map.get(&top) { Some(p) => recipe::drive_path(p)?, None => return Err(format!("the installer has files in {{{top}}}: say where they go in the first step's map = {{ {top} = 'C:\\...' }}")) }
         };
@@ -409,8 +465,10 @@ fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, Pat
         for (rel, host) in fs { files.insert(join(&rel), host); }
     }
     for c in &r.source.cabs { uncab(c, &mut files, &mut dirs, &dir)?; }
-    Ok(Extracted { files, dirs, app_guest, added: add_key.lines().map(String::from).collect() })
+    Ok(Extracted { files, dirs, app_guest, added: add_key.lines().map(String::from).collect(), times })
 }
+/// The file beside a zip's extraction that keeps its files' times
+const TIMES: &str = ".times";
 /// What read this recipe's installers (the config's build.tools: provenance, not identity): the readers inside pisco
 fn tool_versions(r: &Recipe) -> serde_json::Value {
     let mut m = serde_json::Map::new();
@@ -727,7 +785,7 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     // the app's files: its layer, and their tree digest against the recipe's lock (docs/spec/recipe.md#the-lock)
     let mut game = Tree::default();
     for d in &ex.dirs { if !d.is_empty() { game.dir(d); } }
-    for (g, h) in &ex.files { match found(h, modes(&r))? { Found::Link(t) => game.link(g, &t), Found::File(d, x) => game.file_mode(g, d, x) } }
+    for (g, h) in &ex.files { match found(h, modes(&r))? { Found::Link(t) => game.link(g, &t), Found::File(d, x) => game.file_time(g, d, x, ex.times.get(h).copied().unwrap_or(0)) } }
     if base.os != "linux" && base.os != "microvm" {   // a Windows drive: names are one without regard to case
         let mut seen: BTreeMap<String, &String> = BTreeMap::new();
         for p in game.entries.keys() { if let Some(o) = seen.insert(p.to_ascii_lowercase(), p) { say(&format!("warning: the app's files have {o} and {p}, one name on a drive that does not tell case apart: the host finds one of them")); } }
@@ -1246,17 +1304,21 @@ mod tests {
     use super::unzip;
     // a zip of (name, data, deflate?) built here: local headers, the central directory, its end record
     fn zip(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
+        zip_timed(&entries.iter().map(|&(n, d, z)| (n, d, z, 0u16, 0u16, Vec::new())).collect::<Vec<_>>())
+    }
+    // with each entry's DOS time and date, and its central record's extra fields
+    fn zip_timed(entries: &[(&str, &[u8], bool, u16, u16, Vec<u8>)]) -> Vec<u8> {
         let (mut out, mut dir) = (Vec::new(), Vec::new());
-        for (name, data, deflate) in entries {
+        for (name, data, deflate, time, date, extra) in entries {
             let body = if *deflate { miniz_oxide::deflate::compress_to_vec(data, 6) } else { data.to_vec() };
             let at = out.len() as u32;
             let h = |sig: u32, central: bool| { let mut v = sig.to_le_bytes().to_vec();
                 if central { v.extend(20u16.to_le_bytes()); }
                 v.extend(20u16.to_le_bytes()); v.extend(0u16.to_le_bytes()); v.extend((if *deflate { 8u16 } else { 0 }).to_le_bytes());
-                v.extend([0u8; 8]); v.extend((body.len() as u32).to_le_bytes()); v.extend((data.len() as u32).to_le_bytes());
-                v.extend((name.len() as u16).to_le_bytes()); v.extend(0u16.to_le_bytes());
+                v.extend(time.to_le_bytes()); v.extend(date.to_le_bytes()); v.extend([0u8; 4]); v.extend((body.len() as u32).to_le_bytes()); v.extend((data.len() as u32).to_le_bytes());
+                v.extend((name.len() as u16).to_le_bytes()); v.extend((if central { extra.len() as u16 } else { 0 }).to_le_bytes());
                 if central { v.extend([0u8; 10]); v.extend(at.to_le_bytes()); }
-                v.extend(name.as_bytes()); v };
+                v.extend(name.as_bytes()); if central { v.extend(extra); } v };
             out.extend(h(0x04034b50, false)); out.extend(&body);
             dir.extend(h(0x02014b50, true));
         }
@@ -1276,6 +1338,29 @@ mod tests {
         assert_eq!(std::fs::read(d.join("app/Game.exe")).unwrap(), b"MZ");
         assert_eq!(std::fs::read(d.join("app/Assets/map.txt")).unwrap(), text);
         assert!(!d.join("app/other.txt").exists());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn zip_times_into_the_tar() {
+        let d = tmp("ziptime");
+        // 2026-01-02 03:04:05.5 UTC as the NTFS field's FILETIME (its DOS time says otherwise: the field wins), and
+        // 2025-06-15 12:34:56 as a DOS time only
+        let mut ntfs = vec![0x0a, 0, 32, 0, 0, 0, 0, 0, 1, 0, 24, 0];
+        for _ in 0..3 { ntfs.extend(134117966455000000u64.to_le_bytes()); }
+        std::fs::write(d.join("a.zip"), zip_timed(&[("ntfs.txt", b"n", false, 0, 0x21, ntfs), ("dos.txt", b"d", false, (12 << 11) | (34 << 5) | 28, ((2025 - 1980) << 9) | (6 << 5) | 15, Vec::new()),
+            ("none.txt", b"0", false, 0, 0, Vec::new())])).unwrap();
+        let times: std::collections::BTreeMap<_, _> = unzip(&d.join("a.zip"), None, &[], &d.join("app")).unwrap().into_iter().collect();
+        assert_eq!((times["ntfs.txt"], times["dos.txt"], times["none.txt"]), (1767323045, 1749990896, 0));
+        let mut t = crate::oci::Tree::default();
+        for (n, s) in &times { t.file_time(n, b"x".to_vec(), false, *s); }
+        let before = t.digest();
+        let tar = t.tar();
+        let mtimes: Vec<u64> = crate::oci::tar_list(&tar).iter().map(|e| u64::from_str_radix(std::str::from_utf8(&tar[e.1 - 512 + 136..e.1 - 512 + 147]).unwrap(), 8).unwrap()).collect();
+        assert_eq!(mtimes, [1749990896, 0, 1767323045]);   // dos, none, ntfs: sorted by name
+        // the time is not in the tree digest
+        let mut u = crate::oci::Tree::default();
+        for n in times.keys() { u.file(n, b"x".to_vec()); }
+        assert_eq!(u.digest(), before);
         std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]

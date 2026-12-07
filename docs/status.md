@@ -170,6 +170,10 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   (MEM0, MEM1); `VirtualAlloc` reserves, commits and decommits by the page, and a 12 GiB reservation committed in
   pieces answers as under Wine (MEM2). A recipe asks for wasm64 (`[hints.pisco] width`), and a high-heap mode puts
   the heap above 4 GiB; the test apps pass in it (MEM3).
+- **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
+  digest), and the runtime reports them (`host_mtime`; GetFileAttributesExW, FindFirstFile,
+  GetFileInformationByHandle, `_stat64`). MeshRenderSample's shader cache stores its sources' times: with every
+  file at one fixed time it took the cache for stale and called `D3DCompile`.
 
 ## Windows x86
 
