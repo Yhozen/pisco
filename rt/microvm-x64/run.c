@@ -246,7 +246,7 @@ static int ask_host(Cpu *c, u64 pc) {
     u64 po, e; u16 pn; memcpy(&po, h + 32, 8); memcpy(&pn, h + 56, 2); memcpy(&e, h + 24, 8);
     if (pc == ibase + e && pn && pn <= 64) { phdr = ibase + po; phnum = pn; bias = ibase; apply = 1; if (!user_read(c, phdr, ph, 56u * (unsigned)phnum, 1)) return 0; found = 1; }
   }
-  if (!found) { u64 b = image_below(c, pc, h, ph, &phnum); if (b == ~0ull) { rt_log("machine: no image below 0x%llx", pc); return 0; } bias = bias_of(ph, (unsigned)phnum, b); }
+  if (!found) { u64 b = image_below(c, pc, h, ph, &phnum); if (b == ~0ull) { if (mc_trace) rt_log("machine: no image below 0x%llx", pc); return 0; } bias = bias_of(ph, (unsigned)phnum, b); }
   // its first segment (file offset 0) holds its ELF header; the image is its segments' bytes at their offsets
   u64 size = 0, base = ~0ull; int holds = 0;
   for (unsigned i = 0; i < phnum; i++) { u32 t, fl; u64 off, va, fs, ms; memcpy(&t, ph + 56 * i, 4); memcpy(&fl, ph + 56 * i + 4, 4); memcpy(&off, ph + 56 * i + 8, 8); memcpy(&va, ph + 56 * i + 16, 8); memcpy(&fs, ph + 56 * i + 32, 8); memcpy(&ms, ph + 56 * i + 40, 8);

@@ -42,7 +42,13 @@ IMP(libkernel, scePthreadCreate) {
   RET(0);
 }
 IMP(libkernel, scePthreadJoin) { u64 r = 0; int e = ps5_thread_join(A0, &r); if (!e && A1) M64(A1) = r; RET(e ? SCE_KERNEL_ERROR(ESRCH) : 0); }
-IMP(libkernel, scePthreadYield) { sched_yield(); RET(0); }  // a yield is not a clock-wait loop: the virtual clock moves on a flip or a sleep, not here
+// A yield gives the processor to another thread that can run. The hosts have no such call (WASI's sched_yield
+// returns at once, in Node and in a browser), and an app's threads wait for each other in loops of yields (the
+// raymarching demo's nine workers for a job, its main thread for their last rows): with fewer free cores than
+// threads, those loops took the time the working threads needed. So a yield is the shortest sleep the host has
+// (50 us asked for; about 0.1 ms in Node on Linux). It is not a clock-wait loop: the virtual clock moves on a flip
+// or a sleep, not here.
+IMP(libkernel, scePthreadYield) { struct timespec t = {0, 50000}; nanosleep(&t, 0); RET(0); }
 IMP(libkernel, scePthreadSelf) { RET((u64)(uptr)c); }
 
 // ---- the system, as an app asks for it by name ----
