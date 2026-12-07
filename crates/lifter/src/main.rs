@@ -2964,7 +2964,8 @@ impl Emit<'_> {
         if !again.is_empty() {
             let with_call = again.values().filter(|body| body.iter().any(|a| matches!(f.insns[a].flow_control(), FlowControl::Call | FlowControl::IndirectCall))).count();
             self.again = [self.again[0] + 1, self.again[1] + again.len() as u32, self.again[2] + with_call as u32];
-            let at = s[..head_len].find("Flags f={0};(void)f;").expect("a function's flags") + "Flags f={0};(void)f;".len();
+            // (a function a jump passes the flags to starts with them, LF4: AGAIN_ENTER puts the loop's own back)
+            let at = ["Flags f={0};(void)f;", "Flags f=c->jf;(void)f;"].iter().find_map(|h| s[..head_len].find(h).map(|p| p + h.len())).expect("a function's flags");
             let mut w = String::from("AGAIN_HEAD();if(__builtin_expect(c->again!=0,0)){switch(AGAIN_ENTER()){");
             for t in again.keys() { write!(w, "case 0x{t:x}ull:goto A_{t:x};").unwrap(); }
             w.push_str("}rt_unimpl(0);}");
