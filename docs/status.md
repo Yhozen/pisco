@@ -164,7 +164,10 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   textures folded under WebGPU's 16, empty slots read as zeros, and two fixes to `d3d11.c`'s tables (an image
   built before them draws too). On SwiftShader a full frame takes 3 to 8 seconds. EZ3's input: a 64-bit app gets
   raw input (`WM_INPUT`, `GetRawInputData`), which is how ezEngine reads its keys, and the legacy keyboard and
-  mouse messages after it (`tests/run.sh rawinput`); not yet played on Asteroids' image.
+  mouse messages after it (`tests/run.sh rawinput`); not yet played on Asteroids' image. For EZ4, the 14 UCRT functions
+  Testing Chambers' `ezPlayer.exe` imported that nothing answered are answered: the wide file functions, `fgetwc` /
+  `fputwc`, and the time names and `_Strftime` msvcp140 uses; `fixtures/ucrt` prints what it prints under Wine
+  (`tests/run.sh ucrt`), and the census of `ezPlayer.exe` names none missing (607 of its 4,971 imports answered by the base).
 - **WASAPI** (AU0, [ezengine.md](ezengine.md#sound)): Windows Core Audio's shared mode on the runtime's mixer, for
   FMOD Studio and miniaudio, which ezEngine's samples play through. `fixtures/wasapi` (two tones, polled and
   event-driven) prints Wine's 73 lines in Node, strict, on the virtual and the host's clock, and its sound is the

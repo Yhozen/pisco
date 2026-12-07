@@ -154,8 +154,24 @@ IMP(ucrtbase, _strnicmp) { RET((s64)strncasecmp(GSTR(ARG(0)), GSTR(ARG(1)), (siz
 IMP(ucrtbase, putchar) { char ch = (char)ARG(0); rt_file_write(1, &ch, 1); RET((u8)ch); }
 IMP(ucrtbase, atof) { double v = atof(GSTR(ARG(0))); DRET(v); }
 IMP(ucrtbase, _mkdir) { u32 e = vfs_mkdir(GSTR(ARG(0))); RET(e && e != 183 ? -1 : 0); }
-IMP(ucrtbase, remove) { RET(vfs_remove(GSTR(ARG(0)), 0) ? -1 : 0); }
-IMP(ucrtbase, rename) { RET(vfs_rename(GSTR(ARG(0)), GSTR(ARG(1)), 0) ? -1 : 0); }
+// 0, or -1 and errno from the system's error, as the UCRT maps it: ENOENT, EACCES, EEXIST, else EINVAL
+static s64 file_result(Cpu *c, u32 e) {
+  if (!e) return 0;
+  M32(THREAD(c)->teb + TEB_ERRNO) = e == 2 || e == 3 ? 2 : e == 5 ? 13 : e == 80 || e == 183 ? 17 : 22;
+  return -1;
+}
+// the current folder stays the runtime's (as SetCurrentDirectoryW): a folder that is there is accepted
+static u32 is_folder(const char *n) { u32 k = vfs_stat(n, 0); return k == 2 ? 0 : k ? 267 : 2; }
+// the wide forms: the name as UTF-8, as the kernel32 W functions take it
+#define WIDE_NAME(call) do { char *n = rt_narrow(GWSTR(ARG(0))); RET(file_result(c, call)); free(n); } while (0)
+IMP(ucrtbase, remove) { RET(file_result(c, vfs_remove(GSTR(ARG(0)), 0))); }
+IMP(ucrtbase, _wremove) { WIDE_NAME(vfs_remove(n, 0)); }
+IMP(ucrtbase, _rmdir) { RET(file_result(c, vfs_remove(GSTR(ARG(0)), 1))); }
+IMP(ucrtbase, _wrmdir) { WIDE_NAME(vfs_remove(n, 1)); }
+IMP(ucrtbase, _chdir) { RET(file_result(c, is_folder(GSTR(ARG(0))))); }
+IMP(ucrtbase, _wchdir) { WIDE_NAME(is_folder(n)); }
+IMP(ucrtbase, rename) { RET(file_result(c, vfs_rename(GSTR(ARG(0)), GSTR(ARG(1)), 0))); }
+IMP(ucrtbase, _wrename) { char *a = rt_narrow(GWSTR(ARG(0))), *b = rt_narrow(GWSTR(ARG(1))); RET(file_result(c, vfs_rename(a, b, 0))); free(a); free(b); }
 // sscanf: each conversion of the format is done by the host's sscanf on the rest of the input, then stored
 // through the guest pointer from the argument list (pointer-sized slots)
 int rt_vsscanf(Cpu *c, const char *in, const char *f, u64 va); // msvcrt's sscanf too (rt/windows-x86/msvcrt32.c)
