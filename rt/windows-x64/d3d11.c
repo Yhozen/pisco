@@ -1300,7 +1300,8 @@ IMP(d3d11, Context_End) {
 IMP(d3d11, Context_GetData) { // (query, data, size, flags): D3D11_ASYNC_GETDATA_DONOTFLUSH is 1
   CTX; Query *q = (Query *)obj(ARG(1)); u64 d = ARG(2); u32 n = (u32)ARG(3);
   if (!q) { RET(E_INVALIDARG); return; }
-  if (batch_busy(x, q->done)) { if (q->done == x->batch && !(ARG(4) & 1)) ctx_flush(x); RET(S_FALSE); return; }
+  // not done: on a virtual clock the thread that asks again in a loop waits for the host, not for time (process.c)
+  if (batch_busy(x, q->done)) { if (q->done == x->batch && !(ARG(4) & 1)) ctx_flush(x); rt_clock_host_busy(); RET(S_FALSE); return; }
   if (d && n) {
     memset((void *)GP(d), 0, n);
     u64 count = q->buf ? *(u64 *)(uptr)q->buf->mem : 0;

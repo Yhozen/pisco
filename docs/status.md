@@ -205,7 +205,13 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   frames a second: `Present` no longer waits a period after a late frame, a Direct3D 11 buffer the app cannot read
   is not read back from the GPU, and a call from one lifted image into another names its function instead of
   searching all 255,886 by address (LF6; `tools/run-chrome.mjs`'s `TRACE` and `tools/trace-top.mjs`). The page's
-  thread and the GPU process limit it now. Not yet: its pictures against Wine's level by level, its sound
+  thread and the GPU process limit it now. On the virtual clock two runs of Asteroids' session are now the same:
+  `start` at frame 901, `shooting` at frame 1135, and no pixel of difference between the runs' pictures, after the
+  clock's rule for threads and four more causes found by counting what moved it (sleeps before the first frame, the
+  profiler's reads of the clock, a worker taken for an idle thread, a critical section left in between;
+  [ezengine.md](ezengine.md#the-same-on-two-runs)). Testing Chambers reaches its checkpoints at the same frames on
+  two runs (3597 and 3846); its clock differs by 4 ms and its pictures are not the same (the scene's loading is the
+  host's time). Not yet: its pictures against Wine's level by level, its sound
   ([ezengine.md](ezengine.md#testing-chambers-the-main-loop-and-its-first-pictures-ez4-ez5-first-part)).
 - **WASAPI** (AU0, [ezengine.md](ezengine.md#sound)): Windows Core Audio's shared mode on the runtime's mixer, for
   FMOD Studio and miniaudio, which ezEngine's samples play through. `fixtures/wasapi` (two tones, polled and

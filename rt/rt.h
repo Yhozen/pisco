@@ -199,7 +199,8 @@ typedef struct ClockWait {
   u64 wake;                                    // the virtual time it wakes at (since the clock started), or ~0
   pthread_mutex_t *m; pthread_cond_t *cv;      // what wakes it: locked and broadcast when the clock reaches `wake`
   const void *key;                             // what it waits for (rt_clock_release)
-  pthread_t self; int armed, released, spin, blocking;
+  pthread_t self; int armed, released, spin;
+  u64 seen; int twice;                         // a thread that spins: the state of the waits at its last Sleep(0), seen twice (process.c)
 } ClockWait;
 #define CLOCK_NEVER (~0ull)
 int rt_clock_threads(void);          // a virtual clock and a frame thread: the rule for threads holds
@@ -209,11 +210,10 @@ void rt_clock_spun(void);            // Sleep(0) or SwitchToThread on a virtual 
 // with *m held (the lock of a condition variable cv that `key`'s wakes broadcast): counted as waiting, block once
 // (until a wake, the clock reaching `wake`, or a slice of the host's time); the caller looks again and loops
 void rt_clock_wait(ClockWait *w, pthread_mutex_t *m, pthread_cond_t *cv, const void *key, u64 wake);
-void rt_clock_blocking(ClockWait *w, const void *key);   // about to block where rt_clock_wait cannot (a mutex)
-int rt_clock_blocked(void);              // some thread is (then rt_clock_release its mutex when it is let go)
 void rt_clock_wait_end(ClockWait *w);    // the wait is over
 void rt_clock_release(const void *key);  // a wake for the threads waiting on `key` (before its broadcast)
 void rt_clock_host_pending(int d);       // work the host will finish (a GPU fence an event waits for): +1, then -1
+void rt_clock_host_busy(void);           // an answer that says the host is still at work: a thread that asks in a loop is not idle
 
 // ---- imports ----
 typedef void (*ImportFn)(Cpu *c);
