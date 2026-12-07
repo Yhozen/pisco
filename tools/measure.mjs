@@ -16,7 +16,7 @@
 //       writes <site>/measured/<app>/<version>.json (the measurements, the machine, the date) and copies the media
 //       into <site>/media/<app>/<version>/ (poster.<ext>, recording.<ext>)
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import zlib from 'node:zlib'; import crypto from 'node:crypto'; import { spawn } from 'node:child_process';
-import { openImageDir, driveIndex, manifestOf, blobPath, MEDIA } from '../web/image.mjs';
+import { openImageDir, driveIndex, pieceHashes, manifestOf, blobPath, MEDIA } from '../web/image.mjs';
 
 // What a click fetches: what tools/web-export.mjs writes of the image (docs/spec/image.md#an-image-over-http), the
 // page itself apart: the drive's files once each (by sha256, as files/sha256/<hex>), its documents (index.json,
@@ -25,7 +25,8 @@ export async function download(dir) {
   const image = await openImageDir(dir, { wasm: false });
   const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
   const once = new Map();
-  const drive = driveIndex(image.drive, (node) => { const b = Buffer.from(node.read(node.offset, node.size)), h = sha(b); once.set(h, b); return h; });
+  const drive = driveIndex(image.drive, (node) => { const b = Buffer.from(node.read(node.offset, node.size)), h = sha(b); once.set(h, b); return h; },
+    (node) => pieceHashes(node.read(node.offset, node.size), sha));
   const gz = (b) => Math.min(b.length, zlib.gzipSync(b, { level: 6 }).length);
   let files = 0, fileGzip = 0; for (const b of once.values()) { files += b.length; fileGzip += gz(b); }
   const desc = manifestOf(JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8')));

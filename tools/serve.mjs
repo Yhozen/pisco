@@ -7,13 +7,15 @@
 // with both. With --shots, a frame the page sends under a name (POST /capture/shot: a session's checkpoint)
 // is saved as <dir>/<name>.png.
 // An extra dir that is an app image (web/image.mjs) is served as it is (index.json, blobs/...), and its C: drive, the
-// file layers stacked, below /files/<n>/c/ (with ?stat, ?mtime and ?list as for a folder).
+// file layers stacked, below /files/<n>/c/ (with ?stat, ?mtime and ?list as for a folder; a Range is read from the layer).
 // A plain file is sent with its type, answers a Range, and is compressed (br or gzip, as the browser asks) when that
 // makes it smaller; a folder's index.html is sent for the folder. Files named by their hash (below blobs/sha256/ or
 // files/sha256/: an image exported by tools/web-export.mjs) are said never to change; the rest are checked each time.
 // /npm/ is out/npm, when the root has none of its own: the page's AgentFS bundle (&state=, web/browser/state.js;
 // tools/setup-agentfs.sh page), found from web/browser/ as ../npm/.
 import { isImageDir, openImageDir } from '../web/image.mjs';
+import { attachRelay, relayLookup } from './net-relay.mjs';
+import { directBackend, socksBackend } from '../web/net-node.mjs';
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:zlib'; import { spawn } from 'node:child_process'; import { promisify } from 'node:util';
 const argv = process.argv.slice(2);
 const ci = argv.indexOf('--capture'); const captureOut = ci >= 0 ? argv.splice(ci, 2)[1] : null;
@@ -117,8 +119,9 @@ function saveShot(meta, body) {
 
 const images = new Map(); // n -> the image in extra dir n (null: a plain folder)
 const imageOf = (n) => { if (!images.has(n)) images.set(n, isImageDir(extra[n]).then((is) => (is ? openImageDir(extra[n], { wasm: false }) : null))); return images.get(n); };
-http.createServer(async (req, res) => {
+const server = http.createServer(async (req, res) => {
   if (process.env.SERVE_LOG) res.on("close", () => console.error(`serve: ${req.method} ${req.url} ${res.statusCode} ${res.sent ?? '-'}${res.writableFinished ? "" : " (not finished)"}`));   // SERVE_LOG=1: each request
+  if (relayLookup(req, res, +port)) return;   // (a page's machine's network: tools/net-relay.mjs)
   let p = decodeURIComponent(new URL(req.url, 'http://x').pathname), base = root;
   const head = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin', 'Content-Type': 'text/plain' };
   if (req.method === 'POST' && p.startsWith('/capture/')) {
@@ -145,8 +148,18 @@ http.createServer(async (req, res) => {
     if (query === '?list') { const l = d.list(name); res.writeHead(l === null ? 404 : 200, head).end(l ?? ''); return; }
     if (query === '?link') { const t = d.link(name); res.writeHead(t === null ? 404 : 200, head).end(t ?? ''); return; }
     if (query === '?exec') { res.writeHead(200, head).end(String(d.exec(name))); return; }
+    // a Range is read from the layer as asked: a machine's disk (a gigabyte) is read 64 KB at a time
+    const size = d.stat(name), type = { ...head, 'Content-Type': types[path.extname(name)] || 'application/octet-stream', 'Accept-Ranges': 'bytes' };
+    const range = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
+    if (size >= 0 && range && (range[1] || range[2])) {
+      const a = range[1] ? +range[1] : Math.max(0, size - +range[2]), b = range[1] && range[2] ? Math.min(+range[2], size - 1) : size - 1;
+      if (a >= size || a > b) { res.writeHead(416, { ...type, 'Content-Range': `bytes */${size}` }).end(); return; }
+      const part = d.read(name, a, b - a + 1); res.sent = `${part.length} of ${size}`;
+      res.writeHead(206, { ...type, 'Content-Range': `bytes ${a}-${b}/${size}`, 'Content-Length': part.length }).end(req.method === 'HEAD' ? undefined : part);
+      return;
+    }
     const data = d.read(name); if (!data) { res.writeHead(404, head).end(); return; }
-    res.writeHead(200, { ...head, 'Content-Type': types[path.extname(name)] || 'application/octet-stream', 'Content-Length': data.length }).end(data);
+    res.writeHead(200, { ...type, 'Content-Length': data.length }).end(data);
     return;
   }
   // file names are matched without regard to case, as the app expects of Windows (when the name as written is not there)
@@ -173,4 +186,6 @@ http.createServer(async (req, res) => {
     if (err || !st.isFile()) { res.writeHead(404, head).end(); return; }
     sendFile(req, res, file, st, head, p).catch((e) => { console.error(`serve: ${e.message}`); res.destroy(); });
   });
-}).listen(+port, '127.0.0.1');
+});
+attachRelay(server, +port, process.env.SW_NET_SOCKS ? socksBackend(process.env.SW_NET_SOCKS, null) : directBackend());   // (SW_NET_SOCKS as for Node's runs)
+server.listen(+port, '127.0.0.1');

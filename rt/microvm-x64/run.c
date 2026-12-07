@@ -261,6 +261,7 @@ static int ask_host(Cpu *c, u64 pc) {
   asking = 1; asking_base = base;
   int r = host_program_image((u32)(uptr)img, (u32)size, (u32)(uptr)fns, n_fns | (want_whole ? 0x80000000u : 0)); free(img); asking = 0; return r;
 }
+static int dumping;   // (the notes on code no module holds: they look, and ask the host for no image)
 static const ProgramDef *program_at(Cpu *c, u64 pc) {
   unsigned linked = &rt_program_count ? rt_program_count : 0;
   if (!linked && !n_side) { if (ask_host(c, pc)) return program_at(c, pc); return 0; }
@@ -273,7 +274,7 @@ static const ProgramDef *program_at(Cpu *c, u64 pc) {
     if (code_hash(c, pc, lo, hi) == p->page_hashes[((pc & ~0xFFFull) - (lo & ~0xFFFull)) >> 12]) { prog_cur = p; break; }
   }
   if (mc_trace && prog_cur) rt_log("machine: user code at 0x%llx is %s's", pc, prog_cur->name);
-  if (!prog_cur) { static u64 asked; if (asked != pc) { asked = pc; if (ask_host(c, pc)) {
+  if (!prog_cur && !dumping) { static u64 asked; if (asked != pc) { asked = pc; if (ask_host(c, pc)) {
     const ProgramDef *r = program_at(c, pc), *q = n_side ? side[n_side - 1] : 0;
     if (!r && q) rt_log("machine: the host gave %s for 0x%llx, which it does not hold: %s lifted at 0x%llx (0x%llx to 0x%llx), moved by 0x%llx, the image asked for at 0x%llx", q->name, pc, q->name, q->base, q->lo, q->hi, D(q), asking_base);
     return r; } } }
@@ -319,7 +320,7 @@ static void enter(Cpu *c, u64 pc) {
   void (*f)(Cpu *) = 0; int resume = 0;
   if (p && (f = in_parts(p, pc, &resume))) { if (resume) c->resume = pc; f(c); return; }
   if (p) { want_whole = 1; int r = ask_host(c, pc); want_whole = 0; if (r) { enter(c, pc); return; } }
-  uart_flush();
+  uart_flush(); dumping = 1;
   // (the programs whose range holds it: where each was lifted and how far it is moved)
   for (unsigned i = 0; i < n_side; i++) { const ProgramDef *q = side[i]; if (pc >= q->lo + D(q) && pc < q->hi + D(q)) rt_log("machine: 0x%llx is in %s's range (lifted at 0x%llx, moved by 0x%llx; its 0x%llx)", pc, q->name, q->base, D(q), pc - D(q)); }
   // (who went there: the stack's top, as a call leaves it, and the registers a call through an object uses)

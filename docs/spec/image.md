@@ -178,8 +178,11 @@ interface is version 0 ([host.md](host.md)), so a page runs only images of its o
 
 Each entry has `path` (as in a layer: relative, `/`-separated, its case as written) and `type`: `d` a folder, `f` a
 file, `x` an executable file (a platform with modes), `l` a symbolic link. A file has `sha256` (hex) and `size`,
-and `mtime` (seconds since 1970) when its layer gives it one that is not 0; a link has `target`, as written. A host must refuse a `schema` it does not know. A host must check a file it reads
-against its `sha256`, as it checks a blob, and the blobs against their digests. A host that finds no `drive.json`
+and `mtime` (seconds since 1970) when its layer gives it one that is not 0; a link has `target`, as written. A file
+larger than 64 MiB also has `pieces`: the sha256 (hex) of each MiB of it in order, the last piece what is left. A
+host must refuse a `schema` it does not know. A host must check a file it reads against its `sha256`, as it checks a
+blob, and the blobs against their digests; a large file it may read by ranges instead (a machine's disk, read as the
+guest uses it), and then checks each piece it reads against its hash. A host that finds no `drive.json`
 may read the layers instead (the page then reads the drive below `<image>/c/`, as `tools/serve.mjs` serves it from
 an image's folder).
 
