@@ -37,7 +37,7 @@ for a in $order; do
 		# the stream ends (in a forked machine the page starts the pisco copy again into the same FIFO);
 		# its messages (fd 2) to the sed below
 		f=/tmp/doom-slot$n-$a; rm -f $f; mkfifo $f
-		/opt/multiisa/aarch64/doom -kwrelay $f -kwloop -kwslot $n -kwfd 3 &
+		/usr/bin/doom-aarch64-jit -kwrelay $f -kwloop -kwslot $n -kwfd 3 &
 		relays="$relays $!"
 		doom-$a -kwout - -kwslot $n -kwmapwad -iwad "$WAD" "$@" 2>&1 >$f | sed -n "s/^.*\(timed .*fps)\).*/$a: \1/p" &
 		aot=1
@@ -49,7 +49,7 @@ for a in $order; do
 		# order, 916 / 862 / 899 started in reverse)
 		[ "$aot" = 1 ] && { sleep 3; aot=2; }
 		# niced: the guest has one CPU, and the pisco copy's system calls (kwwasi) and relay need it promptly
-		nice -n 10 /opt/multiisa/$a/doom -kwfd 3 -kwslot $n -iwad "$WAD" "$@" 2>&1 | sed -n "s/^.*\(timed .*fps)\).*/$a: \1/p" &
+		nice -n 10 /usr/bin/doom-$a-jit -kwfd 3 -kwslot $n -iwad "$WAD" "$@" 2>&1 | sed -n "s/^.*\(timed .*fps)\).*/$a: \1/p" &
 		;;
 	esac
 	pids="$pids $!"

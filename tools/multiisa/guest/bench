@@ -10,7 +10,9 @@ command -v coremark-riscv64-aot >/dev/null && list="$list riscv64-aot"
 # the aarch64 build translated ahead of time by a2c (a plain WASI module)
 command -v coremark-aarch64-aot >/dev/null && list="$list aarch64-aot"
 for a in $list; do
-	if [ -n "$1" ]; then out=$(coremark-$a 0x0 0x0 0x66 "$1" 2>&1); else out=$(coremark-$a 2>&1); fi
+	# -jit: the ELF on kwemu even when it has a translation (which coremark-$a would run)
+	c=coremark-$a; case $a in *-aot) ;; *) c=coremark-$a-jit;; esac
+	if [ -n "$1" ]; then out=$($c 0x0 0x0 0x66 "$1" 2>&1); else out=$($c 2>&1); fi
 	ips=$(echo "$out" | sed -n 's/^Iterations\/Sec *: //p')
 	secs=$(echo "$out" | sed -n 's/^Total time (secs): //p')
 	it=$(echo "$out" | sed -n 's/^Iterations *: //p')

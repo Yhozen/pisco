@@ -24,7 +24,21 @@ for a in x86_64 aarch64 riscv64; do
 	cp "$GUEST/$a/isa" "$GUEST/$a/coremark" "$root/opt/multiisa/$a/"
 	ln -s "/opt/multiisa/$a/isa" "$root/usr/bin/isa-$a"
 	ln -s "/opt/multiisa/$a/coremark" "$root/usr/bin/coremark-$a"
+	ln -s "/opt/multiisa/$a/coremark" "$root/usr/bin/coremark-$a-jit"
 done
+# Transparent AOT: the guest kernel's kwaot binfmt (unkernel arch/wasm/kernel/kwaot.c) runs
+# an ELF whose translation is in /var/cache/kwaot<real path>@<size>.wasm through
+# /usr/lib/kw/kwaot (guest/kwaot/kwaot.c), so coremark-aarch64 or doom-riscv64 runs its
+# translation when there is one and on kwemu otherwise. Names ending in -jit always use kwemu.
+# (/usr/lib/kw is a link to /kw/layer/usr/lib/kw in unkernel's base.cpio)
+mkdir -p "$root/kw/layer/usr/lib/kw" "$root/var/cache/kwaot"
+${ZIG:-zig} cc -target aarch64-linux-musl -Os -static -s -o "$root/kw/layer/usr/lib/kw/kwaot" "$here/guest/kwaot/kwaot.c"
+# aotcache ELF-PATH SIZE MODULE-PATH
+aotcache() {
+	mkdir -p "$root/var/cache/kwaot$(dirname "$1")"
+	ln -s "$3" "$root/var/cache/kwaot$1@$2.wasm"
+}
+csize() { wc -c < "$GUEST/$1/coremark" | tr -d ' '; }
 # The x86-64 CoreMark lifted ahead of time by pisco (a wasm module): run by
 # the guest's binfmt_misc through kwwasi on the host's wasm engine (unkernel's
 # WASI programs, with the pisco host imports), beside the emulated binaries.
@@ -32,14 +46,17 @@ if [ -n "${AOT:-}" ] && [ -f "$AOT" ]; then
 	install -m 755 "$AOT" "$root/opt/multiisa/x86_64/coremark.aot.wasm"
 	printf '#!/bin/sh\n# pisco-lifted x86-64 CoreMark; SW_EXE: the ELF its segments are read from\nSW_EXE=/opt/multiisa/x86_64/coremark exec /opt/multiisa/x86_64/coremark.aot.wasm "$@"\n' > "$root/usr/bin/coremark-x86_64-aot"
 	chmod 755 "$root/usr/bin/coremark-x86_64-aot"
+	aotcache /opt/multiisa/x86_64/coremark "$(csize x86_64)" /opt/multiisa/x86_64/coremark.aot.wasm
 fi
 if [ -n "${RV2C_CM:-}" ] && [ -f "$RV2C_CM" ]; then
 	install -m 755 "$RV2C_CM" "$root/opt/multiisa/riscv64/coremark.rv2c.wasm"
 	ln -s /opt/multiisa/riscv64/coremark.rv2c.wasm "$root/usr/bin/coremark-riscv64-aot"
+	aotcache /opt/multiisa/riscv64/coremark "$(csize riscv64)" /opt/multiisa/riscv64/coremark.rv2c.wasm
 fi
 if [ -n "${A2C_CM:-}" ] && [ -f "$A2C_CM" ]; then
 	install -m 755 "$A2C_CM" "$root/opt/multiisa/aarch64/coremark.a2c.wasm"
 	ln -s /opt/multiisa/aarch64/coremark.a2c.wasm "$root/usr/bin/coremark-aarch64-aot"
+	aotcache /opt/multiisa/aarch64/coremark "$(csize aarch64)" /opt/multiisa/aarch64/coremark.a2c.wasm
 fi
 # Alpine's busybox-static for x86_64 and riscv64 (guest/fetch-busybox.sh), when
 # fetched: bb-<isa> runs the same applets in every ISA (the shell's own busybox
@@ -69,21 +86,30 @@ if [ -n "${DOOM:-}" ]; then
 	for a in x86_64 aarch64 riscv64; do
 		doomfile "$DOOM/$a/doom" "/opt/multiisa/$a/doom" "doom-$a"
 		ln -s "/opt/multiisa/$a/doom" "$root/usr/bin/doom-$a"
+		ln -s "/opt/multiisa/$a/doom" "$root/usr/bin/doom-$a-jit"
 	done
+	# doomcache ISA MODULE-PATH: the translation's cache entry, keyed by where the ELF really is
+	doomcache() {
+		if [ -n "${DOOM_FILES:-}" ]; then e=/wad/doom-$1; else e=/opt/multiisa/$1/doom; fi
+		aotcache "$e" "$(wc -c < "$DOOM/$1/doom" | tr -d ' ')" "$2"
+	}
 	install -m 755 "$here/guest/doom/doom3" "$root/usr/bin/doom3"
 	# DOOM_AOT: the x86-64 doom lifted ahead of time by pisco (from $DOOM/x86_64/doom, the same file).
 	if [ -n "${DOOM_AOT:-}" ] && [ -f "$DOOM_AOT" ]; then
 		doomfile "$DOOM_AOT" /opt/multiisa/x86_64/doom.aot.wasm doom.aot.wasm
 		printf '#!/bin/sh\nSW_EXE=/opt/multiisa/x86_64/doom exec /opt/multiisa/x86_64/doom.aot.wasm "$@"\n' > "$root/usr/bin/doom-x86_64-aot"
 		chmod 755 "$root/usr/bin/doom-x86_64-aot"
+		doomcache x86_64 /opt/multiisa/x86_64/doom.aot.wasm
 	fi
 	if [ -n "${RV2C_DOOM:-}" ] && [ -f "$RV2C_DOOM" ]; then
 		doomfile "$RV2C_DOOM" /opt/multiisa/riscv64/doom.rv2c.wasm doom.rv2c.wasm
 		ln -s /opt/multiisa/riscv64/doom.rv2c.wasm "$root/usr/bin/doom-riscv64-aot"
+		doomcache riscv64 /opt/multiisa/riscv64/doom.rv2c.wasm
 	fi
 	if [ -n "${A2C_DOOM:-}" ] && [ -f "$A2C_DOOM" ]; then
 		doomfile "$A2C_DOOM" /opt/multiisa/aarch64/doom.a2c.wasm doom.a2c.wasm
 		ln -s /opt/multiisa/aarch64/doom.a2c.wasm "$root/usr/bin/doom-aarch64-aot"
+		doomcache aarch64 /opt/multiisa/aarch64/doom.a2c.wasm
 	fi
 	mkdir -p "$root/usr/share/doc/doomgeneric"
 	cp "$DOOM/FREEDOOM-COPYING.txt" "$root/usr/share/doc/doomgeneric/" 2>/dev/null || true
