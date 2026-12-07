@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The keyboard and the mouse of a Windows app, desktop or console: one state (keys by DirectInput scan code, the
 // mouse's motion and buttons) with the events that changed it, read by DirectInput (rt/windows-x86/dinput8.c), by
-// user32's GetAsyncKeyState (rt/gdk/window.c, through a table of virtual keys) and by GameInput's keyboard and mouse
+// user32's GetAsyncKeyState (rt/gdk/window.c, through a table of virtual keys), by the 64-bit desktop's raw input and
+// window messages (rt/windows-x64/desktop.c) and by GameInput's keyboard and mouse
 // readings (rt/gdk/gameinput.c). Each API keeps its own meaning; the state is only what the devices did. And the session player, which feeds that state
 // from a session script on the app's clock, so a run can be driven without a person and repeated exactly.
 //

@@ -57,7 +57,13 @@ void rt_window_post(u64 hwnd, u32 msg, u64 wp, u64 lp) {
   if (q_tail - q_head < 256) queue[q_tail++ % 256] = (Msg){hwnd, msg, wp, lp};
   pthread_mutex_unlock(&win_lock);
 }
+// The desktop's keyboard and mouse (rt/windows-x64/desktop.c): what the host's devices did since the last look,
+// posted to the window as Windows posts it (raw input's WM_INPUT, WM_KEYDOWN, WM_MOUSEMOVE...) before the queue is
+// read. The console has no such function: its titles read GameInput.
+__attribute__((weak)) void rt_window_input(u64 foreground);
+void rt_window_origin(u64 h, s32 *x, s32 *y) { Window *w = window(h); *x = w ? w->x : 0; *y = w ? w->y : 0; }
 static int take(u64 out, int remove) { // MSG: hwnd, message, wParam (+16), lParam (+24), time (+32), pt (+36)
+  if (rt_window_input) rt_window_input(main_window);
   pthread_mutex_lock(&win_lock);
   int got = q_head != q_tail;
   if (got) {
@@ -131,12 +137,13 @@ static void rect(u64 h, u64 r, int screen) {
 }
 IMP(user32, GetClientRect) { rect(ARG(0), ARG(1), 0); RET(1); }
 IMP(user32, GetWindowRect) { rect(ARG(0), ARG(1), 1); RET(1); }
-// The title's window is the one in front, never minimised; the cursor rests at its centre (titles that read the
-// mouse do it through GameInput or raw input)
+// The title's window is the one in front, never minimised. On the console the cursor rests at its centre; on the
+// desktop it is where the mouse's motion took it (rt/windows-x64/desktop.c)
+__attribute__((weak)) void rt_window_cursor(s32 *x, s32 *y);
 IMP(user32, GetForegroundWindow) { RET(main_window); }
 IMP(user32, GetActiveWindow) { RET(main_window); }
 IMP(user32, IsIconic) { RET(0); }
-IMP(user32, GetCursorPos) { Window *w = window(main_window); M32(ARG(0)) = w ? (u32)(w->w / 2) : 960; M32(ARG(0) + 4) = w ? (u32)(w->h / 2) : 540; RET(1); }
+IMP(user32, GetCursorPos) { if (rt_window_cursor) { s32 x, y; rt_window_cursor(&x, &y); M32(ARG(0)) = (u32)x; M32(ARG(0) + 4) = (u32)y; RET(1); return; } Window *w = window(main_window); M32(ARG(0)) = w ? (u32)(w->w / 2) : 960; M32(ARG(0) + 4) = w ? (u32)(w->h / 2) : 540; RET(1); }
 // The window's title: kept, and each new one logged ("window title: ..."), for a title that shows its state there
 IMP(user32, SetWindowTextW) {
   Window *w = window(ARG(0)); char *t = ARG(1) ? rt_narrow(GWSTR(ARG(1))) : strdup("");
