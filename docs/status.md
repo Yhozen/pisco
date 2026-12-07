@@ -167,7 +167,9 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   mouse messages after it (`tests/run.sh rawinput`); not yet played on Asteroids' image. For EZ4, the 14 UCRT functions
   Testing Chambers' `ezPlayer.exe` imported that nothing answered are answered: the wide file functions, `fgetwc` /
   `fputwc`, and the time names and `_Strftime` msvcp140 uses; `fixtures/ucrt` prints what it prints under Wine
-  (`tests/run.sh ucrt`), and the census of `ezPlayer.exe` names none missing (607 of its 4,971 imports answered by the base).
+  (`tests/run.sh ucrt`), and the census of `ezPlayer.exe` names none missing (607 of its 4,971 imports answered by the base). Its image starts in Node and reads its FMOD
+  configuration, after two fixes: room for its 12,923 imports (the runtime's tables held 8,192 and the rest overran
+  its locks) and `fxsave` lifted in programs.
 - **WASAPI** (AU0, [ezengine.md](ezengine.md#sound)): Windows Core Audio's shared mode on the runtime's mixer, for
   FMOD Studio and miniaudio, which ezEngine's samples play through. `fixtures/wasapi` (two tones, polled and
   event-driven) prints Wine's 73 lines in Node, strict, on the virtual and the host's clock, and its sound is the

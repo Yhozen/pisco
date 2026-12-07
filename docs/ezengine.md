@@ -734,6 +734,22 @@ The check is `fixtures/ucrt` (`tests/run.sh ucrt`): a mingw x64 program that cal
 183 lines under Wine's ucrtbase (5 dates, 8 formats, data of its own, the file calls and their errno) are what it
 prints in Node, strict. The census now ends `4971 imports: 607 base, 4364 lifted with the app`: none missing.
 
+### Testing Chambers started (EZ4)
+
+The image (wasm64, `split = 32`) took 44 minutes to build with `JOBS=1` (resumed once, after the two-hour limit on a
+background command). Run strict in Node it printed nothing and used no CPU. A Node report (`node
+--report-on-signal`, then `SIGUSR2`) gave the app thread's stack: `main`, `rt_thread_new`, `pthread_mutex_lock`,
+waiting on `rt_wait_lock` before any thread but the first existed. The image has 12,923 imports, counting the
+plugins' (Asteroids has 3,394); the runtime's tables in `rt/process.c` held 8,192, and the rest were written over
+the statics after them, the lock among them. The tables now hold 32,768, and an image with more stops with a
+message.
+
+Then it loads its plugins and reads its FMOD configuration (`Mode = 5.1, Channels = 32`), and stops at
+`fxsave` in `fmod.dll` (RVA `0xc0f99`): FMOD reads `MXCSR_MASK` from the saved area. The lifter knew `fxsave` and
+`fxrstor` only in a machine's image (`rt/microvm-x64`); programs get the same call now (`rt/cpu.h`'s `fxsave`,
+mask `0xFFFF`). The other 160 instructions the lifter leaves out of Testing Chambers are AVX-512 behind a
+`cpuid` test (ours reports none), port I/O and a few `rcr` forms in data read as code.
+
 ## Asteroids' first frame on the GPU (DX3)
 
 Asteroids as wasm64 ran in headless Chrome and drew black. Its frame needed six things of the back end
@@ -843,3 +859,5 @@ and 420 seconds of a run, the 420 one has the frame.
   functions of the Universal C runtime `ezPlayer.exe` imports that nothing answered: the wide file functions,
   `fgetwc` / `fputwc`, the time names and `_Strftime`. `fixtures/ucrt` prints Wine's 183 lines. The image is not
   built yet.
+- **EZ4**, started ([above](#testing-chambers-started-ez4)): the image built; room for its 12,923 imports, which
+  overran the runtime's tables of 8,192 and its locks after them; `fxsave` in programs, for FMOD.
