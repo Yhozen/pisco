@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>printf and qsort for 64-bit apps <span class="d">2026-12-07</span><span class="tag">PR #187</span></h3>
+<p>A 64-bit app that called msvcrt.dll's <code>printf</code>, <code>fprintf</code>, <code>sprintf</code> or <code>_snprintf</code> with its arguments in the call
+printed the wrong ones, and its <code>qsort</code> sorted nothing. Found by running another project's test program on the
+Windows x64 runtime; Stockfish never showed it, because MinGW's printf passes a <code>va_list</code>.</p>
+<ul>
+<li><b>printf</b>: on Win64, <code>ARG(n)</code> names <code>n</code> up to five times, and the runtime called it as <code>ARG(idx++)</code>, so each argument moved the index several places. The index now moves once. No other call of a macro that names its argument more than once had a side effect.</li>
+<li><b>qsort</b> was in the 32-bit runtime only; a 64-bit app got the stub. It is in the shared <code>rt/msvcrt.c</code> now: the same heap sort for both widths, the app's comparison called by <code>rt_guest_call</code>.</li>
+<li><b>A check of our own</b>: <code>fixtures/crt64</code>, a 64-bit program with no C runtime that imports these functions from msvcrt.dll, with eight arguments, doubles in registers and on the stack, and records of 12 bytes to sort. Its 11 lines equal what it prints under Wine (<code>tests/run.sh win64</code>, a default step). Without the fix its first line was <code>ints 5 0 0 0 0 0 0 9154568</code>, and the run stops at <code>qsort</code>.</li>
+</ul>
+
 <h3>games you have on Steam <span class="d">2026-12-06</span><span class="tag">PR #173</span></h3>
 <p><code>pisco</code> finds a game's files in your Steam library: <code>pisco install daggerfall</code> needs no path now. A recipe says which
 Steam app ships its input (<a href="https://github.com/Yhozen/pisco/blob/main/docs/spec/recipe.md#steam">docs/spec/recipe.md</a>).</p>
