@@ -31,6 +31,7 @@ typedef struct D11 { u64 vtbl; u32 magic, kind; s32 refs; u32 id; } D11;
 typedef struct Res {
   D11 o; u32 dim, format, width, height, depth, mips, samples, usage, bind, cpu, misc, stride; // dim: 0 buffer, 1, 2, 3
   u64 mem; u32 bytes, slot_bytes, slots, cur; u32 *busy;   // a buffer: `slots` copies of `bytes` in guest memory; busy: the batch that last used a slot
+  u8 *held;                                                // ... and a slot's: the GPU wrote it, and its bytes are not in guest memory (gpu_wrote)
   u64 *maps;                                               // a texture: each subresource's mapped memory
   u32 last;                                                // the batch that last used it (a texture)
   u32 asked, quality;                                      // the sample count and quality the app asked for (samples: WebGPU's, 1 or 4)
@@ -154,7 +155,7 @@ static void destroy(D11 *o) {
     Res *r = (Res *)o; u32 id = o->id; rec_words(GPU_R_DESTROY, &id, 1);
     if (r->mem) bury((void *)(uptr)r->mem);
     if (r->maps) { for (u32 i = 0; i < r->mips * (r->dim == 3 ? 1 : r->depth); i++) if (r->maps[i]) bury((void *)(uptr)r->maps[i]); bury(r->maps); }
-    bury(r->busy);
+    bury(r->busy); bury(r->held);
   } else if (o->kind >= K_SRV && o->kind <= K_UAV) unref(&((View *)o)->res->o);
   else if (o->kind >= K_VS && o->kind <= K_CS) bury(((Shader *)o)->code);
   else if (o->kind == K_IL) bury(((Layout *)o)->elems);
@@ -340,7 +341,7 @@ IMP(d3d11, Device_CreateBuffer) { // (desc, initial data, &buffer)
   r->mem = (uptr)aligned_alloc(256, (size_t)r->slot_bytes * r->slots);
   if (!r->mem) { free(r); RET(E_OUTOFMEMORY); return; }
   memset((void *)GP(r->mem), 0, (size_t)r->slot_bytes * r->slots);
-  r->busy = calloc(r->slots, 4);
+  r->busy = calloc(r->slots, 4); r->held = calloc(r->slots, 1);
   if (init && M64(init)) memcpy((void *)GP(r->mem), (void *)GP(M64(init)), r->bytes);
   res_record(r);
   if (rt_trace) rt_log("d3d11: buffer %u %u bytes usage %u bind 0x%x, %u slots", r->o.id, r->bytes, r->usage, r->bind, r->slots);
@@ -874,6 +875,9 @@ static u64 sampler_table(Ctx *x, Stage *st) {
 }
 static int cbs_moved(Stage *st, View **uav, u32 uavs) { for (u32 i = 0; i < 14; i++) if ((st->cb[i] ? slot_va(st->cb[i]) : 0) != st->cb_va[i]) return 1; return slots_sig(st, uav, uavs) != st->slots_sig; }
 static void use_buffer(Ctx *x, Res *r) { if (r && r->dim == 0) r->busy[r->cur] = x->batch; else if (r) r->last = x->batch; }
+// What the GPU writes to a buffer the app cannot read (GPU_RESOURCE_WRITE_ONLY) stays on the GPU: the back end holds
+// those bytes, and guest memory has them no more. gpu_wrote(): the GPU writes the buffer's current slot.
+static void gpu_wrote(Res *r) { if (r && r->dim == 0 && r->held && !(r->cpu & 0x20000)) r->held[r->cur] = 1; }
 
 // pipeline states: one for each set of shaders, layout, states, targets and topology type
 typedef struct { void *vs, *ps, *il, *blend, *rast, *depth; u32 topo_type, rtv[8], dsv, samples, sample_mask; } PsoKey;
@@ -961,7 +965,7 @@ static int prepare_draw(Ctx *x) {
     }
     for (u32 i = 0; i < 14; i++) use_buffer(x, st->cb[i]);
     for (u32 i = 0; i < st->n_srv; i++) if (st->srv[i]) use_buffer(x, st->srv[i]->res);
-    for (u32 i = 0; i < 8; i++) if (st->uav[i]) use_buffer(x, st->uav[i]->res);
+    for (u32 i = 0; i < 8; i++) if (st->uav[i]) { use_buffer(x, st->uav[i]->res); gpu_wrote(st->uav[i]->res); }
   }
   for (u32 i = 0; i < x->n_vb && !x->vb_dirty; i++) if (x->vb[i].buf && slot_va(x->vb[i].buf) + x->vb[i].offset != x->vb_va[i]) x->vb_dirty = 1;
   if (x->vb_dirty && x->n_vb) {
@@ -1119,6 +1123,16 @@ IMP(d3d11, Context_RSGetScissorRects) {
 }
 
 // ---- copies and the CPU's writes ----
+// buffer_home(): the app writes [lo, hi) of a buffer's slot that the GPU wrote (gpu_wrote), so the back end takes them
+// from guest memory again (GPU_L_BUFFER_HOME); with `keep` the app writes only some of them, and what the GPU wrote
+// comes back into guest memory first.
+static void buffer_home(Ctx *x, Res *r, u32 lo, u32 hi, int keep) {
+  if (!r->held || !r->held[r->cur]) return;
+  u64 a = slot_va(r) - r->mem + lo;
+  u32 *p = emit(x, GPU_L_BUFFER_HOME, 6); p[0] = r->o.id; p[1] = (u32)a; p[2] = (u32)(a >> 32); p[3] = hi - lo; p[4] = 0; p[5] = keep;
+  if (keep) ctx_finish(x);
+  if (keep || (!lo && hi >= r->bytes)) r->held[r->cur] = 0;
+}
 // the buffer's next slot, free of the GPU; `keep`: with the current slot's bytes
 static u64 rename_buffer(Ctx *x, Res *r, int keep) {
   u32 k = (r->cur + 1) % r->slots;
@@ -1134,8 +1148,10 @@ IMP(d3d11, Context_UpdateSubresource) {
   if (r->dim == 0) {
     u32 lo = box ? M32(box) : 0, hi = box ? M32(box + 12) : r->bytes; if (hi > r->bytes) hi = r->bytes; if (lo >= hi) return;
     u64 at = slot_va(r);
-    if (batch_busy(x, r->busy[r->cur])) at = r->slots > 1 ? rename_buffer(x, r, lo > 0 || hi < r->bytes) : (ctx_finish(x), slot_va(r));
+    int whole = !lo && hi >= r->bytes, stay = r->slots < 2 || (!whole && r->held && r->held[r->cur]);   // (a held slot's other bytes are on the GPU: no other slot has them)
+    if (batch_busy(x, r->busy[r->cur])) at = stay ? (ctx_finish(x), slot_va(r)) : rename_buffer(x, r, !whole);
     memcpy((void *)GP(at + lo), (void *)GP(src), hi - lo);
+    buffer_home(x, r, lo, hi, 0);
     return;
   }
   ctx_flush(x); // the words before see the old texels
@@ -1150,6 +1166,7 @@ IMP(d3d11, Context_CopyResource) { // (dst, src)
   CTX; Res *d = res_of(ARG(1)), *s = res_of(ARG(2)); if (!d || !s) return;
   if (d->dim == 0 && s->dim == 0) {
     if (batch_busy(x, d->busy[d->cur]) && d->slots > 1 && d->busy[d->cur] != x->batch) rename_buffer(x, d, 0);
+    gpu_wrote(d);
     u32 *p = emit(x, GPU_L_COPY_BUFFER, 8); u64 a = slot_va(d) - d->mem, b = slot_va(s) - s->mem, n = d->bytes < s->bytes ? d->bytes : s->bytes;
     p[0] = d->o.id; p[1] = (u32)a; p[2] = (u32)(a >> 32); p[3] = s->o.id; p[4] = (u32)b; p[5] = (u32)(b >> 32); p[6] = (u32)n; p[7] = 0;
   } else { u32 *p = emit(x, GPU_L_COPY_RESOURCE, 2); p[0] = d->o.id; p[1] = s->o.id; }
@@ -1160,6 +1177,7 @@ IMP(d3d11, Context_CopySubresourceRegion) {
   CTX; Res *d = res_of(ARG(1)), *s = res_of(ARG(6)); u64 box = ARG(8); if (!d || !s) return;
   if (d->dim == 0 && s->dim == 0) {
     u32 lo = box ? M32(box) : 0, hi = box ? M32(box + 12) : s->bytes, to = (u32)ARG(3);
+    gpu_wrote(d);
     u32 *p = emit(x, GPU_L_COPY_BUFFER, 8); u64 a = slot_va(d) - d->mem + to, b = slot_va(s) - s->mem + lo, n = hi - lo;
     p[0] = d->o.id; p[1] = (u32)a; p[2] = (u32)(a >> 32); p[3] = s->o.id; p[4] = (u32)b; p[5] = (u32)(b >> 32); p[6] = (u32)n; p[7] = 0;
   } else { // texture to texture: D3D12's locations by subresource (type 0), and the box
@@ -1242,7 +1260,8 @@ IMP(d3d11, Context_Map) {
   if (!r) { RET(E_INVALIDARG); return; }
   if (r->dim == 0) {
     u64 at = slot_va(r);
-    if (type == 4) at = r->slots > 1 ? rename_buffer(x, r, 0) : (batch_busy(x, r->busy[r->cur]) ? (ctx_finish(x), at) : at);
+    if (type == 4) { at = r->slots > 1 ? rename_buffer(x, r, 0) : (batch_busy(x, r->busy[r->cur]) ? (ctx_finish(x), at) : at); buffer_home(x, r, 0, r->bytes, 0); }
+    else if (type != 1 && r->held && r->held[r->cur]) buffer_home(x, r, 0, r->bytes, 1);   // (it writes some bytes, which ones is not known: all of them are in guest memory first)
     else if (type != 5 && (batch_busy(x, r->busy[r->cur]) || type != 2)) { // the GPU's writes are there, its reads done
       if (ARG(4) & 0x100000 && batch_busy(x, r->busy[r->cur])) { ctx_flush(x); RET(DXGI_ERROR_WAS_STILL_DRAWING); return; } // D3D11_MAP_FLAG_DO_NOT_WAIT
       ctx_finish(x);
@@ -1343,7 +1362,7 @@ static int prepare_dispatch(Ctx *x) {
   emit(x, GPU_L_PSO, 1)[0] = cs_pso(st->shader); x->pso = 0;   // (the next draw says its own again)
   for (u32 i = 0; i < 14; i++) use_buffer(x, st->cb[i]);
   for (u32 i = 0; i < st->n_srv; i++) if (st->srv[i]) use_buffer(x, st->srv[i]->res);
-  for (u32 i = 0; i < x->n_cs_uav; i++) if (x->cs_uav[i]) use_buffer(x, x->cs_uav[i]->res);
+  for (u32 i = 0; i < x->n_cs_uav; i++) if (x->cs_uav[i]) { use_buffer(x, x->cs_uav[i]->res); gpu_wrote(x->cs_uav[i]->res); }
   return 1;
 }
 IMP(d3d11, Context_Dispatch) { CTX; if (!prepare_dispatch(x)) return; u32 *p = emit(x, GPU_L_DISPATCH, 3); p[0] = (u32)ARG(1); p[1] = (u32)ARG(2); p[2] = (u32)ARG(3); }

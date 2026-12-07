@@ -9,6 +9,9 @@
 // vertex, first instance or count moves, recolours or drops squares. The pixel shader multiplies by a texel of level
 // 2 of an 8 x 8 BC1 texture (2 x 2, less than a block) and of level 1 of a 6 x 6 R8 texture, both from initial data:
 // a level not written leaves the squares black. On the first frame the buffer is read back and its 14 words printed.
+// The instances reach their buffer, which the program cannot map, as an engine's do: copied on the GPU from a staging
+// buffer whose second half is wrong (off the screen), then that half written by UpdateSubresource. Every frame draws
+// from it: a copy that does not last, or an update that does not take, drops squares.
 #include "common.h"
 
 typedef struct { float place[4], col[4]; } Instance;
@@ -43,9 +46,15 @@ int main(int argc, char **argv) {
     inst[i].place[0] = -0.95f + 0.24f * i; inst[i].place[1] = inst[i].place[2] = 0; inst[i].place[3] = 1;
     inst[i].col[0] = (i & 1) ? 0.9f : 0.2f; inst[i].col[1] = (i & 2) ? 0.8f : 0.3f; inst[i].col[2] = (i & 4) ? 0.9f : 0.1f; inst[i].col[3] = 1;
   }
-  D3D11_BUFFER_DESC ib_d = {sizeof inst, D3D11_USAGE_IMMUTABLE, D3D11_BIND_VERTEX_BUFFER, 0, 0, 0};
-  D3D11_SUBRESOURCE_DATA iinit = {inst, 0, 0};
-  ID3D11Buffer *ibuf; check(ID3D11Device_CreateBuffer(dev, &ib_d, &iinit, &ibuf), "CreateBuffer (instances)");
+  D3D11_BUFFER_DESC ib_d = {sizeof inst, D3D11_USAGE_DEFAULT, D3D11_BIND_VERTEX_BUFFER, 0, 0, 0};
+  ID3D11Buffer *ibuf; check(ID3D11Device_CreateBuffer(dev, &ib_d, 0, &ibuf), "CreateBuffer (instances)");
+  Instance wrong[8]; memcpy(wrong, inst, sizeof inst); for (int i = 4; i < 8; i++) wrong[i].place[0] = 5;
+  D3D11_BUFFER_DESC tb_d = {sizeof inst, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_WRITE, 0, 0};
+  D3D11_SUBRESOURCE_DATA winit = {wrong, 0, 0};
+  ID3D11Buffer *temp; check(ID3D11Device_CreateBuffer(dev, &tb_d, &winit, &temp), "CreateBuffer (the instances' staging)");
+  ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)ibuf, (ID3D11Resource *)temp);
+  D3D11_BOX half = {sizeof inst / 2, 0, 0, sizeof inst, 1, 1};
+  ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)ibuf, 0, &half, inst + 4, 0, 0);
   const unsigned short idx[12] = {0, 1, 2, 2, 1, 3, 0, 1, 2, 2, 1, 3};
   D3D11_BUFFER_DESC xd = {sizeof idx, D3D11_USAGE_IMMUTABLE, D3D11_BIND_INDEX_BUFFER, 0, 0, 0};
   D3D11_SUBRESOURCE_DATA xinit = {idx, 0, 0};

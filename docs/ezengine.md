@@ -156,6 +156,7 @@ used (`WINEDLLOVERRIDES=d3dcompiler_47=n`): Wine's own does not compile ezEngine
 O=tools/oracle-wine/oracle.sh; export ORACLE_DISPLAY=:78 ORACLE_SCREEN=1280x800 ORACLE_SOUND=0
 $O prefix ez
 mkdir -p ~/oracle/ez && unzip -q ezEngine.Release.26.9.0.zip -d ~/oracle/ez
+python3 tools/oracle-wine/zip-times.py ezEngine.Release.26.9.0.zip ~/oracle/ez   # the files' NTFS times, or the engine compiles its shaders again
 B='Z:\home\<you>\oracle\ez\ezEngine.Release.26.9.0\Output\Bin\WinVs2026Dev64'
 WINEDLLOVERRIDES=d3dcompiler_47=n $O start ez "$B\AsteroidsGame.exe" -renderer DX11 && $O play ez recipes/ez-asteroids/sessions/start.json; $O stop ez
 ```
@@ -167,7 +168,7 @@ WINEDLLOVERRIDES=d3dcompiler_47=n $O start ez "$B\AsteroidsGame.exe" -renderer D
 | `AsteroidsGame.exe` | draws the four ships and the rocks at 1280x720; compiles nothing |
 | `ComputeShaderHistogram.exe` | starts on Direct3D 11; compiles nothing |
 | `PacManGame.exe`, `RTSGame.exe` | start on Direct3D 11; compile nothing; pictures not looked at |
-| `ezPlayer.exe` + Testing Chambers, `Main.ezScene` | draws the first corridor with its lights, shadows and the HUD after about a minute; compiles nothing; 32 threads, at most 1.15 GB resident |
+| `ezPlayer.exe` + Testing Chambers, `Main.ezScene` | draws the first corridor with its lights, shadows and the HUD after about a minute, then a frame every few minutes ([below](#wines-testing-chambers-ez5-ez6-the-oracle)); compiles nothing; 32 threads, at most 1.15 GB resident |
 | `ShaderExplorer.exe` | ends: Wine has no `ReadDirectoryChangesExW` |
 
 Testing Chambers' peak of 1.15 GB means no sample crosses 4 GiB on its own: Memory64 is checked by its own line
@@ -1041,6 +1042,16 @@ thread slept), `start` falls on frame 901 (the session's 15 s are 900 frames aft
 frames later: the 3.9 s of keys and wait), and the two runs' pictures are the same, every pixel of both. A second
 pair of runs with a later build gave the same frames and again no pixel of difference.
 
+Those pictures had the background only. From the change that stopped the read backs
+([below](#testing-chambers-frames-a-second-ez7-first-part)) no ship or rock was drawn, on either clock, and nothing
+set the shots against Wine's: the mean colour was (2, 19, 31) for Wine's (11, 26, 39). With that fixed, twice
+again: frames 901 and 1135, no pixel of difference, and `start` has what Wine's has. Counted as groups of pixels
+brighter than 100 (40 pixels or more): Wine's picture has its 26 rocks and 4 ships, ours the same 26 rocks, each
+centre within a pixel of Wine's (640, 14 for Wine's 641, 14; 748, 641 on both), and three ships at x 373, 462 and
+642 for Wine's 373, 463 and 643. Ours counts 28 groups for Wine's 30: two rocks touch, and the fourth ship's glow
+touches a rock (the bloom, [above](#the-ships-colours-ez3-pictures): a ship is 47 x 40 pixels at that level for
+Wine's 36 x 22). So the world needs no `random` values in the session: it is the same on Wine and here.
+
 Testing Chambers needed two more:
 
 - Its main thread waits for FMOD's threads by calling `Sleep(0)` in a loop, and FMOD's threads wait for the clock.
@@ -1056,11 +1067,14 @@ Testing Chambers twice, after them: the first frame at 4.393 s of the app's time
 the wait for FMOD), `main` at frame 3597 and `walked` at frame 3846 on both. Its clock is not the same to the
 microsecond: 182 jumps on one run and 184 on the next while the scene loads, 4 ms apart from frame 256 on. There the
 main thread sleeps 0 while every other thread waits and one wakes within a millisecond; whether a worker had gone
-to wait or took the task at once is the engine's own race. Its pictures differ too. `walked`: 0.95 % of the pixels
-more than 2 levels apart (19,623; 17,000 of them in the middle of the frame, where the weapon is). `main`: 59.7 %,
-both pictures dark (mean levels under 10 of 255). The scene's loading is the host's time: 60 s of the app's time
-took 114 s of the Mac's (3,597 frames, 31.6 a second), and the first shot falls where the scene has just come up.
-The session's wait suits Wine's clock, not this one; not settled yet.
+to wait or took the task at once is the engine's own race. Its pictures differ too, a little: `main` has 0.65 % of
+its pixels more than 2 levels apart (13,558, most of them in five places of the frame), `walked` 0.53 % (11,068).
+Both show the lit room (mean level 52 and 60 of 255). The scene's loading is the host's time: 60 s of the app's
+time took 91 s of the Mac's (3,597 frames, 39.6 a second).
+
+Before the held bytes ([below](#testing-chambers-frames-a-second-ez7-first-part)) `main` was dark on both runs
+(mean level under 10) and 59.7 % of its pixels differed: the buffers the GPU fills for the lights were written over
+with old bytes, not the same ones on each run. That was read here as a scene still coming up; it was not.
 
 `fixtures/clockthreads` has these cases too: its sleeping thread starts before the first frame, the main thread
 reads the clock 1,000 times a frame, a worker spins on `Sleep(0)`, then computes a job and reads the clock while the
@@ -1246,6 +1260,20 @@ checkpoints:
   back end leaves what the GPU writes to them on the GPU. Testing Chambers binds such buffers for writing in most
   segments; its read backs went to none (`&stats=1`). `tests/run.sh d3d11` passes as before (the `compute`
   fixture copies to a staging buffer to read, as Direct3D 11 asks).
+- **Held bytes.** That was half of it, and it broke the pictures. Guest memory was still what every segment uploads
+  from, so the next segment that used such a buffer put the old bytes back over what the GPU had written.
+  ezEngine fills a buffer it cannot map by a copy on the GPU from a temporary one (`CopySubresourceRegion`).
+  Asteroids' objects go that way: from that change on its frames had the background only, with the same 30 draws a
+  frame and no error. Testing Chambers' room was dark. Found by the count of bright objects in a shot (none, for 30
+  in Wine's), then by taking `web/gpu/backend.js` back to the last picture that had them. Now the back end holds the
+  ranges the GPU wrote of such a buffer (`r.held`): an upload leaves them out until the app writes them again.
+  `d3d11.c` says so with `GPU_L_BUFFER_HOME` (`rt/d3d12_cmd.h`) at `UpdateSubresource` and at `Map`. A `Map` that
+  keeps the buffer's other bytes has them read back first, the one case that waits for the GPU; a partial
+  `UpdateSubresource` of a held buffer stays in its slot. A buffer's clear, done in guest memory, takes its range
+  back by address. After it: Asteroids as [above](#the-same-on-two-runs), Testing Chambers lit, still no read back
+  in a run of it (`readbacks: 0` in 2,468 frames), 34.3 frames a second up to `main` and 47.6 from there to `walked`
+  on the host's clock. `fixtures/d3d11/indirect` now fills its instance buffer so: a copy on the GPU whose second
+  half is wrong, then that half by `UpdateSubresource`.
 - **LF6: calls between the images.** ezEngine is 41 DLLs. A call from one into another went through its import slot,
   `rt_call`, and `rt_dispatch`'s search of all 255,886 lifted functions by address (18 steps). One call site,
   `ezHashedString::operator==` called from ezRendererCore, was 22 % of the app's thread, and one import thunk of
@@ -1284,11 +1312,62 @@ for threads ([above](#the-clock-and-threads-ez3)) two runs are the same: `start`
 - The geometry shader of `FallbackMaterial`'s depth-only permutation is refused (`E_NOTIMPL`); the engine logs
   `Shader program creation failed` for it once.
 - Testing Chambers' pictures against Wine's, level by level (EZ5's gate), with an oracle picture taken after the
-  scene has loaded.
+  scene has loaded: llvmpipe cannot give one ([below](#wines-testing-chambers-ez5-ez6-the-oracle)).
 - Its sound (EZ6), and more frames a second (EZ7: the page's side, above).
 - After Escape the engine asserts as it exits: `Allocator 'GALDevice' leaked 4 allocation(s)`
   (`ezMemoryTracker::DeregisterAllocator`), on the host's clock and on the virtual one. Not looked into.
-- On the virtual clock the session's first shot comes while the scene is still coming up (above).
+
+## Wine's Testing Chambers (EZ5, EZ6: the oracle)
+
+The oracle as [above](#the-oracle): Wine 11.22, Direct3D 11 through wined3d on Mesa 24.2.6's llvmpipe, 1280x800, on
+the cloud machine (4 cores, 8 GB), with the sound device. Only the recipe's files were unpacked (416 MB). A shot every
+30 s for 8 minutes, then every 60 s for 20 minutes.
+
+**The files' times.** `unzip` sets a file's time from its DOS time, which it reads as local time: on this machine
+every file was 2 hours newer than the shader cache says. ezEngine then logged 110 `Detected file change` lines and
+compiled its shaders again under Wine. `tools/oracle-wine/zip-times.py` sets the times from the NTFS field, in whole
+seconds, as `pisco build` does: no such line, nothing compiled. The NTFS time with its fractions was not enough (69
+`Detected file change, but exact file is not known`).
+
+**When the picture stops changing.** At 30 s it shows `Loading: 92%`; by 60 s the first corridor, the HUD (`Ammo:
+0`), the weapon as its outline, a pink sky. Then it does not change: the shots from 60 s to 520 s are the same to the
+bit, the walk and the click included. `TRACE=+fps` says why: the loading screen draws 2 frames a second, the first
+frames of the scene 1, and a minute later a frame takes longer than the time between two shots.
+
+- One llvmpipe thread is busy, the rest of the process idle. 70 % of that thread was Mesa decoding BC7 texels one at a
+  time (`extract_unorm_endpoints`, `fetch_rgba_unorm_from_block`). With llvmpipe made to refuse BPTC formats (a
+  patched copy of `libgallium` in `LD_LIBRARY_PATH`: Mesa's GL front end then decodes them once, at upload, with the
+  same decoder), the time is in the fragment shaders' own code.
+- Even so, in 20 minutes the picture changed once, between 540 and 600 s: the weapon drawn, a blue-grey sky with
+  clouds, `Ammo: 1`. The room stays dark: the exposure adapts over frames, and there are few.
+- wined3d's Vulkan renderer on lavapipe (`WINE_D3D_CONFIG=renderer=vulkan`) draws the scene by 30 s, with the glow
+  of the lights, and then no change until 150 s (0.08 frames a second).
+
+So no length of `start.json`'s first wait gives a loaded scene on this machine. The session is not changed. A
+loaded picture of Wine needs a real GPU under Wine.
+
+**Two Wine runs.** At 60 s and 120 s, three runs showing the same frame of the scene differ in 0.35 % of their pixels
+by more than 2 levels, 0.28 % by more than 8, at most 254; half the pixels differ by 1 level. The pixels that differ
+are meshes loaded in one run and still outlines in the other. A run that had shown one frame more differs from them
+in 17.4 % of its pixels by more than 2 levels, 9.0 % by more than 8. What differs by its nature: which meshes and
+textures are loaded at a frame, the sky before its texture is loaded, the exposure (it adapts with frames, and
+Wine's frames are far fewer than ours), `Ammo` (shown once the weapon is loaded).
+
+**Sound.** FMOD plays through Wine's PulseAudio driver from the loading screen on. The recording starts 9 to 23 s
+after Wine (its first seconds are silence, until FMOD opens the device) and then never falls silent: an ambience,
+the same on both channels, 1-second RMS between -21 and -33 dB, mean -26.2 dB, peaks -10.9 dB. It is shorter than
+the run (439 s of 525, 1,062 of 1,235): its time is not the wall's. The click came while a frame took minutes; no
+shot can be told from the ambience, and `Ammo` did not change. `audio-compare.py` reads ours (`SW_AUDIO_WAV`, float)
+as it is; it aligns 1-second envelopes by correlation, which a steady ambience leaves loose, so for this scene the
+mean level is what compares (Python takes minutes for seven minutes of sound).
+
+**What Wine logs** (warnings on, a 2-minute run): 2,762 times each `shader_sm4_read_instruction_modifier Unhandled
+resource type 12` and `data type 6` (the structured-buffer modifier of `ld_structured`, ignored); 192
+`CheckFormatSupport ... partial-stub`; 17 `Multisample resolve is not fully supported for typeless formats`
+(`R16G16B16A16_TYPELESS` resolved as float 15 times, as unorm twice: the HDR target, which can change the picture);
+`Backend can't handle opcode dcl_stream` once (the geometry shader ours refuses); `Ignoring MultisampleEnable`; line
+patterns not supported; four critical sections waited for more than 5 s (threads waiting for the one that draws).
+Nothing from FMOD, the sound driver or the HLSL compiler.
 
 ## Progress
 
@@ -1381,3 +1460,7 @@ for threads ([above](#the-clock-and-threads-ez3)) two runs are the same: `start`
 - **EZ7**, first part ([above](#testing-chambers-frames-a-second-ez7-first-part)): 17.4 to 29.7 frames a second:
   `Present`'s pacing for a late frame, no read back of a buffer the app cannot read, and **LF6**, direct calls
   between the lifted images (123,244 sites). The page's thread and the GPU process limit it now.
+- **EZ5, EZ6: the oracle** ([above](#wines-testing-chambers-ez5-ez6-the-oracle)): the release unpacked with its NTFS
+  times (`tools/oracle-wine/zip-times.py`), so that Wine compiles no shader; Testing Chambers under Wine on llvmpipe
+  measured: a frame every few minutes once the scene is up, two runs 0.35 % apart (more than 2 levels) on the same
+  frame, its sound an ambience at -26 dB.

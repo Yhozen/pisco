@@ -43,6 +43,16 @@ const STORAGE_TIER1 = new Set(['r8unorm', 'r8snorm', 'r8uint', 'r8sint', 'rg8uno
 const STORAGE_RW = new Set(['r32float', 'r32uint', 'r32sint']);
 const STORAGE_RW_TIER2 = new Set(['r8unorm', 'r8uint', 'r8sint', 'rgba8unorm', 'rgba8uint', 'rgba8sint', 'r16uint', 'r16sint', 'r16float', 'rgba16uint', 'rgba16sint', 'rgba16float',
   'rgba32uint', 'rgba32sint', 'rgba32float']);
+// ranges [a, e) of a buffer's bytes, sorted and apart: with one more, without one, and the parts of one that are in
+// the list (inside) or in none of it
+const rangesWith = (l, a, e) => { const out = []; for (const [x, y] of l) { if (y < a || x > e) out.push([x, y]); else { a = Math.min(a, x); e = Math.max(e, y); } } out.push([a, e]); return out.sort((p, q) => p[0] - q[0]); };
+const rangesWithout = (l, a, e) => { const out = []; for (const [x, y] of l) { if (y <= a || x >= e) out.push([x, y]); else { if (x < a) out.push([x, a]); if (y > e) out.push([e, y]); } } return out; };
+const rangesPart = (l, a, e, inside) => {
+  const out = [];
+  for (const [x, y] of l) { if (y <= a) continue; if (x >= e) break; if (inside) out.push([Math.max(a, x), Math.min(e, y)]); else if (x > a) out.push([a, x]); a = Math.max(a, y); }
+  if (!inside && a < e) out.push([a, e]);
+  return out;
+};
 const SRGB = { rgba8unorm: 'rgba8unorm-srgb', 'rgba8unorm-srgb': 'rgba8unorm', bgra8unorm: 'bgra8unorm-srgb', 'bgra8unorm-srgb': 'bgra8unorm' };
 const BLEND = [null, 'zero', 'one', 'src', 'one-minus-src', 'src-alpha', 'one-minus-src-alpha', 'dst-alpha', 'one-minus-dst-alpha', 'dst', 'one-minus-dst', 'src-alpha-saturated', null, null, 'constant', 'one-minus-constant', 'src1', 'one-minus-src1', 'src1-alpha', 'one-minus-src1-alpha'];
 const BLEND_OP = [null, 'add', 'subtract', 'reverse-subtract', 'min', 'max'];
@@ -443,10 +453,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const w = words(g, at, n >> 2);
     const st = { pso: null, root: [null, null], args: [[], []], rts: [], dsv: null, vp: null, sc: null, topo: 4, vbs: [], ib: null, blend: [1, 1, 1, 1], stencil: 0, bias: null, active: new Set() };
     const clears = new Map(), clearAt = new Map(); // a clear's values and its view, by the key of its target
-    let groupCache, enc, uniforms, uploads, written, temps, pass, passKey, passSize, passFormats, passDepth, passSamples, qs, qn, drawQueries, resolves;
+    let groupCache, enc, uniforms, uploads, written, holding, temps, pass, passKey, passSize, passFormats, passDepth, passSamples, qs, qn, drawQueries, resolves;
     const begin = () => {
       groupCache = new Map();
-      enc = device.createCommandEncoder(); uniforms = []; uploads = new Map(); written = new Map(); temps = [];
+      enc = device.createCommandEncoder(); uniforms = []; uploads = new Map(); written = new Map(); holding = new Map(); temps = [];
       pass = null; passKey = ''; passSize = null; passFormats = null; passDepth = null; passSamples = 1; qs = null; qn = 0; drawQueries = []; resolves = [];
       st.uniformBuffer = device.createBuffer({ size: 256 * 1024, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     };
@@ -454,9 +464,33 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const endPass = () => { if (pass) { pass.end(); pass = null; passKey = ''; } };
     // what the segment reads of a buffer in guest memory (offset, bytes; undefined: all of it)
     const useBuffer = (r, off = 0, size) => { if (!r || !r.backing || r.dim !== 0) return; const l = uploads.get(r) || []; l.push([off, size ?? r.size - off]); uploads.set(r, l); };
-    // (a buffer the app cannot read, GPU_RESOURCE_WRITE_ONLY, is not read back: a read back waits for the GPU, and
-    // Testing Chambers binds such buffers for writing in most segments of a frame)
-    const wrote = (r, off = 0, size) => { if (!r || !r.backing || r.dim !== 0 || (r.flags & 0x40000000)) return; const l = written.get(r) || []; l.push([off, size ?? r.size - off]); written.set(r, l); };
+    // A buffer the app cannot read (GPU_RESOURCE_WRITE_ONLY) is not read back: a read back waits for the GPU, and
+    // Testing Chambers binds such buffers for writing in most segments of a frame. What the GPU wrote of it is held
+    // (r.held, ranges): there the GPU's bytes are the truth and the backing's are old, so an upload leaves them out
+    // (Asteroids copies each object's data into such a buffer on the GPU; uploaded over, no ship or rock was drawn),
+    // until the app writes them again (GPU_L_BUFFER_HOME, or a memory operation at their address).
+    const wrote = (r, off = 0, size) => { if (!r || !r.backing || r.dim !== 0) return; const m = r.flags & 0x40000000 ? holding : written, l = m.get(r) || []; l.push([off, size ?? r.size - off]); m.set(r, l); };
+    const word4 = (r, off, n) => [Math.floor(off / 4) * 4, Math.min(Math.ceil(r.size / 4) * 4, Math.ceil((off + n) / 4) * 4)];
+    const upload = (r, a, e) => { for (const [x, y] of r.held?.length ? rangesPart(r.held, a, e, false) : [[a, e]]) writeBuf(r.gpu, x, guestBytes(r.backing + x, y - x)); };
+    // [off, off + n) of a buffer is the backing's again; keep: with what the GPU wrote of it read back first
+    const home = async (r, off, n, keep) => {
+      if (holding.has(r)) await flush();   // (the segment's writes are held, or not, before this)
+      if (!r.held?.length) return;
+      const [a, e] = word4(r, off, n), parts = keep ? rangesPart(r.held, a, e, true) : [];
+      if (parts.length) {
+        await flush();   // the work before has written them
+        const total = parts.reduce((t, [x, y]) => t + y - x, 0), ce = device.createCommandEncoder();
+        const staging = device.createBuffer({ size: total, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        let to = 0; for (const [x, y] of parts) { ce.copyBufferToBuffer(r.gpu, x, staging, to, y - x); to += y - x; }
+        device.queue.submit([ce.finish()]);
+        await staging.mapAsync(GPUMapMode.READ); stats.readbacks++;
+        const src = new Uint8Array(staging.getMappedRange()); g.refresh(); to = 0;
+        for (const [x, y] of parts) { new Uint8Array(g.buf, r.backing + x, y - x).set(src.subarray(to, to + y - x)); to += y - x; }
+        staging.unmap(); staging.destroy();
+      }
+      r.held = rangesWithout(r.held, a, e);
+    };
+    const homeAt = async (va, n) => { const f = findVA(va); if (f && (f.r.held?.length || holding.has(f.r))) await home(f.r, f.offset, n, 0); };
     // bytes of guest memory no resource holds (an index buffer at an app address): a buffer for this segment
     const guestBuffer = (va, size) => {
       const n4 = Math.max(4, Math.ceil(size / 4) * 4), b = device.createBuffer({ size: n4, usage: GPUBufferUsage.INDEX | GPUBufferUsage.VERTEX | GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
@@ -736,9 +770,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         for (const [o, s] of list) { const a = Math.floor(o / 4) * 4, e = Math.min(end, Math.ceil((o + s) / 4) * 4); if (e > a) spans.push([a, e]); }
         spans.sort((x, y) => x[0] - y[0]);
         let cur = null;
-        for (const sp of spans) { if (cur && sp[0] <= cur[1]) cur[1] = Math.max(cur[1], sp[1]); else { if (cur) writeBuf(r.gpu, cur[0], guestBytes(r.backing + cur[0], cur[1] - cur[0])); cur = sp; } }
-        if (cur) writeBuf(r.gpu, cur[0], guestBytes(r.backing + cur[0], cur[1] - cur[0]));
+        for (const sp of spans) { if (cur && sp[0] <= cur[1]) cur[1] = Math.max(cur[1], sp[1]); else { if (cur) upload(r, cur[0], cur[1]); cur = sp; } }
+        if (cur) upload(r, cur[0], cur[1]);
       }
+      // (what this segment writes of a buffer that is not read back is held from here on)
+      for (const [r, list] of holding) for (const [o, s] of list) { const [a, e] = word4(r, o, s); if (e > a) r.held = rangesWith(r.held || [], a, e); }
       // read back: ranges of written buffers, then the occlusion results, into one staging buffer
       const back = []; let total = 0;
       // (each buffer's ranges merged, as for the uploads: a buffer bound for writing in many draws of a segment was
@@ -861,9 +897,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           break;
         }
         case GPU.L_QUERY_RESOLVE: resolves.push({ heap: a[0], type: a[1], first: a[2], count: a[3], dst: a[4], offset: u64(a[5], a[6]) }); break;
-        case GPU.L_MEM_WRITE: await flush(); memWrite(g, a); break;
-        case GPU.L_MEM_FILL: await flush(); memFill(g, a); break;
-        case GPU.L_MEM_COPY: await flush(); memCopy(g, a); break;
+        case GPU.L_MEM_WRITE: await flush(); memWrite(g, a); await homeAt(u64(a[0], a[1]), a[4]); break;
+        case GPU.L_MEM_FILL: await flush(); memFill(g, a); await homeAt(u64(a[0], a[1]), u64(a[2], a[3])); break;
+        case GPU.L_MEM_COPY: await flush(); memCopy(g, a); await homeAt(u64(a[0], a[1]), u64(a[4], a[5])); break;
+        case GPU.L_BUFFER_HOME: { const r = res.get(a[0]); if (r) await home(r, u64(a[1], a[2]), u64(a[3], a[4]), a[5]); break; }
         case GPU.L_MEM_WAIT: await flush(); await memWait(g, a, log); break;
         default: break;
         }

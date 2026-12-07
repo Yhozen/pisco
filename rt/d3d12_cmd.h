@@ -42,7 +42,8 @@
 // near the end still has the 64 KiB its translated shader declares; WebGPU checks the bound range against it)
 #define GPU_RESOURCE_CBV_TAIL 0x80000000u
 // a buffer with backing that the CPU only writes (Direct3D 11's without D3D11_CPU_ACCESS_READ: the app cannot map it
-// to read): what the GPU writes to it is not read back into its backing
+// to read): what the GPU writes to it is not read back into its backing. The back end holds those bytes: it does not
+// take them from the backing again until the app writes them (GPU_L_BUFFER_HOME, or a GPU_L_MEM_ operation there)
 #define GPU_RESOURCE_WRITE_ONLY 0x40000000u
 // id
 #define GPU_R_DESTROY 2
@@ -190,6 +191,10 @@
 // a dispatch whose group counts the GPU reads from a buffer (DispatchIndirect): buffer resource id, offset lo, hi;
 // there: x, y, z (WebGPU's dispatchWorkgroupsIndirect)
 #define GPU_L_DISPATCH_INDIRECT 38
+// the app writes bytes of a GPU_RESOURCE_WRITE_ONLY buffer: buffer resource id, offset lo, hi, bytes lo, hi, keep.
+// They are the backing's again. keep 1: the app writes only some of them, so what the GPU wrote of them is read back
+// into the backing first, and the front end waits for that
+#define GPU_L_BUFFER_HOME 39
 
 // ---- descriptors: 32-byte records the front end writes into descriptor heaps in guest memory ----
 #define GPU_DESC_BYTES 32
