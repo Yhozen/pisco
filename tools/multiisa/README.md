@@ -126,6 +126,11 @@ work; `git am` checked on a clean 4cffbba; they applied unchanged from the earli
    then restore, as before; `?snap=gz` also takes the old path).
 11. (`0013`) that download reads straight into the snapshot's buffer (a BYOB reader on the fetch body),
    with no copy of each piece the stream hands over (`?byob=0`: the copying reader).
+12. (`0014`) i386 code runs faster: kwemu's JIT checks every compat-mode memory access against its segment
+   (limit, present, type, expand-down; ~30 wasm ops). For an ordinary present, writable, expand-up data
+   segment (the flat DS/SS/ES an i386 program uses) both reads and writes are allowed, so it now tests the
+   attribute once and checks only the limit; any other segment takes the full check as before. Measured
+   in the paragraph on i386 below.
 
 pisco (this folder): guest programs (`guest/`), the initramfs (`mkinitrd.sh`), the Node snapshot and
 timing script (`snapshot.mjs`), host reference measurements (`measure-host.sh`), the page (`web/`), a
@@ -232,10 +237,18 @@ i386 (patch 11), Dec 7 12:1x–12:2x: CoreMark built for i686 in the guest under
 iterations: 456 it/s, crclist 0xe714, crcmatrix 0x1fd7, crcstate 0x8e3a, crcfinal 0x5275 (the x86-64
 build on kwemu, same run: 1,405 it/s, crcfinal 0x5275); 1,000 iterations: 485 it/s (Node), 452 (headless
 Chrome demo). `isa sum` (sum 1..200000, now a 64-bit sum on every ISA): i386 12.3 / 0.78 ms, x86_64
-5.5 / 0.28 ms (first run / JIT cache). The i386 path is about a third of the x86-64 one on CoreMark; cause
-found, not fixed: kwemu's JIT emits a full segment limit/attribute check on every compat-mode memory access
-(`src/x64/jit/mem.zig` segmentCheck). An i386 Doom (doomgeneric for i686, not in the initramfs) ends its
-timedemo on the same picture, 7156 frames, fnv1a 3ac75f8d, at 50.8 fps. Correct, not tuned.
+5.5 / 0.28 ms (first run / JIT cache). The i386 path is about a third of the x86-64 one on CoreMark. An i386 Doom
+(doomgeneric for i686, not in the initramfs) ends its timedemo on the same picture, 7156 frames, fnv1a
+3ac75f8d, at 50.8 fps.
+
+i386 segment checks (patch 14), Dec 7 13:45–14:15: with the limit-only path for flat data segments,
+CoreMark i386 3,000 iterations, five interleaved pairs (Node harness): 403 / 487 / 530 / 519 / 534 →
+614 / 611 / 593 / 596 / 626 it/s (median 519 → 611, +18 %), crclist 0xe714 every run; `isa-i386 sum` same
+result. The i386 Doom timedemo, two interleaved pairs: 53.8 / 55.3 → 65.3 / 60.8 fps, 7156 frames, fnv1a
+3ac75f8d each. kwemu's x86 unit tests with the JIT (two of the variants, 108 each, including the
+segment-protection audit) pass. Upper bound seen with no segment checks at all (an experiment, not kept,
+since it is wrong): ~+36 %. The rest of the gap to x86-64 (~2x) is elsewhere and not investigated. x86-64
+code never runs this check (compat mode only).
 
 RV64 front end in the lifter, Dec 7 12:38–12:55: `rv64.rs`'s C is `diff -r`-identical to rv2c.py's for
 coremark.sym (15 files), doom.sym (117), the stripped coremark, doom and isa, and the stripped busybox
