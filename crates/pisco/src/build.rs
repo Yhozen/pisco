@@ -545,7 +545,10 @@ pub struct Lifted { pub dir: PathBuf, pub bits: u32, pub low: u64, pub high: u64
 fn cflags(t: &Tools, cache: &Path, opt: &str, bits: u32, os: &str) -> Vec<String> {
     let linux = os == "linux";
     let mut f: Vec<String> = target(t);
-    f.extend(["-mllvm", "-wasm-enable-sjlj", opt, "-fno-strict-aliasing", "-Wno-everything"].map(String::from));
+    f.extend(["-mllvm", "-wasm-enable-sjlj"].map(String::from));
+    // (a recipe's opt was checked when it was read; a base's is one word)
+    f.extend(crate::recipe::opt_words(opt).unwrap_or_else(|_| vec![opt.to_string()]));
+    f.extend(["-fno-strict-aliasing", "-Wno-everything"].map(String::from));
     // the compiler's memory analysis looks further than its defaults (tools/build-app.sh says why)
     for limit in ["-memdep-block-scan-limit=2000", "-memdep-block-number-limit=5000", "-dse-memoryssa-scanlimit=2000", "-dse-memoryssa-walklimit=1000", "-dse-memoryssa-defs-per-block-limit=50000", "-earlycse-mssa-optimization-cap=5000"] { f.extend(["-mllvm".to_string(), limit.to_string()]); }
     f.push(format!("-I{}", t.root.join("rt").display()));

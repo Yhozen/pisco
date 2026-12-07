@@ -87,6 +87,8 @@ s/= "builtin"/= "built-in"/|"built-in": one of native, builtin
 s/^split = 16/splitt = 16/|\[hints.pisco\] splitt
 s/^split = 16/width = "wasm64"/|width = "wasm64": for a 64-bit Windows app
 s/^split = 16/width = "wasm16"/|"wasm32" or "wasm64"
+s/^split = 16/opt = "-O2 -fplugin=x"/|after the level, LLVM's options
+s/^split = 16/opt = "-mllvm -x"/|clang's level first
 s/^\[hints.pisco\]/[hint.pisco]/|hint is not a key of a recipe
 s/^sha256 = .*/&\nbuilt_by = "x"/|exactly one of sha256
 s/^sha256 = .*/sha256 = "abc"/|64 hex digits

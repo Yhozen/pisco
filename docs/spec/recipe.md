@@ -121,7 +121,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | Key | Type | Means |
 |---|---|---|
 | `split` | integer | the lifted C in this many files, compiled in parallel (default 8) |
-| `opt` | string | clang's level for the lifted C (default `-O2`) |
+| `opt` | string | clang's level for the lifted C (`-O0` to `-O3`, `-Os`, `-Oz`; default `-O2`), then any of LLVM's own options, each as `-mllvm -<name>=<value>`; nothing else |
 | `programs` | list of strings | microvm: programs lifted ahead of time and linked with the kernel |
 | `modules` | list of strings | microvm: programs lifted ahead of time, each into a module of its own (kept apart for its licence) |
 | `lifted` | string | microvm: a folder of programs already lifted into modules of their own (`<sha256>-<tools>.wasm`, a run's lift cache): a layer each |

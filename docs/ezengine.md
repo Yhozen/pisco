@@ -1474,9 +1474,13 @@ The branch was merged with `main` after its speed work (pull requests 196 and 19
   the M1: its memory dependence bounded (`-memdep-block-number-limit=20`: 388 s; `=50` with
   `-memdep-block-scan-limit=50`: 389 s), so the limits are not what it spends; `-enable-load-pre=false`: 190 s;
   `-enable-gvn-memdep=false`: 37 s, the time before the merge, and an object of 6,662,919 bytes for 6,668,926. So
-  the time is GVN's search for the store a load depends on, and without it the code is the same size. Not changed
-  yet: what Stockfish's `bench` loses without it is being measured first (it is `main`'s yardstick), and whether
-  ezEngine gains at run time what its build loses is not measured.
+  the time is GVN's search for the store a load depends on, and without it the code is the same size.
+- **What it costs at run time.** Stockfish (`main`'s yardstick) built both ways on the 4-core Linux machine, nothing
+  else running: its build 1,320 s, and 459 s without the search; `bench`, three runs each taken in turn, 343,733,
+  355,777 and 362,963 nodes a second, and 329,975, 338,654 and 338,058 without: 5.3 % slower, the same 2,497,913
+  nodes. So it is not the default. A recipe's `opt` now takes LLVM's own options after clang's level
+  ([spec/recipe.md](spec/recipe.md)), and the three ezEngine recipes say `-mllvm -enable-gvn-memdep=false`. What
+  ezEngine loses at run time is not measured yet (its frame waits for the GPU process, not for its own thread).
 
 ## Progress
 

@@ -169,6 +169,17 @@ pub const KEYS: &[&str] = &["schema", "name", "from", "libraries",
     "run.exe", "run.display", "run.args", "run.kernel", "run.initrd", "run.cmdline", "run.memory",
     "cpu.features", "dll", "registry", "files", "quirks",
     "code.entries", "code.base", "code.load", "warmup.frames", "warmup.session", "shaders.translate", "permissions.network", "hints"];
+/// [hints.pisco] opt as clang's arguments: its level (-O0 to -O3, -Os, -Oz), then any of LLVM's own options, each as
+/// `-mllvm -<name>` or `-mllvm -<name>=<value>` (ezEngine's recipes turn off GVN's memory dependence, which is most
+/// of their build's time: docs/ezengine.md). Nothing else: a recipe does not choose clang's other arguments.
+pub fn opt_words(opt: &str) -> R<Vec<String>> {
+    let w: Vec<&str> = opt.split_whitespace().collect();
+    let level = |x: &str| matches!(x, "-O0" | "-O1" | "-O2" | "-O3" | "-Os" | "-Oz");
+    let llvm = |x: &str| x.len() > 1 && x.starts_with('-') && x[1..].chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '=' | '.'));
+    if w.is_empty() || !level(w[0]) { return Err(format!("\"{opt}\": clang's level first (-O0 to -O3, -Os, -Oz)")); }
+    if w.len() % 2 == 0 || w[1..].chunks(2).any(|c| c[0] != "-mllvm" || !llvm(c[1])) { return Err(format!("\"{opt}\": after the level, LLVM's options as -mllvm -<name>=<value>")); }
+    Ok(w.into_iter().map(String::from).collect())
+}
 /// pisco's own options, [hints.pisco] (docs/spec/recipe.md)
 pub const HINTS: &[&str] = &["split", "opt", "programs", "modules", "lifted", "width"];
 /// The keys of [input.steam] (docs/spec/recipe.md#steam)
@@ -372,7 +383,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
         entries: match code.get("entries") { Some(Value::Array(a)) => a.iter().map(|v| int(v, "code.entries")).collect::<R<_>>()?, Some(_) => return Err(format!("{at}: code.entries: a list")), None => vec![] },
         load: strs(&code, "load")?.unwrap_or_default(),
         base_address: code.get("base").map(|v| int(v, "code.base")).transpose()?,
-        opt: s(&ours, "opt").unwrap_or("-O2".into()),
+        opt: { let o = s(&ours, "opt").unwrap_or("-O2".into()); opt_words(&o).map_err(|e| format!("{at}: hints.pisco.opt: {e}"))?; o },
         width: match ours.get("width") {
             None => "wasm32".into(),
             Some(v) => match v.as_str() {
