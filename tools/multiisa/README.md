@@ -260,7 +260,7 @@ node tools/multiisa/web/serve.mjs /path/to/work/site 8765
 #   ?cold=1 cold boot, ?auto=demo|bench|doom|race|fork|film runs a script, ?jit=0 interpreters only, ?again=N N more (warm) restores, ?snap=gz
 NODE_MODULES=/path/to/work/node_modules node tools/multiisa/web/run-chrome.mjs \
   "http://127.0.0.1:8765/?auto=demo" out demo --video                     # screenshots, timings JSON, webm
-# the film (media/demo.mp4, 51 s, recorded 16:42 Dec 7 with patches 14-16 and the rt/linux-generic AOT runtimes, box load average ~1.3: streamed restore 32 ms, page load 471 ms, warm 24 ms, fork snapshot 66 ms, four-ISA pipe and sum loop, transparent AOT, six Dooms with all three AOT ones lifted by pisco, fork): ?auto=film&again=3, then
+# the film (media/demo.mp4, 50 s, recorded 20:02 Dec 7 from this branch (pisco main) with patches 1-17, box load average ~1.6: streamed restore 30.5 ms, page load 351 ms, warm 21 ms, fork snapshot 57 ms, copies 187/229 ms, four-ISA pipe and sum loop, transparent AOT, six Dooms with all three AOT ones lifted by pisco, fork): ?auto=film&again=3, then
 #   ffmpeg -i out/film.webm -c:v libx264 -preset slow -crf 23 -pix_fmt yuv420p -movflags +faststart demo.mp4
 NODE_MODULES=/path/to/work/node_modules node tools/multiisa/web/timings.mjs \
   http://127.0.0.1:8765/ out/startup 7                                     # min/median/max of N fresh launches
