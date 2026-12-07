@@ -2,8 +2,13 @@
 // The desktop around a 64-bit Windows app's window (first for ezEngine: docs/ezengine.md): one monitor of 1920x1080 at
 // 96 dpi and its one mode, the system's metrics and settings, the cursor (shown, free, where the app puts it), raw
 // input (registered; its data comes as messages that are never sent), the machine's memory and times, the user's
-// name and folders, and the event tracing (ETW) and job APIs, which answer that they are not there.
+// name and folders, CLSIDs read from text, shlwapi's memory stream, and the event tracing (ETW) and job APIs,
+// which answer that they are not there.
+#include <ctype.h>
 #include "rt.h"
+#include "vfs.h"
+#define E_NOTIMPL 0x80004001u
+#define E_INVALIDARG 0x80070057u
 
 enum { SCREEN_W = 1920, SCREEN_H = 1080, HMONITOR1 = 0x10010 };
 static void put_wide(u64 to, const char *s, u32 max) { u32 i = 0; for (; s[i] && i + 1 < max; i++) M16(to + 2 * i) = (u8)s[i]; M16(to + 2 * i) = 0; }
@@ -175,6 +180,87 @@ IMP(ole32, CoCreateGuid) {
   M8(g + 7) = (M8(g + 7) & 0x0F) | 0x40; M8(g + 8) = (M8(g + 8) & 0x3F) | 0x80;
   RET(0);
 }
+// (text, &CLSID): "{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}" read; no text is CLSID_NULL. Anything else would be a
+// ProgID, which the registry here does not list: CO_E_CLASSSTRING, as Windows answers for one it does not know
+IMP(ole32, CLSIDFromString) {
+  u64 s = ARG(0), g = ARG(1); u8 b[16] = {0}; int ok = 1;
+  if (!g) { RET(E_INVALIDARG); return; }
+  if (s && M16(s)) {
+    static const u8 at[16] = {1, 3, 5, 7, 10, 12, 15, 17, 20, 22, 25, 27, 29, 31, 33, 35};   // each byte's two digits, as text
+    ok = M16(s) == '{' && M16(s + 2 * 37) == '}' && M16(s + 2 * 38) == 0;
+    for (int i = 0; ok && i < 37; i++) {
+      u16 ch = M16(s + 2 * i); int dash = i == 9 || i == 14 || i == 19 || i == 24;
+      if (i && (dash ? ch != '-' : !(ch < 128 && isxdigit(ch)))) ok = 0;
+    }
+    for (int i = 0; ok && i < 16; i++) { char h[3] = {(char)M16(s + 2 * at[i]), (char)M16(s + 2 * at[i] + 2), 0}; b[i] = (u8)strtoul(h, 0, 16); }
+    // Data1, Data2 and Data3 are little-endian numbers; the last eight bytes are as written
+    u8 o[16] = {b[3], b[2], b[1], b[0], b[5], b[4], b[7], b[6]}; memcpy(o + 8, b + 8, 8); memcpy(b, o, 16);
+  }
+  if (!ok) { memset((void *)GP(g), 0, 16); RET(0x800401F3u); return; }   // CO_E_CLASSSTRING
+  memcpy((void *)GP(g), b, 16); RET(0);
+}
+
+// ---- shlwapi #12, SHCreateMemStream(bytes, size): an IStream on a copy of the bytes, growing as it is written ----
+typedef struct { u64 vtbl; u32 magic, refs; u8 *data; u64 size, cap, pos; } MemStream;
+#define MEMSTREAM 0x4D53544Du
+static MemStream *memstream(u64 p) { MemStream *m = (MemStream *)GP(p); return p && m->magic == MEMSTREAM ? m : 0; }
+static int memstream_fit(MemStream *m, u64 n) {
+  if (n <= m->cap) return 1;
+  u64 cap = m->cap ? m->cap : 256; while (cap < n) cap *= 2;
+  u8 *d = realloc(m->data, cap); if (!d) return 0;
+  memset(d + m->cap, 0, cap - m->cap); m->data = d; m->cap = cap; return 1;
+}
+IMP(shlwapi, SHCreateMemStream) {
+  static const char *const names[] = {"QueryInterface", "AddRef", "Release", "Read", "Write", "Seek", "SetSize", "CopyTo", "Commit", "Revert", "LockRegion", "UnlockRegion", "Stat", "Clone"};
+  static u64 vt; if (!vt) vt = rt_com_vtable("shlwapi", "MemStream_", names, sizeof names / sizeof *names);
+  MemStream *m = calloc(1, sizeof *m); m->vtbl = vt; m->magic = MEMSTREAM; m->refs = 1;
+  if (ARG(0) && ARG(1)) { memstream_fit(m, ARG(1) & 0xFFFFFFFFu); memcpy(m->data, (void *)GP(ARG(0)), (u32)ARG(1)); m->size = (u32)ARG(1); }
+  RET((uptr)m);
+}
+ALIAS(shlwapi, "#12", SHCreateMemStream, 8);
+IMP(shlwapi, MemStream_QueryInterface) { // IUnknown, IStream, ISequentialStream (their GUIDs' bytes)
+  static const u8 known[3][16] = {{0, 0, 0, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46}, {0x0C, 0, 0, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46},
+                                  {0x30, 0x3A, 0x73, 0x0C, 0x1C, 0x2A, 0xCE, 0x11, 0xAD, 0xE5, 0x00, 0xAA, 0x00, 0x44, 0x77, 0x3D}};
+  u64 out = ARG(2); int ok = 0;
+  for (int i = 0; i < 3; i++) if (!memcmp((void *)GP(ARG(1)), known[i], 16)) ok = 1;
+  if (!ok) { if (out) MP(out) = 0; RET(0x80004002u); return; }   // E_NOINTERFACE
+  memstream(ARG(0))->refs++; MP(out) = ARG(0); RET(0);
+}
+IMP(shlwapi, MemStream_AddRef) { MemStream *m = memstream(ARG(0)); RET(m ? ++m->refs : 0); }
+IMP(shlwapi, MemStream_Release) { MemStream *m = memstream(ARG(0)); if (!m) { RET(0); return; } u32 n = --m->refs; if (!n) { m->magic = 0; free(m->data); free(m); } RET(n); }
+IMP(shlwapi, MemStream_Read) { // (bytes, count, &read): S_FALSE when fewer were there
+  MemStream *m = memstream(ARG(0)); u32 n = (u32)ARG(2), k = m->pos < m->size ? (u32)(m->size - m->pos < n ? m->size - m->pos : n) : 0;
+  memcpy((void *)GP(ARG(1)), m->data + m->pos, k); m->pos += k; if (ARG(3)) M32(ARG(3)) = k; RET(k < n ? 1 : 0);
+}
+IMP(shlwapi, MemStream_Write) {
+  MemStream *m = memstream(ARG(0)); u32 n = (u32)ARG(2);
+  if (!memstream_fit(m, m->pos + n)) { RET(0x8007000Eu); return; }   // E_OUTOFMEMORY
+  memcpy(m->data + m->pos, (void *)GP(ARG(1)), n); m->pos += n; if (m->pos > m->size) m->size = m->pos;
+  if (ARG(3)) M32(ARG(3)) = n; RET(0);
+}
+IMP(shlwapi, MemStream_Seek) { // (offset, origin: set, current, end, &new position)
+  MemStream *m = memstream(ARG(0)); s64 d = (s64)ARG(1); u32 how = (u32)ARG(2);
+  s64 at = (how == 0 ? 0 : how == 1 ? (s64)m->pos : how == 2 ? (s64)m->size : -1) + d;
+  if (how > 2) { RET(0x80030001u); return; }   // STG_E_INVALIDFUNCTION
+  if (at < 0) { RET(0x80030019u); return; }    // STG_E_SEEKERROR
+  m->pos = (u64)at; if (ARG(3)) M64(ARG(3)) = m->pos; RET(0);
+}
+IMP(shlwapi, MemStream_SetSize) {
+  MemStream *m = memstream(ARG(0)); u64 n = ARG(1);
+  if (!memstream_fit(m, n)) { RET(0x8007000Eu); return; }
+  if (n < m->size) memset(m->data + n, 0, m->size - n);
+  m->size = n; RET(0);
+}
+IMP(shlwapi, MemStream_CopyTo) { RET(E_NOTIMPL); }
+IMP(shlwapi, MemStream_Commit) { RET(0); }
+IMP(shlwapi, MemStream_Revert) { RET(0); }
+IMP(shlwapi, MemStream_LockRegion) { RET(0x80030001u); }
+IMP(shlwapi, MemStream_UnlockRegion) { RET(0x80030001u); }
+IMP(shlwapi, MemStream_Stat) { // STATSTG (80 bytes): no name, type STGTY_STREAM (+8), the size (+16)
+  MemStream *m = memstream(ARG(0)); u64 s = ARG(1);
+  memset((void *)GP(s), 0, 80); M32(s + 8) = 2; M64(s + 16) = m->size; RET(0);
+}
+IMP(shlwapi, MemStream_Clone) { if (ARG(1)) MP(ARG(1)) = 0; RET(E_NOTIMPL); }
 
 // ---- jobs: a process can't be put in one (only the app's own process is there) ----
 IMP(kernel32, CreateJobObjectW) { SET_LAST_ERROR(50); RET(0); }
@@ -197,6 +283,12 @@ IMP(kernel32, GetEnvironmentStringsW) { RET((uptr)calloc(1, 4)); }
 IMP(kernel32, FreeEnvironmentStringsW) { free((void *)GP(ARG(0))); RET(1); }
 IMP(kernel32, SetEnvironmentVariableW) { RET(1); }   // accepted, not kept
 IMP(kernel32, SetHandleInformation) { RET(1); }
+// (root): DRIVE_FIXED (3) for C: (the current drive, when there is no root) and any other drive the app's file system
+// has (S: for saves), DRIVE_NO_ROOT_DIR (1) for the others
+IMP(kernel32, GetDriveTypeW) {
+  u16 d = ARG(0) && M16(ARG(0)) ? M16(ARG(0)) : 'C'; char root[4] = {(char)(d < 128 ? d : '?'), ':', '\\', 0};
+  RET(d == 'C' || d == 'c' || vfs_stat(root, 0) == 2 ? 3 : 1);
+}
 IMP(kernel32, ReadConsoleW) { SET_LAST_ERROR(6); RET(0); }   // there is no console to read
 IMP(kernel32, FreeLibraryAndExitThread) { rt_thread_exit(c, (u32)ARG(1)); }   // the library stays
 
@@ -210,6 +302,7 @@ IMP(kernel32, InitializeProcThreadAttributeList) { if (ARG(3)) MP(ARG(3)) = 64; 
 IMP(kernel32, UpdateProcThreadAttribute) { SET_LAST_ERROR(50); RET(0); }
 IMP(kernel32, DeleteProcThreadAttributeList) {}
 IMP(kernel32, CreatePipe) { SET_LAST_ERROR(50); RET(0); }
+IMP(kernel32, PeekNamedPipe) { SET_LAST_ERROR(6); RET(0); }   // no pipe is ever made, so no handle is one
 IMP(kernel32, CreateNamedPipeW) { SET_LAST_ERROR(50); RET(~0ull); }   // INVALID_HANDLE_VALUE
 IMP(kernel32, ConnectNamedPipe) { SET_LAST_ERROR(6); RET(0); }
 IMP(kernel32, CreateIoCompletionPort) { SET_LAST_ERROR(50); RET(0); }

@@ -38,7 +38,7 @@ checks one). What is `pisco`'s own:
   a machine's are in the kernel's module or in side modules (`side`).
 - **The CPU features are built into the module** (`rt_cpu_features`, by `tools/recipe-gen.py`); **the registry is
   not**: the host hands the config's values to the runtime at start (`SW_REGISTRY`, one value a line:
-  `<key>\t<name>\tdword|sz\t<value>`), and `rt/windows-x86/advapi32.c` reads them. So a registry change leaves
+  `<key>\t<name>\tdword|sz\t<value>`), and `rt/windows/registry.c` reads them. So a registry change leaves
   the module as it was.
 - **`build`** in the config: the lift key, a hash of the lifter's sources, clang's version and levels, and the
   versions of the extractors a recipe's steps ran (`tools`).

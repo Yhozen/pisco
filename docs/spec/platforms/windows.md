@@ -26,4 +26,6 @@ GDK's console build, whose kernel is a Windows one).
 ## Text
 
 `[files]` are written with CR LF line ends. The registry's values are the base's, then the recipe's (which win),
-matched without regard to case.
+matched without regard to case. A key exists when a value is in it or below it, and its subkeys are the keys of
+the values below it, listed by name; every other key is missing. `base/windows-x86` and `base/windows-x64` read the
+same registry.
