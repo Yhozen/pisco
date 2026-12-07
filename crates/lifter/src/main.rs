@@ -1587,7 +1587,13 @@ fn gpr(r: Register) -> usize {
 fn high8(r: Register) -> bool {
     matches!(r, Register::AH | Register::CH | Register::DH | Register::BH)
 }
+thread_local! {
+    /// Set when rreg or wreg is handed an operand that is not a register: an emitter that forgot an instruction's
+    /// memory form (`pextrw $0, %xmm6, m16` once wrote AL). insn() then makes the instruction a stop.
+    static NOT_A_REGISTER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 fn rreg(r: Register) -> String {
+    if r == Register::None { NOT_A_REGISTER.with(|b| b.set(true)); }
     let n = gpr(r);
     match r.size() {
         8 => format!("R[{n}]"),
@@ -1598,6 +1604,7 @@ fn rreg(r: Register) -> String {
     }
 }
 fn wreg(r: Register, v: &str) -> String {
+    if r == Register::None { NOT_A_REGISTER.with(|b| b.set(true)); }
     let n = gpr(r);
     match r.size() {
         8 => format!("R[{n}]=(u64)({v});"),
@@ -1818,6 +1825,11 @@ impl Emit<'_> {
             && matches!(opsize(i, 0), 1 | 2 | 4 | 8)
     }
     fn insn(&mut self, i: &Instruction, f: &Func, entries: &BTreeSet<u64>, entry: u64) -> String {
+        NOT_A_REGISTER.with(|b| b.set(false));
+        let s = self.insn_emit(i, f, entries, entry);
+        if NOT_A_REGISTER.with(|b| b.get()) { self.not_lifted(i) } else { s }
+    }
+    fn insn_emit(&mut self, i: &Instruction, f: &Func, entries: &BTreeSet<u64>, entry: u64) -> String {
         use Mnemonic as M;
         let m = i.mnemonic();
         if let Some(s) = mmx(i) {
@@ -2086,7 +2098,9 @@ impl Emit<'_> {
             M::Int3 | M::Ud2 | M::Hlt => format!("rt_trap(0x{:x}ull);", i.ip()),
             M::Syscall => format!("rt_syscall(c,0x{:x}ull);", i.next_ip()), // a Linux app's way to the system (rt/linux-x64/syscall.c)
             // SSE moves
-            M::Movaps | M::Movups | M::Movapd | M::Movupd | M::Movdqa | M::Movdqu => format!("{}={};", xmm(i, 0), xmm(i, 1)),
+            // (as one vector type, not the union: clang copies a union with memcpy, and a memcpy of c->x keeps the
+            // register in memory in a loop; with `.d` it lives in a wasm local and is stored at the loop's exits)
+            M::Movaps | M::Movups | M::Movapd | M::Movupd | M::Movdqa | M::Movdqu => format!("{}.d={}.d;", xmm(i, 0), xmm(i, 1)),
             M::Movd | M::Movq => {
                 let b = if m == M::Movq { 64 } else { 32 };
                 if xr(0) {
@@ -2114,6 +2128,8 @@ impl Emit<'_> {
             M::Shufps => format!("X[{d}]=shufps(X[{d}],{},{});", xmm(i, 1), i.immediate(2), d = i.op0_register().number()),
             M::Pandn | M::Andnps | M::Andnpd => format!("{{V s={};X[{d}].q=~X[{d}].q&s.q;}}", xmm(i, 1), d = i.op0_register().number()),
             M::Pinsrw => format!("X[{}].w[{}]=(u16){};", i.op0_register().number(), i.immediate(2) & 7, if i.op_kind(1) == OpKind::Memory { format!("M16({})", ea(i)) } else { rreg(i.op_register(1)) }),
+            // (SSE4.1 has a memory form, `pextrw $k, %xmm, m16`: GCC stores two bools with it, Stockfish's NNUE flags)
+            M::Pextrw if i.op_kind(0) == OpKind::Memory => format!("M16({})=X[{}].w[{}];", ea(i), i.op_register(1).number(), i.immediate(2) & 7),
             M::Pextrw => wreg(i.op_register(0), &format!("(u32)X[{}].w[{}]", i.op_register(1).number(), i.immediate(2) & 7)),
             M::Pmovmskb => wreg(i.op_register(0), &format!("pmovmskb(X[{}])", i.op_register(1).number())),
             M::Cvtsi2sd | M::Cvtsi2ss => {

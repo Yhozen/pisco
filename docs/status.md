@@ -113,10 +113,10 @@ apps; Doom; XCL's checks). What is left before and during step 5:
    ([desire.md](desire.md#progress), D2).
 5. **Audio**: PCM, XMA2 and Opus voices play (FFmpeg); each XMA buffer is decoded whole when it is submitted,
    so XMA streamed across buffers is not handled, and XAudio2 has no device callbacks yet.
-6. **Speed**: lifted code runs ~1–3.5× native ([research/daisy-speed.md](research/daisy-speed.md): flags are lazy,
+6. **Speed**: lifted code runs ~1–3× native ([research/daisy-speed.md](research/daisy-speed.md): flags are lazy,
    registers stay in wasm locals across guest memory accesses, long loops reach V8's optimizing compiler). Stockfish
-   19 is 3.5× native, and its NNUE loads miss where they hit natively, for a reason not found yet. Next: that,
-   registers as locals with a store and reload around calls out, cheaper guest calls, AVX2 paths (the virtual CPU
+   19 is 2.8× native (its search 3.4×, its NNUE 2–2.5×). Next: registers as locals with a store and reload around
+   calls out, cheaper guest calls, AVX2 paths (the virtual CPU
    reports up to SSE4.2 and POPCNT, no AVX), wasm64 only when needed.
 
 Done since the first version of this list: D3D12.X (Doom, XCL's checks), GameInput readings (keyboard and

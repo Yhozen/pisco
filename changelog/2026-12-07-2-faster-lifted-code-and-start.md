@@ -2,10 +2,13 @@
 title: Faster lifted code, and a faster start in Node
 ---
 Lifted programs got faster, measured against another project that rewrites Windows programs for the Mac (DAISY).
-On one Xeon, against the previous release: Stockfish 19's `bench` from about 150,000 to about 200,000 nodes a
-second, a 64-bit benchmark from about 1.29 s to 0.82 s (1.02 s to 0.67 s without its `qsort`; 0.46 s native), and a
-console program's whole run in Node from about 0.16 s to 0.09 s. DAISY is still faster on an M1 by our estimate ([research](https://github.com/Yhozen/pisco/blob/main/docs/research/daisy-speed.md)).
+On one Xeon, against the previous release: Stockfish 19's `bench` from about 150,000 to about 250,000 nodes a
+second (about 700,000 native), a 64-bit benchmark from about 1.29 s to 0.79 s (1.02 s to 0.66 s without its `qsort`;
+0.46 s native), and a console program's whole run in Node from about 0.16 s to 0.09 s. DAISY is still faster on an M1 by our estimate ([research](https://github.com/Yhozen/pisco/blob/main/docs/research/daisy-speed.md)).
 
+- **A lifting bug fixed**: SSE4.1's `pextrw` with a memory operand wrote AL instead of memory. Stockfish's NNUE
+  never saw its accumulators as computed and computed them again, and a clang build of Stockfish played wrong moves.
+- **XMM registers stay in wasm locals in loops**: a register-to-register move was a `memcpy`, which kept them in memory.
 - **Lazy flags**: a compare and the jump after it are one C comparison of the compare's operands.
 - **Registers stay in wasm locals** across guest loads and stores: lifted code addresses guest memory from a symbol
   of its own, so the compiler knows a guest access never writes the registers.

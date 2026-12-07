@@ -61,6 +61,8 @@ three apply to lifted C compiled to wasm.
 | The app's exit reaches the main thread through a flag in shared memory (`Atomics.waitAsync`), not a `BroadcastChannel`; Node took about 50 ms more to end a process whose blocked worker had one open | `web/run-node.mjs` | con64 0.157 s to 0.088 s |
 | `net-node.mjs` and `lift.mjs` imported only when used | `web/run-node.mjs` | under 2 ms |
 | `fnstenv`, `fldenv`, `fsave`, `frstor` and `fcmov` in 64-bit code too (MinGW's `fesetenv` uses `fnstenv`) | `crates/lifter` | correctness |
+| A lifting bug fixed: `pextrw $k, %xmm, m16` (SSE4.1's memory form) was lifted as a write to a register that is not there, so into AL, and memory kept its old value. Stockfish stores the two "computed" flags of its NNUE accumulator with it: they were never set, and it computed every accumulator again from its last computed ancestor. The same bug made the clang-built Stockfish play wrong moves (section 6). An operand that is not a register, given to the code that reads or writes one, now makes the instruction a stop | `crates/lifter`, `fixtures/sse41` | Stockfish about 190,000 to about 243,000 nodes/s |
+| XMM register moves (`movaps`, `movdqa`, `movups` and the others) copy one vector type, not the union of them: clang copied the union with a `memcpy`, and a `memcpy` of `c->x` kept the register in memory through a loop. Stockfish's forward pass stored eight registers and loaded them back on each turn of its inner loop; now they are wasm locals stored at the loop's exits | `crates/lifter` | Stockfish's forward pass 2.8 s to 2.0 s |
 
 ## 4. Measured here
 
@@ -70,10 +72,13 @@ the same source built with clang -O2 for Linux.
 
 | Program | PISCO base | PISCO now | Native here |
 |---|---|---|---|
-| Stockfish 19 bench, nodes/s | 143,839 to 154,497 | 195,638 to 206,115 | 693,094 to 732,096 (the same exe's SSE4.1 build) |
-| bench64, s | 1.271, 1.305 | 0.819, 0.820 | 0.507, 0.510 |
-| bench64n, s | 0.972, 1.065 | 0.672, 0.674 | 0.458, 0.459 |
-| con64 (start-up), s | 0.157 to 0.166 | 0.088 to 0.093 | |
+| Stockfish 19 bench, nodes/s | 143,839 to 154,497 | 241,928 to 257,119 | 668,785 to 732,096 (the same exe's SSE4.1 build) |
+| bench64, s | 1.271, 1.305 | 0.792 | 0.507, 0.510 |
+| bench64n, s | 0.972, 1.065 | 0.659 | 0.458, 0.459 |
+| con64 (start-up), s | 0.157 to 0.166 | 0.088 | |
+
+"PISCO now" for bench64, bench64n and con64 is one set of 7 runs (median); for Stockfish, three runs on two
+builds of the same lifter. Before the `pextrw` fix the same branch did 195,638 to 206,115 nodes/s.
 
 Stockfish's universal exe chooses its build by CPUID, and under Wine on this Xeon it takes the AVX-512 one (950,499
 nodes/s). For a like-for-like native number we ran a copy whose CPU check never sees OSXSAVE (one immediate in
@@ -85,13 +90,16 @@ Where the time goes now:
 - **bench64n**: the benchmark's own function runs at native speed (V8's code for the CRC loop is the x86 compiler's
   instruction for instruction). What is left is `fib` (about 0.11 s against 0.04 s native: a wasm call for each
   guest call), Node's start (about 25 ms) and a worker's start (about 35 ms).
-- **Stockfish**: 3.5 times native. The same functions are hot as natively, in the same shares: the NNUE update
-  (`f_101e08f0`, 30%) and forward pass (`f_101da430`, 20%) are 4.1 times their native time, the search about 2.5
-  times. The NNUE update's inner loop is the native one, instruction for instruction, plus one `lea` a load, and a
-  copy of it on random rows of an 89 MB table runs at 1.15 to 1.5 times native when lifted (`gw`, below). Under
-  PISCO its loads miss where natively they hit: 7.4 ns a row against 1.8 ns. We have not found why. Tried and
-  ruled out: huge pages for the wasm memory, Stockfish's prefetches (natively `-DNO_PREFETCH` changes nothing),
-  another thread on the core, V8's garbage collector, the size of V8's code (838 KB of optimized code in all).
+- **Stockfish**: 2.8 times native (9.9 s against about 3.5 s). Sampled by function, natively and under PISCO:
+  the NNUE update (`f_101e08f0`) is 2.0 times its native time, the forward pass (`f_101da430`) 2.5 times, the search
+  (`p_101e1040`, a part of one function) 3.4 times. Before the `pextrw` fix the update took twice the work: under
+  PISCO its loads missed where natively they hit (7.4 ns a row against 1.8 ns), because it recomputed accumulators
+  whose rows natively were never read again. A copy of its inner loop runs at 1.15 to 1.5 times native when lifted
+  (`gw`, below). The forward pass's `pmaddubsw` is six wasm instructions where the CPU has one (no relaxed SIMD:
+  WebKit has none).
+- **Start-up**: of con64's 0.088 s, Node's own start is 0.025 s and a worker's about 0.035 s (an empty worker,
+  whatever its options). The app runs in a worker for its stack (64 MB; Node's main thread has under 1 MB) and so
+  that an exit from any thread ends the process.
 
 ## 5. Where PISCO stands against DAISY
 
@@ -100,11 +108,11 @@ and 194,602 there; bench64 about 1.29 s and 1.513 s; bench64n about 1.02 s and 1
 
 | Program | DAISY on the M1 | PISCO now, estimated for the M1 | |
 |---|---|---|---|
-| Stockfish | 638,362 nodes/s | about 260,000 | DAISY 2.4 times faster |
-| bench64 | 0.937 s (x86-64 output) | about 0.96 s | about level |
-| bench64n | 0.650 s (arm64 output) | about 0.82 s | DAISY 1.25 times faster |
+| Stockfish | 638,362 nodes/s | about 325,000 | DAISY 2.0 times faster |
+| bench64 | 0.937 s (x86-64 output) | about 0.93 s | level, within what the estimate can tell |
+| bench64n | 0.650 s (arm64 output) | about 0.80 s | DAISY 1.24 times faster |
 
-So PISCO is not yet faster than DAISY in any of the three, though bench64 is close. Each of these is an estimate
+So PISCO is not yet faster than DAISY on Stockfish or bench64n; bench64 is level. Each of these is an estimate
 until the commands below are run.
 
 For bench64n DAISY's arm64 output beats a native arm64 build (0.650 s against 0.733 s), and here PISCO's version of
@@ -112,19 +120,23 @@ the hot loop already equals the x86 compiler's. What separates them is a call pe
 and a worker; both are about the host, not the lifted code.
 
 For Stockfish DAISY's x86-64 output is the program's own code under Rosetta. PISCO's ceiling is V8's code for the
-same instructions: about 1.2 to 1.5 times native in our copies of the hot loops, 3.5 times in the real program.
+same instructions: about 1.2 to 1.5 times native in our copies of the hot loops, 2.8 times in the real program.
+Rosetta runs x86 code at a large part of native speed, so PISCO would have to run Stockfish at about native speed
+to pass DAISY's x86-64 output; we do not see a way to that in wasm SIMD.
 
 ## 6. Next
 
-1. Find why Stockfish's NNUE rows miss under PISCO (section 4). A cache simulator on a short run (depth 6), or V8
-   with `--perf-basic-prof` on a machine with hardware counters.
-2. Guest registers as locals in a function, with an explicit store and reload around calls out (DAISY's way):
-   clang now keeps them in locals but still stores each change to `c->x` in blocks that end in a valve or an exit
-   (seen in the NNUE update).
-3. Calls: pass the stack pointer and the registers a callee reads as wasm parameters; `fib` is 2.7 times native.
+1. Guest registers as locals in a function, with an explicit store and reload around calls out (DAISY's way):
+   clang now keeps them in locals in loops, but a call stores and reloads every register the function changed.
+2. Calls: pass the stack pointer and the registers a callee reads as wasm parameters; `fib` is 2.7 times native.
+3. Stockfish's search is 3.4 times native, more than its NNUE: look at it as at the forward pass (its V8 code,
+   then the C).
 4. Start-up: a worker's start (about 35 ms) is the largest part now.
-5. A bug found on the way: Stockfish 19 built with llvm-mingw's clang plays wrong moves under PISCO (`a2a4` from the
-   start position; 1,436,324 nodes instead of 2,497,913) with the base lifter too. The g++ build is right.
+5. Fixed on the way: Stockfish 19 built with llvm-mingw's clang played wrong moves under PISCO (`a2a4` from the
+   start position; 1,436,324 nodes instead of 2,497,913). It was the `pextrw` bug (section 3): the clang build stores
+   twelve words with it. It now searches 2,497,913 nodes.
+6. `tests/run.sh avx` does not build `fixtures/avx` on this machine: its gcc (11.5) leaves `_andn_u64` undefined at link time. Its
+   second half, `fixtures/sse41`, was run by hand and passes.
 
 ## 7. On the M1
 
