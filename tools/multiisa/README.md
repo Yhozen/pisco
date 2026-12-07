@@ -242,6 +242,26 @@ Doom timedemo (Freedoom DEMO1, 7117 tics, no drawing; every engine ends on the s
 rv2c's riscv64 Doom, inside the guest in a tab's worker, runs about 1.4x as fast as qemu-user's riscv64
 (native TCG) on the host (1,092 vs 788 at best).
 
+## Compared with the ClairLabs video
+
+What the reference video (45 s, posted 2026-12-06) shows: "Silica arch/wasm Linux v7.3.7" in a browser tab
+(xterm.js), "wusr.wasm · rv64 + a64 + x64 Sv48", a status bar with "Boot: 28.7 ms" and "Tier 1 JIT
+(hot=32)", a riscv64 init, `file` naming x86-64, AArch64 and RISC-V ELFs, and each one printing `uname` and
+a sum over 1..200000: riscv64 1.0 ms, aarch64 27.1 ms, x86_64 615.7 ms.
+
+| | ClairLabs video | this demo |
+|---|---|---|
+| start | "Boot: 28.7 ms" (what it spans is not shown) | snapshot restore → shell prompt 57–83 ms, page load → prompt 293–406 ms, cold boot → prompt 194–246 ms (all measured, 7 runs) |
+| ISAs in one kernel | riscv64, aarch64, x86_64 | x86_64, aarch64, riscv64, each with interpreter + JIT; plus x86_64 (pisco) and riscv64 (rv2c) translated ahead of time to wasm |
+| speed across ISAs | x86_64 ~600x slower than riscv64 on a small loop | CoreMark JIT 1.8–4.0k it/s on all three; AOT 15.6–19k it/s (52–64 % of native) |
+| programs | small test programs | busybox, file, CoreMark, Doom on five engines at once, cross-ISA pipes and files |
+| more | – | fork of the running machine into two more kernels (snapshot 64–75 ms) with all five Dooms going on; differential checks (CRCs, Doom's last-picture hash) against native and qemu-user |
+
+Where the video is ahead: its boot number is lower than our restore and much lower than our cold boot
+(a restore here spends ~13 ms decoding the snapshot, ~13 ms in the kernel's own data-segment init and a
+memory copy before the prompt), and it is one wasm kernel image with its CPUs inside, while here the AOT
+programs run as separate wasm modules beside the guest.
+
 ## Licences
 
 pisco code here, rv2c included: GPL-2.0-or-later. unkernel patches: the kernel patch is GPL-2.0-only (Linux); kwemu
