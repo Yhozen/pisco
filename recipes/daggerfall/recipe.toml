@@ -20,7 +20,10 @@ id = "folder"
 kind = "folder"
 file = "DAGGER"
 unpinned = "Steam's DAGGER folder, which holds the player's saved games and settings as well as the game"
-where = "Steam, app 1812390 (free): .../steamapps/common/The Elder Scrolls II Daggerfall/DF/DAGGER (pisco build --input folder=<that folder>)"
+where = "Steam, app 1812390 (free): DF/DAGGER in the game's folder under steamapps/common. pisco finds it in Steam's libraries itself (pisco steam), or is told: --input folder=<that folder>"
+# Steam's app, and its one depot as of 2022-06 (build 8808522; api.steamcmd.net, 2026-12-06). The manifest is the version
+# download_depot fetches where Steam does not install the game (a Mac); the path was not checked against Steam's own copy
+steam = { app = 1812390, depot = 1812391, manifest = "3944349210736834596", path = "DF/DAGGER" }
 
 [[extract]]
 kind = "folder"

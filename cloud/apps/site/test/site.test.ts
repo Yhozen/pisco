@@ -192,6 +192,65 @@ ${["doom", "fastfetch", "cowsay", "tag"].map(row).join("\n")}
   );
 });
 
+layer(environment)("the store", (it) => {
+  const store = new Map([
+    ["store/index.html", text("<!doctype html><title>PISCO: run anything, anywhere</title><p>home</p>")],
+    ["store/apps.html", text("<!doctype html><title>PISCO: apps</title><p>apps</p>")],
+    ["store/apps/doom.html", text("<!doctype html><title>PISCO: Doom</title><p>doom</p>")],
+    ["store/404.html", text("<!doctype html><title>PISCO: not here</title><p>not here</p>")],
+    ["store/assets/index-1a2b.js", text("console.log(1)")],
+    ["catalogue/index.html", text("<!doctype html><title>PISCO: the catalogue</title>")],
+  ]);
+
+  it.effect("serves its pages at their addresses, and its 404 page for an address with no file", () =>
+    Effect.gen(function* () {
+      const { url } = yield* LocalSite;
+      yield* putTree(yield* writeTree(store));
+
+      for (const [address, words] of [
+        ["/", "home"],
+        ["/apps", "apps"],
+        ["/apps/doom", "doom"],
+      ] as const) {
+        const page = yield* rawGet(`${url}${address}`, { "Accept-Encoding": "identity" });
+
+        assert.strictEqual(page.status, 200, address);
+        assert.include(page.body.toString("utf8"), `<p>${words}</p>`, address);
+        assert.strictEqual(page.headers["cache-control"], "no-cache", address);
+        assert.strictEqual(page.headers["cross-origin-embedder-policy"], "require-corp", address);
+      }
+
+      const script = yield* rawGet(`${url}/assets/index-1a2b.js`);
+
+      assert.strictEqual(script.headers["content-type"], "text/javascript; charset=utf-8");
+      assert.strictEqual(script.headers["cache-control"], "public, max-age=31536000, immutable");
+
+      for (const address of ["/apps/quake", "/store/index.html", "/nowhere/at/all"]) {
+        const missing = yield* rawGet(`${url}${address}`);
+
+        assert.strictEqual(missing.status, 404, address);
+        assert.include(missing.body.toString("utf8"), "<p>not here</p>", address);
+        assert.strictEqual(missing.headers["cross-origin-opener-policy"], "same-origin", address);
+      }
+
+      const head = yield* rawGet(`${url}/apps/quake`, {}, "HEAD");
+
+      assert.strictEqual(head.status, 404);
+      assert.strictEqual(head.body.byteLength, 0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("leaves the bucket's roots, the catalogue's page and the Worker's own files as they were", () =>
+    Effect.gen(function* () {
+      const { url } = yield* LocalSite;
+
+      assert.strictEqual((yield* rawGet(`${url}/images/nope/9.9.9/index.json`)).body.toString("utf8"), "Not found");
+      assert.include((yield* rawGet(`${url}/catalogue/`)).body.toString("utf8"), "PISCO: the catalogue");
+      yield* logoIsServed(url);
+    }),
+  );
+});
+
 describe("the smoke test's file", () => {
   it("compresses well and is the same every time", () => {
     assert.match(smokeKey(), /^files\/sha256\/[0-9a-f]{64}$/);
