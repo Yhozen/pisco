@@ -32,6 +32,9 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |
 | desire | windows-x64 | plays | Wine | `desireplay`, `desire` |
+| ez-mesh-render | windows-x64 | builds | Wine | none yet |
+| ez-asteroids | windows-x64 | builds | Wine | none yet |
+| ez-testing-chambers | windows-x64 | builds | Wine | none yet |
 | stockfish | windows-x64 | starts (its bench: the nodes its release publishes) | its release's published bench | `stockfish`, `node` |
 | doom | xbox-series | plays (its timedemo, frame by frame; its controls, by what the game does) | the same Doom built natively | `doom`, `doominput`, `images` |
 | linux-hello | linux-x64 | starts | this Linux | `linux`, `images` |
@@ -142,6 +145,11 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   Played in Node on the virtual clock with the keyboard (D3): logo, GAME OVER, the goal, with Wine's apps and
   Direct3D 12 methods; in headless Chrome its still screens are within 0.3 of 255 of Wine's (D4). Next: played
   by hand in a desktop browser on a real GPU.
+- **ezEngine 26.9** ([ezengine.md](ezengine.md)), the reference engine before Skyrim: its release's samples on
+  Direct3D 11. Census and oracle done (EZ0): MeshRenderSample is 4.7 million lifted instructions and needs 211
+  functions the base does not answer, `D3D11CreateDevice` among them; under Wine on llvmpipe the samples draw on
+  Direct3D 11 from the release's precompiled shaders. Next: EZ1 (started in Node), with Direct3D 11 (DX) and DXBC
+  shaders (SH) beside it.
 
 ## Windows x86
 
