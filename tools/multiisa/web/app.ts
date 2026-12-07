@@ -362,5 +362,20 @@ if (auto === "demo") await demo();
 if (auto === "bench") await bench();
 if (auto === "doom") await doom(Number(params.get("secs") ?? 0));
 if (auto === "race") await race();
+// ?auto=film: the short recording (demo.mp4): a taste of the shell, Doom x4, then the fork.
+async function film() {
+	lock(true);
+	const t = timings["restore start → shell prompt"] as number | undefined;
+	await type("", false); // the shell redraws its line for the terminal's size first
+	await narrate(t ? `restored from a snapshot: shell prompt ${t.toFixed(0)} ms after the restore started` : "booted");
+	await type("for a in x86_64 aarch64 riscv64; do isa-$a; done");
+	await type("seq 3 | isa-x86_64 filter | isa-aarch64 filter | isa-riscv64 filter");
+	lock(false);
+	await doom();
+	await sleep(7000);
+	await fork();
+	await sleep(9000);
+}
+if (auto === "film") await film();
 if (auto === "fork") { await doom(); await sleep(4000); await fork(); await sleep(Number(params.get("after") ?? 8) * 1000); }
 if (auto) timings.autoDone = "yes";
