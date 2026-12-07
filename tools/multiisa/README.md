@@ -9,7 +9,9 @@ riscv64 and aarch64 (see below).
 
 > rv2c (`tools/multiisa/rv2c/`) and a2c (`tools/multiisa/a2c/`) are separate demo translators, **not**
 > front ends of pisco's lifter (`crates/lifter` handles x86-64 only: it checks EM_X86_64). They follow the
-> lifter's idea (machine code → C → clang → wasm) but share no code with it.
+> lifter's idea (machine code → C → clang → wasm) but share no code with it. `FRONTENDS.md` designs making
+> them front ends of the lifter (shared back end and Linux runtime); only its first step is done (the lifter's
+> ISA-independent C passes moved into `crates/lifter/src/backend.rs`, output byte-identical).
 
 What the page does:
 
