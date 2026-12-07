@@ -100,6 +100,13 @@ Where the time goes now:
 - **Start-up**: of con64's 0.088 s, Node's own start is 0.025 s and a worker's about 0.035 s (an empty worker,
   whatever its options). The app runs in a worker for its stack (64 MB; Node's main thread has under 1 MB) and so
   that an exit from any thread ends the process.
+  Timed inside one run: the main thread is ready at 32 ms, its worker's module runs 40 ms after it is started (an
+  empty worker: 33 ms; the host's imports in it: 4 ms), the app takes 5 ms, and the process ends 6 ms after its
+  exit (`process.reallyExit` is no faster). Starting the worker before the main thread's imports and compile would
+  overlap about 10 ms of it.
+- **bench64n by function**: `bench` itself takes about 0.38 s under PISCO against 0.42 s natively; `fib` 0.12 s
+  against 0.04 s. V8 inlines `fib`'s recursion; what is left is about 20 memory accesses a call to the registers in
+  `c` and the guest stack, where the native code has about 6.
 
 ## 5. Where PISCO stands against DAISY
 
