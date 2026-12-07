@@ -6,7 +6,7 @@ typedef unsigned int u32;
 __declspec(dllimport) void *__stdcall GetStdHandle(u32);
 __declspec(dllimport) int __stdcall WriteFile(void *, const void *, u32, u32 *, void *);
 __declspec(dllimport) void __stdcall ExitProcess(u32);
-int sw1(int), sw2(int), sw3(int), sw4(int), sw5(int);
+int sw1(int), sw2(int), sw3(int), sw4(int), sw5(int), sw6(int), sw7(int), sw8(int), sw9(int);
 
 // the index tables of switch.S, by the formulas they were written from
 static int ref1(int x) { int i = x - 2; if (i < 0 || i > 47) return -1; int k = (i * 5 + 1) % 6; return k < 5 ? 100 + k : -1; }
@@ -14,6 +14,10 @@ static int ref2(int x) { if (x < 0 || x > 299) return -1; int k = (x * x + 3) % 
 static int ref3(int x) { if (x < 0 || x > 20) return -1; return 300 + (x * 3) % 5; }
 static int ref4(int x) { return x < 0 || x > 7 ? -1 : 400 + x; }
 static int ref5(int x) { if (x == 1000) return 503; int i = x - 100; return i < 0 || i > 9 ? -1 : 500 + i; }
+static int ref6(int x) { static const int t[10] = { 600, 601, 602, 603, 604, -1, 601, 600, 603, 602 }; return (unsigned)x > 9 ? -1 : t[x]; }
+static int ref8(int x) { if (x == 1000) return -2; return (unsigned)x > 0x30 ? -1 : 800 + (x * 3) % 5; }
+static int ref9(int x) { return (unsigned)x > 4 ? -1 : 900 + x; }
+static int ref7(int x) { if (x == 300) return 799; return (unsigned)x > 40 ? -1 : 700 + (x * 7) % 4; }
 
 static void out(const char *s) { u32 n = 0, w; while (s[n]) n++; WriteFile(GetStdHandle((u32)-11), s, n, &w, 0); }
 static u32 check(const char *name, int (*f)(int), int (*ref)(int)) {
@@ -30,5 +34,9 @@ void start(void) {
     bad += check("index table by a lea of it, ja before movsxd", sw3, ref3);
     bad += check("table in a chunk of its own, its compare in the function's first chunk", sw4, ref4);
     bad += check("compare on a path decoded after the jump (zlib's inflate)", sw5, ref5);
+    bad += check("jump in a cold chunk chained to its function, a case back in the function (d3dcompiler_47)", sw6, ref6);
+    bad += check("index table bounded through a copy, far above (d3dcompiler_47's binary search)", sw7, ref7);
+    bad += check("index table reached by a branch, another path's compare above it (d3dcompiler_47 at 0x40d59)", sw8, ref8);
+    bad += check("two switches, each with its own lea of the image base: their cases kept apart", sw9, ref9);
     ExitProcess(bad);
 }
