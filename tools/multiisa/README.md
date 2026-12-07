@@ -13,7 +13,7 @@ riscv64 and aarch64 (see below).
 
 What the page does:
 
-- **Instant start**: restores a booted guest from a snapshot (22.9 MiB, 256 MiB guest) to a shell that
+- **Instant start**: restores a booted guest from a snapshot (23.0 MiB, 256 MiB guest) to a shell that
   answers, and times every step (kernel fetch + compile, snapshot fetch, decode, restore, prompt).
   `?cold=1` boots the same kernel and initramfs from scratch instead, timed the same way.
 - **Three ISAs in one running kernel, chosen per binary**: the kernel's ELF loader picks the kwemu front
@@ -372,7 +372,7 @@ a sum over 1..200000: riscv64 1.0 ms, aarch64 27.1 ms, x86_64 615.7 ms.
 | ISAs in one kernel | riscv64, aarch64, x86_64 | x86_64, aarch64, riscv64, each with interpreter + JIT, and each also translated ahead of time to wasm (x86_64 by pisco, aarch64 by a2c, riscv64 by rv2c) |
 | sum(1..200000) loop | riscv64 1.0 ms, aarch64 27.1 ms, x86_64 615.7 ms (their program and compiler flags are not shown) | `isa sum` (guest/isa.c: a plain loop, -O2, kept from being folded), Chrome, 02:43: riscv64 1.01 ms, aarch64 10.7 ms, x86_64 9.5 ms on the first run (JIT compile included); 0.12 / 0.11 / 0.31 ms on the second (JIT cache). Node, interpreter only (jit: false): 1.7 / 2.2 / 5.7–6.3 ms. Native x86_64 on this host: 0.05 ms |
 | speed across ISAs | x86_64 ~600x slower than riscv64 on a small loop | CoreMark JIT 1.8–4.0k it/s on all three; AOT 15.6–19k it/s on all three (52–64 % of native) |
-| programs | small test programs | busybox, file, CoreMark, Doom on six engines at once (three ISAs × JIT and AOT), cross-ISA pipes and files |
+| programs | small test programs | busybox, file, CoreMark, Doom on six engines at once (three ISAs × JIT and AOT), cross-ISA pipes and files; the race of the six timedemos, 05:11: AOT riscv64 1,004, x86-64 981, aarch64 965 fps, JIT 114 / 109 / 94 |
 | more | – | fork of the running machine into two more kernels (snapshot 55–77 ms) with all six Dooms going on; differential checks (CRCs, Doom's last-picture hash) against native and qemu-user, and a2c checked instruction by instruction against Unicorn |
 
 Where the video is ahead: its boot number is lower than our first restore (our warm restore, median 30.0
