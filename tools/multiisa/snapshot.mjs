@@ -18,9 +18,25 @@ function waitFor(vm, re) {
 	return new Promise((resolve) => vm.onOutput((b) => { buf += new TextDecoder().decode(b); if (re.test(buf)) resolve(performance.now()); }));
 }
 
+// Answer the shell's cursor-position queries (ESC [ 6 n) as a terminal does (the page's xterm.js does too):
+// busybox's line editor asks after each prompt and, when the next line is entered, waits 20 ms for an answer
+// that never came here. Unanswered at snapshot time, that wait was in every restore's first command.
+function answerCursorQueries(vm) {
+	let line = "";
+	vm.onOutput((b) => {
+		const t = new TextDecoder().decode(b);
+		for (const part of t.split(/(\x1b\[[0-9;?]*[A-Za-z])/)) {
+			if (part === "\x1b[6n") vm.write(`\x1b[1;${[...line].length + 1}R`);
+			else if (/^\x1b\[[0-9;]*[HJ]$/.test(part)) line = "";
+			else if (!part.startsWith("\x1b")) { const k = Math.max(part.lastIndexOf("\n"), part.lastIndexOf("\r")); line = k >= 0 ? part.slice(k + 1) : line + part; }
+		}
+	});
+}
+
 // cold boot
 let t0 = performance.now();
 const vm = await createKernel({ ...opts, initrd: readFileSync(initrdPath) });
+answerCursorQueries(vm);
 const prompt = waitFor(vm, /base.*~ # $/);
 const tPrompt = await prompt;
 console.log(`cold boot: createKernel -> prompt ${(tPrompt - t0).toFixed(1)} ms`);
@@ -33,9 +49,10 @@ console.log(`snapshot: ${(bytes.byteLength / 1048576).toFixed(2)} MiB -> ${out}`
 // restore
 for (let i = 0; i < 3; i++) {
 	t0 = performance.now();
-	const snap = decodeSnapshot(new Uint8Array(readFileSync(out)));
+	const snap = decodeSnapshot(new Uint8Array(readFileSync(out)), { forRestore: true });
 	const t1 = performance.now();
 	const vm2 = await createKernel({ ...opts, restore: snap });
+	answerCursorQueries(vm2);
 	const t2 = performance.now();
 	const ready = waitFor(vm2, /restored-42-ok/);
 	vm2.write("echo restored-$((6*7))-ok\n");
