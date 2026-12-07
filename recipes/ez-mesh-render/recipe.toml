@@ -75,6 +75,10 @@ display = "1024x768"
 # the DLLs they import come with them
 load = ["ezRendererDX11.dll", "ezShaderCompilerHLSL.dll"]
 
+[shaders]
+# the release's Direct3D 11 shaders (DXBC, shader model 5.0), translated to WGSL when the image is built
+translate = ['C:\ezEngine\Output\ShaderCache\DX11_SM50']
+
 [dll]
 # Microsoft's HLSL compiler, which ezShaderCompilerHLSL imports: the base answers (shaders come from the cache)
 "d3dcompiler_47.dll" = "builtin"

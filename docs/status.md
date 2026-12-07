@@ -155,8 +155,8 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   views, slices of arrays and cubes as targets, 4-sample multisampling with a real resolve, queries that do not wait
   (occlusion counted), and the context's `Get` methods: two fixtures more, both within 2 levels of Wine's pictures.
   Geometry shaders and deferred contexts answer `E_NOTIMPL`. Its shaders translate to WGSL (SH0): 183 of the 185
-  different ones, the other two geometry shaders. Next: EZ1 (started in Node), and SH1 (the image carries its
-  shaders).
+  different ones, the other two geometry shaders. The image carries them, translated at build time from a recipe's
+  `[shaders] translate` (SH1). Next: EZ1 (started in Node).
 
 ## Windows x86
 

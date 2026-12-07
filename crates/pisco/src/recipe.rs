@@ -83,6 +83,9 @@ pub struct Recipe {
     pub network: bool,
     pub heap_fill: Option<u8>, // [quirks] heap_fill: the byte a heap block the app did not ask to be zeroed holds
     pub shaders: Option<Shaders>,
+    /// [shaders] translate: the app's own shader bytecode (an engine's shader cache), by its place on the drive: each
+    /// file, or every file below each folder, translated to WGSL when the image is built (docs/spec/recipe.md#shaders)
+    pub translate: Vec<String>,
 }
 /// [warmup]: the HLSL an app compiles at run time (D3DCompile), compiled when the image is built: the image is run
 /// once in Node for `frames` frames (with the `session`, if one is given), the sources it logged are compiled with
@@ -162,7 +165,7 @@ pub const KEYS: &[&str] = &["schema", "name", "from", "libraries",
     "extract.kind", "extract.input", "extract.app", "extract.map", "extract.root", "extract.groups", "extract.from", "extract.files", "extract.to",
     "run.exe", "run.display", "run.args", "run.kernel", "run.initrd", "run.cmdline", "run.memory",
     "cpu.features", "dll", "registry", "files", "quirks",
-    "code.entries", "code.base", "code.load", "warmup.frames", "warmup.session", "permissions.network", "hints"];
+    "code.entries", "code.base", "code.load", "warmup.frames", "warmup.session", "shaders.translate", "permissions.network", "hints"];
 /// pisco's own options, [hints.pisco] (docs/spec/recipe.md)
 pub const HINTS: &[&str] = &["split", "opt", "programs", "modules", "lifted"];
 /// The keys of [input.steam] (docs/spec/recipe.md#steam)
@@ -231,7 +234,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
     if !slug(&name) { return Err(format!("{at}: name = \"{name}\": lower-case letters, digits and -")); }
     let from = s(&t, "from").ok_or(format!("{at}: no from (a base, e.g. \"base/windows-x86:1\")"))?;
     let platform = platform_of(&from).to_string();
-    for k in ["about", "run", "cpu", "code", "warmup", "permissions"] { if let Some(x) = table(&t, k)? { only(x, k, &at)?; } }
+    for k in ["about", "run", "cpu", "code", "warmup", "shaders", "permissions"] { if let Some(x) = table(&t, k)? { only(x, k, &at)?; } }
     let about = table(&t, "about")?.cloned().unwrap_or_default();
     if let Some(v) = about.get("revision") { if !matches!(v, Value::Integer(n) if *n >= 1) { return Err(format!("{at}: about.revision: an integer from 1")); } }
     for k in ["display_name", "version", "notes"] { if about.get(k).is_some_and(|v| !v.is_str()) { return Err(format!("{at}: about.{k}: a string")); } }
@@ -374,6 +377,14 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
         shaders: match table(&t, "warmup")? {
             None => None,
             Some(sh) => Some(Shaders { frames: sh.get("frames").and_then(|v| v.as_integer()).filter(|n| *n > 0).ok_or(format!("{at}: [warmup] frames = <frames to run for>"))? as u64, session: s(sh, "session") }),
+        },
+        translate: match table(&t, "shaders")? {
+            None => vec![],
+            Some(sh) => {
+                let v = strs(sh, "translate")?.filter(|v| !v.is_empty()).ok_or(format!("{at}: [shaders] translate = [<a folder or file of the app's>, ...]"))?;
+                for p in &v { drive_path(p).map_err(|e| format!("{at}: shaders.translate: {e}"))?; }
+                v
+            }
         },
         primary, inputs, source, exe, platform, name, from, dir,
     })
