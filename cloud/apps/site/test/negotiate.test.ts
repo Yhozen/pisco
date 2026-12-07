@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { assert, describe, it } from "@effect/vitest";
 import { acceptsGzip, rangeVerdict } from "../src/negotiate.ts";
-import { targetOf } from "../src/paths.ts";
+import { cacheControlOf, pageKeyOf, targetOf } from "../src/paths.ts";
+import { uploadOrder } from "../scripts/objects.ts";
 
 describe("what a request asks for", () => {
   it.each([
@@ -51,5 +52,37 @@ describe("what a request asks for", () => {
       key: "catalogue/index.json",
       cacheControl: "no-cache",
     });
+  });
+});
+
+describe("the store's pages", () => {
+  it.each([
+    ["/", "store/index.html"],
+    ["/apps", "store/apps.html"],
+    ["/apps/doom", "store/apps/doom.html"],
+    ["/assets/index-1a2b.js", "store/assets/index-1a2b.js"],
+    ["/apps/", null],
+    ["/apps/.hidden", null],
+    ["/a//b", null],
+  ])("%s is kept as %s", (pathname, key) => {
+    assert.strictEqual(pageKeyOf(pathname), key);
+  });
+
+  it.each([
+    ["store/assets/index-1a2b.js", "public, max-age=31536000, immutable"],
+    ["store/apps/doom.html", "no-cache"],
+    ["store/index.html", "no-cache"],
+  ])("%s is %s", (key, cacheControl) => {
+    assert.strictEqual(cacheControlOf(key), cacheControl);
+  });
+
+  it("are put after the files they name", () => {
+    const blob = `files/sha256/${"a".repeat(64)}`;
+
+    assert.deepStrictEqual(uploadOrder(["store/index.html", "store/assets/x.js", blob, "catalogue/index.json"]), [
+      [blob],
+      ["store/assets/x.js", "catalogue/index.json"],
+      ["store/index.html"],
+    ]);
   });
 });

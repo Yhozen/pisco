@@ -44,12 +44,15 @@ function entry(r, source, ns, dir) {
     id: i.id, kind: i.kind, file: i.file,
     how: i.pin.built_by ? 'built' : i.url.length ? 'publisher' : 'yours',
     sha256: i.pin.sha256 ?? null, unpinned: i.pin.unpinned ?? null, url: i.url, size: i.size ?? null, where: i.where ?? null,
+    // the Steam app that ships it ([input.steam]): pisco finds it in the person's Steam libraries
+    steam: i.steam ? { app: i.steam.app, depot: i.steam.depot ?? null, manifest: i.steam.manifest ?? null, path: i.steam.path } : null,
   }));
   let needs, install, image = null;
   if (builtBy && !ns && !unpublished[r.name]) { needs = 'pull'; image = `${images}/${r.name}:${version}`; install = `pisco install ${name}`; }
   else if (builtBy) { needs = 'checkout'; install = ns ? null : `pisco install ${name} (in a checkout of the repository)`; }
   else if (inputs.every((i) => i.how !== 'yours')) { needs = 'publisher'; install = `pisco install ${name}`; }
-  else { needs = 'yours'; install = `pisco install ${name} ${inputs.filter((i) => i.how === 'yours').map((i) => `--input ${i.id}=<${i.kind === 'folder' ? 'folder' : i.file}>`).join(' ')}`; }
+  // an input Steam ships is found in the person's Steam libraries: no path to type
+  else { needs = 'yours'; install = [`pisco install ${name}`, ...inputs.filter((i) => i.how === 'yours' && !i.steam).map((i) => `--input ${i.id}=<${i.kind === 'folder' ? 'folder' : i.file}>`)].join(' '); }
   // what a person reads (recipes/<app>/listing.toml): required of an official recipe; a listed source's may have one
   const file = path.join(dir, 'listing.toml');
   const { listing, errors: lerr } = ns && !fs.existsSync(file) ? { listing: null, errors: [] } : readListing(file, inputs);

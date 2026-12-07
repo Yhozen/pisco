@@ -11,7 +11,9 @@ const put = Command.make(
   "put",
   {
     tree: Argument.String("tree").pipe(
-      Argument.withDescription("a folder laid out as the site serves it: images/, files/, play/, media/"),
+      Argument.withDescription(
+        "a folder laid out as the bucket keeps it: images/, files/, play/, media/, catalogue/, measured/, store/",
+      ),
     ),
     bucket: Flag.String("bucket").pipe(Flag.withDescription("the R2 bucket"), Flag.withDefault("pisco-files")),
   },
