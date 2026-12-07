@@ -41,7 +41,8 @@ for step in $steps; do
 		sh "$here/rv2c/build.sh" "$WORK/guest/riscv64/coremark.sym" "$WORK/rv2c/coremark-rv.wasm" 32
 		sh "$here/rv2c/build.sh" "$WORK/doom/riscv64/doom.sym" "$WORK/rv2c/doom-rv.wasm" 96 ;;
 	initrd) GUEST=$WORK/guest UNKERNEL=$uk AOT=$WORK/aot/coremark-x64/app.wasm DOOM=$WORK/doom DOOM_AOT=$WORK/aot/doom-x64/app.wasm \
-		RV2C_CM=$WORK/rv2c/coremark-rv.wasm RV2C_DOOM=$WORK/rv2c/doom-rv.wasm OUT=$WORK/initrd.cpio sh "$here/mkinitrd.sh" ;;
+		RV2C_CM=$WORK/rv2c/coremark-rv.wasm RV2C_DOOM=$WORK/rv2c/doom-rv.wasm DOOM_FILES=$WORK/doom-files OUT=$WORK/initrd.cpio \
+		sh -c 'rm -rf "$DOOM_FILES" && exec sh "$0"' "$here/mkinitrd.sh" ;;
 	snapshot)
 		node "$here/snapshot.mjs" "$uk" "$uk/vendor/build/kernel/vmlinux32.wasm" "$WORK/initrd.cpio" "$WORK/multiisa.snap" 256 | tee "$WORK/snapshot-timings.txt"
 		;;
@@ -51,7 +52,7 @@ for step in $steps; do
 	site)
 		[ -d "$WORK/node_modules/esbuild" ] || (cd "$WORK" && npm init -y >/dev/null && npm i esbuild@0.25.12 playwright-core@1.65.2 @xterm/xterm@6 @xterm/addon-fit@0.11)
 		SITE=$WORK/site UNKERNEL=$uk NODE_MODULES=$WORK/node_modules KERNEL=$uk/vendor/build/kernel/vmlinux32.wasm \
-			INITRD=$WORK/initrd.cpio SNAP=$WORK/multiisa.snap RESULTS=$([ -f "$WORK/results.json" ] && echo "$WORK/results.json" || true) WAD=$WORK/doom/freedoom1.wad sh "$here/web/build.sh"
+			INITRD=$WORK/initrd.cpio SNAP=$WORK/multiisa.snap RESULTS=$([ -f "$WORK/results.json" ] && echo "$WORK/results.json" || true) WAD=$WORK/doom/freedoom1.wad DOOM_FILES=$WORK/doom-files sh "$here/web/build.sh"
 		echo "serve: node $here/web/serve.mjs $WORK/site 8765   (then open http://127.0.0.1:8765/)"
 		;;
 	*) echo "unknown step $step" >&2; exit 2 ;;

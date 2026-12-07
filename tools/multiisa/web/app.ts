@@ -3,7 +3,7 @@
 // The multi-ISA demo page: restore a booted unkernel guest from a snapshot
 // (or boot it cold with ?cold=1), time each step, and drive the shell.
 // ?auto=demo|bench runs that script once the shell answers.
-import { createKernel, decodeSnapshot, serveWasiPrograms, type KernelHandle } from "unkernel-web";
+import { createKernel, decodeSnapshot, MemoryFs, serveWasiPrograms, type KernelHandle } from "unkernel-web";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 
@@ -196,13 +196,23 @@ for (const [i, c] of slots.entries()) {
 	c.fillText("press “Doom ×3 ISAs”", 160, 112);
 }
 let wadMounted: Promise<void> | undefined;
-let wadBytes: Uint8Array | undefined;
+let wadFs: MemoryFs | undefined;
+// /wad: Freedoom and (a build with mkinitrd.sh's DOOM_FILES) Doom's five programs, which the guest links
+// to there: kept out of the initramfs and the snapshot, fetched when Doom first starts.
 function mountWad() {
 	return (wadMounted ??= (async () => {
 		const a = performance.now();
-		const wad = wadBytes = new Uint8Array(await (await fetch("freedoom1.wad")).arrayBuffer());
-		await vm!.mount("/wad", { "freedoom1.wad": wad }, { readOnly: true });
-		timings[`freedoom1.wad fetch + mount (${(wad.byteLength / 1048576).toFixed(1)} MiB)`] = performance.now() - a;
+		const get = async (u: string) => new Uint8Array(await (await fetch(u)).arrayBuffer());
+		const list = await fetch("doom/index.txt").then((r) => r.ok ? r.text() : "", () => "");
+		const names = list.split("\n").filter((n) => n && n !== "index.txt");
+		const [wad, ...progs] = await Promise.all([get("freedoom1.wad"), ...names.map((n) => get(`doom/${n}`))]);
+		const fs = new MemoryFs();
+		fs.writeFile("freedoom1.wad", wad);
+		names.forEach((n, i) => fs.writeFile(n, progs[i], { mode: 0o755 }));
+		await vm!.mount("/wad", fs, { readOnly: true });
+		wadFs = fs;
+		const mib = (wad.byteLength + progs.reduce((s, p) => s + p.byteLength, 0)) / 1048576;
+		timings[`/wad fetch + mount (Freedoom${names.length ? ` + ${names.length} Doom programs` : ""}, ${mib.toFixed(1)} MiB)`] = performance.now() - a;
 	})());
 }
 let painting = false;
@@ -314,7 +324,7 @@ async function fork(n = 2) {
 		const c0 = performance.now();
 		// each copy in a worker of its own (the original runs inline, on this thread)
 		const k = await createKernel({ worker: true, kernel: kernelModule, restore: snap, memoryMiB: MEM, vsock: true, display: DISPLAY, jit: JIT,
-			...(wadBytes ? { mounts: { "/wad": { fs: { "freedoom1.wad": wadBytes }, readOnly: true } } } : {}) });
+			...(wadFs ? { mounts: { "/wad": { fs: wadFs, readOnly: true } } } : {}) });
 		serveWasiPrograms(k.vsock!, { log: (m: string) => console.log(`[clone ${i + 1}] ${m}`) });
 		const ms = performance.now() - c0;
 		// The pisco copy of Doom ran in a worker of the original's: in this copy it is cut off. Stop

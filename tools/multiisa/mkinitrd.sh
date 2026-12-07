@@ -8,8 +8,10 @@
 # doom3, which runs all three at once in slots of /dev/fb0 (the WAD is
 # mounted by the host at /wad: the page fetches Freedoom and vm.mount()s it).
 # RV2C_CM / RV2C_DOOM: the riscv64 CoreMark and doom translated ahead of time by rv2c (plain WASI modules).
+# DOOM_FILES=dir: Doom's five programs (6.5 MiB) go there instead, and the initramfs gets links to them in
+# /wad, where the page mounts them with the WAD when Doom starts (a smaller initramfs and snapshot).
 #   GUEST=dir UNKERNEL=checkout OUT=file.cpio [AOT=app.wasm] [RV2C_CM=m.wasm] [DOOM=dir [DOOM_AOT=app.wasm]
-#   [RV2C_DOOM=m.wasm]] tools/multiisa/mkinitrd.sh
+#   [RV2C_DOOM=m.wasm] [DOOM_FILES=dir]] tools/multiisa/mkinitrd.sh
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 GUEST=${GUEST:?} UNKERNEL=${UNKERNEL:?} OUT=${OUT:?}
@@ -50,20 +52,28 @@ done
 cp "$GUEST/file/file" "$root/usr/bin/file"
 cp "$GUEST/file/magic.mgc" "$root/usr/share/misc/magic.mgc"
 install -m 755 "$here/guest/bench" "$root/usr/bin/bench"
+# doomfile SRC GUEST-PATH NAME: in the initramfs, or with DOOM_FILES as DOOM_FILES/NAME and a link to /wad/NAME
+doomfile() {
+	if [ -n "${DOOM_FILES:-}" ]; then
+		mkdir -p "$DOOM_FILES"; install -m 755 "$1" "$DOOM_FILES/$3"; ln -s "/wad/$3" "$root$2"
+	else
+		install -m 755 "$1" "$root$2"
+	fi
+}
 if [ -n "${DOOM:-}" ]; then
 	for a in x86_64 aarch64 riscv64; do
-		install -m 755 "$DOOM/$a/doom" "$root/opt/multiisa/$a/doom"
+		doomfile "$DOOM/$a/doom" "/opt/multiisa/$a/doom" "doom-$a"
 		ln -s "/opt/multiisa/$a/doom" "$root/usr/bin/doom-$a"
 	done
 	install -m 755 "$here/guest/doom/doom3" "$root/usr/bin/doom3"
 	# DOOM_AOT: the x86-64 doom lifted ahead of time by pisco (from $DOOM/x86_64/doom, the same file).
 	if [ -n "${DOOM_AOT:-}" ] && [ -f "$DOOM_AOT" ]; then
-		install -m 755 "$DOOM_AOT" "$root/opt/multiisa/x86_64/doom.aot.wasm"
+		doomfile "$DOOM_AOT" /opt/multiisa/x86_64/doom.aot.wasm doom.aot.wasm
 		printf '#!/bin/sh\nSW_EXE=/opt/multiisa/x86_64/doom exec /opt/multiisa/x86_64/doom.aot.wasm "$@"\n' > "$root/usr/bin/doom-x86_64-aot"
 		chmod 755 "$root/usr/bin/doom-x86_64-aot"
 	fi
 	if [ -n "${RV2C_DOOM:-}" ] && [ -f "$RV2C_DOOM" ]; then
-		install -m 755 "$RV2C_DOOM" "$root/opt/multiisa/riscv64/doom.rv2c.wasm"
+		doomfile "$RV2C_DOOM" /opt/multiisa/riscv64/doom.rv2c.wasm doom.rv2c.wasm
 		ln -s /opt/multiisa/riscv64/doom.rv2c.wasm "$root/usr/bin/doom-riscv64-aot"
 	fi
 	mkdir -p "$root/usr/share/doc/doomgeneric"
