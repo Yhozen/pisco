@@ -101,9 +101,12 @@ async function restore() {
 	timings["Enter → prompt (ms)"] = tp - tw;
 	mark("restore start → shell prompt", tp - rs, true);
 	mark("page load → shell prompt", tp, true);
+	restored = { mod, snapBytes };
 	const again = Number(params.get("again") ?? 0);
-	if (again > 0) await warmRestores(mod, snapBytes, again);
+	if (again > 0) warmRuns = await warmRestores(mod, snapBytes, again);
 }
+let restored: { mod: WebAssembly.Module; snapBytes: Uint8Array } | undefined;
+let warmRuns: number[] = [];
 
 // ?again=N: N more restores of the same snapshot in this tab, each to its shell prompt, then stopped
 // (the kernel module already compiled, its functions already compiled by V8 on first use): what a restore
@@ -125,6 +128,14 @@ async function warmRestores(mod: WebAssembly.Module, snapBytes: Uint8Array, n: n
 	const sorted = [...runs].sort((a, b) => a - b);
 	mark(`restore again, warm tab (median of ${n})`, sorted[n >> 1], true);
 	timings[`warm restore min (ms)`] = sorted[0];
+	return runs;
+}
+async function again() {
+	if (busy || !vm || !restored) return;
+	lock(true);
+	const runs = await warmRestores(restored.mod, restored.snapBytes, 5);
+	await narrate(`5 more machines restored from the same snapshot in this tab, each to its shell prompt: ${runs.map((r) => r.toFixed(0)).join(" / ")} ms`);
+	lock(false);
 }
 
 async function cold() {
@@ -386,6 +397,7 @@ document.getElementById("doom")!.onclick = () => doom();
 document.getElementById("race")!.onclick = race;
 document.getElementById("demo")!.onclick = demo;
 document.getElementById("bench")!.onclick = bench;
+document.getElementById("again")!.onclick = again;
 document.getElementById("cold")!.onclick = () => { location.search = "?cold=1"; };
 
 async function refs() {
@@ -435,7 +447,7 @@ async function film() {
 	lock(true);
 	const t = timings["restore start → shell prompt"] as number | undefined;
 	await type("", false); // the shell redraws its line for the terminal's size first
-	await narrate(t ? `restored from a snapshot: shell prompt ${t.toFixed(0)} ms after the restore started` : "booted");
+	await narrate(t ? `restored from a snapshot: shell prompt ${t.toFixed(0)} ms after the restore started${warmRuns.length ? `; ${warmRuns.length} more restores in this tab: ${warmRuns.map((r) => r.toFixed(0)).join(" / ")} ms` : ""}` : "booted");
 	await type("seq 3 | isa-x86_64 filter | isa-aarch64 filter | isa-riscv64 filter");
 	sumTimings(await type(SUM), "film");
 	lock(false);
