@@ -27,7 +27,7 @@ void rt_clock_advance_frame(void);   // a frame was presented
 void rt_clock_polled(void);          // the app read the clock: a virtual one moves on after many reads in a row
 HOST("read_file") u32 host_read_file(const char *name, u32 name_len, u64 offset, u64 len, u64 dst); // from the app's folder
 HOST("log") void host_log(const char *text, u32 len);
-HOST("gpu_open") void host_gpu_open(u32 ring);            // the GPU back end starts reading this ring (rt/d3d12_cmd.h)
+HOST("gpu_open") void host_gpu_open(uptr ring);            // the GPU back end starts reading this ring (rt/d3d12_cmd.h)
 
 // ---- the lifted image ----
 extern const unsigned fn_count; extern const u64 fn_addrs[]; extern void (*const fn_ptrs[])(Cpu *);

@@ -23,7 +23,7 @@
 import { startBackend } from '../gpu/backend.js';
 import { fetchImage, Drive, driveName } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
-import { memoryImport, appMemory } from '../memory64.mjs';
+import { memoryImport, appMemory, checkMemory } from '../memory64.mjs';
 const q = new URLSearchParams(location.search);
 const status = document.getElementById('status'), out = document.getElementById('out'), canvas = document.getElementById('screen');
 // the workers' messages to this page: on a channel of its own (two players on one origin do not hear each other)
@@ -563,7 +563,7 @@ async function run(image) {
     console.log(`image: ${image.settings.name} (manifest ${image.digest}${image.driveIndex ? `, drive.json: ${image.driveIndex.entries.length} entries` : ''})`);
   }
   else dir = new URL(q.get('exe'), location.href).href.replace(/[^/]*$/, ''); // the app's folder
-  const memInfo = memoryImport(wasm);
+  const memInfo = image ? checkMemory(image.config, memoryImport(wasm)) : memoryImport(wasm);   // (an image's config says which)
   memory = sharedMemory(1024, memInfo);
   const tids = new Int32Array(new SharedArrayBuffer(4)); tids[0] = 1;
   const argText = nextArgs ?? q.get('args') ?? '';

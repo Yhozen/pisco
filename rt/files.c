@@ -102,7 +102,7 @@ IMP(kernel32, GetFileInformationByHandle) {
   memset((void *)GP(b), 0, 52);
   M32(b) = attrs_of(o); M64(b + 4) = t; M64(b + 12) = t; M64(b + 20) = t; M32(b + 28) = 0x5345524Bu;
   M32(b + 32) = (u32)(size >> 32); M32(b + 36) = (u32)size; M32(b + 40) = 1;
-  M32(b + 48) = o->vf ? (u32)(uptr)o->vf : 0;
+  { u64 id = o->vf ? (u64)(uptr)o->vf : 0; M32(b + 44) = (u32)(id >> 32); M32(b + 48) = (u32)id; }   // the file index: high, low (an address past 4 GiB in wasm64)
   RET(1);
 }
 IMP(kernel32, GetFileInformationByHandleEx) {

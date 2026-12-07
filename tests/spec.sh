@@ -85,6 +85,8 @@ s/^exe = /kernel = /|\[run\] kernel: not a key of windows-x86
 s/"cx8"\]/"cx9"]/|cx9 is not one of
 s/= "builtin"/= "built-in"/|"built-in": one of native, builtin
 s/^split = 16/splitt = 16/|\[hints.pisco\] splitt
+s/^split = 16/width = "wasm64"/|width = "wasm64": for a 64-bit Windows app
+s/^split = 16/width = "wasm16"/|"wasm32" or "wasm64"
 s/^\[hints.pisco\]/[hint.pisco]/|hint is not a key of a recipe
 s/^sha256 = .*/&\nbuilt_by = "x"/|exactly one of sha256
 s/^sha256 = .*/sha256 = "abc"/|64 hex digits

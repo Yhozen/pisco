@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// memory64.exe [--stride=<bytes>|--dense] [--reserve=<GiB>] [<GiB>...]: guest memory past 4 GiB, checked
-// (docs/memory.md). --reserve: a reservation committed in pieces (reserve() below). For each size (default 3.9 4 4.1
-// 5 8 unless --reserve is given; tenths of a GiB), one VirtualAlloc'd region:
+// memory64.exe [--stride=<bytes>|--dense] [--reserve=<GiB>] [--where] [--lowmem] [<GiB>...]: guest memory past 4 GiB, checked
+// (docs/memory.md). --reserve: a reservation committed in pieces (reserve() below). --where: where the heap, malloc,
+// VirtualAlloc and the stacks put things (where() below). For each size (default 3.9 4 4.1 5 8 unless --reserve or
+// --where is given; tenths of a GiB), one VirtualAlloc'd region:
 //   pattern  a word every <stride> bytes (default 1 MiB; --dense: every 8), each a function of its offset, read back
 //   lines    around every 4 GiB offset in the region: bytes, unaligned 8-byte and 16-byte (SSE) stores across it
 //   sse      aligned and unaligned SSE loads and stores, arithmetic and shuffles at the region's top
@@ -265,12 +266,64 @@ static int reserve(int tenths) {
   return 1;
 }
 
+// ---- --where: the addresses the system gives, each written and read back. A high-heap build (docs/memory.md) puts
+// the heap's, malloc's and VirtualAlloc's above 4 GiB; Windows (and Wine) mostly below ----
+static DWORD WINAPI where_thread(void *p) { volatile u64 local = 0x5157; *(u64 *)p = (u64)&local; return (DWORD)(local == 0x5157); }
+static void where(void) {
+  u64 *h = HeapAlloc(GetProcessHeap(), 0, 4096), *m = malloc(100), *c = calloc(1, 3 << 20), *v = VirtualAlloc(0, 65536, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+  u64 *big = VirtualAlloc(0, 64 << 20, MEM_RESERVE, PAGE_NOACCESS), *got = big ? VirtualAlloc(big, 65536, MEM_COMMIT, PAGE_READWRITE) : 0;
+  volatile u64 local = 0; u64 tstack = 0;
+  if (!h || !m || !c || !v || !got) fail("an allocation", 0);
+  else {
+    u64 *all[] = {h, m, c, v, got};
+    for (int i = 0; i < 5; i++) { all[i][0] = 0x1234567890abcdefull ^ i; all[i][1] = (u64)all[i]; }
+    for (int i = 0; i < 5; i++) if (all[i][0] != (0x1234567890abcdefull ^ i) || all[i][1] != (u64)all[i]) fail("an allocation read back", i);
+  }
+  HANDLE t = CreateThread(0, 0, where_thread, &tstack, 0, 0); DWORD code = 0;
+  if (!t || WaitForSingleObject(t, INFINITE) || !GetExitCodeThread(t, &code) || code != 1) fail("a thread's stack", 0);
+  printf("memory64: where: heap, malloc, calloc, VirtualAlloc and a thread's stack written and read\n");
+  printf("addr: HeapAlloc 0x%llx, malloc 0x%llx, calloc 0x%llx, VirtualAlloc 0x%llx, reserved 0x%llx, stack 0x%llx, thread stack 0x%llx\n",
+         (u64)h, (u64)m, (u64)c, (u64)v, (u64)big, (u64)&local, tstack);
+  HeapFree(GetProcessHeap(), 0, h); free(m); free(c); VirtualFree(v, 0, MEM_RELEASE); if (big) VirtualFree(big, 0, MEM_RELEASE);
+}
+
+// ---- --lowmem: what ezFoundation's Dev build does at start (Bruce Dawson's "reserve low memory"): every address
+// below 4 GiB reserved, so that a pointer cut to 32 bits faults. VirtualAlloc(MEM_RESERVE) from 256 MiB down to 1 MiB,
+// then HeapAlloc from 64 KiB down to 16 bytes, each size until a block at or above 4 GiB comes back (given back) ----
+static void lowmem(void) {
+  u64 total = 0, first_high_v = 0, first_high_h = 0; int vallocs = 0, heaps = 0;
+  for (u64 size = 256 << 20; size >= 1 << 20; size /= 2)
+    for (;;) {
+      void *p = VirtualAlloc(0, size, MEM_RESERVE, PAGE_NOACCESS);
+      if (!p) break;
+      if ((u64)p >= 1ull << 32) { if (!first_high_v) first_high_v = (u64)p; VirtualFree(p, 0, MEM_RELEASE); break; }
+      total += size; vallocs++;
+    }
+  for (u64 size = 65536; size >= 16; size /= 2)
+    for (;;) {
+      void *p = HeapAlloc(GetProcessHeap(), 0, size);
+      if (!p) break;
+      if ((u64)p >= 1ull << 32) { if (!first_high_h) first_high_h = (u64)p; HeapFree(GetProcessHeap(), 0, p); break; }
+      total += size; heaps++;
+    }
+  if (!first_high_v) fail("no reservation at or above 4 GiB", 0);
+  if (!first_high_h) fail("no heap block at or above 4 GiB", 0);
+  u64 *v = VirtualAlloc(0, 1 << 20, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE), *h = HeapAlloc(GetProcessHeap(), 0, 4096);
+  if (!v || !h || (u64)v < 1ull << 32 || (u64)h < 1ull << 32) fail("an allocation after the low memory was taken is not past 4 GiB", (u64)v);
+  else { v[0] = 1; h[0] = 2; if (v[0] + h[0] != 3) fail("read back", 0); }
+  printf("memory64: lowmem: the low 4 GiB reserved, then VirtualAlloc and HeapAlloc past 4 GiB\n");
+  printf("addr: lowmem: reserved %llu MB (%d vallocs, %d heap allocs), first above: VirtualAlloc 0x%llx, HeapAlloc 0x%llx; then 0x%llx, 0x%llx\n",
+         total >> 20, vallocs, heaps, first_high_v, first_high_h, (u64)v, (u64)h);
+}
+
 int main(int argc, char **argv) {
   int sizes[32], n = 0, reserved = 0;
   for (int i = 1; i < argc; i++) {
     if (!strncmp(argv[i], "--stride=", 9)) stride = strtoull(argv[i] + 9, 0, 0) & ~7ull;
     else if (!strcmp(argv[i], "--dense")) stride = 8;
     else if (!strncmp(argv[i], "--reserve=", 10)) { reserve((int)(atof(argv[i] + 10) * 10 + 0.5)); reserved = 1; }
+    else if (!strcmp(argv[i], "--where")) { where(); reserved = 1; }
+    else if (!strcmp(argv[i], "--lowmem")) { lowmem(); reserved = 1; }
     else if (n < 32) { double g = atof(argv[i]); sizes[n++] = (int)(g * 10 + 0.5); }
   }
   if (!stride) stride = 8;

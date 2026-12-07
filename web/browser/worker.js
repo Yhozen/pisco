@@ -32,6 +32,7 @@ function run(d, stateLib = null) {
   const u8 = () => new Uint8Array(memory.buffer), dv = () => new DataView(memory.buffer);
   // a wasm64 build (docs/memory.md): its pointers and sizes are 64 bits, in WASI's structures too
   const W = wide ? 8 : 4;
+  const A = wide ? (x) => x : (x) => x >>> 0;   // an address the runtime gives (a ring, a block): past 4 GiB in wasm64
   const getP = (a) => (wide ? Number(dv().getBigUint64(a, true)) : dv().getUint32(a, true));
   const setP = (a, v) => (wide ? dv().setBigUint64(a, BigInt(v), true) : dv().setUint32(a, v, true));
   const dec = new TextDecoder(), enc = new TextEncoder();
@@ -118,12 +119,12 @@ function run(d, stateLib = null) {
     store_read: (i, dst) => { u8().set(store[i].data, dst); },
     store_save: (name, len, data, n) => bus.postMessage({ save: { name: text(name, len), data: new Uint8Array(memory.buffer, data, n).slice() } }),
     store_remove: (name, len) => bus.postMessage({ remove: text(name, len) }),
-    gpu_open: (ring) => bus.postMessage({ gpu: ring >>> 0 }),     // the page runs the GPU back end on this ring
-    audio_open: (ring) => bus.postMessage({ audio: ring >>> 0 }), // and plays this one
+    gpu_open: (ring) => bus.postMessage({ gpu: A(ring) }),     // the page runs the GPU back end on this ring
+    audio_open: (ring) => bus.postMessage({ audio: A(ring) }), // and plays this one
     audio_dump: () => {}, // SW_AUDIO_WAV is Node's: a recording in the browser reads the ring (main.js)
     frame_dump: () => {}, // SW_DUMP_RAW is Node's: an offline render writes presented frames (run-node.mjs)
-    input_open: (block) => bus.postMessage({ input: block >>> 0 }), // and writes the keyboard and gamepad here
-    win32_input_open: (ring) => bus.postMessage({ win32input: ring >>> 0 }), // a desktop title's keyboard and mouse events (rt/windows-x86/input.c)
+    input_open: (block) => bus.postMessage({ input: A(block) }), // and writes the keyboard and gamepad here
+    win32_input_open: (ring) => bus.postMessage({ win32input: A(ring) }), // a desktop title's keyboard and mouse events (rt/windows-x86/input.c)
     console_open: (ring) => bus.postMessage({ console: ring >>> 0 }), // a machine's console (rt/microvm-x64): the page's keys go there
     prof_fn: () => {}, // a training run is Node's (SW_PROFILE)
     android_input_open: (ring) => bus.postMessage({ androidInput: ring >>> 0 }), // the Android process's touches, keys and text (rt/android-x64/host.c)
