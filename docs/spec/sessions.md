@@ -50,6 +50,27 @@ so that a `wait` counts frames and two runs are the same. A host must say which 
 A step that was due more than a second of the app's time before the frame that reaches it (no frame came in that
 time, as when a game loads its world) begins at that frame: a `key` or a `click` then lasts its frames.
 
+With threads, the thread that presents frames is the **frame thread** (the last one that presented). Until the first
+frame every sleep moves the virtual clock at once, whichever thread sleeps. After it, on the Windows platforms:
+
+- A sleep on the frame thread moves the clock at once (a frame limiter). A sleep on another thread does not move it:
+  the thread waits until the clock reaches the time it asked for. A sleep of 0 yields and moves nothing.
+- A wait with a time-out (an object, a condition variable, an address) ends when the clock reaches the time-out, on
+  any thread. Before the first frame it ends after the host's time, as on the host's clock.
+- A wait for a sound device's next period (WASAPI's event) is a sleep to that period: at once on the frame thread,
+  waited for on another thread.
+- A thread that waits or blocks (on an object, a lock, a thread's end, or the clock) is counted. When every thread
+  of the app is counted and the host has no work a thread waits for (a GPU fence), no thread can move the clock: it
+  moves to the earliest time a thread waits for, and again, until a thread goes on. A thread that has slept 0 or
+  read the clock 64 times since the clock last moved counts as waiting until the clock moves again.
+- Reading the clock 64 times in a row moves it on by a millisecond a read only on the frame thread.
+- When the frame thread ends, the first rule holds again until a thread presents a frame.
+- The one case decided by the host's time: the frame thread waits, another thread waits for the clock, and nothing
+  changes for a second of the host's time (a thread spins on memory, or computes without waiting). Then the clock
+  moves to the earliest time a thread waits for. The run's log must say so; that run may differ from the next.
+
+On the other platforms every sleep moves the clock at once, as before the first frame.
+
 ## Levels
 
 What it means for an app to work, from the least to the most:

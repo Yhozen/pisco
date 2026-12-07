@@ -18,13 +18,15 @@ HOST("fault") __attribute__((noreturn)) void host_fault(u32 kind, u64 addr);
 HOST("now_us") double host_now_us(void);
 // The app's clock, in microseconds since 1970: the host's, or with SW_CLOCK=<microseconds a frame> a virtual one
 // that starts at a fixed date and moves by that step when a frame is presented and by the time asked for on Sleep
-// (clock.c). The Win32 time functions of a 32-bit app read it; rt_uptime_us is the same clock since "boot".
+// (clock.c; whose Sleep, with threads: process.c). The Win32 time functions of a 32-bit app read it; rt_uptime_us is the same clock since "boot".
 u64 rt_now_us(void);
 u64 rt_uptime_us(void);
 int rt_clock_virtual(void);
 void rt_clock_advance(u64 us);       // nothing unless the clock is virtual
 void rt_clock_advance_frame(void);   // a frame was presented
 void rt_clock_polled(void);          // the app read the clock: a virtual one moves on after many reads in a row
+void rt_clock_advance_to(u64 us);    // a virtual clock to `us` since it started, unless it is past it
+u64 rt_clock_virtual_us(void);       // the virtual clock since it started
 HOST("read_file") u32 host_read_file(const char *name, u32 name_len, u64 offset, u64 len, u64 dst); // from the app's folder
 HOST("log") void host_log(const char *text, u32 len);
 HOST("gpu_open") void host_gpu_open(uptr ring);            // the GPU back end starts reading this ring (rt/d3d12_cmd.h)
@@ -186,6 +188,28 @@ extern pthread_mutex_t rt_wait_lock;
 extern pthread_cond_t rt_wait_cond;
 void rt_signal(void); // after a change that can satisfy a wait, with rt_wait_lock held
 u32 rt_wait(Cpu *c, u32 n, const u64 *handles, int all, u32 ms);
+// Threads on a virtual clock (process.c; docs/spec/sessions.md, Time). A thread that blocks says so, so that the
+// clock can move to the next sleeper's time when every thread waits. Only with a virtual clock.
+typedef struct ClockWait {
+  struct ClockWait *next;
+  u64 wake;                                    // the virtual time it wakes at (since the clock started), or ~0
+  pthread_mutex_t *m; pthread_cond_t *cv;      // what wakes it: locked and broadcast when the clock reaches `wake`
+  const void *key;                             // what it waits for (rt_clock_release)
+  pthread_t self; int armed, released, spin, blocking;
+} ClockWait;
+#define CLOCK_NEVER (~0ull)
+int rt_clock_threads(void);          // a virtual clock and a frame thread: the rule for threads holds
+int rt_clock_other_thread(void);     // ... and this thread is not the frame thread
+void rt_clock_sleep(u64 us);         // Sleep on a virtual clock
+void rt_clock_spun(void);            // Sleep(0) or SwitchToThread on a virtual clock
+// with *m held (the lock of a condition variable cv that `key`'s wakes broadcast): counted as waiting, block once
+// (until a wake, the clock reaching `wake`, or a slice of the host's time); the caller looks again and loops
+void rt_clock_wait(ClockWait *w, pthread_mutex_t *m, pthread_cond_t *cv, const void *key, u64 wake);
+void rt_clock_blocking(ClockWait *w, const void *key);   // about to block where rt_clock_wait cannot (a mutex)
+int rt_clock_blocked(void);              // some thread is (then rt_clock_release its mutex when it is let go)
+void rt_clock_wait_end(ClockWait *w);    // the wait is over
+void rt_clock_release(const void *key);  // a wake for the threads waiting on `key` (before its broadcast)
+void rt_clock_host_pending(int d);       // work the host will finish (a GPU fence an event waits for): +1, then -1
 
 // ---- imports ----
 typedef void (*ImportFn)(Cpu *c);

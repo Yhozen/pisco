@@ -268,7 +268,7 @@ static int next_message(Cpu *c, u64 m, int remove) {
 IMP(user32, PeekMessageA) { RET(next_message(c, ARG(0), (u32)ARG(4) & 1)); }   // PM_REMOVE
 // GetMessageA waits for a message; FALSE for WM_QUIT
 IMP(user32, GetMessageA) {
-  while (!next_message(c, ARG(0), 1)) { if (rt_clock_virtual()) rt_clock_advance(1000); else { struct timespec t = {0, 1000000}; nanosleep(&t, 0); } }
+  while (!next_message(c, ARG(0), 1)) { if (rt_clock_virtual()) rt_clock_sleep(1000); else { struct timespec t = {0, 1000000}; nanosleep(&t, 0); } }
   RET(M32(ARG(0) + 4) != WM_QUIT);
 }
 IMP(user32, SetTimer) { // (window, id, ms, procedure): the id (a new one for a window of 0)
