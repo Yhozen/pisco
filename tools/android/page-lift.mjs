@@ -48,8 +48,8 @@ function fdeStarts(image) {
 const codeSize = (image) => { const phoff = Number(image.readBigUInt64LE(32)), n = image.readUInt16LE(56); let c = 0; for (let i = 0; i < n; i++) { const p = phoff + 56 * i; if (image.readUInt32LE(p) === 1 && (image.readUInt32LE(p + 4) & 1)) c += Number(image.readBigUInt64LE(p + 32)); } return c; };
 const imageBase = (image) => { const phoff = Number(image.readBigUInt64LE(32)), n = image.readUInt16LE(56); for (let i = 0; i < n; i++) { const p = phoff + 56 * i; if (image.readUInt32LE(p) === 1) return image.readBigUInt64LE(p + 16); } return 0n; };
 
-const WHOLE_MAX = +(process.env.WHOLE_MAX ?? 10000);   // (an oat file with at most this many starts is lifted with all of them)
-const WHOLE_NATIVE = +(process.env.WHOLE_NATIVE ?? 2 << 20);   // (a library with no more code than this is lifted whole)
+const WHOLE_MAX = +(process.env.WHOLE_MAX ?? 25000);   // (an oat file with at most this many starts is lifted with all of them)
+const WHOLE_NATIVE = +(process.env.WHOLE_NATIVE ?? 8 << 20);   // (a library with no more code than this is lifted whole)
 const shas = new Map();   // the first 16 hex digits of an image's key (a module's name) -> the key
 for (const line of fs.readFileSync(liftLog, 'utf8').split('\n')) { const sha = line.split(' ')[0]; if (/^[0-9a-f]{64}$/.test(sha)) shas.set(sha.slice(0, 16), sha); }
 const ran = new Map();    // an image's key -> the addresses of its functions that ran

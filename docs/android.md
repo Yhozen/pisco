@@ -266,11 +266,14 @@ Each Android library is lifted when the machine first meets its code (`web/lift.
     building a message), catch blocks, and a library's callback called through a pointer. Training runs made to
     look like the page's (no network; H.264 only, as headless Chrome decodes) found some (127, then 22), never
     all. `tools/android/page-lift.mjs` now lifts more than what ran: the catch blocks of every method that ran
-    (`code-<hash>.catches`, from oatdump), an oat file of at most 10,000 methods whole (boot.oat, okhttp, the
-    app's), and a library of at most 2 MB of code whole, with every function its unwind table lists
-    (`.eh_frame_hdr`: the lifter, following the code, does not find a function only reached through a pointer).
-    Only boot-framework.oat and three large libraries are still lifted with only what ran. 166 modules, 1,062 MB:
-    about the whole lift's size.
+    (`code-<hash>.catches`, from oatdump), an oat file of at most 25,000 methods whole (all of them: boot.oat,
+    okhttp, boot-framework.oat's 21,220, the app's), and a library of at most 8 MB of code whole, with every
+    function its unwind table lists (`.eh_frame_hdr`: the lifter, following the code, does not find a function
+    only reached through a pointer). Lifting only what ran (344 MB) was enough for Node's runs but not for the
+    page's: each step toward the whole (catch blocks, then the core library's oat files, the small libraries,
+    their unwind tables, the framework, the large libraries) moved the page's stop further, until a run had none.
+    WHOLE_MAX and WHOLE_NATIVE trade size for that. 166 modules, 1,442 MB (lifted whole, the process maps 48 MB
+    of x86 code).
   - A gap ended in a wasm out-of-bounds trap: the notes on it asked the host for the images of the stack's
     values, nesting inside the failed lookup. The notes now only look.
   Measured (from the exported tree, the network through a relay): "android: up" about 5 s after the image
@@ -279,11 +282,13 @@ Each Android library is lifted when the machine first meets its code (`web/lift.
   the channel is HEVC, which headless Chrome on Linux does not decode (Chrome on macOS and Windows uses the
   system's decoder). V8's profiler cannot stop the page's workers while they run wasm or wait (`CPU_PROFILE` in
   tools/run-chrome.mjs gets no profile back).
+  With everything whole and the disk with the app's data emptied: the login screen at 44 s, its username field
+  tapped (`TAPS` in tools/run-chrome.mjs) and typed into; 200 s with no gap.
 
 ## Limits
 
 - Lifted whole, the code is about 15 times its x86 size (linker64's 1.3 MB of code is an 18 MB module): the app's
-  process maps 48 MB of code. The page's modules (only what runs, and what a run cannot foresee) are 1,062 MB.
+  process maps 48 MB of code. The page's modules, nearly all lifted whole, are 1,442 MB.
 - Every run is a fresh device unless `SW_DISK_KEEP` keeps the disk's writes.
 - The first run lifts the 321 libraries the process meets: about 45 minutes of lifting on an 8-core machine, and
   the login screen 40 to 50 minutes after the start. They are kept (`PISCO_LIFT_CACHE`); the next runs lift
@@ -297,6 +302,6 @@ Each Android library is lifted when the machine first meets its code (`web/lift.
 | AR1 | the native oracle: the app's login screen, typed into, its login request answered, in one process on Android's own ART and framework with no Android system under it (`android/`) | done |
 | AR2 | ART on the machine: fixtures/android-hello printed by `dalvikvm` on the lifted Linux, its second thread's line too, and exit 0 | done |
 | AR3 | the app's login screen on the machine, in Node, against the oracle's: the same but for the text cursor's 20 pixels (it blinks). Typed into, its login request answered by the service: the same pixels as the oracle's answer | done |
-| AR4 | the login screen in the page, typed into; only the code that runs lifted | the app's screens in the page from the exported tree, its first frame 14 s after it starts (the disk it runs with has a signed-in account, so the login screen is not shown; typing not checked in the page yet). Only what runs: 344 MB was enough in Node, not in the page, whose runs take paths no training run took; with what a run cannot foresee, 1,062 MB |
+| AR4 | the login screen in the page, typed into; only the code that runs lifted | done for the screen: the login screen in the page from the exported tree (the disk with the app's data emptied), its username field tapped and typed into. Only what runs (344 MB) was enough in Node, not in the page, whose runs take paths no training run took: the modules are nearly all whole, 1,442 MB |
 | AR5 | signed in: the network in the page, the screen after the login | on the machine in Node: signed in, the screens after the login. In the page: signed in through the relay of the computer serving it, a channel chosen and its sound playing (its list not seen: the app goes back to what it played last) |
 | AR6 | its media plays: MediaCodec on WebCodecs, AudioTrack | on the machine in Node, with ART's compiled code: a live HEVC 1080p channel decoded by the host and drawn under the app's window, about 31 new frames a second on the screen, its AAC sound decoded by the host and played in step, the player's clock at real time with none dropped, 10 minutes without a restart. The page: the sound (AAC on WebCodecs) in step with the player's clock; no picture in headless Chrome on Linux, which has no HEVC decoder |
