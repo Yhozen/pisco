@@ -32,8 +32,8 @@ What the page does:
   in every copy: the three emulated ones are guest processes and simply resume; the two AOT ones ran in
   host workers that belong to the original, so the page kills their stubs in each copy and starts them
   again into the same FIFOs, where the copy's drawing relays wait for a new writer (`-kwloop`). Each copy
-  shows its five frame rates (film run 02:19 -03: copy 1 65 / 68 / 69 / 47 / 43 fps, copy 2 71 / 69 / 70 /
-  41 / 33 for x86-64 / AArch64 / RISC-V / x86-64 AOT / RISC-V AOT; attract mode, paced by the game).
+  shows its five frame rates (film run 02:44 -03: copy 1 70 / 70 / 70 / 41 / 72 fps, copy 2 68 / 72 / 69 /
+  43 / 46 for x86-64 / AArch64 / RISC-V / x86-64 AOT / RISC-V AOT; attract mode, paced by the game).
 - **AOT builds in the same shell**: the x86-64 CoreMark and Doom lifted by pisco and the riscv64 ones
   translated by rv2c are guest files (`coremark-x86_64-aot`, `coremark-riscv64-aot`, `doom-*-aot`); the
   guest's binfmt_misc hands them to kwwasi, which runs them on the host's wasm engine (a worker of the
@@ -170,8 +170,8 @@ mount). Restore → prompt went 48.9 → 45.4 ms median; page load → prompt di
 
 (media/timings-final.md is the 02:40 run; media/prev-0231/ the 02:31 one, media/prev-0120/ the 01:2x one.)
 
-Fork of the running machine with five Dooms in it: snapshot 64–75 ms, each copy resumed in a new kernel
-worker in 248–334 ms (film run 02:19: 65.6 ms, 334 / 300 ms).
+Fork of the running machine with five Dooms in it: snapshot 55–77 ms, each copy resumed in a new kernel
+worker in 196–334 ms (film run 02:44: 77.3 ms, 218 / 196 ms; fork run 02:39: 55.1 ms, 206 / 233 ms).
 
 Rebasing unkernel onto Yhozen/unkernel main (PR #2) — before = the same patches on 74c2ebd with its own JS
 and kernel, after = on 4cffbba; Node CLI, interleaved runs:
@@ -278,7 +278,7 @@ a sum over 1..200000: riscv64 1.0 ms, aarch64 27.1 ms, x86_64 615.7 ms.
 | sum(1..200000) loop | riscv64 1.0 ms, aarch64 27.1 ms, x86_64 615.7 ms (their program and compiler flags are not shown) | `isa sum` (guest/isa.c: a plain loop, -O2, kept from being folded), Chrome, 02:43: riscv64 1.01 ms, aarch64 10.7 ms, x86_64 9.5 ms on the first run (JIT compile included); 0.12 / 0.11 / 0.31 ms on the second (JIT cache). Node, interpreter only (jit: false): 1.7 / 2.2 / 5.7–6.3 ms. Native x86_64 on this host: 0.05 ms |
 | speed across ISAs | x86_64 ~600x slower than riscv64 on a small loop | CoreMark JIT 1.8–4.0k it/s on all three; AOT 15.6–19k it/s (52–64 % of native) |
 | programs | small test programs | busybox, file, CoreMark, Doom on five engines at once, cross-ISA pipes and files |
-| more | – | fork of the running machine into two more kernels (snapshot 64–75 ms) with all five Dooms going on; differential checks (CRCs, Doom's last-picture hash) against native and qemu-user |
+| more | – | fork of the running machine into two more kernels (snapshot 55–77 ms) with all five Dooms going on; differential checks (CRCs, Doom's last-picture hash) against native and qemu-user |
 
 Where the video is ahead: its boot number is lower than our restore and much lower than our cold boot
 (a restore here spends ~25 ms instantiating the kernel and copying its 22.6 MiB, then ~10 ms from Enter to
