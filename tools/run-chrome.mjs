@@ -22,6 +22,8 @@
 //   Input.dispatchMouseEvent, Runtime.evaluate, Page.captureScreenshot: <SHOTS>-input-<s>.png, ...) sent that many seconds after the first console line that matches
 //   INPUT_AFTER (a regular expression; default: the first line); INIT_SCRIPT=<js> runs in the page before its own
 //   scripts (Page.addScriptToEvaluateOnNewDocument: a stand-in gamepad, say);
+//   TRACE=<out.json> a Chrome trace with the CPU profile of every thread (the app's workers too), TRACE_AT=<s>,<s>:
+//   from that many seconds after the page is opened, for that many (default 30,10); tools/trace-top.mjs reads it
 //   GPU=host: WebGPU on the machine's own GPU instead of SwiftShader (a Mac's Metal: frames a second as a person gets them)
 //   CHROME_ARGS=<flags> more for Chrome (`--disable-extensions`: a browser whose installed extensions get in the way of
 //   the workers' synchronous requests, which then fail with a NetworkError); CHROME_LOG=1 Chrome's own log on stderr
@@ -72,6 +74,7 @@ let targets;
 for (let i = 0; i < 100 && !targets; i++) { await new Promise((r) => setTimeout(r, 200)); try { targets = await (await fetch(`http://127.0.0.1:${dbg}/json`)).json(); } catch {} }
 const page = targets.find((t) => t.type === 'page');
 const ws = new WebSocket(page.webSocketDebuggerUrl);
+let traceFd = 0, traceN = 0;
 let id = 0, url = '', shotId = 0, exitCode = 0; const timed = new Map(); const send = (method, params = {}) => ws.send(JSON.stringify({ id: ++id, method, params }));
 ws.onmessage = (e) => {
   const m = JSON.parse(e.data);
@@ -84,6 +87,8 @@ ws.onmessage = (e) => {
   }
   if (timed.has(m.id)) { if (m.result?.data) fs.writeFileSync(timed.get(m.id), Buffer.from(m.result.data, 'base64')); timed.delete(m.id); }
   if (shotId && m.id === shotId) { if (m.result?.data) fs.writeFileSync(process.env.SCREENSHOT, Buffer.from(m.result.data, 'base64')); done(exitCode); }
+  if (m.method === 'Tracing.dataCollected') for (const ev of m.params.value) { fs.writeSync(traceFd, (traceN++ ? ',\n' : '') + JSON.stringify(ev)); }
+  if (m.method === 'Tracing.tracingComplete') { fs.writeSync(traceFd, ']}\n'); fs.closeSync(traceFd); console.log(`trace: ${traceN} events in ${process.env.TRACE}`); }
   if (m.method === 'Runtime.exceptionThrown') console.error('page exception:', m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
 };
 // INPUT: each command at its time
@@ -97,6 +102,12 @@ ws.onopen = () => {
   if (process.env.INIT_SCRIPT) { send('Page.enable'); send('Page.addScriptToEvaluateOnNewDocument', { source: process.env.INIT_SCRIPT }); }
   url = `http://127.0.0.1:${port}/${tree ? `play/${version}/` : 'browser/index.html'}?${tree ? `app=${encodeURIComponent(app)}&autostart=1` : image ? 'image=/files/0/' : `wasm=/files/0/${path.basename(wasm)}&exe=/files/1/${path.basename(exe)}`}&args=${encodeURIComponent(args.join(' '))}${process.env.SW_TRACE ? `&trace=${process.env.SW_TRACE}` : ''}${capture ? '&capture=1' : ''}${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}`;
   send('Page.navigate', { url });
+  if (process.env.TRACE) {
+    const [at, len] = (process.env.TRACE_AT || '30,10').split(',').map(Number);
+    setTimeout(() => { traceFd = fs.openSync(process.env.TRACE, 'w'); fs.writeSync(traceFd, '{"traceEvents":[\n');
+      send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['disabled-by-default-v8.cpu_profiler', 'devtools.timeline', 'disabled-by-default-devtools.timeline', 'toplevel', 'gpu', '__metadata'] } });
+      setTimeout(() => send('Tracing.end'), len * 1000); }, at * 1000);
+  }
   // SHOTS_AT=<s>,<s>...: the page then, as <SHOTS (default shot)>-<s>.png
   for (const t of (process.env.SHOTS_AT || '').split(',').filter(Boolean)) setTimeout(() => { timed.set(++id, `${process.env.SHOTS || 'shot'}-${t}.png`); ws.send(JSON.stringify({ id, method: 'Page.captureScreenshot', params: { format: 'png' } })); }, +t * 1000);
   if (process.env.KEYS) setTimeout(() => send('Runtime.evaluate', { expression: `window.swKeys && window.swKeys(${process.env.KEYS})` }), 3000);
