@@ -13,14 +13,11 @@
 import fs from 'node:fs'; import zlib from 'node:zlib';
 import path from 'node:path';
 import { Worker, isMainThread, workerData, parentPort } from 'node:worker_threads';
-import { startNet } from './net-node.mjs';
 import { sessionEnv, sessionSteps } from './session.mjs';
 import { isImageDir, openImageDir, driveName, blobPath } from './image.mjs';
 import { createKernel, processImports } from './kernel.mjs';
 import { loadSide } from './side.mjs';
-import { programImage } from './lift.mjs';
 
-const EXIT = new BroadcastChannel('pisco-exit');
 // an RGBA picture as a PNG file (SW_SHOT)
 function writePng(file, rgba, w, h) {
   const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
@@ -61,7 +58,10 @@ if (isMainThread) {
   if (saves) walk(saves, '', 'pls');
   // the null GPU back end's account of the explicit records (Direct3D 9): a run in which any was inconsistent fails
   let gpu = null, state = null; const say = (s) => fs.writeSync(2, `pisco: ${s}\n`);
-  EXIT.onmessage = (e) => { const s = gpu?.summary(); if (s) say(s); const code = e.data || (gpu?.errors ? 119 : 0); if (state) state.end(code); else process.exit(code); };
+  // an exit from any of the app's threads: a flag in shared memory ([0] set, [1] the code) that this thread waits on.
+  // (Not a BroadcastChannel: with one open in a blocked worker, Node took about 50 ms more to end the process.)
+  const exitFlag = new Int32Array(new SharedArrayBuffer(8));
+  Atomics.waitAsync(exitFlag, 0, 0).value.then(() => { const s = gpu?.summary(); if (s) say(s); const code = exitFlag[1] || (gpu?.errors ? 119 : 0); if (state) state.end(code); else process.exit(code); });
   // SW_SESSION=<session.json>: the runtime's session player gets its steps (rt/windows-x86/input.c)
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('SW_')));
   // the image's settings for the runtime (its registry values: SW_REGISTRY), with the environment's after them
@@ -123,10 +123,12 @@ if (isMainThread) {
     }, 100).unref();
   };
   // a machine's network (SW_NET=1; rt/microvm-x64/net.c): its frames through web/net-node.mjs, on this thread
+  // (imported only then, as web/lift.mjs below: each costs a start in both threads what Node's modules cost to load)
   let net = null;
-  const startNetwork = (ring) => { net = startNet(memory, ring, { log: env.SW_TRACE ? say : null, socks: env.SW_NET_SOCKS }); };
+  const netModule = env.SW_NET && env.SW_NET !== '0' ? await import('./net-node.mjs') : null;
+  const startNetwork = (ring) => { net = netModule.startNet(memory, ring, { log: env.SW_TRACE ? say : null, socks: env.SW_NET_SOCKS }); };
   const startProcess = (data) => {
-    const w = new Worker(new URL(import.meta.url), { workerData: { t0: performance.timeOrigin, dir, imageDir, folder, saves, store, kernel, programs, side, tid: 0, ...state?.workerData, ...data },
+    const w = new Worker(new URL(import.meta.url), { workerData: { t0: performance.timeOrigin, exitFlag, dir, imageDir, folder, saves, store, kernel, programs, side, tid: 0, ...state?.workerData, ...data },
       resourceLimits: { stackSizeMb: STACK_MB } });
     w.on('error', (e) => { console.error(e); process.exit(121); });
     w.on('message', async (m) => {
@@ -146,7 +148,7 @@ if (isMainThread) {
   };
   startProcess({ module, memory, tids, args, env, pid: 1, mode: 'start' });
 } else {
-  const { module, memory, dir, imageDir, folder, tids, tid, args, env, saves, store, t0, kernel, programs, side = null, pid = 1, mode = 'start', state = null } = workerData;
+  const { exitFlag, module, memory, dir, imageDir, folder, tids, tid, args, env, saves, store, t0, kernel, programs, side = null, pid = 1, mode = 'start', state = null } = workerData;
   // the app's state file (SW_STATE, SW_9P): its side of this thread (web/state-node.mjs), loaded only then
   const ws = state ? (await import('./state-node.mjs')).workerState({ memory, env, state, post: (m, t) => parentPort.postMessage(m, t), log: (s) => fs.writeSync(2, `pisco: ${s}\n`) }) : null;
   // an app image: its drive, read from the layers (the main thread has checked their digests)
@@ -156,7 +158,7 @@ if (isMainThread) {
   const u8 = () => new Uint8Array(memory.buffer);
   const dv = () => new DataView(memory.buffer);
   const text = (p, n) => Buffer.from(memory.buffer, p >>> 0, n >>> 0).toString();   // (addresses past 2 GiB come as negative i32s)
-  const exit = (code) => { EXIT.postMessage(code); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); };
+  const exit = (code) => { exitFlag[1] = code; Atomics.store(exitFlag, 0, 1); Atomics.notify(exitFlag, 0); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); };
   const argv = ['app.wasm', ...args], envv = Object.entries(env).map(([k, v]) => `${k}=${v}`);
   const strings = (list, ptrs, buf) => { let p = buf; list.forEach((s, i) => { dv().setUint32(ptrs + 4 * i, p, true); const b = Buffer.from(s + '\0'); u8().set(b, p); p += b.length; }); return 0; };
   const sizes = (list, a, b) => { dv().setUint32(a, list.length, true); dv().setUint32(b, list.reduce((n, s) => n + Buffer.byteLength(s) + 1, 0), true); return 0; };
@@ -329,7 +331,7 @@ if (isMainThread) {
     } }), pid === 1 ? { exit: host.exit } : {});
   const spawn = (arg) => {
     const t = Atomics.add(tids, 0, 1);
-    new Worker(new URL(import.meta.url), { workerData: { t0, module, memory, dir, imageDir, folder, tids, tid: t, args, env, saves, store, state, start: arg }, resourceLimits: { stackSizeMb: STACK_MB } })
+    new Worker(new URL(import.meta.url), { workerData: { t0, exitFlag, module, memory, dir, imageDir, folder, tids, tid: t, args, env, saves, store, state, start: arg }, resourceLimits: { stackSizeMb: STACK_MB } })
       .on('error', (e) => { console.error(e); exit(122); });
     return t;
   };
@@ -363,7 +365,7 @@ if (isMainThread) {
         const n = path.basename(f, '.wasm').replace(/[^A-Za-z0-9_]/g, '_').replace(/^(\d)/, '_$1'); loadSide(bytes, instance, memory, n); sideNames.push(n);
       }
       // a program met when it first runs: lifted then, from its image in memory (web/lift.mjs)
-      missing.fn = programImage({ instance, memory, log: (m) => fs.writeSync(2, `pisco: ${m}\n`) });
+      missing.fn = (await import('./lift.mjs')).programImage({ instance, memory, log: (m) => fs.writeSync(2, `pisco: ${m}\n`) });
       const going = ws?.restore?.(instance, sideNames); if (going) { await going; exit(0); }   // (a snapshot goes on)
       await WebAssembly.promising(instance.exports._start)(); exit(0);
     }
