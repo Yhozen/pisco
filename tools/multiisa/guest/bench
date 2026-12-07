@@ -6,10 +6,11 @@ list="x86_64 aarch64 riscv64"
 # the pisco-lifted x86-64 build, when the initramfs has it (a wasm module run through kwwasi)
 command -v coremark-x86_64-aot >/dev/null && list="$list x86_64-aot"
 for a in $list; do
-	if [ -n "$1" ]; then out=$(coremark-$a 0x0 0x0 0x66 "$1"); else out=$(coremark-$a); fi
+	if [ -n "$1" ]; then out=$(coremark-$a 0x0 0x0 0x66 "$1" 2>&1); else out=$(coremark-$a 2>&1); fi
 	ips=$(echo "$out" | sed -n 's/^Iterations\/Sec *: //p')
 	secs=$(echo "$out" | sed -n 's/^Total time (secs): //p')
 	it=$(echo "$out" | sed -n 's/^Iterations *: //p')
+	if [ -z "$ips" ]; then echo "BENCH $a: did not run${out:+ ($out)}"; continue; fi
 	crc=$(echo "$out" | grep -q 'crclist *: 0xe714' && echo "crc ok" || echo "CRC BAD")
 	printf 'BENCH %-10s %10.1f it/s  %6d it  %7.2f s  %s\n' "$a" "$ips" "$it" "$secs" "$crc"
 done
