@@ -1045,11 +1045,12 @@ Those pictures had the background only. From the change that stopped the read ba
 ([below](#testing-chambers-frames-a-second-ez7-first-part)) no ship or rock was drawn, on either clock, and nothing
 set the shots against Wine's: the mean colour was (2, 19, 31) for Wine's (11, 26, 39). With that fixed, twice
 again: frames 901 and 1135, no pixel of difference, and `start` has what Wine's has. Counted as groups of pixels
-brighter than 100 (40 pixels or more): Wine's picture has its 26 rocks and 4 ships, ours the same 26 rocks, each
-centre within a pixel of Wine's (640, 14 for Wine's 641, 14; 748, 641 on both), and three ships at x 373, 462 and
-642 for Wine's 373, 463 and 643. Ours counts 28 groups for Wine's 30: two rocks touch, and the fourth ship's glow
-touches a rock (the bloom, [above](#the-ships-colours-ez3-pictures): a ship is 47 x 40 pixels at that level for
-Wine's 36 x 22). So the world needs no `random` values in the session: it is the same on Wine and here.
+brighter than 100, of 40 pixels or more (`tools/shot-objects.mjs`): Wine's picture has its 26 rocks and 4 ships,
+ours the same 26 rocks, each centre within a pixel of Wine's (640, 14 for Wine's 641, 14; 748, 641 on both), and
+three ships at x 373, 462 and 642 for Wine's 373, 463 and 643. Ours counts 28 groups for Wine's 30: two rocks
+touch, and the fourth ship's glow touches a rock (the bloom, [above](#the-ships-colours-ez3-pictures): a ship is
+47 x 40 pixels at that level for Wine's 36 x 22). So the world needs no `random` values in the session: it is the
+same on Wine and here.
 
 Testing Chambers needed two more:
 
