@@ -203,7 +203,9 @@
 #   audio    tests/audio/run.sh: the XMA2 / Opus decoders (builds FFmpeg's the first time)
 #   wasapi   tests/audio/wasapi.sh: fixtures/wasapi (WASAPI's shared mode, polled and event-driven) in Node, strict:
 #            what it prints Wine's (fixtures/wasapi/expected.txt) on the virtual and the host's clock, its two tones
-#            the same samples on two runs, their course Wine's recording's when the oracle's is there
+#            the same samples on two runs, their course Wine's recording's when the oracle's is there; with --threads
+#            (each tone on a thread of its own) the same lines, and the recording several threads wrote (SW_AUDIO_WAV)
+#            the same two seconds and the same samples, twice
 #   rawinput tests/rawinput.sh: fixtures/rawinput (raw input as ezEngine reads it) in Node, strict, playing its
 #            session: each key and mouse event as WM_INPUT and as the legacy message, then with RIDEV_NOLEGACY and
 #            the mouse removed; what it prints fixtures/rawinput/expected.txt, twice

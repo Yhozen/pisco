@@ -5,6 +5,9 @@
 // between sleeps; then 660 Hz as 16-bit PCM at 44.1 kHz converted by the engine (AUTOCONVERTPCM), the app waiting on
 // the event the engine signals each period. It prints only what is the same on every run (no padding, no count of
 // waits), so its output under Wine is the oracle (expected.txt).
+// With --threads it prints the same lines, but each tone plays on a thread of its own, made for it, while the main
+// thread waits for it: on a virtual clock the mixer runs on the thread that moves the clock, so two threads mix in
+// turn (a recording made with SW_AUDIO_WAV is written by both: tests/run.sh wasapi).
 #define COBJMACROS
 #define INITGUID
 #include <windows.h>
@@ -14,6 +17,7 @@
 #include <functiondiscoverykeys_devpkey.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 #define CHECK(what, hr) do { HRESULT h_ = (hr); printf("%s: 0x%08lx\n", what, (unsigned long)h_); if (FAILED(h_)) return 1; } while (0)
 static const double PI = 3.14159265358979323846;
@@ -124,7 +128,19 @@ static int event_driven(IMMDevice *dev) {
   return 0;
 }
 
-int main(void) {
+// --threads: a tone's function on a thread of its own, the caller waiting for it to end
+static IMMDevice *thread_dev;
+static DWORD WINAPI polling_thread(void *arg) { (void)arg; CoInitializeEx(NULL, COINIT_MULTITHREADED); DWORD r = polling(thread_dev); CoUninitialize(); return r; }
+static DWORD WINAPI event_thread(void *arg) { (void)arg; CoInitializeEx(NULL, COINIT_MULTITHREADED); DWORD r = event_driven(thread_dev); CoUninitialize(); return r; }
+static int on_thread(LPTHREAD_START_ROUTINE fn) {
+  HANDLE t = CreateThread(NULL, 0, fn, NULL, 0, NULL); DWORD r = 1;
+  if (!t) { printf("CreateThread failed\n"); return 1; }
+  WaitForSingleObject(t, INFINITE); GetExitCodeThread(t, &r); CloseHandle(t);
+  return (int)r;
+}
+
+int main(int argc, char **argv) {
+  int threads = argc > 1 && !strcmp(argv[1], "--threads");
   setvbuf(stdout, NULL, _IONBF, 0);
   CHECK("CoInitializeEx", CoInitializeEx(NULL, COINIT_MULTITHREADED));
   IMMDeviceEnumerator *en; CHECK("CoCreateInstance MMDeviceEnumerator", CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &IID_IMMDeviceEnumerator, (void **)&en));
@@ -145,7 +161,8 @@ int main(void) {
   WAVEFORMATEX *mix; CHECK("GetMixFormat", IAudioClient_GetMixFormat(ac, &mix)); print_format("mix format", mix); CoTaskMemFree(mix);
   REFERENCE_TIME def, min; CHECK("GetDevicePeriod", IAudioClient_GetDevicePeriod(ac, &def, &min)); printf("period: default %lld, minimum %lld (100 ns)\n", def, min);
   IAudioClient_Release(ac);
-  if (polling(dev) || event_driven(dev)) return 1;
+  thread_dev = dev;
+  if (threads ? on_thread(polling_thread) || on_thread(event_thread) : polling(dev) || event_driven(dev)) return 1;
   IMMDevice_Release(dev); IMMDeviceEnumerator_Release(en); CoUninitialize();
   printf("done\n");
   return 0;
