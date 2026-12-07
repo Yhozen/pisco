@@ -676,6 +676,48 @@ With rows and columns swapped in the reader, the check fails at the first shader
 `tools/hlsl-prep.mjs` compiles is DXIL (dxc), which has no RDEF, so this `D3DReflect` refuses it. An image
 that lifts Microsoft's `d3dcompiler_47.dll` (EZ2) uses that DLL's own `D3DReflect` instead.
 
+## Asteroids' first frame on the GPU (DX3)
+
+Asteroids as wasm64 ran in headless Chrome and drew black. Its frame needed six things of the back end
+(`web/gpu/backend.js`) and two of `rt/windows-x64/d3d11.c`. Measured on SwiftShader, the WebGPU CI and these runs
+use.
+
+- **A depth buffer read as a float texture.** ezEngine reads its 1280x720 depth (`D24_UNORM_S8_UINT`) through an
+  `R24_UNORM_X8` view as `Texture2D<float>`, with a filtering sampler. WebGPU binds depth only as `texture_depth_*`,
+  or as an unfilterable float texture with no filtering sampler. WebGPU refused 10 bind groups, and each took its
+  command buffer with it. Two designs were weighed. The translator could emit `texture_depth_2d`, but the
+  bytecode does not say depth; only the view does, at bind time, and shaders are made once per digest. So the back
+  end does it at bind time instead: where a translated shader has `texture_2d<f32>` and the view is of a depth
+  texture, it binds an `r32float` copy (`r16float` without `float32-filterable`). A small render pass makes the copy
+  from the depth aspect, again only when the depth was written since. Draws that write depth, clears and copies
+  count the writes (`depthGen`). Asteroids makes about 1.5 copies a frame. The copy also leaves the depth free to
+  be the pass's attachment while it is read.
+- **17 sampled textures in a pixel shader.** SwiftShader's adapter allows 16 a stage, as do many real GPUs in Chrome.
+  Of the release's 189 different shaders (`tools/shader-prep.mjs` on its cache), 7 pixel shaders declare 17 sampled
+  textures, and all 17 are read in the code, so dropping unused declarations would not help. At run time most
+  of them are empty or the same: in the forward pass of `a0d27266...`, 10 of the 17 slots hold no view. So the back
+  end makes the shader again for a draw whose stage would be over the limit: a register bound to the same view as
+  an earlier one (or empty, as an earlier empty one of its type) reads that one, and its declaration goes. The
+  pipeline is cached by that mapping. Asteroids' draws need 4 mappings; 7 to 12 different textures remain.
+- **Empty slots read zeros.** Direct3D 11 reads 0 from an unbound view or constant buffer, and a default sampler
+  (linear, clamped) from an unbound sampler. The back end skipped such draws (696 in 100 frames). It now binds a
+  1x1 texture of zeros of the shader's type, or a 64 KiB buffer of zeros.
+- **Tables as long as the shader's registers.** `d3d11.c` wrote a stage's table only up to the last view set: t0
+  to t17. The forward shader reads up to t24, and the back end read t18 to t24 from the sampler table after it. Now
+  each shader's highest `t` and `s` registers are read from its `dcl_resource` and `dcl_sampler` tokens at
+  creation (25 and 12 for the release's largest), and the tables have that many rows, empty ones null. The back end
+  also treats a descriptor of another kind as null, so images built before this change draw too.
+- **`BufferEx` views.** ezEngine's structured buffers come as `D3D11_SRV_DIMENSION_BUFFEREX` (11). `d3d11.c` passed
+  the 11 on, and the back end took only 1 as a buffer's view. `d3d11.c` now sends 1; the back end takes 11 too.
+- **Empty vertex buffer slots.** The asteroids' input layout uses slots 0, 1 and 6 (instance data). WebGPU wants
+  every slot below the last one set, and Direct3D 11 reads zeros from an empty one: they get the buffer of zeros.
+
+After these, WebGPU reports no errors, and the frame has the asteroids and the four ships where Wine's picture
+has them. The ships glow more than in Wine's picture (the bloom), not looked into yet. SwiftShader takes 3 to 8
+seconds a frame for the whole frame (20 full-screen passes besides the scene). Before, a frame took milliseconds
+only because WebGPU had refused most of its work. The page's screenshots (`SHOTS_AT`) wait for the GPU: at 300
+and 420 seconds of a run, the 420 one has the frame.
+
 ## Progress
 
 - **EZ0** (census, recipes and oracle): a zip step's `files`; `pisco census` lifts a recipe's `[code] load`; three
@@ -730,3 +772,7 @@ that lifts Microsoft's `d3dcompiler_47.dll` (EZ2) uses that DLL's own `D3DReflec
 - **EZ3**, first part (the imports, [above](#what-asteroids-and-testing-chambers-import-ez3-first-part)): the 27
   functions Asteroids and Testing Chambers import that nothing answered; `D3DReflect` reads the release's 234
   cached shaders as Microsoft's did (`tests/run.sh d3dreflect`). Neither image is built yet.
+- **DX3** (Asteroids' first frame on the GPU, [above](#asteroids-first-frame-on-the-gpu-dx3)): a depth buffer read
+  as a float texture through a copy, a stage's textures past WebGPU's 16 folded where they are the same view,
+  empty slots as zeros, tables as long as the shader's registers, `BufferEx` views, empty vertex buffer slots. The
+  frame shows Wine's asteroids and ships in headless Chrome.

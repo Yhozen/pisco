@@ -166,7 +166,10 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   by the page. For EZ3, the 27 functions Asteroids and Testing Chambers imported that nothing answered are answered:
   the registry for 64-bit apps, XInput on the host's gamepad, `_open` and the CRT's other missing files and
   processes, and `D3DReflect` on DXBC, which reads each of the release's 234 cached shaders as Microsoft's did for
-  ezEngine (`tests/run.sh d3dreflect`).
+  ezEngine (`tests/run.sh d3dreflect`). DX3: Asteroids' frame draws in headless Chrome, its asteroids and four ships
+  where Wine's picture has them: a depth buffer read as a float texture, a pixel shader's 17 textures folded under
+  WebGPU's 16, empty slots read as zeros, and two fixes to `d3d11.c`'s tables (an image built before them draws
+  too). On SwiftShader a full frame takes 3 to 8 seconds.
 - **WASAPI** (AU0, [ezengine.md](ezengine.md#sound)): Windows Core Audio's shared mode on the runtime's mixer, for
   FMOD Studio and miniaudio, which ezEngine's samples play through. `fixtures/wasapi` (two tones, polled and
   event-driven) prints Wine's 73 lines in Node, strict, on the virtual and the host's clock, and its sound is the
