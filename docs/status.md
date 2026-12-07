@@ -83,7 +83,10 @@ are locked with `pisco build --lock` from the user's own copies; desire's C++ ru
   run to run (`SW_DISK_KEEP`), with today's date (`SW_DATE`) and the CA certificates on the disk. Its media plays
   there: video and AAC sound decoded by the host (ffmpeg in Node, WebCodecs in the page), and with ART's compiled
   code a live 1080p HEVC stream at about 31 new frames a second, its sound in step, 10 minutes without a restart.
-  In progress: the login screen in the page (AR4), signed in in the page (AR5).
+  In the page (headless Chrome, from the exported tree, its network through a relay on the computer serving it):
+  the app's first frame 14 s after it starts, signed in, a live stream's sound playing in step; no picture there
+  (headless Chrome on Linux decodes no HEVC). The page's modules: only what a training run met, and what a run
+  cannot foresee, 1,062 MB (`tools/android/page-lift.mjs`). In progress: typing in the page (AR4).
 - **App images**: `pisco build` makes an image FROM one base per runtime (`bases/`), the only list of the
   runtime's files; one app of each base is built twice with empty caches to equal digests (`tests/run.sh images`).
 

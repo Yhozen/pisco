@@ -39,7 +39,7 @@ takes its start argument as an i64. The other arguments are as listed below.
 | `audio_open` | `void host_audio_open(u32 ring)` | android-x64, core | the host starts playing the mixer's ring (rt/mixer.h) |
 | `co_switch` | `void host_co_switch(int from, int to, int start, int dead)` | microvm-x64 | suspends `from` (or drops it: dead); resumes `to` or starts it |
 | `console_open` | `void host_console_open(u32 ring)` | microvm-x64 | the host writes the console's input there |
-| `disk_keep` | `void host_disk_keep(u64 offset, u64 src, u32 len)` | microvm-x64 | a request: a header (type, sector), the data, a status byte; each a descriptor of the chain SW_DISK_KEEP=<file>: what the guest writes to the disk, written there by the host too (web/run-node.mjs), which reads the disk from there the next time: a machine whose disk keeps its writes from run to run |
+| `disk_keep` | `void host_disk_keep(u64 offset, u64 src, u32 len)` | microvm-x64 | SW_DISK_KEEP=<file>: what the guest writes to the disk, written there by the host too (web/run-node.mjs), which reads the disk from there the next time: a machine whose disk keeps its writes from run to run |
 | `exec` | `s32 host_exec(const char *name, u32 len)` | linux-x64 | whether the file at a name is executable: 1, 0, or -1 when the host does not know (a Linux drive) |
 | `exit` | `void host_exit(u32 code)` | core | ---- the end of the process ---- |
 | `fault` | `void host_fault(u32 kind, u64 addr)` | core | the module stops: a fault of this kind (a table rt/rt.h has) at this address |
@@ -65,7 +65,7 @@ takes its start argument as an i64. The other arguments are as listed below.
 | `proc_pid` | `u32 host_proc_pid(void)` | linux-x64 | ---- processes: each its own module instance and memory, the host's (start.c, process.c) ---- |
 | `proc_ppid` | `u32 host_proc_ppid(void)` | linux-x64 | the number of the process that started this one |
 | `proc_wait` | `s32 host_proc_wait(s32 pid, u32 nohang, u32 *code)` | linux-x64 | the child that ended (0: none yet with nohang; -ECHILD) |
-| `prof_fn` | `void host_prof_fn(const char *module, u32 len, u64 at)` | microvm-x64 | a training run's modules (PISCO_PROFILE, rt/cpu.h): a lifted function that ran, for the host to note (SW_PROFILE) |
+| `prof_fn` | `void host_prof_fn(const char *module, u32 len, u64 at)` | microvm-x64 | a training run's modules (PISCO_PROFILE, rt/cpu.h): a lifted function that ran, for the host to note (SW_PROFILE): its offset in its image (from where the module was lifted: an image is mapped elsewhere from run to run, and may have been lifted at more than one place) |
 | `program_image` | `int host_program_image(u32 image, u32 len, u32 fns, u32 n_fns)` | microvm-x64 | the machine met code no program it has holds: the program's image, read from memory, and its functions' addresses (u64s); the host may lift it into a module of its own and load it (web/lift.mjs); 1 when it did |
 | `read_file` | `u32 host_read_file(const char *name, u32 name_len, u64 offset, u64 len, u64 dst)` | core | from the app's folder |
 | `snapshot` | `s32 host_snapshot(u64 pc)` | microvm-x64 | the machine's memory, as it is now, kept by the host (the chunks rt_snapshot_plan says), to go on at pc (rt_restore); 1 when taken, 0 when the host keeps no state |
@@ -153,7 +153,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_NO_CARGO` | tool | pisco: do not build the lifter first |
 | `SW_OPL_LOG` | debug | a DOS app: the OPL3's register writes from the first note on (rt/dos/opl.c) |
 | `SW_PACE` | run | `off`: a present does not wait for the next 60 Hz frame |
-| `SW_PROFILE` | debug | the machine in Node: each lifted function of a training run (PISCO_PROFILE) noted in this file as it first runs |
+| `SW_PROFILE` | debug | the machine in Node: each lifted function of a training run (PISCO_PROFILE) noted in this file as it first runs: its module and its offset in the image |
 | `SW_PROGRAMS` | config | the machine: programs in modules of their own to load (the config's `side`, and `<name>.wasm` files beside the module) |
 | `SW_RANDOM` | run | the values the app's random source answers first (a session's `random`) |
 | `SW_REGISTRY` | config | the registry the app sees, from the config's `registry`: one value a line, `<key>\t<name>\tdword\|sz\t<value>` |
@@ -174,4 +174,5 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_TRACE` | debug | trace system calls, the machine's events, side modules |
 | `SW_TRACE_DLL` | debug | trace the calls into these DLLs |
 | `SW_TTY` | run | a Linux app: the standard streams are a terminal (`1`, or `<columns>x<rows>`) |
+| `SW_VIDEO_CODECS` | run | the Android runtime: the video its host decodes, `avc` and `hevc` (default both); the page sets it from what its WebCodecs decodes |
 | `SW_WATCH` | debug | with a lift traced by pc: a guest byte checked as each block is entered; a change is logged with the blocks before it |

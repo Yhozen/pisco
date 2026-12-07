@@ -5,7 +5,7 @@
 // adds for each).
 // Requests are done when the kernel notifies (or, for frames that arrive, when the machine polls: net.c).
 //
-// The block device (section 5.2): SW_DISK=<file> (a file beside the kernel, read whole) or SW_DISK=<n>M (n MiB of
+// The block device (section 5.2): SW_DISK=<file> (a file beside the kernel, read as it is used) or SW_DISK=<n>M (n MiB of
 // zeros). Its writes are kept in this memory: the file is not changed. One queue.
 #include "machine.h"
 
@@ -80,13 +80,33 @@ void virtio_write(VDev *d, u32 off, u32 v) {
 
 // ---- the block device ----
 HOST("stat") s64 host_stat(const char *name, u32 len);
-static u8 *disk; static u64 disk_size;
-
-// a request: a header (type, sector), the data, a status byte; each a descriptor of the chain
+// The disk is kept in chunks of 64 KB, each read from the file when the guest first touches it: a page holds only
+// what the guest reads (an Android system's disk is 1.1 GB, of which a run reads a few hundred MB)
+enum { CHUNK = 1 << 16 };
 // SW_DISK_KEEP=<file>: what the guest writes to the disk, written there by the host too (web/run-node.mjs), which
 // reads the disk from there the next time: a machine whose disk keeps its writes from run to run
 HOST("disk_keep") void host_disk_keep(u64 offset, u64 src, u32 len);
 static int keep;
+static u8 **chunks; static u64 disk_size; static const char *disk_name;
+static u8 *chunk(u64 i) {
+  if (!chunks[i]) {
+    u8 *c = calloc(1, CHUNK); if (!c) rt_fatal("machine: no memory for the disk");
+    u64 off = i * CHUNK, n = disk_size - off < CHUNK ? disk_size - off : CHUNK;
+    if (disk_name && host_read_file(disk_name, (u32)strlen(disk_name), off, n, (u64)(uptr)c) != n) rt_fatal("machine: cannot read the disk %s at %llu", disk_name, off);
+    chunks[i] = c;
+  }
+  return chunks[i];
+}
+// len bytes at `at` of the disk to or from guest memory, chunk by chunk
+static void disk_io(u64 at, u64 pa, u32 len, int write) {
+  while (len) {
+    u64 i = at / CHUNK; u32 o = (u32)(at % CHUNK), m = CHUNK - o < len ? CHUNK - o : len; u8 *c = chunk(i) + o;
+    if (write) { phys_read(pa, c, m); if (keep) host_disk_keep(at, (u64)(uptr)c, m); } else phys_write(pa, c, m);
+    at += m; pa += m; len -= m;
+  }
+}
+
+// a request: a header (type, sector), the data, a status byte; each a descriptor of the chain
 static u32 request(VQueue *q, u16 head) {
   VDesc d[64]; unsigned n = virtio_chain(q, head, d, 64);
   if (n < 2) rt_fatal("virtio: a request without a status");
@@ -96,7 +116,7 @@ static u32 request(VQueue *q, u16 head) {
     u32 len = d[k].len;
     if (h.type == 0 || h.type == 1) {
       if (at + len > disk_size) { st = 1; break; }
-      if (h.type == 0) phys_write(d[k].addr, disk + at, len); else { phys_read(d[k].addr, disk + at, len); if (keep) host_disk_keep(at, (u64)(uptr)(disk + at), len); }
+      disk_io(at, d[k].addr, len, h.type == 1);
       at += len; if (h.type == 0) done += len;
     } else if (h.type == 8) { static const char id[20] = "pisco-disk"; phys_write(d[k].addr, id, len < 20 ? len : 20); done += len < 20 ? len : 20; }
     else if (h.type != 4) st = 2;   // (flush: nothing to do; anything else is not supported)
@@ -122,13 +142,13 @@ static VDev blk = { .id = 2, .features = 1ull << 6 | 1ull << 9, .nq = 1, .q = { 
 void virtio_init(void) {
   const char *e = getenv("SW_DISK"); if (!e || !*e) return;
   char *end; unsigned long long mib = strtoull(e, &end, 10);
-  if (end != e && (*end == 'M' || *end == 'm') && !end[1]) { disk_size = mib << 20; disk = calloc(1, disk_size); }
+  if (end != e && (*end == 'M' || *end == 'm') && !end[1]) disk_size = mib << 20;   // (an empty disk: its chunks zeros)
   else {
     s64 n = host_stat(e, (u32)strlen(e)); if (n <= 0) rt_fatal("machine: no disk %s", e);
-    disk_size = (u64)n & ~(u64)(SECTOR - 1); disk = calloc(1, disk_size ? disk_size : SECTOR);
-    if (disk && host_read_file(e, (u32)strlen(e), 0, disk_size, (u64)(uptr)disk) != disk_size) rt_fatal("machine: cannot read the disk %s", e);
+    disk_size = (u64)n & ~(u64)(SECTOR - 1); disk_name = e;
   }
-  if (!disk) rt_fatal("machine: no memory for a disk of %llu bytes", disk_size);
+  chunks = calloc(disk_size / CHUNK + 1, sizeof *chunks);
+  if (!chunks) rt_fatal("machine: no memory for a disk of %llu bytes", disk_size);
   const char *k = getenv("SW_DISK_KEEP"); keep = k && *k;
   virtio_add(&blk);
 }

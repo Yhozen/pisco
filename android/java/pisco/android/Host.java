@@ -28,6 +28,8 @@ public final class Host {
   static native boolean videoFrame(int id, long ptsUs, java.nio.ByteBuffer rgba);
   static native void videoFlush(int id);
   static native void videoClose(int id);
+  /** The video the host decodes: 1 H.264, 2 HEVC. */
+  static native int videoCodecs();
 
   // AAC the host decodes: -1 if it decodes none. csd: the AudioSpecificConfig, len bytes of a direct buffer, or null.
   static native int adecOpen(int rate, int channels, java.nio.ByteBuffer csd, int len);

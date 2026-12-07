@@ -216,11 +216,17 @@ function run(d, stateLib = null) {
       const image = new Uint8Array(memory.buffer, addr >>> 0, len >>> 0), parts = imageKeyParts(image), bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
       parts.reduce((at, p) => { bytes.set(p, at); return at + p.length; }, 0);
       const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
-      if (tried.has(sha) || !lifted.has(sha)) { tried.add(sha); bus.postMessage({ out: `pisco: a program no build lifted (sha256 ${sha.slice(0, 16)}): the page cannot lift it\n` }); return 0; }
-      tried.add(sha); loadSide(lifted.get(sha), instance, memory, `p_${sha.slice(0, 16)}`); return 1;
+      // (by the image and where it is: a library may be mapped twice, in two of the linker's namespaces, and each
+      // mapping is given the module, moved there)
+      const dv = new DataView(image.buffer, image.byteOffset, image.length), phoff = Number(dv.getBigUint64(32, true)); let base = 0n;
+      for (let i = 0, n = dv.getUint16(56, true); i < n; i++) if (dv.getUint32(phoff + 56 * i, true) === 1) { base = dv.getBigUint64(phoff + 56 * i + 16, true); break; }
+      const here = `${sha} ${base.toString(16)}`;
+      if (env.SW_TRACE) bus.postMessage({ out: `pisco: machine: asked for the image sha256 ${sha.slice(0, 16)} at 0x${base.toString(16)} (${len >>> 0} bytes): ${tried.has(here) ? 'asked before' : lifted.has(sha) ? 'loaded' : 'none'}\n` });
+      if (tried.has(here) || !lifted.has(sha)) { tried.add(here); bus.postMessage({ out: `pisco: a program no build lifted (sha256 ${sha.slice(0, 16)}): the page cannot lift it\n` }); return 0; }
+      tried.add(here); loadSide(lifted.get(sha), instance, memory, `p_${sha.slice(0, 16)}`); return 1;
     });
     // &state= (main.js, web/browser/state.js): this machine's snapshots taken here, and one put back before it goes on
-    if (stateLib) machineState = stateLib.workerState({ memory, state: d.state, post: (m, t) => postMessage(m, t), exports: () => instance.exports, lifted: () => [...tried].some((s) => lifted.has(s)) });
+    if (stateLib) machineState = stateLib.workerState({ memory, state: d.state, post: (m, t) => postMessage(m, t), exports: () => instance.exports, lifted: () => [...tried].some((s) => lifted.has(s.split(' ')[0])) });
     // a machine's network (SW_NET=1): its frames to the page's thread, whose stack makes its connections through the
     // server's relay (web/net-ws.mjs), as Node's does with its sockets
     host.net_open = (ring) => bus.postMessage({ net: ring >>> 0 });

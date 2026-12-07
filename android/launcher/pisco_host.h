@@ -79,6 +79,8 @@ void pisco_host_adec_queue(int32_t id, const void* data, int32_t len, int64_t pt
 int32_t pisco_host_adec_pcm(int32_t id, void* dst, int32_t cap);
 void pisco_host_adec_flush(int32_t id);
 void pisco_host_adec_close(int32_t id);
+/* The video the host decodes: 1 H.264, 2 HEVC. */
+int32_t pisco_host_video_codecs(void);
 /* What an AudioTrack plays: PCM of `encoding` (Android's: 2 16-bit, 4 float) at rate and channels, to the speakers. */
 void pisco_host_sound(const void* pcm, int32_t bytes, int32_t rate, int32_t channels, int32_t encoding);
 

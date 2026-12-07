@@ -109,9 +109,20 @@ static int user_read(Cpu *c, u64 va, void *out, unsigned n, int fault) {
   }
   return 1;
 }
-// a training run's modules (PISCO_PROFILE, rt/cpu.h): a lifted function that ran, for the host to note (SW_PROFILE)
+// a training run's modules (PISCO_PROFILE, rt/cpu.h): a lifted function that ran, for the host to note (SW_PROFILE):
+// its offset in its image (from where the module was lifted: an image is mapped elsewhere from run to run, and may
+// have been lifted at more than one place)
 HOST("prof_fn") void host_prof_fn(const char *module, u32 len, u64 at);
-void rt_prof_fn(const char *module, u64 at) { host_prof_fn(module, (u32)strlen(module), at); }
+void rt_prof_fn(const char *module, u64 at) {
+  // (two modules may have one name, the same image lifted where it was mapped in two runs: the one whose code holds
+  // it; the address is where the code is now when the lifted code was moved, as it moves the image's addresses)
+  for (unsigned i = 0; i < n_side; i++) {
+    const ProgramDef *p = side[i]; if (strcmp(p->name, module)) continue;
+    if (at >= p->lo + D(p) && at < p->hi + D(p)) { at -= p->base + D(p); break; }
+    if (at >= p->lo && at < p->hi) { at -= p->base; break; }
+  }
+  host_prof_fn(module, (u32)strlen(module), at);
+}
 // the same for a device of another runtime's (rt/android-x64): the current process's memory, read and written
 int machine_user_read(Cpu *c, u64 va, void *out, unsigned n) { return user_read(c, va, out, n, 1); }
 int machine_user_write(Cpu *c, u64 va, const void *in, unsigned n) {
