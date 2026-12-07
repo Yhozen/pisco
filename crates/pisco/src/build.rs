@@ -1170,7 +1170,7 @@ fn react_native(root: &Path, r: &Recipe, base: &Base, t: &Tools, cache: &Path, o
 }
 
 /// [shaders] translate: the app's files below each place it names (an engine's shader cache), every shader container
-/// in them translated by tools/shader-prep.mjs (DXBC by tools/dxbc-wgsl, DXIL by dxil2spv and naga) into
+/// in them translated by tools/shader-prep.mjs (DXBC by web/gpu/dxbc2wgsl.js, DXIL by dxil2spv and naga) into
 /// <cache>/shaders/files-<key>/shaders, once per set of files and version of the tools: that folder, or None
 fn translate_shaders(root: &Path, r: &Recipe, ex: &Extracted, cache: &Path) -> R<Option<PathBuf>> {
     if r.translate.is_empty() { return Ok(None); }
@@ -1183,7 +1183,7 @@ fn translate_shaders(root: &Path, r: &Recipe, ex: &Extracted, cache: &Path) -> R
     }
     files.sort(); files.dedup();
     let mut key = String::from("shaders.translate\n");
-    for f in ["tools/shader-prep.mjs", "tools/dxbc-wgsl/dxbc2wgsl.mjs", "target/dxil2spv"] { if let Ok(d) = std::fs::read(root.join(f)) { key.push_str(&format!("{f} {}\n", oci::sha256(&d))); } }
+    for f in ["tools/shader-prep.mjs", "tools/dxbc-wgsl/dxbc2wgsl.mjs", "web/gpu/dxbc2wgsl.js", "target/dxil2spv"] { if let Ok(d) = std::fs::read(root.join(f)) { key.push_str(&format!("{f} {}\n", oci::sha256(&d))); } }
     for (g, h) in &files { key.push_str(&format!("{g} {}\n", oci::sha256(&io(std::fs::read(h), h)?))); }
     let key = oci::sha256(key.as_bytes());
     let dir = cache.join("shaders").join(format!("files-{}", &key[..32]));

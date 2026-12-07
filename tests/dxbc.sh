@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# tests/dxbc.sh: Direct3D 11's shader bytecode (DXBC, shader models 4.0 to 5.0) to WGSL, by tools/dxbc-wgsl/dxbc2wgsl.mjs
+# tests/dxbc.sh: Direct3D 11's shader bytecode (DXBC, shader models 4.0 to 5.0) to WGSL, by web/gpu/dxbc2wgsl.js
 # through tools/shader-prep.mjs (docs/ezengine.md#the-shaders-sh).
 #   1. fixtures/dxbc's HLSL, compiled to DXBC by Microsoft's D3DCompile (the d3dcompiler_47.dll of ezEngine's
 #      release, under Wine; tools/dxbc-wgsl/hlslc.c, built with llvm-mingw)

@@ -211,7 +211,8 @@ The two lines meet where a shader's bytecode becomes WGSL. As for DXIL today (`t
 
 - A shader is named by its container's own 16-byte digest (bytes 4 to 20 of the `DXBC` container), in hex.
 - `tools/shader-prep.mjs` writes `<digest>.wgsl` and `<digest>.json` into the image's `shaders/` folder; the GPU back
-  end (`web/gpu/backend.js`) looks a shader up there by digest.
+  end (`web/gpu/backend.js`) looks a shader up there by digest. A DXBC shader that is not there (one the app compiled
+  at run time) the back end translates itself, from the bytes in the pipeline state (SH2).
 - The WGSL has one entry point, `main`.
 - Bindings by register: constant buffer `b<r>` to `@group(0) @binding(r)`, shader resource `t<r>` to group 1,
   sampler `s<r>` to group 2, unordered access `u<r>` to group 3 (shader model 5.0 has no spaces; a space `s` adds
@@ -388,8 +389,8 @@ single sample would give only the background's and the three triangles' 4.
 ### SH0: DXBC to WGSL
 
 `tools/shader-prep.mjs` reads a DXBC container with an `SHDR` or `SHEX` chunk (shader models 4.0 to 5.0) as well as
-a DXIL one, and writes the contract's two files for it. The translator is our own: `tools/dxbc-wgsl/dxbc2wgsl.mjs`,
-about 600 lines of JavaScript, DXBC straight to WGSL; naga validates what it writes when naga is on the `PATH`.
+a DXIL one, and writes the contract's two files for it. The translator is our own: `web/gpu/dxbc2wgsl.js` (its
+command line `tools/dxbc-wgsl/dxbc2wgsl.mjs`), about 600 lines of JavaScript, DXBC straight to WGSL; naga validates what it writes when naga is on the `PATH`.
 
 **Choosing the translator.** Measured on 2026-12-06 on the 240 containers then in the census's cache folder (the
 release's 234 and six that Wine's runs wrote):
@@ -487,8 +488,36 @@ For `recipes/ez-mesh-render`, `--files-only`: 234 DXBC containers in 574 files, 
 (the geometry shaders), 0 failed, in 7.9 s. The second build takes them from the cache. A place that matches no
 file is an error.
 
-Not done: the shaders the app compiles at run time. TextureSample compiles one with `D3DCompile`. Keeping it
-through `[warmup]` waits for DX1, which records a shader's bytes at `CreatePixelShader` and the others.
+The shaders the app compiles at run time are SH2's, below.
+
+### SH2: shaders compiled at run time
+
+MeshRenderSample compiles its two sample shaders with `D3DCompile` when it starts; they are not in the release's
+cache, so no image has their WGSL. With Microsoft's `d3dcompiler_47.dll` lifted with the app, `D3DCompile` gives
+real DXBC (shader model 5.0), and the GPU back end translates it when it first sees it.
+
+- **The bytes were already there.** `d3d11.c` keeps a copy of each shader's bytecode from `CreateVertexShader`,
+  `CreatePixelShader` and `CreateComputeShader`, and every `R_PSO` record carries its shaders' whole containers
+  (as Direct3D 12's do: `D3D12_SHADER_BYTECODE`, pointer made an offset into the record). The ring did not change.
+- **The translator moved** to `web/gpu/dxbc2wgsl.js`, with no Node module in it, so the page and Node's host load
+  it. `tools/dxbc-wgsl/dxbc2wgsl.mjs` is its command line; `tools/shader-prep.mjs` gives the same bytes as before
+  (the release's 183 shaders, compared file by file). `tools/web-export.mjs` exports it, as `backend.js` imports it.
+- **The back end** (`backend.js`, `shader(digest, bytes)`): when `shaders/<digest>.wgsl` and `.json` are not there
+  and the container is DXBC with `SHDR` or `SHEX`, it translates the container and uses the result as it would the
+  files. It says so once a shader: `gpu: shader <digest> translated at run time (<ms> ms)`. A translation that
+  throws is logged and the shader draws nothing, as one without files did. DXIL is still translated ahead of time
+  only (dxil2spv and naga are native tools). Direct3D 12's pipeline states carry their blobs the same way, so a
+  DXBC shader there is translated too.
+- **Node's null back end** (`null.js`) translates such a shader as well, so a run in Node fails on a shader the
+  translator cannot take instead of counting it as missing.
+
+**Measured.** `tests/run.sh rtshaders` (`tests/gfx/runtime-shaders.sh`): `fixtures/d3d11-runtime` draws with three
+of the release's DXBC shaders, taken from its zip's cache when the test runs (a vertex shader from `SV_VertexID`, a
+pixel shader that writes its texture coordinates, one that samples a texture); no Wine is needed. In Node the null
+back end translates the three. In Chrome (SwiftShader), run once with their WGSL made by `shader-prep` and once
+without `shaders/`: the second run translates all three in the page (3.3, 0.3 and 0.4 ms), and the frame read back
+(checksum `7ba6e98d`) and the session's shot are the same, byte for byte. In Node, the release's 183 translatable
+shaders take 1.05 s in all, a median of 0.55 ms and at most 97 ms for one.
 
 ## Working in parallel
 
@@ -588,7 +617,10 @@ dxc), which has no RDEF, so `D3DReflect` refuses it; ezEngine needs those as DXB
   shaders, 185 different: 183 translated and valid in naga, the two geometry shaders not translatable; a compute
   fixture's results Direct3D 11's in Chrome (`tests/run.sh dxbc`).
 - **SH1** (the image carries its shaders): a recipe's `[shaders] translate`; `ez-mesh-render`'s image has its 183
-  translated shaders in its `shaders` layer. Run-time compiled shaders wait for DX1.
+  translated shaders in its `shaders` layer.
+- **SH2** (shaders compiled at run time): a DXBC shader without WGSL in the image is translated by the GPU back end
+  from the bytes its pipeline state carries, in the page and in Node (`web/gpu/dxbc2wgsl.js`); a fixture's frame is
+  the same, byte for byte, as with the WGSL made ahead of time (`tests/run.sh rtshaders`).
 - **AU0** (WASAPI's shared mode): `rt/windows-x64/wasapi.c` answers `CoCreateInstance` of the device enumerator
   with one render endpoint (its friendly name and the engine's format in its property store), the audio client
   (versions 1 to 3) and its services: the render client, the clock, the session's and the stream's volumes, the

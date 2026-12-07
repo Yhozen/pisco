@@ -156,7 +156,8 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   `[shaders] translate` (SH1). For EZ3, the 27 functions Asteroids and Testing Chambers imported that nothing
   answered are answered: the registry for 64-bit apps, XInput on the host's gamepad, `_open` and the CRT's other
   missing files and processes, and `D3DReflect` on DXBC, which reads each of the release's 234 cached shaders as
-  Microsoft's did for ezEngine (`tests/run.sh d3dreflect`).
+  Microsoft's did for ezEngine (`tests/run.sh d3dreflect`). A DXBC shader the app compiles at run time is
+  translated by the GPU back end, in the page and in Node, when it is first used (SH2).
 - **WASAPI** (AU0, [ezengine.md](ezengine.md#sound)): Windows Core Audio's shared mode on the runtime's mixer, for
   FMOD Studio and miniaudio, which ezEngine's samples play through. `fixtures/wasapi` (two tones, polled and
   event-driven) prints Wine's 73 lines in Node, strict, on the virtual and the host's clock, and its sound is the
