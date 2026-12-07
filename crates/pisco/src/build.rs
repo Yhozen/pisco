@@ -218,9 +218,8 @@ fn walk_as(dir: &Path, rel: &str, files: &mut Vec<(String, PathBuf)>, dirs: &mut
     Ok(())
 }
 /// A zip entry's modification time in seconds since 1970, from its central directory record at `o` (docs/spec/image.md#files):
-/// the extended timestamp's (0x5455), else the DOS date and time read as UTC, as Info-ZIP's unzip gives them. The NTFS
-/// field (0x000a) is not read: in ezEngine's release zip it is 2 hours before the DOS time on every entry, and the
-/// engine's shader cache stores the DOS times (docs/spec/image.md#files). 0 when there is none (or it is before 1970)
+/// the NTFS extra field's (0x000a, tag 1: a FILETIME), else the extended timestamp's (0x5455), else the DOS date and
+/// time read as UTC. 0 when there is none (or it is before 1970)
 fn zip_time(z: &[u8], o: usize) -> u64 {
     let u16at = |a: usize| z.get(a..a + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize).unwrap_or(0);
     let (nlen, xlen) = (u16at(o + 28), u16at(o + 30));
@@ -235,6 +234,17 @@ fn zip_time(z: &[u8], o: usize) -> u64 {
         }
         None
     };
+    if let Some(b) = field(0x000a) {   // 4 reserved bytes, then attributes: tag, size, value
+        let mut k = 4;
+        while k + 4 <= b.len() {
+            let (tag, len) = (u16::from_le_bytes([b[k], b[k + 1]]), u16::from_le_bytes([b[k + 2], b[k + 3]]) as usize);
+            if tag == 1 && len >= 24 && k + 12 <= b.len() {
+                let ft = u64::from_le_bytes(b[k + 4..k + 12].try_into().unwrap());
+                return (ft / 10_000_000).saturating_sub(11_644_473_600);
+            }
+            k += 4 + len;
+        }
+    }
     if let Some(b) = field(0x5455) { if b.len() >= 5 && b[0] & 1 != 0 { return i32::from_le_bytes([b[1], b[2], b[3], b[4]]).max(0) as u64; } }
     let (t, d) = (u16at(o + 12) as u64, u16at(o + 14) as u64);
     if d == 0 { return 0; }
@@ -439,7 +449,7 @@ fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, Pat
     Ok(Extracted { files, dirs, app_guest, added: add_key.lines().map(String::from).collect(), times })
 }
 /// The file beside a zip's extraction that keeps its files' times
-const TIMES: &str = ".zip-times";   // ".times" held the NTFS field's times: those extractions are made again
+const TIMES: &str = ".times";
 /// What read this recipe's installers (the config's build.tools: provenance, not identity): the readers inside pisco
 fn tool_versions(r: &Recipe) -> serde_json::Value {
     let mut m = serde_json::Map::new();
@@ -1312,20 +1322,20 @@ mod tests {
     #[test]
     fn zip_times_into_the_tar() {
         let d = tmp("ziptime");
-        // an NTFS field of 2026-01-02 03:04:05.5 UTC beside a DOS time of 2026-01-02 05:04:04 (a zip made at UTC+2, as
-        // ezEngine's): the DOS time wins. And 2025-06-15 12:34:56 as a DOS time only
+        // 2026-01-02 03:04:05.5 UTC as the NTFS field's FILETIME (its DOS time says otherwise: the field wins), and
+        // 2025-06-15 12:34:56 as a DOS time only
         let mut ntfs = vec![0x0a, 0, 32, 0, 0, 0, 0, 0, 1, 0, 24, 0];
         for _ in 0..3 { ntfs.extend(134117966455000000u64.to_le_bytes()); }
-        std::fs::write(d.join("a.zip"), zip_timed(&[("ntfs.txt", b"n", false, (5 << 11) | (4 << 5) | 2, ((2026 - 1980) << 9) | (1 << 5) | 2, ntfs), ("dos.txt", b"d", false, (12 << 11) | (34 << 5) | 28, ((2025 - 1980) << 9) | (6 << 5) | 15, Vec::new()),
+        std::fs::write(d.join("a.zip"), zip_timed(&[("ntfs.txt", b"n", false, 0, 0x21, ntfs), ("dos.txt", b"d", false, (12 << 11) | (34 << 5) | 28, ((2025 - 1980) << 9) | (6 << 5) | 15, Vec::new()),
             ("none.txt", b"0", false, 0, 0, Vec::new())])).unwrap();
         let times: std::collections::BTreeMap<_, _> = unzip(&d.join("a.zip"), None, &[], &d.join("app")).unwrap().into_iter().collect();
-        assert_eq!((times["ntfs.txt"], times["dos.txt"], times["none.txt"]), (1767330244, 1749990896, 0));
+        assert_eq!((times["ntfs.txt"], times["dos.txt"], times["none.txt"]), (1767323045, 1749990896, 0));
         let mut t = crate::oci::Tree::default();
         for (n, s) in &times { t.file_time(n, b"x".to_vec(), false, *s); }
         let before = t.digest();
         let tar = t.tar();
         let mtimes: Vec<u64> = crate::oci::tar_list(&tar).iter().map(|e| u64::from_str_radix(std::str::from_utf8(&tar[e.1 - 512 + 136..e.1 - 512 + 147]).unwrap(), 8).unwrap()).collect();
-        assert_eq!(mtimes, [1749990896, 0, 1767330244]);   // dos, none, ntfs: sorted by name
+        assert_eq!(mtimes, [1749990896, 0, 1767323045]);   // dos, none, ntfs: sorted by name
         // the time is not in the tree digest
         let mut u = crate::oci::Tree::default();
         for n in times.keys() { u.file(n, b"x".to_vec()); }
