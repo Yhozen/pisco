@@ -2506,7 +2506,8 @@ impl Emit<'_> {
         // LIFTER_LOCAL_REGS=1 (a Linux app's plain functions): the registers in a local array, so that clang may keep them
         // in wasm locals across a loop; c->r is shared memory (wasm32-wasip1-threads), so clang may not move a store to
         // it out of a loop by itself. In sync with c->r around each statement that hands c to anyone, and at returns.
-        if local_regs() && self.img.elf && f.pads.is_empty() && f.alts.is_empty() && !self.img.dos && !self.img.machine && s[..head_len].contains("PROF_FN(") {
+        if local_regs() != 0 && self.img.elf && f.pads.is_empty() && f.alts.is_empty() && !self.img.dos && !self.img.machine && s[..head_len].contains("PROF_FN(")
+            && (local_regs() == 2 || has_loop(&s, head_len)) {
             let mut t = local_regs_fn(&s, head_len);
             t.push_str("}\n#undef R\n#define R (c->r)\n");
             return t;
@@ -2516,9 +2517,29 @@ impl Emit<'_> {
     }
 }
 
-fn local_regs() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("LIFTER_LOCAL_REGS").is_ok_and(|v| v == "1"))
+/// LIFTER_LOCAL_REGS: 0 off (default), 1 functions with a loop, 2 (`all`) every plain function. A function without
+/// a loop gains nothing (clang already drops the stores a later one overwrites) and pays the copies at each call.
+fn local_regs() -> u8 {
+    static ON: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| match std::env::var("LIFTER_LOCAL_REGS").as_deref() { Ok("1") => 1, Ok("all") => 2, _ => 0 })
+}
+
+/// Whether a lifted body jumps back to a label of its own (a loop), in its emitted C.
+fn has_loop(s: &str, head_len: usize) -> bool {
+    let body = &s[head_len..];
+    let mut seen = std::collections::HashSet::new();
+    let mut i = 0;
+    while i < body.len() {
+        let rest = &body[i..];
+        if rest.starts_with("L_") && (i == 0 || body.as_bytes()[i - 1] == b'\n') {
+            if let Some(e) = rest.find(":;") { seen.insert(&rest[..e]); }
+        } else if let Some(t) = rest.strip_prefix("goto L_") {
+            let e = t.find(';').unwrap_or(t.len());
+            if seen.contains(&rest[5..5 + 2 + e]) { return true; }
+        }
+        i += rest.chars().next().map_or(1, |c| c.len_utf8());
+    }
+    false
 }
 
 /// One plain function with its registers in `rl` (LIFTER_LOCAL_REGS): `rl` filled from c->r on entry; c->r written
