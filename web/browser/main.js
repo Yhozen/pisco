@@ -494,8 +494,8 @@ async function start() {
 // phone's) gives less, and the app runs until it asks for more than that. Said once, in the console and in a crash's
 // report, not in the app's terminal
 // A wasm64 build's memory (docs/memory.md) is 64-bit, of the module's maximum (16 GiB), less where refused
-let memoryPages = [65536, 32768, 16384, 8192];
-function sharedMemory(info = null) {
+let memoryPages = [65536, 32768, 16384, 8192, 4096, 2048];
+function sharedMemory(initial = 1024, info = null) {
   let refused = null;
   if (info?.memory64) for (const maximum of [info.maximum ?? 262144n, 131072n, 65536n].filter((p, i, a) => i === 0 || p < a[0])) {
     try {
@@ -507,12 +507,26 @@ function sharedMemory(info = null) {
   if (info?.memory64) throw refused;
   for (const maximum of [...memoryPages]) {
     try {
-      const m = new WebAssembly.Memory({ initial: 1024, maximum, shared: true });
+      const m = new WebAssembly.Memory({ initial, maximum, shared: true });
       if (refused) { const l = `memory: at most ${maximum / 16} MiB here (this browser refused more: ${refused.message})`; console.log(l); player.recent.push(l); }
       return m;
     } catch (err) { refused = refused || err; memoryPages = memoryPages.filter((p) => p !== maximum); }
   }
   throw refused || new RangeError('this browser gives no shared memory');
+}
+// A Linux app's processes (web/kernel.mjs): neofetch's run is 82 forks and 10 programs executed, each a memory of
+// its own. WebKit sets address space aside for a shared memory's maximum, and gives about 13 memories of 4 GiB at once
+// (38 of 1 GiB, 62 of 512 MiB; Playwright's WebKit on Linux); the memories of ended processes were not freed while
+// neofetch ran, and its 13th fork was refused one ("Out of memory", as on an iPhone). So the memory of a process that
+// has ended is kept, a few of them, and given to the next process of its size (a fork's copy overwrites all of it, an
+// execve's is zeroed first), and an execve's program gets the process's own. neofetch's run then makes 5 memories, not
+// 93, and ends as recorded in that WebKit with 12 memories of 4 GiB taken before it starts
+const spare = [], SPARE = 4;
+function processMemory(pages, zero) {
+  const i = spare.findIndex((m) => m.buffer.byteLength === pages * 65536);
+  if (i < 0) return sharedMemory(pages);
+  const m = spare.splice(i, 1)[0]; if (zero) new Uint8Array(m.buffer).fill(0);
+  return m;
 }
 async function run(image) {
   setState('fetching');
@@ -550,7 +564,7 @@ async function run(image) {
   }
   else dir = new URL(q.get('exe'), location.href).href.replace(/[^/]*$/, ''); // the app's folder
   const memInfo = image ? checkMemory(image.config, memoryImport(wasm)) : memoryImport(wasm);   // (an image's config says which)
-  memory = sharedMemory(memInfo); wide = !!memInfo?.memory64;
+  memory = sharedMemory(1024, memInfo); wide = !!memInfo?.memory64;
   const tids = new Int32Array(new SharedArrayBuffer(4)); tids[0] = 1;
   const argText = nextArgs ?? q.get('args') ?? '';
   const given = argText.split(' ').filter(Boolean), args = given.length || !image ? given : image.settings.args;   // (arguments given replace the image's)
@@ -577,15 +591,35 @@ async function run(image) {
   for (let i = 0; i < (image?.settings.pool ?? POOL); i++) startPooled(i);
   const compiled = new Map();
   const moduleOf = (digest) => { if (!compiled.has(digest)) compiled.set(digest, image.blob(digest).then((b) => WebAssembly.compile(b))); return compiled.get(digest); };
+  // a process's memory may go to another once the process has left the app's code: not the first process's, which the
+  // page's rings are in, nor one a thread of the process may still be using
+  const reusable = (data) => data.memory !== memory && Atomics.load(data.tids, 0) === 1;
   const startProcess = (data) => {
     const w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' }); workers.push(w);
+    let taken = false, left; const leaving = new Promise((r) => { left = r; });   // (its memory taken by its execve's program)
     w.onmessage = async (e) => {
       const m = e.data, one = () => new Int32Array(new SharedArrayBuffer(4)).fill(1);
       pageState?.message?.(m);
-      if (m.fork) startProcess({ ...boot, module: m.fork.module, memory: m.fork.memory, pid: m.fork.pid, mode: 'fork', tids: one(), args: [], tid: 0, pool: { ctl, slot: -1 } });
+      // a fork or an execve: the process waits (worker.js) until its new memory is made, or could not be (the browser
+      // refused one: the fork or the execve fails with ENOMEM). A fork's is a copy of the parent's memory as it is
+      const made = (what, f) => { let mem = null; try { mem = f(); } catch (err) { log(`${what}: ${err.message}`); } Atomics.store(m.done, 0, mem ? 1 : 2); Atomics.notify(m.done, 0); return mem; };
+      if (m.fork) {
+        const copy = made('fork', () => { const c = processMemory(m.fork.pages, false); new Uint8Array(c.buffer).set(new Uint8Array(data.memory.buffer, 0, m.fork.pages * 65536)); return c; });
+        if (copy) startProcess({ ...boot, module: m.fork.module, memory: copy, pid: m.fork.pid, mode: 'fork', tids: one(), args: [], tid: 0, pool: { ctl, slot: -1 } });
+      }
+      // a process that has ended, or whose execve was taken, and has left the app's code: its memory is for the next
+      if (m.ended !== undefined) {
+        w.terminate(); left();
+        if (!taken && reusable(data) && spare.length < SPARE) spare.push(data.memory);
+      }
+      // an execve: the program gets the process's own memory, zeroed once the process has left, when it is the size a
+      // program starts with (64 MiB); another otherwise
       if (m.exec) {
+        taken = reusable(data) && data.memory.buffer.byteLength === 1024 * 65536;
+        const mem = made('execve', () => (taken ? data.memory : processMemory(1024, true))); if (!mem) return;
         const mod = await moduleOf(m.exec.program.blob);
-        startProcess({ ...boot, module: mod, memory: sharedMemory(), pid: m.exec.pid, mode: 'exec', tids: one(),
+        if (taken) { await leaving; new Uint8Array(mem.buffer).fill(0); }
+        startProcess({ ...boot, module: mod, memory: mem, pid: m.exec.pid, mode: 'exec', tids: one(),
           args: m.exec.args, env: { ...env, ...m.exec.settings }, tid: 0, pool: { ctl, slot: -1 } });
         w.terminate();
       }

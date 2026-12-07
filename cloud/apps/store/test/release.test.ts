@@ -43,10 +43,10 @@ describe("the release", () => {
     assert.strictEqual(error, "Error: https://github.com/Yhozen/pisco has no release of pisco");
   });
 
-  it("is named twice in its line: where the installer is, and what it installs", () => {
+  it("is installed by a line that names no version: the latest", () => {
     assert.strictEqual(
-      installLine(of("0.2.0")),
-      "curl -fsSL https://github.com/Yhozen/pisco/releases/download/v0.2.0/install.sh | sh -s 0.2.0",
+      installLine,
+      "curl -fsSL https://github.com/Yhozen/pisco/releases/latest/download/install.sh | sh",
     );
   });
 

@@ -12,7 +12,8 @@
 #      Then --reserve (VirtualAlloc's reserve, commit and decommit, VirtualQuery's states): 12 GiB as wasm64 and 3 GiB as
 #      wasm32, each as Wine prints it (fixtures/memory64/expected-reserve-<GiB>.txt).
 #      Then the high heap (HIGH_HEAP=1): --where must print what Wine prints (fixtures/memory64/expected-where.txt) with
-#      every address it gives (the heap's, malloc's, VirtualAlloc's, the stacks') past 4 GiB, and hello, threads, cxx and
+#      every address it gives (the heap's, malloc's, VirtualAlloc's, the stacks') past 4 GiB; --lowmem (ezFoundation's
+#      start: the low 4 GiB reserved, fixtures/memory64/expected-lowmem.txt) with both heaps, under 512 MiB resident; hello, threads, cxx and
 #      dll (tests/regress.sh) must pass every check so built. Then the fixture as an image: tests/memory64/recipe
 #      ([hints.pisco] width = "wasm64") built by `pisco build`, its config saying a 64-bit memory, run by `pisco run`
 #      (--where and 4.1 GiB, as Wine and Node printed them), and again with PISCO_HIGH_HEAP=1 (its addresses past 4 GiB).
@@ -108,6 +109,13 @@ SW_STRICT=1 timeout 300 node web/run-node.mjs "$out/wasm64-high/app.wasm" "$out/
 if ! diff fixtures/memory64/expected-where.txt <(grep -v '^addr:' "$out/where-high.txt") > "$out/where-high.diff"; then echo "memory64: --where with the high heap differs from Wine's (< Wine, > ours):"; cat "$out/where-high.diff"; exit 1; fi
 high "$out/where-high.txt" "the high heap" || exit 1
 echo "memory64: the high heap in Node: --where as Wine's, $(grep '^addr: HeapAlloc' "$out/where-high.txt" | sed 's/^addr: //')"
+# ezFoundation's start (--lowmem): the low 4 GiB reserved, then VirtualAlloc and HeapAlloc past it; sparse
+for w in wasm64 wasm64-high; do
+    SW_STRICT=1 timeout 300 tests/memory64/peak.sh node web/run-node.mjs "$out/$w/app.wasm" "$out/memory64.exe" --lowmem > "$out/lowmem-$w.txt" 2> "$out/lowmem-$w.err" || { cat "$out/lowmem-$w.txt" "$out/lowmem-$w.err"; exit 1; }
+    if ! diff fixtures/memory64/expected-lowmem.txt <(grep -v '^addr:' "$out/lowmem-$w.txt") > "$out/lowmem-$w.diff"; then echo "memory64: --lowmem as $w differs from Wine's (< Wine, > ours):"; cat "$out/lowmem-$w.diff"; exit 1; fi
+    peak=$(sed -n 's/^peak: \([0-9]*\) MiB.*/\1/p' "$out/lowmem-$w.err"); [ "$peak" -le 512 ] || { echo "memory64: --lowmem as $w: $peak MiB resident, more than 512"; exit 1; }
+    echo "memory64: --lowmem as $w: as Wine's, $(grep '^addr:' "$out/lowmem-$w.txt" | sed 's/^addr: lowmem: //'); $(sed -n 's/^peak: //p' "$out/lowmem-$w.err")"
+done
 code=0; WIDTH=wasm64 HIGH_HEAP=1 JOBS=${JOBS:-2} tests/regress.sh hello threads cxx dll > "$out/regress-high.txt" || code=$?
 sed 's/^/memory64: the high heap: /' "$out/regress-high.txt"; [ $code = 0 ] || exit 1
 
