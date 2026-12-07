@@ -19,19 +19,27 @@ if [ -z "$isas" ]; then
 fi
 [ -f "$WAD" ] || { echo "doom3: no $WAD (the page mounts Freedoom there)" >&2; exit 1; }
 exec 3<>/dev/fb0 || exit 1
-n=0; pids=""
-for a in $isas; do
+# The pisco copies first: loading, each of their system calls is a round trip to kwwasi in the guest, which
+# waits for the guest CPU; with the emulated copies already spinning that took a minute. So they get two
+# seconds' start (a timedemo times itself from its first tic, so its fps is not changed by this).
+order=""; for a in $isas; do case $a in *-aot) order="$order $a";; esac; done
+for a in $isas; do case $a in *-aot) ;; *) order="$order $a";; esac; done
+n=0; pids=""; slotof() { i=0; for b in $isas; do [ "$b" = "$1" ] && echo $i && return; i=$((i+1)); done; }
+for a in $order; do
+	n=$(slotof $a)
 	case $a in
 	*-aot)
 		# its messages (fd 2) to the sed below through fd 4; its frames (fd 1) to the relay
 		( doom-$a -kwout - -kwslot $n -iwad "$WAD" "$@" 2>&4 | /opt/multiisa/aarch64/doom -kwrelay - -kwslot $n -kwfd 3 ) 4>&1 \
 			| sed -n "s/^.*\(timed .*fps)\).*/$a: \1/p" &
+		sleep 2
 		;;
 	*)
-		/opt/multiisa/$a/doom -kwfd 3 -kwslot $n -iwad "$WAD" "$@" 2>&1 | sed -n "s/^.*\(timed .*fps)\).*/$a: \1/p" &
+		# niced: the guest has one CPU, and the pisco copy's system calls (kwwasi) and relay need it promptly
+		nice -n 10 /opt/multiisa/$a/doom -kwfd 3 -kwslot $n -iwad "$WAD" "$@" 2>&1 | sed -n "s/^.*\(timed .*fps)\).*/$a: \1/p" &
 		;;
 	esac
-	pids="$pids $!"; n=$((n+1))
+	pids="$pids $!"
 done
 trap 'kill 0' INT TERM
 wait $pids

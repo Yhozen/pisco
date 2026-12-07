@@ -99,9 +99,11 @@ void DG_DrawFrame(void) {
 		memcpy(fb + (size_t)y * stride + x0, DG_ScreenBuffer + (size_t)y * DOOMGENERIC_RESX, DOOMGENERIC_RESX * 4);
 	if (!frames++) t_first = DG_GetTicksMs();
 	memcpy(fb + (size_t)DOOMGENERIC_RESY * stride + x0, &frames, 4);
-	// -kwout: at most one frame per 14 ms (a timedemo draws far more than a display shows).
-	static uint32_t t_sent;
-	if (outfd >= 0 && (frames == 1 || DG_GetTicksMs() - t_sent >= 14)) {
+	// -kwout: at most one frame per 14 ms (a timedemo draws far more than a display shows), and at most
+	// a fifth of the time in writing them (through kwwasi, a write waits for the guest's CPU, which the
+	// emulated copies keep busy).
+	static uint32_t t_sent, gap = 14;
+	if (outfd >= 0 && (frames == 1 || DG_GetTicksMs() - t_sent >= gap)) {
 		t_sent = DG_GetTicksMs();
 		fflush(stdout); // the game's messages go before the frame, not into it
 		// the palette as drawn: DG_ScreenBuffer is I_VideoBuffer through it, pixel for pixel at this size
@@ -111,6 +113,8 @@ void DG_DrawFrame(void) {
 		if (writeall(outfd, "KWFRAME8", 8) || writeall(outfd, &frames, 4) || writeall(outfd, pal, sizeof pal) ||
 		    writeall(outfd, v, DOOMGENERIC_RESX * DOOMGENERIC_RESY))
 			exit(0); // the reader went away
+		uint32_t w = DG_GetTicksMs() - t_sent;
+		gap = w * 4 > 14 ? w * 4 : 14;
 	}
 	// DOOM_FPS=1: frames per second on stderr every 2 s (for the CLI).
 	static int fps = -1;
