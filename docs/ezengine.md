@@ -675,6 +675,28 @@ With rows and columns swapped in the reader, the check fails at the first shader
 `tools/hlsl-prep.mjs` compiles is DXIL (dxc), which has no RDEF, so this `D3DReflect` refuses it. An image
 that lifts Microsoft's `d3dcompiler_47.dll` (EZ2) uses that DLL's own `D3DReflect` instead.
 
+## What Testing Chambers imports from the UCRT (EZ4, first part)
+
+`pisco census` of `ezPlayer.exe` with `recipes/ez-testing-chambers` named 14 functions of the Universal C runtime
+that nothing answered. They are answered now, again without building the image:
+
+- **Files by wide name** (api-ms-win-crt-filesystem): `_wremove`, `_wrename`, `_wrmdir` and `_wchdir`, their
+  UTF-16 names as UTF-8 as the kernel32 W functions take them. The narrow `_rmdir` and `_chdir` came with them,
+  and `remove` and `rename` now set errno as the UCRT maps the system's errors (ENOENT, EACCES, EEXIST, else
+  EINVAL). `_wchdir` accepts a folder that is there and changes nothing, as `SetCurrentDirectoryW` does here.
+- **`fgetwc` and `fputwc`**: two bytes a character in a stream opened with `b`, one in a text stream through the
+  "C" locale (above 255, `fputwc` fails with EILSEQ). `getwc` and `putwc` are the same functions now.
+- **The time names** (api-ms-win-crt-time, msvcp140's `time_get` and `time_put`), `rt/ucrt_time.c`: `_Getdays` and
+  `_Getmonths` (`:Sun:Sunday:Mon:...`), `_Gettnames` (one `__lc_time_data` block with its strings, so one `free`
+  frees it: 43 narrow names, the calendar type, a reference count, the 43 wide, `en-US`), their `_W_` forms, and
+  `_Strftime` and `_Wcsftime` with the block given or the "C" locale's. As the UCRT's, the narrow ones use the
+  block's wide names, and in the "C" locale `%c` is C99's `%a %b %e %T %Y`; a locale's `%c`, `%x`, `%X` and `%r`
+  expand its pictures (`dddd, MMMM dd, yyyy`). `strftime` and `wcsftime` of the UCRT go through the same code.
+
+The check is `fixtures/ucrt` (`tests/run.sh ucrt`): a mingw x64 program that calls each through the API sets. Its
+183 lines under Wine's ucrtbase (5 dates, 8 formats, data of its own, the file calls and their errno) are what it
+prints in Node, strict. The census now ends `0 not implemented`.
+
 ## Asteroids' first frame on the GPU (DX3)
 
 Asteroids as wasm64 ran in headless Chrome and drew black. Its frame needed six things of the back end
@@ -775,3 +797,7 @@ and 420 seconds of a run, the 420 one has the frame.
   as a float texture through a copy, a stage's textures past WebGPU's 16 folded where they are the same view,
   empty slots as zeros, tables as long as the shader's registers, `BufferEx` views, empty vertex buffer slots. The
   frame shows Wine's asteroids and ships in headless Chrome.
+- **EZ4**, first part (the UCRT, [above](#what-testing-chambers-imports-from-the-ucrt-ez4-first-part)): the 14
+  functions of the Universal C runtime `ezPlayer.exe` imports that nothing answered: the wide file functions,
+  `fgetwc` / `fputwc`, the time names and `_Strftime`. `fixtures/ucrt` prints Wine's 183 lines. The image is not
+  built yet.

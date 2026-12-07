@@ -1,0 +1,183 @@
+_Getdays :Sun:Sunday:Mon:Monday:Tue:Tuesday:Wed:Wednesday:Thu:Thursday:Fri:Friday:Sat:Saturday
+_Getmonths :Jan:January:Feb:February:Mar:March:Apr:April:May:May:Jun:June:Jul:July:Aug:August:Sep:September:Oct:October:Nov:November:Dec:December
+_W_Getdays :Sun:Sunday:Mon:Monday:Tue:Tuesday:Wed:Wednesday:Thu:Thursday:Fri:Friday:Sat:Saturday
+_W_Getmonths :Jan:January:Feb:February:Mar:March:Apr:April:May:May:Jun:June:Jul:July:Aug:August:Sep:September:Oct:October:Nov:November:Dec:December
+_Gettnames s[0] Sun w[0] Sun
+_Gettnames s[1] Mon w[1] Mon
+_Gettnames s[2] Tue w[2] Tue
+_Gettnames s[3] Wed w[3] Wed
+_Gettnames s[4] Thu w[4] Thu
+_Gettnames s[5] Fri w[5] Fri
+_Gettnames s[6] Sat w[6] Sat
+_Gettnames s[7] Sunday w[7] Sunday
+_Gettnames s[8] Monday w[8] Monday
+_Gettnames s[9] Tuesday w[9] Tuesday
+_Gettnames s[10] Wednesday w[10] Wednesday
+_Gettnames s[11] Thursday w[11] Thursday
+_Gettnames s[12] Friday w[12] Friday
+_Gettnames s[13] Saturday w[13] Saturday
+_Gettnames s[14] Jan w[14] Jan
+_Gettnames s[15] Feb w[15] Feb
+_Gettnames s[16] Mar w[16] Mar
+_Gettnames s[17] Apr w[17] Apr
+_Gettnames s[18] May w[18] May
+_Gettnames s[19] Jun w[19] Jun
+_Gettnames s[20] Jul w[20] Jul
+_Gettnames s[21] Aug w[21] Aug
+_Gettnames s[22] Sep w[22] Sep
+_Gettnames s[23] Oct w[23] Oct
+_Gettnames s[24] Nov w[24] Nov
+_Gettnames s[25] Dec w[25] Dec
+_Gettnames s[26] January w[26] January
+_Gettnames s[27] February w[27] February
+_Gettnames s[28] March w[28] March
+_Gettnames s[29] April w[29] April
+_Gettnames s[30] May w[30] May
+_Gettnames s[31] June w[31] June
+_Gettnames s[32] July w[32] July
+_Gettnames s[33] August w[33] August
+_Gettnames s[34] September w[34] September
+_Gettnames s[35] October w[35] October
+_Gettnames s[36] November w[36] November
+_Gettnames s[37] December w[37] December
+_Gettnames s[38] AM w[38] AM
+_Gettnames s[39] PM w[39] PM
+_Gettnames s[40] MM/dd/yy w[40] MM/dd/yy
+_Gettnames s[41] dddd, MMMM dd, yyyy w[41] dddd, MMMM dd, yyyy
+_Gettnames s[42] HH:mm:ss w[42] HH:mm:ss
+_Gettnames caltype 1 locale en-US
+_W_Gettnames s[0] Sun w[42] HH:mm:ss locale en-US
+tm0 f0: 66 [Mon|Monday|Dec|December|07|21|09|341|12|05|PM|09|49|1|49|26|2026|%] wide 66 [Mon|Monday|Dec|December|07|21|09|341|12|05|PM|09|49|1|49|26|2026|%]
+tm0 f0: strftime 66 [Mon|Monday|Dec|December|07|21|09|341|12|05|PM|09|49|1|49|26|2026|%] wcsftime 66 [Mon|Monday|Dec|December|07|21|09|341|12|05|PM|09|49|1|49|26|2026|%]
+tm0 f1: 42 [Mon Dec  7 21:05:09 2026|12/07/26|21:05:09] wide 42 [Mon Dec  7 21:05:09 2026|12/07/26|21:05:09]
+tm0 f1: strftime 42 [Mon Dec  7 21:05:09 2026|12/07/26|21:05:09] wcsftime 42 [Mon Dec  7 21:05:09 2026|12/07/26|21:05:09]
+tm0 f2: 69 [Monday, December 07, 2026 21:05:09|Monday, December 07, 2026|21:05:09] wide 69 [Monday, December 07, 2026 21:05:09|Monday, December 07, 2026|21:05:09]
+tm0 f2: strftime 69 [Monday, December 07, 2026 21:05:09|Monday, December 07, 2026|21:05:09] wcsftime 69 [Monday, December 07, 2026 21:05:09|Monday, December 07, 2026|21:05:09]
+tm0 f3: 40 [7|21|9|341|12|5|9|49|49|26|2026|Mon|PM|%] wide 40 [7|21|9|341|12|5|9|49|49|26|2026|Mon|PM|%]
+tm0 f3: strftime 40 [7|21|9|341|12|5|9|49|49|26|2026|Mon|PM|%] wcsftime 40 [7|21|9|341|12|5|9|49|49|26|2026|Mon|PM|%]
+tm0 f4: 77 [20|12/07/26| 7|2026-12-07|26|2026|Dec|09:05:09 PM|21:05|21:05:09|1|50|[
+]|[	]] wide 77 [20|12/07/26| 7|2026-12-07|26|2026|Dec|09:05:09 PM|21:05|21:05:09|1|50|[\u000a]|[\u0009]]
+tm0 f4: strftime 77 [20|12/07/26| 7|2026-12-07|26|2026|Dec|09:05:09 PM|21:05|21:05:09|1|50|[
+]|[	]] wcsftime 77 [20|12/07/26| 7|2026-12-07|26|2026|Dec|09:05:09 PM|21:05|21:05:09|1|50|[\u000a]|[\u0009]]
+tm0 f5: 0 [] wide 0 []
+tm0 f5: strftime 0 [] wcsftime 0 []
+tm0 f6: 10 [plain text] wide 10 [plain text]
+tm0 f6: strftime 10 [plain text] wcsftime 10 [plain text]
+tm0 f7: 19 [2026-12-07T21:05:09] wide 19 [2026-12-07T21:05:09]
+tm0 f7: strftime 19 [2026-12-07T21:05:09] wcsftime 19 [2026-12-07T21:05:09]
+tm1 f0: 65 [Fri|Friday|Jan|January|01|00|12|001|01|00|AM|00|00|5|00|27|2027|%] wide 65 [Fri|Friday|Jan|January|01|00|12|001|01|00|AM|00|00|5|00|27|2027|%]
+tm1 f0: strftime 65 [Fri|Friday|Jan|January|01|00|12|001|01|00|AM|00|00|5|00|27|2027|%] wcsftime 65 [Fri|Friday|Jan|January|01|00|12|001|01|00|AM|00|00|5|00|27|2027|%]
+tm1 f1: 42 [Fri Jan  1 00:00:00 2027|01/01/27|00:00:00] wide 42 [Fri Jan  1 00:00:00 2027|01/01/27|00:00:00]
+tm1 f1: strftime 42 [Fri Jan  1 00:00:00 2027|01/01/27|00:00:00] wcsftime 42 [Fri Jan  1 00:00:00 2027|01/01/27|00:00:00]
+tm1 f2: 67 [Friday, January 01, 2027 00:00:00|Friday, January 01, 2027|00:00:00] wide 67 [Friday, January 01, 2027 00:00:00|Friday, January 01, 2027|00:00:00]
+tm1 f2: strftime 67 [Friday, January 01, 2027 00:00:00|Friday, January 01, 2027|00:00:00] wcsftime 67 [Friday, January 01, 2027 00:00:00|Friday, January 01, 2027|00:00:00]
+tm1 f3: 35 [1|0|12|1|1|0|0|0|0|27|2027|Fri|AM|%] wide 35 [1|0|12|1|1|0|0|0|0|27|2027|Fri|AM|%]
+tm1 f3: strftime 35 [1|0|12|1|1|0|0|0|0|27|2027|Fri|AM|%] wcsftime 35 [1|0|12|1|1|0|0|0|0|27|2027|Fri|AM|%]
+tm1 f4: 77 [20|01/01/27| 1|2027-01-01|26|2026|Jan|12:00:00 AM|00:00|00:00:00|5|53|[
+]|[	]] wide 77 [20|01/01/27| 1|2027-01-01|26|2026|Jan|12:00:00 AM|00:00|00:00:00|5|53|[\u000a]|[\u0009]]
+tm1 f4: strftime 77 [20|01/01/27| 1|2027-01-01|26|2026|Jan|12:00:00 AM|00:00|00:00:00|5|53|[
+]|[	]] wcsftime 77 [20|01/01/27| 1|2027-01-01|26|2026|Jan|12:00:00 AM|00:00|00:00:00|5|53|[\u000a]|[\u0009]]
+tm1 f5: 0 [] wide 0 []
+tm1 f5: strftime 0 [] wcsftime 0 []
+tm1 f6: 10 [plain text] wide 10 [plain text]
+tm1 f6: strftime 10 [plain text] wcsftime 10 [plain text]
+tm1 f7: 19 [2027-01-01T00:00:00] wide 19 [2027-01-01T00:00:00]
+tm1 f7: strftime 19 [2027-01-01T00:00:00] wcsftime 19 [2027-01-01T00:00:00]
+tm2 f0: 66 [Mon|Monday|Dec|December|30|12|12|365|12|30|PM|00|52|1|53|24|2024|%] wide 66 [Mon|Monday|Dec|December|30|12|12|365|12|30|PM|00|52|1|53|24|2024|%]
+tm2 f0: strftime 66 [Mon|Monday|Dec|December|30|12|12|365|12|30|PM|00|52|1|53|24|2024|%] wcsftime 66 [Mon|Monday|Dec|December|30|12|12|365|12|30|PM|00|52|1|53|24|2024|%]
+tm2 f1: 42 [Mon Dec 30 12:30:00 2024|12/30/24|12:30:00] wide 42 [Mon Dec 30 12:30:00 2024|12/30/24|12:30:00]
+tm2 f1: strftime 42 [Mon Dec 30 12:30:00 2024|12/30/24|12:30:00] wcsftime 42 [Mon Dec 30 12:30:00 2024|12/30/24|12:30:00]
+tm2 f2: 69 [Monday, December 30, 2024 12:30:00|Monday, December 30, 2024|12:30:00] wide 69 [Monday, December 30, 2024 12:30:00|Monday, December 30, 2024|12:30:00]
+tm2 f2: strftime 69 [Monday, December 30, 2024 12:30:00|Monday, December 30, 2024|12:30:00] wcsftime 69 [Monday, December 30, 2024 12:30:00|Monday, December 30, 2024|12:30:00]
+tm2 f3: 43 [30|12|12|365|12|30|0|52|53|24|2024|Mon|PM|%] wide 43 [30|12|12|365|12|30|0|52|53|24|2024|Mon|PM|%]
+tm2 f3: strftime 43 [30|12|12|365|12|30|0|52|53|24|2024|Mon|PM|%] wcsftime 43 [30|12|12|365|12|30|0|52|53|24|2024|Mon|PM|%]
+tm2 f4: 77 [20|12/30/24|30|2024-12-30|25|2025|Dec|12:30:00 PM|12:30|12:30:00|1|01|[
+]|[	]] wide 77 [20|12/30/24|30|2024-12-30|25|2025|Dec|12:30:00 PM|12:30|12:30:00|1|01|[\u000a]|[\u0009]]
+tm2 f4: strftime 77 [20|12/30/24|30|2024-12-30|25|2025|Dec|12:30:00 PM|12:30|12:30:00|1|01|[
+]|[	]] wcsftime 77 [20|12/30/24|30|2024-12-30|25|2025|Dec|12:30:00 PM|12:30|12:30:00|1|01|[\u000a]|[\u0009]]
+tm2 f5: 0 [] wide 0 []
+tm2 f5: strftime 0 [] wcsftime 0 []
+tm2 f6: 10 [plain text] wide 10 [plain text]
+tm2 f6: strftime 10 [plain text] wcsftime 10 [plain text]
+tm2 f7: 19 [2024-12-30T12:30:00] wide 19 [2024-12-30T12:30:00]
+tm2 f7: strftime 19 [2024-12-30T12:30:00] wcsftime 19 [2024-12-30T12:30:00]
+tm3 f0: 65 [Sun|Sunday|Jan|January|03|11|11|003|01|59|AM|59|01|0|00|21|2021|%] wide 65 [Sun|Sunday|Jan|January|03|11|11|003|01|59|AM|59|01|0|00|21|2021|%]
+tm3 f0: strftime 65 [Sun|Sunday|Jan|January|03|11|11|003|01|59|AM|59|01|0|00|21|2021|%] wcsftime 65 [Sun|Sunday|Jan|January|03|11|11|003|01|59|AM|59|01|0|00|21|2021|%]
+tm3 f1: 42 [Sun Jan  3 11:59:59 2021|01/03/21|11:59:59] wide 42 [Sun Jan  3 11:59:59 2021|01/03/21|11:59:59]
+tm3 f1: strftime 42 [Sun Jan  3 11:59:59 2021|01/03/21|11:59:59] wcsftime 42 [Sun Jan  3 11:59:59 2021|01/03/21|11:59:59]
+tm3 f2: 67 [Sunday, January 03, 2021 11:59:59|Sunday, January 03, 2021|11:59:59] wide 67 [Sunday, January 03, 2021 11:59:59|Sunday, January 03, 2021|11:59:59]
+tm3 f2: strftime 67 [Sunday, January 03, 2021 11:59:59|Sunday, January 03, 2021|11:59:59] wcsftime 67 [Sunday, January 03, 2021 11:59:59|Sunday, January 03, 2021|11:59:59]
+tm3 f3: 38 [3|11|11|3|1|59|59|1|0|21|2021|Sun|AM|%] wide 38 [3|11|11|3|1|59|59|1|0|21|2021|Sun|AM|%]
+tm3 f3: strftime 38 [3|11|11|3|1|59|59|1|0|21|2021|Sun|AM|%] wcsftime 38 [3|11|11|3|1|59|59|1|0|21|2021|Sun|AM|%]
+tm3 f4: 77 [20|01/03/21| 3|2021-01-03|20|2020|Jan|11:59:59 AM|11:59|11:59:59|7|53|[
+]|[	]] wide 77 [20|01/03/21| 3|2021-01-03|20|2020|Jan|11:59:59 AM|11:59|11:59:59|7|53|[\u000a]|[\u0009]]
+tm3 f4: strftime 77 [20|01/03/21| 3|2021-01-03|20|2020|Jan|11:59:59 AM|11:59|11:59:59|7|53|[
+]|[	]] wcsftime 77 [20|01/03/21| 3|2021-01-03|20|2020|Jan|11:59:59 AM|11:59|11:59:59|7|53|[\u000a]|[\u0009]]
+tm3 f5: 0 [] wide 0 []
+tm3 f5: strftime 0 [] wcsftime 0 []
+tm3 f6: 10 [plain text] wide 10 [plain text]
+tm3 f6: strftime 10 [plain text] wcsftime 10 [plain text]
+tm3 f7: 19 [2021-01-03T11:59:59] wide 19 [2021-01-03T11:59:59]
+tm3 f7: strftime 19 [2021-01-03T11:59:59] wcsftime 19 [2021-01-03T11:59:59]
+tm4 f0: 62 [Sun|Sunday|Jul|July|04|13|01|185|07|07|PM|03|27|0|26|99|1999|%] wide 62 [Sun|Sunday|Jul|July|04|13|01|185|07|07|PM|03|27|0|26|99|1999|%]
+tm4 f0: strftime 62 [Sun|Sunday|Jul|July|04|13|01|185|07|07|PM|03|27|0|26|99|1999|%] wcsftime 62 [Sun|Sunday|Jul|July|04|13|01|185|07|07|PM|03|27|0|26|99|1999|%]
+tm4 f1: 42 [Sun Jul  4 13:07:03 1999|07/04/99|13:07:03] wide 42 [Sun Jul  4 13:07:03 1999|07/04/99|13:07:03]
+tm4 f1: strftime 42 [Sun Jul  4 13:07:03 1999|07/04/99|13:07:03] wcsftime 42 [Sun Jul  4 13:07:03 1999|07/04/99|13:07:03]
+tm4 f2: 61 [Sunday, July 04, 1999 13:07:03|Sunday, July 04, 1999|13:07:03] wide 61 [Sunday, July 04, 1999 13:07:03|Sunday, July 04, 1999|13:07:03]
+tm4 f2: strftime 61 [Sunday, July 04, 1999 13:07:03|Sunday, July 04, 1999|13:07:03] wcsftime 61 [Sunday, July 04, 1999 13:07:03|Sunday, July 04, 1999|13:07:03]
+tm4 f3: 39 [4|13|1|185|7|7|3|27|26|99|1999|Sun|PM|%] wide 39 [4|13|1|185|7|7|3|27|26|99|1999|Sun|PM|%]
+tm4 f3: strftime 39 [4|13|1|185|7|7|3|27|26|99|1999|Sun|PM|%] wcsftime 39 [4|13|1|185|7|7|3|27|26|99|1999|Sun|PM|%]
+tm4 f4: 77 [19|07/04/99| 4|1999-07-04|99|1999|Jul|01:07:03 PM|13:07|13:07:03|7|26|[
+]|[	]] wide 77 [19|07/04/99| 4|1999-07-04|99|1999|Jul|01:07:03 PM|13:07|13:07:03|7|26|[\u000a]|[\u0009]]
+tm4 f4: strftime 77 [19|07/04/99| 4|1999-07-04|99|1999|Jul|01:07:03 PM|13:07|13:07:03|7|26|[
+]|[	]] wcsftime 77 [19|07/04/99| 4|1999-07-04|99|1999|Jul|01:07:03 PM|13:07|13:07:03|7|26|[\u000a]|[\u0009]]
+tm4 f5: 0 [] wide 0 []
+tm4 f5: strftime 0 [] wcsftime 0 []
+tm4 f6: 10 [plain text] wide 10 [plain text]
+tm4 f6: strftime 10 [plain text] wcsftime 10 [plain text]
+tm4 f7: 19 [1999-07-04T13:07:03] wide 19 [1999-07-04T13:07:03]
+tm4 f7: strftime 19 [1999-07-04T13:07:03] wcsftime 19 [1999-07-04T13:07:03]
+too small: 0 [] errno 34
+fits: 10 [2026-12-07] errno 0
+wide too small: 0 [] errno 34
+wide fits: 10 [2026-12-07] errno 0
+own tm0 f0: 40 [Lun|Lunes|Diciembre|December|de la tarde] wide 40 [Lun|Lunes|Diciembre|December|de la tarde]
+own tm0 f1: 33 [07.12.26 21 h 05|07.12.26|21 h 05] wide 33 [07.12.26 21 h 05|07.12.26|21 h 05]
+own tm0 f2: 51 [Lun, 7 Diciembre 2026 21 h 05|Lun, 7 Diciembre 2026] wide 51 [Lun, 7 Diciembre 2026 21 h 05|Lun, 7 Diciembre 2026]
+own tm0 f3: 22 [09 de la tarde|21 h 05] wide 22 [09 de la tarde|21 h 05]
+own tm1 f0: 35 [Fri|Friday|Jan|January|de la mañana] wide 35 [Fri|Friday|Jan|January|de la ma\u00f1ana]
+own tm1 f1: 33 [01.01.27 00 h 00|01.01.27|00 h 00] wide 33 [01.01.27 00 h 00|01.01.27|00 h 00]
+own tm1 f2: 39 [Fri, 1 Jan 2027 00 h 00|Fri, 1 Jan 2027] wide 39 [Fri, 1 Jan 2027 00 h 00|Fri, 1 Jan 2027]
+own tm1 f3: 23 [12 de la mañana|00 h 00] wide 23 [12 de la ma\u00f1ana|00 h 00]
+binary fputwc 41 263a
+binary size 4
+binary fgetwc 41 263a ffff eof 1
+binary fgetwc from byte 1: 3a00 ffff eof 1
+text fputwc 68 69 e9 errno 0
+text size 3
+text fgetwc 68 69 e9 ffff eof 1
+_wchdir . 0 errno 0
+_wchdir missing -1 errno 2
+_wrename 0 errno 0
+renamed opens 1
+old name opens 0
+_wrename missing -1 errno 2
+_wrename onto a file -1 errno 17
+_wremove 0 errno 0
+_wremove again -1 errno 2
+CreateDirectoryW 1
+_wchdir folder 0 errno 0
+_wchdir back 0 errno 0
+_wremove a folder -1 errno 13
+_wrmdir a file -1 errno 22
+_wrmdir 0 errno 0
+_wrmdir again -1 errno 2
+_mkdir 0 errno 0
+_chdir 0 errno 0
+_chdir back 0 errno 0
+_chdir missing -1 errno 2
+_rmdir 0 errno 0
+_rmdir again -1 errno 2
+rename missing -1 errno 2
+remove 0 errno 0
+remove again -1 errno 2

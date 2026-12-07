@@ -11,6 +11,9 @@
 #   bench    the benchmark app's checksums against the same work built natively
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again)
+#   ucrt     fixtures/ucrt, a 64-bit program (llvm-mingw) that calls the Universal C runtime's API sets: the wide file
+#            functions, fgetwc / fputwc, _Getdays, _Gettnames, _Strftime, _Wcsftime and their kin; what it prints in
+#            Node, strict, must be what it prints under Wine (fixtures/ucrt/expected.txt)
 #   dos      two small LE programs in Node: a jump and fall-through into a separate lifted entry preserve the flags
 #   atari2600  tests/atari2600.sh: an Atari 2600 cartridge of our own (8 KB, E0 bank switching), made by the test,
 #            lifted and run in Node: its RAM holds the values its code works out (decimal arithmetic, a table of
@@ -193,7 +196,7 @@
 #            fixtures/memory64 built as wasm64 (tools/build-app.sh WIDTH=wasm64), in Node, at 3.9 to 12 GiB touched
 #            sparsely: what it prints must be what it prints under Wine (fixtures/memory64/expected.txt). Skipped
 #            without the wasm64 C library (tools/setup-toolchain.sh wasm64). Not a default step
-# Default: build layout spec store node bench win32 wasapi dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
+# Default: build layout spec store node bench win32 ucrt wasapi dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
@@ -260,6 +263,14 @@ win32() {
   if cmp -s out/crt32/got.txt fixtures/crt32/expected.txt; then echo "crt32: $(wc -l < fixtures/crt32/expected.txt) lines (msvcrt.dll maths and printf, SList) equal what it prints under Wine"
   else echo "crt32: differs from what it prints under Wine (< ours, > Wine):"; diff out/crt32/got.txt fixtures/crt32/expected.txt | head -12; ok=1; fi
   return $ok
+}
+ucrt() {
+  local d=out/ucrt
+  fixtures/ucrt/build.sh $d > /dev/null || { echo "ucrt: does not compile"; return 1; }
+  BASE=windows-x64 tools/build-app.sh $d/ucrt.exe $d/wasm > out/ucrt.build.log 2>&1 || { echo "ucrt: build failed (out/ucrt.build.log)"; return 1; }
+  SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/ucrt.exe > $d/got.txt 2>&1
+  if cmp -s $d/got.txt fixtures/ucrt/expected.txt; then echo "ucrt: $(wc -l < fixtures/ucrt/expected.txt) lines (file names, wide streams, time names and strftime) equal what it prints under Wine"
+  else echo "ucrt: differs from what it prints under Wine (< ours, > Wine):"; diff $d/got.txt fixtures/ucrt/expected.txt | head -12; return 1; fi
 }
 linux() {
   local d=out/linux-hello
@@ -607,7 +618,7 @@ WINSDK=${WINSDK:-$HOME/winsdk}
 SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.zip}
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
-for s in ${*:-build layout spec store node bench win32 wasapi dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog}; do case $s in
+for s in ${*:-build layout spec store node bench win32 ucrt wasapi dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog}; do case $s in
   build)  step build build ;;
   layout) step layout tests/layout.sh ;;
   spec) step spec tests/spec.sh ;;
@@ -615,6 +626,7 @@ for s in ${*:-build layout spec store node bench win32 wasapi dos atari2600 atar
   node)   LINES_SHOWN=8 step node tests/regress.sh ;;
   bench)  step bench bench ;;
   win32)  LINES_SHOWN=4 step win32 win32 ;;
+  ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   dos)    step dos bash tests/dos.sh ;;
   atari2600) step atari2600 bash tests/atari2600.sh ;;
   atari800xl) step atari800xl bash tests/atari800xl.sh ;;
