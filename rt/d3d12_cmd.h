@@ -38,6 +38,9 @@
 // in its flags, beside D3D12's: a D3D12 buffer, which gets 64 KiB past its end on the GPU (a constant buffer view
 // near the end still has the 64 KiB its translated shader declares; WebGPU checks the bound range against it)
 #define GPU_RESOURCE_CBV_TAIL 0x80000000u
+// a buffer with backing that the CPU only writes (Direct3D 11's without D3D11_CPU_ACCESS_READ: the app cannot map it
+// to read): what the GPU writes to it is not read back into its backing
+#define GPU_RESOURCE_WRITE_ONLY 0x40000000u
 // id
 #define GPU_R_DESTROY 2
 // id, bytes, the serialized root signature (RTS0 part or a whole container holding one)

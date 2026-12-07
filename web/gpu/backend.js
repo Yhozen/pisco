@@ -454,7 +454,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const endPass = () => { if (pass) { pass.end(); pass = null; passKey = ''; } };
     // what the segment reads of a buffer in guest memory (offset, bytes; undefined: all of it)
     const useBuffer = (r, off = 0, size) => { if (!r || !r.backing || r.dim !== 0) return; const l = uploads.get(r) || []; l.push([off, size ?? r.size - off]); uploads.set(r, l); };
-    const wrote = (r, off = 0, size) => { if (!r || !r.backing || r.dim !== 0) return; const l = written.get(r) || []; l.push([off, size ?? r.size - off]); written.set(r, l); };
+    // (a buffer the app cannot read, GPU_RESOURCE_WRITE_ONLY, is not read back: a read back waits for the GPU, and
+    // Testing Chambers binds such buffers for writing in most segments of a frame)
+    const wrote = (r, off = 0, size) => { if (!r || !r.backing || r.dim !== 0 || (r.flags & 0x40000000)) return; const l = written.get(r) || []; l.push([off, size ?? r.size - off]); written.set(r, l); };
     // bytes of guest memory no resource holds (an index buffer at an app address): a buffer for this segment
     const guestBuffer = (va, size) => {
       const n4 = Math.max(4, Math.ceil(size / 4) * 4), b = device.createBuffer({ size: n4, usage: GPUBufferUsage.INDEX | GPUBufferUsage.VERTEX | GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });

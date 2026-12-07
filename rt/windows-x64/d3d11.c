@@ -317,7 +317,8 @@ IMP(d3d11, CommandList_GetContextFlags) { RET(0); }
 // ---- resources ----
 static void res_record(Res *r) {
   u32 dim = r->dim == 0 ? 0 : r->dim;   // the ring's: 0 buffer, 1 tex1d, 2 tex2d, 3 tex3d
-  u32 flags = (r->bind & 0x20 ? 1 : 0) | (r->bind & 0x40 ? 2 : 0) | (r->bind & 0x80 ? 4 : 0) | (r->dim == 0 ? GPU_RESOURCE_CBV_TAIL : 0);
+  u32 flags = (r->bind & 0x20 ? 1 : 0) | (r->bind & 0x40 ? 2 : 0) | (r->bind & 0x80 ? 4 : 0) | (r->dim == 0 ? GPU_RESOURCE_CBV_TAIL : 0)
+    | (r->dim == 0 && !(r->cpu & 0x20000) ? GPU_RESOURCE_WRITE_ONLY : 0);   // (no D3D11_CPU_ACCESS_READ)
   u64 size = r->dim == 0 ? (u64)r->slot_bytes * r->slots : r->width;
   u32 w[15] = {r->o.id, dim, r->format, (u32)size, (u32)(size >> 32), r->height, r->depth, r->mips, r->samples, flags, r->dim == 0 ? 2 : 1, (u32)r->mem, (u32)r->mem, (u32)(r->mem >> 32), (u32)(r->mem >> 32)};
   rec_words(GPU_R_RESOURCE, w, 15);
