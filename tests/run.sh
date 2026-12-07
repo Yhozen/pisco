@@ -118,6 +118,11 @@
 #   sm       tests/gfx/d3d9-sm.sh: Direct3D 9's shader translator (rt/windows-x86/d3d9_sm.c), built natively: shaders
 #            assembled to cover shader models 1.1 to 2.x, each one's WGSL validated with naga (SM_CAPTURED: a folder of
 #            an app's captured bytecode, translated too)
+#   dxbc     tests/dxbc.sh: Direct3D 11's shader bytecode (shader models 4.0 to 5.0) to WGSL (tools/dxbc-wgsl): our HLSL
+#            (fixtures/dxbc) compiled by the d3dcompiler_47.dll of ezEngine's release under Wine, and the release's
+#            234 cached shaders, translated and validated by naga; then made into pipelines by Chrome's WebGPU, and
+#            fixtures/dxbc/cs_ops.hlsl run there: its results must be Direct3D 11's under Wine (cs_ops.expected).
+#            Skipped without the release's zip (EZ_ZIP, default ~/games/ezEngine.Release.26.9.0.zip)
 #   d3dx     fixtures/d3dx: Microsoft's D3DX (the user's own d3dx9_35.dll: D3DX_DLL, default ~/untrusted/tag/cab/) lifted
 #            with a 32-bit program that preprocesses and compiles HLSL through it; what it prints must be what it prints
 #            under Wine with the same DLL (fixtures/d3dx/expected.txt). Skipped without the DLL
@@ -173,11 +178,14 @@
 #            six lifted (rt/windows-x64/d3d11.c), strict in Node, and with tools/shader-prep.mjs and Chrome
 #            played against Wine's pictures and what they print
 #   audio    tests/audio/run.sh: the XMA2 / Opus decoders (builds FFmpeg's the first time)
+#   wasapi   tests/audio/wasapi.sh: fixtures/wasapi (WASAPI's shared mode, polled and event-driven) in Node, strict:
+#            what it prints Wine's (fixtures/wasapi/expected.txt) on the virtual and the host's clock, its two tones
+#            the same samples on two runs, their course Wine's recording's when the oracle's is there
 #   memory64 tests/memory64/run.sh: guest memory past 4 GiB (docs/memory.md): lifted code alone at 5 GiB, then
 #            fixtures/memory64 built as wasm64 (tools/build-app.sh WIDTH=wasm64), in Node, at 3.9 to 12 GiB touched
 #            sparsely: what it prints must be what it prints under Wine (fixtures/memory64/expected.txt). Skipped
 #            without the wasm64 C library (tools/setup-toolchain.sh wasm64). Not a default step
-# Default: build layout spec store node bench win32 win64 dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
+# Default: build layout spec store node bench win32 win64 wasapi dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
@@ -589,7 +597,7 @@ WINSDK=${WINSDK:-$HOME/winsdk}
 SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.zip}
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
-for s in ${*:-build layout spec store node bench win32 win64 dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi changelog}; do case $s in
+for s in ${*:-build layout spec store node bench win32 win64 wasapi dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi changelog}; do case $s in
   build)  step build build ;;
   layout) step layout tests/layout.sh ;;
   spec) step spec tests/spec.sh ;;
@@ -628,6 +636,10 @@ for s in ${*:-build layout spec store node bench win32 win64 dos atari2600 atari
   daggerfall) if [ -f "$DAGGER/FALL.EXE" ]; then step daggerfall daggerfall; else echo "skip  daggerfall: no FALL.EXE in DAGGER=$DAGGER (Steam's DAGGER folder)"; fi ;;
   nd)     if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=3 step nd nd; else echo "skip  nd: the game is not installed (ND=$ND)"; fi ;;
   ffp)    if command -v naga > /dev/null; then step ffp tests/gfx/d3d9-ffp.sh; else echo "skip  ffp: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
+  dxbc)   if [ ! -f "${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}" ]; then echo "skip  dxbc: no ezEngine release at EZ_ZIP=${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}"
+          elif ! command -v naga > /dev/null; then echo "skip  dxbc: naga is not installed (tools/setup-toolchain.sh naga)"
+          elif [ ! -x "${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  dxbc: no llvm-mingw (tools/setup-toolchain.sh mingw)"
+          else LINES_SHOWN=5 step dxbc tests/dxbc.sh; fi ;;
   sm)     if command -v naga > /dev/null; then step sm tests/gfx/d3d9-sm.sh ${SM_CAPTURED:+$SM_CAPTURED/*}; else echo "skip  sm: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
   gdi)    LINES_SHOWN=5 step gdi gdi ;;
   changelog) step changelog node tools/changelog.mjs ;;
@@ -658,6 +670,7 @@ for s in ${*:-build layout spec store node bench win32 win64 dos atari2600 atari
           elif [ ! -x "${WINE_HOME:-$HOME/opt/wine-11.22-amd64-wow64}/bin/wine" ]; then echo "skip  d3d11: no Wine (tools/oracle-wine/setup.sh)"
           else export D3DCOMPILER; LINES_SHOWN=4 step d3d11 tests/gfx/d3d11.sh; fi ;;
   audio)  step audio tests/audio/run.sh ;;
+  wasapi) LINES_SHOWN=3 step wasapi tests/audio/wasapi.sh ;;
   memory64) LINES_SHOWN=8 step memory64 bash tests/memory64/run.sh ;;
   x64)    if [ -x "${MUSL:-$HOME/tools/musl-1.2.5}/bin/musl-gcc" ]; then LINES_SHOWN=14 step x64 tests/x64.sh; else echo "skip  x64: no musl (tools/setup-toolchain.sh musl)"; fi ;;
   xcl)    if [ -f out/xcltitle-game/xcl_testtitle.exe ]; then LINES_SHOWN=3 step xcl tests/gfx/xcl.sh; else echo "skip  xcl: out/xcltitle-game/xcl_testtitle.exe is not built"; fi ;;

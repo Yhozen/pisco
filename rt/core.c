@@ -198,12 +198,15 @@ __attribute__((weak)) void rt_cpuid(Cpu *c) {
       d = (f & CPU_FPU ? 1u << 0 : 0) | (f & CPU_TSC ? 1u << 4 : 0) | (f & CPU_CX8 ? 1u << 8 : 0) | (f & CPU_CMOV ? 1u << 15 : 0)
         | (f & CPU_MMX ? 1u << 23 : 0) | (f & CPU_FXSR ? 1u << 24 : 0) | (f & CPU_SSE ? 1u << 25 : 0) | (f & CPU_SSE2 ? 1u << 26 : 0); }
     break;
-  case 0x80000000: a = 0x80000004; break;
+  case 0x80000000: a = 0x80000007; break;
   case 0x80000001: cx = 1u << 0; d = (1u << 11) | (1u << 20) | (1u << 29); break; // LAHF; SYSCALL NX LM
   case 0x80000002: case 0x80000003: case 0x80000004: {
     static const char brand[48] = "pisco virtual CPU (lifted x86-64)";
     const u32 *w = (const u32 *)(brand + 16 * (leaf - 0x80000002)); a = w[0]; b = w[1]; cx = w[2]; d = w[3]; break;
   }
+  // the time stamp counter runs at one rate whatever the CPU does (rt_rdtsc: a 3 GHz count of a steady clock):
+  // invariant, as Tracy (ezEngine's profiler) checks before it times anything
+  case 0x80000007: d = 1u << 8; break;
   }
   R[RAX] = a; R[RBX] = b; R[RCX] = cx; R[RDX] = d;
 }

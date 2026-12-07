@@ -1,0 +1,620 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// dxbc2wgsl: one Direct3D shader of shader model 4.0 to 5.0 (a DXBC container with an SHDR or SHEX chunk) to WGSL.
+//   import { translate } from './dxbc2wgsl.mjs'; const { wgsl, info } = translate(bytes);
+//   node tools/dxbc-wgsl/dxbc2wgsl.mjs <container> <out.wgsl> <out.json>
+// The contract with the GPU back end (docs/spec/shaders.md) is dxil2spv's: one entry point `main`; constant buffer b<r>
+// at @group(0) @binding(r), shader resource t<r> at group 1, sampler s<r> at group 2, unordered access u<r> at group 3;
+// vertex inputs at their signature register as location, listed by semantic in the JSON; a vertex shader's outputs and
+// a pixel shader's inputs at their signature register too, so the two link by location.
+// Registers are kept as vec4<u32> and read as f32, i32 or u32 by bitcast, as the bytecode is typeless. What WebGPU
+// has no counterpart for is approximated and named in the JSON's `notes`; what cannot be approximated throws.
+import fs from 'node:fs';
+
+const STAGES = ['pixel', 'vertex', 'geometry', 'hull', 'domain', 'compute'];
+const SWZ = 'xyzw';
+// DXIL's resource kinds (the numbers dxil2spv writes as `resourceKind`)
+const KIND = { 1: 10, 2: 1, 3: 2, 4: 3, 5: 4, 6: 5, 7: 6, 8: 7, 9: 8, 10: 9, 11: 11, 12: 12 };
+const f32 = new Float32Array(1), u32 = new Uint32Array(f32.buffer);
+const hex = (v) => `0x${(v >>> 0).toString(16)}u`;
+
+// ---- the container ----
+function chunks(b) {
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (b.length < 32 || dv.getUint32(0, true) !== 0x43425844) throw new Error('not a DXBC container');
+  const n = dv.getUint32(28, true), out = {};
+  for (let i = 0; i < n; i++) {
+    const o = dv.getUint32(32 + 4 * i, true), tag = String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]), size = dv.getUint32(o + 4, true);
+    out[tag] = b.subarray(o + 8, o + 8 + size);
+  }
+  return out;
+}
+function signature(c, tag) {
+  if (!c) return [];
+  const dv = new DataView(c.buffer, c.byteOffset, c.byteLength), n = dv.getUint32(0, true), off = dv.getUint32(4, true);
+  const wide = tag.endsWith('1'), five = tag === 'OSG5', size = wide ? 32 : five ? 28 : 24, out = [];
+  const str = (o) => { let s = ''; while (c[o]) s += String.fromCharCode(c[o++]); return s; };
+  for (let i = 0; i < n; i++) {
+    let o = off + i * size; if (wide || five) o += 4; // the stream
+    const name = str(dv.getUint32(o, true)), index = dv.getUint32(o + 4, true), sysval = dv.getUint32(o + 8, true);
+    const type = dv.getUint32(o + 12, true), register = dv.getUint32(o + 16, true), mask = c[o + 20], rw = c[o + 21];
+    out.push({ name, index, sysval, type: [null, 'u', 'i', 'f'][type] || 'f', register, mask, rw });
+  }
+  return out;
+}
+
+// ---- the tokens ----
+function operand(w, p) {
+  const t = w[p++], op = { type: (t >> 12) & 0xff, comps: [0, 1, 4, 0][t & 3], mask: 0xf, swz: [0, 1, 2, 3], mod: 0, idx: [] };
+  if (op.comps === 4) {
+    const mode = (t >> 2) & 3;
+    if (mode === 0) op.mask = (t >> 4) & 0xf;
+    else if (mode === 1) op.swz = [0, 1, 2, 3].map((i) => (t >> (4 + 2 * i)) & 3);
+    else { const s = (t >> 4) & 3; op.swz = [s, s, s, s]; op.select = true; }
+  }
+  let ext = t >>> 31;
+  while (ext) { const e = w[p++]; if ((e & 0x3f) === 1) op.mod = (e >> 6) & 0xff; ext = e >>> 31; }
+  if (op.type === 4 || op.type === 5) { op.imm = []; for (let i = 0; i < op.comps * (op.type === 5 ? 2 : 1); i++) op.imm.push(w[p++]); return [op, p]; }
+  const dims = (t >> 20) & 3;
+  for (let d = 0; d < dims; d++) {
+    const rep = (t >> (22 + 3 * d)) & 7, ix = { imm: 0, rel: null };
+    if (rep === 0 || rep === 3) ix.imm = w[p++];
+    else if (rep === 1 || rep === 4) { ix.imm = w[p + 1]; p += 2; } // (64-bit: the low word)
+    if (rep >= 2) [ix.rel, p] = operand(w, p);
+    op.idx.push(ix);
+  }
+  return [op, p];
+}
+function decode(code) {
+  const w = new Uint32Array(code.buffer.slice(code.byteOffset, code.byteOffset + (code.byteLength & ~3)));
+  const version = w[0], len = Math.min(w[1], w.length), insts = [];
+  for (let p = 2; p < len;) {
+    const t = w[p], opc = t & 0x7ff;
+    let n = (t >> 24) & 0x7f;
+    if (opc === 0x35) n = w[p + 1];
+    if (!n) throw new Error(`a zero-length instruction at ${p}`);
+    const ins = { opc, t, at: p, w: w.subarray(p, p + n), ops: [], ext: [] };
+    let q = p + 1, ext = t >>> 31;
+    if (opc !== 0x35) while (ext) { const e = w[q++]; ins.ext.push(e); ext = e >>> 31; }
+    ins.q = q - p;
+    if ((opc < 0x58 && opc !== 0x35) || (opc >= 0x6c && opc <= 0x6f) || (opc >= 0x75 && opc <= 0x8e && opc !== 0x78) || (opc >= 0xa3 && opc <= 0xea && opc !== 0xce))
+      while (q < p + n) { let o; [o, q] = operand(w, q); ins.ops.push(o); }
+    insts.push(ins);
+    p += n;
+  }
+  return { type: version >>> 16, major: (version >> 4) & 0xf, minor: version & 0xf, insts };
+}
+
+// ---- WGSL ----
+const vt = (ty, n) => { const s = { f: 'f32', i: 'i32', u: 'u32' }[ty]; return n === 1 ? s : `vec${n}<${s}>`; };
+function fmtF(bits, used) {
+  u32[0] = bits; const f = f32[0], e = (bits >>> 23) & 0xff;
+  if (e === 0xff || (e === 0 && (bits & 0x7fffff))) { used.bf = true; return `_bf(${hex(bits)})`; }
+  if (f === 0) return bits ? '-0.0f' : '0.0f';
+  for (let p = 1; p <= 9; p++) { const s = f.toPrecision(p); if (Math.fround(+s) === f) return `${s.includes('e') || s.includes('.') ? s : s + '.0'}f`.replace('e+', 'e'); }
+  return `${f}f`;
+}
+const lit = (ty, bits, used) => ty === 'f' ? fmtF(bits, used) : ty === 'u' ? hex(bits) : `bitcast<i32>(${hex(bits)})`;
+
+export function translate(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const c = chunks(b), code = c.SHEX || c.SHDR;
+  if (!code) throw new Error(c.DXIL ? 'a DXIL container (tools/dxil-wgsl)' : 'no SHDR or SHEX chunk');
+  const prog = decode(code), stage = STAGES[prog.type];
+  if (!['pixel', 'vertex', 'compute'].includes(stage)) throw new Error(`${stage || 'unknown'} shaders: WebGPU has only vertex, fragment and compute stages`);
+  if (prog.major === 5 && prog.minor >= 1) throw new Error('shader model 5.1 (register spaces) is not read yet');
+  const isg = signature(c.ISGN || c.ISG1, c.ISGN ? 'ISGN' : 'ISG1');
+  const osg = signature(c.OSGN || c.OSG1 || c.OSG5, c.OSGN ? 'OSGN' : c.OSG1 ? 'OSG1' : 'OSG5');
+  const used = {}, notes = new Set(), info = { stage, inputs: [], resources: [], workgroup: [0, 0, 0] };
+  const decl = { temps: 0, x: {}, cb: {}, t: {}, s: {}, u: {}, g: {}, icb: null, psIn: {}, sysIn: {}, outs: new Set() };
+  const atomicRes = new Set(), cmpTex = new Set(), plainTex = new Set(), cmpSamp = new Set(), plainSamp = new Set(), uavRead = new Set();
+  // first pass: declarations, and how resources are used
+  for (const ins of prog.insts) {
+    const { opc, t, w, ops } = ins, o0 = () => operand(w, ins.q)[0];
+    switch (opc) {
+      case 0x68: decl.temps = w[1]; break;
+      case 0x69: decl.x[w[1]] = w[2]; break;
+      case 0x59: { const o = o0(); decl.cb[o.idx[0].imm] = o.idx[1].imm; break; }
+      case 0x5a: { const o = o0(); decl.s[o.idx[0].imm] = { cmp: ((t >> 11) & 0xf) === 1 }; break; }
+      case 0x58: { const [o, q] = operand(w, ins.q); const rt = w[q]; decl.t[o.idx[0].imm] = { dim: (t >> 11) & 0x1f, ty: [null, 'f', 'f', 'i', 'u', 'f'][rt & 0xf] || 'f', samples: (t >> 16) & 0x7f }; break; }
+      case 0xa1: { const o = o0(); decl.t[o.idx[0].imm] = { dim: 11 }; break; }
+      case 0xa2: { const [o, q] = operand(w, ins.q); decl.t[o.idx[0].imm] = { dim: 12, stride: w[q] }; break; }
+      case 0x9c: { const [o, q] = operand(w, ins.q); decl.u[o.idx[0].imm] = { dim: (t >> 11) & 0xf, ty: [null, 'f', 'f', 'i', 'u', 'f'][w[q] & 0xf] || 'f', unorm: (w[q] & 0xf) === 1 || (w[q] & 0xf) === 2 }; break; }
+      case 0x9d: { const o = o0(); decl.u[o.idx[0].imm] = { dim: 11 }; break; }
+      case 0x9e: { const [o, q] = operand(w, ins.q); decl.u[o.idx[0].imm] = { dim: 12, stride: w[q], counter: !!(t & (1 << 23)) }; break; }
+      case 0x9f: { const [o, q] = operand(w, ins.q); decl.g[o.idx[0].imm] = { words: w[q] >>> 2 }; break; }
+      case 0xa0: { const [o, q] = operand(w, ins.q); decl.g[o.idx[0].imm] = { stride: w[q], words: (w[q] >>> 2) * w[q + 1] }; break; }
+      case 0x9b: info.workgroup = [w[1], w[2], w[3]]; break;
+      case 0x35: if (((t >> 11) & 0xf) === 3) decl.icb = Array.from(w.subarray(2)); break;
+      case 0x62: case 0x63: case 0x64: { const o = o0(); decl.psIn[o.idx[0].imm] = (t >> 11) & 0xf; break; }
+      case 0x5b: throw new Error('dcl_indexRange: indexed inputs or outputs are not translated');
+      case 0xb2: case 0xb3: throw new Error('UAV counters (Append/Consume buffers, IncrementCounter) are not translated');
+      case 0x04: case 0x05: case 0x2c: case 0x78: throw new Error('subroutines (call, label, fcall) are not translated');
+    }
+    if (opc >= 0xa9 && opc <= 0xbd) { const r = ops[opc >= 0xb4 ? 1 : 0]; atomicRes.add(`${r.type}/${r.idx[0].imm}`); }
+    if (opc === 0xa3) uavRead.add(ops[2].idx[0].imm);
+    if ([0x46, 0x47, 0x7e, 0x80].includes(opc)) { const r = ops[opc === 0x80 ? 3 : 2], s = ops[opc === 0x80 ? 4 : 3]; cmpTex.add(r.idx[0].imm); cmpSamp.add(s.idx[0].imm); }
+    if ([0x45, 0x48, 0x49, 0x4a, 0x6d, 0x7f, 0x6c].includes(opc)) { const r = ops[opc === 0x7f ? 3 : 2], s = ops[opc === 0x7f ? 4 : 3]; plainTex.add(r.idx[0].imm); plainSamp.add(s.idx[0].imm); }
+  }
+  for (const s of cmpSamp) if (plainSamp.has(s)) throw new Error(`sampler s${s} is used both for comparison and plain sampling`);
+
+  // ---- declarations ----
+  const head = [], body = [];
+  const bind = (kind, reg, group, kindNo) => info.resources.push({ kind, space: 0, register: reg, count: 1, resourceKind: kindNo, group, binding: reg });
+  for (const [r, n] of Object.entries(decl.cb)) { head.push(`@group(0) @binding(${r}) var<uniform> cb${r}: array<vec4<u32>, ${Math.max(1, n)}>;`); bind('cbv', +r, 0, 13); }
+  for (const [r, s] of Object.entries(decl.s)) { const cmp = cmpSamp.has(+r); head.push(`@group(2) @binding(${r}) var s${r}: ${cmp ? 'sampler_comparison' : 'sampler'};`); bind('sampler', +r, 2, 14); }
+  for (const [r, d] of Object.entries(decl.t)) {
+    let ty;
+    if (d.dim === 1 || d.dim === 11 || d.dim === 12) { ty = 'array<u32>'; head.push(`@group(1) @binding(${r}) var<storage, read> t${r}: ${ty};`); if (d.dim === 1) notes.add(`t${r}: a typed buffer, read as 4 words an element (a 32-bit four-component view)`); }
+    else {
+      const depth = cmpTex.has(+r), s = vt(d.ty, 1);
+      d.depth = depth;
+      ty = depth ? { 3: 'texture_depth_2d', 8: 'texture_depth_2d_array', 6: 'texture_depth_cube', 10: 'texture_depth_cube_array' }[d.dim]
+        : { 2: `texture_1d<${s}>`, 3: `texture_2d<${s}>`, 4: `texture_multisampled_2d<${s}>`, 5: `texture_3d<${s}>`, 6: `texture_cube<${s}>`, 7: `texture_2d_array<${s}>`, 8: `texture_2d_array<${s}>`, 9: `texture_multisampled_2d<${s}>`, 10: `texture_cube_array<${s}>` }[d.dim];
+      if (!ty) throw new Error(`t${r}: a ${depth ? 'depth ' : ''}texture of dimension ${d.dim} WGSL has no type for`);
+      if (d.dim === 7) throw new Error(`t${r}: 1D texture arrays are not translated`);
+      if (d.dim === 9) notes.add(`t${r}: a multisampled 2D array read as a multisampled 2D texture (its first layer)`);
+      head.push(`@group(1) @binding(${r}) var t${r}: ${ty};`);
+    }
+    bind('srv', +r, 1, KIND[d.dim]);
+  }
+  for (const [r, d] of Object.entries(decl.u)) {
+    if (d.dim === 1 || d.dim === 11 || d.dim === 12) {
+      const atomic = atomicRes.has(`30/${r}`); d.atomic = atomic;
+      head.push(`@group(3) @binding(${r}) var<storage, read_write> u${r}: array<${atomic ? 'atomic<u32>' : 'u32'}>;`);
+      if (d.dim === 1) notes.add(`u${r}: a typed buffer, read and written as one word an element (a 32-bit one-component view)`);
+    } else if (atomicRes.has(`30/${r}`)) {
+      // WGSL has no atomics on textures: the texels as a buffer (x fastest, then y, then the layer), and its size
+      if (d.ty === 'f' || ![2, 3, 5, 8].includes(d.dim)) throw new Error(`u${r}: atomics on a float or ${d.dim}-dimension texture`);
+      Object.assign(d, { atomic: true, texels: true });
+      head.push(`@group(3) @binding(${r}) var<storage, read_write> u${r}: array<atomic<u32>>;`, `@group(3) @binding(${64 + +r}) var<uniform> u${r}_size: vec4<u32>;`);
+      info.resources.push({ kind: 'uav', space: 0, register: +r, count: 1, resourceKind: KIND[d.dim], group: 3, binding: +r, texels: true },
+        { kind: 'uavsize', space: 0, register: +r, count: 1, resourceKind: 0, group: 3, binding: 64 + +r });
+      notes.add(`u${r}: a texture with atomics, bound as a buffer of its texels (one word each) and its size at binding ${64 + +r}`);
+      continue;
+    } else {
+      const rw = uavRead.has(+r), fmt = rw ? { f: 'r32float', u: 'r32uint', i: 'r32sint' }[d.ty] : d.unorm ? 'rgba8unorm' : { f: 'rgba16float', u: 'rgba32uint', i: 'rgba32sint' }[d.ty];
+      const ty = { 2: 'texture_storage_1d', 3: 'texture_storage_2d', 5: 'texture_storage_3d', 8: 'texture_storage_2d_array' }[d.dim];
+      if (!ty) throw new Error(`u${r}: a typed UAV of dimension ${d.dim} WGSL has no storage texture for`);
+      d.fmt = fmt;
+      info.resources.push({ kind: 'uav', space: 0, register: +r, count: 1, resourceKind: KIND[d.dim], group: 3, binding: +r, format: fmt });
+      head.push(`@group(3) @binding(${r}) var u${r}: ${ty}<${fmt}, ${rw ? 'read_write' : 'write'}>;`);
+      notes.add(`u${r}: a storage texture declared ${fmt}; the view's format may differ (the back end rewrites the declaration)`);
+      continue;
+    }
+    bind('uav', +r, 3, KIND[d.dim]);
+  }
+  for (const [r, d] of Object.entries(decl.g)) { const a = atomicRes.has(`31/${r}`); d.atomic = a; head.push(`var<workgroup> g${r}: array<${a ? 'atomic<u32>' : 'u32'}, ${Math.max(1, d.words)}>;`); }
+  if (decl.icb) { const n = decl.icb.length >> 2, v = []; for (let i = 0; i < n; i++) v.push(`vec4<u32>(${decl.icb.slice(4 * i, 4 * i + 4).map(hex).join(', ')})`); head.push(`var<private> icb: array<vec4<u32>, ${n}> = array<vec4<u32>, ${n}>(${v.join(', ')});`); }
+
+  // ---- reading and writing operands ----
+  const scalarReg = new Set([11, 35, 36, 37, 12, 15, 38, 39]);
+  const special = { 11: 'vPrim', 12: 'oDepth', 15: 'oMask', 32: 'vThreadID', 33: 'vThreadGroupID', 34: 'vThreadIDInGroup', 35: 'vCoverage', 36: 'vThreadIDInGroupFlattened', 37: 'vGSInstanceID', 38: 'oDepth', 39: 'oDepth' };
+  const usedSpecial = new Set(), vRegs = new Set(), oRegs = new Set();
+  const index = (ix) => { if (!ix.rel) return `${ix.imm}`; const r = rd(ix.rel, 'u', 1); return ix.imm ? `(${r} + ${ix.imm}u)` : r; };
+  const reg = (op) => {
+    switch (op.type) {
+      case 0: return `r${op.idx[0].imm}`;
+      case 1: if (op.idx.length > 1 || op.idx[0].rel) throw new Error('indexed input registers'); vRegs.add(op.idx[0].imm); return `v${op.idx[0].imm}`;
+      case 2: if (op.idx[0].rel) throw new Error('indexed output registers'); oRegs.add(op.idx[0].imm); return `o${op.idx[0].imm}`;
+      case 3: return `x${op.idx[0].imm}[${index(op.idx[1])}]`;
+      case 8: return `cb${op.idx[0].imm}[${index(op.idx[1])}]`;
+      case 9: return `icb[${index(op.idx[0])}]`;
+      default: if (special[op.type]) { if (op.type === 11) notes.add('SV_PrimitiveID reads 0'); usedSpecial.add(op.type); return special[op.type]; }
+    }
+    throw new Error(`operand type ${op.type} is not translated`);
+  };
+  // a source as n components of type ty
+  function rd(op, ty, n = 4) {
+    const swz = op.swz.slice(0, n);
+    let e;
+    if (op.type === 4) {
+      const vals = swz.map((s) => op.imm[op.imm.length === 1 ? 0 : s]);
+      if (op.mod) { e = vals.length === 1 ? lit('u', vals[0], used) : `vec${n}<u32>(${vals.map(hex).join(', ')})`; if (ty !== 'u') e = `bitcast<${vt(ty, n)}>(${e})`; }
+      else e = n === 1 ? lit(ty, vals[0], used) : vals.every((v) => v === vals[0]) ? `${vt(ty, n)}(${lit(ty, vals[0], used)})` : `${vt(ty, n)}(${vals.map((v) => lit(ty, v, used)).join(', ')})`;
+      if (!op.mod) return e;
+    } else {
+      const base = reg(op), scalar = scalarReg.has(op.type);
+      if (scalar) e = n === 1 ? base : `vec${n}<u32>(${base})`;
+      else { const s = swz.map((i) => SWZ[i]).join(''); e = s === 'xyzw' ? base : `${base}.${s}`; }
+      if (ty !== 'u') e = `bitcast<${vt(ty, n)}>(${e})`;
+    }
+    if (op.mod & 2) e = `abs(${e})`;
+    if (op.mod & 1) e = ty === 'u' ? `(${n === 1 ? '0u' : `vec${n}<u32>(0u)`} - ${e})` : `(-${e})`;
+    return e;
+  }
+  let depth = 1, tmp = 0;
+  const emit = (s) => body.push('  '.repeat(depth) + s);
+  const maskOf = (op) => (op.comps === 4 ? op.mask : 1);
+  // write v (n = 4: per component; n = 1: one value to every written component) of type ty to dst
+  function wr(dst, v, ty, sat, n = 4) {
+    if (dst.type === 13) return;
+    if (sat && ty === 'f') v = `saturate(${v})`;
+    if (ty !== 'u') v = `bitcast<${vt('u', n)}>(${v})`;
+    const target = reg(dst);
+    if (scalarReg.has(dst.type)) { emit(`${target} = ${n === 1 ? v : `(${v}).x`};`); return; }
+    const m = maskOf(dst), cs = [0, 1, 2, 3].filter((i) => m & (1 << i));
+    if (n === 4 && m === 0xf) { emit(`${target} = ${v};`); return; }
+    if (n === 1 && cs.length === 1) { emit(`${target}.${SWZ[cs[0]]} = ${v};`); return; }
+    const t = `q${tmp++}`;
+    emit(`{ let ${t} = ${v};${cs.map((i) => ` ${target}.${SWZ[i]} = ${t}${n === 1 ? '' : '.' + SWZ[i]};`).join('')} }`);
+  }
+  const sat = (ins) => !!(ins.t & (1 << 13));
+  const nz = (ins) => !!(ins.t & (1 << 18));
+  const cond = (ins, op) => `${rd(op, 'u', 1)} ${nz(ins) ? '!=' : '=='} 0u`;
+  const ONES = 'vec4<u32>(0xffffffffu)', ZEROS = 'vec4<u32>(0u)';
+
+  // ---- resources in instructions ----
+  const tex = (op) => { const d = decl.t[op.idx[0].imm]; if (!d) throw new Error(`t${op.idx[0].imm} is not declared`); return d; };
+  const coordN = { 1: 1, 2: 1, 3: 2, 4: 2, 5: 3, 6: 3, 7: 1, 8: 2, 9: 2, 10: 3 };
+  const arrayed = (dim) => dim === 7 || dim === 8 || dim === 10;
+  const offs = (ins, dim) => {
+    for (const e of ins.ext) if ((e & 0x3f) === 1) {
+      const s = (x) => ((x & 8) ? x - 16 : x), u = s((e >> 9) & 0xf), v = s((e >> 13) & 0xf), w2 = s((e >> 17) & 0xf);
+      if (!u && !v && !w2) return '';
+      if (dim === 6 || dim === 10) throw new Error('offsets on a cube texture');
+      return dim === 5 ? `, vec3<i32>(${u}, ${v}, ${w2})` : dim === 2 || dim === 7 ? `, ${u}` : `, vec2<i32>(${u}, ${v})`;
+    }
+    return '';
+  };
+  // the coordinates (and array index) of a sample
+  const coords = (op, dim) => { const n = coordN[dim], c = rd(op, 'f', 4); return arrayed(dim) ? `${n === 1 ? `(${c}).x` : `(${c}).${SWZ.slice(0, n)}`}, i32(round((${c}).${SWZ[n]}))` : n === 4 ? c : `(${c}).${SWZ.slice(0, n)}`; };
+  const toVec4 = (e, ty, d) => d.depth ? `vec4<f32>(${e}, 0.0f, 0.0f, 1.0f)` : e;
+  const resSwz = (e, op) => { const s = op.swz.map((i) => SWZ[i]).join(''); return s === 'xyzw' ? e : `(${e}).${s}`; };
+  // a word address in a raw or structured buffer, or in thread group shared memory
+  const addr = (r, d, idx, off) => d.stride ? `(${idx}) * ${d.stride >>> 2}u + ((${off}) >> 2u)` : `(${off}) >> 2u`;
+  const bufOf = (op) => {
+    if (op.type === 7) return { name: `t${op.idx[0].imm}`, d: tex(op) };
+    if (op.type === 30) return { name: `u${op.idx[0].imm}`, d: decl.u[op.idx[0].imm] };
+    if (op.type === 31) return { name: `g${op.idx[0].imm}`, d: decl.g[op.idx[0].imm] };
+    throw new Error(`a buffer operand of type ${op.type}`);
+  };
+  const load = (b, a) => b.d.atomic ? `atomicLoad(&${b.name}[${a}])` : `${b.name}[${a}]`;
+  const store = (b, a, v) => emit(b.d.atomic ? `atomicStore(&${b.name}[${a}], ${v});` : `${b.name}[${a}] = ${v};`);
+  // the word an atomic works on
+  const texel = (n, a) => { const dim = decl.u[n].dim; return dim === 2 ? `(${a}).x` : dim === 3 ? `(${a}).y * u${n}_size.x + (${a}).x` : `((${a}).z * u${n}_size.y + (${a}).y) * u${n}_size.x + (${a}).x`; };
+  const atomicAddr = (b, op) => {
+    if (b.d.texels) return texel(b.name.slice(1), rd(op, 'u'));
+    if (b.d.stride) return addr(b.name, b.d, rd({ ...op, swz: [op.swz[0]] }, 'u', 1), rd({ ...op, swz: [op.swz[1]] }, 'u', 1));
+    if (b.d.dim === 11 || b.name[0] === 'g') return `${rd(op, 'u', 1)} >> 2u`;
+    return rd(op, 'u', 1);
+  };
+
+  // ---- the program ----
+  const sw = [];
+  for (const ins of prog.insts) {
+    const { opc, ops } = ins;
+    const top = sw[sw.length - 1];
+    if (top && top.labels && opc !== 0x06 && opc !== 0x0a && opc !== 0x17) { emit(`case ${top.labels.join(', ')}: {`); depth++; top.labels = null; top.open = true; }
+    const F = (i, n = 4) => rd(ops[i], 'f', n), I = (i, n = 4) => rd(ops[i], 'i', n), U = (i, n = 4) => rd(ops[i], 'u', n);
+    const W = (v, ty, n = 4, d = ops[0]) => wr(d, v, ty, sat(ins), n);
+    const cmp = (ty, o) => W(`select(${ZEROS}, ${ONES}, ${rd(ops[1], ty)} ${o} ${rd(ops[2], ty)})`, 'u');
+    switch (opc) {
+      // declarations (read above)
+      case 0x58: case 0x59: case 0x5a: case 0x5f: case 0x60: case 0x61: case 0x62: case 0x63: case 0x64: case 0x65: case 0x66: case 0x67:
+      case 0x68: case 0x69: case 0x6a: case 0x9b: case 0x9c: case 0x9d: case 0x9e: case 0x9f: case 0xa0: case 0xa1: case 0xa2: case 0x35: case 0x3a: break;
+      // float arithmetic
+      case 0x00: W(`${F(1)} + ${F(2)}`, 'f'); break;
+      case 0x38: W(`${F(1)} * ${F(2)}`, 'f'); break;
+      case 0x0e: W(`${F(1)} / ${F(2)}`, 'f'); break;
+      case 0x32: W(`${F(1)} * ${F(2)} + ${F(3)}`, 'f'); break;
+      case 0x33: W(`min(${F(1)}, ${F(2)})`, 'f'); break;
+      case 0x34: W(`max(${F(1)}, ${F(2)})`, 'f'); break;
+      case 0x0f: W(`dot(${F(1, 2)}, ${F(2, 2)})`, 'f', 1); break;
+      case 0x10: W(`dot(${F(1, 3)}, ${F(2, 3)})`, 'f', 1); break;
+      case 0x11: W(`dot(${F(1)}, ${F(2)})`, 'f', 1); break;
+      case 0x19: W(`exp2(${F(1)})`, 'f'); break;
+      case 0x2f: W(`log2(${F(1)})`, 'f'); break;
+      case 0x4b: W(`sqrt(${F(1)})`, 'f'); break;
+      case 0x44: W(`inverseSqrt(${F(1)})`, 'f'); break;
+      case 0x81: W(`1.0f / ${F(1)}`, 'f'); break;
+      case 0x1a: W(`fract(${F(1)})`, 'f'); break;
+      case 0x40: W(`round(${F(1)})`, 'f'); break;
+      case 0x41: W(`floor(${F(1)})`, 'f'); break;
+      case 0x42: W(`ceil(${F(1)})`, 'f'); break;
+      case 0x43: W(`trunc(${F(1)})`, 'f'); break;
+      case 0x4d: if (ops[0].type !== 13) W(`sin(${F(2)})`, 'f'); if (ops[1].type !== 13) W(`cos(${F(2)})`, 'f', 4, ops[1]); break;
+      case 0x0b: W(`dpdx(${F(1)})`, 'f'); break;
+      case 0x0c: W(`dpdy(${F(1)})`, 'f'); break;
+      case 0x7a: W(`dpdxCoarse(${F(1)})`, 'f'); break;
+      case 0x7b: W(`dpdxFine(${F(1)})`, 'f'); break;
+      case 0x7c: W(`dpdyCoarse(${F(1)})`, 'f'); break;
+      case 0x7d: W(`dpdyFine(${F(1)})`, 'f'); break;
+      case 0x31: cmp('f', '<'); break;
+      case 0x1d: cmp('f', '>='); break;
+      case 0x18: cmp('f', '=='); break;
+      case 0x39: cmp('f', '!='); break;
+      // moves
+      case 0x36: if (ops[1].mod || sat(ins)) W(F(1), 'f'); else W(U(1), 'u'); break;
+      case 0x37: if (sat(ins)) W(`select(${F(3)}, ${F(2)}, ${U(1)} != ${ZEROS})`, 'f'); else W(`select(${U(3)}, ${U(2)}, ${U(1)} != ${ZEROS})`, 'u'); break;
+      case 0x8e: { const t = `q${tmp++}`; emit(`{ let ${t}c = ${U(2)} != ${ZEROS}; let ${t}a = ${U(3)}; let ${t}b = ${U(4)};`); depth++;
+        wr(ops[0], `select(${t}a, ${t}b, ${t}c)`, 'u', false); wr(ops[1], `select(${t}b, ${t}a, ${t}c)`, 'u', false); depth--; emit('}'); break; }
+      // conversions
+      case 0x1b: used.ftoi = true; W(`_ftoi(${F(1)})`, 'i'); break;
+      case 0x1c: used.ftou = true; W(`_ftou(${F(1)})`, 'u'); break;
+      case 0x2b: W(`vec4<f32>(${I(1)})`, 'f'); break;
+      case 0x56: W(`vec4<f32>(${U(1)})`, 'f'); break;
+      case 0x82: used.f32tof16 = true; W(`_f32tof16(${F(1)})`, 'u'); break;
+      case 0x83: used.f16tof32 = true; W(`_f16tof32(${U(1)})`, 'f'); break;
+      // integers
+      case 0x1e: W(`${U(1)} + ${U(2)}`, 'u'); break;
+      case 0x26: case 0x51: { // imul / umul: hi, lo
+        const s = opc === 0x26 ? 'i' : 'u';
+        if (ops[0].type !== 13) { used[`mulhi_${s}`] = true; W(`_mulhi_${s}(${rd(ops[2], s)}, ${rd(ops[3], s)})`, s); }
+        if (ops[1].type !== 13) W(`${U(2)} * ${U(3)}`, 'u', 4, ops[1]);
+        break;
+      }
+      case 0x23: case 0x52: W(`${U(1)} * ${U(2)} + ${U(3)}`, 'u'); break;
+      case 0x4e: { const t = `q${tmp++}`; emit(`{ let ${t}a = ${U(2)}; let ${t}b = ${U(3)}; let ${t}z = ${t}b == ${ZEROS}; let ${t}d = select(${t}b, vec4<u32>(1u), ${t}z);`); depth++;
+        wr(ops[0], `select(${t}a / ${t}d, ${ONES}, ${t}z)`, 'u', false); wr(ops[1], `select(${t}a % ${t}d, ${ONES}, ${t}z)`, 'u', false); depth--; emit('}'); break; }
+      case 0x84: case 0x85: { const t = `q${tmp++}`, add = opc === 0x84; emit(`{ let ${t}a = ${U(2)}; let ${t}b = ${U(3)};`); depth++;
+        wr(ops[0], add ? `${t}a + ${t}b` : `${t}a - ${t}b`, 'u', false); wr(ops[1], add ? `select(${ZEROS}, vec4<u32>(1u), ${t}a + ${t}b < ${t}a)` : `select(${ZEROS}, vec4<u32>(1u), ${t}a < ${t}b)`, 'u', false); depth--; emit('}'); break; }
+      case 0x28: W(`${ZEROS} - ${U(1)}`, 'u'); break;
+      case 0x24: W(`max(${I(1)}, ${I(2)})`, 'i'); break;
+      case 0x25: W(`min(${I(1)}, ${I(2)})`, 'i'); break;
+      case 0x53: W(`max(${U(1)}, ${U(2)})`, 'u'); break;
+      case 0x54: W(`min(${U(1)}, ${U(2)})`, 'u'); break;
+      case 0x29: W(`${U(1)} << (${U(2)} & vec4<u32>(31u))`, 'u'); break;
+      case 0x2a: W(`${I(1)} >> (${U(2)} & vec4<u32>(31u))`, 'i'); break;
+      case 0x55: W(`${U(1)} >> (${U(2)} & vec4<u32>(31u))`, 'u'); break;
+      case 0x01: W(`${U(1)} & ${U(2)}`, 'u'); break;
+      case 0x3c: W(`${U(1)} | ${U(2)}`, 'u'); break;
+      case 0x57: W(`${U(1)} ^ ${U(2)}`, 'u'); break;
+      case 0x3b: W(`~${U(1)}`, 'u'); break;
+      case 0x20: cmp('u', '=='); break;
+      case 0x27: cmp('u', '!='); break;
+      case 0x22: cmp('i', '<'); break;
+      case 0x21: cmp('i', '>='); break;
+      case 0x4f: cmp('u', '<'); break;
+      case 0x50: cmp('u', '>='); break;
+      case 0x86: W(`countOneBits(${U(1)})`, 'u'); break;
+      case 0x88: W(`firstTrailingBit(${U(1)})`, 'u'); break;
+      case 0x87: { const t = `q${tmp++}`; emit(`{ let ${t} = ${U(1)};`); depth++; wr(ops[0], `select(vec4<u32>(31u) - firstLeadingBit(${t}), ${ONES}, ${t} == ${ZEROS})`, 'u', false); depth--; emit('}'); break; }
+      case 0x89: { const t = `q${tmp++}`; emit(`{ let ${t} = firstLeadingBit(${I(1)});`); depth++; wr(ops[0], `select(bitcast<vec4<u32>>(vec4<i32>(31) - ${t}), ${ONES}, ${t} == vec4<i32>(-1))`, 'u', false); depth--; emit('}'); break; }
+      case 0x8a: case 0x8b: { // ubfe / ibfe: width, offset, value
+        const t = `q${tmp++}`, s = opc === 0x8a ? 'u' : 'i';
+        emit(`{ let ${t}w = ${U(1)} & vec4<u32>(31u); let ${t}o = ${U(2)} & vec4<u32>(31u); let ${t}v = ${rd(ops[3], s)};`); depth++;
+        wr(ops[0], `vec4<${vt(s, 1)}>(${[0, 1, 2, 3].map((i) => `extractBits(${t}v.${SWZ[i]}, ${t}o.${SWZ[i]}, ${t}w.${SWZ[i]})`).join(', ')})`, s, false); depth--; emit('}'); break;
+      }
+      case 0x8c: { // bfi: width, offset, insert, base
+        const t = `q${tmp++}`; emit(`{ let ${t}w = ${U(1)} & vec4<u32>(31u); let ${t}o = ${U(2)} & vec4<u32>(31u); let ${t}i = ${U(3)}; let ${t}b = ${U(4)};`); depth++;
+        wr(ops[0], `vec4<u32>(${[0, 1, 2, 3].map((i) => `insertBits(${t}b.${SWZ[i]}, ${t}i.${SWZ[i]}, ${t}o.${SWZ[i]}, ${t}w.${SWZ[i]})`).join(', ')})`, 'u', false); depth--; emit('}'); break;
+      }
+      case 0x8d: W(`reverseBits(${U(1)})`, 'u'); break;
+      // control flow
+      case 0x1f: emit(`if (${cond(ins, ops[0])}) {`); depth++; break;
+      case 0x12: depth--; emit('} else {'); depth++; break;
+      case 0x15: depth--; emit('}'); break;
+      case 0x30: emit('loop {'); depth++; break;
+      case 0x16: depth--; emit('}'); break;
+      case 0x02: emit('break;'); break;
+      case 0x03: emit(`if (${cond(ins, ops[0])}) { break; }`); break;
+      case 0x07: emit('continue;'); break;
+      case 0x08: emit(`if (${cond(ins, ops[0])}) { continue; }`); break;
+      case 0x3e: emit('return;'); break;
+      case 0x3f: emit(`if (${cond(ins, ops[0])}) { return; }`); break;
+      case 0x0d: if (stage !== 'pixel') throw new Error('discard outside a pixel shader'); emit(`if (${cond(ins, ops[0])}) { discard; }`); break;
+      case 0x4c: emit(`switch (${I(0, 1)}) {`); depth++; sw.push({ labels: [], open: false, def: false }); break;
+      case 0x06: case 0x0a: {
+        const s = top; if (!s) throw new Error('case outside a switch');
+        if (s.open) { depth--; emit('}'); s.open = false; }
+        s.labels ??= [];
+        if (opc === 0x0a) { s.labels.push('default'); s.def = true; } else s.labels.push(`${ops[0].imm[0] | 0}i`);
+        break;
+      }
+      case 0x17: { const s = sw.pop(); if (s.labels) { emit(`case ${s.labels.join(', ')}: {}`); if (s.labels.includes('default')) s.def = true; } if (s.open) { depth--; emit('}'); } if (!s.def) emit('default: {}'); depth--; emit('}'); break; }
+      // textures
+      case 0x45: case 0x4a: case 0x48: case 0x49: case 0x46: case 0x47: {
+        const r = ops[2], s = ops[3], d = tex(r), tn = `t${r.idx[0].imm}`, sn = `s${s.idx[0].imm}`, c = coords(ops[1], d.dim), o = offs(ins, d.dim);
+        if (d.dim === 4 || d.dim === 9 || d.dim === 1) throw new Error(`sampling a texture of dimension ${d.dim}`);
+        let e;
+        if (opc === 0x45) { if (stage !== 'pixel') throw new Error('sample outside a pixel shader'); e = `textureSample(${tn}, ${sn}, ${c}${o})`; }
+        else if (opc === 0x4a) e = `textureSampleBias(${tn}, ${sn}, ${c}, ${F(4, 1)}${o})`;
+        else if (opc === 0x48) e = d.depth ? `textureSampleLevel(${tn}, ${sn}, ${c}, i32(${F(4, 1)})${o})` : `textureSampleLevel(${tn}, ${sn}, ${c}, ${F(4, 1)}${o})`;
+        else if (opc === 0x49) { const n = coordN[d.dim]; e = `textureSampleGrad(${tn}, ${sn}, ${c}, ${rd(ops[4], 'f', n)}, ${rd(ops[5], 'f', n)}${o})`; }
+        else { e = `${opc === 0x46 ? 'textureSampleCompare' : 'textureSampleCompareLevel'}(${tn}, ${sn}, ${c}, ${F(4, 1)}${o})`; W(e, 'f', 1); break; }
+        if (d.dim === 2 && opc !== 0x45) throw new Error('only plain sampling of 1D textures');
+        W(resSwz(toVec4(e, 'f', d), r), 'f'); break;
+      }
+      case 0x6d: case 0x7e: case 0x7f: case 0x80: { // gather4 (_c, _po, _po_c)
+        const po = opc === 0x7f || opc === 0x80, r = ops[po ? 3 : 2], s = ops[po ? 4 : 3], d = tex(r), tn = `t${r.idx[0].imm}`, sn = `s${s.idx[0].imm}`, c = coords(ops[1], d.dim);
+        let o = offs(ins, d.dim);
+        if (po) { if (ops[2].type !== 4) throw new Error('gather4_po with an offset not known when translating'); o = `, vec2<i32>(${ops[2].imm[ops[2].swz[0]] | 0}, ${ops[2].imm[ops[2].swz[1]] | 0})`; }
+        const e = opc === 0x6d || opc === 0x7f ? (d.depth ? `textureGather(${tn}, ${sn}, ${c}${o})` : `textureGather(${s.swz[0]}, ${tn}, ${sn}, ${c}${o})`) : `textureGatherCompare(${tn}, ${sn}, ${c}, ${F(po ? 5 : 4, 1)}${o})`;
+        W(resSwz(e, r), d.ty === 'u' ? 'u' : d.ty === 'i' ? 'i' : 'f'); break;
+      }
+      case 0x2d: case 0x2e: { // ld, ld2dms
+        const r = ops[2], d = tex(r), tn = `t${r.idx[0].imm}`, a = rd(ops[1], 'i'), o = offs(ins, d.dim), ty = d.ty || 'u';
+        let e;
+        if (d.dim === 1) { e = [0, 1, 2, 3].map((i) => `${tn}[u32(${rd(ops[1], 'i', 1)}) * 4u + ${i}u]`); e = `vec4<u32>(${e.join(', ')})`; W(resSwz(e, r), 'u'); break; }
+        const add = (x, n) => (o ? `${x} + ${o.slice(2)}` : x);
+        if (d.dim === 4 || d.dim === 9) e = `textureLoad(${tn}, ${add(`(${a}).xy`)}, ${rd(ops[3], 'i', 1)})`;
+        else if (d.dim === 2) e = `textureLoad(${tn}, ${add(`(${a}).x`)}, (${a}).y)`;
+        else if (d.dim === 3) e = `textureLoad(${tn}, ${add(`(${a}).xy`)}, (${a}).w)`;
+        else if (d.dim === 8) e = `textureLoad(${tn}, ${add(`(${a}).xy`)}, (${a}).z, (${a}).w)`;
+        else if (d.dim === 5) e = `textureLoad(${tn}, ${add(`(${a}).xyz`)}, (${a}).w)`;
+        else throw new Error(`ld from a texture of dimension ${d.dim}`);
+        W(resSwz(toVec4(e, ty, d), r), d.depth ? 'f' : ty); break;
+      }
+      case 0x3d: { // resinfo: mip, resource
+        const r = ops[2], d = tex(r), tn = `t${r.idx[0].imm}`, mode = (ins.t >> 11) & 3, t = `q${tmp++}`, ms = d.dim === 4 || d.dim === 9;
+        const lv = ms ? '' : `, ${t}l`, n = { 2: 1, 7: 1 }[d.dim] ?? (d.dim === 5 ? 3 : 2);
+        emit(`{ let ${t}l = ${U(1, 1)};`); depth++;
+        const dims = `textureDimensions(${tn}${lv})`, size = n === 1 ? [dims] : [0, 1, 2].slice(0, n).map((i) => `${dims}.${SWZ[i]}`);
+        if (arrayed(d.dim)) size.push(`textureNumLayers(${tn})`);
+        while (size.length < 3) size.push('0u');
+        size.push(ms ? '1u' : `textureNumLevels(${tn})`);
+        const v = `vec4<u32>(${size.join(', ')})`;
+        if (mode === 2) wr(ops[0], resSwz(v, r), 'u', sat(ins));
+        else if (mode === 1) wr(ops[0], resSwz(`vec4<f32>(1.0f / vec3<f32>(${v}.xyz), f32(${v}.w))`, r), 'f', sat(ins));
+        else wr(ops[0], resSwz(`vec4<f32>(${v})`, r), 'f', sat(ins));
+        depth--; emit('}'); break;
+      }
+      case 0x6f: { const r = ops[1], tn = `t${r.idx[0].imm}`, uint = (ins.t >> 11) & 3; const v = `textureNumSamples(${tn})`; W(uint ? v : `f32(${v})`, uint ? 'u' : 'f', 1); break; }
+      case 0x79: { const b = bufOf(ops[1]), len = `arrayLength(&${b.name})`; W(b.d.stride ? `${len} / ${b.d.stride >>> 2}u` : b.d.dim === 11 ? `${len} * 4u` : b.d.dim === 1 && b.name[0] === 't' ? `${len} / 4u` : len, 'u', 1); break; }
+      // buffers and thread group memory
+      case 0xa7: case 0xa5: { // ld_structured (index, offset, res) / ld_raw (offset, res)
+        const st = opc === 0xa7, r = ops[st ? 3 : 2], b = bufOf(r), t = `q${tmp++}`;
+        emit(`{ let ${t} = ${st ? addr(b.name, b.d, U(1, 1), U(2, 1)) : `${U(1, 1)} >> 2u`};`); depth++;
+        const m = maskOf(ops[0]), parts = [0, 1, 2, 3].map((i) => (m & (1 << i)) ? load(b, `${t} + ${r.swz[i]}u`) : '0u');
+        wr(ops[0], `vec4<u32>(${parts.join(', ')})`, 'u', false); depth--; emit('}'); break;
+      }
+      case 0xa8: case 0xa6: { // store_structured (dst, index, offset, value) / store_raw (dst, offset, value)
+        const st = opc === 0xa8, b = bufOf(ops[0]), t = `q${tmp++}`;
+        emit(`{ let ${t} = ${st ? addr(b.name, b.d, U(1, 1), U(2, 1)) : `${U(1, 1)} >> 2u`}; let ${t}v = ${U(st ? 3 : 2)};`); depth++;
+        let k = 0; for (let i = 0; i < 4; i++) if (ops[0].mask & (1 << i)) store(b, `${t} + ${k++}u`, `${t}v.${SWZ[i]}`);
+        depth--; emit('}'); break;
+      }
+      case 0xa3: { // ld_uav_typed
+        const r = ops[2], n = r.idx[0].imm, d = decl.u[n];
+        if (d.dim === 1 || d.texels) { W(resSwz(`vec4<u32>(${load({ name: `u${n}`, d }, d.texels ? texel(n, rd(ops[1], 'u')) : rd(ops[1], 'u', 1))})`, r), 'u'); break; }
+        const a = rd(ops[1], 'i'), e = d.dim === 8 ? `textureLoad(u${n}, (${a}).xy, (${a}).z)` : d.dim === 5 ? `textureLoad(u${n}, (${a}).xyz)` : d.dim === 2 ? `textureLoad(u${n}, (${a}).x)` : `textureLoad(u${n}, (${a}).xy)`;
+        W(resSwz(e, r), d.ty); break;
+      }
+      case 0xa4: { // store_uav_typed: dst, coords, value
+        const n = ops[0].idx[0].imm, d = decl.u[n];
+        if (d.dim === 1 || d.texels) { store({ name: `u${n}`, d }, d.texels ? texel(n, rd(ops[1], 'u')) : rd(ops[1], 'u', 1), rd(ops[2], 'u', 1)); break; }
+        const a = rd(ops[1], 'i'), v = rd(ops[2], d.ty);
+        emit(d.dim === 8 ? `textureStore(u${n}, (${a}).xy, (${a}).z, ${v});` : d.dim === 5 ? `textureStore(u${n}, (${a}).xyz, ${v});` : d.dim === 2 ? `textureStore(u${n}, (${a}).x, ${v});` : `textureStore(u${n}, (${a}).xy, ${v});`);
+        break;
+      }
+      case 0xbe: { // sync
+        const f = (ins.t >> 11) & 0xff;
+        // 1: the threads of the group, 2: their shared memory, 4 and 8: UAVs (the group's, everyone's)
+        if (f & 0xc) emit('storageBarrier();');
+        if (f & 0x3) emit('workgroupBarrier();');
+        break;
+      }
+      default:
+        if (opc >= 0xa9 && opc <= 0xbd) { // atomics
+          const imm = opc >= 0xb4, dst = imm ? ops[0] : null, r = ops[imm ? 1 : 0], b = bufOf(r), a = atomicAddr(b, ops[imm ? 2 : 1]);
+          const v = (i) => rd(ops[(imm ? 3 : 2) + i], 'u', 1), p = `&${b.name}[${a}]`, base = imm ? opc - 0xb4 : opc - 0xa9;
+          // and or xor cmp iadd imax imin umax umin (atomic_*); iadd and or xor exch cmp_exch imax imin umax umin (imm_atomic_*)
+          const kind = imm ? ['add', 'and', 'or', 'xor', 'exch', 'cmp', 'imax', 'imin', 'umax', 'umin'][base] : ['and', 'or', 'xor', 'cmp', 'add', 'imax', 'imin', 'umax', 'umin'][base];
+          const fn = { add: 'atomicAdd', and: 'atomicAnd', or: 'atomicOr', xor: 'atomicXor', exch: 'atomicExchange', umax: 'atomicMax', umin: 'atomicMin' }[kind];
+          const t = `q${tmp++}`;
+          if (fn) { if (dst) wr(dst, `${fn}(${p}, ${v(0)})`, 'u', false, 1); else emit(`${fn}(${p}, ${v(0)});`); break; }
+          // compare-exchange (strong, from the weak one) and signed min / max as a loop of them
+          emit(`{ let ${t}p = ${a};`); depth++;
+          const q = `&${b.name}[${t}p]`;
+          if (kind === 'cmp') { emit(`let ${t}c = ${v(0)}; let ${t}v = ${v(1)}; var ${t}o: u32;`); emit(`loop { let ${t}r = atomicCompareExchangeWeak(${q}, ${t}c, ${t}v); if (${t}r.exchanged || ${t}r.old_value != ${t}c) { ${t}o = ${t}r.old_value; break; } }`); }
+          else { const op = kind === 'imax' ? 'max' : 'min'; emit(`let ${t}v = bitcast<i32>(${v(0)}); var ${t}o = atomicLoad(${q});`); emit(`loop { let ${t}r = atomicCompareExchangeWeak(${q}, ${t}o, bitcast<u32>(${op}(bitcast<i32>(${t}o), ${t}v))); if (${t}r.exchanged) { break; } ${t}o = ${t}r.old_value; }`); }
+          if (dst) wr(dst, `${t}o`, 'u', false, 1);
+          depth--; emit('}'); break;
+        }
+        if (opc === 0xcc || opc === 0xcd) { notes.add('EvaluateAttributeAtSample/AtCentroid read the attribute as interpolated'); W(rd(ops[1], 'u'), 'u'); break; }
+        throw new Error(`opcode 0x${opc.toString(16)} is not translated`);
+    }
+  }
+
+  // ---- the entry point ----
+  const out = [];
+  out.push('// generated by tools/dxbc-wgsl/dxbc2wgsl.mjs', 'diagnostic(off, derivative_uniformity);', '');
+  out.push(...head);
+  const regs = (sig) => { const m = new Map(); for (const e of sig) { if (e.register === 0xffffffff) continue; if (!m.has(e.register)) m.set(e.register, []); m.get(e.register).push(e); } return m; };
+  const privs = [];
+  for (let i = 0; i < decl.temps; i++) privs.push(`r${i}`);
+  const inRegs = regs(isg), outRegs = regs(osg);
+  for (const r of new Set([...inRegs.keys(), ...vRegs])) privs.push(`v${r}`);
+  if (stage !== 'compute') for (const r of new Set([...[...outRegs].filter(([, es]) => es.some((e) => stage !== 'pixel' || e.sysval === 0 || e.sysval === 64)).map(([r]) => r), ...oRegs])) privs.push(`o${r}`);
+  for (const p of privs) out.push(`var<private> ${p}: vec4<u32>;`);
+  for (const sp of usedSpecial) out.push(`var<private> ${special[sp]}: ${scalarReg.has(sp) ? 'u32' : 'vec4<u32>'};`);
+  if (used.bf) out.push('fn _bf(b: u32) -> f32 { return bitcast<f32>(b); }');
+  // Direct3D's conversions: NaN to 0, out of range to the ends (WGSL's stop at the last float below them)
+  if (used.ftoi) out.push('fn _ftoi(v: vec4<f32>) -> vec4<i32> { return select(select(select(vec4<i32>(v), vec4<i32>(i32(-2147483647) - 1), v <= vec4<f32>(-2147483648.0f)), vec4<i32>(2147483647), v >= vec4<f32>(2147483648.0f)), vec4<i32>(0), v != v); }');
+  if (used.ftou) out.push('fn _ftou(v: vec4<f32>) -> vec4<u32> { return select(select(vec4<u32>(v), vec4<u32>(0xffffffffu), v >= vec4<f32>(4294967296.0f)), vec4<u32>(0u), v != v); }');
+  if (used.f32tof16) out.push('fn _f32tof16(v: vec4<f32>) -> vec4<u32> { return vec4<u32>(pack2x16float(vec2<f32>(v.x, 0.0f)), pack2x16float(vec2<f32>(v.y, 0.0f)), pack2x16float(vec2<f32>(v.z, 0.0f)), pack2x16float(vec2<f32>(v.w, 0.0f))); }');
+  if (used.f16tof32) out.push('fn _f16tof32(v: vec4<u32>) -> vec4<f32> { return vec4<f32>(unpack2x16float(v.x & 0xffffu).x, unpack2x16float(v.y & 0xffffu).x, unpack2x16float(v.z & 0xffffu).x, unpack2x16float(v.w & 0xffffu).x); }');
+  for (const s of ['u', 'i']) if (used[`mulhi_${s}`]) {
+    // the high 32 bits of a 32 x 32 multiplication, from 16-bit halves
+    if (s === 'u') out.push('fn _mulhi1_u(a: u32, b: u32) -> u32 { let al = a & 0xffffu; let ah = a >> 16u; let bl = b & 0xffffu; let bh = b >> 16u; let m = al * bh + ((al * bl) >> 16u); let n = ah * bl + (m & 0xffffu); return ah * bh + (m >> 16u) + (n >> 16u); }',
+      'fn _mulhi_u(a: vec4<u32>, b: vec4<u32>) -> vec4<u32> { return vec4<u32>(_mulhi1_u(a.x, b.x), _mulhi1_u(a.y, b.y), _mulhi1_u(a.z, b.z), _mulhi1_u(a.w, b.w)); }');
+    else {
+      if (!used.mulhi_u) out.push('fn _mulhi1_u(a: u32, b: u32) -> u32 { let al = a & 0xffffu; let ah = a >> 16u; let bl = b & 0xffffu; let bh = b >> 16u; let m = al * bh + ((al * bl) >> 16u); let n = ah * bl + (m & 0xffffu); return ah * bh + (m >> 16u) + (n >> 16u); }');
+      out.push('fn _mulhi1_i(a: i32, b: i32) -> i32 { var h = _mulhi1_u(bitcast<u32>(a), bitcast<u32>(b)); if (a < 0) { h -= bitcast<u32>(b); } if (b < 0) { h -= bitcast<u32>(a); } return bitcast<i32>(h); }',
+        'fn _mulhi_i(a: vec4<i32>, b: vec4<i32>) -> vec4<i32> { return vec4<i32>(_mulhi1_i(a.x, b.x), _mulhi1_i(a.y, b.y), _mulhi1_i(a.z, b.z), _mulhi1_i(a.w, b.w)); }');
+    }
+  }
+  out.push('', 'fn run() {');
+  for (const [x, n] of Object.entries(decl.x)) out.push(`  var x${x}: array<vec4<u32>, ${n}>;`);
+  out.push(...body, '}', '');
+
+  const ins = [], copyIn = [], copySys = [], outs = [], copyOut = [];
+  const comp = (e) => SWZ[Math.max(0, 31 - Math.clz32(e.mask & -e.mask))];
+  const regTy = (es) => es.some((e) => e.type === 'u' || e.type === 'i') ? (es.find((e) => e.type !== 'f').type) : 'f';
+  const asU = (e, ty, n = 4) => (ty === 'u' ? e : `bitcast<${vt('u', n)}>(${e})`);
+  if (stage === 'vertex') {
+    for (const [r, es] of inRegs) for (const e of es) {
+      if (e.sysval === 6) { ins.push(`@builtin(vertex_index) vid: u32`); copySys.push(`v${r}.${comp(e)} = vid;`); notes.add('SV_VertexID is WebGPU\'s vertex_index, which counts the base vertex'); }
+      else if (e.sysval === 8) { ins.push(`@builtin(instance_index) iid: u32`); copySys.push(`v${r}.${comp(e)} = iid;`); notes.add('SV_InstanceID is WebGPU\'s instance_index, which counts the first instance'); }
+      else if (e.sysval === 0) {
+        if (!ins.some((s) => s.startsWith(`@location(${r}) `))) { ins.push(`@location(${r}) a${r}: ${vt(e.type, 4)}`); copyIn.push(`v${r} = ${asU(`a${r}`, e.type)};`); }
+        info.inputs.push({ semantic: e.name, index: e.index, location: r });
+      } else throw new Error(`a vertex input of system value ${e.sysval}`);
+    }
+    info.outputs = [];
+    for (const [r, es] of outRegs) {
+      const pos = es.find((e) => e.sysval === 1);
+      if (pos) { outs.push(`@builtin(position) pos: vec4<f32>`); copyOut.push(`o.pos = bitcast<vec4<f32>>(o${r});`); continue; }
+      if (es.some((e) => e.sysval === 2 || e.sysval === 3)) { notes.add('SV_ClipDistance and SV_CullDistance are dropped'); continue; }
+      if (es.some((e) => e.sysval !== 0)) { notes.add(`output o${r}'s system value ${es[0].sysval} is dropped`); continue; }
+      const ty = regTy(es);
+      outs.push(`@location(${r}) ${ty === 'f' ? '@interpolate(perspective, center) ' : '@interpolate(flat) '}l${r}: ${vt(ty, 4)}`);
+      copyOut.push(`o.l${r} = ${ty === 'u' ? `o${r}` : `bitcast<${vt(ty, 4)}>(o${r})`};`);
+      for (const e of es) info.outputs.push({ semantic: e.name, index: e.index, location: r });
+    }
+  } else if (stage === 'pixel') {
+    info.varyings = [];
+    const modes = { 1: 'flat', 2: 'perspective, center', 3: 'perspective, centroid', 4: 'linear, center', 5: 'linear, centroid', 6: 'perspective, sample', 7: 'linear, sample' };
+    for (const [r, es] of inRegs) {
+      for (const e of es.filter((e) => e.sysval !== 0)) {
+        const c = comp(e);
+        if (e.sysval === 1) { ins.push('@builtin(position) pos: vec4<f32>'); copyIn.push(`v${r} = bitcast<vec4<u32>>(vec4<f32>(pos.xyz, 1.0f / pos.w));`); }
+        else if (e.sysval === 9) { ins.push('@builtin(front_facing) ff: bool'); copySys.push(`v${r}.${c} = select(0u, 0xffffffffu, ff);`); }
+        else if (e.sysval === 10) { ins.push('@builtin(sample_index) si: u32'); copySys.push(`v${r}.${c} = si;`); }
+        else if (e.sysval === 7) { copySys.push(`v${r}.${c} = 0u;`); notes.add('SV_PrimitiveID reads 0'); }
+        else if (e.sysval === 4 || e.sysval === 5) { copySys.push(`v${r}.${c} = 0u;`); notes.add('SV_RenderTargetArrayIndex and SV_ViewportArrayIndex read 0'); }
+        else throw new Error(`a pixel input of system value ${e.sysval}`);
+      }
+      const user = es.filter((e) => e.sysval === 0);
+      if (!user.length || !(r in decl.psIn)) continue;
+      const ty = regTy(user), mode = ty === 'f' ? modes[decl.psIn[r]] || 'perspective, center' : 'flat';
+      ins.push(`@location(${r}) @interpolate(${mode}) l${r}: ${vt(ty, 4)}`);
+      copyIn.push(`v${r} = ${asU(`l${r}`, ty)};`);
+      for (const e of user) info.varyings.push({ semantic: e.name, index: e.index, location: r, interpolation: mode });
+    }
+    if (usedSpecial.has(35)) { ins.push('@builtin(sample_mask) cov: u32'); copyIn.push('vCoverage = cov;'); }
+    for (const [r, es] of outRegs) {
+      const e = es[0];
+      if (e.sysval === 64 || e.sysval === 0) { outs.push(`@location(${r}) t${r}: ${vt(e.type, 4)}`); copyOut.push(`o.t${r} = ${e.type === 'u' ? `o${r}` : `bitcast<${vt(e.type, 4)}>(o${r})`};`); }
+    }
+    if (usedSpecial.has(12) || usedSpecial.has(38) || usedSpecial.has(39)) { outs.push('@builtin(frag_depth) depth: f32'); copyOut.push('o.depth = bitcast<f32>(oDepth);'); }
+    if (usedSpecial.has(15)) { outs.push('@builtin(sample_mask) mask: u32'); copyOut.push('o.mask = oMask;'); }
+  } else {
+    const [x, y, z] = info.workgroup;
+    const bi = { 32: ['global_invocation_id', 'vec3<u32>', 'vec4<u32>(b32, 0u)'], 33: ['workgroup_id', 'vec3<u32>', 'vec4<u32>(b33, 0u)'], 34: ['local_invocation_id', 'vec3<u32>', 'vec4<u32>(b34, 0u)'], 36: ['local_invocation_index', 'u32', 'b36'] };
+    const params = [];
+    for (const [k, [n, t, v]] of Object.entries(bi)) if (usedSpecial.has(+k)) { params.push(`@builtin(${n}) b${k}: ${t}`); copyIn.push(`${special[k]} = ${v};`); }
+    out.push(`@compute @workgroup_size(${x}, ${y}, ${z})`, `fn main(${params.join(', ')}) {`, ...copyIn.map((s) => '  ' + s), '  run();', '}');
+  }
+  if (stage !== 'compute') {
+    const io = stage === 'vertex' ? ['VsIn', 'VsOut', '@vertex'] : ['PsIn', 'PsOut', '@fragment'];
+    if (ins.length) out.push(`struct ${io[0]} {`, ...ins.map((s) => `  ${s},`), '}');
+    if (outs.length) out.push(`struct ${io[1]} {`, ...outs.map((s) => `  ${s},`), '}');
+    out.push(io[2], `fn main(${ins.length ? `i: ${io[0]}` : ''})${outs.length ? ` -> ${io[1]}` : ''} {`);
+    out.push(...[...copyIn, ...copySys].map((s) => '  ' + s.replace(/\b(a\d+|l\d+|vid|iid|pos|ff|si|cov)\b/g, 'i.$1')));
+    out.push('  run();');
+    if (outs.length) out.push(`  var o: ${io[1]};`, ...copyOut.map((s) => '  ' + s), '  return o;');
+    out.push('}');
+  }
+  if (notes.size) info.notes = [...notes];
+  return { wgsl: out.join('\n') + '\n', info };
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const [src, wgslOut, jsonOut] = process.argv.slice(2);
+  if (!jsonOut) { console.error('usage: dxbc2wgsl.mjs <container> <out.wgsl> <out.json>'); process.exit(2); }
+  try {
+    const { wgsl, info } = translate(fs.readFileSync(src));
+    fs.writeFileSync(wgslOut, wgsl); fs.writeFileSync(jsonOut, JSON.stringify(info) + '\n');
+  } catch (e) { console.error(`dxbc2wgsl: ${e.message}`); process.exit(1); }
+}
