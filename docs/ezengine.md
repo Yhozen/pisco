@@ -1009,8 +1009,62 @@ waits and nothing changes for a second of the host's time, the clock moves on an
 one waits 500 ms on an event nobody sets, sleeps 250 ms and signals the main thread, one spins on `Sleep(0)`, while
 the main thread presents 120 frames, waits for the second thread twice, sleeps 100 ms and waits 40 ms. Before, the
 first wait for the second thread printed 46,386,613 ms on one run and 47,564,193 ms on the next; now every time it
-prints is the frames times 16.667 ms plus what the main thread waited and slept (frame 120: 3,640.040 ms), the same on
-every run, also with 16 runs at once on 4 cores. Asteroids' session is to be played again with this rule.
+prints is the frames times 16.667 ms plus what the main thread waited and slept, the same on every run, also with 16
+runs at once on 4 cores.
+
+### The same on two runs
+
+Played again in Chrome on the M1 (`GPU=host`, `SW_CLOCK=16667`), Asteroids' session had its frames: `start` at frame
+661 on one run and 660 on the next, `shooting` at 837 on both. The pictures were close and not the same: 76 % of the
+pixels 1 or 2 levels apart, all over the frame (the tonemapper's noise follows the time), 0.66 % more. Counted in a
+trial build, four things still moved the clock by other amounts on each run:
+
+- **Sleeps before the first frame.** Every sleep still moved the clock then, and Tracy's thread ran its loop while
+  the engine started: `Startup Core` took 2,768 s of the app's time on one run and 2,534 s on the next. Now the
+  app's first thread is the frame thread until a thread presents.
+- **The frame thread's reads.** After 64 reads of the clock in a row each read moved it a millisecond, for an app
+  that waits by reading. ezEngine's profiler reads the clock in every scope: about 450 times a frame on the main
+  thread (7,921 in the busiest of the first 128 frames), and not the same count on two runs. That was 5 ms a frame:
+  736 ms in 128 frames on one run, 737 on the next. Now reads move the clock only after 16,384 since it last moved
+  for another reason.
+- **A worker's reads.** 64 reads also counted a thread as spinning, that is as waiting. A worker at work on a task
+  looked idle, and while the main thread waited for the task the clock jumped to Tracy's next wake: 49 jumps
+  (393 ms) in 768 frames on one run, 43 (342 ms) on the next. Now another thread's reads count for nothing. A thread
+  that calls `Sleep(0)` in a loop counts only while it goes on, twice after each change of the other threads' waits.
+- **A critical section.** A thread that found one taken was counted as blocked, though its owner might have left
+  it in between. With every other thread idle the clock then jumped: 6 times on one run, 9 on the next, 3 to 10 ms
+  each. Now the thread waits on a condition and tries the section again at each leave (`cs_lock`, `rt/kernel32.c`).
+
+With these, twice: the clock reads 2,326,709 us before frame 128 on both runs (127 frames and the 210 ms the main
+thread slept), `start` falls on frame 901 (the session's 15 s are 900 frames after the first), `shooting` on frame 1135 (234
+frames later: the 3.9 s of keys and wait), and the two runs' pictures are the same, every pixel of both. A second
+pair of runs with a later build gave the same frames and again no pixel of difference.
+
+Testing Chambers needed two more:
+
+- Its main thread waits for FMOD's threads by calling `Sleep(0)` in a loop, and FMOD's threads wait for the clock.
+  The frame thread's `Sleep(0)` counted for nothing, so with the first thread as the frame thread the run stopped
+  after `FMOD Live-Update is enabled`, one thread at 100 %. Now the frame thread is counted when it spins, as the
+  others are.
+- While the page compiles the scene's shaders, the main thread asks a Direct3D 11 event query whether it is done
+  (ezEngine's fence), `Sleep(0)` between: 6.4 million times in a run. Counted as idle, it let the clock run: 48.0 s
+  in 9,751 jumps on one run, 41.2 s in 8,379 on the next. Now a `GetData` that answers "not done" tells the clock
+  the host is at work (`rt_clock_host_busy`), and a thread that asks again is not idle.
+
+Testing Chambers twice, after them: the first frame at 4.393 s of the app's time on both runs (91 jumps of 1 ms,
+the wait for FMOD), `main` at frame 3597 and `walked` at frame 3846 on both. Its clock is not the same to the
+microsecond: 182 jumps on one run and 184 on the next while the scene loads, 4 ms apart from frame 256 on. There the
+main thread sleeps 0 while every other thread waits and one wakes within a millisecond; whether a worker had gone
+to wait or took the task at once is the engine's own race. Its pictures differ too. `walked`: 0.95 % of the pixels
+more than 2 levels apart (19,623; 17,000 of them in the middle of the frame, where the weapon is). `main`: 59.7 %,
+both pictures dark (mean levels under 10 of 255). The scene's loading is the host's time: 60 s of the app's time
+took 114 s of the Mac's (3,597 frames, 31.6 a second), and the first shot falls where the scene has just come up.
+The session's wait suits Wine's clock, not this one; not settled yet.
+
+`fixtures/clockthreads` has these cases too: its sleeping thread starts before the first frame, the main thread
+reads the clock 1,000 times a frame, a worker spins on `Sleep(0)`, then computes a job and reads the clock while the
+main thread waits for it, and the main thread sleeps 0 until a thread that slept 300 ms sets a flag. Frame 120
+prints 3,940.040 ms. On the rule before, the fixture does not end.
 
 ## Indirect draws and the renderer's calls (DX4)
 
@@ -1220,8 +1274,9 @@ the same: 14.4 % of `start`'s pixels differ (the engine's loading outlines at fr
 the other none) and 4.8 % of `shooting`'s. Six frames are too few: the session is over before the game has loaded.
 What moved the clock was counted in a trial build: `Sleep` was called 4,194,304 times and moved it 34,270 s, clock
 reads 31 ms. The sleeps are Tracy's thread (`TracyClient.dll`, `Sleep(10)` in a loop) and ezFoundation's `Sleep(0)`.
-A thread that sleeps in a loop makes the app's time run as fast as the host runs the loop; the clock's rule for
-threads is a change of its own.
+A thread that sleeps in a loop makes the app's time run as fast as the host runs the loop. With the clock's rule
+for threads ([above](#the-clock-and-threads-ez3)) two runs are the same: `start` at frame 901, `shooting` at frame
+1135, no pixel of difference.
 
 ### Not yet
 
@@ -1230,6 +1285,9 @@ threads is a change of its own.
 - Testing Chambers' pictures against Wine's, level by level (EZ5's gate), with an oracle picture taken after the
   scene has loaded.
 - Its sound (EZ6), and more frames a second (EZ7: the page's side, above).
+- After Escape the engine asserts as it exits: `Allocator 'GALDevice' leaked 4 allocation(s)`
+  (`ezMemoryTracker::DeregisterAllocator`), on the host's clock and on the virtual one. Not looked into.
+- On the virtual clock the session's first shot comes while the scene is still coming up (above).
 
 ## Progress
 

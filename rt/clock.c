@@ -19,23 +19,27 @@ __attribute__((weak)) void mixer_clock_moved(void);   // mixer.c, in the bases t
 __attribute__((weak)) void rt_clock_threads_moved(void);   // the clock moved: the threads it reached wake
 __attribute__((weak)) void rt_clock_threads_frame(void);   // this thread presented a frame
 __attribute__((weak)) int rt_clock_threads_read(void);     // a read of the clock by a thread other than the frame thread: 1
-static u32 clock_polls;   // reads of the clock since it last moved
-static void clock_moved(void) { clock_polls = 0; if (mixer_clock_moved) mixer_clock_moved(); if (rt_clock_threads_moved) rt_clock_threads_moved(); }
-void rt_clock_advance(u64 us) { if (rt_clock_virtual()) { if (!us) { clock_polls = 0; return; } __atomic_add_fetch(&clock_virtual, us, __ATOMIC_SEQ_CST); clock_moved(); } }
+static u32 clock_polls;   // reads of the clock since it last moved for another reason than being read
+static void clock_moved(void) { if (mixer_clock_moved) mixer_clock_moved(); if (rt_clock_threads_moved) rt_clock_threads_moved(); }
+void rt_clock_advance(u64 us) { if (rt_clock_virtual()) { __atomic_store_n(&clock_polls, 0, __ATOMIC_RELAXED); if (!us) return; __atomic_add_fetch(&clock_virtual, us, __ATOMIC_SEQ_CST); clock_moved(); } }
 // to `us` since the clock started, unless it is there already (two threads may ask for the same time)
 void rt_clock_advance_to(u64 us) {
   if (!rt_clock_virtual()) return;
   u64 now = __atomic_load_n(&clock_virtual, __ATOMIC_SEQ_CST);
   while (now < us && !__atomic_compare_exchange_n(&clock_virtual, &now, us, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {}
+  __atomic_store_n(&clock_polls, 0, __ATOMIC_RELAXED);
   clock_moved();
 }
 // An app that waits for time by reading the clock in a loop (Tag's frame limiter: PeekMessage, QueryPerformanceCounter)
-// would wait for ever on a virtual clock, which moves only when a frame is presented or the app sleeps: after 64
-// reads in a row each read moves it on by a millisecond. An app that reads it a few times a frame is not affected.
-// After the first frame only the frame thread's reads count (process.c).
+// would wait for ever on a virtual clock, which moves only when a frame is presented or the app sleeps: after
+// CLOCK_POLLS reads since it last moved for another reason, every 64th read moves it on by a millisecond. An app
+// that reads it less often between two frames is not affected: ezEngine's profiling reads it some hundreds of times
+// a frame, a count that is not the same on every run. Only the frame thread's reads count (process.c).
+#define CLOCK_POLLS 16384
 void rt_clock_polled(void) {
   if (!rt_clock_virtual() || (rt_clock_threads_read && rt_clock_threads_read())) return;
-  if (++clock_polls > 64) rt_clock_advance(1000);
+  u32 n = __atomic_add_fetch(&clock_polls, 1, __ATOMIC_RELAXED);
+  if (n >= CLOCK_POLLS && !(n & 63)) { __atomic_add_fetch(&clock_virtual, 1000, __ATOMIC_SEQ_CST); clock_moved(); }
 }
 u64 rt_clock_virtual_us(void) { return __atomic_load_n(&clock_virtual, __ATOMIC_SEQ_CST); }   // the virtual clock since it started
 void rt_clock_advance_frame(void) { if (rt_clock_virtual() && rt_clock_threads_frame) rt_clock_threads_frame(); rt_clock_advance(clock_step); }

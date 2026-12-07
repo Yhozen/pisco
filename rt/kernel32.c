@@ -241,13 +241,28 @@ IMP(kernel32, DeleteCriticalSection) {
   pthread_mutex_t *m = (pthread_mutex_t *)GP(MP(ARG(0)));
   if (m) { pthread_mutex_destroy(m); free(m); MP(ARG(0)) = 0; }
 }
-// a virtual clock: a thread that blocks on a critical section counts as waiting (process.c) until it is left
+// a virtual clock: a thread that blocks on a critical section counts as waiting (process.c) while another thread
+// holds it. It waits on cs_cond and tries again at every leave, so that it is never counted with the section free
+// (a leave between its first try and its wait let the clock move, once in some hundred frames of ezEngine)
+static pthread_mutex_t cs_wait_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t cs_cond = PTHREAD_COND_INITIALIZER;
+static int cs_waiters;
 static void cs_lock(pthread_mutex_t *m) {
   if (!rt_clock_virtual()) { pthread_mutex_lock(m); return; }
   if (!pthread_mutex_trylock(m)) return;
-  ClockWait w = {0}; rt_clock_blocking(&w, m); pthread_mutex_lock(m); rt_clock_wait_end(&w);
+  ClockWait w = {0};
+  __atomic_add_fetch(&cs_waiters, 1, __ATOMIC_SEQ_CST);
+  pthread_mutex_lock(&cs_wait_lock);
+  while (pthread_mutex_trylock(m)) rt_clock_wait(&w, &cs_wait_lock, &cs_cond, m, CLOCK_NEVER);
+  rt_clock_wait_end(&w);
+  pthread_mutex_unlock(&cs_wait_lock);
+  __atomic_sub_fetch(&cs_waiters, 1, __ATOMIC_SEQ_CST);
 }
-static void cs_unlock(pthread_mutex_t *m) { if (rt_clock_virtual() && rt_clock_blocked()) rt_clock_release(m); pthread_mutex_unlock(m); }
+static void cs_unlock(pthread_mutex_t *m) {
+  pthread_mutex_unlock(m);
+  if (!__atomic_load_n(&cs_waiters, __ATOMIC_SEQ_CST)) return;
+  pthread_mutex_lock(&cs_wait_lock); rt_clock_release(m); pthread_cond_broadcast(&cs_cond); pthread_mutex_unlock(&cs_wait_lock);
+}
 IMP(kernel32, EnterCriticalSection) { cs_lock(cs_mutex(ARG(0))); }
 IMP(kernel32, LeaveCriticalSection) { cs_unlock(cs_mutex(ARG(0))); }
 IMP(kernel32, TryEnterCriticalSection) { RET(pthread_mutex_trylock(cs_mutex(ARG(0))) == 0); }
