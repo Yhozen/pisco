@@ -1,7 +1,7 @@
 # rv2c and a2c as front ends of pisco's lifter: design, and what exists
 
-Status (2026-12-07, 13:3x -03): **RV64 and AArch64 are front ends of the lifter**, each with its own runtime;
-the shared boundary and runtime (steps 2, 3) are not done.
+Status (2026-12-07, 16:2x -03): **RV64 and AArch64 are front ends of the lifter**, their runtimes share one
+generic-table Linux layer (`rt/linux-generic`); the shared boundary (step 2) and one Linux layer with x86-64 are not done.
 
 - Step 1 (below) is done: the lifter's ISA-independent passes over emitted C sit in `crates/lifter/src/backend.rs`,
   moved without change (CoreMark `LIFTER_LOCAL_REGS=all` and Doom lifts byte-identical, 18 files).
@@ -26,8 +26,17 @@ the shared boundary and runtime (steps 2, 3) are not done.
   was needed: build-app.sh compiles lifted code `-ffreestanding`, which made a2c's fixed-size `memcpy`s
   calls (CoreMark 10.3k instead of 15k it/s); `rt/linux-a64/a64.h` maps them to `__builtin_memcpy`.
   The x86 path is untouched: x86-64 lifts byte-identical (the same 18 files).
-- Not done: step 2 (`Lifted`/`Body`), step 3 (`rt/linux` shared with x86-64: `rt/linux-rv64` and
-  `rt/linux-a64` are their own, on WASI rather than pisco's host imports), the `GUEST_ISA` `struct Cpu` (rv64
+- Step 3, part of it (2026-12-07 16:1x): the two generic-table runtimes share one Linux layer,
+  `rt/linux-generic/` (`lg_sys`: the system calls by number; `lg_start`: segments, brk/mmap, the initial
+  stack and auxv), moved from `rt/linux-a64/sys.c`; `rt/linux-rv64/sys.c` and `rt/linux-a64/sys.c` keep their
+  memory, registers, traps and how a program exits (rv64: `exiting` checked by the lifted code; a64: exit()).
+  This fixed the RV64 runtime's errors: its copy returned wasi-libc's errno numbers to the guest (busybox
+  `cat /nonexistent` said "No error information", `mkdir /tmp` "Not a directory"; now "No such file or
+  directory" / "File exists"), and it lacked dup3 and a closed fd 0-2 taken by the next open. CoreMark
+  (crclist 0xe714, crcfinal 0x5275 at 30k) and the Doom timedemo (7156 frames, fnv1a 3ac75f8d) unchanged
+  on both, run under Node's WASI.
+- Not done: step 2 (`Lifted`/`Body`), the rest of step 3 (one `rt/linux` with x86-64: `rt/linux-x64` is on
+  pisco's host imports, the generic layer on WASI), the `GUEST_ISA` `struct Cpu` (rv64
   keeps its own `struct rv_regs` and a64 its `X[]`/`VR[]`, as the 6502 base keeps its own CPU struct).
   `rv2c/rv2c.py` and `a2c/a2c.py` stay as the references the Rust output is compared with.
 - The Rust front ends are difftested against Unicorn 2.1.4 instruction by instruction (2026-12-07 15:1x):

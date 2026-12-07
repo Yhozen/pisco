@@ -10,5 +10,5 @@ architecture = "aarch64"
 os = "linux"
 
 [impl]
-sources = ["rt/linux-a64/*.c"]
+sources = ["rt/linux-a64/*.c", "rt/linux-generic/*.c"]
 opt = "-O2"
