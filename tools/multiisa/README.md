@@ -3,15 +3,18 @@
 A demo in the spirit of ClairLabs' "boot Linux in milliseconds and run riscv64, aarch64 and x86_64
 executables without rebooting" (x.com/clair_labs/status/2129419135046291501), built on pisco's plan for
 Linux programs (docs/research/x86-paths.md): unkernel (Linux 7.3 compiled to WebAssembly) with kwemu as
-the user CPU, pisco's lifter as the ahead-of-time path for x86-64, and two small translators written in
-this folder for the demo, **rv2c** (RV64GC → C) and **a2c** (AArch64 → C), as ahead-of-time paths for
-riscv64 and aarch64 (see below).
+the user CPU, pisco's lifter as the ahead-of-time path for x86-64 and (since Dec 7 12:5x) riscv64, through
+its new RV64 front end, and a small translator written in this folder for the demo, **a2c** (AArch64 → C),
+as the ahead-of-time path for aarch64 (see below).
 
-> rv2c (`tools/multiisa/rv2c/`) and a2c (`tools/multiisa/a2c/`) are separate demo translators, **not**
-> front ends of pisco's lifter (`crates/lifter` handles x86-64 only: it checks EM_X86_64). They follow the
-> lifter's idea (machine code → C → clang → wasm) but share no code with it. `FRONTENDS.md` designs making
-> them front ends of the lifter (shared back end and Linux runtime); only its first step is done (the lifter's
-> ISA-independent C passes moved into `crates/lifter/src/backend.rs`, output byte-identical).
+> RV64 is a front end of pisco's lifter: `crates/lifter/src/rv64.rs` is rv2c (`tools/multiisa/rv2c/rv2c.py`,
+> the demo translator it came from) ported to Rust; the lifter takes it for any riscv64 ELF and
+> `tools/build-app.sh` builds it with `base/linux-rv64` (`rt/linux-rv64`). Its C is byte-identical to
+> rv2c.py's on every riscv64 binary here, and the x86 lifts are unchanged. It is a front end in the shape of
+> the lifter's 6502 one (its own translation and runtime), **not** yet on a shared back end, CPU struct or
+> Linux layer with x86-64 (`FRONTENDS.md`: steps 2, 3 and 5 not done). **a2c** (`tools/multiisa/a2c/`) is
+> still a separate demo translator, **not** a front end of the lifter: it follows the lifter's idea (machine
+> code → C → clang → wasm) but shares no code with it.
 
 What the page does:
 
@@ -28,8 +31,8 @@ What the page does:
 - **Doom six ways at once** (doomgeneric + Freedoom, built from source): `doom3` starts the x86-64,
   AArch64 and RISC-V 64 builds of the same C source in the guest (kwemu, JIT), each drawing its 320x200
   sixth of one 1920x208 `/dev/fb0` (kwfb lets one open file draw, so the shell opens it once and every copy
-  inherits it), plus the same three binaries translated ahead of time to wasm: x86-64 lifted by pisco,
-  aarch64 by a2c, riscv64 by rv2c. Those three run in kwwasi on the browser's wasm engine and stream 8-bit
+  inherits it), plus the same three binaries translated ahead of time to wasm: x86-64 and riscv64 lifted
+  by pisco, aarch64 by a2c. Those three run in kwwasi on the browser's wasm engine and stream 8-bit
   frames through a FIFO each to a native copy that draws them. The page paints the six slots and shows
   each process's own frame rate (a frame counter it writes under its picture). "Doom timedemo race" runs
   the same 7117-tic demo flat out in all six at once.
@@ -42,8 +45,8 @@ What the page does:
   JIT 51 / 66 / 65, AOT 40 / 43 / 44, for x86-64 / AArch64 / RISC-V; attract mode, paced by the game; a
   restarted AOT copy's first second can read high, like the 92 here or 95 in the 03:54 film, while it
   catches up).
-- **AOT builds in the same shell**: the x86-64 CoreMark and Doom lifted by pisco, the aarch64 ones
-  translated by a2c and the riscv64 ones by rv2c are guest files (`coremark-x86_64-aot`,
+- **AOT builds in the same shell**: the x86-64 and riscv64 CoreMark and Doom lifted by pisco and the
+  aarch64 ones translated by a2c are guest files (`coremark-x86_64-aot`,
   `coremark-aarch64-aot`, `coremark-riscv64-aot`, `doom-*-aot`); the
   guest's binfmt_misc hands them to kwwasi, which runs them on the host's wasm engine (a worker of the
   page), their files read from the guest's file system.
@@ -51,7 +54,7 @@ What the page does:
   AArch64 or RISC-V 64 ELF whose translation is in `/var/cache/kwaot<real path>@<size>.wasm` through a
   30 KB helper (`guest/kwaot/kwaot.c`: sets `SW_EXE` for pisco's runtime, then execs the module, which
   binfmt_misc hands to kwwasi). So the plain names, `coremark-aarch64` or `doom-riscv64`, run their wasm
-  translation (pisco, a2c or rv2c output) when the cache has one and kwemu's JIT otherwise; a name
+  translation (pisco or a2c output) when the cache has one and kwemu's JIT otherwise; a name
   ending in `-jit` (`coremark-aarch64-jit`) or `kwaot.enable=0` (`/sys/module/kwaot/parameters/enable`)
   keeps kwemu. The size in the key keeps a stale translation from running for a replaced binary. The
   page's demo and the film run the same `coremark-<isa>` with kwaot on and off.
@@ -132,15 +135,17 @@ pisco's lifter and runtime (each change on its own commit, measured):
   search of the function table per indirect call (7 % of the lifted Doom timedemo's samples); a 4096-slot
   direct-mapped cache of table indices, checked on use, sits in front of it. Doom +8 %.
 
-rv2c (`rv2c/`: `rv2c.py`, `rv2c-rt.{h,c}`, `build.sh`): static RV64GC Linux ELF → C → wasm32-wasi (wasi-sdk
-clang -O2). Whole functions are grouped into C functions of ~600 instructions with the registers as
+The RV64 front end (`crates/lifter/src/rv64.rs`, `rt/linux-rv64/`, `bases/linux-rv64/`; written first as
+rv2c, `rv2c/`: `rv2c.py`, `rv2c-rt.{h,c}`, `build.sh`, kept as the reference the Rust output is diffed
+against): static RV64GC Linux ELF → C → wasm (wasi-sdk clang -O2; `build-app.sh` with `RV_MEM_MB` for the
+program's memory). Whole functions are grouped into C functions of ~600 instructions with the registers as
 locals; direct branches are gotos, indirect jumps go through a dense pc table, calls are nested runs
 (`rv_call` until pc == return address with the same sp, so return addresses are not dispatch entries and
 loops stay reducible), registers are synced around calls by the psABI (tp/gp reloaded: musl sets tp
 inside a function), auipc+jalr pairs become direct gotos, small leaves are inlined per call site, and
 jump tables inside a function use that function's own switch. Small chunks matter because V8 has no OSR
 for wasm (a 2,500-instruction chunk never left Liftoff). It wants an unstripped ELF (FUNC symbols; a
-heuristic covers stripped ones) and a small syscall layer on wasi-libc (`rv2c-rt.c`). It is checked by
+heuristic covers stripped ones) and a small syscall layer on wasi-libc (`rt/linux-rv64/sys.c`). It is checked by
 CoreMark's CRCs and Doom's last-picture hash, both equal to native; it is a demo, not a general tool
 (static musl binaries, no threads, signals or fork in the translated program).
 
@@ -183,7 +188,7 @@ makes no file reads while it plays: each would be a round trip to kwwasi in a bu
 `build.sh` (pinned doomgeneric e257a09 and Freedoom 0.13.0 by sha256), `build-wasm.sh` (straight-to-wasm
 comparison builds).
 
-Not done: dynamic i386 programs, i386 signal handlers, an i386 Doom or AOT path (see 9 above). rv2c and a2c are not part of pisco's lifter. pisco's AOT code runs as a separate wasm program
+Not done: dynamic i386 programs, i386 signal handlers, an i386 AOT path (see 9 above). a2c is not part of pisco's lifter; the RV64 front end is, but on its own runtime (no shared back end or Linux layer yet). pisco's AOT code runs as a separate wasm program
 next to the guest's CPUs, not as blocks inside kwemu (the seam x86-paths.md designs).
 
 ## Build and run
@@ -195,7 +200,7 @@ node tools/multiisa/web/serve.mjs /path/to/work/site 8765
 #   ?cold=1 cold boot, ?auto=demo|bench|doom|race|fork|film runs a script, ?jit=0 interpreters only, ?again=N N more (warm) restores, ?snap=gz
 NODE_MODULES=/path/to/work/node_modules node tools/multiisa/web/run-chrome.mjs \
   "http://127.0.0.1:8765/?auto=demo" out demo --video                     # screenshots, timings JSON, webm
-# the film (media/demo.mp4, 52 s, recorded 12:30 Dec 7: four-ISA pipe and sum loop, transparent AOT, six Dooms, fork): ?auto=film&again=3, then
+# the film (media/demo.mp4, 51 s, recorded 12:55 Dec 7: four-ISA pipe and sum loop, transparent AOT, six Dooms with the riscv64 one lifted by pisco, fork): ?auto=film&again=3, then
 #   ffmpeg -i out/film.webm -c:v libx264 -preset slow -crf 23 -pix_fmt yuv420p -movflags +faststart demo.mp4
 NODE_MODULES=/path/to/work/node_modules node tools/multiisa/web/timings.mjs \
   http://127.0.0.1:8765/ out/startup 7                                     # min/median/max of N fresh launches
@@ -213,8 +218,21 @@ i386 (patch 11), Dec 7 12:1x–12:2x: CoreMark built for i686 in the guest under
 iterations: 456 it/s, crclist 0xe714, crcmatrix 0x1fd7, crcstate 0x8e3a, crcfinal 0x5275 (the x86-64
 build on kwemu, same run: 1,405 it/s, crcfinal 0x5275); 1,000 iterations: 485 it/s (Node), 452 (headless
 Chrome demo). `isa sum` (sum 1..200000, now a 64-bit sum on every ISA): i386 12.3 / 0.78 ms, x86_64
-5.5 / 0.28 ms (first run / JIT cache). The i386 path is about a third of the x86-64 one on CoreMark (not
-investigated: kwemu's JIT and 32-bit code); it is correct, not tuned.
+5.5 / 0.28 ms (first run / JIT cache). The i386 path is about a third of the x86-64 one on CoreMark; cause
+found, not fixed: kwemu's JIT emits a full segment limit/attribute check on every compat-mode memory access
+(`src/x64/jit/mem.zig` segmentCheck). An i386 Doom (doomgeneric for i686, not in the initramfs) ends its
+timedemo on the same picture, 7156 frames, fnv1a 3ac75f8d, at 50.8 fps. Correct, not tuned.
+
+RV64 front end in the lifter, Dec 7 12:38–12:55: `rv64.rs`'s C is `diff -r`-identical to rv2c.py's for
+coremark.sym (15 files), doom.sym (117), the stripped coremark, doom and isa, and the stripped busybox
+(366,253 instructions, 525 chunks), also with `RV2C_BUDGET=1`; the lifter takes 0.03 / 0.24 / 1.16 s where
+the Python took 0.13 / 0.80 / 3.38 s (coremark / doom / busybox). x86-64 lifts unchanged (CoreMark
+`LIFTER_LOCAL_REGS=all` and Doom, 18 files, cmp-identical). Built by `build-app.sh` (base/linux-rv64) and run
+in the guest under Node, interleaved with rv2c's own module: CoreMark 100k 14,085 / 13,749 / 13,346 / 14,298
+vs 13,405–14,015 it/s, crcfinal 0xd340 every run (30k: 0x5275); Doom timedemo median 1,093 vs 1,065 fps
+(7 runs each, 757–1,107 vs 893–1,107 on a shared box), 7156 frames, fnv1a 3ac75f8d. The guest's
+`coremark-riscv64-aot`, `doom-riscv64-aot` and the transparent-AOT riscv64 entries are now these modules
+(bench 1000 it in the guest: riscv64-aot 13,699 it/s, crc ok; Chrome demo 11,236).
 
 Transparent AOT (kwaot), Dec 7 11:1x–11:2x: the same command name with `kwaot.enable` 1 and 0. In the
 guest under Node (harness: restore, `sh -c`), CoreMark 2,000 iterations / 30,000 iterations, and the Doom
@@ -428,7 +446,7 @@ a sum over 1..200000: riscv64 1.0 ms, aarch64 27.1 ms, x86_64 615.7 ms.
 | | ClairLabs video | this demo |
 |---|---|---|
 | start | "Boot: 28.7 ms" (what it spans is not shown) | snapshot restore → shell prompt 40–64 ms (median 45.4; 50–70 on a busier box; 03:55 with the 22.9 MiB six-slot snapshot, load average 2.7: median 57.7; 05:02, load 3.3: 54.5), a further restore in the same tab 22.5–43.8 ms (median 30.0, 35 runs; 03:55: 24.1–41.9, median 29.4; 05:02: 24.1–38.9, median 28.4), page load → prompt 275–340 ms, cold boot → prompt 204–255 ms (all measured) |
-| ISAs in one kernel | riscv64, aarch64, x86_64 | x86_64, aarch64, riscv64, each with interpreter + JIT, and each also translated ahead of time to wasm (x86_64 by pisco, aarch64 by a2c, riscv64 by rv2c); plus static i386 programs (x86 front end in 32-bit mode, JIT) |
+| ISAs in one kernel | riscv64, aarch64, x86_64 | x86_64, aarch64, riscv64, each with interpreter + JIT, and each also translated ahead of time to wasm (x86_64 and riscv64 by pisco's lifter, aarch64 by a2c); plus static i386 programs (x86 front end in 32-bit mode, JIT) |
 | sum(1..200000) loop | riscv64 1.0 ms, aarch64 27.1 ms, x86_64 615.7 ms (their program and compiler flags are not shown) | `isa sum` (guest/isa.c: a plain loop, -O2, kept from being folded), Chrome, 02:43: riscv64 1.01 ms, aarch64 10.7 ms, x86_64 9.5 ms on the first run (JIT compile included); 0.12 / 0.11 / 0.31 ms on the second (JIT cache). Node, interpreter only (jit: false): 1.7 / 2.2 / 5.7–6.3 ms. Native x86_64 on this host: 0.05 ms |
 | speed across ISAs | x86_64 ~600x slower than riscv64 on a small loop | CoreMark JIT 1.8–4.0k it/s on all three; AOT 15.6–19k it/s on all three (52–64 % of native) |
 | programs | small test programs | busybox, file, CoreMark, Doom on six engines at once (three ISAs × JIT and AOT), cross-ISA pipes and files; the race of the six timedemos, 05:11: AOT riscv64 1,004, x86-64 981, aarch64 965 fps, JIT 114 / 109 / 94 |

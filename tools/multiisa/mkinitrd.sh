@@ -7,12 +7,12 @@
 # With DOOM=dir (guest/doom/build.sh's output): doomgeneric for each ISA, and
 # doom3, which runs all three at once in slots of /dev/fb0 (the WAD is
 # mounted by the host at /wad: the page fetches Freedoom and vm.mount()s it).
-# RV2C_CM / RV2C_DOOM: the riscv64 CoreMark and doom translated ahead of time by rv2c (plain WASI modules).
+# RV64_CM / RV64_DOOM: the riscv64 CoreMark and doom lifted ahead of time by pisco (its RV64 front end; WASI modules).
 # A2C_CM / A2C_DOOM: the aarch64 CoreMark and doom translated ahead of time by a2c (plain WASI modules).
 # DOOM_FILES=dir: Doom's programs (9.4 MiB) go there instead, and the initramfs gets links to them in
 # /wad, where the page mounts them with the WAD when Doom starts (a smaller initramfs and snapshot).
-#   GUEST=dir UNKERNEL=checkout OUT=file.cpio [AOT=app.wasm] [RV2C_CM=m.wasm] [A2C_CM=m.wasm] [DOOM=dir [DOOM_AOT=app.wasm]
-#   [RV2C_DOOM=m.wasm] [A2C_DOOM=m.wasm] [DOOM_FILES=dir]] tools/multiisa/mkinitrd.sh
+#   GUEST=dir UNKERNEL=checkout OUT=file.cpio [AOT=app.wasm] [RV64_CM=m.wasm] [A2C_CM=m.wasm] [DOOM=dir [DOOM_AOT=app.wasm]
+#   [RV64_DOOM=m.wasm] [A2C_DOOM=m.wasm] [DOOM_FILES=dir]] tools/multiisa/mkinitrd.sh
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 GUEST=${GUEST:?} UNKERNEL=${UNKERNEL:?} OUT=${OUT:?}
@@ -50,10 +50,10 @@ if [ -n "${AOT:-}" ] && [ -f "$AOT" ]; then
 	chmod 755 "$root/usr/bin/coremark-x86_64-aot"
 	aotcache /opt/multiisa/x86_64/coremark "$(csize x86_64)" /opt/multiisa/x86_64/coremark.aot.wasm
 fi
-if [ -n "${RV2C_CM:-}" ] && [ -f "$RV2C_CM" ]; then
-	install -m 755 "$RV2C_CM" "$root/opt/multiisa/riscv64/coremark.rv2c.wasm"
-	ln -s /opt/multiisa/riscv64/coremark.rv2c.wasm "$root/usr/bin/coremark-riscv64-aot"
-	aotcache /opt/multiisa/riscv64/coremark "$(csize riscv64)" /opt/multiisa/riscv64/coremark.rv2c.wasm
+if [ -n "${RV64_CM:-}" ] && [ -f "$RV64_CM" ]; then
+	install -m 755 "$RV64_CM" "$root/opt/multiisa/riscv64/coremark.aot.wasm"
+	ln -s /opt/multiisa/riscv64/coremark.aot.wasm "$root/usr/bin/coremark-riscv64-aot"
+	aotcache /opt/multiisa/riscv64/coremark "$(csize riscv64)" /opt/multiisa/riscv64/coremark.aot.wasm
 fi
 if [ -n "${A2C_CM:-}" ] && [ -f "$A2C_CM" ]; then
 	install -m 755 "$A2C_CM" "$root/opt/multiisa/aarch64/coremark.a2c.wasm"
@@ -103,10 +103,10 @@ if [ -n "${DOOM:-}" ]; then
 		chmod 755 "$root/usr/bin/doom-x86_64-aot"
 		doomcache x86_64 /opt/multiisa/x86_64/doom.aot.wasm
 	fi
-	if [ -n "${RV2C_DOOM:-}" ] && [ -f "$RV2C_DOOM" ]; then
-		doomfile "$RV2C_DOOM" /opt/multiisa/riscv64/doom.rv2c.wasm doom.rv2c.wasm
-		ln -s /opt/multiisa/riscv64/doom.rv2c.wasm "$root/usr/bin/doom-riscv64-aot"
-		doomcache riscv64 /opt/multiisa/riscv64/doom.rv2c.wasm
+	if [ -n "${RV64_DOOM:-}" ] && [ -f "$RV64_DOOM" ]; then
+		doomfile "$RV64_DOOM" /opt/multiisa/riscv64/doom.aot.wasm doom-rv64.aot.wasm
+		ln -s /opt/multiisa/riscv64/doom.aot.wasm "$root/usr/bin/doom-riscv64-aot"
+		doomcache riscv64 /opt/multiisa/riscv64/doom.aot.wasm
 	fi
 	if [ -n "${A2C_DOOM:-}" ] && [ -f "$A2C_DOOM" ]; then
 		doomfile "$A2C_DOOM" /opt/multiisa/aarch64/doom.a2c.wasm doom.a2c.wasm

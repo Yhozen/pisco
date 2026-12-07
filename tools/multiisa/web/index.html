@@ -13,19 +13,19 @@
 <body>
 <header>
   <h1>One Linux kernel, four instruction sets, one browser tab: Doom on all of them at once, and the running machine forked</h1>
-  <p class="sub">Linux 7.3 compiled to WebAssembly (unkernel), restored from a snapshot. x86-64, AArch64 and RISC-V 64 Linux programs run side by side in one shell, each by its own kwemu front end (interpreter + JIT to wasm) picked from the ELF header at <code>execve</code>, and static i386 programs too (the x86 front end in 32-bit mode, with a small int&nbsp;0x80 layer in the kernel); beside them the same x86-64 programs translated ahead of time to wasm by pisco, the same AArch64 programs by a2c and the same RISC-V 64 programs by rv2c (machine code → C → wasm, two small translators written for this demo). When a program has such a translation in the guest's <code>/var/cache/kwaot</code>, the kernel runs it at <code>execve</code> instead of emulating (<code>coremark-aarch64</code> is a2c's wasm; <code>coremark-aarch64-jit</code> or <code>kwaot.enable=0</code> keeps kwemu). Everything here is open source and built from source (Doom: doomgeneric, GPL-2.0; Freedoom, BSD-3-Clause).</p>
+  <p class="sub">Linux 7.3 compiled to WebAssembly (unkernel), restored from a snapshot. x86-64, AArch64 and RISC-V 64 Linux programs run side by side in one shell, each by its own kwemu front end (interpreter + JIT to wasm) picked from the ELF header at <code>execve</code>, and static i386 programs too (the x86 front end in 32-bit mode, with a small int&nbsp;0x80 layer in the kernel); beside them the same x86-64 and RISC-V 64 programs translated ahead of time to wasm by pisco's lifter (its x86 and RV64 front ends) and the same AArch64 programs by a2c (machine code → C → wasm, a small translator written for this demo). When a program has such a translation in the guest's <code>/var/cache/kwaot</code>, the kernel runs it at <code>execve</code> instead of emulating (<code>coremark-aarch64</code> is a2c's wasm; <code>coremark-aarch64-jit</code> or <code>kwaot.enable=0</code> keeps kwemu). Everything here is open source and built from source (Doom: doomgeneric, GPL-2.0; Freedoom, BSD-3-Clause).</p>
 </header>
 <main>
   <section id="termwrap">
     <div id="doomwrap">
-      <div class="doomhead"><span>Doom (doomgeneric + Freedoom): one C source built for x86-64, AArch64 and RISC-V 64, six processes in this one guest, each drawing its sixth of <code>/dev/fb0</code>: the three binaries emulated, then the same three translated ahead of time to wasm (x86-64 by pisco, AArch64 by a2c, RISC-V 64 by rv2c)</span></div>
+      <div class="doomhead"><span>Doom (doomgeneric + Freedoom): one C source built for x86-64, AArch64 and RISC-V 64, six processes in this one guest, each drawing its sixth of <code>/dev/fb0</code>: the three binaries emulated, then the same three translated ahead of time to wasm (x86-64 and RISC-V 64 by pisco, AArch64 by a2c)</span></div>
       <div class="doomgrid">
         <div class="slot"><canvas width="320" height="200"></canvas><div class="lab x86_64">x86-64 · kwemu <b class="fps">–</b></div></div>
         <div class="slot"><canvas width="320" height="200"></canvas><div class="lab aarch64">AArch64 · kwemu <b class="fps">–</b></div></div>
         <div class="slot"><canvas width="320" height="200"></canvas><div class="lab riscv64">RISC-V · kwemu <b class="fps">–</b></div></div>
         <div class="slot"><canvas width="320" height="200"></canvas><div class="lab aot">x86-64 · pisco <b class="fps">–</b></div></div>
         <div class="slot"><canvas width="320" height="200"></canvas><div class="lab aot">AArch64 · a2c <b class="fps">–</b></div></div>
-        <div class="slot"><canvas width="320" height="200"></canvas><div class="lab aot">RISC-V · rv2c <b class="fps">–</b></div></div>
+        <div class="slot"><canvas width="320" height="200"></canvas><div class="lab aot">RISC-V · pisco <b class="fps">–</b></div></div>
       </div>
       <div id="clones" hidden></div>
     </div>
