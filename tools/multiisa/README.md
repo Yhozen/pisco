@@ -139,11 +139,40 @@ work; `git am` checked on a clean 4cffbba; they applied unchanged from the earli
 14. (`0016`) in i386 code, MOV AL/AX/EAX <-> [disp32] (A0-A3) and PUSH imm/m32 become JIT ops too
    (`load_u`/`store_r` of an absolute address, and a new `push_v`): the i386 Doom build runs 237M of the
    moffs forms and 54M pushes in its timedemo.
+15. (`0017`) x86-64 instructions that cross a page are compiled: kwemu made each one a block of its own,
+   single-stepped by the reference executor outside compiled code, which ended the JIT region every time
+   (CoreMark's shipped layout has three in hot loops: 3.02M single steps, 3.86M block entries per 2,000
+   iterations). In long mode the instruction is now decoded whole and compiled like any other; before it
+   runs, its bytes on both pages, through the current executable mappings, are checked against the ones it
+   was decoded from (a mismatch hands it back and it is decoded again). Compat mode keeps the old path.
+   CoreMark x86-64 in the tab 1,678 → 2,476 it/s (i386 946 → 1,300 in the same runs, 16:43 vs 19:57); Doom x86-64 on kwemu 254 fps, 7156 frames, 3ac75f8d.
 
 pisco (this folder): guest programs (`guest/`), the initramfs (`mkinitrd.sh`), the Node snapshot and
 timing script (`snapshot.mjs`), host reference measurements (`measure-host.sh`), the page (`web/`), a
 headless Chrome runner (`web/run-chrome.mjs`), repeatable start-up timings (`web/timings.mjs`) and
 `build.sh` that does all of it.
+
+**pisco main (since 19:20 Dec 7 the demo is built from it).** This folder lives on
+`gabriel/multi-isa-demo-on-main`: the demo branch merged with pisco's origin/main f97c12f (163 commits past
+our base a0e4b1a; conflicts in `tools/build-app.sh` and `crates/lifter/src/main.rs`, merge 3c6dbf9). Main's
+lifter work (lazy flags, registers in wasm locals via `rt_gm_base`, `rt_mem0`, inlined flag helpers,
+cmp;jcc as one compare, AGAIN loop re-entry, the call-through-pointer cache) helps the x86-64 front end.
+Same guest, kwwasi, interleaved rounds (`perf/aotab.sh` on the box), crcfinal 0xd340 and Doom 7156
+frames / 3ac75f8d in every run:
+
+| x86-64 pisco AOT | our branch (834520d) | on main | straight to wasm | ratio ours → main |
+|---|---|---|---|---|
+| CoreMark 100k, it/s | 18,447 / 16,984 / 17,419 / 17,044 | 20,263 / 17,331 / 18,553 / 18,149 | 39,339 / 35,186 / 34,176 / 35,740 | 0.47–0.51x → 0.49–0.54x |
+| Doom timedemo, fps | 1,258 / 1,137 / 1,164 / 1,112 | 1,501 / 1,318 / 1,474 / 1,369 | 1,961 / 1,873 / 1,946 / 1,887 | 0.59–0.64x → 0.70–0.77x |
+
+Our `LIFTER_LOCAL_REGS` does not compose with main's AGAIN loops (a body re-entered through the AGAIN switch
+read its local registers unset); it now skips such functions, and the demo's CoreMark is built without it
+(on main it is slower than main's own register handling: 18,242 vs 19,482 it/s in Node). The RV64 front
+end's output is byte-identical on main; AArch64's differs a little through the runtime and runs at the same
+speed (CoreMark 18,359 vs 19,142, Doom 1,304 vs 1,277 fps). Main's techniques were already there in those
+two front ends' own form: registers are C locals, NZCV four locals, guest memory one array of its own
+(`G + (u32)a`, what `rt_gm_base`/`rt_mem0` give the x86 code); the AGAIN valve has an opt-in counterpart
+(`RV2C_BUDGET=1`). The rows below were measured on our branch before the merge.
 
 pisco's lifter and runtime (each change on its own commit, measured):
 

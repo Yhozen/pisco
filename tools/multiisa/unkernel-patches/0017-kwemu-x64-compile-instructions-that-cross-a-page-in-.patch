@@ -1,0 +1,481 @@
+From 06aeb9114e63264be91eb6f026922cdd54457ff0 Mon Sep 17 00:00:00 2001
+From: Gabriel Perez <gabriel@garox.org>
+Date: Mon, 7 Dec 2026 19:55:17 -0300
+Subject: [PATCH] kwemu x64: compile instructions that cross a page in long
+ mode
+
+A long-mode instruction that continues on the next page is decoded whole (the first
+page's bytes and the next page's through its executable mapping) and compiled like any
+other op. Before it runs, its bytes on both pages, as mapped for execution now, must
+still be the ones it was decoded from (interpreter: crossBytesOk in runOps; JIT: a
+jitCrossOk table call that hands the op back on a mismatch, and tier.run decodes it
+again). Compat mode and an unmapped next page keep step_cross, which may now end a
+block of other instructions (its decoded copy after the raw bytes; jitcore tenures the
+extra slots through an optional slotsOf).
+
+CoreMark x86-64 (stats kernel, shipped layout): 1,390-1,467 -> 1,700-1,821 it/s;
+single steps 3.02M -> 38k, block entries 3.86M -> 0.92M. x64 unit 110/110 in all eight
+Wasm variants and native, e2e 212 ok.
+---
+ src/emu/jitcore.zig   |   2 +-
+ src/x64/jit/emit.zig  |  40 ++++++++++++++-
+ src/x64/jit/tests.zig |  48 ++++++++++++++++++
+ src/x64/opexec.zig    |  85 ++++++++++++++++++++++++++++++-
+ src/x64/tier.zig      | 113 ++++++++++++++++++++++++++++++++++--------
+ 5 files changed, 263 insertions(+), 25 deletions(-)
+
+diff --git a/src/emu/jitcore.zig b/src/emu/jitcore.zig
+index c79846a..704a742 100644
+--- a/src/emu/jitcore.zig
++++ b/src/emu/jitcore.zig
+@@ -1921,7 +1921,7 @@ pub fn Jit(comptime I: type) type {
+             // compiled if b is one.
+             for (rg.idx[0..rg.n]) |x| {
+                 const m = &cpu.priv.blocks[x];
+-                cpu.tenure(m, I.slots(m));
++                cpu.tenure(m, if (@hasDecl(I, "slotsOf")) I.slotsOf(cpu, m) else I.slots(m));
+             }
+             if (b.op == kwemu.op_gone) return;
+             var kept: usize = 0;
+diff --git a/src/x64/jit/emit.zig b/src/x64/jit/emit.zig
+index 2890ab6..9eb079c 100644
+--- a/src/x64/jit/emit.zig
++++ b/src/x64/jit/emit.zig
+@@ -115,7 +115,7 @@ pub fn supported(o: Op) bool {
+         .branch => branch.supported(o),
+         .vec => vec.supported(o),
+         // (a helper op is called as a generic one: jitGeneric runs it)
+-        .none => (o.h == .generic or o.h == .helper) and jc.table_ok,
++        .none => (o.h == .generic or o.h == .helper or o.h == .step_cross) and jc.table_ok,
+     };
+ }
+ 
+@@ -136,6 +136,7 @@ pub fn emitOp(e: *Emit, o: Op, k: usize, pc: u64, b: *const Block, self_loop: bo
+ 
+     const at: At = .{ .k = k, .pc = pc, .b = b, .self_loop = self_loop };
+     if (k == 0 and self_loop and e.x.flags.enabled) e.x.alu.kind = .dynamic;
++    if (@as(u32, o.off) + o.len > 4096) crossGuard(e, o, at);
+     const is_simd_op = o.h == .load_v or o.h == .store_v or o.h == .vec_op;
+     const fam = family(o.h);
+     if (fam == .none or (is_simd_op and !e.simd)) {
+@@ -160,6 +161,34 @@ pub fn emitOp(e: *Emit, o: Op, k: usize, pc: u64, b: *const Block, self_loop: bo
+     }
+ }
+ 
++/// An instruction that continues on the next page (a block's last, long
++/// mode, tier.decodeCrossing): before it, its bytes on both pages, as mapped
++/// for execution now, must still be the ones it was decoded from; else it is
++/// handed back (and decoded again by tier.run).
++fn crossGuard(e: *Emit, o: Op, at: At) void {
++    if (!e.table) return e.handBack(at.k, at.pc);
++    const c_cpu = e.cpu();
++    const arena = c_cpu.opArena(Op);
++    const at_op = c_cpu.opIndex(at.b.op);
++    const raw: [*]const u8 = @ptrCast(arena + at_op + at.b.n);
++    const avail: u64 = 4096 - @as(u64, o.off);
++    const bytes = raw + (o.off - arena[at_op].off);
++    var lo: u64 = 0;
++    var hi: u64 = avail << 60 | @as(u64, o.len) << 56;
++    for (0..o.len) |i| {
++        if (i < 8) lo |= @as(u64, bytes[i]) << @intCast(8 * i) else hi |= @as(u64, bytes[i]) << @intCast(8 * (i - 8));
++    }
++    e.get(jc.l_cpu);
++    e.k64((branch.stripKey(at.pc) & ~@as(u64, 0xfff)) +% 4096);
++    e.k64(lo);
++    e.k64(hi);
++    e.callTable(@intFromPtr(&opexec.jitCrossOk));
++    e.op(W.i64_eqz);
++    e.open(W.@"if", W.void_t);
++    e.handBack(at.k, at.pc);
++    e.close();
++}
++
+ fn generic(e: *Emit, o: Op, at: At, raw_off: u16) void {
+     const u = e.use.?.*;
+     if (!e.x.stale) spill(e, u);
+@@ -275,6 +304,15 @@ pub fn slots(b: *const Block) u32 {
+     return @as(u32, b.n) + raw_slots;
+ }
+ 
++/// A block's slots in the op arena, with what a block ending in a crossing
++/// instruction keeps beyond its raw bytes: that instruction's decoded copy
++/// (tier.crossInsn), at the offset its op's imm holds.
++pub fn slotsOf(cpu: *Cpu, b: *const Block) u32 {
++    const last = ops(cpu, b)[b.ninsn - 1];
++    if (last.h == .step_cross) return @intCast(last.imm + tier.cross_slots);
++    return slots(b);
++}
++
+ pub inline fn nextPc(o: Op, pc: u64) u64 {
+     if ((pc >> 32) == 0x8000_0000) return ((pc +% o.len) & 0xffff_ffff) | (@as(u64, 1) << 63);
+     return pc +% o.len;
+diff --git a/src/x64/jit/tests.zig b/src/x64/jit/tests.zig
+index 3b7af2d..d5d35c8 100644
+--- a/src/x64/jit/tests.zig
++++ b/src/x64/jit/tests.zig
+@@ -2680,6 +2680,54 @@ test "x64 jit: cross-page region forms in 64-bit and 32-bit modes" {
+     }
+ }
+ 
++test "x64 jit: a block ending in a crossing instruction runs it compiled, and follows changes to its second page" {
++    for ([_]bool{ false, true }) |compat| for ([_]u64{ 1, 2, 5, 6, 7, 8, 9, 13, 50, 1000, 20000 }) |budget| for (0..3) |change| {
++        var ms: [2]Machine = .{ try Machine.init(t.allocator, compat), try Machine.init(t.allocator, compat) };
++        defer for (&ms) |*m| m.deinit();
++        for (&ms) |*m| {
++            m.code(0x10ff0, &.{
++                0x01, 0xc8, // add eax, ecx
++                0x83, 0xc1, 0x03, // add ecx, 3
++                0x31, 0xd0, // xor eax, edx
++                0x8d, 0x14, 0x0a, // lea edx, [rdx + rcx]
++                0x83, 0xc2, 0x07, // add edx, 7
++                0x90, // nop
++                0x0f, 0xaf, 0xca, // imul ecx, edx (0x10ffe-0x11000: crosses)
++                0xff, 0xcb, // dec ebx
++                0x0f, 0x85, 0xe7, 0xff, 0xff, 0xff, // jnz 0x10ff0
++                0xeb, 0xfe, // jmp $
++            });
++            m.regs.rip = 0x10ff0;
++            m.regs.gpr[state.RBX] = 600;
++            m.regs.gpr[state.RCX] = 3;
++            m.regs.gpr[state.RDX] = 5;
++            if (jc.enabled) m.cpu.priv.jit.grow_threshold = 1;
++        }
++        var ev_t = ms[0].run(budget);
++        var ev_r = ms[1].runRef(budget);
++        try expectEqMachines(&ms[0], &ms[1], ev_t, ev_r);
++        // the second page's byte changes (imul ecx, eax), through a guest store or directly, or not at all
++        for (&ms) |*m| {
++            const page = m.mapPage(0x11000, PTE_R | PTE_W | PTE_X);
++            switch (change) {
++                0 => {},
++                1 => try m.cpu.store(u8, 0x11000, 0xc8),
++                2 => page[0] = 0xc8,
++                else => unreachable,
++            }
++            m.regs.rip = 0x10ff0;
++            m.regs.gpr[state.RBX] = 600;
++        }
++        ev_t = ms[0].run(20000);
++        ev_r = ms[1].runRef(20000);
++        try expectEqMachines(&ms[0], &ms[1], ev_t, ev_r);
++        if (jc.enabled and budget == 20000 and change == 0) {
++            const st = jitStats(&ms[0]);
++            try t.expectEqual(@as(u64, 0), st.fails);
++        }
++    };
++}
++
+ test "x64 jit: flush during compile looks block up again" {
+     if (!jc.enabled) return error.SkipZigTest;
+     var m = try Machine.init(t.allocator, false);
+diff --git a/src/x64/opexec.zig b/src/x64/opexec.zig
+index db37d86..5db0ffb 100644
+--- a/src/x64/opexec.zig
++++ b/src/x64/opexec.zig
+@@ -107,7 +107,7 @@ inline fn accessError(s: c.St, err: c.Error, op: [*]const Op, left: u64) Result
+     return .{ .next = .fault, .op = op, .left = left };
+ }
+ 
+-const RawReader = struct {
++pub const RawReader = struct {
+     ptr: [*]const u8,
+     pos: usize = 0,
+     len: usize,
+@@ -1155,6 +1155,12 @@ pub fn runOps(
+         }
+         dirty = true;
+         if (kwemu.stats_on) cpu.priv.stats.op_hist[@intFromEnum(o[0].h)] += 1;
++        // an instruction that continues on the next page: its bytes there as they were decoded, else tier.run decodes it again
++        if (@as(u32, o[0].off) + o[0].len > 4096) {
++            @branchHint(.unlikely);
++            if (!crossBytesOk(cpu, vpage + o[0].off, raw_base + (o[0].off - first_op[0].off), o[0].len))
++                return .{ .next = .cross, .op = o, .left = cap };
++        }
+         var pass: enum(u8) { on, done, side } = .on;
+         sw: switch (o[0].h) {
+             .nop => {
+@@ -1866,6 +1872,10 @@ pub fn jitGeneric(regs_ptr: u64, cpu_ptr: u64, meta: u64, pc_va: u64) callconv(.
+         }
+         return 0;
+     }
++    // (a block's last instruction crossing into the next page: its decoded
++    // copy, checked against both pages through the current mappings; any
++    // doubt, fault or trap goes back to the interpreter, which steps it)
++    if (op.h == .step_cross) return jitCross(r, cpu, b, op, pc_va);
+     const raw_base: [*]const u8 = @ptrCast(first_op + b.n);
+     var rr: RawReader = .{ .ptr = raw_base + raw_off, .len = len };
+     const insn = d.decode(&rr, r.is_compat != 0) catch return 1;
+@@ -1912,3 +1922,76 @@ pub fn jitGeneric(regs_ptr: u64, cpu_ptr: u64, meta: u64, pc_va: u64) callconv(.
+         },
+     }
+ }
++
++fn jitCross(r: *Regs, cpu: *Cpu, b: *const kwemu.Block, op: Op, pc_va: u64) u64 {
++    const cached = tier.crossInsn(cpu, cpu.opIndex(b.op), op);
++    if (cached.len == 0) return 1;
++    const insn = cached.*;
++    const far_or_trap = switch (insn.map) {
++        .one => insn.op == 0x9a or insn.op == 0xea or insn.op == 0xca or insn.op == 0xcb or insn.op == 0xcf or
++            insn.op == 0xcc or insn.op == 0xcd or insn.op == 0xce or insn.op == 0xf4 or
++            (insn.op == 0xff and ((insn.modrm >> 3) & 7 == 3 or (insn.modrm >> 3) & 7 == 5)),
++        .of => insn.op == 0x05 or insn.op == 0x0b or insn.op == 0x34 or insn.op == 0xb9 or insn.op == 0xff,
++        else => false,
++    };
++    if (far_or_trap) return 1;
++    const s: c.St = .{ .r = r, .h = &cpu.priv.hart, .m = cpu };
++    const pc = c.maskVa(r, pc_va);
++    r.rip = pc;
++    c.beginInstruction(s);
++    _ = c.checkAccessVa(s, pc) catch return 1;
++    const same = tier.crossMatches(s, pc, cached) catch return 1;
++    if (!same) return 1;
++    if (kwemu.stats_on) {
++        cpu.priv.stats.op_hist[@intFromEnum(ops.H.step_cross)] += 1;
++        countCrossStep(cpu, pc, r.is_compat != 0);
++    }
++    const next = c.maskVa(r, pc +% insn.len);
++    const ex = d.execInsn(s, insn, next) catch {
++        cpu.finishSmc();
++        return 1;
++    };
++    switch (ex) {
++        .next => {
++            r.rip = next;
++            cpu.finishSmc();
++            return 3;
++        },
++        .jump => {
++            cpu.finishSmc();
++            return 3;
++        },
++        .trap => {
++            cpu.finishSmc();
++            return 1;
++        },
++    }
++}
++
++/// Whether the `len` bytes of an instruction at `pc` that continues on the
++/// next page are still `raw`'s, read through both pages' executable
++/// mappings now (as stepCross checks its cached copy).
++pub fn crossBytesOk(cpu: *Cpu, pc: u64, raw: [*]const u8, len: usize) bool {
++    const avail: usize = 4096 - @as(usize, @intCast(pc & 0xfff));
++    const h1 = cpu.execHostOf(pc) catch return false;
++    const h2 = cpu.execHostOf((pc & ~@as(u64, 0xfff)) +% 4096) catch return false;
++    for (0..len) |k| {
++        const got = if (k < avail) Cpu.hostRead(u8, h1 + k) else Cpu.hostRead(u8, h2 + k - avail);
++        if (got != raw[k]) return false;
++    }
++    return true;
++}
++
++/// crossBytesOk from compiled code: the instruction's bytes in lo (0-7) and
++/// hi (8-14), hi's top byte the bytes on the first page << 4 | the length;
++/// `next` the next page's address. 1 when they match.
++pub fn jitCrossOk(cpu_ptr: u64, next: u64, lo: u64, hi: u64) callconv(.c) u64 {
++    const cpu: *Cpu = @ptrFromInt(@as(usize, @intCast(cpu_ptr)));
++    const avail: u64 = (hi >> 60) & 0xf;
++    const len: usize = @intCast((hi >> 56) & 0xf);
++    var raw: [15]u8 = undefined;
++    for (0..len) |k| raw[k] = if (k < 8) @truncate(lo >> @intCast(8 * k)) else @truncate(hi >> @intCast(8 * (k - 8)));
++    const ok = crossBytesOk(cpu, next -% avail, &raw, len);
++    
++    return @intFromBool(ok);
++}
+diff --git a/src/x64/tier.zig b/src/x64/tier.zig
+index eec4a50..437e0d8 100644
+--- a/src/x64/tier.zig
++++ b/src/x64/tier.zig
+@@ -18,7 +18,7 @@ const Regs = c.Regs;
+ pub const max_block = 64;
+ const page_mask: u64 = 0xfff;
+ const key_compat_bit: u64 = 1 << 63;
+-const cross_slots: usize = (@sizeOf(d.Insn) + @sizeOf(Op) - 1) / @sizeOf(Op);
++pub const cross_slots: usize = (@sizeOf(d.Insn) + @sizeOf(Op) - 1) / @sizeOf(Op);
+ 
+ pub const Blocks = struct {
+     /// x86 blocks have their own sets in the block cache (kwemu.blockSetFor).
+@@ -40,12 +40,14 @@ pub const Blocks = struct {
+         const o = arena[at..][0..b.ninsn];
+         const raw: [*]const u8 = @ptrCast(arena + at + b.n);
+         const first: usize = o[0].off;
+-        if (o[0].h == .step_cross) return sameBytes(page + first, raw, 4096 - first);
++        // (a block that ends with a crossing instruction holds every byte from its first to the page's end)
++        if (o[b.ninsn - 1].h == .step_cross) return sameBytes(page + first, raw, 4096 - first);
+         // The instructions follow each other in the page (`decode`), and
+         // their bytes are kept in that order after the ops.
+         var len: usize = 0;
+         for (o) |op| len += op.len;
+-        return sameBytes(page + first, raw, len);
++        // (the bytes of a last instruction that cross into the next page are checked as it runs)
++        return sameBytes(page + first, raw, @min(len, 4096 - first));
+     }
+ 
+     pub fn decode(cpu: *Cpu, b: *Block, key: u64, host: u64) void {
+@@ -70,18 +72,28 @@ pub const Blocks = struct {
+             const off = cur & page_mask;
+             var reader: d.PageReader = .{ .page = page, .off = off };
+             const insn = d.decode(&reader, is_compat) catch |e| switch (e) {
+-                error.CrossPage => {
+-                    if (n == 0) {
+-                        const avail = 4096 - off;
++                error.CrossPage => cross: {
++                    // Long mode: the instruction decoded from both pages as
++                    // they are mapped now, compiled like any other; its bytes
++                    // on the next page are checked each time it runs
++                    // (opexec.crossBytesOk), both pages, as stepCross checks its copy.
++                    if (!is_compat) if (decodeCrossing(cpu, page, off, vpage)) |ci| break :cross ci;
++                    // The instruction that crosses into the next page ends
++                    // the block as a step_cross op (a block of its own when
++                    // it is the first): its first fragment is kept with the
++                    // block's bytes, the whole instruction is checked through
++                    // the current mappings each time it runs (stepCross).
++                    const avail = 4096 - off;
++                    const slots = n + 1 + (raw_len + avail + 15) / 16 + cross_slots;
++                    if (n == 0 or slots <= Blocks.max_slots) {
+                         for (0..avail) |k| {
+-                            raw_buf[k] = Cpu.hostRead(u8, page + off + k);
++                            raw_buf[raw_len + k] = Cpu.hostRead(u8, page + off + k);
+                         }
+-                        raw_len = @intCast(avail);
++                        raw_len += @intCast(avail);
+                         mask |= @as(u64, 1) << @intCast(off >> 6);
+-                        o[0] = .{ .h = .step_cross, .off = @intCast(off), .len = 0 };
+-                        n = 1;
++                        o[n] = .{ .h = .step_cross, .off = @intCast(off), .len = 0 };
++                        n += 1;
+                         end = true;
+-                        break;
+                     }
+                     break;
+                 },
+@@ -108,7 +120,7 @@ pub const Blocks = struct {
+             for (0..insn.len) |k| {
+                 raw_buf[raw_len + k] = insn.raw[k];
+             }
+-            const end_off = off + insn.len - 1;
++            const end_off = @min(off + insn.len - 1, page_mask);
+             mask |= chunkBits(off, end_off);
+             raw_len += insn.len;
+             cur = if (is_compat) (cur +% insn.len) & 0xffff_ffff else (cur +% insn.len);
+@@ -138,11 +150,15 @@ pub const Blocks = struct {
+         for (0..n_words) |k| {
+             dst_words[k] = std.mem.readInt(u32, raw_buf[k * 4 ..][0..4], .little);
+         }
+-        const crossing = o[0].h == .step_cross;
+-        // A crossing wrapper owns one op and one raw-fragment slot. Its
+-        // decoded instruction is private nursery data, never a second
+-        // dependency of the block's generation or compiled code.
+-        if (crossing) crossInsn(cpu, start).len = 0;
++        const crossing = o[ninsn - 1].h == .step_cross;
++        // A crossing wrapper's decoded instruction follows the block's raw
++        // bytes (its op's imm: where, from the block's first op). It is
++        // private nursery data, never a second dependency of the block's
++        // generation or compiled code.
++        if (crossing) {
++            o[ninsn - 1].imm = n + raw_slots;
++            crossInsn(cpu, start, o[ninsn - 1]).len = 0;
++        }
+         cpu.priv.ops_used += n + raw_slots + if (crossing) cross_slots else 0;
+         b.* = .{
+             .pc = key,
+@@ -157,6 +173,23 @@ pub const Blocks = struct {
+     }
+ };
+ 
++/// A long-mode instruction at `off` of the page that continues on the next
++/// one, decoded from the first page's host bytes and the next page as it is
++/// mapped for execution now; null when that page cannot be fetched (the
++/// instruction is then stepped: step_cross).
++fn decodeCrossing(cpu: *Cpu, page: u64, off: u64, vpage: u64) ?d.Insn {
++    const next_va = vpage +% 4096;
++    if (!c.canonical(next_va)) return null;
++    const host2 = cpu.execHostOf(next_va) catch return null;
++    const avail: usize = @intCast(4096 - off);
++    var buf: [15]u8 = undefined;
++    for (0..15) |k| buf[k] = if (k < avail) Cpu.hostRead(u8, page + off + k) else Cpu.hostRead(u8, host2 + k - avail);
++    var rr: opexec.RawReader = .{ .ptr = &buf, .len = 15 };
++    const insn = d.decode(&rr, false) catch return null;
++    if (insn.len <= avail) return null;
++    return insn;
++}
++
+ /// Whether the `len` guest bytes at host address `host` are `raw`'s, eight
+ /// at a time.
+ fn sameBytes(host: u64, raw: [*]const u8, len: usize) bool {
+@@ -170,15 +203,15 @@ fn sameBytes(host: u64, raw: [*]const u8, len: usize) bool {
+     return true;
+ }
+ 
+-fn crossInsn(cpu: *Cpu, at: usize) *d.Insn {
+-    return @ptrCast(@alignCast(cpu.opArena(Op) + at + 2));
++pub fn crossInsn(cpu: *Cpu, at: usize, o: Op) *d.Insn {
++    return @ptrCast(@alignCast(cpu.opArena(Op) + at + @as(usize, @intCast(o.imm))));
+ }
+ 
+ /// Validate bytes through current executable mappings on every use. In
+ /// particular, the second page need not be marked as decoded code. Read
+ /// the first fragment before translating the second page: changed prefixes
+ /// can shorten the instruction or fault without fetching that page at all.
+-fn crossMatches(s: c.St, pc: u64, insn: *const d.Insn) c.Error!bool {
++pub fn crossMatches(s: c.St, pc: u64, insn: *const d.Insn) c.Error!bool {
+     const first = @min(@as(usize, insn.len), 4096 - @as(usize, @intCast(pc & page_mask)));
+     const host = try s.m.execHostOf(pc);
+     for (0..first) |k| {
+@@ -347,7 +380,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+                 opexec.countCrossStep(cpu, pc_va, regs.is_compat != 0);
+             }
+             const e = (if (first_op[0].h == .step_cross)
+-                stepCross(s, crossInsn(cpu, cpu.opIndex(blk.op)))
++                stepCross(s, crossInsn(cpu, cpu.opIndex(blk.op), first_op[0]))
+             else
+                 d.step(s)) catch |err| {
+                 cpu.finishSmc();
+@@ -457,7 +490,43 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+         left += blk.ninsn - k;
+         cpu.finishSmc();
+         switch (res.next) {
+-            .done, .side, .cross => unreachable,
++            .done, .side => unreachable,
++            // a block's last instruction crosses into the next page and is stepped (step_cross), or its bytes there changed
++            .cross => {
++                const cross_va = pcAt(cpu, blk, k);
++                regs.rip = cross_va;
++                kwemu.count(cpu, "single_steps", 1);
++                if (kwemu.stats_on) {
++                    cpu.priv.stats.op_hist[@intFromEnum(ops.H.step_cross)] += 1;
++                    opexec.countCrossStep(cpu, cross_va, regs.is_compat != 0);
++                }
++                // (step_cross: its cached copy; an instruction compiled whole whose bytes on the next page changed: decoded again)
++                const e = (if (first_op[k].h == .step_cross)
++                    stepCross(s, crossInsn(cpu, cpu.opIndex(blk.op), first_op[k]))
++                else
++                    d.step(s)) catch |err| {
++                    cpu.finishSmc();
++                    if (err != error.PageFault) {
++                        _ = c.accessTrap(s, err);
++                        return trapEvent(cpu, regs);
++                    }
++                    return event(cpu, .fault, cpu.priv.fault_access, cpu.priv.fault_addr, 0);
++                };
++                cpu.finishSmc();
++                switch (e) {
++                    .next => left -= 1,
++                    .jump => {
++                        left -= 1;
++                        if (irq) |p| if (p.* != 0 and regs.interrupt_shadow == 0) return stopEvent(cpu, .interrupt, .reference, cross_va);
++                    },
++                    .trap => {
++                        if (c.retiredTrap(h)) left -= 1;
++                        return trapEvent(cpu, regs);
++                    },
++                }
++                _ = epochCheck(cpu);
++                continue;
++            },
+             .fault => {
+                 regs.rip = pcAt(cpu, blk, k);
+                 return event(cpu, .fault, cpu.priv.fault_access, cpu.priv.fault_addr, 0);
+-- 
+2.47.3
+
