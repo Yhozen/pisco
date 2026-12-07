@@ -521,7 +521,7 @@ async function run(image) {
   // the GPU: what it can do is known before the app asks
   if (adapter) {
     try {
-      const want = ['texture-compression-bc', 'rg11b10ufloat-renderable', 'float32-filterable', 'depth32float-stencil8', 'bgra8unorm-storage', 'indirect-first-instance'].filter((f) => adapter.features.has(f));
+      const want = ['texture-compression-bc', 'rg11b10ufloat-renderable', 'float32-filterable', 'depth32float-stencil8', 'bgra8unorm-storage', 'indirect-first-instance', 'texture-formats-tier1', 'texture-formats-tier2'].filter((f) => adapter.features.has(f));
       // as many bindings a stage as the adapter has: a Direct3D 11 shader may use 128 textures and 16 samplers, and
       // WebGPU's defaults (16 sampled textures a stage) are below what Asteroids' shaders use (17)
       const limits = {};
