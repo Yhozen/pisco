@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>games you have on Steam <span class="d">2026-12-06</span><span class="tag">PR #173</span></h3>
+<p><code>pisco</code> finds a game's files in your Steam library: <code>pisco install daggerfall</code> needs no path now. A recipe says which
+Steam app ships its input (<a href="https://github.com/Yhozen/pisco/blob/main/docs/spec/recipe.md#steam">docs/spec/recipe.md</a>).</p>
+<ul>
+<li><b><code>pisco steam</code></b> lists your Steam libraries and, for each such app, whether Steam has it, where, and whether it is the version the recipe was checked with.</li>
+<li><b>On a Mac</b>, where Steam does not install a Windows game, Steam's console can still download one you own (<code>download_depot</code>, the line <code>pisco steam</code> prints). <code>pisco</code> finds it there.</li>
+<li><b>Nothing leaves your computer</b>: <code>pisco</code> reads Steam's files and nothing else of Steam's, and the game is built on your computer. Only the publisher could let PISCO hand you a build directly (<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/steam.md">docs/research/steam.md</a>).</li>
+<li>Checked against a Steam laid out by the tests, not yet against a real one.</li>
+</ul>
+
 <h3>React Native, the Expo counter <span class="d">2026-12-05</span><span class="tag">PR #159</span></h3>
 <p>A React Native app's Android build carries its JavaScript as Hermes bytecode (<code>index.android.bundle</code>). A new
 experimental base, <code>base/react-native:1</code>, runs that bundle as it is on Hermes built for WebAssembly, with React
