@@ -417,6 +417,7 @@ Measured, Chrome (SwiftShader) against Wine (llvmpipe):
 
 The anti-aliased edges are there in both: the resolved frame has 28 colours under Wine and 30 in Chrome, where a
 single sample would give only the background's and the three triangles' 4.
+
 ## The shaders (SH)
 
 ### SH0: DXBC to WGSL
@@ -753,17 +754,17 @@ and 420 seconds of a run, the 420 one has the frame.
   busy machine it was recorded on). Not done: exclusive mode, capture devices, device notifications,
   `IAudioEndpointVolume`, `ActivateAudioInterfaceAsync`. On the host's clock the mixer runs 50 ms ahead, so a
   stream whose buffer is shorter than that starts with a gap.
-- **MEM**, the GPU above 4 GiB: the GPU ring's guest addresses 64 bits where they were 32 (a resource's backing, a
-  fence, a read-back's destination), the back ends' reads of a 64-bit memory past 4 GiB, D3D12's GPU-only addresses
-  above wasm64's 16 GiB. The Direct3D 11 fixtures and a Direct3D 12 one built as wasm64 with the high heap print and
-  draw what their wasm32 builds do, in Node and Chrome, against Wine's (`tests/run.sh d3d11w64`;
-  [memory.md](memory.md#the-gpu-above-4-gib-2026-12-06)).
 - **MEM3** (wasm64 images, the high heap): a recipe asks for a 64-bit memory with `[hints.pisco] width = "wasm64"`.
   The samples' Dev build reserves all of the low 4 GiB at start ("Reserved 3757 MB of low-memory"), which ends a
   wasm32 build, as nothing is ever above 4 GiB there. `memory64.exe --lowmem` does the same: as wasm64 it reserves
   3,894 MB, its next blocks are past 4 GiB, and it uses 86 MiB. So the samples are built as wasm64. Doom
   (`xbox-series`) is not built as wasm64: its graphics memory carries tags above bit 32 (`rt/xbox-series/xmem.c`),
   which wasm32 drops and wasm64 would read as addresses.
+- **MEM**, the GPU above 4 GiB: the GPU ring's guest addresses 64 bits where they were 32 (a resource's backing, a
+  fence, a read-back's destination), the back ends' reads of a 64-bit memory past 4 GiB, D3D12's GPU-only addresses
+  above wasm64's 16 GiB. The Direct3D 11 fixtures and a Direct3D 12 one built as wasm64 with the high heap print and
+  draw what their wasm32 builds do, in Node and Chrome, against Wine's (`tests/run.sh d3d11w64`;
+  [memory.md](memory.md#the-gpu-above-4-gib-2026-12-06)).
 - **EZ2** (the first frame, [above](#toward-the-first-frame-ez2)): MeshRenderSample as wasm64 draws its torus and
   sphere in headless Chrome as under Wine. On the way: LF1 and LF2's switches, a zip's times kept (the shader
   cache is used), Microsoft's `d3dcompiler_47.dll` lifted for the sample's own two shaders, translated at run

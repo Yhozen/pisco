@@ -6,12 +6,13 @@
 # measured/, media/), kept as this run's artifact `site`, and put on https://pisco.rccpr.tech (cloud/: pnpm put) when the
 # site's secrets are there, unless the owner sets the variable PISCO_CLOUD_DEPLOY to 'false'
 # (docs/spec/catalogue.md#where). Nothing is written to gh-pages: the catalogue there is pisco 0.2.0's, left as it is
-# for 0.2.x's kits. A prerelease (the experimental Bun host's) changes nothing here.
+# for 0.2.x's kits. A prerelease (the experimental Bun host's) changes nothing here. Then the store's pages are made
+# from that catalogue and put on the site too (the job `store`).
 name: catalogue
 on:
   push:
     branches: [main]
-    paths: ['recipes/**', 'listings/**', 'sources.toml', 'parts.toml', 'docs/status.md', 'packaging/registry.toml', 'tools/catalogue.mjs', 'tools/parts.mjs', 'tools/listing.mjs', 'tools/toml.mjs', '.github/workflows/catalogue.yml']
+    paths: ['recipes/**', 'listings/**', 'sources.toml', 'parts.toml', 'docs/status.md', 'packaging/registry.toml', 'tools/catalogue.mjs', 'tools/parts.mjs', 'tools/listing.mjs', 'tools/toml.mjs', 'cloud/apps/store/**', 'cloud/pnpm-lock.yaml', 'docs/design/store/**', 'docs/img/pisco.png', '.github/workflows/catalogue.yml']
   release:
     types: [published]
   workflow_run:
@@ -46,10 +47,37 @@ jobs:
         if: env.SITE == 'true'
         env: { CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_API_TOKEN }}", CLOUDFLARE_ACCOUNT_ID: "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}", LEFTHOOK: "0" }
         run: corepack enable && cd cloud && pnpm install --frozen-lockfile && pnpm put ../out/site
-      # the store's pages are made from the catalogue just written, not from the one the site had (cloud/apps/store). Kept
-      # as the artifact `store`: the site does not serve them yet. Last, so that it cannot stop the catalogue
+  # The store's pages (cloud/apps/store), made from the catalogue just written, put on the site under store/, where the
+  # Worker serves them (cloud/README.md). Pages last, so a page is never there before the files it names. The store's
+  # code is main's even for a release: a release's tag can be days behind main. Its own job, so that it cannot stop
+  # the catalogue
+  store:
+    needs: site
+    runs-on: ubuntu-latest
+    concurrency: { group: store-put, cancel-in-progress: false }
+    env:
+      SITE: ${{ vars.PISCO_CLOUD_DEPLOY != 'false' && secrets.CLOUDFLARE_API_TOKEN != '' }}
+      LEFTHOOK: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ (github.event_name == 'release' || github.event_name == 'workflow_run') && 'main' || github.sha }}" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { name: site, path: out/site }
       - name: the store's pages, from this catalogue
-        env: { LEFTHOOK: "0", PISCO_CATALOGUE: "${{ github.workspace }}/out/site/catalogue/index.json" }
+        env: { PISCO_CATALOGUE: "${{ github.workspace }}/out/site/catalogue/index.json" }
         run: corepack enable && cd cloud && pnpm install --frozen-lockfile && pnpm --filter @pisco-cloud/store build
+      - name: every page there, and every file the first page names
+        run: |
+          d=cloud/apps/store/dist
+          for f in index.html 404.html apps.html check.html get.html; do [ -s $d/$f ] || { echo "no $f"; exit 1; }; done
+          ls $d/apps/*.html > /dev/null
+          for a in $(grep -o '/assets/[^"]*' $d/index.html | sort -u); do [ -s $d$a ] || { echo "index.html names $a, not built"; exit 1; }; done
+          mkdir -p out/store-site && cp -r $d out/store-site/store
       - uses: actions/upload-artifact@v4
-        with: { name: store, path: cloud/apps/store/dist/, if-no-files-found: error }
+        with: { name: store, path: out/store-site/store/, if-no-files-found: error }
+      - name: put on https://pisco.rccpr.tech
+        if: env.SITE == 'true'
+        env: { CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_API_TOKEN }}", CLOUDFLARE_ACCOUNT_ID: "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}" }
+        run: cd cloud && pnpm put ../out/store-site

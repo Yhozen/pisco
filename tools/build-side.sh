@@ -15,6 +15,7 @@ W=${WASI_SDK:-$HOME/tools/wasi-sdk-34.0-x86_64-linux}/bin; JOBS=${JOBS:-$(nproc)
 d=$(mktemp -d "${TMPDIR:-/tmp}/pisco-side.XXXXXX"); trap 'rm -rf "$d"' EXIT
 "$root/target/release/lifter" "$elf" "$d/app.c" --split "${SPLIT:-4}" --user "$name" ${LIFT_ONLY:+--only} "${entries[@]}" > "$d/lifter.log" 2>&1 || { cat "$d/lifter.log" >&2; exit 1; }
 CF="--target=wasm32-wasip1-threads -matomics -mbulk-memory -msimd128 -mnontrapping-fptoint -msign-ext -mllvm -wasm-enable-sjlj ${OPT:--O2} -fno-strict-aliasing -I$root/rt -Wno-everything -DGUEST_BITS=64 -DGUEST_MACHINE=1 -DGUEST_LINUX=1 -mtail-call -fPIC -ffreestanding${PISCO_PROFILE:+ -DPISCO_PROFILE=1}"
+CF="$CF -mllvm -memdep-block-scan-limit=2000 -mllvm -memdep-block-number-limit=5000 -mllvm -dse-memoryssa-scanlimit=2000 -mllvm -dse-memoryssa-walklimit=1000 -mllvm -dse-memoryssa-defs-per-block-limit=50000 -mllvm -earlycse-mssa-optimization-cap=5000"   # (as tools/build-app.sh: the memory analysis looks further)
 # each part's object kept by its text, the flags and the runtime's headers (PISCO_LIFT_CACHE/obj, or none): a lift
 # again with a function more compiles only the parts that changed (the lifter puts each function in the part its
 # address says)

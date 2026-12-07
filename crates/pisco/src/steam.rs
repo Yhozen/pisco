@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Steam on this computer: its libraries, and the games the person has installed or downloaded in them, for an input
+// that says which Steam app ships it ([input.steam], docs/spec/recipe.md#steam). pisco reads two kinds of Steam's own
+// files, libraryfolders.vdf and appmanifest_<app>.acf, and then the input's folder or file. It never reads Steam's
+// login, never talks to Steam's servers, and starts nothing of Steam's. What it finds is checked as any input is.
+use crate::recipe::{SteamRef, R};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+/// Steam's text KeyValues ("VDF"): `"key" "value"` and `"key" { ... }`, with // comments
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kv { S(String), T(Vec<(String, Kv)>) }
+impl Kv {
+    /// a key's value, its name found without regard to case (Steam writes "InstallDir" and "installdir")
+    pub fn get(&self, k: &str) -> Option<&Kv> {
+        match self { Kv::T(e) => e.iter().find(|(n, _)| n.eq_ignore_ascii_case(k)).map(|x| &x.1), Kv::S(_) => None }
+    }
+    pub fn str(&self, k: &str) -> Option<&str> { match self.get(k) { Some(Kv::S(s)) => Some(s), _ => None } }
+    pub fn entries(&self) -> &[(String, Kv)] { match self { Kv::T(e) => e, Kv::S(_) => &[] } }
+}
+
+/// The tokens of a VDF text: strings (quoted, with \\ \" \n \t; or bare) and braces. A [$WIN32]-style condition after a
+/// value is dropped
+fn tokens(text: &str) -> R<Vec<(bool, String)>> {
+    let (mut out, mut c) = (Vec::new(), text.chars().peekable());
+    while let Some(&ch) = c.peek() {
+        if ch.is_whitespace() { c.next(); continue; }
+        if ch == '/' { c.next(); if c.peek() == Some(&'/') { for x in c.by_ref() { if x == '\n' { break; } } continue; } return Err("a lone /".into()); }
+        if ch == '{' || ch == '}' { c.next(); out.push((true, ch.to_string())); continue; }
+        if ch == '[' { for x in c.by_ref() { if x == ']' { break; } } continue; }
+        let mut s = String::new();
+        if ch == '"' {
+            c.next();
+            loop {
+                match c.next() {
+                    None => return Err("a string without its closing \"".into()),
+                    Some('"') => break,
+                    Some('\\') => match c.next() { Some('n') => s.push('\n'), Some('t') => s.push('\t'), Some(x) => s.push(x), None => return Err("a \\ at the end".into()) },
+                    Some(x) => s.push(x),
+                }
+            }
+        } else {
+            while let Some(&x) = c.peek() { if x.is_whitespace() || x == '{' || x == '}' || x == '"' { break; } s.push(x); c.next(); }
+        }
+        out.push((false, s));
+    }
+    Ok(out)
+}
+/// A VDF text, as one table of its top-level keys
+pub fn parse(text: &str) -> R<Kv> {
+    let t = tokens(text.trim_start_matches('\u{feff}'))?;
+    let mut stack: Vec<Vec<(String, Kv)>> = vec![Vec::new()];
+    let mut names: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < t.len() {
+        match &t[i] {
+            (true, b) if b == "}" => {
+                let done = stack.pop().filter(|_| !stack.is_empty()).ok_or("a } with no {")?;
+                let name = names.pop().ok_or("a } with no {")?;
+                stack.last_mut().unwrap().push((name, Kv::T(done)));
+                i += 1;
+            }
+            (true, _) => return Err("a { with no key before it".into()),
+            (false, k) => match t.get(i + 1) {
+                Some((true, b)) if b == "{" => { names.push(k.clone()); stack.push(Vec::new()); i += 2; }
+                Some((false, v)) => { stack.last_mut().unwrap().push((k.clone(), Kv::S(v.clone()))); i += 2; }
+                _ => return Err(format!("\"{k}\" has no value")),
+            },
+        }
+    }
+    if stack.len() != 1 { return Err("a { with no }".into()); }
+    Ok(Kv::T(stack.pop().unwrap()))
+}
+fn read(p: &Path) -> Option<Kv> { parse(&std::fs::read_to_string(p).ok()?).ok() }
+
+/// Where Steam keeps its files on this computer: PISCO_STEAM (folders, : between them) when set, else Steam's own
+/// places on macOS and on Linux (its .deb or distribution package, Flatpak and Snap). Only those with a steamapps folder
+pub fn roots() -> Vec<PathBuf> {
+    let list: Vec<PathBuf> = if let Some(v) = std::env::var_os("PISCO_STEAM") { std::env::split_paths(&v).collect() } else {
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        if cfg!(target_os = "macos") { vec![home.join("Library/Application Support/Steam")] } else {
+            [".local/share/Steam", ".steam/steam", ".steam/root", ".var/app/com.valvesoftware.Steam/.local/share/Steam",
+             ".var/app/com.valvesoftware.Steam/data/Steam", "snap/steam/common/.local/share/Steam"].iter().map(|p| home.join(p)).collect()
+        }
+    };
+    dedupe(list.into_iter().filter(|r| r.join("steamapps").is_dir()))
+}
+fn dedupe(it: impl Iterator<Item = PathBuf>) -> Vec<PathBuf> {
+    let mut seen = Vec::new(); let mut out = Vec::new();
+    for p in it { let c = p.canonicalize().unwrap_or(p.clone()); if !seen.contains(&c) { seen.push(c); out.push(p); } }
+    out
+}
+/// Steam's libraries: each root's own, and the folders its libraryfolders.vdf names (Steam's newer form,
+/// `"1" { "path" "..." }`, and its older one, `"1" "..."`)
+pub fn libraries() -> Vec<PathBuf> {
+    let mut all = Vec::new();
+    for r in roots() {
+        all.push(r.clone());
+        for f in [r.join("steamapps/libraryfolders.vdf"), r.join("config/libraryfolders.vdf")] {
+            let Some(kv) = read(&f) else { continue };
+            for (_, top) in kv.entries() {
+                for (k, v) in top.entries() {
+                    if !k.bytes().all(|b| b.is_ascii_digit()) { continue; }
+                    match v { Kv::S(p) => all.push(PathBuf::from(p)), Kv::T(_) => if let Some(p) = v.str("path") { all.push(PathBuf::from(p)) } }
+                }
+            }
+        }
+    }
+    dedupe(all.into_iter().filter(|l| l.join("steamapps").is_dir()))
+}
+
+/// What a library's appmanifest_<app>.acf says of an app
+#[derive(Clone, Debug)]
+pub struct Installed { pub dir: PathBuf, pub build: Option<String>,
+    /// StateFlags has 4: Steam has every file of it (not while it installs or updates)
+    pub complete: bool,
+    /// each installed depot and its manifest
+    pub depots: Vec<(u64, String)> }
+pub fn installed(library: &Path, app: u64) -> Option<Installed> {
+    let kv = read(&library.join(format!("steamapps/appmanifest_{app}.acf")))?;
+    let st = kv.get("AppState")?;
+    let dir = library.join("steamapps/common").join(st.str("installdir")?);
+    let complete = st.str("StateFlags").and_then(|f| f.parse::<u64>().ok()).is_some_and(|f| f & 4 != 0);
+    let depots = st.get("InstalledDepots").map(|d| d.entries().iter().filter_map(|(k, v)| Some((k.parse().ok()?, v.str("manifest")?.to_string()))).collect()).unwrap_or_default();
+    Some(Installed { dir, build: st.str("buildid").map(String::from), complete, depots })
+}
+/// `path` below `dir`, each name found without regard to case (a Windows game's names, on a Mac's or Linux's disk)
+pub fn below(dir: &Path, path: &str) -> Option<PathBuf> {
+    let mut at = dir.to_path_buf();
+    if !at.exists() { return None; }
+    for name in path.split('/').filter(|n| !n.is_empty() && *n != ".") {
+        let exact = at.join(name);
+        at = if exact.exists() { exact } else {
+            std::fs::read_dir(&at).ok()?.filter_map(|e| e.ok()).find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(name))?.path()
+        };
+    }
+    Some(at)
+}
+
+/// An input found in Steam's files
+#[derive(Clone, Debug)]
+pub struct Found { pub path: PathBuf,
+    /// "installed" (in the library's steamapps/common) or "depot" (downloaded with Steam's console, in steamapps/content)
+    pub how: &'static str,
+    pub library: PathBuf, pub build: Option<String>,
+    /// the depot's manifest Steam says it has, when it says
+    pub manifest: Option<String>,
+    /// for an installed app: whether Steam has all of it
+    pub complete: bool }
+/// Where Steam's console (download_depot) puts a depot, below Steam's folder: on Windows, on Linux (beside its 32-bit
+/// client) and on a Mac (inside its application). As far as we know: not checked against each system's Steam here
+pub const CONTENT: &[&str] = &["steamapps/content", "ubuntu12_32/steamapps/content", "Steam.AppBundle/Steam/Contents/MacOS/steamapps/content"];
+/// Every place in Steam's libraries that has the input: an app Steam installed, then a depot downloaded with its
+/// console (download_depot <app> <depot> [<manifest>] puts it in <one of CONTENT>/app_<app>/depot_<depot>/)
+pub fn find(s: &SteamRef) -> Vec<Found> {
+    let mut out = Vec::new();
+    let libs = libraries();
+    for l in &libs {
+        let Some(i) = installed(l, s.app) else { continue };
+        let Some(p) = below(&i.dir, &s.path) else { continue };
+        let manifest = s.depot.and_then(|d| i.depots.iter().find(|(n, _)| *n == d).map(|x| x.1.clone()));
+        out.push(Found { path: p, how: "installed", library: l.clone(), build: i.build, manifest, complete: i.complete });
+    }
+    if let Some(d) = s.depot {
+        // the console writes below the Steam client's own program, which is in another folder on each system
+        for r in roots() {
+            for c in CONTENT {
+                let Some(p) = below(&r.join(c).join(format!("app_{}/depot_{d}", s.app)), &s.path) else { continue };
+                out.push(Found { path: p, how: "depot", library: r.clone(), build: None, manifest: None, complete: true });
+            }
+        }
+    }
+    out.sort_by_key(|f| (!(f.how == "installed" && f.complete), f.how == "installed"));
+    out
+}
+/// The best place: a complete install, else a downloaded depot, else an install Steam has not finished
+pub fn best(s: &SteamRef) -> Option<Found> { find(s).into_iter().next() }
+
+/// How a person gets the input into Steam's files, for a message: the line to install it, and on a computer where
+/// Steam does not install the app (a Windows game on a Mac) the console's line that downloads its depot
+pub fn how_to_get(s: &SteamRef) -> String {
+    let mut t = format!("in Steam: steam://install/{} (its page: https://store.steampowered.com/app/{}/)", s.app, s.app);
+    if let Some(d) = s.depot {
+        t += &format!("; where Steam does not install it (a Windows game on a Mac, or on Linux without Steam Play), Steam's console (steam://open/console) downloads it: download_depot {} {d}{}",
+            s.app, s.manifest.as_ref().map(|m| format!(" {m}")).unwrap_or_default());
+    }
+    t + ". pisco then finds it in Steam's files"
+}
+
+/// What `pisco steam` and the local server's GET /v1/steam say: Steam's libraries, and for each app of `apps` (its
+/// name, its input's id and its [input.steam]) where Steam has it
+pub fn report(apps: &[(String, String, SteamRef)]) -> Value {
+    let libs = libraries();
+    json!({
+        "libraries": libs.iter().map(|l| l.display().to_string()).collect::<Vec<_>>(),
+        "apps": apps.iter().map(|(name, input, s)| {
+            let f = best(s);
+            json!({
+                "app": name, "input": input, "steam": s.app, "depot": s.depot,
+                "found": f.as_ref().map(|f| json!({ "path": f.path.display().to_string(), "library": f.library.display().to_string(), "how": f.how, "build": f.build, "manifest": f.manifest, "complete": f.complete,
+                    "same_manifest": match (&s.manifest, &f.manifest) { (Some(a), Some(b)) => Value::Bool(a == b), _ => Value::Null } })),
+                "install": format!("steam://install/{}", s.app),
+                "depot_line": s.depot.map(|d| format!("download_depot {} {d}{}", s.app, s.manifest.as_ref().map(|m| format!(" {m}")).unwrap_or_default())),
+            })
+        }).collect::<Vec<_>>(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reads_vdf() {
+        let kv = parse(r#""libraryfolders"
+{
+	"0"
+	{
+		"path"		"/home/a/.local/share/Steam"
+		"apps" { "1812390" "1050666555" }
+	}
+	"1"		"D:\\SteamLibrary" // the older form
+	"contentstatsid" "123" [$WIN32]
+}"#).unwrap();
+        let top = kv.get("LibraryFolders").unwrap();
+        assert_eq!(top.get("0").unwrap().str("path"), Some("/home/a/.local/share/Steam"));
+        assert_eq!(top.str("1"), Some("D:\\SteamLibrary"));
+        assert_eq!(top.get("0").unwrap().get("apps").unwrap().str("1812390"), Some("1050666555"));
+        assert_eq!(top.str("contentstatsid"), Some("123"));
+        assert!(parse("\"a\" { \"b\" \"c\"").is_err());
+        assert!(parse("\"a\" }").is_err());
+        assert!(parse("\"a\"").is_err());
+    }
+    #[test]
+    fn finds_a_path_without_regard_to_case() {
+        let d = std::env::temp_dir().join(format!("pisco-steam-test-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("DF/DAGGER/ARENA2")).unwrap();
+        assert_eq!(below(&d, "df/dagger/arena2"), Some(d.join("DF/DAGGER/ARENA2")));
+        assert_eq!(below(&d, ""), Some(d.clone()));
+        assert_eq!(below(&d, "DF/NOT"), None);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}

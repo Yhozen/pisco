@@ -116,9 +116,12 @@ apps; Doom; XCL's checks). What is left before and during step 5:
    ([desire.md](desire.md#progress), D2).
 5. **Audio**: PCM, XMA2 and Opus voices play (FFmpeg); each XMA buffer is decoded whole when it is submitted,
    so XMA streamed across buffers is not handled, and XAudio2 has no device callbacks yet.
-6. **Speed**: lifted code runs ~1.3–6× native on our micro-benchmarks. Next: keep flags lazily, register
-   locals across calls, AVX2 paths (the virtual CPU reports up to SSE4.2 and POPCNT, no AVX), wasm64 only
-   when needed.
+6. **Speed**: lifted code runs ~1–3× native ([speed.md](speed.md), and [research/daisy-speed.md](research/daisy-speed.md)
+   for the first half of the work: flags are lazy and their helpers always inlined, registers stay in wasm locals
+   across guest memory accesses, long loops reach V8's optimizing compiler). Stockfish 19 is about 2.1× native on the
+   Linux machine (335 k nodes/s where its SSE4.1 build does about 700 k), and on an M1 at 0.79 of the speed of DAISY's
+   Rosetta output. Next: registers as locals with a store and reload around calls out, cheaper guest calls, AVX2
+   paths (the virtual CPU reports up to SSE4.2 and POPCNT, no AVX), wasm64 only when needed.
 
 Done since the first version of this list: D3D12.X (Doom, XCL's checks), GameInput readings (keyboard and
 gamepad, from the page), saves kept in OPFS in the browser and in a folder in Node (`SW_SAVES`).
@@ -126,8 +129,12 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
 ## Windows x64
 
 - **A real 64-bit Windows program** (Stockfish 19's official build, MinGW-compiled, 103 MB) runs bit-exactly:
-  `bench` searches 2,497,913 nodes, the signature published with the release, at ~106 k nodes/s in Node and
-  ~111 k in Chrome.
+  `bench` searches 2,497,913 nodes, the signature published with the release, at 335 k nodes/s in Node on
+  the Linux machine and 493 k on an M1 (152 k and 203 k before the speed work, [speed.md](speed.md); Chrome not
+  measured since: ~111 k before).
+- **msvcrt.dll for 64-bit apps that import it directly**: `printf`, `fprintf`, `sprintf`, `_snprintf` with their
+  arguments in the call, and `qsort`, equal to Wine's (`fixtures/crt64`, `tests/run.sh win64`). Still in the 32-bit
+  runtime only, so a stub for a 64-bit app: `rand`, `srand`, `sscanf`, `_itoa`, `wcstombs` and a few more.
 - **The graphics ladder's steps 1–2**: SimpleTriangleDesktop (both builds, through DXGI, with Microsoft's C++
   runtime DLLs lifted and MSVC C++ exceptions) and SimplePBR (DirectXTK12, PBR with image-based lighting, HDR)
   render in headless Chrome (§3.20, §3.21).
@@ -143,26 +150,26 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
 - **ezEngine 26.9** ([ezengine.md](ezengine.md)), the reference engine before Skyrim: its release's samples on
   Direct3D 11. Census and oracle done (EZ0): MeshRenderSample is 4.7 million lifted instructions and needs 211
   functions the base does not answer, `D3D11CreateDevice` among them; under Wine on llvmpipe the samples draw on
-  Direct3D 11 from the release's precompiled shaders. EZ1: MeshRenderSample runs in Node, strict, through
-  Tracy's start and ezFoundation's first lines, to its reservation of the address space below 4 GiB, which a
-  wasm32 build cannot give it; it is built as wasm64. EZ2: as wasm64 it draws its first frames in headless Chrome,
-  the torus and sphere of Wine's picture, its own two shaders compiled by Microsoft's `d3dcompiler_47.dll`
-  lifted with it and translated by the page. Direct3D 11's fixtures of our own (DX0, `fixtures/d3d11`) run under Wine with real shader
-  model 5.0 bytecode; what they print is recorded. Direct3D 11 itself (DX1, `rt/windows-x64/d3d11.c`) draws
-  three of them in Chrome within 2 levels of Wine's pictures but for edge pixels, and runs the compute one with
-  Wine's numbers (DX2). DX2's second part adds `GenerateMips`, cleared unordered access views, slices of arrays and
-  cubes as targets, 4-sample multisampling with a real resolve, queries that do not wait (occlusion counted), and
-  the context's `Get` methods: two fixtures more, both within 2 levels of Wine's pictures. Geometry shaders and
-  deferred contexts answer `E_NOTIMPL`. Its shaders translate to WGSL (SH0): 183 of the 185 different ones, the
-  other two geometry shaders. The image carries them, translated at build time from a recipe's
-  `[shaders] translate` (SH1). For EZ3, the 27 functions Asteroids and Testing Chambers imported that nothing
-  answered are answered: the registry for 64-bit apps, XInput on the host's gamepad, `_open` and the CRT's other
-  missing files and processes, and `D3DReflect` on DXBC, which reads each of the release's 234 cached shaders as
-  Microsoft's did for ezEngine (`tests/run.sh d3dreflect`). A DXBC shader the app compiles at run time is
-  translated by the GPU back end, in the page and in Node, when it is first used (SH2). DX3: Asteroids' frame draws in headless Chrome, its
-  asteroids and four ships where Wine's picture has them: a depth buffer read as a float texture, a pixel shader's 17
-  textures folded under WebGPU's 16, empty slots read as zeros, and two fixes to `d3d11.c`'s tables (an image
-  built before them draws too). On SwiftShader a full frame takes 3 to 8 seconds.
+  Direct3D 11 from the release's precompiled shaders. Direct3D 11's fixtures of our own (DX0, `fixtures/d3d11`) run
+  under Wine with real shader model 5.0 bytecode; what they print is recorded. Direct3D 11 itself (DX1,
+  `rt/windows-x64/d3d11.c`) draws three of them in Chrome within 2 levels of Wine's pictures but for edge pixels,
+  and runs the compute one with Wine's numbers (DX2). DX2's second part adds `GenerateMips`, cleared unordered access
+  views, slices of arrays and cubes as targets, 4-sample multisampling with a real resolve, queries that do not wait
+  (occlusion counted), and the context's `Get` methods: two fixtures more, both within 2 levels of Wine's pictures.
+  Geometry shaders and deferred contexts answer `E_NOTIMPL`. Its shaders translate to WGSL (SH0): 183 of the 185
+  different ones, the other two geometry shaders. The image carries them, translated at build time from a recipe's
+  `[shaders] translate` (SH1). A DXBC shader the app compiles at run time is translated by the GPU back end, in the
+  page and in Node, when it is first used (SH2). EZ1: MeshRenderSample runs in Node, strict, through Tracy's start
+  and ezFoundation's first lines, to its reservation of the address space below 4 GiB, which a wasm32 build cannot
+  give it; it is built as wasm64. EZ2: as wasm64 it draws its first frames in headless Chrome, the torus and sphere
+  of Wine's picture, its own two shaders compiled by Microsoft's `d3dcompiler_47.dll` lifted with it and translated
+  by the page. For EZ3, the 27 functions Asteroids and Testing Chambers imported that nothing answered are answered:
+  the registry for 64-bit apps, XInput on the host's gamepad, `_open` and the CRT's other missing files and
+  processes, and `D3DReflect` on DXBC, which reads each of the release's 234 cached shaders as Microsoft's did for
+  ezEngine (`tests/run.sh d3dreflect`). DX3: Asteroids' frame draws in headless Chrome, its asteroids and four ships
+  where Wine's picture has them: a depth buffer read as a float texture, a pixel shader's 17 textures folded under
+  WebGPU's 16, empty slots read as zeros, and two fixes to `d3d11.c`'s tables (an image built before them draws
+  too). On SwiftShader a full frame takes 3 to 8 seconds.
 - **WASAPI** (AU0, [ezengine.md](ezengine.md#sound)): Windows Core Audio's shared mode on the runtime's mixer, for
   FMOD Studio and miniaudio, which ezEngine's samples play through. `fixtures/wasapi` (two tones, polled and
   event-driven) prints Wine's 73 lines in Node, strict, on the virtual and the host's clock, and its sound is the
@@ -448,8 +455,11 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   folder in the page's launcher (Debian's amd64 Galculator and GTK 3 demo, Sublime Text's own x64 build). The
   interpreter goes on with the next block itself and takes a short way for long-mode memory operands: gtk3-demo's start
   8.5 s to 7.4 s in Node (arm64: 3.9 to 4.7 s), the calculator's window 12.3 s to 10.8 s after a click in the page.
-- **Next**: the decoded tier's dispatch and block decodes, the remaining generic ops; `tools/x64` and `tests/run.sh x64`
-  on the new base; translations kept across starts.
+  A second pass (upstream's `main` merged, randomisation off, ops for the commonest generic instructions, jumps inside
+  a block, a block table and op arena of 16 MiB per CPU), measured again on a faster day: later starts 5.91 s to 4.27 s
+  in Node, the first of a boot 6.28 s to 5.01 s; the calculator's window 7.2 s to 5.2 s after a click.
+- **Next**: compiled code's calls out for the new ops, chains of blocks that end at compiled ones, the first start
+  after a boot; `tools/x64` and `tests/run.sh x64` on the new base; translations kept across starts.
 
 ## Known limits
 

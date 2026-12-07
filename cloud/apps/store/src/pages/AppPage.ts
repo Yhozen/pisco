@@ -182,19 +182,29 @@ const YoursPanel = <M>(h: Html.H<M>, app: CatalogueApp) => {
     given.some(({ kind, sha256 }) => kind === "file" && sha256 !== null) &&
       h.a.class("button", "button--primary").attr("href", StoreRoute.Check.href()).children("Check your file"),
     app.install !== null && CommandLine(h, app.install),
-    given.map((input) => {
+    given.flatMap((input) => {
       const get = app.get?.[input.id];
+      const steam = input.steam ?? null;
 
-      return (
+      return [
         get !== undefined &&
-        h.p
-          .key(input.id)
-          .class("t-small", "muted")
-          .children(
-            sentence(get.how),
-            get.page !== null && [" ", h.a.attr("href", get.page).children(`See ${new URL(get.page).hostname}`)],
-          )
-      );
+          h.p
+            .key(input.id)
+            .class("t-small", "muted")
+            .children(
+              sentence(get.how),
+              get.page !== null && [" ", h.a.attr("href", get.page).children(`See ${new URL(get.page).hostname}`)],
+            ),
+        // steam:// opens the person's Steam, which installs the app; PISCO then reads it where Steam put it.
+        steam !== null &&
+          h.p
+            .key(`${input.id}: steam`)
+            .class("t-small")
+            .children(
+              "In your Steam library, PISCO finds it by itself: no folder to point it to. ",
+              h.a.attr("href", `steam://install/${steam.app}`).children("Install it in Steam"),
+            ),
+      ];
     }),
     GetPisco(h, app),
   );
