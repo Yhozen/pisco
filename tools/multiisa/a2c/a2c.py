@@ -84,7 +84,7 @@ def main():
             if va <= a and a + n <= va + len(b): return int.from_bytes(b[a - va:a - va + n], 'little', signed=signed)
         return None
     # ---- targets ----
-    labels = set(); disp = {e.entry}; funcs = {e.entry}
+    labels = set(); disp = {e.entry}; funcs = {e.entry}; pconst = set(); jtb = set()
     def adrp_target(ins):
         w = struct.unpack('<I', bytes(ins.bytes))[0]
         imm = sx(((w >> 5) & 0x7ffff) << 2 | ((w >> 29) & 3), 21) << 12
@@ -129,7 +129,7 @@ def main():
         if m == 'adrp': pages[ins.reg_name(ops[0].reg)] = adrp_target(ins)
         elif m == 'add' and len(ops) == 3 and ops[2].type == A.ARM64_OP_IMM and ops[1].type == A.ARM64_OP_REG and ins.reg_name(ops[1].reg) in pages:
             t = pages[ins.reg_name(ops[1].reg)] + (ops[2].imm << (ops[2].shift.value if ops[2].shift.type else 0))
-            if incode(t): disp.add(t)
+            if incode(t): disp.add(t); pconst.add(t)
         if m in ('b', 'bl') or m.startswith('b.') or m in ('cbz', 'cbnz', 'tbz', 'tbnz'):
             t = ops[-1].imm; labels.add(t)
             if m == 'bl': disp.add(t); funcs.add(t)
@@ -147,6 +147,7 @@ def main():
             scale = 1 << (o2.shift.value if o2.shift.type else 0)
             sgn = o2.ext in (A.ARM64_EXT_SXTB, A.ARM64_EXT_SXTH, A.ARM64_EXT_SXTW)
             base = const_before(pos[add_.address], add_.reg_name(add_.operands[1].reg))
+            jtb.add(base)
             l2 = next((c2 for c2 in reversed(win) if c2 is not None and c2.mnemonic in ('ldrb', 'ldrh', 'ldrsw', 'ldr', 'ldrsb', 'ldrsh')
                        and c2.operands[0].type == A.ARM64_OP_REG and c2.operands[1].type == A.ARM64_OP_MEM
                        and regnum(c2.reg_name(c2.operands[0].reg)) == ereg), None)
@@ -176,6 +177,10 @@ def main():
             v = struct.unpack_from('<Q', b, off)[0]
             if incode(v): disp.add(v); funcs.add(v)
     labels |= disp
+    # adrp+add code addresses other than jump-table anchors are function pointers (Doom's colfunc =
+    # R_DrawColumn): they get functions of their own too, instead of being a switch case inside whatever
+    # function precedes them. A2C_NO_PFUNCS=1 turns this off.
+    if not os.environ.get('A2C_NO_PFUNCS'): funcs |= pconst - jtb
     # Chunks: one C function per range that starts at a function (call target, code address in data, entry),
     # so clang compiles many small functions instead of one huge one. Inside a chunk, branches are gotos;
     # a branch out of it returns the target address to a_run's loop, which finds the chunk that holds it.
@@ -249,7 +254,9 @@ def main():
     main_c.append('static const u64 a_starts[] = {' + ','.join(f'0x{st:x}ULL' for st in starts) + '};')
     main_c.append('static const a_fn a_fns[] = {' + ','.join(f'c_{st:x}' for st in starts) + '};')
     main_c.append(f'static u64 c_none(u64 pc) {{ trap(pc, "no translated code at this address"); }}')
-    main_c.append(f'a_fn a_chunk(u64 pc) {{ int lo = 0; if (pc < 0x{starts[0]:x}ULL || pc >= 0x{hi:x}ULL) return c_none; int n = {len(starts)}; while (n - lo > 1) {{ int m = (lo + n) / 2; if (a_starts[m] <= pc) lo = m; else n = m; }} return a_fns[lo]; }}')
+    # a direct-mapped cache in front of the binary search (indirect calls, branches into another function)
+    main_c.append('static u64 a_ck[1024]; static a_fn a_cf[1024];')
+    main_c.append(f'a_fn a_chunk(u64 pc) {{ unsigned h = (unsigned)(pc >> 2) & 1023; if (a_ck[h] == pc && a_cf[h]) return a_cf[h]; int lo = 0; if (pc < 0x{starts[0]:x}ULL || pc >= 0x{hi:x}ULL) return c_none; int n = {len(starts)}; while (n - lo > 1) {{ int m = (lo + n) / 2; if (a_starts[m] <= pc) lo = m; else n = m; }} a_ck[h] = pc; a_cf[h] = a_fns[lo]; return a_fns[lo]; }}')
     main_c.append('u64 a_run(u64 pc) { u64 r = a_finish(a_chunk(pc)(pc)); return r; }')
     open(f'{dst}/prog.c', 'w').write('\n'.join(main_c) + '\n')
     nfiles = max(1, min(32, sum(c[1] for c in chunks) // 2500))
