@@ -32,8 +32,8 @@ What the page does:
   in every copy: the three emulated ones are guest processes and simply resume; the two AOT ones ran in
   host workers that belong to the original, so the page kills their stubs in each copy and starts them
   again into the same FIFOs, where the copy's drawing relays wait for a new writer (`-kwloop`). Each copy
-  shows its five frame rates (film run 02:44 -03: copy 1 70 / 70 / 70 / 41 / 72 fps, copy 2 68 / 72 / 69 /
-  43 / 46 for x86-64 / AArch64 / RISC-V / x86-64 AOT / RISC-V AOT; attract mode, paced by the game).
+  shows its five frame rates (film run 02:59 -03: copy 1 67 / 68 / 68 / 46 / 46 fps, copy 2 67 / 70 / 70 /
+  44 / 46 for x86-64 / AArch64 / RISC-V / x86-64 AOT / RISC-V AOT; attract mode, paced by the game).
 - **AOT builds in the same shell**: the x86-64 CoreMark and Doom lifted by pisco and the riscv64 ones
   translated by rv2c are guest files (`coremark-x86_64-aot`, `coremark-riscv64-aot`, `doom-*-aot`); the
   guest's binfmt_misc hands them to kwwasi, which runs them on the host's wasm engine (a worker of the
@@ -122,6 +122,8 @@ node tools/multiisa/web/serve.mjs /path/to/work/site 8765
 #   ?cold=1 cold boot, ?auto=demo|bench|doom|race|fork|film runs a script, ?jit=0 interpreters only, ?again=N N more (warm) restores, ?snap=gz
 NODE_MODULES=/path/to/work/node_modules node tools/multiisa/web/run-chrome.mjs \
   "http://127.0.0.1:8765/?auto=demo" out demo --video                     # screenshots, timings JSON, webm
+# the film (media/demo.mp4, 40 s): ?auto=film&again=3, then
+#   ffmpeg -i out/film.webm -c:v libx264 -preset slow -crf 23 -pix_fmt yuv420p -movflags +faststart demo.mp4
 NODE_MODULES=/path/to/work/node_modules node tools/multiisa/web/timings.mjs \
   http://127.0.0.1:8765/ out/startup 7                                     # min/median/max of N fresh launches
 ```
@@ -180,7 +182,7 @@ Each one is stopped once its prompt shows.
 (media/timings-final.md is the 02:48 run; media/prev-0240/, prev-0231/ and prev-0120/ the earlier ones.)
 
 Fork of the running machine with five Dooms in it: snapshot 55–77 ms, each copy resumed in a new kernel
-worker in 196–334 ms (film run 02:44: 77.3 ms, 218 / 196 ms; fork run 02:39: 55.1 ms, 206 / 233 ms).
+worker in 196–334 ms (film run 02:59: 59.9 ms, 198 / 209 ms; fork run 02:39: 55.1 ms, 206 / 233 ms).
 
 Rebasing unkernel onto Yhozen/unkernel main (PR #2) — before = the same patches on 74c2ebd with its own JS
 and kernel, after = on 4cffbba; Node CLI, interleaved runs:
