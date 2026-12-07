@@ -187,7 +187,7 @@ Five lines of pull requests, each off `main`, each with its own gate. Only the E
 | **MEM** | MEM0 | `fixtures/memory64`: a mingw x86-64 program that writes and verifies 3.9, 4, 4.1, 5, 8 and 12 GiB, patterns across the 4 GiB line, SIMD and atomics above it, several threads | Wine's output, and ours in Node built as wasm64 (done: [memory.md](memory.md#memory-past-4-gib-mem0-2026-12-06)) | |
 | | MEM1 | the same in headless Chrome | 8 GiB verified (done: [memory.md](memory.md#in-chrome-mem1-2026-12-06)) | |
 | | MEM2 | `VirtualAlloc`'s reserve, commit and decommit, `VirtualFree`, `VirtualQuery` | the fixture's sparse cases (done: [memory.md](memory.md#reserve-commit-decommit-mem2-2026-12-06)) | |
-| | MEM3 | a high-heap mode: the guest's heap placed above 4 GiB in a wasm64 build | Doom's and then Asteroids' sessions unchanged | |
+| | MEM3 | a high-heap mode: the guest's heap placed above 4 GiB in a wasm64 build | Doom's and then Asteroids' sessions unchanged (done for the test apps and the fixture's image: [memory.md](memory.md#wasm64-images-and-the-high-heap-mem3-2026-12-06); Doom not, below) | |
 | **AU** | AU0 | WASAPI's shared mode on `rt/mixer.c` | a tone fixture against Wine's recording | |
 | **LF** | LF0 | the lifter: the FMA crash OpenMW's FFmpeg found (`avx.rs`), `d3dcompiler_47.dll`'s time, `vpmaskmovd` and the other AVX2 moves | the three crash cases lift; ezEngine's modules lift with no new traps | |
 | | LF1 | the lifter: MSVC's switches (index tables of bytes or words, the image base as the address's index, functions in chunks, a compare on a path decoded late); `LIFTER_LIST_JMP` | `fixtures/switch` in Node; every switch in MeshRenderSample's modules recovered (done: [above](#the-samples)) | |
@@ -383,6 +383,7 @@ Measured, Chrome (SwiftShader) against Wine (llvmpipe):
 
 The anti-aliased edges are there in both: the resolved frame has 28 colours under Wine and 30 in Chrome, where a
 single sample would give only the background's and the three triangles' 4.
+
 ## The shaders (SH)
 
 ### SH0: DXBC to WGSL
@@ -569,3 +570,14 @@ in the order it asked:
   busy machine it was recorded on). Not done: exclusive mode, capture devices, device notifications,
   `IAudioEndpointVolume`, `ActivateAudioInterfaceAsync`. On the host's clock the mixer runs 50 ms ahead, so a
   stream whose buffer is shorter than that starts with a gap.
+- **MEM3** (wasm64 images, the high heap): a recipe asks for a 64-bit memory with `[hints.pisco] width = "wasm64"`.
+  The samples' Dev build reserves all of the low 4 GiB at start ("Reserved 3757 MB of low-memory"), which ends a
+  wasm32 build, as nothing is ever above 4 GiB there. `memory64.exe --lowmem` does the same: as wasm64 it reserves
+  3,894 MB, its next blocks are past 4 GiB, and it uses 86 MiB. So the samples are built as wasm64. Doom
+  (`xbox-series`) is not built as wasm64: its graphics memory carries tags above bit 32 (`rt/xbox-series/xmem.c`),
+  which wasm32 drops and wasm64 would read as addresses.
+- **MEM**, the GPU above 4 GiB: the GPU ring's guest addresses 64 bits where they were 32 (a resource's backing, a
+  fence, a read-back's destination), the back ends' reads of a 64-bit memory past 4 GiB, D3D12's GPU-only addresses
+  above wasm64's 16 GiB. The Direct3D 11 fixtures and a Direct3D 12 one built as wasm64 with the high heap print and
+  draw what their wasm32 builds do, in Node and Chrome, against Wine's (`tests/run.sh d3d11w64`;
+  [memory.md](memory.md#the-gpu-above-4-gib-2026-12-06)).

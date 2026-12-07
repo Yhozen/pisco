@@ -84,6 +84,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `input.url` | string, or list of strings | no | a file input pinned by `sha256`: where a builder may fetch it (`https://`, or `http://`), tried in order ([below](#inputs)) |
 | `input.size` | integer | no | a file input pinned by `sha256`: its size in bytes, as its publisher's server says it |
 | `input.where` | string | no | for a person: where the input comes from |
+| `input.steam` | table | no | the Steam app that ships the input, where a builder may find it on the person's computer ([below](#steam)) |
 | `extract.kind` | string | yes | what the step does: one of the [extract kinds](#extract-kinds) |
 | `extract.input` | string | some kinds | the input it reads, by `id` |
 | `extract.app` | string | no | where the installer's `{app}` goes (default: the folder of `run.exe`) |
@@ -161,8 +162,45 @@ A builder that fetches an input:
 How the builder finds an input is otherwise not the recipe's business. `pisco` looks for it where the command line
 says (`pisco build <recipe> --input <id>=<path>`; `--source <path>` names the input the first step reads; `--with
 <ID>=<folder>` and the environment variable `<ID>`, upper-case, name a folder input), then for `file` beside the
-recipe, then in the store's inputs by its sha256 (`pisco install` keeps each pinned file input there), then at its
-`url`s.
+recipe, then in the store's inputs by its sha256 (`pisco install` keeps each pinned file input there), then in the
+person's Steam libraries ([`steam`](#steam)), then at its `url`s.
+
+### Steam
+
+An input a Steam app ships may say which, in `[input.steam]` (in TOML, `steam = { app = 1812390, path = "DF/DAGGER" }`
+on the input). It is where a person who has the app finds the input, as `url` is where anyone may fetch one: a
+builder may look for it in the person's Steam libraries, and what it finds there is checked as any input is (a
+pinned input by its sha256). It is not a download: a builder must not fetch an app from Steam itself, nor read the
+person's Steam login.
+
+<!-- steam -->
+| Key | Type | Required | Means |
+|---|---|---|---|
+| `app` | integer | yes | the app's id on Steam: the number of its store page, `https://store.steampowered.com/app/<app>/` |
+| `depot` | integer | no | the depot that holds the input, for a person whose Steam does not install the app (below) |
+| `manifest` | string | no | that depot's manifest the recipe was checked with: its id, digits in a string (it does not fit TOML's integers). Needs `depot` |
+| `path` | string | no | the input below the app's folder, names with `/` between them (found without regard to case); without it, the folder itself |
+<!-- /steam -->
+
+Where a builder looks, as Steam lays its files out:
+
+- **The libraries.** Steam's folder (on Linux `~/.local/share/Steam`, or Flatpak's and Snap's; on a Mac
+  `~/Library/Application Support/Steam`) is a library, and its `steamapps/libraryfolders.vdf` names the others.
+  Each library's `steamapps/appmanifest_<app>.acf` says the app's folder (`installdir`, below `steamapps/common/`),
+  its build (`buildid`), whether Steam has all of it (`StateFlags` has 4) and each installed depot's manifest.
+- **A downloaded depot.** Steam does not install a Windows game on a Mac, nor on Linux without Steam Play. A person
+  who owns it can still download it with Steam's console (`steam://open/console`):
+  `download_depot <app> <depot> [<manifest>]`, which writes `app_<app>/depot_<depot>/` below Steam's folder
+  (`steamapps/content/` on Windows; `ubuntu12_32/steamapps/content/` on Linux;
+  `Steam.AppBundle/Steam/Contents/MacOS/steamapps/content/` on a Mac). With `manifest` that is the version the recipe
+  was checked with, which an installed app need not be.
+
+`pisco` takes an app Steam has all of, then a downloaded depot, then an app Steam is still installing (and says so).
+It says when the installed depot's manifest is not the recipe's. `PISCO_STEAM` (folders, `:` between them) names
+Steam's folders in place of those places. `pisco steam` lists the libraries it found and the apps of the recipes it
+knows that Steam has there; the local server says the same (`GET /v1/steam`, [local.md](local.md)).
+
+A builder that does not know Steam ignores `[input.steam]`: the person gives the input as any other.
 
 ## Extract steps
 

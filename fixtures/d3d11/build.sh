@@ -31,4 +31,6 @@ mv "$out/gen/shaders.h.tmp" "$out/gen/shaders.h"
 for p in triangle cube rtt compute textures msaa; do
   "$CC" -O2 -I"$out/gen" "$here/$p.c" -o "$out/game/$p.exe" -ld3d11 -ldxgi -ldxguid -luuid -luser32 -lgdi32
 done
-echo "$out/game: triangle.exe cube.exe rtt.exe compute.exe textures.exe msaa.exe ($(ls "$out"/cso/*.cso | wc -l) shaders)"
+# and one of Direct3D 12, without shaders (fixtures/d3d12/copy.c: buffer copies and fences)
+"$CC" -O2 "$root/fixtures/d3d12/copy.c" -o "$out/game/copy.exe" -ld3d12 -ldxguid
+echo "$out/game: triangle.exe cube.exe rtt.exe compute.exe textures.exe msaa.exe copy.exe ($(ls "$out"/cso/*.cso | wc -l) shaders)"

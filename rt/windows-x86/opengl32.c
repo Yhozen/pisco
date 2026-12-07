@@ -830,8 +830,8 @@ IMP(opengl32, glReadPixels) { // (x, y, width, height, format, type, pixels)
   s32 x = (s32)ARG(0), y = (s32)ARG(1); u32 w = (u32)ARG(2), h = (u32)ARG(3), format = (u32)ARG(4); u64 out = ARG(6);
   if (!gl.current || (u32)ARG(5) != GL_UNSIGNED_BYTE || (format != GL_RGB && format != GL_RGBA && format != GL_BGR && format != GL_BGRA)) { UNSURE_ONCE("OpenGL: glReadPixels of format 0x%x type 0x%x", format, (u32)ARG(5)); return; }
   u8 *all = calloc((size_t)gl.width * gl.height, 4);
-  u32 wds[7] = {gl.color_tex, 0, 0, gl.width, gl.height, 4 * gl.width, (u32)(uptr)all};
-  rec(GPU_R_READ_TEXTURE, wds, 7); rt_gpu_drain();
+  u32 wds[8] = {gl.color_tex, 0, 0, gl.width, gl.height, 4 * gl.width, (u32)(uptr)all, 0};
+  rec(GPU_R_READ_TEXTURE, wds, 8); rt_gpu_drain();
   u32 n = format == GL_RGB || format == GL_BGR ? 3 : 4, a = gl.pack_alignment ? gl.pack_alignment : 1, row = (w * n + a - 1) / a * a;
   for (u32 j = 0; j < h; j++) for (u32 i = 0; i < w; i++) {
     s32 sx = x + (s32)i, sy = (s32)gl.height - 1 - (y + (s32)j);

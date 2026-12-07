@@ -3,6 +3,7 @@ import { serveObject } from "./bucket.ts";
 import { cataloguePage } from "./catalogue.ts";
 import { targetOf } from "./paths.ts";
 import { plain, withIsolation } from "./respond.ts";
+import { storeHome, storePage } from "./store.ts";
 
 export interface Env {
   readonly BUCKET: R2Bucket;
@@ -21,14 +22,16 @@ export default {
     switch (target.kind) {
       case "home":
         return (
-          (await cataloguePage(request, env.BUCKET, "/catalogue/")) ?? withIsolation(await env.ASSETS.fetch(request))
+          (await storeHome(request, env.BUCKET)) ??
+          (await cataloguePage(request, env.BUCKET, "/catalogue/")) ??
+          withIsolation(await env.ASSETS.fetch(request))
         );
 
       case "catalogue":
         return (await cataloguePage(request, env.BUCKET, null)) ?? plain(404, "Not found");
 
       case "assets":
-        return withIsolation(await env.ASSETS.fetch(request));
+        return storePage(request, env, url.pathname);
       case "redirect":
         return plain(301, "Moved", { Location: `${target.location}${url.search}` });
       case "missing":
