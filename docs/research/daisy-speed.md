@@ -130,7 +130,9 @@ to pass DAISY's x86-64 output; we do not see a way to that in wasm SIMD.
    clang now keeps them in locals in loops, but a call stores and reloads every register the function changed.
 2. Calls: pass the stack pointer and the registers a callee reads as wasm parameters; `fib` is 2.7 times native.
 3. Stockfish's search is 3.4 times native, more than its NNUE: look at it as at the forward pass (its V8 code,
-   then the C).
+   then the C). Not its size: the lifter cuts its 10 KB of code into two parts (over 128 KB of C each), entered
+   through a switch, and lifted whole (`LIFTER_PART_BYTES=0`) Stockfish was no faster (253,030 and 263,882 nodes/s
+   against 267,213 and 269,840, runs taken in turn).
 4. Start-up: a worker's start (about 35 ms) is the largest part now.
 5. Fixed on the way: Stockfish 19 built with llvm-mingw's clang played wrong moves under PISCO (`a2a4` from the
    start position; 1,436,324 nodes instead of 2,497,913). It was the `pextrw` bug (section 3): the clang build stores
