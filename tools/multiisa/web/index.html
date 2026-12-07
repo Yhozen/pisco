@@ -13,7 +13,7 @@
 <body>
 <header>
   <h1>One Linux kernel, three CPU architectures, one browser tab</h1>
-  <p class="sub">Linux 7.3 compiled to WebAssembly (unkernel) restored from a snapshot; x86-64, AArch64 and RISC-V 64 Linux programs run side by side, each by its own kwemu front end picked from the ELF header at <code>execve</code>.</p>
+  <p class="sub">Linux 7.3 compiled to WebAssembly (unkernel), restored from a snapshot. x86-64, AArch64 and RISC-V 64 Linux programs run side by side in one shell, each by its own kwemu front end (interpreter + JIT to wasm) picked from the ELF header at <code>execve</code>, and beside them the same x86-64 program translated ahead of time to wasm by pisco.</p>
 </header>
 <main>
   <section id="termwrap"><div id="term"></div></section>

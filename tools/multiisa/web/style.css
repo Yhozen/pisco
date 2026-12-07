@@ -20,3 +20,5 @@ button:disabled { opacity:.5; cursor:default; }
 button#cold, button#bench { background:#30363d; }
 .x86_64 { color:var(--x86); } .aarch64 { color:var(--a64); } .riscv64 { color:var(--rv); }
 .note { color:var(--dim); font-size:12px; }
+.bar { height:4px; border-radius:2px; background:currentColor; opacity:.8; margin-top:2px; }
+td.rel { min-width:70px; }

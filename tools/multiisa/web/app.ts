@@ -124,8 +124,9 @@ function benchRows(out: string) {
 	for (const m of out.matchAll(/BENCH (\S+)\s+([\d.]+) it\/s\s+(\d+) it\s+([\d.]+) s\s+(.*)/g)) {
 		const [, isa, ips, it, secs, crc] = m;
 		const tr = document.createElement("tr");
-		const rel = nativeIps ? `${(100 * Number(ips) / nativeIps).toFixed(1)} %` : "";
-		tr.innerHTML = `<td class="${isa.replace("-aot", "")}">${isa}</td><td>${ENGINE[isa] ?? ""}</td><td>${Number(ips).toFixed(0)}</td><td>${rel}</td>`;
+		const frac = nativeIps ? Number(ips) / nativeIps : 0;
+		const rel = nativeIps ? `${(100 * frac).toFixed(1)} %<div class="bar ${isa.replace("-aot", "")}" style="width:${Math.min(100, 100 * frac).toFixed(1)}%"></div>` : "";
+		tr.innerHTML = `<td class="${isa.replace("-aot", "")}">${isa}</td><td>${ENGINE[isa] ?? ""}</td><td>${Number(ips).toFixed(0)}</td><td class="rel">${rel}</td>`;
 		tr.title = `${it} iterations in ${secs} s, ${crc}`;
 		benchBody.appendChild(tr);
 		timings[`coremark ${isa} it/s (${it} it, ${secs} s, ${crc.trim()})`] = Number(ips);
@@ -138,12 +139,15 @@ function lock(on: boolean) { busy = on; for (const b of document.querySelectorAl
 async function demo() {
 	if (busy || !vm) return;
 	lock(true);
-	await type("cd /opt/multiisa; file */isa x86_64/coremark.aot.wasm; cd");
+	await type("# the shell is an aarch64 busybox; next to it, one small C program built for three ISAs");
+	await type("uname -m; cd /opt/multiisa; file */isa x86_64/coremark.aot.wasm; cd");
 	await type("for a in x86_64 aarch64 riscv64; do isa-$a; done");
 	await type("for a in x86_64 aarch64 riscv64; do isa-$a cpuinfo; done");
+	await type("# one pipeline, three ISAs, one kernel: each stage tags its input with its own ISA");
 	await type("seq 3 | isa-x86_64 filter | isa-aarch64 filter | isa-riscv64 filter");
 	await type("isa-riscv64 > /tmp/note; isa-x86_64 filter < /tmp/note | isa-aarch64 filter");
 	benchBody.innerHTML = "";
+	await type("# CoreMark in each ISA, then the pisco-lifted x86-64 build (wasm, run through kwwasi)");
 	benchRows(await type("bench 1000"));
 	timings["demo done"] = performance.now();
 	lock(false);
@@ -167,7 +171,9 @@ async function refs() {
 		const tb = document.querySelector("#ref tbody")!;
 		for (const e of r.rows) {
 			const tr = document.createElement("tr");
-			tr.innerHTML = `<td title="${e.how}">${e.label}</td><td>${Number(e.ips).toFixed(0)}</td><td>${nativeIps ? (100 * e.ips / nativeIps).toFixed(1) + " %" : ""}</td>`;
+			const frac = nativeIps ? e.ips / nativeIps : 0;
+			const cls = /^riscv64/.test(e.label) ? "riscv64" : /^aarch64/.test(e.label) ? "aarch64" : "x86_64";
+			tr.innerHTML = `<td title="${e.how}">${e.label}</td><td>${Number(e.ips).toFixed(0)}</td><td class="rel">${nativeIps ? `${(100 * frac).toFixed(1)} %<div class="bar ${cls}" style="width:${Math.min(100, 100 * frac).toFixed(1)}%"></div>` : ""}</td>`;
 			tb.appendChild(tr);
 		}
 		document.getElementById("refnote")!.textContent = r.note ?? "";
