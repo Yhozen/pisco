@@ -1,0 +1,11 @@
+ints 1 2 3 4 5 6 7 8
+doubles 1.000 2.000 3.000 4.000 5.000
+mixed -7| 3.14|-1234567890123|4000000000|1.234568e+004|123456789abcdef|0.0001|beef|str|Z|42    |+2.000|%
+sprintf 49 [a=10, b=0.50, c=1099511627776, d=0000000000001234]
+_snprintf -1 [111-222-333-]
+fprintf to stdout 5 6.5 and 7
+qsort up -50 -3 -1 0 8 17 17 42 99 1000
+qsort down 1000 99 42 17 17 8 0 -1 -3 -50
+qsort records 10:ten 20:twenty 30:thirty 40:forty 50:fifty
+qsort strings apple banana cherry date fig pear
+qsort of 1 and 0 items: 5 9, 0 comparisons
