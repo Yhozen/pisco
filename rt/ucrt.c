@@ -41,6 +41,15 @@ IMP(ucrtbase, _seh_filter_exe) { RET(0); } // EXCEPTION_CONTINUE_SEARCH
 IMP(ucrtbase, _lock_file) {}
 IMP(ucrtbase, _unlock_file) {}
 IMP(ucrtbase, _crt_atexit) { extern void imp_msvcrt_atexit(Cpu *); imp_msvcrt_atexit(c); }
+IMP(ucrtbase, _crt_at_quick_exit) { RET(0); }   // (function): accepted; nothing calls quick_exit here, so it never runs
+// rand: the C runtime's linear congruential generator, one state for every thread (UCRT keeps one a thread)
+static u32 rand_state = 1;
+IMP(ucrtbase, srand) { __atomic_store_n(&rand_state, (u32)ARG(0), __ATOMIC_RELAXED); }
+IMP(ucrtbase, rand) {
+  u32 s = __atomic_load_n(&rand_state, __ATOMIC_RELAXED), n;
+  do n = s * 214013u + 2531011u; while (!__atomic_compare_exchange_n(&rand_state, &s, n, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+  RET((n >> 16) & 0x7FFF);
+}
 IMP(ucrtbase, _register_onexit_function) {
   // an _onexit_table_t: first / last / end pointers into a malloc'd array
   u64 t = ARG(0), fn = ARG(1);

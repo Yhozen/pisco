@@ -570,6 +570,40 @@ in the order it asked:
   In wasm32 there is nothing above it. The recipe asks for wasm64 (MEM3's `[hints.pisco] width`); then the
   reservation ends at the first block above 4 GiB, as on Windows.
 
+## What Asteroids and Testing Chambers import (EZ3, first part)
+
+A census of `AsteroidsGame.exe` and `ezPlayer.exe` against `base/windows-x64:1` named 27 functions nothing
+answered. They are answered now, without building either image (each takes the machine for most of an hour):
+
+- **The registry** (fmod): `RegOpenKeyExA`, `RegQueryValueExA`, `RegCloseKey`,
+  `RegEnumKeyExA`, `RegQueryInfoKeyA`. The 32-bit runtime's registry moved to `rt/windows/registry.c`, so a 64-bit
+  app reads the base's and the recipe's `[registry]` too; an `HKEY` is pointer-sized there. A key's subkeys are
+  the keys of the values below it.
+- **XInput** (`ezGameEngine.dll`), `rt/windows-x64/xinput.c`: `XInputGetState` reads controller 0 from the host's
+  first gamepad, the block GameInput reads (`rt/gdk/gameinput.c` opens it once for both), as XInput's buttons,
+  triggers and sticks; without a gamepad, or for controllers 1 to 3, `ERROR_DEVICE_NOT_CONNECTED`.
+  `XInputSetState` accepts a vibration and plays nothing. Nothing loads XInput by name, so it has no module handle.
+- **The CRT**: `_open`, `_wopen` and `_close` (zlib's `gzopen`), with descriptors from 3 up that `_read`, `_write`,
+  `_lseeki64` and `_fdopen` now take; `freopen`, `freopen_s`, `tmpnam`, `tmpfile` (Lua, Tracy, ezTexture);
+  `system`, `_popen` and `_pclose` fail as with no command processor; `rand` and `srand` are MSVC's generator;
+  `_crt_at_quick_exit` registers nothing that would run.
+- **kernel32**: `GetDriveTypeW` (C: is fixed), `PeekNamedPipe` (no pipe exists), `SetThreadAffinityMask`,
+  `SystemTimeToTzSpecificLocalTime` (UTC is the local time, as elsewhere in the runtime).
+- **ole32's `CLSIDFromString`** reads `{xxxxxxxx-...}`; anything else is `CO_E_CLASSSTRING`. **shlwapi's ordinal
+  12** is `SHCreateMemStream`: an `IStream` on memory (DirectXTex in `ezTexture.dll`). **ws2_32's `WSAIoctl`**
+  answers `FIONBIO` and `FIONREAD` and fails the rest with `WSAEOPNOTSUPP`.
+- **`D3DReflect`** (`ezShaderCompilerHLSL.dll`), `rt/windows-x64/d3dreflect.c`: an `ID3D11ShaderReflection` on a
+  DXBC container, its constant buffers, variables and types as objects with Direct3D's vtables, at 64-bit
+  Windows' layouts. `rt/windows-x64/dxbc_reflect.h` reads RDEF, the signatures (ISGN, OSGN, PCSG and their
+  shader model 5.1 forms), SHEX's version and thread group, STAT and SFI0, as Wine's d3dcompiler does.
+
+The check: every cached shader of the release carries, after its bytecode, what `ezShaderCompilerHLSL` made of
+Microsoft's `D3DReflect` (resources, constant buffer layouts, vertex inputs). `tests/d3dreflect.c` runs the same
+steps on what `dxbc_reflect.h` reads: all 234 shaders give the same bytes (1,762 resources, 3,943 constants, 145
+vertex inputs; `tests/run.sh d3dreflect`). A container made in the test checks the fields ezEngine does not keep.
+With rows and columns swapped in the reader, the check fails at the first shader with a vector. Not yet: a shader compiled at run time is DXIL today (`tools/hlsl-prep.mjs` compiles with
+dxc), which has no RDEF, so `D3DReflect` refuses it; ezEngine needs those as DXBC for its reflection.
+
 ## Progress
 
 - **EZ0** (census, recipes and oracle): a zip step's `files`; `pisco census` lifts a recipe's `[code] load`; three
@@ -614,3 +648,6 @@ in the order it asked:
   above wasm64's 16 GiB. The Direct3D 11 fixtures and a Direct3D 12 one built as wasm64 with the high heap print and
   draw what their wasm32 builds do, in Node and Chrome, against Wine's (`tests/run.sh d3d11w64`;
   [memory.md](memory.md#the-gpu-above-4-gib-2026-12-06)).
+- **EZ3**, first part (the imports, [above](#what-asteroids-and-testing-chambers-import-ez3-first-part)): the 27
+  functions Asteroids and Testing Chambers import that nothing answered; `D3DReflect` reads the release's 234
+  cached shaders as Microsoft's did (`tests/run.sh d3dreflect`). Neither image is built yet.

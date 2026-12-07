@@ -40,6 +40,17 @@ IMP(ws2_32, ioctlsocket) { // (socket, command, &argument): FIONBIO turns blocki
   else if ((u32)ARG(1) == 0x4004667Fu && ARG(2)) M32(ARG(2)) = 0;   // FIONREAD: nothing waiting
   RET(0);
 }
+// (socket, code, in, in size, out, out size, &bytes returned, overlapped, completion): FIONBIO and FIONREAD as
+// ioctlsocket answers them. Every other code (the interfaces' addresses, the extension functions' pointers) is
+// WSAEOPNOTSUPP: there is no network to describe, and the caller's fallback runs
+IMP(ws2_32, WSAIoctl) {
+  u32 i = sock_of(ARG(0)), code = (u32)ARG(1); u64 done = ARG(6);
+  if (i == ~0u) { wsa_error(c, WSAENOTSOCK); RET(0xFFFFFFFFu); return; }
+  if (code == 0x8004667Eu && ARG(2) && (u32)ARG(3) >= 4) { sockets[i].nonblocking = M32(ARG(2)) != 0; if (done) M32(done) = 0; RET(0); return; }
+  if (code == 0x4004667Fu && ARG(4) && (u32)ARG(5) >= 4) { M32(ARG(4)) = 0; if (done) M32(done) = 4; RET(0); return; }
+  if (done) M32(done) = 0;
+  wsa_error(c, 10045); RET(0xFFFFFFFFu);   // WSAEOPNOTSUPP
+}
 IMP(ws2_32, sendto) { u32 i = sock_of(ARG(0)); if (i == ~0u) { wsa_error(c, WSAENOTSOCK); RET(0xFFFFFFFFu); return; } RET((u32)ARG(2)); } // sent, to nowhere
 IMP(ws2_32, recvfrom) { // nothing arrives: a non-blocking socket says so; a blocking one would wait for ever
   u32 i = sock_of(ARG(0)); if (i == ~0u) { wsa_error(c, WSAENOTSOCK); RET(0xFFFFFFFFu); return; }
