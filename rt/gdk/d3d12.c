@@ -400,7 +400,9 @@ IMP(d3d12, Device_GetResourceAllocationInfo) { // hidden return pointer (PC), th
   for (u64 i = 0; i < n; i++) size += d3d12_alloc_info((u8 *)GP(descs + 56 * i));
   M64(ret) = size; M64(ret + 8) = 65536; RET(ret);
 }
-static u64 va_next = 0x200000000ull; // GPU addresses of PC buffers without guest backing: above every guest address
+// GPU addresses of PC buffers without guest backing: above every guest address (wasm32's 4 GiB and the console's tagged
+// ones below 32 GiB; wasm64's up to 16 GiB, the JS API's cap, so there from 1 TiB: web/gpu/backend.js isGuest)
+static u64 va_next = sizeof(uptr) == 8 ? 1ull << 40 : 0x200000000ull;
 // heap: D3D12_HEAP_TYPE (4 custom: cpu_page says whether the CPU sees it); at: where its memory is (a placed
 // resource: app memory or a heap's), else 0.
 // PC device: upload / readback buffers have guest backing, the others live on the GPU only.
@@ -417,19 +419,19 @@ u32 d3d12_create_resource(Obj *dev, u32 heap, u32 cpu_page, u64 desc, u64 at, u6
   if (!r->depth) r->depth = 1;
   u32 cpu = r->heap == 2 || r->heap == 3 || (r->heap == 4 && cpu_page >= 2);
   if (dev->console) {
-    if (at) { r->va = at; r->backing = (u32)at; }
+    if (at) { r->va = at; r->backing = (uptr)at; }  // (uptr: GP's reading, the low 32 bits in wasm32)
     else if (r->dim == 1) {
       r->va = rt_gfx_alloc(r->width, 65536, (r->heap == 2 || r->heap == 3) && r->width <= (64ull << 20) ? 3 : 0);
       if (!r->va) return E_OUTOFMEMORY;
-      r->backing = (u32)r->va;
+      r->backing = (uptr)r->va;
     }
   } else if (r->dim == 1) {
     if (cpu) { r->backing = (uptr)aligned_alloc(256, (size_t)((r->width + 255) & ~255ull)); if (!r->backing) return E_OUTOFMEMORY; memset((void *)GP(r->backing), 0, (size_t)r->width); r->va = r->backing; }
     else { pthread_mutex_lock(&d3d_lock); r->va = va_next; va_next += (r->width + 65535) & ~65535ull; pthread_mutex_unlock(&d3d_lock); }
   }
   if (rt_trace) rt_log("d3d12: resource %u dim %u %llux%u format %u heap %u backing 0x%llx va 0x%llx", r->o.id, r->dim, r->width, r->height, r->format, r->heap, r->backing, r->va);
-  u32 w[14] = {r->o.id, r->dim == 1 ? 0 : r->dim - 1, r->format, (u32)r->width, (u32)(r->width >> 32), r->height, r->depth, r->mips, r->samples ? r->samples : 1, r->flags | (r->dim == 1 ? GPU_RESOURCE_CBV_TAIL : 0), r->heap, (u32)r->backing, (u32)r->va, (u32)(r->va >> 32)};
-  rec_words(GPU_R_RESOURCE, w, 14);
+  u32 w[15] = {r->o.id, r->dim == 1 ? 0 : r->dim - 1, r->format, (u32)r->width, (u32)(r->width >> 32), r->height, r->depth, r->mips, r->samples ? r->samples : 1, r->flags | (r->dim == 1 ? GPU_RESOURCE_CBV_TAIL : 0), r->heap, (u32)r->backing, (u32)r->va, (u32)(r->va >> 32), (u32)(r->backing >> 32)};
+  rec_words(GPU_R_RESOURCE, w, 15);
   if (!ppv) return S_FALSE;
   return d3d12_give(&r->o, riid, ppv);
 }
@@ -587,7 +589,7 @@ IMP(d3d12, CommandQueue_ExecuteCommandLists) { // (count, lists)
   for (u32 i = 0; i < (u32)ARG(1); i++) { Obj *o = d3d12_obj(M64(ARG(2) + 8 * i)); if (o && o->cls == C_LIST) execute(self, (List *)o); }
   __atomic_fetch_add(&ring[GPU_H_SUBMITTED], 1, __ATOMIC_RELAXED);
 }
-static void signal_rec(u32 op, u64 fence, u64 value) { u32 w[3] = {(u32)fence, (u32)value, (u32)(value >> 32)}; rec_words(op, w, 3); }
+static void signal_rec(u32 op, u64 fence, u64 value) { u64 f = (uptr)fence; u32 w[4] = {(u32)f, (u32)value, (u32)(value >> 32), (u32)(f >> 32)}; rec_words(op, w, 4); }
 IMP(d3d12, CommandQueue_Signal) { Obj *f = d3d12_obj(ARG(1)); if (!f || f->cls != C_FENCE) { RET(E_INVALIDARG); return; } signal_rec(GPU_R_SIGNAL, ARG(1), ARG(2)); RET(S_OK); }
 IMP(d3d12, CommandQueue_SignalX) { imp_d3d12_CommandQueue_Signal(c); }
 IMP(d3d12, CommandQueue_Wait) { Obj *f = d3d12_obj(ARG(1)); if (!f || f->cls != C_FENCE) { RET(E_INVALIDARG); return; } signal_rec(GPU_R_WAIT, ARG(1), ARG(2)); RET(S_OK); }

@@ -82,7 +82,7 @@ if (isMainThread) {
   if (process.env.SW_SESSION) { const s = JSON.parse(fs.readFileSync(process.env.SW_SESSION, 'utf8')); env.SW_SESSION_STEPS = sessionSteps(s); for (const [k, v] of Object.entries(sessionEnv(s))) if (!(k in env)) env[k] = v; }
   GPU_OPEN.onmessage = async (e) => {
     const { startNull } = await import('./gpu/null.js');
-    gpu = startNull(memory, e.data, { dir, log: say });
+    gpu = startNull(memory, e.data, { dir, log: say, wide });
   };
   const compiled = new Map();
   const moduleOf = (where) => {

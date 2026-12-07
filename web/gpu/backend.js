@@ -95,8 +95,8 @@ export function titleLayout(r) {
   return { subs: out, size: off };
 }
 
-export async function startBackend({ memory, ring: ringAddr, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch }) {
-  const ring = new Ring(memory, ringAddr), g = ring.g;
+export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch }) {
+  const ring = new Ring(memory, ringAddr, wide), g = ring.g;
   const res = new Map(), rootsigs = new Map(), psos = new Map(), shaders = new Map(), queryHeaps = new Map();
   const vas = []; // buffers by address: [va, end, r]
   const errors = { count: 0 };
@@ -121,8 +121,9 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
     const e = vas[lo - 1]; return e && va < e[1] ? { r: e[2], offset: va - e[0] } : null;
   };
   // an address in guest memory (untagged, or in the console's GPU-visible region), not a PC GPU-only buffer's
-  const isGuest = (va) => { const hi = Math.floor(va / 4294967296); return hi === 0 || (hi >= 4 && hi < 8); };
-  const guestBytes = (a, n) => { g.refresh(); return new Uint8Array(g.buf, a >>> 0, n); };
+  // (rt/gdk/d3d12.c va_next: from 8 GiB in wasm32, from 1 TiB in wasm64, whose memory goes to 16 GiB)
+  const isGuest = (va) => { if (wide) return va < 2 ** 40; const hi = Math.floor(va / 4294967296); return hi === 0 || (hi >= 4 && hi < 8); };
+  const guestBytes = (a, n) => { g.refresh(); return new Uint8Array(g.buf, g.gp(a), n); };
   let writeShared = true; // writeBuffer / writeTexture straight from shared memory, until the browser refuses
   const writeBuf = (buf, off, src) => {
     if (writeShared) { try { device.queue.writeBuffer(buf, off, src); return; } catch (e) { writeShared = false; log(`gpu: writeBuffer from shared memory refused (${e.message}): copying`); } }
@@ -131,7 +132,8 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
 
   // ---- resources ----
   function createResource(w) {
-    const [id, dim, fmt, wlo, whi, height, depth, mips, samples, flags, heap, backing, valo, vahi] = w;
+    const [id, dim, fmt, wlo, whi, height, depth, mips, samples, flags, heap, blo, valo, vahi, bhi = 0] = w;
+    const backing = g.addr(blo, bhi);   // a guest address (0: none)
     const r = { id, dim, dxgi: fmt, format: FORMATS[fmt], width: u64(wlo, whi), height, depth, mips, samples, flags, heap, backing, va: u64(valo, vahi), views: new Map() };
     if (dim === 0) {
       r.size = r.width;
@@ -167,10 +169,10 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
     }
     return v;
   };
-  const descriptor = (a) => { g.refresh(); return g.u32.slice(a >>> 2, (a >>> 2) + 8); };
+  const descriptor = (a) => { g.refresh(); const i = g.gp(a) / 4; return g.u32.slice(i, i + 8); };
   const viewFormat = (r, dxgi) => { const f = dxgi ? FORMATS[dxgi] : r.format; return f && (f === r.format || SRGB[r.format] === f) ? f : r.format; };
   // a texture in app memory: uploaded again when its bytes changed (no write protection in wasm: a hash)
-  const hashGuest = (a, n) => { g.refresh(); const w = new Uint32Array(g.buf, a >>> 0, n >>> 2); let h = 2166136261; for (let i = 0; i < w.length; i++) h = Math.imul(h ^ w[i], 16777619); return h >>> 0; };
+  const hashGuest = (a, n) => { g.refresh(); const w = new Uint32Array(g.buf, g.gp(a), n >>> 2); let h = 2166136261; for (let i = 0; i < w.length; i++) h = Math.imul(h ^ w[i], 16777619); return h >>> 0; };
   const syncTitleTexture = (r) => {
     if (!r?.app) return;
     const h = hashGuest(r.backing, r.app.size); if (h === r.hash) return;
@@ -222,7 +224,7 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
   };
   function createPSO(at, n) {
     g.refresh();
-    const w = g.u32, h = at >>> 2, id = w[h], rootId = w[h + 1], kind = w[h + 2], ne = w[h + 3];
+    const w = g.u32, h = at / 4, id = w[h], rootId = w[h + 1], kind = w[h + 2], ne = w[h + 3];
     const d = at + 16, dv = new DataView(g.buf), r32 = (o) => dv.getUint32(d + o, true), f32 = (o) => dv.getFloat32(d + o, true);
     const blob = (o) => { const off = Number(dv.getBigUint64(d + o, true)), size = Number(dv.getBigUint64(d + o + 8, true)); return off && size ? g.copy(at + off, size) : null; };
     // a DXIL container is translated; a console one (RDNA2 code) is not: its pipeline draws nothing
@@ -552,7 +554,7 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
       if (staging) {
         await staging.mapAsync(GPUMapMode.READ); stats.readbacks++;
         const src = new Uint8Array(staging.getMappedRange()); g.refresh();
-        for (const [r, a, s, to] of back) if (r.backing) new Uint8Array(g.buf, (r.backing >>> 0) + a, s).set(src.subarray(to, to + s));
+        for (const [r, a, s, to] of back) if (r.backing) new Uint8Array(g.buf, r.backing + a, s).set(src.subarray(to, to + s));
         if (qAt >= 0) {
           const counts = new BigUint64Array(src.buffer.slice(qAt, qAt + 8 * qn));
           for (const [q, keys] of drawQueries) for (const k of keys) sums.set(k, (sums.get(k) ?? 0n) + counts[q]);
@@ -562,7 +564,7 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
       // ResolveQueryData: the sums so far, into the destination's guest memory
       for (const v of resolves) {
         const r = res.get(v.dst); if (!r?.backing) continue; g.refresh();
-        for (let i = 0; i < v.count; i++) { let x = sums.get(`${v.heap}/${v.first + i}`) ?? 0n; if (v.type === 1 && x) x = 1n; g.dv.setBigUint64((r.backing >>> 0) + v.offset + 8 * i, x, true); }
+        for (let i = 0; i < v.count; i++) { let x = sums.get(`${v.heap}/${v.first + i}`) ?? 0n; if (v.type === 1 && x) x = 1n; g.dv.setBigUint64(r.backing + v.offset + 8 * i, x, true); }
       }
       begin();
     };
@@ -749,17 +751,17 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
   // ---- the ring ----
   ring.run(async (op, at, n) => {
     switch (op) {
-    case GPU.R_RESOURCE: createResource(words(g, at, 14)); break;
-    case GPU.R_DESTROY: { const r = res.get(g.u32[at >>> 2]); if (r) { res.delete(r.id); const k = vas.findIndex((e) => e[2] === r); if (k >= 0) vas.splice(k, 1); const gpu = r.gpu; if (!explicit.retire(r)) device.queue.onSubmittedWorkDone().then(() => gpu.destroy()); } break; }
-    case GPU.R_ROOTSIG: { const id = g.u32[at >>> 2], len = g.u32[(at >>> 2) + 1]; rootsigs.set(id, parseRootSignature(g.copy(at + 8, len))); break; }
-    case GPU.R_PSO: createPSO(at, n); { const p = psos.get(g.u32[at >>> 2]); if (p && !rootsigs.get(p.rootId) && p.vsBlob) { p.rootId = -p.id; rootsigs.set(p.rootId, parseRootSignature(p.vsBlob)); } } break;
+    case GPU.R_RESOURCE: createResource(words(g, at, Math.min(n >> 2, 15))); break;
+    case GPU.R_DESTROY: { const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); const k = vas.findIndex((e) => e[2] === r); if (k >= 0) vas.splice(k, 1); const gpu = r.gpu; if (!explicit.retire(r)) device.queue.onSubmittedWorkDone().then(() => gpu.destroy()); } break; }
+    case GPU.R_ROOTSIG: { const id = g.u32[at / 4], len = g.u32[at / 4 + 1]; rootsigs.set(id, parseRootSignature(g.copy(at + 8, len))); break; }
+    case GPU.R_PSO: createPSO(at, n); { const p = psos.get(g.u32[at / 4]); if (p && !rootsigs.get(p.rootId) && p.vsBlob) { p.rootId = -p.id; rootsigs.set(p.rootId, parseRootSignature(p.vsBlob)); } } break;
     case GPU.R_EXECUTE: await execute(at + 4, n - 4); break;
     case GPU.R_SIGNAL: {
-      const fence = g.u32[at >>> 2], v = BigInt(g.u32[(at >>> 2) + 1]) | BigInt(g.u32[(at >>> 2) + 2]) << 32n, wait = pending; pending = [];
+      const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n, wait = pending; pending = [];
       Promise.all([device.queue.onSubmittedWorkDone(), ...wait]).then(() => { g.refresh(); g.dv.setBigUint64(fence + GPU.FENCE_VALUE, v, true); ring.bump(); });
       break;
     }
-    case GPU.R_WAIT: { const fence = g.u32[at >>> 2], v = BigInt(g.u32[(at >>> 2) + 1]) | BigInt(g.u32[(at >>> 2) + 2]) << 32n; while (g.u64(fence + GPU.FENCE_VALUE) < v) await ring.waitEpoch(); break; }
+    case GPU.R_WAIT: { const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n; while (g.u64(fence + GPU.FENCE_VALUE) < v) await ring.waitEpoch(); break; }
     case GPU.R_PRESENT: explicit.flush(); await present(words(g, at, 4)); break;
     case GPU.R_MARK: explicit.flush(); await mark(new TextDecoder().decode(g.copy(at, n)).replace(/\0+$/, '')); break;
     default: if (isExplicit(op)) await explicit.handle(op, at); break;

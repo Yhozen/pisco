@@ -10,6 +10,10 @@
 // A record never wraps: GPU_R_WRAP sends the reader back to the start. Positions are multiples of 4, so a
 // GPU_R_WRAP may start in the ring's last 4 bytes: its second word is then just past the ring, and the ring's
 // memory has GPU_RING_TAIL bytes there for it (the reader reads it there too).
+//
+// Guest addresses are 64 bits where they cross (lo, hi words). A back end reads one as the runtime's GP() does: in a
+// 32-bit memory (wasm32) its low 32 bits name the byte (the console's tags above them are dropped), in a 64-bit one
+// (wasm64, docs/memory.md) all of it. The ring itself and its records may sit anywhere in either.
 #pragma once
 
 #define GPU_RING_BYTES 16777216
@@ -28,7 +32,8 @@
 // ---- ring records ----
 #define GPU_R_WRAP 0
 // id, dimension (0 buffer, 2 tex2d, 3 tex3d, 1 tex1d), format, width lo, width hi, height, depth or array size,
-// mip levels, sample count, flags, heap type, guest backing (0: none), gpu va lo, gpu va hi.
+// mip levels, sample count, flags, heap type, guest backing lo (0: none), gpu va lo, gpu va hi[, guest backing hi:
+// a record of 14 words has 0 there (front ends whose resources never have backing, or are wasm32 only)].
 // A buffer with backing: guest memory holds its bytes (the GPU's copy is uploaded before work reads it and
 // read back after work writes it). A texture with backing: its texels sit in guest memory in the app
 // layout (subresources one after another, as GetCopyableFootprints places them) and the GPU follows them.
@@ -46,9 +51,9 @@
 #define GPU_R_PSO 4
 // queue id, then list words (GPU_L_ ops) up to the record's end
 #define GPU_R_EXECUTE 5
-// fence guest address, value lo, value hi: write it once all work before is done
+// fence guest address lo, value lo, value hi, fence address hi: write it once all work before is done
 #define GPU_R_SIGNAL 6
-// fence guest address, value lo, value hi: later records wait for it
+// fence guest address lo, value lo, value hi, fence address hi: later records wait for it
 #define GPU_R_WAIT 7
 // resource id, frame token lo, token hi, sync interval
 #define GPU_R_PRESENT 8
@@ -113,7 +118,7 @@
 #define GPU_DRAW_INDEXED 1
 #define GPU_DRAW_INDEX32 2
 // A texture's pixels back into guest memory (Direct3D 9's GetRenderTargetData): texture id, mip level, layer,
-// width, height, bytes a row in guest memory, guest address. Everything recorded before it has run when the back
+// width, height, bytes a row in guest memory, guest address lo, hi. Everything recorded before it has run when the back
 // end moves past it, and the bytes are there: the writer waits with rt_gpu_drain. A back end without pixels (null)
 // leaves the bytes as they are.
 #define GPU_R_READ_TEXTURE 18
