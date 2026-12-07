@@ -6,7 +6,7 @@
 # lets one open file draw, so the shell opens it once and every copy inherits
 # it. x86_64-aot is the x86-64 build lifted to wasm by pisco: it runs in the
 # host's wasm engine (kwwasi), which cannot map the framebuffer, so it streams
-# its frames through a pipe to a native copy that only draws (-kwrelay).
+# its frames through a FIFO to a native copy that only draws (-kwrelay).
 #   doom3                       x86_64 aarch64 riscv64 x86_64-aot, demo loop
 #   doom3 -- -timedemo demo1    each runs the demo flat out and prints its fps
 WAD=${WAD:-/wad/freedoom1.wad}
@@ -25,14 +25,18 @@ exec 3<>/dev/fb0 || exit 1
 # at 1,159, as alone.) A timedemo times itself from its first tic, so the head start does not change its fps.
 order=""; for a in $isas; do case $a in *-aot) order="$order $a";; esac; done
 for a in $isas; do case $a in *-aot) ;; *) order="$order $a";; esac; done
-n=0; pids=""; slotof() { i=0; for b in $isas; do [ "$b" = "$1" ] && echo $i && return; i=$((i+1)); done; }
+n=0; pids=""; relays=""; slotof() { i=0; for b in $isas; do [ "$b" = "$1" ] && echo $i && return; i=$((i+1)); done; }
 for a in $order; do
 	n=$(slotof $a)
 	case $a in
 	*-aot)
-		# its messages (fd 2) to the sed below through fd 4; its frames (fd 1) to the relay
-		( doom-$a -kwout - -kwslot $n -kwmapwad -iwad "$WAD" "$@" 2>&4 | /opt/multiisa/aarch64/doom -kwrelay - -kwslot $n -kwfd 3 ) 4>&1 \
-			| sed -n "s/^.*\(timed .*fps)\).*/$a: \1/p" &
+		# its frames through a FIFO to a native copy that draws them and waits for the next writer when
+		# the stream ends (in a forked machine the page starts the pisco copy again into the same FIFO);
+		# its messages (fd 2) to the sed below
+		f=/tmp/doom-slot$n; rm -f $f; mkfifo $f
+		/opt/multiisa/aarch64/doom -kwrelay $f -kwloop -kwslot $n -kwfd 3 &
+		relays="$relays $!"
+		doom-$a -kwout - -kwslot $n -kwmapwad -iwad "$WAD" "$@" 2>&1 >$f | sed -n "s/^.*\(timed .*fps)\).*/$a: \1/p" &
 		sleep 2
 		;;
 	*)
@@ -44,3 +48,4 @@ for a in $order; do
 done
 trap 'kill 0' INT TERM
 wait $pids
+[ -z "$relays" ] || kill $relays 2>/dev/null

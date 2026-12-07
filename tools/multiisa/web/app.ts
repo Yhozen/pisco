@@ -18,6 +18,7 @@ const CMDLINE = "console=hvc0 rdinit=/init";
 // /dev/fb0: four 320x200 slots side by side (doom3), and a row under them for each copy's frame counter.
 const DISPLAY = { width: 1280, height: 208 };
 const SLOTS = ["x86_64", "aarch64", "riscv64", "x86_64-aot"];
+const SHORT = ["x86-64", "AArch64", "RISC-V", "AOT"];
 const ISAS = ["x86_64", "aarch64", "riscv64"] as const;
 const ENGINE: Record<string, string> = { x86_64: "kwemu x86-64 + JIT", aarch64: "kwemu A64 + JIT", riscv64: "kwemu RV64 + JIT", "x86_64-aot": "pisco AOT wasm, via kwwasi" };
 
@@ -267,7 +268,7 @@ async function race() {
 // The copies get the same WAD mounted again (a mount survives a restore with its open files). The pisco copy
 // of Doom does not come along: its program runs in a worker of the original's connection, so in a copy its
 // kwwasi finds no host and that slot stops; the three emulated ones go on in every copy.
-const clones: { k: KernelHandle; ctx: CanvasRenderingContext2D; fps: HTMLElement; last: number; lastT: number }[] = [];
+const clones: { k: KernelHandle; i: number; ctx: CanvasRenderingContext2D; fps: HTMLElement; last: number[]; lastT: number }[] = [];
 function paintClones() {
 	if (!clones.length) return;
 	requestAnimationFrame(paintClones);
@@ -277,12 +278,20 @@ function paintClones() {
 		if (!f || f.width < 1280 || f.height < 201) continue;
 		c.ctx.putImageData(new ImageData(f.data.slice(0, 1280 * 200 * 4), 1280, 200), 0, 0);
 		if (now - c.lastT >= 1000) {
-			const o = 200 * f.width * 4, n = (f.data[o] << 16) | (f.data[o + 1] << 8) | f.data[o + 2];
-			if (c.lastT) c.fps.textContent = `x86-64 ${(((n - c.last) * 1000) / (now - c.lastT)).toFixed(0)} fps`;
+			// every slot's frame counter (row 200), as in the original's panel
+			const n = SLOTS.map((_, s) => { const o = (200 * f.width + s * 320) * 4; return (f.data[o] << 16) | (f.data[o + 1] << 8) | f.data[o + 2]; });
+			if (c.lastT) {
+				const fps = n.map((v, s) => ((v - c.last[s]) * 1000) / (now - c.lastT));
+				c.fps.textContent = fps.map((v, s) => `${SHORT[s]} ${v.toFixed(0)}`).join(" · ") + " fps";
+				fps.forEach((v, s) => { (timings as any)[`fork: copy ${c.i} doom fps ${SLOTS[s]}`] = Number(v.toFixed(1)); });
+			}
 			c.last = n; c.lastT = now;
 		}
 	}
 }
+const AOT_AGAIN = `for p in /proc/[0-9]*; do case "$(tr '\\0' ' ' < $p/cmdline 2>/dev/null)" in *doom.ao[t].wasm*) kill -9 \${p#/proc/};; esac; done
+for f in /tmp/doom-slot*; do [ -p "$f" ] || continue; n=\${f#/tmp/doom-slot}
+setsid doom-x86_64-aot -kwout - -kwslot $n -kwmapwad -iwad /wad/freedoom1.wad </dev/null >$f 2>/dev/null & done; echo restarted`;
 async function fork(n = 2) {
 	if (busy || !vm || !kernelModule) return;
 	lock(true);
@@ -302,12 +311,17 @@ async function fork(n = 2) {
 			...(wadBytes ? { mounts: { "/wad": { fs: { "freedoom1.wad": wadBytes }, readOnly: true } } } : {}) });
 		serveWasiPrograms(k.vsock!, { log: (m: string) => console.log(`[clone ${i + 1}] ${m}`) });
 		const ms = performance.now() - c0;
+		// The pisco copy of Doom ran in a worker of the original's: in this copy it is cut off. Stop
+		// it and start it again here, into the same FIFO, where the copy's native relay is waiting.
+		void k.exec("sh", ["-c", AOT_AGAIN], { timeout: 60000 })
+			.then((r) => console.log(`[clone ${i + 1}] aot again: ${r.exitCode} ${r.stdout}${r.stderr}`))
+			.catch((e) => console.log(`[clone ${i + 1}] aot again: ${e}`));
 		timings[`fork: copy ${i + 1} createKernel (restore) (ms)`] = ms;
 		const div = document.createElement("div");
 		div.className = "clone";
 		div.innerHTML = `<canvas width="1280" height="200"></canvas><div class="lab">copy ${i + 1} · snapshot ${(b - a).toFixed(0)} ms + resume ${ms.toFixed(0)} ms <b class="fps"></b></div>`;
 		box.appendChild(div);
-		clones.push({ k, ctx: div.querySelector("canvas")!.getContext("2d")!, fps: div.querySelector(".fps")!, last: 0, lastT: 0 });
+		clones.push({ k, i: i + 1, ctx: div.querySelector("canvas")!.getContext("2d")!, fps: div.querySelector(".fps")!, last: SLOTS.map(() => 0), lastT: 0 });
 		if (clones.length === 1) requestAnimationFrame(paintClones);
 	}
 	term.write(`\r\x1b[2K\x1b[1;35m▸ ${n} copies running: snapshot ${(b - a).toFixed(0)} ms, resume ${clones.map((_, i) => (timings[`fork: copy ${i + 1} createKernel (restore) (ms)`] as number).toFixed(0)).join(" / ")} ms\x1b[0m`);

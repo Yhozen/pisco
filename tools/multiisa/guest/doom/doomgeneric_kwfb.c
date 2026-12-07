@@ -173,8 +173,12 @@ static int relay(const char *path) {
 	const char *s = opt("-kwslot", "DOOM_SLOT");
 	slot = s ? (uint32_t)atoi(s) : 0;
 	map_fb();
+	// -kwloop (with a FIFO): on end of stream wait for the next writer, so the drawing copy outlives the
+	// streaming one (in a forked machine the pisco copy is started again into the same FIFO).
+	int loop = opt("-kwloop", "DOOM_RELAY_LOOP_UNUSED") != 0;
 	int fd = strcmp(path, "-") ? open(path, O_RDONLY) : 0;
 	if (fd < 0) { perror(path); return 1; }
+again:;
 	static uint32_t pix[DOOMGENERIC_RESX * DOOMGENERIC_RESY];
 	uint32_t n, x0 = slot * DOOMGENERIC_RESX * 4;
 	for (;;) {
@@ -183,16 +187,22 @@ static int relay(const char *path) {
 		int m = 0;
 		char c;
 		while (m < 8) {
-			if (read(fd, &c, 1) != 1) return 0;
+			if (read(fd, &c, 1) != 1) goto eof;
 			m = c == magic[m] ? m + 1 : c == magic[0] ? 1 : 0;
 		}
 		static uint32_t pal[256];
 		static uint8_t idx[DOOMGENERIC_RESX * DOOMGENERIC_RESY];
-		if (readall(fd, &n, 4) || readall(fd, pal, sizeof pal) || readall(fd, idx, sizeof idx)) return 0;
+		if (readall(fd, &n, 4) || readall(fd, pal, sizeof pal) || readall(fd, idx, sizeof idx)) goto eof;
 		for (int i = 0; i < DOOMGENERIC_RESX * DOOMGENERIC_RESY; i++) pix[i] = pal[idx[i]];
 		for (int y = 0; y < DOOMGENERIC_RESY; y++)
 			memcpy(fb + (size_t)y * stride + x0, pix + (size_t)y * DOOMGENERIC_RESX, DOOMGENERIC_RESX * 4);
 		memcpy(fb + (size_t)DOOMGENERIC_RESY * stride + x0, &n, 4);
+	}
+eof:
+	if (loop && fd != 0) {
+		close(fd);
+		fd = open(path, O_RDONLY); // blocks until the next writer opens the FIFO
+		if (fd >= 0) goto again;
 	}
 	return 0;
 }
