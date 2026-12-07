@@ -124,7 +124,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_D3D9_FRAMES` | debug | Direct3D 9's calls of every frame |
 | `SW_D3D9_SHADERS` | debug | each Direct3D 9 shader bytecode's length and hash |
 | `SW_D3D9_STATS` | debug | Direct3D 9's calls between checkpoints |
-| `SW_DATE` | run | the machine: `<seconds since 1970>`, the date its CMOS clock starts at (default 2005-01-01 12:00 UTC) |
+| `SW_DATE` | run | the machine: `<seconds since 1970>`, the date its CMOS clock starts at (default 2005-01-01 12:00 UTC; with `SW_NET`, now) |
 | `SW_DEBUG_READ` | debug | Node: every file read that finds nothing or less than asked |
 | `SW_DISK` | run | the machine: a virtio disk, a file or `<n>M` of zeros |
 | `SW_DISK_KEEP` | run | the machine: `<file>`, the disk read from there and what the guest writes to it written there too (a copy of SW_DISK made the first time; Node) |

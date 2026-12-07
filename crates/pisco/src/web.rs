@@ -116,6 +116,10 @@ pub struct Place { pub blob: PathBuf, pub offset: u64, pub size: u64 }
 /// An image made ready to be served: its drive.json (the bytes), and its files by sha256
 pub struct Served { pub drive_json: Vec<u8>, pub files: HashMap<String, Place> }
 
+/// A file larger than this has its pieces' hashes in drive.json, each piece this long (web/image.mjs's)
+const LARGE_FILE: u64 = 64 << 20;
+const PIECE: usize = 1 << 20;
+
 /// An image's drive.json and the places of its files (every layer blob read and checked against its digest)
 pub fn serve_image(img: &oci::Image) -> R<Served> {
     let cs = CASE_SENSITIVE.contains(&img.config["os"].as_str().unwrap_or(""));
@@ -141,7 +145,10 @@ pub fn serve_image(img: &oci::Image) -> R<Served> {
                 let bytes_of = &data[n.offset as usize..(n.offset + n.size) as usize];
                 let hex = oci::sha256(bytes_of);
                 files.insert(hex.clone(), Place { blob: blob.clone(), offset: n.offset, size: n.size });
-                json!({ "path": path, "type": if cs && n.exec { "x" } else { "f" }, "sha256": hex, "size": n.size, "mtime": n.mtime })
+                let mut v = json!({ "path": path, "type": if cs && n.exec { "x" } else { "f" }, "sha256": hex, "size": n.size, "mtime": n.mtime });
+                // a large file's pieces by their hashes (web/image.mjs LARGE_FILE, PIECE): a host reads it by ranges
+                if n.size > LARGE_FILE { v["pieces"] = json!(bytes_of.chunks(PIECE).map(oci::sha256).collect::<Vec<_>>()); }
+                v
             };
         entries.push((path, v));
     }
@@ -155,9 +162,10 @@ pub fn serve_image(img: &oci::Image) -> R<Served> {
         s.push_str(&match v["type"].as_str().unwrap() {
             "d" => format!("{{\"path\":{},\"type\":\"d\"}}", q(&v["path"])),
             "l" => format!("{{\"path\":{},\"type\":\"l\",\"target\":{}}}", q(&v["path"]), q(&v["target"])),
-            // (mtime only when the file has one: a zip's)
-            t => format!("{{\"path\":{},\"type\":\"{t}\",\"sha256\":{},\"size\":{}{}}}", q(&v["path"]), q(&v["sha256"]), v["size"],
-                if v["mtime"] != 0 { format!(",\"mtime\":{}", v["mtime"]) } else { String::new() }),
+            // (mtime only when the file has one: a zip's; pieces only for a large file)
+            t => format!("{{\"path\":{},\"type\":\"{t}\",\"sha256\":{},\"size\":{}{}{}}}", q(&v["path"]), q(&v["sha256"]), v["size"],
+                if v["mtime"] != 0 { format!(",\"mtime\":{}", v["mtime"]) } else { String::new() },
+                if v.get("pieces").is_some() { format!(",\"pieces\":{}", v["pieces"]) } else { String::new() }),
         });
     }
     s.push_str("]}");

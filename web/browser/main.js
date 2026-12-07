@@ -25,6 +25,8 @@ import { fetchImage, Drive, driveName } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
 import { memoryImport, appMemory, checkMemory } from '../memory64.mjs';
 import { startVideo as mediaVideo, startAudio as mediaAudio } from './media.js';
+import { startNetRing } from '../net-ring.mjs';
+import { wsBackend } from '../net-ws.mjs';
 const q = new URLSearchParams(location.search);
 const status = document.getElementById('status'), out = document.getElementById('out'), canvas = document.getElementById('screen');
 // the workers' messages to this page: on a channel of its own (two players on one origin do not hear each other)
@@ -361,6 +363,7 @@ function screenSize(width, height) {
 }
 // a line printed: kept for a crash's report; a program's first line is its first frame
 function printed(l) { player.recent.push(l); if (player.recent.length > 40) player.recent.shift(); if (!drawn && l.trim() && player.state === 'starting') firstFrame({ line: l }); }
+let netRing = null;   // (the machine's network: web/net-ring.mjs)
 let drawn = false;   // (an app that draws, web/image.mjs's settings: its first frame is its first picture, not a line)
 function report(code, why) {
   return [`pisco ${version || '(a development page)'}: ${q.get('app') || q.get('image') || q.get('wasm') || ''} stopped${code !== undefined ? `, exit ${code}` : ''}${why ? `: ${why}` : ''}`,
@@ -445,6 +448,9 @@ bus.onmessage = (e) => {
     });
   }
   if (m.audio !== undefined) startAudio(m.audio);
+  // a machine's network (SW_NET=1): its stack here, its connections through the server's relay (web/net-ws.mjs)
+  if (m.net !== undefined) netRing = startNetRing(memory, m.net, { backend: wsBackend(new URL('/', location.href).href), log: q.get('SW_TRACE') ? log : null });
+  if (m.frame !== undefined) netRing?.send(m.frame);
   if (m.media?.video) (videoDecoders ??= mediaVideo(memory, { log }))(m.media.video);   // the Android runtime's (web/browser/media.js)
   if (m.media?.audio) (audioDecoders ??= mediaAudio(memory, { log }))(m.media.audio);
   if (m.save !== undefined || m.remove !== undefined) persist(m);
@@ -579,6 +585,10 @@ async function run(image) {
   status.textContent = 'running';
   ctl = new Int32Array(new SharedArrayBuffer(16 * POOL));
   const env = { ...(image ? image.settings.env : {}) }; for (const [k, v] of q) if (k.startsWith('SW_')) env[k] = k === 'SW_REGISTRY' && env[k] ? `${env[k]}\n${v}` : v;
+  // a network only to an app that asks for one (docs/spec/image.md#the-config, permissions), as Node's host gives it
+  if (image && env.SW_NET && env.SW_NET !== '0' && !image.config.permissions?.network) { log(`pisco: ${image.config.name} does not ask for a network ([permissions] network in its recipe): SW_NET not given`); delete env.SW_NET; }
+  // a machine with a network starts its clock at today's date (a certificate, a service, checks it), not 2005's
+  if (env.SW_NET && env.SW_NET !== '0' && env.SW_DATE === undefined) env.SW_DATE = String(Math.floor(Date.now() / 1000));
   if (q.get('trace')) env.SW_TRACE = q.get('trace');
   // a Linux app: the page is its terminal, as wide as the text area (&SW_TTY=0: its output is a pipe instead)
   if (image && !image.settings.draws) document.body.classList.add('text');

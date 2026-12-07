@@ -89,6 +89,20 @@ function run(d, stateLib = null) {
     }
     return files.get(name);
   };
+  // piece i of a large file (drive.json's `pieces`, docs/spec/image.md#an-image-over-http) by a Range request, checked
+  // against its hash; the last few kept (the guest reads a disk 64 KB at a time, so 16 times from each piece)
+  const PIECE = 1 << 20, pieces = new Map();
+  const piece = (u, i, hashes, size) => {
+    const key = `${u} ${i}`; if (pieces.has(key)) return pieces.get(key);
+    const a = i * PIECE, b = Math.min(size, a + PIECE) - 1;
+    const x = new XMLHttpRequest(); x.open('GET', u, false); x.responseType = 'arraybuffer'; x.setRequestHeader('Range', `bytes=${a}-${b}`); x.send();
+    let data = x.status === 206 ? new Uint8Array(x.response) : x.status === 200 ? new Uint8Array(x.response).slice(a, b + 1) : null;
+    if (data) bus.postMessage({ fetched: data.length });
+    if (data && sha256(data) !== hashes[i]) { bus.postMessage({ out: `pisco: ${u}: its piece ${i} does not have its sha256: not read\n` }); data = null; }
+    if (!data) return null;
+    pieces.set(key, data); if (pieces.size > 8) pieces.delete(pieces.keys().next().value);
+    return data;
+  };
   // a file's size or kind, or a folder's listing, asked once: the server's files never change while the app runs (its
   // writes stay in rt/vfs.c's overlay), and each request blocks the app's thread for a round trip (Tag reopens its
   // textures dozens of times a second: uncached, its thread spent most of its time waiting here)
@@ -117,6 +131,17 @@ function run(d, stateLib = null) {
     adec_close: (id) => bus.postMessage({ media: { audio: { close: { id } } } }),
     read_file: (name, nlen, off, len, dst) => {
       const n = text(name, nlen), o = Number(off), l = Number(len);
+      // a large file on a drive.json drive: the pieces that hold the bytes asked for, each checked against its hash
+      const ps = driveIndex && !files.has(n) ? indexed().pieces(driveName(n, folder)) : null;
+      if (ps) {
+        const p = driveName(n, folder), size = indexed().stat(p), end = Math.min(o + l, size); let k = 0;
+        for (let at = o; at < end;) {
+          const b = piece(filesUrl + indexed().sha256(p), Math.floor(at / PIECE), ps, size); if (!b) return k;
+          const from = at % PIECE, m = Math.min(b.length - from, end - at); if (m <= 0) break;
+          u8().set(b.subarray(from, from + m), Number(dst) + k); k += m; at += m;
+        }
+        return k;
+      }
       // a large file (a machine's disk, read 64 KB at a time as the guest uses it): only the bytes asked for, by a
       // Range request, not the whole file
       if (!driveIndex && !files.has(n) && +(ask(n, 'stat') ?? 0) > LARGE) {
@@ -196,9 +221,10 @@ function run(d, stateLib = null) {
     });
     // &state= (main.js, web/browser/state.js): this machine's snapshots taken here, and one put back before it goes on
     if (stateLib) machineState = stateLib.workerState({ memory, state: d.state, post: (m, t) => postMessage(m, t), exports: () => instance.exports, lifted: () => [...tried].some((s) => lifted.has(s)) });
-    // (a network needs a host that terminates its frames: Node only for now, web/net-node.mjs)
-    host.net_open = () => bus.postMessage({ out: 'pisco: no network in the page yet (SW_NET is for Node)\n' });
-    host.net_send = () => {};
+    // a machine's network (SW_NET=1): its frames to the page's thread, whose stack makes its connections through the
+    // server's relay (web/net-ws.mjs), as Node's does with its sockets
+    host.net_open = (ring) => bus.postMessage({ net: ring >>> 0 });
+    host.net_send = (frame, n) => { const b = new Uint8Array(memory.buffer, frame >>> 0, n >>> 0).slice(); bus.postMessage({ frame: b }, [b.buffer]); };
     // a snapshot (rt/microvm-x64/snapshot.c) needs a state file: &state= (above). A 9P share (p9.c) is Node's only
     // (web/state-node.mjs). The machine asks for a snapshot only when the host does, and has a 9P device only with
     // SW_9P; that device's every message is answered Rlerror (EOPNOTSUPP): size[4] type 7 tag[2] errno[4]
