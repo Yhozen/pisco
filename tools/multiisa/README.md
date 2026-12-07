@@ -42,6 +42,14 @@ What the page does:
   `coremark-aarch64-aot`, `coremark-riscv64-aot`, `doom-*-aot`); the
   guest's binfmt_misc hands them to kwwasi, which runs them on the host's wasm engine (a worker of the
   page), their files read from the guest's file system.
+- **Transparent AOT at `execve`**: the guest kernel's kwaot binfmt (unkernel patch 8) runs an x86-64,
+  AArch64 or RISC-V 64 ELF whose translation is in `/var/cache/kwaot<real path>@<size>.wasm` through a
+  30 KB helper (`guest/kwaot/kwaot.c`: sets `SW_EXE` for pisco's runtime, then execs the module, which
+  binfmt_misc hands to kwwasi). So the plain names, `coremark-aarch64` or `doom-riscv64`, run their wasm
+  translation (pisco, a2c or rv2c output) when the cache has one and kwemu's JIT otherwise; a name
+  ending in `-jit` (`coremark-aarch64-jit`) or `kwaot.enable=0` (`/sys/module/kwaot/parameters/enable`)
+  keeps kwemu. The size in the key keeps a stale translation from running for a replaced binary. The
+  page's demo and the film run the same `coremark-<isa>` with kwaot on and off.
 - **Cross-ISA pipes and files**: `seq 3 | isa-x86_64 filter | isa-aarch64 filter | isa-riscv64 filter`,
   a file written by a riscv64 program read by an x86-64 one, `file` (itself a riscv64 binary) naming
   every ISA and the wasm module, `uname -m` and `/proc/cpuinfo` as each ISA's task sees them.
@@ -73,6 +81,14 @@ work; `git am` checked on a clean 4cffbba; they applied unchanged from the earli
    (`exec.jitOp`) through the kernel's function table. The old riscv64 self-check guests (fptest,
    isatest, atomics, jalrtest, zbtest, bktest, rvatest, aestest, zfatest; millions of checks) pass
    with 0 failures under it; unkernel's kwtest still passes.
+6. (`0006`) the riscv64 JIT calls the interpreter's op for what it does not compile; (`0007`)
+   `decodeSnapshot(bytes, {forRestore: true})` leaves the memory image in place for a restore.
+7. Kernel patch `wasm-run-cached-ahead-of-time-translations-of-ELF-pr.patch` (`0008`):
+   `arch/wasm/kernel/kwaot.c`, a binfmt inserted ahead of the ELF loader (see *Transparent AOT* above). It
+   only rewrites argv and switches the interpreter, like binfmt_script; the translation itself runs as
+   before through binfmt_misc and kwwasi. Cost per exec of a program without a translation (one
+   `kern_path` lookup): 100 execs of `isa-x86_64` took 0.05–0.10 s with it on, 0.05–0.06 s off (busybox
+   `time`, 10 ms resolution: within noise).
 
 pisco (this folder): guest programs (`guest/`), the initramfs (`mkinitrd.sh`), the Node snapshot and
 timing script (`snapshot.mjs`), host reference measurements (`measure-host.sh`), the page (`web/`), a
@@ -158,7 +174,7 @@ node tools/multiisa/web/serve.mjs /path/to/work/site 8765
 #   ?cold=1 cold boot, ?auto=demo|bench|doom|race|fork|film runs a script, ?jit=0 interpreters only, ?again=N N more (warm) restores, ?snap=gz
 NODE_MODULES=/path/to/work/node_modules node tools/multiisa/web/run-chrome.mjs \
   "http://127.0.0.1:8765/?auto=demo" out demo --video                     # screenshots, timings JSON, webm
-# the film (media/demo.mp4, 40 s, recorded 05:13 with six Dooms): ?auto=film&again=3, then
+# the film (media/demo.mp4, 51 s, recorded 11:24 Dec 7 with six Dooms and transparent AOT): ?auto=film&again=3, then
 #   ffmpeg -i out/film.webm -c:v libx264 -preset slow -crf 23 -pix_fmt yuv420p -movflags +faststart demo.mp4
 NODE_MODULES=/path/to/work/node_modules node tools/multiisa/web/timings.mjs \
   http://127.0.0.1:8765/ out/startup 7                                     # min/median/max of N fresh launches
@@ -171,6 +187,21 @@ Steps can be run alone (`build.sh WORK site`).
 
 Note: at ~02:07 -03 the box was restarted on a host that runs native CoreMark ~7 % slower (28,827 vs
 31,027 it/s at 200k iterations); rows measured after that say so. Ratios are from interleaved runs.
+
+Transparent AOT (kwaot), Dec 7 11:1x–11:2x: the same command name with `kwaot.enable` 1 and 0. In the
+guest under Node (harness: restore, `sh -c`), CoreMark 2,000 iterations / 30,000 iterations, and the Doom
+timedemo by its plain name:
+
+| | x86_64 | aarch64 | riscv64 |
+|---|---|---|---|
+| `coremark-<isa>`, kwaot on (pisco / a2c / rv2c wasm), 2k it | 11,560 it/s | 11,363 | 9,756 |
+| `coremark-<isa>`, kwaot off (kwemu JIT), 2k it | 1,316 | 2,190 | 2,433 |
+| `coremark-<isa>`, kwaot on, 30k it (crcfinal 0x5275 in each) | 15,228 | 16,199 | 13,692 |
+| `doom-<isa> -timedemo demo1`, kwaot on (7156 frames, fnv1a 3ac75f8d in each) | 916 fps | 973 | 1,000 |
+| in Chrome, the page's demo step (2k it): on / off | 13,513 / 1,133 | 15,037 / 1,857 | 12,658 / 2,042 |
+
+The translated run through kwaot costs the same as the explicit `-aot` name (100 runs of a 1-iteration
+CoreMark: 0.29 s vs 0.31–0.46 s).
 
 Start-up, `web/timings.mjs`, 7 fresh headless Chrome launches per mode against the local server
 (`cache-control: no-store`), with the five-slot initramfs, min / median / max in ms:
@@ -373,13 +404,14 @@ a sum over 1..200000: riscv64 1.0 ms, aarch64 27.1 ms, x86_64 615.7 ms.
 | sum(1..200000) loop | riscv64 1.0 ms, aarch64 27.1 ms, x86_64 615.7 ms (their program and compiler flags are not shown) | `isa sum` (guest/isa.c: a plain loop, -O2, kept from being folded), Chrome, 02:43: riscv64 1.01 ms, aarch64 10.7 ms, x86_64 9.5 ms on the first run (JIT compile included); 0.12 / 0.11 / 0.31 ms on the second (JIT cache). Node, interpreter only (jit: false): 1.7 / 2.2 / 5.7–6.3 ms. Native x86_64 on this host: 0.05 ms |
 | speed across ISAs | x86_64 ~600x slower than riscv64 on a small loop | CoreMark JIT 1.8–4.0k it/s on all three; AOT 15.6–19k it/s on all three (52–64 % of native) |
 | programs | small test programs | busybox, file, CoreMark, Doom on six engines at once (three ISAs × JIT and AOT), cross-ISA pipes and files; the race of the six timedemos, 05:11: AOT riscv64 1,004, x86-64 981, aarch64 965 fps, JIT 114 / 109 / 94 |
-| more | – | fork of the running machine into two more kernels (snapshot 55–77 ms) with all six Dooms going on; differential checks (CRCs, Doom's last-picture hash) against native and qemu-user, and a2c checked instruction by instruction against Unicorn |
+| more | – | the kernel picks AOT or JIT at `execve` (kwaot: `coremark-aarch64` runs a2c's wasm when cached, kwemu otherwise); fork of the running machine into two more kernels (snapshot 55–77 ms) with all six Dooms going on; differential checks (CRCs, Doom's last-picture hash) against native and qemu-user, and a2c checked instruction by instruction against Unicorn |
 
 Where the video is ahead: its boot number is lower than our first restore (our warm restore, median 30.0
 ms and best 22.5, is in the same range as its 28.7) and much lower than our cold boot
 (a restore here spends ~25 ms instantiating the kernel and copying its 22.9 MiB, then ~10 ms from Enter to
 the prompt in Chrome), and it is one wasm kernel image with its CPUs inside, while here the AOT
-programs run as separate wasm modules beside the guest.
+programs run as separate wasm modules beside the guest (the guest kernel now picks them at `execve`, but
+they still execute in host workers, their system calls proxied by kwwasi in the guest).
 
 ## Licences
 

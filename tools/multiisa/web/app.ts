@@ -195,7 +195,7 @@ function lock(on: boolean) { busy = on; for (const b of document.querySelectorAl
 // in the JIT's cache.
 const SUM = "for a in riscv64 aarch64 x86_64; do isa-$a sum; isa-$a sum; done";
 // The same command, coremark-<isa>, with the guest kernel's kwaot binfmt on (the translation) and off (kwemu).
-const KWAOT = "for e in 1 0; do echo $e > /sys/module/kwaot/parameters/enable; for a in x86_64 aarch64 riscv64; do printf 'kwaot.enable=%s coremark-%-8s ' $e $a; coremark-$a 0x0 0x0 0x66 2000 | sed -n 's/^Iterations.Sec *: \\([0-9]*\\).*/\\1 it\\/s/p'; done; done; echo 1 > /sys/module/kwaot/parameters/enable";
+const kwaot = (n: number) => "for e in 1 0; do echo $e > /sys/module/kwaot/parameters/enable; for a in x86_64 aarch64 riscv64; do printf 'kwaot.enable=%s coremark-%-8s ' $e $a; coremark-$a 0x0 0x0 0x66 " + n + " | sed -n 's/^Iterations.Sec *: \\([0-9]*\\).*/\\1 it\\/s/p'; done; done; echo 1 > /sys/module/kwaot/parameters/enable";
 function sumTimings(out: string, how: string) {
 	const seen: Record<string, number> = {};
 	for (const m of out.matchAll(/^(\S+)\s+\(uname -m \S+\) sum\(1\.\.(\d+)\) = \d+ in ([\d.]+) ms/gm)) {
@@ -221,7 +221,7 @@ async function demo() {
 	await type("bb-x86_64 seq 50000 | bb-riscv64 sha256sum");
 	await narrate("the kernel picks the engine at execve: an ELF with a translation in /var/cache/kwaot runs it (wasm, through kwwasi), any other on kwemu's JIT");
 	await type("find /var/cache/kwaot -name '*.wasm'");
-	await type(KWAOT);
+	await type(kwaot(2000));
 	await narrate("CoreMark in each ISA, then the x86-64 build lifted by pisco, the riscv64 one by rv2c and the aarch64 one by a2c (wasm, run through kwwasi)");
 	benchRows(await type("bench 1000"));
 	timings["demo done"] = performance.now();
@@ -454,6 +454,8 @@ async function film() {
 	await narrate(t ? `restored from a snapshot: shell prompt ${t.toFixed(0)} ms after the restore started${warmRuns.length ? `; ${warmRuns.length} more restores in this tab: ${warmRuns.map((r) => r.toFixed(0)).join(" / ")} ms` : ""}` : "booted");
 	await type("seq 3 | isa-x86_64 filter | isa-aarch64 filter | isa-riscv64 filter");
 	sumTimings(await type(SUM), "film");
+	await narrate("the same name, coremark-<isa>: the kernel runs its wasm translation when it has one, kwemu otherwise");
+	await type(kwaot(1000));
 	lock(false);
 	await doom();
 	await sleep(5000);

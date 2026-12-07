@@ -1,0 +1,241 @@
+From 55b3c85573fb32ede3b24ca9b6a82a135cffcf3e Mon Sep 17 00:00:00 2001
+From: Gabriel Perez <gabriel@garox.org>
+Date: Mon, 7 Dec 2026 11:06:40 -0300
+Subject: [PATCH 8/8] kernel: kwaot, run cached ahead-of-time translations of
+ ELF programs
+
+New patch: arch/wasm/kernel/kwaot.c, a binfmt ahead of the ELF loader. An
+x86-64, AArch64 or RISC-V 64 ELF with a translation in
+/var/cache/kwaot<real path>@<size>.wasm runs through /usr/lib/kw/kwaot
+(user space, which execs the module through binfmt_misc and kwwasi);
+everything else, names ending in -jit, and kwaot.enable=0 keep kwemu.
+(The riscv64 patch is re-exported with refreshed hunk offsets only.)
+---
+ kernel/patches/linux/series                   |   1 +
+ ...ahead-of-time-translations-of-ELF-pr.patch | 146 ++++++++++++++++++
+ ...4-user-space-beside-arm64-and-x86-64.patch |  12 +-
+ 3 files changed, 153 insertions(+), 6 deletions(-)
+ create mode 100644 kernel/patches/linux/wasm-run-cached-ahead-of-time-translations-of-ELF-pr.patch
+
+diff --git a/kernel/patches/linux/series b/kernel/patches/linux/series
+index d352cd5..cc89da4 100644
+--- a/kernel/patches/linux/series
++++ b/kernel/patches/linux/series
+@@ -44,3 +44,4 @@ wasm-kwbt-a-Bluetooth-HCI-transport-to-the-JavaScrip.patch
+ wasm-kwusb-a-USB-host-controller-served-by-the-JavaS.patch
+ wasm-add-kw_defconfig.patch
+ wasm-run-riscv64-user-space-beside-arm64-and-x86-64.patch
++wasm-run-cached-ahead-of-time-translations-of-ELF-pr.patch
+diff --git a/kernel/patches/linux/wasm-run-cached-ahead-of-time-translations-of-ELF-pr.patch b/kernel/patches/linux/wasm-run-cached-ahead-of-time-translations-of-ELF-pr.patch
+new file mode 100644
+index 0000000..77a427a
+--- /dev/null
++++ b/kernel/patches/linux/wasm-run-cached-ahead-of-time-translations-of-ELF-pr.patch
+@@ -0,0 +1,146 @@
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: Gabriel Perez <gabriel@garox.org>
++Date: Mon, 7 Dec 2026 11:06:30 -0300
++Subject: [PATCH] wasm: run cached ahead-of-time translations of ELF programs
++ (kwaot)
++
++At execve of an x86-64, AArch64 or RISC-V 64 ELF with a translation in
++/var/cache/kwaot<real path>@<size>.wasm, run /usr/lib/kw/kwaot ELF MODULE
++ARGV0 [ARG...] instead, a user space helper that execs the module
++(binfmt_misc hands it to kwwasi). Programs without one, programs run by a
++name ending in -jit, and all programs with kwaot.enable=0 run on kwemu as
++before.
++---
++ arch/wasm/kernel/Makefile |   1 +
++ arch/wasm/kernel/kwaot.c  | 112 ++++++++++++++++++++++++++++++++++++++
++ 2 files changed, 113 insertions(+)
++ create mode 100644 arch/wasm/kernel/kwaot.c
++
++diff --git a/arch/wasm/kernel/Makefile b/arch/wasm/kernel/Makefile
++--- a/arch/wasm/kernel/Makefile
+++++ b/arch/wasm/kernel/Makefile
++@@ -6,6 +6,7 @@ obj-y += cpu.o
++ obj-y += entry.o
++ obj-y += head.o
++ obj-y += irq.o
+++obj-y += kwaot.o
++ obj-y += irqflags.o
++ obj-$(CONFIG_KW_PARK) += park.o
++ obj-y += process.o
++diff --git a/arch/wasm/kernel/kwaot.c b/arch/wasm/kernel/kwaot.c
++new file mode 100644
++--- /dev/null
+++++ b/arch/wasm/kernel/kwaot.c
++@@ -0,0 +1,112 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * kwaot: run an ELF program translated ahead of time to wasm when there is
+++ * a translation of it in the guest's cache, instead of emulating it.
+++ *
+++ * At execve of an x86-64, AArch64 or RISC-V 64 ELF, look for
+++ *
+++ *   /var/cache/kwaot<real path of the ELF>@<its size>.wasm
+++ *
+++ * (the size keeps a stale translation from running when the file was
+++ * replaced). When there is one, the program becomes
+++ *
+++ *   /usr/lib/kw/kwaot ELF MODULE ARGV0 [ARG...]
+++ *
+++ * a small helper that sets SW_EXE=ELF (pisco's runtime reads the program's
+++ * segments from it) and execs MODULE with ARGV0 and the arguments, which
+++ * binfmt_misc hands to kwwasi: the translated program runs on the host's
+++ * wasm engine as this process. Without a translation (or with
+++ * /sys/module/kwaot/parameters/enable = 0) the ELF loader runs it on kwemu
+++ * as before. So does a program executed by a name ending in "-jit" (such
+++ * as a /usr/bin/doom-x86_64-jit link to the ELF), for comparisons and for
+++ * programs that need what the translations lack (mmap of /dev/fb0).
+++ */
+++#include <linux/binfmts.h>
+++#include <linux/elf.h>
+++#include <linux/err.h>
+++#include <linux/fs.h>
+++#include <linux/init.h>
+++#include <linux/moduleparam.h>
+++#include <linux/namei.h>
+++#include <linux/slab.h>
+++#include <linux/string.h>
+++
+++#define KWAOT_DIR "/var/cache/kwaot"
+++#define KWAOT_HELPER "/usr/lib/kw/kwaot"
+++
+++static bool enable = true;
+++module_param(enable, bool, 0644);
+++MODULE_PARM_DESC(enable, "run cached ahead-of-time translations of ELF programs (default: yes)");
+++
+++static int load_kwaot(struct linux_binprm *bprm)
+++{
+++	const struct elf64_hdr *eh = (const void *)bprm->buf;
+++	struct file *file;
+++	struct path p;
+++	char *buf, *elf, *mod;
+++	int ret = -ENOEXEC;
+++
+++	size_t n;
+++
+++	if (!READ_ONCE(enable) || bprm->interpreter)
+++		return -ENOEXEC;
+++	n = strlen(bprm->filename);
+++	if (n >= 4 && !strcmp(bprm->filename + n - 4, "-jit"))
+++		return -ENOEXEC;
+++	if (memcmp(eh->e_ident, ELFMAG, SELFMAG) || eh->e_ident[EI_CLASS] != ELFCLASS64 ||
+++	    eh->e_type != ET_EXEC && eh->e_type != ET_DYN)
+++		return -ENOEXEC;
+++	if (eh->e_machine != EM_X86_64 && eh->e_machine != EM_AARCH64 && eh->e_machine != EM_RISCV)
+++		return -ENOEXEC;
+++	buf = kmalloc(2 * PATH_MAX, GFP_KERNEL);
+++	if (!buf)
+++		return -ENOMEM;
+++	elf = d_path(&bprm->file->f_path, buf, PATH_MAX);
+++	if (IS_ERR(elf))
+++		goto out;
+++	mod = buf + PATH_MAX;
+++	if (snprintf(mod, PATH_MAX, KWAOT_DIR "%s@%lld.wasm", elf,
+++		     (long long)i_size_read(file_inode(bprm->file))) >= PATH_MAX)
+++		goto out;
+++	if (kern_path(mod, LOOKUP_FOLLOW, &p))
+++		goto out;
+++	path_put(&p);
+++	/* argv[0] stays; in front of it (pushed in reverse): helper, ELF, module */
+++	ret = copy_string_kernel(mod, bprm);
+++	if (ret < 0)
+++		goto out;
+++	bprm->argc++;
+++	ret = copy_string_kernel(elf, bprm);
+++	if (ret < 0)
+++		goto out;
+++	bprm->argc++;
+++	ret = copy_string_kernel(KWAOT_HELPER, bprm);
+++	if (ret < 0)
+++		goto out;
+++	bprm->argc++;
+++	ret = bprm_change_interp(KWAOT_HELPER, bprm);
+++	if (ret < 0)
+++		goto out;
+++	file = open_exec(KWAOT_HELPER);
+++	if (IS_ERR(file)) {
+++		ret = PTR_ERR(file);
+++		goto out;
+++	}
+++	bprm->interpreter = file;
+++	ret = 0;
+++out:
+++	kfree(buf);
+++	return ret;
+++}
+++
+++static struct linux_binfmt kwaot_format = {
+++	.module = THIS_MODULE,
+++	.load_binary = load_kwaot,
+++};
+++
+++static int __init kwaot_init(void)
+++{
+++	insert_binfmt(&kwaot_format); /* ahead of the ELF loader */
+++	return 0;
+++}
+++core_initcall(kwaot_init);
+diff --git a/kernel/patches/linux/wasm-run-riscv64-user-space-beside-arm64-and-x86-64.patch b/kernel/patches/linux/wasm-run-riscv64-user-space-beside-arm64-and-x86-64.patch
+index 962ce3e..9355e80 100644
+--- a/kernel/patches/linux/wasm-run-riscv64-user-space-beside-arm64-and-x86-64.patch
++++ b/kernel/patches/linux/wasm-run-riscv64-user-space-beside-arm64-and-x86-64.patch
+@@ -131,7 +131,7 @@ diff --git a/arch/wasm/include/asm/elf.h b/arch/wasm/include/asm/elf.h
+ diff --git a/arch/wasm/include/asm/kw_emu.h b/arch/wasm/include/asm/kw_emu.h
+ --- a/arch/wasm/include/asm/kw_emu.h
+ +++ b/arch/wasm/include/asm/kw_emu.h
+-@@ -347,6 +347,25 @@ uint64_t kw_x64_load_segment(struct kw_x64_regs *regs, uint32_t segment, uint32_
++@@ -348,6 +348,25 @@ uint64_t kw_x64_load_segment(struct kw_x64_regs *regs, uint32_t segment, uint32_
+  uint64_t kw_x64_isa_supported(void);
+  uint64_t kw_x64_set_isa(struct kw_cpu *cpu, uint64_t isa);
+  
+@@ -338,7 +338,7 @@ diff --git a/arch/wasm/include/asm/syscall.h b/arch/wasm/include/asm/syscall.h
+ diff --git a/arch/wasm/include/asm/thread_info.h b/arch/wasm/include/asm/thread_info.h
+ --- a/arch/wasm/include/asm/thread_info.h
+ +++ b/arch/wasm/include/asm/thread_info.h
+-@@ -52,5 +52,8 @@ struct thread_info {
++@@ -55,5 +55,8 @@ void arch_setup_new_exec(void);
+  /* CONFIG_WASM_X86: the task runs x86-64 code (set at exec, asm/elf.h) */
+  #define TIF_X86			19
+  #define _TIF_X86		(1 << TIF_X86)
+@@ -409,7 +409,7 @@ diff --git a/arch/wasm/kernel/kwemu_stub.c b/arch/wasm/kernel/kwemu_stub.c
+ diff --git a/arch/wasm/kernel/process.c b/arch/wasm/kernel/process.c
+ --- a/arch/wasm/kernel/process.c
+ +++ b/arch/wasm/kernel/process.c
+-@@ -27,6 +27,7 @@
++@@ -29,6 +29,7 @@
+  #include <asm/park.h>
+  #include <asm/wasm.h>
+  #include <asm/x86.h>
+@@ -417,7 +417,7 @@ diff --git a/arch/wasm/kernel/process.c b/arch/wasm/kernel/process.c
+  
+  #ifdef CONFIG_SMP
+  /*
+-@@ -440,6 +441,16 @@ int copy_thread(struct task_struct *p, const struct kernel_clone_args *args)
++@@ -442,6 +443,16 @@ int copy_thread(struct task_struct *p, const struct kernel_clone_args *args)
+  			x86_copy_thread(childregs, args);
+  			goto user_done;
+  		}
+@@ -434,7 +434,7 @@ diff --git a/arch/wasm/kernel/process.c b/arch/wasm/kernel/process.c
+  #endif
+  		childregs->user.x[0] = 0; /* child returns 0 */
+  		if (args->stack)
+-@@ -488,6 +499,16 @@ void start_thread(struct pt_regs *regs, unsigned long pc, unsigned long sp)
++@@ -517,6 +528,16 @@ void start_thread(struct pt_regs *regs, unsigned long pc, unsigned long sp)
+  		x86_start_thread(regs, pc, sp);
+  		return;
+  	}
+@@ -451,7 +451,7 @@ diff --git a/arch/wasm/kernel/process.c b/arch/wasm/kernel/process.c
+  	regs->isa = PT_ISA_ARM64;
+  #endif
+  	memset(&regs->user, 0, sizeof(regs->user));
+-@@ -506,6 +527,12 @@ void show_regs(struct pt_regs *regs)
++@@ -535,6 +556,12 @@ void show_regs(struct pt_regs *regs)
+  		x86_show_regs(regs);
+  		return;
+  	}
+-- 
+2.47.3
+
