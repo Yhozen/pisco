@@ -163,6 +163,9 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   FMOD Studio and miniaudio, which ezEngine's samples play through. `fixtures/wasapi` (two tones, polled and
   event-driven) prints Wine's 73 lines in Node, strict, on the virtual and the host's clock, and its sound is the
   same samples on every run (`tests/run.sh wasapi`).
+- **Memory past 4 GiB** ([memory.md](memory.md#memory-past-4-gib-mem0-2026-12-06)): a 64-bit app can be built as
+  wasm64 (`WIDTH=wasm64`); `fixtures/memory64` checks up to 12 GiB in Node and prints what it prints under Wine
+  (MEM0). Next: the same in Chrome (MEM1), `VirtualAlloc`'s reserve and decommit (MEM2).
 
 ## Windows x86
 

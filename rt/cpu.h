@@ -346,6 +346,11 @@ static inline u8 fpred(u8 p, double a, double b) { switch (p & 7) { case 0: retu
 #define ATOM32(a) ((u32 *)GP(a))
 #define ATOM64(a) ((u64 *)GP(a))
 #endif
+// cmpxchg16b: wasm has no 16-byte atomic, so one of 64 spin locks, picked by the 16-byte line, makes it atomic against
+// every other cmpxchg16b of that line (rt/core.c has the locks)
+extern u32 rt_x16_locks[64];
+#define X16_LOCK(a) do { u32 *l_ = &rt_x16_locks[((a) >> 4) & 63]; while (__atomic_exchange_n(l_, 1, __ATOMIC_ACQUIRE)) {} } while (0)
+#define X16_UNLOCK(a) __atomic_store_n(&rt_x16_locks[((a) >> 4) & 63], 0, __ATOMIC_RELEASE)
 #ifdef GUEST_DOS
 // a DOS program has one thread, and its `xchg` with memory may be unaligned (a wasm atomic may not): plain accesses
 #define __atomic_exchange_n(p, v, o) ({ __typeof__(p) p_ = (p); __typeof__(*p_) o_ = *p_; *p_ = (v); o_; })
