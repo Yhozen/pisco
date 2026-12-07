@@ -28,7 +28,7 @@ exec 3<>/dev/fb0 || exit 1
 # at 1,159, as alone.) A timedemo times itself from its first tic, so the head start does not change its fps.
 order=""; for a in $isas; do case $a in *-aot) order="$order $a";; esac; done
 for a in $isas; do case $a in *-aot) ;; *) order="$order $a";; esac; done
-n=0; pids=""; relays=""; slotof() { i=0; for b in $isas; do [ "$b" = "$1" ] && echo $i && return; i=$((i+1)); done; }
+n=0; pids=""; relays=""; aot=0; slotof() { i=0; for b in $isas; do [ "$b" = "$1" ] && echo $i && return; i=$((i+1)); done; }
 for a in $order; do
 	n=$(slotof $a)
 	case $a in
@@ -40,9 +40,14 @@ for a in $order; do
 		/opt/multiisa/aarch64/doom -kwrelay $f -kwloop -kwslot $n -kwfd 3 &
 		relays="$relays $!"
 		doom-$a -kwout - -kwslot $n -kwmapwad -iwad "$WAD" "$@" 2>&1 >$f | sed -n "s/^.*\(timed .*fps)\).*/$a: \1/p" &
-		sleep 2
+		aot=1
 		;;
 	*)
+		# the wasm copies all start together and get the same head start (one sleep, not one each: started
+		# 2 s apart, the first one ran its timedemo nearly alone and the last beside the emulated copies,
+		# which put the start order into the race: 919 / 805 / 729 fps for x86-64 / A64 / RV64 started in that
+		# order, 916 / 862 / 899 started in reverse)
+		[ "$aot" = 1 ] && { sleep 3; aot=2; }
 		# niced: the guest has one CPU, and the pisco copy's system calls (kwwasi) and relay need it promptly
 		nice -n 10 /opt/multiisa/$a/doom -kwfd 3 -kwslot $n -iwad "$WAD" "$@" 2>&1 | sed -n "s/^.*\(timed .*fps)\).*/$a: \1/p" &
 		;;
