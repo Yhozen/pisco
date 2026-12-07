@@ -87,12 +87,18 @@ async function restore() {
 	const snap = decodeSnapshot(snapBytes, { forRestore: true }); // chunks copied once, straight into the new machine
 	const rd = performance.now();
 	mark("decode snapshot", rd - rs);
-	const k = await createKernel({ kernel: mod, restore: snap, memoryMiB: MEM, vsock: true, display: DISPLAY, jit: JIT });
+	// each boot stage's time since createKernel was called, in the timings JSON only
+	const onProgress = (p: { stage: string }) => { timings[`createKernel stage: ${p.stage} (ms after the call)`] = performance.now() - rd; };
+	const k = await createKernel({ kernel: mod, restore: snap, memoryMiB: MEM, vsock: true, display: DISPLAY, jit: JIT, onProgress });
 	mark("createKernel (restore)", performance.now() - rd);
+	const ta = performance.now();
 	await attach(k);
 	text = "";
 	k.write("\r");
+	const tw = performance.now();
 	const tp = await waitFor(PROMPT);
+	timings["attach (terminal, kwwasi) (ms)"] = tw - ta;
+	timings["Enter → prompt (ms)"] = tp - tw;
 	mark("restore start → shell prompt", tp - rs, true);
 	mark("page load → shell prompt", tp, true);
 }
