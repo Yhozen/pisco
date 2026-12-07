@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/run.sh [step...]: the one entry point. Builds the test apps from their sources, then runs the checks.
-#   build    pisco's unit tests; hello, threads, bench (cargo) and cxx, dll (llvm-mingw), where tests/regress.sh looks for them;
+#   build    pisco's unit tests; hello, threads, bench (cargo) and cxx, dll, switch (llvm-mingw), where tests/regress.sh looks for them;
 #            the 32-bit apps: hello again for i686, and fixtures/x87; fixtures/crt64 (64-bit, its C from msvcrt.dll alone)
 #   layout   tests/layout.sh: the runtime's files are listed only by the bases, and every one is in some base
 #   spec     tests/spec.sh: the specification (docs/spec/) lists what pisco knows, and pisco refuses what it does not
@@ -226,9 +226,10 @@ build() {
   fixtures/crt32/build.sh out/crt32 > /dev/null || return 1
   fixtures/mmx/build.sh out/mmx > /dev/null || return 1
   fixtures/crt64/build.sh out/crt64 > /dev/null || return 1
+  fixtures/switch/build.sh > /dev/null || return 1   # MSVC's forms of a switch, by hand (tests/regress.sh runs it)
   # the MSVC-ABI exceptions app, when clang-cl is there (tests/gfx/st.sh runs it)
   local msvc=""; if command -v clang-cl > /dev/null && command -v lld-link > /dev/null; then fixtures/msvc/build.sh || return 1; msvc=", msvc's eh"; fi
-  echo "built hello threads bench cxx dll crt64$msvc, and hello, dll, x87 and crt32 as 32-bit programs"
+  echo "built hello threads bench cxx dll switch crt64$msvc, and hello, dll, x87 and crt32 as 32-bit programs"
 }
 win64() {
   tools/build-app.sh out/crt64/crt64.exe out/crt64/wasm > out/crt64.build.log 2>&1 || { echo "crt64: build failed (out/crt64.build.log)"; return 1; }
