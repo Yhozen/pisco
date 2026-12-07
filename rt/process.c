@@ -11,13 +11,17 @@ u64 rt_peb;
 Thread *rt_main_thread;
 
 // ---- guest calls ----
-u64 rt_guest_call(Cpu *c, u64 fn, u64 a0, u64 a1, u64 a2, u64 a3) {
+// The lifted function at a guest address (0: none there, an import for one), for a caller that calls it many times
+void (*rt_lifted_at(u64 fn))(Cpu *) { int i = rt_fn_index(fn); return i >= 0 ? fn_ptrs[i] : 0; }
+u64 rt_guest_call(Cpu *c, u64 fn, u64 a0, u64 a1, u64 a2, u64 a3) { return rt_guest_call_at(c, fn, rt_lifted_at(fn), a0, a1, a2, a3); }
+// the same with the function already found (`at`, from rt_lifted_at; 0: rt_call finds it, an import or a fault)
+u64 rt_guest_call_at(Cpu *c, u64 fn, void (*at)(Cpu *), u64 a0, u64 a1, u64 a2, u64 a3) {
 #if GUEST_BITS == 32
   u32 sp = (u32)R[RSP];
   R[RSP] = (sp - 16) & ~3u;
   M32(R[RSP]) = (u32)a0; M32(R[RSP] + 4) = (u32)a1; M32(R[RSP] + 8) = (u32)a2; M32(R[RSP] + 12) = (u32)a3;
   PUSH32(0); // return address: nothing returns to it, the lifted callee returns to us
-  rt_call(c, (u32)fn);
+  if (at) at(c); else rt_call(c, (u32)fn);
   R[RSP] = sp; // whoever was to remove the arguments
   return (u32)R[RAX];
 #else
@@ -25,7 +29,7 @@ u64 rt_guest_call(Cpu *c, u64 fn, u64 a0, u64 a1, u64 a2, u64 a3) {
   R[RSP] = (R[RSP] - 32) & ~15ull; // shadow space, 16-byte aligned before the call
   R[RCX] = a0; R[RDX] = a1; R[8] = a2; R[9] = a3;
   PUSH64(0); // return address: nothing returns to it, the lifted callee returns to us
-  rt_call(c, fn);
+  if (at) at(c); else rt_call(c, fn);
   R[RSP] = sp;
   return R[RAX];
 #endif

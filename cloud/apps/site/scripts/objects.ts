@@ -118,9 +118,14 @@ export const readObject = Effect.fnUntraced(function* (root: string, key: string
   return yield* describeObject(key, path.extname(key), body);
 });
 
-export const uploadOrder = (keys: ReadonlyArray<string>): ReadonlyArray<string> => [
-  ...keys.filter(isImmutableKey),
-  ...keys.filter((key) => !isImmutableKey(key)),
+const isPage = (key: string) => key.endsWith(".html");
+
+// What is put, in turn: the content-addressed files, then the rest, then the pages. A page is never there before the
+// files it names.
+export const uploadOrder = (keys: ReadonlyArray<string>): ReadonlyArray<ReadonlyArray<string>> => [
+  keys.filter(isImmutableKey),
+  keys.filter((key) => !isImmutableKey(key) && !isPage(key)),
+  keys.filter((key) => !isImmutableKey(key) && isPage(key)),
 ];
 
 export { compressedKey };

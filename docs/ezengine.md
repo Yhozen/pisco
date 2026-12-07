@@ -162,7 +162,7 @@ Five lines of pull requests, each off `main`, each with its own gate. Only the E
 | **MEM** | MEM0 | `fixtures/memory64`: a mingw x86-64 program that writes and verifies 3.9, 4, 4.1, 5, 8 and 12 GiB, patterns across the 4 GiB line, SIMD and atomics above it, several threads | Wine's output, and ours in Node built as wasm64 (done: [memory.md](memory.md#memory-past-4-gib-mem0-2026-12-06)) | |
 | | MEM1 | the same in headless Chrome | 8 GiB verified (done: [memory.md](memory.md#in-chrome-mem1-2026-12-06)) | |
 | | MEM2 | `VirtualAlloc`'s reserve, commit and decommit, `VirtualFree`, `VirtualQuery` | the fixture's sparse cases (done: [memory.md](memory.md#reserve-commit-decommit-mem2-2026-12-06)) | |
-| | MEM3 | a high-heap mode: the guest's heap placed above 4 GiB in a wasm64 build | Doom's and then Asteroids' sessions unchanged | |
+| | MEM3 | a high-heap mode: the guest's heap placed above 4 GiB in a wasm64 build | Doom's and then Asteroids' sessions unchanged (done for the test apps and the fixture's image: [memory.md](memory.md#wasm64-images-and-the-high-heap-mem3-2026-12-06); Doom not, below) | |
 | **AU** | AU0 | WASAPI's shared mode on `rt/mixer.c` | a tone fixture against Wine's recording | |
 | **LF** | LF0 | the lifter: the FMA crash OpenMW's FFmpeg found (`avx.rs`), `d3dcompiler_47.dll`'s time, `vpmaskmovd` and the other AVX2 moves | the three crash cases lift; ezEngine's modules lift with no new traps | |
 
@@ -357,6 +357,7 @@ Measured, Chrome (SwiftShader) against Wine (llvmpipe):
 
 The anti-aliased edges are there in both: the resolved frame has 28 colours under Wine and 30 in Chrome, where a
 single sample would give only the background's and the three triangles' 4.
+
 ## The shaders (SH)
 
 ### SH0: DXBC to WGSL
@@ -471,6 +472,45 @@ the hosts' memory set-up, AU `rt/gdk/`'s audio, LF `crates/lifter`. They meet in
 the base's `provides` list and the docs each pull request edits. The machine this was planned on has 4 cores and 8
 GB, so only one large lift and compile runs at a time; the fixtures are small.
 
+## Starting MeshRenderSample (EZ1)
+
+The image: 4.7 million instructions lifted from the exe and its 17 DLLs (msvcp140 and vcruntime with them), 200 MB
+of C in 8 files, a module of 76.8 MB as wasm32. Compiling it takes about 30 CPU-minutes, each file about 8 minutes
+and 2.5 GB of clang's memory: on this 8 GB machine two at once beside other work is the limit, and once clang was
+killed. A build that stops now leaves what it compiled for the next one ([images.md](images.md)).
+
+Run in Node, strict, on the virtual clock, it stops at each function the runtime does not answer. What it needed,
+in the order it asked:
+
+- **Before it ran**, from the census (211 functions): the 64-bit runtime had little of a desktop. Now:
+  - winsock and winmm, moved from the 32-bit runtime to `rt/windows/`, which both Windows runtimes link, with
+    WSADATA, HOSTENT, fd_set and `INVALID_SOCKET` at a 64-bit app's widths; `accept`, `listen`,
+    `getaddrinfo` (no name resolves), `WSAPoll`, `WSASendTo`, `WSARecvFrom`, `inet_pton` and `inet_ntop`
+    (Tracy's and enet's);
+  - the locale's functions (`rt/windows/locale.c`, also from the 32-bit runtime), with `CompareStringEx`,
+    `LCMapStringEx`, `EnumSystemLocalesW`, `GetDateFormatW`, `GetTimeFormatW`;
+  - `rt/windows-x64/desktop.c`: one monitor (`EnumDisplayMonitors`, `GetMonitorInfoW`, `EnumDisplayDevicesW`,
+    `EnumDisplaySettingsW`), the system's metrics and settings, the cursor, raw input, `GlobalMemoryStatusEx`,
+    the user's name and folders (`SHGetKnownFolderPath`), event tracing (providers register, sessions are
+    refused), and the features this machine lacks (other processes, pipes, completion ports, folder change
+    notifications, file mappings, links, the thread pool's timers) answered as Windows answers when they are not
+    there, so the caller's fallback runs;
+  - the window keeps what `SetWindowLongPtrW` puts in it (ezWindow's `this`), its place, and `SetWindowPos`;
+  - the CRT: `qsort` and `bsearch` with the app's comparison, the time functions (`_time64`, `_localtime64_s`,
+    `_mktime64`...), `_stat64`, `fgets`, `strncpy_s` and others;
+  - LoadLibrary of a plugin's copy (`ezRendererDX11.loaded`) finds the lifted DLL;
+  - the exe's path: an image's Windows app is told where its exe is (`SW_EXE`, `run.exe`), so `GetModuleFileName`
+    answers `C:\ezEngine\Output\Bin\WinVs2026Dev64\MeshRenderSample.exe` and ezEngine finds `Data` from it; that
+    folder and `C:\title` are one.
+- **Tracy**, linked into the Dev build, refuses a CPU without an invariant time stamp counter: the virtual CPU
+  now says it has one (CPUID 0x80000007), which it does (a steady 3 GHz count).
+- **WinMain's** narrow command line.
+- **The low 4 GiB.** Then ezFoundation prints `Reserved 3757.398 MB (18 vallocs, 282 heap allocs) of
+  low-memory.` and fails: a Dev build reserves all the address space below 4 GiB at start, and the heap's
+  blocks there, so that everything it allocates afterwards lies above it (a check for pointers cut to 32 bits).
+  In wasm32 there is nothing above it. The recipe asks for wasm64 (MEM3's `[hints.pisco] width`); then the
+  reservation ends at the first block above 4 GiB, as on Windows.
+
 ## Progress
 
 - **EZ0** (census, recipes and oracle): a zip step's `files`; `pisco census` lifts a recipe's `[code] load`; three
@@ -504,3 +544,9 @@ GB, so only one large lift and compile runs at a time; the fixtures are small.
   busy machine it was recorded on). Not done: exclusive mode, capture devices, device notifications,
   `IAudioEndpointVolume`, `ActivateAudioInterfaceAsync`. On the host's clock the mixer runs 50 ms ahead, so a
   stream whose buffer is shorter than that starts with a gap.
+- **MEM3** (wasm64 images, the high heap): a recipe asks for a 64-bit memory with `[hints.pisco] width = "wasm64"`.
+  The samples' Dev build reserves all of the low 4 GiB at start ("Reserved 3757 MB of low-memory"), which ends a
+  wasm32 build, as nothing is ever above 4 GiB there. `memory64.exe --lowmem` does the same: as wasm64 it reserves
+  3,894 MB, its next blocks are past 4 GiB, and it uses 86 MiB. So the samples are built as wasm64. Doom
+  (`xbox-series`) is not built as wasm64: its graphics memory carries tags above bit 32 (`rt/xbox-series/xmem.c`),
+  which wasm32 drops and wasm64 would read as addresses.

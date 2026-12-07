@@ -116,15 +116,26 @@ void rt_vfree(u64 a) {   // (a host address: the same as GP(a) where guest addre
   free((void *)(uptr)a);
 }
 
+// A loop enters its function again (rt/cpu.h AGAIN) through here: called in the function itself, the compiler
+// makes the call a jump to the function's start, which is the loop it was, in the code it was in.
+void rt_again(Cpu *c, void (*fn)(Cpu *)) { fn(c); }
+
 // ---- lifted functions: an indirect call or jump finds its target by address ----
 int rt_fn_index(u64 t) {
   unsigned lo = 0, hi = fn_count;
   while (lo < hi) { unsigned m = (lo + hi) / 2; if (fn_addrs[m] < t) lo = m + 1; else hi = m; }
   return lo < fn_count && fn_addrs[lo] == t ? (int)lo : -1;
 }
+// The targets found last, 1,024 of them by a hash of the address: a call that goes where one went before is one load
+// and one compare, where the search over a program's functions (16,000 in Stockfish) is 14 steps. An entry is one
+// 64-bit word, the address's low half and the function's index plus one, so threads that share the table each read
+// a whole entry.
+static u64 call_cache[1024];
 void rt_dispatch(Cpu *c, u64 t) {
+  u64 *e = &call_cache[((u32)t * 0x9e3779b1u) >> 22], v = __atomic_load_n(e, __ATOMIC_RELAXED);
+  if ((u32)v == (u32)t && v >> 32 && !(t >> 32)) { fn_ptrs[(v >> 32) - 1](c); return; }
   int i = rt_fn_index(t);
-  if (i >= 0) { fn_ptrs[i](c); return; }
+  if (i >= 0) { if (!(t >> 32)) __atomic_store_n(e, ((u64)(i + 1) << 32) | (u32)t, __ATOMIC_RELAXED); fn_ptrs[i](c); return; }
 #ifdef GUEST_DOS
   if (dos_call_copy(c, t)) return;
 #endif
@@ -200,12 +211,15 @@ __attribute__((weak)) void rt_cpuid(Cpu *c) {
       d = (f & CPU_FPU ? 1u << 0 : 0) | (f & CPU_TSC ? 1u << 4 : 0) | (f & CPU_CX8 ? 1u << 8 : 0) | (f & CPU_CMOV ? 1u << 15 : 0)
         | (f & CPU_MMX ? 1u << 23 : 0) | (f & CPU_FXSR ? 1u << 24 : 0) | (f & CPU_SSE ? 1u << 25 : 0) | (f & CPU_SSE2 ? 1u << 26 : 0); }
     break;
-  case 0x80000000: a = 0x80000004; break;
+  case 0x80000000: a = 0x80000007; break;
   case 0x80000001: cx = 1u << 0; d = (1u << 11) | (1u << 20) | (1u << 29); break; // LAHF; SYSCALL NX LM
   case 0x80000002: case 0x80000003: case 0x80000004: {
     static const char brand[48] = "pisco virtual CPU (lifted x86-64)";
     const u32 *w = (const u32 *)(brand + 16 * (leaf - 0x80000002)); a = w[0]; b = w[1]; cx = w[2]; d = w[3]; break;
   }
+  // the time stamp counter runs at one rate whatever the CPU does (rt_rdtsc: a 3 GHz count of a steady clock):
+  // invariant, as Tracy (ezEngine's profiler) checks before it times anything
+  case 0x80000007: d = 1u << 8; break;
   }
   R[RAX] = a; R[RBX] = b; R[RCX] = cx; R[RDX] = d;
 }
