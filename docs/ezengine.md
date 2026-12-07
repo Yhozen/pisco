@@ -766,7 +766,7 @@ The sum lands in the base register, not in the one the entry was loaded into, so
 Cases 0 to 15 still ran, because each starts after a `ret` and its padding and had been taken for a function; case
 16 follows a `ret` with no padding. The lifter now also takes `add T,X; jmp T` with X loaded from `[T+I*4+rva]`
 (T the image base). The bound is the `jbe` into the table's block, as before. `fixtures/switch` has the form as
-`sw10`, with the table in `.rdata`. `fmod.dll` has the same `memset` (RVA 0x1237f0). No other module has it: they
+`sw10`, with the table in `.rdata`; in Node all ten checks pass (`tests/regress.sh switch`). `fmod.dll` has the same `memset` (RVA 0x1237f0). No other module has it: they
 use the C runtime's DLLs.
 
 All 41 modules lifted alone, with `LIFTER_LIST_JMP=1` (a jump counts once in each function that holds it; the
