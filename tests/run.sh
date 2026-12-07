@@ -165,12 +165,13 @@
 #            screens close to the oracle's screenshots (needs out/img-desire: the desireplay step; half an hour)
 #   xcl      tests/gfx/xcl.sh: XCL's console test title in Chrome, when it has been built into out/xcltitle-game
 #   d3d11    tests/gfx/d3d11.sh: the Direct3D 11 fixtures (fixtures/d3d11: a triangle; a textured cube with depth,
-#            an index buffer and constant buffers; render to texture with blending; a compute shader), their HLSL
+#            an index buffer and constant buffers; render to texture with blending; a compute shader; levels, arrays,
+#            cube maps, cleared unordered access views and the state read back; multisampling and queries), their HLSL
 #            compiled by Microsoft's d3dcompiler_47.dll under Wine (D3DCOMPILER: ezEngine's release has it; skipped
 #            without it or without Wine), run under Wine: what they print, their frames' checksums and the compute
 #            shader's numbers, must be fixtures/d3d11/expected.txt; their pictures go to out/oracle/d3d11. Then the
-#            first three lifted (rt/windows-x64/d3d11.c), strict in Node, and with tools/shader-prep.mjs and Chrome
-#            played against Wine's pictures
+#            six lifted (rt/windows-x64/d3d11.c), strict in Node, and with tools/shader-prep.mjs and Chrome
+#            played against Wine's pictures and what they print
 #   audio    tests/audio/run.sh: the XMA2 / Opus decoders (builds FFmpeg's the first time)
 # Default: build layout spec store node bench win32 win64 dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
 set -uo pipefail

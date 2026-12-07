@@ -33,12 +33,13 @@ typedef struct Res {
   u64 mem; u32 bytes, slot_bytes, slots, cur; u32 *busy;   // a buffer: `slots` copies of `bytes` in guest memory; busy: the batch that last used a slot
   u64 *maps;                                               // a texture: each subresource's mapped memory
   u32 last;                                                // the batch that last used it (a texture)
+  u32 asked, quality;                                      // the sample count and quality the app asked for (samples: WebGPU's, 1 or 4)
 } Res;
 typedef struct { D11 o; Res *res; u32 w[8]; u32 format, dim; u64 first, count; } View; // w: the descriptor's words (rt/d3d12_cmd.h)
 typedef struct { D11 o; u8 *code; u32 size, pso; } Shader; // pso: a compute shader's pipeline state, once made
 typedef struct { D11 o; u8 *elems; u32 n; } Layout;                                   // D3D11_INPUT_ELEMENT_DESCs, names copied
 typedef struct { D11 o; u8 desc[328]; } State;                                       // the D3D12 form of a blend, rasterizer or depth state; a sampler's descriptor
-typedef struct { D11 o; u32 type, misc; u64 done; } Query;
+typedef struct Query { D11 o; u32 type, misc, done; u64 t; struct Res *buf; } Query; // done: the batch of its End; t: a timestamp's time; buf: an occlusion count's
 
 static u32 next_id = 0x40000000u; // apart from Direct3D 12's ids
 static u32 new_id(void) { return __atomic_fetch_add(&next_id, 1, __ATOMIC_RELAXED); }
@@ -104,6 +105,7 @@ typedef struct {
   // what the words of this batch have said already (sent again after each flush)
   int fresh; u32 tables_sent, pso, topo_sent; int vb_dirty, ib_dirty, vp_dirty, rt_dirty, om_dirty; u64 vb_va[32]; u64 ib_va;
   u64 arena, arena_used;
+  struct Query *counting[16]; u32 n_counting;   // occlusion queries begun and not ended: each batch begins them again
 } Ctx;
 static Dev11 *the_device; static Ctx *the_ctx;
 #define ARENA_BYTES (4u << 20)
@@ -156,6 +158,10 @@ static void destroy(D11 *o) {
   } else if (o->kind >= K_SRV && o->kind <= K_UAV) unref(&((View *)o)->res->o);
   else if (o->kind >= K_VS && o->kind <= K_CS) bury(((Shader *)o)->code);
   else if (o->kind == K_IL) bury(((Layout *)o)->elems);
+  else if (o->kind == K_QUERY && ((Query *)o)->buf) {
+    Ctx *x = the_ctx; for (u32 i = 0; i < x->n_counting; i++) if (x->counting[i] == (Query *)o) { x->counting[i] = x->counting[--x->n_counting]; break; }
+    unref(&((Query *)o)->buf->o);
+  }
   bury(o);
 }
 // a binding slot of the context takes a reference to what it holds
@@ -256,10 +262,22 @@ IMP(d3d11, Device_GetImmediateContext) { give_context(ARG(1)); }
 IMP(d3d11, Device_GetImmediateContext1) { give_context(ARG(1)); }
 IMP(d3d11, Device_GetImmediateContext2) { give_context(ARG(1)); }
 IMP(d3d11, Device_GetImmediateContext3) { give_context(ARG(1)); }
+// (flags, &context): deferred contexts are not made yet; refused, as a driver out of memory for one would
+static void no_deferred(Cpu *c) {
+  static int told; if (!told++) rt_log("d3d11: CreateDeferredContext: E_NOTIMPL (no deferred contexts yet: draw on the immediate one)");
+  if (ARG(2)) M64(ARG(2)) = 0;
+  RET(0x80004001u);
+}
+IMP(d3d11, Device_CreateDeferredContext) { no_deferred(c); }
+IMP(d3d11, Device_CreateDeferredContext1) { no_deferred(c); }
+IMP(d3d11, Device_CreateDeferredContext2) { no_deferred(c); }
+IMP(d3d11, Device_CreateDeferredContext3) { no_deferred(c); }
 // (format, &support): every usage of every format, as a GPU of feature level 11.1 has for the common ones
 IMP(d3d11, Device_CheckFormatSupport) { u32 f = (u32)ARG(1); if (!ARG(2)) { RET(E_INVALIDARG); return; } M32(ARG(2)) = f ? 0x0FFFFFFFu : 0; RET(f ? S_OK : E_INVALIDARG); }
-IMP(d3d11, Device_CheckMultisampleQualityLevels) { u32 n = (u32)ARG(2); if (ARG(3)) M32(ARG(3)) = n == 1 || n == 4 ? 1 : 0; RET(S_OK); } // (format, samples, &levels): 1 and 4 samples, as WebGPU
-IMP(d3d11, Device_CheckMultisampleQualityLevels1) { u32 n = (u32)ARG(2); if (ARG(4)) M32(ARG(4)) = n == 1 || n == 4 ? 1 : 0; RET(S_OK); }
+// (format, samples, &levels): one level for 1 and 4 samples (WebGPU's), none for others or a compressed format
+static u32 ms_levels(u32 f, u32 n) { u32 block; fmt_bytes(f, &block); return f && block == 1 && (n == 1 || n == 4) ? 1 : 0; }
+IMP(d3d11, Device_CheckMultisampleQualityLevels) { if (ARG(3)) M32(ARG(3)) = ms_levels((u32)ARG(1), (u32)ARG(2)); RET(S_OK); }
+IMP(d3d11, Device_CheckMultisampleQualityLevels1) { if (ARG(4)) M32(ARG(4)) = ms_levels((u32)ARG(1), (u32)ARG(2)); RET(S_OK); }
 // (feature, data, size): threading {concurrent creates, command lists}, the rest answered with zeros (nothing optional)
 IMP(d3d11, Device_CheckFeatureSupport) {
   u32 f = (u32)ARG(1); u64 p = ARG(2), n = (u32)ARG(3);
@@ -333,6 +351,12 @@ static void create_texture(Cpu *c, int dim) {
   else if (dim == 2) { r->width = M32(d); r->height = M32(d + 4); r->mips = M32(d + 8); r->depth = M32(d + 12); r->format = M32(d + 16); r->samples = M32(d + 20); r->usage = M32(d + 28); r->bind = M32(d + 32); r->cpu = M32(d + 36); r->misc = M32(d + 40); }
   else { r->width = M32(d); r->height = M32(d + 4); r->depth = M32(d + 8); r->mips = M32(d + 12); r->format = M32(d + 16); r->usage = M32(d + 20); r->bind = M32(d + 24); r->cpu = M32(d + 28); r->misc = M32(d + 32); }
   if (!r->samples) r->samples = 1; if (!r->depth) r->depth = 1;
+  // WebGPU multisamples with 4 samples only: 2 become 4, 8 and more become 4 too (GetDesc still says what was asked)
+  r->asked = r->samples; r->quality = dim == 2 ? M32(d + 24) : 0;
+  if (r->samples > 1) {
+    if (r->samples != 4) { static int told; if (!told++) rt_log("d3d11: a texture of %u samples is made with 4 (WebGPU's only multisample count)", r->samples); }
+    r->samples = 4; r->mips = 1;
+  }
   if (!r->mips) { u32 m = r->width > r->height ? r->width : r->height; if (dim == 3 && r->depth > m) m = r->depth; r->mips = 1; while (m > 1) { m >>= 1; r->mips++; } }
   u32 subs = r->mips * (dim == 3 ? 1 : r->depth);
   r->maps = calloc(subs, 8);
@@ -369,7 +393,7 @@ IMP(d3d11, Buffer_GetDesc) { Res *r = res_of(ARG(0)); u64 d = ARG(1); M32(d) = r
 IMP(d3d11, Texture1D_GetDesc) { Res *r = res_of(ARG(0)); u64 d = ARG(1); M32(d) = r->width; M32(d + 4) = r->mips; M32(d + 8) = r->depth; M32(d + 12) = r->format; M32(d + 16) = r->usage; M32(d + 20) = r->bind; M32(d + 24) = r->cpu; M32(d + 28) = r->misc; }
 IMP(d3d11, Texture2D_GetDesc) {
   Res *r = res_of(ARG(0)); u64 d = ARG(1);
-  M32(d) = r->width; M32(d + 4) = r->height; M32(d + 8) = r->mips; M32(d + 12) = r->depth; M32(d + 16) = r->format; M32(d + 20) = r->samples; M32(d + 24) = 0;
+  M32(d) = r->width; M32(d + 4) = r->height; M32(d + 8) = r->mips; M32(d + 12) = r->depth; M32(d + 16) = r->format; M32(d + 20) = r->asked ? r->asked : r->samples; M32(d + 24) = r->quality;
   M32(d + 28) = r->usage; M32(d + 32) = r->bind; M32(d + 36) = r->cpu; M32(d + 40) = r->misc;
 }
 IMP(d3d11, Texture2D_GetDesc1) { imp_d3d11_Texture2D_GetDesc(c); M32(ARG(1) + 44) = 0; }
@@ -487,12 +511,18 @@ static void create_shader(Cpu *c, int k, u64 code, u64 size, u64 out) {
 }
 IMP(d3d11, Device_CreateVertexShader) { create_shader(c, K_VS, ARG(1), ARG(2), ARG(4)); }   // (code, size, class linkage, &shader)
 IMP(d3d11, Device_CreatePixelShader) { create_shader(c, K_PS, ARG(1), ARG(2), ARG(4)); }
-IMP(d3d11, Device_CreateGeometryShader) { create_shader(c, K_GS, ARG(1), ARG(2), ARG(4)); }
-IMP(d3d11, Device_CreateHullShader) { create_shader(c, K_HS, ARG(1), ARG(2), ARG(4)); }
-IMP(d3d11, Device_CreateDomainShader) { create_shader(c, K_DS, ARG(1), ARG(2), ARG(4)); }
+// WebGPU has no geometry, hull or domain stage: their shaders are refused (E_NOTIMPL, and *shader null), once said
+static void no_stage(Cpu *c, const char *what, u64 out) {
+  static int told; if (!told++) rt_log("d3d11: %s: E_NOTIMPL (WebGPU has no geometry, hull or domain stage)", what);
+  if (out) M64(out) = 0;
+  RET(0x80004001u);
+}
+IMP(d3d11, Device_CreateGeometryShader) { no_stage(c, "CreateGeometryShader", ARG(4)); }
+IMP(d3d11, Device_CreateHullShader) { no_stage(c, "CreateHullShader", ARG(4)); }
+IMP(d3d11, Device_CreateDomainShader) { no_stage(c, "CreateDomainShader", ARG(4)); }
 IMP(d3d11, Device_CreateComputeShader) { create_shader(c, K_CS, ARG(1), ARG(2), ARG(4)); }
-// (code, size, SO declaration, entries, strides, strides count, rasterized stream, linkage, &shader): the stream output is not kept
-IMP(d3d11, Device_CreateGeometryShaderWithStreamOutput) { create_shader(c, K_GS, ARG(1), ARG(2), ARG(9)); }
+// (code, size, SO declaration, entries, strides, strides count, rasterized stream, linkage, &shader)
+IMP(d3d11, Device_CreateGeometryShaderWithStreamOutput) { no_stage(c, "CreateGeometryShaderWithStreamOutput", ARG(9)); }
 IMP(d3d11, Device_CreateClassLinkage) { if (!ARG(1)) { RET(E_INVALIDARG); return; } M64(ARG(1)) = (uptr)obj_new(K_LINKAGE, sizeof(D11)); RET(S_OK); }
 // (elements, count, the vertex shader's code, size, &layout): D3D11_INPUT_ELEMENT_DESC is D3D12's (32 bytes)
 IMP(d3d11, Device_CreateInputLayout) {
@@ -563,12 +593,21 @@ IMP(d3d11, RasterizerState_GetDesc2) { imp_d3d11_RasterizerState_GetDesc1(c); M3
 IMP(d3d11, DepthStencilState_GetDesc) { State *s = (State *)obj(ARG(0)); memcpy((void *)GP(ARG(1)), s->desc, 52); }
 IMP(d3d11, SamplerState_GetDesc) { State *s = (State *)obj(ARG(0)); memcpy((void *)GP(ARG(1)), s->desc + 32, 52); }
 
-// ---- queries: answered at once, after everything sent before has run ----
+// ---- queries: answered once the batch of their End has run, without waiting for it (GetData says S_FALSE until then)
 // D3D11_QUERY_DESC {type, misc}: event 0, occlusion 1, timestamp 2, timestamp disjoint 3, statistics 4, predicate 5
+// An occlusion query or predicate counts its samples on the GPU (Direct3D 12's query records): the back end writes the
+// count into a buffer of its own, in guest memory, when the batch runs.
+static Res *small_buffer(u32 bytes) {
+  Res *r = obj_new(K_BUFFER, sizeof(Res)); r->bytes = r->width = bytes; r->height = r->depth = r->mips = r->samples = 1;
+  r->slot_bytes = (bytes + 255) & ~255u; r->slots = 1; r->mem = (uptr)aligned_alloc(256, r->slot_bytes); memset((void *)GP(r->mem), 0, r->slot_bytes);
+  r->busy = calloc(1, 4); res_record(r);
+  return r;
+}
 IMP(d3d11, Device_CreateQuery) {
   u64 d = ARG(1); if (!d) { RET(E_INVALIDARG); return; }
   if (!ARG(2)) { RET(S_FALSE); return; }
   Query *q = obj_new(K_QUERY, sizeof(Query)); q->type = M32(d); q->misc = M32(d + 4);
+  if (q->type == 1 || q->type == 5) q->buf = small_buffer(16);
   M64(ARG(2)) = (uptr)q; RET(S_OK);
 }
 IMP(d3d11, Device_CreateQuery1) { imp_d3d11_Device_CreateQuery(c); }
@@ -828,6 +867,8 @@ static void batch_start(Ctx *x) {
   if (!x->fresh) return;
   x->pso = 0; x->topo_sent = 0; x->vb_dirty = x->ib_dirty = x->vp_dirty = x->rt_dirty = x->om_dirty = 1;
   x->tables_sent = 0; x->fresh = 0;
+  // occlusion queries still counting go on counting (the fourth word: without starting again from 0)
+  for (u32 i = 0; i < x->n_counting; i++) { u32 *p = emit(x, GPU_L_QUERY_BEGIN, 4); p[0] = x->counting[i]->o.id; p[1] = 0; p[2] = 0; p[3] = 1; }
 }
 // what a draw needs said before it: the pipeline state, root signature, tables, buffers, targets, viewports
 static int prepare_draw(Ctx *x) {
@@ -917,6 +958,84 @@ IMP(d3d11, Context_ClearState) {
   x->vb_dirty = x->ib_dirty = x->vp_dirty = x->om_dirty = 1;
 }
 
+// ---- the bound state back (the Get methods, with which apps save and restore it): each object with a reference ----
+static void give_obj(u64 out, void *o) { if (!out) return; if (o) ref(o); M64(out) = (uptr)o; }
+static void get_many(void *arr, u32 cap, u32 start, u32 n, u64 out) { D11 **a = arr; if (out) for (u32 i = 0; i < n; i++) give_obj(out + 8 * i, start + i < cap ? a[start + i] : 0); }
+static void get_cbs(Cpu *c, int s, u64 firsts, u64 counts) { // (start, count, &buffers[, &first constants, &counts])
+  CTX; Stage *st = stage_of(x, s); u32 start = (u32)ARG(1), n = (u32)ARG(2);
+  get_many(st->cb, 14, start, n, ARG(3));
+  for (u32 i = 0; i < n; i++) {
+    u32 k = start + i; Res *b = k < 14 ? st->cb[k] : 0;
+    if (firsts) M32(firsts + 4 * i) = b ? st->cb_first[k] : 0;
+    if (counts) M32(counts + 4 * i) = b ? (st->cb_count[k] ? st->cb_count[k] : 4096) : 0;
+  }
+}
+static void get_none(u64 out, u32 n) { if (out) memset((void *)GP(out), 0, 8ull * n); }
+static void get_shader(Cpu *c, void *sh) { give_obj(ARG(1), sh); if (ARG(3)) M32(ARG(3)) = 0; } // (&shader, &class instances, &count)
+IMP(d3d11, Context_VSGetConstantBuffers) { get_cbs(c, 0, 0, 0); }
+IMP(d3d11, Context_PSGetConstantBuffers) { get_cbs(c, 1, 0, 0); }
+IMP(d3d11, Context_CSGetConstantBuffers) { get_cbs(c, 2, 0, 0); }
+IMP(d3d11, Context_VSGetConstantBuffers1) { get_cbs(c, 0, ARG(4), ARG(5)); }
+IMP(d3d11, Context_PSGetConstantBuffers1) { get_cbs(c, 1, ARG(4), ARG(5)); }
+IMP(d3d11, Context_CSGetConstantBuffers1) { get_cbs(c, 2, ARG(4), ARG(5)); }
+IMP(d3d11, Context_VSGetShaderResources) { CTX; get_many(x->st[0].srv, 128, (u32)ARG(1), (u32)ARG(2), ARG(3)); }
+IMP(d3d11, Context_PSGetShaderResources) { CTX; get_many(x->st[1].srv, 128, (u32)ARG(1), (u32)ARG(2), ARG(3)); }
+IMP(d3d11, Context_CSGetShaderResources) { CTX; get_many(x->cs.srv, 128, (u32)ARG(1), (u32)ARG(2), ARG(3)); }
+IMP(d3d11, Context_VSGetSamplers) { CTX; get_many(x->st[0].smp, 16, (u32)ARG(1), (u32)ARG(2), ARG(3)); }
+IMP(d3d11, Context_PSGetSamplers) { CTX; get_many(x->st[1].smp, 16, (u32)ARG(1), (u32)ARG(2), ARG(3)); }
+IMP(d3d11, Context_CSGetSamplers) { CTX; get_many(x->cs.smp, 16, (u32)ARG(1), (u32)ARG(2), ARG(3)); }
+IMP(d3d11, Context_VSGetShader) { CTX; get_shader(c, x->st[0].shader); }
+IMP(d3d11, Context_PSGetShader) { CTX; get_shader(c, x->st[1].shader); }
+IMP(d3d11, Context_CSGetShader) { CTX; get_shader(c, x->cs.shader); }
+IMP(d3d11, Context_CSGetUnorderedAccessViews) { CTX; get_many(x->cs_uav, 64, (u32)ARG(1), (u32)ARG(2), ARG(3)); }
+// the stages without shaders here (geometry, hull, domain): nothing bound
+IMP(d3d11, Context_GSGetShader) { get_shader(c, 0); }
+IMP(d3d11, Context_HSGetShader) { get_shader(c, 0); }
+IMP(d3d11, Context_DSGetShader) { get_shader(c, 0); }
+IMP(d3d11, Context_GSGetConstantBuffers) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_HSGetConstantBuffers) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_DSGetConstantBuffers) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_GSGetConstantBuffers1) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_HSGetConstantBuffers1) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_DSGetConstantBuffers1) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_GSGetShaderResources) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_HSGetShaderResources) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_DSGetShaderResources) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_GSGetSamplers) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_HSGetSamplers) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_DSGetSamplers) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_SOGetTargets) { get_none(ARG(2), (u32)ARG(1)); }   // (count, &buffers)
+IMP(d3d11, Context_GetPredication) { give_obj(ARG(1), 0); if (ARG(2)) M32(ARG(2)) = 0; }
+IMP(d3d11, Context_IAGetInputLayout) { CTX; give_obj(ARG(1), x->il); }
+IMP(d3d11, Context_IAGetPrimitiveTopology) { CTX; if (ARG(1)) M32(ARG(1)) = x->topology; }
+IMP(d3d11, Context_IAGetVertexBuffers) { // (start, count, &buffers, &strides, &offsets)
+  CTX; u32 start = (u32)ARG(1), n = (u32)ARG(2);
+  for (u32 i = 0; i < n; i++) {
+    u32 k = start + i; int in = k < 32;
+    if (ARG(3)) give_obj(ARG(3) + 8 * i, in ? x->vb[k].buf : 0);
+    if (ARG(4)) M32(ARG(4) + 4 * i) = in ? x->vb[k].stride : 0;
+    if (ARG(5)) M32(ARG(5) + 4 * i) = in ? x->vb[k].offset : 0;
+  }
+}
+IMP(d3d11, Context_IAGetIndexBuffer) { CTX; give_obj(ARG(1), x->ib); if (ARG(2)) M32(ARG(2)) = x->ib ? x->ib_format : 0; if (ARG(3)) M32(ARG(3)) = x->ib ? x->ib_offset : 0; } // (&buffer, &format, &offset)
+IMP(d3d11, Context_OMGetRenderTargets) { CTX; get_many(x->rtv, 8, 0, (u32)ARG(1), ARG(2)); give_obj(ARG(3), x->dsv); } // (count, &views, &depth view)
+// (count, &views, &depth view, first UAV slot, UAV count, &UAVs)
+IMP(d3d11, Context_OMGetRenderTargetsAndUnorderedAccessViews) { CTX; get_many(x->rtv, 8, 0, (u32)ARG(1), ARG(2)); give_obj(ARG(3), x->dsv); get_many(x->st[1].uav, 8, (u32)ARG(4), (u32)ARG(5), ARG(6)); }
+IMP(d3d11, Context_OMGetBlendState) { CTX; give_obj(ARG(1), x->blend); if (ARG(2)) memcpy((void *)GP(ARG(2)), x->blend_factor, 16); if (ARG(3)) M32(ARG(3)) = x->sample_mask; } // (&state, factor[4], &mask)
+IMP(d3d11, Context_OMGetDepthStencilState) { CTX; give_obj(ARG(1), x->depth); if (ARG(2)) M32(ARG(2)) = x->stencil_ref; }
+IMP(d3d11, Context_RSGetState) { CTX; give_obj(ARG(1), x->rast); }
+// (&count, rectangles): without rectangles, how many are set; with them, at most *count, the rest zeros
+IMP(d3d11, Context_RSGetViewports) {
+  CTX; u64 pn = ARG(1), out = ARG(2); if (!pn) return;
+  if (!out) { M32(pn) = x->n_vp; return; }
+  u32 n = M32(pn); for (u32 i = 0; i < n; i++) { if (i < x->n_vp) memcpy((void *)GP(out + 24ull * i), x->vp[i], 24); else memset((void *)GP(out + 24ull * i), 0, 24); }
+}
+IMP(d3d11, Context_RSGetScissorRects) {
+  CTX; u64 pn = ARG(1), out = ARG(2); if (!pn) return;
+  if (!out) { M32(pn) = x->n_sc; return; }
+  u32 n = M32(pn); for (u32 i = 0; i < n; i++) { if (i < x->n_sc) memcpy((void *)GP(out + 16ull * i), x->sc[i], 16); else memset((void *)GP(out + 16ull * i), 0, 16); }
+}
+
 // ---- copies and the CPU's writes ----
 // the buffer's next slot, free of the GPU; `keep`: with the current slot's bytes
 static u64 rename_buffer(Ctx *x, Res *r, int keep) {
@@ -970,11 +1089,61 @@ IMP(d3d11, Context_CopySubresourceRegion) {
   use_buffer(x, d); use_buffer(x, s);
 }
 IMP(d3d11, Context_CopySubresourceRegion1) { imp_d3d11_Context_CopySubresourceRegion(c); }
-IMP(d3d11, Context_ResolveSubresource) { CTX; Res *d = res_of(ARG(1)), *s = res_of(ARG(3)); if (!d || !s) return; u32 *p = emit(x, GPU_L_COPY_RESOURCE, 2); p[0] = d->o.id; p[1] = s->o.id; }
+// (dst, dst subresource, src, src subresource, format): the back end resolves in a render pass (WebGPU's resolve target)
+IMP(d3d11, Context_ResolveSubresource) {
+  CTX; Res *d = res_of(ARG(1)), *s = res_of(ARG(3)); if (!d || !s) return;
+  u32 *p = emit(x, GPU_L_RESOLVE, 5); p[0] = d->o.id; p[1] = (u32)ARG(2); p[2] = s->o.id; p[3] = (u32)ARG(4); p[4] = (u32)ARG(5);
+  use_buffer(x, d); use_buffer(x, s);
+}
 IMP(d3d11, Context_DiscardResource) {}
 IMP(d3d11, Context_DiscardView) {}
 IMP(d3d11, Context_DiscardView1) {}
-IMP(d3d11, Context_GenerateMips) { static int told; if (!told) { told = 1; rt_log("d3d11: GenerateMips: not done yet (the levels keep what they had)"); } }
+// (shader resource view): the view's levels below its first, each from the one above (the back end's box filter)
+IMP(d3d11, Context_GenerateMips) {
+  CTX; View *v = (View *)obj(ARG(1)); if (!v || v->o.kind != K_SRV || !v->res->dim) return;
+  Res *r = v->res; u32 first = v->w[4], mips = v->w[5] > r->mips - first ? r->mips - first : v->w[5];
+  if (mips < 2) return;
+  u32 *p = emit(x, GPU_L_GENERATE_MIPS, 6); p[0] = r->o.id; p[1] = v->format; p[2] = first; p[3] = mips;
+  p[4] = r->dim == 3 ? 0 : v->w[6]; p[5] = r->dim == 3 ? 1 : v->w[7] ? v->w[7] : 1;
+  use_buffer(x, r);
+}
+// (view, values[4]): a buffer's view is filled in guest memory, in order with the GPU's work (GPU_L_MEM_FILL, or for an
+// element of several different words its first element written and then copied over the rest, doubling); a
+// texture's by the back end (GPU_L_CLEAR_UAV)
+static float f32_of(u32 b) { float f; memcpy(&f, &b, 4); return f; }
+static void clear_uav(Ctx *x, View *v, u64 values, int is_float) {
+  if (!v || v->o.kind != K_UAV) return;
+  u32 val[4]; memcpy(val, (void *)GP(values), 16);
+  Res *r = v->res;
+  if (r->dim == 0) {
+    u32 e = v->w[6] ? v->w[6] : 4, words = e / 4 ? e / 4 : 1, block, fbytes = fmt_bytes(v->format, &block);
+    // the element's words: a raw or structured view repeats the first value; a typed one has one value a component
+    u32 pat[4], comps = v->format && !(v->w[7] & 1) && !(r->misc & 0x40) ? (fbytes >= 4 ? fbytes / 4 : 1) : 1;
+    int is_int = (v->format >= 3 && v->format <= 4) || v->format == 7 || v->format == 8 || v->format == 12 || v->format == 14 || v->format == 17 || v->format == 18 || v->format == 42 || v->format == 43;
+    for (u32 i = 0; i < 4; i++) { u32 k = comps > 1 && i < comps ? i : 0; pat[i] = is_float && is_int ? (u32)(s32)f32_of(val[k]) : val[k]; }
+    if (fbytes < 4 && v->format) { static int told; if (!told++) rt_log("d3d11: ClearUnorderedAccessView of a buffer of %u-byte elements: filled with whole words", fbytes); }
+    u64 at = slot_va(r) + (u64)v->first * e, n = (u64)v->count * e;
+    if (at + n > r->mem + (u64)(r->cur + 1) * r->slot_bytes) n = r->mem + (u64)(r->cur + 1) * r->slot_bytes - at;
+    if (!n) return;
+    int same = 1; for (u32 i = 1; i < words && i < 4; i++) if (pat[i] != pat[0]) same = 0;
+    batch_start(x);
+    if (same) { u32 *p = emit(x, GPU_L_MEM_FILL, 5); p[0] = (u32)at; p[1] = (u32)(at >> 32); p[2] = (u32)n; p[3] = (u32)(n >> 32); p[4] = pat[0]; }
+    else {
+      arena_room(x); u32 *src = arena(x, 16); memcpy(src, pat, 16); u64 sa = (uptr)src;
+      u32 *p = emit(x, GPU_L_MEM_COPY, 6); p[0] = (u32)at; p[1] = (u32)(at >> 32); p[2] = (u32)sa; p[3] = (u32)(sa >> 32); p[4] = e < 16 ? e : 16; p[5] = 0;
+      for (u64 done = e; done < n; done *= 2) {
+        u64 m = done < n - done ? done : n - done, to = at + done;
+        p = emit(x, GPU_L_MEM_COPY, 6); p[0] = (u32)to; p[1] = (u32)(to >> 32); p[2] = (u32)at; p[3] = (u32)(at >> 32); p[4] = (u32)m; p[5] = (u32)(m >> 32);
+      }
+    }
+    use_buffer(x, r);
+    return;
+  }
+  u32 *p = emit(x, GPU_L_CLEAR_UAV, 13); memcpy(p, v->w, 32); memcpy(p + 8, val, 16); p[12] = (u32)is_float;
+  use_buffer(x, r);
+}
+IMP(d3d11, Context_ClearUnorderedAccessViewUint) { CTX; clear_uav(x, (View *)obj(ARG(1)), ARG(2), 0); }
+IMP(d3d11, Context_ClearUnorderedAccessViewFloat) { CTX; clear_uav(x, (View *)obj(ARG(1)), ARG(2), 1); }
 
 // (resource, subresource, type, flags, D3D11_MAPPED_SUBRESOURCE {data, row pitch, depth pitch}): types 1 read, 2 write,
 // 3 read and write, 4 write with DISCARD, 5 write with NO_OVERWRITE
@@ -1014,22 +1183,41 @@ IMP(d3d11, Context_Unmap) { // (resource, subresource): a texture's written memo
   write_texture(r, mip, layer, 0, 0, 0, w, h, d, r->maps[sub], pitch, pitch * ((h + block - 1) / block));
 }
 
-// queries: Begin and End mark nothing; GetData answers once the GPU has run what came before
-IMP(d3d11, Context_Begin) {}
-IMP(d3d11, Context_End) { CTX; Query *q = (Query *)obj(ARG(1)); if (q) q->done = x->batch; }
-IMP(d3d11, Context_GetData) { // (query, data, size, flags)
+// queries: an occlusion query's Begin and End bracket its draws on the GPU (heap: the query's id, index 0), and its
+// End has the count resolved into the query's buffer
+IMP(d3d11, Context_Begin) {
+  CTX; Query *q = (Query *)obj(ARG(1)); if (!q || !q->buf) return;
+  u32 *p = emit(x, GPU_L_QUERY_BEGIN, 3); p[0] = q->o.id; p[1] = 0; p[2] = 0;
+  u32 i = 0; while (i < x->n_counting && x->counting[i] != q) i++;
+  if (i == x->n_counting && i < 16) x->counting[x->n_counting++] = q;
+}
+IMP(d3d11, Context_End) {
+  CTX; Query *q = (Query *)obj(ARG(1)); if (!q) return;
+  if (q->buf) {
+    for (u32 i = 0; i < x->n_counting; i++) if (x->counting[i] == q) { x->counting[i] = x->counting[--x->n_counting]; break; }
+    u32 *p = emit(x, GPU_L_QUERY_END, 3); p[0] = q->o.id; p[1] = 0; p[2] = 0;
+    p = emit(x, GPU_L_QUERY_RESOLVE, 7); p[0] = q->o.id; p[1] = 0; p[2] = 0; p[3] = 1; p[4] = q->buf->o.id; p[5] = 0; p[6] = 0;
+    use_buffer(x, q->buf);
+  }
+  // a timestamp: the CPU's time at End, in nanoseconds (the disjoint query's frequency). Not the GPU's: WebGPU's
+  // timestamps are optional and coarse, and an engine's GPU timers only need times that grow
+  if (q->type == 2) q->t = (u64)host_now_us() * 1000;
+  q->done = x->batch;
+}
+IMP(d3d11, Context_GetData) { // (query, data, size, flags): D3D11_ASYNC_GETDATA_DONOTFLUSH is 1
   CTX; Query *q = (Query *)obj(ARG(1)); u64 d = ARG(2); u32 n = (u32)ARG(3);
   if (!q) { RET(E_INVALIDARG); return; }
-  if (q->done >= x->batch) ctx_flush(x);
-  rt_gpu_drain();
+  if (batch_busy(x, q->done)) { if (q->done == x->batch && !(ARG(4) & 1)) ctx_flush(x); RET(S_FALSE); return; }
   if (d && n) {
     memset((void *)GP(d), 0, n);
+    u64 count = q->buf ? *(u64 *)(uptr)q->buf->mem : 0;
     switch (q->type) {
-    case 0: case 5: M8(d) = 1; break;                                 // event: done; predicate: drawn
-    case 1: if (n >= 8) M64(d) = 1; break;                            // occlusion: something drawn (no counts yet)
-    case 2: if (n >= 8) M64(d) = (u64)host_now_us(); break;           // timestamp, in microseconds
-    case 3: if (n >= 16) { M64(d) = 1000000; M32(d + 8) = 0; } break; // disjoint: the frequency, not disjoint
-    default: break;
+    case 0: M32(d) = 1; break;                                         // event: done
+    case 1: if (n >= 8) M64(d) = count; break;                        // occlusion: the samples that passed
+    case 5: case 7: M32(d) = count != 0; break;                       // predicate: something passed
+    case 2: if (n >= 8) M64(d) = q->t; break;                         // timestamp
+    case 3: if (n >= 16) { M64(d) = 1000000000ull; M32(d + 8) = 0; } break; // disjoint: the frequency, not disjoint
+    default: break;                                                   // statistics: zeros
     }
   }
   RET(S_OK);

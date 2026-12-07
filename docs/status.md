@@ -152,7 +152,10 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   shaders (SH) beside it. Direct3D 11's fixtures of our own (DX0, `fixtures/d3d11`) run under Wine with real shader
   model 5.0 bytecode; what they print is recorded. Direct3D 11 itself (DX1, `rt/windows-x64/d3d11.c`) draws
   three of them in Chrome within 2 levels of Wine's pictures but for edge pixels, and runs the compute one with
-  Wine's numbers (DX2).
+  Wine's numbers (DX2). DX2's second part adds `GenerateMips`, cleared unordered access views, slices of arrays and
+  cubes as targets, 4-sample multisampling with a real resolve, queries that do not wait (occlusion counted), and
+  the context's `Get` methods: two fixtures more, both within 2 levels of Wine's pictures. Geometry shaders and
+  deferred contexts answer `E_NOTIMPL`.
 
 ## Windows x86
 

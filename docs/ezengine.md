@@ -266,7 +266,8 @@ The WGSL came from the SH line's translator, which is not on `main` yet; until i
 
 The hull, domain and geometry stages, stream output, deferred contexts, `GenerateMips`, multisampling
 (`ResolveSubresource` is a plain copy for now), texture arrays and cubes as render targets: DX2 and later. Queries
-are answered by waiting for the GPU.
+are answered by waiting for the GPU. (DX2's second part, below, did all but the stages, stream output and deferred
+contexts.)
 
 ## Compute and structured buffers (DX2, first part)
 
@@ -283,6 +284,65 @@ are answered by waiting for the GPU.
 Measured: in Chrome the compute fixture prints what it prints under Wine, its 64 items, their sum (49184) and its
 frame's checksum (`tests/run.sh d3d11`). Node runs it strict; the null back end runs no shaders, so its numbers
 there are zeros and are not compared.
+
+## Levels, arrays, multisampling, queries and the state read back (DX2, second part)
+
+- **`GenerateMips`.** `L_GENERATE_MIPS` (texture, view format, first level, levels, first slice, slices): the back
+  end renders each level from the one above it, each texel the average of the 2 x 2 above (`textureLoad`, so 32-bit
+  float formats need no filtering feature), slice by slice. Not for 3D textures nor integer or unrenderable formats
+  (counted as skipped).
+- **`ClearUnorderedAccessViewUint` / `Float`.** A buffer's view is filled in guest memory, in order with the GPU's
+  work: `L_MEM_FILL` when the element repeats one word, else its first element is written and copied over the rest,
+  doubling (`L_MEM_COPY`); a raw or structured view repeats the first value, a typed one has a value a component. A
+  texture's view is `L_CLEAR_UAV` (its descriptor, four values, float or not): render passes that clear each slice.
+  A texture with unordered access is made renderable for it when its format can be (not the `snorm` formats,
+  `R11G11B10`, the 16-bit `unorm` ones); Uint's values go into a float or normalised format as each channel's bits.
+- **Arrays and cubes.** A render target or depth view of one slice (`FirstArraySlice`) or one depth slice of a 3D
+  texture (WebGPU's `depthSlice`), at any level: the pass's size is the level's. A clear that no draw uses keeps its
+  view. Shader resource views of arrays and cubes were bound already (by the WGSL's texture type).
+  `CopySubresourceRegion` between slices and levels takes the slice from the subresource, the depth from the box.
+  `UpdateSubresource` with a box was already done.
+- **Multisampling.** WebGPU has 4 samples or 1. A texture of 2, 8 or 16 samples is made with 4 (said once in the
+  log); `GetDesc` still answers what was asked, and `CheckMultisampleQualityLevels` one level for 1 and 4 samples
+  only, none for compressed formats. Multisampled textures have one level and one slice (WebGPU's rule).
+  `ResolveSubresource` is `L_RESOLVE` (destination, subresource, source, subresource, format): a render pass with the
+  source as its attachment and the destination as its resolve target, through a texture of its own when the
+  destination cannot be rendered to. Direct3D 12's `ResolveSubresource` writes it too (it was a copy). A
+  multisampled swap chain is not made.
+- **Queries, without waiting.** `GetData` answers `S_FALSE` until the batch with the query's `End` has run (it
+  flushes the batch unless `D3D11_ASYNC_GETDATA_DONOTFLUSH`), then the data. An event is done then. A timestamp is
+  the CPU's time at `End` in nanoseconds; the disjoint query's frequency is 10^9 and it is never disjoint: ezEngine's
+  GPU timers get times that grow, not the GPU's own (WebGPU's timestamps are an optional feature). An occlusion query
+  or predicate counts for real: `Begin` and `End` are Direct3D 12's `L_QUERY_BEGIN` / `L_QUERY_END` around the draws,
+  and `End` resolves the count into a 16-byte buffer of the query's in guest memory. The back end keeps the counts
+  across submissions now (a fourth word on `L_QUERY_BEGIN` says "go on counting": a query still open when a batch is
+  sent begins again in the next). Pipeline statistics answer zeros. `SetPredication` is still ignored.
+- **The state read back.** The `Get` methods of the context (`IAGetInputLayout`, `IAGetVertexBuffers`,
+  `OMGetRenderTargets`, `RSGetViewports`, `PSGetShaderResources` and the rest, for the vertex, pixel and compute
+  stages) answer what is bound, each object with a reference; the geometry, hull and domain stages answer nothing
+  bound.
+- **Refused.** `CreateGeometryShader`, `CreateGeometryShaderWithStreamOutput`, `CreateHullShader` and
+  `CreateDomainShader` answer `E_NOTIMPL` (WebGPU has no such stages; ezEngine's cache has 2 geometry shaders).
+  `CreateDeferredContext` answers `E_NOTIMPL` too: replaying a recorded list needs buffer renaming, texture writes
+  and the ring kept in the list's order from other threads, not done yet.
+
+Two fixtures more (`tests/run.sh d3d11`):
+
+| Program | What it uses |
+|---|---|
+| `textures` | a 16 x 16 texture written by four `UpdateSubresource` boxes, its levels by `GenerateMips`, each level copied by `CopySubresourceRegion` and printed; a 32 x 32 array of 3 slices: one cleared through a view of that slice, one drawn into through a view of it with a depth test against slice 1 of a depth array, one with a box written and a box copied from another slice; a cube map of 6 faces, one cleared and one drawn into through views of one slice; a texture and a buffer cleared through unordered access views (raw, `R32G32B32A32_UINT`, `R32_UINT`); every frame the last draw's state read back with 15 `Get` calls, `ClearState`, and set again from what was read |
+| `msaa` | a render target and a depth buffer of 4 samples, three triangles crossing at different depths, `ResolveSubresource` into the back buffer; an event, two timestamps in a disjoint query, two occlusion queries (one around a triangle in front, one around a triangle hidden behind) |
+
+Measured, Chrome (SwiftShader) against Wine (llvmpipe):
+
+| | textures | msaa |
+|---|---|---|
+| Pixels more than 2 levels apart | 0 % (largest difference 1) | 0 % (largest 1) |
+| What it prints (levels, cleared views and buffer, state, queries; not the checksum) | Wine's | Wine's |
+| Node, strict (null back end: without pixels read back and the occlusion counts) | Wine's | Wine's |
+
+The anti-aliased edges are there in both: the resolved frame has 28 colours under Wine and 30 in Chrome, where a
+single sample would give only the background's and the three triangles' 4.
 
 ## Working in parallel
 
@@ -301,3 +361,7 @@ GB, so only one large lift and compile runs at a time; the fixtures are small.
   device, per-stage bindings in the back end; triangle, cube and rtt in Chrome against Wine's pictures.
 - **DX2**, first part (compute): dispatches, structured buffers and unordered access views from tables; the
   compute fixture's numbers in Chrome are Wine's.
+- **DX2**, second part: `GenerateMips`, unordered access views cleared, slices of arrays, cubes and 3D textures as
+  targets, multisampling with a real resolve, queries without waiting (occlusion counted), the context's `Get`
+  methods; geometry, hull and domain shaders and deferred contexts refused with `E_NOTIMPL`. The `textures` and
+  `msaa` fixtures in Chrome are Wine's pictures (0 % of pixels more than 2 levels off) and print what Wine prints.
