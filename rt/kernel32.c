@@ -412,7 +412,7 @@ IMP(kernel32, LocalFree) { free((void *)GP(ARG(0))); RET(0); }
 // file mappings without files: shared memory inside the process
 // (file or INVALID_HANDLE_VALUE, security, protection, size high, size low, name). A file's mapping is a copy of its
 // bytes, made now: what readers of a mapped file see (writes through the view do not reach the file).
-IMP(kernel32, CreateFileMappingA) {
+static void create_mapping(Cpu *c, const char *name) {
   u64 fh = ARG(0), size = (ARG(3) << 32) | (u32)ARG(4);
   VFile *vf = 0;
   if (fh != PSEUDO_PROCESS) {   // INVALID_HANDLE_VALUE: the pagefile, at the guest's width
@@ -421,7 +421,7 @@ IMP(kernel32, CreateFileMappingA) {
     vf = f->vf; if (!size) size = vfs_size(vf);
     if (!size) { SET_LAST_ERROR(1006); RET(0); return; }   // ERROR_FILE_INVALID: an empty file cannot be mapped
   }
-  int ex; Object *o = named(OBJ_MAPPING, ARG(5) ? GSTR(ARG(5)) : 0, &ex);
+  int ex; Object *o = named(OBJ_MAPPING, name, &ex);
   if (!ex) {
     o->size = size; o->view = rt_valloc(o->size, 65536);
     if (vf && o->view) { u64 *pos = vfs_pos(vf), keep = *pos; *pos = 0; u64 n = vfs_size(vf); vfs_read(vf, (void *)GP(o->view), n < size ? n : size); *pos = keep; }
@@ -429,6 +429,8 @@ IMP(kernel32, CreateFileMappingA) {
   SET_LAST_ERROR(ex ? 183 : 0);
   RET(o->view ? rt_handle_new(o) : 0);
 }
+IMP(kernel32, CreateFileMappingA) { create_mapping(c, ARG(5) ? GSTR(ARG(5)) : 0); }
+IMP(kernel32, CreateFileMappingW) { char *n = ARG(5) ? rt_narrow(GWSTR(ARG(5))) : 0; create_mapping(c, n); free(n); }
 IMP(kernel32, OpenFileMappingA) {
   int ex; Object *o = named(OBJ_MAPPING, GSTR(ARG(2)), &ex);
   if (!ex) { SET_LAST_ERROR(2); RET(0); return; }
@@ -440,13 +442,16 @@ IMP(kernel32, OpenFileMappingA) {
 typedef struct View { u64 at; Object *o; struct View *next; } View;
 static View *views;   // under rt_wait_lock
 void rt_mapping_free(Object *o) { if (o->view) rt_vfree(o->view); free(o); }
-IMP(kernel32, MapViewOfFile) {
+static void map_view(Cpu *c) {
   Object *o = rt_handle_get(ARG(0));
   if (!o || o->type != OBJ_MAPPING) { RET(0); return; }
   View *v = malloc(sizeof *v); v->at = o->view + ((ARG(2) << 32) | (u32)ARG(3)); v->o = o;
   pthread_mutex_lock(&rt_wait_lock); o->refs++; v->next = views; views = v; pthread_mutex_unlock(&rt_wait_lock);
   RET(v->at);
 }
+IMP(kernel32, MapViewOfFile) { map_view(c); }
+// (mapping, access, offset high, offset low, size, address): a view at an address the app chooses is not made
+IMP(kernel32, MapViewOfFileEx) { if (ARG(5)) { SET_LAST_ERROR(487); RET(0); return; } map_view(c); }
 IMP(kernel32, UnmapViewOfFile) {
   pthread_mutex_lock(&rt_wait_lock);
   for (View **pv = &views; *pv; pv = &(*pv)->next) if ((*pv)->at == ARG(0)) {

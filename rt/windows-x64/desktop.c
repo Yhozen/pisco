@@ -180,6 +180,11 @@ IMP(ole32, CoCreateGuid) {
   M8(g + 7) = (M8(g + 7) & 0x0F) | 0x40; M8(g + 8) = (M8(g + 8) & 0x3F) | 0x80;
   RET(0);
 }
+IMP(rpcrt4, UuidCreate) { // a random (version 4) UUID, as CoCreateGuid's: RPC_S_OK
+  u64 g = ARG(0); for (int i = 0; i < 16; i++) M8(g + i) = (u8)rand();
+  M8(g + 7) = (M8(g + 7) & 0x0F) | 0x40; M8(g + 8) = (M8(g + 8) & 0x3F) | 0x80;
+  RET(0);
+}
 // (text, &CLSID): "{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}" read; no text is CLSID_NULL. Anything else would be a
 // ProgID, which the registry here does not list: CO_E_CLASSSTRING, as Windows answers for one it does not know
 IMP(ole32, CLSIDFromString) {
@@ -293,7 +298,7 @@ IMP(kernel32, ReadConsoleW) { SET_LAST_ERROR(6); RET(0); }   // there is no cons
 IMP(kernel32, FreeLibraryAndExitThread) { rt_thread_exit(c, (u32)ARG(1)); }   // the library stays
 
 // ---- what this machine does not have, answered as Windows answers when it is not there, so the caller's fallback
-// runs: other processes, pipes, completion ports, change notifications for folders, file mappings, links, the
+// runs: other processes, pipes, completion ports, change notifications for folders, links, the
 // thread pool's timers and waits, other threads' contexts and the toolhelp list of threads ----
 IMP(kernel32, CreateProcessW) { char *n = ARG(1) ? rt_narrow(GWSTR(ARG(1))) : ARG(0) ? rt_narrow(GWSTR(ARG(0))) : strdup(""); rt_log("kernel32: CreateProcess \"%s\": other programs are not started", n); free(n); SET_LAST_ERROR(2); RET(0); }
 IMP(kernel32, GetExitCodeProcess) { SET_LAST_ERROR(6); RET(0); }
@@ -310,9 +315,10 @@ IMP(kernel32, GetQueuedCompletionStatus) { SET_LAST_ERROR(6); RET(0); }
 IMP(kernel32, PostQueuedCompletionStatus) { SET_LAST_ERROR(6); RET(0); }
 IMP(kernel32, GetOverlappedResult) { SET_LAST_ERROR(6); RET(0); }
 IMP(kernel32, CancelIo) { SET_LAST_ERROR(6); RET(0); }
+// no device answers a control code: ERROR_INVALID_FUNCTION, as a file system does for one it does not know
+IMP(kernel32, DeviceIoControl) { SET_LAST_ERROR(1); RET(0); }
 IMP(kernel32, ReadDirectoryChangesW) { SET_LAST_ERROR(50); RET(0); }
 IMP(kernel32, ReadDirectoryChangesExW) { SET_LAST_ERROR(50); RET(0); }
-IMP(kernel32, CreateFileMappingW) { SET_LAST_ERROR(50); RET(0); }
 IMP(kernel32, CreateSymbolicLinkW) { SET_LAST_ERROR(1314); RET(0); }   // ERROR_PRIVILEGE_NOT_HELD
 IMP(kernel32, CreateHardLinkW) { SET_LAST_ERROR(50); RET(0); }
 IMP(kernel32, OpenSemaphoreW) { SET_LAST_ERROR(2); RET(0); }   // no named semaphore of another process

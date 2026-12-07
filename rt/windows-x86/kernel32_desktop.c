@@ -19,8 +19,6 @@ IMP(kernel32, GetVersionExA) {
 IMP(kernel32, GetVersion) { RET(0x0A280105u); }
 
 // One heap: a private heap is the process heap under another handle (the handle is a block of its own)
-IMP(kernel32, HeapCreate) { RET((uptr)calloc(1, 64)); }
-IMP(kernel32, HeapDestroy) { RET(1); }
 IMP(kernel32, SetHandleCount) { RET(ARG(0)); }
 
 // STARTUPINFOA: nothing inherited, no window placement asked for
@@ -124,24 +122,6 @@ IMP(kernel32, GetTempFileNameW) {
   size_t i = 0; for (; out[i]; i++) M16(ARG(3) + 2 * i) = (u8)out[i]; M16(ARG(3) + 2 * i) = 0;
   RET(u);
 }
-// (name, characters, buffer, &file part): a relative name is under the app's folder, where it runs
-IMP(kernel32, GetFullPathNameA) {
-  const char *n = GSTR(ARG(0)); char full[300];
-  if ((n[0] && n[1] == ':') || (n[0] == '\\' && n[1] == '\\')) snprintf(full, sizeof full, "%s", n);
-  else if (n[0] == '\\') snprintf(full, sizeof full, "C:%s", n);
-  else snprintf(full, sizeof full, "C:\\title\\%s", n[0] == '.' && (n[1] == '\\' || n[1] == '/') ? n + 2 : n);   // the current directory (files.c)
-  for (char *p = full; *p; p++) if (*p == '/') *p = '\\';
-  u32 need = (u32)strlen(full) + 1;
-  if ((u32)ARG(1) < need) { RET(need); return; }
-  strcpy(GSTR(ARG(2)), full);
-  if (ARG(3)) { char *s = strrchr(GSTR(ARG(2)), '\\'); MP(ARG(3)) = s ? ARG(2) + (u64)(s + 1 - GSTR(ARG(2))) : 0; }
-  RET(need - 1);
-}
-IMP(kernel32, ExpandEnvironmentStringsA) { // no variables are set: the text is copied as it is
-  const char *s = GSTR(ARG(0)); u32 need = (u32)strlen(s) + 1;
-  if (ARG(1) && (u32)ARG(2) >= need) memcpy(GSTR(ARG(1)), s, need);
-  RET(need);
-}
 IMP(kernel32, MoveFileA) { u32 e = vfs_rename(GSTR(ARG(0)), GSTR(ARG(1)), 0); if (e) SET_LAST_ERROR(e); RET(e == 0); }
 
 // ---- memory, strings, atomics ----
@@ -151,7 +131,6 @@ IMP(kernel32, GlobalMemoryStatus) { // MEMORYSTATUS: a 2 GB machine with most of
 }
 IMP(kernel32, InterlockedCompareExchange) { u32 want = (u32)ARG(2); __atomic_compare_exchange_n((u32 *)GP(ARG(0)), &want, (u32)ARG(1), 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); RET(want); }
 IMP(kernel32, IsDBCSLeadByte) { RET(0); }
-IMP(kernel32, lstrcmpiA) { int r = strcasecmp(GSTR(ARG(0)), GSTR(ARG(1))); RET((u32)(r < 0 ? -1 : r > 0)); }
 
 // ---- the environment's variables: the table above, then what the app sets ----
 static char *set_names[32], *set_values[32]; static unsigned set_count;
