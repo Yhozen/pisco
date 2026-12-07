@@ -730,7 +730,9 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
         if let Some(m) = def.filter(|m| m.mnemonic() == Mnemonic::Movzx && m.op_kind(1) == OpKind::Memory && m.memory_size() == iced_x86::MemorySize::UInt8
             && m.memory_base().full_register() == base_reg && m.memory_index() != Register::None && m.memory_index_scale() == 1) {
             let j = m.memory_index().full_register();
-            if let Some(nj) = sim_at(m.ip(), j).or_else(|| table_bound(&prev, m.ip(), j)) {
+            // (a bound past 64 Ki is no index table's but a compare of another value, found on another path: in
+            // d3dcompiler_47 up to 0x270f0004, and the table read a byte at a time took the lift past 15 minutes)
+            if let Some(nj) = sim_at(m.ip(), j).or_else(|| table_bound(&prev, m.ip(), j)).filter(|&n| n <= 1 << 16) {
                 let itab = base + m.memory_displacement64();
                 let max = (0..nj).filter_map(|k| img.u8(itab + k)).max();
                 if let Some(mx) = max { bound = Some(u64::from(mx) + 1); }
@@ -3982,7 +3984,8 @@ fn extra(i: &Instruction, elf: bool, machine: bool) -> Option<String> {
         M::Shufpd => format!("X[{d}]=shufpd(X[{d}],{},{});", xsrc(i), i.immediate(2), d = xd()),
         M::Pmulhw | M::Pmulhuw | M::Pmaddwd | M::Pmaddubsw | M::Pminsw | M::Pmaxsw | M::Pminub | M::Pmaxub | M::Pminsb | M::Pmaxsb | M::Pminuw | M::Pmaxuw | M::Pminsd | M::Pmaxsd | M::Pminud | M::Pmaxud
         | M::Paddsb | M::Psubsb | M::Paddsw | M::Psubsw | M::Paddusb | M::Psubusb | M::Paddusw | M::Psubusw | M::Pavgb | M::Pavgw | M::Pmulld | M::Psadbw
-        | M::Packsswb | M::Packssdw | M::Packusdw | M::Pshufb | M::Pcmpeqq | M::Pcmpgtq => format!("X[{d}]={}(X[{d}],{});", format!("{m:?}").to_lowercase(), xsrc(i), d = xd()),
+        | M::Packsswb | M::Packssdw | M::Packusdw | M::Pshufb | M::Pcmpeqq | M::Pcmpgtq
+        | M::Phaddw | M::Phaddd | M::Phsubw | M::Phsubd | M::Phaddsw | M::Phsubsw | M::Pmulhrsw | M::Psignb | M::Psignw | M::Psignd => format!("X[{d}]={}(X[{d}],{});", format!("{m:?}").to_lowercase(), xsrc(i), d = xd()),
         M::Pabsb => format!("X[{}]=pabs_b({});", xd(), xsrc(i)),
         M::Pabsw => format!("X[{}]=pabs_w({});", xd(), xsrc(i)),
         M::Pabsd => format!("X[{}]=pabs_d({});", xd(), xsrc(i)),

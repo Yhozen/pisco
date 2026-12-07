@@ -65,7 +65,8 @@ pub fn avx(i: &Instruction) -> Option<String> {
             if m == M::Vzeroall { "for(int k=0;k<16;k++){X[k]=vzero();c->yh[k]=vzero();}".into() } else { "for(int k=0;k<16;k++)c->yh[k]=vzero();".into() }
         }
         // ---- moves ----
-        M::Vmovaps | M::Vmovups | M::Vmovdqa | M::Vmovdqu | M::Vmovapd | M::Vmovupd => {
+        // (the non-temporal ones too: there is no cache to go around)
+        M::Vmovaps | M::Vmovups | M::Vmovdqa | M::Vmovdqu | M::Vmovapd | M::Vmovupd | M::Vmovntps | M::Vmovntpd | M::Vmovntdq | M::Vmovntdqa => {
             if i.op_kind(0) == OpKind::Memory {
                 if ymm(i, 1) { format!("MV({e})=X[{s}];MV(({e})+16)=c->yh[{s}];", e = ea(i), s = i.op_register(1).number()) } else { format!("MV({})=X[{}];", ea(i), i.op_register(1).number()) }
             } else if wide {
@@ -202,17 +203,23 @@ pub fn avx(i: &Instruction) -> Option<String> {
         M::Vmovmskps if !ymm(i, 1) => wreg(i.op0_register(), &format!("movmskps(X[{}])", i.op_register(1).number())),
         M::Vpmovmskb if !ymm(i, 1) => wreg(i.op0_register(), &format!("pmovmskb(X[{}])", i.op_register(1).number())),
         // ---- FMA3: the digits say which operands are multiplied (132: 1*3+2, 213: 2*1+3, 231: 2*3+1) ----
+        // (FMA4's forms, `vfmaddps` with four operands and no digits, are AMD's alone: None, a trap)
         _ if format!("{m:?}").starts_with("Vfm") || format!("{m:?}").starts_with("Vfnm") => {
             let name = format!("{m:?}").to_lowercase();
-            let (neg_prod, rest) = if let Some(r) = name.strip_prefix("vfn") { (1, r.to_string()) } else { (0, name.trim_start_matches("vf").to_string()) };
-            let neg_c = u8::from(rest.starts_with("msub"));
-            if !(rest.starts_with("madd") || rest.starts_with("msub")) { return None; }
-            let form = &rest[4..7];
-            let (ps, scalar) = (rest.ends_with("ps") || rest.ends_with("pd"), rest.ends_with("ss") || rest.ends_with("sd"));
+            let (neg_prod, rest) = if let Some(r) = name.strip_prefix("vfn") { (1, r) } else { (0, name.trim_start_matches("vf")) };
+            // fmaddsub / fmsubadd: c subtracted in the even elements and added in the odd ones, or the other way
+            let (op, rest) = ["maddsub", "msubadd", "madd", "msub"].iter().find_map(|op| rest.strip_prefix(op).map(|r| (*op, r)))?;
+            let (form, suffix) = (rest.get(..3)?, rest.get(3..)?);
+            let neg_c = u8::from(op == "msub");
+            let (ps, scalar) = (matches!(suffix, "ps" | "pd"), matches!(suffix, "ss" | "sd"));
             if !ps && !scalar { return None; }
-            let dbl = rest.ends_with("pd") || rest.ends_with("sd");
-            let fun = if dbl { "v_fmapd" } else { "v_fma" };
+            let dbl = suffix.ends_with('d');
             let order: [u32; 3] = match form { "132" => [0, 2, 1], "213" => [1, 0, 2], "231" => [1, 2, 0], _ => return None };
+            let (fun, tail) = match op {
+                "maddsub" | "msubadd" if neg_prod == 0 && ps => (if dbl { "v_fmaddsubpd" } else { "v_fmaddsub" }, format!("{}", u8::from(op == "msubadd"))),
+                "maddsub" | "msubadd" => return None,
+                _ => (if dbl { "v_fmapd" } else { "v_fma" }, format!("{neg_prod},{neg_c}")),
+            };
             if scalar {
                 if dbl {
                     let op = |n: u32| if n == 0 { format!("X[{d}].pd[0]") } else if i.op_kind(n) == OpKind::Memory { format!("MF64({})", ea(i)) } else { format!("X[{}].pd[0]", i.op_register(n).number()) };
@@ -222,11 +229,52 @@ pub fn avx(i: &Instruction) -> Option<String> {
                 format!("{{float a={},b={},cc={};X[{d}].ps[0]=v_fma1(a,b,cc,{neg_prod},{neg_c});{clear}}}", op(order[0]), op(order[1]), op(order[2]))
                 }
             } else if wide {
-                format!("{{V a0={},b0={},c0={},a1={},b1={},c1={};X[{d}]={fun}(a0,b0,c0,{neg_prod},{neg_c});c->yh[{d}]={fun}(a1,b1,c1,{neg_prod},{neg_c});}}",
+                format!("{{V a0={},b0={},c0={},a1={},b1={},c1={};X[{d}]={fun}(a0,b0,c0,{tail});c->yh[{d}]={fun}(a1,b1,c1,{tail});}}",
                     lo(i, order[0]), lo(i, order[1]), lo(i, order[2]), hi(i, order[0]), hi(i, order[1]), hi(i, order[2]))
             } else {
-                format!("{{V a0={},b0={},c0={};X[{d}]={fun}(a0,b0,c0,{neg_prod},{neg_c});{clear}}}", lo(i, order[0]), lo(i, order[1]), lo(i, order[2]))
+                format!("{{V a0={},b0={},c0={};X[{d}]={fun}(a0,b0,c0,{tail});{clear}}}", lo(i, order[0]), lo(i, order[1]), lo(i, order[2]))
             }
+        }
+        // ---- masked moves: only the elements whose mask element has its top bit set are read (the others are 0) or
+        // written, and only those can fault. The mask is operand 1 in both directions ----
+        M::Vmaskmovps | M::Vmaskmovpd | M::Vpmaskmovd | M::Vpmaskmovq => {
+            let (w, f, s) = if matches!(m, M::Vmaskmovpd | M::Vpmaskmovq) { (8, "q", "sq") } else { (4, "d", "sd") };
+            let (n, b) = (16 / w, 8 * w);
+            let k = i.op_register(1).number();
+            let mut out = format!("{{u64 a_={};V m0=X[{k}],m1=c->yh[{k}];", ea(i));
+            if i.op_kind(0) == OpKind::Memory {
+                let r = i.op_register(2).number();
+                write!(out, "V s0=X[{r}],s1=c->yh[{r}];for(int j=0;j<{n};j++){{if(m0.{s}[j]<0)M{b}(a_+{w}*j)=s0.{f}[j];").unwrap();
+                if wide { write!(out, "if(m1.{s}[j]<0)M{b}(a_+16+{w}*j)=s1.{f}[j];").unwrap(); }
+                out.push_str("}}");
+            } else {
+                write!(out, "V r0=vzero(),r1=vzero();for(int j=0;j<{n};j++){{if(m0.{s}[j]<0)r0.{f}[j]=M{b}(a_+{w}*j);").unwrap();
+                if wide { write!(out, "if(m1.{s}[j]<0)r1.{f}[j]=M{b}(a_+16+{w}*j);").unwrap(); }
+                write!(out, "}}X[{d}]=r0;c->yh[{d}]=r1;}}").unwrap();
+            }
+            out
+        }
+        // ---- gathers (64-bit code): element j from base + index[j] * scale + displacement when the mask's element j
+        // has its top bit set, else kept; the mask is all 0 after. vgatherd*: dword indexes, vgatherq*: qword ones
+        // (four or two of them: the elements past those are 0) ----
+        M::Vgatherdps | M::Vgatherdpd | M::Vgatherqps | M::Vgatherqpd | M::Vpgatherdd | M::Vpgatherdq | M::Vpgatherqd | M::Vpgatherqq if i.op_count() == 3 && !super::is32(i) => {
+            let w = if matches!(m, M::Vgatherdpd | M::Vgatherqpd | M::Vpgatherdq | M::Vpgatherqq) { 8 } else { 4 };
+            let qidx = matches!(m, M::Vgatherqps | M::Vgatherqpd | M::Vpgatherqd | M::Vpgatherqq);
+            let idx = i.memory_index();
+            let all = (if ymm(i, 0) { 32 } else { 16 }) / w;
+            let n = if qidx { idx.size() / 8 } else { all };
+            let mut base = String::new();
+            if i.memory_base() != Register::None { write!(base, "R[{}]+", super::gpr(i.memory_base())).unwrap(); }
+            write!(base, "0x{:x}ull", i.memory_displacement64()).unwrap();
+            if i.segment_prefix() == Register::GS { base.push_str("+c->gs_base"); }
+            if i.segment_prefix() == Register::FS { base.push_str("+c->fs_base"); }
+            let (x, k) = (idx.number(), i.op_register(2).number());
+            let (it, et, st) = (if qidx { "s64" } else { "s32" }, if w == 8 { "u64" } else { "u32" }, if w == 8 { "s64" } else { "s32" });
+            format!("{{u64 b_={base};V t_[2]={{X[{x}],c->yh[{x}]}},m_[2]={{X[{k}],c->yh[{k}]}},r_[2]={{X[{d}],c->yh[{d}]}};{it} ix[{}];{et} mk[{all}],rv[{all}];\
+__builtin_memcpy(ix,t_,sizeof ix);__builtin_memcpy(mk,m_,sizeof mk);__builtin_memcpy(rv,r_,sizeof rv);\
+for(int j=0;j<{all};j++)rv[j]=j>={n}?0:({st})mk[j]<0?M{}(b_+(u64)(s64)ix[j]*{}):rv[j];\
+__builtin_memcpy(r_,rv,sizeof rv);X[{d}]=r_[0];c->yh[{d}]={};X[{k}]=vzero();c->yh[{k}]=vzero();}}",
+                32 / if qidx { 8 } else { 4 }, 8 * w, i.memory_index_scale(), if ymm(i, 0) { "r_[1]" } else { "vzero()" })
         }
         // ---- more in-lane AVX2 integer and double ops: the SSE helper (rt/cpu.h) or an expression on each half ----
         M::Vpaddb | M::Vpaddw | M::Vpaddq | M::Vpsubb | M::Vpsubw | M::Vpsubq | M::Vpmullw | M::Vaddpd | M::Vsubpd | M::Vmulpd | M::Vdivpd => {
@@ -255,6 +303,10 @@ pub fn avx(i: &Instruction) -> Option<String> {
         M::Vcmppd => bin("v_cmppd", &format!(",{}", imm(i))),
         M::Vpalignr => bin("palignr", &format!(",{}", imm(i))),
         M::Vpblendw => bin("pblendw", &format!(",{}", imm(i))),
+        M::Vphaddw | M::Vphaddd | M::Vphsubw | M::Vphsubd | M::Vphaddsw | M::Vphsubsw | M::Vpmuldq | M::Vpmulhrsw | M::Vpsignb | M::Vpsignw | M::Vpsignd => bin(format!("{m:?}").to_lowercase().trim_start_matches('v'), ""),
+        M::Vphminposuw if !wide => un("phminposuw", ""),
+        M::Vldmxcsr => format!("c->mxcsr=M32({});", ea(i)),
+        M::Vstmxcsr => format!("M32({})=c->mxcsr;", ea(i)),
         M::Vpabsb => un("pabs_b", ""),
         M::Vpabsw => un("pabs_w", ""),
         M::Vpabsd => un("pabs_d", ""),
