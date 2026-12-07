@@ -19,17 +19,22 @@
 // without playing.)
 #include "doomgeneric.h"
 #include <fcntl.h>
+#ifndef __wasi__
 #include <linux/fb.h>
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef __wasi__
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 
 extern unsigned char *I_VideoBuffer; // Doom's 8-bit picture (i_video.c)
+#include "i_system.h"                // I_AtExit
 
 static uint8_t *fb;
 static uint32_t stride, xres, yres, slot;
@@ -53,14 +58,18 @@ static int writeall(int fd, const void *p, size_t n) {
 static void map_fb(void);
 static uint32_t t_first;
 // -kwfps: at exit (a timedemo ends with I_Error, which exits), frames drawn and the time since the first one.
+// With the FNV-1a hash of the last 8-bit picture: a timedemo is deterministic, so every ISA and engine
+// that runs it right ends on the same picture (a differential check against native and qemu-user).
 static void report(void) {
-	fprintf(stderr, "kwdoom: %u frames in %u ms\n", frames, frames ? DG_GetTicksMs() - t_first : 0);
+	uint32_t h = 2166136261u;
+	if (I_VideoBuffer)
+		for (int i = 0; i < DOOMGENERIC_RESX * DOOMGENERIC_RESY; i++) h = (h ^ I_VideoBuffer[i]) * 16777619u;
+	fprintf(stderr, "kwdoom: %u frames in %u ms, last picture fnv1a %08x\n", frames, frames ? DG_GetTicksMs() - t_first : 0, h);
 }
 
 void DG_Init(void) {
 	const char *s = opt("-kwslot", "DOOM_SLOT");
 	slot = s ? (uint32_t)atoi(s) : 0;
-	if (opt("-kwfps", "DOOM_FPS")) atexit(report);
 	const char *out = opt("-kwout", "DOOM_OUT");
 	if (out) {
 		outfd = strcmp(out, "-") ? open(out, O_WRONLY) : 1;
@@ -76,6 +85,11 @@ void DG_Init(void) {
 }
 
 static void map_fb(void) {
+#ifdef __wasi__
+	// built straight to wasm (wasm32-wasi, for comparison): no framebuffer; -kwnofb or -kwout only
+	fputs("doom: no framebuffer in a wasm build (-kwnofb, -kwout)\n", stderr);
+	exit(1);
+#else
 	// kwfb takes one user open file at a time, so the copies share one:
 	// the shell opens it (exec 3<>/dev/fb0) and DOOM_FB_FD=3 names it.
 	const char *fdenv = opt("-kwfd", "DOOM_FB_FD");
@@ -91,13 +105,20 @@ static void map_fb(void) {
 		fprintf(stderr, "doom: framebuffer %ux%u has no slot %u\n", xres, yres, slot);
 		exit(1);
 	}
+#endif
 }
 
 void DG_DrawFrame(void) {
 	uint32_t x0 = slot * DOOMGENERIC_RESX * 4;
 	for (int y = 0; y < DOOMGENERIC_RESY; y++)
 		memcpy(fb + (size_t)y * stride + x0, DG_ScreenBuffer + (size_t)y * DOOMGENERIC_RESX, DOOMGENERIC_RESX * 4);
-	if (!frames++) t_first = DG_GetTicksMs();
+	if (!frames++) {
+		t_first = DG_GetTicksMs();
+		// -kwfps: on Doom's own exit list (I_Error runs it too), put there at the first frame so that it runs
+		// before G_CheckDemoStatus (last in, first out): in a wasm build that entry traps (a boolean function
+		// called through a void pointer).
+		if (opt("-kwfps", "DOOM_FPS")) I_AtExit(report, true);
+	}
 	memcpy(fb + (size_t)DOOMGENERIC_RESY * stride + x0, &frames, 4);
 	// -kwout: at most one frame per 14 ms (a timedemo draws far more than a display shows), and at most
 	// a fifth of the time in writing them (through kwwasi, a write waits for the guest's CPU, which the
