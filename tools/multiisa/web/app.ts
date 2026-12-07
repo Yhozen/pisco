@@ -14,9 +14,9 @@ const timings: Record<string, number | string> = { "script start (since navigati
 const MEM = 256;
 const CMDLINE = "console=hvc0 rdinit=/init";
 const ISAS = ["x86_64", "aarch64", "riscv64"] as const;
-const ENGINE: Record<string, string> = { x86_64: "kwemu x86-64 + JIT", aarch64: "kwemu A64 + JIT", riscv64: "kwemu RV64 interpreter" };
+const ENGINE: Record<string, string> = { x86_64: "kwemu x86-64 + JIT", aarch64: "kwemu A64 + JIT", riscv64: "kwemu RV64 blocks (no JIT)" };
 
-const term = new Terminal({ fontSize: 14, fontFamily: "ui-monospace, 'DejaVu Sans Mono', monospace", theme: { background: "#000000" }, convertEol: false, scrollback: 5000 });
+const term = new Terminal({ fontSize: 14, fontFamily: "'DejaVu Sans Mono', ui-monospace, monospace", lineHeight: 1.2, theme: { background: "#000000" }, convertEol: false, scrollback: 5000 });
 const fit = new FitAddon();
 term.loadAddon(fit);
 term.open(document.getElementById("term")!);
@@ -63,10 +63,14 @@ async function fetchKernel() {
 
 async function restore() {
 	const [mod, snapBytes] = await Promise.all([fetchKernel(), (async () => {
+		// ?snap=gz fetches the gzipped copy (19 MiB -> about 4; for a slow link):
+		// on localhost the plain one is faster (the gunzip competes with the compile).
 		const a = performance.now();
-		const r = await fetch("multiisa.snap");
-		const b = new Uint8Array(await r.arrayBuffer());
-		mark(`snapshot fetch (${(b.byteLength / 1048576).toFixed(1)} MiB)`, performance.now() - a);
+		const gz = params.get("snap") === "gz";
+		const r = await fetch(gz ? "multiisa.snap.gz" : "multiisa.snap");
+		const wire = Number(r.headers.get("content-length") ?? 0);
+		const b = new Uint8Array(await new Response(gz ? r.body!.pipeThrough(new DecompressionStream("gzip")) : r.body).arrayBuffer());
+		mark(`snapshot fetch${gz ? " + gunzip" : ""} (${(wire / 1048576).toFixed(1)} → ${(b.byteLength / 1048576).toFixed(1)} MiB)`, performance.now() - a);
 		return b;
 	})()]);
 	const rs = performance.now();
@@ -107,6 +111,7 @@ async function type(cmd: string, slow = true) {
 	vm!.write("\r");
 	await sleep(50);
 	await waitFor(PROMPT);
+	if (slow) await sleep(900); // time to read it (and for the recording)
 	return text;
 }
 
@@ -132,6 +137,7 @@ async function demo() {
 	lock(true);
 	await type("file /opt/multiisa/*/isa");
 	await type("for a in x86_64 aarch64 riscv64; do isa-$a; done");
+	await type("for a in x86_64 aarch64 riscv64; do isa-$a cpuinfo; done");
 	await type("seq 3 | isa-x86_64 filter | isa-aarch64 filter | isa-riscv64 filter");
 	await type("isa-riscv64 > /tmp/note; isa-x86_64 filter < /tmp/note | isa-aarch64 filter");
 	benchBody.innerHTML = "";
@@ -158,7 +164,7 @@ async function refs() {
 		const tb = document.querySelector("#ref tbody")!;
 		for (const e of r.rows) {
 			const tr = document.createElement("tr");
-			tr.innerHTML = `<td title="${e.how}">${e.label}</td><td>${Number(e.ips).toFixed(0)}</td>`;
+			tr.innerHTML = `<td title="${e.how}">${e.label}</td><td>${Number(e.ips).toFixed(0)}</td><td>${nativeIps ? (100 * e.ips / nativeIps).toFixed(1) + " %" : ""}</td>`;
 			tb.appendChild(tr);
 		}
 		document.getElementById("refnote")!.textContent = r.note ?? "";
@@ -166,7 +172,7 @@ async function refs() {
 }
 
 lock(true);
-await refs();
+const refsDone = refs(); // not on the startup path
 try {
 	if (params.get("cold")) await cold(); else await restore();
 	timings.ready = "yes";
@@ -174,6 +180,7 @@ try {
 	term.write(`\r\n\x1b[31m${(e as Error).stack ?? e}\x1b[0m\r\n`);
 	timings.error = String(e);
 }
+await refsDone;
 lock(false);
 term.focus();
 const auto = params.get("auto");

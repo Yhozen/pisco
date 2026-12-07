@@ -11,7 +11,7 @@ createServer(async (req, res) => {
 	try {
 		const f = (await stat(p)).isDirectory() ? path.join(p, "index.html") : p;
 		const body = await readFile(f);
-		res.writeHead(200, { "content-type": types[path.extname(f)] ?? "application/octet-stream", "cross-origin-opener-policy": "same-origin", "cross-origin-embedder-policy": "require-corp", "cache-control": "no-store" });
+		res.writeHead(200, { "content-type": types[path.extname(f)] ?? "application/octet-stream", "cross-origin-opener-policy": "same-origin", "cross-origin-embedder-policy": "require-corp", "cache-control": "no-store", "content-length": body.byteLength });
 		res.end(body);
 	} catch { res.writeHead(404); res.end("not found"); }
 }).listen(Number(port), "127.0.0.1", () => console.log(`http://127.0.0.1:${port}/`));
