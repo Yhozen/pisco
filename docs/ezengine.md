@@ -57,6 +57,63 @@ take about 30 CPU-minutes to build. The lifter did not finish `d3dcompiler_47.dl
 switch's bound taken from another value's compare); since LF0 it lifts in 13 seconds, 2.3 million instructions. It
 stays `builtin` in the recipes (shaders come from the cache).
 
+MeshRenderSample stopped in Node at `indirect call or jump to 0x12822282, which is no lifted function`: a case of a
+switch in `ezRendererDX11.dll` whose table the lifter had not found. LF1 counted every `jmp reg` left in the 18
+modules it loads, each lifted on its own (`LIFTER_LIST_JMP=1` lists them):
+
+| Module | Before LF1 | After | | Module | Before LF1 | After |
+|---|---|---|---|---|---|---|
+| MeshRenderSample.exe | 1 | 1 | | Lua | 16 | 5 |
+| vcruntime140 | 5 | 5 | | ezTexture | 53 | 1 |
+| vcruntime140_1 | 4 | 4 | | stb | 36 | 1 |
+| msvcp140 | 4 | 4 | | ezRendererFoundation | 1 | 1 |
+| ezFoundation | 15 | 9 | | ezRendererCore | 1 | 1 |
+| TracyClient | 4 | 1 | | ozz | 3 | 3 |
+| zlib | 8 | 1 | | ezRendererDX11 | 5 | 3 |
+| zstd | 21 | 20 | | ezShaderCompilerHLSL | 1 | 1 |
+| enet | 1 | 1 | | ezCore | 2 | 2 |
+
+181 before, 64 after (a jump counts once in each function that holds it); the tables recovered went from 608 to
+743. The 117 were switches in three forms: an index table whose address names the image base as its index register
+(`movzx eax,byte [rax+r13+itab]`, the one that stopped the run), a function in chunks whose chunk with the `jmp` has
+neither the compare nor the `lea` of the image base, and a compare on a path decoded after the jump (zlib's
+inflate). The 64 left are no switches: tail calls through a pointer after the epilogue (`pop rbx; jmp rax`, most of
+zstd's), Control Flow Guard's dispatch (`jmp rax` alone), the C runtime's `memcpy` and `longjmp` thunks. One table
+in ezFoundation had been found with 2 of its cases (read while its entries looked like code, in a chunk without the
+bound); it has all of them now. The lifted C of the 10 modules where no switch changed is byte for byte what it was.
+
+With `d3dcompiler_47.dll` lifted with the app, the run stopped again at `indirect call or jump to 0x12a4d57d`: a
+switch whose `jmp` is in a cold chunk at RVA 0x31b5e7, far from its function (0x4d3c0..0x4e5dd), the chunk's
+unwind information chained to the function's (UNW_FLAG_CHAININFO; 3,900 of the DLL's 10,562 entries are chained).
+The function reaches the chunk by a `jmp` after its `cmp`/`ja`, and holds the `lea r8,[__ImageBase]`; one case is
+back in the function. LF2 decodes such a function with all its chunks when a jump in one is left without a table,
+and takes the bound from the one way into the jump's block (a `jmp` too), and from the one path that leads there:
+copies of a value share its bound (`mov eax,r8d` ... `cmp eax,0xd4; ja` bounds r8, the index table's index, in a
+switch MSVC split by a binary search), and a compare with a register set to a constant counts. `jmp reg` left in
+`d3dcompiler_47.dll` lifted alone: 451 before LF1, 141 after it, 5 after LF2 (2,132 tables); the 5 are a jump
+through a pointer, two `memcpy` thunks, Control Flow Guard's dispatch and an unwinding continuation. The 18 modules
+above lift to the same C as after LF1.
+
+LF2 as first merged stopped the run at `0x12a40a97`, a case missing from the switch at RVA 0x40d59: its index
+table, reached by `cmp eax,0x8a; jbe` from 0x40a8c, was bounded at 1 by a compare of another path just above it in
+address order, and the switch took the cases of another switch in its function. That second fault is old: a rule
+for tables several jumps share (bionic's memcmp) keyed them by the `lea` before each jump, and MSVC's tables all
+name the image base. Now the shared rule leaves the image base out, and an index table's bound is taken first from
+the one path that leads to it. `tools/check-tables.py` reads every recovered table again from the file by MSVC's
+layout (a table of offsets ends where its index table starts; an index table ends at the next table or at its first
+entry past the table of offsets) and compares the cases:
+
+| Lifted alone | Tables (distinct) | Wrong cases | Missing cases |
+|---|---|---|---|
+| `d3dcompiler_47.dll`, LF1 | 494 | 103 | 17 |
+| `d3dcompiler_47.dll`, LF2 as merged | 552 | 111 | 7 |
+| `d3dcompiler_47.dll`, now | 508 | 0 | 0 |
+| the 18 modules, before LF1 | | 15 (ezFoundation 5, zstd 7, ezRendererDX11, ezTexture, stb) | 4 |
+| the 18 modules, now | 435 | 0 | 0 |
+
+A wrong case is a label the jump never takes (its target is computed from the file's table); a missing one stops
+the run. In the 18 modules the lifted C changed only in the `switch` lines of the tables that were wrong (five modules).
+
 ### What they import
 
 `pisco census` of each program with its recipe (the plugins lifted with it, `[code] load`), against
@@ -165,6 +222,8 @@ Five lines of pull requests, each off `main`, each with its own gate. Only the E
 | | MEM3 | a high-heap mode: the guest's heap placed above 4 GiB in a wasm64 build | Doom's and then Asteroids' sessions unchanged (done for the test apps and the fixture's image: [memory.md](memory.md#wasm64-images-and-the-high-heap-mem3-2026-12-06); Doom not, below) | |
 | **AU** | AU0 | WASAPI's shared mode on `rt/mixer.c` | a tone fixture against Wine's recording | |
 | **LF** | LF0 | the lifter: the FMA crash OpenMW's FFmpeg found (`avx.rs`), `d3dcompiler_47.dll`'s time, `vpmaskmovd` and the other AVX2 moves | the three crash cases lift; ezEngine's modules lift with no new traps | |
+| | LF1 | the lifter: MSVC's switches (index tables of bytes or words, the image base as the address's index, functions in chunks, a compare on a path decoded late); `LIFTER_LIST_JMP` | `fixtures/switch` in Node; every switch in MeshRenderSample's modules recovered (done: [above](#the-samples)) | |
+| | LF2 | the lifter: a switch in a cold chunk chained to its function (d3dcompiler_47), a bound through copies and constants on the one path to the jump; no cases shared through the image base; `tools/check-tables.py` | `fixtures/switch` in Node; every switch in `d3dcompiler_47.dll` recovered (done: [above](#the-samples)) | |
 
 Later, not planned in detail yet: Monster Attack (a separate repository with a 51 MB release zip, MIT), PacMan
 and RTS, the samples' shaders compiled at run time (Microsoft's `d3dcompiler_47.dll` lifted), and Skyrim Special
@@ -357,6 +416,7 @@ Measured, Chrome (SwiftShader) against Wine (llvmpipe):
 
 The anti-aliased edges are there in both: the resolved frame has 28 colours under Wine and 30 in Chrome, where a
 single sample would give only the background's and the three triangles' 4.
+
 ## The shaders (SH)
 
 ### SH0: DXBC to WGSL
@@ -543,14 +603,14 @@ in the order it asked:
   busy machine it was recorded on). Not done: exclusive mode, capture devices, device notifications,
   `IAudioEndpointVolume`, `ActivateAudioInterfaceAsync`. On the host's clock the mixer runs 50 ms ahead, so a
   stream whose buffer is shorter than that starts with a gap.
-- **MEM**, the GPU above 4 GiB: the GPU ring's guest addresses 64 bits where they were 32 (a resource's backing, a
-  fence, a read-back's destination), the back ends' reads of a 64-bit memory past 4 GiB, D3D12's GPU-only addresses
-  above wasm64's 16 GiB. The Direct3D 11 fixtures and a Direct3D 12 one built as wasm64 with the high heap print and
-  draw what their wasm32 builds do, in Node and Chrome, against Wine's (`tests/run.sh d3d11w64`;
-  [memory.md](memory.md#the-gpu-above-4-gib-2026-12-06)).
 - **MEM3** (wasm64 images, the high heap): a recipe asks for a 64-bit memory with `[hints.pisco] width = "wasm64"`.
   The samples' Dev build reserves all of the low 4 GiB at start ("Reserved 3757 MB of low-memory"), which ends a
   wasm32 build, as nothing is ever above 4 GiB there. `memory64.exe --lowmem` does the same: as wasm64 it reserves
   3,894 MB, its next blocks are past 4 GiB, and it uses 86 MiB. So the samples are built as wasm64. Doom
   (`xbox-series`) is not built as wasm64: its graphics memory carries tags above bit 32 (`rt/xbox-series/xmem.c`),
   which wasm32 drops and wasm64 would read as addresses.
+- **MEM**, the GPU above 4 GiB: the GPU ring's guest addresses 64 bits where they were 32 (a resource's backing, a
+  fence, a read-back's destination), the back ends' reads of a 64-bit memory past 4 GiB, D3D12's GPU-only addresses
+  above wasm64's 16 GiB. The Direct3D 11 fixtures and a Direct3D 12 one built as wasm64 with the high heap print and
+  draw what their wasm32 builds do, in Node and Chrome, against Wine's (`tests/run.sh d3d11w64`;
+  [memory.md](memory.md#the-gpu-above-4-gib-2026-12-06)).

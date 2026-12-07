@@ -21,7 +21,7 @@ const lines = (release: Release | null, app?: string) =>
     })),
   );
 
-const install = "curl -fsSL https://github.com/Yhozen/pisco/releases/download/v0.2.0/install.sh | sh -s 0.2.0";
+const install = "curl -fsSL https://github.com/Yhozen/pisco/releases/latest/download/install.sh | sh";
 const path = "export PATH=&quot;$HOME/.pisco/bin:$PATH&quot;";
 
 describe("the page that installs PISCO", () => {

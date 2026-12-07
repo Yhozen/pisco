@@ -65,17 +65,34 @@ fn check_pin(pin: &Pin, sha: &str, what: &str) -> R<()> {
 }
 /// The store's inputs: a file input by its sha256 (docs/images.md#the-store)
 fn input_cache() -> PathBuf { crate::store::home().join("inputs/sha256") }
-/// Where a file input is when the command line does not say: beside the recipe (`file`), in the store's inputs (by
-/// one of its sha256s), or fetched from its `url` into them. The input is checked by its caller
+/// Where an input is when the command line does not say: beside the recipe (`file`), in the store's inputs (by one of
+/// its sha256s), in the person's Steam libraries ([input.steam]), or fetched from its `url` into the store's inputs.
+/// The input is checked by its caller
 fn locate(r: &Recipe, i: &recipe::Input, yes: bool) -> R<PathBuf> {
     let beside = r.dir.join(&i.file);
-    if beside.exists() || i.folder { return Ok(beside); }
+    if beside.exists() { return Ok(beside); }
     let shas: &[String] = match &i.pin { Pin::Sha256(l) => l, _ => &[] };
-    if let Some(p) = shas.iter().map(|h| input_cache().join(h)).find(|p| p.is_file()) { say(&format!("input: {} from the store's inputs ({})", i.id, p.display())); return Ok(p); }
+    if !i.folder { if let Some(p) = shas.iter().map(|h| input_cache().join(h)).find(|p| p.is_file()) { say(&format!("input: {} from the store's inputs ({})", i.id, p.display())); return Ok(p); } }
+    if let Some(s) = &i.steam { if let Some(p) = from_steam(i, s)? { return Ok(p); } }
     if !i.urls.is_empty() { return fetch_input(r, i, shas, yes); }
+    // a folder the recipe names that is not there yet: its own message, from the build (a built_by input)
+    if i.folder && matches!(i.pin, Pin::BuiltBy(_)) { return Ok(beside); }
     let pin = match &i.pin { Pin::Sha256(l) => format!("sha256 {}", l.join(" or ")), Pin::BuiltBy(b) => format!("made by {b}"), Pin::Unpinned(w) => format!("any version: {w}") };
-    Err(format!("input {id}: {file} is not beside the recipe, nor in the store's inputs. Give it: --input {id}=<path to {file}> ({pin}{wh})",
-        id = i.id, file = i.file, wh = i.where_.as_ref().map(|w| format!("; where: {w}")).unwrap_or_default()))
+    let steam = i.steam.as_ref().map(|s| format!("\n  it is Steam's app {}, and none of Steam's libraries on this computer has it{}: get it {}",
+        s.app, match crate::steam::libraries().len() { 0 => " (no Steam found: PISCO_STEAM names its folder)".to_string(), n => format!(" ({n} looked in: pisco steam lists them)") }, crate::steam::how_to_get(s))).unwrap_or_default();
+    Err(format!("input {id}: {file} is not beside the recipe{store}. Give it: --input {id}=<path to {file}> ({pin}{wh}){steam}",
+        id = i.id, file = i.file, store = if i.folder { "" } else { ", nor in the store's inputs" }, wh = i.where_.as_ref().map(|w| format!("; where: {w}")).unwrap_or_default()))
+}
+/// An input in the person's Steam libraries: the best place Steam has it (crates/pisco/src/steam.rs), said, with what
+/// Steam says of its version; None when no library has it
+fn from_steam(i: &recipe::Input, s: &recipe::SteamRef) -> R<Option<PathBuf>> {
+    let Some(f) = crate::steam::best(s) else { return Ok(None) };
+    if i.folder != f.path.is_dir() { return Err(format!("input {}: Steam's app {} has {} at {}: a {}, the recipe wants a {}", i.id, s.app, s.path, f.path.display(), if f.path.is_dir() { "folder" } else { "file" }, if i.folder { "folder" } else { "file" })); }
+    if f.how == "installed" && !f.complete { say(&format!("warning: Steam has not finished installing or updating app {} (its StateFlags): its files may not all be there", s.app)); }
+    let build = f.build.as_ref().map(|b| format!(", Steam's build {b}")).unwrap_or_default();
+    say(&format!("input: {} from Steam ({} app {}{build}): {}", i.id, if f.how == "depot" { "the downloaded depot of" } else { "installed" }, s.app, f.path.display()));
+    if let (Some(want), Some(has)) = (&s.manifest, &f.manifest) { if want != has { say(&format!("input: {}: Steam has manifest {has} of depot {}, the recipe was checked with {want}: another version of the game, checked as any input is", i.id, s.depot.unwrap_or(0))); } }
+    Ok(Some(f.path))
 }
 /// An input fetched from its publisher (its `url`s, in order: docs/spec/recipe.md#inputs), as the AUR's sources are:
 /// first the user is asked (--yes answers; with no terminal to ask on, it is refused); a server that says another
@@ -360,7 +377,9 @@ fn added(r: &Recipe, with: &[(String, PathBuf)]) -> R<(Vec<(String, PathBuf)>, S
     for a in &r.source.adds {
         let var = a.from.to_ascii_uppercase().replace('-', "_");
         let file = r.inputs.iter().find(|i| i.id == a.from).map(|i| r.dir.join(&i.file)).filter(|p| p.is_dir());
-        let dir = bound(with, &a.from).cloned().or_else(|| std::env::var_os(&var).map(PathBuf::from)).or(file)
+        let steam = || r.inputs.iter().find(|i| i.id == a.from).and_then(|i| i.steam.as_ref()).and_then(crate::steam::best).filter(|f| f.path.is_dir())
+            .map(|f| { say(&format!("input: {} from Steam: {}", a.from, f.path.display())); f.path });
+        let dir = bound(with, &a.from).cloned().or_else(|| std::env::var_os(&var).map(PathBuf::from)).or(file).or_else(steam)
             .ok_or(format!("input {0}: say where its folder is: pisco build --input {0}=<folder> (or the environment variable {var})", a.from))?;
         check_pin(&a.pin, &folder_digest(&dir, Some(&a.files), modes(r))?, &format!("{} ({})", dir.display(), a.from))?;
         let to = recipe::drive_path(&a.to)?;
@@ -527,6 +546,8 @@ fn cflags(t: &Tools, cache: &Path, opt: &str, bits: u32, os: &str) -> Vec<String
     let linux = os == "linux";
     let mut f: Vec<String> = target(t);
     f.extend(["-mllvm", "-wasm-enable-sjlj", opt, "-fno-strict-aliasing", "-Wno-everything"].map(String::from));
+    // the compiler's memory analysis looks further than its defaults (tools/build-app.sh says why)
+    for limit in ["-memdep-block-scan-limit=2000", "-memdep-block-number-limit=5000", "-dse-memoryssa-scanlimit=2000", "-dse-memoryssa-walklimit=1000", "-dse-memoryssa-defs-per-block-limit=50000", "-earlycse-mssa-optimization-cap=5000"] { f.extend(["-mllvm".to_string(), limit.to_string()]); }
     f.push(format!("-I{}", t.root.join("rt").display()));
     f.push(format!("-DGUEST_BITS={bits}"));
     if linux { f.push("-DGUEST_LINUX=1".into()); }

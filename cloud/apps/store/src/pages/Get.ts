@@ -142,7 +142,7 @@ export const GetPageNoDeps = Html.component({
               )
             : step(
                 "In a terminal",
-                CommandLine(h, installLine(release)),
+                CommandLine(h, installLine),
                 h.p(
                   `It downloads PISCO ${release.version} for ${on === "mac" ? "Apple silicon or Intel" : "x86-64 or arm64"} (${mb(release.bytes[on])}), checks it against the release’s list of fingerprints, and puts it in ~/.pisco.`,
                 ),

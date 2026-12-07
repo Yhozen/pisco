@@ -122,41 +122,6 @@ wasm64 (`rt/core.c`, `RT_SPANS`). A region that malloc gave is no longer zeroed 
 not zero are written. The wasm32 apps run as before: `tests/run.sh node chrome doom` pass. Doom's 7,123 frames equal
 native's, and frame 1817 differs as it did before (journey.md §3).
 
-## The GPU above 4 GiB (2026-12-06)
-
-With the high heap (`HIGH_HEAP=1`) everything the runtime allocates is above 4 GiB: the GPU ring, the fences, a
-Direct3D 11 buffer's slots, the descriptor arena, a mapped staging texture, a D3D12 upload or readback buffer. The
-GPU path assumed 32 bits in two places, and Direct3D 11 in wasm64 did not run in Chrome: the back end never read the
-ring's first record (the compute fixture printed its feature level and nothing more until the timeout).
-
-- **The JS side** indexed typed arrays with `a >>> 2` and `a >>> 0`, which wrap an address past 4 GiB: the ring's
-  header, every record, descriptors, a texture's or a buffer's bytes, read-back. Addresses are now numbers to the
-  end, word indices `a / 4`. A Uint32Array over a 16 GiB memory has 4 Gi elements and reads past 4 GiB in Node 24 and
-  Chrome. `Guest.addr(lo, hi)` (`web/gpu/ring.js`) reads a ring address as `GP()` does: the low 32 bits in a 32-bit
-  memory (the console's tags above them dropped, as before), all 64 in a 64-bit one. The hosts say which (`wide`).
-- **The ring** carried three guest addresses in one word: a resource's backing (`GPU_R_RESOURCE`, word 11), a
-  fence (`GPU_R_SIGNAL`, `GPU_R_WAIT`) and a read-back's destination (`GPU_R_READ_TEXTURE`). Each has a high word now,
-  appended, so a record is laid out as before up to it: a resource record of 14 words (the front ends whose
-  resources have no backing: DOS, the Ataris, PS5's video out, Android) reads as one with 0 there. `rt/gdk/d3d12.c`
-  also cut a console resource's backing with `(u32)`; it is `(uptr)` now, `GP()`'s own reading. The rest already
-  went as lo, hi pairs: command-list addresses, descriptor tables, root views, vertex and index buffers, constant
-  buffer views, the console's memory operations.
-- **D3D12's GPU-only buffers** got addresses from 8 GiB up, "above every guest address": not in wasm64, whose memory
-  goes to 16 GiB. They start at 1 TiB there (wasm32: unchanged).
-
-`tests/run.sh d3d11w64` builds the Direct3D 11 fixtures and `fixtures/d3d12/copy.c` (Direct3D 12: buffer copies
-through the GPU, a fence signalled on one queue and waited on by another) as wasm64 with the high heap. In the null
-back end's trace every buffer's guest memory is above 4 GiB (the lowest at `0x100165e00`, copy's upload buffer; in wasm32 they are below 10 MiB).
-
-| fixture | Node, strict (wasm32 / wasm64) | Chrome: pixels more than 2 levels from Wine's (wasm32 / wasm64) |
-|---|---|---|
-| triangle | Wine's lines / the same | 0.00 % / 0.00 % |
-| cube | the same / the same | 0.80 % / 0.80 % |
-| rtt | the same / the same | 0.30 % / 0.30 % |
-| textures | the same / the same | 0.00 % / 0.00 %, its lines Wine's |
-| msaa | the same / the same | 0.00 % / 0.00 %, its lines Wine's |
-| compute | the same / the same | its 64 items, sum and checksum Wine's, both |
-| copy (D3D12) | Wine's lines / the same | Wine's lines, both |
 ## wasm64 images and the high heap (MEM3, 2026-12-06)
 
 **A recipe asks for wasm64** with `[hints.pisco] width = "wasm64"` (`windows-x64` only; [spec/recipe.md](spec/recipe.md)).
@@ -222,6 +187,42 @@ The times are for `pisco run`, from start to the app's first line and to its end
 larger: its addresses are 64-bit constants and loads. Its modules are smaller because wasi-sdk's wasm32 C library
 carries DWARF (`.debug_*`, 420 KB here) and the wasm64 library built here does not. The start and run times are the
 same within this machine's spread. The 1 GiB region of the fixture is untouched memory either way.
+
+## The GPU above 4 GiB (2026-12-06)
+
+With the high heap (`HIGH_HEAP=1`) everything the runtime allocates is above 4 GiB: the GPU ring, the fences, a
+Direct3D 11 buffer's slots, the descriptor arena, a mapped staging texture, a D3D12 upload or readback buffer. The
+GPU path assumed 32 bits in two places, and Direct3D 11 in wasm64 did not run in Chrome: the back end never read the
+ring's first record (the compute fixture printed its feature level and nothing more until the timeout).
+
+- **The JS side** indexed typed arrays with `a >>> 2` and `a >>> 0`, which wrap an address past 4 GiB: the ring's
+  header, every record, descriptors, a texture's or a buffer's bytes, read-back. Addresses are now numbers to the
+  end, word indices `a / 4`. A Uint32Array over a 16 GiB memory has 4 Gi elements and reads past 4 GiB in Node 24 and
+  Chrome. `Guest.addr(lo, hi)` (`web/gpu/ring.js`) reads a ring address as `GP()` does: the low 32 bits in a 32-bit
+  memory (the console's tags above them dropped, as before), all 64 in a 64-bit one. The hosts say which (`wide`).
+- **The ring** carried three guest addresses in one word: a resource's backing (`GPU_R_RESOURCE`, word 11), a
+  fence (`GPU_R_SIGNAL`, `GPU_R_WAIT`) and a read-back's destination (`GPU_R_READ_TEXTURE`). Each has a high word now,
+  appended, so a record is laid out as before up to it: a resource record of 14 words (the front ends whose
+  resources have no backing: DOS, the Ataris, PS5's video out, Android) reads as one with 0 there. `rt/gdk/d3d12.c`
+  also cut a console resource's backing with `(u32)`; it is `(uptr)` now, `GP()`'s own reading. The rest already
+  went as lo, hi pairs: command-list addresses, descriptor tables, root views, vertex and index buffers, constant
+  buffer views, the console's memory operations.
+- **D3D12's GPU-only buffers** got addresses from 8 GiB up, "above every guest address": not in wasm64, whose memory
+  goes to 16 GiB. They start at 1 TiB there (wasm32: unchanged).
+
+`tests/run.sh d3d11w64` builds the Direct3D 11 fixtures and `fixtures/d3d12/copy.c` (Direct3D 12: buffer copies
+through the GPU, a fence signalled on one queue and waited on by another) as wasm64 with the high heap. In the null
+back end's trace every buffer's guest memory is above 4 GiB (the lowest at `0x100165e00`, copy's upload buffer; in wasm32 they are below 10 MiB).
+
+| fixture | Node, strict (wasm32 / wasm64) | Chrome: pixels more than 2 levels from Wine's (wasm32 / wasm64) |
+|---|---|---|
+| triangle | Wine's lines / the same | 0.00 % / 0.00 % |
+| cube | the same / the same | 0.80 % / 0.80 % |
+| rtt | the same / the same | 0.30 % / 0.30 % |
+| textures | the same / the same | 0.00 % / 0.00 %, its lines Wine's |
+| msaa | the same / the same | 0.00 % / 0.00 %, its lines Wine's |
+| compute | the same / the same | its 64 items, sum and checksum Wine's, both |
+| copy (D3D12) | Wine's lines / the same | Wine's lines, both |
 
 ## Measured (2026-11-24, Node 24 / V8, this VM, `fixtures/bench`, ms, best of 3)
 
