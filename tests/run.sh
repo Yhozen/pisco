@@ -164,6 +164,11 @@
 #   desire   tests/gfx/desire.sh: Desire's sessions in headless Chrome, strict: a PNG at every checkpoint, the still
 #            screens close to the oracle's screenshots (needs out/img-desire: the desireplay step; half an hour)
 #   xcl      tests/gfx/xcl.sh: XCL's console test title in Chrome, when it has been built into out/xcltitle-game
+#   d3d11    tests/gfx/d3d11.sh: the Direct3D 11 fixtures (fixtures/d3d11: a triangle; a textured cube with depth,
+#            an index buffer and constant buffers; render to texture with blending; a compute shader), their HLSL
+#            compiled by Microsoft's d3dcompiler_47.dll under Wine (D3DCOMPILER: ezEngine's release has it; skipped
+#            without it or without Wine), run under Wine: what they print, their frames' checksums and the compute
+#            shader's numbers, must be fixtures/d3d11/expected.txt; their pictures go to out/oracle/d3d11
 #   audio    tests/audio/run.sh: the XMA2 / Opus decoders (builds FFmpeg's the first time)
 # Default: build layout spec store node bench win32 win64 dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
 set -uo pipefail
@@ -642,6 +647,9 @@ for s in ${*:-build layout spec store node bench win32 win64 dos atari2600 atari
   desireplay) if [ ! -f "${DESIRE_ZIP:-$HOME/games/DESI-Re-v0.1-Windows-x64.zip}" ]; then echo "skip  desireplay: no zip at DESIRE_ZIP=${DESIRE_ZIP:-$HOME/games/DESI-Re-v0.1-Windows-x64.zip}"
           elif [ ! -f "$REDIST/vcruntime140.dll" ]; then echo "skip  desireplay: no MSVC runtime DLLs in REDIST=$REDIST"
           else LINES_SHOWN=4 step desireplay tests/gfx/desireplay.sh; fi ;;
+  d3d11)  if [ ! -f "${D3DCOMPILER:=$HOME/oracle/ez/ezEngine.Release.26.9.0/Output/Bin/WinVs2026Dev64/d3dcompiler_47.dll}" ]; then echo "skip  d3d11: no d3dcompiler_47.dll at D3DCOMPILER=$D3DCOMPILER (ezEngine's release has it)"
+          elif [ ! -x "${WINE_HOME:-$HOME/opt/wine-11.22-amd64-wow64}/bin/wine" ]; then echo "skip  d3d11: no Wine (tools/oracle-wine/setup.sh)"
+          else export D3DCOMPILER; LINES_SHOWN=4 step d3d11 tests/gfx/d3d11.sh; fi ;;
   audio)  step audio tests/audio/run.sh ;;
   x64)    if [ -x "${MUSL:-$HOME/tools/musl-1.2.5}/bin/musl-gcc" ]; then LINES_SHOWN=14 step x64 tests/x64.sh; else echo "skip  x64: no musl (tools/setup-toolchain.sh musl)"; fi ;;
   xcl)    if [ -f out/xcltitle-game/xcl_testtitle.exe ]; then LINES_SHOWN=3 step xcl tests/gfx/xcl.sh; else echo "skip  xcl: out/xcltitle-game/xcl_testtitle.exe is not built"; fi ;;

@@ -149,7 +149,8 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   Direct3D 11. Census and oracle done (EZ0): MeshRenderSample is 4.7 million lifted instructions and needs 211
   functions the base does not answer, `D3D11CreateDevice` among them; under Wine on llvmpipe the samples draw on
   Direct3D 11 from the release's precompiled shaders. Next: EZ1 (started in Node), with Direct3D 11 (DX) and DXBC
-  shaders (SH) beside it.
+  shaders (SH) beside it. Direct3D 11's fixtures of our own (DX0, `fixtures/d3d11`) run under Wine with real shader
+  model 5.0 bytecode; what they print is recorded.
 
 ## Windows x86
 

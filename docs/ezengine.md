@@ -178,6 +178,29 @@ The two lines meet where a shader's bytecode becomes WGSL. As for DXIL today (`t
   `resourceKind`, `group`, `binding`; each vertex input's `semantic`, `index`, `location`.
 - A pixel shader's inputs and a vertex shader's outputs are linked by location, from the signatures' registers.
 
+## The Direct3D 11 fixtures (DX0)
+
+Four small programs of our own (`fixtures/d3d11`, C built by llvm-mingw) say what Direct3D 11 does before
+ezEngine does: each makes a 320 x 240 window, presents ten frames (`--frames N`) and ends. With `--save` it reads
+its last frame back through a staging texture and writes it as `<name>.png`, and prints its checksum and five
+pixels.
+
+| Program | What it uses |
+|---|---|
+| `triangle` | `D3D11CreateDeviceAndSwapChain`, an immutable vertex buffer, an input layout, a vertex and a pixel shader |
+| `cube` | `D3D11CreateDevice`, then `CreateDXGIFactory1`'s `CreateSwapChain` (as ezEngine); 24 vertices, 36 16-bit indices, a D24S8 depth buffer, a texture written by `UpdateSubresource`, a linear sampler; the vertex shader's constant buffer at b0 mapped with `DISCARD` every frame, the pixel shader's own b0 a default buffer; the default depth and rasterizer states |
+| `rtt` | the swap chain from the device's own factory (`IDXGIDevice`, adapter, `GetParent`); two half-transparent quads blended into a 128 x 128 render target, that texture on a quad with point sampling at t2 and s1, a band blended over it inside a scissor rectangle; triangle strips |
+| `compute` | a compute shader (16 threads a group, 4 groups): a structured buffer read through a shader resource view, a constant buffer, 64 items written through an unordered access view, copied into a staging buffer, mapped and printed |
+
+Their nine shaders are HLSL, compiled to DXBC for shader model 5.0 by Microsoft's `d3dcompiler_47.dll` (the
+release's) under Wine: `hlslc.exe`, ours, calls its `D3DCompile` (`fixtures/d3d11/build.sh`). The bytecode goes
+into the programs as bytes, so `tools/shader-prep.mjs` finds it in the exe as it finds an app's. Nothing compiled
+is kept in the repository: the DLL is the user's.
+
+Under Wine (llvmpipe) all four run and print what `fixtures/d3d11/expected.txt` holds, the same on every run:
+the frames' checksums and the 64 items (`value = 21 i + 107`, `i / 2`, `i - 32`). `tests/run.sh d3d11` builds
+them, runs them under Wine and compares; the pictures stay in `out/oracle/d3d11/`.
+
 ## Working in parallel
 
 The lines touch different files: DX `rt/gdk/d3d11*.c` and `web/gpu/`, SH `tools/`, MEM `fixtures/memory64` and
@@ -189,3 +212,5 @@ GB, so only one large lift and compile runs at a time; the fixtures are small.
 
 - **EZ0** (census, recipes and oracle): a zip step's `files`; `pisco census` lifts a recipe's `[code] load`; three
   recipes with listings and sessions; the oracle runs the release on Direct3D 11; this page.
+- **DX0** (the Direct3D 11 fixtures): four programs of our own with real shader model 5.0 bytecode, their output
+  and pictures under Wine (`tests/run.sh d3d11`).
