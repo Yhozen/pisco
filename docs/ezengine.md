@@ -1411,8 +1411,12 @@ Two faults on the way, neither in the sound:
 - **`SW_AUDIO_WAV` with threads.** The first recording was 75 s of silence. In Node each thread has the host's
   functions of its own, and each kept its own count of what it had written and opened the file anew. On the
   virtual clock the mixer runs on whichever thread moves the clock, so ezEngine's threads wrote over each other's
-  seconds. Now the file is made once and each thread adds where it ends (`web/run-node.mjs`). `tests/run.sh
-  wasapi` gives the samples it gave (one thread moves the clock there).
+  seconds. Now the file is made once and each thread adds where it ends (`web/run-node.mjs`). This now has a test:
+  `fixtures/wasapi --threads` plays each tone on a thread of its own while the main thread waits, and in
+  `tests/run.sh wasapi` three threads mix (the two tones' threads, 48,000 and 47,520 frames, and the main thread
+  960, when it finds the others waiting and moves the clock). The recording must be 2.0 s, each second at -15 dB,
+  the samples of the run without threads, on two runs. With `audio_dump` as it was the file's header said 0.02 s
+  (the last thread to open it wrote the last 960 frames) and the check fails; with the fix it passes.
 - **Node on arm64.** Under Node 24.22 on the M1 (V8 13.6, arm64) Testing Chambers stops after `ezGALDevice::Init`,
   on either clock: a loader thread walks a list that never ends, in `ezPreprocessor`'s destructor under
   `ezShaderManager::ReloadPermutationVarConfig`, and the main thread waits for it. With `--liftoff-only` too. The
