@@ -448,7 +448,8 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   not handle still traps, and so do FMA4 and XOP (AMD's), AVX-512 (EVEX) and AES-NI. CPUID still does not report AVX, so apps that check it take their SSE paths; a PS5 app does not ask.
 - A 64-bit `jmp reg` the lifter finds no table for is a call through the runtime: right for a tail call through a
   pointer, a stop (`no lifted function`) for a switch it did not recognise. `LIFTER_LIST_JMP=1` lists them; in
-  MeshRenderSample's 18 modules none of the 64 left is a switch ([ezengine.md](ezengine.md#the-samples)).
+  MeshRenderSample's 18 modules none of the 64 left is a switch, nor of the 5 left in `d3dcompiler_47.dll`
+  ([ezengine.md](ezengine.md#the-samples)).
 - x87 is emulated with doubles (no 80-bit precision) for Windows and console apps, which run it at 53 bits; a
   Linux app's registers keep 64 bits (`rt/cpu.h` `fpx`), its transcendental instructions compute in doubles.
 - Memory protection, guard pages and write watches do not exist; the VFS keeps S:\ and (Windows desktop apps) what a

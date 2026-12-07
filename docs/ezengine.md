@@ -82,6 +82,18 @@ zstd's), Control Flow Guard's dispatch (`jmp rax` alone), the C runtime's `memcp
 in ezFoundation had been found with 2 of its cases (read while its entries looked like code, in a chunk without the
 bound); it has all of them now. The lifted C of the 10 modules where no switch changed is byte for byte what it was.
 
+With `d3dcompiler_47.dll` lifted with the app, the run stopped again at `indirect call or jump to 0x12a4d57d`: a
+switch whose `jmp` is in a cold chunk at RVA 0x31b5e7, far from its function (0x4d3c0..0x4e5dd), the chunk's
+unwind information chained to the function's (UNW_FLAG_CHAININFO; 3,900 of the DLL's 10,562 entries are chained).
+The function reaches the chunk by a `jmp` after its `cmp`/`ja`, and holds the `lea r8,[__ImageBase]`; one case is
+back in the function. LF2 decodes such a function with all its chunks when a jump in one is left without a table,
+and takes the bound from the one way into the jump's block (a `jmp` too), and from the one path that leads there:
+copies of a value share its bound (`mov eax,r8d` ... `cmp eax,0xd4; ja` bounds r8, the index table's index, in a
+switch MSVC split by a binary search), and a compare with a register set to a constant counts. `jmp reg` left in
+`d3dcompiler_47.dll` lifted alone: 451 before LF1, 141 after it, 5 after LF2 (2,132 tables); the 5 are a jump
+through a pointer, two `memcpy` thunks, Control Flow Guard's dispatch and an unwinding continuation. The 18 modules
+above lift to the same C as after LF1.
+
 ### What they import
 
 `pisco census` of each program with its recipe (the plugins lifted with it, `[code] load`), against
@@ -191,6 +203,7 @@ Five lines of pull requests, each off `main`, each with its own gate. Only the E
 | **AU** | AU0 | WASAPI's shared mode on `rt/mixer.c` | a tone fixture against Wine's recording | |
 | **LF** | LF0 | the lifter: the FMA crash OpenMW's FFmpeg found (`avx.rs`), `d3dcompiler_47.dll`'s time, `vpmaskmovd` and the other AVX2 moves | the three crash cases lift; ezEngine's modules lift with no new traps | |
 | | LF1 | the lifter: MSVC's switches (index tables of bytes or words, the image base as the address's index, functions in chunks, a compare on a path decoded late); `LIFTER_LIST_JMP` | `fixtures/switch` in Node; every switch in MeshRenderSample's modules recovered (done: [above](#the-samples)) | |
+| | LF2 | the lifter: a switch in a cold chunk chained to its function (d3dcompiler_47), a bound through copies and constants on the one path to the jump | `fixtures/switch` in Node; every switch in `d3dcompiler_47.dll` recovered (done: [above](#the-samples)) | |
 
 Later, not planned in detail yet: Monster Attack (a separate repository with a 51 MB release zip, MIT), PacMan
 and RTS, the samples' shaders compiled at run time (Microsoft's `d3dcompiler_47.dll` lifted), and Skyrim Special
