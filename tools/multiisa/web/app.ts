@@ -15,10 +15,9 @@ const timings: Record<string, number | string> = { "script start (since navigati
 (window as any).__timings = timings;
 const MEM = 256;
 const CMDLINE = "console=hvc0 rdinit=/init";
-// /dev/fb0: four 320x200 slots side by side (doom3), and a row under them for each copy's frame counter.
-const DISPLAY = { width: 1600, height: 208 };
-const SLOTS = ["x86_64", "aarch64", "riscv64", "x86_64-aot", "riscv64-aot"];
-const SHORT = ["x86-64", "AArch64", "RISC-V", "x86 AOT", "RV AOT"];
+// /dev/fb0: six 320x200 slots side by side (doom3), and a row under them for each copy's frame counter.
+const DISPLAY = { width: 1920, height: 208 };
+const SLOTS = ["x86_64", "aarch64", "riscv64", "x86_64-aot", "aarch64-aot", "riscv64-aot"];
 const ISAS = ["x86_64", "aarch64", "riscv64"] as const;
 const ENGINE: Record<string, string> = { x86_64: "kwemu x86-64 + JIT", aarch64: "kwemu A64 + JIT", riscv64: "kwemu RV64 + JIT", "x86_64-aot": "pisco AOT wasm, via kwwasi", "riscv64-aot": "rv2c AOT wasm, via kwwasi", "aarch64-aot": "a2c AOT wasm, via kwwasi" };
 
@@ -240,12 +239,12 @@ const fpsEls = [...document.querySelectorAll<HTMLElement>(".slot .fps")];
 for (const [i, c] of slots.entries()) {
 	c.fillStyle = "#111"; c.fillRect(0, 0, 320, 200);
 	c.fillStyle = "#8b949e"; c.font = "13px system-ui, sans-serif"; c.textAlign = "center";
-	c.fillText(`${["x86-64", "AArch64", "RISC-V 64", "x86-64 → wasm (pisco)", "RISC-V 64 → wasm (rv2c)"][i]} build of doomgeneric`, 160, 92);
+	c.fillText(`${["x86-64", "AArch64", "RISC-V 64", "x86-64 → wasm (pisco)", "AArch64 → wasm (a2c)", "RISC-V 64 → wasm (rv2c)"][i]} build of doomgeneric`, 160, 92);
 	c.fillText("press “Doom ×3 ISAs”", 160, 112);
 }
 let wadMounted: Promise<void> | undefined;
 let wadFs: MemoryFs | undefined;
-// /wad: Freedoom and (a build with mkinitrd.sh's DOOM_FILES) Doom's five programs, which the guest links
+// /wad: Freedoom and (a build with mkinitrd.sh's DOOM_FILES) Doom's six programs, which the guest links
 // to there: kept out of the initramfs and the snapshot, fetched when Doom first starts.
 function mountWad() {
 	return (wadMounted ??= (async () => {
@@ -297,7 +296,7 @@ function startPaint() {
 }
 const doomBody = document.querySelector("#doomtab tbody")!;
 function doomRows(out: string, how: string) {
-	for (const m of out.matchAll(/(x86_64-aot|riscv64-aot|x86_64|aarch64|riscv64): timed (\d+) gametics in (\d+) realtics \(([\d.]+) fps\)/g)) {
+	for (const m of out.matchAll(/(x86_64-aot|aarch64-aot|riscv64-aot|x86_64|aarch64|riscv64): timed (\d+) gametics in (\d+) realtics \(([\d.]+) fps\)/g)) {
 		const tr = document.createElement("tr");
 		tr.innerHTML = `<td class="${m[1].endsWith("-aot") ? "aot" : m[1]}">${m[1]} ${how}</td><td>${Number(m[4]).toFixed(1)}</td>`;
 		doomBody.appendChild(tr);
@@ -311,7 +310,7 @@ async function doom(seconds = 0) {
 	await mountWad();
 	if (doomRunning) { await type("kill %1; wait", true); doomRunning = false; }
 	startPaint();
-	await narrate("Doom from one C source: x86-64, AArch64, RISC-V 64 emulated, then x86-64 (pisco) and RISC-V 64 (rv2c) translated to wasm; one kernel");
+	await narrate("Doom from one C source: x86-64, AArch64, RISC-V 64 emulated, then each translated to wasm ahead of time (pisco, a2c, rv2c); one kernel");
 	await type("doom3 &");
 	doomRunning = true;
 	if (seconds) { await sleep(seconds * 1000); await type("kill %1; wait"); doomRunning = false; }
@@ -323,8 +322,8 @@ async function race() {
 	await mountWad();
 	if (doomRunning) { await type("kill %1; wait", true); doomRunning = false; }
 	startPaint();
-	await narrate("the same 7117-tic demo, flat out, all five at once (the emulated three share one guest CPU)");
-	doomRows(await type("doom3 -- -timedemo demo1"), "(5 at once)");
+	await narrate("the same 7117-tic demo, flat out, all six at once (the emulated three share one guest CPU)");
+	doomRows(await type("doom3 -- -timedemo demo1"), "(6 at once)");
 	timings["race done"] = performance.now();
 	lock(false);
 }
@@ -346,14 +345,14 @@ function paintClones() {
 			const n = SLOTS.map((_, s) => { const o = (200 * f.width + s * 320) * 4; return (f.data[o] << 16) | (f.data[o + 1] << 8) | f.data[o + 2]; });
 			if (c.lastT) {
 				const fps = n.map((v, s) => ((v - c.last[s]) * 1000) / (now - c.lastT));
-				c.fps.textContent = fps.map((v, s) => `${SHORT[s]} ${v.toFixed(0)}`).join(" · ") + " fps";
+				c.fps.textContent = `x86-64/A64/RV64: JIT ${fps.slice(0, 3).map((v) => v.toFixed(0)).join("/")} · AOT ${fps.slice(3).map((v) => v.toFixed(0)).join("/")} fps`;
 				fps.forEach((v, s) => { (timings as any)[`fork: copy ${c.i} doom fps ${SLOTS[s]}`] = Number(v.toFixed(1)); });
 			}
 			c.last = n; c.lastT = now;
 		}
 	}
 }
-const AOT_AGAIN = `for p in /proc/[0-9]*; do case "$(tr '\\0' ' ' < $p/cmdline 2>/dev/null)" in *doom.ao[t].wasm*|*doom.rv2[c].wasm*) kill -9 \${p#/proc/};; esac; done
+const AOT_AGAIN = `for p in /proc/[0-9]*; do case "$(tr '\\0' ' ' < $p/cmdline 2>/dev/null)" in *doom.ao[t].wasm*|*doom.rv2[c].wasm*|*doom.a2[c].wasm*) kill -9 \${p#/proc/};; esac; done
 for f in /tmp/doom-slot*-*; do [ -p "$f" ] || continue; n=\${f#/tmp/doom-slot}; a=\${n#*-}; n=\${n%%-*}
 setsid doom-$a -kwout - -kwslot $n -kwmapwad -iwad /wad/freedoom1.wad </dev/null >$f 2>/dev/null & done; echo restarted`;
 async function fork(n = 2) {
@@ -442,7 +441,7 @@ if (auto === "demo") await demo();
 if (auto === "bench") await bench();
 if (auto === "doom") await doom(Number(params.get("secs") ?? 0));
 if (auto === "race") await race();
-// ?auto=film: the short recording (demo.mp4): a taste of the shell, Doom x4, then the fork.
+// ?auto=film: the short recording (demo.mp4): a taste of the shell, Doom x6, then the fork.
 async function film() {
 	lock(true);
 	const t = timings["restore start → shell prompt"] as number | undefined;
@@ -455,7 +454,7 @@ async function film() {
 	await sleep(5000);
 	await fork();
 	await sleep(5000);
-	// the race in the original (the copies play on): the two wasm builds finish first, in ~8 s; the film
+	// the race in the original (the copies play on): the three wasm builds finish first, in ~9 s; the film
 	// ends while the emulated three are still running
 	void race();
 	await sleep(14000);

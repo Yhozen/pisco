@@ -42,9 +42,10 @@ for step in $steps; do
 		sh "$here/rv2c/build.sh" "$WORK/doom/riscv64/doom.sym" "$WORK/rv2c/doom-rv.wasm" 96 ;;
 	a2c) # aarch64 → C → wasm by a2c (this folder's demo translator, not pisco's lifter); needs wasi-sdk 34 and python3-capstone
 		mkdir -p "$WORK/a2c"
-		sh "$here/a2c/build.sh" "$WORK/guest/aarch64/coremark" "$WORK/a2c/coremark-a64.wasm" 32 ;;
+		sh "$here/a2c/build.sh" "$WORK/guest/aarch64/coremark" "$WORK/a2c/coremark-a64.wasm" 32
+		sh "$here/a2c/build.sh" "$WORK/doom/aarch64/doom" "$WORK/a2c/doom-a64.wasm" 96 ;;
 	initrd) GUEST=$WORK/guest UNKERNEL=$uk AOT=$WORK/aot/coremark-x64/app.wasm DOOM=$WORK/doom DOOM_AOT=$WORK/aot/doom-x64/app.wasm \
-		RV2C_CM=$WORK/rv2c/coremark-rv.wasm RV2C_DOOM=$WORK/rv2c/doom-rv.wasm A2C_CM=$WORK/a2c/coremark-a64.wasm DOOM_FILES=$WORK/doom-files OUT=$WORK/initrd.cpio \
+		RV2C_CM=$WORK/rv2c/coremark-rv.wasm RV2C_DOOM=$WORK/rv2c/doom-rv.wasm A2C_CM=$WORK/a2c/coremark-a64.wasm A2C_DOOM=$WORK/a2c/doom-a64.wasm DOOM_FILES=$WORK/doom-files OUT=$WORK/initrd.cpio \
 		sh -c 'rm -rf "$DOOM_FILES" && exec sh "$0"' "$here/mkinitrd.sh" ;;
 	snapshot)
 		node "$here/snapshot.mjs" "$uk" "$uk/vendor/build/kernel/vmlinux32.wasm" "$WORK/initrd.cpio" "$WORK/multiisa.snap" 256 | tee "$WORK/snapshot-timings.txt"

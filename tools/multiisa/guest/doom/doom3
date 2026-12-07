@@ -6,9 +6,9 @@
 # lets one open file draw, so the shell opens it once and every copy inherits
 # it. x86_64-aot is the x86-64 build lifted to wasm by pisco: it runs in the
 # host's wasm engine (kwwasi), which cannot map the framebuffer, so it streams
-# its frames through a FIFO to a native copy that only draws (-kwrelay). riscv64-aot is
-# the riscv64 build translated to wasm by rv2c, run the same way.
-#   doom3                       x86_64 aarch64 riscv64 x86_64-aot riscv64-aot, demo loop
+# its frames through a FIFO to a native copy that only draws (-kwrelay). aarch64-aot and riscv64-aot are
+# the aarch64 and riscv64 builds translated to wasm by a2c and rv2c, run the same way.
+#   doom3                       x86_64 aarch64 riscv64 x86_64-aot aarch64-aot riscv64-aot, demo loop
 #   doom3 -- -timedemo demo1    each runs the demo flat out and prints its fps
 WAD=${WAD:-/wad/freedoom1.wad}
 isas=""
@@ -17,6 +17,7 @@ while [ $# -gt 0 ] && [ "$1" != "--" ]; do isas="$isas $1"; shift; done
 if [ -z "$isas" ]; then
 	isas="x86_64 aarch64 riscv64"
 	[ -x /usr/bin/doom-x86_64-aot ] && isas="$isas x86_64-aot"
+	[ -e /usr/bin/doom-aarch64-aot ] && isas="$isas aarch64-aot"
 	[ -e /usr/bin/doom-riscv64-aot ] && isas="$isas riscv64-aot"
 fi
 [ -f "$WAD" ] || { echo "doom3: no $WAD (the page mounts Freedoom there)" >&2; exit 1; }
