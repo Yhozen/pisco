@@ -520,9 +520,13 @@ async function run(image) {
   if (adapter) {
     try {
       const want = ['texture-compression-bc', 'rg11b10ufloat-renderable', 'float32-filterable', 'depth32float-stencil8', 'bgra8unorm-storage'].filter((f) => adapter.features.has(f));
-      device = await adapter.requestDevice({ requiredFeatures: want });
+      // as many bindings a stage as the adapter has: a Direct3D 11 shader may use 128 textures and 16 samplers, and
+      // WebGPU's defaults (16 sampled textures a stage) are below what Asteroids' shaders use (17)
+      const limits = {};
+      for (const k of ['maxSampledTexturesPerShaderStage', 'maxSamplersPerShaderStage', 'maxStorageBuffersPerShaderStage', 'maxStorageTexturesPerShaderStage', 'maxUniformBuffersPerShaderStage', 'maxBindingsPerBindGroup']) if (adapter.limits[k] !== undefined) limits[k] = adapter.limits[k];
+      device = await adapter.requestDevice({ requiredFeatures: want, requiredLimits: limits });
       device.lost.then((i) => log(`gpu: device lost: ${i.message}`));
-      console.log(`gpu: ${gpuName} features: ${want.join(' ') || 'none'}`);
+      console.log(`gpu: ${gpuName} features: ${want.join(' ') || 'none'}; ${device.limits.maxSampledTexturesPerShaderStage} sampled textures a stage`);
     } catch (err) { log(`gpu: ${err.message}`); }
   } else log('gpu: WebGPU is not available in this browser');
   // the image's drive (drive.json, or below <image>/c/) and its modules; the most it can read is said as `total`
