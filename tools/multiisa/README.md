@@ -121,6 +121,12 @@ x0–x30, sp, NZCV, v0–v31, memory and branch direction. It found three bugs (
 vector `mvn` and `neg`), fixed; Doom: 657 shapes, 5,505 runs agree; CoreMark: 413 shapes, 1,446 agree.
 Results: CoreMark CRCs as native (crcfinal 0xd340 at 100k), Doom's timedemo ends on 3ac75f8d after 7156
 frames like every other engine. Same limits as rv2c (static musl, one thread, no signals or fork).
+Generality check (04:00–04:17, not in the guest): the guest's own Alpine busybox 1.37.0 (static-pie,
+stripped) translates whole: 225,774 instructions, 2,905 functions, 59 jump tables all resolved, 9.3 MB of
+wasm; 25 applet commands (sha1/sha256/sha512/sha3, md5, awk, sort, factor, bc, dc, base64, crc32, uniq, od,
+sed, cut, …) over `seq 1 20000` print byte-for-byte what the native x86-64 busybox prints. Its difftest
+(3,135 shapes) first flagged by-element vector multiplies and scvtf/ucvtf from FP registers, fixed, then
+no mismatches; ~110 rare SIMD/atomic shapes are unsupported and trap if ever reached.
 
 pisco Doom backend and tools (`guest/doom/`): `doomgeneric_kwfb.c` (slots of /dev/fb0, options as
 arguments because pisco's runtime passes no environment, `-kwout`/`-kwrelay` frame stream, `-kwfps` with a
