@@ -7,7 +7,9 @@
 # With DOOM=dir (guest/doom/build.sh's output): doomgeneric for each ISA, and
 # doom3, which runs all three at once in slots of /dev/fb0 (the WAD is
 # mounted by the host at /wad: the page fetches Freedoom and vm.mount()s it).
-#   GUEST=dir UNKERNEL=checkout OUT=file.cpio [AOT=app.wasm] [DOOM=dir [DOOM_AOT=app.wasm]] tools/multiisa/mkinitrd.sh
+# RV2C_CM / RV2C_DOOM: the riscv64 CoreMark and doom translated ahead of time by rv2c (plain WASI modules).
+#   GUEST=dir UNKERNEL=checkout OUT=file.cpio [AOT=app.wasm] [RV2C_CM=m.wasm] [DOOM=dir [DOOM_AOT=app.wasm]
+#   [RV2C_DOOM=m.wasm]] tools/multiisa/mkinitrd.sh
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 GUEST=${GUEST:?} UNKERNEL=${UNKERNEL:?} OUT=${OUT:?}
@@ -27,6 +29,10 @@ if [ -n "${AOT:-}" ] && [ -f "$AOT" ]; then
 	install -m 755 "$AOT" "$root/opt/multiisa/x86_64/coremark.aot.wasm"
 	printf '#!/bin/sh\n# pisco-lifted x86-64 CoreMark; SW_EXE: the ELF its segments are read from\nSW_EXE=/opt/multiisa/x86_64/coremark exec /opt/multiisa/x86_64/coremark.aot.wasm "$@"\n' > "$root/usr/bin/coremark-x86_64-aot"
 	chmod 755 "$root/usr/bin/coremark-x86_64-aot"
+fi
+if [ -n "${RV2C_CM:-}" ] && [ -f "$RV2C_CM" ]; then
+	install -m 755 "$RV2C_CM" "$root/opt/multiisa/riscv64/coremark.rv2c.wasm"
+	ln -s /opt/multiisa/riscv64/coremark.rv2c.wasm "$root/usr/bin/coremark-riscv64-aot"
 fi
 # Alpine's busybox-static for x86_64 and riscv64 (guest/fetch-busybox.sh), when
 # fetched: bb-<isa> runs the same applets in every ISA (the shell's own busybox
@@ -55,6 +61,10 @@ if [ -n "${DOOM:-}" ]; then
 		install -m 755 "$DOOM_AOT" "$root/opt/multiisa/x86_64/doom.aot.wasm"
 		printf '#!/bin/sh\nSW_EXE=/opt/multiisa/x86_64/doom exec /opt/multiisa/x86_64/doom.aot.wasm "$@"\n' > "$root/usr/bin/doom-x86_64-aot"
 		chmod 755 "$root/usr/bin/doom-x86_64-aot"
+	fi
+	if [ -n "${RV2C_DOOM:-}" ] && [ -f "$RV2C_DOOM" ]; then
+		install -m 755 "$RV2C_DOOM" "$root/opt/multiisa/riscv64/doom.rv2c.wasm"
+		ln -s /opt/multiisa/riscv64/doom.rv2c.wasm "$root/usr/bin/doom-riscv64-aot"
 	fi
 	mkdir -p "$root/usr/share/doc/doomgeneric"
 	cp "$DOOM/FREEDOOM-COPYING.txt" "$root/usr/share/doc/doomgeneric/" 2>/dev/null || true

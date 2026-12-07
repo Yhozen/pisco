@@ -11,7 +11,7 @@ import { pathToFileURL } from "node:url";
 const [uk, kernelPath, initrdPath, out, mem = "256"] = process.argv.slice(2);
 const { createKernel, encodeSnapshot, decodeSnapshot } = await import(pathToFileURL(path.join(uk, "js/node.ts")).href);
 const kernel = new WebAssembly.Module(readFileSync(kernelPath));   // compile once, outside the timings
-const opts = { kernel, cmdline: "console=hvc0 rdinit=/init", memoryMiB: Number(mem), vsock: true, display: { width: 1280, height: 208 } };   // vsock: kwwasi (pisco-lifted programs); display: doom3's /dev/fb0
+const opts = { kernel, cmdline: "console=hvc0 rdinit=/init", memoryMiB: Number(mem), vsock: true, display: { width: 1600, height: 208 } };   // vsock: kwwasi (pisco-lifted programs); display: doom3's /dev/fb0
 
 function waitFor(vm, re) {
 	let buf = "";

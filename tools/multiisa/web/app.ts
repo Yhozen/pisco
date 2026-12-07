@@ -16,11 +16,11 @@ const timings: Record<string, number | string> = { "script start (since navigati
 const MEM = 256;
 const CMDLINE = "console=hvc0 rdinit=/init";
 // /dev/fb0: four 320x200 slots side by side (doom3), and a row under them for each copy's frame counter.
-const DISPLAY = { width: 1280, height: 208 };
-const SLOTS = ["x86_64", "aarch64", "riscv64", "x86_64-aot"];
-const SHORT = ["x86-64", "AArch64", "RISC-V", "AOT"];
+const DISPLAY = { width: 1600, height: 208 };
+const SLOTS = ["x86_64", "aarch64", "riscv64", "x86_64-aot", "riscv64-aot"];
+const SHORT = ["x86-64", "AArch64", "RISC-V", "x86 AOT", "RV AOT"];
 const ISAS = ["x86_64", "aarch64", "riscv64"] as const;
-const ENGINE: Record<string, string> = { x86_64: "kwemu x86-64 + JIT", aarch64: "kwemu A64 + JIT", riscv64: "kwemu RV64 + JIT", "x86_64-aot": "pisco AOT wasm, via kwwasi" };
+const ENGINE: Record<string, string> = { x86_64: "kwemu x86-64 + JIT", aarch64: "kwemu A64 + JIT", riscv64: "kwemu RV64 + JIT", "x86_64-aot": "pisco AOT wasm, via kwwasi", "riscv64-aot": "rv2c AOT wasm, via kwwasi" };
 
 const term = new Terminal({ fontSize: 14, fontFamily: "'DejaVu Sans Mono', ui-monospace, monospace", lineHeight: 1.2, theme: { background: "#000000" }, convertEol: false, scrollback: 5000 });
 const fit = new FitAddon();
@@ -154,7 +154,7 @@ async function demo() {
 	if (busy || !vm) return;
 	lock(true);
 	await narrate("the shell is an aarch64 busybox; next to it, one small C program built for three ISAs");
-	await type("uname -m; cd /opt/multiisa; file */isa x86_64/coremark.aot.wasm; cd");
+	await type("uname -m; cd /opt/multiisa; file */isa x86_64/coremark.aot.wasm riscv64/coremark.rv2c.wasm; cd");
 	await type("for a in x86_64 aarch64 riscv64; do isa-$a; done");
 	await type("for a in x86_64 aarch64 riscv64; do isa-$a cpuinfo; done");
 	await narrate("one pipeline, three ISAs, one kernel: each stage tags its input with its own ISA");
@@ -164,7 +164,7 @@ async function demo() {
 	await narrate("a real program too: Alpine's busybox for each ISA, alone and piped across ISAs");
 	await type("for a in x86_64 aarch64 riscv64; do bb-$a seq 50000 | bb-$a sha256sum; done");
 	await type("bb-x86_64 seq 50000 | bb-riscv64 sha256sum");
-	await narrate("CoreMark in each ISA, then the pisco-lifted x86-64 build (wasm, run through kwwasi)");
+	await narrate("CoreMark in each ISA, then the x86-64 build lifted by pisco and the riscv64 one by rv2c (wasm, run through kwwasi)");
 	benchRows(await type("bench 1000"));
 	timings["demo done"] = performance.now();
 	lock(false);
@@ -186,7 +186,7 @@ const fpsEls = [...document.querySelectorAll<HTMLElement>(".slot .fps")];
 for (const [i, c] of slots.entries()) {
 	c.fillStyle = "#111"; c.fillRect(0, 0, 320, 200);
 	c.fillStyle = "#8b949e"; c.font = "13px system-ui, sans-serif"; c.textAlign = "center";
-	c.fillText(`${["x86-64", "AArch64", "RISC-V 64", "x86-64 → wasm (pisco)"][i]} build of doomgeneric`, 160, 92);
+	c.fillText(`${["x86-64", "AArch64", "RISC-V 64", "x86-64 → wasm (pisco)", "RISC-V 64 → wasm (rv2c)"][i]} build of doomgeneric`, 160, 92);
 	c.fillText("press “Doom ×3 ISAs”", 160, 112);
 }
 let wadMounted: Promise<void> | undefined;
@@ -209,7 +209,7 @@ function paint() {
 	if (!f || f.width < 320 * SLOTS.length || f.height < 201) return;
 	for (let i = 0; i < SLOTS.length; i++) {
 		const img = new ImageData(320, 200);
-		for (let y = 0; y < 200; y++) img.data.set(f.data.subarray((y * f.width + i * 320) * 4, (y * f.width + i * 320 + 320) * 4), y * 1280);
+		for (let y = 0; y < 200; y++) img.data.set(f.data.subarray((y * f.width + i * 320) * 4, (y * f.width + i * 320 + 320) * 4), y * 1280); // 320 px * 4 bytes
 		slots[i].putImageData(img, 0, 0);
 		const o = (200 * f.width + i * 320) * 4; // readRGBA: R = bits 16-23, G = 8-15, B = 0-7 (bits 24-31 are lost)
 		counters[i] = (f.data[o] << 16) | (f.data[o + 1] << 8) | f.data[o + 2];
@@ -233,9 +233,9 @@ function startPaint() {
 }
 const doomBody = document.querySelector("#doomtab tbody")!;
 function doomRows(out: string, how: string) {
-	for (const m of out.matchAll(/(x86_64-aot|x86_64|aarch64|riscv64): timed (\d+) gametics in (\d+) realtics \(([\d.]+) fps\)/g)) {
+	for (const m of out.matchAll(/(x86_64-aot|riscv64-aot|x86_64|aarch64|riscv64): timed (\d+) gametics in (\d+) realtics \(([\d.]+) fps\)/g)) {
 		const tr = document.createElement("tr");
-		tr.innerHTML = `<td class="${m[1].replace("x86_64-aot", "aot")}">${m[1]} ${how}</td><td>${Number(m[4]).toFixed(1)}</td>`;
+		tr.innerHTML = `<td class="${m[1].endsWith("-aot") ? "aot" : m[1]}">${m[1]} ${how}</td><td>${Number(m[4]).toFixed(1)}</td>`;
 		doomBody.appendChild(tr);
 		timings[`doom timedemo ${m[1]} ${how} fps`] = Number(m[4]);
 	}
@@ -247,7 +247,7 @@ async function doom(seconds = 0) {
 	await mountWad();
 	if (doomRunning) { await type("kill %1; wait", true); doomRunning = false; }
 	startPaint();
-	await narrate("Doom from one C source: x86-64, AArch64, RISC-V 64 emulated, and x86-64 lifted to wasm by pisco; one kernel");
+	await narrate("Doom from one C source: x86-64, AArch64, RISC-V 64 emulated, then x86-64 (pisco) and RISC-V 64 (rv2c) translated to wasm; one kernel");
 	await type("doom3 &");
 	doomRunning = true;
 	if (seconds) { await sleep(seconds * 1000); await type("kill %1; wait"); doomRunning = false; }
@@ -259,8 +259,8 @@ async function race() {
 	await mountWad();
 	if (doomRunning) { await type("kill %1; wait", true); doomRunning = false; }
 	startPaint();
-	await narrate("the same 7117-tic demo, flat out, all four at once (the emulated three share one guest CPU)");
-	doomRows(await type("doom3 -- -timedemo demo1"), "(4 at once)");
+	await narrate("the same 7117-tic demo, flat out, all five at once (the emulated three share one guest CPU)");
+	doomRows(await type("doom3 -- -timedemo demo1"), "(5 at once)");
 	timings["race done"] = performance.now();
 	lock(false);
 }
@@ -275,8 +275,8 @@ function paintClones() {
 	const now = performance.now();
 	for (const c of clones) {
 		const f = c.k.frame();
-		if (!f || f.width < 1280 || f.height < 201) continue;
-		c.ctx.putImageData(new ImageData(f.data.slice(0, 1280 * 200 * 4), 1280, 200), 0, 0);
+		if (!f || f.width < DISPLAY.width || f.height < 201) continue;
+		c.ctx.putImageData(new ImageData(f.data.slice(0, DISPLAY.width * 200 * 4), DISPLAY.width, 200), 0, 0);
 		if (now - c.lastT >= 1000) {
 			// every slot's frame counter (row 200), as in the original's panel
 			const n = SLOTS.map((_, s) => { const o = (200 * f.width + s * 320) * 4; return (f.data[o] << 16) | (f.data[o + 1] << 8) | f.data[o + 2]; });
@@ -289,9 +289,9 @@ function paintClones() {
 		}
 	}
 }
-const AOT_AGAIN = `for p in /proc/[0-9]*; do case "$(tr '\\0' ' ' < $p/cmdline 2>/dev/null)" in *doom.ao[t].wasm*) kill -9 \${p#/proc/};; esac; done
-for f in /tmp/doom-slot*; do [ -p "$f" ] || continue; n=\${f#/tmp/doom-slot}
-setsid doom-x86_64-aot -kwout - -kwslot $n -kwmapwad -iwad /wad/freedoom1.wad </dev/null >$f 2>/dev/null & done; echo restarted`;
+const AOT_AGAIN = `for p in /proc/[0-9]*; do case "$(tr '\\0' ' ' < $p/cmdline 2>/dev/null)" in *doom.ao[t].wasm*|*doom.rv2[c].wasm*) kill -9 \${p#/proc/};; esac; done
+for f in /tmp/doom-slot*-*; do [ -p "$f" ] || continue; n=\${f#/tmp/doom-slot}; a=\${n#*-}; n=\${n%%-*}
+setsid doom-$a -kwout - -kwslot $n -kwmapwad -iwad /wad/freedoom1.wad </dev/null >$f 2>/dev/null & done; echo restarted`;
 async function fork(n = 2) {
 	if (busy || !vm || !kernelModule) return;
 	lock(true);
@@ -319,7 +319,7 @@ async function fork(n = 2) {
 		timings[`fork: copy ${i + 1} createKernel (restore) (ms)`] = ms;
 		const div = document.createElement("div");
 		div.className = "clone";
-		div.innerHTML = `<canvas width="1280" height="200"></canvas><div class="lab">copy ${i + 1} · snapshot ${(b - a).toFixed(0)} ms + resume ${ms.toFixed(0)} ms <b class="fps"></b></div>`;
+		div.innerHTML = `<canvas width="${DISPLAY.width}" height="200"></canvas><div class="lab">copy ${i + 1} · snapshot ${(b - a).toFixed(0)} ms + resume ${ms.toFixed(0)} ms <b class="fps"></b></div>`;
 		box.appendChild(div);
 		clones.push({ k, i: i + 1, ctx: div.querySelector("canvas")!.getContext("2d")!, fps: div.querySelector(".fps")!, last: SLOTS.map(() => 0), lastT: 0 });
 		if (clones.length === 1) requestAnimationFrame(paintClones);
