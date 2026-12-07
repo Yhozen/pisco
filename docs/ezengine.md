@@ -228,6 +228,7 @@ Five lines of pull requests, each off `main`, each with its own gate. Only the E
 | | LF3 | the lifter: a switch whose sum lands in the base register (`add r9,rax; jmp r9`, the C runtime's `memset` in FMOD's DLLs) | `fixtures/switch`; no switch left among the 914 `jmp reg` of Testing Chambers' 41 modules (done: [below](#fmods-memset-lf3)) | |
 | | LF4 | the lifter: the flags a jump leaves for a chunk entered from another lifted function (`cmp; jne chunk` ... `chunk: jbe`, ezFoundation's `ReplaceSubString`) | `fixtures/switch`'s three flag checks in Node; in the 41 modules only the entries that read them and the jumps there change (done: [below](#flags-into-a-chunk-lf4)) | |
 | | LF5 | the lifter: a function MSVC split into chunks (an exception-table entry and the ones chained to it) lifted as one, so a loop across its chunks does not grow the host's stack (ezCore's bounding box, Testing Chambers in Chrome) | `fixtures/switch`'s `lp1`, a million turns, in Node; in the 41 modules the same switches and `jmp reg`, 0 wrong cases (done: [below](#a-loop-across-chunks-lf5)) | |
+| | LF6 | the lifter: a call or a thunk's jump through an import slot bound to another image lifted with it names the function | `fixtures/dll`'s import and thunk; Testing Chambers' `rt_call` from 53 % of its thread to 4.5 % | LF5 |
 
 Later, not planned in detail yet: Monster Attack (a separate repository with a 51 MB release zip, MIT), PacMan
 and RTS, the samples' shaders compiled at run time (Microsoft's `d3dcompiler_47.dll` lifted), and Skyrim Special
@@ -1129,7 +1130,7 @@ clock). The page gets 48 sampled textures a stage there, so Asteroids' 17 need n
 |---|---|---|
 | image built (`JOBS=6`) | 274 s; 196 s after LF5 | 512 s; 365 s after LF5 |
 | the same on the cloud machine (4 cores, `JOBS=2`) | 25 to 46 minutes | about 55 minutes |
-| frames a second | 60.5 | 17.4 |
+| frames a second | 60.5 | 17.4 as first drawn, 29.7 after the fixes below |
 | `start.json`, the real clock | `start` at frame 891, `shooting` at 1,115; Escape ends it | `main` at frame 830 (68.4 s), `walked` at 896 |
 
 The images built on the Mac have the manifest digests of the ones built on Linux (measured before LF5, both
@@ -1137,8 +1138,46 @@ recipes): a build does not depend on the machine. `tools/wasm64/build-sysroot.sh
 (bsdtar has no `--wildcards`; BSD `xargs -I` refuses a long command).
 
 In Asteroids' session player one's ship turns, thrusts away and shoots. In Testing Chambers' the player walks down
-the corridor (`w` for two seconds). Its 17 frames a second are not looked into yet (a trace of the worker first,
-[hosts.md](hosts.md)).
+the corridor (`w` for two seconds).
+
+### Testing Chambers' frames a second (EZ7, first part)
+
+Chrome traces of 8 seconds in the first room (`TRACE=<file>` of `tools/run-chrome.mjs`, read with
+`tools/trace-top.mjs`), each after the fix before it. The frames a second are the session's, between its two
+checkpoints:
+
+| | Frames a second | What the trace showed |
+|---|---|---|
+| as first drawn | 17.4 | the app's thread: 26 % asleep in `Present`, 14 % and 8 % waiting for the page, 35 % in `rt_call` |
+| `Present`'s pacing | 19.2 | then 45 % waiting in `rt_gpu_present` and 17 % in `rt_gpu_drain`; the page's thread half idle |
+| no read back of buffers the app cannot read | 29.5 | then 33 % in `rt_call` and 20 % in an import thunk; the page's thread 55 % in the browser's own code |
+| LF6, direct calls between the images | 29.7 | `rt_call` 4.5 %; 22 % and 8 % waiting for the page again; the page's thread 83 % busy |
+
+- **`Present`'s pacing** (`rt/windows-x64/dxgi_swapchain.c`) took a frame that came later than its time as a new
+  start and then waited a whole period: an app slower than the display waited 16.7 ms after every frame. A late
+  frame now goes on at once.
+- **Read backs.** Every Direct3D 11 buffer has its bytes in guest memory, and the back end read back each one the GPU
+  wrote, waiting for the GPU at the end of the segment (`mapAsync`). An app can map only a buffer with
+  `D3D11_CPU_ACCESS_READ` to read it. `d3d11.c` marks the others `GPU_RESOURCE_WRITE_ONLY` (`rt/d3d12_cmd.h`), and the
+  back end leaves what the GPU writes to them on the GPU. Testing Chambers binds such buffers for writing in most
+  segments; its read backs went to none (`&stats=1`). `tests/run.sh d3d11` passes as before (the `compute`
+  fixture copies to a staging buffer to read, as Direct3D 11 asks).
+- **LF6: calls between the images.** ezEngine is 41 DLLs. A call from one into another went through its import slot,
+  `rt_call`, and `rt_dispatch`'s search of all 255,886 lifted functions by address (18 steps). One call site,
+  `ezHashedString::operator==` called from ezRendererCore, was 22 % of the app's thread, and one import thunk of
+  ezRendererDX11 (`ezGALResourceBase::GetParentResource`) 20 %. The lifter binds those slots itself (10,349 of the
+  12,923 imports are between the images), so a `call [slot]` and a thunk's `jmp [slot]` now name the function,
+  after a compare of the slot's value with the address the lifter bound (an app that writes its import table still
+  gets what it wrote): 123,244 sites. `fixtures/dll` has both forms (`tests/regress.sh dll`: 8 passed). A cache of
+  the targets found last (pull request 197 has one of 1,024 entries; tried here with 16,384, on the image as first
+  drawn) gave 18.2 frames a second for 17.4: while the app's thread waited for the page, the search was not what
+  limited the frame.
+
+A frame of the first room is about 840 draws, one dispatch and 2.5 copies of the depth buffer to a float texture
+(`&stats=1`), in one segment, with no read back. What limits it now is the page's thread and the GPU process (60 %
+busy): `writeBuffer` is 20 % of the page's thread, the browser's own code under WebGPU's calls 38 %. On the app's
+thread `ezResourceManager::FreeUnusedResources` is 21 % (not looked into). Next, in this order: the uploads (one
+write a segment), bind groups kept across segments, the depth copies.
 
 Against Wine's picture of the same checkpoint (`out/oracle/ez-tc`, llvmpipe): the same place and view. Wine's is
 darker, its sky is pink and the weapon is still the outline the engine draws while a mesh loads; ours has the sky's
@@ -1161,7 +1200,7 @@ threads is a change of its own.
   `Shader program creation failed` for it once.
 - Testing Chambers' pictures against Wine's, level by level (EZ5's gate), with an oracle picture taken after the
   scene has loaded.
-- Its sound (EZ6) and its frames a second (EZ7).
+- Its sound (EZ6), and more frames a second (EZ7: the page's side, above).
 
 ## Progress
 
@@ -1251,3 +1290,6 @@ threads is a change of its own.
 - **EZ5**, first part (the same section): its scene draws in Chrome on an Apple M1's GPU, after LF5, a readback
   merged a buffer, and storage textures in the bound view's format; its session's two checkpoints at 17.4 frames a
   second. Asteroids there: 60.5 frames a second.
+- **EZ7**, first part ([above](#testing-chambers-frames-a-second-ez7-first-part)): 17.4 to 29.7 frames a second:
+  `Present`'s pacing for a late frame, no read back of a buffer the app cannot read, and **LF6**, direct calls
+  between the lifted images (123,244 sites). The page's thread and the GPU process limit it now.
