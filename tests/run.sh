@@ -470,6 +470,7 @@ loops() {
     local exe=$d/loops${w/64/}.exe other=x86; [ $w = 32 ] && other=x64
     tools/build-app.sh $exe $d/wasm$w > $d/wasm$w.build.log 2>&1 || { echo "$w-bit: build failed ($d/wasm$w.build.log)"; return 1; }
     grep -q 'AGAIN_F(' $d/wasm$w/app*.c || { echo "$w-bit: no loop of the lifted C keeps its flags as it enters its function again"; ok=1; }
+    grep -Eq '; [1-9][0-9]* of them have a call inside' $d/wasm$w.build.log || { echo "$w-bit: no loop with a call inside counts its rounds"; ok=1; }
     SW_STRICT=1 timeout 300 node web/run-node.mjs $d/wasm$w/app.wasm $exe > $d/got$w.txt 2>&1
     if grep -v "^$other:" fixtures/loops/expected.txt | cmp -s - $d/got$w.txt; then echo "$w-bit: $(wc -l < $d/got$w.txt) lines equal the native build's"
     else echo "$w-bit: differs from the native build (< ours, > native):"; grep -v "^$other:" fixtures/loops/expected.txt | diff $d/got$w.txt - | head -12; ok=1; fi

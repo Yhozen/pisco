@@ -30,6 +30,55 @@ __attribute__((noinline)) static void copy_back(unsigned char *to_last, const un
                    : "+S"(from_last), "+D"(to_last), "+c"(n) : : "eax", "memory", "cc");
 }
 #endif
+// The same two loops with a call inside: a loop with a call counts its rounds too. What they call keeps the flags.
+__asm__(".text\n .p2align 4\nloops_keep:\n ret\n");
+#ifdef __x86_64__
+#define OFF_RED " lea -128(%%rsp), %%rsp\n"   // (the call's return address must not land in the function's red zone)
+#define ON_RED " lea 128(%%rsp), %%rsp\n"
+#else
+#define OFF_RED ""
+#define ON_RED ""
+#endif
+__attribute__((noinline)) static u32 add_carry_call(u32 *x, const u32 *y, u32 n) {
+  u32 carry;
+  __asm__ volatile(OFF_RED "clc\n1:\n movl (%[y]), %%eax\n adcl %%eax, (%[x])\n lea 4(%[x]), %[x]\n lea 4(%[y]), %[y]\n call loops_keep\n"
+                   " decl %[n]\n jnz 1b\n setc %%al\n movzbl %%al, %%eax\n" ON_RED
+                   : "=&a"(carry), [x] "+r"(x), [y] "+r"(y), [n] "+r"(n) : : "memory", "cc");
+  return carry;
+}
+#ifdef __i386__
+__attribute__((noinline)) static void copy_back_call(unsigned char *to_last, const unsigned char *from_last, u32 n) {
+  __asm__ volatile("std\n1:\n lodsb\n stosb\n call loops_keep\n decl %%ecx\n jnz 1b\n cld\n"
+                   : "+S"(from_last), "+D"(to_last), "+c"(n) : : "eax", "memory", "cc");
+}
+#endif
+// loops in a loop with a call (each counts for itself), and a loop that goes round through a switch
+__attribute__((noinline)) static u32 bump(u32 x) { return x * 2654435761u + (x >> 15) + seed; }
+__attribute__((noinline)) static u32 nest(u32 outer, u32 mid, u32 inner) {
+  u32 h = seed;
+  for (u32 a = 0; a < outer; a++) {
+    for (u32 b = 0; b < mid; b++) { h = bump(h ^ b) + a; for (u32 k = 0; k < inner; k++) h = (h << 5 | h >> 27) ^ (h + k); }
+    for (u32 k = 0; k < inner * 3; k++) h += (h >> 3) ^ k;
+    h ^= bump(a);
+  }
+  return h;
+}
+__attribute__((noinline)) static u32 machine(u32 n) {
+  u32 st = 0, h = seed;
+  for (u32 i = 0; i < n; i++) {
+    switch (st) {
+      case 0: h += i; st = h & 7; break;
+      case 1: h ^= h >> 3; st = (h >> 4) & 7; break;
+      case 2: h = h * 5 + 1; st = (h >> 9) & 7; break;
+      case 3: h = bump(h); st = h % 7; break;
+      case 4: h -= i * 3; st = (h >> 2) & 7; break;
+      case 5: h = (h << 9) | (h >> 23); st = (h >> 13) & 7; break;
+      case 6: h ^= 0x5bd1e995u; st = (h >> 7) & 7; break;
+      default: h += 0x27d4eb2fu; st = h & 3; break;
+    }
+  }
+  return h ^ st;
+}
 // flags dead at the head, nested loops, and a loop in a function that calls itself
 __attribute__((noinline)) static u32 mix_long(u32 n) {
   u32 h = seed, g = 1;
@@ -92,10 +141,22 @@ int main(void) {
   { static unsigned char from[20000], to[20000]; for (int i = 0; i < 20000; i++) from[i] = (unsigned char)(i * 7 + 3);
     copy_back(to + 19999, from + 19999, 20000); printf("x86: backwards copy %s\n", memcmp(from, to, 20000) ? "differs" : "equal"); }
 #endif
+  // the same with a call in the loop
+  { static u32 d[N]; u32 hc = 0; for (int i = 0; i < N; i++) { c[i] = 0xffffffffu; d[i] = 0; } d[0] = 1;
+    carry = add_carry_call(c, d, N); nz = 0; for (int i = 0; i < N; i++) nz += c[i] != 0;
+    printf("with a call: carry %u nonzero %u\n", carry, nz);
+    for (int i = 0; i < N; i++) c[i] = a[i];
+    carry = add_carry_call(c, b, N); for (int i = 0; i < N; i++) hc = hc * 33 + c[i];
+    printf("with a call: sum %08x carry %u\n", hc, carry); }
+#ifdef __i386__
+  { static unsigned char from[20000], to[20000]; for (int i = 0; i < 20000; i++) from[i] = (unsigned char)(i * 11 + 5);
+    copy_back_call(to + 19999, from + 19999, 20000); printf("x86: backwards copy with a call %s\n", memcmp(from, to, 20000) ? "differs" : "equal"); }
+#endif
   // 2. long loops
   printf("mix %08x\n", mix_long(6000000));
   { static unsigned char buf[4096]; for (int i = 0; i < 4096; i++) buf[i] = (unsigned char)(i * 13 + (i >> 5)); printf("crc %08x\n", crc_rounds(buf, 4096, 300)); }
   { u64 w = walk(3, 30000); printf("walk %08x%08x\n", (u32)(w >> 32), (u32)w); }
+  printf("nest %08x machine %08x\n", nest(300, 700, 9), machine(3000000));
   // 3. qsort: 4-byte, 8-byte and 12-byte items (keys all different: the order of equal items is not qsort's to promise)
   { enum { K = 5000 }; static i32 v[K]; for (int i = 0; i < K; i++) v[i] = (i32)((u32)i * 2654435761u);
     qsort(v, K, 4, by_int); u32 bad = 0, hh = 0; for (int i = 0; i < K; i++) { if (i && v[i - 1] >= v[i]) bad++; hh = hh * 31 + (u32)v[i]; }

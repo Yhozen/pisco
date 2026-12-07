@@ -11,6 +11,6 @@ MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}
 if [ "$(uname -m)" = x86_64 ]; then
   ${CC:-cc} -O2 -mssse3 "$here/loops.c" -o "$out/loops-native"
   # (the 32-bit program's own line is not this machine's to print: it says what it must)
-  if [ -n "${RECORD:-}" ]; then "$out/loops-native" | sed '/^sum /a x86: backwards copy equal' > "$here/expected.txt"; fi
+  if [ -n "${RECORD:-}" ]; then "$out/loops-native" | sed -e '/^sum /a x86: backwards copy equal' -e '/^with a call: sum /a x86: backwards copy with a call equal' > "$here/expected.txt"; fi
 fi
 echo "$out/loops.exe"

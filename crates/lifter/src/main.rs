@@ -1479,6 +1479,8 @@ struct Emit<'a> {
     pointer_jumps: BTreeSet<u64>,
     /// the functions whose loops count their rounds (rare_funcs); None: every function's do
     rare: Option<BTreeSet<u64>>,
+    /// what counts its rounds: the functions, their loops, and the loops among those with a call inside
+    again: [u32; 3],
     /// The instruction that set the flags last in this block, when a condition can be read from its operands
     /// (lazy flags: `cmp a, b; jl` is `(s32)a < (s32)b`, not SF != OF of the flags computed one by one)
     lazy: Option<Lazy>,
@@ -2546,11 +2548,13 @@ impl Emit<'_> {
         let mut again: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
         let mut ticks: BTreeSet<u64> = BTreeSet::new();
         if again_ok {
-            for (e, body) in count_loops(f, entry, entries) {
+            for (e, body) in count_loops(f, entry, entries, self.cut, self.img.elf) {
                 if body.iter().map(|a| f.insns[a].len() as u64).sum::<u64>() < again_span() { continue; }
                 ticks.extend(body.iter().copied().filter(|a| { let i = &f.insns[a]; matches!(i.flow_control(), FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch) && is_near(i) && i.near_branch_target() <= *a && i.near_branch_target() != e && body.contains(&i.near_branch_target()) }));
                 again.insert(e, body);
             }
+            // (a jump back inside a loop that counts, to the entry of a loop inside it that counts for itself: that count)
+            ticks.retain(|a| !again.get(&f.insns[a].near_branch_target()).is_some_and(|body| body.contains(a)));
         }
         // instructions that overlap (a jump into the middle of another, Watcom's `test ax, imm` that hides a `mov` in its
         // immediate): the one before falls through to an instruction further on, which then needs a label
@@ -2620,6 +2624,14 @@ impl Emit<'_> {
                     body = body.replace(&format!("goto L_{t:x};"), &format!("{{{}goto L_{t:x};}}", again_at(t)));
                 }
             }
+            // (and a jump through a table, back to the entry of a loop this instruction is in)
+            if again_ok && i.flow_control() == FlowControl::IndirectBranch {
+                for &t in f.tables.get(&ip).into_iter().flatten().collect::<BTreeSet<_>>() {
+                    if again.get(&t).is_some_and(|body| body.contains(&ip)) {
+                        body = body.replace(&format!("goto L_{t:x};"), &format!("{{{}goto L_{t:x};}}", again_at(t)));
+                    }
+                }
+            }
             if self.img.machine && !body.is_empty() {
                 // the instruction's address, for the fault it may raise; its stores as calls (MW64...); an
                 // interrupt is taken at the function's start and at each jump back (rt_poll)
@@ -2657,6 +2669,8 @@ impl Emit<'_> {
             return split_body(entry, &s[..head_len], &body, plain);
         }
         if !again.is_empty() {
+            let with_call = again.values().filter(|body| body.iter().any(|a| matches!(f.insns[a].flow_control(), FlowControl::Call | FlowControl::IndirectCall))).count();
+            self.again = [self.again[0] + 1, self.again[1] + again.len() as u32, self.again[2] + with_call as u32];
             let at = s[..head_len].find("Flags f={0};(void)f;").expect("a function's flags") + "Flags f={0};(void)f;".len();
             let mut w = String::from("AGAIN_HEAD();if(__builtin_expect(c->again!=0,0)){switch(AGAIN_ENTER()){");
             for t in again.keys() { write!(w, "case 0x{t:x}ull:goto A_{t:x};").unwrap(); }
@@ -2675,8 +2689,12 @@ impl Flow {
     /// (Padding that falls into a function's entry is no edge here: a call that never returns, the padding
     /// after it, then the next function, which a function is not cut at. mingw's 32-bit start-up ends so, and the
     /// function after it jumps to its start: the whole of it looked like a loop.)
-    fn new(f: &Func, entries: &BTreeSet<u64>) -> Flow {
+    /// (Nor is a jump to another function's entry that this function's instructions run through, `cut`: it is
+    /// written as a call of that function, so no loop of this one goes round through it. Stockfish has 684
+    /// such jumps back, each the jump back of a loop that is the other function's.)
+    fn new(f: &Func, entry: u64, entries: &BTreeSet<u64>, cut: &BTreeSet<u64>) -> Flow {
         let other = |i: &Instruction| matches!(i.mnemonic(), Mnemonic::Nop | Mnemonic::Int3) && entries.contains(&i.next_ip());
+        let stays = |i: &Instruction| is_near(i) && (i.near_branch_target() == entry || !cut.contains(&i.near_branch_target()));
         let at: Vec<u64> = f.insns.keys().copied().collect();
         let index = |a: u64| at.binary_search(&a).ok().map(|k| k as u32);
         let mut succ = vec![Vec::new(); at.len()];
@@ -2685,8 +2703,8 @@ impl Flow {
             let mut to: Vec<u64> = Vec::new();
             match i.flow_control() {
                 FlowControl::Return | FlowControl::Exception => {}
-                FlowControl::UnconditionalBranch => if is_near(i) { to.push(i.near_branch_target()); },
-                FlowControl::ConditionalBranch => { to.push(i.next_ip()); if is_near(i) { to.push(i.near_branch_target()); } }
+                FlowControl::UnconditionalBranch => if stays(i) { to.push(i.near_branch_target()); },
+                FlowControl::ConditionalBranch => { to.push(i.next_ip()); if stays(i) { to.push(i.near_branch_target()); } }
                 FlowControl::IndirectBranch => to.extend(f.tables.get(&i.ip()).into_iter().flatten().copied()),
                 _ => if !other(i) { to.push(i.next_ip()); },
             }
@@ -2727,25 +2745,31 @@ impl Flow {
 }
 
 /// The loops of a function that count their rounds, each as the instruction it is entered at and its instructions:
-/// the outermost loops that hold no call and have one way in. What a loop with a call calls is called often, and the
-/// engine compiles that well; the loops inside it are looked at in turn. A loop inside one that counts adds its
-/// rounds to the outer one's count. A loop with two ways in is left alone: one more would not be the first, but
-/// the instruction to enter it at again is not one place.
-fn count_loops(f: &Func, entry: u64, entries: &BTreeSet<u64>) -> Vec<(u64, BTreeSet<u64>)> {
-    let fl = Flow::new(f, entries);
+/// the loops with one way in, from the outermost inwards.
+/// - Inside one with no call the search stops. Its inner loops add their rounds to its count: one that counted for
+///   itself would be a second way into the outer loop, which the compiler then no longer treats as a loop.
+/// - Inside one with a call the search goes on. The call stores and loads the registers on every round anyway, and
+///   a round of it may never end (a program's main loop around the loop that does the work).
+/// - A loop with two ways in is left alone (one more would not be the first, but the instruction to enter it at
+///   again is not one place), and the loops inside it are looked at in turn.
+/// `resumes`: a Linux app's function is entered where its calls return to as well (c->resume), each a way in.
+fn count_loops(f: &Func, entry: u64, entries: &BTreeSet<u64>, cut: &BTreeSet<u64>, resumes: bool) -> Vec<(u64, BTreeSet<u64>)> {
+    let fl = Flow::new(f, entry, entries, cut);
     let mut out = Vec::new();
     let mut work = vec![vec![true; fl.at.len()]];
     while let Some(inside) = work.pop() {
         for body in fl.loops(&inside) {
             let mut here = vec![false; fl.at.len()];
             for &k in &body { here[k as usize] = true; }
-            // the ways in: from an instruction outside the loop, at the function's entry, where a call returns to
-            let ways: Vec<u32> = body.iter().copied().filter(|&k| fl.at[k as usize] == entry || f.rets.contains(&fl.at[k as usize]) || fl.pred[k as usize].iter().any(|&p| !here[p as usize])).collect();
+            // the ways in: from an instruction outside the loop, at the function's entry, where the function is resumed
+            let ways: Vec<u32> = body.iter().copied().filter(|&k| fl.at[k as usize] == entry || (resumes && f.rets.contains(&fl.at[k as usize])) || fl.pred[k as usize].iter().any(|&p| !here[p as usize])).collect();
             let calls = body.iter().any(|&k| matches!(f.insns[&fl.at[k as usize]].flow_control(), FlowControl::Call | FlowControl::IndirectCall));
-            if ways.len() == 1 && (!calls || std::env::var_os("LIFTER_AGAIN_CALLS").is_some()) {
+            if ways.len() == 1 {
                 out.push((fl.at[ways[0] as usize], body.iter().map(|&k| fl.at[k as usize]).collect()));
-            } else if !ways.is_empty() && body.len() > ways.len() {
-                // (no way in: code nothing reaches, past a call that never returns)
+                if !calls { continue; }
+            }
+            // (no way in: code nothing reaches, past a call that never returns)
+            if !ways.is_empty() && body.len() > ways.len() {
                 for &k in &ways { here[k as usize] = false; }
                 work.push(here);
             }
@@ -2760,12 +2784,12 @@ fn count_loops(f: &Func, entry: u64, entries: &BTreeSet<u64>) -> Vec<(u64, BTree
 /// outermost loops counting) and keeps less of the function's state known across the loop.
 /// Called often: called from inside a loop, or by itself, or by a function that is called often. The rest are the
 /// program's entry, a thread's start, what those call once, and the functions only reached through a pointer.
-fn rare_funcs(funcs: &BTreeMap<u64, Func>) -> BTreeSet<u64> {
+fn rare_funcs(funcs: &BTreeMap<u64, Func>, cut: &BTreeSet<u64>) -> BTreeSet<u64> {
     let mut calls: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
     let mut often: BTreeSet<u64> = BTreeSet::new();
     let entries: BTreeSet<u64> = funcs.keys().copied().collect();
     for (&e, f) in funcs {
-        let fl = Flow::new(f, &entries);
+        let fl = Flow::new(f, e, &entries, cut);
         let mut looped = vec![false; fl.at.len()];
         for body in fl.loops(&vec![true; fl.at.len()]) {
             for k in body { looped[k as usize] = true; }
@@ -2774,7 +2798,7 @@ fn rare_funcs(funcs: &BTreeMap<u64, Func>) -> BTreeSet<u64> {
             if !matches!(i.flow_control(), FlowControl::Call | FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch) || !is_near(i) { continue; }
             let t = i.near_branch_target();
             // (a jump to another function is a call of it; a jump to this one's entry is a loop)
-            if funcs.contains_key(&t) && (i.flow_control() == FlowControl::Call || (t != e && !f.insns.contains_key(&t))) {
+            if funcs.contains_key(&t) && (i.flow_control() == FlowControl::Call || (t != e && (!f.insns.contains_key(&t) || cut.contains(&t)))) {
                 if t == e || looped[k] { often.insert(t); }
                 calls.entry(e).or_default().push(t);
             }
@@ -3552,8 +3576,8 @@ fn lift() {
     }
     // a fallthrough into another function's entry is emitted as a call to it: make sure it exists
     let cut = found32.as_ref().map(|f| &f.hard).unwrap_or(&entries);
-    let mut em = Emit { trace_pc: args.iter().any(|a| a == "--trace-pc"), img: &img, unimpl: BTreeMap::new(), avx: 0, unresolved: 0, cut, counted: BTreeSet::new(), unresolved_at: BTreeSet::new(), pointer_jumps: BTreeSet::new(), rare: None, lazy: None };
-    if std::env::var_os("LIFTER_AGAIN_ALL").is_none() && !img.dos && !img.machine && again_span() != 0 { em.rare = Some(rare_funcs(&funcs)); }
+    let mut em = Emit { trace_pc: args.iter().any(|a| a == "--trace-pc"), img: &img, unimpl: BTreeMap::new(), avx: 0, unresolved: 0, cut, counted: BTreeSet::new(), unresolved_at: BTreeSet::new(), pointer_jumps: BTreeSet::new(), rare: None, again: [0; 3], lazy: None };
+    if std::env::var_os("LIFTER_AGAIN_ALL").is_none() && !img.dos && !img.machine && again_span() != 0 { em.rare = Some(rare_funcs(&funcs, cut)); }
     let _ = em.img;
     let parts: usize = args.iter().position(|a| a == "--split").map(|i| args[i + 1].parse().expect("--split N")).unwrap_or(1).max(1);
     // (a 64-bit app's files stay as they were: cpu.h takes GUEST_BITS as 64 when it is not defined)
@@ -3737,6 +3761,7 @@ fn lift() {
     eprintln!("{} jump tables recovered; {} `jmp reg` left as indirect calls (tail calls through pointers, or switches not recognised)", funcs.values().map(|f| f.tables.len()).sum::<usize>(), em.unresolved);
     eprintln!("{} AVX-or-later instructions avx.rs does not handle become traps (the virtual CPU does not report AVX: code that checks CPUID takes its SSE paths)", em.avx);
     eprintln!("not lifted yet, in the other functions: {missing} instructions ({:.2} %)", 100.0 * f64::from(missing) / total.max(1) as f64);
+    eprintln!("{} loops count their rounds, in {} functions; {} of them have a call inside (rt/cpu.h AGAIN)", em.again[1], em.again[0], em.again[2]);
     let mut v: Vec<_> = em.unimpl.iter().collect();
     v.sort_by(|a, b| b.1.cmp(a.1));
     for (m, n) in v.iter().take(200) {
@@ -3829,6 +3854,7 @@ fn census32(img: &Image, mods: &[(String, Image)], found: &Found, funcs: &BTreeM
     eprintln!("{} AVX-or-later instructions avx.rs does not handle become traps (the virtual CPU does not report AVX)", em.avx);
     let missing: u32 = em.unimpl.values().sum();
     eprintln!("not lifted, each stops the app if reached: {missing} instructions ({:.2} % of the distinct ones)", 100.0 * f64::from(missing) / unique.max(1) as f64);
+    eprintln!("{} loops count their rounds, in {} functions; {} of them have a call inside (rt/cpu.h AGAIN)", em.again[1], em.again[0], em.again[2]);
     let mut v: Vec<_> = em.unimpl.iter().collect();
     v.sort_by(|a, b| b.1.cmp(a.1));
     for (m, n) in v.iter().take(200) {

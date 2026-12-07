@@ -1,9 +1,13 @@
 carry 1 nonzero 0
 sum d6b58e8d carry 1
 x86: backwards copy equal
+with a call: carry 1 nonzero 0
+with a call: sum d6b58e8d carry 1
+x86: backwards copy with a call equal
 mix b2ca4fe7
 crc cb5971a1
 walk 981f463bb6ffd681
+nest 9644d71e machine b6252eb5
 qsort int 34a0869a out of order 0
 qsort down 2147101004 -2146677127 out of order 0
 qsort small 1 1 1 1 1
