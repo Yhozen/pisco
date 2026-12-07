@@ -29,16 +29,39 @@ function codeHash(image) {
 // where an ELF image is: its first loadable segment's address
 const imageBase = (image) => { const phoff = Number(image.readBigUInt64LE(32)), n = image.readUInt16LE(56); for (let i = 0; i < n; i++) { const p = phoff + 56 * i; if (image.readUInt32LE(p) === 1) return image.readBigUInt64LE(p + 16); } return 0n; };
 // what a lift is kept by (web/side.mjs imageKeyParts)
+// an ART oat file: its oat header (symbol oatdata) on the page after the ELF header's, as ART 13 writes them
+const isOat = (image) => image.length > 0x1004 && image.toString('latin1', 0x1000, 0x1004) === 'oat\n';
 const imageKey = (image) => { const h = crypto.createHash('sha256'); for (const p of imageKeyParts(image)) h.update(p); return h.digest('hex'); };
 export function programImage({ instance, memory, log }) {
   const tried = new Set(); let tools = null;
+  // the lift itself (tools/build-side.sh), unless its module is there: entries, the function starts it is told of;
+  // only: only what they reach (LIFT_ONLY)
+  const lift = (image, sha, dir, name, wasm, entries, only, what) => {
+    if (fs.existsSync(wasm)) return true;
+    const len = image.length, tmp = path.join(dir, `${sha}.elf`); fs.writeFileSync(tmp, image);
+    log(`lifting ${what} (${len} bytes, sha256 ${sha.slice(0, 16)})`); const t0 = Date.now();
+    const list = tmp.replace(/\.elf$/, '.entries'); fs.writeFileSync(list, entries.join('\n') + '\n');
+    const args = [tmp, name, wasm, '@' + list];
+    // a piece of C per 256 KB of image (clang's memory); a part from a few functions, fewer
+    const pieces = Math.max(1, Math.min(Math.max(4, Math.ceil(len / 262144)), only ? Math.ceil(entries.length / 300) : Infinity));
+    try { execFileSync(path.join(root, 'tools/build-side.sh'), args, { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, PISCO_OBJ_CACHE: path.join(dir, 'obj'), ...(only ? { LIFT_ONLY: '1' } : {}), SPLIT: process.env.SPLIT || String(pieces) } }); }
+    catch { log(`could not lift it (sha256 ${sha.slice(0, 16)}: the image is kept, ${tmp})`); return false; }
+    if (!process.env.PISCO_LIFT_KEEP) { fs.rmSync(tmp, { force: true }); fs.rmSync(list, { force: true }); }   // PISCO_LIFT_KEEP=1: the image and its entries stay beside its module
+    log(`lifted it in ${((Date.now() - t0) / 1000).toFixed(1)} s (out/lift-cache)`);
+    return true;
+  };
   // The machine meets an image first where it runs first: a program's entry, a library's constructor. What is lifted
   // then is a part of it: the functions from there and what they call (lifter --only), `<name>_part`; many of the
   // libraries a process maps run their constructors and nothing else. When code of the image that the part does
   // not hold runs, the machine asks again for the whole image (the top bit of nfns). PISCO_LIFT_WHOLE=1: whole at once.
   return (addr, len, fns, nfns) => {
-    const whole = !!(nfns & 0x80000000) || !!process.env.PISCO_LIFT_WHOLE; nfns &= 0x7fffffff;
+    const miss = !!(nfns & 0x80000000); nfns &= 0x7fffffff;
     const image = Buffer.from(new Uint8Array(memory.buffer, addr >>> 0, len >>> 0));
+    // ART's compiled code (an oat file) is thousands of methods that call each other through their ArtMethods: it is
+    // lifted in parts only, a part from each method met that no part holds. Lifted whole, boot-framework.oat's
+    // 7.8 MB of code was a module of 252 MB, and the boot image's and the app's modules took Node past 7 GB.
+    const oat = isOat(image);
+    const whole = (miss && !oat) || !!process.env.PISCO_LIFT_WHOLE;
     // the functions its dynamic symbols name (the machine read them): function starts the lifter is told of; the
     // last is where the machine met the image
     const entries = [...new BigUint64Array(memory.buffer.slice(fns >>> 0, (fns >>> 0) + 8 * nfns))].map((v) => v.toString(16));
@@ -58,22 +81,30 @@ export function programImage({ instance, memory, log }) {
     const extraKey = extra.size ? '-' + crypto.createHash('sha256').update([...extra].sort().join(',')).digest('hex').slice(0, 8) : '';
     entries.push(...[...extra].map(at).filter((e) => !entries.includes(e)));
     const full = path.join(dir, `${sha}-${tools}${extraKey}.wasm`);
-    const part = !whole && !fs.existsSync(full) && met && len < 1.5e6;   // (a large library's part from one function is most of it: whole at once)
-    const name = `p_${sha.slice(0, 16)}${part ? '_part' : ''}`, wasm = part ? path.join(dir, `${sha}-${tools}-at-${off(met)}.wasm`) : full;
+    const part = !whole && met && (oat || (!fs.existsSync(full) && len < 1.5e6));   // (a large library's part from one function is most of it: whole at once)
+    const name = `p_${sha.slice(0, 16)}${part ? (oat ? `_at_${off(met)}` : '_part') : ''}`, wasm = part ? path.join(dir, `${sha}-${tools}-at-${off(met)}.wasm`) : full;
     // (asked once for each: a library can be mapped twice, in two of the linker's namespaces, and each copy has a
     // module of its own, moved to where it is)
     const key = `${sha} ${base.toString(16)} ${part ? off(met) : 'whole' + extraKey}`;
-    if (tried.has(key)) return 0; tried.add(key);
-    if (!fs.existsSync(wasm)) {
-      const tmp = path.join(dir, `${sha}.elf`); fs.writeFileSync(tmp, image);
-      log(`lifting ${part ? `a part of a program, from 0x${met}` : 'a program'} met when it first ran (${len} bytes, sha256 ${sha.slice(0, 16)})`); const t0 = Date.now();
-      const list = tmp.replace(/\.elf$/, '.entries'); fs.writeFileSync(list, (part ? [met] : entries).join('\n') + '\n');
-      const args = [tmp, name, wasm, '@' + list];
-      try { execFileSync(path.join(root, 'tools/build-side.sh'), args, { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, PISCO_OBJ_CACHE: path.join(dir, 'obj'), ...(part ? { LIFT_ONLY: '1' } : {}), SPLIT: process.env.SPLIT || String(Math.max(4, Math.ceil(len / 262144))) } }); }   // (a piece of C per 256 KB of image: clang's memory)
-      catch { log(`could not lift it (sha256 ${sha.slice(0, 16)}: the image is kept, ${tmp})`); return 0; }
-      if (!process.env.PISCO_LIFT_KEEP) { fs.rmSync(tmp, { force: true }); fs.rmSync(list, { force: true }); }   // PISCO_LIFT_KEEP=1: the image and its entries stay beside its module
-      log(`lifted it in ${((Date.now() - t0) / 1000).toFixed(1)} s (out/lift-cache)`);
+    // An oat file's methods met in earlier runs (code-<hash>.met) are lifted together, once, when the image is
+    // first met: one module, instead of a part for each again.
+    const metFile = path.join(dir, `${code}.met`);
+    if (oat && !miss && !whole && fs.existsSync(metFile)) {
+      const offs = [...new Set(fs.readFileSync(metFile, 'utf8').split('\n').filter(Boolean))].sort();
+      const mk = crypto.createHash('sha256').update(offs.join(',')).digest('hex').slice(0, 8), mkey = `${sha} ${base.toString(16)} met-${mk}`;
+      if (offs.length && !tried.has(mkey)) {
+        tried.add(mkey);
+        const mw = path.join(dir, `${sha}-${tools}-met-${mk}.wasm`);
+        if (lift(image, sha, dir, `p_${sha.slice(0, 16)}_met`, mw, offs.map(at), true, `an oat file's ${offs.length} methods met in earlier runs`)) {
+          loadSide(fs.readFileSync(mw), instance, memory, `p_${sha.slice(0, 16)}_met`);
+          if (process.env.PISCO_LIFT_LOG) fs.appendFileSync(process.env.PISCO_LIFT_LOG, `${sha} met ${mw}\n`);
+          return 1;
+        }
+      }
     }
+    if (tried.has(key)) return 0; tried.add(key);
+    if (oat && part) fs.appendFileSync(metFile, off(met) + '\n');
+    if (!lift(image, sha, dir, name, wasm, part ? [met] : entries, part, part ? `a part of a program met when it first ran, from 0x${met}` : 'a program met when it first ran')) return 0;
     loadSide(fs.readFileSync(wasm), instance, memory, name);
     // PISCO_LIFT_LOG=<file>: each module a run loads, a line (its key, whether a part, its file): what an image of
     // the app needs lifted ahead for the page (tools/android/lifted.mjs)

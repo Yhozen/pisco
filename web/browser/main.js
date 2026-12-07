@@ -24,6 +24,7 @@ import { startBackend } from '../gpu/backend.js';
 import { fetchImage, Drive, driveName } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
 import { memoryImport, appMemory, checkMemory } from '../memory64.mjs';
+import { startVideo as mediaVideo, startAudio as mediaAudio } from './media.js';
 const q = new URLSearchParams(location.search);
 const status = document.getElementById('status'), out = document.getElementById('out'), canvas = document.getElementById('screen');
 // the workers' messages to this page: on a channel of its own (two players on one origin do not hear each other)
@@ -32,6 +33,7 @@ const workers = [];
 let line = '';
 const POOL = 32; // guest threads come from workers the page starts ahead of time (see worker.js)
 let ctl, boot, memory, device, dir, drive = null, folder = null, wide = false;   // wide: a 64-bit memory (wasm64)
+let videoDecoders = null, audioDecoders = null;
 // ---- the app's text: a terminal. Lines of cells, a cursor that moves (CR, LF as CR LF, BS, TAB, and the CSI
 // sequences for the cursor, erasing and the SGR colours: 16, 256 and 24-bit, bold, dim, italic, underline, reverse).
 // What it does not know (other escapes, OSC) is left out. A Linux app is told how wide it is (SW_TTY, below). ----
@@ -443,6 +445,8 @@ bus.onmessage = (e) => {
     });
   }
   if (m.audio !== undefined) startAudio(m.audio);
+  if (m.media?.video) (videoDecoders ??= mediaVideo(memory, { log }))(m.media.video);   // the Android runtime's (web/browser/media.js)
+  if (m.media?.audio) (audioDecoders ??= mediaAudio(memory, { log }))(m.media.audio);
   if (m.save !== undefined || m.remove !== undefined) persist(m);
   if (m.input !== undefined) startInput(m.input);
   if (m.win32input !== undefined) startWin32Input(m.win32input);

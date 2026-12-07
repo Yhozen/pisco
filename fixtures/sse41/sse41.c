@@ -67,5 +67,10 @@ int main(void) {
   __asm__("crc32b %1, %0" : "+r"(crc) : "m"(b8)); __asm__("crc32w %1, %0" : "+r"(crc) : "m"(b16)); __asm__("crc32l %1, %0" : "+r"(crc) : "r"(w));
   __asm__("crc32q %1, %0" : "+r"(crc64) : "r"(b64)); printf("crc32 %08x %016llx\n", crc, (unsigned long long)crc64);
   long z = 0, jr = 0; __asm__("mov %1, %%rcx; jrcxz 1f; mov $1, %0; jmp 2f; 1: mov $2, %0; 2:" : "=r"(jr) : "r"(z) : "rcx"); printf("jrcxz %ld\n", jr);
+  // 32-bit addressing (prefix 67h) in 64-bit code, as ART's string compare loads: the address is the low 32 bits of
+  // register plus displacement, whatever the register's upper half holds, the displacement negative
+  static unsigned char bytes[4] = { 0x11, 0x22, 0x33, 0x44 };
+  unsigned long r = (1ul << 32) | (unsigned)(unsigned long)(bytes + 2); unsigned a32;
+  __asm__("movzbl -1(%k1), %0" : "=r"(a32) : "r"(r)); printf("addr32 %02x\n", a32);
   return 0;
 }

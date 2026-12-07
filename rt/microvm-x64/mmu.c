@@ -91,7 +91,7 @@ static void access(Cpu *c, TlbEntry *t, u64 a, unsigned n, u64 ip, void *buf, in
     mc.cr2 = a;
     // SW_FAULT_ADDR=<hex>: the instruction of a page fault at that address, said (a process's SIGSEGV, found again)
     static u64 watch = ~0ull; if (watch == ~0ull) { const char *e = getenv("SW_FAULT_ADDR"); watch = e ? strtoull(e, 0, 16) : 0; }
-    if (watch && a == watch) rt_log("machine: a page fault at 0x%llx, address 0x%llx (%s, %s)", ip, a, write ? "a write" : "a read", user ? "user" : "kernel");
+    if (watch && a == watch) { rt_log("machine: a page fault at 0x%llx, address 0x%llx (%s, %s)", ip, a, write ? "a write" : "a read", user ? "user" : "kernel"); if (user) machine_where(c, ip); }
     cpu_deliver(c, 14, 1, (u32)r, ip, ip);
   }
 }

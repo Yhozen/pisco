@@ -19,4 +19,22 @@ public final class Host {
   public static native int eventFd();
   public static native void log(int priority, String tag, String msg);
   public static native long timeNs();
+
+  // Video the host decodes (pisco_host.h; registered by the launcher's media.c): -1 if the host decodes none.
+  static native int videoOpen(String mime, int width, int height);
+  /** An access unit, len bytes at off in a direct buffer. */
+  static native void videoQueue(int id, java.nio.ByteBuffer data, int off, int len, long ptsUs);
+  /** The frame for ptsUs as RGBA into a direct buffer of width x height x 4 bytes: false if none yet. */
+  static native boolean videoFrame(int id, long ptsUs, java.nio.ByteBuffer rgba);
+  static native void videoFlush(int id);
+  static native void videoClose(int id);
+
+  // AAC the host decodes: -1 if it decodes none. csd: the AudioSpecificConfig, len bytes of a direct buffer, or null.
+  static native int adecOpen(int rate, int channels, java.nio.ByteBuffer csd, int len);
+  /** A raw AAC frame, len bytes at off in a direct buffer. */
+  static native void adecQueue(int id, java.nio.ByteBuffer data, int off, int len, long ptsUs);
+  /** Up to cap bytes of the 16-bit PCM decoded so far into a direct buffer: the bytes, 0 if none yet. */
+  static native int adecPcm(int id, java.nio.ByteBuffer pcm, int cap);
+  static native void adecFlush(int id);
+  static native void adecClose(int id);
 }

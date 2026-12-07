@@ -80,8 +80,10 @@ are locked with `pisco build --lock` from the user's own copies; desire's C++ ru
   20 pixels; typed into, its login request's answer is the oracle's to the pixel. A library's lift is kept wherever
   the library is mapped (`pic_delta`): the first run lifts for about 45 minutes on 8 cores, and a run with the
   lifts kept lifts nothing and shows the login screen in 40 s. Signed in on the machine in Node, as one device from
-  run to run (`SW_DISK_KEEP`), with today's date (`SW_DATE`) and the CA certificates on the disk. In progress: the
-  login screen in the page (AR4), signed in in the page (AR5).
+  run to run (`SW_DISK_KEEP`), with today's date (`SW_DATE`) and the CA certificates on the disk. Its media plays
+  there: video and AAC sound decoded by the host (ffmpeg in Node, WebCodecs in the page), and with ART's compiled
+  code a live 1080p HEVC stream at about 31 new frames a second, its sound in step, 10 minutes without a restart.
+  In progress: the login screen in the page (AR4), signed in in the page (AR5).
 - **App images**: `pisco build` makes an image FROM one base per runtime (`bases/`), the only list of the
   runtime's files; one app of each base is built twice with empty caches to equal digests (`tests/run.sh images`).
 
