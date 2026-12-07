@@ -13,10 +13,7 @@
 import fs from 'node:fs'; import zlib from 'node:zlib';
 import path from 'node:path';
 import { Worker, isMainThread, workerData, parentPort } from 'node:worker_threads';
-import { sessionEnv, sessionSteps } from './session.mjs';
-import { isImageDir, openImageDir, driveName, blobPath } from './image.mjs';
-import { createKernel, processImports } from './kernel.mjs';
-import { loadSide } from './side.mjs';
+import module from 'node:module';
 
 // an RGBA picture as a PNG file (SW_SHOT)
 function writePng(file, rgba, w, h) {
@@ -30,6 +27,14 @@ function writePng(file, rgba, w, h) {
 }
 const GPU_OPEN = new BroadcastChannel('pisco-gpu'); // an app thread opened the GPU ring: the supervisor runs the null back end
 const STACK_MB = +(process.env.PISCO_STACK_MB || 64); // wasm frames of recursive guest code live on the worker's native stack
+// Node's compile cache (in the system's temporary folder) for the host's modules, here and in the workers: about 4 ms
+module.enableCompileCache?.();
+// The first process's worker starts first, and is given its data when the main thread has it: a worker takes about
+// 33 ms to start, which then overlaps the main thread's imports and compile (docs/research/daisy-speed.md).
+const early = isMainThread ? new Worker(new URL(import.meta.url), { workerData: { early: true }, resourceLimits: { stackSizeMb: STACK_MB } }) : null;
+// (imported after that start, in both threads)
+const [{ sessionEnv, sessionSteps }, { isImageDir, openImageDir, driveName, blobPath }, { createKernel, processImports }, { loadSide }] =
+  await Promise.all([import('./session.mjs'), import('./image.mjs'), import('./kernel.mjs'), import('./side.mjs')]);
 
 if (isMainThread) {
   const [first, ...rest] = process.argv.slice(2);
@@ -128,8 +133,9 @@ if (isMainThread) {
   const netModule = env.SW_NET && env.SW_NET !== '0' ? await import('./net-node.mjs') : null;
   const startNetwork = (ring) => { net = netModule.startNet(memory, ring, { log: env.SW_TRACE ? say : null, socks: env.SW_NET_SOCKS }); };
   const startProcess = (data) => {
-    const w = new Worker(new URL(import.meta.url), { workerData: { t0: performance.timeOrigin, exitFlag, dir, imageDir, folder, saves, store, kernel, programs, side, tid: 0, ...state?.workerData, ...data },
-      resourceLimits: { stackSizeMb: STACK_MB } });
+    const all = { t0: performance.timeOrigin, exitFlag, dir, imageDir, folder, saves, store, kernel, programs, side, tid: 0, ...state?.workerData, ...data };
+    const w = data.pid === 1 && data.mode === 'start' ? early : new Worker(new URL(import.meta.url), { workerData: all, resourceLimits: { stackSizeMb: STACK_MB } });
+    if (w === early) early.postMessage(all);
     w.on('error', (e) => { console.error(e); process.exit(121); });
     w.on('message', async (m) => {
       state?.message(m, w);
@@ -148,7 +154,8 @@ if (isMainThread) {
   };
   startProcess({ module, memory, tids, args, env, pid: 1, mode: 'start' });
 } else {
-  const { exitFlag, module, memory, dir, imageDir, folder, tids, tid, args, env, saves, store, t0, kernel, programs, side = null, pid = 1, mode = 'start', state = null } = workerData;
+  const data = workerData.early ? await new Promise((go) => parentPort.once('message', go)) : workerData;
+  const { exitFlag, module, memory, dir, imageDir, folder, tids, tid, args, env, saves, store, t0, kernel, programs, side = null, pid = 1, mode = 'start', state = null } = data;
   // the app's state file (SW_STATE, SW_9P): its side of this thread (web/state-node.mjs), loaded only then
   const ws = state ? (await import('./state-node.mjs')).workerState({ memory, env, state, post: (m, t) => parentPort.postMessage(m, t), log: (s) => fs.writeSync(2, `pisco: ${s}\n`) }) : null;
   // an app image: its drive, read from the layers (the main thread has checked their digests)
@@ -371,7 +378,7 @@ if (isMainThread) {
     }
     else if (tid === 0 && mode === 'fork') { instance.exports.rt_fork_resume(); exit(0); }
     else if (tid === 0) { instance.exports._start(); exit(0); }
-    else instance.exports.wasi_thread_start(tid, workerData.start);
+    else instance.exports.wasi_thread_start(tid, data.start);
   } catch (e) {
     fs.writeSync(2, String(e.stack || e) + "\n");   // (synchronously: a worker's console is flushed by the main thread, maybe too late)
     const at = instance.exports.rt_last_pc; // lifted with --trace-pc: the guest block last entered
