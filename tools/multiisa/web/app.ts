@@ -156,6 +156,17 @@ function benchRows(out: string) {
 let busy = false;
 function lock(on: boolean) { busy = on; for (const b of document.querySelectorAll("button")) (b as HTMLButtonElement).disabled = on; }
 
+// ClairLabs' video times sum(1..200000) in each ISA (rv64 1.0 ms, aarch64 27.1, x86_64 615.7): the same
+// loop here (isa sum), twice per ISA: the first run includes kwemu's JIT compiling it, the second finds it
+// in the JIT's cache.
+const SUM = "for a in riscv64 aarch64 x86_64; do isa-$a sum; isa-$a sum; done";
+function sumTimings(out: string, how: string) {
+	const seen: Record<string, number> = {};
+	for (const m of out.matchAll(/^(\S+)\s+\(uname -m \S+\) sum\(1\.\.(\d+)\) = \d+ in ([\d.]+) ms/gm)) {
+		seen[m[1]] = (seen[m[1]] ?? 0) + 1;
+		timings[`sum(1..${m[2]}) ${m[1]} run ${seen[m[1]]} ${how} (ms)`] = Number(m[3]);
+	}
+}
 async function demo() {
 	if (busy || !vm) return;
 	lock(true);
@@ -166,6 +177,8 @@ async function demo() {
 	await narrate("one pipeline, three ISAs, one kernel: each stage tags its input with its own ISA");
 	await type("seq 3 | isa-x86_64 filter | isa-aarch64 filter | isa-riscv64 filter");
 	await type("isa-riscv64 > /tmp/note; isa-x86_64 filter < /tmp/note | isa-aarch64 filter");
+	await narrate("the loop from ClairLabs' video, sum(1..200000), twice per ISA (the first run includes the JIT compiling it)");
+	sumTimings(await type(SUM), "demo");
 	benchBody.innerHTML = "";
 	await narrate("a real program too: Alpine's busybox for each ISA, alone and piped across ISAs");
 	await type("for a in x86_64 aarch64 riscv64; do bb-$a seq 50000 | bb-$a sha256sum; done");
@@ -399,8 +412,8 @@ async function film() {
 	const t = timings["restore start → shell prompt"] as number | undefined;
 	await type("", false); // the shell redraws its line for the terminal's size first
 	await narrate(t ? `restored from a snapshot: shell prompt ${t.toFixed(0)} ms after the restore started` : "booted");
-	await type("for a in x86_64 aarch64 riscv64; do isa-$a; done");
 	await type("seq 3 | isa-x86_64 filter | isa-aarch64 filter | isa-riscv64 filter");
+	sumTimings(await type(SUM), "film");
 	lock(false);
 	await doom();
 	await sleep(5000);

@@ -6,9 +6,13 @@
  *   isa            one line: the ISA it was compiled for, uname -m, pid
  *   isa filter     a filter for a pipe: prefixes each line it reads
  *   isa cpuinfo    the first lines of /proc/cpuinfo as this task sees it
+ *   isa sum [n]    sum(1..n) (default 200000) in a loop, timed with
+ *                  CLOCK_MONOTONIC: the loop of ClairLabs' video, to compare
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <sys/utsname.h>
 #include <unistd.h>
 
@@ -33,6 +37,21 @@ int main(int argc, char **argv)
 	if (argc > 1 && !strcmp(argv[1], "filter")) {
 		while (fgets(line, sizeof line, stdin))
 			printf("[%s pid %d] %s", BUILT, (int)getpid(), line);
+		return 0;
+	}
+	if (argc > 1 && !strcmp(argv[1], "sum")) {
+		long n = argc > 2 ? atol(argv[2]) : 200000, s = 0;
+		struct timespec a, b;
+
+		clock_gettime(CLOCK_MONOTONIC, &a);
+		for (long i = 1; i <= n; i++) {
+			s += i;
+			/* a real loop: no closed form, no vectorising; s stays in a register */
+			__asm__ volatile("" : "+r"(s));
+		}
+		clock_gettime(CLOCK_MONOTONIC, &b);
+		printf("%-7s (uname -m %s) sum(1..%ld) = %ld in %.3f ms\n", BUILT, u.machine, n, s,
+		       (b.tv_sec - a.tv_sec) * 1e3 + (b.tv_nsec - a.tv_nsec) / 1e6);
 		return 0;
 	}
 	if (argc > 1 && !strcmp(argv[1], "cpuinfo")) {
