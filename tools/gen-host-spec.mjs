@@ -143,6 +143,18 @@ WASI functions below (\`wasi_snapshot_preview1\`) and the \`host\` functions bel
 \`rt_last_pc\` and \`__heap_base\`. A program in a module of its own (a side module, \`dylink.0\`) imports the first
 module's functions, memory and table ([web/side.mjs](../../web/side.mjs)).
 
+A module built for wasm64 (a recipe's \`[hints.pisco] width = "wasm64"\`, or \`tools/build-app.sh\` with
+\`WIDTH=wasm64\`: a 64-bit Windows app on \`windows-x64\` only; [docs/memory.md](../memory.md)) imports a 64-bit
+\`env.memory\` instead (Memory64: shared, up to 16 GiB, the JS API's cap). Its image's config says so
+(\`guest.memory64\`, [image.md](image.md#the-config)), and the import's limits in the module say it too (their flag
+4): a host gives it a memory of that type, and refuses an image whose config and module disagree
+([web/memory64.mjs](../../web/memory64.mjs)). Its initial size is the module's: more than 4 GiB when the runtime's data
+and heap are above 4 GiB (pisco's high heap). In such a module every pointer and size the WASI functions and the
+\`host\` functions take is an i64 (a \`uptr\` too: an address in the module's memory, 32 bits in a wasm32 module),
+a WASI \`iovec\` is two u64s (address, length), \`args_get\`'s and \`environ_get\`'s arrays are of u64s, and a size a
+WASI function writes back (\`args_sizes_get\`, \`fd_write\`'s count, \`poll_oneoff\`'s) is a u64; \`wasi_thread_start\`
+takes its start argument as an i64. The other arguments are as listed below.
+
 ## \`host\` functions
 
 ${byName.size} functions, by the runtime that imports them (a module imports only its base's).
@@ -162,7 +174,14 @@ The GPU, sound and input go through rings in the module's memory, which a host r
 the GPU ring ([rt/gpu_ring.h](../../rt/gpu_ring.h), its records [rt/d3d12_cmd.h](../../rt/d3d12_cmd.h); the host's back
 end [web/gpu/](../../web/gpu/)), the mixer's ring ([rt/mixer.h](../../rt/mixer.h)) and the input block
 ([rt/input.h](../../rt/input.h)); a machine's console and network rings (\`ConsoleRing\`, \`NetRing\`:
-[rt/microvm-x64/machine.h](../../rt/microvm-x64/machine.h)). Their layouts are those headers' and are version 0 too.
+[rt/microvm-x64/machine.h](../../rt/microvm-x64/machine.h)). Their layouts are those headers' and are version 0 too. A guest address in a GPU record is two words, lo and hi; a host reads it as
+\`GP()\` does: in a 32-bit memory the low 32 bits, in a 64-bit one all of it (the high words were added after version 0's
+records, at their ends: a record without one has 0 there).
+
+A pipeline state record (\`GPU_R_PSO\`) carries each of its shaders' whole containers, at offsets in the record. A host
+finds a shader's WGSL in the image by the container's digest ([recipe.md](recipe.md#shaders)); when the image has none
+and the container is DXBC (an \`SHDR\` or \`SHEX\` part), the host translates it from those bytes, as \`pisco\` does when it
+builds (\`web/gpu/dxbc2wgsl.js\` in the page and in Node).
 
 ## \`SW_*\` variables
 

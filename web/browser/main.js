@@ -23,6 +23,7 @@
 import { startBackend } from '../gpu/backend.js';
 import { fetchImage, Drive, driveName } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
+import { memoryImport, appMemory, checkMemory } from '../memory64.mjs';
 const q = new URLSearchParams(location.search);
 const status = document.getElementById('status'), out = document.getElementById('out'), canvas = document.getElementById('screen');
 // the workers' messages to this page: on a channel of its own (two players on one origin do not hear each other)
@@ -30,7 +31,7 @@ const channel = `pisco-${crypto.randomUUID()}`, bus = new BroadcastChannel(chann
 const workers = [];
 let line = '';
 const POOL = 32; // guest threads come from workers the page starts ahead of time (see worker.js)
-let ctl, boot, memory, device, dir, drive = null, folder = null;
+let ctl, boot, memory, device, dir, drive = null, folder = null, wide = false;   // wide: a 64-bit memory (wasm64)
 // ---- the app's text: a terminal. Lines of cells, a cursor that moves (CR, LF as CR LF, BS, TAB, and the CSI
 // sequences for the cursor, erasing and the SGR colours: 16, 256 and 24-bit, bold, dim, italic, underline, reverse).
 // What it does not know (other escapes, OSC) is left out. A Linux app is told how wide it is (SW_TTY, below). ----
@@ -435,7 +436,7 @@ bus.onmessage = (e) => {
   if (m.gpu !== undefined) {
     if (!device) { log('gpu: no WebGPU device: the app cannot draw'); return; }
     drawn = true;
-    startBackend({ memory, ring: m.gpu, device, canvas, dir, log, onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
+    startBackend({ memory, ring: m.gpu, wide, device, canvas, dir, log, onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
       fetchFile, onPresent: (f) => { screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
       window.swGpu = s;
       if (q.get('stats') === '1') setInterval(() => console.log(`gpu stats: ${JSON.stringify({ ...s, errors: s.errors.count })}`), 3000);
@@ -492,9 +493,18 @@ async function start() {
 // An app's memory: up to 4 GiB. A browser that will not set that much address space aside for a shared memory (a
 // phone's) gives less, and the app runs until it asks for more than that. Said once, in the console and in a crash's
 // report, not in the app's terminal
+// A wasm64 build's memory (docs/memory.md) is 64-bit, of the module's maximum (16 GiB), less where refused
 let memoryPages = [65536, 32768, 16384, 8192, 4096, 2048];
-function sharedMemory(initial = 1024) {
+function sharedMemory(initial = 1024, info = null) {
   let refused = null;
+  if (info?.memory64) for (const maximum of [info.maximum ?? 262144n, 131072n, 65536n].filter((p, i, a) => i === 0 || p < a[0])) {
+    try {
+      const m = appMemory({ ...info, maximum });
+      if (refused) { const l = `memory: at most ${maximum / 16n} MiB here (this browser refused more: ${refused.message})`; console.log(l); player.recent.push(l); }
+      return m;
+    } catch (err) { refused = refused || err; }
+  }
+  if (info?.memory64) throw refused;
   for (const maximum of [...memoryPages]) {
     try {
       const m = new WebAssembly.Memory({ initial, maximum, shared: true });
@@ -524,9 +534,13 @@ async function run(image) {
   if (adapter) {
     try {
       const want = ['texture-compression-bc', 'rg11b10ufloat-renderable', 'float32-filterable', 'depth32float-stencil8', 'bgra8unorm-storage'].filter((f) => adapter.features.has(f));
-      device = await adapter.requestDevice({ requiredFeatures: want });
+      // as many bindings a stage as the adapter has: a Direct3D 11 shader may use 128 textures and 16 samplers, and
+      // WebGPU's defaults (16 sampled textures a stage) are below what Asteroids' shaders use (17)
+      const limits = {};
+      for (const k of ['maxSampledTexturesPerShaderStage', 'maxSamplersPerShaderStage', 'maxStorageBuffersPerShaderStage', 'maxStorageTexturesPerShaderStage', 'maxUniformBuffersPerShaderStage', 'maxBindingsPerBindGroup']) if (adapter.limits[k] !== undefined) limits[k] = adapter.limits[k];
+      device = await adapter.requestDevice({ requiredFeatures: want, requiredLimits: limits });
       device.lost.then((i) => log(`gpu: device lost: ${i.message}`));
-      console.log(`gpu: ${gpuName} features: ${want.join(' ') || 'none'}`);
+      console.log(`gpu: ${gpuName} features: ${want.join(' ') || 'none'}; ${device.limits.maxSampledTexturesPerShaderStage} sampled textures a stage`);
     } catch (err) { log(`gpu: ${err.message}`); }
   } else log('gpu: WebGPU is not available in this browser');
   // the image's drive (drive.json, or below <image>/c/) and its modules; the most it can read is said as `total`
@@ -553,7 +567,8 @@ async function run(image) {
     console.log(`image: ${image.settings.name} (manifest ${image.digest}${image.driveIndex ? `, drive.json: ${image.driveIndex.entries.length} entries` : ''})`);
   }
   else dir = new URL(q.get('exe'), location.href).href.replace(/[^/]*$/, ''); // the app's folder
-  memory = sharedMemory();
+  const memInfo = image ? checkMemory(image.config, memoryImport(wasm)) : memoryImport(wasm);   // (an image's config says which)
+  memory = sharedMemory(1024, memInfo); wide = !!memInfo?.memory64;
   const tids = new Int32Array(new SharedArrayBuffer(4)); tids[0] = 1;
   const argText = nextArgs ?? q.get('args') ?? '';
   const given = argText.split(' ').filter(Boolean), args = given.length || !image ? given : image.settings.args;   // (arguments given replace the image's)
@@ -576,7 +591,7 @@ async function run(image) {
   // a Linux app: its processes (web/kernel.mjs), each a worker this page starts (the first, a fork's, an execve's)
   const kernel = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_fork_resume') ? createKernel() : null, programs = image?.config.programs || null;
   boot = { module, memory, dir: typeof dir === 'function' ? null : dir, drive, driveIndex: image?.driveIndex || null, files: image?.files || null, folder, tids, args, env, store,
-    t0: performance.timeOrigin, kernel, programs, side, lifted: new Map(compiledLifted), channel };
+    t0: performance.timeOrigin, kernel, programs, side, lifted: new Map(compiledLifted), channel, wide: !!memInfo?.memory64 };
   for (let i = 0; i < (image?.settings.pool ?? POOL); i++) startPooled(i);
   const compiled = new Map();
   const moduleOf = (digest) => { if (!compiled.has(digest)) compiled.set(digest, image.blob(digest).then((b) => WebAssembly.compile(b))); return compiled.get(digest); };

@@ -65,7 +65,8 @@
       "type": ["object", "null"], "additionalProperties": false, "required": ["bits", "image"],
       "properties": {
         "bits": { "enum": [32, 64] },
-        "image": { "type": "array", "items": { "type": "string", "pattern": "^0x[0-9a-f]+$" } }
+        "image": { "type": "array", "items": { "type": "string", "pattern": "^0x[0-9a-f]+$" } },
+        "memory64": { "const": true }
       }
     },
     "imports": { "type": "array", "items": { "type": "string" } },

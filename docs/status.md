@@ -116,11 +116,12 @@ apps; Doom; XCL's checks). What is left before and during step 5:
    ([desire.md](desire.md#progress), D2).
 5. **Audio**: PCM, XMA2 and Opus voices play (FFmpeg); each XMA buffer is decoded whole when it is submitted,
    so XMA streamed across buffers is not handled, and XAudio2 has no device callbacks yet.
-6. **Speed**: lifted code runs ~1–3× native ([research/daisy-speed.md](research/daisy-speed.md): flags are lazy,
-   registers stay in wasm locals across guest memory accesses, long loops reach V8's optimizing compiler). Stockfish
-   19 is 2.8× native (its search 3.4×, its NNUE 2–2.5×). Next: registers as locals with a store and reload around
-   calls out, cheaper guest calls, AVX2 paths (the virtual CPU
-   reports up to SSE4.2 and POPCNT, no AVX), wasm64 only when needed.
+6. **Speed**: lifted code runs ~1–3× native ([speed.md](speed.md), and [research/daisy-speed.md](research/daisy-speed.md)
+   for the first half of the work: flags are lazy and their helpers always inlined, registers stay in wasm locals
+   across guest memory accesses, long loops reach V8's optimizing compiler). Stockfish 19 is about 2.1× native on the
+   Linux machine (335 k nodes/s where its SSE4.1 build does about 700 k), and on an M1 at 0.79 of the speed of DAISY's
+   Rosetta output. Next: registers as locals with a store and reload around calls out, cheaper guest calls, AVX2
+   paths (the virtual CPU reports up to SSE4.2 and POPCNT, no AVX), wasm64 only when needed.
 
 Done since the first version of this list: D3D12.X (Doom, XCL's checks), GameInput readings (keyboard and
 gamepad, from the page), saves kept in OPFS in the browser and in a folder in Node (`SW_SAVES`).
@@ -128,8 +129,9 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
 ## Windows x64
 
 - **A real 64-bit Windows program** (Stockfish 19's official build, MinGW-compiled, 103 MB) runs bit-exactly:
-  `bench` searches 2,497,913 nodes, the signature published with the release, at ~106 k nodes/s in Node and
-  ~111 k in Chrome.
+  `bench` searches 2,497,913 nodes, the signature published with the release, at 335 k nodes/s in Node on
+  the Linux machine and 493 k on an M1 (152 k and 203 k before the speed work, [speed.md](speed.md); Chrome not
+  measured since: ~111 k before).
 - **msvcrt.dll for 64-bit apps that import it directly**: `printf`, `fprintf`, `sprintf`, `_snprintf` with their
   arguments in the call, and `qsort`, equal to Wine's (`fixtures/crt64`, `tests/run.sh win64`). Still in the 32-bit
   runtime only, so a stub for a 64-bit app: `rand`, `srand`, `sscanf`, `_itoa`, `wcstombs` and a few more.
@@ -156,13 +158,31 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   (occlusion counted), and the context's `Get` methods: two fixtures more, both within 2 levels of Wine's pictures.
   Geometry shaders and deferred contexts answer `E_NOTIMPL`. Its shaders translate to WGSL (SH0): 183 of the 185
   different ones, the other two geometry shaders. The image carries them, translated at build time from a recipe's
-  `[shaders] translate` (SH1). EZ1: MeshRenderSample runs in Node, strict, through Tracy's start and ezFoundation's
-  first lines, to its reservation of the address space below 4 GiB, which a wasm32 build cannot give it. Next:
-  MeshRenderSample built as wasm64.
+  `[shaders] translate` (SH1). A DXBC shader the app compiles at run time is translated by the GPU back end, in the
+  page and in Node, when it is first used (SH2). EZ1: MeshRenderSample runs in Node, strict, through Tracy's start
+  and ezFoundation's first lines, to its reservation of the address space below 4 GiB, which a wasm32 build cannot
+  give it; it is built as wasm64. EZ2: as wasm64 it draws its first frames in headless Chrome, the torus and sphere
+  of Wine's picture, its own two shaders compiled by Microsoft's `d3dcompiler_47.dll` lifted with it and translated
+  by the page. For EZ3, the 27 functions Asteroids and Testing Chambers imported that nothing answered are answered:
+  the registry for 64-bit apps, XInput on the host's gamepad, `_open` and the CRT's other missing files and
+  processes, and `D3DReflect` on DXBC, which reads each of the release's 234 cached shaders as Microsoft's did for
+  ezEngine (`tests/run.sh d3dreflect`). DX3: Asteroids' frame draws in headless Chrome, its asteroids and four ships
+  where Wine's picture has them: a depth buffer read as a float texture, a pixel shader's 17 textures folded under
+  WebGPU's 16, empty slots read as zeros, and two fixes to `d3d11.c`'s tables (an image built before them draws
+  too). On SwiftShader a full frame takes 3 to 8 seconds.
 - **WASAPI** (AU0, [ezengine.md](ezengine.md#sound)): Windows Core Audio's shared mode on the runtime's mixer, for
   FMOD Studio and miniaudio, which ezEngine's samples play through. `fixtures/wasapi` (two tones, polled and
   event-driven) prints Wine's 73 lines in Node, strict, on the virtual and the host's clock, and its sound is the
   same samples on every run (`tests/run.sh wasapi`).
+- **Memory past 4 GiB** ([memory.md](memory.md#memory-past-4-gib-mem0-2026-12-06)): a 64-bit app can be built as
+  wasm64 (`WIDTH=wasm64`); `fixtures/memory64` checks up to 12 GiB in Node and Chrome and prints what it prints under Wine
+  (MEM0, MEM1); `VirtualAlloc` reserves, commits and decommits by the page, and a 12 GiB reservation committed in
+  pieces answers as under Wine (MEM2). A recipe asks for wasm64 (`[hints.pisco] width`), and a high-heap mode puts
+  the heap above 4 GiB; the test apps pass in it (MEM3).
+- **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
+  digest), and the runtime reports them (`host_mtime`; GetFileAttributesExW, FindFirstFile,
+  GetFileInformationByHandle, `_stat64`). MeshRenderSample's shader cache stores its sources' times: with every
+  file at one fixed time it took the cache for stale and called `D3DCompile`.
 
 ## Windows x86
 
@@ -450,6 +470,11 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
 - AVX, AVX2, FMA and BMI are lifted (`avx.rs`, `rt/avx.h`; `tests/avx.sh` checks 162 results against the CPU),
   masked moves, non-temporal moves, gathers and `vfmaddsub` / `vfmsubadd` among them. A VEX instruction `avx.rs` does
   not handle still traps, and so do FMA4 and XOP (AMD's), AVX-512 (EVEX) and AES-NI. CPUID still does not report AVX, so apps that check it take their SSE paths; a PS5 app does not ask.
+- A 64-bit `jmp reg` the lifter finds no table for is a call through the runtime: right for a tail call through a
+  pointer, a stop (`no lifted function`) for a switch it did not recognise. `LIFTER_LIST_JMP=1` lists them; in
+  MeshRenderSample's 18 modules none of the 64 left is a switch, nor of the 5 left in `d3dcompiler_47.dll`
+  ([ezengine.md](ezengine.md#the-samples)). `tools/check-tables.py` reads a lifted image's MSVC tables again from the file and
+  lists any jump whose cases differ.
 - x87 is emulated with doubles (no 80-bit precision) for Windows and console apps, which run it at 53 bits; a
   Linux app's registers keep 64 bits (`rt/cpu.h` `fpx`), its transcendental instructions compute in doubles.
 - Memory protection, guard pages and write watches do not exist; the VFS keeps S:\ and (Windows desktop apps) what a

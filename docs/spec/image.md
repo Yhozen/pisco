@@ -75,8 +75,16 @@ entry `.wh.<name>` removes `<name>` from the layers below (OCI's whiteouts).
 A layer is a tar (ustar, with a pax `path` record for a name ustar cannot hold) of entries whose paths are relative to
 the drive's root (`C:\` on the Windows platforms, `/` on the others), `/`-separated, without `.` or `..`. A builder
 must write them so that the same files give the same bytes: entries sorted by path, a folder before what it holds,
-mtime, uid and gid 0, no other records. Layers are not compressed, so a host may read a file at its offset in the
+uid and gid 0, no other records. Layers are not compressed, so a host may read a file at its offset in the
 blob.
+
+A file's mtime (seconds since 1970, in the ustar field) is the time a `zip` step's archive gives it: its NTFS extra
+field's (`0x000a`, tag 1, a FILETIME, whole seconds), else its extended timestamp's (`0x5455`), else its DOS date and
+time read as UTC. Every other entry has mtime 0: folders, links, a `copy` step's files (a user's own copies, whose
+times differ from one user to another), `[files]`, and what the builder makes itself. A zip's times are part of the
+input, so the same inputs still give the same layer. A host gives the app a file's time when it is not 0
+([host.md](host.md): `mtime`); for the others the runtime answers a fixed time. Some apps need the real one: ezEngine
+compares its shader cache's sources' times with those it was built with.
 
 How the drive behaves is the platform's:
 
@@ -102,6 +110,7 @@ The digest of a file tree, the same whatever wrote it (a builder's layer, a fold
 
 A path with a tab or a line break has no tree digest; a builder must refuse it. The tree digest of the `app` layer
 is the config's `tree.digest`, and is what a recipe's lock holds: two conforming builders must make the same one.
+A file's time is not in it: a lock made before files had times still holds.
 
 ## The config
 
@@ -126,7 +135,7 @@ A JSON document, written with sorted keys and no white space, that depends only 
 | `cpu` | `features`: the virtual CPU's |
 | `tree` | `digest`: the `app` layer's tree digest; `files`: how many files it has |
 | `source` | what the app was made from: the first input's `sha256` and the first step's `extract` kind, the `added` files (path and sha256) |
-| `guest` | `bits` (32 or 64) and `image` (the lowest and highest address of the app's code, hex): what a host needs to lay out memory; null when nothing of the app is machine code (a React Native app) |
+| `guest` | `bits` (32 or 64) and `image` (the lowest and highest address of the app's code, hex): what a host needs to lay out memory; `memory64`: `true` when the module imports a 64-bit memory (Memory64, up to 16 GiB: [host.md](host.md)), absent for a 32-bit one; null when nothing of the app is machine code (a React Native app) |
 | `imports` | the functions the app imports (`dll!name`), for a census |
 | `permissions` | what the app may be given beyond its drive ([recipe.md](recipe.md#permissions)): `network`; null for none |
 | `programs` | a Linux app's programs: each path and the digest of the module that holds it |
@@ -168,8 +177,8 @@ interface is version 0 ([host.md](host.md)), so a page runs only images of its o
 <!-- /drive -->
 
 Each entry has `path` (as in a layer: relative, `/`-separated, its case as written) and `type`: `d` a folder, `f` a
-file, `x` an executable file (a platform with modes), `l` a symbolic link. A file has `sha256` (hex) and `size`; a
-link has `target`, as written. A host must refuse a `schema` it does not know. A host must check a file it reads
+file, `x` an executable file (a platform with modes), `l` a symbolic link. A file has `sha256` (hex) and `size`,
+and `mtime` (seconds since 1970) when its layer gives it one that is not 0; a link has `target`, as written. A host must refuse a `schema` it does not know. A host must check a file it reads
 against its `sha256`, as it checks a blob, and the blobs against their digests. A host that finds no `drive.json`
 may read the layers instead (the page then reads the drive below `<image>/c/`, as `tools/serve.mjs` serves it from
 an image's folder).

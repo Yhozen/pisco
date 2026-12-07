@@ -13,15 +13,15 @@ use std::path::{Path, PathBuf};
 /// The systems whose drive tells case apart and has links and modes (web/image.mjs CASE_SENSITIVE)
 const CASE_SENSITIVE: &[&str] = &["linux", "microvm", "ps5"];
 
-/// An entry of a tar layer, as web/image.mjs parseTar gives it
+/// An entry of a tar layer, as web/image.mjs parseTar gives it (`mtime`: a file's time, seconds since 1970; 0 none)
 #[derive(Clone, Debug)]
-pub struct TarEntry { pub name: String, pub offset: u64, pub size: u64, pub dir: bool, pub exec: bool, pub link: Option<String> }
+pub struct TarEntry { pub name: String, pub offset: u64, pub size: u64, pub dir: bool, pub exec: bool, pub link: Option<String>, pub mtime: u64 }
 
-/// A tar's entries: plain ustar, pax `path` and `linkpath`, GNU long names; files, folders and symbolic links
+/// A tar's entries: plain ustar, pax `path`, `linkpath` and `mtime`, GNU long names; files, folders and symbolic links
 pub fn parse_tar(t: &[u8]) -> Vec<TarEntry> {
     let field = |h: &[u8], a: usize, n: usize| -> String { let s = &h[a..a + n]; let z = s.iter().position(|&b| b == 0).unwrap_or(n); String::from_utf8_lossy(&s[..z]).into_owned() };
     let mut out = Vec::new();
-    let (mut at, mut long, mut long_link): (usize, Option<String>, Option<String>) = (0, None, None);
+    let (mut at, mut long, mut long_link, mut long_time): (usize, Option<String>, Option<String>, Option<u64>) = (0, None, None, None);
     while at + 512 <= t.len() {
         let h = &t[at..at + 512];
         if h.iter().all(|&b| b == 0) { break; }
@@ -37,17 +37,19 @@ pub fn parse_tar(t: &[u8]) -> Vec<TarEntry> {
                 let rec = String::from_utf8_lossy(data);
                 let rec_of = |k: &str| rec.lines().find_map(|l| l.split_once(' ').and_then(|(_, kv)| kv.strip_prefix(k)).map(String::from));
                 long = rec_of("path="); long_link = rec_of("linkpath=");
+                long_time = rec_of("mtime=").and_then(|t| t.split('.').next().and_then(|s| s.parse().ok()));
             }
             b'L' => { let s = String::from_utf8_lossy(data); long = Some(s.split('\0').next().unwrap_or("").to_string()); }
             _ => {
                 if let Some(l) = long.take() { name = l; }
                 let mode = u32::from_str_radix(field(h, 100, 8).trim(), 8).unwrap_or(0);
+                let mtime = long_time.take().unwrap_or_else(|| u64::from_str_radix(field(h, 136, 12).trim(), 8).unwrap_or(0));
                 let name = name.trim_end_matches('/').to_string();
                 if kind == b'0' || kind == b'5' {
-                    out.push(TarEntry { name, offset: body as u64, size: len as u64, dir: kind == b'5', exec: kind != b'5' && mode & 0o100 != 0, link: None });
+                    out.push(TarEntry { name, offset: body as u64, size: len as u64, dir: kind == b'5', exec: kind != b'5' && mode & 0o100 != 0, link: None, mtime });
                 } else if kind == b'2' {
                     let target = long_link.clone().unwrap_or_else(|| field(h, 157, 100));
-                    out.push(TarEntry { name, offset: body as u64, size: 0, dir: false, exec: false, link: Some(target) });
+                    out.push(TarEntry { name, offset: body as u64, size: 0, dir: false, exec: false, link: Some(target), mtime });
                 }
                 long_link = None;
             }
@@ -58,21 +60,21 @@ pub fn parse_tar(t: &[u8]) -> Vec<TarEntry> {
 }
 
 /// A node of the drive: a folder (its children by key), a file (in which layer, where), or a link
-struct Node { name: String, dir: bool, children: BTreeMap<String, usize>, layer: usize, offset: u64, size: u64, exec: bool, link: Option<String> }
+struct Node { name: String, dir: bool, children: BTreeMap<String, usize>, layer: usize, offset: u64, size: u64, exec: bool, link: Option<String>, mtime: u64 }
 
 /// The layers stacked, as web/image.mjs's Drive does: a later entry replaces an earlier one of the same key, a
 /// `.wh.<name>` removes <name> and what is below it, a folder's parents are made as needed
 struct Drive { cs: bool, nodes: Vec<Node>, by_key: HashMap<String, usize> }
 impl Drive {
     fn new(cs: bool) -> Self {
-        let root = Node { name: String::new(), dir: true, children: BTreeMap::new(), layer: 0, offset: 0, size: 0, exec: false, link: None };
+        let root = Node { name: String::new(), dir: true, children: BTreeMap::new(), layer: 0, offset: 0, size: 0, exec: false, link: None, mtime: 0 };
         Drive { cs, nodes: vec![root], by_key: HashMap::from([(String::new(), 0)]) }
     }
     fn key(&self, p: &str) -> String { if self.cs { p.to_string() } else { p.to_lowercase() } }
     fn parent(&mut self, path: &str) -> usize {
         let dir = path.rfind('/').map(|i| &path[..i]).unwrap_or("");
         let k = self.key(dir);
-        if !self.by_key.contains_key(&k) { self.add(&TarEntry { name: dir.to_string(), offset: 0, size: 0, dir: true, exec: false, link: None }, usize::MAX); }
+        if !self.by_key.contains_key(&k) { self.add(&TarEntry { name: dir.to_string(), offset: 0, size: 0, dir: true, exec: false, link: None, mtime: 0 }, usize::MAX); }
         self.by_key[&k]
     }
     fn add(&mut self, e: &TarEntry, layer: usize) {
@@ -90,7 +92,7 @@ impl Drive {
         let lower = self.key(&e.name);
         let p = self.parent(&e.name);
         if e.dir && self.by_key.get(&lower).is_some_and(|&o| self.nodes[o].dir) { return; }
-        let node = Node { name: base.clone(), dir: e.dir, children: BTreeMap::new(), layer, offset: e.offset, size: if e.link.is_some() { 0 } else { e.size }, exec: e.exec, link: e.link.clone() };
+        let node = Node { name: base.clone(), dir: e.dir, children: BTreeMap::new(), layer, offset: e.offset, size: if e.link.is_some() { 0 } else { e.size }, exec: e.exec, link: e.link.clone(), mtime: if e.dir || e.link.is_some() { 0 } else { e.mtime } };
         self.nodes.push(node);
         let id = self.nodes.len() - 1;
         self.by_key.insert(lower, id);
@@ -139,7 +141,7 @@ pub fn serve_image(img: &oci::Image) -> R<Served> {
                 let bytes_of = &data[n.offset as usize..(n.offset + n.size) as usize];
                 let hex = oci::sha256(bytes_of);
                 files.insert(hex.clone(), Place { blob: blob.clone(), offset: n.offset, size: n.size });
-                json!({ "path": path, "type": if cs && n.exec { "x" } else { "f" }, "sha256": hex, "size": n.size })
+                json!({ "path": path, "type": if cs && n.exec { "x" } else { "f" }, "sha256": hex, "size": n.size, "mtime": n.mtime })
             };
         entries.push((path, v));
     }
@@ -153,7 +155,9 @@ pub fn serve_image(img: &oci::Image) -> R<Served> {
         s.push_str(&match v["type"].as_str().unwrap() {
             "d" => format!("{{\"path\":{},\"type\":\"d\"}}", q(&v["path"])),
             "l" => format!("{{\"path\":{},\"type\":\"l\",\"target\":{}}}", q(&v["path"]), q(&v["target"])),
-            t => format!("{{\"path\":{},\"type\":\"{t}\",\"sha256\":{},\"size\":{}}}", q(&v["path"]), q(&v["sha256"]), v["size"]),
+            // (mtime only when the file has one: a zip's)
+            t => format!("{{\"path\":{},\"type\":\"{t}\",\"sha256\":{},\"size\":{}{}}}", q(&v["path"]), q(&v["sha256"]), v["size"],
+                if v["mtime"] != 0 { format!(",\"mtime\":{}", v["mtime"]) } else { String::new() }),
         });
     }
     s.push_str("]}");
@@ -205,5 +209,26 @@ pub fn content_type(name: &str) -> &'static str {
         "html" => "text/html; charset=utf-8", "js" | "mjs" => "text/javascript; charset=utf-8", "json" => "application/json", "wasm" => "application/wasm",
         "css" => "text/css; charset=utf-8", "wgsl" | "txt" => "text/plain; charset=utf-8", "png" => "image/png", "webp" => "image/webp", "svg" => "image/svg+xml",
         "mp4" => "video/mp4", "webm" => "video/webm", "cast" => "application/x-asciicast", _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // a file's time: the ustar field (oci::Tree writes it), or a pax record's whole seconds
+    #[test]
+    fn tar_mtimes() {
+        let mut t = crate::oci::Tree::default();
+        t.file_time("a/zip.txt", b"z".to_vec(), false, 1767323045);
+        t.file("a/none.txt", b"n".to_vec());
+        let got: Vec<_> = super::parse_tar(&t.tar()).into_iter().map(|e| (e.name, e.mtime)).collect();
+        assert_eq!(got, [("a".to_string(), 0), ("a/none.txt".to_string(), 0), ("a/zip.txt".to_string(), 1767323045)]);
+        let rec = "20 mtime=12345.6789\n";
+        let mut tar = vec![0u8; 512];
+        tar[156] = b'x'; tar[124..136].copy_from_slice(format!("{:011o}\0", rec.len()).as_bytes());
+        tar.extend(rec.as_bytes()); tar.resize(1024, 0);
+        let mut h = [0u8; 512];
+        h[..5].copy_from_slice(b"f.txt"); h[156] = b'0'; h[124..136].copy_from_slice(b"00000000000\0"); h[136..148].copy_from_slice(b"00000000001\0");
+        tar.extend(h); tar.extend([0u8; 1024]);
+        assert_eq!(super::parse_tar(&tar)[0].mtime, 12345);
     }
 }

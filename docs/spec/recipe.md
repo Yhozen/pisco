@@ -125,6 +125,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `programs` | list of strings | microvm: programs lifted ahead of time and linked with the kernel |
 | `modules` | list of strings | microvm: programs lifted ahead of time, each into a module of its own (kept apart for its licence) |
 | `lifted` | string | microvm: a folder of programs already lifted into modules of their own (`<sha256>-<tools>.wasm`, a run's lift cache): a layer each |
+| `width` | string | windows-x64: the module's memory, `wasm32` (the default: at most 4 GiB) or `wasm64` (Memory64: up to 16 GiB, for an app that needs more; Chrome and Firefox, not Safari). The config then says `guest.memory64` ([image.md](image.md#the-config)) |
 <!-- /hints.pisco -->
 
 ## Inputs
@@ -212,7 +213,7 @@ steps placed. What the steps place, with `[files]` after them, is the app's file
 | Kind | Reads | Places |
 |---|---|---|
 | `innosetup` | an Inno Setup installer | its files as innoextract 1.9 gives them with `--extract`: every file the installer carries data for, of every language and component, but its temporary ones (`deleteafterinstall`), and the folders of its `[Dirs]`; `{app}` at `app`, its other folders where `map` says. Every folder it has must be placed |
-| `zip` | a zip archive (stored or deflated) | its files at `app` (with `root`: those under that folder; with `files`: only those). A name that leaves the folder is refused |
+| `zip` | a zip archive (stored or deflated) | its files at `app` (with `root`: those under that folder; with `files`: only those), each with its time ([image.md](image.md#files)). A name that leaves the folder is refused |
 | `wise` | a Wise installer, or a zip holding one `.exe` that is one | its files under `%MAINDIR%`, at `app` |
 | `installshield` | the InstallShield 5 or 6 setup a `wise` step just unpacked (`data1.hdr`, `data<N>.cab`) | instead of those files, its file groups, each where `groups` says. Every group must be placed |
 | `file` | a file | the file, as `run.exe` (or `run.kernel`) |
@@ -309,3 +310,7 @@ digest (its bytes 4 to 20, in hex), in `shaders/` in the folder of the app's exe
 app's files is an error; a container of a stage WebGPU does not have (a geometry, hull or domain shader) is left out.
 `pisco` translates with `tools/shader-prep.mjs` (docs/ezengine.md#the-shaders-sh), and keeps the result by the
 files' sha256 and the tools'.
+
+A shader with no translation in the image (one the app compiles at run time) is not an error. A host translates a
+DXBC one itself, from the bytes the pipeline state record carries ([host.md](host.md#rings)); the result must be what
+the builder would have written. A DXIL one without a translation draws nothing.

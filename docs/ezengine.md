@@ -57,6 +57,63 @@ take about 30 CPU-minutes to build. The lifter did not finish `d3dcompiler_47.dl
 switch's bound taken from another value's compare); since LF0 it lifts in 13 seconds, 2.3 million instructions. It
 stays `builtin` in the recipes (shaders come from the cache).
 
+MeshRenderSample stopped in Node at `indirect call or jump to 0x12822282, which is no lifted function`: a case of a
+switch in `ezRendererDX11.dll` whose table the lifter had not found. LF1 counted every `jmp reg` left in the 18
+modules it loads, each lifted on its own (`LIFTER_LIST_JMP=1` lists them):
+
+| Module | Before LF1 | After | | Module | Before LF1 | After |
+|---|---|---|---|---|---|---|
+| MeshRenderSample.exe | 1 | 1 | | Lua | 16 | 5 |
+| vcruntime140 | 5 | 5 | | ezTexture | 53 | 1 |
+| vcruntime140_1 | 4 | 4 | | stb | 36 | 1 |
+| msvcp140 | 4 | 4 | | ezRendererFoundation | 1 | 1 |
+| ezFoundation | 15 | 9 | | ezRendererCore | 1 | 1 |
+| TracyClient | 4 | 1 | | ozz | 3 | 3 |
+| zlib | 8 | 1 | | ezRendererDX11 | 5 | 3 |
+| zstd | 21 | 20 | | ezShaderCompilerHLSL | 1 | 1 |
+| enet | 1 | 1 | | ezCore | 2 | 2 |
+
+181 before, 64 after (a jump counts once in each function that holds it); the tables recovered went from 608 to
+743. The 117 were switches in three forms: an index table whose address names the image base as its index register
+(`movzx eax,byte [rax+r13+itab]`, the one that stopped the run), a function in chunks whose chunk with the `jmp` has
+neither the compare nor the `lea` of the image base, and a compare on a path decoded after the jump (zlib's
+inflate). The 64 left are no switches: tail calls through a pointer after the epilogue (`pop rbx; jmp rax`, most of
+zstd's), Control Flow Guard's dispatch (`jmp rax` alone), the C runtime's `memcpy` and `longjmp` thunks. One table
+in ezFoundation had been found with 2 of its cases (read while its entries looked like code, in a chunk without the
+bound); it has all of them now. The lifted C of the 10 modules where no switch changed is byte for byte what it was.
+
+With `d3dcompiler_47.dll` lifted with the app, the run stopped again at `indirect call or jump to 0x12a4d57d`: a
+switch whose `jmp` is in a cold chunk at RVA 0x31b5e7, far from its function (0x4d3c0..0x4e5dd), the chunk's
+unwind information chained to the function's (UNW_FLAG_CHAININFO; 3,900 of the DLL's 10,562 entries are chained).
+The function reaches the chunk by a `jmp` after its `cmp`/`ja`, and holds the `lea r8,[__ImageBase]`; one case is
+back in the function. LF2 decodes such a function with all its chunks when a jump in one is left without a table,
+and takes the bound from the one way into the jump's block (a `jmp` too), and from the one path that leads there:
+copies of a value share its bound (`mov eax,r8d` ... `cmp eax,0xd4; ja` bounds r8, the index table's index, in a
+switch MSVC split by a binary search), and a compare with a register set to a constant counts. `jmp reg` left in
+`d3dcompiler_47.dll` lifted alone: 451 before LF1, 141 after it, 5 after LF2 (2,132 tables); the 5 are a jump
+through a pointer, two `memcpy` thunks, Control Flow Guard's dispatch and an unwinding continuation. The 18 modules
+above lift to the same C as after LF1.
+
+LF2 as first merged stopped the run at `0x12a40a97`, a case missing from the switch at RVA 0x40d59: its index
+table, reached by `cmp eax,0x8a; jbe` from 0x40a8c, was bounded at 1 by a compare of another path just above it in
+address order, and the switch took the cases of another switch in its function. That second fault is old: a rule
+for tables several jumps share (bionic's memcmp) keyed them by the `lea` before each jump, and MSVC's tables all
+name the image base. Now the shared rule leaves the image base out, and an index table's bound is taken first from
+the one path that leads to it. `tools/check-tables.py` reads every recovered table again from the file by MSVC's
+layout (a table of offsets ends where its index table starts; an index table ends at the next table or at its first
+entry past the table of offsets) and compares the cases:
+
+| Lifted alone | Tables (distinct) | Wrong cases | Missing cases |
+|---|---|---|---|
+| `d3dcompiler_47.dll`, LF1 | 494 | 103 | 17 |
+| `d3dcompiler_47.dll`, LF2 as merged | 552 | 111 | 7 |
+| `d3dcompiler_47.dll`, now | 508 | 0 | 0 |
+| the 18 modules, before LF1 | | 15 (ezFoundation 5, zstd 7, ezRendererDX11, ezTexture, stb) | 4 |
+| the 18 modules, now | 435 | 0 | 0 |
+
+A wrong case is a label the jump never takes (its target is computed from the file's table); a missing one stops
+the run. In the 18 modules the lifted C changed only in the `switch` lines of the tables that were wrong (five modules).
+
 ### What they import
 
 `pisco census` of each program with its recipe (the plugins lifted with it, `[code] load`), against
@@ -149,7 +206,7 @@ Five lines of pull requests, each off `main`, each with its own gate. Only the E
 |---|---|---|---|---|
 | **EZ** | EZ0 | this page; the zip step's `files`; three recipes, listings and sessions; the oracle | the images' files build; Wine's sessions recorded | |
 | | EZ1 | MeshRenderSample lifted and started in Node, strict, up to `D3D11CreateDevice`: the missing kernel32, UCRT, user32 and advapi32 functions it reaches; plugins loaded on demand, a plugin loaded from a copy of itself (`.loaded`) | its calls up to there are Wine's | |
-| | EZ2 | its first frame | Chrome's picture against Wine's | EZ1, DX1, SH0 |
+| | EZ2 | its first frame | Chrome's picture against Wine's (done: [above](#toward-the-first-frame-ez2)) | EZ1, DX1, SH0 |
 | | EZ3 | Asteroids played: raw input, XInput, the plugin's copy | `start.json` the same on every run; its pictures Wine's | EZ2 |
 | | EZ4 | Testing Chambers in Node: Jolt, AngelScript, RmlUi, FMOD's DLLs on the runtime | it reaches its main loop, strict | EZ3 |
 | | EZ5 | its pixels: particles, decals, shadows, post-processing | its shots within a few levels of 255 of Wine's | DX2 |
@@ -159,12 +216,14 @@ Five lines of pull requests, each off `main`, each with its own gate. Only the E
 | | DX2 | compute, UAVs, structured buffers, texture arrays and cubes, multisampling, queries, deferred contexts if a sample asks | the compute fixture's numbers; MeshRenderSample's and Asteroids' calls all answered | |
 | **SH** | SH0 | DXBC (shader model 4 and 5) to WGSL in `tools/shader-prep.mjs`, on the contract below | all 234 cached shaders validate in naga; DX0's shaders translated | |
 | | SH1 | shaders found in an app's files at build time (the release's cache), and those compiled at run time kept by `[warmup]` | the images carry their shaders; TextureSample's one compiled shader | |
-| **MEM** | MEM0 | `fixtures/memory64`: a mingw x86-64 program that writes and verifies 3.9, 4, 4.1, 5, 8 and 12 GiB, patterns across the 4 GiB line, SIMD and atomics above it, several threads | Wine's output, and ours in Node built as wasm64 | |
-| | MEM1 | the same in headless Chrome | 8 GiB verified | |
-| | MEM2 | `VirtualAlloc`'s reserve, commit and decommit, `VirtualFree`, `VirtualQuery` | the fixture's sparse cases | |
-| | MEM3 | a high-heap mode: the guest's heap placed above 4 GiB in a wasm64 build | Doom's and then Asteroids' sessions unchanged | |
+| **MEM** | MEM0 | `fixtures/memory64`: a mingw x86-64 program that writes and verifies 3.9, 4, 4.1, 5, 8 and 12 GiB, patterns across the 4 GiB line, SIMD and atomics above it, several threads | Wine's output, and ours in Node built as wasm64 (done: [memory.md](memory.md#memory-past-4-gib-mem0-2026-12-06)) | |
+| | MEM1 | the same in headless Chrome | 8 GiB verified (done: [memory.md](memory.md#in-chrome-mem1-2026-12-06)) | |
+| | MEM2 | `VirtualAlloc`'s reserve, commit and decommit, `VirtualFree`, `VirtualQuery` | the fixture's sparse cases (done: [memory.md](memory.md#reserve-commit-decommit-mem2-2026-12-06)) | |
+| | MEM3 | a high-heap mode: the guest's heap placed above 4 GiB in a wasm64 build | Doom's and then Asteroids' sessions unchanged (done for the test apps and the fixture's image: [memory.md](memory.md#wasm64-images-and-the-high-heap-mem3-2026-12-06); Doom not, below) | |
 | **AU** | AU0 | WASAPI's shared mode on `rt/mixer.c` | a tone fixture against Wine's recording | |
 | **LF** | LF0 | the lifter: the FMA crash OpenMW's FFmpeg found (`avx.rs`), `d3dcompiler_47.dll`'s time, `vpmaskmovd` and the other AVX2 moves | the three crash cases lift; ezEngine's modules lift with no new traps | |
+| | LF1 | the lifter: MSVC's switches (index tables of bytes or words, the image base as the address's index, functions in chunks, a compare on a path decoded late); `LIFTER_LIST_JMP` | `fixtures/switch` in Node; every switch in MeshRenderSample's modules recovered (done: [above](#the-samples)) | |
+| | LF2 | the lifter: a switch in a cold chunk chained to its function (d3dcompiler_47), a bound through copies and constants on the one path to the jump; no cases shared through the image base; `tools/check-tables.py` | `fixtures/switch` in Node; every switch in `d3dcompiler_47.dll` recovered (done: [above](#the-samples)) | |
 
 Later, not planned in detail yet: Monster Attack (a separate repository with a 51 MB release zip, MIT), PacMan
 and RTS, the samples' shaders compiled at run time (Microsoft's `d3dcompiler_47.dll` lifted), and Skyrim Special
@@ -185,7 +244,8 @@ The two lines meet where a shader's bytecode becomes WGSL. As for DXIL today (`t
 
 - A shader is named by its container's own 16-byte digest (bytes 4 to 20 of the `DXBC` container), in hex.
 - `tools/shader-prep.mjs` writes `<digest>.wgsl` and `<digest>.json` into the image's `shaders/` folder; the GPU back
-  end (`web/gpu/backend.js`) looks a shader up there by digest.
+  end (`web/gpu/backend.js`) looks a shader up there by digest. A DXBC shader that is not there (one the app compiled
+  at run time) the back end translates itself, from the bytes in the pipeline state (SH2).
 - The WGSL has one entry point, `main`.
 - Bindings by register: constant buffer `b<r>` to `@group(0) @binding(r)`, shader resource `t<r>` to group 1,
   sampler `s<r>` to group 2, unordered access `u<r>` to group 3 (shader model 5.0 has no spaces; a space `s` adds
@@ -363,8 +423,8 @@ single sample would give only the background's and the three triangles' 4.
 ### SH0: DXBC to WGSL
 
 `tools/shader-prep.mjs` reads a DXBC container with an `SHDR` or `SHEX` chunk (shader models 4.0 to 5.0) as well as
-a DXIL one, and writes the contract's two files for it. The translator is our own: `tools/dxbc-wgsl/dxbc2wgsl.mjs`,
-about 600 lines of JavaScript, DXBC straight to WGSL; naga validates what it writes when naga is on the `PATH`.
+a DXIL one, and writes the contract's two files for it. The translator is our own: `web/gpu/dxbc2wgsl.js` (its
+command line `tools/dxbc-wgsl/dxbc2wgsl.mjs`), about 600 lines of JavaScript, DXBC straight to WGSL; naga validates what it writes when naga is on the `PATH`.
 
 **Choosing the translator.** Measured on 2026-12-06 on the 240 containers then in the census's cache folder (the
 release's 234 and six that Wine's runs wrote):
@@ -462,8 +522,36 @@ For `recipes/ez-mesh-render`, `--files-only`: 234 DXBC containers in 574 files, 
 (the geometry shaders), 0 failed, in 7.9 s. The second build takes them from the cache. A place that matches no
 file is an error.
 
-Not done: the shaders the app compiles at run time. TextureSample compiles one with `D3DCompile`. Keeping it
-through `[warmup]` waits for DX1, which records a shader's bytes at `CreatePixelShader` and the others.
+The shaders the app compiles at run time are SH2's, below.
+
+### SH2: shaders compiled at run time
+
+MeshRenderSample compiles its two sample shaders with `D3DCompile` when it starts; they are not in the release's
+cache, so no image has their WGSL. With Microsoft's `d3dcompiler_47.dll` lifted with the app, `D3DCompile` gives
+real DXBC (shader model 5.0), and the GPU back end translates it when it first sees it.
+
+- **The bytes were already there.** `d3d11.c` keeps a copy of each shader's bytecode from `CreateVertexShader`,
+  `CreatePixelShader` and `CreateComputeShader`, and every `R_PSO` record carries its shaders' whole containers
+  (as Direct3D 12's do: `D3D12_SHADER_BYTECODE`, pointer made an offset into the record). The ring did not change.
+- **The translator moved** to `web/gpu/dxbc2wgsl.js`, with no Node module in it, so the page and Node's host load
+  it. `tools/dxbc-wgsl/dxbc2wgsl.mjs` is its command line; `tools/shader-prep.mjs` gives the same bytes as before
+  (the release's 183 shaders, compared file by file). `tools/web-export.mjs` exports it, as `backend.js` imports it.
+- **The back end** (`backend.js`, `shader(digest, bytes)`): when `shaders/<digest>.wgsl` and `.json` are not there
+  and the container is DXBC with `SHDR` or `SHEX`, it translates the container and uses the result as it would the
+  files. It says so once a shader: `gpu: shader <digest> translated at run time (<ms> ms)`. A translation that
+  throws is logged and the shader draws nothing, as one without files did. DXIL is still translated ahead of time
+  only (dxil2spv and naga are native tools). Direct3D 12's pipeline states carry their blobs the same way, so a
+  DXBC shader there is translated too.
+- **Node's null back end** (`null.js`) translates such a shader as well, so a run in Node fails on a shader the
+  translator cannot take instead of counting it as missing.
+
+**Measured.** `tests/run.sh rtshaders` (`tests/gfx/runtime-shaders.sh`): `fixtures/d3d11-runtime` draws with three
+of the release's DXBC shaders, taken from its zip's cache when the test runs (a vertex shader from `SV_VertexID`, a
+pixel shader that writes its texture coordinates, one that samples a texture); no Wine is needed. In Node the null
+back end translates the three. In Chrome (SwiftShader), run once with their WGSL made by `shader-prep` and once
+without `shaders/`: the second run translates all three in the page (3.3, 0.3 and 0.4 ms), and the frame read back
+(checksum `7ba6e98d`) and the session's shot are the same, byte for byte. In Node, the release's 183 translatable
+shaders take 1.05 s in all, a median of 0.55 ms and at most 97 ms for one.
 
 ## Working in parallel
 
@@ -493,7 +581,7 @@ in the order it asked:
     `EnumDisplaySettingsW`), the system's metrics and settings, the cursor, raw input, `GlobalMemoryStatusEx`,
     the user's name and folders (`SHGetKnownFolderPath`), event tracing (providers register, sessions are
     refused), and the features this machine lacks (other processes, pipes, completion ports, folder change
-    notifications, file mappings, links, the thread pool's timers) answered as Windows answers when they are not
+    notifications, links, the thread pool's timers) answered as Windows answers when they are not
     there, so the caller's fallback runs;
   - the window keeps what `SetWindowLongPtrW` puts in it (ezWindow's `this`), its place, and `SetWindowPos`;
   - the CRT: `qsort` and `bsearch` with the app's comparison, the time functions (`_time64`, `_localtime64_s`,
@@ -510,6 +598,125 @@ in the order it asked:
   blocks there, so that everything it allocates afterwards lies above it (a check for pointers cut to 32 bits).
   In wasm32 there is nothing above it. The recipe asks for wasm64 (MEM3's `[hints.pisco] width`); then the
   reservation ends at the first block above 4 GiB, as on Windows.
+
+## Toward the first frame (EZ2)
+
+As wasm64, with LF1's switches, the image is 106.7 MB of wasm. It builds in about 25 minutes on this machine
+(16 files, two at a time), and its run reaches the first frame in seconds. In order:
+
+- **ezRendererDX11's switch** at 0x12822282 (LF1) is recovered. The device, the swap chain (1024x768, format 29)
+  and raw input start, in Node and in headless Chrome on SwiftShader's WebGPU, which runs the wasm64 module too.
+- **The shader cache.** Then ezEngine compiled the sample's two shaders at run time and failed. Two causes, the
+  second hidden by the first:
+  - Every file in our runtime had the same time, and a cached permutation is rebuilt when its sources' times
+    (in seconds, their sum and their latest) differ from the ones it stored. The image now keeps a zip's times
+    (PR #183), from each entry's NTFS field. Its DOS time is 2 hours later on all 17,330 entries (the zip was
+    made at UTC+2), and the cache stores the NTFS times: with the DOS ones ezEngine said `Detected file change in
+    'Shaders/Materials/DefaultMaterial.ezShader' (TimeStamp 1787150478 > MaxTimeStamp 1787143276)`.
+  - The release's cache has no permutation for `Shaders/Sample1.ezShader` and `Sample2.ezShader`, the sample's
+    own: the oracle compiled them at run time under Wine, with Microsoft's compiler. vkd3d 1.19 cannot compile
+    them (`EvaluateAttributeAtSample` is not defined; an array size it cannot evaluate). dxc gives DXIL, which
+    `D3DReflect` cannot read. So the recipe now lifts the release's `d3dcompiler_47.dll` with the app
+    (2.3 million instructions, at 0x12a00000), and its DXBC is translated by the GPU back end when first used
+    (SH2).
+- **What the compiler imports**: CryptoAPI's MD5, SHA-1 and SHA-256 (`rt/windows/crypt.c`; checked against
+  coreutils on 100,000 random bytes), the registry's W forms, `CreateFileMappingW` and `MapViewOfFileEx` (no view
+  at an address the app chooses), `HeapCreate`, `ExpandEnvironmentStringsW`, `GetFullPathNameA`, `lstrcmpiA`,
+  `UuidCreate`, and `DeviceIoControl`, which fails as for a device that does not answer.
+- **A switch in a cold chunk** of the compiler: its `jmp` at RVA 0x31b5e7 is in a chunk without the bound or the
+  image base, which the parent function sets before it jumps there, and its table mixes cases of both. LF2
+  recovers it, then a two-level switch at RVA 0x40d59 whose cases came out wrong: a rule that let jumps share a
+  table keyed them by the `lea` of the image base, which every MSVC table names. `tools/check-tables.py` now
+  reads every recovered table again from the file: 0 wrong and 0 missing in the compiler and the 18 modules.
+- **A fence that never came.** After its first frame the sample printed nothing more. A V8 CPU profile of the
+  run (`node --cpu-prof`; the lifted functions are named by address) showed the main thread in
+  `Context_GetData` and `Sleep`: ezEngine's fence is an event query ended with nothing drawn since the last
+  flush, a batch that is never sent, so its query stayed pending. Such a query now belongs to the batch before.
+- **The picture.** In headless Chrome the sample compiles its two shaders with the lifted compiler, the page
+  translates the three containers it gets (9.5, 0.4 and 0.2 ms), and it draws the checkered torus and the blue
+  sphere as Wine does, turning. The colours were too dark at first: the back buffer is sRGB (format 29) and the
+  present read it through its sRGB view, decoding it. Now it reads the bytes. The angle differs from the
+  oracle's picture, which was taken at another time.
+
+The virtual clock moves when a thread sleeps, and ezEngine's three worker threads sleep in their wait loops, so
+its startup takes hundreds of virtual seconds (`Startup Engine (3906 sec)`). The run is still the same each time.
+
+## What Asteroids and Testing Chambers import (EZ3, first part)
+
+A census of `AsteroidsGame.exe` and `ezPlayer.exe` against `base/windows-x64:1` named 27 functions nothing
+answered. They are answered now, without building either image (each takes the machine for most of an hour):
+
+- **The registry** (fmod): `RegOpenKeyExA`, `RegQueryValueExA`, `RegCloseKey`,
+  `RegEnumKeyExA`, `RegQueryInfoKeyA`. The 32-bit runtime's registry moved to `rt/windows/registry.c`, so a 64-bit
+  app reads the base's and the recipe's `[registry]` too; an `HKEY` is pointer-sized there. A key's subkeys are
+  the keys of the values below it.
+- **XInput** (`ezGameEngine.dll`), `rt/windows-x64/xinput.c`: `XInputGetState` reads controller 0 from the host's
+  first gamepad, the block GameInput reads (`rt/gdk/gameinput.c` opens it once for both), as XInput's buttons,
+  triggers and sticks; without a gamepad, or for controllers 1 to 3, `ERROR_DEVICE_NOT_CONNECTED`.
+  `XInputSetState` accepts a vibration and plays nothing. Nothing loads XInput by name, so it has no module handle.
+- **The CRT**: `_open`, `_wopen` and `_close` (zlib's `gzopen`), with descriptors from 3 up that `_read`, `_write`,
+  `_lseeki64` and `_fdopen` now take; `freopen`, `freopen_s`, `tmpnam`, `tmpfile` (Lua, Tracy, ezTexture);
+  `system`, `_popen` and `_pclose` fail as with no command processor; `rand` and `srand` are MSVC's generator;
+  `_crt_at_quick_exit` registers nothing that would run.
+- **kernel32**: `GetDriveTypeW` (C: is fixed), `PeekNamedPipe` (no pipe exists), `SetThreadAffinityMask`,
+  `SystemTimeToTzSpecificLocalTime` (UTC is the local time, as elsewhere in the runtime).
+- **ole32's `CLSIDFromString`** reads `{xxxxxxxx-...}`; anything else is `CO_E_CLASSSTRING`. **shlwapi's ordinal
+  12** is `SHCreateMemStream`: an `IStream` on memory (DirectXTex in `ezTexture.dll`). **ws2_32's `WSAIoctl`**
+  answers `FIONBIO` and `FIONREAD` and fails the rest with `WSAEOPNOTSUPP`.
+- **`D3DReflect`** (`ezShaderCompilerHLSL.dll`), `rt/windows-x64/d3dreflect.c`: an `ID3D11ShaderReflection` on a
+  DXBC container, its constant buffers, variables and types as objects with Direct3D's vtables, at 64-bit
+  Windows' layouts. `rt/windows-x64/dxbc_reflect.h` reads RDEF, the signatures (ISGN, OSGN, PCSG and their
+  shader model 5.1 forms), SHEX's version and thread group, STAT and SFI0, as Wine's d3dcompiler does.
+
+The check: every cached shader of the release carries, after its bytecode, what `ezShaderCompilerHLSL` made of
+Microsoft's `D3DReflect` (resources, constant buffer layouts, vertex inputs). `tests/d3dreflect.c` runs the same
+steps on what `dxbc_reflect.h` reads: all 234 shaders give the same bytes (1,762 resources, 3,943 constants, 145
+vertex inputs; `tests/run.sh d3dreflect`). A container made in the test checks the fields ezEngine does not keep.
+With rows and columns swapped in the reader, the check fails at the first shader with a vector. A shader
+`tools/hlsl-prep.mjs` compiles is DXIL (dxc), which has no RDEF, so this `D3DReflect` refuses it. An image
+that lifts Microsoft's `d3dcompiler_47.dll` (EZ2) uses that DLL's own `D3DReflect` instead.
+
+## Asteroids' first frame on the GPU (DX3)
+
+Asteroids as wasm64 ran in headless Chrome and drew black. Its frame needed six things of the back end
+(`web/gpu/backend.js`) and two of `rt/windows-x64/d3d11.c`. Measured on SwiftShader, the WebGPU CI and these runs
+use.
+
+- **A depth buffer read as a float texture.** ezEngine reads its 1280x720 depth (`D24_UNORM_S8_UINT`) through an
+  `R24_UNORM_X8` view as `Texture2D<float>`, with a filtering sampler. WebGPU binds depth only as `texture_depth_*`,
+  or as an unfilterable float texture with no filtering sampler. WebGPU refused 10 bind groups, and each took its
+  command buffer with it. Two designs were weighed. The translator could emit `texture_depth_2d`, but the
+  bytecode does not say depth; only the view does, at bind time, and shaders are made once per digest. So the back
+  end does it at bind time instead: where a translated shader has `texture_2d<f32>` and the view is of a depth
+  texture, it binds an `r32float` copy (`r16float` without `float32-filterable`). A small render pass makes the copy
+  from the depth aspect, again only when the depth was written since. Draws that write depth, clears and copies
+  count the writes (`depthGen`). Asteroids makes about 1.5 copies a frame. The copy also leaves the depth free to
+  be the pass's attachment while it is read.
+- **17 sampled textures in a pixel shader.** SwiftShader's adapter allows 16 a stage, as do many real GPUs in Chrome.
+  Of the release's 189 different shaders (`tools/shader-prep.mjs` on its cache), 7 pixel shaders declare 17 sampled
+  textures, and all 17 are read in the code, so dropping unused declarations would not help. At run time most
+  of them are empty or the same: in the forward pass of `a0d27266...`, 10 of the 17 slots hold no view. So the back
+  end makes the shader again for a draw whose stage would be over the limit: a register bound to the same view as
+  an earlier one (or empty, as an earlier empty one of its type) reads that one, and its declaration goes. The
+  pipeline is cached by that mapping. Asteroids' draws need 4 mappings; 7 to 12 different textures remain.
+- **Empty slots read zeros.** Direct3D 11 reads 0 from an unbound view or constant buffer, and a default sampler
+  (linear, clamped) from an unbound sampler. The back end skipped such draws (696 in 100 frames). It now binds a
+  1x1 texture of zeros of the shader's type, or a 64 KiB buffer of zeros.
+- **Tables as long as the shader's registers.** `d3d11.c` wrote a stage's table only up to the last view set: t0
+  to t17. The forward shader reads up to t24, and the back end read t18 to t24 from the sampler table after it. Now
+  each shader's highest `t` and `s` registers are read from its `dcl_resource` and `dcl_sampler` tokens at
+  creation (25 and 12 for the release's largest), and the tables have that many rows, empty ones null. The back end
+  also treats a descriptor of another kind as null, so images built before this change draw too.
+- **`BufferEx` views.** ezEngine's structured buffers come as `D3D11_SRV_DIMENSION_BUFFEREX` (11). `d3d11.c` passed
+  the 11 on, and the back end took only 1 as a buffer's view. `d3d11.c` now sends 1; the back end takes 11 too.
+- **Empty vertex buffer slots.** The asteroids' input layout uses slots 0, 1 and 6 (instance data). WebGPU wants
+  every slot below the last one set, and Direct3D 11 reads zeros from an empty one: they get the buffer of zeros.
+
+After these, WebGPU reports no errors, and the frame has the asteroids and the four ships where Wine's picture
+has them. The ships glow more than in Wine's picture (the bloom), not looked into yet. SwiftShader takes 3 to 8
+seconds a frame for the whole frame (20 full-screen passes besides the scene). Before, a frame took milliseconds
+only because WebGPU had refused most of its work. The page's screenshots (`SHOTS_AT`) wait for the GPU: at 300
+and 420 seconds of a run, the 420 one has the frame.
 
 ## Progress
 
@@ -529,7 +736,10 @@ in the order it asked:
   shaders, 185 different: 183 translated and valid in naga, the two geometry shaders not translatable; a compute
   fixture's results Direct3D 11's in Chrome (`tests/run.sh dxbc`).
 - **SH1** (the image carries its shaders): a recipe's `[shaders] translate`; `ez-mesh-render`'s image has its 183
-  translated shaders in its `shaders` layer. Run-time compiled shaders wait for DX1.
+  translated shaders in its `shaders` layer.
+- **SH2** (shaders compiled at run time): a DXBC shader without WGSL in the image is translated by the GPU back end
+  from the bytes its pipeline state carries, in the page and in Node (`web/gpu/dxbc2wgsl.js`); a fixture's frame is
+  the same, byte for byte, as with the WGSL made ahead of time (`tests/run.sh rtshaders`).
 - **AU0** (WASAPI's shared mode): `rt/windows-x64/wasapi.c` answers `CoCreateInstance` of the device enumerator
   with one render endpoint (its friendly name and the engine's format in its property store), the audio client
   (versions 1 to 3) and its services: the render client, the clock, the session's and the stream's volumes, the
@@ -544,3 +754,25 @@ in the order it asked:
   busy machine it was recorded on). Not done: exclusive mode, capture devices, device notifications,
   `IAudioEndpointVolume`, `ActivateAudioInterfaceAsync`. On the host's clock the mixer runs 50 ms ahead, so a
   stream whose buffer is shorter than that starts with a gap.
+- **MEM3** (wasm64 images, the high heap): a recipe asks for a 64-bit memory with `[hints.pisco] width = "wasm64"`.
+  The samples' Dev build reserves all of the low 4 GiB at start ("Reserved 3757 MB of low-memory"), which ends a
+  wasm32 build, as nothing is ever above 4 GiB there. `memory64.exe --lowmem` does the same: as wasm64 it reserves
+  3,894 MB, its next blocks are past 4 GiB, and it uses 86 MiB. So the samples are built as wasm64. Doom
+  (`xbox-series`) is not built as wasm64: its graphics memory carries tags above bit 32 (`rt/xbox-series/xmem.c`),
+  which wasm32 drops and wasm64 would read as addresses.
+- **MEM**, the GPU above 4 GiB: the GPU ring's guest addresses 64 bits where they were 32 (a resource's backing, a
+  fence, a read-back's destination), the back ends' reads of a 64-bit memory past 4 GiB, D3D12's GPU-only addresses
+  above wasm64's 16 GiB. The Direct3D 11 fixtures and a Direct3D 12 one built as wasm64 with the high heap print and
+  draw what their wasm32 builds do, in Node and Chrome, against Wine's (`tests/run.sh d3d11w64`;
+  [memory.md](memory.md#the-gpu-above-4-gib-2026-12-06)).
+- **EZ2** (the first frame, [above](#toward-the-first-frame-ez2)): MeshRenderSample as wasm64 draws its torus and
+  sphere in headless Chrome as under Wine. On the way: LF1 and LF2's switches, a zip's times kept (the shader
+  cache is used), Microsoft's `d3dcompiler_47.dll` lifted for the sample's own two shaders, translated at run
+  time (SH2), a fence on an empty batch, and an sRGB back buffer presented as its bytes.
+- **EZ3**, first part (the imports, [above](#what-asteroids-and-testing-chambers-import-ez3-first-part)): the 27
+  functions Asteroids and Testing Chambers import that nothing answered; `D3DReflect` reads the release's 234
+  cached shaders as Microsoft's did (`tests/run.sh d3dreflect`). Neither image is built yet.
+- **DX3** (Asteroids' first frame on the GPU, [above](#asteroids-first-frame-on-the-gpu-dx3)): a depth buffer read
+  as a float texture through a copy, a stage's textures past WebGPU's 16 folded where they are the same view,
+  empty slots as zeros, tables as long as the shader's registers, `BufferEx` views, empty vertex buffer slots. The
+  frame shows Wine's asteroids and ships in headless Chrome.

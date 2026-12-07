@@ -21,11 +21,83 @@ void rt_fatal(const char *fmt, ...) {
 void rt_trap(u64 a) { rt_fatal("guest trap (int3 / ud2 / divide error) at 0x%llx", a); }
 void rt_unimpl(u64 a) { rt_fatal("instruction at 0x%llx is not lifted yet", a); }
 
+u32 rt_x16_locks[64];   // cmpxchg16b's (rt/cpu.h X16_LOCK)
+
 // ---- memory: guest regions come from the top of linear memory; malloc shares it through sbrk ----
 static pthread_mutex_t mem_lock = PTHREAD_MUTEX_INITIALIZER;
+// Zeroes whole pages (4 KiB, at a page) that are not zero already: a page never written is read as the system's zero
+// page and stays so, which costs no memory (Linux), where memset would make every page resident.
+void rt_zero_pages(u64 at, u64 size) {
+  for (u64 p = at; p < at + size; p += 4096) {
+    const u64 *w = (const u64 *)(uptr)p; u64 any = 0;
+    for (int i = 0; i < 512; i += 4) any |= w[i] | w[i + 1] | w[i + 2] | w[i + 3];
+    if (any) memset((void *)(uptr)p, 0, 4096);
+  }
+}
+#if defined(__wasm64__) || (defined(__wasm__) && GUEST_BITS == 64)
+#define RT_SPANS 1
+// A 64-bit app's region of 1 MiB or more (docs/memory.md) comes straight from memory.grow, above what malloc has
+// then (malloc's sbrk takes a signed size: in wasm32 it could not give 2 GiB or more at once). Its pages are new, so
+// zero already, and cost no memory until they are touched: a reservation of gigabytes is cheap. Released, its range
+// goes on a list of free ranges, which later regions take first (first fit, merged with their neighbours). Such a
+// range may have been written, and wasm cannot give pages back to the system, so it is zeroed when it is taken
+// again (rt_zero_pages).
+typedef struct Span { u64 at, size; int dirty; struct Span *next; } Span;
+static Span *free_spans, *live_spans;   // free: by address; live: the regions handed out
+#define SPAN_MIN (1ull << 20)
+static void span_put(u64 at, u64 size, int dirty) {   // a free range, merged with the ones it touches
+  Span **p = &free_spans;
+  while (*p && (*p)->at + (*p)->size < at) p = &(*p)->next;
+  if (*p && (*p)->at + (*p)->size == at) {   // after *p
+    (*p)->size += size; (*p)->dirty |= dirty;
+    Span *n = (*p)->next;
+    if (n && (*p)->at + (*p)->size == n->at) { (*p)->size += n->size; (*p)->dirty |= n->dirty; (*p)->next = n->next; free(n); }
+    return;
+  }
+  if (*p && at + size == (*p)->at) { (*p)->at = at; (*p)->size += size; (*p)->dirty |= dirty; return; }
+  Span *s = malloc(sizeof *s); s->at = at; s->size = size; s->dirty = dirty; s->next = *p; *p = s;
+}
+static u64 span_take(u64 size, u64 align) {   // under mem_lock
+  size = (size + 0xFFFF) & ~0xFFFFull;
+  for (Span **p = &free_spans; *p; p = &(*p)->next) {
+    Span *s = *p; u64 at = (s->at + align - 1) & ~(align - 1);
+    if (at + size > s->at + s->size) continue;
+    u64 start = s->at, end = s->at + s->size; int dirty = s->dirty;
+    *p = s->next; free(s);
+    if (at > start) span_put(start, at - start, dirty);
+    if (end > at + size) span_put(at + size, end - at - size, dirty);
+    if (dirty) rt_zero_pages(at, size);
+    return at;
+  }
+  u64 have = (u64)__builtin_wasm_memory_size(0) * 65536, at = (have + align - 1) & ~(align - 1);
+  if (__builtin_wasm_memory_grow(0, (at + size - have) / 65536) == (uptr)-1) return 0;
+  if (at > have) span_put(have, at - have, 0);
+  return at;
+}
+u64 rt_span_alloc(u64 size, u64 align) {   // zeroed, 64 KiB pages; 0 when memory cannot grow so far
+  if (align < 65536) align = 65536;
+  pthread_mutex_lock(&mem_lock);
+  u64 at = span_take(size, align);
+  if (at) { Span *l = malloc(sizeof *l); l->at = at; l->size = (size + 0xFFFF) & ~0xFFFFull; l->dirty = 0; l->next = live_spans; live_spans = l; }
+  pthread_mutex_unlock(&mem_lock);
+  return at;
+}
+static int span_release(u64 at) {   // 1 when `at` starts a region rt_span_alloc gave
+  pthread_mutex_lock(&mem_lock);
+  for (Span **p = &live_spans; *p; p = &(*p)->next) if ((*p)->at == at) {
+    Span *l = *p; *p = l->next; span_put(l->at, l->size, 1); free(l);
+    pthread_mutex_unlock(&mem_lock); return 1;
+  }
+  pthread_mutex_unlock(&mem_lock); return 0;
+}
+#endif
 u64 rt_valloc(u64 size, u64 align) {
   if (align < 4096) align = 4096;
   size = (size + 4095) & ~4095ull;
+#ifdef RT_SPANS
+  if (size >= SPAN_MIN) return rt_span_alloc(size, align);
+#endif
+  if (size != (size_t)size) return 0;   // (wasm32: 4 GiB or more cannot be, and must not wrap to a small block)
   pthread_mutex_lock(&mem_lock);
   void *p = aligned_alloc(align, size); // dlmalloc takes big blocks straight from sbrk
   pthread_mutex_unlock(&mem_lock);
@@ -34,10 +106,19 @@ u64 rt_valloc(u64 size, u64 align) {
   // a 32-bit program that is not large-address-aware expects every pointer below 2 GiB
   if ((u64)(uptr)p + size > 0x80000000ull) { free(p); return 0; }
 #endif
-  memset(p, 0, size);
+  rt_zero_pages((u64)(uptr)p, size);   // (a big block fresh from sbrk is zero, and stays unwritten)
   return (u64)(uptr)p;
 }
-void rt_vfree(u64 a) { free((void *)(uptr)a); }   // (a host address: the same as GP(a) where guest addresses are)
+void rt_vfree(u64 a) {   // (a host address: the same as GP(a) where guest addresses are)
+#ifdef RT_SPANS
+  if (span_release(a)) return;
+#endif
+  free((void *)(uptr)a);
+}
+
+// A loop enters its function again (rt/cpu.h AGAIN) through here: called in the function itself, the compiler
+// makes the call a jump to the function's start, which is the loop it was, in the code it was in.
+void rt_again(Cpu *c, void (*fn)(Cpu *)) { fn(c); }
 
 // ---- lifted functions: an indirect call or jump finds its target by address ----
 int rt_fn_index(u64 t) {
@@ -45,9 +126,16 @@ int rt_fn_index(u64 t) {
   while (lo < hi) { unsigned m = (lo + hi) / 2; if (fn_addrs[m] < t) lo = m + 1; else hi = m; }
   return lo < fn_count && fn_addrs[lo] == t ? (int)lo : -1;
 }
+// The targets found last, 1,024 of them by a hash of the address: a call that goes where one went before is one load
+// and one compare, where the search over a program's functions (16,000 in Stockfish) is 14 steps. An entry is one
+// 64-bit word, the address's low half and the function's index plus one, so threads that share the table each read
+// a whole entry.
+static u64 call_cache[1024];
 void rt_dispatch(Cpu *c, u64 t) {
+  u64 *e = &call_cache[((u32)t * 0x9e3779b1u) >> 22], v = __atomic_load_n(e, __ATOMIC_RELAXED);
+  if ((u32)v == (u32)t && v >> 32 && !(t >> 32)) { fn_ptrs[(v >> 32) - 1](c); return; }
   int i = rt_fn_index(t);
-  if (i >= 0) { fn_ptrs[i](c); return; }
+  if (i >= 0) { if (!(t >> 32)) __atomic_store_n(e, ((u64)(i + 1) << 32) | (u32)t, __ATOMIC_RELAXED); fn_ptrs[i](c); return; }
 #ifdef GUEST_DOS
   if (dos_call_copy(c, t)) return;
 #endif

@@ -17,7 +17,7 @@ void rt_gpu_open(void) {
     r[GPU_H_SIZE] = GPU_RING_BYTES;
     ring_data = (u8 *)(r + GPU_H_WORDS);
     __atomic_store_n(&ring, r, __ATOMIC_RELEASE);
-    host_gpu_open((u32)(uptr)r);
+    host_gpu_open((uptr)r);
   }
   pthread_mutex_unlock(&ring_lock);
 }

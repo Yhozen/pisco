@@ -91,28 +91,28 @@ ffmpeg -f rawvideo -pix_fmt rgba -s 1920x1080 -r 60 -i frames.rgba -i audio.wav 
 | Pictures | the three scenes, read back from WebGPU, match the project's own screenshots |
 | Input | the keyboard switches scenes and moves the camera (Chrome, `KEYS=`) |
 | Sound | the music plays (a capture's audio is not silent: mean -14 dB) |
-| Speed | about 53 frames a second in Node on two cores, at the resolution the demo picks to keep its 13 ms budget (see [Speed](#speed)); 60 on a PS5 |
+| Speed | 51–54 frames a second in Node on two cores, at the resolution the demo picks to keep its 13 ms budget (see [Speed](#speed)); 60 on a PS5 |
 
 Not done: only the system functions this demo calls (38 NIDs) are there, and an import without a name traps
 when called; no GPU (AGC) app runs — this one draws on the CPU; `kern.proc.pathname` is not answered (the demo prints `path=-`).
 
 ## Speed
 
-Measured in Node 24 on two cores of a 2.9 GHz Xeon (four logical CPUs), for the demo's ten rendering threads and
-its music thread. "Before" is the commit before these three changes.
+Measured in Node 24 on this machine: a 2.9 GHz Xeon virtual machine with four logical CPUs and two cores of work
+(two threads of arithmetic run as fast as four or eight), for the demo's ten rendering threads and its music thread.
+"Before" is main at 8765e7d, with its own loop counting in the lifter ([speed.md](speed.md)); "now" adds the two
+changes below. Dynamic resolution is 100 s of a run as a page starts it.
 
 | | Before | Now |
 |---|---|---|
-| Metal Blobs, dynamic resolution (as a page starts it) | 12.6 fps at 160x90 | 53.2 fps at 185x104 |
-| Neon Tunnel, dynamic resolution | 15.9 fps at 160x90 | 53.1 fps at 555x312 |
-| Prism Observatory, dynamic resolution | 15.3 fps at 162x91 | 53.0 fps at 590x332 |
-| The smoke test's 180 frames (fixed 480x270), whole run | 20–24 s | 6.6–7.0 s |
-| Its three scenes, by the demo's counter | 10, 10, 11–13 fps | 15–18, 54–55, 55–58 fps |
-| The smoke test in headless Chrome (SwiftShader drawing on the same two cores), one run each | 36 s | 15 s |
+| Metal Blobs, dynamic resolution | 12.2 fps at 160x90 | 51.0 fps at 167x94 |
+| Neon Tunnel, dynamic resolution | 13.9 fps at 161x90 | 54.0 fps at 391x220 |
+| Prism Observatory, dynamic resolution | 14.7 fps at 163x91 | 53.3 fps at 448x252 |
+| The smoke test's 180 frames (fixed 480x270), whole run | 22.8 s | 7.9 s |
+| The same, unpaced on the virtual clock (`SW_CLOCK`): ms a frame per scene | 128, 60, 60 | 81, 23, 21 |
 
-The demo's counter shows no less than 10 (it takes a frame for 0.1 s at most), so the first "before" figures of the
-fixed-resolution rows flatter it: unpaced, Metal Blobs took 125 ms a frame there. 160x90 is the lowest resolution
-the demo goes to.
+160x90 is the lowest resolution the demo goes to. The same build varies by about a tenth in resolution from one
+run to the next.
 
 What changed:
 
@@ -123,22 +123,20 @@ What changed:
   free cores than threads, the waiting loops took the processors the working threads needed (a profile of the run
   before: over half of every worker's time in its waiting loop). `scePthreadYield` is now the host's shortest sleep
   (50 µs asked for, about 0.1 ms in Node on Linux; a worker picks a job up that much later at worst).
-- **The lifter's valves broke the loops they were in.** A valve lets a long-running loop reach V8's optimizing
-  compiler by calling its function again, entered at the loop. Entered at the jump back's target, a loop the
-  compiler had turned round or put inside another got a second way in, which LLVM does little with: the demo's
-  upscale to 1920x1080, a loop over a row's pixels, was 492 WebAssembly instructions a pixel with 40 loads and
-  stores of the guest's registers and a dispatch. Valves are now where a loop is entered anyway, and it is 260 with
-  none (`crates/lifter/src/main.rs`, "Valves"). This is for every lifted app, not the PS5's alone.
 
-What is left:
+Why not 60 here:
 
-- **The flip's copy.** A flip copies the 8.3 MB frame into the GPU ring, 1.6 ms here. The demo aims at 13 ms of
-  rendering, so with the copy about a fifth of the frames miss their vertical blank, which is why the table says 53
-  and not 60. A record that names the frame buffer instead of holding its bytes would save it.
-- **Metal Blobs.** Its three marching loops (five square roots and some 25 multiply-adds on four rays a turn, 1.4
-  million turns a frame at 480x270) are what V8 makes of 128-bit float code. A build that kept the guest's sixteen
-  XMM registers in locals through those loops was no faster (the host has sixteen too, so V8 probably spills them
-  either way). A fused multiply-add is still a multiply and an add.
+- **This machine pauses threads.** Two threads of plain native arithmetic run without a pause; ten (or three, at
+  full load) are each stopped for 20 to 70 ms at times. The demo sizes its resolution to 13 ms of the 16.7 ms frame,
+  and a pause in a frame misses the blank: about one frame in nine. Letting only two of the app's threads run at a
+  time (a queue in the runtime) gave Neon Tunnel and Prism Observatory 57 fps at a lower resolution and Metal Blobs
+  36, since without the pauses this machine does less work: not kept.
+- **Metal Blobs needs the two cores whole at its lowest resolution.** The demo's own source compiled straight to
+  WebAssembly takes 33 ms of one core a frame at 160x90, 15 of them the 1920x1080 upscale, which costs the same at
+  any resolution. On one core at 480x270 the lifted demo takes 147, 37 and 34 ms a frame (with its threads, overlay
+  and flip) where that build takes 177, 25 and 23 (render and upscale only).
+- **Tried, no difference:** a flip that sends the frame buffer where it is instead of copying its 8.3 MB into the
+  GPU ring (1.6 ms); a yield that sleeps longer the longer a thread waits.
 - **A host with a coarse timer.** The yield was measured on Linux only. Where the host's shortest sleep is a
   millisecond or more (Windows, by default), a yield that sleeps may cost more than it saves.
 

@@ -716,6 +716,39 @@ structured, as WGSL's is, so `tools/dxbc-wgsl/dxbc2wgsl.mjs` writes WGSL straigh
 release's shaders that WebGPU has a stage for translate and are valid, and a compute shader of ours gives what
 Direct3D 11 gives under Wine, word for word, in Chrome. [ezengine.md](ezengine.md#the-shaders-sh) has the measurements.
 
+### 3.40 Memory past 4 GiB, as wasm64 (2026-12-06)
+
+The wasm64 build of §3.2 had gone when the runtime moved to wasi-libc (§3.3), which is wasm32 only. MEM0 brings it
+back for 64-bit Windows apps: wasi-libc and compiler-rt's builtins built for wasm64 here (`tools/setup-toolchain.sh
+wasm64`, a port of about 60 lines of edits), hosts that give such a module a 64-bit memory, and `WIDTH=wasm64` in
+`tools/build-app.sh`. `fixtures/memory64` writes and checks 3.9 to 12 GiB sparsely (patterns across the 4 GiB
+line, SSE and atomics above it, 4 threads, a list over the whole region) and prints what it prints under Wine, in
+about 300 MiB resident. On the way: `rt_valloc` zeroed every region with `memset` (8 GiB resident for an 8 GiB
+VirtualAlloc), and `lock cmpxchg16b` was not lifted for desktop apps at all. MEM1 runs the same `app.wasm` in
+headless Chrome, which gives an 8 and a 12 GiB 64-bit shared memory as Node does. MEM2 gives `VirtualAlloc` its
+reserve, commit and decommit by the page; wasm cannot give a page back to the system, so a decommit only marks it. [memory.md](memory.md#memory-past-4-gib-mem0-2026-12-06)
+has the numbers.
+
+### 3.41 Speed, after a comparison with DAISY (2026-12-07)
+
+Asked whether DAISY (a recompiler of Windows programs to macOS ones) is better, we measured both on an M1: its
+Rosetta path ran Stockfish 3.3 times as fast as PISCO in Node, and its own benchmark 1.5 times as fast; its lifted
+arm64 path ran Stockfish at 0.4 times PISCO's speed. What its lifted path does right became changes here: guest
+memory is an object of its own to the compiler, so registers stay in locals; a comparison is one compare; the
+flags' helpers are always inlined. A loop in a function called once never reached V8's better compiler, so such a
+loop now counts its rounds and its function calls itself to go on in the better code.
+
+The work was done twice the same day, in two pull requests that did not know of each other (#196 and #197). Each
+had found things the other had not: #196 a lifting bug in `pextrw` that made Stockfish do its NNUE's work twice,
+lazy flags, and a faster start; #197 that the flags' helpers stayed calls, a narrower rule for which loops count,
+and the direction flag a loop must carry. Each alone made Stockfish 1.7 to 1.9 times as fast on the Linux machine;
+together, 2.2 times (152 k to 335 k nodes a second), with a module a third smaller than #196's. On the M1: 203 k
+before, 493 k now, 6.1 times DAISY's lifted output and 0.79 of its Rosetta one. DAISY's benchmark is still faster
+under both of DAISY's paths. Putting the two together found one more thing neither had: a loop with a call inside
+never counted in #197, and a jump into another function's entry had been taken for a loop.
+[speed.md](speed.md) has the choices measured and dropped on the way, the numbers, and what is left (calls).
+
+
 ## 4. Roadblocks
 
 ### Resolved
@@ -803,10 +836,10 @@ Direct3D 11 gives under Wine, word for word, in Chrome. [ezengine.md](ezengine.m
 
 | What | Value |
 |---|---|
-| Stockfish 19 `bench` | 2,497,913 nodes (= published signature); 105,800 nodes/s Node, 110,800 Chrome, 22.5 s |
+| Stockfish 19 `bench` | 2,497,913 nodes (= published signature); 196,438 nodes/s in Node, 12.7 s; 470,062 on an M1 (before the speed work, [speed.md](speed.md): 112,833 and 220,507; 110,800 in Chrome then) |
 | Stockfish lift | 15,931 functions, 2.94 M instructions after AVX-only functions are left out, 363 jump tables, 0 unlifted |
 | Stockfish compile | 16 parts in ~8 minutes on 4 cores (`-O2`); a relink takes seconds |
-| Micro-benchmark, lifted vs native | 1.3–6× slower; wasm64 0–45 % slower than wasm32 |
+| Micro-benchmark, lifted vs native | DAISY's benchmark 1.5–1.6× native after the speed work (1.3–6× on ours before); wasm64 0–45 % slower than wasm32 (measured before it) |
 | XCL console title | 50 / 50 checks in Chrome (WebGPU), 46 / 50 in Node (no pixels there) |
 | Our test titles | hello 7/7, threads 9/9, C++ exceptions 7/7, DLL 7/7, benchmark checksums 5/5 |
 | 32-bit test titles | hello (i686) 7/7; `fixtures/x87` 27 lines equal Wine's output; both in Node and Chrome |

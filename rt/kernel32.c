@@ -43,6 +43,13 @@ IMP(kernel32, SetThreadPriority) { RET(1); }
 IMP(kernel32, SetThreadGroupAffinity) { if (ARG(2)) memset((void *)GP(ARG(2)), 0, 16); RET(1); }
 IMP(kernel32, GetProcessAffinityMask) { u64 m = (1ull << sysconf(_SC_NPROCESSORS_ONLN)) - 1; if (ARG(1)) MP(ARG(1)) = m; if (ARG(2)) MP(ARG(2)) = m; RET(1); }
 IMP(kernel32, SetProcessAffinityMask) { RET(1); }
+// (thread, mask): the mask before, which is the process's (threads run where the host puts them); a mask with no
+// processor of the process's is ERROR_INVALID_PARAMETER
+IMP(kernel32, SetThreadAffinityMask) {
+  u64 m = (1ull << sysconf(_SC_NPROCESSORS_ONLN)) - 1;
+  if (!(ARG(1) & m)) { SET_LAST_ERROR(87); RET(0); return; }
+  RET(m);
+}
 IMP(kernel32, GetProcessGroupAffinity) { u64 n = ARG(1); if (n && M16(n) >= 1) { M16(n) = 1; if (ARG(2)) M16(ARG(2)) = 0; RET(1); } else { if (n) M16(n) = 1; SET_LAST_ERROR(122); RET(0); } }
 IMP(kernel32, GetActiveProcessorCount) { RET(sysconf(_SC_NPROCESSORS_ONLN)); }
 IMP(kernel32, GetActiveProcessorGroupCount) { RET(1); }
@@ -239,31 +246,67 @@ IMP(kernel32, LeaveCriticalSection) { pthread_mutex_unlock(cs_mutex(ARG(0))); }
 IMP(kernel32, TryEnterCriticalSection) { RET(pthread_mutex_trylock(cs_mutex(ARG(0))) == 0); }
 
 // ---- memory ----
-typedef struct Region { u64 base, size; u32 protect; struct Region *next; } Region;
+// A region: what one VirtualAlloc reserved, with a bit a page (4 KiB) for committed, and one for a page decommitted
+// since it was last zeroed. Its memory is all there from the start (rt_valloc: pages never touched cost nothing, so a
+// reservation costs no memory); committing and decommitting only change the bits. A page committed again after a
+// decommit is zeroed then, as Windows gives it back zero; wasm cannot hand pages back to the system, so a decommitted
+// page that was written stays resident until it is committed again (zeroed: rt_zero_pages) or the region released
+// and reused. Protection is one for the reservation and one for its commits (VirtualProtect is not kept).
+typedef struct Region { u64 base, size; u32 protect, cprotect; u8 *committed, *dirty; struct Region *next; } Region;
 static Region *regions;
 static pthread_mutex_t region_lock = PTHREAD_MUTEX_INITIALIZER;
+#define PAGE_BIT(m, i) (((m)[(i) >> 3] >> ((i) & 7)) & 1)
+static Region *region_at(u64 a) { for (Region *r = regions; r; r = r->next) if (a >= r->base && a < r->base + r->size) return r; return 0; }
+// commits [a, a + n) inside r (page-rounded); a page decommitted before is zeroed
+static void region_commit(Region *r, u64 a, u64 n, u32 prot) {
+  for (u64 i = (a - r->base) >> 12, e = (a + n - r->base + 4095) >> 12; i < e; i++) {
+    if (PAGE_BIT(r->dirty, i)) { rt_zero_pages(r->base + (i << 12), 4096); r->dirty[i >> 3] &= (u8)~(1 << (i & 7)); }
+    r->committed[i >> 3] |= (u8)(1 << (i & 7));
+  }
+  r->cprotect = prot;
+}
+static void region_decommit(Region *r, u64 a, u64 n) {
+  for (u64 i = (a - r->base) >> 12, e = (a + n - r->base + 4095) >> 12; i < e; i++)
+    if (PAGE_BIT(r->committed, i)) { r->committed[i >> 3] &= (u8)~(1 << (i & 7)); r->dirty[i >> 3] |= (u8)(1 << (i & 7)); }
+}
 IMP(kernel32, VirtualAlloc) {
   u64 addr = ARG(0), size = ARG(1); u32 type = (u32)ARG(2), prot = (u32)ARG(3);
   if (type & 0x20000000) { SET_LAST_ERROR(1314); RET(0); return; } // MEM_LARGE_PAGES
+  if (!size) { SET_LAST_ERROR(87); RET(0); return; }
   if (addr) {
-    // commit inside a reservation of ours: already backed
+    // inside a reservation of ours: commit there (MEM_COMMIT), or nothing to do (MEM_RESET, ...)
     pthread_mutex_lock(&region_lock);
-    for (Region *r = regions; r; r = r->next) if (addr >= r->base && addr + size <= r->base + r->size) { pthread_mutex_unlock(&region_lock); RET(addr); return; }
+    Region *r = region_at(addr);
+    if (r && addr + size <= r->base + r->size) {
+      u64 at = addr & ~4095ull;
+      if (type & 0x1000) region_commit(r, at, addr + size - at, prot);
+      pthread_mutex_unlock(&region_lock); RET(at); return;
+    }
     pthread_mutex_unlock(&region_lock);
     if (rt_trace) rt_log("VirtualAlloc at a fixed address 0x%llx (+0x%llx): placed elsewhere", addr, size);
   }
   u64 p = rt_valloc(size, 65536);
   if (!p) { SET_LAST_ERROR(8); RET(0); return; }
-  Region *r = malloc(sizeof *r); r->base = p; r->size = (size + 4095) & ~4095ull; r->protect = prot;
+  u64 pages = (size + 4095) >> 12;
+  Region *r = malloc(sizeof *r); r->base = p; r->size = pages << 12; r->protect = r->cprotect = prot;
+  r->committed = calloc(1, (pages + 7) >> 3); r->dirty = calloc(1, (pages + 7) >> 3);
+  if (type & 0x1000) memset(r->committed, 0xFF, (pages + 7) >> 3); // MEM_COMMIT (alone, or with MEM_RESERVE)
   pthread_mutex_lock(&region_lock); r->next = regions; regions = r; pthread_mutex_unlock(&region_lock);
   RET(p);
 }
 IMP(kernel32, VirtualFree) {
-  u64 addr = ARG(0); u32 type = (u32)ARG(2);
+  u64 addr = ARG(0), size = ARG(1); u32 type = (u32)ARG(2);
   if ((type & 0x8000) && rt_gfx_free(addr)) { RET(1); return; } // graphics memory (gdk.c)
   if (type & 0x8000) { // MEM_RELEASE
     pthread_mutex_lock(&region_lock);
-    for (Region **pr = &regions; *pr; pr = &(*pr)->next) if ((*pr)->base == addr) { Region *r = *pr; *pr = r->next; free(r); rt_vfree(addr); break; }
+    for (Region **pr = &regions; *pr; pr = &(*pr)->next) if ((*pr)->base == addr) {
+      Region *r = *pr; *pr = r->next; free(r->committed); free(r->dirty); free(r); rt_vfree(addr); break;
+    }
+    pthread_mutex_unlock(&region_lock);
+  } else if (type & 0x4000) { // MEM_DECOMMIT: size 0, from the address to the region's end
+    pthread_mutex_lock(&region_lock);
+    Region *r = region_at(addr);
+    if (r) { u64 at = addr & ~4095ull, end = size ? addr + size : r->base + r->size; region_decommit(r, at, (end > r->base + r->size ? r->base + r->size : end) - at); }
     pthread_mutex_unlock(&region_lock);
   }
   RET(1);
@@ -272,26 +315,30 @@ IMP(kernel32, VirtualProtect) { if (ARG(3)) M32(ARG(3)) = 4; RET(1); }
 static void virtual_query(Cpu *c, u64 a, u64 out);
 IMP(kernel32, VirtualQuery) { virtual_query(c, ARG(0), ARG(1)); }
 IMP(kernel32, VirtualQueryEx) { virtual_query(c, ARG(1), ARG(2)); }   // (process, address, info, size): this process's
-// MEMORY_BASIC_INFORMATION: base, allocation base, allocation protection, region size, state (MEM_COMMIT), protection,
-// type (MEM_PRIVATE); pointer-sized fields, so 28 bytes for a 32-bit app and 48 for a 64-bit one
-static void put_mbi(u64 out, u64 base, u64 alloc, u32 aprot, u64 size, u32 prot) {
+// MEMORY_BASIC_INFORMATION: base, allocation base, allocation protection, region size, state (MEM_COMMIT 0x1000,
+// MEM_RESERVE 0x2000), protection (0 where reserved), type (MEM_PRIVATE); pointer-sized fields, so 28 bytes for a
+// 32-bit app and 48 for a 64-bit one
+static void put_mbi(u64 out, u64 base, u64 alloc, u32 aprot, u64 size, u32 state, u32 prot) {
 #if GUEST_BITS == 32
   memset((void *)GP(out), 0, 28);
-  M32(out) = (u32)base; M32(out + 4) = (u32)alloc; M32(out + 8) = aprot; M32(out + 12) = (u32)size; M32(out + 16) = 0x1000; M32(out + 20) = prot; M32(out + 24) = 0x20000;
+  M32(out) = (u32)base; M32(out + 4) = (u32)alloc; M32(out + 8) = aprot; M32(out + 12) = (u32)size; M32(out + 16) = state; M32(out + 20) = prot; M32(out + 24) = 0x20000;
 #else
   memset((void *)GP(out), 0, 48);
-  M64(out) = base; M64(out + 8) = alloc; M32(out + 16) = aprot; M64(out + 24) = size; M32(out + 32) = 0x1000; M32(out + 36) = prot; M32(out + 40) = 0x20000;
+  M64(out) = base; M64(out + 8) = alloc; M32(out + 16) = aprot; M64(out + 24) = size; M32(out + 32) = state; M32(out + 36) = prot; M32(out + 40) = 0x20000;
 #endif
 }
 static void virtual_query(Cpu *c, u64 a, u64 out) {
   u32 n = GUEST_BITS == 32 ? 28 : 48;
   pthread_mutex_lock(&region_lock);
-  for (Region *r = regions; r; r = r->next) if (a >= r->base && a < r->base + r->size) {
-    put_mbi(out, a & ~4095ull, r->base, r->protect, r->base + r->size - (a & ~4095ull), r->protect);
+  Region *r = region_at(a);
+  if (r) {   // the run of pages in the same state from a's page
+    u64 i = (a - r->base) >> 12, j = i, pages = r->size >> 12; int on = PAGE_BIT(r->committed, i);
+    while (j < pages && PAGE_BIT(r->committed, j) == on) j++;
+    put_mbi(out, r->base + (i << 12), r->base, r->protect, (j - i) << 12, on ? 0x1000 : 0x2000, on ? r->cprotect : 0);
     pthread_mutex_unlock(&region_lock); RET(n); return;
   }
   pthread_mutex_unlock(&region_lock);
-  put_mbi(out, a & ~4095ull, a & ~4095ull, 4, 4096, 4);
+  put_mbi(out, a & ~4095ull, a & ~4095ull, 4, 4096, 0x1000, 4);
   RET(n);
 }
 IMP(kernel32, GetProcessHeap) { RET(0x7000); }
@@ -365,7 +412,7 @@ IMP(kernel32, LocalFree) { free((void *)GP(ARG(0))); RET(0); }
 // file mappings without files: shared memory inside the process
 // (file or INVALID_HANDLE_VALUE, security, protection, size high, size low, name). A file's mapping is a copy of its
 // bytes, made now: what readers of a mapped file see (writes through the view do not reach the file).
-IMP(kernel32, CreateFileMappingA) {
+static void create_mapping(Cpu *c, const char *name) {
   u64 fh = ARG(0), size = (ARG(3) << 32) | (u32)ARG(4);
   VFile *vf = 0;
   if (fh != PSEUDO_PROCESS) {   // INVALID_HANDLE_VALUE: the pagefile, at the guest's width
@@ -374,7 +421,7 @@ IMP(kernel32, CreateFileMappingA) {
     vf = f->vf; if (!size) size = vfs_size(vf);
     if (!size) { SET_LAST_ERROR(1006); RET(0); return; }   // ERROR_FILE_INVALID: an empty file cannot be mapped
   }
-  int ex; Object *o = named(OBJ_MAPPING, ARG(5) ? GSTR(ARG(5)) : 0, &ex);
+  int ex; Object *o = named(OBJ_MAPPING, name, &ex);
   if (!ex) {
     o->size = size; o->view = rt_valloc(o->size, 65536);
     if (vf && o->view) { u64 *pos = vfs_pos(vf), keep = *pos; *pos = 0; u64 n = vfs_size(vf); vfs_read(vf, (void *)GP(o->view), n < size ? n : size); *pos = keep; }
@@ -382,6 +429,8 @@ IMP(kernel32, CreateFileMappingA) {
   SET_LAST_ERROR(ex ? 183 : 0);
   RET(o->view ? rt_handle_new(o) : 0);
 }
+IMP(kernel32, CreateFileMappingA) { create_mapping(c, ARG(5) ? GSTR(ARG(5)) : 0); }
+IMP(kernel32, CreateFileMappingW) { char *n = ARG(5) ? rt_narrow(GWSTR(ARG(5))) : 0; create_mapping(c, n); free(n); }
 IMP(kernel32, OpenFileMappingA) {
   int ex; Object *o = named(OBJ_MAPPING, GSTR(ARG(2)), &ex);
   if (!ex) { SET_LAST_ERROR(2); RET(0); return; }
@@ -393,13 +442,16 @@ IMP(kernel32, OpenFileMappingA) {
 typedef struct View { u64 at; Object *o; struct View *next; } View;
 static View *views;   // under rt_wait_lock
 void rt_mapping_free(Object *o) { if (o->view) rt_vfree(o->view); free(o); }
-IMP(kernel32, MapViewOfFile) {
+static void map_view(Cpu *c) {
   Object *o = rt_handle_get(ARG(0));
   if (!o || o->type != OBJ_MAPPING) { RET(0); return; }
   View *v = malloc(sizeof *v); v->at = o->view + ((ARG(2) << 32) | (u32)ARG(3)); v->o = o;
   pthread_mutex_lock(&rt_wait_lock); o->refs++; v->next = views; views = v; pthread_mutex_unlock(&rt_wait_lock);
   RET(v->at);
 }
+IMP(kernel32, MapViewOfFile) { map_view(c); }
+// (mapping, access, offset high, offset low, size, address): a view at an address the app chooses is not made
+IMP(kernel32, MapViewOfFileEx) { if (ARG(5)) { SET_LAST_ERROR(487); RET(0); return; } map_view(c); }
 IMP(kernel32, UnmapViewOfFile) {
   pthread_mutex_lock(&rt_wait_lock);
   for (View **pv = &views; *pv; pv = &(*pv)->next) if ((*pv)->at == ARG(0)) {
@@ -442,6 +494,7 @@ IMP(kernel32, GetSystemTime) { put_systemtime(filetime_now(), ARG(0)); }
 IMP(kernel32, GetLocalTime) { put_systemtime(filetime_now(), ARG(0)); }
 IMP(kernel32, FileTimeToLocalFileTime) { M64(ARG(1)) = M64(ARG(0)); RET(1); }
 IMP(kernel32, GetTimeZoneInformation) { memset((void *)GP(ARG(0)), 0, 172); RET(0); }   // TIME_ZONE_ID_UNKNOWN: no daylight saving
+IMP(kernel32, SystemTimeToTzSpecificLocalTime) { memcpy((void *)GP(ARG(2)), (void *)GP(ARG(1)), 16); RET(1); }   // (zone, UTC, &local): the same SYSTEMTIME
 IMP(kernel32, FileTimeToSystemTime) {
   u64 ft = M64(ARG(0)), out = ARG(1);
   time_t s = (time_t)((ft - 116444736000000000ull) / 10000000); struct tm tm; gmtime_r(&s, &tm);
@@ -468,6 +521,10 @@ static const struct { const char *name; u64 h; } system_modules[] = {
 #if GUEST_BITS == 32
   // the desktop's DLLs a title looks functions up in (rt/windows-x86/)
   {"gdi32", 0x7FD00000ull}, {"d3d9", 0x7FD10000ull}, {"dinput8", 0x7FD20000ull}, {"winmm", 0x7FD30000ull}, {"ddraw", 0x7FD40000ull}, {"opengl32", 0x7FD50000ull}, {"dsound", 0x7FD60000ull},
+#else
+  // the desktop's DLLs a 64-bit app looks functions up in (rt/windows/, rt/windows-x64/)
+  {"gdi32", 0x7FD00000ull}, {"winmm", 0x7FD30000ull}, {"dbghelp", 0x7FD70000ull}, {"ws2_32", 0x7FD80000ull}, {"ole32", 0x7FD90000ull},
+  {"shell32", 0x7FDA0000ull}, {"dwmapi", 0x7FDB0000ull}, {"d3d11", 0x7FDC0000ull},
 #endif
   // API sets and console variants: the DLL behind them
   {"ntuser", 0x7FF70000ull}, {"minuser", 0x7FF70000ull}, {"advapi32legacy", 0x7FF80000ull}, {"api-ms-win-core", 0x7FF00000ull},

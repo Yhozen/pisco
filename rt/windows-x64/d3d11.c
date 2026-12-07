@@ -36,7 +36,7 @@ typedef struct Res {
   u32 asked, quality;                                      // the sample count and quality the app asked for (samples: WebGPU's, 1 or 4)
 } Res;
 typedef struct { D11 o; Res *res; u32 w[8]; u32 format, dim; u64 first, count; } View; // w: the descriptor's words (rt/d3d12_cmd.h)
-typedef struct { D11 o; u8 *code; u32 size, pso; } Shader; // pso: a compute shader's pipeline state, once made
+typedef struct { D11 o; u8 *code; u32 size, pso, n_t, n_s; } Shader; // pso: a compute shader's pipeline state, once made; n_t, n_s: its highest t and s register + 1
 typedef struct { D11 o; u8 *elems; u32 n; } Layout;                                   // D3D11_INPUT_ELEMENT_DESCs, names copied
 typedef struct { D11 o; u8 desc[328]; } State;                                       // the D3D12 form of a blend, rasterizer or depth state; a sampler's descriptor
 typedef struct Query { D11 o; u32 type, misc, done; u64 t; struct Res *buf; } Query; // done: the batch of its End; t: a timestamp's time; buf: an occlusion count's
@@ -92,7 +92,7 @@ typedef struct { D11 o; u32 level, flags; } Dev11;
 typedef struct {
   Shader *shader; Res *cb[14]; u32 cb_first[14], cb_count[14]; View *srv[128]; State *smp[16]; View *uav[8];
   u32 n_srv, n_smp;
-  int dirty, smp_dirty; u64 table, smp_table; u64 cb_va[14]; u32 slots_sig;   // what the last table was written with
+  int dirty, smp_dirty; u64 table, smp_table; u64 cb_va[14]; u32 slots_sig, t_rows, s_rows;   // what the last tables were written with
 } Stage;
 typedef struct {
   D11 o;
@@ -294,8 +294,8 @@ static void res_record(Res *r) {
   u32 dim = r->dim == 0 ? 0 : r->dim;   // the ring's: 0 buffer, 1 tex1d, 2 tex2d, 3 tex3d
   u32 flags = (r->bind & 0x20 ? 1 : 0) | (r->bind & 0x40 ? 2 : 0) | (r->bind & 0x80 ? 4 : 0) | (r->dim == 0 ? GPU_RESOURCE_CBV_TAIL : 0);
   u64 size = r->dim == 0 ? (u64)r->slot_bytes * r->slots : r->width;
-  u32 w[14] = {r->o.id, dim, r->format, (u32)size, (u32)(size >> 32), r->height, r->depth, r->mips, r->samples, flags, r->dim == 0 ? 2 : 1, (u32)r->mem, (u32)r->mem, (u32)(r->mem >> 32)};
-  rec_words(GPU_R_RESOURCE, w, 14);
+  u32 w[15] = {r->o.id, dim, r->format, (u32)size, (u32)(size >> 32), r->height, r->depth, r->mips, r->samples, flags, r->dim == 0 ? 2 : 1, (u32)r->mem, (u32)r->mem, (u32)(r->mem >> 32), (u32)(r->mem >> 32)};
+  rec_words(GPU_R_RESOURCE, w, 15);
 }
 static u64 slot_va(Res *r) { return r->mem + (u64)r->cur * r->slot_bytes; }
 // D3D11_BUFFER_DESC {bytes, usage, bind, cpu access, misc, stride}
@@ -428,7 +428,7 @@ IMP(d3d11, Device_CreateShaderResourceView) {
     w[2] = fmt ? fmt : r->format; w[3] = dim; v->format = w[2]; v->dim = dim;
     switch (dim) {
     case 1: buf_view(v, r, w[2], M32(u), M32(u + 4), 0); break;              // buffer: first element, count
-    case 11: buf_view(v, r, w[2], M32(u), M32(u + 4), M32(u + 8)); break;    // BufferEx: flags (1: raw)
+    case 11: w[3] = 1; buf_view(v, r, w[2], M32(u), M32(u + 4), M32(u + 8)); break;    // BufferEx: flags (1: raw); a buffer's view to the GPU
     case 2: case 4: case 8: case 9: w[4] = M32(u); w[5] = M32(u + 4); w[6] = 0; w[7] = dim == 9 ? 6 : 1; break;   // first mip, mips
     case 3: case 5: case 10: w[4] = M32(u); w[5] = M32(u + 4); w[6] = M32(u + 8); w[7] = M32(u + 12) * (dim == 10 ? 6 : 1); break; // arrays: first slice, count
     case 6: w[4] = 0; w[5] = 1; w[6] = 0; w[7] = 1; break;
@@ -503,10 +503,37 @@ IMP(d3d11, UAV_GetDesc1) { view_desc(c, 20); }
 IMP(d3d11, DSV_GetDesc) { View *v = (View *)obj(ARG(0)); u64 d = ARG(1); memset((void *)GP(d), 0, 24); M32(d) = v->format; M32(d + 4) = v->dim; M32(d + 12) = v->w[4]; }
 
 // ---- shaders and input layouts: the bytecode kept (the pipeline states carry it) ----
+// the t and s registers a shader declares (dcl_resource, _raw, _structured; dcl_sampler in SHEX or SHDR): a stage's
+// tables have rows up to its highest, the ones not set null. A table only as long as the views set ended before a
+// register the shader reads, and the GPU read the words after it (the sampler table) as that register's view
+static void shader_regs(Shader *s) {
+  const u8 *b = s->code; u32 n = s->size;
+  if (n < 32 || memcmp(b, "DXBC", 4)) return;
+  u32 count; memcpy(&count, b + 28, 4);
+  for (u32 i = 0; i < count && 32 + 4 * i + 4 <= n; i++) {
+    u32 off, size; memcpy(&off, b + 32 + 4 * i, 4);
+    if (off > n - 8 || (memcmp(b + off, "SHEX", 4) && memcmp(b + off, "SHDR", 4))) continue;
+    memcpy(&size, b + off + 4, 4); if (size > n - 8 - off) return;
+    const u32 *w = (const u32 *)(b + off + 8); u32 words = size / 4; if (words < 2) return;
+    if (w[1] < words) words = w[1];
+    for (u32 at = 2; at < words;) {
+      u32 tok = w[at], op = tok & 0x7FF, len = tok >> 24 & 0x7F;
+      if (op == 0x35 && at + 1 < words) len = w[at + 1];
+      if (!len || len > words - at) break;
+      if ((op == 0x58 || op == 0xA1 || op == 0xA2 || op == 0x5A) && len >= 3) {
+        u32 o = at + 1 + (tok >> 31), reg = o + 1 < at + len ? w[o + 1 + (w[o] >> 31)] : 0;
+        if (op == 0x5A) { if (reg < 16 && reg + 1 > s->n_s) s->n_s = reg + 1; }
+        else if (reg < 128 && reg + 1 > s->n_t) s->n_t = reg + 1;
+      }
+      at += len;
+    }
+  }
+}
 static void create_shader(Cpu *c, int k, u64 code, u64 size, u64 out) {
   if (!code || !size) { RET(E_INVALIDARG); return; }
   if (!out) { RET(S_FALSE); return; }
   Shader *s = obj_new(k, sizeof(Shader)); s->size = (u32)size; s->code = malloc(size); memcpy(s->code, (void *)GP(code), size);
+  shader_regs(s);
   M64(out) = (uptr)s; RET(S_OK);
 }
 IMP(d3d11, Device_CreateVertexShader) { create_shader(c, K_VS, ARG(1), ARG(2), ARG(4)); }   // (code, size, class linkage, &shader)
@@ -794,18 +821,21 @@ static u32 slots_sig(Stage *st, View **uav, u32 uavs) {
   return h;
 }
 // a stage's table: b0-b13, the unordered access views, the shader resources up to the last bound
+// (rows: the views set, or the shader's registers when it declares more)
+static u32 t_rows(Stage *st) { u32 n = st->shader ? st->shader->n_t : 0; return st->n_srv > n ? st->n_srv : n; }
+static u32 s_rows(Stage *st) { u32 n = st->shader ? st->shader->n_s : 0; return st->n_smp > n ? st->n_smp : n ? n : 1; }
 static u64 stage_table(Ctx *x, Stage *st, View **uav, u32 uavs) {
-  u32 n = 14 + uavs + st->n_srv; u32 *t = arena(x, 32 * n);
+  u32 rows = t_rows(st), n = 14 + uavs + rows; u32 *t = arena(x, 32 * n);
   for (u32 i = 0; i < 14; i++) { cbv_words(t + 8 * i, st, i); st->cb_va[i] = st->cb[i] ? slot_va(st->cb[i]) : 0; }
   for (u32 i = 0; i < uavs; i++) view_words(t + 8 * (14 + i), uav[i]);
-  for (u32 i = 0; i < st->n_srv; i++) view_words(t + 8 * (14 + uavs + i), st->srv[i]);
-  st->dirty = 0; st->slots_sig = slots_sig(st, uav, uavs);
+  for (u32 i = 0; i < rows; i++) view_words(t + 8 * (14 + uavs + i), i < st->n_srv ? st->srv[i] : 0);
+  st->dirty = 0; st->slots_sig = slots_sig(st, uav, uavs); st->t_rows = rows;
   return (uptr)t;
 }
 static u64 sampler_table(Ctx *x, Stage *st) {
-  u32 n = st->n_smp ? st->n_smp : 1; u32 *t = arena(x, 32 * n);
+  u32 n = s_rows(st); u32 *t = arena(x, 32 * n);
   for (u32 i = 0; i < n; i++) { if (i < st->n_smp && st->smp[i]) memcpy(t + 8 * i, st->smp[i]->desc, 32); else memset(t + 8 * i, 0, 32); }
-  st->smp_dirty = 0;
+  st->smp_dirty = 0; st->s_rows = n;
   return (uptr)t;
 }
 static int cbs_moved(Stage *st, View **uav, u32 uavs) { for (u32 i = 0; i < 14; i++) if ((st->cb[i] ? slot_va(st->cb[i]) : 0) != st->cb_va[i]) return 1; return slots_sig(st, uav, uavs) != st->slots_sig; }
@@ -887,11 +917,11 @@ static int prepare_draw(Ctx *x) {
   if (x->topology != x->topo_sent) { emit(x, GPU_L_TOPOLOGY, 1)[0] = x->topology; x->topo_sent = x->topology; }
   for (int s = 0; s < STAGES; s++) {
     Stage *st = &x->st[s];
-    if (st->dirty || !st->table || cbs_moved(st, st->uav, 8)) { st->table = stage_table(x, st, st->uav, 8); x->tables_sent &= ~(1 << 2 * s); }
+    if (st->dirty || !st->table || t_rows(st) > st->t_rows || cbs_moved(st, st->uav, 8)) { st->table = stage_table(x, st, st->uav, 8); x->tables_sent &= ~(1 << 2 * s); }
     if (!(x->tables_sent >> 2 * s & 1)) { // (a table written in an earlier batch is still there: the arena is reused only after a drain)
       x->tables_sent |= 1 << 2 * s; u32 *p = emit(x, GPU_L_TABLE, 4); p[0] = 0; p[1] = 2 * s; p[2] = (u32)st->table; p[3] = (u32)(st->table >> 32);
     }
-    if (st->smp_dirty || !st->smp_table) { st->smp_table = sampler_table(x, st); x->tables_sent &= ~(2 << 2 * s); }
+    if (st->smp_dirty || !st->smp_table || s_rows(st) > st->s_rows) { st->smp_table = sampler_table(x, st); x->tables_sent &= ~(2 << 2 * s); }
     if (!(x->tables_sent >> 2 * s & 2)) {
       x->tables_sent |= 2 << 2 * s; u32 *p = emit(x, GPU_L_TABLE, 4); p[0] = 0; p[1] = 2 * s + 1; p[2] = (u32)st->smp_table; p[3] = (u32)(st->smp_table >> 32);
     }
@@ -1167,7 +1197,7 @@ IMP(d3d11, Context_Map) {
   if (!r->maps[sub]) { r->maps[sub] = (uptr)aligned_alloc(256, (size_t)pitch * rows * d); memset((void *)(uptr)r->maps[sub], 0, (size_t)pitch * rows * d); }
   if (type == 1 || type == 3) {
     ctx_flush(x);
-    if (r->dim == 2 && block == 1) { u32 wd[7] = {r->o.id, mip, layer, w, h, pitch, (u32)r->maps[sub]}; rec_words(GPU_R_READ_TEXTURE, wd, 7); }
+    if (r->dim == 2 && block == 1) { u32 wd[8] = {r->o.id, mip, layer, w, h, pitch, (u32)r->maps[sub], (u32)(r->maps[sub] >> 32)}; rec_words(GPU_R_READ_TEXTURE, wd, 8); }
     rt_gpu_drain();
   }
   if (out) { M64(out) = r->maps[sub]; M32(out + 8) = pitch; M32(out + 12) = pitch * rows; }
@@ -1202,7 +1232,10 @@ IMP(d3d11, Context_End) {
   // a timestamp: the CPU's time at End, in nanoseconds (the disjoint query's frequency). Not the GPU's: WebGPU's
   // timestamps are optional and coarse, and an engine's GPU timers only need times that grow
   if (q->type == 2) q->t = (u64)host_now_us() * 1000;
-  q->done = x->batch;
+  // done with the batch that holds its End. A batch with no words is never sent (ctx_flush), so a query ended on
+  // one (a fence: an event query with nothing drawn since the last flush) waits for what was sent before it;
+  // otherwise GetData would answer S_FALSE for ever (ezEngine's fence did, polling it in a loop)
+  q->done = x->words.n ? x->batch : x->batch - 1;
 }
 IMP(d3d11, Context_GetData) { // (query, data, size, flags): D3D11_ASYNC_GETDATA_DONOTFLUSH is 1
   CTX; Query *q = (Query *)obj(ARG(1)); u64 d = ARG(2); u32 n = (u32)ARG(3);
@@ -1242,9 +1275,9 @@ static void dispatch(Ctx *x, u32 gx, u32 gy, u32 gz) {
   if (!st->shader) { static int told; if (!told++) rt_log("d3d11: a dispatch without a compute shader: skipped"); return; }
   arena_room(x); batch_start(x);
   if (!(x->tables_sent & 1u << 17)) { x->tables_sent |= 1u << 17; u32 *p = emit(x, GPU_L_ROOTSIG, 2); p[0] = 1; p[1] = root_signature(1); }
-  if (st->dirty || !st->table || cbs_moved(st, x->cs_uav, 64)) { st->table = stage_table(x, st, x->cs_uav, 64); x->tables_sent &= ~(1u << 18); }
+  if (st->dirty || !st->table || t_rows(st) > st->t_rows || cbs_moved(st, x->cs_uav, 64)) { st->table = stage_table(x, st, x->cs_uav, 64); x->tables_sent &= ~(1u << 18); }
   if (!(x->tables_sent & 1u << 18)) { x->tables_sent |= 1u << 18; u32 *p = emit(x, GPU_L_TABLE, 4); p[0] = 1; p[1] = 0; p[2] = (u32)st->table; p[3] = (u32)(st->table >> 32); }
-  if (st->smp_dirty || !st->smp_table) { st->smp_table = sampler_table(x, st); x->tables_sent &= ~(1u << 19); }
+  if (st->smp_dirty || !st->smp_table || s_rows(st) > st->s_rows) { st->smp_table = sampler_table(x, st); x->tables_sent &= ~(1u << 19); }
   if (!(x->tables_sent & 1u << 19)) { x->tables_sent |= 1u << 19; u32 *p = emit(x, GPU_L_TABLE, 4); p[0] = 1; p[1] = 1; p[2] = (u32)st->smp_table; p[3] = (u32)(st->smp_table >> 32); }
   emit(x, GPU_L_PSO, 1)[0] = cs_pso(st->shader); x->pso = 0;   // (the next draw says its own again)
   for (u32 i = 0; i < 14; i++) use_buffer(x, st->cb[i]);
