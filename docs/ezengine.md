@@ -1481,6 +1481,9 @@ The branch was merged with `main` after its speed work (pull requests 196 and 19
   nodes. So it is not the default. A recipe's `opt` now takes LLVM's own options after clang's level
   ([spec/recipe.md](spec/recipe.md)), and the three ezEngine recipes say `-mllvm -enable-gvn-memdep=false`. What
   ezEngine loses at run time is not measured yet (its frame waits for the GPU process, not for its own thread).
+  Asteroids built so on the 4-core Linux machine, two compiles at a time: its 16 files of C in 868 s (the image in
+  907 s), and its session twice in Node, strict, on the virtual clock: `start` at frame 901 and `shooting` at 1,135
+  both times, the frames of the build before the merge. Its pictures so built have not been taken yet.
 
 ## Progress
 
