@@ -20,7 +20,7 @@ const DISPLAY = { width: 1600, height: 208 };
 const SLOTS = ["x86_64", "aarch64", "riscv64", "x86_64-aot", "riscv64-aot"];
 const SHORT = ["x86-64", "AArch64", "RISC-V", "x86 AOT", "RV AOT"];
 const ISAS = ["x86_64", "aarch64", "riscv64"] as const;
-const ENGINE: Record<string, string> = { x86_64: "kwemu x86-64 + JIT", aarch64: "kwemu A64 + JIT", riscv64: "kwemu RV64 + JIT", "x86_64-aot": "pisco AOT wasm, via kwwasi", "riscv64-aot": "rv2c AOT wasm, via kwwasi" };
+const ENGINE: Record<string, string> = { x86_64: "kwemu x86-64 + JIT", aarch64: "kwemu A64 + JIT", riscv64: "kwemu RV64 + JIT", "x86_64-aot": "pisco AOT wasm, via kwwasi", "riscv64-aot": "rv2c AOT wasm, via kwwasi", "aarch64-aot": "a2c AOT wasm, via kwwasi" };
 
 const term = new Terminal({ fontSize: 14, fontFamily: "'DejaVu Sans Mono', ui-monospace, monospace", lineHeight: 1.2, theme: { background: "#000000" }, convertEol: false, scrollback: 5000 });
 const fit = new FitAddon();
@@ -206,7 +206,7 @@ async function demo() {
 	if (busy || !vm) return;
 	lock(true);
 	await narrate("the shell is an aarch64 busybox; next to it, one small C program built for three ISAs");
-	await type("uname -m; cd /opt/multiisa; file */isa x86_64/coremark.aot.wasm riscv64/coremark.rv2c.wasm; cd");
+	await type("uname -m; cd /opt/multiisa; file */isa x86_64/coremark.aot.wasm riscv64/coremark.rv2c.wasm aarch64/coremark.a2c.wasm; cd");
 	await type("for a in x86_64 aarch64 riscv64; do isa-$a; done");
 	await type("for a in x86_64 aarch64 riscv64; do isa-$a cpuinfo; done");
 	await narrate("one pipeline, three ISAs, one kernel: each stage tags its input with its own ISA");
@@ -218,7 +218,7 @@ async function demo() {
 	await narrate("a real program too: Alpine's busybox for each ISA, alone and piped across ISAs");
 	await type("for a in x86_64 aarch64 riscv64; do bb-$a seq 50000 | bb-$a sha256sum; done");
 	await type("bb-x86_64 seq 50000 | bb-riscv64 sha256sum");
-	await narrate("CoreMark in each ISA, then the x86-64 build lifted by pisco and the riscv64 one by rv2c (wasm, run through kwwasi)");
+	await narrate("CoreMark in each ISA, then the x86-64 build lifted by pisco, the riscv64 one by rv2c and the aarch64 one by a2c (wasm, run through kwwasi)");
 	benchRows(await type("bench 1000"));
 	timings["demo done"] = performance.now();
 	lock(false);

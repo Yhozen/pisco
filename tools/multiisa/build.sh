@@ -3,16 +3,16 @@
 # Copyright (C) 2026 Gabriel Perez <gabriel@garox.org>
 # Build the whole multi-ISA demo into WORK (README.md in this folder):
 #   tools/multiisa/build.sh WORK [step...]
-# Steps (default: all, in order): unkernel guest doom aot rv2c initrd snapshot results site
+# Steps (default: all, in order): unkernel guest doom aot rv2c a2c initrd snapshot results site
 # Needs: git, clang/lld (LLVM >= 22), zig 0.16, node >= 24, cmake, ninja, bc,
-# zstd, e2fsprogs, python3, curl (unkernel's setup.sh checks its own), cargo
+# zstd, e2fsprogs, python3 (+ capstone for a2c), curl (unkernel's setup.sh checks its own), cargo
 # and wasi-sdk 34 for the aot step, qemu-user for the results step, and
 # google-chrome for the Chrome rows and the page runner.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 pisco=$(cd "$here/../.." && pwd)
 WORK=$(mkdir -p "$1" && cd "$1" && pwd); shift
-steps=${*:-unkernel guest doom aot rv2c initrd snapshot results site}
+steps=${*:-unkernel guest doom aot rv2c a2c initrd snapshot results site}
 UNKERNEL_REPO=https://github.com/Yhozen/unkernel
 UNKERNEL_BASE=4cffbba   # main: PR #2 (x86 program starts) merged, 2026-12-06
 uk=$WORK/unkernel
@@ -40,8 +40,11 @@ for step in $steps; do
 		mkdir -p "$WORK/rv2c"
 		sh "$here/rv2c/build.sh" "$WORK/guest/riscv64/coremark.sym" "$WORK/rv2c/coremark-rv.wasm" 32
 		sh "$here/rv2c/build.sh" "$WORK/doom/riscv64/doom.sym" "$WORK/rv2c/doom-rv.wasm" 96 ;;
+	a2c) # aarch64 → C → wasm by a2c (this folder's demo translator, not pisco's lifter); needs wasi-sdk 34 and python3-capstone
+		mkdir -p "$WORK/a2c"
+		sh "$here/a2c/build.sh" "$WORK/guest/aarch64/coremark" "$WORK/a2c/coremark-a64.wasm" 32 ;;
 	initrd) GUEST=$WORK/guest UNKERNEL=$uk AOT=$WORK/aot/coremark-x64/app.wasm DOOM=$WORK/doom DOOM_AOT=$WORK/aot/doom-x64/app.wasm \
-		RV2C_CM=$WORK/rv2c/coremark-rv.wasm RV2C_DOOM=$WORK/rv2c/doom-rv.wasm DOOM_FILES=$WORK/doom-files OUT=$WORK/initrd.cpio \
+		RV2C_CM=$WORK/rv2c/coremark-rv.wasm RV2C_DOOM=$WORK/rv2c/doom-rv.wasm A2C_CM=$WORK/a2c/coremark-a64.wasm DOOM_FILES=$WORK/doom-files OUT=$WORK/initrd.cpio \
 		sh -c 'rm -rf "$DOOM_FILES" && exec sh "$0"' "$here/mkinitrd.sh" ;;
 	snapshot)
 		node "$here/snapshot.mjs" "$uk" "$uk/vendor/build/kernel/vmlinux32.wasm" "$WORK/initrd.cpio" "$WORK/multiisa.snap" 256 | tee "$WORK/snapshot-timings.txt"

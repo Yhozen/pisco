@@ -8,9 +8,10 @@
 # doom3, which runs all three at once in slots of /dev/fb0 (the WAD is
 # mounted by the host at /wad: the page fetches Freedoom and vm.mount()s it).
 # RV2C_CM / RV2C_DOOM: the riscv64 CoreMark and doom translated ahead of time by rv2c (plain WASI modules).
+# A2C_CM: the aarch64 CoreMark translated ahead of time by a2c (a plain WASI module).
 # DOOM_FILES=dir: Doom's five programs (6.5 MiB) go there instead, and the initramfs gets links to them in
 # /wad, where the page mounts them with the WAD when Doom starts (a smaller initramfs and snapshot).
-#   GUEST=dir UNKERNEL=checkout OUT=file.cpio [AOT=app.wasm] [RV2C_CM=m.wasm] [DOOM=dir [DOOM_AOT=app.wasm]
+#   GUEST=dir UNKERNEL=checkout OUT=file.cpio [AOT=app.wasm] [RV2C_CM=m.wasm] [A2C_CM=m.wasm] [DOOM=dir [DOOM_AOT=app.wasm]
 #   [RV2C_DOOM=m.wasm] [DOOM_FILES=dir]] tools/multiisa/mkinitrd.sh
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -35,6 +36,10 @@ fi
 if [ -n "${RV2C_CM:-}" ] && [ -f "$RV2C_CM" ]; then
 	install -m 755 "$RV2C_CM" "$root/opt/multiisa/riscv64/coremark.rv2c.wasm"
 	ln -s /opt/multiisa/riscv64/coremark.rv2c.wasm "$root/usr/bin/coremark-riscv64-aot"
+fi
+if [ -n "${A2C_CM:-}" ] && [ -f "$A2C_CM" ]; then
+	install -m 755 "$A2C_CM" "$root/opt/multiisa/aarch64/coremark.a2c.wasm"
+	ln -s /opt/multiisa/aarch64/coremark.a2c.wasm "$root/usr/bin/coremark-aarch64-aot"
 fi
 # Alpine's busybox-static for x86_64 and riscv64 (guest/fetch-busybox.sh), when
 # fetched: bb-<isa> runs the same applets in every ISA (the shell's own busybox

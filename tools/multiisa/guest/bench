@@ -7,6 +7,8 @@ list="x86_64 aarch64 riscv64"
 command -v coremark-x86_64-aot >/dev/null && list="$list x86_64-aot"
 # the riscv64 build translated ahead of time by rv2c (a plain WASI module)
 command -v coremark-riscv64-aot >/dev/null && list="$list riscv64-aot"
+# the aarch64 build translated ahead of time by a2c (a plain WASI module)
+command -v coremark-aarch64-aot >/dev/null && list="$list aarch64-aot"
 for a in $list; do
 	if [ -n "$1" ]; then out=$(coremark-$a 0x0 0x0 0x66 "$1" 2>&1); else out=$(coremark-$a 2>&1); fi
 	ips=$(echo "$out" | sed -n 's/^Iterations\/Sec *: //p')
