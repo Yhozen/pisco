@@ -248,6 +248,166 @@ void rt_call(Cpu *c, u64 t) {
   rt_dispatch(c, t);
 }
 
+// ---- threads on a virtual clock (docs/spec/sessions.md, Time) ----
+// Until a frame is presented every Sleep moves the clock at once, whichever thread asks. Then the thread that
+// presents is the frame thread: its Sleep still moves the clock at once (a frame limiter), and another thread's
+// waits for the clock to get there. A thread that blocks (a wait, a lock, a sleep) is counted; when every thread is
+// counted, none can move the clock, so it moves to the earliest time a waiting thread wakes at, and again, until one
+// goes on. A thread that only spins (64 Sleep(0) or reads of the clock since the clock last moved) counts as waiting
+// until the clock moves. If the frame thread waits and nothing changes for a second of the host's time (a thread
+// spins on memory, or computes without a wait), the clock moves to the earliest waker anyway: the one case decided
+// by the host's time.
+static pthread_mutex_t vc_lock = PTHREAD_MUTEX_INITIALIZER;
+static ClockWait *vc_waiters;              // every armed wait
+static u32 vc_live = 1, vc_waiting;        // the app's threads (the first one included); those counted as waiting
+static int vc_pending;                     // work the host will finish (rt_clock_host_pending)
+static u64 vc_epoch, vc_moves;             // changes of all that; moves of the clock
+static pthread_t vc_frame; static int vc_has_frame;
+static int vc_armed;                       // waits armed: nothing to do without one
+static int vc_blockers;                    // threads blocked on a mutex (rt_clock_blocking)
+static __thread ClockWait vc_spin;         // this thread, while it counts as spinning
+static __thread u64 vc_spin_moves; static __thread u32 vc_spins;
+static pthread_mutex_t sleep_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t sleep_cond = PTHREAD_COND_INITIALIZER;
+
+int rt_clock_threads(void) { return rt_clock_virtual() && __atomic_load_n(&vc_has_frame, __ATOMIC_ACQUIRE); }
+int rt_clock_other_thread(void) { return rt_clock_threads() && !pthread_equal(pthread_self(), vc_frame); }
+static void vc_count(ClockWait *w) { w->released = 0; vc_waiting++; vc_epoch++; }
+static void vc_uncount(ClockWait *w) { __atomic_store_n(&w->released, 1, __ATOMIC_RELEASE); vc_waiting--; vc_epoch++; }
+static void vc_unlink(ClockWait *w) {   // vc_lock held
+  if (!w->armed) return;
+  for (ClockWait **p = &vc_waiters; *p; p = &(*p)->next) if (*p == w) { *p = w->next; break; }
+  if (!w->released) vc_uncount(w);
+  w->armed = 0; vc_armed--; vc_epoch++;
+}
+static void vc_arm_node(ClockWait *w, pthread_mutex_t *m, pthread_cond_t *cv, const void *key, u64 wake) {   // vc_lock held
+  w->m = m; w->cv = cv; w->key = key; w->wake = wake;
+  if (!w->armed) { w->armed = 1; w->self = pthread_self(); w->next = vc_waiters; vc_waiters = w; vc_armed++; vc_count(w); }
+  else if (w->released) vc_count(w);
+}
+static void vc_arm(ClockWait *w, pthread_mutex_t *m, pthread_cond_t *cv, const void *key, u64 wake) { vc_unlink(&vc_spin); vc_arm_node(w, m, cv, key, wake); }
+// every thread waits: the earliest time one wakes at, or 0 (vc_lock held)
+static u64 vc_next(void) {
+  if (vc_waiting < vc_live || vc_pending) return 0;
+  u64 t = CLOCK_NEVER;
+  for (ClockWait *w = vc_waiters; w; w = w->next) if (!w->released && w->wake < t) t = w->wake;
+  return t == CLOCK_NEVER ? 0 : t;
+}
+// the one decision by the host's time (vc_lock held): the frame thread waits (or there is none), someone sleeps,
+// and nothing has changed for a second
+static u64 vc_fallback(void) {
+  static u64 seen = ~0ull, since;
+  struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); u64 now = (u64)ts.tv_sec * 1000000 + (u64)ts.tv_nsec / 1000;
+  if (vc_epoch != seen) { seen = vc_epoch; since = now; return 0; }
+  if (now - since < 1000000) return 0;
+  int frame_waits = !vc_has_frame; u64 t = CLOCK_NEVER;
+  for (ClockWait *w = vc_waiters; w; w = w->next) if (!w->released) {
+    if (w->wake < t) t = w->wake;
+    if (vc_has_frame && !w->spin && pthread_equal(w->self, vc_frame)) frame_waits = 1;
+  }
+  if (!frame_waits || t == CLOCK_NEVER) return 0;
+  since = now;
+  rt_log("virtual clock: the frame thread has waited a second of the host's time with nothing changing: the clock moves to %llu ms, the next sleeper's time (a run may differ from the next from here)", (unsigned long long)(t / 1000));
+  return t;
+}
+// clock.c, after the clock moved: the waits it reached, and every spinning thread, are released and woken
+void rt_clock_threads_moved(void) {
+  if (!__atomic_load_n(&vc_armed, __ATOMIC_ACQUIRE)) { __atomic_add_fetch(&vc_moves, 1, __ATOMIC_RELEASE); return; }
+  for (;;) {
+    pthread_mutex_t *ms[32]; pthread_cond_t *cvs[32]; u32 k = 0; int more = 0;
+    pthread_mutex_lock(&vc_lock);
+    vc_moves++; vc_epoch++;
+    u64 now = rt_clock_virtual_us();
+    for (ClockWait *w = vc_waiters; w; w = w->next) {
+      if (w->released || !(w->spin || w->wake <= now)) continue;
+      u32 j = 0; while (j < k && cvs[j] != w->cv) j++;
+      if (w->cv && j == k) { if (k == 32) { more = 1; continue; } ms[k] = w->m; cvs[k++] = w->cv; }
+      vc_uncount(w);
+    }
+    pthread_mutex_unlock(&vc_lock);
+    for (u32 j = 0; j < k; j++) { pthread_mutex_lock(ms[j]); pthread_cond_broadcast(cvs[j]); pthread_mutex_unlock(ms[j]); }
+    if (!more) return;
+  }
+}
+// clock.c: this thread presented a frame; it is the frame thread from now on
+void rt_clock_threads_frame(void) {
+  if (__atomic_load_n(&vc_has_frame, __ATOMIC_ACQUIRE) && pthread_equal(pthread_self(), vc_frame)) return;
+  pthread_mutex_lock(&vc_lock);
+  vc_unlink(&vc_spin);
+  vc_frame = pthread_self(); __atomic_store_n(&vc_has_frame, 1, __ATOMIC_RELEASE); vc_epoch++;
+  pthread_mutex_unlock(&vc_lock);
+}
+// with no lock of a wait held: every thread waits, so the clock moves to the next waker
+static void vc_check(int fallback) {
+  pthread_mutex_lock(&vc_lock);
+  u64 t = vc_next(); if (!t && fallback) t = vc_fallback();
+  pthread_mutex_unlock(&vc_lock);
+  if (t) rt_clock_advance_to(t);
+}
+void rt_clock_spun(void) {
+  sched_yield();
+  if (!rt_clock_other_thread()) return;
+  u64 moves = __atomic_load_n(&vc_moves, __ATOMIC_ACQUIRE);
+  if (moves != vc_spin_moves) { vc_spin_moves = moves; vc_spins = 0; }
+  if (++vc_spins != 64) return;
+  pthread_mutex_lock(&vc_lock);
+  vc_spin.spin = 1; vc_arm_node(&vc_spin, 0, 0, 0, CLOCK_NEVER);
+  pthread_mutex_unlock(&vc_lock);
+  vc_check(0);
+}
+int rt_clock_threads_read(void) { if (!rt_clock_other_thread()) return 0; rt_clock_spun(); return 1; }
+void rt_clock_wait(ClockWait *w, pthread_mutex_t *m, pthread_cond_t *cv, const void *key, u64 wake) {
+  pthread_mutex_lock(&vc_lock);
+  vc_arm(w, m, cv, key, wake);
+  u64 t = vc_next(); int sliced = vc_has_frame || vc_pending;
+  pthread_mutex_unlock(&vc_lock);
+  if (t) { pthread_mutex_unlock(m); rt_clock_advance_to(t); pthread_mutex_lock(m); }
+  if (__atomic_load_n(&w->released, __ATOMIC_ACQUIRE) || (wake != CLOCK_NEVER && rt_clock_virtual_us() >= wake)) return;
+  if (!sliced) { pthread_cond_wait(cv, m); return; }
+  struct timespec until; clock_gettime(CLOCK_REALTIME, &until); until.tv_nsec += 100000000; if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; }
+  if (pthread_cond_timedwait(cv, m, &until) == ETIMEDOUT) { pthread_mutex_unlock(m); vc_check(1); pthread_mutex_lock(m); }
+}
+void rt_clock_blocking(ClockWait *w, const void *key) {
+  pthread_mutex_lock(&vc_lock); vc_arm(w, 0, 0, key, CLOCK_NEVER); w->blocking = 1; vc_blockers++; pthread_mutex_unlock(&vc_lock);
+  vc_check(0);
+}
+void rt_clock_wait_end(ClockWait *w) {
+  if (!w->armed) return;
+  pthread_mutex_lock(&vc_lock); vc_unlink(w); if (w->blocking) { w->blocking = 0; vc_blockers--; } pthread_mutex_unlock(&vc_lock);
+}
+int rt_clock_blocked(void) { return __atomic_load_n(&vc_blockers, __ATOMIC_ACQUIRE) != 0; }
+void rt_clock_release(const void *key) {
+  if (!__atomic_load_n(&vc_armed, __ATOMIC_ACQUIRE)) return;
+  pthread_mutex_lock(&vc_lock);
+  for (ClockWait *w = vc_waiters; w; w = w->next) if (w->key == key && !w->released) vc_uncount(w);
+  pthread_mutex_unlock(&vc_lock);
+}
+void rt_clock_host_pending(int d) {
+  if (!rt_clock_virtual()) return;
+  pthread_mutex_lock(&vc_lock); vc_pending += d; vc_epoch++; pthread_mutex_unlock(&vc_lock);
+  if (d < 0) vc_check(0);
+}
+// Sleep on a virtual clock
+void rt_clock_sleep(u64 us) {
+  if (!rt_clock_other_thread()) { rt_clock_advance(us); if (!us && rt_clock_threads()) sched_yield(); return; }
+  if (!us) { rt_clock_spun(); return; }
+  u64 wake = rt_clock_virtual_us() + us; ClockWait w = {0};
+  pthread_mutex_lock(&sleep_lock);
+  while (rt_clock_virtual_us() < wake) rt_clock_wait(&w, &sleep_lock, &sleep_cond, &sleep_cond, wake);
+  rt_clock_wait_end(&w);
+  pthread_mutex_unlock(&sleep_lock);
+}
+static void vc_thread_start(void) { if (rt_clock_virtual()) { pthread_mutex_lock(&vc_lock); vc_live++; vc_epoch++; pthread_mutex_unlock(&vc_lock); } }
+// a thread ended (or never started): if it was the frame thread, the clock goes back to the first rule
+static void vc_thread_end(int self) {
+  if (!rt_clock_virtual()) return;
+  pthread_mutex_lock(&vc_lock);
+  if (self) { vc_unlink(&vc_spin); if (vc_has_frame && pthread_equal(pthread_self(), vc_frame)) __atomic_store_n(&vc_has_frame, 0, __ATOMIC_RELEASE); }
+  vc_live--; vc_epoch++;
+  pthread_mutex_unlock(&vc_lock);
+  vc_check(0);
+}
+
 // ---- handles and waits ----
 pthread_mutex_t rt_wait_lock = PTHREAD_MUTEX_INITIALIZER;
 pthread_cond_t rt_wait_cond = PTHREAD_COND_INITIALIZER;
@@ -271,7 +431,7 @@ void rt_handle_close(u64 h) {
   if (i < 65536 && handles[i]) { Object *o = handles[i]; handles[i] = 0; if (--o->refs == 0 && o->type != OBJ_THREAD) { if (o->type == OBJ_FILE) { extern void rt_file_closed(Object *); rt_file_closed(o); } if (o->type == OBJ_MAPPING) rt_mapping_free(o); else free(o); } }
   pthread_mutex_unlock(&rt_wait_lock);
 }
-void rt_signal(void) { pthread_cond_broadcast(&rt_wait_cond); }
+void rt_signal(void) { rt_clock_release(&rt_wait_cond); pthread_cond_broadcast(&rt_wait_cond); }
 
 static int ready(Object *o, Thread *me) {
   switch (o->type) {
@@ -286,8 +446,20 @@ static void take(Object *o, Thread *me) {
   else if (o->type == OBJ_SEMAPHORE) o->count--;
   else if (o->type == OBJ_MUTEX) { o->owner = me; o->recursion++; }
 }
+// the objects a wait is satisfied by, taken: the first one's index (0 for all of them), or -1
+static int take_ready(Object *const *os, u32 n, int all, Thread *me) {
+  if (all) {
+    for (u32 i = 0; i < n; i++) if (!ready(os[i], me)) return -1;
+    for (u32 i = 0; i < n; i++) take(os[i], me);
+    return 0;
+  }
+  for (u32 i = 0; i < n; i++) if (ready(os[i], me)) { take(os[i], me); return (int)i; }
+  return -1;
+}
 // WAIT_OBJECT_0 + i, WAIT_TIMEOUT (0x102) or WAIT_FAILED
-__attribute__((weak)) int rt_wait_device(Object *const *os, u32 n);   // wasapi.c, in the bases that have it
+// A virtual clock: the wait counts as one (rt_clock_wait). After the first frame a time-out is the clock's: the
+// wait ends when the clock gets there, on any thread. Before it, the host's, as on the host's clock.
+__attribute__((weak)) u64 rt_wait_device(Object *const *os, u32 n);   // wasapi.c, in the bases that have it
 u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
   Thread *me = THREAD(c);
   Object *os[64];
@@ -297,28 +469,40 @@ u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
     os[i] = h == PSEUDO_THREAD ? me->handle : rt_handle_get(h);
     if (!os[i]) { SET_LAST_ERROR(6); return 0xFFFFFFFF; }
   }
-  struct timespec until; int timed = ms != 0xFFFFFFFF;
-  if (timed) { clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += ms / 1000; until.tv_nsec += (long)(ms % 1000) * 1000000; if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; } }
+  struct timespec until; int timed = ms != 0xFFFFFFFF, virt = rt_clock_virtual();
+  u64 wake = CLOCK_NEVER; int clock_timed = timed && ms && rt_clock_threads();
+  if (clock_timed) wake = rt_clock_virtual_us() + 1000ull * ms;
+  else if (timed) { clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += ms / 1000; until.tv_nsec += (long)(ms % 1000) * 1000000; if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; } }
+  ClockWait cw = {0};
   pthread_mutex_lock(&rt_wait_lock);
   for (;;) {
-    if (all) {
-      u32 ok = 1; for (u32 i = 0; i < n; i++) ok &= ready(os[i], me);
-      if (ok) { for (u32 i = 0; i < n; i++) take(os[i], me); pthread_mutex_unlock(&rt_wait_lock); return 0; }
-    } else {
-      for (u32 i = 0; i < n; i++) if (ready(os[i], me)) { take(os[i], me); pthread_mutex_unlock(&rt_wait_lock); return i; }
+    int got = take_ready(os, n, all, me);
+    if (got >= 0) { rt_clock_wait_end(&cw); pthread_mutex_unlock(&rt_wait_lock); return (u32)got; }
+    // a virtual clock: a wait on a sound device's event lasts until the device's next period (wasapi.c). Before the
+    // first frame, and on the frame thread, that time passes at once, as a Sleep's does; on another thread the
+    // wait ends when the clock gets there
+    u64 due = wake;
+    if (ms && rt_wait_device && virt) {
+      pthread_mutex_unlock(&rt_wait_lock); u64 us = rt_wait_device(os, n), now = rt_clock_virtual_us();
+      if (us && !rt_clock_other_thread()) { rt_clock_advance(us); pthread_mutex_lock(&rt_wait_lock); continue; }
+      pthread_mutex_lock(&rt_wait_lock);
+      if (us && now + us < due) due = now + us;
+      // a signal while the lock was let go
+      if ((got = take_ready(os, n, all, me)) >= 0) { rt_clock_wait_end(&cw); pthread_mutex_unlock(&rt_wait_lock); return (u32)got; }
     }
-    // a virtual clock: a wait on a sound device's event passes the device's time at once (wasapi.c), as Sleep does
-    if (ms && rt_wait_device && rt_clock_virtual()) {
-      pthread_mutex_unlock(&rt_wait_lock); int moved = rt_wait_device(os, n); pthread_mutex_lock(&rt_wait_lock);
-      if (moved) continue;
+    if (clock_timed && rt_clock_virtual_us() >= wake) {
+      int any = 0; for (u32 i = 0; i < n && !any; i++) any = ready(os[i], me);
+      if (!any || all) { rt_clock_wait_end(&cw); pthread_mutex_unlock(&rt_wait_lock); return 0x102; }
+      continue;
     }
-    if (timed) {
+    if (timed && !clock_timed) {
       if (ms == 0 || pthread_cond_timedwait(&rt_wait_cond, &rt_wait_lock, &until) == ETIMEDOUT) {
         // a last look after the timeout
         int any = 0; for (u32 i = 0; i < n && !any; i++) any = ready(os[i], me);
         if (!any || all) { pthread_mutex_unlock(&rt_wait_lock); return 0x102; }
       }
-    } else pthread_cond_wait(&rt_wait_cond, &rt_wait_lock);
+    } else if (virt) rt_clock_wait(&cw, &rt_wait_lock, &rt_wait_cond, &rt_wait_cond, due);
+    else pthread_cond_wait(&rt_wait_cond, &rt_wait_lock);
   }
 }
 
@@ -418,6 +602,7 @@ static void *thread_main(void *p) {
   t->handle->signaled = 1;
   rt_signal();
   pthread_mutex_unlock(&rt_wait_lock);
+  vc_thread_end(1);
   return 0;
 }
 
@@ -431,8 +616,8 @@ u64 rt_create_thread(Cpu *c, u64 stack, u64 start, u64 param, int suspended, u32
   if (tid) *tid = t->id;
   u64 h = rt_handle_new(t->handle);
   pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 1 << 20);
-  pthread_t pt;
-  if (pthread_create(&pt, &a, thread_main, s)) { rt_handle_close(h); return 0; }
+  pthread_t pt; vc_thread_start();
+  if (pthread_create(&pt, &a, thread_main, s)) { vc_thread_end(0); rt_handle_close(h); return 0; }
   pthread_detach(pt);
   return h;
 }
@@ -441,8 +626,8 @@ u64 rt_spawn_native(void (*fn)(Cpu *, void *), void *arg) {
   t->native = fn; t->native_arg = arg;
   Start *s = calloc(1, sizeof *s); s->t = t;
   pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 1 << 20);
-  pthread_t pt;
-  if (pthread_create(&pt, &a, thread_main, s)) return 0;
+  pthread_t pt; vc_thread_start();
+  if (pthread_create(&pt, &a, thread_main, s)) { vc_thread_end(0); return 0; }
   pthread_detach(pt);
   return t->id;
 }

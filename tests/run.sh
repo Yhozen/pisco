@@ -196,11 +196,15 @@
 #   rawinput tests/rawinput.sh: fixtures/rawinput (raw input as ezEngine reads it) in Node, strict, playing its
 #            session: each key and mouse event as WM_INPUT and as the legacy message, then with RIDEV_NOLEGACY and
 #            the mouse removed; what it prints fixtures/rawinput/expected.txt, twice
+#   clockthreads  tests/clockthreads.sh: fixtures/clockthreads (a thread that calls Sleep(10) in a loop, one that
+#            sleeps and signals the main thread, one that spins on Sleep(0), while the main thread presents 120
+#            frames) in Node, strict, on the virtual clock: the times it prints are the frames times 16.667 ms plus
+#            what the main thread waited and slept (fixtures/clockthreads/expected.txt), twice
 #   memory64 tests/memory64/run.sh: guest memory past 4 GiB (docs/memory.md): lifted code alone at 5 GiB, then
 #            fixtures/memory64 built as wasm64 (tools/build-app.sh WIDTH=wasm64), in Node, at 3.9 to 12 GiB touched
 #            sparsely: what it prints must be what it prints under Wine (fixtures/memory64/expected.txt). Skipped
 #            without the wasm64 C library (tools/setup-toolchain.sh wasm64). Not a default step
-# Default: build layout spec store node bench win32 ucrt wasapi rawinput dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
+# Default: build layout spec store node bench win32 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
@@ -622,7 +626,7 @@ WINSDK=${WINSDK:-$HOME/winsdk}
 SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.zip}
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
-for s in ${*:-build layout spec store node bench win32 ucrt wasapi rawinput dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog}; do case $s in
+for s in ${*:-build layout spec store node bench win32 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog}; do case $s in
   build)  step build build ;;
   layout) step layout tests/layout.sh ;;
   spec) step spec tests/spec.sh ;;
@@ -705,6 +709,7 @@ for s in ${*:-build layout spec store node bench win32 ucrt wasapi rawinput dos 
   audio)  step audio tests/audio/run.sh ;;
   wasapi) LINES_SHOWN=3 step wasapi tests/audio/wasapi.sh ;;
   rawinput) step rawinput tests/rawinput.sh ;;
+  clockthreads) step clockthreads tests/clockthreads.sh ;;
   memory64) LINES_SHOWN=8 step memory64 bash tests/memory64/run.sh ;;
   x64)    if [ -x "${MUSL:-$HOME/tools/musl-1.2.5}/bin/musl-gcc" ]; then LINES_SHOWN=14 step x64 tests/x64.sh; else echo "skip  x64: no musl (tools/setup-toolchain.sh musl)"; fi ;;
   xcl)    if [ -f out/xcltitle-game/xcl_testtitle.exe ]; then LINES_SHOWN=3 step xcl tests/gfx/xcl.sh; else echo "skip  xcl: out/xcltitle-game/xcl_testtitle.exe is not built"; fi ;;

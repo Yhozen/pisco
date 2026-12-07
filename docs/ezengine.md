@@ -970,17 +970,46 @@ into. Its picture is no reference for the post-processing; the scene under it is
 
 `sessions/start.json` waits 15 s, then player one turns, thrusts and shoots for 2.9 s, and Escape quits. Played in
 Node on the virtual clock, the whole session first ran inside the game's second frame: ezEngine presents a frame,
-then loads its world while its clock moves on reads (`rt/clock.c`, a millisecond a read after 64), more than 19 s
-of the app's time. Every key went down and up between two frames, and the game saw none. The session player
+then loads its world, and more than 19 s of the app's time passed meanwhile. Counted in a trial build, it was not
+the reads that moved the clock (31 ms in the whole session) but `Sleep`: Tracy's own thread (TracyClient.dll)
+calls `Sleep(10)` and `Sleep(20)` in a loop, and each sleep moved the clock at once, as fast as the host ran the
+loop (below, [the clock and threads](#the-clock-and-threads-ez3)). Every key went down and up between two frames,
+and the game saw none. The session player
 (`rt/input.c`) now begins a step that was due more than a second before the frame that reaches it at that frame
 ([sessions.md](spec/sessions.md#time)); frames that come regularly never meet the rule, and `tests/run.sh rawinput`
 prints what it printed.
 
 Now, in Node (no GPU), the `start` shot falls on frame 2 and `shooting` on frame 6, on two runs; Escape ends the
 game, which unloads its plugins and exits. The two runs' logs differ in one line's place (a worker thread's
-message). A frame of the game is about 0.6 s of its own time on this clock, as it reads it so often; Wine's run had
-about 60 frames a second, so the session is played in coarser steps than Wine's. Its pictures in Chrome, and LF4's
+message). A frame of the game was about 0.6 s of its own time on this clock, for the same sleeps; Wine's run had
+about 60 frames a second, so the session was played in coarser steps than Wine's. Its pictures in Chrome, and LF4's
 effect on them (the same ezFoundation), are next.
+
+## The clock and threads (EZ3)
+
+Asteroids played `start.json` (a 15 s wait, 2.9 s of keys, Escape) in 6 frames, in Node and in Chrome: the `start`
+shot at frame 2, `shooting` at frame 6. Under Wine the same session is about 60 frames a second. In Chrome the
+frame-2 picture still showed the engine's loading placeholders, and two runs differed. Counted in a trial build:
+during the session `Sleep` was called 4,194,304 times and moved the clock 34,270 s; reads of the clock moved it
+31 ms. The sleeps were `Sleep(10)` and `Sleep(20)` in a loop from TracyClient.dll (return address RVA 0x5d92, Tracy's
+own thread) and `Sleep(0)` from ezFoundation.dll (RVAs 0x3b5967, 0x3b5a15). A thread that sleeps in a loop made the
+app's time run as fast as the host ran that loop.
+
+The rule now ([sessions.md](spec/sessions.md#time), `rt/process.c`): the thread that presents frames is the frame
+thread. Until the first frame nothing changes. After it, only the frame thread's sleeps (and its reads, 64 in a
+row) move the clock; another thread's `Sleep` waits until the clock gets to its time, and `Sleep(0)` only yields.
+Waits with a time-out end on the clock's time, on any thread; WASAPI's event is a sleep to the stream's next period.
+Every thread that waits or blocks is counted; when all of them are, the clock moves to the earliest wake time, so a
+frame thread that waits for a sleeping thread (a join at exit, an event another thread sets after a sleep) goes on.
+A thread that only spins (64 `Sleep(0)` or reads since the clock last moved) counts as waiting. If the frame thread
+waits and nothing changes for a second of the host's time, the clock moves on anyway, and the log says so.
+
+`fixtures/clockthreads` (`tests/run.sh clockthreads`) has the three kinds of thread: one calls `Sleep(10)` in a loop,
+one waits 500 ms on an event nobody sets, sleeps 250 ms and signals the main thread, one spins on `Sleep(0)`, while
+the main thread presents 120 frames, waits for the second thread twice, sleeps 100 ms and waits 40 ms. Before, the
+first wait for the second thread printed 46,386,613 ms on one run and 47,564,193 ms on the next; now every time it
+prints is the frames times 16.667 ms plus what the main thread waited and slept (frame 120: 3,640.040 ms), the same on
+every run, also with 16 runs at once on 4 cores. Asteroids' session is to be played again with this rule.
 
 ## Indirect draws and the renderer's calls (DX4)
 
