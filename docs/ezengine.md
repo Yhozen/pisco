@@ -1312,6 +1312,36 @@ darker, its sky is pink and the weapon is still the outline the engine draws whi
 clouds and the weapon. They are not compared pixel by pixel yet, and Wine's was taken while the scene was still
 loading.
 
+### Threads that did not sleep
+
+A Chrome trace of the run on the M1 (the host's clock, seconds 45 to 57) had three threads busy that should have
+been waiting: the mixer's (a loop that mixes, then sleeps 5 ms) and two of the app's, in `Sleep`. None showed lifted
+code: their time was the page's `poll_oneoff`, its clock and the wrapper that turns a wasm64 import's arguments into
+numbers. Counted in the page, each called `poll_oneoff` 7.5 to 12 million times in 43 s, every time with a time of 0.
+
+The cause is in the wasm64 C library we build ([memory.md](memory.md)): its `poll_oneoff` still cut its pointers to
+32 bits. With the high heap a thread's stack is above 4 GiB, so the host read the sleep's time from the address less
+4 GiB (zeros), did not wait, and wrote its count of events there, a word of zeros below 4 GiB, where the guest's
+memory is. The main thread's stack is below 4 GiB, so its sleeps were right, and so were all of a build without the
+high heap. `fixtures/wasapi` built as ezEngine's images are shows it in Node too: 1.28 million calls in one run, 2
+with the library fixed.
+
+With the fixed library (the image linked again, 13 s):
+
+| | before | after |
+|---|---|---|
+| frames a second up to `main` | 34.3 | 36.4, 36.1 |
+| frames a second up to `walked` | 47.6 | 48.3, 47.9 |
+| the three threads, in a trace | busy | 99 % waiting in `poll_oneoff` |
+| the page's thread: the browser's own code | 57.7 % | 17.8 % |
+| the page's thread: idle | 15.4 % | 21.4 % |
+| the app's thread: `rt_call` | 25.5 % | 8.7 % |
+
+(The traced runs themselves: 28.0 and 44.2 frames a second before, 34.9 and 42.5 after.) Few frames gained, three
+cores given back. What the frame waits for now is the GPU process: its main thread is busy 83 % of the trace
+(9,940 ms of 11,900), while the page's thread is in `writeBuffer` 17 % and making bind groups 13 %. Whether the
+zeros written below 4 GiB caused a fault we saw (the `calloc` one above) is not known.
+
 ### Asteroids on the virtual clock, in Chrome
 
 `SW_CLOCK=16667`, twice: `start` at frame 2 and `shooting` at frame 6 both times, as in Node. The pictures are not
@@ -1439,8 +1469,14 @@ The branch was merged with `main` after its speed work (pull requests 196 and 19
   40 s as lifted before the merge (16 MB of C), 386 s after (20 MB), and 394 s with `main`'s higher limits for
   clang's memory analysis, so they are not it either. What is left is the C itself: every flag helper inlined, and
   guest memory as an object of its own, which lets clang keep the registers out of the `Cpu` across guest stores.
-  That is what made Stockfish faster; on ezEngine's code clang pays for it. Not looked into further: which pass,
-  and whether ezEngine gains at run time what its build loses.
+  That is what made Stockfish faster; on ezEngine's code clang pays for it.
+- **Which pass.** `-ftime-report` on that one file: `GVNPass` is 357 s of 392 s (91 %). Tried on the same file, on
+  the M1: its memory dependence bounded (`-memdep-block-number-limit=20`: 388 s; `=50` with
+  `-memdep-block-scan-limit=50`: 389 s), so the limits are not what it spends; `-enable-load-pre=false`: 190 s;
+  `-enable-gvn-memdep=false`: 37 s, the time before the merge, and an object of 6,662,919 bytes for 6,668,926. So
+  the time is GVN's search for the store a load depends on, and without it the code is the same size. Not changed
+  yet: what Stockfish's `bench` loses without it is being measured first (it is `main`'s yardstick), and whether
+  ezEngine gains at run time what its build loses is not measured.
 
 ## Progress
 
