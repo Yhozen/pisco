@@ -172,7 +172,12 @@ end's output is byte-identical on main; AArch64's differs a little through the r
 speed (CoreMark 18,359 vs 19,142, Doom 1,304 vs 1,277 fps). Main's techniques were already there in those
 two front ends' own form: registers are C locals, NZCV four locals, guest memory one array of its own
 (`G + (u32)a`, what `rt_gm_base`/`rt_mem0` give the x86 code); the AGAIN valve has an opt-in counterpart
-(`RV2C_BUDGET=1`). The rows below were measured on our branch before the merge.
+(`RV2C_BUDGET=1`; tried, it was slower here, 10.0k vs 15.2–16.2k it/s, and broke Doom, so it stays off).
+The x86-64 Doom is lifted with `LIFTER_AGAIN=0` (df8f87f): in the guest, interleaved, 1,557 vs 1,501 fps
+median, ahead in 7 of 7 rounds in both orders; CoreMark showed no difference and keeps AGAIN. The page's
+six Dooms in the guest after that (20:46 Dec 7): AOT x86-64 1,587 / AArch64 1,203 / RV64 1,264 fps, kwemu
+JIT 240 / 406 / 375 fps, all 7156 frames / 3ac75f8d. The rows below were measured on our branch before the
+merge.
 
 pisco's lifter and runtime (each change on its own commit, measured):
 
