@@ -15,6 +15,8 @@ const timings: Record<string, number | string> = { "script start (since navigati
 (window as any).__timings = timings;
 const MEM = 256;
 const CMDLINE = "console=hvc0 rdinit=/init";
+// /dev/fb0: three 320x200 slots side by side (doom3), and a row under them for each copy's frame counter.
+const DISPLAY = { width: 960, height: 208 };
 const ISAS = ["x86_64", "aarch64", "riscv64"] as const;
 const ENGINE: Record<string, string> = { x86_64: "kwemu x86-64 + JIT", aarch64: "kwemu A64 + JIT", riscv64: "kwemu RV64 + JIT", "x86_64-aot": "pisco AOT wasm, via kwwasi" };
 
@@ -82,7 +84,7 @@ async function restore() {
 	const snap = decodeSnapshot(snapBytes);
 	const rd = performance.now();
 	mark("decode snapshot", rd - rs);
-	const k = await createKernel({ kernel: mod, restore: snap, memoryMiB: MEM, vsock: true, jit: JIT });
+	const k = await createKernel({ kernel: mod, restore: snap, memoryMiB: MEM, vsock: true, display: DISPLAY, jit: JIT });
 	mark("createKernel (restore)", performance.now() - rd);
 	await attach(k);
 	text = "";
@@ -101,7 +103,7 @@ async function cold() {
 		return b;
 	})()]);
 	const bs = performance.now();
-	const k = await createKernel({ kernel: mod, initrd, cmdline: CMDLINE, memoryMiB: MEM, vsock: true, jit: JIT });
+	const k = await createKernel({ kernel: mod, initrd, cmdline: CMDLINE, memoryMiB: MEM, vsock: true, display: DISPLAY, jit: JIT });
 	await attach(k);
 	const tp = await waitFor(PROMPT);
 	mark("boot start → shell prompt (cold)", tp - bs, true);
@@ -172,6 +174,92 @@ async function bench() {
 	timings["bench done"] = performance.now();
 	lock(false);
 }
+// --- Doom on three ISAs at once -------------------------------------------------------------
+// The guest's doom3 runs doomgeneric for x86_64, aarch64 and riscv64, ISA n drawing 320x200 at
+// x = 320n of /dev/fb0 and counting its frames in row 200 (a u32 at x = 320n). The page paints the
+// three slots and turns each counter into that process's own frame rate.
+const slots = [...document.querySelectorAll<HTMLCanvasElement>(".slot canvas")].map((c) => c.getContext("2d")!);
+const fpsEls = [...document.querySelectorAll<HTMLElement>(".slot .fps")];
+let wadMounted: Promise<void> | undefined;
+function mountWad() {
+	return (wadMounted ??= (async () => {
+		const a = performance.now();
+		const wad = new Uint8Array(await (await fetch("freedoom1.wad")).arrayBuffer());
+		await vm!.mount("/wad", { "freedoom1.wad": wad }, { readOnly: true });
+		timings[`freedoom1.wad fetch + mount (${(wad.byteLength / 1048576).toFixed(1)} MiB)`] = performance.now() - a;
+	})());
+}
+let painting = false;
+const counters = [0, 0, 0], lastCount = [-1, -1, -1];
+let lastT = 0;
+function paint() {
+	if (!painting) return;
+	requestAnimationFrame(paint);
+	const f = vm?.frame();
+	if (!f || f.width < 960 || f.height < 201) return;
+	for (let i = 0; i < 3; i++) {
+		const img = new ImageData(320, 200);
+		for (let y = 0; y < 200; y++) img.data.set(f.data.subarray((y * f.width + i * 320) * 4, (y * f.width + i * 320 + 320) * 4), y * 1280);
+		slots[i].putImageData(img, 0, 0);
+		const o = (200 * f.width + i * 320) * 4; // readRGBA: R = bits 16-23, G = 8-15, B = 0-7 (bits 24-31 are lost)
+		counters[i] = (f.data[o] << 16) | (f.data[o + 1] << 8) | f.data[o + 2];
+	}
+	const now = performance.now();
+	if (now - lastT >= 1000) {
+		for (let i = 0; i < 3; i++) {
+			if (lastCount[i] >= 0 && counters[i] >= lastCount[i]) {
+				const fps = ((counters[i] - lastCount[i]) * 1000) / (now - lastT);
+				fpsEls[i].textContent = counters[i] ? `${fps.toFixed(0)} fps` : "–";
+				(timings as any)[`doom fps ${ISAS[i]}`] = Number(fps.toFixed(1));
+			}
+			lastCount[i] = counters[i];
+		}
+		lastT = now;
+	}
+}
+function startPaint() {
+	document.getElementById("doomwrap")!.hidden = false;
+	fit.fit(); vm!.resize(term.cols, term.rows);
+	lastCount.fill(-1); lastT = 0;
+	if (!painting) { painting = true; requestAnimationFrame(paint); }
+}
+const doomBody = document.querySelector("#doomtab tbody")!;
+function doomRows(out: string, how: string) {
+	for (const m of out.matchAll(/(x86_64|aarch64|riscv64): timed (\d+) gametics in (\d+) realtics \(([\d.]+) fps\)/g)) {
+		const tr = document.createElement("tr");
+		tr.innerHTML = `<td class="${m[1]}">${m[1]} ${how}</td><td>${Number(m[4]).toFixed(1)}</td>`;
+		doomBody.appendChild(tr);
+		timings[`doom timedemo ${m[1]} ${how} fps`] = Number(m[4]);
+	}
+}
+let doomRunning = false;
+async function doom(seconds = 0) {
+	if (busy || !vm) return;
+	lock(true);
+	await mountWad();
+	if (doomRunning) { await type("kill %1; wait", true); doomRunning = false; }
+	startPaint();
+	await sleep(400); // the shell redraws its line for the new terminal size first
+	await narrate("Doom, built from the same C source for x86-64, AArch64 and RISC-V 64: three processes, one kernel");
+	await type("doom3 &");
+	doomRunning = true;
+	if (seconds) { await sleep(seconds * 1000); await type("kill %1; wait"); doomRunning = false; }
+	lock(false);
+}
+async function race() {
+	if (busy || !vm) return;
+	lock(true);
+	await mountWad();
+	if (doomRunning) { await type("kill %1; wait", true); doomRunning = false; }
+	startPaint();
+	await sleep(400); // the shell redraws its line for the new terminal size first
+	await narrate("the same 7117-tic demo, flat out, all three ISAs at once on one emulated CPU");
+	doomRows(await type("doom3 -- -timedemo demo1"), "(3 at once)");
+	timings["race done"] = performance.now();
+	lock(false);
+}
+document.getElementById("doom")!.onclick = () => doom();
+document.getElementById("race")!.onclick = race;
 document.getElementById("demo")!.onclick = demo;
 document.getElementById("bench")!.onclick = bench;
 document.getElementById("cold")!.onclick = () => { location.search = "?cold=1"; };
@@ -207,4 +295,6 @@ term.focus();
 const auto = params.get("auto");
 if (auto === "demo") await demo();
 if (auto === "bench") await bench();
+if (auto === "doom") await doom(Number(params.get("secs") ?? 0));
+if (auto === "race") await race();
 if (auto) timings.autoDone = "yes";

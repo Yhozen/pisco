@@ -5,7 +5,7 @@
 # SDK from a source checkout (esbuild), xterm.js, and copies of the kernel,
 # the initramfs and the snapshot.
 #   SITE=dir UNKERNEL=checkout NODE_MODULES=dir (esbuild, @xterm/*) \
-#   KERNEL=vmlinux32.wasm INITRD=file.cpio SNAP=file.snap RESULTS=results.json web/build.sh
+#   KERNEL=vmlinux32.wasm INITRD=file.cpio SNAP=file.snap RESULTS=results.json [WAD=freedoom1.wad] web/build.sh
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 : "${SITE:?}" "${UNKERNEL:?}" "${NODE_MODULES:?}" "${KERNEL:?}" "${INITRD:?}" "${SNAP:?}"
@@ -26,4 +26,6 @@ cp "$INITRD" "$SITE/initrd.cpio"
 cp "$SNAP" "$SITE/multiisa.snap"
 gzip -6 -n -c "$SNAP" > "$SITE/multiisa.snap.gz"
 [ -z "${RESULTS:-}" ] || cp "$RESULTS" "$SITE/results.json"
+# Freedoom (BSD-3-Clause), mounted in the guest at /wad by the page for doom3.
+[ -z "${WAD:-}" ] || cp "$WAD" "$SITE/freedoom1.wad"
 ls -la "$SITE"
