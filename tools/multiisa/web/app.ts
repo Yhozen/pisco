@@ -9,6 +9,8 @@ import { FitAddon } from "@xterm/addon-fit";
 
 const t0 = performance.now(); // ms since navigation start
 const params = new URLSearchParams(location.search);
+// ?jit=0: kwemu interprets only (for comparing the JIT and pisco's AOT build).
+const JIT = params.get("jit") !== "0";
 const timings: Record<string, number | string> = { "script start (since navigation)": t0 };
 (window as any).__timings = timings;
 const MEM = 256;
@@ -80,7 +82,7 @@ async function restore() {
 	const snap = decodeSnapshot(snapBytes);
 	const rd = performance.now();
 	mark("decode snapshot", rd - rs);
-	const k = await createKernel({ kernel: mod, restore: snap, memoryMiB: MEM, vsock: true });
+	const k = await createKernel({ kernel: mod, restore: snap, memoryMiB: MEM, vsock: true, jit: JIT });
 	mark("createKernel (restore)", performance.now() - rd);
 	await attach(k);
 	text = "";
@@ -99,7 +101,7 @@ async function cold() {
 		return b;
 	})()]);
 	const bs = performance.now();
-	const k = await createKernel({ kernel: mod, initrd, cmdline: CMDLINE, memoryMiB: MEM, vsock: true });
+	const k = await createKernel({ kernel: mod, initrd, cmdline: CMDLINE, memoryMiB: MEM, vsock: true, jit: JIT });
 	await attach(k);
 	const tp = await waitFor(PROMPT);
 	mark("boot start → shell prompt (cold)", tp - bs, true);
@@ -126,7 +128,7 @@ function benchRows(out: string) {
 		const tr = document.createElement("tr");
 		const frac = nativeIps ? Number(ips) / nativeIps : 0;
 		const rel = nativeIps ? `${(100 * frac).toFixed(1)} %<div class="bar ${isa.replace("-aot", "")}" style="width:${Math.min(100, 100 * frac).toFixed(1)}%"></div>` : "";
-		tr.innerHTML = `<td class="${isa.replace("-aot", "")}">${isa}</td><td>${ENGINE[isa] ?? ""}</td><td>${Number(ips).toFixed(0)}</td><td class="rel">${rel}</td>`;
+		tr.innerHTML = `<td class="${isa.replace("-aot", "")}">${isa}</td><td>${JIT || isa.endsWith("-aot") ? ENGINE[isa] ?? "" : (ENGINE[isa] ?? "").replace(" + JIT", ", interpreter only")}</td><td>${Number(ips).toFixed(0)}</td><td class="rel">${rel}</td>`;
 		tr.title = `${it} iterations in ${secs} s, ${crc}`;
 		benchBody.appendChild(tr);
 		timings[`coremark ${isa} it/s (${it} it, ${secs} s, ${crc.trim()})`] = Number(ips);

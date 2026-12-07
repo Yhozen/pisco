@@ -1,0 +1,181 @@
+From c7b2715cc708a4306c1e0799e07feb2c65ad895b Mon Sep 17 00:00:00 2001
+From: Gabriel Perez <gabriel@garox.org>
+Date: Sun, 6 Dec 2026 21:31:59 -0300
+Subject: [PATCH 6/6] kwemu: riscv64 JIT calls exec.jitOp for the ops it does
+ not translate
+
+Where the host offers the kernel's function table (cap_table), an op
+without an inline translation (FP, MULH*, B/K, generic, straddle) no
+longer ends the compiled pass: the module writes its registers back,
+calls exec.jitOp with the op's two words (never a host address) and
+loads them again; a fault, trap or counter read hands the op back, a
+store into decoded code or FENCE.I ends the block after it, a jump
+leaves with its pc.
+
+The riscv64 self-checks still pass with 0 failures; CoreMark riscv64
+3000 iterations: 3168 it/s (Node 24).
+---
+ src/rv64/exec.zig | 37 ++++++++++++++++++++++
+ src/rv64/jit.zig  | 81 +++++++++++++++++++++++++++++++++++++++++++++--
+ 2 files changed, 116 insertions(+), 2 deletions(-)
+
+diff --git a/src/rv64/exec.zig b/src/rv64/exec.zig
+index 4e24af4..cef6034 100644
+--- a/src/rv64/exec.zig
++++ b/src/rv64/exec.zig
+@@ -1125,6 +1125,43 @@ pub inline fn doOp(comptime h: H, w: u64, o: [*]const Op, x: [*]u64, cpu: *Cpu,
+     }
+ }
+ 
++/// Run one op for compiled code (src/rv64/jit.zig, through the kernel's
++/// function table): an op the JIT does not translate, given by its first
++/// word `w` (h, rd, rs1, rs2, raw) and its imm, never a branch. Registers
++/// are in memory (`x`, regs.x). Returns 0: retired, go on; 1: not
++/// executed (a fault, a trap, a counter read): hand it back, the
++/// interpreter runs it again and raises what it raises; 2: retired, and
++/// the block must end after it (it stored into decoded code, FENCE.I);
++/// 3: retired and jumped (pc in x[32]).
++pub fn jitOp(x: u64, cpu: u64, w: u64, imm: u64) callconv(.c) u64 {
++    const cp: *Cpu = @ptrFromInt(@as(usize, @intCast(cpu)));
++    const xs: [*]u64 = @ptrFromInt(@as(usize, @intCast(x)));
++    const o = [1]Op{.{
++        .h = @enumFromInt(@as(u8, @truncate(w))),
++        .rd = @truncate(w >> 8),
++        .rs1 = @truncate(w >> 16),
++        .rs2 = @truncate(w >> 24),
++        .raw = @truncate(w >> 32),
++        .imm = imm,
++    }};
++    @setEvalBranchQuota(5000);
++    const r = switch (o[0].h) {
++        inline else => |h| doOp(h, w, &o, xs, cp, 0),
++    };
++    return switch (r) {
++        .cont => 0,
++        .stop => blk: {
++            cp.finishSmc();
++            break :blk 2;
++        },
++        .jumped => blk: {
++            cp.finishSmc();
++            break :blk 3;
++        },
++        else => 1,
++    };
++}
++
+ // ---- dispatchers ---------------------------------------------------------------------
+ 
+ pub const Exit = struct { next: Next, op: [*]const Op };
+diff --git a/src/rv64/jit.zig b/src/rv64/jit.zig
+index b629d7c..37c7ed0 100644
+--- a/src/rv64/jit.zig
++++ b/src/rv64/jit.zig
+@@ -8,7 +8,9 @@
+ //! are handed back), integer loads and stores (data-TLB fast path inline,
+ //! a miss hands the op back before it runs, as on A64), every branch kind
+ //! (side exits, conditional terminators, followed and plain JAL, JALR,
+-//! goto). Everything else (FP, generic, straddle) is handed back to the
++//! goto). Everything else (FP, MULH*, B/K, generic, straddle) becomes a
++//! call of exec.jitOp through the kernel's function table where the host
++//! offers it (jitcore.zig, cap_table), else it is handed back to the
+ //! interpreter (run.zig), which finishes the pass.
+ //!
+ //! Block keys carry kwemu.rv64_key (bit 62) and so does every pc the
+@@ -88,6 +90,18 @@ fn set(e: *Emit, r: u8) void {
+ // ---- what is translated -----------------------------------------------------------
+ 
+ pub fn supported(o: Op) bool {
++    return native(o) or (jc.table_ok and !branchKind(o.h));
++}
++
++fn branchKind(h: H) bool {
++    return switch (h) {
++        .beq_x, .bne_x, .blt_x, .bge_x, .bltu_x, .bgeu_x, .jal_c, .beq, .bne, .blt, .bge, .bltu, .bgeu, .jal, .jalr, .goto => true,
++        else => false,
++    };
++}
++
++/// Translated inline (else a call of exec.jitOp).
++fn native(o: Op) bool {
+     return switch (o.h) {
+         .addi, .addiw, .andi, .ori, .xori, .slti, .sltiu, .slli, .srli, .srai, .slliw, .srliw, .sraiw, .li, .nop => true,
+         .add, .sub, .and_, .or_, .xor_, .sll, .srl, .sra, .slt, .sltu, .addw, .subw, .sllw, .srlw, .sraw => true,
+@@ -418,10 +432,73 @@ pub fn emitOp(e: *Emit, o: Op, k: usize, pc: u64, b: *const Block, self_loop: bo
+             e.k64(jc.code_done);
+             e.set(l_code);
+         },
+-        else => e.handBack(k, pc),
++        else => callOp(e, o, k, pc, b),
+     }
+ }
+ 
++/// The first 8 bytes of an op (exec.zig, `word`).
++fn word(o: Op) u64 {
++    return @as(u64, @intFromEnum(o.h)) | (@as(u64, o.rd) << 8) | (@as(u64, o.rs1) << 16) | (@as(u64, o.rs2) << 24) | (@as(u64, o.raw) << 32);
++}
++
++/// An op without a translation: exec.jitOp runs it on the registers in
++/// memory (written back before the call, loaded again after it).
++fn callOp(e: *Emit, o: Op, k: usize, pc: u64, b: *const Block) void {
++    if (!e.table) return e.handBack(k, pc);
++    const u = e.use.?.*;
++    epilogue(e, u);
++    e.get(jc.l_x);
++    e.get(jc.l_cpu);
++    e.k64(word(o));
++    e.k64(o.imm);
++    e.callTable(@intFromPtr(&exec.jitOp));
++    e.set(l_t);
++    prologue(e, u);
++    e.get(l_t);
++    e.op(W.i64_eqz);
++    e.op(W.i32_eqz);
++    e.open(W.@"if", W.void_t);
++    // 1: not executed
++    e.get(l_t);
++    e.k64(1);
++    e.op(W.i64_eq);
++    e.open(W.@"if", W.void_t);
++    e.handBack(k, pc);
++    e.close();
++    e.forgetChecks();
++    // 2: retired, the block ends after it
++    e.get(l_t);
++    e.k64(2);
++    e.op(W.i64_eq);
++    e.open(W.@"if", W.void_t);
++    const next = nextPc(o, pc);
++    if (e.rg) |rg| e.regionSide(rg, next, k, b) else {
++        e.exit(next, jc.code_side + k);
++        e.brExit();
++    }
++    e.close();
++    // 3: retired and jumped: leave with its pc
++    if (e.rg != null) {
++        const refund = b.ninsn - (k + 1);
++        if (refund > 0) {
++            e.get(jc.l_jl);
++            e.k64(refund);
++            e.op(W.i64_add);
++            e.set(jc.l_jl);
++        }
++    }
++    e.get(jc.l_x);
++    e.addr();
++    e.mem(W.i64_load, 3, 32 * 8);
++    e.k64(tag);
++    e.op(W.i64_or);
++    e.set(l_npc);
++    e.k64(if (e.rg != null) jc.code_done_side else jc.code_side + k);
++    e.set(l_code);
++    e.brExit();
++    e.close();
++}
++
+ // ---- the core's other hooks ----------------------------------------------------------
+ 
+ pub fn ops(cpu: *Cpu, b: *const Block) []const Op {
+-- 
+2.47.3
+
