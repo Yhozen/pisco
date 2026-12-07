@@ -101,6 +101,30 @@ async function restore() {
 	timings["Enter → prompt (ms)"] = tp - tw;
 	mark("restore start → shell prompt", tp - rs, true);
 	mark("page load → shell prompt", tp, true);
+	const again = Number(params.get("again") ?? 0);
+	if (again > 0) await warmRestores(mod, snapBytes, again);
+}
+
+// ?again=N: N more restores of the same snapshot in this tab, each to its shell prompt, then stopped
+// (the kernel module already compiled, its functions already compiled by V8 on first use): what a restore
+// costs once the page is warm, beside the first restore above, which compiles as it goes.
+async function warmRestores(mod: WebAssembly.Module, snapBytes: Uint8Array, n: number) {
+	const runs: number[] = [];
+	for (let i = 0; i < n; i++) {
+		await sleep(300);
+		const rs = performance.now();
+		const k = await createKernel({ kernel: mod, restore: decodeSnapshot(snapBytes, { forRestore: true }), memoryMiB: MEM, vsock: true, display: DISPLAY, jit: JIT });
+		let out = "";
+		const prompt = new Promise<number>((resolve) => k.onOutput((b) => { out += new TextDecoder().decode(b); if (PROMPT.test(out)) resolve(performance.now()); }));
+		k.write("\r");
+		const tp = await prompt;
+		runs.push(tp - rs);
+		timings[`warm restore ${i + 1}: restore start → shell prompt (ms)`] = tp - rs;
+		await k.stop();
+	}
+	const sorted = [...runs].sort((a, b) => a - b);
+	mark(`restore again, warm tab (median of ${n})`, sorted[n >> 1], true);
+	timings[`warm restore min (ms)`] = sorted[0];
 }
 
 async function cold() {

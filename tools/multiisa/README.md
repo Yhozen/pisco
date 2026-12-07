@@ -151,6 +151,9 @@ Start-up, `web/timings.mjs`, 7 fresh headless Chrome launches per mode against t
 | **snapshot restore, 02:40, Doom's programs out of the snapshot (22.6 MiB)** | **40.4 / 45.4 / 63.7** | **275.3 / 323.9 / 339.9** |
 | gzipped snapshot, 02:40 (4.6 MiB on the wire) | 41.8 / 45.1 / 48.8 | 332.8 / 340.6 / 414.2 |
 | cold boot, 02:40 (initramfs 5.7 MiB) | 204.1 / 206.7 / 209.3 | 423.1 / 447.2 / 474.7 |
+| snapshot restore, 02:48 (box busier: load average 1.6) | 50.5 / 55.9 / 69.8 | 322.4 / 346.3 / 410.5 |
+| **warm restore, 02:48: 5 more restores in each of those 7 tabs (35)** | **22.5 / 30.0 / 43.8** | – |
+| cold boot, 02:48 | 216.3 / 238.7 / 254.8 | 465.5 / 494.9 / 559.9 |
 
 Two restore fixes (same host, median restore start → prompt 76.5 → 62.0 → 48.9 ms): unkernel patch 0007,
 `decodeSnapshot(bytes, { forRestore: true })`, copies each 64 KiB chunk once, from the encoded snapshot
@@ -168,7 +171,13 @@ links to `/wad/doom-*` and the page fetches the programs with Freedoom when Doom
 them read-only at `/wad` (a MemoryFs with mode 755; ~150 ms for 34 MiB on localhost; forks get the same
 mount). Restore → prompt went 48.9 → 45.4 ms median; page load → prompt did not move beyond the noise.
 
-(media/timings-final.md is the 02:40 run; media/prev-0231/ the 02:31 one, media/prev-0120/ the 01:2x one.)
+A warm restore (`?again=N`, done by `timings.mjs`) is a new machine restored from the same snapshot in a
+tab that already restored one: the kernel module is compiled and V8 has compiled the kernel functions the
+first restore used (V8 compiles wasm functions lazily, on first call: with `--no-wasm-lazy-compilation` the
+first restore's Enter → prompt fell from ~14 to ~6 ms, but compiling everything up front costs ~70 ms more).
+Each one is stopped once its prompt shows.
+
+(media/timings-final.md is the 02:48 run; media/prev-0240/, prev-0231/ and prev-0120/ the earlier ones.)
 
 Fork of the running machine with five Dooms in it: snapshot 55–77 ms, each copy resumed in a new kernel
 worker in 196–334 ms (film run 02:44: 77.3 ms, 218 / 196 ms; fork run 02:39: 55.1 ms, 206 / 233 ms).
@@ -273,14 +282,15 @@ a sum over 1..200000: riscv64 1.0 ms, aarch64 27.1 ms, x86_64 615.7 ms.
 
 | | ClairLabs video | this demo |
 |---|---|---|
-| start | "Boot: 28.7 ms" (what it spans is not shown) | snapshot restore → shell prompt 40–64 ms (median 45.4), page load → prompt 275–340 ms, cold boot → prompt 204–209 ms (all measured, 7 runs) |
+| start | "Boot: 28.7 ms" (what it spans is not shown) | snapshot restore → shell prompt 40–64 ms (median 45.4; 50–70 on a busier box), a further restore in the same tab 22.5–43.8 ms (median 30.0, 35 runs), page load → prompt 275–340 ms, cold boot → prompt 204–255 ms (all measured) |
 | ISAs in one kernel | riscv64, aarch64, x86_64 | x86_64, aarch64, riscv64, each with interpreter + JIT; plus x86_64 (pisco) and riscv64 (rv2c) translated ahead of time to wasm |
 | sum(1..200000) loop | riscv64 1.0 ms, aarch64 27.1 ms, x86_64 615.7 ms (their program and compiler flags are not shown) | `isa sum` (guest/isa.c: a plain loop, -O2, kept from being folded), Chrome, 02:43: riscv64 1.01 ms, aarch64 10.7 ms, x86_64 9.5 ms on the first run (JIT compile included); 0.12 / 0.11 / 0.31 ms on the second (JIT cache). Node, interpreter only (jit: false): 1.7 / 2.2 / 5.7–6.3 ms. Native x86_64 on this host: 0.05 ms |
 | speed across ISAs | x86_64 ~600x slower than riscv64 on a small loop | CoreMark JIT 1.8–4.0k it/s on all three; AOT 15.6–19k it/s (52–64 % of native) |
 | programs | small test programs | busybox, file, CoreMark, Doom on five engines at once, cross-ISA pipes and files |
 | more | – | fork of the running machine into two more kernels (snapshot 55–77 ms) with all five Dooms going on; differential checks (CRCs, Doom's last-picture hash) against native and qemu-user |
 
-Where the video is ahead: its boot number is lower than our restore and much lower than our cold boot
+Where the video is ahead: its boot number is lower than our first restore (our warm restore, median 30.0
+ms and best 22.5, is in the same range as its 28.7) and much lower than our cold boot
 (a restore here spends ~25 ms instantiating the kernel and copying its 22.6 MiB, then ~10 ms from Enter to
 the prompt in Chrome), and it is one wasm kernel image with its CPUs inside, while here the AOT
 programs run as separate wasm modules beside the guest.

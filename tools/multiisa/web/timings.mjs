@@ -2,7 +2,9 @@
 // Copyright (C) 2026 Gabriel Perez <gabriel@garox.org>
 // Repeatable start-up timings of the demo page: N fresh headless Chrome
 // launches per mode (snapshot restore, gzipped snapshot, cold boot), each
-// loading the page once, reading window.__timings, closing. Prints
+// loading the page once, reading window.__timings, closing. The snapshot mode
+// also restores 5 more machines in the same tab once the first is up (?again=5):
+// the warm restore, kernel code already compiled. Prints
 // min / median / max per measure and writes every run to <out>.json.
 //   NODE_MODULES=dir node timings.mjs <base-url> <out-prefix> [runs=5] [--chrome PATH]
 import { createRequire } from "node:module";
@@ -16,7 +18,7 @@ const runs = Number(args[2] && !args[2].startsWith("--") ? args[2] : 5);
 const ci = args.indexOf("--chrome");
 const executablePath = ci >= 0 ? args[ci + 1] : "/usr/bin/google-chrome";
 const modes = [
-	["restore (snapshot)", ""],
+	["restore (snapshot)", "?again=5"],
 	["restore (gzipped snapshot)", "?snap=gz"],
 	["cold boot", "?cold=1"],
 ];
@@ -27,7 +29,8 @@ for (const [name, q] of modes) {
 		const browser = await chromium.launch({ executablePath, headless: true, args: ["--no-sandbox"] });
 		const page = await (await browser.newContext({ viewport: { width: 1600, height: 900 } })).newPage();
 		await page.goto(base + q);
-		await page.waitForFunction(() => window.__timings?.ready || window.__timings?.error, null, { timeout: 120000 });
+		await page.waitForFunction((again) => window.__timings?.error || (window.__timings?.ready
+			&& (!again || Object.keys(window.__timings).some((k) => k.startsWith("restore again")))), q.includes("again"), { timeout: 120000 });
 		rows.push(await page.evaluate(() => window.__timings));
 		if (i === 0) all.userAgent = await page.evaluate(() => navigator.userAgent);
 		await browser.close();
