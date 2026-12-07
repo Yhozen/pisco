@@ -288,6 +288,31 @@ IMP(d3d11, Device_CheckFeatureSupport) {
   RET(S_OK);
 }
 IMP(d3d11, Device_CheckCounterInfo) { if (ARG(1)) memset((void *)GP(ARG(1)), 0, 12); }
+// no counters (CheckCounterInfo says none of the device's own): CheckCounter's description is not one, CreateCounter's
+// counter is not supported
+IMP(d3d11, Device_CheckCounter) { RET(E_INVALIDARG); }
+IMP(d3d11, Device_CreateCounter) { if (ARG(2)) M64(ARG(2)) = 0; RET(0x887A0004u); } // DXGI_ERROR_UNSUPPORTED
+// (event, &cookie): the device is never removed, so the event is never set
+IMP(d3d11, Device_RegisterDeviceRemovedEvent) { if (ARG(2)) M32(ARG(2)) = 0; RET(S_OK); }
+IMP(d3d11, Device_UnregisterDeviceRemoved) {}
+// what is shared with another process or device, fences, class instances and saved context states are not made: the
+// call fails (E_NOTIMPL, the object null), said once for each, as the refused shader stages are
+static void refuse(Cpu *c, const char *what, u64 out) {
+  static const char *told[16]; static int n;
+  int seen = 0; for (int i = 0; i < n; i++) if (told[i] == what) seen = 1;
+  if (!seen) { if (n < 16) told[n++] = what; rt_log("d3d11: %s: E_NOTIMPL", what); }
+  if (out) M64(out) = 0;
+  RET(0x80004001u);
+}
+IMP(d3d11, Device_OpenSharedResource) { refuse(c, "OpenSharedResource", ARG(3)); }        // (handle, riid, &resource)
+IMP(d3d11, Device_OpenSharedResource1) { refuse(c, "OpenSharedResource1", ARG(3)); }
+IMP(d3d11, Device_OpenSharedResourceByName) { refuse(c, "OpenSharedResourceByName", ARG(4)); } // (name, access, riid, &resource)
+IMP(d3d11, Device_OpenSharedFence) { refuse(c, "OpenSharedFence", ARG(3)); }
+IMP(d3d11, Device_CreateFence) { refuse(c, "CreateFence", ARG(4)); }                       // (value, flags, riid, &fence)
+IMP(d3d11, Device_CreateDeviceContextState) { refuse(c, "CreateDeviceContextState", ARG(7)); } // (flags, levels, count, SDK, riid, &level, &state)
+IMP(d3d11, ClassLinkage_GetClassInstance) { refuse(c, "GetClassInstance", ARG(3)); }       // (name, index, &instance)
+IMP(d3d11, ClassLinkage_CreateClassInstance) { refuse(c, "CreateClassInstance", ARG(6)); } // (type, 4 offsets, &instance)
+IMP(d3d11, CommandList_GetContextFlags) { RET(0); }
 
 // ---- resources ----
 static void res_record(Res *r) {
@@ -679,6 +704,11 @@ IMP(d3d11, Context_SetMarkerInt) {}
 IMP(d3d11, Context_BeginEventInt) {}
 IMP(d3d11, Context_EndEvent) {}
 IMP(d3d11, Context_IsAnnotationEnabled) { RET(0); }
+// the immediate context records no command list (DXGI_ERROR_INVALID_CALL), and no deferred context makes one to execute
+IMP(d3d11, Context_FinishCommandList) { if (ARG(2)) M64(ARG(2)) = 0; RET(0x887A0001u); }
+IMP(d3d11, Context_ExecuteCommandList) {}
+IMP(d3d11, Context_GetHardwareProtectionState) { if (ARG(1)) M32(ARG(1)) = 0; }
+IMP(d3d11, Context_SetHardwareProtectionState) {}
 
 // bindings: (start, count, objects) into a stage's array
 static void set_many(void *arr, u32 cap, u32 start, u32 n, u64 list, u32 *count, int *dirty) {
@@ -719,6 +749,9 @@ IMP(d3d11, Context_DSSetShader) { unsupported_stage(c, "DSSetShader"); }
 IMP(d3d11, Context_GSSetConstantBuffers) {}
 IMP(d3d11, Context_HSSetConstantBuffers) {}
 IMP(d3d11, Context_DSSetConstantBuffers) {}
+IMP(d3d11, Context_GSSetConstantBuffers1) {}
+IMP(d3d11, Context_HSSetConstantBuffers1) {}
+IMP(d3d11, Context_DSSetConstantBuffers1) {}
 IMP(d3d11, Context_GSSetShaderResources) {}
 IMP(d3d11, Context_HSSetShaderResources) {}
 IMP(d3d11, Context_DSSetShaderResources) {}
@@ -972,6 +1005,24 @@ IMP(d3d11, Context_Draw) { CTX; if (!prepare_draw(x)) return; u32 *p = emit(x, G
 IMP(d3d11, Context_DrawInstanced) { CTX; if (!prepare_draw(x)) return; u32 *p = emit(x, GPU_L_DRAW, 4); p[0] = (u32)ARG(1); p[1] = (u32)ARG(2); p[2] = (u32)ARG(3); p[3] = (u32)ARG(4); }
 IMP(d3d11, Context_DrawIndexed) { CTX; if (!prepare_draw(x)) return; u32 *p = emit(x, GPU_L_DRAW_INDEXED, 5); p[0] = (u32)ARG(1); p[1] = 1; p[2] = (u32)ARG(2); p[3] = (u32)ARG(3); p[4] = 0; } // (indices, first, base vertex)
 IMP(d3d11, Context_DrawIndexedInstanced) { CTX; if (!prepare_draw(x)) return; u32 *p = emit(x, GPU_L_DRAW_INDEXED, 5); p[0] = (u32)ARG(1); p[1] = (u32)ARG(2); p[2] = (u32)ARG(3); p[3] = (u32)ARG(4); p[4] = (u32)ARG(5); }
+// the arguments of an indirect draw or dispatch stay on the GPU (a compute shader may have written them): the words
+// name the buffer and the offset into it, from the slot it is at now. `bytes`: the arguments' size. An offset that is
+// not a multiple of 4 or runs past the buffer is a call Direct3D 11's debug layer refuses: dropped, said once
+static int indirect_at(Res *r, u32 off, u32 bytes, u64 *at) {
+  if (!r || r->dim || (off & 3) || (u64)off + bytes > r->bytes) { static int told; if (!told++) rt_log("d3d11: an indirect call with no buffer or arguments outside it: skipped"); return 0; }
+  *at = slot_va(r) - r->mem + off; return 1;
+}
+static void draw_indirect(Ctx *x, u32 op, u64 buf, u32 off, u32 bytes) { // (buffer, offset)
+  Res *r = res_of(buf); u64 at;
+  if (!indirect_at(r, off, bytes, &at) || !prepare_draw(x)) return;
+  at = slot_va(r) - r->mem + off;   // (prepare_draw may have waited for the GPU; the slot is the same)
+  u32 *p = emit(x, op, 3); p[0] = r->o.id; p[1] = (u32)at; p[2] = (u32)(at >> 32);
+  use_buffer(x, r);
+}
+IMP(d3d11, Context_DrawInstancedIndirect) { CTX; draw_indirect(x, GPU_L_DRAW_INDIRECT, ARG(1), (u32)ARG(2), 16); }
+IMP(d3d11, Context_DrawIndexedInstancedIndirect) { CTX; draw_indirect(x, GPU_L_DRAW_INDEXED_INDIRECT, ARG(1), (u32)ARG(2), 20); }
+// stream output is not drawn (SOSetTargets), so no buffer holds what DrawAuto would draw: nothing, said once
+IMP(d3d11, Context_DrawAuto) { static int told; if (!told++) rt_log("d3d11: DrawAuto: no stream output here, nothing drawn"); }
 // clears: copies of the view's descriptor, as D3D12's lists carry
 IMP(d3d11, Context_ClearRenderTargetView) { CTX; View *v = (View *)obj(ARG(1)); if (!v) return; u32 *p = emit(x, GPU_L_CLEAR_RTV, 12); memcpy(p, v->w, 32); memcpy(p + 8, (void *)GP(ARG(2)), 16); use_buffer(x, v->res); }
 IMP(d3d11, Context_ClearDepthStencilView) { // (view, flags, depth (xmm2... the fourth argument: xmm3), stencil)
@@ -1174,6 +1225,14 @@ static void clear_uav(Ctx *x, View *v, u64 values, int is_float) {
 }
 IMP(d3d11, Context_ClearUnorderedAccessViewUint) { CTX; clear_uav(x, (View *)obj(ARG(1)), ARG(2), 0); }
 IMP(d3d11, Context_ClearUnorderedAccessViewFloat) { CTX; clear_uav(x, (View *)obj(ARG(1)), ARG(2), 1); }
+// (view, colour[4], rectangles, count): the whole of a render target or unordered access view, as their own clears do;
+// a clear of some rectangles only is not done (said once)
+IMP(d3d11, Context_ClearView) {
+  CTX; View *v = (View *)obj(ARG(1)); if (!v || !ARG(2)) return;
+  if (ARG(3) && (u32)ARG(4)) { static int told; if (!told++) rt_log("d3d11: ClearView of rectangles: not done"); return; }
+  if (v->o.kind == K_RTV) { u32 *p = emit(x, GPU_L_CLEAR_RTV, 12); memcpy(p, v->w, 32); memcpy(p + 8, (void *)GP(ARG(2)), 16); use_buffer(x, v->res); }
+  else if (v->o.kind == K_UAV) clear_uav(x, v, ARG(2), 1);
+}
 
 // (resource, subresource, type, flags, D3D11_MAPPED_SUBRESOURCE {data, row pitch, depth pitch}): types 1 read, 2 write,
 // 3 read and write, 4 write with DISCARD, 5 write with NO_OVERWRITE
@@ -1270,9 +1329,9 @@ static u32 cs_pso(Shader *s) {
   rec_end();
   return s->pso = id;
 }
-static void dispatch(Ctx *x, u32 gx, u32 gy, u32 gz) {
+static int prepare_dispatch(Ctx *x) {
   Stage *st = &x->cs;
-  if (!st->shader) { static int told; if (!told++) rt_log("d3d11: a dispatch without a compute shader: skipped"); return; }
+  if (!st->shader) { static int told; if (!told++) rt_log("d3d11: a dispatch without a compute shader: skipped"); return 0; }
   arena_room(x); batch_start(x);
   if (!(x->tables_sent & 1u << 17)) { x->tables_sent |= 1u << 17; u32 *p = emit(x, GPU_L_ROOTSIG, 2); p[0] = 1; p[1] = root_signature(1); }
   if (st->dirty || !st->table || t_rows(st) > st->t_rows || cbs_moved(st, x->cs_uav, 64)) { st->table = stage_table(x, st, x->cs_uav, 64); x->tables_sent &= ~(1u << 18); }
@@ -1283,11 +1342,15 @@ static void dispatch(Ctx *x, u32 gx, u32 gy, u32 gz) {
   for (u32 i = 0; i < 14; i++) use_buffer(x, st->cb[i]);
   for (u32 i = 0; i < st->n_srv; i++) if (st->srv[i]) use_buffer(x, st->srv[i]->res);
   for (u32 i = 0; i < x->n_cs_uav; i++) if (x->cs_uav[i]) use_buffer(x, x->cs_uav[i]->res);
-  u32 *p = emit(x, GPU_L_DISPATCH, 3); p[0] = gx; p[1] = gy; p[2] = gz;
+  return 1;
 }
-IMP(d3d11, Context_Dispatch) { CTX; dispatch(x, (u32)ARG(1), (u32)ARG(2), (u32)ARG(3)); }
-IMP(d3d11, Context_DispatchIndirect) { // (buffer, offset): the group counts the GPU may have written, read once it is done
-  CTX; Res *r = res_of(ARG(1)); if (!r || r->dim) return;
-  ctx_finish(x); u32 *g = (u32 *)(uptr)(slot_va(r) + (u32)ARG(2));
-  dispatch(x, g[0], g[1], g[2]);
+IMP(d3d11, Context_Dispatch) { CTX; if (!prepare_dispatch(x)) return; u32 *p = emit(x, GPU_L_DISPATCH, 3); p[0] = (u32)ARG(1); p[1] = (u32)ARG(2); p[2] = (u32)ARG(3); }
+// (buffer, offset): the group counts stay on the GPU, as an indirect draw's arguments (before, the context waited for
+// the GPU and read them)
+IMP(d3d11, Context_DispatchIndirect) {
+  CTX; Res *r = res_of(ARG(1)); u32 off = (u32)ARG(2); u64 at;
+  if (!indirect_at(r, off, 12, &at) || !prepare_dispatch(x)) return;
+  at = slot_va(r) - r->mem + off;
+  u32 *p = emit(x, GPU_L_DISPATCH_INDIRECT, 3); p[0] = r->o.id; p[1] = (u32)at; p[2] = (u32)(at >> 32);
+  use_buffer(x, r);
 }

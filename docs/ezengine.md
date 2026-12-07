@@ -214,6 +214,7 @@ Five lines of pull requests, each off `main`, each with its own gate. Only the E
 | **DX** | DX0 | small Direct3D 11 programs of our own (mingw, `fixtures/d3d11/`): a triangle, a textured cube with depth, render to texture with blending, a compute shader | Wine's pictures and numbers recorded | |
 | | DX1 | Direct3D 11's device and immediate context on the GPU ring, as D3D12's records (shaders by digest, bindings by register); DXGI's swap chain for it | the first three fixtures equal Wine's in Chrome | SH0 |
 | | DX2 | compute, UAVs, structured buffers, texture arrays and cubes, multisampling, queries, deferred contexts if a sample asks | the compute fixture's numbers; MeshRenderSample's and Asteroids' calls all answered | |
+| | DX4 | indirect draws and dispatches with their arguments on the GPU; every `ID3D11*` method ezEngine's renderer calls answered or refused on purpose; the null back end's check of texture writes by the format's blocks | `fixtures/d3d11/indirect` Wine's picture and numbers in Chrome (done: [below](#indirect-draws-and-the-renderers-calls-dx4)) | DX2 |
 | **SH** | SH0 | DXBC (shader model 4 and 5) to WGSL in `tools/shader-prep.mjs`, on the contract below | all 234 cached shaders validate in naga; DX0's shaders translated | |
 | | SH1 | shaders found in an app's files at build time (the release's cache), and those compiled at run time kept by `[warmup]` | the images carry their shaders; TextureSample's one compiled shader | |
 | **MEM** | MEM0 | `fixtures/memory64`: a mingw x86-64 program that writes and verifies 3.9, 4, 4.1, 5, 8 and 12 GiB, patterns across the 4 GiB line, SIMD and atomics above it, several threads | Wine's output, and ours in Node built as wasm64 (done: [memory.md](memory.md#memory-past-4-gib-mem0-2026-12-06)) | |
@@ -916,6 +917,114 @@ message). A frame of the game is about 0.6 s of its own time on this clock, as i
 about 60 frames a second, so the session is played in coarser steps than Wine's. Its pictures in Chrome, and LF4's
 effect on them (the same ezFoundation), are next.
 
+## Indirect draws and the renderer's calls (DX4)
+
+Testing Chambers in Node, strict, presented 1,101 frames (its loading screen) and stopped at its first frame of the
+scene: `d3d11.dll!ID3D11DeviceContext4::DrawInstancedIndirect` had no answer.
+
+- **Indirect draws.** `DrawInstancedIndirect`, `DrawIndexedInstancedIndirect` and `DispatchIndirect` write
+  `L_DRAW_INDIRECT`, `L_DRAW_INDEXED_INDIRECT` and `L_DISPATCH_INDIRECT` (`rt/d3d12_cmd.h`): the buffer and the offset
+  into it, from the slot the buffer is at. Direct3D 11's argument layouts are WebGPU's, so the back end calls
+  `drawIndirect`, `drawIndexedIndirect` and `dispatchWorkgroupsIndirect` on the buffer as the GPU has it: arguments a
+  compute shader wrote are read there, and the CPU never waits for them. `DispatchIndirect` used to wait for the GPU and
+  read the counts; ezEngine calls it too. Every buffer already had `GPUBufferUsage.INDIRECT`, so
+  `D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS` needs nothing more. The page now asks for `indirect-first-instance`
+  (SwiftShader has it); without it WebGPU skips an indirect draw whose first instance is not 0, and the back end says
+  so once. Direct3D 12's `ExecuteIndirect` is still not answered; a signature of one draw or dispatch could use the
+  same words.
+- **Texture writes "outside" a texture.** The run's 10 lines `gpu: a write to texture N level L outside it` and its
+  summary `952 of the records were inconsistent` came from the null back end's check, not from `d3d11.c`: the check
+  took every texel as 4 bytes and every level at its own size. A BC1 or BC4 row is 8 bytes a block of 4 texels, an
+  `R8` row 1 byte a texel, and a level of a compressed texture smaller than 4 x 4 is written as one whole block, as
+  WebGPU's `writeTexture` takes it. The check now reads the format's block size and bytes (`dxgiBlock` in
+  `web/gpu/null.js`). The levels the log names fit: all levels of one texture (8-byte blocks or a 1- or 2-byte
+  format), levels 10 and 11 of another (2 x 2 and 1 x 1). The fixture below writes an 8 x 8 BC1 texture of 4 levels
+  and a 6 x 6 `R8` texture of 3: the old check counted all 7 writes inconsistent, the new one none, and Chrome reads
+  the levels back as Wine does.
+
+### What ezEngine's renderer calls
+
+`Code/Engine/RendererDX11` of the release's sources (26.9), every call through an `ID3D11*` pointer, against the
+vtables of `d3d11.c` (a method without an `IMP` is a stub that stops the program):
+
+| Interface | Methods ezEngine calls | Answered |
+|---|---|---|
+| `ID3D11Device`, `ID3D11Device3` | 25: `CreateBuffer`, `CreateTexture2D`, `CreateTexture3D`, the four `Create...View`, `CreateInputLayout`, the six `Create...Shader`, `CreateBlendState`, `CreateDepthStencilState`, `CreateRasterizerState`, `CreateRasterizerState2`, `CreateSamplerState`, `CreateQuery`, `CheckFormatSupport`, `CheckMultisampleQualityLevels`, `CheckFeatureSupport`, `QueryInterface`, `OpenSharedResource` | all. `CreateGeometryShader`, `CreateHullShader` and `CreateDomainShader` refuse (`E_NOTIMPL`); `OpenSharedResource` refuses since DX4 (it was a stub; ezEngine opens a shared texture only for the editor) |
+| `ID3D11DeviceContext` | 56: the `Set` methods of the vertex, hull, domain, geometry, pixel and compute stages (shader, constant buffers, resources, samplers; compute's views), the four `IASet`, `OMSetRenderTargets`, `OMSetBlendState`, `OMSetDepthStencilState`, `OMGetDepthStencilState`, the three `RSSet`, `Draw`, `DrawIndexed`, `DrawInstanced`, `DrawIndexedInstanced`, `DrawInstancedIndirect`, `DrawIndexedInstancedIndirect`, `Dispatch`, `DispatchIndirect`, the two `Clear...View`, `CopyResource`, `CopySubresourceRegion`, `ResolveSubresource`, `Map`, `Unmap`, `Begin`, `End`, `GetData`, `Flush`, `QueryInterface` | all, the two indirect draws since DX4. The hull, domain and geometry stages take what is set and draw without it |
+| resources, views, shaders, states, queries | `QueryInterface`, `Release`, `SetPrivateData`, `GetDesc` | all |
+| `ID3DUserDefinedAnnotation` | `BeginEvent`, `EndEvent`, `SetMarker` | all (dropped) |
+| `ID3D11Debug`, `ID3D11InfoQueue` | with a debug device only | `QueryInterface` answers `E_NOINTERFACE`; ezEngine checks and goes on |
+
+So nothing ezEngine's renderer calls is a stub now. Of the 379 slots of `d3d11.c`'s 24 vtables, 37 had no answer;
+24 have one now: the two indirect draws; `DrawAuto` (nothing: stream output is not drawn, so no buffer holds
+vertices for it); `ClearView` of a whole render target or unordered access view (of rectangles: said once and not
+done); the hull, domain and geometry stages' `SetConstantBuffers1` (taken, as their other `Set` methods);
+`FinishCommandList` (`DXGI_ERROR_INVALID_CALL`, as on an immediate context) and `ExecuteCommandList` (no list can
+exist); `CheckCounter` and `CreateCounter` (no counters, as `CheckCounterInfo` says); `RegisterDeviceRemovedEvent`
+and `UnregisterDeviceRemoved` (the device is never removed); `Get/SetHardwareProtectionState`;
+`CommandList::GetContextFlags`; and, refused with `E_NOTIMPL` and the object null, said once each:
+`OpenSharedResource`, `OpenSharedResource1`, `OpenSharedResourceByName`, `OpenSharedFence`, `CreateFence`,
+`CreateDeviceContextState`, `ClassLinkage::GetClassInstance` and `CreateClassInstance`.
+
+Left as stubs, 13:
+
+| Methods | Why |
+|---|---|
+| `CopyStructureCount` | the hidden counter of an append or consume view is not kept (`CSSetUnorderedAccessViews`' initial counts are ignored); a count written as 0 would be wrong |
+| `UpdateTileMappings`, `CopyTileMappings`, `CopyTiles`, `UpdateTiles`, `ResizeTilePool`, `TiledResourceBarrier`, `Device::GetResourceTiling` | tiled resources: `CheckFeatureSupport` answers tier 0, so an app does not make them |
+| `Signal`, `Wait` | they take an `ID3D11Fence`, which `CreateFence` refuses |
+| `SwapDeviceContextState` | it takes a state `CreateDeviceContextState` refuses |
+| `WriteToSubresource`, `ReadFromSubresource` | for a default texture mapped with no pointer (11.3's CPU access to a texture's own memory), which `Map` does not do |
+
+### The geometry shaders
+
+The release's cache has two geometry shaders, `GeometryShader_2396C3D4` and `GeometryShader_4DF46E53`. Four
+shaders of `Data/Base/Shaders` have a `[GEOMETRYSHADER]` part: `FallbackMaterial`, `ColMeshMaterial`,
+`HitBoxVisualization`, `SkeletonVisualization`. The cache holds permutations of the first two only: three of
+`FallbackMaterial` (forward, depth only, depth only with an orthographic camera) and two of `ColMeshMaterial`
+(forward, depth only). Each geometry shader takes a triangle and gives it a flat normal from its edges, for meshes
+drawn without normals (`ColMeshMaterial`'s also gives each vertex its barycentric coordinates, for an outline); with
+`CAMERA_MODE_STEREO` it would also pick a layer of the target.
+
+- `FallbackMaterial` is the shader of `Base/Materials/Common/LoadingMaterial` (the `Loading_D` texture) and
+  `MissingMaterial`: what a mesh shows while its own material loads, or when it has none. The failing permutation in
+  the log, `060D1B15`, is its depth-only one with an orthographic camera: a directional light's shadow map.
+- `ColMeshMaterial` is `Base/Materials/Common/ColMesh`, Jolt's collision meshes drawn for debugging.
+
+So no permutation with a geometry shader draws the scene once it is loaded. Two answers were weighed:
+
+- **`E_NOTIMPL`, kept.** `ezShaderPermutationResource` then logs two errors and leaves the permutation invalid;
+  `ezRenderContext::ApplyContextStates` fails for it, and the draw is skipped. A mesh whose material is still loading
+  is not drawn, rather than drawn with the loading texture.
+- **A shader object that does nothing.** The program would be valid and bound, and the draw would go from the vertex
+  to the pixel shader. For Direct3D the vertex shader writes no normal (`USE_NORMAL` is defined for its WGSL build
+  only); the pixel shader reads the one the geometry shader writes. Such a draw would be refused by WebGPU (an input of
+  the fragment stage no vertex output gives) or read another output in its place: a failure later, in the back end,
+  or a wrong picture, where `E_NOTIMPL` skips the draw cleanly.
+
+If a scene needed one: this kind of geometry shader (one triangle in, the same triangle out, a value computed from
+its three vertices) can be answered without a geometry stage. A compute pass runs the vertex shader for every vertex
+of the draw into a buffer (the indices expanded), a second runs the geometry shader, translated as a function of
+three vertices, for each triangle, and the draw is then a non-indexed draw of the output with a vertex shader that
+reads it. For the flat normal alone (not the barycentric coordinates), the pixel shader could instead take
+`cross(dpdx(WorldPos), dpdy(WorldPos))`. Neither is built.
+
+### The fixture
+
+`fixtures/d3d11/indirect` draws three rows of squares from a buffer of arguments. Every frame a compute shader,
+dispatched by `DispatchIndirect`, writes the arguments of two of the draws into it through a raw unordered access
+view; the third draw's are the buffer's initial data. A square's row comes from its vertex id, and its place and
+colour from a buffer stepped per instance, so a wrong first vertex, base vertex, first instance or count moves,
+recolours or drops squares. Its pixel shader multiplies by a texel of level 2 of the BC1 texture (2 x 2) and of
+level 1 of the `R8` texture: a level not written leaves the squares black. The vertex shader does not read
+`SV_InstanceID`: Direct3D 11's leaves out the first instance, and the translator's (WebGPU's `instance_index`)
+counts it, a difference of the SH line's.
+
+Measured (`tests/run.sh d3d11`): under Wine it prints the 14 words of the buffer and the same checksum on two runs; in
+Node, strict, it prints Wine's lines but the words (no compute shader runs there); in Chrome (SwiftShader) it prints
+Wine's words and its frame has 0 % of pixels more than 2 levels from Wine's, the largest difference 0. The other
+six fixtures and `copy` pass as before; `compute` and the indirect dispatch go through the reworked dispatch path.
+
 ## Progress
 
 - **EZ0** (census, recipes and oracle): a zip step's `files`; `pisco census` lifts a recipe's `[code] load`; three
@@ -974,6 +1083,11 @@ effect on them (the same ezFoundation), are next.
   as a float texture through a copy, a stage's textures past WebGPU's 16 folded where they are the same view,
   empty slots as zeros, tables as long as the shader's registers, `BufferEx` views, empty vertex buffer slots. The
   frame shows Wine's asteroids and ships in headless Chrome.
+- **DX4** (indirect draws, [above](#indirect-draws-and-the-renderers-calls-dx4)): `DrawInstancedIndirect`,
+  `DrawIndexedInstancedIndirect` and `DispatchIndirect` with their arguments on the GPU; every method ezEngine's
+  renderer calls answered or refused on purpose, 24 of the 37 stubs of `d3d11.c` answered; geometry shaders kept
+  refused (loading material and debug meshes only); the null back end's texture-write check by the format's blocks.
+  `fixtures/d3d11/indirect` in Chrome is Wine's picture and numbers.
 - **EZ3**, input ([above](#raw-input-ez3-input)): raw input for 64-bit apps, `WM_INPUT` and `GetRawInputData` at
   64-bit Windows' layouts, with the legacy keyboard and mouse messages after it unless `RIDEV_NOLEGACY`;
   `fixtures/rawinput` prints the same 40 messages on every run (`tests/run.sh rawinput`). Not yet played on
