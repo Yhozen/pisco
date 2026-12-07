@@ -201,23 +201,23 @@ The x86 work in PR #2 speeds up program starts and large-code programs (+25 % Do
 pipelines), not CoreMark's inner loop. The x86_64 JIT was not made 2x faster here.
 
 CoreMark (CRCs validated; not reportable scores). Host rows by `measure-host.sh` (21:32), the
-straight-to-wasm rows 23:52, in-tab rows `?auto=bench` (JIT and AOT: 01:40 and 02:16 on the slower host,
-media/bench-timings.json is 02:16) and 00:15 (`?jit=0`):
+straight-to-wasm rows 23:52, in-tab rows `?auto=bench` (JIT and AOT: 01:40, 02:16 and 03:02 on the slower host,
+media/bench-timings.json is 03:02) and 00:15 (`?jit=0`):
 
 | run | it/s | vs native |
 |---|---|---|
 | x86_64 native | 29,969 | 100 % |
 | the same source compiled straight to wasm32 (wasi-sdk 34, Node WASI) | 37,951 | 127 % (see below) |
-| x86_64 pisco AOT `LIFTER_LOCAL_REGS=all`, in the tab (kwwasi) | 19,074 (02:16: 17,752) | 63.6 % |
+| x86_64 pisco AOT `LIFTER_LOCAL_REGS=all`, in the tab (kwwasi) | 19,074 (02:16: 17,752; 03:02: 17,369) | 63.6 % |
 | x86_64 pisco AOT `LIFTER_LOCAL_REGS=all`, Node (pisco's runtime, no guest) | 19,246–19,294 | 64.2–64.4 % |
-| riscv64 rv2c AOT, in the tab (kwwasi) | 16,624 (02:16: 15,590) | 55.5 % |
+| riscv64 rv2c AOT, in the tab (kwwasi) | 16,624 (02:16: 15,590; 03:02: 15,399) | 55.5 % |
 | riscv64 rv2c AOT, Node WASI | 16,129–16,750 | ~55 % |
 | x86_64 pisco AOT, default lifter, in the tab / Node | 15,612 / 15,300 | 52 / 51 % |
 | aarch64 qemu-user 10.0.13 (native host) | 7,485 (7,921 at 100k iterations) | 25.0 % |
 | riscv64 qemu-user (native host) | 6,412 (6,772 at 100k) | 21.4 % |
-| aarch64 in the tab, kwemu A64 + JIT | 3,992 (02:16: 3,589) | 13.3 % |
-| riscv64 in the tab, kwemu RV64 + JIT | 3,433 (02:16: 3,231) | 11.5 % |
-| x86_64 in the tab, kwemu x86-64 + JIT | 2,102 (02:16: 1,832) | 7.0 % |
+| aarch64 in the tab, kwemu A64 + JIT | 3,992 (02:16: 3,589; 03:02: 3,820) | 13.3 % |
+| riscv64 in the tab, kwemu RV64 + JIT | 3,433 (02:16: 3,231; 03:02: 2,983) | 11.5 % |
+| x86_64 in the tab, kwemu x86-64 + JIT | 2,102 (02:16: 1,832; 03:02: 1,955) | 7.0 % |
 | aarch64 / riscv64 / x86_64, interpreter only (`?jit=0`) | 988 / 961 / 482 | 3.3 / 3.2 / 1.6 % |
 
 Per ISA, engine against engine (same CoreMark source and flags, in the tab, 01:40 / 00:15):
