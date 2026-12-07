@@ -25,22 +25,24 @@ u32 rt_x16_locks[64];   // cmpxchg16b's (rt/cpu.h X16_LOCK)
 
 // ---- memory: guest regions come from the top of linear memory; malloc shares it through sbrk ----
 static pthread_mutex_t mem_lock = PTHREAD_MUTEX_INITIALIZER;
-#ifdef __wasm64__
-// A wasm64 build (docs/memory.md): a region of 1 MiB or more comes straight from memory.grow, above what malloc has
-// then. Its pages are new, so zero already, and cost no memory until they are touched: a reservation of gigabytes is
-// cheap. Released, its range goes on a list of free ranges, which later regions take first (first fit, merged with
-// their neighbours). Such a range may have been written, and wasm cannot give pages back to the system, so it is
-// zeroed when it is taken again, a page at a time and only where a page is not zero already: a page never written
-// is read as the system's zero page, which costs no memory (Linux; measured in docs/memory.md).
-typedef struct Span { u64 at, size; int dirty; struct Span *next; } Span;
-void rt_span_zero(u64 at, u64 size) {
+// Zeroes whole pages (4 KiB, at a page) that are not zero already: a page never written is read as the system's zero
+// page and stays so, which costs no memory (Linux), where memset would make every page resident.
+void rt_zero_pages(u64 at, u64 size) {
   for (u64 p = at; p < at + size; p += 4096) {
     const u64 *w = (const u64 *)(uptr)p; u64 any = 0;
     for (int i = 0; i < 512; i += 4) any |= w[i] | w[i + 1] | w[i + 2] | w[i + 3];
     if (any) memset((void *)(uptr)p, 0, 4096);
   }
 }
-#define span_zero rt_span_zero
+#if defined(__wasm64__) || (defined(__wasm__) && GUEST_BITS == 64)
+#define RT_SPANS 1
+// A 64-bit app's region of 1 MiB or more (docs/memory.md) comes straight from memory.grow, above what malloc has
+// then (malloc's sbrk takes a signed size: in wasm32 it could not give 2 GiB or more at once). Its pages are new, so
+// zero already, and cost no memory until they are touched: a reservation of gigabytes is cheap. Released, its range
+// goes on a list of free ranges, which later regions take first (first fit, merged with their neighbours). Such a
+// range may have been written, and wasm cannot give pages back to the system, so it is zeroed when it is taken
+// again (rt_zero_pages).
+typedef struct Span { u64 at, size; int dirty; struct Span *next; } Span;
 static Span *free_spans, *live_spans;   // free: by address; live: the regions handed out
 #define SPAN_MIN (1ull << 20)
 static void span_put(u64 at, u64 size, int dirty) {   // a free range, merged with the ones it touches
@@ -64,7 +66,7 @@ static u64 span_take(u64 size, u64 align) {   // under mem_lock
     *p = s->next; free(s);
     if (at > start) span_put(start, at - start, dirty);
     if (end > at + size) span_put(at + size, end - at - size, dirty);
-    if (dirty) span_zero(at, size);
+    if (dirty) rt_zero_pages(at, size);
     return at;
   }
   u64 have = (u64)__builtin_wasm_memory_size(0) * 65536, at = (have + align - 1) & ~(align - 1);
@@ -92,7 +94,7 @@ static int span_release(u64 at) {   // 1 when `at` starts a region rt_span_alloc
 u64 rt_valloc(u64 size, u64 align) {
   if (align < 4096) align = 4096;
   size = (size + 4095) & ~4095ull;
-#ifdef __wasm64__
+#ifdef RT_SPANS
   if (size >= SPAN_MIN) return rt_span_alloc(size, align);
 #endif
   if (size != (size_t)size) return 0;   // (wasm32: 4 GiB or more cannot be, and must not wrap to a small block)
@@ -104,11 +106,11 @@ u64 rt_valloc(u64 size, u64 align) {
   // a 32-bit program that is not large-address-aware expects every pointer below 2 GiB
   if ((u64)(uptr)p + size > 0x80000000ull) { free(p); return 0; }
 #endif
-  memset(p, 0, size);
+  rt_zero_pages((u64)(uptr)p, size);   // (a big block fresh from sbrk is zero, and stays unwritten)
   return (u64)(uptr)p;
 }
 void rt_vfree(u64 a) {   // (a host address: the same as GP(a) where guest addresses are)
-#ifdef __wasm64__
+#ifdef RT_SPANS
   if (span_release(a)) return;
 #endif
   free((void *)(uptr)a);

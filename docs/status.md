@@ -165,7 +165,8 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   same samples on every run (`tests/run.sh wasapi`).
 - **Memory past 4 GiB** ([memory.md](memory.md#memory-past-4-gib-mem0-2026-12-06)): a 64-bit app can be built as
   wasm64 (`WIDTH=wasm64`); `fixtures/memory64` checks up to 12 GiB in Node and Chrome and prints what it prints under Wine
-  (MEM0, MEM1). Next: `VirtualAlloc`'s reserve and decommit (MEM2).
+  (MEM0, MEM1); `VirtualAlloc` reserves, commits and decommits by the page, and a 12 GiB reservation committed in
+  pieces answers as under Wine (MEM2). Next: the guest heap above 4 GiB (MEM3).
 
 ## Windows x86
 
