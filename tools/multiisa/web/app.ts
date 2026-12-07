@@ -3,7 +3,7 @@
 // The multi-ISA demo page: restore a booted unkernel guest from a snapshot
 // (or boot it cold with ?cold=1), time each step, and drive the shell.
 // ?auto=demo|bench runs that script once the shell answers.
-import { createKernel, decodeSnapshot, MemoryFs, serveWasiPrograms, type KernelHandle } from "unkernel-web";
+import { createKernel, decodeSnapshot, decodeSnapshotStream, MemoryFs, serveWasiPrograms, type KernelHandle } from "unkernel-web";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 
@@ -71,6 +71,7 @@ async function fetchKernel() {
 }
 
 async function restore() {
+	if (params.get("stream") !== "0" && params.get("snap") !== "gz") return restoreStreaming();
 	const [mod, snapBytes] = await Promise.all([fetchKernel(), (async () => {
 		// ?snap=gz fetches the gzipped copy (19 MiB -> about 4; for a slow link):
 		// on localhost the plain one is faster (the gunzip competes with the compile).
@@ -90,6 +91,41 @@ async function restore() {
 	const onProgress = (p: { stage: string }) => { timings[`createKernel stage: ${p.stage} (ms after the call)`] = performance.now() - rd; };
 	const k = await createKernel({ kernel: mod, restore: snap, memoryMiB: MEM, vsock: true, display: DISPLAY, jit: JIT, onProgress });
 	mark("createKernel (restore)", performance.now() - rd);
+	const ta = performance.now();
+	await attach(k);
+	text = "";
+	k.write("\r");
+	const tw = performance.now();
+	const tp = await waitFor(PROMPT);
+	timings["attach (terminal, kwwasi) (ms)"] = tw - ta;
+	timings["Enter → prompt (ms)"] = tp - tw;
+	mark("restore start → shell prompt", tp - rs, true);
+	mark("page load → shell prompt", tp, true);
+	restored = { mod, snapBytes };
+	const again = Number(params.get("again") ?? 0);
+	if (again > 0) warmRuns = await warmRestores(mod, snapBytes, again);
+}
+// The default (?stream=0: the old way, download, then decode and restore): the machine is made while the snapshot downloads. The snapshot's header comes first (decodeSnapshotStream),
+// createKernel allocates and instantiates the kernel as soon as the module is compiled, and each memory chunk goes into
+// the machine's memory as it arrives; when the last byte is in, little is left but to start it. "restore start" is
+// then the end of the download (what is left after the bytes are in); "page load → shell prompt" compares either way.
+async function restoreStreaming() {
+	const kp = fetchKernel();
+	const a = performance.now();
+	const r = await fetch("multiisa.snap");
+	const wire = Number(r.headers.get("content-length") ?? 0);
+	const dl = await decodeSnapshotStream(r.body!, wire);
+	timings["snapshot header in (ms after its fetch)"] = performance.now() - a;
+	const mod = await kp;
+	const rd = performance.now();
+	const onProgress = (p: { stage: string }) => { timings[`createKernel stage: ${p.stage} (ms after the call)`] = performance.now() - rd; };
+	const made = createKernel({ kernel: mod, restore: dl.snapshot, memoryMiB: MEM, vsock: true, display: DISPLAY, jit: JIT, onProgress });
+	const snapBytes = await dl.bytes;
+	const rs = performance.now();
+	mark(`snapshot fetch, streamed into the machine (${(wire / 1048576).toFixed(1)} MiB)`, rs - a);
+	const k = await made;
+	mark("createKernel (restore)", performance.now() - rd);
+	timings["createKernel: left after the download (ms)"] = performance.now() - rs;
 	const ta = performance.now();
 	await attach(k);
 	text = "";

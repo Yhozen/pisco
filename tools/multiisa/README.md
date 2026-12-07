@@ -18,7 +18,8 @@ as the ahead-of-time path for aarch64 (see below).
 
 What the page does:
 
-- **Instant start**: restores a booted guest from a snapshot (23.0 MiB, 256 MiB guest) to a shell that
+- **Instant start**: restores a booted guest from a snapshot (20.6 MiB, 256 MiB guest; the machine is built
+  while it downloads, What was added 10) to a shell that
   answers, and times every step (kernel fetch + compile, snapshot fetch, decode, restore, prompt).
   `?cold=1` boots the same kernel and initramfs from scratch instead, timed the same way.
 - **Three ISAs in one running kernel, chosen per binary**: the kernel's ELF loader picks the kwemu front
@@ -115,6 +116,12 @@ work; `git am` checked on a clean 4cffbba; they applied unchanged from the earli
    frames, so a signal with a handler kills an i386 task with SIGSEGV (default actions work). Checked with
    the demo's `isa` (uname, cpuinfo, pipes with the three other ISAs), CoreMark (same CRCs as the x86-64
    build) and a test of malloc/mmap/files/stat/fseek/fork/wait/TLS/environment.
+10. (`0012`) the first restore while the snapshot downloads (`js/core/snapshot.ts` decodeSnapshotStream,
+   streamSnapshotMemory; `kernel.ts` boot()). The snapshot's header comes first; the page calls
+   createKernel as soon as it is in (and the kernel module compiled), so the machine is allocated and
+   instantiated during the download, and each 64 KiB memory chunk is copied into its memory as it arrives.
+   When the last byte is in, only the start is left. The page does this by default (`?stream=0`: download,
+   then restore, as before; `?snap=gz` also takes the old path).
 
 pisco (this folder): guest programs (`guest/`), the initramfs (`mkinitrd.sh`), the Node snapshot and
 timing script (`snapshot.mjs`), host reference measurements (`measure-host.sh`), the page (`web/`), a
@@ -200,7 +207,7 @@ node tools/multiisa/web/serve.mjs /path/to/work/site 8765
 #   ?cold=1 cold boot, ?auto=demo|bench|doom|race|fork|film runs a script, ?jit=0 interpreters only, ?again=N N more (warm) restores, ?snap=gz
 NODE_MODULES=/path/to/work/node_modules node tools/multiisa/web/run-chrome.mjs \
   "http://127.0.0.1:8765/?auto=demo" out demo --video                     # screenshots, timings JSON, webm
-# the film (media/demo.mp4, 51 s, recorded 12:55 Dec 7: four-ISA pipe and sum loop, transparent AOT, six Dooms with the riscv64 one lifted by pisco, fork): ?auto=film&again=3, then
+# the film (media/demo.mp4, 51 s, recorded 13:03 Dec 7: streamed restore 32 ms after the download, four-ISA pipe and sum loop, transparent AOT, six Dooms with the riscv64 one lifted by pisco, fork): ?auto=film&again=3, then
 #   ffmpeg -i out/film.webm -c:v libx264 -preset slow -crf 23 -pix_fmt yuv420p -movflags +faststart demo.mp4
 NODE_MODULES=/path/to/work/node_modules node tools/multiisa/web/timings.mjs \
   http://127.0.0.1:8765/ out/startup 7                                     # min/median/max of N fresh launches
@@ -233,6 +240,16 @@ vs 13,405–14,015 it/s, crcfinal 0xd340 every run (30k: 0x5275); Doom timedemo 
 (7 runs each, 757–1,107 vs 893–1,107 on a shared box), 7156 frames, fnv1a 3ac75f8d. The guest's
 `coremark-riscv64-aot`, `doom-riscv64-aot` and the transparent-AOT riscv64 entries are now these modules
 (bench 1000 it in the guest: riscv64-aot 13,699 it/s, crc ok; Chrome demo 11,236).
+
+First restore during the download (patch 12), Dec 7 13:00–13:02, headless Chrome, 18 fresh launches per
+variant, interleaved (harness: two batches of 9, the second in reverse order): from the end of the snapshot's
+download to the shell prompt 56.9 / 58.0 ms (old path: decode + createKernel + Enter → prompt) → 33.3 /
+36.9 ms (streamed: 15.6 / 16.5 ms of createKernel left, the rest is Enter → prompt); page load → prompt
+396.4 / 392.7 → 384.0 / 389.5 ms (medians). So the restore after the bytes are in is ~23 ms shorter, but the
+page as a whole only gains ~5–12 ms, within its run-to-run spread (339–463 ms): Chrome's fetch of the 20.6 MiB
+is the long pole (130–160 ms on localhost, where curl takes 25 ms), and streaming makes it 10–20 ms slower
+(the chunk copies share the main thread). Still under 30 ms it is not; warm restores in the same tab stay
+23–37 ms.
 
 Transparent AOT (kwaot), Dec 7 11:1x–11:2x: the same command name with `kwaot.enable` 1 and 0. In the
 guest under Node (harness: restore, `sh -c`), CoreMark 2,000 iterations / 30,000 iterations, and the Doom
