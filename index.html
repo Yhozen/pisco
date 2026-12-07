@@ -16,6 +16,163 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>MOHAA's demo reaches its menu again <span class="d">2026-12-07</span><span class="tag">PR #214</span></h3>
+<p>Medal of Honor: Allied Assault's demo stopped in its menu: "indirect call or jump to 0x4e794e, which is no lifted
+function". A switch there has x87 code between its compare and its branch (<code>cmp eax,5; fild; ...; ja; jmp
+[eax*4+table]</code>), and the lifter took every x87 instruction for one that writes the flags, so the compare was not
+the switch's guard and the table had no bound. The check that did so came with a fix for Doom on 2026-12-04; no test
+that runs without the game's files has such a switch. One has now (a unit test of the lifter).</p>
+<ul>
+<li><b>The lifter</b> looks at the arithmetic flags only when it asks what an instruction does to a compare's result: MOHAADemo.exe has its 159 jump tables again, and 9 indirect jumps left where it had 12.</li>
+<li><b>The changelog's page</b> had not been built since the store's entry (2026-12-06), whose release holds one picture named <code>poster.png</code>: the page's build took that name for a video's poster only, and stopped. It shows it now.</li>
+<li><b><code>tests/run.sh memory64</code></b> linked lifted code with stand-ins for the runtime's functions, and had none for the one a counting loop calls since this morning (<code>rt_again</code>): it did not link. It has.</li>
+<li><b>Still open</b>: on the virtual clock the level's first sound drops out in about one run in three (the frames counted differ from run to run too), which fails the comparison with Wine's recording when it happens. With the clock's rule for threads of pull request #209 six runs of six were the same, and within 0.2 dB of Wine's.</li>
+</ul>
+
+<h3>HEVC in software in the page <span class="d">2026-12-07</span><span class="tag">PR #213</span></h3>
+<p>Where WebCodecs has no HEVC decoder (Chrome on Linux, Firefox), the page decodes an Android app's HEVC video in
+software: libde265 1.0.15 built to wasm (<code>web/hevc/build.sh</code>), in a worker of its own. In headless Chrome on Linux,
+the app's live 1080p HEVC stream: its picture at about 31 frames a second, 7 of about 3,200 dropped, with its sound
+(<a href="https://github.com/Yhozen/pisco/blob/main/web/hevc/README.md">web/hevc/README.md</a>).</p>
+
+<h3>Android, a stream's picture in the page (work in progress) <span class="d">2026-12-07</span><span class="tag">PR #210</span></h3>
+<p>In headless Chrome, the app's menu reached with Back and a live H.264 stream chosen with taps: its picture decoded by
+WebCodecs and drawn under the app's windows, about 33 new frames a second with none dropped, and its sound
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/android.md">docs/android.md</a>). HEVC streams need a browser whose
+WebCodecs decodes HEVC (Chrome on macOS and Windows; not checked yet).</p>
+<ul>
+<li><code>PRESS=&lt;s&gt;:&lt;key&gt;</code> in tools/run-chrome.mjs: a key at a time by its name (Escape is an Android app's Back).</li>
+</ul>
+
+<h3>Android, the app in the page (work in progress) <span class="d">2026-12-07</span><span class="tag">PR #207</span></h3>
+<p>The Android runtime's image runs in headless Chrome from the exported tree: the app's first frame 14.1 s after it
+starts, signed in through a relay on the computer serving the page, and a live stream's AAC sound decoded by WebCodecs
+and played in step for 130 s with no gap (<a href="https://github.com/Yhozen/pisco/blob/main/docs/android.md">docs/android.md</a>).
+No picture there: the stream is HEVC, which headless Chrome on Linux does not decode.</p>
+<ul>
+<li><b>Only the code that runs</b>: a training run notes each function as it first runs, by its offset in its image, and <code>tools/android/page-lift.mjs</code> lifts each image again with only those: 344 MB instead of 1,016 MB, enough in Node (<code>PISCO_LIFTED</code>, <code>PISCO_LIFTED_LEARN</code> finds every gap in one run).</li>
+<li><b>What a run cannot foresee</b>: the page's runs took paths no training run took. The page's modules also hold the catch blocks of every method that ran, small oat files whole, and libraries of up to 2 MB of code whole, with every function their unwind table lists: 1,062 MB.</li>
+<li>The disk read as the guest uses it, the video codecs the host decodes (<code>SW_VIDEO_CODECS</code>, set by the page from WebCodecs), and <code>SW_TRACE</code> saying which images the machine asks the page for.</li>
+</ul>
+
+<h3>A machine's disk by ranges and its network in the page <span class="d">2026-12-07</span><span class="tag">PR #206</span></h3>
+<p>A machine's app in the page reads a large disk as the guest uses it and, when asked for (<code>&amp;SW_NET=1</code>), has a
+network through the computer that serves the page (<a href="https://github.com/Yhozen/pisco/blob/main/docs/player.md#the-network">docs/player.md</a>).</p>
+<ul>
+<li><b>The disk by ranges</b>: <code>tools/serve.mjs</code> answers a Range on a file of an image's drive; it sent the whole file for each 64 KB read of a 1.18 GB disk, about 3 s a read. drive.json gives a file over 64 MiB its <code>pieces</code> (each MiB's sha256), and the page reads such a file a piece at a time and checks each piece.</li>
+<li><b>The network</b>: the guest's frames go into the same user-mode stack as in Node, on the page's thread, and its TCP connections and lookups go to the server the page came from as WebSockets. <code>tools/serve.mjs</code> and <code>pisco serve</code> relay them, on 127.0.0.1 only and only for a page of their own origin; nothing on the web relays. <code>tests/run.sh relay</code> checks both servers.</li>
+<li>A machine with a network starts its clock today (<code>SW_DATE</code>): at 2005, certificates were not yet valid.</li>
+<li>An Android app's image draws in the page (it was taken for one that prints, and its canvas hidden).</li>
+<li><code>tools/run-chrome.mjs</code> <code>TAPS=&lt;s&gt;:&lt;x&gt;,&lt;y&gt;;...</code>: clicks at those times at those points of the app's screen.</li>
+</ul>
+
+<h3>Android, video and sound on the machine (work in progress) <span class="d">2026-12-07</span><span class="tag">PR #205</span></h3>
+<p>On the lifted machine, in Node, the app plays a live 1080p HEVC stream: about 31 new frames a second on the screen,
+its AAC sound in step, the player's clock at real time with no frame dropped, 10 minutes without a restart
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/android.md">docs/android.md</a>).</p>
+<ul>
+<li><b>Decoded by the host</b>: MediaCodec, MediaCodecList and AudioTrack are the launcher's own natives (<code>pisco.android.Media</code>); the access units go to the host, ffmpeg in Node (<code>web/video-node.mjs</code>) or WebCodecs in the page (<code>web/browser/media.js</code>), and the frames and the PCM come back through rings. What a track plays goes to the host's sound output.</li>
+<li><b>ART's compiled code</b>: the image's boot image and a profile-guided odex of the app (<code>tools/android/app-odex.sh</code>), libart without nterp (<code>tools/android/nterp-off.sh</code>), every oat method's start and catch block told to the lifter (<code>tools/android/oat-starts.sh</code>), oat files lifted a part at a time, 32-bit addressing in 64-bit code, and <code>CONFIG_CROSS_MEMORY_ATTACH</code> so a null check's fault becomes a NullPointerException. In the interpreter the player rendered 2 frames and dropped 150 in each 10 s.</li>
+<li><b><code>android/in-root.sh</code></b>: the image's root is entered only through it. A bare chroot into a root without <code>/proc</code> started a chain of crash handlers that took all of an 8 GB machine's memory, three times in one day.</li>
+</ul>
+
+<h3>Android, signed in on the machine (work in progress) <span class="d">2026-12-07</span><span class="tag">PR #204</span></h3>
+<p>On the lifted machine, in Node, the app signs in to its service and stays signed in from run to run as one device
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/android.md">docs/android.md</a>). What it took:</p>
+<ul>
+<li><b><code>SW_DISK_KEEP=&lt;file&gt;</code></b>: a machine's disk that keeps the guest's writes in a file. The service knows a device by an id the app keeps in its data; with the writes only in memory, each run was a new device.</li>
+<li><b><code>SW_DATE=&lt;seconds since 1970&gt;</code></b>: the machine's CMOS clock from that date instead of 2005-01-01. <code>tools/android/run-machine.sh</code> gives it the host's.</li>
+<li><b>Room on the disk</b>: <code>tools/android/mkdisk.sh</code> leaves 512 MiB free (<code>DISK_FREE</code>); a disk sized to its files failed with <code>SQLITE_FULL</code>.</li>
+<li><b>CA certificates</b> on the disk: the oracle's trace never opened them, and a TLS check failed without them.</li>
+</ul>
+
+<h3>Asteroids draws <span class="d">2026-12-07</span><span class="tag">PR #190</span></h3>
+<p>ezEngine's Asteroids draws its frame in headless Chrome: the rocks and the four ships where Wine's picture has
+them. It drew black, because WebGPU refused most of each frame. The back end now reads a depth buffer that a
+shader samples as a float texture through a copy. It folds a pixel shader's 17 textures under WebGPU's limit of 16
+where several are the same view or empty. Empty slots read zeros, as in Direct3D 11. Two fixes in <code>d3d11.c</code>:
+a stage's table is as long as the registers its shader declares, and structured buffers' <code>BufferEx</code> views are
+sent as buffers.</p>
+
+<h3>Lifted code, faster again <span class="d">2026-12-07</span><span class="tag">PR #197</span></h3>
+<p>A second round on the speed of lifted code, put together with the first. On an M1, Stockfish 19's <code>bench</code> in Node
+went from 202,933 nodes a second before the two rounds, to 370,720 after the first, to 492,782 now (the same
+2,497,913 nodes): 6.1 times the lifted arm64 output of <a href="https://github.com/nullmoth/daisy">DAISY</a>, the project
+both rounds measured against, and 0.79 of its Rosetta one. On the Linux machine the work was done on: 152,460,
+then 266,444, now 335,380, and Stockfish's module went from 52.1 MB to 33.2 MB.
+<a href="https://github.com/Yhozen/pisco/blob/main/docs/speed.md">docs/speed.md</a> has each change with what it measured.</p>
+<ul>
+<li><b>The flags' helpers are always inlined.</b> Left to the compiler, Stockfish still called <code>sub64</code> 24,562 times and <code>add64</code> 21,638 times, and one such call puts a function's flags in memory. Now it calls none.</li>
+<li><b>Fewer loops enter their function again, and they carry their flags.</b> A loop does it to reach V8's better compiler. It was every jump back in every function (54,616 places in Stockfish); now it is the loops of the functions nothing shows are called often (1,655). A 32-bit program that copied 3,000,000 bytes backwards in one loop crashed after round 1,048,576, because the direction flag did not go with the loop; it does now.</li>
+<li><b>Also</b>: the high half of a 64-bit product without a library call, <code>pmulhw</code> and <code>pmulhuw</code> in 3 operations, the compiler's memory analysis looking further into long functions, and a call through a pointer looking in a small table first.</li>
+<li><code>tests/run.sh loops</code>: a program of the cases this work could break, as 64-bit and 32-bit code, against the same source built for the machine.</li>
+<li>DAISY's own small benchmark is level with the first round (1.19 s on the M1, where DAISY's outputs take 1.02 s and 1.14 s). What is left is in calls: every register goes through memory at each one. A browser was not measured.</li>
+</ul>
+
+<h3>The PS5 demo at three to four times the frame rate <span class="d">2026-12-07</span><span class="tag">PR #208</span></h3>
+<p>The PS5 raymarching demo runs at 51 to 54 frames a second in Node on two cores of a Xeon, where it ran at 12 to 15,
+and at a higher resolution: in two of its three scenes it now picks about 400 pixels across to keep its frame time,
+where it had fallen to its lowest, 160. Its smoke test takes 8 s instead of 23
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/ps5.md#speed">the measurements</a>).</p>
+<ul>
+<li><b>Vertical blank</b>: <code>sceVideoOutWaitVblank</code> waited a whole 16.7 ms after each frame's work. It now waits for the next blank of a 60 Hz clock, as the console does: 10 ms of work is a 16.7 ms frame, not a 26.7 ms one.</li>
+<li><b>A yield that yields</b>: <code>scePthreadYield</code> did nothing, as WASI's <code>sched_yield</code> does in Node and in a browser, so the demo's threads spun while they waited for each other and took the cores from the ones that worked. It is now the host's shortest sleep.</li>
+</ul>
+
+<h3>ezEngine's first frame <span class="d">2026-12-07</span><span class="tag">PR #189</span></h3>
+<p>MeshRenderSample, ezEngine's first sample, draws in headless Chrome: its checkered torus and blue sphere, turning,
+as under Wine. It is a 64-bit memory image of 106.7 MB of wasm, built in about 25 minutes. The sample's own two
+shaders are not in the release's cache, so Microsoft's <code>d3dcompiler_47.dll</code> is lifted with it, with the CryptoAPI
+hashes and a few kernel32 functions it imports; the page translates what it compiles. Two bugs it found: a
+Direct3D 11 fence ended on an empty batch never completed, and an sRGB back buffer was shown too dark.</p>
+
+<h3>Faster lifted code, and a faster start in Node <span class="d">2026-12-07</span><span class="tag">PR #196</span></h3>
+<p>Lifted programs got faster, measured against another project that rewrites Windows programs for the Mac (DAISY).
+On one Xeon, against the previous release: Stockfish 19's <code>bench</code> from about 150,000 to about 250,000 nodes a
+second (about 700,000 native), a 64-bit benchmark from about 1.29 s to 0.79 s (1.02 s to 0.66 s without its <code>qsort</code>;
+0.46 s native), and a console program's whole run in Node from about 0.16 s to 0.08 s. DAISY is still faster on an M1 by our estimate (<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/daisy-speed.md">research</a>).</p>
+<ul>
+<li><b>A lifting bug fixed</b>: SSE4.1's <code>pextrw</code> with a memory operand wrote AL instead of memory. Stockfish's NNUE never saw its accumulators as computed and computed them again, and a clang build of Stockfish played wrong moves.</li>
+<li><b>XMM registers stay in wasm locals in loops</b>: a register-to-register move was a <code>memcpy</code>, which kept them in memory.</li>
+<li><b>Lazy flags</b>: a compare and the jump after it are one C comparison of the compare's operands.</li>
+<li><b>Registers stay in wasm locals</b> across guest loads and stores: lifted code addresses guest memory from a symbol of its own, so the compiler knows a guest access never writes the registers.</li>
+<li><b>Loops reach V8's optimizing compiler</b>: a function that loops for long calls itself again to pick up the optimized code. It had never worked, because LLVM turned that call back into a jump.</li>
+<li><b>Exit</b>: the app's exit reaches Node's main thread through shared memory; with a <code>BroadcastChannel</code>, ending the process took about 50 ms more.</li>
+<li><b>Start</b>: the app's worker starts first, while the main thread imports the host's modules and compiles the app, and Node keeps the host's modules compiled in its cache.</li>
+<li><b>Also</b>: a faster <code>pmaddubsw</code>, an introsort for <code>qsort</code>, and <code>fnstenv</code>/<code>fldenv</code>/<code>fcmov</code> in 64-bit code.</li>
+</ul>
+
+<h3>A zip's files keep their times <span class="d">2026-12-07</span><span class="tag">PR #183</span></h3>
+<p>ezEngine's MeshRenderSample recompiled its shader cache at start: each permutation stores its sources' times, and in
+our runtime every file had one fixed time, so none matched. Under Wine, with the files unzipped with their times, it
+uses the cache. Now a zip step's files keep the archive's times (NTFS field, else extended timestamp, else DOS time
+as UTC) as the image's tar mtimes. Other files stay at 0, and the tree digest does not include times. The hosts
+answer a new <code>host_mtime</code>, and GetFileAttributesExW, FindFirstFile, GetFileInformationByHandle and <code>_stat64</code>
+report the file's time.</p>
+
+<h3>Switches in MSVC's cold chunks <span class="d">2026-12-07</span><span class="tag">PR #188</span></h3>
+<p>With Microsoft's d3dcompiler_47.dll lifted with it, MeshRenderSample stopped on a switch whose jump is in a cold
+chunk of its function, far from the compare that bounds it. Of the 141 <code>jmp reg</code> LF1 left in the DLL, 5 are left,
+none a switch.</p>
+<ul>
+<li>a jump in a chunk whose unwind information is chained to its function's: the function decoded with all its chunks gives the compare, the <code>lea</code> of the image base and the cases back in the function</li>
+<li>a bound taken along the one path to the jump: through copies of the value (a switch split by a binary search) and registers set to a constant</li>
+<li>no switch takes another's cases any more: the rule for tables several jumps share left out the image base, which every MSVC table names; an index table's bound is taken first from the one path to it</li>
+<li><code>tools/check-tables.py</code> reads every recovered table again from the file and compares its cases: none wrong or missing in d3dcompiler_47.dll (103 wrong before) and the 18 modules MeshRenderSample loads</li>
+<li><code>fixtures/switch</code>: these forms, written by hand, with the exception-table entries a cold chunk has</li>
+</ul>
+
+<h3>What ezEngine's Asteroids and Testing Chambers import, and D3DReflect <span class="d">2026-12-07</span><span class="tag">PR #184</span></h3>
+<p>Asteroids and Testing Chambers (ezEngine 26.9) import 27 functions the 64-bit runtime did not answer. Now it does,
+before either image is built.</p>
+<ul>
+<li><code>D3DReflect</code> reads a DXBC shader's constant buffers, resources and signatures. Each of the release's 234 cached shaders carries what ezEngine made of Microsoft's <code>D3DReflect</code>; ours gives the same bytes</li>
+<li>XInput reads the host's first gamepad, the one GameInput reads</li>
+<li>the registry is shared by the 32- and 64-bit runtimes, and lists a key's subkeys</li>
+<li>the C runtime opens files by descriptor (<code>_open</code>), reopens streams and makes temporary files; <code>system</code> and <code>_popen</code> fail as on a machine with no command processor</li>
+<li><code>CLSIDFromString</code>, <code>SHCreateMemStream</code>, <code>WSAIoctl</code>, and four kernel32 functions</li>
+</ul>
+
 <h3>printf and qsort for 64-bit apps <span class="d">2026-12-07</span><span class="tag">PR #187</span></h3>
 <p>A 64-bit app that called msvcrt.dll's <code>printf</code>, <code>fprintf</code>, <code>sprintf</code> or <code>_snprintf</code> with its arguments in the call
 printed the wrong ones, and its <code>qsort</code> sorted nothing. Found by running another project's test program on the
@@ -24,6 +181,64 @@ Windows x64 runtime; Stockfish never showed it, because MinGW's printf passes a 
 <li><b>printf</b>: on Win64, <code>ARG(n)</code> names <code>n</code> up to five times, and the runtime called it as <code>ARG(idx++)</code>, so each argument moved the index several places. The index now moves once. No other call of a macro that names its argument more than once had a side effect.</li>
 <li><b>qsort</b> was in the 32-bit runtime only; a 64-bit app got the stub. It is in the shared <code>rt/msvcrt.c</code> now: the same heap sort for both widths, the app's comparison called by <code>rt_guest_call</code>.</li>
 <li><b>A check of our own</b>: <code>fixtures/crt64</code>, a 64-bit program with no C runtime that imports these functions from msvcrt.dll, with eight arguments, doubles in registers and on the stack, and records of 12 bytes to sort. Its 11 lines equal what it prints under Wine (<code>tests/run.sh win64</code>, a default step). Without the fix its first line was <code>ints 5 0 0 0 0 0 0 9154568</code>, and the run stops at <code>qsort</code>.</li>
+</ul>
+
+<h3>Shaders translated at run time <span class="d">2026-12-07</span><span class="tag">PR #186</span></h3>
+<p>A Direct3D 11 app that compiles a shader while it runs (<code>D3DCompile</code>) gets DXBC that no image has WGSL for. The GPU
+back end now translates it itself, from the bytes the pipeline state already carries, in the page and in Node. A
+fixture drawn with three of ezEngine's shaders gives the same frame, byte for byte, as with their WGSL made ahead of
+time; in Chrome the three took 3.3, 0.3 and 0.4 ms.</p>
+<ul>
+<li>the DXBC translator is <code>web/gpu/dxbc2wgsl.js</code>, plain JavaScript; <code>tools/shader-prep.mjs</code> writes the same bytes as before</li>
+<li>the back end says <code>gpu: shader &lt;digest&gt; translated at run time (&lt;ms&gt; ms)</code> once a shader</li>
+<li><code>tests/run.sh rtshaders</code>, when ezEngine's release zip is on the machine; no Wine needed</li>
+</ul>
+
+<h3>MSVC's switches, in all their forms <span class="d">2026-12-06</span><span class="tag">PR #182</span></h3>
+<p>MeshRenderSample stopped in Node on a case of a switch in ezRendererDX11.dll that the lifter had not found. Of the
+181 <code>jmp reg</code> left in the 18 modules it loads, 117 were switches; all are recovered now, and the 64 left are tail
+calls through pointers.</p>
+<ul>
+<li>an index table of bytes or words before the table of offsets from the image base, the base in either register of the address</li>
+<li>a function MSVC split into chunks, each with an exception-table entry: the chunk with the jump takes the table its first chunk found</li>
+<li>a jump whose compare is on a path decoded after it is tried again once the function is decoded</li>
+<li><code>LIFTER_LIST_JMP=1</code> lists each <code>jmp reg</code> left, with the instructions before it</li>
+<li><code>fixtures/switch</code>: the forms written by hand as MSVC emits them, checked in Node</li>
+</ul>
+
+<h3>ezEngine's MeshRenderSample starts in Node <span class="d">2026-12-06</span><span class="tag">PR #179</span></h3>
+<p>MeshRenderSample, 4.7 million instructions lifted from its exe and 17 DLLs, runs in Node in strict mode through
+Tracy's start and ezFoundation's first lines. It stops where a Dev build reserves all the address space below
+4 GiB, so that everything it allocates afterwards lies above it: a wasm32 build has nothing there. The next build
+is wasm64.</p>
+<ul>
+<li>the 64-bit runtime gets a desktop: one monitor, the system's metrics, the cursor, the user's name and folders, and the features this machine lacks answered as Windows answers when they are not there</li>
+<li>winsock, winmm and the locale's functions are shared by the 32- and 64-bit runtimes (<code>rt/windows/</code>), at each one's widths</li>
+<li>a Windows app from an image knows its exe's path (<code>SW_EXE</code>), so ezEngine finds its data from it</li>
+<li>the virtual CPU reports an invariant time stamp counter, which Tracy requires</li>
+<li>a build stopped halfway (clang killed when memory ran out) keeps what it compiled: the next one compiles the rest, not all 40 minutes again</li>
+</ul>
+
+<h3>Direct3D above 4 GiB <span class="d">2026-12-06</span><span class="tag">PR #201</span></h3>
+<p>An app built for a 64-bit memory can now draw with its buffers, textures and fences above 4 GiB, where ezEngine's
+development build puts all of them. The GPU ring carried three of its addresses in 32 bits, and the back ends read
+memory with 32-bit offsets; in Chrome such an app drew nothing. The six Direct3D 11 fixtures and a Direct3D 12 one,
+built that way, now print and draw in Node and Chrome what they do under Wine, as their 32-bit builds do.</p>
+<ul>
+<li><code>tests/run.sh d3d11w64</code> checks it: every buffer of the fixtures is above 4 GiB</li>
+<li>32-bit builds read the ring as before</li>
+</ul>
+
+<h3>Direct3D 11's levels, arrays, multisampling and queries <span class="d">2026-12-06</span><span class="tag">PR #176</span></h3>
+<p>Direct3D 11 makes a texture's levels (<code>GenerateMips</code>), clears unordered access views, draws into one slice of an
+array or a cube, multisamples with 4 samples and resolves for real, answers queries without waiting for the GPU
+(occlusion queries count samples), and reads its bound state back for apps that save and restore it. Two fixtures
+more draw in headless Chrome what they draw under Wine, within 2 levels of 255 at every pixel, and print the same
+numbers.</p>
+<ul>
+<li><code>rt/windows-x64/d3d11.c</code>: <code>GenerateMips</code>, <code>ClearUnorderedAccessView*</code>, <code>ResolveSubresource</code>, queries, the <code>Get</code> methods; geometry shaders and deferred contexts refused with <code>E_NOTIMPL</code></li>
+<li><code>web/gpu/backend.js</code>: <code>L_RESOLVE</code>, <code>L_GENERATE_MIPS</code>, <code>L_CLEAR_UAV</code>; slices and levels as targets</li>
+<li><code>tests/run.sh d3d11</code>: the <code>textures</code> and <code>msaa</code> fixtures</li>
 </ul>
 
 <h3>games you have on Steam <span class="d">2026-12-06</span><span class="tag">PR #173</span></h3>
@@ -36,6 +251,137 @@ Steam app ships its input (<a href="https://github.com/Yhozen/pisco/blob/main/do
 <li>Checked against a Steam laid out by the tests, not yet against a real one.</li>
 </ul>
 
+<h3>64-bit memory images, and a heap above 4 GiB <span class="d">2026-12-06</span><span class="tag">PR #181</span></h3>
+<p>A recipe can now ask for a 64-bit memory: <code>[hints.pisco] width = "wasm64"</code>. <code>pisco build</code> then makes an image
+whose memory can grow to 16 GiB. Its config says so, and <code>pisco run</code>, the page in Chrome and Node make the memory
+it asks for. A 64-bit Windows app that reserves the whole of the low 4 GiB at start, as ezEngine's development
+build does, gets its next blocks past 4 GiB. It uses under 100 MiB of memory doing it.</p>
+<ul>
+<li>a high-heap mode (<code>PISCO_HIGH_HEAP=1</code>, or <code>HIGH_HEAP=1</code> for <code>tools/build-app.sh</code>) puts the heap, <code>malloc</code> and <code>VirtualAlloc</code> above 4 GiB from the start. Wine places them there too</li>
+<li>the test apps (hello, threads, C++ exceptions, a DLL) pass every check in that mode</li>
+<li>the addresses of the GPU, sound and input rings are no longer cut to 32 bits</li>
+</ul>
+
+<h3>Direct3D 11's compute shaders <span class="d">2026-12-06</span><span class="tag">PR #170</span></h3>
+<p>Compute shaders run in the browser now, for Direct3D 11 and Direct3D 12 alike: the back end runs each dispatch in a
+compute pass of its own. Structured buffers and unordered access views are bound from descriptor tables, not only
+as root views. Our compute fixture prints the same 64 numbers in headless Chrome as under Wine.</p>
+<ul>
+<li><code>rt/windows-x64/d3d11.c</code>: <code>Dispatch</code>, <code>DispatchIndirect</code>, buffer views with their element size</li>
+<li><code>web/gpu/backend.js</code>: <code>L_DISPATCH</code>; buffer views in tables</li>
+<li><code>tests/run.sh d3d11</code>: the compute fixture in Node and in Chrome</li>
+</ul>
+
+<h3>Reserving memory, and committing it in pieces <span class="d">2026-12-06</span><span class="tag">PR #177</span></h3>
+<p><code>VirtualAlloc</code> now reserves an address range without committing it, commits and decommits it a page at a time, and
+<code>VirtualQuery</code> says which pages are which, as Windows does. Engines that reserve a big range up front and commit it
+as they go see what they expect. A 12 GiB reservation committed in pieces answers as it does under Wine, in about
+100 MiB of memory.</p>
+<ul>
+<li>a page committed again after a decommit reads zero</li>
+<li>a decommitted page is not handed back to the system: WebAssembly has no way to do that yet</li>
+<li>a 64-bit app built as wasm32 can now reserve 2 GiB or more at once (3 GiB checked)</li>
+</ul>
+
+<h3>Direct3D 11 on the Windows x64 runtime <span class="d">2026-12-06</span><span class="tag">PR #166</span></h3>
+<p><code>d3d11.dll</code> is ours now: the device, the immediate context, buffers, textures, views, states, shaders and draws.
+It writes the same GPU records as Direct3D 12, so the browser's back end draws both the same way. A swap chain
+can be made on a Direct3D 11 device, as ezEngine makes it. Three of our Direct3D 11 fixtures draw in headless
+Chrome within two levels of Wine's pictures, but for a few edge pixels where the two rasterizers round
+differently. Compute shaders are not run yet.</p>
+<ul>
+<li><code>rt/windows-x64/d3d11.c</code>, its vtables from mingw-w64's headers (<code>tools/gen-d3d11-layout.py</code>)</li>
+<li><code>web/gpu/backend.js</code>: the vertex and the pixel shader may bind different resources to the same register</li>
+<li><code>tests/run.sh d3d11</code>: the fixtures lifted, run strict in Node, and played in Chrome against Wine's pictures</li>
+</ul>
+
+<h3>Memory past 4 GiB, in Chrome <span class="d">2026-12-06</span><span class="tag">PR #174</span></h3>
+<p>A 64-bit Windows app built as wasm64 now runs in the browser too, with more than 4 GiB of memory. Our test program
+prints in headless Chrome at 4.1 and 8 GiB what it prints in Node and under Wine, and checks itself at 12 GiB.</p>
+<ul>
+<li>the page gives a wasm64 app a 64-bit shared memory, of the app's maximum or less if the browser refuses it</li>
+<li>its threads take 64-bit pointers</li>
+<li><code>tests/run.sh memory64</code> runs the Chrome part when Chrome is there</li>
+</ul>
+
+<h3>Shaders translated into the image <span class="d">2026-12-06</span><span class="tag">PR #171</span></h3>
+<p>A recipe can now name the places in the app's files that hold compiled shaders. <code>pisco build</code> translates them to
+WGSL and puts them in the image's <code>shaders</code> layer, beside the app's exe. ezEngine's MeshRenderSample is the first:
+its 183 Direct3D 11 shaders are in its image.</p>
+<ul>
+<li><code>[shaders] translate = [...]</code> in a recipe (docs/spec/recipe.md#shaders)</li>
+<li>the result is cached by the files' and the tools' digests; a place that matches no file is an error</li>
+</ul>
+
+<h3>Direct3D 11, the fixtures <span class="d">2026-12-06</span><span class="tag">PR #164</span></h3>
+<p>Four small Direct3D 11 programs of our own, the yardstick for Direct3D 11 on the Windows x64 runtime: a triangle,
+a textured cube with a depth buffer, render to texture with blending, and a compute shader that prints its
+numbers. Their HLSL is compiled to shader model 5.0 by Microsoft's compiler under Wine, so their bytecode is what
+games ship. Under Wine on llvmpipe each draws its picture and prints the same checksums on every run.</p>
+<ul>
+<li><code>fixtures/d3d11</code>: the programs, their shaders and <code>hlslc.exe</code>, a small compiler driver of ours</li>
+<li><code>tests/run.sh d3d11</code>: built, run under Wine, compared with <code>fixtures/d3d11/expected.txt</code></li>
+</ul>
+
+<h3>Direct3D 11's shaders as WGSL <span class="d">2026-12-06</span><span class="tag">PR #169</span></h3>
+<p>Direct3D 11 games ship their shaders compiled, as DXBC bytecode (shader models 4.0 to 5.0). A translator of our own
+now turns it into WGSL for WebGPU, ahead of time, beside the one for shader model 6. Of the 234 shaders in ezEngine's
+release (185 different ones), 183 translate, are valid in naga and become pipelines in Chrome; the other two are
+geometry shaders, a stage WebGPU does not have.</p>
+<ul>
+<li><code>tools/shader-prep.mjs</code> reads DXBC containers as well as DXIL ones (<code>tools/dxbc-wgsl/dxbc2wgsl.mjs</code>)</li>
+<li>a compute shader of ours, 67 results of arithmetic, conversions, atomics and texture reads, gives in Chrome what Direct3D 11 gives under Wine, word for word</li>
+<li>vkd3d-shader to SPIR-V, then naga, was measured first: naga refused 173 of 240 of its modules, for nine reasons</li>
+<li><code>tests/run.sh dxbc</code>, when the release's zip is on the machine</li>
+</ul>
+
+<h3>Memory past 4 GiB, in Node <span class="d">2026-12-06</span><span class="tag">PR #172</span></h3>
+<p>A 64-bit Windows app can now be built as wasm64 and use more than 4 GiB of guest memory. A test program of ours
+allocates 3.9 to 12 GiB, writes and checks it across every 4 GiB line, with SSE, atomics and four threads, and
+prints in Node what it prints under Wine, in about 300 MiB of memory.</p>
+<ul>
+<li><code>WIDTH=wasm64 tools/build-app.sh</code>: a C library for wasm64 built from wasi-libc and compiler-rt (<code>tools/setup-toolchain.sh wasm64</code>), as wasi-sdk ships none</li>
+<li>Node gives such a module a 64-bit shared memory of up to 16 GiB</li>
+<li>big <code>VirtualAlloc</code> regions cost no memory until they are touched</li>
+<li><code>lock cmpxchg16b</code> is lifted for desktop apps, and atomic across threads</li>
+</ul>
+
+<h3>The lifter on FFmpeg and d3dcompiler_47 <span class="d">2026-12-06</span><span class="tag">PR #168</span></h3>
+<p>The lifter no longer stops on OpenMW's FFmpeg DLLs and lifts Microsoft's <code>d3dcompiler_47.dll</code> in 13 seconds; before,
+it did not finish in 15 minutes. In the 65 modules of ezEngine and OpenMW that lifted before, the AVX instructions
+left as traps go from 3,518 to 197, and all not lifted from 4,072 to 580.</p>
+<ul>
+<li><code>avcodec-62.dll</code> and <code>swresample-6.dll</code> panicked on FMA4's <code>vfmaddps</code> (AMD's, no digits in its name): it is a trap now, as XOP is</li>
+<li><code>d3dcompiler_47.dll</code>: a two-level switch's bound came from a compare of another value (up to 0x270f0004), and the index table was read one byte at a time; a bound past 64 Ki is dropped</li>
+<li>lifted: AVX2's masked moves (<code>vpmaskmovd</code>, <code>vmaskmovps</code>), non-temporal moves, gathers, <code>vfmaddsub</code> and <code>vfmsubadd</code>, <code>vphaddd</code> and SSSE3's <code>phaddd</code>, <code>pmulhrsw</code> and <code>psign</code>, <code>vpmuldq</code>, <code>vldmxcsr</code>; <code>tests/avx.sh</code> checks 166 results and 48 SSE ones against the CPU</li>
+<li>still traps: AVX-512 (EVEX), AES-NI, FMA4 and XOP</li>
+</ul>
+
+<h3>WASAPI on the mixer <span class="d">2026-12-06</span><span class="tag">PR #175</span></h3>
+<p>64-bit Windows apps can play sound through Windows Core Audio (WASAPI) in shared mode. ezEngine's samples need it:
+FMOD Studio and miniaudio, their two sound plugins, both play through WASAPI. A test program of our own plays two
+tones, one polled and one event-driven. In Node, strict, it prints what it prints under Wine, and its sound is the
+same samples on every run.</p>
+<ul>
+<li>one render endpoint, the audio client and its render client, clock and volumes, on the runtime's mixer</li>
+<li>PCM or float at any rate (<code>AUTOCONVERTPCM</code>), up to 8 channels</li>
+<li>on the virtual clock, a wait on the stream's event moves the clock to the next period, as <code>Sleep</code> does</li>
+<li><code>tests/run.sh wasapi</code>, a default step</li>
+</ul>
+
+<h3>ezEngine, the plan and the census <span class="d">2026-12-06</span><span class="tag">PR #163</span></h3>
+<p>ezEngine 26.9's binary release becomes the reference workload for Direct3D 11 on the Windows x64 runtime, the step
+before Skyrim Special Edition. Measured before any runtime code: MeshRenderSample is 4.7 million lifted
+instructions and needs 211 Windows functions the runtime does not answer yet; Asteroids 5.7 million and 214;
+Testing Chambers 11.1 million. Under Wine on llvmpipe the samples draw on Direct3D 11 from the release's 234
+precompiled shaders.</p>
+<ul>
+<li>three recipes (<code>ez-mesh-render</code>, <code>ez-asteroids</code>, <code>ez-testing-chambers</code>) take the release zip from GitHub by its sha256 and Microsoft's C++ runtime from the user</li>
+<li>a zip step can take only some of the archive (<code>files</code>), so the editor and Qt are not lifted</li>
+<li><code>pisco census</code> counts the plugins an app loads itself (<code>[code] load</code>)</li>
+<li>the plan: five lines of work (ezEngine, Direct3D 11, DXBC shaders, Memory64, WASAPI), in docs/ezengine.md</li>
+</ul>
+
 <h3>neofetch on an iPhone <span class="d">2026-12-06</span><span class="tag">PR #185</span></h3>
 <p>neofetch stopped on an iPhone with "Out of memory" (exit 123). Each of its 82
 forks made a shared memory of 4 GiB in the page, and WebKit sets address space aside for a memory's maximum: it gives
@@ -45,6 +391,16 @@ fork was refused one. Playwright's WebKit on Linux stops the same way, in <code>
 <li><b>A memory goes to the next process</b>: the page makes a fork's copy and an execve's memory while the process waits (<code>web/browser/main.js</code>); a process that has ended leaves its worker, and its memory goes to the next one of its size; an execve's program gets the process's own. neofetch's run makes 5 memories, against 93.</li>
 <li><b>A refusal is said</b>: a fork's memory falls back to a smaller maximum as the first process's does (down to 128 MiB now); one the browser refuses at every size stops the app with "fork: the host could not start a process", and an execve's fails with ENOMEM. Before, the fork trapped with "Out of memory".</li>
 <li>In that WebKit, neofetch, cowsay and fastfetch print what Chrome prints, neofetch byte for byte its recorded output, also with 12 memories of 4 GiB taken before it starts. Not yet tried on an iPhone.</li>
+</ul>
+
+<h3>the store, at pisco.rccpr.tech <span class="d">2026-12-06</span><span class="tag">PR #167</span></h3>
+<img src="https://github.com/Yhozen/pisco/releases/download/store-on-the-site-2026-12-06/poster.png" alt="" loading="lazy" style="max-width:100%">
+<p>https://pisco.rccpr.tech is now the store: the apps, a page for each, and Doom one click away on the first page.</p>
+<ul>
+<li><b>Apps</b> (<code>/apps</code>): the catalogue, with search and filters kept in the address; each app's page says how it gets to you, and runs it in the tab when it can.</li>
+<li><b>Your file</b> (<code>/check</code>): drop an installer, and the page says which app it is for, from its sha256, computed in the page; the file is never sent.</li>
+<li><b>Get PISCO</b> (<code>/get</code>): the install lines of the newest release; when PISCO is running on your computer, the page says so.</li>
+<li>The pages are made again from each catalogue, so a release reaches the store by itself. The plain list stays at <a href="https://pisco.rccpr.tech/catalogue/">/catalogue/</a>.</li>
 </ul>
 
 <h3>React Native, the Expo counter <span class="d">2026-12-05</span><span class="tag">PR #159</span></h3>
