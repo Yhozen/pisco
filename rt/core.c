@@ -40,10 +40,16 @@ u64 rt_valloc(u64 size, u64 align) {
 void rt_vfree(u64 a) { free((void *)(uptr)a); }   // (a host address: the same as GP(a) where guest addresses are)
 
 // ---- lifted functions: an indirect call or jump finds its target by address ----
+// A direct-mapped cache in front of the binary search: each slot holds an index into fn_addrs, checked against
+// the address on use, so a stale or racing slot only costs the search (u32 slots: whole loads and stores).
+static u32 fn_cache[4096];
 int rt_fn_index(u64 t) {
+  u32 h = (u32)(t ^ (t >> 12)) & 4095, k = __atomic_load_n(&fn_cache[h], __ATOMIC_RELAXED);
+  if (k < fn_count && fn_addrs[k] == t) return (int)k;
   unsigned lo = 0, hi = fn_count;
   while (lo < hi) { unsigned m = (lo + hi) / 2; if (fn_addrs[m] < t) lo = m + 1; else hi = m; }
-  return lo < fn_count && fn_addrs[lo] == t ? (int)lo : -1;
+  if (lo < fn_count && fn_addrs[lo] == t) { __atomic_store_n(&fn_cache[h], (u32)lo, __ATOMIC_RELAXED); return (int)lo; }
+  return -1;
 }
 void rt_dispatch(Cpu *c, u64 t) {
   int i = rt_fn_index(t);
