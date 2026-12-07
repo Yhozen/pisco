@@ -724,7 +724,8 @@ wasm64`, a port of about 60 lines of edits), hosts that give such a module a 64-
 `tools/build-app.sh`. `fixtures/memory64` writes and checks 3.9 to 12 GiB sparsely (patterns across the 4 GiB
 line, SSE and atomics above it, 4 threads, a list over the whole region) and prints what it prints under Wine, in
 about 300 MiB resident. On the way: `rt_valloc` zeroed every region with `memset` (8 GiB resident for an 8 GiB
-VirtualAlloc), and `lock cmpxchg16b` was not lifted for desktop apps at all. [memory.md](memory.md#memory-past-4-gib-mem0-2026-12-06)
+VirtualAlloc), and `lock cmpxchg16b` was not lifted for desktop apps at all. MEM1 runs the same `app.wasm` in
+headless Chrome, which gives an 8 and a 12 GiB 64-bit shared memory as Node does. [memory.md](memory.md#memory-past-4-gib-mem0-2026-12-06)
 has the numbers.
 
 ## 4. Roadblocks

@@ -23,6 +23,7 @@
 import { startBackend } from '../gpu/backend.js';
 import { fetchImage, Drive, driveName } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
+import { memoryImport, appMemory } from '../memory64.mjs';
 const q = new URLSearchParams(location.search);
 const status = document.getElementById('status'), out = document.getElementById('out'), canvas = document.getElementById('screen');
 // the workers' messages to this page: on a channel of its own (two players on one origin do not hear each other)
@@ -492,9 +493,18 @@ async function start() {
 // An app's memory: up to 4 GiB. A browser that will not set that much address space aside for a shared memory (a
 // phone's) gives less, and the app runs until it asks for more than that. Said once, in the console and in a crash's
 // report, not in the app's terminal
+// A wasm64 build's memory (docs/memory.md) is 64-bit, of the module's maximum (16 GiB), less where refused
 let memoryPages = [65536, 32768, 16384, 8192, 4096, 2048];
-function sharedMemory(initial = 1024) {
+function sharedMemory(initial = 1024, info = null) {
   let refused = null;
+  if (info?.memory64) for (const maximum of [info.maximum ?? 262144n, 131072n, 65536n].filter((p, i, a) => i === 0 || p < a[0])) {
+    try {
+      const m = appMemory({ ...info, maximum });
+      if (refused) { const l = `memory: at most ${maximum / 16n} MiB here (this browser refused more: ${refused.message})`; console.log(l); player.recent.push(l); }
+      return m;
+    } catch (err) { refused = refused || err; }
+  }
+  if (info?.memory64) throw refused;
   for (const maximum of [...memoryPages]) {
     try {
       const m = new WebAssembly.Memory({ initial, maximum, shared: true });
@@ -553,7 +563,8 @@ async function run(image) {
     console.log(`image: ${image.settings.name} (manifest ${image.digest}${image.driveIndex ? `, drive.json: ${image.driveIndex.entries.length} entries` : ''})`);
   }
   else dir = new URL(q.get('exe'), location.href).href.replace(/[^/]*$/, ''); // the app's folder
-  memory = sharedMemory();
+  const memInfo = memoryImport(wasm);
+  memory = sharedMemory(1024, memInfo);
   const tids = new Int32Array(new SharedArrayBuffer(4)); tids[0] = 1;
   const argText = nextArgs ?? q.get('args') ?? '';
   const given = argText.split(' ').filter(Boolean), args = given.length || !image ? given : image.settings.args;   // (arguments given replace the image's)
@@ -576,7 +587,7 @@ async function run(image) {
   // a Linux app: its processes (web/kernel.mjs), each a worker this page starts (the first, a fork's, an execve's)
   const kernel = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_fork_resume') ? createKernel() : null, programs = image?.config.programs || null;
   boot = { module, memory, dir: typeof dir === 'function' ? null : dir, drive, driveIndex: image?.driveIndex || null, files: image?.files || null, folder, tids, args, env, store,
-    t0: performance.timeOrigin, kernel, programs, side, lifted: new Map(compiledLifted), channel };
+    t0: performance.timeOrigin, kernel, programs, side, lifted: new Map(compiledLifted), channel, wide: !!memInfo?.memory64 };
   for (let i = 0; i < (image?.settings.pool ?? POOL); i++) startPooled(i);
   const compiled = new Map();
   const moduleOf = (digest) => { if (!compiled.has(digest)) compiled.set(digest, image.blob(digest).then((b) => WebAssembly.compile(b))); return compiled.get(digest); };
