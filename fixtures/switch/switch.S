@@ -441,6 +441,49 @@ fl3:
         jmp .Lfl3_chunk
 .Lfl3_end:
 
+// LF4's flags still pass where a jump goes to another function's entry: fl4 jumps after its compare to code with an
+// exception-table entry of its own, not chained to fl4's (since LF5, fl1 to fl3's chunks are their functions' code)
+        .globl fl4
+        .def fl4; .scl 2; .type 32; .endef
+fl4:
+        push rbx
+        mov ebx, ecx
+        cmp ebx, 1000
+        jmp .Lfl4_other
+.Lfl4_end:
+
+// LF5: a loop across the chunks of one function (ezCore's bounding box at RVA 0x254230, a min/max ladder whose
+// `jmp`s go to the middle of a chunk). lp1's first chunk holds the loop's head and runs on into its second. Every turn
+// jumps from the second chunk to the middle of the third (far away, at the end of the file: .Llp1_m1, or its start on
+// an odd turn), which jumps back to the middle of the second (.Llp1_back); the back edge `jl` crosses the second
+// chunk's start. Each `jmp` into another chunk, or to an address such a jump had made an entry, was a call that does
+// not come back: every turn nested two calls, and a few million turns overflowed Node's stack.
+        .globl lp1
+        .def lp1; .scl 2; .type 32; .endef
+lp1:
+        push rbx
+        mov edx, ecx
+        xor eax, eax
+        xor ebx, ebx
+        test edx, edx
+        jle .Llp1_done
+.Llp1_head:
+        add eax, ebx
+.Llp1_end:
+.Llp1_chunk:
+        test bl, 1
+        jnz .Llp1_cold
+        add eax, 7
+        jmp .Llp1_m1
+.Llp1_back:
+        inc ebx
+        cmp ebx, edx
+        jl .Llp1_head
+.Llp1_done:
+        pop rbx
+        ret
+.Llp1_chunk_end:
+
 // sw6's cold chunk
 .Lsw6_cold:
         cdqe
@@ -495,6 +538,26 @@ tab6:   .long .Lsw6_case0@IMGREL, .Lsw6_case1@IMGREL, .Lsw6_case2@IMGREL, .Lsw6_
         pop rbx
         ret
 .Lfl3_chunk_end:
+.Lfl4_other:
+        mov eax, 1400
+        jle .Lfl4_le
+        mov eax, 1401
+.Lfl4_le:
+        pop rbx
+        ret
+.Lfl4_other_end:
+// lp1's third chunk: entered at its start on an odd turn, in its middle on an even one
+.Llp1_cold:
+        sub eax, 3
+.Llp1_m1:
+        test bl, 2
+        jz .Llp1_b
+        xor eax, 0x5a5a
+        jmp .Llp1_back
+.Llp1_b:
+        lea eax, [rax + rbx*2]
+        jmp .Llp1_back
+.Llp1_cold_end:
 
         .section .xdata,"dr"
         .p2align 2
@@ -518,6 +581,9 @@ tab6:   .long .Lsw6_case0@IMGREL, .Lsw6_case1@IMGREL, .Lsw6_case2@IMGREL, .Lsw6_
 .Lfl3_chunk_unwind:
         .byte 0x21, 0, 0, 0
         .long fl3@IMGREL, .Lfl3_end@IMGREL, .Lfl_unwind@IMGREL
+.Llp1_chunk_unwind:
+        .byte 0x21, 0, 0, 0
+        .long lp1@IMGREL, .Llp1_end@IMGREL, .Lfl_unwind@IMGREL
         .section .pdata,"dr"
         .p2align 2
         .long sw6@IMGREL, .Lsw6_end@IMGREL, .Lsw6_unwind@IMGREL
@@ -529,3 +595,8 @@ tab6:   .long .Lsw6_case0@IMGREL, .Lsw6_case1@IMGREL, .Lsw6_case2@IMGREL, .Lsw6_
         .long .Lfl1_chunk@IMGREL, .Lfl1_chunk_end@IMGREL, .Lfl1_chunk_unwind@IMGREL
         .long .Lfl2_chunk1@IMGREL, .Lfl2_chunk1_end@IMGREL, .Lfl2_chunk_unwind@IMGREL
         .long .Lfl2_chunk2@IMGREL, .Lfl2_chunk2_end@IMGREL, .Lfl2_chunk_unwind@IMGREL
+        .long fl4@IMGREL, .Lfl4_end@IMGREL, .Lfl_unwind@IMGREL
+        .long .Lfl4_other@IMGREL, .Lfl4_other_end@IMGREL, .Lfl_unwind@IMGREL
+        .long lp1@IMGREL, .Llp1_end@IMGREL, .Lfl_unwind@IMGREL
+        .long .Llp1_chunk@IMGREL, .Llp1_chunk_end@IMGREL, .Llp1_chunk_unwind@IMGREL
+        .long .Llp1_cold@IMGREL, .Llp1_cold_end@IMGREL, .Llp1_chunk_unwind@IMGREL

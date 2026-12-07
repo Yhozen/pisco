@@ -227,6 +227,7 @@ Five lines of pull requests, each off `main`, each with its own gate. Only the E
 | | LF2 | the lifter: a switch in a cold chunk chained to its function (d3dcompiler_47), a bound through copies and constants on the one path to the jump; no cases shared through the image base; `tools/check-tables.py` | `fixtures/switch` in Node; every switch in `d3dcompiler_47.dll` recovered (done: [above](#the-samples)) | |
 | | LF3 | the lifter: a switch whose sum lands in the base register (`add r9,rax; jmp r9`, the C runtime's `memset` in FMOD's DLLs) | `fixtures/switch`; no switch left among the 914 `jmp reg` of Testing Chambers' 41 modules (done: [below](#fmods-memset-lf3)) | |
 | | LF4 | the lifter: the flags a jump leaves for a chunk entered from another lifted function (`cmp; jne chunk` ... `chunk: jbe`, ezFoundation's `ReplaceSubString`) | `fixtures/switch`'s three flag checks in Node; in the 41 modules only the entries that read them and the jumps there change (done: [below](#flags-into-a-chunk-lf4)) | |
+| | LF5 | the lifter: a function MSVC split into chunks (an exception-table entry and the ones chained to it) lifted as one, so a loop across its chunks does not grow the host's stack (ezCore's bounding box, Testing Chambers in Chrome) | `fixtures/switch`'s `lp1`, a million turns, in Node; in the 41 modules the same switches and `jmp reg`, 0 wrong cases (done: [below](#a-loop-across-chunks-lf5)) | |
 
 Later, not planned in detail yet: Monster Attack (a separate repository with a 51 MB release zip, MIT), PacMan
 and RTS, the samples' shaders compiled at run time (Microsoft's `d3dcompiler_47.dll` lifted), and Skyrim Special
@@ -836,6 +837,70 @@ module's lines are the same as before. The lift takes as long (37 s for the 41, 
 to a chunk that jumps on to another chunk (a `jl`), `fl3` by a `jmp` after a `comiss` (a `seta`). In Node, lifted
 before the change, the three fail; after it, all 13 checks pass (`tests/regress.sh switch`).
 
+### A loop across chunks (LF5)
+
+Then Testing Chambers stopped in headless Chrome on an Apple M1 while it loaded its scene: `RangeError: Maximum
+call stack size exceeded`, the wasm stack repeating `f_1155427c → f_11554268 → f_11554290 → f_1155427c`. Node's
+64 MB stack got through. The three are ezCore.dll's RVAs 0x25427c, 0x254268 and 0x254290, blocks of one loop in
+`ezGeometry::ComputeFaceNormals` (0x254230 to `inc edi; cmp edi,esi; jl 0x254230` at 0x254294), a ladder of
+`comiss; jbe; movaps; jmp` that keeps a bounding box. The function is four exception-table entries: 0x2541a0 to
+0x2541d4, and three whose unwind information is chained to it (0x2541d4, 0x2542cd, 0x25438c). The loop is in the
+second.
+
+Every exception-table entry was a lifted function, and the code of each ended at its range. The first entry's
+code runs on into the second, so the lifter decoded the loop as part of it; each `jmp` there (to 0x254268,
+0x25427c, 0x254290) left the first entry's range and made its target an entry, which then cut the loop into three
+functions. A jump to an entry is a call and a return (wasm has no tail call there), so each turn of the loop nested
+three calls.
+
+The rule now: a family of entries (one whose unwind information is not chained, and the entries chained to it) is
+one function. Its root is the entry; it holds every range of the family, so a jump between its chunks is a `goto`.
+A chained chunk's start is no entry unless something else names it (a call, a pointer in data, an export, a jump
+from another function), or no code of its family reaches it (76 in the 41 modules, 55 of them in
+`d3dcompiler_47.dll`: the ones looked at are an `int3` of padding or a jump table, each with an exception-table entry
+of its own, or code no path the lifter followed reaches). Such an entry holds the family's ranges too, so a loop it runs into stays in it; its C may repeat the
+family's (`d3dcompiler_47.dll`'s chunk at RVA 0x32c18a is 11 bytes, `mov ecx,[rbp+0x3e8]; jmp` back into its
+function, and 696 KB of C, in parts). A jump table in a family is still read against the code of its own
+range, as when each chunk was a function: in `d3dcompiler_47.dll` the code just before a chunk in address order
+was another chunk's, and its compare bounded a table at 2 instead of 9 and its `lea` made two switches share their
+cases, until the view was cut to the range and to the code that runs into the jump. A catch's continuation in a
+chunk is a landing pad of the function. `split_body` cuts a merged body over 128 KB as any other.
+
+Testing Chambers' 41 modules, each lifted alone, before and after:
+
+| | Before | After |
+|---|---|---|
+| functions | 325,660 | 255,886 |
+| entries inside a family other than its root | 69,864 | 90 |
+| instructions decoded (a run-on decoded again by each entry) | 14.1 million | 8.6 million |
+| C | 594 MB | 375 MB |
+| switches in the C (one jump in several functions counts in each) | 4,117 | 1,443 |
+| different switches; different `jmp reg` left | 1,430; 869 | 1,430; 869 |
+| entries that start from the Cpu's flags (LF4); jumps that store them | 1,125; 2,185 | 9; 6 |
+| the lift, the 41 one after another | 21.1 s | 14.2 s |
+
+The 41 modules have 43,988 chained chunks in 15,636 families. ezCore.dll alone: 20,271 functions before, 17,342
+after; 2,932 entries inside families before (2,207 chunks' starts and 725 other addresses), 3 after; 0x254268,
+0x25427c and 0x254290 are no functions, and the loop is labels and `goto`s in `f_115541a0`. Its largest family is
+47 KB of C. The largest merged body of the 41 is a family of `d3dcompiler_47.dll`'s (RVA 0xa4480), 703 KB of C,
+written as 12 parts; no body over 128 KB has landing pads (those are not cut into parts). `tools/check-tables.py`
+finds 0 wrong and 0 missing cases in each module. The 9 entries LF4 still marks are in `d3dcompiler_47.dll` (4,
+the only module where a jump still stores the flags, 6 times), ezTexture (2), RmlCore, freetype and ezCore (1
+each), most of them chunks no code of their family reaches.
+
+`fixtures/switch` has the shape as `lp1`: its first chunk holds the loop's head and runs on into the second, every
+turn jumps from the second chunk to the middle of a third far away and back to the middle of the second, and the
+back edge crosses the second chunk's start. Lifted before the change, a million turns overflow Node's stack
+(`RangeError`); after it, they pass, with the result of the same loop in C. `fl1` to `fl3` now lift as one function
+each and pass no flags; `fl4` keeps LF4's path, a jump after a compare to an entry of another function. 38 functions
+before, 27 after; all 15 checks pass (`tests/regress.sh switch`).
+
+For other 64-bit Windows titles this changes what chained unwind information says and nothing else: MSVC's
+chunks are lifted with their functions, and an address in a chunk is no longer a function the runtime can enter
+unless something above names it. An indirect jump the lifter did not resolve that lands on a chunk's start would
+now stop with `no lifted function`, where it ran before; the 869 `jmp reg` left in the 41 modules are the same
+jumps before and after, and LF3 found none of them a switch.
+
 ## Asteroids' first frame on the GPU (DX3)
 
 Asteroids as wasm64 ran in headless Chrome and drew black. Its frame needed six things of the back end
@@ -1105,3 +1170,7 @@ six fixtures and `copy` pass as before; `compute` and the indirect dispatch go t
 - **LF4** (flags into a chunk, [above](#flags-into-a-chunk-lf4)): a jump into another lifted function that reads
   the flags first passes them in the Cpu; ezFoundation's `ReplaceSubString` took the wrong path without them. 2,185
   such jumps in Testing Chambers' 41 modules. The image is not built again yet.
+- **LF5** (a loop across chunks, [above](#a-loop-across-chunks-lf5)): a function's chained chunks are lifted with
+  it, so a jump between them is a `goto`; ezCore's bounding-box loop, which overflowed Chrome's stack, is one
+  function. In the 41 modules 325,660 functions become 255,886, LF4's 2,185 flag stores 6. The image is not built
+  again yet.
