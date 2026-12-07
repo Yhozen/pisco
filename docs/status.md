@@ -186,7 +186,14 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   while loading its scene: a loop in ezCore crossed the chunks of a function MSVC split, each lifted as a function, so
   every turn nested three calls. LF5 lifts a function's chained chunks with it, so the loop is `goto`s
   ([ezengine.md](ezengine.md#a-loop-across-chunks-lf5); `fixtures/switch`'s `lp1`, a million turns; in the 41 modules
-  325,660 functions become 255,886, the same switches and `jmp reg`). The image is not built again yet.
+  325,660 functions become 255,886, the same switches and `jmp reg`). Built again, it runs in Node, strict, for 50
+  minutes with no import unanswered (EZ4's gate), and it draws in Chrome on that M1 (Metal, `GPU=host`): the first
+  room, its sky and shadows, the weapon and the text, after two fixes to the GPU back end (a buffer the GPU wrote is
+  read back once a segment, not once a draw: 629 MB; a compute shader's storage texture takes the bound view's
+  format, `r8unorm` with WebGPU's `texture-formats-tier1`). Its session's checkpoints fall on frames 830 and 896, at
+  17.4 frames a second (1920 x 1080); Asteroids has 60.5 there. On the Mac an image builds in 3 to 6 minutes (25 to
+  55 on the cloud machine), with the same digests. Not yet: its pictures against Wine's level by level, its sound,
+  why 17 frames ([ezengine.md](ezengine.md#testing-chambers-the-main-loop-and-its-first-pictures-ez4-ez5-first-part)).
 - **WASAPI** (AU0, [ezengine.md](ezengine.md#sound)): Windows Core Audio's shared mode on the runtime's mixer, for
   FMOD Studio and miniaudio, which ezEngine's samples play through. `fixtures/wasapi` (two tones, polled and
   event-driven) prints Wine's 73 lines in Node, strict, on the virtual and the host's clock, and its sound is the

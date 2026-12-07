@@ -1090,6 +1090,79 @@ Node, strict, it prints Wine's lines but the words (no compute shader runs there
 Wine's words and its frame has 0 % of pixels more than 2 levels from Wine's, the largest difference 0. The other
 six fixtures and `copy` pass as before; `compute` and the indirect dispatch go through the reworked dispatch path.
 
+## Testing Chambers: the main loop, and its first pictures (EZ4, EZ5 first part)
+
+**In Node** (no GPU), strict, on the virtual clock, alone on the machine: Testing Chambers loads its plugins, starts
+FMOD, loads `Scenes/Main.ezScene` and its navmesh tiles, and presents frames until the run is stopped, 50 minutes
+later. No import was left unanswered: EZ4's gate. It logs `Player died.` once and one refused shader (below). A run
+beside another heavy one once stopped with `memory access out of bounds` in `calloc`; alone it did not, and it is
+not explained (the machine has 8 GB).
+
+**In Chrome** three things stopped it, one after the other:
+
+- **The stack.** `RangeError: Maximum call stack size exceeded` while the scene loads: [LF5](#a-loop-across-chunks-lf5).
+  Node's larger stack had got through the same loop.
+- **A staging buffer of 629 MB.** The back end reads back every buffer the GPU wrote in a segment (a compute shader's
+  output, a copy), so that the app's memory has it. It noted a range each time a buffer was bound for writing, and
+  copied each note: a buffer bound in many draws was read back once for each. WebGPU's default `maxBufferSize` is
+  256 MB, the staging buffer was invalid, and the page stopped at `mapAsync`. The ranges of a buffer are merged
+  first now, as its uploads already were (`web/gpu/backend.js`).
+- **A storage texture of one channel.** The translator declares a storage texture in a format it takes from the
+  shader's type (`rgba8unorm` for a unorm one). The engine binds an `R8_UNORM` texture of the screen's size there.
+  WebGPU's core has no `r8unorm` storage texture; `texture-formats-tier1` has (written only), and
+  `texture-formats-tier2` lets a shader read and write more formats. The page asks for both, a texture of such a
+  format gets `STORAGE_BINDING`, and a compute shader is made again with the formats of the views it is bound with
+  (`storageAs`, one module a set of formats). Without the features the bind group is refused as before, and the
+  dispatch is skipped. A pixel shader's storage textures are not handled yet; none has met one.
+- **An empty slot among the render targets** (targets 0 and 2 bound, 1 not) was read as a view: skipped now.
+
+Then it draws: the corridor of the first room, the sky, the shadows of the columns, the barrels, the weapon, and the
+`Health` and `Ammo` text.
+
+### On a Mac's GPU
+
+The cloud machine has no GPU (SwiftShader: seconds a frame), so these runs are on a Mac: an Apple M1 (8 cores,
+16 GB), macOS 26, Chrome 158, WebGPU on Metal, `GPU=host node tools/run-chrome.mjs <image>` (headless, the real
+clock). The page gets 48 sampled textures a stage there, so Asteroids' 17 need no folding.
+
+| | Asteroids (1280 x 720) | Testing Chambers (1920 x 1080) |
+|---|---|---|
+| image built (`JOBS=6`) | 274 s; 196 s after LF5 | 512 s; 365 s after LF5 |
+| the same on the cloud machine (4 cores, `JOBS=2`) | 25 to 46 minutes | about 55 minutes |
+| frames a second | 60.5 | 17.4 |
+| `start.json`, the real clock | `start` at frame 891, `shooting` at 1,115; Escape ends it | `main` at frame 830 (68.4 s), `walked` at 896 |
+
+The images built on the Mac have the manifest digests of the ones built on Linux (measured before LF5, both
+recipes): a build does not depend on the machine. `tools/wasm64/build-sysroot.sh` needed two changes for macOS
+(bsdtar has no `--wildcards`; BSD `xargs -I` refuses a long command).
+
+In Asteroids' session player one's ship turns, thrusts away and shoots. In Testing Chambers' the player walks down
+the corridor (`w` for two seconds). Its 17 frames a second are not looked into yet (a trace of the worker first,
+[hosts.md](hosts.md)).
+
+Against Wine's picture of the same checkpoint (`out/oracle/ez-tc`, llvmpipe): the same place and view. Wine's is
+darker, its sky is pink and the weapon is still the outline the engine draws while a mesh loads; ours has the sky's
+clouds and the weapon. They are not compared pixel by pixel yet, and Wine's was taken while the scene was still
+loading.
+
+### Asteroids on the virtual clock, in Chrome
+
+`SW_CLOCK=16667`, twice: `start` at frame 2 and `shooting` at frame 6 both times, as in Node. The pictures are not
+the same: 14.4 % of `start`'s pixels differ (the engine's loading outlines at frame 2; one run has a ship loaded,
+the other none) and 4.8 % of `shooting`'s. Six frames are too few: the session is over before the game has loaded.
+What moved the clock was counted in a trial build: `Sleep` was called 4,194,304 times and moved it 34,270 s, clock
+reads 31 ms. The sleeps are Tracy's thread (`TracyClient.dll`, `Sleep(10)` in a loop) and ezFoundation's `Sleep(0)`.
+A thread that sleeps in a loop makes the app's time run as fast as the host runs the loop; the clock's rule for
+threads is a change of its own.
+
+### Not yet
+
+- The geometry shader of `FallbackMaterial`'s depth-only permutation is refused (`E_NOTIMPL`); the engine logs
+  `Shader program creation failed` for it once.
+- Testing Chambers' pictures against Wine's, level by level (EZ5's gate), with an oracle picture taken after the
+  scene has loaded.
+- Its sound (EZ6) and its frames a second (EZ7).
+
 ## Progress
 
 - **EZ0** (census, recipes and oracle): a zip step's `files`; `pisco census` lifts a recipe's `[code] load`; three
@@ -1172,5 +1245,9 @@ six fixtures and `copy` pass as before; `compute` and the indirect dispatch go t
   such jumps in Testing Chambers' 41 modules. The image is not built again yet.
 - **LF5** (a loop across chunks, [above](#a-loop-across-chunks-lf5)): a function's chained chunks are lifted with
   it, so a jump between them is a `goto`; ezCore's bounding-box loop, which overflowed Chrome's stack, is one
-  function. In the 41 modules 325,660 functions become 255,886, LF4's 2,185 flag stores 6. The image is not built
-  again yet.
+  function. In the 41 modules 325,660 functions become 255,886, LF4's 2,185 flag stores 6.
+- **EZ4** (the main loop, [above](#testing-chambers-the-main-loop-and-its-first-pictures-ez4-ez5-first-part)):
+  Testing Chambers in Node, strict, loads its scene and presents frames for 50 minutes with no import unanswered.
+- **EZ5**, first part (the same section): its scene draws in Chrome on an Apple M1's GPU, after LF5, a readback
+  merged a buffer, and storage textures in the bound view's format; its session's two checkpoints at 17.4 frames a
+  second. Asteroids there: 60.5 frames a second.
