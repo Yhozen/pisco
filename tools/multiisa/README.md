@@ -219,7 +219,7 @@ node tools/multiisa/web/serve.mjs /path/to/work/site 8765
 #   ?cold=1 cold boot, ?auto=demo|bench|doom|race|fork|film runs a script, ?jit=0 interpreters only, ?again=N N more (warm) restores, ?snap=gz
 NODE_MODULES=/path/to/work/node_modules node tools/multiisa/web/run-chrome.mjs \
   "http://127.0.0.1:8765/?auto=demo" out demo --video                     # screenshots, timings JSON, webm
-# the film (media/demo.mp4, 51 s, recorded 13:32 Dec 7: streamed restore 38 ms, warm 25 ms, four-ISA pipe and sum loop, transparent AOT, six Dooms with all three AOT ones lifted by pisco, fork): ?auto=film&again=3, then
+# the film (media/demo.mp4, 51 s, recorded 14:15 Dec 7 with the BYOB download and patch 14, box load average ~5 from another process: streamed restore 36 ms, page load 554 ms, warm 31 ms, fork snapshot 55 ms, four-ISA pipe and sum loop, transparent AOT, six Dooms with all three AOT ones lifted by pisco, fork): ?auto=film&again=3, then
 #   ffmpeg -i out/film.webm -c:v libx264 -preset slow -crf 23 -pix_fmt yuv420p -movflags +faststart demo.mp4
 NODE_MODULES=/path/to/work/node_modules node tools/multiisa/web/timings.mjs \
   http://127.0.0.1:8765/ out/startup 7                                     # min/median/max of N fresh launches
