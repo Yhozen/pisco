@@ -700,7 +700,18 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       }
       // read back: ranges of written buffers, then the occlusion results, into one staging buffer
       const back = []; let total = 0;
-      for (const [r, list] of written) for (const [o, s] of list) { const a = Math.floor(o / 4) * 4, e = Math.min(Math.ceil(r.size / 4) * 4, Math.ceil((o + s) / 4) * 4); if (e > a) { back.push([r, a, e - a, total]); total += e - a; } }
+      // (each buffer's ranges merged, as for the uploads: a buffer bound for writing in many draws of a segment was
+      // read back once for each. Testing Chambers' first frame of its scene asked for a staging buffer of 629 MB,
+      // over WebGPU's default limit of 256 MB, and the page stopped)
+      for (const [r, list] of written) {
+        const end = Math.ceil(r.size / 4) * 4, spans = [];
+        for (const [o, s] of list) { const a = Math.floor(o / 4) * 4, e = Math.min(end, Math.ceil((o + s) / 4) * 4); if (e > a) spans.push([a, e]); }
+        spans.sort((x, y) => x[0] - y[0]);
+        let cur = null;
+        const take = () => { back.push([r, cur[0], cur[1] - cur[0], total]); total += cur[1] - cur[0]; };
+        for (const sp of spans) { if (cur && sp[0] <= cur[1]) cur[1] = Math.max(cur[1], sp[1]); else { if (cur) take(); cur = sp; } }
+        if (cur) take();
+      }
       let qAt = -1;
       if (qn) { const qb = device.createBuffer({ size: 8 * qn, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }); enc.resolveQuerySet(qs, 0, qn, qb, 0); temps.push(qb); qAt = total; total += 8 * qn; back.push([{ gpu: qb }, 0, 8 * qn, qAt]); }
       let staging = null;
