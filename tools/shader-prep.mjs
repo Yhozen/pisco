@@ -3,7 +3,7 @@
 // files, an engine's shader cache) becomes <dir>/<digest>.wgsl + <digest>.json, the names the GPU back end looks up
 // (the container's own 16-byte digest, in hex). <dir> defaults to `shaders/` beside the first file.
 //   DXIL (shader model 6): target/dxil2spv (tools/dxil-wgsl/build.sh), then naga (cargo install naga-cli).
-//   DXBC with SHDR or SHEX (shader models 4.0 to 5.0): tools/dxbc-wgsl/dxbc2wgsl.mjs, then validated by naga when it
+//   DXBC with SHDR or SHEX (shader models 4.0 to 5.0): web/gpu/dxbc2wgsl.js, then validated by naga when it
 //   is on the PATH. Geometry, hull and domain shaders are counted as not translatable (WebGPU has no such stages).
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import { execFileSync } from 'node:child_process';
 import { translate } from './dxbc-wgsl/dxbc2wgsl.mjs';

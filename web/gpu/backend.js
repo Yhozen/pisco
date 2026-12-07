@@ -3,7 +3,8 @@
 // blocks: it waits with Atomics.waitAsync and awaits WebGPU's promises). D3D12 state becomes WebGPU passes,
 // pipelines and bind groups; CPU-visible buffers are uploaded from guest memory when a submission uses them;
 // a present draws the frame into the canvas. Shaders come translated ahead of time (tools/shader-prep.mjs):
-// <title folder>/shaders/<container digest>.wgsl + .json, bindings by register (dxil2spv.cpp's scheme).
+// <title folder>/shaders/<container digest>.wgsl + .json, bindings by register (dxil2spv.cpp's scheme). A DXBC
+// shader that has none (one the app compiled at run time) is translated here, from the bytes its pipeline state carries.
 // A front end that is not Direct3D 12 (Direct3D 9) sends explicit records instead: explicit.js runs those, on
 // the same resources and with the same present.
 import { GPU } from './cmd.gen.js';
@@ -11,6 +12,7 @@ import { Ring, words } from './ring.js';
 import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { startExplicit } from './explicit.js';
 import { isExplicit } from './records.js';
+import { translate, isDxbc } from './dxbc2wgsl.js';
 
 const FORMATS = {
   1: 'rgba32float', 2: 'rgba32float', 3: 'rgba32uint', 4: 'rgba32sint', 9: 'rgba16float', 10: 'rgba16float', 11: 'rgba16unorm', 12: 'rgba16uint', 13: 'rgba16snorm', 14: 'rgba16sint',
@@ -188,13 +190,19 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const explicit = startExplicit({ device, g, res, view, writeBuf, log, stats, tables: { FORMATS, VERTEX_FORMATS, BLEND, BLEND_OP, COMPARE, TOPOLOGY, ADDRESS }, texelBytes });
 
   // ---- shaders and pipelines ----
-  const shader = (digest) => {
+  // (bytes: the container, which the pipeline state carries; a DXBC one without files is translated here)
+  const shader = (digest, bytes) => {
     if (!shaders.has(digest)) shaders.set(digest, (async () => {
       // (dir: the app's folder's URL, or a function from a name in it to a URL, null when it has none: a drive.json's)
       const at = (rel) => { const u = typeof dir === 'function' ? dir(rel) : dir + rel; return u ? fetchFile(u) : { ok: false }; };
       const [w, j] = await Promise.all([at(`shaders/${digest}.wgsl`), at(`shaders/${digest}.json`)]);
-      if (!w.ok || !j.ok) { log(`gpu: shader ${digest} has no translation (tools/shader-prep.mjs)`); return null; }
-      const code = await w.text(), info = await j.json();
+      let code, info;
+      if (w.ok && j.ok) { code = await w.text(); info = await j.json(); }
+      else if (isDxbc(bytes)) {
+        const t0 = performance.now();
+        try { ({ wgsl: code, info } = translate(bytes)); } catch (e) { log(`gpu: shader ${digest} has no translation, and translating it at run time failed: ${e.message}`); return null; }
+        log(`gpu: shader ${digest} translated at run time (${(performance.now() - t0).toFixed(1)} ms)`);
+      } else { log(`gpu: shader ${digest} has no translation (tools/shader-prep.mjs)`); return null; }
       const module = device.createShaderModule({ code });
       const types = {};
       for (const m of code.matchAll(/@group\((\d+)\) @binding\((\d+)\)\s*var(?:<[^>]*>)?\s+\w+\s*:\s*([^;]+);/g)) types[`${m[1]}/${m[2]}`] = m[3].trim();
@@ -230,9 +238,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // a DXIL container is translated; a console one (RDNA2 code) is not: its pipeline draws nothing
     const digestOf = (b) => Array.from(b.subarray(4, 20), (x) => x.toString(16).padStart(2, '0')).join('');
     const p = { id, rootId, kind };
-    if (kind === 1) { const cs = blob(8); p.cs = cs && shader(digestOf(cs)); p.csBlob = cs; psos.set(id, p); return; }
+    if (kind === 1) { const cs = blob(8); p.cs = cs && shader(digestOf(cs), cs); p.csBlob = cs; psos.set(id, p); return; }
     const vs = blob(8), ps = blob(24);
-    p.vsBlob = vs; p.vs = vs && shader(digestOf(vs)); p.ps = ps && shader(digestOf(ps));
+    p.vsBlob = vs; p.vs = vs && shader(digestOf(vs), vs); p.ps = ps && shader(digestOf(ps), ps);
     p.blend = { a2c: r32(120), independent: r32(124), rt: [] };
     for (let i = 0; i < 8; i++) { const o = 128 + 40 * i; p.blend.rt.push({ enable: r32(o), src: r32(o + 8), dst: r32(o + 12), op: r32(o + 16), srcA: r32(o + 20), dstA: r32(o + 24), opA: r32(o + 28), mask: dv.getUint8(d + o + 36) }); }
     p.sampleMask = r32(448);

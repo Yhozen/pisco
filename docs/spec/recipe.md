@@ -310,3 +310,7 @@ digest (its bytes 4 to 20, in hex), in `shaders/` in the folder of the app's exe
 app's files is an error; a container of a stage WebGPU does not have (a geometry, hull or domain shader) is left out.
 `pisco` translates with `tools/shader-prep.mjs` (docs/ezengine.md#the-shaders-sh), and keeps the result by the
 files' sha256 and the tools'.
+
+A shader with no translation in the image (one the app compiles at run time) is not an error. A host translates a
+DXBC one itself, from the bytes the pipeline state record carries ([host.md](host.md#rings)); the result must be what
+the builder would have written. A DXIL one without a translation draws nothing.

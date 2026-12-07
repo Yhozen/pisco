@@ -158,11 +158,12 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   (occlusion counted), and the context's `Get` methods: two fixtures more, both within 2 levels of Wine's pictures.
   Geometry shaders and deferred contexts answer `E_NOTIMPL`. Its shaders translate to WGSL (SH0): 183 of the 185
   different ones, the other two geometry shaders. The image carries them, translated at build time from a recipe's
-  `[shaders] translate` (SH1). EZ1: MeshRenderSample runs in Node, strict, through Tracy's start and ezFoundation's
-  first lines, to its reservation of the address space below 4 GiB, which a wasm32 build cannot give it. For EZ3,
-  the 27 functions Asteroids and Testing Chambers imported that nothing answered are answered: the registry for
-  64-bit apps, XInput on the host's gamepad, `_open` and the CRT's other missing files and processes, and
-  `D3DReflect` on DXBC, which reads each of the release's 234 cached shaders as Microsoft's did for ezEngine
+  `[shaders] translate` (SH1). A DXBC shader the app compiles at run time is translated by the GPU back end, in the
+  page and in Node, when it is first used (SH2). EZ1: MeshRenderSample runs in Node, strict, through Tracy's start
+  and ezFoundation's first lines, to its reservation of the address space below 4 GiB, which a wasm32 build cannot
+  give it. For EZ3, the 27 functions Asteroids and Testing Chambers imported that nothing answered are answered: the
+  registry for 64-bit apps, XInput on the host's gamepad, `_open` and the CRT's other missing files and processes,
+  and `D3DReflect` on DXBC, which reads each of the release's 234 cached shaders as Microsoft's did for ezEngine
   (`tests/run.sh d3dreflect`). Next: MeshRenderSample built as wasm64.
 - **WASAPI** (AU0, [ezengine.md](ezengine.md#sound)): Windows Core Audio's shared mode on the runtime's mixer, for
   FMOD Studio and miniaudio, which ezEngine's samples play through. `fixtures/wasapi` (two tones, polled and

@@ -86,6 +86,11 @@ end [web/gpu/](../../web/gpu/)), the mixer's ring ([rt/mixer.h](../../rt/mixer.h
 `GP()` does: in a 32-bit memory the low 32 bits, in a 64-bit one all of it (the high words were added after version 0's
 records, at their ends: a record without one has 0 there).
 
+A pipeline state record (`GPU_R_PSO`) carries each of its shaders' whole containers, at offsets in the record. A host
+finds a shader's WGSL in the image by the container's digest ([recipe.md](recipe.md#shaders)); when the image has none
+and the container is DXBC (an `SHDR` or `SHEX` part), the host translates it from those bytes, as `pisco` does when it
+builds (`web/gpu/dxbc2wgsl.js` in the page and in Node).
+
 ## `SW_*` variables
 
 Settings reach the runtime as environment variables. Their kinds: **config** (the host sets it from the image's
