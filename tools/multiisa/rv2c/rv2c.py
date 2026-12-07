@@ -182,6 +182,8 @@ def dec16(h):
 
 # ---------- C emission ----------
 RET_SITES = {}
+LOCAL_JT = {}
+FUNC_OF = [None]
 SREGS = {8, 9} | set(range(18, 28))
 FSREGS = {8, 9} | set(range(18, 28))
 INLINE = 0
@@ -242,6 +244,8 @@ def emit(pc, ins, size, label, out):
     elif n == 'jalr' and rd == 0 and rs1 == 1 and imm == 0 and RET_SITES.get(pc):
         # a return: try the call sites of this function in this chunk before the dispatch
         out.append('switch(x1){' + ''.join(f'case 0x{r:x}ULL: goto L{r:x};' for r in RET_SITES[pc]) + 'default: pc=x1&~1ULL; goto dispatch;}')
+    elif n == 'jalr' and rd == 0 and not (rs1 == 1 and imm == 0) and LOCAL_JT.get(FUNC_OF[0](pc)) and all(label(v) for v in LOCAL_JT[FUNC_OF[0](pc)]):
+        out.append(f'pc=({a}+(u64){imm}LL)&~1ULL; switch(pc){{' + ''.join(f'case 0x{v:x}ULL: goto L{v:x}{SFX};' for v in sorted(LOCAL_JT[FUNC_OF[0](pc)])) + 'default: goto dispatch;}')
     elif n == 'jalr':
         out.append(f'pc=({a}+(u64){imm}LL)&~1ULL;')
         if rd: out.append(f'x{rd}=0x{nxt:x}ULL;')
@@ -409,14 +413,27 @@ def main():
         if n in ('jal', 'jalr') and rd and rd != 1: disp.add(pc + sz)
         if n == 'jal' or n.startswith('b') and n in ('beq', 'bne', 'blt', 'bge', 'bltu', 'bgeu'):
             direct.add((pc + d[5]) & (2**64 - 1))
+    # code addresses in data: function pointers (entries), or jump-table cases inside a function: those only
+    # that function's own indirect jumps reach, through a switch of its own (keeps its loops reducible)
+    fr = sorted((v, size) for v, t, size in e.symbols() if t == 2 and size and v in code)
+    frs = [v for v, _ in fr]
+    def func_of(x):
+        k = bisect_left(frs, x + 1) - 1
+        return fr[k][0] if k >= 0 and fr[k][0] <= x < fr[k][0] + fr[k][1] else None
+    found = set()
     for p in loads:
         if p[1] & 1: continue
         off, fsz = p[2], p[5]
         for i in range(0, fsz - 7, 4):
             v = struct.unpack_from('<Q', data, off + i)[0]
-            if lo <= v < hi and v in code: disp.add(v)
+            if lo <= v < hi and v in code: found.add(v)
             v = struct.unpack_from('<I', data, off + i)[0]
-            if lo <= v < hi and v in code: disp.add(v)
+            if lo <= v < hi and v in code: found.add(v)
+    for v in found:
+        f = func_of(v)
+        if f is not None and f != v and not STRIPPED: LOCAL_JT.setdefault(f, set()).add(v)
+        else: disp.add(v)
+    FUNC_OF[0] = func_of
     # pairs auipc rX / addi rX,rX (function pointers made in code)
     pcs = sorted(code)
     for i, pc in enumerate(pcs[:-1]):
@@ -428,7 +445,7 @@ def main():
         if STRIPPED and d and (d[0] == 'jalr' and d[1] == 0 or d[0] == 'jal' and d[1] == 0):
             disp.add(pcs[i + 1])
     disp = {p for p in disp if p in code}
-    labels = disp | {t for t in direct if t in code}
+    labels = disp | {t for t in direct if t in code} | {v for vs in LOCAL_JT.values() for v in vs}
     unknown = sorted({code[p][0] is None and p for p in code} - {False})
     out = []
     W = out.append
