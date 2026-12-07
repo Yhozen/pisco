@@ -114,7 +114,7 @@ async function restoreStreaming() {
 	const a = performance.now();
 	const r = await fetch("multiisa.snap");
 	const wire = Number(r.headers.get("content-length") ?? 0);
-	const dl = await decodeSnapshotStream(r.body!, wire);
+	const dl = await decodeSnapshotStream(r.body!, wire, { byob: params.get("byob") !== "0" });
 	timings["snapshot header in (ms after its fetch)"] = performance.now() - a;
 	const mod = await kp;
 	const rd = performance.now();

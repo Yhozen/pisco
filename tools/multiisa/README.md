@@ -124,6 +124,8 @@ work; `git am` checked on a clean 4cffbba; they applied unchanged from the earli
    instantiated during the download, and each 64 KiB memory chunk is copied into its memory as it arrives.
    When the last byte is in, only the start is left. The page does this by default (`?stream=0`: download,
    then restore, as before; `?snap=gz` also takes the old path).
+11. (`0013`) that download reads straight into the snapshot's buffer (a BYOB reader on the fetch body),
+   with no copy of each piece the stream hands over (`?byob=0`: the copying reader).
 
 pisco (this folder): guest programs (`guest/`), the initramfs (`mkinitrd.sh`), the Node snapshot and
 timing script (`snapshot.mjs`), host reference measurements (`measure-host.sh`), the page (`web/`), a
@@ -272,6 +274,14 @@ page as a whole only gains ~5–12 ms, within its run-to-run spread (339–463 m
 is the long pole (130–160 ms on localhost, where curl takes 25 ms), and streaming makes it 10–20 ms slower
 (the chunk copies share the main thread). Still under 30 ms it is not; warm restores in the same tab stay
 23–37 ms.
+
+The download read straight into the snapshot's buffer (patch 13, a BYOB reader on the fetch body instead of
+copying each chunk the stream hands over), Dec 7 13:37–13:41, Chrome, four interleaved batches (9, 9, 10, 10
+launches; order alternated): snapshot download 150 / 150 / 135 / 141 ms vs 182 / 157 / 170 / 154 (medians,
+previous streaming), page load → prompt 385 / 396 / 377 / 356 vs 411 / 404 / 392 / 385 ms: lower in all four
+batches, by 8–29 ms. The part after the download grows ~2–3 ms (37.7 vs 34–38: chunks go into the machine
+only between reads, as the buffer belongs to the stream while a read is pending). The old non-streaming
+path in the same runs: page load 418 / 407 ms. Default; `?byob=0` keeps the copying reader.
 
 Transparent AOT (kwaot), Dec 7 11:1x–11:2x: the same command name with `kwaot.enable` 1 and 0. In the
 guest under Node (harness: restore, `sh -c`), CoreMark 2,000 iterations / 30,000 iterations, and the Doom
