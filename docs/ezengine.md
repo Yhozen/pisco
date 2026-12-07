@@ -900,6 +900,22 @@ centre, frame 64:
 So the pictures differ by the bloom only, and Windows draws the bloom. Why Wine's frame has none was not looked
 into. Its picture is no reference for the post-processing; the scene under it is.
 
+## Asteroids' session (EZ3, played)
+
+`sessions/start.json` waits 15 s, then player one turns, thrusts and shoots for 2.9 s, and Escape quits. Played in
+Node on the virtual clock, the whole session first ran inside the game's second frame: ezEngine presents a frame,
+then loads its world while its clock moves on reads (`rt/clock.c`, a millisecond a read after 64), more than 19 s
+of the app's time. Every key went down and up between two frames, and the game saw none. The session player
+(`rt/input.c`) now begins a step that was due more than a second before the frame that reaches it at that frame
+([sessions.md](spec/sessions.md#time)); frames that come regularly never meet the rule, and `tests/run.sh rawinput`
+prints what it printed.
+
+Now, in Node (no GPU), the `start` shot falls on frame 2 and `shooting` on frame 6, on two runs; Escape ends the
+game, which unloads its plugins and exits. The two runs' logs differ in one line's place (a worker thread's
+message). A frame of the game is about 0.6 s of its own time on this clock, as it reads it so often; Wine's run had
+about 60 frames a second, so the session is played in coarser steps than Wine's. Its pictures in Chrome, and LF4's
+effect on them (the same ezFoundation), are next.
+
 ## Progress
 
 - **EZ0** (census, recipes and oracle): a zip step's `files`; `pisco census` lifts a recipe's `[code] load`; three
