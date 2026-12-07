@@ -73,6 +73,20 @@ connection), user32 29 (raw input, display configuration, `SetWindowLongPtrW`, t
 18, advapi32 18 (the registry, `CryptGenRandom`), xinput 2, `D3D11CreateDevice` 1. `CreateDXGIFactory1` is
 answered already.
 
+### Sound
+
+A sample's `RuntimeConfigs/Plugins.ddl` names its sound plugin. Testing Chambers and RTS load `ezFmodPlugin`
+(`fmod.dll` and `fmodstudio.dll`, FMOD 2); PacMan loads `ezMiniAudioPlugin` (`MiniAudio.dll`); MeshRenderSample and
+Asteroids load neither. Both end in WASAPI:
+
+- `fmod.dll` imports `CoCreateInstance` from ole32 and nothing of sound. Its outputs, by the source files named in
+  it, are WASAPI (Windows' default), ASIO, WinSonic, no sound and a WAV writer. Its messages name
+  `IMMDeviceEnumerator`, the device's property store and its format (`PKEY_AudioEngine_DeviceFormat`).
+- `MiniAudio.dll` imports only kernel32 and the C runtime. It loads ole32 itself and tries WASAPI first, then
+  DirectSound, then WinMM.
+
+No sample uses XAudio2. AU0 adds WASAPI's shared mode (`rt/windows-x64/wasapi.c`); FMOD's own calls are EZ6's.
+
 ## The oracle
 
 Wine 11.22 (the oracle's, `tools/oracle-wine/`) runs the release from its unpacked folder, Direct3D 11 through
@@ -477,3 +491,17 @@ GB, so only one large lift and compile runs at a time; the fixtures are small.
   fixture's results Direct3D 11's in Chrome (`tests/run.sh dxbc`).
 - **SH1** (the image carries its shaders): a recipe's `[shaders] translate`; `ez-mesh-render`'s image has its 183
   translated shaders in its `shaders` layer. Run-time compiled shaders wait for DX1.
+- **AU0** (WASAPI's shared mode): `rt/windows-x64/wasapi.c` answers `CoCreateInstance` of the device enumerator
+  with one render endpoint (its friendly name and the engine's format in its property store), the audio client
+  (versions 1 to 3) and its services: the render client, the clock, the session's and the stream's volumes, the
+  session control. A stream is a source of `rt/mixer.c`: PCM of 8 to 32 bits or float, up to 8 channels, any rate
+  with `AUTOCONVERTPCM` (linear interpolation). An event-driven stream's event is signalled every 10 ms the mixer
+  plays. On the virtual clock a wait on that event moves the clock to the stream's next period, as a `Sleep` does
+  (`rt_wait_device`, from `rt_wait`). The device's numbers are Wine's: periods of 10 and 2.67 ms, a buffer of at
+  least three periods, the same error codes for calls out of order. `fixtures/wasapi` plays 440 Hz in the mix
+  format, polling the padding, then 660 Hz as 16-bit PCM at 44.1 kHz, waiting on the event. In Node, strict, it
+  prints Wine's 73 lines on the virtual clock and on the host's; its sound is two seconds at -15.1 dB, the same
+  samples on two runs; Wine's recording sounds 2.6 s at -16.8 dB (Wine plays on the wall clock and underran on the
+  busy machine it was recorded on). Not done: exclusive mode, capture devices, device notifications,
+  `IAudioEndpointVolume`, `ActivateAudioInterfaceAsync`. On the host's clock the mixer runs 50 ms ahead, so a
+  stream whose buffer is shorter than that starts with a gap.
