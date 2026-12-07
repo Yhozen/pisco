@@ -182,7 +182,11 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   (`OpenSharedResource`, the geometry, hull and domain shaders: the two geometry shaders in the release's cache
   belong to the loading and missing material and to Jolt's debug meshes). The run's 952 "inconsistent" texture
   writes were the null back end's check taking every texel as 4 bytes. `fixtures/d3d11/indirect` draws Wine's
-  picture in Chrome, 0 % of pixels apart (`tests/run.sh d3d11`). The image is not built again yet.
+  picture in Chrome, 0 % of pixels apart (`tests/run.sh d3d11`). In headless Chrome on an M1 it overflowed the stack
+  while loading its scene: a loop in ezCore crossed the chunks of a function MSVC split, each lifted as a function, so
+  every turn nested three calls. LF5 lifts a function's chained chunks with it, so the loop is `goto`s
+  ([ezengine.md](ezengine.md#a-loop-across-chunks-lf5); `fixtures/switch`'s `lp1`, a million turns; in the 41 modules
+  325,660 functions become 255,886, the same switches and `jmp reg`). The image is not built again yet.
 - **WASAPI** (AU0, [ezengine.md](ezengine.md#sound)): Windows Core Audio's shared mode on the runtime's mixer, for
   FMOD Studio and miniaudio, which ezEngine's samples play through. `fixtures/wasapi` (two tones, polled and
   event-driven) prints Wine's 73 lines in Node, strict, on the virtual and the host's clock, and its sound is the
