@@ -14,6 +14,7 @@ import fs from 'node:fs'; import zlib from 'node:zlib';
 import path from 'node:path';
 import { Worker, isMainThread, workerData, parentPort } from 'node:worker_threads';
 import module from 'node:module';
+import { startVideo, startAudio } from './video-node.mjs';
 
 // an RGBA picture as a PNG file (SW_SHOT)
 function writePng(file, rgba, w, h) {
@@ -78,6 +79,8 @@ if (isMainThread) {
   if (image && env.SW_NET && env.SW_NET !== '0' && !image.config.permissions?.network) {
     console.error(`pisco: ${image.config.name} does not ask for a network ([permissions] network in its recipe): SW_NET not given`); process.exit(2);
   }
+  // a machine with a network starts its clock at today's date (a certificate, a service, checks it), not 2005's
+  if (env.SW_NET && env.SW_NET !== '0' && env.SW_DATE === undefined) env.SW_DATE = String(Math.floor(Date.now() / 1000));
   const imageDir = image ? path.resolve(first) : null, folder = image ? image.settings.folder : null;
   if (process.env.SW_SESSION) { const s = JSON.parse(fs.readFileSync(process.env.SW_SESSION, 'utf8')); env.SW_SESSION_STEPS = sessionSteps(s); for (const [k, v] of Object.entries(sessionEnv(s))) if (!(k in env)) env[k] = v; }
   GPU_OPEN.onmessage = async (e) => {
@@ -132,7 +135,7 @@ if (isMainThread) {
   };
   // a machine's network (SW_NET=1; rt/microvm-x64/net.c): its frames through web/net-node.mjs, on this thread
   // (imported only then, as web/lift.mjs below: each costs a start in both threads what Node's modules cost to load)
-  let net = null;
+  let net = null, video = null, audio = null;
   const netModule = env.SW_NET && env.SW_NET !== '0' ? await import('./net-node.mjs') : null;
   const startNetwork = (ring) => { net = netModule.startNet(memory, ring, { log: env.SW_TRACE ? say : null, socks: env.SW_NET_SOCKS }); };
   const startProcess = (data) => {
@@ -146,6 +149,8 @@ if (isMainThread) {
       if (m.androidInput !== undefined) startAndroidInput(m.androidInput);
       if (m.net !== undefined) startNetwork(m.net);
       if (m.frame) net?.send(m.frame);
+      if (m.video) (video ??= startVideo(memory, { log: say }))(m.video);   // the Android runtime's decoders (web/video-node.mjs)
+      if (m.audio) (audio ??= startAudio(memory, { log: say }))(m.audio);
       if (m.fork) startProcess({ module: m.fork.module, memory: m.fork.memory, pid: m.fork.pid, mode: 'fork', tids: new Int32Array(new SharedArrayBuffer(4)).fill(1), args: [], env });
       if (m.exec) {
         const mod = await moduleOf(m.exec.program);
@@ -306,8 +311,10 @@ if (isMainThread) {
     log: (p, n) => { fs.writeSync(2, `pisco: ${text(p, n)}\n`); },
     gpu_open: (ring) => { GPU_OPEN.postMessage(A(ring)); },
     audio_open: () => {}, // no output in Node: the mixer's ring turns on its own
-    // SW_AUDIO_WAV=<file> (with a virtual clock): everything mixed, as a 48 kHz stereo 32-bit float WAV
+    // SW_AUDIO_WAV=<file> (with a virtual clock; the Android runtime's sound with any): everything mixed, as a 48 kHz
+    // stereo 32-bit float WAV
     audio_dump: (p, n) => {
+      p >>>= 0; n >>>= 0;   // (addresses past 2 GB arrive negative)
       if (!wav) { wav = { fd: fs.openSync(env.SW_AUDIO_WAV, 'w'), bytes: 0 }; const h = Buffer.alloc(44); h.write('RIFF', 0); h.write('WAVEfmt ', 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(3, 20); h.writeUInt16LE(2, 22); h.writeUInt32LE(48000, 24); h.writeUInt32LE(48000 * 8, 28); h.writeUInt16LE(8, 32); h.writeUInt16LE(32, 34); h.write('data', 36); fs.writeSync(wav.fd, h, 0, 44, 0); }
       fs.writeSync(wav.fd, new Uint8Array(memory.buffer, p, 8 * n), 0, 8 * n, 44 + wav.bytes); wav.bytes += 8 * n;
       const size = Buffer.alloc(4); size.writeUInt32LE(36 + wav.bytes); fs.writeSync(wav.fd, size, 0, 4, 4); size.writeUInt32LE(wav.bytes); fs.writeSync(wav.fd, size, 0, 4, 40);
@@ -334,6 +341,15 @@ if (isMainThread) {
     // a training run's lifted functions, as they first run (rt/cpu.h PROF_FN): SW_PROFILE=<file> gets their addresses
     prof_fn: (m, n, at) => { if (env.SW_PROFILE) fs.appendFileSync(env.SW_PROFILE, `${text(m, n)} ${BigInt.asUintN(64, at).toString(16)}\n`); },
     android_input_open: (ring) => parentPort.postMessage({ androidInput: ring >>> 0 }),   // rt/android-x64/host.c: SW_INPUT's events go there
+    // the Android runtime's video decoders (rt/android-x64/host.c): ffmpeg on the main thread, web/video-node.mjs
+    video_open: (id, mime, len, w, h, ring) => parentPort.postMessage({ video: { open: { id, mime: text(mime, len), w, h, ring: ring >>> 0 } } }),
+    video_queue: (id, data, len, pts) => { const b = new Uint8Array(memory.buffer, data >>> 0, len >>> 0).slice(); parentPort.postMessage({ video: { queue: { id, data: b, pts } } }, [b.buffer]); },
+    video_flush: (id) => parentPort.postMessage({ video: { flush: { id } } }),
+    video_close: (id) => parentPort.postMessage({ video: { close: { id } } }),
+    adec_open: (id, rate, ch, csd, len, ring) => { parentPort.postMessage({ audio: { open: { id, rate, ch, csd: new Uint8Array(memory.buffer, csd >>> 0, len >>> 0).slice(), ring: ring >>> 0 } } }); return 1; },   // (ffmpeg, web/video-node.mjs)
+    adec_queue: (id, data, len, pts) => { const b = new Uint8Array(memory.buffer, data >>> 0, len >>> 0).slice(); parentPort.postMessage({ audio: { queue: { id, data: b, pts } } }, [b.buffer]); },
+    adec_flush: (id) => parentPort.postMessage({ audio: { flush: { id } } }),
+    adec_close: (id) => parentPort.postMessage({ audio: { close: { id } } }),
     console_open: (ring) => parentPort.postMessage({ console: ring >>> 0 }), // a machine's console (rt/microvm-x64): the main thread writes standard input there
     // a machine's network (rt/microvm-x64/net.c): the main thread writes the frames for the guest there, and takes those it sends
     net_open: (ring) => parentPort.postMessage({ net: ring >>> 0 }),
@@ -341,9 +357,25 @@ if (isMainThread) {
     exit: (code) => exit(code),
     ...imageFiles,
     ...ws?.host,
+    disk_keep: () => {},
   };
   // a wasm64 build: its pointers come as BigInts, numbers here (fault's and prof_fn's addresses are the guest's, 64 bits)
   if (wide) for (const [k, f] of Object.entries(host)) if (k !== 'fault' && k !== 'prof_fn') host[k] = (...a) => f(...a.map((x) => (typeof x === 'bigint' ? Number(x) : x)));
+  // SW_DISK_KEEP=<file>: a machine's disk that keeps what the guest writes (rt/microvm-x64/virtio.c): the disk
+  // (SW_DISK) is read from that file, a copy of it made the first time, and each write is written there too
+  if (env.SW_DISK_KEEP && env.SW_DISK && !/^\d+[mM]$/.test(env.SW_DISK)) {
+    const keep = path.resolve(env.SW_DISK_KEEP), name = env.SW_DISK;
+    if (!fs.existsSync(keep)) {
+      const tmp = keep + '.part', out = fs.openSync(tmp, 'w');
+      if (drive) { const n = drive.stat(driveName(name, folder)); for (let at = 0; at < n; at += 64 << 20) fs.writeSync(out, drive.read(driveName(name, folder), at, Math.min(64 << 20, n - at))); }
+      else fs.writeSync(out, fs.readFileSync(resolve(name)));
+      fs.closeSync(out); fs.renameSync(tmp, keep);
+    }
+    const fd = fs.openSync(keep, 'r+'), read = host.read_file, stat = host.stat;
+    host.read_file = (n, nlen, off, len, dst) => text(n, nlen) === name ? fs.readSync(fd, new Uint8Array(memory.buffer, Number(dst), Number(len)), 0, Number(len), Number(off)) : read(n, nlen, off, len, dst);
+    host.stat = (n, nlen) => text(n, nlen) === name ? BigInt(fs.fstatSync(fd).size) : stat(n, nlen);
+    host.disk_keep = (off, src, len) => { fs.writeSync(fd, new Uint8Array(memory.buffer, Number(src), len >>> 0), 0, len >>> 0, Number(off)); };
+  }
   if (kernel) Object.assign(host, processImports(kernel, { pid, memory: () => memory, module, ask: (m) => parentPort.postMessage(m), end: () => process.exit(0),
     // where a program's module is: an app image's (its config), or beside the program in SW_ROOT
     program: (name) => {

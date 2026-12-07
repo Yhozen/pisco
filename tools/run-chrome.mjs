@@ -16,7 +16,8 @@
 //   there (OPFS: what apps stored) and use it again next time, with PORT=<n> for the same origin (OPFS is per origin);
 //   SCREENSHOT=<out.png> the page as it is when the app ends (an app that prints: its text, in the page's colours);
 //   TYPE=<text> typed into the page as key presses after TYPE_AT seconds (default 5), a newline as Enter (a machine's
-//   console, rt/microvm-x64)
+//   console, rt/microvm-x64); TAPS=<s>:<x>,<y>;... clicks at those times, at those points of the app's screen (its
+//   own pixels; an Android app takes a click as a touch)
 //   SHOTS_AT=<s>,<s>... screenshots of the page at those times (SHOTS=<path prefix>: <prefix>-<s>.png);
 //   INPUT=<json> real input for the page, [[s, method, params], ...]: DevTools protocol commands (Input.dispatchKeyEvent,
 //   Input.dispatchMouseEvent, Runtime.evaluate, Page.captureScreenshot: <SHOTS>-input-<s>.png, ...) sent that many seconds after the first console line that matches
@@ -76,6 +77,7 @@ const page = targets.find((t) => t.type === 'page');
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 let traceFd = 0, traceN = 0;
 let id = 0, url = '', shotId = 0, exitCode = 0; const timed = new Map(); const send = (method, params = {}) => ws.send(JSON.stringify({ id: ++id, method, params }));
+const replies = new Map(); const ask = (method, params = {}) => new Promise((resolve) => { replies.set(id + 1, resolve); send(method, params); });   // (a call whose answer is wanted)
 ws.onmessage = (e) => {
   const m = JSON.parse(e.data);
   if (m.method === 'Runtime.consoleAPICalled') {
@@ -85,6 +87,7 @@ ws.onmessage = (e) => {
     else if (x) done(+x[1]); else console.log(s);
     if (inputAfter && inputAfter.test(s)) { inputAfter = null; playInput(); }
   }
+  if (replies.has(m.id)) { replies.get(m.id)(m); replies.delete(m.id); }
   if (timed.has(m.id)) { if (m.result?.data) fs.writeFileSync(timed.get(m.id), Buffer.from(m.result.data, 'base64')); timed.delete(m.id); }
   if (shotId && m.id === shotId) { if (m.result?.data) fs.writeFileSync(process.env.SCREENSHOT, Buffer.from(m.result.data, 'base64')); done(exitCode); }
   if (m.method === 'Tracing.dataCollected') for (const ev of m.params.value) { fs.writeSync(traceFd, (traceN++ ? ',\n' : '') + JSON.stringify(ev)); }
@@ -111,6 +114,15 @@ ws.onopen = () => {
   // SHOTS_AT=<s>,<s>...: the page then, as <SHOTS (default shot)>-<s>.png
   for (const t of (process.env.SHOTS_AT || '').split(',').filter(Boolean)) setTimeout(() => { timed.set(++id, `${process.env.SHOTS || 'shot'}-${t}.png`); ws.send(JSON.stringify({ id, method: 'Page.captureScreenshot', params: { format: 'png' } })); }, +t * 1000);
   if (process.env.KEYS) setTimeout(() => send('Runtime.evaluate', { expression: `window.swKeys && window.swKeys(${process.env.KEYS})` }), 3000);
+  // TAPS=<s>:<x>,<y>;...: a click at that time, at that point of the app's screen (its pixels: the canvas's own size)
+  for (const tap of (process.env.TAPS || '').split(';').filter(Boolean)) {
+    const [t, xy] = tap.split(':'), [x, y] = xy.split(',').map(Number);
+    setTimeout(async () => {
+      const r = await ask('Runtime.evaluate', { expression: `(() => { const c = document.getElementById('screen'), r = c.getBoundingClientRect(); return JSON.stringify([r.left + ${x} * r.width / c.width, r.top + ${y} * r.height / c.height]); })()`, returnByValue: true });
+      const [cx, cy] = JSON.parse(r.result.result.value);
+      for (const type of ['mousePressed', 'mouseReleased']) await ask('Input.dispatchMouseEvent', { type, x: cx, y: cy, button: 'left', clickCount: 1 });
+    }, +t * 1000);
+  }
   if (process.env.TYPE) setTimeout(() => { for (const ch of process.env.TYPE.replace(/\\n/g, '\n')) {
     const key = ch === '\n' ? 'Enter' : ch, text = ch === '\n' ? '\r' : ch;
     send('Input.dispatchKeyEvent', { type: 'keyDown', key, text }); send('Input.dispatchKeyEvent', { type: 'keyUp', key });

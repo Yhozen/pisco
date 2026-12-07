@@ -126,12 +126,124 @@ Each Android library is lifted when the machine first meets its code (`web/lift.
 - **The service refuses some addresses**: the app's service is behind a CDN that answers the build machine
   (a cloud sandbox) with 403; the oracle's machine gets 200. `SW_NET_SOCKS=<host>:<port>` sends the machine's TCP
   through a SOCKS5 proxy (`ssh -R <port>` from a machine the service answers).
+- **Signed in, as one device**: the service lets an account have a few devices at once and knows each by an id
+  the app makes once (its device's name and the clock's milliseconds) and keeps in its data. A run that starts
+  from the same disk each time presents the same id, but the app makes a new one when the service activates it,
+  and with the disk's writes kept only in memory the next run was a new device again. `SW_DISK_KEEP=<file>` keeps
+  the disk's writes in a file from run to run (`rt/microvm-x64/virtio.c` hands each write to the host). The
+  account's data (the owner's `/data` export) goes on the disk at `/data/user/0/<package>` with `debugfs`.
+- **The date**: the machine's CMOS clock starts at 2005-01-01 for runs that repeat; the app named its device
+  with that year, and the step after the service's authorisation did not go on. `SW_DATE=<seconds since 1970>`
+  starts the clock at another date; `tools/android/run-machine.sh` gives it the host's.
+- **Room on the disk**: the app keeps what it downloads in a SQLite database; a disk sized to its files failed
+  with `SQLITE_FULL`. `tools/android/mkdisk.sh` leaves 512 MiB free (`DISK_FREE`).
+- **CA certificates**: the oracle's trace never opened `/system/etc/security/cacerts`, so the disk had none, and a
+  host the app checks the usual way failed with "Trust anchor for certification path not found"; they are in
+  `files.txt` now.
+- **Memory while lifting**: Node holds about 5.5 GB while the machine runs, and clang about 3 GB for each
+  256 KB piece of a library; lifting a large library during a run with 6 jobs went past the sandbox's 15 GB
+  and was killed. Runs lift with 3 jobs, and a large library met late is lifted on its own first.
+
+- **Video, decoded by the host**: Android's MediaCodec, MediaCodecList and AudioTrack reach the media server
+  through binder. The launcher registers natives of its own for them (`android/launcher/media.c`), which call
+  `pisco.android.Media`. That offers AVC, HEVC and AAC decoders. A video decoder's access units go to the host
+  (port calls 6 to 10, `rt/android-x64/host.c`); Node runs one ffmpeg per decoder (`web/video-node.mjs`) and writes
+  RGBA frames at the screen's size into a ring of 8 in the runtime's memory. The compositor draws the frame for
+  the time the app rendered under the windows (`Media.drawVideo`). Audio is a clock only, not sound yet. A stub
+  `libmedia_jni.so` satisfies the classes' `loadLibrary`.
+- **What the player needed besides the codec**:
+  - A surface. A SurfaceView gets its surface from its window's, and here no window has one. Without it the
+    player made its own (EGL and a SurfaceTexture) and skipped every frame. `libEGL` opens binder, so the launcher
+    answers the few EGL14 and GLES20 calls with placeholder objects. The compositor gives each SurfaceView a
+    SurfaceTexture's surface and calls its holder's callbacks. It removes the SurfaceView's own pre-draw listener,
+    which would destroy that surface because the window has none. `Surface.nativeForceScopedDisconnect` is a
+    no-op, because the buffer queue asks the HIDL IPC state for its caller and that opens `/dev/hwbinder`.
+  - The hole. A SurfaceView clears its area as it draws only once its surface has drawn (`mDrawFinished`). That
+    is set, so the video shows through the window.
+  - Buffers usable again. MediaCodec marks a buffer it handed back inaccessible (`ByteBuffer.setAccessible`). The
+    real native gives a new buffer each time; ours are kept, so they are made accessible again.
+  - Pages written once. The host writes a frame into the app's direct buffer. A page of it never written is the
+    kernel's read-only zero page, which `machine_user_write` cannot write, so the buffer's pages are written once
+    when it is made.
+  - Rings kept. A decoder's ring is not freed when the codec is released: ffmpeg's last frames arrive at Node's
+    main thread after the release, and writing them into freed memory broke a task's `jmp_buf` (a trap in
+    `__wasm_setjmp_test`).
+
+- **Why so few frames** (`media: in 10 s` in the log, from `pisco.android.Media`): ffmpeg keeps up, and a
+  composition takes 5 to 60 ms (sometimes about 500). The player takes back outputs covering about 5 s of video
+  in a window of about 15 s, while its audio clock moves with the wall clock, so nearly every frame is late and
+  dropped (about 150 dropped to 2 rendered). The input stays at about real time (15 s of stream in such a window),
+  and its loader then falls behind the live playlist (`BehindLiveWindowException`), so the player starts again.
+  Giving the player one frame in three and audio in buffers of 8 frames changed neither number: the bound is not
+  the work per buffer. Our reading: the TS demuxing and the player run as Java in the C++ switch interpreter on
+  one CPU (see above), and the loader takes most of it. With compiled code (below) the player keeps up.
+
+- **ART's compiled code on the machine.** Natively, a boot image and the app's odex start the app's first frame in
+  433 ms. On the machine, with them, the player keeps up with a live channel: measured over 10 minutes of a
+  1080p HEVC channel, per 10 s window about 325 frames rendered and none dropped, the video clock 10.9 s
+  ahead and the audio played as much, no `BehindLiveWindowException`, no restart (in the interpreter: 2 rendered,
+  150 dropped, a restart every few minutes). What it took (`tools/android/build.sh` with `COMPILED=1` puts the
+  files on the disk):
+  - The image's own boot image (`boot*.art`, `.oat`, `.vdex` in `/system/framework/x86_64`, as the system image
+    ships it) and the app's `oat/x86_64/base.odex` on the disk. VM options `-Xnoimage-dex2oat -Xnorelocate`
+    instead of `-Xint -Ximage:/nonexistent.art`: the boot image stays at the address it was compiled for.
+  - nterp off. ART runs uncompiled methods with nterp, its interpreter in assembly, when the CPU has what it needs;
+    lifted, it is slower than the C++ interpreter. Three functions of libart that choose it return 0 (`31 c0 c3`,
+    `tools/android/nterp-off.sh`).
+  - Oat files found. An oat file maps segments with no file bytes at offset 0, like its ELF header's; the machine
+    took the image's base from the last such segment (`ask_host` in rt/microvm-x64/run.c), and so did not find
+    boot.oat's code.
+  - 32-bit addressing. Compiled code addresses heap objects with 32-bit registers (`movl 8(%esi), ...`, the
+    prefix 67h); the lifter used the 64-bit register. Fixed, with a case in fixtures/sse41.
+  - Every method's start told to the lifter. A method met that no lift held made the whole oat lifted again:
+    boot.oat 701 times in one run. `tools/android/oat-starts.sh` lists each oat file's compiled methods with
+    oatdump and writes their starts where web/lift.mjs keeps the starts a run found, so one lift holds them all.
+    Catch blocks too: the runtime enters one at a native pc inside its method when an exception is caught, and
+    oatdump lists them among the stack maps (boot-framework.oat: 17,471 methods, 3,753 catch blocks; the
+    three mid-method starts the first run met were catch blocks). Measured: boot.oat (7,106 starts, 3.6 MB of
+    code) lifted in 379 s, boot-framework.oat (7.8 MB) in 935 s, boot-core-libart in 74 s.
+  - Only the methods that run. Lifted whole, boot-framework.oat was a module of 252 MB and the odex one of 130 MB;
+    with the libraries, the run's Node grew past 7 GB and was killed. web/lift.mjs now lifts an oat file a part at
+    a time, from each method met (0.3 s each), and keeps the offsets met (`code-<hash>.met`); the next run lifts
+    those together as one module when it first meets the file. The app's first start met 3,921 methods, and about
+    6,800 by the time a channel played; each part costs Node about 0.25 MB.
+  - A smaller odex. Compiled with `speed`, the app's odex is 39 MB (76,321 methods). Compiled with
+    `speed-profile` from a profile of ExoPlayer, the app's own package and okhttp (10,940 methods named,
+    8,460 compiled), it is 6 MB (`tools/android/app-odex.sh`).
+  - Null checks. Compiled code checks a reference for null by reading through it; the fault (at 0x8) is made a
+    NullPointerException by ART's SIGSEGV handler, which first reads the method with `process_vm_readv`. The
+    kernel lacked `CONFIG_CROSS_MEMORY_ATTACH`, so the handler passed the fault on and the app died; now set in
+    recipes/android/kernel.config. Seen 3 times in 20 minutes, each handled.
+  - Where it is still slow: the screen. The player renders about 32 frames a second, but only 4 to 6 a second
+    reached the screen: the guest's codec gives an output for each input at once, the player feeds input seconds
+    ahead of its clock, and ffmpeg decoded at input time into a ring of 8 frames, so the frame wanted was gone.
+    The ring now keeps a frame until the player's clock has passed it, and ffmpeg's output is not read while the
+    ring is full: 310 to 324 new frames drawn in each 10 s.
+
+- **Sound.** The AAC decoder sends each frame to the host too (`adec_*` in rt/android-x64/host.c). Node runs an
+  ffmpeg for it (web/video-node.mjs): ffmpeg reads AAC from a pipe only as ADTS, so each raw frame gets a 7-byte
+  ADTS header made from the stream's AudioSpecificConfig. The 16-bit PCM comes back through a ring the guest's
+  codec reads into its output buffers, timed from the first input at the stream's rate. What the player writes to
+  an AudioTrack goes to the host's sound output (`sound`, port call 16): 48 kHz stereo float frames in a ring laid
+  out as rt/mixer.c's, which the page's AudioWorklet plays; Node writes it to `SW_AUDIO_WAV`. What it took:
+  - The guest's buffers. The host writes the PCM into a direct buffer that is not page-aligned; a page of it
+    never written is the kernel's read-only zero page. `machine_user_write` faulted a missing page in with a read,
+    which maps exactly that page, so every read of PCM failed once the ring held a full buffer's worth. It now
+    faults the page in with a write.
+  - No Java call inside `GetPrimitiveArrayCritical` (the track's format is asked for first), and the frames'
+    address taken as unsigned in Node (past 2 GB it arrived negative).
+  In the page the same rings are filled by WebCodecs on the page's main thread (web/browser/media.js): checked
+  in headless Chrome with a 2 s H.264 clip and an AAC tone (58 of 60 frames in the ring with their picture, the
+  PCM 2.04 s long at the tone's level). Headless Chrome on Linux has no HEVC decoder (VideoDecoder says so for
+  `hvc1`); Chrome on macOS uses the system's.
+  Measured (the same live channel): 1,728 KB of PCM a 10 s window (44.1 kHz stereo is 1,723), the track
+  and the video each 11.0 s ahead per 10 s, 329 new frames drawn; the WAV's mean level -18 dB, peaks -6 dB.
 
 ## Limits
 
 - Lifted whole, the code is about 15 times its x86 size (linker64's 1.3 MB of code is an 18 MB module): the app's
   process maps 48 MB of code. The page needs only what runs, which is not done yet.
-- Every run is a fresh device: the disk's writes stay in memory.
+- Every run is a fresh device unless `SW_DISK_KEEP` keeps the disk's writes.
 - The first run lifts the 321 libraries the process meets: about 45 minutes of lifting on an 8-core machine, and
   the login screen 40 to 50 minutes after the start. They are kept (`PISCO_LIFT_CACHE`); the next runs lift
   nothing and show it in 40 s.
@@ -145,5 +257,5 @@ Each Android library is lifted when the machine first meets its code (`web/lift.
 | AR2 | ART on the machine: fixtures/android-hello printed by `dalvikvm` on the lifted Linux, its second thread's line too, and exit 0 | done |
 | AR3 | the app's login screen on the machine, in Node, against the oracle's: the same but for the text cursor's 20 pixels (it blinks). Typed into, its login request answered by the service: the same pixels as the oracle's answer | done |
 | AR4 | the login screen in the page, typed into; only the code that runs lifted | |
-| AR5 | signed in: the network in the page, the screen after the login | |
-| AR6 | its media plays: MediaCodec on WebCodecs, AudioTrack | |
+| AR5 | signed in: the network in the page, the screen after the login | on the machine in Node: signed in, the screens after the login (the page: not yet) |
+| AR6 | its media plays: MediaCodec on WebCodecs, AudioTrack | on the machine in Node, with ART's compiled code: a live HEVC 1080p channel decoded by the host and drawn under the app's window, about 31 new frames a second on the screen, its AAC sound decoded by the host and played in step, the player's clock at real time with none dropped, 10 minutes without a restart. The page: not yet |

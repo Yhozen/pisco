@@ -23,6 +23,17 @@ node tools/web-export.mjs $T/b "${rev[@]}" > /dev/null || { echo "web-export fai
 diff -r $T/a $T/b > $T/export.diff || { echo "two exports differ ($T/export.diff)"; fail=1; }
 echo "exported twice, the same bytes: $(find $T/a -type f | wc -l) files, $(du -sh $T/a | cut -f1)"
 rm -rf $T/b
+# tools/serve.mjs answers a Range of a file on an image's drive (below /files/<n>/c/: a machine's disk is read so)
+port=$((20000 + RANDOM % 20000)); node tools/serve.mjs $port web "${images[0]}" > $T/serve.log 2>&1 & srv=$!
+f=$(node --input-type=module -e '
+  import { openImageDir } from "./web/image.mjs"; import fs from "node:fs";
+  const { drive } = await openImageDir(process.argv[1], { wasm: false });
+  const [p] = [...drive.nodes.entries()].find(([, n]) => !n.dir && n.size >= 20);
+  fs.writeFileSync(process.argv[2], drive.read(p, 10, 10)); console.log(p);' "${images[0]}" $T/range.want)
+for _ in $(seq 50); do curl -s -o /dev/null "http://127.0.0.1:$port/" && break; sleep 0.1; done
+curl -s -D $T/range.h -H 'Range: bytes=10-19' -o $T/range.bin "http://127.0.0.1:$port/files/0/c/$f"; kill $srv
+if grep -q "^HTTP/1.1 206" $T/range.h && cmp -s $T/range.bin $T/range.want; then echo "a Range of $f on the drive: its bytes"
+else echo "no Range of $f on the drive: $(head -1 $T/range.h)"; fail=1; fi
 # 2. each image from the tree, against the same image from its folder
 names=()
 for img in "${images[@]}"; do

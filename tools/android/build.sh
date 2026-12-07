@@ -33,6 +33,7 @@ sudo cp -a $R/linkerconfig/. $ov/linkerconfig/; sudo cp $R/apex/apex-info-list.x
 sudo cp $R/dev/__properties__ $ov/system/etc/pisco/properties
 sudo cp $R/system/etc/public.libraries.txt $ov/system/etc/public.libraries.txt
 cp out/android/bin/pisco-android $ov/data/pisco/bin/; cp out/android/lib-machine/libpisco_host.so $ov/data/pisco/lib/; cp out/android/pisco.jar $ov/data/pisco/
+mkdir -p $ov/system/lib64; cp out/android/lib/libmedia_jni.so $ov/system/lib64/   # the stub android.media loads (android/build.sh); the natives are the launcher's (media.c)
 pkg=$(out/android/dl-aapt2/aapt2 dump packagename "$apk")
 mkdir -p $ov/data/app/$pkg/lib/x86_64; cp "$apk" $ov/data/app/$pkg/base.apk
 t=$(mktemp -d); unzip -q "$apk" 'lib/x86_64/*' -d $t 2>/dev/null && cp $t/lib/x86_64/* $ov/data/app/$pkg/lib/x86_64/; rm -rf $t
@@ -40,6 +41,17 @@ mkdir -p $ov/data/user/0/$pkg $ov/data/user_de/0/$pkg $ov/data/pisco/host $ov/da
 # fixtures/android-hello, ART's first program on the machine
 h=$(mktemp -d); javac --release 11 -d $h fixtures/android-hello/Hello.java && java -cp "${D8_JAR:-$root/out/android-spike/dex2c/r8dl/r8-9.5.34.jar}" com.android.tools.r8.D8 --min-api 33 --output $h $h/*.class
 cp $h/classes.dex $ov/data/local/tmp/hello.dex; rm -rf $h
+# COMPILED=1: ART's compiled code (docs/android.md): the image's boot image, the app's odex if
+# tools/android/app-odex.sh made one, and libart without nterp (tools/android/nterp-off.sh). The process then runs
+# with -Xnoimage-dex2oat -Xnorelocate instead of -Xint -Ximage:/nonexistent.art
+if [ -n "${COMPILED:-}" ]; then
+  mkdir -p $ov/system/framework/x86_64 $ov/apex/com.android.art/lib64
+  cp -a $R/system/framework/x86_64/boot* $ov/system/framework/x86_64/; cp $R/system/framework/boot-*.vdex $ov/system/framework/
+  if sudo test -f $R/data/local/tmp/odex/base.odex; then
+    mkdir -p $ov/data/app/$pkg/oat/x86_64; sudo cp $R/data/local/tmp/odex/base.odex $R/data/local/tmp/odex/base.vdex $ov/data/app/$pkg/oat/x86_64/
+  fi
+  tools/android/nterp-off.sh $R/apex/com.android.art/lib64/libart.so $ov/apex/com.android.art/lib64/libart.so > /dev/null
+fi
 sudo chown -R 0:0 $ov; sudo chown -R 10100:10100 $ov/data/user/0/$pkg $ov/data/user_de/0/$pkg $ov/data/pisco/host
 # the environment of an app's process (android/run.sh's)
 BCP=$(sed -n '/^A=/,/^done/p' android/run.sh | sed 's/^R=.*//' | bash -c 'set -eu; eval "$(cat)"; echo "$BCP"')

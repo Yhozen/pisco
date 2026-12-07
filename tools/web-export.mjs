@@ -4,7 +4,8 @@
 // writes, below <out>,
 //   images/<app>/<v>/index.json           the image's index
 //   images/<app>/<v>/blobs/sha256/<d>     the manifest, the config and the modules (not the file layers)
-//   images/<app>/<v>/drive.json           the file layers stacked: every entry, a file by its sha256
+//   images/<app>/<v>/drive.json           the file layers stacked: every entry, a file by its sha256 (and a large
+//                                         file's pieces by theirs)
 //   files/sha256/<hex>                    every file of every drive, once
 //   play/<v>/                             the page (web/: what the browser loads of it), which runs ?app=<app>
 //   play/<v>/npm/agentfs-browser.js       with --state: what the page's &state= needs (tools/setup-agentfs.sh page,
@@ -14,7 +15,7 @@
 // version. Every blob is checked against its digest as it is read. Files already in <out> are not written again (they
 // are named by their hash), so several images, and several runs, share one tree; the same image gives the same bytes.
 import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto';
-import { openImageDir, manifestOf, blobPath, driveIndex, MEDIA } from '../web/image.mjs';
+import { openImageDir, manifestOf, blobPath, driveIndex, pieceHashes, MEDIA } from '../web/image.mjs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const argv = process.argv.slice(2);
 const flag = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv.splice(i, 2)[1] : null; };
@@ -48,7 +49,7 @@ for (const dir of images) {
     files++; bytes += data.length;
     if (!fs.existsSync(file)) { write(file, data); fresh++; }
     return h;
-  });
+  }, (node) => pieceHashes(node.read(node.offset, node.size), sha));   // (a large file's pieces)
   write(path.join(at, 'drive.json'), JSON.stringify(drive));
   // the index last: an image is there once its index is
   write(path.join(at, 'index.json'), fs.readFileSync(path.join(dir, 'index.json')));

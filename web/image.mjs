@@ -65,13 +65,15 @@ export function settings(config) {
   }
   // (text: a Linux app has no screen of its own, what it shows is what it prints; nor a machine's, its serial console.
   // draws: it needs WebGPU. A Windows app draws when it has a display (a console program does not); the consoles'
-  // and the PS5's apps always draw, with no display of their own: docs/player.md)
-  const draws = linux ? false : config.os === 'windows' ? !!config.run.display : true;
+  // and the PS5's apps always draw, with no display of their own: docs/player.md. An Android app on the machine
+  // draws too: the process presents its frames to the host, docs/spec/platforms/android-x64.md)
+  const android = /^base\/android-x64:/.test(config.base || '');
+  const draws = android ? true : linux ? false : config.os === 'windows' ? !!config.run.display : true;
   // (pool: the workers the page starts ahead of time for the app's threads. A React Native app's runtime starts none
   // (Hermes without its concurrent collector), and 32 workers starting beside it on 4 cores put its first frame
   // 0.45 s later in Chrome)
   const pool = config.os === 'react-native' ? 2 : undefined;
-  return { name: config.name, text: linux, draws, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], display: config.run.display || null, env, pool };
+  return { name: config.name, text: linux && !android, draws, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], display: config.run.display || null, env, pool };
 }
 // A name the runtime asks its host for (rt/vfs.c): "c:/<path>" is on the drive, anything else is in the app's folder
 export function driveName(name, folder) {
@@ -134,7 +136,7 @@ export class Drive {
     const parent = this.#parent(e.name), old = this.nodes.get(lower);
     if (e.dir && old?.dir) return;
     const node = e.dir ? { dir: true, name: base, children: new Map() } : e.link !== undefined ? { dir: false, name: base, size: 0, link: e.link }
-      : { dir: false, name: base, size: e.size, offset: e.offset, layer: k, read: layer?.read, exec: !!e.exec, sha256: e.sha256, mtime: e.mtime || 0 };
+      : { dir: false, name: base, size: e.size, offset: e.offset, layer: k, read: layer?.read, exec: !!e.exec, sha256: e.sha256, mtime: e.mtime || 0, pieces: e.pieces };
     if (e.link !== undefined) this.links = true;
     this.nodes.set(lower, node); parent.children.set(this.#key(base), node);
   }
@@ -169,6 +171,7 @@ export class Drive {
   }
   files() { return [...this.nodes.entries()].filter(([, n]) => !n.dir).length; }
   sha256(path) { const n = this.node(path); return n && !n.dir ? n.sha256 ?? null : null; }       // a file's hash, when the drive was made from drive.json
+  pieces(path) { const n = this.node(path); return n && !n.dir ? n.pieces ?? null : null; }       // and its pieces' hashes, for a large file
   // every entry below the root, a folder before what it holds, each with its path as written (its case kept)
   *walk(node = this.nodes.get(''), at = '') {
     for (const c of node.children.values()) {
@@ -180,18 +183,21 @@ export class Drive {
   // The drive from its drive.json (docs/spec/image.md#an-image-over-http): its files are read by their sha256
   static fromIndex(index) {
     if (index.schema !== 1) throw new Error(`image: drive.json is of schema ${index.schema}: this host reads schema 1`);
-    const entries = index.entries.map((e) => ({ name: e.path, dir: e.type === 'd', exec: e.type === 'x', size: e.size ?? 0, sha256: e.sha256, mtime: e.mtime ?? 0, ...(e.type === 'l' ? { link: e.target } : {}) }));
+    const entries = index.entries.map((e) => ({ name: e.path, dir: e.type === 'd', exec: e.type === 'x', size: e.size ?? 0, sha256: e.sha256, mtime: e.mtime ?? 0, pieces: e.pieces, ...(e.type === 'l' ? { link: e.target } : {}) }));
     return new Drive([{ entries, read: null }], { caseSensitive: !!index.case_sensitive });
   }
 }
 // drive.json's document (schema 1) for a drive whose files' hashes are known: hashOf(node) -> hex. Entries sorted by
-// path, byte by byte, as the tree digest's lines are
-export function driveIndex(drive, hashOf) {
+// path, byte by byte, as the tree digest's lines are. A file larger than LARGE_FILE also has `pieces`, the sha256 of
+// each PIECE bytes of it in order: a host reads it by ranges (a machine's disk), and checks each piece it reads
+export const LARGE_FILE = 64 << 20, PIECE = 1 << 20;
+export function pieceHashes(data, sha) { const r = []; for (let o = 0; o < data.length; o += PIECE) r.push(sha(data.subarray(o, o + PIECE))); return r; }
+export function driveIndex(drive, hashOf, piecesOf = null) {
   const entries = [];
   for (const { path, node } of drive.walk()) {
     if (node.dir) entries.push({ path, type: 'd' });
     else if (node.link !== undefined) entries.push({ path, type: 'l', target: node.link });
-    else entries.push({ path, type: drive.cs && node.exec ? 'x' : 'f', sha256: hashOf(node), size: node.size, ...(node.mtime ? { mtime: node.mtime } : {}) });
+    else entries.push({ path, type: drive.cs && node.exec ? 'x' : 'f', sha256: hashOf(node), size: node.size, ...(node.mtime ? { mtime: node.mtime } : {}), ...(node.size > LARGE_FILE && piecesOf ? { pieces: piecesOf(node) } : {}) });
   }
   const enc = new TextEncoder(), cmp = (a, b) => { const x = enc.encode(a), y = enc.encode(b); for (let i = 0; i < x.length && i < y.length; i++) if (x[i] !== y[i]) return x[i] - y[i]; return x.length - y.length; };
   entries.sort((a, b) => cmp(a.path, b.path));

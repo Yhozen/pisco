@@ -30,6 +30,7 @@ mod kit;
 mod oci;
 mod recipe;
 mod registry;
+mod relay;
 mod serve;
 mod sources;
 mod steam;
@@ -158,9 +159,11 @@ fn app_words(a: &Args, cmd: &str) -> R<()> {
     }
     Ok(())
 }
-/// Whether the app draws to a screen: a Windows or console app with a display, or a machine that is one
+/// Whether the app draws to a screen: a Windows or console app with a display, a machine that is one, or an Android
+/// app (web/image.mjs's settings)
 fn has_screen(config: &serde_json::Value) -> bool {
-    config["run"]["display"].is_string() || matches!(config["platform"].as_str(), Some("atari-2600" | "atari-800xl" | "ps5" | "dos" | "react-native"))
+    config["run"]["display"].is_string() || matches!(config["platform"].as_str(), Some("atari-2600" | "atari-800xl" | "ps5" | "dos" | "react-native" | "android-x64"))
+        || config["base"].as_str().is_some_and(|b| b.starts_with("base/android-x64:"))
 }
 /// `pisco open <image | name>`: the app in the player (web/browser: WebGPU, sound, keyboard, mouse; docs/player.md),
 /// served from this machine by pisco itself until Ctrl-C (serve.rs, web.rs: docs/spec/image.md's tree), or by the

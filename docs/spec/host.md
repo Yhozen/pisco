@@ -26,15 +26,20 @@ takes its start argument as an i64. The other arguments are as listed below.
 
 ## `host` functions
 
-40 functions, by the runtime that imports them (a module imports only its base's).
+49 functions, by the runtime that imports them (a module imports only its base's).
 
 | Function | Signature (C) | Imported by | Means |
 |---|---|---|---|
+| `adec_close` | `void host_adec_close(u32 id)` | android-x64 |  |
+| `adec_flush` | `void host_adec_flush(u32 id)` | android-x64 |  |
+| `adec_open` | `u32 host_adec_open(u32 id, u32 rate, u32 channels, u32 csd, u32 csd_len, u32 ring)` | android-x64 | 1 when the host decodes |
+| `adec_queue` | `void host_adec_queue(u32 id, u32 data, u32 len, s64 pts)` | android-x64 |  |
 | `android_input_open` | `void host_android_input_open(u32 ring)` | android-x64, react-native | the host writes input events there |
-| `audio_dump` | `void host_audio_dump(const float *frames, u32 n)` | core | the frames the mixer mixed, for SW_AUDIO_WAV |
-| `audio_open` | `void host_audio_open(uptr ring)` | core | the host starts playing the mixer's ring (rt/mixer.h) |
+| `audio_dump` | `void host_audio_dump(const float *frames, u32 n)` | android-x64, core | the frames the mixer mixed, for SW_AUDIO_WAV |
+| `audio_open` | `void host_audio_open(u32 ring)` | android-x64, core | the host starts playing the mixer's ring (rt/mixer.h) |
 | `co_switch` | `void host_co_switch(int from, int to, int start, int dead)` | microvm-x64 | suspends `from` (or drops it: dead); resumes `to` or starts it |
 | `console_open` | `void host_console_open(u32 ring)` | microvm-x64 | the host writes the console's input there |
+| `disk_keep` | `void host_disk_keep(u64 offset, u64 src, u32 len)` | microvm-x64 | a request: a header (type, sector), the data, a status byte; each a descriptor of the chain SW_DISK_KEEP=<file>: what the guest writes to the disk, written there by the host too (web/run-node.mjs), which reads the disk from there the next time: a machine whose disk keeps its writes from run to run |
 | `exec` | `s32 host_exec(const char *name, u32 len)` | linux-x64 | whether the file at a name is executable: 1, 0, or -1 when the host does not know (a Linux drive) |
 | `exit` | `void host_exit(u32 code)` | core | ---- the end of the process ---- |
 | `fault` | `void host_fault(u32 kind, u64 addr)` | core | the module stops: a fault of this kind (a table rt/rt.h has) at this address |
@@ -69,6 +74,10 @@ takes its start argument as an i64. The other arguments are as listed below.
 | `store_read` | `void host_store_read(u32 index, void *dst)` | core | the bytes of stored file `index` |
 | `store_remove` | `void host_store_remove(const char *name, u32 len)` | core | what the app wrote at a path is gone |
 | `store_save` | `void host_store_save(const char *name, u32 len, const void *data, u32 n)` | core | what the app wrote at a path: kept by the host, apart from the image |
+| `video_close` | `void host_video_close(u32 id)` | android-x64 |  |
+| `video_flush` | `void host_video_flush(u32 id)` | android-x64 |  |
+| `video_open` | `void host_video_open(u32 id, u32 mime, u32 mime_len, u32 width, u32 height, u32 ring)` | android-x64 | the host's decoders (web/run-node.mjs: ffmpeg): it writes each decoded frame into the decoder's ring |
+| `video_queue` | `void host_video_queue(u32 id, u32 data, u32 len, s64 pts)` | android-x64 |  |
 | `win32_input_open` | `void host_win32_input_open(uptr ring)` | core | from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel (a: 120 a notch, positive away from the user). Node has no page: its ring stays empty. |
 
 ## WASI functions
@@ -115,8 +124,10 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_D3D9_FRAMES` | debug | Direct3D 9's calls of every frame |
 | `SW_D3D9_SHADERS` | debug | each Direct3D 9 shader bytecode's length and hash |
 | `SW_D3D9_STATS` | debug | Direct3D 9's calls between checkpoints |
+| `SW_DATE` | run | the machine: `<seconds since 1970>`, the date its CMOS clock starts at (default 2005-01-01 12:00 UTC; with `SW_NET`, now) |
 | `SW_DEBUG_READ` | debug | Node: every file read that finds nothing or less than asked |
 | `SW_DISK` | run | the machine: a virtio disk, a file or `<n>M` of zeros |
+| `SW_DISK_KEEP` | run | the machine: `<file>`, the disk read from there and what the guest writes to it written there too (a copy of SW_DISK made the first time; Node) |
 | `SW_DOS_DRIVER_LOG` | debug | a DOS app: each call into the HMI music driver (not volume changes), its arguments and what it returned (rt/dos/blob.c) |
 | `SW_DUMP_RAW` | debug | Node: every presented frame as packed RGBA, to this file |
 | `SW_ENVIRON` | process | the environment of the program an execve starts, its values separated by 0x1e |
@@ -124,6 +135,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_EXIT_FRAMES` | run | end the run after this many presents |
 | `SW_FAULT_ADDR` | debug | the machine: say the instruction of each page fault at this address (hex) |
 | `SW_FDS` | process | the open descriptors an execve passes on |
+| `SW_FFMPEG` | run | the Android runtime: the ffmpeg its video decoders run (default `ffmpeg` on the PATH; Node, web/video-node.mjs) |
 | `SW_FILES` | debug | every file the app opens |
 | `SW_FMOD_TRACE` | debug | every FMOD call, to set against Wine's +snoop |
 | `SW_FRESH` | run | the machine in Node, with SW_STATE: `1`, boot whatever the file holds |

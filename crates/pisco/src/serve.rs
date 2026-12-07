@@ -230,6 +230,21 @@ impl Server {
             let given = req.header("authorization").and_then(|a| a.strip_prefix("Bearer ")).unwrap_or("");
             if !eq_ct(given, &self.token) { error(w, 401, "this changes something: it needs the token (Authorization: Bearer <token>; GET /v1/token from a page of this origin, or $PISCO_HOME/serve.json)")?; return Ok(false); }
         }
+        // a page's machine's network (crate::relay): only a page of this origin (a WebSocket always says its page's)
+        if req.path == "/net/tcp" {
+            let (host, port) = (req.param("host").unwrap_or_default(), req.param("port").and_then(|p| p.parse::<u16>().ok()).unwrap_or(0));
+            let ip4 = host.split('.').count() == 4 && host.split('.').all(|x| x.parse::<u8>().is_ok());
+            match (origin, req.header("sec-websocket-key")) {
+                (Some(_), Some(key)) if ip4 && port > 0 && req.header("upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket")) => { crate::relay::tcp(key, &host, port, r, w)?; }
+                _ => error(w, 403, "a WebSocket from a page of this origin, to host=<a.b.c.d>&port=<n>")?,
+            }
+            return Ok(false);
+        }
+        if req.path == "/net/lookup" {
+            if req.header("sec-fetch-site").is_some_and(|s| s != "same-origin") { error(w, 403, "only a page of this origin")?; return Ok(false); }
+            match crate::relay::lookup(&req.param("name").unwrap_or_default()) { Some(v) => send_json(w, 200, &json!(v))?, None => error(w, 404, "no such name")? }
+            return Ok(true);
+        }
         if !req.path.starts_with("/v1/") { return self.tree(req, w); }
         let parts: Vec<&str> = req.path.trim_start_matches("/v1/").trim_end_matches('/').split('/').collect();
         let read_body = |r: &mut BufReader<TcpStream>, max: u64| -> std::io::Result<Option<Vec<u8>>> {
