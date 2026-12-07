@@ -73,6 +73,20 @@ connection), user32 29 (raw input, display configuration, `SetWindowLongPtrW`, t
 18, advapi32 18 (the registry, `CryptGenRandom`), xinput 2, `D3D11CreateDevice` 1. `CreateDXGIFactory1` is
 answered already.
 
+### Sound
+
+A sample's `RuntimeConfigs/Plugins.ddl` names its sound plugin. Testing Chambers and RTS load `ezFmodPlugin`
+(`fmod.dll` and `fmodstudio.dll`, FMOD 2); PacMan loads `ezMiniAudioPlugin` (`MiniAudio.dll`); MeshRenderSample and
+Asteroids load neither. Both end in WASAPI:
+
+- `fmod.dll` imports `CoCreateInstance` from ole32 and nothing of sound. Its outputs, by the source files named in
+  it, are WASAPI (Windows' default), ASIO, WinSonic, no sound and a WAV writer. Its messages name
+  `IMMDeviceEnumerator`, the device's property store and its format (`PKEY_AudioEngine_DeviceFormat`).
+- `MiniAudio.dll` imports only kernel32 and the C runtime. It loads ole32 itself and tries WASAPI first, then
+  DirectSound, then WinMM.
+
+No sample uses XAudio2. AU0 adds WASAPI's shared mode (`rt/windows-x64/wasapi.c`); FMOD's own calls are EZ6's.
+
 ## The oracle
 
 Wine 11.22 (the oracle's, `tools/oracle-wine/`) runs the release from its unpacked folder, Direct3D 11 through
@@ -344,12 +358,158 @@ Measured, Chrome (SwiftShader) against Wine (llvmpipe):
 The anti-aliased edges are there in both: the resolved frame has 28 colours under Wine and 30 in Chrome, where a
 single sample would give only the background's and the three triangles' 4.
 
+## The shaders (SH)
+
+### SH0: DXBC to WGSL
+
+`tools/shader-prep.mjs` reads a DXBC container with an `SHDR` or `SHEX` chunk (shader models 4.0 to 5.0) as well as
+a DXIL one, and writes the contract's two files for it. The translator is our own: `tools/dxbc-wgsl/dxbc2wgsl.mjs`,
+about 600 lines of JavaScript, DXBC straight to WGSL; naga validates what it writes when naga is on the `PATH`.
+
+**Choosing the translator.** Measured on 2026-12-06 on the 240 containers then in the census's cache folder (the
+release's 234 and six that Wine's runs wrote):
+
+| Route | What it gave |
+|---|---|
+| vkd3d-shader 1.19 (`vkd3d-compiler`, LGPL-2.1-or-later): DXBC to SPIR-V, then naga to WGSL | vkd3d read all 240. naga's SPIR-V reader refused 173 of its modules: typed and structured buffers as texel buffers (112), `SPV_KHR_shader_draw_parameters` (21), `OpIsNan` (14), `PointSize` (11), an extended instruction (8), storage images without a format (4), geometry (2), a storage class (1). With vkd3d patched to declare buffers as storage buffers, the 112 became other refusals: integer additions of mixed signedness (48), NaN or infinite constants (about 30), the sample mask's type, UAV declarations |
+| DXVK's DXBC compiler (zlib) | the same SPIR-V route into naga's reader; the compiler is part of DXVK, with no tool of its own. Not tried |
+| our own, DXBC to WGSL | all 232 shaders that are not geometry shaders translate; naga validates every one; Chrome makes a pipeline of every one its adapter's limits allow; a compute fixture's 256 results are Direct3D 11's |
+
+Each refusal of the SPIR-V route is a rewrite of SPIR-V words before naga, and the list did not get shorter as it
+was worked down. DXBC's flow control is structured (`if`, `loop`, `switch`, `break`, `continue`), as WGSL's is, so a
+direct translation is short, and it needs no native tool: nothing for `pisco`'s kit to carry, and it can run in the
+page. vkd3d's disassembler (`vkd3d-compiler -b d3d-asm`) was kept as a reference while writing it; it is not used.
+
+**How it translates.**
+
+- Registers (`r`, `v`, `o`, `x`, `icb`) are `vec4<u32>`, as the bytecode is typeless; each instruction reads its
+  operands as `f32`, `i32` or `u32` by `bitcast`. Float immediates are literals; a NaN or an infinity is
+  `_bf(<bits>)`, a function call, because Tint refuses a constant expression that is not finite.
+- The body is `fn run()`; `main` copies the stage's inputs into registers, calls it and builds the outputs.
+- Vertex inputs are at their signature register as location. A vertex shader's outputs and a pixel shader's inputs
+  are at their register too, one `vec4` each: `u32` or `i32` and `flat` if an element of the register is an integer.
+- No flip: Direct3D's and WebGPU's clip space both have y up and depth 0 to 1, and both put the framebuffer's
+  origin at the top left. `SV_Position` read by a pixel shader gets `w`, not WGSL's `1/w`.
+- `discard` is WGSL's (a demote, so derivatives keep working); derivatives' uniformity is not enforced
+  (`diagnostic(off, derivative_uniformity)`), as Direct3D does not.
+- A texture is `texture_depth_*` only if it is compared (`sample_c`, `sample_c_lz`, `gather4_c`); a sampler is a
+  `sampler_comparison` then.
+- Structured and raw buffers are `array<u32>`, `array<atomic<u32>>` when an atomic touches them; signed minimum and
+  maximum and compare-exchange are loops of `atomicCompareExchangeWeak`. Thread group memory the same.
+- `ftoi` and `ftou` give Direct3D's results (NaN to 0, out of range to the ends; WGSL's stop at the last float
+  inside the range). `udiv` by 0 gives all ones, as Direct3D does.
+
+Not translated (the translator says why): geometry, hull and domain shaders (WebGPU has none of those stages),
+subroutines, UAV counters (`Append`, `Consume`, `IncrementCounter`), indexed inputs and outputs (`dcl_indexRange`),
+shader model 5.1, doubles, `lod`, 1D texture arrays. None of them is in ezEngine's cache but the geometry shaders.
+Approximated, and named in the JSON's `notes`: `EvaluateAttributeAtSample` and `EvaluateAttributeAtCentroid` read the
+attribute as interpolated (WGSL has no such functions), `SV_PrimitiveID` reads 0, a multisampled 2D array is read
+as its first layer, `SV_ClipDistance` and `SV_CullDistance` are dropped.
+
+**ezEngine's cache** (`tests/run.sh dxbc`):
+
+| Stage | Files | Different | Translated, naga valid | Pipelines in Chrome (SwiftShader) |
+|---|---|---|---|---|
+| pixel | 160 | 126 | 126 | 119; 7 bind 17 sampled textures, over the adapter's 16 |
+| vertex | 56 | 41 | 41 | 41 |
+| compute | 16 | 16 | 16 | 15; one has 32 x 32 threads, over the adapter's 256 |
+| geometry | 2 | 2 | not translatable: WebGPU has no geometry stage | |
+
+**The test.** `tests/run.sh dxbc` compiles our HLSL (`fixtures/dxbc`) with the release's `d3dcompiler_47.dll` under
+Wine (`tools/dxbc-wgsl/hlslc.c`), translates it and the cache, and validates every WGSL with naga. In headless
+Chrome it makes each one into a pipeline (a pixel shader behind a vertex shader that writes its inputs) and runs
+`cs_ops.hlsl`, 67 results of arithmetic, conversions, bit operations, flow control, thread group memory, atomics, raw
+buffers and a texture array's loads, samples, offsets, gathers and size: its 256 words must be what Direct3D 11 wrote
+under Wine (`fixtures/dxbc/cs_ops.expected`, `tools/dxbc-wgsl/record.sh`; the 20 words of float arithmetic within
+2^-10, as `sin` and `log` differ between GPUs). It is skipped without the release's zip.
+
+**What the DX line needs to know.** The JSON has dxil2spv's fields and a few more:
+
+- A vertex shader's outputs are declared `@interpolate(perspective, center)` (floats) or `@interpolate(flat)`. WebGPU
+  wants a pixel shader's inputs to match exactly, and only the pixel shader knows (centroid, `noperspective`,
+  `nointerpolation`). Its JSON lists `varyings` (`semantic`, `index`, `location`, `interpolation`); a pipeline's
+  vertex shader is made with each `@location(n) @interpolate(...)` replaced by the pixel shader's. A vertex
+  shader's JSON lists its `outputs`.
+- `SV_VertexID` and `SV_InstanceID` are WebGPU's `vertex_index` and `instance_index`, which count the base vertex
+  and the first instance; Direct3D 11's do not (`BaseVertexLocation`, `StartInstanceLocation`). As for DXIL.
+- A storage texture is declared with a format the translator picks from its return type (the resource's `format`
+  in the JSON: `rgba16float`, `rgba8unorm`, `rgba32uint`, or `r32*` when it is read); WebGPU wants the view's
+  format there, so the back end rewrites that declaration.
+- A UAV texture an atomic touches (ComputeShaderHistogram's `InterlockedAdd` on a `RWTexture2D<uint>`) is
+  `array<atomic<u32>>`, its texels one word each, x fastest, then y, then the layer (`texels: true`), with its size
+  (width, height, layers) as a `vec4<u32>` uniform at `@group(3) @binding(64 + r)` (kind `uavsize`).
+- A typed `Buffer<T>` is read four words an element (a 32-bit four-component view); a typed UAV buffer one word.
+- Limits to ask the adapter for: 17 sampled textures in one stage (seven pixel shaders) and 1,024 invocations a
+  workgroup (32 x 32).
+- `texture_2d<f32>` sampled with a `sampler` makes a layout with filterable floats (`layout: 'auto'`): a 32-bit
+  float or depth texture bound there needs `float32-filterable` or an explicit layout.
+
+### SH1: the image carries its shaders
+
+A recipe names the places in the app's files that hold shaders (docs/spec/recipe.md#shaders):
+
+```toml
+[shaders]
+translate = ['C:\ezEngine\Output\ShaderCache\DX11_SM50']
+```
+
+`pisco build` runs `tools/shader-prep.mjs` on the extracted files under those places. The result goes into the
+image's `shaders` layer: `shaders/<digest>.wgsl` and `.json` in the folder of the app's exe, where a `[warmup]`'s
+shaders also go. The result is cached by the tools' digests and the files' digests. `shader-prep` reads every
+file and keeps the DXBC and DXIL containers in it, so ezEngine's `.ezShaderStage` files need no unpacking.
+
+For `recipes/ez-mesh-render`, `--files-only`: 234 DXBC containers in 574 files, 183 translated, 2 not translatable
+(the geometry shaders), 0 failed, in 7.9 s. The second build takes them from the cache. A place that matches no
+file is an error.
+
+Not done: the shaders the app compiles at run time. TextureSample compiles one with `D3DCompile`. Keeping it
+through `[warmup]` waits for DX1, which records a shader's bytes at `CreatePixelShader` and the others.
+
 ## Working in parallel
 
 The lines touch different files: DX `rt/windows-x64/d3d11.c`, `dxgi_swapchain.c` and `web/gpu/`, SH `tools/`, MEM `fixtures/memory64` and
 the hosts' memory set-up, AU `rt/gdk/`'s audio, LF `crates/lifter`. They meet in `rt/kernel32.c` (EZ1 and MEM2),
 the base's `provides` list and the docs each pull request edits. The machine this was planned on has 4 cores and 8
 GB, so only one large lift and compile runs at a time; the fixtures are small.
+
+## Starting MeshRenderSample (EZ1)
+
+The image: 4.7 million instructions lifted from the exe and its 17 DLLs (msvcp140 and vcruntime with them), 200 MB
+of C in 8 files, a module of 76.8 MB as wasm32. Compiling it takes about 30 CPU-minutes, each file about 8 minutes
+and 2.5 GB of clang's memory: on this 8 GB machine two at once beside other work is the limit, and once clang was
+killed. A build that stops now leaves what it compiled for the next one ([images.md](images.md)).
+
+Run in Node, strict, on the virtual clock, it stops at each function the runtime does not answer. What it needed,
+in the order it asked:
+
+- **Before it ran**, from the census (211 functions): the 64-bit runtime had little of a desktop. Now:
+  - winsock and winmm, moved from the 32-bit runtime to `rt/windows/`, which both Windows runtimes link, with
+    WSADATA, HOSTENT, fd_set and `INVALID_SOCKET` at a 64-bit app's widths; `accept`, `listen`,
+    `getaddrinfo` (no name resolves), `WSAPoll`, `WSASendTo`, `WSARecvFrom`, `inet_pton` and `inet_ntop`
+    (Tracy's and enet's);
+  - the locale's functions (`rt/windows/locale.c`, also from the 32-bit runtime), with `CompareStringEx`,
+    `LCMapStringEx`, `EnumSystemLocalesW`, `GetDateFormatW`, `GetTimeFormatW`;
+  - `rt/windows-x64/desktop.c`: one monitor (`EnumDisplayMonitors`, `GetMonitorInfoW`, `EnumDisplayDevicesW`,
+    `EnumDisplaySettingsW`), the system's metrics and settings, the cursor, raw input, `GlobalMemoryStatusEx`,
+    the user's name and folders (`SHGetKnownFolderPath`), event tracing (providers register, sessions are
+    refused), and the features this machine lacks (other processes, pipes, completion ports, folder change
+    notifications, file mappings, links, the thread pool's timers) answered as Windows answers when they are not
+    there, so the caller's fallback runs;
+  - the window keeps what `SetWindowLongPtrW` puts in it (ezWindow's `this`), its place, and `SetWindowPos`;
+  - the CRT: `qsort` and `bsearch` with the app's comparison, the time functions (`_time64`, `_localtime64_s`,
+    `_mktime64`...), `_stat64`, `fgets`, `strncpy_s` and others;
+  - LoadLibrary of a plugin's copy (`ezRendererDX11.loaded`) finds the lifted DLL;
+  - the exe's path: an image's Windows app is told where its exe is (`SW_EXE`, `run.exe`), so `GetModuleFileName`
+    answers `C:\ezEngine\Output\Bin\WinVs2026Dev64\MeshRenderSample.exe` and ezEngine finds `Data` from it; that
+    folder and `C:\title` are one.
+- **Tracy**, linked into the Dev build, refuses a CPU without an invariant time stamp counter: the virtual CPU
+  now says it has one (CPUID 0x80000007), which it does (a steady 3 GHz count).
+- **WinMain's** narrow command line.
+- **The low 4 GiB.** Then ezFoundation prints `Reserved 3757.398 MB (18 vallocs, 282 heap allocs) of
+  low-memory.` and fails: a Dev build reserves all the address space below 4 GiB at start, and the heap's
+  blocks there, so that everything it allocates afterwards lies above it (a check for pointers cut to 32 bits).
+  In wasm32 there is nothing above it. The recipe asks for wasm64 (MEM3's `[hints.pisco] width`); then the
+  reservation ends at the first block above 4 GiB, as on Windows.
 
 ## Progress
 
@@ -365,3 +525,22 @@ GB, so only one large lift and compile runs at a time; the fixtures are small.
   targets, multisampling with a real resolve, queries without waiting (occlusion counted), the context's `Get`
   methods; geometry, hull and domain shaders and deferred contexts refused with `E_NOTIMPL`. The `textures` and
   `msaa` fixtures in Chrome are Wine's pictures (0 % of pixels more than 2 levels off) and print what Wine prints.
+- **SH0** (DXBC to WGSL): `tools/dxbc-wgsl/dxbc2wgsl.mjs` through `tools/shader-prep.mjs`; the release's 234 cached
+  shaders, 185 different: 183 translated and valid in naga, the two geometry shaders not translatable; a compute
+  fixture's results Direct3D 11's in Chrome (`tests/run.sh dxbc`).
+- **SH1** (the image carries its shaders): a recipe's `[shaders] translate`; `ez-mesh-render`'s image has its 183
+  translated shaders in its `shaders` layer. Run-time compiled shaders wait for DX1.
+- **AU0** (WASAPI's shared mode): `rt/windows-x64/wasapi.c` answers `CoCreateInstance` of the device enumerator
+  with one render endpoint (its friendly name and the engine's format in its property store), the audio client
+  (versions 1 to 3) and its services: the render client, the clock, the session's and the stream's volumes, the
+  session control. A stream is a source of `rt/mixer.c`: PCM of 8 to 32 bits or float, up to 8 channels, any rate
+  with `AUTOCONVERTPCM` (linear interpolation). An event-driven stream's event is signalled every 10 ms the mixer
+  plays. On the virtual clock a wait on that event moves the clock to the stream's next period, as a `Sleep` does
+  (`rt_wait_device`, from `rt_wait`). The device's numbers are Wine's: periods of 10 and 2.67 ms, a buffer of at
+  least three periods, the same error codes for calls out of order. `fixtures/wasapi` plays 440 Hz in the mix
+  format, polling the padding, then 660 Hz as 16-bit PCM at 44.1 kHz, waiting on the event. In Node, strict, it
+  prints Wine's 73 lines on the virtual clock and on the host's; its sound is two seconds at -15.1 dB, the same
+  samples on two runs; Wine's recording sounds 2.6 s at -16.8 dB (Wine plays on the wall clock and underran on the
+  busy machine it was recorded on). Not done: exclusive mode, capture devices, device notifications,
+  `IAudioEndpointVolume`, `ActivateAudioInterfaceAsync`. On the host's clock the mixer runs 50 ms ahead, so a
+  stream whose buffer is shorter than that starts with a gap.

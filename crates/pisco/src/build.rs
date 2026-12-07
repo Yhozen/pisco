@@ -208,6 +208,8 @@ fn publish(tmp: &Path, dst: &Path) -> R<()> {
     io(std::fs::rename(tmp, dst), dst)
 }
 fn tmp_name(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(format!(".tmp{}", std::process::id())); PathBuf::from(s) }
+/// A stopped build's lifted C, kept to be taken up again (serve::sweep makes it of the build's <key>.tmp<pid>)
+pub fn partial_name(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(".partial"); PathBuf::from(s) }
 
 // ---- 1. the source ----
 pub struct Extracted { pub files: BTreeMap<String, PathBuf>, pub dirs: Vec<String>, pub app_guest: String, pub added: Vec<String> }
@@ -567,16 +569,41 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
         crate::events::step("compile", program.clone()).cached();
     } else {
         let read = crate::events::step("read", program.clone());
-        let tmp = tmp_name(&out); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
-        let o = Command::new(&t.lifter).arg(exe).arg("app.c").args(&args).args(&dll_dirs).args(&loads).current_dir(&tmp).output().map_err(|e| format!("lifter: {e}"))?;
-        io(std::fs::write(tmp.join("lifter.log"), [&o.stdout[..], &o.stderr[..]].concat()), &tmp)?;
-        if !o.status.success() { return Err(format!("the lifter failed: see {}", tmp.join("lifter.log").display())); }
+        let tmp = tmp_name(&out); let _ = std::fs::remove_dir_all(&tmp);
+        // a stopped build of the same key left its lifted C and some objects (<key>.partial, kept by serve::sweep): this
+        // build takes it over (a rename: one build at a time) and compiles what is missing
+        // (<key>.partial, or a <key>.tmp<pid> whose build is no longer running: kill(pid, 0) fails with ESRCH)
+        let mut left = vec![partial_name(&out)];
+        let stem = format!("{key}.tmp");
+        for e in std::fs::read_dir(cache.join("lift")).into_iter().flatten().filter_map(|e| e.ok()) {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if let Some(pid) = n.strip_prefix(&stem).and_then(|p| p.parse::<i32>().ok()) {
+                if pid as u32 != std::process::id() && unsafe { libc::kill(pid, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) { left.push(e.path()); }
+            }
+        }
+        let resumed = left.iter().any(|l| l.join("lifted").is_file() && std::fs::rename(l, &tmp).is_ok()) && tmp.join("app.env").is_file();
+        if resumed {
+            // (clang writes an object under another name and renames it when it is whole: what a stopped clang left goes)
+            for e in io(std::fs::read_dir(&tmp), &tmp)?.filter_map(|e| e.ok()) { if e.file_name().to_string_lossy().ends_with(".o.tmp") { let _ = std::fs::remove_file(e.path()); } }
+            let (all, done) = (c_files(&tmp)?.len(), c_files(&tmp)?.iter().filter(|c| tmp.join(format!("{c}.o")).is_file()).count());
+            say(&format!("lift: a stopped build's lifted C taken up again: {done} of its {all} files of C compiled already"));
+        } else {
+            let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
+            let o = Command::new(&t.lifter).arg(exe).arg("app.c").args(&args).args(&dll_dirs).args(&loads).current_dir(&tmp).output().map_err(|e| format!("lifter: {e}"))?;
+            io(std::fs::write(tmp.join("lifter.log"), [&o.stdout[..], &o.stderr[..]].concat()), &tmp)?;
+            if !o.status.success() { return Err(format!("the lifter failed: see {}", tmp.join("lifter.log").display())); }
+            io(std::fs::write(tmp.join("lifted"), b""), &tmp)?;
+        }
         let lifted_at = time.elapsed().as_secs_f64();
         read.done();
         let (bits, _, _, os) = env_of(&tmp)?;
         let mut flags = cflags(t, cache, &r.opt, bits, &os); if pic { flags.push("-fPIC".into()); }
+        // (a stopped build's objects were made with the flags it wrote down; with other flags they are made again)
+        if resumed && std::fs::read_to_string(tmp.join("cflags.part")).unwrap_or_default() != flags.join(" ") { for c in c_files(&tmp)? { let _ = std::fs::remove_file(tmp.join(format!("{c}.o"))); } }
+        io(std::fs::write(tmp.join("cflags.part"), flags.join(" ")), &tmp)?;
         let mut jobs = Vec::new();
         for c in c_files(&tmp)? {
+            if resumed && tmp.join(format!("{c}.o")).is_file() { continue; }
             let mut cmd = Command::new(&t.clang);
             cmd.args(&flags).arg("-ffreestanding").arg("-c").arg(&c).arg("-o").arg(format!("{c}.o")).current_dir(&tmp);
             jobs.push((c, cmd));
@@ -585,6 +612,7 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
         let compile = crate::events::step("compile", program.clone());
         run_all(jobs, Some((&compile, 0)))?;
         compile.done();
+        let _ = std::fs::remove_file(tmp.join("cflags.part"));
         io(std::fs::write(tmp.join("cflags"), flags.join(" ")), &tmp)?;
         io(std::fs::write(tmp.join("ok"), b""), &tmp)?;
         publish(&tmp, &out)?;
@@ -698,8 +726,10 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     }
     let (tree, tree_files) = game.digest();
     lock(&r, &tree, tree_files, o.lock)?;
+    // [shaders]: the app's own shader bytecode, translated (a layer with the warm-up's, below)
+    let translated = translate_shaders(root, &r, &ex, &cache)?;
     if o.files_only {
-        say(&format!("{}: its files, {tree_files}, tree sha256:{tree}{} (--files-only: nothing compiled)", r.name, if r.dir.join("recipe.lock").is_file() { ", the lock's" } else { "" }));
+        say(&format!("{}: its files, {tree_files}, tree sha256:{tree}{} (--files-only: nothing compiled{})", r.name, if r.dir.join("recipe.lock").is_file() { ", the lock's" } else { "" }, if translated.is_some() { ", its shaders translated" } else { "" }));
         if crate::events::json() { crate::events::emit(json!({ "event": "built", "app": r.name, "tree": format!("sha256:{tree}"), "files": tree_files, "seconds": (start.elapsed().as_secs_f64() * 10.0).round() / 10.0 })); }
         else { println!("sha256:{tree}"); }
         return Ok(());
@@ -950,13 +980,16 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     }
     Ok(man.digest.clone())
     };
+    let folder = exe_guest.rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default();
+    let translated = translated.map(|d| shader_tree(&d, &folder)).transpose()?;
     let digest = match &r.shaders {
-        None => { let d = write(None)?; pack.done(); d }
+        None => { let d = write(translated.as_ref())?; pack.done(); d }
         Some(sh) => {
-            let first = write(None)?;
+            let first = write(translated.as_ref())?;
             pack.done();
             let s = crate::events::step("shaders", json!({}));
-            let tree = shaders_layer(root, &r, sh, &out, &first, &ex.app_guest, &cache)?;
+            let mut tree = shaders_layer(root, &r, sh, &out, &first, &folder, &cache)?;
+            if let Some(t) = translated { for (k, v) in t.entries { tree.entries.entry(k).or_insert(v); } }
             s.done();
             let pack = crate::events::step("pack", json!({}));
             let d = write(Some(&tree))?;
@@ -1087,10 +1120,52 @@ fn react_native(root: &Path, r: &Recipe, base: &Base, t: &Tools, cache: &Path, o
     Ok(())
 }
 
+/// [shaders] translate: the app's files below each place it names (an engine's shader cache), every shader container
+/// in them translated by tools/shader-prep.mjs (DXBC by tools/dxbc-wgsl, DXIL by dxil2spv and naga) into
+/// <cache>/shaders/files-<key>/shaders, once per set of files and version of the tools: that folder, or None
+fn translate_shaders(root: &Path, r: &Recipe, ex: &Extracted, cache: &Path) -> R<Option<PathBuf>> {
+    if r.translate.is_empty() { return Ok(None); }
+    let mut files: Vec<(&String, &PathBuf)> = Vec::new();
+    for p in &r.translate {
+        let g = recipe::drive_path(p)?.to_ascii_lowercase();
+        let below: Vec<_> = ex.files.iter().filter(|(f, _)| { let f = f.to_ascii_lowercase(); f == g || f.starts_with(&format!("{g}/")) }).collect();
+        if below.is_empty() { return Err(format!("[shaders] translate: {p} is not among the app's files")); }
+        files.extend(below);
+    }
+    files.sort(); files.dedup();
+    let mut key = String::from("shaders.translate\n");
+    for f in ["tools/shader-prep.mjs", "tools/dxbc-wgsl/dxbc2wgsl.mjs", "target/dxil2spv"] { if let Ok(d) = std::fs::read(root.join(f)) { key.push_str(&format!("{f} {}\n", oci::sha256(&d))); } }
+    for (g, h) in &files { key.push_str(&format!("{g} {}\n", oci::sha256(&io(std::fs::read(h), h)?))); }
+    let key = oci::sha256(key.as_bytes());
+    let dir = cache.join("shaders").join(format!("files-{}", &key[..32]));
+    let t = Instant::now();
+    if dir.is_dir() { say(&format!("shaders: {} files' shaders, cached ({})", files.len(), &key[..16])); return Ok(Some(dir.join("shaders"))); }
+    let tmp = tmp_name(&dir); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
+    let o = Command::new("node").arg(root.join("tools/shader-prep.mjs")).args(files.iter().map(|(_, h)| h.as_os_str())).arg("--out").arg(tmp.join("shaders"))
+        .output().map_err(|e| format!("node: {e}"))?;
+    let log = tmp.join("prep.log");
+    io(std::fs::write(&log, [&o.stdout[..], &o.stderr[..]].concat()), &log)?;
+    if !o.status.success() { return Err(format!("[shaders] translate: tools/shader-prep.mjs failed: see {}", log.display())); }
+    let line = String::from_utf8_lossy(&o.stdout).lines().last().unwrap_or("").split(" -> ").next().unwrap_or("").trim_start_matches("shader-prep: ").to_string();
+    publish(&tmp, &dir)?;
+    say(&format!("shaders: {line} ({:.1} s)", t.elapsed().as_secs_f64()));
+    Ok(Some(dir.join("shaders")))
+}
+/// The translated shaders as a layer's files: `shaders/` in the folder of the app's exe, where the GPU back end looks
+fn shader_tree(dir: &Path, folder: &str) -> R<Tree> {
+    let (mut fs, mut ds) = (Vec::new(), Vec::new());
+    if dir.is_dir() { walk(dir, "", &mut fs, &mut ds)?; }
+    let mut tree = Tree::default();
+    let at = |rel: &str| if folder.is_empty() { format!("shaders/{rel}") } else { format!("{folder}/shaders/{rel}") };
+    tree.dir(&at("").trim_end_matches('/').to_string());
+    for (rel, h) in fs { tree.file(&at(&rel), io(std::fs::read(&h), &h)?); }
+    Ok(tree)
+}
+
 /// [warmup]: the image run once in Node (SW_HLSL_CAPTURE: D3DCompile logs each source it has no shader for and
 /// answers with a placeholder; SW_EXIT_FRAMES: the run ends after that many presents), the logged sources compiled
 /// by tools/hlsl-prep.mjs (dxc, then tools/shader-prep.mjs: dxil2spv and naga) into <cache>/shaders/<key>, once per
-/// image and session; returned as a layer: the files under the app's folder, `shaders/`
+/// image and session; returned as a layer: the files under the folder of the app's exe, `shaders/`
 fn shaders_layer(root: &Path, r: &Recipe, sh: &recipe::Shaders, image: &Path, image_digest: &str, app_guest: &str, cache: &Path) -> R<Tree> {
     let session = sh.session.as_ref().map(|s| r.dir.join(s));
     let mut key = format!("image {image_digest}\nframes {}\n", sh.frames);

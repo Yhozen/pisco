@@ -111,6 +111,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `code.load` | list of strings | no | DLLs the app loads itself (LoadLibrary), from its folder or below it |
 | `warmup.frames` | integer | `warmup` | the app is run until it has shown this many frames; what it compiles (shaders) may be kept |
 | `warmup.session` | string | no | the session it is run with (a file of the recipe) |
+| `shaders.translate` | list of strings | `shaders` | places on the drive (`'C:\...'`) of the app's own shader bytecode: a file, or every file below a folder; [translated](#shaders) when the image is built |
 | `hints` | table | no | `[hints.<builder>]`: one builder's own options; others ignore them |
 <!-- /keys -->
 
@@ -290,3 +291,21 @@ files = 572
 `pisco` compiles the HLSL a Direct3D app compiles at run time (D3DCompile) into WGSL. The result is a layer of its
 own (`shaders`), never part of the tree digest. A builder may skip the warm-up; the app must then work without it
 (more slowly the first time, or not at all on a host that cannot compile shaders).
+
+## Shaders
+
+`[shaders] translate` names the shader bytecode an app ships among its own files (an engine's shader cache), by
+its place on the drive as the extract steps left it:
+
+```toml
+[shaders]
+translate = ['C:\ezEngine\Output\ShaderCache\DX11_SM50']   # every file below the folder
+```
+
+A builder finds every Direct3D shader container in those files (DXBC of shader models 4.0 to 5.0, and DXIL) and
+translates each one to WGSL for the GPU back end: `<digest>.wgsl` and `<digest>.json`, named by the container's own
+digest (its bytes 4 to 20, in hex), in `shaders/` in the folder of the app's exe. They are a layer of their own,
+`shaders`, with what the [warm-up](#warm-up) compiled, never part of the tree digest. A place that holds none of the
+app's files is an error; a container of a stage WebGPU does not have (a geometry, hull or domain shader) is left out.
+`pisco` translates with `tools/shader-prep.mjs` (docs/ezengine.md#the-shaders-sh), and keeps the result by the
+files' sha256 and the tools'.
