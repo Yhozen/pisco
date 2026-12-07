@@ -26,6 +26,7 @@ while IFS= read -r p; do
 done < "$list"
 [ -z "$extra" ] || cp -a "$extra"/. "$st/"
 mkdir -p "$st/proc" "$st/sys" "$st/dev" "$st/data" "$st/tmp"
-sz=$(du -sm "$st" | awk '{print int($1 * 1.15) + 32}')
+# (room for what the app writes: its databases and caches, DISK_FREE MiB, default 512)
+sz=$(du -sm "$st" | awk -v free="${DISK_FREE:-512}" '{print int($1 * 1.15) + 32 + free}')
 rm -f "$out"; E2FSPROGS_FAKE_TIME=0 mke2fs -q -t ext4 -O ^has_journal,^metadata_csum -E root_owner=0:0,hash_seed=00000000-0000-0000-0000-000000000000 -U 00000000-0000-0000-0000-000000000001 -d "$st" "$out" "${sz}M"
 echo "$out: ${sz} MB, $(find "$st" -type f | wc -l) files"

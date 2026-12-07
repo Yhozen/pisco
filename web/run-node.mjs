@@ -341,9 +341,25 @@ if (isMainThread) {
     exit: (code) => exit(code),
     ...imageFiles,
     ...ws?.host,
+    disk_keep: () => {},
   };
   // a wasm64 build: its pointers come as BigInts, numbers here (fault's and prof_fn's addresses are the guest's, 64 bits)
   if (wide) for (const [k, f] of Object.entries(host)) if (k !== 'fault' && k !== 'prof_fn') host[k] = (...a) => f(...a.map((x) => (typeof x === 'bigint' ? Number(x) : x)));
+  // SW_DISK_KEEP=<file>: a machine's disk that keeps what the guest writes (rt/microvm-x64/virtio.c): the disk
+  // (SW_DISK) is read from that file, a copy of it made the first time, and each write is written there too
+  if (env.SW_DISK_KEEP && env.SW_DISK && !/^\d+[mM]$/.test(env.SW_DISK)) {
+    const keep = path.resolve(env.SW_DISK_KEEP), name = env.SW_DISK;
+    if (!fs.existsSync(keep)) {
+      const tmp = keep + '.part', out = fs.openSync(tmp, 'w');
+      if (drive) { const n = drive.stat(driveName(name, folder)); for (let at = 0; at < n; at += 64 << 20) fs.writeSync(out, drive.read(driveName(name, folder), at, Math.min(64 << 20, n - at))); }
+      else fs.writeSync(out, fs.readFileSync(resolve(name)));
+      fs.closeSync(out); fs.renameSync(tmp, keep);
+    }
+    const fd = fs.openSync(keep, 'r+'), read = host.read_file, stat = host.stat;
+    host.read_file = (n, nlen, off, len, dst) => text(n, nlen) === name ? fs.readSync(fd, new Uint8Array(memory.buffer, Number(dst), Number(len)), 0, Number(len), Number(off)) : read(n, nlen, off, len, dst);
+    host.stat = (n, nlen) => text(n, nlen) === name ? BigInt(fs.fstatSync(fd).size) : stat(n, nlen);
+    host.disk_keep = (off, src, len) => { fs.writeSync(fd, new Uint8Array(memory.buffer, Number(src), len >>> 0), 0, len >>> 0, Number(off)); };
+  }
   if (kernel) Object.assign(host, processImports(kernel, { pid, memory: () => memory, module, ask: (m) => parentPort.postMessage(m), end: () => process.exit(0),
     // where a program's module is: an app image's (its config), or beside the program in SW_ROOT
     program: (name) => {
