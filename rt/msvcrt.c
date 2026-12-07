@@ -71,6 +71,33 @@ static u64 stream_open(Cpu *c, const char *name, const char *mode) {
   return g;
 }
 
+// ---- sorting with the app's comparison (both widths: rt_guest_call makes the call as the guest's convention has it) ----
+// A merge sort: each comparison is a call into the app, and a merge sort makes about half of a heap sort's (64
+// numbers: 321 at most, where the heap sort made about 640). Items that compare equal keep their order.
+typedef struct { Cpu *c; u64 size, cmp; u8 *tmp; } Sort;
+static int compare(Sort *s, const u8 *a, const u8 *b) { return (s32)rt_guest_call(s->c, s->cmp, (uptr)a, (uptr)b, 0, 0); }
+static inline void item(u8 *to, const u8 *from, u64 z) {   // (4 and 8 bytes without a call: numbers and pointers are most of what is sorted)
+  if (z == 4) memcpy(to, from, 4); else if (z == 8) memcpy(to, from, 8); else memmove(to, from, z);
+}
+static void merge_sort(Sort *s, u8 *a, u64 n) {
+  if (n < 2) return;
+  u64 h = n / 2, z = s->size; u8 *mid = a + h * z, *end = a + n * z;
+  merge_sort(s, a, h); merge_sort(s, mid, n - h);
+  if (compare(s, mid - z, mid) <= 0) return;   // the halves are already in order
+  memcpy(s->tmp, a, h * z);                    // the left half aside; the merge fills a from its start
+  u8 *l = s->tmp, *le = s->tmp + h * z, *r = mid, *o = a;
+  while (l < le && r < end) { if (compare(s, r, l) < 0) { item(o, r, z); r += z; } else { item(o, l, z); l += z; } o += z; }
+  memcpy(o, l, (size_t)(le - l));              // (what is left of the right half is in place)
+}
+IMP(msvcrt, qsort) { // (base, count, size, compare)
+  Sort s = {c, ARG(2), ARG(3), 0}; u64 base = ARG(0), n = ARG(1);
+  if (n < 2 || !s.size) return;
+  s.tmp = malloc((n / 2) * s.size);            // (the comparison is given its address: as malloc's, the guest's too)
+  if (!s.tmp) rt_fatal("qsort: no memory for %llu items of %llu bytes", n, s.size);
+  merge_sort(&s, (u8 *)GP(base), n);
+  free(s.tmp);
+}
+
 // ---- printf: the arguments from the call (from argument `idx` on) or from a va_list (`va`) ----
 // Win64: every argument takes an 8-byte slot. 32-bit: int, char, pointers 4 bytes, double and long long 8.
 typedef struct { Cpu *c; int idx; u64 va; int exp3; } Args; // exp3: msvcrt.dll's exponents of three digits (1e+004); ucrt's have two
@@ -83,7 +110,7 @@ static u64 next_arg(Args *a, int bytes) {
 #else
   (void)bytes; Cpu *c = a->c;
   if (a->va) { u64 v = M64(a->va); a->va += 8; return v; }
-  return ARG(a->idx++);
+  int i = a->idx++; return ARG(i);   // (ARG names its argument several times: no ++ inside it)
 #endif
 }
 typedef struct { char *buf; size_t cap, len; Stream *out; } Sink;

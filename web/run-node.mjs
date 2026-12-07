@@ -10,15 +10,16 @@
 // in it has its module beside it (bin/bash -> bin/bash.wasm), for execve; with SW_EXE=<path of the first program>.
 // The main thread only supervises: the app's threads (its main thread too) run in workers, so an exit
 // from any of them ends the process even while others are blocked.
+// What few apps use is imported when one asks for it (a machine's network, web/net-node.mjs; a machine's programs
+// lifted as they first run, web/lift.mjs): both threads of the smallest app import this file, and those two modules
+// were 59 of its 77 ms of imports.
 import fs from 'node:fs'; import zlib from 'node:zlib';
 import path from 'node:path';
 import { Worker, isMainThread, workerData, parentPort } from 'node:worker_threads';
-import { startNet } from './net-node.mjs';
 import { sessionEnv, sessionSteps } from './session.mjs';
 import { isImageDir, openImageDir, driveName, blobPath } from './image.mjs';
 import { createKernel, processImports } from './kernel.mjs';
 import { loadSide } from './side.mjs';
-import { programImage } from './lift.mjs';
 
 const EXIT = new BroadcastChannel('pisco-exit');
 // an RGBA picture as a PNG file (SW_SHOT)
@@ -61,7 +62,8 @@ if (isMainThread) {
   if (saves) walk(saves, '', 'pls');
   // the null GPU back end's account of the explicit records (Direct3D 9): a run in which any was inconsistent fails
   let gpu = null, state = null; const say = (s) => fs.writeSync(2, `pisco: ${s}\n`);
-  EXIT.onmessage = (e) => { const s = gpu?.summary(); if (s) say(s); const code = e.data || (gpu?.errors ? 119 : 0); if (state) state.end(code); else process.exit(code); };
+  const end = (asked) => { const s = gpu?.summary(); if (s) say(s); const code = asked || (gpu?.errors ? 119 : 0); if (state) state.end(code); else process.exit(code); };
+  EXIT.onmessage = (e) => end(e.data);
   // SW_SESSION=<session.json>: the runtime's session player gets its steps (rt/windows-x86/input.c)
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('SW_')));
   // the image's settings for the runtime (its registry values: SW_REGISTRY), with the environment's after them
@@ -123,8 +125,8 @@ if (isMainThread) {
     }, 100).unref();
   };
   // a machine's network (SW_NET=1; rt/microvm-x64/net.c): its frames through web/net-node.mjs, on this thread
-  let net = null;
-  const startNetwork = (ring) => { net = startNet(memory, ring, { log: env.SW_TRACE ? say : null, socks: env.SW_NET_SOCKS }); };
+  let net = null, netReady = null;   // (its frames wait for the module: they are sent in the order they came)
+  const startNetwork = (ring) => { netReady = import('./net-node.mjs').then(({ startNet }) => { net = startNet(memory, ring, { log: env.SW_TRACE ? say : null, socks: env.SW_NET_SOCKS }); }); };
   const startProcess = (data) => {
     const w = new Worker(new URL(import.meta.url), { workerData: { t0: performance.timeOrigin, dir, imageDir, folder, saves, store, kernel, programs, side, tid: 0, ...state?.workerData, ...data },
       resourceLimits: { stackSizeMb: STACK_MB } });
@@ -134,7 +136,8 @@ if (isMainThread) {
       if (m.console !== undefined) startConsole(m.console);
       if (m.androidInput !== undefined) startAndroidInput(m.androidInput);
       if (m.net !== undefined) startNetwork(m.net);
-      if (m.frame) net?.send(m.frame);
+      if (m.exit !== undefined) end(m.exit);
+      if (m.frame) { if (!net && netReady) await netReady; net?.send(m.frame); }
       if (m.fork) startProcess({ module: m.fork.module, memory: m.fork.memory, pid: m.fork.pid, mode: 'fork', tids: new Int32Array(new SharedArrayBuffer(4)).fill(1), args: [], env });
       if (m.exec) {
         const mod = await moduleOf(m.exec.program);
@@ -156,7 +159,9 @@ if (isMainThread) {
   const u8 = () => new Uint8Array(memory.buffer);
   const dv = () => new DataView(memory.buffer);
   const text = (p, n) => Buffer.from(memory.buffer, p >>> 0, n >>> 0).toString();   // (addresses past 2 GiB come as negative i32s)
-  const exit = (code) => { EXIT.postMessage(code); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); };
+  // (a process's first thread is the supervisor's own worker and tells it directly: 1.5 ms; a broadcast from a thread
+  // that then blocks took 40 to 66 ms to arrive, a third of the smallest app's run)
+  const exit = (code) => { if (tid === 0) parentPort.postMessage({ exit: code }); else EXIT.postMessage(code); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); };
   const argv = ['app.wasm', ...args], envv = Object.entries(env).map(([k, v]) => `${k}=${v}`);
   const strings = (list, ptrs, buf) => { let p = buf; list.forEach((s, i) => { dv().setUint32(ptrs + 4 * i, p, true); const b = Buffer.from(s + '\0'); u8().set(b, p); p += b.length; }); return 0; };
   const sizes = (list, a, b) => { dv().setUint32(a, list.length, true); dv().setUint32(b, list.reduce((n, s) => n + Buffer.byteLength(s) + 1, 0), true); return 0; };
@@ -363,7 +368,7 @@ if (isMainThread) {
         const n = path.basename(f, '.wasm').replace(/[^A-Za-z0-9_]/g, '_').replace(/^(\d)/, '_$1'); loadSide(bytes, instance, memory, n); sideNames.push(n);
       }
       // a program met when it first runs: lifted then, from its image in memory (web/lift.mjs)
-      missing.fn = programImage({ instance, memory, log: (m) => fs.writeSync(2, `pisco: ${m}\n`) });
+      missing.fn = (await import('./lift.mjs')).programImage({ instance, memory, log: (m) => fs.writeSync(2, `pisco: ${m}\n`) });
       const going = ws?.restore?.(instance, sideNames); if (going) { await going; exit(0); }   // (a snapshot goes on)
       await WebAssembly.promising(instance.exports._start)(); exit(0);
     }

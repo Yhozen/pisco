@@ -1,0 +1,16 @@
+carry 1 nonzero 0
+sum d6b58e8d carry 1
+x86: backwards copy equal
+mix b2ca4fe7
+crc cb5971a1
+walk 981f463bb6ffd681
+qsort int 34a0869a out of order 0
+qsort down 2147101004 -2146677127 out of order 0
+qsort small 1 1 1 1 1
+qsort double 2643243801.671 out of order 0
+qsort items 0823d2de out of order 0
+calls ef3769f7 3b3d249f
+cmp8 3f8c4a53 cmp16 9dc9a4a8 cmp32 99aa20a8 cmp64 8231ba7d
+x64: mulh 18a51a9f82d5178a
+sse 07b75e5c differ 0 copies 9f16fc17 03e7fc17 6789fc17 30ebfc17
+done

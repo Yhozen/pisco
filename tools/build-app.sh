@@ -40,6 +40,11 @@ python3 "$root/tools/recipe-gen.py" ${RJ:+"$RJ"} > "$out/recipe.gen.c"
 # the import table: every IMP(dll, name) the runtime defines, and for a 32-bit app the stdcall sizes
 "$root/tools/gen-imports.sh" "$GUEST_BITS" "$out" "$out/imports.gen.c" $RT_FILES
 CF="$TARGET -mllvm -wasm-enable-sjlj ${OPT:--O2} -fno-strict-aliasing -I$root/rt -Wno-everything -DGUEST_BITS=$GUEST_BITS"
+# The compiler's memory analysis looks further than its defaults (100 to 150 instructions, then it gives up): a lifted
+# function is long, and a register written at its top is read hundreds of instructions on. With the defaults a store
+# to the Cpu that a later one replaces stays (Stockfish's four hottest functions: 2,048 stores to the Cpu, 1,646 with
+# these), at no cost in compile time measured on them.
+CF="$CF -mllvm -memdep-block-scan-limit=2000 -mllvm -memdep-block-number-limit=5000 -mllvm -dse-memoryssa-scanlimit=2000 -mllvm -dse-memoryssa-walklimit=1000 -mllvm -dse-memoryssa-defs-per-block-limit=50000 -mllvm -earlycse-mssa-optimization-cap=5000"
 [ "$OS" = linux ] && CF="$CF -DGUEST_LINUX=1"   # the x87 at its full precision (rt/cpu.h fpx), in the lifted code and the runtime alike
 # a machine's image (rt/microvm-x64): memory through its MMU (rt/cpu.h), jumps between functions as tail calls
 # (and its programs are Linux programs: the x87 at its full precision, as a Linux app's)

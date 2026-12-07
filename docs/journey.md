@@ -707,6 +707,18 @@ state desktop apps already read (`rt/input.c`), so sessions play on the console 
 given the events the console build gave Doom, plays the same game, probe line for probe line. [input.md](input.md)
 has the table, the fixes and what is still missing.
 
+### 3.39 Speed, after a comparison with DAISY (2026-12-07)
+
+Asked whether DAISY (a recompiler of Windows programs to macOS ones) is better, we measured both on an M1: its
+Rosetta path ran Stockfish 3.3 times as fast as PISCO in Node, and its own benchmark 1.5 times as fast; its lifted
+arm64 path ran Stockfish at 0.4 times PISCO's speed. What its lifted path does right became changes here: guest
+memory is an object of its own to the compiler, so registers stay in locals; a comparison is one compare; the
+flags' helpers are always inlined. A loop in a function called once never reached V8's better compiler, so such a
+loop now counts its rounds and its function calls itself to go on in the better code. On the machine the work was
+done on, Stockfish went from 113 k to 196 k nodes a second; on the M1 from 221 k to 470 k, 5.4 times DAISY's
+lifted output and 0.65 times its Rosetta one. DAISY's benchmark is still faster under both of DAISY's paths. Three choices of which loops count were measured and dropped on the way; [speed.md](speed.md)
+has them, the numbers, and what is left (calls).
+
 ## 4. Roadblocks
 
 ### Resolved
@@ -794,10 +806,10 @@ has the table, the fixes and what is still missing.
 
 | What | Value |
 |---|---|
-| Stockfish 19 `bench` | 2,497,913 nodes (= published signature); 105,800 nodes/s Node, 110,800 Chrome, 22.5 s |
+| Stockfish 19 `bench` | 2,497,913 nodes (= published signature); 196,438 nodes/s in Node, 12.7 s; 470,062 on an M1 (before the speed work, [speed.md](speed.md): 112,833 and 220,507; 110,800 in Chrome then) |
 | Stockfish lift | 15,931 functions, 2.94 M instructions after AVX-only functions are left out, 363 jump tables, 0 unlifted |
 | Stockfish compile | 16 parts in ~8 minutes on 4 cores (`-O2`); a relink takes seconds |
-| Micro-benchmark, lifted vs native | 1.3–6× slower; wasm64 0–45 % slower than wasm32 |
+| Micro-benchmark, lifted vs native | DAISY's benchmark 1.5–1.6× native after the speed work (1.3–6× on ours before); wasm64 0–45 % slower than wasm32 (measured before it) |
 | XCL console title | 50 / 50 checks in Chrome (WebGPU), 46 / 50 in Node (no pixels there) |
 | Our test titles | hello 7/7, threads 9/9, C++ exceptions 7/7, DLL 7/7, benchmark checksums 5/5 |
 | 32-bit test titles | hello (i686) 7/7; `fixtures/x87` 27 lines equal Wine's output; both in Node and Chrome |
