@@ -148,9 +148,9 @@ Start-up, `web/timings.mjs`, 7 fresh headless Chrome launches per mode against t
 | **snapshot restore, 02:31, slower host, after the two fixes below** | **48.3 / 48.9 / 74.5** | **307.7 / 315.7 / 459.2** |
 | gzipped snapshot, 02:31, after the fixes | 55.6 / 60.6 / 61.5 | 381.7 / 388.4 / 429.4 |
 | cold boot, 02:31 | 198.8 / 221.2 / 258.0 | 465.4 / 482.7 / 542.2 |
-| **snapshot restore, 02:44, Doom's programs out of the snapshot (22.6 MiB)** | **40.4 / 45.4 / 63.7** | **275.3 / 323.9 / 339.9** |
-| gzipped snapshot, 02:44 (4.6 MiB on the wire) | 41.8 / 45.1 / 48.8 | 332.8 / 340.6 / 414.2 |
-| cold boot, 02:44 (initramfs 5.7 MiB) | 204.1 / 206.7 / 209.3 | 423.1 / 447.2 / 474.7 |
+| **snapshot restore, 02:40, Doom's programs out of the snapshot (22.6 MiB)** | **40.4 / 45.4 / 63.7** | **275.3 / 323.9 / 339.9** |
+| gzipped snapshot, 02:40 (4.6 MiB on the wire) | 41.8 / 45.1 / 48.8 | 332.8 / 340.6 / 414.2 |
+| cold boot, 02:40 (initramfs 5.7 MiB) | 204.1 / 206.7 / 209.3 | 423.1 / 447.2 / 474.7 |
 
 Two restore fixes (same host, median restore start → prompt 76.5 → 62.0 → 48.9 ms): unkernel patch 0007,
 `decodeSnapshot(bytes, { forRestore: true })`, copies each 64 KiB chunk once, from the encoded snapshot
@@ -162,13 +162,13 @@ question unanswered into every restore. What a restore spends now (timings JSON,
 memory kernel always runs) and the copy of 29 MiB, ~5 ms to resolve, then 12–17 ms from Enter to the
 prompt in Chrome (1.6–2.6 ms in Node; not found why).
 
-Since 02:44 Doom's five programs (6.5 MiB: three native builds, the pisco and rv2c wasm) are not in the
+Since 02:40 Doom's five programs (6.5 MiB: three native builds, the pisco and rv2c wasm) are not in the
 initramfs (12.2 → 5.7 MiB) or the snapshot (29.0 → 22.6 MiB): `mkinitrd.sh` with `DOOM_FILES=dir` leaves
 links to `/wad/doom-*` and the page fetches the programs with Freedoom when Doom first starts, and mounts
 them read-only at `/wad` (a MemoryFs with mode 755; ~150 ms for 34 MiB on localhost; forks get the same
 mount). Restore → prompt went 48.9 → 45.4 ms median; page load → prompt did not move beyond the noise.
 
-(media/timings-final.md is the 02:44 run; media/prev-0231/ the 02:31 one, media/prev-0120/ the 01:2x one.)
+(media/timings-final.md is the 02:40 run; media/prev-0231/ the 02:31 one, media/prev-0120/ the 01:2x one.)
 
 Fork of the running machine with five Dooms in it: snapshot 64–75 ms, each copy resumed in a new kernel
 worker in 248–334 ms (film run 02:19: 65.6 ms, 334 / 300 ms).
