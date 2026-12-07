@@ -135,6 +135,10 @@ void session_frame(u32 frame) {
     const Step *s = &steps[step_at];
     if (!started) { // what happens when a step begins
       started = 1; moved_x = moved_y = 0;
+      // A step due more than a second before this frame (no frame came in that time: a game loading its world
+      // while its clock moves on reads, rt/clock.c) begins now, so that a key is down for its frames and not
+      // pressed and let go between two of them. Frames that come regularly never get here.
+      if (now - step_start > 1000000) step_start = now;
       switch (s->kind) {
       case S_CLICK: input_mouse_button((u32)s->a, 1); break;
       case S_BUTTON: input_mouse_button((u32)s->a, s->b); break;

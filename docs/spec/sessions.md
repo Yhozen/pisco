@@ -47,6 +47,8 @@ Each step is an object with one of these keys, and the others its row allows:
 On the oracle, time is the wall's. On a host, a session should be played on a **virtual clock**: the app's clock
 starts at a fixed date and moves by a fixed step when a frame is presented and by what it asks for when it sleeps,
 so that a `wait` counts frames and two runs are the same. A host must say which clock a run used.
+A step that was due more than a second of the app's time before the frame that reaches it (no frame came in that
+time, as when a game loads its world) begins at that frame: a `key` or a `click` then lasts its frames.
 
 ## Levels
 
