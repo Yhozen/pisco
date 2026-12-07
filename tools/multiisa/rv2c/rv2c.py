@@ -3,6 +3,7 @@
 # Registers are C locals, direct branches are gotos, indirect jumps go through a dense pc table.
 # SPDX-License-Identifier: GPL-2.0-or-later
 import struct, sys
+from bisect import bisect_left
 
 def sx(v, bits):
     v &= (1 << bits) - 1
@@ -27,7 +28,7 @@ class Elf:
             off, size, ent = s[4], s[5], s[9]
             for i in range(size // ent):
                 name, info, other, shndx, value, sz = struct.unpack_from('<IBBHQQ', self.d, off + i * ent)
-                if shndx and value: out.append((value, info & 15))
+                if shndx and value: out.append((value, info & 15, sz))
         return out
 
 # ---------- decoding: each instruction becomes (name, rd, rs1, rs2, rs3, imm, rm) ----------
@@ -181,11 +182,22 @@ def dec16(h):
 
 # ---------- C emission ----------
 RET_SITES = {}
+SREGS = {8, 9} | set(range(18, 28))
+FSREGS = {8, 9} | set(range(18, 28))
+INLINE = 0
+INLINE_SFX_OUT = ''
+SFX = ''
+INLINE_RET = None
+CODE = {}
+LEAVES = {}
+COPIES = [0]
+RET_OVR = None
 BACK = set()
 def X(r): return '0' if r == 0 else f'x{r}'
 def F(r): return f'f{r}'
 
 def emit(pc, ins, size, label, out):
+    global RET_OVR, SFX, INLINE_RET
     n, rd, rs1, rs2, rs3, imm, rm = ins
     nxt = pc + size
     def W(expr):
@@ -198,15 +210,38 @@ def emit(pc, ins, size, label, out):
         if label(t) and t in BACK:
             # a loop: now and then leave the chunk, so the engine can swap in optimized code (no OSR in wasm)
             return f'{{if(UNLIKELY(++budget==0)){{pc=0x{t:x}ULL;goto out;}} goto L{t:x};}}'
-        return f'goto L{t:x};' if label(t) else f'{{pc=0x{t:x}ULL;goto dispatch;}}'
+        return f'goto L{t:x}{SFX};' if label(t) else f'{{pc=0x{t:x}ULL;goto dispatch;}}'
     if n == 'lui': W(f'{imm}LL')
     elif n == 'auipc': W(f'0x{(pc + imm) & (2**64 - 1):x}ULL')
+    elif n == 'jalr' and rd == 0 and rs1 == 1 and imm == 0 and INLINE_RET is not None:
+        out.append(f'goto L{INLINE_RET:x}{INLINE_SFX_OUT};')
+    elif n == 'jal' and rd == 1 and 0 < len(LEAVES.get((pc + imm) & (2**64 - 1), ())) <= INLINE and INLINE_RET is None:
+        f = (pc + imm) & (2**64 - 1); body = LEAVES[f]; fl = set(body)
+        saved = (SFX, INLINE_RET); globals()['INLINE_SFX_OUT'] = SFX
+        INLINE_RET = nxt; SFX = f'_{pc:x}'
+        out.append(f'x1=0x{nxt:x}ULL;')
+        lab2 = lambda t: t in fl
+        for q in body:
+            out.append(f'L{q:x}{SFX}:')
+            d2, sz2 = CODE[q]
+            emit(q, d2, sz2, lab2, out)
+        out.append('trap(0,"fell out of an inlined leaf");')
+        SFX, INLINE_RET = saved
+    elif n == 'jal' and rd == 1 and not (((pc + imm) & (2**64 - 1)) in LEAVES and label((pc + imm) & (2**64 - 1))):
+        # a call: a nested run until it returns here, so the return address is no entry of this chunk
+        # (an entry inside a loop would make the loop irreducible, and slow)
+        out.append(f'x1=0x{nxt:x}ULL; SAVEC; pc=rv_call(0x{(pc + imm) & (2**64 - 1):x}ULL,0x{nxt:x}ULL,x2); LOADC; if(UNLIKELY(exiting)){{pc=0;goto out;}}')
     elif n == 'jal':
         if rd: out.append(f'x{rd}=0x{nxt:x}ULL;')
         out.append(jump((pc + imm) & (2**64 - 1)))
+    elif n == 'jalr' and rd == 1:
+        out.append(f'{{u64 t=({a}+(u64){imm}LL)&~1ULL; x1=0x{nxt:x}ULL; SAVEC; pc=rv_call(t,0x{nxt:x}ULL,x2); LOADC; if(UNLIKELY(exiting)){{pc=0;goto out;}}}}')
+    elif n == 'jalr' and rd == 0 and rs1 == 1 and imm == 0 and RET_OVR is not None:
+        # a return in a copy of a leaf function: back to its call sites in this chunk
+        out.append('switch(x1){' + ''.join(f'case 0x{r:x}ULL: goto L{r:x};' for r in RET_OVR) + 'default: pc=x1&~1ULL; goto dispatch;}')
     elif n == 'jalr' and rd == 0 and rs1 == 1 and imm == 0 and RET_SITES.get(pc):
         # a return: try the call sites of this function in this chunk before the dispatch
-        out.append(''.join(f'if(x1==0x{r:x}ULL) goto L{r:x};' for r in RET_SITES[pc]) + 'pc=x1&~1ULL; goto dispatch;')
+        out.append('switch(x1){' + ''.join(f'case 0x{r:x}ULL: goto L{r:x};' for r in RET_SITES[pc]) + 'default: pc=x1&~1ULL; goto dispatch;}')
     elif n == 'jalr':
         out.append(f'pc=({a}+(u64){imm}LL)&~1ULL;')
         if rd: out.append(f'x{rd}=0x{nxt:x}ULL;')
@@ -355,16 +390,23 @@ def main():
             code[pc] = (d, sz)
             pc += sz
     lo = min(t[0] for t in texts); hi = max(t[1] for t in texts)
+    # auipc r / jalr rd, imm(r): a far call or jump to a known address (the linker did not relax it to jal)
+    ps = sorted(code)
+    for i in range(len(ps) - 1):
+        d, sz = code[ps[i]]; d2, sz2 = code[ps[i + 1]]
+        if d and d2 and d[0] == 'auipc' and d[1] and d2[0] == 'jalr' and d2[2] == d[1]:
+            t = (ps[i] + d[5] + d2[5]) & ~1 & (2**64 - 1)
+            code[ps[i + 1]] = (('jal', d2[1], 0, 0, 0, t - ps[i + 1], 0), sz2)
     # dispatch targets: symbols, the entry, return addresses, and words in data that point into code
     disp = {e.entry}
-    STRIPPED = not any(t == 2 for v, t in e.symbols())
-    for v, t in e.symbols():
+    STRIPPED = not any(t == 2 for v, t, *_ in e.symbols())
+    for v, t, *_ in e.symbols():
         if lo <= v < hi and (t == 2 or STRIPPED): disp.add(v)
     direct = set()
     for pc, (d, sz) in code.items():
         if not d: continue
         n, rd, rs1 = d[0], d[1], d[2]
-        if n in ('jal', 'jalr') and rd: disp.add(pc + sz)
+        if n in ('jal', 'jalr') and rd and rd != 1: disp.add(pc + sz)
         if n == 'jal' or n.startswith('b') and n in ('beq', 'bne', 'blt', 'bge', 'bltu', 'bgeu'):
             direct.add((pc + d[5]) & (2**64 - 1))
     for p in loads:
@@ -410,7 +452,7 @@ def main():
     # small chunks return to the driver often, which is when the engine swaps in optimized code (wasm has no
     # OSR); RV2C_BUDGET=1 instead leaves long loops now and then, at a cost (loop heads become entries)
     BUDGET = os.environ.get('RV2C_BUDGET') == '1'
-    syms = {v for v, t in e.symbols() if t == 2} | {e.entry}
+    syms = {v for v, t, *_ in e.symbols() if t == 2} | {e.entry}
     for i, pc in enumerate(pcs[1:] if STRIPPED else []):  # stripped: a split may also come after a return or a jump
         d = code[pcs[i]][0]
         if d and d[0] in ('jal', 'jalr') and d[1] == 0: syms.add(pc)
@@ -421,6 +463,22 @@ def main():
     chunk_of = {}
     for ci, c in enumerate(chunks):
         for pc in c: chunk_of[pc] = ci
+    # small leaf functions (no calls, branches only inside, returns through ra) are copied into every chunk
+    # that calls them, so a call to memcpy and the like does not leave the chunk
+    LEAF = int(os.environ.get('RV2C_LEAF', '160'))
+    leaves = {}
+    for v, t, size in e.symbols():
+        if t != 2 or not size or v not in code: continue
+        body = [p for p in pcs[bisect_left(pcs, v):bisect_left(pcs, v + size)]]
+        ok = 0 < len(body) <= LEAF
+        for p in body if ok else []:
+            d = code[p][0]
+            if d is None or d[0] == 'ecall' or d[0] == 'jal' and d[1] != 0: ok = False; break
+            if d[0] == 'jalr' and not (d[1] == 0 and d[2] == 1 and d[5] == 0): ok = False; break
+            if d[0] == 'jal' or d[0] in ('beq', 'bne', 'blt', 'bge', 'bltu', 'bgeu'):
+                tt = (p + d[5]) & (2**64 - 1)
+                if not (v <= tt < v + size): ok = False; break
+        if ok: leaves[v] = body
     # returns: the call sites (jal ra) of the function a return is in, when few and in the same chunk
     starts = sorted(syms)
     import bisect
@@ -429,12 +487,17 @@ def main():
         if d and d[0] == 'jal' and d[1] == 1:
             t = (pc + d[5]) & (2**64 - 1)
             callers.setdefault(t, []).append(pc + sz)
-    for pc, (d, sz) in code.items():
-        if d and d[0] == 'jalr' and d[1] == 0 and d[2] == 1 and d[5] == 0:
-            k = bisect.bisect_right(starts, pc) - 1
-            if k < 0: continue
-            rs = [r for r in callers.get(starts[k], []) if r in code and chunk_of.get(r) == chunk_of[pc]]
-            if 0 < len(rs) <= int(os.environ.get('RV2C_RETS', '6')):
+    LEAVES.update(leaves)
+    CODE.update(code)
+    global INLINE
+    INLINE = int(os.environ.get('RV2C_INLINE', '48'))
+    for f in leaves:
+        labels.update(r for r in callers.get(f, []) if r in code)  # leaf calls return by goto
+    for f, body in leaves.items():
+        rs = [r for r in callers.get(f, []) if r in code and chunk_of.get(r) == chunk_of[f]]
+        for pc in body:
+            d = code[pc][0]
+            if rs and d[0] == 'jalr' and d[1] == 0 and d[2] == 1 and d[5] == 0:
                 RET_SITES[pc] = rs
                 labels.update(rs)
     for pc, (d, sz) in code.items():
@@ -463,14 +526,19 @@ def main():
     W(f'static const unsigned short rv_ctab[{span}] = {{' + ','.join(map(str, ctab)) + '};')
     W('struct rv_regs R;')
     hdr = ['#include "rv2c-rt.h"', 'struct rv_regs { u64 x[32], f[32]; };', 'extern struct rv_regs R;',
-           f'extern const {ty} rv_tab[{span}];', f'#define LO 0x{lo:x}ULL', f'#define SPAN {hi - lo}ULL']
+           f'extern const {ty} rv_tab[{span}];', 'u64 rv_call(u64 pc, u64 ret, u64 sp);', f'#define LO 0x{lo:x}ULL', f'#define SPAN {hi - lo}ULL']
     main_out = out
     files = []
     for ci, c in enumerate(chunks):
         out = []; W = out.append; files.append(out)
         body = []
         mine = set(c)
-        lab = lambda t, mine=mine: t in labels and t in mine
+        for pc in c:
+            d = code[pc][0]
+            if d and d[0] == 'jal' and d[1] == 1:
+                t = (pc + d[5]) & (2**64 - 1)
+                if t in leaves: mine.add(t)
+        lab = lambda t, mine=mine: (t in labels or t in leaves) and t in mine
         for pc in c:
             d, sz = code[pc]
             if pc in labels: body.append(f'L{pc:x}:')
@@ -481,9 +549,38 @@ def main():
             emit(pc, d, sz, lab, b)
             body.append(''.join(b))
         body.append(f'pc=0x{c[-1] + code[c[-1]][1]:x}ULL; goto out;')
+        calls = {}
+        for pc in c:
+            d = code[pc][0]
+            if d and d[0] == 'jal' and d[1] == 1:
+                t = (pc + d[5]) & (2**64 - 1)
+                if t in leaves and chunk_of[t] != ci: calls.setdefault(t, []).append(pc + code[pc][1])
+        global RET_OVR
+        for f, sites in sorted(calls.items()):
+            RET_OVR = sites
+            fl = set(leaves[f])
+            lab2 = lambda t, fl=fl: t in labels and t in fl
+            body.append(f'L{f:x}: /* copy of a leaf function */')
+            for pc in leaves[f]:
+                d, sz = code[pc]
+                if pc in labels and pc != f: body.append(f'L{pc:x}:')
+                b = []; emit(pc, d, sz, lab2, b); body.append(''.join(b))
+            body.append('trap(0,"fell out of a leaf copy");')
+        RET_OVR = None
+        COPIES[0] += len(calls)
         txt = '\n'.join(body)
         xs = sorted({int(m) for m in re.findall(r'\bx(\d+)\b', txt) if 0 < int(m) < 32})
         fs = sorted({int(m) for m in re.findall(r'\bf(\d+)\b', txt) if int(m) < 32})
+        W('#define SAVE ' + ''.join(f'R.x[{i}]=x{i};' for i in xs) + ''.join(f'R.f[{i}]=f{i};' for i in fs) + '(void)0')
+        W('#define LOAD ' + ''.join(f'x{i}=R.x[{i}];' for i in xs) + ''.join(f'f{i}=R.f[{i}];' for i in fs) + '(void)0')
+        # around a call, by the psABI: the callee reads ra, sp, gp, tp and the argument registers, and
+        # gives back a0/a1 and fa0/fa1 (and tp/gp: musl sets tp in a function); it keeps s0-s11 (it stores
+        # and restores what it was given)
+        cx = [i for i in xs if i in (1, 2, 3, 4) or 10 <= i <= 17]; cf = [i for i in fs if 10 <= i <= 17]
+        if os.environ.get('RV2C_CALLX') == 'save': cx = [i for i in xs if i not in SREGS]; cf = [i for i in fs if i not in FSREGS]
+        elif os.environ.get('RV2C_CALLX'): cx = [i for i in xs if i not in SREGS]; cf = [i for i in fs if i not in FSREGS]
+        W('#define SAVEC ' + ''.join(f'R.x[{i}]=x{i};' for i in cx) + ''.join(f'R.f[{i}]=f{i};' for i in cf) + '(void)0')
+        W('#define LOADC ' + ''.join(f'x{i}=R.x[{i}];' for i in xs if (i in (3, 4, 10, 11) if os.environ.get('RV2C_CALLX', 'save') == 'save' else i not in SREGS)) + ''.join(f'f{i}=R.f[{i}];' for i in fs if i in (10, 11)) + '(void)0')
         W(f'u64 c{ci}(u64 pc) {{')
         if xs: W('u64 ' + ','.join(f'x{i}=R.x[{i}]' for i in xs) + ';')
         if fs: W('u64 ' + ','.join(f'f{i}=R.f[{i}]' for i in fs) + ';')
@@ -497,16 +594,21 @@ def main():
         W('default: goto out; } }')
         W(txt)
         W('out:')
-        W(''.join(f'R.x[{i}]=x{i};' for i in xs) + ''.join(f'R.f[{i}]=f{i};' for i in fs) + 'return pc; }')
+        W('SAVE; return pc; }')
+        W('#undef SAVE'); W('#undef LOAD'); W('#undef SAVEC'); W('#undef LOADC')
     out = main_out; W = out.append
     for ci in range(len(chunks)): W(f'u64 c{ci}(u64 pc);')
     W('static u64 (*const rv_chunks[])(u64) = {' + ','.join(f'c{i}' for i in range(len(chunks))) + '};')
+    W('u64 rv_call(u64 pc, u64 ret, u64 sp) {')
+    W('for (;;) { u64 o = pc - LO; unsigned c = (o < SPAN && !(o & 1)) ? rv_ctab[o >> 1] : 0;')
+    W('  if (!c) trap(pc, "no translated code at this address");')
+    W('  pc = rv_chunks[c - 1](pc); if (UNLIKELY(exiting)) return 0; if (pc == ret && R.x[2] == sp) return pc; } }')
     W('int rv_run(u64 sp) {')
     W('u64 pc = rv_entry; R.x[2] = sp;')
     W('for (;;) { u64 o = pc - LO; unsigned c = (o < SPAN && !(o & 1)) ? rv_ctab[o >> 1] : 0;')
     W('  if (!c) trap(pc, "no translated code at this address");')
     W('  pc = rv_chunks[c - 1](pc); if (UNLIKELY(exiting)) return (int)R.x[10]; } }')
-    print(f'rv2c: {len(chunks)} chunks', file=sys.stderr)
+    print(f'rv2c: {len(chunks)} chunks, {len(leaves)} leaf functions, {COPIES[0]} copies', file=sys.stderr)
     os.makedirs(dst, exist_ok=True)
     open(f'{dst}/prog.h', 'w').write('\n'.join(hdr) + '\n')
     main_out[0] = '#include "prog.h"'

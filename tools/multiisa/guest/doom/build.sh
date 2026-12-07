@@ -22,6 +22,7 @@ for a in x86_64 aarch64 riscv64; do
 	# shellcheck disable=SC2086
 	zig cc -target $a-linux-musl $cpu -O2 -static -w -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE \
 		-DDOOMGENERIC_RESX=320 -DDOOMGENERIC_RESY=200 -I"$d" $srcs "$here/doomgeneric_kwfb.c" "$here/w_file_kw.c" -lm -o "$OUT/$a/doom"
+	cp "$OUT/$a/doom" "$OUT/$a/doom.sym" # symbols kept for rv2c (same code)
 	llvm-strip "$OUT/$a/doom" 2>/dev/null || true
 done
 if [ ! -f "$OUT/freedoom1.wad" ]; then
