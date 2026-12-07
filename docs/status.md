@@ -201,8 +201,11 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   threads and four more causes found by counting what moved it (sleeps before the first frame, the profiler's
   reads of the clock, a worker taken for an idle thread, a critical section left in between;
   [ezengine.md](ezengine.md#the-same-on-two-runs)). Testing Chambers reaches its checkpoints at the same frames on
-  two runs (3597 and 3846); its clock differs by 4 ms and its pictures are not the same (the scene's loading is the
-  host's time). Not yet: its pictures against Wine's level by level, its sound
+  two runs (3597 and 3846); its clock differs by 4 ms and under 1 % of its pictures' pixels differ by more than 2
+  levels. Asteroids' `start` has Wine's 26 rocks within a pixel of Wine's places and its four ships. Between the
+  read-back change and its fix (bytes the GPU wrote are held, not uploaded over:
+  [ezengine.md](ezengine.md#testing-chambers-frames-a-second-ez7-first-part)) Asteroids drew no ship or rock and
+  Testing Chambers' room was dark. Not yet: its pictures against Wine's level by level, its sound
   ([ezengine.md](ezengine.md#testing-chambers-the-main-loop-and-its-first-pictures-ez4-ez5-first-part)).
 - **WASAPI** (AU0, [ezengine.md](ezengine.md#sound)): Windows Core Audio's shared mode on the runtime's mixer, for
   FMOD Studio and miniaudio, which ezEngine's samples play through. `fixtures/wasapi` (two tones, polled and

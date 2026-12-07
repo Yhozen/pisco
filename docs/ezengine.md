@@ -1040,6 +1040,16 @@ thread slept), `start` falls on frame 901 (the session's 15 s are 900 frames aft
 frames later: the 3.9 s of keys and wait), and the two runs' pictures are the same, every pixel of both. A second
 pair of runs with a later build gave the same frames and again no pixel of difference.
 
+Those pictures had the background only. From the change that stopped the read backs
+([below](#testing-chambers-frames-a-second-ez7-first-part)) no ship or rock was drawn, on either clock, and nothing
+set the shots against Wine's: the mean colour was (2, 19, 31) for Wine's (11, 26, 39). With that fixed, twice
+again: frames 901 and 1135, no pixel of difference, and `start` has what Wine's has. Counted as groups of pixels
+brighter than 100 (40 pixels or more): Wine's picture has its 26 rocks and 4 ships, ours the same 26 rocks, each
+centre within a pixel of Wine's (640, 14 for Wine's 641, 14; 748, 641 on both), and three ships at x 373, 462 and
+642 for Wine's 373, 463 and 643. Ours counts 28 groups for Wine's 30: two rocks touch, and the fourth ship's glow
+touches a rock (the bloom, [above](#the-ships-colours-ez3-pictures): a ship is 47 x 40 pixels at that level for
+Wine's 36 x 22). So the world needs no `random` values in the session: it is the same on Wine and here.
+
 Testing Chambers needed two more:
 
 - Its main thread waits for FMOD's threads by calling `Sleep(0)` in a loop, and FMOD's threads wait for the clock.
@@ -1055,11 +1065,14 @@ Testing Chambers twice, after them: the first frame at 4.393 s of the app's time
 the wait for FMOD), `main` at frame 3597 and `walked` at frame 3846 on both. Its clock is not the same to the
 microsecond: 182 jumps on one run and 184 on the next while the scene loads, 4 ms apart from frame 256 on. There the
 main thread sleeps 0 while every other thread waits and one wakes within a millisecond; whether a worker had gone
-to wait or took the task at once is the engine's own race. Its pictures differ too. `walked`: 0.95 % of the pixels
-more than 2 levels apart (19,623; 17,000 of them in the middle of the frame, where the weapon is). `main`: 59.7 %,
-both pictures dark (mean levels under 10 of 255). The scene's loading is the host's time: 60 s of the app's time
-took 114 s of the Mac's (3,597 frames, 31.6 a second), and the first shot falls where the scene has just come up.
-The session's wait suits Wine's clock, not this one; not settled yet.
+to wait or took the task at once is the engine's own race. Its pictures differ too, a little: `main` has 0.65 % of
+its pixels more than 2 levels apart (13,558, most of them in five places of the frame), `walked` 0.53 % (11,068).
+Both show the lit room (mean level 52 and 60 of 255). The scene's loading is the host's time: 60 s of the app's
+time took 91 s of the Mac's (3,597 frames, 39.6 a second).
+
+Before the held bytes ([below](#testing-chambers-frames-a-second-ez7-first-part)) `main` was dark on both runs
+(mean level under 10) and 59.7 % of its pixels differed: the buffers the GPU fills for the lights were written over
+with old bytes, not the same ones on each run. That was read here as a scene still coming up; it was not.
 
 `fixtures/clockthreads` has these cases too: its sleeping thread starts before the first frame, the main thread
 reads the clock 1,000 times a frame, a worker spins on `Sleep(0)`, then computes a job and reads the clock while the
@@ -1245,6 +1258,20 @@ checkpoints:
   back end leaves what the GPU writes to them on the GPU. Testing Chambers binds such buffers for writing in most
   segments; its read backs went to none (`&stats=1`). `tests/run.sh d3d11` passes as before (the `compute`
   fixture copies to a staging buffer to read, as Direct3D 11 asks).
+- **Held bytes.** That was half of it, and it broke the pictures. Guest memory was still what every segment uploads
+  from, so the next segment that used such a buffer put the old bytes back over what the GPU had written.
+  ezEngine fills a buffer it cannot map by a copy on the GPU from a temporary one (`CopySubresourceRegion`).
+  Asteroids' objects go that way: from that change on its frames had the background only, with the same 30 draws a
+  frame and no error. Testing Chambers' room was dark. Found by the count of bright objects in a shot (none, for 30
+  in Wine's), then by taking `web/gpu/backend.js` back to the last picture that had them. Now the back end holds the
+  ranges the GPU wrote of such a buffer (`r.held`): an upload leaves them out until the app writes them again.
+  `d3d11.c` says so with `GPU_L_BUFFER_HOME` (`rt/d3d12_cmd.h`) at `UpdateSubresource` and at `Map`. A `Map` that
+  keeps the buffer's other bytes has them read back first, the one case that waits for the GPU; a partial
+  `UpdateSubresource` of a held buffer stays in its slot. A buffer's clear, done in guest memory, takes its range
+  back by address. After it: Asteroids as [above](#the-same-on-two-runs), Testing Chambers lit, still no read back
+  in a run of it (`readbacks: 0` in 2,468 frames), 34.3 frames a second up to `main` and 47.6 from there to `walked`
+  on the host's clock. `fixtures/d3d11/indirect` now fills its instance buffer so: a copy on the GPU whose second
+  half is wrong, then that half by `UpdateSubresource`.
 - **LF6: calls between the images.** ezEngine is 41 DLLs. A call from one into another went through its import slot,
   `rt_call`, and `rt_dispatch`'s search of all 255,886 lifted functions by address (18 steps). One call site,
   `ezHashedString::operator==` called from ezRendererCore, was 22 % of the app's thread, and one import thunk of

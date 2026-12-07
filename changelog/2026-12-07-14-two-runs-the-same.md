@@ -10,5 +10,5 @@ frame, and 64 reads in a row moved it. A worker that read the clock was taken fo
 jumped while the main thread waited for it. And a thread that found a critical section taken was counted as blocked
 after its owner had left. Testing Chambers needed two more (its main thread spins on `Sleep(0)` for FMOD's threads,
 and asks a Direct3D 11 query 6.4 million times while the page compiles shaders). It now reaches its two
-checkpoints at the same frames on two runs, 3597 and 3846; its pictures still differ, as its scene loads in the
-host's time. `tests/run.sh clockthreads` has the new cases.
+checkpoints at the same frames on two runs, 3597 and 3846, with under 1 % of its pictures' pixels more than 2 levels
+apart. `tests/run.sh clockthreads` has the new cases.
