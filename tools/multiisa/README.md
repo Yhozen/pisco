@@ -33,9 +33,10 @@ What the page does:
   in every copy: the three emulated ones are guest processes and simply resume; the three AOT ones ran in
   host workers that belong to the original, so the page kills their stubs in each copy and starts them
   again into the same FIFOs, where the copy's drawing relays wait for a new writer (`-kwloop`). Each copy
-  shows its six frame rates (fork run 03:57 -03: copy 1 JIT 51 / 67 / 68, AOT 47 / 43 / 39 fps; copy 2
-  JIT 38 / 53 / 51, AOT 46 / 46 / 48, for x86-64 / AArch64 / RISC-V; attract mode, paced by the game; a
-  restarted AOT copy's first second can read high, e.g. 95 fps in the 03:54 film, while it catches up).
+  shows its six frame rates (fork run 05:01 -03: copy 1 JIT 52 / 64 / 63, AOT 37 / 39 / 92 fps; copy 2
+  JIT 51 / 66 / 65, AOT 40 / 43 / 44, for x86-64 / AArch64 / RISC-V; attract mode, paced by the game; a
+  restarted AOT copy's first second can read high, like the 92 here or 95 in the 03:54 film, while it
+  catches up).
 - **AOT builds in the same shell**: the x86-64 CoreMark and Doom lifted by pisco, the aarch64 ones
   translated by a2c and the riscv64 ones by rv2c are guest files (`coremark-x86_64-aot`,
   `coremark-aarch64-aot`, `coremark-riscv64-aot`, `doom-*-aot`); the
@@ -121,6 +122,14 @@ x0–x30, sp, NZCV, v0–v31, memory and branch direction. It found three bugs (
 vector `mvn` and `neg`), fixed; Doom: 657 shapes, 5,505 runs agree; CoreMark: 413 shapes, 1,446 agree.
 Results: CoreMark CRCs as native (crcfinal 0xd340 at 100k), Doom's timedemo ends on 3ac75f8d after 7156
 frames like every other engine. Same limits as rv2c (static musl, one thread, no signals or fork).
+Speed (04:18–04:57): a 1024-entry direct-mapped cache in front of the binary search that finds the function
+for an address (indirect calls, branches into another function), and adrp+add code addresses that are not
+jump-table anchors (function pointers such as Doom's `colfunc = R_DrawColumn`) as functions of their own:
+Doom timedemo in Node 1,122–1,148 → 1,271–1,277 fps (the cache is most of it); in the guest beside pisco's
+x86-64 build, alone and interleaved, a2c 1,209 / 1,209 vs pisco 1,209 / 1,284 (before: a2c 1,038 / 1,065
+vs pisco 1,227 / 1,245). Tried and dropped: registers and flags as C locals in each function (stored at
+every return, reloaded around calls): Doom fell to 845–950 fps, code grew 2.8 → 4.5 MB; NZCV liveness with
+block-local flags: Doom +2 %, CoreMark −4 %.
 Generality check (04:00–04:17, not in the guest): the guest's own Alpine busybox 1.37.0 (static-pie,
 stripped) translates whole: 225,774 instructions, 2,905 functions, 59 jump tables all resolved, 9.3 MB of
 wasm; 25 applet commands (sha1/sha256/sha512/sha3, md5, awk, sort, factor, bc, dc, base64, crc32, uniq, od,
@@ -149,7 +158,7 @@ node tools/multiisa/web/serve.mjs /path/to/work/site 8765
 #   ?cold=1 cold boot, ?auto=demo|bench|doom|race|fork|film runs a script, ?jit=0 interpreters only, ?again=N N more (warm) restores, ?snap=gz
 NODE_MODULES=/path/to/work/node_modules node tools/multiisa/web/run-chrome.mjs \
   "http://127.0.0.1:8765/?auto=demo" out demo --video                     # screenshots, timings JSON, webm
-# the film (media/demo.mp4, 40 s, recorded 03:54 with six Dooms): ?auto=film&again=3, then
+# the film (media/demo.mp4, 40 s, recorded 04:59 with six Dooms): ?auto=film&again=3, then
 #   ffmpeg -i out/film.webm -c:v libx264 -preset slow -crf 23 -pix_fmt yuv420p -movflags +faststart demo.mp4
 NODE_MODULES=/path/to/work/node_modules node tools/multiisa/web/timings.mjs \
   http://127.0.0.1:8765/ out/startup 7                                     # min/median/max of N fresh launches
@@ -187,6 +196,10 @@ Start-up, `web/timings.mjs`, 7 fresh headless Chrome launches per mode against t
 | **warm restore, 03:55: 5 more in each of the 7 tabs (35)** | **24.1 / 29.4 / 41.9** (min / median of the 7 per-tab medians / max) | – |
 | gzipped snapshot, 03:55 (4.7 MiB on the wire) | 61.9 / 64.5 / 67.6 | 390.7 / 408.9 / 432.4 |
 | cold boot, 03:55 (initramfs 6.2 MiB) | 207.2 / 223.5 / 294.4 | 460.7 / 489.9 / 586.9 |
+| snapshot restore, 05:02 (23.0 MiB; load average 3.3, another host process busy) | 46.2 / 54.5 / 66.7 | 308.4 / 330.6 / 348.9 |
+| **warm restore, 05:02: 5 more in each of the 7 tabs (35 runs)** | **24.1 / 28.4 / 38.9** (min / median of all 35 / max) | – |
+| gzipped snapshot, 05:02 (4.8 MiB on the wire) | 54.8 / 61.4 / 69.7 | 376.7 / 436.8 / 454.8 |
+| cold boot, 05:02 | 217.1 / 232.6 / 273.6 | 469.7 / 516.0 / 597.6 |
 
 Two restore fixes (same host, median restore start → prompt 76.5 → 62.0 → 48.9 ms): unkernel patch 0007,
 `decodeSnapshot(bytes, { forRestore: true })`, copies each 64 KiB chunk once, from the encoded snapshot
@@ -212,10 +225,11 @@ first restore used (V8 compiles wasm functions lazily, on first call: with `--no
 first restore's Enter → prompt fell from ~14 to ~6 ms, but compiling everything up front costs ~70 ms more).
 Each one is stopped once its prompt shows.
 
-(media/timings-final.md is the 03:55 run; media/prev-0350/ has the 02:48 one, prev-0240/, prev-0231/ and prev-0120/ earlier ones.)
+(media/timings-final.md is the 05:02 run; media/prev-0458/ has the 03:55 one, prev-0350/ the 02:48 one, prev-0240/, prev-0231/ and prev-0120/ earlier ones.)
 
 Fork of the running machine with six Dooms in it: snapshot 58–69 ms, each copy resumed in a new kernel
-worker in 181–221 ms (film run 03:54: 58.4 ms, 208 / 221 ms; fork run 03:57: 69.1 ms, 220 / 181 ms). With
+worker in 181–221 ms (film run 03:54: 58.4 ms, 208 / 221 ms; fork run 03:57: 69.1 ms, 220 / 181 ms; on the
+busier box at 04:59–05:01: film 83.7 ms, 223 / 234 ms; fork run 94.5 ms, 253 / 240 ms). With
 five Dooms: snapshot 55–77 ms, resumes 196–334 ms (02:39–02:59).
 
 Rebasing unkernel onto Yhozen/unkernel main (PR #2) — before = the same patches on 74c2ebd with its own JS
@@ -235,25 +249,25 @@ The x86 work in PR #2 speeds up program starts and large-code programs (+25 % Do
 pipelines), not CoreMark's inner loop. The x86_64 JIT was not made 2x faster here.
 
 CoreMark (CRCs validated; not reportable scores). Host rows by `measure-host.sh` (21:32), the
-straight-to-wasm rows 23:52, in-tab rows `?auto=bench` (JIT and AOT: 01:40, 02:16, 03:02 and 03:53 on the slower host,
-media/bench-timings.json is 03:53) and 00:15 (`?jit=0`):
+straight-to-wasm rows 23:52, in-tab rows `?auto=bench` (JIT and AOT: 01:40, 02:16, 03:02, 03:53 and 05:01 on the slower host,
+media/bench-timings.json is 05:01, with another host process busy) and 00:15 (`?jit=0`):
 
 | run | it/s | vs native |
 |---|---|---|
 | x86_64 native | 29,969 | 100 % |
 | the same source compiled straight to wasm32 (wasi-sdk 34, Node WASI) | 37,951 | 127 % (see below) |
-| x86_64 pisco AOT `LIFTER_LOCAL_REGS=all`, in the tab (kwwasi) | 19,074 (02:16: 17,752; 03:02: 17,369; 03:53: 17,953) | 63.6 % |
+| x86_64 pisco AOT `LIFTER_LOCAL_REGS=all`, in the tab (kwwasi) | 19,074 (02:16: 17,752; 03:02: 17,369; 03:53: 17,953; 05:01: 16,680) | 63.6 % |
 | x86_64 pisco AOT `LIFTER_LOCAL_REGS=all`, Node (pisco's runtime, no guest) | 19,246–19,294 | 64.2–64.4 % |
-| riscv64 rv2c AOT, in the tab (kwwasi) | 16,624 (02:16: 15,590; 03:02: 15,399; 03:53: 16,177) | 55.5 % |
+| riscv64 rv2c AOT, in the tab (kwwasi) | 16,624 (02:16: 15,590; 03:02: 15,399; 03:53: 16,177; 05:01: 15,254) | 55.5 % |
 | riscv64 rv2c AOT, Node WASI | 16,129–16,750 | ~55 % |
-| aarch64 a2c AOT, in the tab (kwwasi), 03:53 | 17,482 | 58.3 % |
+| aarch64 a2c AOT, in the tab (kwwasi), 03:53 / 05:01 (a2c a2523c8) | 17,482 / 19,027 | 58.3 / 63.5 % |
 | aarch64 a2c AOT, Node WASI, 03:46 (rv2c interleaved: 16,116–16,745) | 17,809–18,563 | ~61 % |
 | x86_64 pisco AOT, default lifter, in the tab / Node | 15,612 / 15,300 | 52 / 51 % |
 | aarch64 qemu-user 10.0.13 (native host) | 7,485 (7,921 at 100k iterations) | 25.0 % |
 | riscv64 qemu-user (native host) | 6,412 (6,772 at 100k) | 21.4 % |
-| aarch64 in the tab, kwemu A64 + JIT | 3,992 (02:16: 3,589; 03:02: 3,820; 03:53: 3,798) | 13.3 % |
-| riscv64 in the tab, kwemu RV64 + JIT | 3,433 (02:16: 3,231; 03:02: 2,983; 03:53: 2,857) | 11.5 % |
-| x86_64 in the tab, kwemu x86-64 + JIT | 2,102 (02:16: 1,832; 03:02: 1,955; 03:53: 2,029) | 7.0 % |
+| aarch64 in the tab, kwemu A64 + JIT | 3,992 (02:16: 3,589; 03:02: 3,820; 03:53: 3,798; 05:01: 3,700) | 13.3 % |
+| riscv64 in the tab, kwemu RV64 + JIT | 3,433 (02:16: 3,231; 03:02: 2,983; 03:53: 2,857; 05:01: 3,077) | 11.5 % |
+| x86_64 in the tab, kwemu x86-64 + JIT | 2,102 (02:16: 1,832; 03:02: 1,955; 03:53: 2,029; 05:01: 1,932) | 7.0 % |
 | aarch64 / riscv64 / x86_64, interpreter only (`?jit=0`) | 988 / 961 / 482 | 3.3 / 3.2 / 1.6 % |
 
 Per ISA, engine against engine (same CoreMark source and flags, in the tab, 01:40 / 00:15):
@@ -262,7 +276,7 @@ Per ISA, engine against engine (same CoreMark source and flags, in the tab, 01:4
 |---|---|---|---|---|
 | x86-64 | 482 | 2,102 | 19,074 (pisco) | 9.1x |
 | riscv64 | 961 | 3,433 | 16,624 (rv2c) | 4.8x |
-| aarch64 | 988 | 3,992 | 17,482 (a2c, 03:53; kwemu JIT in that run 3,798) | 4.6x |
+| aarch64 | 988 | 3,992 | 19,027 (a2c, 05:01; kwemu JIT in that run 3,700) | 5.1x |
 
 Differential: every CoreMark run above (native, qemu-user aarch64 and riscv64, kwemu x86-64 / A64 /
 RV64 with and without JIT, pisco AOT, straight-to-wasm) validates its CRCs; at the same 100,000
@@ -321,16 +335,23 @@ Doom timedemo (Freedoom DEMO1, 7117 tics, no drawing; every engine ends on the s
 | straight to wasm, in the guest (kwwasi) | 2,093 / 2,129 (02:14, slower host: 1,946 / 1,832) |
 | x86_64 pisco AOT, in the guest (kwwasi) | 1,153 / 1,198 (02:14, slower host, with the cache; before: 1,127 / 1,153) |
 | riscv64 rv2c AOT, in the guest (kwwasi) | 1,092 (01:1x); 962 / 1,004 (02:14, slower host) |
-| aarch64 a2c AOT, Node WASI (host), 03:47 | 1,127 / 1,122 (rv2c's riscv64 in the same runs: 1,112 / 1,122) |
+| aarch64 a2c AOT, Node WASI (host), 04:53 (a2c a2523c8) | 1,271 / 1,277 / 1,271 (03:47, before the dispatch cache: 1,127 / 1,122) |
+| alone in the guest (Node, interleaved), 04:55 | x86-64 pisco 1,209 / 1,284, aarch64 a2c 1,209 / 1,209, riscv64 rv2c 1,034 / 1,055 |
 | riscv64 / aarch64 qemu-user (host) | 614–788 / 681–700 |
 | aarch64 / riscv64 / x86_64 kwemu JIT, in the guest (Node) | 451 / 357 / 257 |
-| **in the tab, all six at once, 03:50** | **x86-64 AOT 1,042, aarch64 AOT 871, riscv64 AOT 836, aarch64 114, riscv64 109, x86_64 93** |
+| **in the tab, all six at once, 04:5x (wasm copies started together, a2c with the cache)** | **x86-64 AOT 977 / 992, aarch64 AOT 977 / 992, riscv64 AOT 868 / 890, aarch64 115 / 114, riscv64 109 / 108, x86_64 93 / 93**; 05:00 (busier box): 883 / 909 / 798 |
+| the same, 03:50 (wasm copies started 2 s apart, x86-64 first) | x86-64 AOT 1,042, aarch64 AOT 871, riscv64 AOT 836, aarch64 114, riscv64 109, x86_64 93 |
 | in the tab, all five at once (the emulated three share one guest CPU), 02:17 slower host | x86-64 AOT 940, riscv64 AOT 776, aarch64 110, riscv64 106, x86_64 91 |
 | the same, 01:2x (before the cache) | x86-64 AOT 926, riscv64 AOT 890, aarch64 117, riscv64 111, x86_64 96 |
 | in the tab, attract mode, all six at once | ~40–79 fps each (paced by the game, not the CPU) |
 
 rv2c's riscv64 Doom, inside the guest in a tab's worker, runs about 1.4x as fast as qemu-user's riscv64
 (native TCG) on the host (1,092 vs 788 at best).
+
+The race used to depend on start order: `doom3` started the wasm copies 2 s apart, so the first one ran
+its timedemo nearly alone and the last one beside the emulated copies (04:2x: 919 / 805 / 729 fps for
+x86-64 / A64 / RV64 started in that order, 916 / 862 / 899 with the order reversed). Since 87b7f07 the three
+start together with one 3 s head start. What was left of the A64 gap was a2c's own dispatch (above).
 
 ## Compared with the ClairLabs video
 
@@ -341,7 +362,7 @@ a sum over 1..200000: riscv64 1.0 ms, aarch64 27.1 ms, x86_64 615.7 ms.
 
 | | ClairLabs video | this demo |
 |---|---|---|
-| start | "Boot: 28.7 ms" (what it spans is not shown) | snapshot restore → shell prompt 40–64 ms (median 45.4; 50–70 on a busier box; 03:55 with the 22.9 MiB six-slot snapshot, load average 2.7: median 57.7), a further restore in the same tab 22.5–43.8 ms (median 30.0, 35 runs; 03:55: 24.1–41.9, median 29.4), page load → prompt 275–340 ms, cold boot → prompt 204–255 ms (all measured) |
+| start | "Boot: 28.7 ms" (what it spans is not shown) | snapshot restore → shell prompt 40–64 ms (median 45.4; 50–70 on a busier box; 03:55 with the 22.9 MiB six-slot snapshot, load average 2.7: median 57.7; 05:02, load 3.3: 54.5), a further restore in the same tab 22.5–43.8 ms (median 30.0, 35 runs; 03:55: 24.1–41.9, median 29.4; 05:02: 24.1–38.9, median 28.4), page load → prompt 275–340 ms, cold boot → prompt 204–255 ms (all measured) |
 | ISAs in one kernel | riscv64, aarch64, x86_64 | x86_64, aarch64, riscv64, each with interpreter + JIT, and each also translated ahead of time to wasm (x86_64 by pisco, aarch64 by a2c, riscv64 by rv2c) |
 | sum(1..200000) loop | riscv64 1.0 ms, aarch64 27.1 ms, x86_64 615.7 ms (their program and compiler flags are not shown) | `isa sum` (guest/isa.c: a plain loop, -O2, kept from being folded), Chrome, 02:43: riscv64 1.01 ms, aarch64 10.7 ms, x86_64 9.5 ms on the first run (JIT compile included); 0.12 / 0.11 / 0.31 ms on the second (JIT cache). Node, interpreter only (jit: false): 1.7 / 2.2 / 5.7–6.3 ms. Native x86_64 on this host: 0.05 ms |
 | speed across ISAs | x86_64 ~600x slower than riscv64 on a small loop | CoreMark JIT 1.8–4.0k it/s on all three; AOT 15.6–19k it/s on all three (52–64 % of native) |
