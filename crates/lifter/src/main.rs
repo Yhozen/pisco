@@ -2872,7 +2872,8 @@ impl Emit<'_> {
         // LIFTER_LOCAL_REGS=1 (a Linux app's plain functions): the registers in a local array, so that clang may keep them
         // in wasm locals across a loop; c->r is shared memory (wasm32-wasip1-threads), so clang may not move a store to
         // it out of a loop by itself. In sync with c->r around each statement that hands c to anyone, and at returns.
-        if local_regs() != 0 && self.img.elf && f.pads.is_empty() && f.alts.is_empty() && !self.img.dos && !self.img.machine && s[..head_len].contains("PROF_FN(")
+        // (Not with a loop that counts its rounds, AGAIN: re-entered through its switch, its body would read rl unset.)
+        if local_regs() != 0 && again.is_empty() && self.img.elf && f.pads.is_empty() && f.alts.is_empty() && !self.img.dos && !self.img.machine && s[..head_len].contains("PROF_FN(")
             && (local_regs() == 2 || has_loop(&s, head_len)) {
             let mut t = local_regs_fn(&s, head_len);
             t.push_str("}\n#undef R\n#define R (c->r)\n");

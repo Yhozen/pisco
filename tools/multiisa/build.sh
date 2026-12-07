@@ -59,7 +59,7 @@ for step in $steps; do
 	snapshot)
 		node "$here/snapshot.mjs" "$uk" "$uk/vendor/build/kernel/vmlinux32.wasm" "$WORK/initrd.cpio" "$WORK/multiisa.snap" 256 | tee "$WORK/snapshot-timings.txt"
 		;;
-	aot) (cd "$pisco" && cargo build --release -p pisco -p pisco-lifter && LIFTER_LOCAL_REGS=all tools/build-app.sh "$WORK/guest/x86_64/coremark" "$WORK/aot/coremark-x64" &&
+	aot) (cd "$pisco" && cargo build --release -p pisco -p pisco-lifter && tools/build-app.sh "$WORK/guest/x86_64/coremark" "$WORK/aot/coremark-x64" &&
 		tools/build-app.sh "$WORK/doom/x86_64/doom" "$WORK/aot/doom-x64") ;;
 	results) GUEST=$WORK/guest AOT=$WORK/aot/coremark-x64/app.wasm PISCO=$pisco OUT=$WORK/results.json sh "$here/measure-host.sh" ;;
 	site)
