@@ -201,9 +201,75 @@ Under Wine (llvmpipe) all four run and print what `fixtures/d3d11/expected.txt` 
 the frames' checksums and the 64 items (`value = 21 i + 107`, `i / 2`, `i - 32`). `tests/run.sh d3d11` builds
 them, runs them under Wine and compares; the pictures stay in `out/oracle/d3d11/`.
 
+## Direct3D 11 on the GPU ring (DX1)
+
+`rt/windows-x64/d3d11.c` is `d3d11.dll`: the device, the immediate context, buffers, 1D, 2D and 3D textures, the
+four kinds of views, the state objects, input layouts, shaders, queries, `Map` and `UnmapSubresource`, copies and
+draws. Its COM vtables are made from mingw-w64's headers (`tools/gen-d3d11-layout.py` writes
+`d3d11_layout.gen.h`: each class's newest interface and the IIDs it answers). DXGI's swap chain
+(`dxgi_swapchain.c`) now takes a Direct3D 11 device in `CreateSwapChain`, and `IDXGIDevice`, `GetAdapter` and
+`GetParent` lead from the device to the factory, as ezEngine goes.
+
+### Why Direct3D 12's records
+
+The context writes the records Direct3D 12's front end writes (`rt/d3d12_cmd.h`): resources, root signatures,
+pipeline states, command lists of `L_*` words. The back end then has one path for both APIs: shaders found by
+digest, bindings resolved by register through a root signature, buffers kept in guest memory and uploaded per
+batch, read-backs. Direct3D 11's state maps onto those records at draw time, as Microsoft's D3D11On12 and Wine's
+vkd3d do. Direct3D 9's explicit records were the other choice; they describe a WebGPU pipeline directly, so a
+Direct3D 11 shader's register bindings would have to be worked out in the runtime, a second time.
+
+- **Pipeline states.** At a draw the bound shaders, input layout, blend, rasterizer and depth states, topology
+  type and target formats are a key; a cache of keys gives a `R_PSO` made once.
+- **Bindings.** One root signature for all draws: per stage (vertex, pixel) a table of 14 constant buffers, 8
+  unordered access views and 128 shader resources, and a table of 16 samplers, with the stage's visibility. Tables
+  are written into a 4 MiB arena in guest memory when a stage's bindings change.
+- **Buffers.** In guest memory. A dynamic or constant buffer has several copies (slots; up to 1 MiB in all):
+  `Map` with `DISCARD` and `UpdateSubresource` move to a slot the GPU is not reading (known from the ring's tail
+  against each batch), so they do not wait. `NO_OVERWRITE` writes in place; `READ` waits for the GPU.
+- **Textures.** On the GPU only: `R_WRITE_TEXTURE` for initial data, `UpdateSubresource` and a written `Map`;
+  `R_READ_TEXTURE` for a staging texture's `Map` with `READ`.
+- **Batches.** The context sends its words at `Present`, at a `Map` that waits, at `Flush`, and when its buffer
+  fills. The back end starts each batch afresh, so each batch begins with the root signature and all state.
+- **Lifetimes.** The context holds every object bound to it; a released object's memory is freed two presents
+  later.
+- **Swap chain.** One back buffer for Direct3D 11 (as its `DISCARD` model shows the app); `Present` sends the
+  batch and presents it.
+
+### A change to the shader contract
+
+Direct3D 11 binds each stage's registers separately: the vertex shader's b0 and the pixel shader's b0 can be two
+buffers. Their WGSL says the same `@group(0) @binding(0)`. The back end now resolves a binding against the root
+parameters visible to the stage asking (`D3D12_SHADER_VISIBILITY`), and when the two stages of a pipeline whose
+root signature has per-stage parameters share a group and binding, it moves the pixel shader's bindings up by 500
+(its module, its JSON's `binding`s). Shader model 5.0's registers stay below 128, WebGPU's binding limit is 1000.
+The translator (SH) is unchanged: it keeps writing the register as the binding.
+
+### Measured
+
+`tests/run.sh d3d11` (needs `d3dcompiler_47.dll` and Wine; Chrome and `tools/shader-prep.mjs` for the third part):
+
+| | triangle | cube | rtt |
+|---|---|---|---|
+| Node, strict: prints what Wine prints (feature level, frames) | yes | yes | yes |
+| Chrome (SwiftShader) against Wine (llvmpipe): pixels more than 2 levels apart | 0 % (largest 1) | 0.80 % (largest 89) | 0.30 % (largest 128) |
+| The program's own read-back in Chrome: its five pixels against Wine's | within 1 | equal | within 1 |
+
+The cube's differing pixels are its silhouette and the far face's linear filtering, where the two rasterizers and
+samplers round differently. The rtt's are two rows: point sampling of the 128 x 128 texture falls exactly on a texel
+edge there (3 pixels for 2 texels), and the two pick different texels. Everywhere else both are within one level.
+The WGSL came from the SH line's translator, which is not on `main` yet; until it is, the Chrome part is skipped.
+
+### Not yet
+
+Compute (`Dispatch` logs once and does nothing), the hull, domain and geometry stages, stream output, deferred
+contexts, `GenerateMips`, multisampling (`ResolveSubresource` is a plain copy for now), texture arrays and cubes as render targets: DX2. The back end
+binds structured buffers only as root views, not from tables, and has no `L_DISPATCH`: both DX2. Queries are
+answered by waiting for the GPU.
+
 ## Working in parallel
 
-The lines touch different files: DX `rt/gdk/d3d11*.c` and `web/gpu/`, SH `tools/`, MEM `fixtures/memory64` and
+The lines touch different files: DX `rt/windows-x64/d3d11.c`, `dxgi_swapchain.c` and `web/gpu/`, SH `tools/`, MEM `fixtures/memory64` and
 the hosts' memory set-up, AU `rt/gdk/`'s audio, LF `crates/lifter`. They meet in `rt/kernel32.c` (EZ1 and MEM2),
 the base's `provides` list and the docs each pull request edits. The machine this was planned on has 4 cores and 8
 GB, so only one large lift and compile runs at a time; the fixtures are small.
@@ -214,3 +280,5 @@ GB, so only one large lift and compile runs at a time; the fixtures are small.
   recipes with listings and sessions; the oracle runs the release on Direct3D 11; this page.
 - **DX0** (the Direct3D 11 fixtures): four programs of our own with real shader model 5.0 bytecode, their output
   and pictures under Wine (`tests/run.sh d3d11`).
+- **DX1** (Direct3D 11 on the GPU ring): `d3d11.dll` on Direct3D 12's records, the swap chain on a Direct3D 11
+  device, per-stage bindings in the back end; triangle, cube and rtt in Chrome against Wine's pictures.

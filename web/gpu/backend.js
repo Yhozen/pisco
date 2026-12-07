@@ -192,9 +192,19 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
       const module = device.createShaderModule({ code });
       const types = {};
       for (const m of code.matchAll(/@group\((\d+)\) @binding\((\d+)\)\s*var(?:<[^>]*>)?\s+\w+\s*:\s*([^;]+);/g)) types[`${m[1]}/${m[2]}`] = m[3].trim();
-      return { digest, module, info, types };
+      return { digest, module, info, types, code };
     })());
     return shaders.get(digest);
+  };
+  // A root signature that gives the vertex and the pixel stage parameters of their own (Direct3D 11's, rt/windows-x64/
+  // d3d11.c) can bind different resources to the same register in the two stages, where the WGSL of both says the
+  // same @group/@binding. The pixel shader's bindings then move up by 500 (shader model 5.0's registers are below
+  // 128; WebGPU's limit is 1000): its own module, its resources' bindings and its types' keys.
+  const STAGE_SHIFT = 500;
+  const shifted = (sh) => sh.shifted ??= {
+    digest: sh.digest, code: sh.code, info: { ...sh.info, resources: sh.info.resources.map((b) => ({ ...b, binding: b.binding + STAGE_SHIFT })) },
+    module: device.createShaderModule({ code: sh.code.replace(/@binding\((\d+)\)/g, (m, b) => `@binding(${+b + STAGE_SHIFT})`) }),
+    types: Object.fromEntries(Object.entries(sh.types).map(([k, v]) => { const [g, b] = k.split('/'); return [`${g}/${+b + STAGE_SHIFT}`, v]; })),
   };
   function createPSO(at, n) {
     g.refresh();
@@ -228,8 +238,13 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
     const key = `${p.id}|${st.topo}|${strides}|${ibFormat ?? ''}|${colorFormats.join(',')}|${depthFormat}|${samples}|${bias}`;
     let pl = pipelineCache.get(key);
     if (pl !== undefined) return pl;
-    const vs = await p.vs, ps = p.ps ? await p.ps : null;
+    const vs = await p.vs; let ps = p.ps ? await p.ps : null;
     if (!vs || (p.ps && !ps)) { pipelineCache.set(key, null); return null; }
+    const rs = rootsigs.get(p.rootId);
+    if (ps && rs?.params.some((q) => q.vis !== 0)) {
+      const vsKeys = new Set(vs.info.resources.map((b) => `${b.group}/${b.binding}`));
+      if (ps.info.resources.some((b) => vsKeys.has(`${b.group}/${b.binding}`))) ps = shifted(ps);
+    }
     // vertex buffers: the input layout matched to the shader's inputs by semantic
     const buffers = [], running = {};
     for (const e of p.elements) {
@@ -267,7 +282,7 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
       if (topology.startsWith('triangle')) Object.assign(desc.depthStencil, st.bias ? { depthBias: Math.round(st.bias[0]), depthBiasClamp: st.bias[1], depthBiasSlopeScale: st.bias[2] } : { depthBias: p.raster.bias, depthBiasSlopeScale: p.raster.slope, depthBiasClamp: p.raster.biasClamp });
     }
     try { pl = await device.createRenderPipelineAsync(desc); } catch (e) { log(`gpu: pipeline ${p.id}: ${e.message}`); pl = null; }
-    pl && (pl.stages = [vs, ps].filter(Boolean));
+    pl && (pl.stages = ps ? [vs, ps] : [vs], pl.visibility = ps ? [1, 5] : [1]);   // (D3D12_SHADER_VISIBILITY: vertex, pixel)
     pipelineCache.set(key, pl);
     return pl;
   }
@@ -347,12 +362,14 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
       clears.clear();
     };
     // the root arguments of a binding, resolved against the root signature
-    const resolve = (bp, kind, space, reg) => {
+    // (vis: the stage asking, as D3D12_SHADER_VISIBILITY; a parameter visible to another stage only is not its)
+    const resolve = (bp, kind, space, reg, vis = 0) => {
       const rs = rootsigs.get(st.root[bp]); if (!rs) return null;
       const want = { cbv: [2, 2], srv: [3, 0], uav: [4, 1], sampler: [-1, 3] }[kind];
       if (kind === 'sampler') { const s = rs.samplers.find((s) => s.reg === reg && s.space === space); if (s) return { sampler: s }; }
       for (let i = 0; i < rs.params.length; i++) {
         const p = rs.params[i], a = st.args[bp][i];
+        if (vis && p.vis && p.vis !== vis) continue;
         if (p.type === want[0] && p.reg === reg && p.space === space) return a ? { va: a.va } : null;
         if (kind === 'cbv' && p.type === 1 && p.reg === reg && p.space === space) return { constants: a?.values ?? new Uint32Array(p.num), num: p.num };
         if (p.type === 0) for (const rg of p.ranges) {
@@ -365,11 +382,12 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
     };
     const bindGroups = (pl, bp) => {
       const groups = [];
-      for (const stg of pl.stages) for (const b of stg.info.resources) {
+      for (let si = 0; si < pl.stages.length; si++) for (const b of pl.stages[si].info.resources) {
+        const stg = pl.stages[si];
         const gkey = `${b.group}/${b.binding}`;
         groups[b.group] ??= new Map();
         if (groups[b.group].has(b.binding)) continue;
-        const kind = b.kind, rr = resolve(bp, kind, b.space, b.register), type = stg.types[gkey] || '';
+        const kind = b.kind, rr = resolve(bp, kind, b.space, b.register, pl.visibility?.[si] ?? 0), type = stg.types[gkey] || '';
         let resource = null;
         if (kind === 'sampler') {
           const s = rr?.sampler ?? (rr?.desc ? { filter: rr.desc[1], u: rr.desc[2], v: rr.desc[3], w: rr.desc[4], aniso: rr.desc[5], compare: rr.desc[6] } : { filter: 0x15, u: 1, v: 1, w: 1 });

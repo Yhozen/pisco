@@ -1,11 +1,16 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/gfx/d3d11.sh: the Direct3D 11 fixtures (fixtures/d3d11: triangle, cube, rtt, compute), built with their
-# shaders compiled by Microsoft's d3dcompiler_47.dll under Wine (fixtures/d3d11/build.sh), then run under Wine (the
-# oracle: Direct3D 11 on wined3d and llvmpipe) with --save: what they print, the checksums of their last frames and
-# the compute shader's numbers included, must be fixtures/d3d11/expected.txt, and their pictures go to
-# out/oracle/d3d11/<name>.png. D3D11_RECORD=1 records expected.txt again.
-# Environment: D3DCOMPILER (see build.sh), ORACLE_DISPLAY (default :81).
+# shaders compiled by Microsoft's d3dcompiler_47.dll under Wine (fixtures/d3d11/build.sh), then:
+# 1. run under Wine (the oracle: Direct3D 11 on wined3d and llvmpipe) with --save: what they print, the checksums of
+#    their last frames and the compute shader's numbers included, must be fixtures/d3d11/expected.txt, and their
+#    pictures go to out/oracle/d3d11/<name>.png. D3D11_RECORD=1 records expected.txt again.
+# 2. triangle, cube and rtt lifted (rt/windows-x64/d3d11.c) and run strict in Node (the null GPU back end): they
+#    must print what they print under Wine, without a checksum (Node draws nothing).
+# 3. with WGSL for their shaders (tools/shader-prep.mjs, the SH line's; SHADER_PREP=<path> another) and Chrome: each
+#    played in headless Chrome with fixtures/d3d11/sessions/<name>.json; its shot is set against Wine's picture
+#    (tools/oracle-wine/shot-compare.py): pixels more than 2 levels apart at most the share in `limit` below.
+# Environment: D3DCOMPILER (see build.sh), ORACLE_DISPLAY (default :81), JOBS (compiles, default 2).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
 d=out/d3d11; o=out/oracle/d3d11; fail=0
@@ -17,4 +22,36 @@ mv $d/game/*.png $o/ 2>/dev/null
 if [ "${D3D11_RECORD:-0}" = 1 ]; then cp $o/got.txt fixtures/d3d11/expected.txt; echo "recorded fixtures/d3d11/expected.txt"; fi
 if cmp -s $o/got.txt fixtures/d3d11/expected.txt; then echo "Wine: the four fixtures print fixtures/d3d11/expected.txt ($(grep -c checksum $o/got.txt) frames' checksums, 64 items); pictures in $o"
 else echo "Wine: differs from fixtures/d3d11/expected.txt (< now, > recorded):"; diff $o/got.txt fixtures/d3d11/expected.txt | head -8; fail=1; fi
+
+# 2. lifted, strict in Node
+progs="triangle cube rtt"
+for p in $progs; do
+  [ $d/wasm-$p/app.wasm -nt $d/game/$p.exe ] && [ $d/wasm-$p/app.wasm -nt rt/windows-x64/d3d11.c ] && continue
+  JOBS=${JOBS:-2} BASE=windows-x64 tools/build-app.sh $d/game/$p.exe $d/wasm-$p > $d/build-$p.log 2>&1 || { echo "$p: did not lift or compile ($d/build-$p.log)"; fail=1; }
+done
+for p in $progs; do
+  SW_STRICT=1 SW_CLOCK=16667 timeout 300 node web/run-node.mjs $d/wasm-$p/app.wasm $d/game/$p.exe > $d/node-$p.txt 2>&1; rc=$?
+  grep "^$p: " fixtures/d3d11/expected.txt | grep -v checksum | tr -d "\r" > $d/node-$p.want
+  if [ $rc = 0 ] && grep "^$p: " $d/node-$p.txt | cmp -s - $d/node-$p.want; then :
+  else echo "Node: $p exits $rc or prints otherwise than under Wine ($d/node-$p.txt):"; grep -v '^pisco: d3d11: device' $d/node-$p.txt | tail -4; fail=1; fi
+done
+[ $fail = 0 ] && echo "Node (strict): $progs run and print what they print under Wine"
+
+# 3. in Chrome, against Wine's pictures
+declare -A limit=([triangle]=0 [cube]=1.5 [rtt]=0.5)
+prep=${SHADER_PREP:-tools/shader-prep.mjs}; chrome=${CHROME:-google-chrome}
+if [ ! -f "$prep" ]; then echo "Chrome: skipped (no $prep: the SH line's DXBC-to-WGSL translator makes the fixtures' WGSL)"
+elif ! command -v "$chrome" > /dev/null; then echo "Chrome: skipped (no $chrome)"
+else
+  node "$prep" $d/cso/*.cso --out $d/game/shaders > $d/shader-prep.log 2>&1 || { echo "shader-prep failed ($d/shader-prep.log)"; fail=1; }
+  for p in $progs; do
+    rm -f $d/wasm-$p/shots/$p.png
+    SW_SESSION=fixtures/d3d11/sessions/$p.json SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $d/wasm-$p/app.wasm $d/game/$p.exe --frames 60 > $d/chrome-$p.txt 2>&1
+    [ -f $d/wasm-$p/shots/$p.png ] || { echo "Chrome: $p took no shot ($d/chrome-$p.txt)"; fail=1; continue; }
+    line=$(python3 tools/oracle-wine/shot-compare.py $d/wasm-$p/shots/$p.png $o/$p.png --threshold 2 --diff $d/$p-diff.png | tail -1)
+    share=$(echo "$line" | awk '{print $4}'); largest=$(echo "$line" | awk '{print $6}')
+    if awk "BEGIN{exit !($share <= ${limit[$p]})}"; then echo "Chrome: $p: $share % of the pixels more than 2 levels from Wine's (at most ${limit[$p]}), largest $largest"
+    else echo "Chrome: $p: $share % of the pixels more than 2 levels from Wine's, over ${limit[$p]} ($d/$p-diff.png)"; fail=1; fi
+  done
+fi
 [ $fail = 0 ] && echo PASS || echo FAIL; exit $fail
