@@ -53,6 +53,19 @@ void start(void) {
     printf("\n"); }
   { const char *s[] = {"pear", "apple", "fig", "banana", "cherry", "date"};
     qsort(s, 6, sizeof *s, by_string); printf("qsort strings %s %s %s %s %s %s\n", s[0], s[1], s[2], s[3], s[4], s[5]); }
+  // longer arrays (the quicksort's partitions), many equal items, sorted and reversed input, records of 300 bytes
+  { static int big[1000]; u32 x = 12345;
+    for (int pass = 0; pass < 4; pass++) {
+      for (int i = 0; i < 1000; i++) { x = x * 1103515245u + 12345u; big[i] = pass == 0 ? (int)(x >> 16) % 5000 : pass == 1 ? (int)(x >> 16) % 7 : pass == 2 ? i : 1000 - i; }
+      qsort(big, 1000, sizeof *big, by_int);
+      int ok = 1; u32 sum = 0; for (int i = 0; i < 1000; i++) { if (i && big[i - 1] > big[i]) ok = 0; sum = sum * 31 + (u32)big[i]; }
+      printf("qsort 1000 (%s): %s, %08x\n", pass == 0 ? "random" : pass == 1 ? "7 values" : pass == 2 ? "sorted" : "reversed", ok ? "in order" : "NOT in order", sum);
+    } }
+  { static struct { u32 key; char pad[296]; } rec[40]; u32 x = 7;
+    for (int i = 0; i < 40; i++) { x = x * 1103515245u + 12345u; rec[i].key = (x >> 16) % 100; rec[i].pad[0] = (char)i; rec[i].pad[295] = (char)(i ^ 0x5a); }
+    qsort(rec, 40, sizeof *rec, by_key);
+    int ok = 1; for (int i = 0; i < 40; i++) { if (i && rec[i - 1].key > rec[i].key) ok = 0; if ((char)(rec[i].pad[0] ^ 0x5a) != rec[i].pad[295]) ok = 0; }
+    printf("qsort 40 records of %u bytes: %s\n", (u32)sizeof *rec, ok ? "in order, whole" : "NOT in order or torn"); }
   { int one_item = 5, none = 9; calls = 0;
     qsort(&one_item, 1, sizeof one_item, counted); qsort(&none, 0, sizeof none, counted);
     printf("qsort of 1 and 0 items: %d %d, %u comparisons\n", one_item, none, calls); }
