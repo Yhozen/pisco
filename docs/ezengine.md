@@ -714,8 +714,8 @@ use.
 After these, WebGPU reports no errors, and the frame has the asteroids and the four ships where Wine's picture
 has them. The ships glow more than in Wine's picture (the bloom), not looked into yet. SwiftShader takes 3 to 8
 seconds a frame for the whole frame (20 full-screen passes besides the scene). Before, a frame took milliseconds
-only because WebGPU had refused most of its work. The page's own screenshots (`SHOTS_AT`) then come late or not at
-all; the frame was read back through the back end's shot (`mark`).
+only because WebGPU had refused most of its work. The page's screenshots (`SHOTS_AT`) wait for the GPU: at 300
+and 420 seconds of a run, the 420 one has the frame.
 
 ## Progress
 
