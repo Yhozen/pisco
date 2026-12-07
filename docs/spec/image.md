@@ -78,9 +78,10 @@ must write them so that the same files give the same bytes: entries sorted by pa
 uid and gid 0, no other records. Layers are not compressed, so a host may read a file at its offset in the
 blob.
 
-A file's mtime (seconds since 1970, in the ustar field) is the time a `zip` step's archive gives it: its NTFS extra
-field's (`0x000a`, tag 1, a FILETIME, whole seconds), else its extended timestamp's (`0x5455`), else its DOS date and
-time read as UTC. Every other entry has mtime 0: folders, links, a `copy` step's files (a user's own copies, whose
+A file's mtime (seconds since 1970, in the ustar field) is the time a `zip` step's archive gives it: its extended
+timestamp's (`0x5455`), else its DOS date and time read as UTC, as Info-ZIP's unzip gives them. The NTFS extra field
+(`0x000a`) is not read: in ezEngine's release zip it is 2 hours before the DOS time on all 17,330 entries (the zip
+was made at UTC+2), and the engine's shader cache stores the DOS times. Every other entry has mtime 0: folders, links, a `copy` step's files (a user's own copies, whose
 times differ from one user to another), `[files]`, and what the builder makes itself. A zip's times are part of the
 input, so the same inputs still give the same layer. A host gives the app a file's time when it is not 0
 ([host.md](host.md): `mtime`); for the others the runtime answers a fixed time. Some apps need the real one: ezEngine
