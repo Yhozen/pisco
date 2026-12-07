@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Gabriel Perez <gabriel@garox.org>
 # Build the whole multi-ISA demo into WORK (README.md in this folder):
 #   tools/multiisa/build.sh WORK [step...]
-# Steps (default: all, in order): unkernel guest initrd snapshot aot results site
+# Steps (default: all, in order): unkernel guest aot initrd snapshot results site
 # Needs: git, clang/lld (LLVM >= 22), zig 0.16, node >= 24, cmake, ninja, bc,
 # zstd, e2fsprogs, python3, curl (unkernel's setup.sh checks its own), cargo
 # and wasi-sdk 34 for the aot step, qemu-user for the results step, and
@@ -12,7 +12,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 pisco=$(cd "$here/../.." && pwd)
 WORK=$(mkdir -p "$1" && cd "$1" && pwd); shift
-steps=${*:-unkernel guest initrd snapshot aot results site}
+steps=${*:-unkernel guest aot initrd snapshot results site}
 UNKERNEL_REPO=https://github.com/pithings/unkernel
 UNKERNEL_BASE=74c2ebd   # branch x86-exp (pithings/unkernel PR 100), 2026-12-06
 uk=$WORK/unkernel
@@ -31,7 +31,7 @@ for step in $steps; do
 		OUT=$WORK/guest COREMARK_SRC=$WORK/src/coremark sh "$here/guest/build.sh"
 		OUT=$WORK/guest SRC=$WORK/src sh "$here/guest/build-file.sh"
 		;;
-	initrd) GUEST=$WORK/guest UNKERNEL=$uk OUT=$WORK/initrd.cpio sh "$here/mkinitrd.sh" ;;
+	initrd) GUEST=$WORK/guest UNKERNEL=$uk AOT=$WORK/aot/coremark-x64/app.wasm OUT=$WORK/initrd.cpio sh "$here/mkinitrd.sh" ;;
 	snapshot)
 		node "$here/snapshot.mjs" "$uk" "$uk/vendor/build/kernel/vmlinux32.wasm" "$WORK/initrd.cpio" "$WORK/multiisa.snap" 256 | tee "$WORK/snapshot-timings.txt"
 		;;

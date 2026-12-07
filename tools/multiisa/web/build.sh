@@ -13,6 +13,12 @@ mkdir -p "$SITE"
 NODE_PATH="$NODE_MODULES" "$NODE_MODULES/.bin/esbuild" "$here/app.ts" --bundle --format=esm --platform=browser --target=es2023 \
 	--alias:unkernel-web="$UNKERNEL/js/web.ts" --log-level=error --outfile="$SITE/app.js" \
 	--external:./virgl.mjs --minify
+# The WASI program worker (unkernel js/web/wasi.ts starts it by URL): bundled on its own, and the bundle's
+# URL of it pointed there.
+NODE_PATH="$NODE_MODULES" "$NODE_MODULES/.bin/esbuild" "$UNKERNEL/js/web/web-wasi-entry.ts" --bundle --format=esm --platform=browser \
+	--target=es2023 --log-level=error --outfile="$SITE/wasi-worker.js" --minify
+grep -q '"./web-wasi-entry.ts"' "$SITE/app.js"
+sed -i 's#"./web-wasi-entry.ts"#"./wasi-worker.js"#' "$SITE/app.js"
 cp "$here/index.html" "$here/style.css" "$SITE/"
 cp "$NODE_MODULES/@xterm/xterm/css/xterm.css" "$SITE/"
 cp "$KERNEL" "$SITE/kernel.wasm"

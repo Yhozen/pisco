@@ -3,7 +3,7 @@
 // The multi-ISA demo page: restore a booted unkernel guest from a snapshot
 // (or boot it cold with ?cold=1), time each step, and drive the shell.
 // ?auto=demo|bench runs that script once the shell answers.
-import { createKernel, decodeSnapshot, type KernelHandle } from "unkernel-web";
+import { createKernel, decodeSnapshot, serveWasiPrograms, type KernelHandle } from "unkernel-web";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 
@@ -14,7 +14,7 @@ const timings: Record<string, number | string> = { "script start (since navigati
 const MEM = 256;
 const CMDLINE = "console=hvc0 rdinit=/init";
 const ISAS = ["x86_64", "aarch64", "riscv64"] as const;
-const ENGINE: Record<string, string> = { x86_64: "kwemu x86-64 + JIT", aarch64: "kwemu A64 + JIT", riscv64: "kwemu RV64 blocks (no JIT)" };
+const ENGINE: Record<string, string> = { x86_64: "kwemu x86-64 + JIT", aarch64: "kwemu A64 + JIT", riscv64: "kwemu RV64 blocks (no JIT)", "x86_64-aot": "pisco AOT wasm, via kwwasi" };
 
 const term = new Terminal({ fontSize: 14, fontFamily: "'DejaVu Sans Mono', ui-monospace, monospace", lineHeight: 1.2, theme: { background: "#000000" }, convertEol: false, scrollback: 5000 });
 const fit = new FitAddon();
@@ -49,6 +49,9 @@ term.onData((d) => vm?.write(d));
 
 async function attach(k: KernelHandle) {
 	vm = k;
+	// The guest's wasm programs (the pisco-lifted x86-64 CoreMark): binfmt_misc hands them to kwwasi, which
+	// runs them here, each in a worker of this page, on the browser's own wasm engine.
+	serveWasiPrograms(k.vsock!, { log: (m: string) => console.log(m) });
 	k.onOutput(feed);
 	k.resize(term.cols, term.rows);
 	window.addEventListener("resize", () => { fit.fit(); k.resize(term.cols, term.rows); });
@@ -77,7 +80,7 @@ async function restore() {
 	const snap = decodeSnapshot(snapBytes);
 	const rd = performance.now();
 	mark("decode snapshot", rd - rs);
-	const k = await createKernel({ kernel: mod, restore: snap, memoryMiB: MEM, vsock: false });
+	const k = await createKernel({ kernel: mod, restore: snap, memoryMiB: MEM, vsock: true });
 	mark("createKernel (restore)", performance.now() - rd);
 	await attach(k);
 	text = "";
@@ -96,7 +99,7 @@ async function cold() {
 		return b;
 	})()]);
 	const bs = performance.now();
-	const k = await createKernel({ kernel: mod, initrd, cmdline: CMDLINE, memoryMiB: MEM, vsock: false });
+	const k = await createKernel({ kernel: mod, initrd, cmdline: CMDLINE, memoryMiB: MEM, vsock: true });
 	await attach(k);
 	const tp = await waitFor(PROMPT);
 	mark("boot start → shell prompt (cold)", tp - bs, true);
@@ -122,7 +125,7 @@ function benchRows(out: string) {
 		const [, isa, ips, it, secs, crc] = m;
 		const tr = document.createElement("tr");
 		const rel = nativeIps ? `${(100 * Number(ips) / nativeIps).toFixed(1)} %` : "";
-		tr.innerHTML = `<td class="${isa}">${isa}</td><td>${ENGINE[isa] ?? ""}</td><td>${Number(ips).toFixed(0)}</td><td>${rel}</td>`;
+		tr.innerHTML = `<td class="${isa.replace("-aot", "")}">${isa}</td><td>${ENGINE[isa] ?? ""}</td><td>${Number(ips).toFixed(0)}</td><td>${rel}</td>`;
 		tr.title = `${it} iterations in ${secs} s, ${crc}`;
 		benchBody.appendChild(tr);
 		timings[`coremark ${isa} it/s (${it} it, ${secs} s, ${crc.trim()})`] = Number(ips);
@@ -135,7 +138,7 @@ function lock(on: boolean) { busy = on; for (const b of document.querySelectorAl
 async function demo() {
 	if (busy || !vm) return;
 	lock(true);
-	await type("file /opt/multiisa/*/isa");
+	await type("cd /opt/multiisa; file */isa x86_64/coremark.aot.wasm; cd");
 	await type("for a in x86_64 aarch64 riscv64; do isa-$a; done");
 	await type("for a in x86_64 aarch64 riscv64; do isa-$a cpuinfo; done");
 	await type("seq 3 | isa-x86_64 filter | isa-aarch64 filter | isa-riscv64 filter");

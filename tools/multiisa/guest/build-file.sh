@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Gabriel Perez <gabriel@garox.org>
 # file(1) 5.46 (BSD-2-Clause, astron.com) built from source as a static
 # riscv64 binary, so the guest can show what each program is, plus a small
-# magic database (ELF and scripts only; file -C from a host build of the
+# magic database (ELF, WebAssembly and scripts only; file -C from a host build of the
 # same version). Output: $OUT/file/{file,magic.mgc}.
 set -eu
 OUT=${OUT:?}
@@ -21,6 +21,6 @@ mkdir -p file-host file-rv
 (cd file-rv && [ -x src/file ] || { CC="${ZIG:-zig} cc -target riscv64-linux-musl" CFLAGS=-O2 LDFLAGS="-static -s" \
 	../file-$V/configure --host=riscv64-linux-musl $noz --datadir=/usr/share >/dev/null &&
 	make -j8 FILE_COMPILE="$SRC/file-host/src/file" >/dev/null 2>&1; })
-rm -rf magic-small && mkdir -p magic-small/Magdir && cp file-$V/magic/Magdir/elf file-$V/magic/Magdir/commands magic-small/Magdir/
+rm -rf magic-small && mkdir -p magic-small/Magdir && cp file-$V/magic/Magdir/elf file-$V/magic/Magdir/commands file-$V/magic/Magdir/webassembly magic-small/Magdir/
 (cd magic-small && "$SRC/file-host/src/file" -C -m Magdir && mv Magdir.mgc "$OUT/file/magic.mgc")
 cp file-rv/src/file "$OUT/file/file"

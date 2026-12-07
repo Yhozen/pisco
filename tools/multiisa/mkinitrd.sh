@@ -4,7 +4,7 @@
 # The demo's initramfs: unkernel's base.cpio with a second newc archive
 # appended (the kernel unpacks both): the guest programs of every ISA,
 # file(1) and the bench script.
-#   GUEST=dir UNKERNEL=checkout OUT=file.cpio tools/multiisa/mkinitrd.sh
+#   GUEST=dir UNKERNEL=checkout OUT=file.cpio [AOT=app.wasm] tools/multiisa/mkinitrd.sh
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 GUEST=${GUEST:?} UNKERNEL=${UNKERNEL:?} OUT=${OUT:?}
@@ -17,6 +17,14 @@ for a in x86_64 aarch64 riscv64; do
 	ln -s "/opt/multiisa/$a/isa" "$root/usr/bin/isa-$a"
 	ln -s "/opt/multiisa/$a/coremark" "$root/usr/bin/coremark-$a"
 done
+# The x86-64 CoreMark lifted ahead of time by pisco (a wasm module): run by
+# the guest's binfmt_misc through kwwasi on the host's wasm engine (unkernel's
+# WASI programs, with the pisco host imports), beside the emulated binaries.
+if [ -n "${AOT:-}" ] && [ -f "$AOT" ]; then
+	install -m 755 "$AOT" "$root/opt/multiisa/x86_64/coremark.aot.wasm"
+	printf '#!/bin/sh\n# pisco-lifted x86-64 CoreMark; SW_EXE: the ELF its segments are read from\nSW_EXE=/opt/multiisa/x86_64/coremark exec /opt/multiisa/x86_64/coremark.aot.wasm "$@"\n' > "$root/usr/bin/coremark-x86_64-aot"
+	chmod 755 "$root/usr/bin/coremark-x86_64-aot"
+fi
 cp "$GUEST/file/file" "$root/usr/bin/file"
 cp "$GUEST/file/magic.mgc" "$root/usr/share/misc/magic.mgc"
 install -m 755 "$here/guest/bench" "$root/usr/bin/bench"
