@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The image format (docs/images.md): an OCI image layout (oci-layout, index.json, blobs/sha256/<digest>) holding one
 // manifest whose config and layers have PISCO's own media types. File layers are plain tar files written
-// here so that the same files always give the same bytes: entries sorted, every time 0, owner 0, fixed modes.
+// here so that the same files always give the same bytes: entries sorted, owner 0, fixed modes, every time 0 but a
+// zip's files' (their times are part of the input: docs/spec/image.md#files).
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -32,8 +33,9 @@ pub fn tree_digest(entries: &[(String, char, String)]) -> String {
 }
 
 // ---- tar ----
-/// A folder; a file (and whether it is executable: only on a platform with modes); a symbolic link and its target
-pub enum Entry { Dir, File(Vec<u8>, bool), Link(String) }
+/// A folder; a file (whether it is executable: only on a platform with modes; its modification time, seconds since
+/// 1970, 0 for none); a symbolic link and its target
+pub enum Entry { Dir, File(Vec<u8>, bool, u64), Link(String) }
 /// A layer's files: paths relative to C:\ with '/' separators, as the app's file system shows them (case kept).
 #[derive(Default)]
 pub struct Tree { pub entries: BTreeMap<String, Entry> }
@@ -48,13 +50,14 @@ impl Tree {
     }
     pub fn file(&mut self, path: &str, data: Vec<u8>) {
         if let Some((d, _)) = path.rsplit_once('/') { self.dir(d); }
-        self.entries.insert(path.to_string(), Entry::File(data, false));
+        self.entries.insert(path.to_string(), Entry::File(data, false, 0));
     }
-    /// A file with its mode (a Linux drive's), or a symbolic link
-    pub fn file_mode(&mut self, path: &str, data: Vec<u8>, exec: bool) {
+    /// A file with its mode (a Linux drive's) and its modification time (a zip's entry's: seconds since 1970, or 0)
+    pub fn file_time(&mut self, path: &str, data: Vec<u8>, exec: bool, mtime: u64) {
         if let Some((d, _)) = path.rsplit_once('/') { self.dir(d); }
-        self.entries.insert(path.to_string(), Entry::File(data, exec));
+        self.entries.insert(path.to_string(), Entry::File(data, exec, mtime));
     }
+    /// A symbolic link
     pub fn link(&mut self, path: &str, target: &str) {
         if let Some((d, _)) = path.rsplit_once('/') { self.dir(d); }
         self.entries.insert(path.to_string(), Entry::Link(target.to_string()));
@@ -62,27 +65,29 @@ impl Tree {
     /// The tree digest of these entries (docs/spec/image.md#the-tree-digest), in hex, and how many files they hold
     pub fn digest(&self) -> (String, usize) {
         let e: Vec<(String, char, String)> = self.entries.iter().map(|(p, e)| match e {
-            Entry::Dir => (p.clone(), 'd', "-".into()), Entry::File(d, x) => (p.clone(), if *x { 'x' } else { 'f' }, sha256(d)), Entry::Link(t) => (p.clone(), 'l', t.clone()) }).collect();
+            Entry::Dir => (p.clone(), 'd', "-".into()), Entry::File(d, x, _) => (p.clone(), if *x { 'x' } else { 'f' }, sha256(d)), Entry::Link(t) => (p.clone(), 'l', t.clone()) }).collect();
         (tree_digest(&e), e.iter().filter(|x| x.1 != 'd').count())
     }
     /// The tar: ustar headers (a pax header first when a name or a link's target does not fit), directories "name/"
-    /// mode 0755, files mode 0644 (0755 executable), links mode 0777, mtime, uid and gid 0, two zero blocks at the end.
+    /// mode 0755, files mode 0644 (0755 executable), links mode 0777, uid and gid 0, mtime 0 but a file's own time (a
+    /// zip's entry's), two zero blocks at the end. The time is not in the tree digest.
     pub fn tar(&self) -> Vec<u8> {
         let mut out = Vec::new();
         for (name, e) in &self.entries {
-            let (full, size, kind, mode) = match e { Entry::Dir => (format!("{name}/"), 0, b'5', 0o755), Entry::File(d, x) => (name.clone(), d.len(), b'0', if *x { 0o755 } else { 0o644 }), Entry::Link(_) => (name.clone(), 0, b'2', 0o777) };
+            let (full, size, kind, mode) = match e { Entry::Dir => (format!("{name}/"), 0, b'5', 0o755), Entry::File(d, x, _) => (name.clone(), d.len(), b'0', if *x { 0o755 } else { 0o644 }), Entry::Link(_) => (name.clone(), 0, b'2', 0o777) };
+            let mtime = if let Entry::File(_, _, t) = e { *t } else { 0 };
             let (prefix, short) = split_name(&full);
             let target = if let Entry::Link(t) = e { t.as_str() } else { "" };
             if short.is_none() || target.len() > 100 {
                 let mut rec = String::new();
                 if short.is_none() { rec.push_str(&pax_record("path", &full)); }
                 if target.len() > 100 { rec.push_str(&pax_record("linkpath", target)); }
-                header(&mut out, "PaxHeaders/entry", "", rec.len(), b'x', 0o644, "");
+                header(&mut out, "PaxHeaders/entry", "", rec.len(), b'x', 0o644, 0, "");
                 out.extend_from_slice(rec.as_bytes()); pad(&mut out);
             }
             let (p, n) = match short { Some(n) => (prefix, n), None => ("", "long-name") };
-            header(&mut out, n, p, size, kind, mode, if target.len() <= 100 { target } else { "" });
-            if let Entry::File(d, _) = e { out.extend_from_slice(d); pad(&mut out); }
+            header(&mut out, n, p, size, kind, mode, mtime, if target.len() <= 100 { target } else { "" });
+            if let Entry::File(d, _, _) = e { out.extend_from_slice(d); pad(&mut out); }
         }
         out.extend_from_slice(&[0u8; 1024]);
         out
@@ -105,7 +110,9 @@ fn pax_record(key: &str, value: &str) -> String {
     while format!("{n}{body}").len() != n { n += 1; }
     format!("{n}{body}")
 }
-fn header(out: &mut Vec<u8>, name: &str, prefix: &str, size: usize, kind: u8, mode: u32, link: &str) {
+/// The largest time ustar's 11 octal digits hold (the year 2242)
+pub const MTIME_MAX: u64 = 0o77777777777;
+fn header(out: &mut Vec<u8>, name: &str, prefix: &str, size: usize, kind: u8, mode: u32, mtime: u64, link: &str) {
     let mut h = [0u8; 512];
     let put = |h: &mut [u8; 512], at: usize, s: &[u8]| h[at..at + s.len()].copy_from_slice(s);
     put(&mut h, 0, &name.as_bytes()[..name.len().min(100)]);
@@ -113,7 +120,7 @@ fn header(out: &mut Vec<u8>, name: &str, prefix: &str, size: usize, kind: u8, mo
     put(&mut h, 108, b"0000000\0");
     put(&mut h, 116, b"0000000\0");
     put(&mut h, 124, format!("{size:011o}\0").as_bytes());
-    put(&mut h, 136, b"00000000000\0");
+    put(&mut h, 136, format!("{:011o}\0", mtime.min(MTIME_MAX)).as_bytes());
     h[156] = kind;
     put(&mut h, 157, link.as_bytes());
     put(&mut h, 257, b"ustar\x0000");

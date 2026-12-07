@@ -92,7 +92,7 @@ function run(d, stateLib = null) {
   // textures dozens of times a second: uncached, its thread spent most of its time waiting here)
   const answers = new Map();
   const ask = (name, what) => {
-    if (driveIndex) { const d = indexed(), p = driveName(name, folder), r = what === 'stat' ? d.stat(p) : what === 'list' ? d.list(p) : what === 'link' ? d.link(p) : d.exec(p); return what === 'stat' ? (r === -1 ? null : String(r)) : r === null ? null : String(r); }
+    if (driveIndex) { const d = indexed(), p = driveName(name, folder), r = what === 'stat' ? d.stat(p) : what === 'mtime' ? d.mtime(p) : what === 'list' ? d.list(p) : what === 'link' ? d.link(p) : d.exec(p); return what === 'stat' || what === 'mtime' ? (r === -1 ? null : String(r)) : r === null ? null : String(r); }
     const key = `${what}\0${name}`;
     if (!answers.has(key)) { const u = urlOf(name); let r = null; if (u) { const x = new XMLHttpRequest(); x.open('GET', `${u}?${what}`, false); x.send(); if (x.status === 200) r = x.responseText; } answers.set(key, r); }
     return answers.get(key);
@@ -105,6 +105,8 @@ function run(d, stateLib = null) {
       const o = Number(off), src = f.subarray(o, o + Number(len)); u8().set(src, Number(dst)); return src.length;
     },
     stat: (name, nlen) => { const r = ask(text(name, nlen), 'stat'); return r === null ? -1n : BigInt(r); },
+    // a file's time, seconds since 1970 (0: none; a server that does not answer ?mtime gives none)
+    mtime: (name, nlen) => { const r = ask(text(name, nlen), 'mtime'); return r === null ? -1n : /^\d+$/.test(r) ? BigInt(r) : 0n; },
     // a Linux drive's links and executable bits (tools/serve.mjs answers ?link and ?exec)
     link: (name, nlen, buf, cap) => { const r = ask(text(name, nlen), 'link'); if (r === null) return -1; const b = enc.encode(r); if (b.length > cap) return -1; u8().set(b, buf); return b.length; },
     exec: (name, nlen) => { const r = ask(text(name, nlen), 'exec'); return r === null ? -1 : +r; },

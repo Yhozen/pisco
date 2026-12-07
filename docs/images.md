@@ -47,7 +47,10 @@ checks one). What is `pisco`'s own:
 
 ### How hosts read an image
 
-[`web/image.mjs`](../web/image.mjs) parses the documents and the tars and stacks the file layers into a drive.
+[`web/image.mjs`](../web/image.mjs) parses the documents and the tars and stacks the file layers into a drive. A
+file keeps its layer's mtime (a zip's files have theirs, every other file 0); the hosts answer the runtime's
+`host_mtime` with it, and `rt/vfs.c` gives it to GetFileAttributesExW, FindFirstFile, GetFileInformationByHandle and
+`_stat64` (a file with none gets the fixed time it always had).
 `web/run-node.mjs <image>` reads the blobs from the folder (checking every digest); in the browser the page
 (`web/browser/main.js`, `?image=<url>`) fetches and checks the documents and the module, and the workers read the
 drive from `tools/serve.mjs`, which serves an image's drive below `<image>/c/`. The runtime's file system
@@ -444,7 +447,9 @@ manifest digest is the last line on stdout):
 2. **extraction** (read inside `pisco`, [Recipes](#recipes)): into `<cache>/extract/<sha256>-innosetup`, once per installer. `--compare <folder>`
    sets the extracted `{app}` against another installation (a Wine prefix's) and prints the differences. Each
    `cab` step is taken out of its cabinet once per cabinet and list of files, into
-   `<cache>/extract/<sha256>-innosetup-cab-<key>`. A zip goes to `<cache>/extract/<sha256>-zip`. With
+   `<cache>/extract/<sha256>-innosetup-cab-<key>`. A zip goes to `<cache>/extract/<sha256>-zip`, its files' times
+   in `.times` beside them (one `<seconds>\t<path>` a line): they become the `app` layer's mtimes
+   ([spec/image.md](spec/image.md#files)), and a zip's extraction made before pisco kept them is made again. With
    `--files-only` the build stops here: the app's files are checked against the recipe's lock, and nothing is
    compiled (no compiler is fetched). `copy` step's files are copied into the
    extraction, whose folder then ends in `-add-<key>`, the key being their names and sha256s;
