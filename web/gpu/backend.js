@@ -709,7 +709,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const enc = device.createCommandEncoder();
       const pass = enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', clearValue: [0, 0, 0, 1], storeOp: 'store' }] });
       pass.setPipeline(blit);
-      pass.setBindGroup(0, device.createBindGroup({ layout: blit.getBindGroupLayout(0), entries: [{ binding: 0, resource: view(r, { format: r.format, dim: '2d' }) }] }));
+      // an sRGB back buffer holds its colours encoded already (its render target views encode): it is read through
+      // its plain view, as bytes, for the canvas, which is not sRGB. Read as sRGB it would be decoded to linear
+      // values and shown too dark (ezEngine's MeshRenderSample, format 29)
+      const raw = r.format.endsWith('-srgb') && SRGB[r.format] ? SRGB[r.format] : r.format;
+      pass.setBindGroup(0, device.createBindGroup({ layout: blit.getBindGroupLayout(0), entries: [{ binding: 0, resource: view(r, { format: raw, dim: '2d' }) }] }));
       pass.draw(3); pass.end();
       let rb = null, pitch = 0;
       let rbFormat = r.format;
