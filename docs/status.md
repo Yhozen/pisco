@@ -173,7 +173,9 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   configuration, after two fixes: room for its 12,923 imports (the runtime's tables held 8,192 and the rest overran
   its locks) and `fxsave` lifted in programs. Then it stopped in FMOD's `memset`, on a switch whose sum lands in the base
   register (`add r9,rax; jmp r9`); the lifter recovers it now (LF3), and none of the other 912 `jmp reg` in its 41
-  modules is a switch.
+  modules is a switch. Then it asserted in ezFoundation's `ReplaceSubString`: a chunk of the function, an entry of its own, read
+  the flags of the function's compare, and a lifted function's flags started at zero. A jump into a function that
+  reads them first now passes them in the Cpu (LF4; 2,185 such jumps in the 41 modules).
 - **WASAPI** (AU0, [ezengine.md](ezengine.md#sound)): Windows Core Audio's shared mode on the runtime's mixer, for
   FMOD Studio and miniaudio, which ezEngine's samples play through. `fixtures/wasapi` (two tones, polled and
   event-driven) prints Wine's 73 lines in Node, strict, on the virtual and the host's clock, and its sound is the

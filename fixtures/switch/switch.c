@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// MSVC's forms of a switch on x64 (switch.S), each called for every value around its range and checked against
-// the same switch in C. A table the lifter does not find is a `jmp reg` to a case that is no function: the run
+// MSVC's forms of a switch on x64 (switch.S), and the flags a chunk of a function reads (fl1 to fl3), each called
+// for every value around its range and checked against the same function in C. A table the lifter does not find is a `jmp reg` to a case that is no function: the run
 // stops there. One line per switch, [PASS] or [FAIL] (tests/regress.sh counts them).
 typedef unsigned int u32;
 __declspec(dllimport) void *__stdcall GetStdHandle(u32);
 __declspec(dllimport) int __stdcall WriteFile(void *, const void *, u32, u32 *, void *);
 __declspec(dllimport) void __stdcall ExitProcess(u32);
 int sw1(int), sw2(int), sw3(int), sw4(int), sw5(int), sw6(int), sw7(int), sw8(int), sw9(int), sw10(int);
+int fl1(int), fl2(int), fl3(int);
 
 // the index tables of switch.S, by the formulas they were written from
 static int ref1(int x) { int i = x - 2; if (i < 0 || i > 47) return -1; int k = (i * 5 + 1) % 6; return k < 5 ? 100 + k : -1; }
@@ -18,6 +19,10 @@ static int ref6(int x) { static const int t[10] = { 600, 601, 602, 603, 604, -1,
 static int ref8(int x) { if (x == 1000) return -2; return (unsigned)x > 0x30 ? -1 : 800 + (x * 3) % 5; }
 static int ref9(int x) { return (unsigned)x > 4 ? -1 : 900 + x; }
 static int ref10(int x) { return (unsigned)x > 4 ? -1 : 1004 - x; }
+// flags into a chunk (LF4)
+static int rfl1(int x) { return x == 500 ? 1100 : (unsigned)x < 500 ? 1102 : 1101; }
+static int rfl2(int x) { return x < 1000 ? 1200 : 1201; }
+static int rfl3(int x) { return x > 700 ? 1301 : 1300; }
 static int ref7(int x) { if (x == 300) return 799; return (unsigned)x > 40 ? -1 : 700 + (x * 7) % 4; }
 
 static void out(const char *s) { u32 n = 0, w; while (s[n]) n++; WriteFile(GetStdHandle((u32)-11), s, n, &w, 0); }
@@ -40,5 +45,8 @@ void start(void) {
     bad += check("index table reached by a branch, another path's compare above it (d3dcompiler_47 at 0x40d59)", sw8, ref8);
     bad += check("two switches, each with its own lea of the image base: their cases kept apart", sw9, ref9);
     bad += check("the sum in the base register, the table in another section, cases after a ret (MSVC's memset)", sw10, ref10);
+    bad += check("flags into a chained chunk by a jne, read by its jbe (ezFoundation's ReplaceSubString)", fl1, rfl1);
+    bad += check("flags by a jmp into a chunk that jumps on to another chunk, read by its jl", fl2, rfl2);
+    bad += check("flags of a comiss by a jmp into a chunk, read by its seta (ezTerrainPlugin)", fl3, rfl3);
     ExitProcess(bad);
 }

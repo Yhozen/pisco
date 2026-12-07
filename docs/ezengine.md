@@ -225,6 +225,7 @@ Five lines of pull requests, each off `main`, each with its own gate. Only the E
 | | LF1 | the lifter: MSVC's switches (index tables of bytes or words, the image base as the address's index, functions in chunks, a compare on a path decoded late); `LIFTER_LIST_JMP` | `fixtures/switch` in Node; every switch in MeshRenderSample's modules recovered (done: [above](#the-samples)) | |
 | | LF2 | the lifter: a switch in a cold chunk chained to its function (d3dcompiler_47), a bound through copies and constants on the one path to the jump; no cases shared through the image base; `tools/check-tables.py` | `fixtures/switch` in Node; every switch in `d3dcompiler_47.dll` recovered (done: [above](#the-samples)) | |
 | | LF3 | the lifter: a switch whose sum lands in the base register (`add r9,rax; jmp r9`, the C runtime's `memset` in FMOD's DLLs) | `fixtures/switch`; no switch left among the 914 `jmp reg` of Testing Chambers' 41 modules (done: [below](#fmods-memset-lf3)) | |
+| | LF4 | the lifter: the flags a jump leaves for a chunk entered from another lifted function (`cmp; jne chunk` ... `chunk: jbe`, ezFoundation's `ReplaceSubString`) | `fixtures/switch`'s three flag checks in Node; in the 41 modules only the entries that read them and the jumps there change (done: [below](#flags-into-a-chunk-lf4)) | |
 
 Later, not planned in detail yet: Monster Attack (a separate repository with a 51 MB release zip, MIT), PacMan
 and RTS, the samples' shaders compiled at run time (Microsoft's `d3dcompiler_47.dll` lifted), and Skyrim Special
@@ -800,6 +801,40 @@ None is a switch. `tools/check-tables.py` finds 0 wrong and 0 missing cases in e
 include `d3dcompiler_47.dll` and LF1's 17 DLLs. Only `fmod.dll` and `fmodstudio.dll` lift to other C, and only in
 `memset`.
 
+### Flags into a chunk (LF4)
+
+Then Testing Chambers asserted: `PopBack ... trying to pop 4294967288 elements`, in ezFoundation's
+`ezStringBuilder::ReplaceSubString` (RVA 0x391640). MSVC shrink-wraps the function: the code that saves r14 is a
+chunk with a `.pdata` entry of its own, its unwind information chained to the function's, and the function enters
+it after a compare whose flags the chunk reads:
+
+```
+cmp ebp,r12d; jne chunk
+chunk: mov [rsp+0x70],r14; jbe 0x3917f0
+```
+
+Every `.pdata` entry is a lifted function, and a jump to one is a call. A lifted function's flags are a local that
+starts at zero, so the chunk's `jbe` saw CF and ZF clear and took the path for a longer string: it asked to pop
+4 - 12 elements, 4294967288 as unsigned. The lifter now finds the entries whose code may read a flag before it
+writes it (a call, a return or a jump through a pointer ends a path; a jump into another entry reads what that entry
+reads, so the set grows until it holds). Such an entry starts from the flags in the Cpu (`c->jf`, a field of `rt/cpu.h`'s Cpu), and a jump to it
+from another function, conditional or not, or a run into it, stores them there first. A call passes none.
+
+Putting the chunk's code back into its parent would also work where one function jumps there. It was not done: a
+`.pdata` entry cuts functions everywhere else in the lifter (LF1 and LF2's chunks rely on it), a chunk can be
+reached from a chunk (fixture `fl2`), and the store changes two kinds of line only.
+
+In the 41 modules lifted alone (`LIFTER_LIST_FLAGS=1` lists the entries): 1,125 of 325,660 functions start from
+`c->jf`, 298 of them reached by a jump that passes the flags; the other 827 are chunks whose parent holds their code
+and runs on into it. 2,185 jumps store the flags: 398 conditional, 1,787 a `jmp` or a run into the entry. 22
+of the modules have such a jump; ezTerrainPlugin has 916 (`comiss xmm1,xmm0; jmp chunk` ... `chunk: seta al`, an
+inlined compare repeated). The C differs only in those lines (3,310 of 19.1 million); with them taken out, every
+module's lines are the same as before. The lift takes as long (37 s for the 41, 5.4 s for `d3dcompiler_47.dll`).
+
+`fixtures/switch` has the shape three times: `fl1` enters its chunk by a `jne` (the `jbe` above), `fl2` by a `jmp`
+to a chunk that jumps on to another chunk (a `jl`), `fl3` by a `jmp` after a `comiss` (a `seta`). In Node, lifted
+before the change, the three fail; after it, all 13 checks pass (`tests/regress.sh switch`).
+
 ## Asteroids' first frame on the GPU (DX3)
 
 Asteroids as wasm64 ran in headless Chrome and drew black. Its frame needed six things of the back end
@@ -937,3 +972,6 @@ into. Its picture is no reference for the post-processing; the scene under it is
 - **LF3** (FMOD's memset, [above](#fmods-memset-lf3)): a switch whose sum lands in the base register, in the C
   runtime's `memset` of `fmod.dll` and `fmodstudio.dll`. None of the other 912 `jmp reg` in Testing Chambers' 41
   modules is a switch.
+- **LF4** (flags into a chunk, [above](#flags-into-a-chunk-lf4)): a jump into another lifted function that reads
+  the flags first passes them in the Cpu; ezFoundation's `ReplaceSubString` took the wrong path without them. 2,185
+  such jumps in Testing Chambers' 41 modules. The image is not built again yet.

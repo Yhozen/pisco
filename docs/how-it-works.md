@@ -66,7 +66,10 @@ Imports of a Windows or console app that nothing implements become stubs that lo
   bounds the second table. MSVC also splits a function into chunks with an exception-table entry each; the chunk
   with the `jmp` may not hold the compare, so a table found under a bound is kept by its jump's address for the
   others, and a jump left without one is tried again once the rest of its function is decoded, then with the code of all
-  the chunks its exception-table entry is chained to (a cold chunk entered by a `jmp` after the compare). A `jmp reg` left
+  the chunks its exception-table entry is chained to (a cold chunk entered by a `jmp` after the compare). A lifted
+  function's flags are a local; where a function's code may read them before it writes them (a chunk entered after
+  the compare it reads), they come from the Cpu (`c->jf`), and every jump there from another function stores them
+  first. A `jmp reg` left
   unresolved (a tail call through a pointer, or a switch not recognised) is a call through the runtime, which stops
   if its target is no function; `LIFTER_LIST_JMP=1` lists each with the instructions before it. A function's body over 128 KB of C (`LIFTER_PART_BYTES`) is written as parts, each a function of its
   own that returns the label to go on at, run in turn by the function: clang's time on one function grows faster

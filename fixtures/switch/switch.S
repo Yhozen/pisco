@@ -404,6 +404,43 @@ sw10:
 tab10:  .long .Lsw10_case4@IMGREL, .Lsw10_case3@IMGREL, .Lsw10_case2@IMGREL, .Lsw10_case1@IMGREL, .Lsw10_case0@IMGREL
 
         .text
+// LF4: flags into a chunk. MSVC's shrink-wrapping makes a chunk of a function an entry of its own (its .pdata entry,
+// its unwind information chained to the function's), entered after a compare whose flags it reads: ezFoundation's
+// ReplaceSubString (`cmp ebp,r12d; jne chunk` ... `chunk: mov [rsp+0x70],r14; jbe`). fl1 enters its chunk by a
+// `jne`, fl2 by a `jmp` to a chunk that jumps on to another chunk, fl3 by a `jmp` after a `comiss` (ezTerrainPlugin's
+// `comiss; jmp chunk` ... `chunk: seta al`). The chunks are at the end of the file.
+        .globl fl1
+        .def fl1; .scl 2; .type 32; .endef
+fl1:
+        push rbx
+        mov ebx, ecx
+        cmp ebx, 500
+        jne .Lfl1_chunk
+        mov eax, 1100
+        pop rbx
+        ret
+.Lfl1_end:
+
+        .globl fl2
+        .def fl2; .scl 2; .type 32; .endef
+fl2:
+        push rbx
+        mov ebx, ecx
+        cmp ebx, 1000
+        jmp .Lfl2_chunk1
+.Lfl2_end:
+
+        .globl fl3
+        .def fl3; .scl 2; .type 32; .endef
+fl3:
+        push rbx
+        cvtsi2ss xmm0, ecx
+        mov eax, 700
+        cvtsi2ss xmm1, eax
+        comiss xmm0, xmm1
+        jmp .Lfl3_chunk
+.Lfl3_end:
+
 // sw6's cold chunk
 .Lsw6_cold:
         cdqe
@@ -427,6 +464,38 @@ tab6:   .long .Lsw6_case0@IMGREL, .Lsw6_case1@IMGREL, .Lsw6_case2@IMGREL, .Lsw6_
         .long .Lsw6_default@IMGREL, .Lsw6_case1@IMGREL, .Lsw6_case0@IMGREL, .Lsw6_case3@IMGREL, .Lsw6_case2@IMGREL
 .Lsw6_cold_end:
 
+// fl1's and fl2's chunks: each starts with what writes no flags, as MSVC's (the save of a register it shrink-wrapped)
+.Lfl1_chunk:
+        mov qword ptr [rsp + 16], r14
+        jbe .Lfl1_below
+        mov eax, 1101
+        pop rbx
+        ret
+.Lfl1_below:
+        mov eax, 1102
+        pop rbx
+        ret
+.Lfl1_chunk_end:
+.Lfl2_chunk1:
+        mov qword ptr [rsp + 16], r14
+        jmp .Lfl2_chunk2
+.Lfl2_chunk1_end:
+.Lfl2_chunk2:
+        mov eax, 1200
+        jl .Lfl2_less
+        mov eax, 1201
+.Lfl2_less:
+        pop rbx
+        ret
+.Lfl2_chunk2_end:
+.Lfl3_chunk:
+        seta al
+        movzx eax, al
+        add eax, 1300
+        pop rbx
+        ret
+.Lfl3_chunk_end:
+
         .section .xdata,"dr"
         .p2align 2
 .Lsw6_unwind:                        // version 1, a 1-byte prologue, one code: push rbx (UWOP_PUSH_NONVOL, rbx)
@@ -436,7 +505,27 @@ tab6:   .long .Lsw6_case0@IMGREL, .Lsw6_case1@IMGREL, .Lsw6_case2@IMGREL, .Lsw6_
 .Lsw6_cold_unwind:                   // version 1, UNW_FLAG_CHAININFO, no codes; then the function's entry
         .byte 0x21, 0, 0, 0
         .long sw6@IMGREL, .Lsw6_end@IMGREL, .Lsw6_unwind@IMGREL
+.Lfl_unwind:                         // fl1, fl2, fl3: push rbx, as sw6's
+        .byte 1, 1, 1, 0
+        .byte 1, 0x30
+        .short 0
+.Lfl1_chunk_unwind:
+        .byte 0x21, 0, 0, 0
+        .long fl1@IMGREL, .Lfl1_end@IMGREL, .Lfl_unwind@IMGREL
+.Lfl2_chunk_unwind:
+        .byte 0x21, 0, 0, 0
+        .long fl2@IMGREL, .Lfl2_end@IMGREL, .Lfl_unwind@IMGREL
+.Lfl3_chunk_unwind:
+        .byte 0x21, 0, 0, 0
+        .long fl3@IMGREL, .Lfl3_end@IMGREL, .Lfl_unwind@IMGREL
         .section .pdata,"dr"
         .p2align 2
         .long sw6@IMGREL, .Lsw6_end@IMGREL, .Lsw6_unwind@IMGREL
         .long .Lsw6_cold@IMGREL, .Lsw6_cold_end@IMGREL, .Lsw6_cold_unwind@IMGREL
+        .long fl1@IMGREL, .Lfl1_end@IMGREL, .Lfl_unwind@IMGREL
+        .long fl2@IMGREL, .Lfl2_end@IMGREL, .Lfl_unwind@IMGREL
+        .long fl3@IMGREL, .Lfl3_end@IMGREL, .Lfl_unwind@IMGREL
+        .long .Lfl3_chunk@IMGREL, .Lfl3_chunk_end@IMGREL, .Lfl3_chunk_unwind@IMGREL
+        .long .Lfl1_chunk@IMGREL, .Lfl1_chunk_end@IMGREL, .Lfl1_chunk_unwind@IMGREL
+        .long .Lfl2_chunk1@IMGREL, .Lfl2_chunk1_end@IMGREL, .Lfl2_chunk_unwind@IMGREL
+        .long .Lfl2_chunk2@IMGREL, .Lfl2_chunk2_end@IMGREL, .Lfl2_chunk_unwind@IMGREL

@@ -377,9 +377,10 @@ fn musttail_indirect() -> bool {
     static M: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *M.get_or_init(|| std::env::var("LIFTER_MUSTTAIL").map(|v| v == "2").unwrap_or(false))
 }
-fn tail_jump(t: u64, dos: bool) -> String {
+/// `pass`: the target reads the flags before it writes them (flags_in): they go in the Cpu (`c->jf`) first.
+fn tail_jump(t: u64, dos: bool, pass: bool) -> String {
     static MUSTTAIL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let save_flags = if dos { "c->eflags=eflags_get(c,&f);" } else { "" };
+    let save_flags = if dos { "c->eflags=eflags_get(c,&f);" } else if pass { "c->jf=f;" } else { "" };
     if *MUSTTAIL.get_or_init(|| std::env::var_os("LIFTER_MUSTTAIL").is_some()) {
         format!("{save_flags}__attribute__((musttail)) return f_{t:x}(c);")
     } else {
@@ -466,6 +467,65 @@ fn flags_live_at(insns: &BTreeMap<u64, Instruction>, t: u64) -> bool {
         };
     }
     true
+}
+/// The entries (a function's, or a soft entry inside one) whose code may read an arithmetic flag before it writes it:
+/// the flags a jump from another lifted function leaves there. MSVC's shrink-wrapping makes a chunk of a function an
+/// entry of its own (its own .pdata entry, its unwind information chained), entered by the function's `jcc` or `jmp`
+/// after a compare it reads (ezFoundation's ReplaceSubString: `cmp ebp,r12d; jne chunk` ... `chunk: mov
+/// [rsp+0x70],r14; jbe`). A jump there passes the flags in the Cpu, and the entry starts from them (LF4).
+/// A path ends at a call (it passes no flags, and no compiler reads the ones it leaves), a return, a jump through a
+/// pointer with no table (a tail call), a trap; a jump into another entry reads what that entry reads, so the set is
+/// grown until it holds. The direction flag is left out (64-bit code keeps it clear; 32-bit code's is 0 at an entry
+/// as before).
+fn flags_in(funcs: &BTreeMap<u64, Func>, entries: &BTreeSet<u64>, cut: &BTreeSet<u64>) -> BTreeSet<u64> {
+    use iced_x86::RflagsBits as R;
+    const ALL: u32 = R::OF | R::SF | R::ZF | R::AF | R::CF | R::PF;
+    enum Out { Read, Not, Waits }
+    // whether the code from `start` reads a flag first: through this function's code as the emitter lays it out
+    // (a branch inside to a label, a branch or a fall-through out to another entry); Waits: only if an entry it
+    // jumps to does
+    let reads = |e: u64, f: &Func, start: u64, live: &BTreeSet<u64>| -> Out {
+        let mut seen: std::collections::HashSet<(u64, u32)> = std::collections::HashSet::new();
+        let mut todo = vec![(start, 0u32)];
+        let mut waits = false;
+        while let Some((at, written)) = todo.pop() {
+            if !seen.insert((at, written)) { continue; }
+            let Some(i) = f.insns.get(&at) else { continue };
+            if matches!(i.flow_control(), FlowControl::Call | FlowControl::IndirectCall) { continue; }
+            if i.rflags_read() & ALL & !written != 0 { return Out::Read; }
+            let written = written | (i.rflags_modified() & ALL);
+            if written == ALL { continue; }
+            // (address, how): 0 runs on into it, 1 a branch (to a label of this function not cut by an entry, else to
+            // another entry), 2 a case of a table (to any label of this function), as `func` and `insn` emit them
+            let mut next: Vec<(u64, u8)> = Vec::new();
+            match i.flow_control() {
+                FlowControl::Next => next.push((i.next_ip(), 0)),
+                FlowControl::ConditionalBranch => { next.push((i.next_ip(), 0)); if is_near(i) { next.push((i.near_branch_target(), 1)); } }
+                FlowControl::UnconditionalBranch if is_near(i) => next.push((i.near_branch_target(), 1)),
+                FlowControl::IndirectBranch => if let Some(ts) = f.tables.get(&at) { next.extend(ts.iter().map(|&t| (t, 2))); },
+                _ => {}
+            }
+            for (t, how) in next {
+                let inside = f.insns.contains_key(&t) && match how { 0 => true, 1 => f.leaders.contains(&t) && (t == e || !cut.contains(&t)), _ => f.leaders.contains(&t) };
+                if inside { todo.push((t, written)); }
+                else if entries.contains(&t) { if live.contains(&t) { return Out::Read; } waits = true; }
+            }
+        }
+        if waits { Out::Waits } else { Out::Not }
+    };
+    let mut live = BTreeSet::new();
+    let mut waiting: Vec<(u64, u64)> = Vec::new();   // (function, start)
+    for (&e, f) in funcs {
+        for start in std::iter::once(e).chain(f.alts.iter().copied()) {
+            match reads(e, f, start, &live) { Out::Read => { live.insert(start); } Out::Waits => waiting.push((e, start)), Out::Not => {} }
+        }
+    }
+    loop {
+        let before = live.len();
+        waiting.retain(|&(e, start)| match reads(e, &funcs[&e], start, &live) { Out::Read => { live.insert(start); false } Out::Waits => true, Out::Not => false });
+        if live.len() == before { break; }
+    }
+    live
 }
 fn table_bound_by_branch(insns: &BTreeMap<u64, Instruction>, load: &Instruction, index: Register) -> Option<u64> {
     table_bound_by_jump(insns, load, index, false)
@@ -1656,6 +1716,8 @@ struct Emit<'a> {
     unresolved: u32,
     /// the entries that cut a function: a jump to one is a call. Every entry in 64-bit code, the hard ones in 32-bit code
     cut: &'a BTreeSet<u64>,
+    /// the entries that read the flags before they write them (flags_in): a jump there passes them in `c->jf`
+    flags_in: &'a BTreeSet<u64>,
     /// 32-bit code: the instructions already counted (an instruction can be in several functions there)
     counted: BTreeSet<u64>,
     /// 32-bit code: the indirect jumps left unresolved, and the count of jumps through a pointer in memory
@@ -1968,12 +2030,12 @@ impl Emit<'_> {
             return format!("rt_unimpl(0x{:x}ull); /* AVX or later */", i.ip());
         }
         let bits = if i.op_count() > 0 && matches!(i.op_kind(0), OpKind::Register | OpKind::Memory) && !i.op0_register().is_xmm() { opsize(i, 0) * 8 } else { 64 };
-        let cut = self.cut;
+        let (cut, flags_in) = (self.cut, self.flags_in);
         let goto = |t: u64| -> String {
             if f.insns.contains_key(&t) && f.leaders.contains(&t) && (t == entry || !cut.contains(&t)) {
                 format!("goto L_{t:x};")
             } else if entries.contains(&t) {
-                tail_jump(t, false)
+                tail_jump(t, false, flags_in.contains(&t))
             } else {
                 format!("rt_call(c,0x{t:x}ull);return;") // no lifted code there: the runtime reports it if reached
             }
@@ -2161,7 +2223,7 @@ impl Emit<'_> {
                         if f.insns.contains_key(t) && f.leaders.contains(t) {
                             write!(s, "case 0x{t:x}ull:goto L_{t:x};").unwrap();
                         } else if entries.contains(t) {
-                            write!(s, "case 0x{t:x}ull:{}", tail_jump(*t, false)).unwrap();
+                            write!(s, "case 0x{t:x}ull:{}", tail_jump(*t, false, self.flags_in.contains(t))).unwrap();
                         } // else: no instruction starts there, the table was read too far; the runtime reports it if taken
                     }
                     s.push('}');
@@ -2366,13 +2428,13 @@ impl Emit<'_> {
             return Some(self.not_lifted(i));
         }
         let bits = if i.op_count() > 0 && matches!(i.op_kind(0), OpKind::Register | OpKind::Memory) { opsize(i, 0) * 8 } else { 32 };
-        let cut = self.cut;
+        let (cut, flags_in) = (self.cut, self.flags_in);
         let dos = self.img.dos;
         let goto = |t: u64| -> String {
             if f.insns.contains_key(&t) && f.leaders.contains(&t) && (t == entry || !cut.contains(&t)) {
                 format!("goto L_{t:x};")
             } else if entries.contains(&t) {
-                tail_jump(t, dos)
+                tail_jump(t, dos, flags_in.contains(&t))
             } else {
                 let save_flags = if dos { "c->eflags=eflags_get(c,&f);" } else { "" };
                 format!("{save_flags}rt_call(c,0x{t:x}u);return;") // no lifted code there: the runtime reports it if reached
@@ -2606,6 +2668,11 @@ impl Emit<'_> {
             // a task that ends (Linux's do_task_dead): its host stack and C stack can go once it has switched away
             if self.img.named.get("do_task_dead").is_some_and(|v| v.0 == entry) { s = s.replacen(&format!("goto L_{entry:x};\n"), &format!("rt_task_dying(c);goto L_{entry:x};\n"), 1); }
         }
+        if std::iter::once(entry).chain(f.alts.iter().copied()).any(|e| self.flags_in.contains(&e)) {
+            // its code reads the flags a jump from another function leaves (flags_in, LF4); they come in `c->jf`
+            let first = s.find("Flags f={0};").expect("a function's flags");
+            s.replace_range(first..first + "Flags f={0};".len(), "Flags f=c->jf;");
+        }
         if self.img.dos {
             let loads_ds = f.insns.values().any(|i| matches!(i.mnemonic(), Mnemonic::Lds) || (matches!(i.mnemonic(), Mnemonic::Mov | Mnemonic::Pop) && i.op_count() > 0 && i.op_kind(0) == OpKind::Register && i.op0_register() == Register::DS));
             // (an HMI driver's code reads its data through DS, whose base is where the program loaded it)
@@ -2683,7 +2750,7 @@ impl Emit<'_> {
             // fallthrough into code this function does not hold (another function's entry)
             if prev_next != 0 && !f.insns.contains_key(&prev_next) {
                 if entries.contains(&prev_next) {
-                    writeln!(s, "{}", tail_jump(prev_next, self.img.dos)).unwrap();
+                    writeln!(s, "{}", tail_jump(prev_next, self.img.dos, self.flags_in.contains(&prev_next))).unwrap();
                 } else {
                     writeln!(s, "rt_trap(0x{prev_next:x}ull);").unwrap(); // runs off decoded code: not reached by real code
                 }
@@ -2772,7 +2839,8 @@ fn split_body(entry: u64, head: &str, body: &str, plain: bool) -> String {
             s.push_str(&head[..head.find(&def).expect("the shared body's definition")]);
             (format!("static void b_{entry:x}(Cpu*__restrict c,u64 at)"), format!("at?at:0x{entry:x}ull"))
         };
-    write!(s, "{sig}{{Flags f={{0}};u64 a={first};do{{").unwrap();
+    let init = if head.contains("Flags f=c->jf;") { "c->jf" } else { "{0}" };   // (flags_in)
+    write!(s, "{sig}{{Flags f={init};u64 a={first};do{{").unwrap();
     for (k, (st, _)) in parts.iter().enumerate() {
         if k + 1 < parts.len() { write!(s, "if(a<0x{:x}ull)a=p_{entry:x}_{k}(c,a,&f);else ", parts[k + 1].0).unwrap(); }
         else { write!(s, "a=p_{entry:x}_{k}(c,a,&f);").unwrap(); }
@@ -3457,7 +3525,10 @@ fn lift() {
     }
     // a fallthrough into another function's entry is emitted as a call to it: make sure it exists
     let cut = found32.as_ref().map(|f| &f.hard).unwrap_or(&entries);
-    let mut em = Emit { trace_pc: args.iter().any(|a| a == "--trace-pc"), img: &img, unimpl: BTreeMap::new(), avx: 0, unresolved: 0, cut, counted: BTreeSet::new(), unresolved_at: BTreeSet::new(), pointer_jumps: BTreeSet::new() };
+    // the entries a jump passes the flags to (LF4); a DOS program passes them to every function already
+    let fl_in = if img.dos { BTreeSet::new() } else { flags_in(&funcs, &entries, cut) };
+    if std::env::var_os("LIFTER_LIST_FLAGS").is_some() { for e in &fl_in { eprintln!("flags in at 0x{e:x}"); } }
+    let mut em = Emit { trace_pc: args.iter().any(|a| a == "--trace-pc"), img: &img, unimpl: BTreeMap::new(), avx: 0, unresolved: 0, cut, flags_in: &fl_in, counted: BTreeSet::new(), unresolved_at: BTreeSet::new(), pointer_jumps: BTreeSet::new() };
     let _ = em.img;
     let parts: usize = args.iter().position(|a| a == "--split").map(|i| args[i + 1].parse().expect("--split N")).unwrap_or(1).max(1);
     // (a 64-bit app's files stay as they were: cpu.h takes GUEST_BITS as 64 when it is not defined)
