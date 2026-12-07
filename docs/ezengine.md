@@ -444,6 +444,27 @@ under Wine (`fixtures/dxbc/cs_ops.expected`, `tools/dxbc-wgsl/record.sh`; the 20
 - `texture_2d<f32>` sampled with a `sampler` makes a layout with filterable floats (`layout: 'auto'`): a 32-bit
   float or depth texture bound there needs `float32-filterable` or an explicit layout.
 
+### SH1: the image carries its shaders
+
+A recipe names the places in the app's files that hold shaders (docs/spec/recipe.md#shaders):
+
+```toml
+[shaders]
+translate = ['C:\ezEngine\Output\ShaderCache\DX11_SM50']
+```
+
+`pisco build` runs `tools/shader-prep.mjs` on the extracted files under those places. The result goes into the
+image's `shaders` layer: `shaders/<digest>.wgsl` and `.json` in the folder of the app's exe, where a `[warmup]`'s
+shaders also go. The result is cached by the tools' digests and the files' digests. `shader-prep` reads every
+file and keeps the DXBC and DXIL containers in it, so ezEngine's `.ezShaderStage` files need no unpacking.
+
+For `recipes/ez-mesh-render`, `--files-only`: 234 DXBC containers in 574 files, 183 translated, 2 not translatable
+(the geometry shaders), 0 failed, in 7.9 s. The second build takes them from the cache. A place that matches no
+file is an error.
+
+Not done: the shaders the app compiles at run time. TextureSample compiles one with `D3DCompile`. Keeping it
+through `[warmup]` waits for DX1, which records a shader's bytes at `CreatePixelShader` and the others.
+
 ## Working in parallel
 
 The lines touch different files: DX `rt/windows-x64/d3d11.c`, `dxgi_swapchain.c` and `web/gpu/`, SH `tools/`, MEM `fixtures/memory64` and
@@ -468,6 +489,8 @@ GB, so only one large lift and compile runs at a time; the fixtures are small.
 - **SH0** (DXBC to WGSL): `tools/dxbc-wgsl/dxbc2wgsl.mjs` through `tools/shader-prep.mjs`; the release's 234 cached
   shaders, 185 different: 183 translated and valid in naga, the two geometry shaders not translatable; a compute
   fixture's results Direct3D 11's in Chrome (`tests/run.sh dxbc`).
+- **SH1** (the image carries its shaders): a recipe's `[shaders] translate`; `ez-mesh-render`'s image has its 183
+  translated shaders in its `shaders` layer. Run-time compiled shaders wait for DX1.
 - **AU0** (WASAPI's shared mode): `rt/windows-x64/wasapi.c` answers `CoCreateInstance` of the device enumerator
   with one render endpoint (its friendly name and the engine's format in its property store), the audio client
   (versions 1 to 3) and its services: the render client, the clock, the session's and the stream's volumes, the
