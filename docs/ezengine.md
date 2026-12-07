@@ -206,7 +206,7 @@ Five lines of pull requests, each off `main`, each with its own gate. Only the E
 |---|---|---|---|---|
 | **EZ** | EZ0 | this page; the zip step's `files`; three recipes, listings and sessions; the oracle | the images' files build; Wine's sessions recorded | |
 | | EZ1 | MeshRenderSample lifted and started in Node, strict, up to `D3D11CreateDevice`: the missing kernel32, UCRT, user32 and advapi32 functions it reaches; plugins loaded on demand, a plugin loaded from a copy of itself (`.loaded`) | its calls up to there are Wine's | |
-| | EZ2 | its first frame | Chrome's picture against Wine's | EZ1, DX1, SH0 |
+| | EZ2 | its first frame | Chrome's picture against Wine's (done: [above](#toward-the-first-frame-ez2)) | EZ1, DX1, SH0 |
 | | EZ3 | Asteroids played: raw input, XInput, the plugin's copy | `start.json` the same on every run; its pictures Wine's | EZ2 |
 | | EZ4 | Testing Chambers in Node: Jolt, AngelScript, RmlUi, FMOD's DLLs on the runtime | it reaches its main loop, strict | EZ3 |
 | | EZ5 | its pixels: particles, decals, shadows, post-processing | its shots within a few levels of 255 of Wine's | DX2 |
@@ -623,7 +623,19 @@ As wasm64, with LF1's switches, the image is 106.7 MB of wasm. It builds in abou
   at an address the app chooses), `HeapCreate`, `ExpandEnvironmentStringsW`, `GetFullPathNameA`, `lstrcmpiA`,
   `UuidCreate`, and `DeviceIoControl`, which fails as for a device that does not answer.
 - **A switch in a cold chunk** of the compiler: its `jmp` at RVA 0x31b5e7 is in a chunk without the bound or the
-  image base, which the parent function sets before it jumps there, and its table mixes cases of both. LF2.
+  image base, which the parent function sets before it jumps there, and its table mixes cases of both. LF2
+  recovers it, then a two-level switch at RVA 0x40d59 whose cases came out wrong: a rule that let jumps share a
+  table keyed them by the `lea` of the image base, which every MSVC table names. `tools/check-tables.py` now
+  reads every recovered table again from the file: 0 wrong and 0 missing in the compiler and the 18 modules.
+- **A fence that never came.** After its first frame the sample printed nothing more. A V8 CPU profile of the
+  run (`node --cpu-prof`; the lifted functions are named by address) showed the main thread in
+  `Context_GetData` and `Sleep`: ezEngine's fence is an event query ended with nothing drawn since the last
+  flush, a batch that is never sent, so its query stayed pending. Such a query now belongs to the batch before.
+- **The picture.** In headless Chrome the sample compiles its two shaders with the lifted compiler, the page
+  translates the three containers it gets (9.5, 0.4 and 0.2 ms), and it draws the checkered torus and the blue
+  sphere as Wine does, turning. The colours were too dark at first: the back buffer is sRGB (format 29) and the
+  present read it through its sRGB view, decoding it. Now it reads the bytes. The angle differs from the
+  oracle's picture, which was taken at another time.
 
 The virtual clock moves when a thread sleeps, and ezEngine's three worker threads sleep in their wait loops, so
 its startup takes hundreds of virtual seconds (`Startup Engine (3906 sec)`). The run is still the same each time.
@@ -710,6 +722,10 @@ that lifts Microsoft's `d3dcompiler_47.dll` (EZ2) uses that DLL's own `D3DReflec
   3,894 MB, its next blocks are past 4 GiB, and it uses 86 MiB. So the samples are built as wasm64. Doom
   (`xbox-series`) is not built as wasm64: its graphics memory carries tags above bit 32 (`rt/xbox-series/xmem.c`),
   which wasm32 drops and wasm64 would read as addresses.
+- **EZ2** (the first frame, [above](#toward-the-first-frame-ez2)): MeshRenderSample as wasm64 draws its torus and
+  sphere in headless Chrome as under Wine. On the way: LF1 and LF2's switches, a zip's times kept (the shader
+  cache is used), Microsoft's `d3dcompiler_47.dll` lifted for the sample's own two shaders, translated at run
+  time (SH2), a fence on an empty batch, and an sRGB back buffer presented as its bytes.
 - **EZ3**, first part (the imports, [above](#what-asteroids-and-testing-chambers-import-ez3-first-part)): the 27
   functions Asteroids and Testing Chambers import that nothing answered; `D3DReflect` reads the release's 234
   cached shaders as Microsoft's did (`tests/run.sh d3dreflect`). Neither image is built yet.

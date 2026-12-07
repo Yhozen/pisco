@@ -145,7 +145,9 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   functions the base does not answer, `D3D11CreateDevice` among them; under Wine on llvmpipe the samples draw on
   Direct3D 11 from the release's precompiled shaders. EZ1: MeshRenderSample runs in Node, strict, through
   Tracy's start and ezFoundation's first lines, to its reservation of the address space below 4 GiB, which a
-  wasm32 build cannot give it; it is built as wasm64 next. Direct3D 11's fixtures of our own (DX0, `fixtures/d3d11`) run under Wine with real shader
+  wasm32 build cannot give it; it is built as wasm64. EZ2: as wasm64 it draws its first frames in headless Chrome,
+  the torus and sphere of Wine's picture, its own two shaders compiled by Microsoft's `d3dcompiler_47.dll`
+  lifted with it and translated by the page. Direct3D 11's fixtures of our own (DX0, `fixtures/d3d11`) run under Wine with real shader
   model 5.0 bytecode; what they print is recorded. Direct3D 11 itself (DX1, `rt/windows-x64/d3d11.c`) draws
   three of them in Chrome within 2 levels of Wine's pictures but for edge pixels, and runs the compute one with
   Wine's numbers (DX2). DX2's second part adds `GenerateMips`, cleared unordered access views, slices of arrays and
