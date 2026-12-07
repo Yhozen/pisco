@@ -30,6 +30,7 @@ for step in $steps; do
 	guest)
 		OUT=$WORK/guest COREMARK_SRC=$WORK/src/coremark sh "$here/guest/build.sh"
 		OUT=$WORK/guest SRC=$WORK/src sh "$here/guest/build-file.sh"
+		OUT=$WORK/guest sh "$here/guest/fetch-busybox.sh"
 		;;
 	initrd) GUEST=$WORK/guest UNKERNEL=$uk AOT=$WORK/aot/coremark-x64/app.wasm OUT=$WORK/initrd.cpio sh "$here/mkinitrd.sh" ;;
 	snapshot)

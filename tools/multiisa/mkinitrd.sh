@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Gabriel Perez <gabriel@garox.org>
 # The demo's initramfs: unkernel's base.cpio with a second newc archive
 # appended (the kernel unpacks both): the guest programs of every ISA,
-# file(1) and the bench script.
+# file(1), busybox for x86_64 and riscv64, and the bench script.
 #   GUEST=dir UNKERNEL=checkout OUT=file.cpio [AOT=app.wasm] tools/multiisa/mkinitrd.sh
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -25,6 +25,19 @@ if [ -n "${AOT:-}" ] && [ -f "$AOT" ]; then
 	printf '#!/bin/sh\n# pisco-lifted x86-64 CoreMark; SW_EXE: the ELF its segments are read from\nSW_EXE=/opt/multiisa/x86_64/coremark exec /opt/multiisa/x86_64/coremark.aot.wasm "$@"\n' > "$root/usr/bin/coremark-x86_64-aot"
 	chmod 755 "$root/usr/bin/coremark-x86_64-aot"
 fi
+# Alpine's busybox-static for x86_64 and riscv64 (guest/fetch-busybox.sh), when
+# fetched: bb-<isa> runs the same applets in every ISA (the shell's own busybox
+# is the aarch64 one).
+# (Wrappers, not links: busybox picks the applet from argv[0].)
+printf '#!/bin/sh\nexec /bin/busybox "$@"\n' > "$root/usr/bin/bb-aarch64"
+chmod 755 "$root/usr/bin/bb-aarch64"
+for a in x86_64 riscv64; do
+	if [ -f "$GUEST/$a/busybox" ]; then
+		cp "$GUEST/$a/busybox" "$root/opt/multiisa/$a/busybox"
+		printf '#!/bin/sh\nexec /opt/multiisa/%s/busybox "$@"\n' "$a" > "$root/usr/bin/bb-$a"
+		chmod 755 "$root/usr/bin/bb-$a"
+	fi
+done
 cp "$GUEST/file/file" "$root/usr/bin/file"
 cp "$GUEST/file/magic.mgc" "$root/usr/share/misc/magic.mgc"
 install -m 755 "$here/guest/bench" "$root/usr/bin/bench"

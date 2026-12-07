@@ -7,7 +7,7 @@ the user CPU, and pisco's lifter as the ahead-of-time path for x86-64.
 
 What the page does:
 
-- **Instant start**: restores a booted guest from a snapshot (20 MiB, 256 MiB guest) to a shell that
+- **Instant start**: restores a booted guest from a snapshot (22 MiB, 256 MiB guest) to a shell that
   answers, and times every step (kernel fetch + compile, snapshot fetch, decode, restore, prompt).
   `?cold=1` boots the same kernel and initramfs from scratch instead, timed the same way.
 - **Three ISAs in one running kernel, chosen per binary**: the kernel's ELF loader picks the kwemu front
@@ -21,6 +21,10 @@ What the page does:
 - **Cross-ISA pipes and files**: `seq 3 | isa-x86_64 filter | isa-aarch64 filter | isa-riscv64 filter`,
   a file written by a riscv64 program read by an x86-64 one, `file` (itself a riscv64 binary) naming
   every ISA and the wasm module, `uname -m` and `/proc/cpuinfo` as each ISA's task sees them.
+- **A real program in every ISA**: Alpine's busybox-static 1.37.0-r32 for x86_64, aarch64 (the shell
+  itself) and riscv64 as `bb-x86_64`, `bb-aarch64`, `bb-riscv64`; `bb-$a seq 50000 | bb-$a sha256sum`
+  gives the same hash on each, and `bb-x86_64 seq 50000 | bb-riscv64 sha256sum` crosses ISAs.
+  (`guest/fetch-busybox.sh` takes the static-pie binaries from the sha256-pinned apks.)
 - **The same benchmark on every ISA** (CoreMark, built from source per ISA) in the tab, beside the same
   binaries natively, under qemu-user, and pisco's AOT build in Node and in Chrome. `?jit=0` runs the
   guest with kwemu's interpreters only.
@@ -76,39 +80,39 @@ Steps can be run alone (`build.sh WORK site`).
 ## Measured (2026-12-06, America/Santiago; Intel Xeon, 8 vCPUs, shared box; Chrome 156 headless, Node 24.22.1)
 
 Start-up, `web/timings.mjs`, 7 fresh headless Chrome launches per mode against the local server
-(`cache-control: no-store`), 21:36 -03, min / median / max in ms:
+(`cache-control: no-store`), 21:43 -03, min / median / max in ms:
 
 | mode | restore (or boot) start → shell prompt | page load → shell prompt |
 |---|---|---|
-| snapshot restore (default, 20 MiB) | 59.3 / 60.8 / 63.9 | 297.3 / 312.0 / 355.2 |
-| gzipped snapshot (3.8 MiB on the wire) | 60.4 / 65.3 / 75.8 | 336.8 / 360.0 / 393.9 |
-| cold boot (`?cold=1`) | 211.2 / 216.9 / 240.3 | 411.2 / 434.4 / 442.1 |
+| snapshot restore (default, 22 MiB) | 50.0 / 54.4 / 59.7 | 267.8 / 285.3 / 297.9 |
+| gzipped snapshot (5.0 MiB on the wire) | 53.4 / 56.1 / 57.6 | 300.1 / 311.2 / 335.8 |
+| cold boot (`?cold=1`) | 192.4 / 206.5 / 247.1 | 399.6 / 407.5 / 458.8 |
 
-Node (`snapshot.mjs`, same kernel and initramfs, 21:32): cold boot → prompt 180 ms; restore → first
-command answered 88–105 ms (3 runs, including snapshot decode).
+Node (`snapshot.mjs`, same kernel and initramfs, 21:40): cold boot → prompt 156 ms; restore → first
+command answered 77–85 ms (3 runs, including snapshot decode).
 
 CoreMark (auto iterations, each ≥ 10 s, CRCs validated; not reportable scores; single runs). Host rows
-by `measure-host.sh` at 21:32 -03, in-tab rows by `run-chrome.mjs ?auto=bench` at 21:34 (JIT) and
-21:35 (`?jit=0`):
+by `measure-host.sh` at 21:32 -03, in-tab rows by `run-chrome.mjs ?auto=bench` at 21:42 (JIT) and
+21:35 (`?jit=0`, before busybox was added to the initramfs):
 
 | run | it/s | vs native |
 |---|---|---|
 | x86_64 native | 29,969 | 100 % |
-| x86_64 pisco AOT, **inside the guest** in the tab (kwwasi) | 15,314 | 51.1 % |
+| x86_64 pisco AOT, **inside the guest** in the tab (kwwasi) | 15,322 | 51.1 % |
 | x86_64 pisco AOT in Node (pisco's runtime, no guest) | 15,300 | 51.1 % |
 | x86_64 pisco AOT in headless Chrome (pisco's page, no guest) | 14,947 | 49.9 % |
 | aarch64 qemu-user 10.0.13 (native host) | 7,485 | 25.0 % |
 | riscv64 qemu-user (native host) | 6,412 | 21.4 % |
-| riscv64 in the tab, kwemu RV64 + JIT | 2,955 | 9.9 % |
-| aarch64 in the tab, kwemu A64 + JIT | 2,802 | 9.4 % |
-| x86_64 in the tab, kwemu x86-64 + JIT | 1,918 | 6.4 % |
+| riscv64 in the tab, kwemu RV64 + JIT | 3,156 | 10.5 % |
+| aarch64 in the tab, kwemu A64 + JIT | 3,114 | 10.4 % |
+| x86_64 in the tab, kwemu x86-64 + JIT | 1,899 | 6.3 % |
 | riscv64 in the tab, interpreter only (`?jit=0`) | 961 | 3.2 % |
 | aarch64 in the tab, interpreter only | 919 | 3.1 % |
 | x86_64 in the tab, interpreter only | 412 | 1.4 % |
 
 So for x86-64 in the same guest, pisco's AOT build runs ~8x the emulated JIT and ~37x the
 interpreter, at half native speed, with no measurable cost from running inside the guest. The riscv64
-JIT took riscv64 from 961 to 2,955 it/s.
+JIT took riscv64 from 961 to 3,156 it/s.
 
 ## Licences
 
@@ -116,7 +120,8 @@ pisco code here: GPL-2.0-or-later. unkernel patches: the kernel patch is GPL-2.0
 changes and the riscv64 JIT GPL-2.0-or-later (the restored riscv64 code is unkernel's own,
 GPL-2.0-or-later); the WASI shim (js/) follows unkernel's js licence (MIT). Guest software,
 all open source and built from source or taken from Alpine packages: busybox (GPL-2.0, Alpine
-busybox-static, unkernel's base), CoreMark (Apache-2.0 with EEMBC's trademark terms: these runs are
+busybox-static 1.37.0-r32 for aarch64 from unkernel's base, and for x86_64 and riscv64 from Alpine's
+apks), CoreMark (Apache-2.0 with EEMBC's trademark terms: these runs are
 labelled "not reportable"), file 5.46 (BSD-2-Clause), musl (MIT, linked by zig cc). The page bundles
 the unkernel SDK (MIT) and xterm.js (MIT). qemu-user (GPL-2.0, Debian) is only run on the host for the
 reference rows, never shipped.

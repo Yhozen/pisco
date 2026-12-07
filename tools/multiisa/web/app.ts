@@ -149,6 +149,9 @@ async function demo() {
 	await type("seq 3 | isa-x86_64 filter | isa-aarch64 filter | isa-riscv64 filter");
 	await type("isa-riscv64 > /tmp/note; isa-x86_64 filter < /tmp/note | isa-aarch64 filter");
 	benchBody.innerHTML = "";
+	await type("# a real program too: Alpine's busybox for each ISA, alone and piped across ISAs");
+	await type("for a in x86_64 aarch64 riscv64; do bb-$a seq 50000 | bb-$a sha256sum; done");
+	await type("bb-x86_64 seq 50000 | bb-riscv64 sha256sum");
 	await type("# CoreMark in each ISA, then the pisco-lifted x86-64 build (wasm, run through kwwasi)");
 	benchRows(await type("bench 1000"));
 	timings["demo done"] = performance.now();
