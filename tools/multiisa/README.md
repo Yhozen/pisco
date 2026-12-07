@@ -18,11 +18,16 @@ What the page does:
   AArch64 and RISC-V 64 builds of the same C source in the guest, each drawing its 320x200 quarter of one
   `/dev/fb0` (kwfb lets one open file draw, so the shell opens it once and every copy inherits it), and a
   fourth: the x86-64 binary lifted ahead of time to wasm by pisco, run by kwwasi on the browser's wasm
-  engine, streaming 8-bit frames through a pipe to a native copy that draws them. The page paints the four
+  engine, streaming 8-bit frames through a FIFO to a native copy that draws them. The page paints the four
   quarters and shows each process's own frame rate (a frame counter it writes under its picture).
   "Doom timedemo race" runs the same 7117-tic demo flat out in all four at once.
 - **Fork the running machine**: snapshot the guest while the four Dooms run and resume two copies of it,
-  each in a kernel worker of its own, beside the original (the WAD mount comes along).
+  each in a kernel worker of its own, beside the original (the WAD mount comes along). All four Dooms go on
+  in every copy: the three emulated ones are guest processes and simply resume; the pisco one ran in a
+  host worker that belongs to the original, so the page kills its stub in each copy and starts it again
+  into the same FIFO, where the copy's drawing relay waits for a new writer (`-kwloop`). Each copy shows
+  its four frame rates (measured 00:31 -03: copy 1 68 / 70 / 72 / 49 fps, copy 2 67 / 69 / 68 / 73 for
+  x86-64 / AArch64 / RISC-V / AOT; attract mode, paced by the game).
 - **pisco's AOT build in the same shell**: the x86-64 CoreMark and Doom lifted by pisco to wasm are guest
   files; the guest's binfmt_misc hands them to kwwasi, which runs them on the host's wasm engine (a worker
   of the page), their ELF segments and files read from the guest's file system.
@@ -129,12 +134,16 @@ straight-to-wasm rows 23:52, in-tab rows `?auto=bench` 00:19 (JIT) and 00:15 (`?
 | the same source compiled straight to wasm32 (wasi-sdk 34, Node WASI) | 37,951 | 127 % (see below) |
 | x86_64 pisco AOT, **inside the guest** in the tab (kwwasi) | 14,800–15,353 | ~50 % |
 | x86_64 pisco AOT in Node (pisco's runtime, no guest) | 15,300 | 51.1 % |
-| aarch64 qemu-user 10.0.13 (native host) | 7,485 | 25.0 % |
-| riscv64 qemu-user (native host) | 6,412 | 21.4 % |
+| aarch64 qemu-user 10.0.13 (native host) | 7,485 (7,921 at 100k iterations) | 25.0 % |
+| riscv64 qemu-user (native host) | 6,412 (6,772 at 100k) | 21.4 % |
 | aarch64 in the tab, kwemu A64 + JIT | 3,840 | 12.8 % |
 | riscv64 in the tab, kwemu RV64 + JIT | 3,043 | 10.2 % |
 | x86_64 in the tab, kwemu x86-64 + JIT | 1,948 | 6.5 % |
 | aarch64 / riscv64 / x86_64, interpreter only (`?jit=0`) | 988 / 961 / 482 | 3.3 / 3.2 / 1.6 % |
+
+Differential: every CoreMark run above (native, qemu-user aarch64 and riscv64, kwemu x86-64 / A64 /
+RV64 with and without JIT, pisco AOT, straight-to-wasm) validates its CRCs; at the same 100,000
+iterations native, qemu-user (both ISAs), direct wasm and pisco AOT all report crcfinal 0xd340.
 
 pisco versus wasm itself: the straight-to-wasm build is not like for like with native (wasm32's 4-byte
 pointers suit CoreMark's linked lists, and it is another clang), but it is the right yardstick for the
@@ -154,7 +163,7 @@ Doom timedemo (Freedoom DEMO1, 7117 tics, no drawing; every engine ends on the s
 | riscv64 / aarch64 qemu-user (host) | 614–776 / 681–700 |
 | aarch64 / riscv64 / x86_64 kwemu JIT, in the guest (Node) | 451 / 357 / 257 |
 | in the tab, all four at once (the emulated three share one guest CPU) | AOT 916, aarch64 122, riscv64 108, x86_64 96 |
-| in the tab, attract mode, all four at once | ~54–79 fps each (the game's own pace) |
+| in the tab, attract mode, all four at once | ~50–79 fps each (paced by the game, not the CPU) |
 
 ## Licences
 
