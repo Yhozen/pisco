@@ -26,6 +26,7 @@ psignw 800000038001ffff fffffff900000005
 psignd fffd800280008000 edcba9880000000b
 extractps 3fa00000
 extractps-m -0.75
+pextr-m 1111 8888 66 77778888 7777888855556666 0123456789abcdef
 insertps 0 30 1.25 0
 insertps-m 2.5 -2.5 99 -0.75
 dpps -17.5 0 0 0

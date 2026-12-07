@@ -89,6 +89,10 @@ typedef u16 wchar16;
 // Calls a guest function with up to four integer arguments and returns RAX (EAX for a 32-bit guest, where the
 // arguments go on the stack and it does not matter whether the callee removes them).
 u64 rt_guest_call(Cpu *c, u64 fn, u64 a0, u64 a1, u64 a2, u64 a3);
+// The same many times (a sort's comparison): the lifted function found once by rt_lifted_at (0 for an import)
+void (*rt_lifted_at(u64 fn))(Cpu *);
+u64 rt_guest_call_at(Cpu *c, u64 fn, void (*at)(Cpu *), u64 a0, u64 a1, u64 a2, u64 a3);
+int rt_fn_index(u64 t);   // core.c: the index of the lifted function at t in fn_addrs, or -1
 
 // ---- logging ----
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));

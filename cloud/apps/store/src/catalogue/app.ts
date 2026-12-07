@@ -20,6 +20,8 @@ export const Input = Schema.Struct({
   how: Schema.Literals(["built", "publisher", "yours"]),
   sha256: Schema.NullOr(Schema.Array(Schema.String)),
   size: Schema.NullOr(Schema.Number),
+  // The Steam app that ships it (docs/spec/recipe.md#steam): PISCO finds it in the person's Steam libraries.
+  steam: Schema.optionalKey(Schema.NullOr(Schema.Struct({ app: Schema.Number, path: Schema.String }))),
 });
 
 export type Input = typeof Input.Type;

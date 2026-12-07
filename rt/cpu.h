@@ -43,6 +43,7 @@ typedef struct Cpu {
   V yh[16];       // AVX: the high 128 bits of ymm0..15 (rt/avx.h)
   u64 mm[8];      // MMX's registers, apart from the x87 ones (the lifter's mmx())
   Flags jf;       // the flags a jump into another lifted function passes, when that function reads them first (the lifter's flags_in)
+  u64 again, again_n, again_f;   // a loop that enters its function again (AGAIN, below): where, its next count, its flags
 #ifdef GUEST_DOS
   u64 sb[6];      // a DOS app (rt/dos/): the base of each segment register's selector (ES CS SS DS FS GS; 0 for a flat one)
   u16 sel[6];     // and the selectors
@@ -58,7 +59,32 @@ typedef struct Landing { void *jb; u64 entry_rsp; u64 resume; struct Landing *pr
 // A freestanding lift can run without libc if none of its functions has a landing pad.
 #define LANDING(body) _Static_assert(0, "lifted landing pads require setjmp.h")
 #endif
+// A helper that takes the function's flags is always inlined. Left to the compiler's judgement, a few thousand calls
+// to add64 and sub64 stayed calls in Stockfish (4,540 in one eighth of it), and one such call in a function is enough
+// for its flags to stop being values the compiler follows: they become bytes in memory, written by every instruction
+// that sets them. Its search function was 27,669 WebAssembly instructions with those calls and 14,723 without.
+#define FI static inline __attribute__((always_inline))
 #define RESUME_FLAGS() ((void)0)   // (a machine whose runtime gives flags back at resume points redefines it)
+// ---- a loop that runs long in one call of its function enters the function again ----
+// A browser's engine compiles a function fast first and well later, and a call under way stays in the fast code: V8
+// never moves a running loop to the better code. A program whose work is a loop in a function called once (a
+// benchmark's main) ran all of it in the fast code. So such a loop counts its rounds, and those of the loops inside
+// it, and at 256 the function calls itself, to go on where the loop is entered: the registers are in the Cpu, and
+// the flags that instruction reads go with them. The call is one the engine's better code can take. Each such call
+// doubles the count before the next, and after 19 of them no more are made: the calls nest, and a loop that never
+// ends must not fill the stack. Which loops count is the lifter's choice (count_loops, rare_funcs): the loops with
+// one way in, of the functions nothing shows are called often; inside one with no call, its loops count with it.
+void rt_again(struct Cpu *c, void (*fn)(struct Cpu *));   // rt/core.c: fn(c), where the compiler cannot make the call the loop again
+#define AGAIN_FIRST 256ll
+#define AGAIN_HEAD() long long again_ = AGAIN_FIRST, again_next_ = AGAIN_FIRST * 2; (void)again_; (void)again_next_
+#define AGAIN_ENTER() ({ u64 at_ = c->again, fl_ = c->again_f; c->again = 0; again_ = (long long)c->again_n; \
+  again_next_ = again_ < (AGAIN_FIRST << 18) ? again_ * 2 : 0x7fffffffffffffffll; __builtin_memcpy(&f, &fl_, sizeof f); at_; })
+#define AGAIN_(t, fn, keep) do { if (__builtin_expect(--again_ <= 0, 0)) { u64 fl_ = 0; \
+  if (keep) __builtin_memcpy(&fl_, &f, sizeof f); c->again_f = fl_; c->again = (t); c->again_n = (u64)again_next_; rt_again(c, fn); return; } } while (0)
+#define AGAIN(t, fn) AGAIN_(t, fn, 0)      // (nothing reads the flags where the loop is entered before it writes them)
+#define AGAIN_F(t, fn) AGAIN_(t, fn, 1)
+#define AGAIN_TICK() ((void)--again_)      // (a round of a loop inside one that counts)
+#define AGAIN_NO(t, fn) ((void)0)          // (a body the lifter cut into parts)
 
 extern volatile u32 rt_last_pc;   // an app lifted with --trace-pc: the guest address of the block last entered
 struct Cpu; void rt_pc(struct Cpu *c, u32 pc);   // --trace-pc: each block calls it (rt_last_pc, a ring of the last blocks, SW_BREAK)
@@ -73,13 +99,30 @@ typedef V __attribute__((aligned(1), may_alias)) Va;
 typedef __UINTPTR_TYPE__ uptr;
 // guest address -> host pointer: wasm32 keeps the low 32 bits, wasm64 all 64
 #define GP(a) ((uptr)(a))
-#define M8(a)  (*(u8a *)GP(a))
-#define M16(a) (*(u16a *)GP(a))
-#define M32(a) (*(u32a *)GP(a))
-#define M64(a) (*(u64a *)GP(a))
-#define MF32(a) (*(f32a *)GP(a))
-#define MF64(a) (*(f64a *)GP(a))
-#define MV(a)  (*(Va *)GP(a))
+// In lifted code (LIFTED_CODE, which the lifter defines), a guest access is an offset from rt_gm_base, a weak symbol
+// nothing defines, so at address 0: the access is the same load or store, but the compiler sees an object of its
+// own, which a `Cpu *__restrict c` cannot point into. So it keeps the guest's registers out of c->r and c->x between
+// calls, past guest stores. Not in the runtime: its code reaches the same bytes through host pointers too (a record
+// from calloc, written with M32), which the compiler would then take for another object. A position-independent
+// module (a side module) would reach the symbol through its GOT: it keeps plain addresses.
+#if defined(__wasm__) && !defined(__PIC__) && defined(LIFTED_CODE)
+extern unsigned char rt_gm_base[] __attribute__((weak));
+#define GM(a) (rt_gm_base + (uptr)(a))
+#else
+#define GM(a) ((unsigned char *)GP(a))
+#endif
+#define M8(a)  (*(u8a *)GM(a))
+#define M16(a) (*(u16a *)GM(a))
+#define M32(a) (*(u32a *)GM(a))
+#define M64(a) (*(u64a *)GM(a))
+#define MF32(a) (*(f32a *)GM(a))
+#define MF64(a) (*(f64a *)GM(a))
+#define MV(a)  (*(Va *)GM(a))
+// A whole vector register copied (movdqa, movups: register to register, from memory, to memory) is written
+// X[5]=VV(X[2]): its two 64-bit lanes, one typed value. A union assigned to a union is a 16-byte memcpy to the
+// compiler, and no value passes through one: a register copied that way stayed in the Cpu's memory, read again by
+// every instruction that used it (Stockfish's evaluation: 242 loads from the Cpu, 164 with this).
+#define VV(x) ((V){.q = (x).q})
 // stores as calls: the same as an assignment here; a machine's image needs to know a write (below)
 #define MW8(a, v)   (M8(a) = (v))
 #define MW16(a, v)  (M16(a) = (v))
@@ -174,7 +217,7 @@ void (*rt_resolve(struct Cpu *c, u64 t))(struct Cpu *);   // the lifted function
 extern u64 mc_rflags;   // RFLAGS but its arithmetic bits (a function keeps those in its Flags): IF, IOPL, AC, ID
 extern int mc_budget;   // polls left before the machine looks at its clock and its interrupts
 void rt_poll(struct Cpu *c, u64 ip);
-static inline u64 flags_get64(const Flags *f) {
+FI u64 flags_get64(const Flags *f) {
   return (u64)f->cf | 2u | (u64)f->pf << 2 | (u64)f->af << 4 | (u64)f->zf << 6 | (u64)f->sf << 7 | (u64)f->df << 10 | (u64)f->of << 11 | (mc_rflags & ~0xDD7ull);
 }
 void flags_set64(struct Cpu *c, Flags *f, u64 v);
@@ -253,47 +296,60 @@ void dos_call_far(struct Cpu *c, u16 sel, u32 off);   // a far call: to the prog
 
 static inline u8 parity(u64 v) { return !__builtin_parity((u8)v); }
 
+// sub<N>(f, a, b, ci) is subz<N> when ci is the constant 0 (sub, cmp, dec, neg) and subc<N> otherwise (sbb). subz
+// writes OF as SF ^ (a < b, signed), the same bit as ((a ^ b) & (a ^ r)) >> MSB: written so, the compiler makes
+// `cmp; jl` one signed compare (SF != OF is a < b), 3 wasm instructions where the other form took 14 to 18. They are
+// two functions because a choice by `ci` inside one is simplified before it is inlined, and then no longer folds.
 #define ARITH(N, U, S, MSB) \
-static inline U add##N(Flags *f, U a, U b, u8 ci) { U r = a + b + ci; f->cf = ci ? r <= a : r < a; \
+FI U add##N(Flags *f, U a, U b, u8 ci) { U r = a + b + ci; f->cf = ci ? r <= a : r < a; \
   f->of = (U)((a ^ r) & (b ^ r)) >> MSB; f->af = ((a ^ b ^ r) >> 4) & 1; f->zf = r == 0; f->sf = r >> MSB; f->pf = parity(r); return r; } \
-static inline U sub##N(Flags *f, U a, U b, u8 ci) { U r = a - b - ci; f->cf = ci ? a <= b : a < b; \
+FI U subc##N(Flags *f, U a, U b, u8 ci) { U r = a - b - ci; f->cf = ci ? a <= b : a < b; \
   f->of = (U)((a ^ b) & (a ^ r)) >> MSB; f->af = ((a ^ b ^ r) >> 4) & 1; f->zf = r == 0; f->sf = r >> MSB; f->pf = parity(r); return r; } \
-static inline U logic##N(Flags *f, U r) { f->cf = 0; f->of = 0; f->af = 0; f->zf = r == 0; f->sf = r >> MSB; f->pf = parity(r); return r; } \
-static inline U inc##N(Flags *f, U a) { u8 cf = f->cf; U r = add##N(f, a, 1, 0); f->cf = cf; return r; } \
-static inline U dec##N(Flags *f, U a) { u8 cf = f->cf; U r = sub##N(f, a, 1, 0); f->cf = cf; return r; } \
-static inline U neg##N(Flags *f, U a) { U r = sub##N(f, 0, a, 0); f->cf = a != 0; return r; } \
-static inline U shl##N(Flags *f, U a, u8 n) { n &= (N == 64 ? 63 : 31); if (!n) return a; \
+FI U subz##N(Flags *f, U a, U b) { U r = a - b; f->cf = a < b; \
+  f->of = (u8)((r >> MSB) ^ ((S)a < (S)b)); f->af = ((a ^ b ^ r) >> 4) & 1; f->zf = r == 0; f->sf = r >> MSB; f->pf = parity(r); return r; } \
+FI U logic##N(Flags *f, U r) { f->cf = 0; f->of = 0; f->af = 0; f->zf = r == 0; f->sf = r >> MSB; f->pf = parity(r); return r; } \
+FI U inc##N(Flags *f, U a) { u8 cf = f->cf; U r = add##N(f, a, 1, 0); f->cf = cf; return r; } \
+FI U dec##N(Flags *f, U a) { u8 cf = f->cf; U r = subz##N(f, a, 1); f->cf = cf; return r; } \
+FI U neg##N(Flags *f, U a) { U r = subz##N(f, 0, a); f->cf = a != 0; return r; } \
+FI U shl##N(Flags *f, U a, u8 n) { n &= (N == 64 ? 63 : 31); if (!n) return a; \
   U r = n > MSB ? 0 : (U)(a << n); f->cf = n > MSB + 1 ? 0 : (a >> (MSB + 1 - n)) & 1; f->of = (r >> MSB) ^ f->cf; \
   f->zf = r == 0; f->sf = r >> MSB; f->pf = parity(r); return r; } \
-static inline U shr##N(Flags *f, U a, u8 n) { n &= (N == 64 ? 63 : 31); if (!n) return a; \
+FI U shr##N(Flags *f, U a, u8 n) { n &= (N == 64 ? 63 : 31); if (!n) return a; \
   U r = n > MSB ? 0 : (U)(a >> n); f->cf = n > MSB + 1 ? 0 : (a >> (n - 1)) & 1; f->of = a >> MSB; \
   f->zf = r == 0; f->sf = r >> MSB; f->pf = parity(r); return r; } \
-static inline U sar##N(Flags *f, U a, u8 n) { n &= (N == 64 ? 63 : 31); if (!n) return a; if (n > MSB) n = MSB + 1; \
+FI U sar##N(Flags *f, U a, u8 n) { n &= (N == 64 ? 63 : 31); if (!n) return a; if (n > MSB) n = MSB + 1; \
   U r = n > MSB ? (U)((S)a < 0 ? -1 : 0) : (U)((S)a >> n); f->cf = n > MSB ? (a >> MSB) & 1 : (a >> (n - 1)) & 1; f->of = 0; \
   f->zf = r == 0; f->sf = r >> MSB; f->pf = parity(r); return r; } \
-static inline U rol##N(Flags *f, U a, u8 n) { n &= MSB; if (!n) return a; U r = (U)(a << n) | (U)(a >> (MSB + 1 - n)); \
+FI U rol##N(Flags *f, U a, u8 n) { n &= MSB; if (!n) return a; U r = (U)(a << n) | (U)(a >> (MSB + 1 - n)); \
   f->cf = r & 1; f->of = (r >> MSB) ^ f->cf; return r; } \
-static inline U ror##N(Flags *f, U a, u8 n) { n &= MSB; if (!n) return a; U r = (U)(a >> n) | (U)(a << (MSB + 1 - n)); \
+FI U ror##N(Flags *f, U a, u8 n) { n &= MSB; if (!n) return a; U r = (U)(a >> n) | (U)(a << (MSB + 1 - n)); \
   f->cf = r >> MSB; f->of = ((r >> MSB) ^ (r >> (MSB - 1))) & 1; return r; }
 ARITH(8, u8, s8, 7) ARITH(16, u16, s16, 15) ARITH(32, u32, s32, 31) ARITH(64, u64, s64, 63)
+#define SUB_(N, f, a, b, ci) (__builtin_constant_p(ci) && (ci) == 0 ? subz##N(f, a, b) : subc##N(f, a, b, ci))
+#define sub8(f, a, b, ci) SUB_(8, f, a, b, ci)
+#define sub16(f, a, b, ci) SUB_(16, f, a, b, ci)
+#define sub32(f, a, b, ci) SUB_(32, f, a, b, ci)
+#define sub64(f, a, b, ci) SUB_(64, f, a, b, ci)
 // rotates through carry: the count is taken modulo the operand's bits plus one (OF as for a count of 1)
 #define ROTC(N, U, MSB) \
-static inline U rcl##N(Flags *f, U a, u8 n) { n &= (N == 64 ? 63 : 31); if (N < 32) n %= N + 1; if (!n) return a; \
+FI U rcl##N(Flags *f, U a, u8 n) { n &= (N == 64 ? 63 : 31); if (N < 32) n %= N + 1; if (!n) return a; \
   for (u8 k = 0; k < n; k++) { u8 top = (a >> MSB) & 1; a = (U)(a << 1) | (U)f->cf; f->cf = top; } f->of = ((a >> MSB) ^ f->cf) & 1; return a; } \
-static inline U rcr##N(Flags *f, U a, u8 n) { n &= (N == 64 ? 63 : 31); if (N < 32) n %= N + 1; if (!n) return a; f->of = ((a >> MSB) ^ f->cf) & 1; \
+FI U rcr##N(Flags *f, U a, u8 n) { n &= (N == 64 ? 63 : 31); if (N < 32) n %= N + 1; if (!n) return a; f->of = ((a >> MSB) ^ f->cf) & 1; \
   for (u8 k = 0; k < n; k++) { u8 low = a & 1; a = (U)(a >> 1) | (U)((U)f->cf << MSB); f->cf = low; } return a; }
 ROTC(8, u8, 7) ROTC(16, u16, 15) ROTC(32, u32, 31) ROTC(64, u64, 63)
 
-#define IMUL(N, U, S, W) static inline U imul##N(Flags *f, U a, U b) { W p = (W)(S)a * (W)(S)b; U r = (U)p; \
+#define IMUL(N, U, S, W) FI U imul##N(Flags *f, U a, U b) { W p = (W)(S)a * (W)(S)b; U r = (U)p; \
   f->cf = f->of = (W)(S)r != p; return r; }
 IMUL(16, u16, s16, s32) IMUL(32, u32, s32, s64)
-// 64x64 -> high 64 without compiler-rt's 128-bit helpers
+// 64x64 -> high 64 without compiler-rt's 128-bit helpers. The carries are comparisons: written as sums of the 32-bit
+// halves, clang 23 sees a 128-bit multiply in it and calls __multi3, with its result in memory.
 static inline u64 mulhu64(u64 a, u64 b) { u64 al = (u32)a, ah = a >> 32, bl = (u32)b, bh = b >> 32;
-  u64 t = al * bl; u64 m1 = ah * bl + (t >> 32); u64 m2 = al * bh + (u32)m1; return ah * bh + (m1 >> 32) + (m2 >> 32); }
+  u64 lo = al * bl, m = ah * bl, n = al * bh, mid = m + n, c1 = mid < m, mid2 = mid + (lo >> 32), c2 = mid2 < mid;
+  return ah * bh + (mid2 >> 32) + ((c1 + c2) << 32); }
 static inline u64 mulhs64(u64 a, u64 b) { return mulhu64(a, b) - ((s64)a < 0 ? b : 0) - ((s64)b < 0 ? a : 0); }
-static inline u64 imul64(Flags *f, u64 a, u64 b) { u64 r = a * b; f->cf = f->of = mulhs64(a, b) != (u64)((s64)r >> 63); return r; }
-static inline void mul64x(Cpu *c, Flags *f, u64 b) { u64 a = c->r[0]; c->r[0] = a * b; c->r[2] = mulhu64(a, b); f->cf = f->of = c->r[2] != 0; }
-static inline void imul64x(Cpu *c, Flags *f, u64 b) { u64 a = c->r[0]; c->r[0] = a * b; c->r[2] = mulhs64(a, b); f->cf = f->of = c->r[2] != (u64)((s64)c->r[0] >> 63); }
+FI u64 imul64(Flags *f, u64 a, u64 b) { u64 r = a * b; f->cf = f->of = mulhs64(a, b) != (u64)((s64)r >> 63); return r; }
+FI void mul64x(Cpu *c, Flags *f, u64 b) { u64 a = c->r[0]; c->r[0] = a * b; c->r[2] = mulhu64(a, b); f->cf = f->of = c->r[2] != 0; }
+FI void imul64x(Cpu *c, Flags *f, u64 b) { u64 a = c->r[0]; c->r[0] = a * b; c->r[2] = mulhs64(a, b); f->cf = f->of = c->r[2] != (u64)((s64)c->r[0] >> 63); }
 static inline void div64x(Cpu *c, u64 d, u64 ip) { u64 hi = c->r[2], lo = c->r[0]; if (!d || hi >= d) rt_trap(ip);
   if (!hi) { c->r[0] = lo / d; c->r[2] = lo % d; return; }
   u64 q = 0, r = hi; for (int i = 63; i >= 0; i--) { u8 top = r >> 63; r = (r << 1) | ((lo >> i) & 1); if (top || r >= d) { r -= d; q |= 1ull << i; } }
@@ -321,9 +377,9 @@ UNPACK(punpckhbw, b, 16, 8) UNPACK(punpckhwd, w, 8, 4) UNPACK(punpckhdq, d, 4, 2
 static inline u32 pmovmskb_scalar(V a) { u32 m = 0; for (int i = 0; i < 16; i++) m |= (u32)(a.b[i] >> 7) << i; return m; } // (replaced below)
 static inline V pmuludq_scalar(V a, V b) { V r; r.q = (typeof(r.q)){(u64)a.d[0] * b.d[0], (u64)a.d[2] * b.d[2]}; return r; }
 static inline V packuswb_scalar(V a, V b) { V r; for (int i = 0; i < 8; i++) { s16 x = a.sw[i], y = b.sw[i]; r.b[i] = x < 0 ? 0 : x > 255 ? 255 : x; r.b[8 + i] = y < 0 ? 0 : y > 255 ? 255 : y; } return r; } // (replaced below)
-static inline void fcmp(Flags *f, double a, double b) { f->of = f->sf = f->af = 0;
+FI void fcmp(Flags *f, double a, double b) { f->of = f->sf = f->af = 0;
   if (a != a || b != b) { f->zf = f->pf = f->cf = 1; } else { f->zf = a == b; f->pf = 0; f->cf = a < b; } }
-static inline void fcmpx(Flags *f, fpx a, fpx b) { f->of = f->sf = f->af = 0;   // the x87's own compare (fcomi), at its registers' precision
+FI void fcmpx(Flags *f, fpx a, fpx b) { f->of = f->sf = f->af = 0;   // the x87's own compare (fcomi), at its registers' precision
   if (a != a || b != b) { f->zf = f->pf = f->cf = 1; } else { f->zf = a == b; f->pf = 0; f->cf = a < b; } }
 static inline u8 fpred(u8 p, double a, double b) { switch (p & 7) { case 0: return a == b; case 1: return a < b; case 2: return a <= b;
   case 3: return a != a || b != b; case 4: return !(a == b); case 5: return !(a < b); case 6: return !(a <= b); default: return a == a && b == b; } }
@@ -353,10 +409,10 @@ extern u32 rt_x16_locks[64];
 u64 rt_random64(void);
 
 // ---- bit scans: the virtual CPU has no BMI1 / LZCNT, so tzcnt runs as bsf and lzcnt as bsr, as on such CPUs ----
-#define BSF(N) static inline u64 bsf##N(Flags *f, u64 dst, u64 src) { src &= (N == 64 ? ~0ull : (1ull << N) - 1); f->zf = src == 0; return src ? (u64)__builtin_ctzll(src) : dst; } \
-               static inline u64 bsr##N(Flags *f, u64 dst, u64 src) { src &= (N == 64 ? ~0ull : (1ull << N) - 1); f->zf = src == 0; return src ? (u64)(63 - __builtin_clzll(src)) : dst; }
+#define BSF(N) FI u64 bsf##N(Flags *f, u64 dst, u64 src) { src &= (N == 64 ? ~0ull : (1ull << N) - 1); f->zf = src == 0; return src ? (u64)__builtin_ctzll(src) : dst; } \
+               FI u64 bsr##N(Flags *f, u64 dst, u64 src) { src &= (N == 64 ? ~0ull : (1ull << N) - 1); f->zf = src == 0; return src ? (u64)(63 - __builtin_clzll(src)) : dst; }
 BSF(16) BSF(32) BSF(64)
-static inline u64 popcnt(Flags *f, u64 v) { f->cf = f->of = f->sf = f->af = f->pf = 0; f->zf = v == 0; return (u64)__builtin_popcountll(v); }
+FI u64 popcnt(Flags *f, u64 v) { f->cf = f->of = f->sf = f->af = f->pf = 0; f->zf = v == 0; return (u64)__builtin_popcountll(v); }
 
 // ---- x87 (fpx: a register's type, above) ----
 #ifdef GUEST_LINUX
@@ -485,10 +541,10 @@ static inline s64 fist(Cpu *c, fpx v, int bits) {
 // ---- 32-bit code: EFLAGS as a whole, string operations with a direction, the rest of x87 ----
 // pushfd / popfd. The arithmetic flags and DF are the function's; AC and ID round-trip through the CPU state
 // (programs toggle them to tell a 486 from a 386 and to see whether CPUID exists).
-static inline u32 eflags_get(Cpu *c, const Flags *f) {
+FI u32 eflags_get(Cpu *c, const Flags *f) {
   return (u32)f->cf | 2u | (u32)f->pf << 2 | (u32)f->af << 4 | (u32)f->zf << 6 | (u32)f->sf << 7 | 0x200u | (u32)f->df << 10 | (u32)f->of << 11 | (c->eflags & 0x240000u);
 }
-static inline void eflags_set(Cpu *c, Flags *f, u32 v) {
+FI void eflags_set(Cpu *c, Flags *f, u32 v) {
   f->cf = v & 1; f->pf = (v >> 2) & 1; f->af = (v >> 4) & 1; f->zf = (v >> 6) & 1; f->sf = (v >> 7) & 1; f->df = (v >> 10) & 1; f->of = (v >> 11) & 1;
   c->eflags = v & 0x240000u;
 }
@@ -603,16 +659,18 @@ W2(paddsb, wasm_i8x16_add_sat) W2(psubsb, wasm_i8x16_sub_sat) W2(paddsw, wasm_i1
 W2(paddusb, wasm_u8x16_add_sat) W2(psubusb, wasm_u8x16_sub_sat) W2(paddusw, wasm_u16x8_add_sat) W2(psubusw, wasm_u16x8_sub_sat)
 W2(pavgb, wasm_u8x16_avgr) W2(pavgw, wasm_u16x8_avgr) W2(pmulld, wasm_i32x4_mul)
 W2(pcmpeqq, wasm_i64x2_eq) W2(pcmpgtq, wasm_i64x2_gt)
+// the high halves of the 16-bit products: the odd 16-bit lanes of the two widening multiplies (3 operations; shifting
+// each product down and narrowing was 5)
 static inline V pmulhw(V a, V b) { v128_t x = TOV(a), y = TOV(b);
-  return FROMV(wasm_i16x8_narrow_i32x4(wasm_i32x4_shr(wasm_i32x4_extmul_low_i16x8(x, y), 16), wasm_i32x4_shr(wasm_i32x4_extmul_high_i16x8(x, y), 16))); }
+  return FROMV(wasm_i16x8_shuffle(wasm_i32x4_extmul_low_i16x8(x, y), wasm_i32x4_extmul_high_i16x8(x, y), 1, 3, 5, 7, 9, 11, 13, 15)); }
 static inline V pmulhuw(V a, V b) { v128_t x = TOV(a), y = TOV(b);
-  return FROMV(wasm_u16x8_narrow_i32x4(wasm_u32x4_shr(wasm_u32x4_extmul_low_u16x8(x, y), 16), wasm_u32x4_shr(wasm_u32x4_extmul_high_u16x8(x, y), 16))); }
-// u8 x s8, pairs summed with signed saturation
+  return FROMV(wasm_i16x8_shuffle(wasm_u32x4_extmul_low_u16x8(x, y), wasm_u32x4_extmul_high_u16x8(x, y), 1, 3, 5, 7, 9, 11, 13, 15)); }
+// u8 x s8, pairs summed with signed saturation: each 16-bit lane's even and odd bytes apart by shifts and a mask (no
+// shuffles), each product within 16 bits (255 x -128 at most)
 static inline V pmaddubsw(V a, V b) { v128_t x = TOV(a), y = TOV(b);
-  v128_t lo = wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(x), wasm_i16x8_extend_low_i8x16(y));
-  v128_t hi = wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(x), wasm_i16x8_extend_high_i8x16(y));
-  v128_t even = wasm_i16x8_shuffle(lo, hi, 0, 2, 4, 6, 8, 10, 12, 14), odd = wasm_i16x8_shuffle(lo, hi, 1, 3, 5, 7, 9, 11, 13, 15);
-  return FROMV(wasm_i16x8_add_sat(even, odd)); }
+  v128_t xe = wasm_v128_and(x, wasm_i16x8_splat(0xff)), xo = wasm_u16x8_shr(x, 8);
+  v128_t ye = wasm_i16x8_shr(wasm_i16x8_shl(y, 8), 8), yo = wasm_i16x8_shr(y, 8);
+  return FROMV(wasm_i16x8_add_sat(wasm_i16x8_mul(xe, ye), wasm_i16x8_mul(xo, yo))); }
 static inline V psadbw(V a, V b) { v128_t x = TOV(a), y = TOV(b);
   v128_t d = wasm_v128_or(wasm_u8x16_sub_sat(x, y), wasm_u8x16_sub_sat(y, x));
   v128_t s = wasm_u32x4_extadd_pairwise_u16x8(wasm_u16x8_extadd_pairwise_u8x16(d));
@@ -729,7 +787,7 @@ static inline V pcmpstrm(u32 r, u8 imm) {
   for (int j = 0; j < (imm & 1 ? 8 : 16); j++) if (r >> j & 1) { if (imm & 1) m.w[j] = 0xFFFF; else m.b[j] = 0xFF; }
   return m;
 }
-static inline void ptest(Flags *f, V a, V b) { f->zf = ((a.q[0] & b.q[0]) | (a.q[1] & b.q[1])) == 0; f->cf = ((~a.q[0] & b.q[0]) | (~a.q[1] & b.q[1])) == 0; f->of = f->sf = f->af = f->pf = 0; }
+FI void ptest(Flags *f, V a, V b) { f->zf = ((a.q[0] & b.q[0]) | (a.q[1] & b.q[1])) == 0; f->cf = ((~a.q[0] & b.q[0]) | (~a.q[1] & b.q[1])) == 0; f->of = f->sf = f->af = f->pf = 0; }
 static inline s32 cvt_f2i32(double v) { return (v >= -2147483648.0 && v < 2147483648.0) ? (s32)v : (s32)0x80000000; }
 static inline s64 cvt_f2i64(double v) { return (v >= -9223372036854775808.0 && v < 9223372036854775808.0) ? (s64)v : (s64)0x8000000000000000ull; }
 #include "avx.h"
