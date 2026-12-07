@@ -74,7 +74,10 @@ ffmpeg -f rawvideo -pix_fmt rgba -s 1920x1080 -r 60 -i frames.rgba -i audio.wav 
   PS5's loader passes them. libkernel's direct memory is guest memory; `scePthreadCreate` makes a runtime thread
   with its own Cpu and stack; `sysctlbyname` describes the virtual machine (`hw.model` "PISCO WEBASSEMBLY - LIFTED
   X86-64"). libSceVideoOut: the registered frame buffers are linear RGBA8, and a flip sends the buffer to the GPU
-  back end as a texture and presents it. libScePad reads the page's input block (keys and the first gamepad).
+  back end as a texture and presents it. `sceVideoOutWaitVblank` waits for the next vertical blank of a 60 Hz
+  clock, as the console does: a frame that took 10 ms is shown at 60 a second, one that took 20 ms at 30.
+  `scePthreadYield` is the host's shortest sleep, since neither Node nor a browser has a yield (see
+  [Speed](#speed)). libScePad reads the page's input block (keys and the first gamepad).
   libSceAudioOut's ports are sources of the mixer, which the page plays through an AudioWorklet.
 - **Headless Chrome**: `tools/run-chrome.mjs` now passes `--use-vulkan=swiftshader`. Without it, this machine's
   Chrome 156 could not create the canvas's swap chain texture at 1920x1080, and the WebGPU device was lost on the
@@ -88,10 +91,56 @@ ffmpeg -f rawvideo -pix_fmt rgba -s 1920x1080 -r 60 -i frames.rgba -i audio.wav 
 | Pictures | the three scenes, read back from WebGPU, match the project's own screenshots |
 | Input | the keyboard switches scenes and moves the camera (Chrome, `KEYS=`) |
 | Sound | the music plays (a capture's audio is not silent: mean -14 dB) |
-| Speed | about 20–35 frames a second in Node on 8 cores at 480x270 (the demo lowers its resolution to keep up); 60 on a PS5 |
+| Speed | about 53 frames a second in Node on two cores, at the resolution the demo picks to keep its 13 ms budget (see [Speed](#speed)); 60 on a PS5 |
 
 Not done: only the system functions this demo calls (38 NIDs) are there, and an import without a name traps
 when called; no GPU (AGC) app runs — this one draws on the CPU; `kern.proc.pathname` is not answered (the demo prints `path=-`).
+
+## Speed
+
+Measured in Node 24 on two cores of a 2.9 GHz Xeon (four logical CPUs), for the demo's ten rendering threads and
+its music thread. "Before" is the commit before these three changes.
+
+| | Before | Now |
+|---|---|---|
+| Metal Blobs, dynamic resolution (as a page starts it) | 12.6 fps at 160x90 | 53.2 fps at 185x104 |
+| Neon Tunnel, dynamic resolution | 15.9 fps at 160x90 | 53.1 fps at 555x312 |
+| Prism Observatory, dynamic resolution | 15.3 fps at 162x91 | 53.0 fps at 590x332 |
+| The smoke test's 180 frames (fixed 480x270), whole run | 20–24 s | 6.6–7.0 s |
+| Its three scenes, by the demo's counter | 10, 10, 11–13 fps | 15–18, 54–55, 55–58 fps |
+| The smoke test in headless Chrome (SwiftShader drawing on the same two cores), one run each | 36 s | 15 s |
+
+The demo's counter shows no less than 10 (it takes a frame for 0.1 s at most), so the first "before" figures of the
+fixed-resolution rows flatter it: unpaced, Metal Blobs took 125 ms a frame there. 160x90 is the lowest resolution
+the demo goes to.
+
+What changed:
+
+- **`sceVideoOutWaitVblank` waited a whole 16.7 ms after the frame's work**, whatever the work had taken: 10 ms of
+  work made a 26.7 ms frame. It now waits for the next vertical blank of a 60 Hz clock, as the console does.
+- **A yield did nothing.** WASI's `sched_yield` returns at once in Node and in a browser, and the demo's threads wait
+  for each other in loops of yields: nine workers for the next job, the main thread for their last rows. With fewer
+  free cores than threads, the waiting loops took the processors the working threads needed (a profile of the run
+  before: over half of every worker's time in its waiting loop). `scePthreadYield` is now the host's shortest sleep
+  (50 µs asked for, about 0.1 ms in Node on Linux; a worker picks a job up that much later at worst).
+- **The lifter's valves broke the loops they were in.** A valve lets a long-running loop reach V8's optimizing
+  compiler by calling its function again, entered at the loop. Entered at the jump back's target, a loop the
+  compiler had turned round or put inside another got a second way in, which LLVM does little with: the demo's
+  upscale to 1920x1080, a loop over a row's pixels, was 492 WebAssembly instructions a pixel with 40 loads and
+  stores of the guest's registers and a dispatch. Valves are now where a loop is entered anyway, and it is 260 with
+  none (`crates/lifter/src/main.rs`, "Valves"). This is for every lifted app, not the PS5's alone.
+
+What is left:
+
+- **The flip's copy.** A flip copies the 8.3 MB frame into the GPU ring, 1.6 ms here. The demo aims at 13 ms of
+  rendering, so with the copy about a fifth of the frames miss their vertical blank, which is why the table says 53
+  and not 60. A record that names the frame buffer instead of holding its bytes would save it.
+- **Metal Blobs.** Its three marching loops (five square roots and some 25 multiply-adds on four rays a turn, 1.4
+  million turns a frame at 480x270) are what V8 makes of 128-bit float code. A build that kept the guest's sixteen
+  XMM registers in locals through those loops was no faster (the host has sixteen too, so V8 probably spills them
+  either way). A fused multiply-add is still a multiply and an add.
+- **A host with a coarse timer.** The yield was measured on Linux only. Where the host's shortest sleep is a
+  millisecond or more (Windows, by default), a yield that sleeps may cost more than it saves.
 
 ## Licensing
 

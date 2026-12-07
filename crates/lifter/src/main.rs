@@ -2536,6 +2536,8 @@ impl Emit<'_> {
         let mut prev_next = 0;
         let valves_ok = f.alts.is_empty() && f.pads.is_empty() && !self.img.dos && !self.img.machine && valves_on();
         let mut valves: BTreeSet<u64> = BTreeSet::new();
+        // (a Linux app's resume switch has its return addresses already: no second case for one)
+        let sites = if valves_ok { valve_sites(f, entry, |h| (f.leaders.contains(&h) || joins.contains(&h)) && !flags_live_at(&f.insns, h) && !(self.img.elf && f.rets.contains(&h))) } else { ValveSites::default() };
         for (&ip, i) in &f.insns {
             // a gap in the decoded code: the block before it must not run into this one
             if prev_next != 0 && prev_next != ip {
@@ -2543,6 +2545,8 @@ impl Emit<'_> {
             }
             if f.leaders.contains(&ip) || joins.contains(&ip) {
                 self.lazy = None;   // (flags from elsewhere arrive at a label)
+                // a loop's head that the loop's own code runs into: a valve on that way in, before the label
+                if prev_next == ip { if let Some(&exit) = sites.falls.get(&ip) { writeln!(s, "{}", valve_mark(ip, exit)).unwrap(); valves.extend(exit.then_some(ip)); } }
                 writeln!(s, "L_{ip:x}:;").unwrap();
                 if self.trace_pc { writeln!(s, "rt_pc(c,0x{ip:x}u);").unwrap(); }
             }
@@ -2582,13 +2586,11 @@ impl Emit<'_> {
                 let t = i.near_branch_target();
                 body = body.replace(&format!("goto L_{t:x};"), &format!("{{DOS_POLL();goto L_{t:x};}}"));
             }
-            // a loop's jump back: a valve (VALVE_SPIN), where the flags are not live at the loop's head
-            if valves_ok && matches!(i.flow_control(), FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch) && is_near(i) && i.near_branch_target() <= ip {
-                let t = i.near_branch_target();
-                // (a Linux app's resume switch has its return addresses already: no second case for one)
-                if body.contains(&format!("goto L_{t:x};")) && !flags_live_at(&f.insns, t) && !(self.img.elf && f.rets.contains(&t)) {
-                    body = body.replace(&format!("goto L_{t:x};"), &format!("{{{VALVE_MARK}{t:x}*/goto L_{t:x};}}"));
-                    valves.insert(t);
+            // a loop's jump to its head from inside the loop: a valve (VALVE_SPIN)
+            if let Some(&(t, exit)) = sites.jumps.get(&ip) {
+                if body.contains(&format!("goto L_{t:x};")) {
+                    body = body.replace(&format!("goto L_{t:x};"), &format!("{{{}goto L_{t:x};}}", valve_mark(t, exit)));
+                    valves.extend(exit.then_some(t));
                 }
             }
             if self.img.machine && !body.is_empty() {
@@ -2636,16 +2638,69 @@ impl Emit<'_> {
 // (Liftoff) and, once it has run long enough, again with its optimizing one (TurboFan); but only a later call of the
 // function runs the optimized code (wasm has no on-stack replacement). A function called once that loops for the
 // rest of the run (a benchmark's loop, a program's main loop) would stay in baseline code, about half as fast. So a
-// loop's jump back counts down a local (spin_) and, after about a million, calls the function again (c->resume: its
+// loop counts its turns down in a local (spin_) and, after about a million, calls the function again (c->resume: the
 // loop's head), returning when that call returns: the new call is the optimized code when V8 has it. Each function
 // does it at most 8 times in a run (vn_), so its stack grows by at most 8 frames. LIFTER_VALVES=0: none.
 // The call is followed by an empty asm statement so that it is not a tail call: LLVM turns a function's tail call of
 // itself into a jump back to its start, and the valve then never left the baseline code (bench64n: 0.83 s, 0.70 s with it).
+//
+// Where the valves are decides what LLVM makes of the loop (the PS5 raymarching demo's upscale, a loop over a row's
+// pixels with a loop over its panels inside: 492 WebAssembly instructions a pixel with 40 loads and stores of the
+// guest's registers and a dispatch, 241 with none of them now):
+// - The function is entered again only where the loop is entered anyway: its head. For `do {} while` that is the
+//   jump back's target; for a loop the compiler turned round (`jmp test; body: ...; test: ...; jcc body`) it is the
+//   one instruction a jump from outside lands on. Any other way in is a second way into the loop, and LLVM does little
+//   with a loop that has two: no register stays in a local across it, and WebAssembly, which has no such loops,
+//   gets a dispatch at every turn.
+// - The valve is on the ways from inside the loop to its head (a jump, or the instruction before the head), not at
+//   the head: an exit there would come before everything the loop stores, and LLVM keeps a register in a local across
+//   a loop only when a store to it is certain to run.
+// - A loop inside another has no valve (its head is not a way into the outer loop): it only counts, and the outer
+//   loop's valve opens at its next turn.
+// Which loop is inside which is read from the addresses (a loop is the instructions from its jump back's target to
+// its last jump back, as compilers lay loops out); where that is wrong the jumps are still right, only slower.
 const VALVE_HEAD: &str = "/*VALVE_HEAD*/";
 const VALVE_SPIN: &str = "/*VALVE_SPIN*/";
 const VALVE_CASES: &str = "/*VALVE_CASES*/";
 const VALVE_MARK: &str = "/*VALVE:";
+const VALVE_COUNT: &str = "/*VALVE_COUNT*/";
 fn valves_on() -> bool { std::env::var("LIFTER_VALVES").map_or(true, |v| v != "0") }
+fn valve_mark(head: u64, exit: bool) -> String { if exit { format!("{VALVE_MARK}{head:x}*/") } else { VALVE_COUNT.to_string() } }
+/// Where a function's valves go. `jumps`: a jump's address -> the loop head it jumps to from inside the loop;
+/// `falls`: a loop head the instruction before it, in the loop, runs into. With each, whether the valve there opens
+/// (the function is entered again at the head) or only counts (a loop inside another; a head `can_enter` refuses)
+#[derive(Default)]
+struct ValveSites { jumps: BTreeMap<u64, (u64, bool)>, falls: BTreeMap<u64, bool> }
+fn valve_sites(f: &Func, entry: u64, can_enter: impl Fn(u64) -> bool) -> ValveSites {
+    let jumps: Vec<(u64, u64)> = f.insns.iter().filter(|(_, i)| matches!(i.flow_control(), FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch) && is_near(i))
+        .map(|(&ip, i)| (ip, i.near_branch_target())).filter(|(_, to)| f.insns.contains_key(to)).collect();
+    // the loops: a jump back's target -> the last jump back to it
+    let mut loops: BTreeMap<u64, u64> = BTreeMap::new();
+    for &(from, to) in jumps.iter().filter(|(from, to)| to <= from) { let end = loops.entry(to).or_insert(from); *end = (*end).max(from); }
+    let runs_into = |a: u64| f.insns.range(..a).next_back().filter(|(_, p)| p.next_ip() == a
+        && matches!(p.flow_control(), FlowControl::Next | FlowControl::Call | FlowControl::IndirectCall | FlowControl::ConditionalBranch)).map(|(&ip, _)| ip);
+    // (head, first instruction, last jump back): the head is the one way in from outside, the first instruction when there are several
+    let spans: Vec<(u64, u64, u64)> = loops.iter().map(|(&first, &last)| {
+        let mut ways_in: BTreeSet<u64> = jumps.iter().filter(|&&(from, to)| (from < first || from > last) && to >= first && to <= last).map(|&(_, to)| to).collect();
+        if runs_into(first).is_some() || entry == first { ways_in.insert(first); }
+        (if ways_in.len() == 1 { *ways_in.iter().next().unwrap() } else { first }, first, last)
+    }).collect();
+    let mut sites = ValveSites::default();
+    for &(head, first, last) in &spans {
+        // (a loop around this one with the same head is entered there too)
+        let inside = spans.iter().any(|x| x.0 != head && x.1 <= first && last <= x.2);
+        let exit = !inside && can_enter(head);
+        for &(from, _) in jumps.iter().filter(|&&(from, to)| to == head && from >= first && from <= last) {
+            let e = sites.jumps.entry(from).or_insert((head, exit)); e.1 &= exit;
+        }
+        if runs_into(head).is_some_and(|p| p >= first && p <= last) { let e = sites.falls.entry(head).or_insert(exit); *e &= exit; }
+    }
+    // a head two loops share opens for both or for neither
+    let closed: BTreeSet<u64> = sites.jumps.values().filter(|x| !x.1).map(|x| x.0).chain(sites.falls.iter().filter(|x| !*x.1).map(|x| *x.0)).collect();
+    for x in sites.jumps.values_mut() { x.1 &= !closed.contains(&x.0); }
+    for (h, x) in sites.falls.iter_mut() { *x &= !closed.contains(h); }
+    sites
+}
 /// A function's C with its valves written in (or taken out: an empty `valves`)
 fn valve_text(s: &str, entry: u64, valves: &BTreeSet<u64>) -> String {
     let mut out = String::with_capacity(s.len() + 256);
@@ -2656,11 +2711,12 @@ fn valve_text(s: &str, entry: u64, valves: &BTreeSet<u64>) -> String {
         let end = after.find("*/").expect("a valve's mark");
         let t = &after[..end];
         if !valves.is_empty() {
-            write!(out, "if(__builtin_expect(!--spin_,0)&&vn_<8){{vn_++;spin_=1u<<20;c->resume=0x{t}ull;f_{entry:x}(c);__asm__ volatile(\"\");return;}}").unwrap();
+            write!(out, "if(__builtin_expect((s32)--spin_<=0,0)){{if(vn_<8){{vn_++;c->resume=0x{t}ull;f_{entry:x}(c);__asm__ volatile(\"\");return;}}spin_=1u<<30;}}").unwrap();
         }
         rest = &after[end + 2..];
     }
     out.push_str(rest);
+    let out = out.replace(VALVE_COUNT, if valves.is_empty() { "" } else { "spin_--;" });
     let spin = if valves.is_empty() { String::new() } else { "u32 spin_=1u<<20;static u8 vn_;".to_string() };
     let cases: String = valves.iter().map(|t| format!("case 0x{t:x}ull:goto L_{t:x};")).collect();
     let head = if valves.is_empty() { String::new() } else { format!("{spin}if(__builtin_expect(c->resume!=0,0)){{u64 at=c->resume;c->resume=0;switch(at){{{cases}}}rt_unimpl(at);}}") };
