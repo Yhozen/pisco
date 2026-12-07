@@ -284,6 +284,8 @@ Each Android library is lifted when the machine first meets its code (`web/lift.
   tools/run-chrome.mjs gets no profile back).
   With everything whole and the disk with the app's data emptied: the login screen at 44 s, its username field
   tapped (`TAPS` in tools/run-chrome.mjs) and typed into; 200 s with no gap.
+  A stream chosen from the app's menu (`PRESS` Escape, its Back, then `TAPS`): an H.264 stream's picture from
+  WebCodecs, 333 frames rendered every 10 s and 0 dropped, with its sound.
 
 ## Limits
 
@@ -304,4 +306,4 @@ Each Android library is lifted when the machine first meets its code (`web/lift.
 | AR3 | the app's login screen on the machine, in Node, against the oracle's: the same but for the text cursor's 20 pixels (it blinks). Typed into, its login request answered by the service: the same pixels as the oracle's answer | done |
 | AR4 | the login screen in the page, typed into; only the code that runs lifted | done for the screen: the login screen in the page from the exported tree (the disk with the app's data emptied), its username field tapped and typed into. Only what runs (344 MB) was enough in Node, not in the page, whose runs take paths no training run took: the modules are nearly all whole, 1,442 MB |
 | AR5 | signed in: the network in the page, the screen after the login | on the machine in Node: signed in, the screens after the login. In the page: signed in through the relay of the computer serving it, a channel chosen and its sound playing (its list not seen: the app goes back to what it played last) |
-| AR6 | its media plays: MediaCodec on WebCodecs, AudioTrack | on the machine in Node, with ART's compiled code: a live HEVC 1080p channel decoded by the host and drawn under the app's window, about 31 new frames a second on the screen, its AAC sound decoded by the host and played in step, the player's clock at real time with none dropped, 10 minutes without a restart. The page: the sound (AAC on WebCodecs) in step with the player's clock; no picture in headless Chrome on Linux, which has no HEVC decoder |
+| AR6 | its media plays: MediaCodec on WebCodecs, AudioTrack | on the machine in Node, with ART's compiled code: a live HEVC 1080p channel decoded by the host and drawn under the app's window, about 31 new frames a second on the screen, its AAC sound decoded by the host and played in step, the player's clock at real time with none dropped, 10 minutes without a restart. The page: a live H.264 stream, chosen from the app's menu (Back, then taps), its picture decoded by WebCodecs and drawn under the app's windows, about 33 new frames a second with none dropped, and its sound; HEVC streams play only their sound in a browser with no HEVC decoder (headless Chrome on Linux), the picture where WebCodecs decodes HEVC (Chrome on macOS and Windows: not checked yet) |
