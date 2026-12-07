@@ -15,8 +15,9 @@ const timings: Record<string, number | string> = { "script start (since navigati
 (window as any).__timings = timings;
 const MEM = 256;
 const CMDLINE = "console=hvc0 rdinit=/init";
-// /dev/fb0: three 320x200 slots side by side (doom3), and a row under them for each copy's frame counter.
-const DISPLAY = { width: 960, height: 208 };
+// /dev/fb0: four 320x200 slots side by side (doom3), and a row under them for each copy's frame counter.
+const DISPLAY = { width: 1280, height: 208 };
+const SLOTS = ["x86_64", "aarch64", "riscv64", "x86_64-aot"];
 const ISAS = ["x86_64", "aarch64", "riscv64"] as const;
 const ENGINE: Record<string, string> = { x86_64: "kwemu x86-64 + JIT", aarch64: "kwemu A64 + JIT", riscv64: "kwemu RV64 + JIT", "x86_64-aot": "pisco AOT wasm, via kwwasi" };
 
@@ -183,7 +184,7 @@ const fpsEls = [...document.querySelectorAll<HTMLElement>(".slot .fps")];
 for (const [i, c] of slots.entries()) {
 	c.fillStyle = "#111"; c.fillRect(0, 0, 320, 200);
 	c.fillStyle = "#8b949e"; c.font = "13px system-ui, sans-serif"; c.textAlign = "center";
-	c.fillText(`${["x86-64", "AArch64", "RISC-V 64"][i]} build of doomgeneric`, 160, 92);
+	c.fillText(`${["x86-64", "AArch64", "RISC-V 64", "x86-64 → wasm (pisco)"][i]} build of doomgeneric`, 160, 92);
 	c.fillText("press “Doom ×3 ISAs”", 160, 112);
 }
 let wadMounted: Promise<void> | undefined;
@@ -196,14 +197,14 @@ function mountWad() {
 	})());
 }
 let painting = false;
-const counters = [0, 0, 0], lastCount = [-1, -1, -1];
+const counters = SLOTS.map(() => 0), lastCount = SLOTS.map(() => -1);
 let lastT = 0;
 function paint() {
 	if (!painting) return;
 	requestAnimationFrame(paint);
 	const f = vm?.frame();
-	if (!f || f.width < 960 || f.height < 201) return;
-	for (let i = 0; i < 3; i++) {
+	if (!f || f.width < 320 * SLOTS.length || f.height < 201) return;
+	for (let i = 0; i < SLOTS.length; i++) {
 		const img = new ImageData(320, 200);
 		for (let y = 0; y < 200; y++) img.data.set(f.data.subarray((y * f.width + i * 320) * 4, (y * f.width + i * 320 + 320) * 4), y * 1280);
 		slots[i].putImageData(img, 0, 0);
@@ -212,11 +213,11 @@ function paint() {
 	}
 	const now = performance.now();
 	if (now - lastT >= 1000) {
-		for (let i = 0; i < 3; i++) {
+		for (let i = 0; i < SLOTS.length; i++) {
 			if (lastCount[i] >= 0 && counters[i] >= lastCount[i]) {
 				const fps = ((counters[i] - lastCount[i]) * 1000) / (now - lastT);
 				fpsEls[i].textContent = counters[i] ? `${fps.toFixed(0)} fps` : "–";
-				(timings as any)[`doom fps ${ISAS[i]}`] = Number(fps.toFixed(1));
+				(timings as any)[`doom fps ${SLOTS[i]}`] = Number(fps.toFixed(1));
 			}
 			lastCount[i] = counters[i];
 		}
@@ -229,9 +230,9 @@ function startPaint() {
 }
 const doomBody = document.querySelector("#doomtab tbody")!;
 function doomRows(out: string, how: string) {
-	for (const m of out.matchAll(/(x86_64|aarch64|riscv64): timed (\d+) gametics in (\d+) realtics \(([\d.]+) fps\)/g)) {
+	for (const m of out.matchAll(/(x86_64-aot|x86_64|aarch64|riscv64): timed (\d+) gametics in (\d+) realtics \(([\d.]+) fps\)/g)) {
 		const tr = document.createElement("tr");
-		tr.innerHTML = `<td class="${m[1]}">${m[1]} ${how}</td><td>${Number(m[4]).toFixed(1)}</td>`;
+		tr.innerHTML = `<td class="${m[1].replace("x86_64-aot", "aot")}">${m[1]} ${how}</td><td>${Number(m[4]).toFixed(1)}</td>`;
 		doomBody.appendChild(tr);
 		timings[`doom timedemo ${m[1]} ${how} fps`] = Number(m[4]);
 	}
@@ -243,7 +244,7 @@ async function doom(seconds = 0) {
 	await mountWad();
 	if (doomRunning) { await type("kill %1; wait", true); doomRunning = false; }
 	startPaint();
-	await narrate("Doom, built from the same C source for x86-64, AArch64 and RISC-V 64: three processes, one kernel");
+	await narrate("Doom from one C source: x86-64, AArch64, RISC-V 64 emulated, and x86-64 lifted to wasm by pisco; one kernel");
 	await type("doom3 &");
 	doomRunning = true;
 	if (seconds) { await sleep(seconds * 1000); await type("kill %1; wait"); doomRunning = false; }
@@ -255,8 +256,8 @@ async function race() {
 	await mountWad();
 	if (doomRunning) { await type("kill %1; wait", true); doomRunning = false; }
 	startPaint();
-	await narrate("the same 7117-tic demo, flat out, all three ISAs at once on one emulated CPU");
-	doomRows(await type("doom3 -- -timedemo demo1"), "(3 at once)");
+	await narrate("the same 7117-tic demo, flat out, all four at once (the emulated three share one guest CPU)");
+	doomRows(await type("doom3 -- -timedemo demo1"), "(4 at once)");
 	timings["race done"] = performance.now();
 	lock(false);
 }

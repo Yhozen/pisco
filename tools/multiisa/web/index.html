@@ -18,11 +18,12 @@
 <main>
   <section id="termwrap">
     <div id="doomwrap">
-      <div class="doomhead"><span>Doom (doomgeneric + Freedoom), the same C source built for three ISAs, three processes in this one guest, each drawing its third of <code>/dev/fb0</code></span></div>
+      <div class="doomhead"><span>Doom (doomgeneric + Freedoom): one C source built for x86-64, AArch64 and RISC-V 64, four processes in this one guest, each drawing its quarter of <code>/dev/fb0</code>; the fourth is the x86-64 binary translated ahead of time to wasm by pisco</span></div>
       <div class="doomgrid">
         <div class="slot"><canvas width="320" height="200"></canvas><div class="lab x86_64">x86-64 · kwemu JIT <b class="fps">–</b></div></div>
         <div class="slot"><canvas width="320" height="200"></canvas><div class="lab aarch64">AArch64 · kwemu JIT <b class="fps">–</b></div></div>
         <div class="slot"><canvas width="320" height="200"></canvas><div class="lab riscv64">RISC-V 64 · kwemu JIT <b class="fps">–</b></div></div>
+        <div class="slot"><canvas width="320" height="200"></canvas><div class="lab aot">x86-64 · pisco AOT wasm <b class="fps">–</b></div></div>
       </div>
     </div>
     <div id="term"></div>

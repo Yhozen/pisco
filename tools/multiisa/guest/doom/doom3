@@ -2,20 +2,35 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Gabriel Perez <gabriel@garox.org>
 # doom3 [ISA...] [-- doom args]: Doom (doomgeneric + Freedoom) for each ISA at
-# once, ISA n drawing into slot n (320x200 at x = 320n) of /dev/fb0. kwfb lets
-# one open file draw, so the shell opens it once and every copy inherits it.
-#   doom3                       x86_64, aarch64, riscv64, demo loop
+# once, the n-th drawing into slot n (320x200 at x = 320n) of /dev/fb0. kwfb
+# lets one open file draw, so the shell opens it once and every copy inherits
+# it. x86_64-aot is the x86-64 build lifted to wasm by pisco: it runs in the
+# host's wasm engine (kwwasi), which cannot map the framebuffer, so it streams
+# its frames through a pipe to a native copy that only draws (-kwrelay).
+#   doom3                       x86_64 aarch64 riscv64 x86_64-aot, demo loop
 #   doom3 -- -timedemo demo1    each runs the demo flat out and prints its fps
 WAD=${WAD:-/wad/freedoom1.wad}
 isas=""
 while [ $# -gt 0 ] && [ "$1" != "--" ]; do isas="$isas $1"; shift; done
 [ "$1" = "--" ] && shift
-[ -n "$isas" ] || isas="x86_64 aarch64 riscv64"
+if [ -z "$isas" ]; then
+	isas="x86_64 aarch64 riscv64"
+	[ -x /usr/bin/doom-x86_64-aot ] && isas="$isas x86_64-aot"
+fi
 [ -f "$WAD" ] || { echo "doom3: no $WAD (the page mounts Freedoom there)" >&2; exit 1; }
 exec 3<>/dev/fb0 || exit 1
 n=0; pids=""
 for a in $isas; do
-	DOOM_FB_FD=3 DOOM_SLOT=$n /opt/multiisa/$a/doom -iwad "$WAD" "$@" 2>&1 | sed -n "s/^.*\(timed .*fps)\).*/$a: \1/p" &
+	case $a in
+	*-aot)
+		# its messages (fd 2) to the sed below through fd 4; its frames (fd 1) to the relay
+		( doom-$a -kwout - -kwslot $n -iwad "$WAD" "$@" 2>&4 | /opt/multiisa/aarch64/doom -kwrelay - -kwslot $n -kwfd 3 ) 4>&1 \
+			| sed -n "s/^.*\(timed .*fps)\).*/$a: \1/p" &
+		;;
+	*)
+		/opt/multiisa/$a/doom -kwfd 3 -kwslot $n -iwad "$WAD" "$@" 2>&1 | sed -n "s/^.*\(timed .*fps)\).*/$a: \1/p" &
+		;;
+	esac
 	pids="$pids $!"; n=$((n+1))
 done
 trap 'kill 0' INT TERM

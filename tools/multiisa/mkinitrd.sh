@@ -7,7 +7,7 @@
 # With DOOM=dir (guest/doom/build.sh's output): doomgeneric for each ISA, and
 # doom3, which runs all three at once in slots of /dev/fb0 (the WAD is
 # mounted by the host at /wad: the page fetches Freedoom and vm.mount()s it).
-#   GUEST=dir UNKERNEL=checkout OUT=file.cpio [AOT=app.wasm] [DOOM=dir] tools/multiisa/mkinitrd.sh
+#   GUEST=dir UNKERNEL=checkout OUT=file.cpio [AOT=app.wasm] [DOOM=dir [DOOM_AOT=app.wasm]] tools/multiisa/mkinitrd.sh
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 GUEST=${GUEST:?} UNKERNEL=${UNKERNEL:?} OUT=${OUT:?}
@@ -50,6 +50,12 @@ if [ -n "${DOOM:-}" ]; then
 		ln -s "/opt/multiisa/$a/doom" "$root/usr/bin/doom-$a"
 	done
 	install -m 755 "$here/guest/doom/doom3" "$root/usr/bin/doom3"
+	# DOOM_AOT: the x86-64 doom lifted ahead of time by pisco (from $DOOM/x86_64/doom, the same file).
+	if [ -n "${DOOM_AOT:-}" ] && [ -f "$DOOM_AOT" ]; then
+		install -m 755 "$DOOM_AOT" "$root/opt/multiisa/x86_64/doom.aot.wasm"
+		printf '#!/bin/sh\nSW_EXE=/opt/multiisa/x86_64/doom exec /opt/multiisa/x86_64/doom.aot.wasm "$@"\n' > "$root/usr/bin/doom-x86_64-aot"
+		chmod 755 "$root/usr/bin/doom-x86_64-aot"
+	fi
 	mkdir -p "$root/usr/share/doc/doomgeneric"
 	cp "$DOOM/FREEDOOM-COPYING.txt" "$root/usr/share/doc/doomgeneric/" 2>/dev/null || true
 fi
