@@ -12,7 +12,8 @@ folder for the demo, rv2c and a2c (see below).
 > `tools/build-app.sh` builds it with `base/linux-rv64` (`rt/linux-rv64`). Its C is byte-identical to
 > rv2c.py's on every riscv64 binary here, and the x86 lifts are unchanged. It is a front end in the shape of
 > the lifter's 6502 one (its own translation and runtime), **not** yet on a shared back end, CPU struct or
-> Linux layer with x86-64 (`FRONTENDS.md`: steps 2 and 3 not done). The same holds for AArch64 since 13:2x:
+> Linux layer with x86-64 (`FRONTENDS.md`: step 2 and most of step 3 not done; the RV64 and AArch64
+> runtimes do share one generic-table Linux layer, `rt/linux-generic`, since 16:1x Dec 7). The same holds for AArch64 since 13:2x:
 > `crates/lifter/src/a64.rs` is a2c (`tools/multiisa/a2c/a2c.py`) ported to Rust on Capstone's C library
 > (`capstone-sys`), built with `base/linux-a64` (`rt/linux-a64`), its C byte-identical to a2c.py's. rv2c.py
 > and a2c.py stay in the tree as the references the Rust output is diffed against; the demo's AOT builds
@@ -131,6 +132,13 @@ work; `git am` checked on a clean 4cffbba; they applied unchanged from the earli
    segment (the flat DS/SS/ES an i386 program uses) both reads and writes are allowed, so it now tests the
    attribute once and checks only the limit; any other segment takes the full check as before. Measured
    in the paragraph on i386 below.
+13. (`0015`) INC/DEC m and IMUL r, m become JIT ops (`inc_dec_m`, `imul_m`, both modes): kwemu decoded
+   neither memory form, so each one left compiled code for the reference executor (i386 CoreMark runs
+   17M of them per 3,000 iterations). The same patch fixes the reference executor: it faulted INC/DEC m on
+   an unmapped page as a read; the CPU (checked on this machine) and the JIT report a write.
+14. (`0016`) in i386 code, MOV AL/AX/EAX <-> [disp32] (A0-A3) and PUSH imm/m32 become JIT ops too
+   (`load_u`/`store_r` of an absolute address, and a new `push_v`): the i386 Doom build runs 237M of the
+   moffs forms and 54M pushes in its timedemo.
 
 pisco (this folder): guest programs (`guest/`), the initramfs (`mkinitrd.sh`), the Node snapshot and
 timing script (`snapshot.mjs`), host reference measurements (`measure-host.sh`), the page (`web/`), a
@@ -161,7 +169,9 @@ loops stay reducible), registers are synced around calls by the psABI (tp/gp rel
 inside a function), auipc+jalr pairs become direct gotos, small leaves are inlined per call site, and
 jump tables inside a function use that function's own switch. Small chunks matter because V8 has no OSR
 for wasm (a 2,500-instruction chunk never left Liftoff). It wants an unstripped ELF (FUNC symbols; a
-heuristic covers stripped ones) and a small syscall layer on wasi-libc (`rt/linux-rv64/sys.c`). It is checked by
+heuristic covers stripped ones) and a small syscall layer on wasi-libc (`rt/linux-generic/`, shared with the
+AArch64 runtime since 16:1x Dec 7; the RV64 runtime's own copy before it returned wasi-libc's errno numbers
+to the guest, so busybox said "No error information" for a missing file). It is checked by
 CoreMark's CRCs and Doom's last-picture hash, both equal to native; it is a demo, not a general tool
 (static musl binaries, no threads, signals or fork in the translated program).
 
@@ -207,7 +217,9 @@ makes no file reads while it plays: each would be a round trip to kwwasi in a bu
 `build.sh` (pinned doomgeneric e257a09 and Freedoom 0.13.0 by sha256), `build-wasm.sh` (straight-to-wasm
 comparison builds).
 
-Not done: dynamic i386 programs, i386 signal handlers, an i386 AOT path (see 9 above). The RV64 and AArch64 front ends are part of pisco's lifter, but each on its own runtime (no shared back end or Linux layer yet). pisco's AOT code runs as a separate wasm program
+Not done: dynamic i386 programs, i386 signal handlers, an i386 AOT path (see 9 above; the lifter decodes
+x86-64 only). The RV64 and AArch64 front ends are part of pisco's lifter and share one generic-table Linux
+layer (`rt/linux-generic`), but not a back end, CPU struct or Linux layer with x86-64 (`FRONTENDS.md`). pisco's AOT code runs as a separate wasm program
 next to the guest's CPUs, not as blocks inside kwemu (the seam x86-paths.md designs).
 
 ## Build and run
@@ -247,8 +259,27 @@ CoreMark i386 3,000 iterations, five interleaved pairs (Node harness): 403 / 487
 result. The i386 Doom timedemo, two interleaved pairs: 53.8 / 55.3 → 65.3 / 60.8 fps, 7156 frames, fnv1a
 3ac75f8d each. kwemu's x86 unit tests with the JIT (two of the variants, 108 each, including the
 segment-protection audit) pass. Upper bound seen with no segment checks at all (an experiment, not kept,
-since it is wrong): ~+36 %. The rest of the gap to x86-64 (~2x) is elsewhere and not investigated. x86-64
-code never runs this check (compat mode only).
+since it is wrong): ~+36 %. x86-64 code never runs this check (compat mode only).
+
+i386 instructions kwemu did not compile (patches 15, 16), Dec 7 14:16–15:16: a stats kernel (`kernel/build.sh
+stats`) counts the generic ops, the instructions that leave compiled code for the reference executor. i386
+CoreMark had 18.7M per 3,000 iterations (INC m32 11.0M, IMUL r32,m32 5.9M, DEC m32 0.8M, PUSH m32 0.9M), the
+x86-64 build 11.6k; the i386 Doom timedemo 367M (MOV moffs 237M, PUSH m/imm 54M, IMUL m 22M, SHRD 22M, ...).
+With INC/DEC m and IMUL r,m compiled (patch 15), CoreMark i386 3,000 iterations, five interleaved pairs:
+647 / 671 / 602 / 605 / 565 → 844 / 1,022 / 1,093 / 1,029 / 1,020 it/s (median 605 → 1,022, +69 %), crcfinal =
+native every run; x86-64 unchanged. With the moffs and PUSH forms too (patch 16): CoreMark 1,050 → 1,103
+(median), the i386 Doom timedemo 68.9 / 66.9 → 88.0 / 84.0 fps (+27 %), 7156 frames, fnv1a 3ac75f8d. Checked
+by a differential test (`opstest`, 8,000 cases of each form with flags, guest hash = native hash on i386 and
+x86-64), kwemu's unit tests (all eight wasm64+jit variants and native, 109 tests, including a new one for
+these forms in both modes) and its end-to-end test against this machine's CPU (212 ok). After patches
+14-16 the demo's `bench 1000` gives i386 922 it/s (x86-64 JIT 1,295; before patch 14 ~500).
+What is left of the gap, measured on the same stats kernel with Doom: x86-64 25.6G guest instructions at
+205 fps, i386 35.1G at 82 fps, so 1.37x the instructions and ~1.85x the time per instruction, with 75.6M
+generic ops left (IMUL m 22M, SHRD r,r,imm 22M, DIV r 13M, ...). Compiling SHLD/SHRD r,r,imm and MUL/IMUL r/m32
+into EDX:EAX as JIT ops as well (tried, opstest = native) moved the Doom timedemo by ~1 % (median 84.8 →
+85.8 fps over three interleaved pairs), within the noise, so they were not kept; neither was compat MUL/DIV
+through the helper path (84.6 / 84.7 vs 86.4 / 83.6). The rest is spread over every compat access (the
+segment limit test, 32-bit address wrap), not one instruction.
 
 RV64 front end in the lifter, Dec 7 12:38–12:55: `rv64.rs`'s C is `diff -r`-identical to rv2c.py's for
 coremark.sym (15 files), doom.sym (117), the stripped coremark, doom and isa, and the stripped busybox
@@ -260,6 +291,16 @@ vs 13,405–14,015 it/s, crcfinal 0xd340 every run (30k: 0x5275); Doom timedemo 
 (7 runs each, 757–1,107 vs 893–1,107 on a shared box), 7156 frames, fnv1a 3ac75f8d. The guest's
 `coremark-riscv64-aot`, `doom-riscv64-aot` and the transparent-AOT riscv64 entries are now these modules
 (bench 1000 it in the guest: riscv64-aot 13,699 it/s, crc ok; Chrome demo 11,236).
+
+Both Rust front ends against Unicorn, Dec 7 14:55–15:16: `lifter --a64-one` / `--rv64-one` write a front
+end's C for single instructions, `A2C_RUST=<lifter> a2c/difftest.py` runs a2c's Unicorn difftest on the
+port's C and `rv2c/difftest.py ELF <lifter> N` is the same for RV64 (x1-x31, f0-f31, the next pc, memory).
+AArch64: CoreMark 413 shapes / 2,407 of 2,410 runs agree, Doom 657 / 4,076 of 4,078, Alpine busybox 3,135
+shapes / 4,549 runs agree, none differ (the rest fault in Unicorn, or are the ~110 rare SIMD/atomic shapes
+left as traps). RV64: CoreMark, isa, Doom and busybox (846 / 770 / 1,040 / 1,370 runs) agree except one NaN
+sign (`fmul.d` of inf × 0 gives the host's default NaN 0xfff8…, RISC-V's canonical one is 0x7ff8…; rv2c.py
+writes the same C); not compared: fflags (not kept) and the upper half of single-precision results (Unicorn
+2.1's core does not NaN-box them; the C does). One operator flipped in the C is caught.
 
 AArch64 front end in the lifter, Dec 7 13:10–13:35: `a64.rs`'s C is `diff -r`-identical to a2c.py's for the
 guest's CoreMark, isa, Doom (stripped and doom.sym) and Alpine's busybox-static (225,774 instructions, 3,163
@@ -512,7 +553,7 @@ a sum over 1..200000: riscv64 1.0 ms, aarch64 27.1 ms, x86_64 615.7 ms.
 | sum(1..200000) loop | riscv64 1.0 ms, aarch64 27.1 ms, x86_64 615.7 ms (their program and compiler flags are not shown) | `isa sum` (guest/isa.c: a plain loop, -O2, kept from being folded), Chrome, 02:43: riscv64 1.01 ms, aarch64 10.7 ms, x86_64 9.5 ms on the first run (JIT compile included); 0.12 / 0.11 / 0.31 ms on the second (JIT cache). Node, interpreter only (jit: false): 1.7 / 2.2 / 5.7–6.3 ms. Native x86_64 on this host: 0.05 ms |
 | speed across ISAs | x86_64 ~600x slower than riscv64 on a small loop | CoreMark JIT 1.8–4.0k it/s on all three; AOT 15.6–19k it/s on all three (52–64 % of native) |
 | programs | small test programs | busybox, file, CoreMark, Doom on six engines at once (three ISAs × JIT and AOT), cross-ISA pipes and files; the race of the six timedemos, 05:11: AOT riscv64 1,004, x86-64 981, aarch64 965 fps, JIT 114 / 109 / 94 |
-| more | – | the kernel picks AOT or JIT at `execve` (kwaot: `coremark-aarch64` runs pisco's wasm when cached, kwemu otherwise); fork of the running machine into two more kernels (snapshot 55–77 ms) with all six Dooms going on; differential checks (CRCs, Doom's last-picture hash) against native and qemu-user, and a2c checked instruction by instruction against Unicorn |
+| more | – | the kernel picks AOT or JIT at `execve` (kwaot: `coremark-aarch64` runs pisco's wasm when cached, kwemu otherwise); fork of the running machine into two more kernels (snapshot 55–77 ms) with all six Dooms going on; differential checks (CRCs, Doom's last-picture hash) against native and qemu-user, and a2c and both Rust front ends checked instruction by instruction against Unicorn |
 
 Where the video is ahead: its boot number is lower than our first restore (our warm restore, median 30.0
 ms and best 22.5, is in the same range as its 28.7) and much lower than our cold boot
@@ -536,4 +577,4 @@ are GPL-2.0-or-later), Freedoom 0.13.0 phase 1 (BSD-3-Clause; COPYING.txt ships 
 the unkernel SDK (MIT) and xterm.js (MIT). qemu-user (GPL-2.0, Debian) is only run on the host for the
 reference rows, never shipped. The lifter's AArch64 front end links Capstone 5.0.6 (BSD-3-Clause) through
 the `capstone-sys` crate (MIT), in the lifter only (a build tool; nothing of it is in the wasm modules);
-a2c.py decodes with Capstone's Python binding (BSD-3-Clause, a build-time module, not shipped); difftest.py uses Unicorn (GPL-2.0, in a local venv, not shipped).
+a2c.py decodes with Capstone's Python binding (BSD-3-Clause, a build-time module, not shipped); a2c/difftest.py and rv2c/difftest.py use Unicorn (GPL-2.0, in a local venv, not shipped).
