@@ -171,7 +171,9 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   `fputwc`, and the time names and `_Strftime` msvcp140 uses; `fixtures/ucrt` prints what it prints under Wine
   (`tests/run.sh ucrt`), and the census of `ezPlayer.exe` names none missing (607 of its 4,971 imports answered by the base). Its image starts in Node and reads its FMOD
   configuration, after two fixes: room for its 12,923 imports (the runtime's tables held 8,192 and the rest overran
-  its locks) and `fxsave` lifted in programs.
+  its locks) and `fxsave` lifted in programs. Then it stopped in FMOD's `memset`, on a switch whose sum lands in the base
+  register (`add r9,rax; jmp r9`); the lifter recovers it now (LF3), and none of the other 912 `jmp reg` in its 41
+  modules is a switch.
 - **WASAPI** (AU0, [ezengine.md](ezengine.md#sound)): Windows Core Audio's shared mode on the runtime's mixer, for
   FMOD Studio and miniaudio, which ezEngine's samples play through. `fixtures/wasapi` (two tones, polled and
   event-driven) prints Wine's 73 lines in Node, strict, on the virtual and the host's clock, and its sound is the

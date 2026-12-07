@@ -224,6 +224,7 @@ Five lines of pull requests, each off `main`, each with its own gate. Only the E
 | **LF** | LF0 | the lifter: the FMA crash OpenMW's FFmpeg found (`avx.rs`), `d3dcompiler_47.dll`'s time, `vpmaskmovd` and the other AVX2 moves | the three crash cases lift; ezEngine's modules lift with no new traps | |
 | | LF1 | the lifter: MSVC's switches (index tables of bytes or words, the image base as the address's index, functions in chunks, a compare on a path decoded late); `LIFTER_LIST_JMP` | `fixtures/switch` in Node; every switch in MeshRenderSample's modules recovered (done: [above](#the-samples)) | |
 | | LF2 | the lifter: a switch in a cold chunk chained to its function (d3dcompiler_47), a bound through copies and constants on the one path to the jump; no cases shared through the image base; `tools/check-tables.py` | `fixtures/switch` in Node; every switch in `d3dcompiler_47.dll` recovered (done: [above](#the-samples)) | |
+| | LF3 | the lifter: a switch whose sum lands in the base register (`add r9,rax; jmp r9`, the C runtime's `memset` in FMOD's DLLs) | `fixtures/switch`; no switch left among the 914 `jmp reg` of Testing Chambers' 41 modules (done: [below](#fmods-memset-lf3)) | |
 
 Later, not planned in detail yet: Monster Attack (a separate repository with a 51 MB release zip, MIT), PacMan
 and RTS, the samples' shaders compiled at run time (Microsoft's `d3dcompiler_47.dll` lifted), and Skyrim Special
@@ -750,6 +751,55 @@ Then it loads its plugins and reads its FMOD configuration (`Mode = 5.1, Channel
 mask `0xFFFF`). The other 160 instructions the lifter leaves out of Testing Chambers are AVX-512 behind a
 `cpuid` test (ours reports none), port I/O and a few `rcr` forms in data read as code.
 
+### FMOD's memset (LF3)
+
+Then the run stopped at `indirect call or jump to 0x13903978, which is no lifted function`, in `fmodstudio.dll`'s
+`memset` (RVA 0x1037f0, from the static C runtime). For 16 bytes or fewer it jumps through a table of 17 offsets
+from the image base, in `_RDATA`:
+
+```
+cmp r8,0x10; jbe 0x103900            (at the function's start)
+0x103900: mov rdx,r9; lea r9,[__ImageBase]; mov eax,[r9+r8*4+0x1752c0]; add r9,rax; add rcx,r8; mov rax,r11; jmp r9
+```
+
+The sum lands in the base register, not in the one the entry was loaded into, so the lifter did not see a table.
+Cases 0 to 15 still ran, because each starts after a `ret` and its padding and had been taken for a function; case
+16 follows a `ret` with no padding. The lifter now also takes `add T,X; jmp T` with X loaded from `[T+I*4+rva]`
+(T the image base). The bound is the `jbe` into the table's block, as before. `fixtures/switch` has the form as
+`sw10`, with the table in `.rdata`. `fmod.dll` has the same `memset` (RVA 0x1237f0). No other module has it: they
+use the C runtime's DLLs.
+
+All 41 modules lifted alone, with `LIFTER_LIST_JMP=1` (a jump counts once in each function that holds it; the
+whole program's lift has 914 too):
+
+| Module | Before | After | | Module | Before | After |
+|---|---|---|---|---|---|---|
+| Jolt | 710 | 710 | | Lua | 5 | 5 |
+| freetype | 51 | 51 | | vcruntime140 | 5 | 5 |
+| AngelScript | 25 | 25 | | d3dcompiler_47 | 5 | 5 |
+| zstd | 20 | 20 | | vcruntime140_1, msvcp140 | 4 each | 4 each |
+| fmod | 18 | 17 | | ozz, Recast, ezRendererDX11, ezAngelScriptPlugin | 3 each | 3 each |
+| RmlCore | 13 | 13 | | fmodstudio | 3 | 2 |
+| ezFoundation | 9 | 9 | | 24 others | 1 or 2 each, 30 | 30 |
+
+914 before, 912 after; tables 4,115 and 4,117. The 869 different jumps left were sorted by the last instruction
+before the jump, in its function, that writes the jump's register:
+
+- 715 read a pointer from a global. 698 of them are Jolt's: `mov rax,[Allocate]; jmp rax`, its allocator's hooks.
+- 88 read a pointer from memory through a register: a virtual method, a member, a callback or a saved
+  pointer on the stack. One reads an array
+  of 61 function pointers in `ezVisualScriptPlugin.dll`; every entry is a lifted function.
+- 15 copy a register, a pointer argument (`mov rax,rdx; jmp rax` in the runtime's unwinding thunks, zstd's
+  callbacks).
+- 47 are the first instruction of their function: Control Flow Guard's dispatch (`jmp rax`) and a thunk that jumps
+  to an argument.
+- 4 are in a chunk of a function MSVC split, after the epilogue; the parent loaded the register before it jumped
+  there.
+
+None is a switch. `tools/check-tables.py` finds 0 wrong and 0 missing cases in each of the 41 modules, which
+include `d3dcompiler_47.dll` and LF1's 17 DLLs. Only `fmod.dll` and `fmodstudio.dll` lift to other C, and only in
+`memset`.
+
 ## Asteroids' first frame on the GPU (DX3)
 
 Asteroids as wasm64 ran in headless Chrome and drew black. Its frame needed six things of the back end
@@ -884,3 +934,6 @@ into. Its picture is no reference for the post-processing; the scene under it is
   built yet.
 - **EZ4**, started ([above](#testing-chambers-started-ez4)): the image built; room for its 12,923 imports, which
   overran the runtime's tables of 8,192 and its locks after them; `fxsave` in programs, for FMOD.
+- **LF3** (FMOD's memset, [above](#fmods-memset-lf3)): a switch whose sum lands in the base register, in the C
+  runtime's `memset` of `fmod.dll` and `fmodstudio.dll`. None of the other 912 `jmp reg` in Testing Chambers' 41
+  modules is a switch.

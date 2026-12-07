@@ -371,6 +371,38 @@ tab9a:  .long .Lsw9_case0@IMGREL, .Lsw9_case1@IMGREL
 tab9b:  .long .Lsw9_case2@IMGREL, .Lsw9_case3@IMGREL, .Lsw9_case4@IMGREL
         .seh_endproc
 
+// MSVC's C runtime memset (fmodstudio.dll at RVA 0x1037f0, LF3): the sum lands in the base register, not in the
+// one the entry was loaded into (`mov eax,[r9+r8*4+rva]; add r9,rax; ...; mov rax,r11; jmp r9`), the bound a
+// `jbe` from the function's start to the table's block, the table in another section (_RDATA there). A leaf with
+// no unwind information; each case follows the one before's `ret` with no padding, so none looks like a function
+        .globl sw10
+        .def sw10; .scl 2; .type 32; .endef
+sw10:
+        mov r11d, 1000
+        movsxd r8, ecx
+        cmp r8, 4
+        jbe .Lsw10_small
+        mov eax, -1
+        ret
+.Lsw10_small:
+        lea r9, [rip + __ImageBase]
+        mov eax, dword ptr [r9 + r8*4 + tab10@IMGREL]
+        add r9, rax
+        mov rax, r11
+        jmp r9
+.Lsw10_case0: ret
+.Lsw10_case1: add eax, 1
+        ret
+.Lsw10_case2: add eax, 2
+        ret
+.Lsw10_case3: add eax, 3
+        ret
+.Lsw10_case4: add eax, 4
+        ret
+        .section .rdata,"dr"
+        .p2align 2
+tab10:  .long .Lsw10_case4@IMGREL, .Lsw10_case3@IMGREL, .Lsw10_case2@IMGREL, .Lsw10_case1@IMGREL, .Lsw10_case0@IMGREL
+
         .text
 // sw6's cold chunk
 .Lsw6_cold:
