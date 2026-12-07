@@ -2503,9 +2503,58 @@ impl Emit<'_> {
         if f.pads.is_empty() && !self.img.elf && !self.img.dos && !self.img.machine && std::env::var_os("LIFTER_MUSTTAIL").is_none() && s.len() - head_len > part_bytes() {
             return split_body(entry, &s[..head_len], &s[head_len..], plain);
         }
+        // LIFTER_LOCAL_REGS=1 (a Linux app's plain functions): the registers in a local array, so that clang may keep them
+        // in wasm locals across a loop; c->r is shared memory (wasm32-wasip1-threads), so clang may not move a store to
+        // it out of a loop by itself. In sync with c->r around each statement that hands c to anyone, and at returns.
+        if local_regs() && self.img.elf && f.pads.is_empty() && f.alts.is_empty() && !self.img.dos && !self.img.machine && s[..head_len].contains("PROF_FN(") {
+            let mut t = local_regs_fn(&s, head_len);
+            t.push_str("}\n#undef R\n#define R (c->r)\n");
+            return t;
+        }
         s.push_str("}\n");
         s
     }
+}
+
+fn local_regs() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LIFTER_LOCAL_REGS").is_ok_and(|v| v == "1"))
+}
+
+/// One plain function with its registers in `rl` (LIFTER_LOCAL_REGS): `rl` filled from c->r on entry; c->r written
+/// before each statement that passes `c` to a call (a lifted function, the runtime, a helper of rt/cpu.h) and read
+/// back after it; c->r written before each return. Statements are the emitted ones: they end at `;` and start after
+/// `;`, `{`, `}` or a line's start.
+fn local_regs_fn(s: &str, head_len: usize) -> String {
+    const OUT: &str = "__builtin_memcpy(c->r,rl,sizeof rl);";
+    const IN: &str = "__builtin_memcpy(rl,c->r,sizeof rl);";
+    let b = s.as_bytes();
+    let ident = |ch: u8| ch.is_ascii_alphanumeric() || ch == b'_';
+    let mut ins: Vec<(usize, &str)> = Vec::new();
+    let mut i = head_len;
+    while i + 3 < b.len() {
+        // `name(c,` `name(c)` `name(&c`
+        if b[i] == b'(' && i > head_len && ident(b[i - 1]) && (b[i + 1..].starts_with(b"c,") || b[i + 1..].starts_with(b"c)") || (b[i + 1..].starts_with(b"&c") && !ident(b[i + 3]))) {
+            let mut n0 = i; while n0 > 0 && ident(b[n0 - 1]) { n0 -= 1; }
+            if &s[n0..i] != "__builtin_expect" {
+                let mut j = n0; while j > head_len && !matches!(b[j - 1], b';' | b'{' | b'}' | b'\n') { j -= 1; }
+                let (mut k, mut depth) = (i, 0i32);
+                while k < b.len() { if b[k] == b'(' { depth += 1; } else if b[k] == b')' { depth -= 1; if depth == 0 { break; } } k += 1; }
+                if let Some(e) = s[k..].find(';') { ins.push((j, OUT)); ins.push((k + e + 1, IN)); }
+            }
+        }
+        if b[i..].starts_with(b"return") && !ident(b[i - 1]) && !ident(b[i + 6]) { ins.push((i, OUT)); }
+        i += 1;
+    }
+    ins.sort_by_key(|x| x.0);
+    let p = s[..head_len].find("PROF_FN(").and_then(|k| s[k..].find(';').map(|e| k + e + 1)).expect("PROF_FN's end");
+    let mut out = String::with_capacity(s.len() + ins.len() * 40 + 64);
+    out.push_str("#undef R\n#define R rl\n");
+    out.push_str(&s[..p]); out.push_str("u64 rl[16];"); out.push_str(IN); out.push_str(&s[p..head_len]);
+    let mut last = head_len;
+    for (at, t) in ins { out.push_str(&s[last..at]); out.push_str(t); last = at; }
+    out.push_str(&s[last..]);
+    out
 }
 
 /// The most bytes of C one lifted body is written as (LIFTER_PART_BYTES; 0: no limit). clang's time on one function
