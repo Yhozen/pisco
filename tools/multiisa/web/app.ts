@@ -334,6 +334,7 @@ async function refs() {
 			tb.appendChild(tr);
 		}
 		document.getElementById("refnote")!.textContent = r.note ?? "";
+		document.getElementById("vswasm")!.textContent = r.pisco_vs_wasm ?? "";
 		const db = document.querySelector("#doomref tbody")!;
 		for (const e of r.doom?.rows ?? []) {
 			const tr = document.createElement("tr");
