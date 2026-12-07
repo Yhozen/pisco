@@ -18,15 +18,15 @@ const R = Object.fromEntries(Object.entries(GPU).filter(([k]) => k.startsWith('R
 const L = Object.fromEntries(Object.entries(GPU).filter(([k]) => k.startsWith('L_')).map(([k, v]) => [v, k.slice(2)]));
 export function digestOf(g, at) { return Buffer.from(g.bytes(at + 4, 16)).toString('hex'); }
 
-export function startNull(memory, addr, { dir, log }) {
-  const ring = new Ring(memory, addr), g = ring.g;
+export function startNull(memory, addr, { dir, log, wide = false }) {
+  const ring = new Ring(memory, addr, wide), g = ring.g;
   const tracePath = process.env.SW_GPU_TRACE, onlyFrame = process.env.SW_GPU_TRACE_FRAME;
   const out = tracePath ? fs.openSync(tracePath, 'w') : -1;
   let presents = 0, missing = 0;
   const trace = (s) => { if (out >= 0 && (onlyFrame === undefined || +onlyFrame === presents)) fs.writeSync(out, s + '\n'); };
   const fences = new Map(), res = new Map();
   const u64 = (lo, hi) => hi * 4294967296 + lo;
-  const copy = (d, doff, s, soff, n) => { if (!d?.backing || !s?.backing) return; g.refresh(); g.u8.copyWithin((d.backing >>> 0) + doff, (s.backing >>> 0) + soff, (s.backing >>> 0) + soff + n); };
+  const copy = (d, doff, s, soff, n) => { if (!d?.backing || !s?.backing) return; g.refresh(); g.u8.copyWithin(d.backing + doff, s.backing + soff, s.backing + soff + n); };
   async function execute(w) {
     let replay = 0;
     for (let i = 1; i < w.length;) {
@@ -107,7 +107,7 @@ export function startNull(memory, addr, { dir, log }) {
       if (p.depth && (!d || !(d.flags & 2) || d.width !== c.width || d.height !== c.height)) { wrong(`a pass with depth buffer ${p.depth}, which is none or of another size`); break; }
       target = { color: c, depth: d, colorId: p.color }; break;
     }
-    case GPU.R_VIEWPORT: trace(`viewport ${Array.from(g.f32.subarray(at >>> 2, (at >>> 2) + 6)).join(' ')}`); break;
+    case GPU.R_VIEWPORT: trace(`viewport ${Array.from(g.f32.subarray(at / 4, at / 4 + 6)).join(' ')}`); break;
     case GPU.R_DRAW: {
       const d = readDraw(g, at), p = pipelines.get(d.pipeline); count.draws++; count.indices += d.count * d.instances;
       trace(`draw pipeline ${d.pipeline} ${d.indexed ? 'indexed ' : ''}${d.count} x${d.instances} first ${d.first} base ${d.baseVertex} buffers ${d.vertexBuffers.map((b) => b.join('+')).join(' ')} bindings ${d.bindings.join(' ')} uniforms ${d.uniformBytes}`);
@@ -132,7 +132,7 @@ export function startNull(memory, addr, { dir, log }) {
   ring.run(async (op, at, n) => {
     const w = words(g, at, isExplicit(op) ? Math.min(n >> 2, 16) : n >> 2);   // an explicit record's first words: its bytes (a texture's) are not copied
     switch (op) {
-    case GPU.R_RESOURCE: res.set(w[0], { dim: w[1], format: w[2], size: u64(w[3], w[4]), width: w[3], height: w[5], depth: w[6], mips: w[7], flags: w[9], backing: w[11] }); trace(`resource ${w[0]} dim ${w[1]} format ${w[2]} ${w[3]}x${w[5]}x${w[6]} mips ${w[7]} flags ${w[9]} heap ${w[10]}`); break;
+    case GPU.R_RESOURCE: res.set(w[0], { dim: w[1], format: w[2], size: u64(w[3], w[4]), width: w[3], height: w[5], depth: w[6], mips: w[7], flags: w[9], backing: g.addr(w[11], w[14] ?? 0) }); trace(`resource ${w[0]} dim ${w[1]} format ${w[2]} ${w[3]}x${w[5]}x${w[6]} mips ${w[7]} flags ${w[9]} heap ${w[10]}${res.get(w[0]).backing ? ` backing 0x${res.get(w[0]).backing.toString(16)}` : ''}`); break;
     case GPU.R_DESTROY: res.delete(w[0]); trace(`destroy ${w[0]}`); break;
     case GPU.R_ROOTSIG: trace(`root signature ${w[0]} (${w[1]} bytes)`); break;
     case GPU.R_PSO: {
@@ -151,8 +151,8 @@ export function startNull(memory, addr, { dir, log }) {
       await execute(w);
       break;
     }
-    case GPU.R_SIGNAL: { const v = BigInt(w[1]) | BigInt(w[2]) << 32n; trace(`signal fence ${w[0].toString(16)} ${v}`); writeFence(w[0], v); fences.set(w[0], v); break; }
-    case GPU.R_WAIT: { const v = BigInt(w[1]) | BigInt(w[2]) << 32n; trace(`wait fence ${w[0].toString(16)} ${v}`); while (g.u64(w[0] + GPU.FENCE_VALUE) < v) await ring.waitEpoch(); break; }
+    case GPU.R_SIGNAL: { const f = g.addr(w[0], w[3]), v = BigInt(w[1]) | BigInt(w[2]) << 32n; trace(`signal fence ${f.toString(16)} ${v}`); writeFence(f, v); fences.set(f, v); break; }
+    case GPU.R_WAIT: { const f = g.addr(w[0], w[3]), v = BigInt(w[1]) | BigInt(w[2]) << 32n; trace(`wait fence ${f.toString(16)} ${v}`); while (g.u64(f + GPU.FENCE_VALUE) < v) await ring.waitEpoch(); break; }
     case GPU.R_PRESENT: trace(`present ${w[0]} token ${w[1]}`); presents++; ring.set(GPU.H_PRESENTS, presents); ring.bump(); break;
     default: if (isExplicit(op)) explicit(op, at, w); else trace(`record ${R[op] || op} (${n} bytes)`);
     }

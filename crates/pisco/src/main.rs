@@ -12,6 +12,7 @@
 //   pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]
 //   pisco open <image | name> [--port <n>] [--browser <name> | --no-browser] [-- app arguments]: the app in a browser's page (WebGPU, sound,
 //     keyboard and mouse): serves the player and the app on this machine itself (no Node) and opens the page. `pisco run` is Node: no screen
+//   pisco steam [--json]: Steam's libraries on this computer, and the apps whose input Steam ships that Steam has here
 //   pisco serve: PISCO on this computer for a page, http://127.0.0.1:7472/ with its API (/v1/: docs/spec/local.md)
 //   --json (build, install): the steps as events a page can follow, one JSON object a line (crates/pisco/src/events.rs)
 //   pisco census <image | title.exe> [--recipe <recipe dir> | --from base/windows-x86:1 --libraries a,b] [--dll-dir <system32>] [--all]
@@ -31,6 +32,7 @@ mod recipe;
 mod registry;
 mod serve;
 mod sources;
+mod steam;
 mod store;
 mod toolchain;
 mod web;
@@ -41,7 +43,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn usage() -> ! {
-    eprintln!("usage:\n  pisco --version\n  pisco build <recipe dir> [--input <id>=<path>]... [--yes] [--json] [--files-only] [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir> [--rev <commit>] [--input <id>=<path>]... [--pull] [--yes] [--json]\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]\n  pisco open <image | name> [--port <n>] [--browser <name> | --no-browser] [-- app arguments]\n  pisco serve\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]\n  pisco toolchain [fetch <tool>...]\n  pisco kit <folder> [--bin <folder>] [--host <file>]");
+    eprintln!("usage:\n  pisco --version\n  pisco build <recipe dir> [--input <id>=<path>]... [--yes] [--json] [--files-only] [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir> [--rev <commit>] [--input <id>=<path>]... [--pull] [--yes] [--json]\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]\n  pisco open <image | name> [--port <n>] [--browser <name> | --no-browser] [-- app arguments]\n  pisco serve\n  pisco steam [--json]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]\n  pisco toolchain [fetch <tool>...]\n  pisco kit <folder> [--bin <folder>] [--host <file>]");
     std::process::exit(2);
 }
 struct Args { pos: Vec<String>, opts: Vec<(String, Option<String>)>, rest: Vec<String> }
@@ -101,6 +103,7 @@ fn main() {
         "run" => run(&root, &parse(&args[1..], &["session", "saves"])),
         "open" => open(&root, &parse(&args[1..], &["port", "browser"])),
         "serve" => serve::serve(&root, parse(&args[1..], &[]).flag("list")),
+        "steam" => steam_cmd(&root, &parse(&args[1..], &[])),
         "recipe" => recipe_cmd(&parse(&args[1..], &[])),
         "base" => base_cmd(&root, &parse(&args[1..], &[])),
         "census" => census(&root, &parse(&args[1..], &["from", "libraries", "recipe", "dll-dir"])),
@@ -247,6 +250,7 @@ fn recipe_cmd(a: &Args) -> R<()> {
         for k in recipe::CPU_FEATURES { println!("cpu-feature {k}"); }
         for k in recipe::DLL_CHOICES { println!("dll-choice {k}"); }
         for k in recipe::QUIRKS { println!("quirk {k}"); }
+        for k in recipe::STEAM_KEYS { println!("steam-key {k}"); }
         for k in recipe::BASE_KEYS { println!("base-key {k}"); }
         return Ok(());
     }
@@ -256,7 +260,7 @@ fn recipe_cmd(a: &Args) -> R<()> {
     let j = json!({
         "schema": 1, "name": r.name, "from": r.from, "platform": r.platform, "libraries": r.libraries,
         "about": { "display_name": r.display_name, "version": r.version, "revision": r.revision },
-        "inputs": r.inputs.iter().map(|i| json!({ "id": i.id, "kind": if i.folder { "folder" } else { "file" }, "file": i.file, "files": i.files, "pin": pin(&i.pin), "url": i.urls, "size": i.size, "where": i.where_ })).collect::<Vec<_>>(),
+        "inputs": r.inputs.iter().map(|i| json!({ "id": i.id, "kind": if i.folder { "folder" } else { "file" }, "file": i.file, "files": i.files, "pin": pin(&i.pin), "url": i.urls, "size": i.size, "where": i.where_, "steam": i.steam.as_ref().map(|x| json!({ "app": x.app, "depot": x.depot, "manifest": x.manifest, "path": x.path })) })).collect::<Vec<_>>(),
         "run": { "exe": r.exe, "display": r.display, "args": r.args, "initrd": r.initrd, "cmdline": r.cmdline },
         "cpu": { "features": r.cpu }, "dll": r.dll, "files": r.files, "quirks": { "heap_fill": r.heap_fill }, "permissions": { "network": r.network },
         "registry": r.registry.iter().map(|v| match &v.data {
@@ -312,6 +316,28 @@ fn install_pull(root: &Path, name: &str) -> R<()> {
     let app = app?;
     if oci::open(&app).is_ok_and(|i| i.config["permissions"]["network"] == true) { tell(&format!("{name}: may be given a network ([permissions] network): a run gives it one only when asked (SW_NET=1)")); }
     installed(name, &app, &format!("oci:{from}@{digest}"), &format!("{name}: installed in {} from {from} (pisco run {name})", app.display()));
+    Ok(())
+}
+/// `pisco steam [--json]`: Steam's libraries on this computer, and for each app whose input Steam ships
+/// ([input.steam]) whether Steam has it, and how to install the app
+fn steam_cmd(root: &Path, a: &Args) -> R<()> {
+    let rep = steam::report(&sources::steam_apps(root, None)?);
+    if a.flag("json") { println!("{}", serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?); return Ok(()); }
+    let libs = rep["libraries"].as_array().cloned().unwrap_or_default();
+    if libs.is_empty() { println!("Steam: not found on this computer (PISCO_STEAM names its folder: the one with steamapps/ in it)"); }
+    else { println!("Steam: {} {}", if libs.len() == 1 { "a library," } else { "libraries:" }, libs.iter().filter_map(|l| l.as_str()).collect::<Vec<_>>().join(", ")); }
+    for x in rep["apps"].as_array().into_iter().flatten() {
+        let (name, input, app) = (x["app"].as_str().unwrap_or(""), x["input"].as_str().unwrap_or(""), x["steam"].as_u64().unwrap_or(0));
+        let f = &x["found"];
+        if f.is_null() {
+            println!("{name:20} Steam app {app}: not in Steam's libraries here. Install it: {}{}", x["install"].as_str().unwrap_or(""),
+                x["depot_line"].as_str().map(|d| format!(" (or, where Steam does not install it, type `{d}` in Steam's console: steam://open/console)")).unwrap_or_default());
+        } else {
+            let other = if f["same_manifest"] == false { ", another version than the recipe's" } else { "" };
+            let unfinished = if f["complete"] == false { ", Steam has not finished installing it" } else { "" };
+            println!("{name:20} Steam app {app}: {} {}{other}{unfinished} ({input}): pisco install {name}", if f["how"] == "depot" { "downloaded depot," } else { "installed," }, f["path"].as_str().unwrap_or(""));
+        }
+    }
     Ok(())
 }
 /// A line for a person: on stdout, or with --json a log event

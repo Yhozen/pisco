@@ -294,8 +294,8 @@ static void res_record(Res *r) {
   u32 dim = r->dim == 0 ? 0 : r->dim;   // the ring's: 0 buffer, 1 tex1d, 2 tex2d, 3 tex3d
   u32 flags = (r->bind & 0x20 ? 1 : 0) | (r->bind & 0x40 ? 2 : 0) | (r->bind & 0x80 ? 4 : 0) | (r->dim == 0 ? GPU_RESOURCE_CBV_TAIL : 0);
   u64 size = r->dim == 0 ? (u64)r->slot_bytes * r->slots : r->width;
-  u32 w[14] = {r->o.id, dim, r->format, (u32)size, (u32)(size >> 32), r->height, r->depth, r->mips, r->samples, flags, r->dim == 0 ? 2 : 1, (u32)r->mem, (u32)r->mem, (u32)(r->mem >> 32)};
-  rec_words(GPU_R_RESOURCE, w, 14);
+  u32 w[15] = {r->o.id, dim, r->format, (u32)size, (u32)(size >> 32), r->height, r->depth, r->mips, r->samples, flags, r->dim == 0 ? 2 : 1, (u32)r->mem, (u32)r->mem, (u32)(r->mem >> 32), (u32)(r->mem >> 32)};
+  rec_words(GPU_R_RESOURCE, w, 15);
 }
 static u64 slot_va(Res *r) { return r->mem + (u64)r->cur * r->slot_bytes; }
 // D3D11_BUFFER_DESC {bytes, usage, bind, cpu access, misc, stride}
@@ -1167,7 +1167,7 @@ IMP(d3d11, Context_Map) {
   if (!r->maps[sub]) { r->maps[sub] = (uptr)aligned_alloc(256, (size_t)pitch * rows * d); memset((void *)(uptr)r->maps[sub], 0, (size_t)pitch * rows * d); }
   if (type == 1 || type == 3) {
     ctx_flush(x);
-    if (r->dim == 2 && block == 1) { u32 wd[7] = {r->o.id, mip, layer, w, h, pitch, (u32)r->maps[sub]}; rec_words(GPU_R_READ_TEXTURE, wd, 7); }
+    if (r->dim == 2 && block == 1) { u32 wd[8] = {r->o.id, mip, layer, w, h, pitch, (u32)r->maps[sub], (u32)(r->maps[sub] >> 32)}; rec_words(GPU_R_READ_TEXTURE, wd, 8); }
     rt_gpu_drain();
   }
   if (out) { M64(out) = r->maps[sub]; M32(out + 8) = pitch; M32(out + 12) = pitch * rows; }
