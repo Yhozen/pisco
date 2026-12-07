@@ -7,10 +7,13 @@
 // The ring lives in shared memory: a header, then GPU_RING_BYTES of records. A record is
 // [u32 op][u32 bytes, header included, a multiple of 4][payload]. The front end appends at `head`,
 // the back end consumes at `tail` (both byte counters that only grow; position = counter % size).
-// A record never wraps: GPU_R_WRAP sends the reader back to the start.
+// A record never wraps: GPU_R_WRAP sends the reader back to the start. Positions are multiples of 4, so a
+// GPU_R_WRAP may start in the ring's last 4 bytes: its second word is then just past the ring, and the ring's
+// memory has GPU_RING_TAIL bytes there for it (the reader reads it there too).
 #pragma once
 
 #define GPU_RING_BYTES 16777216
+#define GPU_RING_TAIL 64
 // header words (u32 index)
 #define GPU_H_HEAD 0
 #define GPU_H_TAIL 1
