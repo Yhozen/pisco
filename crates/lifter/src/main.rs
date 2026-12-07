@@ -430,7 +430,7 @@ fn table_bound(prev: &[&Instruction], load_ip: u64, index: Register) -> Option<u
             for j in prev[..k].iter().rev() {
                 if j.flow_control() == FlowControl::ConditionalBranch { after = Some(j.mnemonic()); guards = true; break; }
                 if matches!(j.mnemonic(), Mnemonic::Cmova | Mnemonic::Cmovae | Mnemonic::Cmovb | Mnemonic::Cmovbe | Mnemonic::Cmovl | Mnemonic::Cmovle | Mnemonic::Cmovg | Mnemonic::Cmovge) { guards = true; break; }
-                if j.rflags_modified() != 0 || j.flow_control() != FlowControl::Next { break; }
+                if arith_flags_modified(j) || j.flow_control() != FlowControl::Next { break; }
             }
             if !guards && k > 0 { continue; }
             // the branch after it says whether N is in range
@@ -450,6 +450,13 @@ fn table_bound(prev: &[&Instruction], load_ip: u64, index: Register) -> Option<u
 // whether the arithmetic flags may be read at t before all of them are written (a loop's carry, kept from one turn
 // to the next): the code from t, up to 64 instructions, through direct jumps; a call ends it (no compiler reads the
 // flags a call leaves), anything else (an indirect jump, a return) counts as a read
+// whether an instruction writes one of the arithmetic flags (OF SF ZF AF CF PF). iced counts the x87 condition codes
+// C0-C3 among an instruction's flags too, and nearly every x87 instruction writes C1: `cmp eax,5; fild ...; fstp ...;
+// ja` is still a compare and its branch (MOHAA's switch at 0x4e78fc, whose bound was lost so)
+fn arith_flags_modified(i: &Instruction) -> bool {
+    use iced_x86::RflagsBits as R;
+    i.rflags_modified() & (R::OF | R::SF | R::ZF | R::AF | R::CF | R::PF) != 0
+}
 fn flags_live_at(insns: &BTreeMap<u64, Instruction>, t: u64) -> bool {
     use iced_x86::RflagsBits as R;
     const ALL: u32 = R::OF | R::SF | R::ZF | R::AF | R::CF | R::PF;
@@ -1196,7 +1203,7 @@ impl Values<'_> {
             if qi.next_ip() != at || qi.flow_control() != FlowControl::Next || self.sources.contains_key(&at) {
                 return None;
             }
-            if qi.rflags_modified() != 0 {
+            if arith_flags_modified(qi) {
                 let x = loc_of(qi, 0)?;
                 if opsize(qi, 0) != 4 || qi.op_count() != 2 {
                     return None;
@@ -4964,5 +4971,18 @@ mod tests {
         let prev: Vec<&Instruction> = insns.iter().rev().filter(|i| i.ip() <= load.ip()).collect();
         assert_eq!(table_bound(&prev, load.ip(), Register::RCX), None, "the setne's compare taken as the bound");
         assert_eq!(guard_bound(&prev, load.ip()), Some(13));
+    }
+    /// A 32-bit switch whose compare and branch have x87 code between them (MSVC 6, MOHAA's 0x4e78a7..0x4e78fc, written
+    /// again here by hand): `cmp eax,5; fild; fsubr; fstp; fld; ja; jmp [eax*4+T]`. The x87 instructions write C1,
+    /// which iced lists among the flags; the compare was taken for one no branch reads, and the table had no bound
+    #[test]
+    fn x87_code_between_a_compare_and_its_branch() {
+        let code = [0x83, 0xf8, 0x05, 0xdb, 0x44, 0x24, 0x08, 0xd8, 0xe9, 0xdd, 0xd8, 0xd9, 0x05, 0x00, 0x20, 0x40, 0x00,
+            0x0f, 0x87, 0x10, 0x00, 0x00, 0x00, 0xff, 0x24, 0x85, 0x00, 0x30, 0x40, 0x00];
+        let insns: Vec<Instruction> = iced_x86::Decoder::with_ip(32, &code, 0x40_1000, iced_x86::DecoderOptions::NONE).into_iter().collect();
+        let jmp = insns.last().unwrap();
+        assert!(is_table_jump(jmp));
+        let prev: Vec<&Instruction> = insns.iter().rev().collect();
+        assert_eq!(table_bound(&prev, jmp.ip(), jmp.memory_index().full_register()), Some(6));
     }
 }
