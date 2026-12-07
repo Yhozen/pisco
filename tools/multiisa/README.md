@@ -89,6 +89,12 @@ work; `git am` checked on a clean 4cffbba; they applied unchanged from the earli
    before through binfmt_misc and kwwasi. Cost per exec of a program without a translation (one
    `kern_path` lookup): 100 execs of `isa-x86_64` took 0.05–0.10 s with it on, 0.05–0.06 s off (busybox
    `time`, 10 ms resolution: within noise).
+8. (`0009`) snapshots leave kwemu's decoded ops out (`kw_dead_on_reset()`; a restore drops them first):
+   the demo's snapshot 22.4 → 20.4 MiB. (`0010`) the `lower` step drops wasm-ld's 16.3 MiB `.bss`
+   zero fill from the start function (`kernel/tools/zero-fill.mjs`; the memory is always new). Node:
+   restore → first command answered 36.0 → 29.3 ms (median of 9); headless Chrome: no measurable change
+   (52–59 ms either way; there the first restore is ~17 ms of memory copy, ~16 ms of Enter → prompt with
+   the kernel's code compiled lazily as it runs, and the rest instantiate and resume).
 
 pisco (this folder): guest programs (`guest/`), the initramfs (`mkinitrd.sh`), the Node snapshot and
 timing script (`snapshot.mjs`), host reference measurements (`measure-host.sh`), the page (`web/`), a

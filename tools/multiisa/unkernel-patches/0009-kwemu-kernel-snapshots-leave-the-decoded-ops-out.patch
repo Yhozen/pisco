@@ -1,0 +1,234 @@
+From a1e9d013942618c3635b3e580956bc5b4860c6d2 Mon Sep 17 00:00:00 2001
+From: Gabriel Perez <gabriel@garox.org>
+Date: Mon, 7 Dec 2026 11:49:15 -0300
+Subject: [PATCH 09/10] kwemu, kernel: snapshots leave the decoded ops out
+
+kw_dead_on_reset() (src/emu/kwemu.zig deadOnReset): the op arena, which
+kw_host_reset() makes dead (every block dropped). The kernel's park code
+marks those pages like free ones for wasm_snapshot_point, so a snapshot
+leaves them out (new patch wasm-park-leave-kwemu-s-decoded-ops-out-of-a-snapsho;
+plus a parenthesis fix-up of the kwaot patch). Multi-ISA demo snapshot
+22.4 -> 20.4 MiB, its memory restored in 13.0 instead of 14.4 ms (Node 24,
+median of 15). CoreMark CRCs, Doom's last picture (7156 frames, 3ac75f8d)
+on all three JITs and busybox in three ISAs check out after a restore.
+---
+ include/kw_emu.h                              |   7 ++
+ kernel/patches/linux/series                   |   2 +
+ ...thesize-the-ELF-type-check-Wlogical-.patch |  22 ++++
+ ...kwemu-s-decoded-ops-out-of-a-snapsho.patch | 101 ++++++++++++++++++
+ src/a64/run.zig                               |   4 +
+ src/emu/kwemu.zig                             |  11 ++
+ 6 files changed, 147 insertions(+)
+ create mode 100644 kernel/patches/linux/wasm-kwaot-parenthesize-the-ELF-type-check-Wlogical-.patch
+ create mode 100644 kernel/patches/linux/wasm-park-leave-kwemu-s-decoded-ops-out-of-a-snapsho.patch
+
+diff --git a/include/kw_emu.h b/include/kw_emu.h
+index 3016403..227c613 100644
+--- a/include/kw_emu.h
++++ b/include/kw_emu.h
+@@ -240,6 +240,13 @@ uint64_t kw_set_isa(struct kw_cpu *cpu, uint64_t isa);
+  */
+ void kw_host_reset(struct kw_cpu *cpu);
+ 
++/*
++ * The bytes of @cpu that kw_host_reset() makes dead (its decoded ops: every
++ * block is dropped), as out[0] = address, out[1] = length (0: none). A
++ * snapshot leaves their pages out (park.c), as a restore resets first.
++ */
++void kw_dead_on_reset(struct kw_cpu *cpu, uint64_t out[2]);
++
+ /*
+  * x86 user mode (x86-64 and i386 user mode on the same struct kw_cpu, the
+  * same page tables and the same block cache; src/x64). kw_x64_isa_supported()
+diff --git a/kernel/patches/linux/series b/kernel/patches/linux/series
+index cc89da4..4111c17 100644
+--- a/kernel/patches/linux/series
++++ b/kernel/patches/linux/series
+@@ -45,3 +45,5 @@ wasm-kwusb-a-USB-host-controller-served-by-the-JavaS.patch
+ wasm-add-kw_defconfig.patch
+ wasm-run-riscv64-user-space-beside-arm64-and-x86-64.patch
+ wasm-run-cached-ahead-of-time-translations-of-ELF-pr.patch
++wasm-kwaot-parenthesize-the-ELF-type-check-Wlogical-.patch
++wasm-park-leave-kwemu-s-decoded-ops-out-of-a-snapsho.patch
+diff --git a/kernel/patches/linux/wasm-kwaot-parenthesize-the-ELF-type-check-Wlogical-.patch b/kernel/patches/linux/wasm-kwaot-parenthesize-the-ELF-type-check-Wlogical-.patch
+new file mode 100644
+index 0000000..b3b1627
+--- /dev/null
++++ b/kernel/patches/linux/wasm-kwaot-parenthesize-the-ELF-type-check-Wlogical-.patch
+@@ -0,0 +1,22 @@
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: Gabriel Perez <gabriel@garox.org>
++Date: Mon, 7 Dec 2026 11:49:03 -0300
++Subject: [PATCH] wasm: kwaot: parenthesize the ELF type check
++ (-Wlogical-op-parentheses)
++
++---
++ arch/wasm/kernel/kwaot.c | 2 +-
++ 1 file changed, 1 insertion(+), 1 deletion(-)
++
++diff --git a/arch/wasm/kernel/kwaot.c b/arch/wasm/kernel/kwaot.c
++--- a/arch/wasm/kernel/kwaot.c
+++++ b/arch/wasm/kernel/kwaot.c
++@@ -54,7 +54,7 @@ static int load_kwaot(struct linux_binprm *bprm)
++ 	if (n >= 4 && !strcmp(bprm->filename + n - 4, "-jit"))
++ 		return -ENOEXEC;
++ 	if (memcmp(eh->e_ident, ELFMAG, SELFMAG) || eh->e_ident[EI_CLASS] != ELFCLASS64 ||
++-	    eh->e_type != ET_EXEC && eh->e_type != ET_DYN)
+++	    (eh->e_type != ET_EXEC && eh->e_type != ET_DYN))
++ 		return -ENOEXEC;
++ 	if (eh->e_machine != EM_X86_64 && eh->e_machine != EM_AARCH64 && eh->e_machine != EM_RISCV)
++ 		return -ENOEXEC;
+diff --git a/kernel/patches/linux/wasm-park-leave-kwemu-s-decoded-ops-out-of-a-snapsho.patch b/kernel/patches/linux/wasm-park-leave-kwemu-s-decoded-ops-out-of-a-snapsho.patch
+new file mode 100644
+index 0000000..31df336
+--- /dev/null
++++ b/kernel/patches/linux/wasm-park-leave-kwemu-s-decoded-ops-out-of-a-snapsho.patch
+@@ -0,0 +1,101 @@
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: Gabriel Perez <gabriel@garox.org>
++Date: Mon, 7 Dec 2026 11:49:03 -0300
++Subject: [PATCH] wasm: park: leave kwemu's decoded ops out of a snapshot
++
++A restore drops every decoded block before it runs anything
++(__kw_resume(), kw_host_reset()), so the op arena's pages are dead in the
++snapshot: mark them like free pages (kw_dead_on_reset() says where they
++are). The running machine keeps them. The demo's snapshot: 22.4 -> 20.4
++MiB; restoring its memory 14.4 -> 13.0 ms (Node 24, median of 15).
++---
++ arch/wasm/include/asm/kw_emu.h |  7 ++++++
++ arch/wasm/kernel/kwemu_stub.c  |  1 +
++ arch/wasm/kernel/park.c        | 40 +++++++++++++++++++++++++++++++++-
++ 3 files changed, 47 insertions(+), 1 deletion(-)
++
++diff --git a/arch/wasm/include/asm/kw_emu.h b/arch/wasm/include/asm/kw_emu.h
++--- a/arch/wasm/include/asm/kw_emu.h
+++++ b/arch/wasm/include/asm/kw_emu.h
++@@ -240,6 +240,13 @@ uint64_t kw_set_isa(struct kw_cpu *cpu, uint64_t isa);
++  */
++ void kw_host_reset(struct kw_cpu *cpu);
++ 
+++/*
+++ * The bytes of @cpu that kw_host_reset() makes dead (its decoded ops: every
+++ * block is dropped), as out[0] = address, out[1] = length (0: none). A
+++ * snapshot leaves their pages out (park.c), as a restore resets first.
+++ */
+++void kw_dead_on_reset(struct kw_cpu *cpu, uint64_t out[2]);
+++
++ /*
++  * x86 user mode (x86-64 and i386 user mode on the same struct kw_cpu, the
++  * same page tables and the same block cache; src/x64). kw_x64_isa_supported()
++diff --git a/arch/wasm/kernel/kwemu_stub.c b/arch/wasm/kernel/kwemu_stub.c
++--- a/arch/wasm/kernel/kwemu_stub.c
+++++ b/arch/wasm/kernel/kwemu_stub.c
++@@ -43,6 +43,7 @@ uint64_t kw_set_isa(struct kw_cpu *cpu, uint64_t isa)
++ }
++ 
++ void kw_host_reset(struct kw_cpu *cpu) { }
+++void kw_dead_on_reset(struct kw_cpu *cpu, uint64_t out[2]) { out[0] = out[1] = 0; }
++ 
++ u32 kw_debug_last_stop(struct kw_cpu *cpu, u64 *block)
++ {
++diff --git a/arch/wasm/kernel/park.c b/arch/wasm/kernel/park.c
++--- a/arch/wasm/kernel/park.c
+++++ b/arch/wasm/kernel/park.c
++@@ -541,6 +541,44 @@ static void kw_park_cycle(void)
++  * buddy lists, where this finds them. Returns the number of free pages, or
++  * 0 without a bitmap.
++  */
+++static unsigned long kw_park_mark_dead_cpu(struct kw_cpu *cpu)
+++{
+++	uint64_t r[2] = { 0, 0 };
+++	unsigned long first, last;
+++
+++	kw_dead_on_reset(cpu, r);
+++	if (!r[1])
+++		return 0;
+++	first = PFN_UP(__pa((unsigned long)r[0]));
+++	last = PFN_DOWN(__pa((unsigned long)(r[0] + r[1])));
+++	if (last > kw_park_free_bits)
+++		last = kw_park_free_bits;
+++	if (first >= last)
+++		return 0;
+++	bitmap_set(kw_park_free_map, first, last - first);
+++	return last - first;
+++}
+++
+++/*
+++ * kwemu's decoded ops (kw_dead_on_reset()): a restore drops them before it
+++ * runs anything (__kw_resume(), kw_host_reset()), so the snapshot leaves
+++ * their whole pages out like free ones (the running machine keeps them).
+++ */
+++static unsigned long kw_park_mark_dead(void)
+++{
+++#ifdef CONFIG_SMP
+++	unsigned long n = 0;
+++	int cpu;
+++
+++	for_each_online_cpu(cpu)
+++		if (kw_cpus[cpu])
+++			n += kw_park_mark_dead_cpu(kw_cpus[cpu]);
+++	return n;
+++#else
+++	return kw_park_mark_dead_cpu(wasm_kw_cpu);
+++#endif
+++}
+++
++ static unsigned long kw_park_mark_free(void)
++ {
++ 	struct list_head *list;
++@@ -567,7 +605,7 @@ static unsigned long kw_park_mark_free(void)
++ 		}
++ 		spin_unlock_irqrestore(&zone->lock, flags);
++ 	}
++-	return n;
+++	return n + kw_park_mark_dead();
++ }
++ 
++ #ifdef CONFIG_SMP
+diff --git a/src/a64/run.zig b/src/a64/run.zig
+index c1323a5..87fdc62 100644
+--- a/src/a64/run.zig
++++ b/src/a64/run.zig
+@@ -140,6 +140,7 @@ pub fn exportAbi() void {
+     @export(&kw_isa_supported, .{ .name = "kw_isa_supported" });
+     @export(&kw_set_isa, .{ .name = "kw_set_isa" });
+     @export(&kw_host_reset, .{ .name = "kw_host_reset" });
++    @export(&kw_dead_on_reset, .{ .name = "kw_dead_on_reset" });
+     // Not part of the ABI: the reference loop for differential tests (the
+     // harness's --lockstep and --ref), where the last interrupt or budget
+     // stop was seen (the kernel's profiler), and the counters of a -Dkwemu-stats
+@@ -198,6 +199,9 @@ fn kw_isa_supported() callconv(.c) u64 {
+ fn kw_set_isa(cpu: *Cpu, isa: u64) callconv(.c) u64 {
+     return setIsa(cpu, isa);
+ }
++fn kw_dead_on_reset(cpu: *Cpu, out: *[2]u64) callconv(.c) void {
++    kwemu.deadOnReset(cpu, out);
++}
+ fn kw_host_reset(cpu: *Cpu) callconv(.c) void {
+     kwemu.hostReset(cpu);
+     tier.epochInit(cpu);
+diff --git a/src/emu/kwemu.zig b/src/emu/kwemu.zig
+index 6b67efd..354b29f 100644
+--- a/src/emu/kwemu.zig
++++ b/src/emu/kwemu.zig
+@@ -1376,6 +1376,17 @@ pub fn clearReservation(cpu: *Cpu) void {
+     cpu.priv.hart.resv = core.no_resv;
+ }
+ 
++/// kw_dead_on_reset: the bytes of `cpu` that kw_host_reset makes dead, as
++/// [address, length]: the op arena. hostReset drops every block (resetCache:
++/// no block keeps an op, the nursery and the tenured ring start empty), so
++/// no op is read again before it is written. A snapshot may leave these
++/// pages out (they restore as zero), since a restore runs kw_host_reset
++/// before anything else.
++pub fn deadOnReset(cpu: *Cpu, out: *[2]u64) void {
++    out[0] = @intFromPtr(&cpu.priv.ops);
++    out[1] = @sizeOf(@TypeOf(cpu.priv.ops));
++}
++
+ /// kw_host_reset: the memory now belongs to a new module instance, whose
+ /// table holds the stubs again. Forget compiled code without freeing it,
+ /// ask the new host for its JIT, then drop every decoded block.
+-- 
+2.47.3
+
