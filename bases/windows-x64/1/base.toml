@@ -9,7 +9,7 @@ stability = "stable"
 architecture = "amd64"   # as OCI names it: x86-64
 os = "windows"
 # the DLLs this base answers for without a library (docs/spec/base.md): tests/run.sh layout checks the list
-provides = ["advapi32.dll", "d3d12.dll", "d3d12_xs.dll", "d3dcompiler_47.dll", "dwmapi.dll", "dxgi.dll", "gameinput.dll", "kernel32.dll", "mfplat.dll", "msvcrt.dll", "ntdll.dll", "ole32.dll", "oleaut32.dll", "shell32.dll", "ucrtbase.dll", "user32.dll", "windowscodecs.dll", "xaudio2_9.dll", "xgameruntime.dll"]
+provides = ["advapi32.dll", "d3d11.dll", "d3d12.dll", "d3d12_xs.dll", "d3dcompiler_47.dll", "dwmapi.dll", "dxgi.dll", "gameinput.dll", "kernel32.dll", "mfplat.dll", "msvcrt.dll", "ntdll.dll", "ole32.dll", "oleaut32.dll", "shell32.dll", "ucrtbase.dll", "user32.dll", "windowscodecs.dll", "xaudio2_9.dll", "xgameruntime.dll"]
 
 [cpu]
 # what a recipe without [cpu] gets: every feature the lifter supports

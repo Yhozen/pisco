@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// fixtures/sse41: the SSE3, SSE4.1, SSE4.2 (crc32) and PCLMULQDQ instructions Android's x86-64 libraries use that the lifter took on for the Android
+// fixtures/sse41: the SSE3, SSSE3, SSE4.1, SSE4.2 (crc32) and PCLMULQDQ instructions Android's x86-64 libraries use that the lifter took on for the Android
 // runtime (docs/android.md), and movbe. Each result is printed; the lifted program must print what the CPU prints.
 #include <stdio.h>
 #include <string.h>
@@ -30,6 +30,13 @@ int main(void) {
   v2d r3 = c; __asm__("blendpd $2, %1, %0" : "+x"(r3) : "x"(e)); pd("blendpd", r3);
   v4i p = { -3, 7, 5, -9 }, q = { 4, 2, -6, 1 }; v4i r4 = p; __asm__("pmuldq %1, %0" : "+x"(r4) : "x"(q)); pq("pmuldq", r4);
   { v4i w = { 0x00090007, 0x00030005, 0x00030008, 0xffff0004 }, m; __asm__("phminposuw %1, %0" : "=x"(m) : "x"(w)); pq("phminposuw", m); }
+  // SSSE3's horizontal adds and subtracts, pmulhrsw and psign (swscale, Jolt and FFmpeg's avcodec use them)
+  { v4i x = { 0x7fff0001, (int32_t)0x80000003, 5, -7 }, y = { (int32_t)0x80008000, 0x00027ffe, 11, 0x12345678 }, r;
+    r = x; __asm__("phaddd %1, %0" : "+x"(r) : "x"(y)); pq("phaddd", r); r = x; __asm__("phsubd %1, %0" : "+x"(r) : "x"(y)); pq("phsubd", r);
+    r = x; __asm__("phaddw %1, %0" : "+x"(r) : "x"(y)); pq("phaddw", r); r = x; __asm__("phsubw %1, %0" : "+x"(r) : "x"(y)); pq("phsubw", r);
+    r = x; __asm__("phaddsw %1, %0" : "+x"(r) : "x"(y)); pq("phaddsw", r); r = x; __asm__("phsubsw %1, %0" : "+x"(r) : "m"(y)); pq("phsubsw", r);
+    r = x; __asm__("pmulhrsw %1, %0" : "+x"(r) : "x"(y)); pq("pmulhrsw", r); r = x; __asm__("psignb %1, %0" : "+x"(r) : "x"(y)); pq("psignb", r);
+    r = x; __asm__("psignw %1, %0" : "+x"(r) : "x"(y)); pq("psignw", r); r = y; __asm__("psignd %1, %0" : "+x"(r) : "x"(x)); pq("psignd", r); }
   int ex; __asm__("extractps $2, %1, %0" : "=r"(ex) : "x"(a)); printf("extractps %08x\n", ex);
   float em; __asm__("extractps $3, %1, %0" : "=m"(em) : "x"(a)); printf("extractps-m %g\n", em);
   { v4i x = { 0x11112222, 0x33334444, 0x55556666, 0x77778888 }; uint16_t m16[2] = { 0, 0 }; uint8_t m8 = 0; uint32_t m32 = 0; uint64_t m64 = 0, ra;

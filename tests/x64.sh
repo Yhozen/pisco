@@ -19,7 +19,7 @@ check() {   # check <name> <guest output file> <expected file> [what]
 (cd /tmp && "$root/$C/hello" a b 2>&1) | sed '/^uname:/,$d' > "$G/hello.cpu"
 guest 'cd /tmp && /c/hello a b 2>&1' | sed '/^uname:/,$d' > "$G/hello.got"; check "linux-hello" "$G/hello.got" "$G/hello.cpu"
 (cd /tmp && "$root/$C/proc" 2>&1) > "$G/proc.cpu"; guest 'cd /tmp && /c/proc' > "$G/proc.got"; check "linux-proc" "$G/proc.got" "$G/proc.cpu"
-guest '/c/avx-each' > "$G/avx.got"; check "avx (120 checks; SIGILL where an instruction is missing)" "$G/avx.got" fixtures/avx/expected.txt
+guest '/c/avx-each' > "$G/avx.got"; check "avx (166 checks; SIGILL where an instruction is missing)" "$G/avx.got" fixtures/avx/expected.txt
 "$C/ssemem" > "$G/ssemem.cpu"; guest '/c/ssemem' > "$G/ssemem.got"; check "ssemem (a memory operand at the end of a mapping)" "$G/ssemem.got" "$G/ssemem.cpu"
 "$C/float" 1024 8 2>&1 > "$G/float.cpu"; guest '/c/float 1024 8' > "$G/float.got"; check "float (bench.c's transform on 1024 vectors)" "$G/float.got" "$G/float.cpu"
 "$C/fpscalar" > "$G/fpscalar.cpu"; guest '/c/fpscalar' > "$G/fpscalar.got"

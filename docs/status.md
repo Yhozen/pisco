@@ -32,6 +32,9 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |
 | desire | windows-x64 | plays | Wine | `desireplay`, `desire` |
+| ez-mesh-render | windows-x64 | builds | Wine | none yet |
+| ez-asteroids | windows-x64 | builds | Wine | none yet |
+| ez-testing-chambers | windows-x64 | builds | Wine | none yet |
 | stockfish | windows-x64 | starts (its bench: the nodes its release publishes) | its release's published bench | `stockfish`, `node` |
 | doom | xbox-series | plays (its timedemo, frame by frame; its controls, by what the game does) | the same Doom built natively | `doom`, `doominput`, `images` |
 | linux-hello | linux-x64 | starts | this Linux | `linux`, `images` |
@@ -143,6 +146,17 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   Played in Node on the virtual clock with the keyboard (D3): logo, GAME OVER, the goal, with Wine's apps and
   Direct3D 12 methods; in headless Chrome its still screens are within 0.3 of 255 of Wine's (D4). Next: played
   by hand in a desktop browser on a real GPU.
+- **ezEngine 26.9** ([ezengine.md](ezengine.md)), the reference engine before Skyrim: its release's samples on
+  Direct3D 11. Census and oracle done (EZ0): MeshRenderSample is 4.7 million lifted instructions and needs 211
+  functions the base does not answer, `D3D11CreateDevice` among them; under Wine on llvmpipe the samples draw on
+  Direct3D 11 from the release's precompiled shaders. Next: EZ1 (started in Node), with Direct3D 11 (DX) and DXBC
+  shaders (SH) beside it. Direct3D 11's fixtures of our own (DX0, `fixtures/d3d11`) run under Wine with real shader
+  model 5.0 bytecode; what they print is recorded. Direct3D 11 itself (DX1, `rt/windows-x64/d3d11.c`) draws
+  three of them in Chrome within 2 levels of Wine's pictures but for edge pixels, and runs the compute one with
+  Wine's numbers (DX2). DX2's second part adds `GenerateMips`, cleared unordered access views, slices of arrays and
+  cubes as targets, 4-sample multisampling with a real resolve, queries that do not wait (occlusion counted), and
+  the context's `Get` methods: two fixtures more, both within 2 levels of Wine's pictures. Geometry shaders and
+  deferred contexts answer `E_NOTIMPL`.
 
 ## Windows x86
 
@@ -427,7 +441,9 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   and cleanup funclets and catch continuations, and FH4's compressed tables (handlers named by a local
   `__GSHandlerCheck_EH4` too). 32-bit apps have no exception
   dispatch yet.
-- AVX, AVX2, FMA and BMI are lifted (`avx.rs`, `rt/avx.h`; `tests/avx.sh` checks 120 results against the CPU). A VEX instruction `avx.rs` does not handle still traps. CPUID still does not report AVX, so apps that check it take their SSE paths; a PS5 app does not ask.
+- AVX, AVX2, FMA and BMI are lifted (`avx.rs`, `rt/avx.h`; `tests/avx.sh` checks 162 results against the CPU),
+  masked moves, non-temporal moves, gathers and `vfmaddsub` / `vfmsubadd` among them. A VEX instruction `avx.rs` does
+  not handle still traps, and so do FMA4 and XOP (AMD's), AVX-512 (EVEX) and AES-NI. CPUID still does not report AVX, so apps that check it take their SSE paths; a PS5 app does not ask.
 - x87 is emulated with doubles (no 80-bit precision) for Windows and console apps, which run it at 53 bits; a
   Linux app's registers keep 64 bits (`rt/cpu.h` `fpx`), its transcendental instructions compute in doubles.
 - Memory protection, guard pages and write watches do not exist; the VFS keeps S:\ and (Windows desktop apps) what a

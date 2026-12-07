@@ -155,13 +155,23 @@
 #define GPU_L_DRAW_INDEXED_X 27
 // depth bias, clamp, slope (float bits): RSSetDepthBiasX; all zero turns the override off
 #define GPU_L_DEPTH_BIAS 28
-// query heap id, query type, index
+// query heap id, query type, index[, 1: the count goes on from where it was (a query counting across two submissions,
+// Direct3D 11's); without it, from 0]
 #define GPU_L_QUERY_BEGIN 29
 #define GPU_L_QUERY_END 30
 // query heap id, query type, first, count, destination resource id, offset lo hi
 #define GPU_L_QUERY_RESOLVE 31
 // the next n words were run before (KickoffX): only their state counts now. n
 #define GPU_L_REPLAY 32
+// a multisampled subresource resolved into a single-sampled one (the average of its samples): destination id,
+// subresource, source id, subresource, DXGI format
+#define GPU_L_RESOLVE 33
+// a texture's levels made from the level above each, a box filter (Direct3D 11's GenerateMips): texture id, DXGI
+// format of the view, first mip (the one kept), mip count, first slice, slice count
+#define GPU_L_GENERATE_MIPS 34
+// a texture's unordered access view filled with one value (ClearUnorderedAccessViewUint / Float): the view's
+// descriptor words (8), the four values (u32, or float bits), 1 when they are floats
+#define GPU_L_CLEAR_UAV 35
 
 // ---- descriptors: 32-byte records the front end writes into descriptor heaps in guest memory ----
 #define GPU_DESC_BYTES 32

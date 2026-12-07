@@ -688,6 +688,19 @@ static inline V roundpd(V a, u8 m) { V r; for (int i = 0; i < 2; i++) r.pd[i] = 
 static inline V blendpd(V a, V b, u8 m) { V r; for (int i = 0; i < 2; i++) r.q[i] = (m >> i) & 1 ? b.q[i] : a.q[i]; return r; }
 static inline V blendvps(V a, V b, V m) { V r; for (int i = 0; i < 4; i++) r.d[i] = m.d[i] >> 31 ? b.d[i] : a.d[i]; return r; }
 static inline V blendvpd(V a, V b, V m) { V r; for (int i = 0; i < 2; i++) r.q[i] = m.q[i] >> 63 ? b.q[i] : a.q[i]; return r; }
+// SSSE3's horizontal adds and subtracts: pairs of a's elements, then pairs of b's (phaddsw / phsubsw saturate)
+static inline s16 sat16(int x) { return x > 32767 ? 32767 : x < -32768 ? -32768 : x; }
+static inline V phaddw(V a, V b) { V r; for (int k = 0; k < 4; k++) { r.w[k] = a.w[2 * k] + a.w[2 * k + 1]; r.w[k + 4] = b.w[2 * k] + b.w[2 * k + 1]; } return r; }
+static inline V phsubw(V a, V b) { V r; for (int k = 0; k < 4; k++) { r.w[k] = a.w[2 * k] - a.w[2 * k + 1]; r.w[k + 4] = b.w[2 * k] - b.w[2 * k + 1]; } return r; }
+static inline V phaddsw(V a, V b) { V r; for (int k = 0; k < 4; k++) { r.sw[k] = sat16(a.sw[2 * k] + a.sw[2 * k + 1]); r.sw[k + 4] = sat16(b.sw[2 * k] + b.sw[2 * k + 1]); } return r; }
+static inline V phsubsw(V a, V b) { V r; for (int k = 0; k < 4; k++) { r.sw[k] = sat16(a.sw[2 * k] - a.sw[2 * k + 1]); r.sw[k + 4] = sat16(b.sw[2 * k] - b.sw[2 * k + 1]); } return r; }
+static inline V phaddd(V a, V b) { V r; r.d[0] = a.d[0] + a.d[1]; r.d[1] = a.d[2] + a.d[3]; r.d[2] = b.d[0] + b.d[1]; r.d[3] = b.d[2] + b.d[3]; return r; }
+static inline V phsubd(V a, V b) { V r; r.d[0] = a.d[0] - a.d[1]; r.d[1] = a.d[2] - a.d[3]; r.d[2] = b.d[0] - b.d[1]; r.d[3] = b.d[2] - b.d[3]; return r; }
+// pmulhrsw: (a * b + 0x4000) >> 15 on signed words; psign*: b's sign on a's element (0 when b's is 0)
+static inline V pmulhrsw(V a, V b) { V r; for (int k = 0; k < 8; k++) r.sw[k] = (s16)((((s32)a.sw[k] * b.sw[k]) >> 14) + 1 >> 1); return r; }
+static inline V psignb(V a, V b) { V r; for (int k = 0; k < 16; k++) r.sb[k] = b.sb[k] < 0 ? (s8)-a.sb[k] : b.sb[k] ? a.sb[k] : 0; return r; }
+static inline V psignw(V a, V b) { V r; for (int k = 0; k < 8; k++) r.sw[k] = b.sw[k] < 0 ? (s16)-a.sw[k] : b.sw[k] ? a.sw[k] : 0; return r; }
+static inline V psignd(V a, V b) { V r; for (int k = 0; k < 4; k++) r.sd[k] = b.sd[k] < 0 ? (s32)(0u - (u32)a.sd[k]) : b.sd[k] ? a.sd[k] : 0; return r; }
 static inline V pmuldq(V a, V b) { V r; r.sq[0] = (s64)a.sd[0] * b.sd[0]; r.sq[1] = (s64)a.sd[2] * b.sd[2]; return r; }
 // phminposuw: the smallest of the eight unsigned words, and its index (the first, when several are)
 static inline V phminposuw(V a) { unsigned m = 0; for (int k = 1; k < 8; k++) if (a.w[k] < a.w[m]) m = k; V r = {0}; r.w[0] = a.w[m]; r.w[1] = m; return r; }

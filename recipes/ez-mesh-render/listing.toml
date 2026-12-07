@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "test"
+title = "MeshRenderSample"
+subtitle = "ezEngine 26.9"
+maker = "the ezEngine developers"
+blurb = "ezEngine's smallest rendering sample: two meshes, two materials."
+about = """
+ezEngine's MeshRenderSample: one window, two meshes drawn with two materials through ezEngine's renderer, no game around them. The first frame of the ezEngine line (EZ2).
+
+Its files come from ezEngine's release on GitHub; Microsoft's C++ runtime comes from a Windows PC.
+"""
+devices = ['keyboard']
+controls = [
+  ["Esc", "quit"],
+]
+
+[get.release]
+how = "Fetched by PISCO from ezEngine's release 26.9 on GitHub"
+page = "https://github.com/ezEngine/ezEngine/releases/tag/release-26.9"
+
+[get.redist]
+how = "A folder with Microsoft's C++ runtime for 64-bit Windows (msvcp140.dll, msvcp140_1.dll, msvcp140_2.dll, vcruntime140.dll, vcruntime140_1.dll, version 14.44 or later), from a Windows PC's System32 or Microsoft's installer"
+page = "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist"
