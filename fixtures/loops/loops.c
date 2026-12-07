@@ -100,7 +100,7 @@ __attribute__((noinline)) static u64 walk(int depth, u32 n) {
   return s;
 }
 
-// ---- qsort, with the program's comparison (rt/msvcrt.c: a merge sort) ----
+// ---- qsort, with the program's comparison (rt/msvcrt.c: an introsort) ----
 typedef struct { u32 key; char pad[5]; unsigned char tag[3]; } Item;   // 12 bytes
 static int by_int(const void *a, const void *b) { i32 x = *(const i32 *)a, y = *(const i32 *)b; return x < y ? -1 : x > y; }
 static int by_double(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return x < y ? -1 : x > y; }

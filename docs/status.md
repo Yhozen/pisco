@@ -116,11 +116,12 @@ apps; Doom; XCL's checks). What is left before and during step 5:
    ([desire.md](desire.md#progress), D2).
 5. **Audio**: PCM, XMA2 and Opus voices play (FFmpeg); each XMA buffer is decoded whole when it is submitted,
    so XMA streamed across buffers is not handled, and XAudio2 has no device callbacks yet.
-6. **Speed**: lifted code runs ~1–3× native ([research/daisy-speed.md](research/daisy-speed.md): flags are lazy,
-   registers stay in wasm locals across guest memory accesses, long loops reach V8's optimizing compiler). Stockfish
-   19 is 2.8× native (its search 3.4×, its NNUE 2–2.5×). Next: registers as locals with a store and reload around
-   calls out, cheaper guest calls, AVX2 paths (the virtual CPU
-   reports up to SSE4.2 and POPCNT, no AVX), wasm64 only when needed.
+6. **Speed**: lifted code runs ~1–3× native ([speed.md](speed.md), and [research/daisy-speed.md](research/daisy-speed.md)
+   for the first half of the work: flags are lazy and their helpers always inlined, registers stay in wasm locals
+   across guest memory accesses, long loops reach V8's optimizing compiler). Stockfish 19 is about 2.1× native on the
+   Linux machine (335 k nodes/s where its SSE4.1 build does about 700 k), and on an M1 at 0.79 of the speed of DAISY's
+   Rosetta output. Next: registers as locals with a store and reload around calls out, cheaper guest calls, AVX2
+   paths (the virtual CPU reports up to SSE4.2 and POPCNT, no AVX), wasm64 only when needed.
 
 Done since the first version of this list: D3D12.X (Doom, XCL's checks), GameInput readings (keyboard and
 gamepad, from the page), saves kept in OPFS in the browser and in a folder in Node (`SW_SAVES`).
@@ -128,8 +129,8 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
 ## Windows x64
 
 - **A real 64-bit Windows program** (Stockfish 19's official build, MinGW-compiled, 103 MB) runs bit-exactly:
-  `bench` searches 2,497,913 nodes, the signature published with the release, at 196 k nodes/s in Node on
-  the Linux machine and 470 k on an M1 (113 k and 221 k before the speed work, [speed.md](speed.md); Chrome not
+  `bench` searches 2,497,913 nodes, the signature published with the release, at 335 k nodes/s in Node on
+  the Linux machine and 493 k on an M1 (152 k and 203 k before the speed work, [speed.md](speed.md); Chrome not
   measured since: ~111 k before).
 - **msvcrt.dll for 64-bit apps that import it directly**: `printf`, `fprintf`, `sprintf`, `_snprintf` with their
   arguments in the call, and `qsort`, equal to Wine's (`fixtures/crt64`, `tests/run.sh win64`). Still in the 32-bit

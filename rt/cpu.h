@@ -71,8 +71,8 @@ typedef struct { u8 cf, zf, sf, of, pf, af, df; } Flags; // df: 32-bit code only
 // it, and at 256 the function calls itself, to go on where the loop is entered: the registers are in the Cpu, and
 // the flags that instruction reads go with them. The call is one the engine's better code can take. Each such call
 // doubles the count before the next, and after 19 of them no more are made: the calls nest, and a loop that never
-// ends must not fill the stack. Which loops count is the lifter's choice (count_loops, rare_funcs): the outermost
-// loops with no call inside and one way in, of the functions nothing shows are called often.
+// ends must not fill the stack. Which loops count is the lifter's choice (count_loops, rare_funcs): the loops with
+// one way in, of the functions nothing shows are called often; inside one with no call, its loops count with it.
 void rt_again(struct Cpu *c, void (*fn)(struct Cpu *));   // rt/core.c: fn(c), where the compiler cannot make the call the loop again
 #define AGAIN_FIRST 256ll
 #define AGAIN_HEAD() long long again_ = AGAIN_FIRST, again_next_ = AGAIN_FIRST * 2; (void)again_; (void)again_next_

@@ -723,10 +723,17 @@ Rosetta path ran Stockfish 3.3 times as fast as PISCO in Node, and its own bench
 arm64 path ran Stockfish at 0.4 times PISCO's speed. What its lifted path does right became changes here: guest
 memory is an object of its own to the compiler, so registers stay in locals; a comparison is one compare; the
 flags' helpers are always inlined. A loop in a function called once never reached V8's better compiler, so such a
-loop now counts its rounds and its function calls itself to go on in the better code. On the machine the work was
-done on, Stockfish went from 113 k to 196 k nodes a second; on the M1 from 221 k to 470 k, 5.4 times DAISY's
-lifted output and 0.65 times its Rosetta one. DAISY's benchmark is still faster under both of DAISY's paths. Three choices of which loops count were measured and dropped on the way; [speed.md](speed.md)
-has them, the numbers, and what is left (calls).
+loop now counts its rounds and its function calls itself to go on in the better code.
+
+The work was done twice the same day, in two pull requests that did not know of each other (#196 and #197). Each
+had found things the other had not: #196 a lifting bug in `pextrw` that made Stockfish do its NNUE's work twice,
+lazy flags, and a faster start; #197 that the flags' helpers stayed calls, a narrower rule for which loops count,
+and the direction flag a loop must carry. Each alone made Stockfish 1.7 to 1.9 times as fast on the Linux machine;
+together, 2.2 times (152 k to 335 k nodes a second), with a module a third smaller than #196's. On the M1: 203 k
+before, 493 k now, 6.1 times DAISY's lifted output and 0.79 of its Rosetta one. DAISY's benchmark is still faster
+under both of DAISY's paths. Putting the two together found one more thing neither had: a loop with a call inside
+never counted in #197, and a jump into another function's entry had been taken for a loop.
+[speed.md](speed.md) has the choices measured and dropped on the way, the numbers, and what is left (calls).
 
 ## 4. Roadblocks
 

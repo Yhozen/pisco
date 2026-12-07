@@ -10,10 +10,12 @@
 #   node     tests/regress.sh: every app in Node (XCL's app and Stockfish too when their files are there)
 #   bench    the benchmark app's checksums against the same work built natively
 #   loops    fixtures/loops, as a 64-bit and a 32-bit program: what the speed work must keep right (docs/speed.md).
-#            A carry and a direction flag kept across a loop that enters its function again, qsort with the
-#            program's comparison, calls through pointers, comparisons of each width, the high half of a product,
-#            SSE's multiply-adds and register copies: each line must be what the same source prints built for
-#            this machine (fixtures/loops/expected.txt), and the lifted C must hold a loop that keeps its flags
+#            A carry and a direction flag kept across a loop that enters its function again, with and without a
+#            call inside the loop, loops in a loop with a call, a loop through a switch, qsort with the program's
+#            comparison, calls through pointers, comparisons of each width, the high half of a product, SSE's
+#            multiply-adds and register copies: each line must be what the same source prints built for this
+#            machine (fixtures/loops/expected.txt), the lifted C must hold a loop that keeps its flags, and the
+#            lifter must say a loop with a call inside counts its rounds
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again)
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
