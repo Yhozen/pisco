@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/spec.sh: the specification (docs/spec/) and what pisco does are the same lists.
-#   1. the keys of a recipe, pisco's hints, the extract kinds, CPU features, DLL choices and quirks: the rows between
+#   1. the keys of a recipe, pisco's hints, the extract kinds, CPU features, DLL choices, quirks and [input.steam]'s keys: the rows between
 #      the markers of docs/spec/recipe.md, and what `pisco recipe --keys` prints, the same in both directions
 #   2. the config's fields and the layer roles of docs/spec/image.md: the schema's (config.schema.json) and pisco's;
 #      drive.json's fields (an image over HTTP), web/image.mjs's
@@ -30,6 +30,7 @@ same "extract kinds" "$(marked docs/spec/recipe.md extract-kinds)" "$(of extract
 same "CPU features" "$(marked docs/spec/recipe.md cpu-features words)" "$(of cpu-feature)"
 same "DLL choices" "$(marked docs/spec/recipe.md dll-choices)" "$(of dll-choice)"
 same "quirks" "$(marked docs/spec/recipe.md quirks)" "$(of quirk)"
+same "steam keys" "$(marked docs/spec/recipe.md steam)" "$(of steam-key)"
 same "base keys" "$(marked docs/spec/base.md base-keys)" "$(of base-key)"
 # PISCO on this computer (docs/spec/local.md): the API's routes, the events and the steps are pisco serve's
 local=$($P serve --list)
@@ -93,6 +94,12 @@ s#^url = .*#url = ["https://example.org/x", 3]#|a string, or a list of strings
 s#^sha256 = .*#unpinned = "any"#|url is for a file input pinned
 s#^size = .*#size = "58 MB"#|its size in bytes
 s/^\[registry\]/[quirks]\nheap_fil = 1\n[registry]/|heap_fil: not a quirk
+s/^where = .*/&\nsteam = { ap = 1 }/|ap is not a key of it
+s/^where = .*/&\nsteam = { path = "x" }/|app, the app's id on Steam, is required
+s/^where = .*/&\nsteam = { app = 1, manifest = "12" }/|manifest is a depot's
+s/^where = .*/&\nsteam = { app = 1, depot = 2, manifest = 12 }/|a string of digits
+s/^where = .*/&\nsteam = { app = 1, path = "..\/x" }/|below the app's folder
+s/^where = .*/&\nsteam = 1812390/|a table
 EOF
 [ $fail = 0 ] && echo "the spec's lists are pisco's ($(echo "$keys" | wc -l) names); $n recipes read; $bad wrong recipes refused, each saying why; $sessions sessions read"
 exit $fail

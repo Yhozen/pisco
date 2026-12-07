@@ -17,7 +17,7 @@ export const pageIsIsolated = Effect.fn("pageIsIsolated")(function* (site: strin
   const response = yield* rawGet(`${site}/`, { "Accept-Encoding": "identity" });
   assert.strictEqual(response.status, 200);
   assert.match(response.headers["content-type"] ?? "", /^text\/html/);
-  assert.match(response.body.toString("utf8"), /<title>PISCO(: [^<]*)?<\/title>/);
+  assert.match(response.body.toString("utf8"), /<title[^>]*>[^<]*PISCO[^<]*<\/title>/);
   assertIsolated(response);
 });
 

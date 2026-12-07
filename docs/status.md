@@ -116,9 +116,11 @@ apps; Doom; XCL's checks). What is left before and during step 5:
    ([desire.md](desire.md#progress), D2).
 5. **Audio**: PCM, XMA2 and Opus voices play (FFmpeg); each XMA buffer is decoded whole when it is submitted,
    so XMA streamed across buffers is not handled, and XAudio2 has no device callbacks yet.
-6. **Speed**: lifted code runs ~1.3–6× native on our micro-benchmarks. Next: keep flags lazily, register
-   locals across calls, AVX2 paths (the virtual CPU reports up to SSE4.2 and POPCNT, no AVX), wasm64 only
-   when needed.
+6. **Speed**: lifted code runs ~1–3× native ([research/daisy-speed.md](research/daisy-speed.md): flags are lazy,
+   registers stay in wasm locals across guest memory accesses, long loops reach V8's optimizing compiler). Stockfish
+   19 is 2.8× native (its search 3.4×, its NNUE 2–2.5×). Next: registers as locals with a store and reload around
+   calls out, cheaper guest calls, AVX2 paths (the virtual CPU
+   reports up to SSE4.2 and POPCNT, no AVX), wasm64 only when needed.
 
 Done since the first version of this list: D3D12.X (Doom, XCL's checks), GameInput readings (keyboard and
 gamepad, from the page), saves kept in OPFS in the browser and in a folder in Node (`SW_SAVES`).
@@ -128,6 +130,9 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
 - **A real 64-bit Windows program** (Stockfish 19's official build, MinGW-compiled, 103 MB) runs bit-exactly:
   `bench` searches 2,497,913 nodes, the signature published with the release, at ~106 k nodes/s in Node and
   ~111 k in Chrome.
+- **msvcrt.dll for 64-bit apps that import it directly**: `printf`, `fprintf`, `sprintf`, `_snprintf` with their
+  arguments in the call, and `qsort`, equal to Wine's (`fixtures/crt64`, `tests/run.sh win64`). Still in the 32-bit
+  runtime only, so a stub for a 64-bit app: `rand`, `srand`, `sscanf`, `_itoa`, `wcstombs` and a few more.
 - **The graphics ladder's steps 1–2**: SimpleTriangleDesktop (both builds, through DXGI, with Microsoft's C++
   runtime DLLs lifted and MSVC C++ exceptions) and SimplePBR (DirectXTK12, PBR with image-based lighting, HDR)
   render in headless Chrome (§3.20, §3.21).
@@ -417,8 +422,11 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   folder in the page's launcher (Debian's amd64 Galculator and GTK 3 demo, Sublime Text's own x64 build). The
   interpreter goes on with the next block itself and takes a short way for long-mode memory operands: gtk3-demo's start
   8.5 s to 7.4 s in Node (arm64: 3.9 to 4.7 s), the calculator's window 12.3 s to 10.8 s after a click in the page.
-- **Next**: the decoded tier's dispatch and block decodes, the remaining generic ops; `tools/x64` and `tests/run.sh x64`
-  on the new base; translations kept across starts.
+  A second pass (upstream's `main` merged, randomisation off, ops for the commonest generic instructions, jumps inside
+  a block, a block table and op arena of 16 MiB per CPU), measured again on a faster day: later starts 5.91 s to 4.27 s
+  in Node, the first of a boot 6.28 s to 5.01 s; the calculator's window 7.2 s to 5.2 s after a click.
+- **Next**: compiled code's calls out for the new ops, chains of blocks that end at compiled ones, the first start
+  after a boot; `tools/x64` and `tests/run.sh x64` on the new base; translations kept across starts.
 
 ## Known limits
 

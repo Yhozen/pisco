@@ -13,7 +13,7 @@ export interface PutSummary {
 
 export const putTree = Effect.fn("putTree")(function* (root: string) {
   const store = yield* Store;
-  const keys = uploadOrder(yield* keysOfTree(root));
+  const turns = uploadOrder(yield* keysOfTree(root));
   const summary = yield* Ref.make<PutSummary>({ put: 0, skipped: 0, bytes: 0, compressedBytes: 0 });
 
   const putOne = Effect.fnUntraced(function* (key: string) {
@@ -41,12 +41,9 @@ export const putTree = Effect.fn("putTree")(function* (root: string) {
     }));
   });
 
-  yield* Effect.forEach(keys.filter(isImmutableKey), putOne, { concurrency: 8, discard: true });
-  yield* Effect.forEach(
-    keys.filter((key) => !isImmutableKey(key)),
-    putOne,
-    { concurrency: 8, discard: true },
-  );
+  for (const turn of turns) {
+    yield* Effect.forEach(turn, putOne, { concurrency: 8, discard: true });
+  }
 
   return yield* Ref.get(summary);
 });

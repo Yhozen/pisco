@@ -32,6 +32,11 @@ int main(void) {
   { v4i w = { 0x00090007, 0x00030005, 0x00030008, 0xffff0004 }, m; __asm__("phminposuw %1, %0" : "=x"(m) : "x"(w)); pq("phminposuw", m); }
   int ex; __asm__("extractps $2, %1, %0" : "=r"(ex) : "x"(a)); printf("extractps %08x\n", ex);
   float em; __asm__("extractps $3, %1, %0" : "=m"(em) : "x"(a)); printf("extractps-m %g\n", em);
+  { v4i x = { 0x11112222, 0x33334444, 0x55556666, 0x77778888 }; uint16_t m16[2] = { 0, 0 }; uint8_t m8 = 0; uint32_t m32 = 0; uint64_t m64 = 0, ra;
+    // the memory forms of pextrw (SSE4.1), pextrb, pextrd and pextrq; rax must come through (Stockfish's NNUE stores two flags with pextrw)
+    __asm__("mov $0x0123456789abcdef, %%rax; pextrw $1, %5, %0; pextrw $6, %5, %1; pextrb $9, %5, %2; pextrd $3, %5, %3; pextrq $1, %5, %4; mov %%rax, %6"
+            : "=m"(m16[0]), "=m"(m16[1]), "=m"(m8), "=m"(m32), "=m"(m64), "+x"(x), "=r"(ra) : : "rax");
+    printf("pextr-m %04x %04x %02x %08x %016llx %016llx\n", m16[0], m16[1], m8, m32, (unsigned long long)m64, (unsigned long long)ra); }
   v4f r5 = a; __asm__("insertps $0x99, %1, %0" : "+x"(r5) : "x"(b)); pf("insertps", r5);
   float im = 99; v4f r6 = a; __asm__("insertps $0x20, %1, %0" : "+x"(r6) : "m"(im)); pf("insertps-m", r6);
   v4f r7 = a; __asm__("dpps $0xf1, %1, %0" : "+x"(r7) : "x"(b)); pf("dpps", r7);

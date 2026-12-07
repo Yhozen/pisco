@@ -57,7 +57,11 @@ programs executed), about 7 seconds in Node.
 - **The host's part** (`web/kernel.mjs`, the same in Node and in the page): one SharedArrayBuffer with the process
   table and the pipes (a 64 KiB ring each, and how many ends of each kind are open in all processes together), read
   and written with Atomics from every process's worker; `wait4` and a read from an empty pipe wait as a system call
-  waits. Starting a worker is the supervisor's (Node's main thread, the page): a worker asks with a message.
+  waits. Starting a worker is the supervisor's (Node's main thread, the page): a worker asks with a message. In the
+  page the supervisor also makes the new memory while the process waits (a fork's copy, an execve's), and gives the
+  memory of a process that has ended to the next of its size: WebKit gives about 13 shared memories of 4 GiB at once
+  and did not free ended processes' memories while neofetch ran (its 13th fork stopped with "Out of memory"). A run
+  makes 5 memories.
 - **Switches of a static program.** gcc compiles a switch of code that is not position-independent to
   `jmp [table+index*8]`, the table's absolute addresses in data. The lifter took each address as a function of its
   own, so bash's parser loop (`yyparse`) became a recursion a thousand calls deep, more than a browser worker's
