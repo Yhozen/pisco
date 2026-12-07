@@ -177,6 +177,10 @@
 #            played against Wine's pictures and what they print
 #   d3d11w64 the same, the six built as wasm64 with the high heap (D3D11_WIDTH=wasm64): their resources, the GPU ring
 #            and the fences above 4 GiB. Needs the wasm64 C library (tools/setup-toolchain.sh wasm64). Not a default step
+#   rtshaders  tests/gfx/runtime-shaders.sh: shaders without a translation in the image, translated by the GPU back end
+#            at run time (web/gpu/dxbc2wgsl.js): fixtures/d3d11-runtime draws with three DXBC shaders of ezEngine's
+#            release (its zip, EZ_ZIP); in Node the null back end translates them, in Chrome the page does, and the frame
+#            is the same, byte for byte, as with their WGSL made ahead of time. Needs no Wine. Not a default step
 #   audio    tests/audio/run.sh: the XMA2 / Opus decoders (builds FFmpeg's the first time)
 #   wasapi   tests/audio/wasapi.sh: fixtures/wasapi (WASAPI's shared mode, polled and event-driven) in Node, strict:
 #            what it prints Wine's (fixtures/wasapi/expected.txt) on the virtual and the host's clock, its two tones
@@ -665,6 +669,9 @@ for s in ${*:-build layout spec store node bench win32 wasapi dos atari2600 atar
           elif [ ! -x "${WINE_HOME:-$HOME/opt/wine-11.22-amd64-wow64}/bin/wine" ]; then echo "skip  d3d11w64: no Wine (tools/oracle-wine/setup.sh)"
           elif [ ! -d "${WASM64_SYSROOT:-$HOME/tools/wasm64-sysroot-34}" ]; then echo "skip  d3d11w64: no wasm64 C library (tools/setup-toolchain.sh wasm64)"
           else export D3DCOMPILER; D3D11_WIDTH=wasm64 LINES_SHOWN=5 step d3d11w64 tests/gfx/d3d11.sh; fi ;;
+  rtshaders) if [ ! -f "${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}" ]; then echo "skip  rtshaders: no ezEngine release at EZ_ZIP=${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}"
+          elif [ ! -x "${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  rtshaders: no llvm-mingw (tools/setup-toolchain.sh mingw)"
+          else LINES_SHOWN=4 step rtshaders tests/gfx/runtime-shaders.sh; fi ;;
   audio)  step audio tests/audio/run.sh ;;
   wasapi) LINES_SHOWN=3 step wasapi tests/audio/wasapi.sh ;;
   memory64) LINES_SHOWN=8 step memory64 bash tests/memory64/run.sh ;;

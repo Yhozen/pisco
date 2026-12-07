@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The null GPU back end (Node): consumes the ring, completes fences and presents at once, checks that every
-// pipeline's shaders were translated (shaders/<digest>.wgsl beside the app), and can write a text trace.
+// pipeline's shaders were translated (shaders/<digest>.wgsl beside the app; a DXBC shader without them is translated
+// here, from the bytes its pipeline state carries, as the page's back end does), and can write a text trace.
 // Work that only moves bytes of guest memory runs for real (buffer copies between buffers with backing, the
 // console's memory operations); nothing is drawn.
 // The explicit records (Direct3D 9's) are checked for what WebGPU would refuse and counted: every shader a
@@ -13,6 +14,7 @@ import { GPU } from './cmd.gen.js';
 import { Ring, words } from './ring.js';
 import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { isExplicit, readShader, readSampler, readPipeline, readPass, readDraw, shaderInterface } from './records.js';
+import { translate, isDxbc } from './dxbc2wgsl.js';
 
 const R = Object.fromEntries(Object.entries(GPU).filter(([k]) => k.startsWith('R_')).map(([k, v]) => [v, k.slice(2)]));
 const L = Object.fromEntries(Object.entries(GPU).filter(([k]) => k.startsWith('L_')).map(([k, v]) => [v, k.slice(2)]));
@@ -23,6 +25,7 @@ export function startNull(memory, addr, { dir, log, wide = false }) {
   const tracePath = process.env.SW_GPU_TRACE, onlyFrame = process.env.SW_GPU_TRACE_FRAME;
   const out = tracePath ? fs.openSync(tracePath, 'w') : -1;
   let presents = 0, missing = 0;
+  const atRunTime = new Map();   // digest -> translated at run time (true) or not translatable (false)
   const trace = (s) => { if (out >= 0 && (onlyFrame === undefined || +onlyFrame === presents)) fs.writeSync(out, s + '\n'); };
   const fences = new Map(), res = new Map();
   const u64 = (lo, hi) => hi * 4294967296 + lo;
@@ -142,7 +145,15 @@ export function startNull(memory, addr, { dir, log, wide = false }) {
         const off = Number(g.u64(base + o)), size = Number(g.u64(base + o + 8));
         if (!off || !size) continue;
         const d = digestOf(g, at + off); shaders.push(`${name} ${d}`);
-        if (dir && !fs.existsSync(path.join(dir, 'shaders', `${d}.wgsl`))) { missing++; log(`gpu: ${name} shader ${d} of pipeline ${w[0]} has no translation (run tools/shader-prep.mjs)`); }
+        if (!dir || fs.existsSync(path.join(dir, 'shaders', `${d}.wgsl`))) continue;
+        if (!atRunTime.has(d)) {
+          const bytes = g.copy(at + off, size), t0 = performance.now();
+          if (isDxbc(bytes)) {
+            try { translate(bytes); atRunTime.set(d, true); log(`gpu: shader ${d} translated at run time (${(performance.now() - t0).toFixed(1)} ms)`); }
+            catch (e) { atRunTime.set(d, false); log(`gpu: ${name} shader ${d} of pipeline ${w[0]} has no translation, and translating it at run time failed: ${e.message}`); }
+          } else atRunTime.set(d, false);
+        }
+        if (!atRunTime.get(d)) { missing++; log(`gpu: ${name} shader ${d} of pipeline ${w[0]} has no translation (run tools/shader-prep.mjs)`); }
       }
       trace(`pipeline ${w[0]} ${kind ? 'compute' : 'graphics'} root ${w[1]}: ${shaders.join(', ')}`); break;
     }
