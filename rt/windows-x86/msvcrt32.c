@@ -113,20 +113,6 @@ IMP(msvcrt, wcstombs) { // (dst, src, bytes): code page 1252's first 256 charact
 int rt_vsscanf(Cpu *c, const char *in, const char *fmt, u64 va);
 IMP(msvcrt, sscanf) { RET((s64)rt_vsscanf(c, GSTR(ARG(0)), GSTR(ARG(1)), R[RSP] + 12)); }   // (buffer, format, ...): cdecl, the pointers after them
 
-// ---- sorting with the app's comparison (cdecl: it leaves the arguments) ----
-typedef struct { Cpu *c; u64 base, size, cmp; } Sort;
-static int compare(Sort *s, u64 i, u64 j) { return (s32)rt_guest_call(s->c, s->cmp, s->base + i * s->size, s->base + j * s->size, 0, 0); }
-static void swap_items(Sort *s, u64 i, u64 j) { u8 *a = (u8 *)GP(s->base + i * s->size), *b = (u8 *)GP(s->base + j * s->size); for (u64 k = 0; k < s->size; k++) { u8 t = a[k]; a[k] = b[k]; b[k] = t; } }
-static void heap_down(Sort *s, u64 root, u64 n) {
-  for (;;) { u64 l = 2 * root + 1, m = root; if (l < n && compare(s, l, m) > 0) m = l; if (l + 1 < n && compare(s, l + 1, m) > 0) m = l + 1; if (m == root) return; swap_items(s, root, m); root = m; }
-}
-IMP(msvcrt, qsort) { // (base, count, size, compare): a heap sort (no recursion; the order of equal items is not promised by qsort)
-  Sort s = {c, ARG(0), ARG(2), ARG(3)}; u64 n = ARG(1);
-  if (n < 2 || !s.size) return;
-  for (u64 i = n / 2; i-- > 0;) heap_down(&s, i, n);
-  for (u64 e = n - 1; e > 0; e--) { swap_items(&s, 0, e); heap_down(&s, 0, e); }
-}
-
 // ---- rand: the C runtime's linear congruential generator ----
 static u32 rand_state = 1;
 IMP(msvcrt, srand) { rand_state = (u32)ARG(0); }

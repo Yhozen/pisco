@@ -46,6 +46,7 @@ static u64 make_window(Cpu *c, int wide) { // (exstyle, class, title, style, x, 
   return (uptr)w;
 }
 static Window *window(u64 h) { Window *w = (Window *)GP(h); return h && w->magic == 0x57494E44u ? w : 0; }
+void rt_window_size(u64 h, u32 *w, u32 *ht) { Window *x = window(h); *w = x ? (u32)x->w : 1920; *ht = x ? (u32)x->h : 1080; } // a swap chain's size when its description says 0
 IMP(user32, CreateWindowExW) { RET(make_window(c, 1)); }
 IMP(user32, CreateWindowExA) { RET(make_window(c, 0)); }
 // ---- the message queue: posted messages, for every window of the title ----

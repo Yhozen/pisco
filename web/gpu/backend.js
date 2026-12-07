@@ -37,6 +37,8 @@ const STENCIL_OP = [null, 'keep', 'zero', 'replace', 'increment-clamp', 'decreme
 const TOPOLOGY = { 1: 'point-list', 2: 'line-list', 3: 'line-strip', 4: 'triangle-list', 5: 'triangle-strip' };
 const ADDRESS = [null, 'repeat', 'mirror-repeat', 'clamp-to-edge', 'clamp-to-edge', 'clamp-to-edge'];
 const isDepth = (f) => f && f.startsWith('depth');
+// colour formats WebGPU can render to without optional features
+const renderable = (f) => f && !isDepth(f) && !/snorm|^bc|rg11b10|rgb9e5|16unorm/.test(f);
 const blockOf = (f) => (f && f.startsWith('bc') ? 4 : 1);
 const u64 = (lo, hi) => hi * 4294967296 + lo; // GPU addresses fit a double
 
@@ -102,6 +104,7 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
   const ctx = canvas.getContext('webgpu'), canvasFormat = navigator.gpu.getPreferredCanvasFormat();
   ctx.configure({ device, format: canvasFormat, alphaMode: 'opaque' });
   let samplerCache = new Map(), pipelineCache = new Map(), presents = 0;
+  const sums = new Map(); // occlusion: query key -> samples since its begin (a query may count across submissions)
   // settled(): when the frames read back for onFrame so far have been given to it (the page waits for it before it
   // says the app ended: an app that ends at a frame, SW_EXIT_FRAMES, would lose its last one)
   const inflight = new Set();
@@ -144,8 +147,9 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
       if ((flags & 2) && !isDepth(f)) f = fmt === 39 || fmt === 41 ? 'depth32float' : 'depth24plus-stencil8';
       r.format = f;
       let usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC;
-      if (flags & 3) usage |= GPUTextureUsage.RENDER_ATTACHMENT;
-      if ((flags & 4) && !isDepth(f) && !f.endsWith('srgb') && !f.startsWith('bc')) usage |= GPUTextureUsage.STORAGE_BINDING;
+      // render targets, multisampled textures, and unordered access views (cleared in a render pass, GPU_L_CLEAR_UAV)
+      if ((flags & 3) || samples > 1 || ((flags & 4) && renderable(f))) usage |= GPUTextureUsage.RENDER_ATTACHMENT;
+      if ((flags & 4) && samples <= 1 && !isDepth(f) && !f.endsWith('srgb') && !f.startsWith('bc')) usage |= GPUTextureUsage.STORAGE_BINDING;
       const size = { width: r.width, height: dim === 1 ? 1 : height, depthOrArrayLayers: depth };
       const viewFormats = SRGB[f] ? [SRGB[f]] : [];
       r.gpu = device.createTexture({ size, format: f, usage, mipLevelCount: mips, sampleCount: samples, dimension: dim === 3 ? '3d' : dim === 1 ? '1d' : '2d', viewFormats });
@@ -192,9 +196,29 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
       const module = device.createShaderModule({ code });
       const types = {};
       for (const m of code.matchAll(/@group\((\d+)\) @binding\((\d+)\)\s*var(?:<[^>]*>)?\s+\w+\s*:\s*([^;]+);/g)) types[`${m[1]}/${m[2]}`] = m[3].trim();
-      return { digest, module, info, types };
+      return { digest, module, info, types, code };
     })());
     return shaders.get(digest);
+  };
+  // A root signature that gives the vertex and the pixel stage parameters of their own (Direct3D 11's, rt/windows-x64/
+  // d3d11.c) can bind different resources to the same register in the two stages, where the WGSL of both says the
+  // same @group/@binding. The pixel shader's bindings then move up by 500 (shader model 5.0's registers are below
+  // 128; WebGPU's limit is 1000): its own module, its resources' bindings and its types' keys.
+  const STAGE_SHIFT = 500;
+  const shifted = (sh) => sh.shifted ??= {
+    digest: sh.digest, code: sh.code, info: { ...sh.info, resources: sh.info.resources.map((b) => ({ ...b, binding: b.binding + STAGE_SHIFT })) },
+    module: device.createShaderModule({ code: sh.code.replace(/@binding\((\d+)\)/g, (m, b) => `@binding(${+b + STAGE_SHIFT})`) }),
+    types: Object.fromEntries(Object.entries(sh.types).map(([k, v]) => { const [g, b] = k.split('/'); return [`${g}/${+b + STAGE_SHIFT}`, v]; })),
+  };
+  // a compute pipeline state's WebGPU pipeline, once
+  const computePipeline = async (p) => {
+    const key = `c${p.id}`; let pl = pipelineCache.get(key);
+    if (pl !== undefined) return pl;
+    const cs = p.cs ? await p.cs : null; if (!cs) { pipelineCache.set(key, null); return null; }
+    try { pl = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: cs.module, entryPoint: 'main' } }); } catch (e) { log(`gpu: compute pipeline ${p.id}: ${e.message}`); pl = null; }
+    pl && (pl.stages = [cs], pl.visibility = [0]);
+    pipelineCache.set(key, pl);
+    return pl;
   };
   function createPSO(at, n) {
     g.refresh();
@@ -228,8 +252,13 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
     const key = `${p.id}|${st.topo}|${strides}|${ibFormat ?? ''}|${colorFormats.join(',')}|${depthFormat}|${samples}|${bias}`;
     let pl = pipelineCache.get(key);
     if (pl !== undefined) return pl;
-    const vs = await p.vs, ps = p.ps ? await p.ps : null;
+    const vs = await p.vs; let ps = p.ps ? await p.ps : null;
     if (!vs || (p.ps && !ps)) { pipelineCache.set(key, null); return null; }
+    const rs = rootsigs.get(p.rootId);
+    if (ps && rs?.params.some((q) => q.vis !== 0)) {
+      const vsKeys = new Set(vs.info.resources.map((b) => `${b.group}/${b.binding}`));
+      if (ps.info.resources.some((b) => vsKeys.has(`${b.group}/${b.binding}`))) ps = shifted(ps);
+    }
     // vertex buffers: the input layout matched to the shader's inputs by semantic
     const buffers = [], running = {};
     for (const e of p.elements) {
@@ -267,7 +296,7 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
       if (topology.startsWith('triangle')) Object.assign(desc.depthStencil, st.bias ? { depthBias: Math.round(st.bias[0]), depthBiasClamp: st.bias[1], depthBiasSlopeScale: st.bias[2] } : { depthBias: p.raster.bias, depthBiasSlopeScale: p.raster.slope, depthBiasClamp: p.raster.biasClamp });
     }
     try { pl = await device.createRenderPipelineAsync(desc); } catch (e) { log(`gpu: pipeline ${p.id}: ${e.message}`); pl = null; }
-    pl && (pl.stages = [vs, ps].filter(Boolean));
+    pl && (pl.stages = ps ? [vs, ps] : [vs], pl.visibility = ps ? [1, 5] : [1]);   // (D3D12_SHADER_VISIBILITY: vertex, pixel)
     pipelineCache.set(key, pl);
     return pl;
   }
@@ -292,7 +321,7 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
   async function execute(at, n) {
     const w = words(g, at, n >> 2);
     const st = { pso: null, root: [null, null], args: [[], []], rts: [], dsv: null, vp: null, sc: null, topo: 4, vbs: [], ib: null, blend: [1, 1, 1, 1], stencil: 0, bias: null, active: new Set() };
-    const clears = new Map(), sums = new Map(); // occlusion: query key -> samples, over the whole submission
+    const clears = new Map(), clearAt = new Map(); // a clear's values and its view, by the key of its target
     let groupCache, enc, uniforms, uploads, written, temps, pass, passKey, passSize, passFormats, passDepth, passSamples, qs, qn, drawQueries, resolves;
     const begin = () => {
       groupCache = new Map();
@@ -311,15 +340,20 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
       writeBuf(b, 0, guestBytes(va, n4)); temps.push(b); return { r: { gpu: b, size: n4 }, offset: 0 };
     };
     const bufferAt = (va, size) => { const f = findVA(va); if (f) { useBuffer(f.r, f.offset, size); return f; } return isGuest(va) && va ? guestBuffer(va, size) : null; };
-    const rtView = (d) => { const r = res.get(d[1]); if (!r || !r.gpu.createView) return null; const f = viewFormat(r, d[2]); return { r, key: `${d[1]}/${d[4]}/${d[6]}/${f}`, v: view(r, { format: f, dim: '2d', mip: d[4], slice: d[6] }), f }; };
-    const dsView = (d) => { const r = res.get(d[1]); if (!r) return null; return { r, key: `d${d[1]}/${d[4]}`, v: view(r, { format: r.format, dim: '2d', mip: d[4] }), f: r.format }; };
+    // a target's view: its mip and array slice (a 3D texture's: its depth slice, an attachment's depthSlice)
+    const rtView = (d) => {
+      const r = res.get(d[1]); if (!r || !r.gpu.createView) return null;
+      const f = viewFormat(r, d[2]), is3 = r.dim === 3;
+      return { r, key: `${d[1]}/${d[4]}/${d[6]}/${f}`, v: view(r, { format: f, dim: is3 ? '3d' : '2d', mip: d[4], slice: is3 ? 0 : d[6] }), f, mip: d[4], depthSlice: is3 ? d[6] : undefined };
+    };
+    const dsView = (d) => { const r = res.get(d[1]); if (!r) return null; return { r, key: `d${d[1]}/${d[4]}/${d[6]}`, v: view(r, { format: r.format, dim: '2d', mip: d[4], slice: d[6] }), f: r.format, mip: d[4] }; };
     const beginPass = () => {
       const colors = st.rts.map(rtView), depth = st.dsv && st.dsv[0] ? dsView(st.dsv) : null;
       const key = colors.map((c) => c?.key).join(',') + '|' + (depth?.key ?? '');
       if (pass && key === passKey) return true;
       endPass();
       const any = colors.find(Boolean) || depth; if (!any) return false;
-      const desc = { colorAttachments: colors.map((c) => c && (clears.has(c.key) ? { view: c.v, loadOp: 'clear', clearValue: clears.get(c.key), storeOp: 'store' } : { view: c.v, loadOp: 'load', storeOp: 'store' })) };
+      const desc = { colorAttachments: colors.map((c) => c && (clears.has(c.key) ? { view: c.v, depthSlice: c.depthSlice, loadOp: 'clear', clearValue: clears.get(c.key), storeOp: 'store' } : { view: c.v, depthSlice: c.depthSlice, loadOp: 'load', storeOp: 'store' })) };
       if (depth) {
         const cl = clears.get(depth.key) || {}, hasStencil = depth.f.includes('stencil');
         desc.depthStencilAttachment = { view: depth.v, depthLoadOp: cl.depth !== undefined ? 'clear' : 'load', depthClearValue: cl.depth ?? 1, depthStoreOp: 'store' };
@@ -329,30 +363,31 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
       for (const c of colors) if (c) clears.delete(c.key);
       if (depth) clears.delete(depth.key);
       pass = enc.beginRenderPass(desc); passKey = key;
-      const sz = any.r; passSize = [Math.max(1, sz.width), Math.max(1, sz.height)];
+      const sz = any.r; passSize = [Math.max(1, sz.width >> any.mip), Math.max(1, sz.height >> any.mip)];
       passFormats = colors.map((c) => c?.f ?? null); passDepth = depth?.f ?? null; passSamples = any.r.samples || 1;
       pass.setBlendConstant(st.blend); pass.setStencilReference(st.stencil);
       return true;
     };
     const flushClears = () => {
-      for (const [key] of clears) {
+      for (const [key, cl] of clears) {
         // a clear no draw used: an empty pass that clears it
-        const isD = key.startsWith('d'), id = +key.slice(isD ? 1 : 0).split('/')[0], r = res.get(id); if (!r) continue;
-        const parts = key.split('/'), f = isD ? r.format : parts[3];
-        const v = view(r, { format: f, dim: '2d', mip: +parts[1], slice: isD ? 0 : +parts[2] }), cl = clears.get(key);
+        const at = clearAt.get(key); if (!at || !res.has(at.r.id)) continue;
+        const isD = key.startsWith('d'), f = at.f, v = at.v;
         const d = isD ? { colorAttachments: [], depthStencilAttachment: Object.assign({ view: v, depthLoadOp: 'clear', depthClearValue: cl.depth ?? 1, depthStoreOp: 'store' }, f.includes('stencil') ? { stencilLoadOp: 'clear', stencilClearValue: cl.stencil ?? 0, stencilStoreOp: 'store' } : {}) }
-          : { colorAttachments: [{ view: v, loadOp: 'clear', clearValue: cl, storeOp: 'store' }] };
+          : { colorAttachments: [{ view: v, depthSlice: at.depthSlice, loadOp: 'clear', clearValue: cl, storeOp: 'store' }] };
         enc.beginRenderPass(d).end();
       }
       clears.clear();
     };
     // the root arguments of a binding, resolved against the root signature
-    const resolve = (bp, kind, space, reg) => {
+    // (vis: the stage asking, as D3D12_SHADER_VISIBILITY; a parameter visible to another stage only is not its)
+    const resolve = (bp, kind, space, reg, vis = 0) => {
       const rs = rootsigs.get(st.root[bp]); if (!rs) return null;
       const want = { cbv: [2, 2], srv: [3, 0], uav: [4, 1], sampler: [-1, 3] }[kind];
       if (kind === 'sampler') { const s = rs.samplers.find((s) => s.reg === reg && s.space === space); if (s) return { sampler: s }; }
       for (let i = 0; i < rs.params.length; i++) {
         const p = rs.params[i], a = st.args[bp][i];
+        if (vis && p.vis && p.vis !== vis) continue;
         if (p.type === want[0] && p.reg === reg && p.space === space) return a ? { va: a.va } : null;
         if (kind === 'cbv' && p.type === 1 && p.reg === reg && p.space === space) return { constants: a?.values ?? new Uint32Array(p.num), num: p.num };
         if (p.type === 0) for (const rg of p.ranges) {
@@ -365,11 +400,12 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
     };
     const bindGroups = (pl, bp) => {
       const groups = [];
-      for (const stg of pl.stages) for (const b of stg.info.resources) {
+      for (let si = 0; si < pl.stages.length; si++) for (const b of pl.stages[si].info.resources) {
+        const stg = pl.stages[si];
         const gkey = `${b.group}/${b.binding}`;
         groups[b.group] ??= new Map();
         if (groups[b.group].has(b.binding)) continue;
-        const kind = b.kind, rr = resolve(bp, kind, b.space, b.register), type = stg.types[gkey] || '';
+        const kind = b.kind, rr = resolve(bp, kind, b.space, b.register, pl.visibility?.[si] ?? 0), type = stg.types[gkey] || '';
         let resource = null;
         if (kind === 'sampler') {
           const s = rr?.sampler ?? (rr?.desc ? { filter: rr.desc[1], u: rr.desc[2], v: rr.desc[3], w: rr.desc[4], aniso: rr.desc[5], compare: rr.desc[6] } : { filter: 0x15, u: 1, v: 1, w: 1 });
@@ -388,6 +424,12 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
             const d = rr.desc, f = isDepth(r.format) ? r.format : viewFormat(r, d[2]);
             resource = view(r, { format: f, dim: dimension, mip: d[4], mips: kind === 'uav' ? 1 : Math.min(d[5] === 0xFFFFFFFF || !d[5] ? r.mips - d[4] : d[5], r.mips - d[4]), slice: d[6], slices: dimension === '2d' || dimension === '3d' ? 1 : Math.max(1, Math.min(d[7] || r.depth, r.depth - d[6])), aspect: isDepth(r.format) ? 'depth-only' : 'all' });
           } else if (r) { useBuffer(r); if (kind === 'uav') wrote(r); resource = { buffer: r.gpu }; }
+        } else if (rr?.desc && rr.desc[0] && rr.desc[3] === 1) { // a buffer's view in a table: words first element, count, stride (0: 4 bytes)
+          const r = res.get(rr.desc[1]), e = rr.desc[6] || 4, off = rr.desc[4] * e, size = rr.desc[5] * e;
+          if (r && r.dim === 0 && off % 256 === 0 && off < r.size) {
+            useBuffer(r, off, size || undefined); if (kind === 'uav') wrote(r, off, size || undefined);
+            resource = { buffer: r.gpu, offset: off, size: Math.ceil(Math.min(size || r.size - off, r.size - off) / 4) * 4 };
+          }
         } else if (rr?.va) { const f = bufferAt(rr.va); if (f) { if (kind === 'uav') wrote(f.r); resource = { buffer: f.r.gpu, offset: f.offset }; } }
         groups[b.group].set(b.binding, resource);
       }
@@ -430,6 +472,57 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
         pass.drawIndexed(args[0], args[1], args[2], args[3] | 0, args[4]);
       } else pass.draw(args[0], args[1], args[2], args[3]);
       if (q >= 0) pass.endOcclusionQuery();
+    };
+    // a dispatch: its own compute pass, bound through the compute root signature (bind point 1)
+    const dispatch = async (a) => {
+      const p = psos.get(st.pso); if (!p || p.kind !== 1) return skip('no compute pipeline state');
+      const pl = await computePipeline(p); if (!pl) return skip('no compute pipeline');
+      endPass(); flushClears();
+      const bgs = bindGroups(pl, 1); if (!bgs) return skip('a binding is missing');
+      const cp = enc.beginComputePass(); cp.setPipeline(pl);
+      for (const [i, bg] of bgs) cp.setBindGroup(i, bg);
+      cp.dispatchWorkgroups(a[0], a[1], a[2]); cp.end(); stats.dispatches = (stats.dispatches || 0) + 1;
+    };
+    const subOf = (r, x) => ({ mip: x % r.mips, layer: Math.floor(x / r.mips) });
+    // ResolveSubresource: a render pass with the multisampled texture as its attachment and the destination as its
+    // resolve target (a destination that cannot be one gets the samples through a texture that can)
+    const resolveTexture = (a) => {
+      const d = res.get(a[0]), s = res.get(a[2]); if (!d || !s || d.dim === 0 || s.dim === 0) return;
+      const ds = subOf(d, a[1]), ss = subOf(s, a[3]);
+      const w = Math.max(1, s.width >> ss.mip), h = Math.max(1, s.height >> ss.mip);
+      if ((s.samples || 1) <= 1) { enc.copyTextureToTexture({ texture: s.gpu, mipLevel: ss.mip, origin: { z: ss.layer } }, { texture: d.gpu, mipLevel: ds.mip, origin: { z: ds.layer } }, { width: w, height: h }); return; }
+      const f = viewFormat(s, a[4]);
+      if (!renderable(f) || isDepth(f)) return skip('a resolve of a format WebGPU does not resolve');
+      const direct = (d.gpu.usage & GPUTextureUsage.RENDER_ATTACHMENT) && viewFormat(d, a[4]) === f;
+      const to = direct ? d.gpu : device.createTexture({ size: { width: w, height: h }, format: f, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+      const target = direct ? view(d, { format: f, dim: '2d', mip: ds.mip, slice: ds.layer }) : to.createView();
+      enc.beginRenderPass({ colorAttachments: [{ view: view(s, { format: f, dim: '2d' }), resolveTarget: target, loadOp: 'load', storeOp: 'store' }] }).end();
+      if (!direct) { enc.copyTextureToTexture({ texture: to }, { texture: d.gpu, mipLevel: ds.mip, origin: { z: ds.layer } }, { width: w, height: h }); temps.push(to); }
+    };
+    // GenerateMips: each level from the one above, a 2 x 2 box (mipPipe), for each slice of the view
+    const generateMips = (a) => {
+      const r = res.get(a[0]); if (!r || r.dim === 0) return;
+      const f = viewFormat(r, a[1]);
+      if (r.dim === 3 || !renderable(f) || /int$/.test(f) || !(r.gpu.usage & GPUTextureUsage.RENDER_ATTACHMENT)) return skip('GenerateMips of a 3D, integer or unrenderable texture');
+      syncTitleTexture(r);
+      const pl = mipPipe(f), last = Math.min(r.mips, a[2] + a[3]), slices = Math.min(a[5] || 1, (r.dim === 1 ? r.depth : r.depth) - a[4]);
+      for (let layer = a[4]; layer < a[4] + slices; layer++) for (let m = a[2] + 1; m < last; m++) {
+        const p = enc.beginRenderPass({ colorAttachments: [{ view: view(r, { format: f, dim: '2d', mip: m, slice: layer }), loadOp: 'clear', clearValue: [0, 0, 0, 0], storeOp: 'store' }] });
+        p.setPipeline(pl); p.setBindGroup(0, device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: [{ binding: 0, resource: view(r, { format: f, dim: '2d', mip: m - 1, slice: layer }) }] }));
+        p.draw(3); p.end();
+      }
+    };
+    // ClearUnorderedAccessView of a texture: render passes that clear the view's slices (its texture can be rendered to)
+    const clearUAV = (a) => {
+      const r = res.get(a[1]); if (!r || r.dim === 0) return;
+      const f = viewFormat(r, a[2]);
+      if (!renderable(f) || !(r.gpu.usage & GPUTextureUsage.RENDER_ATTACHMENT)) return skip('a clear of an unordered access view WebGPU cannot render to');
+      const mip = a[4], is3 = r.dim === 3, layers = is3 ? Math.max(1, r.depth >> mip) : r.depth, first = Math.min(a[6], layers - 1), n = Math.min(a[7] || 1, layers - first);
+      const value = uavClearValue(f, a.slice(8, 12), a[12] === 1);
+      for (let k = first; k < first + n; k++) {
+        const v = view(r, { format: f, dim: is3 ? '3d' : '2d', mip, slice: is3 ? 0 : k });
+        enc.beginRenderPass({ colorAttachments: [{ view: v, depthSlice: is3 ? k : undefined, loadOp: 'clear', clearValue: value, storeOp: 'store' }] }).end();
+      }
     };
     const location = (p) => ({ id: p[0], type: p[1], sub: p[2], offset: u64(p[3], p[4]), format: p[5], width: p[6], height: p[7], depth: p[8], pitch: p[9] });
     // the segment so far goes to the GPU; what it wrote of guest memory comes back before this returns
@@ -497,13 +590,17 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
         const nrt = a[0]; st.rts = []; for (let k = 0; k < nrt; k++) { const d = a.slice(1 + 8 * k, 9 + 8 * k); st.rts.push(d[0] ? d : null); }
         const ds = a.slice(1 + 8 * nrt, 9 + 8 * nrt); st.dsv = ds[0] ? ds : null; break;
       }
-      case GPU.L_QUERY_BEGIN: if (a[1] <= 1) st.active.add(`${a[0]}/${a[2]}`); break;
+      case GPU.L_QUERY_BEGIN: if (a[1] <= 1) { const k = `${a[0]}/${a[2]}`; st.active.add(k); if (len < 4 || a[3] !== 1) sums.delete(k); } break;
       case GPU.L_QUERY_END: st.active.delete(`${a[0]}/${a[2]}`); break;
       default: if (!work) break;
         switch (op) {
-        case GPU.L_CLEAR_RTV: { const c = rtView(a); if (!c) break; if (pass && passKey.split('|')[0].split(',').includes(c.key)) endPass(); const f = new Float32Array(a.buffer, a.byteOffset + 32, 4); clears.set(c.key, { r: f[0], g: f[1], b: f[2], a: f[3] }); break; }
-        case GPU.L_CLEAR_DSV: { const d = dsView(a); if (!d) break; if (pass && passKey.endsWith(d.key)) endPass(); const cl = clears.get(d.key) || {}; if (a[8] & 1) cl.depth = new Float32Array(a.buffer, a.byteOffset + 36, 1)[0]; if (a[8] & 2) cl.stencil = a[10]; clears.set(d.key, cl); break; }
+        case GPU.L_CLEAR_RTV: { const c = rtView(a); if (!c) break; if (pass && passKey.split('|')[0].split(',').includes(c.key)) endPass(); const f = new Float32Array(a.buffer, a.byteOffset + 32, 4); clears.set(c.key, { r: f[0], g: f[1], b: f[2], a: f[3] }); clearAt.set(c.key, c); break; }
+        case GPU.L_CLEAR_DSV: { const d = dsView(a); if (!d) break; if (pass && passKey.endsWith(d.key)) endPass(); const cl = clears.get(d.key) || {}; if (a[8] & 1) cl.depth = new Float32Array(a.buffer, a.byteOffset + 36, 1)[0]; if (a[8] & 2) cl.stencil = a[10]; clears.set(d.key, cl); clearAt.set(d.key, d); break; }
+        case GPU.L_RESOLVE: endPass(); flushClears(); resolveTexture(a); break;
+        case GPU.L_GENERATE_MIPS: endPass(); flushClears(); generateMips(a); break;
+        case GPU.L_CLEAR_UAV: endPass(); flushClears(); clearUAV(a); break;
         case GPU.L_DRAW: await draw(false, a); break;
+        case GPU.L_DISPATCH: await dispatch(a); break;
         case GPU.L_DRAW_INDEXED: await draw(true, [a[0], a[1], a[2], a[3] | 0, a[4]]); break;
         case GPU.L_DRAW_INDEXED_X: { const format = a[2] === 57 ? 'uint16' : 'uint32', size = a[3] * (format === 'uint16' ? 2 : 4), va = u64(a[0], a[1]); await draw(true, [a[3], 1, 0, 0, 0], { va, size, format, at: bufferAt(va, size) }); break; }
         case GPU.L_COPY_BUFFER: {
@@ -533,7 +630,9 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
             syncTitleTexture(s);
             const ms = sub(s, sl.sub), md = sub(d, dl.sub);
             const wd = Math.max(1, s.width >> ms.mipLevel), ht = Math.max(1, s.height >> ms.mipLevel);
-            enc.copyTextureToTexture({ texture: s.gpu, mipLevel: ms.mipLevel, origin: { x: box ? box[0] : 0, y: box ? box[1] : 0, z: box ? box[2] : ms.layer } }, { texture: d.gpu, mipLevel: md.mipLevel, origin: { x: a[10], y: a[11], z: d.dim === 3 ? a[12] : md.layer } }, { width: box ? box[3] - box[0] : wd, height: box ? box[4] - box[1] : ht, depthOrArrayLayers: 1 });
+            // (an array's slice is its subresource's; a 3D texture's depth is the box's)
+            const dep = s.dim === 3 ? (box ? box[5] - box[2] : Math.max(1, s.depth >> ms.mipLevel)) : 1;
+            enc.copyTextureToTexture({ texture: s.gpu, mipLevel: ms.mipLevel, origin: { x: box ? box[0] : 0, y: box ? box[1] : 0, z: s.dim === 3 ? (box ? box[2] : 0) : ms.layer } }, { texture: d.gpu, mipLevel: md.mipLevel, origin: { x: a[10], y: a[11], z: d.dim === 3 ? a[12] : md.layer } }, { width: box ? box[3] - box[0] : wd, height: box ? box[4] - box[1] : ht, depthOrArrayLayers: dep });
           }
           break;
         }
@@ -557,6 +656,30 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
     stats.executes++;
   }
   let pending = []; // (work a fence waits for besides the queue's; readbacks now finish inside execute)
+  // ---- GenerateMips: a texel of a level is the average of the 2 x 2 texels above it (an odd edge repeats its last) ----
+  const mipModule = device.createShaderModule({ code: `
+@group(0) @binding(0) var t: texture_2d<f32>;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); return vec4f(p * vec2f(2, -2) + vec2f(-1, 1), 0, 1); }
+@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+  let m = vec2i(textureDimensions(t)) - 1; let q = vec2i(p.xy) * 2;
+  return (textureLoad(t, min(q, m), 0) + textureLoad(t, min(q + vec2i(1, 0), m), 0) + textureLoad(t, min(q + vec2i(0, 1), m), 0) + textureLoad(t, min(q + vec2i(1, 1), m), 0)) * 0.25;
+}` });
+  const mipPipes = new Map();
+  const mipPipe = (f) => { let p = mipPipes.get(f); if (!p) mipPipes.set(f, p = device.createRenderPipeline({ layout: 'auto', vertex: { module: mipModule, entryPoint: 'vs' }, fragment: { module: mipModule, entryPoint: 'fs', targets: [{ format: f }] }, primitive: { topology: 'triangle-list' } })); return p; };
+  // ClearUnorderedAccessViewFloat's values as they are; Uint's into an integer format as they are, into a float or
+  // normalized one as each channel's bits (Direct3D 11's rule)
+  const half = (b) => { const e = (b >> 10) & 31, m = b & 1023, v = e === 0 ? m / 1024 * 2 ** -14 : e === 31 ? (m ? NaN : Infinity) : (1 + m / 1024) * 2 ** (e - 15); return b & 0x8000 ? -v : v; };
+  function uavClearValue(f, u, isFloat) {
+    const fl = new Float32Array(new Uint32Array(u).buffer), pick = (v) => ({ r: v[0], g: v[1], b: v[2], a: v[3] });
+    if (/sint$/.test(f)) return pick(isFloat ? Array.from(fl, Math.trunc) : Array.from(new Int32Array(new Uint32Array(u).buffer)));
+    if (/uint$/.test(f)) return pick(isFloat ? Array.from(fl, (x) => Math.max(0, Math.trunc(x))) : Array.from(u));
+    if (isFloat) return pick(Array.from(fl));
+    if (/32float/.test(f)) return pick(Array.from(fl));
+    if (/16float/.test(f)) return pick(Array.from(u, (x) => half(x & 0xFFFF)));
+    if (/^rgb10a2/.test(f)) return pick(Array.from(u, (x, i) => (i < 3 ? (x & 1023) / 1023 : (x & 3) / 3)));
+    if (/16unorm/.test(f)) return pick(Array.from(u, (x) => (x & 0xFFFF) / 65535));
+    return pick(Array.from(u, (x) => (x & 255) / 255));
+  }
   // ---- present: the frame into the canvas (and to onFrame, read back, when someone records) ----
   const blitModule = device.createShaderModule({ code: `
 @group(0) @binding(0) var t: texture_2d<f32>;

@@ -55,7 +55,7 @@ const video = (e) => {
     fs.writeFileSync(notes, e.body.trim() + '\n');
     // its tag is made when it is published, from the commit it targets: the merged one on main (a draft made on a
     // pull request's branch targets that branch, deleted by then)
-    gh('release', 'edit', e.video, '-R', repo, '--draft=false', '--target', process.env.GITHUB_SHA || 'main', '--title', `${e.title} (${r.assets.some((a) => /\.(mp4|webm)$/.test(a.name)) ? 'video' : 'picture'})`, '--notes-file', notes);
+    gh('release', 'edit', e.video, '-R', repo, '--draft=false', '--latest=false', '--target', process.env.GITHUB_SHA || 'main', '--title', `${e.title} (${r.assets.some((a) => /\.(mp4|webm)$/.test(a.name)) ? 'video' : 'picture'})`, '--notes-file', notes);
     console.log(`published the release ${e.video}`);
   } else if (r.isDraft) console.log(`${e.video} is still a draft (--publish publishes it)`);
   const url = (n) => `https://github.com/${repo}/releases/download/${e.video}/${n}`;

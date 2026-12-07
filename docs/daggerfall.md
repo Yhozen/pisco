@@ -21,7 +21,7 @@ game's files and writes an `HMISET.CFG` of its own, with no sound device by defa
 ## Running it
 
 ```
-tools/daggerfall-dir.sh ".../steamapps/common/The Elder Scrolls II Daggerfall/DF/DAGGER" ~/daggerfall-run
+tools/daggerfall-dir.sh ".../steamapps/common/The Elder Scrolls Daggerfall/DF/DAGGER" ~/daggerfall-run
 BASE=dos tools/build-app.sh ~/daggerfall-run/FALL.EXE out/daggerfall
 SW_CLOCK=16667 node web/run-node.mjs out/daggerfall/app.wasm ~/daggerfall-run/FALL.EXE z.cfg     # Node
 CHROME_ARGS=--disable-extensions node tools/run-chrome.mjs out/daggerfall/app.wasm ~/daggerfall-run/FALL.EXE z.cfg
@@ -31,7 +31,8 @@ As an image, from its recipe (`recipes/daggerfall`, Steam's `DAGGER` folder as i
 effects and music):
 
 ```
-target/release/pisco build recipes/daggerfall --input folder=".../steamapps/common/The Elder Scrolls II Daggerfall/DF/DAGGER"
+target/release/pisco build recipes/daggerfall     # finds DF/DAGGER in your Steam libraries ([input.steam]; pisco steam)
+target/release/pisco build recipes/daggerfall --input folder=".../steamapps/common/The Elder Scrolls Daggerfall/DF/DAGGER"
 target/release/pisco open out/images/daggerfall
 ```
 

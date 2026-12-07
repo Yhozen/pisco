@@ -436,6 +436,38 @@ x86's 4.6 s before these changes, and its blocks follow direct jumps and calls w
 one section 5 kept for later: translations kept across starts, keyed by the file they came from, so that a program's
 second start runs compiled code from its first instruction.
 
+**A second pass (2026-12-06).** Upstream's `main` was merged into the base (it boots with address randomisation off,
+so a program's libraries map at the same addresses on every start, and the decoded blocks and compiled code of one start
+are found again by the next), and four changes were made on top:
+
+- Instructions that were `generic` have ops of their own: bit scans and tests between registers are compiled inline,
+  and multiply, divide, `cmpxchg`, `xchg`, pushes and vector compares from memory run from operands resolved once. Two
+  starts of `gtk3-demo` ran 9.13 million generic x86 instructions before and 1.43 million after.
+- A taken conditional jump to an instruction of its own block goes on there (28 % of the 8 million taken side exits of
+  a start), and a per-op store and load in the interpreter's loop is gone.
+- Checking that a block's bytes are still what is mapped compares eight bytes at a time (450,000 checks a start).
+- The block table holds 64,000 blocks and the op arena 733,000 ops (16 MiB of guest RAM per CPU, 9 before): one start
+  runs about 75,000 distinct x86 blocks, and three in four decodes used to replace another block.
+
+The base's suites pass on the result (212 x86 comparisons against this machine's CPU, the arm64 guests, and the x86 and
+arm64 unit tests; three unit tests had expectations tied to the old op kinds, region rule and table size, and were
+updated). The same machine was faster this day than on the day of the table above, so "before" was measured again, the
+kernels taking turns:
+
+| Seconds, medians | Before | Randomisation off | `main` merged | All of it |
+| --- | --- | --- | --- | --- |
+| `gtk3-demo --autoquit` (amd64) in Node, one CPU: first start of a boot (4 boots) | 6.28 | 6.31 | 6.16 | 5.01 |
+| the same, the later starts (16) | 5.91 | 5.11 | 5.05 | 4.27 |
+| The page, 2 CPUs: click to the amd64 calculator's window, first click of a boot | 8.0 | | | 6.7 to 8.0 |
+| the same, the later clicks (10 before, 15 after) | 7.2 | | | 5.2 |
+
+Sublime Text's window is there within 10 s of the click. Later starts are now at the arm64 build's time (3.9 to 4.7 s
+on the earlier day). Measured and not kept: keeping the compile countdown of blocks pushed out of the table (more code
+compiled, 33.7 % to 40 % of block passes, and no time gained), and a 28 MiB CPU state with twice the blocks again
+(4.05 s against 4.13 s on later starts). What is left of the list above: compiled code still calls out for the
+instructions that got ops of their own, a chain of interpreted blocks ends at every compiled one, and the first start
+after a boot gains least.
+
 ## Limits of this page
 
 - Section 8 is our test programs and busybox on one machine; the fork's other numbers are its author's.

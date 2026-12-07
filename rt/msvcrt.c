@@ -71,6 +71,57 @@ static u64 stream_open(Cpu *c, const char *name, const char *mode) {
   return g;
 }
 
+// ---- sorting with the app's comparison (both widths: rt_guest_call makes the call as the guest's convention has it) ----
+// Each comparison is a call into the app, so the sort is chosen for few of them: binary insertion below 16 items, a
+// quicksort (the median of three) above, a heap sort where its partitions go badly (introsort). Every comparison is
+// between two items in the app's array, as with Microsoft's qsort: a comparison may look at where its items are.
+typedef struct { Cpu *c; u64 base, size, cmp; void (*at)(Cpu *); u8 tmp[256]; } Sort;
+static int compare(Sort *s, u64 i, u64 j) { return (s32)rt_guest_call_at(s->c, s->cmp, s->at, s->base + i * s->size, s->base + j * s->size, 0, 0); }
+static void swap_items(Sort *s, u64 i, u64 j) { u8 *a = (u8 *)GP(s->base + i * s->size), *b = (u8 *)GP(s->base + j * s->size); for (u64 k = 0; k < s->size; k++) { u8 t = a[k]; a[k] = b[k]; b[k] = t; } }
+static void heap_down(Sort *s, u64 lo, u64 root, u64 n) {   // the heap [lo, lo + n)
+  for (;;) { u64 l = 2 * root + 1, m = root; if (l < n && compare(s, lo + l, lo + m) > 0) m = l; if (l + 1 < n && compare(s, lo + l + 1, lo + m) > 0) m = l + 1; if (m == root) return; swap_items(s, lo + root, lo + m); root = m; }
+}
+static void heap_sort(Sort *s, u64 lo, u64 n) {
+  for (u64 i = n / 2; i-- > 0;) heap_down(s, lo, i, n);
+  for (u64 e = n - 1; e > 0; e--) { swap_items(s, lo, lo + e); heap_down(s, lo, 0, e); }
+}
+static void insertion_sort(Sort *s, u64 lo, u64 hi) {   // [lo, hi): item i goes after the items before it that are not greater
+  for (u64 i = lo + 1; i < hi; i++) {
+    u64 a = lo, b = i;
+    while (a < b) { u64 m = a + (b - a) / 2; if (compare(s, i, m) < 0) b = m; else a = m + 1; }
+    if (a == i) continue;
+    u8 *at = (u8 *)GP(s->base + a * s->size), *it = (u8 *)GP(s->base + i * s->size);
+    if (s->size <= sizeof s->tmp) { memcpy(s->tmp, it, s->size); memmove(at + s->size, at, (i - a) * s->size); memcpy(at, s->tmp, s->size); }
+    else for (u64 k = i; k > a; k--) swap_items(s, k, k - 1);
+  }
+}
+static void quick_sort(Sort *s, u64 lo, u64 hi, int depth) {   // [lo, hi)
+  while (hi - lo > 16) {
+    if (depth-- == 0) { heap_sort(s, lo, hi - lo); return; }
+    u64 mid = lo + (hi - lo) / 2, last = hi - 1;   // the median of three goes to lo: the pivot
+    if (compare(s, mid, lo) < 0) swap_items(s, mid, lo);
+    if (compare(s, last, mid) < 0) { swap_items(s, last, mid); if (compare(s, mid, lo) < 0) swap_items(s, mid, lo); }
+    swap_items(s, lo, mid);
+    u64 i = lo, j = hi;   // items equal to the pivot stop both scans: many equal items still split evenly
+    for (;;) {
+      do i++; while (i < hi && compare(s, i, lo) < 0);
+      do j--; while (j > lo && compare(s, j, lo) > 0);
+      if (i >= j) break;
+      swap_items(s, i, j);
+    }
+    swap_items(s, lo, j);
+    if (j - lo < hi - j - 1) { quick_sort(s, lo, j, depth); lo = j + 1; } else { quick_sort(s, j + 1, hi, depth); hi = j; }
+  }
+  insertion_sort(s, lo, hi);
+}
+IMP(msvcrt, qsort) { // (base, count, size, compare)
+  Sort s = {c, ARG(0), ARG(2), ARG(3), 0}; u64 n = ARG(1);
+  if (n < 2 || !s.size) return;
+  s.at = rt_lifted_at(s.cmp);
+  int depth = 0; for (u64 k = n; k > 1; k >>= 1) depth += 2;
+  quick_sort(&s, 0, n, depth);
+}
+
 // ---- printf: the arguments from the call (from argument `idx` on) or from a va_list (`va`) ----
 // Win64: every argument takes an 8-byte slot. 32-bit: int, char, pointers 4 bytes, double and long long 8.
 typedef struct { Cpu *c; int idx; u64 va; int exp3; } Args; // exp3: msvcrt.dll's exponents of three digits (1e+004); ucrt's have two
@@ -83,7 +134,7 @@ static u64 next_arg(Args *a, int bytes) {
 #else
   (void)bytes; Cpu *c = a->c;
   if (a->va) { u64 v = M64(a->va); a->va += 8; return v; }
-  return ARG(a->idx++);
+  int i = a->idx++; return ARG(i);   // (ARG names its argument several times: no ++ inside it)
 #endif
 }
 typedef struct { char *buf; size_t cap, len; Stream *out; } Sink;
