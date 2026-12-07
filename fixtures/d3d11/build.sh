@@ -18,7 +18,7 @@ mkdir -p "$out/cso" "$out/gen" "$out/game"
 "$CC" -O2 "$here/hlslc.c" -o "$out/cso/hlslc.exe"
 cp "$D3DCOMPILER" "$out/cso/d3dcompiler_47.dll"
 : > "$out/gen/shaders.h.tmp"
-for s in triangle_vs triangle_ps cube_vs cube_ps rtt_color_vs rtt_color_ps rtt_tex_vs rtt_tex_ps compute_cs tex_vs tex_array_ps tex_cube_ps tex_level_ps msaa_vs indirect_vs indirect_ps indirect_cs; do
+for s in triangle_vs triangle_ps triangle_gs cube_vs cube_ps rtt_color_vs rtt_color_ps rtt_tex_vs rtt_tex_ps compute_cs tex_vs tex_array_ps tex_cube_ps tex_level_ps msaa_vs indirect_vs indirect_ps indirect_cs; do
   cp "$here/$s.hlsl" "$out/cso/"
   # a .cso is made again only when its source changed
   if [ ! -f "$out/cso/$s.cso" ] || [ "$here/$s.hlsl" -nt "$out/cso/$s.cso" ]; then

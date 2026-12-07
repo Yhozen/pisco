@@ -99,6 +99,7 @@ typedef struct {
   D11 o;
   List words; u32 batch; u32 batch_head[4096];
   Stage st[STAGES], cs; View *cs_uav[64]; u32 n_cs_uav;
+  D11 *gs;   // the geometry shader bound: its draws are not drawn (prepare_draw)
   struct { Res *buf; u32 stride, offset; } vb[32]; u32 n_vb; Res *ib; u32 ib_format, ib_offset;
   Layout *il; u32 topology; State *blend, *rast, *depth; float blend_factor[4]; u32 sample_mask, stencil_ref;
   View *rtv[8], *dsv; u32 n_rtv;
@@ -565,13 +566,15 @@ static void create_shader(Cpu *c, int k, u64 code, u64 size, u64 out) {
 }
 IMP(d3d11, Device_CreateVertexShader) { create_shader(c, K_VS, ARG(1), ARG(2), ARG(4)); }   // (code, size, class linkage, &shader)
 IMP(d3d11, Device_CreatePixelShader) { create_shader(c, K_PS, ARG(1), ARG(2), ARG(4)); }
-// WebGPU has no geometry, hull or domain stage: their shaders are refused (E_NOTIMPL, and *shader null), once said
+// WebGPU has no geometry, hull or domain stage. A hull or domain shader is refused (E_NOTIMPL, and *shader null), once
+// said. A geometry shader is made, and a draw with one bound is not drawn (prepare_draw): refused, ezEngine left its
+// permutation half made (three bind group layouts and a pipeline layout never freed: its allocator's assert at exit).
 static void no_stage(Cpu *c, const char *what, u64 out) {
   static int told; if (!told++) rt_log("d3d11: %s: E_NOTIMPL (WebGPU has no geometry, hull or domain stage)", what);
   if (out) M64(out) = 0;
   RET(0x80004001u);
 }
-IMP(d3d11, Device_CreateGeometryShader) { no_stage(c, "CreateGeometryShader", ARG(4)); }
+IMP(d3d11, Device_CreateGeometryShader) { create_shader(c, K_GS, ARG(1), ARG(2), ARG(4)); }
 IMP(d3d11, Device_CreateHullShader) { no_stage(c, "CreateHullShader", ARG(4)); }
 IMP(d3d11, Device_CreateDomainShader) { no_stage(c, "CreateDomainShader", ARG(4)); }
 IMP(d3d11, Device_CreateComputeShader) { create_shader(c, K_CS, ARG(1), ARG(2), ARG(4)); }
@@ -743,9 +746,9 @@ IMP(d3d11, Context_CSSetSamplers) { set_smps(c, 2); }
 IMP(d3d11, Context_VSSetShader) { set_shader(c, 0); } // (shader, class instances, count)
 IMP(d3d11, Context_PSSetShader) { set_shader(c, 1); }
 IMP(d3d11, Context_CSSetShader) { set_shader(c, 2); }
-// the stages without a table yet (hull, domain, geometry): a shader set there is noted once, and its draws go without it
-static void unsupported_stage(Cpu *c, const char *what) { static int told; if (ARG(1) && !told) { told = 1; rt_log("d3d11: %s: the hull, domain and geometry stages are not drawn yet", what); } }
-IMP(d3d11, Context_GSSetShader) { unsupported_stage(c, "GSSetShader"); }
+// the stages without a table yet (hull, domain): a shader set there is noted once, and its draws go without it
+static void unsupported_stage(Cpu *c, const char *what) { static int told; if (ARG(1) && !told) { told = 1; rt_log("d3d11: %s: the hull and domain stages are not drawn yet", what); } }
+IMP(d3d11, Context_GSSetShader) { CTX; hold(&x->gs, obj(ARG(1))); }   // (shader, class instances, count)
 IMP(d3d11, Context_HSSetShader) { unsupported_stage(c, "HSSetShader"); }
 IMP(d3d11, Context_DSSetShader) { unsupported_stage(c, "DSSetShader"); }
 IMP(d3d11, Context_GSSetConstantBuffers) {}
@@ -942,6 +945,7 @@ static void batch_start(Ctx *x) {
 static int prepare_draw(Ctx *x) {
   Stage *vs = &x->st[0], *ps = &x->st[1];
   if (!vs->shader) { static int told; if (!told++) rt_log("d3d11: a draw without a vertex shader: skipped"); return 0; }
+  if (x->gs) { static int told; if (!told++) rt_log("d3d11: a draw with a geometry shader: skipped (WebGPU has no geometry stage)"); return 0; }
   arena_room(x);
   batch_start(x);
   if (!(x->tables_sent & SENT_ROOT)) { x->tables_sent |= SENT_ROOT; u32 *p = emit(x, GPU_L_ROOTSIG, 2); p[0] = 0; p[1] = root_signature(0); }
@@ -1037,6 +1041,7 @@ IMP(d3d11, Context_ClearDepthStencilView) { // (view, flags, depth (xmm2... the 
 IMP(d3d11, Context_ClearState) {
   CTX;
   for (int s = 0; s < STAGES; s++) { Stage *st = &x->st[s]; hold(&st->shader, 0); set_many(st->cb, 14, 0, 14, 0, 0, 0); set_many(st->srv, 128, 0, 128, 0, &st->n_srv, 0); set_many(st->smp, 16, 0, 16, 0, &st->n_smp, 0); set_many(st->uav, 8, 0, 8, 0, 0, 0); st->dirty = st->smp_dirty = 1; }
+  hold(&x->gs, 0);
   hold(&x->cs.shader, 0); set_many(x->cs.cb, 14, 0, 14, 0, 0, 0); set_many(x->cs.srv, 128, 0, 128, 0, &x->cs.n_srv, 0); set_many(x->cs.smp, 16, 0, 16, 0, &x->cs.n_smp, 0); set_many(x->cs_uav, 64, 0, 64, 0, &x->n_cs_uav, 0);
   for (u32 i = 0; i < 32; i++) hold(&x->vb[i].buf, 0);
   x->n_vb = 0; hold(&x->ib, 0); hold(&x->il, 0); hold(&x->blend, 0); hold(&x->rast, 0); hold(&x->depth, 0); set_targets(x, 0, 0, 0);
@@ -1075,7 +1080,7 @@ IMP(d3d11, Context_PSGetShader) { CTX; get_shader(c, x->st[1].shader); }
 IMP(d3d11, Context_CSGetShader) { CTX; get_shader(c, x->cs.shader); }
 IMP(d3d11, Context_CSGetUnorderedAccessViews) { CTX; get_many(x->cs_uav, 64, (u32)ARG(1), (u32)ARG(2), ARG(3)); }
 // the stages without shaders here (geometry, hull, domain): nothing bound
-IMP(d3d11, Context_GSGetShader) { get_shader(c, 0); }
+IMP(d3d11, Context_GSGetShader) { CTX; get_shader(c, x->gs); }
 IMP(d3d11, Context_HSGetShader) { get_shader(c, 0); }
 IMP(d3d11, Context_DSGetShader) { get_shader(c, 0); }
 IMP(d3d11, Context_GSGetConstantBuffers) { get_none(ARG(3), (u32)ARG(2)); }

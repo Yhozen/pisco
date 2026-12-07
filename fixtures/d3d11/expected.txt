@@ -1,4 +1,6 @@
 triangle: feature level b000
+triangle: geometry shader made, bound and read back: yes
+triangle: geometry shader taken off: yes
 triangle: 320x240 checksum d2daa0fd (160,120)=113,72,71,255 (2,2)=26,51,76,255 (317,2)=26,51,76,255 (2,237)=26,51,76,255 (80,80)=26,51,76,255
 triangle: 10 frames
 cube: feature level b000
