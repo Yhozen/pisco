@@ -176,8 +176,8 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   where Wine's picture has them: a depth buffer read as a float texture, a pixel shader's 17 textures folded under
   WebGPU's 16, empty slots read as zeros, and two fixes to `d3d11.c`'s tables (an image built before them draws
   too). On SwiftShader a full frame takes 3 to 8 seconds. EZ3's input: a 64-bit app gets raw input (`WM_INPUT`,
-  `GetRawInputData`), which is how ezEngine reads its keys, and the legacy keyboard and mouse messages after it
-  (`tests/run.sh rawinput`); played on Asteroids' image in Node (`start.json`: its keys reach the game and Escape
+  `GetRawInputData`), which is how ezEngine reads its keys, and the legacy keyboard and mouse messages after it,
+  with `WM_CHAR` from `TranslateMessage` for its console's text (`tests/run.sh rawinput`); played on Asteroids' image in Node (`start.json`: its keys reach the game and Escape
   ends it, after a session rule for a long frame, [ezengine.md](ezengine.md#asteroids-session-ez3-played)). The
   ships' colours, measured pass by pass (`&passprobe`): the scene under them is Wine's to within 3 levels, and the
   glow is the engine's bloom, which Wine's picture lacks and the editor's thumbnails, made on Windows, have. For

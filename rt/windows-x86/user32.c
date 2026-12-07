@@ -281,20 +281,13 @@ IMP(user32, SetTimer) { // (window, id, ms, procedure): the id (a new one for a 
   RET(id);
 }
 IMP(user32, KillTimer) { for (int i = 0; i < 16; i++) if (timers[i].used && timers[i].hwnd == (u32)ARG(0) && timers[i].id == (u32)ARG(1)) { timers[i].used = 0; RET(1); return; } RET(0); }
-// TranslateMessage: a key that makes a character posts WM_CHAR after it (a US keyboard, Caps Lock off)
-static u32 char_of(u32 scan, int shift, int ctrl) {
-  static const char plain[] = "1234567890-=\0\0qwertyuiop[]\0\0asdfghjkl;'`\0\\zxcvbnm,./", shifted[] = "!@#$%^&*()_+\0\0QWERTYUIOP{}\0\0ASDFGHJKL:\"~\0|ZXCVBNM<>?";
-  switch (scan) { case 0x01: return 27; case 0x0E: return 8; case 0x0F: return 9; case 0x1C: case 0x9C: return 13; case 0x39: return ' '; }
-  if (scan < 0x02 || scan > 0x35) return 0;
-  u32 ch = (u8)(shift ? shifted : plain)[scan - 2];
-  if (ctrl && ch) { if (ch >= 'a' && ch <= 'z') return ch - 'a' + 1; if (ch >= 'A' && ch <= 'Z') return ch - 'A' + 1; return 0; }
-  return ch;
-}
+// TranslateMessage: a key that makes a character posts WM_CHAR after it (rt/input.c's input_char_of: a US keyboard,
+// Caps Lock off)
 IMP(user32, TranslateMessage) {
   u64 m = ARG(0); u32 msg = M32(m + 4);
   if (msg != 0x100 && msg != 0x104) { RET(0); return; }
   const u8 *k = input_keys();
-  u32 ch = char_of((M32(m + 12) >> 16 & 0x7F) | (M32(m + 12) & (1u << 24) ? 0x80 : 0), k[0x2A] || k[0x36], k[0x1D] || k[0x9D]);
+  u32 ch = input_char_of((M32(m + 12) >> 16 & 0x7F) | (M32(m + 12) & (1u << 24) ? 0x80 : 0), k[0x2A] || k[0x36], k[0x1D] || k[0x9D]);
   if (!ch) { RET(0); return; }
   pthread_mutex_lock(&q_lock);
   // first in the queue: the character comes before anything posted after the key

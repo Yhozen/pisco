@@ -120,6 +120,7 @@ IMP(user32, SetCursor) { RET(0); }
 void rt_window_origin(u64 h, s32 *x, s32 *y);   // rt/gdk/window.c
 void rt_window_size(u64 h, u32 *w, u32 *ht);
 void rt_window_post(u64 hwnd, u32 msg, u64 wp, u64 lp);
+void rt_window_post_key(u64 hwnd, u32 msg, u64 wp, u64 lp, u32 ch);   // with the character TranslateMessage makes of it
 enum { RIDEV_REMOVE = 1, RIDEV_EXCLUDE = 0x10, RIDEV_PAGEONLY = 0x20, RIDEV_NOLEGACY = 0x30, RIDEV_MODE = 0x30 };
 enum { RIM_TYPEMOUSE = 0, RIM_TYPEKEYBOARD = 1, RID_INPUT = 0x10000003, RID_HEADER = 0x10000005, WM_INPUT = 0xFF };
 enum { HDEVICE_MOUSE = 0x10041, HDEVICE_KEYBOARD = 0x10043 };   // the two devices' handles, as RAWINPUTHEADER's hDevice
@@ -222,7 +223,9 @@ void rt_window_input(u64 fg) {
         u16 k[8] = {(u16)(scan & 0x7F), (u16)((e->value ? 0 : 1) | (scan & 0x80 ? 2 : 0)), 0, (u16)vk, (u16)msg, 0, 0, 0};
         rt_window_post(target, WM_INPUT, 0, raw_record(RIM_TYPEKEYBOARD, k, 16));
       }
-      if (legacy) rt_window_post(fg, msg, vk, 1 | (scan & 0x7F) << 16 | (scan & 0x80 ? 1u << 24 : 0) | (alt ? 1u << 29 : 0) | (e->value ? 0 : 3u << 30));
+      // the character TranslateMessage will make of a key going down: from the Shift and Ctrl down at this event
+      u32 ch = e->value ? input_char_of(scan, held_keys[0x2A] || held_keys[0x36], held_keys[0x1D] || held_keys[0x9D]) : 0;
+      if (legacy) rt_window_post_key(fg, msg, vk, 1 | (scan & 0x7F) << 16 | (scan & 0x80 ? 1u << 24 : 0) | (alt ? 1u << 29 : 0) | (e->value ? 0 : 3u << 30), ch);
       continue;
     }
     // RAWMOUSE: usFlags (MOUSE_MOVE_RELATIVE 0), usButtonFlags (+4), usButtonData (+6), ulRawButtons, lLastX (+12),

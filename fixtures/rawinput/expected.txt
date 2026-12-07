@@ -4,6 +4,7 @@ GetRawInputData of a handle that is not one: -1 (error 6)
 GetRawInputData with a header size of 16: -1 (error 87)
 WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x1e Flags 0x0 VKey 0x41 Message 0x100
 WM_KEYDOWN: vk 0x41 lParam 0x001e0001
+WM_CHAR: 0x61 lParam 0x001e0001
 WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x1e Flags 0x1 VKey 0x41 Message 0x101
 WM_KEYUP: vk 0x41 lParam 0xc01e0001
 WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x48 Flags 0x2 VKey 0x26 Message 0x100
@@ -16,6 +17,62 @@ WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error
 WM_KEYUP: vk 0x11 lParam 0xc11d0001
 WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x38 Flags 0x0 VKey 0x12 Message 0x104
 WM_SYSKEYDOWN: vk 0x12 lParam 0x20380001
+WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x38 Flags 0x1 VKey 0x12 Message 0x105
+WM_SYSKEYUP: vk 0x12 lParam 0xc0380001
+WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x2a Flags 0x0 VKey 0x10 Message 0x100
+WM_KEYDOWN: vk 0x10 lParam 0x002a0001
+WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x1e Flags 0x0 VKey 0x41 Message 0x100
+WM_KEYDOWN: vk 0x41 lParam 0x001e0001
+WM_CHAR: 0x41 lParam 0x001e0001
+WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x1e Flags 0x1 VKey 0x41 Message 0x101
+WM_KEYUP: vk 0x41 lParam 0xc01e0001
+WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x2a Flags 0x1 VKey 0x10 Message 0x101
+WM_KEYUP: vk 0x10 lParam 0xc02a0001
+WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x02 Flags 0x0 VKey 0x31 Message 0x100
+WM_KEYDOWN: vk 0x31 lParam 0x00020001
+WM_CHAR: 0x31 lParam 0x00020001
+WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x02 Flags 0x1 VKey 0x31 Message 0x101
+WM_KEYUP: vk 0x31 lParam 0xc0020001
+WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x39 Flags 0x0 VKey 0x20 Message 0x100
+WM_KEYDOWN: vk 0x20 lParam 0x00390001
+WM_CHAR: 0x20 lParam 0x00390001
+WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x39 Flags 0x1 VKey 0x20 Message 0x101
+WM_KEYUP: vk 0x20 lParam 0xc0390001
+WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x1c Flags 0x0 VKey 0x0d Message 0x100
+WM_KEYDOWN: vk 0x0d lParam 0x001c0001
+WM_CHAR: 0x0d lParam 0x001c0001
+WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x1c Flags 0x1 VKey 0x0d Message 0x101
+WM_KEYUP: vk 0x0d lParam 0xc01c0001
+WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x0e Flags 0x0 VKey 0x08 Message 0x100
+WM_KEYDOWN: vk 0x08 lParam 0x000e0001
+WM_CHAR: 0x08 lParam 0x000e0001
+WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x0e Flags 0x1 VKey 0x08 Message 0x101
+WM_KEYUP: vk 0x08 lParam 0xc00e0001
+WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x01 Flags 0x0 VKey 0x1b Message 0x100
+WM_KEYDOWN: vk 0x1b lParam 0x00010001
+WM_CHAR: 0x1b lParam 0x00010001
+WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x01 Flags 0x1 VKey 0x1b Message 0x101
+WM_KEYUP: vk 0x1b lParam 0xc0010001
+WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x3b Flags 0x0 VKey 0x70 Message 0x100
+WM_KEYDOWN: vk 0x70 lParam 0x003b0001
+WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x3b Flags 0x1 VKey 0x70 Message 0x101
+WM_KEYUP: vk 0x70 lParam 0xc03b0001
+WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x1d Flags 0x0 VKey 0x11 Message 0x100
+WM_KEYDOWN: vk 0x11 lParam 0x001d0001
+WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x2e Flags 0x0 VKey 0x43 Message 0x100
+WM_KEYDOWN: vk 0x43 lParam 0x002e0001
+WM_CHAR: 0x03 lParam 0x002e0001
+WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x2e Flags 0x1 VKey 0x43 Message 0x101
+WM_KEYUP: vk 0x43 lParam 0xc02e0001
+WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x1d Flags 0x1 VKey 0x11 Message 0x101
+WM_KEYUP: vk 0x11 lParam 0xc01d0001
+WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x38 Flags 0x0 VKey 0x12 Message 0x104
+WM_SYSKEYDOWN: vk 0x12 lParam 0x20380001
+WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x2d Flags 0x0 VKey 0x58 Message 0x104
+WM_SYSKEYDOWN: vk 0x58 lParam 0x202d0001
+WM_SYSCHAR: 0x78 lParam 0x202d0001
+WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x2d Flags 0x1 VKey 0x58 Message 0x105
+WM_SYSKEYUP: vk 0x58 lParam 0xe02d0001
 WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x38 Flags 0x1 VKey 0x12 Message 0x105
 WM_SYSKEYUP: vk 0x12 lParam 0xc0380001
 WM_INPUT: size 48 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 48: type 0 dwSize 48 device set wParam 0 | mouse usFlags 0x0 usButtonFlags 0x0 usButtonData 0 lLastX 8 lLastY -4
@@ -34,6 +91,7 @@ WM_INPUT: size 48 (returned 0), header 24 (returned 0), one byte short -1 (error
 WM_RBUTTONUP: 184,108 keys 0x0
 WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x10 Flags 0x0 VKey 0x51 Message 0x100
 WM_KEYDOWN: vk 0x51 lParam 0x00100001
+WM_CHAR: 0x71 lParam 0x00100001
 WM_INPUT: size 40 (returned 0), header 24 (returned 0), one byte short -1 (error 122), read 40: type 1 dwSize 40 device set wParam 0 | key MakeCode 0x10 Flags 0x1 VKey 0x51 Message 0x101
 phase 2: keyboard with RIDEV_NOLEGACY, mouse removed: 1
 WM_KEYUP: vk 0x51 lParam 0xc0100001

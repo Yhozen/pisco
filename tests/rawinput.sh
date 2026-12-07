@@ -3,8 +3,9 @@
 # tests/run.sh rawinput: fixtures/rawinput (raw input as ezEngine reads it, a 64-bit Windows program) built with
 # llvm-mingw, lifted and run in Node in strict mode on the virtual clock, playing fixtures/rawinput/sessions/keys.json.
 # What it prints must be fixtures/rawinput/expected.txt, twice: each key and mouse event as WM_INPUT (RAWINPUT's
-# 64-bit layout, the scan code and RI_KEY_E0 of an extended key) and as the legacy message after it, until it asks
-# for keys without legacy messages and no raw mouse. expected.txt was written from the Win32 documentation and
+# 64-bit layout, the scan code and RI_KEY_E0 of an extended key) and as the legacy message after it, with the
+# WM_CHAR or WM_SYSCHAR TranslateMessage makes of a key going down, until it asks for keys without legacy messages
+# and no raw mouse. expected.txt was written from the Win32 documentation and
 # checked by hand, not made by Wine: Wine's input under the oracle's player is not paced by frames, so its motions
 # split differently.
 set -uo pipefail
@@ -21,4 +22,4 @@ run() {
   cmp -s $d/$1.txt fixtures/rawinput/expected.txt || { echo "$1: differs from expected.txt (< ours, > expected):"; diff $d/$1.txt fixtures/rawinput/expected.txt | head -12; exit 1; }
 }
 run got; run got2
-echo "$(grep -c '^WM_INPUT' fixtures/rawinput/expected.txt) WM_INPUT and $(grep -c '^WM_[A-Z]*\(KEY\|MOUSE\|BUTTON\)' fixtures/rawinput/expected.txt) legacy messages as expected, twice"
+echo "$(grep -c '^WM_INPUT' fixtures/rawinput/expected.txt) WM_INPUT and $(grep -c '^WM_[A-Z]*\(KEY\|MOUSE\|BUTTON\)' fixtures/rawinput/expected.txt) legacy messages and $(grep -c '^WM_\(SYS\)\?CHAR' fixtures/rawinput/expected.txt) characters as expected, twice"

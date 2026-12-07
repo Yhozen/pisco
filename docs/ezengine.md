@@ -705,17 +705,32 @@ messages when the window's queue is read (`rt/gdk/window.c` calls it; the Xbox r
 - then the legacy message, unless the usage was registered with `RIDEV_NOLEGACY`: `WM_KEYDOWN`, `WM_KEYUP` and
   their `SYS` forms with Windows' `lParam`, `WM_MOUSEMOVE`, the button messages and `WM_MOUSEWHEEL`. The keys and
   buttons they report are those down as of that event.
+- `TranslateMessage` of a `WM_KEYDOWN` that makes a character posts `WM_CHAR` (of a `WM_SYSKEYDOWN`,
+  `WM_SYSCHAR`), with the key's `lParam`, first in the queue, so it comes right after its key. The character is
+  `rt/input.c`'s `input_char_of`, the table the 32-bit runtime already used (a US keyboard, Caps Lock off, no dead
+  keys): Shift picks the upper row, Ctrl makes a letter its control code, and Esc, Backspace, Tab, Enter and Space
+  have theirs. Shift and Ctrl are read as of the key's event, not as of the call: a session can let go of Shift
+  before the app reads the key. It returns nonzero for the four key messages, as the documentation says. With
+  `RIDEV_NOLEGACY` there is no `WM_KEYDOWN`, so no `WM_CHAR` either.
 - `RIDEV_REMOVE`, `RIDEV_PAGEONLY` and `RIDEV_EXCLUDE` are kept as Windows keeps them. The cursor starts at the
   window's centre; the mouse's motion and `SetCursorPos` move it, and `GetCursorPos` reads it.
 
 `fixtures/rawinput` registers as ezEngine does and prints each message it gets while a session plays: A, Up,
-right Ctrl, Alt, a motion, two clicks, then Q, after which it asks for keys without legacy messages and removes
-the mouse. In Node, strict, on the virtual clock, it prints 19 `WM_INPUT` records and 21 legacy messages, the same
-twice (`tests/run.sh rawinput`). `expected.txt` was checked by hand against the Win32 documentation, not made
-under Wine: the oracle's player is not paced by frames, so a motion would split into other steps.
+right Ctrl, Alt; Shift+A, 1, Space, Enter, Backspace, Esc, F1, Ctrl+C, Alt+X; a motion, two clicks, then Q, after
+which it asks for keys without legacy messages and removes the mouse. In Node, strict, on the virtual clock, it
+prints 43 `WM_INPUT` records, 45 legacy messages and 10 characters, the same twice (`tests/run.sh rawinput`).
+`expected.txt` was checked by hand against the Win32 documentation, not made under Wine: the oracle's player is
+not paced by frames, so a motion would split into other steps. The character lines were checked against the pages
+of `WM_CHAR` (wParam the character, lParam the key's; Backspace 0x08, Enter 0x0D, Esc 0x1B), `WM_SYSCHAR` (Alt+X:
+`x`, 0x78, with lParam's bit 29) and `TranslateMessage` (only a key going down makes one): A 0x61, Shift+A 0x41,
+1 0x31, Space 0x20, Ctrl+C 0x03, Q 0x71, and none for Up, right Ctrl, Alt, Shift, left Ctrl, F1, a key going up,
+or the A pressed after `RIDEV_NOLEGACY`. The new key lines (Shift 0x2A, left Ctrl 0x1D, F1 0x3B, and the rest)
+were checked against the scan codes of a US keyboard, as the first ones were. The session names Backspace
+`BackSpace`, its X keysym, which the session reader now knows.
 
-Not done, and not needed by Asteroids as far as its source shows: `WM_CHAR` (`TranslateMessage` still makes
-none on the 64-bit runtime), Pause (`RI_KEY_E1`) and Print Screen's two-key forms, `GetRawInputBuffer`,
+Not done, and not needed by Asteroids as far as its source shows: the keypad's digits and its `/`, `*`, `-`, `+`
+(no character with Num Lock on; `input_vk_of_scan` has no virtual keys for them either), Ctrl+Enter (10 on
+Windows, 13 here) and Ctrl+Backspace (0x7F, 8 here), Ctrl+[, Ctrl+\ and Ctrl+] (27, 28, 29 on Windows, none here), Pause (`RI_KEY_E1`) and Print Screen's two-key forms, `GetRawInputBuffer`,
 `GetRawInputDeviceList`, `GetRawInputDeviceInfo`, `GetRegisteredRawInputDevices`. Asteroids' image was not built
 for this change (it takes most of an hour), so `start.json` has not been played on it yet.
 

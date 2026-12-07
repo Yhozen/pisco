@@ -50,13 +50,15 @@ void rt_window_size(u64 h, u32 *w, u32 *ht) { Window *x = window(h); *w = x ? (u
 IMP(user32, CreateWindowExW) { RET(make_window(c, 1)); }
 IMP(user32, CreateWindowExA) { RET(make_window(c, 0)); }
 // ---- the message queue: posted messages, for every window of the title ----
-typedef struct { u64 hwnd; u32 msg; u64 wp, lp; } Msg;
-static Msg queue[256]; static u32 q_head, q_tail;
-void rt_window_post(u64 hwnd, u32 msg, u64 wp, u64 lp) {
+// A key message also carries the character TranslateMessage makes of it (ch), worked out when the key went down.
+typedef struct { u64 hwnd; u32 msg; u64 wp, lp; u32 ch; } Msg;
+static Msg queue[256], last; static u32 q_head, q_tail;   // last: the message taken last
+void rt_window_post_key(u64 hwnd, u32 msg, u64 wp, u64 lp, u32 ch) {
   pthread_mutex_lock(&win_lock);
-  if (q_tail - q_head < 256) queue[q_tail++ % 256] = (Msg){hwnd, msg, wp, lp};
+  if (q_tail - q_head < 256) queue[q_tail++ % 256] = (Msg){hwnd, msg, wp, lp, ch};
   pthread_mutex_unlock(&win_lock);
 }
+void rt_window_post(u64 hwnd, u32 msg, u64 wp, u64 lp) { rt_window_post_key(hwnd, msg, wp, lp, 0); }
 // The desktop's keyboard and mouse (rt/windows-x64/desktop.c): what the host's devices did since the last look,
 // posted to the window as Windows posts it (raw input's WM_INPUT, WM_KEYDOWN, WM_MOUSEMOVE...) before the queue is
 // read. The console has no such function: its titles read GameInput.
@@ -68,6 +70,7 @@ static int take(u64 out, int remove) { // MSG: hwnd, message, wParam (+16), lPar
   int got = q_head != q_tail;
   if (got) {
     Msg m = queue[q_head % 256]; if (remove) q_head++;
+    last = m;
     memset((void *)GP(out), 0, 48); M64(out) = m.hwnd; M32(out + 8) = m.msg; M64(out + 16) = m.wp; M64(out + 24) = m.lp;
     M32(out + 32) = (u32)(rt_uptime_us() / 1000);
   }
@@ -77,7 +80,24 @@ static int take(u64 out, int remove) { // MSG: hwnd, message, wParam (+16), lPar
 IMP(user32, PeekMessageW) { RET(take(ARG(0), (u32)ARG(4) & 1)); } // (msg, hwnd, min, max, PM_REMOVE 1)
 IMP(user32, PeekMessageA) { RET(take(ARG(0), (u32)ARG(4) & 1)); }
 IMP(user32, GetMessageW) { RET(take(ARG(0), 1) && M32(ARG(0) + 8) != 0x12); } // nothing queued: 0, as for WM_QUIT (a title would wait for ever)
-IMP(user32, TranslateMessage) { RET(0); }
+// TranslateMessage: WM_KEYDOWN that makes a character posts WM_CHAR (WM_SYSKEYDOWN, WM_SYSCHAR) to its window, with
+// the character in wParam and the key's lParam. It goes first in the queue: posted messages come before the input
+// still waiting, so the character comes right after its key. The character is the one worked out when the key went
+// down (the Shift and Ctrl of that moment); a MSG the app made itself gets the keys' state now. Nonzero for the four
+// key messages, translated or not, as the documentation says; 0 for any other.
+IMP(user32, TranslateMessage) {
+  u64 m = ARG(0); u32 msg = M32(m + 8); u64 hwnd = M64(m), wp = M64(m + 16), lp = M64(m + 24);
+  if (msg < 0x100 || msg > 0x105 || msg == 0x102 || msg == 0x103) { RET(0); return; }
+  if (msg == 0x100 || msg == 0x104) {
+    pthread_mutex_lock(&win_lock);
+    u32 ch;
+    if (last.hwnd == hwnd && last.msg == msg && last.wp == wp && last.lp == lp) ch = last.ch;
+    else { const u8 *k = input_keys(); ch = input_char_of((lp >> 16 & 0x7F) | (lp & 1u << 24 ? 0x80 : 0), k[0x2A] || k[0x36], k[0x1D] || k[0x9D]); }
+    if (ch && q_tail - q_head < 256) { q_head--; queue[q_head % 256] = (Msg){hwnd, msg == 0x104 ? 0x106u : 0x102u, ch, lp, 0}; }
+    pthread_mutex_unlock(&win_lock);
+  }
+  RET(1);
+}
 static u64 send(Cpu *c, u64 hwnd, u32 msg, u64 wp, u64 lp) { Window *w = window(hwnd); return w && w->proc ? rt_guest_call(c, w->proc, hwnd, msg, wp, lp) : 0; }
 IMP(user32, DispatchMessageW) { u64 m = ARG(0); RET(M32(m + 8) == 0x12 ? 0 : send(c, M64(m), M32(m + 8), M64(m + 16), M64(m + 24))); }
 IMP(user32, DispatchMessageA) { u64 m = ARG(0); RET(M32(m + 8) == 0x12 ? 0 : send(c, M64(m), M32(m + 8), M64(m + 16), M64(m + 24))); }
