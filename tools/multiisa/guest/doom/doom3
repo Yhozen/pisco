@@ -48,6 +48,6 @@ for a in $order; do
 	esac
 	pids="$pids $!"
 done
-trap 'kill 0' INT TERM
+trap 'trap - INT TERM; kill 0' INT TERM
 wait $pids
 [ -z "$relays" ] || kill $relays 2>/dev/null

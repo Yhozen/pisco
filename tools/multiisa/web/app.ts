@@ -387,9 +387,13 @@ async function film() {
 	await type("seq 3 | isa-x86_64 filter | isa-aarch64 filter | isa-riscv64 filter");
 	lock(false);
 	await doom();
-	await sleep(7000);
+	await sleep(5000);
 	await fork();
-	await sleep(9000);
+	await sleep(5000);
+	// the race in the original (the copies play on): the two wasm builds finish first, in ~8 s; the film
+	// ends while the emulated three are still running
+	void race();
+	await sleep(14000);
 }
 if (auto === "film") await film();
 if (auto === "fork") { await doom(); await sleep(4000); await fork(); await sleep(Number(params.get("after") ?? 8) * 1000); }
