@@ -264,10 +264,25 @@ The WGSL came from the SH line's translator, which is not on `main` yet; until i
 
 ### Not yet
 
-Compute (`Dispatch` logs once and does nothing), the hull, domain and geometry stages, stream output, deferred
-contexts, `GenerateMips`, multisampling (`ResolveSubresource` is a plain copy for now), texture arrays and cubes as render targets: DX2. The back end
-binds structured buffers only as root views, not from tables, and has no `L_DISPATCH`: both DX2. Queries are
-answered by waiting for the GPU.
+The hull, domain and geometry stages, stream output, deferred contexts, `GenerateMips`, multisampling
+(`ResolveSubresource` is a plain copy for now), texture arrays and cubes as render targets: DX2 and later. Queries
+are answered by waiting for the GPU.
+
+## Compute and structured buffers (DX2, first part)
+
+- **Dispatch.** `Dispatch` and `DispatchIndirect` write `L_DISPATCH` after the compute root signature (bind point
+  1: a table of 14 constant buffers, 64 unordered access views and 128 shader resources, and one of samplers), its
+  tables and a compute pipeline state made once for each shader. The back end runs each dispatch in a compute pass
+  of its own; Direct3D 12's `Dispatch` goes the same way now.
+- **Buffers in tables.** A buffer's shader resource or unordered access view in a table is bound as a storage
+  buffer, from its first element: the view's words are first element, count, element bytes (the structure's, 4 for
+  raw, else the format's), flags, as Direct3D 12's front end writes them. Before, only root views were bound.
+- **Slots.** A structured buffer's slots are a whole number of elements, so a view of a dynamic one written with
+  `DISCARD` points at the slot in use: its table is written again when the slot moves.
+
+Measured: in Chrome the compute fixture prints what it prints under Wine, its 64 items, their sum (49184) and its
+frame's checksum (`tests/run.sh d3d11`). Node runs it strict; the null back end runs no shaders, so its numbers
+there are zeros and are not compared.
 
 ## Working in parallel
 
@@ -284,3 +299,5 @@ GB, so only one large lift and compile runs at a time; the fixtures are small.
   and pictures under Wine (`tests/run.sh d3d11`).
 - **DX1** (Direct3D 11 on the GPU ring): `d3d11.dll` on Direct3D 12's records, the swap chain on a Direct3D 11
   device, per-stage bindings in the back end; triangle, cube and rtt in Chrome against Wine's pictures.
+- **DX2**, first part (compute): dispatches, structured buffers and unordered access views from tables; the
+  compute fixture's numbers in Chrome are Wine's.

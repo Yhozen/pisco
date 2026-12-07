@@ -35,7 +35,7 @@ typedef struct Res {
   u32 last;                                                // the batch that last used it (a texture)
 } Res;
 typedef struct { D11 o; Res *res; u32 w[8]; u32 format, dim; u64 first, count; } View; // w: the descriptor's words (rt/d3d12_cmd.h)
-typedef struct { D11 o; u8 *code; u32 size; } Shader;
+typedef struct { D11 o; u8 *code; u32 size, pso; } Shader; // pso: a compute shader's pipeline state, once made
 typedef struct { D11 o; u8 *elems; u32 n; } Layout;                                   // D3D11_INPUT_ELEMENT_DESCs, names copied
 typedef struct { D11 o; u8 desc[328]; } State;                                       // the D3D12 form of a blend, rasterizer or depth state; a sampler's descriptor
 typedef struct { D11 o; u32 type, misc; u64 done; } Query;
@@ -91,7 +91,7 @@ typedef struct { D11 o; u32 level, flags; } Dev11;
 typedef struct {
   Shader *shader; Res *cb[14]; u32 cb_first[14], cb_count[14]; View *srv[128]; State *smp[16]; View *uav[8];
   u32 n_srv, n_smp;
-  int dirty, smp_dirty; u64 table, smp_table; u64 cb_va[14];   // what the last table was written with
+  int dirty, smp_dirty; u64 table, smp_table; u64 cb_va[14]; u32 slots_sig;   // what the last table was written with
 } Stage;
 typedef struct {
   D11 o;
@@ -289,6 +289,7 @@ IMP(d3d11, Device_CreateBuffer) { // (desc, initial data, &buffer)
   r->bytes = M32(d); r->usage = M32(d + 4); r->bind = M32(d + 8); r->cpu = M32(d + 12); r->misc = M32(d + 16); r->stride = M32(d + 20);
   r->format = 0; r->height = r->depth = r->mips = r->samples = 1; r->width = r->bytes;
   r->slot_bytes = (r->bytes + 255) & ~255u;
+  if ((r->misc & 0x40) && r->stride) while (r->slot_bytes % r->stride) r->slot_bytes += 256; // a structured buffer's slots: whole elements
   // the CPU writes it again while the GPU reads it: dynamic buffers by Map, constant buffers by UpdateSubresource
   u32 many = r->usage == 2 || (r->usage == 0 && (r->bind & 4)) ? (1u << 20) / r->slot_bytes : 1;
   r->slots = r->usage == 1 || r->usage == 3 ? 1 : many < 2 ? 2 : many > 1024 ? 1024 : many;
@@ -377,13 +378,19 @@ IMP(d3d11, Texture3D_GetDesc1) { imp_d3d11_Texture3D_GetDesc(c); M32(ARG(1) + 36
 
 // ---- views: their descriptor words (rt/d3d12_cmd.h), made once ----
 // the whole resource, as a view without a description sees it
+static void buf_view(View *v, Res *r, u32 fmt, u32 first, u32 count, u32 flags);
 static void view_whole(View *v, u32 kind, Res *r) {
   u32 dim = r->dim == 0 ? 1 : r->dim == 1 ? (r->depth > 1 ? 3 : 2) : r->dim == 3 ? 8 : r->samples > 1 ? (r->depth > 1 ? 7 : 6) : r->depth > 1 ? 5 : 4;
   if (kind == GPU_D_SRV && r->dim == 2 && (r->misc & 4)) dim = r->depth > 6 ? 10 : 9; // a cube
   if (kind == GPU_D_DSV) dim = r->dim == 1 ? (r->depth > 1 ? 2 : 1) : r->samples > 1 ? (r->depth > 1 ? 6 : 5) : r->depth > 1 ? 4 : 3;
   u32 w[8] = {kind, r->o.id, r->format, dim, 0, kind == GPU_D_SRV ? r->mips : 1, 0, r->depth};
   memcpy(v->w, w, 32); v->format = r->format; v->dim = dim;
-  if (r->dim == 0) { v->first = 0; v->count = r->stride ? r->bytes / r->stride : r->bytes / 4; }
+  if (r->dim == 0) buf_view(v, r, r->format, 0, r->stride ? r->bytes / r->stride : r->bytes / 4, 0);
+}
+// a buffer's view: first element, count, element bytes (the structure's, 4 for raw, else the format's), flags
+static void buf_view(View *v, Res *r, u32 fmt, u32 first, u32 count, u32 flags) {
+  u32 block, e = (r->misc & 0x40) && r->stride ? r->stride : (flags & 1) || !fmt ? 4 : fmt_bytes(fmt, &block);
+  v->first = first; v->count = count; v->w[4] = first; v->w[5] = count; v->w[6] = e; v->w[7] = flags;
 }
 static View *view_new(int k, Res *r) { View *v = obj_new(k, sizeof(View)); v->res = r; ref(&r->o); return v; }
 // (resource, desc, &view): D3D11_SHADER_RESOURCE_VIEW_DESC {format, dimension, union at 8}
@@ -396,14 +403,14 @@ IMP(d3d11, Device_CreateShaderResourceView) {
     u32 fmt = M32(d), dim = M32(d + 4), *w = v->w; u64 u = d + 8;
     w[2] = fmt ? fmt : r->format; w[3] = dim; v->format = w[2]; v->dim = dim;
     switch (dim) {
-    case 1: v->first = M32(u); v->count = M32(u + 4); w[4] = M32(u); w[5] = M32(u + 4); break;         // buffer: first element, count
-    case 11: v->first = M32(u); v->count = M32(u + 4); w[4] = M32(u); w[5] = M32(u + 4); w[7] = M32(u + 8); break; // BufferEx, flags (raw)
+    case 1: buf_view(v, r, w[2], M32(u), M32(u + 4), 0); break;              // buffer: first element, count
+    case 11: buf_view(v, r, w[2], M32(u), M32(u + 4), M32(u + 8)); break;    // BufferEx: flags (1: raw)
     case 2: case 4: case 8: case 9: w[4] = M32(u); w[5] = M32(u + 4); w[6] = 0; w[7] = dim == 9 ? 6 : 1; break;   // first mip, mips
     case 3: case 5: case 10: w[4] = M32(u); w[5] = M32(u + 4); w[6] = M32(u + 8); w[7] = M32(u + 12) * (dim == 10 ? 6 : 1); break; // arrays: first slice, count
     case 6: w[4] = 0; w[5] = 1; w[6] = 0; w[7] = 1; break;
     case 7: w[4] = 0; w[5] = 1; w[6] = M32(u); w[7] = M32(u + 4); break;
     }
-    if (w[5] == 0xFFFFFFFFu) w[5] = r->mips - w[4];
+    if (dim != 1 && dim != 11 && w[5] == 0xFFFFFFFFu) w[5] = r->mips - w[4];
   }
   M64(ARG(3)) = (uptr)v; RET(S_OK);
 }
@@ -447,11 +454,11 @@ IMP(d3d11, Device_CreateUnorderedAccessView) {
   Res *r = res_of(ARG(1)); u64 d = ARG(2);
   if (!r) { RET(E_INVALIDARG); return; }
   if (!ARG(3)) { RET(S_FALSE); return; }
-  View *v = view_new(K_UAV, r); view_whole(v, GPU_D_UAV, r); v->w[5] = 1;
+  View *v = view_new(K_UAV, r); view_whole(v, GPU_D_UAV, r); if (r->dim) v->w[5] = 1;
   if (d) {
     u32 fmt = M32(d), dim = M32(d + 4), *w = v->w; u64 u = d + 8;
     w[2] = fmt ? fmt : r->format; w[3] = dim; v->format = w[2]; v->dim = dim;
-    if (dim == 1) { v->first = M32(u); v->count = M32(u + 4); w[4] = M32(u); w[5] = M32(u + 4); w[7] = M32(u + 8); } // buffer: first, count, flags
+    if (dim == 1) buf_view(v, r, w[2], M32(u), M32(u + 4), M32(u + 8)); // buffer: first, count, flags (1: raw)
     else if (dim == 3 || dim == 5 || dim == 8) { w[4] = M32(u); w[6] = M32(u + 4); w[7] = M32(u + 8); }
     else { w[4] = M32(u); w[6] = 0; w[7] = 1; }
   }
@@ -734,13 +741,26 @@ static void cbv_words(u32 *w, Stage *st, u32 i) {
   u64 va = slot_va(b) + 16ull * st->cb_first[i]; u32 size = st->cb_count[i] ? 16 * st->cb_count[i] : b->bytes;
   w[0] = GPU_D_CBV; w[2] = (u32)va; w[3] = (u32)(va >> 32); w[4] = size;
 }
+// a view's words in a table; a buffer's first element moved to the slot it is at now (Map's DISCARD renames)
+static void view_words(u32 *t, View *v) {
+  if (!v) { memset(t, 0, 32); return; }
+  memcpy(t, v->w, 32);
+  Res *r = v->res; if (r->dim == 0 && r->cur && t[6]) t[4] += (u32)((u64)r->cur * r->slot_bytes / t[6]);
+}
+// which slots the buffers a stage's views show are at: their table is written again when one moves
+static u32 slots_sig(Stage *st, View **uav, u32 uavs) {
+  u32 h = 2166136261u;
+  for (u32 i = 0; i < st->n_srv; i++) if (st->srv[i] && st->srv[i]->res->slots > 1) h = (h ^ (i << 16 | st->srv[i]->res->cur)) * 16777619u;
+  for (u32 i = 0; i < uavs; i++) if (uav[i] && uav[i]->res->slots > 1) h = (h ^ ((128 + i) << 16 | uav[i]->res->cur)) * 16777619u;
+  return h;
+}
 // a stage's table: b0-b13, the unordered access views, the shader resources up to the last bound
 static u64 stage_table(Ctx *x, Stage *st, View **uav, u32 uavs) {
   u32 n = 14 + uavs + st->n_srv; u32 *t = arena(x, 32 * n);
   for (u32 i = 0; i < 14; i++) { cbv_words(t + 8 * i, st, i); st->cb_va[i] = st->cb[i] ? slot_va(st->cb[i]) : 0; }
-  for (u32 i = 0; i < uavs; i++) { if (uav[i]) memcpy(t + 8 * (14 + i), uav[i]->w, 32); else memset(t + 8 * (14 + i), 0, 32); }
-  for (u32 i = 0; i < st->n_srv; i++) { if (st->srv[i]) memcpy(t + 8 * (14 + uavs + i), st->srv[i]->w, 32); else memset(t + 8 * (14 + uavs + i), 0, 32); }
-  st->dirty = 0;
+  for (u32 i = 0; i < uavs; i++) view_words(t + 8 * (14 + i), uav[i]);
+  for (u32 i = 0; i < st->n_srv; i++) view_words(t + 8 * (14 + uavs + i), st->srv[i]);
+  st->dirty = 0; st->slots_sig = slots_sig(st, uav, uavs);
   return (uptr)t;
 }
 static u64 sampler_table(Ctx *x, Stage *st) {
@@ -749,7 +769,7 @@ static u64 sampler_table(Ctx *x, Stage *st) {
   st->smp_dirty = 0;
   return (uptr)t;
 }
-static int cbs_moved(Stage *st) { for (u32 i = 0; i < 14; i++) if ((st->cb[i] ? slot_va(st->cb[i]) : 0) != st->cb_va[i]) return 1; return 0; }
+static int cbs_moved(Stage *st, View **uav, u32 uavs) { for (u32 i = 0; i < 14; i++) if ((st->cb[i] ? slot_va(st->cb[i]) : 0) != st->cb_va[i]) return 1; return slots_sig(st, uav, uavs) != st->slots_sig; }
 static void use_buffer(Ctx *x, Res *r) { if (r && r->dim == 0) r->busy[r->cur] = x->batch; else if (r) r->last = x->batch; }
 
 // pipeline states: one for each set of shaders, layout, states, targets and topology type
@@ -802,16 +822,20 @@ static u32 pso_for(Ctx *x, const PsoKey *k) {
   psos[at].key = *k; psos[at].id = make_pso(x, k); pso_count++;
   return psos[at].id;
 }
+// a new batch: the back end starts it with nothing set, so everything is said again
+#define SENT_ROOT (1u << 16)
+static void batch_start(Ctx *x) {
+  if (!x->fresh) return;
+  x->pso = 0; x->topo_sent = 0; x->vb_dirty = x->ib_dirty = x->vp_dirty = x->rt_dirty = x->om_dirty = 1;
+  x->tables_sent = 0; x->fresh = 0;
+}
 // what a draw needs said before it: the pipeline state, root signature, tables, buffers, targets, viewports
 static int prepare_draw(Ctx *x) {
   Stage *vs = &x->st[0], *ps = &x->st[1];
   if (!vs->shader) { static int told; if (!told++) rt_log("d3d11: a draw without a vertex shader: skipped"); return 0; }
   arena_room(x);
-  if (x->fresh) { // a new batch: everything again
-    u32 *p = emit(x, GPU_L_ROOTSIG, 2); p[0] = 0; p[1] = root_signature(0);
-    x->pso = 0; x->topo_sent = 0; x->vb_dirty = x->ib_dirty = x->vp_dirty = x->rt_dirty = x->om_dirty = 1;
-    x->tables_sent = 0; x->fresh = 0;
-  }
+  batch_start(x);
+  if (!(x->tables_sent & SENT_ROOT)) { x->tables_sent |= SENT_ROOT; u32 *p = emit(x, GPU_L_ROOTSIG, 2); p[0] = 0; p[1] = root_signature(0); }
   PsoKey k; memset(&k, 0, sizeof k);
   k.vs = vs->shader; k.ps = ps->shader; k.il = x->il; k.blend = x->blend; k.rast = x->rast; k.depth = x->depth; k.topo_type = topo_type(x->topology); k.sample_mask = x->sample_mask;
   for (u32 i = 0; i < x->n_rtv; i++) k.rtv[i] = x->rtv[i] ? x->rtv[i]->format : 0;
@@ -822,7 +846,7 @@ static int prepare_draw(Ctx *x) {
   if (x->topology != x->topo_sent) { emit(x, GPU_L_TOPOLOGY, 1)[0] = x->topology; x->topo_sent = x->topology; }
   for (int s = 0; s < STAGES; s++) {
     Stage *st = &x->st[s];
-    if (st->dirty || !st->table || cbs_moved(st)) { st->table = stage_table(x, st, st->uav, 8); x->tables_sent &= ~(1 << 2 * s); }
+    if (st->dirty || !st->table || cbs_moved(st, st->uav, 8)) { st->table = stage_table(x, st, st->uav, 8); x->tables_sent &= ~(1 << 2 * s); }
     if (!(x->tables_sent >> 2 * s & 1)) { // (a table written in an earlier batch is still there: the arena is reused only after a drain)
       x->tables_sent |= 1 << 2 * s; u32 *p = emit(x, GPU_L_TABLE, 4); p[0] = 0; p[1] = 2 * s; p[2] = (u32)st->table; p[3] = (u32)(st->table >> 32);
     }
@@ -832,6 +856,7 @@ static int prepare_draw(Ctx *x) {
     }
     for (u32 i = 0; i < 14; i++) use_buffer(x, st->cb[i]);
     for (u32 i = 0; i < st->n_srv; i++) if (st->srv[i]) use_buffer(x, st->srv[i]->res);
+    for (u32 i = 0; i < 8; i++) if (st->uav[i]) use_buffer(x, st->uav[i]->res);
   }
   for (u32 i = 0; i < x->n_vb && !x->vb_dirty; i++) if (x->vb[i].buf && slot_va(x->vb[i].buf) + x->vb[i].offset != x->vb_va[i]) x->vb_dirty = 1;
   if (x->vb_dirty && x->n_vb) {
@@ -1014,5 +1039,34 @@ IMP(d3d11, Context_GetData) { // (query, data, size, flags)
 void rt_d3d11_present(void) { if (the_ctx) ctx_flush(the_ctx); frames++; free_buried(); }
 
 // ---- compute: dispatches wait for the compute part of the back end ----
-IMP(d3d11, Context_Dispatch) { static int told; if (!told) { told = 1; rt_log("d3d11: Dispatch: compute shaders are not run yet"); } }
-IMP(d3d11, Context_DispatchIndirect) { imp_d3d11_Context_Dispatch(c); }
+// a compute shader's pipeline state: D3D12_COMPUTE_PIPELINE_STATE_DESC {root signature, CS {code, size}, node mask,
+// cached state, flags}, its code after it
+static u32 cs_pso(Shader *s) {
+  if (s->pso) return s->pso;
+  u32 id = new_id(), at = 16 + 56; u8 *rec = rec_begin(GPU_R_PSO, at + ((s->size + 7) & ~7u));
+  u32 *h = (u32 *)rec; h[0] = id; h[1] = root_signature(1); h[2] = 1; h[3] = 0;
+  memset(rec + 16, 0, 56); *(u64 *)(rec + 16 + 8) = blob_put(rec, &at, s->code, s->size); *(u64 *)(rec + 16 + 16) = s->size;
+  rec_end();
+  return s->pso = id;
+}
+static void dispatch(Ctx *x, u32 gx, u32 gy, u32 gz) {
+  Stage *st = &x->cs;
+  if (!st->shader) { static int told; if (!told++) rt_log("d3d11: a dispatch without a compute shader: skipped"); return; }
+  arena_room(x); batch_start(x);
+  if (!(x->tables_sent & 1u << 17)) { x->tables_sent |= 1u << 17; u32 *p = emit(x, GPU_L_ROOTSIG, 2); p[0] = 1; p[1] = root_signature(1); }
+  if (st->dirty || !st->table || cbs_moved(st, x->cs_uav, 64)) { st->table = stage_table(x, st, x->cs_uav, 64); x->tables_sent &= ~(1u << 18); }
+  if (!(x->tables_sent & 1u << 18)) { x->tables_sent |= 1u << 18; u32 *p = emit(x, GPU_L_TABLE, 4); p[0] = 1; p[1] = 0; p[2] = (u32)st->table; p[3] = (u32)(st->table >> 32); }
+  if (st->smp_dirty || !st->smp_table) { st->smp_table = sampler_table(x, st); x->tables_sent &= ~(1u << 19); }
+  if (!(x->tables_sent & 1u << 19)) { x->tables_sent |= 1u << 19; u32 *p = emit(x, GPU_L_TABLE, 4); p[0] = 1; p[1] = 1; p[2] = (u32)st->smp_table; p[3] = (u32)(st->smp_table >> 32); }
+  emit(x, GPU_L_PSO, 1)[0] = cs_pso(st->shader); x->pso = 0;   // (the next draw says its own again)
+  for (u32 i = 0; i < 14; i++) use_buffer(x, st->cb[i]);
+  for (u32 i = 0; i < st->n_srv; i++) if (st->srv[i]) use_buffer(x, st->srv[i]->res);
+  for (u32 i = 0; i < x->n_cs_uav; i++) if (x->cs_uav[i]) use_buffer(x, x->cs_uav[i]->res);
+  u32 *p = emit(x, GPU_L_DISPATCH, 3); p[0] = gx; p[1] = gy; p[2] = gz;
+}
+IMP(d3d11, Context_Dispatch) { CTX; dispatch(x, (u32)ARG(1), (u32)ARG(2), (u32)ARG(3)); }
+IMP(d3d11, Context_DispatchIndirect) { // (buffer, offset): the group counts the GPU may have written, read once it is done
+  CTX; Res *r = res_of(ARG(1)); if (!r || r->dim) return;
+  ctx_finish(x); u32 *g = (u32 *)(uptr)(slot_va(r) + (u32)ARG(2));
+  dispatch(x, g[0], g[1], g[2]);
+}
