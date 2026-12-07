@@ -34,15 +34,18 @@ u64 rt_guest_call(Cpu *c, u64 fn, u64 a0, u64 a1, u64 a2, u64 a3) {
 // ---- imports ----
 typedef struct { const char *name; ImportFn fn; } ImportDef;
 extern const ImportDef rt_import_table[]; extern const unsigned rt_import_table_count; // imports.gen.c
-static ImportFn import_fn[8192];
-static const char *import_name_of[8192];
+// Room for the image's imports and those GetProcAddress and COM add. Testing Chambers' image has 12,923; the
+// tables held 8,192 until then, and the ones past the end wrote over the runtime's locks.
+#define IMPORT_MAX 32768
+static ImportFn import_fn[IMPORT_MAX];
+static const char *import_name_of[IMPORT_MAX];
 static unsigned import_total; // the image's imports, then GetProcAddress results
 // 32-bit guests: the bytes of arguments each import removes from the stack when it returns (stdcall), 0 for
 // cdecl, -1 when nothing says (calling it stops the run: a wrong guess would corrupt the caller's stack).
 // From imports.gen.c (tools/stdcall-sizes.sh), or the name's own decoration (`_Name@12`).
 typedef struct { const char *name; int bytes; } StdcallDef;
 extern const StdcallDef rt_stdcall_table[]; extern const unsigned rt_stdcall_table_count;
-static short import_pop[8192];
+static short import_pop[IMPORT_MAX];
 // ALIAS(...) in the runtime's sources (imports.gen.c): an import by ordinal or by a name that is no C identifier
 typedef struct { const char *name, *target; int bytes; } AliasDef;
 extern const AliasDef rt_alias_table[]; extern const unsigned rt_alias_table_count;
@@ -133,6 +136,7 @@ u64 rt_dynamic_import(const char *dll, const char *name) {
   if (!fn) { if (rt_trace && !dynamic_quiet) rt_log("GetProcAddress: %s not implemented", full); return 0; }
   pthread_mutex_lock(&import_lock);
   for (unsigned i = 0; i < import_total; i++) if (import_fn[i] == fn) { pthread_mutex_unlock(&import_lock); return import_base + 8ull * i; }
+  if (import_total >= IMPORT_MAX) rt_fatal("more than %u imports", IMPORT_MAX);
   unsigned i = import_total++;
   import_fn[i] = fn; import_name_of[i] = strdup(full); import_pop[i] = (short)stdcall_bytes(full);
   pthread_mutex_unlock(&import_lock);
@@ -143,6 +147,7 @@ u64 rt_dynamic_import(const char *dll, const char *name) {
 u64 rt_stub_import(const char *full) {
   pthread_mutex_lock(&import_lock);
   for (unsigned i = 0; i < import_total; i++) if (!import_fn[i] && import_name_of[i] && !strcmp(import_name_of[i], full)) { pthread_mutex_unlock(&import_lock); return import_base + 8ull * i; }
+  if (import_total >= IMPORT_MAX) rt_fatal("more than %u imports", IMPORT_MAX);
   unsigned i = import_total++;
   import_fn[i] = 0; import_name_of[i] = strdup(full); import_pop[i] = (short)stdcall_bytes(full);
   pthread_mutex_unlock(&import_lock);
@@ -190,7 +195,7 @@ static int snooped(u32 i) {
 static u32 *call_counts; // as many as import_fn has room for: dynamic imports (COM methods) are added as they are asked for
 void rt_call_stats_print(const char *title, const char *dlls) { // dlls: "d3d12.dll,dxgi.dll"
   static u32 *last; if (!call_counts) return;
-  if (!last) last = calloc(8192, 4);
+  if (!last) last = calloc(IMPORT_MAX, 4);
   size_t cap = 4096, n = 0; char *out = malloc(cap); out[0] = 0;
   for (u32 i = 0; i < import_total; i++) {
     u32 k = call_counts[i] - last[i]; last[i] = call_counts[i];
@@ -216,7 +221,7 @@ void rt_call(Cpu *c, u64 t) {
     if (!import_fn[i]) {
       if (strict < 0) { const char *e = getenv("SW_STRICT"); strict = e && *e == '1'; }
       if (strict) rt_fatal("import not implemented: %s (called from 0x%llx)", import_name_of[i], (u64)MP(R[RSP]));
-      static u8 told[8192];
+      static u8 told[IMPORT_MAX];
       if (!told[i]) { told[i] = 1; rt_log("stub: %s (called from 0x%llx) returns 0x%x", import_name_of[i], (u64)MP(R[RSP]), stub_value(import_name_of[i])); }
       R[RAX] = stub_value(import_name_of[i]);
       R[RSP] += pop;
@@ -548,6 +553,7 @@ int rt_module_free(Cpu *c, const ModuleDef *m) {
 static void load_modules(void) {
   for (unsigned k = 0; k < rt_module_count; k++) map_module(k);
   unsigned missing = 0;
+  if (import_count > IMPORT_MAX) rt_fatal("the image has %u imports; the runtime has room for %u", import_count, IMPORT_MAX);
   for (unsigned i = 0; i < import_count; i++) {
     import_name_of[i] = import_names[i];
     if (import_targets[i]) { MP(import_slots[i]) = import_targets[i]; continue; } // a DLL we lifted
@@ -559,7 +565,7 @@ static void load_modules(void) {
     MP(import_slots[i]) = import_base + 8ull * i;
   }
   import_total = import_count;
-  { const char *e = getenv("SW_CALL_STATS"); if (e && *e == '1') call_counts = calloc(8192, 4); }
+  { const char *e = getenv("SW_CALL_STATS"); if (e && *e == '1') call_counts = calloc(IMPORT_MAX, 4); }
   if (missing && rt_trace) {
     rt_log("%u of %u imports are not implemented:", missing, import_count);
     for (unsigned i = 0; i < import_count; i++) if (!import_targets[i] && !import_fn[i] && !rt_data_import(import_names[i])) rt_log("  %s", import_names[i]);
