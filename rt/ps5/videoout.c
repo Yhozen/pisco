@@ -98,11 +98,14 @@ IMP(libscevideoout, sceVideoOutWaitVblank) {
   if (!rt_clock_virtual()) {
     const char *pace = getenv("SW_PACE");
     if (!pace || strcmp(pace, "off")) {
+      // the vertical blanks are every 16667 us from the first wait: this one ends at the next of them (a frame that
+      // took 10 ms waits 6.7, one that took 20 waits 13.3), not a whole period after the frame's work
       u64 now = rt_uptime_us();
-      if (next_vblank_us < now) next_vblank_us = now;
+      if (!next_vblank_us) next_vblank_us = now;
       next_vblank_us += 16667;
+      if (next_vblank_us <= now) next_vblank_us += ((now - next_vblank_us) / 16667 + 1) * 16667;
       u64 wait = next_vblank_us - now;
-      if (wait > 0 && wait < 100000) { struct timespec t = {0, (long)wait * 1000}; nanosleep(&t, 0); }
+      struct timespec t = {0, (long)wait * 1000}; nanosleep(&t, 0);
     }
   }
   RET(0);
