@@ -1361,7 +1361,14 @@ for threads ([above](#the-clock-and-threads-ez3)) two runs are the same: `start`
   scene has loaded: llvmpipe cannot give one ([below](#wines-testing-chambers-ez5-ez6-the-oracle)).
 - More frames a second (EZ7: the page's side, above), and the scene played by hand.
 - After Escape the engine asserts as it exits: `Allocator 'GALDevice' leaked 4 allocation(s)`
-  (`ezMemoryTracker::DeregisterAllocator`), on the host's clock and on the virtual one. Not looked into.
+  (`ezMemoryTracker::DeregisterAllocator`), on the host's clock and on the virtual one. The four are the engine's
+  own count at shutdown, `3 bind group layouts have not been cleaned up` and `1 pipeline layouts` (three of 104
+  bytes, one of 40): what the permutation whose geometry shader we refuse had made before `CreateGeometryShader`
+  failed. With the shader made and a draw with one bound skipped (the branch `ez/geometry-shader-accepted`, with a
+  geometry shader in `fixtures/d3d11/triangle`), the assert and the two errors in the log are gone and the
+  checkpoints are the same. It is not merged: the exit then goes on and does not end. After the last plugin is
+  unloaded one thread spins in `ezTaskSystem::WaitForCondition`, from `ezResourceManager::EnsureResourceLoadingState`,
+  from `ezUtilities`' config file resource code, on both clocks. The assert had ended the process before that.
 
 ## Wine's Testing Chambers (EZ5, EZ6: the oracle)
 
@@ -1483,7 +1490,9 @@ The branch was merged with `main` after its speed work (pull requests 196 and 19
   ezEngine loses at run time is not measured yet (its frame waits for the GPU process, not for its own thread).
   Asteroids built so on the 4-core Linux machine, two compiles at a time: its 16 files of C in 868 s (the image in
   907 s), and its session twice in Node, strict, on the virtual clock: `start` at frame 901 and `shooting` at 1,135
-  both times, the frames of the build before the merge. Its pictures so built have not been taken yet.
+  both times, the frames of the build before the merge. Testing Chambers the same way: its 32 files in 1,423 s (the
+  image in 1,568 s), `main` at frame 3,597 and `walked` at 3,846 on two runs. Their pictures so built have not been
+  taken yet.
 
 ## Progress
 
