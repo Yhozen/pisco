@@ -1315,7 +1315,6 @@ for threads ([above](#the-clock-and-threads-ez3)) two runs are the same: `start`
 - Its sound (EZ6), and more frames a second (EZ7: the page's side, above).
 - After Escape the engine asserts as it exits: `Allocator 'GALDevice' leaked 4 allocation(s)`
   (`ezMemoryTracker::DeregisterAllocator`), on the host's clock and on the virtual one. Not looked into.
-- On the virtual clock the session's first shot comes while the scene is still coming up (above).
 
 ## Wine's Testing Chambers (EZ5, EZ6: the oracle)
 
