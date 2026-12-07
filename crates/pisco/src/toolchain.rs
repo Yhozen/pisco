@@ -92,6 +92,13 @@ pub fn hermes(root: &Path) -> R<PathBuf> {
     if p.join("lib/libhermesvmlean_a.a").is_file() && p.join("bin/hermesc").is_file() { return Ok(p); }
     Err(format!("Hermes {} is not built on this machine ({}): `tools/setup-toolchain.sh hermes` builds it from its source (about 20 minutes), or PISCO_HERMES says where it is", t.version, p.display()))
 }
+/// The C library and compiler-rt's builtins for wasm64 (a recipe's [hints.pisco] width = "wasm64", docs/memory.md):
+/// WASM64_SYSROOT; or where tools/setup-toolchain.sh wasm64 builds them from their sources (wasi-sdk ships wasm32's only)
+pub fn wasm64_sysroot() -> R<PathBuf> {
+    let p = std::env::var_os("WASM64_SYSROOT").map(PathBuf::from).unwrap_or(tools_dir().join("wasm64-sysroot-34"));
+    if p.join("sysroot/lib/wasm64-wasip1-threads/libc.a").is_file() { return Ok(p); }
+    Err(format!("no C library for wasm64 in {}: `tools/setup-toolchain.sh wasm64` builds it (about two minutes), or WASM64_SYSROOT says where it is", p.display()))
+}
 /// tools/setup-toolchain.sh's folder: TOOLS, or ~/tools
 fn tools_dir() -> PathBuf { std::env::var_os("TOOLS").map(PathBuf::from).unwrap_or(crate::build::home().join("tools")) }
 

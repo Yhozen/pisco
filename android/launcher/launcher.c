@@ -27,6 +27,7 @@
 #include <unistd.h>
 
 #include "pisco_host.h"
+void pisco_media_register(JNIEnv* env);
 
 static void die(const char* what) {
   fprintf(stderr, "pisco-android: %s: %s\n", what, dlerror());
@@ -294,6 +295,7 @@ int main(int argc, char** argv) {
   } else {
     (*env)->ExceptionClear(env);
   }
+  pisco_media_register(env);   /* MediaCodec, MediaCodecList, AudioTrack: ours (media.c) */
 
   /* 5. main(String[]). */
   jclass sc = (*env)->FindClass(env, "java/lang/String");

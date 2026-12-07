@@ -30,7 +30,7 @@ description = "Direct3D 9 on WebGPU: the fixed-function pipeline and shader mode
 provides = ["d3d9.dll"]
 
 [impl]
-sources = ["rt/*.c", "rt/windows-x86/*.c"]
+sources = ["rt/*.c", "rt/windows/*.c", "rt/windows-x86/*.c"]
 opt = "-O2"
 [impl.libraries.d3d9]
 sources = ["rt/windows-x86/d3d9*.c"]
@@ -82,7 +82,7 @@ When a base gets a new version, the old one stays (its folder in `bases/`) until
 | Base | Platform | Stability | Imitates |
 |---|---|---|---|
 | `base/windows-x86:1` | `windows-x86` | stable | 32-bit Windows XP SP3 desktop: Win32, GDI, Direct3D 9, OpenGL 1.1, DirectInput, DirectSound, FMOD |
-| `base/windows-x64:1` | `windows-x64` | stable | 64-bit Windows 10 desktop: DXGI, Direct3D 12, the PC GDK, the MSVC runtimes |
+| `base/windows-x64:1` | `windows-x64` | stable | 64-bit Windows 10 desktop: DXGI, Direct3D 12, the PC GDK, the MSVC runtimes, WASAPI |
 | `base/xbox-series:1` | `xbox-series` | stable | the GDK's console build: kernelx, XMem, D3D12.X, DirectStorage, XAudio2 |
 | `base/linux-x64:1` | `linux-x64` | stable | Linux at its system calls, for statically linked x86-64 programs |
 | `base/microvm-x64:1` | `microvm-x64` | experimental | a small x86-64 machine, for a kernel and its programs |

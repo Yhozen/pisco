@@ -63,7 +63,7 @@ __attribute__((weak)) extern const unsigned rt_program_count;
 // programs in modules of their own (a side module each: the host loads it into this memory and this table, then
 // registers it here), beside those linked into this module
 // (an image may have two: a part of it lifted first, then the whole; the one registered last is looked in first)
-#define MAX_SIDE 4096
+#define MAX_SIDE 65536   // (an oat file lifted in parts, web/lift.mjs: a part for each method met, 4,000 in an app's first start)
 static const ProgramDef *side[MAX_SIDE]; static unsigned n_side;
 static const ProgramDef *prog_cur;
 // A program's module may have been lifted from its image at another address (a library is mapped elsewhere from run
@@ -109,15 +109,28 @@ static int user_read(Cpu *c, u64 va, void *out, unsigned n, int fault) {
   }
   return 1;
 }
-// a training run's modules (PISCO_PROFILE, rt/cpu.h): a lifted function that ran, for the host to note (SW_PROFILE)
+// a training run's modules (PISCO_PROFILE, rt/cpu.h): a lifted function that ran, for the host to note (SW_PROFILE):
+// its offset in its image (from where the module was lifted: an image is mapped elsewhere from run to run, and may
+// have been lifted at more than one place)
 HOST("prof_fn") void host_prof_fn(const char *module, u32 len, u64 at);
-void rt_prof_fn(const char *module, u64 at) { host_prof_fn(module, (u32)strlen(module), at); }
+void rt_prof_fn(const char *module, u64 at) {
+  // (two modules may have one name, the same image lifted where it was mapped in two runs: the one whose code holds
+  // it; the address is where the code is now when the lifted code was moved, as it moves the image's addresses)
+  for (unsigned i = 0; i < n_side; i++) {
+    const ProgramDef *p = side[i]; if (strcmp(p->name, module)) continue;
+    if (at >= p->lo + D(p) && at < p->hi + D(p)) { at -= p->base + D(p); break; }
+    if (at >= p->lo && at < p->hi) { at -= p->base; break; }
+  }
+  host_prof_fn(module, (u32)strlen(module), at);
+}
 // the same for a device of another runtime's (rt/android-x64): the current process's memory, read and written
 int machine_user_read(Cpu *c, u64 va, void *out, unsigned n) { return user_read(c, va, out, n, 1); }
 int machine_user_write(Cpu *c, u64 va, const void *in, unsigned n) {
   for (unsigned k = 0; k < n;) {
     u64 a = va + k, pa; int w; unsigned m = 4096 - (unsigned)(a & 4095); if (m > n - k) m = n - k;
-    if (mmu_walk(a, 1, 1, &pa, &w) >= 0) { u8 b; mmu_read(c, mmu_u, a, 1, a, &b); if (mmu_walk(a, 1, 1, &pa, &w) >= 0) return 0; }
+    // (not writable yet: the page faulted in for a write, by writing its first byte as the process would; a read
+    // would map an untouched page as the kernel's read-only zero page, which stays unwritable)
+    if (mmu_walk(a, 1, 1, &pa, &w) >= 0) { mmu_write(c, mmu_u, a, 1, a, (const u8 *)in + k); if (mmu_walk(a, 1, 1, &pa, &w) >= 0) return 0; }
     phys_write(pa, (const u8 *)in + k, m); k += m;
   }
   return 1;
@@ -193,6 +206,10 @@ static u64 bias_of(const u8 *ph, unsigned phnum, u64 base) {
 static u64 image_below(Cpu *c, u64 pc, u8 h[64], u8 *ph, u64 *phnum) {
   u64 a = pc & ~0xFFFull;
   for (unsigned k = 0; k < 65536 && a; k++, a -= 4096) {
+    // (an ART oat file its runtime mapped itself: the ELF header's page is never touched, and the next page is the
+    // oat header, which is: the same mapping, so the header's page is faulted in)
+    char m[4];
+    if (!user_read(c, a, h, 64, 0) && user_read(c, a + 4096, m, 4, 0) && !memcmp(m, "oat\n", 4)) user_read(c, a, h, 64, 1);
     if (!user_read(c, a, h, 64, 0) || memcmp(h, "\x7f" "ELF\x02\x01", 6)) continue;
     u64 po; u16 pn; memcpy(&po, h + 32, 8); memcpy(&pn, h + 56, 2);
     if (!pn || pn > 64 || po > 4096 || !user_read(c, a + po, ph, 56u * pn, 0)) continue;
@@ -215,6 +232,7 @@ static int auxv(Cpu *c, u64 *aphdr, u64 *aphnum, u64 *entry, u64 *ibase) {
   return 0;
 }
 static int ask_host(Cpu *c, u64 pc) {
+  if (mc_trace) rt_log("machine: asking for the image of 0x%llx", pc);
   // which image: the program at its entry, its loader where it starts (its ELF header at its base), or the image
   // below pc (a library); a loader, or a program that relocates itself, has not run its relocations yet
   u64 aphdr = 0, aphnum = 0, entry = 0, ibase = 0; int start = auxv(c, &aphdr, &aphnum, &entry, &ibase);
@@ -228,16 +246,16 @@ static int ask_host(Cpu *c, u64 pc) {
     u64 po, e; u16 pn; memcpy(&po, h + 32, 8); memcpy(&pn, h + 56, 2); memcpy(&e, h + 24, 8);
     if (pc == ibase + e && pn && pn <= 64) { phdr = ibase + po; phnum = pn; bias = ibase; apply = 1; if (!user_read(c, phdr, ph, 56u * (unsigned)phnum, 1)) return 0; found = 1; }
   }
-  if (!found) { u64 b = image_below(c, pc, h, ph, &phnum); if (b == ~0ull) return 0; bias = bias_of(ph, (unsigned)phnum, b); }
+  if (!found) { u64 b = image_below(c, pc, h, ph, &phnum); if (b == ~0ull) { if (mc_trace) rt_log("machine: no image below 0x%llx", pc); return 0; } bias = bias_of(ph, (unsigned)phnum, b); }
   // its first segment (file offset 0) holds its ELF header; the image is its segments' bytes at their offsets
   u64 size = 0, base = ~0ull; int holds = 0;
   for (unsigned i = 0; i < phnum; i++) { u32 t, fl; u64 off, va, fs, ms; memcpy(&t, ph + 56 * i, 4); memcpy(&fl, ph + 56 * i + 4, 4); memcpy(&off, ph + 56 * i + 8, 8); memcpy(&va, ph + 56 * i + 16, 8); memcpy(&fs, ph + 56 * i + 32, 8); memcpy(&ms, ph + 56 * i + 40, 8);
-    if (t != 1) continue; if (off + fs > size) size = off + fs; if (off == 0) base = va + bias; if ((fl & 1) && pc >= va + bias && pc < va + bias + ms) holds = 1; }
-  if (!holds || base == ~0ull || size > (256u << 20)) return 0;
+    if (t != 1) continue; if (off + fs > size) size = off + fs; if (off == 0 && fs && base == ~0ull) base = va + bias;   /* (an oat file has segments of no file bytes at offset 0 too) */ if ((fl & 1) && pc >= va + bias && pc < va + bias + ms) holds = 1; }
+  if (!holds || base == ~0ull || size > (256u << 20)) { rt_log("machine: the image below 0x%llx: holds %d, base 0x%llx, size 0x%llx", pc, holds, base, size); return 0; }
   if (!user_read(c, base, h, 64, 1) || memcmp(h, "\x7f" "ELF\x02\x01", 6)) return 0;
   u8 *img = calloc(1, size); if (!img) return 0;
   for (unsigned i = 0; i < phnum; i++) { u32 t; u64 off, va, fs; memcpy(&t, ph + 56 * i, 4); memcpy(&off, ph + 56 * i + 8, 8); memcpy(&va, ph + 56 * i + 16, 8); memcpy(&fs, ph + 56 * i + 32, 8);
-    if (t == 1 && fs && !user_read(c, va + bias, img + off, (unsigned)fs, 1)) { free(img); return 0; } }
+    if (t == 1 && fs && !user_read(c, va + bias, img + off, (unsigned)fs, 1)) { rt_log("machine: the image at 0x%llx for 0x%llx: its segment at 0x%llx (0x%llx bytes) cannot be read", base, pc, va + bias, fs); free(img); return 0; } }
   // (its relocations done in the copy when they have not run yet)
   n_fns = 0; relocate(img, size, ph, (unsigned)phnum, bias, apply);
   if (n_fns == MAX_FNS) n_fns--; fns[n_fns++] = pc;   // (where it is met: a library's constructor, which no symbol may name)
@@ -254,6 +272,7 @@ static int ask_host(Cpu *c, u64 pc) {
   asking = 1; asking_base = base;
   int r = host_program_image((u32)(uptr)img, (u32)size, (u32)(uptr)fns, n_fns | (want_whole ? 0x80000000u : 0)); free(img); asking = 0; return r;
 }
+static int dumping;   // (the notes on code no module holds: they look, and ask the host for no image)
 static const ProgramDef *program_at(Cpu *c, u64 pc) {
   unsigned linked = &rt_program_count ? rt_program_count : 0;
   if (!linked && !n_side) { if (ask_host(c, pc)) return program_at(c, pc); return 0; }
@@ -266,7 +285,7 @@ static const ProgramDef *program_at(Cpu *c, u64 pc) {
     if (code_hash(c, pc, lo, hi) == p->page_hashes[((pc & ~0xFFFull) - (lo & ~0xFFFull)) >> 12]) { prog_cur = p; break; }
   }
   if (mc_trace && prog_cur) rt_log("machine: user code at 0x%llx is %s's", pc, prog_cur->name);
-  if (!prog_cur) { static u64 asked; if (asked != pc) { asked = pc; if (ask_host(c, pc)) {
+  if (!prog_cur && !dumping) { static u64 asked; if (asked != pc) { asked = pc; if (ask_host(c, pc)) {
     const ProgramDef *r = program_at(c, pc), *q = n_side ? side[n_side - 1] : 0;
     if (!r && q) rt_log("machine: the host gave %s for 0x%llx, which it does not hold: %s lifted at 0x%llx (0x%llx to 0x%llx), moved by 0x%llx, the image asked for at 0x%llx", q->name, pc, q->name, q->base, q->lo, q->hi, D(q), asking_base);
     return r; } } }
@@ -284,6 +303,22 @@ static Code code_of(Cpu *c, u64 pc) {
   return (Code){ fn_count, fn_addrs, fn_ptrs, rt_resume_count, rt_resume_at, rt_resume_fn, 0 };   // the kernel's (and programs lifted with it)
 }
 static int find(const u64 *v, unsigned n, u64 pc) { unsigned lo = 0, hi = n; while (lo < hi) { unsigned m = (lo + hi) / 2; if (v[m] < pc) lo = m + 1; else hi = m; } return lo < n && v[lo] == pc ? (int)lo : -1; }
+// the function at pc (or the one whose return address it is: *resume) in another module of p's image
+// which program's code is at pc, and where in it (for the machine's notes)
+void machine_where(Cpu *c, u64 pc) {
+  const ProgramDef *p = (pc >> 47) || pc < 0x10000 ? 0 : program_at(c, pc);
+  if (p) rt_log("machine: 0x%llx is %s+0x%llx (the image lifted at 0x%llx)", pc, p->name, pc - p->base - D(p), p->base);
+}
+static void (*in_parts(const ProgramDef *p, u64 pc, int *resume))(Cpu *) {
+  for (unsigned j = 0; j < n_side; j++) {
+    const ProgramDef *q = side[n_side - 1 - j]; int i;
+    // (the same image where it is now: parts lifted in other runs were lifted where it was mapped then)
+    if (q == p || q->lo + D(q) != p->lo + D(p) || q->hi + D(q) != p->hi + D(p) || q->page_hashes[0] != p->page_hashes[0]) continue;
+    if ((i = find(q->fn_addrs, q->fn_count, pc - D(q))) >= 0) { prog_cur = q; if (resume) *resume = 0; return q->fn_ptrs[i]; }
+    if (resume && (i = find(q->resume_at, q->resume_count, pc - D(q))) >= 0) { prog_cur = q; *resume = 1; return q->fn_ptrs[q->resume_fn[i]]; }
+  }
+  return 0;
+}
 static void enter(Cpu *c, u64 pc) {
   Code k = code_of(c, pc); int i;
   if ((i = find(k.fn_addrs, k.fn_count, pc - k.d)) >= 0) { k.fn_ptrs[i](c); return; }
@@ -292,10 +327,23 @@ static void enter(Cpu *c, u64 pc) {
   // bound the lifter found): the whole image lifted now, with this address a function's start (web/lift.mjs keeps
   // it for the image's later lifts), and again
   const ProgramDef *p = (pc >> 47) ? 0 : prog_cur;
+  // another module of the same image may hold it (an image lifted in parts, web/lift.mjs: each from where it was met)
+  void (*f)(Cpu *) = 0; int resume = 0;
+  if (p && (f = in_parts(p, pc, &resume))) { if (resume) c->resume = pc; f(c); return; }
   if (p) { want_whole = 1; int r = ask_host(c, pc); want_whole = 0; if (r) { enter(c, pc); return; } }
-  uart_flush();
+  uart_flush(); dumping = 1;
   // (the programs whose range holds it: where each was lifted and how far it is moved)
   for (unsigned i = 0; i < n_side; i++) { const ProgramDef *q = side[i]; if (pc >= q->lo + D(q) && pc < q->hi + D(q)) rt_log("machine: 0x%llx is in %s's range (lifted at 0x%llx, moved by 0x%llx; its 0x%llx)", pc, q->name, q->base, D(q), pc - D(q)); }
+  // (who went there: the stack's top, as a call leaves it, and the registers a call through an object uses)
+  if (!(pc >> 47)) for (int k = 0; k < 4; k++) { u64 v = 0; if (!user_read(c, R[RSP] + 8 * k, &v, 8, 0)) break;
+    const ProgramDef *q = (v >> 47) || v < 0x10000 ? 0 : program_at(c, v);
+    rt_log("machine: [rsp+%d] = 0x%llx%s%s", 8 * k, v, q ? " in " : "", q ? q->name : ""); }
+  rt_log("machine: rax 0x%llx rdi 0x%llx rsi 0x%llx rdx 0x%llx rcx 0x%llx", R[RAX], R[RDI], R[RSI], R[RDX], R[RCX]);
+  // (what is below it: the pages there, the first bytes of each, up to 8 of them; what finding its image reads)
+  if (!(pc >> 47)) { unsigned said = 0; u64 a = pc & ~0xFFFull;
+    for (unsigned k = 0; k < 4096 && said < 8; k++, a -= 4096) { u8 b[8]; if (!user_read(c, a, b, 8, 0)) continue;
+      if (!memcmp(b, "oat\n", 4) || !memcmp(b, "\x7f" "ELF", 4)) rt_log("machine: below 0x%llx: %s at 0x%llx", pc, b[0] == 'o' ? "an oat header" : "an ELF header", a);
+      rt_log("machine: below 0x%llx: the page at 0x%llx is there: %02x %02x %02x %02x %02x %02x %02x %02x", pc, a, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]); said++; } }
   rt_fatal("machine: the CPU goes on at 0x%llx, which is no lifted function and no return address", pc);
 }
 int machine_enterable_kernel(u64 pc) { return find(fn_addrs, fn_count, pc) >= 0 || find(rt_resume_at, rt_resume_count, pc) >= 0; }
@@ -316,6 +364,7 @@ void rt_call(Cpu *c, u64 t) {
   if (s->pc == t && s->gen == gen) { s->fn(c); return; }
   Code k = code_of(c, t); int i;
   if ((i = find(k.fn_addrs, k.fn_count, t - k.d)) >= 0) { *s = (CallSlot){ t, gen, k.fn_ptrs[i] }; k.fn_ptrs[i](c); return; }
+  if (!(t >> 47) && prog_cur) { void (*f)(Cpu *) = in_parts(prog_cur, t, 0); if (f) { *s = (CallSlot){ t, gen, f }; f(c); return; } }
   if (co_cur->levels) { co_cur->levels->loop_pc = t; longjmp(co_cur->levels->loop, 1); }
   co_cur->root_pc = t; longjmp(co_cur->root, 1);
 }

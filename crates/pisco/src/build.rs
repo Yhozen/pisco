@@ -65,17 +65,34 @@ fn check_pin(pin: &Pin, sha: &str, what: &str) -> R<()> {
 }
 /// The store's inputs: a file input by its sha256 (docs/images.md#the-store)
 fn input_cache() -> PathBuf { crate::store::home().join("inputs/sha256") }
-/// Where a file input is when the command line does not say: beside the recipe (`file`), in the store's inputs (by
-/// one of its sha256s), or fetched from its `url` into them. The input is checked by its caller
+/// Where an input is when the command line does not say: beside the recipe (`file`), in the store's inputs (by one of
+/// its sha256s), in the person's Steam libraries ([input.steam]), or fetched from its `url` into the store's inputs.
+/// The input is checked by its caller
 fn locate(r: &Recipe, i: &recipe::Input, yes: bool) -> R<PathBuf> {
     let beside = r.dir.join(&i.file);
-    if beside.exists() || i.folder { return Ok(beside); }
+    if beside.exists() { return Ok(beside); }
     let shas: &[String] = match &i.pin { Pin::Sha256(l) => l, _ => &[] };
-    if let Some(p) = shas.iter().map(|h| input_cache().join(h)).find(|p| p.is_file()) { say(&format!("input: {} from the store's inputs ({})", i.id, p.display())); return Ok(p); }
+    if !i.folder { if let Some(p) = shas.iter().map(|h| input_cache().join(h)).find(|p| p.is_file()) { say(&format!("input: {} from the store's inputs ({})", i.id, p.display())); return Ok(p); } }
+    if let Some(s) = &i.steam { if let Some(p) = from_steam(i, s)? { return Ok(p); } }
     if !i.urls.is_empty() { return fetch_input(r, i, shas, yes); }
+    // a folder the recipe names that is not there yet: its own message, from the build (a built_by input)
+    if i.folder && matches!(i.pin, Pin::BuiltBy(_)) { return Ok(beside); }
     let pin = match &i.pin { Pin::Sha256(l) => format!("sha256 {}", l.join(" or ")), Pin::BuiltBy(b) => format!("made by {b}"), Pin::Unpinned(w) => format!("any version: {w}") };
-    Err(format!("input {id}: {file} is not beside the recipe, nor in the store's inputs. Give it: --input {id}=<path to {file}> ({pin}{wh})",
-        id = i.id, file = i.file, wh = i.where_.as_ref().map(|w| format!("; where: {w}")).unwrap_or_default()))
+    let steam = i.steam.as_ref().map(|s| format!("\n  it is Steam's app {}, and none of Steam's libraries on this computer has it{}: get it {}",
+        s.app, match crate::steam::libraries().len() { 0 => " (no Steam found: PISCO_STEAM names its folder)".to_string(), n => format!(" ({n} looked in: pisco steam lists them)") }, crate::steam::how_to_get(s))).unwrap_or_default();
+    Err(format!("input {id}: {file} is not beside the recipe{store}. Give it: --input {id}=<path to {file}> ({pin}{wh}){steam}",
+        id = i.id, file = i.file, store = if i.folder { "" } else { ", nor in the store's inputs" }, wh = i.where_.as_ref().map(|w| format!("; where: {w}")).unwrap_or_default()))
+}
+/// An input in the person's Steam libraries: the best place Steam has it (crates/pisco/src/steam.rs), said, with what
+/// Steam says of its version; None when no library has it
+fn from_steam(i: &recipe::Input, s: &recipe::SteamRef) -> R<Option<PathBuf>> {
+    let Some(f) = crate::steam::best(s) else { return Ok(None) };
+    if i.folder != f.path.is_dir() { return Err(format!("input {}: Steam's app {} has {} at {}: a {}, the recipe wants a {}", i.id, s.app, s.path, f.path.display(), if f.path.is_dir() { "folder" } else { "file" }, if i.folder { "folder" } else { "file" })); }
+    if f.how == "installed" && !f.complete { say(&format!("warning: Steam has not finished installing or updating app {} (its StateFlags): its files may not all be there", s.app)); }
+    let build = f.build.as_ref().map(|b| format!(", Steam's build {b}")).unwrap_or_default();
+    say(&format!("input: {} from Steam ({} app {}{build}): {}", i.id, if f.how == "depot" { "the downloaded depot of" } else { "installed" }, s.app, f.path.display()));
+    if let (Some(want), Some(has)) = (&s.manifest, &f.manifest) { if want != has { say(&format!("input: {}: Steam has manifest {has} of depot {}, the recipe was checked with {want}: another version of the game, checked as any input is", i.id, s.depot.unwrap_or(0))); } }
+    Ok(Some(f.path))
 }
 /// An input fetched from its publisher (its `url`s, in order: docs/spec/recipe.md#inputs), as the AUR's sources are:
 /// first the user is asked (--yes answers; with no terminal to ask on, it is refused); a server that says another
@@ -143,8 +160,15 @@ fn bound<'a>(with: &'a [(String, PathBuf)], id: &str) -> Option<&'a PathBuf> { w
 pub fn say(s: &str) { if crate::events::json() { crate::events::emit(json!({ "event": "log", "text": s })); } else { eprintln!("pisco: {s}"); } }
 fn io<T>(r: std::io::Result<T>, what: &Path) -> R<T> { r.map_err(|e| format!("{}: {e}", what.display())) }
 const TARGET: &[&str] = &["--target=wasm32-wasip1-threads", "-matomics", "-mbulk-memory", "-msimd128", "-mnontrapping-fptoint", "-msign-ext"];
+/// clang's target: wasm32, or with `wasm64` (the folder of tools/setup-toolchain.sh wasm64's C library) wasm64
+fn target(t: &Tools) -> Vec<String> {
+    let mut f: Vec<String> = TARGET.iter().map(|s| s.to_string()).collect();
+    if let Some(w) = &t.wasm64 { f[0] = "--target=wasm64-wasip1-threads".into(); f.insert(1, format!("--sysroot={}", w.join("sysroot").display())); f.insert(2, format!("-resource-dir={}", w.join("resource").display())); }
+    f
+}
 
-pub struct Tools { pub root: PathBuf, pub clang: PathBuf, pub clang_version: String, pub lifter: PathBuf, pub lifter_hash: String }
+/// `wasm64`: a recipe's [hints.pisco] width = "wasm64" (docs/memory.md): what is compiled and linked is for a 64-bit memory
+pub struct Tools { pub root: PathBuf, pub clang: PathBuf, pub clang_version: String, pub lifter: PathBuf, pub lifter_hash: String, pub wasm64: Option<PathBuf> }
 pub fn tools(root: &Path) -> R<Tools> {
     // the wasi-sdk of this machine (Linux or macOS, x86-64 or arm64): packaging/toolchain.lock's, fetched when a build first needs it
     let wasi = crate::toolchain::wasi_sdk(root)?;
@@ -152,7 +176,7 @@ pub fn tools(root: &Path) -> R<Tools> {
     let v = Command::new(&clang).arg("--version").output().map_err(|e| format!("{}: {e} (WASI_SDK says another wasi-sdk)", clang.display()))?;
     let clang_version = String::from_utf8_lossy(&v.stdout).lines().next().unwrap_or("").to_string();
     let (lifter, lifter_hash) = crate::kit::lifter(root)?;
-    Ok(Tools { root: root.to_path_buf(), clang, clang_version, lifter, lifter_hash })
+    Ok(Tools { root: root.to_path_buf(), clang, clang_version, lifter, lifter_hash, wasm64: None })
 }
 pub fn home() -> PathBuf { PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into())) }
 
@@ -191,9 +215,12 @@ fn publish(tmp: &Path, dst: &Path) -> R<()> {
     io(std::fs::rename(tmp, dst), dst)
 }
 fn tmp_name(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(format!(".tmp{}", std::process::id())); PathBuf::from(s) }
+/// A stopped build's lifted C, kept to be taken up again (serve::sweep makes it of the build's <key>.tmp<pid>)
+pub fn partial_name(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(".partial"); PathBuf::from(s) }
 
 // ---- 1. the source ----
-pub struct Extracted { pub files: BTreeMap<String, PathBuf>, pub dirs: Vec<String>, pub app_guest: String, pub added: Vec<String> }
+/// `times`: a zip step's files' modification times (seconds since 1970), by their path here; any other file has none
+pub struct Extracted { pub files: BTreeMap<String, PathBuf>, pub dirs: Vec<String>, pub app_guest: String, pub added: Vec<String>, pub times: BTreeMap<PathBuf, u64> }
 fn walk(dir: &Path, rel: &str, files: &mut Vec<(String, PathBuf)>, dirs: &mut Vec<String>) -> R<()> { walk_as(dir, rel, files, dirs, false) }
 /// With `links`, a symbolic link is an entry of its own (a Linux drive's), not what it points to
 fn walk_as(dir: &Path, rel: &str, files: &mut Vec<(String, PathBuf)>, dirs: &mut Vec<String>, links: bool) -> R<()> {
@@ -207,9 +234,50 @@ fn walk_as(dir: &Path, rel: &str, files: &mut Vec<(String, PathBuf)>, dirs: &mut
     }
     Ok(())
 }
+/// A zip entry's modification time in seconds since 1970, from its central directory record at `o` (docs/spec/image.md#files):
+/// the NTFS extra field's (0x000a, tag 1: a FILETIME), else the extended timestamp's (0x5455), else the DOS date and
+/// time read as UTC. 0 when there is none (or it is before 1970)
+fn zip_time(z: &[u8], o: usize) -> u64 {
+    let u16at = |a: usize| z.get(a..a + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize).unwrap_or(0);
+    let (nlen, xlen) = (u16at(o + 28), u16at(o + 30));
+    let extra = z.get(o + 46 + nlen..o + 46 + nlen + xlen).unwrap_or(&[]);
+    let field = |id: u16| -> Option<&[u8]> {
+        let mut k = 0;
+        while k + 4 <= extra.len() {
+            let (fid, len) = (u16::from_le_bytes([extra[k], extra[k + 1]]), u16::from_le_bytes([extra[k + 2], extra[k + 3]]) as usize);
+            let body = extra.get(k + 4..k + 4 + len)?;
+            if fid == id { return Some(body); }
+            k += 4 + len;
+        }
+        None
+    };
+    if let Some(b) = field(0x000a) {   // 4 reserved bytes, then attributes: tag, size, value
+        let mut k = 4;
+        while k + 4 <= b.len() {
+            let (tag, len) = (u16::from_le_bytes([b[k], b[k + 1]]), u16::from_le_bytes([b[k + 2], b[k + 3]]) as usize);
+            if tag == 1 && len >= 24 && k + 12 <= b.len() {
+                let ft = u64::from_le_bytes(b[k + 4..k + 12].try_into().unwrap());
+                return (ft / 10_000_000).saturating_sub(11_644_473_600);
+            }
+            k += 4 + len;
+        }
+    }
+    if let Some(b) = field(0x5455) { if b.len() >= 5 && b[0] & 1 != 0 { return i32::from_le_bytes([b[1], b[2], b[3], b[4]]).max(0) as u64; } }
+    let (t, d) = (u16at(o + 12) as u64, u16at(o + 14) as u64);
+    if d == 0 { return 0; }
+    let (y, m, day) = (1980 + (d >> 9) as i64, ((d >> 5) & 15).clamp(1, 12) as i64, (d & 31).max(1) as i64);
+    // days since 1970 of a civil date (Howard Hinnant's days_from_civil)
+    let yy = if m <= 2 { y - 1 } else { y };
+    let (era, yoe) = (yy.div_euclid(400), yy.rem_euclid(400));
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day - 1;
+    let days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+    (days as u64) * 86400 + (t >> 11) * 3600 + ((t >> 5) & 63) * 60 + (t & 31) * 2
+}
 /// extract = "zip": the archive's files (stored or deflated) into `to`; with `root`, only those under that folder of
-/// the archive, without it. A name that leaves the folder (absolute, or with ..) is refused.
-fn unzip(src: &Path, root: Option<&str>, to: &Path) -> R<()> {
+/// the archive, without it; with `only`, only those files and folders (paths below `root`: a folder takes everything
+/// below it), each where the archive has it. A name that leaves the folder (absolute, or with ..) is refused.
+/// Returns each file's modification time (zip_time), by its path below `to`.
+fn unzip(src: &Path, root: Option<&str>, only: &[String], to: &Path) -> R<Vec<(String, u64)>> {
     let z = io(std::fs::read(src), src)?;
     let u16at = |o: usize| -> R<usize> { z.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize).ok_or(format!("{}: not a zip archive (cut short)", src.display())) };
     let u32at = |o: usize| -> R<usize> { z.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize).ok_or(format!("{}: not a zip archive (cut short)", src.display())) };
@@ -217,8 +285,9 @@ fn unzip(src: &Path, root: Option<&str>, to: &Path) -> R<()> {
     let lo = z.len().saturating_sub(65557);
     let eocd = (lo..z.len().saturating_sub(21)).rev().find(|&o| z[o..o + 4] == [0x50, 0x4b, 5, 6]).ok_or(format!("{}: not a zip archive", src.display()))?;
     let (count, mut o) = (u16at(eocd + 10)?, u32at(eocd + 16)?);
-    let mut n = 0;
+    let mut n = 0; let mut times = Vec::new();
     for _ in 0..count {
+        let rec = o;
         if u32at(o)? != 0x02014b50 { return Err(format!("{}: a broken central directory", src.display())); }
         let (flags, method, csize, size) = (u16at(o + 8)?, u16at(o + 10)?, u32at(o + 20)?, u32at(o + 24)?);
         let (nlen, xlen, clen, local) = (u16at(o + 28)?, u16at(o + 30)?, u16at(o + 32)?, u32at(o + 42)?);
@@ -227,6 +296,7 @@ fn unzip(src: &Path, root: Option<&str>, to: &Path) -> R<()> {
         if flags & 1 != 0 { return Err(format!("{}: {name} is encrypted", src.display())); }
         let rel = match root { Some(r) => match name.strip_prefix(r).and_then(|x| x.strip_prefix('/')) { Some(x) => x.to_string(), None => continue }, None => name.clone() };
         if rel.is_empty() { continue; }
+        if !only.is_empty() && !only.iter().any(|o| rel.trim_end_matches('/') == o || rel.starts_with(&format!("{o}/"))) { continue; }
         if rel.starts_with('/') || rel.split('/').any(|p| p == ".." || p.contains(':')) { return Err(format!("{}: {name} leaves the folder", src.display())); }
         let dst = to.join(rel.trim_end_matches('/'));
         if name.ends_with('/') { io(std::fs::create_dir_all(&dst), &dst)?; continue; }
@@ -240,10 +310,12 @@ fn unzip(src: &Path, root: Option<&str>, to: &Path) -> R<()> {
         if data.len() != size { return Err(format!("{}: {name}: {} bytes, the archive says {size}", src.display(), data.len())); }
         if let Some(p) = dst.parent() { io(std::fs::create_dir_all(p), p)?; }
         io(std::fs::write(&dst, data), &dst)?;
+        times.push((rel.clone(), zip_time(&z, rec)));
         n += 1;
     }
+    if let Some(o) = only.iter().find(|o| !to.join(o).exists()) { return Err(format!("{}: files: {o} is not in the archive", src.display())); }
     if n == 0 { return Err(format!("{}: no files{}", src.display(), root.map(|r| format!(" under {r}/")).unwrap_or_default())); }
-    Ok(())
+    Ok(times)
 }
 /// extract = "wise": a Wise installer (or a zip around one: its one .exe), its files to the app's folder; with
 /// [[extract]] installshield, the InstallShield setup among them is read instead and its file groups go where the
@@ -252,7 +324,7 @@ fn unwise(r: &Recipe, src: &Path, tmp: &Path) -> R<()> {
     let mut exe = io(std::fs::read(src), src)?;
     if exe.starts_with(b"PK\x03\x04") {
         let z = tmp.join("zip");
-        unzip(src, None, &z)?;
+        unzip(src, None, &[], &z)?;
         let (mut fs, mut ds) = (Vec::new(), Vec::new()); walk(&z, "", &mut fs, &mut ds)?;
         let exes: Vec<_> = fs.iter().filter(|(n, _)| n.to_ascii_lowercase().ends_with(".exe")).collect();
         if exes.len() != 1 { return Err(format!("{}: [[extract]] wise wants a zip with one .exe in it ({} found)", src.display(), exes.len())); }
@@ -305,7 +377,9 @@ fn added(r: &Recipe, with: &[(String, PathBuf)]) -> R<(Vec<(String, PathBuf)>, S
     for a in &r.source.adds {
         let var = a.from.to_ascii_uppercase().replace('-', "_");
         let file = r.inputs.iter().find(|i| i.id == a.from).map(|i| r.dir.join(&i.file)).filter(|p| p.is_dir());
-        let dir = bound(with, &a.from).cloned().or_else(|| std::env::var_os(&var).map(PathBuf::from)).or(file)
+        let steam = || r.inputs.iter().find(|i| i.id == a.from).and_then(|i| i.steam.as_ref()).and_then(crate::steam::best).filter(|f| f.path.is_dir())
+            .map(|f| { say(&format!("input: {} from Steam: {}", a.from, f.path.display())); f.path });
+        let dir = bound(with, &a.from).cloned().or_else(|| std::env::var_os(&var).map(PathBuf::from)).or(file).or_else(steam)
             .ok_or(format!("input {0}: say where its folder is: pisco build --input {0}=<folder> (or the environment variable {var})", a.from))?;
         check_pin(&a.pin, &folder_digest(&dir, Some(&a.files), modes(r))?, &format!("{} ({})", dir.display(), a.from))?;
         let to = recipe::drive_path(&a.to)?;
@@ -324,11 +398,18 @@ fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, Pat
     // added files go into the extraction (the lifter takes the DLLs it finds beside the exe): its key says which
     let (adds, add_key) = added(r, with)?;
     let suffix = if adds.is_empty() { String::new() } else { format!("-add-{}", &oci::sha256(add_key.as_bytes())[..16]) };
-    let dir = cache.join("extract").join(format!("{sha}-{}{suffix}", r.source.extract));
+    // a zip step's root and files choose what is taken: they are in the folder's name, as the added files are
+    let only = if r.source.only.is_empty() { String::new() } else { format!("-only-{}", &oci::sha256(format!("{:?}\n{}", r.source.root, r.source.only.join("\n")).as_bytes())[..16]) };
+    let dir = cache.join("extract").join(format!("{sha}-{}{only}{suffix}", r.source.extract));
     let t = Instant::now();
     let step = crate::events::step("unpack", json!({ "kind": r.source.extract }));
+    // a zip's files' times are kept beside them, in TIMES ("<seconds>\t<path>" a line); an extraction made before
+    // pisco kept them is made again
+    let zip = r.source.extract == "zip";
+    if dir.is_dir() && zip && !dir.join(TIMES).is_file() { io(std::fs::remove_dir_all(&dir), &dir)?; }
     if dir.is_dir() { say(&format!("extract: cached ({})", dir.display())); step.cached(); } else {
         let tmp = tmp_name(&dir); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
+        let mut times = Vec::new();
         match r.source.extract.as_str() {
             // read inside pisco, as innoextract 1.9 gives it (crates/pisco/src/installers.rs): no outside tool
             "innosetup" => { crate::installers::innosetup(src, &tmp).map_err(|e| format!("{}: {e}", src.display()))?; }
@@ -348,7 +429,7 @@ fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, Pat
                     match found(&p, modes(r))? { Found::Link(t) => io(std::os::unix::fs::symlink(&t, &dst), &dst)?, Found::File(..) => { io(std::fs::copy(&p, &dst), &p)?; } }
                 }
             }
-            "zip" => unzip(src, r.source.root.as_deref(), &tmp.join("app"))?,
+            "zip" => { times = unzip(src, r.source.root.as_deref(), &r.source.only, &tmp.join("app"))?; }
             "wise" => unwise(r, src, &tmp)?,
             x => return Err(format!("[[extract]] {x}: not a first step")),
         }
@@ -357,15 +438,23 @@ fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, Pat
             let dst = tmp.join("app").join(rel);
             if let Some(p) = dst.parent() { io(std::fs::create_dir_all(p), p)?; }
             io(std::fs::copy(host, &dst), host)?;
+            times.retain(|(t, _)| t != rel);   // a file the user adds has no time of its own
         }
+        if zip { let t: String = times.iter().map(|(p, s)| format!("{s}\tapp/{p}\n")).collect(); io(std::fs::write(tmp.join(TIMES), t), &tmp)?; }
         publish(&tmp, &dir)?;
         say(&format!("extract: {} with {} ({:.1} s)", src.display(), r.source.extract, t.elapsed().as_secs_f64()));
         step.done();
     }
     // innoextract's folders are the installer's constants ({app} -> app): each goes where the recipe says
     let (mut files, mut dirs) = (BTreeMap::new(), Vec::new());
+    let mut times = BTreeMap::new();
+    if zip {
+        let t = io(std::fs::read_to_string(dir.join(TIMES)), &dir.join(TIMES))?;
+        for l in t.lines() { if let Some((s, p)) = l.split_once('\t') { times.insert(dir.join(p), s.parse().unwrap_or(0)); } }
+    }
     for e in io(std::fs::read_dir(&dir), &dir)?.filter_map(|e| e.ok()) {
         let top = e.file_name().to_string_lossy().into_owned();
+        if top == TIMES { continue; }
         let guest = if top == "app" { app_guest.clone() } else {
             match r.source.map.get(&top) { Some(p) => recipe::drive_path(p)?, None => return Err(format!("the installer has files in {{{top}}}: say where they go in the first step's map = {{ {top} = 'C:\\...' }}")) }
         };
@@ -376,8 +465,10 @@ fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, Pat
         for (rel, host) in fs { files.insert(join(&rel), host); }
     }
     for c in &r.source.cabs { uncab(c, &mut files, &mut dirs, &dir)?; }
-    Ok(Extracted { files, dirs, app_guest, added: add_key.lines().map(String::from).collect() })
+    Ok(Extracted { files, dirs, app_guest, added: add_key.lines().map(String::from).collect(), times })
 }
+/// The file beside a zip's extraction that keeps its files' times
+const TIMES: &str = ".times";
 /// What read this recipe's installers (the config's build.tools: provenance, not identity): the readers inside pisco
 fn tool_versions(r: &Recipe) -> serde_json::Value {
     let mut m = serde_json::Map::new();
@@ -453,8 +544,10 @@ fn compare(ex: &Extracted, other: &Path) -> R<()> {
 pub struct Lifted { pub dir: PathBuf, pub bits: u32, pub low: u64, pub high: u64, pub linux: bool, pub os: String, pub imports: Vec<String>, pub key: String, pub objects: Vec<PathBuf> }
 fn cflags(t: &Tools, cache: &Path, opt: &str, bits: u32, os: &str) -> Vec<String> {
     let linux = os == "linux";
-    let mut f: Vec<String> = TARGET.iter().map(|s| s.to_string()).collect();
+    let mut f: Vec<String> = target(t);
     f.extend(["-mllvm", "-wasm-enable-sjlj", opt, "-fno-strict-aliasing", "-Wno-everything"].map(String::from));
+    // the compiler's memory analysis looks further than its defaults (tools/build-app.sh says why)
+    for limit in ["-memdep-block-scan-limit=2000", "-memdep-block-number-limit=5000", "-dse-memoryssa-scanlimit=2000", "-dse-memoryssa-walklimit=1000", "-dse-memoryssa-defs-per-block-limit=50000", "-earlycse-mssa-optimization-cap=5000"] { f.extend(["-mllvm".to_string(), limit.to_string()]); }
     f.push(format!("-I{}", t.root.join("rt").display()));
     f.push(format!("-DGUEST_BITS={bits}"));
     if linux { f.push("-DGUEST_LINUX=1".into()); }
@@ -522,6 +615,7 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
     for e in &r.entries { args.extend(["--entry".into(), format!("{e:x}")]); }
     if let Some(u) = user { args.extend(["--user".into(), u.to_string()]); }
     if pic { key.push_str("position-independent\n"); }
+    if t.wasm64.is_some() { key.push_str("wasm64\n"); }
     if let Some(b) = r.base_address { args.extend(["--base".into(), format!("{b:x}")]); }
     for d in r.dll.keys() { args.extend(["--builtin".into(), d.clone()]); }
     if std::env::var_os("PISCO_TRACE_PC").is_some() { args.push("--trace-pc".into()); }   // each block notes its address (debugging a trap)
@@ -541,16 +635,41 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
         crate::events::step("compile", program.clone()).cached();
     } else {
         let read = crate::events::step("read", program.clone());
-        let tmp = tmp_name(&out); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
-        let o = Command::new(&t.lifter).arg(exe).arg("app.c").args(&args).args(&dll_dirs).args(&loads).current_dir(&tmp).output().map_err(|e| format!("lifter: {e}"))?;
-        io(std::fs::write(tmp.join("lifter.log"), [&o.stdout[..], &o.stderr[..]].concat()), &tmp)?;
-        if !o.status.success() { return Err(format!("the lifter failed: see {}", tmp.join("lifter.log").display())); }
+        let tmp = tmp_name(&out); let _ = std::fs::remove_dir_all(&tmp);
+        // a stopped build of the same key left its lifted C and some objects (<key>.partial, kept by serve::sweep): this
+        // build takes it over (a rename: one build at a time) and compiles what is missing
+        // (<key>.partial, or a <key>.tmp<pid> whose build is no longer running: kill(pid, 0) fails with ESRCH)
+        let mut left = vec![partial_name(&out)];
+        let stem = format!("{key}.tmp");
+        for e in std::fs::read_dir(cache.join("lift")).into_iter().flatten().filter_map(|e| e.ok()) {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if let Some(pid) = n.strip_prefix(&stem).and_then(|p| p.parse::<i32>().ok()) {
+                if pid as u32 != std::process::id() && unsafe { libc::kill(pid, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) { left.push(e.path()); }
+            }
+        }
+        let resumed = left.iter().any(|l| l.join("lifted").is_file() && std::fs::rename(l, &tmp).is_ok()) && tmp.join("app.env").is_file();
+        if resumed {
+            // (clang writes an object under another name and renames it when it is whole: what a stopped clang left goes)
+            for e in io(std::fs::read_dir(&tmp), &tmp)?.filter_map(|e| e.ok()) { if e.file_name().to_string_lossy().ends_with(".o.tmp") { let _ = std::fs::remove_file(e.path()); } }
+            let (all, done) = (c_files(&tmp)?.len(), c_files(&tmp)?.iter().filter(|c| tmp.join(format!("{c}.o")).is_file()).count());
+            say(&format!("lift: a stopped build's lifted C taken up again: {done} of its {all} files of C compiled already"));
+        } else {
+            let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
+            let o = Command::new(&t.lifter).arg(exe).arg("app.c").args(&args).args(&dll_dirs).args(&loads).current_dir(&tmp).output().map_err(|e| format!("lifter: {e}"))?;
+            io(std::fs::write(tmp.join("lifter.log"), [&o.stdout[..], &o.stderr[..]].concat()), &tmp)?;
+            if !o.status.success() { return Err(format!("the lifter failed: see {}", tmp.join("lifter.log").display())); }
+            io(std::fs::write(tmp.join("lifted"), b""), &tmp)?;
+        }
         let lifted_at = time.elapsed().as_secs_f64();
         read.done();
         let (bits, _, _, os) = env_of(&tmp)?;
         let mut flags = cflags(t, cache, &r.opt, bits, &os); if pic { flags.push("-fPIC".into()); }
+        // (a stopped build's objects were made with the flags it wrote down; with other flags they are made again)
+        if resumed && std::fs::read_to_string(tmp.join("cflags.part")).unwrap_or_default() != flags.join(" ") { for c in c_files(&tmp)? { let _ = std::fs::remove_file(tmp.join(format!("{c}.o"))); } }
+        io(std::fs::write(tmp.join("cflags.part"), flags.join(" ")), &tmp)?;
         let mut jobs = Vec::new();
         for c in c_files(&tmp)? {
+            if resumed && tmp.join(format!("{c}.o")).is_file() { continue; }
             let mut cmd = Command::new(&t.clang);
             cmd.args(&flags).arg("-ffreestanding").arg("-c").arg(&c).arg("-o").arg(format!("{c}.o")).current_dir(&tmp);
             jobs.push((c, cmd));
@@ -559,6 +678,7 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
         let compile = crate::events::step("compile", program.clone());
         run_all(jobs, Some((&compile, 0)))?;
         compile.done();
+        let _ = std::fs::remove_file(tmp.join("cflags.part"));
         io(std::fs::write(tmp.join("cflags"), flags.join(" ")), &tmp)?;
         io(std::fs::write(tmp.join("ok"), b""), &tmp)?;
         publish(&tmp, &out)?;
@@ -665,20 +785,26 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     // the app's files: its layer, and their tree digest against the recipe's lock (docs/spec/recipe.md#the-lock)
     let mut game = Tree::default();
     for d in &ex.dirs { if !d.is_empty() { game.dir(d); } }
-    for (g, h) in &ex.files { match found(h, modes(&r))? { Found::Link(t) => game.link(g, &t), Found::File(d, x) => game.file_mode(g, d, x) } }
+    for (g, h) in &ex.files { match found(h, modes(&r))? { Found::Link(t) => game.link(g, &t), Found::File(d, x) => game.file_time(g, d, x, ex.times.get(h).copied().unwrap_or(0)) } }
     if base.os != "linux" && base.os != "microvm" {   // a Windows drive: names are one without regard to case
         let mut seen: BTreeMap<String, &String> = BTreeMap::new();
         for p in game.entries.keys() { if let Some(o) = seen.insert(p.to_ascii_lowercase(), p) { say(&format!("warning: the app's files have {o} and {p}, one name on a drive that does not tell case apart: the host finds one of them")); } }
     }
     let (tree, tree_files) = game.digest();
     lock(&r, &tree, tree_files, o.lock)?;
+    // [shaders]: the app's own shader bytecode, translated (a layer with the warm-up's, below)
+    let translated = translate_shaders(root, &r, &ex, &cache)?;
     if o.files_only {
-        say(&format!("{}: its files, {tree_files}, tree sha256:{tree}{} (--files-only: nothing compiled)", r.name, if r.dir.join("recipe.lock").is_file() { ", the lock's" } else { "" }));
+        say(&format!("{}: its files, {tree_files}, tree sha256:{tree}{} (--files-only: nothing compiled{})", r.name, if r.dir.join("recipe.lock").is_file() { ", the lock's" } else { "" }, if translated.is_some() { ", its shaders translated" } else { "" }));
         if crate::events::json() { crate::events::emit(json!({ "event": "built", "app": r.name, "tree": format!("sha256:{tree}"), "files": tree_files, "seconds": (start.elapsed().as_secs_f64() * 10.0).round() / 10.0 })); }
         else { println!("sha256:{tree}"); }
         return Ok(());
     }
-    let t = tools(root)?;
+    let mut t = tools(root)?;
+    if r.width == "wasm64" { t.wasm64 = Some(crate::toolchain::wasm64_sysroot()?); }
+    // PISCO_HIGH_HEAP=1, with width = "wasm64": the runtime's data and heap above 4 GiB (docs/memory.md#the-high-heap-mem3-2026-12-06)
+    let high_heap = std::env::var_os("PISCO_HIGH_HEAP").is_some_and(|v| !v.is_empty() && v != "0");
+    if high_heap && t.wasm64.is_none() { return Err("PISCO_HIGH_HEAP: for a recipe whose [hints.pisco] width is \"wasm64\"".into()); }
     let exe_guest = recipe::drive_path(&r.exe)?;
     let exe = ex.files.iter().find(|(g, _)| g.eq_ignore_ascii_case(&exe_guest)).map(|x| x.1.clone()).ok_or(format!("{}: not among the installer's files", r.exe))?;
     if base.os == "react-native" { return react_native(root, &r, &base, &t, &cache, &out, &ex, &game, &tree, tree_files, &sha, &exe, start); }
@@ -742,6 +868,7 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     if lifted.linux != (base.os == "linux") || (lifted.os == "microvm") != (base.os == "microvm") || (lifted.os == "dos") != (base.os == "dos") {
         return Err(format!("{}: {} image, but {} is for {}", r.exe, match lifted.os.as_str() { "linux" => "a Linux program's", "microvm" => "a machine's (a kernel's)", "dos" => "a DOS program's", _ => "a Windows" }, base.reference(), base.os));
     }
+    if t.wasm64.is_some() && (lifted.bits != 64 || lifted.os != "windows") { return Err(format!("{}: [hints.pisco] width = \"wasm64\" is for a 64-bit Windows program", r.exe)); }
     let rt_flags = cflags(&t, &cache, &base.opt, lifted.bits, &lifted.os);
     let items = sources.iter().map(|s| { let p = root.join(s); let c = std::fs::read(&p).map(|d| oci::sha256(&d)).unwrap_or_default(); (s.clone(), p, format!("source {s} {c}\ndeps {deps}")) }).collect();
     let (rt_objs, rt_new) = compile_cached(&t, &cache, "rt", items, &rt_flags, Some(&system))?;
@@ -806,14 +933,20 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     // a DOS program owns the first megabyte too (the interrupt table, the BIOS's data, DOS memory, the VGA at 0xA0000):
     // the runtime's stack goes after its data instead of below the image
     if lifted.os == "dos" { layout_flags = format!("-z,stack-size=8388608,--no-stack-first,--global-base={}", (lifted.high + 0xFFFFF) & !0xFFFFF); }
-    let mut link: Vec<String> = TARGET.iter().map(|s| s.to_string()).collect();
+    // a 64-bit memory's maximum: 16 GiB, what the JS API allows. The high heap: the runtime's data at 4 GiB and its heap
+    // after it, the images in the gap below (a 32-bit app's layout); the memory starts 64 MiB past 4 GiB
+    let (mut initial, max): (u64, u64) = (64 << 20, if t.wasm64.is_some() { 16 << 30 } else { 4 << 30 });
+    if high_heap { layout_flags = "--stack-first,-z,stack-size=8388608,--global-base=4294967296".into(); initial = (4 << 30) + (64 << 20); }
+    let mut link: Vec<String> = target(&t);
     link.push("-pthread".into());
     let objects: Vec<&PathBuf> = lifted.objects.iter().chain(user_lifts.iter().flat_map(|(_, l)| l.objects.iter())).chain(&rt_objs).chain(&gen_objs).collect();
     let tail = ["-mllvm".to_string(), "-wasm-enable-sjlj".into(), "-lsetjmp".into(),
-        format!("-Wl,--import-memory,--shared-memory,--initial-memory=67108864,--max-memory=4294967296,--export=wasi_thread_start,--export=rt_last_pc,{layout_flags}"), "-Wl,--export=__heap_base".into(),
+        format!("-Wl,--import-memory,--shared-memory,--initial-memory={initial},--max-memory={max},--export=wasi_thread_start,--export=rt_last_pc,{layout_flags}"), "-Wl,--export=__heap_base".into(),
         if side_needs.is_empty() { String::new() } else { format!("-Wl,--export-table,--growable-table,--export=__stack_pointer{}", side_needs.iter().map(|f| format!(",--export={f}")).collect::<String>()) }];
     let tail: Vec<String> = tail.into_iter().filter(|s| !s.is_empty()).collect();
     let mut key = format!("link 2 (as app.wasm)\nclang {}\nflags {} {}\n", t.clang_version, link.join(" "), tail.join(" "));
+    // (wasm64's C library is built on this machine: its bytes, not only its folder)
+    if let Some(w) = &t.wasm64 { for f in ["sysroot/lib/wasm64-wasip1-threads/libc.a", "resource/lib/wasm64-unknown-wasip1-threads/libclang_rt.builtins.a"] { key.push_str(&format!("{f} {}\n", crate::toolchain::sha256_file(&w.join(f))?)); } }
     for o in &objects { key.push_str(&format!("{}\n", oci::sha256(&io(std::fs::read(o), o)?))); }
     let key = oci::sha256(key.as_bytes());
     let wasm = cache.join("link").join(format!("{key}.wasm"));
@@ -908,6 +1041,9 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     });
     // (a machine's RAM: in the config only when the recipe says it, so that every other image is as it was)
     if let Some(m) = r.memory { config["run"]["memory"] = json!(m); }
+    // (a 64-bit memory: said only for such an image, as above. The high heap is this builder's own)
+    if t.wasm64.is_some() { config["guest"]["memory64"] = json!(true); config["build"]["width"] = json!("wasm64"); }
+    if high_heap { config["build"]["high_heap"] = json!(true); }
     let cfg = lay.put_json(oci::CONFIG, &config, &[])?;
     let mut descs: Vec<_> = layers.iter().map(|b| b.descriptor()).collect();
     descs.push(module.descriptor());
@@ -924,13 +1060,16 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     }
     Ok(man.digest.clone())
     };
+    let folder = exe_guest.rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default();
+    let translated = translated.map(|d| shader_tree(&d, &folder)).transpose()?;
     let digest = match &r.shaders {
-        None => { let d = write(None)?; pack.done(); d }
+        None => { let d = write(translated.as_ref())?; pack.done(); d }
         Some(sh) => {
-            let first = write(None)?;
+            let first = write(translated.as_ref())?;
             pack.done();
             let s = crate::events::step("shaders", json!({}));
-            let tree = shaders_layer(root, &r, sh, &out, &first, &ex.app_guest, &cache)?;
+            let mut tree = shaders_layer(root, &r, sh, &out, &first, &folder, &cache)?;
+            if let Some(t) = translated { for (k, v) in t.entries { tree.entries.entry(k).or_insert(v); } }
             s.done();
             let pack = crate::events::step("pack", json!({}));
             let d = write(Some(&tree))?;
@@ -1061,10 +1200,52 @@ fn react_native(root: &Path, r: &Recipe, base: &Base, t: &Tools, cache: &Path, o
     Ok(())
 }
 
+/// [shaders] translate: the app's files below each place it names (an engine's shader cache), every shader container
+/// in them translated by tools/shader-prep.mjs (DXBC by web/gpu/dxbc2wgsl.js, DXIL by dxil2spv and naga) into
+/// <cache>/shaders/files-<key>/shaders, once per set of files and version of the tools: that folder, or None
+fn translate_shaders(root: &Path, r: &Recipe, ex: &Extracted, cache: &Path) -> R<Option<PathBuf>> {
+    if r.translate.is_empty() { return Ok(None); }
+    let mut files: Vec<(&String, &PathBuf)> = Vec::new();
+    for p in &r.translate {
+        let g = recipe::drive_path(p)?.to_ascii_lowercase();
+        let below: Vec<_> = ex.files.iter().filter(|(f, _)| { let f = f.to_ascii_lowercase(); f == g || f.starts_with(&format!("{g}/")) }).collect();
+        if below.is_empty() { return Err(format!("[shaders] translate: {p} is not among the app's files")); }
+        files.extend(below);
+    }
+    files.sort(); files.dedup();
+    let mut key = String::from("shaders.translate\n");
+    for f in ["tools/shader-prep.mjs", "tools/dxbc-wgsl/dxbc2wgsl.mjs", "web/gpu/dxbc2wgsl.js", "target/dxil2spv"] { if let Ok(d) = std::fs::read(root.join(f)) { key.push_str(&format!("{f} {}\n", oci::sha256(&d))); } }
+    for (g, h) in &files { key.push_str(&format!("{g} {}\n", oci::sha256(&io(std::fs::read(h), h)?))); }
+    let key = oci::sha256(key.as_bytes());
+    let dir = cache.join("shaders").join(format!("files-{}", &key[..32]));
+    let t = Instant::now();
+    if dir.is_dir() { say(&format!("shaders: {} files' shaders, cached ({})", files.len(), &key[..16])); return Ok(Some(dir.join("shaders"))); }
+    let tmp = tmp_name(&dir); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
+    let o = Command::new("node").arg(root.join("tools/shader-prep.mjs")).args(files.iter().map(|(_, h)| h.as_os_str())).arg("--out").arg(tmp.join("shaders"))
+        .output().map_err(|e| format!("node: {e}"))?;
+    let log = tmp.join("prep.log");
+    io(std::fs::write(&log, [&o.stdout[..], &o.stderr[..]].concat()), &log)?;
+    if !o.status.success() { return Err(format!("[shaders] translate: tools/shader-prep.mjs failed: see {}", log.display())); }
+    let line = String::from_utf8_lossy(&o.stdout).lines().last().unwrap_or("").split(" -> ").next().unwrap_or("").trim_start_matches("shader-prep: ").to_string();
+    publish(&tmp, &dir)?;
+    say(&format!("shaders: {line} ({:.1} s)", t.elapsed().as_secs_f64()));
+    Ok(Some(dir.join("shaders")))
+}
+/// The translated shaders as a layer's files: `shaders/` in the folder of the app's exe, where the GPU back end looks
+fn shader_tree(dir: &Path, folder: &str) -> R<Tree> {
+    let (mut fs, mut ds) = (Vec::new(), Vec::new());
+    if dir.is_dir() { walk(dir, "", &mut fs, &mut ds)?; }
+    let mut tree = Tree::default();
+    let at = |rel: &str| if folder.is_empty() { format!("shaders/{rel}") } else { format!("{folder}/shaders/{rel}") };
+    tree.dir(&at("").trim_end_matches('/').to_string());
+    for (rel, h) in fs { tree.file(&at(&rel), io(std::fs::read(&h), &h)?); }
+    Ok(tree)
+}
+
 /// [warmup]: the image run once in Node (SW_HLSL_CAPTURE: D3DCompile logs each source it has no shader for and
 /// answers with a placeholder; SW_EXIT_FRAMES: the run ends after that many presents), the logged sources compiled
 /// by tools/hlsl-prep.mjs (dxc, then tools/shader-prep.mjs: dxil2spv and naga) into <cache>/shaders/<key>, once per
-/// image and session; returned as a layer: the files under the app's folder, `shaders/`
+/// image and session; returned as a layer: the files under the folder of the app's exe, `shaders/`
 fn shaders_layer(root: &Path, r: &Recipe, sh: &recipe::Shaders, image: &Path, image_digest: &str, app_guest: &str, cache: &Path) -> R<Tree> {
     let session = sh.session.as_ref().map(|s| r.dir.join(s));
     let mut key = format!("image {image_digest}\nframes {}\n", sh.frames);
@@ -1123,17 +1304,21 @@ mod tests {
     use super::unzip;
     // a zip of (name, data, deflate?) built here: local headers, the central directory, its end record
     fn zip(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
+        zip_timed(&entries.iter().map(|&(n, d, z)| (n, d, z, 0u16, 0u16, Vec::new())).collect::<Vec<_>>())
+    }
+    // with each entry's DOS time and date, and its central record's extra fields
+    fn zip_timed(entries: &[(&str, &[u8], bool, u16, u16, Vec<u8>)]) -> Vec<u8> {
         let (mut out, mut dir) = (Vec::new(), Vec::new());
-        for (name, data, deflate) in entries {
+        for (name, data, deflate, time, date, extra) in entries {
             let body = if *deflate { miniz_oxide::deflate::compress_to_vec(data, 6) } else { data.to_vec() };
             let at = out.len() as u32;
             let h = |sig: u32, central: bool| { let mut v = sig.to_le_bytes().to_vec();
                 if central { v.extend(20u16.to_le_bytes()); }
                 v.extend(20u16.to_le_bytes()); v.extend(0u16.to_le_bytes()); v.extend((if *deflate { 8u16 } else { 0 }).to_le_bytes());
-                v.extend([0u8; 8]); v.extend((body.len() as u32).to_le_bytes()); v.extend((data.len() as u32).to_le_bytes());
-                v.extend((name.len() as u16).to_le_bytes()); v.extend(0u16.to_le_bytes());
+                v.extend(time.to_le_bytes()); v.extend(date.to_le_bytes()); v.extend([0u8; 4]); v.extend((body.len() as u32).to_le_bytes()); v.extend((data.len() as u32).to_le_bytes());
+                v.extend((name.len() as u16).to_le_bytes()); v.extend((if central { extra.len() as u16 } else { 0 }).to_le_bytes());
                 if central { v.extend([0u8; 10]); v.extend(at.to_le_bytes()); }
-                v.extend(name.as_bytes()); v };
+                v.extend(name.as_bytes()); if central { v.extend(extra); } v };
             out.extend(h(0x04034b50, false)); out.extend(&body);
             dir.extend(h(0x02014b50, true));
         }
@@ -1149,17 +1334,53 @@ mod tests {
         let d = tmp("zip");
         let text = b"maze maze maze maze maze maze".repeat(20);
         std::fs::write(d.join("a.zip"), zip(&[("Game/", b"", false), ("Game/Game.exe", b"MZ", false), ("Game/Assets/map.txt", &text, true), ("other.txt", b"x", false)])).unwrap();
-        unzip(&d.join("a.zip"), Some("Game"), &d.join("app")).unwrap();
+        unzip(&d.join("a.zip"), Some("Game"), &[], &d.join("app")).unwrap();
         assert_eq!(std::fs::read(d.join("app/Game.exe")).unwrap(), b"MZ");
         assert_eq!(std::fs::read(d.join("app/Assets/map.txt")).unwrap(), text);
         assert!(!d.join("app/other.txt").exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]
+    fn zip_times_into_the_tar() {
+        let d = tmp("ziptime");
+        // 2026-01-02 03:04:05.5 UTC as the NTFS field's FILETIME (its DOS time says otherwise: the field wins), and
+        // 2025-06-15 12:34:56 as a DOS time only
+        let mut ntfs = vec![0x0a, 0, 32, 0, 0, 0, 0, 0, 1, 0, 24, 0];
+        for _ in 0..3 { ntfs.extend(134117966455000000u64.to_le_bytes()); }
+        std::fs::write(d.join("a.zip"), zip_timed(&[("ntfs.txt", b"n", false, 0, 0x21, ntfs), ("dos.txt", b"d", false, (12 << 11) | (34 << 5) | 28, ((2025 - 1980) << 9) | (6 << 5) | 15, Vec::new()),
+            ("none.txt", b"0", false, 0, 0, Vec::new())])).unwrap();
+        let times: std::collections::BTreeMap<_, _> = unzip(&d.join("a.zip"), None, &[], &d.join("app")).unwrap().into_iter().collect();
+        assert_eq!((times["ntfs.txt"], times["dos.txt"], times["none.txt"]), (1767323045, 1749990896, 0));
+        let mut t = crate::oci::Tree::default();
+        for (n, s) in &times { t.file_time(n, b"x".to_vec(), false, *s); }
+        let before = t.digest();
+        let tar = t.tar();
+        let mtimes: Vec<u64> = crate::oci::tar_list(&tar).iter().map(|e| u64::from_str_radix(std::str::from_utf8(&tar[e.1 - 512 + 136..e.1 - 512 + 147]).unwrap(), 8).unwrap()).collect();
+        assert_eq!(mtimes, [1749990896, 0, 1767323045]);   // dos, none, ntfs: sorted by name
+        // the time is not in the tree digest
+        let mut u = crate::oci::Tree::default();
+        for n in times.keys() { u.file(n, b"x".to_vec()); }
+        assert_eq!(u.digest(), before);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn zip_only_some_files() {
+        let d = tmp("ziponly");
+        std::fs::write(d.join("a.zip"), zip(&[("R/Bin/game.exe", b"MZ", false), ("R/Bin/editor.dll", b"MZ", false), ("R/Data/Base/a.txt", b"a", false),
+            ("R/Data/Base/sub/b.txt", b"b", true), ("R/Data/Basement/c.txt", b"c", false), ("R/Code/x.cpp", b"x", false)])).unwrap();
+        let only = ["Bin/game.exe".to_string(), "Data/Base".to_string()];
+        unzip(&d.join("a.zip"), Some("R"), &only, &d.join("app")).unwrap();
+        assert!(d.join("app/Bin/game.exe").exists() && d.join("app/Data/Base/sub/b.txt").exists());
+        assert!(!d.join("app/Bin/editor.dll").exists() && !d.join("app/Data/Basement").exists() && !d.join("app/Code").exists());
+        let missing = unzip(&d.join("a.zip"), Some("R"), &["Data/Nope".to_string()], &d.join("app2")).unwrap_err();
+        assert!(missing.contains("Data/Nope is not in the archive"), "{missing}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
     fn zip_refuses_leaving_the_folder() {
         let d = tmp("zipslip");
         std::fs::write(d.join("b.zip"), zip(&[("../evil.txt", b"x", false)])).unwrap();
-        assert!(unzip(&d.join("b.zip"), None, &d.join("app")).unwrap_err().contains("leaves the folder"));
+        assert!(unzip(&d.join("b.zip"), None, &[], &d.join("app")).unwrap_err().contains("leaves the folder"));
         assert!(!d.join("evil.txt").exists());
         std::fs::remove_dir_all(&d).unwrap();
     }

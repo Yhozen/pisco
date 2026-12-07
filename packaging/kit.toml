@@ -13,7 +13,8 @@ files = [
   "tools/stdcall-sizes.sh",    # a build: what a 32-bit import removes from the stack (with apis/i686, below)
   "tools/recipe-gen.py",       # a build: the recipe's CPU and quirks, as C
   "tools/hlsl-prep.mjs",       # a build with [warmup]: the shaders an app compiles
-  "tools/shader-prep.mjs",
+  "tools/shader-prep.mjs",      # with [warmup] and [shaders]: shader bytecode to WGSL
+  "tools/dxbc-wgsl/dxbc2wgsl.mjs",
   "tools/run-chrome.mjs",      # pisco run --chrome
   "tools/serve.mjs",
   "packaging/registry.toml",   # where the official images and recipes are

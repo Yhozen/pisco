@@ -27,6 +27,7 @@ installed on this computer, so that the store's pages and the player are of one 
 | `/play/<version>/` | the player of this `pisco`'s version ([player.md](../player.md)): `?app=<app>` runs an installed app; another version is `404` |
 | `/images/<app>/<version>/index.json`, `drive.json`, `blobs/sha256/<d>` | an installed app's image (its manifest, config and modules; its files are in `drive.json`) |
 | `/files/sha256/<hex>` | a file of an installed app's drive, by the sha256 of its bytes |
+| `/net/tcp`, `/net/lookup` | the network of a page's machine: a TCP connection over a WebSocket, a name's addresses ([player.md](../player.md#the-network)); only from a page of this origin |
 
 `drive.json` and the files are made from the image's layers when first asked for, the same bytes as
 `tools/web-export.mjs` writes. Blobs and files are `Cache-Control: public, max-age=31536000, immutable` and answer
@@ -71,6 +72,7 @@ the status. A path or field may be added in version 1; none is removed or change
 | `DELETE /v1/apps/<name>` | yes | the app removed, and the blobs no other app names; its saves are kept. `409` while it is being installed |
 | `GET /v1/space` | no | what PISCO keeps on this computer, in bytes: `apps`, `compiler` (the toolchain `pisco` fetched), `cache` (the build's), `inputs` (the files installs were given or fetched), `saves`, and `home`, the one folder all of it is in |
 | `GET /v1/catalogue` | no | the catalogue's `index.json`, as `pisco search` reads it (read again at most once a minute); `502` when it cannot be read |
+| `GET /v1/steam` | no | `{ libraries, apps }`: Steam's libraries on this computer (their folders), and each app whose input Steam ships ([`[input.steam]`](recipe.md#steam): this checkout's recipes, else the catalogue's), `{ app, input, steam, depot, found, install, depot_line }`: `found` is where Steam has it (`path`, `library`, `how`: `installed` or `depot`, `build`, `manifest`, `complete`, `same_manifest`: whether that manifest is the recipe's, null when either is not known) or null; `install` is the `steam://` link that installs the app, `depot_line` the console's line that downloads its depot (or null). `POST /v1/install` with the app's name then finds the input there. `502` when the catalogue cannot be read |
 | `POST /v1/install` | yes | an install, queued: the body is `{ "app": "<name>", "inputs": { "<id>": "<path>" }, "fetch": true }` or `{ "file": "<path>" }`; the answer is its events as a stream (below), or with `?stream=0` the job (`202`) |
 | `PUT /v1/inputs` | yes | the body is a file's bytes (a file dropped on the page), kept in the store's inputs by its sha256 if a recipe PISCO knows names it; answers `{ sha256, size, kept, apps: [{ app, input }] }`. A file no recipe names is not kept |
 | `GET /v1/jobs` | no | `{ jobs: [...] }`: every install since the server started, each `{ id, app, state, events, seconds }` |

@@ -55,6 +55,35 @@ void pisco_host_log(int32_t priority, const char* tag, const char* msg);
 /* Monotonic time in nanoseconds. */
 int64_t pisco_host_time_ns(void);
 
+/*
+ * Video, decoded by the host (MediaCodec's decoders, pisco.android.Media): a decoder of mime ("video/avc",
+ * "video/hevc") whose frames come out at width x height. Returns its id, or -1 if the host decodes nothing.
+ */
+int32_t pisco_host_video_open(const char* mime, int32_t width, int32_t height);
+/* An access unit (Annex B, the codec's configuration first), and its presentation time in microseconds. */
+void pisco_host_video_queue(int32_t id, const void* data, int32_t len, int64_t pts_us);
+/* The decoded frame to show at pts_us (the latest at or before it) as RGBA into rgba: 1, or 0 if none yet. */
+int32_t pisco_host_video_frame(int32_t id, int64_t pts_us, void* rgba);
+/* Drops what was queued (a seek); closes the decoder. */
+void pisco_host_video_flush(int32_t id);
+void pisco_host_video_close(int32_t id);
+
+/*
+ * Audio, decoded by the host: an AAC decoder for a stream of `rate` and `channels`, csd its AudioSpecificConfig.
+ * Returns its id, or -1 if the host decodes none (then MediaCodec gives silence of the right length).
+ */
+int32_t pisco_host_adec_open(int32_t rate, int32_t channels, const void* csd, int32_t csd_len);
+/* An AAC frame (raw) and its presentation time in microseconds. */
+void pisco_host_adec_queue(int32_t id, const void* data, int32_t len, int64_t pts_us);
+/* Up to cap bytes of the 16-bit PCM decoded so far, whole frames: the bytes written, 0 if none yet. */
+int32_t pisco_host_adec_pcm(int32_t id, void* dst, int32_t cap);
+void pisco_host_adec_flush(int32_t id);
+void pisco_host_adec_close(int32_t id);
+/* The video the host decodes: 1 H.264, 2 HEVC. */
+int32_t pisco_host_video_codecs(void);
+/* What an AudioTrack plays: PCM of `encoding` (Android's: 2 16-bit, 4 float) at rate and channels, to the speakers. */
+void pisco_host_sound(const void* pcm, int32_t bytes, int32_t rate, int32_t channels, int32_t encoding);
+
 #ifdef __cplusplus
 }
 #endif

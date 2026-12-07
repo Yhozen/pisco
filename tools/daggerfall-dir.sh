@@ -7,7 +7,7 @@
 # Then: tools/build-app.sh <out folder>/FALL.EXE out/daggerfall and
 #   node web/run-node.mjs out/daggerfall/app.wasm <out folder>/FALL.EXE z.cfg
 set -euo pipefail
-src=${1:?Steam DAGGER folder, e.g. ".../The Elder Scrolls II Daggerfall/DF/DAGGER"}; out=${2:?out folder}
+src=${1:?Steam DAGGER folder, e.g. ".../The Elder Scrolls Daggerfall/DF/DAGGER"}; out=${2:?out folder}
 [ -f "$src/FALL.EXE" ] || { echo "no FALL.EXE in $src" >&2; exit 1; }
 mkdir -p "$out"
 [ ! "$src" -ef "$out" ] || { echo "the run directory must be separate from the Steam folder" >&2; exit 1; }

@@ -218,3 +218,18 @@ int64_t pisco_host_time_ns(void) {
   clock_gettime(CLOCK_MONOTONIC, &t);
   return (int64_t)t.tv_sec * 1000000000LL + t.tv_nsec;
 }
+
+/* (no video decoding natively: the oracle stops where a video would play) */
+int32_t pisco_host_video_open(const char* mime, int32_t width, int32_t height) { (void)mime; (void)width; (void)height; return -1; }
+void pisco_host_video_queue(int32_t id, const void* data, int32_t len, int64_t pts_us) { (void)id; (void)data; (void)len; (void)pts_us; }
+int32_t pisco_host_video_frame(int32_t id, int64_t pts_us, void* rgba) { (void)id; (void)pts_us; (void)rgba; return 0; }
+void pisco_host_video_flush(int32_t id) { (void)id; }
+void pisco_host_video_close(int32_t id) { (void)id; }
+/* (nor audio: MediaCodec gives silence, and nothing is played) */
+int32_t pisco_host_adec_open(int32_t rate, int32_t channels, const void* csd, int32_t csd_len) { (void)rate; (void)channels; (void)csd; (void)csd_len; return -1; }
+void pisco_host_adec_queue(int32_t id, const void* data, int32_t len, int64_t pts_us) { (void)id; (void)data; (void)len; (void)pts_us; }
+int32_t pisco_host_adec_pcm(int32_t id, void* dst, int32_t cap) { (void)id; (void)dst; (void)cap; return 0; }
+void pisco_host_adec_flush(int32_t id) { (void)id; }
+void pisco_host_adec_close(int32_t id) { (void)id; }
+int32_t pisco_host_video_codecs(void) { return 3; }   /* (offered, as before; nothing decodes them here) */
+void pisco_host_sound(const void* pcm, int32_t bytes, int32_t rate, int32_t channels, int32_t encoding) { (void)pcm; (void)bytes; (void)rate; (void)channels; (void)encoding; }

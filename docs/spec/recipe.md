@@ -84,6 +84,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `input.url` | string, or list of strings | no | a file input pinned by `sha256`: where a builder may fetch it (`https://`, or `http://`), tried in order ([below](#inputs)) |
 | `input.size` | integer | no | a file input pinned by `sha256`: its size in bytes, as its publisher's server says it |
 | `input.where` | string | no | for a person: where the input comes from |
+| `input.steam` | table | no | the Steam app that ships the input, where a builder may find it on the person's computer ([below](#steam)) |
 | `extract.kind` | string | yes | what the step does: one of the [extract kinds](#extract-kinds) |
 | `extract.input` | string | some kinds | the input it reads, by `id` |
 | `extract.app` | string | no | where the installer's `{app}` goes (default: the folder of `run.exe`) |
@@ -91,7 +92,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `extract.root` | string | no | `zip`: only the files under this folder of the archive, without it |
 | `extract.groups` | table of strings | `installshield` | where each file group goes, below `{app}` (`''` the folder itself, `'-'` not installed) |
 | `extract.from` | string | `cab` | the cabinet, a file an earlier step placed |
-| `extract.files` | list of strings | `cab` | the files taken out of it |
+| `extract.files` | list of strings | `cab`; no for `zip` | `cab`: the files taken out of it. `zip`: only these files and folders of the archive (paths below `root`, `/` between names; a folder takes everything below it), each where the archive has it; one that is not in the archive is an error |
 | `extract.to` | string | `cab`, `copy` | the folder the files go to |
 | `run.exe` | string | windows, linux | the program the app starts with |
 | `run.display` | string | no | windows: the screen's size, `<width>x<height>` |
@@ -110,6 +111,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `code.load` | list of strings | no | DLLs the app loads itself (LoadLibrary), from its folder or below it |
 | `warmup.frames` | integer | `warmup` | the app is run until it has shown this many frames; what it compiles (shaders) may be kept |
 | `warmup.session` | string | no | the session it is run with (a file of the recipe) |
+| `shaders.translate` | list of strings | `shaders` | places on the drive (`'C:\...'`) of the app's own shader bytecode: a file, or every file below a folder; [translated](#shaders) when the image is built |
 | `hints` | table | no | `[hints.<builder>]`: one builder's own options; others ignore them |
 <!-- /keys -->
 
@@ -123,6 +125,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `programs` | list of strings | microvm: programs lifted ahead of time and linked with the kernel |
 | `modules` | list of strings | microvm: programs lifted ahead of time, each into a module of its own (kept apart for its licence) |
 | `lifted` | string | microvm: a folder of programs already lifted into modules of their own (`<sha256>-<tools>.wasm`, a run's lift cache): a layer each |
+| `width` | string | windows-x64: the module's memory, `wasm32` (the default: at most 4 GiB) or `wasm64` (Memory64: up to 16 GiB, for an app that needs more; Chrome and Firefox, not Safari). The config then says `guest.memory64` ([image.md](image.md#the-config)) |
 <!-- /hints.pisco -->
 
 ## Inputs
@@ -159,8 +162,45 @@ A builder that fetches an input:
 How the builder finds an input is otherwise not the recipe's business. `pisco` looks for it where the command line
 says (`pisco build <recipe> --input <id>=<path>`; `--source <path>` names the input the first step reads; `--with
 <ID>=<folder>` and the environment variable `<ID>`, upper-case, name a folder input), then for `file` beside the
-recipe, then in the store's inputs by its sha256 (`pisco install` keeps each pinned file input there), then at its
-`url`s.
+recipe, then in the store's inputs by its sha256 (`pisco install` keeps each pinned file input there), then in the
+person's Steam libraries ([`steam`](#steam)), then at its `url`s.
+
+### Steam
+
+An input a Steam app ships may say which, in `[input.steam]` (in TOML, `steam = { app = 1812390, path = "DF/DAGGER" }`
+on the input). It is where a person who has the app finds the input, as `url` is where anyone may fetch one: a
+builder may look for it in the person's Steam libraries, and what it finds there is checked as any input is (a
+pinned input by its sha256). It is not a download: a builder must not fetch an app from Steam itself, nor read the
+person's Steam login.
+
+<!-- steam -->
+| Key | Type | Required | Means |
+|---|---|---|---|
+| `app` | integer | yes | the app's id on Steam: the number of its store page, `https://store.steampowered.com/app/<app>/` |
+| `depot` | integer | no | the depot that holds the input, for a person whose Steam does not install the app (below) |
+| `manifest` | string | no | that depot's manifest the recipe was checked with: its id, digits in a string (it does not fit TOML's integers). Needs `depot` |
+| `path` | string | no | the input below the app's folder, names with `/` between them (found without regard to case); without it, the folder itself |
+<!-- /steam -->
+
+Where a builder looks, as Steam lays its files out:
+
+- **The libraries.** Steam's folder (on Linux `~/.local/share/Steam`, or Flatpak's and Snap's; on a Mac
+  `~/Library/Application Support/Steam`) is a library, and its `steamapps/libraryfolders.vdf` names the others.
+  Each library's `steamapps/appmanifest_<app>.acf` says the app's folder (`installdir`, below `steamapps/common/`),
+  its build (`buildid`), whether Steam has all of it (`StateFlags` has 4) and each installed depot's manifest.
+- **A downloaded depot.** Steam does not install a Windows game on a Mac, nor on Linux without Steam Play. A person
+  who owns it can still download it with Steam's console (`steam://open/console`):
+  `download_depot <app> <depot> [<manifest>]`, which writes `app_<app>/depot_<depot>/` below Steam's folder
+  (`steamapps/content/` on Windows; `ubuntu12_32/steamapps/content/` on Linux;
+  `Steam.AppBundle/Steam/Contents/MacOS/steamapps/content/` on a Mac). With `manifest` that is the version the recipe
+  was checked with, which an installed app need not be.
+
+`pisco` takes an app Steam has all of, then a downloaded depot, then an app Steam is still installing (and says so).
+It says when the installed depot's manifest is not the recipe's. `PISCO_STEAM` (folders, `:` between them) names
+Steam's folders in place of those places. `pisco steam` lists the libraries it found and the apps of the recipes it
+knows that Steam has there; the local server says the same (`GET /v1/steam`, [local.md](local.md)).
+
+A builder that does not know Steam ignores `[input.steam]`: the person gives the input as any other.
 
 ## Extract steps
 
@@ -173,7 +213,7 @@ steps placed. What the steps place, with `[files]` after them, is the app's file
 | Kind | Reads | Places |
 |---|---|---|
 | `innosetup` | an Inno Setup installer | its files as innoextract 1.9 gives them with `--extract`: every file the installer carries data for, of every language and component, but its temporary ones (`deleteafterinstall`), and the folders of its `[Dirs]`; `{app}` at `app`, its other folders where `map` says. Every folder it has must be placed |
-| `zip` | a zip archive (stored or deflated) | its files at `app` (with `root`: those under that folder). A name that leaves the folder is refused |
+| `zip` | a zip archive (stored or deflated) | its files at `app` (with `root`: those under that folder; with `files`: only those), each with its time ([image.md](image.md#files)). A name that leaves the folder is refused |
 | `wise` | a Wise installer, or a zip holding one `.exe` that is one | its files under `%MAINDIR%`, at `app` |
 | `installshield` | the InstallShield 5 or 6 setup a `wise` step just unpacked (`data1.hdr`, `data<N>.cab`) | instead of those files, its file groups, each where `groups` says. Every group must be placed |
 | `file` | a file | the file, as `run.exe` (or `run.kernel`) |
@@ -252,3 +292,25 @@ files = 572
 `pisco` compiles the HLSL a Direct3D app compiles at run time (D3DCompile) into WGSL. The result is a layer of its
 own (`shaders`), never part of the tree digest. A builder may skip the warm-up; the app must then work without it
 (more slowly the first time, or not at all on a host that cannot compile shaders).
+
+## Shaders
+
+`[shaders] translate` names the shader bytecode an app ships among its own files (an engine's shader cache), by
+its place on the drive as the extract steps left it:
+
+```toml
+[shaders]
+translate = ['C:\ezEngine\Output\ShaderCache\DX11_SM50']   # every file below the folder
+```
+
+A builder finds every Direct3D shader container in those files (DXBC of shader models 4.0 to 5.0, and DXIL) and
+translates each one to WGSL for the GPU back end: `<digest>.wgsl` and `<digest>.json`, named by the container's own
+digest (its bytes 4 to 20, in hex), in `shaders/` in the folder of the app's exe. They are a layer of their own,
+`shaders`, with what the [warm-up](#warm-up) compiled, never part of the tree digest. A place that holds none of the
+app's files is an error; a container of a stage WebGPU does not have (a geometry, hull or domain shader) is left out.
+`pisco` translates with `tools/shader-prep.mjs` (docs/ezengine.md#the-shaders-sh), and keeps the result by the
+files' sha256 and the tools'.
+
+A shader with no translation in the image (one the app compiles at run time) is not an error. A host translates a
+DXBC one itself, from the bytes the pipeline state record carries ([host.md](host.md#rings)); the result must be what
+the builder would have written. A DXIL one without a translation draws nothing.

@@ -66,7 +66,7 @@ ffmpeg -f rawvideo -pix_fmt rgba -s 1920x1080 -r 60 -i frames.rgba -i audio.wav 
 - **VEX** (`crates/lifter/src/avx.rs`, `rt/avx.h`): AVX, AVX2, FMA3 and BMI1/2 — the demo has about 4,700 such
   instructions. A ymm register is its xmm register (the low half) and `c->yh[n]` (the high half); a VEX instruction
   that writes an xmm register clears the high half. In-lane operations run the 128-bit helper on each half.
-  `tests/avx.sh` checks 120 results of a Zen 2 build (`fixtures/avx`) against what the CPU printed. A fused
+  `tests/avx.sh` checks 166 results of a Zen 2 build (`fixtures/avx`) against what the CPU printed. A fused
   multiply-add is a multiply then an add by default (the last bit can differ); `OPT='-O2 -DPISCO_FMA_EXACT=1'`
   makes float ones exact but for rare double rounding, about a third slower in the demo. The virtual CPU's CPUID is
   unchanged (it reports no AVX, LZCNT or BMI1: lzcnt and tzcnt stay bsr and bsf); a PS5 app does not ask.
@@ -74,7 +74,10 @@ ffmpeg -f rawvideo -pix_fmt rgba -s 1920x1080 -r 60 -i frames.rgba -i audio.wav 
   PS5's loader passes them. libkernel's direct memory is guest memory; `scePthreadCreate` makes a runtime thread
   with its own Cpu and stack; `sysctlbyname` describes the virtual machine (`hw.model` "PISCO WEBASSEMBLY - LIFTED
   X86-64"). libSceVideoOut: the registered frame buffers are linear RGBA8, and a flip sends the buffer to the GPU
-  back end as a texture and presents it. libScePad reads the page's input block (keys and the first gamepad).
+  back end as a texture and presents it. `sceVideoOutWaitVblank` waits for the next vertical blank of a 60 Hz
+  clock, as the console does: a frame that took 10 ms is shown at 60 a second, one that took 20 ms at 30.
+  `scePthreadYield` is the host's shortest sleep, since neither Node nor a browser has a yield (see
+  [Speed](#speed)). libScePad reads the page's input block (keys and the first gamepad).
   libSceAudioOut's ports are sources of the mixer, which the page plays through an AudioWorklet.
 - **Headless Chrome**: `tools/run-chrome.mjs` now passes `--use-vulkan=swiftshader`. Without it, this machine's
   Chrome 156 could not create the canvas's swap chain texture at 1920x1080, and the WebGPU device was lost on the
@@ -88,10 +91,54 @@ ffmpeg -f rawvideo -pix_fmt rgba -s 1920x1080 -r 60 -i frames.rgba -i audio.wav 
 | Pictures | the three scenes, read back from WebGPU, match the project's own screenshots |
 | Input | the keyboard switches scenes and moves the camera (Chrome, `KEYS=`) |
 | Sound | the music plays (a capture's audio is not silent: mean -14 dB) |
-| Speed | about 20–35 frames a second in Node on 8 cores at 480x270 (the demo lowers its resolution to keep up); 60 on a PS5 |
+| Speed | 51–54 frames a second in Node on two cores, at the resolution the demo picks to keep its 13 ms budget (see [Speed](#speed)); 60 on a PS5 |
 
 Not done: only the system functions this demo calls (38 NIDs) are there, and an import without a name traps
 when called; no GPU (AGC) app runs — this one draws on the CPU; `kern.proc.pathname` is not answered (the demo prints `path=-`).
+
+## Speed
+
+Measured in Node 24 on this machine: a 2.9 GHz Xeon virtual machine with four logical CPUs and two cores of work
+(two threads of arithmetic run as fast as four or eight), for the demo's ten rendering threads and its music thread.
+"Before" is main at 8765e7d, with its own loop counting in the lifter ([speed.md](speed.md)); "now" adds the two
+changes below. Dynamic resolution is 100 s of a run as a page starts it.
+
+| | Before | Now |
+|---|---|---|
+| Metal Blobs, dynamic resolution | 12.2 fps at 160x90 | 51.0 fps at 167x94 |
+| Neon Tunnel, dynamic resolution | 13.9 fps at 161x90 | 54.0 fps at 391x220 |
+| Prism Observatory, dynamic resolution | 14.7 fps at 163x91 | 53.3 fps at 448x252 |
+| The smoke test's 180 frames (fixed 480x270), whole run | 22.8 s | 7.9 s |
+| The same, unpaced on the virtual clock (`SW_CLOCK`): ms a frame per scene | 128, 60, 60 | 81, 23, 21 |
+
+160x90 is the lowest resolution the demo goes to. The same build varies by about a tenth in resolution from one
+run to the next.
+
+What changed:
+
+- **`sceVideoOutWaitVblank` waited a whole 16.7 ms after the frame's work**, whatever the work had taken: 10 ms of
+  work made a 26.7 ms frame. It now waits for the next vertical blank of a 60 Hz clock, as the console does.
+- **A yield did nothing.** WASI's `sched_yield` returns at once in Node and in a browser, and the demo's threads wait
+  for each other in loops of yields: nine workers for the next job, the main thread for their last rows. With fewer
+  free cores than threads, the waiting loops took the processors the working threads needed (a profile of the run
+  before: over half of every worker's time in its waiting loop). `scePthreadYield` is now the host's shortest sleep
+  (50 µs asked for, about 0.1 ms in Node on Linux; a worker picks a job up that much later at worst).
+
+Why not 60 here:
+
+- **This machine pauses threads.** Two threads of plain native arithmetic run without a pause; ten (or three, at
+  full load) are each stopped for 20 to 70 ms at times. The demo sizes its resolution to 13 ms of the 16.7 ms frame,
+  and a pause in a frame misses the blank: about one frame in nine. Letting only two of the app's threads run at a
+  time (a queue in the runtime) gave Neon Tunnel and Prism Observatory 57 fps at a lower resolution and Metal Blobs
+  36, since without the pauses this machine does less work: not kept.
+- **Metal Blobs needs the two cores whole at its lowest resolution.** The demo's own source compiled straight to
+  WebAssembly takes 33 ms of one core a frame at 160x90, 15 of them the 1920x1080 upscale, which costs the same at
+  any resolution. On one core at 480x270 the lifted demo takes 147, 37 and 34 ms a frame (with its threads, overlay
+  and flip) where that build takes 177, 25 and 23 (render and upscale only).
+- **Tried, no difference:** a flip that sends the frame buffer where it is instead of copying its 8.3 MB into the
+  GPU ring (1.6 ms); a yield that sleeps longer the longer a thread waits.
+- **A host with a coarse timer.** The yield was measured on Linux only. Where the host's shortest sleep is a
+  millisecond or more (Windows, by default), a yield that sleeps may cost more than it saves.
 
 ## Licensing
 

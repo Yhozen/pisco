@@ -1,0 +1,73 @@
+CoInitializeEx: 0x00000000
+CoCreateInstance MMDeviceEnumerator: 0x00000000
+EnumAudioEndpoints: 0x00000000
+GetCount: 0x00000000
+render endpoints: at least one
+GetDefaultAudioEndpoint: 0x00000000
+GetState: 0x00000000
+state: 1
+GetId: 0x00000000
+id: a string
+Item 0: 0x00000000
+QueryInterface IMMEndpoint: 0x00000000
+GetDataFlow: 0x00000000
+data flow: 0
+OpenPropertyStore: 0x00000000
+GetValue FriendlyName: 0x00000000
+friendly name: type 31, a string
+Activate IAudioClient: 0x00000000
+GetMixFormat: 0x00000000
+mix format: tag 0xfffe, 2 channels, 48000 Hz, 32 bits, block 8, 384000 bytes/s, extra 22, valid bits 32, mask 0x3, float
+GetDevicePeriod: 0x00000000
+period: default 100000, minimum 26666 (100 ns)
+polling: Activate IAudioClient: 0x00000000
+polling: GetBufferSize before Initialize: 0x88890001
+polling: GetMixFormat: 0x00000000
+polling: Initialize: 0x00000000
+polling: Initialize again: 0x88890002
+polling: GetBufferSize: 0x00000000
+polling: buffer 4800 frames
+polling: GetStreamLatency: 0x00000000
+polling: GetCurrentPadding: 0x00000000
+polling: padding 0 before Start
+polling: GetService IAudioRenderClient: 0x00000000
+polling: GetService IAudioClock: 0x00000000
+polling: GetService ISimpleAudioVolume: 0x00000000
+polling: GetMasterVolume: 0x00000000
+polling: volume 1.000
+polling: GetFrequency: 0x00000000
+polling: clock 384000 a second
+polling: GetBuffer of more than the buffer: 0x88890006
+polling: GetBuffer (the whole buffer): 0x00000000
+polling: ReleaseBuffer: 0x00000000
+polling: Start: 0x00000000
+polling: Start again: 0x88890005
+polling: 48000 frames written, the padding drained
+polling: GetPosition: 0x00000000
+polling: position is the frames written
+polling: Stop: 0x00000000
+polling: Stop again: 0x00000001
+polling: Reset: 0x00000000
+polling: GetPosition after Reset: 0x00000000
+polling: position 0 after Reset
+event: Activate IAudioClient: 0x00000000
+event: format: tag 0x0001, 2 channels, 44100 Hz, 16 bits, block 4, 176400 bytes/s, extra 0
+event: IsFormatSupported: 0x00000001, a closest format
+event: SetEventHandle before Initialize: 0x80070057
+event: Initialize: 0x00000000
+event: GetBufferSize: 0x00000000
+event: buffer 1323 frames
+event: Start without an event: 0x88890014
+event: SetEventHandle: 0x00000000
+event: GetService IAudioRenderClient: 0x00000000
+event: GetService IAudioClock: 0x00000000
+event: GetFrequency: 0x00000000
+event: clock 176400 a second
+event: GetBuffer (the whole buffer): 0x00000000
+event: ReleaseBuffer: 0x00000000
+event: Start: 0x00000000
+event: 44100 frames written, 0 waits timed out, the padding drained
+event: GetPosition: 0x00000000
+event: position is the frames written
+event: Stop: 0x00000000
+done

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// fixtures/sse41: the SSE3, SSE4.1, SSE4.2 (crc32) and PCLMULQDQ instructions Android's x86-64 libraries use that the lifter took on for the Android
+// fixtures/sse41: the SSE3, SSSE3, SSE4.1, SSE4.2 (crc32) and PCLMULQDQ instructions Android's x86-64 libraries use that the lifter took on for the Android
 // runtime (docs/android.md), and movbe. Each result is printed; the lifted program must print what the CPU prints.
 #include <stdio.h>
 #include <string.h>
@@ -30,8 +30,20 @@ int main(void) {
   v2d r3 = c; __asm__("blendpd $2, %1, %0" : "+x"(r3) : "x"(e)); pd("blendpd", r3);
   v4i p = { -3, 7, 5, -9 }, q = { 4, 2, -6, 1 }; v4i r4 = p; __asm__("pmuldq %1, %0" : "+x"(r4) : "x"(q)); pq("pmuldq", r4);
   { v4i w = { 0x00090007, 0x00030005, 0x00030008, 0xffff0004 }, m; __asm__("phminposuw %1, %0" : "=x"(m) : "x"(w)); pq("phminposuw", m); }
+  // SSSE3's horizontal adds and subtracts, pmulhrsw and psign (swscale, Jolt and FFmpeg's avcodec use them)
+  { v4i x = { 0x7fff0001, (int32_t)0x80000003, 5, -7 }, y = { (int32_t)0x80008000, 0x00027ffe, 11, 0x12345678 }, r;
+    r = x; __asm__("phaddd %1, %0" : "+x"(r) : "x"(y)); pq("phaddd", r); r = x; __asm__("phsubd %1, %0" : "+x"(r) : "x"(y)); pq("phsubd", r);
+    r = x; __asm__("phaddw %1, %0" : "+x"(r) : "x"(y)); pq("phaddw", r); r = x; __asm__("phsubw %1, %0" : "+x"(r) : "x"(y)); pq("phsubw", r);
+    r = x; __asm__("phaddsw %1, %0" : "+x"(r) : "x"(y)); pq("phaddsw", r); r = x; __asm__("phsubsw %1, %0" : "+x"(r) : "m"(y)); pq("phsubsw", r);
+    r = x; __asm__("pmulhrsw %1, %0" : "+x"(r) : "x"(y)); pq("pmulhrsw", r); r = x; __asm__("psignb %1, %0" : "+x"(r) : "x"(y)); pq("psignb", r);
+    r = x; __asm__("psignw %1, %0" : "+x"(r) : "x"(y)); pq("psignw", r); r = y; __asm__("psignd %1, %0" : "+x"(r) : "x"(x)); pq("psignd", r); }
   int ex; __asm__("extractps $2, %1, %0" : "=r"(ex) : "x"(a)); printf("extractps %08x\n", ex);
   float em; __asm__("extractps $3, %1, %0" : "=m"(em) : "x"(a)); printf("extractps-m %g\n", em);
+  { v4i x = { 0x11112222, 0x33334444, 0x55556666, 0x77778888 }; uint16_t m16[2] = { 0, 0 }; uint8_t m8 = 0; uint32_t m32 = 0; uint64_t m64 = 0, ra;
+    // the memory forms of pextrw (SSE4.1), pextrb, pextrd and pextrq; rax must come through (Stockfish's NNUE stores two flags with pextrw)
+    __asm__("mov $0x0123456789abcdef, %%rax; pextrw $1, %5, %0; pextrw $6, %5, %1; pextrb $9, %5, %2; pextrd $3, %5, %3; pextrq $1, %5, %4; mov %%rax, %6"
+            : "=m"(m16[0]), "=m"(m16[1]), "=m"(m8), "=m"(m32), "=m"(m64), "+x"(x), "=r"(ra) : : "rax");
+    printf("pextr-m %04x %04x %02x %08x %016llx %016llx\n", m16[0], m16[1], m8, m32, (unsigned long long)m64, (unsigned long long)ra); }
   v4f r5 = a; __asm__("insertps $0x99, %1, %0" : "+x"(r5) : "x"(b)); pf("insertps", r5);
   float im = 99; v4f r6 = a; __asm__("insertps $0x20, %1, %0" : "+x"(r6) : "m"(im)); pf("insertps-m", r6);
   v4f r7 = a; __asm__("dpps $0xf1, %1, %0" : "+x"(r7) : "x"(b)); pf("dpps", r7);
@@ -55,5 +67,10 @@ int main(void) {
   __asm__("crc32b %1, %0" : "+r"(crc) : "m"(b8)); __asm__("crc32w %1, %0" : "+r"(crc) : "m"(b16)); __asm__("crc32l %1, %0" : "+r"(crc) : "r"(w));
   __asm__("crc32q %1, %0" : "+r"(crc64) : "r"(b64)); printf("crc32 %08x %016llx\n", crc, (unsigned long long)crc64);
   long z = 0, jr = 0; __asm__("mov %1, %%rcx; jrcxz 1f; mov $1, %0; jmp 2f; 1: mov $2, %0; 2:" : "=r"(jr) : "r"(z) : "rcx"); printf("jrcxz %ld\n", jr);
+  // 32-bit addressing (prefix 67h) in 64-bit code, as ART's string compare loads: the address is the low 32 bits of
+  // register plus displacement, whatever the register's upper half holds, the displacement negative
+  static unsigned char bytes[4] = { 0x11, 0x22, 0x33, 0x44 };
+  unsigned long r = (1ul << 32) | (unsigned)(unsigned long)(bytes + 2); unsigned a32;
+  __asm__("movzbl -1(%k1), %0" : "=r"(a32) : "r"(r)); printf("addr32 %02x\n", a32);
   return 0;
 }

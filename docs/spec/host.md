@@ -12,26 +12,44 @@ WASI functions below (`wasi_snapshot_preview1`) and the `host` functions below, 
 `rt_last_pc` and `__heap_base`. A program in a module of its own (a side module, `dylink.0`) imports the first
 module's functions, memory and table ([web/side.mjs](../../web/side.mjs)).
 
+A module built for wasm64 (a recipe's `[hints.pisco] width = "wasm64"`, or `tools/build-app.sh` with
+`WIDTH=wasm64`: a 64-bit Windows app on `windows-x64` only; [docs/memory.md](../memory.md)) imports a 64-bit
+`env.memory` instead (Memory64: shared, up to 16 GiB, the JS API's cap). Its image's config says so
+(`guest.memory64`, [image.md](image.md#the-config)), and the import's limits in the module say it too (their flag
+4): a host gives it a memory of that type, and refuses an image whose config and module disagree
+([web/memory64.mjs](../../web/memory64.mjs)). Its initial size is the module's: more than 4 GiB when the runtime's data
+and heap are above 4 GiB (pisco's high heap). In such a module every pointer and size the WASI functions and the
+`host` functions take is an i64 (a `uptr` too: an address in the module's memory, 32 bits in a wasm32 module),
+a WASI `iovec` is two u64s (address, length), `args_get`'s and `environ_get`'s arrays are of u64s, and a size a
+WASI function writes back (`args_sizes_get`, `fd_write`'s count, `poll_oneoff`'s) is a u64; `wasi_thread_start`
+takes its start argument as an i64. The other arguments are as listed below.
+
 ## `host` functions
 
-39 functions, by the runtime that imports them (a module imports only its base's).
+49 functions, by the runtime that imports them (a module imports only its base's).
 
 | Function | Signature (C) | Imported by | Means |
 |---|---|---|---|
+| `adec_close` | `void host_adec_close(u32 id)` | android-x64 |  |
+| `adec_flush` | `void host_adec_flush(u32 id)` | android-x64 |  |
+| `adec_open` | `u32 host_adec_open(u32 id, u32 rate, u32 channels, u32 csd, u32 csd_len, u32 ring)` | android-x64 | 1 when the host decodes |
+| `adec_queue` | `void host_adec_queue(u32 id, u32 data, u32 len, s64 pts)` | android-x64 |  |
 | `android_input_open` | `void host_android_input_open(u32 ring)` | android-x64, react-native | the host writes input events there |
-| `audio_dump` | `void host_audio_dump(const float *frames, u32 n)` | core | the frames the mixer mixed, for SW_AUDIO_WAV |
-| `audio_open` | `void host_audio_open(u32 ring)` | core | the host starts playing the mixer's ring (rt/mixer.h) |
+| `audio_dump` | `void host_audio_dump(const float *frames, u32 n)` | android-x64, core | the frames the mixer mixed, for SW_AUDIO_WAV |
+| `audio_open` | `void host_audio_open(u32 ring)` | android-x64, core | the host starts playing the mixer's ring (rt/mixer.h) |
 | `co_switch` | `void host_co_switch(int from, int to, int start, int dead)` | microvm-x64 | suspends `from` (or drops it: dead); resumes `to` or starts it |
 | `console_open` | `void host_console_open(u32 ring)` | microvm-x64 | the host writes the console's input there |
+| `disk_keep` | `void host_disk_keep(u64 offset, u64 src, u32 len)` | microvm-x64 | SW_DISK_KEEP=<file>: what the guest writes to the disk, written there by the host too (web/run-node.mjs), which reads the disk from there the next time: a machine whose disk keeps its writes from run to run |
 | `exec` | `s32 host_exec(const char *name, u32 len)` | linux-x64 | whether the file at a name is executable: 1, 0, or -1 when the host does not know (a Linux drive) |
 | `exit` | `void host_exit(u32 code)` | core | ---- the end of the process ---- |
 | `fault` | `void host_fault(u32 kind, u64 addr)` | core | the module stops: a fault of this kind (a table rt/rt.h has) at this address |
 | `frame_dump` | `void host_frame_dump(u32 pixels, u32 width, u32 height, u32 frame)` | android-x64, atari-2600, atari-800xl, dos, ps5, react-native | a presented frame, for SW_DUMP_RAW |
-| `gpu_open` | `void host_gpu_open(u32 ring)` | core | the GPU back end starts reading this ring (rt/d3d12_cmd.h) |
-| `input_open` | `void host_input_open(u32 block)` | gdk, ps5 | the host writes the first gamepad and the keys held into this block of 32 words: 0 a sequence, odd while the host writes, 1 the number of keys, 2..17 the keys (virtual key \| scan code << 8), 18 gamepad connected, 19 its buttons (GameInputGamepadButtons), 20..25 floats (left trigger, right trigger, left x, left y, right x, right y) |
+| `gpu_open` | `void host_gpu_open(uptr ring)` | core | the GPU back end starts reading this ring (rt/d3d12_cmd.h) |
+| `input_open` | `void host_input_open(uptr block)` | gdk, ps5 | the host writes the first gamepad and the keys held into this block of 32 words: 0 a sequence, odd while the host writes, 1 the number of keys, 2..17 the keys (virtual key \| scan code << 8), 18 gamepad connected, 19 its buttons (GameInputGamepadButtons), 20..25 floats (left trigger, right trigger, left x, left y, right x, right y) |
 | `link` | `s32 host_link(const char *name, u32 len, char *buf, u32 cap)` | linux-x64 | A Linux drive has symbolic links and executable bits (docs/spec/image.md#files): the target of the link at a name (its length; -1: not a link), and whether the file at a name is executable (1, 0; -1: the host does not know) |
 | `list` | `u32 host_list(const char *name, u32 len, char *buf, u32 cap)` | linux-x64, core | "name\n" lines, directories end in '/' |
 | `log` | `void host_log(const char *text, u32 len)` | core | a line for the host's log |
+| `mtime` | `s64 host_mtime(const char *name, u32 len)` | core | a file's time, seconds since 1970: 0 none (a folder, a file of no zip), -1 missing |
 | `net_open` | `void host_net_open(u32 ring)` | microvm-x64 | the host writes frames for the guest there |
 | `net_send` | `void host_net_send(u32 frame, u32 len)` | microvm-x64 | a frame the guest sends |
 | `now_us` | `double host_now_us(void)` | core | the host's clock, in microseconds |
@@ -47,7 +65,7 @@ module's functions, memory and table ([web/side.mjs](../../web/side.mjs)).
 | `proc_pid` | `u32 host_proc_pid(void)` | linux-x64 | ---- processes: each its own module instance and memory, the host's (start.c, process.c) ---- |
 | `proc_ppid` | `u32 host_proc_ppid(void)` | linux-x64 | the number of the process that started this one |
 | `proc_wait` | `s32 host_proc_wait(s32 pid, u32 nohang, u32 *code)` | linux-x64 | the child that ended (0: none yet with nohang; -ECHILD) |
-| `prof_fn` | `void host_prof_fn(const char *module, u32 len, u64 at)` | microvm-x64 | a training run's modules (PISCO_PROFILE, rt/cpu.h): a lifted function that ran, for the host to note (SW_PROFILE) |
+| `prof_fn` | `void host_prof_fn(const char *module, u32 len, u64 at)` | microvm-x64 | a training run's modules (PISCO_PROFILE, rt/cpu.h): a lifted function that ran, for the host to note (SW_PROFILE): its offset in its image (from where the module was lifted: an image is mapped elsewhere from run to run, and may have been lifted at more than one place) |
 | `program_image` | `int host_program_image(u32 image, u32 len, u32 fns, u32 n_fns)` | microvm-x64 | the machine met code no program it has holds: the program's image, read from memory, and its functions' addresses (u64s); the host may lift it into a module of its own and load it (web/lift.mjs); 1 when it did |
 | `read_file` | `u32 host_read_file(const char *name, u32 name_len, u64 offset, u64 len, u64 dst)` | core | from the app's folder |
 | `snapshot` | `s32 host_snapshot(u64 pc)` | microvm-x64 | the machine's memory, as it is now, kept by the host (the chunks rt_snapshot_plan says), to go on at pc (rt_restore); 1 when taken, 0 when the host keeps no state |
@@ -56,7 +74,11 @@ module's functions, memory and table ([web/side.mjs](../../web/side.mjs)).
 | `store_read` | `void host_store_read(u32 index, void *dst)` | core | the bytes of stored file `index` |
 | `store_remove` | `void host_store_remove(const char *name, u32 len)` | core | what the app wrote at a path is gone |
 | `store_save` | `void host_store_save(const char *name, u32 len, const void *data, u32 n)` | core | what the app wrote at a path: kept by the host, apart from the image |
-| `win32_input_open` | `void host_win32_input_open(u32 ring)` | core | from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel (a: 120 a notch, positive away from the user). Node has no page: its ring stays empty. |
+| `video_close` | `void host_video_close(u32 id)` | android-x64 |  |
+| `video_flush` | `void host_video_flush(u32 id)` | android-x64 |  |
+| `video_open` | `void host_video_open(u32 id, u32 mime, u32 mime_len, u32 width, u32 height, u32 ring)` | android-x64 | the host's decoders (web/run-node.mjs: ffmpeg): it writes each decoded frame into the decoder's ring |
+| `video_queue` | `void host_video_queue(u32 id, u32 data, u32 len, s64 pts)` | android-x64 |  |
+| `win32_input_open` | `void host_win32_input_open(uptr ring)` | core | from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel (a: 120 a notch, positive away from the user). Node has no page: its ring stays empty. |
 
 ## WASI functions
 
@@ -69,7 +91,14 @@ The GPU, sound and input go through rings in the module's memory, which a host r
 the GPU ring ([rt/gpu_ring.h](../../rt/gpu_ring.h), its records [rt/d3d12_cmd.h](../../rt/d3d12_cmd.h); the host's back
 end [web/gpu/](../../web/gpu/)), the mixer's ring ([rt/mixer.h](../../rt/mixer.h)) and the input block
 ([rt/input.h](../../rt/input.h)); a machine's console and network rings (`ConsoleRing`, `NetRing`:
-[rt/microvm-x64/machine.h](../../rt/microvm-x64/machine.h)). Their layouts are those headers' and are version 0 too.
+[rt/microvm-x64/machine.h](../../rt/microvm-x64/machine.h)). Their layouts are those headers' and are version 0 too. A guest address in a GPU record is two words, lo and hi; a host reads it as
+`GP()` does: in a 32-bit memory the low 32 bits, in a 64-bit one all of it (the high words were added after version 0's
+records, at their ends: a record without one has 0 there).
+
+A pipeline state record (`GPU_R_PSO`) carries each of its shaders' whole containers, at offsets in the record. A host
+finds a shader's WGSL in the image by the container's digest ([recipe.md](recipe.md#shaders)); when the image has none
+and the container is DXBC (an `SHDR` or `SHEX` part), the host translates it from those bytes, as `pisco` does when it
+builds (`web/gpu/dxbc2wgsl.js` in the page and in Node).
 
 ## `SW_*` variables
 
@@ -95,15 +124,18 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_D3D9_FRAMES` | debug | Direct3D 9's calls of every frame |
 | `SW_D3D9_SHADERS` | debug | each Direct3D 9 shader bytecode's length and hash |
 | `SW_D3D9_STATS` | debug | Direct3D 9's calls between checkpoints |
+| `SW_DATE` | run | the machine: `<seconds since 1970>`, the date its CMOS clock starts at (default 2005-01-01 12:00 UTC; with `SW_NET`, now) |
 | `SW_DEBUG_READ` | debug | Node: every file read that finds nothing or less than asked |
 | `SW_DISK` | run | the machine: a virtio disk, a file or `<n>M` of zeros |
+| `SW_DISK_KEEP` | run | the machine: `<file>`, the disk read from there and what the guest writes to it written there too (a copy of SW_DISK made the first time; Node) |
 | `SW_DOS_DRIVER_LOG` | debug | a DOS app: each call into the HMI music driver (not volume changes), its arguments and what it returned (rt/dos/blob.c) |
 | `SW_DUMP_RAW` | debug | Node: every presented frame as packed RGBA, to this file |
 | `SW_ENVIRON` | process | the environment of the program an execve starts, its values separated by 0x1e |
-| `SW_EXE` | config | a Linux app: the path of its program from the drive's root (`run.exe`), which says the root is the image's drive; then each execve's |
+| `SW_EXE` | config | a Linux app: the path of its program from the drive's root (`run.exe`), which says the root is the image's drive; then each execve's. A Windows app: its exe's path on C: (`run.exe`), whose folder is the title's folder by its own name, and its command line's and modules' paths |
 | `SW_EXIT_FRAMES` | run | end the run after this many presents |
 | `SW_FAULT_ADDR` | debug | the machine: say the instruction of each page fault at this address (hex) |
 | `SW_FDS` | process | the open descriptors an execve passes on |
+| `SW_FFMPEG` | run | the Android runtime: the ffmpeg its video decoders run (default `ffmpeg` on the PATH; Node, web/video-node.mjs) |
 | `SW_FILES` | debug | every file the app opens |
 | `SW_FMOD_TRACE` | debug | every FMOD call, to set against Wine's +snoop |
 | `SW_FRESH` | run | the machine in Node, with SW_STATE: `1`, boot whatever the file holds |
@@ -121,7 +153,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_NO_CARGO` | tool | pisco: do not build the lifter first |
 | `SW_OPL_LOG` | debug | a DOS app: the OPL3's register writes from the first note on (rt/dos/opl.c) |
 | `SW_PACE` | run | `off`: a present does not wait for the next 60 Hz frame |
-| `SW_PROFILE` | debug | the machine in Node: each lifted function of a training run (PISCO_PROFILE) noted in this file as it first runs |
+| `SW_PROFILE` | debug | the machine in Node: each lifted function of a training run (PISCO_PROFILE) noted in this file as it first runs: its module and its offset in the image |
 | `SW_PROGRAMS` | config | the machine: programs in modules of their own to load (the config's `side`, and `<name>.wasm` files beside the module) |
 | `SW_RANDOM` | run | the values the app's random source answers first (a session's `random`) |
 | `SW_REGISTRY` | config | the registry the app sees, from the config's `registry`: one value a line, `<key>\t<name>\tdword\|sz\t<value>` |
@@ -142,4 +174,5 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_TRACE` | debug | trace system calls, the machine's events, side modules |
 | `SW_TRACE_DLL` | debug | trace the calls into these DLLs |
 | `SW_TTY` | run | a Linux app: the standard streams are a terminal (`1`, or `<columns>x<rows>`) |
+| `SW_VIDEO_CODECS` | run | the Android runtime: the video its host decodes, `avc` and `hevc` (default both); the page sets it from what its WebCodecs decodes |
 | `SW_WATCH` | debug | with a lift traced by pc: a guest byte checked as each block is entered; a change is logged with the blocks before it |

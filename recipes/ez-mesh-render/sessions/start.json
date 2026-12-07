@@ -1,0 +1,22 @@
+{
+ "schema": 1,
+ "app": "ez-mesh-render",
+ "about": "From the start: the window, ezEngine's renderer on Direct3D 11, the two meshes with their two materials. Under Wine on llvmpipe the first frames take a few seconds; the shot is taken well after them. Esc quits.",
+ "steps": [
+  {
+   "wait": 15000
+  },
+  {
+   "focus": true
+  },
+  {
+   "shot": "frame"
+  },
+  {
+   "key": "Escape"
+  },
+  {
+   "wait": 2000
+  }
+ ]
+}

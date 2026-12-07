@@ -6,8 +6,10 @@ import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.PixelFormat;
 import android.graphics.Point;
 import android.graphics.Rect;
+import android.graphics.SurfaceTexture;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.MergedConfiguration;
@@ -17,7 +19,11 @@ import android.view.IWindowSession;
 import android.view.InputChannel;
 import android.view.InsetsState;
 import android.view.InsetsVisibilities;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.ViewRootImpl;
 import android.view.ViewTreeObserver;
 import android.view.WindowLayout;
@@ -26,8 +32,12 @@ import android.view.WindowManagerGlobal;
 import android.window.ClientWindowFrames;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
+import java.util.WeakHashMap;
 
 /**
  * The window manager: IWindowManager and IWindowSession, the window list, and the compositor.
@@ -286,10 +296,62 @@ public final class Windows {
       Canvas c = new Canvas(w.bitmap);
       c.setDensity(Screen.dpi);
       Fake.set(attachInfo(w.root), attachInfoClass, "mDrawingTime", SystemClock.uptimeMillis());
+      surfaceViews(v);
       v.draw(c);
       treeObserver(w.root).dispatchOnDraw();
       compose();
       return true;
+    }
+  }
+
+  /**
+   * SurfaceViews, which get their surface from the window's (there is none here: see above). Each shown one is given
+   * a surface of its own, a SurfaceTexture's (an in-process buffer queue; a player's codec, ours, draws the video under
+   * the windows instead: Media.drawVideo), and its holder's callbacks are told, as they are added. And it clears its
+   * area to transparent as it draws (the hole the video shows through), as once its surface has drawn.
+   */
+  private static final WeakHashMap<SurfaceView, Set<SurfaceHolder.Callback>> told = new WeakHashMap<>();
+  private static final List<SurfaceTexture> textures = new ArrayList<>();
+
+  @SuppressWarnings("unchecked")
+  static void surfaceViews(View v) {
+    if (v instanceof SurfaceView) {
+      SurfaceView sv = (SurfaceView) v;
+      Fake.set(sv, SurfaceView.class, "mDrawFinished", true);
+      int width = sv.getWidth(), height = sv.getHeight();
+      // Its own updates (a pre-draw listener, which marks it framed, then destroys its surface: the window has
+      // none) are stopped, at each pass (attached again, it adds the listener again); the surface comes at the next
+      // pass (one under way still calls the listener). If it destroys it all the same, it gets another.
+      sv.getViewTreeObserver().removeOnPreDrawListener((ViewTreeObserver.OnPreDrawListener) Fake.get(sv, SurfaceView.class, "mDrawListener"));
+      Fake.set(sv, SurfaceView.class, "mHaveFrame", false);
+      if (!told.containsKey(sv)) {
+        told.put(sv, Collections.newSetFromMap(new IdentityHashMap<>()));
+        Main.handler().post(sv::invalidate);
+      } else if (sv.isShown() && width > 0 && height > 0) {
+        Surface s = (Surface) Fake.get(sv, SurfaceView.class, "mSurface");
+        if (!s.isValid()) {
+          told.get(sv).clear();
+          SurfaceTexture t = new SurfaceTexture(false);
+          t.setDefaultBufferSize(width, height);
+          textures.add(t);
+          s.transferFrom(new Surface(t));
+          Fake.set(sv, SurfaceView.class, "mSurfaceCreated", true);
+          Fake.set(sv, SurfaceView.class, "mSurfaceWidth", width);
+          Fake.set(sv, SurfaceView.class, "mSurfaceHeight", height);
+          Fake.log("surface given: " + sv.getClass().getName() + " " + width + "x" + height);
+        }
+        Set<SurfaceHolder.Callback> done = told.get(sv);
+        ArrayList<SurfaceHolder.Callback> cbs = (ArrayList<SurfaceHolder.Callback>) Fake.get(sv, SurfaceView.class, "mCallbacks");
+        for (SurfaceHolder.Callback cb : new ArrayList<>(cbs)) {
+          if (!done.add(cb)) continue;
+          cb.surfaceCreated(sv.getHolder());
+          cb.surfaceChanged(sv.getHolder(), PixelFormat.RGBA_8888, width, height);
+        }
+      }
+    }
+    if (v instanceof ViewGroup) {
+      ViewGroup g = (ViewGroup) v;
+      for (int i = 0; i < g.getChildCount(); i++) surfaceViews(g.getChildAt(i));
     }
   }
 
@@ -307,7 +369,9 @@ public final class Windows {
       screen.setDensity(Screen.dpi);
       screenCanvas = new Canvas(screen);
     }
+    long t0 = System.nanoTime();
     screenCanvas.drawColor(Color.BLACK);
+    Media.drawVideo(screenCanvas);   // (a video a MediaCodec renders: under the windows, through a SurfaceView's hole)
     for (Win w : sorted()) {
       if (!w.visible || w.bitmap == null) continue;
       if ((w.attrs.flags & WindowManager.LayoutParams.FLAG_DIM_BEHIND) != 0) {
@@ -316,6 +380,7 @@ public final class Windows {
       screenCanvas.drawBitmap(w.bitmap, w.frame.left, w.frame.top, null);
     }
     Host.present(screen);
+    Media.composed(System.nanoTime() - t0);
     if (frames++ == 0) {
       firstFrameNs = System.nanoTime();
       Fake.log(String.format("first frame %.0f ms after start", (firstFrameNs - Main.startNs) / 1e6));

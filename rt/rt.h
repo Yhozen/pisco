@@ -8,6 +8,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include "cpu.h"
+// (wasi-libc declares these only for _GNU_SOURCE; undeclared, a call returns an int, which a wasm64 build's linker
+// finds does not match libc's and turns into a trap)
+char *strcasestr(const char *haystack, const char *needle);
+size_t malloc_usable_size(void *p);
 
 #define HOST(name) __attribute__((import_module("host"), import_name(name)))
 HOST("fault") __attribute__((noreturn)) void host_fault(u32 kind, u64 addr);
@@ -23,7 +27,7 @@ void rt_clock_advance_frame(void);   // a frame was presented
 void rt_clock_polled(void);          // the app read the clock: a virtual one moves on after many reads in a row
 HOST("read_file") u32 host_read_file(const char *name, u32 name_len, u64 offset, u64 len, u64 dst); // from the app's folder
 HOST("log") void host_log(const char *text, u32 len);
-HOST("gpu_open") void host_gpu_open(u32 ring);            // the GPU back end starts reading this ring (rt/d3d12_cmd.h)
+HOST("gpu_open") void host_gpu_open(uptr ring);            // the GPU back end starts reading this ring (rt/d3d12_cmd.h)
 
 // ---- the lifted image ----
 extern const unsigned fn_count; extern const u64 fn_addrs[]; extern void (*const fn_ptrs[])(Cpu *);
@@ -83,6 +87,10 @@ typedef u16 wchar16;
 // Calls a guest function with up to four integer arguments and returns RAX (EAX for a 32-bit guest, where the
 // arguments go on the stack and it does not matter whether the callee removes them).
 u64 rt_guest_call(Cpu *c, u64 fn, u64 a0, u64 a1, u64 a2, u64 a3);
+// The same many times (a sort's comparison): the lifted function found once by rt_lifted_at (0 for an import)
+void (*rt_lifted_at(u64 fn))(Cpu *);
+u64 rt_guest_call_at(Cpu *c, u64 fn, void (*at)(Cpu *), u64 a0, u64 a1, u64 a2, u64 a3);
+int rt_fn_index(u64 t);   // core.c: the index of the lifted function at t in fn_addrs, or -1
 
 // ---- logging ----
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -94,6 +102,7 @@ void rt_exit_process(u32 code);       // core.c: the hook, then the host ends th
 // ---- memory ----
 u64 rt_valloc(u64 size, u64 align); // zeroed guest memory, never freed (VirtualAlloc, stacks, TEBs)
 void rt_vfree(u64 addr);
+void rt_zero_pages(u64 at, u64 size); // whole pages, writing only those that are not zero (rt/core.c)
 // the console's GPU-visible region (gdk.c): zeroed blocks whose addresses carry a tag above 4 GiB (window 0..3)
 u64 rt_gfx_alloc(u64 size, u64 align, u32 window);
 int rt_gfx_free(u64 addr);   // 1 when addr starts a block (or an address-space-only reservation)

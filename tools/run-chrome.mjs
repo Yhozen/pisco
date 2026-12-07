@@ -16,12 +16,16 @@
 //   there (OPFS: what apps stored) and use it again next time, with PORT=<n> for the same origin (OPFS is per origin);
 //   SCREENSHOT=<out.png> the page as it is when the app ends (an app that prints: its text, in the page's colours);
 //   TYPE=<text> typed into the page as key presses after TYPE_AT seconds (default 5), a newline as Enter (a machine's
-//   console, rt/microvm-x64)
+//   console, rt/microvm-x64); TAPS=<s>:<x>,<y>;... clicks at those times, at those points of the app's screen (its
+//   own pixels; an Android app takes a click as a touch); PRESS=<s>:<key>;... keys pressed at those times, by name
 //   SHOTS_AT=<s>,<s>... screenshots of the page at those times (SHOTS=<path prefix>: <prefix>-<s>.png);
 //   INPUT=<json> real input for the page, [[s, method, params], ...]: DevTools protocol commands (Input.dispatchKeyEvent,
 //   Input.dispatchMouseEvent, Runtime.evaluate, Page.captureScreenshot: <SHOTS>-input-<s>.png, ...) sent that many seconds after the first console line that matches
 //   INPUT_AFTER (a regular expression; default: the first line); INIT_SCRIPT=<js> runs in the page before its own
 //   scripts (Page.addScriptToEvaluateOnNewDocument: a stand-in gamepad, say);
+//   CPU_PROFILE=<prefix> CPU_PROFILE_AT=<from>,<to> (s): the page's workers profiled between those times (V8's
+//   sampler), each into <prefix>-<n>.cpuprofile (Chrome's DevTools opens it), and the functions with the most samples
+//   printed (where a machine's worker spends its time)
 //   CHROME_ARGS=<flags> more for Chrome (`--disable-extensions`: a browser whose installed extensions get in the way of
 //   the workers' synchronous requests, which then fail with a NetworkError); CHROME_LOG=1 Chrome's own log on stderr
 import { spawn } from 'node:child_process'; import path from 'node:path'; import fs from 'node:fs'; import os from 'node:os';
@@ -70,8 +74,24 @@ for (let i = 0; i < 100 && !targets; i++) { await new Promise((r) => setTimeout(
 const page = targets.find((t) => t.type === 'page');
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 let id = 0, url = '', shotId = 0, exitCode = 0; const timed = new Map(); const send = (method, params = {}) => ws.send(JSON.stringify({ id: ++id, method, params }));
+const replies = new Map(); const ask = (method, params = {}) => new Promise((resolve) => { replies.set(id + 1, resolve); send(method, params); });   // (a call whose answer is wanted)
+const workers = [], profiled = new Map();
 ws.onmessage = (e) => {
   const m = JSON.parse(e.data);
+  // CPU_PROFILE: each worker as it starts, then its profile
+  if (m.method === 'Target.attachedToTarget' && process.env.CPU_PROFILE) {
+    const sid = m.params.sessionId; workers.push(sid);
+    ws.send(JSON.stringify({ id: ++id, sessionId: sid, method: 'Profiler.enable' }));
+    ws.send(JSON.stringify({ id: ++id, sessionId: sid, method: 'Runtime.runIfWaitingForDebugger' }));
+  }
+  if (profiled.has(m.id) && m.result?.profile) {
+    const n = profiled.get(m.id), prof = m.result.profile, f = `${process.env.CPU_PROFILE}-${n}.cpuprofile`;
+    fs.writeFileSync(f, JSON.stringify(prof));
+    const self = new Map(); let all = 0;
+    for (const node of prof.nodes) { const k = `${node.callFrame.functionName || '(anonymous)'} ${node.callFrame.url.split('/').pop()}:${node.callFrame.lineNumber}`; self.set(k, (self.get(k) || 0) + (node.hitCount || 0)); all += node.hitCount || 0; }
+    console.log(`cpu profile of worker ${n}: ${all} samples, ${f}`);
+    for (const [k, v] of [...self].sort((a, b) => b[1] - a[1]).slice(0, 15)) console.log(`  ${(100 * v / all).toFixed(1).padStart(5)}%  ${k}`);
+  }
   if (m.method === 'Runtime.consoleAPICalled') {
     const s = m.params.args.map((a) => a.value ?? a.description ?? '').join(' ');
     const x = s.match(/^pisco exit (-?\d+)$/);
@@ -79,6 +99,7 @@ ws.onmessage = (e) => {
     else if (x) done(+x[1]); else console.log(s);
     if (inputAfter && inputAfter.test(s)) { inputAfter = null; playInput(); }
   }
+  if (replies.has(m.id)) { replies.get(m.id)(m); replies.delete(m.id); }
   if (timed.has(m.id)) { if (m.result?.data) fs.writeFileSync(timed.get(m.id), Buffer.from(m.result.data, 'base64')); timed.delete(m.id); }
   if (shotId && m.id === shotId) { if (m.result?.data) fs.writeFileSync(process.env.SCREENSHOT, Buffer.from(m.result.data, 'base64')); done(exitCode); }
   if (m.method === 'Runtime.exceptionThrown') console.error('page exception:', m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
@@ -92,11 +113,31 @@ const playInput = () => { for (const [t, method, params] of JSON.parse(process.e
 ws.onopen = () => {
   send('Runtime.enable');
   if (process.env.INIT_SCRIPT) { send('Page.enable'); send('Page.addScriptToEvaluateOnNewDocument', { source: process.env.INIT_SCRIPT }); }
+  if (process.env.CPU_PROFILE) {
+    send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+    const [from, to] = (process.env.CPU_PROFILE_AT || '30,60').split(',').map(Number);
+    setTimeout(() => { for (const sid of workers) ws.send(JSON.stringify({ id: ++id, sessionId: sid, method: 'Profiler.start' })); console.log(`profiling ${workers.length} workers`); }, from * 1000);
+    setTimeout(() => { workers.forEach((sid, n) => { profiled.set(++id, n); ws.send(JSON.stringify({ id, sessionId: sid, method: 'Profiler.stop' })); }); }, to * 1000);
+  }
   url = `http://127.0.0.1:${port}/${tree ? `play/${version}/` : 'browser/index.html'}?${tree ? `app=${encodeURIComponent(app)}&autostart=1` : image ? 'image=/files/0/' : `wasm=/files/0/${path.basename(wasm)}&exe=/files/1/${path.basename(exe)}`}&args=${encodeURIComponent(args.join(' '))}${process.env.SW_TRACE ? `&trace=${process.env.SW_TRACE}` : ''}${capture ? '&capture=1' : ''}${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}`;
   send('Page.navigate', { url });
   // SHOTS_AT=<s>,<s>...: the page then, as <SHOTS (default shot)>-<s>.png
   for (const t of (process.env.SHOTS_AT || '').split(',').filter(Boolean)) setTimeout(() => { timed.set(++id, `${process.env.SHOTS || 'shot'}-${t}.png`); ws.send(JSON.stringify({ id, method: 'Page.captureScreenshot', params: { format: 'png' } })); }, +t * 1000);
   if (process.env.KEYS) setTimeout(() => send('Runtime.evaluate', { expression: `window.swKeys && window.swKeys(${process.env.KEYS})` }), 3000);
+  // TAPS=<s>:<x>,<y>;...: a click at that time, at that point of the app's screen (its pixels: the canvas's own size)
+  for (const tap of (process.env.TAPS || '').split(';').filter(Boolean)) {
+    const [t, xy] = tap.split(':'), [x, y] = xy.split(',').map(Number);
+    setTimeout(async () => {
+      const r = await ask('Runtime.evaluate', { expression: `(() => { const c = document.getElementById('screen'), r = c.getBoundingClientRect(); return JSON.stringify([r.left + ${x} * r.width / c.width, r.top + ${y} * r.height / c.height]); })()`, returnByValue: true });
+      const [cx, cy] = JSON.parse(r.result.result.value);
+      for (const type of ['mousePressed', 'mouseReleased']) await ask('Input.dispatchMouseEvent', { type, x: cx, y: cy, button: 'left', clickCount: 1 });
+    }, +t * 1000);
+  }
+  // PRESS=<s>:<key>;...: a key pressed at that time, by its name (Escape: an Android app's Back)
+  for (const p of (process.env.PRESS || '').split(';').filter(Boolean)) {
+    const [t, key] = p.split(':');
+    setTimeout(() => { send('Input.dispatchKeyEvent', { type: 'keyDown', key }); send('Input.dispatchKeyEvent', { type: 'keyUp', key }); }, +t * 1000);
+  }
   if (process.env.TYPE) setTimeout(() => { for (const ch of process.env.TYPE.replace(/\\n/g, '\n')) {
     const key = ch === '\n' ? 'Enter' : ch, text = ch === '\n' ? '\r' : ch;
     send('Input.dispatchKeyEvent', { type: 'keyDown', key, text }); send('Input.dispatchKeyEvent', { type: 'keyUp', key });

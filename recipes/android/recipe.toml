@@ -33,3 +33,6 @@ cmdline = "console=ttyS0,115200 panic=-1 no_timer_check vdso=0 tsc=reliable 8250
 
 [hints.pisco]
 split = 16
+# the modules a page is given: each library and oat file lifted with only the functions a training run met
+# (tools/android/page-lift.mjs)
+lifted = "../../out/android-vm/page-lifted"

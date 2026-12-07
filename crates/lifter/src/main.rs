@@ -433,7 +433,7 @@ fn table_bound(prev: &[&Instruction], load_ip: u64, index: Register) -> Option<u
             for j in prev[..k].iter().rev() {
                 if j.flow_control() == FlowControl::ConditionalBranch { after = Some(j.mnemonic()); guards = true; break; }
                 if matches!(j.mnemonic(), Mnemonic::Cmova | Mnemonic::Cmovae | Mnemonic::Cmovb | Mnemonic::Cmovbe | Mnemonic::Cmovl | Mnemonic::Cmovle | Mnemonic::Cmovg | Mnemonic::Cmovge) { guards = true; break; }
-                if j.rflags_modified() != 0 || j.flow_control() != FlowControl::Next { break; }
+                if arith_flags_modified(j) || j.flow_control() != FlowControl::Next { break; }
             }
             if !guards && k > 0 { continue; }
             // the branch after it says whether N is in range
@@ -453,6 +453,13 @@ fn table_bound(prev: &[&Instruction], load_ip: u64, index: Register) -> Option<u
 // whether the arithmetic flags may be read at t before all of them are written (a loop's carry, kept from one turn
 // to the next): the code from t, up to 64 instructions, through direct jumps; a call ends it (no compiler reads the
 // flags a call leaves), anything else (an indirect jump, a return) counts as a read
+// whether an instruction writes one of the arithmetic flags (OF SF ZF AF CF PF). iced counts the x87 condition codes
+// C0-C3 among an instruction's flags too, and nearly every x87 instruction writes C1: `cmp eax,5; fild ...; fstp ...;
+// ja` is still a compare and its branch (MOHAA's switch at 0x4e78fc, whose bound was lost so)
+fn arith_flags_modified(i: &Instruction) -> bool {
+    use iced_x86::RflagsBits as R;
+    i.rflags_modified() & (R::OF | R::SF | R::ZF | R::AF | R::CF | R::PF) != 0
+}
 fn flags_live_at(insns: &BTreeMap<u64, Instruction>, t: u64) -> bool {
     use iced_x86::RflagsBits as R;
     const ALL: u32 = R::OF | R::SF | R::ZF | R::AF | R::CF | R::PF;
@@ -472,6 +479,11 @@ fn flags_live_at(insns: &BTreeMap<u64, Instruction>, t: u64) -> bool {
     true
 }
 fn table_bound_by_branch(insns: &BTreeMap<u64, Instruction>, load: &Instruction, index: Register) -> Option<u64> {
+    table_bound_by_jump(insns, load, index, false)
+}
+/// The same, `jmp` too when `uncond`: MSVC's cold chunk of a function is entered by a `jmp` from the function after
+/// its `cmp I,N; ja default` (d3dcompiler_47: `cmp; ja; jmp chunk`, the chunk `cdqe; mov ecx,[r8+rax*4+tab]; ...`)
+fn table_bound_by_jump(insns: &BTreeMap<u64, Instruction>, load: &Instruction, index: Register, uncond: bool) -> Option<u64> {
     // the block's start: back from the load while the instruction before falls through to the next one
     let mut start = load.ip();
     for (_, i) in insns.range(..load.ip()).rev() {
@@ -479,11 +491,82 @@ fn table_bound_by_branch(insns: &BTreeMap<u64, Instruction>, load: &Instruction,
         start = i.ip();
     }
     for (_, j) in insns.iter() {
-        if j.flow_control() != FlowControl::ConditionalBranch || j.near_branch_target() != start { continue; }
+        let branch = j.flow_control() == FlowControl::ConditionalBranch || (uncond && j.flow_control() == FlowControl::UnconditionalBranch && is_near(j));
+        if !branch || j.near_branch_target() != start { continue; }
         let prev: Vec<&Instruction> = std::iter::once(load).chain(std::iter::once(j)).chain(insns.range(..j.ip()).rev().take(16).map(|(_, i)| i)).collect();
         if let Some(b) = table_bound(&prev, load.ip(), index) { return Some(b); }
     }
     None
+}
+/// The bound of `index` at `at` along the one path that leads there: back while each instruction has a single way in
+/// (the one before it falling through, or one branch to it), through branches from far away and a cold chunk's entry,
+/// then forward over it: copies of a value share its bound, a `cmp R,N` (or `cmp R,S`, S a constant) and the way
+/// its branch went bound R. d3dcompiler_47's switches split by a binary search (`mov eax,r8d; cmp r8d,0x151; jbe X`
+/// ... `X: je; cmp eax,0xd4; ja default; movzx eax,byte [r10+r8+itab]`), its compare against a register set to a
+/// constant (`mov esi,8` ... `cmp ecx,esi; ja`).
+fn path_bound(insns: &BTreeMap<u64, Instruction>, at: &Instruction, index: Register) -> Option<u64> {
+    let mut path: Vec<&Instruction> = Vec::new();
+    let mut cur = at.ip();
+    for _ in 0..256 {
+        let mut preds: Vec<&Instruction> = insns.range(..cur).next_back().map(|(_, p)| p)
+            .filter(|p| p.next_ip() == cur && matches!(p.flow_control(), FlowControl::Next | FlowControl::Call | FlowControl::IndirectCall | FlowControl::ConditionalBranch)).into_iter().collect();
+        for (_, b) in insns.iter() {
+            if matches!(b.flow_control(), FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch) && is_near(b) && b.near_branch_target() == cur && !preds.iter().any(|p| p.ip() == b.ip()) { preds.push(b); }
+        }
+        if preds.len() != 1 { break; }
+        path.push(preds[0]);
+        cur = preds[0].ip();
+    }
+    path.reverse();
+    let mut info = InstructionInfoFactory::new();
+    let (mut class, mut next): (std::collections::HashMap<Register, u32>, u32) = (std::collections::HashMap::new(), 0);
+    let mut konst: std::collections::HashMap<u32, u64> = std::collections::HashMap::new();
+    let mut bound: std::collections::HashMap<u32, u64> = std::collections::HashMap::new();
+    let mut fresh = |class: &mut std::collections::HashMap<Register, u32>, r: Register| { next += 1; class.insert(r, next); next };
+    for (k, i) in path.iter().enumerate() {
+        if i.mnemonic() == Mnemonic::Cmp && i.op_kind(0) == OpKind::Register && k + 2 < path.len() + 1 {
+            let n = if is_imm(i.op_kind(1)) { Some(i.immediate(1) & 0xFFFF_FFFF) } else if i.op_kind(1) == OpKind::Register {
+                class.get(&i.op_register(1).full_register()).and_then(|c| konst.get(c)).copied() } else { None };
+            let (Some(j), Some(n)) = (path.get(k + 1), n) else { continue };
+            let after = path.get(k + 2).map_or(at.ip(), |a| a.ip());
+            if j.flow_control() != FlowControl::ConditionalBranch || j.near_branch_target() == j.next_ip() { continue; }
+            let taken = after == j.near_branch_target();
+            if !taken && after != j.next_ip() { continue; }
+            let b = match (j.mnemonic(), taken) {
+                (Mnemonic::Ja, false) | (Mnemonic::Jbe, true) => Some(n),
+                (Mnemonic::Jae, false) | (Mnemonic::Jb, true) if n > 0 => Some(n - 1),
+                _ => None,
+            };
+            if let Some(b) = b {
+                let r = i.op0_register().full_register();
+                let c = match class.get(&r) { Some(&c) => c, None => fresh(&mut class, r) };
+                let e = bound.entry(c).or_insert(b);
+                *e = (*e).min(b);
+            }
+            continue;
+        }
+        if matches!(i.mnemonic(), Mnemonic::Cdqe | Mnemonic::Nop) || matches!(i.flow_control(), FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch) { continue; }
+        let reg_copy = matches!(i.mnemonic(), Mnemonic::Mov | Mnemonic::Movsxd) && i.op_count() == 2 && i.op_kind(0) == OpKind::Register && i.op_kind(1) == OpKind::Register && i.op_register(1).size() >= 4;
+        if reg_copy {
+            let src = i.op_register(1).full_register();
+            let c = match class.get(&src) { Some(&c) => c, None => fresh(&mut class, src) };
+            class.insert(i.op0_register().full_register(), c);
+            continue;
+        }
+        if i.mnemonic() == Mnemonic::Mov && i.op_kind(0) == OpKind::Register && is_imm(i.op_kind(1)) {
+            let c = fresh(&mut class, i.op0_register().full_register());
+            konst.insert(c, i.immediate(1));
+            continue;
+        }
+        if matches!(i.flow_control(), FlowControl::Call | FlowControl::IndirectCall) {
+            for r in [Register::RAX, Register::RCX, Register::RDX, Register::R8, Register::R9, Register::R10, Register::R11] { fresh(&mut class, r); }
+            continue;
+        }
+        let written: Vec<Register> = info.info(i).used_registers().iter().filter(|u| matches!(u.access(), OpAccess::Write | OpAccess::CondWrite | OpAccess::ReadWrite | OpAccess::ReadCondWrite)).map(|u| u.register().full_register()).collect();
+        for r in written { fresh(&mut class, r); }
+    }
+    let b = class.get(&index).and_then(|c| bound.get(c)).copied()?;
+    (b < 4096).then_some(b + 1)
 }
 /// The bound of a table whose index was copied through memory the compare does not name (GCC at -O2 with the index
 /// spilt twice: `cmp dword [rsp-0x1c],5; ja default; mov r10,[rsp-8]; movsxd r10,[rbx+r10*4]`): the `cmp X,N` and
@@ -545,13 +628,30 @@ fn data_refs(img: &Image) -> std::sync::Arc<BTreeSet<u64>> {
     r
 }
 
-fn jump_table(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruction, range: Option<(u64, u64)>) -> Option<Vec<u64>> {
+/// A jump table: its targets and whether it is sure (see jump_table_nth). `chunk`: `insns` are the jump's function's and its chunk
+/// family's (chunk_context): the bound may come from a `jmp` into the jump's block
+fn jump_table_any(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruction, range: Option<(u64, u64)>, chunk: bool) -> Option<(Vec<u64>, bool)> {
     // the table's base may be set on another path than the closest `lea` before the load (GCC: a loop whose table
     // base is set before it, an error path's `lea` of the same register in between): each in turn, the first
     // whose entries all land in code
-    (0..4).find_map(|nth| jump_table_nth(img, insns, jmp, range, nth))
+    // (a table another function found under a bound is taken before one read here without: see bounded_tables)
+    match (0..4).find_map(|nth| jump_table_nth(img, insns, jmp, range, nth, chunk)) {
+        Some((t, true)) => Some((t, true)),
+        found => bounded_tables(|m| m.get(&jmp.ip()).cloned()).map(|t| (t, true)).or(found),
+    }
 }
-fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruction, range: Option<(u64, u64)>, nth: usize) -> Option<Vec<u64>> {
+/// The tables found under a bound, by their jump's address. MSVC splits a function into chunks, each with an
+/// exception-table entry of its own, and each is lifted as a function: the chunk whose code holds the `jmp` may not
+/// hold the `cmp I,N; ja` that bounds it, or the `lea B,[__ImageBase]` (Lua's luaV_execute, zlib's inflate). The
+/// function that starts at the first chunk runs on into the next and finds the table; the others take it from here.
+/// Its entries are addresses, the same whichever function reads them.
+fn bounded_tables<T>(f: impl FnOnce(&mut BTreeMap<u64, Vec<u64>>) -> T) -> T {
+    static TABLES: std::sync::Mutex<BTreeMap<u64, Vec<u64>>> = std::sync::Mutex::new(BTreeMap::new());
+    f(&mut TABLES.lock().unwrap())
+}
+/// The table and whether it is sure: read under a bound a compare or an index table gives, not while its entries
+/// looked like code.
+fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruction, range: Option<(u64, u64)>, nth: usize, chunk: bool) -> Option<(Vec<u64>, bool)> {
     let target = jmp.op0_register().full_register();
     // the instructions before the jump in its block and the ones that fall into it: not past an unconditional jump
     // or a return, after which what comes before in memory is another path (libart's std::sort: the table's block
@@ -727,18 +827,43 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
     // MSVC's two-level switch: the index is a byte of an index table, `movzx I,byte [B+J+rva]` with the same image
     // base (`cmp J,N; ja default; movsxd J; movzx eax,[rdx+rax+itab]; mov ecx,[rdx+rax*4+tab]; add rcx,rdx; jmp rcx`):
     // the table has as many entries as the largest byte among the index table's J+1 says. Tried first: a compare
-    // found for I itself would be J's, the index table's length
+    // found for I itself would be J's, the index table's length. Variants: the base as the address's index (`movzx
+    // eax,byte [rax+r13+itab]`), a table of words (`movzx eax,word [B+J*2+itab]`), the index table's address in
+    // another register (a `lea` of it, or of the image base again)
     let mut bound = None;
     if img.is_base(base) {
         let def = prev.iter().filter(|i| i.ip() < load.ip()).find(|i| i.op_count() >= 1 && i.op_kind(0) == OpKind::Register && i.op0_register().full_register() == index);
-        if let Some(m) = def.filter(|m| m.mnemonic() == Mnemonic::Movzx && m.op_kind(1) == OpKind::Memory && m.memory_size() == iced_x86::MemorySize::UInt8
-            && m.memory_base().full_register() == base_reg && m.memory_index() != Register::None && m.memory_index_scale() == 1) {
-            let j = m.memory_index().full_register();
-            if let Some(nj) = sim_at(m.ip(), j).or_else(|| table_bound(&prev, m.ip(), j)) {
-                let itab = base + m.memory_displacement64();
-                let max = (0..nj).filter_map(|k| img.u8(itab + k)).max();
-                if let Some(mx) = max { bound = Some(u64::from(mx) + 1); }
+        let m = def.filter(|m| m.mnemonic() == Mnemonic::Movzx && m.op_kind(1) == OpKind::Memory && m.memory_index() != Register::None && m.memory_base() != Register::None
+            && m.memory_base() != Register::RIP && matches!((m.memory_size(), m.memory_index_scale()), (iced_x86::MemorySize::UInt8, 1) | (iced_x86::MemorySize::UInt16, 2)));
+        // the index table's register T and the index J: T the image base's register, or one a `lea` sets
+        let value = |r: Register| if r == base_reg { Some(base) } else { lea_of(r) };
+        let tj = m.and_then(|m| {
+            let (b, x) = (m.memory_base().full_register(), m.memory_index().full_register());
+            if m.memory_index_scale() == 2 { return value(b).map(|v| (v, x)); }
+            if b == base_reg || x == base_reg { return Some((base, if b == base_reg { x } else { b })); }
+            value(b).map(|v| (v, x)).or_else(|| value(x).map(|v| (v, b)))
+        });
+        if let (Some(m), Some((tv, j))) = (m, tj) {
+            let word = m.memory_index_scale() == 2;
+            // (a bound past 64 Ki is no index table's but a compare of another value, found on another path: in
+            // d3dcompiler_47 up to 0x270f0004, and the table read a byte at a time took the lift past 15 minutes)
+            // (the one path to it first: every compare on the way bounds J, the tightest wins; d3dcompiler_47's
+            // binary search at 0x1b429 compares J with 0x151 and its copy with 0xd4, and its switch at 0x40d3e is
+            // reached by `cmp eax,0x8a; jbe` from 0x40a8c, where a compare above it in address order said 1. Then
+            // the compares before it in address order, as before; then its own block's, and a branch's into it)
+            let own = |m: &Instruction| {
+                let blk: Vec<&Instruction> = prev_block.iter().copied().filter(|i| i.ip() <= m.ip()).collect();
+                if blk.iter().any(|i| i.ip() == m.ip()) { table_bound(&blk, m.ip(), j) } else { None }
+            };
+            let nj = path_bound(insns, m, j).or_else(|| sim_at(m.ip(), j)).or_else(|| table_bound(&prev, m.ip(), j))
+                .or_else(|| own(m)).or_else(|| table_bound_by_jump(insns, m, j, chunk));
+            if dbg { eprintln!("  index table's bound: path {:?} own {:?} by jump {:?} sim {:?} order {:?}", path_bound(insns, m, j), own(m), table_bound_by_jump(insns, m, j, chunk), sim_at(m.ip(), j), table_bound(&prev, m.ip(), j)); }
+            if let Some(nj) = nj.filter(|&n| n <= 1 << 16) {
+                let itab = tv.wrapping_add(m.memory_displacement64());
+                let max = (0..nj).filter_map(|k| if word { img.bytes(itab + 2 * k).filter(|b| b.len() >= 2).map(|b| u64::from(u16::from_le_bytes([b[0], b[1]]))) } else { img.u8(itab + k).map(u64::from) }).max();
+                if let Some(mx) = max { bound = Some(mx + 1); }
             }
+            if dbg { eprintln!("  index table: J {j:?}, bound {bound:?}"); }
         }
     }
     // an index that cannot be larger, whatever compares say (ART's verifier: `lea -0x80(%rbx),%eax; movzbl %al,%eax`,
@@ -755,9 +880,12 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
     // (the block's own compare first; then a provable bound; those before an unconditional jump above the block only
     // when nothing else says)
     let in_block = prev_block.iter().any(|i| i.ip() == load.ip());
-    let bound = bound.or_else(|| if in_block { table_bound(&prev_block, load.ip(), index) } else { None }).or(provable).or_else(|| table_bound_by_branch(insns, &load, index))
+    if dbg { eprintln!("  bounds: index table {bound:?} block {:?} provable {provable:?} by branch {:?} sim {:?} order {:?} guard {:?}", if in_block { table_bound(&prev_block, load.ip(), index) } else { None },
+        table_bound_by_branch(insns, &load, index), sim_at(load.ip(), index), table_bound(&prev, load.ip(), index), guard_bound(&prev, load.ip())); }
+    let bound = bound.or_else(|| if chunk { path_bound(insns, &load, index) } else { None });
+    let bound = bound.or_else(|| if in_block { table_bound(&prev_block, load.ip(), index) } else { None }).or(provable).or_else(|| table_bound_by_jump(insns, &load, index, chunk))
         .or_else(|| sim_at(load.ip(), index)).or_else(|| table_bound(&prev, load.ip(), index))
-        .or_else(|| guard_bound(&prev, load.ip()));
+        .or_else(|| guard_bound(&prev, load.ip())).or_else(|| path_bound(insns, &load, index));
     // an index that is a bit's number (`bsf` of a mask, bionic's string functions): at most the register's width,
     // and the table may be shorter (its entries up to the first that is not code)
     let by_provable = provable.is_some_and(|p| bound == Some(p));
@@ -793,7 +921,7 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
     // their own compares at 2 or 32): its entries past the bound too, while they stay in this function
     let extend = self_rel && range.is_some();
     if bound.is_none() && std::env::var_os("LIFTER_DEBUG").is_some() { eprintln!("table without bound: jmp at 0x{:x}, load at 0x{:x}", jmp.ip(), load.ip()); }
-    if dbg { eprintln!("  base 0x{base:x} table 0x{table:x} bound {bound:?}"); }
+    if dbg { eprintln!("  base 0x{base:x} table 0x{table:x} bound {bound:?} range {range:x?}"); }
     // A table with no bound (Rust's match on an enum's tag, whose range only its type says: `sub rcx,2; cmovb
     // rcx,16; movsxd rcx,[r15+rcx*4]`): its entries read while they land in the function (from its entry to the
     // next), up to where another object the code names starts (tables follow one another: the next one's entries,
@@ -859,6 +987,7 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
             // (Lua's 83 opcodes in 128): its entries up to the first that is not code
             if load.memory_index_scale() == 8 && out.len() >= 2 { break; }
             if bit_index && out.len() >= 2 { break; }
+            if dbg { eprintln!("  entry {k}: 0x{t:x} is no code of the function: no table"); }
             if bound.is_some() { return None; }
             break;
         }
@@ -866,7 +995,9 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
     }
     if unbounded && out.len() < 2 { return None; }
     if unbounded && std::env::var_os("LIFTER_DEBUG").is_some() { eprintln!("table read without bound: jmp at 0x{:x}, table 0x{table:x}, function 0x{lo:x}..0x{hi:x}: {:x?}", jmp.ip(), out); }
-    (!out.is_empty()).then_some(out)
+    let sure = !unbounded && !bit_index;
+    if sure && !out.is_empty() && !img.elf { bounded_tables(|m| m.insert(jmp.ip(), out.clone())); }
+    (!out.is_empty()).then_some((out, sure))
 }
 
 /// Where a value is while it is followed backwards through a function (registers as full registers).
@@ -997,7 +1128,7 @@ impl Values<'_> {
             if qi.next_ip() != at || qi.flow_control() != FlowControl::Next || self.sources.contains_key(&at) {
                 return None;
             }
-            if qi.rflags_modified() != 0 {
+            if arith_flags_modified(qi) {
                 let x = loc_of(qi, 0)?;
                 if opsize(qi, 0) != 4 || qi.op_count() != 2 {
                     return None;
@@ -1263,7 +1394,42 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
     let mut shared: BTreeMap<u64, Vec<u64>> = BTreeMap::new(); // a table's address -> the jumps through it
     let mut work = vec![entry];
     f.leaders.insert(entry);
+    // 64-bit `jmp reg` whose table was not found when it was decoded: what bounds it may be on a path decoded later
+    // (zlib's inflate: `cmp eax,0x3f3f; jne A; mov eax,12; jmp B` decoded first, then A: `add eax,-0x3f34; cmp eax,
+    // 0x1f; ja default`, falling into B)
+    let mut retry: Vec<u64> = Vec::new();
     let outside = |t: u64| (t != entry && entries.contains(&t)) || range_end.is_some_and(|e| t < entry || t >= e);
+    // a jump table found for the `jmp` at $ip: its targets decoded (or called, outside the function), and the jumps
+    // sharing its table given each other's targets
+    macro_rules! take_table { ($ip:expr, $ins:expr, $ts:expr) => {{
+        let (ip, ins, ts): (u64, Instruction, Vec<u64>) = ($ip, $ins, $ts);
+        if ins.op0_kind() == OpKind::Memory { let t = ins.memory_displacement64(); f.data.push((t, t + 8 * ts.len() as u64)); }   // (its slots are no code pointers: lift)
+        for &t in &ts {
+            if outside(t) {
+                calls.insert(t);
+            } else {
+                f.leaders.insert(t);
+                work.push(t);
+            }
+        }
+        // several jumps through one table (bionic's memcmp: 11 jumps, one table of 80, each
+        // jump's bound its own compare's): each may go wherever any of them goes
+        // (keyed by the table's `lea`: not when that is the image base, which MSVC's tables of offsets all name; every
+        // switch of a function would take the others' cases, d3dcompiler_47's one at 0x40d59 four of another's)
+        let key = f.insns.range(..ip).rev().take(8).map(|(_, i)| i).find(|i| i.mnemonic() == Mnemonic::Lea && i.is_ip_rel_memory_operand()).map(|i| i.ip_rel_memory_address())
+            .filter(|&k| !img.is_base(k));
+        let mut ts = ts;
+        if let Some(k) = key {
+            let sharing: Vec<u64> = shared.get(&k).cloned().unwrap_or_default();
+            let mut all: BTreeSet<u64> = ts.iter().copied().collect();
+            for j in &sharing { if let Some(o) = f.tables.get(j) { all.extend(o.iter().copied()); } }
+            for &t in &all { if !ts.contains(&t) && !outside(t) { f.leaders.insert(t); work.push(t); } }
+            ts = all.into_iter().collect();
+            for j in &sharing { f.tables.insert(*j, ts.clone()); }
+            shared.entry(k).or_default().push(ip);
+        }
+        f.tables.insert(ip, ts);
+    }}; }
     for pad in landing_pads(img, entry) {
         if outside(pad) {
             calls.insert(pad); // in another part of the function (GCC's .cold): an entry of its own
@@ -1371,32 +1537,16 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                         if m32 {
                             pending.push(ip);
                         } else {
-                            let found = if ins.op0_kind() == OpKind::Register { jump_table(img, &f.insns, &ins, range_end.map(|e| (entry, e)).or_else(|| if img.elf { entries.range(entry + 1..).next().map(|&e| (entry, e)) } else { None })) }
-                                else if img.elf { jump_table_abs64(img, &f.insns, &ins, entry) } else { None };
-                            if let Some(ts) = found {
-                                if ins.op0_kind() == OpKind::Memory { let t = ins.memory_displacement64(); f.data.push((t, t + 8 * ts.len() as u64)); }   // (its slots are no code pointers: lift)
-                                for &t in &ts {
-                                    if outside(t) {
-                                        calls.insert(t);
-                                    } else {
-                                        f.leaders.insert(t);
-                                        work.push(t);
-                                    }
-                                }
-                                // several jumps through one table (bionic's memcmp: 11 jumps, one table of 80, each
-                                // jump's bound its own compare's): each may go wherever any of them goes
-                                let key = f.insns.range(..ip).rev().take(8).map(|(_, i)| i).find(|i| i.mnemonic() == Mnemonic::Lea && i.is_ip_rel_memory_operand()).map(|i| i.ip_rel_memory_address());
-                                let mut ts = ts;
-                                if let Some(k) = key {
-                                    let sharing: Vec<u64> = shared.get(&k).cloned().unwrap_or_default();
-                                    let mut all: BTreeSet<u64> = ts.iter().copied().collect();
-                                    for j in &sharing { if let Some(o) = f.tables.get(j) { all.extend(o.iter().copied()); } }
-                                    for &t in &all { if !ts.contains(&t) && !outside(t) { f.leaders.insert(t); work.push(t); } }
-                                    ts = all.into_iter().collect();
-                                    for j in &sharing { f.tables.insert(*j, ts.clone()); }
-                                    shared.entry(k).or_default().push(ip);
-                                }
-                                f.tables.insert(ip, ts);
+                            let pe = ins.op0_kind() == OpKind::Register && !img.elf && !img.machine && !img.dos;
+                            let found = if ins.op0_kind() == OpKind::Register { jump_table_any(img, &f.insns, &ins, range_end.map(|e| (entry, e)).or_else(|| if img.elf { entries.range(entry + 1..).next().map(|&e| (entry, e)) } else { None }), false) }
+                                else if img.elf { jump_table_abs64(img, &f.insns, &ins, entry).map(|t| (t, true)) } else { None };
+                            match found {
+                                // (a table read only while its entries looked like code, in a chunk of a function MSVC
+                                // split: the chunk's family may say its bound, below)
+                                Some((_, false)) if pe && chunk_context(img, ip).is_some() => retry.push(ip),
+                                Some((ts, _)) => take_table!(ip, ins, ts),
+                                // (PE: tried again once the rest of the function is decoded)
+                                None => if pe { retry.push(ip); },
                             }
                         }
                         break;
@@ -1428,6 +1578,32 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                 }
                 ip = next;
             }
+        }
+        if !retry.is_empty() {
+            let mut found_any = false;
+            for ip in std::mem::take(&mut retry) {
+                let ins = f.insns[&ip];
+                let own = jump_table_any(img, &f.insns, &ins, range_end.map(|e| (entry, e)), false);
+                let found = if let Some((t, true)) = own { Some(t) } else {
+                    // in a chunk of a function MSVC split (a cold part with an exception-table entry chained to the
+                    // function's): with the code of the whole family, entered from the function; the function's own
+                    // instructions replace what the family's sweep decoded across them
+                    chunk_context(img, ip).and_then(|ctx| {
+                        let mut all = (*ctx).clone();
+                        for (&a, i) in &f.insns {
+                            let over: Vec<u64> = all.range(a.saturating_sub(15)..i.next_ip()).filter(|(&b, j)| b != a && j.next_ip() > a).map(|(&b, _)| b).collect();
+                            for b in over { all.remove(&b); }
+                            all.insert(a, *i);
+                        }
+                        jump_table_any(img, &all, &ins, None, true)
+                    }).map(|(t, _)| t).or(own.map(|(t, _)| t))
+                };
+                match found {
+                    Some(ts) => { take_table!(ip, ins, ts); found_any = true; }
+                    None => retry.push(ip),
+                }
+            }
+            if found_any && pending.is_empty() { continue; }
         }
         if pending.is_empty() {
             break;
@@ -1479,6 +1655,69 @@ struct Emit<'a> {
     /// 32-bit code: the indirect jumps left unresolved, and the count of jumps through a pointer in memory
     unresolved_at: BTreeSet<u64>,
     pointer_jumps: BTreeSet<u64>,
+    /// the functions whose loops count their rounds (rare_funcs); None: every function's do
+    rare: Option<BTreeSet<u64>>,
+    /// what counts its rounds: the functions, their loops, and the loops among those with a call inside
+    again: [u32; 3],
+    /// The instruction that set the flags last in this block, when a condition can be read from its operands
+    /// (lazy flags: `cmp a, b; jl` is `(s32)a < (s32)b`, not SF != OF of the flags computed one by one)
+    lazy: Option<Lazy>,
+}
+
+/// A flag-setting instruction whose operands (or result) are kept in C locals named by its address: `za_<ip>`,
+/// `zb_<ip>` (a subtraction's operands, an increment's operand) or `zr_<ip>` (a logical operation's result, an
+/// addition's), of its width. A condition after it in the same block is a comparison of those; a label, or any
+/// other instruction that writes a flag, ends it.
+#[derive(Clone, Copy)]
+struct Lazy { kind: LazyKind, bits: usize, ip: u64 }
+#[derive(Clone, Copy, PartialEq)]
+enum LazyKind { Sub, Add, Logic, IncDec }
+
+impl Lazy {
+    /// The condition as a comparison of the operands, or None where only the flags have it (OF, PF; the signed
+    /// comparisons after an addition)
+    fn cond(&self, cc: ConditionCode) -> Option<String> {
+        use ConditionCode as C;
+        let (n, ip) = (self.bits, self.ip);
+        let (a, b, r) = (format!("za_{ip:x}"), format!("zb_{ip:x}"), format!("zr_{ip:x}"));
+        let s = |v: &str| format!("(s{n}){v}");
+        Some(match (self.kind, cc) {
+            (LazyKind::Sub, C::e) => format!("({a}=={b})"),
+            (LazyKind::Sub, C::ne) => format!("({a}!={b})"),
+            (LazyKind::Sub, C::b) => format!("({a}<{b})"),
+            (LazyKind::Sub, C::ae) => format!("({a}>={b})"),
+            (LazyKind::Sub, C::be) => format!("({a}<={b})"),
+            (LazyKind::Sub, C::a) => format!("({a}>{b})"),
+            (LazyKind::Sub, C::l) => format!("({}<{})", s(&a), s(&b)),
+            (LazyKind::Sub, C::ge) => format!("({}>={})", s(&a), s(&b)),
+            (LazyKind::Sub, C::le) => format!("({}<={})", s(&a), s(&b)),
+            (LazyKind::Sub, C::g) => format!("({}>{})", s(&a), s(&b)),
+            (LazyKind::Sub, C::s) => format!("((s{n})(u{n})({a}-{b})<0)"),
+            (LazyKind::Sub, C::ns) => format!("((s{n})(u{n})({a}-{b})>=0)"),
+            (LazyKind::Add | LazyKind::Logic, C::e) => format!("({r}==0)"),
+            (LazyKind::Add | LazyKind::Logic, C::ne) => format!("({r}!=0)"),
+            (LazyKind::Add | LazyKind::Logic, C::s) => format!("({}<0)", s(&r)),
+            (LazyKind::Add | LazyKind::Logic, C::ns) => format!("({}>=0)", s(&r)),
+            (LazyKind::Add, C::b) => format!("({r}<{a})"),
+            (LazyKind::Add, C::ae) => format!("({r}>={a})"),
+            (LazyKind::Add, C::be) => format!("(({r}<{a})|({r}==0))"),
+            (LazyKind::Add, C::a) => format!("!(({r}<{a})|({r}==0))"),
+            // a logical operation clears CF and OF
+            (LazyKind::Logic, C::b | C::o) => "0".into(),
+            (LazyKind::Logic, C::ae | C::no) => "1".into(),
+            (LazyKind::Logic, C::be) => format!("({r}==0)"),
+            (LazyKind::Logic, C::a) => format!("({r}!=0)"),
+            (LazyKind::Logic, C::l) => format!("({}<0)", s(&r)),
+            (LazyKind::Logic, C::ge) => format!("({}>=0)", s(&r)),
+            (LazyKind::Logic, C::le) => format!("({}<=0)", s(&r)),
+            (LazyKind::Logic, C::g) => format!("({}>0)", s(&r)),
+            (LazyKind::IncDec, C::e) => format!("({r}==0)"),
+            (LazyKind::IncDec, C::ne) => format!("({r}!=0)"),
+            (LazyKind::IncDec, C::s) => format!("({}<0)", s(&r)),
+            (LazyKind::IncDec, C::ns) => format!("({}>=0)", s(&r)),
+            _ => return None,
+        })
+    }
 }
 
 thread_local! {
@@ -1532,7 +1771,13 @@ fn gpr(r: Register) -> usize {
 fn high8(r: Register) -> bool {
     matches!(r, Register::AH | Register::CH | Register::DH | Register::BH)
 }
+thread_local! {
+    /// Set when rreg or wreg is handed an operand that is not a register: an emitter that forgot an instruction's
+    /// memory form (`pextrw $0, %xmm6, m16` once wrote AL). insn() then makes the instruction a stop.
+    static NOT_A_REGISTER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 fn rreg(r: Register) -> String {
+    if r == Register::None { NOT_A_REGISTER.with(|b| b.set(true)); }
     let n = gpr(r);
     match r.size() {
         8 => format!("R[{n}]"),
@@ -1543,6 +1788,7 @@ fn rreg(r: Register) -> String {
     }
 }
 fn wreg(r: Register, v: &str) -> String {
+    if r == Register::None { NOT_A_REGISTER.with(|b| b.set(true)); }
     let n = gpr(r);
     match r.size() {
         8 => format!("R[{n}]=(u64)({v});"),
@@ -1603,7 +1849,15 @@ fn ea(i: &Instruction) -> String {
         write!(s, "{}R[{}]*{}", if s.is_empty() { "" } else { "+" }, gpr(i.memory_index()), i.memory_index_scale()).unwrap();
     }
     let d = i.memory_displacement64();
-    if d != 0 || s.is_empty() {
+    // 32-bit addressing (prefix 67h: `movzbl -0x1(%edi),%eax`, ART's string compare): the sum wraps at 4 GiB, the
+    // displacement a 32-bit number (iced gives it zero-extended), the registers' upper halves not part of it
+    let a32 = i.memory_base().size() == 4 || i.memory_index().size() == 4;
+    if a32 {
+        if d != 0 || s.is_empty() {
+            write!(s, "{}0x{:x}u", if s.is_empty() { "" } else { "+" }, d as u32).unwrap();
+        }
+        s = format!("(u64)(u32)({s})");
+    } else if d != 0 || s.is_empty() {
         write!(s, "{}0x{:x}ull", if s.is_empty() { "" } else { "+" }, d).unwrap();
     }
     if i.segment_prefix() == Register::GS {
@@ -1751,7 +2005,23 @@ fn mmx(i: &Instruction) -> Option<String> {
 }
 
 impl Emit<'_> {
+    /// A condition: from the last flag-setting instruction's operands where it can (Lazy), else from the flags
+    fn cond_of(&self, cc: ConditionCode) -> String {
+        self.lazy.and_then(|l| l.cond(cc)).unwrap_or_else(|| cond(cc).to_string())
+    }
+    /// An integer instruction of 8 to 64 bits on registers, memory and immediates, outside a machine's image (whose
+    /// memory reads go through its MMU, and whose flags may be taken at an interrupt) and a DOS program's patched code
+    fn lazy_ok(&self, i: &Instruction) -> bool {
+        !self.img.machine && PATCH.with(|p| p.get()) == [0; 4] && i.op_count() >= 1
+            && (0..i.op_count()).all(|n| match i.op_kind(n) { OpKind::Register => i.op_register(n).is_gpr(), OpKind::Memory => true, k => is_imm(k) })
+            && matches!(opsize(i, 0), 1 | 2 | 4 | 8)
+    }
     fn insn(&mut self, i: &Instruction, f: &Func, entries: &BTreeSet<u64>, entry: u64) -> String {
+        NOT_A_REGISTER.with(|b| b.set(false));
+        let s = self.insn_emit(i, f, entries, entry);
+        if NOT_A_REGISTER.with(|b| b.get()) { self.not_lifted(i) } else { s }
+    }
+    fn insn_emit(&mut self, i: &Instruction, f: &Func, entries: &BTreeSet<u64>, entry: u64) -> String {
         use Mnemonic as M;
         let m = i.mnemonic();
         if let Some(s) = mmx(i) {
@@ -1900,6 +2170,33 @@ impl Emit<'_> {
             M::Movzx => wr(i, 0, &rd(i, 1)),
             M::Movsx | M::Movsxd => wr(i, 0, &format!("(s{})(s{}){}", bits, opsize(i, 1) * 8, rd(i, 1))),
             M::Lea => wr(i, 0, &ea(i)),
+            M::Add | M::Sub | M::Cmp if self.lazy_ok(i) => {
+                // the operands in locals, read once; a condition after it compares them (Lazy)
+                let ip = i.ip();
+                let (op, kind) = if m == M::Add { ("add", LazyKind::Add) } else { ("sub", LazyKind::Sub) };
+                let mut s = format!("u{bits} za_{ip:x}={},zb_{ip:x}={};", rd(i, 0), rd(i, 1));
+                if kind == LazyKind::Add { write!(s, "u{bits} zr_{ip:x}=(u{bits})(za_{ip:x}+zb_{ip:x});").unwrap(); }
+                let e = format!("{op}{bits}(&f,za_{ip:x},zb_{ip:x},0)");
+                s.push_str(&if m == M::Cmp { format!("(void){e};") } else { wr(i, 0, &e) });
+                self.lazy = Some(Lazy { kind, bits, ip });
+                s
+            }
+            M::And | M::Or | M::Xor | M::Test if self.lazy_ok(i) => {
+                let ip = i.ip();
+                let op = match m { M::Or => "|", M::Xor => "^", _ => "&" };
+                let mut s = format!("u{bits} zr_{ip:x}=(u{bits})({}{op}{});", rd(i, 0), rd(i, 1));
+                let e = format!("logic{bits}(&f,zr_{ip:x})");
+                s.push_str(&if m == M::Test { format!("(void){e};") } else { wr(i, 0, &e) });
+                self.lazy = Some(Lazy { kind: LazyKind::Logic, bits, ip });
+                s
+            }
+            M::Inc | M::Dec if self.lazy_ok(i) => {
+                let ip = i.ip();
+                let (op, d) = if m == M::Inc { ("inc", "+") } else { ("dec", "-") };
+                let s = format!("u{bits} za_{ip:x}={};u{bits} zr_{ip:x}=(u{bits})(za_{ip:x}{d}1);{}", rd(i, 0), wr(i, 0, &format!("{op}{bits}(&f,za_{ip:x})")));
+                self.lazy = Some(Lazy { kind: LazyKind::IncDec, bits, ip });
+                s
+            }
             M::Add | M::Sub | M::Adc | M::Sbb | M::Cmp => {
                 let (op, ci) = match m {
                     M::Add => ("add", "0"),
@@ -1967,6 +2264,11 @@ impl Emit<'_> {
                 if i.op_kind(0) == OpKind::Register && !f.tables.contains_key(&i.ip()) {
                     self.unresolved += 1;
                     write!(s, "/*unresolved jmp at 0x{:x}*/", i.ip()).unwrap();
+                    // LIFTER_LIST_JMP: each one, with the instructions before it (how a switch not recognised is found)
+                    if std::env::var_os("LIFTER_LIST_JMP").is_some() {
+                        let before: Vec<String> = f.insns.range(..i.ip()).rev().take(6).map(|(a, j)| format!("{a:x} {j}")).collect();
+                        eprintln!("jmp reg at 0x{:x}: {}", i.ip(), before.into_iter().rev().collect::<Vec<_>>().join("; "));
+                    }
                 }
                 if let Some(ts) = f.tables.get(&i.ip()) {
                     s.push_str("switch(t){");
@@ -1983,17 +2285,19 @@ impl Emit<'_> {
                 s
             }
             _ if i.flow_control() == FlowControl::ConditionalBranch && i.condition_code() != ConditionCode::None => {
-                format!("if({}){{{}}}", cond(i.condition_code()), goto(i.near_branch_target()))
+                format!("if({}){{{}}}", self.cond_of(i.condition_code()), goto(i.near_branch_target()))
             }
-            _ if format!("{m:?}").starts_with("Set") && i.condition_code() != ConditionCode::None => wr(i, 0, cond(i.condition_code())),
+            _ if format!("{m:?}").starts_with("Set") && i.condition_code() != ConditionCode::None => wr(i, 0, &self.cond_of(i.condition_code())),
             _ if format!("{m:?}").starts_with("Cmov") => {
                 // a 32-bit cmov clears the upper half even when the condition is false
-                format!("{{u{bits} t={}?{}:{};{}}}", cond(i.condition_code()), rd(i, 1), rd(i, 0), wr(i, 0, "t"))
+                format!("{{u{bits} t={}?{}:{};{}}}", self.cond_of(i.condition_code()), rd(i, 1), rd(i, 0), wr(i, 0, "t"))
             }
             M::Int3 | M::Ud2 | M::Hlt => format!("rt_trap(0x{:x}ull);", i.ip()),
             M::Syscall => format!("rt_syscall(c,0x{:x}ull);", i.next_ip()), // a Linux app's way to the system (rt/linux-x64/syscall.c)
             // SSE moves
-            M::Movaps | M::Movups | M::Movapd | M::Movupd | M::Movdqa | M::Movdqu => format!("{}={};", xmm(i, 0), xmm(i, 1)),
+            // (as one vector type, not the union: clang copies a union with memcpy, and a memcpy of c->x keeps the
+            // register in memory in a loop; with `.d` it lives in a wasm local and is stored at the loop's exits)
+            M::Movaps | M::Movups | M::Movapd | M::Movupd | M::Movdqa | M::Movdqu => format!("{}.d={}.d;", xmm(i, 0), xmm(i, 1)),
             M::Movd | M::Movq => {
                 let b = if m == M::Movq { 64 } else { 32 };
                 if xr(0) {
@@ -2021,6 +2325,8 @@ impl Emit<'_> {
             M::Shufps => format!("X[{d}]=shufps(X[{d}],{},{});", xmm(i, 1), i.immediate(2), d = i.op0_register().number()),
             M::Pandn | M::Andnps | M::Andnpd => format!("{{V s={};X[{d}].q=~X[{d}].q&s.q;}}", xmm(i, 1), d = i.op0_register().number()),
             M::Pinsrw => format!("X[{}].w[{}]=(u16){};", i.op0_register().number(), i.immediate(2) & 7, if i.op_kind(1) == OpKind::Memory { format!("M16({})", ea(i)) } else { rreg(i.op_register(1)) }),
+            // (SSE4.1 has a memory form, `pextrw $k, %xmm, m16`: GCC stores two bools with it, Stockfish's NNUE flags)
+            M::Pextrw if i.op_kind(0) == OpKind::Memory => format!("M16({})=X[{}].w[{}];", ea(i), i.op_register(1).number(), i.immediate(2) & 7),
             M::Pextrw => wreg(i.op_register(0), &format!("(u32)X[{}].w[{}]", i.op_register(1).number(), i.immediate(2) & 7)),
             M::Pmovmskb => wreg(i.op_register(0), &format!("pmovmskb(X[{}])", i.op_register(1).number())),
             M::Cvtsi2sd | M::Cvtsi2ss => {
@@ -2121,8 +2427,9 @@ impl Emit<'_> {
             }
             M::Rdpmc => "R[RAX]=0;R[RDX]=0;".into(),
             M::Fxsave64 | M::Fxsave => format!("fxsave(c,{});", ea(i)),
-            // one CPU: compared and exchanged in two halves (no other CPU can see between them)
-            M::Cmpxchg16b => format!("{{u64 x16_={};u64 lo=M64(x16_),hi=M64(x16_+8);f.zf=lo==R[RAX]&&hi==R[RDX];if(f.zf){{MW64(x16_,R[RBX]);MW64(x16_+8,R[RCX]);}}else{{R[RAX]=lo;R[RDX]=hi;}}}}", ea(i)),
+            // compared and exchanged in two halves under one of the runtime's locks for 16-byte lines (rt/cpu.h X16_LOCK):
+            // wasm has no 16-byte atomic, and an app's threads run at once (fixtures/memory64 counts four of them)
+            M::Cmpxchg16b => format!("{{u64 x16_={};X16_LOCK(x16_);u64 lo=M64(x16_),hi=M64(x16_+8);f.zf=lo==R[RAX]&&hi==R[RDX];if(f.zf){{MW64(x16_,R[RBX]);MW64(x16_+8,R[RCX]);}}else{{R[RAX]=lo;R[RDX]=hi;}}X16_UNLOCK(x16_);}}", ea(i)),
             M::Fxrstor64 | M::Fxrstor => format!("fxrstor(c,{});", ea(i)),
             M::Rdfsbase => wr(i, 0, "c->fs_base"),
             M::Rdgsbase => wr(i, 0, "c->gs_base"),
@@ -2340,14 +2647,6 @@ impl Emit<'_> {
             M::Fxtract => "fxtract(c);".into(),
             M::Fprem => "fprem(c,0);".into(),
             M::Fprem1 => "fprem(c,1);".into(),
-            M::Fnstenv | M::Fstenv if i.memory_size().size() == 28 => format!("fstenv(c,{});c->fcw|=0x3F;", ea(i)),
-            M::Fldenv if i.memory_size().size() == 28 => format!("fldenv(c,{});", ea(i)),
-            M::Fnsave | M::Fsave if i.memory_size().size() == 108 => format!("fsave(c,{});", ea(i)),
-            M::Frstor if i.memory_size().size() == 108 => format!("frstor(c,{});", ea(i)),
-            M::Fcmovb | M::Fcmove | M::Fcmovbe | M::Fcmovu | M::Fcmovnb | M::Fcmovne | M::Fcmovnbe | M::Fcmovnu => {
-                let on = match m { M::Fcmovb => "f.cf", M::Fcmove => "f.zf", M::Fcmovbe => "(f.cf|f.zf)", M::Fcmovu => "f.pf", M::Fcmovnb => "!f.cf", M::Fcmovne => "!f.zf", M::Fcmovnbe => "!(f.cf|f.zf)", _ => "!f.pf" };
-                format!("if({on})ST(0)=ST({});", sti(i.op_register(i.op_count() - 1)))
-            }
             M::Rsqrtss | M::Rcpss => {
                 let src = if i.op_kind(1) == OpKind::Register { format!("X[{}].ps[0]", i.op_register(1).number()) } else { format!("MF32({})", ea(i)) };
                 format!("X[{}].ps[0]=1.0f/{};", i.op0_register().number(), if m == M::Rcpss { src } else { format!("__builtin_sqrtf({src})") })
@@ -2361,6 +2660,7 @@ impl Emit<'_> {
     }
 
     fn func(&mut self, entry: u64, f: &Func, entries: &BTreeSet<u64>) -> String {
+        self.lazy = None;
         if !f.insns.contains_key(&entry) {
             // nothing decodes there (a code-looking value in data): reached only by mistake
             return format!("void f_{entry:x}(Cpu*__restrict c){{rt_trap(0x{entry:x}ull);}}\n");
@@ -2425,20 +2725,51 @@ impl Emit<'_> {
             DOS_DS.with(|d| d.set(loads_ds || in_blob));
         }
         let head_len = s.len();   // the function's start; its body follows (split_body cuts the body into parts)
+        // a loop that runs long in one call enters its function again at the loop's entry (rt/cpu.h AGAIN): the loops
+        // that count their rounds (count_loops), by the instruction each is entered at, and the jumps back inside
+        // them, which count too.
+        // The count is on the ways back to that instruction from inside the loop (a jump to it, or the instruction
+        // before it), not at the instruction: there it would be a way out of the loop ahead of the round's stores,
+        // and the compiler keeps a register in memory through a loop that may leave before it stores (it may not
+        // add a store to a path that had none). Measured on a benchmark's loop of 40 instructions: with the count at
+        // the entry, 8 stores to the Cpu a round; on the way back, none, as with no count.
+        // And the function comes back in at that instruction, the loop's one way in: a second way in would make it
+        // code the compiler does not treat as a loop.
+        let again_ok = f.pads.is_empty() && f.alts.is_empty() && !self.img.dos && !self.img.machine && again_span() != 0
+            && self.rare.as_ref().map_or(true, |r| r.contains(&entry));
+        let mut again: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
+        let mut ticks: BTreeSet<u64> = BTreeSet::new();
+        if again_ok {
+            for (e, body) in count_loops(f, entry, entries, self.cut, self.img.elf) {
+                if body.iter().map(|a| f.insns[a].len() as u64).sum::<u64>() < again_span() { continue; }
+                ticks.extend(body.iter().copied().filter(|a| { let i = &f.insns[a]; matches!(i.flow_control(), FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch) && is_near(i) && i.near_branch_target() <= *a && i.near_branch_target() != e && body.contains(&i.near_branch_target()) }));
+                again.insert(e, body);
+            }
+            // (a jump back inside a loop that counts, to the entry of a loop inside it that counts for itself: that count)
+            ticks.retain(|a| !again.get(&f.insns[a].near_branch_target()).is_some_and(|body| body.contains(a)));
+        }
         // instructions that overlap (a jump into the middle of another, Watcom's `test ax, imm` that hides a `mov` in its
         // immediate): the one before falls through to an instruction further on, which then needs a label
         let mut joins: BTreeSet<u64> = BTreeSet::new();
         { let mut prev = 0; for (&ip, i) in &f.insns { if prev != 0 && prev != ip && f.insns.contains_key(&prev) { joins.insert(prev); } prev = i.next_ip(); } }
         let mut prev_next = 0;
+        let mut prev_ip = 0;
+        // (a 32-bit program's direction flag is one of the function's flags too, and no instruction's list of flags
+        // names it: its loops keep them all)
+        let again_at = |t: u64| format!("{}(0x{t:x}ull,f_{entry:x});", if self.img.bits == 32 || flags_live_at(&f.insns, t) { "AGAIN_F" } else { "AGAIN" });
         for (&ip, i) in &f.insns {
             // a gap in the decoded code: the block before it must not run into this one
             if prev_next != 0 && prev_next != ip {
                 if joins.contains(&prev_next) { writeln!(s, "goto L_{prev_next:x};").unwrap(); } else { writeln!(s, "rt_trap(0x{prev_next:x}ull);").unwrap(); }
             }
+            // (a loop that counts, entered here: the instruction before, when it is the loop's, counts the round)
+            if again.get(&ip).is_some_and(|body| prev_next == ip && body.contains(&prev_ip)) { writeln!(s, "{}", again_at(ip)).unwrap(); }
             if f.leaders.contains(&ip) || joins.contains(&ip) {
+                self.lazy = None;   // (flags from elsewhere arrive at a label)
                 writeln!(s, "L_{ip:x}:;").unwrap();
                 if self.trace_pc { writeln!(s, "rt_pc(c,0x{ip:x}u);").unwrap(); }
             }
+            if again.contains_key(&ip) { self.lazy = None; writeln!(s, "A_{ip:x}:;").unwrap(); }
             // a DOS program's code that it writes over (an immediate, a displacement: dos.rs): those fields from memory
             let mut patch = [0u64; 4];
             if self.img.dos && self.img.patched.range(ip..i.next_ip()).next().is_some() {
@@ -2455,6 +2786,7 @@ impl Emit<'_> {
             PATCH.with(|p| p.set(patch));
             let mut body = self.insn(i, f, entries, entry);
             PATCH.with(|p| p.set([0; 4]));
+            if i.rflags_modified() != 0 && self.lazy.is_none_or(|l| l.ip != ip) { self.lazy = None; }
             // (a return the program may have written over this instruction: dos.rs)
             if self.img.dos && self.img.patched.contains(&(ip | 1 << 63)) {
                 body = format!("if(M8((u32)(0x{ip:x} + dos_code_delta))==0xC3){{u32 t_=M32(R[RSP]);R[RSP]=(u32)(R[RSP]+4);c->eflags=eflags_get(c,&f);dos_ret(c,t_);return;}}{body}");
@@ -2474,6 +2806,24 @@ impl Emit<'_> {
                 let t = i.near_branch_target();
                 body = body.replace(&format!("goto L_{t:x};"), &format!("{{DOS_POLL();goto L_{t:x};}}"));
             }
+            if ticks.contains(&ip) {
+                let t = i.near_branch_target();
+                body = body.replace(&format!("goto L_{t:x};"), &format!("{{AGAIN_TICK();goto L_{t:x};}}"));
+            }
+            if again_ok && matches!(i.flow_control(), FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch) && is_near(i) {
+                let t = i.near_branch_target();
+                if again.get(&t).is_some_and(|body| body.contains(&ip)) {
+                    body = body.replace(&format!("goto L_{t:x};"), &format!("{{{}goto L_{t:x};}}", again_at(t)));
+                }
+            }
+            // (and a jump through a table, back to the entry of a loop this instruction is in)
+            if again_ok && i.flow_control() == FlowControl::IndirectBranch {
+                for &t in f.tables.get(&ip).into_iter().flatten().collect::<BTreeSet<_>>() {
+                    if again.get(&t).is_some_and(|body| body.contains(&ip)) {
+                        body = body.replace(&format!("goto L_{t:x};"), &format!("{{{}goto L_{t:x};}}", again_at(t)));
+                    }
+                }
+            }
             if self.img.machine && !body.is_empty() {
                 // the instruction's address, for the fault it may raise; its stores as calls (MW64...); an
                 // interrupt is taken at the function's start and at each jump back (rt_poll)
@@ -2492,6 +2842,7 @@ impl Emit<'_> {
                 FlowControl::Next | FlowControl::Call | FlowControl::IndirectCall | FlowControl::ConditionalBranch => i.next_ip(),
                 _ => 0,
             };
+            prev_ip = ip;
             // fallthrough into code this function does not hold (another function's entry)
             if prev_next != 0 && !f.insns.contains_key(&prev_next) {
                 if entries.contains(&prev_next) {
@@ -2505,7 +2856,18 @@ impl Emit<'_> {
         // a body too large for clang to compile in reasonable time: in parts (split_body)
         let plain = f.alts.is_empty();
         if f.pads.is_empty() && !self.img.elf && !self.img.dos && !self.img.machine && std::env::var_os("LIFTER_MUSTTAIL").is_none() && s.len() - head_len > part_bytes() {
-            return split_body(entry, &s[..head_len], &s[head_len..], plain);
+            // (a body in parts is a loop over its parts already: its jumps back stay as they were)
+            let body = s[head_len..].replace("AGAIN_F(", "AGAIN_NO(").replace("AGAIN(", "AGAIN_NO(").replace("AGAIN_TICK();", "");
+            return split_body(entry, &s[..head_len], &body, plain);
+        }
+        if !again.is_empty() {
+            let with_call = again.values().filter(|body| body.iter().any(|a| matches!(f.insns[a].flow_control(), FlowControl::Call | FlowControl::IndirectCall))).count();
+            self.again = [self.again[0] + 1, self.again[1] + again.len() as u32, self.again[2] + with_call as u32];
+            let at = s[..head_len].find("Flags f={0};(void)f;").expect("a function's flags") + "Flags f={0};(void)f;".len();
+            let mut w = String::from("AGAIN_HEAD();if(__builtin_expect(c->again!=0,0)){switch(AGAIN_ENTER()){");
+            for t in again.keys() { write!(w, "case 0x{t:x}ull:goto A_{t:x};").unwrap(); }
+            w.push_str("}rt_unimpl(0);}");
+            s.insert_str(at, &w);
         }
         // LIFTER_LOCAL_REGS=1 (a Linux app's plain functions): the registers in a local array, so that clang may keep them
         // in wasm locals across a loop; c->r is shared memory (wasm32-wasip1-threads), so clang may not move a store to
@@ -2519,6 +2881,145 @@ impl Emit<'_> {
         s.push_str("}\n");
         s
     }
+}
+
+/// A function's code as a graph: each instruction's successors and predecessors inside the function, by its place
+/// in the function's instructions (which are in address order).
+struct Flow { at: Vec<u64>, succ: Vec<Vec<u32>>, pred: Vec<Vec<u32>> }
+impl Flow {
+    /// (Padding that falls into a function's entry is no edge here: a call that never returns, the padding
+    /// after it, then the next function, which a function is not cut at. mingw's 32-bit start-up ends so, and the
+    /// function after it jumps to its start: the whole of it looked like a loop.)
+    /// (Nor is a jump to another function's entry that this function's instructions run through, `cut`: it is
+    /// written as a call of that function, so no loop of this one goes round through it. Stockfish has 684
+    /// such jumps back, each the jump back of a loop that is the other function's.)
+    fn new(f: &Func, entry: u64, entries: &BTreeSet<u64>, cut: &BTreeSet<u64>) -> Flow {
+        let other = |i: &Instruction| matches!(i.mnemonic(), Mnemonic::Nop | Mnemonic::Int3) && entries.contains(&i.next_ip());
+        let stays = |i: &Instruction| is_near(i) && (i.near_branch_target() == entry || !cut.contains(&i.near_branch_target()));
+        let at: Vec<u64> = f.insns.keys().copied().collect();
+        let index = |a: u64| at.binary_search(&a).ok().map(|k| k as u32);
+        let mut succ = vec![Vec::new(); at.len()];
+        let mut pred = vec![Vec::new(); at.len()];
+        for (k, i) in f.insns.values().enumerate() {
+            let mut to: Vec<u64> = Vec::new();
+            match i.flow_control() {
+                FlowControl::Return | FlowControl::Exception => {}
+                FlowControl::UnconditionalBranch => if stays(i) { to.push(i.near_branch_target()); },
+                FlowControl::ConditionalBranch => { to.push(i.next_ip()); if stays(i) { to.push(i.near_branch_target()); } }
+                FlowControl::IndirectBranch => to.extend(f.tables.get(&i.ip()).into_iter().flatten().copied()),
+                _ => if !other(i) { to.push(i.next_ip()); },
+            }
+            for t in to.into_iter().filter_map(index) {
+                if !succ[k].contains(&t) { succ[k].push(t); pred[t as usize].push(k as u32); }
+            }
+        }
+        Flow { at, succ, pred }
+    }
+    /// What `from` reaches along `edges`, among the instructions `inside` holds.
+    fn reach(&self, from: u32, edges: &[Vec<u32>], inside: &[bool]) -> Vec<bool> {
+        let mut seen = vec![false; self.at.len()];
+        let mut work = vec![from];
+        seen[from as usize] = true;
+        while let Some(k) = work.pop() {
+            for &t in &edges[k as usize] {
+                if inside[t as usize] && !seen[t as usize] { seen[t as usize] = true; work.push(t); }
+            }
+        }
+        seen
+    }
+    /// The loops among the instructions `inside` holds: each largest set of them where every one reaches every
+    /// other. A loop has a jump back in it (code that only falls through goes forward), so each is found from one.
+    fn loops(&self, inside: &[bool]) -> Vec<Vec<u32>> {
+        let mut found: Vec<Vec<u32>> = Vec::new();
+        let mut taken = vec![false; self.at.len()];
+        for j in 0..self.at.len() {
+            if !inside[j] || taken[j] { continue; }
+            let Some(&h) = self.succ[j].iter().find(|&&h| h as usize <= j && inside[h as usize]) else { continue };
+            let (down, up) = (self.reach(h, &self.succ, inside), self.reach(j as u32, &self.pred, inside));
+            if !down[j] { continue; }
+            let body: Vec<u32> = (0..self.at.len() as u32).filter(|&k| down[k as usize] && up[k as usize]).collect();
+            for &k in &body { taken[k as usize] = true; }
+            found.push(body);
+        }
+        found
+    }
+}
+
+/// The loops of a function that count their rounds, each as the instruction it is entered at and its instructions:
+/// the loops with one way in, from the outermost inwards.
+/// - Inside one with no call the search stops. Its inner loops add their rounds to its count: one that counted for
+///   itself would be a second way into the outer loop, which the compiler then no longer treats as a loop.
+/// - Inside one with a call the search goes on. The call stores and loads the registers on every round anyway, and
+///   a round of it may never end (a program's main loop around the loop that does the work).
+/// - A loop with two ways in is left alone (one more would not be the first, but the instruction to enter it at
+///   again is not one place), and the loops inside it are looked at in turn.
+/// `resumes`: a Linux app's function is entered where its calls return to as well (c->resume), each a way in.
+fn count_loops(f: &Func, entry: u64, entries: &BTreeSet<u64>, cut: &BTreeSet<u64>, resumes: bool) -> Vec<(u64, BTreeSet<u64>)> {
+    let fl = Flow::new(f, entry, entries, cut);
+    let mut out = Vec::new();
+    let mut work = vec![vec![true; fl.at.len()]];
+    while let Some(inside) = work.pop() {
+        for body in fl.loops(&inside) {
+            let mut here = vec![false; fl.at.len()];
+            for &k in &body { here[k as usize] = true; }
+            // the ways in: from an instruction outside the loop, at the function's entry, where the function is resumed
+            let ways: Vec<u32> = body.iter().copied().filter(|&k| fl.at[k as usize] == entry || (resumes && f.rets.contains(&fl.at[k as usize])) || fl.pred[k as usize].iter().any(|&p| !here[p as usize])).collect();
+            let calls = body.iter().any(|&k| matches!(f.insns[&fl.at[k as usize]].flow_control(), FlowControl::Call | FlowControl::IndirectCall));
+            if ways.len() == 1 {
+                out.push((fl.at[ways[0] as usize], body.iter().map(|&k| fl.at[k as usize]).collect()));
+                if !calls { continue; }
+            }
+            // (no way in: code nothing reaches, past a call that never returns)
+            if !ways.is_empty() && body.len() > ways.len() {
+                for &k in &ways { here[k as usize] = false; }
+                work.push(here);
+            }
+        }
+    }
+    out
+}
+
+/// The functions whose loops count their rounds (rt/cpu.h AGAIN): the ones nothing shows are called often. A
+/// function called often is compiled well by the engine after some calls, and the count would only cost it: each
+/// loop that counts adds an entry to the function, which is code (Stockfish: 30% more with every function's
+/// outermost loops counting) and keeps less of the function's state known across the loop.
+/// Called often: called from inside a loop, or by itself, or by a function that is called often. The rest are the
+/// program's entry, a thread's start, what those call once, and the functions only reached through a pointer.
+fn rare_funcs(funcs: &BTreeMap<u64, Func>, cut: &BTreeSet<u64>) -> BTreeSet<u64> {
+    let mut calls: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
+    let mut often: BTreeSet<u64> = BTreeSet::new();
+    let entries: BTreeSet<u64> = funcs.keys().copied().collect();
+    for (&e, f) in funcs {
+        let fl = Flow::new(f, e, &entries, cut);
+        let mut looped = vec![false; fl.at.len()];
+        for body in fl.loops(&vec![true; fl.at.len()]) {
+            for k in body { looped[k as usize] = true; }
+        }
+        for (k, i) in f.insns.values().enumerate() {
+            if !matches!(i.flow_control(), FlowControl::Call | FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch) || !is_near(i) { continue; }
+            let t = i.near_branch_target();
+            // (a jump to another function is a call of it; a jump to this one's entry is a loop)
+            if funcs.contains_key(&t) && (i.flow_control() == FlowControl::Call || (t != e && (!f.insns.contains_key(&t) || cut.contains(&t)))) {
+                if t == e || looped[k] { often.insert(t); }
+                calls.entry(e).or_default().push(t);
+            }
+        }
+    }
+    let mut work: Vec<u64> = often.iter().copied().collect();
+    while let Some(e) = work.pop() {
+        for &t in calls.get(&e).map(|v| v.as_slice()).unwrap_or(&[]) {
+            if often.insert(t) { work.push(t); }
+        }
+    }
+    funcs.keys().filter(|e| !often.contains(e)).copied().collect()
+}
+
+/// The least code, in bytes, a loop holds for it to count its rounds and enter its function again (rt/cpu.h AGAIN;
+/// LIFTER_AGAIN; 0: no loop does). The count costs a loop nothing that was measured (a loop of four instructions:
+/// 424 ms without it, 423 with), so every loop does.
+fn again_span() -> u64 {
+    static SPAN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *SPAN.get_or_init(|| std::env::var("LIFTER_AGAIN").ok().and_then(|v| v.parse().ok()).unwrap_or(1))
 }
 
 /// One byte of state per byte of the executable sections: 0 nothing known, 1 the first byte of an instruction,
@@ -3162,6 +3663,7 @@ fn lift() {
             }
             loop {
                 let before = entries.len();
+                let tables_before = bounded_tables(|m| m.len());
                 funcs.clear();
                 // (another part's functions end this part's: a jump there is a tail jump through the runtime)
                 let known: BTreeSet<u64> = if have.is_empty() { entries.clone() } else { entries.union(&have).copied().collect() };
@@ -3170,7 +3672,8 @@ fn lift() {
                     entries.extend(calls.into_iter().filter(|t| img.is_code(*t) && !have.contains(t)));
                     funcs.insert(e, f);
                 }
-                if entries.len() == before {
+                // (and again while a function found a table another one's chunk takes: see bounded_tables)
+                if entries.len() == before && bounded_tables(|m| m.len()) == tables_before {
                     break;
                 }
             }
@@ -3182,11 +3685,13 @@ fn lift() {
     }
     // a fallthrough into another function's entry is emitted as a call to it: make sure it exists
     let cut = found32.as_ref().map(|f| &f.hard).unwrap_or(&entries);
-    let mut em = Emit { trace_pc: args.iter().any(|a| a == "--trace-pc"), img: &img, unimpl: BTreeMap::new(), avx: 0, unresolved: 0, cut, counted: BTreeSet::new(), unresolved_at: BTreeSet::new(), pointer_jumps: BTreeSet::new() };
+    let mut em = Emit { trace_pc: args.iter().any(|a| a == "--trace-pc"), img: &img, unimpl: BTreeMap::new(), avx: 0, unresolved: 0, cut, counted: BTreeSet::new(), unresolved_at: BTreeSet::new(), pointer_jumps: BTreeSet::new(), rare: None, again: [0; 3], lazy: None };
+    if std::env::var_os("LIFTER_AGAIN_ALL").is_none() && !img.dos && !img.machine && again_span() != 0 { em.rare = Some(rare_funcs(&funcs, cut)); }
     let _ = em.img;
     let parts: usize = args.iter().position(|a| a == "--split").map(|i| args[i + 1].parse().expect("--split N")).unwrap_or(1).max(1);
     // (a 64-bit app's files stay as they were: cpu.h takes GUEST_BITS as 64 when it is not defined)
-    let mut header = String::from(if bits == 32 { "#define GUEST_BITS 32\n#include \"cpu.h\"\n" } else { "#include \"cpu.h\"\n" });
+    // (LIFTED_CODE: guest memory as the runtime's own code cannot see it, rt/cpu.h GM)
+    let mut header = String::from(if bits == 32 { "#define LIFTED_CODE 1\n#define GUEST_BITS 32\n#include \"cpu.h\"\n" } else { "#define LIFTED_CODE 1\n#include \"cpu.h\"\n" });
     // (a program lifted on its own: its name, for a training run's notes of what ran, rt/cpu.h PROF_FN)
     if let Some(u) = &user { header = format!("#define PROF_NAME \"{u}\"\n{header}"); }
     // a program lifted on its own (a machine's, lifted when it first runs and again when code of it is missed): its
@@ -3365,6 +3870,7 @@ fn lift() {
     eprintln!("{} jump tables recovered; {} `jmp reg` left as indirect calls (tail calls through pointers, or switches not recognised)", funcs.values().map(|f| f.tables.len()).sum::<usize>(), em.unresolved);
     eprintln!("{} AVX-or-later instructions avx.rs does not handle become traps (the virtual CPU does not report AVX: code that checks CPUID takes its SSE paths)", em.avx);
     eprintln!("not lifted yet, in the other functions: {missing} instructions ({:.2} %)", 100.0 * f64::from(missing) / total.max(1) as f64);
+    eprintln!("{} loops count their rounds, in {} functions; {} of them have a call inside (rt/cpu.h AGAIN)", em.again[1], em.again[0], em.again[2]);
     let mut v: Vec<_> = em.unimpl.iter().collect();
     v.sort_by(|a, b| b.1.cmp(a.1));
     for (m, n) in v.iter().take(200) {
@@ -3457,6 +3963,7 @@ fn census32(img: &Image, mods: &[(String, Image)], found: &Found, funcs: &BTreeM
     eprintln!("{} AVX-or-later instructions avx.rs does not handle become traps (the virtual CPU does not report AVX)", em.avx);
     let missing: u32 = em.unimpl.values().sum();
     eprintln!("not lifted, each stops the app if reached: {missing} instructions ({:.2} % of the distinct ones)", 100.0 * f64::from(missing) / unique.max(1) as f64);
+    eprintln!("{} loops count their rounds, in {} functions; {} of them have a call inside (rt/cpu.h AGAIN)", em.again[1], em.again[0], em.again[2]);
     let mut v: Vec<_> = em.unimpl.iter().collect();
     v.sort_by(|a, b| b.1.cmp(a.1));
     for (m, n) in v.iter().take(200) {
@@ -3573,6 +4080,8 @@ fn extra(i: &Instruction, elf: bool, machine: bool) -> Option<String> {
                 format!("{{u{bits} e={},o={};(void)sub{bits}(&f,e,o,0);if(f.zf){{{}}}else{{{}}}}}", rreg(acc), rd(i, 0), wr(i, 0, &rd(i, 1)), wreg(acc, "o"))
             }
         }
+        // (as a machine's, machine_insn: two halves under the runtime's lock for the 16-byte line, rt/cpu.h X16_LOCK)
+        M::Cmpxchg16b => format!("{{u64 x16_={};X16_LOCK(x16_);u64 lo=M64(x16_),hi=M64(x16_+8);f.zf=lo==R[RAX]&&hi==R[RDX];if(f.zf){{MW64(x16_,R[RBX]);MW64(x16_+8,R[RCX]);}}else{{R[RAX]=lo;R[RDX]=hi;}}X16_UNLOCK(x16_);}}", ea(i)),
         M::Add | M::Sub | M::And | M::Or | M::Xor | M::Inc | M::Dec if i.has_lock_prefix() && mem0 => {
             let b = if matches!(m, M::Inc | M::Dec) { "1".to_string() } else { rd(i, 1) };
             let (op, fl) = match m {
@@ -3657,6 +4166,14 @@ fn extra(i: &Instruction, elf: bool, machine: bool) -> Option<String> {
         M::Int => format!("rt_trap(0x{:x}ull);", i.ip()),
         M::Stmxcsr => format!("M32({})=c->mxcsr;", ea(i)),
         M::Ldmxcsr => format!("c->mxcsr=M32({});", ea(i)),
+        M::Fnstenv | M::Fstenv if i.memory_size().size() == 28 => format!("fstenv(c,{});c->fcw|=0x3F;", ea(i)),
+        M::Fldenv if i.memory_size().size() == 28 => format!("fldenv(c,{});", ea(i)),
+        M::Fnsave | M::Fsave if i.memory_size().size() == 108 => format!("fsave(c,{});", ea(i)),
+        M::Frstor if i.memory_size().size() == 108 => format!("frstor(c,{});", ea(i)),
+        M::Fcmovb | M::Fcmove | M::Fcmovbe | M::Fcmovu | M::Fcmovnb | M::Fcmovne | M::Fcmovnbe | M::Fcmovnu => {
+            let on = match m { M::Fcmovb => "f.cf", M::Fcmove => "f.zf", M::Fcmovbe => "(f.cf|f.zf)", M::Fcmovu => "f.pf", M::Fcmovnb => "!f.cf", M::Fcmovne => "!f.zf", M::Fcmovnbe => "!(f.cf|f.zf)", _ => "!f.pf" };
+            format!("if({on})ST(0)=ST({});", sti(i.op_register(i.op_count() - 1)))
+        }
         // ---- x87 ----
         M::Fld if is_st(i, 0) => format!("{{fpx v=ST({});fpush(c,v);}}", sti(i.op_register(0))),
         M::Fld | M::Fild => format!("fpush(c,{});", fmem(i)),
@@ -3735,7 +4252,8 @@ fn extra(i: &Instruction, elf: bool, machine: bool) -> Option<String> {
         M::Shufpd => format!("X[{d}]=shufpd(X[{d}],{},{});", xsrc(i), i.immediate(2), d = xd()),
         M::Pmulhw | M::Pmulhuw | M::Pmaddwd | M::Pmaddubsw | M::Pminsw | M::Pmaxsw | M::Pminub | M::Pmaxub | M::Pminsb | M::Pmaxsb | M::Pminuw | M::Pmaxuw | M::Pminsd | M::Pmaxsd | M::Pminud | M::Pmaxud
         | M::Paddsb | M::Psubsb | M::Paddsw | M::Psubsw | M::Paddusb | M::Psubusb | M::Paddusw | M::Psubusw | M::Pavgb | M::Pavgw | M::Pmulld | M::Psadbw
-        | M::Packsswb | M::Packssdw | M::Packusdw | M::Pshufb | M::Pcmpeqq | M::Pcmpgtq => format!("X[{d}]={}(X[{d}],{});", format!("{m:?}").to_lowercase(), xsrc(i), d = xd()),
+        | M::Packsswb | M::Packssdw | M::Packusdw | M::Pshufb | M::Pcmpeqq | M::Pcmpgtq
+        | M::Phaddw | M::Phaddd | M::Phsubw | M::Phsubd | M::Phaddsw | M::Phsubsw | M::Pmulhrsw | M::Psignb | M::Psignw | M::Psignd => format!("X[{d}]={}(X[{d}],{});", format!("{m:?}").to_lowercase(), xsrc(i), d = xd()),
         M::Pabsb => format!("X[{}]=pabs_b({});", xd(), xsrc(i)),
         M::Pabsw => format!("X[{}]=pabs_w({});", xd(), xsrc(i)),
         M::Pabsd => format!("X[{}]=pabs_d({});", xd(), xsrc(i)),
@@ -3797,7 +4315,7 @@ fn extra(i: &Instruction, elf: bool, machine: bool) -> Option<String> {
             if matches!(m, M::Pcmpistri | M::Pcmpestri) { format!("{{u32 r={r};R[1]=pcmpstri(r,{imm});}}") } else { format!("{{u32 r={r};X[0]=pcmpstrm(r,{imm});}}") }
         }
         M::Rdsspq | M::Rdsspd => wr(i, 0, "0"), // no shadow stack: reads as 0, as when CET is off
-        M::Movntdq | M::Movntps | M::Movntpd | M::Movntdqa => format!("{}={};", xmm_op(i, 0), xmm_op(i, 1)),
+        M::Movntdq | M::Movntps | M::Movntpd | M::Movntdqa => format!("{}=VV({});", xmm_op(i, 0), xmm_op(i, 1)),
         M::Movnti => wr(i, 0, &rd(i, 1)),
         M::Cvttsd2si | M::Cvttss2si | M::Cvtsd2si | M::Cvtss2si => {
             let src = if i.op_kind(1) == OpKind::Register {
@@ -4042,6 +4560,79 @@ fn msvc_continuations(img: &Image, ib: u64, info: u64, entry: u64, end: u64) -> 
 }
 /// The language handler an image's unwind info names for the function at `entry` (a personality routine, or
 /// an import thunk to one): the exception dispatcher calls it, so it must be a lifted entry.
+/// The exception-table entry whose unwind information chains it to the entry of the function it is part of
+/// (UNW_FLAG_CHAININFO): MSVC's chunks of one function, followed to the first. None for an entry not chained.
+fn chain_root(img: &Image, entry: u64) -> Option<u64> {
+    let mut at = entry;
+    for _ in 0..16 {
+        let info = *img.unwind.get(&at)?;
+        let b = img.bytes(info)?;
+        if b.len() < 4 || b[0] >> 3 & 4 == 0 { return (at != entry).then_some(at); }
+        let p = info + 4 + 2 * ((b[2] as u64 + 1) & !1);
+        at = img.base_of(at) + u64::from(img.u32(p)?);
+    }
+    None
+}
+/// The code of the function a chained chunk holding `ip` belongs to, and of all its chunks, decoded by following its
+/// flow from the function's entry (no jump tables, no calls followed): where the compare that bounds a table in a
+/// cold chunk is, and the `lea` of the image base. Kept by the function's entry.
+fn chunk_context(img: &Image, ip: u64) -> Option<std::sync::Arc<BTreeMap<u64, Instruction>>> {
+    type Families = (BTreeMap<u64, u64>, BTreeMap<u64, Vec<(u64, u64)>>);   // chunk -> root; root -> its ranges
+    static FAMILIES: std::sync::OnceLock<Families> = std::sync::OnceLock::new();
+    static CTX: std::sync::Mutex<BTreeMap<u64, std::sync::Arc<BTreeMap<u64, Instruction>>>> = std::sync::Mutex::new(BTreeMap::new());
+    let (roots, ranges) = FAMILIES.get_or_init(|| {
+        let mut roots = BTreeMap::new();
+        let mut ranges: BTreeMap<u64, Vec<(u64, u64)>> = BTreeMap::new();
+        for (&b, &e) in &img.pdata {
+            if let Some(r) = chain_root(img, b) {
+                roots.insert(b, r);
+                ranges.entry(r).or_default().push((b, e));
+            }
+        }
+        for (r, v) in ranges.iter_mut() { if let Some(&e) = img.pdata.get(r) { v.push((*r, e)); } }
+        (roots, ranges)
+    });
+    let (&chunk, &end) = img.pdata.range(..=ip).next_back()?;
+    if ip >= end { return None; }
+    let root = *roots.get(&chunk)?;
+    if let Some(c) = CTX.lock().unwrap().get(&root) { return Some(c.clone()); }
+    let family = ranges.get(&root)?;
+    let inside = |t: u64| family.iter().any(|&(b, e)| t >= b && t < e);
+    let mut insns = BTreeMap::new();
+    let mut work = vec![root];
+    while let Some(mut at) = work.pop() {
+        while inside(at) && !insns.contains_key(&at) && insns.len() < 1 << 18 {
+            let Some(bytes) = img.bytes(at) else { break };
+            let i = Decoder::with_ip(64, &bytes[..bytes.len().min(16)], at, DecoderOptions::NONE).decode();
+            if i.is_invalid() { break; }
+            insns.insert(at, i);
+            match i.flow_control() {
+                FlowControl::Next | FlowControl::Call | FlowControl::IndirectCall => at = i.next_ip(),
+                FlowControl::ConditionalBranch => { work.push(i.near_branch_target()); at = i.next_ip(); }
+                FlowControl::UnconditionalBranch if is_near(&i) => at = i.near_branch_target(),
+                _ => break,
+            }
+        }
+    }
+    // and each part swept from its start: the blocks only a jump table reaches (a case of the function's own switch
+    // that jumps into the chunk, d3dcompiler_47's at 0x1e8fa) are not found by the flow. MSVC puts the tables after
+    // the code: what the sweep decodes there is not reached by any real path, and a block with two ways in has no
+    // single path (path_bound)
+    for &(b, e) in family {
+        let mut at = b;
+        while at < e && insns.len() < 1 << 19 {
+            if let Some(i) = insns.get(&at) { at = i.next_ip(); continue; }
+            let Some(bytes) = img.bytes(at) else { break };
+            let i = Decoder::with_ip(64, &bytes[..bytes.len().min(16)], at, DecoderOptions::NONE).decode();
+            if i.is_invalid() { break; }
+            insns.insert(at, i);
+            at = i.next_ip();
+        }
+    }
+    let c = std::sync::Arc::new(insns);
+    CTX.lock().unwrap().insert(root, c.clone());
+    Some(c)
+}
 fn unwind_handler(img: &Image, entry: u64) -> Option<u64> {
     let info = *img.unwind.get(&entry)?;
     let b = img.bytes(info)?;
@@ -4135,5 +4726,18 @@ mod tests {
         let prev: Vec<&Instruction> = insns.iter().rev().filter(|i| i.ip() <= load.ip()).collect();
         assert_eq!(table_bound(&prev, load.ip(), Register::RCX), None, "the setne's compare taken as the bound");
         assert_eq!(guard_bound(&prev, load.ip()), Some(13));
+    }
+    /// A 32-bit switch whose compare and branch have x87 code between them (MSVC 6, MOHAA's 0x4e78a7..0x4e78fc, written
+    /// again here by hand): `cmp eax,5; fild; fsubr; fstp; fld; ja; jmp [eax*4+T]`. The x87 instructions write C1,
+    /// which iced lists among the flags; the compare was taken for one no branch reads, and the table had no bound
+    #[test]
+    fn x87_code_between_a_compare_and_its_branch() {
+        let code = [0x83, 0xf8, 0x05, 0xdb, 0x44, 0x24, 0x08, 0xd8, 0xe9, 0xdd, 0xd8, 0xd9, 0x05, 0x00, 0x20, 0x40, 0x00,
+            0x0f, 0x87, 0x10, 0x00, 0x00, 0x00, 0xff, 0x24, 0x85, 0x00, 0x30, 0x40, 0x00];
+        let insns: Vec<Instruction> = iced_x86::Decoder::with_ip(32, &code, 0x40_1000, iced_x86::DecoderOptions::NONE).into_iter().collect();
+        let jmp = insns.last().unwrap();
+        assert!(is_table_jump(jmp));
+        let prev: Vec<&Instruction> = insns.iter().rev().collect();
+        assert_eq!(table_bound(&prev, jmp.ip(), jmp.memory_index().full_register()), Some(6));
     }
 }

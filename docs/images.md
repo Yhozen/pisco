@@ -38,7 +38,7 @@ checks one). What is `pisco`'s own:
   a machine's are in the kernel's module or in side modules (`side`).
 - **The CPU features are built into the module** (`rt_cpu_features`, by `tools/recipe-gen.py`); **the registry is
   not**: the host hands the config's values to the runtime at start (`SW_REGISTRY`, one value a line:
-  `<key>\t<name>\tdword|sz\t<value>`), and `rt/windows-x86/advapi32.c` reads them. So a registry change leaves
+  `<key>\t<name>\tdword|sz\t<value>`), and `rt/windows/registry.c` reads them. So a registry change leaves
   the module as it was.
 - **`build`** in the config: the lift key, a hash of the lifter's sources, clang's version and levels, and the
   versions of the extractors a recipe's steps ran (`tools`).
@@ -47,7 +47,10 @@ checks one). What is `pisco`'s own:
 
 ### How hosts read an image
 
-[`web/image.mjs`](../web/image.mjs) parses the documents and the tars and stacks the file layers into a drive.
+[`web/image.mjs`](../web/image.mjs) parses the documents and the tars and stacks the file layers into a drive. A
+file keeps its layer's mtime (a zip's files have theirs, every other file 0); the hosts answer the runtime's
+`host_mtime` with it, and `rt/vfs.c` gives it to GetFileAttributesExW, FindFirstFile, GetFileInformationByHandle and
+`_stat64` (a file with none gets the fixed time it always had).
 `web/run-node.mjs <image>` reads the blobs from the folder (checking every digest); in the browser the page
 (`web/browser/main.js`, `?image=<url>`) fetches and checks the documents and the module, and the workers read the
 drive from `tools/serve.mjs`, which serves an image's drive below `<image>/c/`. The runtime's file system
@@ -131,8 +134,8 @@ layout` checks that no other list exists and that every file is in a base):
 
 | Base | Runtime | Sources | Apps (recipes) |
 |---|---|---|---|
-| `base/windows-x86:1` | Windows x86 | `rt/*.c`, `rt/windows-x86/*.c` | hello32, Narbacular Drop |
-| `base/windows-x64:1` | Windows x64 | `rt/*.c`, `rt/gdk/*.c`, `rt/windows-x64/*.c` | hello64, SimpleTriangleDesktop, SimplePBR (folders the user built), Desire (a zip) |
+| `base/windows-x86:1` | Windows x86 | `rt/*.c`, `rt/windows/*.c`, `rt/windows-x86/*.c` | hello32, Narbacular Drop |
+| `base/windows-x64:1` | Windows x64 | `rt/*.c`, `rt/windows/*.c`, `rt/gdk/*.c`, `rt/windows-x64/*.c` | hello64, SimpleTriangleDesktop, SimplePBR (folders the user built), Desire (a zip) |
 | `base/xbox-series:1` | Xbox Series | `rt/*.c`, `rt/gdk/*.c`, `rt/xbox-series/*.c` | Doom (`out/doom/game`, built by tests/gfx/doom.sh) |
 
 What a base promises its apps (`platform`, `stability`, `provides`, `[cpu]`, `[registry]`, `[files]`, each
@@ -174,6 +177,7 @@ pisco search                         # every app: the catalogue (https://pisco.r
 pisco install hello32                # made only from this repository's sources: the official image is pulled
 pisco install narbacular-drop        # given away by its publisher: shown, asked, fetched from DigiPen, checked, built here
 pisco install mohaa --input installer=~/Downloads/mohaaspdemo.zip   # your own file: checked by its sha256, built here
+pisco install daggerfall              # your own file, in your Steam library: found there, built here (pisco steam lists them)
 pisco install @ns/app                # a listed source's (sources.toml), or one you named: pisco source add @ns <git url>
 pisco open narbacular-drop           # in your browser (WebGPU): its picture, its sound, the keyboard and the mouse
 pisco run hello32                    # in Node, in the terminal: what it prints (no screen: a game runs unseen there)
@@ -203,6 +207,17 @@ toolchain, which `pisco` fetches the first time ([below](#the-toolchain)), and t
 keeps is in `~/.pisco` ([the store](#the-store)): removing that folder removes it all, the user's saves included.
 A new release is installed beside the old one (`kit/<version>`). Apps installed by the old one stay. Installing one
 again takes the new version's image, because an image and its host change together.
+
+**Games you have on Steam.** A recipe whose input a Steam app ships says which (`[input.steam]`,
+[spec/recipe.md](spec/recipe.md#steam)), and `pisco` looks for it in your Steam libraries before it asks you for a
+path: `pisco install daggerfall` finds Steam's `DF/DAGGER` folder by itself. `pisco steam` lists the libraries it
+found, and for each such app whether Steam has it, where, and whether it is the version the recipe was checked with.
+Steam does not install a Windows game on a Mac. There, a game you own can still be downloaded with Steam's console
+(`steam://open/console`, then the `download_depot` line `pisco steam` prints), and `pisco` finds it where the console
+put it. `pisco` only reads Steam's files: it never starts Steam, never reads your login, and fetches nothing from
+Steam. What it finds is checked as any input is, and the game is built on your computer; nothing of it is sent
+anywhere. `PISCO_STEAM` names Steam's folder when it is not in one of Steam's usual places.
+([research/steam.md](research/steam.md) has why it works this way, and what a publisher could add.)
 
 ### PISCO on this computer, for a page
 
@@ -444,14 +459,19 @@ manifest digest is the last line on stdout):
 2. **extraction** (read inside `pisco`, [Recipes](#recipes)): into `<cache>/extract/<sha256>-innosetup`, once per installer. `--compare <folder>`
    sets the extracted `{app}` against another installation (a Wine prefix's) and prints the differences. Each
    `cab` step is taken out of its cabinet once per cabinet and list of files, into
-   `<cache>/extract/<sha256>-innosetup-cab-<key>`. A zip goes to `<cache>/extract/<sha256>-zip`. With
+   `<cache>/extract/<sha256>-innosetup-cab-<key>`. A zip goes to `<cache>/extract/<sha256>-zip`, its files' times
+   in `.times` beside them (one `<seconds>\t<path>` a line): they become the `app` layer's mtimes
+   ([spec/image.md](spec/image.md#files)), and a zip's extraction made before pisco kept them is made again. With
    `--files-only` the build stops here: the app's files are checked against the recipe's lock, and nothing is
    compiled (no compiler is fetched). `copy` step's files are copied into the
    extraction, whose folder then ends in `-add-<key>`, the key being their names and sha256s;
 3. **lifting**: the lifter and clang on the lifted C, once per **lift key**: the sha256 of the images the lifter
    reads (the exe and every shipped DLL that is not `builtin`), the lifter (its version and a hash of its sources
    and `Cargo.lock`; `pisco` builds it first), `rt/cpu.h` and `rt/modules.h`, the lifter's options, clang's version and
-   the recipe's `opt`. `<cache>/lift/<key>/` holds the C and the objects;
+   the recipe's `opt`. `<cache>/lift/<key>/` holds the C and the objects. A build that stops while it compiles
+   (Ctrl-C, clang killed when memory runs out) leaves its lifted C and the objects it finished; the next build of the
+   same key takes them up and compiles only the rest. ezEngine's MeshRenderSample is 8 files of 25 MB of C, about 8
+   minutes each: one failed file used to cost all 40 minutes again;
 4. **the runtime**: each source compiled once per key: its own bytes, every header, table, included source and
    font under `rt/`, the flags and clang's version (`<cache>/rt/<key>.o`); the import table
    (`tools/gen-imports.sh`, which `tools/build-app.sh` uses too) and the CPU features are compiled once per content;

@@ -23,7 +23,7 @@ pub fn port() -> u16 { std::env::var("PISCO_PORT").ok().and_then(|p| p.parse().o
 pub const API: u32 = 1;
 /// The API's routes, as docs/spec/local.md lists them (tests/spec.sh checks the two are the same; Server::handle
 /// answers them)
-pub const ROUTES: &[&str] = &["GET /v1/version", "GET /v1/token", "GET /v1/apps", "GET /v1/apps/<name>", "DELETE /v1/apps/<name>", "GET /v1/space", "GET /v1/catalogue",
+pub const ROUTES: &[&str] = &["GET /v1/version", "GET /v1/token", "GET /v1/apps", "GET /v1/apps/<name>", "DELETE /v1/apps/<name>", "GET /v1/space", "GET /v1/catalogue", "GET /v1/steam",
     "POST /v1/install", "PUT /v1/inputs", "GET /v1/jobs", "GET /v1/jobs/<id>", "GET /v1/jobs/<id>/events", "POST /v1/jobs/<id>/cancel"];
 
 // ---- HTTP ----
@@ -230,6 +230,21 @@ impl Server {
             let given = req.header("authorization").and_then(|a| a.strip_prefix("Bearer ")).unwrap_or("");
             if !eq_ct(given, &self.token) { error(w, 401, "this changes something: it needs the token (Authorization: Bearer <token>; GET /v1/token from a page of this origin, or $PISCO_HOME/serve.json)")?; return Ok(false); }
         }
+        // a page's machine's network (crate::relay): only a page of this origin (a WebSocket always says its page's)
+        if req.path == "/net/tcp" {
+            let (host, port) = (req.param("host").unwrap_or_default(), req.param("port").and_then(|p| p.parse::<u16>().ok()).unwrap_or(0));
+            let ip4 = host.split('.').count() == 4 && host.split('.').all(|x| x.parse::<u8>().is_ok());
+            match (origin, req.header("sec-websocket-key")) {
+                (Some(_), Some(key)) if ip4 && port > 0 && req.header("upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket")) => { crate::relay::tcp(key, &host, port, r, w)?; }
+                _ => error(w, 403, "a WebSocket from a page of this origin, to host=<a.b.c.d>&port=<n>")?,
+            }
+            return Ok(false);
+        }
+        if req.path == "/net/lookup" {
+            if req.header("sec-fetch-site").is_some_and(|s| s != "same-origin") { error(w, 403, "only a page of this origin")?; return Ok(false); }
+            match crate::relay::lookup(&req.param("name").unwrap_or_default()) { Some(v) => send_json(w, 200, &json!(v))?, None => error(w, 404, "no such name")? }
+            return Ok(true);
+        }
         if !req.path.starts_with("/v1/") { return self.tree(req, w); }
         let parts: Vec<&str> = req.path.trim_start_matches("/v1/").trim_end_matches('/').split('/').collect();
         let read_body = |r: &mut BufReader<TcpStream>, max: u64| -> std::io::Result<Option<Vec<u8>>> {
@@ -252,6 +267,12 @@ impl Server {
                 else { match store::remove(name) { Ok(()) => send_json(w, 200, &json!({ "removed": name, "saves": "kept: what the app saved is not removed with it" }))?, Err(e) => error(w, 404, &e)? } }
             }
             ("GET", ["space"]) => send_json(w, 200, &space(&self.root))?,
+            // the apps whose input Steam ships, and where Steam's libraries on this computer have them
+            ("GET", ["steam"]) => {
+                let index = if crate::kit::is_checkout(&self.root) { None } else { self.catalogue().ok() };
+                if index.is_none() && !crate::kit::is_checkout(&self.root) { error(w, 502, "the catalogue cannot be read: it says which apps Steam ships")?; }
+                else { match crate::sources::steam_apps(&self.root, index.as_ref()) { Ok(a) => send_json(w, 200, &crate::steam::report(&a))?, Err(e) => error(w, 500, &e)? } }
+            }
             ("GET", ["catalogue"]) => match self.catalogue() { Ok(v) => send_json(w, 200, &v)?, Err(e) => error(w, 502, &e)? },
             ("GET", ["jobs"]) => { let v: Vec<Value> = self.jobs.lock().unwrap().iter().map(|j| j.summary()).collect(); send_json(w, 200, &json!({ "jobs": v }))?; }
             ("GET", ["jobs", id]) => match self.job(id) { Some(j) => send_json(w, 200, &j.summary())?, None => error(w, 404, "no such job")? },
@@ -504,7 +525,12 @@ pub fn sweep(root: &Path, pid: u32) -> (Vec<String>, ()) {
     let tmp = format!(".tmp{p}");
     for (n, path) in names(&cache) {
         if n.ends_with(&tmp) { rm(&path, &mut removed); continue; }
-        if path.is_dir() { for (m, q) in names(&path) { if m.ends_with(&tmp) { rm(&q, &mut removed); } } }
+        if path.is_dir() { for (m, q) in names(&path) { if m.ends_with(&tmp) {
+            // a lift whose C is whole (only some of it compiled): kept, for the next build of that key to take up
+            let keep = crate::build::partial_name(&q.with_file_name(m.trim_end_matches(&tmp)));
+            if q.join("lifted").is_file() { let _ = std::fs::remove_dir_all(&keep); if std::fs::rename(&q, &keep).is_ok() { removed.push(format!("{} (its lifted C kept as {}, for the next build)", q.display(), keep.display())); continue; } }
+            rm(&q, &mut removed);
+        } } }
     }
     let _ = store::gc();
     (removed, ())

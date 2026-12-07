@@ -23,6 +23,10 @@
 import { startBackend } from '../gpu/backend.js';
 import { fetchImage, Drive, driveName } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
+import { memoryImport, appMemory, checkMemory } from '../memory64.mjs';
+import { startVideo as mediaVideo, startAudio as mediaAudio } from './media.js';
+import { startNetRing } from '../net-ring.mjs';
+import { wsBackend } from '../net-ws.mjs';
 const q = new URLSearchParams(location.search);
 const status = document.getElementById('status'), out = document.getElementById('out'), canvas = document.getElementById('screen');
 // the workers' messages to this page: on a channel of its own (two players on one origin do not hear each other)
@@ -30,7 +34,8 @@ const channel = `pisco-${crypto.randomUUID()}`, bus = new BroadcastChannel(chann
 const workers = [];
 let line = '';
 const POOL = 32; // guest threads come from workers the page starts ahead of time (see worker.js)
-let ctl, boot, memory, device, dir, drive = null, folder = null;
+let ctl, boot, memory, device, dir, drive = null, folder = null, wide = false;   // wide: a 64-bit memory (wasm64)
+let videoDecoders = null, audioDecoders = null;
 // ---- the app's text: a terminal. Lines of cells, a cursor that moves (CR, LF as CR LF, BS, TAB, and the CSI
 // sequences for the cursor, erasing and the SGR colours: 16, 256 and 24-bit, bold, dim, italic, underline, reverse).
 // What it does not know (other escapes, OSC) is left out. A Linux app is told how wide it is (SW_TTY, below). ----
@@ -358,6 +363,7 @@ function screenSize(width, height) {
 }
 // a line printed: kept for a crash's report; a program's first line is its first frame
 function printed(l) { player.recent.push(l); if (player.recent.length > 40) player.recent.shift(); if (!drawn && l.trim() && player.state === 'starting') firstFrame({ line: l }); }
+let netRing = null;   // (the machine's network: web/net-ring.mjs)
 let drawn = false;   // (an app that draws, web/image.mjs's settings: its first frame is its first picture, not a line)
 function report(code, why) {
   return [`pisco ${version || '(a development page)'}: ${q.get('app') || q.get('image') || q.get('wasm') || ''} stopped${code !== undefined ? `, exit ${code}` : ''}${why ? `: ${why}` : ''}`,
@@ -435,13 +441,18 @@ bus.onmessage = (e) => {
   if (m.gpu !== undefined) {
     if (!device) { log('gpu: no WebGPU device: the app cannot draw'); return; }
     drawn = true;
-    startBackend({ memory, ring: m.gpu, device, canvas, dir, log, onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
+    startBackend({ memory, ring: m.gpu, wide, device, canvas, dir, log, onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
       fetchFile, onPresent: (f) => { screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
       window.swGpu = s;
       if (q.get('stats') === '1') setInterval(() => console.log(`gpu stats: ${JSON.stringify({ ...s, errors: s.errors.count })}`), 3000);
     });
   }
   if (m.audio !== undefined) startAudio(m.audio);
+  // a machine's network (SW_NET=1): its stack here, its connections through the server's relay (web/net-ws.mjs)
+  if (m.net !== undefined) netRing = startNetRing(memory, m.net, { backend: wsBackend(new URL('/', location.href).href), log: q.get('SW_TRACE') ? log : null });
+  if (m.frame !== undefined) netRing?.send(m.frame);
+  if (m.media?.video) (videoDecoders ??= mediaVideo(memory, { log }))(m.media.video);   // the Android runtime's (web/browser/media.js)
+  if (m.media?.audio) (audioDecoders ??= mediaAudio(memory, { log }))(m.media.audio);
   if (m.save !== undefined || m.remove !== undefined) persist(m);
   if (m.input !== undefined) startInput(m.input);
   if (m.win32input !== undefined) startWin32Input(m.win32input);
@@ -492,17 +503,40 @@ async function start() {
 // An app's memory: up to 4 GiB. A browser that will not set that much address space aside for a shared memory (a
 // phone's) gives less, and the app runs until it asks for more than that. Said once, in the console and in a crash's
 // report, not in the app's terminal
-let memoryPages = [65536, 32768, 16384, 8192];
-function sharedMemory() {
+// A wasm64 build's memory (docs/memory.md) is 64-bit, of the module's maximum (16 GiB), less where refused
+let memoryPages = [65536, 32768, 16384, 8192, 4096, 2048];
+function sharedMemory(initial = 1024, info = null) {
   let refused = null;
+  if (info?.memory64) for (const maximum of [info.maximum ?? 262144n, 131072n, 65536n].filter((p, i, a) => i === 0 || p < a[0])) {
+    try {
+      const m = appMemory({ ...info, maximum });
+      if (refused) { const l = `memory: at most ${maximum / 16n} MiB here (this browser refused more: ${refused.message})`; console.log(l); player.recent.push(l); }
+      return m;
+    } catch (err) { refused = refused || err; }
+  }
+  if (info?.memory64) throw refused;
   for (const maximum of [...memoryPages]) {
     try {
-      const m = new WebAssembly.Memory({ initial: 1024, maximum, shared: true });
+      const m = new WebAssembly.Memory({ initial, maximum, shared: true });
       if (refused) { const l = `memory: at most ${maximum / 16} MiB here (this browser refused more: ${refused.message})`; console.log(l); player.recent.push(l); }
       return m;
     } catch (err) { refused = refused || err; memoryPages = memoryPages.filter((p) => p !== maximum); }
   }
   throw refused || new RangeError('this browser gives no shared memory');
+}
+// A Linux app's processes (web/kernel.mjs): neofetch's run is 82 forks and 10 programs executed, each a memory of
+// its own. WebKit sets address space aside for a shared memory's maximum, and gives about 13 memories of 4 GiB at once
+// (38 of 1 GiB, 62 of 512 MiB; Playwright's WebKit on Linux); the memories of ended processes were not freed while
+// neofetch ran, and its 13th fork was refused one ("Out of memory", as on an iPhone). So the memory of a process that
+// has ended is kept, a few of them, and given to the next process of its size (a fork's copy overwrites all of it, an
+// execve's is zeroed first), and an execve's program gets the process's own. neofetch's run then makes 5 memories, not
+// 93, and ends as recorded in that WebKit with 12 memories of 4 GiB taken before it starts
+const spare = [], SPARE = 4;
+function processMemory(pages, zero) {
+  const i = spare.findIndex((m) => m.buffer.byteLength === pages * 65536);
+  if (i < 0) return sharedMemory(pages);
+  const m = spare.splice(i, 1)[0]; if (zero) new Uint8Array(m.buffer).fill(0);
+  return m;
 }
 async function run(image) {
   setState('fetching');
@@ -510,9 +544,13 @@ async function run(image) {
   if (adapter) {
     try {
       const want = ['texture-compression-bc', 'rg11b10ufloat-renderable', 'float32-filterable', 'depth32float-stencil8', 'bgra8unorm-storage'].filter((f) => adapter.features.has(f));
-      device = await adapter.requestDevice({ requiredFeatures: want });
+      // as many bindings a stage as the adapter has: a Direct3D 11 shader may use 128 textures and 16 samplers, and
+      // WebGPU's defaults (16 sampled textures a stage) are below what Asteroids' shaders use (17)
+      const limits = {};
+      for (const k of ['maxSampledTexturesPerShaderStage', 'maxSamplersPerShaderStage', 'maxStorageBuffersPerShaderStage', 'maxStorageTexturesPerShaderStage', 'maxUniformBuffersPerShaderStage', 'maxBindingsPerBindGroup']) if (adapter.limits[k] !== undefined) limits[k] = adapter.limits[k];
+      device = await adapter.requestDevice({ requiredFeatures: want, requiredLimits: limits });
       device.lost.then((i) => log(`gpu: device lost: ${i.message}`));
-      console.log(`gpu: ${gpuName} features: ${want.join(' ') || 'none'}`);
+      console.log(`gpu: ${gpuName} features: ${want.join(' ') || 'none'}; ${device.limits.maxSampledTexturesPerShaderStage} sampled textures a stage`);
     } catch (err) { log(`gpu: ${err.message}`); }
   } else log('gpu: WebGPU is not available in this browser');
   // the image's drive (drive.json, or below <image>/c/) and its modules; the most it can read is said as `total`
@@ -539,14 +577,24 @@ async function run(image) {
     console.log(`image: ${image.settings.name} (manifest ${image.digest}${image.driveIndex ? `, drive.json: ${image.driveIndex.entries.length} entries` : ''})`);
   }
   else dir = new URL(q.get('exe'), location.href).href.replace(/[^/]*$/, ''); // the app's folder
-  memory = sharedMemory();
+  const memInfo = image ? checkMemory(image.config, memoryImport(wasm)) : memoryImport(wasm);   // (an image's config says which)
+  memory = sharedMemory(1024, memInfo); wide = !!memInfo?.memory64;
   const tids = new Int32Array(new SharedArrayBuffer(4)); tids[0] = 1;
   const argText = nextArgs ?? q.get('args') ?? '';
   const given = argText.split(' ').filter(Boolean), args = given.length || !image ? given : image.settings.args;   // (arguments given replace the image's)
   status.textContent = 'running';
   ctl = new Int32Array(new SharedArrayBuffer(16 * POOL));
   const env = { ...(image ? image.settings.env : {}) }; for (const [k, v] of q) if (k.startsWith('SW_')) env[k] = k === 'SW_REGISTRY' && env[k] ? `${env[k]}\n${v}` : v;
+  // a network only to an app that asks for one (docs/spec/image.md#the-config, permissions), as Node's host gives it
+  if (image && env.SW_NET && env.SW_NET !== '0' && !image.config.permissions?.network) { log(`pisco: ${image.config.name} does not ask for a network ([permissions] network in its recipe): SW_NET not given`); delete env.SW_NET; }
+  // a machine with a network starts its clock at today's date (a certificate, a service, checks it), not 2005's
+  if (env.SW_NET && env.SW_NET !== '0' && env.SW_DATE === undefined) env.SW_DATE = String(Math.floor(Date.now() / 1000));
   if (q.get('trace')) env.SW_TRACE = q.get('trace');
+  // the video an Android app is offered: what this browser's WebCodecs decodes (no HEVC in headless Chrome on Linux)
+  if (env.SW_VIDEO_CODECS === undefined && typeof VideoDecoder !== 'undefined') {
+    const ok = async (codec) => (await VideoDecoder.isConfigSupported({ codec, codedWidth: 1920, codedHeight: 1080 }).catch(() => ({}))).supported;
+    env.SW_VIDEO_CODECS = (await Promise.all([['avc', 'avc1.640028'], ['hevc', 'hvc1.1.6.L120.90']].map(async ([n, c]) => (await ok(c) ? n : '')))).filter(Boolean).join(',');
+  }
   // a Linux app: the page is its terminal, as wide as the text area (&SW_TTY=0: its output is a pipe instead)
   if (image && !image.settings.draws) document.body.classList.add('text');
   if (image?.settings.text) {
@@ -562,19 +610,39 @@ async function run(image) {
   // a Linux app: its processes (web/kernel.mjs), each a worker this page starts (the first, a fork's, an execve's)
   const kernel = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_fork_resume') ? createKernel() : null, programs = image?.config.programs || null;
   boot = { module, memory, dir: typeof dir === 'function' ? null : dir, drive, driveIndex: image?.driveIndex || null, files: image?.files || null, folder, tids, args, env, store,
-    t0: performance.timeOrigin, kernel, programs, side, lifted: new Map(compiledLifted), channel };
+    t0: performance.timeOrigin, kernel, programs, side, lifted: new Map(compiledLifted), channel, wide: !!memInfo?.memory64 };
   for (let i = 0; i < (image?.settings.pool ?? POOL); i++) startPooled(i);
   const compiled = new Map();
   const moduleOf = (digest) => { if (!compiled.has(digest)) compiled.set(digest, image.blob(digest).then((b) => WebAssembly.compile(b))); return compiled.get(digest); };
+  // a process's memory may go to another once the process has left the app's code: not the first process's, which the
+  // page's rings are in, nor one a thread of the process may still be using
+  const reusable = (data) => data.memory !== memory && Atomics.load(data.tids, 0) === 1;
   const startProcess = (data) => {
     const w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' }); workers.push(w);
+    let taken = false, left; const leaving = new Promise((r) => { left = r; });   // (its memory taken by its execve's program)
     w.onmessage = async (e) => {
       const m = e.data, one = () => new Int32Array(new SharedArrayBuffer(4)).fill(1);
       pageState?.message?.(m);
-      if (m.fork) startProcess({ ...boot, module: m.fork.module, memory: m.fork.memory, pid: m.fork.pid, mode: 'fork', tids: one(), args: [], tid: 0, pool: { ctl, slot: -1 } });
+      // a fork or an execve: the process waits (worker.js) until its new memory is made, or could not be (the browser
+      // refused one: the fork or the execve fails with ENOMEM). A fork's is a copy of the parent's memory as it is
+      const made = (what, f) => { let mem = null; try { mem = f(); } catch (err) { log(`${what}: ${err.message}`); } Atomics.store(m.done, 0, mem ? 1 : 2); Atomics.notify(m.done, 0); return mem; };
+      if (m.fork) {
+        const copy = made('fork', () => { const c = processMemory(m.fork.pages, false); new Uint8Array(c.buffer).set(new Uint8Array(data.memory.buffer, 0, m.fork.pages * 65536)); return c; });
+        if (copy) startProcess({ ...boot, module: m.fork.module, memory: copy, pid: m.fork.pid, mode: 'fork', tids: one(), args: [], tid: 0, pool: { ctl, slot: -1 } });
+      }
+      // a process that has ended, or whose execve was taken, and has left the app's code: its memory is for the next
+      if (m.ended !== undefined) {
+        w.terminate(); left();
+        if (!taken && reusable(data) && spare.length < SPARE) spare.push(data.memory);
+      }
+      // an execve: the program gets the process's own memory, zeroed once the process has left, when it is the size a
+      // program starts with (64 MiB); another otherwise
       if (m.exec) {
+        taken = reusable(data) && data.memory.buffer.byteLength === 1024 * 65536;
+        const mem = made('execve', () => (taken ? data.memory : processMemory(1024, true))); if (!mem) return;
         const mod = await moduleOf(m.exec.program.blob);
-        startProcess({ ...boot, module: mod, memory: sharedMemory(), pid: m.exec.pid, mode: 'exec', tids: one(),
+        if (taken) { await leaving; new Uint8Array(mem.buffer).fill(0); }
+        startProcess({ ...boot, module: mod, memory: mem, pid: m.exec.pid, mode: 'exec', tids: one(),
           args: m.exec.args, env: { ...env, ...m.exec.settings }, tid: 0, pool: { ctl, slot: -1 } });
         w.terminate();
       }

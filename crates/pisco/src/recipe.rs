@@ -23,11 +23,28 @@ pub struct Input { pub id: String, pub folder: bool, pub file: String, pub files
     /// its size in bytes, as its publisher's server should say it (a pinned file input only)
     pub size: Option<u64>,
     /// for a person: where it comes from
-    pub where_: Option<String> }
+    pub where_: Option<String>,
+    /// [input.steam]: the Steam app that ships it, where a builder may find it on the person's computer
+    /// (docs/spec/recipe.md#steam)
+    pub steam: Option<SteamRef> }
+/// [input.steam]: the input as a Steam app ships it. A builder may look for it in the person's Steam libraries; what it
+/// finds there is checked as any input is
+#[derive(Clone, Debug)]
+pub struct SteamRef {
+    /// the app's id on Steam (its store page's number)
+    pub app: u64,
+    /// the depot that holds the input, for an app downloaded with Steam's console (download_depot)
+    pub depot: Option<u64>,
+    /// the depot's manifest the recipe was checked with: download_depot fetches that version
+    pub manifest: Option<String>,
+    /// the input, below the app's folder ("/" between names, found without regard to case); "" the folder itself
+    pub path: String }
 /// The recipe's steps as pisco runs them: the first ([[extract]] innosetup, zip, wise, file or folder) with what
 /// follows it (installshield, cab, copy)
 pub struct Source { pub extract: String, pub app: Option<String>, pub map: BTreeMap<String, String>, pub cabs: Vec<Cab>,
     pub root: Option<String>, pub adds: Vec<Add>,
+    /// zip: only these files and folders of the archive (below `root`), with the archive's layout below them
+    pub only: Vec<String>,
     /// [source.installshield] groups: where each file group of an InstallShield 5 / 6 setup inside the installer
     /// goes, below the app's folder ("" the folder itself, "-" not installed); InstallShield's own script says
     /// it, and is not read
@@ -58,6 +75,9 @@ pub struct Recipe {
     pub lifted: Option<String>,
     pub cpu: Option<Vec<String>>, pub dll: BTreeMap<String, String>, pub registry: Vec<RegValue>,
     pub split: usize, pub entries: Vec<u64>, pub base_address: Option<u64>, pub opt: String,
+    /// [hints.pisco] width: the module's memory, "wasm32" (the default: at most 4 GiB) or "wasm64" (Memory64, up to
+    /// 16 GiB: a 64-bit Windows app on base/windows-x64; docs/memory.md)
+    pub width: String,
     /// [code] load: DLLs the app loads itself (LoadLibrary) from its folder or below it, lifted with it
     pub load: Vec<String>,
     /// [files]: small text files a setup step would write (settings), by their place on C:
@@ -66,6 +86,9 @@ pub struct Recipe {
     pub network: bool,
     pub heap_fill: Option<u8>, // [quirks] heap_fill: the byte a heap block the app did not ask to be zeroed holds
     pub shaders: Option<Shaders>,
+    /// [shaders] translate: the app's own shader bytecode (an engine's shader cache), by its place on the drive: each
+    /// file, or every file below each folder, translated to WGSL when the image is built (docs/spec/recipe.md#shaders)
+    pub translate: Vec<String>,
 }
 /// [warmup]: the HLSL an app compiles at run time (D3DCompile), compiled when the image is built: the image is run
 /// once in Node for `frames` frames (with the `session`, if one is given), the sources it logged are compiled with
@@ -141,13 +164,15 @@ pub fn drive_path(p: &str) -> R<String> {
 /// Every key a recipe of schema 1 may have, "table.key" (docs/spec/recipe.md has the same list: tests/run.sh spec)
 pub const KEYS: &[&str] = &["schema", "name", "from", "libraries",
     "about.display_name", "about.version", "about.revision", "about.notes",
-    "input.id", "input.kind", "input.file", "input.files", "input.sha256", "input.built_by", "input.unpinned", "input.url", "input.size", "input.where",
+    "input.id", "input.kind", "input.file", "input.files", "input.sha256", "input.built_by", "input.unpinned", "input.url", "input.size", "input.where", "input.steam",
     "extract.kind", "extract.input", "extract.app", "extract.map", "extract.root", "extract.groups", "extract.from", "extract.files", "extract.to",
     "run.exe", "run.display", "run.args", "run.kernel", "run.initrd", "run.cmdline", "run.memory",
     "cpu.features", "dll", "registry", "files", "quirks",
-    "code.entries", "code.base", "code.load", "warmup.frames", "warmup.session", "permissions.network", "hints"];
+    "code.entries", "code.base", "code.load", "warmup.frames", "warmup.session", "shaders.translate", "permissions.network", "hints"];
 /// pisco's own options, [hints.pisco] (docs/spec/recipe.md)
-pub const HINTS: &[&str] = &["split", "opt", "programs", "modules", "lifted"];
+pub const HINTS: &[&str] = &["split", "opt", "programs", "modules", "lifted", "width"];
+/// The keys of [input.steam] (docs/spec/recipe.md#steam)
+pub const STEAM_KEYS: &[&str] = &["app", "depot", "manifest", "path"];
 pub const EXTRACT_KINDS: &[&str] = &["innosetup", "zip", "wise", "installshield", "file", "folder", "cab", "copy"];
 pub const DLL_CHOICES: &[&str] = &["native", "builtin"];
 pub const QUIRKS: &[&str] = &["heap_fill"];
@@ -172,6 +197,23 @@ fn sha_list(v: &Value, what: &str) -> R<Vec<String>> {
     if list.is_empty() || list.iter().any(|x| x.len() != 64 || !x.bytes().all(|b| b.is_ascii_hexdigit())) { return Err(format!("{what}: 64 hex digits")); }
     Ok(list)
 }
+/// [input.steam]: { app, depot, manifest, path }
+fn steam_ref(v: &Value, what: &str) -> R<SteamRef> {
+    let t = v.as_table().ok_or(format!("{what}: a table ({})", STEAM_KEYS.join(", ")))?;
+    if let Some(k) = t.keys().find(|k| !STEAM_KEYS.contains(&k.as_str())) { return Err(format!("{what}: {k} is not a key of it ({})", STEAM_KEYS.join(", "))); }
+    let id = |k: &str| -> R<Option<u64>> { match t.get(k) { None => Ok(None), Some(Value::Integer(n)) if *n > 0 => Ok(Some(*n as u64)), Some(_) => Err(format!("{what}: {k}: a positive integer")) } };
+    let app = id("app")?.ok_or(format!("{what}: app, the app's id on Steam, is required"))?;
+    let depot = id("depot")?;
+    let manifest = match t.get("manifest") {
+        None => None,
+        Some(Value::String(m)) if !m.is_empty() && m.bytes().all(|b| b.is_ascii_digit()) => Some(m.clone()),
+        Some(_) => return Err(format!("{what}: manifest: the manifest's id, a string of digits (it does not fit TOML's integers)")),
+    };
+    if manifest.is_some() && depot.is_none() { return Err(format!("{what}: manifest is a depot's: say depot too")); }
+    let path = match t.get("path") { None => String::new(), Some(Value::String(p)) => p.clone(), Some(_) => return Err(format!("{what}: path: a string")) };
+    if path.starts_with('/') || path.contains('\\') || path.split('/').any(|c| c == "..") { return Err(format!("{what}: path = \"{path}\": below the app's folder, names with / between them")); }
+    Ok(SteamRef { app, depot, manifest, path: path.trim_end_matches('/').to_string() })
+}
 /// A machine's platform (rt/microvm-x64): its own, and the Android runtime's on it (base/android-x64)
 pub fn is_machine(platform: &str) -> bool { matches!(platform, "microvm-x64" | "android-x64") }
 /// The platform a base imitates, from its name (the [run] keys depend on it)
@@ -195,7 +237,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
     if !slug(&name) { return Err(format!("{at}: name = \"{name}\": lower-case letters, digits and -")); }
     let from = s(&t, "from").ok_or(format!("{at}: no from (a base, e.g. \"base/windows-x86:1\")"))?;
     let platform = platform_of(&from).to_string();
-    for k in ["about", "run", "cpu", "code", "warmup", "permissions"] { if let Some(x) = table(&t, k)? { only(x, k, &at)?; } }
+    for k in ["about", "run", "cpu", "code", "warmup", "shaders", "permissions"] { if let Some(x) = table(&t, k)? { only(x, k, &at)?; } }
     let about = table(&t, "about")?.cloned().unwrap_or_default();
     if let Some(v) = about.get("revision") { if !matches!(v, Value::Integer(n) if *n >= 1) { return Err(format!("{at}: about.revision: an integer from 1")); } }
     for k in ["display_name", "version", "notes"] { if about.get(k).is_some_and(|v| !v.is_str()) { return Err(format!("{at}: about.{k}: a string")); } }
@@ -233,7 +275,9 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
             Some(_) => return Err(format!("{at}: input {id}: size: its size in bytes, an integer")),
         };
         if size.is_some() && (!matches!(pin, Pin::Sha256(_)) || kind != "file") { return Err(format!("{at}: input {id}: size is for a file input pinned by its sha256")); }
-        inputs.push(Input { id: id.clone(), folder: kind == "folder", file: s(i, "file").ok_or(format!("{at}: input {id}: no file"))?, files, pin, urls, size, where_: s(i, "where") });
+        let steam = match i.get("steam") { None => None, Some(v) => Some(steam_ref(v, &format!("{at}: input {id}: steam"))?) };
+        if steam.is_some() && matches!(pin, Pin::BuiltBy(_)) { return Err(format!("{at}: input {id}: steam is for an input the person has, not one built here")); }
+        inputs.push(Input { id: id.clone(), folder: kind == "folder", file: s(i, "file").ok_or(format!("{at}: input {id}: no file"))?, files, pin, urls, size, where_: s(i, "where"), steam });
     }
     let input = |id: &Option<String>, step: &str| -> R<Input> {
         let id = id.as_ref().ok_or(format!("{at}: [[extract]] {step}: no input"))?;
@@ -250,7 +294,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
         let kind = s(e, "kind").ok_or(format!("{at}: an [[extract]] step without kind"))?;
         if !EXTRACT_KINDS.contains(&kind.as_str()) { return Err(format!("{at}: [[extract]] kind = \"{kind}\": one of {}", EXTRACT_KINDS.join(", "))); }
         let allowed: &[&str] = match kind.as_str() {
-            "innosetup" => &["kind", "input", "app", "map"], "zip" => &["kind", "input", "app", "root"], "wise" | "folder" => &["kind", "input", "app"], "file" => &["kind", "input"],
+            "innosetup" => &["kind", "input", "app", "map"], "zip" => &["kind", "input", "app", "root", "files"], "wise" | "folder" => &["kind", "input", "app"], "file" => &["kind", "input"],
             "installshield" => &["kind", "groups"], "cab" => &["kind", "from", "files", "to"], _ => &["kind", "input", "to"],
         };
         if let Some(k) = e.keys().find(|k| !allowed.contains(&k.as_str())) { return Err(format!("{at}: [[extract]] {kind}: {k} is not one of its keys ({})", allowed.join(", "))); }
@@ -263,7 +307,9 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
                 let mut map = BTreeMap::new();
                 for (k, v) in table(e, "map")?.into_iter().flatten() { map.insert(k.clone(), v.as_str().ok_or(format!("{at}: [[extract]] map: strings"))?.to_string()); }
                 source = Some(Source { extract: kind.clone(), app: s(e, "app"), map, cabs: vec![],
-                    root: s(e, "root").map(|r| r.trim_matches('/').to_string()), adds: vec![], installshield: None });
+                    root: s(e, "root").map(|r| r.trim_matches('/').to_string()), adds: vec![], installshield: None,
+                    only: strs(e, "files")?.unwrap_or_default().into_iter().map(|f| f.replace('\\', "/").trim_matches('/').to_string()).collect() });
+                if kind == "zip" { if let Some(f) = source.as_ref().unwrap().only.iter().find(|f| f.is_empty() || f.split('/').any(|p| p == ".." || p == ".")) { return Err(format!("{at}: [[extract]] zip: files: \"{f}\" is not a path below the archive's root")); } }
                 primary = Some(i);
             }
             "installshield" => {
@@ -327,6 +373,15 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
         load: strs(&code, "load")?.unwrap_or_default(),
         base_address: code.get("base").map(|v| int(v, "code.base")).transpose()?,
         opt: s(&ours, "opt").unwrap_or("-O2".into()),
+        width: match ours.get("width") {
+            None => "wasm32".into(),
+            Some(v) => match v.as_str() {
+                Some("wasm32") => "wasm32".into(),
+                Some("wasm64") if platform == "windows-x64" => "wasm64".into(),
+                Some("wasm64") => return Err(format!("{at}: [hints.pisco] width = \"wasm64\": for a 64-bit Windows app (base/windows-x64)")),
+                _ => return Err(format!("{at}: hints.pisco.width: \"wasm32\" or \"wasm64\"")),
+            },
+        },
         heap_fill: match quirks.get("heap_fill") {
             None => None,
             Some(v) => Some(v.as_integer().filter(|n| (0..=255).contains(n)).ok_or(format!("{at}: quirks.heap_fill: a byte, 0 to 255"))? as u8),
@@ -334,6 +389,14 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
         shaders: match table(&t, "warmup")? {
             None => None,
             Some(sh) => Some(Shaders { frames: sh.get("frames").and_then(|v| v.as_integer()).filter(|n| *n > 0).ok_or(format!("{at}: [warmup] frames = <frames to run for>"))? as u64, session: s(sh, "session") }),
+        },
+        translate: match table(&t, "shaders")? {
+            None => vec![],
+            Some(sh) => {
+                let v = strs(sh, "translate")?.filter(|v| !v.is_empty()).ok_or(format!("{at}: [shaders] translate = [<a folder or file of the app's>, ...]"))?;
+                for p in &v { drive_path(p).map_err(|e| format!("{at}: shaders.translate: {e}"))?; }
+                v
+            }
         },
         primary, inputs, source, exe, platform, name, from, dir,
     })

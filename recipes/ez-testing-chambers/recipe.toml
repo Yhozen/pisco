@@ -1,0 +1,112 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The recipe for ezEngine's Testing Chambers (ezEngine 26.9, MIT; Direct3D 11): `pisco build recipes/ez-testing-chambers
+# --input redist=<folder>` makes its image (docs/images.md), the release zip fetched from GitHub by its sha256. What is
+# known of ezEngine on PISCO: docs/ezengine.md.
+schema = 1
+name = "ez-testing-chambers"
+from = "base/windows-x64:1"
+
+[about]
+display_name = "ezEngine: Testing Chambers"
+version = "26.9"
+revision = 1
+
+[[input]]
+# ezEngine's binary release: its engine, editor, tools and samples built for 64-bit Windows (VS 2026, the Dev
+# configuration), their transformed assets and a shader cache of Direct3D 11 and Vulkan shaders. MIT; its parts by
+# others under their own licences (docs/ezengine.md#the-release)
+id = "release"
+file = "ezEngine.Release.26.9.0.zip"
+sha256 = "688ac219155e410ce6ae5c8ed7b5e17f25eb583c58f3babae5ec3a0815529d09"
+url = "https://github.com/ezEngine/ezEngine/releases/download/release-26.9/ezEngine.Release.26.9.0.zip"
+size = 315571993
+where = "ezEngine's release 26.9 on GitHub: https://github.com/ezEngine/ezEngine/releases/tag/release-26.9"
+
+[[input]]
+# Microsoft's C++ runtime, which the release is built against (/MD, MSVC 14.51) and leaves to the system: the user's
+# copy of the x64 redistributable, 14.44 or later (every function the release imports is in 14.44's), beside the exe
+id = "redist"
+kind = "folder"
+file = "REDIST"
+files = ["msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "vcruntime140.dll", "vcruntime140_1.dll"]
+unpinned = "Microsoft's x64 C++ redistributable, 14.44 or later: any version of it"
+where = "the user's copy: pisco build --input redist=<folder> (or the environment variable REDIST)"
+
+[[extract]]
+# only what the program reads, as the release lays it out (ezEngine finds its data folders from the exe's): the
+# DLLs it loads under Wine with -renderer DX11 (+loaddll), the Direct3D 11 shader cache, the data folders it mounts
+kind = "zip"
+input = "release"
+app = 'C:\ezEngine'
+root = "ezEngine.Release.26.9.0"
+files = [
+  "Output/Bin/WinVs2026Dev64/AngelScript.dll",
+  "Output/Bin/WinVs2026Dev64/enet.dll",
+  "Output/Bin/WinVs2026Dev64/ezAiPlugin.dll",
+  "Output/Bin/WinVs2026Dev64/ezAngelScriptPlugin.dll",
+  "Output/Bin/WinVs2026Dev64/ezCore.dll",
+  "Output/Bin/WinVs2026Dev64/ezFmodPlugin.dll",
+  "Output/Bin/WinVs2026Dev64/ezFoundation.dll",
+  "Output/Bin/WinVs2026Dev64/ezGameComponentsPlugin.dll",
+  "Output/Bin/WinVs2026Dev64/ezGameEngine.dll",
+  "Output/Bin/WinVs2026Dev64/ezInspectorPlugin.dll",
+  "Output/Bin/WinVs2026Dev64/ezJoltPlugin.dll",
+  "Output/Bin/WinVs2026Dev64/ezKrautPlugin.dll",
+  "Output/Bin/WinVs2026Dev64/ezParticlePlugin.dll",
+  "Output/Bin/WinVs2026Dev64/d3dcompiler_47.dll",
+  "Output/Bin/WinVs2026Dev64/ezPlayer.exe",
+  "Output/Bin/WinVs2026Dev64/ezProcGenPlugin.dll",
+  "Output/Bin/WinVs2026Dev64/ezRendererCore.dll",
+  "Output/Bin/WinVs2026Dev64/ezRendererDX11.dll",
+  "Output/Bin/WinVs2026Dev64/ezRendererFoundation.dll",
+  "Output/Bin/WinVs2026Dev64/ezRmlUiPlugin.dll",
+  "Output/Bin/WinVs2026Dev64/ezShaderCompilerHLSL.dll",
+  "Output/Bin/WinVs2026Dev64/ezTerrainPlugin.dll",
+  "Output/Bin/WinVs2026Dev64/ezTexture.dll",
+  "Output/Bin/WinVs2026Dev64/ezUtilities.dll",
+  "Output/Bin/WinVs2026Dev64/ezVisualScriptPlugin.dll",
+  "Output/Bin/WinVs2026Dev64/fmod.dll",
+  "Output/Bin/WinVs2026Dev64/fmodstudio.dll",
+  "Output/Bin/WinVs2026Dev64/freetype.dll",
+  "Output/Bin/WinVs2026Dev64/Imgui.dll",
+  "Output/Bin/WinVs2026Dev64/Jolt.dll",
+  "Output/Bin/WinVs2026Dev64/Lua.dll",
+  "Output/Bin/WinVs2026Dev64/ozz.dll",
+  "Output/Bin/WinVs2026Dev64/Recast.dll",
+  "Output/Bin/WinVs2026Dev64/RmlCore.dll",
+  "Output/Bin/WinVs2026Dev64/stb.dll",
+  "Output/Bin/WinVs2026Dev64/TracyClient.dll",
+  "Output/Bin/WinVs2026Dev64/zlib.dll",
+  "Output/Bin/WinVs2026Dev64/zstd.dll",
+  "Output/ShaderCache/DX11_SM50",
+  "Data/Base",
+  "Data/Content",
+  "Data/Plugins",
+  "Data/Samples/Testing Chambers",
+]
+
+[[extract]]
+kind = "copy"
+input = "redist"
+to = 'C:\ezEngine\Output\Bin\WinVs2026Dev64'
+
+[run]
+exe = 'C:\ezEngine\Output\Bin\WinVs2026Dev64\ezPlayer.exe'
+args = ['-renderer', 'DX11', '-project', 'C:\ezEngine\Data\Samples\Testing Chambers', '-scene', 'Scenes/Main.ezScene']   # the release starts on Vulkan; Direct3D 11 is asked for
+display = "1280x800"
+
+[code]
+# the plugins the engine loads with LoadLibrary (its runtime configuration's and the renderer's), from the exe's folder:
+# the DLLs they import come with them: Microsoft's HLSL compiler too (d3dcompiler_47.dll, the release's), for a
+# shader the release's cache does not have (EZ2)
+load = ["ezAiPlugin.dll", "ezAngelScriptPlugin.dll", "ezFmodPlugin.dll", "ezGameComponentsPlugin.dll", "ezInspectorPlugin.dll", "ezJoltPlugin.dll", "ezKrautPlugin.dll", "ezParticlePlugin.dll", "ezProcGenPlugin.dll", "ezRendererDX11.dll", "ezRmlUiPlugin.dll", "ezShaderCompilerHLSL.dll", "ezTerrainPlugin.dll", "ezVisualScriptPlugin.dll"]
+
+[shaders]
+# the release's Direct3D 11 shaders (DXBC, shader model 5.0), translated to WGSL when the image is built
+translate = ['C:\ezEngine\Output\ShaderCache\DX11_SM50']
+
+[hints.pisco]
+# a 64-bit memory: ezEngine's Dev build reserves the address space below 4 GiB at start (docs/ezengine.md)
+width = "wasm64"
+# 11 million instructions lifted: the C in 32 files, so that clang needs about 1.3 GB for each (two at once on 8 GB)
+split = 32

@@ -16,7 +16,7 @@ OUT=$REPO/out/android
 AROOT=${AROOT:-$HOME/android-x86_64/root}
 NDK=${NDK:-$HOME/tools/ndk/android-ndk-r25c}
 CC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android33-clang
-D8_JAR=${D8_JAR:-$REPO/out/android-spike/dex2c/r8dl/r8-9.5.34.jar}
+D8_JAR=${D8_JAR:-$OUT/dl-r8/r8.jar}
 JDK=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")
 mkdir -p "$OUT/bin" "$OUT/lib" "$OUT/tmp"
 
@@ -31,6 +31,12 @@ fi
 
 # The image's own framework as class files, to compile against (hidden APIs included, signatures exactly the
 # image's): dex2jar, from GitHub, in a directory of its own.
+# d8 (R8's jar, from Google's Maven repository)
+if [ ! -f "$D8_JAR" ] && [ "$D8_JAR" = "$OUT/dl-r8/r8.jar" ]; then
+  mkdir -p "$OUT/dl-r8"
+  curl -sSfL -o "$D8_JAR" https://dl.google.com/android/maven2/com/android/tools/r8/9.5.34/r8-9.5.34.jar
+fi
+
 D2J=2.4.39
 SDK=$OUT/sdk
 if [ ! -f "$SDK/done" ]; then
@@ -57,8 +63,11 @@ CFLAGS="-O2 -Wall -Wextra -fPIC"
 $CC $CFLAGS -shared -o "$OUT/lib/libpisco_host.so" "$HERE/launcher/host_native.c" -lz -llog
 # the same interface on PISCO's machine (rt/android-x64/host.c), installed as libpisco_host.so on its disk
 mkdir -p "$OUT/lib-machine"; $CC $CFLAGS -shared -o "$OUT/lib-machine/libpisco_host.so" "$HERE/launcher/host_machine.c" -llog
-$CC $CFLAGS -o "$OUT/bin/pisco-android" "$HERE/launcher/launcher.c" -I"$HERE/launcher" \
+$CC $CFLAGS -o "$OUT/bin/pisco-android" "$HERE/launcher/launcher.c" "$HERE/launcher/media.c" -I"$HERE/launcher" \
   -L"$OUT/lib" -lpisco_host -ljnigraphics -ldl -Wl,-rpath,/data/pisco/lib
+# a libmedia_jni.so with nothing in it: MediaCodec's and MediaCodecList's classes load it, and their natives are
+# the launcher's (media.c); installed in /system/lib64 on the machine's disk
+echo 'int pisco_media_jni_stub;' > "$OUT/tmp/media_jni.c"; $CC $CFLAGS -shared -o "$OUT/lib/libmedia_jni.so" "$OUT/tmp/media_jni.c"
 
 # 2. Java: compiled against the image's own framework (class files made by dex2jar above), dexed by d8.
 J=$OUT/tmp/java

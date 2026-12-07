@@ -13,14 +13,9 @@
 import fs from 'node:fs'; import zlib from 'node:zlib';
 import path from 'node:path';
 import { Worker, isMainThread, workerData, parentPort } from 'node:worker_threads';
-import { startNet } from './net-node.mjs';
-import { sessionEnv, sessionSteps } from './session.mjs';
-import { isImageDir, openImageDir, driveName, blobPath } from './image.mjs';
-import { createKernel, processImports } from './kernel.mjs';
-import { loadSide } from './side.mjs';
-import { programImage } from './lift.mjs';
+import module from 'node:module';
+import { startVideo, startAudio } from './video-node.mjs';
 
-const EXIT = new BroadcastChannel('pisco-exit');
 // an RGBA picture as a PNG file (SW_SHOT)
 function writePng(file, rgba, w, h) {
   const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
@@ -33,24 +28,35 @@ function writePng(file, rgba, w, h) {
 }
 const GPU_OPEN = new BroadcastChannel('pisco-gpu'); // an app thread opened the GPU ring: the supervisor runs the null back end
 const STACK_MB = +(process.env.PISCO_STACK_MB || 64); // wasm frames of recursive guest code live on the worker's native stack
+// Node's compile cache (in the system's temporary folder) for the host's modules, here and in the workers: about 4 ms
+module.enableCompileCache?.();
+// The first process's worker starts first, and is given its data when the main thread has it: a worker takes about
+// 33 ms to start, which then overlaps the main thread's imports and compile (docs/research/daisy-speed.md).
+const early = isMainThread ? new Worker(new URL(import.meta.url), { workerData: { early: true }, resourceLimits: { stackSizeMb: STACK_MB } }) : null;
+// (imported after that start, in both threads)
+const [{ sessionEnv, sessionSteps }, { isImageDir, openImageDir, driveName, blobPath }, { createKernel, processImports }, { loadSide }] =
+  await Promise.all([import('./session.mjs'), import('./image.mjs'), import('./kernel.mjs'), import('./side.mjs')]);
 
 if (isMainThread) {
+  // a wasm64 build's memory (web/memory64.mjs): only this thread makes the app's memory
+  const { memoryImport, appMemory, checkMemory } = await import('./memory64.mjs');
   const [first, ...rest] = process.argv.slice(2);
-  let image = null, module, args, dir = null;
+  let image = null, module, args, dir = null, mem = null;
   if (await isImageDir(first)) {
     image = await openImageDir(first);
-    module = await WebAssembly.compile(image.wasm); image.wasm = null;
+    mem = checkMemory(image.config, memoryImport(image.wasm)); module = await WebAssembly.compile(image.wasm); image.wasm = null;
     args = rest.length ? rest : image.settings.args;   // (arguments given replace the image's, as a container's command does)
   } else {
     const [exePath, ...more] = rest; args = more;
-    module = await WebAssembly.compile(fs.readFileSync(first));
+    const bytes = fs.readFileSync(first); mem = memoryImport(bytes); module = await WebAssembly.compile(bytes);
     dir = process.env.SW_ROOT ? path.resolve(process.env.SW_ROOT) : path.dirname(path.resolve(exePath)); // the app's folder: its exe and the DLLs it ships
   }
   // a Linux app: its processes (web/kernel.mjs), each in a worker of its own
   const kernel = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_fork_resume') ? createKernel() : null;
   const programs = image?.config.programs || null;   // an app image's other programs: path -> module blob
   const side = image?.config.side || null;           // a machine's programs in modules of their own: name -> blob
-  const memory = new WebAssembly.Memory({ initial: 1024, maximum: 65536, shared: true });
+  // a wasm64 build's memory is 64-bit, of the module's maximum (docs/memory.md); every other app's is wasm32's 4 GiB
+  const memory = appMemory(mem), wide = !!mem?.memory64;
   const tids = new Int32Array(new SharedArrayBuffer(4)); tids[0] = 1;
   // SW_SAVES=<folder>: what the app keeps between runs (rt/vfs.c) lives there: its persistent storage (S:\) at the
   // top, and a Windows desktop app's writes in its own folder (the top layer over it) in <folder>/@game
@@ -61,7 +67,10 @@ if (isMainThread) {
   if (saves) walk(saves, '', 'pls');
   // the null GPU back end's account of the explicit records (Direct3D 9): a run in which any was inconsistent fails
   let gpu = null, state = null; const say = (s) => fs.writeSync(2, `pisco: ${s}\n`);
-  EXIT.onmessage = (e) => { const s = gpu?.summary(); if (s) say(s); const code = e.data || (gpu?.errors ? 119 : 0); if (state) state.end(code); else process.exit(code); };
+  // an exit from any of the app's threads: a flag in shared memory ([0] set, [1] the code) that this thread waits on.
+  // (Not a BroadcastChannel: with one open in a blocked worker, Node took about 50 ms more to end the process.)
+  const exitFlag = new Int32Array(new SharedArrayBuffer(8));
+  Atomics.waitAsync(exitFlag, 0, 0).value.then(() => { const s = gpu?.summary(); if (s) say(s); const code = exitFlag[1] || (gpu?.errors ? 119 : 0); if (state) state.end(code); else process.exit(code); });
   // SW_SESSION=<session.json>: the runtime's session player gets its steps (rt/windows-x86/input.c)
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('SW_')));
   // the image's settings for the runtime (its registry values: SW_REGISTRY), with the environment's after them
@@ -70,11 +79,13 @@ if (isMainThread) {
   if (image && env.SW_NET && env.SW_NET !== '0' && !image.config.permissions?.network) {
     console.error(`pisco: ${image.config.name} does not ask for a network ([permissions] network in its recipe): SW_NET not given`); process.exit(2);
   }
+  // a machine with a network starts its clock at today's date (a certificate, a service, checks it), not 2005's
+  if (env.SW_NET && env.SW_NET !== '0' && env.SW_DATE === undefined) env.SW_DATE = String(Math.floor(Date.now() / 1000));
   const imageDir = image ? path.resolve(first) : null, folder = image ? image.settings.folder : null;
   if (process.env.SW_SESSION) { const s = JSON.parse(fs.readFileSync(process.env.SW_SESSION, 'utf8')); env.SW_SESSION_STEPS = sessionSteps(s); for (const [k, v] of Object.entries(sessionEnv(s))) if (!(k in env)) env[k] = v; }
   GPU_OPEN.onmessage = async (e) => {
     const { startNull } = await import('./gpu/null.js');
-    gpu = startNull(memory, e.data, { dir, log: say });
+    gpu = startNull(memory, e.data, { dir, log: say, wide });
   };
   const compiled = new Map();
   const moduleOf = (where) => {
@@ -123,11 +134,14 @@ if (isMainThread) {
     }, 100).unref();
   };
   // a machine's network (SW_NET=1; rt/microvm-x64/net.c): its frames through web/net-node.mjs, on this thread
-  let net = null;
-  const startNetwork = (ring) => { net = startNet(memory, ring, { log: env.SW_TRACE ? say : null, socks: env.SW_NET_SOCKS }); };
+  // (imported only then, as web/lift.mjs below: each costs a start in both threads what Node's modules cost to load)
+  let net = null, video = null, audio = null;
+  const netModule = env.SW_NET && env.SW_NET !== '0' ? await import('./net-node.mjs') : null;
+  const startNetwork = (ring) => { net = netModule.startNet(memory, ring, { log: env.SW_TRACE ? say : null, socks: env.SW_NET_SOCKS }); };
   const startProcess = (data) => {
-    const w = new Worker(new URL(import.meta.url), { workerData: { t0: performance.timeOrigin, dir, imageDir, folder, saves, store, kernel, programs, side, tid: 0, ...state?.workerData, ...data },
-      resourceLimits: { stackSizeMb: STACK_MB } });
+    const all = { t0: performance.timeOrigin, exitFlag, dir, imageDir, folder, saves, store, kernel, programs, side, tid: 0, wide, ...state?.workerData, ...data };
+    const w = data.pid === 1 && data.mode === 'start' ? early : new Worker(new URL(import.meta.url), { workerData: all, resourceLimits: { stackSizeMb: STACK_MB } });
+    if (w === early) early.postMessage(all);
     w.on('error', (e) => { console.error(e); process.exit(121); });
     w.on('message', async (m) => {
       state?.message(m, w);
@@ -135,6 +149,8 @@ if (isMainThread) {
       if (m.androidInput !== undefined) startAndroidInput(m.androidInput);
       if (m.net !== undefined) startNetwork(m.net);
       if (m.frame) net?.send(m.frame);
+      if (m.video) (video ??= startVideo(memory, { log: say }))(m.video);   // the Android runtime's decoders (web/video-node.mjs)
+      if (m.audio) (audio ??= startAudio(memory, { log: say }))(m.audio);
       if (m.fork) startProcess({ module: m.fork.module, memory: m.fork.memory, pid: m.fork.pid, mode: 'fork', tids: new Int32Array(new SharedArrayBuffer(4)).fill(1), args: [], env });
       if (m.exec) {
         const mod = await moduleOf(m.exec.program);
@@ -146,7 +162,14 @@ if (isMainThread) {
   };
   startProcess({ module, memory, tids, args, env, pid: 1, mode: 'start' });
 } else {
-  const { module, memory, dir, imageDir, folder, tids, tid, args, env, saves, store, t0, kernel, programs, side = null, pid = 1, mode = 'start', state = null } = workerData;
+  const data = workerData.early ? await new Promise((go) => parentPort.once('message', go)) : workerData;
+  const { exitFlag, module, memory, dir, imageDir, folder, tids, tid, args, env, saves, store, t0, kernel, programs, side = null, pid = 1, mode = 'start', state = null, wide = false } = data;
+  // an address from the app: wasm32's come as i32s (past 2 GiB negative), a wasm64 build's as i64s (BigInts); a number either way
+  const U = wide ? (x) => Number(x) : (x) => Number(x) >>> 0;
+  const A = wide ? (x) => x : (x) => x >>> 0;   // an address the runtime gives (a ring, a block): a number by now, past 4 GiB in wasm64
+  const W = wide ? 8 : 4;   // the bytes of a pointer or a size in the app's memory (WASI's iovecs, argv, the sizes it returns)
+  const getP = (a) => (wide ? Number(dv().getBigUint64(a, true)) : dv().getUint32(a, true));
+  const setP = (a, v) => (wide ? dv().setBigUint64(a, BigInt(v), true) : dv().setUint32(a, v, true));
   // the app's state file (SW_STATE, SW_9P): its side of this thread (web/state-node.mjs), loaded only then
   const ws = state ? (await import('./state-node.mjs')).workerState({ memory, env, state, post: (m, t) => parentPort.postMessage(m, t), log: (s) => fs.writeSync(2, `pisco: ${s}\n`) }) : null;
   // an app image: its drive, read from the layers (the main thread has checked their digests)
@@ -155,28 +178,28 @@ if (isMainThread) {
   const kinds = ['trap', 'instruction not lifted', 'import not implemented', 'indirect call to unknown code', 'image does not fit', 'fatal'];
   const u8 = () => new Uint8Array(memory.buffer);
   const dv = () => new DataView(memory.buffer);
-  const text = (p, n) => Buffer.from(memory.buffer, p >>> 0, n >>> 0).toString();   // (addresses past 2 GiB come as negative i32s)
-  const exit = (code) => { EXIT.postMessage(code); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); };
+  const text = (p, n) => Buffer.from(memory.buffer, U(p), U(n)).toString();
+  const exit = (code) => { exitFlag[1] = code; Atomics.store(exitFlag, 0, 1); Atomics.notify(exitFlag, 0); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); };
   const argv = ['app.wasm', ...args], envv = Object.entries(env).map(([k, v]) => `${k}=${v}`);
-  const strings = (list, ptrs, buf) => { let p = buf; list.forEach((s, i) => { dv().setUint32(ptrs + 4 * i, p, true); const b = Buffer.from(s + '\0'); u8().set(b, p); p += b.length; }); return 0; };
-  const sizes = (list, a, b) => { dv().setUint32(a, list.length, true); dv().setUint32(b, list.reduce((n, s) => n + Buffer.byteLength(s) + 1, 0), true); return 0; };
+  const strings = (list, ptrs, buf) => { let p = buf; list.forEach((s, i) => { setP(ptrs + W * i, p); const b = Buffer.from(s + '\0'); u8().set(b, p); p += b.length; }); return 0; };
+  const sizes = (list, a, b) => { setP(a, list.length); setP(b, list.reduce((n, s) => n + Buffer.byteLength(s) + 1, 0)); return 0; };
   const sleeper = new Int32Array(new SharedArrayBuffer(4));
   const wasi = {
     args_get: (p, b) => strings(argv, p, b), args_sizes_get: (a, b) => sizes(argv, a, b),
     environ_get: (p, b) => strings(envv, p, b), environ_sizes_get: (a, b) => sizes(envv, a, b),
     fd_write: (fd, iovs, n, written) => {
       let total = 0;
-      for (let i = 0; i < n; i++) { const p = dv().getUint32(iovs + 8 * i, true), len = dv().getUint32(iovs + 8 * i + 4, true);
-        if (fd === 1 || fd === 2) { const b = new Uint8Array(memory.buffer, p >>> 0, len).slice(); fs.writeSync(fd, b); if (fd === 1 && ws?.seen) ws.seen(b); } total += len; }
-      dv().setUint32(written, total, true); return fd === 1 || fd === 2 ? 0 : 8;
+      for (let i = 0; i < n; i++) { const p = getP(iovs + 2 * W * i), len = getP(iovs + 2 * W * i + W);
+        if (fd === 1 || fd === 2) { const b = new Uint8Array(memory.buffer, p, len).slice(); fs.writeSync(fd, b); if (fd === 1 && ws?.seen) ws.seen(b); } total += len; }
+      setP(written, total); return fd === 1 || fd === 2 ? 0 : 8;
     },
     fd_read: (fd, iovs, n, read) => {
       if (fd !== 0) return 8;
       let total = 0;
-      for (let i = 0; i < n; i++) { const p = dv().getUint32(iovs + 8 * i, true), len = dv().getUint32(iovs + 8 * i + 4, true);
+      for (let i = 0; i < n; i++) { const p = getP(iovs + 2 * W * i), len = getP(iovs + 2 * W * i + W);
         const tmp = Buffer.alloc(len); let k = 0; try { k = fs.readSync(0, tmp, 0, len, null); } catch { k = 0; }
         u8().set(tmp.subarray(0, k), p); total += k; if (k < len) break; }
-      dv().setUint32(read, total, true); return 0;
+      setP(read, total); return 0;
     },
     fd_close: () => 0, fd_seek: () => 70, fd_sync: () => 0,
     fd_fdstat_get: (fd, p) => { if (fd > 2) return 8; u8().fill(0, p, p + 24); dv().setUint8(p, 2); return 0; },
@@ -185,18 +208,19 @@ if (isMainThread) {
     proc_exit: (code) => exit(code),
     clock_time_get: (id, prec, out) => { const ns = id === 0 ? BigInt(Date.now()) * 1000000n : BigInt(Math.round(clock() * 1e6)); dv().setBigUint64(out, ns, true); return 0; },
     clock_res_get: (id, out) => { dv().setBigUint64(out, 1000n, true); return 0; },
-    random_get: (p, n) => { crypto.getRandomValues(new Uint8Array(memory.buffer, p >>> 0, n).subarray(0)); return 0; },
+    random_get: (p, n) => { crypto.getRandomValues(new Uint8Array(memory.buffer, p, n).subarray(0)); return 0; },
     sched_yield: () => 0,
     poll_oneoff: (subs, events, n, nevents) => {
       // only clock subscriptions (nanosleep): block this worker
       let ns = 0n;
       for (let i = 0; i < n; i++) { const base = subs + 48 * i; if (dv().getUint8(base + 8) === 0) { const t = dv().getBigUint64(base + 24, true); if (t > ns) ns = t; } }
       Atomics.wait(sleeper, 0, 0, Number(ns) / 1e6);
-      dv().setUint32(nevents, 0, true); return 0;
+      setP(nevents, 0); return 0;
     },
   };
-  // (a machine of more than 2 GiB: its addresses come as negative i32s; as unsigned, each argument that is a number)
-  for (const [k, f] of Object.entries(wasi)) wasi[k] = (...a) => f(...a.map((x) => (typeof x === 'number' ? x >>> 0 : x)));
+  // (a machine of more than 2 GiB: its addresses come as negative i32s; as unsigned, each argument that is a number;
+  // a wasm64 build's pointers and sizes come as BigInts: numbers too)
+  for (const [k, f] of Object.entries(wasi)) wasi[k] = wide ? (...a) => f(...a.map((x) => (typeof x === 'bigint' ? Number(x) : x))) : (...a) => f(...a.map((x) => (typeof x === 'number' ? x >>> 0 : x)));
   // a path in the app's folder, matched without regard to case as Windows does: the real path or null
   const resolve = (name) => {
     let p = dir; name = name.replace(/^c:(\/|$)/i, '');   // (SW_ROOT: a Linux app's root is the folder)
@@ -218,6 +242,7 @@ if (isMainThread) {
   const imageFiles = drive && {
     read_file: (name, nlen, off, len, dst) => { const b = drive.read(driveName(text(name, nlen), folder), Number(off), Number(len)); if (!b) return 0; u8().set(b, Number(dst)); return b.length; },
     stat: (name, nlen) => BigInt(drive.stat(driveName(text(name, nlen), folder))),
+    mtime: (name, nlen) => BigInt(drive.mtime(driveName(text(name, nlen), folder))),
     list: (name, nlen, buf, cap) => { const l = drive.list(driveName(text(name, nlen), folder)); if (l === null) return 0; const b = Buffer.from(l); if (buf && cap >= b.length) u8().set(b, buf); return b.length; },
     link: (name, nlen, buf, cap) => { const t = drive.link(driveName(text(name, nlen), folder)); if (t === null) return -1; const b = Buffer.from(t); if (b.length > cap) return -1; u8().set(b, buf); return b.length; },
     exec: (name, nlen) => drive.exec(driveName(text(name, nlen), folder)),
@@ -273,6 +298,8 @@ if (isMainThread) {
       return got;
     },
     stat: (name, nlen) => { const real = resolve(text(name, nlen)); if (!real) return -1n; try { const st = fs.statSync(real); return st.isDirectory() ? -2n : BigInt(st.size); } catch { return -1n; } },
+    // a file's time, seconds since 1970 (a folder's: 0, none)
+    mtime: (name, nlen) => { const real = resolve(text(name, nlen)); if (!real) return -1n; try { const st = fs.statSync(real); return st.isDirectory() ? 0n : BigInt(Math.max(0, Math.floor(st.mtimeMs / 1000))); } catch { return -1n; } },
     // a folder of this machine's: its links and executable bits as they are here
     link: (name, nlen, buf, cap) => { const real = resolve(text(name, nlen)); if (!real) return -1; try { if (!fs.lstatSync(real).isSymbolicLink()) return -1; const b = Buffer.from(fs.readlinkSync(real)); if (b.length > cap) return -1; u8().set(b, buf); return b.length; } catch { return -1; } },
     exec: (name, nlen) => { const real = resolve(text(name, nlen)); if (!real) return -1; try { const st = fs.statSync(real); return st.isDirectory() ? -1 : (st.mode & 0o100 ? 1 : 0); } catch { return -1; } },
@@ -282,36 +309,47 @@ if (isMainThread) {
       const b = Buffer.from(out); if (buf && cap >= b.length) u8().set(b, buf); return b.length;
     },
     log: (p, n) => { fs.writeSync(2, `pisco: ${text(p, n)}\n`); },
-    gpu_open: (ring) => { GPU_OPEN.postMessage(ring >>> 0); },
+    gpu_open: (ring) => { GPU_OPEN.postMessage(A(ring)); },
     audio_open: () => {}, // no output in Node: the mixer's ring turns on its own
-    // SW_AUDIO_WAV=<file> (with a virtual clock): everything mixed, as a 48 kHz stereo 32-bit float WAV
+    // SW_AUDIO_WAV=<file> (with a virtual clock; the Android runtime's sound with any): everything mixed, as a 48 kHz
+    // stereo 32-bit float WAV
     audio_dump: (p, n) => {
+      p >>>= 0; n >>>= 0;   // (addresses past 2 GB arrive negative)
       if (!wav) { wav = { fd: fs.openSync(env.SW_AUDIO_WAV, 'w'), bytes: 0 }; const h = Buffer.alloc(44); h.write('RIFF', 0); h.write('WAVEfmt ', 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(3, 20); h.writeUInt16LE(2, 22); h.writeUInt32LE(48000, 24); h.writeUInt32LE(48000 * 8, 28); h.writeUInt16LE(8, 32); h.writeUInt16LE(32, 34); h.write('data', 36); fs.writeSync(wav.fd, h, 0, 44, 0); }
       fs.writeSync(wav.fd, new Uint8Array(memory.buffer, p, 8 * n), 0, 8 * n, 44 + wav.bytes); wav.bytes += 8 * n;
       const size = Buffer.alloc(4); size.writeUInt32LE(36 + wav.bytes); fs.writeSync(wav.fd, size, 0, 4, 4); size.writeUInt32LE(wav.bytes); fs.writeSync(wav.fd, size, 0, 4, 40);
     },
     store_info: (i, name, cap) => { const f = store[i]; if (!f) return -1n; const b = Buffer.from(f.name + '\0'); if (b.length <= cap) u8().set(b, name); return BigInt(f.data.length); },
     store_read: (i, dst) => { u8().set(store[i].data, dst); },
-    store_save: (name, len, data, n) => { if (!saves) return; const p = savedPath(text(name, len)); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, new Uint8Array(memory.buffer, data >>> 0, n)); },
+    store_save: (name, len, data, n) => { if (!saves) return; const p = savedPath(text(name, len)); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, new Uint8Array(memory.buffer, U(data), n)); },
     store_remove: (name, len) => { if (saves) fs.rmSync(savedPath(text(name, len)), { force: true }); },
     frame_dump: (pixels, width, height, frame) => {
       // SW_SHOT=<file.png>: the last frame presented, as a PNG (written at most every half second)
-      if (env.SW_SHOT && (!shotAt || performance.now() - shotAt > 500)) { shotAt = performance.now(); writePng(env.SW_SHOT, new Uint8Array(memory.buffer, Number(pixels) >>> 0, Number(width) * Number(height) * 4).slice(), Number(width), Number(height)); }
+      if (env.SW_SHOT && (!shotAt || performance.now() - shotAt > 500)) { shotAt = performance.now(); writePng(env.SW_SHOT, new Uint8Array(memory.buffer, U(pixels), Number(width) * Number(height) * 4).slice(), Number(width), Number(height)); }
       if (!dumpRaw && env.SW_DUMP_RAW) dumpRaw = fs.openSync(env.SW_DUMP_RAW, 'w');
       if (dumpRaw) {
         const n = Number(width) * Number(height) * 4;
-        fs.writeSync(dumpRaw, new Uint8Array(memory.buffer, Number(pixels), n), 0, n);
+        fs.writeSync(dumpRaw, new Uint8Array(memory.buffer, U(pixels), n), 0, n);
       }
       // SW_CLOCK=<us/frame>: the time of this flip, for the keys the next frame will see
       const step = +(env.SW_CLOCK || 0);
       if (step) applyKeys(Number(frame) * step / 1000);
     },
-    input_open: (block) => { inputBlock = block >>> 0; applyKeys(0); }, // SW_KEYS writes here; otherwise readings stay empty
+    input_open: (block) => { inputBlock = A(block); applyKeys(0); }, // SW_KEYS writes here; otherwise readings stay empty
     // a Windows desktop app's ring of events (rt/input.c; its sessions come from SW_SESSION); a DOS game reads only this, so SW_KEYS goes here too
-    win32_input_open: (ring) => { win32Ring = ring >>> 0; },
+    win32_input_open: (ring) => { win32Ring = A(ring); },
     // a training run's lifted functions, as they first run (rt/cpu.h PROF_FN): SW_PROFILE=<file> gets their addresses
     prof_fn: (m, n, at) => { if (env.SW_PROFILE) fs.appendFileSync(env.SW_PROFILE, `${text(m, n)} ${BigInt.asUintN(64, at).toString(16)}\n`); },
     android_input_open: (ring) => parentPort.postMessage({ androidInput: ring >>> 0 }),   // rt/android-x64/host.c: SW_INPUT's events go there
+    // the Android runtime's video decoders (rt/android-x64/host.c): ffmpeg on the main thread, web/video-node.mjs
+    video_open: (id, mime, len, w, h, ring) => parentPort.postMessage({ video: { open: { id, mime: text(mime, len), w, h, ring: ring >>> 0 } } }),
+    video_queue: (id, data, len, pts) => { const b = new Uint8Array(memory.buffer, data >>> 0, len >>> 0).slice(); parentPort.postMessage({ video: { queue: { id, data: b, pts } } }, [b.buffer]); },
+    video_flush: (id) => parentPort.postMessage({ video: { flush: { id } } }),
+    video_close: (id) => parentPort.postMessage({ video: { close: { id } } }),
+    adec_open: (id, rate, ch, csd, len, ring) => { parentPort.postMessage({ audio: { open: { id, rate, ch, csd: new Uint8Array(memory.buffer, csd >>> 0, len >>> 0).slice(), ring: ring >>> 0 } } }); return 1; },   // (ffmpeg, web/video-node.mjs)
+    adec_queue: (id, data, len, pts) => { const b = new Uint8Array(memory.buffer, data >>> 0, len >>> 0).slice(); parentPort.postMessage({ audio: { queue: { id, data: b, pts } } }, [b.buffer]); },
+    adec_flush: (id) => parentPort.postMessage({ audio: { flush: { id } } }),
+    adec_close: (id) => parentPort.postMessage({ audio: { close: { id } } }),
     console_open: (ring) => parentPort.postMessage({ console: ring >>> 0 }), // a machine's console (rt/microvm-x64): the main thread writes standard input there
     // a machine's network (rt/microvm-x64/net.c): the main thread writes the frames for the guest there, and takes those it sends
     net_open: (ring) => parentPort.postMessage({ net: ring >>> 0 }),
@@ -319,7 +357,25 @@ if (isMainThread) {
     exit: (code) => exit(code),
     ...imageFiles,
     ...ws?.host,
+    disk_keep: () => {},
   };
+  // a wasm64 build: its pointers come as BigInts, numbers here (fault's and prof_fn's addresses are the guest's, 64 bits)
+  if (wide) for (const [k, f] of Object.entries(host)) if (k !== 'fault' && k !== 'prof_fn') host[k] = (...a) => f(...a.map((x) => (typeof x === 'bigint' ? Number(x) : x)));
+  // SW_DISK_KEEP=<file>: a machine's disk that keeps what the guest writes (rt/microvm-x64/virtio.c): the disk
+  // (SW_DISK) is read from that file, a copy of it made the first time, and each write is written there too
+  if (env.SW_DISK_KEEP && env.SW_DISK && !/^\d+[mM]$/.test(env.SW_DISK)) {
+    const keep = path.resolve(env.SW_DISK_KEEP), name = env.SW_DISK;
+    if (!fs.existsSync(keep)) {
+      const tmp = keep + '.part', out = fs.openSync(tmp, 'w');
+      if (drive) { const n = drive.stat(driveName(name, folder)); for (let at = 0; at < n; at += 64 << 20) fs.writeSync(out, drive.read(driveName(name, folder), at, Math.min(64 << 20, n - at))); }
+      else fs.writeSync(out, fs.readFileSync(resolve(name)));
+      fs.closeSync(out); fs.renameSync(tmp, keep);
+    }
+    const fd = fs.openSync(keep, 'r+'), read = host.read_file, stat = host.stat;
+    host.read_file = (n, nlen, off, len, dst) => text(n, nlen) === name ? fs.readSync(fd, new Uint8Array(memory.buffer, Number(dst), Number(len)), 0, Number(len), Number(off)) : read(n, nlen, off, len, dst);
+    host.stat = (n, nlen) => text(n, nlen) === name ? BigInt(fs.fstatSync(fd).size) : stat(n, nlen);
+    host.disk_keep = (off, src, len) => { fs.writeSync(fd, new Uint8Array(memory.buffer, Number(src), len >>> 0), 0, len >>> 0, Number(off)); };
+  }
   if (kernel) Object.assign(host, processImports(kernel, { pid, memory: () => memory, module, ask: (m) => parentPort.postMessage(m), end: () => process.exit(0),
     // where a program's module is: an app image's (its config), or beside the program in SW_ROOT
     program: (name) => {
@@ -329,7 +385,7 @@ if (isMainThread) {
     } }), pid === 1 ? { exit: host.exit } : {});
   const spawn = (arg) => {
     const t = Atomics.add(tids, 0, 1);
-    new Worker(new URL(import.meta.url), { workerData: { t0, module, memory, dir, imageDir, folder, tids, tid: t, args, env, saves, store, state, start: arg }, resourceLimits: { stackSizeMb: STACK_MB } })
+    new Worker(new URL(import.meta.url), { workerData: { t0, exitFlag, module, memory, dir, imageDir, folder, tids, tid: t, args, env, saves, store, state, wide, start: arg }, resourceLimits: { stackSizeMb: STACK_MB } })
       .on('error', (e) => { console.error(e); exit(122); });
     return t;
   };
@@ -363,13 +419,13 @@ if (isMainThread) {
         const n = path.basename(f, '.wasm').replace(/[^A-Za-z0-9_]/g, '_').replace(/^(\d)/, '_$1'); loadSide(bytes, instance, memory, n); sideNames.push(n);
       }
       // a program met when it first runs: lifted then, from its image in memory (web/lift.mjs)
-      missing.fn = programImage({ instance, memory, log: (m) => fs.writeSync(2, `pisco: ${m}\n`) });
+      missing.fn = (await import('./lift.mjs')).programImage({ instance, memory, log: (m) => fs.writeSync(2, `pisco: ${m}\n`) });
       const going = ws?.restore?.(instance, sideNames); if (going) { await going; exit(0); }   // (a snapshot goes on)
       await WebAssembly.promising(instance.exports._start)(); exit(0);
     }
     else if (tid === 0 && mode === 'fork') { instance.exports.rt_fork_resume(); exit(0); }
     else if (tid === 0) { instance.exports._start(); exit(0); }
-    else instance.exports.wasi_thread_start(tid, workerData.start);
+    else instance.exports.wasi_thread_start(tid, data.start);
   } catch (e) {
     fs.writeSync(2, String(e.stack || e) + "\n");   // (synchronously: a worker's console is flushed by the main thread, maybe too late)
     const at = instance.exports.rt_last_pc; // lifted with --trace-pc: the guest block last entered

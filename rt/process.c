@@ -11,13 +11,17 @@ u64 rt_peb;
 Thread *rt_main_thread;
 
 // ---- guest calls ----
-u64 rt_guest_call(Cpu *c, u64 fn, u64 a0, u64 a1, u64 a2, u64 a3) {
+// The lifted function at a guest address (0: none there, an import for one), for a caller that calls it many times
+void (*rt_lifted_at(u64 fn))(Cpu *) { int i = rt_fn_index(fn); return i >= 0 ? fn_ptrs[i] : 0; }
+u64 rt_guest_call(Cpu *c, u64 fn, u64 a0, u64 a1, u64 a2, u64 a3) { return rt_guest_call_at(c, fn, rt_lifted_at(fn), a0, a1, a2, a3); }
+// the same with the function already found (`at`, from rt_lifted_at; 0: rt_call finds it, an import or a fault)
+u64 rt_guest_call_at(Cpu *c, u64 fn, void (*at)(Cpu *), u64 a0, u64 a1, u64 a2, u64 a3) {
 #if GUEST_BITS == 32
   u32 sp = (u32)R[RSP];
   R[RSP] = (sp - 16) & ~3u;
   M32(R[RSP]) = (u32)a0; M32(R[RSP] + 4) = (u32)a1; M32(R[RSP] + 8) = (u32)a2; M32(R[RSP] + 12) = (u32)a3;
   PUSH32(0); // return address: nothing returns to it, the lifted callee returns to us
-  rt_call(c, (u32)fn);
+  if (at) at(c); else rt_call(c, (u32)fn);
   R[RSP] = sp; // whoever was to remove the arguments
   return (u32)R[RAX];
 #else
@@ -25,7 +29,7 @@ u64 rt_guest_call(Cpu *c, u64 fn, u64 a0, u64 a1, u64 a2, u64 a3) {
   R[RSP] = (R[RSP] - 32) & ~15ull; // shadow space, 16-byte aligned before the call
   R[RCX] = a0; R[RDX] = a1; R[8] = a2; R[9] = a3;
   PUSH64(0); // return address: nothing returns to it, the lifted callee returns to us
-  rt_call(c, fn);
+  if (at) at(c); else rt_call(c, fn);
   R[RSP] = sp;
   return R[RAX];
 #endif
@@ -282,6 +286,7 @@ static void take(Object *o, Thread *me) {
   else if (o->type == OBJ_MUTEX) { o->owner = me; o->recursion++; }
 }
 // WAIT_OBJECT_0 + i, WAIT_TIMEOUT (0x102) or WAIT_FAILED
+__attribute__((weak)) int rt_wait_device(Object *const *os, u32 n);   // wasapi.c, in the bases that have it
 u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
   Thread *me = THREAD(c);
   Object *os[64];
@@ -300,6 +305,11 @@ u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
       if (ok) { for (u32 i = 0; i < n; i++) take(os[i], me); pthread_mutex_unlock(&rt_wait_lock); return 0; }
     } else {
       for (u32 i = 0; i < n; i++) if (ready(os[i], me)) { take(os[i], me); pthread_mutex_unlock(&rt_wait_lock); return i; }
+    }
+    // a virtual clock: a wait on a sound device's event passes the device's time at once (wasapi.c), as Sleep does
+    if (ms && rt_wait_device && rt_clock_virtual()) {
+      pthread_mutex_unlock(&rt_wait_lock); int moved = rt_wait_device(os, n); pthread_mutex_lock(&rt_wait_lock);
+      if (moved) continue;
     }
     if (timed) {
       if (ms == 0 || pthread_cond_timedwait(&rt_wait_cond, &rt_wait_lock, &until) == ETIMEDOUT) {
@@ -565,7 +575,9 @@ extern const char *rt_command_line;
 int main(int argc, char **argv) {
   // the app's command line: the program name, then the arguments the host was given
   { size_t n = 16; for (int i = 1; i < argc; i++) n += strlen(argv[i]) + 3;
-    char *cl = malloc(n + 300); snprintf(cl, 300, "\"C:\\title\\%s\"", rt_modules[0].name);
+    // (the program's path: where the image put it, SW_EXE, or the title's folder)
+    const char *exe = getenv("SW_EXE"); char *cl = malloc(n + 600);
+    if (exe && exe[0] && exe[1] == ':' && strlen(exe) < 500) snprintf(cl, 600, "\"%s\"", exe); else snprintf(cl, 300, "\"C:\\title\\%s\"", rt_modules[0].name);
     for (int i = 1; i < argc; i++) { strcat(cl, strchr(argv[i], ' ') ? " \"" : " "); strcat(cl, argv[i]); if (strchr(argv[i], ' ')) strcat(cl, "\""); }
     rt_command_line = cl; }
   const char *tr = getenv("SW_TRACE");

@@ -71,6 +71,57 @@ static u64 stream_open(Cpu *c, const char *name, const char *mode) {
   return g;
 }
 
+// ---- sorting with the app's comparison (both widths: rt_guest_call makes the call as the guest's convention has it) ----
+// Each comparison is a call into the app, so the sort is chosen for few of them: binary insertion below 16 items, a
+// quicksort (the median of three) above, a heap sort where its partitions go badly (introsort). Every comparison is
+// between two items in the app's array, as with Microsoft's qsort: a comparison may look at where its items are.
+typedef struct { Cpu *c; u64 base, size, cmp; void (*at)(Cpu *); u8 tmp[256]; } Sort;
+static int compare(Sort *s, u64 i, u64 j) { return (s32)rt_guest_call_at(s->c, s->cmp, s->at, s->base + i * s->size, s->base + j * s->size, 0, 0); }
+static void swap_items(Sort *s, u64 i, u64 j) { u8 *a = (u8 *)GP(s->base + i * s->size), *b = (u8 *)GP(s->base + j * s->size); for (u64 k = 0; k < s->size; k++) { u8 t = a[k]; a[k] = b[k]; b[k] = t; } }
+static void heap_down(Sort *s, u64 lo, u64 root, u64 n) {   // the heap [lo, lo + n)
+  for (;;) { u64 l = 2 * root + 1, m = root; if (l < n && compare(s, lo + l, lo + m) > 0) m = l; if (l + 1 < n && compare(s, lo + l + 1, lo + m) > 0) m = l + 1; if (m == root) return; swap_items(s, lo + root, lo + m); root = m; }
+}
+static void heap_sort(Sort *s, u64 lo, u64 n) {
+  for (u64 i = n / 2; i-- > 0;) heap_down(s, lo, i, n);
+  for (u64 e = n - 1; e > 0; e--) { swap_items(s, lo, lo + e); heap_down(s, lo, 0, e); }
+}
+static void insertion_sort(Sort *s, u64 lo, u64 hi) {   // [lo, hi): item i goes after the items before it that are not greater
+  for (u64 i = lo + 1; i < hi; i++) {
+    u64 a = lo, b = i;
+    while (a < b) { u64 m = a + (b - a) / 2; if (compare(s, i, m) < 0) b = m; else a = m + 1; }
+    if (a == i) continue;
+    u8 *at = (u8 *)GP(s->base + a * s->size), *it = (u8 *)GP(s->base + i * s->size);
+    if (s->size <= sizeof s->tmp) { memcpy(s->tmp, it, s->size); memmove(at + s->size, at, (i - a) * s->size); memcpy(at, s->tmp, s->size); }
+    else for (u64 k = i; k > a; k--) swap_items(s, k, k - 1);
+  }
+}
+static void quick_sort(Sort *s, u64 lo, u64 hi, int depth) {   // [lo, hi)
+  while (hi - lo > 16) {
+    if (depth-- == 0) { heap_sort(s, lo, hi - lo); return; }
+    u64 mid = lo + (hi - lo) / 2, last = hi - 1;   // the median of three goes to lo: the pivot
+    if (compare(s, mid, lo) < 0) swap_items(s, mid, lo);
+    if (compare(s, last, mid) < 0) { swap_items(s, last, mid); if (compare(s, mid, lo) < 0) swap_items(s, mid, lo); }
+    swap_items(s, lo, mid);
+    u64 i = lo, j = hi;   // items equal to the pivot stop both scans: many equal items still split evenly
+    for (;;) {
+      do i++; while (i < hi && compare(s, i, lo) < 0);
+      do j--; while (j > lo && compare(s, j, lo) > 0);
+      if (i >= j) break;
+      swap_items(s, i, j);
+    }
+    swap_items(s, lo, j);
+    if (j - lo < hi - j - 1) { quick_sort(s, lo, j, depth); lo = j + 1; } else { quick_sort(s, j + 1, hi, depth); hi = j; }
+  }
+  insertion_sort(s, lo, hi);
+}
+IMP(msvcrt, qsort) { // (base, count, size, compare)
+  Sort s = {c, ARG(0), ARG(2), ARG(3), 0}; u64 n = ARG(1);
+  if (n < 2 || !s.size) return;
+  s.at = rt_lifted_at(s.cmp);
+  int depth = 0; for (u64 k = n; k > 1; k >>= 1) depth += 2;
+  quick_sort(&s, 0, n, depth);
+}
+
 // ---- printf: the arguments from the call (from argument `idx` on) or from a va_list (`va`) ----
 // Win64: every argument takes an 8-byte slot. 32-bit: int, char, pointers 4 bytes, double and long long 8.
 typedef struct { Cpu *c; int idx; u64 va; int exp3; } Args; // exp3: msvcrt.dll's exponents of three digits (1e+004); ucrt's have two
@@ -83,7 +134,7 @@ static u64 next_arg(Args *a, int bytes) {
 #else
   (void)bytes; Cpu *c = a->c;
   if (a->va) { u64 v = M64(a->va); a->va += 8; return v; }
-  return ARG(a->idx++);
+  int i = a->idx++; return ARG(i);   // (ARG names its argument several times: no ++ inside it)
 #endif
 }
 typedef struct { char *buf; size_t cap, len; Stream *out; } Sink;
@@ -380,19 +431,114 @@ IMP(msvcrt, _fseeki64) { Stream *s = stream(ARG(0)); if (!s || !s->vf) { RET(-1)
 IMP(msvcrt, ftell) { Stream *s = stream(ARG(0)); RET(s && s->vf ? (s64)(s32)*vfs_pos(s->vf) - (s->unget >= 0) : -1); }
 IMP(msvcrt, _ftelli64) { Stream *s = stream(ARG(0)); RET(s && s->vf ? (s64)*vfs_pos(s->vf) - (s->unget >= 0) : -1); }
 IMP(msvcrt, rewind) { Stream *s = stream(ARG(0)); if (s && s->vf) { *vfs_pos(s->vf) = 0; s->eof = 0; s->unget = -1; } }
-IMP(msvcrt, _fdopen) { RET(stream_new((int)ARG(0))); }
-IMP(msvcrt, fclose) { Stream *s = FILEARG(0); if (!s) { RET(-1); return; } if (s->vf) { vfs_close(s->vf); s->vf = 0; s->g = 0; } else if (s->fd > 2) { close(s->fd); s->g = 0; } RET(0); }
+// ---- descriptors (_open): 0 to 2 are the host's standard ones; from 3 up, each a file of the app's file system.
+// Every file is binary: _O_TEXT's line ends are not translated ----
+enum { MAX_FDS = 256 };
+static VFile *fds[MAX_FDS]; static u8 fd_append[MAX_FDS];
+static pthread_mutex_t fd_lock = PTHREAD_MUTEX_INITIALIZER;
+static VFile *fd_file(s64 fd) { return fd >= 3 && fd < MAX_FDS ? fds[fd] : 0; }
+static void set_errno(Cpu *c, u32 e) { M32(THREAD(c)->teb + TEB_ERRNO) = e; }
+// (name, _O_ flags): RDONLY 0, WRONLY 1, RDWR 2, APPEND 8, CREAT 0x100, TRUNC 0x200, EXCL 0x400. -1 and errno:
+// ENOENT 2, EEXIST 17, EACCES 13, EMFILE 24
+static s64 fd_open(Cpu *c, const char *name, u32 fl) {
+  u32 access = (fl & 3) == 0 ? 0x80000000u : (fl & 3) == 1 ? 0x40000000u : 0xC0000000u;
+  u32 disp = fl & 0x100 ? (fl & 0x400 ? 1 : fl & 0x200 ? 2 : 4) : fl & 0x200 ? 5 : 3;   // CREATE_NEW, CREATE_ALWAYS, OPEN_ALWAYS, TRUNCATE_EXISTING, OPEN_EXISTING
+  u32 e = 0; VFile *f = vfs_open(name, access, disp, &e);
+  if (!f || vfs_is_dir(f)) { if (f) vfs_close(f); set_errno(c, e == 2 || e == 3 ? 2 : e == 80 || e == 183 ? 17 : 13); return -1; }
+  pthread_mutex_lock(&fd_lock);
+  s64 fd = 3; while (fd < MAX_FDS && fds[fd]) fd++;
+  if (fd < MAX_FDS) { fds[fd] = f; fd_append[fd] = (fl & 8) != 0; }
+  pthread_mutex_unlock(&fd_lock);
+  if (fd == MAX_FDS) { vfs_close(f); set_errno(c, 24); return -1; }
+  return fd;
+}
+IMP(msvcrt, _open) { RET(fd_open(c, GSTR(ARG(0)), (u32)ARG(1))); }   // (name, flags, permission)
+IMP(msvcrt, _wopen) { char *n = rt_narrow(GWSTR(ARG(0))); RET(fd_open(c, n, (u32)ARG(1))); free(n); }
+IMP(msvcrt, _close) {
+  s64 fd = (s32)ARG(0);
+  pthread_mutex_lock(&fd_lock); VFile *f = fd_file(fd); if (f) fds[fd] = 0; pthread_mutex_unlock(&fd_lock);
+  if (f) { vfs_close(f); RET(0); return; }
+  if (fd >= 0 && fd <= 2) { RET(0); return; }   // the host's standard descriptors stay open
+  set_errno(c, 9); RET(-1);   // EBADF
+}
+IMP(msvcrt, _fdopen) { // (descriptor, mode): a stream on it; closing the stream closes the descriptor
+  s64 fd = (s32)ARG(0); VFile *f = fd_file(fd);
+  u64 g = stream_new((int)fd); Stream *s = stream(g);
+  if (s && f) { s->vf = f; s->append = fd_append[fd]; }
+  RET(g);
+}
+IMP(msvcrt, fclose) {
+  Stream *s = FILEARG(0); if (!s) { RET(-1); return; }
+  if (s->vf) {
+    pthread_mutex_lock(&fd_lock); if (fd_file(s->fd) == s->vf) fds[s->fd] = 0; pthread_mutex_unlock(&fd_lock);
+    vfs_close(s->vf); s->vf = 0; s->g = 0;
+  } else if (s->fd > 2) { close(s->fd); s->g = 0; }
+  RET(0);
+}
+// (name or 0, mode, stream): the stream's file closed and another opened in the same FILE (the standard ones
+// too); 0 when it cannot be opened, the stream closed. Without a name only the mode would change: the stream as it is
+static u64 stream_reopen(Cpu *c, u64 name, const char *mode, u64 g) {
+  Stream *s = stream(g); if (!s) { set_errno(c, 22); return 0; }
+  if (!name) return g;
+  u64 n = stream_open(c, GSTR(name), mode); Stream *o = stream(n);
+  if (s->vf) {
+    pthread_mutex_lock(&fd_lock); if (fd_file(s->fd) == s->vf) fds[s->fd] = 0; pthread_mutex_unlock(&fd_lock);
+    vfs_close(s->vf); s->vf = 0;
+  }
+  if (!o) { if (s->fd < 0 || s->fd > 2) s->g = 0; return 0; }
+  s->vf = o->vf; s->append = o->append; s->eof = s->err = 0; s->unget = -1; if (s->fd > 2) s->fd = -1;
+  free((void *)GP(o->g)); o->vf = 0; o->g = 0;
+  return g;
+}
+IMP(msvcrt, freopen) { RET(stream_reopen(c, ARG(0), GSTR(ARG(1)), ARG(2))); }
+IMP(msvcrt, freopen_s) { u64 g = stream_reopen(c, ARG(1), GSTR(ARG(2)), ARG(3)); if (ARG(0)) MP(ARG(0)) = g; RET(g ? 0 : M32(THREAD(c)->teb + TEB_ERRNO)); }   // (&stream, name, mode, stream)
+// temporary files: names in C:\WINDOWS\Temp that no file has; tmpfile's is opened "w+b" (and, unlike Windows',
+// stays after it is closed)
+static void temp_name(char *b, size_t cap) {
+  static u32 seq;
+  for (;;) { snprintf(b, cap, "C:\\WINDOWS\\Temp\\s%u.tmp", __atomic_add_fetch(&seq, 1, __ATOMIC_RELAXED)); if (!vfs_stat(b, 0)) return; }
+}
+IMP(msvcrt, tmpnam) { // (buffer of L_tmpnam (260) or 0): the name, in the buffer or in the runtime's own
+  static u64 own; if (!own) own = (uptr)calloc(1, 260);
+  u64 b = ARG(0) ? ARG(0) : own; temp_name(GSTR(b), 260); RET(b);
+}
+IMP(msvcrt, tmpfile) { char b[260]; temp_name(b, sizeof b); RET(stream_open(c, b, "w+b")); }
+// no command processor, so no other program runs: system(0) says there is none; a command fails with ENOENT
+IMP(msvcrt, system) { if (!ARG(0)) { set_errno(c, 2); RET(0); return; } rt_log("msvcrt: system \"%s\": other programs are not started", GSTR(ARG(0))); set_errno(c, 2); RET(-1); }
+IMP(msvcrt, _popen) { rt_log("msvcrt: _popen \"%s\": other programs are not started", ARG(0) ? GSTR(ARG(0)) : ""); set_errno(c, 2); RET(0); }
+IMP(msvcrt, _pclose) { set_errno(c, 22); RET(-1); }   // EINVAL: no stream _popen made
 IMP(msvcrt, fflush) { RET(0); }
 IMP(msvcrt, setvbuf) { RET(0); }
 IMP(msvcrt, _fileno) { Stream *s = FILEARG(0); RET(s ? (u64)s->fd : (u64)-1); }
 IMP(msvcrt, _setmode) { RET(0x4000); }
 u64 rt_std_handle(int fd);
 IMP(msvcrt, _get_osfhandle) { s32 fd = (s32)ARG(0); RET(fd >= 0 && fd <= 2 ? rt_std_handle(fd) : 0xFFFFFFFFFFFFFFFFull); }
-IMP(msvcrt, _fstat64) { memset((void *)GP(ARG(1)), 0, 56); M16(ARG(1) + 6) = 0x2000; RET(0); } // a character device
-IMP(msvcrt, _filelengthi64) { RET(-1); }
-IMP(msvcrt, _lseeki64) { RET(-1); }
-IMP(msvcrt, _write) { RET((s64)rt_file_write((int)ARG(0), (void *)GP(ARG(1)), (u32)ARG(2))); }
-IMP(msvcrt, _read) { RET((s64)rt_file_read((int)ARG(0), (void *)GP(ARG(1)), (u32)ARG(2))); }
+// from 3 up, the descriptor's file (a regular file, 0x8000, of its size); 0 to 2, a character device
+IMP(msvcrt, _fstat64) {
+  VFile *f = fd_file((s32)ARG(0)); memset((void *)GP(ARG(1)), 0, 56);
+  M16(ARG(1) + 6) = f ? 0x8000 : 0x2000; if (f) { M16(ARG(1) + 8) = 1; M64(ARG(1) + 24) = vfs_size(f); }
+  RET(0);
+}
+IMP(msvcrt, _filelengthi64) { VFile *f = fd_file((s32)ARG(0)); if (!f) { set_errno(c, 9); RET(-1); return; } RET(vfs_size(f)); }
+// (descriptor, offset, SEEK_SET 0 / SEEK_CUR 1 / SEEK_END 2): the new position, or -1 and EBADF or EINVAL
+IMP(msvcrt, _lseeki64) {
+  VFile *f = fd_file((s32)ARG(0)); s64 off = (s64)ARG(1); u32 how = (u32)ARG(2);
+  if (!f) { set_errno(c, 9); RET(-1); return; }
+  s64 base = how == 0 ? 0 : how == 1 ? (s64)*vfs_pos(f) : how == 2 ? (s64)vfs_size(f) : -1;
+  if (base < 0 || base + off < 0) { set_errno(c, 22); RET(-1); return; }
+  *vfs_pos(f) = (u64)(base + off); RET(base + off);
+}
+IMP(msvcrt, _write) {
+  s32 fd = (s32)ARG(0); VFile *f = fd_file(fd);
+  if (!f) { RET((s64)rt_file_write(fd, (void *)GP(ARG(1)), (u32)ARG(2))); return; }
+  if (fd_append[fd]) *vfs_pos(f) = vfs_size(f);
+  s64 n = vfs_write(f, (void *)GP(ARG(1)), (u32)ARG(2)); if (n < 0) set_errno(c, 13); RET(n);
+}
+IMP(msvcrt, _read) {
+  s32 fd = (s32)ARG(0); VFile *f = fd_file(fd);
+  if (!f) { RET((s64)rt_file_read(fd, (void *)GP(ARG(1)), (u32)ARG(2))); return; }
+  s64 n = vfs_read(f, (void *)GP(ARG(1)), (u32)ARG(2)); if (n < 0) set_errno(c, 13); RET(n);
+}
 IMP(msvcrt, fwrite) {
   Stream *s = FILEARG(3); u64 n = ARG(1) * ARG(2);
   if (!s || !n) { RET(0); return; }
@@ -587,3 +733,110 @@ static u32 control87(Cpu *c, u32 value, u32 mask) {
 IMP(msvcrt, _control87) { RET(control87(c, (u32)ARG(0), (u32)ARG(1))); }
 IMP(msvcrt, _controlfp) { RET(control87(c, (u32)ARG(0), (u32)ARG(1) & ~0x80000u)); } // not the denormal mask
 IMP(msvcrt, _controlfp_s) { u32 v = control87(c, (u32)ARG(1), (u32)ARG(2) & ~0x80000u); if (ARG(0)) M32(ARG(0)) = v; RET(0); }
+
+// ---- for 64-bit apps too (ezEngine, Lua): conversions, time, files by name, the folder ----
+IMP(msvcrt, wcstombs) { // (dst, src, bytes): code page 1252's first 256 characters are Latin-1's
+  const wchar16 *s = GWSTR(ARG(1)); u64 n = ARG(2), k = 0;
+  for (; s[k]; k++) { if (s[k] > 255) { RET(-1); return; } if (ARG(0)) { if (k >= n) break; M8(ARG(0) + k) = (u8)s[k]; } }
+  if (ARG(0) && k < n) M8(ARG(0) + k) = 0;
+  RET(k);
+}
+
+// (key, base, count, size, compare): a binary search with the app's comparison of the key and an item
+IMP(msvcrt, bsearch) {
+  u64 lo = 0, hi = ARG(2), size = ARG(3);
+  while (lo < hi) {
+    u64 mid = lo + (hi - lo) / 2, at = ARG(1) + mid * size; s32 r = (s32)rt_guest_call(c, ARG(4), ARG(0), at, 0, 0);
+    if (!r) { RET(at); return; }
+    if (r < 0) hi = mid; else lo = mid + 1;
+  }
+  RET(0);
+}
+IMP(msvcrt, mbstowcs) { // (dst, src, count): code page 1252's first 256 characters are Latin-1's
+  const u8 *s = (const u8 *)GSTR(ARG(1)); u64 n = ARG(2), k = 0;
+  for (; s[k]; k++) if (ARG(0)) { if (k >= n) break; M16(ARG(0) + 2 * k) = s[k]; }
+  if (ARG(0) && k < n) M16(ARG(0) + 2 * k) = 0;
+  RET(k);
+}
+
+// ---- strings and characters (the "C" locale) ----
+IMP(msvcrt, strspn) { RET(strspn(GSTR(ARG(0)), GSTR(ARG(1)))); }
+IMP(msvcrt, strpbrk) { char *p = strpbrk(GSTR(ARG(0)), GSTR(ARG(1))); RET(p ? ARG(0) + (u64)(p - GSTR(ARG(0))) : 0); }
+IMP(msvcrt, ispunct) { s32 v = (s32)ARG(0); RET(v >= 0 && v < 128 && ispunct(v) ? 0x10 : 0); }
+IMP(msvcrt, isgraph) { s32 v = (s32)ARG(0); RET(v >= 0 && v < 128 && isgraph(v) ? 0x157 : 0); }
+IMP(msvcrt, iscntrl) { s32 v = (s32)ARG(0); RET(v >= 0 && v < 128 && iscntrl(v) ? 0x20 : 0); }
+// (dst, size, src, count): at most count characters (_TRUNCATE: ~0 fits what fits) and a zero; 0, EINVAL 22 or ERANGE 34
+IMP(msvcrt, strncpy_s) {
+  u64 d = ARG(0), size = ARG(1), n = ARG(3);
+  if (!d || !size) { RET(22); return; }
+  if (!ARG(2)) { M8(d) = 0; RET(22); return; }
+  const char *s = GSTR(ARG(2)); u64 l = strnlen(s, n == ~0ull ? size : n);
+  if (l >= size) { if (n == ~0ull) { memcpy(GSTR(d), s, size - 1); M8(d + size - 1) = 0; RET(80); return; } M8(d) = 0; RET(34); return; }   // STRUNCATE 80
+  memcpy(GSTR(d), s, l); M8(d + l) = 0; RET(0);
+}
+
+// ---- time: UTC is the local time (GetTimeZoneInformation says so too); __time64_t is seconds since 1970 ----
+static s64 unix_now(void) { return (s64)(rt_now_us() / 1000000); }
+static void tm_to_guest(const struct tm *t, u64 g) { int *f = (int *)GP(g); f[0] = t->tm_sec; f[1] = t->tm_min; f[2] = t->tm_hour; f[3] = t->tm_mday; f[4] = t->tm_mon; f[5] = t->tm_year; f[6] = t->tm_wday; f[7] = t->tm_yday; f[8] = 0; }
+IMP(msvcrt, _time64) { s64 t = unix_now(); if (ARG(0)) M64(ARG(0)) = (u64)t; RET(t); }
+IMP(msvcrt, _gmtime64_s) { // (tm *, &time): 0 or EINVAL
+  if (!ARG(0) || !ARG(1) || (s64)M64(ARG(1)) < 0) { if (ARG(0)) memset((void *)GP(ARG(0)), 0xFF, 36); RET(22); return; }
+  time_t v = (time_t)M64(ARG(1)); struct tm t; gmtime_r(&v, &t); tm_to_guest(&t, ARG(0)); RET(0);
+}
+IMP(msvcrt, _localtime64_s) { imp_msvcrt__gmtime64_s(c); }
+static u64 tm_buffer(void) { static __thread u64 b; if (!b) b = (uptr)calloc(1, 36); return b; }   // the thread's, as the CRT's
+IMP(msvcrt, _gmtime64) { if (!ARG(0) || (s64)M64(ARG(0)) < 0) { RET(0); return; } time_t v = (time_t)M64(ARG(0)); struct tm t; gmtime_r(&v, &t); u64 b = tm_buffer(); tm_to_guest(&t, b); RET(b); }
+IMP(msvcrt, _localtime64) { imp_msvcrt__gmtime64(c); }
+IMP(msvcrt, _mktime64) { // (tm *): its fields put right, and the time
+  struct tm t; tm_from_guest(&t, ARG(0)); t.tm_isdst = 0; time_t v = timegm(&t);
+  if (v == (time_t)-1) { RET(-1); return; }
+  tm_to_guest(&t, ARG(0)); RET((s64)v);
+}
+IMP(msvcrt, _difftime64) { DRET((double)((s64)ARG(0) - (s64)ARG(1))); }
+IMP(msvcrt, clock) { RET((s32)(rt_uptime_us() / 1000)); }   // CLOCKS_PER_SEC 1000: since the process started
+IMP(msvcrt, asctime) { // (tm *): "Sun Dec  6 21:00:00 2026\n" in the thread's buffer
+  static __thread u64 b; if (!b) b = (uptr)calloc(1, 32);
+  struct tm t; tm_from_guest(&t, ARG(0)); strftime(GSTR(b), 26, "%a %b %e %H:%M:%S %Y\n", &t); RET(b);
+}
+IMP(msvcrt, _utime64) { RET(0); }   // (path, times): the times are not kept
+
+// ---- files by name: _stat64 (56 bytes: mode at +6, size at +24, times at +32) and _stat64i32 (48: size at +20, times at +24) ----
+static int stat_into(Cpu *c, const char *path, u64 st, int i32) {
+  u64 size = 0; u32 k = vfs_stat(path, &size);
+  if (!k) { M32(THREAD(c)->teb + TEB_ERRNO) = 2; return -1; }   // ENOENT
+  u64 mt = vfs_time(path); if (!mt) mt = 132000000000000000ull;   // the file's own time, or the fixed one of a folder
+  s64 t = (s64)((mt - 116444736000000000ull) / 10000000);
+  memset((void *)GP(st), 0, i32 ? 48 : 56);
+  M16(st + 6) = k == 2 ? 0x41FF : 0x81B6; M16(st + 8) = 1; M32(st) = 2; M32(st + 16) = 2;   // drive C:
+  if (i32) { M32(st + 20) = (u32)size; M64(st + 24) = M64(st + 32) = M64(st + 40) = (u64)t; }
+  else { M64(st + 24) = size; M64(st + 32) = M64(st + 40) = M64(st + 48) = (u64)t; }
+  return 0;
+}
+IMP(msvcrt, _stat64) { RET((s64)stat_into(c, GSTR(ARG(0)), ARG(1), 0)); }
+IMP(msvcrt, _stat64i32) { RET((s64)stat_into(c, GSTR(ARG(0)), ARG(1), 1)); }
+IMP(msvcrt, _wstat64) { char *p = rt_narrow(GWSTR(ARG(0))); RET((s64)stat_into(c, p, ARG(1), 0)); free(p); }
+IMP(msvcrt, _wstat64i32) { char *p = rt_narrow(GWSTR(ARG(0))); RET((s64)stat_into(c, p, ARG(1), 1)); free(p); }
+IMP(msvcrt, _fstat64i32) { // as _fstat64, the size in 32 bits at +20
+  VFile *f = fd_file((s32)ARG(0)); memset((void *)GP(ARG(1)), 0, 48);
+  M16(ARG(1) + 6) = f ? 0x8000 : 0x2000; if (f) { M16(ARG(1) + 8) = 1; M32(ARG(1) + 20) = (u32)vfs_size(f); }
+  RET(0);
+}
+// ---- streams ----
+IMP(msvcrt, fgets) { // (buffer, size, stream): a line with its '\n', or what is left; 0 at the end
+  Stream *s = FILEARG(2); s32 n = (s32)ARG(1); u64 b = ARG(0); s32 k = 0;
+  if (!s || n <= 0) { RET(0); return; }
+  while (k < n - 1) { int v = sgetc(s); if (v < 0) break; M8(b + k++) = (u8)v; if (v == '\n') break; }
+  if (!k) { RET(0); return; }
+  M8(b + k) = 0; RET(b);
+}
+IMP(msvcrt, clearerr) { Stream *s = FILEARG(0); if (s) s->eof = s->err = 0; }
+// ---- the process's folder and environment: the current folder is the runtime's (GetCurrentDirectoryW's) ----
+IMP(msvcrt, _wgetcwd) { // (buffer or 0, size)
+  const char *d = "C:\\title"; u64 l = strlen(d), b = ARG(0);
+  if (!b) b = (uptr)malloc(2 * (l + 1 > ARG(1) ? l + 1 : ARG(1)));
+  else if (ARG(1) <= l) { M32(THREAD(c)->teb + TEB_ERRNO) = 34; RET(0); return; }
+  for (u64 i = 0; i <= l; i++) M16(b + 2 * i) = (u8)d[i];
+  RET(b);
+}
+IMP(msvcrt, _wgetenv_s) { if (ARG(0)) M64(ARG(0)) = 0; if (ARG(1) && ARG(2)) M16(ARG(1)) = 0; RET(0); }   // (&length, buffer, size, name): no variables are set
+IMP(msvcrt, _wputenv_s) { RET(0); }

@@ -214,3 +214,16 @@ tools/oracle-wine/mohaa-play.sh recipes/mohaa/sessions/menu.json menu1      # th
   the loudness of the two runs follows the same course (correlation 0.93) and is 0.0 dB apart where both sound.
 - **M4** (under way): how to play it (above), the README, the journey, the progress map and the changelog. Still
   to do: playing it by hand on a real GPU.
+- **2026-12-07, a regression found and fixed**: the demo ended in its menu ("indirect call or jump to 0x4e794e, which
+  is no lifted function"). The switch at 0x4e78fc has x87 code between `cmp eax,5` and `ja`, and the guard check of
+  2026-12-04 (Doom's EV_DoFloor) stopped at the first x87 instruction: iced lists the x87 condition codes among the
+  flags an instruction writes. The lifter now asks for the arithmetic flags only (159 jump tables in the exe again,
+  where it had 156). `tests/run.sh mohaa` is the only check that sees such a switch in a game, and it runs only
+  where the demo is; the lifter's unit tests have the form now.
+- **Not steady yet: the first sound on the virtual clock.** In about one run in three of the `level` session the
+  logos' sound drops out (wholly, or for a few tenths of a second), and the comparison with Wine's recording then
+  fails; the frames a session takes differ from run to run too (5,255 to 5,258). The clock moves when any thread
+  presents or sleeps, and Miles fills its buffer from a thread of its own: when the main thread's frames get ahead
+  of it, the mixer plays what Miles has not written. November's three recordings have the sound whole. With the
+  clock's rule for threads (pull request #209, open on 2026-12-07) six runs of six took 5,632 frames and were within
+  0.2 dB of Wine's.

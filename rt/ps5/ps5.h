@@ -38,4 +38,4 @@ __attribute__((noreturn)) void ps5_exit(Cpu *c, int status);
 void ps5_video_flush(void);   // what was submitted is shown before the process ends
 
 // ---- the host's input block (rt/gdk/gameinput.c has its layout) ----
-HOST("input_open") void host_input_open(u32 block);
+HOST("input_open") void host_input_open(uptr block);
