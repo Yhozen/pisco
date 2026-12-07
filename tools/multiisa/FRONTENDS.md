@@ -1,6 +1,7 @@
 # rv2c and a2c as front ends of pisco's lifter: design, and what exists
 
-Status (2026-12-07, 12:5x -03): **RV64 is a front end of the lifter; AArch64 is not.**
+Status (2026-12-07, 13:3x -03): **RV64 and AArch64 are front ends of the lifter**, each with its own runtime;
+the shared boundary and runtime (steps 2, 3) are not done.
 
 - Step 1 (below) is done: the lifter's ISA-independent passes over emitted C sit in `crates/lifter/src/backend.rs`,
   moved without change (CoreMark `LIFTER_LOCAL_REGS=all` and Doom lifts byte-identical, 18 files).
@@ -13,11 +14,23 @@ Status (2026-12-07, 12:5x -03): **RV64 is a front end of the lifter; AArch64 is 
   and isa binaries and the stripped busybox (366k instructions), also with `RV2C_BUDGET=1`; built by
   build-app.sh, in the guest CoreMark gives crcfinal 0x5275 (30k) and 0xd340 (100k) and Doom's timedemo
   7156 frames, fnv1a 3ac75f8d; speed equal to rv2c's module (interleaved, see JOURNAL.md 12:4x–12:5x).
+- Step 5 is done in the same shape: `crates/lifter/src/a64.rs` is a2c.py ported to Rust, decoding with
+  Capstone through `capstone-sys` (the C library built into the lifter, the same 5.0 line a2c's Python binding
+  uses). The lifter takes it for any aarch64 ELF (`e_machine` 183): `app.c`, `app_a64.h`, `app_<n>.c`,
+  `app.env` (`OS=linuxa64`), built with `base/linux-a64:1` (`rt/linux-a64/`, a2c's runtime; `A_MEM_MB`).
+  Checked: byte-identical to a2c.py's C for CoreMark, isa, Doom (stripped and with symbols) and Alpine's
+  busybox-static (225,774 instructions, 31 files), and for 29 binaries whose code words were half replaced by
+  random ones (a2c.py's exception paths: every "not translated" trap the same; a2c.py itself crashed on one,
+  in its jump-table scan, which the port gets through). In the guest CoreMark crcfinal 0x5275 / 0xd340 and
+  Doom 7156 frames, fnv1a 3ac75f8d, speed equal to a2c's module (JOURNAL.md 13:1x–13:3x). One build fix
+  was needed: build-app.sh compiles lifted code `-ffreestanding`, which made a2c's fixed-size `memcpy`s
+  calls (CoreMark 10.3k instead of 15k it/s); `rt/linux-a64/a64.h` maps them to `__builtin_memcpy`.
   The x86 path is untouched: x86-64 lifts byte-identical (the same 18 files).
-- Not done: step 2 (`Lifted`/`Body`), step 3 (`rt/linux` shared with x86-64: `rt/linux-rv64` is its own,
-  on WASI rather than pisco's host imports), the `GUEST_ISA` `struct Cpu` (rv64 keeps its own `struct rv_regs`,
-  as the 6502 base keeps its own CPU struct), and step 5 (AArch64: a2c is still a separate Python translator).
-  `rv2c/rv2c.py` stays as the reference the Rust output is compared with.
+- Not done: step 2 (`Lifted`/`Body`), step 3 (`rt/linux` shared with x86-64: `rt/linux-rv64` and
+  `rt/linux-a64` are their own, on WASI rather than pisco's host imports), the `GUEST_ISA` `struct Cpu` (rv64
+  keeps its own `struct rv_regs` and a64 its `X[]`/`VR[]`, as the 6502 base keeps its own CPU struct), and
+  busybox through `a2c/difftest.py`'s Unicorn comparison. `rv2c/rv2c.py` and `a2c/a2c.py` stay as the
+  references the Rust output is compared with.
 
 ## Why it is more than a port
 
@@ -102,5 +115,5 @@ and a2c-rt.c already implement the generic-table subset these programs use (on W
 5. AArch64 front end + `rt/linux-a64/`, then busybox through `a2c/difftest.py`'s Unicorn comparison.
 6. README: "rv2c and a2c are front ends of pisco's lifter"; delete the Python translators.
 
-Estimate: steps 2–3 a day; 5 two to three days with the differential tests. Step 4 took the port
-(byte-identical by construction) instead of a rewrite on the shared boundary.
+Estimate: steps 2–3 a day. Steps 4 and 5 took the port (byte-identical by construction, an hour or so each)
+instead of a rewrite on the shared boundary.

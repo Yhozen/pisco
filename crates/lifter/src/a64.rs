@@ -1,0 +1,1009 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The AArch64 front end: tools/multiisa/a2c/a2c.py ported to Rust, decoding by Capstone (capstone-sys, the
+// C library built into the lifter). It writes the same C as a2c.py, byte for byte (LIFTER_A2C_NAMES=1 writes
+// a2c's file names, for diffing). One C function per chunk (a range that starts at a function); direct
+// branches are gotos, a call (bl/blr) is a nested run until the callee returns, indirect jumps go through a
+// switch over the addresses that may be jumped to (adr/adrp constants, code addresses in data, jump tables,
+// call targets). Errors where a2c.py raises (Unsupported, KeyError, IndexError, TypeError, ValueError,
+// AttributeError) are Err(()) here, and become the same trap ("not translated: ...").
+use capstone_sys as cs;
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+type R<T> = Result<T, ()>;
+type N = Option<String>;
+
+const OP_REG: u32 = 1; const OP_IMM: u32 = 2; const OP_MEM: u32 = 3; const OP_FP: u32 = 4;
+const SFT_LSL: u32 = 1; const SFT_LSR: u32 = 3; const SFT_ASR: u32 = 4; const SFT_ROR: u32 = 5;
+const EXT_SXTB: u32 = 5; const EXT_SXTH: u32 = 6; const EXT_SXTW: u32 = 7;
+const M64: i128 = (1i128 << 64) - 1;
+
+#[derive(Clone)]
+struct Op { ty: u32, reg: u32, imm: i64, fp: f64, base: u32, index: u32, disp: i32, st: u32, sv: u32, ext: u32, vas: u32, vi: i32 }
+struct Ins { addr: u64, bytes: [u8; 4], m: String, op_str: String, ops: Vec<Op>, cc: u32, wb: bool }
+
+static mut CSH: cs::csh = 0;
+fn rname(id: u32) -> N {
+    unsafe {
+        let p = cs::cs_reg_name(CSH, id);
+        if p.is_null() { None } else { Some(std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned()) }
+    }
+}
+fn cstr(b: &[std::ffi::c_char]) -> String {
+    let u: Vec<u8> = b.iter().take_while(|&&c| c != 0).map(|&c| c as u8).collect();
+    String::from_utf8_lossy(&u).into_owned()
+}
+fn disasm1(word: &[u8], addr: u64) -> Option<Ins> {
+    unsafe {
+        let mut insn: *mut cs::cs_insn = std::ptr::null_mut();
+        let n = cs::cs_disasm(CSH, word.as_ptr(), 4, addr, 1, &mut insn);
+        if n == 0 { return None; }
+        let i = &*insn;
+        let d = &*i.detail;
+        let a = std::ptr::addr_of!(d.__bindgen_anon_1.arm64);
+        let rd32 = |p: *const u8| -> u32 { std::ptr::read_unaligned(p as *const u32) };
+        let cc = rd32(std::ptr::addr_of!((*a).cc) as *const u8);
+        let wb = std::ptr::read(std::ptr::addr_of!((*a).writeback) as *const u8) != 0;
+        let cnt = std::ptr::read(std::ptr::addr_of!((*a).op_count) as *const u8) as usize;
+        let mut ops = Vec::new();
+        for k in 0..cnt {
+            let o = std::ptr::addr_of!((*a).operands[k]);
+            let u = std::ptr::addr_of!((*o).__bindgen_anon_1) as *const u8;
+            ops.push(Op {
+                ty: rd32(std::ptr::addr_of!((*o).type_) as *const u8),
+                reg: rd32(u),
+                imm: std::ptr::read_unaligned(u as *const i64),
+                fp: std::ptr::read_unaligned(u as *const f64),
+                base: rd32(u), index: rd32(u.add(4)), disp: rd32(u.add(8)) as i32,
+                st: rd32(std::ptr::addr_of!((*o).shift.type_) as *const u8),
+                sv: rd32(std::ptr::addr_of!((*o).shift.value) as *const u8),
+                ext: rd32(std::ptr::addr_of!((*o).ext) as *const u8),
+                vas: rd32(std::ptr::addr_of!((*o).vas) as *const u8),
+                vi: rd32(std::ptr::addr_of!((*o).vector_index) as *const u8) as i32,
+            });
+        }
+        let mut bytes = [0u8; 4]; bytes.copy_from_slice(&i.bytes[..4]);
+        let r = Ins { addr: i.address, bytes, m: cstr(&i.mnemonic), op_str: cstr(&i.op_str), ops, cc, wb };
+        cs::cs_free(insn, n);
+        Some(r)
+    }
+}
+
+// ---- Python-like helpers ----
+fn hx(v: i128) -> String { if v < 0 { format!("-{:x}", -v) } else { format!("{:x}", v) } }
+fn pyrepr(f: f64) -> String {
+    let s = format!("{:?}", f);
+    if let Some(p) = s.find('e') {
+        let (m, e) = (&s[..p], &s[p + 1..]);
+        let (sg, d) = if let Some(d) = e.strip_prefix('-') { ("-", d) } else { ("+", e) };
+        return format!("{m}e{sg}{}{d}", if d.len() < 2 { "0" } else { "" });
+    }
+    s
+}
+fn ch0(n: &N) -> R<char> { n.as_deref().and_then(|s| s.chars().next()).ok_or(()) }
+fn tail(n: &str) -> &str { let mut c = n.chars(); c.next(); c.as_str() }
+fn pyint(s: &str) -> R<i64> {
+    let t = s.trim();
+    if t.is_empty() || !t.trim_start_matches(['+', '-']).chars().all(|c| c.is_ascii_digit() || c == '_') { return Err(()); }
+    t.replace('_', "").parse::<i64>().map_err(|_| ())
+}
+fn regnum(n: &N) -> R<i64> {
+    let s = n.as_deref().ok_or(())?;
+    if matches!(s, "fp" | "x29" | "w29") { return Ok(29); }
+    if matches!(s, "lr" | "x30" | "w30") { return Ok(30); }
+    pyint(tail(s))
+}
+fn is64(n: &N) -> R<bool> { Ok(ch0(n)? == 'x' || matches!(n.as_deref(), Some("fp" | "lr" | "sp" | "xzr"))) }
+fn rr(n: &N) -> R<String> {
+    match n.as_deref() {
+        Some("xzr") => return Ok("0ULL".into()),
+        Some("wzr") => return Ok("0U".into()),
+        Some("sp") => return Ok("SP".into()),
+        Some("wsp") => return Ok("((u32)SP)".into()),
+        _ => {}
+    }
+    if ch0(n)? == 'w' { return Ok(format!("((u32)X[{}])", regnum(n)?)); }
+    Ok(format!("X[{}]", regnum(n)?))
+}
+fn setr(n: &N, e: &str) -> R<String> {
+    match n.as_deref() {
+        Some("xzr" | "wzr") => return Ok(format!("(void)({e});")),
+        Some("sp") => return Ok(format!("SP=(u64)({e});")),
+        Some("wsp") => return Ok(format!("SP=(u32)({e});")),
+        _ => {}
+    }
+    if ch0(n)? == 'w' { return Ok(format!("X[{}]=(u32)({e});", regnum(n)?)); }
+    Ok(format!("X[{}]=(u64)({e});", regnum(n)?))
+}
+fn vreg(n: &N) -> R<i64> { pyint(tail(n.as_deref().ok_or(())?)) }
+fn vas(v: u32) -> R<(i64, i64)> {
+    Ok(match v { 1 => (1, 16), 2 => (1, 8), 5 => (2, 16), 6 => (2, 8), 9 => (4, 16), 10 => (4, 8), 12 => (8, 16), 13 => (8, 8),
+                 11 => (4, 4), 8 => (2, 2), 4 => (1, 1), _ => return Err(()) })
+}
+fn ccs(c: u32) -> &'static str {
+    ["None", "C_EQ", "C_NE", "C_HS", "C_LO", "C_MI", "C_PL", "C_VS", "C_VC", "C_HI", "C_LS", "C_GE", "C_LT", "C_GT", "C_LE", "C_AL", "C_AL"]
+        .get(c as usize).copied().unwrap_or("None")
+}
+fn ut(es: i64) -> R<&'static str> { Ok(match es { 1 => "u8", 2 => "u16", 4 => "u32", 8 => "u64", _ => return Err(()) }) }
+fn sx(v: i64, b: u32) -> i64 { let v = v & ((1i64 << b) - 1); if v >> (b - 1) != 0 { v - (1i64 << b) } else { v } }
+fn adrp_target(ins: &Ins) -> u64 {
+    let w = u32::from_le_bytes(ins.bytes) as i64;
+    let imm = sx((((w >> 5) & 0x7ffff) << 2) | ((w >> 29) & 3), 21) << 12;
+    (ins.addr & !0xfff).wrapping_add(imm as u64)
+}
+
+fn opv(o: &Op, w: u32) -> R<String> {
+    let (t, s) = if w == 64 { ("u64", "i64") } else { ("u32", "i32") };
+    if o.ty == OP_IMM {
+        let v = (o.imm as i128) << (if o.st == SFT_LSL { o.sv } else { 0 });
+        return Ok(format!("(({t})0x{}ULL)", hx(v & ((1i128 << w) - 1))));
+    }
+    let n = rname(o.reg); let mut v = rr(&n)?;
+    if o.ext != 0 {
+        let ext = match o.ext { 1 => "u8", 2 => "u16", 3 => "u32", 4 => "u64", 5 => "i8", 6 => "i16", 7 => "i32", 8 => "i64", _ => return Err(()) };
+        v = if ext.starts_with('i') { format!("(({t})({s})({ext})({v}))") } else { format!("(({t})({ext})({v}))") };
+        if o.st != 0 { v = format!("(({t})({v}<<{}))", o.sv); }
+        return Ok(v);
+    }
+    v = format!("(({t}){v})");
+    if o.st != 0 {
+        let sh = o.sv;
+        v = match o.st { SFT_LSL => format!("(({t})({v}<<{sh}))"), SFT_LSR => format!("(({t})({v}>>{sh}))"),
+                         SFT_ASR => format!("(({t})(({s}){v}>>{sh}))"), SFT_ROR => format!("ROR{w}({v},{sh})"), _ => return Err(()) };
+    }
+    Ok(v)
+}
+fn ea(o: &Op) -> R<String> {
+    let base = rr(&rname(o.base))?;
+    if o.index != 0 {
+        let mut v = rr(&rname(o.index))?;
+        if o.ext != 0 {
+            let ext = match o.ext { 3 => "u32", 7 => "i32", 4 => "u64", 8 => "i64", _ => return Err(()) };
+            v = if ext.starts_with('i') { format!("((u64)(i64)({ext})({v}))") } else { format!("((u64)({ext})({v}))") };
+        }
+        let s = if o.st != 0 { o.sv } else { 0 };
+        return Ok(format!("({base}+({v}<<{s}))"));
+    }
+    Ok(format!("({base}+(u64){}LL)", o.disp))
+}
+fn vgen(d: i64, c: i64, es: i64, expr: &str) -> String {
+    format!("{{u8 r_[16]={{0}};for(int i=0;i<{c};i++){{u64 d_=(u64)({expr});memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{d}],r_,16);}}")
+}
+
+struct Cx<'a> { ins: &'a Ins, ops: Vec<Op>, labels: &'a HashSet<u64>, cur: (u64, u64) }
+impl<'a> Cx<'a> {
+    fn op(&self, k: usize) -> R<&Op> { self.ops.get(k).ok_or(()) }
+    fn rn(&self, k: usize) -> R<N> { Ok(rname(self.op(k)?.reg)) }
+    fn vec(&self, k: usize) -> R<bool> { let o = self.op(k)?; Ok(o.ty == OP_REG && ch0(&rname(o.reg))? == 'v') }
+    fn vr(&self, k: usize) -> R<i64> { vreg(&self.rn(k)?) }
+    fn r0c(&self, k: usize) -> R<char> { ch0(&self.rn(k)?) }
+    // (a branch target is Capstone's signed immediate, as in a2c.py)
+    fn lab(&self, t: i64) -> String {
+        if self.cur.0 as i128 <= t as i128 && (t as i128) < self.cur.1 as i128 && self.labels.contains(&(t as u64)) { format!("goto L{t:x};") } else { format!("return 0x{}ULL;", hx(t as i128)) }
+    }
+    fn vlane(&self, n: i64, es: i64, t: &str, expr: &str, idx: i64) -> R<String> {
+        let boff = if idx >= 0 { format!("{}", idx * es) } else { format!("i*{es}") };
+        Ok(format!("{{u8 r_[16]={{0}};for(int i=0;i<{};i++){{{t} a_,b_,d_;memcpy(&a_,VR[{}]+i*{es},{es});memcpy(&b_,VR[{}]+{boff},{es});d_=({t})({expr});memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{}],r_,16);}}",
+            n / es, self.vr(1)?, self.vr(2)?, self.vr(0)?))
+    }
+}
+
+fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
+    let ins = cx.ins;
+    let mut m: String = m0.to_string();
+    let w: u32 = if !cx.ops.is_empty() && cx.ops[0].ty == OP_REG && is64(&cx.rn(0)?)? { 64 } else { 32 };
+    let (t_, s_) = if w == 64 { ("u64", "i64") } else { ("u32", "i32") };
+    let (tt, ss) = (t_, s_);
+    let sfx = w.to_string();
+    let cc = ccs(ins.cc);
+    macro_rules! V { ($k:expr) => { opv(cx.op($k)?, w)? } }
+    macro_rules! rn { ($k:expr) => { cx.rn($k)? } }
+    macro_rules! vr { ($k:expr) => { cx.vr($k)? } }
+    macro_rules! vec { ($k:expr) => { cx.vec($k)? } }
+    macro_rules! c0 { ($k:expr) => { cx.r0c($k)? } }
+    let mm = m.as_str();
+    if mm == "nop" || mm == "dmb" || mm == "clrex" || mm == "hint" || matches!(mm, "prfm" | "prfum") { return Ok(";".into()); }
+    if !matches!(mm, "mov" | "umov" | "smov" | "dup" | "ins" | "fmov" | "st1" | "mul" | "mla" | "mls" | "smull" | "smull2" | "umull" | "umull2"
+                 | "smlal" | "smlal2" | "umlal" | "umlal2") && cx.ops.iter().any(|o| o.ty == OP_REG && o.vi != -1) { return Err(()); }
+    if mm == "mov" {
+        if vec!(0) && vec!(1) && cx.op(0)?.vi == -1 {
+            return Ok(if vas(cx.op(0)?.vas)?.1 == 16 { format!("memcpy(VR[{}],VR[{}],16);", vr!(0), vr!(1)) }
+                      else { format!("{{u64 t_;memcpy(&t_,VR[{}],8);SETV64({},t_);}}", vr!(1), vr!(0)) });
+        }
+        if vec!(0) && vec!(1) {
+            let es = vas(cx.op(0)?.vas)?.0;
+            return Ok(format!("{{u64 t_=VGET({},{es},{});memcpy(VR[{}]+{},&t_,{es});}}", vr!(1), cx.op(1)?.vi, vr!(0), es * cx.op(0)?.vi as i64));
+        }
+        if vec!(1) {
+            let o1 = cx.op(1)?;
+            let es = if let Ok(v) = vas(o1.vas) { v.0 } else {
+                let re_c = find_lane(&ins.op_str).ok_or(())?;
+                match re_c { 'b' => 1, 'h' => 2, 's' => 4, _ => 8 }
+            };
+            let t = ut(es)?;
+            return Ok(format!("{{{t} t_;memcpy(&t_,VR[{}]+{},{es});{}}}", vr!(1), es * o1.vi as i64, setr(&rn!(0), "t_")?));
+        }
+        if vec!(0) {
+            let es = vas(cx.op(0)?.vas)?.0; let t = ut(es)?;
+            return Ok(format!("{{{t} t_=({t}){};memcpy(VR[{}]+{},&t_,{es});}}", rr(&rn!(1))?, vr!(0), es * cx.op(0)?.vi as i64));
+        }
+        return setr(&rn!(0), &V!(1));
+    }
+    if matches!(mm, "add" | "sub") && vec!(0) {
+        let (es, n) = vas(cx.op(0)?.vas)?; let t = ut(es)?; let op = if mm == "add" { "+" } else { "-" };
+        return cx.vlane(n, es, t, &format!("a_{op}b_"), -1);
+    }
+    if mm == "mul" && vec!(0) {
+        let (es, n) = vas(cx.op(0)?.vas)?; let t = ut(es)?;
+        return cx.vlane(n, es, t, "a_*b_", cx.op(2)?.vi as i64);
+    }
+    if matches!(mm, "mla" | "mls") && vec!(0) {
+        let (es, n) = vas(cx.op(0)?.vas)?; let t = ut(es)?; let d = vr!(0);
+        let vi = cx.op(2)?.vi as i64;
+        let boff = if vi >= 0 { format!("{}", vi * es) } else { format!("i*{es}") };
+        return Ok(format!("{{u8 r_[16]={{0}};for(int i=0;i<{};i++){{{t} a_,b_,d_;memcpy(&a_,VR[{}]+i*{es},{es});memcpy(&b_,VR[{}]+{boff},{es});memcpy(&d_,VR[{d}]+i*{es},{es});d_=({t})(d_{}a_*b_);memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{d}],r_,16);}}",
+            n / es, vr!(1), vr!(2), if mm == "mla" { "+" } else { "-" }));
+    }
+    if matches!(mm, "add" | "sub") {
+        let op = if mm == "add" { "+" } else { "-" };
+        return setr(&rn!(0), &format!("({tt})({}{op}{})", V!(1), V!(2)));
+    }
+    if matches!(mm, "adds" | "subs" | "cmp" | "cmn") {
+        let k = if matches!(mm, "adds" | "subs") { 1 } else { 0 };
+        let f = if matches!(mm, "adds" | "cmn") { "ADDS" } else { "SUBS" };
+        let e = format!("{f}{sfx}({},{})", V!(k), V!(k + 1));
+        return if k == 1 { setr(&rn!(0), &e) } else { Ok(format!("(void){e};")) };
+    }
+    if matches!(mm, "adc" | "adcs" | "sbc" | "sbcs") {
+        let b = if matches!(mm, "adc" | "adcs") { V!(2) } else { format!("(~{})", V!(2)) };
+        if matches!(mm, "adcs" | "sbcs") { return setr(&rn!(0), &format!("ADDC{sfx}({},({tt}){b},C)", V!(1))); }
+        return setr(&rn!(0), &format!("({tt})({}+({tt}){b}+C)", V!(1)));
+    }
+    if mm == "ngc" { return setr(&rn!(0), &format!("({tt})(~{}+C)", V!(1))); }
+    if matches!(mm, "neg" | "negs") && !vec!(0) {
+        return setr(&rn!(0), &if mm == "negs" { format!("SUBS{sfx}(0,{})", V!(1)) } else { format!("({tt})(0-{})", V!(1)) });
+    }
+    if matches!(mm, "mvn" | "not") && vec!(0) {
+        let n = vas(cx.op(0)?.vas)?.1;
+        return Ok(format!("{{u8 r_[16]={{0}};for(int i=0;i<{n};i++)r_[i]=~VR[{}][i];memcpy(VR[{}],r_,16);}}", vr!(1), vr!(0)));
+    }
+    if matches!(mm, "neg" | "abs") && vec!(0) {
+        let (es, n) = vas(cx.op(0)?.vas)?; let x = vr!(1);
+        let e = if mm == "neg" { format!("0-VGET({x},{es},i)") } else { format!("(u64)(VGETS({x},{es},i)<0?-VGETS({x},{es},i):VGETS({x},{es},i))") };
+        return Ok(vgen(vr!(0), n / es, es, &e));
+    }
+    if mm == "mvn" { return setr(&rn!(0), &format!("({tt})~{}", V!(1))); }
+    if matches!(mm, "and" | "orr" | "eor" | "bic" | "orn" | "ands" | "tst") && !vec!(0) {
+        if mm == "tst" { return Ok(format!("(void)LOG{sfx}({}&{});", V!(0), V!(1))); }
+        let b = V!(2); let v1 = V!(1);
+        let e = match mm { "and" | "ands" => format!("{v1}&{b}"), "orr" => format!("{v1}|{b}"), "eor" => format!("{v1}^{b}"), "bic" => format!("{v1}&~{b}"), _ => format!("{v1}|~{b}") };
+        if mm == "ands" { return setr(&rn!(0), &format!("LOG{sfx}({e})")); }
+        return setr(&rn!(0), &format!("({tt})({e})"));
+    }
+    if mm == "orr" && vec!(0) && cx.ops.len() == 3 && vec!(2) {
+        let n = vas(cx.op(0)?.vas)?.1;
+        return Ok(format!("{{u8 r_[16]={{0}};for(int i=0;i<{n};i++)r_[i]=VR[{}][i]|VR[{}][i];memcpy(VR[{}],r_,16);}}", vr!(1), vr!(2), vr!(0)));
+    }
+    if matches!(mm, "lsl" | "lsr" | "asr" | "ror") {
+        let s = if cx.op(2)?.ty == OP_IMM { cx.op(2)?.imm.to_string() } else { format!("({}&{})", rr(&rn!(2))?, w - 1) };
+        let v = format!("(({tt}){})", rr(&rn!(1))?);
+        let e = match mm { "lsl" => format!("({tt})({v}<<{s})"), "lsr" => format!("({tt})({v}>>{s})"), "asr" => format!("({tt})(({ss}){v}>>{s})"), _ => format!("ROR{sfx}({v},{s})") };
+        return setr(&rn!(0), &e);
+    }
+    if matches!(mm, "ubfx" | "sbfx" | "ubfiz" | "sbfiz" | "bfxil" | "bfi") {
+        let (lsb, wid) = (cx.op(2)?.imm as i128, cx.op(3)?.imm as i128);
+        if !(0..=127).contains(&wid) { return Err(()); }
+        let mask = format!("(({tt})0x{}ULL)", hx((1i128 << wid) - 1)); let v = format!("(({tt}){})", rr(&rn!(1))?);
+        let w_ = w as i128;
+        match mm {
+            "ubfx" => return setr(&rn!(0), &format!("({v}>>{lsb})&{mask}")),
+            "sbfx" => return setr(&rn!(0), &format!("({tt})((({ss})({v}<<{}))>>{})", w_ - lsb - wid, w_ - wid)),
+            "ubfiz" => return setr(&rn!(0), &format!("({tt})(({v}&{mask})<<{lsb})")),
+            "sbfiz" => return setr(&rn!(0), &format!("({tt})(((({ss})({v}<<{}))>>{})<<{lsb})", w_ - wid, w_ - wid)),
+            _ => {}
+        }
+        let d = format!("(({tt}){})", rr(&rn!(0))?);
+        if mm == "bfxil" { return setr(&rn!(0), &format!("({d}&~{mask})|(({v}>>{lsb})&{mask})")); }
+        return setr(&rn!(0), &format!("({d}&~({tt})({mask}<<{lsb}))|({tt})(({v}&{mask})<<{lsb})"));
+    }
+    if matches!(mm, "sxtw" | "sxth" | "sxtb" | "uxtb" | "uxth") {
+        let t = match mm { "sxtw" => "i32", "sxth" => "i16", "sxtb" => "i8", "uxtb" => "u8", _ => "u16" };
+        let r1 = rr(&rn!(1))?;
+        return setr(&rn!(0), &if t.starts_with('i') { format!("({tt})({ss})({t}){r1}") } else { format!("({tt})({t}){r1}") });
+    }
+    if mm == "extr" {
+        let s = cx.op(3)?.imm;
+        let e = if s != 0 { format!("({tt})((({tt}){}>>{s})|(({tt}){}<<{}))", rr(&rn!(2))?, rr(&rn!(1))?, w as i64 - s) } else { rr(&rn!(2))? };
+        return setr(&rn!(0), &e);
+    }
+    if mm == "clz" { return setr(&rn!(0), &format!("CLZ{sfx}({})", rr(&rn!(1))?)); }
+    if mm == "mul" { return setr(&rn!(0), &format!("({tt})({}*{})", V!(1), V!(2))); }
+    if mm == "madd" { return setr(&rn!(0), &format!("({tt})({}+{}*{})", V!(3), V!(1), V!(2))); }
+    if mm == "msub" { return setr(&rn!(0), &format!("({tt})({}-{}*{})", V!(3), V!(1), V!(2))); }
+    if mm == "mneg" { return setr(&rn!(0), &format!("({tt})(0-{}*{})", V!(1), V!(2))); }
+    if matches!(mm, "umull" | "smull" | "umaddl" | "smaddl") && !vec!(0) {
+        let p = if mm.starts_with('u') { format!("((u64)(u32){}*(u64)(u32){})", rr(&rn!(1))?, rr(&rn!(2))?) }
+                else { format!("((u64)((i64)(i32){}*(i64)(i32){}))", rr(&rn!(1))?, rr(&rn!(2))?) };
+        return setr(&rn!(0), &if mm.ends_with("addl") { format!("{}+{p}", rr(&rn!(3))?) } else { p });
+    }
+    if mm == "umulh" { return setr(&rn!(0), &format!("(u64)(((u128){}*(u128){})>>64)", rr(&rn!(1))?, rr(&rn!(2))?)); }
+    if mm == "smulh" { return setr(&rn!(0), &format!("(u64)(((i128)(i64){}*(i128)(i64){})>>64)", rr(&rn!(1))?, rr(&rn!(2))?)); }
+    if matches!(mm, "udiv" | "sdiv") {
+        if mm == "udiv" { return Ok(format!("{{{tt} d_={};{}}}", V!(2), setr(&rn!(0), &format!("d_?{}/d_:0", V!(1)))?)); }
+        return Ok(format!("{{{ss} n_=({ss}){},d_=({ss}){};{}}}", V!(1), V!(2), setr(&rn!(0), &format!("d_==0?0:(d_==-1?({tt})(0-({tt})n_):({tt})(n_/d_))"))?));
+    }
+    if matches!(mm, "csel" | "csinc" | "csinv" | "csneg") {
+        let v2 = V!(2);
+        let b = match mm { "csel" => v2, "csinc" => format!("({tt})({v2}+1)"), "csinv" => format!("({tt})~{v2}"), _ => format!("({tt})(0-{v2})") };
+        return setr(&rn!(0), &format!("{cc}?{}:{b}", V!(1)));
+    }
+    if mm == "cset" { return setr(&rn!(0), &format!("{cc}?1:0")); }
+    if mm == "csetm" { return setr(&rn!(0), &format!("{cc}?({tt})~({tt})0:0")); }
+    if mm == "cinc" { let v = V!(1); return setr(&rn!(0), &format!("{cc}?({tt})({v}+1):{v}")); }
+    if mm == "cinv" { let v = V!(1); return setr(&rn!(0), &format!("{cc}?({tt})~{v}:{v}")); }
+    if mm == "cneg" { let v = V!(1); return setr(&rn!(0), &format!("{cc}?({tt})(0-{v}):{v}")); }
+    if matches!(mm, "ccmp" | "ccmn") {
+        let f = if mm == "ccmp" { "SUBS" } else { "ADDS" };
+        return Ok(format!("if({cc})(void){f}{sfx}({},{});else NZCVI({});", V!(0), V!(1), cx.op(2)?.imm));
+    }
+    if mm == "movk" {
+        let o1 = cx.op(1)?; let s = if o1.st != 0 { o1.sv } else { 0 };
+        return setr(&rn!(0), &format!("((({tt}){})&~(({tt})0xffffULL<<{s}))|(({tt})0x{}ULL<<{s})", rr(&rn!(0))?, hx(o1.imm as i128)));
+    }
+    if matches!(mm, "movz" | "movn") { return Err(()); }
+    if mm == "adr" { return setr(&rn!(0), &format!("0x{}ULL", hx(cx.op(1)?.imm as i128 & M64))); }
+    if mm == "adrp" { return setr(&rn!(0), &format!("0x{:x}ULL", adrp_target(ins))); }
+    // ---- branches ----
+    if mm == "b" { return Ok(cx.lab(cx.op(0)?.imm)); }
+    if mm.starts_with("b.") { return Ok(format!("if({cc}){}", cx.lab(cx.op(0)?.imm))); }
+    if matches!(mm, "cbz" | "cbnz") { return Ok(format!("if({}{}0){}", rr(&rn!(0))?, if mm == "cbz" { "==" } else { "!=" }, cx.lab(cx.op(1)?.imm))); }
+    if matches!(mm, "tbz" | "tbnz") {
+        return Ok(format!("if(((({})>>{})&1){}){}", rr(&rn!(0))?, cx.op(1)?.imm, if mm == "tbz" { "==0" } else { "!=0" }, cx.lab(cx.op(2)?.imm)));
+    }
+    if mm == "bl" { return Ok(format!("X[30]=0x{nx:x}ULL;{{u64 r_=a_run(0x{}ULL);if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}", hx(cx.op(0)?.imm as i128))); }
+    if mm == "blr" { return Ok(format!("{{u64 t_={};X[30]=0x{nx:x}ULL;u64 r_=a_run(t_);if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}", rr(&rn!(0))?)); }
+    if mm == "br" { return Ok(format!("pc={};goto dispatch;", rr(&rn!(0))?)); }
+    if mm == "ret" { return Ok(format!("return {};", if !cx.ops.is_empty() { rr(&rn!(0))? } else { "X[30]".into() })); }
+    if mm == "svc" { return Ok("X[0]=SYS(X[8],X[0],X[1],X[2],X[3],X[4],X[5]);".into()); }
+    if mm == "mrs" && ins.op_str.contains("tpidr_el0") { return setr(&rn!(0), "TPIDR"); }
+    if mm == "msr" && ins.op_str.contains("tpidr_el0") { return Ok(format!("TPIDR={};", rr(&rn!(1))?)); }
+    // ---- memory ----
+    if matches!(mm, "ldr" | "ldrb" | "ldrh" | "ldrsb" | "ldrsh" | "ldrsw" | "ldur" | "ldurb" | "ldurh" | "ldursb" | "ldursh" | "ldursw"
+                | "str" | "strb" | "strh" | "stur" | "sturb" | "sturh" | "ldp" | "stp" | "ldpsw" | "ldnp" | "stnp" | "ldaxr" | "ldxr" | "ldaxrb" | "ldxrb" | "ldar" | "ldarb"
+                | "stlr" | "stlrb" | "stlxr" | "stxr" | "stxrb" | "stlxrb") {
+        let mut status: Option<N> = None;
+        if matches!(mm, "stlxr" | "stxr" | "stxrb" | "stlxrb") {
+            status = Some(rn!(0)); cx.ops = cx.ops[1.min(cx.ops.len())..].to_vec();
+            m = (if matches!(mm, "stlxr" | "stxr") { "str" } else { "strb" }).to_string();
+        }
+        m = match m.as_str() { "ldaxr" | "ldxr" | "ldar" => "ldr".into(), "ldaxrb" | "ldxrb" | "ldarb" => "ldrb".into(), "stlr" => "str".into(), "stlrb" => "strb".into(), _ => m };
+        m = m.replace("ldur", "ldr").replace("stur", "str");
+        m = match m.as_str() { "ldnp" => "ldp".into(), "stnp" => "stp".into(), _ => m };
+        let m = m.as_str();
+        let regs: Vec<N> = cx.ops.iter().filter(|o| o.ty == OP_REG).map(|o| rname(o.reg)).collect();
+        let mem = cx.ops.iter().find(|o| o.ty == OP_MEM).cloned();
+        let mut post: Vec<Op> = cx.ops.iter().filter(|o| o.ty == OP_IMM).cloned().collect();
+        let mut s;
+        if let Some(mo) = &mem {
+            s = format!("{{u64 a_={};", if !post.is_empty() { rr(&rname(mo.base))? } else { ea(mo)? });
+        } else {
+            if !m.starts_with("ld") || post.len() != 1 { return Err(()); }
+            s = format!("{{u64 a_=0x{}ULL;", hx(post[0].imm as i128 & M64)); post.clear();
+        }
+        let mut off = 0i64;
+        for r in &regs {
+            let k = ch0(r)?; let rs = r.as_deref().unwrap();
+            let sz: i64 = if matches!(m, "ldrb" | "strb") { 1 } else if matches!(m, "ldrh" | "strh") { 2 } else if m == "ldrsb" { 1 } else if m == "ldrsh" { 2 }
+                else if matches!(m, "ldrsw" | "ldpsw") { 4 }
+                else if !matches!(rs, "fp" | "lr" | "xzr" | "wzr") { match k { 'x' => 8, 'w' => 4, 'q' => 16, 'd' => 8, 's' => 4, 'h' => 2, 'b' => 1, _ => 8 } }
+                else if rs != "wzr" { 8 } else { 4 };
+            let addr = if off != 0 { format!("a_+{off}") } else { "a_".into() };
+            let tl = tail(rs);
+            let vecr = "qdshb".contains(k) && !tl.is_empty() && tl.chars().all(|c| c.is_ascii_digit());
+            if m.starts_with("ld") {
+                if vecr { let v = vreg(r)?; s += &format!("memset(VR[{v}],0,16);memcpy(VR[{v}],G+(u32)({addr}),{sz});"); }
+                else if matches!(m, "ldrsb" | "ldrsh" | "ldrsw" | "ldpsw") {
+                    let t = match sz { 1 => "i8", 2 => "i16", 4 => "i32", _ => return Err(()) };
+                    let b = is64(r)?;
+                    s += &setr(r, &format!("({})({})LD({t},{addr})", if b { "u64" } else { "u32" }, if b { "i64" } else { "i32" }))?;
+                } else { let t = ut(sz)?; s += &setr(r, &format!("LD({t},{addr})"))?; }
+            } else if vecr { s += &format!("memcpy(G+(u32)({addr}),VR[{}],{sz});", vreg(r)?); }
+            else { let t = ut(sz)?; s += &format!("ST({t},{addr},{});", rr(r)?); }
+            off += sz;
+        }
+        if ins.wb {
+            if let Some(mo) = &mem {
+                let b = rname(mo.base);
+                s += &if !post.is_empty() { setr(&b, &format!("a_+(u64){}LL", post[0].imm))? } else { setr(&b, "a_")? };
+            }
+        }
+        if let Some(st) = status { s += &setr(&st, "0")?; }
+        return Ok(s + "}");
+    }
+    // ---- floating point (scalar double) ----
+    if mm == "fmov" {
+        let d = rn!(0); let n = if cx.op(1)?.ty == OP_REG { rn!(1) } else { None };
+        if cx.op(1)?.ty == OP_FP {
+            let f = pyrepr(cx.op(1)?.fp);
+            return Ok(if ch0(&d)? == 'd' { format!("SETD({},{f});", vreg(&d)?) } else { format!("{{float f_={f}f;u32 b_;memcpy(&b_,&f_,4);SETV32({},b_);}}", vreg(&d)?) });
+        }
+        let dc = ch0(&d)?;
+        if dc == 'd' && ch0(&n)? == 'x' { return Ok(format!("SETV64({},{});", vreg(&d)?, rr(&n)?)); }
+        if dc == 's' && ch0(&n)? == 'w' { return Ok(format!("SETV32({},{});", vreg(&d)?, rr(&n)?)); }
+        if dc == 'x' && ch0(&n)? == 'd' { return setr(&d, &format!("VD({})", vreg(&n)?)); }
+        if dc == 'w' && ch0(&n)? == 's' { return setr(&d, &format!("(u32)VD({})", vreg(&n)?)); }
+        if dc == 'd' && ch0(&n)? == 'd' { return Ok(format!("SETV64({},VD({}));", vreg(&d)?, vreg(&n)?)); }
+        if dc == 's' && ch0(&n)? == 's' { return Ok(format!("SETV32({},(u32)VD({}));", vreg(&d)?, vreg(&n)?)); }
+    }
+    if mm == "fcmp" {
+        let b = if cx.op(1)?.ty == OP_FP { "0.0".to_string() } else { format!("FD({})", vr!(1)) };
+        if c0!(0) != 'd' { return Err(()); }
+        return Ok(format!("FCMP(FD({}),{b});", vr!(0)));
+    }
+    let fop = |m: &str| match m { "fdiv" => "/", "fmul" => "*", "fadd" => "+", _ => "-" };
+    if matches!(mm, "fdiv" | "fmul" | "fadd" | "fsub") && c0!(0) == 'd' {
+        return Ok(format!("SETD({},FD({}){}FD({}));", vr!(0), vr!(1), fop(mm), vr!(2)));
+    }
+    if matches!(mm, "ucvtf" | "scvtf") && c0!(0) == 'd' && c0!(1) == 'd' {
+        return Ok(format!("SETD({},(double)({})VD({}));", vr!(0), if mm == "ucvtf" { "u64" } else { "i64" }, vr!(1)));
+    }
+    if matches!(mm, "ucvtf" | "scvtf") && c0!(0) == 's' && c0!(1) == 's' {
+        return Ok(format!("SETS({},(float)({})(u32)VD({}));", vr!(0), if mm == "ucvtf" { "u32" } else { "i32" }, vr!(1)));
+    }
+    if matches!(mm, "ucvtf" | "scvtf") && c0!(0) == 'd' {
+        let n = rn!(1); let t = format!("{}{}", if mm == "ucvtf" { "u" } else { "i" }, if is64(&n)? { "64" } else { "32" });
+        let fb = if cx.ops.len() > 2 && cx.op(2)?.ty == OP_IMM { cx.op(2)?.imm } else { 0 };
+        let div = if fb != 0 { if !(0..1024).contains(&fb) { return Err(()); } format!("/{}", pyrepr(2f64.powi(fb as i32))) } else { String::new() };
+        return Ok(format!("SETD({},(double)({t}){}{div});", vr!(0), rr(&n)?));
+    }
+    if mm == "fcvtzu" && c0!(1) == 'd' && c0!(0) == 'w' { return setr(&rn!(0), &format!("FCVTZU32(FD({}))", vr!(1))); }
+    // ---- vector ----
+    if mm == "movi" && vec!(0) && vas(cx.op(0)?.vas).is_ok() && vas(cx.op(0)?.vas)?.0 < 8 {
+        let (es, n) = vas(cx.op(0)?.vas)?; let o1 = cx.op(1)?; let mut v = o1.imm as i128;
+        if o1.st == SFT_LSL { v <<= o1.sv; } else if o1.st != 0 { return Err(()); }
+        if es == 8 && v < 256 && v != 0 { return Err(()); }
+        let t = ut(es)?;
+        return Ok(format!("{{u8 r_[16]={{0}};for(int i=0;i<{};i++){{{t} e_=({t})0x{}ULL;memcpy(r_+i*{es},&e_,{es});}}memcpy(VR[{}],r_,16);}}", n / es, hx(v), vr!(0)));
+    }
+    if mm == "dup" && !vec!(1) {
+        let (es, n) = vas(cx.op(0)?.vas)?; let t = ut(es)?;
+        return Ok(format!("{{u8 r_[16]={{0}};{t} e_=({t}){};for(int i=0;i<{};i++)memcpy(r_+i*{es},&e_,{es});memcpy(VR[{}],r_,16);}}", rr(&rn!(1))?, n / es, vr!(0)));
+    }
+    if matches!(mm, "smull" | "smull2" | "smlal" | "smlal2" | "umull" | "umull2" | "umlal" | "umlal2") && vec!(0) {
+        let (es, _n) = vas(cx.op(0)?.vas)?; let hs = es / 2; let half = if mm.ends_with('2') { 8 } else { 0 };
+        let sg = mm.starts_with('s');
+        let st = match (sg, hs) { (true, 1) => "i8", (true, 2) => "i16", (true, 4) => "i32", (false, 1) => "u8", (false, 2) => "u16", (false, 4) => "u32", _ => return Err(()) };
+        let dt = match (sg, es) { (true, 2) => "i16", (true, 4) => "i32", (true, 8) => "i64", (false, 2) => "u16", (false, 4) => "u32", (false, 8) => "u64", _ => return Err(()) };
+        let acc = mm.contains("mlal");
+        let vi = cx.op(2)?.vi as i64;
+        let boff = if vi >= 0 { format!("{}", vi * hs) } else { format!("{half}+i*{hs}") };
+        return Ok(format!("{{u8 r_[16];memcpy(r_,VR[{}],16);for(int i=0;i<{};i++){{{st} a_,b_;{dt} d_;memcpy(&a_,VR[{}]+{half}+i*{hs},{hs});memcpy(&b_,VR[{}]+{boff},{hs});memcpy(&d_,r_+i*{es},{es});d_={}({dt})(({dt})a_*({dt})b_);memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{}],r_,16);}}",
+            vr!(0), 16 / es, vr!(1), vr!(2), if acc { "d_+" } else { "" }, vr!(0)));
+    }
+    if matches!(mm, "addv" | "umaxv" | "uminv") {
+        let (es, n) = vas(cx.op(1)?.vas)?; let t = match es { 1 => "u8", 2 => "u16", 4 => "u32", _ => return Err(()) };
+        let f = match mm { "addv" => "r_+=e_", "umaxv" => "if(e_>r_)r_=e_", _ => "if(e_<r_)r_=e_" };
+        let init = if mm != "addv" { "e0_" } else { "0" };
+        let x = vr!(1);
+        return Ok(format!("{{{t} r_,e0_,e_;memcpy(&e0_,VR[{x}],{es});r_={init};for(int i=0;i<{};i++){{memcpy(&e_,VR[{x}]+i*{es},{es});{f};}}memset(VR[{}],0,16);memcpy(VR[{}],&r_,{es});}}", n / es, vr!(0), vr!(0)));
+    }
+    if mm == "cnt" {
+        let n = vas(cx.op(0)?.vas)?.1;
+        return Ok(format!("{{u8 r_[16]={{0}};for(int i=0;i<{n};i++)r_[i]=__builtin_popcount(VR[{}][i]);memcpy(VR[{}],r_,16);}}", vr!(1), vr!(0)));
+    }
+    if matches!(mm, "cmeq" | "cmhi") && vec!(2) {
+        let (es, n) = vas(cx.op(0)?.vas)?; let t = ut(es)?; let op = if mm == "cmeq" { "==" } else { ">" };
+        return cx.vlane(n, es, t, &format!("(a_{op}b_)?({t})~({t})0:0"), -1);
+    }
+    if matches!(mm, "bsl" | "bit" | "bif") {
+        let n = vas(cx.op(0)?.vas)?.1;
+        let (d, a_, b_) = (format!("VR[{}][i]", vr!(0)), format!("VR[{}][i]", vr!(1)), format!("VR[{}][i]", vr!(2)));
+        let e = match mm { "bsl" => format!("({d}&{a_})|(~{d}&{b_})"), "bit" => format!("({d}&~{b_})|({a_}&{b_})"), _ => format!("({d}&{b_})|({a_}&~{b_})") };
+        return Ok(format!("{{u8 r_[16]={{0}};for(int i=0;i<{n};i++)r_[i]={e};memcpy(VR[{}],r_,16);}}", vr!(0)));
+    }
+    if mm == "ext" {
+        let n = vas(cx.op(0)?.vas)?.1; let k = cx.op(3)?.imm;
+        return Ok(format!("{{u8 c_[32],r_[16]={{0}};memcpy(c_,VR[{}],{n});memcpy(c_+{n},VR[{}],{n});memcpy(r_,c_+{k},{n});memcpy(VR[{}],r_,16);}}", vr!(1), vr!(2), vr!(0)));
+    }
+    if mm == "umov" { return one(cx, "mov", a, nx); }
+    if matches!(mm, "and" | "bic" | "orr" | "eor") && vec!(0) && cx.ops.len() == 3 && vec!(2) {
+        let n = vas(cx.op(0)?.vas)?.1; let (d, x, y) = (vr!(0), vr!(1), vr!(2));
+        let e = match mm { "and" => "x_&y_", "bic" => "x_&~y_", "orr" => "x_|y_", _ => "x_^y_" };
+        return Ok(format!("{{u8 r_[16]={{0}};for(int i=0;i<{n};i++){{u8 x_=VR[{x}][i],y_=VR[{y}][i];r_[i]={e};}}memcpy(VR[{d}],r_,16);}}"));
+    }
+    if matches!(mm, "orr" | "bic" | "mvni" | "movi") && vec!(0) && cx.op(1)?.ty == OP_IMM {
+        let (es, n) = vas(cx.op(0)?.vas)?; let o1 = cx.op(1)?; let mut v = o1.imm as i128;
+        if o1.st == SFT_LSL { v <<= o1.sv; } else if o1.st != 0 { return Err(()); }
+        let d = vr!(0); v &= (1i128 << (8 * es)) - 1; let h = hx(v);
+        let e = match mm { "orr" => format!("VGET({d},{es},i)|0x{h}ULL"), "bic" => format!("VGET({d},{es},i)&~0x{h}ULL"), "mvni" => format!("~0x{h}ULL"), _ => format!("0x{h}ULL") };
+        return Ok(vgen(d, n / es, es, &e));
+    }
+    if mm == "movi" && c0!(0) == 'd' { return Ok(format!("SETV64({},0x{}ULL);", vr!(0), hx(cx.op(1)?.imm as i128 & M64))); }
+    if matches!(mm, "cmeq" | "cmtst" | "cmhi" | "cmgt" | "cmge" | "cmhs") && vec!(0) {
+        let (es, n) = vas(cx.op(0)?.vas)?; let x = vr!(1);
+        let sgs = if matches!(mm, "cmgt" | "cmge") { "S" } else { "" };
+        let y = if vec!(2) { format!("VGET{sgs}({},{es},i)", vr!(2)) } else { "0".into() };
+        let xx = format!("VGET{sgs}({x},{es},i)");
+        let c = match mm { "cmeq" => format!("{xx}=={y}"), "cmtst" => format!("({xx}&{y})!=0"), "cmhi" | "cmgt" => format!("{xx}>{y}"), _ => format!("{xx}>={y}") };
+        return Ok(vgen(vr!(0), n / es, es, &format!("({c})?~0ULL:0")));
+    }
+    if mm == "dup" && vec!(1) {
+        let (es, n) = vas(cx.op(0)?.vas)?;
+        return Ok(vgen(vr!(0), n / es, es, &format!("VGET({},{es},{})", vr!(1), cx.op(1)?.vi)));
+    }
+    if matches!(mm, "shl" | "sshr" | "ushr" | "ssra" | "usra") && vec!(0) {
+        let (es, n) = vas(cx.op(0)?.vas)?; let k = cx.op(2)?.imm; let x = vr!(1); let d = vr!(0); let b = 8 * es; let mk = k.min(b - 1);
+        let e = match mm { "shl" => format!("VGET({x},{es},i)<<{k}"), "sshr" => format!("(u64)(VGETS({x},{es},i)>>{mk})"), "ushr" => format!("({k}>={b}?0:VGET({x},{es},i)>>{k})"),
+                           "ssra" => format!("VGET({d},{es},i)+(u64)(VGETS({x},{es},i)>>{mk})"), _ => format!("VGET({d},{es},i)+({k}>={b}?0:VGET({x},{es},i)>>{k})") };
+        return Ok(vgen(d, n / es, es, &e));
+    }
+    if matches!(mm, "shll" | "sshll" | "ushll" | "shll2" | "sshll2" | "ushll2") {
+        let (es, n) = vas(cx.op(0)?.vas)?; let hs = es / 2; let k = cx.op(2)?.imm; let x = vr!(1);
+        let off = if mm.ends_with('2') { if hs == 0 { return Err(()); } 8 / hs } else { 0 };
+        let g = if mm.starts_with("ss") { "VGETS" } else { "VGET" };
+        return Ok(vgen(vr!(0), n / es, es, &format!("(u64){g}({x},{hs},i+{off})<<{k}")));
+    }
+    if mm == "xtn" { let (es, n) = vas(cx.op(0)?.vas)?; return Ok(vgen(vr!(0), n / es, es, &format!("VGET({},{},i)", vr!(1), 2 * es))); }
+    if matches!(mm, "uzp1" | "zip1") {
+        let (es, n) = vas(cx.op(0)?.vas)?; let c = n / es; let (x, y) = (vr!(1), vr!(2));
+        let e = if mm == "uzp1" { format!("i<{}?VGET({x},{es},2*i):VGET({y},{es},2*(i-{}))", c / 2, c / 2) } else { format!("(i&1)?VGET({y},{es},i>>1):VGET({x},{es},i>>1)") };
+        return Ok(vgen(vr!(0), c, es, &e));
+    }
+    if matches!(mm, "smin" | "smax" | "umin" | "umax") && vec!(0) {
+        let (es, n) = vas(cx.op(0)?.vas)?; let g = if mm.starts_with('s') { "VGETS" } else { "VGET" }; let (x, y) = (vr!(1), vr!(2)); let op = if mm.ends_with("min") { "<" } else { ">" };
+        return Ok(vgen(vr!(0), n / es, es, &format!("(u64)({g}({x},{es},i){op}{g}({y},{es},i)?{g}({x},{es},i):{g}({y},{es},i))")));
+    }
+    if matches!(mm, "sminv" | "smaxv") {
+        let (es, n) = vas(cx.op(1)?.vas)?; let x = vr!(1); let op = if mm == "sminv" { "<" } else { ">" };
+        return Ok(format!("{{i64 r_=VGETS({x},{es},0);for(int i=1;i<{};i++){{i64 e_=VGETS({x},{es},i);if(e_{op}r_)r_=e_;}}SETV64({},(u64)r_&0x{}ULL);}}", n / es, vr!(0), hx((1i128 << (8 * es)) - 1)));
+    }
+    if matches!(mm, "umaxp" | "uminp" | "addp") && vec!(0) && vec!(2) {
+        let (es, n) = vas(cx.op(0)?.vas)?; let c = n / es; let (x, y) = (vr!(1), vr!(2));
+        let f = match mm { "umaxp" => "p_>q_?p_:q_", "uminp" => "p_<q_?p_:q_", _ => "p_+q_" };
+        return Ok(format!("{{u8 r_[16]={{0}};for(int i=0;i<{c};i++){{int s_=i<{}?{x}:{y},j_=2*(i%{});u64 p_=VGET(s_,{es},j_),q_=VGET(s_,{es},j_+1),d_={f};memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{}],r_,16);}}", c / 2, c / 2, vr!(0)));
+    }
+    if mm == "addp" && !vec!(0) { let x = vr!(1); return Ok(format!("SETV64({},VGET({x},8,0)+VGET({x},8,1));", vr!(0))); }
+    if mm == "ushl" && vec!(0) {
+        let (es, n) = vas(cx.op(0)?.vas)?; let (x, y) = (vr!(1), vr!(2)); let b = 8 * es;
+        return Ok(vgen(vr!(0), n / es, es, &format!("({{i8 s_=(i8)VGET({y},{es},i);u64 v_=VGET({x},{es},i);s_>=0?(s_>={b}?0:v_<<s_):(-s_>={b}?0:v_>>-s_);}})")));
+    }
+    if mm == "ld1r" {
+        let (es, n) = vas(cx.op(0)?.vas)?; let base = rname(cx.op(1)?.base);
+        let mut s = format!("{{u64 a_={};u64 e_=0;memcpy(&e_,G+(u32)a_,{es});", rr(&base)?) + &vgen(vr!(0), n / es, es, "e_");
+        if ins.wb {
+            let inc = if cx.ops.len() > 2 && cx.op(2)?.ty == OP_IMM { cx.op(2)?.imm.to_string() } else if cx.ops.len() > 2 { rr(&rn!(2))? } else { es.to_string() };
+            s += &setr(&base, &format!("a_+(u64)({inc})"))?;
+        }
+        return Ok(s + "}");
+    }
+    if mm == "st1" && cx.op(0)?.vi != -1 && cx.ops.len() == 2 {
+        let es = vas(cx.op(0)?.vas)?.0; let base = rname(cx.op(1)?.base);
+        return Ok(format!("memcpy(G+(u32){},VR[{}]+{},{es});", rr(&base)?, vr!(0), es * cx.op(0)?.vi as i64));
+    }
+    if mm == "rev" { return setr(&rn!(0), &format!("__builtin_bswap{w}({})", rr(&rn!(1))?)); }
+    if matches!(mm, "fabs" | "fneg" | "fsqrt") && "sd".contains(c0!(0)) {
+        let k = c0!(0); let (f, set) = if k == 's' { ("FS", "SETS") } else { ("FD", "SETD") }; let x = format!("{f}({})", vr!(1));
+        let fs = if k == 's' { "f" } else { "" };
+        let e = match mm { "fabs" => format!("__builtin_fabs{fs}({x})"), "fneg" => format!("-{x}"), _ => format!("__builtin_sqrt{fs}({x})") };
+        return Ok(format!("{set}({},{e});", vr!(0)));
+    }
+    if matches!(mm, "fdiv" | "fmul" | "fadd" | "fsub") && c0!(0) == 's' {
+        return Ok(format!("SETS({},FS({}){}FS({}));", vr!(0), vr!(1), fop(mm), vr!(2)));
+    }
+    if matches!(mm, "ucvtf" | "scvtf") && c0!(0) == 's' {
+        let n_ = rn!(1); let t = format!("{}{}", if mm == "ucvtf" { "u" } else { "i" }, if is64(&n_)? { "64" } else { "32" });
+        return Ok(format!("SETS({},(float)({t}){});", vr!(0), rr(&n_)?));
+    }
+    if mm == "fcvt" {
+        let (d, n_) = (rn!(0), rn!(1));
+        if ch0(&d)? == 'd' && ch0(&n_)? == 's' { return Ok(format!("SETD({},(double)FS({}));", vreg(&d)?, vreg(&n_)?)); }
+        if ch0(&d)? == 's' && ch0(&n_)? == 'd' { return Ok(format!("SETS({},(float)FD({}));", vreg(&d)?, vreg(&n_)?)); }
+    }
+    if mm == "fcvtzs" && c0!(0) == 'w' && "sd".contains(c0!(1)) {
+        return setr(&rn!(0), &format!("FCVTZS32({}({}))", if c0!(1) == 's' { "FS" } else { "FD" }, vr!(1)));
+    }
+    if mm == "brk" { return Ok(format!("trap(0x{a:x}ULL,\"brk\");")); }
+    if mm == "bics" { return setr(&rn!(0), &format!("LOG{sfx}({}&~{})", V!(1), V!(2))); }
+    if mm == "eon" { return setr(&rn!(0), &format!("({tt})({}^~{})", V!(1), V!(2))); }
+    if mm == "rbit" { return setr(&rn!(0), &format!("RBIT{sfx}({})", rr(&rn!(1))?)); }
+    if mm == "rev16" && !vec!(0) { return setr(&rn!(0), &format!("({tt})REV16_64({})", rr(&rn!(1))?)); }
+    if mm == "rev32" && !vec!(0) { let x = rr(&rn!(1))?; return setr(&rn!(0), &format!("((u64)__builtin_bswap32((u32)({x}>>32))<<32)|__builtin_bswap32((u32){x})")); }
+    if matches!(mm, "rev16" | "rev32" | "rev64") && vec!(0) {
+        let n = vas(cx.op(0)?.vas)?.1; let g = match mm { "rev16" => 2, "rev32" => 4, _ => 8 };
+        return Ok(format!("{{u8 r_[16]={{0}};for(int i=0;i<{n};i++)r_[i]=VR[{}][(i/{g})*{g}+{}-i%{g}];memcpy(VR[{}],r_,16);}}", vr!(1), g - 1, vr!(0)));
+    }
+    if matches!(mm, "smsubl" | "umsubl") {
+        let p = if mm.starts_with('u') { format!("((u64)(u32){}*(u64)(u32){})", rr(&rn!(1))?, rr(&rn!(2))?) } else { format!("((u64)((i64)(i32){}*(i64)(i32){}))", rr(&rn!(1))?, rr(&rn!(2))?) };
+        return setr(&rn!(0), &format!("{}-{p}", rr(&rn!(3))?));
+    }
+    if mm == "mrs" {
+        if ins.op_str.contains("fpcr") || ins.op_str.contains("fpsr") { return setr(&rn!(0), "0"); }
+        if ins.op_str.contains("dczid_el0") { return setr(&rn!(0), "0x14"); }
+    }
+    if mm == "msr" && (ins.op_str.contains("fpcr") || ins.op_str.contains("fpsr")) { return Ok(";".into()); }
+    if mm == "dc" && ins.op_str.contains("zva") { return Ok(format!("memset(G+(u32)({}&~63ULL),0,64);", rr(&rname(cx.ops.last().ok_or(())?.reg))?)); }
+    if mm == "fcmpe" { return one(cx, "fcmp", a, nx); }
+    if mm == "fcsel" {
+        let k = c0!(0);
+        if k == 'd' { return Ok(format!("SETV64({},{cc}?VD({}):VD({}));", vr!(0), vr!(1), vr!(2))); }
+        if k == 's' { return Ok(format!("SETV32({},{cc}?(u32)VD({}):(u32)VD({}));", vr!(0), vr!(1), vr!(2))); }
+    }
+    if matches!(mm, "fcvtzs" | "fcvtzu") && c0!(1) == 'd' {
+        let f = if mm == "fcvtzs" { "FCVTZS64" } else { "FCVTZU64" };
+        if c0!(0) == 'd' { return Ok(format!("SETV64({},{f}(FD({})));", vr!(0), vr!(1))); }
+        if c0!(0) == 'x' { return setr(&rn!(0), &format!("{f}(FD({}))", vr!(1))); }
+        if c0!(0) == 'w' && mm == "fcvtzu" { return setr(&rn!(0), &format!("FCVTZU32(FD({}))", vr!(1))); }
+    }
+    if matches!(mm, "fmadd" | "fmsub" | "fnmadd" | "fnmsub") && "sd".contains(c0!(0)) {
+        let k = c0!(0); let (f, set, fma) = if k == 's' { ("FS", "SETS", "__builtin_fmaf") } else { ("FD", "SETD", "__builtin_fma") };
+        let (x, y, z) = (format!("{f}({})", vr!(1)), format!("{f}({})", vr!(2)), format!("{f}({})", vr!(3)));
+        let e = match mm { "fmadd" => format!("{fma}({x},{y},{z})"), "fmsub" => format!("{fma}(-{x},{y},{z})"), "fnmadd" => format!("-{fma}({x},{y},{z})"), _ => format!("{fma}({x},{y},-{z})") };
+        return Ok(format!("{set}({},{e});", vr!(0)));
+    }
+    if mm == "fmov" && vec!(1) && cx.op(1)?.vi == 1 { return setr(&rn!(0), &format!("VGET({},8,1)", vr!(1))); }
+    if mm == "fmov" && vec!(0) && cx.op(0)?.vi == 1 { return Ok(format!("{{u64 t_={};memcpy(VR[{}]+8,&t_,8);}}", rr(&rn!(1))?, vr!(0))); }
+    if matches!(mm, "fneg" | "fabs") && vec!(0) {
+        let (es, n) = vas(cx.op(0)?.vas)?; let b = 8 * es - 1; let x = vr!(1);
+        let e = if mm == "fneg" { format!("VGET({x},{es},i)^(1ULL<<{b})") } else { format!("VGET({x},{es},i)&~(1ULL<<{b})") };
+        return Ok(vgen(vr!(0), n / es, es, &e));
+    }
+    if matches!(mm, "frintm" | "frintp" | "frintz" | "frinta" | "frintn" | "frintx" | "frinti") && "sd".contains(c0!(0)) {
+        let k = c0!(0); let (f, set, sf) = if k == 's' { ("FS", "SETS", "f") } else { ("FD", "SETD", "") };
+        let fnm = match mm { "frintm" => "floor", "frintp" => "ceil", "frintz" => "trunc", "frinta" => "round", "frintn" => "roundeven", "frintx" => "rint", _ => "nearbyint" };
+        return Ok(format!("{set}({},__builtin_{fnm}{sf}({f}({})));", vr!(0), vr!(1)));
+    }
+    if matches!(mm, "shl" | "ushr" | "sshr") && c0!(0) == 'd' {
+        let k = cx.op(2)?.imm; let x = format!("VD({})", vr!(1));
+        let e = match mm { "shl" => format!("{x}<<{k}"), "ushr" => format!("({k}>=64?0:{x}>>{k})"), _ => format!("(u64)((i64){x}>>{})", k.min(63)) };
+        return Ok(format!("SETV64({},{e});", vr!(0)));
+    }
+    if matches!(mm, "uqsub" | "uqadd") && !vec!(0) && "bhsd".contains(c0!(0)) {
+        let es: i64 = match c0!(0) { 'b' => 1, 'h' => 2, 's' => 4, _ => 8 }; let mx = hx((1i128 << (8 * es)) - 1);
+        let (x, y) = (format!("VGET({},{es},0)", vr!(1)), format!("VGET({},{es},0)", vr!(2)));
+        let e = if mm == "uqsub" { format!("({x}>{y}?{x}-{y}:0)") } else { format!("({x}+{y}>0x{mx}ULL||{x}+{y}<{x}?0x{mx}ULL:{x}+{y})") };
+        return Ok(format!("SETV64({},{e});", vr!(0)));
+    }
+    if matches!(mm, "uqsub" | "uqadd") && vec!(0) {
+        let (es, n) = vas(cx.op(0)?.vas)?; let mx = hx((1i128 << (8 * es)) - 1);
+        let (x, y) = (format!("VGET({},{es},i)", vr!(1)), format!("VGET({},{es},i)", vr!(2)));
+        let e = if mm == "uqsub" { format!("({x}>{y}?{x}-{y}:0)") } else { format!("({x}+{y}>0x{mx}ULL||{x}+{y}<{x}?0x{mx}ULL:{x}+{y})") };
+        return Ok(vgen(vr!(0), n / es, es, &e));
+    }
+    if mm == "zip2" {
+        let (es, n) = vas(cx.op(0)?.vas)?; let c = n / es; let (x, y) = (vr!(1), vr!(2));
+        return Ok(vgen(vr!(0), c, es, &format!("(i&1)?VGET({y},{es},{}+(i>>1)):VGET({x},{es},{}+(i>>1))", c / 2, c / 2)));
+    }
+    if mm == "uzp2" {
+        let (es, n) = vas(cx.op(0)?.vas)?; let c = n / es; let (x, y) = (vr!(1), vr!(2));
+        return Ok(vgen(vr!(0), c, es, &format!("i<{}?VGET({x},{es},2*i+1):VGET({y},{es},2*(i-{})+1)", c / 2, c / 2)));
+    }
+    if mm == "tbl" && cx.ops.len() == 3 {
+        let n = vas(cx.op(0)?.vas)?.1; let (t, ix) = (vr!(1), vr!(2));
+        return Ok(format!("{{u8 r_[16]={{0}};for(int i=0;i<{n};i++){{u8 k_=VR[{ix}][i];r_[i]=k_<16?VR[{t}][k_]:0;}}memcpy(VR[{}],r_,16);}}", vr!(0)));
+    }
+    let _ = (tt, ss);
+    Err(())
+}
+// re.search(r'v\d+\.([bhsd])\[', op_str).group(1)
+fn find_lane(s: &str) -> Option<char> {
+    let b = s.as_bytes();
+    for i in 0..b.len() {
+        if b[i] != b'v' { continue; }
+        let mut j = i + 1;
+        while j < b.len() && b[j].is_ascii_digit() { j += 1; }
+        if j == i + 1 || j + 2 >= b.len() || b[j] != b'.' { continue; }
+        if matches!(b[j + 1], b'b' | b'h' | b's' | b'd') && b[j + 2] == b'[' { return Some(b[j + 1] as char); }
+    }
+    None
+}
+
+struct Elf { entry: u64, phoff: u64, phentsize: u16, phnum: u16, loads: Vec<(u64, Vec<u8>, u64, u32)>, code: Vec<(u64, u64)> }
+fn u16le(d: &[u8], o: usize) -> u16 { u16::from_le_bytes(d[o..o + 2].try_into().unwrap()) }
+fn u32le(d: &[u8], o: usize) -> u32 { u32::from_le_bytes(d[o..o + 4].try_into().unwrap()) }
+fn u64le(d: &[u8], o: usize) -> u64 { u64::from_le_bytes(d[o..o + 8].try_into().unwrap()) }
+pub fn is_aarch64_elf(d: &[u8]) -> bool { d.len() > 20 && &d[..4] == b"\x7fELF" && d[4] == 2 && u16le(d, 18) == 183 }
+fn parse_elf(d: &[u8]) -> Result<Elf, String> {
+    if !is_aarch64_elf(d) { return Err("not an aarch64 ELF64".into()); }
+    let (entry, phoff, phentsize, phnum) = (u64le(d, 24), u64le(d, 32), u16le(d, 54), u16le(d, 56));
+    let mut loads = Vec::new();
+    for i in 0..phnum as usize {
+        let o = phoff as usize + i * phentsize as usize;
+        let (t, fl, off, va, fs, ms) = (u32le(d, o), u32le(d, o + 4), u64le(d, o + 8) as usize, u64le(d, o + 16), u64le(d, o + 32) as usize, u64le(d, o + 40));
+        if t == 1 { let end = (off + fs).min(d.len()); loads.push((va, d[off.min(end)..end].to_vec(), ms, fl)); }
+    }
+    let mut code = Vec::new();
+    let shoff = u64le(d, 0x28) as usize; let (shentsize, shnum) = (u16le(d, 0x3a) as usize, u16le(d, 0x3c) as usize);
+    if shoff != 0 && shnum != 0 && shoff + shnum * shentsize <= d.len() {
+        for i in 0..shnum {
+            let o = shoff + i * shentsize;
+            let (ty, fl, addr, size) = (u32le(d, o + 4), u64le(d, o + 8), u64le(d, o + 16), u64le(d, o + 32));
+            if ty == 1 && fl & 4 != 0 && size != 0 { code.push((addr, size)); }
+        }
+    }
+    Ok(Elf { entry, phoff, phentsize, phnum, loads, code })
+}
+
+pub struct Output { pub header: String, pub main: String, pub chunks: Vec<String> }
+
+pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Output, String> {
+    let e = parse_elf(data)?;
+    unsafe {
+        if CSH == 0 {
+            let mut h: cs::csh = 0;
+            if cs::cs_open(cs::cs_arch::CS_ARCH_ARM64, cs::cs_mode::CS_MODE_ARM, &mut h) != cs::cs_err::CS_ERR_OK { return Err("capstone: cs_open failed".into()); }
+            cs::cs_option(h, cs::cs_opt_type::CS_OPT_DETAIL, cs::cs_opt_value::CS_OPT_ON as usize);
+            CSH = h;
+        }
+    }
+    // decode every word of the executable sections (or segments, without section headers)
+    let mut code: HashMap<u64, Option<Ins>> = HashMap::new();
+    for (va, b, _ms, fl) in &e.loads {
+        if fl & 1 == 0 { continue; }
+        let mut off = 0usize;
+        while off + 3 < b.len() {
+            let a = va + off as u64;
+            if e.code.is_empty() || e.code.iter().any(|&(cv, cs_)| cv <= a && a < cv + cs_) { code.insert(a, disasm1(&b[off..off + 4], a)); }
+            off += 4;
+        }
+    }
+    if code.is_empty() { return Err("no code".into()); }
+    let lo = *code.keys().min().unwrap(); let hi = *code.keys().max().unwrap() + 4;
+    let incode = |a: i128| a >= lo as i128 && a < hi as i128 && a % 4 == 0 && matches!(code.get(&(a as u64)), Some(Some(_)));
+    let rdn = |a: i128, n: usize, signed: bool| -> Option<i128> {
+        for (va, b, _, _) in &e.loads {
+            if *va as i128 <= a && a + n as i128 <= *va as i128 + b.len() as i128 {
+                let o = (a - *va as i128) as usize; let mut v: u64 = 0;
+                for k in 0..n { v |= (b[o + k] as u64) << (8 * k); }
+                if signed && n < 8 && v >> (8 * n - 1) & 1 == 1 { return Some(v as i128 - (1i128 << (8 * n))); }
+                if signed && n == 8 { return Some(v as i64 as i128); }
+                return Some(v as i128);
+            }
+        }
+        None
+    };
+    let mut labels: HashSet<u64> = HashSet::new();
+    let mut disp: BTreeSet<u64> = [e.entry].into(); let mut funcs: BTreeSet<u64> = [e.entry].into();
+    let mut pconst: BTreeSet<u64> = BTreeSet::new(); let mut jtb: HashSet<Option<i128>> = HashSet::new();
+    let mut pages: HashMap<N, u64> = HashMap::new();
+    let mut order: Vec<u64> = code.keys().copied().collect(); order.sort();
+    let pos: HashMap<u64, usize> = order.iter().enumerate().map(|(k, &x)| (x, k)).collect();
+    let (mut jt_tables, mut jt_ok, mut jt_fail) = (0, 0, Vec::<u64>::new());
+    let get = |k: usize| -> Option<&Ins> { code.get(&order[k]).and_then(|x| x.as_ref()) };
+    fn const_before<'a>(get: &dyn Fn(usize) -> Option<&'a Ins>, i: usize, r0: N, depth: u32, lenient: bool) -> Option<i128> {
+        let mut add: i128 = 0; let mut r = r0;
+        let lo = i.saturating_sub(3000).max(0);
+        let mut k = i as i64 - 1;
+        while k > lo as i64 {
+            let ku = k as usize; k -= 1;
+            let Some(c2) = get(ku) else { continue };
+            if c2.ops.is_empty() || c2.ops[0].ty != OP_REG { continue; }
+            if depth == 0 && c2.m == "ldr" && rname(c2.ops[0].reg) == r && c2.ops.len() == 2 && c2.ops[1].ty == OP_MEM
+                && rname(c2.ops[1].base).as_deref() == Some("sp") && !c2.wb {
+                let off = c2.ops[1].disp as i128;
+                let lo2 = ku.saturating_sub(3000);
+                let mut q = ku as i64 - 1;
+                while q > lo2 as i64 {
+                    let qu = q as usize; q -= 1;
+                    let Some(c3) = get(qu) else { continue };
+                    if !matches!(c3.m.as_str(), "str" | "stp") || c3.ops.last().map(|o| o.ty) != Some(OP_MEM) { continue; }
+                    let mm = c3.ops.last().unwrap();
+                    if rname(mm.base).as_deref() != Some("sp") || c3.wb { continue; }
+                    for (n_, o3) in c3.ops[..c3.ops.len() - 1].iter().enumerate() {
+                        if mm.disp as i128 + 8 * n_ as i128 == off {
+                            let v = const_before(get, qu, rname(o3.reg), 1, false);
+                            return v.map(|v| v + add);
+                        }
+                    }
+                }
+                return None;
+            }
+            if rname(c2.ops[0].reg) != r || matches!(c2.m.as_str(), "str" | "strb" | "strh" | "stp" | "stur" | "cmp" | "cmn" | "tst" | "cbz" | "cbnz" | "tbz" | "tbnz" | "blr" | "br" | "ret") { continue; }
+            if c2.m == "adrp" { return Some((adrp_target(c2) as i128 + add) & M64); }
+            if c2.m == "adr" { return Some(c2.ops.get(1)?.imm as i128 + add); }
+            if c2.m == "add" && c2.ops.len() == 3 && c2.ops[2].ty == OP_IMM && c2.ops[1].ty == OP_REG {
+                add += (c2.ops[2].imm as i128) << (if c2.ops[2].st != 0 { c2.ops[2].sv } else { 0 });
+                r = rname(c2.ops[1].reg); continue;
+            }
+            if lenient { continue; }
+            return None;
+        }
+        None
+    }
+    let is_b = |m: &str| matches!(m, "b" | "bl" | "cbz" | "cbnz" | "tbz" | "tbnz") || m.starts_with("b.");
+    for (i, &a) in order.iter().enumerate() {
+        let Some(ins) = code[&a].as_ref() else { continue };
+        let m = ins.m.as_str(); let ops = &ins.ops;
+        if m == "adr" && incode(ops[1].imm as i128) { disp.insert(ops[1].imm as u64); }
+        if m == "adrp" { pages.insert(rname(ops[0].reg), adrp_target(ins)); }
+        else if m == "add" && ops.len() == 3 && ops[2].ty == OP_IMM && ops[1].ty == OP_REG && pages.contains_key(&rname(ops[1].reg)) {
+            let t = pages[&rname(ops[1].reg)] as i128 + ((ops[2].imm as i128) << (if ops[2].st != 0 { ops[2].sv } else { 0 }));
+            if incode(t) { disp.insert(t as u64); pconst.insert(t as u64); }
+        }
+        if is_b(m) {
+            let t = ops.last().unwrap().imm as u64; labels.insert(t);
+            if m == "bl" { disp.insert(t); funcs.insert(t); }
+        }
+        if matches!(m, "bl" | "blr") { labels.insert(a + 4); }
+        if m == "br" {
+            jt_tables += 1;
+            let win: Vec<Option<&Ins>> = (i.saturating_sub(12)..i).map(get).collect();
+            let reg = rname(ops[0].reg);
+            let add_ = win.iter().rev().flatten().find(|c2| c2.m == "add" && c2.ops.len() == 3 && c2.ops[0].ty == OP_REG && rname(c2.ops[0].reg) == reg && c2.ops[2].ty == OP_REG).copied();
+            let Some(add_) = add_ else { continue };
+            let o2 = &add_.ops[2]; let ereg = regnum(&rname(o2.reg)).ok();
+            let scale: i128 = 1i128 << (if o2.st != 0 { o2.sv } else { 0 });
+            let mut sgn = matches!(o2.ext, EXT_SXTB | EXT_SXTH | EXT_SXTW);
+            let base = const_before(&get, pos[&add_.addr], rname(add_.ops[1].reg), 0, false);
+            jtb.insert(base);
+            let l2 = win.iter().rev().flatten().find(|c2| matches!(c2.m.as_str(), "ldrb" | "ldrh" | "ldrsw" | "ldr" | "ldrsb" | "ldrsh")
+                && c2.ops[0].ty == OP_REG && c2.ops[1].ty == OP_MEM && regnum(&rname(c2.ops[0].reg)).ok() == ereg).copied();
+            let (Some(l2), Some(base)) = (l2, base) else { jt_fail.push(a); continue };
+            let mut tb = const_before(&get, pos[&l2.addr], rname(l2.ops[1].base), 0, false);
+            let sz = match l2.m.as_str() { "ldrb" | "ldrsb" => 1, "ldrh" | "ldrsh" => 2, _ => 4 };
+            sgn = sgn || matches!(l2.m.as_str(), "ldrsb" | "ldrsh" | "ldrsw");
+            let mut bound: Option<i128> = None;
+            let mut k = i as i64 - 1;
+            while k > i.saturating_sub(16) as i64 {
+                if let Some(c2) = get(k as usize) { if c2.m == "cmp" && c2.ops[1].ty == OP_IMM { bound = Some(c2.ops[1].imm as i128 + 1); break; } }
+                k -= 1;
+            }
+            if tb.is_none() { tb = const_before(&get, pos[&l2.addr], rname(l2.ops[1].base), 0, true); }
+            let Some(tb) = tb else { jt_fail.push(a); continue };
+            let nb = match bound { Some(b) if b != 0 => b, _ => 256 };
+            let mut k = 0i128;
+            while k < nb {
+                let Some(v) = rdn(tb + k * sz, sz as usize, sgn) else { break };
+                let t = (base + v * scale) & M64;
+                if !incode(t) { if bound.unwrap_or(0) != 0 { jt_fail.push(a); } break; }
+                disp.insert(t as u64);
+                k += 1;
+            }
+            if jt_fail.last() != Some(&a) { jt_ok += 1; }
+            continue;
+        }
+    }
+    for (_va, b, _ms, fl) in &e.loads {
+        if fl & 1 != 0 { continue; }
+        let mut off = 0usize;
+        while off + 7 < b.len() {
+            let v = u64le(b, off);
+            if incode(v as i128) { disp.insert(v); funcs.insert(v); }
+            off += 8;
+        }
+    }
+    labels.extend(disp.iter().copied());
+    if std::env::var("A2C_NO_PFUNCS").map(|v| v.is_empty()).unwrap_or(true) {
+        for &p in &pconst { if !jtb.contains(&Some(p as i128)) { funcs.insert(p); } }
+    }
+    let starts: Vec<u64> = funcs.iter().copied().filter(|&f| incode(f as i128)).collect();
+    let chunk_of = |t: i128| -> u64 { let k = starts.partition_point(|&s| (s as i128) <= t); starts[k.max(1) - 1] };
+    let mut entries: BTreeSet<u64> = disp.clone();
+    for &a in &order {
+        let Some(ins) = code[&a].as_ref() else { continue };
+        let m = ins.m.as_str();
+        if matches!(m, "b" | "cbz" | "cbnz" | "tbz" | "tbnz") || m.starts_with("b.") {
+            let t = ins.ops.last().unwrap().imm;
+            if chunk_of(t as i128) != chunk_of(a as i128) { entries.insert(t as u64); }
+        }
+        if matches!(m, "bl" | "blr") { entries.insert(a + 4); }
+    }
+    labels.extend(entries.iter().copied());
+    let mut bounds = starts.clone(); bounds.push(hi);
+    let mut chunks: Vec<(u64, usize, String)> = Vec::new();
+    let mut unsup: Vec<(String, usize)> = Vec::new();
+    for (k, &st) in starts.iter().enumerate() {
+        let en = bounds[k + 1];
+        let mut out: Vec<String> = Vec::new();
+        out.push(format!("u64 c_{st:x}(u64 pc) {{"));
+        out.push(format!("if(pc==0x{st:x}ULL)goto L{st:x};"));
+        let mut sw = String::from("dispatch: switch(pc){");
+        let mut ents: BTreeSet<u64> = entries.range(st..en).copied().collect(); ents.insert(st);
+        for t in &ents { sw += &format!("case 0x{t:x}ULL:goto L{t:x};"); }
+        out.push(sw + "}");
+        out.push(format!("if(pc>=0x{st:x}ULL&&pc<0x{en:x}ULL)trap(pc,\"no translated code at this address\");"));
+        out.push("return pc;".into());
+        let mut nins = 0;
+        let mut a = st;
+        while a < en {
+            let ins = code.get(&a).and_then(|x| x.as_ref());
+            if labels.contains(&a) || a == st { out.push(format!("L{a:x}:")); }
+            let Some(ins) = ins else { out.push(format!("trap(0x{a:x}ULL,\"undecoded\");")); a += 4; continue };
+            let m = ins.m.as_str(); let ops = &ins.ops; let nx = a + 4; nins += 1;
+            let mut cx = Cx { ins, ops: ops.clone(), labels: &labels, cur: (st, en) };
+            let body: R<String> = (|| {
+                if m == "bl" {
+                    let t = ops.first().ok_or(())?.imm as i128;
+                    Ok(format!("X[30]=0x{nx:x}ULL;{{u64 r_=a_finish(c_{:x}(0x{}ULL));if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}", chunk_of(t), hx(t)))
+                } else if m == "blr" {
+                    Ok(format!("{{u64 t_={};X[30]=0x{nx:x}ULL;u64 r_=a_finish(a_chunk(t_)(t_));if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}", rr(&rname(ops.first().ok_or(())?.reg))?))
+                } else if m == "ret" {
+                    Ok(format!("A_RET=1;return {};", if !ops.is_empty() { rr(&rname(ops[0].reg))? } else { "X[30]".into() }))
+                } else { one(&mut cx, m, a, nx) }
+            })();
+            let body = match body {
+                Ok(b) => b,
+                Err(()) => {
+                    if let Some(u) = unsup.iter_mut().find(|u| u.0 == m) { u.1 += 1 } else { unsup.push((m.to_string(), 1)); }
+                    format!("trap(0x{a:x}ULL,\"not translated: {m} {}\");", ins.op_str)
+                }
+            };
+            out.push(format!("/*{a:x} {m} {}*/ {body}", ins.op_str));
+            a += 4;
+        }
+        out.push(format!("return 0x{en:x}ULL;"));
+        out.push("}".into());
+        chunks.push((st, nins, out.join("\n")));
+    }
+    // the program's segments and the dispatch tables
+    let mut hdr: Vec<String> = Vec::new();
+    for (i, (_va, b, _ms, _fl)) in e.loads.iter().enumerate() {
+        let mut s = format!("static const unsigned char seg{i}[] = {{");
+        let mut first = true;
+        for x in b { if !first { s.push(','); } first = false; s += &x.to_string(); }
+        hdr.push(s + "};");
+    }
+    hdr.push(format!("const struct a_seg a_segs[] = {{{}}};", e.loads.iter().enumerate().map(|(i, (va, b, ms, _))| format!("{{0x{va:x}ULL,seg{i},{},{ms}}}", b.len())).collect::<Vec<_>>().join(",")));
+    hdr.push(format!("const int a_nsegs = {};", e.loads.len()));
+    let first = e.loads.iter().min_by_key(|s| s.0).ok_or("no PT_LOAD")?;
+    hdr.push(format!("const u64 a_entry = 0x{:x}ULL, a_phdr = 0x{:x}ULL; const int a_phnum = {}, a_phent = {};", e.entry, first.0 + e.phoff, e.phnum, e.phentsize));
+    let decl: String = starts.iter().map(|st| format!("u64 c_{st:x}(u64);\n")).collect();
+    let header = format!("#include \"{rt_header}\"\n{decl}typedef u64 (*a_fn)(u64);\nextern int A_RET;\na_fn a_chunk(u64 pc);\nstatic inline u64 a_finish(u64 r) {{ while (!A_RET) r = a_chunk(r)(r); A_RET = 0; return r; }}\n");
+    let mut main_c = vec![format!("#include \"{prog_header}\"")];
+    main_c.extend(hdr);
+    main_c.push(format!("static const u64 a_starts[] = {{{}}};", starts.iter().map(|s| format!("0x{s:x}ULL")).collect::<Vec<_>>().join(",")));
+    main_c.push(format!("static const a_fn a_fns[] = {{{}}};", starts.iter().map(|s| format!("c_{s:x}")).collect::<Vec<_>>().join(",")));
+    main_c.push("static u64 c_none(u64 pc) { trap(pc, \"no translated code at this address\"); }".into());
+    main_c.push("static u64 a_ck[1024]; static a_fn a_cf[1024];".into());
+    main_c.push(format!("a_fn a_chunk(u64 pc) {{ unsigned h = (unsigned)(pc >> 2) & 1023; if (a_ck[h] == pc && a_cf[h]) return a_cf[h]; int lo = 0; if (pc < 0x{:x}ULL || pc >= 0x{hi:x}ULL) return c_none; int n = {}; while (n - lo > 1) {{ int m = (lo + n) / 2; if (a_starts[m] <= pc) lo = m; else n = m; }} a_ck[h] = pc; a_cf[h] = a_fns[lo]; return a_fns[lo]; }}", starts[0], starts.len()));
+    main_c.push("u64 a_run(u64 pc) { u64 r = a_finish(a_chunk(pc)(pc)); return r; }".into());
+    let main = main_c.join("\n") + "\n";
+    let total: usize = chunks.iter().map(|c| c.1).sum();
+    let nfiles = (total / 2500).clamp(1, 32);
+    let per = total as f64 / nfiles as f64 + 1.0;
+    let mut files: Vec<Vec<String>> = Vec::new(); let mut acc = 0usize; let mut part: Vec<String> = Vec::new();
+    for c in chunks { part.push(c.2); acc += c.1; if acc as f64 >= per { files.push(std::mem::take(&mut part)); acc = 0; } }
+    if !part.is_empty() { files.push(part); }
+    let chunks_c: Vec<String> = files.iter().map(|f| format!("#include \"{prog_header}\"\n{}\n", f.join("\n"))).collect();
+    let ndec = code.values().filter(|x| x.is_some()).count();
+    eprintln!("lifter (a64): {} words ({ndec} decoded), {} functions in {} files, {jt_ok}/{jt_tables} jump tables (unresolved: {}), {} labels, {} dispatch targets, not translated: {}",
+        code.len(), starts.len(), chunks_c.len(), if jt_fail.is_empty() { "none".into() } else { jt_fail.iter().map(|x| format!("{x:#x}")).collect::<Vec<_>>().join(" ") },
+        labels.len(), disp.len(), if unsup.is_empty() { "none".into() } else { unsup.iter().map(|(m, n)| format!("{m}:{n}")).collect::<Vec<_>>().join(" ") });
+    Ok(Output { header, main, chunks: chunks_c })
+}
+
+pub fn lift(exe: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
+    let data = std::fs::read(exe).map_err(|e| format!("{}: {e}", exe.display()))?;
+    let dir = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+    let stem = out.file_stem().and_then(|s| s.to_str()).unwrap_or("app");
+    let w = |p: std::path::PathBuf, s: &str| std::fs::write(&p, s).map_err(|e| format!("{}: {e}", p.display()));
+    if std::env::var("LIFTER_A2C_NAMES").ok().as_deref() == Some("1") {
+        let o = translate(&data, "a2c-rt.h", "prog.h")?;
+        std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+        w(out.join("prog.h"), &o.header)?; w(out.join("prog.c"), &o.main)?;
+        for (i, c) in o.chunks.iter().enumerate() { w(out.join(format!("chunk{i}.c")), c)?; }
+        return Ok(());
+    }
+    let h = format!("{stem}_a64.h");
+    let o = translate(&data, "linux-a64/a64.h", &h)?;
+    w(dir.join(&h), &o.header)?;
+    w(out.to_path_buf(), &o.main)?;
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for f in rd.flatten() {
+            let n = f.file_name().to_string_lossy().into_owned();
+            if n.starts_with(&format!("{stem}_")) && (n.ends_with(".c") || n.ends_with(".c.o")) { let _ = std::fs::remove_file(f.path()); }
+        }
+    }
+    for (i, c) in o.chunks.iter().enumerate() { w(dir.join(format!("{stem}_{i}.c")), c)?; }
+    w(dir.join("app.env"), "GUEST_BITS=64\nOS=linuxa64\n")?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn py_like() {
+        assert_eq!(pyrepr(1.0), "1.0"); assert_eq!(pyrepr(18446744073709551616.0), "1.8446744073709552e+19"); assert_eq!(pyrepr(1e-5), "1e-05");
+        assert_eq!(hx(-31), "-1f"); assert_eq!(find_lane("w0, v1.s[2]"), Some('s'));
+        assert_eq!(rr(&Some("w3".into())), Ok("((u32)X[3])".into())); assert!(rr(&None).is_err()); assert!(vreg(&Some("xzr".into())).is_err());
+    }
+}

@@ -11,6 +11,7 @@ use std::fmt::Write as _;
 
 mod atari2600;
 mod rv64;
+mod a64;
 mod backend;
 use backend::{has_loop, local_regs, local_regs_fn, machine_stores, part_bytes, split_body, PIECE};
 mod avx;
@@ -2899,6 +2900,11 @@ fn lift() {
         std::process::exit(2);
     }
     let exe = std::path::Path::new(&args[1]);
+    // an aarch64 ELF: the AArch64 front end (a64.rs, a2c ported to Rust; runtime rt/linux-a64)
+    if std::fs::read(exe).map(|d| a64::is_aarch64_elf(&d)).unwrap_or(false) {
+        if let Err(e) = a64::lift(exe, std::path::Path::new(&args[2])) { eprintln!("lifter: {e}"); std::process::exit(1); }
+        return;
+    }
     // a riscv64 ELF: the RV64 front end (rv64.rs), which has its own translation and runtime (rt/linux-rv64)
     if std::fs::read(exe).map(|d| rv64::is_riscv64_elf(&d)).unwrap_or(false) {
         if let Err(e) = rv64::lift(exe, std::path::Path::new(&args[2])) { eprintln!("lifter: {e}"); std::process::exit(1); }
