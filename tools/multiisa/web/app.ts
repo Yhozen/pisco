@@ -120,6 +120,13 @@ async function type(cmd: string, slow = true) {
 	return text;
 }
 
+/** A narration line shown in the terminal by the page (not typed into the shell): replaces the
+ * waiting prompt line, then an empty command brings a fresh prompt back under it. */
+async function narrate(line: string) {
+	term.write(`\r\x1b[2K\x1b[1;36m▸ ${line}\x1b[0m`); // the shell's newline ends it
+	await type("", true);
+}
+
 const benchBody = document.querySelector("#benchtab tbody")!;
 let nativeIps = 0;
 function benchRows(out: string) {
@@ -141,18 +148,18 @@ function lock(on: boolean) { busy = on; for (const b of document.querySelectorAl
 async function demo() {
 	if (busy || !vm) return;
 	lock(true);
-	await type("# the shell is an aarch64 busybox; next to it, one small C program built for three ISAs");
+	await narrate("the shell is an aarch64 busybox; next to it, one small C program built for three ISAs");
 	await type("uname -m; cd /opt/multiisa; file */isa x86_64/coremark.aot.wasm; cd");
 	await type("for a in x86_64 aarch64 riscv64; do isa-$a; done");
 	await type("for a in x86_64 aarch64 riscv64; do isa-$a cpuinfo; done");
-	await type("# one pipeline, three ISAs, one kernel: each stage tags its input with its own ISA");
+	await narrate("one pipeline, three ISAs, one kernel: each stage tags its input with its own ISA");
 	await type("seq 3 | isa-x86_64 filter | isa-aarch64 filter | isa-riscv64 filter");
 	await type("isa-riscv64 > /tmp/note; isa-x86_64 filter < /tmp/note | isa-aarch64 filter");
 	benchBody.innerHTML = "";
-	await type("# a real program too: Alpine's busybox for each ISA, alone and piped across ISAs");
+	await narrate("a real program too: Alpine's busybox for each ISA, alone and piped across ISAs");
 	await type("for a in x86_64 aarch64 riscv64; do bb-$a seq 50000 | bb-$a sha256sum; done");
 	await type("bb-x86_64 seq 50000 | bb-riscv64 sha256sum");
-	await type("# CoreMark in each ISA, then the pisco-lifted x86-64 build (wasm, run through kwwasi)");
+	await narrate("CoreMark in each ISA, then the pisco-lifted x86-64 build (wasm, run through kwwasi)");
 	benchRows(await type("bench 1000"));
 	timings["demo done"] = performance.now();
 	lock(false);
