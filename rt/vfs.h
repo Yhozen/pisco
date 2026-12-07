@@ -18,3 +18,4 @@ u32 vfs_remove(const char *path, int dir);
 u32 vfs_rename(const char *from, const char *to, int replace);
 void vfs_list(const char *path, void (*cb)(void *ctx, const char *name, int dir, u64 size), void *ctx);
 int vfs_path(const char *in, char *out, size_t cap);
+const char *vfs_title_dir(void);   // the exe's folder on C: (SW_EXE), the title's folder by another name; or 0

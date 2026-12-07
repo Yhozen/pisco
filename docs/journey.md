@@ -707,7 +707,16 @@ state desktop apps already read (`rt/input.c`), so sessions play on the console 
 given the events the console build gave Doom, plays the same game, probe line for probe line. [input.md](input.md)
 has the table, the fixes and what is still missing.
 
-### 3.39 Memory past 4 GiB, as wasm64 (2026-12-06)
+### 3.39 Direct3D 11's shaders, translated by our own code (2026-12-06)
+
+ezEngine's release ships its shaders as DXBC (shader model 5.0), which the DXIL path (dxil-spirv, then naga) does
+not read. The first try was vkd3d-shader to SPIR-V, then naga: vkd3d read every shader, and naga's SPIR-V reader
+refused 173 of 240 for nine different reasons, each a rewrite of SPIR-V words. DXBC's flow control is already
+structured, as WGSL's is, so `tools/dxbc-wgsl/dxbc2wgsl.mjs` writes WGSL straight from the bytecode. All 183 of the
+release's shaders that WebGPU has a stage for translate and are valid, and a compute shader of ours gives what
+Direct3D 11 gives under Wine, word for word, in Chrome. [ezengine.md](ezengine.md#the-shaders-sh) has the measurements.
+
+### 3.40 Memory past 4 GiB, as wasm64 (2026-12-06)
 
 The wasm64 build of §3.2 had gone when the runtime moved to wasi-libc (§3.3), which is wasm32 only. MEM0 brings it
 back for 64-bit Windows apps: wasi-libc and compiler-rt's builtins built for wasm64 here (`tools/setup-toolchain.sh

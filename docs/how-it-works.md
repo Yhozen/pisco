@@ -65,8 +65,8 @@ Imports of a Windows or console app that nothing implements become stubs that lo
   than its size (Narbacular Drop's largest took 150 s; [research/builder-in-the-page.md](research/builder-in-the-page.md)).
   Not for a Linux program's, a DOS program's or a machine's functions, nor for one with landing pads.
 - **The virtual CPU**: CPUID reports up to SSE4.2 and POPCNT, so an app that asks picks its SSE paths. AVX, AVX2,
-  FMA and BMI are lifted all the same (`avx.rs`, `rt/avx.h`), for apps built for a CPU that has them, as PS5
-  ones are; what `avx.rs` does not handle becomes a trap.
+  FMA and BMI are lifted all the same (`avx.rs`, `rt/avx.h`; masked moves and gathers too), for apps built for a
+  CPU that has them, as PS5 ones are; what `avx.rs` does not handle becomes a trap (AVX-512, FMA4, XOP).
 - **Registers** live in a `Cpu` struct passed as `restrict`, so clang keeps them in wasm locals between calls.
 - **32-bit apps**: the same lifter in a 32-bit mode. Without an exception table, functions come from the
   entry point and call targets, then from code addresses in data and immediates; `jmp [reg*4+table]`
@@ -147,7 +147,7 @@ What each runtime runs and what comes next is in [status.md](status.md); this is
 | **fastfetch 2.71.0** (built from source, static, musl) | the Linux runtime: system calls, files, a generated `/proc` | prints `recipes/fastfetch/traces/pipe.txt` in strict mode, from the wasm and from its image | its logo and colours in the page ([fastfetch.md](fastfetch.md)) |
 | **neofetch 7.1.0** on bash and busybox | fork, exec, pipes: 83 processes, each in a worker with memory of its own | prints `recipes/neofetch/traces/pipe.txt` | the same ([neofetch.md](neofetch.md)) |
 | **cowsay 3.8.4** on perl 5.44 | a large interpreter built with gcc 13 | six runs (cowsay and cowthink, several cows) print what native perl prints | the first run, the same ([cowsay.md](cowsay.md)) |
-| **`fixtures/avx`** (C, musl, built for Zen 2) | AVX, AVX2, FMA and BMI as lifted | 120 results equal what the CPU printed (`tests/run.sh avx`) | – |
+| **`fixtures/avx`** (C, musl, built for Zen 2) | AVX, AVX2, FMA and BMI as lifted | 166 results equal what the CPU printed (`tests/run.sh avx`) | – |
 | **ps5-raymarch-techdemo v1.4** (PS5 homebrew, fetched by `tools/build-ps5-raymarch.sh`) | a native PS5 executable: imports by NID, ten threads, AVX2 and FMA, VideoOut, Pad, AudioOut | its smoke test: 180 frames, 3 scenes | the same; the three scenes, read back from WebGPU, match the project's own screenshots ([ps5.md](ps5.md)) |
 
 Stockfish's `bench` is deterministic and its node count is recorded in the release commit (`Bench: 2497913`), so

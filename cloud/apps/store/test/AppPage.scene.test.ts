@@ -71,6 +71,20 @@ describe("AppPage", () => {
     }),
   );
 
+  it.effect("your copy from Steam: found there by PISCO, and the link that installs it in Steam", () =>
+    Effect.gen(function* () {
+      const without = yield* open(pyramid);
+      without.expect(link("Install it in Steam")).toBeAbsent();
+
+      const inputs = pyramid.inputs.map((input) => ({ ...input, steam: { app: 1_812_390, path: "DF/DAGGER" } }));
+      const s = yield* open({ ...pyramid, inputs });
+      s.expect(Locator.text("In your Steam library, PISCO finds it by itself: no folder to point it to."))
+        .toExist()
+        .expect(link("Install it in Steam"))
+        .toHaveAttribute("href", "steam://install/1812390");
+    }),
+  );
+
   it.effect("not ready: says so, and nobody has checked it", () =>
     Effect.gen(function* () {
       const s = yield* open(kernel);

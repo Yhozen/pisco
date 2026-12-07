@@ -23,7 +23,7 @@ pub fn port() -> u16 { std::env::var("PISCO_PORT").ok().and_then(|p| p.parse().o
 pub const API: u32 = 1;
 /// The API's routes, as docs/spec/local.md lists them (tests/spec.sh checks the two are the same; Server::handle
 /// answers them)
-pub const ROUTES: &[&str] = &["GET /v1/version", "GET /v1/token", "GET /v1/apps", "GET /v1/apps/<name>", "DELETE /v1/apps/<name>", "GET /v1/space", "GET /v1/catalogue",
+pub const ROUTES: &[&str] = &["GET /v1/version", "GET /v1/token", "GET /v1/apps", "GET /v1/apps/<name>", "DELETE /v1/apps/<name>", "GET /v1/space", "GET /v1/catalogue", "GET /v1/steam",
     "POST /v1/install", "PUT /v1/inputs", "GET /v1/jobs", "GET /v1/jobs/<id>", "GET /v1/jobs/<id>/events", "POST /v1/jobs/<id>/cancel"];
 
 // ---- HTTP ----
@@ -252,6 +252,12 @@ impl Server {
                 else { match store::remove(name) { Ok(()) => send_json(w, 200, &json!({ "removed": name, "saves": "kept: what the app saved is not removed with it" }))?, Err(e) => error(w, 404, &e)? } }
             }
             ("GET", ["space"]) => send_json(w, 200, &space(&self.root))?,
+            // the apps whose input Steam ships, and where Steam's libraries on this computer have them
+            ("GET", ["steam"]) => {
+                let index = if crate::kit::is_checkout(&self.root) { None } else { self.catalogue().ok() };
+                if index.is_none() && !crate::kit::is_checkout(&self.root) { error(w, 502, "the catalogue cannot be read: it says which apps Steam ships")?; }
+                else { match crate::sources::steam_apps(&self.root, index.as_ref()) { Ok(a) => send_json(w, 200, &crate::steam::report(&a))?, Err(e) => error(w, 500, &e)? } }
+            }
             ("GET", ["catalogue"]) => match self.catalogue() { Ok(v) => send_json(w, 200, &v)?, Err(e) => error(w, 502, &e)? },
             ("GET", ["jobs"]) => { let v: Vec<Value> = self.jobs.lock().unwrap().iter().map(|j| j.summary()).collect(); send_json(w, 200, &json!({ "jobs": v }))?; }
             ("GET", ["jobs", id]) => match self.job(id) { Some(j) => send_json(w, 200, &j.summary())?, None => error(w, 404, "no such job")? },
@@ -504,7 +510,12 @@ pub fn sweep(root: &Path, pid: u32) -> (Vec<String>, ()) {
     let tmp = format!(".tmp{p}");
     for (n, path) in names(&cache) {
         if n.ends_with(&tmp) { rm(&path, &mut removed); continue; }
-        if path.is_dir() { for (m, q) in names(&path) { if m.ends_with(&tmp) { rm(&q, &mut removed); } } }
+        if path.is_dir() { for (m, q) in names(&path) { if m.ends_with(&tmp) {
+            // a lift whose C is whole (only some of it compiled): kept, for the next build of that key to take up
+            let keep = crate::build::partial_name(&q.with_file_name(m.trim_end_matches(&tmp)));
+            if q.join("lifted").is_file() { let _ = std::fs::remove_dir_all(&keep); if std::fs::rename(&q, &keep).is_ok() { removed.push(format!("{} (its lifted C kept as {}, for the next build)", q.display(), keep.display())); continue; } }
+            rm(&q, &mut removed);
+        } } }
     }
     let _ = store::gc();
     (removed, ())

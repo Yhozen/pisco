@@ -1,26 +1,35 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Windows Sockets on a machine with no network: start-up succeeds and the local host has a name and a loopback
 // address, sockets can be made, bound and configured, what is sent goes nowhere and nothing ever arrives (a
-// non-blocking receive says it would block). Old apps import ws2_32 by ordinal (wsock32 forwards to it).
+// non-blocking receive says it would block); names resolve to nothing (getaddrinfo fails, as offline). Old apps
+// import ws2_32 by ordinal (wsock32 forwards to it). Shared by the 32- and 64-bit runtimes: a SOCKET, the pointers of
+// WSADATA and HOSTENT and fd_set's entries are pointer-sized.
+#include <time.h>
 #include "../rt.h"
 
 #define WSAEWOULDBLOCK 10035
 #define WSAENOTSOCK 10038
 enum { MAX_SOCKETS = 64 };
-static struct { int used, nonblocking; u16 port; } sockets[MAX_SOCKETS];
+static struct { int used, nonblocking, listening; u16 port; } sockets[MAX_SOCKETS];
 static u32 sock_of(u64 s) { return (u32)s >= 0x100 && (u32)s < 0x100 + MAX_SOCKETS && sockets[(u32)s - 0x100].used ? (u32)s - 0x100 : ~0u; }
 static void wsa_error(Cpu *c, u32 e) { SET_LAST_ERROR(e); }
+#define INVALID_SOCKET ((u64)-1 >> (64 - 8 * PTR_SIZE))   // ~0 of a SOCKET's width
 
 IMP(ws2_32, WSAStartup) { // (version, WSADATA*): 2.2
   u64 d = ARG(1);
+  // 32-bit: description (+4), status (+261), max sockets (+390); 64-bit: max sockets (+4), description (+16), status (+273)
+#if GUEST_BITS == 32
   if (d) { memset((void *)GP(d), 0, 400); M16(d) = (u16)ARG(0); M16(d + 2) = 0x0202; strcpy(GSTR(d + 4), "PISCO sockets (no network)"); strcpy(GSTR(d + 261), "Running"); M16(d + 390) = MAX_SOCKETS; }
+#else
+  if (d) { memset((void *)GP(d), 0, 408); M16(d) = (u16)ARG(0); M16(d + 2) = 0x0202; M16(d + 4) = MAX_SOCKETS; strcpy(GSTR(d + 16), "PISCO sockets (no network)"); strcpy(GSTR(d + 273), "Running"); }
+#endif
   RET(0);
 }
 IMP(ws2_32, WSACleanup) { RET(0); }
 IMP(ws2_32, WSAGetLastError) { RET(M32(THREAD(c)->teb + TEB_LAST_ERROR)); }
 IMP(ws2_32, socket) { // (af, type, protocol)
-  for (u32 i = 0; i < MAX_SOCKETS; i++) if (!sockets[i].used) { sockets[i].used = 1; sockets[i].nonblocking = 0; sockets[i].port = 0; RET(0x100 + i); return; }
-  wsa_error(c, 10024); RET(0xFFFFFFFFu);   // WSAEMFILE; INVALID_SOCKET
+  for (u32 i = 0; i < MAX_SOCKETS; i++) if (!sockets[i].used) { sockets[i].used = 1; sockets[i].nonblocking = 0; sockets[i].port = 0; sockets[i].listening = 0; RET(0x100 + i); return; }
+  wsa_error(c, 10024); RET(INVALID_SOCKET);   // WSAEMFILE
 }
 IMP(ws2_32, closesocket) { u32 i = sock_of(ARG(0)); if (i == ~0u) { wsa_error(c, WSAENOTSOCK); RET(0xFFFFFFFFu); return; } sockets[i].used = 0; RET(0); }
 IMP(ws2_32, bind) { u32 i = sock_of(ARG(0)); if (i == ~0u) { wsa_error(c, WSAENOTSOCK); RET(0xFFFFFFFFu); return; } if (ARG(1)) sockets[i].port = M16(ARG(1) + 2); RET(0); }
@@ -39,11 +48,12 @@ IMP(ws2_32, recvfrom) { // nothing arrives: a non-blocking socket says so; a blo
 }
 IMP(ws2_32, gethostname) { const char *n = "pisco"; if ((u32)ARG(1) < strlen(n) + 1) { wsa_error(c, 10014); RET(0xFFFFFFFFu); return; } strcpy(GSTR(ARG(0)), n); RET(0); }
 // (name): every name is this machine, 127.0.0.1. HOSTENT: name, aliases, address type (2), length (4), addresses
+// (32-bit: at 0, 4, 8, 10, 12; 64-bit: at 0, 8, 16, 18, 24)
 IMP(ws2_32, gethostbyname) {
   static u64 he; if (!he) {
-    he = (uptr)calloc(1, 64); u64 addr = he + 32, list = he + 40, aliases = he + 48, name = he + 52;
-    M8(addr) = 127; M8(addr + 3) = 1; M32(list) = (u32)addr; M32(list + 4) = 0; M32(aliases) = 0; strcpy(GSTR(name), "pisco");
-    M32(he) = (u32)name; M32(he + 4) = (u32)aliases; M16(he + 8) = 2; M16(he + 10) = 4; M32(he + 12) = (u32)list;
+    he = (uptr)calloc(1, 96); u64 addr = he + 40, list = he + 48, aliases = he + 64, name = he + 72;
+    M8(addr) = 127; M8(addr + 3) = 1; MP(list) = addr; MP(list + PTR_SIZE) = 0; MP(aliases) = 0; strcpy(GSTR(name), "pisco");
+    MP(he) = name; MP(he + PTR_SIZE) = aliases; M16(he + 2 * PTR_SIZE) = 2; M16(he + 2 * PTR_SIZE + 2) = 4; MP(he + (PTR_SIZE == 8 ? 24 : 12)) = list;
   }
   RET(he);
 }
@@ -84,14 +94,72 @@ IMP(ws2_32, select) {
   if (!ready && tv) { u64 us = (u64)M32(tv) * 1000000 + M32(tv + 4); if (rt_clock_virtual()) rt_clock_advance(us); }
   RET(ready);
 }
-IMP(ws2_32, __WSAFDIsSet) { u64 set = ARG(1); u32 n = M32(set); for (u32 k = 0; k < n && k < 64; k++) if (M32(set + 4 + 4 * k) == (u32)ARG(0)) { RET(1); return; } RET(0); }
+// fd_set: a count, then the sockets (pointer-sized, from +PTR_SIZE)
+IMP(ws2_32, __WSAFDIsSet) { u64 set = ARG(1); u32 n = M32(set); for (u32 k = 0; k < n && k < 64; k++) if (MP(set + PTR_SIZE + PTR_SIZE * k) == ARG(0)) { RET(1); return; } RET(0); }
 IMP(ws2_32, getsockopt) { // (socket, level, name, value *, &length): every option is 0
   if (sock_of(ARG(0)) == ~0u) { wsa_error(c, WSAENOTSOCK); RET(0xFFFFFFFFu); return; }
   if (ARG(3) && ARG(4) && M32(ARG(4)) >= 4) { M32(ARG(3)) = 0; M32(ARG(4)) = 4; }
   RET(0);
 }
+// A listening socket: no one ever connects (accept on a blocking one would wait for ever)
+IMP(ws2_32, listen) { u32 i = sock_of(ARG(0)); if (i == ~0u) { wsa_error(c, WSAENOTSOCK); RET(0xFFFFFFFFu); return; } sockets[i].listening = 1; RET(0); }
+IMP(ws2_32, accept) {
+  u32 i = sock_of(ARG(0)); if (i == ~0u) { wsa_error(c, WSAENOTSOCK); RET(INVALID_SOCKET); return; }
+  if (!sockets[i].nonblocking) rt_fatal("ws2_32: accept on a blocking socket would wait for ever: there is no network");
+  wsa_error(c, WSAEWOULDBLOCK); RET(INVALID_SOCKET);
+}
+IMP(ws2_32, shutdown) { RET(sock_of(ARG(0)) == ~0u ? (wsa_error(c, WSAENOTSOCK), 0xFFFFFFFFu) : 0); }
+// (address, length, type): no name for any address
+IMP(ws2_32, gethostbyaddr) { wsa_error(c, 11001); RET(0); }   // WSAHOST_NOT_FOUND
+// (node, service, hints, &result): no names resolve, not even the local ones; callers fall back or go without
+IMP(ws2_32, getaddrinfo) { if (ARG(3)) MP(ARG(3)) = 0; wsa_error(c, 11001); RET(11001); }   // WSAHOST_NOT_FOUND
+IMP(ws2_32, freeaddrinfo) {}
+// (family, address, buffer, size): AF_INET only
+IMP(ws2_32, inet_ntop) {
+  if ((u32)ARG(0) != 2) { wsa_error(c, 10047); RET(0); return; }   // WSAEAFNOSUPPORT
+  u64 a = ARG(1); char b[16]; snprintf(b, sizeof b, "%u.%u.%u.%u", M8(a), M8(a + 1), M8(a + 2), M8(a + 3));
+  if (ARG(3) < strlen(b) + 1) { wsa_error(c, 10014); RET(0); return; }
+  strcpy(GSTR(ARG(2)), b); RET(ARG(2));
+}
+// (family, text, address): 1 if it is a dotted IPv4 address, 0 if not, -1 for another family
+IMP(ws2_32, inet_pton) {
+  if ((u32)ARG(0) != 2) { wsa_error(c, 10047); RET(0xFFFFFFFFu); return; }
+  unsigned a, b, d, e; char x;
+  if (sscanf(GSTR(ARG(1)), "%u.%u.%u.%u%c", &a, &b, &d, &e, &x) != 4 || a > 255 || b > 255 || d > 255 || e > 255) { RET(0); return; }
+  M8(ARG(2)) = (u8)a; M8(ARG(2) + 1) = (u8)b; M8(ARG(2) + 2) = (u8)d; M8(ARG(2) + 3) = (u8)e; RET(1);
+}
+// (WSAPOLLFD array, count, time-out in ms): nothing is ever readable; every socket can be written to (POLLWRNORM 0x10)
+// unless it listens. WSAPOLLFD: SOCKET, events (s16), revents (s16).
+IMP(ws2_32, WSAPoll) {
+  u64 fds = ARG(0); u32 n = (u32)ARG(1), ready = 0, size = PTR_SIZE + 4 + (PTR_SIZE == 8 ? 4 : 0);
+  for (u32 k = 0; k < n; k++) {
+    u64 f = fds + (u64)size * k; u32 i = sock_of(MP(f)); u16 ev = M16(f + PTR_SIZE), rev = 0;
+    if (i == ~0u) rev = 0x4;                                     // POLLNVAL
+    else if (!sockets[i].listening && (ev & 0x10)) rev = 0x10;
+    M16(f + PTR_SIZE + 2) = rev; ready += rev != 0;
+  }
+  s32 ms = (s32)ARG(2);
+  if (!ready && ms > 0) { if (rt_clock_virtual()) rt_clock_advance(1000ull * ms); else { struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000}; nanosleep(&ts, 0); } }
+  RET(ready);
+}
+// (socket, WSABUF array, count, &sent, flags, address, length, overlapped, routine): sent, to nowhere
+IMP(ws2_32, WSASendTo) {
+  if (sock_of(ARG(0)) == ~0u) { wsa_error(c, WSAENOTSOCK); RET(0xFFFFFFFFu); return; }
+  u64 b = ARG(1); u32 total = 0; for (u32 k = 0; k < (u32)ARG(2); k++) total += M32(b + 2ull * PTR_SIZE * k);   // WSABUF: length, then the pointer
+  if (ARG(3)) M32(ARG(3)) = total;
+  RET(0);
+}
+IMP(ws2_32, WSARecvFrom) {
+  u32 i = sock_of(ARG(0)); if (i == ~0u) { wsa_error(c, WSAENOTSOCK); RET(0xFFFFFFFFu); return; }
+  if (!sockets[i].nonblocking) rt_fatal("ws2_32: WSARecvFrom on a blocking socket would wait for ever: there is no network");
+  wsa_error(c, WSAEWOULDBLOCK); RET(0xFFFFFFFFu);
+}
 // ws2_32's ordinals (as its import library numbers them); wsock32's are the same functions but for three (rt/process.c)
+ALIAS(ws2_32, "#1", accept, 12);
 ALIAS(ws2_32, "#2", bind, 12);
+ALIAS(ws2_32, "#13", listen, 8);
+ALIAS(ws2_32, "#22", shutdown, 8);
+ALIAS(ws2_32, "#51", gethostbyaddr, 12);
 ALIAS(ws2_32, "#3", closesocket, 4);
 ALIAS(ws2_32, "#8", htonl, 4);
 ALIAS(ws2_32, "#9", htons, 4);

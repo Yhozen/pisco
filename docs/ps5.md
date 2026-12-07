@@ -66,7 +66,7 @@ ffmpeg -f rawvideo -pix_fmt rgba -s 1920x1080 -r 60 -i frames.rgba -i audio.wav 
 - **VEX** (`crates/lifter/src/avx.rs`, `rt/avx.h`): AVX, AVX2, FMA3 and BMI1/2 — the demo has about 4,700 such
   instructions. A ymm register is its xmm register (the low half) and `c->yh[n]` (the high half); a VEX instruction
   that writes an xmm register clears the high half. In-lane operations run the 128-bit helper on each half.
-  `tests/avx.sh` checks 120 results of a Zen 2 build (`fixtures/avx`) against what the CPU printed. A fused
+  `tests/avx.sh` checks 166 results of a Zen 2 build (`fixtures/avx`) against what the CPU printed. A fused
   multiply-add is a multiply then an add by default (the last bit can differ); `OPT='-O2 -DPISCO_FMA_EXACT=1'`
   makes float ones exact but for rare double rounding, about a third slower in the demo. The virtual CPU's CPUID is
   unchanged (it reports no AVX, LZCNT or BMI1: lzcnt and tzcnt stay bsr and bsf); a PS5 app does not ask.
