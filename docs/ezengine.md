@@ -344,6 +344,92 @@ Measured, Chrome (SwiftShader) against Wine (llvmpipe):
 The anti-aliased edges are there in both: the resolved frame has 28 colours under Wine and 30 in Chrome, where a
 single sample would give only the background's and the three triangles' 4.
 
+## The shaders (SH)
+
+### SH0: DXBC to WGSL
+
+`tools/shader-prep.mjs` reads a DXBC container with an `SHDR` or `SHEX` chunk (shader models 4.0 to 5.0) as well as
+a DXIL one, and writes the contract's two files for it. The translator is our own: `tools/dxbc-wgsl/dxbc2wgsl.mjs`,
+about 600 lines of JavaScript, DXBC straight to WGSL; naga validates what it writes when naga is on the `PATH`.
+
+**Choosing the translator.** Measured on 2026-12-06 on the 240 containers then in the census's cache folder (the
+release's 234 and six that Wine's runs wrote):
+
+| Route | What it gave |
+|---|---|
+| vkd3d-shader 1.19 (`vkd3d-compiler`, LGPL-2.1-or-later): DXBC to SPIR-V, then naga to WGSL | vkd3d read all 240. naga's SPIR-V reader refused 173 of its modules: typed and structured buffers as texel buffers (112), `SPV_KHR_shader_draw_parameters` (21), `OpIsNan` (14), `PointSize` (11), an extended instruction (8), storage images without a format (4), geometry (2), a storage class (1). With vkd3d patched to declare buffers as storage buffers, the 112 became other refusals: integer additions of mixed signedness (48), NaN or infinite constants (about 30), the sample mask's type, UAV declarations |
+| DXVK's DXBC compiler (zlib) | the same SPIR-V route into naga's reader; the compiler is part of DXVK, with no tool of its own. Not tried |
+| our own, DXBC to WGSL | all 232 shaders that are not geometry shaders translate; naga validates every one; Chrome makes a pipeline of every one its adapter's limits allow; a compute fixture's 256 results are Direct3D 11's |
+
+Each refusal of the SPIR-V route is a rewrite of SPIR-V words before naga, and the list did not get shorter as it
+was worked down. DXBC's flow control is structured (`if`, `loop`, `switch`, `break`, `continue`), as WGSL's is, so a
+direct translation is short, and it needs no native tool: nothing for `pisco`'s kit to carry, and it can run in the
+page. vkd3d's disassembler (`vkd3d-compiler -b d3d-asm`) was kept as a reference while writing it; it is not used.
+
+**How it translates.**
+
+- Registers (`r`, `v`, `o`, `x`, `icb`) are `vec4<u32>`, as the bytecode is typeless; each instruction reads its
+  operands as `f32`, `i32` or `u32` by `bitcast`. Float immediates are literals; a NaN or an infinity is
+  `_bf(<bits>)`, a function call, because Tint refuses a constant expression that is not finite.
+- The body is `fn run()`; `main` copies the stage's inputs into registers, calls it and builds the outputs.
+- Vertex inputs are at their signature register as location. A vertex shader's outputs and a pixel shader's inputs
+  are at their register too, one `vec4` each: `u32` or `i32` and `flat` if an element of the register is an integer.
+- No flip: Direct3D's and WebGPU's clip space both have y up and depth 0 to 1, and both put the framebuffer's
+  origin at the top left. `SV_Position` read by a pixel shader gets `w`, not WGSL's `1/w`.
+- `discard` is WGSL's (a demote, so derivatives keep working); derivatives' uniformity is not enforced
+  (`diagnostic(off, derivative_uniformity)`), as Direct3D does not.
+- A texture is `texture_depth_*` only if it is compared (`sample_c`, `sample_c_lz`, `gather4_c`); a sampler is a
+  `sampler_comparison` then.
+- Structured and raw buffers are `array<u32>`, `array<atomic<u32>>` when an atomic touches them; signed minimum and
+  maximum and compare-exchange are loops of `atomicCompareExchangeWeak`. Thread group memory the same.
+- `ftoi` and `ftou` give Direct3D's results (NaN to 0, out of range to the ends; WGSL's stop at the last float
+  inside the range). `udiv` by 0 gives all ones, as Direct3D does.
+
+Not translated (the translator says why): geometry, hull and domain shaders (WebGPU has none of those stages),
+subroutines, UAV counters (`Append`, `Consume`, `IncrementCounter`), indexed inputs and outputs (`dcl_indexRange`),
+shader model 5.1, doubles, `lod`, 1D texture arrays. None of them is in ezEngine's cache but the geometry shaders.
+Approximated, and named in the JSON's `notes`: `EvaluateAttributeAtSample` and `EvaluateAttributeAtCentroid` read the
+attribute as interpolated (WGSL has no such functions), `SV_PrimitiveID` reads 0, a multisampled 2D array is read
+as its first layer, `SV_ClipDistance` and `SV_CullDistance` are dropped.
+
+**ezEngine's cache** (`tests/run.sh dxbc`):
+
+| Stage | Files | Different | Translated, naga valid | Pipelines in Chrome (SwiftShader) |
+|---|---|---|---|---|
+| pixel | 160 | 126 | 126 | 119; 7 bind 17 sampled textures, over the adapter's 16 |
+| vertex | 56 | 41 | 41 | 41 |
+| compute | 16 | 16 | 16 | 15; one has 32 x 32 threads, over the adapter's 256 |
+| geometry | 2 | 2 | not translatable: WebGPU has no geometry stage | |
+
+**The test.** `tests/run.sh dxbc` compiles our HLSL (`fixtures/dxbc`) with the release's `d3dcompiler_47.dll` under
+Wine (`tools/dxbc-wgsl/hlslc.c`), translates it and the cache, and validates every WGSL with naga. In headless
+Chrome it makes each one into a pipeline (a pixel shader behind a vertex shader that writes its inputs) and runs
+`cs_ops.hlsl`, 67 results of arithmetic, conversions, bit operations, flow control, thread group memory, atomics, raw
+buffers and a texture array's loads, samples, offsets, gathers and size: its 256 words must be what Direct3D 11 wrote
+under Wine (`fixtures/dxbc/cs_ops.expected`, `tools/dxbc-wgsl/record.sh`; the 20 words of float arithmetic within
+2^-10, as `sin` and `log` differ between GPUs). It is skipped without the release's zip.
+
+**What the DX line needs to know.** The JSON has dxil2spv's fields and a few more:
+
+- A vertex shader's outputs are declared `@interpolate(perspective, center)` (floats) or `@interpolate(flat)`. WebGPU
+  wants a pixel shader's inputs to match exactly, and only the pixel shader knows (centroid, `noperspective`,
+  `nointerpolation`). Its JSON lists `varyings` (`semantic`, `index`, `location`, `interpolation`); a pipeline's
+  vertex shader is made with each `@location(n) @interpolate(...)` replaced by the pixel shader's. A vertex
+  shader's JSON lists its `outputs`.
+- `SV_VertexID` and `SV_InstanceID` are WebGPU's `vertex_index` and `instance_index`, which count the base vertex
+  and the first instance; Direct3D 11's do not (`BaseVertexLocation`, `StartInstanceLocation`). As for DXIL.
+- A storage texture is declared with a format the translator picks from its return type (the resource's `format`
+  in the JSON: `rgba16float`, `rgba8unorm`, `rgba32uint`, or `r32*` when it is read); WebGPU wants the view's
+  format there, so the back end rewrites that declaration.
+- A UAV texture an atomic touches (ComputeShaderHistogram's `InterlockedAdd` on a `RWTexture2D<uint>`) is
+  `array<atomic<u32>>`, its texels one word each, x fastest, then y, then the layer (`texels: true`), with its size
+  (width, height, layers) as a `vec4<u32>` uniform at `@group(3) @binding(64 + r)` (kind `uavsize`).
+- A typed `Buffer<T>` is read four words an element (a 32-bit four-component view); a typed UAV buffer one word.
+- Limits to ask the adapter for: 17 sampled textures in one stage (seven pixel shaders) and 1,024 invocations a
+  workgroup (32 x 32).
+- `texture_2d<f32>` sampled with a `sampler` makes a layout with filterable floats (`layout: 'auto'`): a 32-bit
+  float or depth texture bound there needs `float32-filterable` or an explicit layout.
+
 ## Working in parallel
 
 The lines touch different files: DX `rt/windows-x64/d3d11.c`, `dxgi_swapchain.c` and `web/gpu/`, SH `tools/`, MEM `fixtures/memory64` and
@@ -365,3 +451,6 @@ GB, so only one large lift and compile runs at a time; the fixtures are small.
   targets, multisampling with a real resolve, queries without waiting (occlusion counted), the context's `Get`
   methods; geometry, hull and domain shaders and deferred contexts refused with `E_NOTIMPL`. The `textures` and
   `msaa` fixtures in Chrome are Wine's pictures (0 % of pixels more than 2 levels off) and print what Wine prints.
+- **SH0** (DXBC to WGSL): `tools/dxbc-wgsl/dxbc2wgsl.mjs` through `tools/shader-prep.mjs`; the release's 234 cached
+  shaders, 185 different: 183 translated and valid in naga, the two geometry shaders not translatable; a compute
+  fixture's results Direct3D 11's in Chrome (`tests/run.sh dxbc`).

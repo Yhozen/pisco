@@ -148,14 +148,15 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
 - **ezEngine 26.9** ([ezengine.md](ezengine.md)), the reference engine before Skyrim: its release's samples on
   Direct3D 11. Census and oracle done (EZ0): MeshRenderSample is 4.7 million lifted instructions and needs 211
   functions the base does not answer, `D3D11CreateDevice` among them; under Wine on llvmpipe the samples draw on
-  Direct3D 11 from the release's precompiled shaders. Next: EZ1 (started in Node), with Direct3D 11 (DX) and DXBC
-  shaders (SH) beside it. Direct3D 11's fixtures of our own (DX0, `fixtures/d3d11`) run under Wine with real shader
-  model 5.0 bytecode; what they print is recorded. Direct3D 11 itself (DX1, `rt/windows-x64/d3d11.c`) draws
-  three of them in Chrome within 2 levels of Wine's pictures but for edge pixels, and runs the compute one with
-  Wine's numbers (DX2). DX2's second part adds `GenerateMips`, cleared unordered access views, slices of arrays and
-  cubes as targets, 4-sample multisampling with a real resolve, queries that do not wait (occlusion counted), and
-  the context's `Get` methods: two fixtures more, both within 2 levels of Wine's pictures. Geometry shaders and
-  deferred contexts answer `E_NOTIMPL`.
+  Direct3D 11 from the release's precompiled shaders. Direct3D 11's fixtures of our own (DX0, `fixtures/d3d11`) run
+  under Wine with real shader model 5.0 bytecode; what they print is recorded. Direct3D 11 itself (DX1,
+  `rt/windows-x64/d3d11.c`) draws three of them in Chrome within 2 levels of Wine's pictures but for edge pixels,
+  and runs the compute one with Wine's numbers (DX2). DX2's second part adds `GenerateMips`, cleared unordered access
+  views, slices of arrays and cubes as targets, 4-sample multisampling with a real resolve, queries that do not wait
+  (occlusion counted), and the context's `Get` methods: two fixtures more, both within 2 levels of Wine's pictures.
+  Geometry shaders and deferred contexts answer `E_NOTIMPL`. Its shaders translate to WGSL (SH0): 183 of the 185
+  different ones, the other two geometry shaders. Next: EZ1 (started in Node), and SH1 (the image carries its
+  shaders).
 
 ## Windows x86
 
