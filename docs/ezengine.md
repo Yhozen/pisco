@@ -1381,12 +1381,12 @@ The branch was merged with `main` after its speed work (pull requests 196 and 19
   build with one took the cache of a build without. They are now.
 - **The build takes 8 times longer.** Asteroids' 16 files of C on the M1, 6 at a time: 198 s before the merge,
   1,715 s after (the image the same otherwise: 325 MB of C for 262 MB, 113 MB of objects for 96 MB). With
-  `LIFTER_AGAIN=0`: 1,592 s, so the loops that count (28,024 in 16,445 functions) are 7 % of it. One file alone
-  (20 MB of C) takes 386 s without `main`'s higher limits for clang's memory analysis, so they are not it either.
-  What is left is the C itself: every flag helper inlined, and guest memory as an object of its own, which lets
-  clang keep the registers out of the `Cpu` across guest stores. That is what made Stockfish faster; on 11 million
-  lifted instructions clang pays for it. Not looked into further: which pass, and whether ezEngine gains at run
-  time what its build loses.
+  `LIFTER_AGAIN=0`: 1,592 s, so the loops that count (28,024 in 16,445 functions) are 7 % of it. One file alone:
+  40 s as lifted before the merge (16 MB of C), 386 s after (20 MB), and 394 s with `main`'s higher limits for
+  clang's memory analysis, so they are not it either. What is left is the C itself: every flag helper inlined, and
+  guest memory as an object of its own, which lets clang keep the registers out of the `Cpu` across guest stores.
+  That is what made Stockfish faster; on ezEngine's code clang pays for it. Not looked into further: which pass,
+  and whether ezEngine gains at run time what its build loses.
 
 ## Progress
 
