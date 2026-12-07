@@ -1,4 +1,4 @@
-From 2f442952f681daba78ae7db4b33b54390d6fea7f Mon Sep 17 00:00:00 2001
+From f1494a76098e41a70b97011d7f41d686b411179d Mon Sep 17 00:00:00 2001
 From: Gabriel Perez <gabriel@garox.org>
 Date: Sun, 6 Dec 2026 21:22:56 -0300
 Subject: [PATCH 5/6] kwemu: riscv64 JIT on the shared JIT core
@@ -26,10 +26,10 @@ from before a1acf31) pass with 0 failures under the JIT; kwtest: 0.
  create mode 100644 src/rv64/jit.zig
 
 diff --git a/src/emu/jitcore.zig b/src/emu/jitcore.zig
-index c736ca8..304869c 100644
+index ec12972..c79846a 100644
 --- a/src/emu/jitcore.zig
 +++ b/src/emu/jitcore.zig
-@@ -1053,7 +1053,15 @@ pub fn Jit(comptime I: type) type {
+@@ -1099,7 +1099,15 @@ pub fn Jit(comptime I: type) type {
          const Op = I.Op;
          const Use = I.Use;
          const x86_blocks = @hasDecl(I, "x86_blocks") and I.x86_blocks;
@@ -45,7 +45,7 @@ index c736ca8..304869c 100644
  
          pub const Emit = struct {
              buf: *[buf_size]u8,
-@@ -1721,6 +1729,10 @@ pub fn Jit(comptime I: type) type {
+@@ -1784,6 +1792,10 @@ pub fn Jit(comptime I: type) type {
                      e.k64(nsets / 2);
                      e.op(W.i64_xor);
                  }
@@ -56,7 +56,7 @@ index c736ca8..304869c 100644
                  e.k64(2 * bs);
                  e.op(W.i64_mul);
                  e.op(W.i64_add);
-@@ -1980,7 +1992,7 @@ pub fn Jit(comptime I: type) type {
+@@ -2043,7 +2055,7 @@ pub fn Jit(comptime I: type) type {
              // A guest's block-table entry may have been evicted and reused by
              // the other front end. Check identity before interpreting its ops.
              return b.pc != std.math.maxInt(u64) and b.op != kwemu.op_gone and
@@ -65,7 +65,7 @@ index c736ca8..304869c 100644
                  I.supported(I.ops(cpu, b)[0]) and
                  (b.jx.st >= compiled or !selfLoop(cpu, b));
          }
-@@ -2426,7 +2438,7 @@ pub fn Jit(comptime I: type) type {
+@@ -2484,7 +2496,7 @@ pub fn Jit(comptime I: type) type {
          /// the current fill of its page (on b's page: also on b's host page), not
          /// compiled, compilable, no self-loop.
          fn candidate(cpu: *Cpu, b: *const Block, t: u64) ?u32 {
@@ -75,10 +75,10 @@ index c736ca8..304869c 100644
                  if (c.pc != t) continue;
                  if ((t ^ b.pc) >> 12 == 0) {
 diff --git a/src/emu/kwemu.zig b/src/emu/kwemu.zig
-index 72cfeaf..700a622 100644
+index dfffa9d..6b67efd 100644
 --- a/src/emu/kwemu.zig
 +++ b/src/emu/kwemu.zig
-@@ -386,8 +386,10 @@ inline fn vaOf(comptime D: type, pc: u64) u64 {
+@@ -445,8 +445,10 @@ inline fn vaOf(comptime D: type, pc: u64) u64 {
  }
  
  /// An i386 block key (pc | 1 << 63) as its virtual address.

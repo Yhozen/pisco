@@ -1,4 +1,4 @@
-From 305a94753a5500655faf29543d89bc35068ef666 Mon Sep 17 00:00:00 2001
+From 448b568fc51b1671ef26cb3781cbb7b275a14878 Mon Sep 17 00:00:00 2001
 From: Gabriel Perez <gabriel@garox.org>
 Date: Sun, 6 Dec 2026 20:43:37 -0300
 Subject: [PATCH 2/6] kwemu: riscv64 (RV64GC) user front end beside arm64 and
@@ -25,10 +25,10 @@ the riscv64 Linux ABI differences (open flags, sigaction, sigframe, uname).
  create mode 100644 src/rv64/run.zig
 
 diff --git a/include/kw_emu.h b/include/kw_emu.h
-index ee26634..d3304de 100644
+index e505b11..3016403 100644
 --- a/include/kw_emu.h
 +++ b/include/kw_emu.h
-@@ -347,6 +347,25 @@ uint64_t kw_x64_load_segment(struct kw_x64_regs *regs, uint32_t segment, uint32_
+@@ -348,6 +348,25 @@ uint64_t kw_x64_load_segment(struct kw_x64_regs *regs, uint32_t segment, uint32_
  uint64_t kw_x64_isa_supported(void);
  uint64_t kw_x64_set_isa(struct kw_cpu *cpu, uint64_t isa);
  
@@ -1164,10 +1164,10 @@ index c950f43..c1323a5 100644
  
  pub fn setIsa(cpu: *Cpu, isa: u64) u64 {
 diff --git a/src/emu/kwemu.zig b/src/emu/kwemu.zig
-index 07b304c..1c6a6d4 100644
+index 62596c9..1ca8f4b 100644
 --- a/src/emu/kwemu.zig
 +++ b/src/emu/kwemu.zig
-@@ -139,6 +139,7 @@ const no_tgen = std.math.maxInt(u64);
+@@ -180,6 +180,7 @@ const no_tgen = std.math.maxInt(u64);
  
  const a64_state = @import("../a64/state.zig");
  const x64_state = @import("../x64/state.zig");
@@ -1175,7 +1175,7 @@ index 07b304c..1c6a6d4 100644
  const a64_tier = @import("../a64/tier.zig");
  /// x86 has no instruction that announces new code (A64: IC IVAU), so with
  /// several CPUs the pages holding x86 code are tracked in shared memory and
-@@ -326,6 +327,7 @@ const Priv = extern struct {
+@@ -385,6 +386,7 @@ const Priv = extern struct {
      jit: jc.State,
      a64: a64_state.Priv,
      x64: x64_state.Priv,

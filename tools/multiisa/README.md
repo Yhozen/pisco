@@ -31,8 +31,8 @@ What the page does:
 
 ## What was added
 
-unkernel (patches in `unkernel-patches/`, against pithings/unkernel `x86-exp` 74c2ebd; `git am` checked
-on a clean 74c2ebd):
+unkernel (patches in `unkernel-patches/`, against Yhozen/unkernel `main` 4cffbba, which has PR #2's x86
+work; `git am` checked on a clean 4cffbba; they applied unchanged from the earlier 74c2ebd base):
 
 1. `guest/base`: busybox-static re-pinned to 1.37.0-r32 (r31 left Alpine's CDN).
 2. A riscv64 user front end: the RV64GC interpreter unkernel started with (removed in a1acf31)

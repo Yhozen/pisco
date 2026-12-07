@@ -1,4 +1,4 @@
-From ce497341e4ad6fb8f1dbfeb7086ce7b36c9002e0 Mon Sep 17 00:00:00 2001
+From dde274b9709ad24ff58c2efb7e3327a9296c2349 Mon Sep 17 00:00:00 2001
 From: Gabriel Perez <gabriel@garox.org>
 Date: Sun, 6 Dec 2026 20:57:15 -0300
 Subject: [PATCH 3/6] kwemu: riscv64 runs decoded blocks from the shared block
@@ -16,10 +16,10 @@ sit in other sets. No JIT tier. CoreMark in the guest: 340 -> 960 it/s.
  create mode 100644 src/rv64/exec.zig
 
 diff --git a/src/emu/kwemu.zig b/src/emu/kwemu.zig
-index 1c6a6d4..72cfeaf 100644
+index 1ca8f4b..dfffa9d 100644
 --- a/src/emu/kwemu.zig
 +++ b/src/emu/kwemu.zig
-@@ -336,7 +336,7 @@ inline fn hostLoad(comptime T: type, addr: u64) T {
+@@ -395,7 +395,7 @@ inline fn hostLoad(comptime T: type, addr: u64) T {
  inline fn hostStore(comptime T: type, addr: u64, v: T) void {
      @as(*allowzero align(1) T, @ptrFromInt(@as(usize, @intCast(addr)))).* = std.mem.nativeToLittle(T, v);
  }
@@ -28,7 +28,7 @@ index 1c6a6d4..72cfeaf 100644
      const lo: u6 = @intCast(off >> 6);
      const hi: u6 = @intCast((off + len - 1) >> 6);
      const top: u64 = if (hi == 63) std.math.maxInt(u64) else (@as(u64, 2) << hi) - 1;
-@@ -371,6 +371,20 @@ inline fn isX86(comptime D: type) bool {
+@@ -430,6 +430,20 @@ inline fn isX86(comptime D: type) bool {
      return @hasDecl(D, "x86") and D.x86;
  }
  
@@ -49,7 +49,7 @@ index 1c6a6d4..72cfeaf 100644
  /// An i386 block key (pc | 1 << 63) as its virtual address.
  inline fn keyVa(pc: u64) u64 {
      return if ((pc >> 32) == 0x8000_0000) pc & 0xffff_ffff else pc;
-@@ -1019,8 +1033,8 @@ pub const Cpu = extern struct {
+@@ -1233,8 +1247,8 @@ pub const Cpu = extern struct {
  
      /// The block at `pc`, decoded by `D` if no trusted copy is cached.
      pub inline fn lookupIn(self: *Cpu, comptime D: type, pc: u64) D.LookupError!*Block {
@@ -60,7 +60,7 @@ index 1c6a6d4..72cfeaf 100644
          const x = self.priv.tlb_x[2 * @as(usize, @intCast((va >> page_shift) & (tlb_n - 1))) ..][0..2];
          const g0 = x[0].gen;
          const g1 = x[1].gen;
-@@ -1034,7 +1048,7 @@ pub const Cpu = extern struct {
+@@ -1263,7 +1277,7 @@ pub const Cpu = extern struct {
      noinline fn lookupSlow(self: *Cpu, comptime D: type, set: usize, pc: u64) D.LookupError!*Block {
          count(self, "lookups_slow", 1);
          try D.check(pc);
@@ -69,7 +69,7 @@ index 1c6a6d4..72cfeaf 100644
          const host = try self.execHost(va);
          const gen = self.execGen(va);
          for (self.priv.blocks[set..][0..2]) |*b| {
-@@ -1059,8 +1073,8 @@ pub const Cpu = extern struct {
+@@ -1288,8 +1302,8 @@ pub const Cpu = extern struct {
          // ops, or with new contents): it goes on counting towards the
          // compile threshold.
          const heat: u32 = if (jc.enabled and b.pc == pc and b.host == host and b.jx.st < jc.compiled) b.jx.st else jc.never;
