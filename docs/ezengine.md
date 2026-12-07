@@ -19,7 +19,7 @@ Direct3D 11 game uses. ezEngine needs what Skyrim needs:
 |---|---|---|
 | Graphics | Direct3D 11 (`-renderer DX11`; Vulkan by default) | OpenGL 2.1, GLSL 1.20 built-ins |
 | Shaders | 234 precompiled DXBC (shader model 5.0) in the release's cache | 64 GLSL files, assembled into variants at run time |
-| Lifted instructions | 5.7 million | about 18 million (two FFmpeg DLLs crash the lifter) |
+| Lifted instructions | 5.7 million | about 18 million, and 6.5 million more in two FFmpeg DLLs that crashed the lifter before LF0 |
 | System functions asked for | 458, 301 of them in the x64 runtime | 881, 373 of them in the x64 runtime |
 | Input | one zip, fetched by sha256 | an NSIS installer and a Git LFS checkout |
 | Wine (the oracle) | draws on llvmpipe | not tried |
@@ -49,11 +49,13 @@ module lifted on its own; `Lua.dll` not counted):
 | `AsteroidsGame.exe` | 20 | and `AsteroidsPlugin` (loaded as a copy it makes, `AsteroidsPlugin.loaded`), `ezInspectorPlugin`, `ezParticlePlugin` | 5.7 million | 411, mostly `vpmaskmovd` |
 | `ezPlayer.exe` with Testing Chambers | 37 | and twelve more (Jolt physics, AngelScript, visual scripts, RmlUi, FMOD, Kraut trees, procedural generation, terrain, AI) | 11.1 million | 1,166 |
 
-The instructions not lifted are AVX2 (`vpmaskmovd`, `vmaskmovps`, `vmovntdq`, `vphaddd`) behind CPU checks: the
-virtual CPU reports no AVX, so the engine takes its SSE paths. Compiled, the lifted C of four DLLs measured gave 16
+The instructions not lifted were AVX2 (`vpmaskmovd`, `vmaskmovps`, `vmovntdq`, `vphaddd`) behind CPU checks: the
+virtual CPU reports no AVX, so the engine takes its SSE paths. LF0 lifts them: of the 992 AVX traps in ezEngine's
+modules 3 are left (AVX-512 in `RmlCore.dll`), besides FMOD's AVX-512 code on `zmm` registers. Compiled, the lifted C of four DLLs measured gave 16
 to 18 bytes of wasm and 0.3 to 0.45 ms of clang per instruction: MeshRenderSample's module would be about 80 MB and
-take about 30 CPU-minutes to build. The lifter did not finish `d3dcompiler_47.dll` in four CPU-minutes; it is
-`builtin` in the recipes (shaders come from the cache).
+take about 30 CPU-minutes to build. The lifter did not finish `d3dcompiler_47.dll` in four CPU-minutes (a bug: a
+switch's bound taken from another value's compare); since LF0 it lifts in 13 seconds, 2.3 million instructions. It
+stays `builtin` in the recipes (shaders come from the cache).
 
 ### What they import
 
@@ -178,6 +180,170 @@ The two lines meet where a shader's bytecode becomes WGSL. As for DXIL today (`t
   `resourceKind`, `group`, `binding`; each vertex input's `semantic`, `index`, `location`.
 - A pixel shader's inputs and a vertex shader's outputs are linked by location, from the signatures' registers.
 
+## The Direct3D 11 fixtures (DX0)
+
+Four small programs of our own (`fixtures/d3d11`, C built by llvm-mingw) say what Direct3D 11 does before
+ezEngine does: each makes a 320 x 240 window, presents ten frames (`--frames N`) and ends. With `--save` it reads
+its last frame back through a staging texture and writes it as `<name>.png`, and prints its checksum and five
+pixels.
+
+| Program | What it uses |
+|---|---|
+| `triangle` | `D3D11CreateDeviceAndSwapChain`, an immutable vertex buffer, an input layout, a vertex and a pixel shader |
+| `cube` | `D3D11CreateDevice`, then `CreateDXGIFactory1`'s `CreateSwapChain` (as ezEngine); 24 vertices, 36 16-bit indices, a D24S8 depth buffer, a texture written by `UpdateSubresource`, a linear sampler; the vertex shader's constant buffer at b0 mapped with `DISCARD` every frame, the pixel shader's own b0 a default buffer; the default depth and rasterizer states |
+| `rtt` | the swap chain from the device's own factory (`IDXGIDevice`, adapter, `GetParent`); two half-transparent quads blended into a 128 x 128 render target, that texture on a quad with point sampling at t2 and s1, a band blended over it inside a scissor rectangle; triangle strips |
+| `compute` | a compute shader (16 threads a group, 4 groups): a structured buffer read through a shader resource view, a constant buffer, 64 items written through an unordered access view, copied into a staging buffer, mapped and printed |
+
+Their nine shaders are HLSL, compiled to DXBC for shader model 5.0 by Microsoft's `d3dcompiler_47.dll` (the
+release's) under Wine: `hlslc.exe`, ours, calls its `D3DCompile` (`fixtures/d3d11/build.sh`). The bytecode goes
+into the programs as bytes, so `tools/shader-prep.mjs` finds it in the exe as it finds an app's. Nothing compiled
+is kept in the repository: the DLL is the user's.
+
+Under Wine (llvmpipe) all four run and print what `fixtures/d3d11/expected.txt` holds, the same on every run:
+the frames' checksums and the 64 items (`value = 21 i + 107`, `i / 2`, `i - 32`). `tests/run.sh d3d11` builds
+them, runs them under Wine and compares; the pictures stay in `out/oracle/d3d11/`.
+
+## Direct3D 11 on the GPU ring (DX1)
+
+`rt/windows-x64/d3d11.c` is `d3d11.dll`: the device, the immediate context, buffers, 1D, 2D and 3D textures, the
+four kinds of views, the state objects, input layouts, shaders, queries, `Map` and `UnmapSubresource`, copies and
+draws. Its COM vtables are made from mingw-w64's headers (`tools/gen-d3d11-layout.py` writes
+`d3d11_layout.gen.h`: each class's newest interface and the IIDs it answers). DXGI's swap chain
+(`dxgi_swapchain.c`) now takes a Direct3D 11 device in `CreateSwapChain`, and `IDXGIDevice`, `GetAdapter` and
+`GetParent` lead from the device to the factory, as ezEngine goes.
+
+### Why Direct3D 12's records
+
+The context writes the records Direct3D 12's front end writes (`rt/d3d12_cmd.h`): resources, root signatures,
+pipeline states, command lists of `L_*` words. The back end then has one path for both APIs: shaders found by
+digest, bindings resolved by register through a root signature, buffers kept in guest memory and uploaded per
+batch, read-backs. Direct3D 11's state maps onto those records at draw time, as Microsoft's D3D11On12 and Wine's
+vkd3d do. Direct3D 9's explicit records were the other choice; they describe a WebGPU pipeline directly, so a
+Direct3D 11 shader's register bindings would have to be worked out in the runtime, a second time.
+
+- **Pipeline states.** At a draw the bound shaders, input layout, blend, rasterizer and depth states, topology
+  type and target formats are a key; a cache of keys gives a `R_PSO` made once.
+- **Bindings.** One root signature for all draws: per stage (vertex, pixel) a table of 14 constant buffers, 8
+  unordered access views and 128 shader resources, and a table of 16 samplers, with the stage's visibility. Tables
+  are written into a 4 MiB arena in guest memory when a stage's bindings change.
+- **Buffers.** In guest memory. A dynamic or constant buffer has several copies (slots; up to 1 MiB in all):
+  `Map` with `DISCARD` and `UpdateSubresource` move to a slot the GPU is not reading (known from the ring's tail
+  against each batch), so they do not wait. `NO_OVERWRITE` writes in place; `READ` waits for the GPU.
+- **Textures.** On the GPU only: `R_WRITE_TEXTURE` for initial data, `UpdateSubresource` and a written `Map`;
+  `R_READ_TEXTURE` for a staging texture's `Map` with `READ`.
+- **Batches.** The context sends its words at `Present`, at a `Map` that waits, at `Flush`, and when its buffer
+  fills. The back end starts each batch afresh, so each batch begins with the root signature and all state.
+- **Lifetimes.** The context holds every object bound to it; a released object's memory is freed two presents
+  later.
+- **Swap chain.** One back buffer for Direct3D 11 (as its `DISCARD` model shows the app); `Present` sends the
+  batch and presents it.
+
+### A change to the shader contract
+
+Direct3D 11 binds each stage's registers separately: the vertex shader's b0 and the pixel shader's b0 can be two
+buffers. Their WGSL says the same `@group(0) @binding(0)`. The back end now resolves a binding against the root
+parameters visible to the stage asking (`D3D12_SHADER_VISIBILITY`), and when the two stages of a pipeline whose
+root signature has per-stage parameters share a group and binding, it moves the pixel shader's bindings up by 500
+(its module, its JSON's `binding`s). Shader model 5.0's registers stay below 128, WebGPU's binding limit is 1000.
+The translator (SH) is unchanged: it keeps writing the register as the binding.
+
+### Measured
+
+`tests/run.sh d3d11` (needs `d3dcompiler_47.dll` and Wine; Chrome and `tools/shader-prep.mjs` for the third part):
+
+| | triangle | cube | rtt |
+|---|---|---|---|
+| Node, strict: prints what Wine prints (feature level, frames) | yes | yes | yes |
+| Chrome (SwiftShader) against Wine (llvmpipe): pixels more than 2 levels apart | 0 % (largest 1) | 0.80 % (largest 89) | 0.30 % (largest 128) |
+| The program's own read-back in Chrome: its five pixels against Wine's | within 1 | equal | within 1 |
+
+The cube's differing pixels are its silhouette and the far face's linear filtering, where the two rasterizers and
+samplers round differently. The rtt's are two rows: point sampling of the 128 x 128 texture falls exactly on a texel
+edge there (3 pixels for 2 texels), and the two pick different texels. Everywhere else both are within one level.
+The WGSL came from the SH line's translator, which is not on `main` yet; until it is, the Chrome part is skipped.
+
+### Not yet
+
+The hull, domain and geometry stages, stream output, deferred contexts, `GenerateMips`, multisampling
+(`ResolveSubresource` is a plain copy for now), texture arrays and cubes as render targets: DX2 and later. Queries
+are answered by waiting for the GPU. (DX2's second part, below, did all but the stages, stream output and deferred
+contexts.)
+
+## Compute and structured buffers (DX2, first part)
+
+- **Dispatch.** `Dispatch` and `DispatchIndirect` write `L_DISPATCH` after the compute root signature (bind point
+  1: a table of 14 constant buffers, 64 unordered access views and 128 shader resources, and one of samplers), its
+  tables and a compute pipeline state made once for each shader. The back end runs each dispatch in a compute pass
+  of its own; Direct3D 12's `Dispatch` goes the same way now.
+- **Buffers in tables.** A buffer's shader resource or unordered access view in a table is bound as a storage
+  buffer, from its first element: the view's words are first element, count, element bytes (the structure's, 4 for
+  raw, else the format's), flags, as Direct3D 12's front end writes them. Before, only root views were bound.
+- **Slots.** A structured buffer's slots are a whole number of elements, so a view of a dynamic one written with
+  `DISCARD` points at the slot in use: its table is written again when the slot moves.
+
+Measured: in Chrome the compute fixture prints what it prints under Wine, its 64 items, their sum (49184) and its
+frame's checksum (`tests/run.sh d3d11`). Node runs it strict; the null back end runs no shaders, so its numbers
+there are zeros and are not compared.
+
+## Levels, arrays, multisampling, queries and the state read back (DX2, second part)
+
+- **`GenerateMips`.** `L_GENERATE_MIPS` (texture, view format, first level, levels, first slice, slices): the back
+  end renders each level from the one above it, each texel the average of the 2 x 2 above (`textureLoad`, so 32-bit
+  float formats need no filtering feature), slice by slice. Not for 3D textures nor integer or unrenderable formats
+  (counted as skipped).
+- **`ClearUnorderedAccessViewUint` / `Float`.** A buffer's view is filled in guest memory, in order with the GPU's
+  work: `L_MEM_FILL` when the element repeats one word, else its first element is written and copied over the rest,
+  doubling (`L_MEM_COPY`); a raw or structured view repeats the first value, a typed one has a value a component. A
+  texture's view is `L_CLEAR_UAV` (its descriptor, four values, float or not): render passes that clear each slice.
+  A texture with unordered access is made renderable for it when its format can be (not the `snorm` formats,
+  `R11G11B10`, the 16-bit `unorm` ones); Uint's values go into a float or normalised format as each channel's bits.
+- **Arrays and cubes.** A render target or depth view of one slice (`FirstArraySlice`) or one depth slice of a 3D
+  texture (WebGPU's `depthSlice`), at any level: the pass's size is the level's. A clear that no draw uses keeps its
+  view. Shader resource views of arrays and cubes were bound already (by the WGSL's texture type).
+  `CopySubresourceRegion` between slices and levels takes the slice from the subresource, the depth from the box.
+  `UpdateSubresource` with a box was already done.
+- **Multisampling.** WebGPU has 4 samples or 1. A texture of 2, 8 or 16 samples is made with 4 (said once in the
+  log); `GetDesc` still answers what was asked, and `CheckMultisampleQualityLevels` one level for 1 and 4 samples
+  only, none for compressed formats. Multisampled textures have one level and one slice (WebGPU's rule).
+  `ResolveSubresource` is `L_RESOLVE` (destination, subresource, source, subresource, format): a render pass with the
+  source as its attachment and the destination as its resolve target, through a texture of its own when the
+  destination cannot be rendered to. Direct3D 12's `ResolveSubresource` writes it too (it was a copy). A
+  multisampled swap chain is not made.
+- **Queries, without waiting.** `GetData` answers `S_FALSE` until the batch with the query's `End` has run (it
+  flushes the batch unless `D3D11_ASYNC_GETDATA_DONOTFLUSH`), then the data. An event is done then. A timestamp is
+  the CPU's time at `End` in nanoseconds; the disjoint query's frequency is 10^9 and it is never disjoint: ezEngine's
+  GPU timers get times that grow, not the GPU's own (WebGPU's timestamps are an optional feature). An occlusion query
+  or predicate counts for real: `Begin` and `End` are Direct3D 12's `L_QUERY_BEGIN` / `L_QUERY_END` around the draws,
+  and `End` resolves the count into a 16-byte buffer of the query's in guest memory. The back end keeps the counts
+  across submissions now (a fourth word on `L_QUERY_BEGIN` says "go on counting": a query still open when a batch is
+  sent begins again in the next). Pipeline statistics answer zeros. `SetPredication` is still ignored.
+- **The state read back.** The `Get` methods of the context (`IAGetInputLayout`, `IAGetVertexBuffers`,
+  `OMGetRenderTargets`, `RSGetViewports`, `PSGetShaderResources` and the rest, for the vertex, pixel and compute
+  stages) answer what is bound, each object with a reference; the geometry, hull and domain stages answer nothing
+  bound.
+- **Refused.** `CreateGeometryShader`, `CreateGeometryShaderWithStreamOutput`, `CreateHullShader` and
+  `CreateDomainShader` answer `E_NOTIMPL` (WebGPU has no such stages; ezEngine's cache has 2 geometry shaders).
+  `CreateDeferredContext` answers `E_NOTIMPL` too: replaying a recorded list needs buffer renaming, texture writes
+  and the ring kept in the list's order from other threads, not done yet.
+
+Two fixtures more (`tests/run.sh d3d11`):
+
+| Program | What it uses |
+|---|---|
+| `textures` | a 16 x 16 texture written by four `UpdateSubresource` boxes, its levels by `GenerateMips`, each level copied by `CopySubresourceRegion` and printed; a 32 x 32 array of 3 slices: one cleared through a view of that slice, one drawn into through a view of it with a depth test against slice 1 of a depth array, one with a box written and a box copied from another slice; a cube map of 6 faces, one cleared and one drawn into through views of one slice; a texture and a buffer cleared through unordered access views (raw, `R32G32B32A32_UINT`, `R32_UINT`); every frame the last draw's state read back with 15 `Get` calls, `ClearState`, and set again from what was read |
+| `msaa` | a render target and a depth buffer of 4 samples, three triangles crossing at different depths, `ResolveSubresource` into the back buffer; an event, two timestamps in a disjoint query, two occlusion queries (one around a triangle in front, one around a triangle hidden behind) |
+
+Measured, Chrome (SwiftShader) against Wine (llvmpipe):
+
+| | textures | msaa |
+|---|---|---|
+| Pixels more than 2 levels apart | 0 % (largest difference 1) | 0 % (largest 1) |
+| What it prints (levels, cleared views and buffer, state, queries; not the checksum) | Wine's | Wine's |
+| Node, strict (null back end: without pixels read back and the occlusion counts) | Wine's | Wine's |
+
+The anti-aliased edges are there in both: the resolved frame has 28 colours under Wine and 30 in Chrome, where a
+single sample would give only the background's and the three triangles' 4.
+
 ## The shaders (SH)
 
 ### SH0: DXBC to WGSL
@@ -266,7 +432,7 @@ under Wine (`fixtures/dxbc/cs_ops.expected`, `tools/dxbc-wgsl/record.sh`; the 20
 
 ## Working in parallel
 
-The lines touch different files: DX `rt/gdk/d3d11*.c` and `web/gpu/`, SH `tools/`, MEM `fixtures/memory64` and
+The lines touch different files: DX `rt/windows-x64/d3d11.c`, `dxgi_swapchain.c` and `web/gpu/`, SH `tools/`, MEM `fixtures/memory64` and
 the hosts' memory set-up, AU `rt/gdk/`'s audio, LF `crates/lifter`. They meet in `rt/kernel32.c` (EZ1 and MEM2),
 the base's `provides` list and the docs each pull request edits. The machine this was planned on has 4 cores and 8
 GB, so only one large lift and compile runs at a time; the fixtures are small.
@@ -275,6 +441,16 @@ GB, so only one large lift and compile runs at a time; the fixtures are small.
 
 - **EZ0** (census, recipes and oracle): a zip step's `files`; `pisco census` lifts a recipe's `[code] load`; three
   recipes with listings and sessions; the oracle runs the release on Direct3D 11; this page.
+- **DX0** (the Direct3D 11 fixtures): four programs of our own with real shader model 5.0 bytecode, their output
+  and pictures under Wine (`tests/run.sh d3d11`).
+- **DX1** (Direct3D 11 on the GPU ring): `d3d11.dll` on Direct3D 12's records, the swap chain on a Direct3D 11
+  device, per-stage bindings in the back end; triangle, cube and rtt in Chrome against Wine's pictures.
+- **DX2**, first part (compute): dispatches, structured buffers and unordered access views from tables; the
+  compute fixture's numbers in Chrome are Wine's.
+- **DX2**, second part: `GenerateMips`, unordered access views cleared, slices of arrays, cubes and 3D textures as
+  targets, multisampling with a real resolve, queries without waiting (occlusion counted), the context's `Get`
+  methods; geometry, hull and domain shaders and deferred contexts refused with `E_NOTIMPL`. The `textures` and
+  `msaa` fixtures in Chrome are Wine's pictures (0 % of pixels more than 2 levels off) and print what Wine prints.
 - **SH0** (DXBC to WGSL): `tools/dxbc-wgsl/dxbc2wgsl.mjs` through `tools/shader-prep.mjs`; the release's 234 cached
   shaders, 185 different: 183 translated and valid in naga, the two geometry shaders not translatable; a compute
   fixture's results Direct3D 11's in Chrome (`tests/run.sh dxbc`).

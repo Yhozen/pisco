@@ -730,7 +730,9 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
         if let Some(m) = def.filter(|m| m.mnemonic() == Mnemonic::Movzx && m.op_kind(1) == OpKind::Memory && m.memory_size() == iced_x86::MemorySize::UInt8
             && m.memory_base().full_register() == base_reg && m.memory_index() != Register::None && m.memory_index_scale() == 1) {
             let j = m.memory_index().full_register();
-            if let Some(nj) = sim_at(m.ip(), j).or_else(|| table_bound(&prev, m.ip(), j)) {
+            // (a bound past 64 Ki is no index table's but a compare of another value, found on another path: in
+            // d3dcompiler_47 up to 0x270f0004, and the table read a byte at a time took the lift past 15 minutes)
+            if let Some(nj) = sim_at(m.ip(), j).or_else(|| table_bound(&prev, m.ip(), j)).filter(|&n| n <= 1 << 16) {
                 let itab = base + m.memory_displacement64();
                 let max = (0..nj).filter_map(|k| img.u8(itab + k)).max();
                 if let Some(mx) = max { bound = Some(u64::from(mx) + 1); }
@@ -1475,6 +1477,65 @@ struct Emit<'a> {
     /// 32-bit code: the indirect jumps left unresolved, and the count of jumps through a pointer in memory
     unresolved_at: BTreeSet<u64>,
     pointer_jumps: BTreeSet<u64>,
+    /// The instruction that set the flags last in this block, when a condition can be read from its operands
+    /// (lazy flags: `cmp a, b; jl` is `(s32)a < (s32)b`, not SF != OF of the flags computed one by one)
+    lazy: Option<Lazy>,
+}
+
+/// A flag-setting instruction whose operands (or result) are kept in C locals named by its address: `za_<ip>`,
+/// `zb_<ip>` (a subtraction's operands, an increment's operand) or `zr_<ip>` (a logical operation's result, an
+/// addition's), of its width. A condition after it in the same block is a comparison of those; a label, or any
+/// other instruction that writes a flag, ends it.
+#[derive(Clone, Copy)]
+struct Lazy { kind: LazyKind, bits: usize, ip: u64 }
+#[derive(Clone, Copy, PartialEq)]
+enum LazyKind { Sub, Add, Logic, IncDec }
+
+impl Lazy {
+    /// The condition as a comparison of the operands, or None where only the flags have it (OF, PF; the signed
+    /// comparisons after an addition)
+    fn cond(&self, cc: ConditionCode) -> Option<String> {
+        use ConditionCode as C;
+        let (n, ip) = (self.bits, self.ip);
+        let (a, b, r) = (format!("za_{ip:x}"), format!("zb_{ip:x}"), format!("zr_{ip:x}"));
+        let s = |v: &str| format!("(s{n}){v}");
+        Some(match (self.kind, cc) {
+            (LazyKind::Sub, C::e) => format!("({a}=={b})"),
+            (LazyKind::Sub, C::ne) => format!("({a}!={b})"),
+            (LazyKind::Sub, C::b) => format!("({a}<{b})"),
+            (LazyKind::Sub, C::ae) => format!("({a}>={b})"),
+            (LazyKind::Sub, C::be) => format!("({a}<={b})"),
+            (LazyKind::Sub, C::a) => format!("({a}>{b})"),
+            (LazyKind::Sub, C::l) => format!("({}<{})", s(&a), s(&b)),
+            (LazyKind::Sub, C::ge) => format!("({}>={})", s(&a), s(&b)),
+            (LazyKind::Sub, C::le) => format!("({}<={})", s(&a), s(&b)),
+            (LazyKind::Sub, C::g) => format!("({}>{})", s(&a), s(&b)),
+            (LazyKind::Sub, C::s) => format!("((s{n})(u{n})({a}-{b})<0)"),
+            (LazyKind::Sub, C::ns) => format!("((s{n})(u{n})({a}-{b})>=0)"),
+            (LazyKind::Add | LazyKind::Logic, C::e) => format!("({r}==0)"),
+            (LazyKind::Add | LazyKind::Logic, C::ne) => format!("({r}!=0)"),
+            (LazyKind::Add | LazyKind::Logic, C::s) => format!("({}<0)", s(&r)),
+            (LazyKind::Add | LazyKind::Logic, C::ns) => format!("({}>=0)", s(&r)),
+            (LazyKind::Add, C::b) => format!("({r}<{a})"),
+            (LazyKind::Add, C::ae) => format!("({r}>={a})"),
+            (LazyKind::Add, C::be) => format!("(({r}<{a})|({r}==0))"),
+            (LazyKind::Add, C::a) => format!("!(({r}<{a})|({r}==0))"),
+            // a logical operation clears CF and OF
+            (LazyKind::Logic, C::b | C::o) => "0".into(),
+            (LazyKind::Logic, C::ae | C::no) => "1".into(),
+            (LazyKind::Logic, C::be) => format!("({r}==0)"),
+            (LazyKind::Logic, C::a) => format!("({r}!=0)"),
+            (LazyKind::Logic, C::l) => format!("({}<0)", s(&r)),
+            (LazyKind::Logic, C::ge) => format!("({}>=0)", s(&r)),
+            (LazyKind::Logic, C::le) => format!("({}<=0)", s(&r)),
+            (LazyKind::Logic, C::g) => format!("({}>0)", s(&r)),
+            (LazyKind::IncDec, C::e) => format!("({r}==0)"),
+            (LazyKind::IncDec, C::ne) => format!("({r}!=0)"),
+            (LazyKind::IncDec, C::s) => format!("({}<0)", s(&r)),
+            (LazyKind::IncDec, C::ns) => format!("({}>=0)", s(&r)),
+            _ => return None,
+        })
+    }
 }
 
 thread_local! {
@@ -1528,7 +1589,13 @@ fn gpr(r: Register) -> usize {
 fn high8(r: Register) -> bool {
     matches!(r, Register::AH | Register::CH | Register::DH | Register::BH)
 }
+thread_local! {
+    /// Set when rreg or wreg is handed an operand that is not a register: an emitter that forgot an instruction's
+    /// memory form (`pextrw $0, %xmm6, m16` once wrote AL). insn() then makes the instruction a stop.
+    static NOT_A_REGISTER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 fn rreg(r: Register) -> String {
+    if r == Register::None { NOT_A_REGISTER.with(|b| b.set(true)); }
     let n = gpr(r);
     match r.size() {
         8 => format!("R[{n}]"),
@@ -1539,6 +1606,7 @@ fn rreg(r: Register) -> String {
     }
 }
 fn wreg(r: Register, v: &str) -> String {
+    if r == Register::None { NOT_A_REGISTER.with(|b| b.set(true)); }
     let n = gpr(r);
     match r.size() {
         8 => format!("R[{n}]=(u64)({v});"),
@@ -1747,7 +1815,23 @@ fn mmx(i: &Instruction) -> Option<String> {
 }
 
 impl Emit<'_> {
+    /// A condition: from the last flag-setting instruction's operands where it can (Lazy), else from the flags
+    fn cond_of(&self, cc: ConditionCode) -> String {
+        self.lazy.and_then(|l| l.cond(cc)).unwrap_or_else(|| cond(cc).to_string())
+    }
+    /// An integer instruction of 8 to 64 bits on registers, memory and immediates, outside a machine's image (whose
+    /// memory reads go through its MMU, and whose flags may be taken at an interrupt) and a DOS program's patched code
+    fn lazy_ok(&self, i: &Instruction) -> bool {
+        !self.img.machine && PATCH.with(|p| p.get()) == [0; 4] && i.op_count() >= 1
+            && (0..i.op_count()).all(|n| match i.op_kind(n) { OpKind::Register => i.op_register(n).is_gpr(), OpKind::Memory => true, k => is_imm(k) })
+            && matches!(opsize(i, 0), 1 | 2 | 4 | 8)
+    }
     fn insn(&mut self, i: &Instruction, f: &Func, entries: &BTreeSet<u64>, entry: u64) -> String {
+        NOT_A_REGISTER.with(|b| b.set(false));
+        let s = self.insn_emit(i, f, entries, entry);
+        if NOT_A_REGISTER.with(|b| b.get()) { self.not_lifted(i) } else { s }
+    }
+    fn insn_emit(&mut self, i: &Instruction, f: &Func, entries: &BTreeSet<u64>, entry: u64) -> String {
         use Mnemonic as M;
         let m = i.mnemonic();
         if let Some(s) = mmx(i) {
@@ -1896,6 +1980,33 @@ impl Emit<'_> {
             M::Movzx => wr(i, 0, &rd(i, 1)),
             M::Movsx | M::Movsxd => wr(i, 0, &format!("(s{})(s{}){}", bits, opsize(i, 1) * 8, rd(i, 1))),
             M::Lea => wr(i, 0, &ea(i)),
+            M::Add | M::Sub | M::Cmp if self.lazy_ok(i) => {
+                // the operands in locals, read once; a condition after it compares them (Lazy)
+                let ip = i.ip();
+                let (op, kind) = if m == M::Add { ("add", LazyKind::Add) } else { ("sub", LazyKind::Sub) };
+                let mut s = format!("u{bits} za_{ip:x}={},zb_{ip:x}={};", rd(i, 0), rd(i, 1));
+                if kind == LazyKind::Add { write!(s, "u{bits} zr_{ip:x}=(u{bits})(za_{ip:x}+zb_{ip:x});").unwrap(); }
+                let e = format!("{op}{bits}(&f,za_{ip:x},zb_{ip:x},0)");
+                s.push_str(&if m == M::Cmp { format!("(void){e};") } else { wr(i, 0, &e) });
+                self.lazy = Some(Lazy { kind, bits, ip });
+                s
+            }
+            M::And | M::Or | M::Xor | M::Test if self.lazy_ok(i) => {
+                let ip = i.ip();
+                let op = match m { M::Or => "|", M::Xor => "^", _ => "&" };
+                let mut s = format!("u{bits} zr_{ip:x}=(u{bits})({}{op}{});", rd(i, 0), rd(i, 1));
+                let e = format!("logic{bits}(&f,zr_{ip:x})");
+                s.push_str(&if m == M::Test { format!("(void){e};") } else { wr(i, 0, &e) });
+                self.lazy = Some(Lazy { kind: LazyKind::Logic, bits, ip });
+                s
+            }
+            M::Inc | M::Dec if self.lazy_ok(i) => {
+                let ip = i.ip();
+                let (op, d) = if m == M::Inc { ("inc", "+") } else { ("dec", "-") };
+                let s = format!("u{bits} za_{ip:x}={};u{bits} zr_{ip:x}=(u{bits})(za_{ip:x}{d}1);{}", rd(i, 0), wr(i, 0, &format!("{op}{bits}(&f,za_{ip:x})")));
+                self.lazy = Some(Lazy { kind: LazyKind::IncDec, bits, ip });
+                s
+            }
             M::Add | M::Sub | M::Adc | M::Sbb | M::Cmp => {
                 let (op, ci) = match m {
                     M::Add => ("add", "0"),
@@ -1979,17 +2090,19 @@ impl Emit<'_> {
                 s
             }
             _ if i.flow_control() == FlowControl::ConditionalBranch && i.condition_code() != ConditionCode::None => {
-                format!("if({}){{{}}}", cond(i.condition_code()), goto(i.near_branch_target()))
+                format!("if({}){{{}}}", self.cond_of(i.condition_code()), goto(i.near_branch_target()))
             }
-            _ if format!("{m:?}").starts_with("Set") && i.condition_code() != ConditionCode::None => wr(i, 0, cond(i.condition_code())),
+            _ if format!("{m:?}").starts_with("Set") && i.condition_code() != ConditionCode::None => wr(i, 0, &self.cond_of(i.condition_code())),
             _ if format!("{m:?}").starts_with("Cmov") => {
                 // a 32-bit cmov clears the upper half even when the condition is false
-                format!("{{u{bits} t={}?{}:{};{}}}", cond(i.condition_code()), rd(i, 1), rd(i, 0), wr(i, 0, "t"))
+                format!("{{u{bits} t={}?{}:{};{}}}", self.cond_of(i.condition_code()), rd(i, 1), rd(i, 0), wr(i, 0, "t"))
             }
             M::Int3 | M::Ud2 | M::Hlt => format!("rt_trap(0x{:x}ull);", i.ip()),
             M::Syscall => format!("rt_syscall(c,0x{:x}ull);", i.next_ip()), // a Linux app's way to the system (rt/linux-x64/syscall.c)
             // SSE moves
-            M::Movaps | M::Movups | M::Movapd | M::Movupd | M::Movdqa | M::Movdqu => format!("{}={};", xmm(i, 0), xmm(i, 1)),
+            // (as one vector type, not the union: clang copies a union with memcpy, and a memcpy of c->x keeps the
+            // register in memory in a loop; with `.d` it lives in a wasm local and is stored at the loop's exits)
+            M::Movaps | M::Movups | M::Movapd | M::Movupd | M::Movdqa | M::Movdqu => format!("{}.d={}.d;", xmm(i, 0), xmm(i, 1)),
             M::Movd | M::Movq => {
                 let b = if m == M::Movq { 64 } else { 32 };
                 if xr(0) {
@@ -2017,6 +2130,8 @@ impl Emit<'_> {
             M::Shufps => format!("X[{d}]=shufps(X[{d}],{},{});", xmm(i, 1), i.immediate(2), d = i.op0_register().number()),
             M::Pandn | M::Andnps | M::Andnpd => format!("{{V s={};X[{d}].q=~X[{d}].q&s.q;}}", xmm(i, 1), d = i.op0_register().number()),
             M::Pinsrw => format!("X[{}].w[{}]=(u16){};", i.op0_register().number(), i.immediate(2) & 7, if i.op_kind(1) == OpKind::Memory { format!("M16({})", ea(i)) } else { rreg(i.op_register(1)) }),
+            // (SSE4.1 has a memory form, `pextrw $k, %xmm, m16`: GCC stores two bools with it, Stockfish's NNUE flags)
+            M::Pextrw if i.op_kind(0) == OpKind::Memory => format!("M16({})=X[{}].w[{}];", ea(i), i.op_register(1).number(), i.immediate(2) & 7),
             M::Pextrw => wreg(i.op_register(0), &format!("(u32)X[{}].w[{}]", i.op_register(1).number(), i.immediate(2) & 7)),
             M::Pmovmskb => wreg(i.op_register(0), &format!("pmovmskb(X[{}])", i.op_register(1).number())),
             M::Cvtsi2sd | M::Cvtsi2ss => {
@@ -2336,14 +2451,6 @@ impl Emit<'_> {
             M::Fxtract => "fxtract(c);".into(),
             M::Fprem => "fprem(c,0);".into(),
             M::Fprem1 => "fprem(c,1);".into(),
-            M::Fnstenv | M::Fstenv if i.memory_size().size() == 28 => format!("fstenv(c,{});c->fcw|=0x3F;", ea(i)),
-            M::Fldenv if i.memory_size().size() == 28 => format!("fldenv(c,{});", ea(i)),
-            M::Fnsave | M::Fsave if i.memory_size().size() == 108 => format!("fsave(c,{});", ea(i)),
-            M::Frstor if i.memory_size().size() == 108 => format!("frstor(c,{});", ea(i)),
-            M::Fcmovb | M::Fcmove | M::Fcmovbe | M::Fcmovu | M::Fcmovnb | M::Fcmovne | M::Fcmovnbe | M::Fcmovnu => {
-                let on = match m { M::Fcmovb => "f.cf", M::Fcmove => "f.zf", M::Fcmovbe => "(f.cf|f.zf)", M::Fcmovu => "f.pf", M::Fcmovnb => "!f.cf", M::Fcmovne => "!f.zf", M::Fcmovnbe => "!(f.cf|f.zf)", _ => "!f.pf" };
-                format!("if({on})ST(0)=ST({});", sti(i.op_register(i.op_count() - 1)))
-            }
             M::Rsqrtss | M::Rcpss => {
                 let src = if i.op_kind(1) == OpKind::Register { format!("X[{}].ps[0]", i.op_register(1).number()) } else { format!("MF32({})", ea(i)) };
                 format!("X[{}].ps[0]=1.0f/{};", i.op0_register().number(), if m == M::Rcpss { src } else { format!("__builtin_sqrtf({src})") })
@@ -2357,6 +2464,7 @@ impl Emit<'_> {
     }
 
     fn func(&mut self, entry: u64, f: &Func, entries: &BTreeSet<u64>) -> String {
+        self.lazy = None;
         if !f.insns.contains_key(&entry) {
             // nothing decodes there (a code-looking value in data): reached only by mistake
             return format!("void f_{entry:x}(Cpu*__restrict c){{rt_trap(0x{entry:x}ull);}}\n");
@@ -2379,14 +2487,14 @@ impl Emit<'_> {
             // (RESUME_FLAGS: a runtime that leaves lifted code at a loop's head, and enters it there again, gives the
             // loop its flags back: rt/cpu.h, GUEST_POLL_FLAGS)
             // (PROF_FN: nothing, but in a training run's modules: which functions ran, rt/cpu.h)
-            let mut w = format!("void f_{entry:x}(Cpu*__restrict c){{PROF_FN(0x{entry:x}ull);Flags f={{0}};(void)f;if(__builtin_expect(c->resume!=0,0)){{u64 at=c->resume;c->resume=0;RESUME_FLAGS();switch(at){{");
+            let mut w = format!("void f_{entry:x}(Cpu*__restrict c){{PROF_FN(0x{entry:x}ull);Flags f={{0}};(void)f;{VALVE_SPIN}if(__builtin_expect(c->resume!=0,0)){{u64 at=c->resume;c->resume=0;RESUME_FLAGS();switch(at){{");
             for r in f.rets.iter().filter(|r| f.insns.contains_key(r) && f.leaders.contains(r)) {
                 write!(w, "case 0x{r:x}ull:goto L_{r:x};").unwrap();
             }
-            writeln!(w, "}}rt_unimpl(at);}}goto L_{entry:x};").unwrap();
+            writeln!(w, "{VALVE_CASES}}}rt_unimpl(at);}}goto L_{entry:x};").unwrap();
             w
         } else if f.pads.is_empty() {
-            format!("void f_{entry:x}(Cpu*__restrict c){{Flags f={{0}};(void)f;goto L_{entry:x};\n")
+            format!("void f_{entry:x}(Cpu*__restrict c){{Flags f={{0}};(void)f;{VALVE_HEAD}goto L_{entry:x};\n")
         } else {
             // the landing: an exception resumes here (rt_restore_context); the body starts at the landing pad
             let mut w = format!("static void b_{entry:x}(Cpu*__restrict c,u64 resume);\nvoid f_{entry:x}(Cpu*__restrict c){{LANDING(b_{entry:x});}}\n");
@@ -2426,12 +2534,15 @@ impl Emit<'_> {
         let mut joins: BTreeSet<u64> = BTreeSet::new();
         { let mut prev = 0; for (&ip, i) in &f.insns { if prev != 0 && prev != ip && f.insns.contains_key(&prev) { joins.insert(prev); } prev = i.next_ip(); } }
         let mut prev_next = 0;
+        let valves_ok = f.alts.is_empty() && f.pads.is_empty() && !self.img.dos && !self.img.machine && valves_on();
+        let mut valves: BTreeSet<u64> = BTreeSet::new();
         for (&ip, i) in &f.insns {
             // a gap in the decoded code: the block before it must not run into this one
             if prev_next != 0 && prev_next != ip {
                 if joins.contains(&prev_next) { writeln!(s, "goto L_{prev_next:x};").unwrap(); } else { writeln!(s, "rt_trap(0x{prev_next:x}ull);").unwrap(); }
             }
             if f.leaders.contains(&ip) || joins.contains(&ip) {
+                self.lazy = None;   // (flags from elsewhere arrive at a label)
                 writeln!(s, "L_{ip:x}:;").unwrap();
                 if self.trace_pc { writeln!(s, "rt_pc(c,0x{ip:x}u);").unwrap(); }
             }
@@ -2451,6 +2562,7 @@ impl Emit<'_> {
             PATCH.with(|p| p.set(patch));
             let mut body = self.insn(i, f, entries, entry);
             PATCH.with(|p| p.set([0; 4]));
+            if i.rflags_modified() != 0 && self.lazy.is_none_or(|l| l.ip != ip) { self.lazy = None; }
             // (a return the program may have written over this instruction: dos.rs)
             if self.img.dos && self.img.patched.contains(&(ip | 1 << 63)) {
                 body = format!("if(M8((u32)(0x{ip:x} + dos_code_delta))==0xC3){{u32 t_=M32(R[RSP]);R[RSP]=(u32)(R[RSP]+4);c->eflags=eflags_get(c,&f);dos_ret(c,t_);return;}}{body}");
@@ -2469,6 +2581,15 @@ impl Emit<'_> {
             if self.img.dos && matches!(i.flow_control(), FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch) && is_near(i) && i.near_branch_target() <= ip {
                 let t = i.near_branch_target();
                 body = body.replace(&format!("goto L_{t:x};"), &format!("{{DOS_POLL();goto L_{t:x};}}"));
+            }
+            // a loop's jump back: a valve (VALVE_SPIN), where the flags are not live at the loop's head
+            if valves_ok && matches!(i.flow_control(), FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch) && is_near(i) && i.near_branch_target() <= ip {
+                let t = i.near_branch_target();
+                // (a Linux app's resume switch has its return addresses already: no second case for one)
+                if body.contains(&format!("goto L_{t:x};")) && !flags_live_at(&f.insns, t) && !(self.img.elf && f.rets.contains(&t)) {
+                    body = body.replace(&format!("goto L_{t:x};"), &format!("{{{VALVE_MARK}{t:x}*/goto L_{t:x};}}"));
+                    valves.insert(t);
+                }
             }
             if self.img.machine && !body.is_empty() {
                 // the instruction's address, for the fault it may raise; its stores as calls (MW64...); an
@@ -2498,14 +2619,52 @@ impl Emit<'_> {
                 prev_next = 0;
             }
         }
-        // a body too large for clang to compile in reasonable time: in parts (split_body)
+        // a body too large for clang to compile in reasonable time: in parts (split_body), where a jump between parts
+        // already returns to the loop that runs them: no valves
         let plain = f.alts.is_empty();
         if f.pads.is_empty() && !self.img.elf && !self.img.dos && !self.img.machine && std::env::var_os("LIFTER_MUSTTAIL").is_none() && s.len() - head_len > part_bytes() {
-            return split_body(entry, &s[..head_len], &s[head_len..], plain);
+            let none = BTreeSet::new();
+            return split_body(entry, &valve_text(&s[..head_len], entry, &none), &valve_text(&s[head_len..], entry, &none), plain);
         }
+        let mut s = valve_text(&s, entry, &valves);
         s.push_str("}\n");
         s
     }
+}
+
+// Valves: a lifted function runs in WebAssembly, where V8 compiles a function first with its baseline compiler
+// (Liftoff) and, once it has run long enough, again with its optimizing one (TurboFan); but only a later call of the
+// function runs the optimized code (wasm has no on-stack replacement). A function called once that loops for the
+// rest of the run (a benchmark's loop, a program's main loop) would stay in baseline code, about half as fast. So a
+// loop's jump back counts down a local (spin_) and, after about a million, calls the function again (c->resume: its
+// loop's head), returning when that call returns: the new call is the optimized code when V8 has it. Each function
+// does it at most 8 times in a run (vn_), so its stack grows by at most 8 frames. LIFTER_VALVES=0: none.
+// The call is followed by an empty asm statement so that it is not a tail call: LLVM turns a function's tail call of
+// itself into a jump back to its start, and the valve then never left the baseline code (bench64n: 0.83 s, 0.70 s with it).
+const VALVE_HEAD: &str = "/*VALVE_HEAD*/";
+const VALVE_SPIN: &str = "/*VALVE_SPIN*/";
+const VALVE_CASES: &str = "/*VALVE_CASES*/";
+const VALVE_MARK: &str = "/*VALVE:";
+fn valves_on() -> bool { std::env::var("LIFTER_VALVES").map_or(true, |v| v != "0") }
+/// A function's C with its valves written in (or taken out: an empty `valves`)
+fn valve_text(s: &str, entry: u64, valves: &BTreeSet<u64>) -> String {
+    let mut out = String::with_capacity(s.len() + 256);
+    let mut rest = s;
+    while let Some(k) = rest.find(VALVE_MARK) {
+        out.push_str(&rest[..k]);
+        let after = &rest[k + VALVE_MARK.len()..];
+        let end = after.find("*/").expect("a valve's mark");
+        let t = &after[..end];
+        if !valves.is_empty() {
+            write!(out, "if(__builtin_expect(!--spin_,0)&&vn_<8){{vn_++;spin_=1u<<20;c->resume=0x{t}ull;f_{entry:x}(c);__asm__ volatile(\"\");return;}}").unwrap();
+        }
+        rest = &after[end + 2..];
+    }
+    out.push_str(rest);
+    let spin = if valves.is_empty() { String::new() } else { "u32 spin_=1u<<20;static u8 vn_;".to_string() };
+    let cases: String = valves.iter().map(|t| format!("case 0x{t:x}ull:goto L_{t:x};")).collect();
+    let head = if valves.is_empty() { String::new() } else { format!("{spin}if(__builtin_expect(c->resume!=0,0)){{u64 at=c->resume;c->resume=0;switch(at){{{cases}}}rt_unimpl(at);}}") };
+    out.replacen(VALVE_HEAD, &head, 1).replacen(VALVE_SPIN, &spin, 1).replacen(VALVE_CASES, &cases, 1)
 }
 
 /// The most bytes of C one lifted body is written as (LIFTER_PART_BYTES; 0: no limit). clang's time on one function
@@ -3263,11 +3422,12 @@ fn lift() {
     }
     // a fallthrough into another function's entry is emitted as a call to it: make sure it exists
     let cut = found32.as_ref().map(|f| &f.hard).unwrap_or(&entries);
-    let mut em = Emit { trace_pc: args.iter().any(|a| a == "--trace-pc"), img: &img, unimpl: BTreeMap::new(), avx: 0, unresolved: 0, cut, counted: BTreeSet::new(), unresolved_at: BTreeSet::new(), pointer_jumps: BTreeSet::new() };
+    let mut em = Emit { trace_pc: args.iter().any(|a| a == "--trace-pc"), img: &img, unimpl: BTreeMap::new(), avx: 0, unresolved: 0, cut, counted: BTreeSet::new(), unresolved_at: BTreeSet::new(), pointer_jumps: BTreeSet::new(), lazy: None };
     let _ = em.img;
     let parts: usize = args.iter().position(|a| a == "--split").map(|i| args[i + 1].parse().expect("--split N")).unwrap_or(1).max(1);
     // (a 64-bit app's files stay as they were: cpu.h takes GUEST_BITS as 64 when it is not defined)
-    let mut header = String::from(if bits == 32 { "#define GUEST_BITS 32\n#include \"cpu.h\"\n" } else { "#include \"cpu.h\"\n" });
+    // (LIFTED_CODE: guest memory as the runtime's own code cannot see it, rt/cpu.h GM)
+    let mut header = String::from(if bits == 32 { "#define LIFTED_CODE 1\n#define GUEST_BITS 32\n#include \"cpu.h\"\n" } else { "#define LIFTED_CODE 1\n#include \"cpu.h\"\n" });
     // (a program lifted on its own: its name, for a training run's notes of what ran, rt/cpu.h PROF_FN)
     if let Some(u) = &user { header = format!("#define PROF_NAME \"{u}\"\n{header}"); }
     // a program lifted on its own (a machine's, lifted when it first runs and again when code of it is missed): its
@@ -3738,6 +3898,14 @@ fn extra(i: &Instruction, elf: bool, machine: bool) -> Option<String> {
         M::Int => format!("rt_trap(0x{:x}ull);", i.ip()),
         M::Stmxcsr => format!("M32({})=c->mxcsr;", ea(i)),
         M::Ldmxcsr => format!("c->mxcsr=M32({});", ea(i)),
+        M::Fnstenv | M::Fstenv if i.memory_size().size() == 28 => format!("fstenv(c,{});c->fcw|=0x3F;", ea(i)),
+        M::Fldenv if i.memory_size().size() == 28 => format!("fldenv(c,{});", ea(i)),
+        M::Fnsave | M::Fsave if i.memory_size().size() == 108 => format!("fsave(c,{});", ea(i)),
+        M::Frstor if i.memory_size().size() == 108 => format!("frstor(c,{});", ea(i)),
+        M::Fcmovb | M::Fcmove | M::Fcmovbe | M::Fcmovu | M::Fcmovnb | M::Fcmovne | M::Fcmovnbe | M::Fcmovnu => {
+            let on = match m { M::Fcmovb => "f.cf", M::Fcmove => "f.zf", M::Fcmovbe => "(f.cf|f.zf)", M::Fcmovu => "f.pf", M::Fcmovnb => "!f.cf", M::Fcmovne => "!f.zf", M::Fcmovnbe => "!(f.cf|f.zf)", _ => "!f.pf" };
+            format!("if({on})ST(0)=ST({});", sti(i.op_register(i.op_count() - 1)))
+        }
         // ---- x87 ----
         M::Fld if is_st(i, 0) => format!("{{fpx v=ST({});fpush(c,v);}}", sti(i.op_register(0))),
         M::Fld | M::Fild => format!("fpush(c,{});", fmem(i)),
@@ -3816,7 +3984,8 @@ fn extra(i: &Instruction, elf: bool, machine: bool) -> Option<String> {
         M::Shufpd => format!("X[{d}]=shufpd(X[{d}],{},{});", xsrc(i), i.immediate(2), d = xd()),
         M::Pmulhw | M::Pmulhuw | M::Pmaddwd | M::Pmaddubsw | M::Pminsw | M::Pmaxsw | M::Pminub | M::Pmaxub | M::Pminsb | M::Pmaxsb | M::Pminuw | M::Pmaxuw | M::Pminsd | M::Pmaxsd | M::Pminud | M::Pmaxud
         | M::Paddsb | M::Psubsb | M::Paddsw | M::Psubsw | M::Paddusb | M::Psubusb | M::Paddusw | M::Psubusw | M::Pavgb | M::Pavgw | M::Pmulld | M::Psadbw
-        | M::Packsswb | M::Packssdw | M::Packusdw | M::Pshufb | M::Pcmpeqq | M::Pcmpgtq => format!("X[{d}]={}(X[{d}],{});", format!("{m:?}").to_lowercase(), xsrc(i), d = xd()),
+        | M::Packsswb | M::Packssdw | M::Packusdw | M::Pshufb | M::Pcmpeqq | M::Pcmpgtq
+        | M::Phaddw | M::Phaddd | M::Phsubw | M::Phsubd | M::Phaddsw | M::Phsubsw | M::Pmulhrsw | M::Psignb | M::Psignw | M::Psignd => format!("X[{d}]={}(X[{d}],{});", format!("{m:?}").to_lowercase(), xsrc(i), d = xd()),
         M::Pabsb => format!("X[{}]=pabs_b({});", xd(), xsrc(i)),
         M::Pabsw => format!("X[{}]=pabs_w({});", xd(), xsrc(i)),
         M::Pabsd => format!("X[{}]=pabs_d({});", xd(), xsrc(i)),

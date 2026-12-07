@@ -23,7 +23,8 @@ what to do when that is in place. The rules for whoever writes its code are in [
 - **The stack**: Effect 4.2 with Effect UI, pinned exactly; Vite; the kit's headless components under the mocks'
   CSS. No Foldkit, no React. Lint and format as the rest of `cloud/`: oxlint and oxfmt, with
   `@cloudflare/oxlint-config` and anti-slop's rules, its Effect rules included.
-- **Deploying**: by hand with Alchemy, from the planning workspace, until GitHub Actions has the secrets.
+- **Deploying**: the Worker by `cloud.yml` (Alchemy) on `main`; the pages by `catalogue.yml`, into the bucket under
+  `store/`, each time it writes a catalogue ([cloud/README.md](../../README.md#what-it-serves)).
 - **GitHub Pages stays the changelog's.** The catalogue moves to the site; the old file there is frozen for 0.2.x.
 
 ## What it waits for
@@ -70,12 +71,11 @@ library Effect UI continues). If one appears, take it and record it in `UPSTREAM
 | S5 | The store on a person's computer: the same build carried in the kit, the library, a build followed step by step from `pisco`'s events | on a clean machine: start PISCO, drop Narbacular Drop's installer, watch it build, play |
 | S6 | Building in the page, only if X0 said yes | as X0's page sets it |
 
-When the site serves the store, an address with no file must answer with the store's `404.html`
-(`not_found_handling: "404-page"` in the Worker's assets): an app added after the pages were made is drawn there, from
-the site's catalogue. `catalogue.yml` makes the pages again from each catalogue it writes and keeps them as its
-artifact `store`; putting them on the site is still to do.
+An address with no file answers with the store's `404.html` (status 404): an app added after the pages were made is
+drawn there, from the site's catalogue. `catalogue.yml` makes the pages again from each catalogue it writes and puts
+them on the site.
 
-S1 to S4 replace the plain catalogue page the site starts with. The old catalogue on GitHub Pages keeps answering:
+S1 to S4 replace the plain catalogue page the site started with; it stays at `/catalogue/`. The old catalogue on GitHub Pages keeps answering:
 `pisco` 0.2.0 reads it.
 
 ## Waiting for the owner
