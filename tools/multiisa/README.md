@@ -7,27 +7,33 @@ the user CPU, and pisco's lifter as the ahead-of-time path for x86-64.
 
 What the page does:
 
-- **Instant start**: restores a booted guest from a snapshot (22 MiB, 256 MiB guest) to a shell that
+- **Instant start**: restores a booted guest from a snapshot (24.9 MiB, 256 MiB guest) to a shell that
   answers, and times every step (kernel fetch + compile, snapshot fetch, decode, restore, prompt).
   `?cold=1` boots the same kernel and initramfs from scratch instead, timed the same way.
 - **Three ISAs in one running kernel, chosen per binary**: the kernel's ELF loader picks the kwemu front
   end from `e_machine` at `execve` (EM_X86_64, EM_AARCH64, EM_RISCV). No binfmt_misc, no qemu, no reboot,
   one shared page cache, file system, pipes and scheduler. Each front end has an interpreter and a JIT
   to wasm on unkernel's shared JIT core.
-- **pisco's AOT build in the same shell**: the x86-64 CoreMark lifted ahead of time by pisco to wasm is
-  a guest file (`/opt/multiisa/x86_64/coremark.aot.wasm`); the guest's binfmt_misc hands it to kwwasi,
-  which runs it on the host's wasm engine (a worker of the page), its ELF segments and files read from
-  the guest's file system.
+- **Doom on every ISA at once** (doomgeneric + Freedoom, built from source): `doom3` starts the x86-64,
+  AArch64 and RISC-V 64 builds of the same C source in the guest, each drawing its 320x200 quarter of one
+  `/dev/fb0` (kwfb lets one open file draw, so the shell opens it once and every copy inherits it), and a
+  fourth: the x86-64 binary lifted ahead of time to wasm by pisco, run by kwwasi on the browser's wasm
+  engine, streaming 8-bit frames through a pipe to a native copy that draws them. The page paints the four
+  quarters and shows each process's own frame rate (a frame counter it writes under its picture).
+  "Doom timedemo race" runs the same 7117-tic demo flat out in all four at once.
+- **Fork the running machine**: snapshot the guest while the four Dooms run and resume two copies of it,
+  each in a kernel worker of its own, beside the original (the WAD mount comes along).
+- **pisco's AOT build in the same shell**: the x86-64 CoreMark and Doom lifted by pisco to wasm are guest
+  files; the guest's binfmt_misc hands them to kwwasi, which runs them on the host's wasm engine (a worker
+  of the page), their ELF segments and files read from the guest's file system.
 - **Cross-ISA pipes and files**: `seq 3 | isa-x86_64 filter | isa-aarch64 filter | isa-riscv64 filter`,
   a file written by a riscv64 program read by an x86-64 one, `file` (itself a riscv64 binary) naming
   every ISA and the wasm module, `uname -m` and `/proc/cpuinfo` as each ISA's task sees them.
 - **A real program in every ISA**: Alpine's busybox-static 1.37.0-r32 for x86_64, aarch64 (the shell
-  itself) and riscv64 as `bb-x86_64`, `bb-aarch64`, `bb-riscv64`; `bb-$a seq 50000 | bb-$a sha256sum`
-  gives the same hash on each, and `bb-x86_64 seq 50000 | bb-riscv64 sha256sum` crosses ISAs.
-  (`guest/fetch-busybox.sh` takes the static-pie binaries from the sha256-pinned apks.)
-- **The same benchmark on every ISA** (CoreMark, built from source per ISA) in the tab, beside the same
-  binaries natively, under qemu-user, and pisco's AOT build in Node and in Chrome. `?jit=0` runs the
-  guest with kwemu's interpreters only.
+  itself) and riscv64 as `bb-x86_64`, `bb-aarch64`, `bb-riscv64`.
+- **The same benchmarks on every ISA** (CoreMark, Doom timedemo), beside the same binaries natively,
+  under qemu-user, compiled straight to wasm (to tell wasm's cost from pisco's), and pisco's AOT build.
+  Every engine ends the Doom timedemo on the same picture (a differential check).
 
 ## What was added
 
@@ -57,6 +63,13 @@ timing script (`snapshot.mjs`), host reference measurements (`measure-host.sh`),
 headless Chrome runner (`web/run-chrome.mjs`), repeatable start-up timings (`web/timings.mjs`) and
 `build.sh` that does all of it.
 
+pisco Doom backend and tools (`guest/doom/`): `doomgeneric_kwfb.c` (slots of /dev/fb0, options as
+arguments because pisco's runtime passes no environment, `-kwout`/`-kwrelay` frame stream, `-kwfps` with a
+hash of the last picture), `w_file_kw.c` (`-kwmapwad`: the WAD read into memory at open, so the pisco copy
+makes no file reads while it plays: each would be a round trip to kwwasi in a busy guest), `doom3`,
+`build.sh` (pinned doomgeneric e257a09 and Freedoom 0.13.0 by sha256), `build-wasm.sh` (straight-to-wasm
+comparison builds).
+
 Not done: i386 (the kernel has no CONFIG_COMPAT: an ia32 syscall table, compat signal frames and ELF32
 loading on the wasm arch; kwemu already decodes i386). pisco's AOT code runs as a separate wasm program
 next to the guest's CPUs, not as blocks inside kwemu (the seam x86-paths.md designs).
@@ -67,7 +80,7 @@ next to the guest's CPUs, not as blocks inside kwemu (the seam x86-paths.md desi
 tools/multiisa/build.sh /path/to/work            # unkernel guest aot initrd snapshot results site
 node tools/multiisa/web/serve.mjs /path/to/work/site 8765
 # open http://127.0.0.1:8765/
-#   ?cold=1 cold boot, ?auto=demo or ?auto=bench runs a script, ?jit=0 interpreters only, ?snap=gz
+#   ?cold=1 cold boot, ?auto=demo|bench|doom|race|fork|film runs a script, ?jit=0 interpreters only, ?snap=gz
 NODE_MODULES=/path/to/work/node_modules node tools/multiisa/web/run-chrome.mjs \
   "http://127.0.0.1:8765/?auto=demo" out demo --video                     # screenshots, timings JSON, webm
 NODE_MODULES=/path/to/work/node_modules node tools/multiisa/web/timings.mjs \
@@ -77,42 +90,71 @@ NODE_MODULES=/path/to/work/node_modules node tools/multiisa/web/timings.mjs \
 The page needs a browser with JSPI and cross-origin isolation (serve.mjs sends COOP/COEP; Chrome 137+).
 Steps can be run alone (`build.sh WORK site`).
 
-## Measured (2026-12-06, America/Santiago; Intel Xeon, 8 vCPUs, shared box; Chrome 156 headless, Node 24.22.1)
+## Measured (2026-12-06/07, America/Santiago; Intel Xeon, 8 vCPUs, shared box; Chrome 156 headless, Node 24.22.1)
 
 Start-up, `web/timings.mjs`, 7 fresh headless Chrome launches per mode against the local server
-(`cache-control: no-store`), 21:43 -03, min / median / max in ms:
+(`cache-control: no-store`), 00:20 -03, min / median / max in ms:
 
 | mode | restore (or boot) start → shell prompt | page load → shell prompt |
 |---|---|---|
-| snapshot restore (default, 22 MiB) | 50.0 / 54.4 / 59.7 | 267.8 / 285.3 / 297.9 |
-| gzipped snapshot (5.0 MiB on the wire) | 53.4 / 56.1 / 57.6 | 300.1 / 311.2 / 335.8 |
-| cold boot (`?cold=1`) | 192.4 / 206.5 / 247.1 | 399.6 / 407.5 / 458.8 |
+| snapshot restore (default, 24.9 MiB) | 59.9 / 62.3 / 81.2 | 317.0 / 332.1 / 419.1 |
+| gzipped snapshot (5.6 MiB on the wire) | 58.8 / 68.6 / 81.0 | 358.6 / 381.9 / 391.7 |
+| cold boot (`?cold=1`) | 195.2 / 198.5 / 218.8 | 436.0 / 444.2 / 470.1 |
 
-Node (`snapshot.mjs`, same kernel and initramfs, 21:40): cold boot → prompt 156 ms; restore → first
-command answered 77–85 ms (3 runs, including snapshot decode).
+Fork of the running machine with four Dooms in it, 5 runs: snapshot 52.7–77.0 ms (median 60.0), each copy
+resumed in a new kernel worker in 185–272 ms.
 
-CoreMark (auto iterations, each ≥ 10 s, CRCs validated; not reportable scores; single runs). Host rows
-by `measure-host.sh` at 21:32 -03, in-tab rows by `run-chrome.mjs ?auto=bench` at 21:42 (JIT) and
-21:35 (`?jit=0`, before busybox was added to the initramfs):
+Rebasing unkernel onto Yhozen/unkernel main (PR #2) — before = the same patches on 74c2ebd with its own JS
+and kernel, after = on 4cffbba; Node CLI, interleaved runs:
+
+| test | before | after |
+|---|---|---|
+| CoreMark x86_64 (it/s) | 1,791 / 1,801 / 1,856 | 1,691 / 1,755 / 1,783 |
+| CoreMark aarch64 | 2,992 / 3,062 / 3,129 | 3,444 / 3,597 / 3,624 |
+| CoreMark riscv64 | 3,151 / 3,158 / 3,166 | 2,817 / 3,039 / 3,150 |
+| 200 x86_64 busybox `sh -c "echo hi \| wc -c"` (s) | 0.66 / 0.67 / 0.66 | 0.38 / 0.36 / 0.37 |
+| Doom timedemo x86_64 (fps) | 177.8 / 167.5 | 217.0 / 216.6 |
+| Doom timedemo aarch64 / riscv64 | 407.0 / 363.6 | 410.4 / 354.3 |
+| in the tab, CoreMark x86_64 / aarch64 / riscv64 | 1,899 / 3,114 / 3,156 | 2,061–2,063 / 3,796–3,902 / 2,326–3,081 |
+
+The x86 work in PR #2 speeds up program starts and large-code programs (+25 % Doom, 1.8x busybox
+pipelines), not CoreMark's inner loop. The x86_64 JIT was not made 2x faster here.
+
+CoreMark (CRCs validated; not reportable scores). Host rows by `measure-host.sh` (21:32), the
+straight-to-wasm rows 23:52, in-tab rows `?auto=bench` 00:19 (JIT) and 00:15 (`?jit=0`):
 
 | run | it/s | vs native |
 |---|---|---|
 | x86_64 native | 29,969 | 100 % |
-| x86_64 pisco AOT, **inside the guest** in the tab (kwwasi) | 15,322 | 51.1 % |
+| the same source compiled straight to wasm32 (wasi-sdk 34, Node WASI) | 37,951 | 127 % (see below) |
+| x86_64 pisco AOT, **inside the guest** in the tab (kwwasi) | 14,800–15,353 | ~50 % |
 | x86_64 pisco AOT in Node (pisco's runtime, no guest) | 15,300 | 51.1 % |
-| x86_64 pisco AOT in headless Chrome (pisco's page, no guest) | 14,947 | 49.9 % |
 | aarch64 qemu-user 10.0.13 (native host) | 7,485 | 25.0 % |
 | riscv64 qemu-user (native host) | 6,412 | 21.4 % |
-| riscv64 in the tab, kwemu RV64 + JIT | 3,156 | 10.5 % |
-| aarch64 in the tab, kwemu A64 + JIT | 3,114 | 10.4 % |
-| x86_64 in the tab, kwemu x86-64 + JIT | 1,899 | 6.3 % |
-| riscv64 in the tab, interpreter only (`?jit=0`) | 961 | 3.2 % |
-| aarch64 in the tab, interpreter only | 919 | 3.1 % |
-| x86_64 in the tab, interpreter only | 412 | 1.4 % |
+| aarch64 in the tab, kwemu A64 + JIT | 3,840 | 12.8 % |
+| riscv64 in the tab, kwemu RV64 + JIT | 3,043 | 10.2 % |
+| x86_64 in the tab, kwemu x86-64 + JIT | 1,948 | 6.5 % |
+| aarch64 / riscv64 / x86_64, interpreter only (`?jit=0`) | 988 / 961 / 482 | 3.3 / 3.2 / 1.6 % |
 
-So for x86-64 in the same guest, pisco's AOT build runs ~8x the emulated JIT and ~37x the
-interpreter, at half native speed, with no measurable cost from running inside the guest. The riscv64
-JIT took riscv64 from 961 to 3,156 it/s.
+pisco versus wasm itself: the straight-to-wasm build is not like for like with native (wasm32's 4-byte
+pointers suit CoreMark's linked lists, and it is another clang), but it is the right yardstick for the
+lifter: at the same 100,000 iterations in the same guest through kwwasi, direct wasm ran 36,088 /
+36,617 / 39,730 it/s and pisco's lifted x86-64 14,432 / 14,793 / 15,378, so **pisco's CoreMark is about
+2.5x slower than the source compiled to wasm** (the RFC's target was ≤ 1.25x). For Doom the gap is smaller:
+**1.85x** (below).
+
+Doom timedemo (Freedoom DEMO1, 7117 tics, no drawing; every engine ends on the same last picture, FNV-1a
+3ac75f8d, 7156 frames):
+
+| run | fps |
+|---|---|
+| x86_64 native | 2,568 / 2,622 |
+| straight to wasm, in the guest (kwwasi) | 2,093 / 2,129 |
+| x86_64 pisco AOT, in the guest (kwwasi) | 1,127 / 1,153 (beside two emulated timedemos: 1,159) |
+| riscv64 / aarch64 qemu-user (host) | 614–776 / 681–700 |
+| aarch64 / riscv64 / x86_64 kwemu JIT, in the guest (Node) | 451 / 357 / 257 |
+| in the tab, all four at once (the emulated three share one guest CPU) | AOT 916, aarch64 122, riscv64 108, x86_64 96 |
+| in the tab, attract mode, all four at once | ~54–79 fps each (the game's own pace) |
 
 ## Licences
 
@@ -122,6 +164,9 @@ GPL-2.0-or-later); the WASI shim (js/) follows unkernel's js licence (MIT). Gues
 all open source and built from source or taken from Alpine packages: busybox (GPL-2.0, Alpine
 busybox-static 1.37.0-r32 for aarch64 from unkernel's base, and for x86_64 and riscv64 from Alpine's
 apks), CoreMark (Apache-2.0 with EEMBC's trademark terms: these runs are
-labelled "not reportable"), file 5.46 (BSD-2-Clause), musl (MIT, linked by zig cc). The page bundles
+labelled "not reportable"), file 5.46 (BSD-2-Clause), musl (MIT, linked by zig cc), doomgeneric
+(GPL-2.0, github.com/ozkl/doomgeneric e257a09, Chocolate Doom based; the kwfb backend and w_file_kw.c here
+are GPL-2.0-or-later), Freedoom 0.13.0 phase 1 (BSD-3-Clause; COPYING.txt ships in the guest at
+/usr/share/doc/doomgeneric/). No id Software data. The page bundles
 the unkernel SDK (MIT) and xterm.js (MIT). qemu-user (GPL-2.0, Debian) is only run on the host for the
 reference rows, never shipped.
