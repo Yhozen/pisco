@@ -1202,7 +1202,10 @@ IMP(d3d11, Context_End) {
   // a timestamp: the CPU's time at End, in nanoseconds (the disjoint query's frequency). Not the GPU's: WebGPU's
   // timestamps are optional and coarse, and an engine's GPU timers only need times that grow
   if (q->type == 2) q->t = (u64)host_now_us() * 1000;
-  q->done = x->batch;
+  // done with the batch that holds its End. A batch with no words is never sent (ctx_flush), so a query ended on
+  // one (a fence: an event query with nothing drawn since the last flush) waits for what was sent before it;
+  // otherwise GetData would answer S_FALSE for ever (ezEngine's fence did, polling it in a loop)
+  q->done = x->words.n ? x->batch : x->batch - 1;
 }
 IMP(d3d11, Context_GetData) { // (query, data, size, flags): D3D11_ASYNC_GETDATA_DONOTFLUSH is 1
   CTX; Query *q = (Query *)obj(ARG(1)); u64 d = ARG(2); u32 n = (u32)ARG(3);
