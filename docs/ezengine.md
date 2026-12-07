@@ -1314,7 +1314,7 @@ for threads ([above](#the-clock-and-threads-ez3)) two runs are the same: `start`
   `Shader program creation failed` for it once.
 - Testing Chambers' pictures against Wine's, level by level (EZ5's gate), with an oracle picture taken after the
   scene has loaded: llvmpipe cannot give one ([below](#wines-testing-chambers-ez5-ez6-the-oracle)).
-- Its sound (EZ6), and more frames a second (EZ7: the page's side, above).
+- More frames a second (EZ7: the page's side, above), and the scene played by hand.
 - After Escape the engine asserts as it exits: `Allocator 'GALDevice' leaked 4 allocation(s)`
   (`ezMemoryTracker::DeregisterAllocator`), on the host's clock and on the virtual one. Not looked into.
 
@@ -1369,6 +1369,41 @@ resource type 12` and `data type 6` (the structured-buffer modifier of `ld_struc
 `Backend can't handle opcode dcl_stream` once (the geometry shader ours refuses); `Ignoring MultisampleEnable`; line
 patterns not supported; four critical sections waited for more than 5 s (threads waiting for the one that draws).
 Nothing from FMOD, the sound driver or the HLSL compiler.
+
+## Testing Chambers' sound (EZ6)
+
+The session in Node on the virtual clock, with `SW_AUDIO_WAV`: the checkpoints at frames 3597 and 3846, as in
+Chrome, and 75.3 s of sound. Measured second by second with `tools/wav-levels.mjs`, as Wine's recordings were
+([above](#wines-testing-chambers-ez5-ez6-the-oracle)):
+
+| | Wine, two recordings | Ours |
+|---|---|---|
+| sound from | second 18 and 23 of the recording (Wine's start, then FMOD's) | second 0 |
+| a second's RMS | -33.3 to -21.1 dB; -37.8 to -21.2 dB | -27 to -21 dB (seconds 1 to 60) |
+| the ambience once steady | -25.9 dB (seconds 40 to 400); -25.0 dB (45 to 230) | -24.3 dB (seconds 1 to 60) |
+| peak, the ambience | -10.9 dB | -10.9 dB |
+| the two channels | the same | the same (apart by 0.028 at most) |
+| the shot | not heard: the click came while a frame took minutes | second 62: left -17.7 dB, right -22.4 dB, peak -4.1 dB |
+
+The ambience is a loop of about 19 s in ours; the same rise and fall shows in Wine's seconds, whose time is not the
+wall's. Wine's first 20 seconds are 3 to 5 dB lower (the loading screen, then the scene); ours starts at the
+scene's level. After the walk ours falls to -27 to -31 dB: the player has moved from the source. So FMOD on WASAPI
+on the mixer gives the engine's sound at Wine's level, and the shot Wine could not give. Not compared: the sound
+sample by sample (Wine's recording drops time, and the ambience has nothing to align by).
+
+Two faults on the way, neither in the sound:
+
+- **`SW_AUDIO_WAV` with threads.** The first recording was 75 s of silence. In Node each thread has the host's
+  functions of its own, and each kept its own count of what it had written and opened the file anew. On the
+  virtual clock the mixer runs on whichever thread moves the clock, so ezEngine's threads wrote over each other's
+  seconds. Now the file is made once and each thread adds where it ends (`web/run-node.mjs`). `tests/run.sh
+  wasapi` gives the samples it gave (one thread moves the clock there).
+- **Node on arm64.** Under Node 24.22 on the M1 (V8 13.6, arm64) Testing Chambers stops after `ezGALDevice::Init`,
+  on either clock: a loader thread walks a list that never ends, in `ezPreprocessor`'s destructor under
+  `ezShaderManager::ReloadPermutationVarConfig`, and the main thread waits for it. With `--liftoff-only` too. The
+  same image runs in Chrome on that Mac, in the same Node built for x64 on that Mac (Rosetta), and in Node 24.22 on
+  x64 Linux. So it is that build of the engine, and the recording was made with the x64 Node. Not looked into
+  further.
 
 ## With main's lifter (the merge)
 
@@ -1489,3 +1524,6 @@ The branch was merged with `main` after its speed work (pull requests 196 and 19
   ([above](#the-same-on-two-runs)).
 - **The merge with `main`** ([above](#with-mains-lifter-the-merge)): one fault of LF4 with `main`'s loops fixed;
   ezEngine's build takes 8 times longer with `main`'s lifter.
+- **EZ6** ([above](#testing-chambers-sound-ez6)): Testing Chambers' sound in Node on the virtual clock against
+  Wine's recordings: the ambience at -24.3 dB for Wine's -25.9 and -25.0, the same peak (-10.9 dB), the same on
+  both channels; the shot is heard in ours. `SW_AUDIO_WAV` now holds what several threads mix.

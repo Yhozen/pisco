@@ -217,7 +217,9 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   levels. Asteroids' `start` has Wine's 26 rocks within a pixel of Wine's places and its four ships. Between the
   read-back change and its fix (bytes the GPU wrote are held, not uploaded over:
   [ezengine.md](ezengine.md#testing-chambers-frames-a-second-ez7-first-part)) Asteroids drew no ship or rock and
-  Testing Chambers' room was dark. Not yet: its pictures against Wine's level by level, its sound
+  Testing Chambers' room was dark. Its sound (EZ6) is at Wine's level: the ambience -24.3 dB for Wine's
+  -25.9 and -25.0, the same peak, and the shot ([ezengine.md](ezengine.md#testing-chambers-sound-ez6)). Not yet: its
+  pictures against Wine's level by level
   ([ezengine.md](ezengine.md#testing-chambers-the-main-loop-and-its-first-pictures-ez4-ez5-first-part)). Wine on
   llvmpipe draws a frame of the scene every few minutes once it is up, and never a loaded one in 20 minutes; its
   sound is an ambience at -26 dB ([ezengine.md](ezengine.md#wines-testing-chambers-ez5-ez6-the-oracle)).
