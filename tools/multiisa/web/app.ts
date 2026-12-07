@@ -84,7 +84,7 @@ async function restore() {
 		return b;
 	})()]);
 	const rs = performance.now();
-	const snap = decodeSnapshot(snapBytes);
+	const snap = decodeSnapshot(snapBytes, { forRestore: true }); // chunks copied once, straight into the new machine
 	const rd = performance.now();
 	mark("decode snapshot", rd - rs);
 	const k = await createKernel({ kernel: mod, restore: snap, memoryMiB: MEM, vsock: true, display: DISPLAY, jit: JIT });

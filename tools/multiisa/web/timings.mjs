@@ -6,7 +6,7 @@
 // min / median / max per measure and writes every run to <out>.json.
 //   NODE_MODULES=dir node timings.mjs <base-url> <out-prefix> [runs=5] [--chrome PATH]
 import { createRequire } from "node:module";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const { chromium } = createRequire(path.resolve(process.env.NODE_MODULES ?? "node_modules") + "/")("playwright-core");
@@ -35,6 +35,7 @@ for (const [name, q] of modes) {
 	all.modes[name] = rows;
 }
 all.finished = new Date().toISOString();
+mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
 writeFileSync(out + ".json", JSON.stringify(all, null, 2));
 const stat = (xs) => {
 	const s = [...xs].sort((a, b) => a - b);
