@@ -11,10 +11,9 @@ export const Release = Schema.Struct({
 
 export type Release = typeof Release.Type;
 
-// By its version, not by GitHub's "latest": the repository's releases are also pictures and videos, and "latest" may be
-// one. The installer is told the version too, or it would ask for the latest itself.
-export const installLine = ({ version }: Release): string =>
-  `curl -fsSL https://github.com/Yhozen/pisco/releases/download/v${version}/install.sh | sh -s ${version}`;
+// GitHub's "latest": a person who copies the line next month gets that month's pisco, whichever release the page was
+// made with. A picture's or a video's release is never the latest (tools/changelog.mjs publishes them so).
+export const installLine = "curl -fsSL https://github.com/Yhozen/pisco/releases/latest/download/install.sh | sh";
 
 const numbers = (version: string): ReadonlyArray<number> => version.split(".").map(Number);
 

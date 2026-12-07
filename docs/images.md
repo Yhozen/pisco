@@ -47,7 +47,10 @@ checks one). What is `pisco`'s own:
 
 ### How hosts read an image
 
-[`web/image.mjs`](../web/image.mjs) parses the documents and the tars and stacks the file layers into a drive.
+[`web/image.mjs`](../web/image.mjs) parses the documents and the tars and stacks the file layers into a drive. A
+file keeps its layer's mtime (a zip's files have theirs, every other file 0); the hosts answer the runtime's
+`host_mtime` with it, and `rt/vfs.c` gives it to GetFileAttributesExW, FindFirstFile, GetFileInformationByHandle and
+`_stat64` (a file with none gets the fixed time it always had).
 `web/run-node.mjs <image>` reads the blobs from the folder (checking every digest); in the browser the page
 (`web/browser/main.js`, `?image=<url>`) fetches and checks the documents and the module, and the workers read the
 drive from `tools/serve.mjs`, which serves an image's drive below `<image>/c/`. The runtime's file system
@@ -174,6 +177,7 @@ pisco search                         # every app: the catalogue (https://pisco.r
 pisco install hello32                # made only from this repository's sources: the official image is pulled
 pisco install narbacular-drop        # given away by its publisher: shown, asked, fetched from DigiPen, checked, built here
 pisco install mohaa --input installer=~/Downloads/mohaaspdemo.zip   # your own file: checked by its sha256, built here
+pisco install daggerfall              # your own file, in your Steam library: found there, built here (pisco steam lists them)
 pisco install @ns/app                # a listed source's (sources.toml), or one you named: pisco source add @ns <git url>
 pisco open narbacular-drop           # in your browser (WebGPU): its picture, its sound, the keyboard and the mouse
 pisco run hello32                    # in Node, in the terminal: what it prints (no screen: a game runs unseen there)
@@ -203,6 +207,17 @@ toolchain, which `pisco` fetches the first time ([below](#the-toolchain)), and t
 keeps is in `~/.pisco` ([the store](#the-store)): removing that folder removes it all, the user's saves included.
 A new release is installed beside the old one (`kit/<version>`). Apps installed by the old one stay. Installing one
 again takes the new version's image, because an image and its host change together.
+
+**Games you have on Steam.** A recipe whose input a Steam app ships says which (`[input.steam]`,
+[spec/recipe.md](spec/recipe.md#steam)), and `pisco` looks for it in your Steam libraries before it asks you for a
+path: `pisco install daggerfall` finds Steam's `DF/DAGGER` folder by itself. `pisco steam` lists the libraries it
+found, and for each such app whether Steam has it, where, and whether it is the version the recipe was checked with.
+Steam does not install a Windows game on a Mac. There, a game you own can still be downloaded with Steam's console
+(`steam://open/console`, then the `download_depot` line `pisco steam` prints), and `pisco` finds it where the console
+put it. `pisco` only reads Steam's files: it never starts Steam, never reads your login, and fetches nothing from
+Steam. What it finds is checked as any input is, and the game is built on your computer; nothing of it is sent
+anywhere. `PISCO_STEAM` names Steam's folder when it is not in one of Steam's usual places.
+([research/steam.md](research/steam.md) has why it works this way, and what a publisher could add.)
 
 ### PISCO on this computer, for a page
 
@@ -444,7 +459,9 @@ manifest digest is the last line on stdout):
 2. **extraction** (read inside `pisco`, [Recipes](#recipes)): into `<cache>/extract/<sha256>-innosetup`, once per installer. `--compare <folder>`
    sets the extracted `{app}` against another installation (a Wine prefix's) and prints the differences. Each
    `cab` step is taken out of its cabinet once per cabinet and list of files, into
-   `<cache>/extract/<sha256>-innosetup-cab-<key>`. A zip goes to `<cache>/extract/<sha256>-zip`. With
+   `<cache>/extract/<sha256>-innosetup-cab-<key>`. A zip goes to `<cache>/extract/<sha256>-zip`, its files' times
+   in `.times` beside them (one `<seconds>\t<path>` a line): they become the `app` layer's mtimes
+   ([spec/image.md](spec/image.md#files)), and a zip's extraction made before pisco kept them is made again. With
    `--files-only` the build stops here: the app's files are checked against the recipe's lock, and nothing is
    compiled (no compiler is fetched). `copy` step's files are copied into the
    extraction, whose folder then ends in `-add-<key>`, the key being their names and sha256s;

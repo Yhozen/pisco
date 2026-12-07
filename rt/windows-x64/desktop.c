@@ -168,18 +168,21 @@ static const char *known_folder(u32 id) {
   default: return 0;
   }
 }
-// (folder id, flags, token, &path): the path in memory CoTaskMemFree gives back (rt/windows-x64/wasapi.c)
+// (folder id, flags, token, &path): the path in memory CoTaskMemFree gives back
 IMP(shell32, SHGetKnownFolderPath) {
   const char *f = known_folder(M32(ARG(0)));
   if (!f) { MP(ARG(3)) = 0; RET(0x80070002u); return; }   // HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)
   MP(ARG(3)) = (uptr)rt_widen_guest(f); RET(0);
 }
+IMP(ole32, CoTaskMemFree) { free((void *)GP(ARG(0))); }
+IMP(ole32, CoTaskMemAlloc) { RET((uptr)malloc(ARG(0) ? ARG(0) : 1)); }
 // (GUID *): version 4, from the runtime's random numbers
 IMP(ole32, CoCreateGuid) {
   u64 g = ARG(0); for (int i = 0; i < 16; i++) M8(g + i) = (u8)rand();
   M8(g + 7) = (M8(g + 7) & 0x0F) | 0x40; M8(g + 8) = (M8(g + 8) & 0x3F) | 0x80;
   RET(0);
 }
+IMP(ole32, PropVariantClear) { if (ARG(0)) memset((void *)GP(ARG(0)), 0, 16 + PTR_SIZE); RET(0); }
 // (text, &CLSID): "{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}" read; no text is CLSID_NULL. Anything else would be a
 // ProgID, which the registry here does not list: CO_E_CLASSSTRING, as Windows answers for one it does not know
 IMP(ole32, CLSIDFromString) {

@@ -8,13 +8,18 @@ static u8 *ring_data;
 static pthread_mutex_t ring_lock = PTHREAD_MUTEX_INITIALIZER;
 #define ring rt_gpu_ring
 void rt_gpu_open(void) {
-  if (ring) return;
-  u32 *r = aligned_alloc(64, GPU_H_WORDS * 4 + GPU_RING_BYTES);
-  memset(r, 0, GPU_H_WORDS * 4);
-  r[GPU_H_SIZE] = GPU_RING_BYTES;
-  ring_data = (u8 *)(r + GPU_H_WORDS);
-  ring = r;
-  host_gpu_open((uptr)r);
+  if (__atomic_load_n(&ring, __ATOMIC_ACQUIRE)) return;
+  pthread_mutex_lock(&ring_lock);   // (two threads may each bring their first record at once: one ring)
+  if (!ring) {
+    u32 *r = aligned_alloc(64, GPU_H_WORDS * 4 + GPU_RING_BYTES + GPU_RING_TAIL);
+    if (!r) rt_fatal("gpu: no memory for the ring (%u bytes)", GPU_H_WORDS * 4 + GPU_RING_BYTES + GPU_RING_TAIL);
+    memset(r, 0, GPU_H_WORDS * 4);
+    r[GPU_H_SIZE] = GPU_RING_BYTES;
+    ring_data = (u8 *)(r + GPU_H_WORDS);
+    __atomic_store_n(&ring, r, __ATOMIC_RELEASE);
+    host_gpu_open((uptr)r);
+  }
+  pthread_mutex_unlock(&ring_lock);
 }
 static u32 rec_pos;
 // room for a record of `payload` bytes; the caller fills it and calls rt_gpu_rec_end. Holds ring_lock.
