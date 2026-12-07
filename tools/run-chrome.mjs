@@ -17,7 +17,7 @@
 //   SCREENSHOT=<out.png> the page as it is when the app ends (an app that prints: its text, in the page's colours);
 //   TYPE=<text> typed into the page as key presses after TYPE_AT seconds (default 5), a newline as Enter (a machine's
 //   console, rt/microvm-x64); TAPS=<s>:<x>,<y>;... clicks at those times, at those points of the app's screen (its
-//   own pixels; an Android app takes a click as a touch)
+//   own pixels; an Android app takes a click as a touch); PRESS=<s>:<key>;... keys pressed at those times, by name
 //   SHOTS_AT=<s>,<s>... screenshots of the page at those times (SHOTS=<path prefix>: <prefix>-<s>.png);
 //   INPUT=<json> real input for the page, [[s, method, params], ...]: DevTools protocol commands (Input.dispatchKeyEvent,
 //   Input.dispatchMouseEvent, Runtime.evaluate, Page.captureScreenshot: <SHOTS>-input-<s>.png, ...) sent that many seconds after the first console line that matches
@@ -146,6 +146,11 @@ ws.onopen = () => {
       const [cx, cy] = JSON.parse(r.result.result.value);
       for (const type of ['mousePressed', 'mouseReleased']) await ask('Input.dispatchMouseEvent', { type, x: cx, y: cy, button: 'left', clickCount: 1 });
     }, +t * 1000);
+  }
+  // PRESS=<s>:<key>;...: a key pressed at that time, by its name (Escape: an Android app's Back)
+  for (const p of (process.env.PRESS || '').split(';').filter(Boolean)) {
+    const [t, key] = p.split(':');
+    setTimeout(() => { send('Input.dispatchKeyEvent', { type: 'keyDown', key }); send('Input.dispatchKeyEvent', { type: 'keyUp', key }); }, +t * 1000);
   }
   if (process.env.TYPE) setTimeout(() => { for (const ch of process.env.TYPE.replace(/\\n/g, '\n')) {
     const key = ch === '\n' ? 'Enter' : ch, text = ch === '\n' ? '\r' : ch;
