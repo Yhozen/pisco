@@ -7,7 +7,7 @@ measured:
   node: 24.22.2 (V8 13.6)
   stockfish: Stockfish 19, stockfish-windows-x86-64-universal.exe; under PISCO it takes its x86-64-sse41-popcnt build
   wine: 11.22 (tools/oracle-wine), for the native runs of the same Windows programs
-status: measured on one x86 machine; the comparison with DAISY needs a run on the M1 (commands at the end)
+status: measured on one x86 machine. The run on the M1, and what changed after this page (its valves were replaced), are in docs/speed.md
 ---
 
 # PISCO against DAISY: speed, and what DAISY's design teaches
@@ -55,7 +55,7 @@ three apply to lifted C compiled to wasm.
 |---|---|---|
 | Lazy flags: `cmp`/`sub`/`add`/`test`/`and`/`or`/`xor`/`inc`/`dec` keep their operands in locals, and a following `jcc`/`setcc`/`cmovcc` compares those (`Lazy` in the lifter) | `crates/lifter` | part of the rows below |
 | Guest memory addressed from `rt_gm_base`, an undefined weak symbol (0 in the module), in lifted code only: clang then knows a guest access never touches the `Cpu` the registers live in, and keeps registers in wasm locals across loads and stores | `rt/cpu.h` | part of the rows below |
-| Valves: a loop that runs about a million times calls its function again, so the next call runs V8's optimized code (V8 has no on-stack replacement for wasm). The call is followed by an empty `asm` statement: without it LLVM turned the call back into a jump and the valve never worked | `crates/lifter` | bench64n 0.83 s to 0.70 s on its own |
+| Valves (replaced since by a count on fewer loops that carries the flags, [speed.md](../speed.md#the-two-pull-requests-side-by-side)): a loop that runs about a million times calls its function again, so the next call runs V8's optimized code (V8 has no on-stack replacement for wasm). The call is followed by an empty `asm` statement: without it LLVM turned the call back into a jump and the valve never worked | `crates/lifter` | bench64n 0.83 s to 0.70 s on its own |
 | `pmaddubsw` from the even and odd bytes by masks and shifts (eight instructions), not four extends, two multiplies and two shuffles (no relaxed SIMD: WebKit has none) | `rt/cpu.h` | Stockfish's NNUE |
 | `qsort`: an introsort that calls the lifted comparison directly (`rt_lifted_at`), not through `rt_call` | `rt/msvcrt.c` | bench64 |
 | The app's exit reaches the main thread through a flag in shared memory (`Atomics.waitAsync`), not a `BroadcastChannel`; Node took about 50 ms more to end a process whose blocked worker had one open | `web/run-node.mjs` | con64 0.157 s to 0.088 s |
@@ -112,6 +112,10 @@ Where the time goes now:
   `c` and the guest stack, where the native code has about 6.
 
 ## 5. Where PISCO stands against DAISY
+
+Measured on the M1 since ([speed.md](../speed.md)): this pull request's Stockfish did 370,720 nodes a second there,
+DAISY's x86-64 output 626,986; bench64 1.245 s against 1.018 s; bench64n 1.045 s against 0.625 s. The estimates
+below are what was written before that run.
 
 Not measured on the M1 yet. If the sandbox-to-M1 ratio of PISCO's base runs holds (Stockfish about 150,000 here
 and 194,602 there; bench64 about 1.29 s and 1.513 s; bench64n about 1.02 s and 1.244 s), PISCO now would be near:

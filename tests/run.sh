@@ -9,6 +9,13 @@
 #            layer shared by two apps, and removed without what the other uses
 #   node     tests/regress.sh: every app in Node (XCL's app and Stockfish too when their files are there)
 #   bench    the benchmark app's checksums against the same work built natively
+#   loops    fixtures/loops, as a 64-bit and a 32-bit program: what the speed work must keep right (docs/speed.md).
+#            A carry and a direction flag kept across a loop that enters its function again, with and without a
+#            call inside the loop, loops in a loop with a call, a loop through a switch, qsort with the program's
+#            comparison, calls through pointers, comparisons of each width, the high half of a product, SSE's
+#            multiply-adds and register copies: each line must be what the same source prints built for this
+#            machine (fixtures/loops/expected.txt), the lifted C must hold a loop that keeps its flags, and the
+#            lifter must say a loop with a call inside counts its rounds
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again)
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
@@ -185,7 +192,7 @@
 #            fixtures/memory64 built as wasm64 (tools/build-app.sh WIDTH=wasm64), in Node, at 3.9 to 12 GiB touched
 #            sparsely: what it prints must be what it prints under Wine (fixtures/memory64/expected.txt). Skipped
 #            without the wasm64 C library (tools/setup-toolchain.sh wasm64). Not a default step
-# Default: build layout spec store node bench win32 win64 wasapi dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
+# Default: build layout spec store node bench loops win32 win64 wasapi dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
@@ -470,6 +477,20 @@ bench() {
   got=$(node web/run-node.mjs out/bench/app.wasm fixtures/bench/$R/bench.exe 2>&1 | grep -o 'checksum [0-9a-f]*')
   [ -n "$want" ] && [ "$want" = "$got" ] && echo "$(wc -l <<<"$want") checksums equal the native build's" || { echo "checksums differ from the native build's"; return 1; }
 }
+loops() {
+  local d=out/loops ok=0 w
+  fixtures/loops/build.sh $d > /dev/null 2> $d.build.log || { echo "does not compile ($d.build.log)"; return 1; }
+  for w in 64 32; do
+    local exe=$d/loops${w/64/}.exe other=x86; [ $w = 32 ] && other=x64
+    tools/build-app.sh $exe $d/wasm$w > $d/wasm$w.build.log 2>&1 || { echo "$w-bit: build failed ($d/wasm$w.build.log)"; return 1; }
+    grep -q 'AGAIN_F(' $d/wasm$w/app*.c || { echo "$w-bit: no loop of the lifted C keeps its flags as it enters its function again"; ok=1; }
+    grep -Eq '; [1-9][0-9]* of them have a call inside' $d/wasm$w.build.log || { echo "$w-bit: no loop with a call inside counts its rounds"; ok=1; }
+    SW_STRICT=1 timeout 300 node web/run-node.mjs $d/wasm$w/app.wasm $exe > $d/got$w.txt 2>&1
+    if grep -v "^$other:" fixtures/loops/expected.txt | cmp -s - $d/got$w.txt; then echo "$w-bit: $(wc -l < $d/got$w.txt) lines equal the native build's"
+    else echo "$w-bit: differs from the native build (< ours, > native):"; grep -v "^$other:" fixtures/loops/expected.txt | diff $d/got$w.txt - | head -12; ok=1; fi
+  done
+  return $ok
+}
 chrome() {
   local n exe out pass bad ok=0
   for n in hello threads cxx; do
@@ -597,13 +618,14 @@ WINSDK=${WINSDK:-$HOME/winsdk}
 SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.zip}
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
-for s in ${*:-build layout spec store node bench win32 win64 wasapi dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi changelog}; do case $s in
+for s in ${*:-build layout spec store node bench loops win32 win64 wasapi dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi changelog}; do case $s in
   build)  step build build ;;
   layout) step layout tests/layout.sh ;;
   spec) step spec tests/spec.sh ;;
   store) step store tests/store.sh ;;
   node)   LINES_SHOWN=8 step node tests/regress.sh ;;
   bench)  step bench bench ;;
+  loops)  LINES_SHOWN=2 step loops loops ;;
   win32)  LINES_SHOWN=4 step win32 win32 ;;
   win64)  step win64 win64 ;;
   dos)    step dos bash tests/dos.sh ;;
