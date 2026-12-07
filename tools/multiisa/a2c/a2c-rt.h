@@ -54,3 +54,8 @@ static inline u64 VD(int r) { u64 v; memcpy(&v, VR[r], 8); return v; }
 static inline void SETV64(int r, u64 v) { memset(VR[r], 0, 16); memcpy(VR[r], &v, 8); }
 static inline void SETV32(int r, u32 v) { memset(VR[r], 0, 16); memcpy(VR[r], &v, 4); }
 static inline u64 FCVTZU32(double d) { if (d != d || d <= 0) return 0; if (d >= 4294967295.0) return 0xffffffffu; return (u32)d; }
+static inline u64 VGET(int r, int es, int i) { u64 v = 0; memcpy(&v, VR[r] + i * es, es); return v; }
+static inline i64 VGETS(int r, int es, int i) { u64 v = VGET(r, es, i); int s = 64 - 8 * es; return (i64)(v << s) >> s; }
+static inline float FS(int r) { float f; memcpy(&f, VR[r], 4); return f; }
+static inline void SETS(int r, float f) { u32 b; memcpy(&b, &f, 4); SETV32(r, b); }
+static inline u32 FCVTZS32(double d) { if (d != d) return 0; if (d >= 2147483647.0) return 0x7fffffff; if (d <= -2147483648.0) return 0x80000000u; return (u32)(i32)d; }

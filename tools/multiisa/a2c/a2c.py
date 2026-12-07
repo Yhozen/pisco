@@ -76,13 +76,26 @@ def main():
             if va <= a and a + n <= va + len(b): return int.from_bytes(b[a - va:a - va + n], 'little', signed=signed)
         return None
     # ---- targets ----
-    labels = set(); disp = {e.entry}
+    labels = set(); disp = {e.entry}; funcs = {e.entry}
     def adrp_target(ins):
         w = struct.unpack('<I', bytes(ins.bytes))[0]
         imm = sx(((w >> 5) & 0x7ffff) << 2 | ((w >> 29) & 3), 21) << 12
         return ((ins.address & ~0xfff) + imm) & (2**64 - 1)
     pages = {}
     order = sorted(code)
+    def const_before(i, r, depth=0):
+        # the value of register r before order[i], when an adrp (+ add #imm) in the last 400 instructions set it
+        add = 0
+        for k in range(i - 1, max(0, i - 400), -1):
+            c2 = code.get(order[k])
+            if c2 is None or not c2.operands or c2.operands[0].type != A.ARM64_OP_REG: continue
+            if c2.reg_name(c2.operands[0].reg) != r or c2.mnemonic in ('str', 'strb', 'strh', 'stp', 'stur', 'cmp', 'cmn', 'tst', 'cbz', 'cbnz', 'tbz', 'tbnz', 'blr', 'br', 'ret'): continue
+            if c2.mnemonic == 'adrp': return (adrp_target(c2) + add) & (2**64 - 1)
+            if c2.mnemonic == 'adr': return c2.operands[1].imm + add
+            if c2.mnemonic == 'add' and len(c2.operands) == 3 and c2.operands[2].type == A.ARM64_OP_IMM and c2.reg_name(c2.operands[1].reg) == r:
+                add += c2.operands[2].imm << (c2.operands[2].shift.value if c2.operands[2].shift.type else 0); continue
+            return None
+        return None
     for i, a in enumerate(order):
         ins = code[a]
         if ins is None: continue
@@ -94,7 +107,7 @@ def main():
             if incode(t): disp.add(t)
         if m in ('b', 'bl') or m.startswith('b.') or m in ('cbz', 'cbnz', 'tbz', 'tbnz'):
             t = ops[-1].imm; labels.add(t)
-            if m == 'bl': disp.add(t)
+            if m == 'bl': disp.add(t); funcs.add(t)
         if m in ('bl', 'blr'): labels.add(a + 4)
         if m == 'br':
             # a jump table: adr T / adr B / ldr{b,h,sw} [T, I...] / add B, B, E{, lsl #2} / br B
@@ -108,6 +121,7 @@ def main():
             reg = ins.reg_name(ops[0].reg)
             if ld and reg in adrs:
                 l2 = ld[-1]; tb = adrs.get(l2.reg_name(l2.operands[1].mem.base)); base = adrs[reg]
+                if tb is None: tb = const_before(i, l2.reg_name(l2.operands[1].mem.base))
                 sz = {'ldrb': 1, 'ldrh': 2, 'ldrsw': 4}[l2.mnemonic]; scale = 1 if l2.mnemonic == 'ldrsw' else 4
                 if tb is not None:
                     for k in range(bound or 256):
@@ -124,51 +138,64 @@ def main():
         if fl & 1: continue
         for off in range(0, len(b) - 7, 8):
             v = struct.unpack_from('<Q', b, off)[0]
-            if incode(v): disp.add(v)
+            if incode(v): disp.add(v); funcs.add(v)
     labels |= disp
+    # Chunks: one C function per range that starts at a function (call target, code address in data, entry),
+    # so clang compiles many small functions instead of one huge one. Inside a chunk, branches are gotos;
+    # a branch out of it returns the target address to a_run's loop, which finds the chunk that holds it.
+    starts = sorted(f for f in funcs if incode(f))
+    cur = [0, 0]
+    chunk_of = lambda t: starts[max(0, __import__('bisect').bisect_right(starts, t) - 1)]
     out = []
     W = out.append
-    def lab(t): return f'goto L{t:x};' if t in labels else f'{{pc=0x{t:x}ULL;goto dispatch;}}'
+    def lab(t):
+        if cur[0] <= t < cur[1] and t in labels: return f'goto L{t:x};'
+        return f'return 0x{t:x}ULL;'
     unsup = {}
-    def opv(ins, o, w):
-        T = 'u64' if w == 64 else 'u32'; S = 'i64' if w == 64 else 'i32'
-        if o.type == A.ARM64_OP_IMM:
-            v = o.imm << (o.shift.value if o.shift.type == A.ARM64_SFT_LSL else 0)
-            return f'(({T})0x{v & ((1 << w) - 1):x}ULL)'
-        n = ins.reg_name(o.reg); v = R(n)
-        if o.ext:
-            ext = {A.ARM64_EXT_UXTB: 'u8', A.ARM64_EXT_UXTH: 'u16', A.ARM64_EXT_UXTW: 'u32', A.ARM64_EXT_UXTX: 'u64',
-                   A.ARM64_EXT_SXTB: 'i8', A.ARM64_EXT_SXTH: 'i16', A.ARM64_EXT_SXTW: 'i32', A.ARM64_EXT_SXTX: 'i64'}[o.ext]
-            v = f'(({T})({S})({ext})({v}))' if ext[0] == 'i' else f'(({T})({ext})({v}))'
-            if o.shift.type: v = f'(({T})({v}<<{o.shift.value}))'
-            return v
-        v = f'(({T}){v})'
-        if o.shift.type:
-            s = o.shift.value
-            v = {A.ARM64_SFT_LSL: f'(({T})({v}<<{s}))', A.ARM64_SFT_LSR: f'(({T})({v}>>{s}))', A.ARM64_SFT_ASR: f'(({T})(({S}){v}>>{s}))',
-                 A.ARM64_SFT_ROR: f'ROR{w}({v},{s})'}[o.shift.type]
-        return v
-    def ea(ins, o):
-        m = o.mem; base = R(ins.reg_name(m.base))
-        if m.index:
-            n = ins.reg_name(m.index); v = R(n)
-            if o.ext:
-                ext = {A.ARM64_EXT_UXTW: 'u32', A.ARM64_EXT_SXTW: 'i32', A.ARM64_EXT_UXTX: 'u64', A.ARM64_EXT_SXTX: 'i64'}[o.ext]
-                v = f'((u64)(i64)({ext})({v}))' if ext[0] == 'i' else f'((u64)({ext})({v}))'
-            s = o.shift.value if o.shift.type else 0
-            return f'({base}+({v}<<{s}))'
-        return f'({base}+(u64){m.disp}LL)'
+    # every label reached from another chunk (or through a switch) is an entry of its own chunk
+    entries = set(disp)
     for a in order:
         ins = code[a]
-        if a in labels: W(f'L{a:x}:')
-        if ins is None: W(f'trap(0x{a:x}ULL,"undecoded");'); continue
-        m = ins.mnemonic; ops = ins.operands; nx = a + 4
-        try:
-            body = one(ins, m, ops, a, nx, opv, ea, lab, adrp_target)
-        except (Unsupported, KeyError, IndexError, AttributeError, ValueError, TypeError) as ex:
-            unsup[m] = unsup.get(m, 0) + 1
-            body = f'trap(0x{a:x}ULL,"not translated: {m} {ins.op_str}");'
-        W(f'/*{a:x} {m} {ins.op_str}*/ ' + body)
+        if ins is None: continue
+        m = ins.mnemonic
+        if m in ('b', 'cbz', 'cbnz', 'tbz', 'tbnz') or m.startswith('b.'):
+            t = ins.operands[-1].imm
+            if chunk_of(t) != chunk_of(a): entries.add(t)
+        if m in ('bl', 'blr'): entries.add(a + 4)
+    labels |= entries
+    bounds = starts + [hi]
+    chunks = []
+    for k, st in enumerate(starts):
+        en = bounds[k + 1]; cur[0], cur[1] = st, en
+        out.clear()
+        W(f'u64 c_{st:x}(u64 pc) {{')
+        W(f'if(pc==0x{st:x}ULL)goto L{st:x};')
+        W('dispatch: switch(pc){' + ''.join(f'case 0x{t:x}ULL:goto L{t:x};' for t in sorted(entries) if st <= t < en and t != st) + '}')
+        W(f'if(pc>=0x{st:x}ULL&&pc<0x{en:x}ULL)trap(pc,"no translated code at this address");')
+        W('return pc;')
+        nins = 0
+        for a in range(st, en, 4):
+            ins = code.get(a)
+            if a in labels or a == st: W(f'L{a:x}:')
+            if ins is None: W(f'trap(0x{a:x}ULL,"undecoded");'); continue
+            m = ins.mnemonic; ops = ins.operands; nx = a + 4; nins += 1
+            try:
+                if m == 'bl':
+                    t = ops[0].imm
+                    body = f'X[30]=0x{nx:x}ULL;{{u64 r_=a_finish(c_{chunk_of(t):x}(0x{t:x}ULL));if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}'
+                elif m == 'blr':
+                    body = f'{{u64 t_={R(ins.reg_name(ops[0].reg))};X[30]=0x{nx:x}ULL;u64 r_=a_finish(a_chunk(t_)(t_));if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}'
+                elif m == 'ret':
+                    body = f'A_RET=1;return {R(ins.reg_name(ops[0].reg)) if ops else "X[30]"};'
+                else:
+                    body = one(ins, m, ops, a, nx, opv, ea, lab, adrp_target)
+            except (Unsupported, KeyError, IndexError, AttributeError, ValueError, TypeError) as ex:
+                unsup[m] = unsup.get(m, 0) + 1
+                body = f'trap(0x{a:x}ULL,"not translated: {m} {ins.op_str}");'
+            W(f'/*{a:x} {m} {ins.op_str}*/ ' + body)
+        W(f'return 0x{en:x}ULL;')
+        W('}')
+        chunks.append((st, nins, '\n'.join(out)))
     hdr = ['#include "a2c-rt.h"']
     for i, (va, b, ms, fl) in enumerate(e.loads):
         hdr.append(f'static const unsigned char seg{i}[] = {{' + ','.join(str(x) for x in b) + '};')
@@ -178,12 +205,56 @@ def main():
     # AT_PHDR: the program headers as loaded (in the first segment, at its file offset)
     first = min(e.loads, key=lambda s: s[0])
     hdr.append(f'const u64 a_entry = 0x{e.entry:x}ULL, a_phdr = 0x{first[0] + e.phoff:x}ULL; const int a_phnum = {e.phnum}, a_phent = {e.phentsize};')
-    fn = ['u64 a_run(u64 pc) {', 'goto dispatch;'] + out + ['trap(0,"fell off the end");', 'dispatch:', 'switch(pc){']
-    fn += [f'case 0x{t:x}ULL: goto L{t:x};' for t in sorted(disp) if t in labels]
-    fn += ['}', 'trap(pc,"no translated code at this address");', '}']
     os.makedirs(dst, exist_ok=True)
-    open(f'{dst}/prog.c', 'w').write('\n'.join(hdr + fn) + '\n')
-    print(f'a2c: {len(code)} instructions, {len(labels)} labels, {len(disp)} dispatch targets, not translated: {unsup or "none"}', file=sys.stderr)
+    decl = ''.join(f'u64 c_{st:x}(u64);\n' for st in starts)
+    open(f'{dst}/prog.h', 'w').write('#include "a2c-rt.h"\n' + decl + 'typedef u64 (*a_fn)(u64);\nextern int A_RET;\na_fn a_chunk(u64 pc);\n'
+        'static inline u64 a_finish(u64 r) { while (!A_RET) r = a_chunk(r)(r); A_RET = 0; return r; }\n')
+    main_c = ['#include "prog.h"'] + hdr[1:]
+    main_c.append('static const u64 a_starts[] = {' + ','.join(f'0x{st:x}ULL' for st in starts) + '};')
+    main_c.append('static const a_fn a_fns[] = {' + ','.join(f'c_{st:x}' for st in starts) + '};')
+    main_c.append(f'static u64 c_none(u64 pc) {{ trap(pc, "no translated code at this address"); }}')
+    main_c.append(f'a_fn a_chunk(u64 pc) {{ int lo = 0; if (pc < 0x{starts[0]:x}ULL || pc >= 0x{hi:x}ULL) return c_none; int n = {len(starts)}; while (n - lo > 1) {{ int m = (lo + n) / 2; if (a_starts[m] <= pc) lo = m; else n = m; }} return a_fns[lo]; }}')
+    main_c.append('u64 a_run(u64 pc) { u64 r = a_finish(a_chunk(pc)(pc)); return r; }')
+    open(f'{dst}/prog.c', 'w').write('\n'.join(main_c) + '\n')
+    nfiles = max(1, min(32, sum(c[1] for c in chunks) // 2500))
+    per = sum(c[1] for c in chunks) / nfiles + 1
+    files, acc, part = [], 0, []
+    for c in chunks:
+        part.append(c[2]); acc += c[1]
+        if acc >= per: files.append(part); part, acc = [], 0
+    if part: files.append(part)
+    for k, f in enumerate(files):
+        open(f'{dst}/chunk{k}.c', 'w').write('#include "prog.h"\n' + '\n'.join(f) + '\n')
+    print(f'a2c: {len(code)} instructions, {len(starts)} functions in {len(files)} files, {len(labels)} labels, {len(disp)} dispatch targets, not translated: {unsup or "none"}', file=sys.stderr)
+
+def opv(ins, o, w):
+    T = 'u64' if w == 64 else 'u32'; S = 'i64' if w == 64 else 'i32'
+    if o.type == A.ARM64_OP_IMM:
+        v = o.imm << (o.shift.value if o.shift.type == A.ARM64_SFT_LSL else 0)
+        return f'(({T})0x{v & ((1 << w) - 1):x}ULL)'
+    n = ins.reg_name(o.reg); v = R(n)
+    if o.ext:
+        ext = {A.ARM64_EXT_UXTB: 'u8', A.ARM64_EXT_UXTH: 'u16', A.ARM64_EXT_UXTW: 'u32', A.ARM64_EXT_UXTX: 'u64',
+               A.ARM64_EXT_SXTB: 'i8', A.ARM64_EXT_SXTH: 'i16', A.ARM64_EXT_SXTW: 'i32', A.ARM64_EXT_SXTX: 'i64'}[o.ext]
+        v = f'(({T})({S})({ext})({v}))' if ext[0] == 'i' else f'(({T})({ext})({v}))'
+        if o.shift.type: v = f'(({T})({v}<<{o.shift.value}))'
+        return v
+    v = f'(({T}){v})'
+    if o.shift.type:
+        s = o.shift.value
+        v = {A.ARM64_SFT_LSL: f'(({T})({v}<<{s}))', A.ARM64_SFT_LSR: f'(({T})({v}>>{s}))', A.ARM64_SFT_ASR: f'(({T})(({S}){v}>>{s}))',
+             A.ARM64_SFT_ROR: f'ROR{w}({v},{s})'}[o.shift.type]
+    return v
+def ea(ins, o):
+    m = o.mem; base = R(ins.reg_name(m.base))
+    if m.index:
+        n = ins.reg_name(m.index); v = R(n)
+        if o.ext:
+            ext = {A.ARM64_EXT_UXTW: 'u32', A.ARM64_EXT_SXTW: 'i32', A.ARM64_EXT_UXTX: 'u64', A.ARM64_EXT_SXTX: 'i64'}[o.ext]
+            v = f'((u64)(i64)({ext})({v}))' if ext[0] == 'i' else f'((u64)({ext})({v}))'
+        s = o.shift.value if o.shift.type else 0
+        return f'({base}+({v}<<{s}))'
+    return f'({base}+(u64){m.disp}LL)'
 
 def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
     rn = lambda k: ins.reg_name(ops[k].reg)
@@ -197,6 +268,9 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
     if m == 'mov':
         if vec(0) and vec(1) and ops[0].vector_index == -1:
             return f'memcpy(VR[{vreg(rn(0))}],VR[{vreg(rn(1))}],16);' if VAS[ops[0].vas][1] == 16 else f'{{u64 t_;memcpy(&t_,VR[{vreg(rn(1))}],8);SETV64({vreg(rn(0))},t_);}}'
+        if vec(0) and vec(1):  # ins element from element
+            es = VAS[ops[0].vas][0]
+            return f'{{u64 t_=VGET({vreg(rn(1))},{es},{ops[1].vector_index});memcpy(VR[{vreg(rn(0))}]+{es * ops[0].vector_index},&t_,{es});}}'
         if vec(1):  # umov
             es = VAS[ops[1].vas][0]; t = {1: 'u8', 2: 'u16', 4: 'u32', 8: 'u64'}[es]
             return f'{{{t} t_;memcpy(&t_,VR[{vreg(rn(1))}]+{es * ops[1].vector_index},{es});{SETR(rn(0), "t_")}}}'
@@ -223,8 +297,15 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
         if m in ('adcs', 'sbcs'): return SETR(rn(0), f'ADDC{sfx}({V(1)},({T}){b},C)')
         return SETR(rn(0), f'({T})({V(1)}+({T}){b}+C)')
     if m == 'ngc': return SETR(rn(0), f'({T})(~{V(1)}+C)')
-    if m in ('neg', 'negs'):
+    if m in ('neg', 'negs') and not vec(0):
         return SETR(rn(0), f'SUBS{sfx}(0,{V(1)})' if m == 'negs' else f'({T})(0-{V(1)})')
+    if m in ('mvn', 'not') and vec(0):
+        n = VAS[ops[0].vas][1]
+        return f'{{u8 r_[16]={{0}};for(int i=0;i<{n};i++)r_[i]=~VR[{vreg(rn(1))}][i];memcpy(VR[{vreg(rn(0))}],r_,16);}}'
+    if m in ('neg', 'abs') and vec(0):
+        es, n = VAS[ops[0].vas]
+        e = f'0-VGET({vreg(rn(1))},{es},i)' if m == 'neg' else f'(u64)(VGETS({vreg(rn(1))},{es},i)<0?-VGETS({vreg(rn(1))},{es},i):VGETS({vreg(rn(1))},{es},i))'
+        return vgen(vreg(rn(0)), n // es, es, e)
     if m == 'mvn': return SETR(rn(0), f'({T})~{V(1)}')
     if m in ('and', 'orr', 'eor', 'bic', 'orn', 'ands', 'tst') and not vec(0):
         if m == 'tst': return f'(void)LOG{sfx}({V(0)}&{V(1)});'
@@ -232,7 +313,7 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
         e = {'and': f'{V(1)}&{b}', 'ands': f'{V(1)}&{b}', 'orr': f'{V(1)}|{b}', 'eor': f'{V(1)}^{b}', 'bic': f'{V(1)}&~{b}', 'orn': f'{V(1)}|~{b}'}[m]
         if m == 'ands': return SETR(rn(0), f'LOG{sfx}({e})')
         return SETR(rn(0), f'({T})({e})')
-    if m == 'orr' and vec(0):
+    if m == 'orr' and vec(0) and len(ops) == 3 and vec(2):
         n = VAS[ops[0].vas][1]
         return f'{{u8 r_[16]={{0}};for(int i=0;i<{n};i++)r_[i]=VR[{vreg(rn(1))}][i]|VR[{vreg(rn(2))}][i];memcpy(VR[{vreg(rn(0))}],r_,16);}}'
     if m in ('lsl', 'lsr', 'asr', 'ror'):
@@ -306,7 +387,7 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
         raise Unsupported(m)
     # ---- memory ----
     if m in ('ldr', 'ldrb', 'ldrh', 'ldrsb', 'ldrsh', 'ldrsw', 'ldur', 'ldurb', 'ldurh', 'ldursb', 'ldursh', 'ldursw',
-             'str', 'strb', 'strh', 'stur', 'sturb', 'sturh', 'ldp', 'stp', 'ldaxr', 'ldxr', 'ldaxrb', 'ldxrb', 'ldar', 'ldarb',
+             'str', 'strb', 'strh', 'stur', 'sturb', 'sturh', 'ldp', 'stp', 'ldpsw', 'ldaxr', 'ldxr', 'ldaxrb', 'ldxrb', 'ldar', 'ldarb',
              'stlr', 'stlrb', 'stlxr', 'stxr', 'stxrb', 'stlxrb'):
         status = None
         if m in ('stlxr', 'stxr', 'stxrb', 'stlxrb'):
@@ -314,7 +395,7 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
             m = {'stlxr': 'str', 'stxr': 'str', 'stxrb': 'strb', 'stlxrb': 'strb'}[m]
         m = {'ldaxr': 'ldr', 'ldxr': 'ldr', 'ldaxrb': 'ldrb', 'ldxrb': 'ldrb', 'ldar': 'ldr', 'ldarb': 'ldrb', 'stlr': 'str', 'stlrb': 'strb'}.get(m, m)
         m = m.replace('ldur', 'ldr').replace('stur', 'str')
-        pair = m in ('ldp', 'stp')
+        pair = m in ('ldp', 'stp', 'ldpsw')
         regs = [ins.reg_name(o.reg) for o in ops if o.type == A.ARM64_OP_REG]
         mem = next(o for o in ops if o.type == A.ARM64_OP_MEM)
         post = [o for o in ops if o.type == A.ARM64_OP_IMM]
@@ -326,13 +407,13 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
             elif m in ('ldrh', 'strh'): sz = 2
             elif m in ('ldrsb',): sz = 1
             elif m in ('ldrsh',): sz = 2
-            elif m == 'ldrsw': sz = 4
+            elif m in ('ldrsw', 'ldpsw'): sz = 4
             else: sz = {'x': 8, 'w': 4, 'q': 16, 'd': 8, 's': 4, 'h': 2, 'b': 1}.get(k, 8) if r not in ('fp', 'lr', 'xzr', 'wzr') else (8 if r != 'wzr' else 4)
             addr = f'a_+{off}' if off else 'a_'
             if m.startswith('ld'):
                 if k in 'qdshb' and r[1:].isdigit():
                     s += f'memset(VR[{vreg(r)}],0,16);memcpy(VR[{vreg(r)}],G+(u32)({addr}),{sz});'
-                elif m in ('ldrsb', 'ldrsh', 'ldrsw'):
+                elif m in ('ldrsb', 'ldrsh', 'ldrsw', 'ldpsw'):
                     t = {1: 'i8', 2: 'i16', 4: 'i32'}[sz]
                     s += SETR(r, f'({"u64" if is64(r) else "u32"})({"i64" if is64(r) else "i32"})LD({t},{addr})')
                 else:
@@ -373,7 +454,7 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
         return f'SETD({vreg(rn(0))},(double)({t}){R(n)});'
     if m == 'fcvtzu' and rn(1)[0] == 'd' and rn(0)[0] == 'w': return SETR(rn(0), f'FCVTZU32(FD({vreg(rn(1))}))')
     # ---- vector ----
-    if m == 'movi':
+    if m == 'movi' and vec(0) and ops[0].vas in VAS and VAS[ops[0].vas][0] < 8:
         es, n = VAS[ops[0].vas]; v = ops[1].imm
         if ops[1].shift.type == A.ARM64_SFT_LSL: v <<= ops[1].shift.value
         elif ops[1].shift.type: raise Unsupported('movi msl')
@@ -409,10 +490,99 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
     if m == 'ext':
         n = VAS[ops[0].vas][1]; k = ops[3].imm
         return f'{{u8 c_[32],r_[16]={{0}};memcpy(c_,VR[{vreg(rn(1))}],{n});memcpy(c_+{n},VR[{vreg(rn(2))}],{n});memcpy(r_,c_+{k},{n});memcpy(VR[{vreg(rn(0))}],r_,16);}}'
+    # ---- more NEON (lane by lane, through VGET / VGETS) ----
+    if m == 'umov': return one(ins, 'mov', ops, a, nx, opv, ea, lab, adrp_target)
+    if m in ('and', 'bic', 'orr', 'eor') and vec(0) and len(ops) == 3 and vec(2):
+        n = VAS[ops[0].vas][1]; d, x, y = (vreg(rn(k)) for k in range(3))
+        e = {'and': 'x_&y_', 'bic': 'x_&~y_', 'orr': 'x_|y_', 'eor': 'x_^y_'}[m]
+        return f'{{u8 r_[16]={{0}};for(int i=0;i<{n};i++){{u8 x_=VR[{x}][i],y_=VR[{y}][i];r_[i]={e};}}memcpy(VR[{d}],r_,16);}}'
+    if m in ('orr', 'bic', 'mvni', 'movi') and vec(0) and ops[1].type == A.ARM64_OP_IMM:
+        es, n = VAS[ops[0].vas]; v = ops[1].imm
+        if ops[1].shift.type == A.ARM64_SFT_LSL: v <<= ops[1].shift.value
+        elif ops[1].shift.type: raise Unsupported('msl')
+        d = vreg(rn(0)); v &= (1 << (8 * es)) - 1
+        e = {'orr': f'VGET({d},{es},i)|0x{v:x}ULL', 'bic': f'VGET({d},{es},i)&~0x{v:x}ULL', 'mvni': f'~0x{v:x}ULL', 'movi': f'0x{v:x}ULL'}[m]
+        return vgen(d, n // es, es, e)
+    if m == 'movi' and rn(0)[0] == 'd':
+        return f'SETV64({vreg(rn(0))},0x{ops[1].imm & (2**64 - 1):x}ULL);'
+    if m in ('cmeq', 'cmtst', 'cmhi', 'cmgt', 'cmge', 'cmhs') and vec(0):
+        es, n = VAS[ops[0].vas]; x = vreg(rn(1))
+        y = f'VGET{"S" if m in ("cmgt", "cmge") else ""}({vreg(rn(2))},{es},i)' if vec(2) else '0'
+        xx = f'VGET{"S" if m in ("cmgt", "cmge") else ""}({x},{es},i)'
+        c = {'cmeq': f'{xx}=={y}', 'cmtst': f'({xx}&{y})!=0', 'cmhi': f'{xx}>{y}', 'cmgt': f'{xx}>{y}', 'cmge': f'{xx}>={y}', 'cmhs': f'{xx}>={y}'}[m]
+        return vgen(vreg(rn(0)), n // es, es, f'({c})?~0ULL:0')
+    if m == 'dup' and vec(1):
+        es, n = VAS[ops[0].vas]
+        return vgen(vreg(rn(0)), n // es, es, f'VGET({vreg(rn(1))},{es},{ops[1].vector_index})')
+    if m in ('shl', 'sshr', 'ushr', 'ssra', 'usra') and vec(0):
+        es, n = VAS[ops[0].vas]; k = ops[2].imm; x = vreg(rn(1)); d = vreg(rn(0)); b = 8 * es
+        e = {'shl': f'VGET({x},{es},i)<<{k}', 'sshr': f'(u64)(VGETS({x},{es},i)>>{min(k, b - 1)})', 'ushr': f'({k}>={b}?0:VGET({x},{es},i)>>{k})',
+             'ssra': f'VGET({d},{es},i)+(u64)(VGETS({x},{es},i)>>{min(k, b - 1)})', 'usra': f'VGET({d},{es},i)+({k}>={b}?0:VGET({x},{es},i)>>{k})'}[m]
+        return vgen(d, n // es, es, e)
+    if m in ('shll', 'sshll', 'ushll', 'shll2', 'sshll2', 'ushll2'):
+        es, n = VAS[ops[0].vas]; hs = es // 2; k = ops[2].imm; x = vreg(rn(1)); off = (8 // hs) if m.endswith('2') else 0
+        g = 'VGETS' if m.startswith('ss') else 'VGET'
+        return vgen(vreg(rn(0)), n // es, es, f'(u64){g}({x},{hs},i+{off})<<{k}')
+    if m == 'xtn':
+        es, n = VAS[ops[0].vas]
+        return vgen(vreg(rn(0)), n // es, es, f'VGET({vreg(rn(1))},{2 * es},i)')
+    if m in ('uzp1', 'zip1'):
+        es, n = VAS[ops[0].vas]; c = n // es; x, y = vreg(rn(1)), vreg(rn(2))
+        if m == 'uzp1': e = f'i<{c // 2}?VGET({x},{es},2*i):VGET({y},{es},2*(i-{c // 2}))'
+        else: e = f'(i&1)?VGET({y},{es},i>>1):VGET({x},{es},i>>1)'
+        return vgen(vreg(rn(0)), c, es, e)
+    if m in ('smin', 'smax', 'umin', 'umax') and vec(0):
+        es, n = VAS[ops[0].vas]; g = 'VGETS' if m[0] == 's' else 'VGET'; x, y = vreg(rn(1)), vreg(rn(2)); op = '<' if m.endswith('min') else '>'
+        return vgen(vreg(rn(0)), n // es, es, f'(u64)({g}({x},{es},i){op}{g}({y},{es},i)?{g}({x},{es},i):{g}({y},{es},i))')
+    if m in ('sminv', 'smaxv'):
+        es, n = VAS[ops[1].vas]; x = vreg(rn(1)); op = '<' if m == 'sminv' else '>'
+        return f'{{i64 r_=VGETS({x},{es},0);for(int i=1;i<{n // es};i++){{i64 e_=VGETS({x},{es},i);if(e_{op}r_)r_=e_;}}SETV64({vreg(rn(0))},(u64)r_&0x{(1 << (8 * es)) - 1:x}ULL);}}'
+    if m in ('umaxp', 'uminp', 'addp') and vec(0) and vec(2):
+        es, n = VAS[ops[0].vas]; c = n // es; x, y = vreg(rn(1)), vreg(rn(2))
+        f = {'umaxp': 'p_>q_?p_:q_', 'uminp': 'p_<q_?p_:q_', 'addp': 'p_+q_'}[m]
+        return (f'{{u8 r_[16]={{0}};for(int i=0;i<{c};i++){{int s_=i<{c // 2}?{x}:{y},j_=2*(i%{c // 2});u64 p_=VGET(s_,{es},j_),q_=VGET(s_,{es},j_+1),d_={f};'
+                f'memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{vreg(rn(0))}],r_,16);}}')
+    if m == 'addp' and not vec(0):
+        x = vreg(rn(1)); return f'SETV64({vreg(rn(0))},VGET({x},8,0)+VGET({x},8,1));'
+    if m == 'ushl' and vec(0):
+        es, n = VAS[ops[0].vas]; x, y = vreg(rn(1)), vreg(rn(2)); b = 8 * es
+        return vgen(vreg(rn(0)), n // es, es, f'({{i8 s_=(i8)VGET({y},{es},i);u64 v_=VGET({x},{es},i);s_>=0?(s_>={b}?0:v_<<s_):(-s_>={b}?0:v_>>-s_);}})')
+    if m == 'ld1r':
+        es, n = VAS[ops[0].vas]; mem = ops[1]; base = ins.reg_name(mem.mem.base)
+        s = f'{{u64 a_={R(base)};u64 e_=0;memcpy(&e_,G+(u32)a_,{es});' + vgen(vreg(rn(0)), n // es, es, 'e_')
+        if ins.writeback:
+            inc = ops[2].imm if len(ops) > 2 and ops[2].type == A.ARM64_OP_IMM else (R(ins.reg_name(ops[2].reg)) if len(ops) > 2 else es)
+            s += SETR(base, f'a_+(u64)({inc})')
+        return s + '}'
+    if m == 'st1' and ops[0].vector_index != -1 and len(ops) == 2:
+        es = VAS[ops[0].vas][0]; base = ins.reg_name(ops[1].mem.base)
+        return f'memcpy(G+(u32){R(base)},VR[{vreg(rn(0))}]+{es * ops[0].vector_index},{es});'
+    if m == 'rev':
+        return SETR(rn(0), f'__builtin_bswap{w}({R(rn(1))})')
+    if m in ('fabs', 'fneg', 'fsqrt') and rn(0)[0] in 'sd':
+        k = rn(0)[0]; F, SET = ('FS', 'SETS') if k == 's' else ('FD', 'SETD'); x = f'{F}({vreg(rn(1))})'
+        e = {'fabs': f'__builtin_fabs{"f" if k == "s" else ""}({x})', 'fneg': f'-{x}', 'fsqrt': f'__builtin_sqrt{"f" if k == "s" else ""}({x})'}[m]
+        return f'{SET}({vreg(rn(0))},{e});'
+    if m in ('fdiv', 'fmul', 'fadd', 'fsub') and rn(0)[0] == 's':
+        op = {'fdiv': '/', 'fmul': '*', 'fadd': '+', 'fsub': '-'}[m]
+        return f'SETS({vreg(rn(0))},FS({vreg(rn(1))}){op}FS({vreg(rn(2))}));'
+    if m in ('ucvtf', 'scvtf') and rn(0)[0] == 's':
+        n_ = rn(1); t = ('u' if m == 'ucvtf' else 'i') + ('64' if is64(n_) else '32')
+        return f'SETS({vreg(rn(0))},(float)({t}){R(n_)});'
+    if m == 'fcvt':
+        d, n_ = rn(0), rn(1)
+        if d[0] == 'd' and n_[0] == 's': return f'SETD({vreg(d)},(double)FS({vreg(n_)}));'
+        if d[0] == 's' and n_[0] == 'd': return f'SETS({vreg(d)},(float)FD({vreg(n_)}));'
+    if m == 'fcvtzs' and rn(0)[0] == 'w' and rn(1)[0] in 'sd':
+        return SETR(rn(0), f'FCVTZS32({"FS" if rn(1)[0] == "s" else "FD"}({vreg(rn(1))}))')
     raise Unsupported(m)
+
+def vgen(d, c, es, expr):
+    return f'{{u8 r_[16]={{0}};for(int i=0;i<{c};i++){{u64 d_=(u64)({expr});memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{d}],r_,16);}}'
 
 def vlane(rn, n, es, t, expr):
     return (f'{{u8 r_[16]={{0}};for(int i=0;i<{n // es};i++){{{t} a_,b_,d_;memcpy(&a_,VR[{vreg(rn(1))}]+i*{es},{es});memcpy(&b_,VR[{vreg(rn(2))}]+i*{es},{es});'
             f'd_=({t})({expr});memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{vreg(rn(0))}],r_,16);}}')
 
-main()
+if __name__ == '__main__':
+    main()
