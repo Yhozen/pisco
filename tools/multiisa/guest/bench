@@ -9,7 +9,7 @@ command -v coremark-i386 >/dev/null && list="x86_64 i386 aarch64 riscv64"
 command -v coremark-x86_64-aot >/dev/null && list="$list x86_64-aot"
 # the riscv64 build lifted ahead of time by pisco (its RV64 front end; a WASI module)
 command -v coremark-riscv64-aot >/dev/null && list="$list riscv64-aot"
-# the aarch64 build translated ahead of time by a2c (a plain WASI module)
+# the aarch64 build lifted ahead of time by pisco (its AArch64 front end; a WASI module)
 command -v coremark-aarch64-aot >/dev/null && list="$list aarch64-aot"
 for a in $list; do
 	# -jit: the ELF on kwemu even when it has a translation (which coremark-$a would run)

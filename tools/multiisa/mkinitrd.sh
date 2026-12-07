@@ -8,11 +8,11 @@
 # doom3, which runs all three at once in slots of /dev/fb0 (the WAD is
 # mounted by the host at /wad: the page fetches Freedoom and vm.mount()s it).
 # RV64_CM / RV64_DOOM: the riscv64 CoreMark and doom lifted ahead of time by pisco (its RV64 front end; WASI modules).
-# A2C_CM / A2C_DOOM: the aarch64 CoreMark and doom translated ahead of time by a2c (plain WASI modules).
+# A64_CM / A64_DOOM: the aarch64 CoreMark and doom lifted ahead of time by pisco (its AArch64 front end; WASI modules).
 # DOOM_FILES=dir: Doom's programs (9.4 MiB) go there instead, and the initramfs gets links to them in
 # /wad, where the page mounts them with the WAD when Doom starts (a smaller initramfs and snapshot).
-#   GUEST=dir UNKERNEL=checkout OUT=file.cpio [AOT=app.wasm] [RV64_CM=m.wasm] [A2C_CM=m.wasm] [DOOM=dir [DOOM_AOT=app.wasm]
-#   [RV64_DOOM=m.wasm] [A2C_DOOM=m.wasm] [DOOM_FILES=dir]] tools/multiisa/mkinitrd.sh
+#   GUEST=dir UNKERNEL=checkout OUT=file.cpio [AOT=app.wasm] [RV64_CM=m.wasm] [A64_CM=m.wasm] [DOOM=dir [DOOM_AOT=app.wasm]
+#   [RV64_DOOM=m.wasm] [A64_DOOM=m.wasm] [DOOM_FILES=dir]] tools/multiisa/mkinitrd.sh
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 GUEST=${GUEST:?} UNKERNEL=${UNKERNEL:?} OUT=${OUT:?}
@@ -55,10 +55,10 @@ if [ -n "${RV64_CM:-}" ] && [ -f "$RV64_CM" ]; then
 	ln -s /opt/multiisa/riscv64/coremark.aot.wasm "$root/usr/bin/coremark-riscv64-aot"
 	aotcache /opt/multiisa/riscv64/coremark "$(csize riscv64)" /opt/multiisa/riscv64/coremark.aot.wasm
 fi
-if [ -n "${A2C_CM:-}" ] && [ -f "$A2C_CM" ]; then
-	install -m 755 "$A2C_CM" "$root/opt/multiisa/aarch64/coremark.a2c.wasm"
-	ln -s /opt/multiisa/aarch64/coremark.a2c.wasm "$root/usr/bin/coremark-aarch64-aot"
-	aotcache /opt/multiisa/aarch64/coremark "$(csize aarch64)" /opt/multiisa/aarch64/coremark.a2c.wasm
+if [ -n "${A64_CM:-}" ] && [ -f "$A64_CM" ]; then
+	install -m 755 "$A64_CM" "$root/opt/multiisa/aarch64/coremark.aot.wasm"
+	ln -s /opt/multiisa/aarch64/coremark.aot.wasm "$root/usr/bin/coremark-aarch64-aot"
+	aotcache /opt/multiisa/aarch64/coremark "$(csize aarch64)" /opt/multiisa/aarch64/coremark.aot.wasm
 fi
 # Alpine's busybox-static for x86_64 and riscv64 (guest/fetch-busybox.sh), when
 # fetched: bb-<isa> runs the same applets in every ISA (the shell's own busybox
@@ -108,10 +108,10 @@ if [ -n "${DOOM:-}" ]; then
 		ln -s /opt/multiisa/riscv64/doom.aot.wasm "$root/usr/bin/doom-riscv64-aot"
 		doomcache riscv64 /opt/multiisa/riscv64/doom.aot.wasm
 	fi
-	if [ -n "${A2C_DOOM:-}" ] && [ -f "$A2C_DOOM" ]; then
-		doomfile "$A2C_DOOM" /opt/multiisa/aarch64/doom.a2c.wasm doom.a2c.wasm
-		ln -s /opt/multiisa/aarch64/doom.a2c.wasm "$root/usr/bin/doom-aarch64-aot"
-		doomcache aarch64 /opt/multiisa/aarch64/doom.a2c.wasm
+	if [ -n "${A64_DOOM:-}" ] && [ -f "$A64_DOOM" ]; then
+		doomfile "$A64_DOOM" /opt/multiisa/aarch64/doom.aot.wasm doom-a64.aot.wasm
+		ln -s /opt/multiisa/aarch64/doom.aot.wasm "$root/usr/bin/doom-aarch64-aot"
+		doomcache aarch64 /opt/multiisa/aarch64/doom.aot.wasm
 	fi
 	mkdir -p "$root/usr/share/doc/doomgeneric"
 	cp "$DOOM/FREEDOOM-COPYING.txt" "$root/usr/share/doc/doomgeneric/" 2>/dev/null || true

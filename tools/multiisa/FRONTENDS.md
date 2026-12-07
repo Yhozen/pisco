@@ -19,8 +19,8 @@ the shared boundary and runtime (steps 2, 3) are not done.
   uses). The lifter takes it for any aarch64 ELF (`e_machine` 183): `app.c`, `app_a64.h`, `app_<n>.c`,
   `app.env` (`OS=linuxa64`), built with `base/linux-a64:1` (`rt/linux-a64/`, a2c's runtime; `A_MEM_MB`).
   Checked: byte-identical to a2c.py's C for CoreMark, isa, Doom (stripped and with symbols) and Alpine's
-  busybox-static (225,774 instructions, 31 files), and for 29 binaries whose code words were half replaced by
-  random ones (a2c.py's exception paths: every "not translated" trap the same; a2c.py itself crashed on one,
+  busybox-static (225,774 instructions, 31 files), and for 25 binaries whose code words were half replaced by
+  random ones (a2c.py's exception paths: every "not translated" trap the same; a2c.py itself crashed on a 26th,
   in its jump-table scan, which the port gets through). In the guest CoreMark crcfinal 0x5275 / 0xd340 and
   Doom 7156 frames, fnv1a 3ac75f8d, speed equal to a2c's module (JOURNAL.md 13:1x–13:3x). One build fix
   was needed: build-app.sh compiles lifted code `-ffreestanding`, which made a2c's fixed-size `memcpy`s

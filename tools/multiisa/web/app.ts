@@ -19,7 +19,7 @@ const CMDLINE = "console=hvc0 rdinit=/init";
 const DISPLAY = { width: 1920, height: 208 };
 const SLOTS = ["x86_64", "aarch64", "riscv64", "x86_64-aot", "aarch64-aot", "riscv64-aot"];
 const ISAS = ["x86_64", "aarch64", "riscv64"] as const;
-const ENGINE: Record<string, string> = { x86_64: "kwemu x86-64 + JIT", i386: "kwemu x86, 32-bit mode + JIT", aarch64: "kwemu A64 + JIT", riscv64: "kwemu RV64 + JIT", "x86_64-aot": "pisco AOT wasm, via kwwasi", "riscv64-aot": "pisco AOT wasm (RV64 front end), via kwwasi", "aarch64-aot": "a2c AOT wasm, via kwwasi" };
+const ENGINE: Record<string, string> = { x86_64: "kwemu x86-64 + JIT", i386: "kwemu x86, 32-bit mode + JIT", aarch64: "kwemu A64 + JIT", riscv64: "kwemu RV64 + JIT", "x86_64-aot": "pisco AOT wasm, via kwwasi", "riscv64-aot": "pisco AOT wasm (RV64 front end), via kwwasi", "aarch64-aot": "pisco AOT wasm (AArch64 front end), via kwwasi" };
 
 const term = new Terminal({ fontSize: 14, fontFamily: "'DejaVu Sans Mono', ui-monospace, monospace", lineHeight: 1.2, theme: { background: "#000000" }, convertEol: false, scrollback: 5000 });
 const fit = new FitAddon();
@@ -243,7 +243,7 @@ async function demo() {
 	if (busy || !vm) return;
 	lock(true);
 	await narrate("the shell is an aarch64 busybox; next to it, one small C program built for four ISAs (i386: static ELF32, on kwemu's x86 front end in 32-bit mode)");
-	await type("uname -m; cd /opt/multiisa; file */isa x86_64/coremark.aot.wasm riscv64/coremark.aot.wasm aarch64/coremark.a2c.wasm; cd");
+	await type("uname -m; cd /opt/multiisa; file */isa x86_64/coremark.aot.wasm riscv64/coremark.aot.wasm aarch64/coremark.aot.wasm; cd");
 	await type("for a in x86_64 i386 aarch64 riscv64; do isa-$a; done");
 	await type("for a in x86_64 i386 aarch64 riscv64; do isa-$a cpuinfo; done");
 	await narrate("one pipeline, four ISAs, one kernel: each stage tags its input with its own ISA");
@@ -258,7 +258,7 @@ async function demo() {
 	await narrate("the kernel picks the engine at execve: an ELF with a translation in /var/cache/kwaot runs it (wasm, through kwwasi), any other on kwemu's JIT");
 	await type("find /var/cache/kwaot -name '*.wasm'");
 	await type(kwaot(2000));
-	await narrate("CoreMark in each ISA, then the x86-64 and riscv64 builds lifted by pisco and the aarch64 one by a2c (wasm, run through kwwasi)");
+	await narrate("CoreMark in each ISA, then the same three builds lifted to wasm by pisco (run through kwwasi)");
 	benchRows(await type("bench 1000"));
 	timings["demo done"] = performance.now();
 	lock(false);
@@ -280,7 +280,7 @@ const fpsEls = [...document.querySelectorAll<HTMLElement>(".slot .fps")];
 for (const [i, c] of slots.entries()) {
 	c.fillStyle = "#111"; c.fillRect(0, 0, 320, 200);
 	c.fillStyle = "#8b949e"; c.font = "13px system-ui, sans-serif"; c.textAlign = "center";
-	c.fillText(`${["x86-64", "AArch64", "RISC-V 64", "x86-64 → wasm (pisco)", "AArch64 → wasm (a2c)", "RISC-V 64 → wasm (pisco)"][i]} build of doomgeneric`, 160, 92);
+	c.fillText(`${["x86-64", "AArch64", "RISC-V 64", "x86-64 → wasm (pisco)", "AArch64 → wasm (pisco)", "RISC-V 64 → wasm (pisco)"][i]} build of doomgeneric`, 160, 92);
 	c.fillText("press “Doom ×3 ISAs”", 160, 112);
 }
 let wadMounted: Promise<void> | undefined;
@@ -351,7 +351,7 @@ async function doom(seconds = 0) {
 	await mountWad();
 	if (doomRunning) { await type("kill %1; wait", true); doomRunning = false; }
 	startPaint();
-	await narrate("Doom from one C source: x86-64, AArch64, RISC-V 64 emulated, then each translated to wasm ahead of time (x86-64 and RISC-V 64 by pisco, AArch64 by a2c); one kernel");
+	await narrate("Doom from one C source: x86-64, AArch64, RISC-V 64 emulated, then each translated to wasm ahead of time (all three by pisco); one kernel");
 	await type("doom3 &");
 	doomRunning = true;
 	if (seconds) { await sleep(seconds * 1000); await type("kill %1; wait"); doomRunning = false; }

@@ -7,7 +7,7 @@
 # it. x86_64-aot is the x86-64 build lifted to wasm by pisco: it runs in the
 # host's wasm engine (kwwasi), which cannot map the framebuffer, so it streams
 # its frames through a FIFO to a native copy that only draws (-kwrelay). aarch64-aot and riscv64-aot are
-# the aarch64 and riscv64 builds translated to wasm by a2c and by pisco (its RV64 front end), run the same way.
+# the aarch64 and riscv64 builds lifted to wasm by pisco (its AArch64 and RV64 front ends), run the same way.
 #   doom3                       x86_64 aarch64 riscv64 x86_64-aot aarch64-aot riscv64-aot, demo loop
 #   doom3 -- -timedemo demo1    each runs the demo flat out and prints its fps
 WAD=${WAD:-/wad/freedoom1.wad}
