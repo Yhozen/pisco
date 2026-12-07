@@ -255,6 +255,25 @@ lifted Doom timedemo has 33.5 % in doomgeneric's own `cmap_to_fb` (8-bit to 32-b
 done every frame even when nothing is drawn), 16.6 % asleep in `poll_oneoff`, 10 % in R_DrawColumn and
 7 % in `rt_dispatch`, which the indirect-call cache removed (Node: 1,083–1,102 → 1,175–1,198 fps).
 
+Where the remaining CoreMark gap is, function by function (Node CPU profiles, 02:51, self time per
+iteration; perf/pisco-regs/profile-vs-direct-0252.txt): pisco 52.3 µs, straight-to-wasm 25.7 µs.
+
+| function (direct wasm inlines the ones in brackets) | pisco µs/it | direct µs/it |
+|---|---|---|
+| core_bench_list (+ calc_func, crcu16, crcu32) | 14.8 + 3.2 + 5.0 + 0.7 = 23.6 | 13.9 |
+| matrix_test | 9.7 | 5.4 |
+| core_state_transition + core_bench_state | 11.2 + 6.7 = 17.9 | 4.2 + 2.0 = 6.2 |
+
+The state machine is the largest share (11.7 of the 26.6 µs). Its `switch` became an x86-64 jump table,
+`jmp [rax*8+T]`, which the lifter emits as a C `switch` on the target address: clang makes that a compare
+chain over eight sparse addresses where the direct build has one `br_table`. Tried (02:53, not kept): a
+first `switch` on the table index, each case checking the loaded target, so clang can use a `br_table`;
+CoreMark 100k ×3 in Node went 17,816 / 17,541 / 18,285 → 17,376 / 17,400 / 17,575 it/s (no gain; the
+lifter change was dropped, nothing committed). The rest is calls (the x86-64 calling convention through
+the guest stack in memory, each call storing and reloading the registers it shares with its callee) and
+64-bit pointer arithmetic, which would take a different code generator (registers passed as arguments,
+callee-saved registers kept in locals across calls), not a small safe change.
+
 Doom timedemo (Freedoom DEMO1, 7117 tics, no drawing; every engine ends on the same last picture, FNV-1a
 3ac75f8d, 7156 frames):
 
