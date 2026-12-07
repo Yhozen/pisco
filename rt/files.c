@@ -178,6 +178,19 @@ IMP(kernel32, GetFullPathNameW) {
   if (ARG(3)) { char *last = strrchr(full, '\\'); M64(ARG(3)) = last ? ARG(2) + 2ull * (u64)(last + 1 - full) : 0; }
   free(n); RET(len);
 }
+// (name, characters, buffer, &file part): a relative name is under the app's folder, where it runs
+IMP(kernel32, GetFullPathNameA) {
+  const char *n = GSTR(ARG(0)); char full[300];
+  if ((n[0] && n[1] == ':') || (n[0] == '\\' && n[1] == '\\')) snprintf(full, sizeof full, "%s", n);
+  else if (n[0] == '\\') snprintf(full, sizeof full, "C:%s", n);
+  else snprintf(full, sizeof full, "C:\\title\\%s", n[0] == '.' && (n[1] == '\\' || n[1] == '/') ? n + 2 : n);   // the current directory (files.c)
+  for (char *p = full; *p; p++) if (*p == '/') *p = '\\';
+  u32 need = (u32)strlen(full) + 1;
+  if ((u32)ARG(1) < need) { RET(need); return; }
+  strcpy(GSTR(ARG(2)), full);
+  if (ARG(3)) { char *s = strrchr(GSTR(ARG(2)), '\\'); MP(ARG(3)) = s ? ARG(2) + (u64)(s + 1 - GSTR(ARG(2))) : 0; }
+  RET(need - 1);
+}
 IMP(kernel32, GetCurrentDirectoryW) { const char *d = "C:\\title"; u32 l = (u32)strlen(d); if (ARG(0) <= l) { RET(l + 1); return; } for (u32 i = 0; i <= l; i++) GWSTR(ARG(1))[i] = (u8)d[i]; RET(l); }
 IMP(kernel32, SetCurrentDirectoryW) { RET(1); }
 IMP(kernel32, GetTempPathW) { const char *d = "T:\\"; u32 l = 3; if (ARG(0) <= l) { RET(l + 1); return; } for (u32 i = 0; i <= l; i++) GWSTR(ARG(1))[i] = (u8)d[i]; RET(l); }

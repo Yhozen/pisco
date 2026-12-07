@@ -31,6 +31,10 @@ const VERTEX_FORMATS = { 2: 'float32x4', 3: 'uint32x4', 4: 'sint32x4', 6: 'float
   16: 'float32x2', 17: 'uint32x2', 18: 'sint32x2', 24: 'unorm10-10-10-2', 28: 'unorm8x4', 30: 'uint8x4', 31: 'snorm8x4', 32: 'sint8x4', 34: 'float16x2', 35: 'unorm16x2', 36: 'uint16x2', 37: 'snorm16x2', 38: 'sint16x2',
   41: 'float32', 42: 'uint32', 43: 'sint32', 87: 'unorm8x4-bgra' };
 const VERTEX_SIZE = { float32x4: 16, uint32x4: 16, sint32x4: 16, float32x3: 12, uint32x3: 12, sint32x3: 12, float32x2: 8, uint32x2: 8, sint32x2: 8, float16x4: 8, unorm16x4: 8, uint16x4: 8, snorm16x4: 8, sint16x4: 8 };
+// the formats WebGPU lets a texture be bound as storage (its core list; bgra8unorm with a feature): Direct3D 11 lets
+// an unordered access view have others (Asteroids' r8unorm), which are then only sampled and drawn into
+const STORAGE = new Set(['rgba8unorm', 'rgba8snorm', 'rgba8uint', 'rgba8sint', 'rgba16uint', 'rgba16sint', 'rgba16float',
+  'r32uint', 'r32sint', 'r32float', 'rg32uint', 'rg32sint', 'rg32float', 'rgba32uint', 'rgba32sint', 'rgba32float']);
 const SRGB = { rgba8unorm: 'rgba8unorm-srgb', 'rgba8unorm-srgb': 'rgba8unorm', bgra8unorm: 'bgra8unorm-srgb', 'bgra8unorm-srgb': 'bgra8unorm' };
 const BLEND = [null, 'zero', 'one', 'src', 'one-minus-src', 'src-alpha', 'one-minus-src-alpha', 'dst-alpha', 'one-minus-dst-alpha', 'dst', 'one-minus-dst', 'src-alpha-saturated', null, null, 'constant', 'one-minus-constant', 'src1', 'one-minus-src1', 'src1-alpha', 'one-minus-src1-alpha'];
 const BLEND_OP = [null, 'add', 'subtract', 'reverse-subtract', 'min', 'max'];
@@ -153,7 +157,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       let usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC;
       // render targets, multisampled textures, and unordered access views (cleared in a render pass, GPU_L_CLEAR_UAV)
       if ((flags & 3) || samples > 1 || ((flags & 4) && renderable(f))) usage |= GPUTextureUsage.RENDER_ATTACHMENT;
-      if ((flags & 4) && samples <= 1 && !isDepth(f) && !f.endsWith('srgb') && !f.startsWith('bc')) usage |= GPUTextureUsage.STORAGE_BINDING;
+      if ((flags & 4) && samples <= 1 && (STORAGE.has(f) || (f === 'bgra8unorm' && device.features.has('bgra8unorm-storage')))) usage |= GPUTextureUsage.STORAGE_BINDING;
       const size = { width: r.width, height: dim === 1 ? 1 : height, depthOrArrayLayers: depth };
       const viewFormats = SRGB[f] ? [SRGB[f]] : [];
       r.gpu = device.createTexture({ size, format: f, usage, mipLevelCount: mips, sampleCount: samples, dimension: dim === 3 ? '3d' : dim === 1 ? '1d' : '2d', viewFormats });
@@ -165,6 +169,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const key = `${format}|${dim}|${mip}|${mips}|${slice}|${slices}|${aspect}`;
     let v = r.views.get(key);
     if (!v) {
+      // a view of one aspect of a depth and stencil texture is in that aspect's format (WebGPU refuses the texture's)
+      if (aspect === 'depth-only') format = { 'depth24plus-stencil8': 'depth24plus', 'depth32float-stencil8': 'depth32float' }[format] || format;
+      else if (aspect === 'stencil-only' && format.includes('stencil8')) format = 'stencil8';
       const d = { format, dimension: dim, baseMipLevel: mip, mipLevelCount: mips, baseArrayLayer: slice, arrayLayerCount: dim === '3d' ? 1 : slices, aspect };
       if (dim === 'cube') d.arrayLayerCount = 6;
       v = r.gpu.createView(d); r.views.set(key, v);
@@ -709,7 +716,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const enc = device.createCommandEncoder();
       const pass = enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', clearValue: [0, 0, 0, 1], storeOp: 'store' }] });
       pass.setPipeline(blit);
-      pass.setBindGroup(0, device.createBindGroup({ layout: blit.getBindGroupLayout(0), entries: [{ binding: 0, resource: view(r, { format: r.format, dim: '2d' }) }] }));
+      // an sRGB back buffer holds its colours encoded already (its render target views encode): it is read through
+      // its plain view, as bytes, for the canvas, which is not sRGB. Read as sRGB it would be decoded to linear
+      // values and shown too dark (ezEngine's MeshRenderSample, format 29)
+      const raw = r.format.endsWith('-srgb') && SRGB[r.format] ? SRGB[r.format] : r.format;
+      pass.setBindGroup(0, device.createBindGroup({ layout: blit.getBindGroupLayout(0), entries: [{ binding: 0, resource: view(r, { format: raw, dim: '2d' }) }] }));
       pass.draw(3); pass.end();
       let rb = null, pitch = 0;
       let rbFormat = r.format;

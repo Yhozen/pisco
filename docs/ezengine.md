@@ -206,7 +206,7 @@ Five lines of pull requests, each off `main`, each with its own gate. Only the E
 |---|---|---|---|---|
 | **EZ** | EZ0 | this page; the zip step's `files`; three recipes, listings and sessions; the oracle | the images' files build; Wine's sessions recorded | |
 | | EZ1 | MeshRenderSample lifted and started in Node, strict, up to `D3D11CreateDevice`: the missing kernel32, UCRT, user32 and advapi32 functions it reaches; plugins loaded on demand, a plugin loaded from a copy of itself (`.loaded`) | its calls up to there are Wine's | |
-| | EZ2 | its first frame | Chrome's picture against Wine's | EZ1, DX1, SH0 |
+| | EZ2 | its first frame | Chrome's picture against Wine's (done: [above](#toward-the-first-frame-ez2)) | EZ1, DX1, SH0 |
 | | EZ3 | Asteroids played: raw input, XInput, the plugin's copy | `start.json` the same on every run; its pictures Wine's | EZ2 |
 | | EZ4 | Testing Chambers in Node: Jolt, AngelScript, RmlUi, FMOD's DLLs on the runtime | it reaches its main loop, strict | EZ3 |
 | | EZ5 | its pixels: particles, decals, shadows, post-processing | its shots within a few levels of 255 of Wine's | DX2 |
@@ -581,7 +581,7 @@ in the order it asked:
     `EnumDisplaySettingsW`), the system's metrics and settings, the cursor, raw input, `GlobalMemoryStatusEx`,
     the user's name and folders (`SHGetKnownFolderPath`), event tracing (providers register, sessions are
     refused), and the features this machine lacks (other processes, pipes, completion ports, folder change
-    notifications, file mappings, links, the thread pool's timers) answered as Windows answers when they are not
+    notifications, links, the thread pool's timers) answered as Windows answers when they are not
     there, so the caller's fallback runs;
   - the window keeps what `SetWindowLongPtrW` puts in it (ezWindow's `this`), its place, and `SetWindowPos`;
   - the CRT: `qsort` and `bsearch` with the app's comparison, the time functions (`_time64`, `_localtime64_s`,
@@ -598,6 +598,48 @@ in the order it asked:
   blocks there, so that everything it allocates afterwards lies above it (a check for pointers cut to 32 bits).
   In wasm32 there is nothing above it. The recipe asks for wasm64 (MEM3's `[hints.pisco] width`); then the
   reservation ends at the first block above 4 GiB, as on Windows.
+
+## Toward the first frame (EZ2)
+
+As wasm64, with LF1's switches, the image is 106.7 MB of wasm. It builds in about 25 minutes on this machine
+(16 files, two at a time), and its run reaches the first frame in seconds. In order:
+
+- **ezRendererDX11's switch** at 0x12822282 (LF1) is recovered. The device, the swap chain (1024x768, format 29)
+  and raw input start, in Node and in headless Chrome on SwiftShader's WebGPU, which runs the wasm64 module too.
+- **The shader cache.** Then ezEngine compiled the sample's two shaders at run time and failed. Two causes, the
+  second hidden by the first:
+  - Every file in our runtime had the same time, and a cached permutation is rebuilt when its sources' times
+    (in seconds, their sum and their latest) differ from the ones it stored. The image now keeps a zip's times
+    (PR #183), from each entry's NTFS field. Its DOS time is 2 hours later on all 17,330 entries (the zip was
+    made at UTC+2), and the cache stores the NTFS times: with the DOS ones ezEngine said `Detected file change in
+    'Shaders/Materials/DefaultMaterial.ezShader' (TimeStamp 1787150478 > MaxTimeStamp 1787143276)`.
+  - The release's cache has no permutation for `Shaders/Sample1.ezShader` and `Sample2.ezShader`, the sample's
+    own: the oracle compiled them at run time under Wine, with Microsoft's compiler. vkd3d 1.19 cannot compile
+    them (`EvaluateAttributeAtSample` is not defined; an array size it cannot evaluate). dxc gives DXIL, which
+    `D3DReflect` cannot read. So the recipe now lifts the release's `d3dcompiler_47.dll` with the app
+    (2.3 million instructions, at 0x12a00000), and its DXBC is translated by the GPU back end when first used
+    (SH2).
+- **What the compiler imports**: CryptoAPI's MD5, SHA-1 and SHA-256 (`rt/windows/crypt.c`; checked against
+  coreutils on 100,000 random bytes), the registry's W forms, `CreateFileMappingW` and `MapViewOfFileEx` (no view
+  at an address the app chooses), `HeapCreate`, `ExpandEnvironmentStringsW`, `GetFullPathNameA`, `lstrcmpiA`,
+  `UuidCreate`, and `DeviceIoControl`, which fails as for a device that does not answer.
+- **A switch in a cold chunk** of the compiler: its `jmp` at RVA 0x31b5e7 is in a chunk without the bound or the
+  image base, which the parent function sets before it jumps there, and its table mixes cases of both. LF2
+  recovers it, then a two-level switch at RVA 0x40d59 whose cases came out wrong: a rule that let jumps share a
+  table keyed them by the `lea` of the image base, which every MSVC table names. `tools/check-tables.py` now
+  reads every recovered table again from the file: 0 wrong and 0 missing in the compiler and the 18 modules.
+- **A fence that never came.** After its first frame the sample printed nothing more. A V8 CPU profile of the
+  run (`node --cpu-prof`; the lifted functions are named by address) showed the main thread in
+  `Context_GetData` and `Sleep`: ezEngine's fence is an event query ended with nothing drawn since the last
+  flush, a batch that is never sent, so its query stayed pending. Such a query now belongs to the batch before.
+- **The picture.** In headless Chrome the sample compiles its two shaders with the lifted compiler, the page
+  translates the three containers it gets (9.5, 0.4 and 0.2 ms), and it draws the checkered torus and the blue
+  sphere as Wine does, turning. The colours were too dark at first: the back buffer is sRGB (format 29) and the
+  present read it through its sRGB view, decoding it. Now it reads the bytes. The angle differs from the
+  oracle's picture, which was taken at another time.
+
+The virtual clock moves when a thread sleeps, and ezEngine's three worker threads sleep in their wait loops, so
+its startup takes hundreds of virtual seconds (`Startup Engine (3906 sec)`). The run is still the same each time.
 
 ## What Asteroids and Testing Chambers import (EZ3, first part)
 
@@ -630,8 +672,9 @@ The check: every cached shader of the release carries, after its bytecode, what 
 Microsoft's `D3DReflect` (resources, constant buffer layouts, vertex inputs). `tests/d3dreflect.c` runs the same
 steps on what `dxbc_reflect.h` reads: all 234 shaders give the same bytes (1,762 resources, 3,943 constants, 145
 vertex inputs; `tests/run.sh d3dreflect`). A container made in the test checks the fields ezEngine does not keep.
-With rows and columns swapped in the reader, the check fails at the first shader with a vector. Not yet: a shader compiled at run time is DXIL today (`tools/hlsl-prep.mjs` compiles with
-dxc), which has no RDEF, so `D3DReflect` refuses it; ezEngine needs those as DXBC for its reflection.
+With rows and columns swapped in the reader, the check fails at the first shader with a vector. A shader
+`tools/hlsl-prep.mjs` compiles is DXIL (dxc), which has no RDEF, so this `D3DReflect` refuses it. An image
+that lifts Microsoft's `d3dcompiler_47.dll` (EZ2) uses that DLL's own `D3DReflect` instead.
 
 ## Progress
 
@@ -680,6 +723,10 @@ dxc), which has no RDEF, so `D3DReflect` refuses it; ezEngine needs those as DXB
   above wasm64's 16 GiB. The Direct3D 11 fixtures and a Direct3D 12 one built as wasm64 with the high heap print and
   draw what their wasm32 builds do, in Node and Chrome, against Wine's (`tests/run.sh d3d11w64`;
   [memory.md](memory.md#the-gpu-above-4-gib-2026-12-06)).
+- **EZ2** (the first frame, [above](#toward-the-first-frame-ez2)): MeshRenderSample as wasm64 draws its torus and
+  sphere in headless Chrome as under Wine. On the way: LF1 and LF2's switches, a zip's times kept (the shader
+  cache is used), Microsoft's `d3dcompiler_47.dll` lifted for the sample's own two shaders, translated at run
+  time (SH2), a fence on an empty batch, and an sRGB back buffer presented as its bytes.
 - **EZ3**, first part (the imports, [above](#what-asteroids-and-testing-chambers-import-ez3-first-part)): the 27
   functions Asteroids and Testing Chambers import that nothing answered; `D3DReflect` reads the release's 234
   cached shaders as Microsoft's did (`tests/run.sh d3dreflect`). Neither image is built yet.

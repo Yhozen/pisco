@@ -52,13 +52,13 @@ static int key_exists(const char *path) {
   return 0;
 }
 // RegOpenKey(Ex)A: 0 and a handle in *out, or ERROR_FILE_NOT_FOUND (2) / ERROR_INVALID_HANDLE (6)
-static u32 open_key(u32 parent, u64 sub, u64 out) {
+static u32 open_key(u32 parent, const char *sub, u64 out) {
   pthread_mutex_lock(&reg_lock); load();
   const char *base = key_path(parent); u32 err = 0;
   char path[1024];
   if (!base) err = 6;
   else {
-    const char *s = sub ? GSTR(sub) : ""; while (*s == '\\') s++;
+    const char *s = sub ? sub : ""; while (*s == '\\') s++;
     snprintf(path, sizeof path, *s ? "%s\\%s" : "%s", base, s);
     size_t l = strlen(path); while (l && path[l - 1] == '\\') path[--l] = 0;
     if (!key_exists(path)) err = 2;
@@ -72,27 +72,34 @@ static u32 open_key(u32 parent, u64 sub, u64 out) {
   pthread_mutex_unlock(&reg_lock);
   return 0;
 }
-IMP(advapi32, RegOpenKeyA) { RET(open_key((u32)ARG(0), ARG(1), ARG(2))); }
-IMP(advapi32, RegOpenKeyExA) { RET(open_key((u32)ARG(0), ARG(1), ARG(4))); }
+IMP(advapi32, RegOpenKeyA) { RET(open_key((u32)ARG(0), ARG(1) ? GSTR(ARG(1)) : 0, ARG(2))); }
+IMP(advapi32, RegOpenKeyExA) { RET(open_key((u32)ARG(0), ARG(1) ? GSTR(ARG(1)) : 0, ARG(4))); }
+IMP(advapi32, RegOpenKeyExW) { char *n = ARG(1) ? rt_narrow(GWSTR(ARG(1))) : 0; RET(open_key((u32)ARG(0), n, ARG(4))); free(n); }
 // RegQueryValueExA(key, name, reserved, type*, data*, size*): REG_SZ 1, REG_DWORD 4; ERROR_MORE_DATA 234
-IMP(advapi32, RegQueryValueExA) {
+// (the W form: the name and a string's data in UTF-16, its size in bytes with the terminator)
+static u32 query_value(u32 key, const char *name, u64 type, u64 data, u64 size, int wide) {
   pthread_mutex_lock(&reg_lock); load();
-  const char *path = key_path((u32)ARG(0)), *name = ARG(1) ? GSTR(ARG(1)) : "";
-  u64 type = ARG(3), data = ARG(4), size = ARG(5); u32 err = 2;
+  const char *path = key_path(key); u32 err = 2;
   Value *v = 0;
   for (u32 i = 0; path && i < nvalues && !v; i++) if (ieq(values[i].key, path) && ieq(values[i].name, name)) v = &values[i];
   if (!path) err = 6;
   else if (v) {
-    u32 n = v->string ? (u32)strlen(v->string) + 1 : 4, have = size ? M32(size) : 0;
+    u32 n = v->string ? ((u32)strlen(v->string) + 1) * (wide ? 2 : 1) : 4, have = size ? M32(size) : 0;
     if (type) M32(type) = v->string ? 1 : 4;
     if (data && n > have) err = 234;
-    else { if (data) { if (v->string) memcpy((void *)GP(data), v->string, n); else M32(data) = v->number; } err = 0; }
+    else {
+      if (data && v->string && wide) { wchar16 *w = rt_widen_guest(v->string); memcpy((void *)GP(data), w, n); free(w); }
+      else if (data) { if (v->string) memcpy((void *)GP(data), v->string, n); else M32(data) = v->number; }
+      err = 0;
+    }
     if (size) M32(size) = n;
     if (rt_trace) { if (v->string) rt_log("registry: %s\\%s = \"%s\"", path, name, v->string); else rt_log("registry: %s\\%s = %u", path, name, v->number); }
   } else if (rt_trace) rt_log("registry: no value %s\\%s", path, name);
   pthread_mutex_unlock(&reg_lock);
-  RET(err);
+  return err;
 }
+IMP(advapi32, RegQueryValueExA) { RET(query_value((u32)ARG(0), ARG(1) ? GSTR(ARG(1)) : "", ARG(3), ARG(4), ARG(5), 0)); }
+IMP(advapi32, RegQueryValueExW) { char *n = ARG(1) ? rt_narrow(GWSTR(ARG(1))) : strdup(""); RET(query_value((u32)ARG(0), n, ARG(3), ARG(4), ARG(5), 1)); free(n); }
 IMP(advapi32, RegCloseKey) {
   u32 h = (u32)ARG(0);
   pthread_mutex_lock(&reg_lock);
@@ -171,7 +178,7 @@ IMP(advapi32, RegCreateKeyA) { // (key, subkey, &out): the key is made if missin
   char path[1024]; snprintf(path, sizeof path, *sub ? "%s\\%s" : "%s", base, sub);
   if (!key_exists(path)) add(path, "", 0, 0);   // a key with its (default) value: it exists from now on
   pthread_mutex_unlock(&reg_lock);
-  RET(open_key((u32)ARG(0), ARG(1), ARG(2)));
+  RET(open_key((u32)ARG(0), sub, ARG(2)));
 }
 IMP(advapi32, RegSetValueExA) { // (key, name, reserved, type, data, size): REG_SZ 1, REG_EXPAND_SZ 2, REG_DWORD 4
   pthread_mutex_lock(&reg_lock); load();
