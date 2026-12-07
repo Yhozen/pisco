@@ -26,7 +26,7 @@ takes its start argument as an i64. The other arguments are as listed below.
 
 ## `host` functions
 
-39 functions, by the runtime that imports them (a module imports only its base's).
+40 functions, by the runtime that imports them (a module imports only its base's).
 
 | Function | Signature (C) | Imported by | Means |
 |---|---|---|---|
@@ -44,6 +44,7 @@ takes its start argument as an i64. The other arguments are as listed below.
 | `link` | `s32 host_link(const char *name, u32 len, char *buf, u32 cap)` | linux-x64 | A Linux drive has symbolic links and executable bits (docs/spec/image.md#files): the target of the link at a name (its length; -1: not a link), and whether the file at a name is executable (1, 0; -1: the host does not know) |
 | `list` | `u32 host_list(const char *name, u32 len, char *buf, u32 cap)` | linux-x64, core | "name\n" lines, directories end in '/' |
 | `log` | `void host_log(const char *text, u32 len)` | core | a line for the host's log |
+| `mtime` | `s64 host_mtime(const char *name, u32 len)` | core | a file's time, seconds since 1970: 0 none (a folder, a file of no zip), -1 missing |
 | `net_open` | `void host_net_open(u32 ring)` | microvm-x64 | the host writes frames for the guest there |
 | `net_send` | `void host_net_send(u32 frame, u32 len)` | microvm-x64 | a frame the guest sends |
 | `now_us` | `double host_now_us(void)` | core | the host's clock, in microseconds |

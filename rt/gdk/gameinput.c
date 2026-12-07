@@ -38,8 +38,17 @@ static void mouse_snapshot(Reading *r) {
   // GameInputMouseButtons: left 1, right 2, middle 4, button 4 8, button 5 0x10 (rt/input.c: 0 left, 1 right, 2 middle, 3, 4)
   r->buttons = 0; for (int i = 0; i < 5; i++) if (b[i]) r->buttons |= 1u << i;
 }
+// The block, opened once for the app: GameInput and XInput (rt/windows-x64/xinput.c) read the same one
+u32 *rt_pad_block(void) {
+  static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+  pthread_mutex_lock(&lock);
+  if (!input_block) { u32 *b = aligned_alloc(64, 128); memset(b, 0, 128); host_input_open((uptr)b); __atomic_store_n(&input_block, b, __ATOMIC_RELEASE); }
+  pthread_mutex_unlock(&lock);
+  return input_block;
+}
 // The gamepad's words, whole: a copy the host did not write into while it was taken
-static void pad_snapshot(u32 snap[32]) {
+void rt_pad_snapshot(u32 snap[32]) {
+  if (!input_block) rt_pad_block();
   for (int tries = 0; tries < 8; tries++) {
     u32 s0 = __atomic_load_n(&input_block[0], __ATOMIC_ACQUIRE);
     memcpy(snap, input_block, 32 * 4);
@@ -57,7 +66,7 @@ IMP(gameinput, IGameInput_GetCurrentReading) { // (kind, device, &reading): the 
   u32 kind = (u32)ARG(1); u64 out = ARG(3);
   if (out) M64(out) = 0;
   if (!input_block || !out) { RET(READING_NOT_FOUND); return; }
-  u32 snap[32]; pad_snapshot(snap);
+  u32 snap[32]; rt_pad_snapshot(snap);
   u32 k = kind & KIND_GAMEPAD && snap[18] ? KIND_GAMEPAD : kind & KIND_KEYBOARD ? KIND_KEYBOARD : kind & KIND_MOUSE ? KIND_MOUSE : 0;
   if (!k) { RET(READING_NOT_FOUND); return; }
   Reading *r = aligned_alloc(16, sizeof(Reading)); memset(r, 0, sizeof *r);
@@ -135,8 +144,7 @@ IMP(gameinput, GameInputCreate) {
     u64 vt = vt_of(slots, sizeof slots / sizeof *slots, 64, "IGameInput_Stub");
     vt_reading = vt_of(rslots, sizeof rslots / sizeof *rslots, 32, "Reading_Zero");
     gameinput = (uptr)calloc(1, 16); M64(gameinput) = vt;
-    input_block = aligned_alloc(64, 128); memset(input_block, 0, 128);
-    host_input_open((uptr)input_block);
+    rt_pad_block();
     input_poll();   // opens the keyboard's and the mouse's event ring: the page sends them from now on
   }
   M64(ARG(0)) = gameinput; RET(S_OK);

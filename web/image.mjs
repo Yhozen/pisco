@@ -81,9 +81,10 @@ export function driveName(name, folder) {
 
 // ---- tar ----
 // The entries of a tar: read(offset, length) -> Uint8Array. Plain ustar, with pax and GNU long names; a file's
-// executable bit and a symbolic link's target (a Linux drive's: docs/spec/image.md#files).
+// executable bit and a symbolic link's target (a Linux drive's: docs/spec/image.md#files), and a file's time (mtime,
+// seconds since 1970: a zip's files have one, other files 0).
 export function parseTar(read, size) {
-  const out = []; let at = 0, long = null, longLink = null;
+  const out = []; let at = 0, long = null, longLink = null, longTime = null;
   const field = (h, a, n) => { const s = h.subarray(a, a + n); const z = s.indexOf(0); return utf8.decode(z < 0 ? s : s.subarray(0, z)); };
   while (at + 512 <= size) {
     const h = read(at, 512);
@@ -91,14 +92,14 @@ export function parseTar(read, size) {
     const len = parseInt(field(h, 124, 12).trim() || '0', 8), kind = String.fromCharCode(h[156] || 48);
     let name = field(h, 0, 100); const prefix = field(h, 345, 155); if (prefix) name = `${prefix}/${name}`;
     const body = at + 512;
-    if (kind === 'x') { const rec = utf8.decode(read(body, len)); const m = rec.match(/^\d+ path=(.*)$/m); long = m ? m[1] : null; const l = rec.match(/^\d+ linkpath=(.*)$/m); longLink = l ? l[1] : null; }
+    if (kind === 'x') { const rec = utf8.decode(read(body, len)); const m = rec.match(/^\d+ path=(.*)$/m); long = m ? m[1] : null; const l = rec.match(/^\d+ linkpath=(.*)$/m); longLink = l ? l[1] : null; const t = rec.match(/^\d+ mtime=(\d+)/m); longTime = t ? +t[1] : null; }
     else if (kind === 'L') long = utf8.decode(read(body, len)).replace(/\0.*$/s, '');
     else {
       if (long !== null) { name = long; long = null; }
-      const mode = parseInt(field(h, 100, 8).trim() || '0', 8);
-      if (kind === '0' || kind === '\0' || kind === '5') out.push({ name: name.replace(/\/+$/, ''), offset: body, size: len, dir: kind === '5', exec: kind !== '5' && (mode & 0o100) !== 0 });
+      const mode = parseInt(field(h, 100, 8).trim() || '0', 8), mtime = longTime ?? (parseInt(field(h, 136, 12).trim() || '0', 8) || 0);
+      if (kind === '0' || kind === '\0' || kind === '5') out.push({ name: name.replace(/\/+$/, ''), offset: body, size: len, dir: kind === '5', exec: kind !== '5' && (mode & 0o100) !== 0, mtime: kind === '5' ? 0 : mtime });
       else if (kind === '2') out.push({ name: name.replace(/\/+$/, ''), offset: body, size: 0, dir: false, link: longLink ?? field(h, 157, 100) });
-      longLink = null;
+      longLink = null; longTime = null;
     }
     at = body + Math.ceil(len / 512) * 512;
   }
@@ -133,7 +134,7 @@ export class Drive {
     const parent = this.#parent(e.name), old = this.nodes.get(lower);
     if (e.dir && old?.dir) return;
     const node = e.dir ? { dir: true, name: base, children: new Map() } : e.link !== undefined ? { dir: false, name: base, size: 0, link: e.link }
-      : { dir: false, name: base, size: e.size, offset: e.offset, layer: k, read: layer?.read, exec: !!e.exec, sha256: e.sha256 };
+      : { dir: false, name: base, size: e.size, offset: e.offset, layer: k, read: layer?.read, exec: !!e.exec, sha256: e.sha256, mtime: e.mtime || 0 };
     if (e.link !== undefined) this.links = true;
     this.nodes.set(lower, node); parent.children.set(this.#key(base), node);
   }
@@ -158,6 +159,7 @@ export class Drive {
   link(path) { const n = this.node(path, false); return n && n.link !== undefined ? n.link : null; }       // a link's target, or null
   exec(path) { const n = this.node(path); return !n || n.dir ? -1 : n.exec ? 1 : 0; }                     // the executable bit
   stat(path) { const n = this.node(path); return !n ? -1 : n.dir ? -2 : n.size; }                     // as the runtime's host_stat
+  mtime(path) { const n = this.node(path); return !n ? -1 : n.dir || n.link !== undefined ? 0 : n.mtime || 0; }   // as host_mtime: seconds since 1970, 0 none
   list(path) { const n = this.node(path); if (!n?.dir) return null; return [...n.children.values()].map((c) => c.name + (c.dir ? '/' : '') + '\n').join(''); }
   // up to `length` bytes at `offset` of a file, or null
   read(path, offset = 0, length = Infinity) {
@@ -178,7 +180,7 @@ export class Drive {
   // The drive from its drive.json (docs/spec/image.md#an-image-over-http): its files are read by their sha256
   static fromIndex(index) {
     if (index.schema !== 1) throw new Error(`image: drive.json is of schema ${index.schema}: this host reads schema 1`);
-    const entries = index.entries.map((e) => ({ name: e.path, dir: e.type === 'd', exec: e.type === 'x', size: e.size ?? 0, sha256: e.sha256, ...(e.type === 'l' ? { link: e.target } : {}) }));
+    const entries = index.entries.map((e) => ({ name: e.path, dir: e.type === 'd', exec: e.type === 'x', size: e.size ?? 0, sha256: e.sha256, mtime: e.mtime ?? 0, ...(e.type === 'l' ? { link: e.target } : {}) }));
     return new Drive([{ entries, read: null }], { caseSensitive: !!index.case_sensitive });
   }
 }
@@ -189,7 +191,7 @@ export function driveIndex(drive, hashOf) {
   for (const { path, node } of drive.walk()) {
     if (node.dir) entries.push({ path, type: 'd' });
     else if (node.link !== undefined) entries.push({ path, type: 'l', target: node.link });
-    else entries.push({ path, type: drive.cs && node.exec ? 'x' : 'f', sha256: hashOf(node), size: node.size });
+    else entries.push({ path, type: drive.cs && node.exec ? 'x' : 'f', sha256: hashOf(node), size: node.size, ...(node.mtime ? { mtime: node.mtime } : {}) });
   }
   const enc = new TextEncoder(), cmp = (a, b) => { const x = enc.encode(a), y = enc.encode(b); for (let i = 0; i < x.length && i < y.length; i++) if (x[i] !== y[i]) return x[i] - y[i]; return x.length - y.length; };
   entries.sort((a, b) => cmp(a.path, b.path));

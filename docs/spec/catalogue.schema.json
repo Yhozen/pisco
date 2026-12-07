@@ -537,7 +537,8 @@
         "unpinned",
         "url",
         "size",
-        "where"
+        "where",
+        "steam"
       ],
       "additionalProperties": false,
       "properties": {
@@ -594,6 +595,43 @@
             "string",
             "null"
           ]
+        },
+        "steam": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "app",
+            "depot",
+            "manifest",
+            "path"
+          ],
+          "additionalProperties": false,
+          "description": "added: the Steam app that ships it ([input.steam], spec/recipe.md#steam): its app, depot and manifest, and its path below the app's folder; null when Steam does not",
+          "properties": {
+            "app": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "depot": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "manifest": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[0-9]+$"
+            },
+            "path": {
+              "type": "string"
+            }
+          }
         }
       }
     },
