@@ -176,13 +176,14 @@
 #   xcl      tests/gfx/xcl.sh: XCL's console test title in Chrome, when it has been built into out/xcltitle-game
 #   d3d11    tests/gfx/d3d11.sh: the Direct3D 11 fixtures (fixtures/d3d11: a triangle; a textured cube with depth,
 #            an index buffer and constant buffers; render to texture with blending; a compute shader; levels, arrays,
-#            cube maps, cleared unordered access views and the state read back; multisampling and queries), their HLSL
+#            cube maps, cleared unordered access views and the state read back; multisampling and queries; indirect
+#            draws and a dispatch with their arguments on the GPU, BC1 and R8 levels), their HLSL
 #            compiled by Microsoft's d3dcompiler_47.dll under Wine (D3DCOMPILER: ezEngine's release has it; skipped
 #            without it or without Wine), run under Wine: what they print, their frames' checksums and the compute
 #            shader's numbers, must be fixtures/d3d11/expected.txt; their pictures go to out/oracle/d3d11. Then the
-#            six lifted (rt/windows-x64/d3d11.c), strict in Node, and with tools/shader-prep.mjs and Chrome
+#            seven lifted (rt/windows-x64/d3d11.c), strict in Node, and with tools/shader-prep.mjs and Chrome
 #            played against Wine's pictures and what they print
-#   d3d11w64 the same, the six built as wasm64 with the high heap (D3D11_WIDTH=wasm64): their resources, the GPU ring
+#   d3d11w64 the same, the seven built as wasm64 with the high heap (D3D11_WIDTH=wasm64): their resources, the GPU ring
 #            and the fences above 4 GiB. Needs the wasm64 C library (tools/setup-toolchain.sh wasm64). Not a default step
 #   rtshaders  tests/gfx/runtime-shaders.sh: shaders without a translation in the image, translated by the GPU back end
 #            at run time (web/gpu/dxbc2wgsl.js): fixtures/d3d11-runtime draws with three DXBC shaders of ezEngine's

@@ -34,3 +34,7 @@ msaa: event done; timestamps: frequency given, not disjoint, in order
 msaa: gpu occlusion: the triangle in front passes samples, the one behind passes none
 msaa: 320x240 checksum 2b2ae425 (160,120)=26,204,51,255 (2,2)=26,26,51,255 (317,2)=26,26,51,255 (2,237)=26,26,51,255 (80,80)=26,204,51,255
 msaa: 10 frames
+indirect: feature level b000
+indirect: args 0:4 1:4 2:4 3:2 4:6 5:3 6:6 7:8 8:1 9:6 10:5 11:0 12:12 13:0
+indirect: 320x240 checksum 796bbb95 (160,120)=26,26,38,255 (2,2)=26,26,38,255 (317,2)=26,26,38,255 (2,237)=26,26,38,255 (80,80)=26,26,38,255
+indirect: 10 frames

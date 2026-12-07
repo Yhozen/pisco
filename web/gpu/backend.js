@@ -128,6 +128,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const layouts = new WeakMap(), ids = new WeakMap(); let nextId = 1;
   const idOf = (o) => { let i = ids.get(o); if (!i) ids.set(o, i = nextId++); return i; };
   const skip = (why) => { stats.skipped[why] = (stats.skipped[why] || 0) + 1; };
+  const warned = {};   // what is said once a run
 
   const findVA = (va) => {
     let lo = 0, hi = vas.length;
@@ -435,6 +436,14 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const n4 = Math.max(4, Math.ceil(size / 4) * 4), b = device.createBuffer({ size: n4, usage: GPUBufferUsage.INDEX | GPUBufferUsage.VERTEX | GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
       writeBuf(b, 0, guestBytes(va, n4)); temps.push(b); return { r: { gpu: b, size: n4 }, offset: 0 };
     };
+    // an indirect call's arguments: read by the GPU where they are (uploaded from guest memory first, as any buffer a
+    // segment reads; a compute shader's writes before it in the segment land after that upload). A first instance
+    // other than 0 needs the device's indirect-first-instance, else WebGPU skips the draw: said once
+    const argsBuffer = ([r, off], bytes) => {
+      if (!r || r.dim !== 0 || off % 4 || off + bytes > r.size) return false;
+      if (!device.features.has('indirect-first-instance') && !warned.firstInstance) { warned.firstInstance = true; log('gpu: indirect draws on a device without indirect-first-instance: one with a first instance is skipped'); }
+      useBuffer(r, off, bytes); return true;
+    };
     const bufferAt = (va, size) => { const f = findVA(va); if (f) { useBuffer(f.r, f.offset, size); return f; } return isGuest(va) && va ? guestBuffer(va, size) : null; };
     // a target's view: its mip and array slice (a 3D texture's: its depth slice, an attachment's depthSlice)
     const rtView = (d) => {
@@ -576,8 +585,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (tex.length - alias.length > maxTextures && !ps.tooMany) { ps.tooMany = true; log(`gpu: shader ${ps.digest}: ${tex.length - alias.length} different textures bound, more than the stage's ${maxTextures}`); }
       return alias.join(',');
     };
-    const draw = async (indexed, args, ibOverride) => {
+    // (indirect: [buffer resource, offset]: the arguments are the GPU's, at that offset; args is then unused)
+    const draw = async (indexed, args, ibOverride, indirect) => {
       const p = psos.get(st.pso); if (!p || p.kind !== 0) return skip('no graphics pipeline state');
+      if (indirect && !argsBuffer(indirect, indexed ? 20 : 16)) return skip('an indirect draw without its buffer');
       if (st.active.size && !qs) { endPass(); qs = device.createQuerySet({ type: 'occlusion', count: 4096 }); temps.push(qs); } // passes need it from their start
       if (!beginPass()) return skip('no render target');
       let ib = null;
@@ -603,8 +614,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (q >= 0) { pass.beginOcclusionQuery(q); drawQueries.push([q, [...st.active]]); }
       if (indexed) {
         pass.setIndexBuffer(ib.at.r.gpu, ib.format, ib.at.offset, Math.min(ib.size, ib.at.r.gpu.size - ib.at.offset));
-        pass.drawIndexed(args[0], args[1], args[2], args[3] | 0, args[4]);
-      } else pass.draw(args[0], args[1], args[2], args[3]);
+        if (indirect) pass.drawIndexedIndirect(indirect[0].gpu, indirect[1]); else pass.drawIndexed(args[0], args[1], args[2], args[3] | 0, args[4]);
+      } else if (indirect) pass.drawIndirect(indirect[0].gpu, indirect[1]);
+      else pass.draw(args[0], args[1], args[2], args[3]);
       if (q >= 0) pass.endOcclusionQuery();
       if (probe?.active(presents) && !passDepth) {
         // (?passprobe: the draw's targets, the pixel shader's textures and constant buffers, read after it)
@@ -619,14 +631,16 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       }
     };
     // a dispatch: its own compute pass, bound through the compute root signature (bind point 1)
-    const dispatch = async (a) => {
+    const dispatch = async (a, indirect) => {
       const p = psos.get(st.pso); if (!p || p.kind !== 1) return skip('no compute pipeline state');
+      if (indirect && !argsBuffer(indirect, 12)) return skip('an indirect dispatch without its buffer');
       const pl = await computePipeline(p); if (!pl) return skip('no compute pipeline');
       endPass(); flushClears();
       const bgs = bindGroups(pl, 1); if (!bgs) return skip('a binding is missing');
       const cp = enc.beginComputePass(); cp.setPipeline(pl);
       for (const [i, bg] of bgs) cp.setBindGroup(i, bg);
-      cp.dispatchWorkgroups(a[0], a[1], a[2]); cp.end(); stats.dispatches = (stats.dispatches || 0) + 1;
+      if (indirect) cp.dispatchWorkgroupsIndirect(indirect[0].gpu, indirect[1]); else cp.dispatchWorkgroups(a[0], a[1], a[2]);
+      cp.end(); stats.dispatches = (stats.dispatches || 0) + 1;
     };
     const subOf = (r, x) => ({ mip: x % r.mips, layer: Math.floor(x / r.mips) });
     // ResolveSubresource: a render pass with the multisampled texture as its attachment and the destination as its
@@ -748,6 +762,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         case GPU.L_DRAW: await draw(false, a); break;
         case GPU.L_DISPATCH: await dispatch(a); break;
         case GPU.L_DRAW_INDEXED: await draw(true, [a[0], a[1], a[2], a[3] | 0, a[4]]); break;
+        case GPU.L_DRAW_INDIRECT: await draw(false, null, null, [res.get(a[0]), u64(a[1], a[2])]); break;
+        case GPU.L_DRAW_INDEXED_INDIRECT: await draw(true, null, null, [res.get(a[0]), u64(a[1], a[2])]); break;
+        case GPU.L_DISPATCH_INDIRECT: await dispatch(null, [res.get(a[0]), u64(a[1], a[2])]); break;
         case GPU.L_DRAW_INDEXED_X: { const format = a[2] === 57 ? 'uint16' : 'uint32', size = a[3] * (format === 'uint16' ? 2 : 4), va = u64(a[0], a[1]); await draw(true, [a[3], 1, 0, 0, 0], { va, size, format, at: bufferAt(va, size) }); break; }
         case GPU.L_COPY_BUFFER: {
           endPass(); flushClears();

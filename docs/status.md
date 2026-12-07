@@ -175,7 +175,14 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   register (`add r9,rax; jmp r9`); the lifter recovers it now (LF3), and none of the other 912 `jmp reg` in its 41
   modules is a switch. Then it asserted in ezFoundation's `ReplaceSubString`: a chunk of the function, an entry of its own, read
   the flags of the function's compare, and a lifted function's flags started at zero. A jump into a function that
-  reads them first now passes them in the Cpu (LF4; 2,185 such jumps in the 41 modules).
+  reads them first now passes them in the Cpu (LF4; 2,185 such jumps in the 41 modules). Then it loaded its scene,
+  presented 1,101 frames of its loading screen and stopped at its first indirect draw. DX4: `DrawInstancedIndirect`,
+  `DrawIndexedInstancedIndirect` and `DispatchIndirect` read their arguments on the GPU (WebGPU's indirect calls take
+  Direct3D 11's layouts), and every `ID3D11*` method ezEngine's renderer calls is answered or refused on purpose
+  (`OpenSharedResource`, the geometry, hull and domain shaders: the two geometry shaders in the release's cache
+  belong to the loading and missing material and to Jolt's debug meshes). The run's 952 "inconsistent" texture
+  writes were the null back end's check taking every texel as 4 bytes. `fixtures/d3d11/indirect` draws Wine's
+  picture in Chrome, 0 % of pixels apart (`tests/run.sh d3d11`). The image is not built again yet.
 - **WASAPI** (AU0, [ezengine.md](ezengine.md#sound)): Windows Core Audio's shared mode on the runtime's mixer, for
   FMOD Studio and miniaudio, which ezEngine's samples play through. `fixtures/wasapi` (two tones, polled and
   event-driven) prints Wine's 73 lines in Node, strict, on the virtual and the host's clock, and its sound is the
