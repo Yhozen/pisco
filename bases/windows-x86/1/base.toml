@@ -18,7 +18,7 @@ features = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "sse3", "
 [impl]
 # pisco's: the core (rt/*.c) and the Windows x86 runtime's folder (the profile `win32` of tools/build-app.sh), less the
 # libraries below; paths from the repository's root, `*` within a file name
-sources = ["rt/*.c", "rt/windows-x86/*.c"]
+sources = ["rt/*.c", "rt/windows/*.c", "rt/windows-x86/*.c"]
 opt = "-O2"
 
 [registry]

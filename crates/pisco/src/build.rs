@@ -65,17 +65,34 @@ fn check_pin(pin: &Pin, sha: &str, what: &str) -> R<()> {
 }
 /// The store's inputs: a file input by its sha256 (docs/images.md#the-store)
 fn input_cache() -> PathBuf { crate::store::home().join("inputs/sha256") }
-/// Where a file input is when the command line does not say: beside the recipe (`file`), in the store's inputs (by
-/// one of its sha256s), or fetched from its `url` into them. The input is checked by its caller
+/// Where an input is when the command line does not say: beside the recipe (`file`), in the store's inputs (by one of
+/// its sha256s), in the person's Steam libraries ([input.steam]), or fetched from its `url` into the store's inputs.
+/// The input is checked by its caller
 fn locate(r: &Recipe, i: &recipe::Input, yes: bool) -> R<PathBuf> {
     let beside = r.dir.join(&i.file);
-    if beside.exists() || i.folder { return Ok(beside); }
+    if beside.exists() { return Ok(beside); }
     let shas: &[String] = match &i.pin { Pin::Sha256(l) => l, _ => &[] };
-    if let Some(p) = shas.iter().map(|h| input_cache().join(h)).find(|p| p.is_file()) { say(&format!("input: {} from the store's inputs ({})", i.id, p.display())); return Ok(p); }
+    if !i.folder { if let Some(p) = shas.iter().map(|h| input_cache().join(h)).find(|p| p.is_file()) { say(&format!("input: {} from the store's inputs ({})", i.id, p.display())); return Ok(p); } }
+    if let Some(s) = &i.steam { if let Some(p) = from_steam(i, s)? { return Ok(p); } }
     if !i.urls.is_empty() { return fetch_input(r, i, shas, yes); }
+    // a folder the recipe names that is not there yet: its own message, from the build (a built_by input)
+    if i.folder && matches!(i.pin, Pin::BuiltBy(_)) { return Ok(beside); }
     let pin = match &i.pin { Pin::Sha256(l) => format!("sha256 {}", l.join(" or ")), Pin::BuiltBy(b) => format!("made by {b}"), Pin::Unpinned(w) => format!("any version: {w}") };
-    Err(format!("input {id}: {file} is not beside the recipe, nor in the store's inputs. Give it: --input {id}=<path to {file}> ({pin}{wh})",
-        id = i.id, file = i.file, wh = i.where_.as_ref().map(|w| format!("; where: {w}")).unwrap_or_default()))
+    let steam = i.steam.as_ref().map(|s| format!("\n  it is Steam's app {}, and none of Steam's libraries on this computer has it{}: get it {}",
+        s.app, match crate::steam::libraries().len() { 0 => " (no Steam found: PISCO_STEAM names its folder)".to_string(), n => format!(" ({n} looked in: pisco steam lists them)") }, crate::steam::how_to_get(s))).unwrap_or_default();
+    Err(format!("input {id}: {file} is not beside the recipe{store}. Give it: --input {id}=<path to {file}> ({pin}{wh}){steam}",
+        id = i.id, file = i.file, store = if i.folder { "" } else { ", nor in the store's inputs" }, wh = i.where_.as_ref().map(|w| format!("; where: {w}")).unwrap_or_default()))
+}
+/// An input in the person's Steam libraries: the best place Steam has it (crates/pisco/src/steam.rs), said, with what
+/// Steam says of its version; None when no library has it
+fn from_steam(i: &recipe::Input, s: &recipe::SteamRef) -> R<Option<PathBuf>> {
+    let Some(f) = crate::steam::best(s) else { return Ok(None) };
+    if i.folder != f.path.is_dir() { return Err(format!("input {}: Steam's app {} has {} at {}: a {}, the recipe wants a {}", i.id, s.app, s.path, f.path.display(), if f.path.is_dir() { "folder" } else { "file" }, if i.folder { "folder" } else { "file" })); }
+    if f.how == "installed" && !f.complete { say(&format!("warning: Steam has not finished installing or updating app {} (its StateFlags): its files may not all be there", s.app)); }
+    let build = f.build.as_ref().map(|b| format!(", Steam's build {b}")).unwrap_or_default();
+    say(&format!("input: {} from Steam ({} app {}{build}): {}", i.id, if f.how == "depot" { "the downloaded depot of" } else { "installed" }, s.app, f.path.display()));
+    if let (Some(want), Some(has)) = (&s.manifest, &f.manifest) { if want != has { say(&format!("input: {}: Steam has manifest {has} of depot {}, the recipe was checked with {want}: another version of the game, checked as any input is", i.id, s.depot.unwrap_or(0))); } }
+    Ok(Some(f.path))
 }
 /// An input fetched from its publisher (its `url`s, in order: docs/spec/recipe.md#inputs), as the AUR's sources are:
 /// first the user is asked (--yes answers; with no terminal to ask on, it is refused); a server that says another
@@ -191,6 +208,8 @@ fn publish(tmp: &Path, dst: &Path) -> R<()> {
     io(std::fs::rename(tmp, dst), dst)
 }
 fn tmp_name(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(format!(".tmp{}", std::process::id())); PathBuf::from(s) }
+/// A stopped build's lifted C, kept to be taken up again (serve::sweep makes it of the build's <key>.tmp<pid>)
+pub fn partial_name(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(".partial"); PathBuf::from(s) }
 
 // ---- 1. the source ----
 pub struct Extracted { pub files: BTreeMap<String, PathBuf>, pub dirs: Vec<String>, pub app_guest: String, pub added: Vec<String> }
@@ -308,7 +327,9 @@ fn added(r: &Recipe, with: &[(String, PathBuf)]) -> R<(Vec<(String, PathBuf)>, S
     for a in &r.source.adds {
         let var = a.from.to_ascii_uppercase().replace('-', "_");
         let file = r.inputs.iter().find(|i| i.id == a.from).map(|i| r.dir.join(&i.file)).filter(|p| p.is_dir());
-        let dir = bound(with, &a.from).cloned().or_else(|| std::env::var_os(&var).map(PathBuf::from)).or(file)
+        let steam = || r.inputs.iter().find(|i| i.id == a.from).and_then(|i| i.steam.as_ref()).and_then(crate::steam::best).filter(|f| f.path.is_dir())
+            .map(|f| { say(&format!("input: {} from Steam: {}", a.from, f.path.display())); f.path });
+        let dir = bound(with, &a.from).cloned().or_else(|| std::env::var_os(&var).map(PathBuf::from)).or(file).or_else(steam)
             .ok_or(format!("input {0}: say where its folder is: pisco build --input {0}=<folder> (or the environment variable {var})", a.from))?;
         check_pin(&a.pin, &folder_digest(&dir, Some(&a.files), modes(r))?, &format!("{} ({})", dir.display(), a.from))?;
         let to = recipe::drive_path(&a.to)?;
@@ -546,16 +567,41 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
         crate::events::step("compile", program.clone()).cached();
     } else {
         let read = crate::events::step("read", program.clone());
-        let tmp = tmp_name(&out); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
-        let o = Command::new(&t.lifter).arg(exe).arg("app.c").args(&args).args(&dll_dirs).args(&loads).current_dir(&tmp).output().map_err(|e| format!("lifter: {e}"))?;
-        io(std::fs::write(tmp.join("lifter.log"), [&o.stdout[..], &o.stderr[..]].concat()), &tmp)?;
-        if !o.status.success() { return Err(format!("the lifter failed: see {}", tmp.join("lifter.log").display())); }
+        let tmp = tmp_name(&out); let _ = std::fs::remove_dir_all(&tmp);
+        // a stopped build of the same key left its lifted C and some objects (<key>.partial, kept by serve::sweep): this
+        // build takes it over (a rename: one build at a time) and compiles what is missing
+        // (<key>.partial, or a <key>.tmp<pid> whose build is no longer running: kill(pid, 0) fails with ESRCH)
+        let mut left = vec![partial_name(&out)];
+        let stem = format!("{key}.tmp");
+        for e in std::fs::read_dir(cache.join("lift")).into_iter().flatten().filter_map(|e| e.ok()) {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if let Some(pid) = n.strip_prefix(&stem).and_then(|p| p.parse::<i32>().ok()) {
+                if pid as u32 != std::process::id() && unsafe { libc::kill(pid, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) { left.push(e.path()); }
+            }
+        }
+        let resumed = left.iter().any(|l| l.join("lifted").is_file() && std::fs::rename(l, &tmp).is_ok()) && tmp.join("app.env").is_file();
+        if resumed {
+            // (clang writes an object under another name and renames it when it is whole: what a stopped clang left goes)
+            for e in io(std::fs::read_dir(&tmp), &tmp)?.filter_map(|e| e.ok()) { if e.file_name().to_string_lossy().ends_with(".o.tmp") { let _ = std::fs::remove_file(e.path()); } }
+            let (all, done) = (c_files(&tmp)?.len(), c_files(&tmp)?.iter().filter(|c| tmp.join(format!("{c}.o")).is_file()).count());
+            say(&format!("lift: a stopped build's lifted C taken up again: {done} of its {all} files of C compiled already"));
+        } else {
+            let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
+            let o = Command::new(&t.lifter).arg(exe).arg("app.c").args(&args).args(&dll_dirs).args(&loads).current_dir(&tmp).output().map_err(|e| format!("lifter: {e}"))?;
+            io(std::fs::write(tmp.join("lifter.log"), [&o.stdout[..], &o.stderr[..]].concat()), &tmp)?;
+            if !o.status.success() { return Err(format!("the lifter failed: see {}", tmp.join("lifter.log").display())); }
+            io(std::fs::write(tmp.join("lifted"), b""), &tmp)?;
+        }
         let lifted_at = time.elapsed().as_secs_f64();
         read.done();
         let (bits, _, _, os) = env_of(&tmp)?;
         let mut flags = cflags(t, cache, &r.opt, bits, &os); if pic { flags.push("-fPIC".into()); }
+        // (a stopped build's objects were made with the flags it wrote down; with other flags they are made again)
+        if resumed && std::fs::read_to_string(tmp.join("cflags.part")).unwrap_or_default() != flags.join(" ") { for c in c_files(&tmp)? { let _ = std::fs::remove_file(tmp.join(format!("{c}.o"))); } }
+        io(std::fs::write(tmp.join("cflags.part"), flags.join(" ")), &tmp)?;
         let mut jobs = Vec::new();
         for c in c_files(&tmp)? {
+            if resumed && tmp.join(format!("{c}.o")).is_file() { continue; }
             let mut cmd = Command::new(&t.clang);
             cmd.args(&flags).arg("-ffreestanding").arg("-c").arg(&c).arg("-o").arg(format!("{c}.o")).current_dir(&tmp);
             jobs.push((c, cmd));
@@ -564,6 +610,7 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
         let compile = crate::events::step("compile", program.clone());
         run_all(jobs, Some((&compile, 0)))?;
         compile.done();
+        let _ = std::fs::remove_file(tmp.join("cflags.part"));
         io(std::fs::write(tmp.join("cflags"), flags.join(" ")), &tmp)?;
         io(std::fs::write(tmp.join("ok"), b""), &tmp)?;
         publish(&tmp, &out)?;
@@ -677,8 +724,10 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     }
     let (tree, tree_files) = game.digest();
     lock(&r, &tree, tree_files, o.lock)?;
+    // [shaders]: the app's own shader bytecode, translated (a layer with the warm-up's, below)
+    let translated = translate_shaders(root, &r, &ex, &cache)?;
     if o.files_only {
-        say(&format!("{}: its files, {tree_files}, tree sha256:{tree}{} (--files-only: nothing compiled)", r.name, if r.dir.join("recipe.lock").is_file() { ", the lock's" } else { "" }));
+        say(&format!("{}: its files, {tree_files}, tree sha256:{tree}{} (--files-only: nothing compiled{})", r.name, if r.dir.join("recipe.lock").is_file() { ", the lock's" } else { "" }, if translated.is_some() { ", its shaders translated" } else { "" }));
         if crate::events::json() { crate::events::emit(json!({ "event": "built", "app": r.name, "tree": format!("sha256:{tree}"), "files": tree_files, "seconds": (start.elapsed().as_secs_f64() * 10.0).round() / 10.0 })); }
         else { println!("sha256:{tree}"); }
         return Ok(());
@@ -929,13 +978,16 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     }
     Ok(man.digest.clone())
     };
+    let folder = exe_guest.rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default();
+    let translated = translated.map(|d| shader_tree(&d, &folder)).transpose()?;
     let digest = match &r.shaders {
-        None => { let d = write(None)?; pack.done(); d }
+        None => { let d = write(translated.as_ref())?; pack.done(); d }
         Some(sh) => {
-            let first = write(None)?;
+            let first = write(translated.as_ref())?;
             pack.done();
             let s = crate::events::step("shaders", json!({}));
-            let tree = shaders_layer(root, &r, sh, &out, &first, &ex.app_guest, &cache)?;
+            let mut tree = shaders_layer(root, &r, sh, &out, &first, &folder, &cache)?;
+            if let Some(t) = translated { for (k, v) in t.entries { tree.entries.entry(k).or_insert(v); } }
             s.done();
             let pack = crate::events::step("pack", json!({}));
             let d = write(Some(&tree))?;
@@ -1066,10 +1118,52 @@ fn react_native(root: &Path, r: &Recipe, base: &Base, t: &Tools, cache: &Path, o
     Ok(())
 }
 
+/// [shaders] translate: the app's files below each place it names (an engine's shader cache), every shader container
+/// in them translated by tools/shader-prep.mjs (DXBC by tools/dxbc-wgsl, DXIL by dxil2spv and naga) into
+/// <cache>/shaders/files-<key>/shaders, once per set of files and version of the tools: that folder, or None
+fn translate_shaders(root: &Path, r: &Recipe, ex: &Extracted, cache: &Path) -> R<Option<PathBuf>> {
+    if r.translate.is_empty() { return Ok(None); }
+    let mut files: Vec<(&String, &PathBuf)> = Vec::new();
+    for p in &r.translate {
+        let g = recipe::drive_path(p)?.to_ascii_lowercase();
+        let below: Vec<_> = ex.files.iter().filter(|(f, _)| { let f = f.to_ascii_lowercase(); f == g || f.starts_with(&format!("{g}/")) }).collect();
+        if below.is_empty() { return Err(format!("[shaders] translate: {p} is not among the app's files")); }
+        files.extend(below);
+    }
+    files.sort(); files.dedup();
+    let mut key = String::from("shaders.translate\n");
+    for f in ["tools/shader-prep.mjs", "tools/dxbc-wgsl/dxbc2wgsl.mjs", "target/dxil2spv"] { if let Ok(d) = std::fs::read(root.join(f)) { key.push_str(&format!("{f} {}\n", oci::sha256(&d))); } }
+    for (g, h) in &files { key.push_str(&format!("{g} {}\n", oci::sha256(&io(std::fs::read(h), h)?))); }
+    let key = oci::sha256(key.as_bytes());
+    let dir = cache.join("shaders").join(format!("files-{}", &key[..32]));
+    let t = Instant::now();
+    if dir.is_dir() { say(&format!("shaders: {} files' shaders, cached ({})", files.len(), &key[..16])); return Ok(Some(dir.join("shaders"))); }
+    let tmp = tmp_name(&dir); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
+    let o = Command::new("node").arg(root.join("tools/shader-prep.mjs")).args(files.iter().map(|(_, h)| h.as_os_str())).arg("--out").arg(tmp.join("shaders"))
+        .output().map_err(|e| format!("node: {e}"))?;
+    let log = tmp.join("prep.log");
+    io(std::fs::write(&log, [&o.stdout[..], &o.stderr[..]].concat()), &log)?;
+    if !o.status.success() { return Err(format!("[shaders] translate: tools/shader-prep.mjs failed: see {}", log.display())); }
+    let line = String::from_utf8_lossy(&o.stdout).lines().last().unwrap_or("").split(" -> ").next().unwrap_or("").trim_start_matches("shader-prep: ").to_string();
+    publish(&tmp, &dir)?;
+    say(&format!("shaders: {line} ({:.1} s)", t.elapsed().as_secs_f64()));
+    Ok(Some(dir.join("shaders")))
+}
+/// The translated shaders as a layer's files: `shaders/` in the folder of the app's exe, where the GPU back end looks
+fn shader_tree(dir: &Path, folder: &str) -> R<Tree> {
+    let (mut fs, mut ds) = (Vec::new(), Vec::new());
+    if dir.is_dir() { walk(dir, "", &mut fs, &mut ds)?; }
+    let mut tree = Tree::default();
+    let at = |rel: &str| if folder.is_empty() { format!("shaders/{rel}") } else { format!("{folder}/shaders/{rel}") };
+    tree.dir(&at("").trim_end_matches('/').to_string());
+    for (rel, h) in fs { tree.file(&at(&rel), io(std::fs::read(&h), &h)?); }
+    Ok(tree)
+}
+
 /// [warmup]: the image run once in Node (SW_HLSL_CAPTURE: D3DCompile logs each source it has no shader for and
 /// answers with a placeholder; SW_EXIT_FRAMES: the run ends after that many presents), the logged sources compiled
 /// by tools/hlsl-prep.mjs (dxc, then tools/shader-prep.mjs: dxil2spv and naga) into <cache>/shaders/<key>, once per
-/// image and session; returned as a layer: the files under the app's folder, `shaders/`
+/// image and session; returned as a layer: the files under the folder of the app's exe, `shaders/`
 fn shaders_layer(root: &Path, r: &Recipe, sh: &recipe::Shaders, image: &Path, image_digest: &str, app_guest: &str, cache: &Path) -> R<Tree> {
     let session = sh.session.as_ref().map(|s| r.dir.join(s));
     let mut key = format!("image {image_digest}\nframes {}\n", sh.frames);

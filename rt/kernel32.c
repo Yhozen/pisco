@@ -169,6 +169,7 @@ static void create_semaphore(Cpu *c, const char *name) {
 }
 IMP(kernel32, CreateSemaphoreA) { create_semaphore(c, ARG(3) ? GSTR(ARG(3)) : 0); }
 IMP(kernel32, CreateSemaphoreW) { char *n = ARG(3) ? rt_narrow(GWSTR(ARG(3))) : 0; create_semaphore(c, n); free(n); }
+IMP(kernel32, CreateSemaphoreExW) { char *n = ARG(3) ? rt_narrow(GWSTR(ARG(3))) : 0; create_semaphore(c, n); free(n); } // (attributes, count, max, name, flags, access)
 IMP(kernel32, ReleaseSemaphore) {
   Object *o = rt_handle_get(ARG(0)); s32 n = (s32)ARG(1);
   if (!o || o->type != OBJ_SEMAPHORE) { SET_LAST_ERROR(6); RET(0); return; }
@@ -547,6 +548,7 @@ static const char *module_path_of(u64 h) {
   if (!m) return 0;
   char *b = buf[k++ & 15];
   if (!strncasecmp(m->name, "c:/", 3)) snprintf(b, 300, "C:\\%s", m->name + 3);   // a DLL lifted from the image's drive
+  else if (vfs_title_dir()) { const char *e = getenv("SW_EXE"); snprintf(b, 300, "%.*s\\%s", (int)(strrchr(e, '\\') - e), e, m->name); }   // beside the exe, where the image put it
   else snprintf(b, 300, "C:\\title\\%s", m->name);
   for (char *p = b; *p; p++) if (*p == '/') *p = '\\';
   return b;
@@ -563,8 +565,18 @@ IMP(kernel32, GetModuleFileNameW) {
   GWSTR(ARG(1))[i] = 0;
   RET(i);
 }
+// A copy of a lifted DLL loaded under another name: ezEngine's plugins load from "<plugin>.loaded" or "<plugin><n>.loaded",
+// a copy beside the DLL (so that the DLL can be rebuilt while it runs): the module is the DLL's
+static const ModuleDef *module_or_copy(const char *n) {
+  const ModuleDef *m = rt_module_named(n); size_t l = strlen(n);
+  if (m || l < 8 || l > 290 || strcasecmp(n + l - 7, ".loaded")) return m;
+  char b[300]; memcpy(b, n, l - 7); b[l - 7] = 0;
+  if ((m = rt_module_named(b))) return m;
+  for (size_t k = l - 7; k > 0 && b[k - 1] >= '0' && b[k - 1] <= '9'; k--) b[k - 1] = 0;
+  return rt_module_named(b);
+}
 static void loaded(Cpu *c, const char *n) {
-  const ModuleDef *m = rt_module_named(n);
+  const ModuleDef *m = module_or_copy(n);
   u64 h = m ? rt_module_load(c, m) : module_handle(n);
   if (!h) SET_LAST_ERROR(126);
   if (rt_trace) rt_log("LoadLibrary %s -> 0x%llx", n, h);

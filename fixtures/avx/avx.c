@@ -71,11 +71,38 @@ int main(void) {
   PI("pblendvb", _mm256_blendv_epi8(ia, ib, ia)); PI("pblendd", _mm256_blend_epi32(ia, ib, 0x33)); PI("pabsd", _mm256_abs_epi32(ib));
   PX("pinsrd", _mm_insert_epi32(xa, i32[9], 2)); PS("pextrd", _mm_extract_epi32(xb, 3)); PX("movd", _mm_cvtsi32_si128(i32[6]));
   uint64_t x = (uint64_t)i32[6] << 20 | (uint32_t)i32[3], y = (uint32_t)i32[12];
-  PS("andn", _andn_u64(x, ~y)); PS("blsr", _blsr_u64(x)); PS("rorx", (x >> 13 | x << 51)); PS("shlx", (x << (y & 63)));
+  PS("andn", __andn_u64(x, ~y)); PS("blsr", _blsr_u64(x)); PS("rorx", (x >> 13 | x << 51)); PS("shlx", (x << (y & 63)));
   PS("shrx", (x >> (y & 31))); PS("sarx", (uint64_t)((int64_t)-x >> (y & 63))); PS("bzhi", _bzhi_u64(x, 17)); PS("pdep", _pdep_u64(x, 0xf0f0f0f0f0f0ull));
   PS("pext", _pext_u64(x, 0xff00ff00ff00ull)); PS("popcnt", __builtin_popcountll(x));
   // (no lzcnt or tzcnt: the virtual CPU reports no LZCNT or BMI1, and runs them as bsr and bsf, as such a CPU does)
   PS("mulx", _mulx_u64(x, 0x9e3779b97f4a7c15ull, (unsigned long long *)&y) ^ y);
+  // masked moves, non-temporal moves, horizontal integer adds, fmaddsub, gathers, vpmuldq, vphminposuw, the MXCSR
+  __m256i mk = _mm256_setr_epi32(-1, 0, -1, -1, 0, 0, -1, 1), mq = _mm256_setr_epi64x(-1, 0, 0, -1);
+  P8("maskload_ps", _mm256_maskload_ps(f, mk)); PD("maskload_pd", _mm256_maskload_pd(d, mq)); PI("maskload_d", _mm256_maskload_epi32(i32, mk));
+  PI("maskload_q", _mm256_maskload_epi64((const long long *)i32, mq)); P4("maskload_ps4", _mm_maskload_ps(f + 4, _mm256_castsi256_si128(mk)));
+  PX("maskload_d4", _mm_maskload_epi32(i32 + 8, _mm256_extracti128_si256(mk, 1)));
+  { float sf[8]; int32_t si[8]; double sd[4]; long long sq[4];
+    for (int k = 0; k < 8; k++) { sf[k] = 0.25f; si[k] = 0x55; } for (int k = 0; k < 4; k++) { sd[k] = 0.5; sq[k] = 0x66; }
+    _mm256_maskstore_ps(sf, mk, b); _mm256_maskstore_epi32(si, mk, ib); _mm256_maskstore_pd(sd, mq, db); _mm256_maskstore_epi64(sq, mq, ia);
+    P8("maskstore_ps", _mm256_loadu_ps(sf)); PI("maskstore_d", _mm256_loadu_si256((void *)si)); PD("maskstore_pd", _mm256_loadu_pd(sd)); PI("maskstore_q", _mm256_loadu_si256((void *)sq));
+    _mm_maskstore_epi32(si, _mm256_castsi256_si128(mq), xa); PI("maskstore_d4", _mm256_loadu_si256((void *)si)); }
+  { static __m256i nt[2]; static __m256 ntf; static __m256d ntd;
+    _mm256_stream_si256(&nt[0], ia); _mm256_stream_ps((float *)&ntf, b); _mm256_stream_pd((double *)&ntd, da); _mm_sfence();
+    PI("movntdq", nt[0]); P8("movntps", ntf); PD("movntpd", ntd); PI("movntdqa", _mm256_stream_load_si256(&nt[0])); }
+  PI("phaddd", _mm256_hadd_epi32(ia, ib)); PI("phaddw", _mm256_hadd_epi16(ia, ib)); PI("phsubd", _mm256_hsub_epi32(ia, ib)); PI("phsubw", _mm256_hsub_epi16(ia, ib));
+  PI("phaddsw", _mm256_hadds_epi16(ia, ib)); PI("phsubsw", _mm256_hsubs_epi16(ia, ib)); PX("phaddd4", _mm_hadd_epi32(xa, xb)); PX("phsubw4", _mm_hsub_epi16(xa, xb));
+  P8("fmaddsub", _mm256_fmaddsub_ps(a, b, a)); P8("fmsubadd", _mm256_fmsubadd_ps(a, b, b)); P4("fmaddsub4", _mm_fmaddsub_ps(a4, b4, b4));
+  { __m256 r = a; __asm__("vfmaddsub213ps %2, %1, %0" : "+x"(r) : "x"(b), "x"(a)); P8("fmaddsub213", r);
+    __m256d q = da; __asm__("vfmsubadd231pd %2, %1, %0" : "+x"(q) : "x"(db), "m"(d[4])); PD("fmsubadd231m", q); }
+  PD("fmaddsubpd", _mm256_fmaddsub_pd(da, db, db)); PD("fmsubaddpd", _mm256_fmsubadd_pd(da, db, da));
+  __m256i gi = _mm256_and_si256(ib, _mm256_set1_epi32(7)); __m128i gx = _mm256_castsi256_si128(gi);
+  P8("gatherdps", _mm256_i32gather_ps(f, gi, 4)); PD("gatherdpd", _mm256_i32gather_pd(d, _mm_and_si128(gx, _mm_set1_epi32(3)), 8));
+  PI("gatherdd", _mm256_i32gather_epi32(i32 + 4, gi, 4)); PX("gatherdd4", _mm_i32gather_epi32(i32, gx, 4));
+  PI("gatherdd_mask", _mm256_mask_i32gather_epi32(ib, i32, gi, mk, 4)); P4("gatherqps", _mm256_i64gather_ps(f, _mm256_setr_epi64x(3, 1, 7, 0), 4));
+  PI("gatherqq", _mm256_i64gather_epi64((const long long *)i32, _mm256_setr_epi64x(2, 0, 7, 3), 8)); PD("gatherdpd_mask", _mm256_mask_i32gather_pd(db, d + 1, _mm_setr_epi32(2, 0, 1, 5), _mm256_castsi256_pd(mq), 8));
+  PI("pmulhrsw", _mm256_mulhrs_epi16(_mm256_slli_epi16(ia, 9), _mm256_slli_epi16(ib, 11))); PI("psignw", _mm256_sign_epi16(ia, ib)); PI("psignd", _mm256_sign_epi32(ib, ia)); PX("psignb4", _mm_sign_epi8(xa, xb));
+  PI("pmuldq", _mm256_mul_epi32(ia, ib)); PX("phminposuw", _mm_minpos_epu16(xb));
+  { unsigned cs = _mm_getcsr(); _mm_setcsr(cs | 0x6000); P4("ldmxcsr", _mm_round_ps(a4, _MM_FROUND_CUR_DIRECTION)); PS("stmxcsr", _mm_getcsr() & ~0x3fu); /* (not the exception flags: the runtime keeps none) */ _mm_setcsr(cs); }
   printf("%u checks\n", n);
   return 0;
 }

@@ -9,6 +9,7 @@ import { driveName, Drive } from '../image.mjs';
 import { sha256 } from '../sha256.mjs';
 import { processImports } from '../kernel.mjs';
 let bus = null;
+const gone = new Error('the process has ended');   // (thrown out of the app's code: kernel.mjs's end and exec, below)
 const kinds = ['trap', 'instruction not lifted', 'import not implemented', 'indirect call to unknown code', 'image does not fit', 'fatal'];
 // A pooled worker waits on its slot of `ctl` (state, tid, start argument): 1 = idle, 2 = claimed.
 onmessage = (e) => {
@@ -128,8 +129,14 @@ function run(d, stateLib = null) {
     android_input_open: (ring) => bus.postMessage({ androidInput: ring >>> 0 }), // the Android process's touches, keys and text (rt/android-x64/host.c)
     exit: (code) => exit(code),
   };
-  // a Linux app's process (web/kernel.mjs): the page starts the workers of a fork and of an execve
-  if (kernel) Object.assign(host, processImports(kernel, { pid, memory: () => memory, module, ask: (m) => postMessage(m), end: () => close(),
+  // a Linux app's process (web/kernel.mjs): the page starts the workers of a fork and of an execve, and makes their
+  // memory (main.js) while this process waits: a fork's copy, an execve's program's. A process that has ended, or whose
+  // execve the page has taken, leaves the app's code at once (`gone`, thrown through it) and says so: then its memory
+  // is the page's to give to the next process, and this worker ends rather than wait forever
+  const asked = (m) => { const done = new Int32Array(new SharedArrayBuffer(4)); postMessage({ ...m, done }); Atomics.wait(done, 0, 0); return done[0] === 1; };
+  if (kernel) Object.assign(host, processImports(kernel, { pid, memory: () => memory, module, ask: (m) => postMessage(m), end: () => { throw gone; },
+    fork: (child) => asked({ fork: { pid: child, pages: memory.buffer.byteLength / 65536, module } }),
+    exec: (what) => { if (asked({ exec: what })) throw gone; return false; },
     program: (name) => { const p = '/' + name.replace(/^c:\//i, ''); return programs && programs[p] ? { blob: programs[p] } : null; } }), pid === 1 ? { exit: host.exit } : {});
   // a new guest thread: claim an idle pooled worker (the page cannot start one for us while we block)
   const spawn = (arg) => {
@@ -194,5 +201,8 @@ function run(d, stateLib = null) {
     if (tid === 0 && mode === 'fork') { instance.exports.rt_fork_resume(); exit(0); }
     else if (tid === 0) { instance.exports._start(); exit(0); }
     else instance.exports.wasi_thread_start(tid, start);
-  } catch (err) { bus.postMessage({ out: `pisco: ${err && err.stack || err}\n` }); exit(123, String(err && err.message || err)); }
+  } catch (err) {
+    if (err === gone) { postMessage({ ended: pid }); close(); return; }
+    bus.postMessage({ out: `pisco: ${err && err.stack || err}\n` }); exit(123, String(err && err.message || err));
+  }
 }
