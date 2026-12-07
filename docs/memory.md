@@ -40,7 +40,16 @@ What it took:
   compiler-rt's builtins (LLVM 23.1.0, wasi-sdk 34's) for `wasm64-wasip1-threads` with wasi-sdk's clang, after
   `tools/wasm64/port-wasi-libc.py`: WASI's pointers and sizes as `intptr_t` (64 bits in wasm64, unchanged in
   wasm32), `<wasi/api.h>`'s wasm32 layout asserts kept for wasm32, the thread entry and stack pointer in i64,
-  a pointer-wide `a_cas_p`. About two minutes; `~/tools/wasm64-sysroot-34`.
+  a pointer-wide `a_cas_p`. About two minutes; `~/tools/wasm64-sysroot-34.1`.
+  The folder was `wasm64-sysroot-34` until 2026-12-07: the port read each import's declaration with its type and
+  name on one line, and `poll_oneoff`'s are on two, so its four pointers were still cut to 32 bits. A sleep
+  (`nanosleep`: `Sleep`, the mixer's thread) from a thread whose stack is above 4 GiB, as every thread but the first
+  is with the high heap, gave the host the address less 4 GiB: it read a time of 0 there, did not wait, and wrote
+  its count of events (a word of zeros) there. The thread span. Found in a Chrome trace of ezEngine's Testing
+  Chambers ([ezengine.md](ezengine.md#threads-that-did-not-sleep)). The port now takes the two lines, counts the
+  declarations it read against those there, and stops if a wrapper still cuts a pointer or a size;
+  `fixtures/memory64 --where`'s thread sleeps five times 20 ms and checks the time (0 ms with the old library with
+  the high heap, `tests/run.sh memory64`). A new folder name, so the old library is not used by mistake.
 - **The hosts.** A host reads the module's memory import: a 64-bit one gets a 64-bit shared memory of the
   module's maximum (16 GiB, the JS API's cap; `web/memory64.mjs`). Node's WASI and `host` functions take its
   pointers as BigInts, an iovec as two u64s ([spec/host.md](spec/host.md)).

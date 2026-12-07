@@ -73,14 +73,17 @@ def bare(a):
 
 
 def imports(src):
-    imp_re = re.compile(r'int32_t (__imported_\w+)\(([^)]*)\)\s*__attribute__', re.S)
+    # (the type and the name may be on two lines: poll_oneoff's are, and a pattern with one space between them left
+    # its four pointers cut to 32 bits)
+    imp_re = re.compile(r'int32_t\s+(__imported_\w+)\(([^)]*)\)\s*__attribute__', re.S)
     wrap_re = re.compile(r'\n(?:\w+\s+)+(__wasi_\w+)\(([^)]*)\)\s*\{(.*?)\n\}', re.S)
-    pos = changed = 0
+    pos = changed = seen = 0
     while True:
         m = imp_re.search(src, pos)
         if not m:
             break
         name = m.group(1)
+        seen += 1
         w = wrap_re.search(src, m.end())   # the wrapper that calls it, just after it
         sig = {}
         for p in split_args(w.group(2)):
@@ -107,6 +110,20 @@ def imports(src):
         pos = m.end()
     if changed < 30:
         sys.exit(f'port-wasi-libc.py: only {changed} imports with pointers found')
+    # every import that returns a value was looked at, and no wrapper still cuts a pointer or a size to 32 bits
+    declared = len(re.findall(r'int32_t\s+__imported_\w+\(', src))
+    if seen != declared:
+        sys.exit(f'port-wasi-libc.py: {declared} imports declared, {seen} read')
+    for w in wrap_re.finditer(src):
+        sig = {}
+        for p in split_args(w.group(2)):
+            if p != 'void':
+                pm = re.match(r'(.*?)(\w+)$', p)
+                sig[pm.group(2)] = pm.group(1).strip()
+        for cast in re.finditer(r'\(int32_t\)\s*(\w+)', w.group(3)):
+            t = sig.get(cast.group(1), '')
+            if '*' in t or t in ('size_t', '__wasi_size_t'):
+                sys.exit(f'port-wasi-libc.py: {w.group(1)} still cuts {cast.group(1)} ({t}) to 32 bits')
     return once(src, '#include <string.h>\n', '#include <string.h>\n#include <stdint.h>\n')
 
 

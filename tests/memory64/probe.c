@@ -11,6 +11,8 @@ extern void (*const fn_ptrs[])(Cpu *);
 // (what lifted code calls when it goes wrong: here, a trap)
 void rt_unimpl(u64 addr) { (void)addr; __builtin_trap(); }
 void rt_trap(u64 addr) { (void)addr; __builtin_trap(); }
+// (a loop taken again through the function itself, as rt/core.c's)
+void rt_again(Cpu *c, void (*fn)(Cpu *)) { fn(c); }
 
 static Cpu cpu;
 static u64 guest_stack[128];

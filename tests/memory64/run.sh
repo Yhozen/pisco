@@ -12,7 +12,8 @@
 #      Then --reserve (VirtualAlloc's reserve, commit and decommit, VirtualQuery's states): 12 GiB as wasm64 and 3 GiB as
 #      wasm32, each as Wine prints it (fixtures/memory64/expected-reserve-<GiB>.txt).
 #      Then the high heap (HIGH_HEAP=1): --where must print what Wine prints (fixtures/memory64/expected-where.txt) with
-#      every address it gives (the heap's, malloc's, VirtualAlloc's, the stacks') past 4 GiB; --lowmem (ezFoundation's
+#      every address it gives (the heap's, malloc's, VirtualAlloc's, the stacks') past 4 GiB, and its thread's five
+#      sleeps of 20 ms taking their time (a sleep's pointers past 4 GiB: docs/memory.md); --lowmem (ezFoundation's
 #      start: the low 4 GiB reserved, fixtures/memory64/expected-lowmem.txt) with both heaps, under 512 MiB resident; hello, threads, cxx and
 #      dll (tests/regress.sh) must pass every check so built. Then the fixture as an image: tests/memory64/recipe
 #      ([hints.pisco] width = "wasm64") built by `pisco build`, its config saying a 64-bit memory, run by `pisco run`
@@ -68,7 +69,7 @@ echo "memory64: lifted FNV at 5 GiB matches the native checksum in plain and sha
 
 # ---- the fixture, as a wasm64 app in Node ----
 MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}
-W64=${WASM64_SYSROOT:-$HOME/tools/wasm64-sysroot-34}
+W64=${WASM64_SYSROOT:-$HOME/tools/wasm64-sysroot-34.1}
 if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  fixture: no llvm-mingw in MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; exit 0; fi
 if [ ! -f "$W64/sysroot/lib/wasm64-wasip1-threads/libc.a" ]; then echo "skip  fixture: no wasm64 C library in $W64 (tools/setup-toolchain.sh wasm64)"; exit 0; fi
 fixtures/memory64/build.sh "$out" > /dev/null

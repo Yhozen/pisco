@@ -12,7 +12,7 @@
 # only its base's files and every library of the base (LICENSING.md); with RECIPE, the recipe's base and libraries.
 # WIDTH=wasm64: the app built for a 64-bit memory (Memory64) of up to 16 GiB, so its guest memory can pass 4 GiB
 # (docs/memory.md); a 64-bit Windows app on base windows-x64 only, with the C library tools/setup-toolchain.sh wasm64
-# builds (WASM64_SYSROOT, default ~/tools/wasm64-sysroot-34). Default: wasm32, a memory of at most 4 GiB.
+# builds (WASM64_SYSROOT, default ~/tools/wasm64-sysroot-34.1). Default: wasm32, a memory of at most 4 GiB.
 # HIGH_HEAP=1 (with WIDTH=wasm64): the runtime's data and heap above 4 GiB, so that everything malloc, HeapAlloc and
 # VirtualAlloc give is there and a pointer cut to 32 bits shows (docs/memory.md). The images and the runtime's stack
 # stay below.
@@ -28,7 +28,7 @@ TARGET="--target=wasm32-wasip1-threads -matomics -mbulk-memory -msimd128 -mnontr
 WIDTH=${WIDTH:-wasm32}; MAX_MEMORY=4294967296
 case $WIDTH in
   wasm32) ;;
-  wasm64) W64=${WASM64_SYSROOT:-$HOME/tools/wasm64-sysroot-34}
+  wasm64) W64=${WASM64_SYSROOT:-$HOME/tools/wasm64-sysroot-34.1}
     [ -f "$W64/sysroot/lib/wasm64-wasip1-threads/libc.a" ] || { echo "build-app.sh: no C library for wasm64 in $W64 (tools/setup-toolchain.sh wasm64)" >&2; exit 2; }
     TARGET="--target=wasm64-wasip1-threads --sysroot=$W64/sysroot -resource-dir=$W64/resource -matomics -mbulk-memory -msimd128 -mnontrapping-fptoint -msign-ext"
     MAX_MEMORY=17179869184 ;;   # 16 GiB: what the JS API allows a 64-bit memory
