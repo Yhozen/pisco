@@ -6,7 +6,7 @@
 # (-DGUEST_BITS=32), the stdcall argument sizes of its imports (tools/stdcall-sizes.sh, needs llvm-mingw's
 # import libraries), and its own memory layout: see "the memory layout" below.
 # BASE picks the runtime (a base of bases/, which lists its files; `pisco sources` reads them): windows-x86,
-# windows-x64, xbox-series, linux-x64, ps5, microvm-x64, dos, atari-2600 or atari-800xl (an Atari cartridge: only BASE says so); default: linux-x64 for an ELF (the lifter says so too: OS=linux), ps5 for a
+# windows-x64, xbox-series, linux-x64, linux-rv64, ps5, microvm-x64, dos, atari-2600 or atari-800xl (an Atari cartridge: only BASE says so); default: linux-x64 for an x86-64 ELF (the lifter says so too: OS=linux), linux-rv64 for a riscv64 one (OS=linuxrv64; RV_MEM_MB, default 128: its memory), ps5 for a
 # PS5 executable (OS=ps5), microvm-x64 for a machine's image such as a kernel (OS=microvm), dos for a DOS extender's LE program (OS=dos),
 # windows-x86 for a 32-bit title, windows-x64 for another 64-bit one. A title links
 # only its base's files and every library of the base (LICENSING.md); with RECIPE, the recipe's base and libraries.
@@ -31,7 +31,7 @@ GUEST_BITS=64; IMAGE_LOW=0; IMAGE_HIGH=0; FIXED_BASE=0; OS=windows
 if [ -n "${RECIPE:-}" ] && [ -z "${BASE:-}" ]; then RT_FILES=$("$PISCO" sources "$(dirname "$RECIPE")")
 else
   # (a case, not $(... || { ...; }): the bash of macOS, 3.2, cannot read braces inside $( ))
-  if [ -z "${BASE:-}" ]; then case $OS in linux) BASE=linux-x64 ;; ps5) BASE=ps5 ;; microvm) BASE=microvm-x64 ;; dos) BASE=dos ;; atari2600) BASE=atari-2600 ;; atari800xl) BASE=atari-800xl ;;
+  if [ -z "${BASE:-}" ]; then case $OS in linux) BASE=linux-x64 ;; ps5) BASE=ps5 ;; microvm) BASE=microvm-x64 ;; dos) BASE=dos ;; atari2600) BASE=atari-2600 ;; linuxrv64) BASE=linux-rv64 ;; atari800xl) BASE=atari-800xl ;;
     *) if [ "$GUEST_BITS" = 32 ]; then BASE=windows-x86; else BASE=windows-x64; fi ;; esac; fi
   RT_FILES=$("$PISCO" sources "base/$BASE:1" --all-libraries)
 fi
@@ -47,6 +47,10 @@ CF="$TARGET -mllvm -wasm-enable-sjlj ${OPT:--O2} -fno-strict-aliasing -I$root/rt
 # a DOS program (rt/dos): its interrupts, ports and segment registers are the runtime's calls (rt/cpu.h GUEST_DOS);
 # its memory starts at 0 (the interrupt table), so an access there is not undefined
 [ "$OS" = dos ] && CF="$CF -DGUEST_DOS=1 -fno-delete-null-pointer-checks"
+# a riscv64 program (the lifter's RV64 front end, rt/linux-rv64): its memory is one array of RV_MEM_MB (default 128)
+# MiB in the module's data, which the initial memory has to hold
+INITIAL_MEMORY=67108864
+if [ "$OS" = linuxrv64 ]; then RV_MEM_MB=${RV_MEM_MB:-128}; CF="$CF -DRV_MEM_MB=$RV_MEM_MB -fno-slp-vectorize"; INITIAL_MEMORY=$(( (RV_MEM_MB + 24) << 20 )); fi
 # The memory layout. By default the runtime's stack, data and heap come first and the images sit above them
 # (the lifter moves them there). An image that has to load low (a 32-bit app's exe at 0x400000, often with no
 # relocations) gets a gap instead: the runtime's stack below it, the runtime's data and heap above it.
@@ -98,5 +102,5 @@ for f in $RT_FILES; do b=$(echo "${f#$root/rt/}" | tr / _ | sed "s/\.c$//"); X="
 [ ! -f "$out/programs.gen.c" ] || "$W/clang" $CF -c "$out/programs.gen.c" -o "$out/programs.gen.o"
 wait
 "$W/clang" $TARGET -pthread "$out"/app*.c.o $(for d in $progs; do ls "$d"/app*.c.o; done) $([ -f "$out/programs.gen.o" ] && echo "$out/programs.gen.o") "$out"/rt_*.o "$out/imports.gen.o" "$out/recipe.gen.o" $AUDIO_LIBS -o "$out/app.wasm" -mllvm -wasm-enable-sjlj -lsetjmp \
-  -Wl,--import-memory,--shared-memory,--initial-memory=67108864,--max-memory=4294967296,--export=wasi_thread_start,--export=rt_last_pc,--export=rt_pc_ring,$LAYOUT \
+  -Wl,--import-memory,--shared-memory,--initial-memory=$INITIAL_MEMORY,--max-memory=4294967296,--export=wasi_thread_start,--export=rt_last_pc,--export=rt_pc_ring,$LAYOUT \
   -Wl,--export=__heap_base $SIDE_LINK

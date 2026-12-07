@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# base/linux-rv64:1, what a Linux riscv64 app is built FROM: one statically linked RV64GC ELF, lifted by the RV64
+# front end (crates/lifter/src/rv64.rs), and its own runtime (rt/linux-rv64/: memory, the riscv64 Linux system calls
+# on top of WASI, the float helpers). It shares none of the x86 runtime (rt/core.c, rt/cpu.h).
+name = "base/linux-rv64"
+version = 1
+platform = "linux-rv64"
+stability = "experimental"
+architecture = "riscv64"
+os = "linux"
+
+[impl]
+sources = ["rt/linux-rv64/*.c"]
+opt = "-O2"

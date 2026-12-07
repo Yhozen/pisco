@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 mod atari2600;
+mod rv64;
 mod backend;
 use backend::{has_loop, local_regs, local_regs_fn, machine_stores, part_bytes, split_body, PIECE};
 mod avx;
@@ -2898,6 +2899,11 @@ fn lift() {
         std::process::exit(2);
     }
     let exe = std::path::Path::new(&args[1]);
+    // a riscv64 ELF: the RV64 front end (rv64.rs), which has its own translation and runtime (rt/linux-rv64)
+    if std::fs::read(exe).map(|d| rv64::is_riscv64_elf(&d)).unwrap_or(false) {
+        if let Err(e) = rv64::lift(exe, std::path::Path::new(&args[2])) { eprintln!("lifter: {e}"); std::process::exit(1); }
+        return;
+    }
     // --platform atari-2600: a cartridge, which has no header to know it by (atari2600.rs)
     if let Some(p) = args.iter().position(|a| a == "--platform").and_then(|i| args.get(i + 1)) {
         match p.as_str() {

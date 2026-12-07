@@ -1,11 +1,23 @@
 # rv2c and a2c as front ends of pisco's lifter: design, and what exists
 
-Status (2026-12-07): **not done**. rv2c (`rv2c/`) and a2c (`a2c/`) are still two separate demo translators
-(Python, machine code → C → wasm32-wasi, each with its own small runtime). What exists toward the plan below is
-the first step: the lifter's ISA-independent passes over emitted C now sit in their own module,
-`crates/lifter/src/backend.rs` (function splitting into parts, registers as locals, a machine's stores as
-calls), moved without change: the lifter's output for the demo's CoreMark (`LIFTER_LOCAL_REGS=all`) and Doom
-is byte-identical before and after (18 files compared, 2026-12-07 11:5x -03), and its tests pass.
+Status (2026-12-07, 12:5x -03): **RV64 is a front end of the lifter; AArch64 is not.**
+
+- Step 1 (below) is done: the lifter's ISA-independent passes over emitted C sit in `crates/lifter/src/backend.rs`,
+  moved without change (CoreMark `LIFTER_LOCAL_REGS=all` and Doom lifts byte-identical, 18 files).
+- Step 4 is done in the simpler shape pisco already uses for its 6502 front end (`atari2600.rs`): a module of
+  its own with its own runtime, not yet through a shared `Lifted`/`Body` boundary. `crates/lifter/src/rv64.rs`
+  is rv2c.py ported to Rust; the lifter takes it for any riscv64 ELF (`e_machine` 243) and writes `app.c`,
+  `app_rv64.h`, `app_<n>.c` and `app.env` (`OS=linuxrv64`); `tools/build-app.sh` builds it with
+  `base/linux-rv64:1` (`rt/linux-rv64/`, rv2c's runtime moved: the generic-table Linux calls on WASI).
+  Checked: its C is byte-identical to rv2c.py's for the CoreMark and Doom builds, the stripped CoreMark, Doom
+  and isa binaries and the stripped busybox (366k instructions), also with `RV2C_BUDGET=1`; built by
+  build-app.sh, in the guest CoreMark gives crcfinal 0x5275 (30k) and 0xd340 (100k) and Doom's timedemo
+  7156 frames, fnv1a 3ac75f8d; speed equal to rv2c's module (interleaved, see JOURNAL.md 12:4x–12:5x).
+  The x86 path is untouched: x86-64 lifts byte-identical (the same 18 files).
+- Not done: step 2 (`Lifted`/`Body`), step 3 (`rt/linux` shared with x86-64: `rt/linux-rv64` is its own,
+  on WASI rather than pisco's host imports), the `GUEST_ISA` `struct Cpu` (rv64 keeps its own `struct rv_regs`,
+  as the 6502 base keeps its own CPU struct), and step 5 (AArch64: a2c is still a separate Python translator).
+  `rv2c/rv2c.py` stays as the reference the Rust output is compared with.
 
 ## Why it is more than a port
 
@@ -90,5 +102,5 @@ and a2c-rt.c already implement the generic-table subset these programs use (on W
 5. AArch64 front end + `rt/linux-a64/`, then busybox through `a2c/difftest.py`'s Unicorn comparison.
 6. README: "rv2c and a2c are front ends of pisco's lifter"; delete the Python translators.
 
-Estimate: steps 2–3 a day; 4 and 5 two to three days each with the differential tests. Not attempted in this
-round beyond step 1.
+Estimate: steps 2–3 a day; 5 two to three days with the differential tests. Step 4 took the port
+(byte-identical by construction) instead of a rewrite on the shared boundary.
