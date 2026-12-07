@@ -675,6 +675,43 @@ With rows and columns swapped in the reader, the check fails at the first shader
 `tools/hlsl-prep.mjs` compiles is DXIL (dxc), which has no RDEF, so this `D3DReflect` refuses it. An image
 that lifts Microsoft's `d3dcompiler_47.dll` (EZ2) uses that DLL's own `D3DReflect` instead.
 
+## Raw input (EZ3, input)
+
+ezEngine's `ezInputDeviceMouseKeyboard_Win` (`Code/Engine/Core/Platform/Win/InputDevice_Win.cpp`) registers the
+keyboard (page 1, usage 6, `RIDEV_NOHOTKEYS` or 0) and the mouse (usage 2) with no target window. It reads keys
+only from `WM_INPUT`: `GetRawInputData` asked for the size with no buffer, then for the record, which must be
+that size. A key's slot comes from `MakeCode` and `RI_KEY_E0`; `RI_KEY_BREAK` says it is up. The mouse's motion
+comes from `WM_INPUT` too (`lLastX`, `lLastY`, relative). Its buttons come from `WM_LBUTTONDOWN` and the others
+(the engine's compatibility mode is on), its position from `WM_MOUSEMOVE`, the wheel from `WM_MOUSEWHEEL`, and
+text from `WM_CHAR`.
+
+Before, `RegisterRawInputDevices` answered TRUE and nothing was ever sent, and the 64-bit runtime sent no input
+messages at all. Now `rt/windows-x64/desktop.c` turns `rt/input.c`'s events (the page's, a session's) into
+messages when the window's queue is read (`rt/gdk/window.c` calls it; the Xbox runtime does not have it):
+
+- a `RAWINPUT` record for each key, motion, button or wheel turn of a usage the app registered: a 24-byte header
+  (type, size, device, `wParam`), then `RAWKEYBOARD` (40 bytes in all) or `RAWMOUSE` (48). The scan code is the
+  `MakeCode`; an extended key (arrows, right Ctrl and Alt, the keypad's Enter and /) has `RI_KEY_E0`. The record
+  goes as `WM_INPUT` (`RIM_INPUT`, its handle in `lParam`) to `hwndTarget` or the window in front.
+  `GetRawInputData` gives `RID_INPUT` or `RID_HEADER`, the size with no buffer, `ERROR_INSUFFICIENT_BUFFER` for a
+  buffer too small, `ERROR_INVALID_HANDLE` for an old or wrong handle. The last 256 records are kept.
+- then the legacy message, unless the usage was registered with `RIDEV_NOLEGACY`: `WM_KEYDOWN`, `WM_KEYUP` and
+  their `SYS` forms with Windows' `lParam`, `WM_MOUSEMOVE`, the button messages and `WM_MOUSEWHEEL`. The keys and
+  buttons they report are those down as of that event.
+- `RIDEV_REMOVE`, `RIDEV_PAGEONLY` and `RIDEV_EXCLUDE` are kept as Windows keeps them. The cursor starts at the
+  window's centre; the mouse's motion and `SetCursorPos` move it, and `GetCursorPos` reads it.
+
+`fixtures/rawinput` registers as ezEngine does and prints each message it gets while a session plays: A, Up,
+right Ctrl, Alt, a motion, two clicks, then Q, after which it asks for keys without legacy messages and removes
+the mouse. In Node, strict, on the virtual clock, it prints 19 `WM_INPUT` records and 21 legacy messages, the same
+twice (`tests/run.sh rawinput`). `expected.txt` was checked by hand against the Win32 documentation, not made
+under Wine: the oracle's player is not paced by frames, so a motion would split into other steps.
+
+Not done, and not needed by Asteroids as far as its source shows: `WM_CHAR` (`TranslateMessage` still makes
+none on the 64-bit runtime), Pause (`RI_KEY_E1`) and Print Screen's two-key forms, `GetRawInputBuffer`,
+`GetRawInputDeviceList`, `GetRawInputDeviceInfo`, `GetRegisteredRawInputDevices`. Asteroids' image was not built
+for this change (it takes most of an hour), so `start.json` has not been played on it yet.
+
 ## Asteroids' first frame on the GPU (DX3)
 
 Asteroids as wasm64 ran in headless Chrome and drew black. Its frame needed six things of the back end
@@ -775,3 +812,7 @@ and 420 seconds of a run, the 420 one has the frame.
   as a float texture through a copy, a stage's textures past WebGPU's 16 folded where they are the same view,
   empty slots as zeros, tables as long as the shader's registers, `BufferEx` views, empty vertex buffer slots. The
   frame shows Wine's asteroids and ships in headless Chrome.
+- **EZ3**, input ([above](#raw-input-ez3-input)): raw input for 64-bit apps, `WM_INPUT` and `GetRawInputData` at
+  64-bit Windows' layouts, with the legacy keyboard and mouse messages after it unless `RIDEV_NOLEGACY`;
+  `fixtures/rawinput` prints the same 40 messages on every run (`tests/run.sh rawinput`). Not yet played on
+  Asteroids' image.
