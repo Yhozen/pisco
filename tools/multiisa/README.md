@@ -119,7 +119,7 @@ next to the guest's CPUs, not as blocks inside kwemu (the seam x86-paths.md desi
 tools/multiisa/build.sh /path/to/work            # unkernel guest aot initrd snapshot results site
 node tools/multiisa/web/serve.mjs /path/to/work/site 8765
 # open http://127.0.0.1:8765/
-#   ?cold=1 cold boot, ?auto=demo|bench|doom|race|fork|film runs a script, ?jit=0 interpreters only, ?snap=gz
+#   ?cold=1 cold boot, ?auto=demo|bench|doom|race|fork|film runs a script, ?jit=0 interpreters only, ?again=N N more (warm) restores, ?snap=gz
 NODE_MODULES=/path/to/work/node_modules node tools/multiisa/web/run-chrome.mjs \
   "http://127.0.0.1:8765/?auto=demo" out demo --video                     # screenshots, timings JSON, webm
 NODE_MODULES=/path/to/work/node_modules node tools/multiisa/web/timings.mjs \
