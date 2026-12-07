@@ -1,0 +1,4169 @@
+From 305a94753a5500655faf29543d89bc35068ef666 Mon Sep 17 00:00:00 2001
+From: Gabriel Perez <gabriel@garox.org>
+Date: Sun, 6 Dec 2026 20:43:37 -0300
+Subject: [PATCH 2/3] kwemu: riscv64 (RV64GC) user front end beside arm64 and
+ x86-64
+
+Restores the RV64GC interpreter removed in a1acf31 as src/rv64, adapted to
+the ISA-neutral kwemu core (MMU, TLB, parking), exported as kw_rv64_run;
+the kernel patch makes exec pick it for EM_RISCV ELF files and translates
+the riscv64 Linux ABI differences (open flags, sigaction, sigframe, uname).
+---
+ include/kw_emu.h                              |   19 +
+ kernel/patches/linux/series                   |    1 +
+ ...4-user-space-beside-arm64-and-x86-64.patch | 1081 +++++++++++
+ src/a64/run.zig                               |    2 +
+ src/emu/kwemu.zig                             |    2 +
+ src/libkwemu.zig                              |    1 +
+ src/rv64/core.zig                             | 1661 +++++++++++++++++
+ src/rv64/fpu.zig                              | 1155 ++++++++++++
+ src/rv64/run.zig                              |  135 ++
+ 9 files changed, 4057 insertions(+)
+ create mode 100644 kernel/patches/linux/wasm-run-riscv64-user-space-beside-arm64-and-x86-64.patch
+ create mode 100644 src/rv64/core.zig
+ create mode 100644 src/rv64/fpu.zig
+ create mode 100644 src/rv64/run.zig
+
+diff --git a/include/kw_emu.h b/include/kw_emu.h
+index ee26634..d3304de 100644
+--- a/include/kw_emu.h
++++ b/include/kw_emu.h
+@@ -347,6 +347,25 @@ uint64_t kw_x64_load_segment(struct kw_x64_regs *regs, uint32_t segment, uint32_
+ uint64_t kw_x64_isa_supported(void);
+ uint64_t kw_x64_set_isa(struct kw_cpu *cpu, uint64_t isa);
+ 
++/*
++ * riscv64 user mode (RV64GC with the extensions of src/rv64/core.zig's
++ * `implemented`, on the same struct kw_cpu, page tables and TLBs; src/rv64,
++ * the reference interpreter, without decoded blocks). Events as for A64:
++ * KW_EV_SYSCALL is ECALL with pc already past it, the number in x17 (a7),
++ * the arguments in x10..x15 (a0..a5).
++ */
++struct kw_rv64_regs {
++	uint64_t x[32];    /* x[0] reads as 0 */
++	uint64_t pc;
++	uint64_t f[32];
++	uint32_t fcsr;
++	uint32_t _pad;
++};
++
++uint32_t kw_rv64_run(struct kw_cpu *cpu, struct kw_rv64_regs *regs);
++uint64_t kw_rv64_isa_supported(void);
++uint64_t kw_rv64_set_isa(struct kw_cpu *cpu, uint64_t isa);
++
+ /*
+  * Optional JIT tier (-Dkwemu-jit; not part of the ABI version): hot decoded
+  * blocks are compiled to wasm (src/a64/jit on the ISA-neutral core in
+diff --git a/kernel/patches/linux/series b/kernel/patches/linux/series
+index 3a62f4a..d352cd5 100644
+--- a/kernel/patches/linux/series
++++ b/kernel/patches/linux/series
+@@ -43,3 +43,4 @@ wasm-kwserial-serial-ports-of-the-JavaScript-host.patch
+ wasm-kwbt-a-Bluetooth-HCI-transport-to-the-JavaScrip.patch
+ wasm-kwusb-a-USB-host-controller-served-by-the-JavaS.patch
+ wasm-add-kw_defconfig.patch
++wasm-run-riscv64-user-space-beside-arm64-and-x86-64.patch
+diff --git a/kernel/patches/linux/wasm-run-riscv64-user-space-beside-arm64-and-x86-64.patch b/kernel/patches/linux/wasm-run-riscv64-user-space-beside-arm64-and-x86-64.patch
+new file mode 100644
+index 0000000..962ce3e
+--- /dev/null
++++ b/kernel/patches/linux/wasm-run-riscv64-user-space-beside-arm64-and-x86-64.patch
+@@ -0,0 +1,1081 @@
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: Gabriel Perez <gabriel@garox.org>
++Date: Sun, 6 Dec 2026 20:32:37 -0300
++Subject: [PATCH] wasm: run riscv64 user space beside arm64 and x86-64
++
++A riscv64 ELF program (e_machine EM_RISCV) becomes a task of its own on
++kwemu's RV64GC front end (kw_rv64_run), picked at exec as x86-64 ones are
++(CONFIG_WASM_RV64, TIF_RV64, PT_ISA_RV64, registers in pt_regs.rv). Its
++system calls go through the generic table, arm64's, with translations
++where arm64's ABI is not the generic one (open flags, sigaction without
++sa_restorer, uname's machine); it gets riscv64 signal frames, returning
++through a riscv64 trampoline on the [sigpage], riscv64's AT_HWCAP and
++AT_PLATFORM, and /proc/cpuinfo in riscv64's format.
++---
++ arch/wasm/Kconfig                   |  12 +
++ arch/wasm/include/asm/elf.h         |  29 +-
++ arch/wasm/include/asm/kw_emu.h      |  19 ++
++ arch/wasm/include/asm/ptrace.h      |  39 +++
++ arch/wasm/include/asm/rv64.h        |  23 ++
++ arch/wasm/include/asm/syscall.h     |  33 +++
++ arch/wasm/include/asm/thread_info.h |   3 +
++ arch/wasm/kernel/Makefile           |   1 +
++ arch/wasm/kernel/cpu.c              |   6 +
++ arch/wasm/kernel/kwemu_stub.c       |  18 ++
++ arch/wasm/kernel/process.c          |  27 ++
++ arch/wasm/kernel/rv64.c             | 431 ++++++++++++++++++++++++++++
++ arch/wasm/kernel/signal.c           |   7 +
++ arch/wasm/kernel/traps.c            | 102 ++++++-
++ arch/wasm/mm/sigpage.c              |   5 +
++ 15 files changed, 751 insertions(+), 4 deletions(-)
++ create mode 100644 arch/wasm/include/asm/rv64.h
++ create mode 100644 arch/wasm/kernel/rv64.c
++
++diff --git a/arch/wasm/Kconfig b/arch/wasm/Kconfig
++--- a/arch/wasm/Kconfig
+++++ b/arch/wasm/Kconfig
++@@ -83,6 +83,18 @@ config WASM_X86
++ 	  get the x86-64 syscall table, signal frames and registers;
++ 	  arm64 tasks are unchanged.
++ 
+++config WASM_RV64
+++	bool "riscv64 user space beside arm64 and x86-64"
+++	depends on WASM_X86
+++	default y
+++	help
+++	  Run riscv64 Linux ELF programs too, on kwemu's RV64GC front end
+++	  (kw_rv64_run in include/kw_emu.h), picked at exec from e_machine
+++	  like x86-64 ones. riscv64 tasks use the generic syscall table
+++	  arm64's is (with translations where arm64's ABI differs: open
+++	  flags, sigaction without sa_restorer, uname), riscv64 signal
+++	  frames, and a sigreturn trampoline on the [sigpage].
+++
++ config KW_PARK
++ 	def_bool y
++ 
++diff --git a/arch/wasm/include/asm/elf.h b/arch/wasm/include/asm/elf.h
++--- a/arch/wasm/include/asm/elf.h
+++++ b/arch/wasm/include/asm/elf.h
++@@ -26,9 +26,16 @@ typedef struct user_fpsimd_state elf_fpregset_t;
++ 
++ #ifdef CONFIG_WASM_X86
++ /* x86-64 programs too (asm/x86.h): SET_PERSONALITY picks the task's ISA. */
+++#ifdef CONFIG_WASM_RV64
+++#define elf_check_arch(x) ((((x)->e_machine == EM_AARCH64) ||		\
+++			    ((x)->e_machine == EM_X86_64) ||		\
+++			    ((x)->e_machine == EM_RISCV)) &&		\
+++			   ((x)->e_ident[EI_CLASS] == ELF_CLASS))
+++#else
++ #define elf_check_arch(x) ((((x)->e_machine == EM_AARCH64) ||		\
++ 			    ((x)->e_machine == EM_X86_64)) &&		\
++ 			   ((x)->e_ident[EI_CLASS] == ELF_CLASS))
+++#endif
++ #else
++ #define elf_check_arch(x) (((x)->e_machine == EM_AARCH64) && \
++ 			   ((x)->e_ident[EI_CLASS] == ELF_CLASS))
++@@ -40,7 +47,12 @@ typedef struct user_fpsimd_state elf_fpregset_t;
++ 
++ #define ELF_PLATFORM_SIZE	16
++ #ifdef CONFIG_WASM_X86
+++#ifdef CONFIG_WASM_RV64
+++#define ELF_PLATFORM		(test_thread_flag(TIF_X86) ? "x86_64" :	\
+++				 test_thread_flag(TIF_RV64) ? "riscv64" : "aarch64")
+++#else
++ #define ELF_PLATFORM		(test_thread_flag(TIF_X86) ? "x86_64" : "aarch64")
+++#endif
++ #else
++ #define ELF_PLATFORM		("aarch64")
++ #endif
++@@ -50,7 +62,16 @@ typedef struct user_fpsimd_state elf_fpregset_t;
++  * An x86 task gets CPUID.1:EDX (x86_cpu.c).
++  */
++ #ifdef CONFIG_WASM_X86
+++#ifdef CONFIG_WASM_RV64
+++/* riscv64: one bit per base extension letter, IMAFDC (arch/riscv's COMPAT_HWCAP_ISA_*). */
+++#define KW_RV64_HWCAP		((1UL << ('i' - 'a')) | (1UL << ('m' - 'a')) |	\
+++				 (1UL << ('a' - 'a')) | (1UL << ('f' - 'a')) |	\
+++				 (1UL << ('d' - 'a')) | (1UL << ('c' - 'a')))
+++#define ELF_HWCAP		(test_thread_flag(TIF_X86) ? kw_x86_elf_hwcap :	\
+++				 test_thread_flag(TIF_RV64) ? KW_RV64_HWCAP : kw_elf_hwcap)
+++#else
++ #define ELF_HWCAP		(test_thread_flag(TIF_X86) ? kw_x86_elf_hwcap : kw_elf_hwcap)
+++#endif
++ #define ELF_HWCAP2		(0UL)
++ #define ELF_HWCAP3		(0UL)
++ #else
++@@ -69,10 +90,12 @@ do {								\
++ 	if (test_thread_flag(TIF_X86))				\
++ 		NEW_AUX_ENT(AT_SYSINFO_EHDR, current->mm->context.vdso); \
++ 	NEW_AUX_ENT(AT_MINSIGSTKSZ, test_thread_flag(TIF_X86) ?	\
++-		    x86_signal_minsigstksz : signal_minsigstksz); \
+++		    x86_signal_minsigstksz : test_thread_flag(TIF_RV64) ? \
+++		    rv64_signal_minsigstksz : signal_minsigstksz); \
++ } while (0)
++ extern unsigned long kw_x86_elf_hwcap;
++ extern unsigned long x86_signal_minsigstksz;
+++extern unsigned long rv64_signal_minsigstksz;
++ #else
++ #define ARCH_DLINFO						\
++ do {								\
++@@ -111,6 +134,10 @@ do {									\
++ 		set_thread_flag(TIF_X86);				\
++ 	else								\
++ 		clear_thread_flag(TIF_X86);				\
+++	if (IS_ENABLED(CONFIG_WASM_RV64) && (ex).e_machine == EM_RISCV)	\
+++		set_thread_flag(TIF_RV64);				\
+++	else								\
+++		clear_thread_flag(TIF_RV64);				\
++ 	set_personality(PER_LINUX | (current->personality & (~PER_MASK))); \
++ } while (0)
++ #else
++diff --git a/arch/wasm/include/asm/kw_emu.h b/arch/wasm/include/asm/kw_emu.h
++--- a/arch/wasm/include/asm/kw_emu.h
+++++ b/arch/wasm/include/asm/kw_emu.h
++@@ -347,6 +347,25 @@ uint64_t kw_x64_load_segment(struct kw_x64_regs *regs, uint32_t segment, uint32_
++ uint64_t kw_x64_isa_supported(void);
++ uint64_t kw_x64_set_isa(struct kw_cpu *cpu, uint64_t isa);
++ 
+++/*
+++ * riscv64 user mode (RV64GC with the extensions of src/rv64/core.zig's
+++ * `implemented`, on the same struct kw_cpu, page tables and TLBs; src/rv64,
+++ * the reference interpreter, without decoded blocks). Events as for A64:
+++ * KW_EV_SYSCALL is ECALL with pc already past it, the number in x17 (a7),
+++ * the arguments in x10..x15 (a0..a5).
+++ */
+++struct kw_rv64_regs {
+++	uint64_t x[32];    /* x[0] reads as 0 */
+++	uint64_t pc;
+++	uint64_t f[32];
+++	uint32_t fcsr;
+++	uint32_t _pad;
+++};
+++
+++uint32_t kw_rv64_run(struct kw_cpu *cpu, struct kw_rv64_regs *regs);
+++uint64_t kw_rv64_isa_supported(void);
+++uint64_t kw_rv64_set_isa(struct kw_cpu *cpu, uint64_t isa);
+++
++ /*
++  * Optional JIT tier (-Dkwemu-jit; not part of the ABI version): hot decoded
++  * blocks are compiled to wasm (src/a64/jit on the ISA-neutral core in
++diff --git a/arch/wasm/include/asm/ptrace.h b/arch/wasm/include/asm/ptrace.h
++--- a/arch/wasm/include/asm/ptrace.h
+++++ b/arch/wasm/include/asm/ptrace.h
++@@ -31,11 +31,25 @@ struct pt_regs {
++ 	unsigned long isa;
++ 	unsigned long orig_ax;
++ 	struct kw_x64_regs x86;
+++#ifdef CONFIG_WASM_RV64
+++	/*
+++	 * A riscv64 task (isa = PT_ISA_RV64): its registers are in rv; user
+++	 * again only holds a syscall's arguments (orig_x0, x[0..5]).
+++	 */
+++	struct kw_rv64_regs rv;
+++#endif
++ #endif
++ };
++ 
++ #define PT_ISA_ARM64	0
++ #define PT_ISA_X86	1
+++#define PT_ISA_RV64	2
+++
+++#ifdef CONFIG_WASM_RV64
+++#define pt_regs_is_rv64(regs)	((regs)->isa == PT_ISA_RV64)
+++#else
+++#define pt_regs_is_rv64(regs)	false
+++#endif
++ 
++ #ifdef CONFIG_WASM_X86
++ #define pt_regs_is_x86(regs)	((regs)->isa == PT_ISA_X86)
++@@ -56,10 +70,19 @@ struct pt_regs {
++ #define user_mode(regs)			(!(regs)->kernel)
++ #ifdef CONFIG_WASM_X86
++ /* x86-64 rsp and rax (struct kw_x64_regs gpr[4] and gpr[0]). */
+++#ifdef CONFIG_WASM_RV64
+++#define instruction_pointer(regs)	\
+++	(pt_regs_is_x86(regs) ? (regs)->x86.rip :	\
+++	 pt_regs_is_rv64(regs) ? (regs)->rv.pc : (regs)->user.pc)
+++#define user_stack_pointer(regs)	\
+++	(pt_regs_is_x86(regs) ? (regs)->x86.gpr[4] :	\
+++	 pt_regs_is_rv64(regs) ? (regs)->rv.x[2] : (regs)->user.sp)
+++#else
++ #define instruction_pointer(regs)	\
++ 	(pt_regs_is_x86(regs) ? (regs)->x86.rip : (regs)->user.pc)
++ #define user_stack_pointer(regs)	\
++ 	(pt_regs_is_x86(regs) ? (regs)->x86.gpr[4] : (regs)->user.sp)
+++#endif
++ #else
++ #define instruction_pointer(regs)	((regs)->user.pc)
++ #define user_stack_pointer(regs)	((regs)->user.sp)
++@@ -74,6 +97,12 @@ static inline void instruction_pointer_set(struct pt_regs *regs,
++ 		regs->x86.rip = val;
++ 		return;
++ 	}
+++#endif
+++#ifdef CONFIG_WASM_RV64
+++	if (pt_regs_is_rv64(regs)) {
+++		regs->rv.pc = val;
+++		return;
+++	}
++ #endif
++ 	regs->user.pc = val;
++ }
++@@ -83,6 +112,10 @@ static inline unsigned long regs_return_value(struct pt_regs *regs)
++ #ifdef CONFIG_WASM_X86
++ 	if (pt_regs_is_x86(regs))
++ 		return regs->x86.gpr[0];
+++#endif
+++#ifdef CONFIG_WASM_RV64
+++	if (pt_regs_is_rv64(regs))
+++		return regs->rv.x[10];
++ #endif
++ 	return regs->user.x[0];
++ }
++@@ -95,6 +128,12 @@ static inline void regs_set_return_value(struct pt_regs *regs,
++ 		regs->x86.gpr[0] = val;
++ 		return;
++ 	}
+++#endif
+++#ifdef CONFIG_WASM_RV64
+++	if (pt_regs_is_rv64(regs)) {
+++		regs->rv.x[10] = val;
+++		return;
+++	}
++ #endif
++ 	regs->user.x[0] = val;
++ }
++diff --git a/arch/wasm/include/asm/rv64.h b/arch/wasm/include/asm/rv64.h
++new file mode 100644
++--- /dev/null
+++++ b/arch/wasm/include/asm/rv64.h
++@@ -0,0 +1,23 @@
+++/* SPDX-License-Identifier: GPL-2.0-only */
+++/*
+++ * riscv64 user tasks beside arm64 and x86-64 ones (CONFIG_WASM_RV64,
+++ * kernel/rv64.c): kwemu's RV64GC front end runs them (kw_rv64_run), with
+++ * their registers in pt_regs.rv.
+++ */
+++#ifndef _ASM_WASM_RV64_H
+++#define _ASM_WASM_RV64_H
+++
+++#ifdef CONFIG_WASM_RV64
+++struct pt_regs;
+++struct seq_file;
+++
+++/* The [sigpage] offset of "li a7, 139; ecall" (mm/sigpage.c). */
+++#define RV64_SIGRET_OFF	16
+++
+++long rv64_sys_call(struct pt_regs *regs, long nr);
+++void rv64_do_signal_or_restart(struct pt_regs *regs);
+++int rv64_cpuinfo_show(struct seq_file *m, unsigned long cpu_id);
+++void rv64_show_regs(struct pt_regs *regs);
+++#endif
+++
+++#endif /* _ASM_WASM_RV64_H */
++diff --git a/arch/wasm/include/asm/syscall.h b/arch/wasm/include/asm/syscall.h
++--- a/arch/wasm/include/asm/syscall.h
+++++ b/arch/wasm/include/asm/syscall.h
++@@ -40,6 +40,12 @@ static inline void syscall_rollback(struct task_struct *task,
++ 		regs->x86.gpr[0] = regs->orig_ax;
++ 		return;
++ 	}
+++#endif
+++#ifdef CONFIG_WASM_RV64
+++	if (pt_regs_is_rv64(regs)) {
+++		regs->rv.x[10] = regs->orig_x0;
+++		return;
+++	}
++ #endif
++ 	regs->user.x[0] = regs->orig_x0;
++ }
++@@ -79,6 +85,17 @@ static inline void syscall_get_arguments(struct task_struct *task,
++ 		args[5] = regs->x86.gpr[9];	/* r9 */
++ 		return;
++ 	}
+++#endif
+++#ifdef CONFIG_WASM_RV64
+++	if (pt_regs_is_rv64(regs)) {
+++		args[0] = regs->orig_x0;	/* a0 at entry */
+++		args[1] = regs->rv.x[11];
+++		args[2] = regs->rv.x[12];
+++		args[3] = regs->rv.x[13];
+++		args[4] = regs->rv.x[14];
+++		args[5] = regs->rv.x[15];
+++		return;
+++	}
++ #endif
++ 	args[0] = regs->orig_x0;
++ 	args[1] = regs->user.x[1];
++@@ -102,6 +119,18 @@ static inline void syscall_set_arguments(struct task_struct *task,
++ 		regs->x86.gpr[9] = args[5];
++ 		return;
++ 	}
+++#endif
+++#ifdef CONFIG_WASM_RV64
+++	if (pt_regs_is_rv64(regs)) {
+++		regs->orig_x0 = args[0];
+++		regs->rv.x[10] = args[0];
+++		regs->rv.x[11] = args[1];
+++		regs->rv.x[12] = args[2];
+++		regs->rv.x[13] = args[3];
+++		regs->rv.x[14] = args[4];
+++		regs->rv.x[15] = args[5];
+++		return;
+++	}
++ #endif
++ 	regs->orig_x0 = args[0];
++ 	regs->user.x[0] = args[0];
++@@ -117,6 +146,10 @@ static inline int syscall_get_arch(struct task_struct *task)
++ #ifdef CONFIG_WASM_X86
++ 	if (test_tsk_thread_flag(task, TIF_X86))
++ 		return AUDIT_ARCH_X86_64;
+++#endif
+++#ifdef CONFIG_WASM_RV64
+++	if (test_tsk_thread_flag(task, TIF_RV64))
+++		return AUDIT_ARCH_RISCV64;
++ #endif
++ 	return AUDIT_ARCH_AARCH64;
++ }
++diff --git a/arch/wasm/include/asm/thread_info.h b/arch/wasm/include/asm/thread_info.h
++--- a/arch/wasm/include/asm/thread_info.h
+++++ b/arch/wasm/include/asm/thread_info.h
++@@ -52,5 +52,8 @@ struct thread_info {
++ /* CONFIG_WASM_X86: the task runs x86-64 code (set at exec, asm/elf.h) */
++ #define TIF_X86			19
++ #define _TIF_X86		(1 << TIF_X86)
+++/* CONFIG_WASM_RV64: the task runs riscv64 code (set at exec, asm/elf.h) */
+++#define TIF_RV64		20
+++#define _TIF_RV64		(1 << TIF_RV64)
++ 
++ #endif /* _ASM_WASM_THREAD_INFO_H */
++diff --git a/arch/wasm/kernel/Makefile b/arch/wasm/kernel/Makefile
++--- a/arch/wasm/kernel/Makefile
+++++ b/arch/wasm/kernel/Makefile
++@@ -22,6 +22,7 @@ obj-y += syscall_table.o
++ obj-y += time.o
++ obj-y += traps.o
++ obj-y += wasi.o
+++obj-$(CONFIG_WASM_RV64) += rv64.o
++ obj-$(CONFIG_WASM_X86) += x86_cpu.o x86_fpu.o x86_ptrace.o x86_signal.o x86_sys.o x86_syscall_table.o
++ 
++ # The kwemu guest CPU: linked from the unkernel Zig build when KWEMU= is
++diff --git a/arch/wasm/kernel/cpu.c b/arch/wasm/kernel/cpu.c
++--- a/arch/wasm/kernel/cpu.c
+++++ b/arch/wasm/kernel/cpu.c
++@@ -8,6 +8,7 @@
++ #include <linux/printk.h>
++ #include <linux/seq_file.h>
++ #include <linux/string.h>
+++#include <asm/rv64.h>
++ #include <asm/hwcap.h>
++ #include <asm/kw_emu.h>
++ 
++@@ -175,6 +176,11 @@ static int c_show(struct seq_file *m, void *v)
++ 	/* x86's format for an x86 task (x86_cpu.c). */
++ 	if (test_thread_flag(TIF_X86))
++ 		return x86_cpuinfo_show(m, cpu_id);
+++#endif
+++#ifdef CONFIG_WASM_RV64
+++	/* riscv64's format for a riscv64 task. */
+++	if (test_thread_flag(TIF_RV64))
+++		return rv64_cpuinfo_show(m, cpu_id);
++ #endif
++ 	/* arm64's format (arch/arm64/kernel/cpuinfo.c), for kwemu's MIDR_EL1. */
++ 	seq_printf(m, "processor\t: %lu\n", cpu_id);
++diff --git a/arch/wasm/kernel/kwemu_stub.c b/arch/wasm/kernel/kwemu_stub.c
++--- a/arch/wasm/kernel/kwemu_stub.c
+++++ b/arch/wasm/kernel/kwemu_stub.c
++@@ -75,3 +75,21 @@ uint64_t kw_x64_set_isa(struct kw_cpu *cpu, uint64_t isa)
++ {
++ 	return 0;
++ }
+++
+++uint32_t kw_rv64_run(struct kw_cpu *cpu, struct kw_rv64_regs *regs)
+++{
+++	cpu->ev.kind = KW_EV_ILLEGAL;
+++	cpu->ev.addr = regs->pc;
+++	cpu->ev.insn = 0;
+++	return KW_EV_ILLEGAL;
+++}
+++
+++uint64_t kw_rv64_isa_supported(void)
+++{
+++	return 0;
+++}
+++
+++uint64_t kw_rv64_set_isa(struct kw_cpu *cpu, uint64_t isa)
+++{
+++	return 0;
+++}
++diff --git a/arch/wasm/kernel/process.c b/arch/wasm/kernel/process.c
++--- a/arch/wasm/kernel/process.c
+++++ b/arch/wasm/kernel/process.c
++@@ -27,6 +27,7 @@
++ #include <asm/park.h>
++ #include <asm/wasm.h>
++ #include <asm/x86.h>
+++#include <asm/rv64.h>
++ 
++ #ifdef CONFIG_SMP
++ /*
++@@ -440,6 +441,16 @@ int copy_thread(struct task_struct *p, const struct kernel_clone_args *args)
++ 			x86_copy_thread(childregs, args);
++ 			goto user_done;
++ 		}
+++#endif
+++#ifdef CONFIG_WASM_RV64
+++		if (pt_regs_is_rv64(childregs)) {
+++			childregs->rv.x[10] = 0;	/* child returns 0 */
+++			if (args->stack)
+++				childregs->rv.x[2] = args->stack;
+++			if (args->flags & CLONE_SETTLS)
+++				childregs->rv.x[4] = args->tls;	/* tp */
+++			goto user_done;
+++		}
++ #endif
++ 		childregs->user.x[0] = 0; /* child returns 0 */
++ 		if (args->stack)
++@@ -488,6 +499,16 @@ void start_thread(struct pt_regs *regs, unsigned long pc, unsigned long sp)
++ 		x86_start_thread(regs, pc, sp);
++ 		return;
++ 	}
+++#ifdef CONFIG_WASM_RV64
+++	if (test_thread_flag(TIF_RV64)) {
+++		regs->isa = PT_ISA_RV64;
+++		memset(&regs->rv, 0, sizeof(regs->rv));
+++		regs->rv.pc = pc;
+++		regs->rv.x[2] = sp;
+++		regs->kernel = 0;
+++		return;
+++	}
+++#endif
++ 	regs->isa = PT_ISA_ARM64;
++ #endif
++ 	memset(&regs->user, 0, sizeof(regs->user));
++@@ -506,6 +527,12 @@ void show_regs(struct pt_regs *regs)
++ 		x86_show_regs(regs);
++ 		return;
++ 	}
+++#endif
+++#ifdef CONFIG_WASM_RV64
+++	if (pt_regs_is_rv64(regs)) {
+++		rv64_show_regs(regs);
+++		return;
+++	}
++ #endif
++ 	pr_cont("pc : %016llx lr : %016llx sp : %016llx nzcv: %08x\n",
++ 		regs->user.pc, regs->user.x[30], regs->user.sp,
++diff --git a/arch/wasm/kernel/rv64.c b/arch/wasm/kernel/rv64.c
++new file mode 100644
++--- /dev/null
+++++ b/arch/wasm/kernel/rv64.c
++@@ -0,0 +1,431 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * riscv64 user space beside arm64 and x86-64 (CONFIG_WASM_RV64).
+++ *
+++ * A riscv64 task runs on kwemu's RV64GC front end (kw_rv64_run). Its
+++ * system calls are the generic table, which is arm64's (traps.c copies
+++ * a0..a5 into the argument slots and the result back to a0), except where
+++ * arm64's ABI is not the generic one:
+++ *  - O_DIRECTORY, O_NOFOLLOW, O_DIRECT and O_LARGEFILE have arm64's values
+++ *    in this kernel: openat() and fcntl(F_GETFL/F_SETFL) convert them;
+++ *  - riscv64's struct sigaction has no sa_restorer: rt_sigaction()
+++ *    converts it, and a handler returns through the [sigpage]'s riscv64
+++ *    trampoline;
+++ *  - signal frames are riscv64's (from the riscv64 signal.c this
+++ *    architecture had before it switched to arm64 user space, unkernel
+++ *    a1acf31^);
+++ *  - uname()'s machine is "riscv64"; riscv_hwprobe() is not there (ENOSYS:
+++ *    callers fall back to AT_HWCAP), riscv_flush_icache() has nothing to do
+++ *    (the RV64 front end keeps no decoded code).
+++ */
+++
+++#include <linux/entry-common.h>
+++#include <linux/nospec.h>
+++#include <linux/sched.h>
+++#include <linux/sched/signal.h>
+++#include <linux/seq_file.h>
+++#include <linux/signal.h>
+++#include <linux/syscalls.h>
+++#include <linux/uaccess.h>
+++#include <linux/utsname.h>
+++#include <linux/rseq.h>
+++#include <linux/resume_user_mode.h>
+++#include <asm/kw_emu.h>
+++#include <asm/kwcpu.h>
+++#include <asm/rv64.h>
+++#include <asm/syscall.h>
+++
+++/* ---- generic open flags <-> this kernel's (arm64's) ---- */
+++
+++static const struct { unsigned int rv, kernel; } rv64_oflags[] = {
+++	{ 0040000, O_DIRECT },
+++	{ 0100000, O_LARGEFILE },
+++	{ 0200000, O_DIRECTORY },
+++	{ 0400000, O_NOFOLLOW },
+++};
+++#define RV64_OFLAGS_MASK	(0040000 | 0100000 | 0200000 | 0400000)
+++
+++static unsigned long oflags_from_rv64(unsigned long f)
+++{
+++	unsigned long r = f & ~(unsigned long)(RV64_OFLAGS_MASK | O_DIRECT |
+++					       O_LARGEFILE | O_DIRECTORY | O_NOFOLLOW);
+++	int i;
+++
+++	for (i = 0; i < ARRAY_SIZE(rv64_oflags); i++)
+++		if (f & rv64_oflags[i].rv)
+++			r |= rv64_oflags[i].kernel;
+++	return r;
+++}
+++
+++static long oflags_to_rv64(long f)
+++{
+++	long r;
+++	int i;
+++
+++	if (f < 0)
+++		return f;
+++	r = f & ~(long)(RV64_OFLAGS_MASK | O_DIRECT | O_LARGEFILE | O_DIRECTORY | O_NOFOLLOW);
+++	for (i = 0; i < ARRAY_SIZE(rv64_oflags); i++)
+++		if (f & rv64_oflags[i].kernel)
+++			r |= rv64_oflags[i].rv;
+++	return r;
+++}
+++
+++asmlinkage long __wasm_sys_openat(const struct pt_regs *regs);
+++asmlinkage long __wasm_sys_fcntl(const struct pt_regs *regs);
+++asmlinkage long __wasm_sys_newuname(const struct pt_regs *regs);
+++
+++static long rv64_openat(struct pt_regs *regs)
+++{
+++	regs->user.x[2] = oflags_from_rv64(regs->user.x[2]);
+++	return __wasm_sys_openat(regs);
+++}
+++
+++static long rv64_fcntl(struct pt_regs *regs)
+++{
+++	unsigned int cmd = regs->user.x[1];
+++
+++	if (cmd == F_SETFL)
+++		regs->user.x[2] = oflags_from_rv64(regs->user.x[2]);
+++	if (cmd == F_GETFL)
+++		return oflags_to_rv64(__wasm_sys_fcntl(regs));
+++	return __wasm_sys_fcntl(regs);
+++}
+++
+++static long rv64_newuname(struct pt_regs *regs)
+++{
+++	struct new_utsname __user *name = (void __user *)regs->orig_x0;
+++	static const char machine[] = "riscv64";
+++	long ret = __wasm_sys_newuname(regs);
+++
+++	if (!ret && copy_to_user(name->machine, machine, sizeof(machine)))
+++		return -EFAULT;
+++	return ret;
+++}
+++
+++/* ---- sigaction without sa_restorer ---- */
+++
+++struct rv64_sigaction {
+++	__sighandler_t handler;
+++	unsigned long flags;
+++	sigset_t mask;
+++};
+++
+++static long rv64_rt_sigaction(struct pt_regs *regs)
+++{
+++	int sig = regs->orig_x0;
+++	const struct rv64_sigaction __user *act = (void __user *)regs->user.x[1];
+++	struct rv64_sigaction __user *oact = (void __user *)regs->user.x[2];
+++	size_t sigsetsize = regs->user.x[3];
+++	struct k_sigaction new_ka, old_ka;
+++	struct rv64_sigaction a;
+++	int ret;
+++
+++	if (sigsetsize != sizeof(sigset_t))
+++		return -EINVAL;
+++	memset(&new_ka, 0, sizeof(new_ka));
+++	if (act) {
+++		if (copy_from_user(&a, act, sizeof(a)))
+++			return -EFAULT;
+++		new_ka.sa.sa_handler = a.handler;
+++		new_ka.sa.sa_flags = a.flags & ~SA_RESTORER;
+++		new_ka.sa.sa_mask = a.mask;
+++	}
+++	ret = do_sigaction(sig, act ? &new_ka : NULL, oact ? &old_ka : NULL);
+++	if (!ret && oact) {
+++		memset(&a, 0, sizeof(a));
+++		a.handler = old_ka.sa.sa_handler;
+++		a.flags = old_ka.sa.sa_flags & ~SA_RESTORER;
+++		a.mask = old_ka.sa.sa_mask;
+++		if (copy_to_user(oact, &a, sizeof(a)))
+++			return -EFAULT;
+++	}
+++	return ret;
+++}
+++
+++/* ---- riscv64 signal frames (arch/riscv/include/uapi/asm/{sigcontext,ucontext}.h) ---- */
+++
+++struct rv64_user_regs {			/* user_regs_struct: pc, x1..x31 */
+++	unsigned long pc;
+++	unsigned long x[31];
+++};
+++
+++struct rv64_d_ext_state {
+++	__u64 f[32];
+++	__u32 fcsr;
+++};
+++
+++struct rv64_q_ext_state {
+++	__u64 f[64] __aligned(16);
+++	__u32 fcsr;
+++	__u32 reserved[3];
+++};
+++
+++struct rv64_ctx_hdr {
+++	__u32 magic;
+++	__u32 size;
+++};
+++
+++struct rv64_extra_ext_header {
+++	__u32 __padding[129] __aligned(16);
+++	__u32 reserved;
+++	struct rv64_ctx_hdr hdr;
+++};
+++
+++struct rv64_sigcontext {
+++	struct rv64_user_regs sc_regs;
+++	union {
+++		struct rv64_d_ext_state d;
+++		struct rv64_q_ext_state q;
+++		struct rv64_extra_ext_header sc_extdesc;
+++	};
+++};
+++
+++struct rv64_ucontext {
+++	unsigned long uc_flags;
+++	struct rv64_ucontext __user *uc_link;
+++	stack_t uc_stack;
+++	sigset_t uc_sigmask;
+++	__u8 __unused[1024 / 8 - sizeof(sigset_t)];
+++	struct rv64_sigcontext uc_mcontext;
+++};
+++
+++struct rv64_rt_sigframe {
+++	struct siginfo info;
+++	struct rv64_ucontext uc;
+++};
+++
+++#define RV64_END_MAGIC		0x0
+++#define RV64_END_HDR_SIZE	0x0
+++
+++unsigned long rv64_signal_minsigstksz __ro_after_init;
+++
+++static size_t rv64_frame_size(void)
+++{
+++	return round_up(sizeof(struct rv64_rt_sigframe), 16);
+++}
+++
+++static long rv64_restore_sigcontext(struct pt_regs *regs,
+++				    struct rv64_sigcontext __user *sc)
+++{
+++	struct rv64_user_regs uregs;
+++	struct rv64_d_ext_state fstate;
+++	__u32 rsvd, magic, size;
+++	long err;
+++	int i;
+++
+++	err = __copy_from_user(&uregs, &sc->sc_regs, sizeof(uregs));
+++	err |= __copy_from_user(&fstate, &sc->d, sizeof(fstate));
+++	err |= __get_user(rsvd, &sc->sc_extdesc.reserved);
+++	err |= __get_user(magic, &sc->sc_extdesc.hdr.magic);
+++	err |= __get_user(size, &sc->sc_extdesc.hdr.size);
+++	if (err)
+++		return -EFAULT;
+++	if (rsvd || magic != RV64_END_MAGIC || size != RV64_END_HDR_SIZE)
+++		return -EINVAL;
+++	regs->rv.pc = uregs.pc;
+++	regs->rv.x[0] = 0;
+++	for (i = 1; i < 32; i++)
+++		regs->rv.x[i] = uregs.x[i - 1];
+++	memcpy(regs->rv.f, fstate.f, sizeof(regs->rv.f));
+++	regs->rv.fcsr = fstate.fcsr & 0xff;
+++	return 0;
+++}
+++
+++static long rv64_rt_sigreturn(struct pt_regs *regs)
+++{
+++	struct rv64_rt_sigframe __user *frame;
+++	sigset_t set;
+++
+++	/* Always make any pending restarted system calls return -EINTR */
+++	current->restart_block.fn = do_no_restart_syscall;
+++
+++	frame = (struct rv64_rt_sigframe __user *)regs->rv.x[2];
+++	if (!access_ok(frame, rv64_frame_size()))
+++		goto badframe;
+++	if (__copy_from_user(&set, &frame->uc.uc_sigmask, sizeof(set)))
+++		goto badframe;
+++	set_current_blocked(&set);
+++	if (rv64_restore_sigcontext(regs, &frame->uc.uc_mcontext))
+++		goto badframe;
+++	if (restore_altstack(&frame->uc.uc_stack))
+++		goto badframe;
+++
+++	regs->cause = PT_CAUSE_NONE;
+++	kw_clear_reservation(wasm_kw_cpu);
+++	return regs->rv.x[10];
+++
+++badframe:
+++	pr_info_ratelimited("%s[%d]: bad riscv64 frame in rt_sigreturn: frame=%p pc=%llx sp=%llx\n",
+++			    current->comm, task_pid_nr(current), frame,
+++			    regs->rv.pc, regs->rv.x[2]);
+++	force_sig(SIGSEGV);
+++	return 0;
+++}
+++
+++static long rv64_setup_sigcontext(struct rv64_rt_sigframe __user *frame,
+++				  struct pt_regs *regs)
+++{
+++	struct rv64_sigcontext __user *sc = &frame->uc.uc_mcontext;
+++	struct rv64_user_regs uregs;
+++	struct rv64_d_ext_state fstate;
+++	long err;
+++	int i;
+++
+++	uregs.pc = regs->rv.pc;
+++	for (i = 1; i < 32; i++)
+++		uregs.x[i - 1] = regs->rv.x[i];
+++	memcpy(fstate.f, regs->rv.f, sizeof(fstate.f));
+++	fstate.fcsr = regs->rv.fcsr;
+++
+++	err = __copy_to_user(&sc->sc_regs, &uregs, sizeof(uregs));
+++	err |= __copy_to_user(&sc->d, &fstate, sizeof(fstate));
+++	err |= __put_user(0, &sc->sc_extdesc.reserved);
+++	err |= __put_user(RV64_END_MAGIC, &sc->sc_extdesc.hdr.magic);
+++	err |= __put_user(RV64_END_HDR_SIZE, &sc->sc_extdesc.hdr.size);
+++	return err;
+++}
+++
+++static int rv64_setup_rt_frame(struct ksignal *ksig, sigset_t *set,
+++			       struct pt_regs *regs)
+++{
+++	struct rv64_rt_sigframe __user *frame;
+++	size_t frame_size = rv64_frame_size();
+++	unsigned long sp = regs->rv.x[2];
+++	long err = 0;
+++
+++	if (on_sig_stack(sp) && !likely(on_sig_stack(sp - frame_size)))
+++		return -EFAULT;
+++	sp = (sigsp(sp, ksig) - frame_size) & ~0xfUL;
+++	frame = (struct rv64_rt_sigframe __user *)sp;
+++	if (!access_ok(frame, frame_size))
+++		return -EFAULT;
+++
+++	err |= copy_siginfo_to_user(&frame->info, &ksig->info);
+++	err |= __put_user(0, &frame->uc.uc_flags);
+++	err |= __put_user(NULL, &frame->uc.uc_link);
+++	err |= __save_altstack(&frame->uc.uc_stack, regs->rv.x[2]);
+++	err |= rv64_setup_sigcontext(frame, regs);
+++	err |= __copy_to_user(&frame->uc.uc_sigmask, set, sizeof(*set));
+++	if (err)
+++		return -EFAULT;
+++
+++	/* A handler must not complete an interrupted LR/SC sequence. */
+++	kw_clear_reservation(wasm_kw_cpu);
+++
+++	regs->rv.x[1] = current->mm->context.sigpage + RV64_SIGRET_OFF;	/* ra */
+++	regs->rv.pc = (unsigned long)ksig->ka.sa.sa_handler;
+++	regs->rv.x[2] = (unsigned long)frame;
+++	regs->rv.x[10] = ksig->sig;
+++	regs->rv.x[11] = (unsigned long)&frame->info;
+++	regs->rv.x[12] = (unsigned long)&frame->uc;
+++	return 0;
+++}
+++
+++void rv64_do_signal_or_restart(struct pt_regs *regs)
+++{
+++	unsigned long continue_addr = 0, restart_addr = 0;
+++	bool syscall = (regs->cause == PT_CAUSE_SYSCALL);
+++	struct ksignal ksig;
+++	long retval = 0;
+++
+++	if (syscall) {
+++		continue_addr = regs->rv.pc;
+++		restart_addr = continue_addr - 4;	/* ECALL */
+++		retval = regs->rv.x[10];
+++
+++		/* Avoid additional syscall restarting */
+++		regs->cause = PT_CAUSE_NONE;
+++
+++		switch (retval) {
+++		case -ERESTARTNOHAND:
+++		case -ERESTARTSYS:
+++		case -ERESTARTNOINTR:
+++		case -ERESTART_RESTARTBLOCK:
+++			regs->rv.x[10] = regs->orig_x0;
+++			regs->rv.pc = restart_addr;
+++			break;
+++		}
+++	}
+++
+++	if (get_signal(&ksig)) {
+++		int ret;
+++
+++		if (regs->rv.pc == restart_addr &&
+++		    (retval == -ERESTARTNOHAND ||
+++		     retval == -ERESTART_RESTARTBLOCK ||
+++		     (retval == -ERESTARTSYS &&
+++		      !(ksig.ka.sa.sa_flags & SA_RESTART)))) {
+++			regs->rv.x[10] = -EINTR;
+++			regs->rv.pc = continue_addr;
+++		}
+++		rseq_signal_deliver(&ksig, regs);
+++		ret = rv64_setup_rt_frame(&ksig, sigmask_to_save(), regs);
+++		signal_setup_done(ret, &ksig, 0);
+++		return;
+++	}
+++
+++	if (syscall && regs->rv.pc == restart_addr &&
+++	    retval == -ERESTART_RESTARTBLOCK)
+++		regs->rv.x[17] = __NR_restart_syscall;
+++
+++	restore_saved_sigmask();
+++}
+++
+++static int __init rv64_init_signal_minsigstksz(void)
+++{
+++	rv64_signal_minsigstksz = rv64_frame_size();
+++	return 0;
+++}
+++arch_initcall(rv64_init_signal_minsigstksz);
+++
+++/* ---- the system call table ---- */
+++
+++long rv64_sys_call(struct pt_regs *regs, long nr)
+++{
+++	switch (nr) {
+++	case __NR_fcntl:
+++		return rv64_fcntl(regs);
+++	case __NR_openat:
+++		return rv64_openat(regs);
+++	case __NR_rt_sigaction:
+++		return rv64_rt_sigaction(regs);
+++	case __NR_rt_sigreturn:
+++		return rv64_rt_sigreturn(regs);
+++	case __NR_uname:
+++		return rv64_newuname(regs);
+++	case 258:	/* riscv_hwprobe */
+++		return -ENOSYS;
+++	case 259:	/* riscv_flush_icache */
+++		return 0;
+++	}
+++	if (nr >= 0 && nr < NR_syscalls) {
+++		nr = array_index_nospec(nr, NR_syscalls);
+++		return ((syscall_t)sys_call_table[nr])(regs);
+++	}
+++	return -ENOSYS;
+++}
+++
+++/* ---- /proc/cpuinfo and show_regs ---- */
+++
+++int rv64_cpuinfo_show(struct seq_file *m, unsigned long cpu_id)
+++{
+++	seq_printf(m, "processor\t: %lu\n", cpu_id);
+++	seq_printf(m, "hart\t\t: %lu\n", cpu_id);
+++	seq_puts(m, "isa\t\t: rv64imafdc_zicntr_zicsr_zifencei_zihpm_zba_zbb_zbc_zbs\n");
+++	seq_puts(m, "mmu\t\t: sv48\n");
+++	seq_puts(m, "uarch\t\t: kwemu,rv64-interp\n\n");
+++	return 0;
+++}
+++
+++void rv64_show_regs(struct pt_regs *regs)
+++{
+++	int i;
+++
+++	pr_cont("riscv64 pc : %016llx ra : %016llx sp : %016llx\n",
+++		regs->rv.pc, regs->rv.x[1], regs->rv.x[2]);
+++	for (i = 3; i < 32; i += 3)
+++		pr_cont(" x%-2d %016llx x%-2d %016llx x%-2d %016llx\n",
+++			i, regs->rv.x[i], i + 1, i + 1 < 32 ? regs->rv.x[i + 1] : 0,
+++			i + 2, i + 2 < 32 ? regs->rv.x[i + 2] : 0);
+++}
++diff --git a/arch/wasm/kernel/signal.c b/arch/wasm/kernel/signal.c
++--- a/arch/wasm/kernel/signal.c
+++++ b/arch/wasm/kernel/signal.c
++@@ -29,6 +29,7 @@
++ #include <asm/kw_emu.h>
++ #include <asm/kwcpu.h>
++ #include <asm/x86.h>
+++#include <asm/rv64.h>
++ 
++ struct rt_sigframe {
++ 	struct siginfo info;
++@@ -278,6 +279,12 @@ void arch_do_signal_or_restart(struct pt_regs *regs)
++ 		x86_do_signal_or_restart(regs);
++ 		return;
++ 	}
+++#endif
+++#ifdef CONFIG_WASM_RV64
+++	if (pt_regs_is_rv64(regs)) {
+++		rv64_do_signal_or_restart(regs);
+++		return;
+++	}
++ #endif
++ 	struct ksignal ksig;
++ 	bool syscall = (regs->cause == PT_CAUSE_SYSCALL);
++diff --git a/arch/wasm/kernel/traps.c b/arch/wasm/kernel/traps.c
++--- a/arch/wasm/kernel/traps.c
+++++ b/arch/wasm/kernel/traps.c
++@@ -23,6 +23,7 @@
++ #include <asm/tlbflush.h>
++ #include <asm/wasm.h>
++ #include <asm/x86.h>
+++#include <asm/rv64.h>
++ 
++ /*
++  * Instructions per slice; timers, host IRQs and the host yield are checked
++@@ -94,7 +95,7 @@ static void do_user_trap(struct pt_regs *regs, int signo, int code,
++ 	if (show_unhandled_signals && unhandled_signal(current, signo))
++ 		pr_info_ratelimited("%s[%d]: unhandled trap sig=%d pc=%llx addr=%lx insn=%llx\n",
++ 				    current->comm, task_pid_nr(current), signo,
++-				    regs->user.pc, addr,
+++				    (unsigned long long)instruction_pointer(regs), addr,
++ 				    (unsigned long long)wasm_kw_cpu->ev.insn);
++ 	force_sig_fault(signo, code, (void __user *)addr);
++ 	local_irq_disable();
++@@ -234,8 +235,8 @@ static void a64_user_mode_loop(struct pt_regs *regs)
++ 		switch (ev) {
++ 		case KW_EV_SYSCALL:
++ 			do_syscall(regs);
++-			/* An execve() of an x86-64 program (asm/x86.h). */
++-			if (unlikely(pt_regs_is_x86(regs)))
+++			/* An execve() of an x86-64 or riscv64 program. */
+++			if (unlikely(pt_regs_is_x86(regs) || pt_regs_is_rv64(regs)))
++ 				return;
++ 			break;
++ 		case KW_EV_FAULT:
++@@ -524,6 +525,95 @@ void x86_user_mode_loop(struct pt_regs *regs)
++ }
++ #endif /* CONFIG_WASM_X86 */
++ 
+++#ifdef CONFIG_WASM_RV64
+++/*
+++ * A riscv64 task's system call: number in a7, arguments in a0..a5, the
+++ * result in a0 (kernel/rv64.c has the table). The arguments go to the slots
+++ * the generic handlers read (orig_x0, user.x[1..5]) after the entry work,
+++ * which may have changed them (a tracer, seccomp).
+++ */
+++static void rv64_do_syscall(struct pt_regs *regs)
+++{
+++	struct kw_rv64_regs *r = &regs->rv;
+++	long nr = (long)r->x[17];
+++	int i;
+++
+++	regs->orig_x0 = r->x[10];
+++	regs->syscallno = nr;
+++	regs->cause = PT_CAUSE_SYSCALL;
+++
+++	if (nr == NO_SYSCALL)
+++		r->x[10] = -ENOSYS;
+++
+++	if (syscall_enter_from_user_mode_randomize_stack(regs, &nr) &&
+++	    nr != NO_SYSCALL) {
+++		regs->user.x[0] = regs->orig_x0;
+++		for (i = 1; i < 6; i++)
+++			regs->user.x[i] = r->x[10 + i];
+++		r->x[10] = rv64_sys_call(regs, nr);
+++	}
+++
+++	syscall_exit_to_user_mode(regs);
+++}
+++
+++static void rv64_user_mode_loop(struct pt_regs *regs)
+++{
+++	struct kw_cpu *cpu = wasm_kw_cpu;
+++	unsigned int ev;
+++
+++	for (;;) {
+++		regs->cause = PT_CAUSE_NONE;
+++
+++		if (unlikely(READ_ONCE(kw_park_users)))
+++			kw_park_user();
+++
+++		/* LR/SC: every return to user mode clears the reservation. */
+++		kw_clear_reservation(cpu);
+++
+++#ifdef CONFIG_SMP
+++		trace_hardirqs_on();
+++		kw_irq_flags_set(ARCH_IRQ_ENABLED);
+++#else
+++		local_irq_enable();
+++#endif
+++		ev = kw_rv64_run(cpu, &regs->rv);
+++		local_irq_disable();
+++
+++		if (ev == KW_EV_SYSCALL || ev == KW_EV_FAULT)
+++			cpu->budget -= min(cpu->budget, KW_ENTRY_COST);
+++
+++		switch (ev) {
+++		case KW_EV_SYSCALL:
+++			rv64_do_syscall(regs);
+++			/* An execve() of an arm64 or x86-64 program. */
+++			if (unlikely(!pt_regs_is_rv64(regs)))
+++				return;
+++			break;
+++		case KW_EV_FAULT:
+++			do_user_fault(regs, cpu->ev.addr, cpu->ev.access);
+++			break;
+++		case KW_EV_ILLEGAL:
+++			do_user_trap(regs, SIGILL, ILL_ILLOPC, regs->rv.pc);
+++			break;
+++		case KW_EV_BREAKPOINT:
+++			do_user_trap(regs, SIGTRAP, TRAP_BRKPT, regs->rv.pc);
+++			break;
+++		case KW_EV_MISALIGNED:
+++			do_user_trap(regs, SIGBUS, BUS_ADRALN, cpu->ev.addr);
+++			break;
+++		case KW_EV_BUDGET:
+++		case KW_EV_INTERRUPT:
+++			do_user_interrupt(regs);
+++			cpu->budget = KW_SLICE;
+++			break;
+++		default:
+++			do_user_trap(regs, SIGILL, ILL_ILLTRP, regs->rv.pc);
+++			break;
+++		}
+++	}
+++}
+++#endif /* CONFIG_WASM_RV64 */
+++
++ /*
++  * The "return to user" path of every user task: the loop of its ISA,
++  * then the other one's when an execve() changed it.
++@@ -536,6 +626,12 @@ void __noreturn user_mode_loop(struct pt_regs *regs)
++ 			x86_user_mode_loop(regs);
++ 			continue;
++ 		}
+++#endif
+++#ifdef CONFIG_WASM_RV64
+++		if (pt_regs_is_rv64(regs)) {
+++			rv64_user_mode_loop(regs);
+++			continue;
+++		}
++ #endif
++ 		a64_user_mode_loop(regs);
++ 	}
++diff --git a/arch/wasm/mm/sigpage.c b/arch/wasm/mm/sigpage.c
++--- a/arch/wasm/mm/sigpage.c
+++++ b/arch/wasm/mm/sigpage.c
++@@ -134,6 +134,11 @@ static int __init sigpage_init(void)
++ 	insn = page_address(sigpage);
++ 	insn[0] = 0xd2801168;	/* mov x8, #139 (__NR_rt_sigreturn) */
++ 	insn[1] = 0xd4000001;	/* svc #0 */
+++#ifdef CONFIG_WASM_RV64
+++	/* riscv64 tasks return here (RV64_SIGRET_OFF, kernel/rv64.c). */
+++	insn[4] = 0x08b00893;	/* li a7, 139 (__NR_rt_sigreturn) */
+++	insn[5] = 0x00000073;	/* ecall */
+++#endif
++ #ifdef CONFIG_WASM_X86
++ 	vdso64_page = alloc_page(GFP_KERNEL | __GFP_ZERO);
++ 	if (!vdso64_page)
+diff --git a/src/a64/run.zig b/src/a64/run.zig
+index c950f43..c1323a5 100644
+--- a/src/a64/run.zig
++++ b/src/a64/run.zig
+@@ -115,6 +115,8 @@ pub fn cpuInit(cpu: *Cpu) void {
+     tier.epochInit(cpu);
+     // The same struct kw_cpu runs x86 tasks too (src/x64).
+     x64_run.stateInit(cpu);
++    // ... and riscv64 tasks (src/rv64).
++    @import("../rv64/run.zig").stateInit(cpu);
+ }
+ 
+ pub fn setIsa(cpu: *Cpu, isa: u64) u64 {
+diff --git a/src/emu/kwemu.zig b/src/emu/kwemu.zig
+index 07b304c..1c6a6d4 100644
+--- a/src/emu/kwemu.zig
++++ b/src/emu/kwemu.zig
+@@ -139,6 +139,7 @@ const no_tgen = std.math.maxInt(u64);
+ 
+ const a64_state = @import("../a64/state.zig");
+ const x64_state = @import("../x64/state.zig");
++const rv64_run = @import("../rv64/run.zig");
+ const a64_tier = @import("../a64/tier.zig");
+ /// x86 has no instruction that announces new code (A64: IC IVAU), so with
+ /// several CPUs the pages holding x86 code are tracked in shared memory and
+@@ -326,6 +327,7 @@ const Priv = extern struct {
+     jit: jc.State,
+     a64: a64_state.Priv,
+     x64: x64_state.Priv,
++    rv64: rv64_run.Priv,
+ };
+ 
+ inline fn hostLoad(comptime T: type, addr: u64) T {
+diff --git a/src/libkwemu.zig b/src/libkwemu.zig
+index fdd84e9..72ca7a2 100644
+--- a/src/libkwemu.zig
++++ b/src/libkwemu.zig
+@@ -8,6 +8,7 @@
+ comptime {
+     @import("a64/run.zig").exportAbi();
+     @import("x64/run.zig").exportAbi();
++    @import("rv64/run.zig").exportAbi();
+ }
+ 
+ /// Safety checks are compiled out in release builds; anything that still
+diff --git a/src/rv64/core.zig b/src/rv64/core.zig
+new file mode 100644
+index 0000000..3dde596
+--- /dev/null
++++ b/src/rv64/core.zig
+@@ -0,0 +1,1661 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
++//! RV64GC user-mode interpreter core (decode-and-switch), restored from
++//! unkernel a1acf31^ (src/cpu/core.zig, removed with the riscv64 CPU on
++//! 2026-11-19) as kwemu's third front end: riscv64 tasks beside arm64 and
++//! x86 ones (src/rv64/run.zig, kw_rv64_run).
++//!
++//! ISA: RV64I, M, A (LR/SC + all AMOs), F, D (all rounding modes and flags,
++//! see fpu.zig), C (incl. C.FLD/C.FSD/C.FLDSP/C.FSDSP), Zicsr (fflags, frm,
++//! fcsr; cycle/time/instret all read the retired-instruction count, which
++//! is Zicntr), Zifencei. Hints run as no-ops: PAUSE (Zihintpause), the
++//! NTL hints `add x0, x0, x2..x5` and `c.add x0, x2..x5` (Zihintntl), and
++//! `prefetch.{i,r,w}` = `ori x0` (Zicbop).
++//!
++//! Optional extensions (`Ext`, the KW_ISA_* bits of include/kw_emu.h) are
++//! decoded only when this build implements them (`implemented`) and the
++//! kernel enabled them (kw_set_isa, `Hart.isa`); otherwise their encodings
++//! raise illegal instruction exactly like any other unknown encoding. See
++//! `Ext` for how to add one. Implemented: Zkne and Zknd (RV64 scalar AES:
++//! aes64es, aes64esm, aes64ds, aes64dsm, aes64im, aes64ks1i, aes64ks2; see
++//! `aes`), the bit-manipulation extensions Zba (sh1add, sh2add, sh3add,
++//! add.uw, sh1add.uw, sh2add.uw, sh3add.uw, slli.uw), Zbb (andn, orn, xnor,
++//! clz, clzw, ctz, ctzw, cpop, cpopw, max, maxu, min, minu, sext.b, sext.h,
++//! zext.h, rol, rolw, ror, rori, roriw, rorw, orc.b, rev8), Zbc (clmul,
++//! clmulh, clmulr), Zbs (bclr, bclri, bext, bexti, binv, binvi, bset,
++//! bseti), Zbkb (pack, packh, packw, brev8 and the ones it shares with
++//! Zbb), Zbkc (clmul, clmulh) and Zbkx (xperm4, xperm8), see `bitmanip`;
++//! Zicond (czero.eqz, czero.nez); and of RVA23U64: Zcb (c.lbu, c.lhu,
++//! c.lh, c.sb, c.sh, c.mul, c.zext.b/h/w, c.sext.b/h, c.not), Zimop
++//! (mop.r.N, mop.rr.N) and Zcmop (c.mop.N), see `isMop`; Zicbom (cbo.clean,
++//! cbo.flush) and Zicboz (cbo.zero), see `Interp.cbo`; Zawrs (wrs.nto,
++//! wrs.sto, no-ops); Zfa for F and D (fli, fminm, fmaxm, fround, froundnx,
++//! fcvtmod.w.d, fleq, fltq; see `fli_s`/`fli_d` and fpu.zig); Zfhmin
++//! (flh, fsh, fmv.x.h, fmv.h.x, fcvt.s.h, fcvt.h.s, fcvt.d.h, fcvt.h.d;
++//! halves NaN-boxed in 64 bits, see `boxH`, `opFpH`); Zihpm (hpmcounter3
++//! ..hpmcounter31 read 0, see `csrOp`). Not Zkt: the AES instructions look
++//! the S-box up by data.
++//!
++//! The core is generic over the memory type `M`, which must provide
++//!   load(comptime T, va) Error!T, store(comptime T, va, T) Error!void,
++//!   fetch(va) Error!u32 (low 16 bits only valid for compressed parcels),
++//!   rmwPtr(comptime T, va) Error!*align(1) T  (write permission, in-page)
++//! and record the fault address/access itself before returning
++//! error.PageFault. A faulting instruction has no architectural effect.
++//! Optionally `fenceI()`, called for FENCE.I. kwemu's block cache
++//! (src/emu/kwemu.zig) runs the common instructions itself and calls
++//! `exec` for the rest.
++
++const std = @import("std");
++const builtin = @import("builtin");
++pub const fpu = @import("fpu.zig");
++
++/// Several harts share the memory (a wasm build with atomics, for an SMP
++/// kernel: zig build -Dkwemu-atomics): AMOs are atomic read-modify-writes,
++/// SC is a compare-and-swap against the value LR read, and FENCE is a full
++/// barrier. Otherwise one hart owns the memory and plain accesses suffice.
++pub const smp = builtin.cpu.arch.isWasm() and std.Target.wasm.featureSetHas(builtin.cpu.features, .atomics);
++const F32 = fpu.F32;
++const F64 = fpu.F64;
++
++/// Guest registers; identical layout to `struct kw_regs` in include/kw_emu.h.
++pub const Regs = extern struct {
++    x: [32]u64 = @splat(0),
++    pc: u64 = 0,
++    f: [32]u64 = @splat(0),
++    fcsr: u32 = 0,
++    _pad: u32 = 0,
++};
++
++/// Values match `enum kw_event_kind`.
++pub const Kind = enum(u32) {
++    budget = 0,
++    syscall = 1,
++    fault = 2,
++    illegal = 3,
++    breakpoint = 4,
++    misaligned = 5,
++    interrupt = 6,
++    /// Internal (never reported to the kernel): a cycle/time/instret CSR
++    /// read; the run loop supplies the count with finishCounter().
++    counter = 0x100,
++};
++
++/// Values match `enum kw_access`.
++pub const Access = enum(u32) { read = 0, write = 1, exec = 2 };
++
++pub const Error = error{PageFault};
++
++pub const no_resv: u64 = std.math.maxInt(u64);
++
++// ---- optional extensions -----------------------------------------------------
++//
++// One bit per extension kwemu may implement beyond RV64GC; the values are
++// the KW_ISA_* bits of include/kw_emu.h (kwemu.zig checks them). To add an
++// extension X:
++//   1. core.exec: decode X's encodings behind `has(h, .x)`, falling through
++//      to `ill(h, inst)` when it is false, e.g.
++//          0x33 => ... 0x05 => if (has(h, .zbc)) clmul(a, b) else return ill(h, inst),
++//   2. exec.decode: give an encoding of X a dedicated op only when
++//      `enabled(isa, .x)`; otherwise (and for anything X does not make hot)
++//      return `generic`, which runs core.exec and so applies step 1's gate;
++//   3. jit.zig: translate only X's dedicated ops (they exist only while X is
++//      enabled), never X's encodings inside `generic` ops;
++//   4. add .x to `implemented`, and probes to the tests (kwemu_test.zig
++//      `isa_probes`, kwtest.c `isa_exts`).
++// The kernel advertises an extension (cpuinfo, riscv_hwprobe) only when
++// kw_set_isa() reports it enabled, so step 4 is what makes user space see it.
++// An instruction that several extensions define is legal when any of them
++// is enabled, and is gated on all of them from the start (an unimplemented
++// one folds to false), e.g. aes64ks2 (Zkne or Zknd), clmul (Zbc or Zbkc),
++// and the instructions Zbkb shares with Zbb (`bitmanip.kbOrB`). Adding the
++// second extension then means adding only the instructions it alone has.
++
++pub const Ext = enum(u6) {
++    zba = 0,
++    zbb = 1,
++    zbc = 2,
++    zbs = 3,
++    zbkb = 4,
++    zbkc = 5,
++    zbkx = 6,
++    zknd = 7,
++    zkne = 8,
++    zicond = 9,
++    zcb = 10,
++    zimop = 11,
++    zcmop = 12,
++    zicbom = 13,
++    zicboz = 14,
++    zawrs = 15,
++    zfa = 16,
++    zfhmin = 17,
++    zihpm = 18,
++    // bits 19..63: free for further extensions
++};
++
++pub inline fn bit(e: Ext) u64 {
++    return @as(u64, 1) << @intFromEnum(e);
++}
++
++/// The optional extensions this build implements (kw_isa_supported()).
++pub const implemented: u64 = bit(.zba) | bit(.zbb) | bit(.zbc) | bit(.zbs) | bit(.zbkb) | bit(.zbkc) | bit(.zbkx) | bit(.zknd) | bit(.zkne) | bit(.zicond) |
++    bit(.zcb) | bit(.zimop) | bit(.zcmop) | bit(.zicbom) | bit(.zicboz) | bit(.zawrs) | bit(.zfa) | bit(.zfhmin) | bit(.zihpm);
++
++/// Whether extension `e` is implemented and enabled in `isa` (a set of
++/// `bit`s). Folds to `false` at compile time for an unimplemented one.
++pub inline fn enabled(isa: u64, comptime e: Ext) bool {
++    return implemented & bit(e) != 0 and isa & bit(e) != 0;
++}
++
++/// Non-register hart state (lives inside the opaque part of kw_cpu).
++pub const Hart = extern struct {
++    /// LR/SC reservation (virtual address), or no_resv.
++    resv: u64 = no_resv,
++    /// Valid when step() returned .trap: syscall/illegal/breakpoint/misaligned.
++    trap: Kind = .budget,
++    _pad: u32 = 0,
++    /// Raw instruction for .illegal, address for .misaligned.
++    trap_val: u64 = 0,
++    /// Enabled optional extensions (bits of `Ext`, a subset of
++    /// `implemented`); set by kw_set_isa.
++    isa: u64 = implemented,
++    /// The value LR read at `resv` (smp: SC succeeds only if it is still there).
++    resv_val: u64 = 0,
++    /// Target of the atomic read-modify-write that makes FENCE a barrier (smp).
++    fence_word: u32 = 0,
++    _pad2: u32 = 0,
++};
++
++/// A full barrier (smp): a seq_cst read-modify-write, which V8 compiles to
++/// a locked instruction on x86-64.
++inline fn fullFence(h: *Hart) void {
++    _ = @atomicRmw(u32, &h.fence_word, .Add, 0, .seq_cst);
++}
++
++/// Whether extension `e` is enabled on this hart (see `enabled`).
++pub inline fn has(h: *const Hart, comptime e: Ext) bool {
++    return enabled(h.isa, e);
++}
++
++pub const Exit = enum {
++    /// Sequential instruction retired.
++    next,
++    /// Taken branch/jump retired (a block boundary: poll interrupts here).
++    jump,
++    /// The instruction did not retire (except ecall); see Hart.trap. The pc
++    /// is left on the instruction.
++    trap,
++};
++
++// ---- decode helpers ------------------------------------------------------------
++
++pub inline fn sext(v: u64, comptime bits: u7) u64 {
++    const sh: u6 = @intCast(64 - @as(u32, bits));
++    return @bitCast(@as(i64, @bitCast(v << sh)) >> sh);
++}
++pub inline fn sx32(v: u32) u64 {
++    return @bitCast(@as(i64, @as(i32, @bitCast(v))));
++}
++pub inline fn sgn(v: u64) i64 {
++    return @bitCast(v);
++}
++pub inline fn uns(v: i64) u64 {
++    return @bitCast(v);
++}
++pub inline fn lo32(v: u64) u32 {
++    return @truncate(v);
++}
++pub inline fn immI(i: u32) u64 {
++    return sext(i >> 20, 12);
++}
++pub inline fn immS(i: u32) u64 {
++    return sext(((i >> 25) << 5) | ((i >> 7) & 0x1f), 12);
++}
++pub inline fn immB(i: u32) u64 {
++    const v = ((i >> 31) << 12) | (((i >> 7) & 1) << 11) | (((i >> 25) & 0x3f) << 5) | (((i >> 8) & 0xf) << 1);
++    return sext(v, 13);
++}
++pub inline fn immU(i: u32) u64 {
++    return sx32(i & 0xfffff000);
++}
++pub inline fn immJ(i: u32) u64 {
++    const v = ((i >> 31) << 20) | (((i >> 12) & 0xff) << 12) | (((i >> 20) & 1) << 11) | (((i >> 21) & 0x3ff) << 1);
++    return sext(v, 21);
++}
++
++// offsets of the 64-bit compressed loads/stores (C.LD/C.SD/C.FLD/C.FSD, *SP forms)
++pub inline fn offD(i: u32) u64 {
++    return ((i >> 7) & 0x38) | ((i << 1) & 0xc0);
++}
++pub inline fn offLdsp(i: u32) u64 {
++    return ((i >> 7) & 0x20) | ((i >> 2) & 0x18) | ((i << 4) & 0x1c0);
++}
++pub inline fn offSdsp(i: u32) u64 {
++    return ((i >> 7) & 0x38) | ((i >> 1) & 0x1c0);
++}
++
++/// NaN-boxing of single-precision values in the 64-bit FP registers.
++pub inline fn box(v: u32) u64 {
++    return 0xffff_ffff_0000_0000 | @as(u64, v);
++}
++pub inline fn unbox(v: u64) u32 {
++    return if (v >> 32 == 0xffff_ffff) @truncate(v) else F32.qnan;
++}
++/// The same for half precision (Zfhmin): the upper 48 bits all ones.
++pub inline fn boxH(v: u16) u64 {
++    return 0xffff_ffff_ffff_0000 | @as(u64, v);
++}
++pub inline fn unboxH(v: u64) u16 {
++    return if (v >> 16 == 0xffff_ffff_ffff) @truncate(v) else fpu.F16.qnan;
++}
++
++fn ill(h: *Hart, inst: u32) Exit {
++    @branchHint(.cold);
++    h.trap = .illegal;
++    h.trap_val = inst;
++    return .trap;
++}
++
++// ---- M extension ---------------------------------------------------------------
++
++pub fn divs(a: i64, b: i64) i64 {
++    if (b == 0) return -1;
++    if (a == std.math.minInt(i64) and b == -1) return a;
++    return @divTrunc(a, b);
++}
++pub fn rems(a: i64, b: i64) i64 {
++    if (b == 0) return a;
++    if (a == std.math.minInt(i64) and b == -1) return 0;
++    return @rem(a, b);
++}
++pub fn divs32(a: i32, b: i32) i32 {
++    if (b == 0) return -1;
++    if (a == std.math.minInt(i32) and b == -1) return a;
++    return @divTrunc(a, b);
++}
++pub fn rems32(a: i32, b: i32) i32 {
++    if (b == 0) return a;
++    if (a == std.math.minInt(i32) and b == -1) return 0;
++    return @rem(a, b);
++}
++
++pub fn mulDiv(f3: u32, a: u64, b: u64) u64 {
++    return switch (f3) {
++        0 => a *% b,
++        1 => fpu.mulh(a, b),
++        2 => fpu.mulhsu(a, b),
++        3 => fpu.mul64(a, b).hi,
++        4 => uns(divs(sgn(a), sgn(b))),
++        5 => if (b == 0) std.math.maxInt(u64) else a / b,
++        6 => uns(rems(sgn(a), sgn(b))),
++        7 => if (b == 0) a else a % b,
++        else => unreachable,
++    };
++}
++
++pub fn mulDiv32(f3: u32, a64: u64, b64: u64) ?u64 {
++    const a = lo32(a64);
++    const b = lo32(b64);
++    const ia: i32 = @bitCast(a);
++    const ib: i32 = @bitCast(b);
++    return switch (f3) {
++        0 => sx32(a *% b),
++        4 => sx32(@bitCast(divs32(ia, ib))),
++        5 => sx32(if (b == 0) std.math.maxInt(u32) else a / b),
++        6 => sx32(@bitCast(rems32(ia, ib))),
++        7 => sx32(if (b == 0) a else a % b),
++        else => null,
++    };
++}
++
++// ---- A extension ---------------------------------------------------------------
++
++fn amoOp(comptime T: type, f5: u32, old: T, src: T) T {
++    const S = std.meta.Int(.signed, @bitSizeOf(T));
++    return switch (f5) {
++        0x01 => src,
++        0x00 => old +% src,
++        0x04 => old ^ src,
++        0x0c => old & src,
++        0x08 => old | src,
++        0x10 => if (@as(S, @bitCast(old)) < @as(S, @bitCast(src))) old else src,
++        0x14 => if (@as(S, @bitCast(old)) > @as(S, @bitCast(src))) old else src,
++        0x18 => @min(old, src),
++        0x1c => @max(old, src),
++        else => unreachable,
++    };
++}
++
++// ---- Zkne / Zknd: scalar AES (RV64) ------------------------------------------------
++//
++// As the RISC-V scalar cryptography spec v1.0.1 defines them. rs1 holds
++// state columns 0-1 and rs2 columns 2-3 (byte i of a register is state byte
++// i resp. 8 + i, row i % 4). No data-dependent branches or early exits;
++// SubBytes is a table lookup indexed by data, so these are not claimed
++// constant-time against cache timing (kwemu does not advertise Zkt).
++
++pub const aes = struct {
++    /// x * 2 in GF(2^8) mod x^8 + x^4 + x^3 + x + 1, without a branch.
++    pub inline fn xt(x: u8) u8 {
++        return (x << 1) ^ (0x1b & (0 -% (x >> 7)));
++    }
++
++    /// x * c in GF(2^8) (c a constant).
++    pub inline fn mul(x: u8, comptime c: u8) u8 {
++        var p: u8 = 0;
++        var a = x;
++        inline for (0..8) |i| {
++            if (c >> i & 1 != 0) p ^= a;
++            a = xt(a);
++        }
++        return p;
++    }
++
++    /// FIPS-197 S-box: the inverse in GF(2^8) (0 for 0), then the affine map.
++    pub const sbox: [256]u8 = blk: {
++        @setEvalBranchQuota(200000);
++        var t: [256]u8 = undefined;
++        for (0..256) |i| {
++            const x: u8 = i;
++            // x^254 = x^-1 (square and multiply over the bits of 254)
++            var inv: u8 = 1;
++            var p: u8 = x;
++            var e: u8 = 254;
++            while (e != 0) : (e >>= 1) {
++                if (e & 1 != 0) inv = gmulRt(inv, p);
++                p = gmulRt(p, p);
++            }
++            if (x == 0) inv = 0;
++            t[i] = inv ^ std.math.rotl(u8, inv, 1) ^ std.math.rotl(u8, inv, 2) ^ std.math.rotl(u8, inv, 3) ^ std.math.rotl(u8, inv, 4) ^ 0x63;
++        }
++        break :blk t;
++    };
++    pub const inv_sbox: [256]u8 = blk: {
++        var t: [256]u8 = undefined;
++        for (0..256) |i| t[sbox[i]] = i;
++        break :blk t;
++    };
++
++    /// a * b in GF(2^8); used only at compile time (it branches on b).
++    fn gmulRt(a0: u8, b0: u8) u8 {
++        var p: u8 = 0;
++        var a = a0;
++        var b = b0;
++        while (b != 0) : (b >>= 1) {
++            if (b & 1 != 0) p ^= a;
++            a = xt(a);
++        }
++        return p;
++    }
++
++    /// Round constants of aes64ks1i, rnum 0..10.
++    pub const rcon = [11]u8{ 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36, 0x00 };
++
++    inline fn byte(v: u64, comptime i: u6) u64 {
++        return (v >> (8 * i)) & 0xff;
++    }
++
++    /// The low 64 bits (columns 0-1) of ShiftRows of the state rs2:rs1:
++    /// out byte r + 4c = in byte r + 4((c + r) % 4).
++    pub inline fn shiftRowsFwd(rs1: u64, rs2: u64) u64 {
++        return byte(rs1, 0) | byte(rs1, 5) << 8 | byte(rs2, 2) << 16 | byte(rs2, 7) << 24 |
++            byte(rs1, 4) << 32 | byte(rs2, 1) << 40 | byte(rs2, 6) << 48 | byte(rs1, 3) << 56;
++    }
++    /// Same for InvShiftRows: out byte r + 4c = in byte r + 4((c - r) % 4).
++    pub inline fn shiftRowsInv(rs1: u64, rs2: u64) u64 {
++        return byte(rs1, 0) | byte(rs2, 5) << 8 | byte(rs2, 2) << 16 | byte(rs1, 7) << 24 |
++            byte(rs1, 4) << 32 | byte(rs1, 1) << 40 | byte(rs2, 6) << 48 | byte(rs2, 3) << 56;
++    }
++
++    pub inline fn subBytes(comptime table: *const [256]u8, v: u64) u64 {
++        var r: u64 = 0;
++        inline for (0..8) |i| r |= @as(u64, table[@intCast(byte(v, i))]) << (8 * i);
++        return r;
++    }
++
++    pub inline fn mixColumn(col: u32) u32 {
++        const s0: u8 = @truncate(col);
++        const s1: u8 = @truncate(col >> 8);
++        const s2: u8 = @truncate(col >> 16);
++        const s3: u8 = @truncate(col >> 24);
++        const b0 = xt(s0) ^ (xt(s1) ^ s1) ^ s2 ^ s3;
++        const b1 = s0 ^ xt(s1) ^ (xt(s2) ^ s2) ^ s3;
++        const b2 = s0 ^ s1 ^ xt(s2) ^ (xt(s3) ^ s3);
++        const b3 = (xt(s0) ^ s0) ^ s1 ^ s2 ^ xt(s3);
++        return @as(u32, b0) | @as(u32, b1) << 8 | @as(u32, b2) << 16 | @as(u32, b3) << 24;
++    }
++    pub inline fn invMixColumn(col: u32) u32 {
++        const s0: u8 = @truncate(col);
++        const s1: u8 = @truncate(col >> 8);
++        const s2: u8 = @truncate(col >> 16);
++        const s3: u8 = @truncate(col >> 24);
++        const b0 = mul(s0, 0xe) ^ mul(s1, 0xb) ^ mul(s2, 0xd) ^ mul(s3, 0x9);
++        const b1 = mul(s0, 0x9) ^ mul(s1, 0xe) ^ mul(s2, 0xb) ^ mul(s3, 0xd);
++        const b2 = mul(s0, 0xd) ^ mul(s1, 0x9) ^ mul(s2, 0xe) ^ mul(s3, 0xb);
++        const b3 = mul(s0, 0xb) ^ mul(s1, 0xd) ^ mul(s2, 0x9) ^ mul(s3, 0xe);
++        return @as(u32, b0) | @as(u32, b1) << 8 | @as(u32, b2) << 16 | @as(u32, b3) << 24;
++    }
++    inline fn mix64(v: u64) u64 {
++        return @as(u64, mixColumn(@truncate(v))) | @as(u64, mixColumn(@truncate(v >> 32))) << 32;
++    }
++    inline fn invMix64(v: u64) u64 {
++        return @as(u64, invMixColumn(@truncate(v))) | @as(u64, invMixColumn(@truncate(v >> 32))) << 32;
++    }
++
++    pub fn es(rs1: u64, rs2: u64) u64 {
++        return subBytes(&sbox, shiftRowsFwd(rs1, rs2));
++    }
++    pub fn esm(rs1: u64, rs2: u64) u64 {
++        return mix64(es(rs1, rs2));
++    }
++    pub fn ds(rs1: u64, rs2: u64) u64 {
++        return subBytes(&inv_sbox, shiftRowsInv(rs1, rs2));
++    }
++    pub fn dsm(rs1: u64, rs2: u64) u64 {
++        return invMix64(ds(rs1, rs2));
++    }
++    pub fn im(rs1: u64) u64 {
++        return invMix64(rs1);
++    }
++    /// rnum must be 0..10 (11..15 are reserved: illegal instruction).
++    pub fn ks1i(rs1: u64, rnum: u4) u64 {
++        const t: u32 = @truncate(rs1 >> 32);
++        const r = if (rnum == 0xa) t else std.math.rotr(u32, t, 8);
++        const w: u32 = @as(u32, @truncate(subBytes(&sbox, r))) ^ rcon[rnum];
++        return @as(u64, w) << 32 | w;
++    }
++    pub fn ks2(rs1: u64, rs2: u64) u64 {
++        const w0: u32 = @as(u32, @truncate(rs1 >> 32)) ^ @as(u32, @truncate(rs2));
++        const w1: u32 = w0 ^ @as(u32, @truncate(rs2 >> 32));
++        return @as(u64, w1) << 32 | w0;
++    }
++
++    /// OP-IMM funct3 = 1 encodings other than slli: aes64im (imm 0x300,
++    /// Zknd) and aes64ks1i (imm 0x310 | rnum, rnum <= 10, Zkne or Zknd).
++    /// null = illegal under `isa`.
++    pub inline fn opImm(isa: u64, inst: u32, a: u64) ?u64 {
++        const imm = inst >> 20;
++        if (imm == 0x300 and enabled(isa, .zknd)) return im(a);
++        if (imm >> 4 == 0x31 and imm & 0xf <= 0xa and (enabled(isa, .zkne) or enabled(isa, .zknd))) return ks1i(a, @truncate(imm));
++        return null;
++    }
++    /// OP encodings with funct7 = f7 (funct3 = 0): aes64es, aes64esm
++    /// (Zkne), aes64ds, aes64dsm (Zknd), aes64ks2 (either). null = illegal.
++    pub inline fn op(isa: u64, f3: u32, f7: u32, a: u64, b: u64) ?u64 {
++        if (f3 != 0) return null;
++        return switch (f7) {
++            0x19 => if (enabled(isa, .zkne)) es(a, b) else null,
++            0x1b => if (enabled(isa, .zkne)) esm(a, b) else null,
++            0x1d => if (enabled(isa, .zknd)) ds(a, b) else null,
++            0x1f => if (enabled(isa, .zknd)) dsm(a, b) else null,
++            0x3f => if (enabled(isa, .zkne) or enabled(isa, .zknd)) ks2(a, b) else null,
++            else => null,
++        };
++    }
++};
++
++// ---- Zba / Zbb / Zbc / Zbs / Zbkb / Zbkc / Zbkx: bit manipulation (RV64) -------------
++//
++// Zba, Zbb, Zbc and Zbs as the bit-manipulation spec v1.0.0 defines them,
++// Zbkb, Zbkc and Zbkx as the scalar cryptography spec v1.0.1 does. RV64
++// only: zip and unzip (RV32-only Zbkb) and RV32's rev8 encoding stay
++// illegal.
++//
++//   Zba:  sh1add, sh2add, sh3add, add.uw, sh1add.uw, sh2add.uw, sh3add.uw,
++//         slli.uw
++//   Zbb:  clz, clzw, ctz, ctzw, cpop, cpopw, max, maxu, min, minu, sext.b,
++//         sext.h, orc.b, and the ones shared with Zbkb (below)
++//   Zbs:  bclr, bclri, bext, bexti, binv, binvi, bset, bseti
++//   Zbc:  clmul, clmulh, clmulr        Zbkc: clmul, clmulh
++//   Zbkx: xperm4, xperm8               Zbkb: pack, packh, packw, brev8, and
++//   (Zbkb or Zbb): andn, orn, xnor, rol, ror, rori, rolw, rorw, roriw, rev8,
++//                  and zext.h, which on RV64 is packw rd, rs1, x0
++//
++// Instructions that both Zbkb and Zbb define are gated on "Zbkb or Zbb"
++// (`kbOrB`); packw with rs2 != 0, pack, packh and brev8 are Zbkb only.
++//
++// The Zbkb/Zbkc/Zbkx instructions are on the Zkt list (data-independent
++// latency), so none of them branches on or indexes by data. clmul/clmulh/
++// clmulr are a fixed sequence: BearSSL's "bmul64" (16 integer
++// multiplications of the operands masked to every fourth bit; a column of
++// each product has at most 16 terms, so its sum never carries into the next
++// column of the same class below bit 64), and the reflected high half from
++// the same on bit-reversed operands: clmulr(a, b) = rev(clmul(rev a, rev b)),
++// clmulh = clmulr >> 1. This is constant-time where integer multiplication
++// is (x86-64, AArch64). kwemu still does not advertise Zkt (the AES S-box is
++// a table lookup).
++
++pub const bitmanip = struct {
++    const m0: u64 = 0x1111_1111_1111_1111;
++
++    /// The low 64 bits of the carry-less product of a and b.
++    pub fn clmul(a: u64, b: u64) u64 {
++        var x: [4]u64 = undefined;
++        var y: [4]u64 = undefined;
++        inline for (0..4) |i| {
++            x[i] = a & (m0 << i);
++            y[i] = b & (m0 << i);
++        }
++        var r: u64 = 0;
++        inline for (0..4) |k| {
++            var z: u64 = 0;
++            inline for (0..4) |i| z ^= x[i] *% y[(k + 4 - i) % 4];
++            r |= z & (m0 << k);
++        }
++        return r;
++    }
++    /// Bits 63..126 of the carry-less product.
++    pub fn clmulr(a: u64, b: u64) u64 {
++        return @bitReverse(clmul(@bitReverse(a), @bitReverse(b)));
++    }
++    /// Bits 64..127 of the carry-less product.
++    pub fn clmulh(a: u64, b: u64) u64 {
++        return clmulr(a, b) >> 1;
++    }
++
++    /// The bits of every byte in reverse order.
++    pub fn brev8(a: u64) u64 {
++        return @byteSwap(@bitReverse(a));
++    }
++    pub fn rev8(a: u64) u64 {
++        return @byteSwap(a);
++    }
++    pub fn pack(a: u64, b: u64) u64 {
++        return (a & 0xffff_ffff) | b << 32;
++    }
++    pub fn packh(a: u64, b: u64) u64 {
++        return (a & 0xff) | (b & 0xff) << 8;
++    }
++    pub fn packw(a: u64, b: u64) u64 {
++        return sx32(@as(u32, @truncate(a & 0xffff)) | @as(u32, @truncate(b)) << 16);
++    }
++    /// Byte i of the result is byte (byte i of b) of a, or 0 if that index
++    /// is 8 or more.
++    pub fn xperm8(a: u64, b: u64) u64 {
++        var r: u64 = 0;
++        inline for (0..8) |i| {
++            const idx = (b >> (8 * i)) & 0xff;
++            const v = (a >> @truncate(idx << 3)) & 0xff;
++            r |= (v & (0 -% @as(u64, @intFromBool(idx < 8)))) << (8 * i);
++        }
++        return r;
++    }
++    /// Nibble i of the result is nibble (nibble i of b) of a (every index
++    /// is in range on RV64).
++    pub fn xperm4(a: u64, b: u64) u64 {
++        var r: u64 = 0;
++        inline for (0..16) |i| {
++            const idx = (b >> (4 * i)) & 0xf;
++            r |= ((a >> @truncate(idx << 2)) & 0xf) << (4 * i);
++        }
++        return r;
++    }
++    pub fn rolw(a: u64, b: u64) u64 {
++        return sx32(std.math.rotl(u32, @truncate(a), @as(u5, @truncate(b))));
++    }
++    pub fn rorw(a: u64, b: u64) u64 {
++        return sx32(std.math.rotr(u32, @truncate(a), @as(u5, @truncate(b))));
++    }
++
++    // Zba: (zext.w(a) if uw) << n, plus b
++    pub fn shadd(a: u64, b: u64, comptime n: u6) u64 {
++        return (a << n) +% b;
++    }
++    pub fn shaddUw(a: u64, b: u64, n: u6) u64 {
++        return ((a & 0xffff_ffff) << n) +% b;
++    }
++
++    // Zbb
++    pub fn clzw(a: u64) u64 {
++        return @clz(@as(u32, @truncate(a)));
++    }
++    pub fn ctzw(a: u64) u64 {
++        return @ctz(@as(u32, @truncate(a)));
++    }
++    pub fn cpopw(a: u64) u64 {
++        return @popCount(@as(u32, @truncate(a)));
++    }
++    pub fn max(a: u64, b: u64) u64 {
++        return if (sgn(a) < sgn(b)) b else a;
++    }
++    pub fn min(a: u64, b: u64) u64 {
++        return if (sgn(a) < sgn(b)) a else b;
++    }
++    /// Every nonzero byte becomes 0xff: bit 7 of ((a & 0x7f..) + 0x7f..) | a
++    /// is set iff the byte is nonzero (no carry crosses a byte).
++    pub fn orcb(a: u64) u64 {
++        const lo7: u64 = 0x7f7f_7f7f_7f7f_7f7f;
++        const t = ((a & lo7) +% lo7) | a;
++        return ((t >> 7) & 0x0101_0101_0101_0101) *% 0xff;
++    }
++
++    // Zbs: the bit index is rs2 (or shamt) mod 64
++    pub fn bclr(a: u64, b: u64) u64 {
++        return a & ~(@as(u64, 1) << @as(u6, @truncate(b)));
++    }
++    pub fn bset(a: u64, b: u64) u64 {
++        return a | (@as(u64, 1) << @as(u6, @truncate(b)));
++    }
++    pub fn binv(a: u64, b: u64) u64 {
++        return a ^ (@as(u64, 1) << @as(u6, @truncate(b)));
++    }
++    pub fn bext(a: u64, b: u64) u64 {
++        return (a >> @as(u6, @truncate(b))) & 1;
++    }
++
++    /// The gate of the instructions Zbkb shares with Zbb.
++    pub inline fn kbOrB(isa: u64) bool {
++        return enabled(isa, .zbkb) or enabled(isa, .zbb);
++    }
++    inline fn kc(isa: u64) bool {
++        return enabled(isa, .zbc) or enabled(isa, .zbkc);
++    }
++
++    /// OP (0x33) encodings with funct7 0x20 (andn, orn, xnor; funct3 0 and
++    /// 5 are sub and sra), 0x30 (rol, ror), 0x04 (pack, packh), 0x05
++    /// (clmul, clmulr, clmulh; min, minu, max, maxu), 0x10 (sh1add, sh2add,
++    /// sh3add), 0x14 (bset; xperm4, xperm8), 0x24 (bclr, bext) or 0x34
++    /// (binv). null = illegal.
++    pub inline fn op(isa: u64, f3: u32, f7: u32, a: u64, b: u64) ?u64 {
++        const sh: u6 = @truncate(b);
++        return switch (f7) {
++            0x20 => if (!kbOrB(isa)) null else switch (f3) {
++                4 => ~(a ^ b),
++                6 => a | ~b,
++                7 => a & ~b,
++                else => null,
++            },
++            0x30 => if (!kbOrB(isa)) null else switch (f3) {
++                1 => std.math.rotl(u64, a, sh),
++                5 => std.math.rotr(u64, a, sh),
++                else => null,
++            },
++            0x04 => if (!enabled(isa, .zbkb)) null else switch (f3) {
++                4 => pack(a, b),
++                7 => packh(a, b),
++                else => null,
++            },
++            0x05 => switch (f3) {
++                1 => if (kc(isa)) clmul(a, b) else null,
++                2 => if (enabled(isa, .zbc)) clmulr(a, b) else null,
++                3 => if (kc(isa)) clmulh(a, b) else null,
++                4 => if (enabled(isa, .zbb)) min(a, b) else null,
++                5 => if (enabled(isa, .zbb)) @min(a, b) else null,
++                6 => if (enabled(isa, .zbb)) max(a, b) else null,
++                7 => if (enabled(isa, .zbb)) @max(a, b) else null,
++                else => null,
++            },
++            0x10 => if (!enabled(isa, .zba)) null else switch (f3) {
++                2 => shadd(a, b, 1),
++                4 => shadd(a, b, 2),
++                6 => shadd(a, b, 3),
++                else => null,
++            },
++            0x14 => switch (f3) {
++                1 => if (enabled(isa, .zbs)) bset(a, b) else null,
++                2 => if (enabled(isa, .zbkx)) xperm4(a, b) else null,
++                4 => if (enabled(isa, .zbkx)) xperm8(a, b) else null,
++                else => null,
++            },
++            0x24 => if (!enabled(isa, .zbs)) null else switch (f3) {
++                1 => bclr(a, b),
++                5 => bext(a, b),
++                else => null,
++            },
++            0x34 => if (f3 == 1 and enabled(isa, .zbs)) binv(a, b) else null,
++            else => null,
++        };
++    }
++    /// OP-32 (0x3b) encodings with funct7 0x30 (rolw, rorw), 0x04 (add.uw;
++    /// packw, which is zext.h when rs2 = x0) or 0x10 (sh1add.uw, sh2add.uw,
++    /// sh3add.uw). null = illegal.
++    pub inline fn op32(isa: u64, f3: u32, f7: u32, rs2: u32, a: u64, b: u64) ?u64 {
++        return switch (f7) {
++            0x30 => if (!kbOrB(isa)) null else switch (f3) {
++                1 => rolw(a, b),
++                5 => rorw(a, b),
++                else => null,
++            },
++            0x04 => switch (f3) {
++                0 => if (enabled(isa, .zba)) shaddUw(a, b, 0) else null,
++                4 => if (enabled(isa, .zbkb) or (rs2 == 0 and enabled(isa, .zbb))) packw(a, b) else null,
++                else => null,
++            },
++            0x10 => if (!enabled(isa, .zba)) null else switch (f3) {
++                2 => shaddUw(a, b, 1),
++                4 => shaddUw(a, b, 2),
++                6 => shaddUw(a, b, 3),
++                else => null,
++            },
++            else => null,
++        };
++    }
++    /// OP-IMM (0x13) funct3 = 1 encodings other than slli and the AES ones:
++    /// bseti, bclri, binvi (imm[11:6] = 0x0a, 0x12, 0x1a), clz, ctz, cpop,
++    /// sext.b, sext.h (imm 0x600, 0x601, 0x602, 0x604, 0x605). null = illegal.
++    pub inline fn opImm1(isa: u64, inst: u32, a: u64) ?u64 {
++        const imm = inst >> 20;
++        const sh: u6 = @truncate(imm);
++        if (enabled(isa, .zbs)) switch (imm >> 6) {
++            0x0a => return bset(a, sh),
++            0x12 => return bclr(a, sh),
++            0x1a => return binv(a, sh),
++            else => {},
++        };
++        if (enabled(isa, .zbb)) switch (imm) {
++            0x600 => return @clz(a),
++            0x601 => return @ctz(a),
++            0x602 => return @popCount(a),
++            0x604 => return sext(a, 8),
++            0x605 => return sext(a, 16),
++            else => {},
++        };
++        return null;
++    }
++    /// OP-IMM (0x13) funct3 = 5 encodings other than srli/srai: rori
++    /// (imm[11:6] = 0x18), bexti (0x12), rev8 (imm 0x6b8), brev8 (imm
++    /// 0x687), orc.b (imm 0x287). null = illegal.
++    pub inline fn opImm(isa: u64, inst: u32, a: u64) ?u64 {
++        const imm = inst >> 20;
++        if (imm >> 6 == 0x18 and kbOrB(isa)) return std.math.rotr(u64, a, @as(u6, @truncate(imm)));
++        if (imm >> 6 == 0x12 and enabled(isa, .zbs)) return bext(a, imm);
++        if (imm == 0x6b8 and kbOrB(isa)) return rev8(a);
++        if (imm == 0x687 and enabled(isa, .zbkb)) return brev8(a);
++        if (imm == 0x287 and enabled(isa, .zbb)) return orcb(a);
++        return null;
++    }
++    /// OP-IMM-32 (0x1b) funct3 = 1 encodings other than slliw: slli.uw
++    /// (imm[11:6] = 0x02, a 6-bit shamt), clzw, ctzw, cpopw (imm 0x600,
++    /// 0x601, 0x602). null = illegal.
++    pub inline fn opImm32(isa: u64, inst: u32, a: u64) ?u64 {
++        const imm = inst >> 20;
++        if (imm >> 6 == 0x02 and enabled(isa, .zba)) return shaddUw(a, 0, @truncate(imm));
++        if (enabled(isa, .zbb)) switch (imm) {
++            0x600 => return clzw(a),
++            0x601 => return ctzw(a),
++            0x602 => return cpopw(a),
++            else => {},
++        };
++        return null;
++    }
++};
++
++// ---- Zicond: integer conditional operations ------------------------------------------
++
++/// OP (0x33) encodings with funct7 0x07: czero.eqz (funct3 5), czero.nez
++/// (funct3 7). null = illegal.
++pub inline fn czero(isa: u64, f3: u32, a: u64, b: u64) ?u64 {
++    if (!enabled(isa, .zicond)) return null;
++    return switch (f3) {
++        5 => if (b == 0) 0 else a,
++        7 => if (b != 0) 0 else a,
++        else => null,
++    };
++}
++
++// ---- Zimop / Zcmop: may-be-operations ---------------------------------------------
++//
++// mop.r.N (32 of them) and mop.rr.N (8) write 0 to rd, c.mop.N (8) does
++// nothing. The same encodings also hold Zicfiss (sspush, sspopchk, ssrdp,
++// c.sspush, c.sspopchk), which kwemu does not implement: without it (and
++// with shadow stacks off, which is all Linux user space can see here) they
++// are exactly these MOPs.
++
++/// SYSTEM funct3 = 4: mop.r.N (bits 31, 29:28, 25:22 = 1, 00, 0111) or
++/// mop.rr.N (bits 31, 29:28, 25 = 1, 00, 1).
++pub inline fn isMop(inst: u32) bool {
++    return inst & 0xb3c0_707f == 0x81c0_4073 or inst & 0xb200_707f == 0x8200_4073;
++}
++/// c.mop.N: c.lui with rd = x1, x3, ..., x15 and a zero immediate.
++pub inline fn isCMop(i: u32) bool {
++    return i & 0xf8ff == 0x6081;
++}
++
++// ---- Zcb: more compressed instructions ---------------------------------------------
++//
++// c.lbu, c.lhu, c.lh, c.sb, c.sh (quadrant 0, funct3 100), c.mul, c.zext.b,
++// c.sext.b, c.zext.h, c.sext.h, c.zext.w, c.not (quadrant 1, funct6 100111).
++// c.sext.b, c.sext.h and c.zext.h also need Zbb, c.zext.w needs Zba, c.mul
++// needs M (always there).
++
++/// The byte offset of c.lbu / c.sb: uimm[0] is bit 6, uimm[1] bit 5.
++pub inline fn zcbOffB(i: u32) u64 {
++    return ((i >> 6) & 1) | ((i >> 4) & 2);
++}
++/// The halfword offset of c.lhu / c.lh / c.sh: uimm[1] is bit 5.
++pub inline fn zcbOffH(i: u32) u64 {
++    return (i >> 4) & 2;
++}
++/// c.zext.b ... c.not on `a` (sub-opcode in bits 4:2); null = illegal under `isa`.
++pub inline fn zcbUnary(isa: u64, i: u32, a: u64) ?u64 {
++    return switch ((i >> 2) & 7) {
++        0 => a & 0xff, // c.zext.b
++        1 => if (enabled(isa, .zbb)) sext(a, 8) else null, // c.sext.b
++        2 => if (enabled(isa, .zbb)) a & 0xffff else null, // c.zext.h
++        3 => if (enabled(isa, .zbb)) sext(a, 16) else null, // c.sext.h
++        4 => if (enabled(isa, .zba)) a & 0xffff_ffff else null, // c.zext.w
++        5 => ~a, // c.not
++        else => null,
++    };
++}
++
++// ---- Zawrs: wait on reservation set ------------------------------------------------
++//
++// wrs.nto and wrs.sto may complete at once for any reason, so kwemu runs
++// them as no-ops, like PAUSE: a single hart has no other store to wait for,
++// and a polling loop around them is preempted by the kernel's time slices
++// like any other loop.
++
++pub const wrs_nto: u32 = 0x00d0_0073;
++pub const wrs_sto: u32 = 0x01d0_0073;
++
++// ---- Zfa: additional floating-point instructions (S and D) ---------------------------
++//
++// fli.s/d, fminm/fmaxm.s/d, fround/froundnx.s/d, fcvtmod.w.d, fleq/fltq.s/d,
++// as Zfa v1.0 defines them for F and D; the .h forms need Zfh (not Zfhmin)
++// and fmvh.x.d / fmvp.d.x are RV32-only, so they stay illegal.
++
++/// The 32 values of fli (rs1 = index): -1, the smallest normal, 2^-16,
++/// 2^-15, 2^-8, 2^-7, 0.0625 ... 0.875 in steps of 1/16 from 0.25, 1 ...
++/// 1.75, 2, 2.5, 3, 4, 8, 16, 128, 256, 2^15, 2^16, +inf, the canonical NaN.
++pub fn fliTable(comptime B: type) [32]B {
++    const F = fpu.Fmt(B);
++    const T = if (B == u32) f32 else f64;
++    const vals = [_]f64{ -1.0, 0, 0x1p-16, 0x1p-15, 0x1p-8, 0x1p-7, 0.0625, 0.125, 0.25, 0.3125, 0.375, 0.4375, 0.5, 0.625, 0.75, 0.875, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 8.0, 16.0, 128.0, 256.0, 0x1p15, 0x1p16 };
++    var t: [32]B = undefined;
++    for (vals, 0..) |v, i| t[i] = @bitCast(@as(T, @floatCast(v)));
++    t[1] = @as(B, 1) << F.mb; // the smallest normal
++    t[30] = F.inf;
++    t[31] = F.qnan;
++    return t;
++}
++pub const fli_s = fliTable(u32);
++pub const fli_d = fliTable(u64);
++
++// ---- F/D extension ---------------------------------------------------------------
++
++inline fn resolveRm(r: *const Regs, f3: u32) ?u32 {
++    const m = if (f3 == 7) (r.fcsr >> 5) & 7 else f3;
++    return if (m > 4) null else m;
++}
++
++/// Read an FP operand of format B (unboxing singles).
++inline fn fget(comptime B: type, r: *const Regs, i: u32) B {
++    return if (B == u32) unbox(r.f[i]) else r.f[i];
++}
++inline fn fset(comptime B: type, r: *Regs, i: u32, v: B) void {
++    r.f[i] = if (B == u32) box(v) else v;
++}
++
++noinline fn fmaOp(comptime B: type, r: *Regs, inst: u32, rm: u32) void {
++    const F = fpu.Fmt(B);
++    const rd = (inst >> 7) & 31;
++    var a = fget(B, r, (inst >> 15) & 31);
++    const b = fget(B, r, (inst >> 20) & 31);
++    var c = fget(B, r, inst >> 27);
++    switch (inst & 0x7f) {
++        0x43 => {}, // fmadd: a*b + c
++        0x47 => c ^= F.sign, // fmsub: a*b - c
++        0x4b => a ^= F.sign, // fnmsub: -(a*b) + c
++        else => { // fnmadd: -(a*b) - c
++            a ^= F.sign;
++            c ^= F.sign;
++        },
++    }
++    var fl: u32 = 0;
++    fset(B, r, rd, F.fma(a, b, c, rm, &fl));
++    r.fcsr |= fl;
++}
++
++fn opFpFmt(comptime B: type, r: *Regs, h: *Hart, inst: u32) Exit {
++    const F = fpu.Fmt(B);
++    const rd = (inst >> 7) & 31;
++    const f3 = (inst >> 12) & 7;
++    const rs1 = (inst >> 15) & 31;
++    const rs2 = (inst >> 20) & 31;
++    const f5 = inst >> 27;
++    var fl: u32 = 0;
++    switch (f5) {
++        0x00, 0x01, 0x02, 0x03, 0x0b => { // fadd fsub fmul fdiv fsqrt
++            const rm = resolveRm(r, f3) orelse return ill(h, inst);
++            const a = fget(B, r, rs1);
++            const b = fget(B, r, rs2);
++            const v = switch (f5) {
++                0x00 => F.add(a, b, rm, &fl),
++                0x01 => F.sub(a, b, rm, &fl),
++                0x02 => F.mul(a, b, rm, &fl),
++                0x03 => F.div(a, b, rm, &fl),
++                else => if (rs2 != 0) return ill(h, inst) else F.sqrt(a, rm, &fl),
++            };
++            fset(B, r, rd, v);
++        },
++        0x08 => if (rs2 == 4 or rs2 == 5) { // fround / froundnx (Zfa)
++            if (!has(h, .zfa)) return ill(h, inst);
++            const rm = resolveRm(r, f3) orelse return ill(h, inst);
++            fset(B, r, rd, F.roundInt(fget(B, r, rs1), rm, rs2 == 5, &fl));
++        } else { // fcvt.s.d / fcvt.d.s; fcvt.s.h / fcvt.d.h (Zfhmin)
++            const rm = resolveRm(r, f3) orelse return ill(h, inst);
++            if (rs2 == 2) {
++                if (!has(h, .zfhmin)) return ill(h, inst);
++                fset(B, r, rd, F.fromOther(u16, unboxH(r.f[rs1]), rm, &fl));
++            } else if (B == u32) {
++                if (rs2 != 1) return ill(h, inst);
++                fset(B, r, rd, F.fromOther(u64, r.f[rs1], rm, &fl));
++            } else {
++                if (rs2 != 0) return ill(h, inst);
++                fset(B, r, rd, F.fromOther(u32, unbox(r.f[rs1]), rm, &fl));
++            }
++        },
++        0x04 => { // fsgnj / fsgnjn / fsgnjx
++            const a = fget(B, r, rs1);
++            const b = fget(B, r, rs2);
++            const s = switch (f3) {
++                0 => b & F.sign,
++                1 => ~b & F.sign,
++                2 => (a ^ b) & F.sign,
++                else => return ill(h, inst),
++            };
++            fset(B, r, rd, (a & ~F.sign) | s);
++        },
++        0x05 => { // fmin / fmax; fminm / fmaxm (Zfa)
++            const a = fget(B, r, rs1);
++            const b = fget(B, r, rs2);
++            if (f3 >= 2 and !has(h, .zfa)) return ill(h, inst);
++            fset(B, r, rd, switch (f3) {
++                0 => F.min(a, b, &fl),
++                1 => F.max(a, b, &fl),
++                2 => F.minm(a, b, &fl),
++                3 => F.maxm(a, b, &fl),
++                else => return ill(h, inst),
++            });
++        },
++        0x14 => { // feq / flt / fle; fleq / fltq (Zfa)
++            const a = fget(B, r, rs1);
++            const b = fget(B, r, rs2);
++            if (f3 >= 4 and !has(h, .zfa)) return ill(h, inst);
++            r.x[rd] = @intFromBool(switch (f3) {
++                2 => F.eq(a, b, &fl),
++                1 => F.lt(a, b, &fl),
++                0 => F.le(a, b, &fl),
++                4 => F.leq(a, b, &fl),
++                5 => F.ltq(a, b, &fl),
++                else => return ill(h, inst),
++            });
++        },
++        0x18 => { // fcvt.{w,wu,l,lu}.fmt; fcvtmod.w.d (Zfa)
++            if (B == u64 and rs2 == 8 and f3 == 1 and has(h, .zfa)) {
++                r.x[rd] = fpu.fcvtmodWD(r.f[rs1], &fl);
++                r.fcsr |= fl;
++                return .next;
++            }
++            const rm = resolveRm(r, f3) orelse return ill(h, inst);
++            const a = fget(B, r, rs1);
++            r.x[rd] = switch (rs2) {
++                0 => F.toInt(a, rm, true, 32, &fl),
++                1 => F.toInt(a, rm, false, 32, &fl),
++                2 => F.toInt(a, rm, true, 64, &fl),
++                3 => F.toInt(a, rm, false, 64, &fl),
++                else => return ill(h, inst),
++            };
++        },
++        0x1a => { // fcvt.fmt.{w,wu,l,lu}
++            const rm = resolveRm(r, f3) orelse return ill(h, inst);
++            const v = r.x[rs1];
++            fset(B, r, rd, switch (rs2) {
++                0 => blk: {
++                    const iv: i32 = @bitCast(lo32(v));
++                    break :blk F.fromInt(iv < 0, @abs(iv), rm, &fl);
++                },
++                1 => F.fromInt(false, lo32(v), rm, &fl),
++                2 => F.fromInt(sgn(v) < 0, @abs(sgn(v)), rm, &fl),
++                3 => F.fromInt(false, v, rm, &fl),
++                else => return ill(h, inst),
++            });
++        },
++        0x1c => { // fmv.x.{w,d} / fclass
++            if (rs2 != 0) return ill(h, inst);
++            r.x[rd] = switch (f3) {
++                0 => if (B == u32) sx32(lo32(r.f[rs1])) else r.f[rs1],
++                1 => F.classify(fget(B, r, rs1)),
++                else => return ill(h, inst),
++            };
++        },
++        0x1e => { // fmv.{w,d}.x; fli.{s,d} (Zfa)
++            if (f3 != 0) return ill(h, inst);
++            if (rs2 == 1 and has(h, .zfa)) {
++                fset(B, r, rd, if (B == u32) fli_s[rs1] else fli_d[rs1]);
++            } else {
++                if (rs2 != 0) return ill(h, inst);
++                fset(B, r, rd, @truncate(r.x[rs1]));
++            }
++        },
++        else => return ill(h, inst),
++    }
++    r.fcsr |= fl;
++    return .next;
++}
++
++/// Zfhmin's OP-FP forms with fmt = H: fcvt.h.s, fcvt.h.d, fmv.x.h, fmv.h.x
++/// (the rest of fmt H is Zfh: illegal).
++fn opFpH(r: *Regs, h: *Hart, inst: u32) Exit {
++    if (!has(h, .zfhmin)) return ill(h, inst);
++    const rd = (inst >> 7) & 31;
++    const f3 = (inst >> 12) & 7;
++    const rs1 = (inst >> 15) & 31;
++    const rs2 = (inst >> 20) & 31;
++    var fl: u32 = 0;
++    switch (inst >> 27) {
++        0x08 => { // fcvt.h.s / fcvt.h.d
++            const rm = resolveRm(r, f3) orelse return ill(h, inst);
++            r.f[rd] = boxH(switch (rs2) {
++                0 => fpu.F16.fromOther(u32, unbox(r.f[rs1]), rm, &fl),
++                1 => fpu.F16.fromOther(u64, r.f[rs1], rm, &fl),
++                else => return ill(h, inst),
++            });
++        },
++        0x1c => { // fmv.x.h: the low 16 bits, sign-extended (not unboxed)
++            if (rs2 != 0 or f3 != 0) return ill(h, inst);
++            r.x[rd] = sext(r.f[rs1] & 0xffff, 16);
++        },
++        0x1e => { // fmv.h.x
++            if (rs2 != 0 or f3 != 0) return ill(h, inst);
++            r.f[rd] = boxH(@truncate(r.x[rs1]));
++        },
++        else => return ill(h, inst),
++    }
++    r.fcsr |= fl;
++    return .next;
++}
++
++noinline fn opFp(r: *Regs, h: *Hart, inst: u32) Exit {
++    return switch ((inst >> 25) & 3) {
++        0 => opFpFmt(u32, r, h, inst),
++        1 => opFpFmt(u64, r, h, inst),
++        2 => opFpH(r, h, inst),
++        else => ill(h, inst),
++    };
++}
++
++// ---- Zicsr -----------------------------------------------------------------------
++
++noinline fn csrOp(r: *Regs, h: *Hart, inst: u32) Exit {
++    const rd = (inst >> 7) & 31;
++    const f3 = (inst >> 12) & 7;
++    const rs1 = (inst >> 15) & 31;
++    const num = inst >> 20;
++    const src: u64 = if (f3 & 4 != 0) rs1 else r.x[rs1];
++    const writes = (f3 & 3) == 1 or rs1 != 0;
++    const old: u64 = switch (num) {
++        0x001 => r.fcsr & 0x1f,
++        0x002 => (r.fcsr >> 5) & 7,
++        0x003 => r.fcsr & 0xff,
++        0xc00, 0xc01, 0xc02 => {
++            if (writes) return ill(h, inst);
++            h.trap = .counter;
++            h.trap_val = rd;
++            return .trap;
++        },
++        // hpmcounter3..31 (Zihpm): no events are counted, so they read 0
++        0xc03...0xc1f => if (writes or !has(h, .zihpm)) return ill(h, inst) else 0,
++        else => return ill(h, inst),
++    };
++    if (writes) {
++        const new: u64 = switch (f3 & 3) {
++            1 => src,
++            2 => old | src,
++            3 => old & ~src,
++            else => unreachable,
++        };
++        const n32: u32 = @truncate(new);
++        r.fcsr = switch (num) {
++            0x001 => (r.fcsr & ~@as(u32, 0x1f)) | (n32 & 0x1f),
++            0x002 => (r.fcsr & 0x1f) | ((n32 & 7) << 5),
++            else => n32 & 0xff,
++        };
++    }
++    r.x[rd] = old;
++    return .next;
++}
++
++/// Complete a cycle/time/instret read (Hart.trap == .counter): all three
++/// return `now`, the number of instructions retired so far.
++pub fn finishCounter(r: *Regs, h: *const Hart, now: u64) void {
++    if (h.trap_val != 0) r.x[@intCast(h.trap_val)] = now;
++    r.pc +%= 4;
++}
++
++// ---- interpreter -----------------------------------------------------------------
++
++pub fn Interp(comptime M: type) type {
++    return struct {
++        /// Execute one instruction.
++        pub inline fn step(r: *Regs, h: *Hart, m: *M) Error!Exit {
++            return exec(r, h, m, try m.fetch(r.pc));
++        }
++
++        /// Execute the already-fetched instruction `inst` at r.pc (low 16
++        /// bits only for a compressed one).
++        pub inline fn exec(r: *Regs, h: *Hart, m: *M, inst: u32) Error!Exit {
++            const pc = r.pc;
++            if (inst & 3 != 3) return stepC(r, h, m, @truncate(inst));
++            const x = &r.x;
++            const rd = (inst >> 7) & 31;
++            const f3 = (inst >> 12) & 7;
++            const rs1 = (inst >> 15) & 31;
++            const rs2 = (inst >> 20) & 31;
++            const f7 = inst >> 25;
++            var next = pc +% 4;
++            var exit: Exit = .next;
++            switch (inst & 0x7f) {
++                0x37 => x[rd] = immU(inst), // LUI
++                0x17 => x[rd] = pc +% immU(inst), // AUIPC
++                0x6f => { // JAL
++                    x[rd] = next;
++                    next = pc +% immJ(inst);
++                    exit = .jump;
++                },
++                0x67 => { // JALR
++                    if (f3 != 0) return ill(h, inst);
++                    const tgt = (x[rs1] +% immI(inst)) & ~@as(u64, 1);
++                    x[rd] = next;
++                    next = tgt;
++                    exit = .jump;
++                },
++                0x63 => { // BRANCH
++                    const a = x[rs1];
++                    const b = x[rs2];
++                    const taken = switch (f3) {
++                        0 => a == b,
++                        1 => a != b,
++                        4 => sgn(a) < sgn(b),
++                        5 => sgn(a) >= sgn(b),
++                        6 => a < b,
++                        7 => a >= b,
++                        else => return ill(h, inst),
++                    };
++                    if (taken) {
++                        next = pc +% immB(inst);
++                        exit = .jump;
++                    }
++                },
++                0x03 => { // LOAD
++                    const addr = x[rs1] +% immI(inst);
++                    x[rd] = switch (f3) {
++                        0 => sext(try m.load(u8, addr), 8),
++                        1 => sext(try m.load(u16, addr), 16),
++                        2 => sx32(try m.load(u32, addr)),
++                        3 => try m.load(u64, addr),
++                        4 => try m.load(u8, addr),
++                        5 => try m.load(u16, addr),
++                        6 => try m.load(u32, addr),
++                        else => return ill(h, inst),
++                    };
++                },
++                0x23 => { // STORE
++                    const addr = x[rs1] +% immS(inst);
++                    const v = x[rs2];
++                    switch (f3) {
++                        0 => try m.store(u8, addr, @truncate(v)),
++                        1 => try m.store(u16, addr, @truncate(v)),
++                        2 => try m.store(u32, addr, @truncate(v)),
++                        3 => try m.store(u64, addr, v),
++                        else => return ill(h, inst),
++                    }
++                },
++                0x13 => { // OP-IMM
++                    const a = x[rs1];
++                    const imm = immI(inst);
++                    const sh: u6 = @truncate(inst >> 20);
++                    x[rd] = switch (f3) {
++                        0 => a +% imm,
++                        // aes64im / aes64ks1i (Zknd / Zkne); bseti, bclri, binvi
++                        // (Zbs); clz, ctz, cpop, sext.b, sext.h (Zbb)
++                        1 => if (inst >> 26 == 0) a << sh else aes.opImm(h.isa, inst, a) orelse
++                            bitmanip.opImm1(h.isa, inst, a) orelse return ill(h, inst),
++                        2 => @intFromBool(sgn(a) < sgn(imm)),
++                        3 => @intFromBool(a < imm),
++                        4 => a ^ imm,
++                        5 => switch (inst >> 26) {
++                            0 => a >> sh,
++                            0x10 => uns(sgn(a) >> sh),
++                            // rori, rev8 (Zbkb or Zbb), brev8 (Zbkb), bexti (Zbs), orc.b (Zbb)
++                            else => bitmanip.opImm(h.isa, inst, a) orelse return ill(h, inst),
++                        },
++                        6 => a | imm,
++                        7 => a & imm,
++                        else => unreachable,
++                    };
++                },
++                0x1b => { // OP-IMM-32
++                    const a = lo32(x[rs1]);
++                    const sh: u5 = @truncate(inst >> 20);
++                    x[rd] = switch (f3) {
++                        0 => sx32(a +% lo32(immI(inst))),
++                        // slli.uw (Zba), clzw, ctzw, cpopw (Zbb)
++                        1 => if (f7 == 0) sx32(a << sh) else bitmanip.opImm32(h.isa, inst, a) orelse return ill(h, inst),
++                        5 => switch (f7) {
++                            0 => sx32(a >> sh),
++                            0x20 => sx32(@bitCast(@as(i32, @bitCast(a)) >> sh)),
++                            // roriw (Zbkb or Zbb)
++                            0x30 => if (bitmanip.kbOrB(h.isa)) bitmanip.rorw(a, sh) else return ill(h, inst),
++                            else => return ill(h, inst),
++                        },
++                        else => return ill(h, inst),
++                    };
++                },
++                0x33 => { // OP
++                    const a = x[rs1];
++                    const b = x[rs2];
++                    const sh: u6 = @truncate(b);
++                    x[rd] = switch (f7) {
++                        0 => switch (f3) {
++                            0 => a +% b,
++                            1 => a << sh,
++                            2 => @intFromBool(sgn(a) < sgn(b)),
++                            3 => @intFromBool(a < b),
++                            4 => a ^ b,
++                            5 => a >> sh,
++                            6 => a | b,
++                            7 => a & b,
++                            else => unreachable,
++                        },
++                        0x20 => switch (f3) {
++                            0 => a -% b,
++                            5 => uns(sgn(a) >> sh),
++                            // andn, orn, xnor (Zbkb or Zbb)
++                            else => bitmanip.op(h.isa, f3, f7, a, b) orelse return ill(h, inst),
++                        },
++                        1 => mulDiv(f3, a, b),
++                        // rol/ror, pack/packh, clmul/clmulr/clmulh, min/max(u),
++                        // sh1add..sh3add, bset, xperm4/xperm8, bclr/bext, binv
++                        0x30, 0x04, 0x05, 0x10, 0x14, 0x24, 0x34 => bitmanip.op(h.isa, f3, f7, a, b) orelse return ill(h, inst),
++                        0x07 => czero(h.isa, f3, a, b) orelse return ill(h, inst), // czero.eqz/nez (Zicond)
++                        // aes64es/esm/ds/dsm/ks2 (Zkne / Zknd)
++                        0x19, 0x1b, 0x1d, 0x1f, 0x3f => aes.op(h.isa, f3, f7, a, b) orelse return ill(h, inst),
++                        else => return ill(h, inst),
++                    };
++                },
++                0x3b => { // OP-32
++                    const a = lo32(x[rs1]);
++                    const b = lo32(x[rs2]);
++                    const sh: u5 = @truncate(b);
++                    x[rd] = switch (f7) {
++                        0 => switch (f3) {
++                            0 => sx32(a +% b),
++                            1 => sx32(a << sh),
++                            5 => sx32(a >> sh),
++                            else => return ill(h, inst),
++                        },
++                        0x20 => switch (f3) {
++                            0 => sx32(a -% b),
++                            5 => sx32(@bitCast(@as(i32, @bitCast(a)) >> sh)),
++                            else => return ill(h, inst),
++                        },
++                        1 => mulDiv32(f3, x[rs1], x[rs2]) orelse return ill(h, inst),
++                        // rolw/rorw (Zbkb or Zbb), packw (Zbkb; zext.h: also Zbb),
++                        // add.uw, sh1add.uw..sh3add.uw (Zba)
++                        0x30, 0x04, 0x10 => bitmanip.op32(h.isa, f3, f7, rs2, x[rs1], x[rs2]) orelse return ill(h, inst),
++                        else => return ill(h, inst),
++                    };
++                },
++                0x0f => switch (f3) { // MISC-MEM
++                    // FENCE / FENCE.TSO / PAUSE: a no-op on a single hart
++                    // with coherent memory; a full barrier when harts share
++                    // it (the decoder sends it here only then).
++                    0 => if (smp) fullFence(h),
++                    // FENCE.I tells a memory with a decoded-code cache.
++                    1 => if (@hasDecl(M, "fenceI")) m.fenceI(),
++                    // cbo.clean / cbo.flush (Zicbom), cbo.zero (Zicboz)
++                    2 => if (!try cbo(r, h, m, inst)) return .trap,
++                    else => return ill(h, inst),
++                },
++                0x73 => { // SYSTEM
++                    if (f3 == 0) {
++                        switch (inst) {
++                            0x00000073 => { // ECALL: pc stays on it
++                                h.trap = .syscall;
++                                return .trap;
++                            },
++                            0x00100073 => {
++                                h.trap = .breakpoint;
++                                return .trap;
++                            },
++                            // wrs.nto / wrs.sto (Zawrs): no-ops
++                            wrs_nto, wrs_sto => if (!has(h, .zawrs)) return ill(h, inst),
++                            else => return ill(h, inst),
++                        }
++                    } else if (f3 == 4) {
++                        // mop.r.N / mop.rr.N (Zimop): rd = 0
++                        if (!has(h, .zimop) or !isMop(inst)) return ill(h, inst);
++                        x[rd] = 0;
++                    } else if (csrOp(r, h, inst) == .trap) return .trap;
++                },
++                0x2f => { // AMO
++                    const ok = switch (f3) {
++                        2 => try amo(r, h, m, u32, inst),
++                        3 => try amo(r, h, m, u64, inst),
++                        else => return ill(h, inst),
++                    };
++                    if (!ok) return .trap;
++                },
++                0x07, 0x27 => if (!try fpMem(r, h, m, inst)) return .trap, // FLW/FLD/FSW/FSD
++                0x43, 0x47, 0x4b, 0x4f => { // FMADD FMSUB FNMSUB FNMADD
++                    const rm = resolveRm(r, f3) orelse return ill(h, inst);
++                    switch (f7 & 3) {
++                        0 => fmaOp(u32, r, inst, rm),
++                        1 => fmaOp(u64, r, inst, rm),
++                        else => return ill(h, inst),
++                    }
++                },
++                0x53 => if (opFp(r, h, inst) == .trap) return .trap,
++                else => return ill(h, inst),
++            }
++            r.pc = next;
++            x[0] = 0;
++            return exit;
++        }
++
++        /// Zicbom / Zicboz (block size 64 bytes); false = illegal (recorded).
++        /// cbo.clean and cbo.flush only check that a load or a store to the
++        /// block would be permitted (memory is coherent and has no cache to
++        /// write back), and report a store page fault if neither is, as the
++        /// spec says. cbo.zero zeroes the aligned 64-byte block through the
++        /// memory's write path (permissions, A/D, decoded-code tracking).
++        /// cbo.inval is illegal: Linux leaves senvcfg.CBIE at 0 for user
++        /// mode. rd must be x0; other immediates are reserved.
++        noinline fn cbo(r: *Regs, h: *Hart, m: *M, inst: u32) Error!bool {
++            const addr = r.x[(inst >> 15) & 31];
++            if ((inst >> 7) & 31 != 0) return ill(h, inst) != .trap;
++            switch (inst >> 20) {
++                1, 2 => { // cbo.clean, cbo.flush
++                    if (!has(h, .zicbom)) return ill(h, inst) != .trap;
++                    if (m.load(u8, addr)) |_| {} else |_| _ = try m.rmwPtr(u8, addr);
++                },
++                4 => { // cbo.zero
++                    if (!has(h, .zicboz)) return ill(h, inst) != .trap;
++                    const p = try m.rmwPtr([64]u8, addr & ~@as(u64, 63));
++                    // volatile: no memset call in the freestanding object
++                    const q: *allowzero volatile align(1) [8]u64 = @ptrCast(p);
++                    inline for (0..8) |k| q[k] = 0;
++                },
++                else => return ill(h, inst) != .trap, // cbo.inval (0), reserved
++            }
++            return true;
++        }
++
++        /// Returns false (trap recorded) for illegal/misaligned.
++        noinline fn amo(r: *Regs, h: *Hart, m: *M, comptime T: type, inst: u32) Error!bool {
++            const rd = (inst >> 7) & 31;
++            const rs1 = (inst >> 15) & 31;
++            const rs2 = (inst >> 20) & 31;
++            const f5 = inst >> 27;
++            switch (f5) {
++                0x02, 0x03, 0x01, 0x00, 0x04, 0x0c, 0x08, 0x10, 0x14, 0x18, 0x1c => {},
++                else => return ill(h, inst) != .trap,
++            }
++            const addr = r.x[rs1];
++            if (addr % @sizeOf(T) != 0) {
++                h.trap = .misaligned;
++                h.trap_val = addr;
++                return false;
++            }
++            const ext = struct {
++                inline fn f(v: T) u64 {
++                    return if (T == u32) sx32(v) else v;
++                }
++            }.f;
++            if (smp) return amoShared(r, h, m, T, inst, f5, rd, rs2, addr);
++            switch (f5) {
++                0x02 => { // LR
++                    if (rs2 != 0) return ill(h, inst) != .trap;
++                    const v = try m.load(T, addr);
++                    r.x[rd] = ext(v);
++                    h.resv = addr;
++                },
++                0x03 => { // SC
++                    if (h.resv == addr) {
++                        try m.store(T, addr, @truncate(r.x[rs2]));
++                        r.x[rd] = 0;
++                    } else r.x[rd] = 1;
++                    h.resv = no_resv;
++                },
++                else => {
++                    const p = try m.rmwPtr(T, addr);
++                    const old = p.*;
++                    p.* = amoOp(T, f5, old, @truncate(r.x[rs2]));
++                    r.x[rd] = ext(old);
++                },
++            }
++            return true;
++        }
++
++        /// amo() when harts share the memory (smp): every AMO is one
++        /// atomic instruction, LR an atomic load whose value SC
++        /// compare-and-swaps against (an ABA store between them goes
++        /// unnoticed, as in QEMU's emulation), and all of them are
++        /// seq_cst, which covers the aq and rl bits.
++        noinline fn amoShared(r: *Regs, h: *Hart, m: *M, comptime T: type, inst: u32, f5: u32, rd: u32, rs2: u32, addr: u64) Error!bool {
++            const S = std.meta.Int(.signed, @bitSizeOf(T));
++            const src: T = @truncate(r.x[rs2]);
++            const old: T = switch (f5) {
++                0x02 => blk: { // LR
++                    if (rs2 != 0) return ill(h, inst) != .trap;
++                    const p = try readPtr(m, T, addr);
++                    const v = @atomicLoad(T, p, .seq_cst);
++                    h.resv = addr;
++                    h.resv_val = v;
++                    break :blk v;
++                },
++                0x03 => { // SC
++                    var ok = false;
++                    if (h.resv == addr) {
++                        const p = shared(T, try m.rmwPtr(T, addr));
++                        ok = @cmpxchgStrong(T, p, @truncate(h.resv_val), src, .seq_cst, .seq_cst) == null;
++                    }
++                    r.x[rd] = @intFromBool(!ok);
++                    h.resv = no_resv;
++                    return true;
++                },
++                else => blk: {
++                    const p = shared(T, try m.rmwPtr(T, addr));
++                    const ps: *S = @ptrCast(p);
++                    break :blk switch (f5) {
++                        0x01 => @atomicRmw(T, p, .Xchg, src, .seq_cst),
++                        0x00 => @atomicRmw(T, p, .Add, src, .seq_cst),
++                        0x04 => @atomicRmw(T, p, .Xor, src, .seq_cst),
++                        0x0c => @atomicRmw(T, p, .And, src, .seq_cst),
++                        0x08 => @atomicRmw(T, p, .Or, src, .seq_cst),
++                        0x10 => @bitCast(@atomicRmw(S, ps, .Min, @bitCast(src), .seq_cst)),
++                        0x14 => @bitCast(@atomicRmw(S, ps, .Max, @bitCast(src), .seq_cst)),
++                        0x18 => @atomicRmw(T, p, .Min, src, .seq_cst),
++                        0x1c => @atomicRmw(T, p, .Max, src, .seq_cst),
++                        else => unreachable,
++                    };
++                },
++            };
++            r.x[rd] = if (T == u32) sx32(old) else old;
++            return true;
++        }
++
++        /// The host pointer behind a guest read of `addr` (aligned, in-page),
++        /// for an atomic load: the memory's readPtr, else its rmwPtr.
++        inline fn readPtr(m: *M, comptime T: type, addr: u64) Error!*T {
++            if (@hasDecl(M, "readPtr")) return shared(T, try m.readPtr(T, addr));
++            return shared(T, try m.rmwPtr(T, addr));
++        }
++
++        /// An aligned pointer for the atomic builtins (AMO addresses are
++        /// checked for alignment, and pages are aligned on the host).
++        inline fn shared(comptime T: type, p: anytype) *T {
++            return @ptrFromInt(@intFromPtr(p));
++        }
++
++        noinline fn fpMem(r: *Regs, h: *Hart, m: *M, inst: u32) Error!bool {
++            const rs1 = (inst >> 15) & 31;
++            const rd = (inst >> 7) & 31;
++            const rs2 = (inst >> 20) & 31;
++            if (inst & 0x20 == 0) { // LOAD-FP
++                const addr = r.x[rs1] +% immI(inst);
++                r.f[rd] = switch ((inst >> 12) & 7) {
++                    1 => if (has(h, .zfhmin)) boxH(try m.load(u16, addr)) else return ill(h, inst) != .trap, // flh
++                    2 => box(try m.load(u32, addr)),
++                    3 => try m.load(u64, addr),
++                    else => return ill(h, inst) != .trap,
++                };
++            } else { // STORE-FP
++                const addr = r.x[rs1] +% immS(inst);
++                switch ((inst >> 12) & 7) {
++                    1 => if (has(h, .zfhmin)) try m.store(u16, addr, @truncate(r.f[rs2])) else return ill(h, inst) != .trap, // fsh
++                    2 => try m.store(u32, addr, @truncate(r.f[rs2])),
++                    3 => try m.store(u64, addr, r.f[rs2]),
++                    else => return ill(h, inst) != .trap,
++                }
++            }
++            return true;
++        }
++
++        noinline fn stepC(r: *Regs, h: *Hart, m: *M, inst16: u16) Error!Exit {
++            const i: u32 = inst16;
++            const x = &r.x;
++            const pc = r.pc;
++            var next = pc +% 2;
++            var exit: Exit = .next;
++            const rdp = 8 + ((i >> 2) & 7); // rd' / rs2'
++            const rs1p = 8 + ((i >> 7) & 7); // rs1' / rd'
++            const rd = (i >> 7) & 31;
++            const rs2 = (i >> 2) & 31;
++            const imm6 = sext(((i >> 7) & 0x20) | ((i >> 2) & 0x1f), 6);
++            const shamt: u6 = @truncate(((i >> 7) & 0x20) | ((i >> 2) & 0x1f));
++            switch (((i & 3) << 3) | (i >> 13)) {
++                // ---- quadrant 0
++                0b00_000 => { // C.ADDI4SPN
++                    const imm = ((i >> 7) & 0x30) | ((i >> 1) & 0x3c0) | ((i >> 4) & 0x4) | ((i >> 2) & 0x8);
++                    if (imm == 0) return ill(h, i);
++                    x[rdp] = x[2] +% imm;
++                },
++                0b00_001 => r.f[rdp] = try m.load(u64, x[rs1p] +% offD(i)), // C.FLD
++                0b00_010 => { // C.LW
++                    const off = ((i >> 7) & 0x38) | ((i >> 4) & 4) | ((i << 1) & 0x40);
++                    x[rdp] = sx32(try m.load(u32, x[rs1p] +% off));
++                },
++                0b00_011 => x[rdp] = try m.load(u64, x[rs1p] +% offD(i)), // C.LD
++                0b00_100 => { // Zcb: c.lbu, c.lhu, c.lh, c.sb, c.sh
++                    if (!has(h, .zcb)) return ill(h, i);
++                    const base = x[rs1p];
++                    switch ((i >> 10) & 7) {
++                        0 => x[rdp] = try m.load(u8, base +% zcbOffB(i)),
++                        1 => {
++                            const v = try m.load(u16, base +% zcbOffH(i));
++                            x[rdp] = if (i & 0x40 == 0) v else sext(v, 16);
++                        },
++                        2 => try m.store(u8, base +% zcbOffB(i), @truncate(x[rdp])),
++                        3 => if (i & 0x40 == 0) try m.store(u16, base +% zcbOffH(i), @truncate(x[rdp])) else return ill(h, i),
++                        else => return ill(h, i),
++                    }
++                },
++                0b00_101 => try m.store(u64, x[rs1p] +% offD(i), r.f[rdp]), // C.FSD
++                0b00_110 => { // C.SW
++                    const off = ((i >> 7) & 0x38) | ((i >> 4) & 4) | ((i << 1) & 0x40);
++                    try m.store(u32, x[rs1p] +% off, @truncate(x[rdp]));
++                },
++                0b00_111 => try m.store(u64, x[rs1p] +% offD(i), x[rdp]), // C.SD
++                // ---- quadrant 1
++                0b01_000 => x[rd] = x[rd] +% imm6, // C.ADDI / C.NOP
++                0b01_001 => { // C.ADDIW
++                    if (rd == 0) return ill(h, i);
++                    x[rd] = sx32(lo32(x[rd]) +% lo32(imm6));
++                },
++                0b01_010 => x[rd] = imm6, // C.LI
++                0b01_011 => {
++                    if (rd == 2) { // C.ADDI16SP
++                        const v = ((i >> 3) & 0x200) | ((i >> 2) & 0x10) | ((i << 1) & 0x40) | ((i << 4) & 0x180) | ((i << 3) & 0x20);
++                        if (v == 0) return ill(h, i);
++                        x[2] = x[2] +% sext(v, 10);
++                    } else if (imm6 != 0) { // C.LUI
++                        x[rd] = imm6 << 12;
++                    } else if (!isCMop(i) or !has(h, .zcmop)) return ill(h, i); // else c.mop.N (Zcmop)
++                },
++                0b01_100 => switch ((i >> 10) & 3) {
++                    0 => x[rs1p] = x[rs1p] >> shamt, // C.SRLI
++                    1 => x[rs1p] = uns(sgn(x[rs1p]) >> shamt), // C.SRAI
++                    2 => x[rs1p] = x[rs1p] & imm6, // C.ANDI
++                    3 => {
++                        const a = x[rs1p];
++                        const b = x[rdp];
++                        x[rs1p] = if (i & (1 << 12) == 0) switch ((i >> 5) & 3) {
++                            0 => a -% b,
++                            1 => a ^ b,
++                            2 => a | b,
++                            3 => a & b,
++                            else => unreachable,
++                        } else switch ((i >> 5) & 3) {
++                            0 => sx32(lo32(a) -% lo32(b)),
++                            1 => sx32(lo32(a) +% lo32(b)),
++                            2 => if (has(h, .zcb)) a *% b else return ill(h, i), // c.mul
++                            // c.zext.b ... c.not (Zcb)
++                            else => if (has(h, .zcb)) zcbUnary(h.isa, i, a) orelse return ill(h, i) else return ill(h, i),
++                        };
++                    },
++                    else => unreachable,
++                },
++                0b01_101 => { // C.J
++                    const off = ((i >> 1) & 0x800) | ((i >> 7) & 0x10) | ((i >> 1) & 0x300) | ((i << 2) & 0x400) |
++                        ((i >> 1) & 0x40) | ((i << 1) & 0x80) | ((i >> 2) & 0xe) | ((i << 3) & 0x20);
++                    next = pc +% sext(off, 12);
++                    exit = .jump;
++                },
++                0b01_110, 0b01_111 => { // C.BEQZ / C.BNEZ
++                    const off = ((i >> 4) & 0x100) | ((i >> 7) & 0x18) | ((i << 1) & 0xc0) | ((i >> 2) & 0x6) | ((i << 3) & 0x20);
++                    const z = x[rs1p] == 0;
++                    if (z == ((i >> 13) == 0b110)) {
++                        next = pc +% sext(off, 9);
++                        exit = .jump;
++                    }
++                },
++                // ---- quadrant 2
++                0b10_000 => x[rd] = x[rd] << shamt, // C.SLLI
++                0b10_001 => r.f[rd] = try m.load(u64, x[2] +% offLdsp(i)), // C.FLDSP
++                0b10_010 => { // C.LWSP
++                    if (rd == 0) return ill(h, i);
++                    const off = ((i >> 7) & 0x20) | ((i >> 2) & 0x1c) | ((i << 4) & 0xc0);
++                    x[rd] = sx32(try m.load(u32, x[2] +% off));
++                },
++                0b10_011 => { // C.LDSP
++                    if (rd == 0) return ill(h, i);
++                    x[rd] = try m.load(u64, x[2] +% offLdsp(i));
++                },
++                0b10_100 => {
++                    if (i & (1 << 12) == 0) {
++                        if (rs2 == 0) { // C.JR
++                            if (rd == 0) return ill(h, i);
++                            next = x[rd] & ~@as(u64, 1);
++                            exit = .jump;
++                        } else x[rd] = x[rs2]; // C.MV
++                    } else {
++                        if (rs2 == 0) {
++                            if (rd == 0) { // C.EBREAK
++                                h.trap = .breakpoint;
++                                return .trap;
++                            }
++                            const tgt = x[rd] & ~@as(u64, 1); // C.JALR
++                            x[1] = next;
++                            next = tgt;
++                            exit = .jump;
++                        } else x[rd] = x[rd] +% x[rs2]; // C.ADD (rd = 0: a HINT, e.g. c.ntl.*)
++                    }
++                },
++                0b10_101 => try m.store(u64, x[2] +% offSdsp(i), r.f[rs2]), // C.FSDSP
++                0b10_110 => { // C.SWSP
++                    const off = ((i >> 7) & 0x3c) | ((i >> 1) & 0xc0);
++                    try m.store(u32, x[2] +% off, @truncate(x[rs2]));
++                },
++                0b10_111 => try m.store(u64, x[2] +% offSdsp(i), x[rs2]), // C.SDSP
++                else => return ill(h, i),
++            }
++            r.pc = next;
++            x[0] = 0;
++            return exit;
++        }
++    };
++}
+diff --git a/src/rv64/fpu.zig b/src/rv64/fpu.zig
+new file mode 100644
+index 0000000..b4e29c0
+--- /dev/null
++++ b/src/rv64/fpu.zig
+@@ -0,0 +1,1155 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
++//! RISC-V F/D arithmetic with exact rounding modes and exception flags.
++//!
++//! Every operation has an integer ("softfloat") implementation that is exact
++//! for all five rounding modes and all five flags, with RISC-V semantics:
++//! tininess detected after rounding, canonical NaN results, no NaN payload
++//! propagation, fmin/fmax per the 2.2+ spec (minimumNumber, -0 < +0).
++//!
++//! Round-to-nearest-even (the case real code runs in) takes a fast path
++//! through host IEEE f32/f64 ops (wasm and x86-64 SSE are both strict RNE)
++//! when the result is a normal number away from the overflow/underflow
++//! boundaries; the inexact flag is then derived exactly (TwoSum for add,
++//! odd-significand tests for mul/div/sqrt, f64-exact products for f32).
++//! Anything else (NaN/inf/zero/subnormal/overflow results, directed rounding,
++//! f64 fma) uses the integer path. No i128 arithmetic is used, so freestanding
++//! wasm builds need no compiler-rt helpers.
++
++const std = @import("std");
++const builtin = @import("builtin");
++
++pub const NV: u32 = 0x10;
++pub const DZ: u32 = 0x08;
++pub const OF: u32 = 0x04;
++pub const UF: u32 = 0x02;
++pub const NX: u32 = 0x01;
++
++pub const RNE: u32 = 0;
++pub const RTZ: u32 = 1;
++pub const RDN: u32 = 2;
++pub const RUP: u32 = 3;
++pub const RMM: u32 = 4;
++
++// ---- 128-bit helpers (hi:lo pairs) -------------------------------------------
++
++pub const W = struct { hi: u64, lo: u64 };
++
++const use_native_u128 = !builtin.cpu.arch.isWasm();
++
++/// Full 64x64 -> 128-bit unsigned product.
++pub inline fn mul64(a: u64, b: u64) W {
++    if (use_native_u128) {
++        const p = @as(u128, a) * @as(u128, b);
++        return .{ .hi = @truncate(p >> 64), .lo = @truncate(p) };
++    }
++    const a0 = a & 0xffff_ffff;
++    const a1 = a >> 32;
++    const b0 = b & 0xffff_ffff;
++    const b1 = b >> 32;
++    const p00 = a0 * b0;
++    const p01 = a0 * b1;
++    const p10 = a1 * b0;
++    const p11 = a1 * b1;
++    const mid = (p00 >> 32) + (p01 & 0xffff_ffff) + (p10 & 0xffff_ffff);
++    return .{
++        .hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32),
++        .lo = (mid << 32) | (p00 & 0xffff_ffff),
++    };
++}
++
++/// High 64 bits of signed x signed.
++pub fn mulh(a: u64, b: u64) u64 {
++    var hi = mul64(a, b).hi;
++    if (@as(i64, @bitCast(a)) < 0) hi -%= b;
++    if (@as(i64, @bitCast(b)) < 0) hi -%= a;
++    return hi;
++}
++/// High 64 bits of signed a x unsigned b.
++pub fn mulhsu(a: u64, b: u64) u64 {
++    var hi = mul64(a, b).hi;
++    if (@as(i64, @bitCast(a)) < 0) hi -%= b;
++    return hi;
++}
++
++fn shrJam(x: u64, n: u32) u64 {
++    if (n == 0) return x;
++    if (n >= 64) return @intFromBool(x != 0);
++    return (x >> @intCast(n)) | @intFromBool((x << @intCast(64 - n)) != 0);
++}
++
++fn shrJam128(x: W, n: u32) W {
++    if (n == 0) return x;
++    if (n < 64) {
++        const s: u6 = @intCast(n);
++        const t: u6 = @intCast(64 - n);
++        return .{ .hi = x.hi >> s, .lo = (x.lo >> s) | (x.hi << t) | @intFromBool((x.lo << t) != 0) };
++    }
++    if (n < 128) {
++        const lo = if (n == 64) x.hi else x.hi >> @intCast(n - 64);
++        const lost_hi = if (n == 64) false else (x.hi << @intCast(128 - n)) != 0;
++        return .{ .hi = 0, .lo = lo | @intFromBool(x.lo != 0 or lost_hi) };
++    }
++    return .{ .hi = 0, .lo = @intFromBool((x.hi | x.lo) != 0) };
++}
++
++inline fn add128(a: W, b: W) W {
++    const lo = a.lo +% b.lo;
++    return .{ .hi = a.hi +% b.hi +% @intFromBool(lo < a.lo), .lo = lo };
++}
++inline fn sub128(a: W, b: W) W {
++    return .{ .hi = a.hi -% b.hi -% @intFromBool(a.lo < b.lo), .lo = a.lo -% b.lo };
++}
++inline fn lt128(a: W, b: W) bool {
++    return a.hi < b.hi or (a.hi == b.hi and a.lo < b.lo);
++}
++fn shl128(x: W, n: u32) W {
++    if (n == 0) return x;
++    if (n >= 128) return .{ .hi = 0, .lo = 0 };
++    if (n >= 64) return .{ .hi = x.lo << @intCast(n - 64), .lo = 0 };
++    return .{ .hi = (x.hi << @intCast(n)) | (x.lo >> @intCast(64 - n)), .lo = x.lo << @intCast(n) };
++}
++
++inline fn roundInc(rm: u32, neg: bool, lsb: u64, rem: u64, half: u64) bool {
++    return switch (rm) {
++        RNE => rem > half or (rem == half and lsb & 1 != 0),
++        RTZ => false,
++        RDN => neg and rem != 0,
++        RUP => !neg and rem != 0,
++        else => rem >= half, // RMM
++    };
++}
++
++// ---- format-generic implementation ---------------------------------------------
++
++pub fn Fmt(comptime B: type) type {
++    return struct {
++        pub const H = switch (B) {
++            u16 => f16,
++            u32 => f32,
++            else => f64,
++        };
++        pub const nbits = @bitSizeOf(B);
++        pub const mb = switch (B) {
++            u16 => 10,
++            u32 => 23,
++            else => 52,
++        };
++        const eb = nbits - 1 - mb;
++        const bias: i32 = (1 << (eb - 1)) - 1;
++        pub const emaxf: B = (1 << eb) - 1;
++        pub const sign: B = @as(B, 1) << (nbits - 1);
++        const mmask: B = (@as(B, 1) << mb) - 1;
++        pub const inf: B = emaxf << mb;
++        pub const qnan: B = inf | (@as(B, 1) << (mb - 1));
++        const extra = 62 - mb; // low bits dropped from a 63-bit significand
++        const half: u64 = @as(u64, 1) << (extra - 1);
++
++        inline fn expf(x: B) B {
++            return (x >> mb) & emaxf;
++        }
++        pub inline fn isNan(x: B) bool {
++            return (x & ~sign) > inf;
++        }
++        pub inline fn isSnan(x: B) bool {
++            return isNan(x) and x & (@as(B, 1) << (mb - 1)) == 0;
++        }
++        inline fn isInf(x: B) bool {
++            return (x & ~sign) == inf;
++        }
++        inline fn isZero(x: B) bool {
++            return (x & ~sign) == 0;
++        }
++        inline fn neg(x: B) bool {
++            return x >> (nbits - 1) != 0;
++        }
++        inline fn h(x: B) H {
++            return @bitCast(x);
++        }
++        inline fn rmZeroSign(rm: u32) B {
++            return if (rm == RDN) sign else 0;
++        }
++
++        /// value = m / 2^62 * 2^e with m in [2^62, 2^63); x finite, non-zero.
++        const Un = struct { s: bool, e: i32, m: u64 };
++        fn unpack(x: B) Un {
++            const ef = expf(x);
++            const m: u64 = x & mmask;
++            if (ef == 0) {
++                const k: u6 = @intCast(@clz(m) - 1);
++                return .{ .s = neg(x), .e = 1 - bias - mb + 62 - @as(i32, k), .m = m << k };
++            }
++            return .{ .s = neg(x), .e = @as(i32, @intCast(ef)) - bias, .m = (m | (@as(u64, 1) << mb)) << extra };
++        }
++
++        /// Odd part of the integer significand (x finite, non-zero).
++        inline fn oddSig(x: B) u64 {
++            var m: u64 = x & mmask;
++            if (expf(x) != 0) m |= @as(u64, 1) << mb;
++            return m >> @intCast(@ctz(m));
++        }
++        inline fn bitLen(v: u64) u32 {
++            return 64 - @as(u32, @clz(v));
++        }
++
++        fn overflow(s: bool, rm: u32, fl: *u32) B {
++            fl.* |= OF | NX;
++            const to_inf = switch (rm) {
++                RNE, RMM => true,
++                RUP => !s,
++                RDN => s,
++                else => false,
++            };
++            return (if (s) sign else 0) | (if (to_inf) inf else inf - 1);
++        }
++
++        /// Round and pack m/2^62 * 2^e (m normalized, sticky folded into bit 0).
++        pub fn roundPack(s: bool, e: i32, m: u64, rm: u32, fl: *u32) B {
++            const sb: B = if (s) sign else 0;
++            const rmask: u64 = (@as(u64, 1) << extra) - 1;
++            var biased: i32 = e + bias;
++            if (biased >= 1) {
++                var q = m >> extra;
++                const rem = m & rmask;
++                if (roundInc(rm, s, q, rem, half)) q += 1;
++                if (q >> (mb + 1) != 0) {
++                    q >>= 1;
++                    biased += 1;
++                }
++                if (biased >= emaxf) return overflow(s, rm, fl);
++                if (rem != 0) fl.* |= NX;
++                return sb | (@as(B, @intCast(biased)) << mb) | (@as(B, @truncate(q)) & mmask);
++            }
++            // Subnormal range. Tininess is detected after rounding: the value is
++            // not tiny only if rounding to full precision reaches 2^emin.
++            var tiny = true;
++            if (biased == 0) {
++                const q = m >> extra;
++                const inc: u64 = @intFromBool(roundInc(rm, s, q, m & rmask, half));
++                if ((q + inc) >> (mb + 1) != 0) tiny = false;
++            }
++            const m2 = shrJam(m, @intCast(1 - biased));
++            var q = m2 >> extra;
++            const rem = m2 & rmask;
++            if (roundInc(rm, s, q, rem, half)) q += 1;
++            if (rem != 0) {
++                fl.* |= NX;
++                if (tiny) fl.* |= UF;
++            }
++            return sb | @as(B, @intCast(q)); // q == 2^mb carries into the exponent
++        }
++
++        // ---- add / sub ------------------------------------------------------
++
++        pub fn add(a: B, b: B, rm: u32, fl: *u32) B {
++            if (rm == RNE) {
++                if (B == u64) {
++                    const x = h(a);
++                    const y = h(b);
++                    const r = x + y;
++                    const rb: B = @bitCast(r);
++                    const ef = expf(rb);
++                    if (ef >= 2 and ef < emaxf - 1) {
++                        const bv = r - x;
++                        const av = r - bv;
++                        const err = (x - av) + (y - bv);
++                        if (err != 0) fl.* |= NX;
++                        return rb;
++                    }
++                } else {
++                    const x: f64 = h(a);
++                    const y: f64 = h(b);
++                    const r = x + y;
++                    const r32: f32 = @floatCast(r);
++                    const rb: B = @bitCast(r32);
++                    const ef = expf(rb);
++                    if (ef >= 2 and ef < emaxf - 1) {
++                        const bv = r - x;
++                        const av = r - bv;
++                        const err = (x - av) + (y - bv);
++                        if (err != 0 or @as(f64, r32) != r) fl.* |= NX;
++                        return rb;
++                    }
++                }
++            }
++            return addSlow(a, b, rm, fl);
++        }
++
++        fn addSlow(a: B, b: B, rm: u32, fl: *u32) B {
++            if (isNan(a) or isNan(b)) {
++                if (isSnan(a) or isSnan(b)) fl.* |= NV;
++                return qnan;
++            }
++            if (isInf(a)) {
++                if (isInf(b) and neg(a) != neg(b)) {
++                    fl.* |= NV;
++                    return qnan;
++                }
++                return a;
++            }
++            if (isInf(b)) return b;
++            if (isZero(a)) {
++                if (isZero(b)) return if (neg(a) == neg(b)) a else rmZeroSign(rm);
++                return b;
++            }
++            if (isZero(b)) return a;
++            var ua = unpack(a);
++            var ub = unpack(b);
++            if (ub.e > ua.e or (ub.e == ua.e and ub.m > ua.m)) std.mem.swap(Un, &ua, &ub);
++            const mbj = shrJam(ub.m, @intCast(ua.e - ub.e));
++            if (ua.s == ub.s) {
++                var m = ua.m + mbj;
++                var e = ua.e;
++                if (m >> 63 != 0) {
++                    m = (m >> 1) | (m & 1);
++                    e += 1;
++                }
++                return roundPack(ua.s, e, m, rm, fl);
++            }
++            var m = ua.m - mbj;
++            if (m == 0) return rmZeroSign(rm);
++            const lz: u6 = @intCast(@clz(m) - 1);
++            m <<= lz;
++            return roundPack(ua.s, ua.e - lz, m, rm, fl);
++        }
++
++        pub fn sub(a: B, b: B, rm: u32, fl: *u32) B {
++            return add(a, b ^ sign, rm, fl);
++        }
++
++        // ---- mul ------------------------------------------------------------
++
++        pub fn mul(a: B, b: B, rm: u32, fl: *u32) B {
++            if (rm == RNE) {
++                if (B == u64) {
++                    const rb: B = @bitCast(h(a) * h(b));
++                    const ef = expf(rb);
++                    if (ef >= 2 and ef < emaxf - 1) {
++                        // Exact iff the product of the odd significands fits in 53 bits.
++                        const oa = oddSig(a);
++                        const ob = oddSig(b);
++                        const n = bitLen(oa) + bitLen(ob);
++                        const exact = n <= mb + 1 or (n == mb + 2 and oa * ob < (@as(u64, 1) << (mb + 1)));
++                        if (!exact) fl.* |= NX;
++                        return rb;
++                    }
++                } else {
++                    const r = @as(f64, h(a)) * @as(f64, h(b)); // exact
++                    const r32: f32 = @floatCast(r);
++                    const rb: B = @bitCast(r32);
++                    const ef = expf(rb);
++                    if (ef >= 2 and ef < emaxf - 1) {
++                        if (@as(f64, r32) != r) fl.* |= NX;
++                        return rb;
++                    }
++                }
++            }
++            return mulSlow(a, b, rm, fl);
++        }
++
++        fn mulSlow(a: B, b: B, rm: u32, fl: *u32) B {
++            if (isNan(a) or isNan(b)) {
++                if (isSnan(a) or isSnan(b)) fl.* |= NV;
++                return qnan;
++            }
++            const s = neg(a) != neg(b);
++            const sb: B = if (s) sign else 0;
++            if (isInf(a) or isInf(b)) {
++                if (isZero(a) or isZero(b)) {
++                    fl.* |= NV;
++                    return qnan;
++                }
++                return sb | inf;
++            }
++            if (isZero(a) or isZero(b)) return sb;
++            return mulCore(s, unpack(a), unpack(b), rm, fl);
++        }
++
++        fn mulCore(s: bool, ua: Un, ub: Un, rm: u32, fl: *u32) B {
++            const p = mul64(ua.m, ub.m); // [2^124, 2^126)
++            var e = ua.e + ub.e;
++            var m: u64 = undefined;
++            if (p.hi >> 61 != 0) {
++                m = (p.hi << 1) | (p.lo >> 63) | @intFromBool((p.lo << 1) != 0);
++                e += 1;
++            } else {
++                m = (p.hi << 2) | (p.lo >> 62) | @intFromBool((p.lo << 2) != 0);
++            }
++            return roundPack(s, e, m, rm, fl);
++        }
++
++        // ---- div ------------------------------------------------------------
++
++        pub fn div(a: B, b: B, rm: u32, fl: *u32) B {
++            if (rm == RNE) {
++                if (B == u64) {
++                    const rb: B = @bitCast(h(a) / h(b));
++                    const ef = expf(rb);
++                    if (ef >= 2 and ef < emaxf - 1) {
++                        // a/b = (oa/ob) * 2^k is exact iff ob divides oa (ob odd).
++                        if (oddSig(a) % oddSig(b) != 0) fl.* |= NX;
++                        return rb;
++                    }
++                } else {
++                    const x: f64 = h(a);
++                    const y: f64 = h(b);
++                    const r32: f32 = @floatCast(x / y);
++                    const rb: B = @bitCast(r32);
++                    const ef = expf(rb);
++                    if (ef >= 2 and ef < emaxf - 1) {
++                        if (@as(f64, r32) * y != x) fl.* |= NX; // product exact in f64
++                        return rb;
++                    }
++                }
++            }
++            return divSlow(a, b, rm, fl);
++        }
++
++        fn divSlow(a: B, b: B, rm: u32, fl: *u32) B {
++            if (isNan(a) or isNan(b)) {
++                if (isSnan(a) or isSnan(b)) fl.* |= NV;
++                return qnan;
++            }
++            const s = neg(a) != neg(b);
++            const sb: B = if (s) sign else 0;
++            if (isInf(a)) {
++                if (isInf(b)) {
++                    fl.* |= NV;
++                    return qnan;
++                }
++                return sb | inf;
++            }
++            if (isInf(b)) return sb;
++            if (isZero(b)) {
++                if (isZero(a)) {
++                    fl.* |= NV;
++                    return qnan;
++                }
++                fl.* |= DZ;
++                return sb | inf;
++            }
++            if (isZero(a)) return sb;
++            const ua = unpack(a);
++            const ub = unpack(b);
++            var e = ua.e - ub.e;
++            var x = ua.m;
++            const d = ub.m;
++            if (x < d) {
++                x <<= 1;
++                e -= 1;
++            }
++            var q: u64 = 1;
++            var r = x - d;
++            var i: u32 = 0;
++            while (i < 62) : (i += 1) {
++                r <<= 1;
++                q <<= 1;
++                if (r >= d) {
++                    r -= d;
++                    q |= 1;
++                }
++            }
++            return roundPack(s, e, q | @intFromBool(r != 0), rm, fl);
++        }
++
++        // ---- sqrt -----------------------------------------------------------
++
++        pub fn sqrt(a: B, rm: u32, fl: *u32) B {
++            if (isNan(a)) {
++                if (isSnan(a)) fl.* |= NV;
++                return qnan;
++            }
++            if (isZero(a)) return a;
++            if (neg(a)) {
++                fl.* |= NV;
++                return qnan;
++            }
++            if (isInf(a)) return a;
++            const rb: B = @bitCast(@sqrt(h(a))); // correctly rounded (RNE), always normal
++            const or_ = oddSig(rb);
++            const exact = bitLen(or_) <= (mb + 2) / 2 and or_ * or_ == oddSig(a);
++            if (exact) return rb;
++            fl.* |= NX;
++            if (rm == RNE or rm == RMM) return rb; // sqrt never lands on a tie
++            // Directed rounding: find which side of sqrt(a) the RNE result is on
++            // by comparing rb^2 with a exactly.
++            const ur = unpack(rb);
++            const ua = unpack(a);
++            const p = mul64(ur.m, ur.m); // rb^2 = p / 2^124 * 2^(2 e_r)
++            const k = ua.e - 2 * ur.e; // a = (m_a << 62) / 2^124 * 2^(2 e_r + k)
++            const q = shl128(.{ .hi = 0, .lo = ua.m }, @intCast(62 + k));
++            const above = lt128(q, p);
++            return switch (rm) {
++                RUP => if (above) rb else rb + 1,
++                else => if (above) rb - 1 else rb, // RTZ, RDN (result positive)
++            };
++        }
++
++        // ---- fused multiply-add: a*b + c --------------------------------------
++
++        pub fn fma(a: B, b: B, c: B, rm: u32, fl: *u32) B {
++            const inf_times_zero = (isInf(a) and isZero(b)) or (isZero(a) and isInf(b));
++            if (isNan(a) or isNan(b) or isNan(c)) {
++                if (isSnan(a) or isSnan(b) or isSnan(c) or inf_times_zero) fl.* |= NV;
++                return qnan;
++            }
++            if (inf_times_zero) {
++                fl.* |= NV;
++                return qnan;
++            }
++            const ps = neg(a) != neg(b);
++            const psb: B = if (ps) sign else 0;
++            if (isInf(a) or isInf(b)) {
++                if (isInf(c) and neg(c) != ps) {
++                    fl.* |= NV;
++                    return qnan;
++                }
++                return psb | inf;
++            }
++            if (isInf(c)) return c;
++            if (isZero(a) or isZero(b)) {
++                if (isZero(c)) return if (neg(c) == ps) c else rmZeroSign(rm);
++                return c;
++            }
++            if (B == u32 and rm == RNE) {
++                if (fma32Fast(a, b, c, fl)) |r| return r;
++            }
++            if (B == u64 and rm == RNE) {
++                if (fma64Fast(a, b, c, fl)) |r| return r;
++            }
++            return fmaSlow(a, b, c, rm, fl);
++        }
++
++        /// The integer fma path for finite non-zero a, b (c finite).
++        fn fmaSlow(a: B, b: B, c: B, rm: u32, fl: *u32) B {
++            const ps = neg(a) != neg(b);
++            const ua = unpack(a);
++            const ub = unpack(b);
++            if (isZero(c)) return mulCore(ps, ua, ub, rm, fl);
++            const uc = unpack(c);
++            var p = mul64(ua.m, ub.m); // p / 2^124 * 2^(ea+eb)
++            var cc: W = .{ .hi = uc.m >> 2, .lo = uc.m << 62 }; // cc / 2^124 * 2^ec
++            const ep = ua.e + ub.e;
++            var e: i32 = undefined;
++            if (ep >= uc.e) {
++                cc = shrJam128(cc, @intCast(ep - uc.e));
++                e = ep;
++            } else {
++                p = shrJam128(p, @intCast(uc.e - ep));
++                e = uc.e;
++            }
++            var s: bool = undefined;
++            var sum: W = undefined;
++            if (ps == uc.s) {
++                sum = add128(p, cc);
++                s = ps;
++            } else if (lt128(p, cc)) {
++                sum = sub128(cc, p);
++                s = uc.s;
++            } else {
++                sum = sub128(p, cc);
++                s = ps;
++                if (sum.hi == 0 and sum.lo == 0) return rmZeroSign(rm);
++            }
++            const lead: i32 = if (sum.hi != 0) 127 - @as(i32, @clz(sum.hi)) else 63 - @as(i32, @clz(sum.lo));
++            const m: u64 = if (lead >= 62) shrJam128(sum, @intCast(lead - 62)).lo else sum.lo << @intCast(62 - lead);
++            return roundPack(s, e + lead - 124, m, rm, fl);
++        }
++
++        /// f64 fma in RNE with host f64 ops (Boldo & Melquiond, "Emulation of
++        /// FMA and correctly rounded sums: proved algorithms using rounding to
++        /// odd", IEEE TC 2008, emulated FMA): a*b = ph + pl exactly (Dekker),
++        /// c + ph = sh + sl exactly (TwoSum), v = RO(sl + pl), result =
++        /// RN(sh + v). Valid without underflow/overflow, so the operand and
++        /// result ranges are restricted (null = take the integer path).
++        /// Inexact: the exact value is sh + sl + pl; if sl + pl is not
++        /// representable the result cannot be exact (the exact value lies
++        /// within 1.5 ulp(sh) of sh, so Sterbenz would make sl + pl exact),
++        /// otherwise it is exact iff RN(sh + v) has no TwoSum error.
++        fn fma64Fast(a: B, b: B, c: B, fl: *u32) ?B {
++            if (B != u64) unreachable;
++            const xa: i32 = @intCast(expf(a));
++            const xb: i32 = @intCast(expf(b));
++            const xc: i32 = @intCast(expf(c));
++            // normal operands (c may not be zero/subnormal), no split
++            // overflow, product error term not subnormal, no overflow
++            if (xa == 0 or xb == 0 or xc == 0) return null;
++            if (xa > 1023 + 990 or xb > 1023 + 990 or xc > 1023 + 1000) return null;
++            if (xa < 1023 - 990 or xb < 1023 - 990) return null;
++            const pe = (xa - 1023) + (xb - 1023);
++            if (pe < -900 or pe > 1000) return null;
++            const x = h(a);
++            const y = h(b);
++            const z = h(c);
++            // Dekker TwoProduct (Veltkamp split with 2^27 + 1)
++            const p = x * y;
++            const tx = 134217729.0 * x;
++            const xh = tx - (tx - x);
++            const xl = x - xh;
++            const ty = 134217729.0 * y;
++            const yh = ty - (ty - y);
++            const yl = y - yh;
++            const pl = ((xh * yh - p) + xh * yl + xl * yh) + xl * yl;
++            // TwoSum(z, p)
++            const sh = z + p;
++            const sb = sh - z;
++            const sa = sh - sb;
++            const sl = (z - sa) + (p - sb);
++            // v = RO(sl + pl)
++            var u = sl + pl;
++            const ub = u - sl;
++            const ua = u - ub;
++            const ue = (sl - ua) + (pl - ub);
++            if (ue != 0) {
++                var ubits: u64 = @bitCast(u);
++                const ue_f = expf(ubits);
++                if (ue_f == 0 or ue_f == emaxf) return null;
++                if (ubits & 1 == 0) {
++                    const away = (ue > 0) == (u > 0);
++                    ubits = if (away) ubits + 1 else ubits - 1;
++                    u = @bitCast(ubits);
++                }
++            }
++            const r = sh + u;
++            const rb: B = @bitCast(r);
++            const ef = expf(rb);
++            if (ef < 2 or ef >= emaxf - 1) return null;
++            const rbv = r - sh;
++            const rav = r - rbv;
++            const re = (sh - rav) + (u - rbv);
++            if (ue != 0 or re != 0) fl.* |= NX;
++            return rb;
++        }
++
++        /// f32 fma in RNE via f64: the product is exact; the sum is made
++        /// round-to-odd so the final f64->f32 rounding is correct.
++        fn fma32Fast(a: B, b: B, c: B, fl: *u32) ?B {
++            const p = @as(f64, h(a)) * @as(f64, h(b));
++            const y: f64 = h(c);
++            var r = p + y;
++            const bv = r - p;
++            const av = r - bv;
++            const err = (p - av) + (y - bv);
++            if (err != 0) {
++                var rbits: u64 = @bitCast(r);
++                if (rbits & 1 == 0) {
++                    // move one ulp towards the exact value (r is non-zero: err != 0)
++                    const away = (err > 0) == (r > 0);
++                    rbits = if (away) rbits + 1 else rbits - 1;
++                    r = @bitCast(rbits);
++                }
++            }
++            const r32: f32 = @floatCast(r);
++            const rb: B = @bitCast(r32);
++            const ef = expf(rb);
++            if (ef < 2 or ef >= emaxf - 1) return null;
++            if (err != 0 or @as(f64, r32) != r) fl.* |= NX;
++            return rb;
++        }
++
++        // ---- compare / min / max / classify -----------------------------------
++
++        pub fn eq(a: B, b: B, fl: *u32) bool {
++            if (isNan(a) or isNan(b)) {
++                if (isSnan(a) or isSnan(b)) fl.* |= NV;
++                return false;
++            }
++            return h(a) == h(b);
++        }
++        pub fn lt(a: B, b: B, fl: *u32) bool {
++            if (isNan(a) or isNan(b)) {
++                fl.* |= NV;
++                return false;
++            }
++            return h(a) < h(b);
++        }
++        pub fn le(a: B, b: B, fl: *u32) bool {
++            if (isNan(a) or isNan(b)) {
++                fl.* |= NV;
++                return false;
++            }
++            return h(a) <= h(b);
++        }
++        pub fn min(a: B, b: B, fl: *u32) B {
++            if (isSnan(a) or isSnan(b)) fl.* |= NV;
++            if (isNan(a)) return if (isNan(b)) qnan else b;
++            if (isNan(b)) return a;
++            if (h(a) < h(b)) return a;
++            if (h(b) < h(a)) return b;
++            return a | b; // equal: -0 wins
++        }
++        pub fn max(a: B, b: B, fl: *u32) B {
++            if (isSnan(a) or isSnan(b)) fl.* |= NV;
++            if (isNan(a)) return if (isNan(b)) qnan else b;
++            if (isNan(b)) return a;
++            if (h(a) > h(b)) return a;
++            if (h(b) > h(a)) return b;
++            return a & b; // equal: +0 wins
++        }
++        /// fminm / fmaxm (Zfa): like min / max, but a NaN operand gives the
++        /// canonical NaN.
++        pub fn minm(a: B, b: B, fl: *u32) B {
++            if (isNan(a) or isNan(b)) {
++                if (isSnan(a) or isSnan(b)) fl.* |= NV;
++                return qnan;
++            }
++            return min(a, b, fl);
++        }
++        pub fn maxm(a: B, b: B, fl: *u32) B {
++            if (isNan(a) or isNan(b)) {
++                if (isSnan(a) or isSnan(b)) fl.* |= NV;
++                return qnan;
++            }
++            return max(a, b, fl);
++        }
++        /// fltq / fleq (Zfa): quiet compares (NV only for a signalling NaN).
++        pub fn ltq(a: B, b: B, fl: *u32) bool {
++            if (isNan(a) or isNan(b)) {
++                if (isSnan(a) or isSnan(b)) fl.* |= NV;
++                return false;
++            }
++            return h(a) < h(b);
++        }
++        pub fn leq(a: B, b: B, fl: *u32) bool {
++            if (isNan(a) or isNan(b)) {
++                if (isSnan(a) or isSnan(b)) fl.* |= NV;
++                return false;
++            }
++            return h(a) <= h(b);
++        }
++        /// fround / froundnx (Zfa): round to an integral value in this
++        /// format with rm. A NaN gives the canonical NaN (NV if signalling),
++        /// infinities and zeros stay as they are, a result of zero keeps the
++        /// sign. Only froundnx (`nx`) raises NX, when the value changes.
++        pub fn roundInt(a: B, rm: u32, nx: bool, fl: *u32) B {
++            if (isNan(a)) {
++                if (isSnan(a)) fl.* |= NV;
++                return qnan;
++            }
++            const ef: i32 = @intCast(expf(a));
++            if (ef >= bias + mb or isZero(a)) return a; // integral (or infinite) already
++            const s = neg(a);
++            const sig: u64 = if (ef == 0) a & mmask else (a & mmask) | (@as(u64, 1) << mb);
++            // a = sig * 2^-sh, sh >= 1
++            const sh: i32 = mb - (if (ef == 0) 1 - bias else ef - bias);
++            var int: u64 = 0;
++            var rem: u64 = 1; // sh >= 64: a tiny non-zero value, below one half
++            var hf: u64 = 2;
++            if (sh < 64) {
++                const k: u6 = @intCast(sh);
++                int = sig >> k;
++                rem = sig & ((@as(u64, 1) << k) - 1);
++                hf = @as(u64, 1) << (k - 1);
++            }
++            const mag = int + @intFromBool(roundInc(rm, s, int, rem, hf));
++            if (nx and rem != 0) fl.* |= NX;
++            if (mag == 0) return if (s) sign else 0;
++            var exact: u32 = 0;
++            return fromInt(s, mag, RNE, &exact); // mag <= 2^mb: exact
++        }
++        pub fn classify(a: B) u64 {
++            const s = neg(a);
++            if (isNan(a)) return if (isSnan(a)) 1 << 8 else 1 << 9;
++            if (isInf(a)) return if (s) 1 << 0 else 1 << 7;
++            if (isZero(a)) return if (s) 1 << 3 else 1 << 4;
++            if (expf(a) == 0) return if (s) 1 << 2 else 1 << 5;
++            return if (s) 1 << 1 else 1 << 6;
++        }
++
++        // ---- conversions ----------------------------------------------------
++
++        /// fcvt.{w,wu,l,lu}: result is sign-extended to 64 bits.
++        pub fn toInt(a: B, rm: u32, comptime signed: bool, comptime n: u7, fl: *u32) u64 {
++            const maxv: u64 = if (signed) (@as(u64, 1) << (n - 1)) - 1 else if (n == 64) std.math.maxInt(u64) else (@as(u64, 1) << n) - 1;
++            const minv: u64 = if (signed) 0 -% (@as(u64, 1) << (n - 1)) else 0;
++            const ext = struct {
++                inline fn f(v: u64) u64 {
++                    return if (n == 32) @bitCast(@as(i64, @as(i32, @bitCast(@as(u32, @truncate(v)))))) else v;
++                }
++            }.f;
++            if (isNan(a)) {
++                fl.* |= NV;
++                return ext(maxv);
++            }
++            const s = neg(a);
++            if (isInf(a)) {
++                fl.* |= NV;
++                return ext(if (s) minv else maxv);
++            }
++            if (isZero(a)) return 0;
++            const u = unpack(a);
++            if (u.e > 63) {
++                fl.* |= NV;
++                return ext(if (s) minv else maxv);
++            }
++            var int: u64 = undefined;
++            var rem: u64 = 0;
++            var hf: u64 = 1;
++            if (u.e >= 62) {
++                int = u.m << @intCast(u.e - 62);
++            } else if (u.e >= -1) {
++                const sh: u6 = @intCast(62 - u.e);
++                int = u.m >> sh;
++                rem = u.m & ((@as(u64, 1) << sh) - 1);
++                hf = @as(u64, 1) << (sh - 1);
++            } else {
++                int = 0;
++                rem = 1;
++                hf = 2;
++            }
++            const mag = int + @intFromBool(roundInc(rm, s, int, rem, hf));
++            var res: u64 = undefined;
++            if (signed) {
++                const limit: u64 = if (s) @as(u64, 1) << (n - 1) else maxv;
++                if (mag > limit) {
++                    fl.* |= NV;
++                    return ext(if (s) minv else maxv);
++                }
++                res = if (s) 0 -% mag else mag;
++            } else {
++                if (s and mag != 0) {
++                    fl.* |= NV;
++                    return 0;
++                }
++                if (mag > maxv) {
++                    fl.* |= NV;
++                    return ext(maxv);
++                }
++                res = mag;
++            }
++            if (rem != 0) fl.* |= NX;
++            return ext(res);
++        }
++
++        /// fcvt.{s,d}.{w,wu,l,lu} from a sign + magnitude.
++        pub fn fromInt(s: bool, mag: u64, rm: u32, fl: *u32) B {
++            if (mag == 0) return 0;
++            const lz: u32 = @clz(mag);
++            if (lz == 0) return roundPack(s, 63, shrJam(mag, 1), rm, fl);
++            return roundPack(s, 63 - @as(i32, @intCast(lz)), mag << @intCast(lz - 1), rm, fl);
++        }
++
++        /// Convert from the other format (fcvt.s.d / fcvt.d.s).
++        pub fn fromOther(comptime A: type, a: A, rm: u32, fl: *u32) B {
++            const Src = Fmt(A);
++            const s = Src.neg(a);
++            if (Src.isNan(a)) {
++                if (Src.isSnan(a)) fl.* |= NV;
++                return qnan;
++            }
++            const sb: B = if (s) sign else 0;
++            if (Src.isInf(a)) return sb | inf;
++            if (Src.isZero(a)) return sb;
++            const u = Src.unpack(a);
++            return roundPack(u.s, u.e, u.m, rm, fl);
++        }
++    };
++}
++
++pub const F32 = Fmt(u32);
++pub const F64 = Fmt(u64);
++/// Half precision (Zfhmin): only loads, stores, moves and the conversions
++/// to and from F32/F64 (`fromOther`, which is exact for these formats).
++pub const F16 = Fmt(u16);
++
++/// fcvtmod.w.d (Zfa): the double truncated to an integer, modulo 2^32,
++/// sign-extended. NaN and infinity give 0; NV when the integer does not fit
++/// in 32 bits (then no NX), else NX when the value was not integral.
++pub fn fcvtmodWD(a: u64, fl: *u32) u64 {
++    const ef: i32 = @intCast((a >> 52) & 0x7ff);
++    if (ef == 0x7ff) {
++        fl.* |= NV;
++        return 0;
++    }
++    const m = a & ((@as(u64, 1) << 52) - 1);
++    if (ef == 0) { // zero or subnormal
++        if (m != 0) fl.* |= NX;
++        return 0;
++    }
++    const sig = m | (@as(u64, 1) << 52);
++    const e = ef - 1023; // a = sig * 2^(e - 52)
++    var low: u64 = 0; // the integer part modulo 2^64
++    var inexact = true;
++    if (e >= 0 and e <= 52) {
++        const k: u6 = @intCast(52 - e);
++        low = sig >> k;
++        inexact = sig & ((@as(u64, 1) << k) - 1) != 0;
++    } else if (e > 52) {
++        low = if (e - 52 < 64) sig << @intCast(e - 52) else 0;
++        inexact = false;
++    }
++    const s = a >> 63 != 0;
++    const fits = e < 31 or (e == 31 and s and low == 1 << 31);
++    if (!fits) fl.* |= NV else if (inexact) fl.* |= NX;
++    const r: u32 = @truncate(if (s) 0 -% low else low);
++    return @bitCast(@as(i64, @as(i32, @bitCast(r))));
++}
++
++// ---- tests -----------------------------------------------------------------------
++
++const tst = std.testing;
++
++fn bits64(x: f64) u64 {
++    return @bitCast(x);
++}
++fn bits32(x: f32) u32 {
++    return @bitCast(x);
++}
++
++test "fpu: fast path agrees with slow path (RNE) on random inputs" {
++    var prng = std.Random.DefaultPrng.init(42);
++    const rnd = prng.random();
++    var i: usize = 0;
++    while (i < 200000) : (i += 1) {
++        // Bias exponents towards interesting ranges.
++        var a = rnd.int(u64);
++        var b = rnd.int(u64);
++        if (i % 3 == 0) {
++            a = (a & 0x800f_ffff_ffff_ffff) | (@as(u64, 1023 + rnd.intRangeAtMost(u64, 0, 60) - 30) << 52);
++            b = (b & 0x800f_ffff_ffff_ffff) | (@as(u64, 1023 + rnd.intRangeAtMost(u64, 0, 60) - 30) << 52);
++        }
++        if (i % 5 == 0) b = (b & ~@as(u64, 0xffff_ffff)); // short significands -> exact cases
++        if (i % 7 == 0) a = (a & ~@as(u64, 0xffff_ffff_ff));
++        inline for (.{ "add", "mul", "div" }) |op| {
++            var f1: u32 = 0;
++            var f2: u32 = 0;
++            const r1 = @field(F64, op)(a, b, RNE, &f1);
++            const r2 = @field(F64, op ++ "Slow")(a, b, RNE, &f2);
++            if (r1 != r2 or f1 != f2) {
++                std.debug.print("{s} {x} {x}: fast {x}/{x} slow {x}/{x}\n", .{ op, a, b, r1, f1, r2, f2 });
++                return error.TestUnexpectedResult;
++            }
++            const a32: u32 = @truncate(a >> 32);
++            const b32: u32 = @truncate(b);
++            f1 = 0;
++            f2 = 0;
++            const s1 = @field(F32, op)(a32, b32, RNE, &f1);
++            const s2 = @field(F32, op ++ "Slow")(a32, b32, RNE, &f2);
++            if (s1 != s2 or f1 != f2) {
++                std.debug.print("f32 {s} {x} {x}: fast {x}/{x} slow {x}/{x}\n", .{ op, a32, b32, s1, f1, s2, f2 });
++                return error.TestUnexpectedResult;
++            }
++        }
++        // slow path vs host for RNE results (values)
++        var fl: u32 = 0;
++        const x: f64 = @bitCast(a);
++        const y: f64 = @bitCast(b);
++        const r = F64.addSlow(a, b, RNE, &fl);
++        if (!std.math.isNan(x + y) and r != bits64(x + y)) return error.TestUnexpectedResult;
++        const m = F64.mulSlow(a, b, RNE, &fl);
++        if (!std.math.isNan(x * y) and m != bits64(x * y)) return error.TestUnexpectedResult;
++        const d = F64.divSlow(a, b, RNE, &fl);
++        if (!std.math.isNan(x / y) and d != bits64(x / y)) return error.TestUnexpectedResult;
++        const fm = F64.fma(a, b, a, RNE, &fl);
++        const want = @mulAdd(f64, x, y, x);
++        if (!std.math.isNan(want) and fm != bits64(want)) {
++            std.debug.print("fma {x} {x}: {x} want {x}\n", .{ a, b, fm, bits64(want) });
++            return error.TestUnexpectedResult;
++        }
++        const a32: u32 = @truncate(a >> 32);
++        const b32: u32 = @truncate(b);
++        const c32: u32 = @truncate(a);
++        const w32 = @mulAdd(f32, @bitCast(a32), @bitCast(b32), @bitCast(c32));
++        const g32 = F32.fma(a32, b32, c32, RNE, &fl);
++        if (!std.math.isNan(w32) and g32 != bits32(w32)) {
++            std.debug.print("fmaf {x} {x} {x}: {x} want {x}\n", .{ a32, b32, c32, g32, bits32(w32) });
++            return error.TestUnexpectedResult;
++        }
++        if (x > 0) {
++            const sq = F64.sqrt(a, RNE, &fl);
++            if (sq != bits64(@sqrt(x))) return error.TestUnexpectedResult;
++            // directed: RDN result <= sqrt <= RUP result, adjacent or equal
++            var fd: u32 = 0;
++            var fu: u32 = 0;
++            const lo = F64.sqrt(a, RDN, &fd);
++            const hi = F64.sqrt(a, RUP, &fu);
++            if (fd & NX == 0) {
++                if (lo != hi or lo != sq) return error.TestUnexpectedResult;
++            } else if (hi != lo + 1 or (sq != lo and sq != hi)) return error.TestUnexpectedResult;
++        }
++    }
++}
++
++test "fpu: f64 fma fast path agrees with the integer path" {
++    var prng = std.Random.DefaultPrng.init(7);
++    const rnd = prng.random();
++    var hits: usize = 0;
++    var i: usize = 0;
++    while (i < 3_000_000) : (i += 1) {
++        const span: u64 = switch (i % 4) {
++            0 => 4,
++            1 => 40,
++            2 => 200,
++            else => 1900,
++        };
++        const sig = struct {
++            fn f(r: std.Random, k: usize) u64 {
++                var m = r.int(u64) & 0x000f_ffff_ffff_ffff;
++                switch (k % 5) {
++                    0 => m &= ~@as(u64, 0xffff_ffff), // short significands: exact cases
++                    1 => m |= 0x000f_ffff_ffff_f000, // runs of ones
++                    2 => m &= 0x000f_0000_0000_000f,
++                    else => {},
++                }
++                return m;
++            }
++        }.f;
++        const e0: u64 = 1023 - span / 2;
++        const a = (rnd.int(u64) & (1 << 63)) | ((e0 + rnd.uintLessThan(u64, span + 1)) << 52) | sig(rnd, i);
++        const b = (rnd.int(u64) & (1 << 63)) | ((e0 + rnd.uintLessThan(u64, span + 1)) << 52) | sig(rnd, i / 5);
++        var c: u64 = undefined;
++        if (i % 3 == 0) {
++            // near-cancellation: c = -(a*b) rounded, nudged by a few ulps,
++            // or a tie-ish case (half an ulp of the product)
++            const pr: u64 = @bitCast(@as(f64, @bitCast(a)) * @as(f64, @bitCast(b)));
++            c = (pr ^ (1 << 63)) +% (rnd.uintLessThan(u64, 5) -% 2);
++            if (i % 9 == 0) c = (pr & 0xfff0_0000_0000_0000) -% (53 << 52);
++        } else {
++            c = (rnd.int(u64) & (1 << 63)) | ((e0 + rnd.uintLessThan(u64, span + 1)) << 52) | sig(rnd, i / 25);
++        }
++        var f1: u32 = 0;
++        var f2: u32 = 0;
++        const r1 = F64.fma64Fast(a, b, c, &f1) orelse continue;
++        hits += 1;
++        const r2 = F64.fmaSlow(a, b, c, RNE, &f2);
++        if (r1 != r2 or f1 != f2) {
++            std.debug.print("fma {x} {x} {x}: fast {x}/{x} slow {x}/{x}\n", .{ a, b, c, r1, f1, r2, f2 });
++            return error.TestUnexpectedResult;
++        }
++        const want = @mulAdd(f64, @bitCast(a), @bitCast(b), @bitCast(c));
++        if (r1 != bits64(want)) return error.TestUnexpectedResult;
++    }
++    try tst.expect(hits > 2_000_000);
++}
++
++test "fpu: flags and rounding edge cases" {
++    var fl: u32 = 0;
++    // 1/0 -> DZ
++    try tst.expectEqual(F64.inf, F64.div(bits64(1.0), 0, RNE, &fl));
++    try tst.expectEqual(DZ, fl);
++    fl = 0;
++    // 0/0 -> NV
++    try tst.expectEqual(F64.qnan, F64.div(0, 0, RNE, &fl));
++    try tst.expectEqual(NV, fl);
++    fl = 0;
++    // overflow
++    try tst.expectEqual(F64.inf, F64.mul(bits64(1e300), bits64(1e300), RNE, &fl));
++    try tst.expectEqual(OF | NX, fl);
++    fl = 0;
++    try tst.expectEqual(F64.inf - 1, F64.mul(bits64(1e300), bits64(1e300), RTZ, &fl));
++    fl = 0;
++    // underflow
++    _ = F64.mul(bits64(1e-300), bits64(1e-300), RNE, &fl);
++    try tst.expectEqual(UF | NX, fl);
++    fl = 0;
++    // exact subnormal result: no flags
++    try tst.expectEqual(@as(u64, 1), F64.mul(bits64(std.math.floatMin(f64)), bits64(0x1p-52), RNE, &fl));
++    try tst.expectEqual(@as(u32, 0), fl);
++    // 1/3 directed
++    fl = 0;
++    const third_dn = F64.div(bits64(1.0), bits64(3.0), RDN, &fl);
++    const third_up = F64.div(bits64(1.0), bits64(3.0), RUP, &fl);
++    try tst.expectEqual(third_dn + 1, third_up);
++    try tst.expectEqual(NX, fl);
++    // conversions
++    fl = 0;
++    try tst.expectEqual(@as(u64, 2), F64.toInt(bits64(2.5), RNE, true, 32, &fl));
++    try tst.expectEqual(@as(u64, 3), F64.toInt(bits64(2.5), RMM, true, 32, &fl));
++    try tst.expectEqual(@as(u64, 0) -% 3, F64.toInt(bits64(-2.5), RDN, true, 64, &fl));
++    try tst.expectEqual(@as(u64, 0) -% 2, F64.toInt(bits64(-2.5), RTZ, true, 64, &fl));
++    try tst.expectEqual(NX, fl);
++    fl = 0;
++    try tst.expectEqual(@as(u64, 0x7fff_ffff), F64.toInt(bits64(3e9), RNE, true, 32, &fl));
++    try tst.expectEqual(NV, fl);
++    fl = 0;
++    try tst.expectEqual(@as(u64, 0xffff_ffff_b2d0_5e00), F64.toInt(bits64(3e9), RNE, false, 32, &fl));
++    try tst.expectEqual(@as(u32, 0), fl);
++    try tst.expectEqual(@as(u64, 0), F64.toInt(bits64(-0.4), RNE, false, 64, &fl));
++    try tst.expectEqual(NX, fl);
++    fl = 0;
++    try tst.expectEqual(@as(u64, 0), F64.toInt(bits64(-1.0), RNE, false, 64, &fl));
++    try tst.expectEqual(NV, fl);
++    fl = 0;
++    try tst.expectEqual(@as(u64, 0x7fff_ffff_ffff_ffff), F64.toInt(F64.qnan, RNE, true, 64, &fl));
++    try tst.expectEqual(bits64(9007199254740992.0), F64.fromInt(false, (1 << 53) + 1, RNE, &fl));
++    try tst.expectEqual(bits64(9007199254740994.0), F64.fromInt(false, (1 << 53) + 1, RUP, &fl));
++    try tst.expectEqual(bits64(-18446744073709551616.0), F64.fromInt(true, std.math.maxInt(u64), RNE, &fl));
++    // f64 -> f32 rounding
++    fl = 0;
++    try tst.expectEqual(bits32(1.0), F32.fromOther(u64, bits64(1.0 + 0x1p-30), RNE, &fl));
++    try tst.expectEqual(bits32(1.0) + 1, F32.fromOther(u64, bits64(1.0 + 0x1p-30), RUP, &fl));
++    try tst.expectEqual(NX, fl);
++    // min/max with -0 / NaN
++    try tst.expectEqual(bits64(-0.0), F64.min(bits64(0.0), bits64(-0.0), &fl));
++    try tst.expectEqual(bits64(0.0), F64.max(bits64(-0.0), bits64(0.0), &fl));
++    try tst.expectEqual(bits64(1.0), F64.min(F64.qnan, bits64(1.0), &fl));
++    fl = 0;
++    try tst.expectEqual(F64.qnan, F64.min(0x7ff0_0000_0000_0001, 0x7ff0_0000_0000_0001, &fl));
++    try tst.expectEqual(NV, fl);
++    // fma: inf*0 + qNaN is invalid
++    fl = 0;
++    _ = F64.fma(F64.inf, 0, F64.qnan, RNE, &fl);
++    try tst.expectEqual(NV, fl);
++    // x*y - x*y with fma gives the rounding error of the product
++    fl = 0;
++    const x = 1.0 + 0x1p-30;
++    const p = x * x;
++    try tst.expectEqual(bits64(@mulAdd(f64, x, x, -p)), F64.fma(bits64(x), bits64(x), bits64(-p), RNE, &fl));
++    // mulh helpers
++    try tst.expectEqual(@as(u64, 0xffff_ffff_ffff_ffff), mulh(@bitCast(@as(i64, -1)), 1));
++    try tst.expectEqual(@as(u64, 0x7fff_ffff_ffff_fffe), mul64(std.math.maxInt(u64), std.math.maxInt(u64) >> 1).hi);
++}
++
++test "fpu: directed rounding brackets the RNE result (incl. subnormal/overflow ranges)" {
++    var prng = std.Random.DefaultPrng.init(7);
++    const rnd = prng.random();
++    var i: usize = 0;
++    while (i < 100000) : (i += 1) {
++        var a = rnd.int(u64);
++        var b = rnd.int(u64);
++        var c = rnd.int(u64);
++        switch (i % 4) {
++            0 => { // tiny results
++                a = (a & 0x800f_ffff_ffff_ffff) | (@as(u64, rnd.intRangeAtMost(u64, 0, 40)) << 52);
++                b = (b & 0x800f_ffff_ffff_ffff) | (@as(u64, 1023 - rnd.intRangeAtMost(u64, 0, 40)) << 52);
++            },
++            1 => { // huge results
++                a = (a & 0x800f_ffff_ffff_ffff) | (@as(u64, 2046 - rnd.intRangeAtMost(u64, 0, 3)) << 52);
++                b = (b & 0x800f_ffff_ffff_ffff) | (@as(u64, 1023 + rnd.intRangeAtMost(u64, 0, 3)) << 52);
++            },
++            2 => c = (c & 0x800f_ffff_ffff_ffff) | ((((a >> 52) & 0x7ff) + ((b >> 52) & 0x7ff) -% 1023) & 0x7ff) << 52,
++            else => {},
++        }
++        inline for (.{ F64, F32 }) |F| {
++            const T = if (F == F64) u64 else u32;
++            const x: T = @truncate(a);
++            const y: T = @truncate(b);
++            const z: T = @truncate(c);
++            inline for (.{ "add", "mul", "div", "fma" }) |op| {
++                var fl: [5]u32 = @splat(0);
++                var r: [5]T = undefined;
++                for (0..5) |rm| {
++                    r[rm] = if (comptime std.mem.eql(u8, op, "fma"))
++                        F.fma(x, y, z, @intCast(rm), &fl[rm])
++                    else
++                        @field(F, op)(x, y, @intCast(rm), &fl[rm]);
++                }
++                if (!F.isNan(r[0])) {
++                    const H = F.H;
++                    const lo: H = @bitCast(r[RDN]);
++                    const hi: H = @bitCast(r[RUP]);
++                    const ne: H = @bitCast(r[RNE]);
++                    const exact = fl[RNE] & NX == 0;
++                    var ok = lo <= ne and ne <= hi and (r[RNE] == r[RMM] or !exact);
++                    if (exact) ok = ok and r[RDN] == r[RUP] and r[RTZ] == r[RNE];
++                    if (!exact) ok = ok and (r[RTZ] == r[RDN] or r[RTZ] == r[RUP]) and lo < hi;
++                    for (fl) |f| ok = ok and ((f & NX) != 0) == !exact;
++                    if (!ok) {
++                        std.debug.print("{s} {s} {x} {x} {x}: {any} flags {any}\n", .{ @typeName(T), op, x, y, z, r, fl });
++                        return error.TestUnexpectedResult;
++                    }
++                }
++            }
++        }
++    }
++}
+diff --git a/src/rv64/run.zig b/src/rv64/run.zig
+new file mode 100644
+index 0000000..1f74211
+--- /dev/null
++++ b/src/rv64/run.zig
+@@ -0,0 +1,135 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
++// Copyright (C) 2026 Gabriel Perez <gabriel@garox.org>
++//! The riscv64 C ABI of include/kw_emu.h (kw_rv64_*): RV64GC user mode on
++//! the shared MMU (src/emu/kwemu.zig), the same struct kw_cpu, page tables
++//! and TLBs as the A64 and x86 front ends. It runs the reference
++//! interpreter (src/rv64/core.zig) one instruction at a time: no decoded
++//! blocks and no JIT, so it never touches the block cache the other two
++//! share, and a task switch between ISAs needs nothing.
++
++const std = @import("std");
++const kcore = @import("../cpu/core.zig");
++const kwemu = @import("../emu/kwemu.zig");
++pub const core = @import("core.zig");
++const kw_h = @import("kw_h");
++
++pub const Regs = core.Regs;
++const Cpu = kwemu.Cpu;
++
++pub const Priv = extern struct {
++    hart: core.Hart = .{},
++};
++
++const poll_every: u32 = 64;
++
++comptime {
++    const H = kw_h.struct_kw_rv64_regs;
++    std.debug.assert(@sizeOf(Regs) == @sizeOf(H));
++    for (.{ "x", "pc", "f", "fcsr" }) |f| std.debug.assert(@offsetOf(Regs, f) == @offsetOf(H, f));
++}
++
++inline fn hostLoad(comptime T: type, addr: u64) T {
++    return std.mem.littleToNative(T, @as(*allowzero align(1) const T, @ptrFromInt(@as(usize, @intCast(addr)))).*);
++}
++
++/// The memory interface core.Interp wants, on kwemu's MMU.
++const Mem = struct {
++    cpu: *Cpu,
++
++    pub inline fn load(self: *Mem, comptime T: type, va: u64) core.Error!T {
++        return self.cpu.load(T, va);
++    }
++    pub inline fn store(self: *Mem, comptime T: type, va: u64, v: T) core.Error!void {
++        return self.cpu.store(T, va, v);
++    }
++    pub inline fn rmwPtr(self: *Mem, comptime T: type, va: u64) core.Error!*align(1) T {
++        return @ptrFromInt(@intFromPtr(try self.cpu.rmwPtr(T, va)));
++    }
++    /// A parcel at a 2-byte aligned pc; a 32-bit instruction may straddle
++    /// two pages.
++    pub inline fn fetch(self: *Mem, va: u64) core.Error!u32 {
++        const lo: u32 = hostLoad(u16, try self.cpu.execHostOf(va));
++        if (lo & 3 != 3) return lo;
++        return lo | (@as(u32, hostLoad(u16, try self.cpu.execHostOf(va + 2))) << 16);
++    }
++};
++
++const I = core.Interp(Mem);
++
++fn event(cpu: *Cpu, kind: core.Kind, access: u32, addr: u64, insn: u64) u32 {
++    cpu.ev = .{ .kind = @intFromEnum(kind), .access = access, .addr = addr, .insn = insn };
++    return @intFromEnum(kind);
++}
++
++pub fn run(cpu: *Cpu, regs: *Regs) u32 {
++    const start = cpu.budget;
++    var left = start;
++    defer {
++        cpu.budget = left;
++        cpu.icount +%= start - left;
++    }
++    const h = &cpu.priv.rv64.hart;
++    // kw_clear_reservation clears the shared monitor: honour it here.
++    if (cpu.priv.hart.resv == kcore.no_resv) h.resv = core.no_resv;
++    defer cpu.priv.hart.resv = h.resv;
++    const irq = cpu.irq_pending;
++    if (irq) |p| if (p.* != 0) return event(cpu, .interrupt, 0, 0, 0);
++    if (regs.pc & 1 != 0) return event(cpu, .misaligned, 0, regs.pc, 0);
++    var m: Mem = .{ .cpu = cpu };
++    var since_poll: u32 = 0;
++    while (true) {
++        if (left == 0) return event(cpu, .budget, 0, 0, 0);
++        const e = I.step(regs, h, &m) catch {
++            cpu.finishSmc();
++            return event(cpu, .fault, cpu.priv.fault_access, cpu.priv.fault_addr, 0);
++        };
++        cpu.finishSmc();
++        switch (e) {
++            .next => {
++                left -= 1;
++                since_poll += 1;
++                if (since_poll < poll_every) continue;
++            },
++            .jump => left -= 1,
++            .trap => switch (h.trap) {
++                .counter => {
++                    core.finishCounter(regs, h, cpu.icount +% (start - left));
++                    left -= 1;
++                    continue;
++                },
++                .syscall => {
++                    left -= 1; // ecall retires
++                    regs.pc +%= 4;
++                    return event(cpu, .syscall, 0, 0, 0);
++                },
++                .breakpoint => return event(cpu, .breakpoint, 0, regs.pc, h.trap_val),
++                .misaligned => return event(cpu, .misaligned, 0, h.trap_val, 0),
++                else => return event(cpu, .illegal, 0, regs.pc, h.trap_val),
++            },
++        }
++        since_poll = 0;
++        if (irq) |p| if (p.* != 0) return event(cpu, .interrupt, 0, 0, 0);
++    }
++}
++
++pub fn stateInit(cpu: *Cpu) void {
++    cpu.priv.rv64 = .{};
++}
++
++pub fn exportAbi() void {
++    @export(&kw_rv64_run, .{ .name = "kw_rv64_run" });
++    @export(&kw_rv64_isa_supported, .{ .name = "kw_rv64_isa_supported" });
++    @export(&kw_rv64_set_isa, .{ .name = "kw_rv64_set_isa" });
++}
++
++fn kw_rv64_run(cpu: *Cpu, regs: *Regs) callconv(.c) u32 {
++    return run(cpu, regs);
++}
++fn kw_rv64_isa_supported() callconv(.c) u64 {
++    return core.implemented;
++}
++fn kw_rv64_set_isa(cpu: *Cpu, isa: u64) callconv(.c) u64 {
++    cpu.priv.rv64.hart.isa = isa & core.implemented;
++    return cpu.priv.rv64.hart.isa;
++}
+-- 
+2.47.3
+
