@@ -5,7 +5,7 @@
 # through a switch over the addresses that may be jumped to (adr/adrp constants, code addresses in data,
 # jump tables, call targets).
 # SPDX-License-Identifier: GPL-2.0-or-later
-import os, struct, sys
+import os, re, struct, sys
 import capstone
 from capstone import arm64 as A
 
@@ -21,6 +21,12 @@ class Elf:
         assert self.machine == 183, 'not aarch64'
         self.ph = [struct.unpack_from('<IIQQQQQQ', data, self.phoff + i * self.phentsize) for i in range(self.phnum)]
         self.loads = [(va, data[off:off + fs], ms, fl) for (t, fl, off, va, pa, fs, ms, al) in self.ph if t == 1]
+        # executable sections, when the section headers are there (a segment may hold rodata too)
+        self.code = []
+        shoff, = struct.unpack_from('<Q', data, 0x28); shentsize, shnum, shstrndx = struct.unpack_from('<HHH', data, 0x3a)
+        if shoff and shnum and shoff + shnum * shentsize <= len(data):
+            secs = [struct.unpack_from('<IIQQQQIIQQ', data, shoff + i * shentsize) for i in range(shnum)]
+            self.code = [(sh[3], sh[5]) for sh in secs if sh[1] == 1 and sh[2] & 4 and sh[5]]  # PROGBITS, SHF_EXECINSTR
 
 def regnum(n):
     if n in ('fp', 'x29', 'w29'): return 29
@@ -51,7 +57,8 @@ VAS = {A.ARM64_VAS_16B: (1, 16), A.ARM64_VAS_8B: (1, 8), A.ARM64_VAS_8H: (2, 16)
        A.ARM64_VAS_1S: (4, 4), A.ARM64_VAS_1H: (2, 2), A.ARM64_VAS_1B: (1, 1)}
 CC = {A.ARM64_CC_EQ: 'C_EQ', A.ARM64_CC_NE: 'C_NE', A.ARM64_CC_HS: 'C_HS', A.ARM64_CC_LO: 'C_LO', A.ARM64_CC_MI: 'C_MI',
       A.ARM64_CC_PL: 'C_PL', A.ARM64_CC_VS: 'C_VS', A.ARM64_CC_VC: 'C_VC', A.ARM64_CC_HI: 'C_HI', A.ARM64_CC_LS: 'C_LS',
-      A.ARM64_CC_GE: 'C_GE', A.ARM64_CC_LT: 'C_LT', A.ARM64_CC_GT: 'C_GT', A.ARM64_CC_LE: 'C_LE', A.ARM64_CC_AL: 'C_AL'}
+      A.ARM64_CC_GE: 'C_GE', A.ARM64_CC_LT: 'C_LT', A.ARM64_CC_GT: 'C_GT', A.ARM64_CC_LE: 'C_LE', A.ARM64_CC_AL: 'C_AL',
+      A.ARM64_CC_NV: 'C_AL'}  # NV behaves as AL in A64
 
 class Unsupported(Exception): pass
 
@@ -63,6 +70,7 @@ def main():
     texts = [(va, b) for (va, b, ms, fl) in e.loads if fl & 1]
     for va, b in texts:
         for off in range(0, len(b) - 3, 4):
+            if e.code and not any(cv <= va + off < cv + cs for cv, cs in e.code): continue
             l = list(md.disasm(b[off:off + 4], va + off))
             code[va + off] = l[0] if l else None
     lo = min(code); hi = max(code) + 4
@@ -83,17 +91,34 @@ def main():
         return ((ins.address & ~0xfff) + imm) & (2**64 - 1)
     pages = {}
     order = sorted(code)
-    def const_before(i, r, depth=0):
-        # the value of register r before order[i], when an adrp (+ add #imm) in the last 400 instructions set it
+    jt_tables = jt_ok = 0; jt_fail = []; pos = {x: k for k, x in enumerate(order)}
+    def const_before(i, r, depth=0, lenient=False):
+        # the value of register r before order[i], when an adrp (+ add #imm) in the last 3000 instructions set
+        # it, also through one spill to a stack slot (str r, [sp, #o] ... ldr r2, [sp, #o])
         add = 0
-        for k in range(i - 1, max(0, i - 400), -1):
+        for k in range(i - 1, max(0, i - 3000), -1):
             c2 = code.get(order[k])
             if c2 is None or not c2.operands or c2.operands[0].type != A.ARM64_OP_REG: continue
+            if depth == 0 and c2.mnemonic == 'ldr' and c2.reg_name(c2.operands[0].reg) == r and len(c2.operands) == 2 \
+                    and c2.operands[1].type == A.ARM64_OP_MEM and c2.reg_name(c2.operands[1].mem.base) == 'sp' and not c2.writeback:
+                off = c2.operands[1].mem.disp
+                for q in range(k - 1, max(0, k - 3000), -1):
+                    c3 = code.get(order[q])
+                    if c3 is None or c3.mnemonic not in ('str', 'stp') or c3.operands[-1].type != A.ARM64_OP_MEM: continue
+                    mm = c3.operands[-1]
+                    if c3.reg_name(mm.mem.base) != 'sp' or c3.writeback: continue
+                    for n_, o3 in enumerate(c3.operands[:-1]):
+                        if mm.mem.disp + 8 * n_ == off:
+                            v = const_before(q, c3.reg_name(o3.reg), 1)
+                            return None if v is None else v + add
+                return None
             if c2.reg_name(c2.operands[0].reg) != r or c2.mnemonic in ('str', 'strb', 'strh', 'stp', 'stur', 'cmp', 'cmn', 'tst', 'cbz', 'cbnz', 'tbz', 'tbnz', 'blr', 'br', 'ret'): continue
             if c2.mnemonic == 'adrp': return (adrp_target(c2) + add) & (2**64 - 1)
             if c2.mnemonic == 'adr': return c2.operands[1].imm + add
-            if c2.mnemonic == 'add' and len(c2.operands) == 3 and c2.operands[2].type == A.ARM64_OP_IMM and c2.reg_name(c2.operands[1].reg) == r:
-                add += c2.operands[2].imm << (c2.operands[2].shift.value if c2.operands[2].shift.type else 0); continue
+            if c2.mnemonic == 'add' and len(c2.operands) == 3 and c2.operands[2].type == A.ARM64_OP_IMM and c2.operands[1].type == A.ARM64_OP_REG:
+                add += c2.operands[2].imm << (c2.operands[2].shift.value if c2.operands[2].shift.type else 0)
+                r = c2.reg_name(c2.operands[1].reg); continue
+            if lenient: continue  # another path's definition (this scan is linear): look further back
             return None
         return None
     for i, a in enumerate(order):
@@ -110,30 +135,41 @@ def main():
             if m == 'bl': disp.add(t); funcs.add(t)
         if m in ('bl', 'blr'): labels.add(a + 4)
         if m == 'br':
-            # a jump table: adr T / adr B / ldr{b,h,sw} [T, I...] / add B, B, E{, lsl #2} / br B
-            win = [code.get(order[k]) for k in range(max(0, i - 8), i)]
-            adrs = {ins2.reg_name(ins2.operands[0].reg): ins2.operands[1].imm for ins2 in win if ins2 is not None and ins2.mnemonic == 'adr'}
-            ld = [ins2 for ins2 in win if ins2 is not None and ins2.mnemonic in ('ldrb', 'ldrh', 'ldrsw') and ins2.operands[1].type == A.ARM64_OP_MEM]
+            # a jump table: [adr|adrp+add] T ... ldr{b,h,sw,} E, [T, I...] ... [adr] B ... add R, B, E{, ext/lsl #s} ... br R
+            jt_tables += 1
+            win = [code.get(order[k]) for k in range(max(0, i - 12), i)]
+            reg = ins.reg_name(ops[0].reg)
+            add_ = next((c2 for c2 in reversed(win) if c2 is not None and c2.mnemonic == 'add' and len(c2.operands) == 3
+                         and c2.operands[0].type == A.ARM64_OP_REG and c2.reg_name(c2.operands[0].reg) == reg
+                         and c2.operands[2].type == A.ARM64_OP_REG), None)
+            if add_ is None: continue  # a call through a register: code addresses in data and adr constants cover it
+            o2 = add_.operands[2]; ereg = regnum(add_.reg_name(o2.reg))
+            scale = 1 << (o2.shift.value if o2.shift.type else 0)
+            sgn = o2.ext in (A.ARM64_EXT_SXTB, A.ARM64_EXT_SXTH, A.ARM64_EXT_SXTW)
+            base = const_before(pos[add_.address], add_.reg_name(add_.operands[1].reg))
+            l2 = next((c2 for c2 in reversed(win) if c2 is not None and c2.mnemonic in ('ldrb', 'ldrh', 'ldrsw', 'ldr', 'ldrsb', 'ldrsh')
+                       and c2.operands[0].type == A.ARM64_OP_REG and c2.operands[1].type == A.ARM64_OP_MEM
+                       and regnum(c2.reg_name(c2.operands[0].reg)) == ereg), None)
+            if l2 is None or base is None: jt_fail.append(a); continue
+            tb = const_before(pos[l2.address], l2.reg_name(l2.operands[1].mem.base))
+            sz = {'ldrb': 1, 'ldrsb': 1, 'ldrh': 2, 'ldrsh': 2, 'ldrsw': 4, 'ldr': 4}[l2.mnemonic]
+            sgn = sgn or l2.mnemonic in ('ldrsb', 'ldrsh', 'ldrsw')
             bound = None
             for k in range(i - 1, max(0, i - 16), -1):
                 c2 = code.get(order[k])
                 if c2 is not None and c2.mnemonic == 'cmp' and c2.operands[1].type == A.ARM64_OP_IMM: bound = c2.operands[1].imm + 1; break
-            reg = ins.reg_name(ops[0].reg)
-            if ld and reg in adrs:
-                l2 = ld[-1]; tb = adrs.get(l2.reg_name(l2.operands[1].mem.base)); base = adrs[reg]
-                if tb is None: tb = const_before(i, l2.reg_name(l2.operands[1].mem.base))
-                sz = {'ldrb': 1, 'ldrh': 2, 'ldrsw': 4}[l2.mnemonic]; scale = 1 if l2.mnemonic == 'ldrsw' else 4
-                if tb is not None:
-                    for k in range(bound or 256):
-                        v = rdn(tb + k * sz, sz, signed=(sz == 4))
-                        if v is None: break
-                        t = base + v * scale
-                        if not incode(t):
-                            if bound: raise Unsupported(f'jump table at {tb:#x}: entry {k} -> {t:#x}')
-                            break
-                        disp.add(t)
-                    continue
-            # a call through a register that is not a table: code addresses in data and adr constants cover it
+            if tb is None: tb = const_before(pos[l2.address], l2.reg_name(l2.operands[1].mem.base), lenient=True)  # checked by the bound below
+            if tb is None: jt_fail.append(a); continue
+            for k in range(bound or 256):
+                v = rdn(tb + k * sz, sz, signed=sgn)
+                if v is None: break
+                t = (base + v * scale) & (2**64 - 1)
+                if not incode(t):
+                    if bound: jt_fail.append(a)
+                    break
+                disp.add(t)
+            if not jt_fail or jt_fail[-1] != a: jt_ok += 1
+            continue
     for va, b, ms, fl in e.loads:
         if fl & 1: continue
         for off in range(0, len(b) - 7, 8):
@@ -170,7 +206,7 @@ def main():
         out.clear()
         W(f'u64 c_{st:x}(u64 pc) {{')
         W(f'if(pc==0x{st:x}ULL)goto L{st:x};')
-        W('dispatch: switch(pc){' + ''.join(f'case 0x{t:x}ULL:goto L{t:x};' for t in sorted(entries) if st <= t < en and t != st) + '}')
+        W('dispatch: switch(pc){' + ''.join(f'case 0x{t:x}ULL:goto L{t:x};' for t in sorted(entries | {st}) if st <= t < en) + '}')
         W(f'if(pc>=0x{st:x}ULL&&pc<0x{en:x}ULL)trap(pc,"no translated code at this address");')
         W('return pc;')
         nins = 0
@@ -225,7 +261,7 @@ def main():
     if part: files.append(part)
     for k, f in enumerate(files):
         open(f'{dst}/chunk{k}.c', 'w').write('#include "prog.h"\n' + '\n'.join(f) + '\n')
-    print(f'a2c: {len(code)} instructions, {len(starts)} functions in {len(files)} files, {len(labels)} labels, {len(disp)} dispatch targets, not translated: {unsup or "none"}', file=sys.stderr)
+    print(f'a2c: {len(code)} instructions, {len(starts)} functions in {len(files)} files, {jt_ok} jump tables (unresolved: {" ".join(hex(x) for x in jt_fail) or "none"}), {len(labels)} labels, {len(disp)} dispatch targets, not translated: {unsup or "none"}', file=sys.stderr)
 
 def opv(ins, o, w):
     T = 'u64' if w == 64 else 'u32'; S = 'i64' if w == 64 else 'i32'
@@ -264,7 +300,10 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
     V = lambda k: opv(ins, ops[k], w)
     cc = CC.get(ins.cc)
     vec = lambda k: ops[k].type == A.ARM64_OP_REG and ins.reg_name(ops[k].reg)[0] == 'v'
-    if m == 'nop' or m == 'dmb' or m == 'clrex' or m == 'hint': return ';'
+    if m == 'nop' or m == 'dmb' or m == 'clrex' or m == 'hint' or m in ('prfm', 'prfum'): return ';'
+    if m not in ('mov', 'umov', 'smov', 'dup', 'ins', 'fmov', 'st1', 'mul', 'mla', 'mls', 'smull', 'smull2', 'umull', 'umull2',
+                 'smlal', 'smlal2', 'umlal', 'umlal2') and any(o.type == A.ARM64_OP_REG and o.vector_index != -1 for o in ops):
+        raise Unsupported(m + ' by element')
     if m == 'mov':
         if vec(0) and vec(1) and ops[0].vector_index == -1:
             return f'memcpy(VR[{vreg(rn(0))}],VR[{vreg(rn(1))}],16);' if VAS[ops[0].vas][1] == 16 else f'{{u64 t_;memcpy(&t_,VR[{vreg(rn(1))}],8);SETV64({vreg(rn(0))},t_);}}'
@@ -272,7 +311,8 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
             es = VAS[ops[0].vas][0]
             return f'{{u64 t_=VGET({vreg(rn(1))},{es},{ops[1].vector_index});memcpy(VR[{vreg(rn(0))}]+{es * ops[0].vector_index},&t_,{es});}}'
         if vec(1):  # umov
-            es = VAS[ops[1].vas][0]; t = {1: 'u8', 2: 'u16', 4: 'u32', 8: 'u64'}[es]
+            es = VAS[ops[1].vas][0] if ops[1].vas in VAS else {'b': 1, 'h': 2, 's': 4, 'd': 8}[re.search(r'v\d+\.([bhsd])\[', ins.op_str).group(1)]
+            t = {1: 'u8', 2: 'u16', 4: 'u32', 8: 'u64'}[es]
             return f'{{{t} t_;memcpy(&t_,VR[{vreg(rn(1))}]+{es * ops[1].vector_index},{es});{SETR(rn(0), "t_")}}}'
         if vec(0):  # ins element from gpr
             es = VAS[ops[0].vas][0]; t = {1: 'u8', 2: 'u16', 4: 'u32', 8: 'u64'}[es]
@@ -283,7 +323,12 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
         return vlane(rn, n, es, t, f'a_{op}b_')
     if m == 'mul' and vec(0):
         es, n = VAS[ops[0].vas]; t = {1: 'u8', 2: 'u16', 4: 'u32', 8: 'u64'}[es]
-        return vlane(rn, n, es, t, 'a_*b_')
+        return vlane(rn, n, es, t, 'a_*b_', ops[2].vector_index)
+    if m in ('mla', 'mls') and vec(0):
+        es, n = VAS[ops[0].vas]; t = {1: 'u8', 2: 'u16', 4: 'u32', 8: 'u64'}[es]; d = vreg(rn(0))
+        boff = f'{ops[2].vector_index * es}' if ops[2].vector_index >= 0 else f'i*{es}'
+        return (f'{{u8 r_[16]={{0}};for(int i=0;i<{n // es};i++){{{t} a_,b_,d_;memcpy(&a_,VR[{vreg(rn(1))}]+i*{es},{es});memcpy(&b_,VR[{vreg(rn(2))}]+{boff},{es});'
+                f'memcpy(&d_,VR[{d}]+i*{es},{es});d_=({t})(d_{"+" if m == "mla" else "-"}a_*b_);memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{d}],r_,16);}}')
     if m in ('add', 'sub'):
         op = '+' if m == 'add' else '-'
         return SETR(rn(0), f'({T})({opv(ins, ops[1], w)}{op}{V(2)})')
@@ -366,7 +411,7 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
         s = ops[1].shift.value if ops[1].shift.type else 0
         return SETR(rn(0), f'((({T}){R(rn(0))})&~(({T})0xffffULL<<{s}))|(({T})0x{ops[1].imm:x}ULL<<{s})')
     if m in ('movz', 'movn'): raise Unsupported(m)
-    if m == 'adr': return SETR(rn(0), f'0x{ops[1].imm:x}ULL')
+    if m == 'adr': return SETR(rn(0), f'0x{ops[1].imm & (2**64 - 1):x}ULL')
     if m == 'adrp': return SETR(rn(0), f'0x{adrp_target(ins):x}ULL')
     # ---- branches ----
     if m == 'b': return lab(ops[0].imm)
@@ -381,13 +426,11 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
     if m == 'svc': return 'X[0]=SYS(X[8],X[0],X[1],X[2],X[3],X[4],X[5]);'
     if m == 'mrs':
         if 'tpidr_el0' in ins.op_str: return SETR(rn(0), 'TPIDR')
-        raise Unsupported(m)
     if m == 'msr':
         if 'tpidr_el0' in ins.op_str: return f'TPIDR={R(ins.reg_name(ops[1].reg))};'
-        raise Unsupported(m)
     # ---- memory ----
     if m in ('ldr', 'ldrb', 'ldrh', 'ldrsb', 'ldrsh', 'ldrsw', 'ldur', 'ldurb', 'ldurh', 'ldursb', 'ldursh', 'ldursw',
-             'str', 'strb', 'strh', 'stur', 'sturb', 'sturh', 'ldp', 'stp', 'ldpsw', 'ldaxr', 'ldxr', 'ldaxrb', 'ldxrb', 'ldar', 'ldarb',
+             'str', 'strb', 'strh', 'stur', 'sturb', 'sturh', 'ldp', 'stp', 'ldpsw', 'ldnp', 'stnp', 'ldaxr', 'ldxr', 'ldaxrb', 'ldxrb', 'ldar', 'ldarb',
              'stlr', 'stlrb', 'stlxr', 'stxr', 'stxrb', 'stlxrb'):
         status = None
         if m in ('stlxr', 'stxr', 'stxrb', 'stlxrb'):
@@ -395,11 +438,16 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
             m = {'stlxr': 'str', 'stxr': 'str', 'stxrb': 'strb', 'stlxrb': 'strb'}[m]
         m = {'ldaxr': 'ldr', 'ldxr': 'ldr', 'ldaxrb': 'ldrb', 'ldxrb': 'ldrb', 'ldar': 'ldr', 'ldarb': 'ldrb', 'stlr': 'str', 'stlrb': 'strb'}.get(m, m)
         m = m.replace('ldur', 'ldr').replace('stur', 'str')
+        m = {'ldnp': 'ldp', 'stnp': 'stp'}.get(m, m)
         pair = m in ('ldp', 'stp', 'ldpsw')
         regs = [ins.reg_name(o.reg) for o in ops if o.type == A.ARM64_OP_REG]
-        mem = next(o for o in ops if o.type == A.ARM64_OP_MEM)
+        mem = next((o for o in ops if o.type == A.ARM64_OP_MEM), None)
         post = [o for o in ops if o.type == A.ARM64_OP_IMM]
-        s = '{u64 a_=' + (R(ins.reg_name(mem.mem.base)) if post else ea(ins, mem)) + ';'
+        if mem is None:  # a literal load: ldr Rt, label
+            if not m.startswith('ld') or len(post) != 1: raise Unsupported(m)
+            s = f'{{u64 a_=0x{post[0].imm & (2**64 - 1):x}ULL;'; post = []
+        else:
+            s = '{u64 a_=' + (R(ins.reg_name(mem.mem.base)) if post else ea(ins, mem)) + ';'
         off = 0
         for r in regs:
             k = r[0]
@@ -426,7 +474,7 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
                     t = {1: 'u8', 2: 'u16', 4: 'u32', 8: 'u64'}[sz]
                     s += f'ST({t},{addr},{R(r)});'
             off += sz
-        if ins.writeback:
+        if ins.writeback and mem is not None:
             b = ins.reg_name(mem.mem.base)
             s += SETR(b, f'a_+(u64){post[0].imm}LL') if post else SETR(b, 'a_')
         if status: s += SETR(status, '0')
@@ -441,7 +489,7 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
         if d[0] == 'x' and n[0] == 'd': return SETR(d, f'VD({vreg(n)})')
         if d[0] == 'w' and n[0] == 's': return SETR(d, f'(u32)VD({vreg(n)})')
         if d[0] == 'd' and n[0] == 'd': return f'SETV64({vreg(d)},VD({vreg(n)}));'
-        raise Unsupported(m)
+        if d[0] == 's' and n[0] == 's': return f'SETV32({vreg(d)},(u32)VD({vreg(n)}));'
     if m == 'fcmp':
         b = '0.0' if ops[1].type == A.ARM64_OP_FP else f'FD({vreg(rn(1))})'
         if rn(0)[0] != 'd': raise Unsupported(m)
@@ -449,9 +497,14 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
     if m in ('fdiv', 'fmul', 'fadd', 'fsub') and rn(0)[0] == 'd':
         op = {'fdiv': '/', 'fmul': '*', 'fadd': '+', 'fsub': '-'}[m]
         return f'SETD({vreg(rn(0))},FD({vreg(rn(1))}){op}FD({vreg(rn(2))}));'
+    if m in ('ucvtf', 'scvtf') and rn(0)[0] == 'd' and rn(1)[0] == 'd':
+        return f'SETD({vreg(rn(0))},(double)({"u64" if m == "ucvtf" else "i64"})VD({vreg(rn(1))}));'
+    if m in ('ucvtf', 'scvtf') and rn(0)[0] == 's' and rn(1)[0] == 's':
+        return f'SETS({vreg(rn(0))},(float)({"u32" if m == "ucvtf" else "i32"})(u32)VD({vreg(rn(1))}));'
     if m in ('ucvtf', 'scvtf') and rn(0)[0] == 'd':
         n = rn(1); t = ('u' if m == 'ucvtf' else 'i') + ('64' if is64(n) else '32')
-        return f'SETD({vreg(rn(0))},(double)({t}){R(n)});'
+        fb = ops[2].imm if len(ops) > 2 and ops[2].type == A.ARM64_OP_IMM else 0
+        return f'SETD({vreg(rn(0))},(double)({t}){R(n)}' + (f'/{float(1 << fb)!r}' if fb else '') + ');'
     if m == 'fcvtzu' and rn(1)[0] == 'd' and rn(0)[0] == 'w': return SETR(rn(0), f'FCVTZU32(FD({vreg(rn(1))}))')
     # ---- vector ----
     if m == 'movi' and vec(0) and ops[0].vas in VAS and VAS[ops[0].vas][0] < 8:
@@ -469,8 +522,9 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
         st = {1: 'i8', 2: 'i16', 4: 'i32'}[hs] if m[0] == 's' else {1: 'u8', 2: 'u16', 4: 'u32'}[hs]
         dt = {2: 'i16', 4: 'i32', 8: 'i64'}[es] if m[0] == 's' else {2: 'u16', 4: 'u32', 8: 'u64'}[es]
         acc = 'mlal' in m
+        boff = f'{ops[2].vector_index * hs}' if ops[2].vector_index >= 0 else f'{half}+i*{hs}'
         return (f'{{u8 r_[16];memcpy(r_,VR[{vreg(rn(0))}],16);for(int i=0;i<{16 // es};i++){{{st} a_,b_;{dt} d_;memcpy(&a_,VR[{vreg(rn(1))}]+{half}+i*{hs},{hs});'
-                f'memcpy(&b_,VR[{vreg(rn(2))}]+{half}+i*{hs},{hs});memcpy(&d_,r_+i*{es},{es});d_={"d_+" if acc else ""}({dt})(({dt})a_*({dt})b_);memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{vreg(rn(0))}],r_,16);}}')
+                f'memcpy(&b_,VR[{vreg(rn(2))}]+{boff},{hs});memcpy(&d_,r_+i*{es},{es});d_={"d_+" if acc else ""}({dt})(({dt})a_*({dt})b_);memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{vreg(rn(0))}],r_,16);}}')
     if m in ('addv', 'umaxv', 'uminv'):
         es, n = VAS[ops[1].vas]; t = {1: 'u8', 2: 'u16', 4: 'u32'}[es]
         f = {'addv': 'r_+=e_', 'umaxv': 'if(e_>r_)r_=e_', 'uminv': 'if(e_<r_)r_=e_'}[m]
@@ -575,13 +629,81 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
         if d[0] == 's' and n_[0] == 'd': return f'SETS({vreg(d)},(float)FD({vreg(n_)}));'
     if m == 'fcvtzs' and rn(0)[0] == 'w' and rn(1)[0] in 'sd':
         return SETR(rn(0), f'FCVTZS32({"FS" if rn(1)[0] == "s" else "FD"}({vreg(rn(1))}))')
+    # ---- what Alpine's busybox adds ----
+    if m == 'brk': return f'trap(0x{a:x}ULL,"brk");'
+    if m == 'bics': return SETR(rn(0), f'LOG{sfx}({V(1)}&~{V(2)})')
+    if m == 'eon': return SETR(rn(0), f'({T})({V(1)}^~{V(2)})')
+    if m == 'rbit': return SETR(rn(0), f'RBIT{sfx}({R(rn(1))})')
+    if m == 'rev16' and not vec(0): return SETR(rn(0), f'({T})REV16_64({R(rn(1))})')
+    if m == 'rev32' and not vec(0): return SETR(rn(0), f'((u64)__builtin_bswap32((u32)({R(rn(1))}>>32))<<32)|__builtin_bswap32((u32){R(rn(1))})')
+    if m in ('rev16', 'rev32', 'rev64') and vec(0):
+        n = VAS[ops[0].vas][1]; g = {'rev16': 2, 'rev32': 4, 'rev64': 8}[m]
+        return f'{{u8 r_[16]={{0}};for(int i=0;i<{n};i++)r_[i]=VR[{vreg(rn(1))}][(i/{g})*{g}+{g - 1}-i%{g}];memcpy(VR[{vreg(rn(0))}],r_,16);}}'
+    if m in ('smsubl', 'umsubl'):
+        p_ = f'((u64)(u32){R(rn(1))}*(u64)(u32){R(rn(2))})' if m[0] == 'u' else f'((u64)((i64)(i32){R(rn(1))}*(i64)(i32){R(rn(2))}))'
+        return SETR(rn(0), f'{R(rn(3))}-{p_}')
+    if m == 'mrs':
+        if 'fpcr' in ins.op_str or 'fpsr' in ins.op_str: return SETR(rn(0), '0')
+        if 'dczid_el0' in ins.op_str: return SETR(rn(0), '0x14')  # DZP: DC ZVA prohibited (block size 64)
+    if m == 'msr' and ('fpcr' in ins.op_str or 'fpsr' in ins.op_str): return ';'
+    if m == 'dc' and 'zva' in ins.op_str: return f'memset(G+(u32)({R(ins.reg_name(ops[-1].reg))}&~63ULL),0,64);'
+    if m == 'fcmpe': return one(ins, 'fcmp', ops, a, nx, opv, ea, lab, adrp_target)
+    if m == 'fcsel':
+        k = rn(0)[0]
+        if k == 'd': return f'SETV64({vreg(rn(0))},{cc}?VD({vreg(rn(1))}):VD({vreg(rn(2))}));'
+        if k == 's': return f'SETV32({vreg(rn(0))},{cc}?(u32)VD({vreg(rn(1))}):(u32)VD({vreg(rn(2))}));'
+    if m in ('fcvtzs', 'fcvtzu') and rn(1)[0] == 'd':
+        f = 'FCVTZS64' if m == 'fcvtzs' else 'FCVTZU64'
+        if rn(0)[0] == 'd': return f'SETV64({vreg(rn(0))},{f}(FD({vreg(rn(1))})));'
+        if rn(0)[0] == 'x': return SETR(rn(0), f'{f}(FD({vreg(rn(1))}))')
+        if rn(0)[0] == 'w' and m == 'fcvtzu': return SETR(rn(0), f'FCVTZU32(FD({vreg(rn(1))}))')
+    if m in ('fmadd', 'fmsub', 'fnmadd', 'fnmsub') and rn(0)[0] in 'sd':
+        k = rn(0)[0]; F, SET, fma = ('FS', 'SETS', '__builtin_fmaf') if k == 's' else ('FD', 'SETD', '__builtin_fma')
+        x, y, z = (f'{F}({vreg(rn(i))})' for i in (1, 2, 3))
+        e = {'fmadd': f'{fma}({x},{y},{z})', 'fmsub': f'{fma}(-{x},{y},{z})', 'fnmadd': f'-{fma}({x},{y},{z})', 'fnmsub': f'{fma}({x},{y},-{z})'}[m]
+        return f'{SET}({vreg(rn(0))},{e});'
+    if m == 'fmov' and vec(1) and ops[1].vector_index == 1: return SETR(rn(0), f'VGET({vreg(rn(1))},8,1)')
+    if m == 'fmov' and vec(0) and ops[0].vector_index == 1:
+        return f'{{u64 t_={R(rn(1))};memcpy(VR[{vreg(rn(0))}]+8,&t_,8);}}'
+    if m in ('fneg', 'fabs') and vec(0):
+        es, n = VAS[ops[0].vas]; b = 8 * es - 1
+        e = f'VGET({vreg(rn(1))},{es},i)^(1ULL<<{b})' if m == 'fneg' else f'VGET({vreg(rn(1))},{es},i)&~(1ULL<<{b})'
+        return vgen(vreg(rn(0)), n // es, es, e)
+    if m in ('frintm', 'frintp', 'frintz', 'frinta', 'frintn', 'frintx', 'frinti') and rn(0)[0] in 'sd':
+        k = rn(0)[0]; F, SET, sf = ('FS', 'SETS', 'f') if k == 's' else ('FD', 'SETD', '')
+        f = {'frintm': 'floor', 'frintp': 'ceil', 'frintz': 'trunc', 'frinta': 'round', 'frintn': 'roundeven', 'frintx': 'rint', 'frinti': 'nearbyint'}[m]
+        return f'{SET}({vreg(rn(0))},__builtin_{f}{sf}({F}({vreg(rn(1))})));'
+    if m in ('shl', 'ushr', 'sshr') and rn(0)[0] == 'd':
+        k = ops[2].imm; x = f'VD({vreg(rn(1))})'
+        e = {'shl': f'{x}<<{k}', 'ushr': f'({k}>=64?0:{x}>>{k})', 'sshr': f'(u64)((i64){x}>>{min(k, 63)})'}[m]
+        return f'SETV64({vreg(rn(0))},{e});'
+    if m in ('uqsub', 'uqadd') and not vec(0) and rn(0)[0] in 'bhsd':
+        es = {'b': 1, 'h': 2, 's': 4, 'd': 8}[rn(0)[0]]; mx = (1 << (8 * es)) - 1
+        x, y = f'VGET({vreg(rn(1))},{es},0)', f'VGET({vreg(rn(2))},{es},0)'
+        e = f'({x}>{y}?{x}-{y}:0)' if m == 'uqsub' else f'({x}+{y}>0x{mx:x}ULL||{x}+{y}<{x}?0x{mx:x}ULL:{x}+{y})'
+        return f'SETV64({vreg(rn(0))},{e});'
+    if m in ('uqsub', 'uqadd') and vec(0):
+        es, n = VAS[ops[0].vas]; mx = (1 << (8 * es)) - 1
+        x, y = f'VGET({vreg(rn(1))},{es},i)', f'VGET({vreg(rn(2))},{es},i)'
+        e = f'({x}>{y}?{x}-{y}:0)' if m == 'uqsub' else f'({x}+{y}>0x{mx:x}ULL||{x}+{y}<{x}?0x{mx:x}ULL:{x}+{y})'
+        return vgen(vreg(rn(0)), n // es, es, e)
+    if m == 'zip2':
+        es, n = VAS[ops[0].vas]; c = n // es; x, y = vreg(rn(1)), vreg(rn(2))
+        return vgen(vreg(rn(0)), c, es, f'(i&1)?VGET({y},{es},{c // 2}+(i>>1)):VGET({x},{es},{c // 2}+(i>>1))')
+    if m == 'uzp2':
+        es, n = VAS[ops[0].vas]; c = n // es; x, y = vreg(rn(1)), vreg(rn(2))
+        return vgen(vreg(rn(0)), c, es, f'i<{c // 2}?VGET({x},{es},2*i+1):VGET({y},{es},2*(i-{c // 2})+1)')
+    if m == 'tbl' and len(ops) == 3:
+        n = VAS[ops[0].vas][1]; t, ix = vreg(rn(1)), vreg(rn(2))
+        return f'{{u8 r_[16]={{0}};for(int i=0;i<{n};i++){{u8 k_=VR[{ix}][i];r_[i]=k_<16?VR[{t}][k_]:0;}}memcpy(VR[{vreg(rn(0))}],r_,16);}}'
     raise Unsupported(m)
 
 def vgen(d, c, es, expr):
     return f'{{u8 r_[16]={{0}};for(int i=0;i<{c};i++){{u64 d_=(u64)({expr});memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{d}],r_,16);}}'
 
-def vlane(rn, n, es, t, expr):
-    return (f'{{u8 r_[16]={{0}};for(int i=0;i<{n // es};i++){{{t} a_,b_,d_;memcpy(&a_,VR[{vreg(rn(1))}]+i*{es},{es});memcpy(&b_,VR[{vreg(rn(2))}]+i*{es},{es});'
+def vlane(rn, n, es, t, expr, idx=-1):
+    boff = f'{idx * es}' if idx >= 0 else f'i*{es}'  # by element: the same lane of the second operand for every i
+    return (f'{{u8 r_[16]={{0}};for(int i=0;i<{n // es};i++){{{t} a_,b_,d_;memcpy(&a_,VR[{vreg(rn(1))}]+i*{es},{es});memcpy(&b_,VR[{vreg(rn(2))}]+{boff},{es});'
             f'd_=({t})({expr});memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{vreg(rn(0))}],r_,16);}}')
 
 if __name__ == '__main__':

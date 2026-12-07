@@ -87,7 +87,7 @@ int main(void) {
 }
 '''
     open(f'{tmp}/h.c', 'w').write(harness)
-    subprocess.run(['cc', '-O1', '-w', '-fno-strict-aliasing', f'-I{here}', '-o', f'{tmp}/h', f'{tmp}/h.c'], check=True)
+    subprocess.run(['cc', '-O1', '-w', '-fno-strict-aliasing', f'-I{here}', '-o', f'{tmp}/h', f'{tmp}/h.c', '-lm'], check=True)
     mem0 = bytes(rnd.getrandbits(8) for _ in range(MEM))
     p = subprocess.Popen([f'{tmp}/h'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     p.stdin.write(mem0); p.stdin.flush()
