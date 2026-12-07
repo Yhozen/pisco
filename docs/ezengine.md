@@ -1370,6 +1370,24 @@ resource type 12` and `data type 6` (the structured-buffer modifier of `ld_struc
 patterns not supported; four critical sections waited for more than 5 s (threads waiting for the one that draws).
 Nothing from FMOD, the sound driver or the HLSL compiler.
 
+## With main's lifter (the merge)
+
+The branch was merged with `main` after its speed work (pull requests 196 and 197, [speed.md](speed.md)).
+
+- **One fault of the two together.** `main`'s loop that enters its function again puts its entry after the
+  function's `Flags f={0};`. LF4 writes `Flags f=c->jf;` in a function a jump passes the flags to, so the lifter
+  stopped on ezEngine (`a function's flags`). It now finds either.
+- **The lift key.** `LIFTER_AGAIN=0` and the lifter's other switches were not part of `pisco build`'s lift key: a
+  build with one took the cache of a build without. They are now.
+- **The build takes 8 times longer.** Asteroids' 16 files of C on the M1, 6 at a time: 198 s before the merge,
+  1,715 s after (the image the same otherwise: 325 MB of C for 262 MB, 113 MB of objects for 96 MB). With
+  `LIFTER_AGAIN=0`: 1,592 s, so the loops that count (28,024 in 16,445 functions) are 7 % of it. One file alone
+  (20 MB of C) takes 386 s without `main`'s higher limits for clang's memory analysis, so they are not it either.
+  What is left is the C itself: every flag helper inlined, and guest memory as an object of its own, which lets
+  clang keep the registers out of the `Cpu` across guest stores. That is what made Stockfish faster; on 11 million
+  lifted instructions clang pays for it. Not looked into further: which pass, and whether ezEngine gains at run
+  time what its build loses.
+
 ## Progress
 
 - **EZ0** (census, recipes and oracle): a zip step's `files`; `pisco census` lifts a recipe's `[code] load`; three
@@ -1465,3 +1483,9 @@ Nothing from FMOD, the sound driver or the HLSL compiler.
   times (`tools/oracle-wine/zip-times.py`), so that Wine compiles no shader; Testing Chambers under Wine on llvmpipe
   measured: a frame every few minutes once the scene is up, two runs 0.35 % apart (more than 2 levels) on the same
   frame, its sound an ambience at -26 dB.
+- **Held bytes** ([above](#testing-chambers-frames-a-second-ez7-first-part)): what the GPU wrote of a buffer the
+  app cannot read is held, not uploaded over. Asteroids' shots have Wine's 26 rocks at Wine's places again, and
+  Testing Chambers' room is lit; two runs of Asteroids on the virtual clock are the same, every pixel
+  ([above](#the-same-on-two-runs)).
+- **The merge with `main`** ([above](#with-mains-lifter-the-merge)): one fault of LF4 with `main`'s loops fixed;
+  ezEngine's build takes 8 times longer with `main`'s lifter.
