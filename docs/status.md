@@ -197,7 +197,9 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   read back from the GPU, and a call from one lifted image into another names its function instead of searching all
   255,886 by address (LF6; `tools/run-chrome.mjs`'s `TRACE` and `tools/trace-top.mjs`). The page's thread and the
   GPU process limit it now. Not yet: its pictures against Wine's level by level, its sound
-  ([ezengine.md](ezengine.md#testing-chambers-the-main-loop-and-its-first-pictures-ez4-ez5-first-part)).
+  ([ezengine.md](ezengine.md#testing-chambers-the-main-loop-and-its-first-pictures-ez4-ez5-first-part)). Wine on
+  llvmpipe draws a frame of the scene every few minutes once it is up, and never a loaded one in 20 minutes; its
+  sound is an ambience at -26 dB ([ezengine.md](ezengine.md#wines-testing-chambers-ez5-ez6-the-oracle)).
 - **WASAPI** (AU0, [ezengine.md](ezengine.md#sound)): Windows Core Audio's shared mode on the runtime's mixer, for
   FMOD Studio and miniaudio, which ezEngine's samples play through. `fixtures/wasapi` (two tones, polled and
   event-driven) prints Wine's 73 lines in Node, strict, on the virtual and the host's clock, and its sound is the
