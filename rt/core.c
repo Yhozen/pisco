@@ -21,11 +21,81 @@ void rt_fatal(const char *fmt, ...) {
 void rt_trap(u64 a) { rt_fatal("guest trap (int3 / ud2 / divide error) at 0x%llx", a); }
 void rt_unimpl(u64 a) { rt_fatal("instruction at 0x%llx is not lifted yet", a); }
 
+u32 rt_x16_locks[64];   // cmpxchg16b's (rt/cpu.h X16_LOCK)
+
 // ---- memory: guest regions come from the top of linear memory; malloc shares it through sbrk ----
 static pthread_mutex_t mem_lock = PTHREAD_MUTEX_INITIALIZER;
+#ifdef __wasm64__
+// A wasm64 build (docs/memory.md): a region of 1 MiB or more comes straight from memory.grow, above what malloc has
+// then. Its pages are new, so zero already, and cost no memory until they are touched: a reservation of gigabytes is
+// cheap. Released, its range goes on a list of free ranges, which later regions take first (first fit, merged with
+// their neighbours). Such a range may have been written, and wasm cannot give pages back to the system, so it is
+// zeroed when it is taken again, a page at a time and only where a page is not zero already: a page never written
+// is read as the system's zero page, which costs no memory (Linux; measured in docs/memory.md).
+typedef struct Span { u64 at, size; int dirty; struct Span *next; } Span;
+void rt_span_zero(u64 at, u64 size) {
+  for (u64 p = at; p < at + size; p += 4096) {
+    const u64 *w = (const u64 *)(uptr)p; u64 any = 0;
+    for (int i = 0; i < 512; i += 4) any |= w[i] | w[i + 1] | w[i + 2] | w[i + 3];
+    if (any) memset((void *)(uptr)p, 0, 4096);
+  }
+}
+#define span_zero rt_span_zero
+static Span *free_spans, *live_spans;   // free: by address; live: the regions handed out
+#define SPAN_MIN (1ull << 20)
+static void span_put(u64 at, u64 size, int dirty) {   // a free range, merged with the ones it touches
+  Span **p = &free_spans;
+  while (*p && (*p)->at + (*p)->size < at) p = &(*p)->next;
+  if (*p && (*p)->at + (*p)->size == at) {   // after *p
+    (*p)->size += size; (*p)->dirty |= dirty;
+    Span *n = (*p)->next;
+    if (n && (*p)->at + (*p)->size == n->at) { (*p)->size += n->size; (*p)->dirty |= n->dirty; (*p)->next = n->next; free(n); }
+    return;
+  }
+  if (*p && at + size == (*p)->at) { (*p)->at = at; (*p)->size += size; (*p)->dirty |= dirty; return; }
+  Span *s = malloc(sizeof *s); s->at = at; s->size = size; s->dirty = dirty; s->next = *p; *p = s;
+}
+static u64 span_take(u64 size, u64 align) {   // under mem_lock
+  size = (size + 0xFFFF) & ~0xFFFFull;
+  for (Span **p = &free_spans; *p; p = &(*p)->next) {
+    Span *s = *p; u64 at = (s->at + align - 1) & ~(align - 1);
+    if (at + size > s->at + s->size) continue;
+    u64 start = s->at, end = s->at + s->size; int dirty = s->dirty;
+    *p = s->next; free(s);
+    if (at > start) span_put(start, at - start, dirty);
+    if (end > at + size) span_put(at + size, end - at - size, dirty);
+    if (dirty) span_zero(at, size);
+    return at;
+  }
+  u64 have = (u64)__builtin_wasm_memory_size(0) * 65536, at = (have + align - 1) & ~(align - 1);
+  if (__builtin_wasm_memory_grow(0, (at + size - have) / 65536) == (uptr)-1) return 0;
+  if (at > have) span_put(have, at - have, 0);
+  return at;
+}
+u64 rt_span_alloc(u64 size, u64 align) {   // zeroed, 64 KiB pages; 0 when memory cannot grow so far
+  if (align < 65536) align = 65536;
+  pthread_mutex_lock(&mem_lock);
+  u64 at = span_take(size, align);
+  if (at) { Span *l = malloc(sizeof *l); l->at = at; l->size = (size + 0xFFFF) & ~0xFFFFull; l->dirty = 0; l->next = live_spans; live_spans = l; }
+  pthread_mutex_unlock(&mem_lock);
+  return at;
+}
+static int span_release(u64 at) {   // 1 when `at` starts a region rt_span_alloc gave
+  pthread_mutex_lock(&mem_lock);
+  for (Span **p = &live_spans; *p; p = &(*p)->next) if ((*p)->at == at) {
+    Span *l = *p; *p = l->next; span_put(l->at, l->size, 1); free(l);
+    pthread_mutex_unlock(&mem_lock); return 1;
+  }
+  pthread_mutex_unlock(&mem_lock); return 0;
+}
+#endif
 u64 rt_valloc(u64 size, u64 align) {
   if (align < 4096) align = 4096;
   size = (size + 4095) & ~4095ull;
+#ifdef __wasm64__
+  if (size >= SPAN_MIN) return rt_span_alloc(size, align);
+#endif
+  if (size != (size_t)size) return 0;   // (wasm32: 4 GiB or more cannot be, and must not wrap to a small block)
   pthread_mutex_lock(&mem_lock);
   void *p = aligned_alloc(align, size); // dlmalloc takes big blocks straight from sbrk
   pthread_mutex_unlock(&mem_lock);
@@ -37,7 +107,12 @@ u64 rt_valloc(u64 size, u64 align) {
   memset(p, 0, size);
   return (u64)(uptr)p;
 }
-void rt_vfree(u64 a) { free((void *)(uptr)a); }   // (a host address: the same as GP(a) where guest addresses are)
+void rt_vfree(u64 a) {   // (a host address: the same as GP(a) where guest addresses are)
+#ifdef __wasm64__
+  if (span_release(a)) return;
+#endif
+  free((void *)(uptr)a);
+}
 
 // A loop enters its function again (rt/cpu.h AGAIN) through here: called in the function itself, the compiler
 // makes the call a jump to the function's start, which is the loop it was, in the code it was in.

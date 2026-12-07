@@ -38,6 +38,17 @@ package = "cabextract"
 version = "20261117"
 x86_64-linux = { url = "https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64.tar.xz", sha256 = "e7a15a49a2ea95e9f3d8a9d0cfabe5052a4b10fb4777cc54de5a8c27b64bb701", dir = "llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64" }
 
+# a C library for wasm64 builds (tools/build-app.sh WIDTH=wasm64, docs/memory.md): wasi-libc at wasi-sdk 34's commit and
+# compiler-rt's builtins from LLVM 23.1.0 (wasi-sdk 34's), built here (tools/setup-toolchain.sh wasm64,
+# tools/wasm64/build-sysroot.sh), as wasi-sdk ships them for wasm32 only
+[wasi-libc]
+version = "wasi-sdk-34"
+source = { url = "https://github.com/WebAssembly/wasi-libc/archive/2e6fb9d8ee0cdf9e431fbcabe8af3115de000a13.tar.gz", sha256 = "f25ccd526235f7b351f9b49451b75fdd8e23250b9ad8fc9f8f2a19f517a4892f", dir = "wasi-libc-2e6fb9d8ee0cdf9e431fbcabe8af3115de000a13" }
+
+[llvm-project]
+version = "23.1.0"
+source = { url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.0/llvm-project-23.1.0.src.tar.xz", sha256 = "ab1f0e3ec52448c33e8782eaf0422504b87c7b016b22514653ee0d8fcee479ff", dir = "llvm-project-23.1.0.src" }
+
 [musl]
 version = "1.2.5"
 source = { url = "https://musl.libc.org/releases/musl-1.2.5.tar.gz", sha256 = "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4", dir = "musl-1.2.5" }

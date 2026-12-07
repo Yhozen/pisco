@@ -1,8 +1,66 @@
 # Guest memory: wasm32 or wasm64
 
 A guest address is an offset in linear memory (`GP(a)` in `rt/cpu.h`). The build picks the width:
-`tools/build-app.sh <exe> <out> wasm32|wasm64`. The lifter moves images based above 4 GiB
+`WIDTH=wasm64 tools/build-app.sh <exe> <out>` (default `wasm32`). The lifter moves images based above 4 GiB
 (`0x140000000`, the Windows default) to `0x10000000` using their relocations (`--base` overrides).
+
+A wasm64 build is for a 64-bit Windows app on `base/windows-x64` only, and needs a C library for wasm64, which
+wasi-sdk does not ship: `tools/setup-toolchain.sh wasm64` builds one (below). `pisco build` has no width yet: a
+recipe cannot ask for wasm64, so an image is always wasm32.
+
+## Memory past 4 GiB (MEM0, 2026-12-06)
+
+`fixtures/memory64` is a mingw x86-64 program (`memory64.exe [--stride=N|--dense] [GiB...]`). For each size it
+VirtualAllocs one region and checks it: a word every MiB, each a function of its offset; bytes, 8-byte and
+16-byte (SSE) stores across every 4 GiB offset and every 4 GiB address inside the region; SSE loads, stores and
+arithmetic at the top; `lock xadd`, `lock cmpxchg`, `lock or`, `xchg` and `lock cmpxchg16b` from 4 threads,
+100,000 times each; 4 threads each writing and reading its own quarter; a list of 16,384 nodes spread over the
+region in a random order, followed. Every line it prints but `addr:` is independent of where the region is, so it
+is compared with Wine's (`fixtures/memory64/expected.txt`). `tests/run.sh memory64` runs it.
+
+| size | Wine | Node, wasm64: highest address | resident (whole process) |
+|---|---|---|---|
+| 3.9 GiB | same lines | `0x109aaffff` | 312 MiB |
+| 4 GiB | same lines | `0x11011ffff` | 287 MiB |
+| 4.1 GiB | same lines | `0x11677ffff` | 320 MiB |
+| 5 GiB | same lines | `0x15011ffff` | 308 MiB |
+| 8 GiB | same lines | `0x21011ffff` | 287 MiB |
+| 12 GiB | refused on this machine (`VirtualAlloc`: 8) | `0x31011ffff`, the program's own checks pass | 321 MiB |
+
+Each size runs in a process of its own; every 4 GiB address inside the region is checked too (1 to 3 of them).
+The machine has 8 GB and no swap: Linux's overcommit check refuses Wine a 12 GiB commit at once. A dense run
+(`--dense`: every byte written) of 8 GiB or more needs a bigger machine, and is still to do.
+
+What it took:
+
+- **A C library for wasm64.** The first runtime was freestanding and could be built either way (§3.2 of
+  [journey.md](journey.md): the measurements below); when it was rewritten on wasi-libc with threads (§3.3) the
+  wasm64 option went, as wasi-libc is wasm32 only. The repository's history starts after that (its first commit
+  already builds wasm32 alone). `tools/wasm64/build-sysroot.sh` now builds wasi-libc (wasi-sdk 34's commit) and
+  compiler-rt's builtins (LLVM 23.1.0, wasi-sdk 34's) for `wasm64-wasip1-threads` with wasi-sdk's clang, after
+  `tools/wasm64/port-wasi-libc.py`: WASI's pointers and sizes as `intptr_t` (64 bits in wasm64, unchanged in
+  wasm32), `<wasi/api.h>`'s wasm32 layout asserts kept for wasm32, the thread entry and stack pointer in i64,
+  a pointer-wide `a_cas_p`. About two minutes; `~/tools/wasm64-sysroot-34`.
+- **The hosts.** A host reads the module's memory import: a 64-bit one gets a 64-bit shared memory of the
+  module's maximum (16 GiB, the JS API's cap; `web/memory64.mjs`). Node's WASI and `host` functions take its
+  pointers as BigInts, an iovec as two u64s ([spec/host.md](spec/host.md)).
+- **The runtime.** It compiles for wasm64 as it is: host pointers and guest addresses are both 64 bits there.
+  A region of 1 MiB or more (VirtualAlloc, big stacks) comes straight from `memory.grow`, not from malloc, so
+  it is not written to zero it (`rt/core.c`): before, `rt_valloc` cleared every region, which would have made
+  all of 8 GiB resident. A released region is reused, and zeroed then only where a page is not zero already
+  (reading a page never written costs nothing on Linux). In wasm32, a request of 4 GiB or more now fails; it
+  wrapped to a small block before.
+- **`lock cmpxchg16b`** was lifted only for a machine's image, and as two plain halves: it is now lifted for every
+  app, under one of 64 spin locks chosen by the 16-byte line (`rt/cpu.h` `X16_LOCK`), as wasm has no 16-byte
+  atomic. The fixture's 4 threads count 400,000 exact.
+- **Two bugs that wasm32 hid.** `strcasestr` and `malloc_usable_size` were called undeclared, so as functions
+  returning `int`: in wasm64 the linker found a signature mismatch and made the call a trap (declared in
+  `rt/rt.h`). `fixtures/cxx/eh.cpp` read `e.what()` after its catch block, when the exception is freed; in wasm64
+  the exception dispatcher's next allocation took that block. It now compares inside the catch.
+
+The regression apps built as wasm64 in Node: hello 7/7, threads 9/9, cxx 7/7, dll 7/7.
+
+Times (ms) of the fixture's 1 GiB case, Node: wasm32 2,590 (the region zeroed by `memset`), wasm64 492.
 
 ## Measured (2026-11-24, Node 24 / V8, this VM, `fixtures/bench`, ms, best of 3)
 
@@ -17,6 +75,11 @@ A guest address is an offset in linear memory (`GP(a)` in `rt/cpu.h`). The build
 - wasm64 costs 0–45 % over wasm32 here: 64-bit memories need explicit bounds checks.
 - Growing a wasm64 memory past 5 GiB and touching ~200 MB of it: 157 MB resident. Address space that
   is never touched costs no RAM in V8 on Linux, so an app's large reservations are cheap in wasm64.
+
+Again on 2026-12-06 with the runtime on wasi-libc (`fixtures/bench` built both ways, Node 24.22, best of 5) on a
+machine shared with four other builds (load 6 on 4 cores), so the spread is wide: native, wasm32, wasm64 calls 5,
+97, 72; bytes 211, 339, 301; sort 791, 1,787, 1,501; float 34, 120, 183; memory 243, 374, 374. No width is
+faster across the board here; the quiet numbers above stand until a quiet machine measures again.
 
 ## What decides it for an app
 
