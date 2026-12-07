@@ -56,7 +56,7 @@ Each layer has the annotation `org.pisco.layer.role`, and `org.opencontainers.im
 | `base` | layer | the base's drive ([base.md](base.md)): its folders, files and the placeholders of the DLLs it answers for | by every app FROM the base |
 | `library` | layer | one per library the recipe names: a placeholder for each DLL it answers for | by every app that names it |
 | `app` | layer | the app's files: what the recipe's extract steps and `[files]` placed | never (below) |
-| `shaders` | layer | what the warm-up compiled ([recipe.md](recipe.md#warm-up)), in the app's folder | never (below) |
+| `shaders` | layer | what the warm-up compiled ([recipe.md](recipe.md#warm-up)) and the shaders translated from the app's own files ([recipe.md](recipe.md#shaders)), in `shaders/` in the folder of the app's exe | never (below) |
 | `module` | module | the module a host starts the app in | never (below) |
 | `program` | module | a module of one more program (a Linux app's, a machine's), named in the config | never (below) |
 <!-- /roles -->
