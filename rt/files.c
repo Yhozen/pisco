@@ -9,7 +9,7 @@ int rt_file_read(int fd, void *p, u32 n);
 #define INVALID 0xFFFFFFFFFFFFFFFFull
 #define ATTR_DIR 0x10
 #define ATTR_NORMAL 0x80
-static const u64 FT = 133000000000000000ull; // a fixed time for the app's folder
+static const u64 FT = 133000000000000000ull; // a fixed time for a folder, and a file with none of its own (vfs_time)
 
 void rt_file_closed(Object *o) {
   if (!o->vf) return;
@@ -139,17 +139,18 @@ IMP(kernel32, SetFileInformationByHandle) {
 }
 
 // ---- names ----
-static void attr_data(u64 b, u32 kind, u64 size) {
+static void attr_data(u64 b, u32 kind, u64 size, u64 t) {
+  if (!t) t = FT;
   memset((void *)GP(b), 0, 36); M32(b) = kind == 2 ? ATTR_DIR : ATTR_NORMAL;
-  M64(b + 4) = FT; M64(b + 12) = FT; M64(b + 20) = FT; M32(b + 28) = (u32)(size >> 32); M32(b + 32) = (u32)size;
+  M64(b + 4) = t; M64(b + 12) = t; M64(b + 20) = t; M32(b + 28) = (u32)(size >> 32); M32(b + 32) = (u32)size;
 }
 static u32 attributes(Cpu *c, const char *n) { u64 s; u32 k = vfs_stat(n, &s); if (!k) { SET_LAST_ERROR(2); return 0xFFFFFFFF; } return k == 2 ? ATTR_DIR : ATTR_NORMAL; }
 IMP(kernel32, GetFileAttributesW) { char *n = name_w(ARG(0)); RET(attributes(c, n)); free(n); }
 IMP(kernel32, GetFileAttributesA) { RET(attributes(c, GSTR(ARG(0)))); }
 IMP(kernel32, GetFileAttributesExW) {
-  char *n = name_w(ARG(0)); u64 s = 0; u32 k = vfs_stat(n, &s); free(n);
+  char *n = name_w(ARG(0)); u64 s = 0; u32 k = vfs_stat(n, &s); u64 t = k == 1 ? vfs_time(n) : 0; free(n);
   if (!k) { SET_LAST_ERROR(2); RET(0); return; }
-  attr_data(ARG(2), k, s); RET(1);
+  attr_data(ARG(2), k, s, t); RET(1);
 }
 IMP(kernel32, SetFileAttributesW) { RET(1); }
 static void result(Cpu *c, u32 e) { if (e && e != 183) { SET_LAST_ERROR(e); RET(0); } else if (e == 183) { SET_LAST_ERROR(183); RET(0); } else RET(1); }
@@ -190,7 +191,7 @@ IMP(kernel32, GetDiskFreeSpaceW) {
 IMP(kernel32, GetVolumeInformationW) { if (ARG(4)) M32(ARG(4)) = 0x5345524Bu; if (ARG(5)) M32(ARG(5)) = 255; if (ARG(6)) M32(ARG(6)) = 0x3; RET(1); }
 
 // ---- directory listings: FindFirstFile / FindNextFile ----
-typedef struct { char name[260]; int dir; u64 size; } Entry;
+typedef struct { char name[260]; int dir; u64 size, time; } Entry;   // time: a FILETIME, 0 none
 typedef struct { Entry *e; int n, cap, at; char pattern[260]; } Find;
 static int wild(const char *p, const char *s) {
   if (!*p) return !*s;
@@ -202,11 +203,12 @@ static void collect(void *ctx, const char *name, int dir, u64 size) {
   Find *f = ctx;
   if (!wild(f->pattern, name)) return;
   if (f->n == f->cap) { f->cap = f->cap ? f->cap * 2 : 32; f->e = realloc(f->e, sizeof(Entry) * (size_t)f->cap); }
-  snprintf(f->e[f->n].name, 260, "%s", name); f->e[f->n].dir = dir; f->e[f->n].size = size; f->n++;
+  snprintf(f->e[f->n].name, 260, "%s", name); f->e[f->n].dir = dir; f->e[f->n].size = size; f->e[f->n].time = 0; f->n++;
 }
 static void fill(u64 b, const Entry *e) {
   memset((void *)GP(b), 0, 592);
-  M32(b) = e->dir ? ATTR_DIR : ATTR_NORMAL; M64(b + 4) = FT; M64(b + 12) = FT; M64(b + 20) = FT;
+  u64 t = e->time ? e->time : FT;
+  M32(b) = e->dir ? ATTR_DIR : ATTR_NORMAL; M64(b + 4) = t; M64(b + 12) = t; M64(b + 20) = t;
   M32(b + 28) = (u32)(e->size >> 32); M32(b + 32) = (u32)e->size;
   for (int i = 0; e->name[i] && i < 259; i++) M16(b + 44 + 2ull * (u64)i) = (u8)e->name[i];
 }
@@ -222,6 +224,8 @@ static u64 find_first(Cpu *c, const char *spec, u64 out) {
   }
   vfs_list(dir[0] ? dir : ".", collect, f);
   if (!f->n) { free(f->e); free(f); SET_LAST_ERROR(2); return INVALID; }
+  // each file's own time (ezEngine's shader cache compares its sources' times with those it was built with)
+  for (int i = 0; i < f->n; i++) if (!f->e[i].dir) { char full[1400]; snprintf(full, sizeof full, "%s%s", dir, f->e[i].name); f->e[i].time = vfs_time(full); }
   fill(out, &f->e[0]); f->at = 1;
   Object *o = rt_object_new(OBJ_FILE); o->fd = -2; o->vf = 0; o->view = (u64)(uptr)f;
   return rt_handle_new(o);
@@ -236,7 +240,8 @@ IMP(kernel32, FindNextFileW) {
 // the ANSI forms: WIN32_FIND_DATAA has the same head, then the name as bytes at +44
 static void fill_a(u64 b, const Entry *e) {
   memset((void *)GP(b), 0, 320);
-  M32(b) = e->dir ? ATTR_DIR : ATTR_NORMAL; M64(b + 4) = FT; M64(b + 12) = FT; M64(b + 20) = FT;
+  u64 t = e->time ? e->time : FT;
+  M32(b) = e->dir ? ATTR_DIR : ATTR_NORMAL; M64(b + 4) = t; M64(b + 12) = t; M64(b + 20) = t;
   M32(b + 28) = (u32)(e->size >> 32); M32(b + 32) = (u32)e->size;
   strncpy(GSTR(b + 44), e->name, 259);
 }

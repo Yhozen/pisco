@@ -7,7 +7,7 @@
 // with both. With --shots, a frame the page sends under a name (POST /capture/shot: a session's checkpoint)
 // is saved as <dir>/<name>.png.
 // An extra dir that is an app image (web/image.mjs) is served as it is (index.json, blobs/...), and its C: drive, the
-// file layers stacked, below /files/<n>/c/ (with ?stat and ?list as for a folder).
+// file layers stacked, below /files/<n>/c/ (with ?stat, ?mtime and ?list as for a folder).
 // A plain file is sent with its type, answers a Range, and is compressed (br or gzip, as the browser asks) when that
 // makes it smaller; a folder's index.html is sent for the folder. Files named by their hash (below blobs/sha256/ or
 // files/sha256/: an image exported by tools/web-export.mjs) are said never to change; the rest are checked each time.
@@ -141,6 +141,7 @@ http.createServer(async (req, res) => {
   if (image) {
     const d = image.drive, name = p.slice(3), query = new URL(req.url, 'http://x').search;
     if (query === '?stat') { const s = d.stat(name); res.writeHead(s === -1 ? 404 : 200, head).end(s === -1 ? '' : String(s)); return; }
+    if (query === '?mtime') { const t = d.mtime(name); res.writeHead(t === -1 ? 404 : 200, head).end(t === -1 ? '' : String(t)); return; }
     if (query === '?list') { const l = d.list(name); res.writeHead(l === null ? 404 : 200, head).end(l ?? ''); return; }
     if (query === '?link') { const t = d.link(name); res.writeHead(t === null ? 404 : 200, head).end(t ?? ''); return; }
     if (query === '?exec') { res.writeHead(200, head).end(String(d.exec(name))); return; }
@@ -160,6 +161,7 @@ http.createServer(async (req, res) => {
   if (!file.startsWith(path.resolve(base))) { res.writeHead(403).end(); return; }
   const query = new URL(req.url, 'http://x').search;
   if (query === '?stat') { fs.stat(file, (err, st) => { if (err) res.writeHead(404, head).end(); else res.writeHead(200, head).end(String(st.isDirectory() ? -2 : st.size)); }); return; }
+  if (query === '?mtime') { fs.stat(file, (err, st) => { if (err) res.writeHead(404, head).end(); else res.writeHead(200, head).end(String(st.isDirectory() ? 0 : Math.max(0, Math.floor(st.mtimeMs / 1000)))); }); return; }
   if (query === '?link') { fs.readlink(file, (err, t) => { if (err) res.writeHead(404, head).end(); else res.writeHead(200, head).end(t); }); return; }
   if (query === '?exec') { fs.stat(file, (err, st) => res.writeHead(200, head).end(err || st.isDirectory() ? '-1' : st.mode & 0o100 ? '1' : '0')); return; }
   if (query === '?list') { fs.readdir(file, { withFileTypes: true }, (err, es) => { if (err) res.writeHead(404, head).end(); else res.writeHead(200, head).end(es.map((e) => e.name + (e.isDirectory() ? '/' : '') + '\n').join('')); }); return; }
