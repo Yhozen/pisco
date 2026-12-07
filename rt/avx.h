@@ -142,3 +142,6 @@ static inline u64 v_pdep(u64 src, u64 mask) { u64 r = 0; for (u64 b = 1; mask; b
 static inline u64 v_pext(u64 src, u64 mask) { u64 r = 0; for (u64 b = 1; mask; b <<= 1) { if (src & mask & -mask) r |= b; mask &= mask - 1; } return r; }
 static inline V v_fmapd(V a, V b, V c, int neg_prod, int neg_c) { V r; r.pd = (neg_prod ? -(a.pd * b.pd) : a.pd * b.pd) + (neg_c ? -c.pd : c.pd); return r; }
 static inline double v_fma1d(double a, double b, double c, int neg_prod, int neg_c) { double p = a * b; return (neg_prod ? -p : p) + (neg_c ? -c : c); }
+// vfmaddsub / vfmsubadd: c subtracted in the even elements and added in the odd ones (fmaddsub, sub_odd 0), or the other way
+static inline V v_fmaddsub(V a, V b, V c, int sub_odd) { V s = v_fma(a, b, c, 0, 1), d = v_fma(a, b, c, 0, 0), r; for (int i = 0; i < 4; i++) r.d[i] = (i & 1) == sub_odd ? s.d[i] : d.d[i]; return r; }
+static inline V v_fmaddsubpd(V a, V b, V c, int sub_odd) { V s = v_fmapd(a, b, c, 0, 1), d = v_fmapd(a, b, c, 0, 0), r; for (int i = 0; i < 2; i++) r.q[i] = (i & 1) == sub_odd ? s.q[i] : d.q[i]; return r; }

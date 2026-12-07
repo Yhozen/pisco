@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // DXGI for Windows desktop apps: the factory, and swap chains whose back buffers are textures of the D3D12 front
-// end (rt/gdk/d3d12.c).
+// end (rt/gdk/d3d12.c), or of the Direct3D 11 one (d3d11.c) for a swap chain made for a D3D11 device.
 #include "input.h"
 #include "../gdk/d3d12.h"
 #include "../gdk/dxgi.h"
@@ -36,6 +36,26 @@ IMP(dxgi, Factory_MakeWindowAssociation) { RET(S_OK); }
 IMP(dxgi, Factory_IsCurrent) { RET(1); }
 IMP(dxgi, Factory_GetCreationFlags) { RET(0); }
 IMP(dxgi, Factory_CheckFeatureSupport) { if (ARG(2)) memset((void *)GP(ARG(2)), 0, (size_t)(u32)ARG(3)); RET(S_OK); } // no tearing
+// Direct3D 11 (d3d11.c): its device, a back buffer, a texture's id, and the context's words sent before a present
+int rt_d3d11_is_device(u64 p);
+u64 rt_d3d11_backbuffer(u32 w, u32 h, u32 format);
+u32 rt_d3d11_id(u64 p);
+u32 rt_d3d11_give(u64 p, u64 riid, u64 ppv);
+void rt_d3d11_release(u64 p);
+void rt_d3d11_present(void);
+void rt_window_size(u64 hwnd, u32 *w, u32 *h); // rt/gdk/window.c
+u64 rt_dxgi_swapchain_d3d11(u64 device, u64 desc);
+// (device, DXGI_SWAP_CHAIN_DESC*, &swap chain): a D3D11 device, or a D3D12 queue (the description made a DESC1)
+IMP(dxgi, Factory_CreateSwapChain) {
+  u64 dev = ARG(1), d = ARG(2);
+  if (!dev || !d || !ARG(3)) { RET(E_INVALIDARG); return; }
+  if (rt_d3d11_is_device(dev)) { M64(ARG(3)) = rt_dxgi_swapchain_d3d11(dev, d); RET(S_OK); return; }
+  u32 w = M32(d), h = M32(d + 4); if (!w || !h) rt_window_size(M64(d + 48), &w, &h);
+  u32 *d1 = calloc(1, 48); d1[0] = w; d1[1] = h; d1[2] = M32(d + 16); d1[4] = M32(d + 28); d1[5] = M32(d + 32); d1[6] = M32(d + 36); d1[7] = M32(d + 40); d1[9] = M32(d + 60); d1[11] = M32(d + 64);
+  M64(ARG(3)) = rt_dxgi_swapchain(dev, (uptr)d1, w, h); free(d1); RET(S_OK);
+}
+// IDXGIAdapter::GetParent: the factory (Direct3D 11 apps reach it from their device)
+IMP(dxgi, Adapter_GetParent) { u64 out = ARG(2); if (!out) { RET(E_POINTER); return; } make_factory(c, out); }
 IMP(dxgi, Factory_CreateSwapChainForHwnd) { // (device: the queue, window, desc1, fullscreen desc, output, &swap chain)
   if (!ARG(3) || !ARG(6)) { RET(E_INVALIDARG); return; }
   M64(ARG(6)) = rt_dxgi_swapchain(ARG(1), ARG(3), 1920, 1080); RET(S_OK);
@@ -43,10 +63,12 @@ IMP(dxgi, Factory_CreateSwapChainForHwnd) { // (device: the queue, window, desc1
 
 // ---- DXGI swap chains (PC apps): back buffers are textures of the queue's device; Present presents the
 // current one through the same path as PresentX, then the next buffer is current ----
-typedef struct { u64 vtbl; u32 magic; s32 refs; u32 count, index, w, h, format, flags, console; u64 frames; u64 buffers[16]; } SwapChain;
+typedef struct { u64 vtbl; u32 magic; s32 refs; u32 count, index, w, h, format, flags, console; u64 frames; u64 buffers[16]; u64 d3d11; } SwapChain; // d3d11: its device
 #define SMAGIC 0x53574150u
 static SwapChain *swapchain(u64 p) { SwapChain *s = (SwapChain *)GP(p); return p && s->magic == SMAGIC ? s : 0; }
 static void make_buffers(SwapChain *s) {
+  // Direct3D 11: buffer 0 is always the one drawn into, whatever the count (the runtime turns them round)
+  if (s->d3d11) { s->buffers[0] = rt_d3d11_backbuffer(s->w, s->h, s->format); s->index = 0; return; }
   for (u32 i = 0; i < s->count && i < 16; i++) {
     u8 desc[56] = {0}; u32 dim = 3, fmt = s->format, flags = 1; u64 w = s->w; u16 one = 1;
     memcpy(desc, &dim, 4); memcpy(desc + 16, &w, 8); memcpy(desc + 24, &s->h, 4); memcpy(desc + 28, &one, 2); memcpy(desc + 30, &one, 2);
@@ -72,11 +94,27 @@ u64 rt_dxgi_swapchain(u64 queue, u64 d, u32 win_w, u32 win_h) {
   rt_log("dxgi: swap chain %ux%u format %u, %u buffers", s->w, s->h, s->format, s->count);
   return (uptr)s;
 }
+// (D3D11 device, DXGI_SWAP_CHAIN_DESC*): D3D11CreateDeviceAndSwapChain's and the factory's CreateSwapChain
+u64 rt_dxgi_swapchain_d3d11(u64 device, u64 d) {
+  static const char *const names[] = {"QueryInterface", "AddRef", "Release", "SetPrivateData", "SetPrivateDataInterface", "GetPrivateData", "GetParent", "GetDevice",
+    "Present", "GetBuffer", "SetFullscreenState", "GetFullscreenState", "GetDesc", "ResizeBuffers", "ResizeTarget", "GetContainingOutput", "GetFrameStatistics", "GetLastPresentCount",
+    "GetDesc1", "GetFullscreenDesc", "GetHwnd", "GetCoreWindow", "Present1", "IsTemporaryMonoSupported", "GetRestrictToOutput", "SetBackgroundColor", "GetBackgroundColor", "SetRotation", "GetRotation",
+    "SetSourceSize", "GetSourceSize", "SetMaximumFrameLatency", "GetMaximumFrameLatency", "GetFrameLatencyWaitableObject", "SetMatrixTransform", "GetMatrixTransform",
+    "GetCurrentBackBufferIndex", "CheckColorSpaceSupport", "SetColorSpace1", "ResizeBuffers1", "SetHDRMetaData"};
+  static u64 vt; if (!vt) vt = rt_com_vtable("dxgi", "SwapChain_", names, sizeof names / sizeof *names);
+  SwapChain *s = calloc(1, sizeof *s); s->vtbl = vt; s->magic = SMAGIC; s->refs = 1; s->d3d11 = device;
+  s->w = M32(d); s->h = M32(d + 4); s->format = M32(d + 16); s->count = M32(d + 40); s->flags = M32(d + 64);
+  if (!s->w || !s->h) rt_window_size(M64(d + 48), &s->w, &s->h);
+  if (!s->count) s->count = 1; if (s->count > 16) s->count = 16;
+  make_buffers(s);
+  rt_log("dxgi: swap chain %ux%u format %u, %u buffers, for Direct3D 11", s->w, s->h, s->format, s->count);
+  return (uptr)s;
+}
 #define SC SwapChain *self = swapchain(ARG(0)); if (!self) { RET(E_INVALIDARG); return; }
 IMP(dxgi, SwapChain_QueryInterface) { SC; self->refs++; M64(ARG(2)) = ARG(0); RET(S_OK); } // IDXGISwapChain1..4, IDXGIObject, IUnknown
 IMP(dxgi, SwapChain_AddRef) { SC; RET(++self->refs); }
 IMP(dxgi, SwapChain_Release) { SC; RET(self->refs > 1 ? --self->refs : 0); }
-IMP(dxgi, SwapChain_GetBuffer) { SC; u32 i = (u32)ARG(1); if (i >= self->count) { RET(E_INVALIDARG); return; } Obj *b = d3d12_obj(self->buffers[i]); b->refs++; RET(d3d12_give(b, ARG(2), ARG(3))); }
+IMP(dxgi, SwapChain_GetBuffer) { SC; u32 i = (u32)ARG(1); if (self->d3d11) { RET(rt_d3d11_give(self->buffers[0], ARG(2), ARG(3))); return; } if (i >= self->count) { RET(E_INVALIDARG); return; } Obj *b = d3d12_obj(self->buffers[i]); b->refs++; RET(d3d12_give(b, ARG(2), ARG(3))); }
 // (sync interval, flags): with an interval, the present waits for the next 60 Hz vertical blank (SW_PACE=off: none).
 // SW_EXIT_FRAMES=N ends the process after N presents (pisco build's shader step: the run only lists the shaders)
 void rt_exit_process(u32 code);
@@ -85,14 +123,15 @@ void rt_call_stats_print(const char *title, const char *dlls); // process.c (SW_
 // last one (SW_CALL_STATS=1), and the frame just presented marked for the host to save
 void rt_session_shot(const char *name, u32 frame) {
   char title[96]; snprintf(title, sizeof title, "checkpoint %s frame %u", name, frame); rt_log("%s", title);
-  snprintf(title, sizeof title, "calls before checkpoint %s", name); rt_call_stats_print(title, "d3d12.dll,dxgi.dll,d3dcompiler_47.dll");
+  snprintf(title, sizeof title, "calls before checkpoint %s", name); rt_call_stats_print(title, "d3d11.dll,d3d12.dll,dxgi.dll,d3dcompiler_47.dll");
   if (!rt_gpu_ring) return;
   char text[64]; int n = snprintf(text, sizeof text, "shot %s", name);
   u8 *p = rt_gpu_rec_begin(GPU_R_MARK, (u32)n); memcpy(p, text, (size_t)n); rt_gpu_rec_end();
 }
 IMP(dxgi, SwapChain_Present) {
   SC; u32 interval = (u32)ARG(1);
-  rt_gpu_present(d3d12_id_of(self->buffers[self->index]), ++self->frames, interval); self->index = (self->index + 1) % self->count;
+  if (self->d3d11) { rt_d3d11_present(); rt_gpu_present(rt_d3d11_id(self->buffers[0]), ++self->frames, interval); }
+  else { rt_gpu_present(d3d12_id_of(self->buffers[self->index]), ++self->frames, interval); self->index = (self->index + 1) % self->count; }
   static s64 exit_after = -1; if (exit_after < 0) { const char *e = getenv("SW_EXIT_FRAMES"); exit_after = e ? atoll(e) : 0; }
   if (exit_after && self->frames >= (u64)exit_after) { rt_log("exit after %llu frames (SW_EXIT_FRAMES)", (unsigned long long)self->frames); rt_exit_process(0); }
   // a desktop app's session plays on (rt/input.c); on a virtual clock (SW_CLOCK) a frame is its time, nothing waits
@@ -111,6 +150,7 @@ IMP(dxgi, SwapChain_Present1) { imp_dxgi_SwapChain_Present(c); }
 IMP(dxgi, SwapChain_GetCurrentBackBufferIndex) { SC; RET(self->index); }
 IMP(dxgi, SwapChain_ResizeBuffers) { // (count, width, height, format, flags): 0 keeps the current value
   SC; if (ARG(1)) self->count = (u32)ARG(1) > 16 ? 16 : (u32)ARG(1); if (ARG(2)) self->w = (u32)ARG(2); if (ARG(3)) self->h = (u32)ARG(3); if ((u32)ARG(4)) self->format = (u32)ARG(4);
+  if (self->d3d11) { rt_d3d11_release(self->buffers[0]); make_buffers(self); RET(S_OK); return; }
   for (u32 i = 0; i < 16; i++) if (self->buffers[i]) { Obj *b = d3d12_obj(self->buffers[i]); if (b && --b->refs <= 0) { u32 id = b->id; rec_words(GPU_R_DESTROY, &id, 1); } self->buffers[i] = 0; }
   make_buffers(self); RET(S_OK);
 }
@@ -133,4 +173,4 @@ IMP(dxgi, SwapChain_GetMaximumFrameLatency) { if (ARG(1)) M32(ARG(1)) = 2; RET(S
 IMP(dxgi, SwapChain_SetPrivateData) { RET(S_OK); }
 IMP(dxgi, SwapChain_SetBackgroundColor) { RET(S_OK); }
 IMP(dxgi, SwapChain_SetRotation) { RET(S_OK); }
-IMP(dxgi, SwapChain_GetDevice) { SC; Device *d = d3d12_device(self->console); d->o.refs++; RET(d3d12_give(&d->o, ARG(1), ARG(2))); }
+IMP(dxgi, SwapChain_GetDevice) { SC; if (self->d3d11) { RET(rt_d3d11_give(self->d3d11, ARG(1), ARG(2))); return; } Device *d = d3d12_device(self->console); d->o.refs++; RET(d3d12_give(&d->o, ARG(1), ARG(2))); }

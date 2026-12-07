@@ -46,7 +46,8 @@ export const blobPath = (digest) => `blobs/sha256/${digest.replace(/^sha256:/, '
 // app's bundle '/assets/index.android.bundle' -> 'assets/index.android.bundle', 'assets'), its arguments,
 // and the runtime's settings the image makes: SW_REGISTRY, the registry values rt/windows-x86/advapi32.c reads
 // ("<key>\t<name>\tdword|sz\t<value>" a line); for a Linux app SW_EXE, its path from the root, which tells the
-// runtime that its root is the image's drive (rt/linux-x64/fs.c); for a machine's app (rt/microvm-x64) SW_INITRD and
+// runtime that its root is the image's drive (rt/linux-x64/fs.c); for a Windows app SW_EXE, its exe's path on C:
+// (`run.exe`), the folder the title's folder is also reached by and its modules' paths (rt/vfs.c); for a machine's app (rt/microvm-x64) SW_INITRD and
 // SW_CMDLINE and SW_MEMORY, its kernel's initramfs, its command line and its RAM (MiB)
 export function settings(config) {
   const linux = config.os === 'linux' || config.os === 'microvm';
@@ -56,6 +57,7 @@ export function settings(config) {
   const reg = (config.registry || []).map((v) => `${v.key}\t${v.name}\t${v.type}\t${v.value}`);
   if (reg.length) env.SW_REGISTRY = reg.join('\n');
   if (config.os === 'linux') env.SW_EXE = `/${exe}`;
+  if (config.os === 'windows' && /^[cC]:\\/.test(config.run.exe)) env.SW_EXE = config.run.exe;
   if (config.os === 'microvm') {
     if (config.run.initrd) env.SW_INITRD = config.run.initrd.split('/').filter(Boolean).join('/');
     if (config.run.cmdline) env.SW_CMDLINE = config.run.cmdline;
