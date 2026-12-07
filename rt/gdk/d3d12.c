@@ -675,7 +675,7 @@ IMP(d3d12, CommandList_CopyTextureRegion) { // (dst location, x, y, z, src locat
   if (box) { p[23] = 1; for (int i = 0; i < 6; i++) p[24 + i] = M32(box + 4 * i); }
 }
 IMP(d3d12, CommandList_CopyResource) { LIST; u32 *p = d3d12_emit(self, GPU_L_COPY_RESOURCE, 2); p[0] = d3d12_id_of(ARG(1)); p[1] = d3d12_id_of(ARG(2)); }
-IMP(d3d12, CommandList_ResolveSubresource) { LIST; u32 *p = d3d12_emit(self, GPU_L_COPY_RESOURCE, 2); p[0] = d3d12_id_of(ARG(1)); p[1] = d3d12_id_of(ARG(3)); }
+IMP(d3d12, CommandList_ResolveSubresource) { LIST; u32 *p = d3d12_emit(self, GPU_L_RESOLVE, 5); p[0] = d3d12_id_of(ARG(1)); p[1] = (u32)ARG(2); p[2] = d3d12_id_of(ARG(3)); p[3] = (u32)ARG(4); p[4] = (u32)ARG(5); } // (dst, sub, src, sub, format)
 IMP(d3d12, CommandList_IASetPrimitiveTopology) { LIST; d3d12_emit(self, GPU_L_TOPOLOGY, 1)[0] = (u32)ARG(1); }
 IMP(d3d12, CommandList_RSSetViewports) { LIST; u32 n = (u32)ARG(1); u32 *p = d3d12_emit(self, GPU_L_VIEWPORTS, 1 + 6 * n); p[0] = n; memcpy(p + 1, (void *)GP(ARG(2)), 24ull * n); }
 IMP(d3d12, CommandList_RSSetScissorRects) { LIST; u32 n = (u32)ARG(1); u32 *p = d3d12_emit(self, GPU_L_SCISSORS, 1 + 4 * n); p[0] = n; memcpy(p + 1, (void *)GP(ARG(2)), 16ull * n); }
