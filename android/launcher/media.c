@@ -269,6 +269,7 @@ static void h_adecQueue(JNIEnv* e, jclass c, jint id, jobject buf, jint off, jin
 static jint h_adecPcm(JNIEnv* e, jclass c, jint id, jobject buf, jint cap) {
   (void)c; void* p = (*e)->GetDirectBufferAddress(e, buf); return p ? pisco_host_adec_pcm(id, p, cap) : 0;
 }
+static jint h_videoCodecs(JNIEnv* e, jclass c) { (void)e; (void)c; return pisco_host_video_codecs(); }
 static void h_adecFlush(JNIEnv* e, jclass c, jint id) { (void)e; (void)c; pisco_host_adec_flush(id); }
 static void h_adecClose(JNIEnv* e, jclass c, jint id) { (void)e; (void)c; pisco_host_adec_close(id); }
 
@@ -278,6 +279,7 @@ static const JNINativeMethod video_methods[] = {
     {"videoFrame", "(IJLjava/nio/ByteBuffer;)Z", (void*)h_videoFrame},
     {"videoFlush", "(I)V", (void*)h_videoFlush},
     {"videoClose", "(I)V", (void*)h_videoClose},
+    {"videoCodecs", "()I", (void*)h_videoCodecs},
     {"adecOpen", "(IILjava/nio/ByteBuffer;I)I", (void*)h_adecOpen},
     {"adecQueue", "(ILjava/nio/ByteBuffer;IIJ)V", (void*)h_adecQueue},
     {"adecPcm", "(ILjava/nio/ByteBuffer;I)I", (void*)h_adecPcm},

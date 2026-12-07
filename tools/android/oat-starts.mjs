@@ -4,7 +4,7 @@
 // oatdump's listing of it (`oatdump --oat-file=F`, run in the image's root: tools/android/oat-starts.sh). A catch
 // block is entered from the runtime when an exception is caught, at a native pc inside its method: oatdump prints
 // it among the method's stack maps (`StackMap[i] (native_pc=0x..., ..., Catch)`, with the disassembly only).
-// The starts go into CACHE/code-<hash>.offsets, the file web/lift.mjs keeps the function starts a run found in, by
+// Each catch block with its method's start goes into CACHE/code-<hash>.catches. The starts go into CACHE/code-<hash>.offsets, the file web/lift.mjs keeps the function starts a run found in, by
 // the hash of the image's executable segments. Without them, each method met that no lift held made the whole oat
 // lifted again (boot.oat 701 times in one run); with them, one lift of each oat holds all its methods.
 // An oat file's code offsets count from its symbol oatdata, which is at the image's offset 0x1000 in every oat file
@@ -41,14 +41,14 @@ for (const pair of pairs) {
   const [oat, dump] = pair.split('=');
   const image = fs.readFileSync(oat), oatdata = symbol(image, 'oatdata');
   if (oatdata === null) { console.error(`${oat}: no symbol oatdata, not an oat file`); process.exit(1); }
-  const starts = new Set(); let catches = 0, header = false;
+  const starts = new Set(), of = []; let catches = 0, header = false, method = 0;
   // each method's code, its catch blocks, and (boot.oat) the trampolines its header names: JNI lookup, generic
   // JNI, resolution, ... (the offset on the line after the name). The listing is hundreds of MB: read by lines.
   for await (const line of readline.createInterface({ input: fs.createReadStream(dump), crlfDelay: Infinity })) {
     let m, o = 0;
     if (header && (m = line.match(/^0x([0-9a-f]+)$/))) o = parseInt(m[1], 16);
-    else if ((m = line.match(/CODE: \(code_offset=0x([0-9a-f]+) size=\d+/))) o = parseInt(m[1], 16);
-    else if ((m = line.match(/StackMap\[\d+\] \(native_pc=0x([0-9a-f]+),.*, Catch\)/))) { o = parseInt(m[1], 16); catches++; }
+    else if ((m = line.match(/CODE: \(code_offset=0x([0-9a-f]+) size=\d+/))) { o = parseInt(m[1], 16); method = o; }
+    else if ((m = line.match(/StackMap\[\d+\] \(native_pc=0x([0-9a-f]+),.*, Catch\)/))) { o = parseInt(m[1], 16); catches++; if (method) of.push(`${(oatdata + method).toString(16)} ${(oatdata + o).toString(16)}`); }
     header = /(TRAMPOLINE|BRIDGE) OFFSET:$/.test(line);
     if (o) starts.add((oatdata + o).toString(16));
   }
@@ -56,5 +56,7 @@ for (const pair of pairs) {
   const had = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
   const all = new Set([...had, ...starts]);
   if (starts.size) fs.writeFileSync(file, [...all].join('\n') + '\n');
+  // each catch block with its method's start (tools/android/page-lift.mjs lifts a method's catch blocks with it)
+  if (of.length) fs.writeFileSync(file.replace(/\.offsets$/, '.catches'), of.join('\n') + '\n');
   console.log(`${path.basename(oat)}: ${starts.size} starts (${catches} catch blocks); ${path.basename(file)} had ${had.length}, now ${all.size}`);
 }

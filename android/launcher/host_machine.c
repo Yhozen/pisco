@@ -69,6 +69,7 @@ int32_t pisco_host_adec_pcm(int32_t id, void* dst, int32_t cap) {
 }
 void pisco_host_adec_flush(int32_t id) { call(14, (uint64_t)id, 0, 0, 0); }
 void pisco_host_adec_close(int32_t id) { call(15, (uint64_t)id, 0, 0, 0); }
+int32_t pisco_host_video_codecs(void) { return (int32_t)call(17, 0, 0, 0, 0); }
 void pisco_host_sound(const void* pcm, int32_t bytes, int32_t rate, int32_t channels, int32_t encoding) {
   call(16, (uint64_t)(uintptr_t)pcm, (uint64_t)bytes, (uint64_t)(uint32_t)rate | (uint64_t)(uint32_t)channels << 32 | (uint64_t)(uint32_t)encoding << 40, 0);
 }
