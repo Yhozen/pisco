@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # base/windows-x64:1, what a 64-bit Windows desktop title is built FROM (docs/images.md): the core runtime, the
 # libraries it shares with the Xbox Series runtime (rt/gdk/: D3D12, DXGI, XAudio2, XGameRuntime, GameInput, the title's window) and
-# its own (rt/windows-x64/: DXGI's factory and swap chains, the PC GDK's objects, WIC, WASAPI).
+# its own (rt/windows-x64/: Direct3D 11, DXGI's factory and swap chains, the PC GDK's objects, WIC, WASAPI, XInput, D3DReflect,
+# the desktop).
 name = "base/windows-x64"
 version = 1
 platform = "windows-x64"
@@ -9,7 +10,7 @@ stability = "stable"
 architecture = "amd64"   # as OCI names it: x86-64
 os = "windows"
 # the DLLs this base answers for without a library (docs/spec/base.md): tests/run.sh layout checks the list
-provides = ["advapi32.dll", "avrt.dll", "d3d11.dll", "d3d12.dll", "d3d12_xs.dll", "d3dcompiler_47.dll", "dbghelp.dll", "dwmapi.dll", "dxgi.dll", "gameinput.dll", "gdi32.dll", "kernel32.dll", "mfplat.dll", "mmdevapi.dll", "msvcrt.dll", "ntdll.dll", "ole32.dll", "oleaut32.dll", "shell32.dll", "ucrtbase.dll", "user32.dll", "windowscodecs.dll", "winmm.dll", "ws2_32.dll", "xaudio2_9.dll", "xgameruntime.dll"]
+provides = ["advapi32.dll", "avrt.dll", "d3d11.dll", "d3d12.dll", "d3d12_xs.dll", "d3dcompiler_47.dll", "dbghelp.dll", "dwmapi.dll", "dxgi.dll", "gameinput.dll", "gdi32.dll", "kernel32.dll", "mfplat.dll", "mmdevapi.dll", "msvcrt.dll", "ntdll.dll", "ole32.dll", "oleaut32.dll", "shell32.dll", "shlwapi.dll", "ucrtbase.dll", "user32.dll", "windowscodecs.dll", "winmm.dll", "ws2_32.dll", "xaudio2_9.dll", "xgameruntime.dll", "xinput9_1_0.dll"]
 
 [cpu]
 # what a recipe without [cpu] gets: every feature the lifter supports

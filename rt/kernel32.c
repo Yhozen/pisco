@@ -43,6 +43,13 @@ IMP(kernel32, SetThreadPriority) { RET(1); }
 IMP(kernel32, SetThreadGroupAffinity) { if (ARG(2)) memset((void *)GP(ARG(2)), 0, 16); RET(1); }
 IMP(kernel32, GetProcessAffinityMask) { u64 m = (1ull << sysconf(_SC_NPROCESSORS_ONLN)) - 1; if (ARG(1)) MP(ARG(1)) = m; if (ARG(2)) MP(ARG(2)) = m; RET(1); }
 IMP(kernel32, SetProcessAffinityMask) { RET(1); }
+// (thread, mask): the mask before, which is the process's (threads run where the host puts them); a mask with no
+// processor of the process's is ERROR_INVALID_PARAMETER
+IMP(kernel32, SetThreadAffinityMask) {
+  u64 m = (1ull << sysconf(_SC_NPROCESSORS_ONLN)) - 1;
+  if (!(ARG(1) & m)) { SET_LAST_ERROR(87); RET(0); return; }
+  RET(m);
+}
 IMP(kernel32, GetProcessGroupAffinity) { u64 n = ARG(1); if (n && M16(n) >= 1) { M16(n) = 1; if (ARG(2)) M16(ARG(2)) = 0; RET(1); } else { if (n) M16(n) = 1; SET_LAST_ERROR(122); RET(0); } }
 IMP(kernel32, GetActiveProcessorCount) { RET(sysconf(_SC_NPROCESSORS_ONLN)); }
 IMP(kernel32, GetActiveProcessorGroupCount) { RET(1); }
@@ -482,6 +489,7 @@ IMP(kernel32, GetSystemTime) { put_systemtime(filetime_now(), ARG(0)); }
 IMP(kernel32, GetLocalTime) { put_systemtime(filetime_now(), ARG(0)); }
 IMP(kernel32, FileTimeToLocalFileTime) { M64(ARG(1)) = M64(ARG(0)); RET(1); }
 IMP(kernel32, GetTimeZoneInformation) { memset((void *)GP(ARG(0)), 0, 172); RET(0); }   // TIME_ZONE_ID_UNKNOWN: no daylight saving
+IMP(kernel32, SystemTimeToTzSpecificLocalTime) { memcpy((void *)GP(ARG(2)), (void *)GP(ARG(1)), 16); RET(1); }   // (zone, UTC, &local): the same SYSTEMTIME
 IMP(kernel32, FileTimeToSystemTime) {
   u64 ft = M64(ARG(0)), out = ARG(1);
   time_t s = (time_t)((ft - 116444736000000000ull) / 10000000); struct tm tm; gmtime_r(&s, &tm);
