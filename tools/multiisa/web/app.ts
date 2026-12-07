@@ -280,6 +280,14 @@ async function refs() {
 			tb.appendChild(tr);
 		}
 		document.getElementById("refnote")!.textContent = r.note ?? "";
+		const db = document.querySelector("#doomref tbody")!;
+		for (const e of r.doom?.rows ?? []) {
+			const tr = document.createElement("tr");
+			const cls = /aot/.test(e.label) ? "aot" : /^riscv64/.test(e.label) ? "riscv64" : /^aarch64/.test(e.label) ? "aarch64" : "x86_64";
+			tr.innerHTML = `<td class="${cls}" title="${e.how}">${e.label}</td><td>${e.fps}</td>`;
+			db.appendChild(tr);
+		}
+		document.getElementById("doomnote")!.textContent = r.doom?.note ?? "";
 	} catch {}
 }
 

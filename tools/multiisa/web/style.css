@@ -20,7 +20,7 @@ h2 { font-size:14px; margin:12px 0 6px; display:flex; gap:8px; align-items:cente
 .tag { font-size:11px; font-weight:normal; background:#21262d; border:1px solid #30363d; border-radius:10px; padding:1px 8px; color:var(--dim); }
 table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
 td, th { padding:3px 4px; border-bottom:1px solid #21262d; text-align:left; font-size:13px; }
-td.v, th.v, #benchtab td:nth-child(n+3), #ref td:nth-child(n+2), #doomtab td:nth-child(2) { text-align:right; }
+td.v, th.v, #benchtab td:nth-child(n+3), #ref td:nth-child(n+2), #doomtab td:nth-child(2), #doomref td:nth-child(2) { text-align:right; }
 tr.big td { font-size:15px; font-weight:600; color:var(--acc); }
 .buttons { display:flex; gap:6px; margin:10px 0 4px; flex-wrap:wrap; }
 button { background:#238636; color:#fff; border:0; border-radius:6px; padding:6px 10px; font-size:13px; cursor:pointer; }
