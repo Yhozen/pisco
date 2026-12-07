@@ -19,7 +19,9 @@ GUEST=${GUEST:?} UNKERNEL=${UNKERNEL:?} OUT=${OUT:?}
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 mkdir -p "$root/usr/bin" "$root/usr/share/misc"
-for a in x86_64 aarch64 riscv64; do
+# (i386 when the guest folder has it: kwemu's x86 front end in 32-bit mode, unkernel x86_32.c)
+isas="x86_64 aarch64 riscv64"; [ -f "$GUEST/i386/isa" ] && isas="x86_64 i386 aarch64 riscv64"
+for a in $isas; do
 	mkdir -p "$root/opt/multiisa/$a"
 	cp "$GUEST/$a/isa" "$GUEST/$a/coremark" "$root/opt/multiisa/$a/"
 	ln -s "/opt/multiisa/$a/isa" "$root/usr/bin/isa-$a"

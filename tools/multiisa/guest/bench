@@ -3,6 +3,8 @@
 # bench [iterations]: CoreMark once per ISA in this guest; one line each.
 # Without iterations each run lasts at least 10 s (CoreMark's own rule).
 list="x86_64 aarch64 riscv64"
+# i386 (the same CoreMark built for i686: kwemu's x86 front end in 32-bit mode)
+command -v coremark-i386 >/dev/null && list="x86_64 i386 aarch64 riscv64"
 # the pisco-lifted x86-64 build, when the initramfs has it (a wasm module run through kwwasi)
 command -v coremark-x86_64-aot >/dev/null && list="$list x86_64-aot"
 # the riscv64 build translated ahead of time by rv2c (a plain WASI module)

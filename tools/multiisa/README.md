@@ -1,4 +1,4 @@
-# One Linux kernel, three CPU architectures, one browser tab
+# One Linux kernel, four instruction sets, one browser tab
 
 A demo in the spirit of ClairLabs' "boot Linux in milliseconds and run riscv64, aarch64 and x86_64
 executables without rebooting" (x.com/clair_labs/status/2129419135046291501), built on pisco's plan for
@@ -22,6 +22,9 @@ What the page does:
   end from `e_machine` at `execve` (EM_X86_64, EM_AARCH64, EM_RISCV). No binfmt_misc, no qemu, no reboot,
   one shared page cache, file system, pipes and scheduler. Each front end has an interpreter and a JIT
   to wasm on unkernel's shared JIT core.
+- **i386 too** (unkernel patch 11): static ELF32 i386 programs (`isa-i386`, `coremark-i386`, built
+  for i686 with zig cc) run on kwemu's x86 front end in 32-bit mode, through a small loader and
+  int 0x80 table in the kernel instead of CONFIG_COMPAT (see *What was added*, 9).
 - **Doom six ways at once** (doomgeneric + Freedoom, built from source): `doom3` starts the x86-64,
   AArch64 and RISC-V 64 builds of the same C source in the guest (kwemu, JIT), each drawing its 320x200
   sixth of one 1920x208 `/dev/fb0` (kwfb lets one open file draw, so the shell opens it once and every copy
@@ -52,7 +55,7 @@ What the page does:
   ending in `-jit` (`coremark-aarch64-jit`) or `kwaot.enable=0` (`/sys/module/kwaot/parameters/enable`)
   keeps kwemu. The size in the key keeps a stale translation from running for a replaced binary. The
   page's demo and the film run the same `coremark-<isa>` with kwaot on and off.
-- **Cross-ISA pipes and files**: `seq 3 | isa-x86_64 filter | isa-aarch64 filter | isa-riscv64 filter`,
+- **Cross-ISA pipes and files**: `seq 3 | isa-x86_64 filter | isa-i386 filter | isa-aarch64 filter | isa-riscv64 filter`,
   a file written by a riscv64 program read by an x86-64 one, `file` (itself a riscv64 binary) naming
   every ISA and the wasm module, `uname -m` and `/proc/cpuinfo` as each ISA's task sees them.
 - **A real program in every ISA**: Alpine's busybox-static 1.37.0-r32 for x86_64, aarch64 (the shell
@@ -97,6 +100,18 @@ work; `git am` checked on a clean 4cffbba; they applied unchanged from the earli
    restore → first command answered 36.0 → 29.3 ms (median of 9); headless Chrome: no measurable change
    (52–59 ms either way; there the first restore is ~17 ms of memory copy, ~16 ms of Enter → prompt with
    the kernel's code compiled lazily as it runs, and the rest instantiate and resume).
+9. (`0011`) static i386 programs, without CONFIG_COMPAT (`arch/wasm/kernel/x86_32.c`, `x86_32_table.h`).
+   kwemu already ran 32-bit x86 code (compat-mode decoding, 32-bit addresses, GDT TLS descriptors); the
+   kernel lacked an i386 ABI. Added: a binfmt for ET_EXEC EM_386 ELF32 without PT_INTERP (segments, brk,
+   a 32-bit argv/envp/auxv stack; the task gets TIF_X86 + TIF_X86_32, so TASK_SIZE is 0xffffe000 and mmap
+   stays below 4 GiB, and starts with CS = 0x23), and int 0x80 through a table of the 85 syscalls whose
+   arguments mean the same with each 32-bit register zero-extended (the x86-64 table's entries), plus
+   wrappers for 32-bit iovecs, mmap2, lseek/_llseek, terminal ioctls, fcntl without record locks, uname
+   (`i686`), wait4's rusage, struct sigaction and set_thread_area (musl's TLS). Limits: static programs
+   only (no ld.so), any other syscall is -ENOSYS (execve, sockets, ...), and there are no ia32 signal
+   frames, so a signal with a handler kills an i386 task with SIGSEGV (default actions work). Checked with
+   the demo's `isa` (uname, cpuinfo, pipes with the three other ISAs), CoreMark (same CRCs as the x86-64
+   build) and a test of malloc/mmap/files/stat/fseek/fork/wait/TLS/environment.
 
 pisco (this folder): guest programs (`guest/`), the initramfs (`mkinitrd.sh`), the Node snapshot and
 timing script (`snapshot.mjs`), host reference measurements (`measure-host.sh`), the page (`web/`), a
@@ -168,9 +183,7 @@ makes no file reads while it plays: each would be a round trip to kwwasi in a bu
 `build.sh` (pinned doomgeneric e257a09 and Freedoom 0.13.0 by sha256), `build-wasm.sh` (straight-to-wasm
 comparison builds).
 
-Not done: i386 (a static i386 binary gets ENOEXEC: the kernel has no CONFIG_COMPAT, i.e. no ELF32 loading,
-ia32 syscall table, compat structs or compat signal frames on the wasm arch, and its x86 patch masks
-kwemu's IA32 mode; kwemu already decodes i386). rv2c and a2c are not part of pisco's lifter. pisco's AOT code runs as a separate wasm program
+Not done: dynamic i386 programs, i386 signal handlers, an i386 Doom or AOT path (see 9 above). rv2c and a2c are not part of pisco's lifter. pisco's AOT code runs as a separate wasm program
 next to the guest's CPUs, not as blocks inside kwemu (the seam x86-paths.md designs).
 
 ## Build and run
@@ -195,6 +208,13 @@ Steps can be run alone (`build.sh WORK site`).
 
 Note: at ~02:07 -03 the box was restarted on a host that runs native CoreMark ~7 % slower (28,827 vs
 31,027 it/s at 200k iterations); rows measured after that say so. Ratios are from interleaved runs.
+
+i386 (patch 11), Dec 7 12:1x–12:2x: CoreMark built for i686 in the guest under Node (harness), 30,000
+iterations: 456 it/s, crclist 0xe714, crcmatrix 0x1fd7, crcstate 0x8e3a, crcfinal 0x5275 (the x86-64
+build on kwemu, same run: 1,405 it/s, crcfinal 0x5275); 1,000 iterations: 485 it/s (Node), 452 (headless
+Chrome demo). `isa sum` (sum 1..200000, now a 64-bit sum on every ISA): i386 12.3 / 0.78 ms, x86_64
+5.5 / 0.28 ms (first run / JIT cache). The i386 path is about a third of the x86-64 one on CoreMark (not
+investigated: kwemu's JIT and 32-bit code); it is correct, not tuned.
 
 Transparent AOT (kwaot), Dec 7 11:1x–11:2x: the same command name with `kwaot.enable` 1 and 0. In the
 guest under Node (harness: restore, `sh -c`), CoreMark 2,000 iterations / 30,000 iterations, and the Doom
@@ -408,7 +428,7 @@ a sum over 1..200000: riscv64 1.0 ms, aarch64 27.1 ms, x86_64 615.7 ms.
 | | ClairLabs video | this demo |
 |---|---|---|
 | start | "Boot: 28.7 ms" (what it spans is not shown) | snapshot restore → shell prompt 40–64 ms (median 45.4; 50–70 on a busier box; 03:55 with the 22.9 MiB six-slot snapshot, load average 2.7: median 57.7; 05:02, load 3.3: 54.5), a further restore in the same tab 22.5–43.8 ms (median 30.0, 35 runs; 03:55: 24.1–41.9, median 29.4; 05:02: 24.1–38.9, median 28.4), page load → prompt 275–340 ms, cold boot → prompt 204–255 ms (all measured) |
-| ISAs in one kernel | riscv64, aarch64, x86_64 | x86_64, aarch64, riscv64, each with interpreter + JIT, and each also translated ahead of time to wasm (x86_64 by pisco, aarch64 by a2c, riscv64 by rv2c) |
+| ISAs in one kernel | riscv64, aarch64, x86_64 | x86_64, aarch64, riscv64, each with interpreter + JIT, and each also translated ahead of time to wasm (x86_64 by pisco, aarch64 by a2c, riscv64 by rv2c); plus static i386 programs (x86 front end in 32-bit mode, JIT) |
 | sum(1..200000) loop | riscv64 1.0 ms, aarch64 27.1 ms, x86_64 615.7 ms (their program and compiler flags are not shown) | `isa sum` (guest/isa.c: a plain loop, -O2, kept from being folded), Chrome, 02:43: riscv64 1.01 ms, aarch64 10.7 ms, x86_64 9.5 ms on the first run (JIT compile included); 0.12 / 0.11 / 0.31 ms on the second (JIT cache). Node, interpreter only (jit: false): 1.7 / 2.2 / 5.7–6.3 ms. Native x86_64 on this host: 0.05 ms |
 | speed across ISAs | x86_64 ~600x slower than riscv64 on a small loop | CoreMark JIT 1.8–4.0k it/s on all three; AOT 15.6–19k it/s on all three (52–64 % of native) |
 | programs | small test programs | busybox, file, CoreMark, Doom on six engines at once (three ISAs × JIT and AOT), cross-ISA pipes and files; the race of the six timedemos, 05:11: AOT riscv64 1,004, x86-64 981, aarch64 965 fps, JIT 114 / 109 / 94 |

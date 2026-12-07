@@ -19,7 +19,7 @@ const CMDLINE = "console=hvc0 rdinit=/init";
 const DISPLAY = { width: 1920, height: 208 };
 const SLOTS = ["x86_64", "aarch64", "riscv64", "x86_64-aot", "aarch64-aot", "riscv64-aot"];
 const ISAS = ["x86_64", "aarch64", "riscv64"] as const;
-const ENGINE: Record<string, string> = { x86_64: "kwemu x86-64 + JIT", aarch64: "kwemu A64 + JIT", riscv64: "kwemu RV64 + JIT", "x86_64-aot": "pisco AOT wasm, via kwwasi", "riscv64-aot": "rv2c AOT wasm, via kwwasi", "aarch64-aot": "a2c AOT wasm, via kwwasi" };
+const ENGINE: Record<string, string> = { x86_64: "kwemu x86-64 + JIT", i386: "kwemu x86, 32-bit mode + JIT", aarch64: "kwemu A64 + JIT", riscv64: "kwemu RV64 + JIT", "x86_64-aot": "pisco AOT wasm, via kwwasi", "riscv64-aot": "rv2c AOT wasm, via kwwasi", "aarch64-aot": "a2c AOT wasm, via kwwasi" };
 
 const term = new Terminal({ fontSize: 14, fontFamily: "'DejaVu Sans Mono', ui-monospace, monospace", lineHeight: 1.2, theme: { background: "#000000" }, convertEol: false, scrollback: 5000 });
 const fit = new FitAddon();
@@ -193,7 +193,7 @@ function lock(on: boolean) { busy = on; for (const b of document.querySelectorAl
 // ClairLabs' video times sum(1..200000) in each ISA (rv64 1.0 ms, aarch64 27.1, x86_64 615.7): the same
 // loop here (isa sum), twice per ISA: the first run includes kwemu's JIT compiling it, the second finds it
 // in the JIT's cache.
-const SUM = "for a in riscv64 aarch64 x86_64; do isa-$a sum; isa-$a sum; done";
+const SUM = "for a in riscv64 aarch64 i386 x86_64; do isa-$a sum; isa-$a sum; done";
 // The same command, coremark-<isa>, with the guest kernel's kwaot binfmt on (the translation) and off (kwemu).
 const kwaot = (n: number) => "for e in 1 0; do echo $e > /sys/module/kwaot/parameters/enable; for a in x86_64 aarch64 riscv64; do printf 'kwaot.enable=%s coremark-%-8s ' $e $a; coremark-$a 0x0 0x0 0x66 " + n + " | sed -n 's/^Iterations.Sec *: \\([0-9]*\\).*/\\1 it\\/s/p'; done; done; echo 1 > /sys/module/kwaot/parameters/enable";
 function sumTimings(out: string, how: string) {
@@ -206,12 +206,12 @@ function sumTimings(out: string, how: string) {
 async function demo() {
 	if (busy || !vm) return;
 	lock(true);
-	await narrate("the shell is an aarch64 busybox; next to it, one small C program built for three ISAs");
+	await narrate("the shell is an aarch64 busybox; next to it, one small C program built for four ISAs (i386: static ELF32, on kwemu's x86 front end in 32-bit mode)");
 	await type("uname -m; cd /opt/multiisa; file */isa x86_64/coremark.aot.wasm riscv64/coremark.rv2c.wasm aarch64/coremark.a2c.wasm; cd");
-	await type("for a in x86_64 aarch64 riscv64; do isa-$a; done");
-	await type("for a in x86_64 aarch64 riscv64; do isa-$a cpuinfo; done");
-	await narrate("one pipeline, three ISAs, one kernel: each stage tags its input with its own ISA");
-	await type("seq 3 | isa-x86_64 filter | isa-aarch64 filter | isa-riscv64 filter");
+	await type("for a in x86_64 i386 aarch64 riscv64; do isa-$a; done");
+	await type("for a in x86_64 i386 aarch64 riscv64; do isa-$a cpuinfo; done");
+	await narrate("one pipeline, four ISAs, one kernel: each stage tags its input with its own ISA");
+	await type("seq 3 | isa-x86_64 filter | isa-i386 filter | isa-aarch64 filter | isa-riscv64 filter");
 	await type("isa-riscv64 > /tmp/note; isa-x86_64 filter < /tmp/note | isa-aarch64 filter");
 	await narrate("the loop from ClairLabs' video, sum(1..200000), twice per ISA (the first run includes the JIT compiling it)");
 	sumTimings(await type(SUM), "demo");
@@ -452,7 +452,7 @@ async function film() {
 	const t = timings["restore start → shell prompt"] as number | undefined;
 	await type("", false); // the shell redraws its line for the terminal's size first
 	await narrate(t ? `restored from a snapshot: shell prompt ${t.toFixed(0)} ms after the restore started${warmRuns.length ? `; ${warmRuns.length} more restores in this tab: ${warmRuns.map((r) => r.toFixed(0)).join(" / ")} ms` : ""}` : "booted");
-	await type("seq 3 | isa-x86_64 filter | isa-aarch64 filter | isa-riscv64 filter");
+	await type("seq 3 | isa-x86_64 filter | isa-i386 filter | isa-aarch64 filter | isa-riscv64 filter");
 	sumTimings(await type(SUM), "film");
 	await narrate("the same name, coremark-<isa>: the kernel runs its wasm translation when it has one, kwemu otherwise");
 	await type(kwaot(1000));

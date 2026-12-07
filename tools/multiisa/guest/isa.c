@@ -40,7 +40,8 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	if (argc > 1 && !strcmp(argv[1], "sum")) {
-		long n = argc > 2 ? atol(argv[2]) : 200000, s = 0;
+		long n = argc > 2 ? atol(argv[2]) : 200000;
+		long long s = 0;	/* (64-bit on i386 too) */
 		struct timespec a, b;
 
 		clock_gettime(CLOCK_MONOTONIC, &a);
@@ -50,7 +51,7 @@ int main(int argc, char **argv)
 			__asm__ volatile("" : "+r"(s));
 		}
 		clock_gettime(CLOCK_MONOTONIC, &b);
-		printf("%-7s (uname -m %s) sum(1..%ld) = %ld in %.3f ms\n", BUILT, u.machine, n, s,
+		printf("%-7s (uname -m %s) sum(1..%ld) = %lld in %.3f ms\n", BUILT, u.machine, n, s,
 		       (b.tv_sec - a.tv_sec) * 1e3 + (b.tv_nsec - a.tv_nsec) / 1e6);
 		return 0;
 	}

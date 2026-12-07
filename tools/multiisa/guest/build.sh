@@ -18,10 +18,12 @@ if [ ! -f "$COREMARK_SRC/core_main.c" ]; then
 fi
 # CoreMark takes its iteration count from argv (seed1 seed2 seed3 iterations:
 # coremark 0x0 0x0 0x66 3000); without it, it runs at least 10 s (a valid run).
-# No i386: the unkernel kernel has no CONFIG_COMPAT, so EM_386 is not exec'd.
-for t in x86_64 aarch64 riscv64; do
+# i386: static ELF32 programs, which the guest kernel runs on kwemu's x86 front end in
+# 32-bit mode (unkernel arch/wasm/kernel/x86_32.c: loader + int 0x80 table, no CONFIG_COMPAT).
+for t in x86_64 x86 aarch64 riscv64; do
 	case $t in
 	x86_64) isa=x86_64; cpu=x86_64 ;;
+	x86) isa=i386; cpu=i686 ;;
 	aarch64) isa=aarch64; cpu=generic ;;
 	riscv64) isa=riscv64; cpu=baseline_rv64 ;;
 	esac
