@@ -24,6 +24,10 @@ for n in $names; do
     sf) nodes=$(grep -o 'Nodes searched *: *[0-9]*' "$o.run.log" | grep -o '[0-9]*$'); nps=$(grep -o 'Nodes/second *: *[0-9]*' "$o.run.log" | grep -o '[0-9]*$')
         if [ "$nodes" = 2497913 ]; then echo "sf: $nodes nodes ($nps nodes/s)"; else echo "sf: FAILED ($nodes nodes, exit $code)"; fail=1; fi ;;
     xcl) echo "xcl: $pass passed, $bad failed in Node (exit $code; 4 pixel checks need WebGPU)"; [ "$pass" -ge 46 ] || fail=1 ;;
+    # (and every table the lifter recovered, read again from the file by MSVC's layout: tools/check-tables.py)
+    switch) chk=$(python3 tools/check-tables.py "$exe" "$o"/app*.c 2>&1); ok=$?
+        echo "$n: $pass passed, $bad failed (exit $code); tables: $(tail -1 <<<"$chk")"
+        { [ "$bad" = 0 ] && [ "$code" = 0 ] && [ "$pass" -gt 0 ] && [ "$ok" = 0 ] && ! grep -q '^missing' <<<"$chk"; } || { fail=1; echo "$chk"; } ;;
     *) echo "$n: $pass passed, $bad failed (exit $code)"; { [ "$bad" = 0 ] && [ "$code" = 0 ] && [ "$pass" -gt 0 ]; } || fail=1 ;;
   esac
 done

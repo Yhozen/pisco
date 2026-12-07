@@ -9,4 +9,8 @@ none a switch.
   gives the compare, the `lea` of the image base and the cases back in the function
 - a bound taken along the one path to the jump: through copies of the value (a switch split by a binary search) and
   registers set to a constant
-- `fixtures/switch`: both forms, written by hand, with the exception-table entries a cold chunk has
+- no switch takes another's cases any more: the rule for tables several jumps share left out the image base, which
+  every MSVC table names; an index table's bound is taken first from the one path to it
+- `tools/check-tables.py` reads every recovered table again from the file and compares its cases: none wrong or
+  missing in d3dcompiler_47.dll (103 wrong before) and the 18 modules MeshRenderSample loads
+- `fixtures/switch`: these forms, written by hand, with the exception-table entries a cold chunk has

@@ -94,6 +94,26 @@ switch MSVC split by a binary search), and a compare with a register set to a co
 through a pointer, two `memcpy` thunks, Control Flow Guard's dispatch and an unwinding continuation. The 18 modules
 above lift to the same C as after LF1.
 
+LF2 as first merged stopped the run at `0x12a40a97`, a case missing from the switch at RVA 0x40d59: its index
+table, reached by `cmp eax,0x8a; jbe` from 0x40a8c, was bounded at 1 by a compare of another path just above it in
+address order, and the switch took the cases of another switch in its function. That second fault is old: a rule
+for tables several jumps share (bionic's memcmp) keyed them by the `lea` before each jump, and MSVC's tables all
+name the image base. Now the shared rule leaves the image base out, and an index table's bound is taken first from
+the one path that leads to it. `tools/check-tables.py` reads every recovered table again from the file by MSVC's
+layout (a table of offsets ends where its index table starts; an index table ends at the next table or at its first
+entry past the table of offsets) and compares the cases:
+
+| Lifted alone | Tables (distinct) | Wrong cases | Missing cases |
+|---|---|---|---|
+| `d3dcompiler_47.dll`, LF1 | 494 | 103 | 17 |
+| `d3dcompiler_47.dll`, LF2 as merged | 552 | 111 | 7 |
+| `d3dcompiler_47.dll`, now | 508 | 0 | 0 |
+| the 18 modules, before LF1 | | 15 (ezFoundation 5, zstd 7, ezRendererDX11, ezTexture, stb) | 4 |
+| the 18 modules, now | 435 | 0 | 0 |
+
+A wrong case is a label the jump never takes (its target is computed from the file's table); a missing one stops
+the run. In the 18 modules the lifted C changed only in the `switch` lines of the tables that were wrong (five modules).
+
 ### What they import
 
 `pisco census` of each program with its recipe (the plugins lifted with it, `[code] load`), against
@@ -203,7 +223,7 @@ Five lines of pull requests, each off `main`, each with its own gate. Only the E
 | **AU** | AU0 | WASAPI's shared mode on `rt/mixer.c` | a tone fixture against Wine's recording | |
 | **LF** | LF0 | the lifter: the FMA crash OpenMW's FFmpeg found (`avx.rs`), `d3dcompiler_47.dll`'s time, `vpmaskmovd` and the other AVX2 moves | the three crash cases lift; ezEngine's modules lift with no new traps | |
 | | LF1 | the lifter: MSVC's switches (index tables of bytes or words, the image base as the address's index, functions in chunks, a compare on a path decoded late); `LIFTER_LIST_JMP` | `fixtures/switch` in Node; every switch in MeshRenderSample's modules recovered (done: [above](#the-samples)) | |
-| | LF2 | the lifter: a switch in a cold chunk chained to its function (d3dcompiler_47), a bound through copies and constants on the one path to the jump | `fixtures/switch` in Node; every switch in `d3dcompiler_47.dll` recovered (done: [above](#the-samples)) | |
+| | LF2 | the lifter: a switch in a cold chunk chained to its function (d3dcompiler_47), a bound through copies and constants on the one path to the jump; no cases shared through the image base; `tools/check-tables.py` | `fixtures/switch` in Node; every switch in `d3dcompiler_47.dll` recovered (done: [above](#the-samples)) | |
 
 Later, not planned in detail yet: Monster Attack (a separate repository with a 51 MB release zip, MIT), PacMan
 and RTS, the samples' shaders compiled at run time (Microsoft's `d3dcompiler_47.dll` lifted), and Skyrim Special

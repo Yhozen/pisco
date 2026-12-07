@@ -617,19 +617,16 @@ fn data_refs(img: &Image) -> std::sync::Arc<BTreeSet<u64>> {
     r
 }
 
-fn jump_table(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruction, range: Option<(u64, u64)>) -> Option<Vec<u64>> {
-    jump_table_ctx(img, insns, jmp, range, false)
-}
-/// `chunk`: `insns` are the jump's function's and its chunk family's (chunk_context): the bound may come from a `jmp`
-/// into the jump's block
-fn jump_table_ctx(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruction, range: Option<(u64, u64)>, chunk: bool) -> Option<Vec<u64>> {
+/// A jump table: its targets and whether it is sure (see jump_table_nth). `chunk`: `insns` are the jump's function's and its chunk
+/// family's (chunk_context): the bound may come from a `jmp` into the jump's block
+fn jump_table_any(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruction, range: Option<(u64, u64)>, chunk: bool) -> Option<(Vec<u64>, bool)> {
     // the table's base may be set on another path than the closest `lea` before the load (GCC: a loop whose table
     // base is set before it, an error path's `lea` of the same register in between): each in turn, the first
     // whose entries all land in code
     // (a table another function found under a bound is taken before one read here without: see bounded_tables)
     match (0..4).find_map(|nth| jump_table_nth(img, insns, jmp, range, nth, chunk)) {
-        Some((t, true)) => Some(t),
-        found => bounded_tables(|m| m.get(&jmp.ip()).cloned()).or(found.map(|(t, _)| t)),
+        Some((t, true)) => Some((t, true)),
+        found => bounded_tables(|m| m.get(&jmp.ip()).cloned()).map(|t| (t, true)).or(found),
     }
 }
 /// The tables found under a bound, by their jump's address. MSVC splits a function into chunks, each with an
@@ -839,8 +836,17 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
             let word = m.memory_index_scale() == 2;
             // (a bound past 64 Ki is no index table's but a compare of another value, found on another path: in
             // d3dcompiler_47 up to 0x270f0004, and the table read a byte at a time took the lift past 15 minutes)
-            let nj = if chunk { path_bound(insns, m, j).or_else(|| sim_at(m.ip(), j)).or_else(|| table_bound(&prev, m.ip(), j)) }
-                else { sim_at(m.ip(), j).or_else(|| table_bound(&prev, m.ip(), j)).or_else(|| path_bound(insns, m, j)) };
+            // (the one path to it first: every compare on the way bounds J, the tightest wins; d3dcompiler_47's
+            // binary search at 0x1b429 compares J with 0x151 and its copy with 0xd4, and its switch at 0x40d3e is
+            // reached by `cmp eax,0x8a; jbe` from 0x40a8c, where a compare above it in address order said 1. Then
+            // the compares before it in address order, as before; then its own block's, and a branch's into it)
+            let own = |m: &Instruction| {
+                let blk: Vec<&Instruction> = prev_block.iter().copied().filter(|i| i.ip() <= m.ip()).collect();
+                if blk.iter().any(|i| i.ip() == m.ip()) { table_bound(&blk, m.ip(), j) } else { None }
+            };
+            let nj = path_bound(insns, m, j).or_else(|| sim_at(m.ip(), j)).or_else(|| table_bound(&prev, m.ip(), j))
+                .or_else(|| own(m)).or_else(|| table_bound_by_jump(insns, m, j, chunk));
+            if dbg { eprintln!("  index table's bound: path {:?} own {:?} by jump {:?} sim {:?} order {:?}", path_bound(insns, m, j), own(m), table_bound_by_jump(insns, m, j, chunk), sim_at(m.ip(), j), table_bound(&prev, m.ip(), j)); }
             if let Some(nj) = nj.filter(|&n| n <= 1 << 16) {
                 let itab = tv.wrapping_add(m.memory_displacement64());
                 let max = (0..nj).filter_map(|k| if word { img.bytes(itab + 2 * k).filter(|b| b.len() >= 2).map(|b| u64::from(u16::from_le_bytes([b[0], b[1]]))) } else { img.u8(itab + k).map(u64::from) }).max();
@@ -1397,7 +1403,10 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
         }
         // several jumps through one table (bionic's memcmp: 11 jumps, one table of 80, each
         // jump's bound its own compare's): each may go wherever any of them goes
-        let key = f.insns.range(..ip).rev().take(8).map(|(_, i)| i).find(|i| i.mnemonic() == Mnemonic::Lea && i.is_ip_rel_memory_operand()).map(|i| i.ip_rel_memory_address());
+        // (keyed by the table's `lea`: not when that is the image base, which MSVC's tables of offsets all name; every
+        // switch of a function would take the others' cases, d3dcompiler_47's one at 0x40d59 four of another's)
+        let key = f.insns.range(..ip).rev().take(8).map(|(_, i)| i).find(|i| i.mnemonic() == Mnemonic::Lea && i.is_ip_rel_memory_operand()).map(|i| i.ip_rel_memory_address())
+            .filter(|&k| !img.is_base(k));
         let mut ts = ts;
         if let Some(k) = key {
             let sharing: Vec<u64> = shared.get(&k).cloned().unwrap_or_default();
@@ -1517,12 +1526,16 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                         if m32 {
                             pending.push(ip);
                         } else {
-                            let found = if ins.op0_kind() == OpKind::Register { jump_table(img, &f.insns, &ins, range_end.map(|e| (entry, e)).or_else(|| if img.elf { entries.range(entry + 1..).next().map(|&e| (entry, e)) } else { None })) }
-                                else if img.elf { jump_table_abs64(img, &f.insns, &ins, entry) } else { None };
+                            let pe = ins.op0_kind() == OpKind::Register && !img.elf && !img.machine && !img.dos;
+                            let found = if ins.op0_kind() == OpKind::Register { jump_table_any(img, &f.insns, &ins, range_end.map(|e| (entry, e)).or_else(|| if img.elf { entries.range(entry + 1..).next().map(|&e| (entry, e)) } else { None }), false) }
+                                else if img.elf { jump_table_abs64(img, &f.insns, &ins, entry).map(|t| (t, true)) } else { None };
                             match found {
-                                Some(ts) => take_table!(ip, ins, ts),
+                                // (a table read only while its entries looked like code, in a chunk of a function MSVC
+                                // split: the chunk's family may say its bound, below)
+                                Some((_, false)) if pe && chunk_context(img, ip).is_some() => retry.push(ip),
+                                Some((ts, _)) => take_table!(ip, ins, ts),
                                 // (PE: tried again once the rest of the function is decoded)
-                                None => if ins.op0_kind() == OpKind::Register && !img.elf && !img.machine && !img.dos { retry.push(ip); },
+                                None => if pe { retry.push(ip); },
                             }
                         }
                         break;
@@ -1559,14 +1572,21 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
             let mut found_any = false;
             for ip in std::mem::take(&mut retry) {
                 let ins = f.insns[&ip];
-                let found = jump_table(img, &f.insns, &ins, range_end.map(|e| (entry, e))).or_else(|| {
+                let own = jump_table_any(img, &f.insns, &ins, range_end.map(|e| (entry, e)), false);
+                let found = if let Some((t, true)) = own { Some(t) } else {
                     // in a chunk of a function MSVC split (a cold part with an exception-table entry chained to the
-                    // function's): with the code of the whole family, entered from the function
-                    let ctx = chunk_context(img, ip)?;
-                    let mut all = (*ctx).clone();
-                    all.extend(f.insns.iter().map(|(&a, i)| (a, *i)));
-                    jump_table_ctx(img, &all, &ins, None, true)
-                });
+                    // function's): with the code of the whole family, entered from the function; the function's own
+                    // instructions replace what the family's sweep decoded across them
+                    chunk_context(img, ip).and_then(|ctx| {
+                        let mut all = (*ctx).clone();
+                        for (&a, i) in &f.insns {
+                            let over: Vec<u64> = all.range(a.saturating_sub(15)..i.next_ip()).filter(|(&b, j)| b != a && j.next_ip() > a).map(|(&b, _)| b).collect();
+                            for b in over { all.remove(&b); }
+                            all.insert(a, *i);
+                        }
+                        jump_table_any(img, &all, &ins, None, true)
+                    }).map(|(t, _)| t).or(own.map(|(t, _)| t))
+                };
                 match found {
                     Some(ts) => { take_table!(ip, ins, ts); found_any = true; }
                     None => retry.push(ip),
@@ -4335,6 +4355,21 @@ fn chunk_context(img: &Image, ip: u64) -> Option<std::sync::Arc<BTreeMap<u64, In
                 FlowControl::UnconditionalBranch if is_near(&i) => at = i.near_branch_target(),
                 _ => break,
             }
+        }
+    }
+    // and each part swept from its start: the blocks only a jump table reaches (a case of the function's own switch
+    // that jumps into the chunk, d3dcompiler_47's at 0x1e8fa) are not found by the flow. MSVC puts the tables after
+    // the code: what the sweep decodes there is not reached by any real path, and a block with two ways in has no
+    // single path (path_bound)
+    for &(b, e) in family {
+        let mut at = b;
+        while at < e && insns.len() < 1 << 19 {
+            if let Some(i) = insns.get(&at) { at = i.next_ip(); continue; }
+            let Some(bytes) = img.bytes(at) else { break };
+            let i = Decoder::with_ip(64, &bytes[..bytes.len().min(16)], at, DecoderOptions::NONE).decode();
+            if i.is_invalid() { break; }
+            insns.insert(at, i);
+            at = i.next_ip();
         }
     }
     let c = std::sync::Arc::new(insns);

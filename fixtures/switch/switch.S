@@ -285,6 +285,92 @@ idx7:
   .byte 0,3,2,1,0,3,2,1,0,3,2,1,0,3,2,1,0
         .seh_endproc
 
+// d3dcompiler_47's switch at 0x40d59: its index table's block reached by `cmp eax,0x30; jbe` from above, a compare
+// of another path just before it in address order (`cmp eax,0; ja`), which had bounded the index table at 1
+        .globl sw8
+        .def sw8; .scl 2; .type 32; .endef
+        .seh_proc sw8
+sw8:
+        .seh_endprologue
+        lea r8, [rip + __ImageBase]
+        mov eax, ecx
+        cmp eax, 0x30
+        jbe .Lsw8_table
+        cmp eax, 1000
+        je .Lsw8_other              // (decoded before .Lsw8_table: the lifter pops the last branch's target first)
+        mov eax, -1
+        ret
+.Lsw8_other:
+        xor eax, eax
+        cmp eax, 0
+        ja .Lsw8_default
+        mov eax, -2
+        ret
+.Lsw8_table:
+        movzx eax, byte ptr [r8 + rax + idx8@IMGREL]
+        mov ecx, dword ptr [r8 + rax*4 + tab8@IMGREL]
+        add rcx, r8
+        jmp rcx
+.Lsw8_case0: mov eax, 800
+        ret
+.Lsw8_case1: mov eax, 801
+        ret
+.Lsw8_case2: mov eax, 802
+        ret
+.Lsw8_case3: mov eax, 803
+        ret
+.Lsw8_case4: mov eax, 804
+        ret
+.Lsw8_default: mov eax, -1
+        ret
+        .p2align 2
+tab8:   .long .Lsw8_case0@IMGREL, .Lsw8_case1@IMGREL, .Lsw8_case2@IMGREL, .Lsw8_case3@IMGREL, .Lsw8_case4@IMGREL
+idx8:
+  .byte 0,3,1,4,2,0,3,1,4,2,0,3,1,4,2,0,3,1,4,2,0,3,1,4,2
+  .byte 0,3,1,4,2,0,3,1,4,2,0,3,1,4,2,0,3,1,4,2,0,3,1,4
+        .seh_endproc
+
+// two switches in one function, each table's base a `lea` of the image base just before it: the lifter shared the
+// cases of jumps whose tables the same `lea` names (bionic's memcmp, one table for 11 jumps), and the image base
+// is every MSVC table's: each of d3dcompiler_47's switches had taken the other switches' cases of its function
+        .globl sw9
+        .def sw9; .scl 2; .type 32; .endef
+        .seh_proc sw9
+sw9:
+        .seh_endprologue
+        cmp ecx, 1
+        ja .Lsw9_second
+        lea r8, [rip + __ImageBase]
+        movsxd rax, ecx
+        mov edx, dword ptr [r8 + rax*4 + tab9a@IMGREL]
+        add rdx, r8
+        jmp rdx
+.Lsw9_second:
+        lea eax, [rcx - 2]
+        cmp eax, 2
+        ja .Lsw9_default
+        lea r9, [rip + __ImageBase]
+        cdqe
+        mov edx, dword ptr [r9 + rax*4 + tab9b@IMGREL]
+        add rdx, r9
+        jmp rdx
+.Lsw9_case0: mov eax, 900
+        ret
+.Lsw9_case1: mov eax, 901
+        ret
+.Lsw9_case2: mov eax, 902
+        ret
+.Lsw9_case3: mov eax, 903
+        ret
+.Lsw9_case4: mov eax, 904
+        ret
+.Lsw9_default: mov eax, -1
+        ret
+        .p2align 2
+tab9a:  .long .Lsw9_case0@IMGREL, .Lsw9_case1@IMGREL
+tab9b:  .long .Lsw9_case2@IMGREL, .Lsw9_case3@IMGREL, .Lsw9_case4@IMGREL
+        .seh_endproc
+
         .text
 // sw6's cold chunk
 .Lsw6_cold:
