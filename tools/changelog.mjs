@@ -60,7 +60,8 @@ const video = (e) => {
   } else if (r.isDraft) console.log(`${e.video} is still a draft (--publish publishes it)`);
   const url = (n) => `https://github.com/${repo}/releases/download/${e.video}/${n}`;
   const mp4 = r.assets.find((a) => /\.(mp4|webm)$/.test(a.name)), poster = r.assets.find((a) => a.name === 'poster.png');
-  const picture = r.assets.find((a) => /\.(png|jpe?g|webp)$/.test(a.name) && a.name !== 'poster.png');
+  // (a release of a picture alone may name it poster.png: the store's, 2026-12-06)
+  const picture = r.assets.find((a) => /\.(png|jpe?g|webp)$/.test(a.name) && a.name !== 'poster.png') || (mp4 ? null : poster);
   if (!mp4 && picture) return `<img src="${url(picture.name)}" alt="" loading="lazy" style="max-width:100%">\n`;
   if (!mp4) throw new Error(`${e.f}: the release ${e.video} has no video file and no picture`);
   return `<video src="${url(mp4.name)}"${poster ? ` poster="${url(poster.name)}"` : ''} controls playsinline preload="metadata"></video>\n`;
