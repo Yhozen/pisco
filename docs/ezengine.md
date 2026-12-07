@@ -776,6 +776,29 @@ seconds a frame for the whole frame (20 full-screen passes besides the scene). B
 only because WebGPU had refused most of its work. The page's screenshots (`SHOTS_AT`) wait for the GPU: at 300
 and 420 seconds of a run, the 420 one has the frame.
 
+## The ships' colours (EZ3, pictures)
+
+Our frame's ships looked more saturated than in Wine's picture, with a wide red glow. Measured, nothing is wrong
+in our frame: Wine's picture has no bloom. The page's `&passprobe=<s>@<u>,<v>;...` (`web/gpu/probe.js`) logs, for
+one frame, each full-screen draw's targets, textures and constant buffers at the given points. At the red ship's
+centre, frame 64:
+
+- The scene (`rgba16float`, the forward pass's result) holds (8.48, 1.10, 1.08). Tonemapped without bloom, by
+  `Tonemap.ezShader` with the frame's constants (exposure 1, white point 11.2, saturation 1, contrast identity),
+  that is (249, 165, 163) in sRGB. Wine's picture has (250, 164, 166). The magenta ship: (8.61, 0.31, 6.27) gives
+  green 97 and blue 242; Wine has 77 to 109 and 241. So the forward pass is Wine's, and Wine adds nothing to it.
+- The bloom (`R11G11B10_FLOAT`, 640x360 down to 20x11 and back) adds (5.1, 0.67, 0.61) there. The first
+  downscale gives 2.53 for an expected 0.3 x 8.5 (threshold 1, intensity 0.3). Its tint per level, (0.75, 0.80, 1)
+  at the smallest, comes from the engine's constant buffer. The textures are bound as the shaders' `RDEF` names
+  them (`NextColorTexture` t0, `ColorTexture` t1). The tonemap of scene plus bloom computed by hand is
+  (255, 190, 187); the target holds (255, 191, 190).
+- In Wine's picture the pixel next to a ship is the background, (3, 20, 34). The editor's own thumbnail of the
+  Player1 material, made on Windows, has a glow of the same hue as ours: (184, 79, 59) at its rim, then
+  (128, 49, 40) and (86, 32, 29) outwards; ours, left of the red ship, (177, 79, 79), (149, 62, 65), (115, 48, 52).
+
+So the pictures differ by the bloom only, and Windows draws the bloom. Why Wine's frame has none was not looked
+into. Its picture is no reference for the post-processing; the scene under it is.
+
 ## Progress
 
 - **EZ0** (census, recipes and oracle): a zip step's `files`; `pisco census` lifts a recipe's `[code] load`; three

@@ -13,6 +13,7 @@ import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { startExplicit } from './explicit.js';
 import { isExplicit } from './records.js';
 import { translate, isDxbc } from './dxbc2wgsl.js';
+import { passProbe as makePassProbe } from './probe.js';
 
 const FORMATS = {
   1: 'rgba32float', 2: 'rgba32float', 3: 'rgba32uint', 4: 'rgba32sint', 9: 'rgba16float', 10: 'rgba16float', 11: 'rgba16unorm', 12: 'rgba16uint', 13: 'rgba16snorm', 14: 'rgba16sint',
@@ -101,11 +102,12 @@ export function titleLayout(r) {
   return { subs: out, size: off };
 }
 
-export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch }) {
+export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch, passProbe = null }) {
   const ring = new Ring(memory, ringAddr, wide), g = ring.g;
   const res = new Map(), rootsigs = new Map(), psos = new Map(), shaders = new Map(), queryHeaps = new Map();
   const vas = []; // buffers by address: [va, end, r]
   const errors = { count: 0 };
+  const probe = passProbe ? makePassProbe(passProbe, { device, log }) : null, viewOf = new WeakMap(); // (?passprobe: probe.js)
   // (the first 20, then each other first line once: a later kind of error is not hidden behind an early one's repeats)
   const errorKinds = new Set();
   device.onuncapturederror = (e) => {
@@ -180,7 +182,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       else if (aspect === 'stencil-only' && format.includes('stencil8')) format = 'stencil8';
       const d = { format, dimension: dim, baseMipLevel: mip, mipLevelCount: mips, baseArrayLayer: slice, arrayLayerCount: dim === '3d' ? 1 : slices, aspect };
       if (dim === 'cube') d.arrayLayerCount = 6;
-      v = r.gpu.createView(d); r.views.set(key, v);
+      v = r.gpu.createView(d); r.views.set(key, v); viewOf.set(v, { r, mip, slice });
     }
     return v;
   };
@@ -555,6 +557,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         if (!bg) { try { bg = device.createBindGroup({ layout, entries }); } catch (e) { log(`gpu: bind group ${i}: ${e.message}`); return null; } groupCache.set(key, bg); }
         out.push([i, bg]);
       }
+      out.groups = groups;
       return out;
     };
     // a pixel shader with more sampled textures than the stage may have: the registers bound to the same view as an
@@ -603,6 +606,17 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         pass.drawIndexed(args[0], args[1], args[2], args[3] | 0, args[4]);
       } else pass.draw(args[0], args[1], args[2], args[3]);
       if (q >= 0) pass.endOcclusionQuery();
+      if (probe?.active(presents) && !passDepth) {
+        // (?passprobe: the draw's targets, the pixel shader's textures and constant buffers, read after it)
+        endPass();
+        const ps = pl.stages[1], targets = st.rts.map(rtView).map((c, k) => c && { name: `rt${k}`, r: c.r, mip: c.mip, slice: c.depthSlice ?? 0 }).filter(Boolean), cbs = [];
+        for (const b of ps?.info.resources || []) {
+          const x = bgs.groups[b.group]?.get(b.binding); if (!x) continue;
+          if (b.kind === 'cbv' && x.buffer) cbs.push({ name: `cb${b.register}`, buffer: x.buffer, offset: x.offset ?? 0, size: x.size });
+          else if (b.kind === 'srv' && viewOf.has(x)) { const i = viewOf.get(x); targets.push({ name: `t${b.register}`, r: i.r, mip: i.mip, slice: i.slice }); }
+        }
+        probe.afterDraw(enc, ps?.digest.slice(0, 8), targets, cbs);
+      }
     };
     // a dispatch: its own compute pass, bound through the compute root signature (bind point 1)
     const dispatch = async (a) => {
@@ -679,6 +693,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (total) { staging = device.createBuffer({ size: total, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }); for (const [r, a, s, to] of back) enc.copyBufferToBuffer(r.gpu, a, staging, to, s); }
       device.queue.submit([enc.finish()]);
       stats.segments++;
+      if (probe) await probe.flushed();
       const ub = st.uniformBuffer, tmp = temps; device.queue.onSubmittedWorkDone().then(() => { ub.destroy(); for (const b of tmp) b.destroy(); });
       if (staging) {
         await staging.mapAsync(GPUMapMode.READ); stats.readbacks++;
@@ -865,7 +880,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         inflight.add(read);
       }
     }
-    presents++; stats.presents = presents;
+    presents++; stats.presents = presents; probe?.present(presents);
     if (onPresent && r && r.dim !== 0) onPresent({ index: presents - 1, width: r.width, height: r.height });   // (the page's first-frame and size)
     device.queue.onSubmittedWorkDone().then(() => { ring.set(GPU.H_PRESENTS, presents); ring.bump(); });
   }
