@@ -208,6 +208,8 @@ fn publish(tmp: &Path, dst: &Path) -> R<()> {
     io(std::fs::rename(tmp, dst), dst)
 }
 fn tmp_name(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(format!(".tmp{}", std::process::id())); PathBuf::from(s) }
+/// A stopped build's lifted C, kept to be taken up again (serve::sweep makes it of the build's <key>.tmp<pid>)
+pub fn partial_name(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(".partial"); PathBuf::from(s) }
 
 // ---- 1. the source ----
 pub struct Extracted { pub files: BTreeMap<String, PathBuf>, pub dirs: Vec<String>, pub app_guest: String, pub added: Vec<String> }
@@ -565,16 +567,41 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
         crate::events::step("compile", program.clone()).cached();
     } else {
         let read = crate::events::step("read", program.clone());
-        let tmp = tmp_name(&out); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
-        let o = Command::new(&t.lifter).arg(exe).arg("app.c").args(&args).args(&dll_dirs).args(&loads).current_dir(&tmp).output().map_err(|e| format!("lifter: {e}"))?;
-        io(std::fs::write(tmp.join("lifter.log"), [&o.stdout[..], &o.stderr[..]].concat()), &tmp)?;
-        if !o.status.success() { return Err(format!("the lifter failed: see {}", tmp.join("lifter.log").display())); }
+        let tmp = tmp_name(&out); let _ = std::fs::remove_dir_all(&tmp);
+        // a stopped build of the same key left its lifted C and some objects (<key>.partial, kept by serve::sweep): this
+        // build takes it over (a rename: one build at a time) and compiles what is missing
+        // (<key>.partial, or a <key>.tmp<pid> whose build is no longer running: kill(pid, 0) fails with ESRCH)
+        let mut left = vec![partial_name(&out)];
+        let stem = format!("{key}.tmp");
+        for e in std::fs::read_dir(cache.join("lift")).into_iter().flatten().filter_map(|e| e.ok()) {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if let Some(pid) = n.strip_prefix(&stem).and_then(|p| p.parse::<i32>().ok()) {
+                if pid as u32 != std::process::id() && unsafe { libc::kill(pid, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) { left.push(e.path()); }
+            }
+        }
+        let resumed = left.iter().any(|l| l.join("lifted").is_file() && std::fs::rename(l, &tmp).is_ok()) && tmp.join("app.env").is_file();
+        if resumed {
+            // (clang writes an object under another name and renames it when it is whole: what a stopped clang left goes)
+            for e in io(std::fs::read_dir(&tmp), &tmp)?.filter_map(|e| e.ok()) { if e.file_name().to_string_lossy().ends_with(".o.tmp") { let _ = std::fs::remove_file(e.path()); } }
+            let (all, done) = (c_files(&tmp)?.len(), c_files(&tmp)?.iter().filter(|c| tmp.join(format!("{c}.o")).is_file()).count());
+            say(&format!("lift: a stopped build's lifted C taken up again: {done} of its {all} files of C compiled already"));
+        } else {
+            let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
+            let o = Command::new(&t.lifter).arg(exe).arg("app.c").args(&args).args(&dll_dirs).args(&loads).current_dir(&tmp).output().map_err(|e| format!("lifter: {e}"))?;
+            io(std::fs::write(tmp.join("lifter.log"), [&o.stdout[..], &o.stderr[..]].concat()), &tmp)?;
+            if !o.status.success() { return Err(format!("the lifter failed: see {}", tmp.join("lifter.log").display())); }
+            io(std::fs::write(tmp.join("lifted"), b""), &tmp)?;
+        }
         let lifted_at = time.elapsed().as_secs_f64();
         read.done();
         let (bits, _, _, os) = env_of(&tmp)?;
         let mut flags = cflags(t, cache, &r.opt, bits, &os); if pic { flags.push("-fPIC".into()); }
+        // (a stopped build's objects were made with the flags it wrote down; with other flags they are made again)
+        if resumed && std::fs::read_to_string(tmp.join("cflags.part")).unwrap_or_default() != flags.join(" ") { for c in c_files(&tmp)? { let _ = std::fs::remove_file(tmp.join(format!("{c}.o"))); } }
+        io(std::fs::write(tmp.join("cflags.part"), flags.join(" ")), &tmp)?;
         let mut jobs = Vec::new();
         for c in c_files(&tmp)? {
+            if resumed && tmp.join(format!("{c}.o")).is_file() { continue; }
             let mut cmd = Command::new(&t.clang);
             cmd.args(&flags).arg("-ffreestanding").arg("-c").arg(&c).arg("-o").arg(format!("{c}.o")).current_dir(&tmp);
             jobs.push((c, cmd));
@@ -583,6 +610,7 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
         let compile = crate::events::step("compile", program.clone());
         run_all(jobs, Some((&compile, 0)))?;
         compile.done();
+        let _ = std::fs::remove_file(tmp.join("cflags.part"));
         io(std::fs::write(tmp.join("cflags"), flags.join(" ")), &tmp)?;
         io(std::fs::write(tmp.join("ok"), b""), &tmp)?;
         publish(&tmp, &out)?;

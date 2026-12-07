@@ -472,6 +472,45 @@ the hosts' memory set-up, AU `rt/gdk/`'s audio, LF `crates/lifter`. They meet in
 the base's `provides` list and the docs each pull request edits. The machine this was planned on has 4 cores and 8
 GB, so only one large lift and compile runs at a time; the fixtures are small.
 
+## Starting MeshRenderSample (EZ1)
+
+The image: 4.7 million instructions lifted from the exe and its 17 DLLs (msvcp140 and vcruntime with them), 200 MB
+of C in 8 files, a module of 76.8 MB as wasm32. Compiling it takes about 30 CPU-minutes, each file about 8 minutes
+and 2.5 GB of clang's memory: on this 8 GB machine two at once beside other work is the limit, and once clang was
+killed. A build that stops now leaves what it compiled for the next one ([images.md](images.md)).
+
+Run in Node, strict, on the virtual clock, it stops at each function the runtime does not answer. What it needed,
+in the order it asked:
+
+- **Before it ran**, from the census (211 functions): the 64-bit runtime had little of a desktop. Now:
+  - winsock and winmm, moved from the 32-bit runtime to `rt/windows/`, which both Windows runtimes link, with
+    WSADATA, HOSTENT, fd_set and `INVALID_SOCKET` at a 64-bit app's widths; `accept`, `listen`,
+    `getaddrinfo` (no name resolves), `WSAPoll`, `WSASendTo`, `WSARecvFrom`, `inet_pton` and `inet_ntop`
+    (Tracy's and enet's);
+  - the locale's functions (`rt/windows/locale.c`, also from the 32-bit runtime), with `CompareStringEx`,
+    `LCMapStringEx`, `EnumSystemLocalesW`, `GetDateFormatW`, `GetTimeFormatW`;
+  - `rt/windows-x64/desktop.c`: one monitor (`EnumDisplayMonitors`, `GetMonitorInfoW`, `EnumDisplayDevicesW`,
+    `EnumDisplaySettingsW`), the system's metrics and settings, the cursor, raw input, `GlobalMemoryStatusEx`,
+    the user's name and folders (`SHGetKnownFolderPath`), event tracing (providers register, sessions are
+    refused), and the features this machine lacks (other processes, pipes, completion ports, folder change
+    notifications, file mappings, links, the thread pool's timers) answered as Windows answers when they are not
+    there, so the caller's fallback runs;
+  - the window keeps what `SetWindowLongPtrW` puts in it (ezWindow's `this`), its place, and `SetWindowPos`;
+  - the CRT: `qsort` and `bsearch` with the app's comparison, the time functions (`_time64`, `_localtime64_s`,
+    `_mktime64`...), `_stat64`, `fgets`, `strncpy_s` and others;
+  - LoadLibrary of a plugin's copy (`ezRendererDX11.loaded`) finds the lifted DLL;
+  - the exe's path: an image's Windows app is told where its exe is (`SW_EXE`, `run.exe`), so `GetModuleFileName`
+    answers `C:\ezEngine\Output\Bin\WinVs2026Dev64\MeshRenderSample.exe` and ezEngine finds `Data` from it; that
+    folder and `C:\title` are one.
+- **Tracy**, linked into the Dev build, refuses a CPU without an invariant time stamp counter: the virtual CPU
+  now says it has one (CPUID 0x80000007), which it does (a steady 3 GHz count).
+- **WinMain's** narrow command line.
+- **The low 4 GiB.** Then ezFoundation prints `Reserved 3757.398 MB (18 vallocs, 282 heap allocs) of
+  low-memory.` and fails: a Dev build reserves all the address space below 4 GiB at start, and the heap's
+  blocks there, so that everything it allocates afterwards lies above it (a check for pointers cut to 32 bits).
+  In wasm32 there is nothing above it. The recipe asks for wasm64 (MEM3's `[hints.pisco] width`); then the
+  reservation ends at the first block above 4 GiB, as on Windows.
+
 ## Progress
 
 - **EZ0** (census, recipes and oracle): a zip step's `files`; `pisco census` lifts a recipe's `[code] load`; three

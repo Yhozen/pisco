@@ -156,7 +156,9 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   (occlusion counted), and the context's `Get` methods: two fixtures more, both within 2 levels of Wine's pictures.
   Geometry shaders and deferred contexts answer `E_NOTIMPL`. Its shaders translate to WGSL (SH0): 183 of the 185
   different ones, the other two geometry shaders. The image carries them, translated at build time from a recipe's
-  `[shaders] translate` (SH1). Next: EZ1 (started in Node).
+  `[shaders] translate` (SH1). EZ1: MeshRenderSample runs in Node, strict, through Tracy's start and ezFoundation's
+  first lines, to its reservation of the address space below 4 GiB, which a wasm32 build cannot give it. Next:
+  MeshRenderSample built as wasm64.
 - **WASAPI** (AU0, [ezengine.md](ezengine.md#sound)): Windows Core Audio's shared mode on the runtime's mixer, for
   FMOD Studio and miniaudio, which ezEngine's samples play through. `fixtures/wasapi` (two tones, polled and
   event-driven) prints Wine's 73 lines in Node, strict, on the virtual and the host's clock, and its sound is the
