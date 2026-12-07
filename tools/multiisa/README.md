@@ -3,34 +3,41 @@
 A demo in the spirit of ClairLabs' "boot Linux in milliseconds and run riscv64, aarch64 and x86_64
 executables without rebooting" (x.com/clair_labs/status/2129419135046291501), built on pisco's plan for
 Linux programs (docs/research/x86-paths.md): unkernel (Linux 7.3 compiled to WebAssembly) with kwemu as
-the user CPU, and pisco's lifter as the ahead-of-time path for x86-64.
+the user CPU, pisco's lifter as the ahead-of-time path for x86-64, and **rv2c** (this folder's own small
+RV64GC-to-C translator, see below) as an ahead-of-time path for riscv64.
+
+> rv2c is a separate demo translator in `tools/multiisa/rv2c/`, **not** a front end of pisco's lifter
+> (`crates/lifter` handles x86-64 only: it checks EM_X86_64). It follows the lifter's idea (machine code →
+> C → clang → wasm) but shares no code with it.
 
 What the page does:
 
-- **Instant start**: restores a booted guest from a snapshot (24.9 MiB, 256 MiB guest) to a shell that
+- **Instant start**: restores a booted guest from a snapshot (29.0 MiB, 256 MiB guest) to a shell that
   answers, and times every step (kernel fetch + compile, snapshot fetch, decode, restore, prompt).
   `?cold=1` boots the same kernel and initramfs from scratch instead, timed the same way.
 - **Three ISAs in one running kernel, chosen per binary**: the kernel's ELF loader picks the kwemu front
   end from `e_machine` at `execve` (EM_X86_64, EM_AARCH64, EM_RISCV). No binfmt_misc, no qemu, no reboot,
   one shared page cache, file system, pipes and scheduler. Each front end has an interpreter and a JIT
   to wasm on unkernel's shared JIT core.
-- **Doom on every ISA at once** (doomgeneric + Freedoom, built from source): `doom3` starts the x86-64,
-  AArch64 and RISC-V 64 builds of the same C source in the guest, each drawing its 320x200 quarter of one
-  `/dev/fb0` (kwfb lets one open file draw, so the shell opens it once and every copy inherits it), and a
-  fourth: the x86-64 binary lifted ahead of time to wasm by pisco, run by kwwasi on the browser's wasm
-  engine, streaming 8-bit frames through a FIFO to a native copy that draws them. The page paints the four
-  quarters and shows each process's own frame rate (a frame counter it writes under its picture).
-  "Doom timedemo race" runs the same 7117-tic demo flat out in all four at once.
-- **Fork the running machine**: snapshot the guest while the four Dooms run and resume two copies of it,
-  each in a kernel worker of its own, beside the original (the WAD mount comes along). All four Dooms go on
-  in every copy: the three emulated ones are guest processes and simply resume; the pisco one ran in a
-  host worker that belongs to the original, so the page kills its stub in each copy and starts it again
-  into the same FIFO, where the copy's drawing relay waits for a new writer (`-kwloop`). Each copy shows
-  its four frame rates (measured 00:31 -03: copy 1 68 / 70 / 72 / 49 fps, copy 2 67 / 69 / 68 / 73 for
-  x86-64 / AArch64 / RISC-V / AOT; attract mode, paced by the game).
-- **pisco's AOT build in the same shell**: the x86-64 CoreMark and Doom lifted by pisco to wasm are guest
-  files; the guest's binfmt_misc hands them to kwwasi, which runs them on the host's wasm engine (a worker
-  of the page), their ELF segments and files read from the guest's file system.
+- **Doom five ways at once** (doomgeneric + Freedoom, built from source): `doom3` starts the x86-64,
+  AArch64 and RISC-V 64 builds of the same C source in the guest (kwemu, JIT), each drawing its 320x200
+  fifth of one 1600x208 `/dev/fb0` (kwfb lets one open file draw, so the shell opens it once and every copy
+  inherits it), plus two translated ahead of time to wasm: the x86-64 binary lifted by pisco and the
+  riscv64 binary translated by rv2c. Those two run in kwwasi on the browser's wasm engine and stream 8-bit
+  frames through a FIFO each to a native copy that draws them. The page paints the five slots and shows
+  each process's own frame rate (a frame counter it writes under its picture). "Doom timedemo race" runs
+  the same 7117-tic demo flat out in all five at once.
+- **Fork the running machine**: snapshot the guest while the five Dooms run and resume two copies of it,
+  each in a kernel worker of its own, beside the original (the WAD mount comes along). All five Dooms go on
+  in every copy: the three emulated ones are guest processes and simply resume; the two AOT ones ran in
+  host workers that belong to the original, so the page kills their stubs in each copy and starts them
+  again into the same FIFOs, where the copy's drawing relays wait for a new writer (`-kwloop`). Each copy
+  shows its five frame rates (film run 02:19 -03: copy 1 65 / 68 / 69 / 47 / 43 fps, copy 2 71 / 69 / 70 /
+  41 / 33 for x86-64 / AArch64 / RISC-V / x86-64 AOT / RISC-V AOT; attract mode, paced by the game).
+- **AOT builds in the same shell**: the x86-64 CoreMark and Doom lifted by pisco and the riscv64 ones
+  translated by rv2c are guest files (`coremark-x86_64-aot`, `coremark-riscv64-aot`, `doom-*-aot`); the
+  guest's binfmt_misc hands them to kwwasi, which runs them on the host's wasm engine (a worker of the
+  page), their files read from the guest's file system.
 - **Cross-ISA pipes and files**: `seq 3 | isa-x86_64 filter | isa-aarch64 filter | isa-riscv64 filter`,
   a file written by a riscv64 program read by an x86-64 one, `file` (itself a riscv64 binary) naming
   every ISA and the wasm module, `uname -m` and `/proc/cpuinfo` as each ISA's task sees them.
@@ -68,6 +75,32 @@ timing script (`snapshot.mjs`), host reference measurements (`measure-host.sh`),
 headless Chrome runner (`web/run-chrome.mjs`), repeatable start-up timings (`web/timings.mjs`) and
 `build.sh` that does all of it.
 
+pisco's lifter and runtime (each change on its own commit, measured):
+
+- **`LIFTER_LOCAL_REGS`** (lifter, f1ac32c + c2a57c9), opt-in. Lifted functions keep the guest registers in
+  `c->r[16]`; with wasm32-wasip1-threads `c` points into *shared* memory, so clang may not promote or sink
+  stores to it out of a loop, and every lifted loop wrote its registers back on each iteration (seen as
+  `i64.store`s inside core_list_find's loop). With the flag, a Linux app's plain functions (no landing
+  pads, no soft entries) keep them in a local `u64 rl[16]`, copied from/to `c->r` around each statement
+  that hands `c` to a call and before each return. `=1` does it for functions with a loop, `=all` for every
+  plain function (the same speed on CoreMark); unset, the output is byte-identical to before. The guest's
+  x86-64 CoreMark is the `=all` build; Doom keeps the default (no gain, see Measured).
+- **Indirect-call cache** (runtime `rt/core.c`, 60e1889, always on): `rt_call` → `rt_dispatch` did a binary
+  search of the function table per indirect call (7 % of the lifted Doom timedemo's samples); a 4096-slot
+  direct-mapped cache of table indices, checked on use, sits in front of it. Doom +8 %.
+
+rv2c (`rv2c/`: `rv2c.py`, `rv2c-rt.{h,c}`, `build.sh`): static RV64GC Linux ELF → C → wasm32-wasi (wasi-sdk
+clang -O2). Whole functions are grouped into C functions of ~600 instructions with the registers as
+locals; direct branches are gotos, indirect jumps go through a dense pc table, calls are nested runs
+(`rv_call` until pc == return address with the same sp, so return addresses are not dispatch entries and
+loops stay reducible), registers are synced around calls by the psABI (tp/gp reloaded: musl sets tp
+inside a function), auipc+jalr pairs become direct gotos, small leaves are inlined per call site, and
+jump tables inside a function use that function's own switch. Small chunks matter because V8 has no OSR
+for wasm (a 2,500-instruction chunk never left Liftoff). It wants an unstripped ELF (FUNC symbols; a
+heuristic covers stripped ones) and a small syscall layer on wasi-libc (`rv2c-rt.c`). It is checked by
+CoreMark's CRCs and Doom's last-picture hash, both equal to native; it is a demo, not a general tool
+(static musl binaries, no threads, signals or fork in the translated program).
+
 pisco Doom backend and tools (`guest/doom/`): `doomgeneric_kwfb.c` (slots of /dev/fb0, options as
 arguments because pisco's runtime passes no environment, `-kwout`/`-kwrelay` frame stream, `-kwfps` with a
 hash of the last picture), `w_file_kw.c` (`-kwmapwad`: the WAD read into memory at open, so the pisco copy
@@ -75,8 +108,9 @@ makes no file reads while it plays: each would be a round trip to kwwasi in a bu
 `build.sh` (pinned doomgeneric e257a09 and Freedoom 0.13.0 by sha256), `build-wasm.sh` (straight-to-wasm
 comparison builds).
 
-Not done: i386 (the kernel has no CONFIG_COMPAT: an ia32 syscall table, compat signal frames and ELF32
-loading on the wasm arch; kwemu already decodes i386). pisco's AOT code runs as a separate wasm program
+Not done: i386 (a static i386 binary gets ENOEXEC: the kernel has no CONFIG_COMPAT, i.e. no ELF32 loading,
+ia32 syscall table, compat structs or compat signal frames on the wasm arch, and its x86 patch masks
+kwemu's IA32 mode; kwemu already decodes i386). No AArch64 AOT. rv2c is not part of pisco's lifter. pisco's AOT code runs as a separate wasm program
 next to the guest's CPUs, not as blocks inside kwemu (the seam x86-paths.md designs).
 
 ## Build and run
@@ -97,17 +131,25 @@ Steps can be run alone (`build.sh WORK site`).
 
 ## Measured (2026-12-06/07, America/Santiago; Intel Xeon, 8 vCPUs, shared box; Chrome 156 headless, Node 24.22.1)
 
+Note: at ~02:07 -03 the box was restarted on a host that runs native CoreMark ~7 % slower (28,827 vs
+31,027 it/s at 200k iterations); rows measured after that say so. Ratios are from interleaved runs.
+
 Start-up, `web/timings.mjs`, 7 fresh headless Chrome launches per mode against the local server
-(`cache-control: no-store`), 00:20 -03, min / median / max in ms:
+(`cache-control: no-store`), with the five-slot initramfs, min / median / max in ms:
 
 | mode | restore (or boot) start → shell prompt | page load → shell prompt |
 |---|---|---|
-| snapshot restore (default, 24.9 MiB) | 59.9 / 62.3 / 81.2 | 317.0 / 332.1 / 419.1 |
-| gzipped snapshot (5.6 MiB on the wire) | 58.8 / 68.6 / 81.0 | 358.6 / 381.9 / 391.7 |
-| cold boot (`?cold=1`) | 195.2 / 198.5 / 218.8 | 436.0 / 444.2 / 470.1 |
+| snapshot restore (default, 28.9 MiB), 01:2x | 56.6 / 60.8 / 74.2 | 293.2 / 310.4 / 370.7 |
+| gzipped snapshot (6.8 MiB on the wire), 01:2x | 60.4 / 68.6 / 81.4 | 362.8 / 365.9 / 384.8 |
+| cold boot (`?cold=1`), 01:2x | 193.7 / 199.7 / 212.9 | 435.5 / 464.8 / 484.3 |
+| snapshot restore (29.0 MiB), 02:20, slower host | 66.7 / 76.5 / 83.3 | 342.2 / 371.6 / 405.6 |
+| gzipped snapshot, 02:20, slower host | 69.4 / 70.8 / 100.5 | 376.1 / 400.4 / 468.7 |
+| cold boot, 02:20, slower host | 195.7 / 221.4 / 246.0 | 460.1 / 506.7 / 536.1 |
 
-Fork of the running machine with four Dooms in it, 5 runs: snapshot 52.7–77.0 ms (median 60.0), each copy
-resumed in a new kernel worker in 185–272 ms.
+(media/timings-final.md is the 02:20 run; media/prev-0120/ has the 01:2x one.)
+
+Fork of the running machine with five Dooms in it: snapshot 64–75 ms, each copy resumed in a new kernel
+worker in 248–334 ms (film run 02:19: 65.6 ms, 334 / 300 ms).
 
 Rebasing unkernel onto Yhozen/unkernel main (PR #2) — before = the same patches on 74c2ebd with its own JS
 and kernel, after = on 4cffbba; Node CLI, interleaved runs:
@@ -126,31 +168,61 @@ The x86 work in PR #2 speeds up program starts and large-code programs (+25 % Do
 pipelines), not CoreMark's inner loop. The x86_64 JIT was not made 2x faster here.
 
 CoreMark (CRCs validated; not reportable scores). Host rows by `measure-host.sh` (21:32), the
-straight-to-wasm rows 23:52, in-tab rows `?auto=bench` 00:19 (JIT) and 00:15 (`?jit=0`):
+straight-to-wasm rows 23:52, in-tab rows `?auto=bench` (JIT and AOT: 01:40 and 02:16 on the slower host,
+media/bench-timings.json is 02:16) and 00:15 (`?jit=0`):
 
 | run | it/s | vs native |
 |---|---|---|
 | x86_64 native | 29,969 | 100 % |
 | the same source compiled straight to wasm32 (wasi-sdk 34, Node WASI) | 37,951 | 127 % (see below) |
-| x86_64 pisco AOT, **inside the guest** in the tab (kwwasi) | 14,800–15,353 | ~50 % |
-| x86_64 pisco AOT in Node (pisco's runtime, no guest) | 15,300 | 51.1 % |
+| x86_64 pisco AOT `LIFTER_LOCAL_REGS=all`, in the tab (kwwasi) | 19,074 (02:16: 17,752) | 63.6 % |
+| x86_64 pisco AOT `LIFTER_LOCAL_REGS=all`, Node (pisco's runtime, no guest) | 19,246–19,294 | 64.2–64.4 % |
+| riscv64 rv2c AOT, in the tab (kwwasi) | 16,624 (02:16: 15,590) | 55.5 % |
+| riscv64 rv2c AOT, Node WASI | 16,129–16,750 | ~55 % |
+| x86_64 pisco AOT, default lifter, in the tab / Node | 15,612 / 15,300 | 52 / 51 % |
 | aarch64 qemu-user 10.0.13 (native host) | 7,485 (7,921 at 100k iterations) | 25.0 % |
 | riscv64 qemu-user (native host) | 6,412 (6,772 at 100k) | 21.4 % |
-| aarch64 in the tab, kwemu A64 + JIT | 3,840 | 12.8 % |
-| riscv64 in the tab, kwemu RV64 + JIT | 3,043 | 10.2 % |
-| x86_64 in the tab, kwemu x86-64 + JIT | 1,948 | 6.5 % |
+| aarch64 in the tab, kwemu A64 + JIT | 3,992 (02:16: 3,589) | 13.3 % |
+| riscv64 in the tab, kwemu RV64 + JIT | 3,433 (02:16: 3,231) | 11.5 % |
+| x86_64 in the tab, kwemu x86-64 + JIT | 2,102 (02:16: 1,832) | 7.0 % |
 | aarch64 / riscv64 / x86_64, interpreter only (`?jit=0`) | 988 / 961 / 482 | 3.3 / 3.2 / 1.6 % |
+
+Per ISA, engine against engine (same CoreMark source and flags, in the tab, 01:40 / 00:15):
+
+| ISA | interpreter | kwemu JIT | AOT to wasm | AOT vs JIT |
+|---|---|---|---|---|
+| x86-64 | 482 | 2,102 | 19,074 (pisco) | 9.1x |
+| riscv64 | 961 | 3,433 | 16,624 (rv2c) | 4.8x |
+| aarch64 | 988 | 3,992 | – | – |
 
 Differential: every CoreMark run above (native, qemu-user aarch64 and riscv64, kwemu x86-64 / A64 /
 RV64 with and without JIT, pisco AOT, straight-to-wasm) validates its CRCs; at the same 100,000
-iterations native, qemu-user (both ISAs), direct wasm and pisco AOT all report crcfinal 0xd340.
+iterations native, qemu-user (both ISAs), direct wasm, pisco AOT (every lifter mode) and rv2c all report
+crcfinal 0xd340.
 
 pisco versus wasm itself: the straight-to-wasm build is not like for like with native (wasm32's 4-byte
 pointers suit CoreMark's linked lists, and it is another clang), but it is the right yardstick for the
-lifter: at the same 100,000 iterations in the same guest through kwwasi, direct wasm ran 36,088 /
-36,617 / 39,730 it/s and pisco's lifted x86-64 14,432 / 14,793 / 15,378, so **pisco's CoreMark is about
-2.5x slower than the source compiled to wasm** (the RFC's target was ≤ 1.25x). For Doom the gap is smaller:
-**1.85x** (below).
+lifter. Same guest, kwwasi, Node CLI `--wasi`, interleaved runs:
+
+| | pisco AOT | straight to wasm | ratio |
+|---|---|---|---|
+| CoreMark 100k, before (default lifter, 23:52) | 14,432 / 14,793 / 15,378 | 36,088 / 36,617 / 39,730 | 0.40x |
+| CoreMark 100k, after (`LIFTER_LOCAL_REGS=all`, 01:43) | 19,011 / 19,183 / 19,198 | 39,904 / 40,209 / 40,486 | 0.48x |
+| CoreMark 100k, after (+ cache, 02:13, slower host) | 16,863 / 17,400 / 17,443 | 37,495 / 37,879 / 38,536 | 0.45x |
+| Doom timedemo, before (23:5x) | 1,127 / 1,153 | 2,093 / 2,129 | 0.54x |
+| Doom timedemo, after (indirect-call cache, 02:14, slower host) | 1,153 / 1,198 | 1,946 / 1,832 | 0.62x |
+
+The RFC's target (≤ 1.25x slower than wasm) is still not met. Where the CoreMark gap was looked for:
+flags (eager inline helpers; LLVM deletes the dead ones, cmp+jcc fold into compares: not it), memory
+through `GP()` (the identity for Linux apps: plain wasm loads: not it), indirect dispatch (rare in
+CoreMark: not it), register spills (**it**: the store-every-iteration above, fixed by
+`LIFTER_LOCAL_REGS`). What remains: x86-64's calling convention through the guest stack in memory
+(pushes/pops of callee-saved registers, return addresses), the 16-register copies at each call, and
+8-byte pointers in CoreMark's lists against wasm32's 4-byte ones. Doom did not gain from local registers
+(Node, 3 runs each: default 1,107–1,159 fps, `=all` 1,107–1,132, `=1` 1,127–1,148): a CPU profile of the
+lifted Doom timedemo has 33.5 % in doomgeneric's own `cmap_to_fb` (8-bit to 32-bit palette conversion,
+done every frame even when nothing is drawn), 16.6 % asleep in `poll_oneoff`, 10 % in R_DrawColumn and
+7 % in `rt_dispatch`, which the indirect-call cache removed (Node: 1,083–1,102 → 1,175–1,198 fps).
 
 Doom timedemo (Freedoom DEMO1, 7117 tics, no drawing; every engine ends on the same last picture, FNV-1a
 3ac75f8d, 7156 frames):
@@ -158,16 +230,21 @@ Doom timedemo (Freedoom DEMO1, 7117 tics, no drawing; every engine ends on the s
 | run | fps |
 |---|---|
 | x86_64 native | 2,568 / 2,622 |
-| straight to wasm, in the guest (kwwasi) | 2,093 / 2,129 |
-| x86_64 pisco AOT, in the guest (kwwasi) | 1,127 / 1,153 (beside two emulated timedemos: 1,159) |
-| riscv64 / aarch64 qemu-user (host) | 614–776 / 681–700 |
+| straight to wasm, in the guest (kwwasi) | 2,093 / 2,129 (02:14, slower host: 1,946 / 1,832) |
+| x86_64 pisco AOT, in the guest (kwwasi) | 1,153 / 1,198 (02:14, slower host, with the cache; before: 1,127 / 1,153) |
+| riscv64 rv2c AOT, in the guest (kwwasi) | 1,092 (01:1x); 962 / 1,004 (02:14, slower host) |
+| riscv64 / aarch64 qemu-user (host) | 614–788 / 681–700 |
 | aarch64 / riscv64 / x86_64 kwemu JIT, in the guest (Node) | 451 / 357 / 257 |
-| in the tab, all four at once (the emulated three share one guest CPU) | AOT 916, aarch64 122, riscv64 108, x86_64 96 |
-| in the tab, attract mode, all four at once | ~50–79 fps each (paced by the game, not the CPU) |
+| in the tab, all five at once (the emulated three share one guest CPU), 02:17 slower host | x86-64 AOT 940, riscv64 AOT 776, aarch64 110, riscv64 106, x86_64 91 |
+| the same, 01:2x (before the cache) | x86-64 AOT 926, riscv64 AOT 890, aarch64 117, riscv64 111, x86_64 96 |
+| in the tab, attract mode, all five at once | ~40–79 fps each (paced by the game, not the CPU) |
+
+rv2c's riscv64 Doom, inside the guest in a tab's worker, runs about 1.4x as fast as qemu-user's riscv64
+(native TCG) on the host (1,092 vs 788 at best).
 
 ## Licences
 
-pisco code here: GPL-2.0-or-later. unkernel patches: the kernel patch is GPL-2.0-only (Linux); kwemu
+pisco code here, rv2c included: GPL-2.0-or-later. unkernel patches: the kernel patch is GPL-2.0-only (Linux); kwemu
 changes and the riscv64 JIT GPL-2.0-or-later (the restored riscv64 code is unkernel's own,
 GPL-2.0-or-later); the WASI shim (js/) follows unkernel's js licence (MIT). Guest software,
 all open source and built from source or taken from Alpine packages: busybox (GPL-2.0, Alpine

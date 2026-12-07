@@ -33,4 +33,10 @@ for t in x86_64 aarch64 riscv64; do
 		core_list_join.c core_main.c core_matrix.c core_state.c core_util.c posix/core_portme.c \
 		-o "$OUT/$isa/coremark")
 	echo "$isa: $(file -b "$OUT/$isa/coremark" | cut -d, -f1-2)"
+	# the same build with its symbols, for rv2c (riscv64 → C → wasm), which wants function symbols
+	[ $isa = riscv64 ] && (cd "$COREMARK_SRC" && $ZIG cc -target $t-linux-musl -mcpu=$cpu -O2 -static \
+		-Iposix -I. -DPERFORMANCE_RUN=1 -DFLAGS_STR="\"-O2 zig-cc $t\"" \
+		-DUSE_CLOCK=0 -DUSE_PTHREAD=0 \
+		core_list_join.c core_main.c core_matrix.c core_state.c core_util.c posix/core_portme.c \
+		-o "$OUT/$isa/coremark.sym")
 done
