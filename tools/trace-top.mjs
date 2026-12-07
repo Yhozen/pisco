@@ -6,7 +6,7 @@
 // the page's have their names. Then the longest tasks' names by thread, from the timeline's events.
 import fs from 'node:fs';
 const argv = process.argv.slice(2), ci = argv.indexOf('--callers'), callee = ci >= 0 ? argv.splice(ci, 2)[1] : null;
-const [file, rowsArg] = argv, rows = +(rowsArg || 25);
+const [file, rowsArg] = argv, rows = +(rowsArg || 25), depth = +(process.env.DEPTH || 4);   // DEPTH: the callers in a chain
 const text = fs.readFileSync(file, 'utf8'), j = JSON.parse(text), evs = Array.isArray(j) ? j : j.traceEvents;
 const names = new Map(), profiles = new Map(), tasks = new Map();
 for (const e of evs) {
@@ -29,7 +29,7 @@ if (callee) {
     const by = new Map(); let sum = 0;
     for (const [id, t] of p.self) {
       if (p.nodes.get(id)?.functionName !== callee) continue;
-      const chain = []; for (let a = p.parents.get(id); a !== undefined && chain.length < 4; a = p.parents.get(a)) chain.push(p.nodes.get(a)?.functionName || '(anonymous)');
+      const chain = []; for (let a = p.parents.get(id); a !== undefined && chain.length < depth; a = p.parents.get(a)) chain.push(p.nodes.get(a)?.functionName || '(anonymous)');
       const k = chain.join(' < '); by.set(k, (by.get(k) || 0) + t); sum += t;
     }
     if (sum < 50000) continue;
