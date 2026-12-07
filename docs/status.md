@@ -113,12 +113,11 @@ apps; Doom; XCL's checks). What is left before and during step 5:
    ([desire.md](desire.md#progress), D2).
 5. **Audio**: PCM, XMA2 and Opus voices play (FFmpeg); each XMA buffer is decoded whole when it is submitted,
    so XMA streamed across buffers is not handled, and XAudio2 has no device callbacks yet.
-6. **Speed** ([speed.md](speed.md)): a round of work after a comparison with DAISY: Stockfish's `bench` from
-   220 k to 470 k nodes a second in Node on an M1 (DAISY's Rosetta output: 726 k, its lifted
-   arm64 output: 87 k), and DAISY's benchmark of loops, calls and `qsort` from 1.39 s to 1.15 s there (DAISY:
-   0.89 s and 1.06 s). What is left is in calls: every register a function uses goes
-   through memory at each one. Next: registers across calls, AVX2 paths (the virtual CPU reports up to SSE4.2 and
-   POPCNT, no AVX), a native build of the lifted C ([hosts.md](hosts.md)), wasm64 only when needed.
+6. **Speed**: lifted code runs ~1–3× native ([research/daisy-speed.md](research/daisy-speed.md): flags are lazy,
+   registers stay in wasm locals across guest memory accesses, long loops reach V8's optimizing compiler). Stockfish
+   19 is 2.8× native (its search 3.4×, its NNUE 2–2.5×). Next: registers as locals with a store and reload around
+   calls out, cheaper guest calls, AVX2 paths (the virtual CPU
+   reports up to SSE4.2 and POPCNT, no AVX), wasm64 only when needed.
 
 Done since the first version of this list: D3D12.X (Doom, XCL's checks), GameInput readings (keyboard and
 gamepad, from the page), saves kept in OPFS in the browser and in a folder in Node (`SW_SAVES`).
@@ -129,6 +128,9 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   `bench` searches 2,497,913 nodes, the signature published with the release, at 196 k nodes/s in Node on
   the Linux machine and 470 k on an M1 (113 k and 221 k before the speed work, [speed.md](speed.md); Chrome not
   measured since: ~111 k before).
+- **msvcrt.dll for 64-bit apps that import it directly**: `printf`, `fprintf`, `sprintf`, `_snprintf` with their
+  arguments in the call, and `qsort`, equal to Wine's (`fixtures/crt64`, `tests/run.sh win64`). Still in the 32-bit
+  runtime only, so a stub for a 64-bit app: `rand`, `srand`, `sscanf`, `_itoa`, `wcstombs` and a few more.
 - **The graphics ladder's steps 1–2**: SimpleTriangleDesktop (both builds, through DXGI, with Microsoft's C++
   runtime DLLs lifted and MSVC C++ exceptions) and SimplePBR (DirectXTK12, PBR with image-based lighting, HDR)
   render in headless Chrome (§3.20, §3.21).

@@ -98,25 +98,25 @@ typedef V __attribute__((aligned(1), may_alias)) Va;
 typedef __UINTPTR_TYPE__ uptr;
 // guest address -> host pointer: wasm32 keeps the low 32 bits, wasm64 all 64
 #define GP(a) ((uptr)(a))
-#if defined(PISCO_LIFTED) && defined(__wasm__) && !defined(__PIC__) && !defined(PISCO_NO_MEM0)
-// Lifted code (the lifter defines PISCO_LIFTED in its files) reaches guest memory through rt_mem0, a symbol nothing
-// defines: weak, so the linker gives it address 0, and the address computed is the one GP gives. To the compiler it is
-// an object of its own, so a guest load or store cannot be one of the Cpu's fields (a lifted function's `c` is
-// restrict): the registers stay in locals between calls, and a loop without calls writes none of them to memory.
-// Measured on a CRC loop: 8 stores to the Cpu an iteration before, none after. The runtime's own files keep the plain
-// form: there a guest address and a host pointer to the same bytes do meet.
-extern u8 rt_mem0[] __attribute__((weak));
-#define GQ(T, a) ((T *)(rt_mem0 + (uptr)(a)))
+// In lifted code (LIFTED_CODE, which the lifter defines), a guest access is an offset from rt_gm_base, a weak symbol
+// nothing defines, so at address 0: the access is the same load or store, but the compiler sees an object of its
+// own, which a `Cpu *__restrict c` cannot point into. So it keeps the guest's registers out of c->r and c->x between
+// calls, past guest stores. Not in the runtime: its code reaches the same bytes through host pointers too (a record
+// from calloc, written with M32), which the compiler would then take for another object. A position-independent
+// module (a side module) would reach the symbol through its GOT: it keeps plain addresses.
+#if defined(__wasm__) && !defined(__PIC__) && defined(LIFTED_CODE)
+extern unsigned char rt_gm_base[] __attribute__((weak));
+#define GM(a) (rt_gm_base + (uptr)(a))
 #else
-#define GQ(T, a) ((T *)GP(a))
+#define GM(a) ((unsigned char *)GP(a))
 #endif
-#define M8(a)  (*GQ(u8a, a))
-#define M16(a) (*GQ(u16a, a))
-#define M32(a) (*GQ(u32a, a))
-#define M64(a) (*GQ(u64a, a))
-#define MF32(a) (*GQ(f32a, a))
-#define MF64(a) (*GQ(f64a, a))
-#define MV(a)  (*GQ(Va, a))
+#define M8(a)  (*(u8a *)GM(a))
+#define M16(a) (*(u16a *)GM(a))
+#define M32(a) (*(u32a *)GM(a))
+#define M64(a) (*(u64a *)GM(a))
+#define MF32(a) (*(f32a *)GM(a))
+#define MF64(a) (*(f64a *)GM(a))
+#define MV(a)  (*(Va *)GM(a))
 // A whole vector register copied (movdqa, movups: register to register, from memory, to memory) is written
 // X[5]=VV(X[2]): its two 64-bit lanes, one typed value. A union assigned to a union is a 16-byte memcpy to the
 // compiler, and no value passes through one: a register copied that way stayed in the Cpu's memory, read again by
@@ -659,11 +659,12 @@ static inline V pmulhw(V a, V b) { v128_t x = TOV(a), y = TOV(b);
   return FROMV(wasm_i16x8_shuffle(wasm_i32x4_extmul_low_i16x8(x, y), wasm_i32x4_extmul_high_i16x8(x, y), 1, 3, 5, 7, 9, 11, 13, 15)); }
 static inline V pmulhuw(V a, V b) { v128_t x = TOV(a), y = TOV(b);
   return FROMV(wasm_i16x8_shuffle(wasm_u32x4_extmul_low_u16x8(x, y), wasm_u32x4_extmul_high_u16x8(x, y), 1, 3, 5, 7, 9, 11, 13, 15)); }
-// u8 x s8, pairs summed with signed saturation
-static inline V pmaddubsw(V a, V b) { v128_t x = TOV(a), y = TOV(b);   // (the even and the odd bytes in place, by shifts: 8 operations, no shuffle)
-  v128_t even = wasm_i16x8_mul(wasm_v128_and(x, wasm_i16x8_const_splat(0xff)), wasm_i16x8_shr(wasm_i16x8_shl(y, 8), 8));
-  v128_t odd = wasm_i16x8_mul(wasm_u16x8_shr(x, 8), wasm_i16x8_shr(y, 8));
-  return FROMV(wasm_i16x8_add_sat(even, odd)); }
+// u8 x s8, pairs summed with signed saturation: each 16-bit lane's even and odd bytes apart by shifts and a mask (no
+// shuffles), each product within 16 bits (255 x -128 at most)
+static inline V pmaddubsw(V a, V b) { v128_t x = TOV(a), y = TOV(b);
+  v128_t xe = wasm_v128_and(x, wasm_i16x8_splat(0xff)), xo = wasm_u16x8_shr(x, 8);
+  v128_t ye = wasm_i16x8_shr(wasm_i16x8_shl(y, 8), 8), yo = wasm_i16x8_shr(y, 8);
+  return FROMV(wasm_i16x8_add_sat(wasm_i16x8_mul(xe, ye), wasm_i16x8_mul(xo, yo))); }
 static inline V psadbw(V a, V b) { v128_t x = TOV(a), y = TOV(b);
   v128_t d = wasm_v128_or(wasm_u8x16_sub_sat(x, y), wasm_u8x16_sub_sat(y, x));
   v128_t s = wasm_u32x4_extadd_pairwise_u16x8(wasm_u16x8_extadd_pairwise_u8x16(d));
