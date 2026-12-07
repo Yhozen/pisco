@@ -625,6 +625,10 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
     for l in &r.load { key.push_str(&format!("load {l}\n")); }
     for h in ["rt/cpu.h", "rt/modules.h"] { key.push_str(&format!("{h} {}\n", oci::sha256(&io(std::fs::read(t.root.join(h)), &t.root.join(h))?))); }
     key.push_str(&format!("clang {}\nopt {}\n", t.clang_version, r.opt));
+    // the lifter's own switches that change the C it writes (docs/speed.md): a build with one set is another lift
+    for v in ["LIFTER_AGAIN", "LIFTER_AGAIN_ALL", "LIFTER_MUSTTAIL", "LIFTER_PART_BYTES"] {
+        if let Some(x) = std::env::var_os(v) { key.push_str(&format!("env {v}={}\n", x.to_string_lossy())); }
+    }
     let key = oci::sha256(key.as_bytes());
     let out = cache.join("lift").join(&key);
     let time = Instant::now();
