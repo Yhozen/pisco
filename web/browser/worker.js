@@ -70,6 +70,7 @@ function run(d, stateLib = null) {
   };
   // the app's files, fetched on first use (a synchronous request: workers may block)
   const files = new Map();
+  const LARGE = 64 << 20;   // (bytes: a file larger is read by ranges)
   const enc_ = (p) => p.split('/').map(encodeURIComponent).join('/');
   // a name the runtime asks for: in the app's folder, or "c:/..." on the drive (only an app image has one)
   const urlOf = (name) => (drive ? drive + enc_(driveName(name, folder)) : /^c:(\/|$)/i.test(name) ? null : dir + enc_(name));
@@ -102,9 +103,31 @@ function run(d, stateLib = null) {
     fault: (kind, a) => { const why = `${kinds[kind]}${kind === 5 ? '' : ` at 0x${BigInt.asUintN(64, a).toString(16)}`}`; bus.postMessage({ out: `pisco: ${why}\n` }); exit(120, why); },
     now_us: () => clock() * 1000,
     disk_keep: () => {},   // (SW_DISK_KEEP: Node only)
+    // the Android runtime's decoders: WebCodecs on the page's thread (web/browser/media.js), as Node's are ffmpeg on its own
+    video_open: (id, mime, len, w, h, ring) => bus.postMessage({ media: { video: { open: { id, mime: text(mime, len), w, h, ring: ring >>> 0 } } } }),
+    video_queue: (id, data, len, pts) => { const b = new Uint8Array(memory.buffer, data >>> 0, len >>> 0).slice(); bus.postMessage({ media: { video: { queue: { id, data: b, pts } } } }, [b.buffer]); },
+    video_flush: (id) => bus.postMessage({ media: { video: { flush: { id } } } }),
+    video_close: (id) => bus.postMessage({ media: { video: { close: { id } } } }),
+    adec_open: (id, rate, ch, csd, len, ring) => {
+      if (typeof AudioDecoder === 'undefined') return 0;   // (0: the guest's codec gives silence)
+      bus.postMessage({ media: { audio: { open: { id, rate, ch, csd: new Uint8Array(memory.buffer, csd >>> 0, len >>> 0).slice(), ring: ring >>> 0 } } } }); return 1;
+    },
+    adec_queue: (id, data, len, pts) => { const b = new Uint8Array(memory.buffer, data >>> 0, len >>> 0).slice(); bus.postMessage({ media: { audio: { queue: { id, data: b, pts } } } }, [b.buffer]); },
+    adec_flush: (id) => bus.postMessage({ media: { audio: { flush: { id } } } }),
+    adec_close: (id) => bus.postMessage({ media: { audio: { close: { id } } } }),
     read_file: (name, nlen, off, len, dst) => {
-      const f = file(text(name, nlen)); if (!f) return 0;
-      const o = Number(off), src = f.subarray(o, o + Number(len)); u8().set(src, Number(dst)); return src.length;
+      const n = text(name, nlen), o = Number(off), l = Number(len);
+      // a large file (a machine's disk, read 64 KB at a time as the guest uses it): only the bytes asked for, by a
+      // Range request, not the whole file
+      if (!driveIndex && !files.has(n) && +(ask(n, 'stat') ?? 0) > LARGE) {
+        const u = urlOf(n); if (!u || !l) return 0;
+        const x = new XMLHttpRequest(); x.open('GET', u, false); x.responseType = 'arraybuffer'; x.setRequestHeader('Range', `bytes=${o}-${o + l - 1}`); x.send();
+        if (x.status !== 206 && x.status !== 200) return 0;
+        let b = new Uint8Array(x.response); if (x.status === 200) b = b.subarray(o, o + l);
+        bus.postMessage({ fetched: b.length }); u8().set(b, Number(dst)); return b.length;
+      }
+      const f = file(n); if (!f) return 0;
+      const src = f.subarray(o, o + l); u8().set(src, Number(dst)); return src.length;
     },
     stat: (name, nlen) => { const r = ask(text(name, nlen), 'stat'); return r === null ? -1n : BigInt(r); },
     // a file's time, seconds since 1970 (0: none; a server that does not answer ?mtime gives none)

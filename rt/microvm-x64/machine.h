@@ -125,6 +125,7 @@ int machine_enterable_kernel(u64 pc);   // the kernel's lifted code can be enter
 int machine_is_function(Cpu *c, u64 pc);   // a lifted function starts there (in the address space that runs)
 int machine_resumable(void);          // every task's host stack could be started afresh from the guest's own stack
 void machine_restart(u64 pc) __attribute__((noreturn));   // the tasks' host stacks dropped; the CPU goes on at pc
+void machine_where(Cpu *c, u64 pc);   // a note: the program whose code is at pc, and the offset
 
 // ---- snapshots (snapshot.c): the machine's state is its memory, taken where no host stack holds any of it ----
 int machine_snapshot_wanted(void);

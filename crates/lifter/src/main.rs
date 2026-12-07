@@ -1838,7 +1838,15 @@ fn ea(i: &Instruction) -> String {
         write!(s, "{}R[{}]*{}", if s.is_empty() { "" } else { "+" }, gpr(i.memory_index()), i.memory_index_scale()).unwrap();
     }
     let d = i.memory_displacement64();
-    if d != 0 || s.is_empty() {
+    // 32-bit addressing (prefix 67h: `movzbl -0x1(%edi),%eax`, ART's string compare): the sum wraps at 4 GiB, the
+    // displacement a 32-bit number (iced gives it zero-extended), the registers' upper halves not part of it
+    let a32 = i.memory_base().size() == 4 || i.memory_index().size() == 4;
+    if a32 {
+        if d != 0 || s.is_empty() {
+            write!(s, "{}0x{:x}u", if s.is_empty() { "" } else { "+" }, d as u32).unwrap();
+        }
+        s = format!("(u64)(u32)({s})");
+    } else if d != 0 || s.is_empty() {
         write!(s, "{}0x{:x}ull", if s.is_empty() { "" } else { "+" }, d).unwrap();
     }
     if i.segment_prefix() == Register::GS {

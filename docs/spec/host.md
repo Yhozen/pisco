@@ -26,13 +26,17 @@ takes its start argument as an i64. The other arguments are as listed below.
 
 ## `host` functions
 
-41 functions, by the runtime that imports them (a module imports only its base's).
+49 functions, by the runtime that imports them (a module imports only its base's).
 
 | Function | Signature (C) | Imported by | Means |
 |---|---|---|---|
+| `adec_close` | `void host_adec_close(u32 id)` | android-x64 |  |
+| `adec_flush` | `void host_adec_flush(u32 id)` | android-x64 |  |
+| `adec_open` | `u32 host_adec_open(u32 id, u32 rate, u32 channels, u32 csd, u32 csd_len, u32 ring)` | android-x64 | 1 when the host decodes |
+| `adec_queue` | `void host_adec_queue(u32 id, u32 data, u32 len, s64 pts)` | android-x64 |  |
 | `android_input_open` | `void host_android_input_open(u32 ring)` | android-x64, react-native | the host writes input events there |
-| `audio_dump` | `void host_audio_dump(const float *frames, u32 n)` | core | the frames the mixer mixed, for SW_AUDIO_WAV |
-| `audio_open` | `void host_audio_open(uptr ring)` | core | the host starts playing the mixer's ring (rt/mixer.h) |
+| `audio_dump` | `void host_audio_dump(const float *frames, u32 n)` | android-x64, core | the frames the mixer mixed, for SW_AUDIO_WAV |
+| `audio_open` | `void host_audio_open(u32 ring)` | android-x64, core | the host starts playing the mixer's ring (rt/mixer.h) |
 | `co_switch` | `void host_co_switch(int from, int to, int start, int dead)` | microvm-x64 | suspends `from` (or drops it: dead); resumes `to` or starts it |
 | `console_open` | `void host_console_open(u32 ring)` | microvm-x64 | the host writes the console's input there |
 | `disk_keep` | `void host_disk_keep(u64 offset, u64 src, u32 len)` | microvm-x64 | a request: a header (type, sector), the data, a status byte; each a descriptor of the chain SW_DISK_KEEP=<file>: what the guest writes to the disk, written there by the host too (web/run-node.mjs), which reads the disk from there the next time: a machine whose disk keeps its writes from run to run |
@@ -70,6 +74,10 @@ takes its start argument as an i64. The other arguments are as listed below.
 | `store_read` | `void host_store_read(u32 index, void *dst)` | core | the bytes of stored file `index` |
 | `store_remove` | `void host_store_remove(const char *name, u32 len)` | core | what the app wrote at a path is gone |
 | `store_save` | `void host_store_save(const char *name, u32 len, const void *data, u32 n)` | core | what the app wrote at a path: kept by the host, apart from the image |
+| `video_close` | `void host_video_close(u32 id)` | android-x64 |  |
+| `video_flush` | `void host_video_flush(u32 id)` | android-x64 |  |
+| `video_open` | `void host_video_open(u32 id, u32 mime, u32 mime_len, u32 width, u32 height, u32 ring)` | android-x64 | the host's decoders (web/run-node.mjs: ffmpeg): it writes each decoded frame into the decoder's ring |
+| `video_queue` | `void host_video_queue(u32 id, u32 data, u32 len, s64 pts)` | android-x64 |  |
 | `win32_input_open` | `void host_win32_input_open(uptr ring)` | core | from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel (a: 120 a notch, positive away from the user). Node has no page: its ring stays empty. |
 
 ## WASI functions
@@ -127,6 +135,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_EXIT_FRAMES` | run | end the run after this many presents |
 | `SW_FAULT_ADDR` | debug | the machine: say the instruction of each page fault at this address (hex) |
 | `SW_FDS` | process | the open descriptors an execve passes on |
+| `SW_FFMPEG` | run | the Android runtime: the ffmpeg its video decoders run (default `ffmpeg` on the PATH; Node, web/video-node.mjs) |
 | `SW_FILES` | debug | every file the app opens |
 | `SW_FMOD_TRACE` | debug | every FMOD call, to set against Wine's +snoop |
 | `SW_FRESH` | run | the machine in Node, with SW_STATE: `1`, boot whatever the file holds |

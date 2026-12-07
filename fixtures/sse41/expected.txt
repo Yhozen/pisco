@@ -47,3 +47,4 @@ pclmulqdq b8a6190545cd25a8 3f219e82c24aa22f
 pclmulqdq 2298d3b40ff6f0d4 1ea4ef8833cacce8
 crc32 25bcdcbb 0000000013c16fad
 jrcxz 2
+addr32 22
