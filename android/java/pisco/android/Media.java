@@ -29,11 +29,16 @@ import java.util.PriorityQueue;
 public final class Media {
   private Media() {}
 
-  static final String[][] CODECS = {
-    {"c2.pisco.avc.decoder", "video/avc"},
-    {"c2.pisco.hevc.decoder", "video/hevc"},
-    {"c2.pisco.aac.decoder", "audio/mp4a-latm"},
-  };
+  // the decoders offered: the video ones the host decodes (a player picks HEVC only where it is decoded), and AAC
+  static final String[][] CODECS = codecs();
+  private static String[][] codecs() {
+    int v = Host.videoCodecs();
+    java.util.List<String[]> l = new java.util.ArrayList<>();
+    if ((v & 1) != 0) l.add(new String[] {"c2.pisco.avc.decoder", "video/avc"});
+    if ((v & 2) != 0) l.add(new String[] {"c2.pisco.hevc.decoder", "video/hevc"});
+    l.add(new String[] {"c2.pisco.aac.decoder", "audio/mp4a-latm"});
+    return l.toArray(new String[0][]);
+  }
 
   // ---- MediaCodecList ----
 

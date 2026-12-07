@@ -231,4 +231,5 @@ void pisco_host_adec_queue(int32_t id, const void* data, int32_t len, int64_t pt
 int32_t pisco_host_adec_pcm(int32_t id, void* dst, int32_t cap) { (void)id; (void)dst; (void)cap; return 0; }
 void pisco_host_adec_flush(int32_t id) { (void)id; }
 void pisco_host_adec_close(int32_t id) { (void)id; }
+int32_t pisco_host_video_codecs(void) { return 3; }   /* (offered, as before; nothing decodes them here) */
 void pisco_host_sound(const void* pcm, int32_t bytes, int32_t rate, int32_t channels, int32_t encoding) { (void)pcm; (void)bytes; (void)rate; (void)channels; (void)encoding; }

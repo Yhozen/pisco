@@ -23,6 +23,8 @@
 //  14 adec_flush(id), 15 adec_close(id)
 //  16 sound(pcm, bytes, rate | channels << 32 | encoding << 40)   what an AudioTrack plays (encoding: Android's,
 //                                        2 16-bit, 4 float), to the sound output
+//  17 video_codecs                      -> the video the host decodes: 1 H.264, 2 HEVC (SW_VIDEO_CODECS, default
+//                                        "avc,hevc"; the page sets it from what its WebCodecs decodes)
 #include "rt.h"
 #include "gpu_ring.h"
 #include "../microvm-x64/machine.h"
@@ -242,6 +244,8 @@ int machine_port_out(Cpu *c, u16 port, u32 v) {
   case 14: adec_flush(a); R[RAX] = 0; break;
   case 15: adec_close(a); R[RAX] = 0; break;
   case 16: sound(c, a, b, d); R[RAX] = 0; break;
+  case 17: { const char *e = getenv("SW_VIDEO_CODECS"); if (!e) e = "avc,hevc";
+             R[RAX] = (strstr(e, "avc") ? 1 : 0) | (strstr(e, "hevc") ? 2 : 0); break; }
   default: R[RAX] = (u64)-1;
   }
   return 1;

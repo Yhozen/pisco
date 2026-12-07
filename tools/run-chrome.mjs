@@ -23,6 +23,9 @@
 //   Input.dispatchMouseEvent, Runtime.evaluate, Page.captureScreenshot: <SHOTS>-input-<s>.png, ...) sent that many seconds after the first console line that matches
 //   INPUT_AFTER (a regular expression; default: the first line); INIT_SCRIPT=<js> runs in the page before its own
 //   scripts (Page.addScriptToEvaluateOnNewDocument: a stand-in gamepad, say);
+//   CPU_PROFILE=<prefix> CPU_PROFILE_AT=<from>,<to> (s): the page's workers profiled between those times (V8's
+//   sampler), each into <prefix>-<n>.cpuprofile (Chrome's DevTools opens it), and the functions with the most samples
+//   printed (where a machine's worker spends its time)
 //   CHROME_ARGS=<flags> more for Chrome (`--disable-extensions`: a browser whose installed extensions get in the way of
 //   the workers' synchronous requests, which then fail with a NetworkError); CHROME_LOG=1 Chrome's own log on stderr
 import { spawn } from 'node:child_process'; import path from 'node:path'; import fs from 'node:fs'; import os from 'node:os';
@@ -72,8 +75,23 @@ const page = targets.find((t) => t.type === 'page');
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 let id = 0, url = '', shotId = 0, exitCode = 0; const timed = new Map(); const send = (method, params = {}) => ws.send(JSON.stringify({ id: ++id, method, params }));
 const replies = new Map(); const ask = (method, params = {}) => new Promise((resolve) => { replies.set(id + 1, resolve); send(method, params); });   // (a call whose answer is wanted)
+const workers = [], profiled = new Map();
 ws.onmessage = (e) => {
   const m = JSON.parse(e.data);
+  // CPU_PROFILE: each worker as it starts, then its profile
+  if (m.method === 'Target.attachedToTarget' && process.env.CPU_PROFILE) {
+    const sid = m.params.sessionId; workers.push(sid);
+    ws.send(JSON.stringify({ id: ++id, sessionId: sid, method: 'Profiler.enable' }));
+    ws.send(JSON.stringify({ id: ++id, sessionId: sid, method: 'Runtime.runIfWaitingForDebugger' }));
+  }
+  if (profiled.has(m.id) && m.result?.profile) {
+    const n = profiled.get(m.id), prof = m.result.profile, f = `${process.env.CPU_PROFILE}-${n}.cpuprofile`;
+    fs.writeFileSync(f, JSON.stringify(prof));
+    const self = new Map(); let all = 0;
+    for (const node of prof.nodes) { const k = `${node.callFrame.functionName || '(anonymous)'} ${node.callFrame.url.split('/').pop()}:${node.callFrame.lineNumber}`; self.set(k, (self.get(k) || 0) + (node.hitCount || 0)); all += node.hitCount || 0; }
+    console.log(`cpu profile of worker ${n}: ${all} samples, ${f}`);
+    for (const [k, v] of [...self].sort((a, b) => b[1] - a[1]).slice(0, 15)) console.log(`  ${(100 * v / all).toFixed(1).padStart(5)}%  ${k}`);
+  }
   if (m.method === 'Runtime.consoleAPICalled') {
     const s = m.params.args.map((a) => a.value ?? a.description ?? '').join(' ');
     const x = s.match(/^pisco exit (-?\d+)$/);
@@ -95,6 +113,12 @@ const playInput = () => { for (const [t, method, params] of JSON.parse(process.e
 ws.onopen = () => {
   send('Runtime.enable');
   if (process.env.INIT_SCRIPT) { send('Page.enable'); send('Page.addScriptToEvaluateOnNewDocument', { source: process.env.INIT_SCRIPT }); }
+  if (process.env.CPU_PROFILE) {
+    send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+    const [from, to] = (process.env.CPU_PROFILE_AT || '30,60').split(',').map(Number);
+    setTimeout(() => { for (const sid of workers) ws.send(JSON.stringify({ id: ++id, sessionId: sid, method: 'Profiler.start' })); console.log(`profiling ${workers.length} workers`); }, from * 1000);
+    setTimeout(() => { workers.forEach((sid, n) => { profiled.set(++id, n); ws.send(JSON.stringify({ id, sessionId: sid, method: 'Profiler.stop' })); }); }, to * 1000);
+  }
   url = `http://127.0.0.1:${port}/${tree ? `play/${version}/` : 'browser/index.html'}?${tree ? `app=${encodeURIComponent(app)}&autostart=1` : image ? 'image=/files/0/' : `wasm=/files/0/${path.basename(wasm)}&exe=/files/1/${path.basename(exe)}`}&args=${encodeURIComponent(args.join(' '))}${process.env.SW_TRACE ? `&trace=${process.env.SW_TRACE}` : ''}${capture ? '&capture=1' : ''}${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}`;
   send('Page.navigate', { url });
   // SHOTS_AT=<s>,<s>...: the page then, as <SHOTS (default shot)>-<s>.png

@@ -590,6 +590,11 @@ async function run(image) {
   // a machine with a network starts its clock at today's date (a certificate, a service, checks it), not 2005's
   if (env.SW_NET && env.SW_NET !== '0' && env.SW_DATE === undefined) env.SW_DATE = String(Math.floor(Date.now() / 1000));
   if (q.get('trace')) env.SW_TRACE = q.get('trace');
+  // the video an Android app is offered: what this browser's WebCodecs decodes (no HEVC in headless Chrome on Linux)
+  if (env.SW_VIDEO_CODECS === undefined && typeof VideoDecoder !== 'undefined') {
+    const ok = async (codec) => (await VideoDecoder.isConfigSupported({ codec, codedWidth: 1920, codedHeight: 1080 }).catch(() => ({}))).supported;
+    env.SW_VIDEO_CODECS = (await Promise.all([['avc', 'avc1.640028'], ['hevc', 'hvc1.1.6.L120.90']].map(async ([n, c]) => (await ok(c) ? n : '')))).filter(Boolean).join(',');
+  }
   // a Linux app: the page is its terminal, as wide as the text area (&SW_TTY=0: its output is a pipe instead)
   if (image && !image.settings.draws) document.body.classList.add('text');
   if (image?.settings.text) {
