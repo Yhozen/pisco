@@ -656,6 +656,13 @@ impl Server {
                 match std::fs::read(&f) { Ok(b) => self.document(req, w, name, b)?, Err(_) => error(w, 404, "not found")? }
             }
             ["play", pv, ..] => error(w, 404, &format!("this is pisco {v}: its page is /play/{v}/, and it runs the images of that version only (not {pv})"))?,
+            // the catalogue and its pictures, as the site has them, for the store's pages: of this origin, so a page
+            // reads them as it does on the web
+            ["catalogue", "index.json"] => match self.catalogue() { Ok(c) => self.document(req, w, "index.json", serde_json::to_vec(&c).unwrap_or_default())?, Err(e) => error(w, 502, &e)? },
+            ["media", rest @ ..] if !rest.is_empty() && rest.iter().all(|p| segment(p)) => match self.media(&rest.join("/")) {
+                Ok(f) => { let len = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0); self.ranged(req, w, &f, 0, len, crate::web::content_type(rest.last().copied().unwrap_or("")), "no-cache")?; }
+                Err(e) => error(w, 404, &e)?,
+            },
             ["images", app, iv, rest @ ..] => {
                 let Some(dir) = self.image_of(app).filter(|_| *iv == v) else { error(w, 404, &format!("no image of {app} for pisco {iv} here (pisco {v}; pisco list)"))?; return Ok(true) };
                 let img = match oci::open(&dir) { Ok(i) => i, Err(e) => { error(w, 500, &e)?; return Ok(true) } };
@@ -682,6 +689,22 @@ impl Server {
             _ => error(w, 404, "not found")?,
         }
         Ok(true)
+    }
+    /// A picture or a recording of the catalogue (/media/<app>/<version>/<name>), fetched once from the store's site
+    /// into the cache, where it stays (its address names the version)
+    fn media(&self, path: &str) -> R<PathBuf> {
+        let f = kit::cache(&self.root).join("media").join(path);
+        if f.is_file() { return Ok(f); }
+        let Some(origin) = &self.store_origin else { return Err("no store's site here to fetch it from (PISCO_STORE)".into()) };
+        let url = format!("{}/media/{path}", origin.trim_end_matches('/'));
+        if let Some(d) = f.parent() { std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?; }
+        // a name of this request's own, then renamed: two pages asking at once each write their own
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let part = PathBuf::from(format!("{}.{}.{nanos}.part", f.display(), std::process::id()));
+        let o = std::process::Command::new("curl").args(["-fsSL", "--proto", "=https,http", "--max-time", "120", "-o"]).arg(&part).arg(&url).output().map_err(|e| format!("curl: {e}"))?;
+        if !o.status.success() { let _ = std::fs::remove_file(&part); return Err(format!("{url}: {}", String::from_utf8_lossy(&o.stderr).trim())); }
+        std::fs::rename(&part, &f).map_err(|e| format!("{}: {e}", f.display()))?;
+        Ok(f)
     }
     /// The store's built pages (docs/spec/local.md), at the addresses the site's Worker gives them
     /// (cloud/apps/site/src/paths.ts): a page that is not there is the store's 404.html, with status 404
@@ -729,14 +752,15 @@ impl Server {
     }
 }
 /// pisco's own roots: what is not below one of them is the store's, when this pisco has its pages
-const ROOTS: &[&str] = &["v1", "play", "images", "files", "net", "launcher"];
+const ROOTS: &[&str] = &["v1", "play", "images", "files", "net", "launcher", "catalogue", "media"];
+/// A segment of an address the site's Worker takes (cloud/apps/site/src/paths.ts): no `..`, no empty one, no `\`
+fn segment(s: &str) -> bool { s.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._~+-".contains(&b)) }
 /// The store's file for an address, as the site's Worker maps it (cloud/apps/site/src/paths.ts, pageKeyOf), and
 /// whether it is a page: `/` is index.html; a last segment with no dot is a page (`/apps/doom` is apps/doom.html);
 /// one with a dot is that file. None: a segment the Worker refuses (empty, `..`, `\`)
 fn store_key(path: &str) -> Option<(String, bool)> {
     if path == "/" { return Some(("index.html".into(), true)); }
     let parts: Vec<&str> = path.strip_prefix('/')?.split('/').collect();
-    let segment = |s: &str| s.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._~+-".contains(&b));
     if !parts.iter().all(|p| segment(p)) { return None; }
     let page = !parts.last()?.contains('.');
     Some((format!("{}{}", parts.join("/"), if page { ".html" } else { "" }), page))

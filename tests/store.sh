@@ -20,7 +20,8 @@
 #  5b. PISCO on this computer (pisco serve, docs/spec/local.md): its version answered, the launcher's pages at /launcher/
 #      (a file, an address with no file, nothing outside its folder); the store's pages (a stand-in folder,
 #      PISCO_STORE_PAGES) at the addresses that are not pisco's own, as the site's Worker maps them, a page not there
-#      its 404.html, and without them / as before; the store's origin's Private
+#      its 404.html, and without them / as before; /catalogue/index.json, and a picture of /media/ fetched from the
+#      store's site once and kept; the store's origin's Private
 #      Network Access preflight; refused without the token, from another origin, and for another host name. hello32
 #      installed through the API, its events read to the end (JSON, the steps by name, done); the space it takes.
 #      Another app, whose input comes slowly, cancelled midway: nothing of it is left, and installing it again works.
@@ -241,11 +242,20 @@ $P run slow > $T/run-slow.txt 2>&1; grep -q PASS $T/run-slow.txt || bad "the app
 api -X DELETE $S/v1/apps/slow | grep -q '"removed"' || bad "pisco serve: DELETE /v1/apps/slow"
 kill $srv 2>/dev/null; wait $srv 2>/dev/null
 # without the store's pages (a folder with no index.html, so that a checkout's cloud/apps/store/dist is not taken), /
-# is the line of text it was, and another address a 404
-PISCO_STORE_PAGES=$T/no-store-pages $P serve > $T/serve2.log 2>&1 & srv=$!
+# is the line of text it was, and another address a 404. The catalogue and its pictures, for the store's pages: the
+# catalogue as PISCO reads it, a picture fetched once from the store's site (here the test's web server) and kept
+mkdir -p $T/web/media/x/0.0.0; echo picture > $T/web/media/x/0.0.0/poster.png; rm -rf $root/out/pisco-cache/media/x
+echo '{"schema":1,"apps":[{"name":"x"}]}' > $T/catalogue.json
+PISCO_STORE_PAGES=$T/no-store-pages PISCO_STORE=$W PISCO_CATALOGUE=$T/catalogue.json $P serve > $T/serve2.log 2>&1 & srv=$!
 for _ in $(seq 50); do curl -sf $S/v1/version > /dev/null && break; sleep 0.1; done
 curl -s -D $T/s.h $S/ | grep -q "^PISCO .* on this computer" && grep -qi '^content-type: text/plain' $T/s.h || bad "pisco serve: without the store's pages, / is not the line of text: $(cat $T/s.h $T/serve2.log)"
 [ "$(curl -s -o /dev/null -w '%{http_code}' $S/library)" = 404 ] || bad "pisco serve: without the store's pages, /library is not a 404"
+[ "$(code $S/catalogue/index.json)" = 200 ] && grep -q '"name":"x"' $T/s.body && grep -qi '^cross-origin-embedder-policy: require-corp' $T/s.h || bad "pisco serve: /catalogue/index.json: $(cat $T/s.h $T/s.body)"
+[ "$(code $S/media/x/0.0.0/poster.png)" = 200 ] && grep -q picture $T/s.body && grep -qi '^content-type: image/png' $T/s.h || bad "pisco serve: /media/ did not fetch the store's picture: $(cat $T/s.h $T/s.body)"
+rm $T/web/media/x/0.0.0/poster.png
+[ "$(code $S/media/x/0.0.0/poster.png)" = 200 ] && grep -q picture $T/s.body || bad "pisco serve: /media/ did not keep the picture it fetched"
+[ "$(code $S/media/x/0.0.0/none.png)" = 404 ] || bad "pisco serve: a picture the site has not is not a 404"
+[ "$(code $S/media/../../serve.json)" = 404 ] && ! grep -q token $T/s.body || bad "pisco serve: /media/ left its folder"
 kill $srv 2>/dev/null; wait $srv 2>/dev/null
 # Ctrl-C on pisco install (a TERM here: a script's background job does not take SIGINT): what it left is removed by
 # the next install
