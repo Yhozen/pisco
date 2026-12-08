@@ -45,7 +45,7 @@ const SCRIMS = {
 const START = "relative z-2 grid justify-items-center gap-3 p-6 text-center";
 
 const START_BUTTON =
-  "grid size-20 cursor-pointer place-items-center rounded-full border-0 bg-power text-white shadow-[0_0_0_8px_rgba(0,0,0,0.35),0_10px_30px_-6px_rgba(0,0,0,0.8)] transition-[transform,box-shadow] duration-(--t-fast) ease-out active:scale-95 hover:shadow-[0_0_0_10px_rgba(0,0,0,0.4),0_12px_34px_-6px_rgba(0,0,0,0.85)] [&_svg]:ml-[0.2rem] [&_svg]:size-8";
+  "grid size-20 cursor-pointer place-items-center rounded-full border-0 bg-power text-white shadow-[0_0_0_8px_rgba(0,0,0,0.35),0_10px_30px_-6px_rgba(0,0,0,0.8)] transition-[transform,box-shadow] duration-(--t-fast) ease-out active:scale-95 motion-safe:animate-halo hover:animate-none hover:shadow-[0_0_0_10px_rgba(0,0,0,0.4),0_12px_34px_-6px_rgba(0,0,0,0.85)] [&_svg]:ml-[0.2rem] [&_svg]:size-8";
 
 const START_LABEL = "text-md leading-[1.2] font-semibold [text-shadow:0_1px_12px_rgba(0,0,0,0.9)]";
 

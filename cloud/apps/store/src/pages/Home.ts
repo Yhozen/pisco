@@ -155,11 +155,11 @@ export const HomePageNoDeps = Html.component({
         .attr("aria-labelledby", "home-title")
         .children(
           h.div.class(HERO_COPY).children(
-            h.h1.attr("id", "home-title").class(HERO_TITLE).children("Run anything, anywhere."),
+            h.h1.attr("id", "home-title").class(HERO_TITLE).children("Programs from other machines."),
             h.p
               .class(HERO_LEDE)
               .children(
-                "Programs made for other machines, rebuilt to run in a browser tab: a console game, a Windows game of 2005, a Linux program, an Atari cartridge. Nothing to install.",
+                "A console game, a Windows game of 2005, a Linux program, an Atari cartridge, each rebuilt once to run in a browser tab, without an emulator. Nothing to install.",
               ),
             h.ul
               .class(ANYWHERE)

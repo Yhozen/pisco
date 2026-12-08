@@ -227,13 +227,20 @@ export const BuildPageNoDeps = Html.component({
           h.div.class("grid grid-cols-[8rem_1fr] items-center gap-4 max-[36rem]:grid-cols-[5rem_1fr]").children(
             entry === null ? TitleCard(h, title, { corners: "sm" }) : Poster(h, entry, { corners: "sm" }),
             // Spaced by margins, not a grid's gap: the label is in a line of the body's height, as in the mock.
-            h.div
-              .class("[&>*+*]:mt-4")
-              .children(
-                h.span.class(label).children("Building on this computer"),
-                h.h1.class("font-serif text-xl leading-[1.15] font-semibold").children(title),
-                h.p.class(small, muted).children("You can close this window: it goes on."),
+            h.div.class("[&>*+*]:mt-4").children(
+              h.span.class(label).children(
+                Follow.match(model.follow, {
+                  Following: () => "Building on this computer",
+                  Done: () => "Built on this computer",
+                  Stopped: () => "Stopped on this computer",
+                  Failed: () => "A build on this computer",
+                  Lost: () => "A build on this computer",
+                }),
               ),
+              h.h1.class("font-serif text-xl leading-[1.15] font-semibold").children(title),
+              Follow.is("Following")(model.follow) &&
+                h.p.class(small, muted).children("You can close this window: it goes on."),
+            ),
           ),
           BuildProgress(h, model.build, title),
           model.log.length > 0 &&

@@ -15,7 +15,7 @@ export const AppCard = <M>(h: Html.H<M>, app: CatalogueApp) =>
       h.div.class("absolute top-[0.6rem] left-[0.6rem] z-1").children(KindBadge(h, app, "picture")),
       Poster(h, app, {
         class:
-          "shadow-1 transition-[transform,box-shadow] duration-(--t-base) ease-out group-hover:-translate-y-0.5 group-hover:shadow-2 group-active:scale-[0.985]",
+          "shadow-1 transition-[transform,box-shadow] duration-(--t-base) ease-out group-hover:-translate-y-0.5 group-hover:shadow-2 group-active:scale-[0.985] [&_img]:transition-transform [&_img]:duration-700 [&_img]:ease-out motion-safe:group-hover:[&_img]:scale-[1.03]",
       }),
       h.h3.class("font-serif text-[1.05rem] leading-[1.25] font-semibold tracking-[-0.01em]").children(
         // The whole card is the link

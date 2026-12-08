@@ -110,7 +110,7 @@ const ROW =
 
 // A ring; full when done or failed; spinning while it runs (a ring with a gap, still, with reduced motion).
 const MARK =
-  "mt-[0.15rem] grid size-[1.1rem] place-items-center rounded-full border-[1.5px] border-rule-strong transition-colors duration-(--t-fast) group-data-[state=done]/step:border-level-plays group-data-[state=done]/step:bg-level-plays group-data-[state=failed]/step:border-danger group-data-[state=failed]/step:bg-danger group-data-[state=now]/step:border-power group-data-[state=now]/step:motion-safe:animate-spin-mark group-data-[state=now]/step:motion-safe:border-t-transparent";
+  "mt-[0.15rem] grid size-[1.1rem] place-items-center rounded-full border-[1.5px] border-rule-strong transition-colors duration-(--t-fast) group-data-[state=done]/step:border-level-plays group-data-[state=done]/step:bg-level-plays group-data-[state=done]/step:motion-safe:animate-pop group-data-[state=failed]/step:border-danger group-data-[state=failed]/step:bg-danger group-data-[state=now]/step:border-power group-data-[state=now]/step:motion-safe:animate-spin-mark group-data-[state=now]/step:motion-safe:border-t-transparent";
 
 export const BuildStepRow = <M>(h: Html.H<M>, step: BuildStep, t: number) =>
   h.li

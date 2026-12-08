@@ -75,7 +75,7 @@ export const LocalPisco = Html.component({
             h.div
               .class(OFFER)
               .children(
-                h.p("Is PISCO running on this computer already? Your browser may ask you before this page looks."),
+                h.p("Already have PISCO? This page can look for it on this computer. Your browser may ask you first."),
                 look("Look for it"),
               ),
           Looking: () => h.div.class(OFFER).children(h.p("Looking for PISCO on this computer…")),

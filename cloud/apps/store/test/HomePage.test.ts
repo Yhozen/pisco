@@ -29,7 +29,7 @@ layer(HomeTest, { buildPerTest: true })("the home page", (it) => {
   it.effect("has the apps of this site behind tabs, the first one ready", () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(App, Router.props(StoreRoute));
-      yield* play.expect(HtmlLocator.role("heading", { level: 1 })).toHaveText("Run anything, anywhere.");
+      yield* play.expect(HtmlLocator.role("heading", { level: 1 })).toHaveText("Programs from other machines.");
       yield* play.expect(HtmlLocator.role("tab")).toHaveCount(2);
       yield* play.expect(button("Play Doom")).toExist();
       yield* play.expect(Locator.tag("iframe")).toBeAbsent();

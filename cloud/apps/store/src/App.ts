@@ -14,7 +14,7 @@ import { LibraryPage } from "./pages/Library.ts";
 import { NotFound } from "./pages/NotHere.ts";
 import { release } from "./release/current.ts";
 import { StoreRoute } from "./routes.ts";
-import { page } from "./ui/style.ts";
+import { arrive, page } from "./ui/style.ts";
 
 export const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: StoreRoute },
@@ -73,21 +73,27 @@ export const App = Html.component({
     h.div(
       SiteBar(h, { key: "bar", props: { current: sections[route._tag] } }),
       h.main.class(page).children(
-        StoreRoute.match(route, {
-          Home: () => HomePage(h, { key: "home" }),
-          // Keyed by the path alone: what is typed in the search changes the address, and the page must stay.
-          Apps: (apps) => AppsPage(h, { key: StoreRoute.printPath(apps), props: { route: apps } }),
-          App: (app) => AppPage(h, { key: StoreRoute.printPath(app), props: { name: app.params.name } }),
-          Check: () => CheckPage(h, { key: "check" }),
-          Get: ({ search }) => GetPage(h, { key: "get", props: { app: search.app, release } }),
-          Library: () => LibraryPage(h, { key: "library" }),
-          Build: ({ search }) =>
-            BuildPage(h, {
-              key: `build/${search.job ?? ""}`,
-              props: { job: search.job ?? null, app: search.app ?? null },
+        // A page that comes in rises a little; one whose search changes stays (the key is the path alone)
+        h.div
+          .key(StoreRoute.printPath(route))
+          .class(arrive)
+          .children(
+            StoreRoute.match(route, {
+              Home: () => HomePage(h, { key: "home" }),
+              // Keyed by the path alone: what is typed in the search changes the address, and the page must stay.
+              Apps: (apps) => AppsPage(h, { key: StoreRoute.printPath(apps), props: { route: apps } }),
+              App: (app) => AppPage(h, { key: StoreRoute.printPath(app), props: { name: app.params.name } }),
+              Check: () => CheckPage(h, { key: "check" }),
+              Get: ({ search }) => GetPage(h, { key: "get", props: { app: search.app, release } }),
+              Library: () => LibraryPage(h, { key: "library" }),
+              Build: ({ search }) =>
+                BuildPage(h, {
+                  key: `build/${search.job ?? ""}`,
+                  props: { job: search.job ?? null, app: search.app ?? null },
+                }),
+              NotFound: () => NotFound(h),
             }),
-          NotFound: () => NotFound(h),
-        }),
+          ),
       ),
       SiteFoot(h),
       TabBar(h, { key: "tabs", props: { current: sections[route._tag] } }),

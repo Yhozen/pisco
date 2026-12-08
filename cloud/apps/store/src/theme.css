@@ -92,6 +92,9 @@
   --animate-slide: slide 1.1s var(--ease-in-out) infinite;
   --animate-spin-mark: spin-mark 0.8s linear infinite;
   --animate-arrive: arrive 320ms var(--ease-out) both;
+  --animate-pop: pop 260ms var(--ease-out) both;
+  --animate-turn-in: turn-in 300ms var(--ease-out) both;
+  --animate-halo: halo 2.8s ease-in-out infinite;
 
   @keyframes pulse-dot {
     50% {
@@ -116,6 +119,37 @@
     from {
       opacity: 0;
       translate: 0 6px;
+    }
+  }
+  /* A mark that is now so (a step done): from a little smaller, never past its size */
+  @keyframes pop {
+    from {
+      scale: 0.6;
+      opacity: 0;
+    }
+  }
+  /* The theme's icon, when it changes */
+  @keyframes turn-in {
+    from {
+      rotate: -60deg;
+      scale: 0.7;
+      opacity: 0;
+    }
+  }
+  /* The power button waiting: its ring breathes, slowly */
+  @keyframes halo {
+    0%,
+    100% {
+      box-shadow:
+        0 0 0 8px rgba(0, 0, 0, 0.35),
+        0 0 0 8px color-mix(in oklab, var(--color-power) 0%, transparent),
+        0 10px 30px -6px rgba(0, 0, 0, 0.8);
+    }
+    50% {
+      box-shadow:
+        0 0 0 8px rgba(0, 0, 0, 0.35),
+        0 0 0 14px color-mix(in oklab, var(--color-power) 22%, transparent),
+        0 10px 30px -6px rgba(0, 0, 0, 0.8);
     }
   }
 }

@@ -19,7 +19,7 @@ describe("the prerendered page", () => {
       const page = yield* render(StoreRoute.Home());
       assert.match(page.html, /<a [^>]*href="\/apps"[^>]*>Apps<\/a>/);
       assert.match(page.html, /<a [^>]*href="\/" aria-current="page"[^>]*>Home<\/a>/);
-      assert.include(page.html, "Run anything, anywhere.");
+      assert.include(page.html, "Programs from other machines.");
       assert.include(page.head, "<title data-eui>PISCO: run anything, anywhere</title>");
       assert.include(page.htmlAttributes, 'lang="en"');
     }),

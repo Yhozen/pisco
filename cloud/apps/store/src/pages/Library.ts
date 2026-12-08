@@ -366,9 +366,11 @@ export const LibraryPageNoDeps = Html.component({
             .children(
               h.h2.class(heading).children("Your library is on your computer"),
               h.p.children(
-                "PISCO serves it there, with the apps you installed and the ones you built. Start it with ",
-                h.code("pisco open"),
-                ", or open PISCO Play.",
+                "PISCO serves it there, with the apps you installed and the ones you built. Run ",
+                h.code("pisco serve"),
+                " and open ",
+                h.code("127.0.0.1:7472/library"),
+                ", or open PISCO Play for your games.",
               ),
               h.div
                 .class(row)

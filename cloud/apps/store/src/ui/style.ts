@@ -30,7 +30,9 @@ export const card = "rounded-lg border border-rule bg-surface";
 export const panel = "grid rounded-lg border border-rule bg-surface p-6";
 
 // The apps as cards, as many across as fit
-export const appGrid = "grid grid-cols-[repeat(auto-fill,minmax(min(100%,15.5rem),1fr))] gap-x-6 gap-y-8";
+// The cards come in one after another, a little apart (sibling-index() where the browser has it; at once elsewhere)
+export const appGrid =
+  "grid grid-cols-[repeat(auto-fill,minmax(min(100%,15.5rem),1fr))] gap-x-6 gap-y-8 *:motion-safe:animate-arrive *:[animation-delay:min(calc((sibling-index()_-_1)*35ms),280ms)]";
 
 // Terms and what they are, typeset as a table with a rule above each pair
 export const facts =
