@@ -60,10 +60,13 @@ RISC-V one: Unicorn (QEMU's RISC-V core, through its C library from PyPI's `unic
   Unicorn's RISC-V core is QEMU 5.0's, from before NaN-boxing and before F 2.2's FMIN and FMAX: where that shows,
   the lifted C is compared with the manual only, and the line says so.
 - `wasm.c`, `wasm.mjs`: the same lifted C built as an app's is (wasi-sdk, wasm32, `-O2 -ffreestanding`) and run in
-  Node from the same states, then compared the same way. A floating-point difference can be the host's alone (its
-  `fmin`); the wasm run is the one that counts.
-- `check.sh`: `lift`, and `test` (both runs; `run.sh rv64` and `tests/run.sh rv64insn` call it). `prove.py`: CBMC
-  on the integer forms, a counterexample run in Unicorn. `known.txt`: the forms that differ today, by kind.
+  Node from the same states, then compared the same way.
+- `rounding.c`: `rv64.h`'s rounding modes other than to nearest (its slow path, which the forms in Unicorn seldom
+  reach) against this machine's own, `fesetround`; ties away from a wider format. Inputs at the edges.
+- `check.sh`: `lift`, and `test` (rounding.c, then both runs; `run.sh rv64` and `tests/run.sh rv64insn` call it).
+  `prove.py`: CBMC on the integer forms, a counterexample run in Unicorn. `known.txt`: the forms that differ today,
+  by kind (none).
+
 ## a64/
 
 The same process for the AArch64 front end of #216 (`crates/lifter/src/a64.rs`, Capstone's decoding). This host has

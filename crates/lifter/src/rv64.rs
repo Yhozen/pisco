@@ -396,14 +396,15 @@ impl Tr {
             let s = n.ends_with(".s");
             let g = |r: &str| if s { format!("FS({r})") } else { format!("FD({r})") };
             let (ga, gb, gc) = (g(&fa), g(&fb), g(&fc));
-            let sfx = if s { "f" } else { "" };
             let mm = if s { "F" } else { "D" };
+            let x = if s { "S" } else { "D" };   // (the operations that round take the instruction's rm: rv64.h)
             let e = match base {
-                "fadd" => Some(format!("{ga}+{gb}")), "fsub" => Some(format!("{ga}-{gb}")), "fmul" => Some(format!("{ga}*{gb}")), "fdiv" => Some(format!("{ga}/{gb}")),
-                "fsqrt" => Some(format!("__builtin_sqrt{sfx}({ga})")),
+                "fadd" => Some(format!("FADD_{x}({ga},{gb},{rm})")), "fsub" => Some(format!("FSUB_{x}({ga},{gb},{rm})")),
+                "fmul" => Some(format!("FMUL_{x}({ga},{gb},{rm})")), "fdiv" => Some(format!("FDIV_{x}({ga},{gb},{rm})")),
+                "fsqrt" => Some(format!("FSQRT_{x}({ga},{rm})")),
                 "fmin" => Some(format!("FMIN{mm}({ga},{gb})")), "fmax" => Some(format!("FMAX{mm}({ga},{gb})")),
-                "fmadd" => Some(format!("__builtin_fma{sfx}({ga},{gb},{gc})")), "fmsub" => Some(format!("__builtin_fma{sfx}({ga},{gb},-{gc})")),
-                "fnmsub" => Some(format!("__builtin_fma{sfx}(-{ga},{gb},{gc})")), "fnmadd" => Some(format!("__builtin_fma{sfx}(-{ga},{gb},-{gc})")),
+                "fmadd" => Some(format!("FMA_{x}({ga},{gb},{gc},{rm})")), "fmsub" => Some(format!("FMA_{x}({ga},{gb},-{gc},{rm})")),
+                "fnmsub" => Some(format!("FMA_{x}(-{ga},{gb},{gc},{rm})")), "fnmadd" => Some(format!("FMA_{x}(-{ga},{gb},-{gc},{rm})")),
                 _ => None,
             };
             if let Some(e) = e {
@@ -428,18 +429,23 @@ impl Tr {
             w(out, format!("{f}((double){g}({fa}),{rm})"));
         } else if (n.starts_with("fcvt.s.") || n.starts_with("fcvt.d.")) && parts.len() > 2 && ["w", "wu", "l", "lu"].contains(&parts[2]) {
             let s = n.starts_with("fcvt.s");
-            let src = match parts[2] { "w" => format!("(i32){a}"), "wu" => format!("(u32){a}"), "l" => format!("(i64){a}"), _ => format!("(u64){a}") };
-            let _ = write!(out, "{}={}", fr_(rd), if s { format!("PS((float){src});") } else { format!("PD((double){src});") });
+            let v = match (s, parts[2]) {   // (a 32-bit integer is exact in a double)
+                (true, "w") => format!("PS(CVT_S_L((i64)(i32){a},{rm}))"), (true, "wu") => format!("PS(CVT_S_L((i64)(u32){a},{rm}))"),
+                (true, "l") => format!("PS(CVT_S_L((i64){a},{rm}))"), (true, _) => format!("PS(CVT_S_LU((u64){a},{rm}))"),
+                (false, "w") => format!("PD((double)(i32){a})"), (false, "wu") => format!("PD((double)(u32){a})"),
+                (false, "l") => format!("PD(CVT_D_L((i64){a},{rm}))"), (false, _) => format!("PD(CVT_D_LU((u64){a},{rm}))"),
+            };
+            let _ = write!(out, "{}={v};", fr_(rd));
         } else {
             match n {
-                "fcvt.s.d" => { let _ = write!(out, "{}=PS((float)FD({fa}));", fr_(rd)); }
+                "fcvt.s.d" => { let _ = write!(out, "{}=PS(CVT_S_D(FD({fa}),{rm}));", fr_(rd)); }
                 "fcvt.d.s" => { let _ = write!(out, "{}=PD((double)FS({fa}));", fr_(rd)); }
                 "fmv.x.w" => w(out, format!("(i64)(i32)(u32){fa}")),
                 "fmv.x.d" => w(out, fa.clone()),
                 "fmv.w.x" => { let _ = write!(out, "{}=BOX((u32){a});", fr_(rd)); }
                 "fmv.d.x" => { let _ = write!(out, "{}={a};", fr_(rd)); }
-                "fclass.s" => w(out, format!("FCLASS((double)FS({fa}),1)")),
-                "fclass.d" => w(out, format!("FCLASS(FD({fa}),0)")),
+                "fclass.s" => w(out, format!("FCLASS_S(UNBOX({fa}))")),
+                "fclass.d" => w(out, format!("FCLASS_D({fa})")),
                 _ => panic!("rv64: no emitter for {n}"),
             }
         }
