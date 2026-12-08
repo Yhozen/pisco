@@ -32,9 +32,11 @@ const GROUNDS = new Map<string, string>([
 
 const groundOf = (id: string): string => GROUNDS.get(id) ?? "";
 
+// The ground is the stage's for a picture, and the system's tint for a title card (TITLE): never both, as two
+// background classes would race in the CSS.
 const frame = (options: PosterOptions) =>
   [
-    "@container relative isolate aspect-[16/10] overflow-hidden bg-stage text-stage-ink",
+    "@container relative isolate aspect-[16/10] overflow-hidden text-stage-ink",
     CORNERS[options.corners ?? "md"],
     options.class ?? "",
   ].join(" ");
@@ -62,7 +64,7 @@ export const Poster = <M>(h: Html.H<M>, app: CatalogueApp, options: PosterOption
   // A program's poster is its output as text (poster.txt): its title card stands in until the store draws those.
   if (picture?.endsWith(".png") === true) {
     return h.div
-      .class(frame(options))
+      .class(frame(options), "bg-stage")
       .attr("data-system", system.id)
       .children(
         h.img.class("size-full object-cover [image-rendering:pixelated]").attrs({

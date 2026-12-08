@@ -65,7 +65,7 @@ export const KindBadge = <M>(h: Html.H<M>, app: CatalogueApp, over: Over = "page
 export const SystemMark = <M>(h: Html.H<M>, system: System) =>
   h.span
     .class(
-      "inline-flex items-center gap-[0.45em] whitespace-nowrap text-sm text-ink-2 before:size-[0.55em] before:flex-none before:rounded-full before:bg-(--dot)",
+      "inline-flex items-center gap-[0.45em] whitespace-nowrap text-sm leading-[inherit] text-ink-2 before:size-[0.55em] before:flex-none before:rounded-full before:bg-(--dot)",
       dotOf(system.id),
     )
     .attr("data-system", system.id)
