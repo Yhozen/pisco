@@ -166,7 +166,7 @@ await until(answers);
 const r = launch(['--tv']);
 const rc = await cdp();
 const rs = await until(() => rc.evaluate('window.stub'));
-check(rs?.path === '/launcher/' && /reusing pisco/.test(r.out), `a running pisco ${version} is reused (the library: ${rs?.path})`);
+check(rs?.path === '/launcher/tv' && /reusing pisco/.test(r.out), `a running pisco ${version} is reused; --tv opens the controller mode (${rs?.path})`);
 const size = await until(() => rc.evaluate("innerWidth === screen.width && innerHeight === screen.height && [innerWidth, innerHeight].join('x')"), 5000);
 check(!!size, `--tv: full screen (${size || await rc.evaluate("[innerWidth, innerHeight, screen.width, screen.height].join()")})`);
 await quit(r, rc);

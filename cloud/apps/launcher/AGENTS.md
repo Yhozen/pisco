@@ -19,16 +19,18 @@ It is a second client of what exists, and changes none of them:
 
 - **Games only**: the catalogue's `type` "game". **Nothing is special-cased for one game**, here or in `pisco`: a game
   that needs something is fixed in its recipe or its listing.
-- **Title cards only** (the store's Poster): no art of a game we do not build.
+- **Title cards only** (`src/components/TitleCard.ts`, from the listing's `[card]`): no art of a game we do not build.
 - **No accounts, no telemetry.** It talks to PISCO on this computer and to nothing else.
 - **A person's file never leaves the computer.** The launcher names it and gives the command; it uploads nothing.
 - **A click costs what it says.** Before a download from a game's maker, the person sees what, from where and how big
   (the catalogue's inputs) and says yes.
 - **Effect UI, as the store's [AGENTS.md](../store/AGENTS.md) says**: the Model is a Schema, the chain is one tagged
   union (`src/play/chain.ts`), messages are facts, I/O is a Command. Read `node_modules/effect/AGENTS.md` and the
-  UI guides first. No React, no other interface library.
-- **Reuse, do not copy.** The catalogue's schema and words, the Poster, the marks, the Player and the CSS come from
-  `@pisco-cloud/store`; the local API, BuildSteps and BuildProgress from `@pisco-cloud/local`.
+  UI guides first. No React, no other interface library. Its look is Tailwind (`src/launcher.css`), after
+  [docs/design/launcher/](../../../docs/design/launcher/README.md): A for a mouse, B (`/tv`, `mode=tv`) for a pad.
+- **Reuse, do not copy.** The catalogue's schema and words, the Player and its CSS come from `@pisco-cloud/store`
+  (its CSS in a layer under Tailwind's utilities); the local API, BuildSteps and BuildProgress from
+  `@pisco-cloud/local`.
 - **The pad is a pure function** (`src/pad/pad.ts`): two snapshots in, actions out. It is off while a game has the
   window.
 

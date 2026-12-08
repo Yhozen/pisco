@@ -27,3 +27,10 @@ saves = "The cartridge saves nothing."
 [get.rom]
 how = "Your dump of the cartridge, as atarimania.com keeps it"
 page = "https://www.atarimania.com/games/atari-400-800-xl-xe-games-montezuma-s-revenge-6762"
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#123b3a", "#061514"]
+ink = "#a8f0dc"
+motif = "pyramid"
+face = "sans"

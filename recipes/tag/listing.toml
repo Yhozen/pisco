@@ -36,3 +36,10 @@ seconds = 705
 installed_bytes = 113800000
 machine = "4 cores shared with a browser, Linux (the store's mocks' workspace)"
 date = "2026-12-04"
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#f1ebdf", "#d9cfbd"]
+ink = "#1b1812"
+motif = "paint"
+face = "sans"

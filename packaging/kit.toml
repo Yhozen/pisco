@@ -32,6 +32,8 @@ made = [
   "bin/pisco-host.LICENSE.md", # with it, Bun's licence notice (JavaScriptCore's LGPL-2, the libraries Bun links)
   "launcher",                  # the launcher's built pages (cloud/apps/launcher/dist): only in a kit made with --launcher;
                                # pisco serve serves them at /launcher/ (launcher/README.md)
+  "store",                     # the store's built pages (cloud/apps/store/dist): only in a kit made with --store; pisco
+                               # serve serves them at the addresses that are not its own (docs/spec/local.md)
   "apis/i686",                 # every 32-bit import library's functions and stdcall sizes (llvm-mingw's), so that a
                                # build needs no llvm-mingw (tools/stdcall-sizes.sh --all)
   "kit.json",                  # pisco's version, the lifter's hash (in every lift key), the commit

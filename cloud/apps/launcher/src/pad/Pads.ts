@@ -114,8 +114,8 @@ export const PressFocused = Command.make("PressFocused", {}, () =>
   }),
 );
 
-// What A and the d-pad do on any page: press, or move the focus. B is the page's own.
-export const moveOrPress = (action: Exclude<PadAction, "back">) =>
+// What A and the d-pad do on any page: press, or move the focus. B, Y and the menu are the page's own.
+export const moveOrPress = (action: Direction | "press") =>
   action === "press"
     ? PressFocused.make().pipe(Command.asNoop)
     : MoveFocus.make({ direction: action }).pipe(Command.asNoop);

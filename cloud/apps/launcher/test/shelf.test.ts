@@ -3,7 +3,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { PadSnapshot } from "../src/pad/pad.ts";
 import { padActions, released } from "../src/pad/pad.ts";
-import { grouped, shelve } from "../src/shelf/shelf.ts";
+import { grouped, inOrder, rows, shelve } from "../src/shelf/shelf.ts";
 import { castle, kernel, maze, paint, pyramid, shelf } from "./fixture.ts";
 
 describe("the shelf", () => {
@@ -17,6 +17,26 @@ describe("the shelf", () => {
         ["steam", "castle"],
         ["yours", "pyramid"],
       ],
+    );
+  });
+
+  it("rows: a group of four or more has its own; the smaller ones go together, where the first of them was", () => {
+    const yours = [1, 2, 3, 4].map((n) => ({
+      app: { ...pyramid, name: `pyramid${n}`, title: `Pyramid ${n}` },
+      installed: null,
+      inSteam: false,
+    }));
+
+    assert.deepStrictEqual(
+      rows([...shelf, ...yours]).map(({ games, id }) => [id, ...games.map(({ app }) => app.name)]),
+      [
+        ["more", "maze2", "paint", "castle"],
+        ["yours", "pyramid", "pyramid1", "pyramid2", "pyramid3", "pyramid4"],
+      ],
+    );
+    assert.deepStrictEqual(
+      inOrder(shelf).map(({ app }) => app.name),
+      ["maze", "maze2", "paint", "castle", "pyramid"],
     );
   });
 
@@ -60,6 +80,8 @@ describe("the pad", () => {
     assert.deepStrictEqual(padActions(pad([13]), pad([])), []);
     assert.deepStrictEqual(padActions(pad([]), pad([0])), ["press"]);
     assert.deepStrictEqual(padActions(pad([]), pad([1])), ["back"]);
+    assert.deepStrictEqual(padActions(pad([]), pad([3])), ["details"]);
+    assert.deepStrictEqual(padActions(pad([]), pad([9])), ["menu"]);
     assert.deepStrictEqual(padActions(pad([]), pad([12, 15])), ["up", "right"]);
   });
 

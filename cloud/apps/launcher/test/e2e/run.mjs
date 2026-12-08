@@ -161,10 +161,10 @@ try {
   await send("Page.navigate", { url: `${origin}/launcher/` });
   await until("the library", async () => (await text())?.includes("Your games"));
   const library = await text();
-  ok("the library lists Doom as installed", /Installed[\s\S]*Doom/.test(library));
+  ok("the library shows Doom as on this computer", /On this computer[\s\S]*Doom/i.test(library));
   ok("checked, isolated", await evaluate("crossOriginIsolated"));
   ok("WebGPU in this window", await evaluate("(async () => !!navigator.gpu && !!(await navigator.gpu.requestAdapter()))()"));
-  ok("clicked Doom", await click("Doom"));
+  ok("clicked Doom's page", await click("Doom: its page"));
   await until("Doom's page", async () => (await evaluate("location.pathname")) === "/launcher/game/doom");
   await until("its Play button", () => evaluate(`!!document.querySelector(".play-button")`));
   started = performance.now();

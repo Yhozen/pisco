@@ -32,6 +32,7 @@ It is a client of `pisco`, as the store is, and changes none of the three contra
 | what it shares with the store's library (S5) | [cloud/packages/local](../cloud/packages/local): the local API's client, a build's steps, its progress view |
 | the window | [launcher/shell](shell): Electron, which starts or finds `pisco serve` and owns the keys and `pisco://` |
 | without the window | `pisco launcher`: the same pages in Chrome's app mode |
+| for a controller | `/launcher/tv` (the window's `--tv`): one row, the buttons named on screen ([docs/design/launcher/](../docs/design/launcher/README.md)) |
 
 ## One click
 

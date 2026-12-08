@@ -24,8 +24,8 @@ cannot: its own window and icon, `pisco://` links, full screen at start, and a p
 - **The player**: WebGPU on Linux (`enable-unsafe-webgpu`, Vulkan; on by default on macOS), sound without a click
   (`autoplay-policy=no-user-gesture-required`), full screen, pointer lock and keyboard lock allowed to the server's
   pages. Pages are cross-origin isolated (the server's COOP and COEP), as the player needs.
-- **Keys**: F11 is full screen; `--tv` (or `PISCO_TV=1`) starts in full screen. Everything else is the game's: with
-  no reload, close or zoom in a menu, F5, Ctrl+R, Ctrl+W and Alt with the arrows (Doom strafes with it) reach the
+- **Keys**: F11 is full screen; `--tv` (or `PISCO_TV=1`) starts in full screen, on the controller mode
+  (`/launcher/tv`). Everything else is the game's: with no reload, close or zoom in a menu, F5, Ctrl+R, Ctrl+W and Alt with the arrows (Doom strafes with it) reach the
   page and the window does nothing with them. Esc is the game's; held, the player gives the keyboard back
   ([docs/player.md](../../docs/player.md#the-keyboard)). Ctrl and the wheel do not zoom.
 

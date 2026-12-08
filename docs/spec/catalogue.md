@@ -64,6 +64,7 @@ Each app:
 | `get` | added: its listing's `[get.<input>]`, each `{ how, page }` (`page` null when there is none), or null |
 | `build` | added: its listing's `[build]`, or null |
 | `touch` | added, experimental: its listing's [`[touch]`](#touch), `{ pad: [{ control, label }] }`, or null when it has none |
+| `card` | added: its listing's [`[card]`](#card), `{ colours: [a, b], ink, motif, face }`, or null when it has none |
 | `needs_gpu` | added, derived: whether it draws, so a page can say what is missing before it fetches anything (the player's `needs=webgpu`, [docs/player.md](../player.md)). Decided as the player decides it from the config (`web/image.mjs`: a Windows app draws when it has a `run.display`; a Linux app or a machine's does not; the consoles', the PS5's, DOS's and the Ataris' always do) |
 | `checked` | added, derived from [status.md](../status.md#levels): `level` (`builds`, `starts`, `plays`) apart from its `note`, the `oracle`, the `tests` (steps of `tests/run.sh`), and `date`, the day the app's row there last changed (from git; null where the history is not there) |
 | `measured` | added, measured when the release ran its image ([below](#what-a-release-measures)): `date`, `machine`, `host`, `how`, `first_seconds`, `end_seconds`, `image` (the manifest's digest); null when not measured |
@@ -102,6 +103,7 @@ them strictly (`tools/listing.mjs`): an unknown key, a missing one or a wrong ki
 | `[get.<input>]` | for each input the person gives or that is fetched | `how`: where a person gets the file, in their words; `page`: the page for it (`https://`) |
 | `[build]` | no | measured: a build from nothing on a person's machine: `seconds`, `installed_bytes`, the `machine` and the `date` |
 | `[touch]` | no | experimental ([below](#touch)): `pad`, the gamepad's controls to draw on a touchscreen, `[control, label]` pairs |
+| `[card]` | no | how the launcher draws its title card ([below](#card)): `colours`, `ink`, `motif`, `face` |
 <!-- /listing-keys -->
 
 Nothing in a listing is copied from a game we do not build: no picture, and no words of its maker's. What is
@@ -129,6 +131,27 @@ pad = [["left-stick", "Move"], ["right-stick", "Turn"], ["b", "Fire"], ["a", "Us
   ([player.md](../player.md#touch)).
 
 There is no key yet for an app that takes only a keyboard and a mouse.
+
+### Card
+
+The launcher, PISCO Play, shows no art of a game we do not build. It draws each app's title card from its listing:
+two colours, the title in its ink and type, and a motif of ours.
+
+```toml
+[card]
+colours = ["#123744", "#06121a"]
+ink = "#ffffff"
+motif = "portals"
+face = "sans"
+```
+
+- `colours`: the card's gradient, from the top left to the bottom right: two colours, each `#rrggbb` in lower case.
+- `ink`: the title's colour, `#rrggbb`.
+- `motif`: what is drawn behind the title: `frame`, `portals`, `paint`, `rocks`, `chambers`, `moon`, `stripes`,
+  `maze` or `pyramid`. `frame` is the app's own picture (its `media.poster`), for an app we build and show (Doom).
+- `face`: the title's type: `sans`, `serif`, `mono`, or `wide` (upper case, spaced).
+
+All four are required.
 
 ## What a release measures
 

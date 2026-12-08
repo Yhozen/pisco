@@ -17,6 +17,7 @@ controller is the owner's.
 | L3 | `cloud/apps/launcher`: Library, a game, getting it, playing; the one-click chain; a controller | Scenes and Stories; in headless Chrome against `pisco serve`, Doom from one click and an install with its steps |
 | L4 | `launcher/shell`: the Electron window, `pisco://`, the keys | under Xvfb: isolated, WebGPU, Doom draws, a `pisco://` address lands |
 | L5 | an AppImage and a `.dmg`, a workflow that makes them by hand; the store's "Play on this computer" | the AppImage runs here; the `.dmg` on the owner's Mac; a controller not yet |
+| L6 | a look of its own ([docs/design/launcher/](../docs/design/launcher/README.md)): the library for a mouse (A), the controller mode at `/tv` (B, the shell's `--tv`), title cards from the listings' `[card]` | Scenes and Stories for both modes; the end-to-end run in headless Chrome; the shell's smoke test with `--tv` |
 
 ## Not in the proof of concept
 
@@ -25,4 +26,4 @@ controller is the owner's.
   own storage.
 - Games added to Steam (Steam Deck's gaming mode), signing and notarising, updates, Windows.
 - The native host (`docs/hosts.md`, option 4): measured first, then chosen per game under this window.
-- A design of its own (mocks under `docs/design/launcher/`): it uses the store's tokens.
+- Artwork made for each game, in place of the cards' motifs.

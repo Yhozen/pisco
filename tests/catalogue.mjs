@@ -158,6 +158,8 @@ let catalogueApps = 0;
     const doom = index.apps.find((a) => a.app === 'doom');
     if (!doom?.touch?.pad.some((c) => c.control === 'b' && c.label === 'Fire') || !doom.play?.includes('&touch=left-stick:Move,') || !doom.play.includes(',b:Fire,')) fail(`index.json: doom: its listing's [touch] is not in its entry and its play link: ${JSON.stringify({ touch: doom?.touch, play: doom?.play })}`);
     if (index.apps.some((a) => !a.touch && a.play?.includes('touch='))) fail('index.json: a play link has touch= for an app whose listing has no [touch]');
+    // a listing's [card] is the entry's
+    if (doom?.card?.motif !== 'frame' || doom.card.colours?.[0] !== '#3a1410') fail(`index.json: doom: its listing's [card] is not in its entry: ${JSON.stringify(doom?.card)}`);
     // what pisco search reads (name, display_name, base, install), with no checkout: a folder with the registry's file
     fs.mkdirSync(path.join(tmp, 'kit/packaging'), { recursive: true }); fs.copyFileSync(path.join(root, 'packaging/registry.toml'), path.join(tmp, 'kit/packaging/registry.toml'));
     for (const p of [pisco, process.env.PISCO_RELEASED].filter(Boolean)) {
@@ -193,6 +195,19 @@ let catalogueApps = 0;
     if (!e.some((x) => x.includes(want))) fail(`a wrong listing ([touch]: ${want}) is not refused as it should be: ${e.join('; ') || 'accepted'}`);
   }
   if (readListing(path.join(root, 'recipes/doom/listing.toml'), []).errors.length) fail('recipes/doom/listing.toml is refused');
+  // [card] (recipes/tag/listing.toml has one): a colour that is not #rrggbb, one colour, a motif or a face not in the
+  // list, a key it does not have, one missing
+  for (const [change, want] of [[(t) => t.replace('ink = "#1b1812"', 'ink = "black"'), 'ink: black'], [(t) => t.replace('colours = ["#f1ebdf", "#d9cfbd"]', 'colours = ["#f1ebdf"]'), 'colours: two colours'],
+    [(t) => t.replace('colours = ["#f1ebdf", "#d9cfbd"]', 'colours = ["#F1EBDF", "#d9cfbd"]'), 'colours: two colours'], [(t) => t.replace('motif = "paint"', 'motif = "box-art"'), 'motif: box-art'],
+    [(t) => t.replace('face = "sans"', 'face = "comic"'), 'face: comic'], [(t) => t.replace('face = "sans"', 'face = "sans"\nart = "cover.png"'), 'art is not a key'],
+    [(t) => t.replace(/^motif = .*$/m, ''), '[card]: no motif']]) {
+    const changed = change(tag); if (changed === tag) { fail(`[card] test: ${want}: recipes/tag/listing.toml's [card] is not what the test changes`); continue; }
+    fs.writeFileSync(path.join(tmp, 'listing.toml'), changed);
+    const { errors: e } = readListing(path.join(tmp, 'listing.toml'), inputs);
+    if (!e.some((x) => x.includes(want))) fail(`a wrong listing ([card]: ${want}) is not refused as it should be: ${e.join('; ') || 'accepted'}`);
+  }
+  const tagCard = readListing(path.join(root, 'recipes/tag/listing.toml'), inputs).listing?.card;
+  if (JSON.stringify(tagCard) !== JSON.stringify({ colours: ['#f1ebdf', '#d9cfbd'], ink: '#1b1812', motif: 'paint', face: 'sans' })) fail(`recipes/tag/listing.toml: its [card] is read as ${JSON.stringify(tagCard)}`);
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 

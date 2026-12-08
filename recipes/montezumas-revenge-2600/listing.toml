@@ -25,3 +25,10 @@ saves = "The cartridge saves nothing."
 [get.rom]
 how = "Your dump of the cartridge. One is in Farama's ale-py 0.12.1, a Python package for research."
 page = "https://pypi.org/project/ale-py/0.12.1/"
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#5a3410", "#1f1006"]
+ink = "#ffd98a"
+motif = "pyramid"
+face = "sans"
