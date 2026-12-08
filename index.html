@@ -87,6 +87,18 @@ register states, against the same CPU: 0 forms differ
 <li><b>Ready for SSE and AVX</b>: a run carries XMM, YMM and MXCSR in and out, so forms whose helpers are wasm SIMD can be tested next.</li>
 </ul>
 
+<h3>AArch64 floating point and SIMD, checked against the Arm ARM <span class="d">2026-12-08</span><span class="tag">PR #240</span></h3>
+<p>The AArch64 front end's floating-point and vector instructions now get the same check as its integer ones
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/formal-verification.md">docs/research/formal-verification.md</a>).
+674 more forms run in Unicorn, against the manual's FP pseudocode written in C, and against the lifted C on this
+machine and as wasm. 0 differ now.</p>
+<ul>
+<li><b>NaNs as Arm makes them</b>: <code>fadd</code>, <code>fmul</code>, <code>fdiv</code>, <code>fsqrt</code>, <code>frint</code> and the fused forms return the first signalling NaN quietened, else the first quiet one, else the positive default NaN. They used to return the host's NaN, which on x86-64 is negative and in wasm is not fixed. <code>fcvt</code> keeps a NaN's payload.</li>
+<li><b><code>fnmadd</code> and <code>fnmsub</code></b> negate their operands, not the result, so a zero's sign is right.</li>
+<li><b>Lifted now</b>: <code>fcmp</code> in single precision, the conversions from single precision to integers, <code>fcvtzs</code> and <code>fcvtzu</code> into a SIMD&amp;FP register, vector <code>cls</code> and <code>clz</code>, <code>cmle</code> and <code>cmlt</code> against zero, <code>movi</code> with <code>msl</code>.</li>
+<li><b><code>tests/run.sh a64insn</code></b> runs the new forms too, about 2 minutes in all.</li>
+</ul>
+
 <h3>Narbacular Drop at its own speed again <span class="d">2026-12-08</span><span class="tag">PR #236</span></h3>
 <p>Narbacular Drop sometimes ran about ten times too fast on an Apple M1. Its frame timer counts a frame shorter than a
 millisecond as about 9 ms, and the game asks for no vertical sync. Lifted code got faster on 2026-12-07 (<code>da07bde</code>:
