@@ -14,9 +14,76 @@ import { FullScreenIcon, KeyboardIcon, PlayIcon, RestartIcon, StopIcon } from ".
 import { SystemDot } from "../components/marks.ts";
 import { Poster } from "../components/Poster.ts";
 import { StoreRoute } from "../routes.ts";
+import { button as styled, num } from "../ui/style.ts";
 import { EnterFullScreen, FollowFullScreen, FollowPlayer, Frame, Screen, TellPlayer } from "./browser.ts";
 import { PlayerSays } from "./messages.ts";
 import { hear, Phase } from "./phase.ts";
+import { Light, stageBar, stageScreen, stageStatus } from "./stage.ts";
+
+// ---- Its classes (Tailwind; the stage's own are in stage.ts) ----
+// The player is dark itself, so it needs no page around it to be read (the launcher shows it alone).
+const PLAYER = "@container bg-stage text-stage-ink";
+
+// The poster is under the frame until the app's first picture; it goes once the frame has faded in over it.
+const POSTER =
+  "group-data-shown/screen:invisible group-data-shown/screen:transition-[visibility] group-data-shown/screen:delay-200 group-data-shown/screen:duration-0 motion-reduce:transition-none";
+
+const FRAME =
+  "relative z-2 size-full border-0 bg-[#111] transition-opacity duration-200 ease-out motion-reduce:transition-none data-waiting:pointer-events-none data-waiting:opacity-0";
+
+const LAYER = "relative z-3 grid size-full place-items-center";
+
+const SCRIM = "pointer-events-none absolute inset-0 z-0";
+
+const SCRIMS = {
+  soft: "bg-[radial-gradient(ellipse_at_center,rgba(0,0,0,0.45),rgba(0,0,0,0.15)_70%)]",
+  half: "bg-black/55",
+  dark: "bg-black/80",
+} as const;
+
+// The big start: the power button, over the poster
+const START = "relative z-2 grid justify-items-center gap-3 p-6 text-center";
+
+const START_BUTTON =
+  "grid size-20 cursor-pointer place-items-center rounded-full border-0 bg-power text-white shadow-[0_0_0_8px_rgba(0,0,0,0.35),0_10px_30px_-6px_rgba(0,0,0,0.8)] transition-[transform,box-shadow] duration-(--t-fast) ease-out active:scale-95 motion-safe:animate-halo hover:animate-none hover:shadow-[0_0_0_10px_rgba(0,0,0,0.4),0_12px_34px_-6px_rgba(0,0,0,0.85)] [&_svg]:ml-[0.2rem] [&_svg]:size-8";
+
+const START_LABEL = "text-md leading-[1.2] font-semibold [text-shadow:0_1px_12px_rgba(0,0,0,0.9)]";
+
+const START_NOTE = "font-mono text-xs leading-[1.3] text-[#d8d4ca] [text-shadow:0_1px_8px_rgba(0,0,0,0.9)]";
+
+// A state over the screen: starting, ended, crashed, cannot run
+const STATE = "relative z-3 grid w-[min(30rem,88%)] gap-3 text-left";
+
+const STATE_LABEL = "text-xs font-medium tracking-[0.04em] uppercase";
+
+const STATE_TITLE = "text-lg leading-[1.25] font-semibold tracking-[-0.01em]";
+
+const STATE_TEXT = "text-sm/[1.55] tracking-normal text-[#cfcabf]";
+
+// Its buttons are faint on the dark, but the power one (data-power), and the copy button's too, which is not ours.
+const STATE_ROW =
+  "flex flex-wrap items-center gap-3 [&_:is(a,button):not([data-power])]:border-white/20 [&_:is(a,button):not([data-power])]:bg-white/6 [&_:is(a,button):not([data-power])]:text-white [&_:is(a,button):not([data-power]):hover]:border-white/20";
+
+const STEPS = "grid gap-[0.45rem] text-sm leading-[1.3]";
+
+const STEP =
+  "grid grid-cols-[1rem_1fr_auto] items-center gap-2 text-[#8d887d] before:size-2 before:justify-self-center before:rounded-full before:border-[1.5px] before:border-current data-[state=done]:text-[#cfcabf] data-[state=done]:before:border-[#4fae74] data-[state=done]:before:bg-[#4fae74] data-[state=now]:text-white data-[state=now]:before:border-power data-[state=now]:before:bg-power motion-safe:data-[state=now]:before:animate-pulse-dot";
+
+const TRACK = "relative h-1 overflow-hidden rounded-[2px] bg-[color-mix(in_oklab,currentColor_15%,transparent)]";
+
+// How far is not known: a piece slides along, or with reduced motion the whole track is faintly lit.
+const INDICATOR =
+  "absolute inset-y-0 left-0 w-[30%] rounded-[inherit] bg-power motion-safe:animate-slide motion-reduce:w-full motion-reduce:opacity-40";
+
+const LINE =
+  "m-0 max-h-24 overflow-y-auto rounded-sm bg-white/6 px-[0.7rem] py-[0.6rem] font-mono text-[0.75rem] whitespace-pre-wrap text-[#cfcabf] [overflow-wrap:anywhere]";
+
+// The hint goes by itself, as it is there to be read once: it fades out at the end of two and a half seconds.
+const HINT =
+  "pointer-events-none invisible absolute top-4 left-1/2 z-4 -translate-x-1/2 rounded-full bg-[rgba(20,20,20,0.85)] px-[0.9rem] py-[0.55rem] text-sm text-white opacity-0 transition-[opacity,visibility] delay-[2125ms] duration-[375ms] ease-linear starting:visible starting:opacity-100";
+
+const TOAST =
+  "rounded-md bg-ink px-4 py-[0.7rem] text-sm text-paper shadow-2 transition-[opacity,translate] duration-400 starting:translate-y-full starting:opacity-0";
 
 const Stage = UiSchema.TaggedEnum({
   Poster: {},
@@ -259,47 +326,42 @@ export const PlayerNoDeps = Html.component({
     const phase = Stage.is("Framed")(stage) ? stage.phase : null;
     const shown = phase !== null && Phase.isAnyOf(["Running", "Leaving", "Ended", "Crashed"])(phase);
 
-    const button = (message: PlayerMessage, ...classes: ReadonlyArray<string>) =>
+    const button = (message: PlayerMessage, tone: "default" | "power" = "default") =>
       h.button
-        .class("button", ...classes)
+        .class(styled(tone, "md"))
         .attr("type", "button")
+        .attr("data-power", tone === "power" ? "" : undefined)
         .on("click", message);
 
-    const layer = (name: string, scrim: string | null, ...children: View.Children<PlayerMessage, never>) =>
+    // A button with words and no icon keeps its words in a narrow bar.
+    const words = (message: PlayerMessage) => button(message).attr("data-words", "");
+
+    const layer = (name: string, scrim: keyof typeof SCRIMS, ...children: View.Children<PlayerMessage, never>) =>
       h.div
         .key(name)
-        .class("player-layer")
-        .children(h.div.class("scrim", scrim !== null && `scrim--${scrim}`), ...children);
+        .class(LAYER)
+        .attr("data-layer", name)
+        .children(h.div.class(SCRIM, SCRIMS[scrim]), ...children);
 
-    const status = (light: "off" | "on" | "ok" | "bad", words: string) =>
-      h.span
-        .class("stage__status")
-        .attr("role", "status")
-        .children(
-          h.span
-            .class("light")
-            .attr("data-on", light === "on" ? "" : undefined)
-            .attr("data-ok", light === "ok" ? "" : undefined)
-            .attr("data-bad", light === "bad" ? "" : undefined),
-          words,
-        );
+    const status = (light: "off" | "on" | "ok" | "bad", text: string) =>
+      h.span.class(stageStatus).attr("role", "status").children(Light(h, light), text);
 
-    const grow = h.span.class("grow");
+    const grow = h.span.class("flex-1");
     const first = app.needs_gpu ? "first picture" : "first line";
 
     const ready = () =>
       layer(
         "ready",
-        null,
-        h.div.class("start").children(
+        "soft",
+        h.div.class(START).children(
           h.button
             .ref(StartButton)
-            .class("start__button")
+            .class(START_BUTTON)
             .attrs({ type: "button", "aria-label": `${verb} ${app.title}` })
             .on("click", PlayerMessage.ClickedStart())
             .children(PlayIcon(h)),
-          h.span.class("start__label").attr("aria-hidden", "true").children(`${verb} ${app.title}`),
-          app.download !== null && h.span.class("start__note").children(mb(app.download.bytes)),
+          h.span.class(START_LABEL).attr("aria-hidden", "true").children(`${verb} ${app.title}`),
+          app.download !== null && h.span.class(START_NOTE).children(mb(app.download.bytes)),
         ),
       );
 
@@ -307,10 +369,10 @@ export const PlayerNoDeps = Html.component({
       layer(
         "loading",
         "dark",
-        h.div.class("player-state").children(
-          h.span.class("t-label").children(`Starting ${app.title}`),
+        h.div.class(STATE).children(
+          h.span.class(STATE_LABEL, "text-[#9a958a]").children(`Starting ${app.title}`),
           h.ol
-            .class("steps")
+            .class(STEPS)
             .attr("role", "list")
             .children(
               stepOrder.map((step, at) => {
@@ -318,18 +380,19 @@ export const PlayerNoDeps = Html.component({
 
                 return h.li
                   .key(step)
+                  .class(STEP)
                   .attr("data-state", place < 0 ? "done" : place === 0 ? "now" : "next")
                   .attr("aria-current", place === 0 ? "step" : undefined)
                   .children(
                     h.span(stepWords[step](app)),
-                    h.span.class("num").children(place === 0 && bytes > 0 ? mb(bytes) : ""),
+                    h.span.class(num, "text-xs text-[#9a958a]").children(place === 0 && bytes > 0 ? mb(bytes) : ""),
                   );
               }),
             ),
           h.div
-            .class("progress")
+            .class("grid gap-2")
             .attrs({ "data-indeterminate": "", role: "progressbar", "aria-label": `Starting ${app.title}` })
-            .children(h.div.class("progress__track").children(h.div.class("progress__indicator"))),
+            .children(h.div.class(TRACK).children(h.div.class(INDICATOR))),
         ),
       );
 
@@ -350,13 +413,13 @@ export const PlayerNoDeps = Html.component({
                 "ended",
                 "half",
                 h.div
-                  .class("player-state", "player-state--middle")
+                  .class(STATE, "justify-items-center text-center")
                   .children(
-                    h.h3(`${app.title} ${app.type === "game" ? "has ended" : "finished"}.`),
-                    h.p(`It ran for ${took(ms)}. ${app.saves ?? ""}`),
+                    h.h3.class(STATE_TITLE).children(`${app.title} ${app.type === "game" ? "has ended" : "finished"}.`),
+                    h.p.class(STATE_TEXT).children(`It ran for ${took(ms)}. ${app.saves ?? ""}`),
                     h.div
-                      .class("row")
-                      .children(button(PlayerMessage.ClickedStart(), "button--power").children(`${verb} again`)),
+                      .class(STATE_ROW)
+                      .children(button(PlayerMessage.ClickedStart(), "power").children(`${verb} again`)),
                   ),
               )
             : null,
@@ -365,17 +428,19 @@ export const PlayerNoDeps = Html.component({
             "crashed",
             "dark",
             h.div
-              .class("player-state")
+              .class(STATE)
               .attr("role", "alert")
               .children(
-                h.span.class("t-label", "t-label--bad").children("Stopped unexpectedly"),
-                h.h3(`${app.title} stopped after ${took(ms)}.`),
-                h.p(
-                  "It is a fault of PISCO’s, not of your computer. Starting again may get past it; if it does not, the report says where it stopped.",
-                ),
-                h.pre.class("player-state__line", "mono").children(line),
-                h.div.class("row").children(
-                  button(PlayerMessage.ClickedStart(), "button--power").children("Start again"),
+                h.span.class(STATE_LABEL, "text-[#ef6a5a]").children("Stopped unexpectedly"),
+                h.h3.class(STATE_TITLE).children(`${app.title} stopped after ${took(ms)}.`),
+                h.p
+                  .class(STATE_TEXT)
+                  .children(
+                    "It is a fault of PISCO’s, not of your computer. Starting again may get past it; if it does not, the report says where it stopped.",
+                  ),
+                h.pre.class(LINE).children(line),
+                h.div.class(STATE_ROW).children(
+                  button(PlayerMessage.ClickedStart(), "power").children("Start again"),
                   CopyButton(h, {
                     key: "report",
                     props: { label: "Copy the report", what: Copied.Text({ text: report }) },
@@ -388,18 +453,17 @@ export const PlayerNoDeps = Html.component({
             "unsupported",
             "dark",
             h.div
-              .class("player-state")
+              .class(STATE)
               .attr("role", "alert")
               .children(
-                h.span.class("t-label").children(missing[what].label),
-                h.h3(missing[what].title(app)),
-                h.p(missing[what].what),
-                h.div.class("row").children(
-                  recording !== null &&
-                    button(PlayerMessage.ClickedRecording(), "button--power").children("Watch a recording"),
+                h.span.class(STATE_LABEL, "text-[#9a958a]").children(missing[what].label),
+                h.h3.class(STATE_TITLE).children(missing[what].title(app)),
+                h.p.class(STATE_TEXT).children(missing[what].what),
+                h.div.class(STATE_ROW).children(
+                  recording !== null && button(PlayerMessage.ClickedRecording(), "power").children("Watch a recording"),
                   h.props.place !== "computer" &&
                     h.a
-                      .class("button")
+                      .class(styled("default", "md"))
                       .attr("href", StoreRoute.Get.href({ search: { app: h.props.app.name } }))
                       .children("Run it on your computer"),
                 ),
@@ -411,11 +475,7 @@ export const PlayerNoDeps = Html.component({
     const startAgain = (message: PlayerMessage) =>
       button(message).attr("aria-label", "Start again").children(RestartIcon(h));
 
-    const cancel = () => [
-      status("on", "Starting"),
-      grow,
-      button(PlayerMessage.ClickedCancel(), "button--words").children("Cancel"),
-    ];
+    const cancel = () => [status("on", "Starting"), grow, words(PlayerMessage.ClickedCancel()).children("Cancel")];
 
     const bar = () => {
       if (phase === null) {
@@ -423,13 +483,13 @@ export const PlayerNoDeps = Html.component({
           ? [
               status("off", `A recording, not ${app.title} itself`),
               grow,
-              button(PlayerMessage.ClickedBack(), "button--words").children("Back"),
+              words(PlayerMessage.ClickedBack()).children("Back"),
             ]
           : [
               status("off", app.title),
               SystemDot(h, app),
               grow,
-              app.download !== null && h.span.class("num").children(mb(app.download.bytes)),
+              app.download !== null && h.span.class(num).children(mb(app.download.bytes)),
             ];
       }
 
@@ -439,11 +499,11 @@ export const PlayerNoDeps = Html.component({
         Leaving: ({ to }) => [status("on", to === "poster" ? "Stopping" : "Starting again")],
         Running: ({ firstMs, keyboard }) => [
           status("on", "Running"),
-          h.span.class("num").children(`${first} at ${took(firstMs)}`),
+          h.span.class(num).children(`${first} at ${took(firstMs)}`),
           grow,
           app.needs_gpu &&
             h.span
-              .class("keys-pill")
+              .class("inline-flex items-center gap-[0.5em]")
               .children(
                 KeyboardIcon(h),
                 h.span
@@ -451,8 +511,10 @@ export const PlayerNoDeps = Html.component({
                   .children(
                     keyboard === "app"
                       ? [
-                          h.span.class("long").children("It has the keyboard. Hold ", h.kbd("Esc"), " to take it back"),
-                          h.span.class("short").children("Hold ", h.kbd("Esc"), ": keyboard back"),
+                          h.span
+                            .class("@max-[54rem]:hidden")
+                            .children("It has the keyboard. Hold ", h.kbd("Esc"), " to take it back"),
+                          h.span.class("hidden @max-[54rem]:inline").children("Hold ", h.kbd("Esc"), ": keyboard back"),
                         ]
                       : "Click it to give it the keyboard",
                   ),
@@ -468,7 +530,7 @@ export const PlayerNoDeps = Html.component({
           status("ok", app.type === "game" ? "Ended" : `Finished, exit ${code}`),
           firstMs !== null &&
             !app.needs_gpu &&
-            h.span.class("num").children(`${first} at ${took(firstMs)}, done at ${took(ms)}`),
+            h.span.class(num).children(`${first} at ${took(firstMs)}, done at ${took(ms)}`),
           grow,
           startAgain(PlayerMessage.ClickedStart()),
           h.props.place !== "computer" &&
@@ -485,52 +547,63 @@ export const PlayerNoDeps = Html.component({
       });
     };
 
-    return h.div.class("player").children(
-      h.div
-        .ref(Screen)
-        .class("stage__screen")
-        .attr("data-shown", shown || Stage.is("Recording")(stage) ? "" : undefined)
-        .onMount(FollowFullScreen().pipe(Mount.map((full) => PlayerMessage.ChangedFullScreen({ full }))))
-        .children(
-          Poster(h, app),
-          Stage.is("Framed")(stage) &&
-            h.iframe
-              .key(`run-${stage.run}`)
-              .ref(Frame)
-              .class("stage__frame", Phase.is("Ended")(stage.phase) && app.needs_gpu && "is-dim")
-              .attrs({
-                src: stage.src,
-                title: `${app.title}, running`,
-                allow: "autoplay; fullscreen; gamepad",
-              })
-              .attr("data-waiting", shown ? undefined : "")
-              .attr("inert", shown ? undefined : "")
-              .on("load", PlayerMessage.LoadedFrame({ run: stage.run }))
-              .onMount(FollowPlayer().pipe(Mount.map((says) => PlayerMessage.Heard({ run: stage.run, says })))),
-          Stage.is("Recording")(stage) &&
-            recording !== null &&
-            h.video
-              .key("recording")
-              .class("stage__frame")
-              .attrs({
-                src: recording,
-                autoplay: "",
-                loop: "",
-                playsinline: "",
-                controls: "",
-                "aria-label": `A recording of ${app.title} running in PISCO`,
-              }),
-          overlay(),
-          fullScreen &&
-            h.div.key("hint").class("fs-hint").children("Full screen. Hold ", h.kbd("Esc"), " to leave it."),
-          h.div
-            .key("notices")
-            .class("player-notices")
-            .attr("role", "status")
-            .children(notice !== null && h.div.key(`${notice.id}`).class("toast").children(notice.text)),
-        ),
-      h.div.class("stage__bar").children(...bar()),
-    );
+    return h.div
+      .class(PLAYER)
+      .attr("data-player", "")
+      .children(
+        h.div
+          .ref(Screen)
+          .class(stageScreen)
+          .attr("data-stage-screen", "")
+          .attr("data-shown", shown || Stage.is("Recording")(stage) ? "" : undefined)
+          .onMount(FollowFullScreen().pipe(Mount.map((full) => PlayerMessage.ChangedFullScreen({ full }))))
+          .children(
+            Poster(h, app, { corners: "none", class: POSTER }),
+            Stage.is("Framed")(stage) &&
+              h.iframe
+                .key(`run-${stage.run}`)
+                .ref(Frame)
+                .class(FRAME, Phase.is("Ended")(stage.phase) && app.needs_gpu && "opacity-50")
+                .attrs({
+                  src: stage.src,
+                  title: `${app.title}, running`,
+                  allow: "autoplay; fullscreen; gamepad",
+                })
+                .attr("data-waiting", shown ? undefined : "")
+                .attr("inert", shown ? undefined : "")
+                .on("load", PlayerMessage.LoadedFrame({ run: stage.run }))
+                .onMount(FollowPlayer().pipe(Mount.map((says) => PlayerMessage.Heard({ run: stage.run, says })))),
+            Stage.is("Recording")(stage) &&
+              recording !== null &&
+              h.video
+                .key("recording")
+                .class(FRAME)
+                .attrs({
+                  src: recording,
+                  autoplay: "",
+                  loop: "",
+                  playsinline: "",
+                  controls: "",
+                  "aria-label": `A recording of ${app.title} running in PISCO`,
+                }),
+            overlay(),
+            fullScreen &&
+              h.div
+                .key("hint")
+                .class(HINT)
+                .attr("data-fs-hint", "")
+                .children("Full screen. Hold ", h.kbd("Esc"), " to leave it."),
+            h.div
+              .key("notices")
+              .class("absolute bottom-4 left-1/2 z-4 -translate-x-1/2")
+              .attr("role", "status")
+              .children(notice !== null && h.div.key(`${notice.id}`).class(TOAST).children(notice.text)),
+          ),
+        h.div
+          .class(stageBar)
+          .attr("data-stage-bar", "")
+          .children(...bar()),
+      );
   },
 });
 

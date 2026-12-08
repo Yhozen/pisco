@@ -12,9 +12,12 @@ export const seconds = (s: number): string =>
 
 const megabytes = (bytes: number): string => `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
 
-// The mark's tick: the mock's, drawn in white over the step's colour.
+// The mark's tick: the mock's, drawn in white over the step's colour, seen once the step is done.
 const Tick = <M>(h: Html.H<M>) =>
   h.svg
+    .class(
+      "size-[0.7rem] text-white opacity-0 transition-opacity duration-(--t-fast) group-data-[state=done]/step:opacity-100",
+    )
     .attrs({
       viewBox: "0 0 24 24",
       fill: "none",
@@ -61,7 +64,7 @@ const Bar = <M>(h: Html.H<M>, step: BuildStep) => {
       : `${pieces.at} of ${pieces.of} ${step.id === "compile" ? "pieces" : "parts"}`;
 
   return h.div
-    .class("progress")
+    .class("mt-2 grid max-w-md gap-2")
     .attrs({
       "data-progressing": "",
       role: "progressbar",
@@ -72,12 +75,12 @@ const Bar = <M>(h: Html.H<M>, step: BuildStep) => {
       "aria-valuetext": words,
     })
     .children(
-      h.div.class("progress__head").children(h.span.class("t-small").children(words)),
+      h.div.class("flex justify-between gap-3 text-sm").children(h.span(words)),
       h.div
-        .class("progress__track")
+        .class("relative h-1 overflow-hidden rounded-[2px] bg-[color-mix(in_oklab,currentColor_15%,transparent)]")
         .children(
           h.div
-            .class("progress__indicator")
+            .class("absolute inset-y-0 left-0 rounded-[inherit] bg-power transition-[width] duration-300 ease-linear")
             .attr("style", `width:${Math.min(100, (shown.at / shown.of) * 100).toFixed(1)}%`),
         ),
     );
@@ -101,22 +104,33 @@ const time = (step: BuildStep, t: number): string => {
   return "";
 };
 
+// A step's row: its mark says its state (data-state, read by the classes of the parts inside it as group/step).
+const ROW =
+  "group/step grid grid-cols-[1.5rem_1fr_auto] items-start gap-3 border-b border-rule py-3 text-muted data-[state=now]:text-ink-2";
+
+// A ring; full when done or failed; spinning while it runs (a ring with a gap, still, with reduced motion).
+const MARK =
+  "mt-[0.15rem] grid size-[1.1rem] place-items-center rounded-full border-[1.5px] border-rule-strong transition-colors duration-(--t-fast) group-data-[state=done]/step:border-level-plays group-data-[state=done]/step:bg-level-plays group-data-[state=done]/step:motion-safe:animate-pop group-data-[state=failed]/step:border-danger group-data-[state=failed]/step:bg-danger group-data-[state=now]/step:border-power group-data-[state=now]/step:motion-safe:animate-spin-mark group-data-[state=now]/step:motion-safe:border-t-transparent";
+
 export const BuildStepRow = <M>(h: Html.H<M>, step: BuildStep, t: number) =>
   h.li
     .key(step.id)
-    .class("build-step")
+    .class(ROW)
     .attr("data-state", drawn[step.state])
     .attr("aria-current", step.state === "now" ? "step" : undefined)
     .children(
-      h.span.class("build-step__mark").children(Tick(h)),
+      h.span.class(MARK).children(Tick(h)),
       h.div(
         h.div
-          .class("build-step__name")
-          .children(step.text, h.span.class("visually-hidden").children(`: ${stateWords[step.state]}`)),
-        step.about !== null && h.div.class("build-step__what", "mono").children(step.about),
+          .class("font-medium text-ink-2 group-data-[state=now]/step:text-ink")
+          .children(step.text, h.span.class("sr-only").children(`: ${stateWords[step.state]}`)),
+        step.about !== null &&
+          h.div
+            .class("mt-[0.15rem] max-w-[36em] font-mono text-sm/[1.55] tracking-normal tabular-nums wrap-anywhere")
+            .children(step.about),
         Bar(h, step),
       ),
-      h.span.class("build-step__time").children(time(step, t)),
+      h.span.class("font-mono text-sm leading-normal tracking-normal tabular-nums").children(time(step, t)),
     );
 
 // The whole of it: where it is, how long so far, and each step.
@@ -140,19 +154,28 @@ export const BuildProgress = <M>(h: Html.H<M>, build: BuildSteps, title: string)
     return now === null ? "Waiting…" : `${now.text}…`;
   })();
 
-  return h.div.class("build").children(
+  return h.div.class("grid gap-6").children(
     h.div
-      .class("overall")
+      .class("grid gap-2 rounded-lg border border-rule bg-surface p-4")
       .attr("role", "status")
       .children(
         h.div
-          .class("overall__big")
-          .children(h.b(head), h.span.class("num", "t-small", "muted").children(seconds(build.t))),
+          .class("flex flex-wrap items-baseline justify-between gap-3")
+          .children(
+            h.b.class("text-lg leading-[1.2] font-semibold tracking-normal").children(head),
+            h.span.class("font-mono text-sm tracking-normal text-muted tabular-nums").children(seconds(build.t)),
+          ),
       ),
     h.ol
-      .class("build-steps")
+      .class("grid border-t border-rule")
       .attrs({ role: "list", "aria-label": `Installing ${title}` })
       .children(build.steps.map((s) => BuildStepRow(h, s, build.t))),
-    build.error !== null && h.p.class("build__error").attr("role", "alert").children(build.error),
+    build.error !== null &&
+      h.p
+        .class(
+          "rounded-md border border-[color-mix(in_oklab,var(--color-danger)_40%,var(--color-rule))] px-4 py-3 text-sm whitespace-pre-wrap",
+        )
+        .attr("role", "alert")
+        .children(build.error),
   );
 };

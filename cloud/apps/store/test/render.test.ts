@@ -17,9 +17,9 @@ describe("the prerendered page", () => {
   it.effect("has the bar's links, the page's words and its title, with no script", () =>
     Effect.gen(function* () {
       const page = yield* render(StoreRoute.Home());
-      assert.include(page.html, '<a href="/apps">Apps</a>');
-      assert.include(page.html, '<a href="/" aria-current="page">Home</a>');
-      assert.include(page.html, "Run anything, anywhere.");
+      assert.match(page.html, /<a [^>]*href="\/apps"[^>]*>Apps<\/a>/);
+      assert.match(page.html, /<a [^>]*href="\/" aria-current="page"[^>]*>Home<\/a>/);
+      assert.include(page.html, "Programs from other machines.");
       assert.include(page.head, "<title data-eui>PISCO: run anything, anywhere</title>");
       assert.include(page.htmlAttributes, 'lang="en"');
     }),
@@ -36,7 +36,7 @@ describe("the prerendered page", () => {
   it.effect("the catalogue and an app's page are whole without a script", () =>
     Effect.gen(function* () {
       const list = yield* render(StoreRoute.Apps());
-      assert.include(list.html, '<a href="/apps/maze">Maze</a>');
+      assert.match(list.html, /<a [^>]*href="\/apps\/maze"[^>]*>Maze<\/a>/);
       assert.include(list.head, "<title data-eui>Apps · PISCO</title>");
 
       const app = yield* render(StoreRoute.App({ params: { name: "paint" } }));

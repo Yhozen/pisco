@@ -17,7 +17,7 @@ const lines = (release: Release | null, app?: string) =>
     Effect.provide(CatalogueFixture),
     Effect.map(({ html }) => ({
       html,
-      commands: [...html.matchAll(/<code tabindex="0">(.*?)<\/code>/g)].map(([, line]) => line),
+      commands: [...html.matchAll(/<code[^>]*tabindex="0"[^>]*>(.*?)<\/code>/g)].map(([, line]) => line),
     })),
   );
 

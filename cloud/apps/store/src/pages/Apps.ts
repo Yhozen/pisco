@@ -10,8 +10,9 @@ import { lastRead, ReadApps } from "../catalogue/Catalogue.ts";
 import { KINDS, kindOf, systemsOf } from "../catalogue/words.ts";
 import { AppCard } from "../components/AppCard.ts";
 import { SearchIcon } from "../components/icons.ts";
-import { KindMark } from "../components/marks.ts";
+import { dotOf, KindMark } from "../components/marks.ts";
 import { StoreRoute } from "../routes.ts";
+import { appGrid, button, heading, label, muted, small, title, toggle as pressed, toggleGroup } from "../ui/style.ts";
 import { Unreadable } from "./NotHere.ts";
 
 const AppsRoute = StoreRoute.subset(["Apps"]);
@@ -30,6 +31,20 @@ export const AppsPageMessage = UiSchema.TaggedEnum({
 });
 
 const SearchBox = Html.ref("SearchBox", "input");
+
+// Under the bar's width the filters do not stick, and a row of toggles or machines scrolls rather than wraps.
+const SCROLLS = "max-desk:max-w-full max-desk:flex-nowrap max-desk:overflow-x-auto max-desk:[scrollbar-width:none]";
+
+const TOGGLE_GROUP = `${toggleGroup} ${SCROLLS}`;
+
+// A machine to look for: a chip with its colour's dot.
+const CHIP =
+  "inline-flex cursor-pointer items-center gap-[0.45em] whitespace-nowrap rounded-full border border-rule bg-transparent px-[0.7rem] py-[0.45rem] text-sm leading-none font-medium tracking-normal text-ink-2 transition-transform duration-(--t-press) ease-out before:mr-[0.1em] before:size-[0.55em] before:flex-none before:rounded-full before:bg-(--dot) active:scale-[0.97] data-pressed:border-ink data-pressed:bg-surface data-pressed:text-ink max-desk:flex-none";
+
+// A heading: the words under the name are bold too, as the mock has them
+const GROUP_TITLE = "mt-8 mb-4 flex items-baseline gap-3 font-semibold first:mt-0";
+
+const EMPTY = "py-12 text-center text-muted";
 
 const chosen = (system: string | undefined): ReadonlyArray<string> => (system ?? "").split(",").filter(Boolean);
 
@@ -67,41 +82,58 @@ export const AppsPageNoDeps = Html.component({
     const { kind, q = "", system, type } = h.props.route.search;
     const systems = chosen(system);
 
-    const toggle = (label: string, count: number, on: boolean, message: typeof AppsPageMessage.Type) =>
+    const toggle = (name: string, count: number, on: boolean, message: typeof AppsPageMessage.Type) =>
       h.button
-        .key(label)
+        .key(name)
         .attrs({ type: "button", "aria-pressed": on ? "true" : "false" })
         .attr("data-pressed", on ? "" : undefined)
+        .class(pressed, "max-desk:flex-none")
         .on("click", message)
-        .children(label, " ", h.span.class("count").children(`${count}`));
+        .children(
+          name,
+          " ",
+          h.span.class("font-mono text-xs leading-none font-normal tracking-normal text-muted").children(`${count}`),
+        );
 
     const filters = (apps: ReadonlyArray<CatalogueApp>) => {
       const counted = apps.filter((app) => !isTest(app));
       const count = (fits: (app: CatalogueApp) => boolean) => counted.filter(fits).length;
 
       return h.section
-        .class("filters")
+        .class(
+          "sticky top-14 z-5 grid grid-cols-[minmax(0,1fr)] gap-4 border-t border-rule bg-paper pt-4 pb-6 max-desk:static",
+        )
         .attr("aria-label", "Find an app")
         .children(
-          h.div.class("filters__row").children(
-            h.label.class("search").children(
-              h.span.class("visually-hidden").children("Search apps"),
-              SearchIcon(h),
-              h.input
-                .ref(SearchBox)
-                .attrs({
-                  id: "search",
-                  type: "search",
-                  placeholder: "Search by name, maker, year",
-                  autocomplete: "off",
-                  "aria-controls": "results",
-                })
-                .value(q)
-                .on("input", ({ value }) => AppsPageMessage.UpdatedSearch({ text: value })),
-              h.kbd.attr("aria-hidden", "true").children("/"),
-            ),
+          h.div.class("flex flex-wrap items-center gap-x-4 gap-y-3 *:min-w-0").children(
+            h.label
+              .class(
+                "relative max-w-[28rem] flex-1 [&>svg]:pointer-events-none [&>svg]:absolute [&>svg]:top-1/2 [&>svg]:left-3 [&>svg]:size-4 [&>svg]:-translate-y-1/2 [&>svg]:text-muted",
+              )
+              .children(
+                h.span.class("sr-only").children("Search apps"),
+                SearchIcon(h),
+                h.input
+                  .ref(SearchBox)
+                  .class(
+                    "h-10 w-full rounded-sm border border-rule-strong bg-surface pr-3 pl-9 text-md leading-none text-ink placeholder:text-muted",
+                  )
+                  .attrs({
+                    id: "search",
+                    type: "search",
+                    placeholder: "Search by name, maker, year",
+                    autocomplete: "off",
+                    "aria-controls": "results",
+                  })
+                  .value(q)
+                  .on("input", ({ value }) => AppsPageMessage.UpdatedSearch({ text: value })),
+                h.kbd
+                  .class("absolute top-1/2 right-[0.6rem] -translate-y-1/2 text-muted")
+                  .attr("aria-hidden", "true")
+                  .children("/"),
+              ),
             h.div
-              .class("toggle-group")
+              .class(TOGGLE_GROUP)
               .attrs({ role: "group", "aria-label": "What it needs" })
               .children(
                 toggle("All", counted.length, kind === "all", AppsPageMessage.SelectedKind({ kind: "all" })),
@@ -115,7 +147,7 @@ export const AppsPageNoDeps = Html.component({
                 ),
               ),
             h.div
-              .class("toggle-group")
+              .class(TOGGLE_GROUP)
               .attrs({ role: "group", "aria-label": "Games or programs" })
               .children(
                 toggle("Everything", counted.length, type === "all", AppsPageMessage.SelectedType({ type: "all" })),
@@ -133,16 +165,16 @@ export const AppsPageNoDeps = Html.component({
                 ),
               ),
           ),
-          h.div.class("filters__row").children(
-            h.span.class("t-label").children("Made for"),
+          h.div.class("flex flex-wrap items-center gap-x-4 gap-y-3 *:min-w-0").children(
+            h.span.class(label).children("Made for"),
             h.div
-              .class("chips")
+              .class(`flex flex-wrap gap-2 ${SCROLLS}`)
               .attrs({ role: "group", "aria-label": "Made for" })
               .children(
                 systemsOf(apps).map(({ id, label }) =>
                   h.button
                     .key(id)
-                    .class("chip", "system")
+                    .class(CHIP, dotOf(id))
                     .attrs({
                       type: "button",
                       "data-system": id,
@@ -164,11 +196,11 @@ export const AppsPageNoDeps = Html.component({
         groups.length === 0 &&
           h.p
             .key("empty")
-            .class("empty")
+            .class(EMPTY)
             .children(
               "No app matches. ",
               h.button
-                .class("button", "button--quiet")
+                .class(button("quiet"))
                 .attr("type", "button")
                 .on("click", AppsPageMessage.ClickedShowEveryApp())
                 .children("Show every app"),
@@ -176,40 +208,49 @@ export const AppsPageNoDeps = Html.component({
         groups.flatMap((group) => [
           h.h2
             .key(`${group.kind}-title`)
-            .class("group-title")
+            .class(GROUP_TITLE)
             .children(
-              h.span.class("t-heading").children(KINDS[group.kind].long),
-              h.span.class("t-small", "muted").children(KINDS[group.kind].what),
+              h.span.class(heading).children(KINDS[group.kind].long),
+              h.span.class(small, muted).children(KINDS[group.kind].what),
             ),
           h.div
             .key(group.kind)
-            .class("app-grid")
+            .class(appGrid)
             .children(group.apps.map((app) => AppCard(h, app))),
         ]),
         tests.length > 0 &&
           h.details
             .key("tests")
-            .class("tests")
+            .class("group")
             .children(
-              h.summary(
-                h.span.class("t-heading").children("Test programs"),
-                h.span
-                  .class("t-small", "muted")
-                  .children(
-                    `${tests.length} small ${tests.length === 1 ? "program" : "programs"} that show a system works`,
-                  ),
-              ),
-              h.div.class("app-grid").children(tests.map((app) => AppCard(h, app))),
+              h.summary
+                .class(
+                  "mt-8 mb-4 flex cursor-pointer list-none items-baseline gap-3 before:inline-block before:text-muted before:transition-[rotate] before:duration-(--t-fast) before:ease-out before:content-['›'] group-open:before:rotate-90 [&::-webkit-details-marker]:hidden",
+                )
+                .children(
+                  h.span.class(heading).children("Test programs"),
+                  h.span
+                    .class(small, muted)
+                    .children(
+                      `${tests.length} small ${tests.length === 1 ? "program" : "programs"} that show a system works`,
+                    ),
+                ),
+              h.div.class(appGrid).children(tests.map((app) => AppCard(h, app))),
             ),
       );
     };
 
     return h.div(
-      h.header.class("cat-head").children(
-        h.h1.class("t-title").children("Apps"),
-        h.p.class("t-lede").children("Everything PISCO knows how to run, and what each one needs from you."),
+      h.header.class("grid gap-3 pt-8 pb-6").children(
+        h.h1.class(title).children("Apps"),
+        // The lede's measure and colour, at the body's size
+        h.p
+          .class("max-w-[38em] text-md leading-[1.45] tracking-[-0.005em] text-ink-2")
+          .children("Everything PISCO knows how to run, and what each one needs from you."),
         h.div
-          .class("legend")
+          .class(
+            "flex flex-wrap gap-x-6 gap-y-2 text-xs tracking-normal text-muted *:inline-flex *:items-center *:gap-[0.45em]",
+          )
           .attrs({ role: "group", "aria-label": "What the marks mean" })
           .children(
             h.span(KindMark(h, "here"), " plays in this tab"),
@@ -218,7 +259,7 @@ export const AppsPageNoDeps = Html.component({
           ),
       ),
       AsyncResult.match(lastRead(h.queries.apps), {
-        onInitial: () => h.p.class("empty").children("Reading the catalogue…"),
+        onInitial: () => h.p.class(EMPTY).children("Reading the catalogue…"),
         onFailure: () => Unreadable(h),
         onSuccess: ({ value }) => h.div(filters(value), results(value)),
       }),

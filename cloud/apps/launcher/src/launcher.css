@@ -1,11 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* The launcher: Tailwind for its own pages (docs/design/launcher/, directions A and B), and the store's CSS, in a layer
-   under the utilities, for what it borrows from the store: the player, the level meter, a build's steps.
+/* The launcher: Tailwind for its own pages (docs/design/launcher/, directions A and B), with the store's theme under
+   its own, for what it borrows from the store: the player, the level meter, a build's steps (their classes are read
+   from the store's and the local package's sources).
    Motion is short and eased out, and only moves transform and opacity; with reduced motion it is a fade or nothing. */
-@layer theme, base, store, components, utilities;
 @import "tailwindcss";
-@import "../../store/src/store.css" layer(store);
-@import "../../../packages/local/src/build.css" layer(store);
+@import "../../store/src/theme.css";
+@source "../../store/src";
+@source "../../../packages/local/src";
 
 @theme {
   --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
@@ -62,6 +63,15 @@
   }
 }
 
+/* The launcher is always dark, in its own colours: over the store's dark tokens (theme.css), which the page's
+   data-theme="dark" would otherwise apply to the ones both share */
+:root[data-theme="dark"] {
+  --color-ink: #eef0f4;
+  --color-ink-2: #b9c0cc;
+  --color-muted: #7c8594;
+  --color-power: #ff5b2e;
+}
+
 /* A title card's motif moves a little, out of step with its neighbours */
 .motif-late {
   animation-delay: -7s;
@@ -80,21 +90,22 @@
   display: none;
 }
 
-/* Running: the player is the whole window (the store's player, its own CSS) */
+/* Running: the player is the whole window (the store's player, its own classes; found here by its data attributes) */
 .launcher-stage {
   position: fixed;
   inset: 0;
   z-index: 50;
-  border-radius: 0;
   display: grid;
   grid-template-rows: 1fr auto;
+  background: var(--color-stage);
+  color: var(--color-stage-ink);
 }
-.launcher-stage .player {
+.launcher-stage [data-player] {
   display: grid;
   grid-template-rows: 1fr auto;
   height: 100vh;
 }
-.launcher-stage .stage__screen {
+.launcher-stage [data-stage-screen] {
   aspect-ratio: auto;
   height: 100%;
   min-height: 0;

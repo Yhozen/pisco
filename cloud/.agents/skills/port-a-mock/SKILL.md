@@ -13,11 +13,14 @@ they do into Effect UI's shape: a Model, Messages, `update`, `view`. Read `cloud
 
 - The markup is in the screen's `.html` and in `store.js`, one function per component (`siteBar`, `appCard`,
   `poster`, `levelMeter`...). The data is `data.js`: what `index.json` and the listings will give.
-- The look is `store.css`, one block per component, and `tokens.css`. **Neither is copied or edited.**
-  `cloud/apps/store/src/store.css` imports `docs/design/store/store.css` as it is; a page uses its classes.
+- The look is the mock's `store.css`, one block per component, and `tokens.css`. The store does not import them:
+  `tokens.css` is `cloud/apps/store/src/theme.css` (Tailwind's theme), and each block of `store.css` becomes the
+  Tailwind classes of the part that draws it. Start from `src/ui/style.ts` (type roles, layout, `button`), then a
+  part already ported (`src/components/marks.ts`, `Poster.ts`). State the mock styles through `data-*` attributes
+  stays an attribute, read by a variant (`data-[state=done]:`, `data-drag-over:`).
 - Where the kit has the same part (Tabs, ToggleGroup, Progress, Meter, FileDrop, Dialog, Toast, Tooltip,
-  Collapsible), `store.css` already styles the kit's `data-*` attributes. Draw the kit's part with the mock's
-  class names; read its module's JSDoc in `node_modules/effect/src/ui/kit/` for its parts and attributes.
+  Collapsible), use the kit's part and its `data-*` attributes; read its module's JSDoc in
+  `node_modules/effect/src/ui/kit/` for its parts and attributes.
 
 ## 2. Decide what is a component and what is a view function
 
@@ -29,7 +32,7 @@ they do into Effect UI's shape: a Model, Messages, `update`, `view`. Read `cloud
   server renders a neutral state ("unknown") and a mount reads the real one in the browser. Never read the browser
   in `init` or `view`: the hydration would not match.
 - Numbers on the screen (megabytes, seconds, levels) come from the catalogue. If the catalogue lacks one, the page
-  waits for it (PLAN.md, C3); it is never typed in.
+  waits for the catalogue to have it (`docs/spec/catalogue.md`); it is never typed in.
 
 ## 3. Pages are made at build time
 

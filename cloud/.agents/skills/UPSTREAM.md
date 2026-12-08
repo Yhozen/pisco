@@ -14,7 +14,7 @@ they point to.
 
 ## Written here
 
-Two skills are PISCO's own, written for the store (`apps/store/PLAN.md`), not copied: GPL-2.0-or-later, as the
+Two skills are PISCO's own, written for the store (`apps/store/AGENTS.md`), not copied: GPL-2.0-or-later, as the
 rest of the repository (`cloud/REUSE.toml`). No upstream skill for Effect UI existed when they were written; if one
 appears, take it and record it in the table above.
 

@@ -2,8 +2,9 @@
 // The mocks' icons (docs/design/store/store.js, ICON): one stroke weight, drawn in the text's colour, decorative.
 import type { Html } from "effect/ui/html";
 
-const icon = <M>(h: Html.H<M>) =>
-  h.svg.class("icon").attrs({
+// An icon is the text's size unless a caller says another.
+const icon = <M>(h: Html.H<M>, size = "size-[1.1em]") =>
+  h.svg.class(size, "flex-none").attrs({
     viewBox: "0 0 24 24",
     fill: "none",
     stroke: "currentColor",
@@ -44,8 +45,7 @@ export const CheckIcon = <M>(h: Html.H<M>) =>
   icon(h).attr("stroke-width", "2.2").children(h.path.attr("d", "m5 12.5 4.5 4.5L19 7.5"));
 
 export const DropIcon = <M>(h: Html.H<M>) =>
-  icon(h)
-    .class("file-drop__icon")
+  icon(h, "size-10 text-muted")
     .attr("stroke-width", "1.5")
     .children(
       h.path.attr("d", "M12 4v11M7.5 10.5 12 15l4.5-4.5"),

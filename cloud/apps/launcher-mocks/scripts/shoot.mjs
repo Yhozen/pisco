@@ -10,6 +10,9 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const [base, out, ...shots] = process.argv.slice(2);
+
+// CDP_PORT: another port for Chrome, when two run at once
+const port = process.env.CDP_PORT ?? "9333";
 const KEYS = { ArrowRight: 39, ArrowLeft: 37, ArrowUp: 38, ArrowDown: 40, Enter: 13, Escape: 27 };
 
 const chrome = spawn(
@@ -17,7 +20,7 @@ const chrome = spawn(
   [
     "--headless=new",
     "--hide-scrollbars",
-    "--remote-debugging-port=9333",
+    `--remote-debugging-port=${port}`,
     "--no-first-run",
     `--user-data-dir=${mkdtempSync(join(tmpdir(), "shoot-"))}`,
     "about:blank",
@@ -28,14 +31,14 @@ const chrome = spawn(
 const pages = async () => {
   for (let tries = 0; tries < 50; tries++) {
     await sleep(200);
-    const answer = await fetch("http://127.0.0.1:9333/json").catch(() => null);
+    const answer = await fetch(`http://127.0.0.1:${port}/json`).catch(() => null);
 
     if (answer !== null) {
       return answer.json();
     }
   }
 
-  throw new Error("Chrome did not answer on port 9333");
+  throw new Error(`Chrome did not answer on port ${port}`);
 };
 
 const page = (await pages()).find((target) => target.type === "page");

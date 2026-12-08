@@ -60,24 +60,30 @@ const other = (theme: Theme): Theme => (theme === "dark" ? "light" : "dark");
 
 export const ThemeSwitchNoDeps = Html.component({
   name: "ThemeSwitch",
-  model: Schema.Struct({ theme: Shown }),
+  // turned: switched by a click on this page, so the new icon turns in; the first one read does not
+  model: Schema.Struct({ theme: Shown, turned: Schema.Boolean }),
   message: ThemeSwitchMessage,
 }).make({
-  init: () => ({ theme: "unknown" as const }),
+  init: () => ({ theme: "unknown" as const, turned: false }),
   update: {
     ReadTheme: ($, { theme }) => $.evolve({ theme }),
     ClickedThemeSwitch: ($) =>
       $.model.theme === "unknown" ? $ : $.run(SwitchTheme.make({ theme: other($.model.theme) })),
-    SucceededSwitchTheme: ($, { theme }) => $.evolve({ theme }),
+    SucceededSwitchTheme: ($, { theme }) => $.evolve({ theme, turned: true }),
   },
-  view: (h, { theme }) =>
-    h.button
-      .class("theme-switch")
+  view: (h, { theme, turned }) => {
+    const icon = theme === "dark" ? SunIcon(h) : MoonIcon(h);
+
+    return h.button
+      .class(
+        "grid size-9 cursor-pointer place-items-center rounded-sm border-0 bg-transparent text-muted transition-transform duration-(--t-press) ease-out active:scale-[0.94] [&_svg]:size-[1.1rem]",
+      )
       .attr("type", "button")
       .attr("aria-label", labels[theme])
       .on("click", ThemeSwitchMessage.ClickedThemeSwitch())
       .onMount(ReadTheme().pipe(Mount.map((read) => ThemeSwitchMessage.ReadTheme({ theme: read }))))
-      .children(theme === "dark" ? SunIcon(h) : MoonIcon(h)),
+      .children(turned ? h.span.key(theme).class("grid motion-safe:animate-turn-in").children(icon) : icon);
+  },
 });
 
 export const ThemeSwitch = ThemeSwitchNoDeps.pipe(Component.provide(SwitchTheme.layer));

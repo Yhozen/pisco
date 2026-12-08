@@ -37,7 +37,7 @@ A few addresses are worth knowing:
 
 | File | What |
 |---|---|
-| `tokens.css` | colours, type, space and motion, as custom properties; light and dark |
+| `tokens.css` | colours, type, space and motion, as custom properties; light and dark (the store has them as Tailwind's theme, `cloud/apps/store/src/theme.css`: change both) |
 | `store.css` | the components, one block each, styled through Effect UI's kit's data attributes |
 | `store.js` | the components' behaviour: SiteBar, Poster, AppCard, Stage and Player, FileDrop, the theme |
 | `data.js` | the apps: index.json's fields and the ones the store needed that it lacked then ([folded](../../folded.md#store-engineering-asks)) |

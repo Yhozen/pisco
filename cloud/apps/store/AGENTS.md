@@ -5,8 +5,9 @@ This folder is PISCO's store: the catalogue and the apps that run from a link on
 when PISCO serves it from their computer. S0 to S5 are built: the frame, the catalogue, the apps' pages, the home
 page with the player (`src/player/`), the check of a person's file (`src/file/`), "Get PISCO" with the release it
 installs (`src/release/`) and the PISCO it finds on the computer (`src/local/`), and, when `pisco serve` serves the
-pages, the library (`/library`) and a build followed (`/build`), through `@pisco-cloud/local`. [PLAN.md](PLAN.md) says what waits
-for what, the order, and the skills to have; read it first. The design is decided: [docs/design/store.md](../../../docs/design/store.md) and the mocks beside it,
+pages, the library (`/library`) and a build followed (`/build`), through `@pisco-cloud/local`. S6, building in the page, waits for X1
+([builder-in-the-page.md](../../../docs/research/builder-in-the-page.md)); the plan S0 to S6 followed is folded
+([store-plan](../../../docs/folded.md#store-plan)). The design is decided: [docs/design/store.md](../../../docs/design/store.md) and the mocks beside it,
 direction "Index".
 
 ## Learning more about Effect
@@ -40,10 +41,15 @@ library, and do not take Effect UI code from memory or from the web.
 
 ## The rules of this frontend
 
-- **The mocks are the design.** `docs/design/store/tokens.css` and `store.css` are carried over, not redrawn: the
-  components keep their names (SiteBar, TabBar, KindBadge, LevelMeter, Poster, AppCard, Stage, Player, FileDrop,
-  BuildStep, Facts, Command) and are styled through the kit's `data-*` attributes, as the mocks already are. A
-  change to how something looks is a change to the design: say so in the pull request, with before and after.
+- **The mocks are the design.** The components keep the mocks' names (SiteBar, TabBar, KindBadge, LevelMeter,
+  Poster, AppCard, Stage, Player, FileDrop, BuildStep, Facts, Command) and their look. A change to how something
+  looks is a change to the design: say so in the pull request, with before and after.
+- **Styles are Tailwind classes, in the TypeScript.** `src/theme.css` is the mocks' `tokens.css` as Tailwind's theme
+  (colours, sizes, motion, light and dark), shared with the launcher; `src/ui/style.ts` has the classes more than
+  one page uses (type roles, layout, `button(tone, size)`). There is no other CSS file. A class string is written
+  whole, as Tailwind reads the source to find them; a value that changes with the data picks one of a few whole
+  strings (a `Map`, as `marks.ts` does). State shows through `data-*` and `aria-*` attributes the classes read
+  (`data-[state=done]:`, `aria-[current=page]:`), which the tests use too.
 - **The logo is the real one**: [docs/img/pisco.png](../../../docs/img/pisco.png), the glass of pisco on ice. It
   is the mark in the site's bar, the page's icon and the picture a shared link shows. It is the only version (256
   pixels): scale it down, never up, never redraw it. The mocks' orange dot beside the word PISCO was a stand-in
@@ -59,7 +65,7 @@ library, and do not take Effect UI code from memory or from the web.
   megabytes a click fetches, the seconds to a first picture, a build's minutes) comes from the catalogue, where it
   was measured; never type one in.
 - **The player is a frame, not a component of ours.** It is the page of `web/browser`, in an iframe of the same
-  origin, spoken to by messages (its contract is in `docs/`, PLAN.md says where). It starts on a click, fades in
+  origin, spoken to by messages (its contract is [docs/player.md](../../../docs/player.md)). It starts on a click, fades in
   over its poster, and lends the keyboard back when asked.
 - **The words a person meets**: app, play, run, your file, build; "Runs here", "Free download", "Your copy";
   "Plays", "Starts", "Builds". Not on the surface: image, recipe, base, lift, sha256, wasm. Machines are named as a
@@ -81,3 +87,5 @@ library, and do not take Effect UI code from memory or from the web.
 - Each page against its mock's screenshot (`docs/design/store/shots/`), at phone, tablet and desktop widths, light
   and dark.
 - The page is usable before any app is fetched.
+- Not checked yet: a real phone, Safari, Windows, and the Mac's own fonts (the screenshots use Inter, Source Serif 4
+  and JetBrains Mono in their place).

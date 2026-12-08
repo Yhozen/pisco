@@ -123,14 +123,15 @@ developer, and it carries over to the library on a person's computer without cha
 
 ## Components
 
-Each is named as in `store.js` and `store.css`. The state is styled through the Effect UI kit's data attributes,
-so a port keeps the CSS: **SiteBar** (Toolbar), **TabBar**, **Button** (`data-disabled`), **SystemDot**,
+Each is named as in `store.js` and `store.css`. The state is styled through the Effect UI kit's data attributes
+(the store writes the same look as Tailwind classes that read them, `cloud/apps/store/src/ui/style.ts`): **SiteBar** (Toolbar), **TabBar**, **Button** (`data-disabled`), **SystemDot**,
 **KindBadge**, **LevelMeter** (Meter), **Poster** (frame, text, title card; a stand-in frame variant),
 **AppCard**, **Stage** with **Player** (its states, below), **Tabs** (`data-active`), **ToggleGroup** and chips
 (`data-pressed`), **Search** (Autocomplete's input), **FileDrop** (`data-drag-over`, a trigger button for the
 keyboard), **Progress** (`data-progressing`, `data-complete`, `data-indeterminate`), **BuildStep**, **Facts**,
 **Command**, **Promise**, **Collapsible** (`details`), **Dialog**, **Toast** (`data-ending-style`). Colours,
-type, space and motion are custom properties in `tokens.css`.
+type, space and motion are custom properties in `tokens.css` (in the store, Tailwind's theme:
+`cloud/apps/store/src/theme.css`).
 
 ## Motion
 
@@ -165,7 +166,7 @@ events, installers read inside `pisco`, and how a page on the web finds it (Priv
 [spec/local.md](../spec/local.md) (U0, U1); `pisco open` needs no Node (W2). The site, with its isolation headers, on Cloudflare in
 [cloud/](../../cloud/README.md) (C0, C2). Building in the tab, measured, in
 [research/builder-in-the-page.md](../research/builder-in-the-page.md) (X0). The store and the library
-served by `pisco serve` from this computer (S5, [cloud/apps/store/PLAN.md](../../cloud/apps/store/PLAN.md)), and a Mac
+served by `pisco serve` from this computer (S5, [cloud/apps/store/](../../cloud/apps/store/AGENTS.md)), and a Mac
 app that starts PISCO (question 6: PISCO Play, [launcher/README.md](../../launcher/README.md)). The full list of asks and its numbers: [folded](../folded.md#store-engineering-asks).
 
 ### Questions only the owner can answer

@@ -149,7 +149,7 @@ const until = async (what, test, seconds = 60) => {
 };
 const steps = () =>
   evaluate(
-    `[...document.querySelectorAll(".build-step")].map((li) => li.querySelector(".build-step__name").firstChild.textContent + ":" + li.dataset.state).join(", ")`,
+    `[...document.querySelectorAll('ol[aria-label^="Installing"] > li')].map((li) => li.querySelector("div > div").firstChild.textContent + ":" + li.dataset.state).join(", ")`,
   );
 
 await send("Page.enable");

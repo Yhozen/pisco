@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+import tailwindcss from "@tailwindcss/vite";
 import { plugin } from "effect/ui/html/HtmlServerVite";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -67,7 +68,7 @@ const releaseFor = async (command: "build" | "serve") => {
 
 export default defineConfig(async ({ command }) => ({
   define: { "import.meta.env.VITE_PISCO_RELEASE": JSON.stringify(JSON.stringify(await releaseFor(command))) },
-  plugins: [plugin({ entry: "/src/entry.server.ts" }), notFoundPage],
+  plugins: [tailwindcss(), plugin({ entry: "/src/entry.server.ts" }), notFoundPage],
   server: { fs: { allow: [repository] }, headers, proxy: fromSite },
   preview: { headers, proxy: fromSite },
 }));

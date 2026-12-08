@@ -13,8 +13,12 @@ import { InstallEvent } from "@pisco-cloud/local/events";
 import { Local } from "@pisco-cloud/local/Local";
 import { ReadApp } from "../catalogue/Catalogue.ts";
 import { verbOf } from "../catalogue/words.ts";
-import { Poster } from "../components/Poster.ts";
+import { Poster, TitleCard } from "../components/Poster.ts";
 import { StoreRoute } from "../routes.ts";
+import { arrive, button, heading, label, muted, panel, row, small } from "../ui/style.ts";
+
+// A card that says where a build is, or where the library is; the library draws it too. Its gap is the caller's.
+const doneCard = `${panel} ${arrive}`;
 
 // The steps a build from a person's file takes; one that does not come is dropped as a later one begins.
 const FROM_A_FILE = ["compiler", "check", "unpack", "read", "compile", "system", "pack"];
@@ -150,42 +154,39 @@ export const BuildPageNoDeps = Html.component({
   view: (h, model) => {
     const entry = AsyncResult.isSuccess(h.queries.app) ? h.queries.app.value : null;
     const title = entry?.title ?? h.props.app ?? "An app";
-    const library = h.a.class("button").attr("href", StoreRoute.Library.href()).children("Your library");
+    const library = h.a.class(button()).attr("href", StoreRoute.Library.href()).children("Your library");
 
     const Side = Follow.match(model.follow, {
       Following: ({ stopping }) =>
-        h.div
-          .class("done-card")
-          .style({ gap: "var(--s-3)" })
-          .children(
-            h.h2.class("t-heading").children("While it builds"),
-            h.p
-              .class("t-small")
-              .children(
-                "Its code is translated and compiled once, on this computer, so it runs in a browser without an emulator. Next time it starts at once.",
-              ),
-            h.p
-              .class("t-small", "muted")
-              .children(
-                `Nothing of ${title} is sent anywhere. Stopping is safe: what is done is kept, and building again starts from there.`,
-              ),
-            h.button
-              .class("button")
-              .attrs({ type: "button", disabled: stopping ? "" : undefined })
-              .on("click", BuildPageMessage.ClickedStop())
-              .children(stopping ? "Stopping…" : "Stop building"),
-          ),
+        h.div.class(doneCard, "gap-3").children(
+          h.h2.class(heading).children("While it builds"),
+          h.p
+            .class(small)
+            .children(
+              "Its code is translated and compiled once, on this computer, so it runs in a browser without an emulator. Next time it starts at once.",
+            ),
+          h.p
+            .class(small, muted)
+            .children(
+              `Nothing of ${title} is sent anywhere. Stopping is safe: what is done is kept, and building again starts from there.`,
+            ),
+          h.button
+            .class(button())
+            .attrs({ type: "button", disabled: stopping ? "" : undefined })
+            .on("click", BuildPageMessage.ClickedStop())
+            .children(stopping ? "Stopping…" : "Stop building"),
+        ),
       Done: ({ play }) =>
         h.div
-          .class("done-card")
+          .class(doneCard, "gap-4")
           .attr("role", "status")
           .children(
-            h.h2.class("t-heading").children(`${title} is ready.`),
-            h.p.class("t-small").children("It is in your library. The installer is no longer needed."),
-            h.div.class("row").children(
+            h.h2.class(heading).children(`${title} is ready.`),
+            h.p.class(small).children("It is in your library. The installer is no longer needed."),
+            h.div.class(row).children(
               play !== null &&
                 h.a
-                  .class("button", "button--power", "button--lg")
+                  .class(button("power", "lg"))
                   .attrs({ href: play, rel: "external" })
                   .children(entry === null ? "Play" : verbOf(entry)),
               library,
@@ -193,61 +194,66 @@ export const BuildPageNoDeps = Html.component({
           ),
       Stopped: () =>
         h.div
-          .class("done-card")
+          .class(doneCard, "gap-4")
           .attr("role", "status")
           .children(
-            h.h2.class("t-heading").children("Stopped."),
+            h.h2.class(heading).children("Stopped."),
             h.p
-              .class("t-small")
+              .class(small)
               .children("What was done is kept; nothing of it was installed. Building again starts from there."),
-            h.div.class("row").children(library),
+            h.div.class(row).children(library),
           ),
       Failed: ({ message: why }) =>
         h.div
-          .class("done-card")
+          .class(doneCard, "gap-4")
           .children(
-            h.h2.class("t-heading").children("It did not build."),
-            h.p.class("t-small").attr("role", "alert").children(why),
-            h.div.class("row").children(library),
+            h.h2.class(heading).children("It did not build."),
+            h.p.class(small).attr("role", "alert").children(why),
+            h.div.class(row).children(library),
           ),
       Lost: ({ message: why }) =>
         h.div
-          .class("done-card")
-          .children(h.p.class("t-small").attr("role", "alert").children(why), h.div.class("row").children(library)),
+          .class(doneCard, "gap-4")
+          .children(h.p.class(small).attr("role", "alert").children(why), h.div.class(row).children(library)),
     });
 
     const job = Follow.is("Following")(model.follow) ? h.props.job : null;
     const page = job === null ? h.div : h.div.onMount(FollowJob({ job }));
 
     return page
-      .class("build-page")
+      .class("grid grid-cols-[minmax(0,1fr)_20rem] items-start gap-12 py-8 max-[60rem]:grid-cols-1 max-[60rem]:gap-8")
       .children(
-        h.div
-          .class("build", "stack")
-          .children(
-            h.div
-              .class("build-head")
-              .children(
-                entry === null
-                  ? h.div.class("poster", "poster--title").children(h.span.class("poster__name").children(title))
-                  : Poster(h, entry),
-                h.div
-                  .class("stack")
-                  .style({ gap: "var(--s-2)" })
-                  .children(
-                    h.span.class("t-label").children("Building on this computer"),
-                    h.h1(title),
-                    h.p.class("t-small", "muted").children("You can close this window: it goes on."),
-                  ),
+        h.div.class("grid gap-10").children(
+          h.div.class("grid grid-cols-[8rem_1fr] items-center gap-4 max-[36rem]:grid-cols-[5rem_1fr]").children(
+            entry === null ? TitleCard(h, title, { corners: "sm" }) : Poster(h, entry, { corners: "sm" }),
+            // Spaced by margins, not a grid's gap: the label is in a line of the body's height, as in the mock.
+            h.div.class("[&>*+*]:mt-4").children(
+              h.span.class(label).children(
+                Follow.match(model.follow, {
+                  Following: () => "Building on this computer",
+                  Done: () => "Built on this computer",
+                  Stopped: () => "Stopped on this computer",
+                  Failed: () => "A build on this computer",
+                  Lost: () => "A build on this computer",
+                }),
               ),
-            BuildProgress(h, model.build, title),
-            model.log.length > 0 &&
-              h.details.children(
-                h.summary.class("t-small").children("What PISCO is printing"),
-                h.pre.class("log").children(model.log.join("\n")),
-              ),
+              h.h1.class("font-serif text-xl leading-[1.15] font-semibold").children(title),
+              Follow.is("Following")(model.follow) &&
+                h.p.class(small, muted).children("You can close this window: it goes on."),
+            ),
           ),
-        h.aside.class("stack").children(Side),
+          BuildProgress(h, model.build, title),
+          model.log.length > 0 &&
+            h.details.children(
+              h.summary.class(small).children("What PISCO is printing"),
+              h.pre
+                .class(
+                  "mt-3 max-h-64 overflow-auto rounded-sm border border-rule bg-surface p-3 font-mono text-xs leading-[1.55] whitespace-pre-wrap text-muted",
+                )
+                .children(model.log.join("\n")),
+            ),
+        ),
+        h.aside.children(Side),
       );
   },
 });
