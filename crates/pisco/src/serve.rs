@@ -647,7 +647,10 @@ impl Server {
                 let Some(dir) = crate::kit::launcher(&self.root) else { error(w, 404, "the launcher is not here: in a checkout, pnpm --filter @pisco-cloud/launcher build in cloud/; a kit carries it when made with --launcher")?; return Ok(true) };
                 if rest.iter().any(|p| *p == "." || *p == ".." || p.contains('\\')) { error(w, 404, "not found")?; return Ok(true); }
                 let f = dir.join(rest.join("/"));
-                let (f, name) = if f.is_file() { (f, rest.last().copied().unwrap_or("index.html")) } else { (dir.join("index.html"), "index.html") };
+                // a missing file (a name with a dot: assets/x.js) is a 404; any other address is the page's own
+                let last = rest.last().copied().unwrap_or("");
+                if !f.is_file() && last.contains('.') { error(w, 404, "not found")?; return Ok(true); }
+                let (f, name) = if f.is_file() { (f, if last.is_empty() { "index.html" } else { last }) } else { (dir.join("index.html"), "index.html") };
                 match std::fs::read(&f) { Ok(b) => self.document(req, w, name, b)?, Err(_) => error(w, 404, "not found")? }
             }
             ["play", pv, ..] => error(w, 404, &format!("this is pisco {v}: its page is /play/{v}/, and it runs the images of that version only (not {pv})"))?,

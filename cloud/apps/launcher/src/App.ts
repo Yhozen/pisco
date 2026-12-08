@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The launcher's root: it holds the route, draws the bar and picks the page.
+// The real logo (docs/img/pisco.png, 256 px: only scaled down), as in the store's bar.
+import logo from "../../../../docs/img/pisco.png";
 import { Schema } from "effect";
 import { Router, UiSchema } from "effect/ui";
 import { Html, HtmlHead } from "effect/ui/html";
@@ -27,20 +29,16 @@ export const App = Html.component({
   head: () => [HtmlHead.lang("en")],
   view: (h, { route }) =>
     h.div(
-      h.header
-        .class("page")
-        .children(
-          h.div
-            .class("launcher-bar")
-            .children(
-              h.a
-                .class("wordmark")
-                .attr("href", LauncherRoute.Library.href())
-                .children(h.span.class("wordmark__light").attr("aria-hidden", "true"), "PISCO Play"),
-              h.span.class("grow"),
-              h.span.class("place").attr("data-place", "machine").children("On this computer"),
-            ),
+      h.header.class("page").children(
+        h.div.class("launcher-bar").children(
+          h.a
+            .class("wordmark")
+            .attr("href", LauncherRoute.Library.href())
+            .children(h.img.attrs({ src: logo, alt: "", width: "28", height: "28" }), "PISCO Play"),
+          h.span.class("grow"),
+          h.span.class("place").attr("data-place", "machine").children("On this computer"),
         ),
+      ),
       h.main.class("page").children(
         LauncherRoute.match(route, {
           Library: () => Library(h, { key: "library" }),

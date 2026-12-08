@@ -189,6 +189,7 @@ api() { curl -s -H "Authorization: Bearer $tok" "$@"; }
 curl -s -D $T/l.h $S/launcher/ | grep -q '<title>launcher' && grep -qi '^cross-origin-embedder-policy: require-corp' $T/l.h || bad "pisco serve: /launcher/: $(cat $T/l.h)"
 curl -s $S/launcher/game/doom | grep -q '<title>launcher' || bad "pisco serve: /launcher/game/doom is not the launcher's page"
 curl -s -D - -o /dev/null $S/launcher/assets/a.js | grep -qi '^content-type: text/javascript' || bad "pisco serve: /launcher/assets/a.js"
+[ "$(curl -s -o /dev/null -w '%{http_code}' $S/launcher/assets/none.js)" = 404 ] || bad "pisco serve: a missing file below /launcher/ is not a 404"
 [ "$(curl -s --path-as-is -o /dev/null -w '%{http_code}' $S/launcher/../../serve.json)" = 404 ] || bad "pisco serve: /launcher/ left its folder"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST $S/v1/install -d '{"app":"hello32"}')" = 401 ] || bad "pisco serve: an install without the token was taken"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: pisco.example' $S/v1/apps)" = 421 ] || bad "pisco serve: answered another host name (DNS rebinding)"

@@ -35,6 +35,10 @@ html {
   margin-bottom: var(--s-6);
 }
 .shelf .lib-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-2) var(--s-4);
   margin: var(--s-5) 0 var(--s-3);
 }
 .lib-item .button {
