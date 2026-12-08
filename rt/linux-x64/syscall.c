@@ -5,6 +5,9 @@
 // logged once; with SW_STRICT=1 it stops the app. SW_TRACE=1 logs every call.
 #include <unistd.h>
 #include "linux.h"
+#ifdef PISCO_COUNT
+void rt_count_dump(void);
+#endif
 
 static const struct { u16 nr; const char *name; } names[] = {
   {0,"read"},{1,"write"},{2,"open"},{3,"close"},{4,"stat"},{5,"fstat"},{6,"lstat"},{7,"poll"},{8,"lseek"},{9,"mmap"},{10,"mprotect"},{11,"munmap"},{12,"brk"},
@@ -150,7 +153,11 @@ void rt_syscall(Cpu *c, u64 next) {
   case 62: if (b == 0 || ((s32)a != (s32)host_proc_pid() && (s32)a > 0)) { r = 0; break; }   // kill: no signal reaches another process yet
            rt_fatal("the app sent itself (or its group) signal %llu (abort is 6)", b);
   case 200: case 234: if ((nr == 234 ? d : b) == 0) { r = 0; break; } rt_fatal("the app sent itself signal %llu (abort is 6)", nr == 234 ? d : b);
-  case 60: case 231: linux_exit((u32)a); r = 0; break;
+  case 60: case 231:
+#ifdef PISCO_COUNT
+    rt_count_dump();
+#endif
+    linux_exit((u32)a); r = 0; break;
   case 22: r = sys_pipe2(a, 0); break;
   case 293: r = sys_pipe2(a, b); break;
   case 290: case 291: case 319: r = -L_ENOSYS; break;   // eventfd, epoll, memfd
@@ -176,3 +183,12 @@ void rt_syscall(Cpu *c, u64 next) {
   if (rt_trace) rt_log("%s(0x%llx, 0x%llx, 0x%llx, 0x%llx) = %lld", name_of(nr), a, b, d, e, (long long)r);
   R[RAX] = (u64)r;
 }
+
+#ifdef PISCO_COUNT
+// (rt/cpu.h PISCO_COUNT: the lifted functions' entry counts, one line each on stderr: `count <address> <entries>`)
+#include <stdio.h>
+typedef struct ProfCount_ { unsigned long long n, at; struct ProfCount_ *next; } ProfCount_;
+static ProfCount_ *count_head;
+void rt_count_add(void *p) { ((ProfCount_ *)p)->next = count_head; count_head = p; }
+void rt_count_dump(void) { for (ProfCount_ *p = count_head; p; p = p->next) fprintf(stderr, "count 0x%llx %llu\n", p->at, p->n); }
+#endif

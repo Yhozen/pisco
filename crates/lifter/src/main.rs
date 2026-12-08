@@ -4571,10 +4571,54 @@ fn lift() {
         eprintln!("{} functions take their registers as arguments (ra_<addr>)", n.len());
     }
     for (_, b) in lifted.iter_mut() { if let Some(k) = b.find(RA_PART) { b.truncate(k); } }
+    // LIFTER_COUNTS=FILE (a counting run's stderr, rt/cpu.h PISCO_COUNT: `count <address> <entries>`): a direct call
+    // of a function entered fewer than 1/LIFTER_COLD_RATIO (16) of the times its caller was is cold there, never
+    // inlined at that call (`[[clang::noinline]]`); a function the run never entered is declared cold
+    let counts: Option<BTreeMap<u64, u64>> = std::env::var("LIFTER_COUNTS").ok().map(|p| std::fs::read_to_string(&p).expect("LIFTER_COUNTS").lines().filter_map(|l| {
+        let mut w = l.split_whitespace();
+        if w.next()? != "count" { return None; }
+        Some((u64::from_str_radix(w.next()?.trim_start_matches("0x"), 16).ok()?, w.next()?.parse().ok()?))
+    }).collect());
+    if let Some(cn) = &counts {
+        let ratio: u64 = std::env::var("LIFTER_COLD_RATIO").ok().and_then(|v| v.parse().ok()).unwrap_or(16);
+        let mut n = 0;
+        for (e, b) in lifted.iter_mut() {
+            let ce = cn.get(e).copied().unwrap_or(0);
+            if ce == 0 { continue; }
+            let mut out = String::with_capacity(b.len() + 64);
+            let mut rest: &str = b;
+            while let Some(k) = rest.find("f_") {
+                let (pre, post) = rest.split_at(k);
+                let hex: String = post[2..].chars().take_while(|c| c.is_ascii_hexdigit()).collect();
+                let ident_before = pre.chars().last().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+                let call = !ident_before && post[2 + hex.len()..].starts_with("(c);");
+                out.push_str(pre);
+                if call {
+                    if let Ok(t) = u64::from_str_radix(&hex, 16) {
+                        if t != *e && cn.get(&t).copied().unwrap_or(0).saturating_mul(ratio) < ce { out.push_str("[[clang::noinline]]"); n += 1; }
+                    }
+                }
+                out.push_str(&post[..2 + hex.len()]);
+                rest = &post[2 + hex.len()..];
+            }
+            out.push_str(rest);
+            *b = out;
+        }
+        eprintln!("{n} cold calls (LIFTER_COUNTS) not inlined");
+    }
+    // LIFTER_NOINLINE_BYTES=N: a function whose C is longer than N bytes is never inlined (clang's choice otherwise,
+    // in the file it shares with its callers)
+    let noinline_big: BTreeSet<u64> = match std::env::var("LIFTER_NOINLINE_BYTES").ok().and_then(|v| v.parse::<usize>().ok()) {
+        Some(n) => lifted.iter().filter(|(_, b)| main_part(b).len() > n).map(|(e, _)| *e).collect(),
+        None => BTreeSet::new(),
+    };
+    if !noinline_big.is_empty() { eprintln!("{} functions longer than LIFTER_NOINLINE_BYTES are not inlined", noinline_big.len()); }
     let mut decls = String::new();
     if user.is_some() { decls.push_str("extern u64 pic_delta;\n"); }
     for e in &entries {
         if noret.contains(e) { writeln!(decls, "__attribute__((noreturn)) void f_{e:x}(Cpu*c);").unwrap(); }
+        else if counts.as_ref().is_some_and(|c| !c.contains_key(e)) { writeln!(decls, "__attribute__((cold)) void f_{e:x}(Cpu*c);").unwrap(); }
+        else if noinline_big.contains(e) { writeln!(decls, "__attribute__((noinline)) void f_{e:x}(Cpu*c);").unwrap(); }
         else { writeln!(decls, "void f_{e:x}(Cpu*c);").unwrap(); }
     }
     for (e, b) in &lifted {

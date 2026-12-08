@@ -769,7 +769,13 @@ static inline V dpps(V a, V b, u8 m) { float s = 0; for (int i = 0; i < 4; i++) 
 static inline V dppd(V a, V b, u8 m) { double s = 0; for (int i = 0; i < 2; i++) if ((m >> (4 + i)) & 1) s += a.pd[i] * b.pd[i]; V r; for (int i = 0; i < 2; i++) r.pd[i] = (m >> i) & 1 ? s : 0.0; return r; }
 // A training run (PISCO_PROFILE, tools/build-side.sh): each lifted function says once that it ran (rt_prof_fn), so
 // that a library can be lifted again with only the functions that run (lifter --only)
-#ifdef PISCO_PROFILE
+#if defined(PISCO_COUNT) && defined(LIFTED_CODE)
+// A counting run (PISCO_COUNT, a Linux app's): how many times each lifted function was entered, written to stderr at
+// exit (rt/linux-x64/syscall.c), for the lifter's LIFTER_COUNTS (which calls are cold)
+typedef struct ProfCount { unsigned long long n, at; struct ProfCount *next; } ProfCount;
+void rt_count_add(ProfCount *p);
+#define PROF_FN(a) do { static ProfCount pc_ = {0, (a), 0}; if (!pc_.n++) rt_count_add(&pc_); } while (0)
+#elif defined(PISCO_PROFILE)
 void rt_prof_fn(const char *module, u64 at);
 #ifndef PROF_NAME
 #define PROF_NAME "app"
