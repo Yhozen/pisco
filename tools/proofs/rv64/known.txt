@@ -12,94 +12,41 @@
 #   host-libm  only when the lifted C is compiled for this machine: x86-64's fmin and fmax return either zero for
 #              -0 and +0; wasi-libc's (an app's) do as the manual says
 
-fadd.s unboxed nan
-fadd.s_frm unboxed nan rounding
-fadd.s_rtz unboxed rounding
-fsub.s unboxed nan
-fsub.s_frm unboxed nan rounding
-fsub.s_rtz unboxed rounding
-fmul.s unboxed nan
-fmul.s_frm unboxed nan rounding
-fmul.s_rtz unboxed rounding
-fdiv.s unboxed nan
-fdiv.s_frm unboxed nan rounding
-fdiv.s_rtz unboxed rounding
-fsqrt.s unboxed nan
-fmadd.s unboxed nan
-fmsub.s unboxed nan
-fnmsub.s unboxed nan
-fnmadd.s unboxed nan
-fmadd.s_rdn unboxed rounding
-fmin.s unboxed nan host-libm
-fmax.s unboxed nan host-libm
-fsgnj.s unboxed
-fsgnj.s_same unboxed
-fsgnjn.s unboxed
-fsgnjn.s_same unboxed
-fsgnjx.s unboxed
-fsgnjx.s_same unboxed
-feq.s unboxed
-flt.s unboxed
-fle.s unboxed
-fclass.s unboxed snan
-fcvt.w.s_dyn unboxed
-fcvt.w.s_rtz unboxed
-fcvt.w.s_rne unboxed
-fcvt.w.s_rdn unboxed
-fcvt.w.s_rup unboxed
-fcvt.w.s_rmm unboxed
+fadd.s_frm rounding
+fadd.s_rtz rounding
+fsub.s_frm rounding
+fsub.s_rtz rounding
+fmul.s_frm rounding
+fmul.s_rtz rounding
+fdiv.s_frm rounding
+fdiv.s_rtz rounding
+fmadd.s_rdn rounding
+fclass.s snan
 fcvt.s.w_rtz rounding
 fcvt.s.w_rup rounding
-fcvt.wu.s_dyn unboxed
-fcvt.wu.s_rtz unboxed
-fcvt.wu.s_rne unboxed
-fcvt.wu.s_rdn unboxed
-fcvt.wu.s_rup unboxed
-fcvt.wu.s_rmm unboxed
 fcvt.s.wu_rtz rounding
 fcvt.s.wu_rup rounding
-fcvt.l.s_dyn unboxed
-fcvt.l.s_rtz unboxed
-fcvt.l.s_rne unboxed
-fcvt.l.s_rdn unboxed
-fcvt.l.s_rup unboxed
-fcvt.l.s_rmm unboxed
 fcvt.s.l_rtz rounding
 fcvt.s.l_rup rounding
-fcvt.lu.s_dyn unboxed
-fcvt.lu.s_rtz unboxed
-fcvt.lu.s_rne unboxed
-fcvt.lu.s_rdn unboxed
-fcvt.lu.s_rup unboxed
-fcvt.lu.s_rmm unboxed
 fcvt.s.lu_rtz rounding
 fcvt.s.lu_rup rounding
-fadd.d nan
-fadd.d_frm nan rounding
+fadd.d_frm rounding
 fadd.d_rtz rounding
-fsub.d nan
-fsub.d_frm nan rounding
+fsub.d_frm rounding
 fsub.d_rtz rounding
-fmul.d nan
-fmul.d_frm nan rounding
+fmul.d_frm rounding
 fmul.d_rtz rounding
-fdiv.d nan
-fdiv.d_frm nan rounding
+fdiv.d_frm rounding
 fdiv.d_rtz rounding
-fsqrt.d nan
-fmadd.d nan
-fmsub.d nan
-fnmsub.d nan
-fnmadd.d nan
 fmadd.d_rdn rounding
-fmax.d nan host-libm
 fclass.d snan
 fcvt.d.l_rtz rounding
 fcvt.d.l_rup rounding
 fcvt.d.lu_rtz rounding
 fcvt.d.lu_rup rounding
-fcvt.s.d nan
-fcvt.s.d_frm nan rounding
+fcvt.s.d_frm rounding
 fcvt.s.d_rtz rounding
-fcvt.d.s unboxed nan
+fmin.s host-libm
+fmax.s host-libm
 fmin.d host-libm
+fmax.d host-libm

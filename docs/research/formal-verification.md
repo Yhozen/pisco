@@ -495,7 +495,13 @@ What it found, all in floating point, all confirmed in Unicorn and in the wasm b
 4. **FCLASS says quiet for a signalling NaN** (2 forms), as `rv64.h`'s own comment says.
 
 No integer form differs: the specification, Unicorn, the lifted C on this host and as wasm agree, and CBMC finds
-no state where the lifted C leaves what the manual does not. `rv64/known.txt` lists the 91 forms by kind.
+no state where the lifted C leaves what the manual does not.
+
+**Fixed** (1 and 2, in `rt/linux-rv64/rv64.h` and `tools/multiisa/rv2c/rv2c-rt.h` alike): `FS` and `UNBOX` read a
+register whose upper half is not all ones as the canonical NaN; `PS` and `PD` write the canonical NaN for any NaN.
+One comparison more per single-precision operand and per result. After the fixes, in Unicorn and as wasm, 34
+forms differ (32 rounding, 2 FCLASS), and 38 on this host (4 more: x86-64's `fmin` and `fmax`); `rv64/known.txt`
+lists them. The integer forms, and so the proof, do not change. 3 and 4 are open.
 
 Not covered for RV64: a proof of the floating-point forms (CBMC's floating point is exact but slow, and the
 specification's NaN rules are the part to trust; they are checked in Unicorn only); `fflags`, the exception flags,
