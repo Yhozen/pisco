@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Stockfish 19 (https://stockfishchess.org, GPL-3.0-or-later), the chess engine's official build for 64-bit
+# Windows: the first real 64-bit Windows program (docs/status.md#windows-x64). Its release zip is fetched from the
+# project's own GitHub release, checked by its sha256; nothing of it is in the repository. With no arguments it reads
+# UCI commands; with `bench` it runs its benchmark: 2,497,913 positions, the number its release
+# publishes (its default argument here: `pisco run out/images/stockfish -- uci` gives it others).
+schema = 1
+name = "stockfish"
+from = "base/windows-x64:1"
+
+[about]
+display_name = "Stockfish"
+version = "19"
+revision = 1
+
+[[input]]
+id = "program"
+file = "stockfish-windows-x86-64-universal.zip"
+sha256 = "3c8bf1f9ea66a09350a40df4f632288285ac206d99f33ab5842c408fc30b48a7"
+# the project's own download (its release on GitHub, which stockfishchess.org/download links), checked 2026-12-04
+url = "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-windows-x86-64-universal.zip"
+size = 81431614
+where = "Stockfish 19's release, stockfish-windows-x86-64-universal.zip: https://stockfishchess.org/download/"
+
+[[extract]]
+kind = "zip"
+input = "program"
+app = 'C:\Program Files\Stockfish'
+root = "stockfish"
+
+[run]
+exe = 'C:\Program Files\Stockfish\stockfish-windows-x86-64-universal.exe'
+args = ["bench"]

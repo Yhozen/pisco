@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "test"
+title = "hello"
+subtitle = "32-bit Windows"
+maker = "PISCO"
+blurb = "Seven small checks of a 32-bit Windows program."
+about = """
+A test program of ours: it computes a few things (a recursion, a sort, a hash, a sum of fractions)
+and says whether each came out right.
+"""
+devices = []
+saves = "It saves nothing."

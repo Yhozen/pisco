@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Montezuma's Revenge"
+subtitle = "Atari 2600"
+year = 1984
+maker = "Parker Brothers"
+blurb = "Rooms of ladders, ropes and hazards, on a 1984 cartridge."
+about = """
+A platform game of 1984: room after room of an old pyramid, with keys to find and doors to open.
+
+Give PISCO your copy of the cartridge. Its code is compiled ahead of time for your browser; no emulator runs it.
+"""
+devices = ["keyboard"]
+controls = [
+  ["Arrows or W A S D", "the joystick"],
+  ["Space", "the button (jump)"],
+  ["F1", "select"],
+  ["F2", "reset"],
+]
+saves = "The cartridge saves nothing."
+
+[get.rom]
+how = "Your dump of the cartridge. One is in Farama's ale-py 0.12.1, a Python package for research."
+page = "https://pypi.org/project/ale-py/0.12.1/"

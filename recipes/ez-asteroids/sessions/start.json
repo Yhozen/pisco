@@ -1,0 +1,40 @@
+{
+ "schema": 1,
+ "app": "ez-asteroids",
+ "about": "From the start: four ships among the rocks, then player one (W A S D, Space) turns, thrusts and shoots for a few seconds. Esc quits.",
+ "steps": [
+  {
+   "wait": 15000
+  },
+  {
+   "focus": true
+  },
+  {
+   "shot": "start"
+  },
+  {
+   "key": "a",
+   "ms": 600
+  },
+  {
+   "key": "w",
+   "ms": 800
+  },
+  {
+   "key": "space",
+   "ms": 1500
+  },
+  {
+   "wait": 1000
+  },
+  {
+   "shot": "shooting"
+  },
+  {
+   "key": "Escape"
+  },
+  {
+   "wait": 2000
+  }
+ ]
+}

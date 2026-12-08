@@ -41,6 +41,15 @@ IMP(ucrtbase, _seh_filter_exe) { RET(0); } // EXCEPTION_CONTINUE_SEARCH
 IMP(ucrtbase, _lock_file) {}
 IMP(ucrtbase, _unlock_file) {}
 IMP(ucrtbase, _crt_atexit) { extern void imp_msvcrt_atexit(Cpu *); imp_msvcrt_atexit(c); }
+IMP(ucrtbase, _crt_at_quick_exit) { RET(0); }   // (function): accepted; nothing calls quick_exit here, so it never runs
+// rand: the C runtime's linear congruential generator, one state for every thread (UCRT keeps one a thread)
+static u32 rand_state = 1;
+IMP(ucrtbase, srand) { __atomic_store_n(&rand_state, (u32)ARG(0), __ATOMIC_RELAXED); }
+IMP(ucrtbase, rand) {
+  u32 s = __atomic_load_n(&rand_state, __ATOMIC_RELAXED), n;
+  do n = s * 214013u + 2531011u; while (!__atomic_compare_exchange_n(&rand_state, &s, n, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+  RET((n >> 16) & 0x7FFF);
+}
 IMP(ucrtbase, _register_onexit_function) {
   // an _onexit_table_t: first / last / end pointers into a malloc'd array
   u64 t = ARG(0), fn = ARG(1);
@@ -145,8 +154,24 @@ IMP(ucrtbase, _strnicmp) { RET((s64)strncasecmp(GSTR(ARG(0)), GSTR(ARG(1)), (siz
 IMP(ucrtbase, putchar) { char ch = (char)ARG(0); rt_file_write(1, &ch, 1); RET((u8)ch); }
 IMP(ucrtbase, atof) { double v = atof(GSTR(ARG(0))); DRET(v); }
 IMP(ucrtbase, _mkdir) { u32 e = vfs_mkdir(GSTR(ARG(0))); RET(e && e != 183 ? -1 : 0); }
-IMP(ucrtbase, remove) { RET(vfs_remove(GSTR(ARG(0)), 0) ? -1 : 0); }
-IMP(ucrtbase, rename) { RET(vfs_rename(GSTR(ARG(0)), GSTR(ARG(1)), 0) ? -1 : 0); }
+// 0, or -1 and errno from the system's error, as the UCRT maps it: ENOENT, EACCES, EEXIST, else EINVAL
+static s64 file_result(Cpu *c, u32 e) {
+  if (!e) return 0;
+  M32(THREAD(c)->teb + TEB_ERRNO) = e == 2 || e == 3 ? 2 : e == 5 ? 13 : e == 80 || e == 183 ? 17 : 22;
+  return -1;
+}
+// the current folder stays the runtime's (as SetCurrentDirectoryW): a folder that is there is accepted
+static u32 is_folder(const char *n) { u32 k = vfs_stat(n, 0); return k == 2 ? 0 : k ? 267 : 2; }
+// the wide forms: the name as UTF-8, as the kernel32 W functions take it
+#define WIDE_NAME(call) do { char *n = rt_narrow(GWSTR(ARG(0))); RET(file_result(c, call)); free(n); } while (0)
+IMP(ucrtbase, remove) { RET(file_result(c, vfs_remove(GSTR(ARG(0)), 0))); }
+IMP(ucrtbase, _wremove) { WIDE_NAME(vfs_remove(n, 0)); }
+IMP(ucrtbase, _rmdir) { RET(file_result(c, vfs_remove(GSTR(ARG(0)), 1))); }
+IMP(ucrtbase, _wrmdir) { WIDE_NAME(vfs_remove(n, 1)); }
+IMP(ucrtbase, _chdir) { RET(file_result(c, is_folder(GSTR(ARG(0))))); }
+IMP(ucrtbase, _wchdir) { WIDE_NAME(is_folder(n)); }
+IMP(ucrtbase, rename) { RET(file_result(c, vfs_rename(GSTR(ARG(0)), GSTR(ARG(1)), 0))); }
+IMP(ucrtbase, _wrename) { char *a = rt_narrow(GWSTR(ARG(0))), *b = rt_narrow(GWSTR(ARG(1))); RET(file_result(c, vfs_rename(a, b, 0))); free(a); free(b); }
 // sscanf: each conversion of the format is done by the host's sscanf on the rest of the input, then stored
 // through the guest pointer from the argument list (pointer-sized slots)
 int rt_vsscanf(Cpu *c, const char *in, const char *f, u64 va); // msvcrt's sscanf too (rt/windows-x86/msvcrt32.c)
@@ -207,7 +232,7 @@ IMP(ucrtbase, ___mb_cur_max_func) { RET(1); }
 IMP(ucrtbase, _lock_locales) {}
 IMP(ucrtbase, _unlock_locales) {}
 // (stream, &base, &ptr, &count): the stream's buffer as the C++ runtime peeks at it. Ours has no buffer the
-// title can see: an empty one, so basic_filebuf goes through fgetc / fputc / fread / fwrite.
+// app can see: an empty one, so basic_filebuf goes through fgetc / fputc / fread / fwrite.
 IMP(ucrtbase, _get_stream_buffer_pointers) {
   static u64 cells; if (!cells) cells = (uptr)calloc(4, 8); // a null pointer and a zero count to point at
   if (ARG(1)) MP(ARG(1)) = cells; if (ARG(2)) MP(ARG(2)) = cells + 8; if (ARG(3)) MP(ARG(3)) = cells + 16;
@@ -216,6 +241,10 @@ IMP(ucrtbase, _get_stream_buffer_pointers) {
 extern const char *rt_command_line;
 IMP(ucrtbase, _get_wide_winmain_command_line) { // the command line after the program name, as WinMain gets it
   static u64 p; if (!p) { const char *s = rt_command_line; int q = 0; while (*s && (q || (*s != ' ' && *s != '\t'))) { if (*s == '"') q = !q; s++; } while (*s == ' ' || *s == '\t') s++; p = (uptr)rt_widen_guest(s); }
+  RET(p);
+}
+IMP(ucrtbase, _get_narrow_winmain_command_line) { // the same, narrow
+  static u64 p; if (!p) { const char *s = rt_command_line; int q = 0; while (*s && (q || (*s != ' ' && *s != '\t'))) { if (*s == '"') q = !q; s++; } while (*s == ' ' || *s == '\t') s++; p = (uptr)strdup(s); }
   RET(p);
 }
 IMP(ucrtbase, wcscat_s) { // (dst, size, src)
@@ -257,8 +286,8 @@ IMP(ucrtbase, _dclass) { RET((u16)fp_class(fpclassify(DA(0)))); }
 IMP(ucrtbase, _ldclass) { RET((u16)fp_class(fpclassify(DA(0)))); }
 IMP(ucrtbase, _fdclass) { RET((u16)fp_class(fpclassify(FA(0)))); }
 
-// ---- rand_s: the title's random numbers never come from the host, so that a run can be repeated and set against
-// Wine's. SW_RANDOM gives the first values (hex, separated by commas: the ones Wine's log shows a title got,
+// ---- rand_s: the app's random numbers never come from the host, so that a run can be repeated and set against
+// Wine's. SW_RANDOM gives the first values (hex, separated by commas: the ones Wine's log shows an app got,
 // docs/desire.md); after them, a generator seeded by SW_SEED (decimal or 0x hex, default 1). ----
 static pthread_mutex_t rand_lock = PTHREAD_MUTEX_INITIALIZER;
 u32 rt_random32(void) {
@@ -279,7 +308,7 @@ u32 rt_random32(void) {
 }
 IMP(ucrtbase, rand_s) { if (!ARG(0)) { RET(22); return; } M32(ARG(0)) = rt_random32(); RET(0); } // EINVAL without a pointer
 
-// ---- the rest of what Microsoft's msvcp140 and a title's start-up reach ----
+// ---- the rest of what Microsoft's msvcp140 and an app's start-up reach ----
 IMP(ucrtbase, _register_thread_local_exe_atexit_callback) {} // thread-local destructors at exit: there is one thread, and the process ends
 IMP(ucrtbase, _c_exit) {}
 IMP(ucrtbase, _seh_filter_dll) { RET(0); } // EXCEPTION_CONTINUE_SEARCH
@@ -294,3 +323,11 @@ IMP(ucrtbase, strcspn) { RET(strcspn(GSTR(ARG(0)), GSTR(ARG(1)))); }
 IMP(ucrtbase, __strncnt) { const char *s = GSTR(ARG(0)); u64 n = ARG(1), i = 0; while (i < n && s[i]) i++; RET(i); }
 IMP(ucrtbase, wcsncmp) { const wchar16 *a = GWSTR(ARG(0)), *b = GWSTR(ARG(1)); u64 n = ARG(2); for (u64 i = 0; i < n; i++) { if (a[i] != b[i]) { RET(a[i] < b[i] ? (u64)-1 : 1); return; } if (!a[i]) break; } RET(0); }
 IMP(ucrtbase, _wcsdup) { if (!ARG(0)) { RET(0); return; } u64 n = (rt_wcslen(GWSTR(ARG(0))) + 1) * 2; void *p = malloc(n); if (p) memcpy(p, GWSTR(ARG(0)), n); RET((uptr)p); }
+// the C99 names of msvcrt's _strtoi64 and _strtoui64; a locale object that is never looked into (the "C" locale's
+// functions below ignore it); setjmp as msvcrt's 64-bit one (a setjmp that only ever returns once)
+IMP(ucrtbase, strtoll) { char *e; long long v = strtoll(GSTR(ARG(0)), &e, (int)ARG(2)); if (ARG(1)) MP(ARG(1)) = ARG(0) + (u64)(e - GSTR(ARG(0))); RET(v); }
+IMP(ucrtbase, strtoull) { char *e; unsigned long long v = strtoull(GSTR(ARG(0)), &e, (int)ARG(2)); if (ARG(1)) MP(ARG(1)) = ARG(0) + (u64)(e - GSTR(ARG(0))); RET(v); }
+IMP(ucrtbase, _create_locale) { RET((uptr)calloc(1, 64)); }
+IMP(ucrtbase, _free_locale) { if (ARG(0)) free((void *)GP(ARG(0))); }
+IMP(ucrtbase, _mbtowc_l) { if (!ARG(1)) { RET(0); return; } if (!ARG(2)) { RET((u64)-1); return; } u8 b = M8(ARG(1)); if (ARG(0)) M16(ARG(0)) = b; RET(b ? 1 : 0); }
+IMP(ucrtbase, __intrinsic_setjmp) { RET(0); }

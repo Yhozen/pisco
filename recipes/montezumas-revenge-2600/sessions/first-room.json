@@ -1,0 +1,20 @@
+{
+ "schema": 1,
+ "app": "montezumas-revenge-2600",
+ "about": "The first room: RESET held for four frames (as ALE holds it before its first frame), then Panama Joe climbs part of the way down the middle ladder, climbs back up, and jumps where he stands; no life lost. tests/run.sh montezuma2600 checks the run against Stella's (tools/oracle-stella/oracle.py session plays the same steps in ALE): its RAM and its picture at every frame.",
+ "steps": [
+  {"wait": 1034},
+  {"key": "F2", "down": true},
+  {"wait": 67},
+  {"key": "F2", "down": false},
+  {"wait": 1016},
+  {"shot": "start"},
+  {"key": "Down", "ms": 400},
+  {"shot": "down"},
+  {"key": "Up", "ms": 600},
+  {"shot": "up"},
+  {"key": "space", "ms": 100},
+  {"wait": 1500},
+  {"shot": "end"}
+ ]
+}

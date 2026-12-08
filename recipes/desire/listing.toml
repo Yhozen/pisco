@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "DESI:Re"
+maker = "satokunDayo"
+blurb = "A short maze escape, on an engine its author wrote for Direct3D 12."
+about = """
+A one-stage maze escape, made by one person on their own C++ engine for Direct3D 12. It is free on
+itch.io.
+
+Download it there, and give PISCO the zip and Microsoft's C++ runtime from a Windows PC. Both are checked on your
+computer.
+"""
+devices = ["keyboard"]
+controls = [
+  ["Enter or Space", "skip the logo"],
+  ["W A S D", "move"],
+  ["Arrows", "turn"],
+  ["F2", "start the round again"],
+  ["Esc", "quit"],
+]
+saves = "The maze it writes is kept in this browser; with pisco, on your computer."
+
+[get.download]
+how = "Free on itch.io: DESI-Re-v0.1-Windows-x64.zip"
+page = "https://satokundayo.itch.io/desire"
+
+[get.redist]
+how = "A folder with Microsoft's C++ runtime for 64-bit Windows (msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll, version 14.38 or later), from a Windows PC's System32 or Microsoft's installer"
+page = "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist"

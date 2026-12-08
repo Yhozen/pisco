@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "test"
+title = "SimplePBR"
+maker = "Microsoft (its Xbox GDK samples)"
+blurb = "Microsoft's sample of physically based lighting, in Direct3D 12."
+about = """
+A sample program from Microsoft's GDK samples: shiny and rough objects lit by an environment, drawn with
+Direct3D 12. The second step of the graphics ladder for 64-bit Windows apps.
+
+Like SimpleTriangleDesktop, it is built from your own checkout of the samples and is not published.
+"""
+devices = []
+saves = "It saves nothing."

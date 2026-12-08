@@ -1,0 +1,713 @@
+From d134b9f1592b91baa087b1367e164655d976d5c4 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Gabriel=20P=C3=A9rez?= <gabriel@garox.org>
+Date: Sun, 29 Nov 2026 22:51:25 +0000
+Subject: [PATCH 1/4] perf(x64): scalar SSE float in the decoded tier and the
+ JIT
+
+movss/movsd (loads, stores, register moves) and addss/subss/mulss/divss with
+their sd forms (register operands, VEX too; memory operands, legacy
+encodings) decode to decoded-tier ops instead of the reference executor.
+The JIT computes them with wasm float arithmetic when that is the x86
+result: MXCSR at its default with PE already set, no denormal input, and a
+normal result or an exact zero; otherwise it hands the instruction back.
+With an exception unmasked the decoded tier runs the reference executor,
+which raises #XM exactly.
+
+test/guest/x64/fpscalar.c: every pair of 16 edge values through every form
+under seven MXCSR settings, results and flags, against the CPU.
+
+bench.c's 4x4 float transform: 55.6 s -> 1.8 s.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ build.zig                 |   1 +
+ src/x64/jit/mem.zig       |  62 ++++++++++++-
+ src/x64/jit/vec.zig       | 189 +++++++++++++++++++++++++++++++++++++-
+ src/x64/opexec.zig        |  79 +++++++++++++++-
+ src/x64/ops.zig           |  91 +++++++++++++++++-
+ test/guest/x64/fpscalar.c |  79 ++++++++++++++++
+ test/x64-test.mjs         |   1 +
+ 7 files changed, 494 insertions(+), 8 deletions(-)
+ create mode 100644 test/guest/x64/fpscalar.c
+
+diff --git a/build.zig b/build.zig
+index 4acd393..ee9b31d 100644
+--- a/build.zig
++++ b/build.zig
+@@ -41,6 +41,7 @@ const x64_guests = [_][]const u8{
+     "control-audit",
+     "x87-audit",
+     "x87-fp-audit",
++    "fpscalar",
+ };
+ const i386_guests = [_][]const u8{
+     "hello32",
+diff --git a/src/x64/jit/mem.zig b/src/x64/jit/mem.zig
+index 9508ef0..a1dd84d 100644
+--- a/src/x64/jit/mem.zig
++++ b/src/x64/jit/mem.zig
+@@ -4,6 +4,7 @@ const state = @import("../state.zig");
+ const jc = @import("../../emu/jitcore.zig");
+ const jit = @import("emit.zig");
+ const cm = @import("common.zig");
++const vec = @import("vec.zig");
+ const Op = ops.Op;
+ const H = ops.H;
+ const Use = jit.Use;
+@@ -53,7 +54,7 @@ pub fn usage(o: Op) Use {
+         .store_r => memAddrUse(o).with(.{ .read = cm.gprCodeBit(o.d), .flags_read = true }),
+         .push_r => .{ .read = cm.xbit(o.d) | cm.xbit(state.RSP), .write = cm.xbit(state.RSP), .flags_read = true },
+         .pop_r => .{ .read = cm.xbit(state.RSP), .write = cm.xbit(state.RSP) | cm.xbit(o.d), .flags_read = true },
+-        .load_v => memAddrUse(o).with(.{ .vwrite = cm.vbit(o.d) }),
++        .load_v => memAddrUse(o).with(.{ .vwrite = cm.vbit(o.d), .vread = if ((o.sz & 0x40) != 0) cm.vbit(o.d) else 0 }),
+         .store_v => memAddrUse(o).with(.{ .vread = cm.vbit(o.d) }),
+         else => unreachable,
+     };
+@@ -325,6 +326,45 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
+             const is_vex = (o.sz & 0x80) != 0;
+             const is_256 = (o.sz & 0x3f) == 32;
+             const aligned = (o.aux & 0x80) != 0;
++            const nsc: u64 = o.sz & 0x0f;
++            if (nsc == 4 or nsc == 8) {
++                // movss / movsd load: lane 0 from memory, the rest of the xmm register zero
++                emitVaRaw(e, o, cm.l_va);
++                segmentCheck(e, at, memorySegment(o), nsc, false);
++                e.tlbCheck(at.k, at.pc, jc.tlb_r_off, nsc);
++                if (e.mem32) e.op(W.i64_ext_u);
++                e.set(lt0);
++                if ((o.sz & 0x40) != 0) {
++                    // addss xmm, m32 and the like (legacy forms only)
++                    e.get(lt0);
++                    e.addr();
++                    if (nsc == 8) {
++                        e.mem(W.i64_load, 0, 0);
++                        e.set(vec.fp_lb64);
++                    } else {
++                        e.mem(W.i32_load, 0, 0);
++                        e.set(vec.fp_lb32);
++                    }
++                    vec.fpArith(e, at, @truncate(o.aux >> 6), nsc == 8, o.d, o.d, false);
++                    return;
++                }
++                cm.k128(e, 0, 0);
++                e.get(lt0);
++                e.addr();
++                if (nsc == 4) {
++                    e.mem(W.i32_load, 0, 0);
++                    e.vlane(cm.S.i32x4_replace_lane, 0);
++                } else {
++                    e.mem(W.i64_load, 0, 0);
++                    e.vlane(cm.S.i64x2_replace_lane, 0);
++                }
++                e.set(cm.vloLoc(o.d));
++                if (is_vex) {
++                    cm.k128(e, 0, 0);
++                    e.set(cm.vhiLoc(o.d));
++                }
++                return;
++            }
+             const nbytes: u64 = if (is_256) 32 else 16;
+             emitVaRaw(e, o, cm.l_va);
+             segmentCheck(e, at, memorySegment(o), nbytes, o.h == .store_v);
+@@ -362,6 +402,26 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
+         .store_v => {
+             const is_256 = (o.sz & 0x3f) == 32;
+             const aligned = (o.aux & 0x80) != 0;
++            const nsc: u64 = o.sz & 0x3f;
++            if (nsc == 4 or nsc == 8) {
++                // movss / movsd store: lane 0 only
++                emitVaRaw(e, o, cm.l_va);
++                segmentCheck(e, at, memorySegment(o), nsc, true);
++                e.tlbCheck(at.k, at.pc, jc.tlb_w_off, nsc);
++                if (e.mem32) e.op(W.i64_ext_u);
++                e.set(lt0);
++                e.get(lt0);
++                e.addr();
++                e.get(cm.vloLoc(o.d));
++                if (nsc == 4) {
++                    e.vlane(cm.S.i32x4_extract_lane, 0);
++                    e.mem(W.i32_store, 0, 0);
++                } else {
++                    e.vlane(cm.S.i64x2_extract_lane, 0);
++                    e.mem(W.i64_store, 0, 0);
++                }
++                return;
++            }
+             const nbytes: u64 = if (is_256) 32 else 16;
+             emitVaRaw(e, o, cm.l_va);
+             segmentCheck(e, at, memorySegment(o), nbytes, o.h == .store_v);
+diff --git a/src/x64/jit/vec.zig b/src/x64/jit/vec.zig
+index 6ff9752..0063161 100644
+--- a/src/x64/jit/vec.zig
++++ b/src/x64/jit/vec.zig
+@@ -378,8 +378,194 @@ fn emitSha256Msg2(e: *Emit, dst: u8, s1: u8, s2: u8) void {
+     e.set(cm.vloLoc(dst));
+ }
+ 
++const mxcsr_off: u64 = @offsetOf(state.Regs, "mxcsr");
++const op_i32_sub: u8 = 0x6b;
++const op_i32_lt_u: u8 = 0x49;
++const op_i32_ge_u: u8 = 0x4f;
++const op_i64_lt_u: u8 = 0x54;
++const op_i64_ge_u: u8 = 0x5a;
++const op_i64_eqz: u8 = 0x50;
++
++/// addss/subss/mulss/divss and the sd forms, lane 0 (fp_s). wasm computes the IEEE result in round-to-nearest; it
++/// is the x86 result when MXCSR is the default with PE already set (nothing else to raise), neither input is
++/// denormal (DE), and the result is normal (no OE, UE, IE, ZE) or an exact zero. Otherwise the interpreter runs it.
++fn emitFpScalar(e: *Emit, o: Op, at: At, dst: u8, s1: u8, s2: u8, is_vex: bool) void {
++    const is_f64 = (o.aux & 4) != 0;
++    if ((o.aux & 8) != 0) {
++        // movss / movsd between registers: lane 0 of s2 into s1
++        e.get(cm.vloLoc(s1));
++        e.get(cm.vloLoc(s2));
++        if (is_f64) {
++            e.vlane(cm.S.i64x2_extract_lane, 0);
++            e.vlane(cm.S.i64x2_replace_lane, 0);
++        } else {
++            e.vlane(cm.S.i32x4_extract_lane, 0);
++            e.vlane(cm.S.i32x4_replace_lane, 0);
++        }
++        e.set(cm.vloLoc(dst));
++        storeDst(e, dst, is_vex, false);
++        return;
++    }
++    const k: u2 = @truncate(o.aux & 3);
++    e.get(cm.vloLoc(s2));
++    if (is_f64) {
++        e.vlane(cm.S.i64x2_extract_lane, 0);
++        e.set(fp_lb64);
++    } else {
++        e.vlane(cm.S.i32x4_extract_lane, 0);
++        e.set(fp_lb32);
++    }
++    fpArith(e, at, k, is_f64, dst, s1, is_vex);
++}
++
++/// The second operand's bits, for fpArith: an i64 temporary for sd, an i32 one for ss.
++pub const fp_lb64: u32 = cm.l_t + 1;
++pub const fp_lb32: u32 = cm.l_w + 1;
++
++/// dst = s1 with lane 0 replaced by (lane 0 of s1) op (fp_lb64 or fp_lb32), or a hand-back (see emitFpScalar).
++pub fn fpArith(e: *Emit, at: At, k: u2, is_f64: bool, dst: u8, s1: u8, is_vex: bool) void {
++    const zero_ok_always = k <= 1; // a sum that is zero is exact
++    if (is_f64) {
++        const la = cm.l_t;
++        const lb = fp_lb64;
++        const lr = cm.l_t + 2;
++        e.get(cm.vloLoc(s1));
++        e.vlane(cm.S.i64x2_extract_lane, 0);
++        e.set(la);
++        e.get(la);
++        e.op(W.f64_reinterpret);
++        e.get(lb);
++        e.op(W.f64_reinterpret);
++        e.op(@as(u8, 0xa0) + @as(u8, k));
++        e.op(W.i64_reinterpret);
++        e.set(lr);
++        mxcsrFast(e);
++        for ([_]u32{ la, lb }) |l| {
++            // not denormal: (x << 1) - 1 >= 2^53 - 1 (unsigned)
++            e.get(l);
++            e.k64(1);
++            e.op(W.i64_shl);
++            e.k64(1);
++            e.op(W.i64_sub);
++            e.k64((@as(u64, 1) << 53) - 1);
++            e.op(op_i64_ge_u);
++            e.op(W.i32_and);
++        }
++        // normal result: exponent in [2, 2045]
++        e.get(lr);
++        e.k64(1);
++        e.op(W.i64_shl);
++        e.k64(@as(u64, 2) << 53);
++        e.op(W.i64_sub);
++        e.k64(@as(u64, 2044) << 53);
++        e.op(op_i64_lt_u);
++        // or an exact zero
++        e.get(lr);
++        e.k64(1);
++        e.op(W.i64_shl);
++        e.op(op_i64_eqz);
++        if (!zero_ok_always) {
++            zeroInput64(e, la);
++            if (k == 2) {
++                zeroInput64(e, lb);
++                e.op(W.i32_or);
++            }
++            e.op(W.i32_and);
++        }
++        e.op(W.i32_or);
++        e.op(W.i32_and);
++        e.op(W.i32_eqz);
++        e.open(W.@"if", W.void_t);
++        e.handBack(at.k, at.pc);
++        e.close();
++        e.get(cm.vloLoc(s1));
++        e.get(lr);
++        e.vlane(cm.S.i64x2_replace_lane, 0);
++    } else {
++        const la = cm.l_w;
++        const lb = fp_lb32;
++        const lr = cm.l_w + 2;
++        e.get(cm.vloLoc(s1));
++        e.vlane(cm.S.i32x4_extract_lane, 0);
++        e.set(la);
++        e.get(la);
++        e.op(W.f32_reinterpret);
++        e.get(lb);
++        e.op(W.f32_reinterpret);
++        e.op(@as(u8, 0x92) + @as(u8, k));
++        e.op(W.i32_reinterpret);
++        e.set(lr);
++        mxcsrFast(e);
++        for ([_]u32{ la, lb }) |l| {
++            e.get(l);
++            e.k32(1);
++            e.op(W.i32_shl);
++            e.k32(1);
++            e.op(op_i32_sub);
++            e.k32((1 << 24) - 1);
++            e.op(op_i32_ge_u);
++            e.op(W.i32_and);
++        }
++        // normal result: exponent in [2, 253]
++        e.get(lr);
++        e.k32(1);
++        e.op(W.i32_shl);
++        e.k32(2 << 24);
++        e.op(op_i32_sub);
++        e.k32(@bitCast(@as(u32, 252) << 24));
++        e.op(op_i32_lt_u);
++        e.get(lr);
++        e.k32(1);
++        e.op(W.i32_shl);
++        e.op(W.i32_eqz);
++        if (!zero_ok_always) {
++            zeroInput32(e, la);
++            if (k == 2) {
++                zeroInput32(e, lb);
++                e.op(W.i32_or);
++            }
++            e.op(W.i32_and);
++        }
++        e.op(W.i32_or);
++        e.op(W.i32_and);
++        e.op(W.i32_eqz);
++        e.open(W.@"if", W.void_t);
++        e.handBack(at.k, at.pc);
++        e.close();
++        e.get(cm.vloLoc(s1));
++        e.get(lr);
++        e.vlane(cm.S.i32x4_replace_lane, 0);
++    }
++    e.set(cm.vloLoc(dst));
++    storeDst(e, dst, is_vex, false);
++}
++
++/// i32 on the stack: MXCSR is 0x1f80 (round to nearest, all masked, no DAZ/FTZ) with PE set; other flags any.
++fn mxcsrFast(e: *Emit) void {
++    e.get(jc.l_x);
++    e.addr();
++    e.mem(W.i32_load, 2, mxcsr_off);
++    e.k32(0xffe0);
++    e.op(W.i32_and);
++    e.k32(0x1fa0);
++    e.op(W.i32_eq);
++}
++
++fn zeroInput32(e: *Emit, l: u32) void {
++    e.get(l);
++    e.k32(1);
++    e.op(W.i32_shl);
++    e.op(W.i32_eqz);
++}
++
++fn zeroInput64(e: *Emit, l: u32) void {
++    e.get(l);
++    e.k64(1);
++    e.op(W.i64_shl);
++    e.op(op_i64_eqz);
++}
++
+ pub fn emit(e: *Emit, o: Op, at: At) void {
+-    _ = at;
+     const is_vex = (o.sz & 0x80) != 0;
+     const is_256 = (o.sz & 0x40) != 0;
+     const vk: VecKind = @enumFromInt(o.sz & 0x3f);
+@@ -388,6 +574,7 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
+     const s2: u8 = o.e & 0xf;
+ 
+     switch (vk) {
++        .fp_s => emitFpScalar(e, o, at, dst, s1, s2, is_vex),
+         .vmov => {
+             e.get(cm.vloLoc(s2));
+             e.set(cm.vloLoc(dst));
+diff --git a/src/x64/opexec.zig b/src/x64/opexec.zig
+index a3042ad..4c5b917 100644
+--- a/src/x64/opexec.zig
++++ b/src/x64/opexec.zig
+@@ -320,6 +320,31 @@ pub fn execVecOp(r: *Regs, op: Op) void {
+ 
+     switch (vk) {
+         .vmov => writeVecOut(r, dst, is_vex, is_256, b),
++        .fp_s => {
++            // lane 0 from the operation (or from b), the rest of the low 128 bits from a
++            out = a;
++            const is_f64 = (op.aux & 4) != 0;
++            if ((op.aux & 8) != 0) {
++                if (is_f64) out[0] = b[0] else setL32(&out, 0, getL32(b, 0));
++            } else if (is_f64) {
++                out[0] = switch (op.aux & 3) {
++                    0 => so.f64Op(r, a[0], b[0], .add),
++                    1 => so.f64Op(r, a[0], b[0], .sub),
++                    2 => so.f64Op(r, a[0], b[0], .mul),
++                    else => so.f64Op(r, a[0], b[0], .div),
++                };
++            } else {
++                const x = getL32(a, 0);
++                const y = getL32(b, 0);
++                setL32(&out, 0, switch (op.aux & 3) {
++                    0 => so.f32Op(r, x, y, .add),
++                    1 => so.f32Op(r, x, y, .sub),
++                    2 => so.f32Op(r, x, y, .mul),
++                    else => so.f32Op(r, x, y, .div),
++                });
++            }
++            writeVecOut(r, dst, is_vex, false, out);
++        },
+         .vzero => {
+             if (op.aux == 0) {
+                 for (0..16) |i| c.zeroYmmHi(r, @intCast(i));
+@@ -592,7 +617,7 @@ pub fn runOps(
+ 
+     while (true) {
+         c.beginInstruction(s);
+-        switch (o[0].h) {
++        sw: switch (o[0].h) {
+             .nop => {},
+             .mov_rr => {
+                 writeGprSized(r, o[0].d, o[0].sz, r.gpr[o[0].e]);
+@@ -740,12 +765,48 @@ pub fn runOps(
+                     r.gpr[o[0].d] = v;
+                 }
+             },
+-            .load_v => {
++            .load_v => lv: {
+                 const raw_va = calcEa(s, o[0]);
+                 const va = c.checkAccessVa(s, raw_va) catch |err| return accessError(s, err, o, cap);
+                 const is_vex = (o[0].sz & 0x80) != 0;
+                 const is_256 = (o[0].sz & 0x3f) == 32;
+                 const aligned = (o[0].aux & 0x80) != 0;
++                const nsc = o[0].sz & 0x0f;
++                if (nsc == 4 or nsc == 8) {
++                    const arith = (o[0].sz & 0x40) != 0;
++                    if (arith and (r.mxcsr & 0x1f80) != 0x1f80) continue :sw .generic;
++                    // movss / movsd load: bits 32 (64) to 127 become zero; VEX zeroes to 255.
++                    const x: u64 = if (nsc == 4)
++                        (c.readMem(s, u32, va) catch |err| return accessError(s, err, o, cap))
++                    else
++                        (c.readMem(s, u64, va) catch |err| return accessError(s, err, o, cap));
++                    if (arith) {
++                        // addss xmm, m32 and the like: lane 0 only
++                        const dst: u4 = @truncate(o[0].d);
++                        const k = o[0].aux >> 6;
++                        if (nsc == 8) {
++                            const a = r.ymm[dst][0];
++                            r.ymm[dst][0] = switch (k) {
++                                0 => so.f64Op(r, a, x, .add),
++                                1 => so.f64Op(r, a, x, .sub),
++                                2 => so.f64Op(r, a, x, .mul),
++                                else => so.f64Op(r, a, x, .div),
++                            };
++                        } else {
++                            const a = getL32(r.ymm[dst], 0);
++                            const y: u32 = @truncate(x);
++                            setL32(&r.ymm[dst], 0, switch (k) {
++                                0 => so.f32Op(r, a, y, .add),
++                                1 => so.f32Op(r, a, y, .sub),
++                                2 => so.f32Op(r, a, y, .mul),
++                                else => so.f32Op(r, a, y, .div),
++                            });
++                        }
++                        break :lv;
++                    }
++                    writeVecOut(r, @truncate(o[0].d), is_vex, false, .{ x, 0, 0, 0 });
++                    break :lv;
++                }
+                 if (aligned and (va & (if (is_256) @as(u64, 31) else @as(u64, 15))) != 0) {
+                     _ = c.gpf(s);
+                     return .{ .next = .trap, .op = o, .left = cap };
+@@ -768,7 +829,12 @@ pub fn runOps(
+                     return .{ .next = .trap, .op = o, .left = cap };
+                 }
+                 const v = r.ymm[@truncate(o[0].d)];
+-                if (is_256) {
++                const nsc = o[0].sz & 0x3f;
++                if (nsc == 4) {
++                    c.writeMem(s, u32, va, @truncate(v[0])) catch |err| return accessError(s, err, o, cap);
++                } else if (nsc == 8) {
++                    c.writeMem(s, u64, va, v[0]) catch |err| return accessError(s, err, o, cap);
++                } else if (is_256) {
+                     c.writeMem256(s, va, v) catch |err| return accessError(s, err, o, cap);
+                 } else {
+                     c.writeMem128(s, va, .{ v[0], v[1] }) catch |err| return accessError(s, err, o, cap);
+@@ -779,6 +845,9 @@ pub fn runOps(
+                 }
+             },
+             .vec_op => {
++                // (scalar float with an exception unmasked: the reference executor raises #XM exactly)
++                if ((o[0].sz & 0x3f) == @intFromEnum(ops.VecKind.fp_s) and (o[0].aux & 8) == 0 and (r.mxcsr & 0x1f80) != 0x1f80)
++                    continue :sw .generic;
+                 execVecOp(r, o[0]);
+             },
+             .jcc_exit => {
+@@ -901,7 +970,9 @@ pub fn runOps(
+             .generic => {
+                 const cur_va = vpage + o[0].off;
+                 const next_va = c.maskVa(r, cur_va +% o[0].len);
+-                var rr: RawReader = .{ .ptr = raw_base + @as(usize, @intCast(o[0].imm)), .len = o[0].len };
++                // (an op that falls back here keeps other data in imm; its bytes follow the block's previous ones)
++                const raw_at: usize = if (o[0].h == .generic) @intCast(o[0].imm) else o[0].off - first_op[0].off;
++                var rr: RawReader = .{ .ptr = raw_base + raw_at, .len = o[0].len };
+                 const insn = d.decode(&rr, is_compat) catch {
+                     _ = c.ill(s, 0);
+                     return .{ .next = .trap, .op = o, .left = cap };
+diff --git a/src/x64/ops.zig b/src/x64/ops.zig
+index e1e2b32..ea1f84d 100644
+--- a/src/x64/ops.zig
++++ b/src/x64/ops.zig
+@@ -117,6 +117,8 @@ pub const VecKind = enum(u8) {
+     sha256msg1 = 55,
+     sha256msg2 = 56,
+     pmulld = 57,
++    /// scalar SSE float, lane 0 only. aux: bits 0-1 add/sub/mul/div, bit 2 f64, bit 3 move lane 0 instead.
++    fp_s = 58,
+ };
+ 
+ pub const Op = extern struct {
+@@ -200,6 +202,22 @@ fn encodeMem(insn: d.Insn, next_raw: u64, is_lea: bool) ?MemEnc {
+     };
+ }
+ 
++/// add/sub/mul/div of opcode 58/5c/59/5e
++fn fpScalarKind(op: u8) u64 {
++    return switch (op) {
++        0x58 => 0,
++        0x5c => 1,
++        0x59 => 2,
++        else => 3,
++    };
++}
++
++/// An fp_s add/sub/mul/div between registers (pp 2 is ss, 3 is sd). With an exception unmasked in MXCSR the
++/// decoded tier runs it through the reference executor, which raises #XM exactly.
++fn fpScalarEnc(d_reg: u4, s1: u4, s2: u4, is_vex: bool, op: u8, pp: u2, len: u8, off: u16) Dec {
++    return vecOpEnc(d_reg, s1, s2, is_vex, 0, .fp_s, fpScalarKind(op) | (@as(u64, @intFromBool(pp == 3)) << 2), len, off);
++}
++
+ fn vecOpEnc(d_reg: u4, s1: u4, s2: u4, is_vex: bool, l: u1, kind: VecKind, imm: u64, len: u8, off: u16) Dec {
+     const sz: u8 = (@as(u8, @intFromBool(is_vex)) << 7) | (@as(u8, l) << 6) | @intFromEnum(kind);
+     return .{
+@@ -607,7 +625,29 @@ pub fn decode(insn: d.Insn, pc: u64, off: u16, raw_off: u16, isa: u64) Dec {
+                 const is_store = insn.op == 0x11 or insn.op == 0x29 or insn.op == 0x7f;
+                 const aligned = insn.op == 0x28 or insn.op == 0x29 or ((insn.op == 0x6f or insn.op == 0x7f) and pp == 1);
+                 const valid_pp = if (insn.op == 0x6f or insn.op == 0x7f) (pp == 1 or pp == 2) else (pp <= 1);
+-                if (valid_pp) {
++                if (insn.op <= 0x11 and pp >= 2) {
++                    // movss / movsd: a register form merges lane 0; a load zeroes the rest of the xmm register.
++                    const f64b: u8 = @intFromBool(pp == 3);
++                    if (insn.isReg()) {
++                        const d_reg = if (is_store) insn.rmField() else insn.regField();
++                        const s_reg = if (is_store) insn.regField() else insn.rmField();
++                        return vecOpEnc(d_reg, d_reg, s_reg, false, 0, .fp_s, 8 | (f64b << 2), insn.len, off);
++                    } else if (encodeMem(insn, next_raw, false)) |me| {
++                        return .{
++                            .op = .{
++                                .h = if (is_store) .store_v else .load_v,
++                                .d = insn.regField(),
++                                .e = me.e,
++                                .sz = if (f64b != 0) 8 else 4,
++                                .len = insn.len,
++                                .aux = me.idx_seg,
++                                .off = off,
++                                .imm = me.disp,
++                            },
++                            .ends = false,
++                        };
++                    }
++                } else if (valid_pp) {
+                     if (insn.isReg()) {
+                         const d_reg = if (is_store) insn.rmField() else insn.regField();
+                         const s_reg = if (is_store) insn.regField() else insn.rmField();
+@@ -629,6 +669,26 @@ pub fn decode(insn: d.Insn, pc: u64, off: u16, raw_off: u16, isa: u64) Dec {
+                     }
+                 }
+             },
++            0x58, 0x59, 0x5c, 0x5e => if (pp >= 2) {
++                if (insn.isReg()) {
++                    return fpScalarEnc(insn.regField(), insn.regField(), insn.rmField(), false, insn.op, pp, insn.len, off);
++                } else if (encodeMem(insn, next_raw, false)) |me| {
++                    // addss xmm, m32 and the like: a scalar load_v with sz bit 6 set, the operation in aux bits 6-7
++                    return .{
++                        .op = .{
++                            .h = .load_v,
++                            .d = insn.regField(),
++                            .e = me.e,
++                            .sz = 0x40 | @as(u8, if (pp == 3) 8 else 4),
++                            .len = insn.len,
++                            .aux = (@as(u8, @truncate(fpScalarKind(insn.op))) << 6) | me.idx_seg,
++                            .off = off,
++                            .imm = me.disp,
++                        },
++                        .ends = false,
++                    };
++                }
++            },
+             0x54, 0x55, 0x56, 0x57, 0xdb, 0xdf, 0xeb, 0xef => if (insn.isReg()) {
+                 if (insn.op >= 0xdb and pp != 1) {} else {
+                     const vk: VecKind = switch (insn.op) {
+@@ -775,7 +835,31 @@ pub fn decode(insn: d.Insn, pc: u64, off: u16, raw_off: u16, isa: u64) Dec {
+                         const is_store = insn.op == 0x11 or insn.op == 0x29 or insn.op == 0x7f;
+                         const aligned = insn.op == 0x28 or insn.op == 0x29 or ((insn.op == 0x6f or insn.op == 0x7f) and pp == 1);
+                         const valid_pp = if (insn.op == 0x6f or insn.op == 0x7f) (pp == 1 or pp == 2) else (pp <= 1);
+-                        if (valid_pp) {
++                        if (insn.op <= 0x11 and pp >= 2) {
++                            // vmovss / vmovsd: register forms take the upper lanes from vvvv; a load zeroes to bit 255.
++                            const f64b: u8 = @intFromBool(pp == 3);
++                            if (insn.isReg()) {
++                                const d_reg = if (is_store) insn.rmField() else insn.regField();
++                                const s_reg = if (is_store) insn.regField() else insn.rmField();
++                                return vecOpEnc(d_reg, insn.vex_vvvv, s_reg, true, 0, .fp_s, 8 | (f64b << 2), insn.len, off);
++                            } else if (insn.vex_vvvv == 0) {
++                                if (encodeMem(insn, next_raw, false)) |me| {
++                                    return .{
++                                        .op = .{
++                                            .h = if (is_store) .store_v else .load_v,
++                                            .d = insn.regField(),
++                                            .e = me.e,
++                                            .sz = (@as(u8, 1) << 7) | (if (f64b != 0) @as(u8, 8) else 4),
++                                            .len = insn.len,
++                                            .aux = me.idx_seg,
++                                            .off = off,
++                                            .imm = me.disp,
++                                        },
++                                        .ends = false,
++                                    };
++                                }
++                            }
++                        } else if (valid_pp) {
+                             if (insn.isReg()) {
+                                 const d_reg = if (is_store) insn.rmField() else insn.regField();
+                                 const s_reg = if (is_store) insn.regField() else insn.rmField();
+@@ -797,6 +881,9 @@ pub fn decode(insn: d.Insn, pc: u64, off: u16, raw_off: u16, isa: u64) Dec {
+                             }
+                         }
+                     },
++                    0x58, 0x59, 0x5c, 0x5e => if (pp >= 2 and insn.isReg()) {
++                        return fpScalarEnc(insn.regField(), insn.vex_vvvv, insn.rmField(), true, insn.op, pp, insn.len, off);
++                    },
+                     0x54, 0x55, 0x56, 0x57, 0xdb, 0xdf, 0xeb, 0xef => if (insn.isReg()) {
+                         const is_int = insn.op >= 0xdb;
+                         if (!(is_int and pp != 1) and (!is_int or allow_256_int)) {
+diff --git a/test/guest/x64/fpscalar.c b/test/guest/x64/fpscalar.c
+new file mode 100644
+index 0000000..8cefddd
+--- /dev/null
++++ b/test/guest/x64/fpscalar.c
+@@ -0,0 +1,79 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// fpscalar [reps]: scalar SSE float (addss/subss/mulss/divss, the sd forms, their VEX and memory forms, movss/movsd) on edge values,
++// printing each result and MXCSR. The cases repeat in a loop long enough for the emulator's JIT to compile it, so
++// its fast path (native wasm float when MXCSR allows) is checked against the CPU, including the cases it must refuse:
++// PE clear, denormals, overflow, underflow, NaN, division by zero, exact zeros, and other rounding modes.
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++static const uint32_t f32s[] = { 0x3f800000, 0x40490fdb, 0xbf000000, 0x00000000, 0x80000000, 0x00000001, 0x00800000,
++  0x7f7fffff, 0x7f800000, 0xff800000, 0x7fc00000, 0x7fa00000, 0x3eaaaaab, 0x4b000001, 0x0d800000, 0x72000000 };
++static const uint64_t f64s[] = { 0x3ff0000000000000, 0x400921fb54442d18, 0xbfe0000000000000, 0, 0x8000000000000000,
++  1, 0x0010000000000000, 0x7fefffffffffffff, 0x7ff0000000000000, 0xfff0000000000000, 0x7ff8000000000000,
++  0x7ff4000000000000, 0x3fd5555555555555, 0x4330000000000001, 0x1000000000000000, 0x6000000000000000 };
++#define N 16
++
++static inline uint32_t getcsr(void) { uint32_t m; __asm__ volatile("stmxcsr %0" : "=m"(m)); return m; }
++static inline void setcsr(uint32_t m) { __asm__ volatile("ldmxcsr %0" : : "m"(m)); }
++
++// one f32 op, register form (legacy and VEX) and memory form, and the movss load/store around them
++#define OP32(ins, vins) \
++  static uint64_t ins##_32(uint32_t a, uint32_t b, uint32_t *out, uint32_t *mem) { \
++    uint32_t r, v, w; __asm__ volatile("movss %3, %%xmm1\n movss %4, %%xmm2\n " #ins " %%xmm2, %%xmm1\n movss %%xmm1, %0\n" \
++      #vins " %%xmm2, %%xmm1, %%xmm3\n movss %%xmm3, %1\n movss %3, %%xmm4\n " #ins " %4, %%xmm4\n movss %%xmm4, %2" \
++      : "=m"(r), "=m"(v), "=m"(w) : "m"(a), "m"(b) : "xmm1", "xmm2", "xmm3", "xmm4"); \
++    *out = v; *mem = w; return r; }
++#define OP64(ins, vins) \
++  static uint64_t ins##_64(uint64_t a, uint64_t b, uint64_t *out, uint64_t *mem) { \
++    uint64_t r, v, w; __asm__ volatile("movsd %3, %%xmm1\n movsd %4, %%xmm2\n " #ins " %%xmm2, %%xmm1\n movsd %%xmm1, %0\n" \
++      #vins " %%xmm2, %%xmm1, %%xmm3\n movsd %%xmm3, %1\n movsd %3, %%xmm4\n " #ins " %4, %%xmm4\n movsd %%xmm4, %2" \
++      : "=m"(r), "=m"(v), "=m"(w) : "m"(a), "m"(b) : "xmm1", "xmm2", "xmm3", "xmm4"); \
++    *out = v; *mem = w; return r; }
++OP32(addss, vaddss) OP32(subss, vsubss) OP32(mulss, vmulss) OP32(divss, vdivss)
++OP64(addsd, vaddsd) OP64(subsd, vsubsd) OP64(mulsd, vmulsd) OP64(divsd, vdivsd)
++
++// the merge rules: movss/movsd between registers keep the upper lanes; a load zeroes them; VEX takes them from vvvv
++static void merges(void) {
++  static const uint32_t a[4] = { 1, 2, 3, 4 }, b[4] = { 5, 6, 7, 8 }; uint32_t o[6][4];
++  __asm__ volatile("movups %6, %%xmm1\n movups %7, %%xmm2\n movss %%xmm2, %%xmm1\n movups %%xmm1, %0\n"
++    "movups %6, %%xmm1\n movsd %%xmm2, %%xmm1\n movups %%xmm1, %1\n"
++    "movups %6, %%xmm1\n movss %7, %%xmm1\n movups %%xmm1, %2\n"
++    "movups %6, %%xmm1\n movsd %7, %%xmm1\n movups %%xmm1, %3\n"
++    "vmovss %%xmm2, %%xmm2, %%xmm1\n movups %6, %%xmm1\n vmovss %%xmm2, %%xmm1, %%xmm3\n movups %%xmm3, %4\n"
++    "movups %6, %%xmm1\n addss %%xmm2, %%xmm1\n movups %%xmm1, %5\n"
++    : "=m"(o[0]), "=m"(o[1]), "=m"(o[2]), "=m"(o[3]), "=m"(o[4]), "=m"(o[5]) : "m"(a), "m"(b) : "xmm1", "xmm2", "xmm3");
++  for (int i = 0; i < 6; i++) printf("merge %d: %x %x %x %x\n", i, o[i][0], o[i][1], o[i][2], o[i][3]);
++}
++
++int main(int argc, char **argv) {
++  int reps = argc > 1 ? atoi(argv[1]) : 400;
++  // MXCSR: the default with PE clear first, then each rounding mode, FTZ and DAZ
++  static const uint32_t csrs[] = { 0x1f80, 0x1f80, 0x3f80, 0x5f80, 0x7f80, 0x9f80, 0x1fc0 };
++  uint64_t h = 1469598103934665603ull;
++  merges();
++  for (int rep = 0; rep < reps; rep++) {
++    for (unsigned c = 0; c < sizeof csrs / sizeof *csrs; c++) {
++      for (int i = 0; i < N; i++) for (int j = 0; j < N; j++) {
++        uint64_t r[24]; uint32_t v32, m32; uint64_t v64, m64; int n = 0;
++        // c == 0: flags cleared before every op (PE clear); otherwise sticky across the row
++        if (c == 0 || j == 0) setcsr(csrs[c]);
++#define R32(f) r[n++] = f##_32(f32s[i], f32s[j], &v32, &m32), r[n++] = v32 | (uint64_t)m32 << 32, r[n++] = getcsr(); \
++          if (c == 0) setcsr(csrs[c]);
++#define R64(f) r[n++] = f##_64(f64s[i], f64s[j], &v64, &m64), r[n++] = v64, r[n++] = m64 ^ getcsr(); \
++          if (c == 0) setcsr(csrs[c]);
++        R32(addss) R32(subss) R32(mulss) R32(divss) R64(addsd) R64(subsd) R64(mulsd) R64(divsd)
++        for (int k = 0; k < n; k++) { h ^= r[k]; h *= 1099511628211ull; }
++        if (rep == 0) {
++          printf("%x %2d %2d:", csrs[c], i, j);
++          for (int k = 0; k < n; k++) printf(" %llx", (unsigned long long)r[k]);
++          printf("\n");
++        }
++      }
++    }
++    if (rep == 0 || rep == reps - 1) printf("rep %d hash %016llx\n", rep, (unsigned long long)h);
++  }
++  setcsr(0x1f80);
++  return 0;
++}
+diff --git a/test/x64-test.mjs b/test/x64-test.mjs
+index 27d5891..21857d0 100644
+--- a/test/x64-test.mjs
++++ b/test/x64-test.mjs
+@@ -120,6 +120,7 @@ if (!isMainThread) {
+     { dir: "x64", guest: "control-audit", args: [], status: 0 },
+     { dir: "x64", guest: "x87-audit", args: [], status: 0 },
+     { dir: "x64", guest: "x87-fp-audit", args: [], status: 0 },
++    { dir: "x64", guest: "fpscalar", args: ["60"], status: 0 },
+     { dir: "i386", guest: "hello32", args: ["a", "b c"], status: 7 },
+     { dir: "i386", guest: "ia32test", args: [], status: 0 },
+     { dir: "i386", guest: "isa-audit", args: [], status: 0 },
+-- 
+2.50.1
+

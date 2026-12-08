@@ -1,6 +1,6 @@
 # Tag: The Power of Paint (2026-11-25)
 
-The second Windows x86 title. Its census and oracle (milestone T0 of the PISCO plan) come first: what the game asks
+The second Windows x86 app. Its census and oracle (milestone T0 of the PISCO plan) come first: what the game asks
 of Windows, Direct3D 9, D3DX and FMOD Ex, measured under Wine before any code was written for it. How to play it
 and each milestone after T0 are at the end ([Play it](#play-it), [Progress](#progress)). How the measurements are taken is in
 [`tools/oracle-wine/README.md`](../tools/oracle-wine/README.md). The game's files, Microsoft's DLLs, logs,
@@ -161,45 +161,13 @@ port **8008**, `ioctlsocket(FIONBIO)` (non-blocking), `setsockopt(SO_BROADCAST)`
 
 ## The lifter's census
 
-`tools/census.sh` (its import status counts the files of every base).
-
-| | `Tag.exe` | `d3dx9_35.dll` |
-|---|---|---|
-| Functions | 7,366 (3,113 hard, 4,253 soft) | 7,333 (5,169 hard, 2,164 soft) |
-| Instructions | 334,333 distinct; 94.24 % of the code section reached | 971,445 distinct; 83.96 % reached |
-| Jump tables | 185 recovered; 22 indirect jumps unresolved | 270 recovered; 6 unresolved |
-| Not lifted | 40 (`mov` 18, `push` 11, `pop` 8, `daa` 2, `iretd` 1) | **7,727**: MMX and 3DNow (`movq` 2,423, `pfmul` 1,321, `pfadd` 745, `punpck*`, `femms` 129, ...), behind CPU detection |
-
-Imports against what the runtime answers for (`pisco census Tag.exe --recipe recipes/tag`): 197 = 95 base,
-1 d3d9, 1 dinput8, **100 not implemented**: d3dx9_35 45 (to be lifted), fmodex 23, ws2_32 12, oleaut32 4
-(`#2`, `#6`, `#8`, `#9`), ole32 3 (`CoInitialize`, `CoCreateInstance`, `CoUninitialize`), user32 7
-(`RegisterClassExA`, `GetWindowLongA`, `SetWindowLongA`, `GetSystemMetrics`, `EnumDisplayDevicesA`,
-`SetCursorPos`, `ShowCursor`), kernel32 6 (`EnumSystemLocalesA`, `GetConsoleCP`, `GetLocaleInfoA/W`,
-`IsDebuggerPresent`, `UnhandledExceptionFilter`).
-
-`d3dx9_35.dll`'s 206: gdi32 22 of 27 (missing `GetGlyphOutlineA/W`, `GetOutlineTextMetricsA`,
-`TranslateCharsetInfo`, `GetCurrentObject`), advapi32 3 of 3, kernel32 63 of 80 (missing the resource functions,
-temporary files, `GetFullPathNameA`, `MoveFileA`, `GlobalMemoryStatus`, `InterlockedCompareExchange`,
-`IsDBCSLeadByte`, `lstrcmpiA`, `ExpandEnvironmentStringsA`, `UnhandledExceptionFilter`), **msvcrt 44 of 96**
-(missing: the `_CI*` maths, `_setjmp3`, the C++ exception and `type_info` functions, `operator new`/`delete`,
-`_controlfp`, `_clearfp`, `_finite`, `_isnan`, `_fpclass`, `qsort`, `rand`, `srand`, `sscanf`, `atof`, `atol`,
-`_itoa`, `_ultoa`, `_stricmp`, `_strnicmp`, `wcstombs`, `wctomb`, `isleadbyte`, the stdio internals `__pioinfo`,
-`__badioinfo`, `_iob`, `_isatty`, CRT start-up `__dllonexit`, `_lock`, `_unlock`, `_XcptFilter`, `_purecall`,
-`_strdate`, `_strtime`, `_tempnam`, `?terminate@@YAXXZ`).
-
-## What this means for T1 to T4
-
-- **No exception dispatch is needed** for normal play; `_setjmp3` / `longjmp` across D3DX's image decoders is,
-  on every image file opened.
-- `d3dx9_35.dll` wants `0x400000`, where `Tag.exe` (without relocations) sits: the DLL is relocated when loaded.
-- Its MMX and 3DNow code (7,727 instructions) stays unreached only with a CPU without MMX, as for Narbacular
-  Drop: the recipe gives `fpu`, `tsc`, `cx8` and the three `Direct3D` registry switches.
-- T2: state blocks are the bulk of the calls (about 200,000 `Apply`/`Capture` in 150 frames); D3DX's preshaders
-  run on the CPU; a 512x512 render target is read back every frame of play (`GetRenderTargetData`), which on
-  WebGPU is an asynchronous copy.
-- T3: the 46 bytecodes need only the plain SM2 arithmetic, `texld` on 2D and cube samplers, `dp2add`, `nrm`, `pow`,
-  `cmp`, `abs`, `frc`; vertex inputs include no tangent or binormal in the session's shaders.
-- T4: R32F render targets, a cube texture, `DrawPrimitiveUP`; no point sprites, no DXT, no `StretchRect`.
+The lifter's T0 census of `Tag.exe` and `d3dx9_35.dll` (functions, jump tables, the 7,727 MMX and 3DNow
+instructions D3DX has behind CPU detection, then not lifted, the 100 imports then missing) and what it meant for T1
+to T4: [folded](folded.md#tag-t0-census). MMX is lifted since MOHAA, 3DNow is not ([status.md](status.md)); the
+recipe's `[cpu]` and `Direct3D` switches still keep D3DX on its x87 code. `tools/census.sh` and
+`pisco census Tag.exe --recipe recipes/tag` make a fresh one. Still unanswered: D3DX's gdi32 font outlines
+`GetGlyphOutlineA/W`, `GetOutlineTextMetricsA`, `TranslateCharsetInfo` and `GetCurrentObject`; the strict sessions
+(`tests/run.sh tag`, `tagplay`) never call them.
 
 ## Play it
 
@@ -234,7 +202,7 @@ look, the left button to paint and the right button to erase once a gun is taken
   opcode, register, modifier and flow-control form from 1.1 to 2.x and pass naga, and bad inputs are refused;
   Tag's 46 bytecodes are all translated (their WGSL compiles in Chrome since T4).
 - **T4, pixels.** In headless Chrome (WebGPU on SwiftShader), strict, on the virtual clock, `tests/run.sh tag` plays
-  `menu-to-level1` with every title shader translated (21 WGSL modules, 13 pipelines, 673,707 draws, no draw left
+  `menu-to-level1` with every app shader translated (21 WGSL modules, 13 pipelines, 673,707 draws, no draw left
   out, no WebGPU error) and sets the checkpoints against Wine's: level 1 1.24 / 0.95 / 1.35 of 255 on average
   (2.3 % of pixels over 16), its tooltips 1.37 / 1.20 / 1.42, the menu 5.1 / 5.2 / 4.3 (the logo's colours are
   random); the paint splash differs as its random splats and its timing do. What it took: infinities made at run

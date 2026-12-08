@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Selectors: the local descriptor table of a flat DOS program. Its code and data selectors have base 0 and a limit
+// of 4 GiB; the PSP's, the environment's and those DPMI makes (0000h, 0002h, 0100h) have bases of their own, which
+// the lifted code adds where a segment register is used (crates/lifter's dos_seg: ES, FS, GS, and DS in the
+// functions that load it). Only bases and limits are kept: no protection is checked.
+#include "dos.h"
+
+Desc dos_desc[DESCS];
+static const u8 seg_slot[6] = { 0, 1, 2, 3, 4, 5 };
+
+static void set(u16 sel, u32 base, u32 limit, u16 rights) { Desc *d = &dos_desc[sel >> 3]; d->base = base; d->limit = limit; d->rights = rights; d->used = 1; }
+u32 dos_sel_base(u16 sel) { return dos_desc[(sel >> 3) % DESCS].base; }
+u16 dos_sel_alloc(u32 count) {
+  if (!count) return 0;
+  for (u32 i = 16; i + count <= DESCS; i++) {
+    u32 k = 0; while (k < count && !dos_desc[i + k].used) k++;
+    if (k == count) { for (k = 0; k < count; k++) set((u16)((i + k) << 3 | 7), 0, 0, 0x40F3); return (u16)(i << 3 | 7); }
+    i += k;
+  }
+  return 0;
+}
+void dos_sel_free(u16 sel) { if ((sel >> 3) >= 16) memset(&dos_desc[(sel >> 3) % DESCS], 0, sizeof(Desc)); }
+u16 dos_sel_for_segment(u16 seg) {
+  for (u32 i = 16; i < DESCS; i++) if (dos_desc[i].used == 2 && dos_desc[i].base == (u32)seg << 4) return (u16)(i << 3 | 7);
+  u16 s = dos_sel_alloc(1); if (!s) return 0;
+  set(s, (u32)seg << 4, 0xFFFF, 0x00F3); dos_desc[s >> 3].used = 2;
+  return s;
+}
+
+void rt_wseg(Cpu *c, unsigned seg, u16 sel) {
+  (void)seg_slot;
+  if (seg > 5) return;
+  c->sel[seg] = sel;
+  u32 base = (sel >> 3) < DESCS ? dos_desc[sel >> 3].base : 0;
+  c->sb[seg] = base;
+  if (seg == 4) c->fs_base = base;
+  if (seg == 5) c->gs_base = base;
+  if (base && (seg == 2 || seg == 1)) rt_log("dos: %s loaded with selector 0x%x, base 0x%x (not modelled: SS and CS are flat)", seg == 2 ? "SS" : "CS", sel, base);
+}
+u16 rt_rseg(Cpu *c, unsigned seg) { return seg > 5 ? 0 : c->sel[seg]; }
+
+void dos_seg_init(Cpu *c) {
+  set(SEL_CODE, 0, 0xFFFFFFFF, 0xC0FB);
+  set(SEL_DATA, 0, 0xFFFFFFFF, 0xC0F3);
+  set(SEL_PSP, PSP_LINEAR, 0xFF, 0x00F3);
+  set(SEL_ENV, ENV_LINEAR, 0x3FF, 0x00F3);
+  set(SEL_ZERO, 0, 0xFFFFFFFF, 0xC0F3);
+  rt_wseg(c, 0, SEL_PSP); rt_wseg(c, 1, SEL_CODE); rt_wseg(c, 2, SEL_DATA); rt_wseg(c, 3, SEL_DATA); rt_wseg(c, 4, 0); rt_wseg(c, 5, 0);
+}

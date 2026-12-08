@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "program"
+title = "Linux (demo)"
+subtitle = "6.18, a garden in the terminal"
+maker = "Linus Torvalds and the kernel's developers; the BusyBox project"
+blurb = "The kernel itself, compiled to run here, with a garden that grows in its terminal."
+about = """
+Linux 6.18 with a small busybox and sprout, a garden of our own that grows in the terminal. It starts in the
+garden; the s key drops to a shell, and sprout there goes back to it.
+
+The machine has 48 MiB of memory.
+"""
+devices = ["keyboard"]
+controls = [
+  ["Typing", "s: a shell; sprout: the garden again"],
+]
+saves = "Nothing is kept: each start is a new machine."

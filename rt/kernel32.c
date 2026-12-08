@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// kernel32.dll (and the ntdll functions it forwards) for lifted titles.
+// kernel32.dll (and the ntdll functions it forwards) for lifted apps.
 #include <sched.h>
 #include <time.h>
 #include <unistd.h>
@@ -43,16 +43,23 @@ IMP(kernel32, SetThreadPriority) { RET(1); }
 IMP(kernel32, SetThreadGroupAffinity) { if (ARG(2)) memset((void *)GP(ARG(2)), 0, 16); RET(1); }
 IMP(kernel32, GetProcessAffinityMask) { u64 m = (1ull << sysconf(_SC_NPROCESSORS_ONLN)) - 1; if (ARG(1)) MP(ARG(1)) = m; if (ARG(2)) MP(ARG(2)) = m; RET(1); }
 IMP(kernel32, SetProcessAffinityMask) { RET(1); }
+// (thread, mask): the mask before, which is the process's (threads run where the host puts them); a mask with no
+// processor of the process's is ERROR_INVALID_PARAMETER
+IMP(kernel32, SetThreadAffinityMask) {
+  u64 m = (1ull << sysconf(_SC_NPROCESSORS_ONLN)) - 1;
+  if (!(ARG(1) & m)) { SET_LAST_ERROR(87); RET(0); return; }
+  RET(m);
+}
 IMP(kernel32, GetProcessGroupAffinity) { u64 n = ARG(1); if (n && M16(n) >= 1) { M16(n) = 1; if (ARG(2)) M16(ARG(2)) = 0; RET(1); } else { if (n) M16(n) = 1; SET_LAST_ERROR(122); RET(0); } }
 IMP(kernel32, GetActiveProcessorCount) { RET(sysconf(_SC_NPROCESSORS_ONLN)); }
 IMP(kernel32, GetActiveProcessorGroupCount) { RET(1); }
 IMP(kernel32, GetLogicalProcessorInformationEx) { SET_LAST_ERROR(50); RET(0); }
 IMP(kernel32, GetNumaProcessorNodeEx) { if (ARG(1)) M16(ARG(1)) = 0; RET(1); }
 IMP(kernel32, GetLargePageMinimum) { RET(0); }
-IMP(kernel32, SwitchToThread) { sched_yield(); RET(1); }
+IMP(kernel32, SwitchToThread) { if (rt_clock_virtual()) rt_clock_spun(); else sched_yield(); RET(1); }
 IMP(kernel32, Sleep) {
   u32 ms = (u32)ARG(0);
-  if (rt_clock_virtual()) { rt_clock_advance(1000ull * ms); return; } // a virtual clock (SW_CLOCK): the time passes at once
+  if (rt_clock_virtual()) { rt_clock_sleep(1000ull * ms); return; } // a virtual clock (SW_CLOCK): process.c
   if (!ms) { sched_yield(); return; }
   struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000};
   nanosleep(&ts, 0);
@@ -169,6 +176,7 @@ static void create_semaphore(Cpu *c, const char *name) {
 }
 IMP(kernel32, CreateSemaphoreA) { create_semaphore(c, ARG(3) ? GSTR(ARG(3)) : 0); }
 IMP(kernel32, CreateSemaphoreW) { char *n = ARG(3) ? rt_narrow(GWSTR(ARG(3))) : 0; create_semaphore(c, n); free(n); }
+IMP(kernel32, CreateSemaphoreExW) { char *n = ARG(3) ? rt_narrow(GWSTR(ARG(3))) : 0; create_semaphore(c, n); free(n); } // (attributes, count, max, name, flags, access)
 IMP(kernel32, ReleaseSemaphore) {
   Object *o = rt_handle_get(ARG(0)); s32 n = (s32)ARG(1);
   if (!o || o->type != OBJ_SEMAPHORE) { SET_LAST_ERROR(6); RET(0); return; }
@@ -233,66 +241,140 @@ IMP(kernel32, DeleteCriticalSection) {
   pthread_mutex_t *m = (pthread_mutex_t *)GP(MP(ARG(0)));
   if (m) { pthread_mutex_destroy(m); free(m); MP(ARG(0)) = 0; }
 }
-IMP(kernel32, EnterCriticalSection) { pthread_mutex_lock(cs_mutex(ARG(0))); }
-IMP(kernel32, LeaveCriticalSection) { pthread_mutex_unlock(cs_mutex(ARG(0))); }
+// a virtual clock: a thread that blocks on a critical section counts as waiting (process.c) while another thread
+// holds it. It waits on cs_cond and tries again at every leave, so that it is never counted with the section free
+// (a leave between its first try and its wait let the clock move, once in some hundred frames of ezEngine)
+static pthread_mutex_t cs_wait_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t cs_cond = PTHREAD_COND_INITIALIZER;
+static int cs_waiters;
+static void cs_lock(pthread_mutex_t *m) {
+  if (!rt_clock_virtual()) { pthread_mutex_lock(m); return; }
+  if (!pthread_mutex_trylock(m)) return;
+  ClockWait w = {0};
+  __atomic_add_fetch(&cs_waiters, 1, __ATOMIC_SEQ_CST);
+  pthread_mutex_lock(&cs_wait_lock);
+  while (pthread_mutex_trylock(m)) rt_clock_wait(&w, &cs_wait_lock, &cs_cond, m, CLOCK_NEVER);
+  rt_clock_wait_end(&w);
+  pthread_mutex_unlock(&cs_wait_lock);
+  __atomic_sub_fetch(&cs_waiters, 1, __ATOMIC_SEQ_CST);
+}
+static void cs_unlock(pthread_mutex_t *m) {
+  pthread_mutex_unlock(m);
+  if (!__atomic_load_n(&cs_waiters, __ATOMIC_SEQ_CST)) return;
+  pthread_mutex_lock(&cs_wait_lock); rt_clock_release(m); pthread_cond_broadcast(&cs_cond); pthread_mutex_unlock(&cs_wait_lock);
+}
+IMP(kernel32, EnterCriticalSection) { cs_lock(cs_mutex(ARG(0))); }
+IMP(kernel32, LeaveCriticalSection) { cs_unlock(cs_mutex(ARG(0))); }
 IMP(kernel32, TryEnterCriticalSection) { RET(pthread_mutex_trylock(cs_mutex(ARG(0))) == 0); }
 
 // ---- memory ----
-typedef struct Region { u64 base, size; u32 protect; struct Region *next; } Region;
+// A region: what one VirtualAlloc reserved, with a bit a page (4 KiB) for committed, and one for a page decommitted
+// since it was last zeroed. Its memory is all there from the start (rt_valloc: pages never touched cost nothing, so a
+// reservation costs no memory); committing and decommitting only change the bits. A page committed again after a
+// decommit is zeroed then, as Windows gives it back zero; wasm cannot hand pages back to the system, so a decommitted
+// page that was written stays resident until it is committed again (zeroed: rt_zero_pages) or the region released
+// and reused. Protection is one for the reservation and one for its commits (VirtualProtect is not kept).
+typedef struct Region { u64 base, size; u32 protect, cprotect; u8 *committed, *dirty; struct Region *next; } Region;
 static Region *regions;
 static pthread_mutex_t region_lock = PTHREAD_MUTEX_INITIALIZER;
+#define PAGE_BIT(m, i) (((m)[(i) >> 3] >> ((i) & 7)) & 1)
+static Region *region_at(u64 a) { for (Region *r = regions; r; r = r->next) if (a >= r->base && a < r->base + r->size) return r; return 0; }
+// commits [a, a + n) inside r (page-rounded); a page decommitted before is zeroed
+static void region_commit(Region *r, u64 a, u64 n, u32 prot) {
+  for (u64 i = (a - r->base) >> 12, e = (a + n - r->base + 4095) >> 12; i < e; i++) {
+    if (PAGE_BIT(r->dirty, i)) { rt_zero_pages(r->base + (i << 12), 4096); r->dirty[i >> 3] &= (u8)~(1 << (i & 7)); }
+    r->committed[i >> 3] |= (u8)(1 << (i & 7));
+  }
+  r->cprotect = prot;
+}
+static void region_decommit(Region *r, u64 a, u64 n) {
+  for (u64 i = (a - r->base) >> 12, e = (a + n - r->base + 4095) >> 12; i < e; i++)
+    if (PAGE_BIT(r->committed, i)) { r->committed[i >> 3] &= (u8)~(1 << (i & 7)); r->dirty[i >> 3] |= (u8)(1 << (i & 7)); }
+}
 IMP(kernel32, VirtualAlloc) {
   u64 addr = ARG(0), size = ARG(1); u32 type = (u32)ARG(2), prot = (u32)ARG(3);
   if (type & 0x20000000) { SET_LAST_ERROR(1314); RET(0); return; } // MEM_LARGE_PAGES
+  if (!size) { SET_LAST_ERROR(87); RET(0); return; }
   if (addr) {
-    // commit inside a reservation of ours: already backed
+    // inside a reservation of ours: commit there (MEM_COMMIT), or nothing to do (MEM_RESET, ...)
     pthread_mutex_lock(&region_lock);
-    for (Region *r = regions; r; r = r->next) if (addr >= r->base && addr + size <= r->base + r->size) { pthread_mutex_unlock(&region_lock); RET(addr); return; }
+    Region *r = region_at(addr);
+    if (r && addr + size <= r->base + r->size) {
+      u64 at = addr & ~4095ull;
+      if (type & 0x1000) region_commit(r, at, addr + size - at, prot);
+      pthread_mutex_unlock(&region_lock); RET(at); return;
+    }
     pthread_mutex_unlock(&region_lock);
     if (rt_trace) rt_log("VirtualAlloc at a fixed address 0x%llx (+0x%llx): placed elsewhere", addr, size);
   }
   u64 p = rt_valloc(size, 65536);
   if (!p) { SET_LAST_ERROR(8); RET(0); return; }
-  Region *r = malloc(sizeof *r); r->base = p; r->size = (size + 4095) & ~4095ull; r->protect = prot;
+  u64 pages = (size + 4095) >> 12;
+  Region *r = malloc(sizeof *r); r->base = p; r->size = pages << 12; r->protect = r->cprotect = prot;
+  r->committed = calloc(1, (pages + 7) >> 3); r->dirty = calloc(1, (pages + 7) >> 3);
+  if (type & 0x1000) memset(r->committed, 0xFF, (pages + 7) >> 3); // MEM_COMMIT (alone, or with MEM_RESERVE)
   pthread_mutex_lock(&region_lock); r->next = regions; regions = r; pthread_mutex_unlock(&region_lock);
   RET(p);
 }
 IMP(kernel32, VirtualFree) {
-  u64 addr = ARG(0); u32 type = (u32)ARG(2);
+  u64 addr = ARG(0), size = ARG(1); u32 type = (u32)ARG(2);
   if ((type & 0x8000) && rt_gfx_free(addr)) { RET(1); return; } // graphics memory (gdk.c)
   if (type & 0x8000) { // MEM_RELEASE
     pthread_mutex_lock(&region_lock);
-    for (Region **pr = &regions; *pr; pr = &(*pr)->next) if ((*pr)->base == addr) { Region *r = *pr; *pr = r->next; free(r); rt_vfree(addr); break; }
+    for (Region **pr = &regions; *pr; pr = &(*pr)->next) if ((*pr)->base == addr) {
+      Region *r = *pr; *pr = r->next; free(r->committed); free(r->dirty); free(r); rt_vfree(addr); break;
+    }
+    pthread_mutex_unlock(&region_lock);
+  } else if (type & 0x4000) { // MEM_DECOMMIT: size 0, from the address to the region's end
+    pthread_mutex_lock(&region_lock);
+    Region *r = region_at(addr);
+    if (r) { u64 at = addr & ~4095ull, end = size ? addr + size : r->base + r->size; region_decommit(r, at, (end > r->base + r->size ? r->base + r->size : end) - at); }
     pthread_mutex_unlock(&region_lock);
   }
   RET(1);
 }
 IMP(kernel32, VirtualProtect) { if (ARG(3)) M32(ARG(3)) = 4; RET(1); }
-IMP(kernel32, VirtualQuery) {
-  u64 a = ARG(0), out = ARG(1);
+static void virtual_query(Cpu *c, u64 a, u64 out);
+IMP(kernel32, VirtualQuery) { virtual_query(c, ARG(0), ARG(1)); }
+IMP(kernel32, VirtualQueryEx) { virtual_query(c, ARG(1), ARG(2)); }   // (process, address, info, size): this process's
+// MEMORY_BASIC_INFORMATION: base, allocation base, allocation protection, region size, state (MEM_COMMIT 0x1000,
+// MEM_RESERVE 0x2000), protection (0 where reserved), type (MEM_PRIVATE); pointer-sized fields, so 28 bytes for a
+// 32-bit app and 48 for a 64-bit one
+static void put_mbi(u64 out, u64 base, u64 alloc, u32 aprot, u64 size, u32 state, u32 prot) {
+#if GUEST_BITS == 32
+  memset((void *)GP(out), 0, 28);
+  M32(out) = (u32)base; M32(out + 4) = (u32)alloc; M32(out + 8) = aprot; M32(out + 12) = (u32)size; M32(out + 16) = state; M32(out + 20) = prot; M32(out + 24) = 0x20000;
+#else
   memset((void *)GP(out), 0, 48);
+  M64(out) = base; M64(out + 8) = alloc; M32(out + 16) = aprot; M64(out + 24) = size; M32(out + 32) = state; M32(out + 36) = prot; M32(out + 40) = 0x20000;
+#endif
+}
+static void virtual_query(Cpu *c, u64 a, u64 out) {
+  u32 n = GUEST_BITS == 32 ? 28 : 48;
   pthread_mutex_lock(&region_lock);
-  for (Region *r = regions; r; r = r->next) if (a >= r->base && a < r->base + r->size) {
-    M64(out) = a & ~4095ull; M64(out + 8) = r->base; M32(out + 16) = r->protect; M64(out + 24) = r->base + r->size - (a & ~4095ull);
-    M32(out + 32) = 0x1000; M32(out + 36) = r->protect; M32(out + 40) = 0x20000;
-    pthread_mutex_unlock(&region_lock); RET(48); return;
+  Region *r = region_at(a);
+  if (r) {   // the run of pages in the same state from a's page
+    u64 i = (a - r->base) >> 12, j = i, pages = r->size >> 12; int on = PAGE_BIT(r->committed, i);
+    while (j < pages && PAGE_BIT(r->committed, j) == on) j++;
+    put_mbi(out, r->base + (i << 12), r->base, r->protect, (j - i) << 12, on ? 0x1000 : 0x2000, on ? r->cprotect : 0);
+    pthread_mutex_unlock(&region_lock); RET(n); return;
   }
   pthread_mutex_unlock(&region_lock);
-  M64(out) = a & ~4095ull; M64(out + 8) = a & ~4095ull; M64(out + 24) = 4096; M32(out + 32) = 0x1000; M32(out + 36) = 4; M32(out + 40) = 0x20000;
-  RET(48);
+  put_mbi(out, a & ~4095ull, a & ~4095ull, 4, 4096, 0x1000, 4);
+  RET(n);
 }
 IMP(kernel32, GetProcessHeap) { RET(0x7000); }
-// What a block the title did not ask to be zeroed holds. Windows hands back a small block with whatever was there
-// before (only a big one, from fresh pages, is zero), and a title can depend on that by accident: Narbacular
+// What a block the app did not ask to be zeroed holds. Windows hands back a small block with whatever was there
+// before (only a big one, from fresh pages, is zero), and an app can depend on that by accident: Narbacular
 // Drop's player, as it starts a level, attaches the camera to itself only if a pointer it sets a few lines later
 // is already non-zero (0x41d9cb tests [this+0x1e4], 0x41da5e sets it), and without the camera the level's first
 // frame reads through a stale index. Here the heap is the runtime's malloc, whose leftovers depend on the runtime
-// and the host as much as on the title, so a recipe can ask for small blocks filled with one byte instead
+// and the host as much as on the app, so a recipe can ask for small blocks filled with one byte instead
 // ([quirks] heap_fill = 0xCD: the same on every host, and non-zero as the game's runs under Wine show it found there).
 static void heap_fresh(void *p, u64 from, u64 to) {
   if (p && to > from && rt_heap_fill >= 0) memset((u8 *)p + from, to >= 0x7F000 ? 0 : rt_heap_fill, to - from);   // 0x7F000: above it Windows' heap allocates fresh pages
 }
-// The size a block was asked for: what Windows' HeapSize answers (malloc_usable_size is rounded up). A title's
+// The size a block was asked for: what Windows' HeapSize answers (malloc_usable_size is rounded up). An app's
 // CRT grows its atexit table when HeapSize says the table is full, so a larger answer changes its calls. Kept
 // beside the heap, by address (open addressing; a freed entry becomes a tombstone), so blocks stay as malloc
 // lays them out.
@@ -329,6 +411,13 @@ static u64 asked_size(void *p) {   // a block the heap functions did not hand ou
   return n;
 }
 IMP(kernel32, HeapAlloc) { u64 n = ARG(2); void *p = (ARG(1) & 8) ? calloc(1, n ? n : 1) : malloc(n ? n : 1); if (!(ARG(1) & 8)) heap_fresh(p, 0, n); asked_put(p, n); RET((uptr)p); }
+// The global heap of 16-bit Windows: a handle is the block itself (GMEM_MOVEABLE blocks never move), locked or not
+IMP(kernel32, GlobalAlloc) { u64 n = ARG(1); void *p = (ARG(0) & 0x40) ? calloc(1, n ? n : 1) : malloc(n ? n : 1); if (!(ARG(0) & 0x40)) heap_fresh(p, 0, n); asked_put(p, n); RET((uptr)p); }
+IMP(kernel32, GlobalFree) { void *p = (void *)GP(ARG(0)); asked_drop(p); free(p); RET(0); }
+IMP(kernel32, GlobalLock) { RET(ARG(0)); }
+IMP(kernel32, GlobalUnlock) { SET_LAST_ERROR(0); RET(0); }
+IMP(kernel32, GlobalHandle) { RET(ARG(0)); }
+IMP(kernel32, GlobalSize) { RET(ARG(0) ? asked_size((void *)GP(ARG(0))) : 0); }
 IMP(kernel32, HeapFree) { void *p = (void *)GP(ARG(2)); asked_drop(p); free(p); RET(1); }
 IMP(kernel32, HeapReAlloc) { // (heap, flags, block, size): a grown block's new bytes are zero with HEAP_ZERO_MEMORY (8)
   void *old = (void *)GP(ARG(2)); u64 n = ARG(3), had = asked_size(old), room = old ? malloc_usable_size(old) : 0;
@@ -345,7 +434,7 @@ IMP(kernel32, LocalFree) { free((void *)GP(ARG(0))); RET(0); }
 // file mappings without files: shared memory inside the process
 // (file or INVALID_HANDLE_VALUE, security, protection, size high, size low, name). A file's mapping is a copy of its
 // bytes, made now: what readers of a mapped file see (writes through the view do not reach the file).
-IMP(kernel32, CreateFileMappingA) {
+static void create_mapping(Cpu *c, const char *name) {
   u64 fh = ARG(0), size = (ARG(3) << 32) | (u32)ARG(4);
   VFile *vf = 0;
   if (fh != PSEUDO_PROCESS) {   // INVALID_HANDLE_VALUE: the pagefile, at the guest's width
@@ -354,7 +443,7 @@ IMP(kernel32, CreateFileMappingA) {
     vf = f->vf; if (!size) size = vfs_size(vf);
     if (!size) { SET_LAST_ERROR(1006); RET(0); return; }   // ERROR_FILE_INVALID: an empty file cannot be mapped
   }
-  int ex; Object *o = named(OBJ_MAPPING, ARG(5) ? GSTR(ARG(5)) : 0, &ex);
+  int ex; Object *o = named(OBJ_MAPPING, name, &ex);
   if (!ex) {
     o->size = size; o->view = rt_valloc(o->size, 65536);
     if (vf && o->view) { u64 *pos = vfs_pos(vf), keep = *pos; *pos = 0; u64 n = vfs_size(vf); vfs_read(vf, (void *)GP(o->view), n < size ? n : size); *pos = keep; }
@@ -362,6 +451,8 @@ IMP(kernel32, CreateFileMappingA) {
   SET_LAST_ERROR(ex ? 183 : 0);
   RET(o->view ? rt_handle_new(o) : 0);
 }
+IMP(kernel32, CreateFileMappingA) { create_mapping(c, ARG(5) ? GSTR(ARG(5)) : 0); }
+IMP(kernel32, CreateFileMappingW) { char *n = ARG(5) ? rt_narrow(GWSTR(ARG(5))) : 0; create_mapping(c, n); free(n); }
 IMP(kernel32, OpenFileMappingA) {
   int ex; Object *o = named(OBJ_MAPPING, GSTR(ARG(2)), &ex);
   if (!ex) { SET_LAST_ERROR(2); RET(0); return; }
@@ -373,13 +464,16 @@ IMP(kernel32, OpenFileMappingA) {
 typedef struct View { u64 at; Object *o; struct View *next; } View;
 static View *views;   // under rt_wait_lock
 void rt_mapping_free(Object *o) { if (o->view) rt_vfree(o->view); free(o); }
-IMP(kernel32, MapViewOfFile) {
+static void map_view(Cpu *c) {
   Object *o = rt_handle_get(ARG(0));
   if (!o || o->type != OBJ_MAPPING) { RET(0); return; }
   View *v = malloc(sizeof *v); v->at = o->view + ((ARG(2) << 32) | (u32)ARG(3)); v->o = o;
   pthread_mutex_lock(&rt_wait_lock); o->refs++; v->next = views; views = v; pthread_mutex_unlock(&rt_wait_lock);
   RET(v->at);
 }
+IMP(kernel32, MapViewOfFile) { map_view(c); }
+// (mapping, access, offset high, offset low, size, address): a view at an address the app chooses is not made
+IMP(kernel32, MapViewOfFileEx) { if (ARG(5)) { SET_LAST_ERROR(487); RET(0); return; } map_view(c); }
 IMP(kernel32, UnmapViewOfFile) {
   pthread_mutex_lock(&rt_wait_lock);
   for (View **pv = &views; *pv; pv = &(*pv)->next) if ((*pv)->at == ARG(0)) {
@@ -394,14 +488,14 @@ IMP(kernel32, UnmapViewOfFile) {
 // ---- time ----
 // (the clock itself is clock.c)
 #if GUEST_BITS == 32
-// 32-bit titles: every clock is the title's clock
+// 32-bit apps: every clock is the app's clock
 IMP(kernel32, QueryPerformanceCounter) { rt_clock_polled(); M64(ARG(0)) = rt_uptime_us(); RET(1); }
 IMP(kernel32, QueryPerformanceFrequency) { M64(ARG(0)) = 1000000; RET(1); }
 IMP(kernel32, GetTickCount) { rt_clock_polled(); RET((u32)(rt_uptime_us() / 1000)); }
 IMP(kernel32, GetTickCount64) { RET64(rt_uptime_us() / 1000); }
 static u64 filetime_now(void) { return rt_now_us() * 10 + 116444736000000000ull; }
 #else
-// 64-bit titles: the host's clocks, or with SW_CLOCK the title's (a Windows x64 desktop title's sessions)
+// 64-bit apps: the host's clocks, or with SW_CLOCK the app's (a Windows x64 desktop app's sessions)
 static u64 filetime_now(void) { if (rt_clock_virtual()) return rt_now_us() * 10 + 116444736000000000ull; struct timespec t; clock_gettime(CLOCK_REALTIME, &t); return (u64)t.tv_sec * 10000000 + (u64)t.tv_nsec / 100 + 116444736000000000ull; }
 IMP(kernel32, QueryPerformanceCounter) { if (rt_clock_virtual()) { rt_clock_polled(); M64(ARG(0)) = rt_uptime_us(); } else M64(ARG(0)) = (u64)host_now_us(); RET(1); }
 IMP(kernel32, QueryPerformanceFrequency) { M64(ARG(0)) = 1000000; RET(1); }
@@ -412,6 +506,17 @@ IMP(kernel32, GetSystemTimeAsFileTime) { M64(ARG(0)) = filetime_now(); }
 IMP(kernel32, GetSystemTimePreciseAsFileTime) { M64(ARG(0)) = filetime_now(); }
 IMP(kernel32, GetSystemTimeAdjustment) { M32(ARG(0)) = 156250; M32(ARG(1)) = 156250; M32(ARG(2)) = 1; RET(1); }
 IMP(kernel32, SetSystemTime) { SET_LAST_ERROR(1314); RET(0); }
+// The time zone is UTC: local time is the system time
+static void put_systemtime(u64 ft, u64 out) {
+  time_t s = (time_t)((ft - 116444736000000000ull) / 10000000); struct tm tm; gmtime_r(&s, &tm);
+  M16(out) = tm.tm_year + 1900; M16(out + 2) = tm.tm_mon + 1; M16(out + 4) = tm.tm_wday; M16(out + 6) = tm.tm_mday;
+  M16(out + 8) = tm.tm_hour; M16(out + 10) = tm.tm_min; M16(out + 12) = tm.tm_sec; M16(out + 14) = (ft / 10000) % 1000;
+}
+IMP(kernel32, GetSystemTime) { put_systemtime(filetime_now(), ARG(0)); }
+IMP(kernel32, GetLocalTime) { put_systemtime(filetime_now(), ARG(0)); }
+IMP(kernel32, FileTimeToLocalFileTime) { M64(ARG(1)) = M64(ARG(0)); RET(1); }
+IMP(kernel32, GetTimeZoneInformation) { memset((void *)GP(ARG(0)), 0, 172); RET(0); }   // TIME_ZONE_ID_UNKNOWN: no daylight saving
+IMP(kernel32, SystemTimeToTzSpecificLocalTime) { memcpy((void *)GP(ARG(2)), (void *)GP(ARG(1)), 16); RET(1); }   // (zone, UTC, &local): the same SYSTEMTIME
 IMP(kernel32, FileTimeToSystemTime) {
   u64 ft = M64(ARG(0)), out = ARG(1);
   time_t s = (time_t)((ft - 116444736000000000ull) / 10000000); struct tm tm; gmtime_r(&s, &tm);
@@ -437,16 +542,20 @@ static const struct { const char *name; u64 h; } system_modules[] = {
   {"mfplat", 0x7FE00000ull}, {"d3dcompiler_47", 0x7FE10000ull}, {"xaudio2_9", 0x7FE20000ull},
 #if GUEST_BITS == 32
   // the desktop's DLLs a title looks functions up in (rt/windows-x86/)
-  {"gdi32", 0x7FD00000ull}, {"d3d9", 0x7FD10000ull}, {"dinput8", 0x7FD20000ull}, {"winmm", 0x7FD30000ull}, {"ddraw", 0x7FD40000ull},
+  {"gdi32", 0x7FD00000ull}, {"d3d9", 0x7FD10000ull}, {"dinput8", 0x7FD20000ull}, {"winmm", 0x7FD30000ull}, {"ddraw", 0x7FD40000ull}, {"opengl32", 0x7FD50000ull}, {"dsound", 0x7FD60000ull},
+#else
+  // the desktop's DLLs a 64-bit app looks functions up in (rt/windows/, rt/windows-x64/)
+  {"gdi32", 0x7FD00000ull}, {"winmm", 0x7FD30000ull}, {"dbghelp", 0x7FD70000ull}, {"ws2_32", 0x7FD80000ull}, {"ole32", 0x7FD90000ull},
+  {"shell32", 0x7FDA0000ull}, {"dwmapi", 0x7FDB0000ull}, {"d3d11", 0x7FDC0000ull},
 #endif
   // API sets and console variants: the DLL behind them
   {"ntuser", 0x7FF70000ull}, {"minuser", 0x7FF70000ull}, {"advapi32legacy", 0x7FF80000ull}, {"api-ms-win-core", 0x7FF00000ull},
 };
 static u64 module_handle(const char *n) {
   const ModuleDef *m = rt_module_named(n);
-  if (m) return m->base;
+  if (m) return rt_module_loaded(m) ? m->base : 0;   // an on-demand DLL has no handle until LoadLibrary loads it
 #if GUEST_BITS == 32
-  // a desktop title names a DLL exactly: "d3d9d.dll" (Direct3D's debug build, which D3DX looks for) is not "d3d9.dll"
+  // a desktop app names a DLL exactly: "d3d9d.dll" (Direct3D's debug build, which D3DX looks for) is not "d3d9.dll"
   const char *base = strrchr(n, '\\'); base = base ? base + 1 : n;
   size_t len = strlen(base); if (len > 4 && !strcasecmp(base + len - 4, ".dll")) len -= 4;
   for (unsigned i = 0; i < sizeof system_modules / sizeof system_modules[0]; i++) if (strlen(system_modules[i].name) == len && !strncasecmp(base, system_modules[i].name, len)) return system_modules[i].h;
@@ -478,6 +587,7 @@ static const char *module_path_of(u64 h) {
   if (!m) return 0;
   char *b = buf[k++ & 15];
   if (!strncasecmp(m->name, "c:/", 3)) snprintf(b, 300, "C:\\%s", m->name + 3);   // a DLL lifted from the image's drive
+  else if (vfs_title_dir()) { const char *e = getenv("SW_EXE"); snprintf(b, 300, "%.*s\\%s", (int)(strrchr(e, '\\') - e), e, m->name); }   // beside the exe, where the image put it
   else snprintf(b, 300, "C:\\title\\%s", m->name);
   for (char *p = b; *p; p++) if (*p == '/') *p = '\\';
   return b;
@@ -494,8 +604,19 @@ IMP(kernel32, GetModuleFileNameW) {
   GWSTR(ARG(1))[i] = 0;
   RET(i);
 }
+// A copy of a lifted DLL loaded under another name: ezEngine's plugins load from "<plugin>.loaded" or "<plugin><n>.loaded",
+// a copy beside the DLL (so that the DLL can be rebuilt while it runs): the module is the DLL's
+static const ModuleDef *module_or_copy(const char *n) {
+  const ModuleDef *m = rt_module_named(n); size_t l = strlen(n);
+  if (m || l < 8 || l > 290 || strcasecmp(n + l - 7, ".loaded")) return m;
+  char b[300]; memcpy(b, n, l - 7); b[l - 7] = 0;
+  if ((m = rt_module_named(b))) return m;
+  for (size_t k = l - 7; k > 0 && b[k - 1] >= '0' && b[k - 1] <= '9'; k--) b[k - 1] = 0;
+  return rt_module_named(b);
+}
 static void loaded(Cpu *c, const char *n) {
-  u64 h = module_handle(n);
+  const ModuleDef *m = module_or_copy(n);
+  u64 h = m ? rt_module_load(c, m) : module_handle(n);
   if (!h) SET_LAST_ERROR(126);
   if (rt_trace) rt_log("LoadLibrary %s -> 0x%llx", n, h);
   RET(h);
@@ -504,7 +625,7 @@ IMP(kernel32, LoadLibraryA) { loaded(c, GSTR(ARG(0))); }
 IMP(kernel32, LoadLibraryExA) { loaded(c, GSTR(ARG(0))); }
 IMP(kernel32, LoadLibraryW) { char *n = rt_narrow(GWSTR(ARG(0))); loaded(c, n); free(n); }
 IMP(kernel32, LoadLibraryExW) { char *n = rt_narrow(GWSTR(ARG(0))); loaded(c, n); free(n); }
-IMP(kernel32, FreeLibrary) { RET(1); }
+IMP(kernel32, FreeLibrary) { const ModuleDef *m = rt_module_of(ARG(0)); RET(m && m->base == ARG(0) ? rt_module_free(c, m) : 1); }
 IMP(kernel32, GetProcAddress) {
   u64 h = ARG(0), name = ARG(1);
   const ModuleDef *m = rt_module_of(h);
@@ -520,7 +641,7 @@ IMP(kernel32, GetProcAddress) {
 // ---- strings and code pages ----
 IMP(kernel32, GetCommandLineA) { static u64 p; if (!p) { p = (uptr)strdup(rt_command_line); } RET(p); }
 IMP(kernel32, GetCommandLineW) { static u64 p; if (!p) p = (uptr)rt_widen_guest(rt_command_line); RET(p); }
-IMP(kernel32, GetACP) { RET(GUEST_BITS == 32 ? 1252 : 65001); } // an old 32-bit title's C runtime builds its tables from a single-byte code page
+IMP(kernel32, GetACP) { RET(GUEST_BITS == 32 ? 1252 : 65001); } // an old 32-bit app's C runtime builds its tables from a single-byte code page
 IMP(kernel32, GetOEMCP) { RET(437); }
 IMP(kernel32, GetCPInfo) { u64 p = ARG(1); memset((void *)GP(p), 0, 20); M32(p) = 1; M8(p + 4) = '?'; RET(1); }
 IMP(kernel32, SetConsoleCP) { RET(1); }
@@ -591,9 +712,10 @@ static void *lazy(u64 at, size_t size) {
 }
 static void srw_lock(u64 at, int excl) {
   Srw *l = lazy(at, sizeof(Srw)); pthread_mutex_lock(&l->m);
-  if (excl) { while (l->writer || l->readers) pthread_cond_wait(&l->cv, &l->m); l->writer = 1; }
-  else { while (l->writer) pthread_cond_wait(&l->cv, &l->m); l->readers++; }
-  pthread_mutex_unlock(&l->m);
+  ClockWait w = {0}; int virt = rt_clock_virtual();
+  if (excl) { while (l->writer || l->readers) { if (virt) rt_clock_wait(&w, &l->m, &l->cv, l, CLOCK_NEVER); else pthread_cond_wait(&l->cv, &l->m); } l->writer = 1; }
+  else { while (l->writer) { if (virt) rt_clock_wait(&w, &l->m, &l->cv, l, CLOCK_NEVER); else pthread_cond_wait(&l->cv, &l->m); } l->readers++; }
+  rt_clock_wait_end(&w); pthread_mutex_unlock(&l->m);
 }
 static int srw_try(u64 at, int excl) {
   Srw *l = lazy(at, sizeof(Srw)); int ok = 0; pthread_mutex_lock(&l->m);
@@ -603,6 +725,7 @@ static int srw_try(u64 at, int excl) {
 static void srw_unlock(u64 at, int excl) {
   Srw *l = lazy(at, sizeof(Srw)); pthread_mutex_lock(&l->m);
   if (excl) l->writer = 0; else l->readers--;
+  if (rt_clock_virtual()) rt_clock_release(l);
   pthread_cond_broadcast(&l->cv); pthread_mutex_unlock(&l->m);
 }
 IMP(kernel32, InitializeSRWLock) { MP(ARG(0)) = 0; }
@@ -613,19 +736,25 @@ IMP(kernel32, TryAcquireSRWLockShared) { RET(srw_try(ARG(0), 0)); }
 IMP(kernel32, ReleaseSRWLockExclusive) { srw_unlock(ARG(0), 1); }
 IMP(kernel32, ReleaseSRWLockShared) { srw_unlock(ARG(0), 0); }
 IMP(kernel32, InitializeConditionVariable) { MP(ARG(0)) = 0; }
-static void cond_wake(u64 at) { Cond *v = lazy(at, sizeof(Cond)); pthread_mutex_lock(&v->m); v->seq++; pthread_cond_broadcast(&v->cv); pthread_mutex_unlock(&v->m); }
+static void cond_wake(u64 at) { Cond *v = lazy(at, sizeof(Cond)); pthread_mutex_lock(&v->m); v->seq++; if (rt_clock_virtual()) rt_clock_release(v); pthread_cond_broadcast(&v->cv); pthread_mutex_unlock(&v->m); }
 IMP(kernel32, WakeConditionVariable) { cond_wake(ARG(0)); }
 IMP(kernel32, WakeAllConditionVariable) { cond_wake(ARG(0)); }
-// the waiter takes the condition's mutex before it lets go of the lock, so no wake falls between the two
+// the waiter takes the condition's mutex before it lets go of the lock, so no wake falls between the two.
+// A virtual clock: the wait counts as one (process.c), and after the first frame a time-out is the clock's
 static int cond_wait(Cpu *c, u64 at, u32 ms, void (*release)(u64, int), void (*acquire)(u64, int), u64 lock, int mode) {
   Cond *v = lazy(at, sizeof(Cond)); int ok = 1;
   pthread_mutex_lock(&v->m); u64 seq = v->seq;
   release(lock, mode);
+  int virt = rt_clock_virtual(), clock_timed = ms && ms != 0xFFFFFFFF && rt_clock_threads(); ClockWait w = {0};
+  u64 wake = clock_timed ? rt_clock_virtual_us() + 1000ull * ms : CLOCK_NEVER;
   struct timespec until; if (ms != 0xFFFFFFFF) { clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += ms / 1000; until.tv_nsec += (long)(ms % 1000) * 1000000; if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; } }
   while (v->seq == seq) {
-    if (ms == 0xFFFFFFFF) pthread_cond_wait(&v->cv, &v->m);
+    if (clock_timed && rt_clock_virtual_us() >= wake) { ok = 0; break; }
+    if (virt && (ms == 0xFFFFFFFF || clock_timed)) rt_clock_wait(&w, &v->m, &v->cv, v, wake);
+    else if (ms == 0xFFFFFFFF) pthread_cond_wait(&v->cv, &v->m);
     else if (pthread_cond_timedwait(&v->cv, &v->m, &until)) { ok = v->seq != seq; break; }
   }
+  rt_clock_wait_end(&w);
   pthread_mutex_unlock(&v->m);
   acquire(lock, mode);
   if (!ok) SET_LAST_ERROR(1460); // ERROR_TIMEOUT
@@ -633,8 +762,8 @@ static int cond_wait(Cpu *c, u64 at, u32 ms, void (*release)(u64, int), void (*a
 }
 static void srw_release(u64 l, int shared) { srw_unlock(l, !shared); }
 static void srw_acquire(u64 l, int shared) { srw_lock(l, !shared); }
-static void cs_release(u64 l, int x) { (void)x; pthread_mutex_unlock(cs_mutex(l)); }
-static void cs_acquire(u64 l, int x) { (void)x; pthread_mutex_lock(cs_mutex(l)); }
+static void cs_release(u64 l, int x) { (void)x; cs_unlock(cs_mutex(l)); }
+static void cs_acquire(u64 l, int x) { (void)x; cs_lock(cs_mutex(l)); }
 IMP(kernel32, SleepConditionVariableSRW) { RET(cond_wait(c, ARG(0), (u32)ARG(2), srw_release, srw_acquire, ARG(1), (int)(ARG(3) & 1))); }
 IMP(kernel32, SleepConditionVariableCS) { RET(cond_wait(c, ARG(0), (u32)ARG(2), cs_release, cs_acquire, ARG(1), 0)); }
 
@@ -690,15 +819,20 @@ IMP(kernel32, WaitOnAddress) { // (address, compare, size, ms): returns when *ad
   struct timespec until; if (ms != 0xFFFFFFFF) { clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += ms / 1000; until.tv_nsec += (long)(ms % 1000) * 1000000; if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; } }
   pthread_mutex_lock(&addr_lock);
   u64 seq = addr_seq; int ok = 1;
+  int virt = rt_clock_virtual(), clock_timed = ms && ms != 0xFFFFFFFF && rt_clock_threads(); ClockWait w = {0};   // as cond_wait
+  u64 wake = clock_timed ? rt_clock_virtual_us() + 1000ull * ms : CLOCK_NEVER;
   while (same(a, cmp, size) && seq == addr_seq) {
-    if (ms == 0xFFFFFFFF) pthread_cond_wait(&addr_cond, &addr_lock);
+    if (clock_timed && rt_clock_virtual_us() >= wake) { ok = 0; break; }
+    if (virt && (ms == 0xFFFFFFFF || clock_timed)) rt_clock_wait(&w, &addr_lock, &addr_cond, &addr_cond, wake);
+    else if (ms == 0xFFFFFFFF) pthread_cond_wait(&addr_cond, &addr_lock);
     else if (pthread_cond_timedwait(&addr_cond, &addr_lock, &until)) { ok = !same(a, cmp, size) || seq != addr_seq; break; }
   }
+  rt_clock_wait_end(&w);
   pthread_mutex_unlock(&addr_lock);
   if (!ok) SET_LAST_ERROR(1460);
   RET(ok);
 }
-static void addr_wake(void) { pthread_mutex_lock(&addr_lock); addr_seq++; pthread_cond_broadcast(&addr_cond); pthread_mutex_unlock(&addr_lock); }
+static void addr_wake(void) { pthread_mutex_lock(&addr_lock); addr_seq++; if (rt_clock_virtual()) rt_clock_release(&addr_cond); pthread_cond_broadcast(&addr_cond); pthread_mutex_unlock(&addr_lock); }
 IMP(kernel32, WakeByAddressSingle) { addr_wake(); }
 IMP(kernel32, WakeByAddressAll) { addr_wake(); }
 
@@ -723,7 +857,7 @@ IMP(kernel32, RtlPcToFileHeader) { // (pc, &base): the image holding pc
 #define STARTUPINFO_SIZE (GUEST_BITS == 32 ? 68 : 104)
 IMP(kernel32, GetStartupInfoW) { u64 p = ARG(0); memset((void *)GP(p), 0, STARTUPINFO_SIZE); M32(p) = STARTUPINFO_SIZE; }
 IMP(kernel32, GetStartupInfoA) { u64 p = ARG(0); memset((void *)GP(p), 0, STARTUPINFO_SIZE); M32(p) = STARTUPINFO_SIZE; }
-IMP(kernel32, SetCurrentDirectoryA) { RET(1); } // the title's folder stays the current one (as SetCurrentDirectoryW)
+IMP(kernel32, SetCurrentDirectoryA) { RET(1); } // the app's folder stays the current one (as SetCurrentDirectoryW)
 IMP(kernel32, RoInitialize) { RET(0); }
 IMP(kernel32, RoUninitialize) {}
 
@@ -737,7 +871,7 @@ static void tp_main(Cpu *c, void *arg) {
   TpRun *r = arg; static u8 instance[64]; // PTP_CALLBACK_INSTANCE: an opaque pointer the callback may hand back to us
   if (r->simple) rt_guest_call(c, r->cb, (uptr)instance, r->ctx, 0, 0);      // (instance, context)
   else rt_guest_call(c, r->cb, (uptr)instance, r->ctx, (uptr)r->w, 0);      // (instance, context, work)
-  if (r->w) { pthread_mutex_lock(&r->w->m); r->w->pending--; pthread_cond_broadcast(&r->w->cv); pthread_mutex_unlock(&r->w->m); }
+  if (r->w) { pthread_mutex_lock(&r->w->m); r->w->pending--; if (rt_clock_virtual()) rt_clock_release(r->w); pthread_cond_broadcast(&r->w->cv); pthread_mutex_unlock(&r->w->m); }
   free(r);
 }
 IMP(kernel32, CreateThreadpoolWork) { // (callback, context, environment)
@@ -751,7 +885,9 @@ IMP(kernel32, SubmitThreadpoolWork) {
 }
 IMP(kernel32, WaitForThreadpoolWorkCallbacks) { // (work, cancel pending): ours have all started
   TpWork *w = tp_work(ARG(0)); if (!w) return;
-  pthread_mutex_lock(&w->m); while (w->pending) pthread_cond_wait(&w->cv, &w->m); pthread_mutex_unlock(&w->m);
+  ClockWait cw = {0};
+  pthread_mutex_lock(&w->m); while (w->pending) { if (rt_clock_virtual()) rt_clock_wait(&cw, &w->m, &w->cv, w, CLOCK_NEVER); else pthread_cond_wait(&w->cv, &w->m); }
+  rt_clock_wait_end(&cw); pthread_mutex_unlock(&w->m);
 }
 IMP(kernel32, CloseThreadpoolWork) {} // kept: a callback still running may name it
 IMP(kernel32, TrySubmitThreadpoolCallback) { TpRun *r = calloc(1, sizeof *r); r->cb = ARG(0); r->ctx = ARG(1); r->simple = 1; rt_spawn_native(tp_main, r); RET(1); }

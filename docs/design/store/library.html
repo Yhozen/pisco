@@ -1,0 +1,89 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<html lang="en" data-place="machine">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Library · PISCO on this computer</title>
+<link rel="stylesheet" href="store.css">
+<style>
+  .lib-head { display: flex; justify-content: space-between; align-items: end; gap: var(--s-4); flex-wrap: wrap; padding: var(--s-6) 0 var(--s-5); }
+  .lib-drop { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-3) var(--s-4); border: 1.5px dashed var(--rule-strong); border-radius: var(--radius-md); font-size: var(--text-sm); color: var(--muted); margin-bottom: var(--s-5); transition: border-color var(--t-fast) ease, background-color var(--t-fast) ease; }
+  .lib-drop[data-drag-over] { border-color: var(--power); background: color-mix(in oklab, var(--power) 5%, transparent); color: var(--ink); }
+  .lib-drop svg { width: 1.25rem; height: 1.25rem; }
+  .lib-group { margin: var(--s-6) 0 var(--s-3); display: flex; gap: var(--s-3); align-items: baseline; }
+  .lib-group:first-of-type { margin-top: 0; }
+  .storage { display: grid; gap: var(--s-2); font-size: var(--text-sm); padding: var(--s-4); border-radius: var(--radius-md); background: var(--surface); border: 1px solid var(--rule); }
+  .storage__bar { display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: var(--surface-2); }
+  .storage__bar i { display: block; }
+  .storage dl { display: grid; grid-template-columns: auto 1fr auto; gap: .3rem .6rem; align-items: center; font-size: var(--text-xs); }
+  .storage dt { width: .6rem; height: .6rem; border-radius: 2px; }
+  .storage dd { margin: 0; } .storage dd.num { text-align: right; color: var(--muted); }
+  .ready { display: grid; grid-template-columns: minmax(0, 1fr) 18rem; gap: var(--s-5); align-items: center; margin-bottom: var(--s-6); }
+  @media (max-width: 60rem) { .ready { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main class="page">
+  <header class="lib-head">
+    <div class="stack" style="gap:var(--s-2)"><h1 class="t-title">Your library</h1><p class="t-small muted" id="summary"></p></div>
+    <div class="row"><a class="button" href="apps.html?place=machine">Find more apps</a></div>
+  </header>
+  <div id="ready"></div>
+  <div class="library">
+    <nav class="library__side" aria-label="Library">
+      <a href="#apps" aria-current="page">Apps <span class="num muted" id="n-apps"></span></a>
+      <a href="#building">Building <span class="num muted">1</span></a>
+      <a href="#saves">Saves <span class="num muted">3</span></a>
+      <span class="t-label">On this computer</span>
+      <div class="storage" id="storage"></div>
+    </nav>
+    <div>
+      <label class="lib-drop" id="drop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+        <span>Drop an installer here to build it, or <u>choose one</u>. It is checked first; nothing starts without you.</span><input type="file" hidden></label>
+      <h2 class="lib-group" id="building"><span class="t-heading">Building</span></h2>
+      <div class="lib-list" id="b-list"></div>
+      <h2 class="lib-group" id="apps"><span class="t-heading">Games</span></h2>
+      <div class="lib-list" id="games"></div>
+      <h2 class="lib-group"><span class="t-heading">Programs</span><span class="t-small muted">they print; they run here or in a terminal</span></h2>
+      <div class="lib-list" id="programs"></div>
+    </div>
+  </div>
+</main>
+<script type="module">
+  import { wire, poster, stage, player, systemDot, levelMeter, byName, esc, ICON, $, $$, q } from './store.js';
+  wire('library.html');
+  // what pisco list said on this machine (2026-12-04), after the installs this design was measured with
+  const INSTALLED = [['narbacular-drop', '51.6 MB', 'built here, 7 min 10 s', 'Its settings'], ['doom', '31.3 MB', 'from the catalogue', '2 saved games'],
+    ['fastfetch', '8.6 MB', 'from the catalogue'], ['neofetch', '14.9 MB', 'from the catalogue'], ['cowsay', '87.0 MB', 'from the catalogue'], ['hello32', '2.6 MB', 'from the catalogue']];
+  const row = ([n, size, how, saves]) => { const a = byName(n);
+    return `<div class="lib-item">${poster(a)}<div><div class="lib-item__name">${esc(a.title)}</div><div class="lib-item__meta">${systemDot(a.system)}<span class="num">${size}</span><span>${how}</span>${saves ? `<span>${saves}</span>` : ''}</div></div>
+      <div class="row"><a class="button button--primary" href="library.html?place=machine&playing=${n}">${a.type === 'game' ? 'Play' : 'Run'}</a><button class="button button--quiet button--icon" type="button" aria-label="More for ${esc(a.title)}: show its files, remove it"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button></div></div>`; };
+  $('#games').innerHTML = INSTALLED.filter(([n]) => byName(n).type === 'game').map(row).join('');
+  $('#programs').innerHTML = INSTALLED.filter(([n]) => byName(n).type !== 'game').map(row).join('');
+  $('#n-apps').textContent = INSTALLED.length;
+  $('#summary').textContent = `${INSTALLED.length} apps, 196 MB. Served by PISCO from this computer: they run without the internet.`;
+  const tag = byName('tag');
+  $('#b-list').innerHTML = `<div class="lib-item">${poster(tag)}<div><div class="lib-item__name">${esc(tag.title)}</div>
+      <div class="progress" data-progressing role="progressbar" aria-label="Building Tag" style="margin-top:.4rem;max-width:26rem"><div class="progress__head"><span class="t-small">Compiling it for your browser · 9 of 16</span><span class="t-small muted">about 3 min left</span></div><div class="progress__track"><div class="progress__indicator" style="width:61%"></div></div></div></div>
+      <div class="row"><a class="button" href="build.html?app=tag&place=machine&at=240">Watch</a></div></div>`;
+  // the store on disk (du of ~/.pisco on the machine above)
+  const parts = [['Apps', 182, 'var(--power)'], ['The compiler', 633, 'var(--kind-free)'], ['Its cache', 224, 'var(--kind-yours)'], ['Your installers', 82, 'var(--level-plays)']];
+  const sum = parts.reduce((n, p) => n + p[1], 0);
+  $('#storage').innerHTML = `<b>${(sum / 1000).toFixed(1)} GB</b><div class="storage__bar">${parts.map(([, v, c]) => `<i style="width:${v / sum * 100}%;background:${c}"></i>`).join('')}</div>
+    <dl>${parts.map(([l, v, c]) => `<dt style="background:${c}"></dt><dd>${l}</dd><dd class="num">${v} MB</dd>`).join('')}</dl>
+    <button class="button" type="button" style="width:100%">Clear the cache</button>`;
+  const playing = q.get('playing');
+  if (playing) {
+    const a = byName(playing);
+    $('#ready').innerHTML = `<div class="ready"><div>${stage(a)}</div><div class="stack"><span class="t-label">Ready</span><h2 class="t-title t-app">${esc(a.title)}</h2>
+      <p class="t-small">${a.kind === 'here' ? 'From the catalogue.' : 'Built on this computer from ' + (a.kind === 'free' ? `${esc(a.publisher)}’s installer.` : 'your copy.')} It plays here, served by PISCO from this computer.</p>${levelMeter(a.level, true)}</div></div>`;
+    player($('#ready .stage'), a);
+  }
+  const drop = $('#drop');
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.dataset.dragOver = ''; });
+  drop.addEventListener('dragleave', () => delete drop.dataset.dragOver);
+  drop.addEventListener('drop', (e) => { e.preventDefault(); location.href = 'check.html?place=machine'; });
+</script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+{
+  "name": "pisco-cloud",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "pnpm typecheck && pnpm lint && pnpm format:check",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p apps/site/tsconfig.json && tsc --noEmit -p apps/store/tsconfig.json",
+    "lint": "vp lint",
+    "format": "vp fmt",
+    "format:check": "vp fmt --check",
+    "test": "vp test run",
+    "put": "node apps/site/scripts/put.ts",
+    "smoke:seed": "node apps/site/scripts/smoke-seed.ts",
+    "smoke": "vp test run --config vitest.smoke.config.ts",
+    "test:rules": "node --test \"tools/oxlint/anti-slop/**/*.test.ts\"",
+    "infra:plan": "pnpm --filter @pisco-cloud/infra run plan",
+    "infra:deploy": "pnpm --filter @pisco-cloud/infra run deploy",
+    "dev": "node apps/site/scripts/dev.ts"
+  },
+  "devDependencies": {
+    "@cloudflare/oxlint-config": "0.2.0",
+    "@effect/tsgo": "0.74.3",
+    "@effect/vitest": "4.2.0",
+    "@oxlint/plugins": "1.96.0",
+    "@types/node": "24.19.2",
+    "effect": "4.2.0",
+    "lefthook": "2.2.4",
+    "oxlint": "1.96.0",
+    "rolldown": "1.3.4",
+    "typescript": "7.0.2",
+    "vite-plus": "1.9.0",
+    "vitest": "5.1.2"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@12.26.0"
+}

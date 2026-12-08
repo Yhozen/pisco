@@ -5,13 +5,13 @@
 // clock (microseconds since it started, low / high word) at frame 0 of the ring: a recording made in the browser
 // places the sound by it (web/browser/main.js).
 // With the host's clock a thread mixes on wall-clock time a little ahead of now, so sound advances in real time
-// even with no listener. With a virtual clock the title's thread mixes, each time the clock moves, exactly up to
+// even with no listener. With a virtual clock the app's thread mixes, each time the clock moves, exactly up to
 // the clock: a run gives the same sound every time, however fast the host is. Under SW_AUDIO_WAV the host writes
 // those frames to a file too (Node: a 32-bit float WAV).
 #include <time.h>
 #include "mixer.h"
 
-HOST("audio_open") void host_audio_open(u32 ring);
+HOST("audio_open") void host_audio_open(uptr ring);
 HOST("audio_dump") void host_audio_dump(const float *frames, u32 n);
 u64 rt_spawn_native(void (*fn)(Cpu *, void *), void *arg);
 u64 rt_clock_virtual_us(void);   // clock.c
@@ -77,6 +77,6 @@ void mixer_start(void) {
     ring[5] = 1; ring[6] = (u32)virtual_start_us; ring[7] = (u32)(virtual_start_us >> 32);
     const char *w = getenv("SW_AUDIO_WAV"); dump = w && *w;
   }
-  host_audio_open((u32)(uptr)ring);
+  host_audio_open((uptr)ring);
   if (!virtual_mix) rt_spawn_native(mixer_main, 0);
 }

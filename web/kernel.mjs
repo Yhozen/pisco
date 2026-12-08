@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The processes of a Linux title (rt/linux-x64/process.c), as both hosts keep them (web/run-node.mjs, and the page's
+// The processes of a Linux app (rt/linux-x64/process.c), as both hosts keep them (web/run-node.mjs, and the page's
 // workers: web/browser/worker.js). A process is an instance of its program's module with memory of its own, in a
 // worker of its own; what joins them is here, in one SharedArrayBuffer every worker sees: the process table (who is
 // running, who has ended and with what code) and the pipes (a ring of bytes each, and how many ends of each kind
@@ -23,8 +23,11 @@ export function createKernel() {
 
 // The host functions of one process (the `host` import module's proc_* and pipe_*). `memory()` is its memory
 // (its buffer may grow); `ask(message)` posts to the supervisor; `program(path)` says where a program's module is (or
-// null: none); `end(code)` ends this worker.
-export function processImports(sab, { pid, memory, ask, module, program, end }) {
+// null: none); `end(code)` ends this worker. A supervisor that makes a process's memory itself, while the process
+// waits (the page: it keeps ended processes' memories for the next ones), gives `fork(child)` and `exec(what)`
+// instead of the { fork } and { exec } messages: each says whether the memory could be made (fork: the copy is made;
+// exec: the supervisor starts the program, and `exec` does not return)
+export function processImports(sab, { pid, memory, ask, module, program, end, fork = null, exec = null }) {
   const k = new Int32Array(sab, 0, WORDS), ring = (id) => new Uint8Array(sab, 4 * WORDS + id * RING, RING);
   const lock = () => { while (Atomics.compareExchange(k, 1, 0, 1) !== 0) Atomics.wait(k, 1, 1, 1); };
   const unlock = () => { Atomics.store(k, 1, 0); Atomics.notify(k, 1, 1); };
@@ -38,6 +41,7 @@ export function processImports(sab, { pid, memory, ask, module, program, end }) 
       lock(); const child = k[0]++; unlock();
       if (child >= PROCS) return -11;     // EAGAIN
       k[proc(child)] = 1; k[proc(child) + 1] = pid; k[proc(child) + 2] = 0;
+      if (fork) { if (fork(child)) return child; k[proc(child)] = 0; return -12; }   // ENOMEM
       // the child's memory: this process's, as it is now (the parent waits in fork until this returns)
       const now = memory(), pages = now.buffer.byteLength / 65536;
       const copy = new WebAssembly.Memory({ initial: pages, maximum: 65536, shared: true });
@@ -52,6 +56,7 @@ export function processImports(sab, { pid, memory, ask, module, program, end }) 
       const settings = Object.fromEntries(list(env, elen).map((s) => [s.slice(0, s.indexOf('=')), s.slice(s.indexOf('=') + 1)]));
       const where = program(text(path, plen));
       if (!where) return -8;             // ENOEXEC: an ELF there, but no module was made of it
+      if (exec) return exec({ pid, program: where, args: list(args, alen), settings }) ? 0 : -12;   // ENOMEM
       ask({ exec: { pid, program: where, args: list(args, alen), settings } });
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);   // (the supervisor ends this worker)
       return 0;

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "test"
+title = "hello"
+subtitle = "Linux"
+maker = "PISCO"
+blurb = "A Linux program that says hello, and what its C library sees."
+about = """
+A test program of ours, in C: it prints its arguments and what its C library says of the machine.
+"""
+devices = []
+saves = "It saves nothing."

@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Medal of Honor: Allied Assault"
+subtitle = "single-player demo"
+year = 2002
+maker = "2015, Inc."
+publisher = "Electronic Arts"
+blurb = "The demo of a 2002 war shooter: its menus, a briefing and one level."
+about = """
+The single-player demo of a first-person shooter of 2002, on an engine derived from Quake III's.
+
+We may not give it to you. If you have the demo's download, PISCO checks it on your computer and builds it there.
+The file never leaves your computer.
+"""
+devices = ["keyboard", "mouse"]
+controls = [
+  ["Click", "take the mouse"],
+  ["W A S D", "move"],
+  ["Mouse", "look and fire"],
+  ["Space", "jump"],
+  ["C", "crouch"],
+  ["E", "use"],
+  ["R", "reload"],
+  ["Tab", "the objectives"],
+  ["Esc", "the menu"],
+]
+saves = "Its settings and saves are kept in this browser; with pisco, on your computer."
+
+[get.installer]
+how = "Your copy of the demo's download, mohaaspdemo.zip (183.8 MB), as game sites have kept it since 2002. If it came in parts, join them first."

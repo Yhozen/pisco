@@ -1,7 +1,8 @@
-# Title images
+# Images: the guide to `pisco`
 
-A Windows PC title is built from a **recipe** into a **title image**: a folder in the OCI image layout holding the
-title's files, the runtime's files, the compiled module and a config. `pisco` (`crates/pisco`) builds, runs and inspects
+An app is built from a **recipe** into an **image**: a folder in the OCI image layout holding the app's files, the
+runtime's files, the compiled module and a config. What a recipe, a base and an image mean, for any builder or host,
+is the specification ([spec/](spec/README.md)); this page is how `pisco` does it. `pisco` (`crates/pisco`) builds, runs and inspects
 images; the hosts read them through one module, [`web/image.mjs`](../web/image.mjs).
 
 ```sh
@@ -9,184 +10,445 @@ cargo build --release -p pisco -p pisco-lifter
 target/release/pisco build recipes/narbacular-drop --source ~/Downloads/narbacular_drop_setup.exe   # -> out/images/narbacular-drop
 target/release/pisco run out/images/narbacular-drop --session recipes/narbacular-drop/sessions/menu-to-level.json   # Node
 target/release/pisco run out/images/narbacular-drop --chrome                                                    # headless Chrome
+target/release/pisco open out/images/narbacular-drop                                                            # in your browser: seen and played
 target/release/pisco inspect out/images/narbacular-drop [--files]
-target/release/pisco census out/images/narbacular-drop      # or a title's .exe: what the base and its libraries answer for
+target/release/pisco census out/images/narbacular-drop      # or an app's .exe: what the base and its libraries answer for
+target/release/pisco install hello32 && target/release/pisco run hello32   # by name, from the store (below)
 ```
 
 The model is OCI's, with three differences:
 
 1. **No `RUN`.** We cannot run an installer inside our own runtime. A recipe's steps run on the builder's machine,
    with a fixed vocabulary: extract the installer, place its files, set registry values.
-2. **Code is layered at build time.** A title is one statically linked wasm module. A base's "libraries" are sets of
+2. **Code is layered at build time.** An app is one statically linked wasm module. A base's "libraries" are sets of
    runtime sources (with cached objects); the image carries only the linked module.
-3. **Game layers are never published.** The base and library layers and the recipe can be shared; the game layer
+3. **App layers are never published.** The base and library layers and the recipe can be shared; the app layer
    and the module are built locally from the user's own installer, checked by its sha256. They are marked
    `org.pisco.local-only` in the manifest. Nothing of them is ever committed (`out/` is ignored).
 
 ## The format
 
-An image is a directory in the [OCI image layout](https://github.com/opencontainers/image-spec/blob/main/image-layout.md):
+The image's layout, media types, layer roles (`base`, `library`, `app`, `shaders`, `module`, `program`), its file
+semantics, the tree digest and every field of the config are the specification's: [spec/image.md](spec/image.md),
+with the config's JSON Schema in [spec/config.schema.json](spec/config.schema.json) (`tools/check-config.mjs <image>`
+checks one). What is `pisco`'s own:
 
-```
-oci-layout                {"imageLayoutVersion":"1.0.0"}
-index.json                an image index with one manifest, its org.opencontainers.image.ref.name = the title's name
-blobs/sha256/<digest>     the manifest, the config, the layers and the module, each named by its sha256
-```
-
-The manifest is an ordinary `application/vnd.oci.image.manifest.v1+json` with an `artifactType`, a config and
-layers of our own media types:
-
-| Media type | What it is |
-|---|---|
-| `application/vnd.pisco.title.v1` | the manifest's `artifactType`: a PISCO title |
-| `application/vnd.pisco.title.config.v1+json` | the config (below) |
-| `application/vnd.pisco.layer.v1.tar` | a file layer: an uncompressed tar of files on the title's C: drive (paths relative to `C:\`) |
-| `application/vnd.pisco.module.v1.wasm` | the title's module: lifted code, runtime and import tables, linked (`title.wasm`) |
-
-The file layers come in this order, each with the annotation `org.pisco.layer.role`:
-
-| Role | Content | Shared |
-|---|---|---|
-| `base` | the base's C: drive: `C:\WINDOWS` (`win.ini`, `system.ini`, `Temp`, the fonts gdi32 draws with), the user's folders, and a placeholder in `C:\WINDOWS\system32` for every DLL the base's runtime answers for | by every title FROM the base |
-| `library` | one per library the recipe names: a placeholder for each DLL it answers for | by every title that names it |
-| `game` | the files the installer installs, where it installs them | never (local only) |
-
-then the module, also local only. A later layer's file replaces an earlier one's, and an entry `.wh.<name>`
-removes `<name>` from the layers below (OCI's whiteouts; no layer we build uses them yet).
-
-Layers are uncompressed so a host reads a file at its offset in the blob. They are deterministic: entries sorted,
-directories before what they hold, every mtime, uid and gid 0, mode 0755 for directories and 0644 for files, a pax
-`path` record for a name ustar cannot hold. All JSON documents are written with sorted keys and no white space,
-and nothing in them depends on the time or the machine, so the same inputs give the same digests.
-
-### The config
-
-```json
-{
-  "architecture": "386", "os": "windows", "base": "base/windows-x86:1", "title": "narbacular-drop",
-  "run": { "exe": "C:\\Program Files\\Narbacular Drop\\Narbacular Drop.exe", "display": "640x480", "args": [] },
-  "guest": { "bits": 32, "image": ["0x400000", "0x57c000"] },
-  "cpu": { "features": ["fpu", "tsc", "cx8"] },
-  "dll": { "fmod.dll": "builtin" },
-  "libraries": ["d3d9", "dinput8", "fmod3"],
-  "registry": [{ "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Direct3D", "name": "DisableMMX", "type": "dword", "value": 1 }, ...],
-  "imports": ["advapi32.dll!RegCloseKey", ...],
-  "source": { "sha256": "0966948f...", "extract": "innosetup" },
-  "build": { "lift": "<lift key>", "lifter": "<hash of the lifter's sources>", "clang": "...", "opt": "-O1", "runtime_opt": "-O2" }
-}
-```
-
-A Linux title's config says `"os": "linux"`, and when its files hold more than one program (an ELF each:
-`recipes/neofetch`) it has `"programs": { "/bin/bash": "sha256:...", "/bin/busybox": "sha256:..." }`: each program
-is lifted into a module of its own, a layer of the manifest after the first module (role `program`), and `execve`
-starts the one its path names ([neofetch.md](neofetch.md)). Its `run.exe` may be a script: the first process starts
-in the first module and runs it through its `#!`. A recipe whose folder is the title's root says `app = "/"`. Arguments given when an image is run (`pisco run <image> -- ...`, the
-page's `&args=`) replace the config's `run.args`, as a container's command replaces its image's.
-
-The CPU features are built into the module (`rt_cpu_features`, by `tools/recipe-gen.py`); the registry is not:
-the host hands the config's values to the runtime at start (`SW_REGISTRY`, one value a line:
-`<key>\t<name>\tdword|sz\t<value>`), and `rt/windows-x86/advapi32.c` reads them. So a registry change leaves the module
-as it was. `imports` is the title's import table, for `pisco census`.
+- **One module per program.** The lifted code, the runtime and the import tables are linked into one module
+  (`app.wasm`); a Linux app's other programs are a module each (role `program`, named in the config's `programs`),
+  a machine's are in the kernel's module or in side modules (`side`).
+- **The CPU features are built into the module** (`rt_cpu_features`, by `tools/recipe-gen.py`); **the registry is
+  not**: the host hands the config's values to the runtime at start (`SW_REGISTRY`, one value a line:
+  `<key>\t<name>\tdword|sz\t<value>`), and `rt/windows/registry.c` reads them. So a registry change leaves
+  the module as it was.
+- **`build`** in the config: the lift key, a hash of the lifter's sources, clang's version and levels, and the
+  versions of the extractors a recipe's steps ran (`tools`).
+- **The lock**: `pisco build --lock` writes `recipe.lock` (the tree digest of the app's files) for a recipe whose
+  inputs are all pinned; a build that finds one stops when its files differ.
 
 ### How hosts read an image
 
-[`web/image.mjs`](../web/image.mjs) parses the documents and the tars and stacks the file layers into a drive.
+[`web/image.mjs`](../web/image.mjs) parses the documents and the tars and stacks the file layers into a drive. A
+file keeps its layer's mtime (a zip's files have theirs, every other file 0); the hosts answer the runtime's
+`host_mtime` with it, and `rt/vfs.c` gives it to GetFileAttributesExW, FindFirstFile, GetFileInformationByHandle and
+`_stat64` (a file with none gets the fixed time it always had).
 `web/run-node.mjs <image>` reads the blobs from the folder (checking every digest); in the browser the page
 (`web/browser/main.js`, `?image=<url>`) fetches and checks the documents and the module, and the workers read the
 drive from `tools/serve.mjs`, which serves an image's drive below `<image>/c/`. The runtime's file system
 (`rt/vfs.c`) sees the drive under its writable overlay: the title's folder as before (`C:\title`, relative paths),
-and the rest of `C:\` (`C:\WINDOWS\win.ini`). What the title writes stays where M5 put it, outside the image:
-`SW_SAVES` in Node, OPFS in the browser (keyed by the image's title, so saves survive a rebuild).
+and the rest of `C:\` (`C:\WINDOWS\win.ini`). What the app writes stays where M5 put it, outside the image:
+`SW_SAVES` in Node, OPFS in the browser (keyed by the image's app, so saves survive a rebuild).
 
-The old invocation keeps working: `node web/run-node.mjs title.wasm <the title's .exe>`.
+For a web server, an image is exported to plain files (`node tools/web-export.mjs <out> <image>...`,
+[spec/image.md](spec/image.md#an-image-over-http)): its documents and modules below `images/<app>/<version>/`, its
+drive as `drive.json`, each of its files once below `files/sha256/`, and the page below `play/<version>/`, which runs
+`?app=<app>`. Any server that sends the isolation headers serves that tree; `tools/serve.mjs <port> <out>` does, and
+compresses (Doom's click: 31.3 MB of files, 9.9 MB sent). The workers then answer the drive from `drive.json` and
+read a file by its hash, checking it; `tests/run.sh web` runs the pulled images both ways.
+
+The old invocation keeps working: `node web/run-node.mjs app.wasm <the app's .exe>`.
 
 ## Recipes
 
-`recipes/<title>/title.toml`:
+A recipe is `recipes/<app>/recipe.toml`, schema 1: [spec/recipe.md](spec/recipe.md) has every key. In short:
 
 ```toml
+schema = 1
 name = "narbacular-drop"
 from = "base/windows-x86:1"                 # bases/windows-x86/1/base.toml
-libraries = ["d3d9", "dinput8", "fmod3"]  # the base's libraries this title links; checked against its imports
+libraries = ["d3d9", "dinput8", "fmod3"]    # the base's libraries the app links; checked against its imports
 
-[source]
-file = "narbacular_drop_setup.exe"        # looked for beside the recipe unless `pisco build --source` names it
-sha256 = "0966948f..."                    # checked before anything else; without it the build says so and goes on
-extract = "innosetup"                     # innoextract (tools/setup-toolchain.sh innoextract); or "file": the source is the exe;
-                                          # or "folder": the source is a folder (a title the user built), copied to {app};
-                                          # or "zip": the archive's files (stored or deflated) to {app} (recipes/desire)
-# root = "Game-v1"                        # zip: only the files under this folder of the archive, without it
-# app = 'C:\Program Files\Narbacular Drop'  where {app} goes (default: the exe's folder)
-# map = { commonappdata = 'C:\Documents and Settings\All Users\Application Data' }  the installer's other folders
+[[input]]                                   # what the user supplies, known by its sha256
+id = "installer"
+file = "narbacular_drop_setup.exe"          # looked for beside the recipe unless `pisco build --input installer=<path>`
+sha256 = "0966948f..."                      # (or built_by = "<script>": made here; or unpinned = "why")
 
-[[source.cab]]                            # files the installer carries in a cabinet (cabextract on the builder's
-cab = 'C:\Program Files\Tag\DirectX\AUG2007_d3dx9_35_x86.cab'   # machine: tools/setup-toolchain.sh cabextract,
-files = ["d3dx9_35.dll"]                  # or CABEXTRACT=<path>), taken out into a folder of C: (recipes/tag)
-to = 'C:\WINDOWS\system32'
-
-[[source.add]]                            # files of the user's the title needs and its download leaves to the system
-from = "REDIST"                           # their folder: `pisco build --with REDIST=<folder>`, or $REDIST
-files = ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"]   # found without regard to case
-to = 'C:\Games\Desire'                    # in {app} or under it: DLLs there are lifted with the title (recipes/desire)
+[[extract]]                                 # in order: innosetup, zip, wise, file or folder first; then
+kind = "innosetup"                          # installshield (after wise), cab and copy
+input = "installer"
 
 [run]
-exe = 'C:\Program Files\Narbacular Drop\Narbacular Drop.exe'   # a Linux title: a path from the root, "/usr/bin/fastfetch"
+exe = 'C:\Program Files\Narbacular Drop\Narbacular Drop.exe'
 display = "640x480"
-# args = ["-windowed"]
 
 [cpu]
-features = ["fpu", "tsc", "cx8"]          # the virtual CPU (cpuid, IsProcessorFeaturePresent); default: the base's
-
+features = ["fpu", "tsc", "cx8"]            # the virtual CPU; default: the base's
 [dll]
-"fmod.dll" = "builtin"                    # a shipped DLL that is not lifted: the runtime (a library) answers for it
-
-[registry]                                # REG_DWORD from numbers, REG_SZ from strings; added to the base's, and wins
-'HKLM\Software\Microsoft\Direct3D' = { DisableMMX = 1, DisablePSGP = 1, DisableD3DXPSGP = 1 }
-
-[lifter]
-split = 16                                # the lifted C in that many files (compiled in parallel); default 8
-entries = []                              # extra function entries (hex), as runs report them
-# base = "400000"                         # where the exe goes, if not where it was linked
-
-[build]
-opt = "-O1"                               # clang's level for the lifted C (default -O2; the runtime has the base's)
-
+"fmod.dll" = "builtin"                      # the base answers for this shipped DLL
 [quirks]
-heap_fill = 0xCD                          # what a heap block the title did not ask to be zeroed holds (default: whatever
-                                          # the runtime's allocator left); Narbacular Drop depends on it being non-zero
-
-[shaders]                                 # HLSL the title compiles at run time (D3DCompile), compiled by the build:
-frames = 30                               # the image is run in Node until this many presents (SW_EXIT_FRAMES), with
-# session = "sessions/start.json"         # D3DCompile logging each source (SW_HLSL_CAPTURE=1); tools/hlsl-prep.mjs
-                                          # compiles them (dxc: DXC, or ~/tools/dxc/dxc under Wine) and translates
-                                          # them (dxil2spv, naga): the image's "shaders" layer, in the title's folder
+heap_fill = 0xCD
+[registry]
+'HKLM\Software\Microsoft\Direct3D' = { DisableMMX = 1 }
+[hints.pisco]                               # pisco's own: the lifted C in 16 files, clang's options for it
+split = 16
+opt = "-O1"
 ```
 
-`tools/build-title.sh` reads the same recipe (`RECIPE=...`: `[cpu]`, `[registry]` built into the module, `[dll]`,
-`[quirks]`, and the base and libraries for the runtime's files).
+`pisco build <recipe> --input <id>=<path>` names an input (`--source <path>`: the one the first step reads; `--with
+<ID>=<folder>` as before). `pisco recipe <recipe> --json` prints the recipe as `pisco` reads it: `tools/build-app.sh`
+(`RECIPE=...`) and `tools/recipe-gen.py` take that, so `pisco` is the one reader of recipes.
+
+What the steps do here:
+
+Every step is read inside `pisco` (`crates/pisco/src/installers.rs`), without running the installer and without
+an outside tool, on every machine a release is made for:
+
+- `innosetup`: read with the [inno](https://crates.io/crates/inno) crate, as innoextract 1.9 gives it with
+  `--extract`: each `{constant}` a folder of its name (`{app}` is `app`), every language and component, the
+  installer's temporary files left out, the folders of its `[Dirs]` made. Every folder other than `{app}` must have
+  a place in `map`. Two files for one path with different bytes are refused (innoextract chooses by their versions
+  and times, which `pisco` does not). Tag's and Narbacular Drop's extractions are innoextract's, byte for byte.
+- `zip`: stored or deflated; `wise` and `installshield`: read from their formats.
+- `cab`: read with the [cab](https://crates.io/crates/cab) crate (stored, MSZIP and LZX), as `cabextract -F`
+  gives the named files.
+- `copy`: from a folder input (`--input <id>=<folder>`, or the environment variable `<ID>`), into the app's folder
+  or below it, where the lifter finds the DLLs beside the exe.
+- `[warmup]`: the image is run in Node until `frames` presents (SW_EXIT_FRAMES), D3DCompile logging each source
+  (SW_HLSL_CAPTURE=1); `tools/hlsl-prep.mjs` compiles them (dxc: DXC, or ~/tools/dxc/dxc under Wine) and translates
+  them (dxil2spv, naga): the image's `shaders` layer, in the app's folder.
 
 ## Bases and libraries
 
 `bases/<name>/<version>/base.toml` defines what a recipe's `from` names: one base per runtime, and the only list of
-the runtime's files (`pisco sources <base | recipe>` prints a title's; `tools/build-title.sh` asks it; `tests/run.sh
+the runtime's files (`pisco sources <base | recipe>` prints an app's; `tools/build-app.sh` asks it; `tests/run.sh
 layout` checks that no other list exists and that every file is in a base):
 
-| Base | Runtime | Sources | Titles (recipes) |
+| Base | Runtime | Sources | Apps (recipes) |
 |---|---|---|---|
-| `base/windows-x86:1` | Windows x86 | `rt/*.c`, `rt/windows-x86/*.c` | hello32, Narbacular Drop |
-| `base/windows-x64:1` | Windows x64 | `rt/*.c`, `rt/gdk/*.c`, `rt/windows-x64/*.c` | hello64, SimpleTriangleDesktop, SimplePBR (folders the user built), Desire (a zip) |
+| `base/windows-x86:1` | Windows x86 | `rt/*.c`, `rt/windows/*.c`, `rt/windows-x86/*.c` | hello32, Narbacular Drop |
+| `base/windows-x64:1` | Windows x64 | `rt/*.c`, `rt/windows/*.c`, `rt/gdk/*.c`, `rt/windows-x64/*.c` | hello64, SimpleTriangleDesktop, SimplePBR (folders the user built), Desire (a zip) |
 | `base/xbox-series:1` | Xbox Series | `rt/*.c`, `rt/gdk/*.c`, `rt/xbox-series/*.c` | Doom (`out/doom/game`, built by tests/gfx/doom.sh) |
 
-`base/windows-x86:1` has:
+What a base promises its apps (`platform`, `stability`, `provides`, `[cpu]`, `[registry]`, `[files]`, each
+library's `provides`) is the specification's: [spec/base.md](spec/base.md). `[impl]` is `pisco`'s: the runtime's
+sources (`rt/*.c`, `rt/windows-x86/*.c` less the libraries'), their optimisation level, and each library's sources
+(`[impl.libraries.d3d9] sources = ["rt/windows-x86/d3d9*.c"]`). `pisco base <base>` prints what a base promises;
+`pisco base <base> --check` (in `tests/run.sh layout`) checks each `provides` against the `IMP(dll, ...)` of its
+sources. `pisco build` refuses an app that imports from a library its recipe does not name, and says which ones it
+needs (`pisco census <exe>`); it says so when a base is experimental.
 
-- `[cpu] features`: the default virtual CPU (every feature the lifter supports);
-- `[runtime]`: the core runtime sources (`rt/*.c`, `rt/windows-x86/*.c` less the libraries'),
-  and their optimisation level;
-- `[registry]`: the defaults every title sees (Windows XP SP3's version values, `ProgramFilesDir`);
-- `[files]`: the layer: `files/` (C:\ at its top), empty folders, the fonts, the `system32` placeholders;
-- `[libraries.<name>]`: `d3d9` (`rt/windows-x86/d3d9*.c`), `dinput8`, `fmod3` (`fmod3.c`, `audio_decode.c`). The DLLs a
-  library answers for are the `IMP(dll, ...)` in its sources. `pisco build` refuses a title that imports from a
-  library its recipe does not name, and says which ones a title needs (`pisco census <exe>`).
+## Installing pisco
+
+Without a checkout, `pisco` is one archive per OS and CPU (Linux and macOS, x86-64 and arm64) in this repository's
+GitHub releases, made by `.github/workflows/release.yml` on a tag `v<version>`:
+
+```sh
+curl -fsSL https://github.com/Yhozen/pisco/releases/latest/download/install.sh | sh   # or: sh packaging/install.sh [version]
+export PATH="$HOME/.pisco/bin:$PATH"
+pisco --version
+```
+
+`packaging/install.sh` fetches the archive for this machine and the release's `SHA256SUMS`, refuses the archive if
+its sha256 is not the one listed, unpacks it into `$PISCO_HOME/kit/<version>` and links `$PISCO_HOME/bin/pisco` to
+its program. What the machine needs besides:
+
+| To | Needs |
+|---|---|
+| run an app (`pisco run`) | Node 24 (`--chrome`: Google Chrome too) |
+| see and play one (`pisco open`) | a browser with WebGPU (`pisco` serves the page itself) |
+| build one (`pisco build`, `pisco install` of an app that is built here) | bash and Python 3 (the import table, the recipe's CPU); curl and tar. The compiler is fetched ([below](#the-toolchain)); the installers are read by `pisco` |
+| take a recipe from a git source | git |
+
+The experimental release runs apps with no Node at all ([the Bun host](#the-experimental-bun-host)).
+
+### Without the repository: a user's guide
+
+```sh
+pisco search                         # every app: the catalogue (https://pisco.rccpr.tech/catalogue/; 0.2.x: https://yhozen.github.io/pisco/catalogue/)
+pisco install hello32                # made only from this repository's sources: the official image is pulled
+pisco install narbacular-drop        # given away by its publisher: shown, asked, fetched from DigiPen, checked, built here
+pisco install mohaa --input installer=~/Downloads/mohaaspdemo.zip   # your own file: checked by its sha256, built here
+pisco install daggerfall              # your own file, in your Steam library: found there, built here (pisco steam lists them)
+pisco install @ns/app                # a listed source's (sources.toml), or one you named: pisco source add @ns <git url>
+pisco open narbacular-drop           # in your browser (WebGPU): its picture, its sound, the keyboard and the mouse
+pisco run hello32                    # in Node, in the terminal: what it prints (no screen: a game runs unseen there)
+pisco list; pisco remove hello32
+```
+
+**Run or open.** `pisco run <app>` is the Node host. It has no screen and no keyboard: a program that prints
+(the hellos, fastfetch, cowsay) is all there, and an app that draws (Doom, Narbacular Drop, Tag) runs unseen, its
+frames going to a null GPU. That is what the tests and scripted sessions use, and `pisco run` says so when such an
+app is started from a terminal. `pisco open <app> [--port <n>] [--browser <name> | --no-browser] [-- arguments]` is for a person: it
+serves the player (`web/browser`, [player.md](player.md)) and the app on this machine at
+`http://127.0.0.1:7472/play/<version>/?app=<app>`, as the tree of [an image over HTTP](spec/image.md#an-image-over-http).
+`pisco` serves it itself: Node is not needed to see and play an app. When a `pisco serve` of the same version is
+running it is used instead (for an installed app). Always that port (the page keeps an app's saves by its origin, port included: a port of its
+own each run, as before, lost them), prints the address,
+and opens it in Chrome when Chrome is there, otherwise in the system's default browser (`--browser <name>`
+names another: a program, or on macOS an application; `--browser default` is the system's; `--no-browser` only
+prints). Chrome first, because the page is tested in it and a default browser may have no WebGPU (Safari before
+macOS 26), in which case the page only says so in its log. The page
+draws with WebGPU, plays the app's sound and takes the keyboard and the mouse once clicked. It is tested in Chrome.
+What the app saves there stays in the browser's storage, not in `~/.pisco/saves`. Ctrl-C stops the server.
+
+The catalogue says, for each app, which of the three it is, the sha256 and `where` of each file it needs, how far it
+is checked, and the command. Nothing is built for an app that is pulled. An app that is built here needs the
+toolchain, which `pisco` fetches the first time ([below](#the-toolchain)), and takes minutes the first time
+(Narbacular Drop: about 4 minutes on 4 cores; the cache makes a second install take seconds). Everything `pisco`
+keeps is in `~/.pisco` ([the store](#the-store)): removing that folder removes it all, the user's saves included.
+A new release is installed beside the old one (`kit/<version>`). Apps installed by the old one stay. Installing one
+again takes the new version's image, because an image and its host change together.
+
+**Games you have on Steam.** A recipe whose input a Steam app ships says which (`[input.steam]`,
+[spec/recipe.md](spec/recipe.md#steam)), and `pisco` looks for it in your Steam libraries before it asks you for a
+path: `pisco install daggerfall` finds Steam's `DF/DAGGER` folder by itself. `pisco steam` lists the libraries it
+found, and for each such app whether Steam has it, where, and whether it is the version the recipe was checked with.
+Steam does not install a Windows game on a Mac. There, a game you own can still be downloaded with Steam's console
+(`steam://open/console`, then the `download_depot` line `pisco steam` prints), and `pisco` finds it where the console
+put it. `pisco` only reads Steam's files: it never starts Steam, never reads your login, and fetches nothing from
+Steam. What it finds is checked as any input is, and the game is built on your computer; nothing of it is sent
+anywhere. `PISCO_STEAM` names Steam's folder when it is not in one of Steam's usual places.
+([research/steam.md](research/steam.md) has why it works this way, and what a publisher could add.)
+
+### PISCO on this computer, for a page
+
+`pisco serve` is the same store for a page: an HTTP server on `http://127.0.0.1:7472/`, with an API under `/v1/`
+(the installed apps with the catalogue's fields and their sizes, the space PISCO takes and by what, the catalogue,
+installs by name or by a dropped file, their events as a stream, cancelling one, removing an app). What it answers,
+to whom, and the token a change needs are the specification's: [spec/local.md](spec/local.md). The store's
+library and build pages are written against it (`docs/design/store.md`).
+
+`pisco install --json` and `pisco build --json` print what the server streams: one JSON object a line, for each
+step as a person would name it (getting the compiler, downloading with its bytes, checking, unpacking, reading its
+code, compiling piece n of m, adding the system it expects, putting it together), with the seconds each took
+([spec/local.md](spec/local.md#events)).
+
+```sh
+pisco serve &                                                     # until Ctrl-C
+tok=$(node -pe 'require(process.env.HOME + "/.pisco/serve.json").token')
+curl -sN -H "Authorization: Bearer $tok" http://127.0.0.1:7472/v1/install -d '{"app":"narbacular-drop","fetch":true}'
+```
+
+Stopping an install (`POST /v1/jobs/<id>/cancel`, or Ctrl-C on `pisco install`) is safe: everything a build makes is
+written under a name of its own and renamed into place when whole, so what was finished (a download checked by its
+sha256, the compiler, compiled pieces) is kept and the app stays as it was. What it left half made is removed: by
+the server at once, and after a Ctrl-C by the next `pisco install` or `pisco build` (each of its leftovers names the
+process that made it, and one whose process is no longer running is removed).
+
+### The catalogue
+
+`node tools/catalogue.mjs --out <dir>` writes `index.json` and `index.html` from the official recipes and the listed
+sources (`sources.toml`; `--sources <file>` reads another list). A listed source's recipe that a third party may
+not have is left out, and it says why. For each app: its base, what it needs (`pull`, `publisher`, `yours`, or
+`checkout` for one that is not published), each input's sha256, URLs, size and `where`, its level
+([status.md](status.md#levels)) and the command; what a person reads about it (`recipes/<app>/listing.toml`, beside
+the recipe, which a builder ignores; `listings/<app>.toml` for an app that runs with no recipe yet), and the parts of
+an official image with their licences and sources (`parts.toml`): [spec/catalogue.md](spec/catalogue.md). `.github/workflows/catalogue.yml` writes it into `out/site/catalogue/`
+when the recipes change on `main` and when a release is published, keeps it as the run's artifact `site`, and puts it
+on `https://pisco.rccpr.tech/catalogue/` (`cloud/`: `pnpm put`; the variable `PISCO_CLOUD_DEPLOY` = `false` stops it). The catalogue of `pisco` 0.2.0, on GitHub
+Pages, is left as it was for 0.2.x's kits ([spec/catalogue.md](spec/catalogue.md#where)). Without a checkout,
+`pisco search` reads that `index.json` (`catalogue` in `packaging/registry.toml`; `PISCO_CATALOGUE` says another
+URL or file), and the user's own namespaces from their git repositories. When the catalogue cannot be read, it
+reads the official recipes instead. `tests/store.sh` checks the page and `index.json` against the recipes. When a release's images are published, `tools/publish.sh` also
+measures each one (its first picture or line, its end, what a page fetches) and makes a poster and a short recording of
+it, into `out/site/` ([spec/catalogue.md](spec/catalogue.md#what-a-release-measures)).
+
+### Cutting a release
+
+What the owner does, once the version in `crates/pisco/Cargo.toml` (and `crates/lifter/Cargo.toml`) is the one to
+release, and is on `main`:
+
+1. `git tag v<version> && git push origin v<version>`. `release.yml` builds the four archives and makes a **draft**
+   release with them, `SHA256SUMS` and `install.sh`. It refuses a tag that is not `v` and the crate's version.
+2. Read the draft (`gh release view v<version>`), try `install.sh` from it, then publish it. Publishing starts
+   `publish.yml`, which builds and pushes the official images to ghcr.io, one job per app, and `catalogue.yml`.
+3. The first time only: each image is a package of the owner's on ghcr.io (`ghcr.io/yhozen/pisco/<app>`). Make each
+   package public (its settings on GitHub, "Change visibility"), so that a pull needs no login, and link it to the
+   repository if GitHub did not.
+4. Check from a machine with no checkout: `install.sh`, `pisco install hello32`, `pisco run hello32`,
+   `pisco search`.
+
+Both workflows can be run by hand as dry runs first (Actions, "Run workflow"): release.yml keeps the archives as
+the run's artifacts, and publish.yml pushes to a test registry inside each job.
+
+The experimental release (the Bun host, [below](#the-experimental-bun-host)) is cut the same way, from a commit of
+`main` whose crate version is that of the last stable release (its kits pull that release's images):
+
+1. `git tag v<version>-bun.<n> && git push origin v<version>-bun.<n>` (`v0.2.0-bun.1` first). `release.yml` builds
+   the four hosts on one Linux runner and the four kits with them, tries each on its own machine with no Node
+   (`try-bun`: Linux x86-64 and arm64, macOS arm64, and macOS x86-64 under Rosetta), and makes a **draft
+   prerelease**.
+2. Read it, try it (`curl -fsSL https://github.com/Yhozen/pisco/releases/download/v0.2.0-bun.1/install.sh | sh -s
+   0.2.0-bun.1`), and publish it as a prerelease. A prerelease is never `latest`: the default `install.sh` still
+   takes the stable release, and `publish.yml` and `catalogue.yml` do nothing for it.
+
+### The kit
+
+What `pisco` reads besides its recipe and inputs (the bases, the runtimes' sources, the hosts, the scripts a build
+runs) is a checkout's, or a **kit**'s: the files `packaging/kit.toml` lists, copied from a checkout by
+`pisco kit <folder> [--bin <folder>]`, with `bin/pisco`, `bin/lifter`, `apis/i686` (the 32-bit import libraries'
+functions, so that no llvm-mingw is needed) and `kit.json` (the version, and the lifter's hash, which every lift
+key holds). A release's archive is one kit. `pisco` uses, in order: `SW_ROOT`; the checkout it is in
+(`target/release/pisco`); the kit it is in (`<kit>/bin/pisco`); the checkout of the current folder;
+`$PISCO_HOME/kit/<its version>`. `pisco --version` says which. Outside a checkout there is no `cargo`: the lifter is
+the kit's, its cache is `$PISCO_HOME/cache`, and `pisco build` writes `out/images/<name>` in the current folder. A
+build from a kit makes the image a checkout of the same commit makes, to the byte (`tests/store.sh`).
+
+### The experimental Bun host
+
+**Highly experimental, and not tested.** Bun moves fast, so nothing in `tests/run.sh` or in CI runs an app on this
+host: the release workflow only builds it and packs it. What is said below was measured once, on 2026-12-03, with
+Bun 1.4.5, and is not checked again. If it breaks, `PISCO_HOST=node` or the stable release is the answer.
+
+A kit made with `pisco kit <folder> --host <file>` has `bin/pisco-host`: `web/run-node.mjs` and what it imports,
+compiled by `bun build --compile` into one program (`tools/build-host.sh`). `pisco run` then runs the image with it,
+and the machine needs no Node. Only the experimental release has it (tags `v<version>-bun.<n>`, prereleases); the
+stable release and the default `install.sh` are as before. To install it, and to go back:
+
+```sh
+curl -fsSL https://github.com/Yhozen/pisco/releases/download/v0.2.0-bun.1/install.sh | sh -s 0.2.0-bun.1
+pisco --version        # host /home/<you>/.pisco/kit/0.2.0/bin/pisco-host (experimental: Bun)
+curl -fsSL https://github.com/Yhozen/pisco/releases/latest/download/install.sh | sh   # the stable release again
+```
+
+Both are pisco 0.2.0, so each replaces the other in `$PISCO_HOME/kit/0.2.0`; installed apps and saves stay.
+`PISCO_HOST=node` makes `pisco run` use `node` even when the kit has the host; `PISCO_HOST=<file>` uses that host
+(in a checkout: `tools/build-host.sh out/pisco-host`, then `PISCO_HOST=out/pisco-host pisco run <app>`).
+`pisco --version` says which one runs images.
+
+- **Bun 1.4.5**, pinned in `packaging/toolchain.lock` by URL and sha256 for each machine. The four hosts are
+  cross-compiled on one Linux runner (`tools/setup-toolchain.sh bun-all`, then `tools/build-host.sh <out> <os-cpu>`,
+  under a second each): the Bun that builds is the runner's, the Bun each host is made of is its machine's
+  (`--compile-executable-path`). x86-64 uses Bun's baseline builds (no AVX2). The host reads no `.env` or
+  `bunfig.toml`.
+- **Sizes:** the host is 109 MB on Linux (x86-64 and arm64), 98 MB on macOS x86-64, 89 MB on macOS arm64. It adds
+  40 to 51 MB to a kit's archive (gzip): Linux x86-64's goes from 3.7 MB to 55.0 MB.
+- **What ran (2026-12-03):** every app below printed what it prints in Node, byte for byte, and ended with the same exit code
+  (Linux x86-64, 4 cores, `SW_CLOCK=16667`; the official 0.2.0 images, hello32 built here, Narbacular Drop installed
+  from DigiPen's download; two runs each):
+
+  | App | Node 24.22 | The Bun host |
+  |---|---|---|
+  | hello64 (start-up and end) | 0.23 s | 0.10 s |
+  | hello32, linux-hello | 0.23 s, 0.27 s | 0.10 s, 0.13 s |
+  | fastfetch | 0.30 to 0.39 s | 0.25 to 0.34 s |
+  | neofetch (bash, busybox: processes, pipes) | 11.3 s | 8.6 s |
+  | cowsay (perl) | 2.3 s | 1.9 s |
+  | Doom, `-hashframes -timedemo demo1`, `SW_PACE=off` (7,156 frame hashes) | 25.5 s | 29.3 s |
+  | Narbacular Drop, `--session level1-portals.json` (7 checkpoints, 6,484 frames, the same sound samples) | 9.7 s | 10.6 s |
+  | Stockfish 19, `bench` (`tests/regress.sh sf`: 2,497,913 nodes) | 103k to 112k nodes/s | 102k nodes/s |
+
+  Bun's AVX2 build gave Doom 28.0 s, Narbacular Drop 10.8 s: not worth leaving out machines without AVX2. With
+  Bun standing in for `node` (`BUN_BE_BUN=1`), `tests/run.sh node bench win32 dos atari2600 atari800xl linux
+  microvm` passes as with Node: the threads fixture (shared memory, `Atomics.wait`), fork, execve and pipes, and our
+  own small kernel on the machine. A kit with the host, installed by `install.sh`, ran hello32, hello64, linux-hello
+  and Doom with an empty PATH (no node, no bun); in CI that day, hello64 and linux-hello on all four machines.
+- **What does not:** an app of `base/microvm-x64` (`linux`, `alpine`): Bun 1.4.5's JSPI fails on the machine's task
+  switches (`JSPI stack scan failed: unrecognized type of Wasm frame: RestoreFrameMode`, with Bun 1.4.4 and 1.4.5;
+  only a canary Bun fixes it). `pisco run` says so in one line and how to run it with Node (`PISCO_HOST=node`). Building still needs bash and
+  Python 3, and a `[warmup]` build (Desire's) still runs `tools/hlsl-prep.mjs` with `node` (it needs dxc and a
+  checkout anyway).
+- **The stack:** Bun ignores a worker's `resourceLimits.stackSizeMb`, so `PISCO_STACK_MB` does nothing there.
+  Node's default for pisco is 64 MB (`STACK_MB` in `web/run-node.mjs`, there since the first commit). No app we
+  could run needs it: on Node with `PISCO_STACK_MB=1`, every app in the table above, Stockfish 19's bench
+  (2,497,913 nodes) and the steps above give the same output as at 64 MB. A Bun worker went 179,614 wasm frames
+  deep, Node's 3.4 million at 64 MB. Not checked here, for want of their files: Tag, MOHAA, Desire, XCL's app,
+  Daggerfall and the PS5 demo.
+- **`--chrome`** runs `tools/run-chrome.mjs` through the host (`BUN_BE_BUN=1`: the host is then Bun itself), and
+  `tools/serve.mjs` the same way; with no node on the PATH, hello32 printed what it prints with Node. `pisco open`
+  needs no host: `pisco` serves the page itself.
+- **Licence:** Bun is MIT, but it links JavaScriptCore and WebKit (LGPL-2.0-or-later and BSD), tinycc (LGPL-2.1) and
+  BSD, MIT and Apache libraries statically ([THIRD_PARTY.md](../THIRD_PARTY.md)). A kit with the host carries Bun's
+  notice beside it (`bin/pisco-host.LICENSE.md`, Bun's `LICENSE.md` at its tag, by sha256), and `LICENSES/` has the
+  LGPL-2.1 text. As we read the LGPL (2.1, section 6), shipping a program with it linked in obliges us to three
+  things: carry the notices (done); let a user change the library and relink (the host's own code is in the kit as
+  source, `web/`, and `BUN_RUNTIME=<their Bun> tools/build-host.sh` makes the host from another Bun); and give access
+  to the library's source from where the program is given. Bun's source is public at `bun-v1.4.5`, and WebKit's at
+  the commit Bun pins (`oven-sh/WebKit` `d6375c7`). The strict reading wants them beside the release: attaching
+  their source archives to the prerelease does that. Our own code in the host stays GPL-2.0-or-later, which the
+  LGPL allows.
+
+### The toolchain
+
+The tools a build runs are listed in `packaging/toolchain.lock`, each by its publisher's URL and sha256 for each OS
+and CPU it has a binary for. `tools/setup-toolchain.sh` reads the same list. When a build first needs a tool that is
+not on the machine, `pisco` fetches it into `$PISCO_HOME/toolchain/`. It checks the sha256 before it unpacks the
+archive, and refuses a download with another sha256 without keeping it:
+
+| Tool | When | Where it comes from |
+|---|---|---|
+| wasi-sdk 34 (clang, wasm-ld) | every build | its publisher's archive, for all four machines (about 190 MB) |
+
+The installers a recipe's steps take apart need no tool: `pisco` reads them itself ([Recipes](#recipes)).
+innoextract and cabextract stay in the lock for `tools/setup-toolchain.sh` only, to compare `pisco`'s extraction
+with theirs. `WASI_SDK` names another wasi-sdk. In a checkout, where `tools/setup-toolchain.sh` puts it (`~/tools`)
+comes first. `pisco toolchain` says where it is. `pisco toolchain fetch wasi-sdk` fetches it now, before the first
+build.
+
+## The store
+
+`pisco install <recipe>` puts an app in the store, and `pisco run <name>` runs it from any folder; `pisco list`
+says what is installed and `pisco remove <name>` takes it away. `<recipe>` is a name
+([spec/distribution.md](spec/distribution.md#names)): `tag` for one of `recipes/` (the official source),
+`owner/repo/tag` for a GitHub repository's, `@ns/tag` after `pisco source add @ns <git url>`, `<git url>#tag`, or a
+recipe's folder. An official app whose inputs are all `built_by` is pulled
+([spec/distribution.md](spec/distribution.md#installing-an-app)): always without a checkout, and in one with
+`--pull`; any other app is built on this machine. Without a checkout the official recipes are this repository's at
+the tag of `pisco`'s release (`packaging/registry.toml`; `PISCO_OFFICIAL_SOURCE` says another git repository),
+fetched as any git source: one commit, only its `recipes/`. `@ns` is the user's (`pisco source add`) or one the
+repository's `sources.toml` lists, which the kit carries ([spec/distribution.md](spec/distribution.md#listed-sources);
+`pisco source list` marks those). `pisco search [words]` looks in the official source and every `@ns`. The store is `$PISCO_HOME`
+(`~/.pisco`):
+
+```
+blobs/sha256/<digest>   every app's blobs, once: apps FROM one base share its layer, apps that name a library its layer
+apps/<name>/            an image layout whose blobs/ is a link to ../../blobs: a host reads it as any image folder
+saves/<name>/           what the app keeps between runs (SW_SAVES; `--saves` says another place), kept across installs
+tmp/                    an install builds here, then moves the app into apps/ by one rename
+inputs/sha256/<sha256>  each pinned file input an install was given or fetched (a hard link when it can be), so
+                        installing again needs no --input; removing an app leaves them (they are the user's files)
+sources/                one checkout of each git source, at the commit last installed from
+sources.toml            the user's namespaces: @ns = "<git url>" (over the listed ones of the repository's sources.toml)
+kit/<version>/          pisco's files, without a checkout (packaging/install.sh)
+toolchain/              the compiler and the extractors, fetched when a build first needs them
+cache/                  the build's cache, without a checkout
+```
+
+An input whose recipe says where its publisher gives it away (`url`: Tag and Narbacular Drop, from DigiPen) is
+fetched when it is not in the store's inputs ([spec/recipe.md](spec/recipe.md#inputs)). First `pisco` shows the
+URL, the size and `where` and asks; `--yes` answers. With no terminal and no `--yes` it refuses, so a script must
+say `--yes`. A list of URLs is tried in order. A server that says another size than the recipe's is not
+downloaded from, and a file with another sha256 is not kept. When nothing gives the file, `pisco` says why each URL
+did not and prints `where`. `pisco install narbacular-drop --yes` needs nothing else.
+
+`pisco push <name> ghcr.io/<owner>/<name>:<tag>` sends an app made only from this repository's sources to a
+registry, and `pisco pull <ref> [--as <name>]` installs one from there ([spec/distribution.md](spec/distribution.md#registries)).
+Credentials: `PISCO_REGISTRY_TOKEN` (and `PISCO_REGISTRY_USER`), or for ghcr.io `GITHUB_TOKEN` or `gh auth token`
+(pushing needs `write:packages`); curl gets them in a file of headers, not on its command line. `localhost` and
+`127.0.0.1` are spoken to in http.
+
+The official images ([spec/distribution.md](spec/distribution.md#the-official-images)) are pushed by
+`.github/workflows/publish.yml` when a release is published: one job per app of `tools/publish.sh --list`, each
+making the app's inputs (the script its recipe's `built_by` names), building it, **running it once** (what it prints
+must be what the app is known to print: the hellos' checks, fastfetch's and neofetch's recorded output, a cow,
+Doom's timedemo; an image that does not run is not pushed), pushing `:<version>` and
+`:latest` and pulling it back into an empty store. One image is published again by hand:
+`gh workflow run publish.yml -f dry_run=false -f apps=<app>`. By hand it is a dry run by default, and so it is on a pull request: the same
+builds, pushed to `tests/registry.mjs` inside the job. `tools/publish.sh <app>` does one app on any machine
+(`PISCO_REGISTRY=127.0.0.1:<port>/pisco PISCO_REGISTRY_TOKEN=secret` with `node tests/registry.mjs out out/rport`).
+
+`index.json`'s entry says where the app came from (`org.pisco.source`). `pisco inspect` and `pisco census` take an
+installed app's name too. Removing an app removes the blobs no other app names. `out/images` stays where the tests
+build.
 
 ## The build and its cache
 
@@ -194,19 +456,25 @@ layout` checks that no other list exists and that every file is in a base):
 manifest digest is the last line on stdout):
 
 1. **the source**: its sha256 against the recipe's;
-2. **extraction**: `innoextract` into `<cache>/extract/<sha256>-innosetup`, once per installer. `--compare <folder>`
+2. **extraction** (read inside `pisco`, [Recipes](#recipes)): into `<cache>/extract/<sha256>-innosetup`, once per installer. `--compare <folder>`
    sets the extracted `{app}` against another installation (a Wine prefix's) and prints the differences. Each
-   `[[source.cab]]` is taken out of its cabinet with `cabextract`, once per cabinet and list of files, into
-   `<cache>/extract/<sha256>-innosetup-cab-<key>`; a missing `cabextract` stops the build and says how to get it.
-   A zip is read by `pisco` itself (`<cache>/extract/<sha256>-zip`). `[[source.add]]` files are copied into the
+   `cab` step is taken out of its cabinet once per cabinet and list of files, into
+   `<cache>/extract/<sha256>-innosetup-cab-<key>`. A zip goes to `<cache>/extract/<sha256>-zip`, its files' times
+   in `.times` beside them (one `<seconds>\t<path>` a line): they become the `app` layer's mtimes
+   ([spec/image.md](spec/image.md#files)), and a zip's extraction made before pisco kept them is made again. With
+   `--files-only` the build stops here: the app's files are checked against the recipe's lock, and nothing is
+   compiled (no compiler is fetched). `copy` step's files are copied into the
    extraction, whose folder then ends in `-add-<key>`, the key being their names and sha256s;
 3. **lifting**: the lifter and clang on the lifted C, once per **lift key**: the sha256 of the images the lifter
    reads (the exe and every shipped DLL that is not `builtin`), the lifter (its version and a hash of its sources
    and `Cargo.lock`; `pisco` builds it first), `rt/cpu.h` and `rt/modules.h`, the lifter's options, clang's version and
-   the recipe's `opt`. `<cache>/lift/<key>/` holds the C and the objects;
+   the recipe's `opt`. `<cache>/lift/<key>/` holds the C and the objects. A build that stops while it compiles
+   (Ctrl-C, clang killed when memory runs out) leaves its lifted C and the objects it finished; the next build of the
+   same key takes them up and compiles only the rest. ezEngine's MeshRenderSample is 8 files of 25 MB of C, about 8
+   minutes each: one failed file used to cost all 40 minutes again;
 4. **the runtime**: each source compiled once per key: its own bytes, every header, table, included source and
    font under `rt/`, the flags and clang's version (`<cache>/rt/<key>.o`); the import table
-   (`tools/gen-imports.sh`, which `tools/build-title.sh` uses too) and the CPU features are compiled once per content;
+   (`tools/gen-imports.sh`, which `tools/build-app.sh` uses too) and the CPU features are compiled once per content;
 5. **the link**, once per set of objects (`<cache>/link/<key>.wasm`);
 6. **the image**: the layers, the module, the config, the manifest and the index, into `out/images/<name>` (`--out`).
 
@@ -215,11 +483,11 @@ recipe's registry, display or arguments touches only the config: nothing is lift
 the module blob is the same (tests/images.sh measures it). Objects are built with `-ffile-prefix-map` for the
 repository and the cache, so no path of the build machine reaches them (stb_truetype's `assert` would carry its
 own path otherwise), and two checkouts in different places give the same bytes. The module is linked as
-`title.wasm` in a folder of its own: wasm-ld writes the output file's name into the module's name section, and the
+`app.wasm` in a folder of its own: wasm-ld writes the output file's name into the module's name section, and the
 first version of `pisco`, linking to a temporary name, made the second clean build differ by those two bytes.
 
 ## Tests
 
-`tests/run.sh images` (tests/images.sh): hello32, hello64, Doom and Narbacular Drop (one title of each base) built twice
+`tests/run.sh images` (tests/images.sh): hello32, hello64, Doom and Narbacular Drop (one app of each base) built twice
 each with empty caches (the same manifest digests), their shared base layer, a registry-only rebuild, then `pisco run` of the menu-to-level session in
 Node, with the checkpoints `tests/run.sh nd` checks, and the image's registry read by advapi32.

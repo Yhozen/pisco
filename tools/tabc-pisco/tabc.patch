@@ -1,0 +1,1154 @@
+SPDX-License-Identifier: MIT
+tabc-pisco: tabc 1.0.0 (https://github.com/fzakaria/tabc, 8b7e7920606d5fc20197c19da92a1f308504dbe2, MIT) with PISCO
+in it (docs/research/tabc-pisco.md), and a display (docs/research/linux-gui.md). Applied by tools/tabc-pisco/setup.sh; tabc's licence, and these changes under it.
+
+diff --git a/cmd/tabc-init/main.go b/cmd/tabc-init/main.go
+index 39a2fd8..9b33284 100644
+--- a/cmd/tabc-init/main.go
++++ b/cmd/tabc-init/main.go
+@@ -283,6 +283,12 @@ func enter(root string, spec guest.Spec) error {
+ 		}
+ 	}
+ 
++	registerX86()
++	// PISCO's first tier: qemu-user, beside x86load, where the runtime finds it from inside the root
++	if _, err := os.Stat("/tabc/bin/qemu-x86_64"); err == nil {
++		os.MkdirAll(root+"/.pisco", 0o755)
++		syscall.Mount("/tabc/bin", root+"/.pisco", "", syscall.MS_BIND, "")
++	}
+ 	if err := syscall.Chroot(root); err != nil {
+ 		return fmt.Errorf("entering the root: %w", err)
+ 	}
+@@ -392,3 +398,31 @@ func executable(path string) bool {
+ 	}
+ 	return info.Mode().IsRegular() && info.Mode()&executableBits != 0
+ }
++
++// PISCO (page/pisco.js): when the page put x86load beside init, every x86-64
++// ELF file, static or position-independent, runs through it, as lifted code.
++// F: the interpreter is opened now, so it is found inside the container's
++// root too; P: the program's argv[0] is kept (busybox's applets).
++const x86Loader = "/tabc/bin/x86load"
++
++func registerX86() {
++	if _, err := os.Stat(x86Loader); err != nil {
++		return
++	}
++	// Without randomisation, a library musl's loader maps is at the same
++	// address on every run, so its image, and its lifted module, is the same.
++	os.WriteFile("/proc/sys/kernel/randomize_va_space", []byte("0"), 0)
++	// and maps bottom up, from the guest's TASK_UNMAPPED_BASE: below 2^47, where
++	// x86-64 code may be (the guest's top-down layout starts near 2^48)
++	os.WriteFile("/proc/sys/vm/legacy_va_layout", []byte("1"), 0)
++	const binfmt = "/proc/sys/fs/binfmt_misc"
++	if _, err := os.Stat(binfmt + "/register"); err != nil {
++		syscall.Mount("none", binfmt, "binfmt_misc", 0, "")
++	}
++	if _, err := os.Stat(binfmt + "/x86_64"); err == nil {
++		return
++	}
++	entry := `:x86_64:M::\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00:` +
++		`\xff\xff\xff\xff\xff\xfe\xfe\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:` + x86Loader + `:PF`
++	os.WriteFile(binfmt+"/register", []byte(entry), 0)
++}
+diff --git a/internal/image/image.go b/internal/image/image.go
+index 40994df..2a32836 100644
+--- a/internal/image/image.go
++++ b/internal/image/image.go
+@@ -23,10 +23,18 @@ import (
+ 
+ // The guest is aarch64 Linux on every host, so that is the platform of
+ // every image, whatever machine asks.
+-const (
+-	guestOS   = "linux"
+-	guestArch = "arm64"
+-)
++// With PISCO (TABC_IMAGE_ARCH=amd64), an amd64 image's programs run lifted on
++// the same guest, so the image may be amd64.
++const guestOS = "linux"
++
++var guestArch = imageArch()
++
++func imageArch() string {
++	if arch := os.Getenv("TABC_IMAGE_ARCH"); arch != "" {
++		return arch
++	}
++	return "arm64"
++}
+ 
+ // Where the cache keeps layers and what each reference last resolved to
+ // under its root, a layer's file name, and the name a layer has while
+diff --git a/internal/supervisor/pisco.go b/internal/supervisor/pisco.go
+new file mode 100644
+index 0000000..dada87a
+--- /dev/null
++++ b/internal/supervisor/pisco.go
+@@ -0,0 +1,480 @@
++package supervisor
++
++// PISCO: an amd64 image's programs run as lifted wasm, ahead-of-time
++// translations of their x86-64 code, as ordinary tasks of the guest's
++// kernel (page/pisco.js). The page asks here for the translations:
++//
++//	pisco/index.json        the programs this image's containers have
++//	                        run before, by the sha256 of each program's
++//	                        image; those most of them ran are compiled
++//	                        while the kernel boots
++//	pisco/lifted/<sha>.wasm one of them
++//	pisco/lift?sha=&len=    POST: a program met for the first time: its
++//	                        image (len bytes), then the addresses of the
++//	                        functions its dynamic symbols name (u64s, the
++//	                        lifter's entries). Lifted here, on the host
++//	                        (TABC_PISCO_LIFT, the lifter and wasi-sdk),
++//	                        once: kept by its sha256 for every image
++//	pisco/<file>            PISCO's runtime and loader, from the share
++//
++// Lifting runs on the host because the host has the compiler; the
++// page then runs only compiled code, as it runs the kernel.
++
++import (
++	"crypto/sha256"
++	"encoding/binary"
++	"encoding/hex"
++	"encoding/json"
++	"fmt"
++	"io"
++	"net/http"
++	"os"
++	"os/exec"
++	"strconv"
++	"syscall"
++
++	"path/filepath"
++	"regexp"
++	"strings"
++	"sync"
++	"time"
++)
++
++type piscoServer struct {
++	dir   string // the cache: lifted/<sha>.wasm, images/<key>.json
++	key   string // this image: the hash of its layers' names
++	lift  string // the script that lifts one program
++	tools string // what its lifts depend on besides the image (its --tools)
++	logf  func(string, ...any)
++	mu    sync.Mutex
++	seen  map[string]bool // the programs this container ran
++	share func(w http.ResponseWriter, r *http.Request, name string)
++}
++
++var shaPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
++
++func newPisco(layers []string, logf func(string, ...any), share func(http.ResponseWriter, *http.Request, string)) *piscoServer {
++	base, err := os.UserCacheDir()
++	if err != nil {
++		base = os.TempDir()
++	}
++	names := make([]string, len(layers)) // (a layer's file is named by its digest: the key is the image's, wherever the cache is)
++	for i, l := range layers {
++		names[i] = filepath.Base(l)
++	}
++	h := sha256.Sum256([]byte(strings.Join(names, "\n")))
++	p := &piscoServer{
++		dir:   filepath.Join(base, "tabc", "pisco"),
++		key:   hex.EncodeToString(h[:16]),
++		lift:  os.Getenv("TABC_PISCO_LIFT"),
++		logf:  logf,
++		share: share,
++	}
++	// another lifter makes other modules: they are kept apart
++	if p.lift != "" {
++		if out, err := exec.Command(p.lift, "--tools").Output(); err == nil {
++			p.tools = strings.TrimSpace(string(out))
++		}
++	}
++	return p
++}
++
++func (p *piscoServer) record() string { return filepath.Join(p.dir, "images", p.key+".json") }
++func (p *piscoServer) module(sha string) string {
++	if p.tools != "" {
++		return filepath.Join(p.dir, "lifted", sha+"-"+p.tools+".wasm")
++	}
++	return filepath.Join(p.dir, "lifted", sha+".wasm")
++}
++
++// imageRecord is what this image's containers ran: how many containers
++// asked for the index, and how many of them ran each program.
++type imageRecord struct {
++	Runs     int            `json:"runs"`
++	Programs map[string]int `json:"programs"`
++}
++
++func (p *piscoServer) load() imageRecord {
++	r := imageRecord{Programs: map[string]int{}}
++	if data, err := os.ReadFile(p.record()); err == nil {
++		json.Unmarshal(data, &r)
++	}
++	if r.Programs == nil {
++		r.Programs = map[string]int{}
++	}
++	return r
++}
++
++func (p *piscoServer) save(r imageRecord) {
++	data, _ := json.Marshal(r)
++	os.MkdirAll(filepath.Dir(p.record()), 0o755)
++	os.WriteFile(p.record(), data, 0o644)
++}
++
++// remember counts a program once for this container.
++func (p *piscoServer) remember(sha string) {
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	if p.seen == nil {
++		p.seen = map[string]bool{}
++	}
++	if p.seen[sha] {
++		return
++	}
++	p.seen[sha] = true
++	r := p.load()
++	r.Programs[sha]++
++	p.save(r)
++}
++
++func (p *piscoServer) serve(w http.ResponseWriter, r *http.Request, rest string) {
++	switch {
++	case rest == "index.json":
++		// every program this image's containers ran, and whether to compile it
++		// while the kernel boots: those most of them ran (the shell, musl's
++		// loader). The others are compiled when they are first met.
++		p.mu.Lock()
++		r := p.load()
++		runs := r.Runs
++		r.Runs++
++		p.save(r)
++		p.mu.Unlock()
++		type entry struct {
++			File  string `json:"file"`
++			Eager bool   `json:"eager"`
++		}
++		index := map[string]entry{}
++		for sha, n := range r.Programs {
++			if _, err := os.Stat(p.module(sha)); err == nil {
++				index[sha] = entry{filepath.Base(p.module(sha)), 2*n >= runs}
++			}
++		}
++		writeJSON(w, index)
++	case strings.HasPrefix(rest, "lifted/"):
++		sha, _, _ := strings.Cut(strings.TrimSuffix(strings.TrimPrefix(rest, "lifted/"), ".wasm"), "-")
++		if !shaPattern.MatchString(sha) {
++			http.NotFound(w, r)
++			return
++		}
++		w.Header().Set("Content-Type", "application/wasm")
++		http.ServeFile(w, r, p.module(sha))
++	case rest == "lift" && r.Method == http.MethodPost:
++		p.serveLift(w, r)
++	default:
++		p.share(w, r, rest)
++	}
++}
++
++func (p *piscoServer) serveLift(w http.ResponseWriter, r *http.Request) {
++	sha := r.URL.Query().Get("sha")
++	size, err := strconv.Atoi(r.URL.Query().Get("len"))
++	if !shaPattern.MatchString(sha) || err != nil || size < 0 {
++		http.Error(w, "bad request", http.StatusBadRequest)
++		return
++	}
++	body, err := io.ReadAll(io.LimitReader(r.Body, 512<<20))
++	if err != nil || len(body) < size || (len(body)-size)%8 != 0 {
++		http.Error(w, "bad request", http.StatusBadRequest)
++		return
++	}
++	image, entries := body[:size], body[size:]
++	var fns []string
++	for k := 0; k+8 <= len(entries); k += 8 {
++		fns = append(fns, strconv.FormatUint(binary.LittleEndian.Uint64(entries[k:]), 16))
++	}
++	if got := sha256.Sum256(image); hex.EncodeToString(got[:]) != sha {
++		http.Error(w, "the image is not the one named", http.StatusBadRequest)
++		return
++	}
++	out := p.module(sha)
++	// a task that waits for code at an address (shallow=<hex>): the function there and what it calls, lifted at
++	// once (lift-side.sh's SHALLOW), apart from the lock of whole lifts; the whole program is lifted meanwhile
++	if pc := r.URL.Query().Get("shallow"); pc != "" {
++		if _, err := strconv.ParseUint(pc, 16, 64); err != nil {
++			http.Error(w, "bad request", http.StatusBadRequest)
++			return
++		}
++		sout, err := p.liftShallow(sha, image, pc, strings.TrimSuffix(out, ".wasm")+".s"+pc+".wasm")
++		if err != nil {
++			p.logf("pisco: %v", err)
++			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
++			return
++		}
++		w.Header().Set("Content-Type", "application/wasm")
++		http.ServeFile(w, r, sout)
++		return
++	}
++	// a miss: code the lift has no function for (an address taken the lifter did not see), met by a task that
++	// waits: kept beside the module (an entry of every lift of this image from now on) and lifted again
++	if miss := r.URL.Query().Get("miss"); miss != "" {
++		if _, err := strconv.ParseUint(miss, 16, 64); err != nil {
++			http.Error(w, "bad request", http.StatusBadRequest)
++			return
++		}
++		p.addExtra(sha, miss)
++		if err := p.liftOne(sha, image, p.withExtra(sha, fns), out, true, true); err != nil {
++			p.logf("pisco: %v", err)
++			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
++			return
++		}
++		w.Header().Set("Content-Type", "application/wasm")
++		http.ServeFile(w, r, out)
++		return
++	}
++	fns = p.withExtra(sha, fns)
++	if _, err := os.Stat(out); err != nil && r.URL.Query().Get("background") == "1" {
++		// for a later run (PISCO's first tier): queued on disk, lifted by a runner of its own, which outlives
++		// this supervisor; answered at once
++		if err := p.queueLift(sha, image, fns, out); err != nil {
++			p.logf("pisco: %v", err)
++			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
++			return
++		}
++		w.WriteHeader(http.StatusAccepted)
++		return
++	}
++	if _, err := os.Stat(out); err != nil {
++		if err := p.liftOne(sha, image, fns, out, r.URL.Query().Get("urgent") == "1", false); err != nil {
++			p.logf("pisco: %v", err)
++			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
++			return
++		}
++	}
++	p.remember(sha)
++	w.Header().Set("Content-Type", "application/wasm")
++	http.ServeFile(w, r, out)
++}
++
++// one lift at a time; one a task waits for (urgent) starts before those lifted for a later run (PISCO's first tier)
++var lifts = struct {
++	sync.Mutex
++	cond          *sync.Cond
++	busy          bool
++	urgentWaiting int
++}{}
++
++func liftAcquire(urgent bool) {
++	lifts.Lock()
++	if lifts.cond == nil {
++		lifts.cond = sync.NewCond(&lifts.Mutex)
++	}
++	if urgent {
++		lifts.urgentWaiting++
++	}
++	for lifts.busy || (!urgent && lifts.urgentWaiting > 0) {
++		lifts.cond.Wait()
++	}
++	if urgent {
++		lifts.urgentWaiting--
++	}
++	lifts.busy = true
++	lifts.Unlock()
++}
++
++func liftRelease() {
++	lifts.Lock()
++	lifts.busy = false
++	lifts.cond.Broadcast()
++	lifts.Unlock()
++}
++
++// liftOne lifts a program on the host, in a session of its own: a lift outlives the container that asked for it
++// (PISCO's first tier runs the program on qemu-user meanwhile, and the next container finds it lifted). One lift at
++// a time per supervisor; a lock file beside the module keeps two supervisors from lifting the same program.
++// (again: the module there is lifted anew, with more entries; done once it is newer than the call)
++func (p *piscoServer) liftOne(sha string, image []byte, fns []string, out string, urgent, again bool) error {
++	if p.lift == "" {
++		return fmt.Errorf("a program no one has lifted (sha256 %s), and no TABC_PISCO_LIFT to lift it", sha[:16])
++	}
++	liftAcquire(urgent)
++	defer liftRelease()
++	if _, err := os.Stat(out); err == nil && !again {
++		return nil
++	}
++	os.MkdirAll(filepath.Dir(out), 0o755)
++	lock := out + ".lifting"
++	called := time.Now()
++	if again {
++		// (a lift of it already going on, by the queue or another supervisor: this one after it)
++		for {
++			if _, err := os.Stat(lock); err != nil || lockStale(lock) {
++				break
++			}
++			time.Sleep(500 * time.Millisecond)
++		}
++	}
++	if f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644); err == nil {
++		f.Close()
++		elf := filepath.Join(filepath.Dir(out), sha+".elf")
++		if err := os.WriteFile(elf, image, 0o644); err != nil {
++			os.Remove(lock)
++			return err
++		}
++		args := []string{"-c", `"$0" "$@" > "$1.log" 2>&1 && mv "$3.tmp" "$3"; rm -f "$1" "$3.lifting"`, p.lift, elf, "p_" + sha[:16], out + ".tmp"}
++		args = append(args, fns...)
++		// ($3 above is the module without .tmp: the script is given out.tmp, and the lock is out.lifting)
++		args[1] = `"$0" "$@" > "$1.log" 2>&1 && mv "$3" "${3%.tmp}"; rm -f "$1" "${3%.tmp}.lifting"`
++		if again {
++			p.logf("pisco: lifting %s again, with %d entries", sha[:16], len(fns))
++		} else {
++			p.logf("pisco: lifting a program met for the first time (%d bytes, sha256 %s)", len(image), sha[:16])
++		}
++		// (at the lowest priority: a task that waits runs on shallow lifts meanwhile, and theirs come first; a
++		// whole lift again, 15 minutes of clang on every core, made one take 28 s instead of 1)
++		cmd := exec.Command("nice", append([]string{"-n", "19", "/bin/sh"}, args...)...)
++		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
++		if err := cmd.Start(); err != nil {
++			os.Remove(lock)
++			return err
++		}
++		os.WriteFile(lock, []byte(strconv.Itoa(cmd.Process.Pid)), 0o644) // (who holds it: lockStale)
++		go cmd.Wait()
++	}
++	start := time.Now()
++	for {
++		if st, err := os.Stat(out); err == nil && (!again || !st.ModTime().Before(called)) {
++			// (the shallow lifts of it are of no more use)
++			if olds, _ := filepath.Glob(strings.TrimSuffix(out, ".wasm") + ".s*.wasm"); len(olds) > 0 {
++				for _, o := range olds {
++					os.Remove(o)
++				}
++			}
++			p.logf("pisco: lifted %s in %.1f s", sha[:16], time.Since(start).Seconds())
++			return nil
++		}
++		if _, err := os.Stat(lock); err != nil || lockStale(lock) {
++			log, _ := os.ReadFile(filepath.Join(filepath.Dir(out), sha+".elf.log"))
++			return fmt.Errorf("lifting %s failed: %s", sha[:16], lastLines(string(log), 5))
++		}
++		time.Sleep(200 * time.Millisecond)
++	}
++}
++
++// lockStale: a lift's lock whose lifter is gone (killed, or its machine restarted): removed, and true. The lock
++// holds the pid of what lifts (the supervisor's lift, the queue runner); an empty one, from before, counts by age.
++// A lift a task waited for had waited on such a lock for ever, and every lift after it with it.
++func lockStale(lock string) bool {
++	b, err := os.ReadFile(lock)
++	if err != nil {
++		return false
++	}
++	stale := false
++	if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && pid > 0 {
++		stale = syscall.Kill(pid, 0) == syscall.ESRCH
++	} else if st, err := os.Stat(lock); err == nil {
++		stale = len(b) == 0 && time.Since(st.ModTime()) > 3*time.Hour
++	}
++	if stale {
++		os.Remove(lock)
++	}
++	return stale
++}
++
++// liftQueueRunner lifts what is queued in a module directory ($1), oldest first, with the lift command ($2), one
++// at a time (flock: one runner per directory), until the queue is empty. A module being lifted for a waiting task
++// (liftOne's lock file) is skipped. Started in a session of its own: it outlives the supervisor that queued.
++const liftQueueRunner = `D=$1 L=$2
++exec 9>"$D/queue.lock"; flock -n 9 || exit 0
++while :; do
++  q=$(ls -tr "$D"/*.queued 2>/dev/null | head -n1); [ -n "$q" ] || exit 0
++  out=$(cat "$q"); base=${q%.queued}
++  if [ ! -e "$out" ] && (set -C; echo $$ > "$out.lifting") 2>/dev/null; then
++    "$L" "$base.qelf" "$(cat "$base.qname")" "$out.tmp" $(cat "$base.qfns") > "$base.qelf.log" 2>&1 && mv "$out.tmp" "$out" && rm -f "${out%.wasm}".s*.wasm
++    rm -f "$out.lifting" "$out.tmp"
++  fi
++  rm -f "$q" "$base.qelf" "$base.qfns" "$base.qname"
++done`
++
++var shallowMu sync.Mutex
++
++// liftShallow: the functions at pc lifted for a task that waits (kept beside the whole module, by the same key and
++// the address); a few at a time, never behind a whole lift
++func (p *piscoServer) liftShallow(sha string, image []byte, pc, out string) (string, error) {
++	if _, err := os.Stat(out); err == nil {
++		return out, nil
++	}
++	if p.lift == "" {
++		return "", fmt.Errorf("no TABC_PISCO_LIFT to lift %s", sha[:16])
++	}
++	shallowMu.Lock() // (one at a time: each is short, and they come in bursts)
++	defer shallowMu.Unlock()
++	if _, err := os.Stat(out); err == nil {
++		return out, nil
++	}
++	start := time.Now()
++	elf := out + ".elf"
++	if err := os.WriteFile(elf, image, 0o644); err != nil {
++		return "", err
++	}
++	defer os.Remove(elf)
++	name := "s_" + sha[:16] + "_" + pc
++	cmd := exec.Command(p.lift, elf, name, out+".tmp", pc)
++	cmd.Env = append(os.Environ(), "SHALLOW=4000")
++	if b, err := cmd.CombinedOutput(); err != nil {
++		os.Remove(out + ".tmp")
++		return "", fmt.Errorf("a shallow lift of %s at %s failed: %s", sha[:16], pc, lastLines(string(b), 5))
++	}
++	if err := os.Rename(out+".tmp", out); err != nil {
++		return "", err
++	}
++	p.logf("pisco: lifted %s at %s (shallow) in %.1f s", sha[:16], pc, time.Since(start).Seconds())
++	return out, nil
++}
++
++// extra: the entries met as misses (serveLift's miss), by the image's sha256, whatever the lift's tools
++func (p *piscoServer) extra(sha string) string { return filepath.Join(p.dir, "lifted", sha+".extra") }
++
++func (p *piscoServer) addExtra(sha, miss string) {
++	b, _ := os.ReadFile(p.extra(sha))
++	for _, e := range strings.Fields(string(b)) {
++		if e == miss {
++			return
++		}
++	}
++	f, err := os.OpenFile(p.extra(sha), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
++	if err == nil {
++		fmt.Fprintln(f, miss)
++		f.Close()
++	}
++}
++
++func (p *piscoServer) withExtra(sha string, fns []string) []string {
++	b, _ := os.ReadFile(p.extra(sha))
++	return append(fns, strings.Fields(string(b))...)
++}
++
++func (p *piscoServer) queueLift(sha string, image []byte, fns []string, out string) error {
++	if p.lift == "" {
++		return fmt.Errorf("a program no one has lifted (sha256 %s), and no TABC_PISCO_LIFT to lift it", sha[:16])
++	}
++	dir := filepath.Dir(out)
++	os.MkdirAll(dir, 0o755)
++	base := filepath.Join(dir, sha)
++	if _, err := os.Stat(base + ".queued"); err != nil {
++		if err := os.WriteFile(base+".qelf", image, 0o644); err != nil {
++			return err
++		}
++		os.WriteFile(base+".qfns", []byte(strings.Join(fns, " ")), 0o644)
++		os.WriteFile(base+".qname", []byte("p_"+sha[:16]), 0o644)
++		if err := os.WriteFile(base+".queued", []byte(out), 0o644); err != nil {
++			return err
++		}
++		p.logf("pisco: queued %s (%d bytes) to be lifted in the background", sha[:16], len(image))
++	}
++	cmd := exec.Command("nice", "-n", "19", "/bin/sh", "-c", liftQueueRunner, "lift-queue", dir, p.lift)
++	cmd.Dir = dir
++	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
++	if err := cmd.Start(); err != nil {
++		return err
++	}
++	go cmd.Wait()
++	return nil
++}
++
++func lastLines(s string, n int) string {
++	lines := strings.Split(strings.TrimSpace(s), "\n")
++	if len(lines) > n {
++		lines = lines[len(lines)-n:]
++	}
++	return strings.Join(lines, "\n")
++}
+diff --git a/internal/supervisor/server.go b/internal/supervisor/server.go
+index d7dc3f7..34ef8c9 100644
+--- a/internal/supervisor/server.go
++++ b/internal/supervisor/server.go
+@@ -63,6 +63,14 @@ type pageConfig struct {
+ 	// Volumes are where in the guest the page mounts each volume, and
+ 	// whether read-only.
+ 	Volumes []pageVolume `json:"volumes"`
++	// Display, when TABC_DISPLAY is set (WIDTHxHEIGHT): the guest gets a framebuffer (/dev/fb0) and an evdev
++	// keyboard and mouse, and the page shows the picture and sends the keys and the pointer (PISCO's experiments)
++	Display *pageDisplay `json:"display,omitempty"`
++}
++
++type pageDisplay struct {
++	Width  int `json:"width"`
++	Height int `json:"height"`
+ }
+ 
+ // pageVolume is one volume as the page mounts it.
+@@ -99,6 +107,9 @@ type server struct {
+ 	// container's neighbours are looked for (internal/netreg).
+ 	root     string
+ 	networks []string
++
++	// pisco serves lifted programs (pisco.go)
++	pisco *piscoServer
+ }
+ 
+ // newToken returns a fresh secret.
+@@ -160,6 +171,8 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+ 			return
+ 		}
+ 		s.volumes[index].Serve(w, r, op)
++	case "pisco":
++		s.pisco.serve(w, r, remainder)
+ 	case routeUnkernel:
+ 		s.serveShared(w, r, assets.Unkernel, remainder)
+ 	case routeXterm:
+diff --git a/internal/supervisor/supervisor.go b/internal/supervisor/supervisor.go
+index 7f52857..e968301 100644
+--- a/internal/supervisor/supervisor.go
++++ b/internal/supervisor/supervisor.go
+@@ -147,7 +147,11 @@ func Run(options Options) int {
+ 		return failCreation(options.Ready, err)
+ 	}
+ 	defer logFile.Close()
+-	logger := log.New(logFile, "", log.LstdFlags|log.Lmicroseconds)
++	var logTo io.Writer = logFile
++	if os.Getenv("TABC_LOG_STDERR") != "" { // (PISCO's experiments: the log as it is written)
++		logTo = io.MultiWriter(logFile, os.Stderr)
++	}
++	logger := log.New(logTo, "", log.LstdFlags|log.Lmicroseconds)
+ 
+ 	status, err := run(options, dir, logger, logFile)
+ 	if err != nil {
+@@ -272,6 +276,7 @@ func run(options Options, dir string, logger *log.Logger, logFile *os.File) (int
+ 			Network:     true,
+ 			MirrorPorts: options.MirrorPorts,
+ 			Volumes:     mounted,
++			Display:     displayFromEnv(),
+ 		},
+ 		spec:     guestSpec,
+ 		volumes:  volumes,
+@@ -283,6 +288,9 @@ func run(options Options, dir string, logger *log.Logger, logFile *os.File) (int
+ 		root:     options.Root,
+ 		networks: networkNames(planned.Networks),
+ 	}
++	pages.pisco = newPisco(planned.Layers, logger.Printf, func(w http.ResponseWriter, r *http.Request, name string) {
++		pages.serveShared(w, r, "pisco", name)
++	})
+ 	listener, err := net.Listen("tcp4", loopbackAddress)
+ 	if err != nil {
+ 		return 0, err
+@@ -687,3 +695,14 @@ func guestCPUs(asked, threads int) int {
+ func MostCPUs() int {
+ 	return guestCPUs(maxCPUs, runtime.NumCPU())
+ }
++
++// displayFromEnv: TABC_DISPLAY=WIDTHxHEIGHT gives the guest a display (pageConfig.Display), or nil
++func displayFromEnv() *pageDisplay {
++	var d pageDisplay
++	if v := os.Getenv("TABC_DISPLAY"); v != "" {
++		if _, err := fmt.Sscanf(v, "%dx%d", &d.Width, &d.Height); err == nil && d.Width > 0 && d.Height > 0 {
++			return &d
++		}
++	}
++	return nil
++}
+diff --git a/page/guest.js b/page/guest.js
+index 4f2793f..d1acfeb 100644
+--- a/page/guest.js
++++ b/page/guest.js
+@@ -16,7 +16,8 @@
+ // but then the guest's network has to be one the SDK builds there, and
+ // this guest's network is the supervisor (supervisorNet).
+ 
+-import { checkSupport, createKernel, FsError, MemoryFs } from "./unkernel/web.mjs";
++import * as pisco from "./pisco.js";
++import { checkSupport, createKernel, DisplayHost, domButtonToLinux, domCodeToLinux, FsError, MemoryFs } from "./unkernel/web.mjs";
+ import { State, ToGuest, ToPage } from "./messages.js";
+ 
+ // What the supervisor serves next to this page.
+@@ -831,6 +832,8 @@ async function main() {
+   addEventListener("message", ({ data }) => {
+     if (data.t === ToGuest.TYPED) {
+       incoming.onInput?.(data.bytes);
++    } else if (guest?.evdev) {
++      onDisplayInput(guest.evdev, data);
+     }
+   });
+   openTerminal(config);
+@@ -839,6 +842,10 @@ async function main() {
+   const bin = new MemoryFs();
+   bin.writeFile(`/${INIT_NAME}`, new Uint8Array(init), { mode: EXECUTABLE });
+   bin.writeFile(`/${SPEC_NAME}`, spec);
++  // PISCO: the interpreter of x86-64 files, beside init
++  if (pisco.enabled) bin.writeFile("/x86load", (await pisco.ready).loader, { mode: EXECUTABLE });
++  // and qemu-user, which runs a program PISCO has not lifted yet while it is lifted (the first tier)
++  if (pisco.enabled && (await pisco.ready).qemu) bin.writeFile("/qemu-x86_64", (await pisco.ready).qemu, { mode: EXECUTABLE });
+ 
+   // A browser that cannot run the kernel is told so in its own words,
+   // before the kernel fails in the kernel's. This is what a person who
+@@ -855,7 +862,8 @@ async function main() {
+   // all on one shared memory. A page that is not cross-origin isolated
+   // has no shared memory, and its guest gets one CPU.
+   const shared = globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer === "function";
+-  const cpus = shared ? config.cpus : SINGLE_CPU;
++  // (PISCO's runtime is built for the one-CPU kernel)
++  const cpus = shared && !pisco.enabled ? config.cpus : SINGLE_CPU;
+ 
+   // The log's timestamps are how a start-up's time is accounted for.
+   tell(ToSupervisor.LOG, { message: `booting the kernel, ${cpus} CPUs` });
+@@ -864,6 +872,7 @@ async function main() {
+     cmdline: KERNEL_CMDLINE,
+     memoryMiB: config.memoryMiB,
+     cpus,
++    ...(config.display ? { display: { width: config.display.width, height: config.display.height, dpi: 96 } } : {}),
+     ...(config.network ? { net: supervisorNet() } : {}),
+     mounts: {
+       [BIN_DIR]: { fs: bin, readOnly: true },
+@@ -886,8 +895,14 @@ async function main() {
+     tell(ToSupervisor.LOG, { message: `the guest has ${booted} CPUs, not ${cpus}` });
+   }
+ 
++  // PISCO: its runtime in the kernel's memory; init has x86-64 files run through x86load (cmd/tabc-init)
++  if (pisco.enabled) {
++    await pisco.start((message) => tell(ToSupervisor.LOG, { message }));
++  }
++
+   // The guest is up and the image is mounted: the container is created.
+   guest = vm;
++  if (config.display) showDisplay(vm);
+   setStatus(State.WAITING, "created");
+   tell(ToSupervisor.READY);
+   await start;
+@@ -917,4 +932,66 @@ async function main() {
+   tell(ToSupervisor.EXIT, { status });
+ }
+ 
++// ---- a display (TABC_DISPLAY): the guest's framebuffer to the page, the page's keys and pointer to evdev ----
++
++// how often the worker looks for a new picture: the kernel runs on this thread, so a frame is sent between its slices
++const FRAME_MS = 33;
++
++// The SDK's frame() copies the whole picture as RGBA on this thread, the kernel's, every time. The display's own
++// pixels() is the framebuffer in place (XRGB8888, no copy): found by wrapping DisplayHost's methods (the first
++// frame() call meets it). Only the rows that changed since the last frame are copied and sent, as they are; the
++// page turns them into RGBA on its own thread.
++let displayHost = null;
++for (const name of ["pixels", "frame"]) {
++  const orig = DisplayHost.prototype[name];
++  if (typeof orig === "function") DisplayHost.prototype[name] = function (...args) { displayHost = this; return orig.apply(this, args); };
++}
++
++function showDisplay(vm) {
++  let last = null, lastW = 0, lastH = 0;
++  // (what the display costs the kernel's thread, said every 10 s while it draws)
++  const cost = { ms: 0, frames: 0, rows: 0, since: performance.now() };
++  const send = () => {
++    const t0 = performance.now();
++    try {
++      if (!displayHost) vm.frame();
++      const mode = displayHost?.mode, px = mode ? displayHost.pixels() : null;
++      if (px && mode) {
++        const { width, height, stride } = mode, words = stride >> 2;
++        const cur = new Uint32Array(px.buffer, px.byteOffset, (words * (height - 1)) + width);
++        if (!last || lastW !== width || lastH !== height) { last = new Uint32Array(words * height); lastW = width; lastH = height; last.fill(1); }
++        // the band of rows that changed
++        let y0 = -1, y1 = -1;
++        for (let y = 0; y < height; y++) {
++          const o = y * words;
++          for (let x = 0; x < width; x++) if (cur[o + x] !== last[o + x]) { if (y0 < 0) y0 = y; y1 = y; break; }
++        }
++        if (y0 >= 0) {
++          const from = y0 * words, to = Math.min(y1 * words + width, cur.length);
++          last.set(cur.subarray(from, to), from);
++          const band = cur.slice(from, to);
++          postMessage({ t: ToPage.FRAME, width, height, stride: words, y0, rows: y1 - y0 + 1, xrgb: band }, [band.buffer]);
++          cost.frames++; cost.rows += y1 - y0 + 1;
++        }
++      }
++    } catch (error) { tell(ToSupervisor.LOG, { message: `display: ${error}` }); }
++    cost.ms += performance.now() - t0;
++    if (performance.now() - cost.since > 10000) {
++      if (cost.frames) tell(ToSupervisor.LOG, { message: `display: ${cost.frames} frames (${Math.round(cost.rows / cost.frames)} rows each) in 10 s, ${cost.ms.toFixed(0)} ms of the kernel's thread` });
++      cost.ms = 0; cost.frames = 0; cost.rows = 0; cost.since = performance.now();
++    }
++    setTimeout(send, FRAME_MS);
++  };
++  send();
++}
++
++function onDisplayInput(evdev, data) {
++  switch (data.t) {
++    case ToGuest.KEY: { const k = domCodeToLinux(data.code); if (k) evdev.key(k, data.down); break; }
++    case ToGuest.POINTER: evdev.moveTo(data.x, data.y); break;
++    case ToGuest.BUTTON: { const b = domButtonToLinux(data.button); if (b) evdev.button(b, data.down); break; }
++    case ToGuest.WHEEL: evdev.wheel(data.clicks); break;
++  }
++}
++
+ main().catch(fatal);
+diff --git a/page/main.js b/page/main.js
+index 23e25b5..a7d51ce 100644
+--- a/page/main.js
++++ b/page/main.js
+@@ -109,6 +109,9 @@ guest.onmessage = ({ data }) => {
+     case ToPage.RESIZE:
+       terminal?.resize(data.cols, data.rows);
+       break;
++    case ToPage.FRAME:
++      showFrame(data);
++      break;
+   }
+ };
+ 
+@@ -119,3 +122,39 @@ guest.onerror = (event) => {
+   setStatus(State.FAILED, "failed");
+   show(`\r\n${RED}${event.message ?? "the container's worker failed to start"}${PLAIN}\r\n`);
+ };
++
++// A display (TABC_DISPLAY): the guest's picture on a canvas above the terminal, and the keys and the pointer over
++// it sent to the guest's evdev keyboard and mouse (the terminal keeps the keys while it has the focus)
++let screen = null;
++let screenImage = null;
++function showFrame({ width, height, stride, y0, rows, xrgb }) {
++  if (screen === null) {
++    screen = document.createElement("canvas");
++    screen.id = "screen";
++    screen.tabIndex = 0;
++    screen.style.cssText = "display:block;margin:0 auto;outline:none;cursor:default;max-width:100%;image-rendering:pixelated";
++    document.body.insertBefore(screen, terminalElement);
++    terminalElement.style.flex = "0 0 9rem";
++    const send = (m) => guest.postMessage(m);
++    const at = (e) => { const r = screen.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; };
++    screen.addEventListener("pointermove", (e) => send({ t: ToGuest.POINTER, ...at(e) }));
++    screen.addEventListener("pointerdown", (e) => { screen.focus(); send({ t: ToGuest.POINTER, ...at(e) }); send({ t: ToGuest.BUTTON, button: e.button, down: true }); e.preventDefault(); });
++    screen.addEventListener("pointerup", (e) => send({ t: ToGuest.BUTTON, button: e.button, down: false }));
++    screen.addEventListener("contextmenu", (e) => e.preventDefault());
++    screen.addEventListener("wheel", (e) => { send({ t: ToGuest.WHEEL, clicks: e.deltaY > 0 ? -1 : 1 }); e.preventDefault(); }, { passive: false });
++    screen.addEventListener("keydown", (e) => { send({ t: ToGuest.KEY, code: e.code, down: true }); e.preventDefault(); });
++    screen.addEventListener("keyup", (e) => { send({ t: ToGuest.KEY, code: e.code, down: false }); e.preventDefault(); });
++    screen.focus();
++  }
++  if (screen.width !== width || screen.height !== height) { screen.width = width; screen.height = height; }
++  // the rows that changed, XRGB8888 (a little-endian word: 0x00RRGGBB) to RGBA, here and not on the kernel's thread
++  if (!screenImage || screenImage.width !== width || screenImage.height !== rows) screenImage = new ImageData(width, rows);
++  const out = new Uint32Array(screenImage.data.buffer);
++  for (let y = 0; y < rows; y++) {
++    const s = y * stride, d = y * width;
++    for (let x = 0; x < width; x++) { const v = xrgb[s + x]; out[d + x] = 0xff000000 | (v & 0xff) << 16 | (v & 0xff00) | (v >>> 16 & 0xff); }
++  }
++  screen.getContext("2d").putImageData(screenImage, 0, y0);
++}
++// (for a test driving the page: keys and the pointer as a person would send them)
++globalThis.tabcInput = (m) => guest.postMessage(m);
+diff --git a/page/messages.js b/page/messages.js
+index 43e2039..1b94adc 100644
+--- a/page/messages.js
++++ b/page/messages.js
+@@ -11,11 +11,18 @@ export const ToPage = Object.freeze({
+   OPEN: "open",
+   SHOW: "show",
+   RESIZE: "resize",
++  // a display's picture (TABC_DISPLAY): {width, height, data}, RGBA
++  FRAME: "frame",
+ });
+ 
+ // From the page: what was typed into the terminal, as bytes.
+ export const ToGuest = Object.freeze({
+   TYPED: "typed",
++  // on a display: a key ({code: a DOM KeyboardEvent.code, down}), the pointer ({x, y}: 0..1), a button ({button, down}), the wheel ({clicks})
++  KEY: "key",
++  POINTER: "pointer",
++  BUTTON: "button",
++  WHEEL: "wheel",
+ });
+ 
+ // How a container is doing. The states are the status dot's colours
+diff --git a/page/pisco.js b/page/pisco.js
+new file mode 100644
+index 0000000..1d9a6cc
+--- /dev/null
++++ b/page/pisco.js
+@@ -0,0 +1,283 @@
++// PISCO in tabc's guest: an amd64 image's programs run as lifted wasm (PISCO's lifter: x86-64 to C to wasm, ahead
++// of time), as ordinary tasks of the same unkernel kernel, instead of under an emulator.
++//
++// The kernel (unkernel's, as tabc ships it) is patched so that its one entry into user code, kw_run, asks PISCO
++// first: a task whose registers say x86-64 runs on pisco.run, any other on kwemu as before. This module:
++// - lets the kernel's memory grow past its RAM, and gives the kernel its `pisco` imports (a trampoline whose table
++//   is filled once PISCO's runtime is there);
++// - fetches PISCO's runtime (runtime.wasm), the loader (x86load, an aarch64 program run as binfmt_misc's interpreter of
++//   x86-64 files) and the image's lifted programs (a side module each, by the sha256 of the program's image), and
++//   compiles them while the kernel boots;
++// - after boot, instantiates the runtime in the kernel's memory above its RAM and registers x86load.
++// A program is registered when it first runs: the runtime rebuilds its image from memory, and the module of that
++// image's sha256 is instantiated. One no container of this image has run before is lifted by the supervisor, on the
++// host (internal/supervisor/pisco.go), once; it is kept for every image after that.
++
++const BASE = new URL("pisco/", location.href);
++const TOP = 0x90000000;           // the memory may grow to 2.25 GiB: the kernel's RAM (up to 2 GiB), then PISCO's
++const RUNTIME_AT = 0x81000000;    // what the runtime's module needs (its data and heap above 2 GiB)
++
++export const enabled = new URL(location.href).searchParams.get("pisco") !== "0";
++let say = null;
++const log = (m) => { console.log(`[pisco] ${m}`); say?.(`pisco: ${m}`); };
++const t0 = performance.now();
++const ms = () => `${(performance.now() - t0).toFixed(0)} ms`;
++
++const fetchBytes = async (url) => {
++  const r = await fetch(url, { cache: "no-cache" });   // (a module lifted again keeps its name: asked again each time)
++  if (!r.ok) throw new Error(`${url}: ${r.status}`);
++  return new Uint8Array(await r.arrayBuffer());
++};
++const compile = async (url) => WebAssembly.compile(await fetchBytes(url));
++
++let kmem = null, kex = null, rt = null;
++const ttab = new WebAssembly.Table({ element: "anyfunc", initial: 4 });
++let trampoline = null;
++// everything starts loading now, beside the kernel's own fetch and boot
++export const ready = enabled ? (async () => {
++  const [tramp, runtime, loader, qemu, index] = await Promise.all([
++    compile(new URL("tramp.wasm", BASE)), compile(new URL("runtime.wasm", BASE)), fetchBytes(new URL("x86load", BASE)),
++    fetchBytes(new URL("qemu-x86_64", BASE)).catch(() => null),
++    fetch(new URL("index.json", BASE)).then((r) => (r.ok ? r.json() : {})),
++  ]);
++  trampoline = new WebAssembly.Instance(tramp, { js: { tab: ttab } });
++  const modules = new Map();
++  // those most of this image's containers ran are compiled now; the others when they are first met
++  for (const [sha, { file, eager }] of Object.entries(index)) {
++    const url = new URL(`lifted/${file}`, BASE);
++    if (eager) { const p = compile(url); modules.set(sha, () => p); } else modules.set(sha, () => compile(url));
++  }
++  log(`runtime fetched; ${[...Object.values(index)].filter((e) => e.eager).length} of ${modules.size} lifted programs compiling (${ms()})`);
++  return { runtime, loader, qemu, modules };
++})() : null;
++
++if (enabled) {
++  const OrigMemory = WebAssembly.Memory;
++  function Memory(desc) {
++    if (!desc.shared && !desc.address && desc.maximum === desc.initial && desc.initial >= 1024) desc = { ...desc, maximum: TOP / 65536 };
++    return new OrigMemory(desc);
++  }
++  Memory.prototype = OrigMemory.prototype;
++  WebAssembly.Memory = Memory;
++  const origInstantiate = WebAssembly.instantiate;
++  WebAssembly.instantiate = async function (m, imports, ...rest) {
++    if (imports && imports.unkernel && imports.env && imports.env.memory && m instanceof WebAssembly.Module &&
++        WebAssembly.Module.imports(m).some((i) => i.module === "pisco")) {
++      await ready;
++      imports = { ...imports, pisco: trampoline.exports };
++      kmem = imports.env.memory;
++      const r = await origInstantiate.call(this, m, imports, ...rest);
++      kex = (r.instance ?? r).exports;
++      return r;
++    }
++    return origInstantiate.call(this, m, imports, ...rest);
++  };
++}
++
++// web/side.mjs, for a memory that is not shared
++function loadSide(module, name) {
++  const ex = rt.exports;
++  const sec = new Uint8Array(WebAssembly.Module.customSections(module, "dylink.0")[0]);
++  const at = { i: 0 };
++  const leb = () => { let v = 0, s = 0, x; do { x = sec[at.i++]; v |= (x & 0x7f) << s; s += 7; } while (x & 0x80); return v >>> 0; };
++  let memSize = 0, memAlign = 0, tableSize = 0;
++  while (at.i < sec.length) { const kind = sec[at.i++], len = leb(), end = at.i + len; if (kind === 1) { memSize = leb(); memAlign = leb(); tableSize = leb(); } at.i = end; }
++  const memBase = memSize ? ex.rt_side_alloc(memSize, 2 ** memAlign) >>> 0 : 0;   // (above 2 GiB: unsigned)
++  const table = ex.__indirect_function_table, tableBase = table.length;
++  if (tableSize) table.grow(tableSize);
++  const env = {
++    memory: kmem, __indirect_function_table: table, __stack_pointer: ex.__stack_pointer,
++    __memory_base: new WebAssembly.Global({ value: "i32", mutable: false }, memBase),
++    __table_base: new WebAssembly.Global({ value: "i32", mutable: false }, tableBase),
++  };
++  const got = {}, gotFunc = {};
++  for (const i of WebAssembly.Module.imports(module)) {
++    if (i.module === "env" && i.kind === "function") { if (!ex[i.name]) throw new Error(`${name}: the runtime exports no ${i.name}`); env[i.name] = ex[i.name]; }
++    else if (i.module === "GOT.mem") got[i.name] = new WebAssembly.Global({ value: "i32", mutable: true }, ex[i.name].value);
++    else if (i.module === "GOT.func") { const at = table.length; table.grow(1); table.set(at, ex[i.name]); gotFunc[i.name] = new WebAssembly.Global({ value: "i32", mutable: true }, at); }
++  }
++  const side = new WebAssembly.Instance(module, { env, "GOT.mem": got, "GOT.func": gotFunc });
++  side.exports.__wasm_apply_data_relocs?.();
++  side.exports.__wasm_call_ctors?.();
++  ex.rt_program_register((memBase + (side.exports[`${name}_program`].value >>> 0)) | 0);
++}
++
++const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
++
++// After boot: PISCO's runtime in the kernel's memory, and x86load as the interpreter of x86-64 files. Returns the
++// loader's bytes, for the caller to put where the shell below finds it (registerCommand).
++export async function start(sayTo) {
++  say = sayTo;
++  const { runtime, loader, qemu, modules } = await ready;
++  if (!kmem) throw new Error("PISCO: the kernel is not the patched one (no pisco imports)");
++  if (kmem.buffer.byteLength < RUNTIME_AT) kmem.grow((RUNTIME_AT - kmem.buffer.byteLength) / 65536);
++  const dec = new TextDecoder();
++  const str = (p, n) => dec.decode(new Uint8Array(kmem.buffer, p >>> 0, n >>> 0).slice());   // (the runtime's pointers are above 2 GiB: unsigned)
++  const nowNs = () => BigInt(Math.round((performance.timeOrigin + performance.now()) * 1e6));
++  // a program's module, by its image's sha256: loaded once; a second task that meets it meanwhile waits for it
++  const loading = new Map();
++  // met for the first time: the supervisor lifts it on the host (once; kept by its sha256), and it is compiled here
++  // (urgent: a task waits for it, and the host lifts it before those lifted for a later run)
++  const lifting = new Map(), urgentOnes = new Set();
++  const failed = new Set();   // (a task waiting for one of these is told 0: it gets SIGILL, not a sleep for ever)
++  // A whole lift a task waits for (urgent, or again with a miss) holds its request open until it is done, and the
++  // supervisor does them one at a time: two at most are sent, the others wait here. The browser has six connections
++  // to the supervisor, and a shallow lift (seconds) or a guest's file behind six held ones waited as long as libgtk's
++  // lift (half an hour): gtk-query-immodules-3.0 asleep with all the shallow lifts it needed done but one.
++  let held = 0; const heldQueue = [];
++  const holding = async (send) => {
++    if (held >= 2) await new Promise((r) => heldQueue.push(r)); else held++;
++    try { return await send(); } finally { const next = heldQueue.shift(); if (next) next(); else held--; }
++  };
++  const lift = (sha, image, entries, urgent = false) => {
++    if (urgent && lifting.has(sha) && !urgentOnes.has(sha)) lifting.delete(sha);   // (asked again, ahead of the queue)
++    if (urgent) urgentOnes.add(sha);
++    if (!lifting.has(sha)) lifting.set(sha, (async () => {
++      // (one not urgent is queued by the supervisor and lifted in the background, for a later run: answered at once,
++      // 202; the browser's six connections to the supervisor, which the guest's files come through too, stay free)
++      const t = performance.now();
++      const body = new Uint8Array(image.length + entries.length); body.set(image); body.set(entries, image.length);
++      const send = () => fetch(new URL(`lift?sha=${sha}&len=${image.length}${urgent ? "&urgent=1" : "&background=1"}`, BASE), { method: "POST", body });
++      const r = await (urgent ? holding(send) : send());
++      if (r.status === 202) { lifting.delete(sha); return null; }
++      if (urgent) log(`lifting a program met for the first time (${image.length} bytes, sha256 ${sha.slice(0, 16)}), for a task that waits: once, on the host`);
++      if (!r.ok) { log(`could not lift it: ${await r.text()}`); failed.add(sha); return null; }
++      const m = await WebAssembly.compile(await r.arrayBuffer());
++      log(`lifted ${sha.slice(0, 16)} in ${((performance.now() - t) / 1000).toFixed(1)} s`);
++      modules.set(sha, () => Promise.resolve(m));
++      return m;
++    })().catch((e) => { log(`${sha.slice(0, 16)}: ${e}`); return null; }));
++    return lifting.get(sha);
++  };
++  const relifts = new Map();
++  const relift = (sha, image, entries, miss) => {
++    const job = { state: undefined };
++    (async () => {
++      const t = performance.now();
++      log(`${sha.slice(0, 16)} has no function at 0x${miss}: lifting it again with one, for a task that waits`);
++      const body = new Uint8Array(image.length + entries.length); body.set(image); body.set(entries, image.length);
++      const r = await holding(() => fetch(new URL(`lift?sha=${sha}&len=${image.length}&miss=${miss}`, BASE), { method: "POST", body }));
++      if (!r.ok) { log(`could not lift it again: ${await r.text()}`); job.state = 0; return; }
++      const m = await WebAssembly.compile(await r.arrayBuffer());
++      modules.set(sha, () => Promise.resolve(m));
++      loadSide(m, `p_${sha.slice(0, 16)}`); forgetShallow(sha);
++      log(`${sha.slice(0, 16)} lifted again in ${((performance.now() - t) / 1000).toFixed(1)} s, registered`);
++      job.state = 1;
++    })().catch((e) => { log(`${sha.slice(0, 16)}: ${e}`); job.state = 0; });
++    return job;
++  };
++  // the functions at one address, lifted in seconds for a task that waits, registered beside the others (a program
++  // can have several, and the whole one takes their place when it comes): state undefined while it is lifted
++  const shallows = new Map(), registered = new Set();
++  const shallow = (sha, image, pc) => {
++    const key = `${sha}@${pc}`;
++    if (shallows.has(key)) return shallows.get(key);
++    const job = { state: undefined };
++    shallows.set(key, job);
++    (async () => {
++      const t = performance.now();
++      const r = await fetch(new URL(`lift?sha=${sha}&len=${image.length}&shallow=${pc}`, BASE), { method: "POST", body: image });
++      if (!r.ok) { log(`no shallow lift at 0x${pc}: ${await r.text()}`); job.state = 0; return; }
++      loadSide(await WebAssembly.compile(await r.arrayBuffer()), `s_${sha.slice(0, 16)}_${pc}`);
++      log(`${sha.slice(0, 16)} at 0x${pc}: a shallow lift in ${((performance.now() - t) / 1000).toFixed(1)} s, registered`);
++      job.state = 1;
++    })().catch((e) => { log(`${sha.slice(0, 16)} at 0x${pc}: ${e}`); job.state = 0; });
++    return job;
++  };
++  // the code of an image: its executable segments (PT_LOAD with PF_X), hashed
++  const byCode = new Map(), images = new Map();
++  const codeKey = async (image) => {
++    const dv = new DataView(image.buffer, image.byteOffset, image.byteLength), parts = [];
++    const po = Number(dv.getBigUint64(32, true)), pn = dv.getUint16(56, true);
++    for (let i = 0; i < pn && po + 56 * (i + 1) <= image.length; i++) {
++      const at = po + 56 * i, off = Number(dv.getBigUint64(at + 8, true)), fs = Number(dv.getBigUint64(at + 32, true));
++      if (dv.getUint32(at, true) === 1 && (dv.getUint32(at + 4, true) & 1) && off + fs <= image.length) parts.push(image.subarray(off, off + fs));
++    }
++    const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let k = 0;
++    for (const p of parts) { all.set(p, k); k += p.length; }
++    return hex(await crypto.subtle.digest("SHA-256", all));
++  };
++  // a whole module registered takes the place of the program's shallow ones in the runtime (rt_program_register):
++  // they are forgotten here too, and a task that misses at one of their addresses again gets one again (it was told
++  // "done" by the old one and met no function: gtk3-demo's second start, after libglycin was lifted again)
++  const forgetShallow = (sha) => { for (const k of [...shallows.keys()]) if (k.startsWith(`${sha}@`)) shallows.delete(k); };
++  const lastEntry = (entries) => new DataView(entries.buffer).getBigUint64(entries.length - 8, true).toString(16);
++  const load = async (sha, image, entries) => {
++    const m = await (modules.get(sha)?.() ?? lift(sha, image, entries, true));
++    if (!m) return 0;
++    loadSide(m, `p_${sha.slice(0, 16)}`); forgetShallow(sha);
++    registered.add(sha);
++    log(`program ${sha.slice(0, 16)} registered (${ms()})`);
++    return 1;
++  };
++  const programImage = new WebAssembly.Suspending(async (addr, len, fns, nfns, wait) => {
++    addr >>>= 0; len >>>= 0; fns >>>= 0; nfns >>>= 0;
++    // (what the runtime hands over is read before the first await: another task may run while this one waits)
++    let image = new Uint8Array(kmem.buffer, addr, len).slice();
++    const entries = new Uint8Array(kmem.buffer.slice(fns, fns + 8 * nfns));   // (the functions its dynamic symbols name: u64s)
++    let sha = hex(await crypto.subtle.digest("SHA-256", image));
++    // The image is read from the task's memory, its data as the program left it: a library met again after its
++    // code ran (a miss, wait 4) is the same code with other data, and its sha another (libgtk lifted twice, half an
++    // hour each). The same code is the program first met with it: its sha, and its image (the supervisor checks it).
++    {
++      const code = await codeKey(image), first = byCode.get(code);
++      if (!first) { byCode.set(code, sha); images.set(sha, image); }
++      else if (first !== sha && !modules.has(sha) && !registered.has(sha) && !loading.has(sha)) { sha = first; image = images.get(first); }
++    }
++    // a task the runtime can start again on qemu-user does not wait for a lift: it is lifted for the next run (-1)
++    // wait 2: what else the run has mapped, for the next run: lifted in the background, nothing registered now
++    if (wait === 2) { if (!modules.has(sha) && !loading.has(sha) && qemu) lift(sha, image, entries); return -1; }
++    // wait 3: a task that cannot go to qemu-user and sleeps in the kernel meanwhile: lifted first, answered at once
++    // (the whole program lifted first and registered when it comes, as for a task that waits; meanwhile the
++    // functions at the address the task waits at, its entries' last, lifted shallow)
++    const loadAll = () => { if (!loading.has(sha)) loading.set(sha, load(sha, image, entries).catch((e) => { log(`${sha.slice(0, 16)}: ${e}`); return 0; })); };
++    // wait 4: a miss, code a registered program has no function for (an address taken the lifter did not see,
++    // the last entry): lifted again with it, the module registered again; asked again by the task until then (-1)
++    if (wait === 4) {
++      const miss = lastEntry(entries), key = `${sha}@${miss}`;
++      // the whole program there and no function at the address: the lifter missed it, so lifted again with it
++      // (kept for every later lift); in any case the functions there at once, shallow
++      if (registered.has(sha) && !relifts.has(key)) relifts.set(key, relift(sha, image, entries, miss));
++      if (!registered.has(sha) && !failed.has(sha)) loadAll();
++      const j = shallow(sha, image, miss), w = relifts.get(key);
++      if (j.state === 1 || w?.state === 1) return 1;
++      return j.state === 0 && (!w || w.state === 0) ? 0 : -1;
++    }
++    // Nothing here waits for a lift (an await suspends the whole kernel, every task): a module compiled already is
++    // registered at once; otherwise a task that can go to qemu-user goes (-1), and one that cannot gets the
++    // functions at its address shallow and sleeps (-1, wait 3) while the whole program is lifted
++    if (modules.has(sha) || registered.has(sha)) { loadAll(); return loading.get(sha); }
++    if (failed.has(sha)) return 0;
++    if (wait === 3) { loadAll(); const j = shallow(sha, image, lastEntry(entries)); return j.state === 1 ? 1 : -1; }
++    if (!qemu) { loadAll(); return loading.get(sha); }
++    // (a second for the host to answer: one lifted already, for another container, comes back at once)
++    if (loading.has(sha)) return -1;
++    const m = await Promise.race([lift(sha, image, entries), new Promise((r) => setTimeout(r, 1000, null))]);
++    if (!m) return -1;
++    loadAll(); return loading.get(sha);
++  });
++  rt = new WebAssembly.Instance(runtime, {
++    env: { memory: kmem },
++    kernel: { kw_user_addr: kex.kw_user_addr },
++    host: { log: (p, n) => log(str(p, n)), now_ns: nowNs, program_image: programImage },
++    wasi_snapshot_preview1: {
++      clock_time_get: (id, prec, out) => { new DataView(kmem.buffer).setBigUint64(out >>> 0, nowNs(), true); return 0; },
++      fd_close: () => 0, fd_seek: () => 70,
++      fd_write: (fd, iov, n, out) => {
++        const dv = new DataView(kmem.buffer); let t = 0;
++        iov >>>= 0;
++        for (let k = 0; k < n; k++) { const p = dv.getUint32(iov + 8 * k, true), l = dv.getUint32(iov + 8 * k + 4, true); log(str(p, l)); t += l; }
++        dv.setUint32(out >>> 0, t, true); return 0;
++      },
++    },
++  });
++  rt.exports._initialize();
++  ttab.set(0, rt.exports.pisco_mine); ttab.set(1, rt.exports.pisco_run); ttab.set(2, rt.exports.pisco_after); ttab.set(3, rt.exports.pisco_flush);
++  log(`runtime up (${ms()})${qemu ? "; qemu-user for programs not lifted yet" : ""}`);
++  return loader;
++}
++
++export const stats = () => rt?.exports.pisco_stats();
++// (for a debugger attached to the guest's worker: pisco_trace(2) logs every system call, pisco_trace(0) stops)
++globalThis.pisco_trace = (t) => rt?.exports.pisco_trace(t);
++globalThis.pisco_stats = stats;

@@ -1,0 +1,165 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PISCO</title>
+<link rel="stylesheet" href="store.css">
+<style>
+  .crumbs { padding: var(--s-5) 0 var(--s-3); font-size: var(--text-sm); color: var(--muted); display: flex; gap: .5em; }
+  .crumbs a { color: var(--muted); }
+  .app-head { display: grid; gap: var(--s-3); padding-bottom: var(--s-5); }
+  .app-head h1 { font: 600 clamp(2rem, 1.3rem + 2.6vw, 3.2rem)/1.04 var(--font-serif); letter-spacing: -0.022em; text-wrap: balance; }
+  .app-head h1 small { display: block; font: 400 0.42em/1.3 var(--font-sans); letter-spacing: -0.005em; color: var(--muted); margin-top: .35em; }
+  .app-head .row { gap: var(--s-2) var(--s-4); }
+  .app-main { display: grid; grid-template-columns: minmax(0, 1fr) 21rem; gap: var(--s-6); align-items: start; }
+  .side { display: grid; gap: var(--s-4); }
+  .panel { background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius-lg); padding: var(--s-5); display: grid; gap: var(--s-4); }
+  .panel h2 { font: 600 var(--text-md)/1.3 var(--font-sans); }
+  .panel p { font-size: var(--text-sm); color: var(--ink-2); }
+  .panel > .button { width: 100%; }
+  .big-num { font: 500 var(--text-xl)/1 var(--font-mono); letter-spacing: -0.02em; }
+  .split { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-3); }
+  .split div { display: grid; gap: .2rem; }
+  .safety { display: grid; gap: .45rem; font-size: var(--text-sm); }
+  .safety li { display: grid; grid-template-columns: 1rem 1fr; gap: var(--s-2); color: var(--ink-2); }
+  .safety svg { width: 1rem; height: 1rem; margin-top: .2rem; color: var(--level-plays); }
+  .details { margin-top: var(--s-6); }
+  .details section, .side > section { padding: var(--s-5) 0; border-top: 1px solid var(--rule); }
+  .side > section { padding-top: var(--s-4); }
+  .details section > h2, .side > section > h2 { font: 600 var(--text-lg)/1.3 var(--font-sans); letter-spacing: -0.01em; margin-bottom: var(--s-3); }
+  .controls { display: grid; grid-template-columns: max-content 1fr; gap: .5rem var(--s-4); font-size: var(--text-sm); align-items: baseline; }
+  .controls kbd { font-size: .8rem; }
+  .licences { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+  .licences td { padding: .55rem 0; border-top: 1px solid var(--rule); vertical-align: top; }
+  .licences td:last-child { font-family: var(--font-mono); font-size: var(--text-xs); text-align: right; color: var(--muted); }
+  .history { display: grid; gap: 0; font-size: var(--text-sm); }
+  .history li { display: grid; grid-template-columns: 6.5rem 1fr; gap: var(--s-3); padding: .55rem 0; border-top: 1px solid var(--rule); }
+  .collapsible summary { cursor: pointer; font-weight: 500; }
+  .collapsible[open] summary { margin-bottom: var(--s-3); }
+  .art-switch { display: flex; gap: var(--s-2); align-items: center; font-size: var(--text-xs); color: var(--muted); margin-top: var(--s-2); }
+  .file-drop--compact { padding: var(--s-5) var(--s-4); }
+  .file-drop--compact .file-drop__title { font-size: var(--text-md); }
+  @media (max-width: 60rem) { .app-main, .details { grid-template-columns: 1fr; } .side { position: static; } }
+</style>
+</head>
+<body>
+<main class="page" id="main"></main>
+<script type="module">
+  import { buildTime, wire, stage, player, poster, systemDot, kindBadge, levelMeter, command, sha256, knownFile, byName, mb, esc, ICON, KINDS, LEVELS, SYSTEMS, PLACE, toast, $, $$, q } from './store.js';
+  wire('apps.html');
+  const app = byName(q.get('app') || 'doom');
+  document.title = `${app.title} · PISCO`;
+  const verb = app.type === 'game' ? 'Play' : 'Run';
+  const on = PLACE === 'machine';
+  const ok = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`;
+  const buildMin = buildTime(app);
+
+  // the side panel: what this app needs, by its kind
+  const side = {
+    here: () => `<div class="panel" aria-labelledby="get">
+        <h2 id="get">${verb} it here</h2>
+        <div class="split"><div><span class="t-label">Download</span><span class="big-num">${app.download ? mb(app.download.bytes) : app.imageSize}</span></div>
+          <div><span class="t-label">${app.measured?.firstFrame ? 'First picture' : 'Done in'}</span><span class="big-num">${app.measured?.firstFrame || app.measured?.done || '–'} s</span></div></div>
+        <p class="t-small muted">Measured ${app.measured ? esc(app.measured.where) : ''}. ${app.download?.compressed ? `Sent compressed, it would be ${mb(app.download.compressed)}.` : ''}</p>
+        <button class="button" type="button" data-copy="${location.origin}${location.pathname}?app=${app.name}">${ICON.share}<span>Copy the link to share</span></button>
+      </div>
+      <div class="panel"><h2>On your computer</h2><p>With PISCO installed, it runs without this site, and keeps its saves in a folder of yours.</p>
+        ${command(app.install)}${command(`pisco open ${app.name}`)}
+        <a class="t-small" href="get.html">Get PISCO: one line in a terminal</a></div>`,
+    free: () => `<div class="panel" aria-labelledby="get">
+        <h2 id="get">Free from ${esc(app.publisher)}</h2>
+        <div class="split"><div><span class="t-label">Its installer</span><span class="big-num">${mb(app.input.bytes)}</span></div><div><span class="t-label">Building</span><span class="big-num">~${Math.round(app.build.s / 60)} min</span></div></div>
+        <p>PISCO downloads <span class="mono t-small">${esc(app.input.file)}</span> from ${esc(app.publisher)}’s own site, checks it is the file we know, and builds ${esc(app.title)} on your computer. It takes ${buildMin}, once.</p>
+        ${on ? `<a class="button button--power button--lg" href="build.html?app=${app.name}&place=machine">Get ${esc(app.title)}</a>`
+             : `<a class="button button--power button--lg" href="get.html?app=${app.name}">Get ${esc(app.title)} with PISCO</a>
+                <a class="button" href="build.html?app=${app.name}&where=web">Try building it in this tab <span class="t-small muted">(experiment)</span></a>`}
+        <p class="t-small muted">Or download it yourself from <a href="${app.input.page}">${esc(app.publisher)}’s page</a> and drop it on PISCO.</p>
+      </div>`,
+    yours: () => `<div class="panel" aria-labelledby="get">
+        <h2 id="get">Needs your copy</h2>
+        <p>We cannot give you ${esc(app.title)}. If you have <span class="mono t-small">${esc(app.input.file)}</span>${app.input.bytes ? ` (${mb(app.input.bytes)})` : ''}, PISCO checks it on your computer and builds the game there.</p>
+        <div class="file-drop file-drop--compact" data-file-drop><span class="file-drop__title">Drop it here</span><span class="t-small muted">or</span>
+          <button class="button" type="button" data-pick>Choose the file</button><input type="file" hidden></div>
+        <div data-result></div>
+        <p class="t-small muted">${esc(app.input.where || '')}${app.input.also ? ` And ${esc(app.input.also)}.` : ''}</p>
+      </div>`,
+    later: () => `<div class="panel"><h2>Not ready for everyone yet</h2><p>It runs, but only from PISCO’s source code for now. It will be here when it can be built or published like the others.</p></div>`,
+  }[app.kind]();
+
+  const safety = `<div class="panel"><h2>What it can do</h2><ul class="safety" role="list">
+      <li>${ok}<span>No network: it cannot reach the internet.</span></li>
+      <li>${ok}<span>No files of yours, but the ones you give it.</span></li>
+      <li>${ok}<span>${app.saves ? esc(app.saves) : 'It keeps nothing after it ends.'}</span></li>
+      ${app.kind !== 'here' ? `<li>${ok}<span>Your installer is checked on your computer and never sent anywhere.</span></li>` : ''}
+    </ul></div>`;
+
+  const showStage = app.kind === 'here';
+  $('#main').innerHTML = `
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="apps.html">Apps</a><span aria-hidden="true">/</span><a href="apps.html?system=${app.system}">${SYSTEMS[app.system].label}</a></nav>
+    <header class="app-head"><h1>${esc(app.title)}${app.subtitle ? `<small>${esc(app.subtitle)}</small>` : ''}</h1>
+      <div class="row">${kindBadge(app.kind)}${systemDot(app.system)}${app.year ? `<span class="t-small num">${app.year}</span>` : ''}<span class="t-small muted">${esc(app.maker || '')}</span>${levelMeter(app.level, true)}</div></header>
+    <div class="app-main">
+      <div>${showStage ? stage(app, { force: q.get('state') || undefined }) : `<div class="stage"><div class="stage__screen" data-art>${poster(app, { standin: q.get('art') === 'frame' })}</div>
+        <div class="stage__bar"><span class="stage__status"><span class="light"></span>${app.kind === 'free' ? 'Built on your computer, then it plays here or in its own window' : 'Built from your copy, on your computer'}</span></div></div>
+        <div class="art-switch" role="group" aria-label="The picture on this page (for the owner of the mock)"><span>Picture:</span>
+          <button class="chip" type="button" data-art="title"${q.get('art') === 'frame' ? '' : ' data-pressed'}>Title card</button><button class="chip" type="button" data-art="frame"${q.get('art') === 'frame' ? ' data-pressed' : ''}>A frame from our own run (stand-in)</button></div>`}
+      <div class="details">
+        <section><h2>About</h2><div class="prose">${(app.about || [app.blurb]).map((p) => `<p>${esc(p)}</p>`).join('')}</div></section>
+        <section><h2>How far it is checked</h2><div class="stack">${levelMeter(app.level, true)}<p class="prose">${esc(app.levelNote || LEVELS[app.level]?.what || '')}</p>
+          <p class="t-small muted prose">${esc(LEVELS[app.level]?.what || '')} Every app is checked against the real system, or the closest thing to it we can run: Windows apps against Wine, Linux programs against Linux, consoles and Ataris against their emulators.</p></div></section>
+        ${app.controls ? `<section><h2>Controls</h2><div class="controls">${app.controls.map(([k, v]) => `<span>${k.split(/, | /).length > 2 || k.length > 6 ? esc(k) : k.split(' ').map((x) => `<kbd>${esc(x)}</kbd>`).join(' ')}</span><span>${esc(v)}</span>`).join('')}</div>
+          <p class="t-small muted" style="margin-top:var(--s-3)">Click the game to give it the keyboard and the mouse. Hold <kbd>Esc</kbd> for a second to take them back.</p></section>` : ''}
+        <section><h2>Where it comes from</h2>
+          <table class="licences"><tbody>${(app.licences || []).map(([w, l]) => `<tr><td>${esc(w)}</td><td>${esc(l)}</td></tr>`).join('')}</tbody></table>
+          ${app.sources ? `<p class="t-small" style="margin-top:var(--s-3)">Source code: ${app.sources.map(([n, u]) => `<a href="${u}">${esc(n)}</a>`).join(', ')}, and <a href="https://github.com/Yhozen/pisco/tree/main/recipes/${app.name}">how PISCO builds it</a>.</p>` : `<p class="t-small" style="margin-top:var(--s-3)"><a href="https://github.com/Yhozen/pisco/tree/main/recipes/${app.name}">How PISCO builds it</a>. Nothing of the game is in PISCO’s repository: only the steps, and the fingerprint of the file it expects.</p>`}
+        </section>
+        <section><h2>History</h2><ul class="history" role="list">
+          <li><span class="num t-small">2026-12-03</span><span>${app.kind === 'here' ? 'Published with PISCO 0.2.0.' : 'In the catalogue with PISCO 0.2.0.'} ${esc(app.levelNote || '')}</span></li>
+          <li><span class="num t-small">2026-11</span><span class="muted">First ran in PISCO.</span></li></ul></section>
+      </div></div>
+      <aside class="side">${side}${safety}
+        <section class="details-side"><h2>Facts</h2><dl class="facts">
+          <dt>Made for</dt><dd>${esc(SYSTEMS[app.system].long)}</dd>
+          ${app.year ? `<dt>Year</dt><dd class="num">${app.year}</dd>` : ''}${app.version ? `<dt>Version</dt><dd>${esc(app.version)}</dd>` : ''}
+          ${app.download ? `<dt>Download</dt><dd>${mb(app.download.bytes)}: ${esc(app.download.parts)}</dd>` : ''}
+          ${app.input?.bytes ? `<dt>Its installer</dt><dd>${mb(app.input.bytes)}, <span class="mono t-small">${esc(app.input.file)}</span></dd>` : ''}
+          <dt>Needs</dt><dd>${app.needsGpu ? 'A browser with WebGPU: Chrome or Edge, or Safari on macOS 26' : 'Any recent browser'}</dd></dl></section>
+        <section><details class="collapsible"><summary>How it works, for the curious</summary><dl class="facts">
+          <dt>Recipe</dt><dd class="mono t-small">recipes/${app.name}</dd>
+          <dt>Runtime</dt><dd class="mono t-small">base/${{ xbox: 'xbox-series', win32: 'windows-x86', win64: 'windows-x64', linux: 'linux-x64', machine: 'microvm-x64', dos: 'dos', a2600: 'atari-2600', a800: 'atari-800xl', ps5: 'ps5' }[app.system]}:1</dd>
+          ${app.input?.sha256 ? `<dt>File’s sha256</dt><dd class="mono t-small">${app.input.sha256}</dd>` : ''}
+          ${app.kind === 'here' ? `<dt>Image</dt><dd class="mono t-small">ghcr.io/yhozen/pisco/${app.name}:0.2.0</dd>` : ''}
+          <dt>How</dt><dd>Its x86 code is translated to C once, compiled to WebAssembly, and linked with a runtime that answers what it asks of its system. Nothing is emulated while it runs.</dd></dl></details></section>
+      </aside>
+    </div>`;
+
+  if (showStage) player($('.stage'), app);
+  $$('[data-art]').forEach((b) => b.addEventListener('click', () => {
+    if (b.tagName !== 'BUTTON') return;
+    $('.stage__screen[data-art]').innerHTML = poster(app, { standin: b.dataset.art === 'frame' });
+    $$('.art-switch .chip').forEach((c) => c.toggleAttribute('data-pressed', c === b));
+  }));
+
+  // your copy: checked here, by its sha256; nothing is sent
+  const drop = $('[data-file-drop]');
+  if (drop) {
+    const input = $('input[type=file]', drop), out = $('[data-result]');
+    const check = async (file) => {
+      out.innerHTML = `<div class="progress" data-progressing role="progressbar" aria-label="Checking ${esc(file.name)}"><div class="progress__head"><span>Checking ${esc(file.name)}</span><span class="num" data-pct>0%</span></div><div class="progress__track"><div class="progress__indicator" style="width:0"></div></div></div>`;
+      const hex = await sha256(file, (p) => { $('.progress__indicator', out).style.width = `${(p * 100).toFixed(1)}%`; $('[data-pct]', out).textContent = `${Math.round(p * 100)}%`; });
+      const k = knownFile(hex, file.name, file.size);
+      out.innerHTML = k?.app === app && k.exact
+        ? `<div class="result" data-match="yes" style="grid-template-columns:1fr"><div class="stack"><b>This is the file.</b><p class="hash">sha256 <b>${hex}</b></p><a class="button button--power" href="build.html?app=${app.name}${on ? '&place=machine' : ''}">Build ${esc(app.title)}</a></div></div>`
+        : `<div class="result" data-match="no"><div class="stack"><b>This is not the file ${esc(app.title)} needs.</b><p class="t-small">${k ? `It has the right name, but other contents: another version, or a damaged download.` : `PISCO does not know this file.`}</p><p class="hash">sha256 ${hex}</p></div></div>`;
+    };
+    $('[data-pick]', drop).onclick = () => input.click();
+    input.onchange = () => input.files[0] && check(input.files[0]);
+    drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.dataset.dragOver = ''; });
+    drop.addEventListener('dragleave', () => delete drop.dataset.dragOver);
+    drop.addEventListener('drop', (e) => { e.preventDefault(); delete drop.dataset.dragOver; const f = e.dataTransfer.files[0]; if (f) check(f); });
+  }
+</script>
+</body>
+</html>

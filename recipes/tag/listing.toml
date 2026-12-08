@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Tag"
+subtitle = "The Power of Paint"
+year = 2008
+maker = "Tag Team, students at DigiPen"
+publisher = "DigiPen"
+blurb = "Spray paint that makes you fast, bouncy or sticky, and cross a city with it."
+about = """
+A first-person student game from DigiPen: three paints change how you move where they land, and you
+use them to get across rooftops.
+
+DigiPen gives it away on its site. PISCO downloads it from there, checks that it is the same file, and builds it on
+your computer. Nothing of it is kept or given out by us.
+"""
+devices = ["keyboard", "mouse"]
+controls = [
+  ["Click", "take the mouse"],
+  ["W A S D", "move"],
+  ["Mouse", "look"],
+  ["Left button", "paint"],
+  ["Right button", "clean (once you have the gun)"],
+  ["Space", "jump"],
+]
+saves = "Its settings are kept in this browser; with pisco, on your computer."
+
+[get.installer]
+how = "Free from DigiPen: PISCO fetches it for you"
+page = "https://www.digipen.edu/showcase/student-games/tag-the-power-of-paint"
+
+[build]   # measured: a build from nothing (pisco 0.2.0), what it took and what it left
+seconds = 705
+installed_bytes = 113800000
+machine = "4 cores shared with a browser, Linux (the store's mocks' workspace)"
+date = "2026-12-04"

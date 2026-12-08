@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// A title's imports against what answers them: the DLLs it ships (lifted with it), the base's core, the base's
-// libraries (those the recipe names, and those it would need). Used by `pisco build` (a title that imports from a
+// An app's imports against what answers them: the DLLs it ships (lifted with it), the base's core, the base's
+// libraries (those the recipe names, and those it would need). Used by `pisco build` (an app that imports from a
 // library its recipe leaves out is refused) and `pisco census`.
 use crate::recipe::{self, Base, R};
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,15 +29,20 @@ impl Census {
             let (dll, name) = imp.split_once('!').unwrap_or((imp, ""));
             let dll = dll.to_ascii_lowercase();
             let full = format!("{dll}!{name}");
-            if self.shipped.contains(&dll) { *by.entry("lifted with the title".into()).or_default() += 1; lines.push(format!("lifted   {imp}")); continue; }
+            if self.shipped.contains(&dll) { *by.entry("lifted with the app".into()).or_default() += 1; lines.push(format!("lifted   {imp}")); continue; }
             // as the runtime's find_import (rt/process.c) looks for it: API sets and the C runtimes by the DLL behind
             // them, and a DLL's decorated stdcall name (fmod.dll's `_FSOUND_Init@12`) without its decoration
             let mut names = vec![full.clone()];
             if let Some(at) = name.rfind('@') { if name.starts_with('_') && name[at + 1..].starts_with(|c: char| c.is_ascii_digit()) { names.push(format!("{dll}!{}", &name[1..at])); } }
             if dll.starts_with("api-ms-win-crt-") || dll == "ucrtbase.dll" || dll.starts_with("vcruntime140") { names.push(format!("ucrtbase.dll!{name}")); names.push(format!("msvcrt.dll!{name}")); }
             if dll.starts_with("api-ms-win-core-") || dll == "kernelbase.dll" || dll == "ntdll.dll" { names.push(format!("kernel32.dll!{name}")); }
-            if dll == "wsock32.dll" { names.push(format!("ws2_32.dll!{name}")); }   // its functions are ws2_32's
+            if dll == "wsock32.dll" {   // its functions are ws2_32's; three ordinals are numbered differently (rt/process.c)
+                let n = match &name[..] { "#10" => "#11", "#11" => "#12", "#12" => "#10", x => x };
+                names.push(format!("ws2_32.dll!{n}"));
+            }
             if dll == "psapi.dll" { names.push(format!("kernel32.dll!K32{name}")); }
+            // a PS5 executable names its libraries without ".dll" (libkernel!f), the runtime's table with it (rt/ps5/start.c)
+            if !dll.contains('.') { names.push(format!("{dll}.dll!{name}")); }
             match names.iter().find_map(|n| self.provider.get(n)) {
                 Some(p) if p.iter().any(|x| x == "base") => { *by.entry("base".into()).or_default() += 1; lines.push(format!("base     {imp}")); }
                 Some(p) => match p.iter().find(|x| self.selected.contains(x)) {

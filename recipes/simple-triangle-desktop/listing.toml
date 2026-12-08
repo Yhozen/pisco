@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "test"
+title = "SimpleTriangleDesktop"
+maker = "Microsoft (its Xbox GDK samples)"
+blurb = "Microsoft's smallest Direct3D 12 sample: one triangle."
+about = """
+A sample program from Microsoft's GDK samples that draws a single triangle with Direct3D 12. It is the
+first step of the graphics ladder for 64-bit Windows apps.
+
+It is built from your own checkout of the samples, with Microsoft's tools, and its folder holds Microsoft's files:
+it is not published.
+"""
+devices = []
+saves = "It saves nothing."

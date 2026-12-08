@@ -1,0 +1,35 @@
+{
+ "schema": 1,
+ "app": "ez-testing-chambers",
+ "about": "From the start: ezPlayer loads the project's plugins and the Main scene; the shot looks down the first corridor. Then the player walks forward and shoots. Under Wine on llvmpipe the scene takes about a minute to load. Esc quits.",
+ "steps": [
+  {
+   "wait": 60000
+  },
+  {
+   "focus": true
+  },
+  {
+   "shot": "main"
+  },
+  {
+   "key": "w",
+   "ms": 2000
+  },
+  {
+   "click": "left"
+  },
+  {
+   "wait": 2000
+  },
+  {
+   "shot": "walked"
+  },
+  {
+   "key": "Escape"
+  },
+  {
+   "wait": 2000
+  }
+ ]
+}

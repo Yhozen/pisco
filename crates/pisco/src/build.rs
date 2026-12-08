@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// pisco build: a recipe and the user's own installer -> a title image (docs/images.md).
-//   1. the installer, checked by its sha256, is extracted (innoextract) into the cache, once per installer
-//   2. the title's images are lifted and the lifted C compiled, once per lift key: the digest of the images' bytes,
+// pisco build: a recipe and the user's own installer -> an app image (docs/images.md).
+//   1. the installer, checked by its sha256, is extracted (crates/pisco/src/installers.rs) into the cache, once per installer
+//   2. the app's images are lifted and the lifted C compiled, once per lift key: the digest of the images' bytes,
 //      the lifter (its version and the hash of its sources), rt/cpu.h and rt/modules.h, the lifter's options,
 //      clang's version and the flags
 //   3. the runtime's sources (the base's core and the recipe's libraries) are compiled, once per source and flags
@@ -9,44 +9,184 @@
 // The cache is out/pisco-cache (--cache): what is in it only saves time, an image never depends on it.
 use crate::census::Census;
 use crate::oci::{self, Layout, Tree, LAYER, LOCAL, MODULE, ROLE, TITLE};
-use crate::recipe::{self, Base, RegData, Recipe, R};
+use crate::recipe::{self, Base, Pin, RegData, Recipe, R};
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
 pub struct Opts { pub recipe: PathBuf, pub source: Option<PathBuf>, pub out: Option<PathBuf>, pub cache: Option<PathBuf>, pub compare: Option<PathBuf>,
+    /// --lock: write the recipe's lock (recipe.lock) from this build
+    pub lock: bool,
+    /// --files-only: the app's files only, extracted and checked against the lock; nothing is compiled
+    pub files_only: bool,
+    /// keep a pinned file input in the store's inputs (pisco install), so that the next install finds it
+    pub keep_inputs: bool,
+    /// --yes: an input may be fetched from its url without asking
+    pub yes: bool,
+    /// inputs named on the command line: --input <id>=<path> (and --with <ID>=<folder>), matched without regard to case
     pub with: Vec<(String, PathBuf)> }
+/// What a file of the builder's machine is on a drive with modes and links (`modes`: a Linux drive) or without:
+/// its target if it is a link, else its bytes and whether it is executable
+pub enum Found { Link(String), File(Vec<u8>, bool) }
+pub fn found(p: &Path, modes: bool) -> R<Found> {
+    use std::os::unix::fs::PermissionsExt;
+    let m = io(std::fs::symlink_metadata(p), p)?;
+    if modes && m.file_type().is_symlink() { return Ok(Found::Link(io(std::fs::read_link(p), p)?.to_string_lossy().into_owned())); }
+    let exec = modes && io(std::fs::metadata(p), p)?.permissions().mode() & 0o100 != 0;
+    Ok(Found::File(io(std::fs::read(p), p)?, exec))
+}
+fn digest_line(rel: &str, p: &Path, modes: bool) -> R<(String, char, String)> {
+    Ok(match found(p, modes)? { Found::Link(t) => (rel.to_string(), 'l', t), Found::File(d, x) => (rel.to_string(), if x { 'x' } else { 'f' }, oci::sha256(&d)) })
+}
+/// A folder's tree digest (docs/spec/image.md#the-tree-digest), over `only` of its files when they are named; with
+/// `modes`, its links and executable bits count (a Linux drive)
+pub fn folder_digest(dir: &Path, only: Option<&[String]>, modes: bool) -> R<String> {
+    let (mut fs, mut ds) = (Vec::new(), Vec::new()); walk_as(dir, "", &mut fs, &mut ds, modes)?;
+    let mut e: Vec<(String, char, String)> = Vec::new();
+    match only {
+        Some(names) => for n in names {
+            let (rel, p) = fs.iter().find(|(r, _)| r.eq_ignore_ascii_case(n)).ok_or(format!("{}: has no {n}", dir.display()))?;
+            e.push(digest_line(rel, p, modes)?);
+        },
+        None => { for d in ds { e.push((d, 'd', "-".into())); } for (rel, p) in fs { e.push(digest_line(&rel, &p, modes)?); } }
+    }
+    Ok(oci::tree_digest(&e))
+}
+/// Whether an input's sha256 is one the recipe accepts; what to say if it is not pinned
+fn check_pin(pin: &Pin, sha: &str, what: &str) -> R<()> {
+    match pin {
+        Pin::Sha256(l) if !l.iter().any(|w| w == sha) => Err(format!("{what}: sha256 {sha}, the recipe wants {}: not the input the recipe is for", l.join(" or "))),
+        Pin::Sha256(_) => { say(&format!("input: {what} has the recipe's sha256")); Ok(()) }
+        Pin::BuiltBy(b) => { say(&format!("input: {what} is built here by {b} (it has {sha}): not pinned")); Ok(()) }
+        Pin::Unpinned(why) => { say(&format!("input: {what} is not pinned ({why}); it has {sha}")); Ok(()) }
+    }
+}
+/// The store's inputs: a file input by its sha256 (docs/images.md#the-store)
+fn input_cache() -> PathBuf { crate::store::home().join("inputs/sha256") }
+/// Where an input is when the command line does not say: beside the recipe (`file`), in the store's inputs (by one of
+/// its sha256s), in the person's Steam libraries ([input.steam]), or fetched from its `url` into the store's inputs.
+/// The input is checked by its caller
+fn locate(r: &Recipe, i: &recipe::Input, yes: bool) -> R<PathBuf> {
+    let beside = r.dir.join(&i.file);
+    if beside.exists() { return Ok(beside); }
+    let shas: &[String] = match &i.pin { Pin::Sha256(l) => l, _ => &[] };
+    if !i.folder { if let Some(p) = shas.iter().map(|h| input_cache().join(h)).find(|p| p.is_file()) { say(&format!("input: {} from the store's inputs ({})", i.id, p.display())); return Ok(p); } }
+    if let Some(s) = &i.steam { if let Some(p) = from_steam(i, s)? { return Ok(p); } }
+    if !i.urls.is_empty() { return fetch_input(r, i, shas, yes); }
+    // a folder the recipe names that is not there yet: its own message, from the build (a built_by input)
+    if i.folder && matches!(i.pin, Pin::BuiltBy(_)) { return Ok(beside); }
+    let pin = match &i.pin { Pin::Sha256(l) => format!("sha256 {}", l.join(" or ")), Pin::BuiltBy(b) => format!("made by {b}"), Pin::Unpinned(w) => format!("any version: {w}") };
+    let steam = i.steam.as_ref().map(|s| format!("\n  it is Steam's app {}, and none of Steam's libraries on this computer has it{}: get it {}",
+        s.app, match crate::steam::libraries().len() { 0 => " (no Steam found: PISCO_STEAM names its folder)".to_string(), n => format!(" ({n} looked in: pisco steam lists them)") }, crate::steam::how_to_get(s))).unwrap_or_default();
+    Err(format!("input {id}: {file} is not beside the recipe{store}. Give it: --input {id}=<path to {file}> ({pin}{wh}){steam}",
+        id = i.id, file = i.file, store = if i.folder { "" } else { ", nor in the store's inputs" }, wh = i.where_.as_ref().map(|w| format!("; where: {w}")).unwrap_or_default()))
+}
+/// An input in the person's Steam libraries: the best place Steam has it (crates/pisco/src/steam.rs), said, with what
+/// Steam says of its version; None when no library has it
+fn from_steam(i: &recipe::Input, s: &recipe::SteamRef) -> R<Option<PathBuf>> {
+    let Some(f) = crate::steam::best(s) else { return Ok(None) };
+    if i.folder != f.path.is_dir() { return Err(format!("input {}: Steam's app {} has {} at {}: a {}, the recipe wants a {}", i.id, s.app, s.path, f.path.display(), if f.path.is_dir() { "folder" } else { "file" }, if i.folder { "folder" } else { "file" })); }
+    if f.how == "installed" && !f.complete { say(&format!("warning: Steam has not finished installing or updating app {} (its StateFlags): its files may not all be there", s.app)); }
+    let build = f.build.as_ref().map(|b| format!(", Steam's build {b}")).unwrap_or_default();
+    say(&format!("input: {} from Steam ({} app {}{build}): {}", i.id, if f.how == "depot" { "the downloaded depot of" } else { "installed" }, s.app, f.path.display()));
+    if let (Some(want), Some(has)) = (&s.manifest, &f.manifest) { if want != has { say(&format!("input: {}: Steam has manifest {has} of depot {}, the recipe was checked with {want}: another version of the game, checked as any input is", i.id, s.depot.unwrap_or(0))); } }
+    Ok(Some(f.path))
+}
+/// An input fetched from its publisher (its `url`s, in order: docs/spec/recipe.md#inputs), as the AUR's sources are:
+/// first the user is asked (--yes answers; with no terminal to ask on, it is refused); a server that says another
+/// size than the recipe's is not downloaded from; what is downloaded is kept only if its sha256 is the recipe's
+fn fetch_input(r: &Recipe, i: &recipe::Input, shas: &[String], yes: bool) -> R<PathBuf> {
+    let size = i.size.map(|n| format!("{n} bytes ({:.1} MB)", n as f64 / 1e6)).unwrap_or("its size is not said".into());
+    let wh = i.where_.as_ref().map(|w| format!("\npisco:   where: {w}")).unwrap_or_default();
+    let urls = i.urls.iter().enumerate().map(|(n, u)| format!("\npisco:   {} {u}", if n == 0 { "from" } else { "  or" })).collect::<String>();
+    let text = format!("{}: input {} ({}) is not on this machine: its recipe says where it can be fetched, {size}{urls}{wh}", r.name, i.id, i.file);
+    if crate::events::json() { say(&text.replace("\npisco: ", "\n")); } else { eprintln!("pisco: {text}"); }
+    if !yes {
+        use std::io::IsTerminal;
+        if !std::io::stdin().is_terminal() { return Err(format!("{}: input {} is fetched only when you say so, and there is no terminal to ask on: run again with --yes, or give the file (--input {}=<path>)", r.name, i.id, i.id)); }
+        eprint!("pisco: fetch it? [y/N] ");
+        let mut a = String::new(); let _ = std::io::stdin().read_line(&mut a);
+        if !matches!(a.trim(), "y" | "Y" | "yes") { return Err(format!("{}: input {} not fetched (--input {}=<path> gives the file)", r.name, i.id, i.id)); }
+    }
+    let dir = input_cache(); io(std::fs::create_dir_all(&dir), &dir)?;
+    let tmp = dir.join(format!(".fetch{}", std::process::id()));
+    let mut why = Vec::new();
+    for url in &i.urls {
+        let _ = std::fs::remove_file(&tmp);
+        // the size first, from the headers alone (the last answer after redirects): another size is not downloaded
+        if let Some(want) = i.size {
+            let h = Command::new("curl").args(["-sSIL", "--proto", "=https,http", "--max-time", "60", url]).output().map_err(|e| format!("curl: {e}"))?;
+            let text = String::from_utf8_lossy(&h.stdout);
+            let last = text.split("\r\n\r\n").filter(|b| b.trim_start().starts_with("HTTP/")).last().unwrap_or("");
+            let status = last.split_whitespace().nth(1).and_then(|c| c.parse::<u32>().ok()).unwrap_or(0);
+            let len = last.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("content-length")).and_then(|(_, v)| v.trim().parse::<u64>().ok()));
+            if !h.status.success() && status == 0 { why.push(format!("{url}: does not answer ({})", String::from_utf8_lossy(&h.stderr).trim())); continue; }
+            if status == 404 || status == 410 { why.push(format!("{url}: {status}, a dead link")); continue; }
+            if status == 200 { if let Some(n) = len.filter(|n| *n != want) { why.push(format!("{url}: the server says {n} bytes, the recipe {want}: not downloaded")); continue; } }
+        }
+        say(&format!("input: {} fetched from {url}", i.id));
+        let step = crate::events::step("fetch", json!({ "from": "publisher", "input": i.id, "url": url, "host": url.split("://").nth(1).and_then(|h| h.split('/').next()).unwrap_or(""), "total": i.size }));
+        let progress = !crate::events::json() && std::io::IsTerminal::is_terminal(&std::io::stderr());
+        let mut c = Command::new("curl");
+        c.args(["-fL", "--proto", "=https,http", if progress { "--progress-bar" } else { "-sS" }]);
+        if let Some(n) = i.size { c.args(["--max-filesize", &n.to_string()]); }
+        let st = crate::events::curl_to(&step, c.arg("-o").arg(&tmp).arg(url), &tmp, i.size).map_err(|e| format!("curl: {e}"))?;
+        if !st.success() { why.push(format!("{url}: could not be fetched (curl: {})", st.code().unwrap_or(-1))); continue; }
+        step.done();
+        let sha = crate::toolchain::sha256_file(&tmp)?;
+        if !shas.contains(&sha) { let _ = std::fs::remove_file(&tmp); why.push(format!("{url} gave sha256 {sha}, the recipe wants {}: not kept", shas.join(" or "))); continue; }
+        let dst = dir.join(&sha); io(std::fs::rename(&tmp, &dst), &dst)?;
+        return Ok(dst);
+    }
+    let _ = std::fs::remove_file(&tmp);
+    Err(format!("input {}: not fetched:\n  {}\n  give it with --input {}=<path to {}>{}", i.id, why.join("\n  "), i.id, i.file, i.where_.as_ref().map(|w| format!(" (where: {w})")).unwrap_or_default()))
+}
+/// A pinned file input kept in the store's inputs: a hard link when it can be, else a copy
+fn keep_input(src: &Path, sha: &str) -> R<()> {
+    let dir = input_cache(); io(std::fs::create_dir_all(&dir), &dir)?;
+    let dst = dir.join(sha);
+    if dst.exists() || src.starts_with(&dir) { return Ok(()); }
+    let tmp = dir.join(format!(".keep{}", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    if std::fs::hard_link(src, &tmp).is_err() { io(std::fs::copy(src, &tmp), &tmp)?; }
+    io(std::fs::rename(&tmp, &dst), &dst)
+}
+/// Whether the app's drive has modes and links (a Linux drive: docs/spec/image.md#files)
+fn modes(r: &Recipe) -> bool { matches!(r.platform.as_str(), "linux-x64" | "microvm-x64" | "android-x64" | "ps5") }
+fn bound<'a>(with: &'a [(String, PathBuf)], id: &str) -> Option<&'a PathBuf> { with.iter().find(|(n, _)| n.eq_ignore_ascii_case(id)).map(|x| &x.1) }
 
-pub fn say(s: &str) { eprintln!("pisco: {s}"); }
+pub fn say(s: &str) { if crate::events::json() { crate::events::emit(json!({ "event": "log", "text": s })); } else { eprintln!("pisco: {s}"); } }
 fn io<T>(r: std::io::Result<T>, what: &Path) -> R<T> { r.map_err(|e| format!("{}: {e}", what.display())) }
 const TARGET: &[&str] = &["--target=wasm32-wasip1-threads", "-matomics", "-mbulk-memory", "-msimd128", "-mnontrapping-fptoint", "-msign-ext"];
+/// clang's target: wasm32, or with `wasm64` (the folder of tools/setup-toolchain.sh wasm64's C library) wasm64
+fn target(t: &Tools) -> Vec<String> {
+    let mut f: Vec<String> = TARGET.iter().map(|s| s.to_string()).collect();
+    if let Some(w) = &t.wasm64 { f[0] = "--target=wasm64-wasip1-threads".into(); f.insert(1, format!("--sysroot={}", w.join("sysroot").display())); f.insert(2, format!("-resource-dir={}", w.join("resource").display())); }
+    f
+}
 
-pub struct Tools { pub root: PathBuf, pub clang: PathBuf, pub clang_version: String, pub lifter: PathBuf, pub lifter_hash: String }
+/// `wasm64`: a recipe's [hints.pisco] width = "wasm64" (docs/memory.md): what is compiled and linked is for a 64-bit memory
+pub struct Tools { pub root: PathBuf, pub clang: PathBuf, pub clang_version: String, pub lifter: PathBuf, pub lifter_hash: String, pub wasm64: Option<PathBuf> }
 pub fn tools(root: &Path) -> R<Tools> {
-    let wasi = std::env::var("WASI_SDK").map(PathBuf::from).unwrap_or_else(|_| home().join("tools/wasi-sdk-34.0-x86_64-linux"));
+    // the wasi-sdk of this machine (Linux or macOS, x86-64 or arm64): packaging/toolchain.lock's, fetched when a build first needs it
+    let wasi = crate::toolchain::wasi_sdk(root)?;
     let clang = wasi.join("bin/clang");
-    let v = Command::new(&clang).arg("--version").output().map_err(|e| format!("{}: {e} (tools/setup-toolchain.sh wasi)", clang.display()))?;
+    let v = Command::new(&clang).arg("--version").output().map_err(|e| format!("{}: {e} (WASI_SDK says another wasi-sdk)", clang.display()))?;
     let clang_version = String::from_utf8_lossy(&v.stdout).lines().next().unwrap_or("").to_string();
-    // the lifter: built from its sources first, so that the hash of the sources is the lifter's
-    if std::env::var_os("SW_NO_CARGO").is_none() {
-        let st = Command::new("cargo").args(["build", "-q", "--release", "-p", "pisco-lifter"]).current_dir(root).status().map_err(|e| format!("cargo: {e}"))?;
-        if !st.success() { return Err("cargo build -p pisco-lifter failed".into()); }
-    }
-    let lifter = root.join("target/release/lifter");
-    if !lifter.is_file() { return Err(format!("{}: not built (cargo build --release -p pisco-lifter)", lifter.display())); }
-    let mut h = String::new();
-    let mut files = vec![root.join("crates/lifter/Cargo.toml"), root.join("Cargo.lock")];
-    let mut src: Vec<PathBuf> = io(std::fs::read_dir(root.join("crates/lifter/src")), &root.join("crates/lifter/src"))?.filter_map(|e| e.ok()).map(|e| e.path()).collect();
-    src.sort(); files.extend(src);
-    for f in files { h.push_str(&format!("{} {}\n", f.strip_prefix(root).unwrap().display(), oci::sha256(&io(std::fs::read(&f), &f)?))); }
-    Ok(Tools { root: root.to_path_buf(), clang, clang_version, lifter, lifter_hash: oci::sha256(h.as_bytes()) })
+    let (lifter, lifter_hash) = crate::kit::lifter(root)?;
+    Ok(Tools { root: root.to_path_buf(), clang, clang_version, lifter, lifter_hash, wasm64: None })
 }
 pub fn home() -> PathBuf { PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into())) }
 
 // ---- running compiles in parallel ----
-fn run_all(jobs: Vec<(String, Command)>) -> R<()> {
+/// With a step, each finished job is a piece of it (events: progress, done of of); `already` pieces of it needed no
+/// job (they were in the cache)
+fn run_all(jobs: Vec<(String, Command)>, step: Option<(&crate::events::Step, usize)>) -> R<()> {
+    let (already, of) = (step.map(|s| s.1).unwrap_or(0), step.map(|s| s.1).unwrap_or(0) + jobs.len());
+    let finished = std::sync::atomic::AtomicUsize::new(already);
+    if let Some((s, _)) = step { if of > 0 { s.progress_parts(already, of); } }
     let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
     let n = std::env::var("JOBS").ok().and_then(|j| j.parse().ok()).unwrap_or(n).max(1);
     let queue = std::sync::Mutex::new(jobs.into_iter().collect::<Vec<_>>());
@@ -61,6 +201,8 @@ fn run_all(jobs: Vec<(String, Command)>) -> R<()> {
                     Ok(o) => errors.lock().unwrap().push(format!("{what}: {}", String::from_utf8_lossy(&o.stderr).lines().take(8).collect::<Vec<_>>().join("\n  "))),
                     Err(e) => errors.lock().unwrap().push(format!("{what}: {e}")),
                 }
+                let k = finished.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                if let Some((s, _)) = step { s.progress_parts(k, of); }
             });
         }
     });
@@ -73,27 +215,69 @@ fn publish(tmp: &Path, dst: &Path) -> R<()> {
     io(std::fs::rename(tmp, dst), dst)
 }
 fn tmp_name(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(format!(".tmp{}", std::process::id())); PathBuf::from(s) }
+/// A stopped build's lifted C, kept to be taken up again (serve::sweep makes it of the build's <key>.tmp<pid>)
+pub fn partial_name(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(".partial"); PathBuf::from(s) }
 
 // ---- 1. the source ----
-pub struct Extracted { pub files: BTreeMap<String, PathBuf>, pub dirs: Vec<String>, pub app_guest: String, pub added: Vec<String> }
-fn innoextract() -> PathBuf {
-    if let Ok(p) = std::env::var("INNOEXTRACT") { return p.into(); }
-    let p = home().join("tools/innoextract/bin/amd64/innoextract");
-    if p.is_file() { p } else { "innoextract".into() }
-}
-fn walk(dir: &Path, rel: &str, files: &mut Vec<(String, PathBuf)>, dirs: &mut Vec<String>) -> R<()> {
+/// `times`: a zip step's files' modification times (seconds since 1970), by their path here; any other file has none
+pub struct Extracted { pub files: BTreeMap<String, PathBuf>, pub dirs: Vec<String>, pub app_guest: String, pub added: Vec<String>, pub times: BTreeMap<PathBuf, u64> }
+fn walk(dir: &Path, rel: &str, files: &mut Vec<(String, PathBuf)>, dirs: &mut Vec<String>) -> R<()> { walk_as(dir, rel, files, dirs, false) }
+/// With `links`, a symbolic link is an entry of its own (a Linux drive's), not what it points to
+fn walk_as(dir: &Path, rel: &str, files: &mut Vec<(String, PathBuf)>, dirs: &mut Vec<String>, links: bool) -> R<()> {
     let mut es: Vec<_> = io(std::fs::read_dir(dir), dir)?.filter_map(|e| e.ok()).collect();
     es.sort_by_key(|e| e.file_name());
     for e in es {
         let name = e.file_name().to_string_lossy().into_owned();
         let r = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
-        if e.path().is_dir() { dirs.push(r.clone()); walk(&e.path(), &r, files, dirs)?; } else { files.push((r, e.path())); }
+        let link = links && e.file_type().map(|t| t.is_symlink()).unwrap_or(false);
+        if !link && e.path().is_dir() { dirs.push(r.clone()); walk_as(&e.path(), &r, files, dirs, links)?; } else { files.push((r, e.path())); }
     }
     Ok(())
 }
+/// A zip entry's modification time in seconds since 1970, from its central directory record at `o` (docs/spec/image.md#files):
+/// the NTFS extra field's (0x000a, tag 1: a FILETIME), else the extended timestamp's (0x5455), else the DOS date and
+/// time read as UTC. 0 when there is none (or it is before 1970)
+fn zip_time(z: &[u8], o: usize) -> u64 {
+    let u16at = |a: usize| z.get(a..a + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize).unwrap_or(0);
+    let (nlen, xlen) = (u16at(o + 28), u16at(o + 30));
+    let extra = z.get(o + 46 + nlen..o + 46 + nlen + xlen).unwrap_or(&[]);
+    let field = |id: u16| -> Option<&[u8]> {
+        let mut k = 0;
+        while k + 4 <= extra.len() {
+            let (fid, len) = (u16::from_le_bytes([extra[k], extra[k + 1]]), u16::from_le_bytes([extra[k + 2], extra[k + 3]]) as usize);
+            let body = extra.get(k + 4..k + 4 + len)?;
+            if fid == id { return Some(body); }
+            k += 4 + len;
+        }
+        None
+    };
+    if let Some(b) = field(0x000a) {   // 4 reserved bytes, then attributes: tag, size, value
+        let mut k = 4;
+        while k + 4 <= b.len() {
+            let (tag, len) = (u16::from_le_bytes([b[k], b[k + 1]]), u16::from_le_bytes([b[k + 2], b[k + 3]]) as usize);
+            if tag == 1 && len >= 24 && k + 12 <= b.len() {
+                let ft = u64::from_le_bytes(b[k + 4..k + 12].try_into().unwrap());
+                return (ft / 10_000_000).saturating_sub(11_644_473_600);
+            }
+            k += 4 + len;
+        }
+    }
+    if let Some(b) = field(0x5455) { if b.len() >= 5 && b[0] & 1 != 0 { return i32::from_le_bytes([b[1], b[2], b[3], b[4]]).max(0) as u64; } }
+    let (t, d) = (u16at(o + 12) as u64, u16at(o + 14) as u64);
+    if d == 0 { return 0; }
+    let (y, m, day) = (1980 + (d >> 9) as i64, ((d >> 5) & 15).clamp(1, 12) as i64, (d & 31).max(1) as i64);
+    // days since 1970 of a civil date (Howard Hinnant's days_from_civil)
+    let yy = if m <= 2 { y - 1 } else { y };
+    let (era, yoe) = (yy.div_euclid(400), yy.rem_euclid(400));
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day - 1;
+    let days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+    (days as u64) * 86400 + (t >> 11) * 3600 + ((t >> 5) & 63) * 60 + (t & 31) * 2
+}
 /// extract = "zip": the archive's files (stored or deflated) into `to`; with `root`, only those under that folder of
-/// the archive, without it. A name that leaves the folder (absolute, or with ..) is refused.
-fn unzip(src: &Path, root: Option<&str>, to: &Path) -> R<()> {
+/// the archive, without it; with `only`, only those files and folders (paths below `root`: a folder takes everything
+/// below it), each where the archive has it. A name that leaves the folder (absolute, or with ..) is refused.
+/// Returns each file's modification time (zip_time), by its path below `to`.
+fn unzip(src: &Path, root: Option<&str>, only: &[String], to: &Path) -> R<Vec<(String, u64)>> {
     let z = io(std::fs::read(src), src)?;
     let u16at = |o: usize| -> R<usize> { z.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize).ok_or(format!("{}: not a zip archive (cut short)", src.display())) };
     let u32at = |o: usize| -> R<usize> { z.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize).ok_or(format!("{}: not a zip archive (cut short)", src.display())) };
@@ -101,8 +285,9 @@ fn unzip(src: &Path, root: Option<&str>, to: &Path) -> R<()> {
     let lo = z.len().saturating_sub(65557);
     let eocd = (lo..z.len().saturating_sub(21)).rev().find(|&o| z[o..o + 4] == [0x50, 0x4b, 5, 6]).ok_or(format!("{}: not a zip archive", src.display()))?;
     let (count, mut o) = (u16at(eocd + 10)?, u32at(eocd + 16)?);
-    let mut n = 0;
+    let mut n = 0; let mut times = Vec::new();
     for _ in 0..count {
+        let rec = o;
         if u32at(o)? != 0x02014b50 { return Err(format!("{}: a broken central directory", src.display())); }
         let (flags, method, csize, size) = (u16at(o + 8)?, u16at(o + 10)?, u32at(o + 20)?, u32at(o + 24)?);
         let (nlen, xlen, clen, local) = (u16at(o + 28)?, u16at(o + 30)?, u16at(o + 32)?, u32at(o + 42)?);
@@ -111,6 +296,7 @@ fn unzip(src: &Path, root: Option<&str>, to: &Path) -> R<()> {
         if flags & 1 != 0 { return Err(format!("{}: {name} is encrypted", src.display())); }
         let rel = match root { Some(r) => match name.strip_prefix(r).and_then(|x| x.strip_prefix('/')) { Some(x) => x.to_string(), None => continue }, None => name.clone() };
         if rel.is_empty() { continue; }
+        if !only.is_empty() && !only.iter().any(|o| rel.trim_end_matches('/') == o || rel.starts_with(&format!("{o}/"))) { continue; }
         if rel.starts_with('/') || rel.split('/').any(|p| p == ".." || p.contains(':')) { return Err(format!("{}: {name} leaves the folder", src.display())); }
         let dst = to.join(rel.trim_end_matches('/'));
         if name.ends_with('/') { io(std::fs::create_dir_all(&dst), &dst)?; continue; }
@@ -124,22 +310,82 @@ fn unzip(src: &Path, root: Option<&str>, to: &Path) -> R<()> {
         if data.len() != size { return Err(format!("{}: {name}: {} bytes, the archive says {size}", src.display(), data.len())); }
         if let Some(p) = dst.parent() { io(std::fs::create_dir_all(p), p)?; }
         io(std::fs::write(&dst, data), &dst)?;
+        times.push((rel.clone(), zip_time(&z, rec)));
         n += 1;
     }
+    if let Some(o) = only.iter().find(|o| !to.join(o).exists()) { return Err(format!("{}: files: {o} is not in the archive", src.display())); }
     if n == 0 { return Err(format!("{}: no files{}", src.display(), root.map(|r| format!(" under {r}/")).unwrap_or_default())); }
+    Ok(times)
+}
+/// extract = "wise": a Wise installer (or a zip around one: its one .exe), its files to the app's folder; with
+/// [[extract]] installshield, the InstallShield setup among them is read instead and its file groups go where the
+/// recipe says
+fn unwise(r: &Recipe, src: &Path, tmp: &Path) -> R<()> {
+    let mut exe = io(std::fs::read(src), src)?;
+    if exe.starts_with(b"PK\x03\x04") {
+        let z = tmp.join("zip");
+        unzip(src, None, &[], &z)?;
+        let (mut fs, mut ds) = (Vec::new(), Vec::new()); walk(&z, "", &mut fs, &mut ds)?;
+        let exes: Vec<_> = fs.iter().filter(|(n, _)| n.to_ascii_lowercase().ends_with(".exe")).collect();
+        if exes.len() != 1 { return Err(format!("{}: [[extract]] wise wants a zip with one .exe in it ({} found)", src.display(), exes.len())); }
+        exe = io(std::fs::read(&exes[0].1), &exes[0].1)?;
+        io(std::fs::remove_dir_all(&z), &z)?;
+    }
+    let files = crate::installers::wise(&exe).map_err(|e| format!("{}: {e}", src.display()))?;
+    drop(exe);
+    let app = tmp.join("app");
+    let write = |rel: &str, data: &[u8]| -> R<()> {
+        let dst = app.join(rel);
+        if let Some(p) = dst.parent() { io(std::fs::create_dir_all(p), p)?; }
+        io(std::fs::write(&dst, data), &dst)
+    };
+    let Some(groups) = &r.source.installshield else {
+        for (rel, data) in &files { write(rel, data)?; }
+        return Ok(());
+    };
+    let find = |n: &str| files.iter().find(|(rel, _)| rel.eq_ignore_ascii_case(n)).map(|(_, d)| d);
+    let hdr = find("data1.hdr").ok_or(format!("{}: [[extract]] installshield, but the installer has no data1.hdr", src.display()))?;
+    let vol = |n: u16| -> R<Vec<u8>> { find(&format!("data{n}.cab")).cloned().ok_or(format!("the installer has no data{n}.cab")) };
+    let loose = |n: &str, size: usize| -> R<Vec<u8>> {
+        // by name: the size the file table gives such a file is not always the size of the file the setup finds
+        let m: Vec<_> = files.iter().filter(|(rel, _)| rel.rsplit('/').next().unwrap().eq_ignore_ascii_case(n)).collect();
+        let exact: Vec<_> = m.iter().filter(|(_, d)| d.len() == size).collect();
+        match (m.as_slice(), exact.as_slice()) {
+            (_, [(_, d)]) | ([(_, d)], _) => Ok(d.clone()),
+            ([], _) => Err(format!("{n}: a file the setup copies from beside itself, and the installer has none of that name")),
+            _ => Err(format!("{n}: the installer has {} files of that name", m.len())),
+        }
+    };
+    let is = crate::installers::installshield(hdr, &vol, &loose, &|g| groups.get(g).map(|t| t != "-").unwrap_or(true)).map_err(|e| format!("{}: InstallShield: {e}", src.display()))?;
+    let mut unknown = std::collections::BTreeSet::new();
+    for f in &is {
+        let Some(to) = groups.get(&f.group) else { unknown.insert(f.group.clone()); continue };
+        if to == "-" { continue; }
+        let mut rel = to.replace('\\', "/");
+        for part in [f.dir.as_str(), f.name.as_str()] { if part.is_empty() { continue; } if !rel.is_empty() { rel.push('/'); } rel.push_str(part); }
+        let rel = rel.replace('\\', "/");
+        if rel.split('/').any(|p| p.is_empty() || p == ".." || p == "." || p.contains(':')) { return Err(format!("InstallShield: {}: a path that leaves the app's folder", f.name)); }
+        write(&rel, &f.data)?;
+    }
+    if !unknown.is_empty() { return Err(format!("{}: InstallShield file groups the recipe does not place: {} (say where each goes in the installshield step's groups, \"-\" for none)", src.display(), unknown.into_iter().map(|g| format!("\"{g}\"")).collect::<Vec<_>>().join(", "))); }
     Ok(())
 }
-/// [[source.add]]: each file from its folder (--with NAME=<folder>, or $NAME), found without regard to case;
+/// [[extract]] copy: each file from its folder input (--input <id>=<folder>, or $<ID>), found without regard to case;
 /// returns (where it goes on C:, its path here) and the material of the cache key (names and sha256s)
 fn added(r: &Recipe, with: &[(String, PathBuf)]) -> R<(Vec<(String, PathBuf)>, String)> {
     let (mut out, mut key) = (Vec::new(), String::new());
     for a in &r.source.adds {
-        let dir = with.iter().find(|(n, _)| *n == a.from).map(|x| x.1.clone()).or_else(|| std::env::var_os(&a.from).map(PathBuf::from))
-            .ok_or(format!("[[source.add]] from = \"{0}\": say where its files are: pisco build --with {0}=<folder> (or the environment variable {0})", a.from))?;
+        let var = a.from.to_ascii_uppercase().replace('-', "_");
+        let file = r.inputs.iter().find(|i| i.id == a.from).map(|i| r.dir.join(&i.file)).filter(|p| p.is_dir());
+        let steam = || r.inputs.iter().find(|i| i.id == a.from).and_then(|i| i.steam.as_ref()).and_then(crate::steam::best).filter(|f| f.path.is_dir())
+            .map(|f| { say(&format!("input: {} from Steam: {}", a.from, f.path.display())); f.path });
+        let dir = bound(with, &a.from).cloned().or_else(|| std::env::var_os(&var).map(PathBuf::from)).or(file).or_else(steam)
+            .ok_or(format!("input {0}: say where its folder is: pisco build --input {0}=<folder> (or the environment variable {var})", a.from))?;
+        check_pin(&a.pin, &folder_digest(&dir, Some(&a.files), modes(r))?, &format!("{} ({})", dir.display(), a.from))?;
         let to = recipe::drive_path(&a.to)?;
         let list: Vec<_> = io(std::fs::read_dir(&dir), &dir)?.filter_map(|e| e.ok()).collect();
         for f in &a.files {
-            let p = list.iter().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(f)).map(|e| e.path()).ok_or(format!("[[source.add]] {f}: not in {} ({})", dir.display(), a.from))?;
+            let p = list.iter().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(f)).map(|e| e.path()).ok_or(format!("[[extract]] copy {f}: not in {} (input {})", dir.display(), a.from))?;
             key.push_str(&format!("{to}/{f} {}\n", oci::sha256(&io(std::fs::read(&p), &p)?)));
             out.push((format!("{to}/{f}"), p));
         }
@@ -152,85 +398,124 @@ fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, Pat
     // added files go into the extraction (the lifter takes the DLLs it finds beside the exe): its key says which
     let (adds, add_key) = added(r, with)?;
     let suffix = if adds.is_empty() { String::new() } else { format!("-add-{}", &oci::sha256(add_key.as_bytes())[..16]) };
-    let dir = cache.join("extract").join(format!("{sha}-{}{suffix}", r.source.extract));
+    // a zip step's root and files choose what is taken: they are in the folder's name, as the added files are
+    let only = if r.source.only.is_empty() { String::new() } else { format!("-only-{}", &oci::sha256(format!("{:?}\n{}", r.source.root, r.source.only.join("\n")).as_bytes())[..16]) };
+    let dir = cache.join("extract").join(format!("{sha}-{}{only}{suffix}", r.source.extract));
     let t = Instant::now();
-    if dir.is_dir() { say(&format!("extract: cached ({})", dir.display())); } else {
+    let step = crate::events::step("unpack", json!({ "kind": r.source.extract }));
+    // a zip's files' times are kept beside them, in TIMES ("<seconds>\t<path>" a line); an extraction made before
+    // pisco kept them is made again
+    let zip = r.source.extract == "zip";
+    if dir.is_dir() && zip && !dir.join(TIMES).is_file() { io(std::fs::remove_dir_all(&dir), &dir)?; }
+    if dir.is_dir() { say(&format!("extract: cached ({})", dir.display())); step.cached(); } else {
         let tmp = tmp_name(&dir); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
+        let mut times = Vec::new();
         match r.source.extract.as_str() {
-            "innosetup" => {
-                let ie = innoextract();
-                let o = Command::new(&ie).args(["--extract", "--silent", "--output-dir"]).arg(&tmp).arg(src).output()
-                    .map_err(|e| format!("{}: {e} (tools/setup-toolchain.sh innoextract)", ie.display()))?;
-                if !o.status.success() { return Err(format!("innoextract failed: {}", String::from_utf8_lossy(&o.stderr))); }
-            }
+            // read inside pisco, as innoextract 1.9 gives it (crates/pisco/src/installers.rs): no outside tool
+            "innosetup" => { crate::installers::innosetup(src, &tmp).map_err(|e| format!("{}: {e}", src.display()))?; }
             "file" => {
                 let name = exe_guest.rsplit('/').next().unwrap();
                 io(std::fs::create_dir_all(tmp.join("app")), &tmp)?;
                 io(std::fs::copy(src, tmp.join("app").join(name)), src)?;
             }
             "folder" => { // the folder's files go to the exe's folder ({app}), as they are
-                if !src.is_dir() { return Err(format!("{}: extract = \"folder\" wants a folder", src.display())); }
-                let (mut fs, mut ds) = (Vec::new(), Vec::new()); walk(src, "", &mut fs, &mut ds)?;
+                if !src.is_dir() { return Err(format!("{}: [[extract]] folder wants a folder", src.display())); }
+                let (mut fs, mut ds) = (Vec::new(), Vec::new()); walk_as(src, "", &mut fs, &mut ds, modes(r))?;
                 for d in ds { io(std::fs::create_dir_all(tmp.join("app").join(&d)), &tmp)?; }
                 io(std::fs::create_dir_all(tmp.join("app")), &tmp)?;
-                for (rel, p) in fs { io(std::fs::copy(&p, tmp.join("app").join(&rel)), &p)?; }
+                for (rel, p) in fs {
+                    let dst = tmp.join("app").join(&rel);
+                    // a link stays a link on a Linux drive (its target as written); a file keeps its mode (std::fs::copy)
+                    match found(&p, modes(r))? { Found::Link(t) => io(std::os::unix::fs::symlink(&t, &dst), &dst)?, Found::File(..) => { io(std::fs::copy(&p, &dst), &p)?; } }
+                }
             }
-            "zip" => unzip(src, r.source.root.as_deref(), &tmp.join("app"))?,
-            x => return Err(format!("[source] extract = \"{x}\": known are \"innosetup\", \"file\", \"folder\" and \"zip\"")),
+            "zip" => { times = unzip(src, r.source.root.as_deref(), &r.source.only, &tmp.join("app"))?; }
+            "wise" => unwise(r, src, &tmp)?,
+            x => return Err(format!("[[extract]] {x}: not a first step")),
         }
         for (guest, host) in &adds {
-            let rel = if guest.eq_ignore_ascii_case(&app_guest) { "" } else { match guest.get(..app_guest.len() + 1) { Some(p) if p.eq_ignore_ascii_case(&format!("{app_guest}/")) => &guest[app_guest.len() + 1..], _ => return Err(format!("[[source.add]] {guest}: files are added in the title's folder ({app_guest}) or under it")) } };
+            let rel = if guest.eq_ignore_ascii_case(&app_guest) { "" } else { match guest.get(..app_guest.len() + 1) { Some(p) if p.eq_ignore_ascii_case(&format!("{app_guest}/")) => &guest[app_guest.len() + 1..], _ => return Err(format!("[[source.add]] {guest}: files are added in the app's folder ({app_guest}) or under it")) } };
             let dst = tmp.join("app").join(rel);
             if let Some(p) = dst.parent() { io(std::fs::create_dir_all(p), p)?; }
             io(std::fs::copy(host, &dst), host)?;
+            times.retain(|(t, _)| t != rel);   // a file the user adds has no time of its own
         }
+        if zip { let t: String = times.iter().map(|(p, s)| format!("{s}\tapp/{p}\n")).collect(); io(std::fs::write(tmp.join(TIMES), t), &tmp)?; }
         publish(&tmp, &dir)?;
         say(&format!("extract: {} with {} ({:.1} s)", src.display(), r.source.extract, t.elapsed().as_secs_f64()));
+        step.done();
     }
     // innoextract's folders are the installer's constants ({app} -> app): each goes where the recipe says
     let (mut files, mut dirs) = (BTreeMap::new(), Vec::new());
+    let mut times = BTreeMap::new();
+    if zip {
+        let t = io(std::fs::read_to_string(dir.join(TIMES)), &dir.join(TIMES))?;
+        for l in t.lines() { if let Some((s, p)) = l.split_once('\t') { times.insert(dir.join(p), s.parse().unwrap_or(0)); } }
+    }
     for e in io(std::fs::read_dir(&dir), &dir)?.filter_map(|e| e.ok()) {
         let top = e.file_name().to_string_lossy().into_owned();
+        if top == TIMES { continue; }
         let guest = if top == "app" { app_guest.clone() } else {
-            match r.source.map.get(&top) { Some(p) => recipe::drive_path(p)?, None => return Err(format!("the installer has files in {{{top}}}: say where they go in [source] map = {{ {top} = 'C:\\...' }}")) }
+            match r.source.map.get(&top) { Some(p) => recipe::drive_path(p)?, None => return Err(format!("the installer has files in {{{top}}}: say where they go in the first step's map = {{ {top} = 'C:\\...' }}")) }
         };
         let (mut fs, mut ds) = (Vec::new(), Vec::new());
-        walk(&e.path(), "", &mut fs, &mut ds)?;
+        walk_as(&e.path(), "", &mut fs, &mut ds, modes(r))?;
         let join = |rel: &str| if guest.is_empty() { rel.to_string() } else if rel.is_empty() { guest.clone() } else { format!("{guest}/{rel}") };
         dirs.push(join("")); for d in ds { dirs.push(join(&d)); }
         for (rel, host) in fs { files.insert(join(&rel), host); }
     }
     for c in &r.source.cabs { uncab(c, &mut files, &mut dirs, &dir)?; }
-    Ok(Extracted { files, dirs, app_guest, added: add_key.lines().map(String::from).collect() })
+    Ok(Extracted { files, dirs, app_guest, added: add_key.lines().map(String::from).collect(), times })
 }
-fn cabextract() -> PathBuf {
-    if let Ok(p) = std::env::var("CABEXTRACT") { return p.into(); }
-    let p = home().join("tools/cabextract/bin/cabextract");
-    if p.is_file() { p } else { "cabextract".into() }
+/// The file beside a zip's extraction that keeps its files' times
+const TIMES: &str = ".times";
+/// What read this recipe's installers (the config's build.tools: provenance, not identity): the readers inside pisco
+fn tool_versions(r: &Recipe) -> serde_json::Value {
+    let mut m = serde_json::Map::new();
+    if r.source.extract == "innosetup" { m.insert("innosetup".into(), json!(format!("pisco {} (the inno crate {})", crate::kit::VERSION, crate::installers::INNO))); }
+    if !r.source.cabs.is_empty() { m.insert("cab".into(), json!(format!("pisco {} (the cab crate {})", crate::kit::VERSION, crate::installers::CAB))); }
+    serde_json::Value::Object(m)
 }
-/// [[source.cab]]: files taken out of a cabinet the installer carries (cabextract), once per cabinet and list,
-/// into a folder of their own beside the extraction's
+/// recipe.lock (docs/spec/recipe.md#the-lock): checked when it is there; written with --lock, for a recipe whose
+/// inputs are all pinned
+fn lock(r: &Recipe, tree: &str, files: usize, write: bool) -> R<()> {
+    let path = r.dir.join("recipe.lock");
+    let want = format!("sha256:{tree}");
+    if write {
+        if let Some(i) = r.inputs.iter().find(|i| !matches!(i.pin, Pin::Sha256(_))) { return Err(format!("--lock: input {} is not pinned by a sha256, so the app's files are this machine's: a lock would not hold elsewhere", i.id)); }
+        let text = format!("# recipe.lock: the tree digest of the app's files that this recipe's inputs gave (docs/spec/recipe.md#the-lock).\n# Written by `pisco build --lock`; any conforming builder must give the same.\nschema = 1\ntree = \"{want}\"\nfiles = {files}\n");
+        io(std::fs::write(&path, text), &path)?;
+        say(&format!("lock: {} written: tree {want}, {files} files", path.display()));
+        return Ok(());
+    }
+    if !path.is_file() { return Ok(()); }
+    let t: toml::Table = io(std::fs::read_to_string(&path), &path)?.parse().map_err(|e| format!("{}: {e}", path.display()))?;
+    if t.get("schema").and_then(|v| v.as_integer()) != Some(1) { return Err(format!("{}: schema = 1 expected", path.display())); }
+    let got = t.get("tree").and_then(|v| v.as_str()).ok_or(format!("{}: no tree", path.display()))?;
+    if got != want { return Err(format!("{}: the app's files have tree digest {want} ({files} files), the lock says {got} ({}): not the files the recipe gave when it was locked", path.display(), t.get("files").and_then(|v| v.as_integer()).map(|n| format!("{n} files")).unwrap_or_default())); }
+    say(&format!("lock: the app's files are the lock's ({want})"));
+    Ok(())
+}
+/// [[extract]] cab: files taken out of a cabinet the installer carries (read inside pisco: installers::cab), once per
+/// cabinet and list, into a folder of their own beside the extraction's
 fn uncab(c: &recipe::Cab, files: &mut BTreeMap<String, PathBuf>, dirs: &mut Vec<String>, extracted: &Path) -> R<()> {
     let cab_guest = recipe::drive_path(&c.cab)?;
     let to = recipe::drive_path(&c.to)?;
-    let cab = files.iter().find(|(g, _)| g.eq_ignore_ascii_case(&cab_guest)).map(|x| x.1.clone()).ok_or(format!("[[source.cab]] {}: not among the installer's files", c.cab))?;
+    let cab = files.iter().find(|(g, _)| g.eq_ignore_ascii_case(&cab_guest)).map(|x| x.1.clone()).ok_or(format!("[[extract]] cab {}: not among the installer's files", c.cab))?;
     let key = oci::sha256(format!("{cab_guest}\n{}\n", c.files.join("\n")).as_bytes());
     let mut name = extracted.as_os_str().to_owned(); name.push(format!("-cab-{}", &key[..16]));
     let dir = PathBuf::from(name);
     if !dir.is_dir() {
+        let step = crate::events::step("unpack", json!({ "kind": "cab" }));
         let tmp = tmp_name(&dir); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
-        let ce = cabextract();
-        for f in &c.files {
-            let o = Command::new(&ce).args(["-q", "-F", f, "-d"]).arg(&tmp).arg(&cab).output()
-                .map_err(|e| format!("{}: {e}: [[source.cab]] needs cabextract on this machine (tools/setup-toolchain.sh cabextract, or CABEXTRACT=<path>)", ce.display()))?;
-            if !o.status.success() { return Err(format!("cabextract {f} from {}: {}", c.cab, String::from_utf8_lossy(&o.stderr).trim())); }
-        }
+        crate::installers::cab(&cab, &c.files, &tmp).map_err(|e| format!("[[extract]] cab {}: {e}", c.cab))?;
         publish(&tmp, &dir)?;
         say(&format!("extract: {} from {}", c.files.join(" "), c.cab));
+        step.done();
     }
     for f in &c.files {
         let host = io(std::fs::read_dir(&dir), &dir)?.filter_map(|e| e.ok()).find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(f)).map(|e| e.path())
-            .ok_or(format!("[[source.cab]] {f}: not in {}", c.cab))?;
+            .ok_or(format!("[[extract]] cab {f}: not in {}", c.cab))?;
         let n = host.file_name().unwrap().to_string_lossy().into_owned();
         files.insert(if to.is_empty() { n } else { format!("{to}/{n}") }, host);
     }
@@ -256,13 +541,24 @@ fn compare(ex: &Extracted, other: &Path) -> R<()> {
 }
 
 // ---- 2. lifting ----
-pub struct Lifted { pub dir: PathBuf, pub bits: u32, pub low: u64, pub high: u64, pub linux: bool, pub imports: Vec<String>, pub key: String, pub objects: Vec<PathBuf> }
-fn cflags(t: &Tools, cache: &Path, opt: &str, bits: u32, linux: bool) -> Vec<String> {
-    let mut f: Vec<String> = TARGET.iter().map(|s| s.to_string()).collect();
-    f.extend(["-mllvm", "-wasm-enable-sjlj", opt, "-fno-strict-aliasing", "-Wno-everything"].map(String::from));
+pub struct Lifted { pub dir: PathBuf, pub bits: u32, pub low: u64, pub high: u64, pub linux: bool, pub os: String, pub imports: Vec<String>, pub key: String, pub objects: Vec<PathBuf> }
+fn cflags(t: &Tools, cache: &Path, opt: &str, bits: u32, os: &str) -> Vec<String> {
+    let linux = os == "linux";
+    let mut f: Vec<String> = target(t);
+    f.extend(["-mllvm", "-wasm-enable-sjlj"].map(String::from));
+    // (a recipe's opt was checked when it was read; a base's is one word)
+    f.extend(crate::recipe::opt_words(opt).unwrap_or_else(|_| vec![opt.to_string()]));
+    f.extend(["-fno-strict-aliasing", "-Wno-everything"].map(String::from));
+    // the compiler's memory analysis looks further than its defaults (tools/build-app.sh says why)
+    for limit in ["-memdep-block-scan-limit=2000", "-memdep-block-number-limit=5000", "-dse-memoryssa-scanlimit=2000", "-dse-memoryssa-walklimit=1000", "-dse-memoryssa-defs-per-block-limit=50000", "-earlycse-mssa-optimization-cap=5000"] { f.extend(["-mllvm".to_string(), limit.to_string()]); }
     f.push(format!("-I{}", t.root.join("rt").display()));
     f.push(format!("-DGUEST_BITS={bits}"));
-    if linux { f.push("-DGUEST_LINUX=1".into()); }   // the x87 at its full precision (rt/cpu.h fpx), in the lifted code and the runtime alike
+    if linux { f.push("-DGUEST_LINUX=1".into()); }
+    // a machine's image: memory through its MMU (rt/cpu.h); its programs are Linux programs (the x87 at full precision)
+    if os == "microvm" { f.push("-DGUEST_MACHINE=1".into()); f.push("-DGUEST_LINUX=1".into()); f.push("-mtail-call".into()); }   // the x87 at its full precision (rt/cpu.h fpx), in the lifted code and the runtime alike
+    // a DOS program (rt/dos): its interrupts, ports and segment registers are the runtime's calls (rt/cpu.h GUEST_DOS);
+    // its memory starts at 0 (the interrupt table), so an access there is not undefined
+    if os == "dos" { f.push("-DGUEST_DOS=1".into()); f.push("-fno-delete-null-pointer-checks".into()); }
     // no path of this machine in what is built: two checkouts give the same bytes
     f.push(format!("-ffile-prefix-map={}=/pisco-cache", cache.display()));
     f.push(format!("-ffile-prefix-map={}=/pisco", t.root.display()));
@@ -271,17 +567,32 @@ fn cflags(t: &Tools, cache: &Path, opt: &str, bits: u32, linux: bool) -> Vec<Str
 /// What the lifter puts in the import table of the lifted C ("dll!name")
 pub fn lifted_imports(title_c: &Path) -> R<Vec<String>> {
     let text = io(std::fs::read_to_string(title_c), title_c)?;
-    let line = text.lines().find(|l| l.starts_with("const char*const import_names[]={")).ok_or("title.c has no import_names")?;
+    let line = text.lines().find(|l| l.starts_with("const char*const import_names[]={")).ok_or("app.c has no import_names")?;
     let mut v: Vec<String> = line.split('"').skip(1).step_by(2).map(|s| s.to_string()).collect();
     v.sort(); v.dedup();
     Ok(v)
 }
-fn lift(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path) -> R<Lifted> {
+/// A path below `dir` ("main/gamex86.dll"), each part found without regard to case
+fn find_ci(dir: &Path, rel: &str) -> Option<PathBuf> {
+    let mut p = dir.to_path_buf();
+    for part in rel.split('/').filter(|x| !x.is_empty()) {
+        if part == ".." { return None; }
+        let e = std::fs::read_dir(&p).ok()?.filter_map(|e| e.ok()).find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(part))?;
+        p = e.path();
+    }
+    Some(p)
+}
+/// `user`: a machine's program (lifter --user <name>), lifted on its own under that name
+fn lift(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user: Option<&str>) -> R<Lifted> { lift_as(t, r, exe, ex, cache, user, false) }
+/// `pic`: compiled position-independent, for a side module (a program in a module of its own)
+fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user: Option<&str>, pic: bool) -> R<Lifted> {
     let dir = exe.parent().unwrap();
     // the images the lifter reads: the exe and every DLL beside it that is not builtin, and the DLLs the image puts in
-    // C:\WINDOWS\system32 (a [[source.cab]]'s), which it may import too: the lifter looks in their folders
+    // C:\WINDOWS\system32 (a [[extract]] cab's), which it may import too: the lifter looks in their folders
     let mut images: Vec<(String, PathBuf)> = io(std::fs::read_dir(dir), dir)?.filter_map(|e| e.ok()).map(|e| (e.file_name().to_string_lossy().to_ascii_lowercase(), e.path()))
-        .filter(|(n, p)| p == exe || (n.ends_with(".dll") && !r.dll.contains_key(n))).collect();
+        .filter(|(n, p)| p == exe || (n.ends_with(".dll") && !r.dll.contains_key(n))
+            // a DOS program's HMI sound drivers, which the lifter lifts with it (crates/lifter/src/dos.rs hmi_drivers)
+            || (r.platform == "dos" && n.starts_with("hmi") && n.ends_with(".386") && n != "hmidet.386")).collect();
     let mut sys_dirs: Vec<PathBuf> = Vec::new();
     for (g, h) in &ex.files {
         let Some((folder, name)) = g.rsplit_once('/') else { continue };
@@ -290,57 +601,122 @@ fn lift(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path) -> R<Li
             if let Some(p) = h.parent() { if !sys_dirs.iter().any(|d| d == p) { sys_dirs.push(p.to_path_buf()); } }
         }
     }
-    images.sort();
+    // [code] load: DLLs the app loads itself, by their path below the exe's folder
+    let mut loads: Vec<String> = Vec::new();
+    for l in &r.load {
+        let rel = l.replace('\\', "/");
+        let host = find_ci(dir, &rel).ok_or(format!("[code] load: {l}: not in the app's folder"))?;
+        loads.extend(["--load".into(), format!("{}={rel}", host.display())]);
+        images.push((rel.to_ascii_lowercase(), host));
+    }
+    images.sort(); images.dedup_by(|a, b| a.0 == b.0);
     let mut key = format!("lifter {}\n", t.lifter_hash);
     for (n, p) in &images { key.push_str(&format!("image {n} {}\n", oci::sha256(&io(std::fs::read(p), p)?))); }
     let mut args: Vec<String> = vec!["--split".into(), r.split.to_string()];
+    // a cartridge has no header to know it by: the platform says what it is (crates/lifter/src/atari2600.rs)
+    if r.platform == "atari-2600" || r.platform == "atari-800xl" { args.extend(["--platform".into(), r.platform.clone()]); }
     for e in &r.entries { args.extend(["--entry".into(), format!("{e:x}")]); }
+    if let Some(u) = user { args.extend(["--user".into(), u.to_string()]); }
+    if pic { key.push_str("position-independent\n"); }
+    if t.wasm64.is_some() { key.push_str("wasm64\n"); }
     if let Some(b) = r.base_address { args.extend(["--base".into(), format!("{b:x}")]); }
     for d in r.dll.keys() { args.extend(["--builtin".into(), d.clone()]); }
     if std::env::var_os("PISCO_TRACE_PC").is_some() { args.push("--trace-pc".into()); }   // each block notes its address (debugging a trap)
     let mut dll_dirs: Vec<String> = Vec::new();   // not in the key: where the files are differs between machines
     for d in &sys_dirs { dll_dirs.extend(["--dll-dir".into(), format!("{}=c:/WINDOWS/system32", d.display())]); }
     key.push_str(&format!("options {}\n", args.join(" ")));
+    for l in &r.load { key.push_str(&format!("load {l}\n")); }
     for h in ["rt/cpu.h", "rt/modules.h"] { key.push_str(&format!("{h} {}\n", oci::sha256(&io(std::fs::read(t.root.join(h)), &t.root.join(h))?))); }
     key.push_str(&format!("clang {}\nopt {}\n", t.clang_version, r.opt));
+    // the lifter's own switches that change the C it writes (docs/speed.md): a build with one set is another lift
+    for v in ["LIFTER_AGAIN", "LIFTER_AGAIN_ALL", "LIFTER_MUSTTAIL", "LIFTER_PART_BYTES"] {
+        if let Some(x) = std::env::var_os(v) { key.push_str(&format!("env {v}={}\n", x.to_string_lossy())); }
+    }
     let key = oci::sha256(key.as_bytes());
     let out = cache.join("lift").join(&key);
     let time = Instant::now();
+    let program = json!({ "program": user.map(String::from).unwrap_or_else(|| exe.file_name().unwrap_or_default().to_string_lossy().into_owned()) });
     if out.join("ok").is_file() {
         say(&format!("lift: cached, lift key {}: not lifted or compiled again", &key[..16]));
+        crate::events::step("read", program.clone()).cached();
+        crate::events::step("compile", program.clone()).cached();
     } else {
-        let tmp = tmp_name(&out); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
-        let o = Command::new(&t.lifter).arg(exe).arg("title.c").args(&args).args(&dll_dirs).current_dir(&tmp).output().map_err(|e| format!("lifter: {e}"))?;
-        io(std::fs::write(tmp.join("lifter.log"), [&o.stdout[..], &o.stderr[..]].concat()), &tmp)?;
-        if !o.status.success() { return Err(format!("the lifter failed: see {}", tmp.join("lifter.log").display())); }
+        let read = crate::events::step("read", program.clone());
+        let tmp = tmp_name(&out); let _ = std::fs::remove_dir_all(&tmp);
+        // a stopped build of the same key left its lifted C and some objects (<key>.partial, kept by serve::sweep): this
+        // build takes it over (a rename: one build at a time) and compiles what is missing
+        // (<key>.partial, or a <key>.tmp<pid> whose build is no longer running: kill(pid, 0) fails with ESRCH)
+        let mut left = vec![partial_name(&out)];
+        let stem = format!("{key}.tmp");
+        for e in std::fs::read_dir(cache.join("lift")).into_iter().flatten().filter_map(|e| e.ok()) {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if let Some(pid) = n.strip_prefix(&stem).and_then(|p| p.parse::<i32>().ok()) {
+                if pid as u32 != std::process::id() && unsafe { libc::kill(pid, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) { left.push(e.path()); }
+            }
+        }
+        let resumed = left.iter().any(|l| l.join("lifted").is_file() && std::fs::rename(l, &tmp).is_ok()) && tmp.join("app.env").is_file();
+        if resumed {
+            // (clang writes an object under another name and renames it when it is whole: what a stopped clang left goes)
+            for e in io(std::fs::read_dir(&tmp), &tmp)?.filter_map(|e| e.ok()) { if e.file_name().to_string_lossy().ends_with(".o.tmp") { let _ = std::fs::remove_file(e.path()); } }
+            let (all, done) = (c_files(&tmp)?.len(), c_files(&tmp)?.iter().filter(|c| tmp.join(format!("{c}.o")).is_file()).count());
+            say(&format!("lift: a stopped build's lifted C taken up again: {done} of its {all} files of C compiled already"));
+        } else {
+            let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
+            let o = Command::new(&t.lifter).arg(exe).arg("app.c").args(&args).args(&dll_dirs).args(&loads).current_dir(&tmp).output().map_err(|e| format!("lifter: {e}"))?;
+            io(std::fs::write(tmp.join("lifter.log"), [&o.stdout[..], &o.stderr[..]].concat()), &tmp)?;
+            if !o.status.success() { return Err(format!("the lifter failed: see {}", tmp.join("lifter.log").display())); }
+            io(std::fs::write(tmp.join("lifted"), b""), &tmp)?;
+        }
         let lifted_at = time.elapsed().as_secs_f64();
-        let (bits, _, _, linux) = env_of(&tmp)?;
-        let flags = cflags(t, cache, &r.opt, bits, linux);
+        read.done();
+        let (bits, _, _, os) = env_of(&tmp)?;
+        let mut flags = cflags(t, cache, &r.opt, bits, &os); if pic { flags.push("-fPIC".into()); }
+        // (a stopped build's objects were made with the flags it wrote down; with other flags they are made again)
+        if resumed && std::fs::read_to_string(tmp.join("cflags.part")).unwrap_or_default() != flags.join(" ") { for c in c_files(&tmp)? { let _ = std::fs::remove_file(tmp.join(format!("{c}.o"))); } }
+        io(std::fs::write(tmp.join("cflags.part"), flags.join(" ")), &tmp)?;
         let mut jobs = Vec::new();
         for c in c_files(&tmp)? {
+            if resumed && tmp.join(format!("{c}.o")).is_file() { continue; }
             let mut cmd = Command::new(&t.clang);
             cmd.args(&flags).arg("-ffreestanding").arg("-c").arg(&c).arg("-o").arg(format!("{c}.o")).current_dir(&tmp);
             jobs.push((c, cmd));
         }
         let n = jobs.len();
-        run_all(jobs)?;
+        let compile = crate::events::step("compile", program.clone());
+        run_all(jobs, Some((&compile, 0)))?;
+        compile.done();
+        let _ = std::fs::remove_file(tmp.join("cflags.part"));
+        io(std::fs::write(tmp.join("cflags"), flags.join(" ")), &tmp)?;
         io(std::fs::write(tmp.join("ok"), b""), &tmp)?;
         publish(&tmp, &out)?;
         say(&format!("lift: lifted in {lifted_at:.1} s, {n} files of C compiled in {:.1} s (lift key {})", time.elapsed().as_secs_f64() - lifted_at, &key[..16]));
     }
-    let (bits, low, high, linux) = env_of(&out)?;
+    let (bits, low, high, os) = env_of(&out)?;
+    // the objects were compiled with these flags: when they change (they are not in the key), compiled again
+    let mut flags = cflags(t, cache, &r.opt, bits, &os); if pic { flags.push("-fPIC".into()); }
+    let had = std::fs::read_to_string(out.join("cflags")).unwrap_or_default();
+    if had != flags.join(" ") {
+        if !had.is_empty() || !out.join("cflags").exists() { say("lift: compiled with other flags than these: the lifted C compiled again"); }
+        let mut jobs = Vec::new();
+        for c in c_files(&out)? { let mut cmd = Command::new(&t.clang); cmd.args(&flags).arg("-ffreestanding").arg("-c").arg(&c).arg("-o").arg(format!("{c}.o")).current_dir(&out); jobs.push((c, cmd)); }
+        let compile = crate::events::step("compile", program.clone());
+        run_all(jobs, Some((&compile, 0)))?;
+        compile.done();
+        io(std::fs::write(out.join("cflags"), flags.join(" ")), &out)?;
+    }
     let objects = c_files(&out)?.into_iter().map(|c| out.join(format!("{c}.o"))).collect();
-    Ok(Lifted { imports: lifted_imports(&out.join("title.c"))?, dir: out, bits, low, high, linux, key, objects })
+    let imports = if user.is_some() { vec![] } else { lifted_imports(&out.join("app.c"))? };   // (a machine's program has no import table)
+    Ok(Lifted { imports, dir: out, bits, low, high, linux: os == "linux", os, key, objects })
 }
 fn c_files(dir: &Path) -> R<Vec<String>> {
-    let mut v: Vec<String> = io(std::fs::read_dir(dir), dir)?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("title") && n.ends_with(".c")).collect();
+    let mut v: Vec<String> = io(std::fs::read_dir(dir), dir)?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("app") && n.ends_with(".c")).collect();
     v.sort(); Ok(v)
 }
-fn env_of(dir: &Path) -> R<(u32, u64, u64, bool)> {
-    let text = io(std::fs::read_to_string(dir.join("title.env")), &dir.join("title.env"))?;
+fn env_of(dir: &Path) -> R<(u32, u64, u64, String)> {
+    let text = io(std::fs::read_to_string(dir.join("app.env")), &dir.join("app.env"))?;
     let get = |k: &str| text.lines().find_map(|l| l.strip_prefix(&format!("{k}="))).map(|v| v.to_string()).unwrap_or_default();
     let hexv = |v: String| u64::from_str_radix(v.trim_start_matches("0x"), 16).unwrap_or(0);
-    Ok((get("GUEST_BITS").parse().unwrap_or(64), hexv(get("IMAGE_LOW")), hexv(get("IMAGE_HIGH")), get("OS") == "linux"))
+    Ok((get("GUEST_BITS").parse().unwrap_or(64), hexv(get("IMAGE_LOW")), hexv(get("IMAGE_HIGH")), get("OS")))
 }
 
 // ---- 3. the runtime ----
@@ -355,7 +731,7 @@ fn rt_deps(root: &Path) -> R<String> {
     }
     Ok(oci::sha256(h.as_bytes()))
 }
-fn compile_cached(t: &Tools, cache: &Path, kind: &str, items: Vec<(String, PathBuf, String)>, flags: &[String]) -> R<(Vec<PathBuf>, usize)> {
+fn compile_cached(t: &Tools, cache: &Path, kind: &str, items: Vec<(String, PathBuf, String)>, flags: &[String], step: Option<&crate::events::Step>) -> R<(Vec<PathBuf>, usize)> {
     // (what, source, key material) -> cache/<kind>/<key>.o
     io(std::fs::create_dir_all(cache.join(kind)), cache)?;
     let (mut objs, mut jobs) = (Vec::new(), Vec::new());
@@ -372,7 +748,7 @@ fn compile_cached(t: &Tools, cache: &Path, kind: &str, items: Vec<(String, PathB
     }
     let n = jobs.len();
     let mut renames = Vec::new();
-    run_all(jobs.into_iter().map(|(w, c, tmp, o)| { renames.push((tmp, o)); (w, c) }).collect())?;
+    run_all(jobs.into_iter().map(|(w, c, tmp, o)| { renames.push((tmp, o)); (w, c) }).collect(), step.map(|s| (s, objs.len() - n)))?;
     for (tmp, o) in renames { io(std::fs::rename(&tmp, &o), &o)?; }
     Ok((objs, n))
 }
@@ -380,46 +756,103 @@ fn compile_cached(t: &Tools, cache: &Path, kind: &str, items: Vec<(String, PathB
 // ---- the build ----
 pub fn build(root: &Path, o: &Opts) -> R<()> {
     let start = Instant::now();
+    crate::kit::require(root)?;
     let r = recipe::load_recipe(&o.recipe)?;
     let base = recipe::load_base(root, &r.from)?;
     for l in &r.libraries { if !base.libraries.contains_key(l) { return Err(format!("library {l} is not one of {}'s ({})", base.reference(), base.libraries.keys().cloned().collect::<Vec<_>>().join(", "))); } }
-    let cache = o.cache.clone().unwrap_or(root.join("out/pisco-cache"));
+    let cache = o.cache.clone().unwrap_or(crate::kit::cache(root));
     io(std::fs::create_dir_all(&cache), &cache)?;
     let cache = io(cache.canonicalize(), &cache)?;
-    let out = o.out.clone().unwrap_or(root.join("out/images").join(&r.name));
+    let out = o.out.clone().unwrap_or(crate::kit::images(root).join(&r.name));
     if out.exists() && !oci::is_image(&out) && io(std::fs::read_dir(&out), &out)?.next().is_some() { return Err(format!("{}: not an image, and not empty: not replaced", out.display())); }
-    let t = tools(root)?;
+    if base.stability == "experimental" { say(&format!("{} is experimental: what its platform page says may change in any pull request (docs/spec/README.md#stability)", base.reference())); }
     say(&format!("{}: FROM {}{}", r.name, base.reference(), if r.libraries.is_empty() { String::new() } else { format!(", libraries {}", r.libraries.join(" ")) }));
 
     // 1. the source, then its files
-    let src = o.source.clone().unwrap_or(r.dir.join(&r.source.file));
-    // a folder (extract = "folder", a title the user built or copied) is hashed as its list of files and their hashes
-    let sha = if src.is_dir() {
-        let (mut fs, mut ds) = (Vec::new(), Vec::new()); walk(&src, "", &mut fs, &mut ds)?;
-        let mut h = String::new(); for (rel, p) in fs { h.push_str(&format!("{rel} {}\n", oci::sha256(&io(std::fs::read(&p), &p)?))); }
-        oci::sha256(h.as_bytes())
-    } else { let data = io(std::fs::read(&src), &src)?; oci::sha256(&data) };
-    match &r.source.sha256 {
-        Some(w) if *w != sha => return Err(format!("{}: sha256 {sha}, the recipe wants {w}: not the installer the recipe is for", src.display())),
-        Some(_) => say(&format!("source: {} has the recipe's sha256", src.display())),
-        None => say(&format!("source: the recipe gives no sha256 for {} (it has {sha}): not checked", src.display())),
-    }
-    let ex = extract(&r, &src, &sha, &cache, &o.with)?;
+    let src = match o.source.clone().or_else(|| bound(&o.with, &r.primary.id).cloned()) { Some(p) => p, None => locate(&r, &r.primary, o.yes)? };
+    // a folder input (an app the user built or copied) is known by its tree digest
+    let check = crate::events::step("check", json!({ "input": r.primary.id }));
+    let sha = if r.primary.folder {
+        if !src.is_dir() { return Err(format!("{}: input {} is a folder", src.display(), r.primary.id)); }
+        folder_digest(&src, r.primary.files.as_deref(), modes(&r))?
+    } else { crate::toolchain::sha256_file(&src)? };
+    check_pin(&r.primary.pin, &sha, &format!("{} ({})", src.display(), r.primary.id))?;
+    check.done();
+    if o.keep_inputs && !r.primary.folder && matches!(r.primary.pin, Pin::Sha256(_)) { keep_input(&src, &sha)?; }
+    let mut ex = extract(&r, &src, &sha, &cache, &o.with)?;
     if let Some(c) = &o.compare { compare(&ex, c)?; }
+    // [files]: settings a setup step would write, put in the app's files (a file the installer has is replaced)
+    for (place, text) in &r.files {
+        let guest = recipe::drive_path(place)?;
+        let host = cache.join("files").join(oci::sha256(text.as_bytes()));
+        if !host.is_file() { if let Some(p) = host.parent() { io(std::fs::create_dir_all(p), p)?; } io(std::fs::write(&host, text.replace('\n', "\r\n")), &host)?; }
+        if let Some(k) = ex.files.keys().find(|k| k.eq_ignore_ascii_case(&guest)).cloned() { ex.files.remove(&k); }
+        ex.files.insert(guest, host);
+    }
+    // the app's files: its layer, and their tree digest against the recipe's lock (docs/spec/recipe.md#the-lock)
+    let mut game = Tree::default();
+    for d in &ex.dirs { if !d.is_empty() { game.dir(d); } }
+    for (g, h) in &ex.files { match found(h, modes(&r))? { Found::Link(t) => game.link(g, &t), Found::File(d, x) => game.file_time(g, d, x, ex.times.get(h).copied().unwrap_or(0)) } }
+    if base.os != "linux" && base.os != "microvm" {   // a Windows drive: names are one without regard to case
+        let mut seen: BTreeMap<String, &String> = BTreeMap::new();
+        for p in game.entries.keys() { if let Some(o) = seen.insert(p.to_ascii_lowercase(), p) { say(&format!("warning: the app's files have {o} and {p}, one name on a drive that does not tell case apart: the host finds one of them")); } }
+    }
+    let (tree, tree_files) = game.digest();
+    lock(&r, &tree, tree_files, o.lock)?;
+    // [shaders]: the app's own shader bytecode, translated (a layer with the warm-up's, below)
+    let translated = translate_shaders(root, &r, &ex, &cache)?;
+    if o.files_only {
+        say(&format!("{}: its files, {tree_files}, tree sha256:{tree}{} (--files-only: nothing compiled{})", r.name, if r.dir.join("recipe.lock").is_file() { ", the lock's" } else { "" }, if translated.is_some() { ", its shaders translated" } else { "" }));
+        if crate::events::json() { crate::events::emit(json!({ "event": "built", "app": r.name, "tree": format!("sha256:{tree}"), "files": tree_files, "seconds": (start.elapsed().as_secs_f64() * 10.0).round() / 10.0 })); }
+        else { println!("sha256:{tree}"); }
+        return Ok(());
+    }
+    let mut t = tools(root)?;
+    if r.width == "wasm64" { t.wasm64 = Some(crate::toolchain::wasm64_sysroot()?); }
+    // PISCO_HIGH_HEAP=1, with width = "wasm64": the runtime's data and heap above 4 GiB (docs/memory.md#wasm64-images-and-the-high-heap-mem3-2026-12-06)
+    let high_heap = std::env::var_os("PISCO_HIGH_HEAP").is_some_and(|v| !v.is_empty() && v != "0");
+    if high_heap && t.wasm64.is_none() { return Err("PISCO_HIGH_HEAP: for a recipe whose [hints.pisco] width is \"wasm64\"".into()); }
     let exe_guest = recipe::drive_path(&r.exe)?;
     let exe = ex.files.iter().find(|(g, _)| g.eq_ignore_ascii_case(&exe_guest)).map(|x| x.1.clone()).ok_or(format!("{}: not among the installer's files", r.exe))?;
+    if base.os == "react-native" { return react_native(root, &r, &base, &t, &cache, &out, &ex, &game, &tree, tree_files, &sha, &exe, start); }
 
-    // 2. lifted: the exe, or every program of a Linux title (each ELF among its files: execve starts them; the same
-    // program under two names is lifted once). A Linux title's exe may be a script: its first process starts in
+    // 2. lifted: the exe, or every program of a Linux app (each ELF among its files: execve starts them; the same
+    // program under two names is lifted once). A Linux app's exe may be a script: its first process starts in
     // any program's module and runs it (rt/linux-x64/start.c)
     let is_elf = |p: &Path| std::fs::File::open(p).ok().and_then(|mut f| { let mut b = [0u8; 4]; std::io::Read::read_exact(&mut f, &mut b).ok().map(|_| b == *b"\x7fELF") }).unwrap_or(false);
-    let programs: Vec<(String, PathBuf)> = if base.os == "linux" { ex.files.iter().filter(|(_, h)| is_elf(h)).map(|(g, h)| (g.clone(), h.clone())).collect() } else { vec![(exe_guest.clone(), exe.clone())] };
-    if programs.is_empty() { return Err(format!("{}: no program among the title's files", r.exe)); }
+    let programs: Vec<(String, PathBuf)> = if base.os == "linux" { ex.files.iter().filter(|(_, h)| !h.is_symlink() && is_elf(h)).map(|(g, h)| (g.clone(), h.clone())).collect() } else { vec![(exe_guest.clone(), exe.clone())] };
+    if programs.is_empty() { return Err(format!("{}: no program among the app's files", r.exe)); }
     let mut lifts: Vec<Lifted> = Vec::new(); let mut lift_of: BTreeMap<String, usize> = BTreeMap::new(); let mut by_sha: BTreeMap<String, usize> = BTreeMap::new();
     for (g, h) in &programs {
         let sha = oci::sha256(&io(std::fs::read(h), h)?);
-        let k = match by_sha.get(&sha) { Some(&k) => k, None => { if programs.len() > 1 { say(&format!("program /{g}")); } lifts.push(lift(&t, &r, h, &ex, &cache)?); by_sha.insert(sha, lifts.len() - 1); lifts.len() - 1 } };
+        let k = match by_sha.get(&sha) { Some(&k) => k, None => { if programs.len() > 1 { say(&format!("program /{g}")); } lifts.push(lift(&t, &r, h, &ex, &cache, None)?); by_sha.insert(sha, lifts.len() - 1); lifts.len() - 1 } };
         lift_of.insert(g.clone(), k);
+    }
+    // a machine's programs (its kernel's initramfs, [hints.pisco] programs): each lifted on its own under its name, linked
+    // into the kernel's module with their list (programs.gen.c: rt/microvm-x64/run.c finds the one that runs)
+    let mut user_lifts: Vec<(String, Lifted)> = Vec::new();
+    if base.os == "microvm" {
+        for p in &r.programs {
+            let g = recipe::drive_path(p)?;
+            let h = ex.files.iter().find(|(f, _)| f.eq_ignore_ascii_case(&g)).map(|x| x.1.clone()).ok_or(format!("[hints.pisco] programs: {p} is not among the app's files"))?;
+            let name: String = g.rsplit('/').next().unwrap().chars().map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' }).collect();
+            let name = if name.starts_with(|ch: char| ch.is_ascii_digit()) { format!("_{name}") } else { name };
+            say(&format!("program {p} ({name})"));
+            user_lifts.push((name.clone(), lift(&t, &r, &h, &ex, &cache, Some(&name))?));
+        }
+    }
+    // a machine's programs in modules of their own ([hints.pisco] modules): lifted position-independent, each linked as a
+    // wasm side module (web/side.mjs loads it); the app's module exports what they import
+    let mut side_lifts: Vec<(String, Lifted)> = Vec::new();
+    if base.os == "microvm" {
+        for p in &r.modules {
+            let g = recipe::drive_path(p)?;
+            let h = ex.files.iter().find(|(f, _)| f.eq_ignore_ascii_case(&g)).map(|x| x.1.clone()).ok_or(format!("[hints.pisco] modules: {p} is not among the app's files"))?;
+            let name: String = g.rsplit('/').next().unwrap().chars().map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' }).collect();
+            let name = if name.starts_with(|ch: char| ch.is_ascii_digit()) { format!("_{name}") } else { name };
+            say(&format!("module {p} ({name})"));
+            side_lifts.push((name.clone(), lift_as(&t, &r, &h, &ex, &cache, Some(&name), true)?));
+        }
     }
     let main_lift = lift_of.get(&exe_guest).copied().unwrap_or(0);
     let lifted = &lifts[main_lift];
@@ -429,32 +862,43 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     let cen = Census::new(root, &base, &r.libraries, &shipped)?;
     let report = cen.check(&lifted.imports);
     say(&format!("imports: {}", report.summary));
-    if !report.needs.is_empty() { return Err(format!("the title imports from DLLs of libraries the recipe does not name: add {} to `libraries`", report.needs.join(", "))); }
-    for l in &r.libraries { if !report.used.contains(l) { say(&format!("imports: library {l} is not used by the title's imports (it may still be loaded at run time)")); } }
+    if !report.needs.is_empty() { return Err(format!("the app imports from DLLs of libraries the recipe does not name: add {} to `libraries`", report.needs.join(", "))); }
+    for l in &r.libraries { if !report.used.contains(l) { say(&format!("imports: library {l} is not used by the app's imports (it may still be loaded at run time)")); } }
 
     // 3. the runtime: the base's core and the libraries
     let t3 = Instant::now();
+    let system = crate::events::step("system", json!({ "base": base.reference(), "libraries": r.libraries }));
     let mut sources = base.sources.clone();
     for l in &r.libraries { sources.extend(base.libraries[l].sources.iter().cloned()); }
     sources.sort(); sources.dedup();   // (two libraries may share a file: the decoders of FMOD 3 and FMOD Ex)
     let deps = rt_deps(root)?;
-    if lifted.linux != (base.os == "linux") { return Err(format!("{}: {} program, but {} is for {}", r.exe, if lifted.linux { "a Linux" } else { "a Windows" }, base.reference(), base.os)); }
-    let rt_flags = cflags(&t, &cache, &base.opt, lifted.bits, lifted.linux);
+    if lifted.linux != (base.os == "linux") || (lifted.os == "microvm") != (base.os == "microvm") || (lifted.os == "dos") != (base.os == "dos") {
+        return Err(format!("{}: {} image, but {} is for {}", r.exe, match lifted.os.as_str() { "linux" => "a Linux program's", "microvm" => "a machine's (a kernel's)", "dos" => "a DOS program's", _ => "a Windows" }, base.reference(), base.os));
+    }
+    if t.wasm64.is_some() && (lifted.bits != 64 || lifted.os != "windows") { return Err(format!("{}: [hints.pisco] width = \"wasm64\" is for a 64-bit Windows program", r.exe)); }
+    let rt_flags = cflags(&t, &cache, &base.opt, lifted.bits, &lifted.os);
     let items = sources.iter().map(|s| { let p = root.join(s); let c = std::fs::read(&p).map(|d| oci::sha256(&d)).unwrap_or_default(); (s.clone(), p, format!("source {s} {c}\ndeps {deps}")) }).collect();
-    let (rt_objs, rt_new) = compile_cached(&t, &cache, "rt", items, &rt_flags)?;
+    let (rt_objs, rt_new) = compile_cached(&t, &cache, "rt", items, &rt_flags, Some(&system))?;
     // the import table and the recipe's CPU (registry values are not built in: they reach the runtime from the config)
     let gen = tmp_name(&cache.join("gen-work")); io(std::fs::create_dir_all(&gen), &gen)?;
     let st = Command::new(root.join("tools/gen-imports.sh")).arg(lifted.bits.to_string()).arg(&lifted.dir).arg(gen.join("imports.gen.c")).args(sources.iter().map(|s| root.join(s))).status().map_err(|e| e.to_string())?;
     if !st.success() { return Err("tools/gen-imports.sh failed".into()); }
     let features = r.cpu.clone().unwrap_or(base.cpu.clone());
-    let mut cpu_toml = format!("[cpu]\nfeatures = [{}]\n", features.iter().map(|f| format!("\"{f}\"")).collect::<Vec<_>>().join(", "));
-    if let Some(b) = r.heap_fill { cpu_toml.push_str(&format!("[quirks]\nheap_fill = {b}\n")); }
-    io(std::fs::write(gen.join("cpu.toml"), &cpu_toml), &gen)?;
-    let o2 = Command::new("python3").args(["-I", &root.join("tools/recipe-gen.py").to_string_lossy(), "cpu.toml"]).current_dir(&gen).output().map_err(|e| e.to_string())?;
+    // (the registry is not built in: it reaches the runtime from the config)
+    let cpu_json = json!({ "cpu": { "features": features }, "quirks": { "heap_fill": r.heap_fill }, "registry": [] });
+    io(std::fs::write(gen.join("recipe.json"), cpu_json.to_string()), &gen)?;
+    let o2 = Command::new("python3").args(["-I", &root.join("tools/recipe-gen.py").to_string_lossy(), "recipe.json"]).current_dir(&gen).output().map_err(|e| e.to_string())?;
     if !o2.status.success() { return Err(format!("tools/recipe-gen.py: {}", String::from_utf8_lossy(&o2.stderr))); }
     io(std::fs::write(gen.join("recipe.gen.c"), &o2.stdout), &gen)?;
     let mut gen_items = Vec::new();
-    for f in ["imports.gen.c", "recipe.gen.c"] {
+    let mut gen_files = vec!["imports.gen.c", "recipe.gen.c"];
+    if !user_lifts.is_empty() {
+        let decl: String = user_lifts.iter().map(|(n, _)| format!("extern const ProgramDef {n}_program;\n")).collect();
+        let list: String = user_lifts.iter().map(|(n, _)| format!("&{n}_program,")).collect();
+        io(std::fs::write(gen.join("programs.gen.c"), format!("#include \"cpu.h\"\n{decl}const ProgramDef *const rt_programs[] = {{{list}}};\nconst unsigned rt_program_count = {};\n", user_lifts.len())), &gen)?;
+        gen_files.push("programs.gen.c");
+    }
+    for f in gen_files {
         let c = io(std::fs::read(gen.join(f)), &gen)?;
         // the file is compiled where it is kept: its name in the cache does not depend on this build's folder
         let kept = cache.join("gen").join(format!("{}.c", oci::sha256(&c)));
@@ -463,10 +907,28 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
         gen_items.push((f.to_string(), kept, format!("generated {}", oci::sha256(&c))));
     }
     let _ = std::fs::remove_dir_all(&gen);
-    let (gen_objs, _) = compile_cached(&t, &cache, "gen", gen_items, &rt_flags)?;
+    let (gen_objs, _) = compile_cached(&t, &cache, "gen", gen_items, &rt_flags, None)?;
     say(&format!("runtime: {} sources, {rt_new} compiled, {} cached ({:.1} s)", sources.len(), sources.len() - rt_new, t3.elapsed().as_secs_f64()));
+    if rt_new == 0 { system.cached(); } else { system.done(); }
 
-    // 4. the modules
+    // 4. the modules: a machine's side modules first (what they import, the app's module exports)
+    let pack = crate::events::step("pack", json!({}));
+    let wasm_ld = t.clang.parent().unwrap().join("wasm-ld");
+    let mut side_wasms: Vec<(String, PathBuf)> = Vec::new(); let mut side_needs: BTreeSet<String> = BTreeSet::new();
+    // (a machine's app exports what any lifted program may import: one may be lifted when it first runs)
+    if base.os == "microvm" { let f = root.join("rt/microvm-x64/side-exports.txt"); for l in io(std::fs::read_to_string(&f), &f)?.lines().filter(|l| !l.starts_with('#')) { side_needs.extend(l.split_whitespace().map(String::from)); } }
+    for (n, l) in &side_lifts {
+        let mut key = format!("side 1\nname {n}\n"); for o in &l.objects { key.push_str(&format!("{}\n", oci::sha256(&io(std::fs::read(o), o)?))); }
+        let key = oci::sha256(key.as_bytes()); let w = cache.join("link").join(format!("{key}-{n}.wasm"));
+        if !w.is_file() {
+            io(std::fs::create_dir_all(cache.join("link")), &cache)?;
+            let o = Command::new(&wasm_ld).args(["-shared", "--experimental-pic", "--shared-memory", &format!("--export={n}_program"), "--unresolved-symbols=import-dynamic", "-o"]).arg(&w).args(&l.objects).output().map_err(|e| e.to_string())?;
+            if !o.status.success() { return Err(format!("linking {n}'s module failed: {}", String::from_utf8_lossy(&o.stderr).lines().take(6).collect::<Vec<_>>().join("\n"))); }
+            say(&format!("link: {n}'s module ({} objects)", l.objects.len()));
+        }
+        for (m, f) in wasm_imports(&io(std::fs::read(&w), &w)?)? { if m == "env:function" || m == "GOT.mem" { side_needs.insert(f); } }
+        side_wasms.push((n.clone(), w));
+    }
     let link_module = |lifted: &Lifted| -> R<PathBuf> {
     let mut layout_flags = String::from("--stack-first,-z,stack-size=8388608");
     // (a Linux program that is not position-independent loads low too: 0x400000 unless its link said otherwise)
@@ -475,23 +937,34 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
         let stack = lifted.low.min(0x800000) & !0xFFFF;
         layout_flags = format!("--stack-first,-z,stack-size={stack},--global-base={}", (lifted.high + 0xFFFFF) & !0xFFFFF);
     }
-    let mut link: Vec<String> = TARGET.iter().map(|s| s.to_string()).collect();
+    // a DOS program owns the first megabyte too (the interrupt table, the BIOS's data, DOS memory, the VGA at 0xA0000):
+    // the runtime's stack goes after its data instead of below the image
+    if lifted.os == "dos" { layout_flags = format!("-z,stack-size=8388608,--no-stack-first,--global-base={}", (lifted.high + 0xFFFFF) & !0xFFFFF); }
+    // a 64-bit memory's maximum: 16 GiB, what the JS API allows. The high heap: the runtime's data at 4 GiB and its heap
+    // after it, the images in the gap below (a 32-bit app's layout); the memory starts 64 MiB past 4 GiB
+    let (mut initial, max): (u64, u64) = (64 << 20, if t.wasm64.is_some() { 16 << 30 } else { 4 << 30 });
+    if high_heap { layout_flags = "--stack-first,-z,stack-size=8388608,--global-base=4294967296".into(); initial = (4 << 30) + (64 << 20); }
+    let mut link: Vec<String> = target(&t);
     link.push("-pthread".into());
-    let objects: Vec<&PathBuf> = lifted.objects.iter().chain(&rt_objs).chain(&gen_objs).collect();
+    let objects: Vec<&PathBuf> = lifted.objects.iter().chain(user_lifts.iter().flat_map(|(_, l)| l.objects.iter())).chain(&rt_objs).chain(&gen_objs).collect();
     let tail = ["-mllvm".to_string(), "-wasm-enable-sjlj".into(), "-lsetjmp".into(),
-        format!("-Wl,--import-memory,--shared-memory,--initial-memory=67108864,--max-memory=4294967296,--export=wasi_thread_start,--export=rt_last_pc,{layout_flags}"), "-Wl,--export=__heap_base".into()];
-    let mut key = format!("link 2 (as title.wasm)\nclang {}\nflags {} {}\n", t.clang_version, link.join(" "), tail.join(" "));
+        format!("-Wl,--import-memory,--shared-memory,--initial-memory={initial},--max-memory={max},--export=wasi_thread_start,--export=rt_last_pc,{layout_flags}"), "-Wl,--export=__heap_base".into(),
+        if side_needs.is_empty() { String::new() } else { format!("-Wl,--export-table,--growable-table,--export=__stack_pointer{}", side_needs.iter().map(|f| format!(",--export={f}")).collect::<String>()) }];
+    let tail: Vec<String> = tail.into_iter().filter(|s| !s.is_empty()).collect();
+    let mut key = format!("link 2 (as app.wasm)\nclang {}\nflags {} {}\n", t.clang_version, link.join(" "), tail.join(" "));
+    // (wasm64's C library is built on this machine: its bytes, not only its folder)
+    if let Some(w) = &t.wasm64 { for f in ["sysroot/lib/wasm64-wasip1-threads/libc.a", "resource/lib/wasm64-unknown-wasip1-threads/libclang_rt.builtins.a"] { key.push_str(&format!("{f} {}\n", crate::toolchain::sha256_file(&w.join(f))?)); } }
     for o in &objects { key.push_str(&format!("{}\n", oci::sha256(&io(std::fs::read(o), o)?))); }
     let key = oci::sha256(key.as_bytes());
     let wasm = cache.join("link").join(format!("{key}.wasm"));
     let t4 = Instant::now();
     if wasm.is_file() { say(&format!("link: cached ({})", &key[..16])); } else {
         io(std::fs::create_dir_all(cache.join("link")), &cache)?;
-        // linked as "title.wasm" in a folder of its own: wasm-ld names the module after its output file (the name section)
+        // linked as "app.wasm" in a folder of its own: wasm-ld names the module after its output file (the name section)
         let tmp = tmp_name(&wasm); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
-        let o = Command::new(&t.clang).args(&link).args(&objects).arg("-o").arg(tmp.join("title.wasm")).args(&tail).output().map_err(|e| e.to_string())?;
+        let o = Command::new(&t.clang).args(&link).args(&objects).arg("-o").arg(tmp.join("app.wasm")).args(&tail).output().map_err(|e| e.to_string())?;
         if !o.status.success() { return Err(format!("link failed: {}", String::from_utf8_lossy(&o.stderr).lines().take(12).collect::<Vec<_>>().join("\n"))); }
-        io(std::fs::rename(tmp.join("title.wasm"), &wasm), &wasm)?;
+        io(std::fs::rename(tmp.join("app.wasm"), &wasm), &wasm)?;
         let _ = std::fs::remove_dir_all(&tmp);
         say(&format!("link: {} objects ({:.1} s)", objects.len(), t4.elapsed().as_secs_f64()));
     }
@@ -500,7 +973,8 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     let wasms: Vec<PathBuf> = lifts.iter().map(|l| link_module(l)).collect::<R<_>>()?;
     let wasm = wasms[main_lift].clone();
 
-    // 5. the image; with [shaders], written twice: once to run it and collect the shaders it compiles, then with them
+    // 5. the image; with [warmup], written twice: once to run it and collect the shaders it compiles, then with them
+    let local = !r.inputs.iter().all(|i| matches!(i.pin, Pin::BuiltBy(_)));
     let write = |extra: Option<&Tree>| -> R<String> {
     let tmp_out = tmp_name(&out);
     let lay = Layout::create(&tmp_out)?;
@@ -512,26 +986,51 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
         placeholders(&mut tree, &base, &cen.dlls_of(l), &format!("library {l} of {}", base.reference()));
         layers.push(lay.put(LAYER, &tree.tar(), &[(ROLE, "library"), (TITLE, &format!("{}/{l}", base.reference()))])?);
     }
-    let mut game = Tree::default();
-    for d in &ex.dirs { if !d.is_empty() { game.dir(d); } }
-    for (g, h) in &ex.files { game.file(g, io(std::fs::read(h), h)?); }
-    layers.push(lay.put(LAYER, &game.tar(), &[(ROLE, "game"), (TITLE, &r.name), (LOCAL, "true")])?);
-    if let Some(t) = extra { layers.push(lay.put(LAYER, &t.tar(), &[(ROLE, "shaders"), (TITLE, &format!("{} shaders", r.name)), (LOCAL, "true")])?); }
-    let module = lay.put(MODULE, &io(std::fs::read(&wasm), &wasm)?, &[(ROLE, "module"), (TITLE, "title.wasm"), (LOCAL, "true")])?;
-    // a Linux title's other programs: a module each (the first module above is the one its first process starts in)
+    // what is made of the user's files is theirs alone (docs/spec/distribution.md#what-may-be-published): every layer
+    // of the app, unless each of its inputs is made here from this repository's sources (built_by)
+    let own = |role: &'static str, title: String| -> Vec<(&'static str, String)> { let mut a = vec![(ROLE, role.to_string()), (TITLE, title)]; if local { a.push((LOCAL, "true".into())); } a };
+    let put = |media: &str, data: &[u8], a: Vec<(&'static str, String)>| { let v: Vec<(&str, &str)> = a.iter().map(|(k, v)| (*k, v.as_str())).collect(); lay.put(media, data, &v) };
+    layers.push(put(LAYER, &game.tar(), own("app", r.name.clone()))?);
+    if let Some(t) = extra { layers.push(put(LAYER, &t.tar(), own("shaders", format!("{} shaders", r.name)))?); }
+    let module = put(MODULE, &io(std::fs::read(&wasm), &wasm)?, own("module", "app.wasm".into()))?;
+    // a Linux app's other programs: a module each (the first module above is the one its first process starts in)
     let mut program_layers = Vec::new(); let mut digest_of: BTreeMap<usize, String> = BTreeMap::new();
     digest_of.insert(main_lift, format!("sha256:{}", module.digest));
     for (k, w) in wasms.iter().enumerate() {
         if k == main_lift { continue; }
         let name = lift_of.iter().find(|(_, &v)| v == k).map(|(g, _)| format!("/{g}")).unwrap_or_default();
-        let b = lay.put(MODULE, &io(std::fs::read(w), w)?, &[(ROLE, "program"), (TITLE, &name), (LOCAL, "true")])?;
+        let b = put(MODULE, &io(std::fs::read(w), w)?, own("program", name.clone()))?;
         digest_of.insert(k, format!("sha256:{}", b.digest)); program_layers.push(b);
+    }
+    // a machine's side modules: a layer each, named in the config's `side`
+    let mut side_map: BTreeMap<String, String> = BTreeMap::new();
+    for (n, w) in &side_wasms {
+        let b = put(MODULE, &io(std::fs::read(w), w)?, own("program", n.clone()))?;
+        side_map.insert(n.clone(), format!("sha256:{}", b.digest)); program_layers.push(b);
+    }
+    // a machine's programs lifted ahead of time ([hints.pisco] lifted): a layer each, named in the config's `lifted` by the
+    // sha256 of the image the machine takes of it (web/lift.mjs)
+    let mut lifted_map: BTreeMap<String, String> = BTreeMap::new();
+    if let Some(d) = &r.lifted {
+        let d = r.dir.join(d);
+        let mut ws: Vec<PathBuf> = io(std::fs::read_dir(&d), &d)?.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "wasm")).collect();
+        ws.sort();
+        for w in &ws {
+            // <sha256 of the image>-<the tools' hash>.wasm, as web/lift.mjs names them (or <sha256>.wasm)
+            let sha = w.file_stem().and_then(|x| x.to_str()).map(|x| x.split('-').next().unwrap()).filter(|x| x.len() == 64 && x.bytes().all(|b| b.is_ascii_hexdigit())).ok_or(format!("[hints.pisco] lifted: {} is not named <sha256>-<tools>.wasm", w.display()))?;
+            if lifted_map.contains_key(sha) { return Err(format!("[hints.pisco] lifted: two modules of the image {} (lifted by two lifters?): keep one", &sha[..16])); }
+            let b = lay.put(MODULE, &io(std::fs::read(w), w)?, &[(ROLE, "program"), (TITLE, &format!("lifted {}", &sha[..16])), (LOCAL, "true")])?;
+            lifted_map.insert(sha.to_string(), format!("sha256:{}", b.digest)); program_layers.push(b);
+        }
     }
     let program_map: BTreeMap<String, String> = if base.os == "linux" { lift_of.iter().map(|(g, k)| (format!("/{g}"), digest_of[k].clone())).collect() } else { BTreeMap::new() };
     let registry = recipe::merge_registry(&base.registry, &r.registry);
-    let config = json!({
-        "architecture": base.architecture, "os": base.os, "base": base.reference(), "title": r.name,
-        "run": { "exe": r.exe, "display": r.display, "args": r.args },
+    let mut config = json!({
+        "schema": 1, "name": r.name, "platform": r.platform, "abi": oci::ABI,
+        "about": { "display_name": r.display_name, "version": r.version, "revision": r.revision },
+        "architecture": base.architecture, "os": base.os, "base": base.reference(),
+        "tree": { "digest": format!("sha256:{tree}"), "files": tree_files },
+        "run": { "exe": r.exe, "display": r.display, "args": r.args, "initrd": r.initrd, "cmdline": r.cmdline },
         "guest": { "bits": lifted.bits, "image": [format!("0x{:x}", lifted.low), format!("0x{:x}", lifted.high)] },
         "cpu": { "features": features },
         "dll": r.dll, "libraries": r.libraries,
@@ -539,10 +1038,19 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
             RegData::Dword(n) => json!({ "key": v.key, "name": v.name, "type": "dword", "value": n }),
             RegData::Sz(s) => json!({ "key": v.key, "name": v.name, "type": "sz", "value": s }) }).collect::<Vec<_>>(),
         "imports": lifted.imports,
+        "permissions": if r.network { json!({ "network": true }) } else { serde_json::Value::Null },
         "programs": if program_map.is_empty() { serde_json::Value::Null } else { json!(program_map) },
+        "side": if side_map.is_empty() { serde_json::Value::Null } else { json!(side_map) },
+        "lifted": if lifted_map.is_empty() { serde_json::Value::Null } else { json!(lifted_map) },
         "source": { "sha256": sha, "extract": r.source.extract, "added": ex.added },
-        "build": { "lift": lifted.key, "lifter": t.lifter_hash, "clang": t.clang_version, "opt": r.opt, "runtime_opt": base.opt },
+        "build": { "lift": lifted.key, "lifter": t.lifter_hash, "clang": t.clang_version, "opt": r.opt, "runtime_opt": base.opt, "tools": tool_versions(&r),
+            "programs": if user_lifts.is_empty() { serde_json::Value::Null } else { json!(user_lifts.iter().map(|(n, l)| (n.clone(), l.key.clone())).collect::<BTreeMap<_, _>>()) } },
     });
+    // (a machine's RAM: in the config only when the recipe says it, so that every other image is as it was)
+    if let Some(m) = r.memory { config["run"]["memory"] = json!(m); }
+    // (a 64-bit memory: said only for such an image, as above. The high heap is this builder's own)
+    if t.wasm64.is_some() { config["guest"]["memory64"] = json!(true); config["build"]["width"] = json!("wasm64"); }
+    if high_heap { config["build"]["high_heap"] = json!(true); }
     let cfg = lay.put_json(oci::CONFIG, &config, &[])?;
     let mut descs: Vec<_> = layers.iter().map(|b| b.descriptor()).collect();
     descs.push(module.descriptor());
@@ -559,23 +1067,192 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     }
     Ok(man.digest.clone())
     };
+    let folder = exe_guest.rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default();
+    let translated = translated.map(|d| shader_tree(&d, &folder)).transpose()?;
     let digest = match &r.shaders {
-        None => write(None)?,
+        None => { let d = write(translated.as_ref())?; pack.done(); d }
         Some(sh) => {
-            let first = write(None)?;
-            let tree = shaders_layer(root, &r, sh, &out, &first, &ex.app_guest, &cache)?;
-            write(Some(&tree))?
+            let first = write(translated.as_ref())?;
+            pack.done();
+            let s = crate::events::step("shaders", json!({}));
+            let mut tree = shaders_layer(root, &r, sh, &out, &first, &folder, &cache)?;
+            if let Some(t) = translated { for (k, v) in t.entries { tree.entries.entry(k).or_insert(v); } }
+            s.done();
+            let pack = crate::events::step("pack", json!({}));
+            let d = write(Some(&tree))?;
+            pack.done();
+            d
         }
     };
     say(&format!("image {}: manifest sha256:{} ({:.1} s)", out.display(), digest, start.elapsed().as_secs_f64()));
-    println!("sha256:{digest}");
+    if crate::events::json() { crate::events::emit(json!({ "event": "built", "app": r.name, "image": out, "manifest": format!("sha256:{digest}"), "seconds": (start.elapsed().as_secs_f64() * 10.0).round() / 10.0 })); }
+    else { println!("sha256:{digest}"); }
     Ok(())
 }
 
-/// [shaders]: the image run once in Node (SW_HLSL_CAPTURE: D3DCompile logs each source it has no shader for and
+/// A React Native app (base/react-native, docs/react-native.md): nothing of it is lifted. Its module is the base's
+/// runtime, the same for every app of the base: Hermes's VM, Yoga, rt/react-native (React Native's native side, the
+/// drawing, the host's calls) and env.js as Hermes's bytecode. The app is its files: the bundle (`run.exe`, Hermes's
+/// bytecode) that the runtime runs.
+#[allow(clippy::too_many_arguments)]
+fn react_native(root: &Path, r: &Recipe, base: &Base, t: &Tools, cache: &Path, out: &Path, ex: &Extracted, game: &Tree, tree: &str, tree_files: usize,
+                sha: &str, exe: &Path, start: Instant) -> R<()> {
+    // the bundle: named as in an APK's assets/ (the runtime finds it there, app.config beside it), Hermes's bytecode of
+    // the version the VM runs (a bundle of plain JavaScript would need the compiler)
+    if !r.exe.ends_with("/index.android.bundle") { return Err(format!("[run] exe = \"{}\": a React Native app's is its index.android.bundle (docs/spec/platforms/react-native.md)", r.exe)); }
+    let mut head = [0u8; 12];
+    std::io::Read::read_exact(&mut io(std::fs::File::open(exe), exe)?, &mut head).map_err(|_| format!("{}: not a Hermes bundle", r.exe))?;
+    if head[..8] != [0xc6, 0x1f, 0xbc, 0x03, 0xc1, 0x03, 0x19, 0x1f] { return Err(format!("{}: not Hermes bytecode (export the app with Hermes: `expo export --platform android`)", r.exe)); }
+    let v = u32::from_le_bytes(head[8..12].try_into().unwrap());
+    if v != 99 { return Err(format!("{}: Hermes bytecode version {v}; base/react-native:1 runs version 99 (React Native 0.88, Hermes 1.0.0)", r.exe)); }
+    let hermes = crate::toolchain::hermes(root)?;
+    let system = crate::events::step("system", json!({ "base": base.reference(), "libraries": [] }));
+    let t3 = Instant::now();
+    let deps = rt_deps(root)?;
+    // WebAssembly's exception instructions of now (try_table) for setjmp and C++ alike, as wasi-sdk's libc++ and
+    // Hermes (tools/hermes/build.sh) are built: Chrome refuses a module that mixes them with the legacy ones
+    let mut c_flags = cflags(t, cache, &base.opt, 32, &base.os);
+    c_flags.extend(["-std=gnu23".into(), "-mllvm".into(), "-wasm-use-legacy-eh=false".into()]);
+    let hermes_id = format!("hermes {}", oci::sha256(&io(std::fs::read(hermes.join("lib/libhermesvmlean_a.a")), &hermes)?));
+    let mut cxx_flags = cflags(t, cache, &base.opt, 32, &base.os);
+    cxx_flags.extend(["-std=c++20".into(), "-fwasm-exceptions".into(), "-mllvm".into(), "-wasm-use-legacy-eh=false".into(), format!("-I{}", hermes.join("include").display()), format!("-ffile-prefix-map={}=/hermes", hermes.display())]);
+    let (cs, cxxs): (Vec<&String>, Vec<&String>) = base.sources.iter().partition(|s| s.ends_with(".c"));
+    let item = |s: &String, extra: &str| { let p = root.join(s); let c = std::fs::read(&p).map(|d| oci::sha256(&d)).unwrap_or_default(); (s.clone(), p, format!("source {s} {c}\ndeps {deps}{extra}")) };
+    let (mut objs, n1) = compile_cached(t, cache, "rt", cs.iter().map(|s| item(s, "")).collect(), &c_flags, Some(&system))?;
+    let (o2, n2) = compile_cached(t, cache, "rt", cxxs.iter().map(|s| item(s, &format!("\n{hermes_id}"))).collect(), &cxx_flags, Some(&system))?;
+    objs.extend(o2);
+    // env.js: React Native's native modules and Fabric's UI manager in JavaScript, as Hermes's bytecode in a C array
+    let env = root.join("rt/react-native/env.js");
+    let env_src = io(std::fs::read(&env), &env)?;
+    let key = oci::sha256(format!("env {}\n{hermes_id}\n", oci::sha256(&env_src)).as_bytes());
+    let gen = cache.join("gen").join(format!("env-{}.c", &key[..32]));
+    if !gen.is_file() {
+        io(std::fs::create_dir_all(cache.join("gen")), cache)?;
+        let hbc = tmp_name(&gen.with_extension("hbc"));
+        let o = Command::new(hermes.join("bin/hermesc")).args(["-O", "-emit-binary", "-out"]).arg(&hbc).arg(&env).output().map_err(|e| format!("hermesc: {e}"))?;
+        if !o.status.success() { return Err(format!("hermesc rt/react-native/env.js: {}", String::from_utf8_lossy(&o.stderr).lines().take(8).collect::<Vec<_>>().join("\n"))); }
+        let b = io(std::fs::read(&hbc), &hbc)?; let _ = std::fs::remove_file(&hbc);
+        let mut c = String::from("const unsigned char rn_env_hbc[] __attribute__((aligned(16))) = {");
+        for (i, x) in b.iter().enumerate() { if i % 32 == 0 { c.push('\n'); } c.push_str(&x.to_string()); c.push(','); }
+        c.push_str(&format!("\n}};\nconst unsigned rn_env_hbc_size = {};\n", b.len()));
+        let tmp = tmp_name(&gen); io(std::fs::write(&tmp, c), &tmp)?; io(std::fs::rename(&tmp, &gen), &gen)?;
+    }
+    let (o3, n3) = compile_cached(t, cache, "gen", vec![("env.c".into(), gen.clone(), format!("generated {key}"))], &c_flags, None)?;
+    objs.extend(o3);
+    let n = n1 + n2 + n3;
+    say(&format!("runtime: {} sources and env.js, {n} compiled ({:.1} s)", base.sources.len(), t3.elapsed().as_secs_f64()));
+    if n == 0 { system.cached(); } else { system.done(); }
+
+    // the module: linked with C++'s libraries for WebAssembly's exceptions (JSI throws)
+    let pack = crate::events::step("pack", json!({}));
+    let libs: Vec<PathBuf> = ["libhermesvmlean_a.a", "libjsi.a", "libyoga.a"].iter().map(|l| hermes.join("lib").join(l)).collect();
+    let mut link: Vec<String> = TARGET.iter().map(|s| s.to_string()).collect();
+    link.extend(["-pthread".into(), "-fwasm-exceptions".into()]);
+    // (clang links wasi-sdk's libc++ built for them with -fwasm-exceptions, but not its unwinder). Without DWARF:
+    // wasi-sdk's libc++ brings 3.8 MB of it, more than the code (2 MB); the names section stays, for stack traces
+    let tail: Vec<String> = ["-mllvm", "-wasm-enable-sjlj", "-mllvm", "-wasm-use-legacy-eh=false", "-lsetjmp", "-lunwind", "-lwasi-emulated-mman", "-lwasi-emulated-signal", "-lwasi-emulated-process-clocks", "-lwasi-emulated-getpid",
+        "-Wl,--strip-debug", "-Wl,--import-memory,--shared-memory,--initial-memory=67108864,--max-memory=4294967296,--export=wasi_thread_start,--export=rt_last_pc,--stack-first,-z,stack-size=8388608", "-Wl,--export=__heap_base"]
+        .iter().map(|s| s.to_string()).collect();
+    let mut key = format!("link react-native 1 (as app.wasm)\nclang {}\nflags {} {}\n", t.clang_version, link.join(" "), tail.join(" "));
+    for o in objs.iter().chain(&libs) { key.push_str(&format!("{}\n", oci::sha256(&io(std::fs::read(o), o)?))); }
+    let key = oci::sha256(key.as_bytes());
+    let wasm = cache.join("link").join(format!("{key}.wasm"));
+    if wasm.is_file() { say(&format!("link: cached ({})", &key[..16])); } else {
+        io(std::fs::create_dir_all(cache.join("link")), cache)?;
+        let tmp = tmp_name(&wasm); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
+        let o = Command::new(t.clang.with_file_name("clang++")).args(&link).args(&objs).args(&libs).arg("-o").arg(tmp.join("app.wasm")).args(&tail).output().map_err(|e| e.to_string())?;
+        if !o.status.success() { return Err(format!("link failed: {}", String::from_utf8_lossy(&o.stderr).lines().take(12).collect::<Vec<_>>().join("\n"))); }
+        io(std::fs::rename(tmp.join("app.wasm"), &wasm), &wasm)?;
+        let _ = std::fs::remove_dir_all(&tmp);
+        say(&format!("link: {} objects and Hermes", objs.len()));
+    }
+
+    // the image: the base's layer, the app's files, the module
+    let local = !r.inputs.iter().all(|i| matches!(i.pin, Pin::BuiltBy(_)));
+    let tmp_out = tmp_name(out);
+    let lay = Layout::create(&tmp_out)?;
+    let base_tree = base_layer(root, base, &Census::new(root, base, &[], &[])?)?;
+    let base_blob = lay.put(LAYER, &base_tree.tar(), &[(ROLE, "base"), (TITLE, &base.reference())])?;
+    let own = |role: &'static str, title: String| -> Vec<(&'static str, String)> { let mut a = vec![(ROLE, role.to_string()), (TITLE, title)]; if local { a.push((LOCAL, "true".into())); } a };
+    let put = |media: &str, data: &[u8], a: Vec<(&'static str, String)>| { let v: Vec<(&str, &str)> = a.iter().map(|(k, v)| (*k, v.as_str())).collect(); lay.put(media, data, &v) };
+    let app = put(LAYER, &game.tar(), own("app", r.name.clone()))?;
+    let module = put(MODULE, &io(std::fs::read(&wasm), &wasm)?, own("module", "app.wasm".into()))?;
+    let config = json!({
+        "schema": 1, "name": r.name, "platform": r.platform, "abi": oci::ABI,
+        "about": { "display_name": r.display_name, "version": r.version, "revision": r.revision },
+        "architecture": base.architecture, "os": base.os, "base": base.reference(),
+        "tree": { "digest": format!("sha256:{tree}"), "files": tree_files },
+        "run": { "exe": r.exe, "args": r.args },
+        "guest": null, "cpu": { "features": [] }, "dll": {}, "libraries": [], "registry": [], "imports": [],
+        "permissions": if r.network { json!({ "network": true }) } else { serde_json::Value::Null },
+        "source": { "sha256": sha, "extract": r.source.extract, "added": ex.added },
+        "build": { "hermes": hermes_id.trim_start_matches("hermes "), "clang": t.clang_version, "runtime_opt": base.opt },
+    });
+    let cfg = lay.put_json(oci::CONFIG, &config, &[])?;
+    let manifest = json!({ "schemaVersion": 2, "mediaType": oci::MANIFEST, "artifactType": oci::ARTIFACT, "config": cfg.descriptor(),
+        "layers": [base_blob.descriptor(), app.descriptor(), module.descriptor()], "annotations": { TITLE: r.name, "org.pisco.base": base.reference() } });
+    let man = lay.put_json(oci::MANIFEST, &manifest, &[])?;
+    lay.finish(&man, &r.name)?;
+    if out.exists() { io(std::fs::remove_dir_all(out), out)?; }
+    if let Some(p) = out.parent() { io(std::fs::create_dir_all(p), p)?; }
+    io(std::fs::rename(&tmp_out, out), out)?;
+    for (b, what) in [(&base_blob, "layer"), (&app, "layer"), (&module, "module"), (&cfg, "config")] {
+        say(&format!("  {what:6} {:8} sha256:{} {:>10} bytes  {}", b.annotations.get(ROLE).map(|s| s.as_str()).unwrap_or(""), b.digest, b.size, b.annotations.get(TITLE).map(|s| s.as_str()).unwrap_or("")));
+    }
+    pack.done();
+    let digest = man.digest.clone();
+    say(&format!("image {}: manifest sha256:{} ({:.1} s)", out.display(), digest, start.elapsed().as_secs_f64()));
+    if crate::events::json() { crate::events::emit(json!({ "event": "built", "app": r.name, "image": out, "manifest": format!("sha256:{digest}"), "seconds": (start.elapsed().as_secs_f64() * 10.0).round() / 10.0 })); }
+    else { println!("sha256:{digest}"); }
+    Ok(())
+}
+
+/// [shaders] translate: the app's files below each place it names (an engine's shader cache), every shader container
+/// in them translated by tools/shader-prep.mjs (DXBC by web/gpu/dxbc2wgsl.js, DXIL by dxil2spv and naga) into
+/// <cache>/shaders/files-<key>/shaders, once per set of files and version of the tools: that folder, or None
+fn translate_shaders(root: &Path, r: &Recipe, ex: &Extracted, cache: &Path) -> R<Option<PathBuf>> {
+    if r.translate.is_empty() { return Ok(None); }
+    let mut files: Vec<(&String, &PathBuf)> = Vec::new();
+    for p in &r.translate {
+        let g = recipe::drive_path(p)?.to_ascii_lowercase();
+        let below: Vec<_> = ex.files.iter().filter(|(f, _)| { let f = f.to_ascii_lowercase(); f == g || f.starts_with(&format!("{g}/")) }).collect();
+        if below.is_empty() { return Err(format!("[shaders] translate: {p} is not among the app's files")); }
+        files.extend(below);
+    }
+    files.sort(); files.dedup();
+    let mut key = String::from("shaders.translate\n");
+    for f in ["tools/shader-prep.mjs", "tools/dxbc-wgsl/dxbc2wgsl.mjs", "web/gpu/dxbc2wgsl.js", "target/dxil2spv"] { if let Ok(d) = std::fs::read(root.join(f)) { key.push_str(&format!("{f} {}\n", oci::sha256(&d))); } }
+    for (g, h) in &files { key.push_str(&format!("{g} {}\n", oci::sha256(&io(std::fs::read(h), h)?))); }
+    let key = oci::sha256(key.as_bytes());
+    let dir = cache.join("shaders").join(format!("files-{}", &key[..32]));
+    let t = Instant::now();
+    if dir.is_dir() { say(&format!("shaders: {} files' shaders, cached ({})", files.len(), &key[..16])); return Ok(Some(dir.join("shaders"))); }
+    let tmp = tmp_name(&dir); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
+    let o = Command::new("node").arg(root.join("tools/shader-prep.mjs")).args(files.iter().map(|(_, h)| h.as_os_str())).arg("--out").arg(tmp.join("shaders"))
+        .output().map_err(|e| format!("node: {e}"))?;
+    let log = tmp.join("prep.log");
+    io(std::fs::write(&log, [&o.stdout[..], &o.stderr[..]].concat()), &log)?;
+    if !o.status.success() { return Err(format!("[shaders] translate: tools/shader-prep.mjs failed: see {}", log.display())); }
+    let line = String::from_utf8_lossy(&o.stdout).lines().last().unwrap_or("").split(" -> ").next().unwrap_or("").trim_start_matches("shader-prep: ").to_string();
+    publish(&tmp, &dir)?;
+    say(&format!("shaders: {line} ({:.1} s)", t.elapsed().as_secs_f64()));
+    Ok(Some(dir.join("shaders")))
+}
+/// The translated shaders as a layer's files: `shaders/` in the folder of the app's exe, where the GPU back end looks
+fn shader_tree(dir: &Path, folder: &str) -> R<Tree> {
+    let (mut fs, mut ds) = (Vec::new(), Vec::new());
+    if dir.is_dir() { walk(dir, "", &mut fs, &mut ds)?; }
+    let mut tree = Tree::default();
+    let at = |rel: &str| if folder.is_empty() { format!("shaders/{rel}") } else { format!("{folder}/shaders/{rel}") };
+    tree.dir(&at("").trim_end_matches('/').to_string());
+    for (rel, h) in fs { tree.file(&at(&rel), io(std::fs::read(&h), &h)?); }
+    Ok(tree)
+}
+
+/// [warmup]: the image run once in Node (SW_HLSL_CAPTURE: D3DCompile logs each source it has no shader for and
 /// answers with a placeholder; SW_EXIT_FRAMES: the run ends after that many presents), the logged sources compiled
 /// by tools/hlsl-prep.mjs (dxc, then tools/shader-prep.mjs: dxil2spv and naga) into <cache>/shaders/<key>, once per
-/// image and session; returned as a layer: the files under the title's folder, `shaders/`
+/// image and session; returned as a layer: the files under the folder of the app's exe, `shaders/`
 fn shaders_layer(root: &Path, r: &Recipe, sh: &recipe::Shaders, image: &Path, image_digest: &str, app_guest: &str, cache: &Path) -> R<Tree> {
     let session = sh.session.as_ref().map(|s| r.dir.join(s));
     let mut key = format!("image {image_digest}\nframes {}\n", sh.frames);
@@ -594,16 +1271,16 @@ fn shaders_layer(root: &Path, r: &Recipe, sh: &recipe::Shaders, image: &Path, im
         let log = tmp.join("capture.log");
         io(std::fs::write(&log, [&o.stdout[..], &o.stderr[..]].concat()), &log)?;
         let sources = String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).matches("d3dcompile-source ").count();
-        if !o.status.success() && sources == 0 { return Err(format!("[shaders]: the run ended with {} and compiled nothing: see {}", o.status, log.display())); }
-        let title = tmp.join("title");
-        let o = Command::new("node").arg(root.join("tools/hlsl-prep.mjs")).arg(&log).arg("--title").arg(&title).output().map_err(|e| format!("node: {e}"))?;
+        if !o.status.success() && sources == 0 { return Err(format!("[warmup]: the run ended with {} and compiled nothing: see {}", o.status, log.display())); }
+        let app = tmp.join("app");
+        let o = Command::new("node").arg(root.join("tools/hlsl-prep.mjs")).arg(&log).arg("--app").arg(&app).output().map_err(|e| format!("node: {e}"))?;
         io(std::fs::write(tmp.join("prep.log"), [&o.stdout[..], &o.stderr[..]].concat()), &tmp)?;
-        if !o.status.success() { return Err(format!("[shaders]: tools/hlsl-prep.mjs failed: see {}", tmp.join("prep.log").display())); }
+        if !o.status.success() { return Err(format!("[warmup]: tools/hlsl-prep.mjs failed: see {}", tmp.join("prep.log").display())); }
         publish(&tmp, &dir)?;
         say(&format!("shaders: {sources} sources compiled and translated ({:.1} s)", t.elapsed().as_secs_f64()));
     }
     let (mut fs, mut ds) = (Vec::new(), Vec::new());
-    let src = dir.join("title");
+    let src = dir.join("app");
     if src.is_dir() { walk(&src, "", &mut fs, &mut ds)?; }
     let mut tree = Tree::default();
     let join = |rel: &str| if app_guest.is_empty() { rel.to_string() } else { format!("{app_guest}/{rel}") };
@@ -634,17 +1311,21 @@ mod tests {
     use super::unzip;
     // a zip of (name, data, deflate?) built here: local headers, the central directory, its end record
     fn zip(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
+        zip_timed(&entries.iter().map(|&(n, d, z)| (n, d, z, 0u16, 0u16, Vec::new())).collect::<Vec<_>>())
+    }
+    // with each entry's DOS time and date, and its central record's extra fields
+    fn zip_timed(entries: &[(&str, &[u8], bool, u16, u16, Vec<u8>)]) -> Vec<u8> {
         let (mut out, mut dir) = (Vec::new(), Vec::new());
-        for (name, data, deflate) in entries {
+        for (name, data, deflate, time, date, extra) in entries {
             let body = if *deflate { miniz_oxide::deflate::compress_to_vec(data, 6) } else { data.to_vec() };
             let at = out.len() as u32;
             let h = |sig: u32, central: bool| { let mut v = sig.to_le_bytes().to_vec();
                 if central { v.extend(20u16.to_le_bytes()); }
                 v.extend(20u16.to_le_bytes()); v.extend(0u16.to_le_bytes()); v.extend((if *deflate { 8u16 } else { 0 }).to_le_bytes());
-                v.extend([0u8; 8]); v.extend((body.len() as u32).to_le_bytes()); v.extend((data.len() as u32).to_le_bytes());
-                v.extend((name.len() as u16).to_le_bytes()); v.extend(0u16.to_le_bytes());
+                v.extend(time.to_le_bytes()); v.extend(date.to_le_bytes()); v.extend([0u8; 4]); v.extend((body.len() as u32).to_le_bytes()); v.extend((data.len() as u32).to_le_bytes());
+                v.extend((name.len() as u16).to_le_bytes()); v.extend((if central { extra.len() as u16 } else { 0 }).to_le_bytes());
                 if central { v.extend([0u8; 10]); v.extend(at.to_le_bytes()); }
-                v.extend(name.as_bytes()); v };
+                v.extend(name.as_bytes()); if central { v.extend(extra); } v };
             out.extend(h(0x04034b50, false)); out.extend(&body);
             dir.extend(h(0x02014b50, true));
         }
@@ -660,18 +1341,79 @@ mod tests {
         let d = tmp("zip");
         let text = b"maze maze maze maze maze maze".repeat(20);
         std::fs::write(d.join("a.zip"), zip(&[("Game/", b"", false), ("Game/Game.exe", b"MZ", false), ("Game/Assets/map.txt", &text, true), ("other.txt", b"x", false)])).unwrap();
-        unzip(&d.join("a.zip"), Some("Game"), &d.join("app")).unwrap();
+        unzip(&d.join("a.zip"), Some("Game"), &[], &d.join("app")).unwrap();
         assert_eq!(std::fs::read(d.join("app/Game.exe")).unwrap(), b"MZ");
         assert_eq!(std::fs::read(d.join("app/Assets/map.txt")).unwrap(), text);
         assert!(!d.join("app/other.txt").exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]
+    fn zip_times_into_the_tar() {
+        let d = tmp("ziptime");
+        // 2026-01-02 03:04:05.5 UTC as the NTFS field's FILETIME (its DOS time says otherwise: the field wins), and
+        // 2025-06-15 12:34:56 as a DOS time only
+        let mut ntfs = vec![0x0a, 0, 32, 0, 0, 0, 0, 0, 1, 0, 24, 0];
+        for _ in 0..3 { ntfs.extend(134117966455000000u64.to_le_bytes()); }
+        std::fs::write(d.join("a.zip"), zip_timed(&[("ntfs.txt", b"n", false, 0, 0x21, ntfs), ("dos.txt", b"d", false, (12 << 11) | (34 << 5) | 28, ((2025 - 1980) << 9) | (6 << 5) | 15, Vec::new()),
+            ("none.txt", b"0", false, 0, 0, Vec::new())])).unwrap();
+        let times: std::collections::BTreeMap<_, _> = unzip(&d.join("a.zip"), None, &[], &d.join("app")).unwrap().into_iter().collect();
+        assert_eq!((times["ntfs.txt"], times["dos.txt"], times["none.txt"]), (1767323045, 1749990896, 0));
+        let mut t = crate::oci::Tree::default();
+        for (n, s) in &times { t.file_time(n, b"x".to_vec(), false, *s); }
+        let before = t.digest();
+        let tar = t.tar();
+        let mtimes: Vec<u64> = crate::oci::tar_list(&tar).iter().map(|e| u64::from_str_radix(std::str::from_utf8(&tar[e.1 - 512 + 136..e.1 - 512 + 147]).unwrap(), 8).unwrap()).collect();
+        assert_eq!(mtimes, [1749990896, 0, 1767323045]);   // dos, none, ntfs: sorted by name
+        // the time is not in the tree digest
+        let mut u = crate::oci::Tree::default();
+        for n in times.keys() { u.file(n, b"x".to_vec()); }
+        assert_eq!(u.digest(), before);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn zip_only_some_files() {
+        let d = tmp("ziponly");
+        std::fs::write(d.join("a.zip"), zip(&[("R/Bin/game.exe", b"MZ", false), ("R/Bin/editor.dll", b"MZ", false), ("R/Data/Base/a.txt", b"a", false),
+            ("R/Data/Base/sub/b.txt", b"b", true), ("R/Data/Basement/c.txt", b"c", false), ("R/Code/x.cpp", b"x", false)])).unwrap();
+        let only = ["Bin/game.exe".to_string(), "Data/Base".to_string()];
+        unzip(&d.join("a.zip"), Some("R"), &only, &d.join("app")).unwrap();
+        assert!(d.join("app/Bin/game.exe").exists() && d.join("app/Data/Base/sub/b.txt").exists());
+        assert!(!d.join("app/Bin/editor.dll").exists() && !d.join("app/Data/Basement").exists() && !d.join("app/Code").exists());
+        let missing = unzip(&d.join("a.zip"), Some("R"), &["Data/Nope".to_string()], &d.join("app2")).unwrap_err();
+        assert!(missing.contains("Data/Nope is not in the archive"), "{missing}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
     fn zip_refuses_leaving_the_folder() {
         let d = tmp("zipslip");
         std::fs::write(d.join("b.zip"), zip(&[("../evil.txt", b"x", false)])).unwrap();
-        assert!(unzip(&d.join("b.zip"), None, &d.join("app")).unwrap_err().contains("leaves the folder"));
+        assert!(unzip(&d.join("b.zip"), None, &[], &d.join("app")).unwrap_err().contains("leaves the folder"));
         assert!(!d.join("evil.txt").exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
+}
+
+/// The imports of a wasm module, as ("<module>:<kind>" or the module, name): what a side module needs of the app's
+/// (kinds: function, table, memory, global; GOT.mem's and GOT.func's are named by their module alone)
+fn wasm_imports(b: &[u8]) -> R<Vec<(String, String)>> {
+    let leb = |b: &[u8], at: &mut usize| -> R<u64> { let (mut v, mut s) = (0u64, 0); loop { let x = *b.get(*at).ok_or("a truncated module")?; *at += 1; v |= u64::from(x & 0x7f) << s; s += 7; if x & 0x80 == 0 { return Ok(v); } } };
+    let name = |b: &[u8], at: &mut usize| -> R<String> { let n = leb(b, at)? as usize; let s = String::from_utf8_lossy(b.get(*at..*at + n).ok_or("a truncated module")?).into_owned(); *at += n; Ok(s) };
+    if b.len() < 8 || &b[..4] != b"\0asm" { return Err("not a wasm module".into()); }
+    let mut at = 8; let mut out = Vec::new();
+    while at < b.len() {
+        let id = b[at]; at += 1; let len = leb(b, &mut at)? as usize; let end = at + len;
+        if id == 2 {
+            let n = leb(b, &mut at)?;
+            for _ in 0..n {
+                let m = name(b, &mut at)?; let f = name(b, &mut at)?; let kind = b[at]; at += 1;
+                match kind { 0 => { leb(b, &mut at)?; } 1 => { at += 1; let fl = leb(b, &mut at)?; leb(b, &mut at)?; if fl & 1 != 0 { leb(b, &mut at)?; } }
+                    2 => { let fl = leb(b, &mut at)?; leb(b, &mut at)?; if fl & 1 != 0 { leb(b, &mut at)?; } } 3 => { at += 2; } 4 => { at += 1; leb(b, &mut at)?; } _ => return Err(format!("an import of kind {kind}")) }
+                let k = ["function", "table", "memory", "global", "tag"].get(kind as usize).unwrap_or(&"?");
+                out.push((if m.starts_with("GOT.") { m.clone() } else { format!("{m}:{k}") }, f));
+            }
+            return Ok(out);
+        }
+        at = end;
+    }
+    Ok(out)
 }

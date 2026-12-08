@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The stream between the graphics front ends (on the title's threads: rt/gdk/d3d12.c for Direct3D 12 and the
+// The stream between the graphics front ends (on the app's threads: rt/gdk/d3d12.c for Direct3D 12 and the
 // console's D3D12.X; rt/windows-x86/d3d9_gpu.c for Direct3D 9, with the explicit records further down) and the GPU back
 // end (web/gpu/backend.js on the page, web/gpu/null.js in Node). tools/gen-cmd-js.mjs turns every
 // `#define GPU_<NAME> <value>` line of this file into web/gpu/cmd.gen.js: keep one define per line.
@@ -7,10 +7,17 @@
 // The ring lives in shared memory: a header, then GPU_RING_BYTES of records. A record is
 // [u32 op][u32 bytes, header included, a multiple of 4][payload]. The front end appends at `head`,
 // the back end consumes at `tail` (both byte counters that only grow; position = counter % size).
-// A record never wraps: GPU_R_WRAP sends the reader back to the start.
+// A record never wraps: GPU_R_WRAP sends the reader back to the start. Positions are multiples of 4, so a
+// GPU_R_WRAP may start in the ring's last 4 bytes: its second word is then just past the ring, and the ring's
+// memory has GPU_RING_TAIL bytes there for it (the reader reads it there too).
+//
+// Guest addresses are 64 bits where they cross (lo, hi words). A back end reads one as the runtime's GP() does: in a
+// 32-bit memory (wasm32) its low 32 bits name the byte (the console's tags above them are dropped), in a 64-bit one
+// (wasm64, docs/memory.md) all of it. The ring itself and its records may sit anywhere in either.
 #pragma once
 
 #define GPU_RING_BYTES 16777216
+#define GPU_RING_TAIL 64
 // header words (u32 index)
 #define GPU_H_HEAD 0
 #define GPU_H_TAIL 1
@@ -25,14 +32,19 @@
 // ---- ring records ----
 #define GPU_R_WRAP 0
 // id, dimension (0 buffer, 2 tex2d, 3 tex3d, 1 tex1d), format, width lo, width hi, height, depth or array size,
-// mip levels, sample count, flags, heap type, guest backing (0: none), gpu va lo, gpu va hi.
+// mip levels, sample count, flags, heap type, guest backing lo (0: none), gpu va lo, gpu va hi[, guest backing hi:
+// a record of 14 words has 0 there (front ends whose resources never have backing, or are wasm32 only)].
 // A buffer with backing: guest memory holds its bytes (the GPU's copy is uploaded before work reads it and
-// read back after work writes it). A texture with backing: its texels sit in guest memory in the title
+// read back after work writes it). A texture with backing: its texels sit in guest memory in the app
 // layout (subresources one after another, as GetCopyableFootprints places them) and the GPU follows them.
 #define GPU_R_RESOURCE 1
 // in its flags, beside D3D12's: a D3D12 buffer, which gets 64 KiB past its end on the GPU (a constant buffer view
 // near the end still has the 64 KiB its translated shader declares; WebGPU checks the bound range against it)
 #define GPU_RESOURCE_CBV_TAIL 0x80000000u
+// a buffer with backing that the CPU only writes (Direct3D 11's without D3D11_CPU_ACCESS_READ: the app cannot map it
+// to read): what the GPU writes to it is not read back into its backing. The back end holds those bytes: it does not
+// take them from the backing again until the app writes them (GPU_L_BUFFER_HOME, or a GPU_L_MEM_ operation there)
+#define GPU_RESOURCE_WRITE_ONLY 0x40000000u
 // id
 #define GPU_R_DESTROY 2
 // id, bytes, the serialized root signature (RTS0 part or a whole container holding one)
@@ -43,9 +55,9 @@
 #define GPU_R_PSO 4
 // queue id, then list words (GPU_L_ ops) up to the record's end
 #define GPU_R_EXECUTE 5
-// fence guest address, value lo, value hi: write it once all work before is done
+// fence guest address lo, value lo, value hi, fence address hi: write it once all work before is done
 #define GPU_R_SIGNAL 6
-// fence guest address, value lo, value hi: later records wait for it
+// fence guest address lo, value lo, value hi, fence address hi: later records wait for it
 #define GPU_R_WAIT 7
 // resource id, frame token lo, token hi, sync interval
 #define GPU_R_PRESENT 8
@@ -110,7 +122,7 @@
 #define GPU_DRAW_INDEXED 1
 #define GPU_DRAW_INDEX32 2
 // A texture's pixels back into guest memory (Direct3D 9's GetRenderTargetData): texture id, mip level, layer,
-// width, height, bytes a row in guest memory, guest address. Everything recorded before it has run when the back
+// width, height, bytes a row in guest memory, guest address lo, hi. Everything recorded before it has run when the back
 // end moves past it, and the bytes are there: the writer waits with rt_gpu_drain. A back end without pixels (null)
 // leaves the bytes as they are.
 #define GPU_R_READ_TEXTURE 18
@@ -152,13 +164,37 @@
 #define GPU_L_DRAW_INDEXED_X 27
 // depth bias, clamp, slope (float bits): RSSetDepthBiasX; all zero turns the override off
 #define GPU_L_DEPTH_BIAS 28
-// query heap id, query type, index
+// query heap id, query type, index[, 1: the count goes on from where it was (a query counting across two submissions,
+// Direct3D 11's); without it, from 0]
 #define GPU_L_QUERY_BEGIN 29
 #define GPU_L_QUERY_END 30
 // query heap id, query type, first, count, destination resource id, offset lo hi
 #define GPU_L_QUERY_RESOLVE 31
 // the next n words were run before (KickoffX): only their state counts now. n
 #define GPU_L_REPLAY 32
+// a multisampled subresource resolved into a single-sampled one (the average of its samples): destination id,
+// subresource, source id, subresource, DXGI format
+#define GPU_L_RESOLVE 33
+// a texture's levels made from the level above each, a box filter (Direct3D 11's GenerateMips): texture id, DXGI
+// format of the view, first mip (the one kept), mip count, first slice, slice count
+#define GPU_L_GENERATE_MIPS 34
+// a texture's unordered access view filled with one value (ClearUnorderedAccessViewUint / Float): the view's
+// descriptor words (8), the four values (u32, or float bits), 1 when they are floats
+#define GPU_L_CLEAR_UAV 35
+// a draw whose arguments the GPU reads from a buffer, where a compute shader may have written them (Direct3D 11's
+// DrawInstancedIndirect): buffer resource id, byte offset into it lo, hi (a multiple of 4). There: vertex count,
+// instance count, first vertex, first instance (u32 each; WebGPU's drawIndirect reads the same words)
+#define GPU_L_DRAW_INDIRECT 36
+// the same for an indexed draw (DrawIndexedInstancedIndirect): index count, instance count, first index, base vertex
+// (signed), first instance (WebGPU's drawIndexedIndirect)
+#define GPU_L_DRAW_INDEXED_INDIRECT 37
+// a dispatch whose group counts the GPU reads from a buffer (DispatchIndirect): buffer resource id, offset lo, hi;
+// there: x, y, z (WebGPU's dispatchWorkgroupsIndirect)
+#define GPU_L_DISPATCH_INDIRECT 38
+// the app writes bytes of a GPU_RESOURCE_WRITE_ONLY buffer: buffer resource id, offset lo, hi, bytes lo, hi, keep.
+// They are the backing's again. keep 1: the app writes only some of them, so what the GPU wrote of them is read back
+// into the backing first, and the front end waits for that
+#define GPU_L_BUFFER_HOME 39
 
 // ---- descriptors: 32-byte records the front end writes into descriptor heaps in guest memory ----
 #define GPU_DESC_BYTES 32

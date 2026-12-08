@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! A PS5 title: a native executable of the PlayStation 5 (ELF, type 0xFE10, "SCE dynamic executable"), as the open
-//! ps5-payload-sdk and ps5-native-tool make one. Its loadable segments are the "sections", as for a Linux title;
+//! A PS5 app: a native executable of the PlayStation 5 (ELF, type 0xFE10, "SCE dynamic executable"), as the open
+//! ps5-payload-sdk and ps5-native-tool make one. Its loadable segments are the "sections", as for a Linux app;
 //! like a PE it is position-independent (relative relocations) and imports functions, here from system libraries
 //! (PRX) by NID: an 11-character name the PS5 derives from the function's name (AnyPS5's tools/nid_names.py says
 //! how). ps5_nids.txt gives the names of the NIDs the runtime answers for (rt/ps5/); an import the table does not
@@ -79,7 +79,7 @@ impl Image {
         let sy = file_of(symtab).ok_or("the symbol table is outside the image")?;
         let mut img = Image { bits: 64, base, entry, sections, text, pdata: BTreeMap::new(), unwind: BTreeMap::new(), imports: Vec::new(), relocs: Vec::new(), raw, orig_base: base,
             dirs: Vec::new(), stack_reserve: 1 << 20, fixed: false, size, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + size)], elf: false, seeds: Vec::new(), jumps: BTreeMap::new(),
-            ps5: true, reloc_values: Vec::new() };
+            ps5: true, machine: false, named: BTreeMap::new(), patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false, dos_fixups: Vec::new(), dos_stack: 0 };
         let mut tables = vec![(rela, relasz)];
         if jmprel != rela && pltrelsz != 0 { tables.push((jmprel, pltrelsz)); }
         for (at, n) in tables {

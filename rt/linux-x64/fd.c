@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// File descriptors: the three standard streams (the host's), files of the title's folder (read from the host as
+// File descriptors: the three standard streams (the host's), files of the app's folder (read from the host as
 // they are read), the runtime's generated files (their bytes made when they are opened), directories, and pipes,
 // which are the host's (they join processes, each of which has memory of its own).
 #include <unistd.h>
@@ -179,7 +179,7 @@ s64 sys_lseek(s64 fd, s64 off, u64 whence) {
 typedef struct { u32 mode; u64 size, ino, rdev; } What;
 static void what_node(const Node *n, What *w) {
   w->ino = n->ino; w->size = n->size; w->rdev = 0;
-  w->mode = n->type == N_DIR ? 0040555 : n->type == N_LINK ? 0120777 : n->type == N_FILE ? 0100555 : 0020666;
+  w->mode = n->type == N_DIR ? 0040555 : n->type == N_LINK ? 0120777 : n->type == N_FILE ? (n->noexec ? 0100444 : 0100555) : 0020666;
   if (n->type == N_NULL) w->rdev = 0x103; else if (n->type == N_RANDOM) w->rdev = 0x109; else if (n->type == N_TTY) w->rdev = 0x500;
 }
 static int what_fd(s64 fd, What *w) {
@@ -222,6 +222,7 @@ s64 sys_statx(s64 dirfd, const char *path, u64 flags, u64 mask, u64 x) {
 }
 s64 sys_faccessat(s64 dirfd, const char *path, u64 mode) {
   What w; s64 e = what_at(dirfd, path, 0, &w); if (e) return e;
+  if ((mode & 1) && (w.mode & 0170000) == 0100000 && !(w.mode & 0111)) return -L_EACCES;   // X_OK: a file without its bit
   return (mode & 2) && (w.mode & 0170000) != 0020000 ? -L_EROFS : 0;   // nothing but a device can be written
 }
 s64 sys_readlinkat(s64 dirfd, const char *path, char *buf, u64 n) {
@@ -278,7 +279,7 @@ s64 sys_fcntl(s64 fd, u64 cmd, u64 arg) {
   return -L_EINVAL;
 }
 // poll: a file or a device can always be read; the terminal's input never has anything (no keyboard is wired to
-// a title yet), so a wait for it lasts as long as it was asked to
+// an app yet), so a wait for it lasts as long as it was asked to
 s64 sys_poll(u64 list, u64 n, s64 ms) {
   s64 ready = 0;
   for (u64 i = 0; i < n; i++) {

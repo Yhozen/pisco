@@ -45,7 +45,8 @@ static inline V v_roundps(V a, u8 imm, u32 mxcsr) { V r; for (int i = 0; i < 4; 
 static inline V v_sqrtps(V a) { V r; for (int i = 0; i < 4; i++) r.ps[i] = __builtin_sqrtf(a.ps[i]); return r; }
 static inline V v_rcpps(V a) { V r; r.ps = 1.0f / a.ps; return r; }
 static inline V v_cvttps2dq(V a) { V r; for (int i = 0; i < 4; i++) r.sd[i] = cvt_f2i32(a.ps[i]); return r; }
-static inline V v_cvtdq2ps(V a) { V r; for (int i = 0; i < 4; i++) r.ps[i] = (float)a.sd[i]; return r; }
+// (the empty asm: clang 23 fails to select f32x4 conversions of an i16 interleave, punpcklwd then cvtdq2ps)
+static inline V v_cvtdq2ps(V a) { __asm__("" : "+r"(a.d)); V r; for (int i = 0; i < 4; i++) r.ps[i] = (float)a.sd[i]; return r; }
 static inline V v_movshdup(V a) { V r; r.d[0] = r.d[1] = a.d[1]; r.d[2] = r.d[3] = a.d[3]; return r; }
 static inline V v_movddup(V a) { V r; r.q[0] = r.q[1] = a.q[0]; return r; }
 static inline V v_splat32(u32 v) { V r; r.d[0] = r.d[1] = r.d[2] = r.d[3] = v; return r; }
@@ -111,7 +112,7 @@ static inline double v_round1d(double x, u8 imm, u32 mxcsr) {
 static inline V v_roundpd(V a, u8 imm, u32 mxcsr) { V r; for (int i = 0; i < 2; i++) r.pd[i] = v_round1d(a.pd[i], imm, mxcsr); return r; }
 static inline V v_sqrtpd(V a) { V r; for (int i = 0; i < 2; i++) r.pd[i] = __builtin_sqrt(a.pd[i]); return r; }
 static inline V v_movsldup(V a) { V r; r.d[0] = r.d[1] = a.d[0]; r.d[2] = r.d[3] = a.d[2]; return r; }
-// cvtps2dq rounds as MXCSR says (nearest-even unless the title changed it)
+// cvtps2dq rounds as MXCSR says (nearest-even unless the app changed it)
 static inline V v_cvtps2dq(V a, u32 mxcsr) { V r; for (int i = 0; i < 4; i++) r.sd[i] = cvt_f2i32(v_round1(a.ps[i], 4, mxcsr)); return r; }
 static inline V v_blendvpd(V a, V b, V m) { V r; for (int i = 0; i < 2; i++) r.q[i] = (s64)m.q[i] < 0 ? b.q[i] : a.q[i]; return r; }
 // vpermilps with a variable control: each element picks one of its own half's four
@@ -141,3 +142,6 @@ static inline u64 v_pdep(u64 src, u64 mask) { u64 r = 0; for (u64 b = 1; mask; b
 static inline u64 v_pext(u64 src, u64 mask) { u64 r = 0; for (u64 b = 1; mask; b <<= 1) { if (src & mask & -mask) r |= b; mask &= mask - 1; } return r; }
 static inline V v_fmapd(V a, V b, V c, int neg_prod, int neg_c) { V r; r.pd = (neg_prod ? -(a.pd * b.pd) : a.pd * b.pd) + (neg_c ? -c.pd : c.pd); return r; }
 static inline double v_fma1d(double a, double b, double c, int neg_prod, int neg_c) { double p = a * b; return (neg_prod ? -p : p) + (neg_c ? -c : c); }
+// vfmaddsub / vfmsubadd: c subtracted in the even elements and added in the odd ones (fmaddsub, sub_odd 0), or the other way
+static inline V v_fmaddsub(V a, V b, V c, int sub_odd) { V s = v_fma(a, b, c, 0, 1), d = v_fma(a, b, c, 0, 0), r; for (int i = 0; i < 4; i++) r.d[i] = (i & 1) == sub_odd ? s.d[i] : d.d[i]; return r; }
+static inline V v_fmaddsubpd(V a, V b, V c, int sub_odd) { V s = v_fmapd(a, b, c, 0, 1), d = v_fmapd(a, b, c, 0, 0), r; for (int i = 0; i < 2; i++) r.q[i] = (i & 1) == sub_odd ? s.q[i] : d.q[i]; return r; }

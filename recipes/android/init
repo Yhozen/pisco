@@ -1,0 +1,40 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# /init of the Android runtime's initramfs (docs/android.md): what the kernel starts first. The disk (virtio's; its
+# writes stay in memory, so every run is a fresh device) holds the system image's files the process needs and the
+# app; this mounts it, gives it /proc, /dev and a /tmp, and runs the command after " -- " on the kernel's command
+# line inside it, as root (the launcher drops to the app's user itself). Then the machine ends through the exit
+# port with the command's status.
+/bin/busybox mkdir -p /proc /sys /dev /android
+/bin/busybox mount -t proc proc /proc
+/bin/busybox mount -t sysfs sys /sys
+/bin/busybox mount -t devtmpfs dev /dev
+echo 1 > /proc/sys/kernel/printk
+/bin/busybox mount -t ext4 /dev/vda /android || { echo "init: no disk"; exit 1; }
+A=/android
+/bin/busybox mount -t proc proc $A/proc
+/bin/busybox mount -t sysfs sys $A/sys
+/bin/busybox mount -t tmpfs dev $A/dev
+for n in null:1:3 zero:1:5 random:1:8 urandom:1:9 tty:5:0 port:1:4; do IFS=: read d ma mi <<E
+$n
+E
+  /bin/busybox mknod -m 666 $A/dev/$d c $ma $mi; done
+/bin/busybox mkdir -p $A/dev/socket
+/bin/logd $A/dev/socket/logdw ${LOG:-I} &   # Android's log on the console (tools/android/logd.c); LOG=D on the command line for more
+[ -f $A/system/etc/pisco/properties ] && /bin/busybox cp $A/system/etc/pisco/properties $A/dev/__properties__
+/bin/busybox mount -t tmpfs tmp $A/tmp
+# the network, when the machine has one (SW_NET=1): QEMU's user network's addresses, which Node's host answers;
+# names through netd's DNS proxy (tools/android/dnsproxyd.c), on the initramfs's resolver
+/bin/busybox ifconfig lo 127.0.0.1 up
+if /bin/busybox ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up 2>/dev/null; then
+  /bin/busybox route add default gw 10.0.2.2
+  /bin/busybox mkdir -p /etc; echo "nameserver 10.0.2.3" > /etc/resolv.conf
+fi
+/bin/dnsproxyd $A/dev/socket/dnsproxyd &
+cmd=$(/bin/busybox cat /proc/cmdline); cmd=${cmd#* -- }
+echo "android: up"
+/bin/busybox env -i $(/bin/busybox cat $A/system/etc/pisco/environment) /bin/busybox chroot $A $cmd
+r=$?
+echo "android: exit $r"
+printf '\000' | /bin/busybox dd of=/dev/port bs=1 seek=244 count=1 2>/dev/null
+/bin/busybox poweroff -f

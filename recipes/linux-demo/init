@@ -1,0 +1,25 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# /init of the demo image's initramfs (recipes/linux-demo, docs/linux.md): straight into sprout, the garden
+# (fixtures/linux-sprout); its `s` key drops to a busybox shell, and `sprout` there (or `exit`) goes back to it, as
+# it was. With sprout_frames=<n> on the kernel's command line (tests/run.sh kernel) it draws n frames of a fresh
+# garden and the machine ends.
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev
+echo 1 > /proc/sys/kernel/printk   # the console is the garden's: the kernel's own lines stay in dmesg
+hostname pisco
+export HOME=/root PATH=/bin PS1='\h:\w\$ '
+cd /root
+if [ -n "$sprout_frames" ]; then
+  sprout_fresh=1 sprout
+  printf '\000' | dd of=/dev/port bs=1 seek=244 count=1 2>/dev/null
+  exec poweroff -f
+fi
+while :; do
+  setsid cttyhack sprout
+  echo "a busybox shell (try uptime, ps, dmesg | head): sprout, or exit, goes back to the garden"
+  setsid cttyhack sh
+  # without /bin (rm -rf /bin) nothing starts again: wait for a line rather than spin
+  [ -x /bin/sh ] || { echo "init: no /bin/sh any more"; read -r _ < /dev/console; }
+done

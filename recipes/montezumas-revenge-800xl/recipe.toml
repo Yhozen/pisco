@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Montezuma's Revenge (Parker Brothers, 1984), the Atari 400/800/XL/XE's cartridge (docs/montezumas-revenge.md): Atari's
+# standard 16 KB one, at 0x8000-0xBFFF, on base/atari-800xl, which does the OS's work itself. The user's copy of the
+# ROM; nothing of it is in the repository.
+schema = 1
+name = "montezumas-revenge-800xl"
+from = "base/atari-800xl:1"
+
+[about]
+display_name = "Montezuma's Revenge (Atari 800XL)"
+revision = 1
+
+[[input]]
+id = "rom"
+file = "montezuma.rom"
+sha256 = "4e8218eb3c4be50493e6630a737956806490d1678653c4fce0e00961d7a3170d"
+where = "atarimania.com's dump of the cartridge: \"Montezuma's Revenge.rom\" in Montezuma_s_Revenge_Parker_Brothers.zip (https://www.atarimania.com/games/atari-400-800-xl-xe-games-montezuma-s-revenge-6762)"
+
+[[extract]]
+kind = "file"
+input = "rom"
+
+[run]
+exe = 'C:\Atari\montezuma.rom'

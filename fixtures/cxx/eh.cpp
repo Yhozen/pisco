@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// C++ exceptions as a title uses them: our own test code, built with llvm-mingw (libc++, libunwind, SEH).
+// C++ exceptions as an app uses them: our own test code, built with llvm-mingw (libc++, libunwind, SEH).
 #include <stdexcept>
 #include <cstring>
 extern "C" __declspec(dllimport) void *__stdcall GetStdHandle(unsigned long);
@@ -32,9 +32,9 @@ int main() {
   dtors = 0;
   try { through_pointer(deep, 2); } catch (...) { caught = -1; }
   check("catch (...) through a function pointer, destructors 3 + 100", caught == -1 && dtors == 103);
-  const char *what = "";
-  try { std_throw(); } catch (const std::exception &e) { what = e.what(); }
-  check("std::runtime_error caught as std::exception", strcmp(what, "from libc++") == 0);
+  int what_ok = 0; // (compared inside the catch: the message is freed with the exception when the catch ends)
+  try { std_throw(); } catch (const std::exception &e) { what_ok = strcmp(e.what(), "from libc++") == 0; }
+  check("std::runtime_error caught as std::exception", what_ok);
   int r = 0;
   try { rethrow(); } catch (int e) { r = e; }
   check("rethrow keeps the modified exception", r == 8);

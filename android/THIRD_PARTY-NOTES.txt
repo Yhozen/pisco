@@ -1,0 +1,21 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+
+android/: third-party material
+
+Nothing in android/ is copied from Robolectric or AOSP; every file carries the project's GPL-2.0-or-later header.
+
+Formats and protocols were read from AOSP (Apache-2.0) and written again here:
+- dnsproxyd.py: the request and answer of bionic's android_getaddrinfo_proxy (bionic, libc/dns/net/getaddrinfo.c).
+- java/pisco/android/Kcm.java: the parcel layout of libinput's KeyCharacterMap::writeToParcel/readFromParcel (read
+  from the image's libinput.so) and the .kcm file syntax.
+- props.txt: property names and values from the image's build.prop files.
+
+Used at build time, downloaded into out/android/ (git-ignored), not redistributed:
+- aapt2 8.7.3-12006047 (Google Maven, com.android.tools.build:aapt2), Apache-2.0.
+- apksig 8.7.3 (Google Maven, com.android.tools.build:apksig), Apache-2.0.
+- dex2jar 2.4.39 (github.com/ThexXTURBOXx/dex2jar), Apache-2.0: converts the image's framework to class files to
+  compile against.
+- R8/D8 9.5.34, BSD-3-Clause.
+
+At run time the runtime uses the Android image's own binaries (ART, the framework, its native libraries) from the
+image root; none of them is in the repository.

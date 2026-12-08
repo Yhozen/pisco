@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Montezuma's Revenge"
+subtitle = "Atari 800XL"
+year = 1984
+maker = "Parker Brothers"
+blurb = "The same pyramid, on the Atari home computer."
+about = """
+The home computer's version of the game, with more colour than the 2600's.
+
+Give PISCO your copy of the cartridge. PISCO does the work of the computer's own system, so no system ROM is
+needed.
+"""
+devices = ["keyboard"]
+controls = [
+  ["Arrows or W A S D", "the joystick"],
+  ["Space", "the button (jump)"],
+  ["F2", "start"],
+  ["F3", "select"],
+  ["F4", "option"],
+]
+saves = "The cartridge saves nothing."
+
+[get.rom]
+how = "Your dump of the cartridge, as atarimania.com keeps it"
+page = "https://www.atarimania.com/games/atari-400-800-xl-xe-games-montezuma-s-revenge-6762"

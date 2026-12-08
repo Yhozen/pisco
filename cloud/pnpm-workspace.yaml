@@ -1,0 +1,15 @@
+packages:
+  - apps/*
+catalog:
+  "@alchemy.run/cloudflare": 2.0.0-beta.88
+  "@cloudflare/workers-types": 5.20261201.1
+  "@effect/platform-node": 4.2.0
+  alchemy: 2.0.0-beta.88
+  effect: 4.2.0
+saveExact: true
+allowBuilds:
+  lefthook: true
+  workerd: true
+overrides:
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.0
+  vitest: 5.1.2

@@ -1,0 +1,20 @@
+frame 1: 16.667 ms
+frame 10: 166.670 ms
+frame 20: 333.340 ms
+before frame 30, waited for the second thread (0): 1233.343 ms
+frame 30: 1250.010 ms
+frame 40: 1416.680 ms
+before frame 45, waited for the worker's job (0): 1483.348 ms
+frame 50: 1583.350 ms
+before frame 60, slept 100 ms: 1833.353 ms
+frame 60: 1850.020 ms
+frame 70: 2016.690 ms
+before frame 75, slept 0 until a thread that slept 300 ms said so: 2383.358 ms
+frame 80: 2483.360 ms
+before frame 90, waited 40 ms (258): 2673.363 ms
+frame 90: 2690.030 ms
+before frame 100, waited for the second thread (0): 3590.033 ms
+frame 100: 3606.700 ms
+frame 110: 3773.370 ms
+frame 120: 3940.040 ms
+the threads ended (0)

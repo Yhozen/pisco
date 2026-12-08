@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# base/atari-800xl:1, what an Atari 800XL cartridge is built FROM (docs/montezumas-revenge.md): the cartridge's 6502
+# code lifted by crates/lifter/src/atari2600.rs (--platform atari-800xl), the parts of the core that imitate no system
+# (the clock, the GPU ring, the mixer, the input state), and the Atari 800XL runtime (rt/atari-800xl/: ANTIC, GTIA,
+# POKEY, the PIA, and what the OS does for a cartridge, with no OS ROM).
+name = "base/atari-800xl"
+version = 1
+platform = "atari-800xl"
+stability = "experimental"
+architecture = "6502"
+os = "atari800xl"
+
+[impl]
+sources = ["rt/builtins.c", "rt/core.c", "rt/clock.c", "rt/gpu_ring.c", "rt/mixer.c", "rt/input.c", "rt/atari-800xl/*.c"]
+opt = "-O2"

@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Interrupts and the hardware behind them: the protected-mode vectors and their default handlers, the PIC (masks,
+// end of interrupt), the PIT (channel 0's rate: the timer interrupt), the keyboard controller (port 60h: the page's
+// keys as scan codes, set 1) and the port I/O of everything else (vga.c, sb.c).
+// Lifted code cannot be interrupted; it polls instead: each jump back counts down dos_budget (rt/cpu.h DOS_POLL),
+// and at zero dos_poll takes what is due: timer ticks on the app's clock, keys, a frame for the page. A handler runs
+// as a nested call on the program's stack (EFLAGS, CS, EIP pushed; its iretd pops them), with interrupts off; none is
+// taken while one runs. Under a virtual clock (SW_CLOCK) each poll moves the clock on by a fixed step, so a run is
+// the same every time.
+#include <math.h>
+#include <setjmp.h>
+#include <time.h>
+#include "dos.h"
+#include "input.h"
+
+FarPtr dos_pm_vec[256];
+u32 dos_real_vec[256];
+int dos_if = 1;
+int dos_budget = 1;
+u64 dos_ticks;
+static int in_irq;
+
+int dos_is_stub(u32 off) { return off >= STUB_BASE && off < STUB_BASE + 256 * 16; }
+void dos_irq_init(void) { for (int i = 0; i < 256; i++) { dos_pm_vec[i].sel = SEL_CODE; dos_pm_vec[i].off = STUB_BASE + 16u * i; dos_real_vec[i] = M32(4 * i); } }
+
+void rt_cli(Cpu *c) { (void)c; dos_if = 0; }
+void rt_sti(Cpu *c) { (void)c; dos_if = 1; }
+
+// ---- the keyboard controller ----
+static u8 kq[256]; static u32 kq_head, kq_tail; static u8 port60;
+void dos_key_scan(u8 code) { if (kq_tail - kq_head < sizeof kq) kq[kq_tail++ % sizeof kq] = code; }
+u8 dos_key_port60(void) { return port60; }
+static u8 key_shift;   // BIOS shift flags (0x417)
+// the BIOS's own keyboard handler: a scan code into its buffer (ASCII, scan) for int 16h
+static const char lower[] = "\0\0331234567890-=\b\tqwertyuiop[]\r\0asdfghjkl;'`\0\\zxcvbnm,./\0*\0 ";
+static const char upper[] = "\0\033!@#$%^&*()_+\b\tQWERTYUIOP{}\r\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 ";
+static void bios_key(u8 code) {
+  static int e0; if (code == 0xE0) { e0 = 1; return; }
+  int up = code & 0x80; u8 s = code & 0x7F;
+  u8 bit = s == 0x2A ? 2 : s == 0x36 ? 1 : s == 0x1D ? 4 : s == 0x38 ? 8 : 0;
+  if (bit) { if (up) key_shift &= ~bit; else key_shift |= bit; M8(BDA(0x17)) = key_shift; e0 = 0; return; }
+  if (up) { e0 = 0; return; }
+  u8 ascii = 0;
+  if (!e0 && s < sizeof lower - 1) ascii = (u8)((key_shift & 3) ? upper[s] : lower[s]);
+  if (key_shift & 4 && ascii >= 'a' && ascii <= 'z') ascii -= 0x60;
+  if (e0 && s == 0x1C) ascii = 13;
+  e0 = 0;
+  u16 head = M16(BDA(0x1A)), tail = M16(BDA(0x1C)), next = tail + 2 >= 0x3E ? 0x1E : tail + 2;
+  if (next == head) return;
+  M16(0x400 + tail) = (u16)(s << 8 | ascii); M16(BDA(0x1C)) = next;
+}
+
+// ---- the PIC and the PIT ----
+static u8 pic_mask = 0xB8, pic2_mask = 0xFF;   // as a BIOS leaves it: the timer, the keyboard, the cascade, COM and the floppy on
+static u32 pit_div = 65536, pit_latch_mode[3], pit_write_lo[3], pit_lo[3], pit_div2 = 65536; static int pit_read_hi[3];
+static u64 last_tick_us, start_us;
+static double tick_us(void) { return pit_div * 1000000.0 / 1193182.0; }
+static u16 pit_count(int ch) {
+  u32 div = ch == 0 ? pit_div : pit_div2; u64 now = rt_uptime_us() - start_us;
+  return (u16)(div - (u32)(fmod((double)now * 1.193182, (double)div)));
+}
+
+// ---- handlers ----
+// A handler ends with its iretd, which may be deep in the functions it called (Daggerfall's timer handler chains to
+// the vector it replaced from a function of its dispatcher: it puts its stack back, then `retf`s to the old handler,
+// whose iretd ends the interrupt): when ESP is back where the interrupt's frame was, the handler is done, whatever
+// C frames of lifted functions are still open (dos_iret jumps out of them).
+typedef struct VecFrame { jmp_buf jb; u32 sp; struct VecFrame *prev; } VecFrame;
+static VecFrame *vframe;
+void dos_iret(Cpu *c) { if (vframe && (u32)R[RSP] == vframe->sp) longjmp(vframe->jb, 1); }
+void dos_call_vector(Cpu *c, u32 v) {
+  FarPtr p = dos_pm_vec[v & 0xFF];
+  int was_if = dos_if; dos_if = 0; in_irq++;
+  u32 sp = (u32)R[RSP];
+  VecFrame vf; vf.sp = sp; vf.prev = vframe;
+  Landing *landing = c->landing;
+  if (!setjmp(vf.jb)) {
+    vframe = &vf;
+    PUSH32(c->eflags | (was_if ? 0x200 : 0)); PUSH32(SEL_CODE); PUSH32(0);
+    if (dos_is_stub(p.off)) dos_stub(c, p.off); else dos_call_far(c, p.sel, p.off);
+  }
+  vframe = vf.prev; c->landing = landing;
+  if ((u32)R[RSP] != sp) { rt_log("dos: the handler of interrupt 0x%x left the stack 0x%x off", v, (u32)R[RSP] - sp); R[RSP] = sp; }
+  in_irq--; dos_if = was_if;
+}
+// a vector nobody set: what the BIOS (and DOS) would do; entered with EFLAGS, CS and EIP on the stack
+void dos_stub(Cpu *c, u32 off) {
+  u32 v = (off - STUB_BASE) / 16;
+  switch (v) {
+  case 0x08: {   // the BIOS's timer: the tick count, then the user's hook (int 1Ch)
+    u32 t = M32(BDA(0x6C)) + 1; if (t >= 0x1800B0) { t = 0; M8(BDA(0x70)) = 1; } M32(BDA(0x6C)) = t;
+    if (!dos_is_stub(dos_pm_vec[0x1C].off)) dos_call_vector(c, 0x1C);
+    break;
+  }
+  case 0x09: bios_key(port60); break;
+  case 0x1C: case 0x0A: case 0x0B: case 0x0C: case 0x0D: case 0x0E: case 0x0F: case 0x70: case 0x23: case 0x24: break;
+  default: DOS_LOG("dos: the default handler of interrupt 0x%x", v); break;
+  }
+  R[RSP] = (u32)(R[RSP] + 12);   // as iretd
+  dos_iret(c);
+}
+
+// ---- the poll ----
+static u32 events_seen;
+static void input(void) {
+  input_poll();
+  u32 n = input_event_count();
+  for (; events_seen < n; events_seen++) {
+    const InputEvent *e = input_event(events_seen); if (!e) continue;
+    if (e->kind == INPUT_KEY) {
+      u8 code = e->code;
+      if (code & 0x80) dos_key_scan(0xE0);   // DirectInput's extended keys (arrows, keypad Enter, right Ctrl): an E0 prefix
+      dos_key_scan((u8)((code & 0x7F) | (e->value ? 0 : 0x80)));
+    }
+  }
+  dos_mouse_poll();
+}
+extern u8 *dos_smc_copy;
+static void dos_smc_check(void) {
+  static u32 polls; static int said;
+  if (!dos_smc_copy || ++polls % 2000 || said > 200000) return;
+  const u8 *now = (const u8 *)GP(0x110000);
+  for (u32 i = 0; i < 0x160000; i++) if (now[i] != dos_smc_copy[i]) {
+    u32 j = i; while (j < 0x160000 && j - i < 4096 && now[j] != dos_smc_copy[j]) j++;
+    rt_log("dos: smc 0x%x..0x%x (%u bytes)", 0x110000 + i, 0x110000 + j, j - i);
+    memcpy(dos_smc_copy + i, now + i, j - i); i = j; if (++said > 200000) return;
+  }
+}
+void dos_poll(Cpu *c) {
+  dos_smc_check();
+  dos_budget = 4000;
+  if (rt_clock_virtual()) rt_clock_advance(250);
+  u64 now = rt_uptime_us();
+  if (!last_tick_us) last_tick_us = now;
+  input();
+  dos_vga_frame_due();
+  if (!dos_if || in_irq) return;
+  double per = tick_us();
+  if (now - last_tick_us > 200000) last_tick_us = now - (u64)(per * 2);   // far behind (a load, a breakpoint): do not catch up for ever
+  if (!(pic_mask & 1) && now >= last_tick_us + (u64)per) {
+    last_tick_us += (u64)per; dos_ticks++;
+    dos_call_vector(c, 8);
+  }
+  if (!(pic_mask & 2) && kq_head != kq_tail && dos_if && !in_irq) {
+    port60 = kq[kq_head++ % sizeof kq];
+    dos_call_vector(c, 9);
+  }
+  // the Sound Blaster's (sb.c): IRQ 5, until the handler reads 22Eh
+  if (!(pic_mask & 0x20) && dos_sb_irq() && dos_if && !in_irq) dos_call_vector(c, 0x0D);
+}
+void rt_hlt(Cpu *c) {
+  // waits for the next interrupt: the next tick
+  if (!rt_clock_virtual()) { u64 next = last_tick_us + (u64)tick_us(), now = rt_uptime_us(); if (next > now && next - now < 100000) { struct timespec t = {0, (long)(next - now) * 1000}; nanosleep(&t, 0); } }
+  dos_poll(c);
+}
+
+// ---- ports ----
+static u32 in8(Cpu *c, u16 port) {
+  switch (port) {
+  case 0x20: return 0; case 0x21: return pic_mask; case 0xA0: return 0; case 0xA1: return pic2_mask;
+  case 0x40: case 0x41: case 0x42: {
+    int ch = port - 0x40; u16 v = pit_count(ch);
+    if ((pit_latch_mode[ch] & 3) == 3) { int hi = pit_read_hi[ch]; pit_read_hi[ch] ^= 1; return hi ? v >> 8 : v & 0xFF; }
+    return (pit_latch_mode[ch] & 3) == 2 ? v >> 8 : v & 0xFF;
+  }
+  case 0x60: { u8 v = port60; return v; }
+  case 0x61: { static u8 t; t ^= 0x30; return 0x0C | t; }   // refresh and channel 2's output toggling (delay loops wait on them)
+  case 0x64: return 0x1C | (kq_head != kq_tail ? 1 : 0);
+  case 0x201: return 0xFF;   // no joystick
+  }
+  if (port >= 0x3B0 && port <= 0x3DF) return dos_vga_in(port);
+  if (port >= 0x220 && port <= 0x22F) return dos_sb_in(port);
+  if (port >= 0x388 && port <= 0x38B) return dos_opl_in(port);   // the FM chip (opl.c)
+  if (port <= 0x0F || (port >= 0x80 && port <= 0x8F) || (port >= 0xC0 && port <= 0xDF)) return dos_dma_in(port);
+  static u8 told[0x400]; if (port < 0x400 && !told[port]) { told[port] = 1; rt_log("dos: in from port 0x%x (0xFF)", port); }
+  (void)c; return 0xFF;
+}
+static void out8(Cpu *c, u16 port, u8 v) {
+  switch (port) {
+  case 0x20: case 0xA0: return;   // end of interrupt (a handler runs to its end before the next one)
+  case 0x21: pic_mask = v; return; case 0xA1: pic2_mask = v; return;
+  case 0x43: {
+    int ch = v >> 6; if (ch == 3) return;
+    if (!(v & 0x30)) return;   // a latch command: the next reads give the count
+    pit_latch_mode[ch] = (v >> 4) & 3; pit_write_lo[ch] = 0; pit_read_hi[ch] = 0; return;
+  }
+  case 0x40: case 0x41: case 0x42: {
+    int ch = port - 0x40; u32 mode = pit_latch_mode[ch] & 3, div = 0; int done = 0;
+    if (mode == 1) { div = v; done = 1; } else if (mode == 2) { div = (u32)v << 8; done = 1; }
+    else if (!pit_write_lo[ch]) { pit_lo[ch] = v; pit_write_lo[ch] = 1; } else { div = pit_lo[ch] | (u32)v << 8; pit_write_lo[ch] = 0; done = 1; }
+    if (done) { if (!div) div = 65536; if (ch == 0) { pit_div = div; DOS_LOG("dos: the timer at %.1f Hz", 1193182.0 / div); } else if (ch == 2) pit_div2 = div; }
+    return;
+  }
+  case 0x60: case 0x61: case 0x64: return;
+  }
+  if (port >= 0x3B0 && port <= 0x3DF) { dos_vga_out(port, v); return; }
+  if (port >= 0x220 && port <= 0x22F) { dos_sb_out(port, v); return; }
+  if (port >= 0x388 && port <= 0x38B) { dos_opl_out(port, v); return; }
+  if (port <= 0x0F || (port >= 0x80 && port <= 0x8F) || (port >= 0xC0 && port <= 0xDF)) { dos_dma_out(port, v); return; }
+  static u8 told[0x400]; if (port < 0x400 && !told[port]) { told[port] = 1; rt_log("dos: out to port 0x%x (0x%x)", port, v); }
+  (void)c;
+}
+u32 rt_in(Cpu *c, u16 port, unsigned size) {
+  if (size == 1) return in8(c, port);
+  if (size == 2) return in8(c, port) | in8(c, port + 1) << 8;
+  return in8(c, port) | in8(c, port + 1) << 8 | in8(c, port + 2) << 16 | in8(c, port + 3) << 24;
+}
+void rt_out(Cpu *c, u16 port, unsigned size, u32 v) {
+  if (size == 1) { out8(c, port, (u8)v); return; }
+  // a 16-bit write to an index register pair (3C4h, 3CEh, 3D4h): the index, then the data
+  out8(c, port, (u8)v); out8(c, port + 1, (u8)(v >> 8));
+  if (size == 4) { out8(c, port + 2, (u8)(v >> 16)); out8(c, port + 3, (u8)(v >> 24)); }
+}
+
+// ---- `int n` ----
+static void to_real(Cpu *c, RealRegs *r) {
+  memset(r, 0, sizeof *r);
+  r->eax = (u32)R[RAX]; r->ebx = (u32)R[RBX]; r->ecx = (u32)R[RCX]; r->edx = (u32)R[RDX]; r->esi = (u32)R[RSI]; r->edi = (u32)R[RDI]; r->ebp = (u32)R[RBP];
+  r->es = c->sel[0]; r->ds = c->sel[3];
+}
+static void from_real(Cpu *c, const RealRegs *r, Flags *f) {
+  R[RAX] = r->eax; R[RBX] = r->ebx; R[RCX] = r->ecx; R[RDX] = r->edx; R[RSI] = r->esi; R[RDI] = r->edi; R[RBP] = r->ebp;
+  f->cf = r->flags & 1; f->zf = (r->flags >> 6) & 1;
+}
+void rt_int(Cpu *c, u32 n, Flags *f) {
+  dos_budget -= 50;
+  if (!dos_is_stub(dos_pm_vec[n].off) && n != 0x21 && n != 0x31) {   // the program's own handler
+    c->eflags = (c->eflags & ~0x8D5u) | f->cf | (u32)f->zf << 6 | (u32)f->sf << 7 | (u32)f->of << 11;
+    int was = in_irq; in_irq = 0; dos_call_vector(c, n); in_irq = was; return;
+  }
+  RealRegs r;
+  switch (n) {
+  case 0x21: dos_int21(c, f); return;
+  case 0x31: dos_int31(c, f); return;
+  case 0x10: to_real(c, &r); dos_int10(c, &r, 1); from_real(c, &r, f); return;
+  case 0x16: to_real(c, &r); dos_int16(c, &r); from_real(c, &r, f); return;
+  case 0x1A: to_real(c, &r); dos_int1a(c, &r); from_real(c, &r, f); return;
+  case 0x33: to_real(c, &r); dos_int33(c, &r, 1); from_real(c, &r, f); return;
+  case 0x2F: to_real(c, &r); dos_int2f(c, &r); from_real(c, &r, f); return;
+  case 0x4B: f->cf = 1; return;   // virtual DMA services: none (memory is where it seems)
+  case 0x03: return;
+  case 0x08: case 0x1C: case 0x09: dos_call_vector(c, n); return;
+  }
+  rt_log("dos: int 0x%x (eax 0x%x) is not answered", n, (u32)R[RAX]);
+  if (dos_strict()) rt_fatal("dos: int 0x%x not answered (SW_STRICT)", n);
+  f->cf = 1;
+}
+
+// ---- code a program copies and runs where it copied it (rt/cpu.h dos_note_copy) ----
+u32 dos_code_delta, dos_rt;
+int rt_fn_index(u64 t);
+#define COPIES 8192
+static struct { u32 dst, src, bytes; } copies[COPIES];
+static unsigned copies_noted;
+void dos_note_copy(u32 dst, u32 src, u32 bytes) {
+  if (dst == src || rt_fn_index(src) < 0) return;
+  unsigned h = (dst * 2654435761u) >> 19 & (COPIES - 1);
+  for (unsigned k = 0; k < 16; k++) { unsigned s = (h + k) & (COPIES - 1); if (!copies[s].bytes || copies[s].dst == dst) { h = s; break; } }
+  if (!copies_noted++) rt_log("dos: code copied and run where it is copied: %u bytes of 0x%x to 0x%x (each copy is noted)", bytes, src, dst);
+  copies[h].dst = dst; copies[h].src = src; copies[h].bytes = bytes;
+}
+int dos_call_copy(Cpu *c, u64 t) {
+  unsigned h = ((u32)t * 2654435761u) >> 19 & (COPIES - 1);
+  for (unsigned k = 0; k < 16; k++) {
+    unsigned s = (h + k) & (COPIES - 1);
+    if (!copies[s].bytes) return 0;
+    if (copies[s].dst != (u32)t) continue;
+    int i = rt_fn_index(copies[s].src); if (i < 0) return 0;
+    // (the copy still holds the routine: its first bytes are the original's, which its patched fields come after)
+    if (M32((u32)t) != M32(copies[s].src)) return 0;
+    u32 saved = dos_code_delta; dos_code_delta = (u32)t - copies[s].src;
+    fn_ptrs[i](c);
+    dos_code_delta = saved;
+    return 1;
+  }
+  return 0;
+}

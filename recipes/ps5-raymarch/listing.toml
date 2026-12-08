@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "program"
+title = "Raymarching tech demo"
+subtitle = "PS5 homebrew"
+maker = "Alexius0815"
+blurb = "PS5 homebrew: three scenes drawn by the processor, with music and the pad."
+about = """
+A demo written for the PS5 with its open homebrew tools: ten threads draw three scenes, and a synthesizer
+plays music.
+"""
+devices = ["keyboard", "gamepad"]
+controls = [
+  ["A gamepad", "as a DualSense"],
+  ["W A S D", "the left stick"],
+  ["Arrows", "the right stick"],
+  ["Enter", "the next scene"],
+]
+
+[get.release]
+how = "Its author's v1.4 release"
+page = "https://github.com/Alexius0815/ps5-raymarch-techdemo"

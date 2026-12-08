@@ -1,0 +1,116 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Do you have the file? · PISCO</title>
+<link rel="stylesheet" href="store.css">
+<style>
+  .check { display: grid; grid-template-columns: minmax(0, 1fr) 22rem; gap: var(--s-7); padding: var(--s-6) 0; align-items: start; }
+  .check__main { display: grid; gap: var(--s-5); }
+  .known { display: grid; gap: 0; font-size: var(--text-sm); }
+  .known li { display: grid; gap: .15rem; padding: .7rem 0; border-top: 1px solid var(--rule); }
+  .known .mono { font-size: var(--text-xs); color: var(--muted); }
+  .result h2 { font: 600 var(--text-lg)/1.3 var(--font-sans); letter-spacing: -.01em; }
+  .result .stack > p { font-size: var(--text-sm); color: var(--ink-2); }
+  .next { display: grid; gap: .4rem; font-size: var(--text-sm); counter-reset: n; }
+  .next li { display: grid; grid-template-columns: 1.4rem 1fr; }
+  .next li::before { counter-increment: n; content: counter(n); font: 500 var(--text-xs)/1.6 var(--font-mono); color: var(--muted); }
+  .try { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; }
+  @media (max-width: 60rem) { .check { grid-template-columns: 1fr; gap: var(--s-6); } }
+  @media (max-width: 36rem) { .result { grid-template-columns: 1fr; } .result .poster { max-width: 12rem; } }
+</style>
+</head>
+<body>
+<main class="page">
+  <div class="check">
+    <div class="check__main">
+      <header class="stack">
+        <h1 class="t-title">Do you have the file?</h1>
+        <p class="t-lede">Drop an installer, a zip or a cartridge dump. PISCO tells you whether it knows it, and what happens next. The file is read here, in this tab. It is never sent anywhere.</p>
+      </header>
+      <div class="file-drop" id="drop" aria-describedby="drop-note">
+        <svg class="file-drop__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+        <span class="file-drop__title">Drop the file anywhere on this page</span>
+        <div class="row" style="justify-content:center"><button class="button button--primary" type="button" id="pick">Choose a file</button><input type="file" id="file" hidden></div>
+        <span class="t-small muted" id="drop-note">Up to a few gigabytes. Nothing is uploaded: the check is a fingerprint (sha256) computed on your computer.</span>
+      </div>
+      <div id="out" aria-live="polite"></div>
+      <p class="mock-note try">The mock: drop a real file (Tag’s installer from DigiPen is recognised), or see each answer:
+        <button class="chip" type="button" data-demo="exact">the file Tag expects</button><button class="chip" type="button" data-demo="near">a file with its name, other contents</button><button class="chip" type="button" data-demo="yours">the demo of MOHAA</button><button class="chip" type="button" data-demo="none">a file PISCO does not know</button></p>
+    </div>
+    <aside class="stack">
+      <h2 class="t-label">Files PISCO knows</h2>
+      <ul class="known" role="list" id="known"></ul>
+      <p class="t-small muted">Each app’s recipe names the file it is built from by its fingerprint. A file with another fingerprint is another file, even with the same name.</p>
+    </aside>
+  </div>
+</main>
+<script type="module">
+  import { wire, poster, sha256, knownFile, APPS, byName, mb, esc, PLACE, buildTime, $, $$ } from './store.js';
+  wire('check.html');
+  const on = PLACE === 'machine';
+  const files = APPS.filter((a) => a.input?.file && !a.draft);
+  $('#known').innerHTML = files.map((a) => `<li><a href="app.html?app=${a.name}">${esc(a.title)}${a.subtitle ? `, ${esc(a.subtitle)}` : ''}</a><span class="mono">${esc(a.input.file)}${a.input.bytes ? ` · ${mb(a.input.bytes)}` : ''}</span></li>`).join('');
+
+  const out = $('#out');
+  function reading(name, size) {
+    out.innerHTML = `<div class="result" data-match="reading" style="grid-template-columns:1fr"><div class="progress" data-progressing role="progressbar" aria-label="Reading ${esc(name)}">
+      <div class="progress__head"><span>Reading <span class="mono">${esc(name)}</span></span><span class="num" data-pct>${mb(size)} · 0%</span></div>
+      <div class="progress__track"><div class="progress__indicator" style="width:0"></div></div></div></div>`;
+  }
+  function answer(k, name, size, hex) {
+    const a = k?.app;
+    if (k?.exact) {
+      const kindNext = a.kind === 'free' ? `It is the installer ${esc(a.publisher)} gives away` : 'It is the copy the recipe expects';
+      out.innerHTML = `<article class="result" data-match="yes">${poster(a)}<div class="stack">
+        <h2>This is ${esc(a.title)}${a.subtitle ? `: ${esc(a.subtitle)}` : ''}, ${a.year}.</h2>
+        <p>${kindNext}: <span class="mono">${esc(a.input.file)}</span>, ${mb(size)}, the same file to the last byte.</p>
+        <p class="hash">sha256 <b>${hex}</b></p>
+        <ol class="next" role="list"><li>PISCO builds ${esc(a.title)} on your computer: ${buildTime(a)} here on 4 cores, once.</li><li>Then it plays here, or in PISCO’s own window, without the file.</li></ol>
+        <div class="row">${on ? `<a class="button button--power" href="build.html?app=${a.name}&place=machine">Build ${esc(a.title)}</a>`
+          : `<a class="button button--power" href="get.html?app=${a.name}">Get PISCO to build it</a><a class="button" href="build.html?app=${a.name}&where=web">Build it in this tab <span class="muted">(experiment)</span></a>`}</div></div></article>`;
+    } else if (a) {
+      out.innerHTML = `<article class="result" data-match="near">${poster(a)}<div class="stack">
+        <h2>This looks like ${esc(a.title)}’s file, but it is not the same file.</h2>
+        <p>It has the name <span class="mono">${esc(name)}</span>, and other contents${a.input.bytes ? `: ${mb(size)}, where the file PISCO knows is ${mb(a.input.bytes)}` : ''}. It may be another version, or a download that did not finish.</p>
+        <p class="hash">sha256 ${hex}<br>expected ${a.input.sha256}</p>
+        <div class="row">${a.input.page ? `<a class="button button--primary" href="${a.input.page}">Download it again from ${esc(a.publisher || 'its page')}</a>` : ''}<button class="button" type="button" id="again">Try another file</button></div></div></article>`;
+    } else {
+      out.innerHTML = `<article class="result" data-match="no"><div class="stack">
+        <h2>PISCO does not know this file yet.</h2>
+        <p><span class="mono">${esc(name)}</span>, ${mb(size)}, is not the file of any app in the catalogue. If you think PISCO should run it, you can ask: say what it is, and give its fingerprint below. The file itself stays with you.</p>
+        <p class="hash">sha256 ${hex}</p>
+        <div class="row"><a class="button button--primary" href="https://github.com/Yhozen/pisco/issues/new?title=${encodeURIComponent('An app: ' + name)}&body=${encodeURIComponent(`File: ${name}\nSize: ${size} bytes\nsha256: ${hex}\nWhat it is: `)}">Ask for it</a><button class="button" type="button" id="again">Try another file</button></div></div></article>`;
+    }
+    $('#again')?.addEventListener('click', () => { out.innerHTML = ''; $('#pick').focus(); });
+  }
+  async function check(file) {
+    reading(file.name, file.size);
+    const hex = await sha256(file, (p) => { $('.progress__indicator', out).style.width = `${(p * 100).toFixed(1)}%`; $('[data-pct]', out).textContent = `${mb(file.size)} · ${Math.round(p * 100)}%`; });
+    answer(knownFile(hex, file.name, file.size), file.name, file.size, hex);
+  }
+  $('#pick').onclick = () => $('#file').click();
+  $('#file').onchange = (e) => e.target.files[0] && check(e.target.files[0]);
+  // the whole page takes a drop (DiabloWeb does this); the zone shows it
+  const drop = $('#drop');
+  addEventListener('dragover', (e) => { e.preventDefault(); drop.dataset.dragOver = ''; });
+  addEventListener('dragleave', (e) => { if (!e.relatedTarget) delete drop.dataset.dragOver; });
+  addEventListener('drop', (e) => { e.preventDefault(); delete drop.dataset.dragOver; const f = e.dataTransfer.files[0]; if (f) check(f); });
+
+  // the mock's answers, without the files
+  const tag = byName('tag'), mohaa = byName('mohaa');
+  const demo = {
+    exact: () => answer({ app: tag, exact: true }, tag.input.file, tag.input.bytes, tag.input.sha256),
+    near: () => answer({ app: tag, exact: false }, tag.input.file, 31_457_280, '5e1f0c4a9b3d7e22c8a1f6b0d94e37a25c6b8f1e03d7a9c4b2e5f8a1d6c3b09e'),
+    yours: () => answer({ app: mohaa, exact: true }, mohaa.input.file, mohaa.input.bytes, mohaa.input.sha256),
+    none: () => answer(null, 'SETUP.EXE', 4_812_345, '9b74c9897bac770ffc029102a200c5de2f8fce9a7e8c1b4d2a6e3f0c5b8d1a7e'),
+    reading: () => { reading(tag.input.file, tag.input.bytes); $('.progress__indicator', out).style.width = '41%'; $('[data-pct]', out).textContent = `${mb(tag.input.bytes)} · 41%`; },
+  };
+  $$('[data-demo]').forEach((b) => b.onclick = () => { $$('[data-demo]').forEach((c) => c.toggleAttribute('data-pressed', c === b)); demo[b.dataset.demo](); });
+  const d = new URLSearchParams(location.search).get('demo'); if (d) demo[d]?.();
+  if (new URLSearchParams(location.search).get('drag')) drop.dataset.dragOver = '';
+</script>
+</body>
+</html>

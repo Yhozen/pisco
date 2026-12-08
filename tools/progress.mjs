@@ -48,7 +48,7 @@ for (const rt of Object.keys(RUNTIMES)) {
 const impls = new Map([...implsOf['windows-x64'], ...implsOf['xbox-series']]); // D3D12's methods: both 64-bit runtimes
 // the runtime each title is built for (its recipe's base)
 const TITLE_RUNTIME = { 'Doom (our console title)': 'xbox-series', "XCL's console test title": 'xbox-series', 'Stockfish 19 (official build)': 'windows-x64',
-  'SimpleTriangleDesktop (clang-cl)': 'windows-x64', 'SimpleTriangleDesktop (MSVC)': 'windows-x64', 'SimplePBR (clang-cl)': 'windows-x64', 'Narbacular Drop': 'windows-x86', 'Tag: The Power of Paint': 'windows-x86', 'fastfetch 2.71.0': 'linux-x64', 'neofetch 7.1.0 (bash, busybox)': 'linux-x64', 'Desire (DESI:Re v0.1)': 'windows-x64' };
+  'SimpleTriangleDesktop (clang-cl)': 'windows-x64', 'SimpleTriangleDesktop (MSVC)': 'windows-x64', 'SimplePBR (clang-cl)': 'windows-x64', 'Narbacular Drop': 'windows-x86', 'Tag: The Power of Paint': 'windows-x86', 'fastfetch 2.71.0': 'linux-x64', 'neofetch 7.1.0 (bash, busybox)': 'linux-x64', 'Desire (DESI:Re v0.1)': 'windows-x64', "Medal of Honor: Allied Assault's demo": 'windows-x86' };
 const dataImports = new Set(['msvcrt.dll!__initenv', 'msvcrt.dll!_commode', 'msvcrt.dll!_fmode']);
 // rt/process.c's find_import, in JavaScript, against one runtime's functions
 function resolves(full, rt) {
@@ -84,15 +84,16 @@ function group(dll) {
 // ---- --refresh: the build outputs into docs/progress-data.json ----
 if (argv.includes('--refresh')) {
   const titles = {
-    'Doom (our console title)': 'out/doom/wasm/title.c',
-    "XCL's console test title": 'out/regress-xcl/title.c',
-    'Stockfish 19 (official build)': 'out/regress-sf/title.c',
-    'SimpleTriangleDesktop (clang-cl)': 'out/st-local/title.c',   // tests/gfx/st.sh builds both
-    'SimpleTriangleDesktop (MSVC)': 'out/st-boat-msvc/title.c',
-    'SimplePBR (clang-cl)': 'out/pbr/title.c',                    // tests/gfx/pbr.sh
-    'Narbacular Drop': 'out/nd/title.c',                          // tests/run.sh nd
-    'Tag: The Power of Paint': 'out/pc-tag/lift/*/title.c',       // tests/run.sh tag (pisco build's cache: the newest lift)
-    'Desire (DESI:Re v0.1)': 'out/pc-desire/lift/*/title.c',      // tests/run.sh desireplay
+    'Doom (our console title)': 'out/doom/wasm/app.c',
+    "XCL's console test title": 'out/regress-xcl/app.c',
+    'Stockfish 19 (official build)': 'out/regress-sf/app.c',
+    'SimpleTriangleDesktop (clang-cl)': 'out/st-local/app.c',   // tests/gfx/st.sh builds both
+    'SimpleTriangleDesktop (MSVC)': 'out/st-boat-msvc/app.c',
+    'SimplePBR (clang-cl)': 'out/pbr/app.c',                    // tests/gfx/pbr.sh
+    'Narbacular Drop': 'out/nd/app.c',                          // tests/run.sh nd
+    'Tag: The Power of Paint': 'out/pc-tag/lift/*/app.c',       // tests/run.sh tag (pisco build's cache: the newest lift)
+    'Desire (DESI:Re v0.1)': 'out/pc-desire/lift/*/app.c',      // tests/run.sh desireplay
+    "Medal of Honor: Allied Assault's demo": 'out/pc-mohaa/lift/*/app.c',   // tests/run.sh mohaa (its static imports; OpenGL and DirectSound are found by name)
   };
   const old = fs.existsSync(dataPath) ? JSON.parse(fs.readFileSync(dataPath, 'utf8')) : {};
   const data = { updated: new Date().toISOString().slice(0, 10), titles: old.titles || {}, xcl: old.xcl || [], ladder: old.ladder, facts: old.facts };
@@ -131,6 +132,8 @@ if (argv.includes('--refresh')) {
   if (st && stm) fact('SimpleTriangle pixels (clang-cl, MSVC)', `${[st, stm].filter((l) => l.includes(want)).length} / 2 builds exact`, st.includes(want) && stm.includes(want));
   if (soak) { const h = soak.split('\n').filter((l) => l.startsWith('gpu frame')).map((l) => l.split(' ')[3]); fact('SimpleTriangle soak', `${h.length} frames, ${new Set(h).size} hash`, h.length >= 600 && new Set(h).size === 1); }
   if (eh) { const n = (eh.match(/^\[PASS\]/gm) || []).length; fact('MSVC C++ exceptions (real vcruntime140)', `${n} / 6`, n === 6); }
+  const m26 = logOf('out/test-montezuma2600.log');   // tests/run.sh montezuma2600: each run's RAM and picture against Stella's
+  if (m26) { const runs = m26.split('\n').filter((l) => /Stella's at every one$/.test(l)); fact("Montezuma's Revenge (Atari 2600) against Stella", `${runs.length} / 8 runs, RAM and picture at every frame`, runs.length === 8); }
   const pbr = logOf('out/pbr.chrome.log');
   if (pbr) {
     const h = pbr.split('\n').filter((l) => l.startsWith('gpu frame')).map((l) => l.split(' ')[3]);

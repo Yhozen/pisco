@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# base/atari-2600:1, what an Atari 2600 cartridge is built FROM (docs/montezumas-revenge.md): the cartridge's 6507 code
+# lifted by crates/lifter/src/atari2600.rs, the parts of the core that imitate no system (the clock, the GPU ring, the
+# mixer, the input state), and the Atari 2600 runtime (rt/atari-2600/: the cartridge and its bank switching, the
+# RIOT's RAM, timer and ports, the TIA's picture and sound).
+name = "base/atari-2600"
+version = 1
+platform = "atari-2600"
+stability = "experimental"
+architecture = "6502"
+os = "atari2600"
+
+[impl]
+sources = ["rt/builtins.c", "rt/core.c", "rt/clock.c", "rt/gpu_ring.c", "rt/mixer.c", "rt/input.c", "rt/atari-2600/*.c"]
+opt = "-O2"

@@ -1,0 +1,111 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* PISCO's store: the tokens. Every colour, size, space and motion value the components use is here, as a custom
+   property, so that a port (Effect UI's kit, or anything else) reads them from one place.
+   Light is the default; dark follows the system, or [data-theme] on <html> forces one. */
+
+:root {
+  color-scheme: light dark;
+
+  /* Type: the system's faces first (SF Pro, New York and SF Mono on a Mac). Screenshots taken on Linux use Inter,
+     Source Serif 4 and JetBrains Mono in their place. */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-serif: ui-serif, "New York", "Source Serif 4", "Iowan Old Style", Georgia, serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, "Cascadia Mono", Consolas, monospace;
+
+  /* Sizes, in rem so the person's text size scales the layout. Tracking and leading change with size:
+     tight and negative for display, near zero for text, a little positive for small labels. */
+  --text-xs: 0.75rem;   --track-xs: 0.02em;   --lead-xs: 1.35;
+  --text-sm: 0.875rem;  --track-sm: 0.005em;  --lead-sm: 1.45;
+  --text-md: 1rem;      --track-md: 0;        --lead-md: 1.55;
+  --text-lg: 1.25rem;   --track-lg: -0.01em;  --lead-lg: 1.35;
+  --text-xl: 1.75rem;   --track-xl: -0.015em; --lead-xl: 1.2;
+  --text-2xl: clamp(2rem, 1.2rem + 3.2vw, 3.5rem); --track-2xl: -0.025em; --lead-2xl: 1.04;
+
+  /* Space: a 4 px scale */
+  --s-1: 0.25rem; --s-2: 0.5rem; --s-3: 0.75rem; --s-4: 1rem; --s-5: 1.5rem; --s-6: 2rem; --s-7: 3rem; --s-8: 4.5rem;
+  --page-max: 76rem;
+  --gutter: clamp(1rem, 0.5rem + 2.5vw, 2.5rem);
+  --radius-sm: 6px; --radius-md: 10px; --radius-lg: 14px;
+
+  /* Colour: paper and ink. The stage (where a program runs) is always dark, as a screen is. */
+  --paper: #f5f3ee;
+  --surface: #ffffff;
+  --surface-2: #ecE9e1;
+  --ink: #18160f;
+  --ink-2: #4a463d;
+  --muted: #6e695e;
+  --rule: #dcd7cb;
+  --rule-strong: #c4beb0;
+  --stage: #0c0c0b;
+  --stage-ink: #e9e6de;
+  --stage-muted: #9a958a;
+  --focus: #1d5fd1;
+
+  /* One accent: the power light. Only for "play" and "running". */
+  --power: #d2461e;
+  --power-ink: #ffffff;
+  --power-soft: color-mix(in oklab, var(--power) 12%, transparent);
+
+  /* How far an app is checked: plays, starts, builds */
+  --level-plays: #2c7a4b;
+  --level-starts: #a86a12;
+  --level-builds: #857f73;
+  --level-off: #d9d4c8;
+
+  /* What a person needs: the three kinds */
+  --kind-here: var(--power);
+  --kind-free: #2c6db3;
+  --kind-yours: #6b5a9c;
+
+  /* The systems, as small dots (as a cartridge label's colour, never a logo) */
+  --sys-xbox: #3d8a3d; --sys-win32: #2f6fa8; --sys-win64: #3b5ba5; --sys-linux: #b8861b; --sys-machine: #8f7a2a;
+  --sys-dos: #7a7a7a; --sys-a2600: #b5552b; --sys-a800: #a0472f; --sys-ps5: #3a4ec4;
+
+  --danger: #b4261a;
+  --ok: var(--level-plays);
+
+  --shadow-1: 0 1px 0 rgba(20, 18, 12, 0.04), 0 1px 2px rgba(20, 18, 12, 0.06);
+  --shadow-2: 0 1px 1px rgba(20, 18, 12, 0.04), 0 8px 24px -8px rgba(20, 18, 12, 0.18);
+  --bar: color-mix(in oklab, var(--paper) 78%, transparent);
+
+  /* Motion. Strong ease-out for things that arrive, ease-in-out for things that move on screen; nothing over 300 ms
+     but sheets and dialogs. Nothing animates on a keyboard action. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --t-press: 120ms;
+  --t-fast: 160ms;
+  --t-base: 220ms;
+  --t-sheet: 360ms;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #121110; --surface: #1a1917; --surface-2: #222019; --ink: #ece8df; --ink-2: #c9c4b8; --muted: #9a9487;
+    --rule: #2d2b27; --rule-strong: #3d3a34; --stage: #050505; --focus: #7aa7ff;
+    --power: #ec5f33; --level-plays: #4fae74; --level-starts: #d39a3c; --level-builds: #8d877b; --level-off: #34322c;
+    --kind-free: #6aa3e6; --kind-yours: #a593d8; --danger: #ef6a5a;
+    --sys-xbox: #5fae5f; --sys-win32: #5c9bd6; --sys-win64: #7d95dc; --sys-linux: #e0ae45; --sys-machine: #c3a84c;
+    --sys-dos: #a7a7a7; --sys-a2600: #e07a4c; --sys-a800: #d2694e; --sys-ps5: #7487f0;
+    --shadow-1: 0 0 0 1px rgba(255, 255, 255, 0.04); --shadow-2: 0 0 0 1px rgba(255, 255, 255, 0.05), 0 12px 32px -12px rgba(0, 0, 0, 0.7);
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #121110; --surface: #1a1917; --surface-2: #222019; --ink: #ece8df; --ink-2: #c9c4b8; --muted: #9a9487;
+  --rule: #2d2b27; --rule-strong: #3d3a34; --stage: #050505; --focus: #7aa7ff;
+  --power: #ec5f33; --level-plays: #4fae74; --level-starts: #d39a3c; --level-builds: #8d877b; --level-off: #34322c;
+  --kind-free: #6aa3e6; --kind-yours: #a593d8; --danger: #ef6a5a;
+  --sys-xbox: #5fae5f; --sys-win32: #5c9bd6; --sys-win64: #7d95dc; --sys-linux: #e0ae45; --sys-machine: #c3a84c;
+  --sys-dos: #a7a7a7; --sys-a2600: #e07a4c; --sys-a800: #d2694e; --sys-ps5: #7487f0;
+  --shadow-1: 0 0 0 1px rgba(255, 255, 255, 0.04); --shadow-2: 0 0 0 1px rgba(255, 255, 255, 0.05), 0 12px 32px -12px rgba(0, 0, 0, 0.7);
+}
+
+@media (prefers-contrast: more) {
+  :root { --rule: var(--ink-2); --muted: var(--ink-2); --bar: var(--paper); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root { --bar: var(--paper); }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --t-press: 0ms; --t-sheet: 160ms; }
+}

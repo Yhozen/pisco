@@ -1,0 +1,37 @@
+# Licences in cloud/ (cloud/AGENTS.md). Our own files are the root REUSE.toml's (GPL-2.0-or-later); these were copied
+# from others and keep their licence: the rat-stack skills (adapted, .agents/skills/UPSTREAM.md) and anti-slop
+# (unchanged, tools/oxlint/anti-slop/UPSTREAM.md), with ESLint Stylistic's rule inside it.
+version = 1
+
+[[annotations]]
+path = [".agents/skills/**", ".claude/skills/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = ["2026 Joel Hooks", "2026 PISCO contributors"]
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "tools/oxlint/anti-slop/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Dillon Mulroy"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "tools/oxlint/anti-slop/vendor/eslint-stylistic/**"
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "OpenJS Foundation and other contributors",
+  "2023 Anthony Fu and ESLint Stylistic contributors",
+]
+SPDX-License-Identifier = "MIT"
+
+# The store's skills are written here, not copied (.agents/skills/UPSTREAM.md): the repository's licence.
+[[annotations]]
+path = [
+  ".agents/skills/port-a-mock/**",
+  ".agents/skills/add-a-listing/**",
+  ".claude/skills/port-a-mock",
+  ".claude/skills/add-a-listing",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 PISCO contributors"
+SPDX-License-Identifier = "GPL-2.0-or-later"

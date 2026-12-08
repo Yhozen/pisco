@@ -1,0 +1,79 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PISCO on your computer</title>
+<link rel="stylesheet" href="store.css">
+<style>
+  .get { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: var(--s-7); padding: var(--s-6) 0 var(--s-5); align-items: start; }
+  .get__steps { display: grid; gap: 0; counter-reset: s; }
+  .get__steps > li { display: grid; grid-template-columns: 2rem 1fr; gap: var(--s-3); padding: var(--s-4) 0; border-top: 1px solid var(--rule); }
+  .get__steps > li::before { counter-increment: s; content: counter(s); font: 500 var(--text-sm)/1.5 var(--font-mono); color: var(--muted); }
+  .get__steps h3 { font: 600 var(--text-md)/1.4 var(--font-sans); }
+  .get__steps p { font-size: var(--text-sm); color: var(--ink-2); margin-top: .2rem; }
+  .os { display: flex; gap: var(--s-1); }
+  .preview { position: relative; height: 26rem; overflow: hidden; }
+  .preview iframe { width: 250%; height: 250%; transform: scale(.4); transform-origin: 0 0; border: 0; pointer-events: none; background: var(--paper); }
+  .banner { display: grid; grid-template-columns: 5rem 1fr; gap: var(--s-4); align-items: center; padding: var(--s-4); border-radius: var(--radius-lg); background: var(--surface); border: 1px solid var(--rule); margin-top: var(--s-5); }
+  .banner .poster { border-radius: var(--radius-sm); }
+  .needs { font-size: var(--text-sm); }
+  .get > *, .get__steps li > div, .get__steps li > div > div { min-width: 0; }
+  @media (max-width: 60rem) { .get { grid-template-columns: 1fr; } .preview { height: 20rem; } }
+</style>
+</head>
+<body>
+<main class="page">
+  <div id="for"></div>
+  <div class="get">
+    <div class="stack" style="gap:var(--s-5)">
+      <header class="stack">
+        <h1 class="t-title">PISCO on your computer</h1>
+        <p class="t-lede">For a game you own, or one its maker gives away, PISCO builds it on your computer, once. Then it plays in your browser like the others, without the internet.</p>
+      </header>
+      <div class="tabs" id="os">
+        <div class="toggle-group os" role="tablist" aria-label="Your computer">
+          <button type="button" role="tab" data-os="mac" data-pressed aria-selected="true">Mac</button>
+          <button type="button" role="tab" data-os="linux" aria-selected="false">Linux</button>
+          <button type="button" role="tab" data-os="windows" aria-selected="false">Windows</button>
+        </div>
+      </div>
+      <ol class="get__steps" role="list" id="steps"></ol>
+      <div class="promise">${shield}<div><b>One folder.</b> PISCO keeps everything in <span class="mono t-small">~/.pisco</span>: itself, the apps, their saves, the compiler. Removing that folder removes it all. It changes nothing else on your computer.</div></div>
+    </div>
+    <figure class="stack" style="gap:var(--s-3)">
+      <div class="window"><div class="window__chrome"><span class="window__dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="window__url">127.0.0.1:7300 · PISCO</span><span style="width:3rem"></span></div>
+        <div class="preview"><iframe src="library.html?place=machine" title="What you get: your library, served by PISCO on your computer" tabindex="-1" loading="lazy"></iframe></div></div>
+      <figcaption class="t-small muted">What you get: this store, served by PISCO from your computer, with your library in it. The same pages, the same player; apps you build stay there.</figcaption>
+    </figure>
+  </div>
+</main>
+<script type="module">
+  import { wire, command, poster, byName, esc, ICON, buildTime, $, $$, q } from './store.js';
+  wire('get.html');
+  $('.promise').innerHTML = $('.promise').innerHTML.replace('${shield}', ICON.shield);
+  const want = q.get('app') && byName(q.get('app'));
+  if (want) $('#for').innerHTML = `<div class="banner">${poster(want)}<div class="stack" style="gap:.3rem"><b>To get ${esc(want.title)}, install PISCO first.</b>
+    <span class="t-small muted">It takes a minute. Then ${esc(want.title)} ${want.kind === 'free' ? `downloads from ${esc(want.publisher)} and builds by itself` : 'asks for your file and builds'}: ${buildTime(want)}, once.</span></div></div>`;
+  const STEPS = {
+    mac: [
+      ['Download PISCO for Mac', `<a class="button button--power button--lg" href="#">${ICON.drop}<span>Download for Mac</span></a><span class="t-small muted" style="margin-left:.6rem">Apple silicon and Intel · macOS 13 or later</span>`, 'Proposed: an app you open, with nothing else to install. Today PISCO is a command; the line below works now.'],
+      ['Open it', '', `It opens your library in your browser. ${want ? `${esc(want.title)} is already in it, building.` : 'Drop an installer on it, or pick a game from the store.'}`],
+      ['Or, in a terminal, today', command('curl -fsSL https://github.com/Yhozen/pisco/releases/latest/download/install.sh | sh'), 'It downloads PISCO 0.2.0 (3.7 MB), checks it, and puts it in ~/.pisco. 2 s here. Then: pisco install narbacular-drop, and pisco open narbacular-drop.'],
+    ],
+    linux: [
+      ['In a terminal', command('curl -fsSL https://github.com/Yhozen/pisco/releases/latest/download/install.sh | sh'), 'PISCO 0.2.0 for x86-64 and arm64, 3.7 MB, checked against the release’s list of fingerprints. It needs Node 24 to show an app; the experimental release needs nothing.'],
+      ['Open your library', command('pisco open'), 'Proposed: with no app named, pisco open serves the store and your library. Today it takes an app’s name.'],
+    ],
+    windows: [
+      ['Not yet', '', 'PISCO itself runs on Mac and Linux for now. On Windows, the apps that run from a link work in Chrome or Edge; building your own copy needs a Mac or Linux, or WSL.'],
+    ],
+  };
+  const draw = (os) => { $('#steps').innerHTML = STEPS[os].map(([h, body, p]) => `<li><div class="stack" style="gap:.5rem"><h3>${h}</h3>${body ? `<div>${body}</div>` : ''}<p>${p}</p></div></li>`).join('');
+    $$('[data-os]').forEach((b) => { b.toggleAttribute('data-pressed', b.dataset.os === os); b.setAttribute('aria-selected', b.dataset.os === os); }); };
+  draw(q.get('os') || (/Linux/.test(navigator.platform) && !q.get('os') ? 'mac' : 'mac'));
+  $('#os').onclick = (e) => { const b = e.target.closest('[data-os]'); if (b) draw(b.dataset.os); };
+</script>
+</body>
+</html>

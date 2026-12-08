@@ -1,10 +1,23 @@
 <!doctype html>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PISCO</title>
 <style>body{font:14px/1.4 monospace;background:#111;color:#ddd;margin:1em}#out{white-space:pre-wrap;max-height:30vh;overflow:auto}
 body.text #screen{display:none}body.text #out{max-height:none;line-height:1.2;white-space:pre}
-#screen{display:block;width:min(96vw,calc(70vh*1.6));image-rendering:pixelated;background:#000;margin:0 0 1em}</style>
-<canvas id="screen" width="640" height="400"></canvas>
+#screen{display:block;width:min(96vw,calc(70vh*var(--aspect,1.6)));image-rendering:pixelated;background:#000;margin:0 0 1em}
+#stage{position:relative}
+#poster{position:absolute;inset:0;display:grid;place-items:center;background:#000;min-height:12em}#poster[hidden]{display:none}
+#poster img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#poster[data-why]::after{content:attr(data-why);position:relative;max-width:32em;padding:1em;text-align:center}
+#start{position:relative;font:inherit;font-size:1.2em;padding:.6em 1.4em;border-radius:2em;border:0;background:#eee;color:#111;cursor:pointer}
+#start:focus-visible{outline:3px solid #6af;outline-offset:3px}
+/* &embed=1: the screen, or the terminal, filling the frame; nothing else */
+body.embed{margin:0;background:#000;overflow:hidden;height:100vh}body.embed #status{display:none}
+body.embed #stage{height:100vh}body.embed #screen{width:100vw;height:100vh;margin:0;object-fit:contain}
+body.embed:not(.text) #out{display:none}
+body.embed.text{background:#0c0c0b;overflow:auto}body.embed.text #stage{height:auto}body.embed.text #out{margin:0;padding:12px 14px;max-height:none}
+body.embed.text #poster{position:fixed}</style>
+<div id="stage"><canvas id="screen" width="640" height="400"></canvas><div id="poster" hidden><button id="start" type="button">Start</button></div></div>
 <p id="status">loading…</p>
 <pre id="out"></pre>
 <script type="module" src="main.js"></script>

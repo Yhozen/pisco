@@ -11,13 +11,17 @@ u64 rt_peb;
 Thread *rt_main_thread;
 
 // ---- guest calls ----
-u64 rt_guest_call(Cpu *c, u64 fn, u64 a0, u64 a1, u64 a2, u64 a3) {
+// The lifted function at a guest address (0: none there, an import for one), for a caller that calls it many times
+void (*rt_lifted_at(u64 fn))(Cpu *) { int i = rt_fn_index(fn); return i >= 0 ? fn_ptrs[i] : 0; }
+u64 rt_guest_call(Cpu *c, u64 fn, u64 a0, u64 a1, u64 a2, u64 a3) { return rt_guest_call_at(c, fn, rt_lifted_at(fn), a0, a1, a2, a3); }
+// the same with the function already found (`at`, from rt_lifted_at; 0: rt_call finds it, an import or a fault)
+u64 rt_guest_call_at(Cpu *c, u64 fn, void (*at)(Cpu *), u64 a0, u64 a1, u64 a2, u64 a3) {
 #if GUEST_BITS == 32
   u32 sp = (u32)R[RSP];
   R[RSP] = (sp - 16) & ~3u;
   M32(R[RSP]) = (u32)a0; M32(R[RSP] + 4) = (u32)a1; M32(R[RSP] + 8) = (u32)a2; M32(R[RSP] + 12) = (u32)a3;
   PUSH32(0); // return address: nothing returns to it, the lifted callee returns to us
-  rt_call(c, (u32)fn);
+  if (at) at(c); else rt_call(c, (u32)fn);
   R[RSP] = sp; // whoever was to remove the arguments
   return (u32)R[RAX];
 #else
@@ -25,7 +29,7 @@ u64 rt_guest_call(Cpu *c, u64 fn, u64 a0, u64 a1, u64 a2, u64 a3) {
   R[RSP] = (R[RSP] - 32) & ~15ull; // shadow space, 16-byte aligned before the call
   R[RCX] = a0; R[RDX] = a1; R[8] = a2; R[9] = a3;
   PUSH64(0); // return address: nothing returns to it, the lifted callee returns to us
-  rt_call(c, fn);
+  if (at) at(c); else rt_call(c, fn);
   R[RSP] = sp;
   return R[RAX];
 #endif
@@ -34,15 +38,18 @@ u64 rt_guest_call(Cpu *c, u64 fn, u64 a0, u64 a1, u64 a2, u64 a3) {
 // ---- imports ----
 typedef struct { const char *name; ImportFn fn; } ImportDef;
 extern const ImportDef rt_import_table[]; extern const unsigned rt_import_table_count; // imports.gen.c
-static ImportFn import_fn[8192];
-static const char *import_name_of[8192];
+// Room for the image's imports and those GetProcAddress and COM add. Testing Chambers' image has 12,923; the
+// tables held 8,192 until then, and the ones past the end wrote over the runtime's locks.
+#define IMPORT_MAX 32768
+static ImportFn import_fn[IMPORT_MAX];
+static const char *import_name_of[IMPORT_MAX];
 static unsigned import_total; // the image's imports, then GetProcAddress results
 // 32-bit guests: the bytes of arguments each import removes from the stack when it returns (stdcall), 0 for
 // cdecl, -1 when nothing says (calling it stops the run: a wrong guess would corrupt the caller's stack).
 // From imports.gen.c (tools/stdcall-sizes.sh), or the name's own decoration (`_Name@12`).
 typedef struct { const char *name; int bytes; } StdcallDef;
 extern const StdcallDef rt_stdcall_table[]; extern const unsigned rt_stdcall_table_count;
-static short import_pop[8192];
+static short import_pop[IMPORT_MAX];
 // ALIAS(...) in the runtime's sources (imports.gen.c): an import by ordinal or by a name that is no C identifier
 typedef struct { const char *name, *target; int bytes; } AliasDef;
 extern const AliasDef rt_alias_table[]; extern const unsigned rt_alias_table_count;
@@ -50,10 +57,14 @@ static const AliasDef *alias_of(const char *full) {
   for (unsigned k = 0; k < rt_alias_table_count; k++) if (!strcmp(rt_alias_table[k].name, full)) return &rt_alias_table[k];
   return 0;
 }
-// a DLL that forwards its functions to another one's: wsock32's are ws2_32's (by name and by ordinal)
+// a DLL that forwards its functions to another one's: wsock32's are ws2_32's, by name and by ordinal; the ordinals
+// are the same but for three that the two number differently (wsock32's 10, 11, 12: inet_addr, inet_ntoa,
+// ioctlsocket; ws2_32's 11, 12, 10)
 static const char *forwarded(const char *full, char *buf, size_t cap) {
-  if (!strncmp(full, "wsock32.dll!", 12)) { snprintf(buf, cap, "ws2_32.dll!%s", full + 12); return buf; }
-  return full;
+  if (strncmp(full, "wsock32.dll!", 12)) return full;
+  const char *n = full + 12;
+  snprintf(buf, cap, "ws2_32.dll!%s", !strcmp(n, "#10") ? "#11" : !strcmp(n, "#11") ? "#12" : !strcmp(n, "#12") ? "#10" : n);
+  return buf;
 }
 static int stdcall_bytes(const char *full) {
   char fw[200]; full = forwarded(full, fw, sizeof fw);
@@ -122,13 +133,14 @@ static void canon(char *out, const char *dll, const char *name) {
   strcat(out, "!"); strncat(out, name, 120);
 }
 static int dynamic_quiet;
-static pthread_mutex_t import_lock = PTHREAD_MUTEX_INITIALIZER;   // the table grows when a title asks for a function by name
+static pthread_mutex_t import_lock = PTHREAD_MUTEX_INITIALIZER;   // the table grows when an app asks for a function by name
 u64 rt_dynamic_import(const char *dll, const char *name) {
   char full[200]; canon(full, dll, name);
   ImportFn fn = find_import(full);
   if (!fn) { if (rt_trace && !dynamic_quiet) rt_log("GetProcAddress: %s not implemented", full); return 0; }
   pthread_mutex_lock(&import_lock);
   for (unsigned i = 0; i < import_total; i++) if (import_fn[i] == fn) { pthread_mutex_unlock(&import_lock); return import_base + 8ull * i; }
+  if (import_total >= IMPORT_MAX) rt_fatal("more than %u imports", IMPORT_MAX);
   unsigned i = import_total++;
   import_fn[i] = fn; import_name_of[i] = strdup(full); import_pop[i] = (short)stdcall_bytes(full);
   pthread_mutex_unlock(&import_lock);
@@ -139,6 +151,7 @@ u64 rt_dynamic_import(const char *dll, const char *name) {
 u64 rt_stub_import(const char *full) {
   pthread_mutex_lock(&import_lock);
   for (unsigned i = 0; i < import_total; i++) if (!import_fn[i] && import_name_of[i] && !strcmp(import_name_of[i], full)) { pthread_mutex_unlock(&import_lock); return import_base + 8ull * i; }
+  if (import_total >= IMPORT_MAX) rt_fatal("more than %u imports", IMPORT_MAX);
   unsigned i = import_total++;
   import_fn[i] = 0; import_name_of[i] = strdup(full); import_pop[i] = (short)stdcall_bytes(full);
   pthread_mutex_unlock(&import_lock);
@@ -186,7 +199,7 @@ static int snooped(u32 i) {
 static u32 *call_counts; // as many as import_fn has room for: dynamic imports (COM methods) are added as they are asked for
 void rt_call_stats_print(const char *title, const char *dlls) { // dlls: "d3d12.dll,dxgi.dll"
   static u32 *last; if (!call_counts) return;
-  if (!last) last = calloc(8192, 4);
+  if (!last) last = calloc(IMPORT_MAX, 4);
   size_t cap = 4096, n = 0; char *out = malloc(cap); out[0] = 0;
   for (u32 i = 0; i < import_total; i++) {
     u32 k = call_counts[i] - last[i]; last[i] = call_counts[i];
@@ -212,7 +225,7 @@ void rt_call(Cpu *c, u64 t) {
     if (!import_fn[i]) {
       if (strict < 0) { const char *e = getenv("SW_STRICT"); strict = e && *e == '1'; }
       if (strict) rt_fatal("import not implemented: %s (called from 0x%llx)", import_name_of[i], (u64)MP(R[RSP]));
-      static u8 told[8192];
+      static u8 told[IMPORT_MAX];
       if (!told[i]) { told[i] = 1; rt_log("stub: %s (called from 0x%llx) returns 0x%x", import_name_of[i], (u64)MP(R[RSP]), stub_value(import_name_of[i])); }
       R[RAX] = stub_value(import_name_of[i]);
       R[RSP] += pop;
@@ -239,6 +252,186 @@ void rt_call(Cpu *c, u64 t) {
   rt_dispatch(c, t);
 }
 
+// ---- threads on a virtual clock (docs/spec/sessions.md, Time) ----
+// The frame thread is the last thread that presented a frame, and the app's first thread until one has. Its Sleep
+// moves the clock at once (a frame limiter); another thread's waits for the clock to get there. A thread that blocks
+// (a wait, a lock, a sleep) is counted; when every thread is counted, none can move the clock, so it moves to the
+// earliest time a waiting thread wakes at, and again, until one goes on. A thread that calls Sleep(0) in a loop (64
+// times since the clock last moved; the frame thread too) counts as waiting while it goes on: after each change of
+// the others' waits it must sleep 0 twice more before the clock may move. Between the two it has looked again at
+// what it spins for, after the last thing any other thread did, so a thread that found work and computes, or is
+// about to find its flag set, is not taken for an idle one. Reads of the clock by another thread count for nothing
+// (ezEngine's profiling reads it in every scope).
+// If the frame thread waits and nothing changes for a second of the host's time (a thread spins on memory or on
+// the clock, or computes without a wait), the clock moves to the earliest waker anyway: the one case decided by the
+// host's time.
+static pthread_mutex_t vc_lock = PTHREAD_MUTEX_INITIALIZER;
+static ClockWait *vc_waiters;              // every armed wait
+static u32 vc_live = 1, vc_waiting;        // the app's threads (the first one included); those counted as waiting
+static int vc_pending;                     // work the host will finish (rt_clock_host_pending)
+static u64 vc_epoch, vc_moves;             // changes of all that; moves of the clock
+static pthread_t vc_frame; static int vc_has_frame;
+static int vc_armed;                       // waits armed: nothing to do without one
+static __thread ClockWait vc_spin;         // this thread, while it counts as spinning
+static __thread u64 vc_spin_moves; static __thread u32 vc_spins;
+static int vc_readers;                     // another thread than the frame thread has read the clock since it moved
+static pthread_mutex_t sleep_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t sleep_cond = PTHREAD_COND_INITIALIZER;
+
+int rt_clock_threads(void) { return rt_clock_virtual() && __atomic_load_n(&vc_has_frame, __ATOMIC_ACQUIRE); }
+int rt_clock_other_thread(void) { return rt_clock_threads() && !pthread_equal(pthread_self(), vc_frame); }
+static void vc_count(ClockWait *w) { w->released = 0; vc_waiting++; vc_epoch++; }
+static void vc_uncount(ClockWait *w) { __atomic_store_n(&w->released, 1, __ATOMIC_RELEASE); vc_waiting--; vc_epoch++; }
+static void vc_unlink(ClockWait *w) {   // vc_lock held
+  if (!w->armed) return;
+  for (ClockWait **p = &vc_waiters; *p; p = &(*p)->next) if (*p == w) { *p = w->next; break; }
+  if (!w->released) vc_uncount(w);
+  w->armed = 0; vc_armed--; vc_epoch++;
+}
+static void vc_arm_node(ClockWait *w, pthread_mutex_t *m, pthread_cond_t *cv, const void *key, u64 wake) {   // vc_lock held
+  w->m = m; w->cv = cv; w->key = key; w->wake = wake;
+  if (!w->armed) { w->armed = 1; w->self = pthread_self(); w->next = vc_waiters; vc_waiters = w; vc_armed++; vc_count(w); }
+  else if (w->released) vc_count(w);
+}
+static void vc_arm(ClockWait *w, pthread_mutex_t *m, pthread_cond_t *cv, const void *key, u64 wake) { vc_unlink(&vc_spin); vc_arm_node(w, m, cv, key, wake); }
+// every thread waits: the earliest time one wakes at, or 0 (vc_lock held)
+static u64 vc_next(void) {
+  if (vc_waiting < vc_live || vc_pending) return 0;
+  u64 t = CLOCK_NEVER;
+  for (ClockWait *w = vc_waiters; w; w = w->next) if (!w->released) {
+    if (w->spin && !(w->seen == vc_epoch && w->twice)) return 0;   // not twice since the last change: it may be at work
+    if (w->wake < t) t = w->wake;
+  }
+  return t == CLOCK_NEVER ? 0 : t;
+}
+// the one decision by the host's time (vc_lock held): the frame thread waits (or there is none), someone sleeps
+// (or reads the clock: then a millisecond), and nothing has changed for a second
+static u64 vc_fallback(void) {
+  static u64 seen = ~0ull, since;
+  struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); u64 now = (u64)ts.tv_sec * 1000000 + (u64)ts.tv_nsec / 1000;
+  if (vc_epoch != seen) { seen = vc_epoch; since = now; return 0; }
+  if (now - since < 1000000) return 0;
+  int frame_waits = !vc_has_frame; u64 t = CLOCK_NEVER;
+  for (ClockWait *w = vc_waiters; w; w = w->next) if (!w->released) {
+    if (w->wake < t) t = w->wake;
+    if (vc_has_frame && !w->spin && pthread_equal(w->self, vc_frame)) frame_waits = 1;
+  }
+  if (t == CLOCK_NEVER && __atomic_load_n(&vc_readers, __ATOMIC_ACQUIRE)) t = rt_clock_virtual_us() + 1000;
+  if (!frame_waits || t == CLOCK_NEVER) return 0;
+  since = now;
+  rt_log("virtual clock: the frame thread has waited a second of the host's time with nothing changing: the clock moves to %llu ms, the next sleeper's time (a run may differ from the next from here)", (unsigned long long)(t / 1000));
+  return t;
+}
+// clock.c, after the clock moved: the waits it reached, and every spinning thread, are released and woken
+void rt_clock_threads_moved(void) {
+  if (__atomic_load_n(&vc_readers, __ATOMIC_ACQUIRE)) __atomic_store_n(&vc_readers, 0, __ATOMIC_RELEASE);
+  if (!__atomic_load_n(&vc_armed, __ATOMIC_ACQUIRE)) { __atomic_add_fetch(&vc_moves, 1, __ATOMIC_RELEASE); return; }
+  for (;;) {
+    pthread_mutex_t *ms[32]; pthread_cond_t *cvs[32]; u32 k = 0; int more = 0;
+    pthread_mutex_lock(&vc_lock);
+    vc_moves++; vc_epoch++;
+    u64 now = rt_clock_virtual_us();
+    for (ClockWait *w = vc_waiters; w; w = w->next) {
+      if (w->released || !(w->spin || w->wake <= now)) continue;
+      u32 j = 0; while (j < k && cvs[j] != w->cv) j++;
+      if (w->cv && j == k) { if (k == 32) { more = 1; continue; } ms[k] = w->m; cvs[k++] = w->cv; }
+      vc_uncount(w);
+    }
+    pthread_mutex_unlock(&vc_lock);
+    for (u32 j = 0; j < k; j++) { pthread_mutex_lock(ms[j]); pthread_cond_broadcast(cvs[j]); pthread_mutex_unlock(ms[j]); }
+    if (!more) return;
+  }
+}
+// clock.c: this thread presented a frame; it is the frame thread from now on
+void rt_clock_threads_frame(void) {
+  if (__atomic_load_n(&vc_has_frame, __ATOMIC_ACQUIRE) && pthread_equal(pthread_self(), vc_frame)) return;
+  pthread_mutex_lock(&vc_lock);
+  vc_unlink(&vc_spin);
+  vc_frame = pthread_self(); __atomic_store_n(&vc_has_frame, 1, __ATOMIC_RELEASE); vc_epoch++;
+  pthread_mutex_unlock(&vc_lock);
+}
+// with no lock of a wait held: every thread waits, so the clock moves to the next waker
+static void vc_check(int fallback) {
+  pthread_mutex_lock(&vc_lock);
+  u64 t = vc_next(); if (!t && fallback) t = vc_fallback();
+  pthread_mutex_unlock(&vc_lock);
+  if (t) rt_clock_advance_to(t);
+}
+void rt_clock_spun(void) {
+  sched_yield();
+  if (!rt_clock_threads()) return;
+  u64 moves = __atomic_load_n(&vc_moves, __ATOMIC_ACQUIRE);
+  if (moves != vc_spin_moves) { vc_spin_moves = moves; vc_spins = 0; }
+  if (vc_spins < 64 && ++vc_spins < 64) return;
+  // counted from the 64th; and after every change of the others' waits (vc_epoch), seen by two more Sleep(0)
+  if (vc_spin.armed && vc_spin.twice && !__atomic_load_n(&vc_spin.released, __ATOMIC_ACQUIRE) && vc_spin.seen == __atomic_load_n(&vc_epoch, __ATOMIC_ACQUIRE)) return;
+  pthread_mutex_lock(&vc_lock);
+  vc_spin.spin = 1; vc_arm_node(&vc_spin, 0, 0, 0, CLOCK_NEVER);
+  int twice = vc_spin.twice = vc_spin.seen == vc_epoch; vc_spin.seen = vc_epoch;
+  pthread_mutex_unlock(&vc_lock);
+  if (twice) vc_check(0);
+}
+int rt_clock_threads_read(void) {
+  if (!rt_clock_other_thread()) return 0;
+  if (!__atomic_load_n(&vc_readers, __ATOMIC_ACQUIRE)) __atomic_store_n(&vc_readers, 1, __ATOMIC_RELEASE);
+  return 1;
+}
+void rt_clock_wait(ClockWait *w, pthread_mutex_t *m, pthread_cond_t *cv, const void *key, u64 wake) {
+  pthread_mutex_lock(&vc_lock);
+  vc_arm(w, m, cv, key, wake);
+  u64 t = vc_next(); int sliced = vc_has_frame || vc_pending;
+  pthread_mutex_unlock(&vc_lock);
+  if (t) { pthread_mutex_unlock(m); rt_clock_advance_to(t); pthread_mutex_lock(m); }
+  if (__atomic_load_n(&w->released, __ATOMIC_ACQUIRE) || (wake != CLOCK_NEVER && rt_clock_virtual_us() >= wake)) return;
+  if (!sliced) { pthread_cond_wait(cv, m); return; }
+  struct timespec until; clock_gettime(CLOCK_REALTIME, &until); until.tv_nsec += 100000000; if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; }
+  if (pthread_cond_timedwait(cv, m, &until) == ETIMEDOUT) { pthread_mutex_unlock(m); vc_check(1); pthread_mutex_lock(m); }
+}
+void rt_clock_wait_end(ClockWait *w) {
+  if (!w->armed) return;
+  pthread_mutex_lock(&vc_lock); vc_unlink(w); pthread_mutex_unlock(&vc_lock);
+}
+void rt_clock_release(const void *key) {
+  if (!__atomic_load_n(&vc_armed, __ATOMIC_ACQUIRE)) return;
+  pthread_mutex_lock(&vc_lock);
+  for (ClockWait *w = vc_waiters; w; w = w->next) if (w->key == key && !w->released) vc_uncount(w);
+  pthread_mutex_unlock(&vc_lock);
+}
+void rt_clock_host_pending(int d) {
+  if (!rt_clock_virtual()) return;
+  pthread_mutex_lock(&vc_lock); vc_pending += d; vc_epoch++; pthread_mutex_unlock(&vc_lock);
+  if (d < 0) vc_check(0);
+}
+// A thread that asks the host in a loop whether its work is done (a query's GetData, Sleep(0) between) is not idle
+// while the answer is no: the answer changes the state the spinning threads must have seen twice (rt_clock_spun)
+void rt_clock_host_busy(void) {
+  if (!rt_clock_virtual()) return;
+  pthread_mutex_lock(&vc_lock); vc_epoch++; pthread_mutex_unlock(&vc_lock);
+}
+// Sleep on a virtual clock
+void rt_clock_sleep(u64 us) {
+  if (!us) { if (!rt_clock_other_thread()) rt_clock_advance(0); rt_clock_spun(); return; }
+  if (!rt_clock_other_thread()) { rt_clock_advance(us); return; }
+  u64 wake = rt_clock_virtual_us() + us; ClockWait w = {0};
+  pthread_mutex_lock(&sleep_lock);
+  while (rt_clock_virtual_us() < wake) rt_clock_wait(&w, &sleep_lock, &sleep_cond, &sleep_cond, wake);
+  rt_clock_wait_end(&w);
+  pthread_mutex_unlock(&sleep_lock);
+}
+// the app's first thread is the frame thread until a thread presents: a thread that sleeps in a loop while the app
+// starts (Tracy's) does not move the clock
+static void vc_first_thread(void) { if (rt_clock_virtual()) { vc_frame = pthread_self(); __atomic_store_n(&vc_has_frame, 1, __ATOMIC_RELEASE); } }
+static void vc_thread_start(void) { if (rt_clock_virtual()) { pthread_mutex_lock(&vc_lock); vc_live++; vc_epoch++; pthread_mutex_unlock(&vc_lock); } }
+// a thread ended (or never started): if it was the frame thread, the clock goes back to the first rule
+static void vc_thread_end(int self) {
+  if (!rt_clock_virtual()) return;
+  pthread_mutex_lock(&vc_lock);
+  if (self) { vc_unlink(&vc_spin); if (vc_has_frame && pthread_equal(pthread_self(), vc_frame)) __atomic_store_n(&vc_has_frame, 0, __ATOMIC_RELEASE); }
+  vc_live--; vc_epoch++;
+  pthread_mutex_unlock(&vc_lock);
+  vc_check(0);
+}
+
 // ---- handles and waits ----
 pthread_mutex_t rt_wait_lock = PTHREAD_MUTEX_INITIALIZER;
 pthread_cond_t rt_wait_cond = PTHREAD_COND_INITIALIZER;
@@ -262,7 +455,7 @@ void rt_handle_close(u64 h) {
   if (i < 65536 && handles[i]) { Object *o = handles[i]; handles[i] = 0; if (--o->refs == 0 && o->type != OBJ_THREAD) { if (o->type == OBJ_FILE) { extern void rt_file_closed(Object *); rt_file_closed(o); } if (o->type == OBJ_MAPPING) rt_mapping_free(o); else free(o); } }
   pthread_mutex_unlock(&rt_wait_lock);
 }
-void rt_signal(void) { pthread_cond_broadcast(&rt_wait_cond); }
+void rt_signal(void) { rt_clock_release(&rt_wait_cond); pthread_cond_broadcast(&rt_wait_cond); }
 
 static int ready(Object *o, Thread *me) {
   switch (o->type) {
@@ -277,7 +470,20 @@ static void take(Object *o, Thread *me) {
   else if (o->type == OBJ_SEMAPHORE) o->count--;
   else if (o->type == OBJ_MUTEX) { o->owner = me; o->recursion++; }
 }
+// the objects a wait is satisfied by, taken: the first one's index (0 for all of them), or -1
+static int take_ready(Object *const *os, u32 n, int all, Thread *me) {
+  if (all) {
+    for (u32 i = 0; i < n; i++) if (!ready(os[i], me)) return -1;
+    for (u32 i = 0; i < n; i++) take(os[i], me);
+    return 0;
+  }
+  for (u32 i = 0; i < n; i++) if (ready(os[i], me)) { take(os[i], me); return (int)i; }
+  return -1;
+}
 // WAIT_OBJECT_0 + i, WAIT_TIMEOUT (0x102) or WAIT_FAILED
+// A virtual clock: the wait counts as one (rt_clock_wait). After the first frame a time-out is the clock's: the
+// wait ends when the clock gets there, on any thread. Before it, the host's, as on the host's clock.
+__attribute__((weak)) u64 rt_wait_device(Object *const *os, u32 n);   // wasapi.c, in the bases that have it
 u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
   Thread *me = THREAD(c);
   Object *os[64];
@@ -287,23 +493,40 @@ u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
     os[i] = h == PSEUDO_THREAD ? me->handle : rt_handle_get(h);
     if (!os[i]) { SET_LAST_ERROR(6); return 0xFFFFFFFF; }
   }
-  struct timespec until; int timed = ms != 0xFFFFFFFF;
-  if (timed) { clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += ms / 1000; until.tv_nsec += (long)(ms % 1000) * 1000000; if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; } }
+  struct timespec until; int timed = ms != 0xFFFFFFFF, virt = rt_clock_virtual();
+  u64 wake = CLOCK_NEVER; int clock_timed = timed && ms && rt_clock_threads();
+  if (clock_timed) wake = rt_clock_virtual_us() + 1000ull * ms;
+  else if (timed) { clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += ms / 1000; until.tv_nsec += (long)(ms % 1000) * 1000000; if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; } }
+  ClockWait cw = {0};
   pthread_mutex_lock(&rt_wait_lock);
   for (;;) {
-    if (all) {
-      u32 ok = 1; for (u32 i = 0; i < n; i++) ok &= ready(os[i], me);
-      if (ok) { for (u32 i = 0; i < n; i++) take(os[i], me); pthread_mutex_unlock(&rt_wait_lock); return 0; }
-    } else {
-      for (u32 i = 0; i < n; i++) if (ready(os[i], me)) { take(os[i], me); pthread_mutex_unlock(&rt_wait_lock); return i; }
+    int got = take_ready(os, n, all, me);
+    if (got >= 0) { rt_clock_wait_end(&cw); pthread_mutex_unlock(&rt_wait_lock); return (u32)got; }
+    // a virtual clock: a wait on a sound device's event lasts until the device's next period (wasapi.c). Before the
+    // first frame, and on the frame thread, that time passes at once, as a Sleep's does; on another thread the
+    // wait ends when the clock gets there
+    u64 due = wake;
+    if (ms && rt_wait_device && virt) {
+      pthread_mutex_unlock(&rt_wait_lock); u64 us = rt_wait_device(os, n), now = rt_clock_virtual_us();
+      if (us && !rt_clock_other_thread()) { rt_clock_advance(us); pthread_mutex_lock(&rt_wait_lock); continue; }
+      pthread_mutex_lock(&rt_wait_lock);
+      if (us && now + us < due) due = now + us;
+      // a signal while the lock was let go
+      if ((got = take_ready(os, n, all, me)) >= 0) { rt_clock_wait_end(&cw); pthread_mutex_unlock(&rt_wait_lock); return (u32)got; }
     }
-    if (timed) {
+    if (clock_timed && rt_clock_virtual_us() >= wake) {
+      int any = 0; for (u32 i = 0; i < n && !any; i++) any = ready(os[i], me);
+      if (!any || all) { rt_clock_wait_end(&cw); pthread_mutex_unlock(&rt_wait_lock); return 0x102; }
+      continue;
+    }
+    if (timed && !clock_timed) {
       if (ms == 0 || pthread_cond_timedwait(&rt_wait_cond, &rt_wait_lock, &until) == ETIMEDOUT) {
         // a last look after the timeout
         int any = 0; for (u32 i = 0; i < n && !any; i++) any = ready(os[i], me);
         if (!any || all) { pthread_mutex_unlock(&rt_wait_lock); return 0x102; }
       }
-    } else pthread_cond_wait(&rt_wait_cond, &rt_wait_lock);
+    } else if (virt) rt_clock_wait(&cw, &rt_wait_lock, &rt_wait_cond, &rt_wait_cond, due);
+    else pthread_cond_wait(&rt_wait_cond, &rt_wait_lock);
   }
 }
 
@@ -358,7 +581,17 @@ Thread *rt_thread_new(u64 stack_size) {
 }
 
 // TLS callbacks and DllMain of every module (DLLs first, the exe last; in reverse on detach)
+// An on-demand module (MODULE_ON_DEMAND) is attached by LoadLibrary, not at start, and detached when FreeLibrary
+// takes its last reference; loaded again, its sections are read again from its file, as Windows maps a DLL afresh.
+// As Windows' loader counts them, each on-demand module that imports another holds one reference to it: loading
+// the importer takes it, and the importer's detach gives it back, so a DLL only plugins import goes with the last of
+// them (its static objects destroyed: ezEngine's subsystems of ezUtilities, which otherwise started again while the
+// engine shut down and waited for ever for a resource).
+static unsigned module_refs[256];
+static unsigned char module_was_loaded[256];
+int rt_module_loaded(const ModuleDef *m) { unsigned k = (unsigned)(m - rt_modules); return !(m->flags & MODULE_ON_DEMAND) || (k < 256 && module_refs[k]); }
 static void attach_module(Thread *t, const ModuleDef *m, int reason) {
+  if (!rt_module_loaded(m)) return;
   if (m->tls_dir) for (u64 cbs = MP(m->tls_dir + 3 * PTR_SIZE); cbs && MP(cbs); cbs += PTR_SIZE) rt_guest_call(&t->cpu, MP(cbs), m->base, (u64)reason, 0, 0);
   if (m->is_dll && m->entry && m->entry != m->base) rt_guest_call(&t->cpu, m->entry, m->base, (u64)reason, 0, 0);
 }
@@ -397,6 +630,7 @@ static void *thread_main(void *p) {
   t->handle->signaled = 1;
   rt_signal();
   pthread_mutex_unlock(&rt_wait_lock);
+  vc_thread_end(1);
   return 0;
 }
 
@@ -410,8 +644,8 @@ u64 rt_create_thread(Cpu *c, u64 stack, u64 start, u64 param, int suspended, u32
   if (tid) *tid = t->id;
   u64 h = rt_handle_new(t->handle);
   pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 1 << 20);
-  pthread_t pt;
-  if (pthread_create(&pt, &a, thread_main, s)) { rt_handle_close(h); return 0; }
+  pthread_t pt; vc_thread_start();
+  if (pthread_create(&pt, &a, thread_main, s)) { vc_thread_end(0); rt_handle_close(h); return 0; }
   pthread_detach(pt);
   return h;
 }
@@ -420,8 +654,8 @@ u64 rt_spawn_native(void (*fn)(Cpu *, void *), void *arg) {
   t->native = fn; t->native_arg = arg;
   Start *s = calloc(1, sizeof *s); s->t = t;
   pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 1 << 20);
-  pthread_t pt;
-  if (pthread_create(&pt, &a, thread_main, s)) return 0;
+  pthread_t pt; vc_thread_start();
+  if (pthread_create(&pt, &a, thread_main, s)) { vc_thread_end(0); return 0; }
   pthread_detach(pt);
   return t->id;
 }
@@ -490,21 +724,60 @@ static void map_headers(const ModuleDef *m) {
   if (pe > n - 0x80 || M32(m->base + pe) != 0x4550) return;
   if (M16(m->base + pe + 24) == 0x10B) M32(m->base + pe + 24 + 28) = (u32)m->base; else M64(m->base + pe + 24 + 24) = m->base;   // ImageBase
 }
-static void load_modules(void) {
-  for (unsigned k = 0; k < rt_module_count; k++) {
-    const ModuleDef *m = &rt_modules[k];
-    map_headers(m);
-    for (unsigned i = 0; i < m->section_count; i++) {
-      u64 va = m->sections[i].va, n = m->sections[i].len;
-      if (n && host_read_file(m->name, (u32)strlen(m->name), m->sections[i].off, n, va) != n) rt_fatal("cannot read section %u of %s", i, m->name);
-    }
-    for (unsigned i = 0; i < m->reloc_count; i++) MP(m->relocs[i]) += m->base - m->file_base;
-#if GUEST_BITS == 32
-    set_security_cookie(m);
-#endif
-    if (m->tls_dir) M32(MP(m->tls_dir + 2 * PTR_SIZE)) = k; // the module's TLS index
+static void map_module(unsigned k) {
+  const ModuleDef *m = &rt_modules[k];
+  map_headers(m);
+  for (unsigned i = 0; i < m->section_count; i++) {
+    u64 va = m->sections[i].va, n = m->sections[i].len;
+    if (n && host_read_file(m->name, (u32)strlen(m->name), m->sections[i].off, n, va) != n) rt_fatal("cannot read section %u of %s", i, m->name);
+    if (m->sections[i].vsize > n) memset((void *)GP(va + n), 0, m->sections[i].vsize - n);   // the zero fill (again, on a reload)
   }
+  for (unsigned i = 0; i < m->reloc_count; i++) MP(m->relocs[i]) += m->base - m->file_base;
+#if GUEST_BITS == 32
+  set_security_cookie(m);
+#endif
+  if (m->tls_dir) M32(MP(m->tls_dir + 2 * PTR_SIZE)) = k; // the module's TLS index
+}
+// The on-demand modules m imports, each once (its import names are "dll!function", a DLL's many times)
+static unsigned module_deps(const ModuleDef *m, const ModuleDef **out) {
+  unsigned char seen[256] = {0}; unsigned n = 0;
+  for (unsigned i = m->first_import; i < m->first_import + m->import_count; i++) {
+    char dll[64]; const char *bang = strchr(import_names[i], '!');
+    size_t len = bang ? (size_t)(bang - import_names[i]) : 0; if (!len || len >= sizeof dll) continue;
+    memcpy(dll, import_names[i], len); dll[len] = 0;
+    const ModuleDef *d = rt_module_named(dll); unsigned j = d ? (unsigned)(d - rt_modules) : 256;
+    if (d && d != m && (d->flags & MODULE_ON_DEMAND) && j < 256 && !seen[j]) { seen[j] = 1; out[n++] = d; }
+  }
+  return n;
+}
+u64 rt_module_load(Cpu *c, const ModuleDef *m) {
+  unsigned k = (unsigned)(m - rt_modules);
+  if (!(m->flags & MODULE_ON_DEMAND) || k >= 256) return m->base;
+  if (module_refs[k]++) return m->base;
+  if (module_was_loaded[k]) map_module(k);   // loaded before and freed since: its data as the file has it
+  module_was_loaded[k] = 1;
+  // the on-demand DLLs it imports first, as Windows' loader does: one reference each
+  const ModuleDef *d[256]; unsigned nd = module_deps(m, d);
+  for (unsigned i = 0; i < nd; i++) rt_module_load(c, d[i]);
+  if (rt_trace) rt_log("load %s at 0x%llx", m->name, m->base);
+  attach_module(THREAD(c), m, 1);   // DLL_PROCESS_ATTACH
+  return m->base;
+}
+int rt_module_free(Cpu *c, const ModuleDef *m) {
+  unsigned k = (unsigned)(m - rt_modules);
+  if (!(m->flags & MODULE_ON_DEMAND) || k >= 256 || !module_refs[k]) return 1;
+  if (module_refs[k] > 1) { module_refs[k]--; return 1; }
+  attach_module(THREAD(c), m, 0); if (rt_trace) rt_log("free %s", m->name);   // DLL_PROCESS_DETACH
+  module_refs[k] = 0;
+  // then the references it held to the DLLs it imports
+  const ModuleDef *d[256]; unsigned nd = module_deps(m, d);
+  for (unsigned i = 0; i < nd; i++) rt_module_free(c, d[i]);
+  return 1;
+}
+static void load_modules(void) {
+  for (unsigned k = 0; k < rt_module_count; k++) map_module(k);
   unsigned missing = 0;
+  if (import_count > IMPORT_MAX) rt_fatal("the image has %u imports; the runtime has room for %u", import_count, IMPORT_MAX);
   for (unsigned i = 0; i < import_count; i++) {
     import_name_of[i] = import_names[i];
     if (import_targets[i]) { MP(import_slots[i]) = import_targets[i]; continue; } // a DLL we lifted
@@ -516,7 +789,7 @@ static void load_modules(void) {
     MP(import_slots[i]) = import_base + 8ull * i;
   }
   import_total = import_count;
-  { const char *e = getenv("SW_CALL_STATS"); if (e && *e == '1') call_counts = calloc(8192, 4); }
+  { const char *e = getenv("SW_CALL_STATS"); if (e && *e == '1') call_counts = calloc(IMPORT_MAX, 4); }
   if (missing && rt_trace) {
     rt_log("%u of %u imports are not implemented:", missing, import_count);
     for (unsigned i = 0; i < import_count; i++) if (!import_targets[i] && !import_fn[i] && !rt_data_import(import_names[i])) rt_log("  %s", import_names[i]);
@@ -526,9 +799,11 @@ static void load_modules(void) {
 extern void rt_crt_init(void);
 extern const char *rt_command_line;
 int main(int argc, char **argv) {
-  // the title's command line: the program name, then the arguments the host was given
+  // the app's command line: the program name, then the arguments the host was given
   { size_t n = 16; for (int i = 1; i < argc; i++) n += strlen(argv[i]) + 3;
-    char *cl = malloc(n + 300); snprintf(cl, 300, "\"C:\\title\\%s\"", rt_modules[0].name);
+    // (the program's path: where the image put it, SW_EXE, or the title's folder)
+    const char *exe = getenv("SW_EXE"); char *cl = malloc(n + 600);
+    if (exe && exe[0] && exe[1] == ':' && strlen(exe) < 500) snprintf(cl, 600, "\"%s\"", exe); else snprintf(cl, 300, "\"C:\\title\\%s\"", rt_modules[0].name);
     for (int i = 1; i < argc; i++) { strcat(cl, strchr(argv[i], ' ') ? " \"" : " "); strcat(cl, argv[i]); if (strchr(argv[i], ' ')) strcat(cl, "\""); }
     rt_command_line = cl; }
   const char *tr = getenv("SW_TRACE");
@@ -538,7 +813,7 @@ int main(int argc, char **argv) {
   for (unsigned k = 0; k < rt_module_count; k++) if (rt_modules[k].base + rt_modules[k].size > top) top = rt_modules[k].base + rt_modules[k].size;
   top = (top + 0xFFFF) & ~0xFFFFull;
   u64 have = (u64)__builtin_wasm_memory_size(0) * 65536;
-  // Two layouts (tools/build-title.sh picks). An image that must load low (32-bit titles: 0x400000, often with
+  // Two layouts (tools/build-app.sh picks). An image that must load low (32-bit apps: 0x400000, often with
   // no relocations) sits in a gap the link left for it, between the runtime's stack and its data; nothing of
   // the runtime reaches it. Otherwise the images are above the runtime and its heap has to jump over them.
   extern char __global_base, __stack_high;
@@ -558,6 +833,7 @@ int main(int argc, char **argv) {
   MP(rt_peb + PEB_IMAGE_BASE) = image_base;
   Thread *t = rt_main_thread = rt_thread_new(image_stack_reserve);
   current = t;
+  vc_first_thread();
   rt_thread_attach(t, 1); // DLL_PROCESS_ATTACH
   jmp_buf jb; t->exit_jmp = &jb;
   if (!setjmp(jb)) {

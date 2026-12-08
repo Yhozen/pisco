@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// DXGI's objects both 64-bit runtimes use. As a console title reaches it: the D3D12.X device's IDXGIDevice1 (QueryInterface on the device), its
+// DXGI's objects both 64-bit runtimes use. As a console app reaches it: the D3D12.X device's IDXGIDevice1 (QueryInterface on the device), its
 // adapter (GetDesc with the device's LUID) and no outputs (the page's canvas is the display). Media
-// Foundation's device manager (MFPlat), which console titles reset with the D3D12.X device, is here too. A Windows
+// Foundation's device manager (MFPlat), which console apps reset with the D3D12.X device, is here too. A Windows
 // desktop title's factory and swap chains are rt/windows-x64/dxgi_swapchain.c.
 #include "rt.h"
 #include "dxgi.h"
@@ -13,6 +13,7 @@
 #define DXGI_ERROR_NOT_FOUND 0x887A0002u
 
 int rt_d3d12_is_device_iid(u64 riid); // d3d12.c
+int (*rt_dxgi_device_iid_hook)(u64 riid); // the Windows x64 runtime's Direct3D 11 device (rt/windows-x64/d3d11.c), when there is one
 static int iid(u64 riid, u32 a, u16 b, u16 c2, u64 d) {
   u8 g[16]; memcpy(g, &a, 4); memcpy(g + 4, &b, 2); memcpy(g + 6, &c2, 2);
   for (int i = 0; i < 8; i++) g[8 + i] = (u8)(d >> (56 - 8 * i));
@@ -41,6 +42,7 @@ IMP(dxgi, Device_QueryInterface) {
   DxgiObj *o = self_of(c); u64 riid = ARG(1), ppv = ARG(2);
   if (!ppv) { RET(E_POINTER); return; }
   if (rt_d3d12_is_device_iid(riid)) { M64(ppv) = o->device; RET(S_OK); return; } // back to the D3D12 device itself
+  if (rt_dxgi_device_iid_hook && rt_dxgi_device_iid_hook(riid)) { M64(ppv) = o->device; RET(S_OK); return; } // or the D3D11 one
   if (iid(riid, 0x00000000, 0, 0, 0xC000000000000046ull) || iid(riid, 0xaec22fb8, 0x76f3, 0x4639, 0x9be028eb43a67a2eull) || iid(riid, 0x54ec77fa, 0x1377, 0x44e6, 0x8c3288fd5f44c84cull) || iid(riid, 0x77db970f, 0x6276, 0x48ba, 0xba28070143b4392cull)) { o->refs++; M64(ppv) = ARG(0); RET(S_OK); return; }
   M64(ppv) = 0; RET(E_NOINTERFACE);
 }

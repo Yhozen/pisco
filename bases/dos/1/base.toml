@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# base/dos:1, what a DOS app is built FROM (docs/images.md): one 32-bit protected-mode program in the Linear
+# Executable format behind its DOS extender's stub (DOS/4GW, CauseWay; Watcom C/C++), the parts of the core that
+# imitate no system (the lifted functions' table, the virtual CPU, memory, the clock), the GPU ring, the mixer, the
+# input state and the app's file system, and the DOS runtime (rt/dos/: the extender's DPMI, DOS, the BIOS, the
+# mouse driver, the VGA, the PIT, the PIC and the keyboard controller).
+name = "base/dos"
+version = 1
+platform = "dos"
+stability = "experimental"
+architecture = "386"
+os = "dos"
+
+[cpu]
+# a Pentium: what a 1990s DOS game expects (no MMX, no SSE: CPUID says the same)
+features = ["fpu", "tsc", "cx8"]
+
+[impl]
+sources = ["rt/builtins.c", "rt/core.c", "rt/clock.c", "rt/gpu_ring.c", "rt/mixer.c", "rt/input.c", "rt/vfs.c", "rt/dos/*.c"]
+opt = "-O2"

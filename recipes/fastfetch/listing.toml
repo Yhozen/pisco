@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "program"
+title = "fastfetch"
+maker = "the fastfetch project"
+blurb = "Says what computer it is on. Here, a Linux PC that is your browser."
+about = """
+A Linux command-line program that prints a summary of the machine it runs on: the system, the processor,
+the memory.
+
+It was compiled for Linux on x86-64. Here it asks its questions of the Linux that PISCO imitates, and prints what it
+is told.
+"""
+devices = []
+saves = "It saves nothing."

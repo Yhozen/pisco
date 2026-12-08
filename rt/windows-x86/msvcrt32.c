@@ -104,28 +104,8 @@ IMP(msvcrt, atol) { RET((s64)atoi(GSTR(ARG(0)))); }
 IMP(msvcrt, atof) { DRET(atof(GSTR(ARG(0)))); }
 IMP(msvcrt, isleadbyte) { RET(0); }   // code page 1252 has no lead bytes
 IMP(msvcrt, wctomb) { u16 w = (u16)ARG(1); if (!ARG(0)) { RET(0); return; } if (w > 255) { RET(-1); return; } M8(ARG(0)) = (u8)w; RET(1); }
-IMP(msvcrt, wcstombs) { // (dst, src, bytes): code page 1252's first 256 characters are Latin-1's
-  const wchar16 *s = GWSTR(ARG(1)); u64 n = ARG(2), k = 0;
-  for (; s[k]; k++) { if (s[k] > 255) { RET(-1); return; } if (ARG(0)) { if (k >= n) break; M8(ARG(0) + k) = (u8)s[k]; } }
-  if (ARG(0) && k < n) M8(ARG(0) + k) = 0;
-  RET(k);
-}
 int rt_vsscanf(Cpu *c, const char *in, const char *fmt, u64 va);
 IMP(msvcrt, sscanf) { RET((s64)rt_vsscanf(c, GSTR(ARG(0)), GSTR(ARG(1)), R[RSP] + 12)); }   // (buffer, format, ...): cdecl, the pointers after them
-
-// ---- sorting with the title's comparison (cdecl: it leaves the arguments) ----
-typedef struct { Cpu *c; u64 base, size, cmp; } Sort;
-static int compare(Sort *s, u64 i, u64 j) { return (s32)rt_guest_call(s->c, s->cmp, s->base + i * s->size, s->base + j * s->size, 0, 0); }
-static void swap_items(Sort *s, u64 i, u64 j) { u8 *a = (u8 *)GP(s->base + i * s->size), *b = (u8 *)GP(s->base + j * s->size); for (u64 k = 0; k < s->size; k++) { u8 t = a[k]; a[k] = b[k]; b[k] = t; } }
-static void heap_down(Sort *s, u64 root, u64 n) {
-  for (;;) { u64 l = 2 * root + 1, m = root; if (l < n && compare(s, l, m) > 0) m = l; if (l + 1 < n && compare(s, l + 1, m) > 0) m = l + 1; if (m == root) return; swap_items(s, root, m); root = m; }
-}
-IMP(msvcrt, qsort) { // (base, count, size, compare): a heap sort (no recursion; the order of equal items is not promised by qsort)
-  Sort s = {c, ARG(0), ARG(2), ARG(3)}; u64 n = ARG(1);
-  if (n < 2 || !s.size) return;
-  for (u64 i = n / 2; i-- > 0;) heap_down(&s, i, n);
-  for (u64 e = n - 1; e > 0; e--) { swap_items(&s, 0, e); heap_down(&s, 0, e); }
-}
 
 // ---- rand: the C runtime's linear congruential generator ----
 static u32 rand_state = 1;
@@ -133,7 +113,7 @@ IMP(msvcrt, srand) { rand_state = (u32)ARG(0); }
 IMP(msvcrt, rand) { rand_state = rand_state * 214013u + 2531011u; RET((rand_state >> 16) & 0x7FFF); }
 
 // ---- the date and time as text, and temporary names ----
-static struct tm now_tm(void) { time_t t = (time_t)(rt_uptime_us() / 1000000) + 1199145600; struct tm m; gmtime_r(&t, &m); return m; } // the title's clock from 2008-01-01
+static struct tm now_tm(void) { time_t t = (time_t)(rt_uptime_us() / 1000000) + 1199145600; struct tm m; gmtime_r(&t, &m); return m; } // the app's clock from 2008-01-01
 IMP(msvcrt, _strdate) { struct tm m = now_tm(); snprintf(GSTR(ARG(0)), 9, "%02d/%02d/%02d", m.tm_mon + 1, m.tm_mday, m.tm_year % 100); RET(ARG(0)); }
 IMP(msvcrt, _strtime) { struct tm m = now_tm(); snprintf(GSTR(ARG(0)), 9, "%02d:%02d:%02d", m.tm_hour, m.tm_min, m.tm_sec); RET(ARG(0)); }
 IMP(msvcrt, _tempnam) { // (folder, prefix): a malloc'd name in the temporary folder

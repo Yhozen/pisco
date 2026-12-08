@@ -17,7 +17,7 @@ this page holds names and counts only.
 | `licenses/`, `THIRD_PARTY_NOTICES.md` | D3D12 Memory Allocator 3.2.0, ufbx 0.23.0, DirectXMath: MIT, all three compiled into the exe. The notices say the MIT terms are the libraries' only, not the engine's or the game's |
 
 The zip does not carry Microsoft's C++ runtime (`msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`): the
-recipe takes them from the user's copy of the x64 redistributable (`[[source.add]]`, `--with REDIST=<folder>`).
+recipe takes them from the user's copy of the x64 redistributable (an `[[extract]] copy` step, `--input redist=<folder>`).
 The one used here is the redistributable 14.44.35211 (`vc_redist.x64.exe` from Microsoft), its three DLLs taken out
 of its `vcRuntimeMinimum` cabinet.
 
@@ -99,11 +99,11 @@ full `+relay` run (40 s, 552 MB of log) is kept filtered to the calls made from 
 |---|---|---|
 | `recipes/desire/sessions/start.json` | the boot logo (shot at 1.5 s), Enter, the maze before any other input, Esc | about 6 s; two runs: the logo and the maze drawn, different seeds (`f63e8205` / `55254cc0`, `76dcf081` / `5c498163`) and different maze files |
 | `recipes/desire/sessions/caught.json` | the maze, then nothing until the enemy touches the player: GAME OVER (shot at 125 s), Enter | one run: seeds `99470982` / `dd700ca1`; the enemy searched (`FIND`, walking and thinking in turn) for 680 frames, chased for 40, and caught the player; then the GAME OVER picture |
+| `recipes/desire/sessions/goal.json` | the maze of the Wine run with seeds `aee69d51` / `b9466b87` (its `"random"` gives our run the same seeds), walked to the goal: CLEAR, the ending picture, Enter. Its timing is in the session's `about` | does not reach the goal: at 2 to 6 frames a second a held key does not cover the same distance (a frame counts at most 0.1 s), so the ending is checked in our runtime only, on the virtual clock |
 
 The titles of the end pictures are a story scene's: after `GAME OVER | Enter: Quit / Esc: Quit` for one frame, the
 picture's own title, whose Japanese text Wine's log shows as code units `\008e\0086...` (the game widens UTF-8 with
-the ANSI code page). A walk to the goal (`goal`) needs a known maze, so it is written in D3 for a seed taken from
-these logs.
+the ANSI code page). A walk to the goal needs a known maze, so `goal` was written for a seed taken from these logs.
 
 Under lavapipe the game runs at 40 to 45 frames a second on the logo and 2 to 6 in the maze (the title says so).
 
@@ -122,29 +122,11 @@ From the filtered `+relay` log (40 s; the game's own calls into builtin DLLs, by
 about 1,140 each (one a frame), `SetWindowTextW` 795, `CoCreateInstance` 10 (one per image read), `D3DCompile` 7,
 `D3D12SerializeRootSignature` 3, `_Random_device` 2.
 
-## The image
-
-`pisco build recipes/desire --source DESI-Re-v0.1-Windows-x64.zip --with REDIST=<folder>` reads the zip itself
-(`extract = "zip"`, `root` the top folder), copies the three runtime DLLs beside the exe, and lifts the four images
-together: 5,334 functions (3,829 found from the exception tables), 43 jump tables, 260 AVX instructions made traps
-(the virtual CPU reports no AVX). 364 imports: 219 answered by the base, 81 between the lifted images, **64 not
-implemented**. In Node, strict, it stops at the first of them (`_dclass`).
-
-## What this means for D1 to D5
-
-- **D1**: the missing imports the run reaches (the CRT functions Microsoft's `msvcp140` and the game reach,
-  `rand_s`, ole32 and WIC, seven user32 functions), a window with a message queue, D3D12 Memory Allocator's `...1`
-  methods; and the shaders, which `D3DCompile` only finds if they were compiled before the run.
-- **D2**: FH4 is not on the path to playing; it is checked with an asset taken away.
-- **D3**: the seeds come from Wine's log, so our run draws the same maze; the titles at each checkpoint are compared
-  without their figures; the virtual clock and the keyboard for 64-bit titles.
-- **D4**: pixels against Wine on lavapipe: the logo and the maze before input are still screens.
-
 ## Play it
 
 ```sh
 target/release/pisco build recipes/desire --source ~/Downloads/DESI-Re-v0.1-Windows-x64.zip \
-    --with REDIST=<a folder with msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll (x64, 14.38 or later)>   # -> out/images/desire
+    --input redist=<a folder with msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll (x64, 14.38 or later)>   # -> out/images/desire
 node tools/serve.mjs 8000 web out/images/desire    # then http://127.0.0.1:8000/browser/index.html?image=/files/0/
 ```
 
@@ -159,80 +141,22 @@ browser's storage, as on a PC it stays in `Assets/Maps`.
 
 ## Progress
 
-- **D0** (census, recipe and oracle): `pisco build` takes a zip and added files; the oracle runs the game on
-  lavapipe, records the seeds and titles; this page.
-- **D1** (lift and start): in Node, strict, Desire runs from its logo into the maze, the enemy's chase, GAME OVER
-  and the end picture (its window title says each in turn). Its calls until its main loop's first `PeekMessageW`
-  are Wine's (77 steps, `recipes/desire/traces/start.txt`), and given the seeds a Wine run's `std::random_device`
-  returned (`SW_RANDOM`) it writes that run's maze byte for byte, for all three runs recorded
-  (`recipes/desire/traces/mazes.txt`). `tests/run.sh desireplay` checks both. What it took:
-  - **The CRT and kernel32**: `_dclass` / `_fdclass` / `_ldclass`, `rand_s` (never from the host: `SW_RANDOM`'s
-    values first, then a generator seeded by `SW_SEED`), the start-up functions Microsoft's `msvcp140` reaches,
-    `OutputDebugStringW`, `AreFileApisANSI`, `IsDebuggerPresent` and `UnhandledExceptionFilter` (now shared by both
-    desktop runtimes), `GetNativeSystemInfo`.
-  - **The window** (`rt/gdk/window.c`): classes keep their procedure, a window keeps the size it was made with
-    (`GetClientRect` answers 1280x720), a queue of posted messages (`PostQuitMessage` is the game's way out),
-    `DispatchMessageW` calls the procedure, `SetWindowTextW` logs each new title (`window title: ...`),
-    `GetForegroundWindow`, `IsIconic`, `GetCursorPos`. `GetAsyncKeyState` answers that nothing is held (the
-    keyboard comes in D3).
-  - **WIC** (`rt/windows-x64/wic.c`): ole32's `CoInitializeEx` / `CoCreateInstance` and the imaging factory, a
-    stream made from memory, a decoder from the stream, its frame, a converter to 32bppRGBA; PNG decoded by
-    stb_image.
-  - **D3D12 Memory Allocator**: `CreateCommittedResource1/2/3`, `CreateHeap1`, `CreatePlacedResource1/2`,
-    `GetResourceAllocationInfo1/2/3` over the existing methods; `CheckFeatureSupport`'s OPTIONS and ARCHITECTURE
-    fields at their offsets (heap tier 1, binding tier 3; UMA on the console only); the adapter answers
-    `IDXGIAdapter2` to `4`.
-  - **Shaders, compiled by `pisco build`** (`[shaders] frames = 30`): the image is run once with
-    `SW_HLSL_CAPTURE=1` (`D3DCompile` logs each source and answers with a placeholder) until its 30th frame
-    (`SW_EXIT_FRAMES`); `tools/hlsl-prep.mjs` compiles the seven sources with dxc and translates them; they become
-    the image's `shaders` layer. Two fixes on the way: `rt_log` cut lines at 1 KiB, so long sources reached dxc
-    cut short; and the mesh shader's `clip()` came out of dxil-spirv as SPIR-V's demote-to-helper, which naga
-    does not read: `dxil2spv` now makes it `OpKill` (naga's `discard`).
-  - **The lifter**: MSVC's two-level `switch` (a byte index table, then a table of image-relative offsets), whose
-    bound was taken from the wrong compare: 78 tables recovered in the four images instead of 43.
-  - **No FH4 yet**: nothing throws on the way. A shader that failed to compile did (the game throws on a failed
-    HRESULT), and the catch stopped at a frame with no landing: D2's case.
-- **D2** (FH4): under Wine, with `Assets/Textures/WallBrick.png` taken away, the game throws two C++ exceptions,
-  catches them, prints to the debugger and shows `Scene error (Visual Studio Output) | Esc: Quit`; ours now does
-  the same and runs on (`tests/run.sh desireplay` builds an image from a copy of the zip without that file).
-  - **The lifter reads FH4's FuncInfo4** (compressed numbers, image-relative tables): the unwind map's destructor
-    funclets, each catch's funclet and the continuations its handler map lists (from the function's start, or
-    image-relative), plus the `lea rax,[continuation]` each funclet returns, as for FH3. Most of Desire's functions
-    name not the import but a local `__GSHandlerCheck_EH4` (the security cookie's check, then
-    `__CxxFrameHandler4`): a handler that calls or jumps to the import within its first instructions counts.
-  - **`RtlUnwindEx` sets `ScopeIndex` to 0 for each frame**: the dispatcher context was reused across frames, so
-    the count `__C_specific_handler` leaves there reached FH4's handler, which aborts on a state it did not set.
-  - FH3 is unchanged (`fixtures/msvc/eh.exe` with the real DLLs: 6 of 6).
-- **D3** (played in Node): the sessions `start`, `caught` and `goal` run strict on the virtual clock, each ended by
-  the game itself (Esc, or Enter on a final picture); a second run of `goal` gives the same checkpoints and titles.
-  At each checkpoint of `start` and `caught` the window's title is Wine's, the Japanese title of the GAME OVER
-  picture included (`tools/oracle-wine/title-compare.py`: frame rate, memory figures and the enemy's
-  walking-or-thinking left out). Every Direct3D 12 method the game calls is one vkd3d saw it call (51 of them;
-  `tools/oracle-wine/d3d12-compare.py` on `VKD3D_DEBUG=trace`; Wine's DXGI also calls `GetDesc`, `GetDevice` and a
-  fence's `Signal` itself). What it took:
-  - **One input state for both desktop runtimes**: `rt/windows-x86/input.c` is now `rt/input.c`, with a table of
-    virtual keys; user32's `GetAsyncKeyState` / `GetKeyState` read it, the page's events reach it as they reach
-    DirectInput, and DXGI's `Present` plays the session. A `shot` step is each runtime's own (`rt_session_shot`):
-    Direct3D 9's statistics and frame, or DXGI's, with the methods called since the last checkpoint
-    (`SW_CALL_STATS=1`: every import's calls counted).
-  - **The virtual clock for 64-bit titles**: with `SW_CLOCK`, `QueryPerformanceCounter`, `GetTickCount`, the file
-    time and `Sleep` are the title's clock, and `Present` moves it a frame instead of waiting for the wall.
-  - **`goal`** walks the maze of the Wine run with seeds `aee69d51` / `b9466b87` (the session's `"random"` gives our
-    run the same seeds): W held 0.8 s a cell (2.5 units a second, cells of 2 units), the arrows 1 s a quarter turn.
-    It is written for our virtual clock: under Wine on lavapipe the game runs at 2 to 6 frames a second, its
-    time slows (a frame counts at most 0.1 s), and a held key does not mean the same distance, so Wine's run does
-    not reach the goal and the ending is not compared with it.
-- **D4** (pixels in Chrome): `tests/run.sh desire` plays the three sessions in headless Chrome (WebGPU on
-  SwiftShader, 10 to 17 frames a second), strict, on the virtual clock: no WebGPU error, no shader without a
-  translation, a PNG at each checkpoint. Against Wine's screenshots (mean difference per channel, of 255): the
-  logo 0.01, the maze before input 0.27 / 0.24 / 0.14 (0.22 % of the pixels over 16), the GAME OVER picture 0.01;
-  the threshold is Tag's, 3. Nothing in the WebGPU back end had to change: the 320x180 target, the CRT pass with
-  its two static samplers, root constants, the 128-bone skinning with `uint4` indices, `DiscardResource` all went
-  through as SimplePBR's work left them. Not judged: `start`'s maze (Wine's shot, 2.6 s after Enter, is still the
-  fade from black) and `goal`'s shots (Wine does not reach the goal); ours ends on the "To be continued?" picture.
-- **D5** (playable): played by hand in Chrome on an M1 MacBook Pro: the logo, the maze, GAME OVER all draw. The
-  first try ran at 18–21 frames a second; a Chrome trace put 25 s of the page's 45 in `queue.writeBuffer` (each
-  draw's root CBV uploaded 64 KiB of the constant ring: 48 MB a frame). The back end now merges a buffer's ranges
-  before upload and reuses bind groups within a segment: about 38 frames a second walking the maze (p50 20 ms).
-  The title is not the limit; where the time goes now is in [hosts.md](hosts.md#the-second-case-desire-in-chrome).
-  Still open: draws skipped as "a binding is missing" (193 in `start`, 253 later); the scene looks complete.
+D0 to D5 are done. What each one took, and what was learned on the way, is [folded](folded.md#desire-d0-d5).
+
+- **D0**: census, recipe and oracle (this page).
+- **D1, D2** (`tests/run.sh desireplay`, which needs the user's zip and runtime DLLs): in Node, strict, the game runs
+  from the logo to the maze, GAME OVER and the end picture. Its calls until the main loop's first `PeekMessageW` are
+  Wine's (77 steps, `recipes/desire/traces/start.txt`). Given a Wine run's seeds (`SW_RANDOM`), it writes that run's
+  maze byte for byte (`recipes/desire/traces/mazes.txt`). With `Assets/Textures/WallBrick.png` taken away, it throws
+  through MSVC's FH4, catches, and shows `Scene error (Visual Studio Output) | Esc: Quit`, as under Wine.
+- **D3**: `start`, `caught` and `goal` run strict on the virtual clock, and a second `goal` run gives the same
+  checkpoints and titles. At each checkpoint of `start` and `caught` the title is Wine's
+  (`tools/oracle-wine/title-compare.py`). vkd3d saw every Direct3D 12 method the game calls (51;
+  `tools/oracle-wine/d3d12-compare.py`). `goal` (`recipes/desire/sessions/goal.json`) is checked in our runtime only:
+  under Wine on lavapipe the game runs at 2 to 6 frames a second, so a held key does not cover the same distance.
+- **D4** (`tests/run.sh desire`, headless Chrome on SwiftShader): mean difference from Wine's screenshots per
+  channel, out of 255: logo 0.01, maze before input 0.27 / 0.24 / 0.14, GAME OVER 0.01. The threshold is 3. Not
+  judged: `start`'s maze (Wine's shot is still the fade from black) and `goal`'s shots.
+- **D5**: played by hand in Chrome on an M1 MacBook Pro, about 38 frames a second walking the maze (p50 20 ms).
+  Where the time goes: [hosts.md](hosts.md#the-second-case-desire-in-chrome).
+- Still open: draws skipped as "a binding is missing" (193 in `start`, 253 later). The scene looks complete.

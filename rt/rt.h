@@ -8,22 +8,28 @@
 #include <stdlib.h>
 #include <string.h>
 #include "cpu.h"
+// (wasi-libc declares these only for _GNU_SOURCE; undeclared, a call returns an int, which a wasm64 build's linker
+// finds does not match libc's and turns into a trap)
+char *strcasestr(const char *haystack, const char *needle);
+size_t malloc_usable_size(void *p);
 
 #define HOST(name) __attribute__((import_module("host"), import_name(name)))
 HOST("fault") __attribute__((noreturn)) void host_fault(u32 kind, u64 addr);
 HOST("now_us") double host_now_us(void);
-// The title's clock, in microseconds since 1970: the host's, or with SW_CLOCK=<microseconds a frame> a virtual one
+// The app's clock, in microseconds since 1970: the host's, or with SW_CLOCK=<microseconds a frame> a virtual one
 // that starts at a fixed date and moves by that step when a frame is presented and by the time asked for on Sleep
-// (clock.c). The Win32 time functions of a 32-bit title read it; rt_uptime_us is the same clock since "boot".
+// (clock.c; whose Sleep, with threads: process.c). The Win32 time functions of a 32-bit app read it; rt_uptime_us is the same clock since "boot".
 u64 rt_now_us(void);
 u64 rt_uptime_us(void);
 int rt_clock_virtual(void);
 void rt_clock_advance(u64 us);       // nothing unless the clock is virtual
 void rt_clock_advance_frame(void);   // a frame was presented
-void rt_clock_polled(void);          // the title read the clock: a virtual one moves on after many reads in a row
-HOST("read_file") u32 host_read_file(const char *name, u32 name_len, u64 offset, u64 len, u64 dst); // from the title's folder
+void rt_clock_polled(void);          // the app read the clock: a virtual one moves on after many reads in a row
+void rt_clock_advance_to(u64 us);    // a virtual clock to `us` since it started, unless it is past it
+u64 rt_clock_virtual_us(void);       // the virtual clock since it started
+HOST("read_file") u32 host_read_file(const char *name, u32 name_len, u64 offset, u64 len, u64 dst); // from the app's folder
 HOST("log") void host_log(const char *text, u32 len);
-HOST("gpu_open") void host_gpu_open(u32 ring);            // the GPU back end starts reading this ring (rt/d3d12_cmd.h)
+HOST("gpu_open") void host_gpu_open(uptr ring);            // the GPU back end starts reading this ring (rt/d3d12_cmd.h)
 
 // ---- the lifted image ----
 extern const unsigned fn_count; extern const u64 fn_addrs[]; extern void (*const fn_ptrs[])(Cpu *);
@@ -31,14 +37,17 @@ extern const unsigned fn_count; extern const u64 fn_addrs[]; extern void (*const
 extern const ModuleDef rt_modules[]; extern const unsigned rt_module_count;
 extern const u64 import_base, import_slots[], import_targets[]; extern const unsigned import_count;
 extern const char *const import_names[];
-#define image_base (rt_modules[0].base)                    // the title's exe
+#define image_base (rt_modules[0].base)                    // the app's exe
 #define image_stack_reserve (rt_modules[0].stack_reserve)
 const ModuleDef *rt_module_of(u64 addr);                   // the lifted image holding addr, or 0
 const ModuleDef *rt_module_named(const char *name);       // by file name, case-insensitive, with or without ".dll"
 u64 rt_module_export(const ModuleDef *m, const char *name); // from its export directory in guest memory
+int rt_module_loaded(const ModuleDef *m);                  // an on-demand DLL counts once LoadLibrary has loaded it
+u64 rt_module_load(Cpu *c, const ModuleDef *m);           // LoadLibrary of a lifted image: its base (an on-demand DLL: attached)
+int rt_module_free(Cpu *c, const ModuleDef *m);           // FreeLibrary: an on-demand DLL's last reference detaches it
 
 // ---- guest calls ----
-// The runtime is built for one guest width (GUEST_BITS, from the title: cpu.h defaults it to 64).
+// The runtime is built for one guest width (GUEST_BITS, from the app: cpu.h defaults it to 64).
 #if GUEST_BITS == 32
 // Arguments of a 32-bit call (stdcall or cdecl), as an import sees them: all on the stack, above the return
 // address ESP points at. The import returns normally; rt_call then removes the return address and, for a
@@ -80,6 +89,10 @@ typedef u16 wchar16;
 // Calls a guest function with up to four integer arguments and returns RAX (EAX for a 32-bit guest, where the
 // arguments go on the stack and it does not matter whether the callee removes them).
 u64 rt_guest_call(Cpu *c, u64 fn, u64 a0, u64 a1, u64 a2, u64 a3);
+// The same many times (a sort's comparison): the lifted function found once by rt_lifted_at (0 for an import)
+void (*rt_lifted_at(u64 fn))(Cpu *);
+u64 rt_guest_call_at(Cpu *c, u64 fn, void (*at)(Cpu *), u64 a0, u64 a1, u64 a2, u64 a3);
+int rt_fn_index(u64 t);   // core.c: the index of the lifted function at t in fn_addrs, or -1
 
 // ---- logging ----
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -91,6 +104,7 @@ void rt_exit_process(u32 code);       // core.c: the hook, then the host ends th
 // ---- memory ----
 u64 rt_valloc(u64 size, u64 align); // zeroed guest memory, never freed (VirtualAlloc, stacks, TEBs)
 void rt_vfree(u64 addr);
+void rt_zero_pages(u64 at, u64 size); // whole pages, writing only those that are not zero (rt/core.c)
 // the console's GPU-visible region (gdk.c): zeroed blocks whose addresses carry a tag above 4 GiB (window 0..3)
 u64 rt_gfx_alloc(u64 size, u64 align, u32 window);
 int rt_gfx_free(u64 addr);   // 1 when addr starts a block (or an address-space-only reservation)
@@ -155,7 +169,7 @@ typedef struct Object {
   s64 count, max;          // semaphores
   Thread *owner; int recursion; // mutexes
   int fd;                  // files: a host descriptor (standard handles), or
-  struct VFile *vf;        // a file of the title's file system (vfs.c)
+  struct VFile *vf;        // a file of the app's file system (vfs.c)
   int delete_on_close;
   u64 size, view;          // mappings
   char name[64];
@@ -178,6 +192,28 @@ extern pthread_mutex_t rt_wait_lock;
 extern pthread_cond_t rt_wait_cond;
 void rt_signal(void); // after a change that can satisfy a wait, with rt_wait_lock held
 u32 rt_wait(Cpu *c, u32 n, const u64 *handles, int all, u32 ms);
+// Threads on a virtual clock (process.c; docs/spec/sessions.md, Time). A thread that blocks says so, so that the
+// clock can move to the next sleeper's time when every thread waits. Only with a virtual clock.
+typedef struct ClockWait {
+  struct ClockWait *next;
+  u64 wake;                                    // the virtual time it wakes at (since the clock started), or ~0
+  pthread_mutex_t *m; pthread_cond_t *cv;      // what wakes it: locked and broadcast when the clock reaches `wake`
+  const void *key;                             // what it waits for (rt_clock_release)
+  pthread_t self; int armed, released, spin;
+  u64 seen; int twice;                         // a thread that spins: the state of the waits at its last Sleep(0), seen twice (process.c)
+} ClockWait;
+#define CLOCK_NEVER (~0ull)
+int rt_clock_threads(void);          // a virtual clock and a frame thread: the rule for threads holds
+int rt_clock_other_thread(void);     // ... and this thread is not the frame thread
+void rt_clock_sleep(u64 us);         // Sleep on a virtual clock
+void rt_clock_spun(void);            // Sleep(0) or SwitchToThread on a virtual clock
+// with *m held (the lock of a condition variable cv that `key`'s wakes broadcast): counted as waiting, block once
+// (until a wake, the clock reaching `wake`, or a slice of the host's time); the caller looks again and loops
+void rt_clock_wait(ClockWait *w, pthread_mutex_t *m, pthread_cond_t *cv, const void *key, u64 wake);
+void rt_clock_wait_end(ClockWait *w);    // the wait is over
+void rt_clock_release(const void *key);  // a wake for the threads waiting on `key` (before its broadcast)
+void rt_clock_host_pending(int d);       // work the host will finish (a GPU fence an event waits for): +1, then -1
+void rt_clock_host_busy(void);           // an answer that says the host is still at work: a thread that asks in a loop is not idle
 
 // ---- imports ----
 typedef void (*ImportFn)(Cpu *c);
@@ -193,8 +229,8 @@ u64 rt_dynamic_import(const char *dll, const char *name); // GetProcAddress
 const char *rt_import_name(u64 addr);
 u64 rt_stub_import(const char *full);                     // a named address that only logs (unknown vtable slots)
 
-// ---- the title's recipe (recipe.gen.c, from tools/recipe-gen.py) ----
-// The virtual CPU's features, one bit each. Without a recipe a title gets all of them.
+// ---- the app's recipe (recipe.gen.c, from tools/recipe-gen.py) ----
+// The virtual CPU's features, one bit each. Without a recipe an app gets all of them.
 enum { CPU_FPU = 1, CPU_TSC = 2, CPU_CX8 = 4, CPU_CMOV = 8, CPU_MMX = 0x10, CPU_FXSR = 0x20, CPU_SSE = 0x40, CPU_SSE2 = 0x80, CPU_SSE3 = 0x100,
        CPU_SSSE3 = 0x200, CPU_SSE41 = 0x400, CPU_SSE42 = 0x800, CPU_POPCNT = 0x1000, CPU_CX16 = 0x2000, CPU_PCLMUL = 0x4000 };
 extern const unsigned rt_cpu_features;

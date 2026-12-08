@@ -1,12 +1,16 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 [package]
 name = "pisco"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2021"
 license = "GPL-2.0-or-later"
-description = "Builds, runs and inspects PISCO title images (docs/images.md)"
+description = "Builds, runs and inspects PISCO app images (docs/images.md)"
 [dependencies]
 sha2 = "0.10"
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 serde_json = "1"
 miniz_oxide = "0.9"
+libc = "0.2"
+# the extractors a recipe's steps need, read inside pisco (no outside tool on any machine): Inno Setup, cabinets
+inno = { version = "0.7", features = ["extract"] }
+cab = "0.6"

@@ -6,13 +6,14 @@
 //
 // Two flavours of the same objects: a device from D3D12CreateDevice has the PC vtables (d3d12.h order,
 // rt/gdk/d3d12_layout.gen.h); one from D3D12XboxCreateDevice has the console's, whose differences follow
-// XCL's findings on retail titles (github.com/ivall/xcl, GPL-2.0): the command list's methods from
+// XCL's findings on retail apps (github.com/ivall/xcl, GPL-2.0): the command list's methods from
 // SetDescriptorHeaps on sit 4 slots later, the device's extensions start at #44 (frame clock #78-#80),
 // the queue's PresentX is #30, and descriptor heaps return their start handles in RAX.
 #include <time.h>
 #include "rt.h"
 #include "d3d12_cmd.h"
 #include "d3d12_layout.gen.h"
+#include "input.h"
 
 #include "d3d12.h"
 static const char *const cls_name[C_COUNT] = {"Device", "CommandQueue", "CommandAllocator", "CommandList", "Fence", "Resource", "DescriptorHeap", "RootSignature", "PipelineState", "Heap", "QueryHeap", "CommandSignature"};
@@ -43,12 +44,13 @@ static void *waiter_main(void *arg) {
   (void)arg;
   for (;;) {
     u32 e = __atomic_load_n(&ring[GPU_H_EPOCH], __ATOMIC_ACQUIRE);
-    pthread_mutex_lock(&waiter_lock);
+    pthread_mutex_lock(&waiter_lock); int fired = 0;
     for (Waiter **pw = &waiters; *pw;) {
       Waiter *w = *pw;
-      if (fence_value(w->f) >= w->value) { *pw = w->next; set_event(w->event); free(w); } else pw = &w->next;
+      if (fence_value(w->f) >= w->value) { *pw = w->next; set_event(w->event); free(w); fired++; } else pw = &w->next;
     }
     pthread_mutex_unlock(&waiter_lock);
+    if (fired) rt_clock_host_pending(-fired);
     __builtin_wasm_memory_atomic_wait32((int *)&ring[GPU_H_EPOCH], (int)e, 100000000);
   }
   return 0;
@@ -399,13 +401,15 @@ IMP(d3d12, Device_GetResourceAllocationInfo) { // hidden return pointer (PC), th
   for (u64 i = 0; i < n; i++) size += d3d12_alloc_info((u8 *)GP(descs + 56 * i));
   M64(ret) = size; M64(ret + 8) = 65536; RET(ret);
 }
-static u64 va_next = 0x200000000ull; // GPU addresses of PC buffers without guest backing: above every guest address
+// GPU addresses of PC buffers without guest backing: above every guest address (wasm32's 4 GiB and the console's tagged
+// ones below 32 GiB; wasm64's up to 16 GiB, the JS API's cap, so there from 1 TiB: web/gpu/backend.js isGuest)
+static u64 va_next = sizeof(uptr) == 8 ? 1ull << 40 : 0x200000000ull;
 // heap: D3D12_HEAP_TYPE (4 custom: cpu_page says whether the CPU sees it); at: where its memory is (a placed
-// resource: title memory or a heap's), else 0.
+// resource: app memory or a heap's), else 0.
 // PC device: upload / readback buffers have guest backing, the others live on the GPU only.
 // Console device (UMA): every buffer is guest memory in the GPU-visible region, its GPU address its CPU one;
 // upload and readback buffers up to 64 MiB go to the coherent window 3 (XCL's rule), the rest to window 0.
-// A texture placed at title memory (CreatePlacedResourceX) has its texels there.
+// A texture placed at app memory (CreatePlacedResourceX) has its texels there.
 u32 d3d12_create_resource(Obj *dev, u32 heap, u32 cpu_page, u64 desc, u64 at, u64 riid, u64 ppv) {
   Resource *r = obj_new(C_RESOURCE, sizeof(Resource), dev->console);
   memcpy(r->desc, (void *)GP(desc), 56);
@@ -416,19 +420,19 @@ u32 d3d12_create_resource(Obj *dev, u32 heap, u32 cpu_page, u64 desc, u64 at, u6
   if (!r->depth) r->depth = 1;
   u32 cpu = r->heap == 2 || r->heap == 3 || (r->heap == 4 && cpu_page >= 2);
   if (dev->console) {
-    if (at) { r->va = at; r->backing = (u32)at; }
+    if (at) { r->va = at; r->backing = (uptr)at; }  // (uptr: GP's reading, the low 32 bits in wasm32)
     else if (r->dim == 1) {
       r->va = rt_gfx_alloc(r->width, 65536, (r->heap == 2 || r->heap == 3) && r->width <= (64ull << 20) ? 3 : 0);
       if (!r->va) return E_OUTOFMEMORY;
-      r->backing = (u32)r->va;
+      r->backing = (uptr)r->va;
     }
   } else if (r->dim == 1) {
     if (cpu) { r->backing = (uptr)aligned_alloc(256, (size_t)((r->width + 255) & ~255ull)); if (!r->backing) return E_OUTOFMEMORY; memset((void *)GP(r->backing), 0, (size_t)r->width); r->va = r->backing; }
     else { pthread_mutex_lock(&d3d_lock); r->va = va_next; va_next += (r->width + 65535) & ~65535ull; pthread_mutex_unlock(&d3d_lock); }
   }
   if (rt_trace) rt_log("d3d12: resource %u dim %u %llux%u format %u heap %u backing 0x%llx va 0x%llx", r->o.id, r->dim, r->width, r->height, r->format, r->heap, r->backing, r->va);
-  u32 w[14] = {r->o.id, r->dim == 1 ? 0 : r->dim - 1, r->format, (u32)r->width, (u32)(r->width >> 32), r->height, r->depth, r->mips, r->samples ? r->samples : 1, r->flags | (r->dim == 1 ? GPU_RESOURCE_CBV_TAIL : 0), r->heap, (u32)r->backing, (u32)r->va, (u32)(r->va >> 32)};
-  rec_words(GPU_R_RESOURCE, w, 14);
+  u32 w[15] = {r->o.id, r->dim == 1 ? 0 : r->dim - 1, r->format, (u32)r->width, (u32)(r->width >> 32), r->height, r->depth, r->mips, r->samples ? r->samples : 1, r->flags | (r->dim == 1 ? GPU_RESOURCE_CBV_TAIL : 0), r->heap, (u32)r->backing, (u32)r->va, (u32)(r->va >> 32), (u32)(r->backing >> 32)};
+  rec_words(GPU_R_RESOURCE, w, 15);
   if (!ppv) return S_FALSE;
   return d3d12_give(&r->o, riid, ppv);
 }
@@ -442,7 +446,7 @@ IMP(d3d12, Device_CreatePlacedResource) { // (heap, offset, desc, state, clear, 
   u64 at = h && h->va && M32(ARG(3)) == 1 ? h->va + ARG(2) : 0;
   RET(d3d12_create_resource(d3d12_obj(ARG(0)), h ? h->type : 1, h ? h->cpu_page : 0, ARG(3), at, ARG(6), ARG(7)));
 }
-IMP(d3d12, Device_CreatePlacedResourceX) { // #44 (title address, desc, state, clear, riid, ppv): the resource is that memory
+IMP(d3d12, Device_CreatePlacedResourceX) { // #44 (app address, desc, state, clear, riid, ppv): the resource is that memory
   RET(d3d12_create_resource(d3d12_obj(ARG(0)), 1, 0, ARG(2), ARG(1), ARG(5), ARG(6)));
 }
 IMP(d3d12, Device_CreateHeap) { // ({size, properties {type, cpu page, pool, ...}, alignment, flags}, riid, ppv)
@@ -540,7 +544,7 @@ IMP(d3d12, Device_CreateGraphicsPipelineState) { RET(graphics_pso(d3d12_obj(ARG(
 IMP(d3d12, Device_CreateGraphicsPipelineStateX) { RET(graphics_pso(d3d12_obj(ARG(0)), ARG(1), ARG(4), ARG(5))); } // #60 (desc, flags, ?, riid, ppv)
 // #55 CreateDerivedPipelineStateX(base, count, patches, riid, ppv): the base's description with parts replaced.
 // A patch is {u32 part; payload} every 0x14C bytes; parts (XCL's findings): 0 depth-stencil, 1 rasterizer,
-// 2 blend, 3 sample mask; 5 is seen on retail titles and not understood (ignored); others fail.
+// 2 blend, 3 sample mask; 5 is seen on retail apps and not understood (ignored); others fail.
 IMP(d3d12, Device_CreateDerivedPipelineStateX) {
   Obj *d = d3d12_obj(ARG(0)), *bo = d3d12_obj(ARG(1)); u32 n = (u32)ARG(2); u64 patches = ARG(3);
   Pso *base = bo && bo->cls == C_PSO ? (Pso *)bo : 0;
@@ -586,7 +590,7 @@ IMP(d3d12, CommandQueue_ExecuteCommandLists) { // (count, lists)
   for (u32 i = 0; i < (u32)ARG(1); i++) { Obj *o = d3d12_obj(M64(ARG(2) + 8 * i)); if (o && o->cls == C_LIST) execute(self, (List *)o); }
   __atomic_fetch_add(&ring[GPU_H_SUBMITTED], 1, __ATOMIC_RELAXED);
 }
-static void signal_rec(u32 op, u64 fence, u64 value) { u32 w[3] = {(u32)fence, (u32)value, (u32)(value >> 32)}; rec_words(op, w, 3); }
+static void signal_rec(u32 op, u64 fence, u64 value) { u64 f = (uptr)fence; u32 w[4] = {(u32)f, (u32)value, (u32)(value >> 32), (u32)(f >> 32)}; rec_words(op, w, 4); }
 IMP(d3d12, CommandQueue_Signal) { Obj *f = d3d12_obj(ARG(1)); if (!f || f->cls != C_FENCE) { RET(E_INVALIDARG); return; } signal_rec(GPU_R_SIGNAL, ARG(1), ARG(2)); RET(S_OK); }
 IMP(d3d12, CommandQueue_SignalX) { imp_d3d12_CommandQueue_Signal(c); }
 IMP(d3d12, CommandQueue_Wait) { Obj *f = d3d12_obj(ARG(1)); if (!f || f->cls != C_FENCE) { RET(E_INVALIDARG); return; } signal_rec(GPU_R_WAIT, ARG(1), ARG(2)); RET(S_OK); }
@@ -600,6 +604,12 @@ IMP(d3d12, CommandQueue_PresentX) { // (plane count, planes, parameters); a plan
   u64 planes = ARG(2);
   if (!ARG(1) || !planes || !M32(planes + 8)) { RET(S_OK); return; }
   rt_gpu_present(d3d12_id_of(M64(M64(planes + 0x10))), M64(planes), 1);
+  // as DXGI's Present (rt/windows-x64/dxgi_swapchain.c): a session plays on (rt/input.c); on a virtual clock
+  // (SW_CLOCK) a frame is its time
+  static u32 presents;
+  input_poll();
+  session_frame(++presents);
+  if (rt_clock_virtual()) rt_clock_advance_frame();
   RET(S_OK);
 }
 
@@ -611,6 +621,7 @@ IMP(d3d12, Fence_SetEventOnCompletion) { // (value, event): no event = wait here
   if (!ev) { fence_wait(self, v); RET(S_OK); return; }
   if (fence_value(self) >= v) { set_event(ev); RET(S_OK); return; }
   Waiter *w = calloc(1, sizeof *w); w->f = self; w->value = v; w->event = ev;
+  rt_clock_host_pending(1);   // a virtual clock does not move for a thread that waits on the GPU (process.c)
   pthread_mutex_lock(&waiter_lock); w->next = waiters; waiters = w;
   if (!waiter_thread) { waiter_thread = 1; pthread_t t; pthread_create(&t, 0, waiter_main, 0); pthread_detach(t); }
   pthread_mutex_unlock(&waiter_lock);
@@ -668,7 +679,7 @@ IMP(d3d12, CommandList_CopyTextureRegion) { // (dst location, x, y, z, src locat
   if (box) { p[23] = 1; for (int i = 0; i < 6; i++) p[24 + i] = M32(box + 4 * i); }
 }
 IMP(d3d12, CommandList_CopyResource) { LIST; u32 *p = d3d12_emit(self, GPU_L_COPY_RESOURCE, 2); p[0] = d3d12_id_of(ARG(1)); p[1] = d3d12_id_of(ARG(2)); }
-IMP(d3d12, CommandList_ResolveSubresource) { LIST; u32 *p = d3d12_emit(self, GPU_L_COPY_RESOURCE, 2); p[0] = d3d12_id_of(ARG(1)); p[1] = d3d12_id_of(ARG(3)); }
+IMP(d3d12, CommandList_ResolveSubresource) { LIST; u32 *p = d3d12_emit(self, GPU_L_RESOLVE, 5); p[0] = d3d12_id_of(ARG(1)); p[1] = (u32)ARG(2); p[2] = d3d12_id_of(ARG(3)); p[3] = (u32)ARG(4); p[4] = (u32)ARG(5); } // (dst, sub, src, sub, format)
 IMP(d3d12, CommandList_IASetPrimitiveTopology) { LIST; d3d12_emit(self, GPU_L_TOPOLOGY, 1)[0] = (u32)ARG(1); }
 IMP(d3d12, CommandList_RSSetViewports) { LIST; u32 n = (u32)ARG(1); u32 *p = d3d12_emit(self, GPU_L_VIEWPORTS, 1 + 6 * n); p[0] = n; memcpy(p + 1, (void *)GP(ARG(2)), 24ull * n); }
 IMP(d3d12, CommandList_RSSetScissorRects) { LIST; u32 n = (u32)ARG(1); u32 *p = d3d12_emit(self, GPU_L_SCISSORS, 1 + 4 * n); p[0] = n; memcpy(p + 1, (void *)GP(ARG(2)), 16ull * n); }

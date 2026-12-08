@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The null GPU back end (Node): consumes the ring, completes fences and presents at once, checks that every
-// pipeline's shaders were translated (shaders/<digest>.wgsl beside the title), and can write a text trace.
+// pipeline's shaders were translated (shaders/<digest>.wgsl beside the app; a DXBC shader without them is translated
+// here, from the bytes its pipeline state carries, as the page's back end does), and can write a text trace.
 // Work that only moves bytes of guest memory runs for real (buffer copies between buffers with backing, the
 // console's memory operations); nothing is drawn.
 // The explicit records (Direct3D 9's) are checked for what WebGPU would refuse and counted: every shader a
@@ -13,20 +14,29 @@ import { GPU } from './cmd.gen.js';
 import { Ring, words } from './ring.js';
 import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { isExplicit, readShader, readSampler, readPipeline, readPass, readDraw, shaderInterface } from './records.js';
+import { translate, isDxbc } from './dxbc2wgsl.js';
 
 const R = Object.fromEntries(Object.entries(GPU).filter(([k]) => k.startsWith('R_')).map(([k, v]) => [v, k.slice(2)]));
 const L = Object.fromEntries(Object.entries(GPU).filter(([k]) => k.startsWith('L_')).map(([k, v]) => [v, k.slice(2)]));
 export function digestOf(g, at) { return Buffer.from(g.bytes(at + 4, 16)).toString('hex'); }
+// a DXGI format's texel block: its side (4 for the block-compressed formats BC1 to BC7) and its bytes. Before, every
+// texel was taken as 4 bytes, so each write of BC1, BC4, an 8- or 16-bit format, and each level of a compressed
+// texture smaller than 4 x 4, was counted as inconsistent (Testing Chambers counted 952 of its 1,526 while it loads)
+export function dxgiBlock(f) {
+  if ((f >= 70 && f <= 84) || (f >= 94 && f <= 99)) return [4, f <= 72 || (f >= 79 && f <= 81) ? 8 : 16];
+  return [1, f >= 1 && f <= 4 ? 16 : f >= 5 && f <= 8 ? 12 : f >= 9 && f <= 22 ? 8 : (f >= 48 && f <= 59) || f === 85 || f === 86 || f === 115 ? 2 : f >= 60 && f <= 65 ? 1 : 4];
+}
 
-export function startNull(memory, addr, { dir, log }) {
-  const ring = new Ring(memory, addr), g = ring.g;
+export function startNull(memory, addr, { dir, log, wide = false }) {
+  const ring = new Ring(memory, addr, wide), g = ring.g;
   const tracePath = process.env.SW_GPU_TRACE, onlyFrame = process.env.SW_GPU_TRACE_FRAME;
   const out = tracePath ? fs.openSync(tracePath, 'w') : -1;
   let presents = 0, missing = 0;
+  const atRunTime = new Map();   // digest -> translated at run time (true) or not translatable (false)
   const trace = (s) => { if (out >= 0 && (onlyFrame === undefined || +onlyFrame === presents)) fs.writeSync(out, s + '\n'); };
   const fences = new Map(), res = new Map();
   const u64 = (lo, hi) => hi * 4294967296 + lo;
-  const copy = (d, doff, s, soff, n) => { if (!d?.backing || !s?.backing) return; g.refresh(); g.u8.copyWithin((d.backing >>> 0) + doff, (s.backing >>> 0) + soff, (s.backing >>> 0) + soff + n); };
+  const copy = (d, doff, s, soff, n) => { if (!d?.backing || !s?.backing) return; g.refresh(); g.u8.copyWithin(d.backing + doff, s.backing + soff, s.backing + soff + n); };
   async function execute(w) {
     let replay = 0;
     for (let i = 1; i < w.length;) {
@@ -88,10 +98,13 @@ export function startNull(memory, addr, { dir, log }) {
       break;
     }
     case GPU.R_WRITE_TEXTURE: {
-      const r = res.get(w[0]), mip = w[1]; count.textureWrites++; count.bytes += w[8] * w[6] * w[7]; trace(`write texture ${w[0]} level ${mip} ${w[2]},${w[3]},${w[4]} ${w[5]}x${w[6]}x${w[7]}`);
+      // (rows of a block-compressed format are rows of 4 x 4 blocks; a level smaller than a block is written as one
+      // whole block, which WebGPU's writeTexture takes: its copy may fill the level's last blocks)
+      const r = res.get(w[0]), mip = w[1], [block, bytes] = dxgiBlock(r?.format); count.textureWrites++; count.bytes += w[8] * Math.ceil(w[6] / block) * w[7]; trace(`write texture ${w[0]} level ${mip} ${w[2]},${w[3]},${w[4]} ${w[5]}x${w[6]}x${w[7]}`);
       if (!r || r.dim === 0) { wrong(`a write to texture ${w[0]}, which does not exist`); break; }
-      const side = (v) => Math.max(1, v >> mip);
-      if (mip >= r.mips || w[2] + w[5] > side(r.width) || w[3] + w[6] > side(r.height) || w[4] + w[7] > (r.dim === 3 ? side(r.depth) : r.depth || 1) || w[8] < 4 * w[5]) wrong(`a write to texture ${w[0]} level ${mip} outside it`);
+      const side = (v) => Math.max(1, v >> mip), blocks = (v) => Math.ceil(side(v) / block) * block;
+      if (mip >= r.mips || w[2] % block || w[3] % block || w[2] + w[5] > blocks(r.width) || w[3] + w[6] > blocks(r.height) || w[4] + w[7] > (r.dim === 3 ? side(r.depth) : r.depth || 1)) wrong(`a write to texture ${w[0]} level ${mip} outside it`);
+      else if (w[8] < Math.ceil(w[5] / block) * bytes) wrong(`a write to texture ${w[0]} level ${mip} with rows of ${w[8]} bytes, shorter than ${w[5]} texels of format ${r.format}`);
       break;
     }
     case GPU.R_READ_TEXTURE: {   // no pixels here: the guest's bytes stay as they are
@@ -107,7 +120,7 @@ export function startNull(memory, addr, { dir, log }) {
       if (p.depth && (!d || !(d.flags & 2) || d.width !== c.width || d.height !== c.height)) { wrong(`a pass with depth buffer ${p.depth}, which is none or of another size`); break; }
       target = { color: c, depth: d, colorId: p.color }; break;
     }
-    case GPU.R_VIEWPORT: trace(`viewport ${Array.from(g.f32.subarray(at >>> 2, (at >>> 2) + 6)).join(' ')}`); break;
+    case GPU.R_VIEWPORT: trace(`viewport ${Array.from(g.f32.subarray(at / 4, at / 4 + 6)).join(' ')}`); break;
     case GPU.R_DRAW: {
       const d = readDraw(g, at), p = pipelines.get(d.pipeline); count.draws++; count.indices += d.count * d.instances;
       trace(`draw pipeline ${d.pipeline} ${d.indexed ? 'indexed ' : ''}${d.count} x${d.instances} first ${d.first} base ${d.baseVertex} buffers ${d.vertexBuffers.map((b) => b.join('+')).join(' ')} bindings ${d.bindings.join(' ')} uniforms ${d.uniformBytes}`);
@@ -132,7 +145,7 @@ export function startNull(memory, addr, { dir, log }) {
   ring.run(async (op, at, n) => {
     const w = words(g, at, isExplicit(op) ? Math.min(n >> 2, 16) : n >> 2);   // an explicit record's first words: its bytes (a texture's) are not copied
     switch (op) {
-    case GPU.R_RESOURCE: res.set(w[0], { dim: w[1], format: w[2], size: u64(w[3], w[4]), width: w[3], height: w[5], depth: w[6], mips: w[7], flags: w[9], backing: w[11] }); trace(`resource ${w[0]} dim ${w[1]} format ${w[2]} ${w[3]}x${w[5]}x${w[6]} mips ${w[7]} flags ${w[9]} heap ${w[10]}`); break;
+    case GPU.R_RESOURCE: res.set(w[0], { dim: w[1], format: w[2], size: u64(w[3], w[4]), width: w[3], height: w[5], depth: w[6], mips: w[7], flags: w[9], backing: g.addr(w[11], w[14] ?? 0) }); trace(`resource ${w[0]} dim ${w[1]} format ${w[2]} ${w[3]}x${w[5]}x${w[6]} mips ${w[7]} flags ${w[9]} heap ${w[10]}${res.get(w[0]).backing ? ` backing 0x${res.get(w[0]).backing.toString(16)}` : ''}`); break;
     case GPU.R_DESTROY: res.delete(w[0]); trace(`destroy ${w[0]}`); break;
     case GPU.R_ROOTSIG: trace(`root signature ${w[0]} (${w[1]} bytes)`); break;
     case GPU.R_PSO: {
@@ -142,7 +155,15 @@ export function startNull(memory, addr, { dir, log }) {
         const off = Number(g.u64(base + o)), size = Number(g.u64(base + o + 8));
         if (!off || !size) continue;
         const d = digestOf(g, at + off); shaders.push(`${name} ${d}`);
-        if (dir && !fs.existsSync(path.join(dir, 'shaders', `${d}.wgsl`))) { missing++; log(`gpu: ${name} shader ${d} of pipeline ${w[0]} has no translation (run tools/shader-prep.mjs)`); }
+        if (!dir || fs.existsSync(path.join(dir, 'shaders', `${d}.wgsl`))) continue;
+        if (!atRunTime.has(d)) {
+          const bytes = g.copy(at + off, size), t0 = performance.now();
+          if (isDxbc(bytes)) {
+            try { translate(bytes); atRunTime.set(d, true); log(`gpu: shader ${d} translated at run time (${(performance.now() - t0).toFixed(1)} ms)`); }
+            catch (e) { atRunTime.set(d, false); log(`gpu: ${name} shader ${d} of pipeline ${w[0]} has no translation, and translating it at run time failed: ${e.message}`); }
+          } else atRunTime.set(d, false);
+        }
+        if (!atRunTime.get(d)) { missing++; log(`gpu: ${name} shader ${d} of pipeline ${w[0]} has no translation (run tools/shader-prep.mjs)`); }
       }
       trace(`pipeline ${w[0]} ${kind ? 'compute' : 'graphics'} root ${w[1]}: ${shaders.join(', ')}`); break;
     }
@@ -151,8 +172,8 @@ export function startNull(memory, addr, { dir, log }) {
       await execute(w);
       break;
     }
-    case GPU.R_SIGNAL: { const v = BigInt(w[1]) | BigInt(w[2]) << 32n; trace(`signal fence ${w[0].toString(16)} ${v}`); writeFence(w[0], v); fences.set(w[0], v); break; }
-    case GPU.R_WAIT: { const v = BigInt(w[1]) | BigInt(w[2]) << 32n; trace(`wait fence ${w[0].toString(16)} ${v}`); while (g.u64(w[0] + GPU.FENCE_VALUE) < v) await ring.waitEpoch(); break; }
+    case GPU.R_SIGNAL: { const f = g.addr(w[0], w[3]), v = BigInt(w[1]) | BigInt(w[2]) << 32n; trace(`signal fence ${f.toString(16)} ${v}`); writeFence(f, v); fences.set(f, v); break; }
+    case GPU.R_WAIT: { const f = g.addr(w[0], w[3]), v = BigInt(w[1]) | BigInt(w[2]) << 32n; trace(`wait fence ${f.toString(16)} ${v}`); while (g.u64(f + GPU.FENCE_VALUE) < v) await ring.waitEpoch(); break; }
     case GPU.R_PRESENT: trace(`present ${w[0]} token ${w[1]}`); presents++; ring.set(GPU.H_PRESENTS, presents); ring.bump(); break;
     default: if (isExplicit(op)) explicit(op, at, w); else trace(`record ${R[op] || op} (${n} bytes)`);
     }

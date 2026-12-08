@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Narbacular Drop"
+year = 2005
+maker = "Nuclear Monkey Software, students at DigiPen"
+publisher = "DigiPen"
+blurb = "Open two linked portals on the walls and walk through. A student game of 2005."
+about = """
+A first-person puzzle game from DigiPen's students: you open two connected doorways on the walls and use
+them to get out of a dungeon.
+
+DigiPen gives it away on its site. PISCO downloads it from there, checks it, and builds it on your computer.
+"""
+devices = ["keyboard", "mouse"]
+controls = [
+  ["Click", "take the mouse"],
+  ["W A S D", "move"],
+  ["Mouse", "look"],
+  ["Left and right buttons", "the two portals"],
+  ["Space", "jump"],
+  ["Esc", "give the mouse back, and the menu"],
+]
+saves = "Its settings are kept in this browser; with pisco, on your computer."
+
+[get.installer]
+how = "Free from DigiPen: PISCO fetches it for you"
+page = "https://www.digipen.edu/showcase/student-games/narbacular-drop"
+
+[build]   # measured: a build from nothing (pisco 0.2.0), what it took and what it left
+seconds = 430.7
+installed_bytes = 51600000
+machine = "4 cores shared with a browser, Linux (the store's mocks' workspace)"
+date = "2026-12-04"

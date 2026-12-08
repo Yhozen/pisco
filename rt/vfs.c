@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The title's file system. Console paths map to mounts:
+// The app's file system. Console paths map to mounts:
 //   G:\ GAME:\ D:\ C:\title\ and relative paths -> "game": the title's folder, read-only, read through the host;
 //   S:\ -> "pls" (persistent local storage), T:\ -> "temp", any other drive -> "<letter>".
-// The rest of C:\ is read through the host too when the title runs from an image: its file layers make the drive
+// The rest of C:\ is read through the host too when the app runs from an image: its file layers make the drive
 // (web/image.mjs; C:\WINDOWS comes from the base). The title's folder is reached as C:\title.
 // Writes go to an in-memory overlay (a copy of the file is made on first write); deletes leave a whiteout;
-// listings merge the overlay with the folder. Nothing in the title's folder is ever changed.
-// What persists (the host keeps it between runs, below): S:\ for every title; for a Windows desktop title
+// listings merge the overlay with the folder. Nothing in the app's folder is ever changed.
+// What persists (the host keeps it between runs, below): S:\ for every app; for a Windows desktop app
 // (the desktop runtimes' glue.c set vfs_writable_game) also what it writes in its own folder, the top layer over its files
 // (Narbacular Drop's system.opt): the files it changed or made there, whole (files it deletes there are not recorded).
 #include <ctype.h>
@@ -16,8 +16,9 @@
 static const char *static_mount(const char *d);
 
 HOST("stat") s64 host_stat(const char *name, u32 len);                        // size, -1 missing, -2 directory
+HOST("mtime") s64 host_mtime(const char *name, u32 len);                      // a file's time, seconds since 1970: 0 none (a folder, a file of no zip), -1 missing
 HOST("list") u32 host_list(const char *name, u32 len, char *buf, u32 cap);   // "name\n" lines, directories end in '/'
-// persistent local storage (S:\, mount "pls") survives the title: the host keeps its files (OPFS in the browser,
+// persistent local storage (S:\, mount "pls") survives the app: the host keeps its files (OPFS in the browser,
 // a folder in Node). It hands them over at the start; every change is sent back.
 HOST("store_info") s64 host_store_info(u32 index, char *name, u32 cap);          // size of stored file `index` and its path, -1 after the last
 HOST("store_read") void host_store_read(u32 index, void *dst);
@@ -50,6 +51,13 @@ static void store_load(void) {
 static Node *node(const char *p) { store_load(); return node_raw(p); }
 static Node *node_new(const char *p) { Node *n = node_raw(p); if (n) return n; n = calloc(1, sizeof *n); n->path = strdup(p); u32 h = hash(p); n->next = nodes[h]; nodes[h] = n; return n; }
 static u64 now_ft(void) { struct timespec t; clock_gettime(CLOCK_REALTIME, &t); return (u64)t.tv_sec * 10000000 + (u64)t.tv_nsec / 100 + 116444736000000000ull; }
+static const char *game_rel(const char *p, char *buf, size_t cap);
+// the time the host gives a file of the app's folder or the drive, as a FILETIME; 0 when it has none
+static u64 host_ft(const char *p) {
+  char gb[1100]; const char *g = game_rel(p, gb, sizeof gb); if (!g) return 0;
+  s64 s = host_mtime(g, (u32)strlen(g));
+  return s > 0 ? (u64)s * 10000000ull + 116444736000000000ull : 0;
+}
 
 // ---- paths: "mount/a/b", lower case, '/' separated, no "." or ".." ----
 int vfs_path(const char *in, char *out, size_t cap) {
@@ -86,9 +94,24 @@ int vfs_path(const char *in, char *out, size_t cap) {
     tmp[n] = 0;
     s = e;
   }
+  // a Windows app from an image (SW_EXE, its exe's path on C:): its folder there is the title's folder, by either name
+  const char *td = vfs_title_dir();
+  if (td && !strncmp(tmp, "c/", 2)) { size_t tl = strlen(td); if (!strncmp(tmp + 2, td, tl) && (!tmp[2 + tl] || tmp[2 + tl] == '/')) { memmove(tmp + 4, tmp + 2 + tl, n - 2 - tl + 1); memcpy(tmp, "game", 4); n = n - 2 - tl + 4; } }
   if (n >= cap) return 0;
   memcpy(out, tmp, n + 1);
   return 1;
+}
+// The folder of a Windows app's exe on C: (SW_EXE 'C:\ezEngine\Bin\x.exe' -> "ezengine/bin"), or 0: lower case, as vfs_path's
+const char *vfs_title_dir(void) {
+  static char dir[512]; static int done;
+  if (!done) {
+    const char *e = getenv("SW_EXE"); const char *slash = e ? strrchr(e, '\\') : 0;
+    if (e && (e[0] == 'C' || e[0] == 'c') && e[1] == ':' && e[2] == '\\' && slash > e + 2 && (size_t)(slash - e) < sizeof dir) {
+      size_t k = 0; for (const char *q = e + 3; q < slash; q++) dir[k++] = *q == '\\' ? '/' : (char)tolower((u8)*q); dir[k] = 0;
+    }
+    done = 1;
+  }
+  return dir[0] ? dir : 0;
 }
 static const char *static_mount(const char *d) {
   static char names[26][4];
@@ -96,7 +119,7 @@ static const char *static_mount(const char *d) {
   names[k][0] = (char)('a' + k); names[k][1] = 0;
   return names[k];
 }
-// what the host is asked for: a path in the title's folder ("game/a/b" -> "a/b"), or on the C: drive of a title image
+// what the host is asked for: a path in the app's folder ("game/a/b" -> "a/b"), or on the C: drive of an app image
 // ("c/windows/win.ini" -> "c:/windows/win.ini": the image's file layers, web/image.mjs; a host with no image has no
 // such files). Other mounts are the overlay's alone. `buf` holds the name when it has to be made.
 static const char *game_rel(const char *p, char *buf, size_t cap) {
@@ -127,6 +150,7 @@ static Node *writable(const char *p) {
   u64 size = 0; int k = n && n->gone ? 0 : kind(p, &size);
   n = node_new(p); n->gone = 0; n->dir = 0; n->mtime = now_ft();
   if (k == 1) {
+    u64 t = host_ft(p); if (t) n->mtime = t;   // a copy keeps the file's time until it is written
     char gb[1100]; const char *g = game_rel(p, gb, sizeof gb);
     n->data = malloc(size + 1); n->cap = size + 1; n->size = size;
     if (size) host_read_file(g, (u32)strlen(g), 0, size, (u64)(uptr)n->data);
@@ -135,7 +159,9 @@ static Node *writable(const char *p) {
 }
 
 // ---- files ----
-struct VFile { char path[1024]; int write; u64 pos; };
+struct VFile { char path[1024]; int write; u64 pos; VFile *next_open, *prev_open; };
+// the files open for writing: the process's end saves them as their closing would (Windows writes what was written)
+static VFile *open_writes;
 VFile *vfs_open(const char *guest, u32 access, u32 disposition, u32 *err) {
   char p[1024]; if (!vfs_path(guest, p, sizeof p)) { *err = 3; return 0; }
   pthread_mutex_lock(&vfs_lock);
@@ -154,16 +180,25 @@ VFile *vfs_open(const char *guest, u32 access, u32 disposition, u32 *err) {
   }
   pthread_mutex_unlock(&vfs_lock);
   VFile *f = calloc(1, sizeof *f); snprintf(f->path, sizeof f->path, "%s", p); f->write = write;
+  if (write) { pthread_mutex_lock(&vfs_lock); f->next_open = open_writes; if (open_writes) open_writes->prev_open = f; open_writes = f; pthread_mutex_unlock(&vfs_lock); }
   return f;
 }
 int vfs_is_dir(VFile *f) { pthread_mutex_lock(&vfs_lock); int k = kind(f->path, 0); pthread_mutex_unlock(&vfs_lock); return k == 2; }
 void vfs_close(VFile *f) {
-  if (f->write && persistent(f->path)) {
+  if (f->write) {
     pthread_mutex_lock(&vfs_lock);
-    Node *n = node(f->path); if (n && !n->gone && !n->dir) host_store_save(f->path, (u32)strlen(f->path), n->data, (u32)n->size);
+    if (f->prev_open) f->prev_open->next_open = f->next_open; else open_writes = f->next_open;
+    if (f->next_open) f->next_open->prev_open = f->prev_open;
+    Node *n = persistent(f->path) ? node(f->path) : 0; if (n && !n->gone && !n->dir) host_store_save(f->path, (u32)strlen(f->path), n->data, (u32)n->size);
     pthread_mutex_unlock(&vfs_lock);
   }
   free(f);
+}
+// at the process's end (rt/core.c): what is still open for writing is saved
+void vfs_sync_open(void) {
+  pthread_mutex_lock(&vfs_lock);
+  for (VFile *f = open_writes; f; f = f->next_open) { Node *n = persistent(f->path) ? node(f->path) : 0; if (n && !n->gone && !n->dir) host_store_save(f->path, (u32)strlen(f->path), n->data, (u32)n->size); }
+  pthread_mutex_unlock(&vfs_lock);
 }
 s64 vfs_read(VFile *f, void *dst, u64 n) {
   pthread_mutex_lock(&vfs_lock);
@@ -197,7 +232,20 @@ void vfs_truncate(VFile *f, u64 size) {
   nd->size = size;
   pthread_mutex_unlock(&vfs_lock);
 }
-u64 vfs_mtime(VFile *f) { Node *n = node(f->path); return n ? n->mtime : 132000000000000000ull; }
+// a file's time: the overlay's when the app wrote it, else the host's (a zip's files have theirs), else a fixed one
+u64 vfs_mtime(VFile *f) {
+  pthread_mutex_lock(&vfs_lock);
+  Node *n = node(f->path); u64 t = n && !n->gone ? n->mtime : host_ft(f->path);
+  pthread_mutex_unlock(&vfs_lock);
+  return t ? t : 132000000000000000ull;
+}
+u64 vfs_time(const char *guest) {
+  char p[1024]; if (!vfs_path(guest, p, sizeof p)) return 0;
+  pthread_mutex_lock(&vfs_lock);
+  Node *n = node(p); u64 t = n ? (n->gone || n->dir ? 0 : n->mtime) : host_ft(p);
+  pthread_mutex_unlock(&vfs_lock);
+  return t;
+}
 
 // ---- names ----
 u32 vfs_stat(const char *guest, u64 *size) {

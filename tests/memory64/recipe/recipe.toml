@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# fixtures/memory64 as an image with a 64-bit memory (docs/memory.md): tests/memory64/run.sh builds it with
+# `pisco build` and runs it with `pisco run` and in headless Chrome. Not an app of the catalogue.
+schema = 1
+name = "memory64"
+from = "base/windows-x64:1"
+
+[about]
+display_name = "memory64"
+revision = 1
+
+[[input]]
+id = "program"
+file = "../../../out/memory64/memory64.exe"
+built_by = "fixtures/memory64/build.sh"
+
+[[extract]]
+kind = "file"
+input = "program"
+
+[run]
+exe = 'C:\Program Files\memory64\memory64.exe'
+args = ["--where", "4.1"]
+
+[hints.pisco]
+width = "wasm64"

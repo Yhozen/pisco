@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "test"
+title = "hello"
+subtitle = "64-bit Windows"
+maker = "PISCO"
+blurb = "The same seven checks, as a 64-bit Windows program."
+about = """
+The test program of the 32-bit hello, built for 64-bit Windows.
+"""
+devices = []
+saves = "It saves nothing."
