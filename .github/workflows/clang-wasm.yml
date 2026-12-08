@@ -54,8 +54,6 @@ jobs:
         with:
           path: ~/.cache/ccache
           key: clang-wasm-ccache-${{ hashFiles('tools/build-clang-wasm.sh', 'tools/clang-wasm/llvm-wasi.patch') }}-${{ github.run_id }}
-      - name: check against wasi-sdk's clang
-        run: tools/clang-wasm/check.sh "$OUT"/clang-wasm-*.wasm
       - uses: actions/upload-artifact@v4
         with:
           name: clang-wasm
@@ -63,3 +61,5 @@ jobs:
             out/clang-wasm/clang-wasm-*.wasm
             out/clang-wasm/clang-wasm-*.wasm.sha256
           if-no-files-found: error
+      - name: check against wasi-sdk's clang
+        run: tools/clang-wasm/check.sh "$OUT"/clang-wasm-*.wasm

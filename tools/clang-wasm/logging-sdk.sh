@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tools/clang-wasm/logging-sdk.sh <folder> <log folder>: a wasi-sdk at <folder> that is wasi-sdk 34 (WASI_SDK, default
 # ~/tools/wasi-sdk-34.0-<os-cpu>) but for its clang, which writes each command it is given to a file of <log folder>
-# (its arguments, each NUL-ended) and runs wasi-sdk's own clang (by its path: the same clang.cfg, headers and
+# (the folder it ran in, then its arguments, each NUL-ended) and runs wasi-sdk's own clang (by its path: the same clang.cfg, headers and
 # programs). A build with WASI_SDK=<folder> is the same build; tools/clang-wasm/check.sh then runs its commands again
 # with the module of tools/build-clang-wasm.sh.
 set -euo pipefail
@@ -14,7 +14,7 @@ for e in "$W"/bin/*; do ln -sfn "$e" "$dst/bin/"; done
 rm -f "$dst/bin/clang"
 cat > "$dst/bin/clang" <<EOF
 #!/bin/bash
-printf '%s\0' "\$@" > "\$(mktemp "$log/cmd.XXXXXXXX")"
+printf '%s\0' "\$PWD" "\$@" > "\$(mktemp "$log/cmd.XXXXXXXX")"
 exec "$W/bin/clang" "\$@"
 EOF
 chmod +x "$dst/bin/clang"

@@ -3,6 +3,8 @@
 // their publishers into $PISCO_HOME/toolchain/ when a build first needs them, and checked by sha256 first (a
 // download with another sha256 is refused and not kept). That is wasi-sdk: the installers a recipe's steps take
 // apart are read inside pisco (crates/pisco/src/installers.rs), so no extractor is left to the person.
+// A tool for WebAssembly (clang-wasm: clang and lld for the page's builder, docs/building-in-the-page.md) is one
+// file for every machine (its key wasm32-wasip1), kept as it is in a folder of its own.
 // Environment: WASI_SDK (another one); PISCO_TOOLCHAIN_LOCK (another lock: tests).
 // In a checkout, the places tools/setup-toolchain.sh puts them (~/tools, TOOLS) come first.
 use crate::recipe::R;
@@ -18,6 +20,13 @@ pub fn host() -> &'static str {
 fn io<T>(r: std::io::Result<T>, what: &Path) -> R<T> { r.map_err(|e| format!("{}: {e}", what.display())) }
 
 pub struct Archive { pub url: String, pub sha256: String, pub dir: String }
+/// The key of a tool that runs on every machine: one WebAssembly module, not an archive
+const WASM: &str = "wasm32-wasip1";
+impl Archive {
+    /// A module (its URL ends in .wasm): kept as it is, under its own name, in the folder `dir`
+    pub fn is_module(&self) -> bool { self.url.ends_with(".wasm") }
+    pub fn file_name(&self) -> &str { self.url.rsplit('/').next().unwrap_or("") }
+}
 pub struct Tool { pub name: String, pub version: String, pub archive: Option<Archive> }
 
 fn lock_file(root: &Path) -> PathBuf { std::env::var_os("PISCO_TOOLCHAIN_LOCK").map(PathBuf::from).unwrap_or(root.join("packaging/toolchain.lock")) }
@@ -28,9 +37,10 @@ pub fn tool(root: &Path, name: &str) -> R<Tool> {
     if t.get("schema").and_then(|v| v.as_integer()) != Some(1) { return Err(format!("{}: schema = 1 expected", f.display())); }
     let e = t.get(name).and_then(|v| v.as_table()).ok_or(format!("{}: no [{name}]", f.display()))?;
     let s = |t: &toml::Table, k: &str| t.get(k).and_then(|v| v.as_str()).map(String::from);
-    let archive = match e.get(host()).and_then(|v| v.as_table()) {
-        Some(a) => Some(Archive { url: s(a, "url").ok_or(format!("{}: {name}.{}: no url", f.display(), host()))?, sha256: s(a, "sha256").ok_or(format!("{}: {name}.{}: no sha256", f.display(), host()))?,
-            dir: s(a, "dir").ok_or(format!("{}: {name}.{}: no dir", f.display(), host()))? }),
+    let (key, a) = match e.get(host()).and_then(|v| v.as_table()) { Some(a) => (host(), Some(a)), None => (WASM, e.get(WASM).and_then(|v| v.as_table())) };
+    let archive = match a {
+        Some(a) => Some(Archive { url: s(a, "url").ok_or(format!("{}: {name}.{key}: no url", f.display()))?, sha256: s(a, "sha256").ok_or(format!("{}: {name}.{key}: no sha256", f.display()))?,
+            dir: s(a, "dir").ok_or(format!("{}: {name}.{key}: no dir", f.display()))? }),
         None => None,
     };
     Ok(Tool { name: name.into(), version: s(e, "version").unwrap_or_default(), archive })
@@ -53,7 +63,7 @@ pub fn fetch(t: &Tool) -> R<PathBuf> {
     io(std::fs::create_dir_all(folder()), &folder())?;
     let tmp = folder().join(format!(".fetch-{}-{}", t.name, std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
-    let file = tmp.join("archive");
+    let file = tmp.join(if a.is_module() { a.file_name() } else { "archive" });
     say(&format!("toolchain: {} {} is not on this machine: fetching it from {}", t.name, t.version, a.url));
     let step = crate::events::step(if t.name == "wasi-sdk" { "compiler" } else { "tool" }, serde_json::json!({ "tool": t.name, "version": t.version, "url": a.url }));
     let progress = !crate::events::json() && std::io::IsTerminal::is_terminal(&std::io::stderr());
@@ -61,10 +71,18 @@ pub fn fetch(t: &Tool) -> R<PathBuf> {
     if !st.success() { let _ = std::fs::remove_dir_all(&tmp); return Err(format!("{}: could not fetch {}", t.name, a.url)); }
     let got = sha256_file(&file)?;
     if got != a.sha256 { let _ = std::fs::remove_dir_all(&tmp); return Err(format!("{}: {} gave sha256 {got}, packaging/toolchain.lock says {}: refused, and not kept", t.name, a.url, a.sha256)); }
-    let o = Command::new("tar").arg("-xf").arg(&file).arg("-C").arg(&tmp).output().map_err(|e| format!("tar: {e}"))?;
-    if !o.status.success() { let _ = std::fs::remove_dir_all(&tmp); return Err(format!("{}: tar could not unpack {}: {}", t.name, a.url, String::from_utf8_lossy(&o.stderr).trim())); }
-    if !tmp.join(&a.dir).is_dir() { let _ = std::fs::remove_dir_all(&tmp); return Err(format!("{}: {} has no folder {}", t.name, a.url, a.dir)); }
-    io(std::fs::rename(tmp.join(&a.dir), &dst), &dst)?;
+    if a.is_module() {
+        // (one file: its folder is the fetch's own)
+        let keep = folder().join(format!(".fetch-{}-module-{}", t.name, std::process::id()));
+        io(std::fs::create_dir_all(&keep), &keep)?;
+        io(std::fs::rename(&file, keep.join(a.file_name())), &keep)?;
+        io(std::fs::rename(&keep, &dst), &dst)?;
+    } else {
+        let o = Command::new("tar").arg("-xf").arg(&file).arg("-C").arg(&tmp).output().map_err(|e| format!("tar: {e}"))?;
+        if !o.status.success() { let _ = std::fs::remove_dir_all(&tmp); return Err(format!("{}: tar could not unpack {}: {}", t.name, a.url, String::from_utf8_lossy(&o.stderr).trim())); }
+        if !tmp.join(&a.dir).is_dir() { let _ = std::fs::remove_dir_all(&tmp); return Err(format!("{}: {} has no folder {}", t.name, a.url, a.dir)); }
+        io(std::fs::rename(tmp.join(&a.dir), &dst), &dst)?;
+    }
     let _ = std::fs::remove_dir_all(&tmp);
     say(&format!("toolchain: {} {} checked and unpacked into {}", t.name, t.version, dst.display()));
     step.done();
@@ -106,7 +124,11 @@ fn tools_dir() -> PathBuf { std::env::var_os("TOOLS").map(PathBuf::from).unwrap_
 pub fn cmd(root: &Path, words: &[String]) -> R<()> {
     match words.first().map(|s| s.as_str()) {
         Some("fetch") => {
-            for n in &words[1..] { let t = tool(root, n)?; let d = fetch(&t)?; println!("{n} {}: {}", t.version, d.display()); }
+            for n in &words[1..] {
+                let t = tool(root, n)?; let d = fetch(&t)?;
+                let d = match &t.archive { Some(a) if a.is_module() => d.join(a.file_name()), _ => d };
+                println!("{n} {}: {}", t.version, d.display());
+            }
             Ok(())
         }
         None => {
@@ -118,6 +140,12 @@ pub fn cmd(root: &Path, words: &[String]) -> R<()> {
                     if kit::is_checkout(root) && c.exists() { Ok(c) } else if d.is_dir() { Ok(d) } else { Err(format!("not fetched yet ({}: a build fetches it)", a.url)) }
                 } else { Err(format!("packaging/toolchain.lock has no archive for {}", host())) };
             println!("{:12} {:10} {}", "wasi-sdk", t.version, have.map(|p| p.display().to_string()).unwrap_or_else(|e| format!("missing: {e}")));
+            // clang and lld for WebAssembly: for the page's builder, not for a build here
+            if let Ok(t) = tool(root, "clang-wasm") { if let Some(a) = &t.archive {
+                let (c, d) = (tools_dir().join(&a.dir).join(a.file_name()), folder().join(&a.dir).join(a.file_name()));
+                let have = if kit::is_checkout(root) && c.is_file() { c.display().to_string() } else if d.is_file() { d.display().to_string() } else { format!("not fetched (`pisco toolchain fetch clang-wasm`: {})", a.url) };
+                println!("{:12} {:10} {have}", "clang-wasm", t.version);
+            } }
             println!("{:12} {:10} read inside pisco (Inno Setup, cabinets, Wise, InstallShield, zip): nothing to fetch", "installers", "");
             Ok(())
         }

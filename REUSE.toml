@@ -86,3 +86,9 @@ path = "web/third_party/browser_wasi_shim/**"
 precedence = "override"
 SPDX-FileCopyrightText = "bjorn3 and the browser_wasi_shim contributors (https://github.com/bjorn3/browser_wasi_shim)"
 SPDX-License-Identifier = "MIT OR Apache-2.0"
+
+[[annotations]]
+path = "tools/clang-wasm/llvm-wasi.patch"
+precedence = "override"
+SPDX-FileCopyrightText = ["LLVM contributors", "Catherine (whitequark), YoWASP (https://github.com/YoWASP/llvm-project)"]
+SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"

@@ -27,7 +27,8 @@ mkdir -p "$WORK" "$OUT"; WORK=$(cd "$WORK" && pwd); OUT=$(cd "$OUT" && pwd); SRC
 command -v ninja > /dev/null || {
   [ -x "$WORK/.venv/bin/ninja" ] || { python3 -m venv "$WORK/.venv"; "$WORK/.venv/bin/pip" install -q ninja==1.13.2 cmake==4.5.1; }
   export PATH=$WORK/.venv/bin:$PATH; }
-launcher=(); command -v ccache > /dev/null && launcher=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
+# (ccache caches no compile that uses a precompiled header: with it, there are none)
+launcher=(); command -v ccache > /dev/null && launcher=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON)
 
 for step in ${*:-source native wasm}; do case $step in
   source)
