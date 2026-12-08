@@ -327,7 +327,7 @@ Direct3D 11 fence ended on an empty batch never completed, and an sRGB back buff
 <p>Lifted programs got faster, measured against another project that rewrites Windows programs for the Mac (DAISY).
 On one Xeon, against the previous release: Stockfish 19's <code>bench</code> from about 150,000 to about 250,000 nodes a
 second (about 700,000 native), a 64-bit benchmark from about 1.29 s to 0.79 s (1.02 s to 0.66 s without its <code>qsort</code>;
-0.46 s native), and a console program's whole run in Node from about 0.16 s to 0.08 s. DAISY is still faster on an M1 by our estimate (<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/daisy-speed.md">research</a>).</p>
+0.46 s native), and a console program's whole run in Node from about 0.16 s to 0.08 s. DAISY is still faster on an M1 by our estimate (<a href="https://github.com/Yhozen/pisco/blob/f97c12f24e3d/docs/research/daisy-speed.md">research</a>).</p>
 <ul>
 <li><b>A lifting bug fixed</b>: SSE4.1's <code>pextrw</code> with a memory operand wrote AL instead of memory. Stockfish's NNUE never saw its accumulators as computed and computed them again, and a clang build of Stockfish played wrong moves.</li>
 <li><b>XMM registers stay in wasm locals in loops</b>: a register-to-register move was a <code>memcpy</code>, which kept them in memory.</li>
@@ -646,7 +646,7 @@ The first piece of the state research back on <code>main</code>, Node only.</p>
 
 <h3>a machine's state as one file (research) <span class="d">2026-12-05</span><span class="tag">PR #152</span></h3>
 <p>Can a running app be one file that goes on wherever it is opened? A stack of pull requests (#85 to #90) tried it on
-the lifted Linux and measured it (<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/state-as-a-file.md">docs/research/state-as-a-file.md</a>).</p>
+the lifted Linux and measured it (<a href="https://github.com/Yhozen/pisco/blob/f97c12f24e3d/docs/research/state-as-a-file.md">docs/research/state-as-a-file.md</a>).</p>
 <ul>
 <li><b>A running Linux in one AgentFS file</b> (SQLite): snapshotted, then gone on from in another process, Chrome to Node and back.</li>
 <li><b>After the first snapshot, only what changed</b>: the demo image's autosave copied 158 of 1,092 chunks, and the machine waited 1.3 to 1.8 ms.</li>
@@ -716,7 +716,7 @@ is what the lifted runtime will be compared with (<a href="https://github.com/Yh
 
 <h3>an Android runtime, a spike <span class="d">2026-12-05</span><span class="tag">PR #145</span></h3>
 <p>Can PISCO run one Android app (a third-party app, the owner's; not named here) with no kernel and no system image
-under it? A spike measured the four things such a runtime stands on (<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/android-runtime.md">docs/research/android-runtime.md</a>).</p>
+under it? A spike measured the four things such a runtime stands on (<a href="https://github.com/Yhozen/pisco/blob/f97c12f24e3d/docs/research/android-runtime.md">docs/research/android-runtime.md</a>).</p>
 <ul>
 <li><b>The app's native libraries</b>: the lifter reads its x86-64 builds, 99.0 to 100 % of their instructions.</li>
 <li><b>Its Dalvik bytecode</b>: a throwaway translator turns it into C and wasm; a test program prints what the JVM prints, and all 78,113 of the app's methods translate.</li>
@@ -1030,7 +1030,7 @@ and fetches a page from a web server on the host, as with QEMU's user networking
 <p>Still missing: Linux's alternatives and static calls, <code>fxsave</code> and <code>xsave</code>, the IOAPIC, the serial port's interrupt and input.</p>
 
 <h3>Linux itself as a title, the groundwork <span class="d">2026-11-27</span><span class="tag">PR #60</span></h3>
-<p>The plan to run a real Linux kernel on PISCO: lifted ahead of time like any other title, on a runtime that imitates a small x86-64 machine. Nothing of the kernel runs under PISCO yet. This first step builds the kernel, makes the lifter read it, sets up QEMU as the reference, and measures the three things the design stands on. The reasoning and the numbers are in <code>docs/research/kernel-as-a-title.md</code>; the title's page is <code>docs/linux.md</code>.</p>
+<p>The plan to run a real Linux kernel on PISCO: lifted ahead of time like any other title, on a runtime that imitates a small x86-64 machine. Nothing of the kernel runs under PISCO yet. This first step builds the kernel, makes the lifter read it, sets up QEMU as the reference, and measures the three things the design stands on. The reasoning and the numbers are in <a href="https://github.com/Yhozen/pisco/blob/f97c12f24e3d/docs/research/kernel-as-an-app.md">docs/research/kernel-as-an-app.md</a>; the title's page is <code>docs/linux.md</code>.</p>
 <ul>
 <li><b><code>tools/build-linux.sh</code></b> fetches Linux 6.18.65 from kernel.org (checked by SHA-256) and builds it with <code>recipes/linux/kernel.config</code> on top of the kernel's <code>tinyconfig</code>: one CPU, no jump labels, no mitigations, no modules, no ACPI, no PCI. It stops at a line the kernel did not take. With busybox (<code>tools/build-busybox.sh</code>, shared with neofetch's build) and <code>recipes/linux/init</code> it packs an initramfs. Two builds give the same files.</li>
 <li><b>The lifter reads a kernel</b> (<code>--machine</code>, or any image in the upper half of the address space): 10,853 functions and 583,233 instructions. It does not lift 3,958 of them yet (0.68 %), all instructions of the system: <code>sti</code>, <code>cli</code>, <code>pushfq</code>, <code>wrmsr</code> and about fifty rarer kinds. A kernel's code is taken from its sections, since its executable segment holds its strings too.</li>
