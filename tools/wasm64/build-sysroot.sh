@@ -19,9 +19,12 @@ if ! new_enough; then
   export PATH=$out/.venv/bin:$PATH
 fi
 # compiler-rt's builtins: every one that compiles for wasm (the x87's and the like do not), as wasi-sdk's own
-tar -xJf "$llvm_tar" -C "$tmp" --wildcards '*/compiler-rt/lib/builtins/*'
+# (GNU tar matches a member by pattern only with --wildcards; macOS's bsdtar does so always, and has no such option)
+wild=; tar --version 2> /dev/null | grep -q GNU && wild=--wildcards
+tar -xJf "$llvm_tar" -C "$tmp" $wild '*/compiler-rt/lib/builtins/*'
 B=$(echo "$tmp"/llvm-project-*/compiler-rt/lib/builtins); mkdir -p "$tmp/rt"
-ls "$B"/*.c | xargs -P "$JOBS" -I{} sh -c 'n=$(basename "{}" .c); "$0/bin/clang" --target=wasm64-wasip1-threads -O2 -matomics -mbulk-memory -ffreestanding -fno-builtin -I"$1" -c "{}" -o "$2/rt/$n.o" 2> /dev/null || true' "$W" "$B" "$tmp"
+# (the file is the command's last argument: macOS's xargs refuses a long command with -I)
+ls "$B"/*.c | xargs -P "$JOBS" -n 1 sh -c 'n=$(basename "$3" .c); "$0/bin/clang" --target=wasm64-wasip1-threads -O2 -matomics -mbulk-memory -ffreestanding -fno-builtin -I"$1" -c "$3" -o "$2/rt/$n.o" 2> /dev/null || true' "$W" "$B" "$tmp"
 for need in multi3 udivti3 addtf3 multf3 extenddftf2 trunctfdf2 fixtfsi floatsitf comparetf2; do [ -f "$tmp/rt/$need.o" ] || { echo "build-sysroot.sh: compiler-rt's $need did not compile" >&2; exit 1; }; done
 rm -rf "$out/resource"; mkdir -p "$out/resource/lib/wasm64-unknown-wasip1-threads"
 "$W/bin/llvm-ar" rcs "$out/resource/lib/wasm64-unknown-wasip1-threads/libclang_rt.builtins.a" "$tmp"/rt/*.o

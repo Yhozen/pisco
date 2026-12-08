@@ -98,7 +98,7 @@ features = ["fpu", "tsc", "cx8"]            # the virtual CPU; default: the base
 heap_fill = 0xCD
 [registry]
 'HKLM\Software\Microsoft\Direct3D' = { DisableMMX = 1 }
-[hints.pisco]                               # pisco's own: the lifted C in 16 files, clang's level for it
+[hints.pisco]                               # pisco's own: the lifted C in 16 files, clang's options for it
 split = 16
 opt = "-O1"
 ```

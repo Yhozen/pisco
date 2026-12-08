@@ -545,7 +545,10 @@ pub struct Lifted { pub dir: PathBuf, pub bits: u32, pub low: u64, pub high: u64
 fn cflags(t: &Tools, cache: &Path, opt: &str, bits: u32, os: &str) -> Vec<String> {
     let linux = os == "linux";
     let mut f: Vec<String> = target(t);
-    f.extend(["-mllvm", "-wasm-enable-sjlj", opt, "-fno-strict-aliasing", "-Wno-everything"].map(String::from));
+    f.extend(["-mllvm", "-wasm-enable-sjlj"].map(String::from));
+    // (a recipe's opt was checked when it was read; a base's is one word)
+    f.extend(crate::recipe::opt_words(opt).unwrap_or_else(|_| vec![opt.to_string()]));
+    f.extend(["-fno-strict-aliasing", "-Wno-everything"].map(String::from));
     // the compiler's memory analysis looks further than its defaults (tools/build-app.sh says why)
     for limit in ["-memdep-block-scan-limit=2000", "-memdep-block-number-limit=5000", "-dse-memoryssa-scanlimit=2000", "-dse-memoryssa-walklimit=1000", "-dse-memoryssa-defs-per-block-limit=50000", "-earlycse-mssa-optimization-cap=5000"] { f.extend(["-mllvm".to_string(), limit.to_string()]); }
     f.push(format!("-I{}", t.root.join("rt").display()));
@@ -625,6 +628,10 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
     for l in &r.load { key.push_str(&format!("load {l}\n")); }
     for h in ["rt/cpu.h", "rt/modules.h"] { key.push_str(&format!("{h} {}\n", oci::sha256(&io(std::fs::read(t.root.join(h)), &t.root.join(h))?))); }
     key.push_str(&format!("clang {}\nopt {}\n", t.clang_version, r.opt));
+    // the lifter's own switches that change the C it writes (docs/speed.md): a build with one set is another lift
+    for v in ["LIFTER_AGAIN", "LIFTER_AGAIN_ALL", "LIFTER_MUSTTAIL", "LIFTER_PART_BYTES"] {
+        if let Some(x) = std::env::var_os(v) { key.push_str(&format!("env {v}={}\n", x.to_string_lossy())); }
+    }
     let key = oci::sha256(key.as_bytes());
     let out = cache.join("lift").join(&key);
     let time = Instant::now();

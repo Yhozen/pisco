@@ -16,6 +16,8 @@
 //          sent to the server (POST /capture/shot), which saves it as a PNG.
 //          &probe=<n> (log presented frame n's size, centre and corner pixels, and how many pixels differ from the
 //          corner: a check that needs no image file)
+//          &passprobe=<s>@<u>,<v>;... (log the full-screen passes of the first frame begun <s> seconds in: each
+//          draw's targets, textures and constant buffers at those points; web/gpu/probe.js)
 //          &state=<name> (the app's state in a file in OPFS: a machine's snapshots, an app's saves; web/browser/state.js,
 //          loaded only then)
 //          &touch=<controls> (experimental, docs/player.md#touch: the app's gamepad drawn over the picture where there
@@ -441,7 +443,7 @@ bus.onmessage = (e) => {
   if (m.gpu !== undefined) {
     if (!device) { log('gpu: no WebGPU device: the app cannot draw'); return; }
     drawn = true;
-    startBackend({ memory, ring: m.gpu, wide, device, canvas, dir, log, onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
+    startBackend({ memory, ring: m.gpu, wide, device, canvas, dir, log, passProbe: q.get('passprobe'), onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
       fetchFile, onPresent: (f) => { screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
       window.swGpu = s;
       if (q.get('stats') === '1') setInterval(() => console.log(`gpu stats: ${JSON.stringify({ ...s, errors: s.errors.count })}`), 3000);
@@ -543,7 +545,7 @@ async function run(image) {
   // the GPU: what it can do is known before the app asks
   if (adapter) {
     try {
-      const want = ['texture-compression-bc', 'rg11b10ufloat-renderable', 'float32-filterable', 'depth32float-stencil8', 'bgra8unorm-storage'].filter((f) => adapter.features.has(f));
+      const want = ['texture-compression-bc', 'rg11b10ufloat-renderable', 'float32-filterable', 'depth32float-stencil8', 'bgra8unorm-storage', 'indirect-first-instance', 'texture-formats-tier1', 'texture-formats-tier2'].filter((f) => adapter.features.has(f));
       // as many bindings a stage as the adapter has: a Direct3D 11 shader may use 128 textures and 16 samplers, and
       // WebGPU's defaults (16 sampled textures a stage) are below what Asteroids' shaders use (17)
       const limits = {};

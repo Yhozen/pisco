@@ -268,7 +268,14 @@ static int reserve(int tenths) {
 
 // ---- --where: the addresses the system gives, each written and read back. A high-heap build (docs/memory.md) puts
 // the heap's, malloc's and VirtualAlloc's above 4 GiB; Windows (and Wine) mostly below ----
-static DWORD WINAPI where_thread(void *p) { volatile u64 local = 0x5157; *(u64 *)p = (u64)&local; return (DWORD)(local == 0x5157); }
+// The thread also sleeps: five times 20 ms must take 80 ms or more by the tick count (16 ms steps on Windows). With
+// the high heap its stack is above 4 GiB, and a C library that cut the sleep's pointers to 32 bits read a time of 0
+// from below (tools/wasm64/port-wasi-libc.py, poll_oneoff): the thread span, and the host wrote its answer there.
+static DWORD WINAPI where_thread(void *p) {
+  volatile u64 local = 0x5157; *(u64 *)p = (u64)&local;
+  ULONGLONG t0 = GetTickCount64(); for (int i = 0; i < 5; i++) Sleep(20);
+  return (DWORD)(local == 0x5157) | (GetTickCount64() - t0 >= 80 ? 2 : 0);
+}
 static void where(void) {
   u64 *h = HeapAlloc(GetProcessHeap(), 0, 4096), *m = malloc(100), *c = calloc(1, 3 << 20), *v = VirtualAlloc(0, 65536, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
   u64 *big = VirtualAlloc(0, 64 << 20, MEM_RESERVE, PAGE_NOACCESS), *got = big ? VirtualAlloc(big, 65536, MEM_COMMIT, PAGE_READWRITE) : 0;
@@ -280,7 +287,8 @@ static void where(void) {
     for (int i = 0; i < 5; i++) if (all[i][0] != (0x1234567890abcdefull ^ i) || all[i][1] != (u64)all[i]) fail("an allocation read back", i);
   }
   HANDLE t = CreateThread(0, 0, where_thread, &tstack, 0, 0); DWORD code = 0;
-  if (!t || WaitForSingleObject(t, INFINITE) || !GetExitCodeThread(t, &code) || code != 1) fail("a thread's stack", 0);
+  if (!t || WaitForSingleObject(t, INFINITE) || !GetExitCodeThread(t, &code) || !(code & 1)) fail("a thread's stack", 0);
+  else if (!(code & 2)) fail("a thread's sleeps: five of 20 ms took less than 80 ms", 0);
   printf("memory64: where: heap, malloc, calloc, VirtualAlloc and a thread's stack written and read\n");
   printf("addr: HeapAlloc 0x%llx, malloc 0x%llx, calloc 0x%llx, VirtualAlloc 0x%llx, reserved 0x%llx, stack 0x%llx, thread stack 0x%llx\n",
          (u64)h, (u64)m, (u64)c, (u64)v, (u64)big, (u64)&local, tstack);

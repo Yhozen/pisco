@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# fixtures/d3d11/build.sh [out dir, default out/d3d11]: the six Direct3D 11 programs of our own (triangle, cube, rtt,
-# compute, textures, msaa) into <out>/game. Their shaders are HLSL (the .hlsl files here), compiled to DXBC (shader model 5.0) by
+# fixtures/d3d11/build.sh [out dir, default out/d3d11]: the seven Direct3D 11 programs of our own (triangle, cube, rtt,
+# compute, textures, msaa, indirect) into <out>/game. Their shaders are HLSL (the .hlsl files here), compiled to DXBC (shader model 5.0) by
 # Microsoft's d3dcompiler_47.dll run under the oracle's Wine (hlslc.exe, ours, calls its D3DCompile) and put into
 # the programs as bytes (<out>/gen/shaders.h). The DLL is the user's: ezEngine's release has it. Nothing it makes
 # goes into the repository.
@@ -18,7 +18,7 @@ mkdir -p "$out/cso" "$out/gen" "$out/game"
 "$CC" -O2 "$here/hlslc.c" -o "$out/cso/hlslc.exe"
 cp "$D3DCOMPILER" "$out/cso/d3dcompiler_47.dll"
 : > "$out/gen/shaders.h.tmp"
-for s in triangle_vs triangle_ps cube_vs cube_ps rtt_color_vs rtt_color_ps rtt_tex_vs rtt_tex_ps compute_cs tex_vs tex_array_ps tex_cube_ps tex_level_ps msaa_vs; do
+for s in triangle_vs triangle_ps triangle_gs cube_vs cube_ps rtt_color_vs rtt_color_ps rtt_tex_vs rtt_tex_ps compute_cs tex_vs tex_array_ps tex_cube_ps tex_level_ps msaa_vs indirect_vs indirect_ps indirect_cs; do
   cp "$here/$s.hlsl" "$out/cso/"
   # a .cso is made again only when its source changed
   if [ ! -f "$out/cso/$s.cso" ] || [ "$here/$s.hlsl" -nt "$out/cso/$s.cso" ]; then
@@ -28,9 +28,9 @@ for s in triangle_vs triangle_ps cube_vs cube_ps rtt_color_vs rtt_color_ps rtt_t
   { echo "static const unsigned char ${s}[] = {"; od -An -v -tx1 "$out/cso/$s.cso" | sed 's/ \([0-9a-f][0-9a-f]\)/0x\1,/g'; echo "};"; } >> "$out/gen/shaders.h.tmp"
 done
 mv "$out/gen/shaders.h.tmp" "$out/gen/shaders.h"
-for p in triangle cube rtt compute textures msaa; do
+for p in triangle cube rtt compute textures msaa indirect; do
   "$CC" -O2 -I"$out/gen" "$here/$p.c" -o "$out/game/$p.exe" -ld3d11 -ldxgi -ldxguid -luuid -luser32 -lgdi32
 done
 # and one of Direct3D 12, without shaders (fixtures/d3d12/copy.c: buffer copies and fences)
 "$CC" -O2 "$root/fixtures/d3d12/copy.c" -o "$out/game/copy.exe" -ld3d12 -ldxguid
-echo "$out/game: triangle.exe cube.exe rtt.exe compute.exe textures.exe msaa.exe copy.exe ($(ls "$out"/cso/*.cso | wc -l) shaders)"
+echo "$out/game: triangle.exe cube.exe rtt.exe compute.exe textures.exe msaa.exe indirect.exe copy.exe ($(ls "$out"/cso/*.cso | wc -l) shaders)"

@@ -41,6 +41,10 @@
 // in its flags, beside D3D12's: a D3D12 buffer, which gets 64 KiB past its end on the GPU (a constant buffer view
 // near the end still has the 64 KiB its translated shader declares; WebGPU checks the bound range against it)
 #define GPU_RESOURCE_CBV_TAIL 0x80000000u
+// a buffer with backing that the CPU only writes (Direct3D 11's without D3D11_CPU_ACCESS_READ: the app cannot map it
+// to read): what the GPU writes to it is not read back into its backing. The back end holds those bytes: it does not
+// take them from the backing again until the app writes them (GPU_L_BUFFER_HOME, or a GPU_L_MEM_ operation there)
+#define GPU_RESOURCE_WRITE_ONLY 0x40000000u
 // id
 #define GPU_R_DESTROY 2
 // id, bytes, the serialized root signature (RTS0 part or a whole container holding one)
@@ -177,6 +181,20 @@
 // a texture's unordered access view filled with one value (ClearUnorderedAccessViewUint / Float): the view's
 // descriptor words (8), the four values (u32, or float bits), 1 when they are floats
 #define GPU_L_CLEAR_UAV 35
+// a draw whose arguments the GPU reads from a buffer, where a compute shader may have written them (Direct3D 11's
+// DrawInstancedIndirect): buffer resource id, byte offset into it lo, hi (a multiple of 4). There: vertex count,
+// instance count, first vertex, first instance (u32 each; WebGPU's drawIndirect reads the same words)
+#define GPU_L_DRAW_INDIRECT 36
+// the same for an indexed draw (DrawIndexedInstancedIndirect): index count, instance count, first index, base vertex
+// (signed), first instance (WebGPU's drawIndexedIndirect)
+#define GPU_L_DRAW_INDEXED_INDIRECT 37
+// a dispatch whose group counts the GPU reads from a buffer (DispatchIndirect): buffer resource id, offset lo, hi;
+// there: x, y, z (WebGPU's dispatchWorkgroupsIndirect)
+#define GPU_L_DISPATCH_INDIRECT 38
+// the app writes bytes of a GPU_RESOURCE_WRITE_ONLY buffer: buffer resource id, offset lo, hi, bytes lo, hi, keep.
+// They are the backing's again. keep 1: the app writes only some of them, so what the GPU wrote of them is read back
+// into the backing first, and the front end waits for that
+#define GPU_L_BUFFER_HOME 39
 
 // ---- descriptors: 32-byte records the front end writes into descriptor heaps in guest memory ----
 #define GPU_DESC_BYTES 32

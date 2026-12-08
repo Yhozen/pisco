@@ -208,7 +208,7 @@ tests/run.sh loops bench                       # the fixtures: right first
 BASE=windows-x64 tools/build-app.sh <exe> out/<app>      # its log says how many loops count their rounds
 node web/run-node.mjs out/<app>/app.wasm <exe>
 node --cpu-prof --cpu-prof-dir=/tmp/prof web/run-node.mjs out/<app>/app.wasm <exe>   # where the time goes
-LIFTER_AGAIN=0 ...                             # no loop counts its rounds (the lifter reads it)
+LIFTER_AGAIN=0 ...                             # no loop counts its rounds (the lifter reads it; a lift of its own for pisco build)
 ```
 
 A machine that is building something gives timings that are wrong by half: wait for it, or count CPU time.

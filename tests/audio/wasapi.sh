@@ -5,6 +5,11 @@
 #   - on the virtual clock (SW_CLOCK), what it prints must be what it prints under Wine (fixtures/wasapi/expected.txt;
 #     tools/oracle-wine/oracle.sh run wasapi <exe> makes it again), and its sound (SW_AUDIO_WAV) two tones of a
 #     second, the same samples on a second run;
+#   - on the virtual clock with --threads (each tone on a thread of its own, the main thread waiting): the same lines,
+#     and a recording that several threads wrote (the mixer runs on the thread that moves the clock: the two tones'
+#     threads, and the main thread when it finds the others waiting) is the same two seconds: its length, each
+#     second at the tone's level, the samples of the run without threads, on two runs. Before 61fab98 each thread
+#     kept its own place in the file and opened it anew; this recording then said it held 0.02 s;
 #   - on the host's clock (the mixer's thread, the event signalled from it), the same lines;
 #   - when the oracle's recording is there (out/oracle/wasapi/wine-audio.wav, from `oracle.sh start` and `stop`):
 #     it sounds about as long and as loud as ours.
@@ -14,7 +19,7 @@ d=out/wasapi; mkdir -p $d
 fail() { echo "$*"; exit 1; }
 fixtures/wasapi/build.sh $d > $d/build.log 2>&1 || fail "fixtures/wasapi did not compile ($d/build.log)"
 BASE=windows-x64 tools/build-app.sh $d/wasapi.exe $d/wasm > $d/lift.log 2>&1 || fail "fixtures/wasapi did not build ($d/lift.log)"
-run() { SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/wasapi.exe; }
+run() { SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/wasapi.exe "$@"; }
 same() { # what a run printed, against Wine's
   cmp -s "$1" fixtures/wasapi/expected.txt || { echo "$2: differs from what it prints under Wine (< ours, > Wine):"; diff "$1" fixtures/wasapi/expected.txt | head -12; exit 1; }
 }
@@ -26,6 +31,15 @@ read -r len mean peak sum <<<"$(level $d/sound.wav)"; read -r _ _ _ sum2 <<<"$(l
 [ "$mean" = -15.1 ] && [ "$peak" = -12.0 ] && [ "$len" = 2.0 ] || fail "the sound is not the two tones: $len s, mean $mean dB, peak $peak dB"
 [ "$sum" = "$sum2" ] || fail "two runs gave different sound ($sum, $sum2)"
 echo "virtual clock: $(wc -l < fixtures/wasapi/expected.txt) lines equal Wine's; sound $len s, mean $mean dB, peak $peak dB, samples $sum on both runs"
+# each second's RMS, rounded to a dB (tools/wav-levels.mjs); past the two tones come 480 frames near silence
+seconds() { node tools/wav-levels.mjs "$1" | sed -n 's/^seconds (dB): //p'; }
+for i in 1 2; do
+  SW_CLOCK=16667 SW_AUDIO_WAV=$d/threads$i.wav run --threads > $d/got-threads$i.txt 2>&1; same $d/got-threads$i.txt "the virtual clock, --threads (run $i)"
+  read -r tlen _ _ tsum <<<"$(level $d/threads$i.wav)"; tsec=$(seconds $d/threads$i.wav)
+  [ "$tlen" = 2.0 ] && [[ "$tsec" == "-15 -15"* ]] || fail "--threads (run $i): the recording is not the two tones: $tlen s, seconds at ${tsec:-nothing} dB"
+  [ "$tsum" = "$sum" ] || fail "--threads (run $i): the samples differ from the run without threads ($tsum, $sum)"
+done
+echo "virtual clock, --threads: the same lines; sound $tlen s, seconds at $tsec dB, samples $tsum on both runs"
 run > $d/got-host.txt 2>&1; same $d/got-host.txt "the host's clock"
 echo "host's clock: the same lines"
 w=out/oracle/wasapi/wine-audio.wav
