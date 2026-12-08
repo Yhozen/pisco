@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The forms of gen32.py whose lifted C differs from the CPU today, one a line: the program (win: the PE32's C, dos:
+# the LE's) and the form, then why. native32.sh test fails when the lifted C differs in a form not listed here.
+
+# (none since 2026-12-08: the first run found none)

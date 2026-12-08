@@ -374,7 +374,9 @@ reasoning and the measurements that chose it: [folded](folded.md#kernel-as-an-ap
   `shld` by 0, divisions whose quotient does not fit, a 64-bit `idiv` that stops), 5 open. All 29 fixed in
   `rt/cpu.h` and the lifter: then 1,494 proved, 0 wrong, 12 open (divisions and the 64-bit multiplications, which
   the solver does not finish). `tests/run.sh insn`, a default step, runs the forms on the CPU against the lifted C
-  and the specification, no prover needed. The same
+  and the specification, no prover needed; `tests/run.sh insn32` does the same for 1,419 forms of 32-bit code
+  (`rcl`, `rcr`, the #DE cases), lifted as a Windows program and as a DOS program and run on the CPU in 32-bit
+  mode: none differs. The same
   facts in Lean 4 and Rocq, `mulhu64` proved where the solvers give no answer, and the GPU ring model-checked in
   TLA+: it holds without its timeouts.
 - **Research, upstream's x86-64 as the base** (x86-paths.md, section 11): unkernel's `x86-exp` runs x86-64 programs as
