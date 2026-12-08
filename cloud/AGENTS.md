@@ -21,8 +21,8 @@ apps/site/public/           the static pages, served through the Worker
 apps/site/scripts/          Node scripts: put a tree in the bucket (put.ts), the site locally (dev.ts), the smoke file
 apps/site/test/             Vitest: the real Worker in miniflare; smoke.test.ts runs against a deployed site
 apps/store/                 the store's frontend (Effect UI, prerendered by Vite); its PLAN.md and AGENTS.md first
-.agents/skills/             skills (learn-alchemy, test-behaviour, uncomplect, investigate-a-failure; port-a-mock,
-                            embed-the-player, add-a-listing for the store); UPSTREAM.md
+.agents/skills/             skills (learn-alchemy, test-behaviour; port-a-mock, add-a-listing for the store);
+                            UPSTREAM.md
 ```
 
 ## Commands (from cloud/)
