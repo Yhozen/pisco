@@ -237,17 +237,71 @@ export async function isImageDir(p) {
   try { return fs.statSync(path.join(p, 'oci-layout')).isFile() && fs.statSync(path.join(p, 'index.json')).isFile(); } catch { return false; }
 }
 
-// ---- the browser: the page reads the documents and the module over HTTP. An image exported for a web server
-// (tools/web-export.mjs, docs/spec/image.md#an-image-over-http) has a drive.json, and its files are at
-// ../../../files/sha256/<hex>; one served by tools/serve.mjs from its folder has its drive below <image>/c/ instead.
-// onBytes(n): each response's bytes as they come (the page's `fetching`)
-export async function fetchImage(url, { onBytes = () => {} } = {}) {
+// ---- the browser: the page reads the documents and the module through a source: the server, or this origin's
+// OPFS. An image exported for a web server (tools/web-export.mjs, docs/spec/image.md#an-image-over-http) has a
+// drive.json, and its files are at ../../../files/sha256/<hex>; one served by tools/serve.mjs from its folder has its
+// drive below <image>/c/ instead. An image kept in OPFS (docs/building-in-the-page.md) is the exported tree:
+// pisco-build/images/<app>/<v>/ and pisco-build/files/sha256/<hex>.
+// A source is { where (for messages), read(rel, { cache, onBytes }) -> the bytes, or null when there is no such
+// file, files(hexes) -> what the workers find a file by its sha256 in (fileUrl), layers (the drive below
+// <image>/c/, or null) }
+export function httpSource(url) {
   const base = url.endsWith('/') ? url : url + '/';
+  return {
+    where: base, layers: `${base}c/`,
+    async read(rel, { cache = true, onBytes = () => {} } = {}) {
+      const r = await fetch(base + rel, cache ? {} : { cache: 'no-cache' });
+      if (r.status === 404) return null;
+      if (!r.ok) throw new Error(`image: ${base + rel}: ${r.status}`);
+      const parts = [], reader = r.body.getReader(); let n = 0;
+      for (let c; !(c = await reader.read()).done;) { parts.push(c.value); n += c.value.length; onBytes(c.value.length); }
+      const bytes = new Uint8Array(n); n = 0; for (const p of parts) { bytes.set(p, n); n += p.length; }
+      return bytes;
+    },
+    files: async () => new URL('../../../files/sha256/', base).href,   // (a file's size is checked when it is read)
+  };
+}
+// An image in this origin's OPFS. A worker reads a file by a synchronous request, and it can make one to the blob URL
+// of an OPFS file, with a Range too (measured in Chrome 158 for BP5: docs/building-in-the-page.md). So `files` is a
+// map from each file's hash to such a URL, made before the app starts (about 0.7 ms a file, made side by side)
+export function opfsSource(app, version) {
+  const top = ['pisco-build', 'images', app, version], where = `opfs:${top.join('/')}/`;
+  const missing = (e) => e?.name === 'NotFoundError' || e?.name === 'TypeError';   // (TypeError: a name OPFS does not take)
+  const folder = async (parts) => {
+    if (typeof navigator.storage?.getDirectory !== 'function') throw new Error('this browser has no OPFS');
+    let d = await navigator.storage.getDirectory(); for (const p of parts) d = await d.getDirectoryHandle(p); return d; };
+  return {
+    where, layers: null,
+    async read(rel, { onBytes = () => {} } = {}) {
+      const parts = rel.split('/');
+      try {
+        const f = await (await (await folder([...top, ...parts.slice(0, -1)])).getFileHandle(parts.at(-1))).getFile();
+        const bytes = new Uint8Array(await f.arrayBuffer()); onBytes(bytes.length); return bytes;
+      } catch (e) { if (missing(e)) return null; throw new Error(`image: ${where}${rel}: ${e.message}`); }
+    },
+    // each file must be there with the size drive.json gives: a copy stopped part way leaves files that are empty or
+    // short (getFileHandle with create makes the file before its bytes are written), and such an image is refused here
+    async files(sizes) {
+      const d = await folder(['pisco-build', 'files', 'sha256']).catch((e) => { if (missing(e)) return null; throw e; });
+      const gone = [], short = [], urls = new Map(await Promise.all([...sizes].map(async ([h, size]) => {
+        let f; try { f = await (await d.getFileHandle(h)).getFile(); } catch (e) { if (d && !missing(e)) throw e; gone.push(h); return [h, null]; }
+        if (f.size !== size) { short.push(`${h} (${f.size} bytes, not ${size})`); return [h, null]; }
+        return [h, URL.createObjectURL(f)];
+      })));
+      if (gone.length) throw new Error(`image: ${gone.length} of the drive's files are not in OPFS (pisco-build/files/sha256/), ${gone[0]} among them`);
+      if (short.length) throw new Error(`image: ${short.length} of the drive's files in OPFS do not have their size, ${short[0]} among them`);
+      return urls;
+    },
+  };
+}
+// A file's URL from its sha256 (hex): `files` is the server's folder of files, or OPFS's map (above)
+export const fileUrl = (files, hex) => (typeof files === 'string' ? files + hex : files.get(hex) ?? null);
+// The image's documents (index.json, the manifest, the config), each blob checked against its digest; the drive and
+// the modules when asked. onBytes(n): the bytes as they come (the page's `fetching`)
+export async function readImage(source, { onBytes = () => {} } = {}) {
   const get = async (rel, digest) => {
-    const r = await fetch(base + rel, digest ? {} : { cache: 'no-cache' }); if (!r.ok) throw new Error(`image: ${base + rel}: ${r.status}`);
-    const parts = [], reader = r.body.getReader(); let n = 0;
-    for (let c; !(c = await reader.read()).done;) { parts.push(c.value); n += c.value.length; onBytes(c.value.length); }
-    const bytes = new Uint8Array(n); n = 0; for (const p of parts) { bytes.set(p, n); n += p.length; }
+    const bytes = await source.read(rel, { cache: !!digest, onBytes });
+    if (!bytes) throw new Error(`image: ${source.where}${rel}: not found`);
     if (digest) {
       const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
       if (`sha256:${h}` !== digest) throw new Error(`image: blob ${digest} does not have that digest`);
@@ -259,11 +313,14 @@ export async function fetchImage(url, { onBytes = () => {} } = {}) {
   const { module } = checkManifest(manifest);
   const config = checkConfig(JSON.parse(utf8.decode(await get(blobPath(manifest.config.digest), manifest.config.digest))));
   // the rest when it is wanted (after the page has checked what the app needs): the drive, the modules
-  const image = { url: base, digest: desc.digest, manifest, config, settings: settings(config), module, driveIndex: null, files: null, drive: null,
+  const image = { where: source.where, digest: desc.digest, manifest, config, settings: settings(config), module, driveIndex: null, files: null, drive: null,
     wasm: () => get(blobPath(module.digest), module.digest), blob: (digest) => get(blobPath(digest), digest) };
   image.loadDrive = async () => {
-    image.driveIndex = await get('drive.json').then((b) => JSON.parse(utf8.decode(b)), (e) => { if (/: 404$/.test(e.message)) return null; throw e; });
-    if (image.driveIndex) image.files = new URL('../../../files/sha256/', base).href; else image.drive = `${base}c/`;
+    const d = await source.read('drive.json', { cache: false, onBytes });
+    image.driveIndex = d ? JSON.parse(utf8.decode(d)) : null;
+    if (image.driveIndex) image.files = await source.files(new Map(image.driveIndex.entries.filter((e) => e.sha256).map((e) => [e.sha256, e.size ?? 0])));
+    else if (source.layers) image.drive = source.layers;
+    else throw new Error(`image: ${source.where}drive.json: not found`);
     return image;
   };
   return image;

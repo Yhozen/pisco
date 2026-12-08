@@ -75,7 +75,7 @@ Imports of a Windows or console app that nothing implements become stubs that lo
   unresolved (a tail call through a pointer, or a switch not recognised) is a call through the runtime, which stops
   if its target is no function; `LIFTER_LIST_JMP=1` lists each with the instructions before it. A function's body over 128 KB of C (`LIFTER_PART_BYTES`) is written as parts, each a function of its
   own that returns the label to go on at, run in turn by the function: clang's time on one function grows faster
-  than its size (Narbacular Drop's largest took 150 s; [research/builder-in-the-page.md](research/builder-in-the-page.md)).
+  than its size (Narbacular Drop's largest took 150 s; [folded.md](folded.md#builder-x0)).
   Not for a Linux program's, a DOS program's or a machine's functions, nor for one with landing pads.
 - **The virtual CPU**: CPUID reports up to SSE4.2 and POPCNT, so an app that asks picks its SSE paths. AVX, AVX2,
   FMA and BMI are lifted all the same (`avx.rs`, `rt/avx.h`; masked moves and gathers too), for apps built for a

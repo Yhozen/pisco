@@ -10,4 +10,4 @@ machine.
   compiles in 29.5 s instead of 186.8 s. The game's files and its recorded session are unchanged.
 - **A build in a browser tab, measured**: the lifter, clang, innoextract and cabextract run as WebAssembly in
   Chrome. Narbacular Drop was built in a tab from its installer, and the result plays its session. Building in the
-  page is in the backlog for now ([docs/research/builder-in-the-page.md](https://github.com/Yhozen/pisco/blob/main/docs/research/builder-in-the-page.md)).
+  page is in the backlog for now ([docs/research/builder-in-the-page.md](https://github.com/Yhozen/pisco/blob/757f406bde55/docs/research/builder-in-the-page.md)).

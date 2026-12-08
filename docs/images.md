@@ -168,6 +168,11 @@ its program. What the machine needs besides:
 | build one (`pisco build`, `pisco install` of an app that is built here) | bash and Python 3 (the import table, the recipe's CPU); curl and tar. The compiler is fetched ([below](#the-toolchain)); the installers are read by `pisco` |
 | take a recipe from a git source | git |
 
+A Homebrew formula over v0.2.0's archives, `packaging/homebrew/pisco.rb`, declares Node, innoextract and
+cabextract (v0.3.0 reads the installers itself, so a formula for it needs only Node); on macOS, bash, Python 3,
+curl, tar and git are the system's. It is not published (no tap yet).
+[research/homebrew.md](research/homebrew.md) has what it was tried on and what publishing it takes.
+
 The experimental release runs apps with no Node at all ([the Bun host](#the-experimental-bun-host)).
 
 ### Without the repository: a user's guide
