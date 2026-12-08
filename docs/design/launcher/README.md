@@ -60,9 +60,28 @@ everything is a fade or nothing. The tabs' highlight slides between tabs; B's fo
 backdrop cross-fades under it; C's case widens and turns its face towards the person; starting a game in B and C
 grows the card into the screen with a view transition.
 
-## Not decided
+## Decided (2026-12-08)
 
-- Which direction, or which parts of each: A's rows and page, B's for the sofa (the launcher's `--tv`), C's shelf.
-  B and C could be one app's two modes, as SteamOS has a desktop and a gaming mode.
-- Artwork made for each game (a commission, or the game's makers' own with their leave) instead of the motifs.
-- The mocks pretend a real pad is pressed with the keyboard; the launcher's `Pads` already reads one.
+The launcher ([cloud/apps/launcher](../../../cloud/apps/launcher)) is A and B, two modes of one app, as SteamOS has
+a desktop mode and a gaming mode. C is set aside: ten games fill its shelf, twenty-five would not fit it, and titles
+set sideways are slow to read. Its motion (a filter that re-sorts, a case turning to its face) can come back in A
+and B.
+
+- **A, for a mouse**, is the library at `/launcher/`: a game on this computer large on top, then rows. A group of
+  four games or more has its own row; the smaller ones go together in "Get more", in the place of the first of
+  them, so that a row of one or two games does not look empty.
+- **B, for a controller**, is `/launcher/tv` and a game's page with `mode=tv`. A pad's first press in the library
+  opens it, and so does the shell's `--tv`. A plays (it asks first if it must), Y opens the game's page, the menu
+  leads back to the library, B goes back.
+- **The cards come from the listings**: `[card]` in `recipes/<app>/listing.toml`
+  ([docs/spec/catalogue.md](../../spec/catalogue.md#card)). A game without one gets colours and a motif from its name.
+  `frame` (Doom) is the game's own picture; the launcher's page cannot show the site's pictures (the site's
+  cross-origin policy, and `pisco serve` does not serve `/media/`), so lines stand in for it there.
+
+![The launcher: the library](shots/launcher-library.webp)
+![The launcher: a game](shots/launcher-game.webp)
+![The launcher, for a controller](shots/launcher-tv.webp)
+![The launcher, for a controller: getting Tag](shots/launcher-tv-consent.webp)
+
+Still open: artwork made for each game (a commission, or the game's makers' own, with their leave) in place of the
+motifs; a real controller pressed through it (the pad's mapping is tested as a function, not with a pad).

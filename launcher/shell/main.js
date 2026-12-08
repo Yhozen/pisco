@@ -8,7 +8,7 @@
 //   PISCO=<program>             the pisco to use when the app carries no kit of its own
 //   PISCO_PORT=<n>              another port than 7472 (tests only: the saves of the page belong to the origin)
 //   PISCO_LAUNCHER=<folder>     the launcher's built pages, passed to the pisco serve this starts
-//   PISCO_TV=1                  start in full screen, as --tv does
+//   PISCO_TV=1                  the controller mode, as --tv: full screen, on /launcher/tv
 //   PISCO_SHELL_GPU=swiftshader WebGPU on SwiftShader (Chromium's CPU Vulkan): for a machine with no GPU, as the tests
 //   PISCO_SHELL_EXTERNAL=log    say a link for the system's browser on stdout instead of opening it (tests)
 'use strict';
@@ -86,6 +86,8 @@ function appImageEntry() {
 
 let win = null, server = null, ready = false, pending = routeOf(process.argv);
 const tv = process.argv.includes('--tv') || process.env.PISCO_TV === '1';
+// The first page: the library for a mouse, or with --tv the controller mode's row (docs/design/launcher/).
+const HOME = tv ? '/launcher/tv' : '/launcher/';
 
 function go(r) {
   if (!win || !ready) { pending = r; return; }
@@ -228,13 +230,13 @@ app.whenReady().then(async () => {
   if (!win) return;
   if (s.error) { console.error(`pisco-play: ${s.error}: ${s.detail}`); win.loadURL(errorPage(s)); return; }
   ready = true;
-  const r = pending || '/launcher/';
+  const r = pending || HOME;
   pending = null;
   await win.loadURL(ORIGIN + r).catch((e) => console.error(`pisco-play: ${ORIGIN + r}: ${e.message}`));
   console.log(`pisco-play: window on ${ORIGIN + r} in ${Date.now() - t0} ms`);
 });
 app.on('window-all-closed', () => app.quit());
-app.on('activate', () => { if (!win && app.isReady()) { createWindow(); if (ready) win.loadURL(`${ORIGIN}/launcher/`); } });
+app.on('activate', () => { if (!win && app.isReady()) { createWindow(); if (ready) win.loadURL(ORIGIN + HOME); } });
 app.on('will-quit', stopServer);
 process.on('exit', stopServer);
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => app.quit());
