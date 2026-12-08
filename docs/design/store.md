@@ -99,10 +99,13 @@ On the web (rung 1, nothing installed)                On this computer (rung 2, 
 
 ### Rung 3: nothing installed, your own file
 
-The same build page in the tab (`/build?where=web`), with what would change beside it: nothing to install;
-a compiler for the tab (an estimate, ~60 MB) kept by the browser; building takes longer and the tab must stay
-open (an estimate: 2.5× the native compile, ~17 min); the app is kept in this browser only. The numbers in amber
-are estimates the experiment would replace. This is so the owner can judge what the experiment would buy.
+The same build page in the tab (`/build?where=web`), with what changes beside it: nothing to install; the
+person drops every file the recipe names (a page cannot fetch from the makers' sites); a compiler for the tab,
+about 30 MB fetched once and kept by the browser; 1 to 2 GB of memory while it builds; building takes longer (the
+compile 2.1 to 2.4 times the native one, measured by X0) and the tab stays open; the app is kept in this browser
+only, in "Built in this browser" on `/library`, and played by the same player. Not for phones. It is offered as an
+experiment, from `/check`'s answer and an app's page. The plan is [building-in-the-page.md](../building-in-the-page.md)
+(the store's S6 is its BP6); what X0 measured is in [research/builder-in-the-page.md](../research/builder-in-the-page.md).
 
 ## The direction
 
@@ -165,7 +168,8 @@ mode, the Esc rule and sound in [player.md](../player.md) (W1). Serving with ran
 events, installers read inside `pisco`, and how a page on the web finds it (Private Network Access) in
 [spec/local.md](../spec/local.md) (U0, U1); `pisco open` needs no Node (W2). The site, with its isolation headers, on Cloudflare in
 [cloud/](../../cloud/README.md) (C0, C2). Building in the tab, measured, in
-[research/builder-in-the-page.md](../research/builder-in-the-page.md) (X0). The store and the library
+[research/builder-in-the-page.md](../research/builder-in-the-page.md) (X0), and planned in
+[building-in-the-page.md](../building-in-the-page.md). The store and the library
 served by `pisco serve` from this computer (S5, [cloud/apps/store/](../../cloud/apps/store/AGENTS.md)), and a Mac
 app that starts PISCO (question 6: PISCO Play, [launcher/README.md](../../launcher/README.md)). The full list of asks and its numbers: [folded](../folded.md#store-engineering-asks).
 

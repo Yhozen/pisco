@@ -5,8 +5,8 @@ This folder is PISCO's store: the catalogue and the apps that run from a link on
 when PISCO serves it from their computer. S0 to S5 are built: the frame, the catalogue, the apps' pages, the home
 page with the player (`src/player/`), the check of a person's file (`src/file/`), "Get PISCO" with the release it
 installs (`src/release/`) and the PISCO it finds on the computer (`src/local/`), and, when `pisco serve` serves the
-pages, the library (`/library`) and a build followed (`/build`), through `@pisco-cloud/local`. S6, building in the page, waits for X1
-([builder-in-the-page.md](../../../docs/research/builder-in-the-page.md)); the plan S0 to S6 followed is folded
+pages, the library (`/library`) and a build followed (`/build`), through `@pisco-cloud/local`. S6, building in the page, is planned
+in [building-in-the-page.md](../../../docs/building-in-the-page.md) (BP6, after the engine's X1); the plan S0 to S6 followed is folded
 ([store-plan](../../../docs/folded.md#store-plan)). The design is decided: [docs/design/store.md](../../../docs/design/store.md) and the mocks beside it,
 direction "Index".
 
