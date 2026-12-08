@@ -7,6 +7,7 @@ extern "C" __declspec(dllimport) int __stdcall WriteFile(void *, const void *, u
 extern "C" __declspec(dllimport) void *__stdcall LoadLibraryA(const char *);
 extern "C" __declspec(dllimport) void *__stdcall GetProcAddress(void *, const char *);
 extern "C" __declspec(dllimport) void *__stdcall GetModuleHandleA(const char *);
+extern "C" __declspec(dllimport) int __stdcall FreeLibrary(void *);
 extern "C" __declspec(dllimport) void *__stdcall CreateThread(void *, size_t, unsigned long(__stdcall *)(void *), void *, unsigned long, unsigned long *);
 extern "C" __declspec(dllimport) unsigned long __stdcall WaitForSingleObject(void *, unsigned long);
 extern "C" __declspec(dllimport) int lib_add(int, int);
@@ -41,5 +42,16 @@ int main() {
   const char *what = "";
   try { lib_throw(7); } catch (const std::exception &e) { what = e.what(); }
   check("an exception thrown in the DLL, caught in the exe", strcmp(what, "seven") == 0);
+#ifdef __x86_64__
+  // a plugin loaded on demand, and the DLL only it imports (helper.dll): each importer holds a reference to what it
+  // imports, so the plugin's last FreeLibrary frees both, as Windows' loader does
+  void *p = LoadLibraryA("plugin.dll");
+  auto value = p ? (int (*)())GetProcAddress(p, "plugin_value") : nullptr;
+  check("LoadLibrary of a plugin loads the DLL it imports", p && GetModuleHandleA("helper.dll") && value && value() == 42);
+  void *p2 = LoadLibraryA("plugin.dll"); FreeLibrary(p2);
+  check("FreeLibrary of one of two references keeps the plugin and its DLL", GetModuleHandleA("plugin.dll") && GetModuleHandleA("helper.dll"));
+  FreeLibrary(p);
+  check("the plugin's last FreeLibrary frees it and the DLL only it imported", !GetModuleHandleA("plugin.dll") && !GetModuleHandleA("helper.dll"));
+#endif
   return fails;
 }

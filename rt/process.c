@@ -583,6 +583,10 @@ Thread *rt_thread_new(u64 stack_size) {
 // TLS callbacks and DllMain of every module (DLLs first, the exe last; in reverse on detach)
 // An on-demand module (MODULE_ON_DEMAND) is attached by LoadLibrary, not at start, and detached when FreeLibrary
 // takes its last reference; loaded again, its sections are read again from its file, as Windows maps a DLL afresh.
+// As Windows' loader counts them, each on-demand module that imports another holds one reference to it: loading
+// the importer takes it, and the importer's detach gives it back, so a DLL only plugins import goes with the last of
+// them (its static objects destroyed: ezEngine's subsystems of ezUtilities, which otherwise started again while the
+// engine shut down and waited for ever for a resource).
 static unsigned module_refs[256];
 static unsigned char module_was_loaded[256];
 int rt_module_loaded(const ModuleDef *m) { unsigned k = (unsigned)(m - rt_modules); return !(m->flags & MODULE_ON_DEMAND) || (k < 256 && module_refs[k]); }
@@ -734,20 +738,27 @@ static void map_module(unsigned k) {
 #endif
   if (m->tls_dir) M32(MP(m->tls_dir + 2 * PTR_SIZE)) = k; // the module's TLS index
 }
+// The on-demand modules m imports, each once (its import names are "dll!function", a DLL's many times)
+static unsigned module_deps(const ModuleDef *m, const ModuleDef **out) {
+  unsigned char seen[256] = {0}; unsigned n = 0;
+  for (unsigned i = m->first_import; i < m->first_import + m->import_count; i++) {
+    char dll[64]; const char *bang = strchr(import_names[i], '!');
+    size_t len = bang ? (size_t)(bang - import_names[i]) : 0; if (!len || len >= sizeof dll) continue;
+    memcpy(dll, import_names[i], len); dll[len] = 0;
+    const ModuleDef *d = rt_module_named(dll); unsigned j = d ? (unsigned)(d - rt_modules) : 256;
+    if (d && d != m && (d->flags & MODULE_ON_DEMAND) && j < 256 && !seen[j]) { seen[j] = 1; out[n++] = d; }
+  }
+  return n;
+}
 u64 rt_module_load(Cpu *c, const ModuleDef *m) {
   unsigned k = (unsigned)(m - rt_modules);
   if (!(m->flags & MODULE_ON_DEMAND) || k >= 256) return m->base;
   if (module_refs[k]++) return m->base;
   if (module_was_loaded[k]) map_module(k);   // loaded before and freed since: its data as the file has it
   module_was_loaded[k] = 1;
-  // the on-demand DLLs it imports first, as Windows' loader does
-  for (unsigned i = m->first_import; i < m->first_import + m->import_count; i++) {
-    char dll[64]; const char *bang = strchr(import_names[i], '!');
-    size_t n = bang ? (size_t)(bang - import_names[i]) : 0; if (!n || n >= sizeof dll) continue;
-    memcpy(dll, import_names[i], n); dll[n] = 0;
-    const ModuleDef *d = rt_module_named(dll);
-    if (d && d != m && (d->flags & MODULE_ON_DEMAND) && !module_refs[d - rt_modules]) rt_module_load(c, d);
-  }
+  // the on-demand DLLs it imports first, as Windows' loader does: one reference each
+  const ModuleDef *d[256]; unsigned nd = module_deps(m, d);
+  for (unsigned i = 0; i < nd; i++) rt_module_load(c, d[i]);
   if (rt_trace) rt_log("load %s at 0x%llx", m->name, m->base);
   attach_module(THREAD(c), m, 1);   // DLL_PROCESS_ATTACH
   return m->base;
@@ -755,8 +766,12 @@ u64 rt_module_load(Cpu *c, const ModuleDef *m) {
 int rt_module_free(Cpu *c, const ModuleDef *m) {
   unsigned k = (unsigned)(m - rt_modules);
   if (!(m->flags & MODULE_ON_DEMAND) || k >= 256 || !module_refs[k]) return 1;
-  if (module_refs[k] == 1) { attach_module(THREAD(c), m, 0); if (rt_trace) rt_log("free %s", m->name); }   // DLL_PROCESS_DETACH
-  module_refs[k]--;
+  if (module_refs[k] > 1) { module_refs[k]--; return 1; }
+  attach_module(THREAD(c), m, 0); if (rt_trace) rt_log("free %s", m->name);   // DLL_PROCESS_DETACH
+  module_refs[k] = 0;
+  // then the references it held to the DLLs it imports
+  const ModuleDef *d[256]; unsigned nd = module_deps(m, d);
+  for (unsigned i = 0; i < nd; i++) rt_module_free(c, d[i]);
   return 1;
 }
 static void load_modules(void) {

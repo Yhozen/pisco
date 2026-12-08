@@ -241,6 +241,9 @@ build() {
   mkdir -p fixtures/dll/game
   "$CXX" -O2 -static -shared fixtures/dll/lib.cpp -o fixtures/dll/game/gamelib.dll -Wl,--out-implib,fixtures/dll/game/libgamelib.a || return 1
   "$CXX" -O2 -static fixtures/dll/main.cpp -o fixtures/dll/game/title.exe -Lfixtures/dll/game -lgamelib || return 1
+  # (a plugin the title loads itself, and a DLL only the plugin imports)
+  "$CXX" -O2 -static -shared fixtures/dll/helper.cpp -o fixtures/dll/game/helper.dll -Wl,--out-implib,fixtures/dll/game/libhelper.a || return 1
+  "$CXX" -O2 -static -shared fixtures/dll/plugin.cpp -o fixtures/dll/game/plugin.dll -Lfixtures/dll/game -lhelper || return 1
   (cd fixtures/hello && cargo build -q --release --target i686-pc-windows-msvc) || return 1
   # the exe and its DLL again as 32-bit programs (several 32-bit images lifted together)
   local CXX32=$MINGW/bin/i686-w64-mingw32-clang++; mkdir -p fixtures/dll/game32
