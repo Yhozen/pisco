@@ -25,6 +25,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <li><b>Builds</b>: the release and launcher workflows build Capstone (the lifter's AArch64 decoder) for musl with musl's gcc; <code>tools/build-app.sh</code> gives an ELF's own size room in the initial memory; <code>tests/run.sh rv64insn</code> fails when the lifted C traps or crashes before the last form, instead of passing on half a log.</li>
 </ul>
 
+<h3>RISC-V floating point rounds as the instruction says <span class="d">2026-12-08</span><span class="tag">PR #234</span></h3>
+<p>The RV64 front end's last floating-point differences from the RISC-V manual are fixed
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/formal-verification.md">docs/research/formal-verification.md</a>).
+All 450 forms the proofs check now agree with Unicorn, on this machine and as wasm.</p>
+<ul>
+<li><b>Rounding modes</b>: <code>fadd.s rtz</code>, <code>fcvt.s.l rup</code>, and any operation under an <code>frm</code> set by the program round toward zero, down, up or to nearest with ties away, as asked. Wasm rounds only to nearest: the result moves one step when the exact error, found from a few doubles, says so. Round-to-nearest costs one test of <code>frm</code>, not measurable in Node.</li>
+<li><b>FCLASS</b> tells a signalling NaN from a quiet one; <b>FMIN</b> and <b>FMAX</b> order -0 below +0 on every host.</li>
+<li><b><code>tools/proofs/rv64/rounding.c</code></b>, run by <code>tests/run.sh rv64insn</code>: the slow path against this machine's own rounding, 11 million operations at the edges (subnormal, near overflow, ties).</li>
+</ul>
+
 <h3>AArch64 instructions checked in Unicorn, and proved <span class="d">2026-12-08</span><span class="tag">PR #225</span></h3>
 <p>The single-instruction proofs of the x86 lifter now cover the AArch64 front end too
 (<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/formal-verification.md">docs/research/formal-verification.md</a>).
