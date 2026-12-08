@@ -21,8 +21,11 @@
 #   insn     tools/proofs/x86/native.sh: 1,506 instruction forms (tools/proofs/x86/gen.py) assembled, lifted, and run
 #            on this machine's CPU from 2,000 register states each, against the lifted C with the real rt/cpu.h and
 #            against x86spec.h, written from Intel's manual: both must leave what the CPU leaves (bits the manual
-#            leaves undefined aside) and stop where it faults. No prover (`tests/run.sh proofs` proves the same forms).
-#            Skipped without x86-64, GNU as, ld and objcopy, clang, or the built lifter
+#            leaves undefined aside) and stop where it faults. Then, when wasi-sdk and node are there, the same lifted
+#            C built as an app's is (wasm32, -O2) and run in Node from the same states, against the same CPU (else
+#            one line says it is not run). Both must agree but for the forms in tools/proofs/x86/known.txt (none).
+#            30 s. No prover (`tests/run.sh proofs` proves the same forms). Skipped without x86-64, GNU as, ld and
+#            objcopy, clang, or the built lifter
 #   rv64insn tools/proofs/rv64/check.sh: the RV64 front end's 450 forms (tools/proofs/rv64/gen.py: integer,
 #            compressed, loads, stores, atomics, F and D) assembled by llvm-mc, lifted by `lifter --rv64-one`, and run
 #            in Unicorn (QEMU's RISC-V core) from 2,000 states each, against the lifted C with the real
