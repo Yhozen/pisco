@@ -39,7 +39,7 @@ then measures the result against tabc as released, on the same machine and brows
   supervisor on the host, once, and kept by its sha256: `busybox:musl` (never lifted) ran after 166 s of lifting.
   Then in 1 s, like every later run. `apk add lua5.4` works the same way (apk, libcrypto, libssl, zlib, libapk,
   then Lua's), over TLS from Alpine's mirror, and the installed Lua runs. An interpreter is the case where
-  tabc's emulator still wins, by 1.4 times on Lua ([What it took](#what-it-took), 9).
+  tabc's emulator still wins, by 1.4 times on Lua ([Limits](#limits)).
 - **Limits** ([below](#limits)): one CPU (tabc's default is two), arm64's signal frames, a program lifted on its first
   run makes that run wait.
 
@@ -131,6 +131,10 @@ Median (best) of 5, seconds unless marked. Raw results: `out/tabc-poc/results/ta
 The checksums are the same on every side. PISCO's Linux of [tabc-poc.md](tabc-poc.md) (the lifted kernel) for
 comparison: awk 2.50, gzip 2.24, the benchmark 4.66, 50 forks 0.43, cold start 4.22, 1,041 MiB.
 
+The table was measured before the last two fixes ([What it took](#what-it-took): the flags at a loop's head, tail
+calls). The final build's browser run matches it within noise (medians: awk 1.12 s, sha256 0.12, gzip 0.95, bench
+1.78, fork 0.03, exec 0.20, 592 MiB idle).
+
 **Processes, 500 of each** (one container each, the same session): fork 0.17 s with PISCO against 0.14 for tabc,
 fork + exec 0.76 against 1.06. In 50, PISCO's first processes pay for the lifted code V8 compiles when it is first
 called (busybox's and musl's start, the fork and exec paths): about 0.1 s of the 50.
@@ -141,78 +145,18 @@ lookups) and the first program. busybox and musl were compiled while the kernel 
 same phases (0.47 s, 0.60 s, then 0.41 s).
 
 **Where tabc's emulator still wins**: call-heavy code. Every `call`, `ret`, `push` and `pop` of lifted code goes
-through the software TLB ([microvm-speed.md](microvm-speed.md), experiment 1: the TLB check is 55 to 90% of lifted
+through the software TLB ([microvm-speed.md](microvm-speed.md), [experiment 1](../folded.md#microvm-speed-experiments): the TLB check is 55 to 90% of lifted
 code's overhead over flat memory). Fewer checks for stack accesses, in the lifter, is the next speed-up, and it
 would help every row.
 
 ## What it took
 
-Most of the night went to three places where the first version lost, each found by a profile, not guessed:
-
-1. **Finding the program, after every flush.** The first version re-checked which program holds the code (a hash
-   of its 4 KB page) after every TLB flush. A 500-fork loop made 300,000 range flushes (copy-on-write faults on
-   data pages) and 4,800 full ones, and `program_at` was the top function of the profile. Now a range flush forgets
-   only when it touches code; identities and the call cache are kept per address space; and a page checked once
-   is known again by its frame and 16 of its words. Page hashes went from 28,826 to 47 for 1,000 processes.
-2. **Registering binfmt_misc** through the SDK's `exec` cost 300 ms of every start. tabc's init (Go, which runs
-   anyway) does it now, before it enters the container's root, and turns address randomisation off and the
-   bottom-up mmap layout on: a library musl's loader maps is then at the same address on every run (so its module
-   is found again), and below 2^47, where x86-64 code can be (the guest's own layout is aarch64's, near 2^48).
-3. **System calls the translation lacked.** `rt_sigsuspend` was missing, so `sleep 1 & wait` spun on ENOSYS and the
-   child never ran. The table now has 221 calls, with `poll`, `select`, `pause` and `alarm` turned into the
-   calls arm64 has, and epoll's packed x86-64 events converted.
-
-Then what other programs need. `busybox:musl` (a static-PIE busybox, never lifted before) was lifted on the host
-on its first run and ran. `apk add` on `alpine:3.24.4` reaches much further than busybox, through apk, libapk, zlib,
-libssl and libcrypto, all lifted on their first run (13.6 minutes on this VM for the five, libcrypto alone 7.5),
-and showed five gaps, each fixed:
-
-4. **Libraries above 2^47.** The guest's own mmap layout is aarch64's, top-down from near 2^48, where x86-64 code
-   never is (the lifter found almost nothing of libcrypto there). The bottom-up layout above puts them below.
-5. **Jump tables the lifter missed** (`crates/lifter`): a table's base set by a `lea` on another path than the
-   closest one before the load (GCC: a loop's table, an error path's `lea` of the same register in between) is now
-   tried among the function's `lea`s of that register; a table whose index was copied through two stack slots is
-   bounded by the `cmp`/`ja` that guards its load. libcrypto: 92 tables recovered, 13 left without a bound.
-6. **Functions only the loader names**: a library's `DT_INIT` and `DT_FINI` (zlib's `.fini` ran at exit), and more
-   than 4,096 dynamic symbols (libcrypto has about 5,800): the runtime now tells the lifter of up to 16,384, sent
-   in the request's body.
-7. **CPUID said PCLMULQDQ**, which the lifter does not lift. libcrypto's GHASH took that path; now OpenSSL takes
-   its portable one.
-
-8. **Re-entering lifted code at a return address that is also a loop's head.** One TLS handshake in three failed its
-   certificate check, and `apk update` its signatures: nondeterministic, so tied to when the kernel takes the CPU.
-   A poll that runs out of budget left lifted code wherever it could be entered again, a return address included;
-   at a loop's head that is one, the loop's state (a carry kept from turn to turn in libcrypto's bignum loops) is
-   not what a return from a call has. Leaving only at a function's start fixed TLS but cost the benchmark's sort
-   and fnv 1.5 times: a function in a long loop never returned, and V8, which has no on-stack replacement for
-   wasm, ran it in its first tier for ever. Now a poll at a jump back hands the runtime the function's flags, and
-   the function takes them back where it is entered (`GUEST_POLL_FLAGS` in rt/cpu.h): only where the lifter finds
-   them live at the loop's head (read there before all of them are written, through direct jumps; a call ends the
-   search), since passing them at every jump back kept every loop's flags alive and cost as much again (gzip 1.13 s
-   against 0.78 in Node, when a call at the head still counted as a read). The browser run with the final build matches the table's,
-   within noise (medians: awk 1.12 s, sha256 0.12, gzip 0.95, bench 1.78, fork 0.03, exec 0.20, 592 MiB idle). 24 handshakes of 24 verified and two `apk update` runs
-   were clean (against 16 of 24 before), and in Node the compiled benchmark is back where it was: calls 65, bytes
-   210, sort 900, float 120, memory 326 ms (against 66, 205, 820, 125, 325).
-9. **An interpreter's dispatch, one host frame deeper per opcode.** Lua 5.4 dispatches by GCC's computed goto,
-   merged into one shared `jmp rax`; the lifter does not see a table there, so each opcode was an indirect call one
-   level deeper, until Chrome's stack ran out. Now a jump into another lifted function is a tail call (wasm's
-   `return_call`, clang's `musttail`; the lifter's `LIFTER_MUSTTAIL=2`, which `lift-side.sh` sets): a direct one to
-   the function, an indirect one to the function the runtime finds for the target (`rt_resolve`). The host's stack
-   no longer grows, and Lua's loop went from 1.13 s to 0.45 s. As a safety net, past 256 nested indirect calls the
-   runtime abandons what runs and enters the target from the run loop (returns are found by their return
-   addresses, as after a system call). The lifter also recovers a table of absolute addresses read into a register
-   (`mov rax,[rcx+rax*8]; jmp rax`) when it sees the load.
-
-With those, `apk add --no-cache lua5.4` installs from dl-cdn.alpinelinux.org (TLS 1.3, signatures checked), and
-lua5.4, its library and readline and ncurses, lifted on their first run (75 s), run: a 3-million-turn loop in
-0.45 s, against 0.33 s for the arm64 Lua on tabc's kwemu (1.4 times slower: a tail call per opcode, where kwemu's
-JIT branches). The lifted libcrypto and libssl compute what the host's do (SHA-256, SHA-1, MD5, AES-CBC, ChaCha20,
-RSA signatures, byte for byte).
-
-And from the experiment it grew out of ([microvm-speed.md](microvm-speed.md), experiment 2): programs that are
-position-independent and dynamically linked (Alpine's busybox on musl's loader, both lifted, at the addresses
-x86-64 Linux uses without randomisation), and a C stack per task, since a task can sleep in a page fault (a file
-page fetched from the supervisor) while another runs.
+Nine fixes. The first three came from profiles: program identity after every TLB flush, binfmt_misc registered by
+tabc's init instead of the SDK's `exec`, and missing system calls (`rt_sigsuspend`). The other six came from failing
+runs of `apk add` and Lua: libraries above 2^47, jump tables, `DT_INIT`/`DT_FINI` and up to 16,384
+symbols, CPUID without PCLMULQDQ, the flags bug (a poll lost the flags at a loop's head: one TLS handshake in three
+failed), and tail calls for an interpreter's dispatch. The work grew out of [microvm-speed.md](microvm-speed.md),
+[experiment 2](../folded.md#microvm-speed-experiments). Each fix, what it cost and the dead ends: [folded](../folded.md#tabc-pisco-what-it-took).
 
 ## Limits
 

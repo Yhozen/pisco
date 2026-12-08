@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# cloud/ (the site on Cloudflare, a pnpm workspace of its own): types, lint, format and tests, on a pull request or a
+# push to main that touches it. Then the stack Pisco (cloud/apps/infra/alchemy.run.ts): a pull request gets a plan
+# (read-only); main deploys it, puts the smoke test's file and runs the smoke test against https://pisco.rccpr.tech.
+# The deploy runs unless the repository variable PISCO_CLOUD_DEPLOY is `false` (set it so to stop deploys). One deploy at a time (the group
+# site-deploy). Secrets:
+# CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID; a fork's pull request has none and gets no plan.
+name: cloud
+on:
+  pull_request:
+    paths: ['cloud/**', 'lefthook.yml', '.github/workflows/cloud.yml']
+  push:
+    branches: [main]
+    paths: ['cloud/**', 'lefthook.yml', '.github/workflows/cloud.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cloud-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults: { run: { working-directory: cloud } }
+    env:
+      LEFTHOOK: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { package_json_file: cloud/package.json }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm, cache-dependency-path: cloud/pnpm-lock.yaml }
+      - run: pnpm install --frozen-lockfile
+      - name: types
+        run: pnpm typecheck
+      - name: lint
+        run: pnpm lint
+      - name: format
+        run: pnpm format:check
+      - name: tests
+        run: pnpm test
+      - name: the vendored lint rules' own tests
+        run: pnpm test:rules
+  stack:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    if: >-
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.PISCO_CLOUD_DEPLOY != 'false')
+    concurrency: { group: site-deploy, cancel-in-progress: false }
+    defaults: { run: { working-directory: cloud } }
+    env:
+      LEFTHOOK: "0"
+      CI: "true"
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { package_json_file: cloud/package.json }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm, cache-dependency-path: cloud/pnpm-lock.yaml }
+      - run: pnpm install --frozen-lockfile
+      - name: plan
+        run: pnpm infra:plan --stage prod --no-input
+      - name: deploy
+        if: github.event_name != 'pull_request'
+        run: pnpm infra:deploy --stage prod --no-input --yes
+      - name: the smoke test's file
+        if: github.event_name != 'pull_request'
+        run: pnpm smoke:seed
+      - name: smoke test
+        if: github.event_name != 'pull_request'
+        run: pnpm smoke

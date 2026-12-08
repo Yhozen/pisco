@@ -11,7 +11,7 @@
 #include <time.h>
 #include "mixer.h"
 
-HOST("audio_open") void host_audio_open(u32 ring);
+HOST("audio_open") void host_audio_open(uptr ring);
 HOST("audio_dump") void host_audio_dump(const float *frames, u32 n);
 u64 rt_spawn_native(void (*fn)(Cpu *, void *), void *arg);
 u64 rt_clock_virtual_us(void);   // clock.c
@@ -77,6 +77,6 @@ void mixer_start(void) {
     ring[5] = 1; ring[6] = (u32)virtual_start_us; ring[7] = (u32)(virtual_start_us >> 32);
     const char *w = getenv("SW_AUDIO_WAV"); dump = w && *w;
   }
-  host_audio_open((u32)(uptr)ring);
+  host_audio_open((uptr)ring);
   if (!virtual_mix) rt_spawn_native(mixer_main, 0);
 }

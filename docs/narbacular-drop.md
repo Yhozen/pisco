@@ -1,7 +1,7 @@
 # Narbacular Drop: the first Windows PC app (2026-11-25)
 
 What the game is made of and what it asks Windows for, measured before any code was written for it. The plan
-these facts feed is in [status.md](status.md); how the measurements are taken is in
+these facts feed is in [folded.md](folded.md#status-nd-milestones); how the measurements are taken is in
 [`tools/oracle-wine/README.md`](../tools/oracle-wine/README.md). The game's files stay outside the repository:
 this page holds names and counts only.
 
@@ -109,80 +109,26 @@ When `fmod.dll` beside it is the unpacked one, it lifts too (78,137 instructions
 its code): running the game's own FMOD is a real alternative to implementing its 33 functions. The packed
 DLL as shipped is not liftable; a recipe has to unpack it or leave it out.
 
-## Where it gets to in our runtime (M2)
+One body (0x4976ca to 0x4c318e, six entry points into it) is 1.8 MB of C, and clang took 150 s for it at -O1,
+three quarters of the build. Since 2026-12-04 the lifter writes it as 13 parts (`split_body`): `pisco build` with
+an empty cache went from 210.0 s to 92.8 s on a 4-thread VM, with the same files and the same session
+checkpoints ([research/builder-in-the-page.md](research/builder-in-the-page.md#the-steps)).
+
+## Start-up and the session without a screen (M2, M3)
+
+Done: the game starts as under Wine (81 steps up to `Direct3DCreate9`) and plays the reference session into its
+first level on a null Direct3D 9 device. `tests/run.sh nd` checks both. The commands are in the oracle's README
+([trace-diff](../tools/oracle-wine/README.md#comparing-a-run-of-ours-with-wines),
+[d3d9probe and d3d9-compare](../tools/oracle-wine/README.md#direct3d-9-asking-the-oracle-and-comparing-with-it)),
+the short story in [journey.md 3.13](journey.md#313-the-game-starts-a-win32-process-for-a-32-bit-guest-2026-11-24)
+and [3.14](journey.md#314-the-main-loop-without-a-screen-a-null-direct3d-9-input-a-clock-2026-11-24), the full
+text and what it taught [folded](folded.md#narbacular-drop-m2-m3). The commands below use this build and the
+reference session:
 
 ```sh
 RECIPE=recipes/narbacular-drop/recipe.toml SPLIT=16 OPT=-O1 tools/build-app.sh "<folder>/Narbacular Drop.exe" out/nd
-SW_STRICT=1 SW_TRACE=2 SW_SESSION_STEPS='wait 0' node web/run-node.mjs out/nd/app.wasm "<folder>/Narbacular Drop.exe" > out/nd.run.log
-python3 tools/oracle-wine/trace-diff.py recipes/narbacular-drop/traces/start.txt out/nd.run.log --until Direct3DCreate9
-```
-
-(`SW_SESSION_STEPS='wait 0'` is a session of one empty step: it ends the run when the first frame has been
-presented. Since M3 the game no longer stops at Direct3D.)
-
-The game's own start-up code runs: its C runtime makes its heap, reads the environment and builds its character
-tables; the game reads all of `File.Ore`, looks for its three folders, registers `MyWndClass`, creates a 640x480
-window, sizes it to a 640x480 client area, centres and shows it, then calls `Direct3DCreate9(32)`. Up to that
-call its 274 calls are, with repeats folded, the same 81 steps as under Wine (434 calls there: the counts
-differ where the environment does). At M2 Direct3D 9 was not implemented, so the game showed its message box
-("Minimum Direct3D initialization failed...") and exited with code 0.
-
-One difference had to be removed first: Windows' loader (and Wine's) sets the stack-protection cookie named in
-the image's load configuration; without that the C runtime made its own from the clock, the thread id and the
-performance counter, five calls Wine never showed.
-
-## The session without a screen (M3)
-
-```sh
 S=recipes/narbacular-drop/sessions/menu-to-level.json
-SW_STRICT=1 SW_CLOCK=16667 SW_D3D9_STATS=1 SW_D3D9_FRAMES=1 SW_SESSION=$S node web/run-node.mjs out/nd/app.wasm "<folder>/Narbacular Drop.exe" > out/nd.session.log
-python3 tools/oracle-wine/d3d9-compare.py out/oracle/narbacular-drop/d3d9/wine.log out/nd.session.log
 ```
-
-The game creates its Direct3D 9 device (640x480 windowed, `X8R8G8B8`, a `D24X8` depth buffer, flags `0x50`),
-its DirectInput keyboard and mouse and FMOD (whose `FSOUND_Init` fails, as on the oracle's machine), loads its
-data and runs its main loop; the session player moves the mouse onto *Play Game* and clicks nine times; the run
-ends with exit code 0 in the first level after 6,256 frames (104 s of the game's time, 4 s of ours). Direct3D 9
-is a null device: nothing is drawn. `tests/run.sh nd` checks the eleven checkpoints against
-`recipes/narbacular-drop/traces/menu-to-level.txt` and that a second run gives the same log.
-
-Against Wine's trace of the same session (11,857 frames there: it renders in real time, our clock is virtual):
-
-| | Wine | here |
-|---|---|---|
-| Direct3D 9 methods called | 75 | 70 of them, and no other |
-| Methods with the same number of calls | | 39 (everything that is not per frame: 343 `CreateTexture`, 256 `UpdateSurface`, 102 `CheckDeviceFormat`, 67 `CreateVertexDeclaration`, 31 state blocks recorded, ...) |
-| Kinds of frame (the calls one frame makes) | 79 | 72; 27 are the same and cover 11,168 of Wine's 11,857 frames |
-| A menu frame | 165-172 draws, 19-20 indexed | the same |
-| A level frame | 3 scenes, 4 target changes, 129-136 draws, 18-74 indexed | the same, with 9 indexed draws fewer (6 while two texts are up): 1,144 of our 1,199 level frames are a frame Wine has minus exactly those draws |
-| Argument values (states, formats, pools, usages, flags, primitive types) | | 140 arguments took the same set of values; 2 did not |
-| Win32 calls (`+relay`) | `CompareStringA` 97,897, `HeapReAlloc` 146,820, `IsBadWritePtr` 852, `TextOutA` 256, `ExtTextOutW` 39, `RegOpenKeyA` 19 | the same counts |
-
-The differences, all of them:
-
-- **Text.** D3DX's font renders each glyph with `ExtTextOutW` into a DIB section and copies it into a texture
-  (39 glyphs, on both sides). Our gdi32 draws nothing yet, so every glyph's bitmap is empty and D3DX's sprite
-  has nothing to draw: under Wine a level frame has 9 more `DrawIndexedPrimitive` (three texts in each of the
-  three scenes), with `GetLevelDesc` on the glyph texture (5,703 calls, the one method we never see) and a
-  vertex buffer `Lock` with `NOOVERWRITE` (5,700, the one flag value we never see). With a filled box in place of
-  each glyph the calls appear here too (8.4 `GetLevelDesc` a level frame; Wine: 8.3): real glyphs came with M4's
-  second part, and with them these calls.
-  The other level frames differ from Wine's by one or two particle vertex buffers or one light, as frames of
-  different lengths do.
-- **Uniscribe.** Wine has `usp10.dll`, so D3DX lays text out with `ScriptShape` / `ScriptPlace` there and with
-  `GetCharacterPlacementA` here (12,838 calls), as the census decided.
-- **Reference counting and `QueryInterface`.** Wine's trace shows its own along with the app's
-  (`GetDirect3D` and `CreateTexture` query interfaces inside Wine; `GetSurfaceLevel` and `GetRenderTarget` call
-  `AddRef` inside Wine): our counts are the app's calls only. `surface_LockRect` likewise: 297 of Wine's 338
-  are `texture_2d_LockRect` passing through.
-- **The CPU.** The recipe's virtual CPU has no MMX; the oracle's has (one more `IsProcessorFeaturePresent` here).
-
-Where Direct3D's behaviour had to be known and the trace does not show it, the oracle was asked:
-`tools/oracle-wine/d3d9probe.c` prints the adapter's identity and modes, `CheckDeviceFormat` for 51 formats in
-44 uses, a new device's every state, and three dozen corner cases (who holds which reference, locking twice,
-lights that were never set, what a recording does to the device). Its output and `d3d9caps.txt` become
-`rt/windows-x86/d3d9_oracle.gen.h`. One answer mattered at once: `D32` is not a depth format there, so the game
-takes `D24X8`.
 
 ## Pixels: Direct3D 9 on WebGPU (M4, the first part)
 
@@ -517,6 +463,56 @@ That made the proof of concept, and the milestone stopped there: no scripted lev
 Not checked by hand yet: leaving Pointer Lock with Esc and clicking back in, both portals aimed by hand, solving
 level 1, options kept across a reload in this browser (the scripted check in headless Chrome passes), and the
 later levels. What is left is listed in [status.md](status.md).
+
+## Its frame timer: too fast above 1,000 frames a second (2026-12-08)
+
+On the owner's M1 the game sometimes ran about ten times too fast: the princess, the torches, everything. The game
+measures time in one place, a timer object (`0x40b820`, its pointer at `0x576dc4`), once a frame:
+
+- `dt` is the time since the last frame from the C runtime's `clock()`: whole milliseconds, from
+  `GetSystemTimeAsFileTime`, the game's only clock.
+- A frame in the same millisecond as the one before (`dt` 0) is given an estimate, the last real `dt` shared over the
+  frames of the last such run, and the estimate is kept as a debt.
+- The next frame whose `dt` is not 0 pays the debt. When the debt is larger than that `dt`, the frame becomes 9 ms
+  (`0x3c1374bc`) whatever its length, and most of the debt stays.
+
+So a frame shorter than a millisecond counts as about 9 ms. The timer transcribed to Python, run on frames of one
+length (±30 % where said):
+
+| Frame | Game time per real second, our clock (1 ms) | Windows' clock (15.6 ms) |
+|---|---|---|
+| 3 ms and longer | 1.00 | 1.07 |
+| 1.5 ms | 1.00 | 1.49 |
+| 1 ms ±30 % | 3.48 | 1.57 |
+| 0.8 ms | 9.13 | 1.62 |
+| 0.5 ms | 9.51 | 1.79 |
+
+The game asks Direct3D 9 for no vertical sync (`PresentationInterval` `D3DPRESENT_INTERVAL_IMMEDIATE`,
+`0x80000000`), so nothing holds it to the display. On Windows the clock's 15.6 ms tick kept the error small; ours
+moves every millisecond. In Node with the null GPU on the host's clock, every build since November ran the menu fast:
+7.5 s of game time in 0.83 s from frame 6,000 to 14,000.
+
+What changed is the frame's length. The app's side of a frame in the first level (menu-to-level, frames 4,500 to
+6,000, Node, the null GPU, the virtual clock, this Xeon, one run each):
+
+| Build | ms a frame |
+|---|---|
+| main before #196 (`86e26da`) | 3.26 |
+| `da07bde`, the first speed-up of lifted code, alone | 1.93 |
+| #196 merged (`ef3b3a7`) | 2.32 |
+| #197 merged (`28eea01`), the second round | 2.30 |
+
+In November the M1 drew the lighter views at 294 to 355 frames a second (above). With `da07bde` they cross 1 ms a
+frame, and the game speeds up there and not in the heavier views. Not seen in any test: every session runs on the
+virtual clock, at exactly 1/60 s a frame.
+
+**The fix** is the recipe's: `run.display = "640x480@60"` says the screen's refresh, and `[quirks] vsync = "forced"`
+makes every `Present` wait for it, as a driver's "vertical sync: force on" did (DXVK's game profiles do the same with
+`d3d9.presentInterval`). `rt_clock_vblank_wait` (`rt/clock.c`) waits on a 60 Hz grid of the host's clock; on the
+virtual clock it waits for nothing, so the sessions are as they were. `tests/run.sh ndplay` checks it on the host's
+clock: 10 s more must be about 600 frames more (604 here).
+With the fix, the same timer object read in Node on the host's clock: from frame 500 to frame 1,000, 8.44 s of
+game time in 8.44 s, a frame every 16.9 ms.
 
 ## What this decides
 

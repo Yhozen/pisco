@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# PISCO Play, the launcher's app (launcher/shell/README.md), packaged: an AppImage for Linux x86-64 and an unsigned
+# .dmg for macOS arm64, each with a kit of pisco inside (pisco kit --launcher --store: the launcher's and the store's
+# pages in it). By hand
+# only, never on a push or a release: the two files are this run's artifacts, and nothing is published, signed or
+# notarised. No secret is used.
+name: launcher
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: { group: "launcher-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  ui:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: the launcher's pages (cloud/apps/launcher/dist)
+        run: corepack enable && cd cloud && pnpm install --frozen-lockfile && pnpm --filter @pisco-cloud/launcher build
+      - uses: actions/upload-artifact@v4
+        with: { name: launcher-ui, path: cloud/apps/launcher/dist, if-no-files-found: error }
+      - name: the store's pages (cloud/apps/store/dist), from the site's catalogue
+        run: cd cloud && pnpm --filter @pisco-cloud/store build
+      - uses: actions/upload-artifact@v4
+        with: { name: store-ui, path: cloud/apps/store/dist, if-no-files-found: error }
+  binaries:
+    strategy:
+      matrix:
+        include:
+          # statically linked on Linux (musl), as release.yml: the AppImage runs on any distribution's C library
+          - { os: linux, runner: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { os: macos, runner: macos-latest, target: aarch64-apple-darwin }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add ${{ matrix.target }}
+      # capstone-sys (the lifter's AArch64 front end) compiles C: on Linux, musl's own compiler, for a static program
+      - if: ${{ matrix.os == 'linux' }}
+        run: |
+          sudo apt-get install -y musl-tools
+          echo "CC_$(echo '${{ matrix.target }}' | tr '-' '_')=musl-gcc" >> "$GITHUB_ENV"
+      - run: cargo build --release --locked --target ${{ matrix.target }} -p pisco -p pisco-lifter
+      - run: target/${{ matrix.target }}/release/pisco --version
+      - uses: actions/upload-artifact@v4
+        with: { name: "bin-${{ matrix.os }}", path: "target/${{ matrix.target }}/release/pisco\ntarget/${{ matrix.target }}/release/lifter", if-no-files-found: error }
+  kits:
+    # on Linux for both, as release.yml makes its kits: apis/i686 needs llvm-mingw's import libraries
+    needs: [ui, binaries]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: "llvm-mingw (its import libraries: the kit's apis/i686)"
+        uses: actions/cache@v4
+        with: { path: ~/tools, key: "toolchain-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}" }
+      - run: tools/setup-toolchain.sh mingw
+      - run: cargo build --release --locked -p pisco
+      - uses: actions/download-artifact@v4
+        with: { path: bins, pattern: "bin-*" }
+      - uses: actions/download-artifact@v4
+        with: { name: launcher-ui, path: ui }
+      - uses: actions/download-artifact@v4
+        with: { name: store-ui, path: store-ui }
+      - name: a kit for each, with the launcher's and the store's pages, packed (a tar keeps the programs executable)
+        run: |
+          mkdir -p dist
+          for n in linux macos; do
+            chmod +x bins/bin-$n/pisco bins/bin-$n/lifter
+            target/release/pisco kit kits/$n --bin bins/bin-$n --launcher ui --store store-ui
+            tar -czf dist/kit-$n.tar.gz -C kits/$n .
+          done
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with: { name: kits, path: dist, if-no-files-found: error }
+  app:
+    needs: kits
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: linux, runner: ubuntu-24.04, build: "--linux AppImage --x64", out: "*.AppImage" }
+          - { os: macos, runner: macos-latest, build: "--mac dmg --arm64", out: "*.dmg" }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { name: kits, path: kits }
+      - name: the kit, where electron-builder.yml takes it (build/kit)
+        run: mkdir -p launcher/shell/build/kit && tar -xzf kits/kit-${{ matrix.os }}.tar.gz -C launcher/shell/build/kit && cat launcher/shell/build/kit/kit.json
+      - if: matrix.os == 'macos'
+        name: "the icon: docs/img/pisco.png (256 px) as icon.icns, scaled down only"
+        run: |
+          set -e
+          s=launcher/shell/build/icon.iconset; mkdir -p $s
+          for p in 16 32 64 128 256; do sips -z $p $p docs/img/pisco.png --out $s/icon_${p}x${p}.png > /dev/null; done
+          for p in 16 32 64 128; do cp $s/icon_$((p * 2))x$((p * 2)).png $s/icon_${p}x${p}@2x.png; done
+          rm $s/icon_64x64.png
+          iconutil -c icns $s -o launcher/shell/build/icon.icns
+      - name: the app
+        working-directory: launcher/shell
+        run: npm ci && npx electron-builder ${{ matrix.build }} --publish never
+      - name: what it is
+        working-directory: launcher/shell
+        run: ls -l dist/${{ matrix.out }}
+      - uses: actions/upload-artifact@v4
+        with: { name: "pisco-play-${{ matrix.os }}", path: "launcher/shell/dist/${{ matrix.out }}", if-no-files-found: error }

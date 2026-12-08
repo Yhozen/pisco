@@ -42,25 +42,38 @@ export function checkConfig(config) {
 export const blobPath = (digest) => `blobs/sha256/${digest.replace(/^sha256:/, '')}`;
 
 // What a host needs to start the app: the exe and its folder on the drive ('C:\Program Files\X\x.exe' ->
-// 'Program Files/X/x.exe', 'Program Files/X'; a Linux app's '/usr/bin/x' -> 'usr/bin/x', 'usr/bin'), its arguments,
+// 'Program Files/X/x.exe', 'Program Files/X'; a Linux or PS5 app's '/usr/bin/x' -> 'usr/bin/x', 'usr/bin', a React Native
+// app's bundle '/assets/index.android.bundle' -> 'assets/index.android.bundle', 'assets'), its arguments,
 // and the runtime's settings the image makes: SW_REGISTRY, the registry values rt/windows-x86/advapi32.c reads
 // ("<key>\t<name>\tdword|sz\t<value>" a line); for a Linux app SW_EXE, its path from the root, which tells the
-// runtime that its root is the image's drive (rt/linux-x64/fs.c); for a machine's app (rt/microvm-x64) SW_INITRD and
-// SW_CMDLINE, its kernel's initramfs and command line
+// runtime that its root is the image's drive (rt/linux-x64/fs.c); for a Windows app SW_EXE, its exe's path on C:
+// (`run.exe`), the folder the title's folder is also reached by and its modules' paths (rt/vfs.c); for a machine's app (rt/microvm-x64) SW_INITRD and
+// SW_CMDLINE and SW_MEMORY, its kernel's initramfs, its command line and its RAM (MiB)
 export function settings(config) {
   const linux = config.os === 'linux' || config.os === 'microvm';
-  const exe = linux ? config.run.exe.split('/').filter(Boolean).join('/') : config.run.exe.replace(/^[cC]:\\/, '').split('\\').filter(Boolean).join('/');
+  const exe = linux || config.os === 'ps5' || config.os === 'react-native' ? config.run.exe.split('/').filter(Boolean).join('/') : config.run.exe.replace(/^[cC]:\\/, '').split('\\').filter(Boolean).join('/');
   const folder = exe.includes('/') ? exe.slice(0, exe.lastIndexOf('/')) : '';
   const env = {};
   const reg = (config.registry || []).map((v) => `${v.key}\t${v.name}\t${v.type}\t${v.value}`);
   if (reg.length) env.SW_REGISTRY = reg.join('\n');
   if (config.os === 'linux') env.SW_EXE = `/${exe}`;
+  if (config.os === 'windows' && /^[cC]:\\/.test(config.run.exe)) env.SW_EXE = config.run.exe;
   if (config.os === 'microvm') {
     if (config.run.initrd) env.SW_INITRD = config.run.initrd.split('/').filter(Boolean).join('/');
     if (config.run.cmdline) env.SW_CMDLINE = config.run.cmdline;
+    if (config.run.memory) env.SW_MEMORY = String(config.run.memory);
   }
-  // (text: a Linux app has no screen of its own, what it shows is what it prints; nor a machine's, its serial console)
-  return { name: config.name, text: linux, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], display: config.run.display || null, env };
+  // (text: a Linux app has no screen of its own, what it shows is what it prints; nor a machine's, its serial console.
+  // draws: it needs WebGPU. A Windows app draws when it has a display (a console program does not); the consoles'
+  // and the PS5's apps always draw, with no display of their own: docs/player.md. An Android app on the machine
+  // draws too: the process presents its frames to the host, docs/spec/platforms/android-x64.md)
+  const android = /^base\/android-x64:/.test(config.base || '');
+  const draws = android ? true : linux ? false : config.os === 'windows' ? !!config.run.display : true;
+  // (pool: the workers the page starts ahead of time for the app's threads. A React Native app's runtime starts none
+  // (Hermes without its concurrent collector), and 32 workers starting beside it on 4 cores put its first frame
+  // 0.45 s later in Chrome)
+  const pool = config.os === 'react-native' ? 2 : undefined;
+  return { name: config.name, text: linux && !android, draws, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], display: config.run.display || null, env, pool };
 }
 // A name the runtime asks its host for (rt/vfs.c): "c:/<path>" is on the drive, anything else is in the app's folder
 export function driveName(name, folder) {
@@ -70,9 +83,10 @@ export function driveName(name, folder) {
 
 // ---- tar ----
 // The entries of a tar: read(offset, length) -> Uint8Array. Plain ustar, with pax and GNU long names; a file's
-// executable bit and a symbolic link's target (a Linux drive's: docs/spec/image.md#files).
+// executable bit and a symbolic link's target (a Linux drive's: docs/spec/image.md#files), and a file's time (mtime,
+// seconds since 1970: a zip's files have one, other files 0).
 export function parseTar(read, size) {
-  const out = []; let at = 0, long = null, longLink = null;
+  const out = []; let at = 0, long = null, longLink = null, longTime = null;
   const field = (h, a, n) => { const s = h.subarray(a, a + n); const z = s.indexOf(0); return utf8.decode(z < 0 ? s : s.subarray(0, z)); };
   while (at + 512 <= size) {
     const h = read(at, 512);
@@ -80,14 +94,14 @@ export function parseTar(read, size) {
     const len = parseInt(field(h, 124, 12).trim() || '0', 8), kind = String.fromCharCode(h[156] || 48);
     let name = field(h, 0, 100); const prefix = field(h, 345, 155); if (prefix) name = `${prefix}/${name}`;
     const body = at + 512;
-    if (kind === 'x') { const rec = utf8.decode(read(body, len)); const m = rec.match(/^\d+ path=(.*)$/m); long = m ? m[1] : null; const l = rec.match(/^\d+ linkpath=(.*)$/m); longLink = l ? l[1] : null; }
+    if (kind === 'x') { const rec = utf8.decode(read(body, len)); const m = rec.match(/^\d+ path=(.*)$/m); long = m ? m[1] : null; const l = rec.match(/^\d+ linkpath=(.*)$/m); longLink = l ? l[1] : null; const t = rec.match(/^\d+ mtime=(\d+)/m); longTime = t ? +t[1] : null; }
     else if (kind === 'L') long = utf8.decode(read(body, len)).replace(/\0.*$/s, '');
     else {
       if (long !== null) { name = long; long = null; }
-      const mode = parseInt(field(h, 100, 8).trim() || '0', 8);
-      if (kind === '0' || kind === '\0' || kind === '5') out.push({ name: name.replace(/\/+$/, ''), offset: body, size: len, dir: kind === '5', exec: kind !== '5' && (mode & 0o100) !== 0 });
+      const mode = parseInt(field(h, 100, 8).trim() || '0', 8), mtime = longTime ?? (parseInt(field(h, 136, 12).trim() || '0', 8) || 0);
+      if (kind === '0' || kind === '\0' || kind === '5') out.push({ name: name.replace(/\/+$/, ''), offset: body, size: len, dir: kind === '5', exec: kind !== '5' && (mode & 0o100) !== 0, mtime: kind === '5' ? 0 : mtime });
       else if (kind === '2') out.push({ name: name.replace(/\/+$/, ''), offset: body, size: 0, dir: false, link: longLink ?? field(h, 157, 100) });
-      longLink = null;
+      longLink = null; longTime = null;
     }
     at = body + Math.ceil(len / 512) * 512;
   }
@@ -122,7 +136,7 @@ export class Drive {
     const parent = this.#parent(e.name), old = this.nodes.get(lower);
     if (e.dir && old?.dir) return;
     const node = e.dir ? { dir: true, name: base, children: new Map() } : e.link !== undefined ? { dir: false, name: base, size: 0, link: e.link }
-      : { dir: false, name: base, size: e.size, offset: e.offset, layer: k, read: layer.read, exec: !!e.exec };
+      : { dir: false, name: base, size: e.size, offset: e.offset, layer: k, read: layer?.read, exec: !!e.exec, sha256: e.sha256, mtime: e.mtime || 0, pieces: e.pieces };
     if (e.link !== undefined) this.links = true;
     this.nodes.set(lower, node); parent.children.set(this.#key(base), node);
   }
@@ -147,6 +161,7 @@ export class Drive {
   link(path) { const n = this.node(path, false); return n && n.link !== undefined ? n.link : null; }       // a link's target, or null
   exec(path) { const n = this.node(path); return !n || n.dir ? -1 : n.exec ? 1 : 0; }                     // the executable bit
   stat(path) { const n = this.node(path); return !n ? -1 : n.dir ? -2 : n.size; }                     // as the runtime's host_stat
+  mtime(path) { const n = this.node(path); return !n ? -1 : n.dir || n.link !== undefined ? 0 : n.mtime || 0; }   // as host_mtime: seconds since 1970, 0 none
   list(path) { const n = this.node(path); if (!n?.dir) return null; return [...n.children.values()].map((c) => c.name + (c.dir ? '/' : '') + '\n').join(''); }
   // up to `length` bytes at `offset` of a file, or null
   read(path, offset = 0, length = Infinity) {
@@ -155,6 +170,38 @@ export class Drive {
     return n.read(n.offset + o, len);
   }
   files() { return [...this.nodes.entries()].filter(([, n]) => !n.dir).length; }
+  sha256(path) { const n = this.node(path); return n && !n.dir ? n.sha256 ?? null : null; }       // a file's hash, when the drive was made from drive.json
+  pieces(path) { const n = this.node(path); return n && !n.dir ? n.pieces ?? null : null; }       // and its pieces' hashes, for a large file
+  // every entry below the root, a folder before what it holds, each with its path as written (its case kept)
+  *walk(node = this.nodes.get(''), at = '') {
+    for (const c of node.children.values()) {
+      const path = at ? `${at}/${c.name}` : c.name;
+      yield { path, node: c };
+      if (c.dir) yield* this.walk(c, path);
+    }
+  }
+  // The drive from its drive.json (docs/spec/image.md#an-image-over-http): its files are read by their sha256
+  static fromIndex(index) {
+    if (index.schema !== 1) throw new Error(`image: drive.json is of schema ${index.schema}: this host reads schema 1`);
+    const entries = index.entries.map((e) => ({ name: e.path, dir: e.type === 'd', exec: e.type === 'x', size: e.size ?? 0, sha256: e.sha256, mtime: e.mtime ?? 0, pieces: e.pieces, ...(e.type === 'l' ? { link: e.target } : {}) }));
+    return new Drive([{ entries, read: null }], { caseSensitive: !!index.case_sensitive });
+  }
+}
+// drive.json's document (schema 1) for a drive whose files' hashes are known: hashOf(node) -> hex. Entries sorted by
+// path, byte by byte, as the tree digest's lines are. A file larger than LARGE_FILE also has `pieces`, the sha256 of
+// each PIECE bytes of it in order: a host reads it by ranges (a machine's disk), and checks each piece it reads
+export const LARGE_FILE = 64 << 20, PIECE = 1 << 20;
+export function pieceHashes(data, sha) { const r = []; for (let o = 0; o < data.length; o += PIECE) r.push(sha(data.subarray(o, o + PIECE))); return r; }
+export function driveIndex(drive, hashOf, piecesOf = null) {
+  const entries = [];
+  for (const { path, node } of drive.walk()) {
+    if (node.dir) entries.push({ path, type: 'd' });
+    else if (node.link !== undefined) entries.push({ path, type: 'l', target: node.link });
+    else entries.push({ path, type: drive.cs && node.exec ? 'x' : 'f', sha256: hashOf(node), size: node.size, ...(node.mtime ? { mtime: node.mtime } : {}), ...(node.size > LARGE_FILE && piecesOf ? { pieces: piecesOf(node) } : {}) });
+  }
+  const enc = new TextEncoder(), cmp = (a, b) => { const x = enc.encode(a), y = enc.encode(b); for (let i = 0; i < x.length && i < y.length; i++) if (x[i] !== y[i]) return x[i] - y[i]; return x.length - y.length; };
+  entries.sort((a, b) => cmp(a.path, b.path));
+  return { schema: 1, case_sensitive: drive.cs, entries };
 }
 
 // ---- Node: an image in a folder ----
@@ -190,13 +237,17 @@ export async function isImageDir(p) {
   try { return fs.statSync(path.join(p, 'oci-layout')).isFile() && fs.statSync(path.join(p, 'index.json')).isFile(); } catch { return false; }
 }
 
-// ---- the browser: the page reads the documents and the module over HTTP (served by tools/serve.mjs, which serves the
-// drive below <image>/c/) ----
-export async function fetchImage(url) {
+// ---- the browser: the page reads the documents and the module over HTTP. An image exported for a web server
+// (tools/web-export.mjs, docs/spec/image.md#an-image-over-http) has a drive.json, and its files are at
+// ../../../files/sha256/<hex>; one served by tools/serve.mjs from its folder has its drive below <image>/c/ instead.
+// onBytes(n): each response's bytes as they come (the page's `fetching`)
+export async function fetchImage(url, { onBytes = () => {} } = {}) {
   const base = url.endsWith('/') ? url : url + '/';
   const get = async (rel, digest) => {
-    const r = await fetch(base + rel); if (!r.ok) throw new Error(`image: ${base + rel}: ${r.status}`);
-    const bytes = new Uint8Array(await r.arrayBuffer());
+    const r = await fetch(base + rel, digest ? {} : { cache: 'no-cache' }); if (!r.ok) throw new Error(`image: ${base + rel}: ${r.status}`);
+    const parts = [], reader = r.body.getReader(); let n = 0;
+    for (let c; !(c = await reader.read()).done;) { parts.push(c.value); n += c.value.length; onBytes(c.value.length); }
+    const bytes = new Uint8Array(n); n = 0; for (const p of parts) { bytes.set(p, n); n += p.length; }
     if (digest) {
       const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
       if (`sha256:${h}` !== digest) throw new Error(`image: blob ${digest} does not have that digest`);
@@ -207,6 +258,13 @@ export async function fetchImage(url) {
   const desc = manifestOf(index), manifest = JSON.parse(utf8.decode(await get(blobPath(desc.digest), desc.digest)));
   const { module } = checkManifest(manifest);
   const config = checkConfig(JSON.parse(utf8.decode(await get(blobPath(manifest.config.digest), manifest.config.digest))));
-  const wasm = await get(blobPath(module.digest), module.digest);
-  return { url: base, digest: desc.digest, manifest, config, settings: settings(config), wasm, drive: `${base}c/` };
+  // the rest when it is wanted (after the page has checked what the app needs): the drive, the modules
+  const image = { url: base, digest: desc.digest, manifest, config, settings: settings(config), module, driveIndex: null, files: null, drive: null,
+    wasm: () => get(blobPath(module.digest), module.digest), blob: (digest) => get(blobPath(digest), digest) };
+  image.loadDrive = async () => {
+    image.driveIndex = await get('drive.json').then((b) => JSON.parse(utf8.decode(b)), (e) => { if (/: 404$/.test(e.message)) return null; throw e; });
+    if (image.driveIndex) image.files = new URL('../../../files/sha256/', base).href; else image.drive = `${base}c/`;
+    return image;
+  };
+  return image;
 }

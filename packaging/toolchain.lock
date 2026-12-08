@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-# packaging/toolchain.lock: every tool a build fetches, and every one tools/setup-toolchain.sh fetches, by its
+# packaging/toolchain.lock: every tool a build fetches (wasi-sdk), and every one tools/setup-toolchain.sh fetches, by its
 # publisher's URL and sha256, for each OS and CPU it has a binary for (docs/images.md#the-toolchain). One list:
 # pisco reads it (crates/pisco/src/toolchain.rs) and so does tools/setup-toolchain.sh. A download whose sha256 is not
 # the one here is refused and not kept.
@@ -21,14 +21,13 @@ arm64-linux = { url = "https://github.com/WebAssembly/wasi-sdk/releases/download
 x86_64-macos = { url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-macos.tar.gz", sha256 = "87d27fa8adc68dee59bfbf2e22a6d34ef717c34d6bf1d8af2a56fc929d9ce0eb", dir = "wasi-sdk-34.0-x86_64-macos" }
 arm64-macos = { url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-arm64-macos.tar.gz", sha256 = "9c59398106b417f8f14913380fdf0097a8cc0ff4af9eb3ce0065a859e88d49e9", dir = "wasi-sdk-34.0-arm64-macos" }
 
-# an extractor, when a recipe's step needs it: `innosetup` (its publisher has a static binary for x86-64 Linux only)
+# innoextract and cabextract: not for pisco, which reads a recipe's `innosetup` and `cab` steps itself
+# (crates/pisco/src/installers.rs), but for tools/setup-toolchain.sh, to compare pisco's extraction with theirs
 [innoextract]
 version = "1.9"
 x86_64-linux = { url = "https://github.com/dscharrer/innoextract/releases/download/1.9/innoextract-1.9-linux.tar.xz", sha256 = "008efe5011476ccc4aae17c3e22038b5a1bc5c7aad2b9d4d869537bf3874d21f", dir = "innoextract-1.9-linux", bin = "bin/amd64/innoextract" }
 package = "innoextract"
 
-# an extractor, when a recipe's step needs it: `cab` (no binary from its publisher: the system's package, or built
-# from the source by tools/setup-toolchain.sh)
 [cabextract]
 version = "1.11"
 source = { url = "https://www.cabextract.org.uk/cabextract-1.11.tar.gz", sha256 = "b5546db1155e4c718ff3d4b278573604f30dd64c3c5bfd4657cd089b823a3ac6", dir = "cabextract-1.11" }
@@ -39,9 +38,31 @@ package = "cabextract"
 version = "20261117"
 x86_64-linux = { url = "https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64.tar.xz", sha256 = "e7a15a49a2ea95e9f3d8a9d0cfabe5052a4b10fb4777cc54de5a8c27b64bb701", dir = "llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64" }
 
+# a C library for wasm64 builds (tools/build-app.sh WIDTH=wasm64, docs/memory.md): wasi-libc at wasi-sdk 34's commit and
+# compiler-rt's builtins from LLVM 23.1.0 (wasi-sdk 34's), built here (tools/setup-toolchain.sh wasm64,
+# tools/wasm64/build-sysroot.sh), as wasi-sdk ships them for wasm32 only
+[wasi-libc]
+version = "wasi-sdk-34"
+source = { url = "https://github.com/WebAssembly/wasi-libc/archive/2e6fb9d8ee0cdf9e431fbcabe8af3115de000a13.tar.gz", sha256 = "f25ccd526235f7b351f9b49451b75fdd8e23250b9ad8fc9f8f2a19f517a4892f", dir = "wasi-libc-2e6fb9d8ee0cdf9e431fbcabe8af3115de000a13" }
+
+[llvm-project]
+version = "23.1.0"
+source = { url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.0/llvm-project-23.1.0.src.tar.xz", sha256 = "ab1f0e3ec52448c33e8782eaf0422504b87c7b016b22514653ee0d8fcee479ff", dir = "llvm-project-23.1.0.src" }
+
 [musl]
 version = "1.2.5"
 source = { url = "https://musl.libc.org/releases/musl-1.2.5.tar.gz", sha256 = "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4", dir = "musl-1.2.5" }
+
+# the React Native runtime's engine and layout (base/react-native, docs/react-native.md): built from their sources
+# (tools/setup-toolchain.sh hermes, tools/hermes/build.sh), Hermes's compiler for this machine and its VM for WebAssembly.
+# Hermes 1.0.0 is the release React Native 0.88 ships (bytecode version 99)
+[hermes]
+version = "260318099.0.5"
+source = { url = "https://github.com/facebook/hermes/archive/refs/tags/hermes-v260318099.0.5.tar.gz", sha256 = "3b40de638bb564005618d2fdadb8c0772358fc132fbf506060275fb3cb8891e3", dir = "hermes-hermes-v260318099.0.5" }
+
+[yoga]
+version = "3.2.1"
+source = { url = "https://github.com/facebook/yoga/archive/refs/tags/v3.2.1.tar.gz", sha256 = "86b399ac31fd820d8ffa823c3fae31bb690b6fc45301b2a8a966c09b5a088b55", dir = "yoga-3.2.1" }
 
 # the Linux kernel's headers, as Alpine 3.20 packages them, and libdrm's (an .apk is a gzipped tar)
 [linux-headers]
@@ -59,3 +80,15 @@ x86_64-linux = { url = "https://github.com/upx/upx/releases/download/v5.3.0/upx-
 version = "1.9.2609"
 x86_64-linux = { url = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/linux_dxc_2026_09_28.x86_x64.tar.gz", sha256 = "96faadc7f5c282d2ffda49804beb4c3ee38127bc252b723234e3c5cdf7aa39a1", dir = "." }
 windows = { url = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip", sha256 = "ad31b1fc8443175d204f77a611fdb3ef2ec42759bdc2f1167368de24a4a7e7f1", dir = "dxc" }
+
+# the experimental run host (tools/build-host.sh: web/run-node.mjs compiled by `bun build --compile` into one program,
+# the kit's bin/pisco-host; docs/images.md#the-experimental-bun-host). All four are fetched on the one machine
+# that builds the hosts (tools/setup-toolchain.sh bun-all). x86-64: the baseline builds (no AVX2 needed). license: Bun's
+# notice (its licence, JavaScriptCore's LGPL-2 and how to relink, the libraries it links), which a kit with the host carries
+[bun]
+version = "1.4.5"
+license = { url = "https://raw.githubusercontent.com/oven-sh/bun/bun-v1.4.5/LICENSE.md", sha256 = "362fe32c954ec829240bd7429c53d705eef08c6bfa45ffc2d02005f857cba4dd" }
+x86_64-linux = { url = "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-linux-x64-baseline.zip", sha256 = "dcb23a18a1c2fff12d57bcef696dbbb42eb67fde29f43816ecb595459a24c463", dir = "bun-linux-x64-baseline", bin = "bun" }
+arm64-linux = { url = "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-linux-aarch64.zip", sha256 = "18656a3bf0ea5641f5796ae4213b75255579a70a0fded2f337933785568cdf84", dir = "bun-linux-aarch64", bin = "bun" }
+x86_64-macos = { url = "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-darwin-x64-baseline.zip", sha256 = "fb0121739a7e80e7511b6bfe4d2116422b48ba18a013acadef0c425348e95891", dir = "bun-darwin-x64-baseline", bin = "bun" }
+arm64-macos = { url = "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-darwin-aarch64.zip", sha256 = "b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10", dir = "bun-darwin-aarch64", bin = "bun" }

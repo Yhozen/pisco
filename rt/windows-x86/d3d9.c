@@ -303,6 +303,7 @@ IMP(d3d9, IDirect3DDevice9_GetSwapChain) {
 static u32 present(Device9 *d) {
   d->frames++;
   d3d9_gpu_present(d);
+  if (rt_vsync_forced) rt_clock_vblank_wait(rt_display_hz);   // the recipe's [quirks] vsync = "forced" (Narbacular Drop's timer)
   if (frame_log) frame_stats(d->frames);
   rt_clock_advance_frame();
   session_frame(d->frames);

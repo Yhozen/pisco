@@ -37,10 +37,20 @@ void rt_static_call(Cpu *c, u64 tramp) {
 // through (just below the stack) is this call's own: the callee moved the stack on purpose (Linux's error_entry
 // leaves the registers it saved there). Else the guest switched stacks in a way the machine did not see (only
 // __switch_to_asm's is a task switch), and the host's frames no longer match it
+static const ProgramDef *program_at(Cpu *c, u64 pc);
 void rt_check_return(Cpu *c, u64 call, u64 next, u64 sp) {
   if (vread64(R[RSP] - 8) == next) return;
+  u64 from = vread64(R[RSP] - 8);
+  // a program's own long jump (ART's exception delivery, art_quick_do_long_jump: the stack of a frame above, then a
+  // `ret` to its return address): what ran since is abandoned, and the program goes on there, in the loop that runs it
+  if (!(call >> 47) && !(from >> 47)) {
+    if (co_cur->levels) { co_cur->levels->loop_pc = from; longjmp(co_cur->levels->loop, 1); }
+    co_cur->root_pc = from; longjmp(co_cur->root, 1);
+  }
   uart_flush();
-  rt_fatal("machine: the call at 0x%llx came back with the stack at 0x%llx, not 0x%llx, from 0x%llx (a stack switch the machine does not know)", call, R[RSP], sp, vread64(R[RSP] - 8));
+  const ProgramDef *pc_ = (call >> 47) ? 0 : program_at(c, call), *pf = (from >> 47) ? 0 : program_at(c, from);
+  rt_fatal("machine: the call at 0x%llx (%s+0x%llx) came back with the stack at 0x%llx, not 0x%llx, from 0x%llx (%s+0x%llx; a stack switch the machine does not know)",
+    call, pc_ ? pc_->name : "?", pc_ ? call - pc_->base - *pc_->delta : 0, R[RSP], sp, from, pf ? pf->name : "?", pf ? from - pf->base - *pf->delta : 0);
 }
 
 // ---- the programs the kernel runs, lifted on their own (lifter --user; their list: programs.gen.c) ----
@@ -52,14 +62,27 @@ __attribute__((weak)) extern const ProgramDef *const rt_programs[];
 __attribute__((weak)) extern const unsigned rt_program_count;
 // programs in modules of their own (a side module each: the host loads it into this memory and this table, then
 // registers it here), beside those linked into this module
-static const ProgramDef *side[256]; static unsigned n_side;
+// (an image may have two: a part of it lifted first, then the whole; the one registered last is looked in first)
+#define MAX_SIDE 65536   // (an oat file lifted in parts, web/lift.mjs: a part for each method met, 4,000 in an app's first start)
+static const ProgramDef *side[MAX_SIDE]; static unsigned n_side;
+static const ProgramDef *prog_cur;
+// A program's module may have been lifted from its image at another address (a library is mapped elsewhere from run
+// to run; web/lift.mjs keeps a lift for the next): registered while the machine asks for the image at `asking_base`,
+// the module's code is moved there (its pic_delta, which the lifted code adds to the image's addresses), and what is
+// looked up in its tables is moved back (D below)
+static u64 asking_base; static int asking;
+#define D(p) (*(p)->delta)
 __attribute__((export_name("rt_program_register"))) void rt_program_register(const ProgramDef *p) {
-  if (n_side == 256) rt_fatal("machine: more than 256 programs in modules of their own");
-  side[n_side++] = p; machine_calls_forget(); if (mc_trace) rt_log("machine: program %s, a module of its own", p->name);
+  if (n_side == MAX_SIDE) rt_fatal("machine: more than %u programs in modules of their own", MAX_SIDE);
+  if (asking) *p->delta = asking_base - p->base;
+  side[n_side++] = p; prog_cur = 0; machine_calls_forget(); if (mc_trace) rt_log("machine: program %s, a module of its own (lifted at 0x%llx, moved by 0x%llx)", p->name, p->base, D(p));
 }
+// ask_host for the whole image, the address it is asked at a function's start (the host's flag: the top bit of the
+// count of functions): a miss in a part of an image (web/lift.mjs: the functions from where it was first met), or
+// code a lift did not find
+static int want_whole;
 // the memory a side module's data and C stack frames need: the host asks for it before it instantiates the module
 __attribute__((export_name("rt_side_alloc"))) u32 rt_side_alloc(u32 size, u32 align) { void *p = aligned_alloc(align < 16 ? 16 : align, (size + 15) & ~15u); if (!p) rt_fatal("machine: no memory for a program's module"); memset(p, 0, size); return (u32)(uptr)p; }
-static const ProgramDef *prog_cur;
 void machine_programs_forget(void) { prog_cur = 0; }
 static u64 code_hash(Cpu *c, u64 pc, u64 lo, u64 hi) {
   u64 page = pc & ~0xFFFull, from = page > lo ? page : lo, to = page + 4096 < hi ? page + 4096 : hi; u8 b[4096];
@@ -75,7 +98,6 @@ static u64 code_hash(Cpu *c, u64 pc, u64 lo, u64 hi) {
 // as the file has them when it starts (the machine meets a program first at its entry point). The host lifts that
 // into a module of its own (web/lift.mjs, cached by the image's sha256), loads it and registers it; 1 when it did.
 HOST("program_image") int host_program_image(u32 image, u32 len, u32 fns, u32 n_fns);   // and its functions' addresses (u64s)
-static const ProgramDef *program_at(Cpu *c, u64 pc);
 // fault: a page not mapped yet is faulted in (only inside the program's segments: there the kernel maps it); else
 // 0 when a page is not there (the stack, which the kernel has just written at a program's start)
 static int user_read(Cpu *c, u64 va, void *out, unsigned n, int fault) {
@@ -87,6 +109,32 @@ static int user_read(Cpu *c, u64 va, void *out, unsigned n, int fault) {
   }
   return 1;
 }
+// a training run's modules (PISCO_PROFILE, rt/cpu.h): a lifted function that ran, for the host to note (SW_PROFILE):
+// its offset in its image (from where the module was lifted: an image is mapped elsewhere from run to run, and may
+// have been lifted at more than one place)
+HOST("prof_fn") void host_prof_fn(const char *module, u32 len, u64 at);
+void rt_prof_fn(const char *module, u64 at) {
+  // (two modules may have one name, the same image lifted where it was mapped in two runs: the one whose code holds
+  // it; the address is where the code is now when the lifted code was moved, as it moves the image's addresses)
+  for (unsigned i = 0; i < n_side; i++) {
+    const ProgramDef *p = side[i]; if (strcmp(p->name, module)) continue;
+    if (at >= p->lo + D(p) && at < p->hi + D(p)) { at -= p->base + D(p); break; }
+    if (at >= p->lo && at < p->hi) { at -= p->base; break; }
+  }
+  host_prof_fn(module, (u32)strlen(module), at);
+}
+// the same for a device of another runtime's (rt/android-x64): the current process's memory, read and written
+int machine_user_read(Cpu *c, u64 va, void *out, unsigned n) { return user_read(c, va, out, n, 1); }
+int machine_user_write(Cpu *c, u64 va, const void *in, unsigned n) {
+  for (unsigned k = 0; k < n;) {
+    u64 a = va + k, pa; int w; unsigned m = 4096 - (unsigned)(a & 4095); if (m > n - k) m = n - k;
+    // (not writable yet: the page faulted in for a write, by writing its first byte as the process would; a read
+    // would map an untouched page as the kernel's read-only zero page, which stays unwritable)
+    if (mmu_walk(a, 1, 1, &pa, &w) >= 0) { mmu_write(c, mmu_u, a, 1, a, (const u8 *)in + k); if (mmu_walk(a, 1, 1, &pa, &w) >= 0) return 0; }
+    phys_write(pa, (const u8 *)in + k, m); k += m;
+  }
+  return 1;
+}
 // the file offset of a virtual address of an image (its PT_LOAD headers), or ~0
 static u64 off_of(const u8 *ph, unsigned phnum, u64 va) {
   for (unsigned i = 0; i < phnum; i++) { u32 t; u64 off, v, fs; memcpy(&t, ph + 56 * i, 4); memcpy(&off, ph + 56 * i + 8, 8); memcpy(&v, ph + 56 * i + 16, 8); memcpy(&fs, ph + 56 * i + 32, 8);
@@ -95,10 +143,11 @@ static u64 off_of(const u8 *ph, unsigned phnum, u64 va) {
 }
 // an image's functions, by its dynamic symbols (a loader calls its own through pointers it finds by name: musl's
 // __dls2b, __dls3), into fns (their addresses as loaded): the host tells the lifter of them
-static u64 fns[4096]; static unsigned n_fns;
+#define MAX_FNS 65536   // (libart names 5,000 functions; the address the image was met at always goes last)
+static u64 fns[MAX_FNS]; static unsigned n_fns;
 static void dynamic_functions(const u8 *img, u64 size, const u8 *ph, unsigned phnum, u64 bias, u64 symtab, u64 strtab) {
   u64 so = symtab ? off_of(ph, phnum, symtab) : ~0ull; if (so == ~0ull || strtab <= symtab) return;
-  for (u64 k = 0; k < (strtab - symtab) / 24 && so + 24 * (k + 1) <= size && n_fns < 4096; k++) {
+  for (u64 k = 0; k < (strtab - symtab) / 24 && so + 24 * (k + 1) <= size && n_fns < MAX_FNS - 1; k++) {
     u8 info = img[so + 24 * k + 4]; u16 shndx; u64 value; memcpy(&shndx, img + so + 24 * k + 6, 2); memcpy(&value, img + so + 24 * k + 8, 8);
     if ((info & 15) == 2 && shndx && value) fns[n_fns++] = bias + value;   // STT_FUNC, defined
   }
@@ -157,6 +206,10 @@ static u64 bias_of(const u8 *ph, unsigned phnum, u64 base) {
 static u64 image_below(Cpu *c, u64 pc, u8 h[64], u8 *ph, u64 *phnum) {
   u64 a = pc & ~0xFFFull;
   for (unsigned k = 0; k < 65536 && a; k++, a -= 4096) {
+    // (an ART oat file its runtime mapped itself: the ELF header's page is never touched, and the next page is the
+    // oat header, which is: the same mapping, so the header's page is faulted in)
+    char m[4];
+    if (!user_read(c, a, h, 64, 0) && user_read(c, a + 4096, m, 4, 0) && !memcmp(m, "oat\n", 4)) user_read(c, a, h, 64, 1);
     if (!user_read(c, a, h, 64, 0) || memcmp(h, "\x7f" "ELF\x02\x01", 6)) continue;
     u64 po; u16 pn; memcpy(&po, h + 32, 8); memcpy(&pn, h + 56, 2);
     if (!pn || pn > 64 || po > 4096 || !user_read(c, a + po, ph, 56u * pn, 0)) continue;
@@ -179,6 +232,7 @@ static int auxv(Cpu *c, u64 *aphdr, u64 *aphnum, u64 *entry, u64 *ibase) {
   return 0;
 }
 static int ask_host(Cpu *c, u64 pc) {
+  if (mc_trace) rt_log("machine: asking for the image of 0x%llx", pc);
   // which image: the program at its entry, its loader where it starts (its ELF header at its base), or the image
   // below pc (a library); a loader, or a program that relocates itself, has not run its relocations yet
   u64 aphdr = 0, aphnum = 0, entry = 0, ibase = 0; int start = auxv(c, &aphdr, &aphnum, &entry, &ibase);
@@ -192,19 +246,19 @@ static int ask_host(Cpu *c, u64 pc) {
     u64 po, e; u16 pn; memcpy(&po, h + 32, 8); memcpy(&pn, h + 56, 2); memcpy(&e, h + 24, 8);
     if (pc == ibase + e && pn && pn <= 64) { phdr = ibase + po; phnum = pn; bias = ibase; apply = 1; if (!user_read(c, phdr, ph, 56u * (unsigned)phnum, 1)) return 0; found = 1; }
   }
-  if (!found) { u64 b = image_below(c, pc, h, ph, &phnum); if (b == ~0ull) return 0; bias = bias_of(ph, (unsigned)phnum, b); }
+  if (!found) { u64 b = image_below(c, pc, h, ph, &phnum); if (b == ~0ull) { if (mc_trace) rt_log("machine: no image below 0x%llx", pc); return 0; } bias = bias_of(ph, (unsigned)phnum, b); }
   // its first segment (file offset 0) holds its ELF header; the image is its segments' bytes at their offsets
   u64 size = 0, base = ~0ull; int holds = 0;
   for (unsigned i = 0; i < phnum; i++) { u32 t, fl; u64 off, va, fs, ms; memcpy(&t, ph + 56 * i, 4); memcpy(&fl, ph + 56 * i + 4, 4); memcpy(&off, ph + 56 * i + 8, 8); memcpy(&va, ph + 56 * i + 16, 8); memcpy(&fs, ph + 56 * i + 32, 8); memcpy(&ms, ph + 56 * i + 40, 8);
-    if (t != 1) continue; if (off + fs > size) size = off + fs; if (off == 0) base = va + bias; if ((fl & 1) && pc >= va + bias && pc < va + bias + ms) holds = 1; }
-  if (!holds || base == ~0ull || size > (256u << 20)) return 0;
+    if (t != 1) continue; if (off + fs > size) size = off + fs; if (off == 0 && fs && base == ~0ull) base = va + bias;   /* (an oat file has segments of no file bytes at offset 0 too) */ if ((fl & 1) && pc >= va + bias && pc < va + bias + ms) holds = 1; }
+  if (!holds || base == ~0ull || size > (256u << 20)) { rt_log("machine: the image below 0x%llx: holds %d, base 0x%llx, size 0x%llx", pc, holds, base, size); return 0; }
   if (!user_read(c, base, h, 64, 1) || memcmp(h, "\x7f" "ELF\x02\x01", 6)) return 0;
   u8 *img = calloc(1, size); if (!img) return 0;
   for (unsigned i = 0; i < phnum; i++) { u32 t; u64 off, va, fs; memcpy(&t, ph + 56 * i, 4); memcpy(&off, ph + 56 * i + 8, 8); memcpy(&va, ph + 56 * i + 16, 8); memcpy(&fs, ph + 56 * i + 32, 8);
-    if (t == 1 && fs && !user_read(c, va + bias, img + off, (unsigned)fs, 1)) { free(img); return 0; } }
+    if (t == 1 && fs && !user_read(c, va + bias, img + off, (unsigned)fs, 1)) { rt_log("machine: the image at 0x%llx for 0x%llx: its segment at 0x%llx (0x%llx bytes) cannot be read", base, pc, va + bias, fs); free(img); return 0; } }
   // (its relocations done in the copy when they have not run yet)
   n_fns = 0; relocate(img, size, ph, (unsigned)phnum, bias, apply);
-  if (n_fns < 4096) fns[n_fns++] = pc;   // (where it is met: a library's constructor, which no symbol may name)
+  if (n_fns == MAX_FNS) n_fns--; fns[n_fns++] = pc;   // (where it is met: a library's constructor, which no symbol may name)
   // as a program at the addresses it was loaded at: no dynamic headers, its addresses moved by its bias, no sections
   u64 po; memcpy(&po, h + 32, 8); u8 *p = img + po; u16 pn; memcpy(&pn, h + 56, 2);
   if (po + 56u * pn <= size) for (unsigned i = 0; i < pn; i++) {
@@ -215,41 +269,85 @@ static int ask_host(Cpu *c, u64 pc) {
   u16 exec = 2; memcpy(img + 16, &exec, 2); u64 e; memcpy(&e, h + 24, 8); e += bias; memcpy(img + 24, &e, 8);
   memset(img + 40, 0, 8); memset(img + 60, 0, 4);
   uart_flush();
-  int r = host_program_image((u32)(uptr)img, (u32)size, (u32)(uptr)fns, n_fns); free(img); return r;
+  asking = 1; asking_base = base;
+  int r = host_program_image((u32)(uptr)img, (u32)size, (u32)(uptr)fns, n_fns | (want_whole ? 0x80000000u : 0)); free(img); asking = 0; return r;
 }
+static int dumping;   // (the notes on code no module holds: they look, and ask the host for no image)
 static const ProgramDef *program_at(Cpu *c, u64 pc) {
   unsigned linked = &rt_program_count ? rt_program_count : 0;
   if (!linked && !n_side) { if (ask_host(c, pc)) return program_at(c, pc); return 0; }
-  if (prog_cur && pc >= prog_cur->lo && pc < prog_cur->hi) return prog_cur;
+  if (prog_cur && pc >= prog_cur->lo + D(prog_cur) && pc < prog_cur->hi + D(prog_cur)) return prog_cur;
   prog_cur = 0;
   for (unsigned i = 0; i < linked + n_side; i++) {
-    const ProgramDef *p = i < linked ? rt_programs[i] : side[i - linked];
-    if (pc < p->lo || pc >= p->hi) continue;
-    if (code_hash(c, pc, p->lo, p->hi) == p->page_hashes[((pc & ~0xFFFull) - (p->lo & ~0xFFFull)) >> 12]) { prog_cur = p; break; }
+    const ProgramDef *p = i < linked ? rt_programs[i] : side[n_side - 1 - (i - linked)];   // (the newest module first)
+    u64 lo = p->lo + D(p), hi = p->hi + D(p);
+    if (pc < lo || pc >= hi) continue;
+    if (code_hash(c, pc, lo, hi) == p->page_hashes[((pc & ~0xFFFull) - (lo & ~0xFFFull)) >> 12]) { prog_cur = p; break; }
   }
   if (mc_trace && prog_cur) rt_log("machine: user code at 0x%llx is %s's", pc, prog_cur->name);
-  if (!prog_cur) { static u64 asked; if (asked != pc) { asked = pc; if (ask_host(c, pc)) return program_at(c, pc); } }
+  if (!prog_cur && !dumping) { static u64 asked; if (asked != pc) { asked = pc; if (ask_host(c, pc)) {
+    const ProgramDef *r = program_at(c, pc), *q = n_side ? side[n_side - 1] : 0;
+    if (!r && q) rt_log("machine: the host gave %s for 0x%llx, which it does not hold: %s lifted at 0x%llx (0x%llx to 0x%llx), moved by 0x%llx, the image asked for at 0x%llx", q->name, pc, q->name, q->base, q->lo, q->hi, D(q), asking_base);
+    return r; } } }
   if (mc_trace && !prog_cur) for (unsigned i = 0; i < linked + n_side; i++) { const ProgramDef *p = i < linked ? rt_programs[i] : side[i - linked];
-    rt_log("machine: user code at 0x%llx: not %s's (0x%llx to 0x%llx, page hash 0x%llx here, 0x%llx there)", pc, p->name, p->lo, p->hi, code_hash(c, pc, p->lo, p->hi), pc >= p->lo && pc < p->hi ? p->page_hashes[((pc & ~0xFFFull) - (p->lo & ~0xFFFull)) >> 12] : 0); }
+    rt_log("machine: user code at 0x%llx: not %s's (0x%llx to 0x%llx, page hash 0x%llx here, 0x%llx there)", pc, p->name, p->lo + D(p), p->hi + D(p), code_hash(c, pc, p->lo + D(p), p->hi + D(p)), pc >= p->lo + D(p) && pc < p->hi + D(p) ? p->page_hashes[((pc & ~0xFFFull) - ((p->lo + D(p)) & ~0xFFFull)) >> 12] : 0); }
   return prog_cur;
 }
 
 // ---- entering lifted code by address: a function's start, or a return address in one (c->resume) ----
 extern const unsigned rt_resume_count; extern const u64 rt_resume_at[]; extern const unsigned rt_resume_fn[];
-typedef struct { unsigned fn_count; const u64 *fn_addrs; void (*const *fn_ptrs)(Cpu *); unsigned resume_count; const u64 *resume_at; const unsigned *resume_fn; } Code;
+typedef struct { unsigned fn_count; const u64 *fn_addrs; void (*const *fn_ptrs)(Cpu *); unsigned resume_count; const u64 *resume_at; const unsigned *resume_fn; u64 d; } Code;
 static Code code_of(Cpu *c, u64 pc) {
   const ProgramDef *p = (pc >> 47) ? 0 : program_at(c, pc);
-  if (p) return (Code){ p->fn_count, p->fn_addrs, p->fn_ptrs, p->resume_count, p->resume_at, p->resume_fn };
-  return (Code){ fn_count, fn_addrs, fn_ptrs, rt_resume_count, rt_resume_at, rt_resume_fn };   // the kernel's (and programs lifted with it)
+  if (p) return (Code){ p->fn_count, p->fn_addrs, p->fn_ptrs, p->resume_count, p->resume_at, p->resume_fn, D(p) };
+  return (Code){ fn_count, fn_addrs, fn_ptrs, rt_resume_count, rt_resume_at, rt_resume_fn, 0 };   // the kernel's (and programs lifted with it)
 }
 static int find(const u64 *v, unsigned n, u64 pc) { unsigned lo = 0, hi = n; while (lo < hi) { unsigned m = (lo + hi) / 2; if (v[m] < pc) lo = m + 1; else hi = m; } return lo < n && v[lo] == pc ? (int)lo : -1; }
+// the function at pc (or the one whose return address it is: *resume) in another module of p's image
+// which program's code is at pc, and where in it (for the machine's notes)
+void machine_where(Cpu *c, u64 pc) {
+  const ProgramDef *p = (pc >> 47) || pc < 0x10000 ? 0 : program_at(c, pc);
+  if (p) rt_log("machine: 0x%llx is %s+0x%llx (the image lifted at 0x%llx)", pc, p->name, pc - p->base - D(p), p->base);
+}
+static void (*in_parts(const ProgramDef *p, u64 pc, int *resume))(Cpu *) {
+  for (unsigned j = 0; j < n_side; j++) {
+    const ProgramDef *q = side[n_side - 1 - j]; int i;
+    // (the same image where it is now: parts lifted in other runs were lifted where it was mapped then)
+    if (q == p || q->lo + D(q) != p->lo + D(p) || q->hi + D(q) != p->hi + D(p) || q->page_hashes[0] != p->page_hashes[0]) continue;
+    if ((i = find(q->fn_addrs, q->fn_count, pc - D(q))) >= 0) { prog_cur = q; if (resume) *resume = 0; return q->fn_ptrs[i]; }
+    if (resume && (i = find(q->resume_at, q->resume_count, pc - D(q))) >= 0) { prog_cur = q; *resume = 1; return q->fn_ptrs[q->resume_fn[i]]; }
+  }
+  return 0;
+}
 static void enter(Cpu *c, u64 pc) {
   Code k = code_of(c, pc); int i;
-  if ((i = find(k.fn_addrs, k.fn_count, pc)) >= 0) { k.fn_ptrs[i](c); return; }
-  if ((i = find(k.resume_at, k.resume_count, pc)) >= 0) { c->resume = pc; k.fn_ptrs[k.resume_fn[i]](c); return; }
-  uart_flush();
+  if ((i = find(k.fn_addrs, k.fn_count, pc - k.d)) >= 0) { k.fn_ptrs[i](c); return; }
+  if ((i = find(k.resume_at, k.resume_count, pc - k.d)) >= 0) { c->resume = pc; k.fn_ptrs[k.resume_fn[i]](c); return; }
+  // an image that does not hold this code (a part of it, or code its lift did not find: a switch's case past the
+  // bound the lifter found): the whole image lifted now, with this address a function's start (web/lift.mjs keeps
+  // it for the image's later lifts), and again
+  const ProgramDef *p = (pc >> 47) ? 0 : prog_cur;
+  // another module of the same image may hold it (an image lifted in parts, web/lift.mjs: each from where it was met)
+  void (*f)(Cpu *) = 0; int resume = 0;
+  if (p && (f = in_parts(p, pc, &resume))) { if (resume) c->resume = pc; f(c); return; }
+  if (p) { want_whole = 1; int r = ask_host(c, pc); want_whole = 0; if (r) { enter(c, pc); return; } }
+  uart_flush(); dumping = 1;
+  // (the programs whose range holds it: where each was lifted and how far it is moved)
+  for (unsigned i = 0; i < n_side; i++) { const ProgramDef *q = side[i]; if (pc >= q->lo + D(q) && pc < q->hi + D(q)) rt_log("machine: 0x%llx is in %s's range (lifted at 0x%llx, moved by 0x%llx; its 0x%llx)", pc, q->name, q->base, D(q), pc - D(q)); }
+  // (who went there: the stack's top, as a call leaves it, and the registers a call through an object uses)
+  if (!(pc >> 47)) for (int k = 0; k < 4; k++) { u64 v = 0; if (!user_read(c, R[RSP] + 8 * k, &v, 8, 0)) break;
+    const ProgramDef *q = (v >> 47) || v < 0x10000 ? 0 : program_at(c, v);
+    rt_log("machine: [rsp+%d] = 0x%llx%s%s", 8 * k, v, q ? " in " : "", q ? q->name : ""); }
+  rt_log("machine: rax 0x%llx rdi 0x%llx rsi 0x%llx rdx 0x%llx rcx 0x%llx", R[RAX], R[RDI], R[RSI], R[RDX], R[RCX]);
+  // (what is below it: the pages there, the first bytes of each, up to 8 of them; what finding its image reads)
+  if (!(pc >> 47)) { unsigned said = 0; u64 a = pc & ~0xFFFull;
+    for (unsigned k = 0; k < 4096 && said < 8; k++, a -= 4096) { u8 b[8]; if (!user_read(c, a, b, 8, 0)) continue;
+      if (!memcmp(b, "oat\n", 4) || !memcmp(b, "\x7f" "ELF", 4)) rt_log("machine: below 0x%llx: %s at 0x%llx", pc, b[0] == 'o' ? "an oat header" : "an ELF header", a);
+      rt_log("machine: below 0x%llx: the page at 0x%llx is there: %02x %02x %02x %02x %02x %02x %02x %02x", pc, a, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]); said++; } }
   rt_fatal("machine: the CPU goes on at 0x%llx, which is no lifted function and no return address", pc);
 }
+int machine_enterable_kernel(u64 pc) { return find(fn_addrs, fn_count, pc) >= 0 || find(rt_resume_at, rt_resume_count, pc) >= 0; }
+int machine_is_function(Cpu *c, u64 pc) { Code k = code_of(c, pc); return find(k.fn_addrs, k.fn_count, pc - k.d) >= 0; }
 // The functions indirect calls and jumps went to, by address: musl's PLT (`jmp *GOT`) and function pointers go to
 // the same few again and again, and finding one (which program holds the address, the hash of its page, a binary
 // search) costs more than the call. A program's entries hold while the address space is the same: a write of CR3,
@@ -265,7 +363,8 @@ void rt_call(Cpu *c, u64 t) {
   CallSlot *s = &calls[((t >> 4) ^ (t >> 16)) & 4095]; u64 gen = (t >> 47) ? 0 : calls_gen;
   if (s->pc == t && s->gen == gen) { s->fn(c); return; }
   Code k = code_of(c, t); int i;
-  if ((i = find(k.fn_addrs, k.fn_count, t)) >= 0) { *s = (CallSlot){ t, gen, k.fn_ptrs[i] }; k.fn_ptrs[i](c); return; }
+  if ((i = find(k.fn_addrs, k.fn_count, t - k.d)) >= 0) { *s = (CallSlot){ t, gen, k.fn_ptrs[i] }; k.fn_ptrs[i](c); return; }
+  if (!(t >> 47) && prog_cur) { void (*f)(Cpu *) = in_parts(prog_cur, t, 0); if (f) { *s = (CallSlot){ t, gen, f }; f(c); return; } }
   if (co_cur->levels) { co_cur->levels->loop_pc = t; longjmp(co_cur->levels->loop, 1); }
   co_cur->root_pc = t; longjmp(co_cur->root, 1);
 }
@@ -316,6 +415,29 @@ void rt_switch(Cpu *c, u64 rsp, u64 next) {
   rt_sp_set(me->sp); me->parked = 0; co_cur = me; reap();
 }
 
+// ---- snapshots (snapshot.c) ----
+// A parked task's host stack holds only what its guest stack holds too: it was left in __switch_to_asm, and the
+// address it goes on at, its registers and every return address are on the kernel's stack. What a host stack
+// started afresh could not do again is a level's way back into the code that raised it (a fault, retried at an
+// instruction nothing else enters): a snapshot waits until no task has one.
+int machine_resumable(void) {
+  for (int i = 0; i < n_co; i++) {
+    if (tasks[i]->free) continue;
+    for (Level *l = tasks[i]->levels; l; l = l->prev) if (!l->resumable) return 0;
+  }
+  return 1;
+}
+// a snapshot goes on: no host stack of before is there. Every task but this one is found by its kernel stack
+// pointer when it is switched to, as a task never run is: a new host stack that enters the code after the switch
+void machine_restart(u64 pc) {
+  for (int i = 0; i < n_co; i++) { Co *t = tasks[i]; if (t->cstack) free(t->cstack); t->cstack = 0; t->free = 1; t->parked = 0; t->levels = 0; }
+  co_dead = 0; machine_programs_forget();
+  Co *co = co_new(); co->started = 1; co_cur = co;   // (on the module's own C stack, as the boot task)
+  co->root_pc = pc;
+  root_loop(&cpu, co);
+  __builtin_unreachable();
+}
+
 // ---- the start ----
 // ---- what a boot loader hands the kernel (Linux's 64-bit boot protocol): the boot parameters ("zero page") with
 // the memory map, the command line and the initramfs; an MP table with the CPU, the IOAPIC and the ISA interrupts ----
@@ -344,9 +466,11 @@ static void boot_params(void) {
   const char *line = getenv("SW_CMDLINE");
   if (!line) line = "console=ttyS0,115200 earlyprintk=serial,ttyS0,115200 panic=-1 no_timer_check vdso=0 tsc=reliable 8250.nr_uarts=1";
   char with[4096];
-  if (virtio_count()) {   // the virtio devices, announced
-    int k = snprintf(with, sizeof with, "%s", line);
+  if (virtio_count()) {   // the virtio devices, announced: before a " -- ", past which the words are /init's
+    const char *rest = strstr(line, " -- ");
+    int k = snprintf(with, sizeof with, "%.*s", rest ? (int)(rest - line) : (int)strlen(line), line);
     for (unsigned i = 0; i < virtio_count() && k < (int)sizeof with; i++) k += snprintf(with + k, sizeof with - k, " virtio_mmio.device=4K@0x%llx:%u", (unsigned long long)virtio_dev(i)->base, virtio_dev(i)->pin);
+    if (rest && k < (int)sizeof with) snprintf(with + k, sizeof with - k, "%s", rest);
     line = with;
   }
   size_t n = strlen(line); if (n > 4095) n = 4095;
@@ -389,19 +513,23 @@ static void load(const char *name) {
   if (!pgt) rt_fatal("machine: %s has no early_top_pgt in a loaded segment", name);
   mc.cr3 = pgt;
 }
+// the clock's pace is the host's: someone types (SW_CONSOLE=tty), or a network, whose peers are on the host's clock
+int machine_paced(void) { const char *e = getenv("SW_CONSOLE"); return (e && !strcmp(e, "tty")) || net_present(); }
 int main(void) {
   const char *e = getenv("SW_TRACE"); mc_trace = e ? atoi(e) : 0;
   u64 mib = (e = getenv("SW_MEMORY")) ? strtoull(e, 0, 10) : 256;
   ram_size = mib << 20; ram = aligned_alloc(4096, ram_size);
   if (!ram) rt_fatal("machine: no room for %llu MiB of RAM", mib);
   memset(ram, 0, ram_size);
+  ram_dirty = malloc(ram_size >> 12); if (!ram_dirty) rt_fatal("machine: no room for %llu MiB of RAM", mib);
+  memset(ram_dirty, 1, ram_size >> 12);   // (all of it written: until the first snapshot, nothing is left out)
   // the CPU as the 64-bit boot protocol leaves it: long mode, paging, interrupts off, the kernel's segments
   mc.cr0 = 0x80050033; mc.cr4 = 0x20; mc.efer = 0xD01; mc.cpl = 0; mc.seg[S_CS] = 0x08; mc.seg[S_SS] = mc.seg[S_DS] = mc.seg[S_ES] = 0x10;
   mc.apic_base = 0xFEE00900; mc.pat = 0x0007040600070406ull;
   load(rt_modules[0].name);
-  virtio_init(); net_init();
+  virtio_init(); net_init(); p9_init();
   boot_params();
-  console_init(); mc_paced = ((e = getenv("SW_CONSOLE")) && !strcmp(e, "tty")) || net_present();   // (a network's peers are on the host's clock)
+  console_init(); mc_paced = machine_paced();
   Cpu *c = &cpu; c->mxcsr = 0x1F80; c->fcw = 0x037F;
   R[15] = ZERO_PAGE;   // where Linux's common_startup_64 finds the boot parameters (physical)
   Co *boot = co_new(); boot->started = 1; co_cur = boot;

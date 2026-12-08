@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// rt/input.c: the one input state of a Windows desktop app (both desktop runtimes) and the session player.
+// rt/input.c: the one keyboard and mouse state of a Windows app (desktop and console runtimes) and the session player.
 #pragma once
 #include "rt.h"
 // ---- the one input state DirectInput and user32 (GetAsyncKeyState) read ----
@@ -37,3 +37,6 @@ extern void (*rt_session_shot_hook)(const char *name, u32 frame);
 // The virtual key (VK_*) of a scan code, 0 for none; and the scan code of a virtual key, -1 for none
 u32 input_vk_of_scan(u32 scan);
 int input_scan_of_vk(u32 vk);
+// The character a key going down makes (TranslateMessage's WM_CHAR, a US keyboard), 0 for none: from its scan code
+// and whether a Shift and a Ctrl are down
+u32 input_char_of(u32 scan, int shift, int ctrl);

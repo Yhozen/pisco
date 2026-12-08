@@ -17,18 +17,28 @@
 #   stella Stella, through Farama's ale-py 0.12.1, in ~/tools/ale-venv   tools/oracle-stella: the Atari 2600's oracle
 #   atari800  atari800 5.2.0 built as libatari800, in ~/tools/atari800      tools/oracle-atari800: the Atari 800XL's oracle
 #          (needs cc, make, zlib's and libpng's headers)
-#   innoextract  innoextract 1.9 in ~/tools/innoextract     `pisco build`: a recipe's `innosetup` extract step (its
-#                                                          static Linux build; pisco fetches it itself when it is not here)
-#   cabextract  cabextract 1.11 in ~/tools/cabextract       `pisco build`: a recipe's cab extract step (built from its
-#                                                          source; needs cc and make)
+#   innoextract  innoextract 1.9 in ~/tools/innoextract     to compare pisco's own reading of an `innosetup` step with
+#                                                          innoextract's (its static Linux build); pisco needs it not
+#   cabextract  cabextract 1.11 in ~/tools/cabextract       to compare pisco's reading of a `cab` step with cabextract's
+#                                                          (built from its source; needs cc and make); pisco needs it not
 #   linux-headers  the Linux kernel's headers (Alpine 3.20's linux-headers 6.6 and, for <drm/...>, its libdrm-dev, each
 #          checked by sha256) in ~/tools/linux-headers-6.6-r0      tools/build-fastfetch.sh, tools/build-neofetch.sh
-#   musl   musl 1.2.5 in ~/tools/musl-1.2.5                 fixtures/linux-hello, tools/build-fastfetch.sh: Linux apps are
+#   wasm64 wasi-libc and compiler-rt's builtins for wasm64 in ~/tools/wasm64-sysroot-34.1, built from their sources
+#          (tools/wasm64/build-sysroot.sh; cmake 3.26 and ninja, from PyPI if older; 2 minutes)   tools/build-app.sh
+#                                                          WIDTH=wasm64: guest memory past 4 GiB (docs/memory.md)
+#   musl   musl 1.2.5 in ~/tools/musl-1.2.5                fixtures/linux-hello, tools/build-fastfetch.sh: Linux apps are
 #                                                          linked statically with it (built from its source, checked
 #                                                          by sha256; needs gcc and make)
 #   kernel  says which of the tools a kernel build needs are missing (gcc, make, flex, bison, bc, libelf's headers:
 #          system packages, so nothing is fetched)            tools/build-linux.sh
 #   qemu   says whether QEMU is there (a system package too)  tools/oracle-qemu: the Linux app's oracle
+#   hermes  Hermes hermes-v260318099.0.5 (its compiler for this machine, its VM for WebAssembly), JSI and Yoga 3.2.1, built from their
+#          sources in ~/tools/hermes-<version> (tools/hermes/build.sh; needs cmake, ninja and a C++ compiler; about
+#          20 minutes)                                     pisco build of a React Native app (base/react-native)
+#   bun    Bun 1.4.5 for this machine in ~/tools/bun-1.4.5-<os-cpu>, and its licence notice  tools/build-host.sh: the
+#          experimental run host
+#   bun-all  Bun 1.4.5 for each of the four machines a release is for   tools/build-host.sh, cross-compiling them on one
+#          (needs unzip)
 # Environment: TOOLS (default ~/tools), DEPS (default ~/scratch/deps)
 # Every archive fetched here is named, with its sha256, in packaging/toolchain.lock (the list pisco reads too), and
 # checked before it is used.
@@ -46,14 +56,19 @@ fetch() { local url sum; url=$(lock "$1" "$2" url); sum=$(lock "$1" "$2" sha256)
 # untar <tool> <key> [folder under $T]: the archive unpacked, its folder (the lock's dir) put there
 untar() { local dir; dir=$(lock "$1" "$2" dir); local to=${3:-$dir}
   [ -d "$T/$to" ] && { echo "have $T/$to"; return; }
-  local tmp; tmp=$(mktemp -d "$T/.fetch.XXXXXX"); fetch "$1" "$2" "$tmp/archive"; tar -xf "$tmp/archive" -C "$tmp"; rm "$tmp/archive"
+  local tmp; tmp=$(mktemp -d "$T/.fetch.XXXXXX"); fetch "$1" "$2" "$tmp/archive"
+  case $(lock "$1" "$2" url) in *.zip) unzip -q "$tmp/archive" -d "$tmp" ;; *) tar -xf "$tmp/archive" -C "$tmp" ;; esac; rm "$tmp/archive"
   if [ "$dir" = . ]; then mv "$tmp" "$T/$to"; else mv "$tmp/$dir" "$T/$to"; rm -rf "$tmp"; fi; }
 # this machine, as the lock names it (tools/build-app.sh looks for the same folder of wasi-sdk)
 case "$(uname -s)-$(uname -m)" in Darwin-arm64) HOST=arm64-macos ;; Darwin-*) HOST=x86_64-macos ;; *-aarch64|*-arm64) HOST=arm64-linux ;; *) HOST=x86_64-linux ;; esac
 DXIL_SPIRV_COMMIT=7c048638ab59bcdbb1c43c19af2c4a057038435f
 NAGA_VERSION=30.0.2
 . "$root/tools/oracle-wine/env.sh"
-for step in ${*:-wasi mingw rust naga dxil wine dxc upx reuse stella atari800 innoextract cabextract musl linux-headers kernel qemu}; do case $step in
+for step in ${*:-wasi mingw rust naga dxil wine dxc upx reuse stella atari800 innoextract cabextract musl linux-headers kernel qemu bun}; do case $step in
+  bun|bun-all)
+    v=$(lock bun version); [ $step = bun ] && machines=$HOST || machines="x86_64-linux arm64-linux x86_64-macos arm64-macos"
+    for m in $machines; do untar bun $m bun-$v-$m; chmod +x "$T/bun-$v-$m/bun"; done
+    [ -f "$T/bun-$v-LICENSE.md" ] || { fetch bun license "$T/bun-$v-LICENSE.md.part" && mv "$T/bun-$v-LICENSE.md.part" "$T/bun-$v-LICENSE.md"; } ;;
   linux-headers)
     HEADERS=$(lock linux-headers headers dir)
     if [ -d "$T/$HEADERS/include/drm" ]; then echo "have $T/$HEADERS"; else
@@ -61,6 +76,17 @@ for step in ${*:-wasi mingw rust naga dxil wine dxc upx reuse stella atari800 in
     mkdir "$tmp/h" "$tmp/d"; tar -xzf "$tmp/h.apk" -C "$tmp/h" usr/include 2> /dev/null; tar -xzf "$tmp/d.apk" -C "$tmp/d" usr/include/libdrm 2> /dev/null   # (an .apk is a gzipped tar)
     rm -rf "$T/$HEADERS"; mkdir -p "$T/$HEADERS"; mv "$tmp/h/usr/include" "$T/$HEADERS/include"; mv "$tmp/d/usr/include/libdrm" "$T/$HEADERS/include/drm"; rm -rf "$tmp"
   fi ;;
+  hermes)
+    v=$(lock hermes version)
+    if [ -f "$T/hermes-$v/lib/libhermesvmlean_a.a" ]; then echo "have $T/hermes-$v"; else
+      tmp=$(mktemp -d "$T/.fetch.XXXXXX"); fetch hermes source "$tmp/hermes.tar.gz"; fetch yoga source "$tmp/yoga.tar.gz"
+      WASI_SDK=${WASI_SDK:-$T/$(lock wasi-sdk "$HOST" dir)} "$root/tools/hermes/build.sh" "$tmp/hermes.tar.gz" "$tmp/yoga.tar.gz" "$T/hermes-$v"; rm -rf "$tmp"
+    fi ;;
+  wasm64)
+    if [ -f "$T/wasm64-sysroot-34.1/sysroot/lib/wasm64-wasip1-threads/libc.a" ]; then echo "have $T/wasm64-sysroot-34.1"; else
+      tmp=$(mktemp -d "$T/.fetch.XXXXXX"); fetch wasi-libc source "$tmp/wasi-libc.tar.gz"; fetch llvm-project source "$tmp/llvm.tar.xz"
+      WASI_SDK=${WASI_SDK:-$T/$(lock wasi-sdk "$HOST" dir)} "$root/tools/wasm64/build-sysroot.sh" "$tmp/wasi-libc.tar.gz" "$tmp/llvm.tar.xz" "$T/wasm64-sysroot-34.1"; rm -rf "$tmp"
+    fi ;;
   musl)
     # for the baseline x86-64 the runtime's virtual CPU is (rt/linux-x64/), whatever gcc defaults to (Ubuntu 26.04's
     # amd64v3 gcc emits AVX2 and MOVBE): musl itself, and musl-gcc's default for what it compiles

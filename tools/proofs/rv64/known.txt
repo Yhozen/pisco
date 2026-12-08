@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The forms whose lifted C differs from the RISC-V manual today, one a line, each with its kinds (the CBMC leg's:
+# result, next, memory, stop, ub; check.sh's, floating point: unboxed, nan, rounding, snan, host-libm). check.sh
+# test fails when the lifted C differs from Unicorn in a form not listed, or no longer differs in one listed;
+# prove.py when a proved form's kinds change. None today: the 91 forms of the first run (single precision read
+# without its NaN-boxing, NaN results not canonical, the rounding mode not used, FCLASS of a signalling NaN, and
+# x86-64's fmin of zeros) are fixed; docs/research/formal-verification.md has them.

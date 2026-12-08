@@ -3,6 +3,8 @@
 # tests/store.sh: the store (docs/images.md#the-store, docs/spec/distribution.md), in a PISCO_HOME of its own.
 #   1. `pisco install hello32` (an official recipe, by its name) from another folder, then `pisco run hello32` there:
 #      it prints what hello prints
+#      `pisco open hello32 --no-browser`, with no Node on the PATH, serves the player and the installed app as
+#      docs/spec/image.md's tree (/play/, /images/, /files/sha256/: a file by its sha256, a Range of it), and prints the address
 #   2. a second app FROM the same base (the recipe copied under another name) shares the base's layer: one blob
 #   3. `pisco remove` of one keeps what the other uses, and frees the rest; installing again replaces, and leaves
 #      the app's saves alone
@@ -15,6 +17,16 @@
 #      url gives other bytes is refused and nothing of it kept. Without a terminal and without --yes nothing is
 #      fetched; a list of urls whose first is dead falls to the second; a server that says another size than the
 #      recipe's is refused before the body (no GET); a dead link says so and prints the input's where
+#  5b. PISCO on this computer (pisco serve, docs/spec/local.md): its version answered, the launcher's pages at /launcher/
+#      (a file, an address with no file, nothing outside its folder); the store's pages (a stand-in folder,
+#      PISCO_STORE_PAGES) at the addresses that are not pisco's own, as the site's Worker maps them, a page not there
+#      its 404.html, and without them / as before; /catalogue/index.json, and a picture of /media/ fetched from the
+#      store's site once and kept; the store's origin's Private
+#      Network Access preflight; refused without the token, from another origin, and for another host name. hello32
+#      installed through the API, its events read to the end (JSON, the steps by name, done); the space it takes.
+#      Another app, whose input comes slowly, cancelled midway: nothing of it is left, and installing it again works.
+#      Stopped by Ctrl-C instead, what it left is removed by the next install. Then `pisco open` twice takes PISCO's one port both times, and with Chrome a file saved in the page of the first
+#      run is found by the page of the second (tests/open-saves.mjs)
 #   6. a registry (tests/registry.mjs, with bearer tokens as ghcr.io's): hello32, made only from this repository's
 #      sources, pushed (not without credentials; a second push sends no blob), removed, pulled by tag and by digest
 #      into the store, and run. An app made from the user's files is refused: its layers are local-only
@@ -25,6 +37,8 @@
 #      archive whose sha256 is not SHA256SUMS' is refused). With SW_ROOT unset, its pisco, and a copy of the two
 #      programs elsewhere, run --version and list, and build and run hello32 from a recipe folder: the image is the
 #      one a checkout builds
+#      A 32-bit app's stdcall sizes: without llvm-mingw and without a kit's tables, tools/stdcall-sizes.sh stops
+#      and says so (it used to give an empty table, and an app that stopped at its first call); the kit's have them
 #   9. the toolchain (packaging/toolchain.lock): with no WASI_SDK and an empty toolchain folder, the kit's build of
 #      section 8 fetches wasi-sdk (the publisher's archive, served from this machine: tests/files.mjs) into
 #      $PISCO_HOME/toolchain, checked by its sha256; the same archive with one byte changed is refused and not kept
@@ -39,12 +53,17 @@
 #      source (every official recipe in it; hello32 ready to pull, tag fetched from its publisher, mohaa the user's own
 #      file, each with its sha256 and where; a listed recipe that may not be installed is left out); with no checkout,
 #      pisco search reads index.json (PISCO_CATALOGUE) and finds an official and a listed app
+#  13. Steam ([input.steam], docs/spec/recipe.md#steam): a Steam of the test's own (PISCO_STEAM) with two libraries;
+#      daggerfall's folder found in the second (by its appmanifest), the manifest that is not the recipe's said; then in a
+#      depot Steam's console downloaded; with neither, refused, saying how to get it. With no checkout, pisco steam
+#      --json finds it from the catalogue's apps
 # Needs hello's 32-bit build (tests/run.sh build).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 P=$root/target/release/pisco; T=$root/out/store-test; fail=0
 rm -rf $T; mkdir -p $T/elsewhere
 export PISCO_HOME=$T/home
+export PISCO_PORT=$((20000 + RANDOM % 20000))   # PISCO's one port on this computer (7472) is a port of the test's own here
 cargo build -q --release -p pisco -p pisco-lifter || { echo "cargo build failed"; exit 1; }
 [ -f fixtures/hello/target/i686-pc-windows-msvc/release/hello.exe ] || { echo "skipped: hello's 32-bit build is not there (tests/run.sh build)"; exit 0; }
 bad() { echo "FAIL: $*"; fail=1; }
@@ -57,6 +76,24 @@ grep -q "PASS" $T/run.txt || bad "pisco run hello32 printed: $(head -3 $T/run.tx
 [ -d $PISCO_HOME/saves/hello32 ] || bad "no saves/hello32"
 grep -q "^hello32 .*official" <<< "$($P list)" || bad "pisco list: $($P list)"
 $P inspect hello32 > /dev/null || bad "pisco inspect hello32"
+# pisco open: the page and the installed image are served at the address it prints (no browser is started here), by
+# pisco itself as docs/spec/image.md's tree, with no Node on the PATH
+(cd $T/elsewhere && PATH=/nonexistent exec $P open hello32 --no-browser > $T/open.txt 2>&1) & opened=$!
+for _ in $(seq 50); do grep -q "^hello32: http://127.0.0.1:" $T/open.txt 2> /dev/null && break; sleep 0.1; done
+url=$(sed -n 's/^hello32: \(http:[^ ]*\)$/\1/p' $T/open.txt); O=${url%%/play/*}; v=$($P --version | sed -n 's/^pisco //p')
+case $url in */play/$v/?app=hello32*) ;; *) bad "pisco open: not the player's address: $(cat $T/open.txt)" ;; esac
+curl -s -D $T/open.h -o $T/open.html "$url"; grep -q "^HTTP/1.1 200" $T/open.h && grep -qi "^cross-origin-embedder-policy: require-corp" $T/open.h && grep -q "pisco-version\" content=\"$v\"" $T/open.html || bad "pisco open: the page is not served at the address it prints: $(cat $T/open.txt $T/open.h)"
+curl -s "$O/images/hello32/$v/index.json" | grep -q '"org.pisco.source":"official"' || bad "pisco open: the installed image is not served beside the page"
+curl -s "$O/images/hello32/$v/drive.json" > $T/drive.json
+f=$(node -pe 'const e = JSON.parse(require("fs").readFileSync(process.argv[1])).entries.find((e) => e.type === "f" && e.size > 100); e.sha256 + " " + e.size' $T/drive.json)
+[ "$(curl -s "$O/files/sha256/${f% *}" | sha256sum | cut -d' ' -f1)" = "${f% *}" ] || bad "pisco open: a file of the drive is not its sha256's bytes ($f)"
+curl -s -D $T/range.h -H 'Range: bytes=10-19' -o $T/range.bin "$O/files/sha256/${f% *}"; grep -q "^HTTP/1.1 206" $T/range.h && [ "$(wc -c < $T/range.bin)" = 10 ] || bad "pisco open: no Range: $(head -3 $T/range.h)"
+grep -q "public, max-age=31536000, immutable" $T/range.h || bad "pisco open: a file is not said to never change"
+# the same bytes as tools/web-export.mjs writes for the same image: drive.json and the player's page
+node tools/web-export.mjs $T/export $PISCO_HOME/apps/hello32 > /dev/null || bad "tools/web-export.mjs hello32"
+cmp -s $T/drive.json $T/export/images/hello32/$v/drive.json || bad "pisco open: its drive.json is not tools/web-export.mjs's"
+curl -s "$O/play/$v/" | cmp -s - $T/export/play/$v/index.html || bad "pisco open: its page is not tools/web-export.mjs's"
+kill $opened 2> /dev/null; wait $opened 2> /dev/null
 
 # 2. another app FROM base/windows-x86:1 shares its layer
 mkdir -p $T/hello-again
@@ -139,8 +176,114 @@ grep -q "^HEAD /gone/hello.exe" $T/web.log && grep -q "^GET /hello.exe" $T/web.l
 $P remove listed > /dev/null; rm -rf $PISCO_HOME/inputs
 $P install @someone/fetched --yes > $T/fetch.log 2>&1 || { tail -3 $T/fetch.log; bad "an input with a url was not fetched"; }
 [ -f $PISCO_HOME/inputs/sha256/$sha ] || bad "the fetched input is not kept by its sha256"
-kill $web 2>/dev/null
 $P remove fetched > /dev/null
+
+# 5b. PISCO on this computer (docs/spec/local.md): pisco serve, on a port of the test's own (PISCO_PORT)
+mkdir -p $repo/recipes/slow; third slow | sed "s|^file = .*|&\nurl = \"$W/slow/hello.exe\"|" > $repo/recipes/slow/recipe.toml
+git -C $repo add -A && git -C $repo -c user.name=t -c user.email=t@t commit -qm slow
+S=http://127.0.0.1:$PISCO_PORT
+mkdir -p $T/launcher/assets && echo '<!doctype html><title>launcher</title>' > $T/launcher/index.html && echo 'export {}' > $T/launcher/assets/a.js
+# a stand-in for the store's built pages (cloud/apps/store/dist), each page saying which it is
+mkdir -p $T/store-pages/apps $T/store-pages/assets $T/no-store-pages
+for p in index apps apps/doom library 404; do echo "<!doctype html><title>store $p</title>" > $T/store-pages/$p.html; done
+echo 'export {}' > $T/store-pages/assets/a.js
+PISCO_LAUNCHER=$T/launcher PISCO_STORE_PAGES=$T/store-pages $P serve > $T/serve.log 2>&1 & srv=$!
+for _ in $(seq 50); do curl -sf $S/v1/version > $T/version.json && break; sleep 0.1; done
+grep -q '"api":1' $T/version.json || bad "pisco serve: GET /v1/version: $(cat $T/version.json $T/serve.log)"
+tok=$(node -pe 'JSON.parse(require("fs").readFileSync(process.argv[1])).token' $PISCO_HOME/serve.json)
+api() { curl -s -H "Authorization: Bearer $tok" "$@"; }
+# the launcher's pages (launcher/README.md): a file, its page for an address with no file, isolated; nothing outside it
+curl -s -D $T/l.h $S/launcher/ | grep -q '<title>launcher' && grep -qi '^cross-origin-embedder-policy: require-corp' $T/l.h || bad "pisco serve: /launcher/: $(cat $T/l.h)"
+curl -s $S/launcher/game/doom | grep -q '<title>launcher' || bad "pisco serve: /launcher/game/doom is not the launcher's page"
+curl -s -D - -o /dev/null $S/launcher/assets/a.js | grep -qi '^content-type: text/javascript' || bad "pisco serve: /launcher/assets/a.js"
+[ "$(curl -s -o /dev/null -w '%{http_code}' $S/launcher/assets/none.js)" = 404 ] || bad "pisco serve: a missing file below /launcher/ is not a 404"
+[ "$(curl -s --path-as-is -o /dev/null -w '%{http_code}' $S/launcher/../../serve.json)" = 404 ] || bad "pisco serve: /launcher/ left its folder"
+# the store's pages (docs/spec/local.md): the site's addresses, isolated; a page not there is its 404.html
+code() { curl -s --path-as-is -o $T/s.body -D $T/s.h -w '%{http_code}' "$@"; }
+[ "$(code $S/)" = 200 ] && grep -q '<title>store index<' $T/s.body && grep -qi '^cross-origin-embedder-policy: require-corp' $T/s.h && grep -qi '^cross-origin-opener-policy: same-origin' $T/s.h && grep -qi '^content-type: text/html' $T/s.h && grep -qi '^cache-control: no-cache' $T/s.h || bad "pisco serve: / is not the store's index.html: $(cat $T/s.h $T/s.body)"
+for a in library 'library?app=x' apps apps/doom; do
+  [ "$(code "$S/$a")" = 200 ] && grep -q "<title>store ${a%%\?*}<" $T/s.body || bad "pisco serve: /$a is not the store's ${a%%\?*}.html: $(head -c 200 $T/s.body)"
+done
+[ "$(code $S/assets/a.js)" = 200 ] && grep -q 'export' $T/s.body && grep -qi '^cache-control: public, max-age=31536000, immutable' $T/s.h && grep -qi '^content-type: text/javascript' $T/s.h || bad "pisco serve: /assets/a.js: $(cat $T/s.h)"
+[ "$(code $S/nothing)" = 404 ] && grep -q '<title>store 404<' $T/s.body || bad "pisco serve: /nothing is not the store's 404.html with a 404: $(head -c 200 $T/s.body)"
+[ "$(code $S/assets/missing.js)" = 404 ] && ! grep -q '<title>store' $T/s.body || bad "pisco serve: a missing file is not a plain 404"
+[ "$(code $S/../x)" = 404 ] && ! grep -q '<title>store' $T/s.body || bad "pisco serve: /../x is not a 404"
+[ "$(code $S/../../serve.json)" = 404 ] && ! grep -q token $T/s.body || bad "pisco serve: the store's pages left their folder"
+[ "$(code $S/apps/)" = 404 ] || bad "pisco serve: /apps/ (an empty segment) is not a 404"
+code $S/v1/version > /dev/null; grep -q '"api":1' $T/s.body || bad "pisco serve: with the store's pages, /v1/version is not the API"
+code $S/launcher/ > /dev/null; grep -q '<title>launcher' $T/s.body || bad "pisco serve: with the store's pages, /launcher/ is not the launcher"
+[ "$(code $S/play/0.0.0/)" = 404 ] && ! grep -q '<title>store' $T/s.body || bad "pisco serve: /play/ of another version is the store's"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST $S/v1/install -d '{"app":"hello32"}')" = 401 ] || bad "pisco serve: an install without the token was taken"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: pisco.example' $S/v1/apps)" = 421 ] || bad "pisco serve: answered another host name (DNS rebinding)"
+[ "$(api -o /dev/null -w '%{http_code}' -H 'Origin: https://pisco.example' -X POST $S/v1/install -d '{"app":"hello32"}')" = 403 ] || bad "pisco serve: took an install from another origin"
+curl -s -i -X OPTIONS -H 'Origin: https://pisco.rccpr.tech' -H 'Access-Control-Request-Private-Network: true' $S/v1/version | grep -qi '^access-control-allow-private-network: true' || bad "pisco serve: no Private Network Access answer to the store's origin"
+# an install, its events read to the end: every line JSON, the steps by name, done
+api -N -X POST $S/v1/install -d '{"app":"hello32"}' > $T/api.ndjson
+node -e 'const ls = require("fs").readFileSync(process.argv[1], "utf8").trim().split("\n").map((l) => JSON.parse(l)), steps = new Set(ls.filter((e) => e.event === "step").map((e) => e.step));
+for (const s of ["check", "unpack", "read", "compile", "system", "pack"]) if (!steps.has(s)) throw new Error(`no step ${s}`);
+if (!ls.some((e) => e.event === "step-done" && typeof e.seconds === "number")) throw new Error("no step-done with its seconds");
+if (!ls.some((e) => e.event === "done" && e.app === "hello32")) throw new Error("no done"); if (ls.at(-1).state !== "done") throw new Error(`ends ${JSON.stringify(ls.at(-1))}`)' $T/api.ndjson || bad "pisco serve: the install's events: $(tail -3 $T/api.ndjson)"
+api $S/v1/apps | grep -q '"name":"hello32"' || bad "pisco serve: GET /v1/apps has no hello32"
+api $S/v1/space | grep -q '"apps":[1-9]' || bad "pisco serve: GET /v1/space: $(api $S/v1/space)"
+# another, stopped midway (its input comes 256 bytes a tenth of a second), then installed again
+rm -rf $PISCO_HOME/inputs
+id=$(api -X POST "$S/v1/install?stream=0" -d '{"app":"@someone/slow","fetch":true}' | node -pe 'JSON.parse(require("fs").readFileSync(0)).id')
+api -N $S/v1/jobs/$id/events > $T/slow.ndjson & ev=$!
+for _ in $(seq 100); do grep -q '"bytes":[1-9]' $T/slow.ndjson && break; sleep 0.1; done
+grep -q '"bytes":[1-9]' $T/slow.ndjson || bad "pisco serve: the slow download's bytes were not said: $(tail -2 $T/slow.ndjson)"
+api -X POST $S/v1/jobs/$id/cancel | grep -q '"safe"' || bad "pisco serve: cancel does not say that stopping is safe"
+wait $ev
+tail -1 $T/slow.ndjson | grep -q '"state":"cancelled"' || bad "pisco serve: cancelled, but the job ended: $(tail -1 $T/slow.ndjson)"
+[ -e $PISCO_HOME/apps/slow ] && bad "pisco serve: a cancelled install left the app"
+[ -z "$(ls -A $PISCO_HOME/inputs/sha256 $PISCO_HOME/tmp 2>/dev/null | grep -v ':$' | grep .)" ] || bad "pisco serve: a cancelled install left: $(ls -A $PISCO_HOME/inputs/sha256 $PISCO_HOME/tmp)"
+api -N -X POST $S/v1/install -d '{"app":"@someone/slow","fetch":true}' > $T/slow2.ndjson
+tail -1 $T/slow2.ndjson | grep -q '"state":"done"' || bad "pisco serve: installing again after a cancel: $(tail -3 $T/slow2.ndjson)"
+$P run slow > $T/run-slow.txt 2>&1; grep -q PASS $T/run-slow.txt || bad "the app installed through pisco serve does not run"
+api -X DELETE $S/v1/apps/slow | grep -q '"removed"' || bad "pisco serve: DELETE /v1/apps/slow"
+kill $srv 2>/dev/null; wait $srv 2>/dev/null
+# without the store's pages (a folder with no index.html, so that a checkout's cloud/apps/store/dist is not taken), /
+# is the line of text it was, and another address a 404. The catalogue and its pictures, for the store's pages: the
+# catalogue as PISCO reads it, a picture fetched once from the store's site (here the test's web server) and kept
+mkdir -p $T/web/media/x/0.0.0; echo picture > $T/web/media/x/0.0.0/poster.png; rm -rf $root/out/pisco-cache/media/x
+echo '{"schema":1,"apps":[{"name":"x"}]}' > $T/catalogue.json
+PISCO_STORE_PAGES=$T/no-store-pages PISCO_STORE=$W PISCO_CATALOGUE=$T/catalogue.json $P serve > $T/serve2.log 2>&1 & srv=$!
+for _ in $(seq 50); do curl -sf $S/v1/version > /dev/null && break; sleep 0.1; done
+curl -s -D $T/s.h $S/ | grep -q "^PISCO .* on this computer" && grep -qi '^content-type: text/plain' $T/s.h || bad "pisco serve: without the store's pages, / is not the line of text: $(cat $T/s.h $T/serve2.log)"
+[ "$(curl -s -o /dev/null -w '%{http_code}' $S/library)" = 404 ] || bad "pisco serve: without the store's pages, /library is not a 404"
+[ "$(code $S/catalogue/index.json)" = 200 ] && grep -q '"name":"x"' $T/s.body && grep -qi '^cross-origin-embedder-policy: require-corp' $T/s.h || bad "pisco serve: /catalogue/index.json: $(cat $T/s.h $T/s.body)"
+[ "$(code $S/media/x/0.0.0/poster.png)" = 200 ] && grep -q picture $T/s.body && grep -qi '^content-type: image/png' $T/s.h || bad "pisco serve: /media/ did not fetch the store's picture: $(cat $T/s.h $T/s.body)"
+rm $T/web/media/x/0.0.0/poster.png
+[ "$(code $S/media/x/0.0.0/poster.png)" = 200 ] && grep -q picture $T/s.body || bad "pisco serve: /media/ did not keep the picture it fetched"
+[ "$(code $S/media/x/0.0.0/none.png)" = 404 ] || bad "pisco serve: a picture the site has not is not a 404"
+[ "$(code $S/media/../../serve.json)" = 404 ] && ! grep -q token $T/s.body || bad "pisco serve: /media/ left its folder"
+kill $srv 2>/dev/null; wait $srv 2>/dev/null
+# Ctrl-C on pisco install (a TERM here: a script's background job does not take SIGINT): what it left is removed by
+# the next install
+rm -rf $PISCO_HOME/inputs
+$P install @someone/slow --yes --json > $T/ctrlc.ndjson 2>&1 & ci=$!
+for _ in $(seq 100); do grep -q '"bytes":[1-9]' $T/ctrlc.ndjson && break; sleep 0.1; done
+pkill -P $ci 2> /dev/null; kill $ci 2> /dev/null; wait $ci 2> /dev/null
+ls -A $PISCO_HOME/inputs/sha256 | grep -q '^\.fetch' || bad "Ctrl-C on pisco install left nothing to remove (the test did not stop it midway?): $(tail -2 $T/ctrlc.ndjson)"
+$P install hello32 > /dev/null 2>&1 || bad "pisco install after a Ctrl-C"
+[ -z "$(ls -A $PISCO_HOME/inputs/sha256 $PISCO_HOME/tmp 2>/dev/null | grep -v ':$' | grep .)" ] || bad "what a Ctrl-C left was not removed by the next install: $(ls -A $PISCO_HOME/inputs/sha256 $PISCO_HOME/tmp)"
+kill $web 2>/dev/null
+# pisco open takes PISCO's one port every time (the page keeps saves by origin, port included): with Chrome, a file
+# saved in the page of the first run is found by the page of the second
+chrome=$(command -v ${CHROME:-google-chrome} || true); rm -rf $T/chrome
+for n in 1 2; do
+  (cd $T/elsewhere && exec $P open hello32 --no-browser > $T/open$n.txt 2>&1) & o=$!
+  for _ in $(seq 50); do grep -q "^hello32: http" $T/open$n.txt 2> /dev/null && break; sleep 0.1; done
+  grep -q "^hello32: http://127.0.0.1:$PISCO_PORT/" $T/open$n.txt || bad "pisco open did not take PISCO's port: $(cat $T/open$n.txt)"
+  url=$(sed -n 's/^hello32: \(http:[^ ]*\)$/\1/p' $T/open$n.txt)
+  if [ -n "$chrome" ]; then
+    m=$([ $n = 1 ] && echo write || echo read)
+    CHROME=$chrome node tests/open-saves.mjs "$url" $T/chrome hello32 $m > $T/saves$n.txt 2>&1 || bad "pisco open, run $n ($m): $(cat $T/saves$n.txt)"
+    # the first Chrome gone, its profile (and the saved file in it) let go, before the second opens it
+    for _ in $(seq 100); do [ -L $T/chrome/SingletonLock ] || [ -e $T/chrome/SingletonLock ] || break; sleep 0.1; done
+  fi
+  kill $o 2> /dev/null; wait $o 2> /dev/null
+done
+[ -n "$chrome" ] || echo "pisco open: no Chrome here: the saved file across two runs is not checked (only the port)"
 
 # 6. a registry
 node tests/registry.mjs $T $T/rport & reg=$!
@@ -151,7 +294,7 @@ grep -q "no token\|credentials" $T/push.log || bad "refused without credentials,
 export PISCO_REGISTRY_TOKEN=secret
 $P push hello32 $R/hello32:1 > $T/push.log 2>&1 || { tail -3 $T/push.log; bad "pisco push hello32"; }
 digest=$(grep -o 'sha256:[0-9a-f]*' $T/push.log | tail -1)
-$P push hello32 $R/hello32:1 2>&1 | grep -q "0 blobs sent" || bad "a second push sent blobs again"
+$P push hello32 $R/hello32:1 > $T/push2.log 2>&1; grep -q "0 blobs sent" $T/push2.log || bad "a second push sent blobs again: $(tail -1 $T/push2.log)"   # (not piped into grep -q: with pipefail, grep leaving early fails the push)
 $P remove hello32 > /dev/null
 unset PISCO_REGISTRY_TOKEN
 $P pull $R/hello32:1 > $T/pull.log 2>&1 || { tail -3 $T/pull.log; bad "pisco pull by tag"; }
@@ -173,14 +316,17 @@ SW_NET=1 $P run hello-again > $T/net.txt 2>&1; grep -q PASS $T/net.txt || bad "S
 $P remove hello-third > /dev/null; $P remove hello32 > /dev/null; $P remove hello-pinned > /dev/null; $P remove hello-again > /dev/null
 
 # 8. no checkout: a kit, installed as a release's archive, builds and runs hello32 alone
+V=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)   # the version being released: the kit's, its tag's, its images'
 K=$(mktemp -d /tmp/pisco-kit.XXXXXX)   # outside the repository: nothing of the checkout may be found from there
 unset SW_ROOT
-$P kit $K/kit > /dev/null || bad "pisco kit"
-rel=$K/rel/download/v0.2.0; mkdir -p $rel && tar -czf $rel/pisco-$(uname -s | sed 's/Linux/linux/;s/Darwin/macos/')-$(uname -m | sed 's/aarch64/arm64/;s/amd64/x86_64/').tar.gz -C $K/kit . && (cd $rel && sha256sum *.tar.gz > SHA256SUMS)
-mkdir -p $K/bad/download/v0.2.0 && cp $rel/*.tar.gz $K/bad/download/v0.2.0/ && sed 's/^[0-9a-f]*/0000000000000000000000000000000000000000000000000000000000000000/' $rel/SHA256SUMS > $K/bad/download/v0.2.0/SHA256SUMS
-PISCO_HOME=$K/refused PISCO_RELEASES=file://$K/bad sh packaging/install.sh 0.2.0 > $K/refused.log 2>&1 && bad "install.sh installed an archive whose sha256 is not SHA256SUMS'"
+$P kit $K/kit --launcher $T/launcher --store $T/store-pages > /dev/null && [ -f $K/kit/launcher/index.html ] || bad "pisco kit (with --launcher)"
+[ -f $K/kit/store/index.html ] && [ -f $K/kit/store/404.html ] && [ -f $K/kit/store/apps/doom.html ] && [ -f $K/kit/store/assets/a.js ] || bad "pisco kit --store: the store's pages are not in the kit as store/"
+$P kit $K/kit-bad --store $T/no-store-pages > /dev/null 2>&1 && bad "pisco kit --store took a folder that is not the store's pages"
+rel=$K/rel/download/v$V; mkdir -p $rel && tar -czf $rel/pisco-$(uname -s | sed 's/Linux/linux/;s/Darwin/macos/')-$(uname -m | sed 's/aarch64/arm64/;s/amd64/x86_64/').tar.gz -C $K/kit . && (cd $rel && sha256sum *.tar.gz > SHA256SUMS)
+mkdir -p $K/bad/download/v$V && cp $rel/*.tar.gz $K/bad/download/v$V/ && sed 's/^[0-9a-f]*/0000000000000000000000000000000000000000000000000000000000000000/' $rel/SHA256SUMS > $K/bad/download/v$V/SHA256SUMS
+PISCO_HOME=$K/refused PISCO_RELEASES=file://$K/bad sh packaging/install.sh $V > $K/refused.log 2>&1 && bad "install.sh installed an archive whose sha256 is not SHA256SUMS'"
 grep -q "not installed" $K/refused.log || bad "install.sh refused, but not saying why: $(tail -1 $K/refused.log)"
-[ -e $K/refused/kit/0.2.0 ] && bad "install.sh kept a refused archive"
+[ -e $K/refused/kit/$V ] && bad "install.sh kept a refused archive"
 export PISCO_HOME=$K/home
 # 9. wasi-sdk from its publisher's archive (kept in $TOOLS/archives once fetched), served here: once with a byte changed
 host=$(case "$(uname -s)-$(uname -m)" in Darwin-arm64) echo arm64-macos ;; Darwin-*) echo x86_64-macos ;; *-aarch64|*-arm64) echo arm64-linux ;; *) echo x86_64-linux ;; esac)
@@ -195,37 +341,43 @@ export PISCO_TOOLCHAIN_LOCK=$K/toolchain.lock; unset WASI_SDK
 out=$(PISCO_TOOLCHAIN_LOCK=$K/flipped.lock $P toolchain fetch wasi-sdk 2>&1) && bad "wasi-sdk with a byte changed was taken"
 echo "$out" | grep -q "refused, and not kept" || bad "wasi-sdk with a byte changed refused, but not saying why: $out"
 [ -z "$(ls -A $PISCO_HOME/toolchain 2> /dev/null)" ] || bad "a refused download was kept: $(ls -A $PISCO_HOME/toolchain)"
-PISCO_RELEASES=file://$K/rel sh packaging/install.sh 0.2.0 > $K/install.log 2>&1 || { cat $K/install.log; bad "packaging/install.sh"; }
+PISCO_RELEASES=file://$K/rel sh packaging/install.sh $V > $K/install.log 2>&1 || { cat $K/install.log; bad "packaging/install.sh"; }
 mkdir -p $K/elsewhere/bin $K/elsewhere/recipes/hello32 && cp target/release/pisco target/release/lifter $K/elsewhere/bin/
 sed -e "s|^file = \"../../|file = \"$root/|" recipes/hello32/recipe.toml > $K/elsewhere/recipes/hello32/recipe.toml
 want=$($P build recipes/hello32 --out $T/hello32-checkout 2> /dev/null | tail -1)
 for pisco in $PISCO_HOME/bin/pisco $K/elsewhere/bin/pisco; do
   ( cd $K/elsewhere
-    $pisco --version | grep -q "pisco 0.2.0" || echo "FAIL: $pisco --version: $($pisco --version 2>&1)"
-    $pisco --version | grep -q "$PISCO_HOME/kit/0.2.0 (a kit)" || echo "FAIL: $pisco does not use the kit: $($pisco --version 2>&1 | tail -1)"
+    v=$($pisco --version 2>&1)   # (kept, not piped into grep -q: grep leaving at the first line would fail pisco, with pipefail)
+    grep -q "pisco $V" <<< "$v" || echo "FAIL: $pisco --version: $v"
+    grep -q "$PISCO_HOME/kit/$V (a kit)" <<< "$v" || echo "FAIL: $pisco does not use the kit: $v"
     $pisco list | grep -q "no app is installed" || echo "FAIL: $pisco list: $($pisco list 2>&1)"
     rm -rf out; got=$($pisco build recipes/hello32 2> $K/build.log | tail -1)
     [ "$got" = "$want" ] || echo "FAIL: $pisco: hello32 from the kit is $got, from the checkout $want: $(tail -3 $K/build.log)"
     $pisco run out/images/hello32 > $K/run.txt 2>&1; grep -q PASS $K/run.txt || echo "FAIL: $pisco run hello32 from the kit: $(tail -2 $K/run.txt)" ) > $K/fails.txt 2>&1
   [ -s $K/fails.txt ] && { cat $K/fails.txt; fail=1; }
 done
+# a 32-bit import's stdcall size: from the kit's tables with no llvm-mingw; with neither, an error, not an empty answer
+mkdir -p $K/bare/tools && cp tools/stdcall-sizes.sh $K/bare/tools/
+[ "$(echo 'kernel32.dll!GetStdHandle' | MINGW=/nonexistent $PISCO_HOME/kit/$V/tools/stdcall-sizes.sh 2>&1)" = "kernel32.dll!GetStdHandle 4" ] || bad "the kit's stdcall tables do not answer without llvm-mingw"
+out=$(echo 'kernel32.dll!GetStdHandle' | MINGW=/nonexistent $K/bare/tools/stdcall-sizes.sh 2>&1) && bad "stdcall-sizes.sh answered without llvm-mingw and without a kit's tables: $out"
+echo "$out" | grep -q "no llvm-mingw" || bad "stdcall-sizes.sh without llvm-mingw: stopped, but not saying why: $out"
 [ -d $root/out/pisco-cache ] && [ -n "$(ls $PISCO_HOME/cache 2> /dev/null)" ] || bad "a build from the kit did not keep its cache in \$PISCO_HOME/cache"
 [ -x $PISCO_HOME/toolchain/${wasi%.tar.gz}/bin/clang ] || bad "the kit's build did not fetch wasi-sdk into \$PISCO_HOME/toolchain"
 [ "$(grep -c "^GET /$wasi" $K/files.log)" = 1 ] || bad "wasi-sdk was fetched $(grep -c "^GET /$wasi" $K/files.log) times, not once"
 kill $files 2> /dev/null; unset PISCO_TOOLCHAIN_LOCK
 
 # 10. install pulls or builds: the official image, pushed to a test registry; the official recipes, a git repository at v<version>
-kitpisco=$PISCO_HOME/kit/0.2.0/bin/pisco
-mkdir -p $K/official && cp -r recipes $K/official/ && git -C $K/official init -q && git -C $K/official add -A && git -C $K/official -c user.name=t -c user.email=t@t commit -qm recipes && git -C $K/official tag v0.2.0
+kitpisco=$PISCO_HOME/kit/$V/bin/pisco
+mkdir -p $K/official && cp -r recipes $K/official/ && git -C $K/official init -q && git -C $K/official add -A && git -C $K/official -c user.name=t -c user.email=t@t commit -qm recipes && git -C $K/official tag v$V
 node tests/registry.mjs $K $K/rport & reg=$!
 for _ in $(seq 50); do [ -s $K/rport ] && break; sleep 0.1; done
 export PISCO_REGISTRY=127.0.0.1:$(cat $K/rport)/pisco PISCO_OFFICIAL_SOURCE=file://$K/official
-PISCO_REGISTRY_TOKEN=secret $kitpisco push $K/elsewhere/out/images/hello32 $PISCO_REGISTRY/hello32:0.2.0 > /dev/null 2>&1 || bad "pushing hello32 to the test registry"
+PISCO_REGISTRY_TOKEN=secret $kitpisco push $K/elsewhere/out/images/hello32 $PISCO_REGISTRY/hello32:$V > /dev/null 2>&1 || bad "pushing hello32 to the test registry"
 ( export PISCO_HOME=$K/empty; cd $K/elsewhere
   $kitpisco install hello32 > $K/pull.log 2>&1 || echo "FAIL: pisco install hello32 with no checkout: $(tail -2 $K/pull.log)"
-  grep -q "pulling the official image $PISCO_REGISTRY/hello32:0.2.0" $K/pull.log || echo "FAIL: pisco install hello32 did not pull the official image: $(tail -2 $K/pull.log)"
+  grep -q "pulling the official image $PISCO_REGISTRY/hello32:$V" $K/pull.log || echo "FAIL: pisco install hello32 did not pull the official image: $(tail -2 $K/pull.log)"
   $kitpisco run hello32 > $K/run.txt 2>&1; grep -q PASS $K/run.txt || echo "FAIL: the pulled hello32 does not run: $(tail -2 $K/run.txt)"
-  grep -q "oci:$PISCO_REGISTRY/hello32:0.2.0@sha256:" $PISCO_HOME/apps/hello32/index.json || echo "FAIL: the pulled hello32 does not say where it came from"
+  grep -q "oci:$PISCO_REGISTRY/hello32:$V@sha256:" $PISCO_HOME/apps/hello32/index.json || echo "FAIL: the pulled hello32 does not say where it came from"
   [ -z "$(ls -A $PISCO_HOME/toolchain 2> /dev/null)" ] || echo "FAIL: installing a pulled app fetched a toolchain: $(ls $PISCO_HOME/toolchain)"
   out=$($kitpisco install simple-pbr 2>&1) && echo "FAIL: an unpublished app was installed with no checkout"
   echo "$out" | grep -q "not published" || echo "FAIL: an unpublished app: not saying why: $out"
@@ -233,16 +385,16 @@ PISCO_REGISTRY_TOKEN=secret $kitpisco push $K/elsewhere/out/images/hello32 $PISC
 ) > $K/fails.txt 2>&1; [ -s $K/fails.txt ] && { cat $K/fails.txt; fail=1; }
 ( export PISCO_HOME=$K/checkout-home
   $P install hello32 --pull > $K/pull2.log 2>&1 || echo "FAIL: pisco install hello32 --pull in the checkout: $(tail -2 $K/pull2.log)"
-  grep -q "oci:$PISCO_REGISTRY/hello32:0.2.0@" $PISCO_HOME/apps/hello32/index.json 2> /dev/null || echo "FAIL: --pull in the checkout did not pull"
+  grep -q "oci:$PISCO_REGISTRY/hello32:$V@" $PISCO_HOME/apps/hello32/index.json 2> /dev/null || echo "FAIL: --pull in the checkout did not pull"
   out=$($P install tag --pull 2>&1) && echo "FAIL: --pull of tag, made from the user's files, did something"
   echo "$out" | grep -q "it is built" || echo "FAIL: --pull of tag refused, but not saying why: $out"
 ) > $K/fails.txt 2>&1; [ -s $K/fails.txt ] && { cat $K/fails.txt; fail=1; }
 kill $reg 2> /dev/null; unset PISCO_REGISTRY PISCO_OFFICIAL_SOURCE
 
 # 11. listed sources: the kit's sources.toml, and the user's over it
-printf '"@listed" = "file://%s"\n' $repo >> $PISCO_HOME/kit/0.2.0/sources.toml
+printf '"@listed" = "file://%s"\n' $repo >> $PISCO_HOME/kit/$V/sources.toml
 ( export PISCO_HOME=$K/listed
-  $kitpisco source list | grep -q "^@listed .*(listed" || echo "FAIL: pisco source list does not show the listed source: $($kitpisco source list 2>&1)"
+  grep -q "^@listed .*(listed" <<< "$($kitpisco source list 2>&1)" || echo "FAIL: pisco source list does not show the listed source: $($kitpisco source list 2>&1)"
   $kitpisco install @listed/hello-third --input program=$exe > $K/listed.log 2>&1 || echo "FAIL: pisco install @listed/hello-third: $(tail -2 $K/listed.log)"
   grep -q "third party" $K/listed.log || echo "FAIL: a listed source's recipe was not said to be a third party's"
   grep -q "git:file://$repo#hello-third@" $PISCO_HOME/apps/hello-third/index.json 2> /dev/null || echo "FAIL: the listed app does not record its source"
@@ -273,7 +425,32 @@ grep -q "@listed: recipes/scripted: an input is built_by" $K/cat.log || bad "the
   $kitpisco search hello-third > $K/search.txt 2>&1; grep -q "^@listed/hello-third " $K/search.txt || echo "FAIL: pisco search does not find the catalogue's listed app: $(cat $K/search.txt)"
   [ -d $PISCO_HOME/sources ] && echo "FAIL: pisco search fetched a git source although the catalogue had everything: $(ls $PISCO_HOME/sources)"
 ) > $K/fails.txt 2>&1; [ -s $K/fails.txt ] && { cat $K/fails.txt; fail=1; }
+
+# 13. Steam: a Steam of the test's own (PISCO_STEAM), its second library named by libraryfolders.vdf, its app's
+# folder by appmanifest_<app>.acf, a depot downloaded with the console (download_depot) in another place
+S=$K/steam; dag="$S/lib2/steamapps/common/The Elder Scrolls Daggerfall/DF/dagger"
+mkdir -p $S/root/steamapps "$dag/ARENA2" $S/root/ubuntu12_32/steamapps/content/app_1812390/depot_1812391/DF/DAGGER
+printf '"libraryfolders"\n{\n\t"0" { "path" "%s" }\n\t"1"\n\t{\n\t\t"path"\t\t"%s"\n\t\t"apps" { "1812390" "1" }\n\t}\n}\n' $S/root $S/lib2 > $S/root/steamapps/libraryfolders.vdf
+printf '"AppState"\n{\n\t"appid" "1812390"\n\t"StateFlags" "4"\n\t"installdir" "The Elder Scrolls Daggerfall"\n\t"buildid" "8808522"\n\t"InstalledDepots" { "1812391" { "manifest" "1" } }\n}\n' > $S/lib2/steamapps/appmanifest_1812390.acf
+echo installed > "$dag/FALL.EXE"; echo depot > $S/root/ubuntu12_32/steamapps/content/app_1812390/depot_1812391/DF/DAGGER/FALL.EXE
+export PISCO_STEAM=$S/root
+out=$($P build recipes/daggerfall --files-only --out $K/df 2>&1) || bad "daggerfall from Steam's library: $out"
+echo "$out" | grep -q "input: folder from Steam (installed app 1812390, Steam's build 8808522): $dag" || bad "daggerfall: not found in Steam's second library, or not said: $out"
+echo "$out" | grep -q "Steam has manifest 1 of depot 1812391, the recipe was checked with" || bad "daggerfall: another manifest than the recipe's, not said: $out"
+mv $S/lib2/steamapps/appmanifest_1812390.acf $S/
+out=$($P build recipes/daggerfall --files-only --out $K/df 2>&1) || bad "daggerfall from a downloaded depot: $out"
+echo "$out" | grep -q "the downloaded depot of app 1812390" || bad "daggerfall: the depot download_depot made not found: $out"
+rm -rf $S/root/ubuntu12_32
+out=$($P build recipes/daggerfall --files-only --out $K/df 2>&1) && bad "daggerfall built with no Steam copy and no --input"
+echo "$out" | grep -q "steam://install/1812390" && echo "$out" | grep -q "download_depot 1812390 1812391" || bad "no Steam copy: not saying how to get one: $out"
+mv $S/appmanifest_1812390.acf $S/lib2/steamapps/
+( export PISCO_HOME=$K/steam-home PISCO_CATALOGUE=$K/cat/index.json; cd $K
+  $kitpisco steam --json > $K/steam.json 2> $K/steam.err || echo "FAIL: pisco steam with no checkout: $(cat $K/steam.err)"
+  node -e 'const j = JSON.parse(require("fs").readFileSync(process.argv[1])), a = j.apps.find((x) => x.app === "daggerfall");
+    if (j.libraries.length !== 2 || !a || a.found?.how !== "installed" || a.found.same_manifest !== false) { console.log("FAIL: pisco steam from the catalogue: " + JSON.stringify(j)); }' $K/steam.json
+) > $K/fails.txt 2>&1; [ -s $K/fails.txt ] && { cat $K/fails.txt; fail=1; }
+unset PISCO_STEAM
 [ $fail = 0 ] && rm -rf $K
 
-[ $fail = 0 ] && echo "the store: installed by name, run from another folder, a base's layer shared by two apps, removed without what the other uses; a third party's recipe by URL, @ns and owner/repo, and what it may not do refused; inputs kept, and fetched from a url; pushed to a registry and pulled back, and the user's files never; a network only to an app that asks; a kit, installed as a release, builds and runs hello32 with no checkout, fetching wasi-sdk by its sha256 and refusing it with a byte changed; the official image pulled with no checkout and no toolchain; a listed source by @ns, the user's own over it; the catalogue, and pisco search from it"
+[ $fail = 0 ] && echo "the store: installed by name, run from another folder, a base's layer shared by two apps, removed without what the other uses; a third party's recipe by URL, @ns and owner/repo, and what it may not do refused; inputs kept, and fetched from a url; installed, followed, cancelled and installed again through pisco serve, and pisco open on one port; pushed to a registry and pulled back, and the user's files never; a network only to an app that asks; a kit, installed as a release, builds and runs hello32 with no checkout, fetching wasi-sdk by its sha256 and refusing it with a byte changed; the official image pulled with no checkout and no toolchain; a listed source by @ns, the user's own over it; the catalogue, and pisco search from it; an input in Steam's libraries, and in a depot downloaded with its console"
 exit $fail

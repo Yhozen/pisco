@@ -9,7 +9,8 @@
 # INNOEXTRACT or CABEXTRACT say others. python3 is macOS's, or Homebrew's on Linux. tools/*.sh run with /bin/bash
 # (macOS: bash 3.2). wasi-sdk is not here: Homebrew has none, and pisco fetches the one packaging/toolchain.lock
 # pins, checked by its sha256, into ~/.pisco/toolchain when a build first needs it.
-# A release changes the four urls and sha256 (the release's SHA256SUMS).
+# A release changes the four urls and sha256 (the release's SHA256SUMS). From v0.3.0 pisco reads the installers
+# itself: innoextract, cabextract, their variables and their test lines go (docs/research/homebrew.md).
 class Pisco < Formula
   desc "Runs programs for other systems as WebAssembly, in Node or a browser"
   homepage "https://github.com/Yhozen/pisco"

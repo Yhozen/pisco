@@ -1,0 +1,15 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- The experiment of docs/research/builder-in-the-page.md: an app's build in a tab (lift, compile on workers, link),
+     timed. Served by tools/serve.mjs (cross-origin isolation), with the bundle prep.sh writes as /files/0/ and a
+     node_modules holding @yowasp/clang and @bjorn3/browser_wasi_shim as /files/1/; drive.mjs runs it in headless
+     Chrome. Query: steps=extract,lift,compile,link,opfs (default all; extract when the bundle has an installer) · jobs=<workers> (default the machine's) ·
+     only=<piece,...> · objects=page|native (what is linked; default page when compiled) · resume=1 (keep each object in
+     OPFS as it is made and skip the ones kept) · clear=1 (empty OPFS first) -->
+<meta charset="utf-8">
+<title>PISCO X0: a build in the page</title>
+<style>body { font: 14px ui-monospace, monospace; margin: 2em; } pre { white-space: pre-wrap; }</style>
+<h1>A build in the page (X0)</h1>
+<p>Files stay in this tab. Nothing is sent anywhere.</p>
+<pre id="log"></pre>
+<script type="module" src="page.mjs"></script>

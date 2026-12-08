@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "test"
+title = "Alpine Linux"
+subtitle = "the benchmark in the kernel's module"
+maker = "the Alpine Linux project; PISCO"
+blurb = "The same benchmark, its program compiled together with the kernel."
+about = """
+A research build beside the Alpine one: the benchmark's program is compiled into the same module as the
+kernel, to measure what that changes.
+"""
+devices = []
+saves = "Nothing is kept."

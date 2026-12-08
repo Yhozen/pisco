@@ -268,7 +268,7 @@ static int next_message(Cpu *c, u64 m, int remove) {
 IMP(user32, PeekMessageA) { RET(next_message(c, ARG(0), (u32)ARG(4) & 1)); }   // PM_REMOVE
 // GetMessageA waits for a message; FALSE for WM_QUIT
 IMP(user32, GetMessageA) {
-  while (!next_message(c, ARG(0), 1)) { if (rt_clock_virtual()) rt_clock_advance(1000); else { struct timespec t = {0, 1000000}; nanosleep(&t, 0); } }
+  while (!next_message(c, ARG(0), 1)) { if (rt_clock_virtual()) rt_clock_sleep(1000); else { struct timespec t = {0, 1000000}; nanosleep(&t, 0); } }
   RET(M32(ARG(0) + 4) != WM_QUIT);
 }
 IMP(user32, SetTimer) { // (window, id, ms, procedure): the id (a new one for a window of 0)
@@ -281,21 +281,16 @@ IMP(user32, SetTimer) { // (window, id, ms, procedure): the id (a new one for a 
   RET(id);
 }
 IMP(user32, KillTimer) { for (int i = 0; i < 16; i++) if (timers[i].used && timers[i].hwnd == (u32)ARG(0) && timers[i].id == (u32)ARG(1)) { timers[i].used = 0; RET(1); return; } RET(0); }
-// TranslateMessage: a key that makes a character posts WM_CHAR after it (a US keyboard, Caps Lock off)
-static u32 char_of(u32 scan, int shift, int ctrl) {
-  static const char plain[] = "1234567890-=\0\0qwertyuiop[]\0\0asdfghjkl;'`\0\\zxcvbnm,./", shifted[] = "!@#$%^&*()_+\0\0QWERTYUIOP{}\0\0ASDFGHJKL:\"~\0|ZXCVBNM<>?";
-  switch (scan) { case 0x01: return 27; case 0x0E: return 8; case 0x0F: return 9; case 0x1C: case 0x9C: return 13; case 0x39: return ' '; }
-  if (scan < 0x02 || scan > 0x35) return 0;
-  u32 ch = (u8)(shift ? shifted : plain)[scan - 2];
-  if (ctrl && ch) { if (ch >= 'a' && ch <= 'z') return ch - 'a' + 1; if (ch >= 'A' && ch <= 'Z') return ch - 'A' + 1; return 0; }
-  return ch;
-}
+// TranslateMessage: a key that makes a character posts WM_CHAR after it (rt/input.c's input_char_of: a US keyboard,
+// Caps Lock off). As Windows does, it returns nonzero for any key message (WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN,
+// WM_SYSKEYUP), with a character or not, and zero for the others.
 IMP(user32, TranslateMessage) {
   u64 m = ARG(0); u32 msg = M32(m + 4);
-  if (msg != 0x100 && msg != 0x104) { RET(0); return; }
+  if (msg < 0x100 || msg > 0x105 || msg == 0x102 || msg == 0x103) { RET(0); return; }
+  if (msg == 0x101 || msg == 0x105) { RET(1); return; }
   const u8 *k = input_keys();
-  u32 ch = char_of((M32(m + 12) >> 16 & 0x7F) | (M32(m + 12) & (1u << 24) ? 0x80 : 0), k[0x2A] || k[0x36], k[0x1D] || k[0x9D]);
-  if (!ch) { RET(0); return; }
+  u32 ch = input_char_of((M32(m + 12) >> 16 & 0x7F) | (M32(m + 12) & (1u << 24) ? 0x80 : 0), k[0x2A] || k[0x36], k[0x1D] || k[0x9D]);
+  if (!ch) { RET(1); return; }
   pthread_mutex_lock(&q_lock);
   // first in the queue: the character comes before anything posted after the key
   if (q_tail - q_head < QUEUE) { q_head--; queue[q_head % QUEUE] = (Msg){M32(m), msg == 0x104 ? 0x106u : 0x102u, ch, M32(m + 12), M32(m + 16), cursor_x, cursor_y}; }

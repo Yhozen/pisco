@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "program"
+title = "cowsay"
+year = 1999
+maker = "Tony Monroe; the cowsay-org maintainers"
+blurb = "A cow says what you type. A Perl program, with Perl itself running here."
+about = """
+A small Perl program that draws a cow saying your words.
+
+Perl 5.44, compiled for Linux, runs it here, with the part of its library cowsay uses.
+"""
+devices = ["keyboard"]
+controls = [
+  ["Your words", "what the cow says"],
+]
+saves = "It saves nothing."

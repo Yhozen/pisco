@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "program"
+title = "Stockfish"
+subtitle = "19"
+maker = "the Stockfish developers"
+blurb = "The chess engine's official 64-bit Windows build."
+about = """
+A strong open-source chess engine, as its project builds it for 64-bit Windows. Here it runs its own
+benchmark, and finds the same number of positions as on Windows.
+"""
+devices = ["keyboard"]
+
+[get.program]
+how = "The official Windows x64 build from its release page"
+page = "https://stockfishchess.org/download/"

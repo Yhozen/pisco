@@ -1,0 +1,2 @@
+{"schema": 1, "app": "runtime", "about": "the frame after half a second; the program ends before the last wait does (run with --frames 60)",
+ "steps": [{"wait": 500}, {"shot": "runtime"}, {"wait": 5000}]}

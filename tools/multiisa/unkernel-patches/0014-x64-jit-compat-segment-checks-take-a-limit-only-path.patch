@@ -1,0 +1,53 @@
+From 689f264d92ff81725dc61e11bd5cc877ac470f7e Mon Sep 17 00:00:00 2001
+From: Gabriel Perez <gabriel@garox.org>
+Date: Mon, 7 Dec 2026 14:03:37 -0300
+Subject: [PATCH] x64 jit: compat segment checks take a limit-only path for
+ ordinary data segments
+
+A present, writable, expand-up data segment (the flat DS/SS/ES of an i386
+program) allows both reads and writes, so the JIT only checks the limit
+for it; anything else takes the full check as before.
+CoreMark i386 3000 it, interleaved x5: 519 -> 611 it/s median; crc ok.
+---
+ src/x64/jit/mem.zig | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/src/x64/jit/mem.zig b/src/x64/jit/mem.zig
+index 0f7020f..13e787f 100644
+--- a/src/x64/jit/mem.zig
++++ b/src/x64/jit/mem.zig
+@@ -159,6 +159,23 @@ pub fn segmentCheck(e: *Emit, at: At, segment: u8, size: u64, writing: bool) voi
+     e.set(offset);
+     segmentField(e, "seg_limit", segment - 1);
+     e.set(limit);
++    // The common case, an ordinary present writable data segment (DS/SS/ES of a flat program: type 0x2/0x3,
++    // not expand-down): reads and writes are both allowed, so only the limit is left to check.
++    e.get(attr);
++    e.k64(0x8e00);
++    e.op(W.i64_and);
++    e.k64(0x8200);
++    e.op(W.i64_eq);
++    e.open(W.@"if", W.void_t);
++    e.get(offset);
++    e.k64(size - 1);
++    e.op(W.i64_add);
++    e.get(limit);
++    e.op(W.i64_gt_u);
++    e.open(W.@"if", W.void_t);
++    e.handBack(at.k, at.pc);
++    e.close();
++    e.op(W.@"else");
+     e.get(attr);
+     e.k64(0x8000);
+     e.op(W.i64_and);
+@@ -207,6 +224,7 @@ pub fn segmentCheck(e: *Emit, at: At, segment: u8, size: u64, writing: bool) voi
+     e.open(W.@"if", W.void_t);
+     e.handBack(at.k, at.pc);
+     e.close();
++    e.close();
+ }
+ 
+ pub fn emitStackVa(e: *Emit, delta: i64) void {
+-- 
+2.47.3
+

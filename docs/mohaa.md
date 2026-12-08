@@ -80,8 +80,9 @@ MESA_EXTENSION_MAX_YEAR=2001 tools/oracle-wine/oracle.sh start mohaa 'C:\Program
 `pisco build recipes/mohaa --source mohaaspdemo.zip` reads the zip, the Wise installer inside it and the InstallShield
 setup inside that (a `wise` extract step and an `installshield` one, `crates/pisco/src/installers.rs`), with
 no program of the installer's run. `--compare` against Wine's installed folder: all 801 files equal (the 6 that
-differ are those the game wrote). The exe and `system86.dll` are lifted and the image links (90 s); the game DLLs in
-`main\` and Miles in `snddrivers\` are not lifted yet (M1).
+differ are those the game wrote). At M0 the exe and `system86.dll` were lifted and the image linked (90 s); since
+M1 the DLLs the engine loads itself, the game's in `main\` and Miles in `snddrivers\`, are lifted with them (`[code]
+load` in the recipe).
 
 ## Play it
 
@@ -109,9 +110,11 @@ SW_CLOCK=16667 target/release/pisco run out/img-mohaa --session recipes/mohaa/se
 tools/oracle-wine/mohaa-play.sh recipes/mohaa/sessions/menu.json menu1      # the same session under Wine
 ```
 
-- **Sessions** (`recipes/mohaa/sessions/`): `menu` (the logos, then the menu, untouched) and `level` (through the
-  menu into the level: the big map, Easy, the briefing's Continue, Esc on the help screen; the level's first view).
-  The engine's own cursor starts at the top left and moves one for one with the mouse.
+- **Sessions** (`recipes/mohaa/sessions/`): `menu` (the logos, then the menu, untouched), `level` (through the
+  menu into the level: the big map, Easy, the briefing's Continue, Esc on the help screen; the level's first view)
+  and `play` (the level, then forward, a turn, three shots, reload, the pistol, a step left, a jump, a crouch, a quick
+  save with F5, which writes `quick.sav`, and the in-game menu; strict in Node, `tests/run.sh mohaa`, which checks the
+  save). The engine's own cursor starts at the top left and moves one for one with the mouse.
 - **The oracle** (`tools/oracle-wine/mohaa-play.sh`) starts each run from the state of the first start after
   Configure.exe: the two markers it leaves (`sm.001`, `sm.002`; the engine deletes `sm.002` once it has applied
   `newconfig.cfg`), none of what the engine leaves itself (`sm.000`, `main\configs`, `main\save`, the console log,
@@ -120,71 +123,10 @@ tools/oracle-wine/mohaa-play.sh recipes/mohaa/sessions/menu.json menu1      # th
   `tools/oracle-wine/mohaa-console.py`, once what describes the machine (CPU, OpenGL driver, pixel formats, sound
   driver, DirectInput, host name, times) is left out.
 
-## What M1 took
-
-- **MMX in the lifter.** The engine fills memory with MMX unconditionally (the demo needs a Pentium with MMX); Miles
-  has MMX mixers. MMX gets eight registers of its own (`c->mm[]`); each operation is the SSE2 one on the low half of a
-  vector, the unpacks of the high halves and the packs arranged so the two agree. Before, an MMX instruction the
-  lifter recognised was lifted as its SSE form on `xmm0`-`xmm7`, silently. `fixtures/mmx` (written in assembly: a
-  compiler of today makes SSE2 of MMX's intrinsics) prints 63 lines equal to Wine's on a real CPU.
-- **Miles' mixer** (`MSSMIXER`, hand-written) saves DS and ES around its routines: `push`/`pop` of DS, ES and SS are
-  stack moves in a flat address space, and the lifter's discovery accepts code that saves them in pairs and returns.
-- **DLLs the engine loads itself**: `[code] load` lifts `main\gamex86.dll`, `main\cgamex86.dll`,
-  `main\ffx86.dll`, Miles and its plugins with the exe; such a DLL is loaded on demand (DllMain at LoadLibrary, its
-  sections read again if it is loaded a second time after its last FreeLibrary).
-- **Configure.exe is not run.** The engine starts it when the markers it leaves are missing; the recipe's `[files]`
-  gives the two markers and `newconfig.cfg` as it wrote them under Wine.
-- **user32**: input becomes window messages (the engine reads keys from `WM_KEYDOWN`'s scan code and the mouse
-  buttons from the messages' `MK_*` bits, and moves its cursor by `GetCursorPos` against the window's centre, which it
-  sets back each frame); a window created visible is activated and focused as `ShowWindow` would; a mouse that
-  DirectInput holds exclusively gets no messages (Narbacular Drop's menu relies on it).
-- **Winsock**: wsock32 numbers `inet_addr`, `inet_ntoa` and `ioctlsocket` 10, 11, 12 where ws2_32 has 11, 12, 10;
-  forwarding them as the same numbers made the engine's `ioctlsocket(FIONBIO)` an `inet_addr`, and its socket blocking.
-- **The virtual clock**: `timeGetTime` moves it on when an app waits by reading it, as `QueryPerformanceCounter` did.
-- **Files**: what is still open for writing when the process ends (the console log) is saved, as Windows would have
-  written it.
-
-## What M2 took
-
-- **Viewports past the window.** The menu's room is drawn by widgets that set their own viewport, and two of them
-  reach past the window (`0, -40, 640x640`, `600, -40, 320x640`). OpenGL clips such a viewport at the window; WebGPU
-  wants the viewport inside the target, and the back end narrowed it, which squeezed the picture. The viewport sent
-  is now the part inside the window, and the vertex stage scales clip space (`GlUniforms.view`) so that what is drawn
-  lands where OpenGL's viewport puts it.
-- **Which side is the front.** OpenGL's front face (`GL_CCW` by default) was given to WebGPU as the clockwise one,
-  on the idea that framebuffer coordinates turn a triangle over; they do not (a triangle turns as it does on the
-  screen in OpenGL, Direct3D and WebGPU alike). The menus have culling off and showed nothing; in the level the ground
-  and the crates were culled and the trench's logs seen from behind. Their first view is now within 3.5 of 255 of
-  Wine's on average, the rest being its leaves, which move.
-- **A function found and then lost.** Miles' 3D provider hands out a routine by its address; the lifter's discovery
-  had turned that address down for lying inside an instruction of code it later dropped, and the refusal stayed. Such
-  a candidate is now looked at again, once. (Lifted alone, `Mssfast.m3d` had it.)
-
-## What M3 took
-
-- **DirectSound** (`[libraries.dsound]`, `rt/windows-x86/dsound.c`): Miles makes one looping 44.1 kHz buffer and mixes
-  its voices into it, reading where playback is with `GetCurrentPosition`; the buffer is played by the runtime's mixer
-  (resampled to 48 kHz), whose position follows the app's clock, so on the virtual clock what is mixed is the same
-  on every run.
-- **The thread-naming exception.** Miles names its timer thread as Visual C++ code did, by raising `0x406D1388` and
-  catching it itself; with no debugger that is the same as `RaiseException` returning, which the runtime now does (a
-  32-bit app has no structured exception dispatch yet).
-- **A Pentium III.** The recipe gives the processor the oracle's machine is to the engine (MMX and SSE): the engine
-  and Miles take the paths they take under Wine on an Intel processor, and the engine's console names the same CPU.
-- **One more of Miles' mixer routines** (`MSSMIXER` at `0x2113d047` as linked) is found by no discovery rule and is
-  named in the recipe's `[code] entries`.
-
-## What M4 took
-
-- **A function right after a switch table.** Played by hand, the level stopped on a call to `gamex86.dll`'s
-  `0xd0260`, which was not lifted. The function before it ends in a call that does not return (a C++ throw) and keeps
-  the table of its switch right after that call; the lifter decoded on past the call, read the table as instructions,
-  and one of those covered the next function's first byte, so the address was turned down as "inside an
-  instruction". What a function decodes inside its own jump tables now counts as no code, and an address inside a
-  table of known code is no entry. Across the demo's modules that finds 35 more functions and turns down 107
-  addresses that had been taken for functions: 89 jump tables and 18 index tables.
-- **A session that plays** (`play`): the level session, then forward, a turn, three shots, reload, the pistol, a step
-  left, a jump, a crouch, a quick save (F5, which writes `quick.sav`) and the in-game menu, in Node, strict.
+What M1 to M4 took in the lifter and the runtime is in
+[status.md](status.md#medal-of-honor-allied-assaults-demo-2001-the-third-app) and
+[journey.md 3.29](journey.md#329-medal-of-honor-allied-assaults-demo-opengl-and-miles-2026-11-27), with a comment at
+each rule in the code; the milestone notes are [folded](folded.md#mohaa-m1-m4).
 
 ## The plan
 
@@ -214,3 +156,16 @@ tools/oracle-wine/mohaa-play.sh recipes/mohaa/sessions/menu.json menu1      # th
   the loudness of the two runs follows the same course (correlation 0.93) and is 0.0 dB apart where both sound.
 - **M4** (under way): how to play it (above), the README, the journey, the progress map and the changelog. Still
   to do: playing it by hand on a real GPU.
+- **2026-12-07, a regression found and fixed**: the demo ended in its menu ("indirect call or jump to 0x4e794e, which
+  is no lifted function"). The switch at 0x4e78fc has x87 code between `cmp eax,5` and `ja`, and the guard check of
+  2026-12-04 (Doom's EV_DoFloor) stopped at the first x87 instruction: iced lists the x87 condition codes among the
+  flags an instruction writes. The lifter now asks for the arithmetic flags only (159 jump tables in the exe again,
+  where it had 156). `tests/run.sh mohaa` is the only check that sees such a switch in a game, and it runs only
+  where the demo is; the lifter's unit tests have the form now.
+- **Not steady yet: the first sound on the virtual clock.** In about one run in three of the `level` session the
+  logos' sound drops out (wholly, or for a few tenths of a second), and the comparison with Wine's recording then
+  fails; the frames a session takes differ from run to run too (5,255 to 5,258). The clock moves when any thread
+  presents or sleeps, and Miles fills its buffer from a thread of its own: when the main thread's frames get ahead
+  of it, the mixer plays what Miles has not written. November's three recordings have the sound whole. With the
+  clock's rule for threads (pull request #209, open on 2026-12-07) six runs of six took 5,632 frames and were within
+  0.2 dB of Wine's.

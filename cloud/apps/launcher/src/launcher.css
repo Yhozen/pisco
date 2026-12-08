@@ -1,0 +1,127 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* The launcher: Tailwind for its own pages (docs/design/launcher/, directions A and B), with the store's theme under
+   its own, for what it borrows from the store: the player, the level meter, a build's steps (their classes are read
+   from the store's and the local package's sources).
+   Motion is short and eased out, and only moves transform and opacity; with reduced motion it is a fade or nothing. */
+@import "tailwindcss";
+@import "../../store/src/theme.css";
+@source "../../store/src";
+@source "../../../packages/local/src";
+
+@theme {
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-serif: ui-serif, "New York", "Source Serif 4", "Iowan Old Style", Georgia, serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+
+  --color-night: #0a0c10;
+  --color-night-2: #0f1217;
+  --color-panel: #161a21;
+  --color-panel-2: #1e232c;
+  --color-panel-3: #282e39;
+  --color-ink: #eef0f4;
+  --color-ink-2: #b9c0cc;
+  --color-muted: #7c8594;
+
+  /* The power light: the store's one accent, a step brighter for the dark. Play and running only. */
+  --color-power: #ff5b2e;
+  --color-power-2: #ff7a52;
+
+  /* Where a game is: what a click takes to get it */
+  --color-installed: #46c784;
+  --color-ready: #ff7a52;
+  --color-free: #5b9cf0;
+  --color-steam: #8fb3d6;
+  --color-yours: #a48fe0;
+
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
+
+  --animate-drift: drift 14s ease-in-out infinite;
+  --animate-rise: rise 620ms var(--ease-out-expo) both;
+  --animate-fade: fade 520ms var(--ease-out-expo) both;
+  --animate-fade-slow: fade 900ms var(--ease-out-expo) both;
+
+  @keyframes drift {
+    0%,
+    100% {
+      translate: 0 0;
+    }
+    50% {
+      translate: 0 -3%;
+    }
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      translate: 0 14px;
+    }
+  }
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+  }
+}
+
+/* The launcher is always dark, in its own colours: over the store's dark tokens (theme.css), which the page's
+   data-theme="dark" would otherwise apply to the ones both share */
+:root[data-theme="dark"] {
+  --color-ink: #eef0f4;
+  --color-ink-2: #b9c0cc;
+  --color-muted: #7c8594;
+  --color-power: #ff5b2e;
+}
+
+/* A title card's motif moves a little, out of step with its neighbours */
+.motif-late {
+  animation-delay: -7s;
+}
+
+/* Starting a game from the controller mode: the card grows into the screen */
+::view-transition-group(*) {
+  animation-duration: 460ms;
+  animation-timing-function: var(--ease-out-expo);
+}
+
+.no-bar {
+  scrollbar-width: none;
+}
+.no-bar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Running: the player is the whole window (the store's player, its own classes; found here by its data attributes) */
+.launcher-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  background: var(--color-stage);
+  color: var(--color-stage-ink);
+}
+.launcher-stage [data-player] {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  height: 100vh;
+}
+.launcher-stage [data-stage-screen] {
+  aspect-ratio: auto;
+  height: 100%;
+  min-height: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}

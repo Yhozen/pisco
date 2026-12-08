@@ -1,12 +1,17 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/spec.sh: the specification (docs/spec/) and what pisco does are the same lists.
-#   1. the keys of a recipe, pisco's hints, the extract kinds, CPU features, DLL choices and quirks: the rows between
+#   1. the keys of a recipe, pisco's hints, the extract kinds, CPU features, DLL choices, quirks and [input.steam]'s keys: the rows between
 #      the markers of docs/spec/recipe.md, and what `pisco recipe --keys` prints, the same in both directions
-#   2. the config's fields and the layer roles of docs/spec/image.md: the schema's (config.schema.json) and pisco's
+#   2. the config's fields and the layer roles of docs/spec/image.md: the schema's (config.schema.json) and pisco's;
+#      drive.json's fields (an image over HTTP), web/image.mjs's
+#   2b. the local server's routes, events and steps (docs/spec/local.md) are `pisco serve --list`'s
 #   3. docs/spec/host.md is what tools/gen-host-spec.mjs makes of the sources, and every SW_* variable has a kind
 #   4. every recipe in recipes/ is read (schema 1), in the folder of its name; a recipe with a misspelt key in any of its tables, an unknown
 #      schema, an input pinned twice or a name not in a list is refused
+#   5. the catalogue (docs/spec/catalogue.md): an app's fields are the schema's (catalogue.schema.json), and
+#      tests/catalogue.mjs: what tools/catalogue.mjs writes is the schema's, pisco search reads it, parts.toml is what
+#      the build scripts fetch
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 P=target/release/pisco; fail=0; T=out/spec-test; rm -rf $T; mkdir -p $T
@@ -25,10 +30,20 @@ same "extract kinds" "$(marked docs/spec/recipe.md extract-kinds)" "$(of extract
 same "CPU features" "$(marked docs/spec/recipe.md cpu-features words)" "$(of cpu-feature)"
 same "DLL choices" "$(marked docs/spec/recipe.md dll-choices)" "$(of dll-choice)"
 same "quirks" "$(marked docs/spec/recipe.md quirks)" "$(of quirk)"
+same "steam keys" "$(marked docs/spec/recipe.md steam)" "$(of steam-key)"
 same "base keys" "$(marked docs/spec/base.md base-keys)" "$(of base-key)"
+# PISCO on this computer (docs/spec/local.md): the API's routes, the events and the steps are pisco serve's
+local=$($P serve --list)
+for k in route:routes event:events step:steps; do same "local ${k#*:}" "$(marked docs/spec/local.md ${k#*:})" "$(echo "$local" | awk -v k=${k%%:*} '$1 == k {$1 = ""; print substr($0, 2)}')"; done
 # the image: the config's fields (docs/spec/image.md) are the schema's, and the layer roles are the ones pisco writes
 same "config fields" "$(marked docs/spec/image.md config)" "$(node -e 'console.log(Object.keys(JSON.parse(require("fs").readFileSync("docs/spec/config.schema.json")).properties).join("\n"))')"
 same "layer roles" "$(marked docs/spec/image.md roles)" "$(grep -ohE '\(ROLE, "[a-z]+"\)|own\("[a-z]+"' crates/pisco/src/build.rs | sed -E 's/.*"([a-z]+)".*/\1/')"
+# an image over HTTP: drive.json's fields are the ones web/image.mjs writes
+same "drive.json fields" "$(marked docs/spec/image.md drive)" "$(node --input-type=module -e 'import { Drive, driveIndex } from "./web/image.mjs"; console.log(Object.keys(driveIndex(new Drive([]), () => "")).join("\n"))')"
+# the catalogue (docs/spec/catalogue.md): its fields are the schema's; what tools/catalogue.mjs writes, and parts.toml
+same "catalogue fields" "$(marked docs/spec/catalogue.md catalogue-app)" "$(node -e 'console.log(Object.keys(JSON.parse(require("fs").readFileSync("docs/spec/catalogue.schema.json")).$defs.app.properties).join("\n"))')"
+same "listing keys" "$(marked docs/spec/catalogue.md listing-keys | tr -d '[]' | sed 's/\..*//')" "$(node --input-type=module -e 'import { LISTING_KEYS } from "./tools/listing.mjs"; console.log(LISTING_KEYS.join("\n"))')"
+PISCO=$P node tests/catalogue.mjs > $T/catalogue.txt 2>&1 || { cat $T/catalogue.txt; fail=1; }
 # sessions (docs/spec/sessions.md): the keys and steps are web/session.mjs's, every session of a recipe is read, and a
 # session with an unknown step, a key that does not go with its step, or no schema is refused
 same "session keys" "$(marked docs/spec/sessions.md session-keys)" "$(node --input-type=module -e 'import { SESSION_KEYS } from "./web/session.mjs"; console.log(SESSION_KEYS.join("\n"))')"
@@ -70,6 +85,10 @@ s/^exe = /kernel = /|\[run\] kernel: not a key of windows-x86
 s/"cx8"\]/"cx9"]/|cx9 is not one of
 s/= "builtin"/= "built-in"/|"built-in": one of native, builtin
 s/^split = 16/splitt = 16/|\[hints.pisco\] splitt
+s/^split = 16/width = "wasm64"/|width = "wasm64": for a 64-bit Windows app
+s/^split = 16/width = "wasm16"/|"wasm32" or "wasm64"
+s/^split = 16/opt = "-O2 -fplugin=x"/|after the level, LLVM's options
+s/^split = 16/opt = "-mllvm -x"/|clang's level first
 s/^\[hints.pisco\]/[hint.pisco]/|hint is not a key of a recipe
 s/^sha256 = .*/&\nbuilt_by = "x"/|exactly one of sha256
 s/^sha256 = .*/sha256 = "abc"/|64 hex digits
@@ -79,6 +98,15 @@ s#^url = .*#url = ["https://example.org/x", 3]#|a string, or a list of strings
 s#^sha256 = .*#unpinned = "any"#|url is for a file input pinned
 s#^size = .*#size = "58 MB"#|its size in bytes
 s/^\[registry\]/[quirks]\nheap_fil = 1\n[registry]/|heap_fil: not a quirk
+s/^\[registry\]/[quirks]\nvsync = "on"\n[registry]/|quirks.vsync: "forced"
+s/^display = "1024x768"/display = "1024x768@0"/|a refresh of 1 to 1000 Hz
+s/^display = "1024x768"/display = "1024x768 60Hz"/|<width>x<height>@<hz>
+s/^where = .*/&\nsteam = { ap = 1 }/|ap is not a key of it
+s/^where = .*/&\nsteam = { path = "x" }/|app, the app's id on Steam, is required
+s/^where = .*/&\nsteam = { app = 1, manifest = "12" }/|manifest is a depot's
+s/^where = .*/&\nsteam = { app = 1, depot = 2, manifest = 12 }/|a string of digits
+s/^where = .*/&\nsteam = { app = 1, path = "..\/x" }/|below the app's folder
+s/^where = .*/&\nsteam = 1812390/|a table
 EOF
 [ $fail = 0 ] && echo "the spec's lists are pisco's ($(echo "$keys" | wc -l) names); $n recipes read; $bad wrong recipes refused, each saying why; $sessions sessions read"
 exit $fail

@@ -1,6 +1,7 @@
 # The journey so far (2026-11-25)
 
-(Since §3.22 the project is PISCO, with several runtimes; the sections before it are kept as they were written.)
+(Since §3.22 the project is PISCO, with several runtimes. The sections are kept as they were written, except a few
+finished milestone logs, which are shortened here; their full text is in [folded.md](folded.md).)
 
 A log of how this project came about, what was built, what we measured, what got in the way, and what we
 learned. For the current state in one page see [status.md](status.md); for the first run on a real title see
@@ -221,178 +222,36 @@ checks that read rendered pixels need the WebGPU back end). `tests/gfx/xcl.sh` r
   - `D3DCompile` knows only sources prepared ahead of time; a new one fails and is logged.
   - A `Wait…X` holds the whole ring (every queue) while it waits; destroyed buffers keep their memory;
     DirectStorage runs on `Submit`, without zlib or BCPack; WebGPU's constant depth bias is an integer.
-### 3.11 A second kind of title: an old Windows PC game (2026-11-24)
-The question changed from "an Xbox title" to "any Windows game", with Narbacular Drop (2005, 32-bit,
-Direct3D 9, DirectInput 8, FMOD 3) as the first. The references split in two: Wine and Proton for the
-compatibility layer; winepak, PlayOnLinux and Lutris for the per-title recipe; OCI images for how a title is
-packaged in layers from a base. The plan and its milestones are in [status.md](status.md).
-- **Wine first, as the oracle.** A portable Wine (pure WoW64, so no 32-bit system libraries) installs and runs
-  the game with no screen: Xvfb, a virtual desktop, XTEST input. `tools/oracle-wine/` holds it: `oracle.sh`
-  (prefix, start, play, stop), `play.py` (one session-script format, meant to drive our own hosts too) and
-  `summarize.py` (Wine's traces as names and counts).
-- **The census** ([narbacular-drop.md](narbacular-drop.md)): one session from the menu into the first level,
-  traced three times. The game calls 81 Win32 functions (it imports 186), raises no exceptions, creates no
-  shaders, and draws everything with fixed-function Direct3D 9: 5.7 million calls, mostly triangle fans, many
-  lights, vertex blending, vertex fog, point sprites, and portals rendered to textures.
-- **Licences**: our own code became GPL-2.0-or-later with a map per directory ([LICENSING.md](../LICENSING.md),
-  `REUSE.toml`), so code can come from Wine and DXVK into the runtime and from GPL-3.0 projects into separate
-  tools. `rt/d3d12_layout.gen.h` is now generated straight from Microsoft's `d3d12.h` (MIT); the output is
-  byte for byte what XCL's table gave.
-- **A toolchain script and a test runner** (`tools/setup-toolchain.sh`, `tests/run.sh`): this machine had
-  lost its toolchains, and the fixtures had only been run by hand.
 
-### 3.12 32-bit code: the lifter's second mode, and the first 32-bit titles (2026-11-24)
-Milestone M1. The lifter now reads PE32 and lifts 32-bit x86; the runtime builds for a 32-bit guest; two
-32-bit titles run in Node and in headless Chrome and print exactly what they print under Wine.
-- **One lifter, a width carried through**: PE32 loading, 4-byte relocations and import slots, 32-bit decoding,
-  4-byte stack operations, `fs` as the TEB. An image without relocations stays where it was linked. The C for
-  64-bit titles did not change by a byte (six titles compared before and after).
-- **Functions without an exception table**: recursive descent from the entry point and call targets ("hard"
-  entries), plus code addresses found in data, in immediates and by a scan of what nothing reached ("soft").
-  Only hard entries cut a function; a soft entry inside another function is one more way into its body.
-- **Jump tables** as Visual C++ writes them: `jmp [reg*4+table]` with the table after the function, and the
-  two-level form through a byte table. Bounds are found by walking back along control flow (`memcpy` indexes
-  its tables with negative numbers).
-- **Instructions 64-bit code never has**: `pushad`, `pushfd` / `popfd` (EFLAGS.ID round-trips, so `cpuid`
-  detection works), `enter`, `loop`, `jecxz`, `std` with string instructions, `rcl` / `rcr`, `xlat`; x87's
-  transcendentals through libm, `fucomip`, `fxam`, and **precision control**: in 24-bit mode results are
-  rounded to `float`, as Direct3D 9 leaves the FPU.
-- **The runtime for a 32-bit guest** (`-DGUEST_BITS=32`): arguments read from the stack, a stdcall function's
-  arguments removed after it returns (sizes from llvm-mingw's 32-bit import libraries:
-  `tools/stdcall-sizes.sh`; an unknown size stops the run instead of guessing), the TEB on `fs` with the x86
-  offsets, 4-byte loader writes, the low-image memory layout (`docs/memory.md`).
-- **Two test titles** whose expected output is Wine's: `hello` built for i686 (7/7) and `fixtures/x87`
-  (27 lines: control word, rounding modes, 24- and 53-bit precision, transcendentals, compares, the direction
-  flag, EFLAGS.ID, a stdcall callback, a compiled jump table, 64-bit integer helpers).
-- **The game lifts**: 349,540 instructions, 96 % of `.text`, all 88 jump tables; what is left out is MMX and
-  3DNow only ([narbacular-drop.md](narbacular-drop.md)).
+### 3.11–3.12 A second kind of title: an old Windows PC game, and 32-bit code (2026-11-24)
+
+The question changed from "an Xbox title" to "any Windows game", with Narbacular Drop (2005, 32-bit, Direct3D 9,
+DirectInput 8, FMOD 3) as the first. Wine became the oracle (`tools/oracle-wine/`). One traced session showed what
+the game uses: 81 Win32 functions of the 186 it imports, no exceptions, no shaders, fixed-function Direct3D 9. Our
+own code became GPL-2.0-or-later then ([LICENSING.md](../LICENSING.md)), so code can come from Wine and DXVK.
+Milestone M1 gave the lifter a 32-bit mode (PE32, hard and soft function entries, Visual C++ jump tables, x87
+precision control) and the runtime a 32-bit guest; the C for 64-bit titles did not change by a byte. Each milestone,
+M1 to M7, is in [narbacular-drop.md](narbacular-drop.md) (M2 and M3: [folded](folded.md#narbacular-drop-m2-m3)). Most of R15 to R35 in §4 come from this work, and its
+numbers are in §6. The full sections 3.11 to 3.19 are [folded](folded.md#journey-narbacular-m1-m7).
 
 ### 3.13 The game starts: a Win32 process for a 32-bit guest (2026-11-24)
-Milestone M2. Narbacular Drop's own code now runs from its entry point to the moment it asks for Direct3D 9,
-making the same calls as under Wine.
-- **A profile for Windows desktop titles**: `tools/build-title.sh` links the core of `rt/` plus `rt/win32/`
-  and leaves the console's libraries out (`PROFILE`; 32-bit titles get `win32` by default). Nothing was moved:
-  the console profile is the list of files it always was.
-- **`rt/win32/`**: the start-up side of kernel32 (Windows XP's version numbers, start-up information, an
-  environment, `GetStringTypeW` / `LCMapStringW` / `CompareStringA` over code page 1252), user32 (window
-  classes, one top-level window, and the messages Windows sends while a window is created, sized and shown,
-  delivered by calling the game's window procedure), an empty registry, GDI object handles.
-- **The recipe starts to matter**: `recipes/narbacular-drop/title.toml` tells the build the virtual CPU's
-  features (a Pentium without MMX, so D3DX stays on its x87 code), and that the shipped `fmod.dll` is the
-  runtime's to answer (`lifter --builtin`).
-- **Comparing with Wine call by call** (`tools/oracle-wine/trace-diff.py`): both traces become the sequence
-  of function names with repeats folded, and the first difference is shown with the calls around it. Wine's
-  side is recorded once into a small file (`recipes/narbacular-drop/traces/start.txt`: names and counts), so
-  the check needs neither Wine nor its 800 MB log.
-- **Result**: the first run stopped at the C runtime's own "R6028 - unable to initialize heap"; with the layer
-  in place the trace matched Wine's for 41 steps, then differed in one place (R23); after that fix, all 81
-  steps up to `Direct3DCreate9`, in strict mode.
+
+Milestone M2. A Win32 start-up layer (now `rt/windows-x86/`) ran the game from its entry point to
+`Direct3DCreate9` with the same 81 steps as under Wine, compared by `tools/oracle-wine/trace-diff.py`. The one
+difference on the way was the stack-protection cookie (R23). Full text [folded](folded.md#journey-narbacular-m1-m7).
 
 ### 3.14 The main loop without a screen: a null Direct3D 9, input, a clock (2026-11-24)
-Milestone M3. The game plays the reference session from its menu into its first level in Node, in strict mode,
-with nothing drawn: 6,256 frames in four seconds, the same log on every run.
-- **Asking the oracle instead of guessing** (`tools/oracle-wine/d3d9probe.c`): a small Windows program run under
-  Wine prints what Direct3D answers where a trace only shows the question: the adapter and its modes,
-  `CheckDeviceFormat` for 51 formats in 44 uses, every state of a new device, and corner cases one at a time
-  (references, double locks, lights never set, recording). `tools/gen-d3d9-oracle.py` turns its output and the
-  capabilities into a header: no number of the device was typed. It corrected guesses before they were made:
-  the oracle has no `D32` depth buffers, a default-pool texture cannot be locked, an enabled light reads back as 128.
-- **The null device** (`rt/win32/d3d9*.c`): objects in guest memory with the title's references and the device's
-  own uses counted apart (a buffer released while bound lives until it is unbound), textures and buffers with
-  real bytes, state blocks as lists of entries (recording goes to the block, not to the device), draws checked
-  against what is bound. Statistics under Wine's own method names, a frame at a time if asked.
-- **A clock the title cannot outrun** (`rt_now_us`, `SW_CLOCK`): virtual time moves when a frame is presented or
-  the title sleeps, so loading takes no time and a run does not depend on the machine.
-- **Input and the session player** (`rt/win32/input.c`, `dinput8.c`): one input state with its events; the
-  game reads the keyboard as a state and the mouse only as buffered events, so `GetDeviceData` had to be real.
-  The session script that drives Wine's X server drives this state (`SW_SESSION`).
-- **Comparing by frame, not by total** (`tools/oracle-wine/d3d9-compare.py`): the two runs have different frame
-  counts, so the unit is "the calls one frame makes". 27 kinds of frame are identical on both sides and cover
-  94 % of Wine's frames; the level's frames differ by exactly the text D3DX draws under Wine (R26).
-- **Result**: the first strict run after the layer was written went from the menu to the tutorial; three stops
-  followed (R25 and R27 below, and a format question the probe had not asked).
 
-### 3.15 Pixels: fixed-function Direct3D 9 on WebGPU (2026-11-24)
-Milestone M4, the first part. In headless Chrome the game's frames appear, and the scripted session ends with a
-PNG of each of its 11 checkpoints that matches Wine's screenshot of it
-([narbacular-drop.md](narbacular-drop.md) has the table).
-- **A second front end on the same ring.** Direct3D 9 does not pretend to be Direct3D 12: it writes eight explicit
-  records in WebGPU's own terms (`rt/d3d12_cmd.h`: shader as WGSL text, sampler, pipeline with its vertex and bind
-  layouts, buffer write, texture write, pass, viewport, draw) and shares resources, present and marks with the
-  D3D12 records. The ring's writer moved to `rt/gpu_ring.c`, which both profiles link; `web/gpu/explicit.js` runs
-  the records inside `backend.js`, `web/gpu/records.js` reads them for both back ends.
-- **Shaders written by the runtime** (`rt/win32/d3d9_ffp.c`): Direct3D 9's fixed-function pipeline as a pure C
-  function from a state key to WGSL, one for the vertex stage (pretransformed or transformed, 1 to 4 blended world
-  matrices, lighting by up to 8 lights, material sources, fog, texture coordinates, points as quads) and one for
-  the fragment stage (one texture stage, alpha test by `discard`, fog). Built natively too, where naga validates
-  446 keys' worth (`tests/gfx/d3d9-ffp.sh`).
-- **Draws from state** (`rt/win32/d3d9_gpu.c`): keys, pipeline, a uniform block, texture and sampler, buffers,
-  made or found at each draw; fans drawn as indexed lists, point lists as instanced quads; buffers and textures
-  written when their `dirty` counters have moved, with the lock's promise (`DISCARD`, `NOOVERWRITE`) carried along
-  so that the back end knows whether a write may overtake the draws recorded before it. Direct3D 9's conventions
-  that are not WebGPU's are each settled in one place and listed at the top of that file.
-- **Order on WebGPU**: queue writes happen at once, passes only when submitted. The back end keeps one encoder a
-  frame and, for a write to something recorded draws still read, either submits first (an ordered write), hands
-  the buffer new storage (a discard), or just writes (an append). The game never needs any of it (it makes a new
-  vertex buffer for every batch of particles); a run with every buffer rewritten before every draw, both ways,
-  showed the two paths give the same frames.
-- **The hosts**: the page takes the runtime's settings as the Node host does (`SW_CLOCK`, the session's steps),
-  and saves the frame presented at each `shot` through the server; the null back end in Node checks every
-  explicit record for what WebGPU would refuse, and a run with an inconsistent record fails.
-- **Comparing pictures** (`tools/oracle-wine/shot-compare.py`): mean difference per channel, share of pixels over
-  a threshold, difference pictures; standard library only.
-- **Result**: the first frame drawn in Chrome was the menu as Wine draws it; nothing had to be corrected after
-  it. What took thought was the last level or two of difference on the still screens (R29).
+Milestone M3. A null Direct3D 9 device, whose answers come from a probe run under Wine (`d3d9probe.c`), DirectInput
+and a virtual clock (`SW_CLOCK`) took the game from its menu into its first level in Node: 6,256 frames, the same log
+on every run (R25 to R28). Full text [folded](folded.md#journey-narbacular-m1-m7).
 
-### 3.16 Text: GDI draws glyphs (2026-11-24)
-Milestone M4, the second part. The level's title and hint appear where Wine draws them, and every level frame makes
-Wine's Direct3D calls, its 9 text draws included.
-- **Asking Wine's GDI** (`tools/oracle-wine/gdiprobe.c`): the four fonts the session makes, their metrics, kerning,
-  Unicode ranges, glyph indices, ABC widths, placements and pixels, compared with ours by `gdi-compare.py`
-  (`tests/run.sh gdi`). Every measurement equals Wine's; glyph pixels differ in under 1 % (Wine's FreeType hints,
-  stb_truetype does not).
-- **The same faces Wine picks**: every font the game asks for (no face name) becomes Liberation Sans or Sans
-  Italic under Wine, so those two files (SIL OFL, the upstream release byte for byte) are built into the module
-  with `#embed`; nothing is read from the host.
-- **No Uniscribe**: D3DX falls back to GDI and reaches the same 39 glyphs with the same widths. Uniscribe does
-  not kern, so our `GetFontLanguageInfo` says the font has no kerning, as the colon of the hint showed.
-- **Result**: 73 kinds of frame identical to Wine's, covering 11,851 of its 11,857 frames (28 and 11,169 before).
-  A crash entering the level that came with it was the game's own (R31).
+### 3.15–3.19 Pixels, text, sound, an image, played by hand (2026-11-24 to 2026-11-25)
 
-### 3.17 Played: sound, input from the page, saves (2026-11-24)
-Milestone M5. A second session places both portals and walks out of the cage, with sound, in Node and in Chrome.
-- **The oracle needed ears first**: Wine had no sound device, so the game loaded no sounds there. A PipeWire null
-  sink run as the user, paced by its dummy driver, gives it one, and every oracle run is recorded (R32).
-- **One mixer**: XAudio2's mixer became `rt/mixer.c`, and FMOD 3 (`rt/win32/fmod3.c`, all 33 imports) plays on it,
-  reading files through the game's own callbacks; stb_vorbis and minimp3 decode. On the virtual clock the game's
-  thread mixes exactly up to the clock, so the sound is the same sample for sample on every run.
-- **Against Wine's FMOD trace**: the first 177 calls are Wine's with their results and channel handles, up to the
-  game's first random choice of a sound; per-frame calls agree phase by phase; the level's loudness is within
-  0.4 dB of Wine's recording.
-- **Input and saves**: the page feeds DirectInput (scan codes, a Pointer Lock mouse); what a desktop title writes in
-  its own folder is kept (`SW_SAVES/@game`, OPFS). The game writes only `system.opt`, on Quit, the same 20 bytes
-  as under Wine.
-
-### 3.18 Recipes and images: `pisco` (2026-11-25)
-Milestone M6. A recipe and the user's installer become a title image ([images.md](images.md)).
-- **OCI's shape, three changes** (the plan's): no `RUN` in an image (the recipe's steps run on the builder's
-  machine), code layered at build time (one module per title), and the game's layer never published.
-- **`pisco build`** checks the installer's sha256, extracts it with innoextract, checks the title's imports against
-  its base and the libraries it names, lifts and compiles through a cache keyed by digests, and writes the layout:
-  base, library and game layers as deterministic tars, the module, a config with the exe, CPU features, DLL choices
-  and registry. `pisco run` plays an image in Node or Chrome; `web/image.mjs` makes its layers the C: drive.
-- **Checked** (`tests/run.sh images`): two clean builds give the same digest (after R34), hello32 `FROM` the same base
-  shares its base layer, a registry-only change rebuilds in under a second without lifting, and the image plays the
-  sessions with the same checkpoints and screenshots as before.
-
-### 3.19 Playable in a desktop browser (2026-11-25)
-Milestone M7, as a proof of concept. The image was opened in Chrome on an M1 MacBook Pro and played by hand.
-- **Speed**: 294 to 355 frames a second in lighter views, 103 to 174 in the heaviest (about 320 draws a frame),
-  counted from the game's own presents; no WebGPU error over 4.4 million draws. The 10 to 20 frames a second of the
-  headless tests were SwiftShader's.
-- **Feel**: mouse-look under Pointer Lock is right, with nothing tuned for it.
-- **Stopped there**: a scripted level 1 and a full playthrough were dropped; a playable game was the point. What is
-  left is in [status.md](status.md).
+Milestones M4 to M7. The runtime writes Direct3D 9's fixed-function pipeline as WGSL and draws through the same GPU
+ring as D3D12. GDI draws text in Liberation Sans. FMOD 3 plays on the one mixer (`rt/mixer.c`). `pisco build` makes
+the game an image ([images.md](images.md)). Played by hand in Chrome on an M1: 103 to 355 frames a second. Full text
+[folded](folded.md#journey-narbacular-m1-m7).
 
 ### 3.20 Step 1: SimpleTriangleDesktop, both builds (2026-11-24)
 Microsoft's SimpleTriangleDesktop (Xbox-GDK-Samples), built for Windows by clang-cl and by the real MSVC, runs in
@@ -494,56 +353,14 @@ Wine found along the way was rarely where we looked first:
 The plan's save check, "AutoSave.xml survives a reload", rested on a census line that was wrong: `AutoSave.xml` is a
 level shipped with the game and never written. What Tag writes is `TAG.ini`.
 
-### 3.24 A fourth runtime: Linux, and fastfetch (2026-11-26)
+### 3.24–3.25 A fourth runtime, Linux: fastfetch and neofetch (2026-11-26)
 
-The question was how to run something like neofetch. Two ways were weighed. unkernel
-(https://github.com/pithings/unkernel) is the Linux kernel itself compiled to WebAssembly, with an aarch64
-emulator for user programs: depending on it would have shown neofetch within the day, and used nothing of PISCO
-(its lifter, its runtimes, its images). The other way is what a runtime is here: imitate the system at its
-boundary, which for Linux is the `syscall` instruction. That one was taken, with fastfetch as the title: neofetch
-is a bash script, and a title is one process ([fastfetch.md](fastfetch.md)).
-
-- **The core, split** (L0): the log, guest memory, CPUID, the search of the lifted functions, the end of the
-  process and the clock were inside `process.c`, `msvcrt.c` and `kernel32.c`. They moved, as written, to `rt/core.c`
-  and `rt/clock.c`; `base/linux-x64` lists those and `rt/builtins.c` by name and none of the Windows core.
-- **The lifter** reads a static ELF; `syscall` calls the runtime; FS is the thread pointer. A static musl `hello`
-  printed in Node at the first run. No relocations and no imports make a Linux title the simplest image there is.
-- **`longjmp`** jumps to a return address, which lifted code never does: the runtime's takes its place and resumes
-  at a landing pad of the function that called `setjmp`, the mechanism Windows exceptions already had.
-- **`printf("%f")` printed 1.414213 for the square root of two.** musl formats in `long double`, and rounds by
-  adding to `2/LDBL_EPSILON`: with the x87 registers kept as doubles nothing ever rounded up. A Linux title's
-  registers are now the module's `long double`, rounded to 64 bits after each operation; the fixture's output
-  became the native run's to the byte. Windows titles keep doubles, which is what a 53-bit x87 computes.
-- **fastfetch** is C23, which the machine's gcc does not compile: llvm-mingw's clang, already there for the Windows
-  fixtures, is a cross compiler and serves. Its `Release` build strips the symbols; built with them, 1,764
-  functions and 314,314 instructions lift with none left over (two were missing: `std` and `cvttpd2dq`), and it ran
-  in strict mode at the first try: 30 different system calls, a hundred files looked for, a handful found, all generated.
-- **What it prints is what there is**: "PISCO (Linux x86-64 imitated in WebAssembly)", the virtual CPU's name, the
-  module's memory. No shell is named, since none started it.
-- **The page** learnt a terminal's colours; a Linux title's image has the page as its terminal.
-
-### 3.25 neofetch: processes (2026-11-26)
-
-neofetch is what was asked for first, and a bash script: it needs bash, its subshells and a few programs, so the
-Linux runtime needed processes. A process is an instance of its program's module with memory of its own; what
-joins them (the process table, the pipes) is the host's, in one SharedArrayBuffer every worker reads with Atomics
-(`web/kernel.mjs`). bash and busybox are built from their sources; busybox's applets are scripts that run it.
-
-- **fork** is the hard one: the child must go on in the middle of the parent's call stack, and the runtime's stack
-  cannot be copied. The memory can: the host copies it into a new instance, and the child enters the guest at the
-  return address after the `syscall`. For that, every function of a Linux title can be entered at the return
-  address of each of its calls, and the runtime runs the guest in a loop that goes on at whatever address a
-  function returned to. A child returns from function after function into that loop, each time entering the next
-  one up the guest's stack. `longjmp` became the same thing: unwind to the loop, go on at the saved address.
-- `fixtures/linux-proc`, and then `bash -c` with `$(...)`, worked the first time they ran. neofetch needed two system
-  calls more (`getpeername`, bash asking whether its input is a socket, and `setgid`), and ran in Node in strict
-  mode: 83 processes, about 7 seconds.
-- **In Chrome it overflowed the stack.** A thousand nested calls of one function of bash's parser: gcc's
-  `jmp [table+index*8]` in code that is not position-independent had made each case a function of its own (its
-  address is in data, like a function pointer) and the parser's loop a recursion. Node's workers have a 64 MiB
-  stack; a browser's have about one. The lifter reads those tables now and does not count their slots as function
-  pointers: bash's lifted code shrank by 40 %, and the parser is a loop again.
-- **The page became a terminal**: neofetch draws its logo, then moves the cursor up and writes beside it.
+The Linux runtime imitates the kernel at the `syscall` instruction. unkernel, the kernel compiled to wasm with an
+aarch64 emulator for programs, was weighed as the way to run them and not taken: it would have used nothing of
+PISCO. (Its network stack is used since K14; see [linux.md](linux.md).) fastfetch ran first. neofetch, a bash
+script, needed processes: fork copies the memory into a new instance, and the child enters the guest at return
+addresses. [neofetch.md](neofetch.md) has what neofetch took, and fastfetch's is
+[folded](folded.md#fastfetch-what-it-took); the full sections are [folded](folded.md#journey-linux-runtime-fetch).
 
 ### 3.26 Desire: a Direct3D 12 game on its own engine, and MSVC's FH4 (2026-11-26)
 
@@ -607,68 +424,14 @@ comparison found:
 - **Configure.exe**, which the first start runs and which writes the settings for the machine it finds, is not run:
   the recipe gives the files it wrote under Wine, and the oracle starts every run from that state.
 
-### 3.30 Linux itself as a title: the groundwork (2026-11-27)
+### 3.30–3.34 Linux itself as an app, K0 to K4 (2026-11-27)
 
-The Linux runtime imitates the kernel one system call at a time, so it never has all of Linux. The way to all of
-it is a real kernel, and the question was how PISCO gets one. Three routes were weighed
-([research/kernel-as-a-title.md](research/kernel-as-a-title.md)): the kernel compiled to wasm from its source, as
-unkernel does; User-Mode Linux as a title of the Linux runtime; and the kernel lifted like any other title, on a
-runtime that imitates a small machine. The third was taken: it needs no kernel port, and it is what PISCO does.
-
-Before any design was trusted, three things were measured. Wasm stacks switch through JSPI in a quarter of a
-microsecond, each with its own C stack. Memory through a software TLB that a page fault can come back through
-costs 1.3 to 2.0 times today's lifted code. And Linux 6.18, configured to rewrite as little of itself as it can,
-boots on QEMU with only a local APIC, an IOAPIC and a serial port.
-
-The lifter's first look at a kernel found two things of its own. A kernel's executable segment holds its strings,
-so code is now what the sections say is code. And the 64-bit emitters took any register for a general one:
-`mov cr3, rax` was a write to RBX. That was wrong in every 64-bit title, and is fixed for all of them.
-([linux.md](linux.md) has the files and the ladder, K0 to K4.)
-
-### 3.31 The machine, on a kernel of our own (2026-11-27)
-
-The machine Linux needs was built against a smaller kernel first: about 300 lines of C and assembly that page,
-fault, take the timer, switch tasks and drop to ring 3, each in a line on the serial port. QEMU printed its 20
-lines on the first run; that output is the test.
-
-The design held: a fault, an interrupt or a system call is a nested run of the kernel's handler, and when it
-returns where it was raised the lifted function just goes on, its flags still in its C locals. The two bugs were
-the machine's view of the code. Decoding stopped at an `int3` the handler comes back from, so half of the kernel was
-never seen. And the task switch's hook covered one instruction of a function with no size, so a switch went
-unseen and the boot task carried on, quietly, on another task's stack. Every call in a machine's image now checks
-the stack it comes back on.
-
-The same file runs in headless Chrome; each kernel task is a wasm stack there too.
-
-### 3.32 Linux boots, lifted (2026-11-27)
-
-Linux 6.18, all 636,773 instructions of it, became one 42 MB module in under six minutes, and its first run on the
-machine printed 90 lines of its boot before it stopped. Three more stops, each a thing the kernel does to itself:
-`error_entry` returns on a stack it moved on purpose; the boot's `int3` self-test returns to the byte after a
-pretend 5-byte call; and the dentry cache's hash table is a runtime constant, an address the kernel writes into its
-own instructions at boot, where lifted code still held the placeholder `0x0123456789abcdef`. With those, the kernel
-unpacks its initramfs, finds the 16550, write-protects its own read-only data and prints `Run /init as init
-process`: 0.9 s in Node, the same 116 lines every run. What it runs next is busybox, which is not lifted yet.
-
-### 3.33 Linux runs its programs (2026-11-27)
-
-The last step was the smallest. busybox, lifted into the kernel's module at the addresses the kernel loads it at,
-ran `/init` to its end on its first run: its shells forked, executed, piped and caught signals through the lifted
-kernel, and printed the 15 lines they print on QEMU. Only one thing had to give way: the Linux runtime's hooks on a
-program's setjmp and longjmp, which a machine does not want, since there the kernel runs the program's own.
-
-From Node's start to the exit port takes 2.5 s, about what QEMU's own JIT takes for the same kernel on the same
-machine; ten programs executed take 18 ms, where on the Linux runtime one took about a hundred.
-
-### 3.34 A shell to type into (2026-11-27)
-
-The console now goes both ways: the serial port reads a ring the host writes, a terminal's keys or the page's. Two
-things turned up. Linux's serial driver reads the receiver while it probes, so a pipe written before boot lost its
-first bytes; the machine now hands a byte over only while the driver asks for it. And the shell's first child
-crashed the kernel: the signal frame for SIGCHLD is written with `fxsave` into a copy-on-write page, and the fault
-said it came from address 0, because `fxsave` is a helper of `rt/cpu.h` and saw the file's fallback instruction
-address, not the caller's. With those, `pisco build recipes/linux` makes the image, and the same shell answers in a
-terminal, through a pipe and in the page.
+The kernel is lifted like any other app, on a runtime that imitates a small machine (`rt/microvm-x64/`). Compiling it
+to wasm and running User-Mode Linux were weighed (that research is [folded](folded.md#kernel-as-an-app)). A
+300-line kernel of our own tested the machine first. Then Linux 6.18 (636,773 instructions, one 42 MB module)
+booted, ran busybox's `/init` and gave a shell (`pisco build recipes/linux`). One fix reached every 64-bit app: the
+emitters had taken control registers for general ones (`mov cr3, rax` wrote RBX). [linux.md](linux.md) has each
+step from K4 on ([folded](folded.md#linux-k0-k3): K0 to K3); the full sections are [folded](folded.md#journey-linux-kernel-k0-k4).
 
 ### 3.35 Daggerfall on a DOS runtime (2026-11-28)
 
@@ -696,6 +459,58 @@ into ANTIC and GTIA, the joystick, its own routines called). The `atari-800xl` r
 OS ROM is needed. ANTIC reads the display list a line at a time, GTIA draws the players
 over the playfield, POKEY plays four voices. The game starts, draws and plays in the page; its colours are atari800's
 NTSC generator fitted to the screenshots people know. No oracle checks it yet.
+
+### 3.38 Doom's shooting, and GameInput's mouse (2026-12-04)
+
+Asked whether Doom shoots, we measured it by the game's own state: ammunition, the weapon's state and the player's
+angle after every frame (`-probe`). In headless Chrome with DevTools input, Ctrl (left or right), a gamepad's B and
+its right trigger fired on `main`, and had since the first commit; a click and the mouse's motion did nothing,
+because GameInput had no mouse. GameInput now answers mouse readings, and a console app's keyboard and mouse are the
+state desktop apps already read (`rt/input.c`), so sessions play on the console runtime too. Native doomgeneric,
+given the events the console build gave Doom, plays the same game, probe line for probe line. [input.md](input.md)
+has the table, the fixes and what is still missing.
+
+### 3.39 Direct3D 11's shaders, translated by our own code (2026-12-06)
+
+ezEngine's release ships its shaders as DXBC (shader model 5.0), which the DXIL path (dxil-spirv, then naga) does
+not read. The first try was vkd3d-shader to SPIR-V, then naga: vkd3d read every shader, and naga's SPIR-V reader
+refused 173 of 240 for nine different reasons, each a rewrite of SPIR-V words. DXBC's flow control is already
+structured, as WGSL's is, so `tools/dxbc-wgsl/dxbc2wgsl.mjs` writes WGSL straight from the bytecode. All 183 of the
+release's shaders that WebGPU has a stage for translate and are valid, and a compute shader of ours gives what
+Direct3D 11 gives under Wine, word for word, in Chrome. [ezengine.md](ezengine.md#the-shaders-sh) has the measurements.
+
+### 3.40 Memory past 4 GiB, as wasm64 (2026-12-06)
+
+The wasm64 build of §3.2 had gone when the runtime moved to wasi-libc (§3.3), which is wasm32 only. MEM0 brings it
+back for 64-bit Windows apps: wasi-libc and compiler-rt's builtins built for wasm64 here (`tools/setup-toolchain.sh
+wasm64`, a port of about 60 lines of edits), hosts that give such a module a 64-bit memory, and `WIDTH=wasm64` in
+`tools/build-app.sh`. `fixtures/memory64` writes and checks 3.9 to 12 GiB sparsely (patterns across the 4 GiB
+line, SSE and atomics above it, 4 threads, a list over the whole region) and prints what it prints under Wine, in
+about 300 MiB resident. On the way: `rt_valloc` zeroed every region with `memset` (8 GiB resident for an 8 GiB
+VirtualAlloc), and `lock cmpxchg16b` was not lifted for desktop apps at all. MEM1 runs the same `app.wasm` in
+headless Chrome, which gives an 8 and a 12 GiB 64-bit shared memory as Node does. MEM2 gives `VirtualAlloc` its
+reserve, commit and decommit by the page; wasm cannot give a page back to the system, so a decommit only marks it. [memory.md](memory.md#memory-past-4-gib-mem0-2026-12-06)
+has the numbers.
+
+### 3.41 Speed, after a comparison with DAISY (2026-12-07)
+
+Asked whether DAISY (a recompiler of Windows programs to macOS ones) is better, we measured both on an M1: its
+Rosetta path ran Stockfish 3.3 times as fast as PISCO in Node, and its own benchmark 1.5 times as fast; its lifted
+arm64 path ran Stockfish at 0.4 times PISCO's speed. What its lifted path does right became changes here: guest
+memory is an object of its own to the compiler, so registers stay in locals; a comparison is one compare; the
+flags' helpers are always inlined. A loop in a function called once never reached V8's better compiler, so such a
+loop now counts its rounds and its function calls itself to go on in the better code.
+
+The work was done twice the same day, in two pull requests that did not know of each other (#196 and #197). Each
+had found things the other had not: #196 a lifting bug in `pextrw` that made Stockfish do its NNUE's work twice,
+lazy flags, and a faster start; #197 that the flags' helpers stayed calls, a narrower rule for which loops count,
+and the direction flag a loop must carry. Each alone made Stockfish 1.7 to 1.9 times as fast on the Linux machine;
+together, 2.2 times (152 k to 335 k nodes a second), with a module a third smaller than #196's. On the M1: 203 k
+before, 493 k now, 6.1 times DAISY's lifted output and 0.79 of its Rosetta one. DAISY's benchmark is still faster
+under both of DAISY's paths. Putting the two together found one more thing neither had: a loop with a call inside
+never counted in #197, and a jump into another function's entry had been taken for a loop.
+[speed.md](speed.md) has the choices measured and dropped on the way, the numbers, and what is left (calls).
+
 
 ## 4. Roadblocks
 
@@ -784,10 +599,10 @@ NTSC generator fitted to the screenshots people know. No oracle checks it yet.
 
 | What | Value |
 |---|---|
-| Stockfish 19 `bench` | 2,497,913 nodes (= published signature); 105,800 nodes/s Node, 110,800 Chrome, 22.5 s |
+| Stockfish 19 `bench` | 2,497,913 nodes (= published signature); 196,438 nodes/s in Node, 12.7 s; 470,062 on an M1 (before the speed work, [speed.md](speed.md): 112,833 and 220,507; 110,800 in Chrome then) |
 | Stockfish lift | 15,931 functions, 2.94 M instructions after AVX-only functions are left out, 363 jump tables, 0 unlifted |
 | Stockfish compile | 16 parts in ~8 minutes on 4 cores (`-O2`); a relink takes seconds |
-| Micro-benchmark, lifted vs native | 1.3–6× slower; wasm64 0–45 % slower than wasm32 |
+| Micro-benchmark, lifted vs native | DAISY's benchmark 1.5–1.6× native after the speed work (1.3–6× on ours before); wasm64 0–45 % slower than wasm32 (measured before it) |
 | XCL console title | 50 / 50 checks in Chrome (WebGPU), 46 / 50 in Node (no pixels there) |
 | Our test titles | hello 7/7, threads 9/9, C++ exceptions 7/7, DLL 7/7, benchmark checksums 5/5 |
 | 32-bit test titles | hello (i686) 7/7; `fixtures/x87` 27 lines equal Wine's output; both in Node and Chrome |
@@ -804,28 +619,6 @@ NTSC generator fitted to the screenshots people know. No oracle checks it yet.
 
 ## 7. Where everything is
 
-| Path | What |
-|---|---|
-| `crates/lifter` | the static recompiler (x86-64 PE → C), and its census output |
-| `crates/shaders` | console shader containers, RDNA2 decoder, `shader-census` |
-| `rt/` | the runtime: process, kernel32, files, VFS, msvcrt, ucrt, seh, gdk, `d3d12.c` (D3D12 / D3D12.X front end), `xaudio2.c` |
-| `web/gpu/` | the GPU back ends: `backend.js` (WebGPU) with `explicit.js` (the explicit records: Direct3D 9), `null.js` (Node), `ring.js`, `records.js`, `cmd.gen.js` (from `rt/d3d12_cmd.h`) |
-| `rt/gpu_ring.c` | the ring's writer, shared by the D3D12 and Direct3D 9 front ends |
-| `tools/shader-prep.mjs`, `tools/dxil-wgsl/` | DXIL shaders in a title → `shaders/<digest>.wgsl` (dxil-spirv + naga) |
-| `fixtures/doom/` | Doom as a console title: platform file, header, build script, reference build, scripted sessions, video script |
-| `web/run-node.mjs`, `web/browser/` | the hosts: Node, and the page + worker for browsers |
-| `tools/build-title.sh`, `tools/census.sh`, `tools/run-chrome.mjs`, `tools/serve.mjs` | build, census, headless Chrome (WebGPU on SwiftShader, recording, reloads), a server with cross-origin isolation that also records video |
-| `fixtures/` | our own test titles (sources; built binaries are ignored) |
-| `tools/oracle-wine/` | the Wine oracle: prefix, run, session player, trace summaries, `shot-compare.py` (our screenshots against its) |
-| `tools/setup-toolchain.sh`, `tests/run.sh` | the toolchains outside the repository; every test title, one line per check |
-| `rt/win32/` | the Windows desktop layer: start-up kernel32, user32, registry (from the image's config), GDI with text (`font.c`, stb_truetype, Liberation Sans in `fonts/`), Direct3D 9 (`d3d9*.c`: the device and its state; `d3d9_ffp.c`: the fixed-function pipeline as WGSL; `d3d9_gpu.c`: clears, draws and presents as GPU ring records), DirectInput 8, the input state and session player, FMOD 3 (`fmod3.c`, `audio_decode.c` with stb_vorbis and minimp3), `com.c` for COM objects |
-| `rt/mixer.c` | the one sound output, shared by XAudio2 and FMOD |
-| `crates/pisco`, `bases/`, `web/image.mjs` | title images: the `pisco` tool (build, run, census, inspect), the bases recipes start from, the hosts' reader ([images.md](images.md)) |
-| `tools/gen-com-layout.py`, `tools/gen-d3d9-oracle.py` | generated headers: COM vtables from the mingw-w64 headers; the oracle's Direct3D 9 answers |
-| `web/session.mjs` | a session script as the text the runtime's player reads |
-| `tools/stdcall-sizes.sh`, `tools/recipe-gen.py` | 32-bit builds: what each import removes from the stack; what the recipe says, for the runtime |
-| `fixtures/x87/` | the 32-bit x87 title and what it prints under Wine |
-| `recipes/<title>/` | per-title files: the recipe, session scripts, Wine's recorded call sequences |
-| `changelog/` | the changelog on GitHub Pages, an entry per pull request (`tools/changelog.mjs`, `.github/workflows/changelog.yml`) |
-| `docs/` | this log, status, [how it works](how-it-works.md) (the runtime's parts, building and running, what each test title checks), first-run runbook, memory measurements, a page per title |
-
+The repository's layout today is in [how-it-works.md](how-it-works.md) (the runtime's files, building and running)
+and [plan.md](plan.md) (the parts, the runtimes and their bases). The map that stood here predates the Linux, DOS,
+microvm, Atari and PS5 runtimes; it is [folded](folded.md#journey-where-everything-is).

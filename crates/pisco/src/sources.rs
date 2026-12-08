@@ -189,8 +189,37 @@ pub fn search(root: &Path, words: &[String]) -> R<Vec<(String, String, String, S
     }
     Ok(found)
 }
+/// The apps whose input Steam ships ([input.steam]): (the app's name, the input's id, where on Steam). In a checkout its
+/// recipes; else the catalogue's apps (`index`: one already read, or it is read now)
+pub fn steam_apps(root: &Path, index: Option<&serde_json::Value>) -> R<Vec<(String, String, crate::recipe::SteamRef)>> {
+    let mut out = Vec::new();
+    if crate::kit::is_checkout(root) {
+        let mut names: Vec<String> = std::fs::read_dir(root.join("recipes")).map_err(|e| format!("recipes: {e}"))?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        for n in names {
+            let Ok(r) = recipe::load_recipe(&root.join("recipes").join(&n)) else { continue };
+            for i in &r.inputs { if let Some(s) = &i.steam { out.push((r.name.clone(), i.id.clone(), s.clone())); } }
+        }
+        return Ok(out);
+    }
+    let read;
+    let index = match index { Some(v) => v, None => { read = catalogue_index(root)?; &read } };
+    for a in index["apps"].as_array().into_iter().flatten() {
+        for i in a["inputs"].as_array().into_iter().flatten() {
+            let s = &i["steam"];
+            let Some(app) = s["app"].as_u64() else { continue };
+            out.push((a["name"].as_str().unwrap_or("").to_string(), i["id"].as_str().unwrap_or("").to_string(),
+                crate::recipe::SteamRef { app, depot: s["depot"].as_u64(), manifest: s["manifest"].as_str().map(String::from), path: s["path"].as_str().unwrap_or("").to_string() }));
+        }
+    }
+    Ok(out)
+}
 /// The catalogue's apps (packaging/registry.toml's catalogue, or PISCO_CATALOGUE: a URL or a file)
 fn catalogue(root: &Path) -> R<Vec<serde_json::Value>> {
+    Ok(catalogue_index(root)?["apps"].as_array().cloned().unwrap_or_default())
+}
+/// The catalogue's index.json, as it is
+pub fn catalogue_index(root: &Path) -> R<serde_json::Value> {
     let at = crate::kit::official(root)?.catalogue;
     let data = if at.starts_with("https://") || at.starts_with("http://") {
         let o = Command::new("curl").args(["-fsSL", "--proto", "=https,http", "--max-time", "30", &at]).output().map_err(|e| format!("curl: {e}"))?;
@@ -199,5 +228,5 @@ fn catalogue(root: &Path) -> R<Vec<serde_json::Value>> {
     } else { std::fs::read(&at).map_err(|e| format!("{at}: {e}"))? };
     let j: serde_json::Value = serde_json::from_slice(&data).map_err(|e| format!("{at}: {e}"))?;
     if j["schema"] != 1 { return Err(format!("{at}: schema 1 expected")); }
-    Ok(j["apps"].as_array().cloned().unwrap_or_default())
+    Ok(j)
 }

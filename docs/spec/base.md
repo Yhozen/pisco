@@ -30,7 +30,7 @@ description = "Direct3D 9 on WebGPU: the fixed-function pipeline and shader mode
 provides = ["d3d9.dll"]
 
 [impl]
-sources = ["rt/*.c", "rt/windows-x86/*.c"]
+sources = ["rt/*.c", "rt/windows/*.c", "rt/windows-x86/*.c"]
 opt = "-O2"
 [impl.libraries.d3d9]
 sources = ["rt/windows-x86/d3d9*.c"]
@@ -45,7 +45,7 @@ sources = ["rt/windows-x86/d3d9*.c"]
 | `version` | an integer: what `:<version>` names ([below](#versions)) |
 | `platform` | the system it imitates ([platforms/](platforms/)) |
 | `stability` | `stable` or `experimental` ([README.md](README.md#stability)) |
-| `architecture` | OCI's name of its CPU: `386`, `amd64`; `6502` for the Atari's (OCI has none) |
+| `architecture` | OCI's name of its CPU: `386`, `amd64`, `arm64`, `riscv64`; `6502` for the Atari's (OCI has none) |
 | `os` | `windows`, `linux`, `microvm`, `ps5`, `dos`, `atari2600`, `atari800xl` |
 | `provides` | the system libraries (DLLs; the PS5's modules) it answers for without a library, as an import table names them; an app may import from them |
 | `cpu.features` | the virtual CPU an app gets when its recipe does not say ([recipe.md](recipe.md#cpu-features)) |
@@ -82,11 +82,15 @@ When a base gets a new version, the old one stays (its folder in `bases/`) until
 | Base | Platform | Stability | Imitates |
 |---|---|---|---|
 | `base/windows-x86:1` | `windows-x86` | stable | 32-bit Windows XP SP3 desktop: Win32, GDI, Direct3D 9, OpenGL 1.1, DirectInput, DirectSound, FMOD |
-| `base/windows-x64:1` | `windows-x64` | stable | 64-bit Windows 10 desktop: DXGI, Direct3D 12, the PC GDK, the MSVC runtimes |
+| `base/windows-x64:1` | `windows-x64` | stable | 64-bit Windows 10 desktop: DXGI, Direct3D 12, the PC GDK, the MSVC runtimes, WASAPI |
 | `base/xbox-series:1` | `xbox-series` | stable | the GDK's console build: kernelx, XMem, D3D12.X, DirectStorage, XAudio2 |
 | `base/linux-x64:1` | `linux-x64` | stable | Linux at its system calls, for statically linked x86-64 programs |
+| `base/linux-a64:1` | `linux-a64` | experimental | Linux at its system calls, for statically linked AArch64 programs (lifted by the AArch64 front end) |
+| `base/linux-rv64:1` | `linux-rv64` | experimental | Linux at its system calls, for statically linked RV64GC programs (lifted by the RV64 front end) |
 | `base/microvm-x64:1` | `microvm-x64` | experimental | a small x86-64 machine, for a kernel and its programs |
+| `base/android-x64:1` | `android-x64` | experimental | the same machine with an Android process's screen and input, for one Android app |
 | `base/ps5:1` | `ps5` | experimental | the PS5's system libraries, for homebrew |
 | `base/dos:1` | `dos` | experimental | a DOS extender, DOS services and PC hardware for 32-bit protected-mode programs |
 | `base/atari-2600:1` | `atari-2600` | experimental | an Atari 2600: a cartridge's 6507 code lifted, its banks, the RIOT and the TIA |
 | `base/atari-800xl:1` | `atari-800xl` | experimental | an Atari 800XL: a 16 KB cartridge's 6502 code lifted, ANTIC, GTIA, POKEY, the PIA and what the OS does for it |
+| `base/react-native:1` | `react-native` | experimental | React Native 0.88's native side for an app's JavaScript (Hermes bytecode): its views, texts and touches |

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "program"
+title = "Linux"
+subtitle = "6.18, with busybox"
+maker = "Linus Torvalds and the kernel's developers; the BusyBox project"
+blurb = "The kernel itself, compiled to run here, with a shell to type into."
+about = """
+Linux 6.18 and busybox, compiled ahead of time for a small imitated computer. It starts in about a
+second, runs its first programs, and leaves you at a shell.
+
+fastfetch, cowsay and bash are on it too.
+"""
+devices = ["keyboard"]
+controls = [
+  ["Typing", "the shell"],
+]
+saves = "Nothing is kept: each start is a new machine."

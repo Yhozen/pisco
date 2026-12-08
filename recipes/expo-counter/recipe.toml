@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The Expo counter (fixtures/expo-counter, ours): a number and a button that adds one to it, made with Expo 58 and
+# React Native 0.88, as its Android build ships it (docs/react-native.md). tools/build-expo-counter.sh exports it with
+# Expo into out/expo-counter/root; nothing of it is in the repository but its source.
+schema = 1
+name = "expo-counter"
+from = "base/react-native:1"
+
+[about]
+display_name = "Expo counter"
+version = "1.0.0"
+revision = 1
+
+[[input]]
+# built on this machine from npm's packages: no sha256 (Metro's output depends on the paths it was made in)
+id = "root"
+kind = "folder"
+file = "../../out/expo-counter/root"
+built_by = "tools/build-expo-counter.sh"
+
+[[extract]]
+kind = "folder"
+input = "root"
+app = "/"
+
+[run]
+exe = "/assets/index.android.bundle"

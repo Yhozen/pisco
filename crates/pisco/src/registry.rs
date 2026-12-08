@@ -153,6 +153,10 @@ pub fn pull(from: &str) -> R<(PathBuf, String, String)> {
     let lay = oci::Layout::create(&dir)?;
     let mut descs = vec![manifest["config"].clone()];
     descs.extend(manifest["layers"].as_array().cloned().unwrap_or_default());
+    let total: u64 = descs.iter().filter_map(|d| d["size"].as_u64()).sum();
+    let step = crate::events::step("fetch", serde_json::json!({ "from": "registry", "ref": from, "host": r.host, "total": total }));
+    let mut bytes = 0u64;
+    step.progress_bytes(0, Some(total));
     for d in descs {
         let dg = d["digest"].as_str().ok_or(format!("{from}: a descriptor without a digest"))?;
         if d["annotations"][oci::LOCAL] == "true" { return Err(format!("{from}: has a local-only layer ({dg}), which no registry should have")); }
@@ -160,7 +164,10 @@ pub fn pull(from: &str) -> R<(PathBuf, String, String)> {
         if b.status != 200 { return Err(format!("{from}: blob {dg}: {}", b.status)); }
         let got = lay.put("", &b.body, &[])?;
         if format!("sha256:{}", got.digest) != dg { return Err(format!("{from}: blob {dg} is not what its digest says")); }
+        bytes += b.body.len() as u64;
+        step.progress_bytes(bytes, Some(total));
     }
+    step.done();
     let man = lay.put(oci::MANIFEST, &m.body, &[])?;
     lay.finish(&man, &name)?;
     oci::open(&dir)?;

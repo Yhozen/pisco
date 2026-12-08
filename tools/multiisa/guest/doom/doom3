@@ -1,0 +1,59 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Gabriel Perez <gabriel@garox.org>
+# doom3 [ISA...] [-- doom args]: Doom (doomgeneric + Freedoom) for each ISA at
+# once, the n-th drawing into slot n (320x200 at x = 320n) of /dev/fb0. kwfb
+# lets one open file draw, so the shell opens it once and every copy inherits
+# it. x86_64-aot is the x86-64 build lifted to wasm by pisco: it runs in the
+# host's wasm engine (kwwasi), which cannot map the framebuffer, so it streams
+# its frames through a FIFO to a native copy that only draws (-kwrelay). aarch64-aot and riscv64-aot are
+# the aarch64 and riscv64 builds lifted to wasm by pisco (its AArch64 and RV64 front ends), run the same way.
+#   doom3                       x86_64 aarch64 riscv64 x86_64-aot aarch64-aot riscv64-aot, demo loop
+#   doom3 -- -timedemo demo1    each runs the demo flat out and prints its fps
+WAD=${WAD:-/wad/freedoom1.wad}
+isas=""
+while [ $# -gt 0 ] && [ "$1" != "--" ]; do isas="$isas $1"; shift; done
+[ "$1" = "--" ] && shift
+if [ -z "$isas" ]; then
+	isas="x86_64 aarch64 riscv64"
+	[ -x /usr/bin/doom-x86_64-aot ] && isas="$isas x86_64-aot"
+	[ -e /usr/bin/doom-aarch64-aot ] && isas="$isas aarch64-aot"
+	[ -e /usr/bin/doom-riscv64-aot ] && isas="$isas riscv64-aot"
+fi
+[ -f "$WAD" ] || { echo "doom3: no $WAD (the page mounts Freedoom there)" >&2; exit 1; }
+exec 3<>/dev/fb0 || exit 1
+# The pisco copies first, reading the whole WAD into memory (-kwmapwad) while the guest's CPU is free: each
+# of their file reads is a round trip to kwwasi in the guest, which waits for that CPU once the emulated copies
+# spin. (Reading lumps as it went, a pisco timedemo ran at 150-185 fps beside two emulated ones; preloaded,
+# at 1,159, as alone.) A timedemo times itself from its first tic, so the head start does not change its fps.
+order=""; for a in $isas; do case $a in *-aot) order="$order $a";; esac; done
+for a in $isas; do case $a in *-aot) ;; *) order="$order $a";; esac; done
+n=0; pids=""; relays=""; aot=0; slotof() { i=0; for b in $isas; do [ "$b" = "$1" ] && echo $i && return; i=$((i+1)); done; }
+for a in $order; do
+	n=$(slotof $a)
+	case $a in
+	*-aot)
+		# its frames through a FIFO to a native copy that draws them and waits for the next writer when
+		# the stream ends (in a forked machine the page starts the pisco copy again into the same FIFO);
+		# its messages (fd 2) to the sed below
+		f=/tmp/doom-slot$n-$a; rm -f $f; mkfifo $f
+		/usr/bin/doom-aarch64-jit -kwrelay $f -kwloop -kwslot $n -kwfd 3 &
+		relays="$relays $!"
+		doom-$a -kwout - -kwslot $n -kwmapwad -iwad "$WAD" "$@" 2>&1 >$f | sed -n "s/^.*\(timed .*fps)\).*/$a: \1/p" &
+		aot=1
+		;;
+	*)
+		# the wasm copies all start together and get the same head start (one sleep, not one each: started
+		# 2 s apart, the first one ran its timedemo nearly alone and the last beside the emulated copies,
+		# which put the start order into the race: 919 / 805 / 729 fps for x86-64 / A64 / RV64 started in that
+		# order, 916 / 862 / 899 started in reverse)
+		[ "$aot" = 1 ] && { sleep 3; aot=2; }
+		# niced: the guest has one CPU, and the pisco copy's system calls (kwwasi) and relay need it promptly
+		nice -n 10 /usr/bin/doom-$a-jit -kwfd 3 -kwslot $n -iwad "$WAD" "$@" 2>&1 | sed -n "s/^.*\(timed .*fps)\).*/$a: \1/p" &
+		;;
+	esac
+	pids="$pids $!"
+done
+trap 'trap - INT TERM; kill 0' INT TERM
+wait $pids
+[ -z "$relays" ] || kill $relays 2>/dev/null

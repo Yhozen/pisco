@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Git hooks for cloud/ only (cloud/AGENTS.md). lefthook reads its configuration from the repository's root, so this
+# file is here; it does nothing until `pnpm install` in cloud/ installs the hooks, and nothing for a commit that
+# touches no file under cloud/.
+pre-commit:
+  jobs:
+    - name: cloud check
+      root: cloud/
+      glob: "cloud/**"
+      run: pnpm check
+pre-push:
+  jobs:
+    - name: cloud test
+      root: cloud/
+      glob: "cloud/**"
+      run: pnpm test

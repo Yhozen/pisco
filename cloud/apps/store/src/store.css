@@ -1,0 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* The store's styles: Tailwind, with the store's tokens as its theme (theme.css). Every part is styled by its classes
+   in the TypeScript beside it (src/ui/style.ts has the ones pages share); there is no other CSS. */
+@import "tailwindcss";
+@import "./theme.css";
+@source "../../../packages/local/src";

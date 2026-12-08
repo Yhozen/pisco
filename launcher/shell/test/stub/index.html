@@ -1,0 +1,14 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- A stand-in for the launcher's pages (test/smoke.mjs): says where it is and what the window gives a page -->
+<meta charset="utf-8"><title>PISCO Play (stub)</title>
+<body style="background:#0b0b0f;color:#e8e8ee;font:14px monospace"><pre id="o">...</pre>
+<script>
+(async () => {
+  const a = navigator.gpu ? await navigator.gpu.requestAdapter().catch(() => null) : null;
+  window.stub = { path: location.pathname + location.search, crossOriginIsolated, gpu: !!navigator.gpu, adapter: !!a, loadedAt: performance.timeOrigin };
+  const s = `stub ${JSON.stringify(window.stub)}`;
+  document.getElementById('o').textContent = s;
+  console.log(s);
+})();
+</script>

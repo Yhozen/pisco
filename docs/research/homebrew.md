@@ -17,6 +17,10 @@ Python 3, curl and tar for a build; innoextract or cabextract for some recipes; 
 which of them it declares, what is left, and what it costs to keep up. A formula was written over the release's
 archives and tried for real on this Linux machine. macOS was not available.
 
+Since then (v0.3.0) `pisco` reads Inno Setup and cabinet installers itself and no longer runs innoextract or
+cabextract (no `INNOEXTRACT` or `CABEXTRACT` in `crates/pisco`). A formula for v0.3.0 or later drops the two
+`depends_on`, the two variables in `bin/pisco`, and the test's two `pisco toolchain` lines. That was not run.
+
 ## Short answer
 
 - **On macOS, yes: everything but wasi-sdk is declared or already there.** `depends_on "node"`, `"innoextract"`

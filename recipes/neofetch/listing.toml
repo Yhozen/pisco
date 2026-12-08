@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "program"
+title = "neofetch"
+year = 2020
+maker = "Dylan Araps"
+blurb = "fastfetch's elder: a bash script that runs dozens of small programs to find out."
+about = """
+A shell script that prints a summary of the machine. To learn it, it starts other programs (uname, grep,
+awk) and reads what they print.
+
+Here bash and busybox run it, and each of those programs is a process of its own, started and waited for as on
+Linux.
+"""
+devices = []
+saves = "It saves nothing."

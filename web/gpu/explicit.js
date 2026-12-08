@@ -137,7 +137,7 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, tabl
 
   // ---- writes ----
   function writeBuffer(at) {
-    const w = g.u32, i = at >>> 2, r = res.get(w[i]), offset = w[i + 1], bytes = w[i + 2], mode = w[i + 3];
+    const w = g.u32, i = at / 4, r = res.get(w[i]), offset = w[i + 1], bytes = w[i + 2], mode = w[i + 3];
     if (!r || r.dim !== 0) return skip('a write to a buffer that does not exist');
     if (used.has(r)) {
       if (mode === GPU.WRITE_DISCARD) { retired.push(r.gpu); r.gpu = device.createBuffer({ size: r.gpu.size, usage: r.gpu.usage }); used.delete(r); n.renames++; }
@@ -147,7 +147,7 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, tabl
   }
   let shared = true;
   function writeTexture(at) {
-    const w = g.u32, i = at >>> 2, r = res.get(w[i]);
+    const w = g.u32, i = at / 4, r = res.get(w[i]);
     if (!r || r.dim === 0) return skip('a write to a texture that does not exist');
     if (used.has(r)) { flush(); n.orderedFlushes++; }
     const width = w[i + 5], height = w[i + 6], depth = w[i + 7], pitch = w[i + 8];
@@ -159,7 +159,7 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, tabl
 
   // a level of a texture back into guest memory: what was recorded runs first; the ring moves on once the bytes are there
   async function readTexture(at) {
-    const w = g.u32, i = at >>> 2, r = res.get(w[i]), mip = w[i + 1], layer = w[i + 2], width = w[i + 3], height = w[i + 4], dstPitch = w[i + 5], dst = w[i + 6];
+    const w = g.u32, i = at / 4, r = res.get(w[i]), mip = w[i + 1], layer = w[i + 2], width = w[i + 3], height = w[i + 4], dstPitch = w[i + 5], dst = g.addr(w[i + 6], w[i + 7]);
     if (!r || r.dim !== 2) return skip('a read of a texture that does not exist');
     flush();
     const bpp = texelBytes(r.format), row = width * bpp, pitch = Math.ceil(row / 256) * 256;
@@ -169,7 +169,7 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, tabl
     await rb.mapAsync(GPUMapMode.READ); n.readbacks++;
     const src = new Uint8Array(rb.getMappedRange()); g.refresh();
     const n8 = Math.min(row, dstPitch);
-    for (let y = 0; y < height; y++) new Uint8Array(g.buf, (dst >>> 0) + y * dstPitch, n8).set(src.subarray(y * pitch, y * pitch + n8));
+    for (let y = 0; y < height; y++) new Uint8Array(g.buf, dst + y * dstPitch, n8).set(src.subarray(y * pitch, y * pitch + n8));
     rb.unmap(); rb.destroy();
   }
 

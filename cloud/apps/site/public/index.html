@@ -1,0 +1,166 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PISCO</title>
+    <meta
+      name="description"
+      content="Programs made for other machines, rebuilt to run in a browser tab. The store opens here soon."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="/pisco.png" type="image/png" />
+    <meta property="og:title" content="PISCO" />
+    <meta
+      property="og:description"
+      content="Programs made for other machines, rebuilt to run in a browser tab. The store opens here soon."
+    />
+    <meta property="og:image" content="https://pisco.rccpr.tech/pisco.png" />
+    <style>
+      :root {
+        --paper: #f6f3ee;
+        --ink: #1b1a18;
+        --muted: #6b665e;
+        --rule: #dcd6cc;
+        --accent: #e0532f;
+        --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+        --serif: "New York", "Iowan Old Style", "Source Serif 4", Georgia, serif;
+        --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --paper: #141311;
+          --ink: #ece7df;
+          --muted: #9a948a;
+          --rule: #2c2a26;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font: 17px/1.55 var(--sans);
+        display: grid;
+        place-items: center;
+        padding: 32px 24px;
+      }
+      main {
+        width: 100%;
+        max-width: 560px;
+      }
+      .mark {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        margin-bottom: 48px;
+      }
+      .mark img {
+        width: 56px;
+        height: 56px;
+      }
+      .mark span {
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        font-size: 15px;
+      }
+      h1 {
+        font-family: var(--serif);
+        font-weight: 500;
+        font-size: clamp(44px, 9vw, 72px);
+        line-height: 1.02;
+        margin: 0 0 24px;
+        letter-spacing: -0.01em;
+      }
+      h1 .dot {
+        display: inline-block;
+        width: 0.16em;
+        height: 0.16em;
+        border-radius: 50%;
+        background: var(--accent);
+        vertical-align: 0.12em;
+        margin-left: 0.08em;
+      }
+      p {
+        margin: 0 0 16px;
+        color: var(--muted);
+      }
+      p strong {
+        color: var(--ink);
+        font-weight: 500;
+      }
+      .facts {
+        margin: 40px 0 0;
+        padding: 0;
+        list-style: none;
+        border-top: 1px solid var(--rule);
+      }
+      .facts li {
+        display: grid;
+        grid-template-columns: 140px 1fr;
+        gap: 16px;
+        padding: 14px 0;
+        border-bottom: 1px solid var(--rule);
+        font-size: 15px;
+      }
+      .facts li b {
+        font-weight: 500;
+      }
+      .facts li span {
+        color: var(--muted);
+      }
+      code {
+        font: 14px var(--mono);
+        color: var(--ink);
+        overflow-wrap: anywhere;
+      }
+      a {
+        color: var(--ink);
+        text-underline-offset: 3px;
+        text-decoration-color: var(--rule);
+      }
+      a:hover {
+        text-decoration-color: var(--ink);
+      }
+      @media (max-width: 480px) {
+        .facts li {
+          grid-template-columns: 1fr;
+          gap: 2px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="mark"><img src="/pisco.png" alt="" width="56" height="56" /><span>PISCO</span></div>
+      <h1>Soon<span class="dot" aria-hidden="true"></span></h1>
+      <p>
+        <strong>Programs made for other machines, rebuilt to run in a browser tab:</strong> a console game, a Windows
+        game of 2005, a Linux program, an Atari cartridge.
+      </p>
+      <p>The store opens here: apps that run from a link, with nothing to install.</p>
+      <ul class="facts">
+        <li>
+          <b>Today</b
+          ><span
+            >On a Mac or Linux, in a terminal:
+            <code>curl -fsSL https://github.com/Yhozen/pisco/releases/latest/download/install.sh | sh</code></span
+          >
+        </li>
+        <li>
+          <b>The project</b><span><a href="https://github.com/Yhozen/pisco">github.com/Yhozen/pisco</a></span>
+        </li>
+        <li>
+          <b>What changed</b><span><a href="https://yhozen.github.io/pisco/">The changelog</a></span>
+        </li>
+      </ul>
+    </main>
+  </body>
+</html>

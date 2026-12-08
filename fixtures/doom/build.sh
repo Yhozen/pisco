@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# fixtures/doom/build.sh: our console Doom. Fetches doomgeneric (pinned) and Freedoom into out/doom, builds
+# fixtures/doom/build.sh: our console Doom. Fetches doomgeneric and Freedoom (each pinned) into out/doom, builds
 #   out/doom/game/doom.exe   the app (x86-64 PE, llvm-mingw), with freedoom1.wad and shaders/ beside it
 #   out/doom/native/doom     the same doomgeneric for Linux, printing the same frame hashes (the reference)
 # Environment: MINGW (llvm-mingw folder), DXC (dxc command, default ~/winsdk/dxc/dxc-docker or ~/tools/dxc/dxc), OUT (default out/doom)
@@ -13,10 +13,11 @@ DXC=${DXC:-$([ -x "$HOME/winsdk/dxc/dxc-docker" ] && echo "$HOME/winsdk/dxc/dxc-
 NCC=${NCC:-$(command -v clang || echo /usr/lib64/llvm20/bin/clang)}
 DG_COMMIT=e257a09527062bfb986b6e5e0780839b6cbd5b71
 FREEDOOM=https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0.13.0.zip
+FREEDOOM_SHA256=3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59   # (parts.toml says the same)
 [ -d "$out/doomgeneric/.git" ] || git clone -q https://github.com/ozkl/doomgeneric.git "$out/doomgeneric"
 git -C "$out/doomgeneric" checkout -q "$DG_COMMIT"
 if [ ! -f "$out/freedoom1.wad" ]; then
-  [ -f "$out/freedoom.zip" ] || curl -sSL -o "$out/freedoom.zip" "$FREEDOOM"
+  [ -f "$out/freedoom.zip" ] || { curl -fsSL -o "$out/freedoom.zip.part" "$FREEDOOM"; echo "$FREEDOOM_SHA256  $out/freedoom.zip.part" | sha256sum -c --quiet; mv "$out/freedoom.zip.part" "$out/freedoom.zip"; }
   unzip -o -j -q "$out/freedoom.zip" 'freedoom-0.13.0/freedoom1.wad' -d "$out"
 fi
 # sources, with one change: the configuration (and saves) go where the platform says

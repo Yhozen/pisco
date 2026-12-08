@@ -60,10 +60,26 @@ Imports of a Windows or console app that nothing implements become stubs that lo
 - **Lifter** (`crates/lifter`): functions from the exception table (a PE's `.pdata`, an ELF's `.eh_frame`), symbols
   where there are some, call targets, code pointers in data, jump tables, and landing pads from the
   language-specific exception data (GCC/LLVM LSDA, C scope tables, MSVC's FH3 and FH4). It reports what it could
-  not lift.
+  not lift. A `switch`'s `jmp reg` becomes a C `switch` on its table's targets, the table bounded by the compare
+  before it. MSVC's tables hold offsets from the image base, sometimes behind an index table of bytes or words
+  (`movzx eax,byte [rax+r13+itab]; mov ecx,[r13+rax*4+tab]; add rcx,r13; jmp rcx`): the index table's largest entry
+  bounds the second table. MSVC also splits a function into chunks with an exception-table entry each, chained to
+  the function's: a function and its chained chunks are lifted as one function, so a jump between them, and a loop
+  across them, is a `goto`; a chunk's start is an entry of its own only if something else names it. A table is
+  read against the code of its own chunk; the chunk with the `jmp` may not hold the compare, so a table found under a
+  bound is kept by its jump's address, and a jump left without one is tried again once the rest of its function is
+  decoded, then with the code of all the chunks (a cold chunk entered by a `jmp` after the compare). A lifted
+  function's flags are a local; where a function's code may read them before it writes them (an entry jumped to
+  after a compare it reads), they come from the Cpu (`c->jf`), and every jump there from another function stores them
+  first. A `jmp reg` left
+  unresolved (a tail call through a pointer, or a switch not recognised) is a call through the runtime, which stops
+  if its target is no function; `LIFTER_LIST_JMP=1` lists each with the instructions before it. A function's body over 128 KB of C (`LIFTER_PART_BYTES`) is written as parts, each a function of its
+  own that returns the label to go on at, run in turn by the function: clang's time on one function grows faster
+  than its size (Narbacular Drop's largest took 150 s; [research/builder-in-the-page.md](research/builder-in-the-page.md)).
+  Not for a Linux program's, a DOS program's or a machine's functions, nor for one with landing pads.
 - **The virtual CPU**: CPUID reports up to SSE4.2 and POPCNT, so an app that asks picks its SSE paths. AVX, AVX2,
-  FMA and BMI are lifted all the same (`avx.rs`, `rt/avx.h`), for apps built for a CPU that has them, as PS5
-  ones are; what `avx.rs` does not handle becomes a trap.
+  FMA and BMI are lifted all the same (`avx.rs`, `rt/avx.h`; masked moves and gathers too), for apps built for a
+  CPU that has them, as PS5 ones are; what `avx.rs` does not handle becomes a trap (AVX-512, FMA4, XOP).
 - **Registers** live in a `Cpu` struct passed as `restrict`, so clang keeps them in wasm locals between calls.
 - **32-bit apps**: the same lifter in a 32-bit mode. Without an exception table, functions come from the
   entry point and call targets, then from code addresses in data and immediates; `jmp [reg*4+table]`
@@ -132,6 +148,7 @@ What each runtime runs and what comes next is in [status.md](status.md); this is
 | `fixtures/threads` (Rust, no_std) | 4 threads, `lock xadd`, critical sections, events, semaphores, TLS, ExitThread, timeouts | 9/9 | 9/9 |
 | `fixtures/cxx` (C++, llvm-mingw, libc++ + libunwind) | throw through frames with destructors, `catch (...)`, `std::exception`, rethrow, throw in catch, in a thread | 7/7 | 7/7 |
 | `fixtures/dll` (C++, llvm-mingw: an exe and the DLL it ships) | static and dynamic imports, DllMain on process and thread attach, `thread_local` in the DLL, an exception crossing from the DLL | 7/7 | – |
+| `fixtures/switch` (C and assembly, llvm-mingw, no C runtime) | MSVC's x64 switches written as it emits them: an index table of bytes or of words, the image base as the address's index, a function in two chunks, a cold chunk chained to its function, a bound through a copy far above, a compare of another path above the index table, two switches with a `lea` of the image base each, a compare on a path decoded after the jump, the sum in the base register (the C runtime's `memset`); chunks that read their function's flags; a loop across three chunks, a million turns; and every table it lifts read again from the file (`tools/check-tables.py`) | 15/15 | – |
 | `hello` again as a 32-bit program (i686), and `fixtures/x87` (C, llvm-mingw, no SSE) | the lifter's 32-bit mode and the runtime for a 32-bit guest: stdcall, the x87 with its control word (rounding, 24-bit precision), the direction flag, EFLAGS.ID, a jump table as Visual C++ writes them. Expected output: what the same programs print under Wine | 7/7; 27 of 27 lines | 7/7; 27 of 27 |
 | **Narbacular Drop** (2005; the user's own copy, built with `recipes/narbacular-drop/recipe.toml`) | a real 32-bit Windows game from its entry point into its first level: its C runtime, files, window, Direct3D 9 (fixed-function, drawn through shaders the runtime writes), D3DX, DirectInput, FMOD 3 (sound from its MP3, Ogg and WAV files), scripted sessions on a virtual clock, the keyboard and Pointer Lock mouse from the page, files it writes kept between runs | the same calls as under Wine up to `Direct3DCreate9` (81 steps, repeats folded); the session's 13 checkpoints over 6,256 frames, the same log on every run, each frame making the Direct3D calls it makes under Wine, text draws included (strict mode); its 539,750 draws reach the null GPU back end as consistent records; a second session places both portals and walks out of the cage, its sound the same on every run, its FMOD calls Wine's up to the game's first random choice of a sound; `system.opt`, written on Quit, read by the next run | the session drawn with WebGPU, a PNG at each checkpoint: the 8 still screens within one level in 255 of Wine's (with D3DX's plain code, as here), the menu and the level within what two runs of Wine differ by, the level's title and hint drawn by GDI where Wine draws them; 12 to 20 frames a second on SwiftShader (`tests/run.sh ndgfx`); the portal session's level views within 1 to 2 levels of Wine's on average, `system.opt` kept across a reload in OPFS (`tests/run.sh ndplay`); a recording with sound (`recipes/narbacular-drop/video.sh`); built from the installer as an image, the same results (`tests/run.sh images`). **Played by hand in Chrome on an M1 MacBook Pro**: 294 to 355 frames a second in lighter views, 103 to 174 in the heaviest, no WebGPU error over 4.4 M draws |
 | **XCL's console test title** (`tests/testtitle` + its game DLL, Rust std, built for `x86_64-pc-windows-gnullvm`) | XCL's own checks of a console title: TLS, panics, kernelx, XMem, the console screen, GameInput, modules, game DLL, the VFS, XGameRuntime, XUser, saves, PLS; D3D12.X (UMA memory, the console device and list methods, DMA queue, derived pipelines, depth bias, queries, textures in title memory), DirectStorage, MFPlat, XAudio2 with XMA2 and Opus | 46/50 (the 4 checks that read pixels need WebGPU) | **50/50** (`tests/gfx/xcl.sh`) |
@@ -144,7 +161,7 @@ What each runtime runs and what comes next is in [status.md](status.md); this is
 | **fastfetch 2.71.0** (built from source, static, musl) | the Linux runtime: system calls, files, a generated `/proc` | prints `recipes/fastfetch/traces/pipe.txt` in strict mode, from the wasm and from its image | its logo and colours in the page ([fastfetch.md](fastfetch.md)) |
 | **neofetch 7.1.0** on bash and busybox | fork, exec, pipes: 83 processes, each in a worker with memory of its own | prints `recipes/neofetch/traces/pipe.txt` | the same ([neofetch.md](neofetch.md)) |
 | **cowsay 3.8.4** on perl 5.44 | a large interpreter built with gcc 13 | six runs (cowsay and cowthink, several cows) print what native perl prints | the first run, the same ([cowsay.md](cowsay.md)) |
-| **`fixtures/avx`** (C, musl, built for Zen 2) | AVX, AVX2, FMA and BMI as lifted | 120 results equal what the CPU printed (`tests/run.sh avx`) | – |
+| **`fixtures/avx`** (C, musl, built for Zen 2) | AVX, AVX2, FMA and BMI as lifted | 166 results equal what the CPU printed (`tests/run.sh avx`) | – |
 | **ps5-raymarch-techdemo v1.4** (PS5 homebrew, fetched by `tools/build-ps5-raymarch.sh`) | a native PS5 executable: imports by NID, ten threads, AVX2 and FMA, VideoOut, Pad, AudioOut | its smoke test: 180 frames, 3 scenes | the same; the three scenes, read back from WebGPU, match the project's own screenshots ([ps5.md](ps5.md)) |
 
 Stockfish's `bench` is deterministic and its node count is recorded in the release commit (`Bench: 2497913`), so

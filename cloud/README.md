@@ -1,0 +1,100 @@
+# cloud/: PISCO's site on Cloudflare
+
+One Worker, `pisco-site`, at https://pisco.rccpr.tech, and one R2 bucket, `pisco-files`, declared by the Alchemy stack
+`Pisco` (`apps/infra/alchemy.run.ts`). The Worker serves the static pages (`apps/site/public/`) and the bucket's
+objects. Until the catalogue's page replaces it (C2), the page at `/` is the "Soon" page, with its logo, a copy of
+`docs/img/pisco.png`. Rules for agents: [AGENTS.md](AGENTS.md).
+
+## What it serves
+
+| Path                                                    | From                                                                                                                                      | `Cache-Control`                       |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| `/`                                                     | the store's first page (`store/index.html`), or else the catalogue's page (below), or else the Soon page                                  | `no-cache`                            |
+| `/catalogue/`                                           | the catalogue's page, as `tools/catalogue.mjs` writes it, with a link to run each published app (below); `/catalogue` is sent there (301) | `no-cache`                            |
+| `/files/sha256/<hex>`                                   | the bucket, key as the path                                                                                                               | `public, max-age=31536000, immutable` |
+| `/images/<app>/<version>/blobs/sha256/<hex>`            | the bucket                                                                                                                                | `public, max-age=31536000, immutable` |
+| `/images/…` (anything else: `index.json`, `drive.json`) | the bucket                                                                                                                                | `no-cache`                            |
+| `/play/<version>/`                                      | the bucket, `play/<version>/index.html`; `/play/<version>` is sent there (301)                                                            | `no-cache`                            |
+| `/play/…`, `/media/…`, `/catalogue/…`, `/measured/…`    | the bucket                                                                                                                                | `no-cache`                            |
+| anything else                                           | the store (below), or else the static pages (`apps/site/public/`: the Soon page, its logo), or else the store's `404.html` (status 404)   | the store's below; the assets' own    |
+
+This is the server [docs/spec/image.md](../docs/spec/image.md#an-image-over-http) asks for: content-addressed
+objects never change; the documents and the page are revalidated (`no-cache`, a 304 when they have not changed).
+
+**The store.** Its pages (`apps/store`, built by Vite) are kept in the bucket under `store/`, put by `catalogue.yml`
+each time it writes a catalogue (the job `store`: the store's code from `main`, the pages made from that catalogue,
+pages put after the files they name). An address that is not one of the bucket's roots is the store's: `/apps/doom` is
+`store/apps/doom.html`, `/assets/<name>` is `store/assets/<name>` (`immutable`: Vite's names hold a hash of the
+content), every page is `no-cache`. An address with no file is the store's `404.html` with status 404: an app added
+to the catalogue after the pages were made is drawn there, in the browser. `/store/…` is not an address. Nothing is
+ever deleted from `store/`: an old page still finds its files.
+
+**The catalogue's page.** While the bucket has no store, `/` is the catalogue's page, with `<base href="/catalogue/">` so that
+its relative links (`index.json`) still work. The Worker adds "Run it here" below an app's name for each app the
+catalogue's `index.json` says is published (`needs` `pull`) whose image of the catalogue's `pisco` version is on the
+site (`images/<app>/<pisco>/index.json`): a link to `/play/<pisco>/?app=<app>`, with `&needs=webgpu` when the
+catalogue says it draws (`needs_gpu`). While the bucket has no catalogue, `/` is the Soon page.
+
+Every response, errors included, carries `Cross-Origin-Opener-Policy: same-origin`,
+`Cross-Origin-Embedder-Policy: require-corp`, `Cross-Origin-Resource-Policy: same-origin` and
+`X-Content-Type-Options: nosniff` and `Referrer-Policy: strict-origin-when-cross-origin`: a page of this origin is cross-origin isolated, and the player can sit in an iframe
+of the same origin. Only `GET` and `HEAD` are answered (405 otherwise). A path segment must start with a letter or a
+digit and use only `A-Z a-z 0-9 . _ ~ + -`; anything else under the bucket's roots is a plain 404.
+
+**Ranges.** One range per request (`bytes=a-b`, `bytes=a-`, `bytes=-n`): 206 with `Content-Range`. A range that starts
+past the end is 416 with `Content-Range: bytes */<size>`. Several ranges, or a malformed header, are answered whole
+(200), as RFC 9110 allows. A ranged response is never compressed.
+
+**Compression.** The bucket keeps a gzip copy of an object beside it, under `gzip/<key>`, when compressing saves at
+least a tenth and the object is at least 1 KiB (always, for an object that is not content-addressed, so that a stale
+copy is never left behind). The Worker sends it, with `Content-Encoding: gzip`, when the client's own
+`Accept-Encoding` takes gzip (read from `request.cf.clientAcceptEncoding`: Cloudflare's edge rewrites the header a
+Worker sees to `br, gzip`). `Content-Length` is then the compressed size; the size of the file itself is in
+`drive.json`. Responses carry `Vary: Accept-Encoding` and their own `ETag`; a matching `If-None-Match` gets 304.
+
+**Content types** come from the file's extension; a blob of an image without one is `application/wasm` if it starts
+with wasm's magic, `application/json` if it parses as JSON, `application/octet-stream` otherwise. Files under
+`/files/` are `application/octet-stream`.
+
+## Putting files in the bucket
+
+`pnpm put <tree> [--bucket pisco-files]` puts a folder laid out as the site serves it (`images/`, `files/`, `play/`:
+what `tools/web-export.mjs` writes; `catalogue/`, `measured/`, `media/`: what `tools/catalogue.mjs` and the release's
+measurements write) through Cloudflare's API. Content-addressed objects already there are
+skipped, and one whose content's sha256 is not its name is refused. Content-addressed objects go first, the rest
+after, so an `index.json` never names a blob that is not there yet. It reads `CLOUDFLARE_API_TOKEN` (R2 write) and
+`CLOUDFLARE_ACCOUNT_ID`.
+
+`publish.yml` does it for each app it publishes, after pushing it to the registry: `tools/web-export.mjs` writes the
+image and the page to `out/site/`, and `pnpm put ../out/site` puts them. Only for a real publication (never a dry
+run), and unless `PISCO_CLOUD_DEPLOY` is `false`, and only when the secrets are there.
+
+**Locally**, `pnpm dev [<tree>] [--port 8788]` runs the same Worker in miniflare with the tree put in a local bucket,
+through the same code as `pnpm put`: `http://127.0.0.1:8788/play/<version>/?app=doom`.
+
+## Deploying
+
+`.github/workflows/cloud.yml` does it: a pull request that touches `cloud/` gets a plan (read-only); a push to `main`
+deploys `prod`, puts the smoke test's file and runs the smoke test, one deploy at a time (the concurrency group
+`site-deploy`). The deploy runs unless the repository variable `PISCO_CLOUD_DEPLOY` is `false`: unset, merging
+deploys; set it to `false` to stop. The site moved from its placeholder stack (`PiscoPlaceholder`, now destroyed) on 2026-12-04.
+The secrets are `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+
+By hand, from `cloud/`, with `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` set (the token needs Workers Scripts, Workers
+R2 Storage, Workers Routes / custom domains on `rccpr.tech`, and DNS on `rccpr.tech`):
+
+```sh
+pnpm install --frozen-lockfile
+CI=true pnpm infra:plan --stage prod     # must show only: [Files] create (pisco-files), [Site] create (pisco-site)
+pnpm infra:deploy --stage prod           # the domain pisco.rccpr.tech must be free (the placeholder destroyed first)
+pnpm smoke:seed                          # puts the smoke test's one file (324 KB) in pisco-files
+pnpm smoke                               # checks https://pisco.rccpr.tech (PISCO_SITE=<url> for another)
+```
+
+State lives in the Worker `alchemy-state-store-pisco`, never the account's shared store.
+
+## Developing
+
+`pnpm check` (types with `tsc` 7, then `vp lint` and `vp fmt --check`: Vite+ 1.9.0, its config in `vite.config.ts`), `pnpm test` (`vp test`) (the Worker in miniflare, the uploader, the rules), `pnpm test:rules`
+(anti-slop's own rule tests). The git hooks (`lefthook.yml` at the repository's root) run `pnpm check` before a commit
+and `pnpm test` before a push, only when a file under `cloud/` changed; `.github/workflows/cloud.yml` runs the same.

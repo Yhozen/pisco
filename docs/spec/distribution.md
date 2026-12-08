@@ -122,7 +122,10 @@ The official source's apps whose inputs are all `built_by` are published by this
 `<images>/<app>:<version>` and `<images>/<app>:latest`, where `<version>` is the version of the `pisco` that built it.
 An image is tagged with the builder's version, not the app's, because the host interface is still `pisco.host/0`
 ([host.md](host.md)): an image and the host that runs it change together. The same file lists the official recipes
-whose inputs are all `built_by` and that are not published, each with why (`[unpublished]`). Nothing made from an
+whose inputs are all `built_by` and that are not published, each with why (`[unpublished]`). Each published app's
+parts, their licences and the exact sources they are built from are in `parts.toml` ([catalogue.md](catalogue.md#parts)),
+on the image as annotations ([image.md](image.md#annotations)) and in its catalogue entry; an app that `parts.toml`
+does not have in full is not published. Nothing made from an
 input that is not `built_by` is published there, whoever made it.
 
 A pulled module is code someone else compiled: a host runs it as it runs any app, in its sandbox, for the host

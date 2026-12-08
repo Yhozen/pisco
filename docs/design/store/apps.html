@@ -1,0 +1,86 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Apps · PISCO</title>
+<link rel="stylesheet" href="store.css">
+<style>
+  .cat-head { padding: var(--s-6) 0 var(--s-5); display: grid; gap: var(--s-3); }
+  .filters { display: grid; gap: var(--s-4); padding: var(--s-4) 0 var(--s-5); border-top: 1px solid var(--rule); position: sticky; top: 3.5rem; z-index: 5; background: var(--paper); }
+  .filters__row { display: flex; flex-wrap: wrap; gap: var(--s-3) var(--s-4); align-items: center; }
+  .legend { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-5); font-size: var(--text-xs); color: var(--muted); }
+  .legend span { display: inline-flex; gap: .45em; align-items: center; }
+  .group-title { display: flex; align-items: baseline; gap: var(--s-3); margin: var(--s-6) 0 var(--s-4); }
+  .group-title:first-child { margin-top: 0; }
+  .empty { padding: var(--s-7) 0; text-align: center; color: var(--muted); }
+  details.tests summary { cursor: pointer; list-style: none; display: flex; gap: var(--s-3); align-items: baseline; margin: var(--s-6) 0 var(--s-4); }
+  details.tests summary::-webkit-details-marker { display: none; }
+  details.tests summary::before { content: "›"; display: inline-block; transition: rotate var(--t-fast) var(--ease-out); color: var(--muted); }
+  details.tests[open] summary::before { rotate: 90deg; }
+  .app-card[data-draft] .app-card__title::after { content: none; }
+  .draft-note { font: 400 var(--text-xs)/1.3 var(--font-mono); color: var(--muted); }
+  @media (max-width: 52rem) { .filters { position: static; } .filters .chips, .filters .toggle-group { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; max-width: 100%; } .filters .toggle-group button, .filters .chip { flex: none; } }
+</style>
+</head>
+<body>
+<main class="page">
+  <header class="cat-head">
+    <h1 class="t-title">Apps</h1>
+    <p class="t-lede" style="font-size:var(--text-md)">Everything PISCO knows how to run, and what each one needs from you.</p>
+    <div class="legend" aria-label="What the marks mean">
+      <span><span class="kind" data-kind="here">Runs here</span> plays in this tab</span>
+      <span><span class="kind" data-kind="free">Free download</span> from its maker, built on your computer</span>
+      <span><span class="kind" data-kind="yours">Your copy</span> you give PISCO the file</span>
+    </div>
+  </header>
+  <section class="filters" aria-label="Find an app">
+    <div class="filters__row">
+      <label class="search"><span class="visually-hidden">Search apps</span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search" type="search" placeholder="Search by name, maker, year" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="results"><kbd aria-hidden="true">/</kbd></label>
+      <div class="toggle-group" role="group" aria-label="What it needs" id="kind"></div>
+      <div class="toggle-group" role="group" aria-label="Games or programs" id="type"></div>
+    </div>
+    <div class="filters__row"><span class="t-label">Made for</span><div class="chips" role="group" aria-label="Made for" id="systems"></div></div>
+  </section>
+  <div id="results" aria-live="polite"></div>
+</main>
+<script type="module">
+  import { wire, appCard, APPS, SYSTEMS, KINDS, $, $$, q } from './store.js';
+  wire('apps.html');
+  const f = { q: q.get('q') || '', kind: q.get('kind') || 'all', type: q.get('type') || 'all', systems: new Set((q.get('system') || '').split(',').filter(Boolean)) };
+  const visible = APPS.filter((a) => a.type !== 'test');
+  const count = (pred) => visible.filter(pred).length;
+  const toggles = (el, items, key) => {
+    el.innerHTML = items.map(([v, label, n]) => `<button type="button" data-value="${v}"${f[key] === v ? ' data-pressed aria-pressed="true"' : ' aria-pressed="false"'}>${label}<span class="count">${n}</span></button>`).join('');
+    el.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; f[key] = b.dataset.value; toggles(el, items, key); draw(); };
+  };
+  toggles($('#kind'), [['all', 'All', visible.length], ...['here', 'free', 'yours'].map((k) => [k, KINDS[k].label, count((a) => a.kind === k)])], 'kind');
+  toggles($('#type'), [['all', 'Everything', visible.length], ['game', 'Games', count((a) => a.type === 'game')], ['program', 'Programs', count((a) => a.type === 'program')]], 'type');
+  $('#systems').innerHTML = Object.entries(SYSTEMS).map(([k, s]) => `<button type="button" class="chip system" data-system="${k}"${f.systems.has(k) ? ' data-pressed aria-pressed="true"' : ' aria-pressed="false"'}>${s.label}</button>`).join('');
+  $('#systems').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; const k = b.dataset.system; f.systems.has(k) ? f.systems.delete(k) : f.systems.add(k); b.toggleAttribute('data-pressed'); b.setAttribute('aria-pressed', f.systems.has(k)); draw(); };
+  const search = $('#search'); search.value = f.q;
+  search.addEventListener('input', () => { f.q = search.value; draw(); });
+  addEventListener('keydown', (e) => { if (e.key === '/' && document.activeElement !== search) { e.preventDefault(); search.focus(); } });
+  if (location.hash === '#search') search.focus();
+  const order = { here: 0, free: 1, yours: 2, later: 3 }, rank = { plays: 0, starts: 1, builds: 2 };
+  function draw() {
+    const words = f.q.toLowerCase().split(/\s+/).filter(Boolean);
+    const match = (a) => (f.kind === 'all' || a.kind === f.kind) && (f.type === 'all' || a.type === f.type) && (!f.systems.size || f.systems.has(a.system))
+      && words.every((w) => [a.title, a.subtitle, a.maker, a.year, SYSTEMS[a.system].label, a.blurb].join(' ').toLowerCase().includes(w));
+    const list = visible.filter(match).sort((a, b) => order[a.kind] - order[b.kind] || rank[a.level] - rank[b.level] || (a.type === 'game' ? -1 : 1));
+    const groups = ['here', 'free', 'yours', 'later'].map((k) => [k, list.filter((a) => a.kind === k)]).filter(([, l]) => l.length);
+    const tests = APPS.filter((a) => a.type === 'test' && (!f.systems.size || f.systems.has(a.system)) && (f.kind === 'all' || f.kind === 'here'));
+    $('#results').innerHTML = (groups.length ? groups.map(([k, l]) => `<h2 class="group-title"><span class="t-heading">${KINDS[k].long}</span><span class="t-small muted">${KINDS[k].what}</span></h2>
+      <div class="app-grid">${l.map((a) => a.draft ? appCard(a).replace('<article', '<article data-draft').replace('</article>', '<p class="draft-note">Runs, but is not in the catalogue yet: no recipe for everyone.</p></article>') : appCard(a)).join('')}</div>`).join('')
+      : `<p class="empty">No app matches. <button class="button button--quiet" type="button" id="clear">Show every app</button></p>`)
+      + (tests.length && !f.q ? `<details class="tests"><summary><span class="t-heading">Test programs</span><span class="t-small muted">${tests.length} small programs that show a system works: one per kind of machine</span></summary><div class="app-grid">${tests.map((a) => appCard(a)).join('')}</div></details>` : '');
+    $('#clear')?.addEventListener('click', () => { f.q = ''; f.kind = 'all'; f.type = 'all'; f.systems.clear(); location.search = ''; });
+    search.setAttribute('aria-expanded', list.length > 0);
+  }
+  draw();
+</script>
+</body>
+</html>

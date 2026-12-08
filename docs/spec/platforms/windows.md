@@ -9,7 +9,7 @@ GDK's console build, whose kernel is a Windows one).
 | Key | Type | Required | Means |
 |---|---|---|---|
 | `exe` | string | yes | the program the app starts with: `C:\...\x.exe` |
-| `display` | string | no | the screen's size, `<width>x<height>` (a full-screen app's mode, a window's client area) |
+| `display` | string | no | the screen: its size, `<width>x<height>` (a full-screen app's mode, a window's client area), and its refresh, `@<hz>` (60 when not said; what `[quirks] vsync = "forced"` waits for) |
 | `args` | list of strings | no | its command line after the program's name |
 
 ## The drive
@@ -26,4 +26,6 @@ GDK's console build, whose kernel is a Windows one).
 ## Text
 
 `[files]` are written with CR LF line ends. The registry's values are the base's, then the recipe's (which win),
-matched without regard to case.
+matched without regard to case. A key exists when a value is in it or below it, and its subkeys are the keys of
+the values below it, listed by name; every other key is missing. `base/windows-x86` and `base/windows-x64` read the
+same registry.

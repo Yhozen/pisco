@@ -1,0 +1,281 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# parts.toml: what the official images hold that others wrote, and our own parts beside it, each part once: its
+# licence (an SPDX expression) and where its exact source is (docs/spec/catalogue.md#parts). The images give these
+# programs out as binaries, so each is named here with the archive (and its sha256) or the commit its build pins.
+#   [parts.<id>]   title, version, licence, home (its project's page), what (its place in an app, one line);
+#                  the exact source: url and sha256 (an archive), or git and commit; or ours = true (this
+#                  repository's own files, under path, at the release's tag); or unpinned = "why" (a part no build
+#                  script pins, said plainly)
+#                  pinned_in: the file that pins it (a build script, or packaging/toolchain.lock with toolchain = its
+#                  table there). tests/catalogue.mjs checks that file says the same url and sha256 (or commit), and
+#                  that every URL a published app's build scripts fetch is a part's here
+#   [apps.<app>]   parts: every part of the app's image; scripts: the scripts that make its inputs (its recipe's
+#                  built_by, and the scripts they run); not_in_image: parts those scripts fetch that its image does not
+#                  hold (tools/build-cowsay.sh runs tools/build-neofetch.sh for its busybox, which fetches bash too)
+# Read by tools/catalogue.mjs (each entry's parts and licences), tools/publish.sh (it refuses an app that is not here,
+# and writes the parts on the image as OCI annotations: tools/annotate-image.mjs) and tests/catalogue.mjs.
+schema = 1
+
+# ---- others' programs and data, built from their sources
+
+[parts.busybox]
+title = "BusyBox"
+version = "1.36.1"
+licence = "GPL-2.0-only"
+home = "https://busybox.net"
+what = "the small Unix programs (uname, awk, grep, env, ...)"
+url = "https://busybox.net/downloads/busybox-1.36.1.tar.bz2"
+sha256 = "b8cc24c9574d809e7279c3be349795c5d5ceb6fdf19ca709f80cde50e47de314"
+pinned_in = "tools/build-busybox.sh"
+
+[parts.bash]
+title = "GNU Bash"
+version = "5.2.37"
+licence = "GPL-3.0-or-later"
+home = "https://www.gnu.org/software/bash/"
+what = "the shell"
+url = "https://ftp.gnu.org/gnu/bash/bash-5.2.37.tar.gz"
+sha256 = "9599b22ecd1d5787ad7d3b7bf0c59f312b3396d1e281175dd1f8a4014da621ff"
+pinned_in = "tools/build-bash.sh"
+
+[parts.neofetch]
+title = "neofetch"
+version = "7.1.0"
+licence = "MIT"
+home = "https://github.com/dylanaraps/neofetch"
+what = "the program: a bash script"
+url = "https://github.com/dylanaraps/neofetch/archive/refs/tags/7.1.0.tar.gz"
+sha256 = "58a95e6b714e41efc804eca389a223309169b2def35e57fa934482a6b47c27e7"
+pinned_in = "tools/build-neofetch.sh"
+
+[parts.fastfetch]
+title = "fastfetch"
+version = "2.71.0"
+licence = "MIT"
+home = "https://github.com/fastfetch-cli/fastfetch"
+what = "the program"
+url = "https://github.com/fastfetch-cli/fastfetch/archive/refs/tags/2.71.0.tar.gz"
+sha256 = "e71d93de41e8e4b2554c36d2ae51758112a21ecf3a8c98605a2c689251e62987"
+pinned_in = "tools/build-fastfetch.sh"
+
+[parts.perl]
+title = "Perl"
+version = "5.44.0"
+licence = "GPL-1.0-or-later OR Artistic-1.0-Perl"
+home = "https://www.perl.org"
+what = "the language cowsay is written in, and its library"
+url = "https://www.cpan.org/src/5.0/perl-5.44.0.tar.gz"
+sha256 = "3b855066b92491cb40e86affb1ca57d1a388aa43e51b91c7806a32c2f65f96c3"
+pinned_in = "tools/build-cowsay.sh"
+
+[parts.cowsay]
+title = "cowsay"
+version = "3.8.4"
+licence = "GPL-3.0-only"   # its LICENSE.txt is the GPL's version 3, and its README says "the GPLv3", not "or later"
+home = "https://github.com/cowsay-org/cowsay"
+what = "the program, a Perl script, and its cows"
+url = "https://github.com/cowsay-org/cowsay/archive/refs/tags/v3.8.4.tar.gz"
+sha256 = "c15bc10712835d3a9bcda780dc9453362567bf48d1185905dc7ef2334d79aadd"
+pinned_in = "tools/build-cowsay.sh"
+
+[parts.doomgeneric]
+title = "doomgeneric (Chocolate Doom, id Software's Doom)"
+version = "e257a09"
+licence = "GPL-2.0-only"   # Chocolate Doom's files say version 2 or later; doomgeneric's own say nothing, and its LICENSE is version 2
+home = "https://github.com/ozkl/doomgeneric"
+what = "the game's engine"
+git = "https://github.com/ozkl/doomgeneric.git"
+commit = "e257a09527062bfb986b6e5e0780839b6cbd5b71"
+pinned_in = "fixtures/doom/build.sh"
+
+[parts.freedoom]
+title = "Freedoom: Phase 1"
+version = "0.13.0"
+licence = "BSD-3-Clause"
+home = "https://freedoom.github.io"
+what = "the levels, pictures and sounds (freedoom1.wad)"
+url = "https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0.13.0.zip"
+sha256 = "3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59"
+pinned_in = "fixtures/doom/build.sh"
+
+[parts.linux]
+title = "Linux"
+version = "6.18.65"
+licence = "GPL-2.0-only WITH Linux-syscall-note"
+home = "https://kernel.org"
+what = "the kernel, built with recipes/linux/kernel.config"
+url = "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.65.tar.xz"
+sha256 = "c92606f956f09dc50b5a0e2af9e86763fce27ada1647de97f8d1ac8cfc95801d"
+pinned_in = "tools/build-linux.sh"
+
+[parts.alpine-minirootfs]
+title = "Alpine Linux's minirootfs: its busybox 1.37.0 and musl's loader"
+version = "3.24.4"
+licence = "GPL-2.0-only AND MIT"
+home = "https://alpinelinux.org"
+what = "a distribution's program and its loader, in the initramfs (two files of it, as Alpine built them)"
+url = "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/alpine-minirootfs-3.24.4-x86_64.tar.gz"
+sha256 = "cdaa38cb8de3537967ee5b6c9b6cd00cc962da2b018e6eea48696bb274923012"
+pinned_in = "tools/build-linux.sh"
+
+# ---- what the programs are linked with
+
+[parts.musl]
+title = "musl"
+version = "1.2.5"
+licence = "MIT"
+home = "https://musl.libc.org"
+what = "the C library the Linux programs are linked with"
+url = "https://musl.libc.org/releases/musl-1.2.5.tar.gz"
+sha256 = "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4"
+pinned_in = "packaging/toolchain.lock"
+toolchain = "musl"
+
+[parts.llvm-mingw]
+title = "llvm-mingw's runtime: mingw-w64's start-up code and libmingwex, compiler-rt's builtins"
+version = "20261117"
+licence = "ZPL-2.1 AND Apache-2.0 WITH LLVM-exception"   # mingw-w64's runtime: ZPL-2.1, and parts in the public domain
+home = "https://github.com/mstorsjo/llvm-mingw"
+what = "what the Windows compiler links into the game's program"
+git = "https://github.com/mstorsjo/llvm-mingw.git"
+tag = "20261117"
+pinned_in = "packaging/toolchain.lock"   # (the build pins llvm-mingw's binary release by sha256; its source is the tag)
+toolchain = "llvm-mingw"
+
+[parts.rust-core]
+title = "Rust's core library"
+version = "stable"
+licence = "MIT OR Apache-2.0"
+home = "https://www.rust-lang.org"
+what = "core and compiler_builtins, compiled into the test program (no_std: no Rust standard library)"
+git = "https://github.com/rust-lang/rust.git"
+unpinned = "the Rust toolchain is rustup's stable one on the machine that builds it (tools/setup-toolchain.sh rust): no build pins its version"
+
+[parts.wasi-sdk]
+title = "wasi-sdk's libraries: wasi-libc and compiler-rt"
+version = "34.0"
+licence = "Apache-2.0 WITH LLVM-exception AND MIT"
+home = "https://github.com/WebAssembly/wasi-sdk"
+what = "linked into every app's compiled module"
+git = "https://github.com/WebAssembly/wasi-sdk.git"
+tag = "wasi-sdk-34"
+pinned_in = "packaging/toolchain.lock"
+toolchain = "wasi-sdk"
+
+# ---- ours: this repository's files, at the release's tag (packaging/registry.toml's source)
+
+[parts.pisco-windows-x86]
+title = "PISCO's Windows x86 runtime (base/windows-x86:1)"
+licence = "GPL-2.0-or-later AND LGPL-2.1-or-later AND (MIT OR Unlicense) AND CC0-1.0 AND OFL-1.1"   # LICENSING.md: Wine's layouts, stb, minimp3, Liberation Sans
+home = "https://github.com/Yhozen/pisco"
+what = "the Windows it imitates: compiled into the app's module, and the files of its base layer"
+ours = true
+path = "rt/windows-x86"
+
+[parts.pisco-windows-x64]
+title = "PISCO's Windows x64 runtime (base/windows-x64:1)"
+licence = "GPL-2.0-or-later AND MIT AND (MIT OR Unlicense)"   # DirectX-Headers' layout, stb_image
+home = "https://github.com/Yhozen/pisco"
+what = "the Windows it imitates, compiled into the app's module"
+ours = true
+path = "rt/windows-x64"
+
+[parts.pisco-xbox-series]
+title = "PISCO's Xbox Series runtime (base/xbox-series:1)"
+licence = "GPL-2.0-or-later AND MIT"   # DirectX-Headers' layout
+home = "https://github.com/Yhozen/pisco"
+what = "the console it imitates, compiled into the app's module"
+ours = true
+path = "rt/xbox-series"
+
+[parts.pisco-linux-x64]
+title = "PISCO's Linux x64 runtime (base/linux-x64:1)"
+licence = "GPL-2.0-or-later"
+home = "https://github.com/Yhozen/pisco"
+what = "the Linux it imitates, compiled into each program's module"
+ours = true
+path = "rt/linux-x64"
+
+[parts.pisco-microvm-x64]
+title = "PISCO's small x86-64 machine (base/microvm-x64:1)"
+licence = "GPL-2.0-or-later"
+home = "https://github.com/Yhozen/pisco"
+what = "the machine Linux runs on, compiled into the kernel's module"
+ours = true
+path = "rt/microvm-x64"
+
+[parts.hello]
+title = "hello, PISCO's test program"
+licence = "GPL-2.0-or-later"
+home = "https://github.com/Yhozen/pisco"
+what = "the program: seven checks, written in Rust"
+ours = true
+path = "fixtures/hello"
+
+[parts.linux-hello]
+title = "hello for Linux, PISCO's test program"
+licence = "GPL-2.0-or-later"
+home = "https://github.com/Yhozen/pisco"
+what = "the program, in C"
+ours = true
+path = "fixtures/linux-hello"
+
+[parts.doom-xbox]
+title = "Doom's Xbox Series platform layer"
+licence = "GPL-2.0-or-later"
+home = "https://github.com/Yhozen/pisco"
+what = "doomgeneric's screen, sound, input and saves on the console's APIs, and its shader"
+ours = true
+path = "fixtures/doom"
+
+[parts.linux-test-programs]
+title = "PISCO's test programs for Linux: processes, and libraries"
+licence = "GPL-2.0-or-later"
+home = "https://github.com/Yhozen/pisco"
+what = "programs of the initramfs that check fork, exec, pipes and libraries"
+ours = true
+path = "fixtures/linux-proc"   # and fixtures/linux-dyn
+
+[parts.linux-init]
+title = "the Linux app's /init and kernel configuration"
+licence = "GPL-2.0-or-later"
+home = "https://github.com/Yhozen/pisco"
+what = "what the kernel runs first, and how it is configured"
+ours = true
+path = "recipes/linux"
+
+# ---- the published apps (tools/publish.sh --list), and linux, whose image of pisco 0.2.0 stays at ghcr.io
+
+[apps.hello32]
+parts = ["hello", "rust-core", "pisco-windows-x86", "wasi-sdk"]
+scripts = []   # (cargo, in tools/publish.sh: nothing fetched)
+
+[apps.hello64]
+parts = ["hello", "rust-core", "pisco-windows-x64", "wasi-sdk"]
+scripts = []
+
+[apps.linux-hello]
+parts = ["linux-hello", "musl", "pisco-linux-x64", "wasi-sdk"]
+scripts = ["fixtures/linux-hello/build.sh"]
+
+[apps.fastfetch]
+parts = ["fastfetch", "musl", "pisco-linux-x64", "wasi-sdk"]
+scripts = ["tools/build-fastfetch.sh"]
+
+[apps.neofetch]
+parts = ["neofetch", "bash", "busybox", "musl", "pisco-linux-x64", "wasi-sdk"]
+scripts = ["tools/build-neofetch.sh"]
+
+[apps.cowsay]
+parts = ["cowsay", "perl", "busybox", "musl", "pisco-linux-x64", "wasi-sdk"]
+scripts = ["tools/build-cowsay.sh"]
+not_in_image = ["neofetch", "bash"]   # (tools/build-neofetch.sh, run for busybox)
+
+[apps.doom]
+parts = ["doomgeneric", "freedoom", "doom-xbox", "llvm-mingw", "pisco-xbox-series", "wasi-sdk"]
+scripts = ["fixtures/doom/build.sh"]
+
+[apps.linux]
+parts = ["linux", "busybox", "bash", "fastfetch", "perl", "cowsay", "alpine-minirootfs", "musl", "linux-hello", "linux-test-programs", "linux-init", "pisco-microvm-x64", "wasi-sdk"]
+scripts = ["tools/build-linux.sh"]
+not_in_image = ["neofetch"]   # (tools/build-cowsay.sh runs tools/build-neofetch.sh)

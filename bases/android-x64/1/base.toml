@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# base/android-x64:1, what an Android app is built FROM (docs/android.md): the machine of base/microvm-x64 (one x86-64
+# CPU, its MMU, a local APIC, a 16550, virtio's disk and network) for a Linux kernel and one Android process on it
+# (ART, bionic and the framework's libraries from Android's x86-64 system image, each lifted when it first runs), and
+# the Android runtime's host (rt/android-x64/: the process's screen, input and log through one port), with the GPU
+# ring the page shows its frames from.
+name = "base/android-x64"
+version = 1
+platform = "android-x64"
+stability = "experimental"
+architecture = "amd64"   # as OCI names it: x86-64
+os = "microvm"
+
+[cpu]
+# Android's x86-64 ABI: SSE4.2 and POPCNT; what CPUID reports is the machine's (rt/microvm-x64/apic.c)
+features = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "sse3", "ssse3", "sse4.1", "sse4.2", "popcnt", "cx16", "pclmul"]
+
+[impl]
+sources = ["rt/builtins.c", "rt/core.c", "rt/clock.c", "rt/gpu_ring.c", "rt/microvm-x64/*.c", "rt/android-x64/*.c"]
+opt = "-O2"

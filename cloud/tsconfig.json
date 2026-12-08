@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "plugins": [{ "name": "@effect/language-service" }]
+  },
+  "include": [
+    "apps/infra/**/*.ts",
+    "apps/site/scripts/**/*.ts",
+    "apps/site/test/**/*.ts",
+    "vitest.config.ts",
+    "vitest.smoke.config.ts"
+  ],
+  "exclude": ["**/node_modules/**"]
+}

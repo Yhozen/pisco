@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "test"
+title = "Alpine Linux"
+subtitle = "a container's programs"
+maker = "the Alpine Linux project; PISCO"
+blurb = "Alpine's own programs, as its container has them, on the lifted Linux."
+about = """
+A research build: Alpine's container, as a root for the lifted Linux, running a set of workloads to
+compare with other ways of running x86 programs in a browser.
+"""
+devices = []
+saves = "Nothing is kept."

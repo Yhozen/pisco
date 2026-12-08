@@ -2,8 +2,14 @@
 # The official images (docs/spec/distribution.md#registries): when a release of pisco is published, every official
 # recipe whose inputs are all built_by (tools/publish.sh --list; packaging/registry.toml says which are left out, and
 # why) is built and pushed to <images>/<app>:<pisco's version> and :latest, then pulled back. One job per app.
+# Each image is run once before it is pushed, and is not pushed if it does not print what it should; it is measured
+# for the catalogue, with its poster and recording (out/site/: docs/spec/catalogue.md#what-a-release-measures), kept
+# as the artifact site-<app> and, for a release, attached to it as site-<app>.tar.gz (catalogue.yml reads them).
+# Then each is put on the site (https://pisco.rccpr.tech, cloud/README.md) as plain files, with the page that runs it:
+# only for a real publication, unless PISCO_CLOUD_DEPLOY is 'false', and when its secrets are there.
 # By hand (workflow_dispatch, dry_run by default) and on a pull request that touches it, a dry run: the same builds,
-# pushed to the test registry (tests/registry.mjs) inside the job, never to ghcr.io.
+# pushed to the test registry (tests/registry.mjs) inside the job, never to ghcr.io. By hand, `apps` names the apps
+# to do (one image published again: gh workflow run publish.yml -f dry_run=false -f apps=hello32).
 name: publish
 on:
   release:
@@ -11,13 +17,15 @@ on:
   workflow_dispatch:
     inputs:
       dry_run: { description: "push to a test registry in the job, not to ghcr.io", type: boolean, default: true }
+      apps: { description: "only these apps (names with spaces between; empty: every app of tools/publish.sh --list)", type: string, default: "" }
   pull_request:
-    paths: ['packaging/registry.toml', 'packaging/toolchain.lock', 'tools/publish.sh', '.github/workflows/publish.yml', 'crates/pisco/src/registry.rs']
+    paths: ['packaging/registry.toml', 'packaging/toolchain.lock', 'parts.toml', 'tools/parts.mjs', 'tools/measure.mjs', 'tools/publish.sh', 'tools/stdcall-sizes.sh', 'tools/gen-imports.sh', '.github/workflows/publish.yml', 'crates/pisco/src/registry.rs']
 permissions:
   contents: read
 concurrency: { group: "publish-${{ github.ref }}", cancel-in-progress: true }
 jobs:
   list:
+    if: ${{ !(github.event_name == 'release' && (github.event.release.prerelease || contains(github.event.release.tag_name, '-'))) }}
     runs-on: ubuntu-24.04
     outputs:
       apps: ${{ steps.list.outputs.apps }}
@@ -26,7 +34,14 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - id: list
-        run: echo "apps=$(tools/publish.sh --list | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+        env: { ONLY: "${{ inputs.apps }}" }
+        run: |
+          all=$(tools/publish.sh --list)
+          if [ -n "$ONLY" ]; then
+            for a in $ONLY; do grep -qx -- "$a" <<< "$all" || { echo "$a is not one of the apps published: $(echo $all)"; exit 1; }; done
+            all=$(printf '%s\n' $ONLY)
+          fi
+          echo "apps=$(jq -R . <<< "$all" | jq -sc .)" >> "$GITHUB_OUTPUT"
   app:
     needs: list
     strategy:
@@ -34,12 +49,18 @@ jobs:
       matrix:
         app: ${{ fromJson(needs.list.outputs.apps) }}
     runs-on: ubuntu-24.04
+    # a prerelease (the experimental Bun host's, v<version>-bun.<n>) publishes nothing: its kits run v<version>'s images.
+    # Known by its tag too (a '-' in it): when v0.2.0-bun.1 was published, the event did not say prerelease, and only
+    # the tag check below stopped these jobs
+    if: ${{ !(github.event_name == 'release' && (github.event.release.prerelease || contains(github.event.release.tag_name, '-'))) }}
     timeout-minutes: 120
     permissions:
-      contents: read
+      contents: write   # site-<app>.tar.gz attached to the release
       packages: write
     env:
       DRY_RUN: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+      # the site (https://pisco.rccpr.tech, cloud/README.md) takes a copy once it is deployed and the secrets are there
+      SITE: ${{ vars.PISCO_CLOUD_DEPLOY != 'false' && secrets.CLOUDFLARE_API_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -54,7 +75,7 @@ jobs:
         with: { path: ~/tools, key: "publish-${{ matrix.app }}-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock', 'tools/publish.sh') }}" }
       - name: what making its inputs needs
         run: |
-          sudo apt-get update -q > /dev/null; sudo apt-get install -y -q lld flex bison bc libelf-dev > /dev/null   # lld-link (the Windows fixtures), the kernel's build
+          sudo apt-get update -q > /dev/null; sudo apt-get install -y -q lld flex bison bc libelf-dev ffmpeg > /dev/null   # lld-link (the Windows fixtures), the kernel's build; ffmpeg (Doom's poster and recording)
           tools/setup-toolchain.sh wasi $(tools/publish.sh --setup ${{ matrix.app }})
       - name: the test registry (a dry run)
         if: env.DRY_RUN == 'true'
@@ -68,6 +89,20 @@ jobs:
         if: env.DRY_RUN != 'true'
         run: tools/publish.sh ${{ matrix.app }}
         env: { PISCO_REGISTRY_USER: "${{ github.actor }}", PISCO_REGISTRY_TOKEN: "${{ github.token }}" }
+      - name: what was measured, and the media (out/site/)
+        run: tar -czf "out/site-${{ matrix.app }}.tar.gz" -C out site
+      - uses: actions/upload-artifact@v4
+        with: { name: "site-${{ matrix.app }}", path: "out/site-${{ matrix.app }}.tar.gz", if-no-files-found: error }
+      - name: attached to the release
+        if: github.event_name == 'release'
+        run: gh release upload "$GITHUB_REF_NAME" "out/site-${{ matrix.app }}.tar.gz" --clobber
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - name: put on https://pisco.rccpr.tech, as plain files with the page that runs it (docs/spec/image.md#an-image-over-http)
+        if: env.DRY_RUN != 'true' && env.SITE == 'true'
+        env: { CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_API_TOKEN }}", CLOUDFLARE_ACCOUNT_ID: "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}", LEFTHOOK: "0" }
+        run: |
+          node tools/web-export.mjs out/site "out/publish/${{ matrix.app }}"
+          corepack enable && cd cloud && pnpm install --frozen-lockfile && pnpm put ../out/site
       - name: logs
         if: failure()
         uses: actions/upload-artifact@v4

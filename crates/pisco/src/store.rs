@@ -114,7 +114,7 @@ pub fn remove(name: &str) -> R<()> {
     gc()
 }
 /// Removes the blobs no installed app names
-fn gc() -> R<()> {
+pub fn gc() -> R<()> {
     let keep: BTreeSet<String> = installed()?.iter().flat_map(|a| blobs_of(&a.image)).collect();
     let blobs = home().join("blobs/sha256");
     let Ok(rd) = std::fs::read_dir(&blobs) else { return Ok(()) };

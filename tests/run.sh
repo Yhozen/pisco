@@ -1,16 +1,65 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/run.sh [step...]: the one entry point. Builds the test apps from their sources, then runs the checks.
-#   build    pisco's unit tests; hello, threads, bench (cargo) and cxx, dll (llvm-mingw), where tests/regress.sh looks for them;
-#            the 32-bit apps: hello again for i686, and fixtures/x87
+#   build    pisco's unit tests; hello, threads, bench (cargo) and cxx, dll, switch (llvm-mingw), where tests/regress.sh looks for them;
+#            the 32-bit apps: hello again for i686, and fixtures/x87; fixtures/crt64 (64-bit, its C from msvcrt.dll alone)
 #   layout   tests/layout.sh: the runtime's files are listed only by the bases, and every one is in some base
 #   spec     tests/spec.sh: the specification (docs/spec/) lists what pisco knows, and pisco refuses what it does not
 #   store    tests/store.sh: hello32 installed by name into a store of its own, run from another folder, a base's
 #            layer shared by two apps, and removed without what the other uses
+#   relay    tests/relay.mjs: the relay a page's machine makes its network through, in tools/serve.mjs and `pisco serve`
+#            (a WebSocket to a TCP echo server and back, another origin refused, names looked up)
 #   node     tests/regress.sh: every app in Node (XCL's app and Stockfish too when their files are there)
 #   bench    the benchmark app's checksums against the same work built natively
+#   loops    fixtures/loops, as a 64-bit and a 32-bit program: what the speed work must keep right (docs/speed.md).
+#            A carry and a direction flag kept across a loop that enters its function again, with and without a
+#            call inside the loop, loops in a loop with a call, a loop through a switch, qsort with the program's
+#            comparison, calls through pointers, comparisons of each width, the high half of a product, SSE's
+#            multiply-adds and register copies: each line must be what the same source prints built for this
+#            machine (fixtures/loops/expected.txt), the lifted C must hold a loop that keeps its flags, and the
+#            lifter must say a loop with a call inside counts its rounds
+#   insn     tools/proofs/x86/native.sh: 2,909 instruction forms (tools/proofs/x86/gen.py: 1,506 integer ones,
+#            1,403 of SSE to SSE4.2, AVX, AVX2 and FMA: moves, bitwise, float arithmetic, compares, conversions, also
+#            under other MXCSR modes, integer arithmetic, shifts, packs, shuffles, permutes, dot products, string
+#            compares, crc32, fused multiply-adds; VEX.128 and VEX.256) assembled, lifted, and run on this machine's CPU from 2,000 states each
+#            (registers, YMM0-15, MXCSR), against the lifted C with the real rt/cpu.h and against x86spec.h and
+#            x86sse.h, written from Intel's manual: both must leave what the CPU leaves (bits the manual leaves
+#            undefined and MXCSR's exception flags aside) and stop where it faults. Then, when wasi-sdk and node are
+#            there, the same lifted C built as an app's is (wasm32, -O2) and run in Node from the same states,
+#            against the same CPU (else one line says it is not run). Both must agree but for the forms in
+#            tools/proofs/x86/known.txt (134 vector forms, each with its reason). 70 s. No prover (`tests/run.sh
+#            proofs` proves the integer forms). Skipped without x86-64 with AVX2, GNU as, ld and objcopy, clang, or
+#            the built lifter
+#   insn32   tools/proofs/x86/native32.sh: 1,419 forms of 32-bit code (tools/proofs/x86/gen32.py: rcl and rcr,
+#            the #DE cases of div and idiv, the stack, loop and jecxz among them) assembled once, lifted as a Windows
+#            program (PE32) and as a DOS program (LE), and run on this machine's CPU in 32-bit mode from 2,000
+#            register states each, against both lifted C files with the real rt/cpu.h and against x86spec.h. The DOS
+#            one's divide error is run twice: as a stop, and resuming after the instruction (dos_divide_error). 30 s.
+#            Skipped without x86-64 and a kernel that runs 32-bit code, clang and lld-link, objcopy, or the built
+#            lifter
+#   rv64insn tools/proofs/rv64/check.sh: the RV64 front end's 450 forms (tools/proofs/rv64/gen.py: integer,
+#            compressed, loads, stores, atomics, F and D) assembled by llvm-mc, lifted by `lifter --rv64-one`, and run
+#            in Unicorn (QEMU's RISC-V core) from 2,000 states each, against the lifted C with the real
+#            rt/linux-rv64/rv64.h (on this machine, and as wasm in Node when wasi-sdk is there) and against rvspec.h,
+#            written from the RISC-V manual: both must leave what Unicorn leaves, but for the forms in
+#            tools/proofs/rv64/known.txt (none). Before that rounding.c: rv64.h's rounding modes other than to
+#            nearest against this machine's. 40 s. Skipped without llvm-mc, clang, the built lifter, or Unicorn's C
+#            library (pip install unicorn==2.1.4; PROOFS_PYTHON names the python3 it is in)
+#   a64insn  tools/proofs/a64/check.sh: 1,155 AArch64 integer, load and store forms (tools/proofs/a64/gen.py)
+#            assembled (llvm-mc), lifted one word at a time (`lifter --a64-one`), and run in Unicorn (QEMU's AArch64
+#            core: this step's CPU) from 2,000 states each, against the lifted C with the real rt/linux-a64/a64.h
+#            and against a64spec.h, written from the Arm ARM; then 674 floating-point, vector and SIMD&FP load and
+#            store forms (fpgen.py) the same way, against a64fspec.h for the scalar floating point, and their lifted
+#            C again as wasm (wasi-sdk, Node). About 2 minutes. No prover (`tools/proofs/run.sh a64` proves the
+#            integer forms). Skipped without llvm-mc, clang, the built lifter, or a python3 that imports unicorn
+#            (PROOFS_PYTHON)
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again)
+#   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
+#            printf family with its arguments in the call, more than four and doubles among them, and its qsort
+#   ucrt     fixtures/ucrt, a 64-bit program (llvm-mingw) that calls the Universal C runtime's API sets: the wide file
+#            functions, fgetwc / fputwc, _Getdays, _Gettnames, _Strftime, _Wcsftime and their kin; what it prints in
+#            Node, strict, must be what it prints under Wine (fixtures/ucrt/expected.txt)
 #   dos      two small LE programs in Node: a jump and fall-through into a separate lifted entry preserve the flags
 #   atari2600  tests/atari2600.sh: an Atari 2600 cartridge of our own (8 KB, E0 bank switching), made by the test,
 #            lifted and run in Node: its RAM holds the values its code works out (decimal arithmetic, a table of
@@ -27,11 +76,20 @@
 #            built by `pisco build`, run by `pisco run` in strict mode on the virtual clock, its output as for a pipe;
 #            it must print recipes/neofetch/traces/pipe.txt (NEOFETCH_RECORD=1 records it again), and the same in
 #            headless Chrome
+#   expocounter  the Expo counter, a React Native app (docs/react-native.md), when tools/build-expo-counter.sh has
+#            exported it into out/expo-counter/root and Hermes is built (tools/setup-toolchain.sh hermes): its image
+#            built by `pisco build` (its config the spec's), run by `pisco run` in Node and its button tapped twice:
+#            three frames, the count 0, 1 and 2, each the picture recorded in recipes/expo-counter/traces/frames.txt
+#            (EXPO_RECORD=1 records them again); then in headless Chrome, clicked twice: its third frame, and its end
 #   fastfetch  fastfetch as a Linux app (docs/fastfetch.md), when tools/build-fastfetch.sh has built it into
 #            out/fastfetch: lifted, run in Node in strict mode on the virtual clock with its logo left out and its
 #            output as for a pipe; what it prints must be recipes/fastfetch/traces/pipe.txt (FASTFETCH_RECORD=1
 #            records it again). Then its image, built by `pisco build` and run by `pisco run`, must print the same
-#   avx      tests/avx.sh: fixtures/avx (AVX, AVX2, FMA and BMI, built for Zen 2 with musl) lifted, its results against
+#   x64      tests/x64.sh: our x86-64 test programs (linux-hello, linux-proc, avx one check at a time, bench and the
+#            reductions in tools/x64/repro) on the fork of unkernel with an x86-64 front end, against their native runs
+#            (docs/research/x86-paths.md); tools/x64/setup.sh fetches it (KERNEL=: another build, ours from
+#            tools/x64/build-kernel.sh); not a default step
+#   avx      tests/avx.sh: fixtures/avx (AVX, AVX2, FMA and BMI, built for Zen 2 with musl) and fixtures/sse41 lifted, their results against
 #            what it printed on the CPU (fixtures/avx/expected.txt); skipped without musl
 #   cowsay   cowsay on perl (docs/cowsay.md), when tools/build-cowsay.sh has built its root into out/cowsay: its image
 #            built by `pisco build`, run by `pisco run` in strict mode with several cows and options; each must print
@@ -40,7 +98,9 @@
 #            machine's image and run on rt/microvm-x64 in Node: paging, a page fault returned from and one fixed up,
 #            int3, ud2, the APIC's timer while halted, two tasks on their own stacks, a ring-3 task with system calls
 #            preempted by the timer. What it prints on the serial port must be fixtures/microvm-hello/expected.txt,
-#            which is what QEMU prints booting it (checked again when QEMU is there: tools/setup-toolchain.sh qemu)
+#            which is what QEMU prints booting it (checked again when QEMU is there: tools/setup-toolchain.sh qemu).
+#            Off means off: run without SW_STATE, Node loads none of the state code (web/state-node.mjs, state.mjs,
+#            p9.mjs; tests/loaded.mjs sees every module loaded), and with SW_STATE it does (when out/npm has the SDK)
 #   kernel   the Linux app's kernel (docs/linux.md), when tools/build-linux.sh has built it into out/linux: the
 #            lifter must read vmlinux as a machine's image (--machine) and say what it does not lift yet. With QEMU
 #            (tools/oracle-qemu; said in one line without it) the kernel must run /init to its end there, and its
@@ -58,8 +118,30 @@
 #   net      the Linux app with a network (SW_NET=1: virtio's network device, unkernel's network stack in Node), when
 #            out/linux is built: typed into, the shell gets a DHCP lease, looks a name up and fetches a page from a web
 #            server on this machine's loopback (the guest's gateway, 10.0.2.2)
+#   snapshot tests/snapshot.sh: a machine's state as one file, an AgentFS database (SW_STATE; web/state-node.mjs): the
+#            test kernel snapshotted in ring 3 goes on to its end in another process; with the Linux image, a shell's
+#            file, variable, folder and background counter go on in a second process, autosaves copy only what changed
+#            and the old ones go, the clock runs at the host's pace after going on, and a disk read after going on is
+#            in the next snapshot. Skipped without the AgentFS SDK (tools/setup-agentfs.sh)
+#   saves    tests/saves.sh: an app's saves in its state file: fixtures/saves (llvm-mingw) counts its runs in S:\ and in
+#            its own folder, with SW_SAVES and then with SW_STATE, and a machine's snapshot shares the file
+#   p9       tests/p9.sh: a folder of the state file mounted by Linux over virtio-9p (SW_9P): what the guest writes
+#            AgentFS reads, what the host writes the guest reads, a file open and a loop writing across a snapshot
+#            (needs the Linux image; out/tools/agentfs from tools/setup-agentfs.sh cli, or the SDK)
 #   changelog  tools/changelog.mjs: every entry in changelog/ (the changelog on GitHub Pages) is well formed
+#   proofs   (not in the default) tools/proofs/run.sh: the proof of concept of docs/research/formal-verification.md.
+#            1,506 instruction forms, assembled and lifted, proved by CBMC to leave every register and flag as Intel's
+#            manual says (tools/proofs/x86: the forms known to fail are listed there, and the step fails when the list
+#            changes); the RV64 and AArch64 front ends' integer forms against their manuals the same way
+#            (tools/proofs/rv64, tools/proofs/a64); the same facts in Lean and in Rocq; the GPU ring's model checked by
+#            TLC. 85 minutes. A leg
+#            whose prover is not in ~/tools/proofs is skipped (tools/proofs/setup.sh)
+#   folded   tests/folded.mjs: every record in docs/folded.md names its full text at a commit (found there when the
+#            commit is in this clone), every link to a record finds one, and no Markdown link points to a missing page
 #   chrome   hello, threads and cxx again in headless Chrome (WebGPU on SwiftShader), the 32-bit apps and linux-hello
+#   web      tests/web.sh: images exported for a web server (tools/web-export.mjs) the same twice, run in headless
+#            Chrome from the tree as from their folders, and the player embedded and driven through its states
+#            (tests/player.mjs, docs/player.md); the images pulled into the store (skipped without)
 #   montezuma800xl  tests/gfx/montezuma800xl.sh: Montezuma's Revenge on the Atari 800XL, when its cartridge is there
 #            (MONTEZUMA_800XL_ROM): its recipe built by pisco build, its session played by pisco run to its end; with
 #            atari800 (tools/setup-toolchain.sh atari800) how many of its pictures are the oracle's (measured)
@@ -70,6 +152,15 @@
 #            frames and through two games played from seeds (tools/oracle-stella/oracle.py) to their end or 1,500 frames;
 #            then the recipe built by pisco build and its session (sessions/first-room.json) played by pisco run, the
 #            same checks against Stella playing the same steps
+#   stockfish  Stockfish 19 from its recipe (recipes/stockfish), when its release zip is there (SF_ZIP, default
+#            ~/untrusted/stockfish19/stockfish-windows-x86-64-universal.zip): built by pisco build, its config the spec's,
+#            and its bench run by pisco run must search 2,497,913 nodes, the number the release publishes (minutes)
+#   ps5raymarch  the PS5 raymarching tech demo from its recipe (recipes/ps5-raymarch), when its v1.4 zip is there
+#            (PS5_ZIP, default out/ps5-raymarch/raymarch-techdemo-1.4.zip, where tools/build-ps5-raymarch.sh keeps it):
+#            built by pisco build, its config the spec's, and its smoke test (180 frames, 3 scenes) run by pisco run
+#   daggerfall  Daggerfall from its recipe (recipes/daggerfall), when Steam's DAGGER folder is there (DAGGER, default
+#            ~/games/daggerfall/DAGGER) and its FALL.EXE is Steam's 1.07.213: built by pisco build, its config the
+#            spec's, and 900 frames (its logos and intro) run by pisco run on the virtual clock without a fault
 #   nd       Narbacular Drop, when the installed game is there (ND: its folder; default: the oracle's prefix):
 #            built with its recipe and run in strict mode. Its calls until it asks for Direct3D 9 must be the
 #            ones it makes under Wine (recipes/narbacular-drop/traces/start.txt). Then the menu-to-level session
@@ -83,7 +174,16 @@
 #   sm       tests/gfx/d3d9-sm.sh: Direct3D 9's shader translator (rt/windows-x86/d3d9_sm.c), built natively: shaders
 #            assembled to cover shader models 1.1 to 2.x, each one's WGSL validated with naga (SM_CAPTURED: a folder of
 #            an app's captured bytecode, translated too)
-#   d3dx     fixtures/d3dx: Microsoft's D3DX (the user's own d3dx9_35.dll: D3DX_DLL, default ~/untrusted/tag/cab/) lifted
+#   dxbc     tests/dxbc.sh: Direct3D 11's shader bytecode (shader models 4.0 to 5.0) to WGSL (tools/dxbc-wgsl): our HLSL
+#            (fixtures/dxbc) compiled by the d3dcompiler_47.dll of ezEngine's release under Wine, and the release's
+#            234 cached shaders, translated and validated by naga; then made into pipelines by Chrome's WebGPU, and
+#            fixtures/dxbc/cs_ops.hlsl run there: its results must be Direct3D 11's under Wine (cs_ops.expected).
+#            Skipped without the release's zip (EZ_ZIP, default ~/games/ezEngine.Release.26.9.0.zip)
+#   d3dreflect  tests/d3dreflect.c: D3DReflect's reading of DXBC (rt/windows-x64/dxbc_reflect.h), built natively: a
+#            container made by the test read back; with the release's zip (EZ_ZIP), its 234 cached shaders, whose
+#            reflection as ezShaderCompilerHLSL kept it from Microsoft's D3DReflect must be what the same steps make
+#            of ours, byte for byte
+#   d3dx    fixtures/d3dx: Microsoft's D3DX (the user's own d3dx9_35.dll: D3DX_DLL, default ~/untrusted/tag/cab/) lifted
 #            with a 32-bit program that preprocesses and compiles HLSL through it; what it prints must be what it prints
 #            under Wine with the same DLL (fixtures/d3dx/expected.txt). Skipped without the DLL
 #   gdi      rt/windows-x86/font.c (gdi32's fonts) built natively by tests/gdi/fonts.c, which asks it what
@@ -100,12 +200,19 @@
 #            the cage; its sound not silent and the same on a second run; its FMOD calls against Wine's +snoop trace
 #            when the oracle's is there), system.opt written by Quit and read again by a second run (SW_SAVES), then
 #            the same in Chrome: the session's screenshots, and a reload that finds system.opt in OPFS (minutes)
+#   demo     tests/demo.sh: the demo image (recipes/linux-demo, run.memory = 48), when it is built into
+#            out/images/linux-demo (tools/build-linux-demo.sh, then pisco build): its /init draws 12 frames of sprout's
+#            garden and the machine ends; the first and the last as fixtures/linux-sprout/expected.txt. Not a default step
 #   images   tests/images.sh: app images (M6): `pisco build` of hello32 and, from the user's installer (ND_SETUP; skipped
 #            without it), Narbacular Drop, each twice with empty caches (the same manifest digest), their shared base
 #            layer, a registry-only rebuild that lifts, compiles and links nothing, then `pisco run` of the menu-to-level
 #            session in Node with the nd step's checkpoints, and the image's registry read by advapi32 (minutes). The
 #            nd, ndgfx and ndplay steps keep building from the installed folder with tools/build-app.sh
 #   doom     tests/gfx/doom.sh: Doom as a console app in Node and Chrome (minutes)
+#   doominput  tests/gfx/doominput.sh: Doom's controls by what the game does: shots, turns, moves, from keys, clicks
+#            and mouse motion in Node (two sessions, classic and -modern controls; native doomgeneric given the same
+#            events plays the same game), then in headless Chrome with DevTools input and a stand-in gamepad (minutes),
+#            and by touch: the controls of its listing's [touch] on a phone's screen, with DevTools touch events
 #   st       tests/gfx/st.sh: Microsoft's SimpleTriangleDesktop (Windows x64) in Chrome, and fixtures/msvc/eh.exe with
 #            the real vcruntime140.dll in Node; skipped without the user-built sample (out/gdk-samples/local, from
 #            tools/build-gdk-sample.sh) or the MSVC runtime DLLs (REDIST)
@@ -122,8 +229,44 @@
 #   desire   tests/gfx/desire.sh: Desire's sessions in headless Chrome, strict: a PNG at every checkpoint, the still
 #            screens close to the oracle's screenshots (needs out/img-desire: the desireplay step; half an hour)
 #   xcl      tests/gfx/xcl.sh: XCL's console test title in Chrome, when it has been built into out/xcltitle-game
+#   d3d11    tests/gfx/d3d11.sh: the Direct3D 11 fixtures (fixtures/d3d11: a triangle; a textured cube with depth,
+#            an index buffer and constant buffers; render to texture with blending; a compute shader; levels, arrays,
+#            cube maps, cleared unordered access views and the state read back; multisampling and queries; indirect
+#            draws and a dispatch with their arguments on the GPU, BC1 and R8 levels), their HLSL
+#            compiled by Microsoft's d3dcompiler_47.dll under Wine (D3DCOMPILER: ezEngine's release has it; skipped
+#            without it or without Wine), run under Wine: what they print, their frames' checksums and the compute
+#            shader's numbers, must be fixtures/d3d11/expected.txt; their pictures go to out/oracle/d3d11. Then the
+#            seven lifted (rt/windows-x64/d3d11.c), strict in Node, and with tools/shader-prep.mjs and Chrome
+#            played against Wine's pictures and what they print
+#   d3d11w64 the same, the seven built as wasm64 with the high heap (D3D11_WIDTH=wasm64): their resources, the GPU ring
+#            and the fences above 4 GiB. Needs the wasm64 C library (tools/setup-toolchain.sh wasm64). Not a default step
+#   rtshaders  tests/gfx/runtime-shaders.sh: shaders without a translation in the image, translated by the GPU back end
+#            at run time (web/gpu/dxbc2wgsl.js): fixtures/d3d11-runtime draws with three DXBC shaders of ezEngine's
+#            release (its zip, EZ_ZIP); in Node the null back end translates them, in Chrome the page does, and the frame
+#            is the same, byte for byte, as with their WGSL made ahead of time. Needs no Wine. Not a default step
 #   audio    tests/audio/run.sh: the XMA2 / Opus decoders (builds FFmpeg's the first time)
-# Default: build layout spec store node bench win32 dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
+#   wasapi   tests/audio/wasapi.sh: fixtures/wasapi (WASAPI's shared mode, polled and event-driven) in Node, strict:
+#            what it prints Wine's (fixtures/wasapi/expected.txt) on the virtual and the host's clock, its two tones
+#            the same samples on two runs, their course Wine's recording's when the oracle's is there; with --threads
+#            (each tone on a thread of its own) the same lines, and the recording several threads wrote (SW_AUDIO_WAV)
+#            the same two seconds and the same samples, twice
+#   rawinput tests/rawinput.sh: fixtures/rawinput (raw input as ezEngine reads it) in Node, strict, playing its
+#            session: each key and mouse event as WM_INPUT and as the legacy message (and TranslateMessage's
+#            WM_CHAR), then with RIDEV_NOLEGACY and
+#            the mouse removed; what it prints fixtures/rawinput/expected.txt, twice
+#   clockthreads  tests/clockthreads.sh: fixtures/clockthreads (a thread that calls Sleep(10) in a loop, one that
+#            sleeps and signals the main thread, one that spins on Sleep(0), while the main thread presents 120
+#            frames) in Node, strict, on the virtual clock: the times it prints are the frames times 16.667 ms plus
+#            what the main thread waited and slept (fixtures/clockthreads/expected.txt), twice
+#   memory64 tests/memory64/run.sh: guest memory past 4 GiB (docs/memory.md): lifted code alone at 5 GiB, then
+#            fixtures/memory64 built as wasm64 (tools/build-app.sh WIDTH=wasm64), in Node, at 3.9 to 12 GiB touched
+#            sparsely: what it prints must be what it prints under Wine (fixtures/memory64/expected.txt). Skipped
+#            without the wasm64 C library (tools/setup-toolchain.sh wasm64). Not a default step
+#   launcher launcher/shell/test/smoke.mjs: PISCO Play (Electron) in a window, under Xvfb with metacity when there is no
+#            screen: the window from a pisco:// link, isolation and WebGPU, a second instance's link, Doom's first
+#            frame (the official image, pulled), the server it starts stopped on quit. Skipped without
+#            launcher/shell/node_modules (npm ci there). Not a default step
+# Default: build layout spec store node bench loops win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
@@ -146,6 +289,9 @@ build() {
   mkdir -p fixtures/dll/game
   "$CXX" -O2 -static -shared fixtures/dll/lib.cpp -o fixtures/dll/game/gamelib.dll -Wl,--out-implib,fixtures/dll/game/libgamelib.a || return 1
   "$CXX" -O2 -static fixtures/dll/main.cpp -o fixtures/dll/game/title.exe -Lfixtures/dll/game -lgamelib || return 1
+  # (a plugin the title loads itself, and a DLL only the plugin imports)
+  "$CXX" -O2 -static -shared fixtures/dll/helper.cpp -o fixtures/dll/game/helper.dll -Wl,--out-implib,fixtures/dll/game/libhelper.a || return 1
+  "$CXX" -O2 -static -shared fixtures/dll/plugin.cpp -o fixtures/dll/game/plugin.dll -Lfixtures/dll/game -lhelper || return 1
   (cd fixtures/hello && cargo build -q --release --target i686-pc-windows-msvc) || return 1
   # the exe and its DLL again as 32-bit programs (several 32-bit images lifted together)
   local CXX32=$MINGW/bin/i686-w64-mingw32-clang++; mkdir -p fixtures/dll/game32
@@ -154,9 +300,25 @@ build() {
   fixtures/x87/build.sh out/x87 > /dev/null || return 1
   fixtures/crt32/build.sh out/crt32 > /dev/null || return 1
   fixtures/mmx/build.sh out/mmx > /dev/null || return 1
+  fixtures/crt64/build.sh out/crt64 > /dev/null || return 1
+  fixtures/switch/build.sh > /dev/null || return 1   # MSVC's forms of a switch, by hand (tests/regress.sh runs it)
   # the MSVC-ABI exceptions app, when clang-cl is there (tests/gfx/st.sh runs it)
   local msvc=""; if command -v clang-cl > /dev/null && command -v lld-link > /dev/null; then fixtures/msvc/build.sh || return 1; msvc=", msvc's eh"; fi
-  echo "built hello threads bench cxx dll$msvc, and hello, dll, x87 and crt32 as 32-bit programs"
+  echo "built hello threads bench cxx dll switch crt64$msvc, and hello, dll, x87 and crt32 as 32-bit programs"
+}
+win64() {
+  tools/build-app.sh out/crt64/crt64.exe out/crt64/wasm > out/crt64.build.log 2>&1 || { echo "crt64: build failed (out/crt64.build.log)"; return 1; }
+  SW_STRICT=1 node web/run-node.mjs out/crt64/wasm/app.wasm out/crt64/crt64.exe > out/crt64/got.txt 2>&1
+  if cmp -s out/crt64/got.txt fixtures/crt64/expected.txt; then echo "crt64: $(wc -l < fixtures/crt64/expected.txt) lines (msvcrt.dll's printf family and qsort) equal what it prints under Wine"
+  else echo "crt64: differs from what it prints under Wine (< ours, > Wine):"; diff -a out/crt64/got.txt fixtures/crt64/expected.txt | head -12; return 1; fi
+}
+d3dreflect() { # rt/windows-x64/dxbc_reflect.h built natively (tests/d3dreflect.c); ezEngine's cached shaders when the zip is there
+  local out=out/d3dreflect zip=${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}; mkdir -p "$out"
+  local cache=$out/ez/ezEngine.Release.26.9.0/Output/ShaderCache/DX11_SM50
+  "${HOSTCC:-cc}" -O1 -Wall -Wextra -Werror -o "$out/d3dreflect" tests/d3dreflect.c || return 1
+  if [ ! -f "$zip" ]; then "$out/d3dreflect" || return 1; echo "no ezEngine release at EZ_ZIP=$zip: its shaders not checked"; return 0; fi
+  [ -d "$cache" ] || unzip -q -o "$zip" 'ezEngine.Release.26.9.0/Output/ShaderCache/DX11_SM50/*.ezShaderStage' -d "$out/ez" || return 1
+  "$out/d3dreflect" "$cache"/*.ezShaderStage
 }
 win32() {
   local ok=0 exe=fixtures/hello/target/i686-pc-windows-msvc/release/hello.exe out pass
@@ -181,6 +343,14 @@ win32() {
   if cmp -s out/crt32/got.txt fixtures/crt32/expected.txt; then echo "crt32: $(wc -l < fixtures/crt32/expected.txt) lines (msvcrt.dll maths and printf, SList) equal what it prints under Wine"
   else echo "crt32: differs from what it prints under Wine (< ours, > Wine):"; diff out/crt32/got.txt fixtures/crt32/expected.txt | head -12; ok=1; fi
   return $ok
+}
+ucrt() {
+  local d=out/ucrt
+  fixtures/ucrt/build.sh $d > /dev/null || { echo "ucrt: does not compile"; return 1; }
+  BASE=windows-x64 tools/build-app.sh $d/ucrt.exe $d/wasm > out/ucrt.build.log 2>&1 || { echo "ucrt: build failed (out/ucrt.build.log)"; return 1; }
+  SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/ucrt.exe > $d/got.txt 2>&1
+  if cmp -s $d/got.txt fixtures/ucrt/expected.txt; then echo "ucrt: $(wc -l < fixtures/ucrt/expected.txt) lines (file names, wide streams, time names and strftime) equal what it prints under Wine"
+  else echo "ucrt: differs from what it prints under Wine (< ours, > Wine):"; diff $d/got.txt fixtures/ucrt/expected.txt | head -12; return 1; fi
 }
 linux() {
   local d=out/linux-hello
@@ -229,6 +399,17 @@ microvm() {
     cmp -s $d/qemu.txt $want || { echo "microvm-hello under QEMU differs from expected.txt (< QEMU, > expected):"; diff $d/qemu.txt $want | head -12; return 1; }
     q="$q and under QEMU"
   fi
+  # off means off: without SW_STATE or SW_9P a run loads none of the state code (web/state-node.mjs, state.mjs, p9.mjs:
+  # imported only when asked for); with SW_STATE it does, which shows the hook sees what workers import too
+  local loaded=$d/loaded.txt; rm -f $loaded $d/state.db*
+  PISCO_LOADED=$loaded timeout 120 node --import ./tests/loaded.mjs web/run-node.mjs $d/wasm/app.wasm $d/hello > /dev/null 2>&1
+  [ -s $loaded ] || { echo "microvm-hello: no module was seen loading (tests/loaded.mjs)"; return 1; }
+  if grep -E '/web/(state-node|state|p9)\.mjs$' $loaded; then echo "microvm-hello: a run without SW_STATE loaded the state code above (web/run-node.mjs must import it only with SW_STATE or SW_9P)"; return 1; fi
+  if [ -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then
+    rm -f $loaded; PISCO_LOADED=$loaded SW_STATE=$d/state.db timeout 120 node --import ./tests/loaded.mjs web/run-node.mjs $d/wasm/app.wasm $d/hello > /dev/null 2>&1
+    [ "$(grep -cE '/web/(state-node|state|p9)\.mjs$' $loaded)" -ge 6 ] || { echo "microvm-hello: with SW_STATE the hook did not see the state code load on both threads ($loaded)"; return 1; }
+    q="$q; without SW_STATE no state code loaded, with it on both threads"
+  else q="$q; without SW_STATE no state code loaded"; fi
   echo "microvm-hello: $(wc -l < $want) lines equal expected.txt, $q"
 }
 kernel() {
@@ -297,6 +478,41 @@ net() {
   grep -qx 'hello from the host' $d/net.txt || { echo "the page was not fetched from the host ($d/net.txt):"; tail -3 $d/net.txt; return 1; }
   echo "a network (SW_NET=1, virtio's network device): a DHCP lease, a name looked up, a page fetched from this machine"
 }
+expocounter() {
+  local d=out/expo-counter want=recipes/expo-counter/traces/frames.txt size=$((720 * 1280 * 4)) t0 first pid
+  target/release/pisco build recipes/expo-counter --out out/images/expo-counter > out/expo-counter.image.log 2>&1 || { echo "pisco build failed (out/expo-counter.image.log)"; return 1; }
+  node tools/check-config.mjs out/images/expo-counter > $d/config.log 2>&1 || { echo "its config does not conform to docs/spec/config.schema.json:"; tail -3 $d/config.log; return 1; }
+  # in Node: the button tapped once its frame is there, twice; it ends at the third frame (SW_EXIT_FRAMES)
+  : > $d/input.txt; rm -f $d/frames.raw
+  frames() { echo $(( $(stat -c %s $d/frames.raw 2> /dev/null || echo 0) / size )); }
+  t0=$(date +%s%N)
+  SW_INPUT=$d/input.txt SW_DUMP_RAW=$d/frames.raw SW_EXIT_FRAMES=3 timeout 120 target/release/pisco run out/images/expo-counter > $d/run.log 2>&1 & pid=$!
+  for n in 1 2; do
+    until [ "$(frames)" -ge $n ] || ! kill -0 $pid 2> /dev/null; do sleep 0.05; done
+    [ $n = 1 ] && first=$(( ($(date +%s%N) - t0) / 1000000 ))
+    echo "tap 360 740" >> $d/input.txt   # the button, in the frame's pixels (180, 370 dp)
+  done
+  wait $pid || { echo "it ended with an error:"; tail -3 $d/run.log; return 1; }
+  [ "$(frames)" = 3 ] || { echo "$(frames) frames, not 3 (out/expo-counter/run.log)"; return 1; }
+  for n in 0 1 2; do echo "count $n $(tail -c +$((n * size + 1)) $d/frames.raw | head -c $size | sha256sum | cut -c1-64)"; done > $d/frames.txt
+  [ -z "${EXPO_RECORD:-}" ] || cp $d/frames.txt $want
+  cmp -s $d/frames.txt $want || { echo "the frames are not the ones recorded in $want (< this run, > recorded):"; diff $d/frames.txt $want; return 1; }
+  # in Chrome: the button clicked twice where the page shows it, the frames hashed by the page (hash=1) as Node's are
+  local x=128 y=248 input=""   # the canvas is 227 by 404 at (14, 14) in the 1100 by 720 window: (360, 740) of the frame
+  for e in 0.5:mousePressed 0.6:mouseReleased 1.5:mousePressed 1.6:mouseReleased; do
+    input="$input,[${e%:*},\"Input.dispatchMouseEvent\",{\"type\":\"${e#*:}\",\"x\":$x,\"y\":$y,\"button\":\"left\",\"clickCount\":1}]"
+  done
+  # (and the player's own time from its start to the first frame, as a page around it is told: web/browser/main.js)
+  local said="addEventListener('pisco', (e) => { if (e.detail.type === 'first-frame') console.log('player: the first frame ' + e.detail.ms + ' ms after it started') })"
+  PAGE='hash=1' SW_EXIT_FRAMES=3 TIMEOUT=120 INPUT_AFTER='the first frame' INPUT="[${input#,}]" INIT_SCRIPT="$said" \
+    node tools/run-chrome.mjs out/images/expo-counter > $d/chrome.log 2>&1 || { echo "in Chrome it ended with an error:"; tail -3 $d/chrome.log; return 1; }
+  node -e 'const d = require("fs").readFileSync(process.argv[1]), n = +process.argv[2];
+    for (let f = 0; (f + 1) * n <= d.length; f++) { let h = 2166136261 >>> 0; for (let i = f * n; i < (f + 1) * n; i += 4) for (const k of [2, 1, 0]) h = Math.imul(h ^ d[i + k], 16777619) >>> 0; console.log(h.toString(16).padStart(8, "0")); }' $d/frames.raw $size > $d/node-hashes.txt
+  grep -o 'gpu frame [0-9]* [0-9a-f]*' $d/chrome.log | awk '{print $4}' > $d/chrome-hashes.txt
+  cmp -s $d/node-hashes.txt $d/chrome-hashes.txt || { echo "in Chrome the frames are not Node's (< Node, > Chrome):"; diff $d/node-hashes.txt $d/chrome-hashes.txt | head -6; return 1; }
+  local ms='s/.*the first frame, \([0-9]*\) ms.*/\1 ms/p'
+  echo "expo-counter: 0, then 1 and 2 after two taps, the frames as recorded, the same three in Chrome; the first frame $first ms after pisco run started ($(sed -n "$ms" $d/run.log | head -1) in the module), in Chrome $(sed -n "$ms" $d/chrome.log | head -1) in the module, $(sed -n 's/^player: the first frame \([0-9]*\) ms.*/\1 ms/p' $d/chrome.log | head -1) in the player"
+}
 neofetch() {
   local d=out/neofetch want=recipes/neofetch/traces/pipe.txt
   target/release/pisco build recipes/neofetch --out out/images/neofetch > out/neofetch.image.log 2>&1 || { echo "pisco build failed (out/neofetch.image.log)"; return 1; }
@@ -355,6 +571,20 @@ bench() {
   got=$(node web/run-node.mjs out/bench/app.wasm fixtures/bench/$R/bench.exe 2>&1 | grep -o 'checksum [0-9a-f]*')
   [ -n "$want" ] && [ "$want" = "$got" ] && echo "$(wc -l <<<"$want") checksums equal the native build's" || { echo "checksums differ from the native build's"; return 1; }
 }
+loops() {
+  local d=out/loops ok=0 w
+  fixtures/loops/build.sh $d > /dev/null 2> $d.build.log || { echo "does not compile ($d.build.log)"; return 1; }
+  for w in 64 32; do
+    local exe=$d/loops${w/64/}.exe other=x86; [ $w = 32 ] && other=x64
+    tools/build-app.sh $exe $d/wasm$w > $d/wasm$w.build.log 2>&1 || { echo "$w-bit: build failed ($d/wasm$w.build.log)"; return 1; }
+    grep -q 'AGAIN_F(' $d/wasm$w/app*.c || { echo "$w-bit: no loop of the lifted C keeps its flags as it enters its function again"; ok=1; }
+    grep -Eq '; [1-9][0-9]* of them have a call inside' $d/wasm$w.build.log || { echo "$w-bit: no loop with a call inside counts its rounds"; ok=1; }
+    SW_STRICT=1 timeout 300 node web/run-node.mjs $d/wasm$w/app.wasm $exe > $d/got$w.txt 2>&1
+    if grep -v "^$other:" fixtures/loops/expected.txt | cmp -s - $d/got$w.txt; then echo "$w-bit: $(wc -l < $d/got$w.txt) lines equal the native build's"
+    else echo "$w-bit: differs from the native build (< ours, > native):"; grep -v "^$other:" fixtures/loops/expected.txt | diff $d/got$w.txt - | head -12; ok=1; fi
+  done
+  return $ok
+}
 chrome() {
   local n exe out pass bad ok=0
   for n in hello threads cxx; do
@@ -405,6 +635,36 @@ montezuma2600() {
   echo -n "session: "; "$py" -I tools/oracle-stella/oracle.py compare-screen $d/stella-session.rgb $d/pisco-session.rgba || return 1
   rm -f $d/stella-session.rgb $d/pisco-session.rgba
 }
+# a recipe's image built by pisco build and its config checked against the spec's: image_of <recipe> <out> [build options]
+image_of() {
+  local r=$1 d=$2; shift 2; mkdir -p $d
+  target/release/pisco build recipes/$r "$@" --out $d/image > $d/build.log 2>&1 || { echo "pisco build failed ($d/build.log)"; return 1; }
+  node tools/check-config.mjs $d/image > $d/check-config.log 2>&1 || { echo "the image's config is not the spec's ($d/check-config.log)"; return 1; }
+}
+stockfish() {
+  local d=out/stockfish nodes
+  image_of stockfish $d --input program="$SF_ZIP" || return 1
+  timeout 1800 target/release/pisco run $d/image > $d/run.log 2>&1   # (bench: the recipe's argument)
+  nodes=$(grep -o 'Nodes searched *: *[0-9]*' $d/run.log | grep -o '[0-9]*$')
+  [ "$nodes" = 2497913 ] || { echo "bench: ${nodes:-no} nodes, not 2,497,913 ($d/run.log)"; return 1; }
+  echo "bench: 2,497,913 nodes, the release's"
+}
+ps5raymarch() {
+  local d=out/ps5-raymarch-image
+  image_of ps5-raymarch $d --input release="$PS5_ZIP" || return 1
+  SW_CLOCK=16667 timeout 900 target/release/pisco run $d/image -- --smoke-test > $d/run.log 2>&1
+  grep -q '^\[showcase-smoke\] complete frames=180 scenes=3' $d/run.log || { echo "the smoke test did not complete ($d/run.log)"; return 1; }
+  echo "smoke test: 180 frames, 3 scenes"
+}
+daggerfall() {
+  local d=out/daggerfall-image sha
+  sha=$(sha256sum "$DAGGER/FALL.EXE" | cut -c1-64)
+  [ "$sha" = 0c89487dc2e08f5a811c548d509d873fc7c868c6ab5b191cdca087ccff4c1bea ] || { echo "$DAGGER/FALL.EXE is not Steam's 1.07.213 (sha256 $sha)"; return 1; }
+  image_of daggerfall $d --input folder="$DAGGER" || return 1
+  SW_CLOCK=16667 SW_MAX_FRAMES=900 timeout 900 target/release/pisco run $d/image > $d/run.log 2>&1
+  grep -q 'dos: 900 frames presented' $d/run.log || { echo "it stopped before 900 frames ($d/run.log)"; tail -3 $d/run.log; return 1; }
+  echo "900 frames presented"
+}
 nd() {
   RECIPE=recipes/narbacular-drop/recipe.toml SPLIT=16 OPT=-O1 tools/build-app.sh "$ND/Narbacular Drop.exe" out/nd > out/nd.build.log 2>&1 || { echo "build failed (out/nd.build.log)"; return 1; }
   # start-up, every call traced: a session of one empty step ends the run when the first frame has been presented
@@ -449,14 +709,25 @@ ND=${ND:-$HOME/.pisco/oracle/prefix-narbacular-drop/drive_c/Program Files (x86)/
 D3DX_DLL=${D3DX_DLL:-$HOME/untrusted/tag/cab/d3dx9_35.dll}
 REDIST=${REDIST:-$HOME/untrusted/vcredist/x/Contents/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT}; export REDIST
 WINSDK=${WINSDK:-$HOME/winsdk}
-for s in ${*:-build layout spec store node bench win32 dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi changelog}; do case $s in
+SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.zip}
+PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
+DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
+for s in ${*:-build layout spec store relay node bench loops insn insn32 rv64insn a64insn win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog folded}; do case $s in
   build)  step build build ;;
   layout) step layout tests/layout.sh ;;
   spec) step spec tests/spec.sh ;;
   store) step store tests/store.sh ;;
+  relay) step relay node tests/relay.mjs ;;
   node)   LINES_SHOWN=8 step node tests/regress.sh ;;
   bench)  step bench bench ;;
+  loops)  LINES_SHOWN=2 step loops loops ;;
+  insn)   if why=$(tools/proofs/x86/native.sh can); then step insn tools/proofs/x86/native.sh test out/insn; else echo "skip  insn: $why"; fi ;;
+  insn32) if why=$(tools/proofs/x86/native32.sh can); then LINES_SHOWN=2 step insn32 tools/proofs/x86/native32.sh test out/insn32; else echo "skip  insn32: $why"; fi ;;
+  rv64insn) if why=$(tools/proofs/rv64/check.sh can); then step rv64insn tools/proofs/rv64/check.sh test out/rv64insn; else echo "skip  rv64insn: $why"; fi ;;
+  a64insn) if why=$(tools/proofs/a64/check.sh can); then step a64insn tools/proofs/a64/check.sh test out/a64insn; else echo "skip  a64insn: $why"; fi ;;
   win32)  LINES_SHOWN=4 step win32 win32 ;;
+  win64)  step win64 win64 ;;
+  ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   dos)    step dos bash tests/dos.sh ;;
   atari2600) step atari2600 bash tests/atari2600.sh ;;
   atari800xl) step atari800xl bash tests/atari800xl.sh ;;
@@ -465,25 +736,45 @@ for s in ${*:-build layout spec store node bench win32 dos atari2600 atari800xl 
   linux)  if [ -x "$MUSL/bin/musl-gcc" ]; then LINES_SHOWN=2 step linux linux; else echo "skip  linux: no musl in MUSL=$MUSL (tools/setup-toolchain.sh musl)"; fi ;;
   cowsay) if [ -x out/cowsay/root/usr/bin/perl ]; then step cowsay cowsay; else echo "skip  cowsay: out/cowsay/root is not built (tools/build-cowsay.sh)"; fi ;;
   neofetch) if [ -x out/neofetch/root/bin/bash ]; then step neofetch neofetch; else echo "skip  neofetch: out/neofetch/root is not built (tools/build-neofetch.sh)"; fi ;;
+  expocounter) if [ ! -f out/expo-counter/root/assets/index.android.bundle ]; then echo "skip  expocounter: out/expo-counter/root is not built (tools/build-expo-counter.sh)"
+          elif [ ! -f "${PISCO_HERMES:-${TOOLS:-$HOME/tools}/hermes-$(awk '$0 == "[hermes]" {on = 1} on && $1 == "version" {gsub(/"/, "", $3); print $3; exit}' packaging/toolchain.lock)}/lib/libhermesvmlean_a.a" ]; then echo "skip  expocounter: Hermes is not built (tools/setup-toolchain.sh hermes)"
+          else LINES_SHOWN=4 step expocounter expocounter; fi ;;
   fastfetch) if [ -x out/fastfetch/fastfetch ]; then step fastfetch fastfetch; else echo "skip  fastfetch: out/fastfetch/fastfetch is not built (tools/build-fastfetch.sh)"; fi ;;
   microvm) if command -v gcc > /dev/null && [ "$(uname -m)" = x86_64 ]; then step microvm microvm; else echo "skip  microvm: it needs gcc for x86-64 (fixtures/microvm-hello/build.sh)"; fi ;;
   kernel) if [ -f out/linux/vmlinux ]; then LINES_SHOWN=2 step kernel kernel; else echo "skip  kernel: out/linux is not built (tools/build-linux.sh)"; fi ;;
   net)    if [ -f out/linux/vmlinux ]; then LINES_SHOWN=3 step net net; else echo "skip  net: out/linux is not built (tools/build-linux.sh)"; fi ;;
+  snapshot) if [ -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then LINES_SHOWN=5 step snapshot tests/snapshot.sh; else echo "skip  snapshot: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"; fi ;;
+  saves)  if [ ! -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then echo "skip  saves: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"
+          elif [ -d "${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}" ]; then LINES_SHOWN=2 step saves tests/saves.sh; else echo "skip  saves: no llvm-mingw for fixtures/saves (tools/setup-toolchain.sh mingw)"; fi ;;
+  p9)     if [ ! -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then echo "skip  p9: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"
+          elif [ -f out/images/linux/index.json ]; then LINES_SHOWN=2 step p9 tests/p9.sh; else echo "skip  p9: out/images/linux is not built (pisco build recipes/linux)"; fi ;;
   chrome) LINES_SHOWN=6 step chrome chrome ;;
+  web)    LINES_SHOWN=8 step web tests/web.sh ;;
   montezuma2600) if [ ! -f "${MONTEZUMA_2600_ROM:-$HOME/games/montezuma_revenge.bin}" ]; then echo "skip  montezuma2600: no ROM at MONTEZUMA_2600_ROM=${MONTEZUMA_2600_ROM:-$HOME/games/montezuma_revenge.bin}"
           elif ! "$HOME/tools/ale-venv/bin/python" -c 'import ale_py' 2> /dev/null; then echo "skip  montezuma2600: no Stella (tools/setup-toolchain.sh stella)"
           else LINES_SHOWN=8 step montezuma2600 montezuma2600; fi ;;
+  stockfish) if [ -f "$SF_ZIP" ]; then step stockfish stockfish; else echo "skip  stockfish: no release zip at SF_ZIP=$SF_ZIP"; fi ;;
+  ps5raymarch) if [ -f "$PS5_ZIP" ]; then step ps5raymarch ps5raymarch; else echo "skip  ps5raymarch: no v1.4 zip at PS5_ZIP=$PS5_ZIP (tools/build-ps5-raymarch.sh downloads it)"; fi ;;
+  daggerfall) if [ -f "$DAGGER/FALL.EXE" ]; then step daggerfall daggerfall; else echo "skip  daggerfall: no FALL.EXE in DAGGER=$DAGGER (Steam's DAGGER folder)"; fi ;;
   nd)     if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=3 step nd nd; else echo "skip  nd: the game is not installed (ND=$ND)"; fi ;;
   ffp)    if command -v naga > /dev/null; then step ffp tests/gfx/d3d9-ffp.sh; else echo "skip  ffp: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
+  dxbc)   if [ ! -f "${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}" ]; then echo "skip  dxbc: no ezEngine release at EZ_ZIP=${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}"
+          elif ! command -v naga > /dev/null; then echo "skip  dxbc: naga is not installed (tools/setup-toolchain.sh naga)"
+          elif [ ! -x "${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  dxbc: no llvm-mingw (tools/setup-toolchain.sh mingw)"
+          else LINES_SHOWN=5 step dxbc tests/dxbc.sh; fi ;;
   sm)     if command -v naga > /dev/null; then step sm tests/gfx/d3d9-sm.sh ${SM_CAPTURED:+$SM_CAPTURED/*}; else echo "skip  sm: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
   gdi)    LINES_SHOWN=5 step gdi gdi ;;
+  d3dreflect) step d3dreflect d3dreflect ;;
   changelog) step changelog node tools/changelog.mjs ;;
+  proofs) if [ -d "${PROOFS_TOOLS:-$HOME/tools/proofs}" ]; then LINES_SHOWN=8 step proofs tools/proofs/run.sh; else echo "skip  proofs: no provers in ${PROOFS_TOOLS:-$HOME/tools/proofs} (tools/proofs/setup.sh)"; fi ;;
+  folded) step folded node tests/folded.mjs ;;
   d3dx)   if [ -f "$D3DX_DLL" ]; then step d3dx d3dx; else echo "skip  d3dx: no d3dx9_35.dll in D3DX_DLL=$D3DX_DLL (Tag's installer has one)"; fi ;;
   ndgfx)  if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=16 ND=$ND step ndgfx tests/gfx/nd.sh; else echo "skip  ndgfx: the game is not installed (ND=$ND)"; fi ;;
   ndplay) if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=16 ND=$ND step ndplay tests/gfx/ndplay.sh; else echo "skip  ndplay: the game is not installed (ND=$ND)"; fi ;;
   tag)    if [ -f "${TAG_SETUP:-$HOME/games/Tag_setup.exe}" ]; then LINES_SHOWN=10 step tag tests/gfx/tag.sh; else echo "skip  tag: no installer at TAG_SETUP=${TAG_SETUP:-$HOME/games/Tag_setup.exe}"; fi ;;
   tagplay) if [ -f out/img-tag/index.json ]; then LINES_SHOWN=4 step tagplay tests/gfx/tagplay.sh; else echo "skip  tagplay: out/img-tag is not built (the tag step builds it)"; fi ;;
   doom)   LINES_SHOWN=4 step doom tests/gfx/doom.sh ;;
+  doominput) LINES_SHOWN=4 IN_CHROME=1 step doominput tests/gfx/doominput.sh ;;
   st)     if [ ! -f "$REDIST/vcruntime140.dll" ]; then echo "skip  st: no MSVC runtime DLLs in REDIST=$REDIST"
           elif [ ! -f out/gdk-samples/local/SimpleTriangleDesktop.exe ]; then echo "skip  st: out/gdk-samples/local is not built (tools/build-gdk-sample.sh)"
           elif [ ! -f fixtures/msvc/eh.exe ]; then echo "skip  st: fixtures/msvc/eh.exe is not built (the build step, with clang-cl)"
@@ -492,6 +783,7 @@ for s in ${*:-build layout spec store node bench win32 dos atari2600 atari800xl 
           elif [ ! -f out/gdk-samples/pbr-local/SimplePBR.exe ] && [ ! -d "$WINSDK/xwin" ]; then echo "skip  pbr: the sample is not built and there are no SDKs to build it in WINSDK=$WINSDK"
           else LINES_SHOWN=3 step pbr tests/gfx/pbr.sh; fi ;;
   images) LINES_SHOWN=9 step images tests/images.sh ;;
+  demo)   if [ -f out/images/linux-demo/index.json ]; then step demo tests/demo.sh; else echo "skip  demo: out/images/linux-demo is not built (tools/build-linux-demo.sh, then pisco build recipes/linux-demo)"; fi ;;
   mohaa)  if [ -f "${MOHAA_ZIP:-$HOME/games/mohaaspdemo.zip}" ]; then LINES_SHOWN=4 step mohaa tests/gfx/mohaa.sh; else echo "skip  mohaa: no download at MOHAA_ZIP=${MOHAA_ZIP:-$HOME/games/mohaaspdemo.zip}"; fi ;;
   mohaagfx) if [ -f out/img-mohaa/index.json ]; then LINES_SHOWN=5 step mohaagfx tests/gfx/mohaa-chrome.sh; else echo "skip  mohaagfx: out/img-mohaa is not built (the mohaa step builds it)"; fi ;;
   glffp)  if command -v naga > /dev/null; then step glffp tests/gfx/gl-ffp.sh; else echo "skip  glffp: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
@@ -499,8 +791,26 @@ for s in ${*:-build layout spec store node bench win32 dos atari2600 atari800xl 
   desireplay) if [ ! -f "${DESIRE_ZIP:-$HOME/games/DESI-Re-v0.1-Windows-x64.zip}" ]; then echo "skip  desireplay: no zip at DESIRE_ZIP=${DESIRE_ZIP:-$HOME/games/DESI-Re-v0.1-Windows-x64.zip}"
           elif [ ! -f "$REDIST/vcruntime140.dll" ]; then echo "skip  desireplay: no MSVC runtime DLLs in REDIST=$REDIST"
           else LINES_SHOWN=4 step desireplay tests/gfx/desireplay.sh; fi ;;
+  d3d11)  if [ ! -f "${D3DCOMPILER:=$HOME/oracle/ez/ezEngine.Release.26.9.0/Output/Bin/WinVs2026Dev64/d3dcompiler_47.dll}" ]; then echo "skip  d3d11: no d3dcompiler_47.dll at D3DCOMPILER=$D3DCOMPILER (ezEngine's release has it)"
+          elif [ ! -x "${WINE_HOME:-$HOME/opt/wine-11.22-amd64-wow64}/bin/wine" ]; then echo "skip  d3d11: no Wine (tools/oracle-wine/setup.sh)"
+          else export D3DCOMPILER; LINES_SHOWN=4 step d3d11 tests/gfx/d3d11.sh; fi ;;
+  d3d11w64) if [ ! -f "${D3DCOMPILER:=$HOME/oracle/ez/ezEngine.Release.26.9.0/Output/Bin/WinVs2026Dev64/d3dcompiler_47.dll}" ]; then echo "skip  d3d11w64: no d3dcompiler_47.dll at D3DCOMPILER=$D3DCOMPILER (ezEngine's release has it)"
+          elif [ ! -x "${WINE_HOME:-$HOME/opt/wine-11.22-amd64-wow64}/bin/wine" ]; then echo "skip  d3d11w64: no Wine (tools/oracle-wine/setup.sh)"
+          elif [ ! -d "${WASM64_SYSROOT:-$HOME/tools/wasm64-sysroot-34.1}" ]; then echo "skip  d3d11w64: no wasm64 C library (tools/setup-toolchain.sh wasm64)"
+          else export D3DCOMPILER; D3D11_WIDTH=wasm64 LINES_SHOWN=5 step d3d11w64 tests/gfx/d3d11.sh; fi ;;
+  rtshaders) if [ ! -f "${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}" ]; then echo "skip  rtshaders: no ezEngine release at EZ_ZIP=${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}"
+          elif [ ! -x "${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  rtshaders: no llvm-mingw (tools/setup-toolchain.sh mingw)"
+          else LINES_SHOWN=4 step rtshaders tests/gfx/runtime-shaders.sh; fi ;;
   audio)  step audio tests/audio/run.sh ;;
+  wasapi) LINES_SHOWN=3 step wasapi tests/audio/wasapi.sh ;;
+  rawinput) step rawinput tests/rawinput.sh ;;
+  clockthreads) step clockthreads tests/clockthreads.sh ;;
+  memory64) LINES_SHOWN=8 step memory64 bash tests/memory64/run.sh ;;
+  x64)    if [ -x "${MUSL:-$HOME/tools/musl-1.2.5}/bin/musl-gcc" ]; then LINES_SHOWN=14 step x64 tests/x64.sh; else echo "skip  x64: no musl (tools/setup-toolchain.sh musl)"; fi ;;
   xcl)    if [ -f out/xcltitle-game/xcl_testtitle.exe ]; then LINES_SHOWN=3 step xcl tests/gfx/xcl.sh; else echo "skip  xcl: out/xcltitle-game/xcl_testtitle.exe is not built"; fi ;;
+  launcher) if [ ! -d launcher/shell/node_modules ]; then echo "skip  launcher: launcher/shell/node_modules is not there (npm ci in launcher/shell)"
+          elif [ -n "${DISPLAY:-}" ] || [ "$(uname)" = Darwin ]; then LINES_SHOWN=2 step launcher node launcher/shell/test/smoke.mjs
+          else LINES_SHOWN=2 step launcher xvfb-run -a -s '-screen 0 1600x1000x24' sh -c 'metacity > /dev/null 2>&1 & node launcher/shell/test/smoke.mjs'; fi ;;
   *) echo "unknown step: $s"; fail=1 ;;
 esac; done
 exit $fail

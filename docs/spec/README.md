@@ -21,11 +21,13 @@ The idea is winepak's (a packaged program that just works), with what Lutris, Bo
 |---|---|
 | [recipe.md](recipe.md) | the recipe (`recipe.toml`), schema 1: every key, and the lists of names it may use |
 | [base.md](base.md) | what a base promises its apps, its libraries, and when its version changes |
-| [image.md](image.md) | the image: its layout, media types, config, layers, and how its files behave |
+| [image.md](image.md) | the image: its layout, media types, config, layers, and how its files behave; an image over HTTP (`drive.json`, its files by sha256) |
 | [sessions.md](sessions.md) | sessions (what a player does, scripted) and what "the app works" means |
 | [distribution.md](distribution.md) | what may be published (the recipe, never what is made of the user's files) and how an app is named |
+| [local.md](local.md) | PISCO on a person's computer: the local server's address, its API (`/v1/`), and the events of a build a page follows |
+| [catalogue.md](catalogue.md) | the catalogue (`index.json`, its JSON Schema) and `parts.toml`: what the official images hold, under which licences, from which sources |
 | [host.md](host.md) | what a host gives an app's module: version 0, not stable (generated from the sources) |
-| [platforms/](platforms/) | each platform's `[run]`, its drive, and what is particular to it: [windows](platforms/windows.md) (`windows-x86`, `windows-x64`, `xbox-series`), [linux-x64](platforms/linux-x64.md), [microvm-x64](platforms/microvm-x64.md), [ps5](platforms/ps5.md), [dos](platforms/dos.md), [atari-2600](platforms/atari-2600.md), [atari-800xl](platforms/atari-800xl.md) |
+| [platforms/](platforms/) | each platform's `[run]`, its drive, and what is particular to it: [windows](platforms/windows.md) (`windows-x86`, `windows-x64`, `xbox-series`), [linux-x64](platforms/linux-x64.md), [linux-a64 and linux-rv64](platforms/linux-a64-rv64.md), [microvm-x64](platforms/microvm-x64.md), [android-x64](platforms/android-x64.md), [ps5](platforms/ps5.md), [dos](platforms/dos.md), [atari-2600](platforms/atari-2600.md), [atari-800xl](platforms/atari-800xl.md), [react-native](platforms/react-native.md) |
 
 ## The words
 
@@ -36,7 +38,7 @@ The idea is winepak's (a packaged program that just works), with what Lutris, Bo
 | **recipe** | the folder `recipes/<name>/` and its `recipe.toml`: what the app is, which files it is made from, how they are placed |
 | **input** | a file (or folder) the recipe is made from and the user supplies, known by its sha256 |
 | **base** | a runtime that apps are built `FROM`: `base/<name>:<version>`. It imitates one system |
-| **platform** | the system a base imitates: `windows-x86`, `windows-x64`, `xbox-series`, `linux-x64`, `microvm-x64`, `ps5`, `dos`, `atari-2600`, `atari-800xl` |
+| **platform** | the system a base imitates: `windows-x86`, `windows-x64`, `xbox-series`, `linux-x64`, `linux-a64`, `linux-rv64`, `microvm-x64`, `android-x64`, `ps5`, `dos`, `atari-2600`, `atari-800xl`, `react-native` |
 | **library** | a part of a base an app may ask for by name (`d3d9`, `fmodex`): the DLLs it answers for |
 | **image** | what a build makes: an OCI image layout with the app's files, its config and its compiled code |
 | **host** | what runs an image: the browser page and Node today |
@@ -54,7 +56,7 @@ Every base says how settled it is (`stability` in [base.md](base.md)):
 | Level | Bases | Means |
 |---|---|---|
 | **stable** | `windows-x86`, `windows-x64`, `xbox-series`, `linux-x64` | what these pages say of it changes only with a new schema (recipes, configs) or a new base version |
-| **experimental** | `microvm-x64`, `ps5`, `dos`, `atari-2600`, `atari-800xl` | its platform page may change at any time, without a new schema. A builder must say so when it builds one |
+| **experimental** | `linux-a64`, `linux-rv64`, `microvm-x64`, `android-x64`, `ps5`, `dos`, `atari-2600`, `atari-800xl`, `react-native` | its platform page may change at any time, without a new schema. A builder must say so when it builds one |
 
 What is common applies to every base, experimental or not: the recipe's schema and its strict reading, inputs, the
 lock, the image's layout and the config's common fields. What is particular to an experimental base is on its own

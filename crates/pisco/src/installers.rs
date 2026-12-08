@@ -193,3 +193,111 @@ mod tests {
     #[test]
     fn paths_stay_inside() { assert!(rel_path("..\\x").is_err()); assert_eq!(rel_path("redist\\directx8\\a.cab").unwrap(), "redist/directx8/a.cab"); }
 }
+
+// ---- Inno Setup and cabinets: read by maintained crates (inno, cab), so that no extractor is left to the person ----
+/// The crates' versions, as Cargo.lock has them (the config's build.tools)
+pub const INNO: &str = "0.7.6";
+pub const CAB: &str = "0.6.0";
+
+/// An Inno Setup path as innoextract 1.9 writes it (its setup/filename.cpp): each `{constant}` becomes the
+/// constant's name (`{app}` -> `app`), `{{` is `{`, the characters a Windows name may not have become `$`, and the
+/// path is made relative (empty and `.` parts dropped, `..` goes back up but never above the top)
+pub fn inno_path(p: &str) -> String {
+    fn unsafe_char(c: char) -> bool { (c as u32) < 32 || "<>:\"|?*".contains(c) }
+    fn expand(chars: &[char], at: &mut usize, close: bool) -> String {
+        let mut out = String::new();
+        while *at < chars.len() {
+            let c = chars[*at]; *at += 1;
+            match c {
+                '}' if close => return out,
+                '}' => out.push('}'),
+                '{' if chars.get(*at) == Some(&'{') => { *at += 1; out.push('{'); }
+                '{' => { let inner = expand(chars, at, true); out.extend(inner.chars().map(|c| if unsafe_char(c) { '$' } else { c })); }
+                c => out.push(if unsafe_char(c) { '$' } else { c }),
+            }
+        }
+        out
+    }
+    let chars: Vec<char> = p.chars().collect();
+    let mut at = 0;
+    let expanded = expand(&chars, &mut at, false);
+    let mut parts: Vec<&str> = Vec::new();
+    for s in expanded.split(['\\', '/']) {
+        match s { "" | "." => {} ".." => { parts.pop(); } s => parts.push(s) }
+    }
+    parts.join("/")
+}
+
+/// extract = "innosetup": the installer's files and folders into `to`, as innoextract 1.9 gives them with
+/// `--extract` (its cli/extract.cpp): every file with data in the installer, all languages and components, its
+/// temporary files (deleteafterinstall) left out, and the folders of its [Dirs] made, empty or not. Two files for one
+/// path (without regard to case) with different bytes are refused: innoextract chooses between them by their
+/// versions and times, which is not done here. Data in .bin slices beside the installer is found there
+pub fn innosetup(src: &std::path::Path, to: &std::path::Path) -> R<usize> {
+    let io = |e: std::io::Error, p: &std::path::Path| format!("{}: {e}", p.display());
+    let mut setup = inno::Inno::open(src).map_err(|e| format!("not an Inno Setup installer that can be read: {e}"))?;
+    // [Dirs]: made even when empty (DirectoryFlags::DELETE_AFTER_INSTALL is 1 << 1)
+    let mut dirs: Vec<String> = setup.directories().iter().filter(|d| d.flags().bits() & 2 == 0).filter_map(|d| d.name().map(inno_path)).filter(|p| !p.is_empty()).collect();
+    // the files: FileFlags::DELETE_AFTER_INSTALL is 1 << 3
+    let mut written: BTreeMap<String, (String, [u8; 32])> = BTreeMap::new();
+    let mut n = 0;
+    for f in setup.files() {
+        let (e, data) = f.map_err(|e| format!("a file of the installer: {e}"))?;
+        let file = e.file();
+        if file.flags().bits() & (1 << 3) != 0 { continue; }
+        let Some(path) = file.destination().map(inno_path).filter(|p| !p.is_empty()) else { continue };
+        use sha2::Digest;
+        let digest: [u8; 32] = sha2::Sha256::digest(&data).into();
+        let key = path.to_lowercase();
+        if let Some((old, d)) = written.get(&key) {
+            if *d != digest { return Err(format!("two of its files go to {path} ({old}), with different bytes: which one innoextract would keep is not decided here")); }
+            // the same bytes: the later one's name is kept, as innoextract keeps it
+            let _ = std::fs::remove_file(to.join(old));
+        }
+        let dst = to.join(&path);
+        if let Some(p) = dst.parent() { std::fs::create_dir_all(p).map_err(|e| io(e, p))?; }
+        std::fs::write(&dst, &data).map_err(|e| io(e, &dst))?;
+        written.insert(key, (path, digest));
+        n += 1;
+    }
+    dirs.sort();
+    for d in dirs { let p = to.join(d); std::fs::create_dir_all(&p).map_err(|e| io(e, &p))?; }
+    Ok(n)
+}
+
+/// [[extract]] cab: the named files of a Microsoft cabinet (MSZIP, LZX or stored) into `to`, each found without
+/// regard to case, as cabextract -F gives them. Returns how many
+pub fn cab(src: &std::path::Path, files: &[String], to: &std::path::Path) -> R<usize> {
+    let io = |e: std::io::Error, p: &std::path::Path| format!("{}: {e}", p.display());
+    let f = std::fs::File::open(src).map_err(|e| io(e, src))?;
+    let mut c = cab::Cabinet::new(std::io::BufReader::new(f)).map_err(|e| format!("{}: not a cabinet that can be read: {e}", src.display()))?;
+    let names: Vec<String> = c.folder_entries().flat_map(|f| f.file_entries().map(|e| e.name().to_string()).collect::<Vec<_>>()).collect();
+    let mut n = 0;
+    for want in files {
+        // a name in a cabinet may have folders (\): cabextract -F matches the whole name, and writes it in them
+        let Some(name) = names.iter().find(|x| x.eq_ignore_ascii_case(want) || x.replace('\\', "/").eq_ignore_ascii_case(want)) else { continue };
+        let mut r = c.read_file(name).map_err(|e| format!("{}: {name}: {e}", src.display()))?;
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut r, &mut data).map_err(|e| format!("{}: {name}: {e}", src.display()))?;
+        let rel = name.replace('\\', "/");
+        if rel.split('/').any(|p| p.is_empty() || p == "." || p == "..") { return Err(format!("{}: {name}: a name that leaves the folder", src.display())); }
+        let dst = to.join(&rel);
+        if let Some(p) = dst.parent() { std::fs::create_dir_all(p).map_err(|e| io(e, p))?; }
+        std::fs::write(&dst, data).map_err(|e| io(e, &dst))?;
+        n += 1;
+    }
+    Ok(n)
+}
+
+#[cfg(test)]
+mod inno_tests {
+    #[test]
+    fn paths_as_innoextract_writes_them() {
+        use super::inno_path;
+        assert_eq!(inno_path(r"{app}\Game Data\TAG.ini"), "app/Game Data/TAG.ini");
+        assert_eq!(inno_path(r"{code:GetDir|x}\a.txt"), "code$GetDir$x/a.txt");
+        assert_eq!(inno_path(r"{app}\..\..\evil.txt"), "evil.txt");
+        assert_eq!(inno_path(r"{{literal}\.\b\\c"), "{literal}/b/c");
+        assert_eq!(inno_path(r"{app}\what?.txt"), "app/what$.txt");
+    }
+}

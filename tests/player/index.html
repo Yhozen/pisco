@@ -1,0 +1,18 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- tests/player.mjs's page around the player: the player of play/<v>/ in a frame of the same origin, every message
+     it sends kept in window.got, window.send(m) to send it one, and a button on this page that starts it (the click
+     is this page's, as the store's would be). ?app=<app>&v=<version>&more=<more of the player's options> -->
+<meta charset="utf-8">
+<title>the player, embedded</title>
+<style>body{margin:0;font:14px sans-serif}iframe{display:block;width:640px;height:400px;border:0;background:#000}button{margin:8px;padding:8px 20px}</style>
+<iframe id="player" allow="autoplay; fullscreen; gamepad" title="the player"></iframe>
+<button id="go" type="button">Play</button>
+<script type="module">
+  const q = new URLSearchParams(location.search), frame = document.getElementById('player'), t0 = performance.now();
+  window.got = [];
+  addEventListener('message', (e) => { if (e.source === frame.contentWindow && e.data?.player) got.push({ ...e.data, at: Math.round(performance.now() - t0) }); });
+  window.send = (m) => frame.contentWindow.postMessage({ player: 1, ...m }, location.origin);
+  document.getElementById('go').addEventListener('click', () => send({ type: 'start' }));
+  frame.src = `/play/${q.get('v')}/?app=${encodeURIComponent(q.get('app'))}&embed=1${q.get('more') ? `&${q.get('more')}` : ''}`;
+</script>

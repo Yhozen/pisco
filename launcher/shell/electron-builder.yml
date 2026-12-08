@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# PISCO Play, packaged (README.md): an AppImage for Linux x86-64 and an unsigned .dmg for macOS arm64, each with a kit
+# of pisco inside (build/kit: `pisco kit build/kit --launcher <the launcher's built pages>`). The launcher's pages
+# travel in the kit (its launcher/), not beside it: one copy, and the kit's pisco serves them wherever it is started.
+# .github/workflows/launcher.yml makes both.
+appId: org.pisco.play
+productName: PISCO Play
+copyright: 2026 PISCO contributors
+directories:
+  output: dist
+  buildResources: build
+files:
+  - main.js
+  - package.json
+extraResources:
+  - from: build/kit
+    to: kit
+    filter: ["**/*"]
+protocols:
+  - name: PISCO
+    schemes: [pisco]
+linux:
+  target:
+    - target: AppImage
+      arch: [x64]
+  executableName: pisco-play
+  # the real logo, 256 px: never drawn larger
+  icon: ../../docs/img/pisco.png
+  category: Game
+  synopsis: Play the apps PISCO builds, on this computer
+  # the window's WM_CLASS is package.json's desktopName, so that a desktop links the window to the .desktop entry
+  syncDesktopName: true
+appImage:
+  artifactName: PISCO-Play-${version}-x86_64.AppImage
+mac:
+  target:
+    - target: dmg
+      arch: [arm64]
+  category: public.app-category.games
+  # build/icon.icns: made from docs/img/pisco.png by the workflow (sips and iconutil, 16 to 256 px: scaled down only)
+  icon: build/icon.icns
+  # not signed with a Developer ID, not notarised: ad-hoc signed ("-"), which an arm64 Mac needs to run it at all
+  identity: "-"
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  notarize: false
+dmg:
+  artifactName: PISCO-Play-${version}-arm64.dmg
+publish: null

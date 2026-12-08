@@ -1,0 +1,56 @@
+From 21a53599143b1a76538f6f308f5bc126b25d7300 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Gabriel=20P=C3=A9rez?= <gabriel@garox.org>
+Date: Mon, 30 Nov 2026 03:06:58 +0000
+Subject: [PATCH 4/4] build: KWEMU_JIT_THRESHOLD; Debian KW_DEBIAN_EXTRA and
+ KW_DEBIAN_VM_MEM
+
+KWEMU_JIT_THRESHOLD=N passes -Dkwemu-jit-threshold to kwemu's build.
+KW_DEBIAN_EXTRA adds packages to the Debian image (X and GTK for
+measurements and the desktop), KW_DEBIAN_VM_MEM the memory of the boot that
+installs them (their files stay in RAM until packed).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ guest/distro/debian/build.sh | 5 ++++-
+ kernel/build.sh              | 2 ++
+ 2 files changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/guest/distro/debian/build.sh b/guest/distro/debian/build.sh
+index cc6cb27..faeb96e 100755
+--- a/guest/distro/debian/build.sh
++++ b/guest/distro/debian/build.sh
+@@ -240,6 +240,8 @@ chmod 755 "$stage/usr/lib/kw/xwayland-satellite"
+ # libxcb-cursor0, libfontconfig1: xwayland-satellite's libraries (with
+ # fontconfig's DejaVu fonts, about 7 MiB installed).
+ DEBIAN_PACKAGES="curl wget ca-certificates unzip procps less vim-tiny xz-utils zstd iproute2 htop tmux sudo libatomic1 sysv-rc dbus-daemon libxcb-cursor0 libfontconfig1"
++# KW_DEBIAN_EXTRA="PKG...": more packages in the image (for measurements: X and GTK without an apt run each boot)
++DEBIAN_PACKAGES="$DEBIAN_PACKAGES${KW_DEBIAN_EXTRA:+ $KW_DEBIAN_EXTRA}"
+ # Both are made by the image's own programs: the tree as it is at that
+ # point becomes a first image (erofs, uncompressed), which boots on the
+ # distroless bundle (guest/tools/vm-run.ts); files come out over exec's
+@@ -318,7 +320,8 @@ else
+ 	echo "debian: installing $DEBIAN_PACKAGES ($n packages) in the image" >&2
+ 	genimage
+ 	u=/run/kw-lower/kw/tmp/upper
+-	node "$guest/tools/vm-run.ts" "$kernel" "$distro_out/$gen.erofs" --timeout 900 \
++	# (KW_DEBIAN_VM_MEM=MiB: memory for this boot, whose installed files stay in RAM; more with KW_DEBIAN_EXTRA)
++	node "$guest/tools/vm-run.ts" "$kernel" "$distro_out/$gen.erofs" --timeout 900 --mem "${KW_DEBIAN_VM_MEM:-512}" \
+ 		--get /tmp/kw-pkgs.tar="$distro_out/$gen.pkgs.tar" --get /tmp/kw-gone="$distro_out/$gen.gone" "
+ 		set -e
+ 		[ -d $u ]
+diff --git a/kernel/build.sh b/kernel/build.sh
+index 4aab51f..c55f2d3 100755
+--- a/kernel/build.sh
++++ b/kernel/build.sh
+@@ -281,6 +281,8 @@ kwemu_obj() {
+ 		fi
+ 		flags+=(-Dkwemu-stats=true)
+ 	fi
++	# KWEMU_JIT_THRESHOLD=N: instructions a block retires before it is compiled (default 131072)
++	[ -z "${KWEMU_JIT_THRESHOLD:-}" ] || flags+=("-Dkwemu-jit-threshold=$KWEMU_JIT_THRESHOLD")
+ 	if [ "$k" = none ]; then
+ 		echo ""
+ 		return
+-- 
+2.50.1
+

@@ -1,0 +1,1045 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Yhozen/pisco/docs/spec/catalogue.schema.json",
+  "title": "The catalogue of PISCO's apps, index.json, schema 1 (docs/spec/catalogue.md)",
+  "description": "Every field the catalogue of this version writes. A reader must ignore a field it does not know: fields are added within schema 1, none is removed or changes its meaning. additionalProperties is false here so that the writer (tools/catalogue.mjs) is checked against this list (tests/catalogue.mjs).",
+  "type": "object",
+  "required": [
+    "schema",
+    "pisco",
+    "images",
+    "apps"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "pisco": {
+      "type": "string",
+      "description": "the version of the pisco that made it; the images it names are that version's"
+    },
+    "images": {
+      "type": "string",
+      "description": "where the official images are (packaging/registry.toml's images)"
+    },
+    "apps": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/app"
+      }
+    },
+    "without_recipe": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/draft"
+      },
+      "description": "added: apps that run but have no recipe yet; pisco install cannot install them"
+    }
+  },
+  "$defs": {
+    "app": {
+      "type": "object",
+      "required": [
+        "card",
+        "name",
+        "app",
+        "source",
+        "display_name",
+        "version",
+        "base",
+        "platform",
+        "needs",
+        "image",
+        "unpublished",
+        "level",
+        "inputs",
+        "install"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^(@[a-z0-9-]+/)?[a-z0-9-]+$",
+          "description": "the name pisco install takes"
+        },
+        "app": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+$",
+          "description": "the recipe's name"
+        },
+        "source": {
+          "type": "string",
+          "pattern": "^(official|git:.+@[0-9a-f]{40})$"
+        },
+        "display_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "base": {
+          "type": "string",
+          "pattern": "^base/[a-z0-9-]+:[0-9]+$"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "needs": {
+          "enum": [
+            "pull",
+            "publisher",
+            "yours",
+            "checkout"
+          ]
+        },
+        "image": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unpublished": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "level": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/input"
+          }
+        },
+        "install": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/part"
+          },
+          "description": "added: what the app's image holds, each part's licence and exact source (parts.toml); only for apps whose image is made from this repository's sources"
+        },
+        "licences": {
+          "type": "string",
+          "description": "added: the parts' licences as one SPDX expression"
+        },
+        "type": {
+          "enum": [
+            "game",
+            "program",
+            "test"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "subtitle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "year": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maker": {
+          "type": "string"
+        },
+        "publisher": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "blurb": {
+          "type": "string"
+        },
+        "about": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "short paragraphs"
+        },
+        "devices": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "keyboard",
+              "mouse",
+              "gamepad"
+            ]
+          }
+        },
+        "controls": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "keys",
+              "does"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "keys": {
+                "type": "string"
+              },
+              "does": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "saves": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "get": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "how",
+              "page"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "how": {
+                "type": "string"
+              },
+              "page": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "description": "per input the person gives or fetches: where they get it, and the page for it"
+        },
+        "build": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "seconds",
+            "installed_bytes",
+            "machine",
+            "date"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "seconds": {
+              "type": "number",
+              "minimum": 0
+            },
+            "installed_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "machine": {
+              "type": "string"
+            },
+            "date": {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+            }
+          },
+          "description": "measured: a build from nothing on a person's machine"
+        },
+        "touch": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "added, experimental (its form may change without a new schema): its listing's [touch], the gamepad's controls a player draws on a touchscreen; null when it has none",
+          "required": [
+            "pad"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "pad": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": [
+                  "control",
+                  "label"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "control": {
+                    "enum": [
+                      "left-stick",
+                      "right-stick",
+                      "dpad",
+                      "a",
+                      "b",
+                      "x",
+                      "y",
+                      "lb",
+                      "rb",
+                      "lt",
+                      "rt",
+                      "view",
+                      "menu",
+                      "l3",
+                      "r3"
+                    ]
+                  },
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 12
+                  }
+                }
+              }
+            }
+          }
+        },
+        "card": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "added: its listing's [card], how the launcher draws its title card: the gradient's two colours (top left to bottom right), the title's ink and face, and a motif of ours (frame: the app's own poster); null when it has none",
+          "required": [
+            "colours",
+            "ink",
+            "motif",
+            "face"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "colours": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              }
+            },
+            "ink": {
+              "type": "string",
+              "pattern": "^#[0-9a-f]{6}$"
+            },
+            "motif": {
+              "enum": [
+                "frame",
+                "portals",
+                "paint",
+                "rocks",
+                "chambers",
+                "moon",
+                "stripes",
+                "maze",
+                "pyramid"
+              ]
+            },
+            "face": {
+              "enum": [
+                "sans",
+                "serif",
+                "mono",
+                "wide"
+              ]
+            }
+          }
+        },
+        "needs_gpu": {
+          "type": "boolean",
+          "description": "derived: whether it draws, as the player decides it from the config (web/image.mjs settings(config).draws)"
+        },
+        "checked": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "level",
+            "note",
+            "oracle",
+            "tests",
+            "date"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "level": {
+              "enum": [
+                "builds",
+                "starts",
+                "plays",
+                null
+              ]
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "oracle": {
+              "type": "string"
+            },
+            "tests": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "date": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+            }
+          },
+          "description": "derived from docs/status.md#levels: the level apart from its note, its oracle, the tests that check it, and the day its row last changed"
+        },
+        "measured": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "date",
+            "machine",
+            "host",
+            "how",
+            "first_seconds",
+            "end_seconds",
+            "image"
+          ],
+          "additionalProperties": false,
+          "description": "added, measured by tools/publish.sh when it ran this version's image: its first picture (a program: its first line) and its end, in seconds from the start, on a named machine",
+          "properties": {
+            "date": {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+            },
+            "machine": {
+              "type": "object",
+              "required": [
+                "cpu",
+                "cores",
+                "os",
+                "memory_gb",
+                "node"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "cpu": {
+                  "type": "string"
+                },
+                "cores": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "os": {
+                  "type": "string"
+                },
+                "memory_gb": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "node": {
+                  "type": "string"
+                }
+              }
+            },
+            "host": {
+              "type": "string"
+            },
+            "how": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "first_seconds": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "end_seconds": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "image": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            }
+          }
+        },
+        "download": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "bytes",
+            "gzip",
+            "files",
+            "file_bytes",
+            "module_bytes"
+          ],
+          "additionalProperties": false,
+          "description": "added, derived from the image: what a page fetches, every file of its drive once and its modules, in bytes and gzip-compressed",
+          "properties": {
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "gzip": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "files": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "file_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "module_bytes": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "media": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "poster",
+            "recording"
+          ],
+          "additionalProperties": false,
+          "description": "added: the site's paths of a poster (a frame of our run, or a program's output as text) and a short recording, for apps of our own sources",
+          "properties": {
+            "poster": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "recording": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "play": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "added: a published app's link to the player on the site, /play/<version>/?app=<app>, with &needs=webgpu when it draws and &touch=<controls> when its listing has [touch] (docs/player.md); null otherwise"
+        }
+      }
+    },
+    "input": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "file",
+        "how",
+        "sha256",
+        "unpinned",
+        "url",
+        "size",
+        "where",
+        "steam"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "file",
+            "folder"
+          ]
+        },
+        "file": {
+          "type": "string"
+        },
+        "how": {
+          "enum": [
+            "built",
+            "publisher",
+            "yours"
+          ]
+        },
+        "sha256": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "unpinned": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "size": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "where": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "steam": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "app",
+            "depot",
+            "manifest",
+            "path"
+          ],
+          "additionalProperties": false,
+          "description": "added: the Steam app that ships it ([input.steam], spec/recipe.md#steam): its app, depot and manifest, and its path below the app's folder; null when Steam does not",
+          "properties": {
+            "app": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "depot": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "manifest": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[0-9]+$"
+            },
+            "path": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "part": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "version",
+        "licence",
+        "home",
+        "what",
+        "source"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "title": {
+          "type": "string"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "licence": {
+          "type": "string",
+          "description": "an SPDX licence expression"
+        },
+        "home": {
+          "type": "string"
+        },
+        "what": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "description": "where the part's exact source is: an archive and its sha256; a git repository and its commit or tag (or why it is not pinned); or this repository's folder at the release's tag (ours)",
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "ours": {
+          "const": true
+        },
+        "git": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "tag": {
+          "type": "string"
+        },
+        "unpinned": {
+          "type": "string"
+        }
+      }
+    },
+    "draft": {
+      "type": "object",
+      "required": [
+        "app",
+        "type",
+        "title",
+        "subtitle",
+        "year",
+        "maker",
+        "publisher",
+        "blurb",
+        "about",
+        "devices",
+        "controls",
+        "saves",
+        "get",
+        "build",
+        "touch",
+        "card",
+        "base",
+        "platform",
+        "state",
+        "why",
+        "needs_gpu"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "app": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "type": {
+          "enum": [
+            "game",
+            "program",
+            "test"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "subtitle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "year": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maker": {
+          "type": "string"
+        },
+        "publisher": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "blurb": {
+          "type": "string"
+        },
+        "about": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "short paragraphs"
+        },
+        "devices": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "keyboard",
+              "mouse",
+              "gamepad"
+            ]
+          }
+        },
+        "controls": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "keys",
+              "does"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "keys": {
+                "type": "string"
+              },
+              "does": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "saves": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "get": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "how",
+              "page"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "how": {
+                "type": "string"
+              },
+              "page": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "description": "per input the person gives or fetches: where they get it, and the page for it"
+        },
+        "build": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "seconds",
+            "installed_bytes",
+            "machine",
+            "date"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "seconds": {
+              "type": "number",
+              "minimum": 0
+            },
+            "installed_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "machine": {
+              "type": "string"
+            },
+            "date": {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+            }
+          },
+          "description": "measured: a build from nothing on a person's machine"
+        },
+        "touch": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "added, experimental (its form may change without a new schema): its listing's [touch], the gamepad's controls a player draws on a touchscreen; null when it has none",
+          "required": [
+            "pad"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "pad": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": [
+                  "control",
+                  "label"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "control": {
+                    "enum": [
+                      "left-stick",
+                      "right-stick",
+                      "dpad",
+                      "a",
+                      "b",
+                      "x",
+                      "y",
+                      "lb",
+                      "rb",
+                      "lt",
+                      "rt",
+                      "view",
+                      "menu",
+                      "l3",
+                      "r3"
+                    ]
+                  },
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 12
+                  }
+                }
+              }
+            }
+          }
+        },
+        "card": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "added: its listing's [card], how the launcher draws its title card: the gradient's two colours (top left to bottom right), the title's ink and face, and a motif of ours (frame: the app's own poster); null when it has none",
+          "required": [
+            "colours",
+            "ink",
+            "motif",
+            "face"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "colours": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              }
+            },
+            "ink": {
+              "type": "string",
+              "pattern": "^#[0-9a-f]{6}$"
+            },
+            "motif": {
+              "enum": [
+                "frame",
+                "portals",
+                "paint",
+                "rocks",
+                "chambers",
+                "moon",
+                "stripes",
+                "maze",
+                "pyramid"
+              ]
+            },
+            "face": {
+              "enum": [
+                "sans",
+                "serif",
+                "mono",
+                "wide"
+              ]
+            }
+          }
+        },
+        "base": {
+          "type": "string",
+          "pattern": "^base/[a-z0-9-]+:[0-9]+$"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        },
+        "needs_gpu": {
+          "type": "boolean",
+          "description": "derived: whether it draws, as the player decides it from the config (web/image.mjs settings(config).draws)"
+        }
+      }
+    }
+  }
+}

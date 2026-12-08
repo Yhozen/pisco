@@ -1,0 +1,1382 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Direct3D 11 (d3d11.dll): the device, its immediate context, resources, views, state objects and shaders, on the
+// GPU ring as Direct3D 12's records (rt/d3d12_cmd.h). The back end (web/gpu/backend.js, null.js) cannot tell them
+// from Direct3D 12's: shaders are found by their container's digest and bound by register (docs/ezengine.md, "The
+// shader contract"), pipeline states are D3D12_GRAPHICS_PIPELINE_STATE_DESCs, and the context's calls become the
+// words of a command list sent at Flush, Present and whenever the CPU must see what the GPU did.
+//
+// - One root signature for every draw: for the vertex and the pixel stage each a table of constant buffers (b0-b13),
+//   unordered access views (u0-u7) and shader resources (t0-t127), and a table of samplers (s0-s15), with the stage's
+//   visibility. A draw whose stage's bindings changed writes that stage's table into an arena of guest memory.
+// - Buffers live in guest memory (the back end uploads what a submission reads and reads back what it writes). A
+//   buffer the CPU writes again while the GPU may still read it (Map with DISCARD, UpdateSubresource) moves to its
+//   next slot: dynamic and constant buffers have several, each at a 256-byte boundary.
+// - Textures live on the GPU only: initial data, UpdateSubresource and a mapped dynamic texture's Unmap are
+//   GPU_R_WRITE_TEXTURE records; a staging texture mapped for reading is read back by GPU_R_READ_TEXTURE.
+// - The context holds a reference to everything bound, as Direct3D 11 does; an object whose last reference goes
+//   is destroyed on the ring after the words that use it are sent, and its memory freed two presents later.
+#include "../gdk/d3d12.h"
+#include "../gdk/dxgi.h"
+#include "d3d11_layout.gen.h"
+
+#define DXGI_ERROR_NOT_FOUND 0x887A0002u
+#define DXGI_ERROR_WAS_STILL_DRAWING 0x887A000Au
+#define E_POINTER 0x80004003u
+
+enum { K_DEVICE, K_CONTEXT, K_BUFFER, K_TEX1D, K_TEX2D, K_TEX3D, K_SRV, K_RTV, K_DSV, K_UAV, K_VS, K_PS, K_GS, K_HS, K_DS, K_CS,
+  K_IL, K_BLEND, K_RAST, K_DEPTH, K_SAMPLER, K_QUERY, K_LINKAGE, K_CMDLIST, K_COUNT };
+#define D11MAGIC 0x44334431u
+// every object: its vtable first (a COM pointer), then ours
+typedef struct D11 { u64 vtbl; u32 magic, kind; s32 refs; u32 id; } D11;
+typedef struct Res {
+  D11 o; u32 dim, format, width, height, depth, mips, samples, usage, bind, cpu, misc, stride; // dim: 0 buffer, 1, 2, 3
+  u64 mem; u32 bytes, slot_bytes, slots, cur; u32 *busy;   // a buffer: `slots` copies of `bytes` in guest memory; busy: the batch that last used a slot
+  u8 *held;                                                // ... and a slot's: the GPU wrote it, and its bytes are not in guest memory (gpu_wrote)
+  u64 *maps;                                               // a texture: each subresource's mapped memory
+  u32 last;                                                // the batch that last used it (a texture)
+  u32 asked, quality;                                      // the sample count and quality the app asked for (samples: WebGPU's, 1 or 4)
+} Res;
+typedef struct { D11 o; Res *res; u32 w[8]; u32 format, dim; u64 first, count; } View; // w: the descriptor's words (rt/d3d12_cmd.h)
+typedef struct { D11 o; u8 *code; u32 size, pso, n_t, n_s; } Shader; // pso: a compute shader's pipeline state, once made; n_t, n_s: its highest t and s register + 1
+typedef struct { D11 o; u8 *elems; u32 n; } Layout;                                   // D3D11_INPUT_ELEMENT_DESCs, names copied
+typedef struct { D11 o; u8 desc[328]; } State;                                       // the D3D12 form of a blend, rasterizer or depth state; a sampler's descriptor
+typedef struct Query { D11 o; u32 type, misc, done; u64 t; struct Res *buf; } Query; // done: the batch of its End; t: a timestamp's time; buf: an occlusion count's
+
+static u32 next_id = 0x40000000u; // apart from Direct3D 12's ids
+static u32 new_id(void) { return __atomic_fetch_add(&next_id, 1, __ATOMIC_RELAXED); }
+static pthread_mutex_t d11_lock = PTHREAD_MUTEX_INITIALIZER;
+
+// ---- vtables ----
+static const char *const kind_name[K_COUNT] = {"Device", "Context", "Buffer", "Texture1D", "Texture2D", "Texture3D", "SRV", "RTV", "DSV", "UAV",
+  "VertexShader", "PixelShader", "GeometryShader", "HullShader", "DomainShader", "ComputeShader", "InputLayout", "BlendState", "RasterizerState",
+  "DepthStencilState", "SamplerState", "Query", "ClassLinkage", "CommandList"};
+static u64 vtables[K_COUNT];
+// "<Class>_<method>", then "Child_<method>" (IUnknown and ID3D11DeviceChild), else a named stub
+static u64 vtable(int k) {
+  if (vtables[k]) return vtables[k];
+  const D3d11Layout *l = &d3d11_layouts[k];
+  u64 *vt = calloc(l->count, 8);
+  for (unsigned i = 0; i < l->count; i++) {
+    char n[160]; snprintf(n, sizeof n, "%s_%s", l->cls, l->methods[i]);
+    u64 a = rt_dynamic_import("d3d11", n);
+    if (!a) { snprintf(n, sizeof n, "Child_%s", l->methods[i]); a = rt_dynamic_import("d3d11", n); }
+    if (!a) { snprintf(n, sizeof n, "d3d11.dll!%s::%s", l->iface, l->methods[i]); a = rt_stub_import(n); }
+    vt[i] = a;
+  }
+  return vtables[k] = (uptr)vt;
+}
+static void *obj_new(int k, size_t size) {
+  D11 *o = calloc(1, size); o->vtbl = vtable(k); o->magic = D11MAGIC; o->kind = (u32)k; o->refs = 1; o->id = new_id();
+  return o;
+}
+static D11 *obj(u64 p) { D11 *o = (D11 *)GP(p); return p && o->magic == D11MAGIC ? o : 0; }
+static Res *res_of(u64 p) { D11 *o = obj(p); return o && o->kind >= K_BUFFER && o->kind <= K_TEX3D ? (Res *)o : 0; }
+static int parse_guid(const char *s, u8 out[16]) {
+  unsigned a, b, c2, d[8];
+  if (sscanf(s, "%8x-%4x-%4x-%2x%2x-%2x%2x%2x%2x%2x%2x", &a, &b, &c2, &d[0], &d[1], &d[2], &d[3], &d[4], &d[5], &d[6], &d[7]) != 11) return 0;
+  memcpy(out, &a, 4); u16 bb = (u16)b, cc = (u16)c2; memcpy(out + 4, &bb, 2); memcpy(out + 6, &cc, 2);
+  for (int i = 0; i < 8; i++) out[8 + i] = (u8)d[i];
+  return 1;
+}
+static int iid_is(u64 riid, const char *s) { u8 g[16]; return riid && parse_guid(s, g) && !memcmp((void *)GP(riid), g, 16); }
+static int has_iid(int k, u64 riid) { const D3d11Layout *l = &d3d11_layouts[k]; for (unsigned i = 0; i < l->iid_count; i++) if (iid_is(riid, l->iids[i])) return 1; return 0; }
+// hands out o (a reference is the caller's to add) as QueryInterface does
+static u32 give(D11 *o, u64 riid, u64 ppv) {
+  if (!ppv) return E_POINTER;
+  if (riid && !has_iid((int)o->kind, riid)) { M64(ppv) = 0; return E_NOINTERFACE; }
+  M64(ppv) = (uptr)o; return S_OK;
+}
+
+// ---- the device and its context ----
+typedef struct { D11 o; u32 level, flags; } Dev11;
+#define STAGES 2   // vertex, pixel (the stages with a table in the root signature); compute has its own
+typedef struct {
+  Shader *shader; Res *cb[14]; u32 cb_first[14], cb_count[14]; View *srv[128]; State *smp[16]; View *uav[8];
+  u32 n_srv, n_smp;
+  int dirty, smp_dirty; u64 table, smp_table; u64 cb_va[14]; u32 slots_sig, t_rows, s_rows;   // what the last tables were written with
+} Stage;
+typedef struct {
+  D11 o;
+  List words; u32 batch; u32 batch_head[4096];
+  Stage st[STAGES], cs; View *cs_uav[64]; u32 n_cs_uav;
+  D11 *gs;   // the geometry shader bound: its draws are not drawn (prepare_draw)
+  struct { Res *buf; u32 stride, offset; } vb[32]; u32 n_vb; Res *ib; u32 ib_format, ib_offset;
+  Layout *il; u32 topology; State *blend, *rast, *depth; float blend_factor[4]; u32 sample_mask, stencil_ref;
+  View *rtv[8], *dsv; u32 n_rtv;
+  float vp[16][6]; u32 n_vp; s32 sc[16][4]; u32 n_sc;
+  // what the words of this batch have said already (sent again after each flush)
+  int fresh; u32 tables_sent, pso, topo_sent; int vb_dirty, ib_dirty, vp_dirty, rt_dirty, om_dirty; u64 vb_va[32]; u64 ib_va;
+  u64 arena, arena_used;
+  struct Query *counting[16]; u32 n_counting;   // occlusion queries begun and not ended: each batch begins them again
+} Ctx;
+static Dev11 *the_device; static Ctx *the_ctx;
+#define ARENA_BYTES (4u << 20)
+
+// slots of the GPU's view: a batch is the words between two flushes
+static int batch_busy(Ctx *x, u32 b) {
+  if (!b || !x) return 0;
+  if (b == x->batch) return 1;
+  if (x->batch - b >= 4096) return 0;
+  return (s32)(__atomic_load_n(&ring[GPU_H_TAIL], __ATOMIC_ACQUIRE) - x->batch_head[b & 4095]) < 0;
+}
+static void ctx_flush(Ctx *x) {
+  if (!x || !x->words.n) return;
+  d3d12_execute_words(0, &x->words);
+  x->batch_head[x->batch & 4095] = __atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE);
+  __atomic_fetch_add(&ring[GPU_H_SUBMITTED], 1, __ATOMIC_RELAXED);
+  x->batch++; x->words.n = 0; x->fresh = 1;
+}
+// everything sent so far has run (and what it wrote of guest memory is there)
+static void ctx_finish(Ctx *x) { ctx_flush(x); rt_gpu_drain(); }
+static u32 *emit(Ctx *x, u32 op, u32 n) { return d3d12_emit(&x->words, op, n); }
+
+// ---- references, and the end of objects ----
+typedef struct Dead { void *p; u32 frame; struct Dead *next; } Dead;
+static Dead *dead; static u32 frames;
+static void bury(void *p) { if (!p) return; Dead *d = malloc(sizeof *d); d->p = p; d->frame = frames; pthread_mutex_lock(&d11_lock); d->next = dead; dead = d; pthread_mutex_unlock(&d11_lock); }
+static void free_buried(void) { // memory the GPU cannot read any more: two presents shown since
+  u32 shown = rt_gpu_ring ? __atomic_load_n(&ring[GPU_H_PRESENTS], __ATOMIC_ACQUIRE) : 0;
+  pthread_mutex_lock(&d11_lock);
+  for (Dead **pd = &dead; *pd;) { Dead *d = *pd; if (shown > d->frame + 1) { *pd = d->next; free(d->p); free(d); } else pd = &d->next; }
+  pthread_mutex_unlock(&d11_lock);
+}
+static void ref(D11 *o) { if (o) __atomic_fetch_add(&o->refs, 1, __ATOMIC_RELAXED); }
+static void destroy(D11 *o);
+static s32 unref(D11 *o) {
+  if (!o) return 0;
+  s32 r = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
+  if (r == 0) destroy(o);
+  return r < 0 ? 0 : r;
+}
+static void destroy(D11 *o) {
+  if (o->kind == K_DEVICE || o->kind == K_CONTEXT) { o->refs = 1; return; } // kept: one device for the process
+  ctx_flush(the_ctx); // words that use it go first
+  o->magic = 0;
+  if (o->kind >= K_BUFFER && o->kind <= K_TEX3D) {
+    Res *r = (Res *)o; u32 id = o->id; rec_words(GPU_R_DESTROY, &id, 1);
+    if (r->mem) bury((void *)(uptr)r->mem);
+    if (r->maps) { for (u32 i = 0; i < r->mips * (r->dim == 3 ? 1 : r->depth); i++) if (r->maps[i]) bury((void *)(uptr)r->maps[i]); bury(r->maps); }
+    bury(r->busy); bury(r->held);
+  } else if (o->kind >= K_SRV && o->kind <= K_UAV) unref(&((View *)o)->res->o);
+  else if (o->kind >= K_VS && o->kind <= K_CS) bury(((Shader *)o)->code);
+  else if (o->kind == K_IL) bury(((Layout *)o)->elems);
+  else if (o->kind == K_QUERY && ((Query *)o)->buf) {
+    Ctx *x = the_ctx; for (u32 i = 0; i < x->n_counting; i++) if (x->counting[i] == (Query *)o) { x->counting[i] = x->counting[--x->n_counting]; break; }
+    unref(&((Query *)o)->buf->o);
+  }
+  bury(o);
+}
+// a binding slot of the context takes a reference to what it holds
+static void hold(void *slot, void *v) { D11 **s = slot, *o = v; if (*s == o) return; ref(o); D11 *old = *s; *s = o; unref(old); }
+
+IMP(d3d11, Child_QueryInterface) {
+  D11 *o = obj(ARG(0));
+  if (o && has_iid((int)o->kind, ARG(1))) { ref(o); M64(ARG(2)) = ARG(0); RET(S_OK); return; }
+  // a resource is an IDXGIResource / IDXGISurface for the apps that ask; a view or state is only itself
+  if (rt_trace) { u8 *g = (u8 *)GP(ARG(1)); rt_log("d3d11: %s QueryInterface %02x%02x%02x%02x-...: no", o ? kind_name[o->kind] : "?", g[3], g[2], g[1], g[0]); }
+  if (ARG(2)) M64(ARG(2)) = 0;
+  RET(E_NOINTERFACE);
+}
+IMP(d3d11, Child_AddRef) { D11 *o = obj(ARG(0)); if (o) ref(o); RET(o ? o->refs : 1); }
+IMP(d3d11, Child_Release) { RET(unref(obj(ARG(0)))); }
+IMP(d3d11, Child_GetDevice) { if (ARG(1)) { ref(&the_device->o); M64(ARG(1)) = (uptr)the_device; } }
+IMP(d3d11, Child_GetPrivateData) { if (ARG(2)) M32(ARG(2)) = 0; RET(DXGI_ERROR_NOT_FOUND); }
+IMP(d3d11, Child_SetPrivateData) { RET(S_OK); }
+IMP(d3d11, Child_SetPrivateDataInterface) { RET(S_OK); }
+IMP(d3d11, Device_GetPrivateData) { if (ARG(2)) M32(ARG(2)) = 0; RET(DXGI_ERROR_NOT_FOUND); }
+IMP(d3d11, Device_SetPrivateData) { RET(S_OK); }
+IMP(d3d11, Device_SetPrivateDataInterface) { RET(S_OK); }
+
+// ---- formats ----
+// bytes of a texel (of a 4 x 4 block for the compressed formats, *block = 4)
+static u32 fmt_bytes(u32 f, u32 *block) {
+  *block = 1;
+  switch (f) {
+  case 1: case 2: case 3: case 4: return 16;
+  case 5: case 6: case 7: case 8: return 12;
+  case 9: case 10: case 11: case 12: case 13: case 14: case 15: case 16: case 17: case 18: case 19: case 20: case 21: case 22: return 8;
+  case 70: case 71: case 72: case 79: case 80: case 81: *block = 4; return 8;
+  case 73: case 74: case 75: case 76: case 77: case 78: case 82: case 83: case 84: case 94: case 95: case 96: case 97: case 98: case 99: *block = 4; return 16;
+  case 48: case 49: case 50: case 51: case 52: case 53: case 54: case 55: case 56: case 57: case 58: case 59: case 85: case 86: case 115: return 2;
+  case 60: case 61: case 62: case 63: case 64: case 65: return 1;
+  default: return 4;
+  }
+}
+
+// ---- device creation ----
+static Ctx *make_context(void);
+static Dev11 *make_device(u32 level, u32 flags) {
+  if (!the_device) {
+    the_device = obj_new(K_DEVICE, sizeof(Dev11)); the_device->level = level; the_device->flags = flags;
+    the_ctx = make_context();
+    rt_log("d3d11: device created, feature level %x", level);
+  }
+  return the_device;
+}
+// the feature level asked for: the first of the list we have (11.1 and below), or 11.0 without a list
+static int pick_level(u64 levels, u32 n, u32 *out) {
+  if (!levels || !n) { *out = 0xb000; return 1; }
+  for (u32 i = 0; i < n; i++) { u32 l = M32(levels + 4 * i); if (l <= 0xb100 && l >= 0x9100) { *out = l; return 1; } }
+  return 0;
+}
+static u32 create_device(u64 levels, u32 n, u32 flags, u64 ppdev, u64 plevel, u64 ppctx) {
+  u32 level; if (!pick_level(levels, n, &level)) return E_INVALIDARG;
+  Dev11 *d = make_device(level, flags);
+  if (plevel) M32(plevel) = d->level;
+  if (ppdev) { ref(&d->o); M64(ppdev) = (uptr)d; }
+  if (ppctx) { ref(&the_ctx->o); M64(ppctx) = (uptr)the_ctx; }
+  return ppdev ? S_OK : S_FALSE;
+}
+// (adapter, driver type, software, flags, levels, level count, SDK version, &device, &level, &context)
+IMP(d3d11, D3D11CreateDevice) { RET(create_device(ARG(4), (u32)ARG(5), (u32)ARG(3), ARG(7), ARG(8), ARG(9))); }
+u64 rt_dxgi_swapchain_d3d11(u64 device, u64 desc);   // dxgi_swapchain.c
+// (adapter, driver type, software, flags, levels, level count, SDK version, swap chain desc, &swap chain, &device, &level, &context)
+IMP(d3d11, D3D11CreateDeviceAndSwapChain) {
+  u32 hr = create_device(ARG(4), (u32)ARG(5), (u32)ARG(3), ARG(9), ARG(10), ARG(11));
+  if (hr & 0x80000000u) { RET(hr); return; }
+  if (ARG(8)) { if (!ARG(7)) { RET(E_INVALIDARG); return; } M64(ARG(8)) = rt_dxgi_swapchain_d3d11((uptr)the_device, ARG(7)); }
+  RET(hr);
+}
+u64 rt_dxgi_device(u64 d3d_device); // dxgi.c
+int rt_d3d11_is_device(u64 p) { D11 *o = obj(p); return o && o->kind == K_DEVICE; }
+static int is_device_iid(u64 riid) { return has_iid(K_DEVICE, riid); }
+extern int (*rt_dxgi_device_iid_hook)(u64 riid); // dxgi.c: IDXGIDevice::QueryInterface back to the device
+IMP(d3d11, Device_QueryInterface) {
+  u64 riid = ARG(1), ppv = ARG(2); if (!ppv) { RET(E_POINTER); return; }
+  if (has_iid(K_DEVICE, riid)) { ref(&the_device->o); M64(ppv) = ARG(0); RET(S_OK); return; }
+  // IDXGIDevice, IDXGIDevice1 to 4: the display side of the device (dxgi.c)
+  if (iid_is(riid, "54ec77fa-1377-44e6-8c32-88fd5f44c84c") || iid_is(riid, "77db970f-6276-48ba-ba28-070143b4392c") || iid_is(riid, "05008617-fbfd-4051-a790-144884b4f6a9")
+      || iid_is(riid, "6007896c-3244-4afd-bf18-a6d3beda5023") || iid_is(riid, "95b4f95f-d8da-4ca4-9ee6-3b76d5968a10")) {
+    rt_dxgi_device_iid_hook = is_device_iid; M64(ppv) = rt_dxgi_device(ARG(0)); RET(S_OK); return;
+  }
+  if (rt_trace) { u8 *g = (u8 *)GP(riid); rt_log("d3d11: Device QueryInterface %02x%02x%02x%02x-...: no", g[3], g[2], g[1], g[0]); }
+  M64(ppv) = 0; RET(E_NOINTERFACE);
+}
+IMP(d3d11, Device_AddRef) { RET(++the_device->o.refs); }
+IMP(d3d11, Device_Release) { RET(the_device->o.refs > 1 ? --the_device->o.refs : 1); }
+IMP(d3d11, Device_GetFeatureLevel) { RET(the_device->level); }
+IMP(d3d11, Device_GetCreationFlags) { RET(the_device->flags); }
+IMP(d3d11, Device_GetDeviceRemovedReason) { RET(S_OK); }
+IMP(d3d11, Device_SetExceptionMode) { RET(S_OK); }
+IMP(d3d11, Device_GetExceptionMode) { RET(0); }
+static void give_context(u64 pp) { if (pp) { ref(&the_ctx->o); M64(pp) = (uptr)the_ctx; } }
+IMP(d3d11, Device_GetImmediateContext) { give_context(ARG(1)); }
+IMP(d3d11, Device_GetImmediateContext1) { give_context(ARG(1)); }
+IMP(d3d11, Device_GetImmediateContext2) { give_context(ARG(1)); }
+IMP(d3d11, Device_GetImmediateContext3) { give_context(ARG(1)); }
+// (flags, &context): deferred contexts are not made yet; refused, as a driver out of memory for one would
+static void no_deferred(Cpu *c) {
+  static int told; if (!told++) rt_log("d3d11: CreateDeferredContext: E_NOTIMPL (no deferred contexts yet: draw on the immediate one)");
+  if (ARG(2)) M64(ARG(2)) = 0;
+  RET(0x80004001u);
+}
+IMP(d3d11, Device_CreateDeferredContext) { no_deferred(c); }
+IMP(d3d11, Device_CreateDeferredContext1) { no_deferred(c); }
+IMP(d3d11, Device_CreateDeferredContext2) { no_deferred(c); }
+IMP(d3d11, Device_CreateDeferredContext3) { no_deferred(c); }
+// (format, &support): every usage of every format, as a GPU of feature level 11.1 has for the common ones
+IMP(d3d11, Device_CheckFormatSupport) { u32 f = (u32)ARG(1); if (!ARG(2)) { RET(E_INVALIDARG); return; } M32(ARG(2)) = f ? 0x0FFFFFFFu : 0; RET(f ? S_OK : E_INVALIDARG); }
+// (format, samples, &levels): one level for 1 and 4 samples (WebGPU's), none for others or a compressed format
+static u32 ms_levels(u32 f, u32 n) { u32 block; fmt_bytes(f, &block); return f && block == 1 && (n == 1 || n == 4) ? 1 : 0; }
+IMP(d3d11, Device_CheckMultisampleQualityLevels) { if (ARG(3)) M32(ARG(3)) = ms_levels((u32)ARG(1), (u32)ARG(2)); RET(S_OK); }
+IMP(d3d11, Device_CheckMultisampleQualityLevels1) { if (ARG(4)) M32(ARG(4)) = ms_levels((u32)ARG(1), (u32)ARG(2)); RET(S_OK); }
+// (feature, data, size): threading {concurrent creates, command lists}, the rest answered with zeros (nothing optional)
+IMP(d3d11, Device_CheckFeatureSupport) {
+  u32 f = (u32)ARG(1); u64 p = ARG(2), n = (u32)ARG(3);
+  if (!p) { RET(E_INVALIDARG); return; }
+  memset((void *)GP(p), 0, n);
+  if (f == 0 && n >= 8) M32(p) = 1;                         // D3D11_FEATURE_THREADING: concurrent creates; no driver command lists
+  if (f == 2 && n >= 4) M32(p) = 1;                         // D3D10_X_HARDWARE_OPTIONS: compute shaders on 4.x
+  RET(S_OK);
+}
+IMP(d3d11, Device_CheckCounterInfo) { if (ARG(1)) memset((void *)GP(ARG(1)), 0, 12); }
+// no counters (CheckCounterInfo says none of the device's own): CheckCounter's description is not one, CreateCounter's
+// counter is not supported
+IMP(d3d11, Device_CheckCounter) { RET(E_INVALIDARG); }
+IMP(d3d11, Device_CreateCounter) { if (ARG(2)) M64(ARG(2)) = 0; RET(0x887A0004u); } // DXGI_ERROR_UNSUPPORTED
+// (event, &cookie): the device is never removed, so the event is never set
+IMP(d3d11, Device_RegisterDeviceRemovedEvent) { if (ARG(2)) M32(ARG(2)) = 0; RET(S_OK); }
+IMP(d3d11, Device_UnregisterDeviceRemoved) {}
+// what is shared with another process or device, fences, class instances and saved context states are not made: the
+// call fails (E_NOTIMPL, the object null), said once for each, as the refused shader stages are
+static void refuse(Cpu *c, const char *what, u64 out) {
+  static const char *told[16]; static int n;
+  int seen = 0; for (int i = 0; i < n; i++) if (told[i] == what) seen = 1;
+  if (!seen) { if (n < 16) told[n++] = what; rt_log("d3d11: %s: E_NOTIMPL", what); }
+  if (out) M64(out) = 0;
+  RET(0x80004001u);
+}
+IMP(d3d11, Device_OpenSharedResource) { refuse(c, "OpenSharedResource", ARG(3)); }        // (handle, riid, &resource)
+IMP(d3d11, Device_OpenSharedResource1) { refuse(c, "OpenSharedResource1", ARG(3)); }
+IMP(d3d11, Device_OpenSharedResourceByName) { refuse(c, "OpenSharedResourceByName", ARG(4)); } // (name, access, riid, &resource)
+IMP(d3d11, Device_OpenSharedFence) { refuse(c, "OpenSharedFence", ARG(3)); }
+IMP(d3d11, Device_CreateFence) { refuse(c, "CreateFence", ARG(4)); }                       // (value, flags, riid, &fence)
+IMP(d3d11, Device_CreateDeviceContextState) { refuse(c, "CreateDeviceContextState", ARG(7)); } // (flags, levels, count, SDK, riid, &level, &state)
+IMP(d3d11, ClassLinkage_GetClassInstance) { refuse(c, "GetClassInstance", ARG(3)); }       // (name, index, &instance)
+IMP(d3d11, ClassLinkage_CreateClassInstance) { refuse(c, "CreateClassInstance", ARG(6)); } // (type, 4 offsets, &instance)
+IMP(d3d11, CommandList_GetContextFlags) { RET(0); }
+
+// ---- resources ----
+static void res_record(Res *r) {
+  u32 dim = r->dim == 0 ? 0 : r->dim;   // the ring's: 0 buffer, 1 tex1d, 2 tex2d, 3 tex3d
+  u32 flags = (r->bind & 0x20 ? 1 : 0) | (r->bind & 0x40 ? 2 : 0) | (r->bind & 0x80 ? 4 : 0) | (r->dim == 0 ? GPU_RESOURCE_CBV_TAIL : 0)
+    | (r->dim == 0 && !(r->cpu & 0x20000) ? GPU_RESOURCE_WRITE_ONLY : 0);   // (no D3D11_CPU_ACCESS_READ)
+  u64 size = r->dim == 0 ? (u64)r->slot_bytes * r->slots : r->width;
+  u32 w[15] = {r->o.id, dim, r->format, (u32)size, (u32)(size >> 32), r->height, r->depth, r->mips, r->samples, flags, r->dim == 0 ? 2 : 1, (u32)r->mem, (u32)r->mem, (u32)(r->mem >> 32), (u32)(r->mem >> 32)};
+  rec_words(GPU_R_RESOURCE, w, 15);
+}
+static u64 slot_va(Res *r) { return r->mem + (u64)r->cur * r->slot_bytes; }
+// D3D11_BUFFER_DESC {bytes, usage, bind, cpu access, misc, stride}
+IMP(d3d11, Device_CreateBuffer) { // (desc, initial data, &buffer)
+  u64 d = ARG(1), init = ARG(2);
+  if (!d || !M32(d)) { RET(E_INVALIDARG); return; }
+  if (!ARG(3)) { RET(S_FALSE); return; }
+  Res *r = obj_new(K_BUFFER, sizeof(Res));
+  r->bytes = M32(d); r->usage = M32(d + 4); r->bind = M32(d + 8); r->cpu = M32(d + 12); r->misc = M32(d + 16); r->stride = M32(d + 20);
+  r->format = 0; r->height = r->depth = r->mips = r->samples = 1; r->width = r->bytes;
+  r->slot_bytes = (r->bytes + 255) & ~255u;
+  if ((r->misc & 0x40) && r->stride) while (r->slot_bytes % r->stride) r->slot_bytes += 256; // a structured buffer's slots: whole elements
+  // the CPU writes it again while the GPU reads it: dynamic buffers by Map, constant buffers by UpdateSubresource
+  u32 many = r->usage == 2 || (r->usage == 0 && (r->bind & 4)) ? (1u << 20) / r->slot_bytes : 1;
+  r->slots = r->usage == 1 || r->usage == 3 ? 1 : many < 2 ? 2 : many > 1024 ? 1024 : many;
+  r->mem = (uptr)aligned_alloc(256, (size_t)r->slot_bytes * r->slots);
+  if (!r->mem) { free(r); RET(E_OUTOFMEMORY); return; }
+  memset((void *)GP(r->mem), 0, (size_t)r->slot_bytes * r->slots);
+  r->busy = calloc(r->slots, 4); r->held = calloc(r->slots, 1);
+  if (init && M64(init)) memcpy((void *)GP(r->mem), (void *)GP(M64(init)), r->bytes);
+  res_record(r);
+  if (rt_trace) rt_log("d3d11: buffer %u %u bytes usage %u bind 0x%x, %u slots", r->o.id, r->bytes, r->usage, r->bind, r->slots);
+  M64(ARG(3)) = (uptr)r; RET(S_OK);
+}
+// a texture's subresource rectangle into the GPU: rows of `pitch` bytes (block rows for compressed formats), slices
+// `slice` bytes apart; in records of at most 4 MiB
+static void write_texture(Res *r, u32 mip, u32 layer, u32 x, u32 y, u32 z, u32 w, u32 h, u32 d, u64 src, u32 pitch, u32 slice) {
+  u32 block, bpe = fmt_bytes(r->format, &block);
+  u32 bw = (w + block - 1) / block, bh = (h + block - 1) / block, row = bw * bpe;
+  if (!pitch) pitch = row; if (!slice) slice = pitch * bh;
+  for (u32 k = 0; k < d; k++) {
+    u32 per = (4u << 20) / row; if (!per) per = 1;
+    for (u32 b0 = 0; b0 < bh; b0 += per) {
+      u32 n = bh - b0 < per ? bh - b0 : per;
+      u8 *p = rec_begin(GPU_R_WRITE_TEXTURE, 36 + row * n);
+      u32 *hw = (u32 *)p;
+      hw[0] = r->o.id; hw[1] = mip; hw[2] = x; hw[3] = y + b0 * block; hw[4] = r->dim == 3 ? z + k : layer;
+      hw[5] = bw * block; hw[6] = n * block; hw[7] = 1; hw[8] = row;
+      for (u32 i = 0; i < n; i++) memcpy(p + 36 + (u64)i * row, (void *)GP(src + (u64)k * slice + (u64)(b0 + i) * pitch), row);
+      rec_end();
+    }
+  }
+}
+static u32 mip_size(u32 v, u32 mip) { v >>= mip; return v ? v : 1; }
+// (desc, initial data, &texture): Texture1D {w, mips, array, format, usage, bind, cpu, misc};
+// Texture2D {w, h, mips, array, format, samples {count, quality}, usage, bind, cpu, misc}; Texture3D {w, h, d, mips, format, usage, bind, cpu, misc}
+static void create_texture(Cpu *c, int dim) {
+  u64 d = ARG(1), init = ARG(2), out = ARG(3);
+  if (!d) { RET(E_INVALIDARG); return; }
+  if (!out) { RET(S_FALSE); return; }
+  Res *r = obj_new(K_TEX1D + dim - 1, sizeof(Res)); r->dim = (u32)dim; r->height = r->depth = r->samples = 1;
+  if (dim == 1) { r->width = M32(d); r->mips = M32(d + 4); r->depth = M32(d + 8); r->format = M32(d + 12); r->usage = M32(d + 16); r->bind = M32(d + 20); r->cpu = M32(d + 24); r->misc = M32(d + 28); }
+  else if (dim == 2) { r->width = M32(d); r->height = M32(d + 4); r->mips = M32(d + 8); r->depth = M32(d + 12); r->format = M32(d + 16); r->samples = M32(d + 20); r->usage = M32(d + 28); r->bind = M32(d + 32); r->cpu = M32(d + 36); r->misc = M32(d + 40); }
+  else { r->width = M32(d); r->height = M32(d + 4); r->depth = M32(d + 8); r->mips = M32(d + 12); r->format = M32(d + 16); r->usage = M32(d + 20); r->bind = M32(d + 24); r->cpu = M32(d + 28); r->misc = M32(d + 32); }
+  if (!r->samples) r->samples = 1; if (!r->depth) r->depth = 1;
+  // WebGPU multisamples with 4 samples only: 2 become 4, 8 and more become 4 too (GetDesc still says what was asked)
+  r->asked = r->samples; r->quality = dim == 2 ? M32(d + 24) : 0;
+  if (r->samples > 1) {
+    if (r->samples != 4) { static int told; if (!told++) rt_log("d3d11: a texture of %u samples is made with 4 (WebGPU's only multisample count)", r->samples); }
+    r->samples = 4; r->mips = 1;
+  }
+  if (!r->mips) { u32 m = r->width > r->height ? r->width : r->height; if (dim == 3 && r->depth > m) m = r->depth; r->mips = 1; while (m > 1) { m >>= 1; r->mips++; } }
+  u32 subs = r->mips * (dim == 3 ? 1 : r->depth);
+  r->maps = calloc(subs, 8);
+  res_record(r);
+  if (rt_trace) rt_log("d3d11: texture %u %ud %ux%ux%u format %u mips %u bind 0x%x usage %u", r->o.id, dim, r->width, r->height, r->depth, r->format, r->mips, r->bind, r->usage);
+  if (init) for (u32 s = 0; s < subs; s++) { // D3D11_SUBRESOURCE_DATA {data, row pitch, slice pitch} for each subresource, mips first
+    u64 sd = init + 16ull * s; u32 mip = s % r->mips, layer = s / r->mips;
+    if (M64(sd)) write_texture(r, mip, layer, 0, 0, 0, mip_size(r->width, mip), mip_size(r->height, mip), dim == 3 ? mip_size(r->depth, mip) : 1, M64(sd), M32(sd + 8), M32(sd + 12));
+  }
+  M64(out) = (uptr)r; RET(S_OK);
+}
+IMP(d3d11, Device_CreateTexture1D) { create_texture(c, 1); }
+IMP(d3d11, Device_CreateTexture2D) { create_texture(c, 2); }
+IMP(d3d11, Device_CreateTexture3D) { create_texture(c, 3); }
+IMP(d3d11, Device_CreateTexture2D1) { create_texture(c, 2); } // D3D11_TEXTURE2D_DESC1: the same, then a texture layout
+IMP(d3d11, Device_CreateTexture3D1) { create_texture(c, 3); }
+// the swap chain's back buffer (dxgi_swapchain.c): a render target and a shader resource
+u64 rt_d3d11_backbuffer(u32 w, u32 h, u32 format) {
+  Res *r = obj_new(K_TEX2D, sizeof(Res)); r->dim = 2; r->width = w; r->height = h; r->depth = r->mips = r->samples = 1; r->format = format;
+  r->bind = 0x28; r->maps = calloc(1, 8);
+  res_record(r);
+  return (uptr)r;
+}
+u32 rt_d3d11_id(u64 p) { D11 *o = obj(p); return o ? o->id : 0; }
+void rt_d3d11_release(u64 p) { unref(obj(p)); }
+u32 rt_d3d11_give(u64 p, u64 riid, u64 ppv) { D11 *o = obj(p); if (!o) return E_INVALIDARG; u32 hr = give(o, riid, ppv); if (hr == S_OK) ref(o); return hr; }
+IMP(d3d11, Buffer_GetType) { if (ARG(1)) M32(ARG(1)) = 1; }
+IMP(d3d11, Texture1D_GetType) { if (ARG(1)) M32(ARG(1)) = 2; }
+IMP(d3d11, Texture2D_GetType) { if (ARG(1)) M32(ARG(1)) = 3; }
+IMP(d3d11, Texture3D_GetType) { if (ARG(1)) M32(ARG(1)) = 4; }
+IMP(d3d11, Child_SetEvictionPriority) {}
+IMP(d3d11, Child_GetEvictionPriority) { RET(0); }
+IMP(d3d11, Buffer_GetDesc) { Res *r = res_of(ARG(0)); u64 d = ARG(1); M32(d) = r->bytes; M32(d + 4) = r->usage; M32(d + 8) = r->bind; M32(d + 12) = r->cpu; M32(d + 16) = r->misc; M32(d + 20) = r->stride; }
+IMP(d3d11, Texture1D_GetDesc) { Res *r = res_of(ARG(0)); u64 d = ARG(1); M32(d) = r->width; M32(d + 4) = r->mips; M32(d + 8) = r->depth; M32(d + 12) = r->format; M32(d + 16) = r->usage; M32(d + 20) = r->bind; M32(d + 24) = r->cpu; M32(d + 28) = r->misc; }
+IMP(d3d11, Texture2D_GetDesc) {
+  Res *r = res_of(ARG(0)); u64 d = ARG(1);
+  M32(d) = r->width; M32(d + 4) = r->height; M32(d + 8) = r->mips; M32(d + 12) = r->depth; M32(d + 16) = r->format; M32(d + 20) = r->asked ? r->asked : r->samples; M32(d + 24) = r->quality;
+  M32(d + 28) = r->usage; M32(d + 32) = r->bind; M32(d + 36) = r->cpu; M32(d + 40) = r->misc;
+}
+IMP(d3d11, Texture2D_GetDesc1) { imp_d3d11_Texture2D_GetDesc(c); M32(ARG(1) + 44) = 0; }
+IMP(d3d11, Texture3D_GetDesc) { Res *r = res_of(ARG(0)); u64 d = ARG(1); M32(d) = r->width; M32(d + 4) = r->height; M32(d + 8) = r->depth; M32(d + 12) = r->mips; M32(d + 16) = r->format; M32(d + 20) = r->usage; M32(d + 24) = r->bind; M32(d + 28) = r->cpu; M32(d + 32) = r->misc; }
+IMP(d3d11, Texture3D_GetDesc1) { imp_d3d11_Texture3D_GetDesc(c); M32(ARG(1) + 36) = 0; }
+
+// ---- views: their descriptor words (rt/d3d12_cmd.h), made once ----
+// the whole resource, as a view without a description sees it
+static void buf_view(View *v, Res *r, u32 fmt, u32 first, u32 count, u32 flags);
+static void view_whole(View *v, u32 kind, Res *r) {
+  u32 dim = r->dim == 0 ? 1 : r->dim == 1 ? (r->depth > 1 ? 3 : 2) : r->dim == 3 ? 8 : r->samples > 1 ? (r->depth > 1 ? 7 : 6) : r->depth > 1 ? 5 : 4;
+  if (kind == GPU_D_SRV && r->dim == 2 && (r->misc & 4)) dim = r->depth > 6 ? 10 : 9; // a cube
+  if (kind == GPU_D_DSV) dim = r->dim == 1 ? (r->depth > 1 ? 2 : 1) : r->samples > 1 ? (r->depth > 1 ? 6 : 5) : r->depth > 1 ? 4 : 3;
+  u32 w[8] = {kind, r->o.id, r->format, dim, 0, kind == GPU_D_SRV ? r->mips : 1, 0, r->depth};
+  memcpy(v->w, w, 32); v->format = r->format; v->dim = dim;
+  if (r->dim == 0) buf_view(v, r, r->format, 0, r->stride ? r->bytes / r->stride : r->bytes / 4, 0);
+}
+// a buffer's view: first element, count, element bytes (the structure's, 4 for raw, else the format's), flags
+static void buf_view(View *v, Res *r, u32 fmt, u32 first, u32 count, u32 flags) {
+  u32 block, e = (r->misc & 0x40) && r->stride ? r->stride : (flags & 1) || !fmt ? 4 : fmt_bytes(fmt, &block);
+  v->first = first; v->count = count; v->w[4] = first; v->w[5] = count; v->w[6] = e; v->w[7] = flags;
+}
+static View *view_new(int k, Res *r) { View *v = obj_new(k, sizeof(View)); v->res = r; ref(&r->o); return v; }
+// (resource, desc, &view): D3D11_SHADER_RESOURCE_VIEW_DESC {format, dimension, union at 8}
+IMP(d3d11, Device_CreateShaderResourceView) {
+  Res *r = res_of(ARG(1)); u64 d = ARG(2);
+  if (!r) { RET(E_INVALIDARG); return; }
+  if (!ARG(3)) { RET(S_FALSE); return; }
+  View *v = view_new(K_SRV, r); view_whole(v, GPU_D_SRV, r);
+  if (d) {
+    u32 fmt = M32(d), dim = M32(d + 4), *w = v->w; u64 u = d + 8;
+    w[2] = fmt ? fmt : r->format; w[3] = dim; v->format = w[2]; v->dim = dim;
+    switch (dim) {
+    case 1: buf_view(v, r, w[2], M32(u), M32(u + 4), 0); break;              // buffer: first element, count
+    case 11: w[3] = 1; buf_view(v, r, w[2], M32(u), M32(u + 4), M32(u + 8)); break;    // BufferEx: flags (1: raw); a buffer's view to the GPU
+    case 2: case 4: case 8: case 9: w[4] = M32(u); w[5] = M32(u + 4); w[6] = 0; w[7] = dim == 9 ? 6 : 1; break;   // first mip, mips
+    case 3: case 5: case 10: w[4] = M32(u); w[5] = M32(u + 4); w[6] = M32(u + 8); w[7] = M32(u + 12) * (dim == 10 ? 6 : 1); break; // arrays: first slice, count
+    case 6: w[4] = 0; w[5] = 1; w[6] = 0; w[7] = 1; break;
+    case 7: w[4] = 0; w[5] = 1; w[6] = M32(u); w[7] = M32(u + 4); break;
+    }
+    if (dim != 1 && dim != 11 && w[5] == 0xFFFFFFFFu) w[5] = r->mips - w[4];
+  }
+  M64(ARG(3)) = (uptr)v; RET(S_OK);
+}
+IMP(d3d11, Device_CreateShaderResourceView1) { imp_d3d11_Device_CreateShaderResourceView(c); } // the desc1's plane slices are 0
+// D3D11_RENDER_TARGET_VIEW_DESC {format, dimension, union at 8}
+IMP(d3d11, Device_CreateRenderTargetView) {
+  Res *r = res_of(ARG(1)); u64 d = ARG(2);
+  if (!r) { RET(E_INVALIDARG); return; }
+  if (!ARG(3)) { RET(S_FALSE); return; }
+  View *v = view_new(K_RTV, r); view_whole(v, GPU_D_RTV, r); v->w[7] = 1;
+  if (d) {
+    u32 fmt = M32(d), dim = M32(d + 4), *w = v->w; u64 u = d + 8;
+    w[2] = fmt ? fmt : r->format; w[3] = dim; v->format = w[2]; v->dim = dim;
+    if (dim == 5 || dim == 3) { w[4] = M32(u); w[6] = M32(u + 4); w[7] = M32(u + 8); }       // arrays: mip, first slice, count
+    else if (dim == 8) { w[4] = M32(u); w[6] = M32(u + 4); w[7] = M32(u + 8); }             // 3D: mip, first depth slice, count
+    else if (dim == 7) { w[4] = 0; w[6] = M32(u); w[7] = M32(u + 4); }
+    else if (dim == 6) { w[4] = 0; w[6] = 0; }
+    else { w[4] = M32(u); w[6] = 0; }
+  }
+  M64(ARG(3)) = (uptr)v; RET(S_OK);
+}
+IMP(d3d11, Device_CreateRenderTargetView1) { imp_d3d11_Device_CreateRenderTargetView(c); }
+// D3D11_DEPTH_STENCIL_VIEW_DESC {format, dimension, flags, union at 12}
+IMP(d3d11, Device_CreateDepthStencilView) {
+  Res *r = res_of(ARG(1)); u64 d = ARG(2);
+  if (!r) { RET(E_INVALIDARG); return; }
+  if (!ARG(3)) { RET(S_FALSE); return; }
+  View *v = view_new(K_DSV, r); view_whole(v, GPU_D_DSV, r); v->w[7] = 1;
+  if (d) {
+    u32 fmt = M32(d), dim = M32(d + 4), *w = v->w; u64 u = d + 12;
+    w[2] = fmt ? fmt : r->format; w[3] = dim; v->format = w[2]; v->dim = dim;
+    if (dim == 2 || dim == 4) { w[4] = M32(u); w[6] = M32(u + 4); w[7] = M32(u + 8); }
+    else if (dim == 6) { w[4] = 0; w[6] = M32(u); w[7] = M32(u + 4); }
+    else if (dim == 5) w[4] = 0;
+    else w[4] = M32(u);
+  }
+  M64(ARG(3)) = (uptr)v; RET(S_OK);
+}
+// D3D11_UNORDERED_ACCESS_VIEW_DESC {format, dimension, union at 8}
+IMP(d3d11, Device_CreateUnorderedAccessView) {
+  Res *r = res_of(ARG(1)); u64 d = ARG(2);
+  if (!r) { RET(E_INVALIDARG); return; }
+  if (!ARG(3)) { RET(S_FALSE); return; }
+  View *v = view_new(K_UAV, r); view_whole(v, GPU_D_UAV, r); if (r->dim) v->w[5] = 1;
+  if (d) {
+    u32 fmt = M32(d), dim = M32(d + 4), *w = v->w; u64 u = d + 8;
+    w[2] = fmt ? fmt : r->format; w[3] = dim; v->format = w[2]; v->dim = dim;
+    if (dim == 1) buf_view(v, r, w[2], M32(u), M32(u + 4), M32(u + 8)); // buffer: first, count, flags (1: raw)
+    else if (dim == 3 || dim == 5 || dim == 8) { w[4] = M32(u); w[6] = M32(u + 4); w[7] = M32(u + 8); }
+    else { w[4] = M32(u); w[6] = 0; w[7] = 1; }
+  }
+  M64(ARG(3)) = (uptr)v; RET(S_OK);
+}
+IMP(d3d11, Device_CreateUnorderedAccessView1) { imp_d3d11_Device_CreateUnorderedAccessView(c); }
+IMP(d3d11, SRV_GetResource) { View *v = (View *)obj(ARG(0)); ref(&v->res->o); M64(ARG(1)) = (uptr)v->res; }
+IMP(d3d11, RTV_GetResource) { imp_d3d11_SRV_GetResource(c); }
+IMP(d3d11, DSV_GetResource) { imp_d3d11_SRV_GetResource(c); }
+IMP(d3d11, UAV_GetResource) { imp_d3d11_SRV_GetResource(c); }
+static void view_desc(Cpu *c, u32 bytes) { View *v = (View *)obj(ARG(0)); u64 d = ARG(1); memset((void *)GP(d), 0, bytes); M32(d) = v->format; M32(d + 4) = v->dim; if (v->dim == 1) { M32(d + 8) = (u32)v->first; M32(d + 12) = (u32)v->count; } else { M32(d + 8) = v->w[4]; M32(d + 12) = v->w[5]; } }
+IMP(d3d11, SRV_GetDesc) { view_desc(c, 24); }
+IMP(d3d11, SRV_GetDesc1) { view_desc(c, 24); }
+IMP(d3d11, RTV_GetDesc) { view_desc(c, 20); }
+IMP(d3d11, RTV_GetDesc1) { view_desc(c, 20); }
+IMP(d3d11, UAV_GetDesc) { view_desc(c, 20); }
+IMP(d3d11, UAV_GetDesc1) { view_desc(c, 20); }
+IMP(d3d11, DSV_GetDesc) { View *v = (View *)obj(ARG(0)); u64 d = ARG(1); memset((void *)GP(d), 0, 24); M32(d) = v->format; M32(d + 4) = v->dim; M32(d + 12) = v->w[4]; }
+
+// ---- shaders and input layouts: the bytecode kept (the pipeline states carry it) ----
+// the t and s registers a shader declares (dcl_resource, _raw, _structured; dcl_sampler in SHEX or SHDR): a stage's
+// tables have rows up to its highest, the ones not set null. A table only as long as the views set ended before a
+// register the shader reads, and the GPU read the words after it (the sampler table) as that register's view
+static void shader_regs(Shader *s) {
+  const u8 *b = s->code; u32 n = s->size;
+  if (n < 32 || memcmp(b, "DXBC", 4)) return;
+  u32 count; memcpy(&count, b + 28, 4);
+  for (u32 i = 0; i < count && 32 + 4 * i + 4 <= n; i++) {
+    u32 off, size; memcpy(&off, b + 32 + 4 * i, 4);
+    if (off > n - 8 || (memcmp(b + off, "SHEX", 4) && memcmp(b + off, "SHDR", 4))) continue;
+    memcpy(&size, b + off + 4, 4); if (size > n - 8 - off) return;
+    const u32 *w = (const u32 *)(b + off + 8); u32 words = size / 4; if (words < 2) return;
+    if (w[1] < words) words = w[1];
+    for (u32 at = 2; at < words;) {
+      u32 tok = w[at], op = tok & 0x7FF, len = tok >> 24 & 0x7F;
+      if (op == 0x35 && at + 1 < words) len = w[at + 1];
+      if (!len || len > words - at) break;
+      if ((op == 0x58 || op == 0xA1 || op == 0xA2 || op == 0x5A) && len >= 3) {
+        u32 o = at + 1 + (tok >> 31), reg = o + 1 < at + len ? w[o + 1 + (w[o] >> 31)] : 0;
+        if (op == 0x5A) { if (reg < 16 && reg + 1 > s->n_s) s->n_s = reg + 1; }
+        else if (reg < 128 && reg + 1 > s->n_t) s->n_t = reg + 1;
+      }
+      at += len;
+    }
+  }
+}
+static void create_shader(Cpu *c, int k, u64 code, u64 size, u64 out) {
+  if (!code || !size) { RET(E_INVALIDARG); return; }
+  if (!out) { RET(S_FALSE); return; }
+  Shader *s = obj_new(k, sizeof(Shader)); s->size = (u32)size; s->code = malloc(size); memcpy(s->code, (void *)GP(code), size);
+  shader_regs(s);
+  M64(out) = (uptr)s; RET(S_OK);
+}
+IMP(d3d11, Device_CreateVertexShader) { create_shader(c, K_VS, ARG(1), ARG(2), ARG(4)); }   // (code, size, class linkage, &shader)
+IMP(d3d11, Device_CreatePixelShader) { create_shader(c, K_PS, ARG(1), ARG(2), ARG(4)); }
+// WebGPU has no geometry, hull or domain stage. A hull or domain shader is refused (E_NOTIMPL, and *shader null), once
+// said. A geometry shader is made, and a draw with one bound is not drawn (prepare_draw): refused, ezEngine left its
+// permutation half made (three bind group layouts and a pipeline layout never freed: its allocator's assert at exit).
+static void no_stage(Cpu *c, const char *what, u64 out) {
+  static int told; if (!told++) rt_log("d3d11: %s: E_NOTIMPL (WebGPU has no geometry, hull or domain stage)", what);
+  if (out) M64(out) = 0;
+  RET(0x80004001u);
+}
+IMP(d3d11, Device_CreateGeometryShader) { create_shader(c, K_GS, ARG(1), ARG(2), ARG(4)); }
+IMP(d3d11, Device_CreateHullShader) { no_stage(c, "CreateHullShader", ARG(4)); }
+IMP(d3d11, Device_CreateDomainShader) { no_stage(c, "CreateDomainShader", ARG(4)); }
+IMP(d3d11, Device_CreateComputeShader) { create_shader(c, K_CS, ARG(1), ARG(2), ARG(4)); }
+// (code, size, SO declaration, entries, strides, strides count, rasterized stream, linkage, &shader)
+IMP(d3d11, Device_CreateGeometryShaderWithStreamOutput) { no_stage(c, "CreateGeometryShaderWithStreamOutput", ARG(9)); }
+IMP(d3d11, Device_CreateClassLinkage) { if (!ARG(1)) { RET(E_INVALIDARG); return; } M64(ARG(1)) = (uptr)obj_new(K_LINKAGE, sizeof(D11)); RET(S_OK); }
+// (elements, count, the vertex shader's code, size, &layout): D3D11_INPUT_ELEMENT_DESC is D3D12's (32 bytes)
+IMP(d3d11, Device_CreateInputLayout) {
+  u64 e = ARG(1); u32 n = (u32)ARG(2);
+  if (!ARG(5)) { RET(S_FALSE); return; }
+  Layout *l = obj_new(K_IL, sizeof(Layout)); l->n = n;
+  size_t names = 0; for (u32 i = 0; i < n; i++) names += strlen(GSTR(M64(e + 32 * i))) + 1;
+  l->elems = malloc(32ull * n + names + 1); char *at = (char *)l->elems + 32ull * n;
+  for (u32 i = 0; i < n; i++) {
+    memcpy(l->elems + 32 * i, (void *)GP(e + 32 * i), 32);
+    size_t len = strlen(GSTR(M64(e + 32 * i))) + 1; memcpy(at, GSTR(M64(e + 32 * i)), len); *(u64 *)(l->elems + 32 * i) = (uptr)at; at += len;
+  }
+  M64(ARG(5)) = (uptr)l; RET(S_OK);
+}
+
+// ---- state objects, kept in Direct3D 12's layout ----
+// D3D12_BLEND_DESC (328 bytes): a2c, independent, 8 x {enable, logic enable, src, dst, op, src a, dst a, op a, logic op, mask}
+static void blend_default(u8 *b) { memset(b, 0, 328); for (int i = 0; i < 8; i++) { u32 *t = (u32 *)(b + 8 + 40 * i); t[2] = 2; t[3] = 1; t[4] = 1; t[5] = 2; t[6] = 1; t[7] = 1; t[8] = 4; t[9] = 0xF; } }
+static void create_blend(Cpu *c, int one) { // (desc, &state): D3D11_BLEND_DESC's targets are 32 bytes, D3D11_BLEND_DESC1's 40 (D3D12's)
+  u64 d = ARG(1); if (!d) { RET(E_INVALIDARG); return; }
+  if (!ARG(2)) { RET(S_FALSE); return; }
+  State *s = obj_new(K_BLEND, sizeof(State)); u8 *b = s->desc; blend_default(b);
+  memcpy(b, (void *)GP(d), 8);
+  for (int i = 0; i < 8; i++) {
+    u32 *t = (u32 *)(b + 8 + 40 * i);
+    if (one) memcpy(t, (void *)GP(d + 8 + 40 * i), 40);
+    else { u64 q = d + 8 + 32 * i; t[0] = M32(q); t[1] = 0; for (int k = 0; k < 6; k++) t[2 + k] = M32(q + 4 + 4 * k); t[8] = 4; t[9] = M8(q + 28); }
+  }
+  M64(ARG(2)) = (uptr)s; RET(S_OK);
+}
+IMP(d3d11, Device_CreateBlendState) { create_blend(c, 0); }
+IMP(d3d11, Device_CreateBlendState1) { create_blend(c, 1); }
+// ours: D3D12_RASTERIZER_DESC (44 bytes) and then ScissorEnable at 44
+static void rast_default(u8 *b) { u32 *r = (u32 *)b; memset(b, 0, 48); r[0] = 3; r[1] = 3; r[6] = 1; }
+static void create_rast(Cpu *c, int version) { // D3D11_RASTERIZER_DESC {fill, cull, ccw, bias, clamp, slope, clip, scissor, msaa, aa lines}, then forced samples, conservative
+  u64 d = ARG(1); if (!d) { RET(E_INVALIDARG); return; }
+  if (!ARG(2)) { RET(S_FALSE); return; }
+  State *s = obj_new(K_RAST, sizeof(State)); u32 *r = (u32 *)s->desc; rast_default(s->desc);
+  for (int i = 0; i < 7; i++) r[i] = M32(d + 4 * i);
+  r[7] = M32(d + 32); r[8] = M32(d + 36); r[9] = version >= 1 ? M32(d + 40) : 0; r[10] = version >= 2 ? M32(d + 44) : 0; r[11] = M32(d + 28);
+  M64(ARG(2)) = (uptr)s; RET(S_OK);
+}
+IMP(d3d11, Device_CreateRasterizerState) { create_rast(c, 0); }
+IMP(d3d11, Device_CreateRasterizerState1) { create_rast(c, 1); }
+IMP(d3d11, Device_CreateRasterizerState2) { create_rast(c, 2); }
+// D3D11_DEPTH_STENCIL_DESC is D3D12's (52 bytes)
+static void depth_default(u8 *b) { u32 *d = (u32 *)b; memset(b, 0, 52); d[0] = 1; d[1] = 1; d[2] = 2; b[16] = 0xFF; b[17] = 0xFF; for (int f = 0; f < 2; f++) { d[5 + 4 * f] = 1; d[6 + 4 * f] = 1; d[7 + 4 * f] = 1; d[8 + 4 * f] = 8; } }
+IMP(d3d11, Device_CreateDepthStencilState) {
+  u64 d = ARG(1); if (!d) { RET(E_INVALIDARG); return; }
+  if (!ARG(2)) { RET(S_FALSE); return; }
+  State *s = obj_new(K_DEPTH, sizeof(State)); memcpy(s->desc, (void *)GP(d), 52);
+  M64(ARG(2)) = (uptr)s; RET(S_OK);
+}
+// D3D11_SAMPLER_DESC is D3D12's: its descriptor's words
+IMP(d3d11, Device_CreateSamplerState) {
+  u64 d = ARG(1); if (!d) { RET(E_INVALIDARG); return; }
+  if (!ARG(2)) { RET(S_FALSE); return; }
+  State *s = obj_new(K_SAMPLER, sizeof(State)); u32 *w = (u32 *)s->desc;
+  w[0] = GPU_D_SAMPLER; w[1] = M32(d); w[2] = M32(d + 4); w[3] = M32(d + 8); w[4] = M32(d + 12); w[5] = M32(d + 20); w[6] = M32(d + 24); w[7] = M32(d + 48);
+  memcpy(s->desc + 32, (void *)GP(d), 52);
+  M64(ARG(2)) = (uptr)s; RET(S_OK);
+}
+IMP(d3d11, BlendState_GetDesc) { State *s = (State *)obj(ARG(0)); u64 d = ARG(1); memcpy((void *)GP(d), s->desc, 8); for (int i = 0; i < 8; i++) { u32 *t = (u32 *)(s->desc + 8 + 40 * i); u64 q = d + 8 + 32 * i; M32(q) = t[0]; for (int k = 0; k < 6; k++) M32(q + 4 + 4 * k) = t[2 + k]; M32(q + 28) = t[9] & 0xFF; } }
+IMP(d3d11, BlendState_GetDesc1) { State *s = (State *)obj(ARG(0)); memcpy((void *)GP(ARG(1)), s->desc, 328); }
+IMP(d3d11, RasterizerState_GetDesc) { State *s = (State *)obj(ARG(0)); u32 *r = (u32 *)s->desc; u64 d = ARG(1); for (int i = 0; i < 7; i++) M32(d + 4 * i) = r[i]; M32(d + 28) = r[11]; M32(d + 32) = r[7]; M32(d + 36) = r[8]; }
+IMP(d3d11, RasterizerState_GetDesc1) { imp_d3d11_RasterizerState_GetDesc(c); M32(ARG(1) + 40) = ((u32 *)((State *)obj(ARG(0)))->desc)[9]; }
+IMP(d3d11, RasterizerState_GetDesc2) { imp_d3d11_RasterizerState_GetDesc1(c); M32(ARG(1) + 44) = ((u32 *)((State *)obj(ARG(0)))->desc)[10]; }
+IMP(d3d11, DepthStencilState_GetDesc) { State *s = (State *)obj(ARG(0)); memcpy((void *)GP(ARG(1)), s->desc, 52); }
+IMP(d3d11, SamplerState_GetDesc) { State *s = (State *)obj(ARG(0)); memcpy((void *)GP(ARG(1)), s->desc + 32, 52); }
+
+// ---- queries: answered once the batch of their End has run, without waiting for it (GetData says S_FALSE until then)
+// D3D11_QUERY_DESC {type, misc}: event 0, occlusion 1, timestamp 2, timestamp disjoint 3, statistics 4, predicate 5
+// An occlusion query or predicate counts its samples on the GPU (Direct3D 12's query records): the back end writes the
+// count into a buffer of its own, in guest memory, when the batch runs.
+static Res *small_buffer(u32 bytes) {
+  Res *r = obj_new(K_BUFFER, sizeof(Res)); r->bytes = r->width = bytes; r->height = r->depth = r->mips = r->samples = 1;
+  r->slot_bytes = (bytes + 255) & ~255u; r->slots = 1; r->mem = (uptr)aligned_alloc(256, r->slot_bytes); memset((void *)GP(r->mem), 0, r->slot_bytes);
+  r->busy = calloc(1, 4); res_record(r);
+  return r;
+}
+IMP(d3d11, Device_CreateQuery) {
+  u64 d = ARG(1); if (!d) { RET(E_INVALIDARG); return; }
+  if (!ARG(2)) { RET(S_FALSE); return; }
+  Query *q = obj_new(K_QUERY, sizeof(Query)); q->type = M32(d); q->misc = M32(d + 4);
+  if (q->type == 1 || q->type == 5) q->buf = small_buffer(16);
+  M64(ARG(2)) = (uptr)q; RET(S_OK);
+}
+IMP(d3d11, Device_CreateQuery1) { imp_d3d11_Device_CreateQuery(c); }
+IMP(d3d11, Device_CreatePredicate) { imp_d3d11_Device_CreateQuery(c); }
+IMP(d3d11, Query_GetDataSize) { Query *q = (Query *)obj(ARG(0)); static const u32 size[] = {4, 8, 8, 16, 88, 4, 16, 16}; RET(q->type < 8 ? size[q->type] : 8); }
+IMP(d3d11, Query_GetDesc) { Query *q = (Query *)obj(ARG(0)); M32(ARG(1)) = q->type; M32(ARG(1) + 4) = q->misc; }
+IMP(d3d11, Query_GetDesc1) { imp_d3d11_Query_GetDesc(c); M32(ARG(1) + 8) = 0; }
+
+// ---- the immediate context ----
+static Ctx *make_context(void) {
+  Ctx *x = obj_new(K_CONTEXT, sizeof(Ctx));
+  x->batch = 1; x->fresh = 1; x->topology = 0; x->sample_mask = 0xFFFFFFFFu;
+  for (int i = 0; i < 4; i++) x->blend_factor[i] = 1;
+  x->arena = (uptr)aligned_alloc(256, ARENA_BYTES);
+  return x;
+}
+#define CTX Ctx *x = (Ctx *)obj(ARG(0)); if (!x) return
+IMP(d3d11, Context_QueryInterface) {
+  u64 riid = ARG(1), ppv = ARG(2); if (!ppv) { RET(E_POINTER); return; }
+  if (has_iid(K_CONTEXT, riid)) { ref(&the_ctx->o); M64(ppv) = ARG(0); RET(S_OK); return; }
+  if (iid_is(riid, "b2daad8b-03d4-4dbf-95eb-32ab4b63d0ab")) { // ID3DUserDefinedAnnotation: markers, which we drop
+    static const char *const names[] = {"QueryInterface", "AddRef", "Release", "BeginEvent", "EndEvent", "SetMarker", "GetStatus"};
+    static u64 annotation; if (!annotation) { u64 *o = calloc(1, 16); o[0] = rt_com_vtable("d3d11", "Annotation_", names, 7); annotation = (uptr)o; }
+    M64(ppv) = annotation; RET(S_OK); return;
+  }
+  M64(ppv) = 0; RET(E_NOINTERFACE);
+}
+IMP(d3d11, Annotation_QueryInterface) { if (ARG(2)) M64(ARG(2)) = 0; RET(E_NOINTERFACE); }
+IMP(d3d11, Annotation_AddRef) { RET(2); }
+IMP(d3d11, Annotation_Release) { RET(1); }
+IMP(d3d11, Annotation_BeginEvent) { RET(-1); } // (name): not nested anywhere
+IMP(d3d11, Annotation_EndEvent) { RET(-1); }
+IMP(d3d11, Annotation_SetMarker) {}
+IMP(d3d11, Annotation_GetStatus) { RET(0); }
+IMP(d3d11, Context_AddRef) { RET(++the_ctx->o.refs); }
+IMP(d3d11, Context_Release) { RET(the_ctx->o.refs > 1 ? --the_ctx->o.refs : 1); }
+IMP(d3d11, Context_GetType) { RET(0); }          // immediate
+IMP(d3d11, Context_GetContextFlags) { RET(0); }
+IMP(d3d11, Context_Flush) { CTX; ctx_flush(x); }
+IMP(d3d11, Context_Flush1) { CTX; ctx_flush(x); }
+IMP(d3d11, Context_SetMarkerInt) {}
+IMP(d3d11, Context_BeginEventInt) {}
+IMP(d3d11, Context_EndEvent) {}
+IMP(d3d11, Context_IsAnnotationEnabled) { RET(0); }
+// the immediate context records no command list (DXGI_ERROR_INVALID_CALL), and no deferred context makes one to execute
+IMP(d3d11, Context_FinishCommandList) { if (ARG(2)) M64(ARG(2)) = 0; RET(0x887A0001u); }
+IMP(d3d11, Context_ExecuteCommandList) {}
+IMP(d3d11, Context_GetHardwareProtectionState) { if (ARG(1)) M32(ARG(1)) = 0; }
+IMP(d3d11, Context_SetHardwareProtectionState) {}
+
+// bindings: (start, count, objects) into a stage's array
+static void set_many(void *arr, u32 cap, u32 start, u32 n, u64 list, u32 *count, int *dirty) {
+  D11 **a = arr;
+  for (u32 i = 0; i < n && start + i < cap; i++) { D11 *o = list ? obj(M64(list + 8 * i)) : 0; if (a[start + i] != o) { hold(&a[start + i], o); if (dirty) *dirty = 1; } }
+  if (count) { u32 top = 0; for (u32 i = 0; i < cap; i++) if (a[i]) top = i + 1; *count = top; }
+}
+static Stage *stage_of(Ctx *x, int s) { return s < STAGES ? &x->st[s] : &x->cs; }
+static void set_cbs(Cpu *c, int s, u64 firsts, u64 counts) { // (start, count, buffers[, first constants, counts])
+  CTX; Stage *st = stage_of(x, s); u32 start = (u32)ARG(1), n = (u32)ARG(2);
+  set_many(st->cb, 14, start, n, ARG(3), 0, &st->dirty);
+  for (u32 i = 0; i < n && start + i < 14; i++) { st->cb_first[start + i] = firsts ? M32(firsts + 4 * i) : 0; st->cb_count[start + i] = counts ? M32(counts + 4 * i) : 0; }
+  st->dirty = 1;
+}
+static void set_srvs(Cpu *c, int s) { CTX; Stage *st = stage_of(x, s); set_many(st->srv, 128, (u32)ARG(1), (u32)ARG(2), ARG(3), &st->n_srv, &st->dirty); }
+static void set_smps(Cpu *c, int s) { CTX; Stage *st = stage_of(x, s); set_many(st->smp, 16, (u32)ARG(1), (u32)ARG(2), ARG(3), &st->n_smp, &st->smp_dirty); }
+static void set_shader(Cpu *c, int s) { CTX; Stage *st = stage_of(x, s); hold(&st->shader, obj(ARG(1))); }
+IMP(d3d11, Context_VSSetConstantBuffers) { set_cbs(c, 0, 0, 0); }
+IMP(d3d11, Context_PSSetConstantBuffers) { set_cbs(c, 1, 0, 0); }
+IMP(d3d11, Context_CSSetConstantBuffers) { set_cbs(c, 2, 0, 0); }
+IMP(d3d11, Context_VSSetConstantBuffers1) { set_cbs(c, 0, ARG(4), ARG(5)); }
+IMP(d3d11, Context_PSSetConstantBuffers1) { set_cbs(c, 1, ARG(4), ARG(5)); }
+IMP(d3d11, Context_CSSetConstantBuffers1) { set_cbs(c, 2, ARG(4), ARG(5)); }
+IMP(d3d11, Context_VSSetShaderResources) { set_srvs(c, 0); }
+IMP(d3d11, Context_PSSetShaderResources) { set_srvs(c, 1); }
+IMP(d3d11, Context_CSSetShaderResources) { set_srvs(c, 2); }
+IMP(d3d11, Context_VSSetSamplers) { set_smps(c, 0); }
+IMP(d3d11, Context_PSSetSamplers) { set_smps(c, 1); }
+IMP(d3d11, Context_CSSetSamplers) { set_smps(c, 2); }
+IMP(d3d11, Context_VSSetShader) { set_shader(c, 0); } // (shader, class instances, count)
+IMP(d3d11, Context_PSSetShader) { set_shader(c, 1); }
+IMP(d3d11, Context_CSSetShader) { set_shader(c, 2); }
+// the stages without a table yet (hull, domain): a shader set there is noted once, and its draws go without it
+static void unsupported_stage(Cpu *c, const char *what) { static int told; if (ARG(1) && !told) { told = 1; rt_log("d3d11: %s: the hull and domain stages are not drawn yet", what); } }
+IMP(d3d11, Context_GSSetShader) { CTX; hold(&x->gs, obj(ARG(1))); }   // (shader, class instances, count)
+IMP(d3d11, Context_HSSetShader) { unsupported_stage(c, "HSSetShader"); }
+IMP(d3d11, Context_DSSetShader) { unsupported_stage(c, "DSSetShader"); }
+IMP(d3d11, Context_GSSetConstantBuffers) {}
+IMP(d3d11, Context_HSSetConstantBuffers) {}
+IMP(d3d11, Context_DSSetConstantBuffers) {}
+IMP(d3d11, Context_GSSetConstantBuffers1) {}
+IMP(d3d11, Context_HSSetConstantBuffers1) {}
+IMP(d3d11, Context_DSSetConstantBuffers1) {}
+IMP(d3d11, Context_GSSetShaderResources) {}
+IMP(d3d11, Context_HSSetShaderResources) {}
+IMP(d3d11, Context_DSSetShaderResources) {}
+IMP(d3d11, Context_GSSetSamplers) {}
+IMP(d3d11, Context_HSSetSamplers) {}
+IMP(d3d11, Context_DSSetSamplers) {}
+IMP(d3d11, Context_CSSetUnorderedAccessViews) { // (start, count, views, initial counts)
+  CTX; set_many(x->cs_uav, 64, (u32)ARG(1), (u32)ARG(2), ARG(3), &x->n_cs_uav, &x->cs.dirty);
+}
+IMP(d3d11, Context_IASetInputLayout) { CTX; hold(&x->il, obj(ARG(1))); }
+IMP(d3d11, Context_IASetPrimitiveTopology) { CTX; x->topology = (u32)ARG(1); }
+IMP(d3d11, Context_IASetVertexBuffers) { // (start, count, buffers, strides, offsets)
+  CTX; u32 start = (u32)ARG(1), n = (u32)ARG(2);
+  for (u32 i = 0; i < n && start + i < 32; i++) {
+    u32 k = start + i; hold(&x->vb[k].buf, ARG(3) ? obj(M64(ARG(3) + 8 * i)) : 0);
+    x->vb[k].stride = ARG(4) ? M32(ARG(4) + 4 * i) : 0; x->vb[k].offset = ARG(5) ? M32(ARG(5) + 4 * i) : 0;
+  }
+  x->n_vb = 0; for (u32 i = 0; i < 32; i++) if (x->vb[i].buf) x->n_vb = i + 1;
+  x->vb_dirty = 1;
+}
+IMP(d3d11, Context_IASetIndexBuffer) { CTX; hold(&x->ib, obj(ARG(1))); x->ib_format = (u32)ARG(2); x->ib_offset = (u32)ARG(3); x->ib_dirty = 1; }
+IMP(d3d11, Context_OMSetBlendState) { // (state, factor[4], sample mask)
+  CTX; hold(&x->blend, obj(ARG(1)));
+  if (ARG(2)) memcpy(x->blend_factor, (void *)GP(ARG(2)), 16); else for (int i = 0; i < 4; i++) x->blend_factor[i] = 1;
+  x->sample_mask = (u32)ARG(3); x->om_dirty = 1;
+}
+IMP(d3d11, Context_OMSetDepthStencilState) { CTX; hold(&x->depth, obj(ARG(1))); x->stencil_ref = (u32)ARG(2); x->om_dirty = 1; }
+IMP(d3d11, Context_RSSetState) { CTX; hold(&x->rast, obj(ARG(1))); x->vp_dirty = 1; }
+IMP(d3d11, Context_RSSetViewports) { CTX; u32 n = (u32)ARG(1); if (n > 16) n = 16; x->n_vp = n; if (n) memcpy(x->vp, (void *)GP(ARG(2)), 24ull * n); x->vp_dirty = 1; }
+IMP(d3d11, Context_RSSetScissorRects) { CTX; u32 n = (u32)ARG(1); if (n > 16) n = 16; x->n_sc = n; if (n) memcpy(x->sc, (void *)GP(ARG(2)), 16ull * n); x->vp_dirty = 1; }
+static void set_targets(Ctx *x, u32 n, u64 rtvs, u64 dsv) {
+  for (u32 i = 0; i < 8; i++) hold(&x->rtv[i], i < n && rtvs ? obj(M64(rtvs + 8 * i)) : 0);
+  hold(&x->dsv, obj(dsv)); x->n_rtv = n > 8 ? 8 : n; x->rt_dirty = 1;
+}
+IMP(d3d11, Context_OMSetRenderTargets) { CTX; set_targets(x, (u32)ARG(1), ARG(2), ARG(3)); } // (count, views, depth view)
+// (count, views, depth view, first UAV slot, UAV count, UAVs, initial counts): D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL is ~0
+IMP(d3d11, Context_OMSetRenderTargetsAndUnorderedAccessViews) {
+  CTX; if ((u32)ARG(1) != 0xFFFFFFFFu) set_targets(x, (u32)ARG(1), ARG(2), ARG(3));
+  u32 first = (u32)ARG(4), n = (u32)ARG(5);
+  if (n != 0xFFFFFFFFu) { for (u32 i = 0; i < 8; i++) hold(&x->st[1].uav[i], i >= first && i < first + n && ARG(6) ? obj(M64(ARG(6) + 8 * (i - first))) : 0); x->st[1].dirty = 1; }
+}
+IMP(d3d11, Context_SetPredication) {}
+IMP(d3d11, Context_SOSetTargets) { if ((u32)ARG(1)) { static int told; if (!told) { told = 1; rt_log("d3d11: SOSetTargets: stream output is not drawn"); } } }
+IMP(d3d11, Context_SetResourceMinLOD) {}
+IMP(d3d11, Context_GetResourceMinLOD) { FRET(0); }
+
+// ---- draws ----
+// the one root signature of draws (and the one of dispatches): RTS0, version 1.0
+static u32 root_ids[2];
+static u32 root_signature(int compute) {
+  if (root_ids[compute]) return root_ids[compute];
+  u32 b[128] = {0}, n = 0, np = compute ? 2 : 4;
+  b[n++] = 1; b[n++] = np; b[n++] = 24; b[n++] = 0; b[n++] = 0; b[n++] = 1; // version, params, at, static samplers, at, flags
+  u32 params = n; n += 3 * np;
+  for (u32 p = 0; p < np; p++) {
+    u32 vis = compute ? 0 : p < 2 ? 1 : 5, sampler = p & 1;
+    b[params + 3 * p] = 0; b[params + 3 * p + 1] = vis; b[params + 3 * p + 2] = 4 * n;
+    u32 *t = b + n; n += 2;
+    t[1] = 4 * n;
+    if (sampler) { t[0] = 1; u32 r[5] = {3, 16, 0, 0, 0}; memcpy(b + n, r, 20); n += 5; }
+    else {   // b0-b13 at 0, u0-u7 (u0-u63 for compute) at 14, t0-t127 after them
+      u32 uavs = compute ? 64 : 8;
+      t[0] = 3; u32 r[15] = {2, 14, 0, 0, 0, 1, uavs, 0, 0, 14, 0, 128, 0, 0, 14 + uavs}; memcpy(b + n, r, 60); n += 15;
+    }
+  }
+  u32 id = new_id(); u8 *p = rec_begin(GPU_R_ROOTSIG, 8 + 4 * n);
+  ((u32 *)p)[0] = id; ((u32 *)p)[1] = 4 * n; memcpy(p + 8, b, 4 * n); rec_end();
+  return root_ids[compute] = id;
+}
+// the tables of a draw or dispatch: room for the most it writes, made before its words begin (a full arena waits
+// for the GPU to be done with it, and the batch starts again)
+#define ARENA_DRAW (2 * 32 * (14 + 64 + 128 + 16) + 256)
+static void arena_room(Ctx *x) {
+  if (x->arena_used + ARENA_DRAW <= ARENA_BYTES) return;
+  ctx_finish(x); x->arena_used = 0;
+  for (int s = 0; s < STAGES; s++) { x->st[s].dirty = x->st[s].smp_dirty = 1; } x->cs.dirty = x->cs.smp_dirty = 1;
+}
+static u32 *arena(Ctx *x, u32 bytes) {
+  bytes = (bytes + 63) & ~63u;
+  u32 *p = (u32 *)(uptr)(x->arena + x->arena_used); x->arena_used += bytes;
+  return p;
+}
+static void cbv_words(u32 *w, Stage *st, u32 i) {
+  memset(w, 0, 32);
+  Res *b = st->cb[i]; if (!b) return;
+  u64 va = slot_va(b) + 16ull * st->cb_first[i]; u32 size = st->cb_count[i] ? 16 * st->cb_count[i] : b->bytes;
+  w[0] = GPU_D_CBV; w[2] = (u32)va; w[3] = (u32)(va >> 32); w[4] = size;
+}
+// a view's words in a table; a buffer's first element moved to the slot it is at now (Map's DISCARD renames)
+static void view_words(u32 *t, View *v) {
+  if (!v) { memset(t, 0, 32); return; }
+  memcpy(t, v->w, 32);
+  Res *r = v->res; if (r->dim == 0 && r->cur && t[6]) t[4] += (u32)((u64)r->cur * r->slot_bytes / t[6]);
+}
+// which slots the buffers a stage's views show are at: their table is written again when one moves
+static u32 slots_sig(Stage *st, View **uav, u32 uavs) {
+  u32 h = 2166136261u;
+  for (u32 i = 0; i < st->n_srv; i++) if (st->srv[i] && st->srv[i]->res->slots > 1) h = (h ^ (i << 16 | st->srv[i]->res->cur)) * 16777619u;
+  for (u32 i = 0; i < uavs; i++) if (uav[i] && uav[i]->res->slots > 1) h = (h ^ ((128 + i) << 16 | uav[i]->res->cur)) * 16777619u;
+  return h;
+}
+// a stage's table: b0-b13, the unordered access views, the shader resources up to the last bound
+// (rows: the views set, or the shader's registers when it declares more)
+static u32 t_rows(Stage *st) { u32 n = st->shader ? st->shader->n_t : 0; return st->n_srv > n ? st->n_srv : n; }
+static u32 s_rows(Stage *st) { u32 n = st->shader ? st->shader->n_s : 0; return st->n_smp > n ? st->n_smp : n ? n : 1; }
+static u64 stage_table(Ctx *x, Stage *st, View **uav, u32 uavs) {
+  u32 rows = t_rows(st), n = 14 + uavs + rows; u32 *t = arena(x, 32 * n);
+  for (u32 i = 0; i < 14; i++) { cbv_words(t + 8 * i, st, i); st->cb_va[i] = st->cb[i] ? slot_va(st->cb[i]) : 0; }
+  for (u32 i = 0; i < uavs; i++) view_words(t + 8 * (14 + i), uav[i]);
+  for (u32 i = 0; i < rows; i++) view_words(t + 8 * (14 + uavs + i), i < st->n_srv ? st->srv[i] : 0);
+  st->dirty = 0; st->slots_sig = slots_sig(st, uav, uavs); st->t_rows = rows;
+  return (uptr)t;
+}
+static u64 sampler_table(Ctx *x, Stage *st) {
+  u32 n = s_rows(st); u32 *t = arena(x, 32 * n);
+  for (u32 i = 0; i < n; i++) { if (i < st->n_smp && st->smp[i]) memcpy(t + 8 * i, st->smp[i]->desc, 32); else memset(t + 8 * i, 0, 32); }
+  st->smp_dirty = 0; st->s_rows = n;
+  return (uptr)t;
+}
+static int cbs_moved(Stage *st, View **uav, u32 uavs) { for (u32 i = 0; i < 14; i++) if ((st->cb[i] ? slot_va(st->cb[i]) : 0) != st->cb_va[i]) return 1; return slots_sig(st, uav, uavs) != st->slots_sig; }
+static void use_buffer(Ctx *x, Res *r) { if (r && r->dim == 0) r->busy[r->cur] = x->batch; else if (r) r->last = x->batch; }
+// What the GPU writes to a buffer the app cannot read (GPU_RESOURCE_WRITE_ONLY) stays on the GPU: the back end holds
+// those bytes, and guest memory has them no more. gpu_wrote(): the GPU writes the buffer's current slot.
+static void gpu_wrote(Res *r) { if (r && r->dim == 0 && r->held && !(r->cpu & 0x20000)) r->held[r->cur] = 1; }
+
+// pipeline states: one for each set of shaders, layout, states, targets and topology type
+typedef struct { void *vs, *ps, *il, *blend, *rast, *depth; u32 topo_type, rtv[8], dsv, samples, sample_mask; } PsoKey;
+typedef struct { PsoKey key; u32 id; } PsoEntry;
+static PsoEntry *psos; static u32 pso_cap, pso_count;
+static u32 topo_type(u32 t) { return t == 1 ? 1 : t == 2 || t == 3 || t == 10 || t == 11 ? 2 : t >= 33 ? 4 : 3; }
+static u32 blob_put(u8 *rec, u32 *at, const void *p, u32 size) { u32 o = *at; if (!p || !size) return 0; memcpy(rec + o, p, size); *at += (size + 7) & ~7u; return o; }
+static u32 make_pso(Ctx *x, const PsoKey *k) {
+  Shader *vs = k->vs, *ps = k->ps; Layout *il = k->il; u32 ne = il ? il->n : 0;
+  u64 bytes = 16 + 656 + 32ull * ne + ((vs->size + 7) & ~7u) + (ps ? (ps->size + 7) & ~7u : 0);
+  for (u32 i = 0; i < ne; i++) bytes += strlen((char *)(uptr) * (u64 *)(il->elems + 32 * i)) + 8;
+  u32 id = new_id(), root = root_signature(0);
+  u8 *rec = rec_begin(GPU_R_PSO, (u32)bytes);
+  u32 *h = (u32 *)rec; h[0] = id; h[1] = root; h[2] = 0; h[3] = ne;
+  u8 *d = rec + 16; u32 at = 16 + 656 + 32 * ne;
+  *(u64 *)(d + 8) = blob_put(rec, &at, vs->code, vs->size); *(u64 *)(d + 16) = vs->size;
+  if (ps) { *(u64 *)(d + 24) = blob_put(rec, &at, ps->code, ps->size); *(u64 *)(d + 32) = ps->size; }
+  if (k->blend) memcpy(d + 120, ((State *)k->blend)->desc, 328); else blend_default(d + 120);
+  *(u32 *)(d + 448) = k->sample_mask;
+  if (k->rast) memcpy(d + 452, ((State *)k->rast)->desc, 44); else rast_default(d + 452);
+  if (k->depth) memcpy(d + 496, ((State *)k->depth)->desc, 52); else depth_default(d + 496);
+  for (u32 i = 0; i < ne; i++) {
+    u8 *e = rec + 16 + 656 + 32 * i; memcpy(e, il->elems + 32 * i, 32);
+    const char *nm = (const char *)(uptr) * (u64 *)(il->elems + 32 * i); size_t l = strlen(nm) + 1;
+    memcpy(rec + at, nm, l); *(u64 *)e = at; at += ((u32)l + 7) & ~7u;
+  }
+  *(u64 *)(d + 552) = ne ? 16 + 656 : 0; *(u32 *)(d + 560) = ne;
+  *(u32 *)(d + 572) = k->topo_type;
+  u32 nrt = 0; for (u32 i = 0; i < 8; i++) { *(u32 *)(d + 580 + 4 * i) = k->rtv[i]; if (k->rtv[i]) nrt = i + 1; }
+  *(u32 *)(d + 576) = nrt; *(u32 *)(d + 612) = k->dsv; *(u32 *)(d + 616) = k->samples;
+  rec_end();
+  if (rt_trace) rt_log("d3d11: pipeline state %u", id);
+  return id;
+}
+static u32 pso_for(Ctx *x, const PsoKey *k) {
+  u32 hsh = 2166136261u; const u8 *b = (const u8 *)k; for (size_t i = 0; i < sizeof *k; i++) hsh = (hsh ^ b[i]) * 16777619u;
+  if (pso_count * 2 >= pso_cap) { // grow: the table again
+    u32 cap = pso_cap ? pso_cap * 2 : 1024; PsoEntry *n = calloc(cap, sizeof *n);
+    for (u32 i = 0; i < pso_cap; i++) if (psos[i].id) {
+      u32 g = 2166136261u; const u8 *kb = (const u8 *)&psos[i].key; for (size_t j = 0; j < sizeof(PsoKey); j++) g = (g ^ kb[j]) * 16777619u;
+      u32 at = g & (cap - 1); while (n[at].id) at = (at + 1) & (cap - 1); n[at] = psos[i];
+    }
+    free(psos); psos = n; pso_cap = cap;
+  }
+  u32 at = hsh & (pso_cap - 1);
+  for (; psos[at].id; at = (at + 1) & (pso_cap - 1)) if (!memcmp(&psos[at].key, k, sizeof *k)) return psos[at].id;
+  // the objects stay alive while a pipeline names them (their pointers are its key)
+  ref((D11 *)k->vs); ref((D11 *)k->ps); ref((D11 *)k->il); ref((D11 *)k->blend); ref((D11 *)k->rast); ref((D11 *)k->depth);
+  psos[at].key = *k; psos[at].id = make_pso(x, k); pso_count++;
+  return psos[at].id;
+}
+// a new batch: the back end starts it with nothing set, so everything is said again
+#define SENT_ROOT (1u << 16)
+static void batch_start(Ctx *x) {
+  if (!x->fresh) return;
+  x->pso = 0; x->topo_sent = 0; x->vb_dirty = x->ib_dirty = x->vp_dirty = x->rt_dirty = x->om_dirty = 1;
+  x->tables_sent = 0; x->fresh = 0;
+  // occlusion queries still counting go on counting (the fourth word: without starting again from 0)
+  for (u32 i = 0; i < x->n_counting; i++) { u32 *p = emit(x, GPU_L_QUERY_BEGIN, 4); p[0] = x->counting[i]->o.id; p[1] = 0; p[2] = 0; p[3] = 1; }
+}
+// what a draw needs said before it: the pipeline state, root signature, tables, buffers, targets, viewports
+static int prepare_draw(Ctx *x) {
+  Stage *vs = &x->st[0], *ps = &x->st[1];
+  if (!vs->shader) { static int told; if (!told++) rt_log("d3d11: a draw without a vertex shader: skipped"); return 0; }
+  if (x->gs) { static int told; if (!told++) rt_log("d3d11: a draw with a geometry shader: skipped (WebGPU has no geometry stage)"); return 0; }
+  arena_room(x);
+  batch_start(x);
+  if (!(x->tables_sent & SENT_ROOT)) { x->tables_sent |= SENT_ROOT; u32 *p = emit(x, GPU_L_ROOTSIG, 2); p[0] = 0; p[1] = root_signature(0); }
+  PsoKey k; memset(&k, 0, sizeof k);
+  k.vs = vs->shader; k.ps = ps->shader; k.il = x->il; k.blend = x->blend; k.rast = x->rast; k.depth = x->depth; k.topo_type = topo_type(x->topology); k.sample_mask = x->sample_mask;
+  for (u32 i = 0; i < x->n_rtv; i++) k.rtv[i] = x->rtv[i] ? x->rtv[i]->format : 0;
+  if (x->dsv) k.dsv = x->dsv->format;
+  View *any = x->n_rtv && x->rtv[0] ? x->rtv[0] : x->dsv; k.samples = any ? any->res->samples : 1;
+  u32 pso = pso_for(x, &k);
+  if (pso != x->pso) { emit(x, GPU_L_PSO, 1)[0] = pso; x->pso = pso; }
+  if (x->topology != x->topo_sent) { emit(x, GPU_L_TOPOLOGY, 1)[0] = x->topology; x->topo_sent = x->topology; }
+  for (int s = 0; s < STAGES; s++) {
+    Stage *st = &x->st[s];
+    if (st->dirty || !st->table || t_rows(st) > st->t_rows || cbs_moved(st, st->uav, 8)) { st->table = stage_table(x, st, st->uav, 8); x->tables_sent &= ~(1 << 2 * s); }
+    if (!(x->tables_sent >> 2 * s & 1)) { // (a table written in an earlier batch is still there: the arena is reused only after a drain)
+      x->tables_sent |= 1 << 2 * s; u32 *p = emit(x, GPU_L_TABLE, 4); p[0] = 0; p[1] = 2 * s; p[2] = (u32)st->table; p[3] = (u32)(st->table >> 32);
+    }
+    if (st->smp_dirty || !st->smp_table || s_rows(st) > st->s_rows) { st->smp_table = sampler_table(x, st); x->tables_sent &= ~(2 << 2 * s); }
+    if (!(x->tables_sent >> 2 * s & 2)) {
+      x->tables_sent |= 2 << 2 * s; u32 *p = emit(x, GPU_L_TABLE, 4); p[0] = 0; p[1] = 2 * s + 1; p[2] = (u32)st->smp_table; p[3] = (u32)(st->smp_table >> 32);
+    }
+    for (u32 i = 0; i < 14; i++) use_buffer(x, st->cb[i]);
+    for (u32 i = 0; i < st->n_srv; i++) if (st->srv[i]) use_buffer(x, st->srv[i]->res);
+    for (u32 i = 0; i < 8; i++) if (st->uav[i]) { use_buffer(x, st->uav[i]->res); gpu_wrote(st->uav[i]->res); }
+  }
+  for (u32 i = 0; i < x->n_vb && !x->vb_dirty; i++) if (x->vb[i].buf && slot_va(x->vb[i].buf) + x->vb[i].offset != x->vb_va[i]) x->vb_dirty = 1;
+  if (x->vb_dirty && x->n_vb) {
+    u32 *p = emit(x, GPU_L_VB, 2 + 4 * x->n_vb); p[0] = 0; p[1] = x->n_vb;
+    for (u32 i = 0; i < x->n_vb; i++) {
+      Res *b = x->vb[i].buf; u64 va = b ? slot_va(b) + x->vb[i].offset : 0; x->vb_va[i] = va;
+      p[2 + 4 * i] = (u32)va; p[3 + 4 * i] = (u32)(va >> 32); p[4 + 4 * i] = b && x->vb[i].offset < b->bytes ? b->bytes - x->vb[i].offset : 0; p[5 + 4 * i] = x->vb[i].stride;
+    }
+  }
+  x->vb_dirty = 0;
+  for (u32 i = 0; i < x->n_vb; i++) use_buffer(x, x->vb[i].buf);
+  if (x->ib && slot_va(x->ib) + x->ib_offset != x->ib_va) x->ib_dirty = 1;
+  if (x->ib_dirty) {
+    u32 *p = emit(x, GPU_L_IB, 4); u64 va = x->ib ? slot_va(x->ib) + x->ib_offset : 0; x->ib_va = va;
+    p[0] = (u32)va; p[1] = (u32)(va >> 32); p[2] = x->ib && x->ib_offset < x->ib->bytes ? x->ib->bytes - x->ib_offset : 0; p[3] = x->ib_format;
+    x->ib_dirty = 0;
+  }
+  use_buffer(x, x->ib);
+  if (x->rt_dirty) {
+    u32 *p = emit(x, GPU_L_SET_RTS, 1 + 8 * (x->n_rtv + 1)); p[0] = x->n_rtv;
+    for (u32 i = 0; i < x->n_rtv; i++) { if (x->rtv[i]) memcpy(p + 1 + 8 * i, x->rtv[i]->w, 32); else memset(p + 1 + 8 * i, 0, 32); }
+    if (x->dsv) memcpy(p + 1 + 8 * x->n_rtv, x->dsv->w, 32); else memset(p + 1 + 8 * x->n_rtv, 0, 32);
+    x->rt_dirty = 0;
+  }
+  for (u32 i = 0; i < x->n_rtv; i++) if (x->rtv[i]) use_buffer(x, x->rtv[i]->res);
+  if (x->vp_dirty) {
+    if (x->n_vp) { u32 *p = emit(x, GPU_L_VIEWPORTS, 7); p[0] = 1; memcpy(p + 1, x->vp[0], 24); }
+    // the scissor rectangle counts only when the rasterizer state says so; otherwise the whole target
+    int on = x->rast && ((u32 *)((State *)x->rast)->desc)[11];
+    u32 *p = emit(x, GPU_L_SCISSORS, 5); p[0] = 1;
+    if (on && x->n_sc) memcpy(p + 1, x->sc[0], 16); else { p[1] = 0; p[2] = 0; p[3] = 16384; p[4] = 16384; }
+    x->vp_dirty = 0;
+  }
+  if (x->om_dirty) {
+    memcpy(emit(x, GPU_L_BLEND_FACTOR, 4), x->blend_factor, 16);
+    emit(x, GPU_L_STENCIL_REF, 1)[0] = x->stencil_ref;
+    x->om_dirty = 0;
+  }
+  return 1;
+}
+IMP(d3d11, Context_Draw) { CTX; if (!prepare_draw(x)) return; u32 *p = emit(x, GPU_L_DRAW, 4); p[0] = (u32)ARG(1); p[1] = 1; p[2] = (u32)ARG(2); p[3] = 0; } // (vertices, first)
+IMP(d3d11, Context_DrawInstanced) { CTX; if (!prepare_draw(x)) return; u32 *p = emit(x, GPU_L_DRAW, 4); p[0] = (u32)ARG(1); p[1] = (u32)ARG(2); p[2] = (u32)ARG(3); p[3] = (u32)ARG(4); }
+IMP(d3d11, Context_DrawIndexed) { CTX; if (!prepare_draw(x)) return; u32 *p = emit(x, GPU_L_DRAW_INDEXED, 5); p[0] = (u32)ARG(1); p[1] = 1; p[2] = (u32)ARG(2); p[3] = (u32)ARG(3); p[4] = 0; } // (indices, first, base vertex)
+IMP(d3d11, Context_DrawIndexedInstanced) { CTX; if (!prepare_draw(x)) return; u32 *p = emit(x, GPU_L_DRAW_INDEXED, 5); p[0] = (u32)ARG(1); p[1] = (u32)ARG(2); p[2] = (u32)ARG(3); p[3] = (u32)ARG(4); p[4] = (u32)ARG(5); }
+// the arguments of an indirect draw or dispatch stay on the GPU (a compute shader may have written them): the words
+// name the buffer and the offset into it, from the slot it is at now. `bytes`: the arguments' size. An offset that is
+// not a multiple of 4 or runs past the buffer is a call Direct3D 11's debug layer refuses: dropped, said once
+static int indirect_at(Res *r, u32 off, u32 bytes, u64 *at) {
+  if (!r || r->dim || (off & 3) || (u64)off + bytes > r->bytes) { static int told; if (!told++) rt_log("d3d11: an indirect call with no buffer or arguments outside it: skipped"); return 0; }
+  *at = slot_va(r) - r->mem + off; return 1;
+}
+static void draw_indirect(Ctx *x, u32 op, u64 buf, u32 off, u32 bytes) { // (buffer, offset)
+  Res *r = res_of(buf); u64 at;
+  if (!indirect_at(r, off, bytes, &at) || !prepare_draw(x)) return;
+  at = slot_va(r) - r->mem + off;   // (prepare_draw may have waited for the GPU; the slot is the same)
+  u32 *p = emit(x, op, 3); p[0] = r->o.id; p[1] = (u32)at; p[2] = (u32)(at >> 32);
+  use_buffer(x, r);
+}
+IMP(d3d11, Context_DrawInstancedIndirect) { CTX; draw_indirect(x, GPU_L_DRAW_INDIRECT, ARG(1), (u32)ARG(2), 16); }
+IMP(d3d11, Context_DrawIndexedInstancedIndirect) { CTX; draw_indirect(x, GPU_L_DRAW_INDEXED_INDIRECT, ARG(1), (u32)ARG(2), 20); }
+// stream output is not drawn (SOSetTargets), so no buffer holds what DrawAuto would draw: nothing, said once
+IMP(d3d11, Context_DrawAuto) { static int told; if (!told++) rt_log("d3d11: DrawAuto: no stream output here, nothing drawn"); }
+// clears: copies of the view's descriptor, as D3D12's lists carry
+IMP(d3d11, Context_ClearRenderTargetView) { CTX; View *v = (View *)obj(ARG(1)); if (!v) return; u32 *p = emit(x, GPU_L_CLEAR_RTV, 12); memcpy(p, v->w, 32); memcpy(p + 8, (void *)GP(ARG(2)), 16); use_buffer(x, v->res); }
+IMP(d3d11, Context_ClearDepthStencilView) { // (view, flags, depth (xmm2... the fourth argument: xmm3), stencil)
+  CTX; View *v = (View *)obj(ARG(1)); if (!v) return;
+  u32 *p = emit(x, GPU_L_CLEAR_DSV, 11); memcpy(p, v->w, 32); p[8] = (u32)ARG(2); { float z = FA(3); memcpy(p + 9, &z, 4); } p[10] = (u8)ARG(4); use_buffer(x, v->res);
+}
+IMP(d3d11, Context_ClearState) {
+  CTX;
+  for (int s = 0; s < STAGES; s++) { Stage *st = &x->st[s]; hold(&st->shader, 0); set_many(st->cb, 14, 0, 14, 0, 0, 0); set_many(st->srv, 128, 0, 128, 0, &st->n_srv, 0); set_many(st->smp, 16, 0, 16, 0, &st->n_smp, 0); set_many(st->uav, 8, 0, 8, 0, 0, 0); st->dirty = st->smp_dirty = 1; }
+  hold(&x->gs, 0);
+  hold(&x->cs.shader, 0); set_many(x->cs.cb, 14, 0, 14, 0, 0, 0); set_many(x->cs.srv, 128, 0, 128, 0, &x->cs.n_srv, 0); set_many(x->cs.smp, 16, 0, 16, 0, &x->cs.n_smp, 0); set_many(x->cs_uav, 64, 0, 64, 0, &x->n_cs_uav, 0);
+  for (u32 i = 0; i < 32; i++) hold(&x->vb[i].buf, 0);
+  x->n_vb = 0; hold(&x->ib, 0); hold(&x->il, 0); hold(&x->blend, 0); hold(&x->rast, 0); hold(&x->depth, 0); set_targets(x, 0, 0, 0);
+  x->topology = 0; x->n_vp = x->n_sc = 0; x->sample_mask = 0xFFFFFFFFu; x->stencil_ref = 0; for (int i = 0; i < 4; i++) x->blend_factor[i] = 1;
+  x->vb_dirty = x->ib_dirty = x->vp_dirty = x->om_dirty = 1;
+}
+
+// ---- the bound state back (the Get methods, with which apps save and restore it): each object with a reference ----
+static void give_obj(u64 out, void *o) { if (!out) return; if (o) ref(o); M64(out) = (uptr)o; }
+static void get_many(void *arr, u32 cap, u32 start, u32 n, u64 out) { D11 **a = arr; if (out) for (u32 i = 0; i < n; i++) give_obj(out + 8 * i, start + i < cap ? a[start + i] : 0); }
+static void get_cbs(Cpu *c, int s, u64 firsts, u64 counts) { // (start, count, &buffers[, &first constants, &counts])
+  CTX; Stage *st = stage_of(x, s); u32 start = (u32)ARG(1), n = (u32)ARG(2);
+  get_many(st->cb, 14, start, n, ARG(3));
+  for (u32 i = 0; i < n; i++) {
+    u32 k = start + i; Res *b = k < 14 ? st->cb[k] : 0;
+    if (firsts) M32(firsts + 4 * i) = b ? st->cb_first[k] : 0;
+    if (counts) M32(counts + 4 * i) = b ? (st->cb_count[k] ? st->cb_count[k] : 4096) : 0;
+  }
+}
+static void get_none(u64 out, u32 n) { if (out) memset((void *)GP(out), 0, 8ull * n); }
+static void get_shader(Cpu *c, void *sh) { give_obj(ARG(1), sh); if (ARG(3)) M32(ARG(3)) = 0; } // (&shader, &class instances, &count)
+IMP(d3d11, Context_VSGetConstantBuffers) { get_cbs(c, 0, 0, 0); }
+IMP(d3d11, Context_PSGetConstantBuffers) { get_cbs(c, 1, 0, 0); }
+IMP(d3d11, Context_CSGetConstantBuffers) { get_cbs(c, 2, 0, 0); }
+IMP(d3d11, Context_VSGetConstantBuffers1) { get_cbs(c, 0, ARG(4), ARG(5)); }
+IMP(d3d11, Context_PSGetConstantBuffers1) { get_cbs(c, 1, ARG(4), ARG(5)); }
+IMP(d3d11, Context_CSGetConstantBuffers1) { get_cbs(c, 2, ARG(4), ARG(5)); }
+IMP(d3d11, Context_VSGetShaderResources) { CTX; get_many(x->st[0].srv, 128, (u32)ARG(1), (u32)ARG(2), ARG(3)); }
+IMP(d3d11, Context_PSGetShaderResources) { CTX; get_many(x->st[1].srv, 128, (u32)ARG(1), (u32)ARG(2), ARG(3)); }
+IMP(d3d11, Context_CSGetShaderResources) { CTX; get_many(x->cs.srv, 128, (u32)ARG(1), (u32)ARG(2), ARG(3)); }
+IMP(d3d11, Context_VSGetSamplers) { CTX; get_many(x->st[0].smp, 16, (u32)ARG(1), (u32)ARG(2), ARG(3)); }
+IMP(d3d11, Context_PSGetSamplers) { CTX; get_many(x->st[1].smp, 16, (u32)ARG(1), (u32)ARG(2), ARG(3)); }
+IMP(d3d11, Context_CSGetSamplers) { CTX; get_many(x->cs.smp, 16, (u32)ARG(1), (u32)ARG(2), ARG(3)); }
+IMP(d3d11, Context_VSGetShader) { CTX; get_shader(c, x->st[0].shader); }
+IMP(d3d11, Context_PSGetShader) { CTX; get_shader(c, x->st[1].shader); }
+IMP(d3d11, Context_CSGetShader) { CTX; get_shader(c, x->cs.shader); }
+IMP(d3d11, Context_CSGetUnorderedAccessViews) { CTX; get_many(x->cs_uav, 64, (u32)ARG(1), (u32)ARG(2), ARG(3)); }
+// the stages without shaders here (geometry, hull, domain): nothing bound
+IMP(d3d11, Context_GSGetShader) { CTX; get_shader(c, x->gs); }
+IMP(d3d11, Context_HSGetShader) { get_shader(c, 0); }
+IMP(d3d11, Context_DSGetShader) { get_shader(c, 0); }
+IMP(d3d11, Context_GSGetConstantBuffers) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_HSGetConstantBuffers) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_DSGetConstantBuffers) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_GSGetConstantBuffers1) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_HSGetConstantBuffers1) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_DSGetConstantBuffers1) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_GSGetShaderResources) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_HSGetShaderResources) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_DSGetShaderResources) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_GSGetSamplers) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_HSGetSamplers) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_DSGetSamplers) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_SOGetTargets) { get_none(ARG(2), (u32)ARG(1)); }   // (count, &buffers)
+IMP(d3d11, Context_GetPredication) { give_obj(ARG(1), 0); if (ARG(2)) M32(ARG(2)) = 0; }
+IMP(d3d11, Context_IAGetInputLayout) { CTX; give_obj(ARG(1), x->il); }
+IMP(d3d11, Context_IAGetPrimitiveTopology) { CTX; if (ARG(1)) M32(ARG(1)) = x->topology; }
+IMP(d3d11, Context_IAGetVertexBuffers) { // (start, count, &buffers, &strides, &offsets)
+  CTX; u32 start = (u32)ARG(1), n = (u32)ARG(2);
+  for (u32 i = 0; i < n; i++) {
+    u32 k = start + i; int in = k < 32;
+    if (ARG(3)) give_obj(ARG(3) + 8 * i, in ? x->vb[k].buf : 0);
+    if (ARG(4)) M32(ARG(4) + 4 * i) = in ? x->vb[k].stride : 0;
+    if (ARG(5)) M32(ARG(5) + 4 * i) = in ? x->vb[k].offset : 0;
+  }
+}
+IMP(d3d11, Context_IAGetIndexBuffer) { CTX; give_obj(ARG(1), x->ib); if (ARG(2)) M32(ARG(2)) = x->ib ? x->ib_format : 0; if (ARG(3)) M32(ARG(3)) = x->ib ? x->ib_offset : 0; } // (&buffer, &format, &offset)
+IMP(d3d11, Context_OMGetRenderTargets) { CTX; get_many(x->rtv, 8, 0, (u32)ARG(1), ARG(2)); give_obj(ARG(3), x->dsv); } // (count, &views, &depth view)
+// (count, &views, &depth view, first UAV slot, UAV count, &UAVs)
+IMP(d3d11, Context_OMGetRenderTargetsAndUnorderedAccessViews) { CTX; get_many(x->rtv, 8, 0, (u32)ARG(1), ARG(2)); give_obj(ARG(3), x->dsv); get_many(x->st[1].uav, 8, (u32)ARG(4), (u32)ARG(5), ARG(6)); }
+IMP(d3d11, Context_OMGetBlendState) { CTX; give_obj(ARG(1), x->blend); if (ARG(2)) memcpy((void *)GP(ARG(2)), x->blend_factor, 16); if (ARG(3)) M32(ARG(3)) = x->sample_mask; } // (&state, factor[4], &mask)
+IMP(d3d11, Context_OMGetDepthStencilState) { CTX; give_obj(ARG(1), x->depth); if (ARG(2)) M32(ARG(2)) = x->stencil_ref; }
+IMP(d3d11, Context_RSGetState) { CTX; give_obj(ARG(1), x->rast); }
+// (&count, rectangles): without rectangles, how many are set; with them, at most *count, the rest zeros
+IMP(d3d11, Context_RSGetViewports) {
+  CTX; u64 pn = ARG(1), out = ARG(2); if (!pn) return;
+  if (!out) { M32(pn) = x->n_vp; return; }
+  u32 n = M32(pn); for (u32 i = 0; i < n; i++) { if (i < x->n_vp) memcpy((void *)GP(out + 24ull * i), x->vp[i], 24); else memset((void *)GP(out + 24ull * i), 0, 24); }
+}
+IMP(d3d11, Context_RSGetScissorRects) {
+  CTX; u64 pn = ARG(1), out = ARG(2); if (!pn) return;
+  if (!out) { M32(pn) = x->n_sc; return; }
+  u32 n = M32(pn); for (u32 i = 0; i < n; i++) { if (i < x->n_sc) memcpy((void *)GP(out + 16ull * i), x->sc[i], 16); else memset((void *)GP(out + 16ull * i), 0, 16); }
+}
+
+// ---- copies and the CPU's writes ----
+// buffer_home(): the app writes [lo, hi) of a buffer's slot that the GPU wrote (gpu_wrote), so the back end takes them
+// from guest memory again (GPU_L_BUFFER_HOME); with `keep` the app writes only some of them, and what the GPU wrote
+// comes back into guest memory first.
+static void buffer_home(Ctx *x, Res *r, u32 lo, u32 hi, int keep) {
+  if (!r->held || !r->held[r->cur]) return;
+  u64 a = slot_va(r) - r->mem + lo;
+  u32 *p = emit(x, GPU_L_BUFFER_HOME, 6); p[0] = r->o.id; p[1] = (u32)a; p[2] = (u32)(a >> 32); p[3] = hi - lo; p[4] = 0; p[5] = keep;
+  if (keep) ctx_finish(x);
+  if (keep || (!lo && hi >= r->bytes)) r->held[r->cur] = 0;
+}
+// the buffer's next slot, free of the GPU; `keep`: with the current slot's bytes
+static u64 rename_buffer(Ctx *x, Res *r, int keep) {
+  u32 k = (r->cur + 1) % r->slots;
+  if (batch_busy(x, r->busy[k])) ctx_finish(x);
+  if (keep) memcpy((void *)GP(r->mem + (u64)k * r->slot_bytes), (void *)GP(slot_va(r)), r->bytes);
+  r->cur = k; r->busy[k] = 0;
+  return slot_va(r);
+}
+// (resource, subresource, box, data, row pitch, depth pitch)
+IMP(d3d11, Context_UpdateSubresource) {
+  CTX; Res *r = res_of(ARG(1)); u32 sub = (u32)ARG(2); u64 box = ARG(3), src = ARG(4);
+  if (!r || !src) return;
+  if (r->dim == 0) {
+    u32 lo = box ? M32(box) : 0, hi = box ? M32(box + 12) : r->bytes; if (hi > r->bytes) hi = r->bytes; if (lo >= hi) return;
+    u64 at = slot_va(r);
+    int whole = !lo && hi >= r->bytes, stay = r->slots < 2 || (!whole && r->held && r->held[r->cur]);   // (a held slot's other bytes are on the GPU: no other slot has them)
+    if (batch_busy(x, r->busy[r->cur])) at = stay ? (ctx_finish(x), slot_va(r)) : rename_buffer(x, r, !whole);
+    memcpy((void *)GP(at + lo), (void *)GP(src), hi - lo);
+    buffer_home(x, r, lo, hi, 0);
+    return;
+  }
+  ctx_flush(x); // the words before see the old texels
+  u32 mip = sub % r->mips, layer = sub / r->mips;
+  u32 x0 = box ? M32(box) : 0, y0 = box ? M32(box + 4) : 0, z0 = box ? M32(box + 8) : 0;
+  u32 w = box ? M32(box + 12) - x0 : mip_size(r->width, mip), h = box ? M32(box + 16) - y0 : mip_size(r->height, mip), d = box ? M32(box + 20) - z0 : r->dim == 3 ? mip_size(r->depth, mip) : 1;
+  if (!w || !h || !d) return;
+  write_texture(r, mip, layer, x0, y0, z0, w, h, d, src, (u32)ARG(5), (u32)ARG(6));
+}
+IMP(d3d11, Context_UpdateSubresource1) { imp_d3d11_Context_UpdateSubresource(c); } // (..., copy flags): DISCARD and NO_OVERWRITE are hints
+IMP(d3d11, Context_CopyResource) { // (dst, src)
+  CTX; Res *d = res_of(ARG(1)), *s = res_of(ARG(2)); if (!d || !s) return;
+  if (d->dim == 0 && s->dim == 0) {
+    if (batch_busy(x, d->busy[d->cur]) && d->slots > 1 && d->busy[d->cur] != x->batch) rename_buffer(x, d, 0);
+    gpu_wrote(d);
+    u32 *p = emit(x, GPU_L_COPY_BUFFER, 8); u64 a = slot_va(d) - d->mem, b = slot_va(s) - s->mem, n = d->bytes < s->bytes ? d->bytes : s->bytes;
+    p[0] = d->o.id; p[1] = (u32)a; p[2] = (u32)(a >> 32); p[3] = s->o.id; p[4] = (u32)b; p[5] = (u32)(b >> 32); p[6] = (u32)n; p[7] = 0;
+  } else { u32 *p = emit(x, GPU_L_COPY_RESOURCE, 2); p[0] = d->o.id; p[1] = s->o.id; }
+  use_buffer(x, d); use_buffer(x, s);
+}
+// (dst, dst subresource, x, y, z, src, src subresource, box)
+IMP(d3d11, Context_CopySubresourceRegion) {
+  CTX; Res *d = res_of(ARG(1)), *s = res_of(ARG(6)); u64 box = ARG(8); if (!d || !s) return;
+  if (d->dim == 0 && s->dim == 0) {
+    u32 lo = box ? M32(box) : 0, hi = box ? M32(box + 12) : s->bytes, to = (u32)ARG(3);
+    gpu_wrote(d);
+    u32 *p = emit(x, GPU_L_COPY_BUFFER, 8); u64 a = slot_va(d) - d->mem + to, b = slot_va(s) - s->mem + lo, n = hi - lo;
+    p[0] = d->o.id; p[1] = (u32)a; p[2] = (u32)(a >> 32); p[3] = s->o.id; p[4] = (u32)b; p[5] = (u32)(b >> 32); p[6] = (u32)n; p[7] = 0;
+  } else { // texture to texture: D3D12's locations by subresource (type 0), and the box
+    u32 *p = emit(x, GPU_L_COPY_TEXTURE, 30); memset(p, 0, 4 * 30);
+    p[0] = d->o.id; p[1] = 0; p[2] = (u32)ARG(2); p[10] = (u32)ARG(3); p[11] = (u32)ARG(4); p[12] = (u32)ARG(5);
+    p[13] = s->o.id; p[14] = 0; p[15] = (u32)ARG(7);
+    if (box) { p[23] = 1; for (int i = 0; i < 6; i++) p[24 + i] = M32(box + 4 * i); }
+  }
+  use_buffer(x, d); use_buffer(x, s);
+}
+IMP(d3d11, Context_CopySubresourceRegion1) { imp_d3d11_Context_CopySubresourceRegion(c); }
+// (dst, dst subresource, src, src subresource, format): the back end resolves in a render pass (WebGPU's resolve target)
+IMP(d3d11, Context_ResolveSubresource) {
+  CTX; Res *d = res_of(ARG(1)), *s = res_of(ARG(3)); if (!d || !s) return;
+  u32 *p = emit(x, GPU_L_RESOLVE, 5); p[0] = d->o.id; p[1] = (u32)ARG(2); p[2] = s->o.id; p[3] = (u32)ARG(4); p[4] = (u32)ARG(5);
+  use_buffer(x, d); use_buffer(x, s);
+}
+IMP(d3d11, Context_DiscardResource) {}
+IMP(d3d11, Context_DiscardView) {}
+IMP(d3d11, Context_DiscardView1) {}
+// (shader resource view): the view's levels below its first, each from the one above (the back end's box filter)
+IMP(d3d11, Context_GenerateMips) {
+  CTX; View *v = (View *)obj(ARG(1)); if (!v || v->o.kind != K_SRV || !v->res->dim) return;
+  Res *r = v->res; u32 first = v->w[4], mips = v->w[5] > r->mips - first ? r->mips - first : v->w[5];
+  if (mips < 2) return;
+  u32 *p = emit(x, GPU_L_GENERATE_MIPS, 6); p[0] = r->o.id; p[1] = v->format; p[2] = first; p[3] = mips;
+  p[4] = r->dim == 3 ? 0 : v->w[6]; p[5] = r->dim == 3 ? 1 : v->w[7] ? v->w[7] : 1;
+  use_buffer(x, r);
+}
+// (view, values[4]): a buffer's view is filled in guest memory, in order with the GPU's work (GPU_L_MEM_FILL, or for an
+// element of several different words its first element written and then copied over the rest, doubling); a
+// texture's by the back end (GPU_L_CLEAR_UAV)
+static float f32_of(u32 b) { float f; memcpy(&f, &b, 4); return f; }
+static void clear_uav(Ctx *x, View *v, u64 values, int is_float) {
+  if (!v || v->o.kind != K_UAV) return;
+  u32 val[4]; memcpy(val, (void *)GP(values), 16);
+  Res *r = v->res;
+  if (r->dim == 0) {
+    u32 e = v->w[6] ? v->w[6] : 4, words = e / 4 ? e / 4 : 1, block, fbytes = fmt_bytes(v->format, &block);
+    // the element's words: a raw or structured view repeats the first value; a typed one has one value a component
+    u32 pat[4], comps = v->format && !(v->w[7] & 1) && !(r->misc & 0x40) ? (fbytes >= 4 ? fbytes / 4 : 1) : 1;
+    int is_int = (v->format >= 3 && v->format <= 4) || v->format == 7 || v->format == 8 || v->format == 12 || v->format == 14 || v->format == 17 || v->format == 18 || v->format == 42 || v->format == 43;
+    for (u32 i = 0; i < 4; i++) { u32 k = comps > 1 && i < comps ? i : 0; pat[i] = is_float && is_int ? (u32)(s32)f32_of(val[k]) : val[k]; }
+    if (fbytes < 4 && v->format) { static int told; if (!told++) rt_log("d3d11: ClearUnorderedAccessView of a buffer of %u-byte elements: filled with whole words", fbytes); }
+    u64 at = slot_va(r) + (u64)v->first * e, n = (u64)v->count * e;
+    if (at + n > r->mem + (u64)(r->cur + 1) * r->slot_bytes) n = r->mem + (u64)(r->cur + 1) * r->slot_bytes - at;
+    if (!n) return;
+    int same = 1; for (u32 i = 1; i < words && i < 4; i++) if (pat[i] != pat[0]) same = 0;
+    batch_start(x);
+    if (same) { u32 *p = emit(x, GPU_L_MEM_FILL, 5); p[0] = (u32)at; p[1] = (u32)(at >> 32); p[2] = (u32)n; p[3] = (u32)(n >> 32); p[4] = pat[0]; }
+    else {
+      arena_room(x); u32 *src = arena(x, 16); memcpy(src, pat, 16); u64 sa = (uptr)src;
+      u32 *p = emit(x, GPU_L_MEM_COPY, 6); p[0] = (u32)at; p[1] = (u32)(at >> 32); p[2] = (u32)sa; p[3] = (u32)(sa >> 32); p[4] = e < 16 ? e : 16; p[5] = 0;
+      for (u64 done = e; done < n; done *= 2) {
+        u64 m = done < n - done ? done : n - done, to = at + done;
+        p = emit(x, GPU_L_MEM_COPY, 6); p[0] = (u32)to; p[1] = (u32)(to >> 32); p[2] = (u32)at; p[3] = (u32)(at >> 32); p[4] = (u32)m; p[5] = (u32)(m >> 32);
+      }
+    }
+    use_buffer(x, r);
+    return;
+  }
+  u32 *p = emit(x, GPU_L_CLEAR_UAV, 13); memcpy(p, v->w, 32); memcpy(p + 8, val, 16); p[12] = (u32)is_float;
+  use_buffer(x, r);
+}
+IMP(d3d11, Context_ClearUnorderedAccessViewUint) { CTX; clear_uav(x, (View *)obj(ARG(1)), ARG(2), 0); }
+IMP(d3d11, Context_ClearUnorderedAccessViewFloat) { CTX; clear_uav(x, (View *)obj(ARG(1)), ARG(2), 1); }
+// (view, colour[4], rectangles, count): the whole of a render target or unordered access view, as their own clears do;
+// a clear of some rectangles only is not done (said once)
+IMP(d3d11, Context_ClearView) {
+  CTX; View *v = (View *)obj(ARG(1)); if (!v || !ARG(2)) return;
+  if (ARG(3) && (u32)ARG(4)) { static int told; if (!told++) rt_log("d3d11: ClearView of rectangles: not done"); return; }
+  if (v->o.kind == K_RTV) { u32 *p = emit(x, GPU_L_CLEAR_RTV, 12); memcpy(p, v->w, 32); memcpy(p + 8, (void *)GP(ARG(2)), 16); use_buffer(x, v->res); }
+  else if (v->o.kind == K_UAV) clear_uav(x, v, ARG(2), 1);
+}
+
+// (resource, subresource, type, flags, D3D11_MAPPED_SUBRESOURCE {data, row pitch, depth pitch}): types 1 read, 2 write,
+// 3 read and write, 4 write with DISCARD, 5 write with NO_OVERWRITE
+IMP(d3d11, Context_Map) {
+  CTX; Res *r = res_of(ARG(1)); u32 sub = (u32)ARG(2), type = (u32)ARG(3); u64 out = ARG(5);
+  if (!r) { RET(E_INVALIDARG); return; }
+  if (r->dim == 0) {
+    u64 at = slot_va(r);
+    if (type == 4) { at = r->slots > 1 ? rename_buffer(x, r, 0) : (batch_busy(x, r->busy[r->cur]) ? (ctx_finish(x), at) : at); buffer_home(x, r, 0, r->bytes, 0); }
+    else if (type != 1 && r->held && r->held[r->cur]) buffer_home(x, r, 0, r->bytes, 1);   // (it writes some bytes, which ones is not known: all of them are in guest memory first)
+    else if (type != 5 && (batch_busy(x, r->busy[r->cur]) || type != 2)) { // the GPU's writes are there, its reads done
+      if (ARG(4) & 0x100000 && batch_busy(x, r->busy[r->cur])) { ctx_flush(x); RET(DXGI_ERROR_WAS_STILL_DRAWING); return; } // D3D11_MAP_FLAG_DO_NOT_WAIT
+      ctx_finish(x);
+    }
+    if (out) { M64(out) = at; M32(out + 8) = r->bytes; M32(out + 12) = r->bytes; }
+    RET(S_OK); return;
+  }
+  // a texture: memory of its own for the subresource; reading it back from the GPU first
+  u32 mip = sub % r->mips, layer = sub / r->mips, block, bpe = fmt_bytes(r->format, &block);
+  u32 w = mip_size(r->width, mip), h = mip_size(r->height, mip), d = r->dim == 3 ? mip_size(r->depth, mip) : 1;
+  u32 pitch = ((w + block - 1) / block * bpe + 15) & ~15u, rows = (h + block - 1) / block;
+  if (!r->maps[sub]) { r->maps[sub] = (uptr)aligned_alloc(256, (size_t)pitch * rows * d); memset((void *)(uptr)r->maps[sub], 0, (size_t)pitch * rows * d); }
+  if (type == 1 || type == 3) {
+    ctx_flush(x);
+    if (r->dim == 2 && block == 1) { u32 wd[8] = {r->o.id, mip, layer, w, h, pitch, (u32)r->maps[sub], (u32)(r->maps[sub] >> 32)}; rec_words(GPU_R_READ_TEXTURE, wd, 8); }
+    rt_gpu_drain();
+  }
+  if (out) { M64(out) = r->maps[sub]; M32(out + 8) = pitch; M32(out + 12) = pitch * rows; }
+  RET(S_OK);
+}
+IMP(d3d11, Context_Unmap) { // (resource, subresource): a texture's written memory goes to the GPU
+  CTX; Res *r = res_of(ARG(1)); u32 sub = (u32)ARG(2);
+  if (!r || r->dim == 0 || !r->maps[sub] || !(r->cpu & 0x10000)) return; // D3D11_CPU_ACCESS_WRITE
+  ctx_flush(x);
+  u32 mip = sub % r->mips, layer = sub / r->mips, block, bpe = fmt_bytes(r->format, &block);
+  u32 w = mip_size(r->width, mip), h = mip_size(r->height, mip), d = r->dim == 3 ? mip_size(r->depth, mip) : 1;
+  u32 pitch = ((w + block - 1) / block * bpe + 15) & ~15u;
+  write_texture(r, mip, layer, 0, 0, 0, w, h, d, r->maps[sub], pitch, pitch * ((h + block - 1) / block));
+}
+
+// queries: an occlusion query's Begin and End bracket its draws on the GPU (heap: the query's id, index 0), and its
+// End has the count resolved into the query's buffer
+IMP(d3d11, Context_Begin) {
+  CTX; Query *q = (Query *)obj(ARG(1)); if (!q || !q->buf) return;
+  u32 *p = emit(x, GPU_L_QUERY_BEGIN, 3); p[0] = q->o.id; p[1] = 0; p[2] = 0;
+  u32 i = 0; while (i < x->n_counting && x->counting[i] != q) i++;
+  if (i == x->n_counting && i < 16) x->counting[x->n_counting++] = q;
+}
+IMP(d3d11, Context_End) {
+  CTX; Query *q = (Query *)obj(ARG(1)); if (!q) return;
+  if (q->buf) {
+    for (u32 i = 0; i < x->n_counting; i++) if (x->counting[i] == q) { x->counting[i] = x->counting[--x->n_counting]; break; }
+    u32 *p = emit(x, GPU_L_QUERY_END, 3); p[0] = q->o.id; p[1] = 0; p[2] = 0;
+    p = emit(x, GPU_L_QUERY_RESOLVE, 7); p[0] = q->o.id; p[1] = 0; p[2] = 0; p[3] = 1; p[4] = q->buf->o.id; p[5] = 0; p[6] = 0;
+    use_buffer(x, q->buf);
+  }
+  // a timestamp: the CPU's time at End, in nanoseconds (the disjoint query's frequency). Not the GPU's: WebGPU's
+  // timestamps are optional and coarse, and an engine's GPU timers only need times that grow
+  if (q->type == 2) q->t = (u64)host_now_us() * 1000;
+  // done with the batch that holds its End. A batch with no words is never sent (ctx_flush), so a query ended on
+  // one (a fence: an event query with nothing drawn since the last flush) waits for what was sent before it;
+  // otherwise GetData would answer S_FALSE for ever (ezEngine's fence did, polling it in a loop)
+  q->done = x->words.n ? x->batch : x->batch - 1;
+}
+IMP(d3d11, Context_GetData) { // (query, data, size, flags): D3D11_ASYNC_GETDATA_DONOTFLUSH is 1
+  CTX; Query *q = (Query *)obj(ARG(1)); u64 d = ARG(2); u32 n = (u32)ARG(3);
+  if (!q) { RET(E_INVALIDARG); return; }
+  // not done: on a virtual clock the thread that asks again in a loop waits for the host, not for time (process.c)
+  if (batch_busy(x, q->done)) { if (q->done == x->batch && !(ARG(4) & 1)) ctx_flush(x); rt_clock_host_busy(); RET(S_FALSE); return; }
+  if (d && n) {
+    memset((void *)GP(d), 0, n);
+    u64 count = q->buf ? *(u64 *)(uptr)q->buf->mem : 0;
+    switch (q->type) {
+    case 0: M32(d) = 1; break;                                         // event: done
+    case 1: if (n >= 8) M64(d) = count; break;                        // occlusion: the samples that passed
+    case 5: case 7: M32(d) = count != 0; break;                       // predicate: something passed
+    case 2: if (n >= 8) M64(d) = q->t; break;                         // timestamp
+    case 3: if (n >= 16) { M64(d) = 1000000000ull; M32(d + 8) = 0; } break; // disjoint: the frequency, not disjoint
+    default: break;                                                   // statistics: zeros
+    }
+  }
+  RET(S_OK);
+}
+
+// ---- the swap chain's present (dxgi_swapchain.c): the context's words first ----
+void rt_d3d11_present(void) { if (the_ctx) ctx_flush(the_ctx); frames++; free_buried(); }
+
+// ---- compute: dispatches wait for the compute part of the back end ----
+// a compute shader's pipeline state: D3D12_COMPUTE_PIPELINE_STATE_DESC {root signature, CS {code, size}, node mask,
+// cached state, flags}, its code after it
+static u32 cs_pso(Shader *s) {
+  if (s->pso) return s->pso;
+  u32 id = new_id(), at = 16 + 56; u8 *rec = rec_begin(GPU_R_PSO, at + ((s->size + 7) & ~7u));
+  u32 *h = (u32 *)rec; h[0] = id; h[1] = root_signature(1); h[2] = 1; h[3] = 0;
+  memset(rec + 16, 0, 56); *(u64 *)(rec + 16 + 8) = blob_put(rec, &at, s->code, s->size); *(u64 *)(rec + 16 + 16) = s->size;
+  rec_end();
+  return s->pso = id;
+}
+static int prepare_dispatch(Ctx *x) {
+  Stage *st = &x->cs;
+  if (!st->shader) { static int told; if (!told++) rt_log("d3d11: a dispatch without a compute shader: skipped"); return 0; }
+  arena_room(x); batch_start(x);
+  if (!(x->tables_sent & 1u << 17)) { x->tables_sent |= 1u << 17; u32 *p = emit(x, GPU_L_ROOTSIG, 2); p[0] = 1; p[1] = root_signature(1); }
+  if (st->dirty || !st->table || t_rows(st) > st->t_rows || cbs_moved(st, x->cs_uav, 64)) { st->table = stage_table(x, st, x->cs_uav, 64); x->tables_sent &= ~(1u << 18); }
+  if (!(x->tables_sent & 1u << 18)) { x->tables_sent |= 1u << 18; u32 *p = emit(x, GPU_L_TABLE, 4); p[0] = 1; p[1] = 0; p[2] = (u32)st->table; p[3] = (u32)(st->table >> 32); }
+  if (st->smp_dirty || !st->smp_table || s_rows(st) > st->s_rows) { st->smp_table = sampler_table(x, st); x->tables_sent &= ~(1u << 19); }
+  if (!(x->tables_sent & 1u << 19)) { x->tables_sent |= 1u << 19; u32 *p = emit(x, GPU_L_TABLE, 4); p[0] = 1; p[1] = 1; p[2] = (u32)st->smp_table; p[3] = (u32)(st->smp_table >> 32); }
+  emit(x, GPU_L_PSO, 1)[0] = cs_pso(st->shader); x->pso = 0;   // (the next draw says its own again)
+  for (u32 i = 0; i < 14; i++) use_buffer(x, st->cb[i]);
+  for (u32 i = 0; i < st->n_srv; i++) if (st->srv[i]) use_buffer(x, st->srv[i]->res);
+  for (u32 i = 0; i < x->n_cs_uav; i++) if (x->cs_uav[i]) { use_buffer(x, x->cs_uav[i]->res); gpu_wrote(x->cs_uav[i]->res); }
+  return 1;
+}
+IMP(d3d11, Context_Dispatch) { CTX; if (!prepare_dispatch(x)) return; u32 *p = emit(x, GPU_L_DISPATCH, 3); p[0] = (u32)ARG(1); p[1] = (u32)ARG(2); p[2] = (u32)ARG(3); }
+// (buffer, offset): the group counts stay on the GPU, as an indirect draw's arguments (before, the context waited for
+// the GPU and read them)
+IMP(d3d11, Context_DispatchIndirect) {
+  CTX; Res *r = res_of(ARG(1)); u32 off = (u32)ARG(2); u64 at;
+  if (!indirect_at(r, off, 12, &at) || !prepare_dispatch(x)) return;
+  at = slot_va(r) - r->mem + off;
+  u32 *p = emit(x, GPU_L_DISPATCH_INDIRECT, 3); p[0] = r->o.id; p[1] = (u32)at; p[2] = (u32)(at >> 32);
+  use_buffer(x, r);
+}

@@ -1,0 +1,6 @@
+node_modules/
+.alchemy/
+*.log
+apps/store/dist/
+apps/launcher/dist/
+apps/launcher-mocks/dist/

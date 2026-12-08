@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The toolchain (docs/images.md#the-toolchain): the tools a build runs, by packaging/toolchain.lock, fetched from
 // their publishers into $PISCO_HOME/toolchain/ when a build first needs them, and checked by sha256 first (a
-// download with another sha256 is refused and not kept). wasi-sdk always; an extractor when a recipe's step needs it
-// and its publisher has a binary for this machine; otherwise the system's package, which pisco names when it is
-// missing. Environment: WASI_SDK, INNOEXTRACT, CABEXTRACT (another one); PISCO_TOOLCHAIN_LOCK (another lock: tests).
+// download with another sha256 is refused and not kept). That is wasi-sdk: the installers a recipe's steps take
+// apart are read inside pisco (crates/pisco/src/installers.rs), so no extractor is left to the person.
+// Environment: WASI_SDK (another one); PISCO_TOOLCHAIN_LOCK (another lock: tests).
 // In a checkout, the places tools/setup-toolchain.sh puts them (~/tools, TOOLS) come first.
 use crate::recipe::R;
 use crate::{build::say, kit, store};
@@ -17,8 +17,8 @@ pub fn host() -> &'static str {
 }
 fn io<T>(r: std::io::Result<T>, what: &Path) -> R<T> { r.map_err(|e| format!("{}: {e}", what.display())) }
 
-pub struct Archive { pub url: String, pub sha256: String, pub dir: String, pub bin: Option<String> }
-pub struct Tool { pub name: String, pub version: String, pub archive: Option<Archive>, pub package: Option<String> }
+pub struct Archive { pub url: String, pub sha256: String, pub dir: String }
+pub struct Tool { pub name: String, pub version: String, pub archive: Option<Archive> }
 
 fn lock_file(root: &Path) -> PathBuf { std::env::var_os("PISCO_TOOLCHAIN_LOCK").map(PathBuf::from).unwrap_or(root.join("packaging/toolchain.lock")) }
 /// A tool of the lock, with its archive for this machine if its publisher has one
@@ -30,15 +30,15 @@ pub fn tool(root: &Path, name: &str) -> R<Tool> {
     let s = |t: &toml::Table, k: &str| t.get(k).and_then(|v| v.as_str()).map(String::from);
     let archive = match e.get(host()).and_then(|v| v.as_table()) {
         Some(a) => Some(Archive { url: s(a, "url").ok_or(format!("{}: {name}.{}: no url", f.display(), host()))?, sha256: s(a, "sha256").ok_or(format!("{}: {name}.{}: no sha256", f.display(), host()))?,
-            dir: s(a, "dir").ok_or(format!("{}: {name}.{}: no dir", f.display(), host()))?, bin: s(a, "bin") }),
+            dir: s(a, "dir").ok_or(format!("{}: {name}.{}: no dir", f.display(), host()))? }),
         None => None,
     };
-    Ok(Tool { name: name.into(), version: s(e, "version").unwrap_or_default(), archive, package: s(e, "package") })
+    Ok(Tool { name: name.into(), version: s(e, "version").unwrap_or_default(), archive })
 }
 pub fn folder() -> PathBuf { store::home().join("toolchain") }
 
 /// A file's sha256, read in pieces (an archive is hundreds of MB)
-fn sha256_file(p: &Path) -> R<String> {
+pub fn sha256_file(p: &Path) -> R<String> {
     use sha2::{Digest, Sha256};
     let mut f = io(std::fs::File::open(p), p)?;
     let mut h = Sha256::new(); let mut buf = vec![0u8; 1 << 20];
@@ -55,8 +55,9 @@ pub fn fetch(t: &Tool) -> R<PathBuf> {
     let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
     let file = tmp.join("archive");
     say(&format!("toolchain: {} {} is not on this machine: fetching it from {}", t.name, t.version, a.url));
-    let progress = std::io::IsTerminal::is_terminal(&std::io::stderr());
-    let st = Command::new("curl").args(["-fL", "--proto", "=https,http", if progress { "--progress-bar" } else { "-sS" }, "-o"]).arg(&file).arg(&a.url).status().map_err(|e| format!("curl: {e}"))?;
+    let step = crate::events::step(if t.name == "wasi-sdk" { "compiler" } else { "tool" }, serde_json::json!({ "tool": t.name, "version": t.version, "url": a.url }));
+    let progress = !crate::events::json() && std::io::IsTerminal::is_terminal(&std::io::stderr());
+    let st = crate::events::curl_to(&step, Command::new("curl").args(["-fL", "--proto", "=https,http", if progress { "--progress-bar" } else { "-sS" }, "-o"]).arg(&file).arg(&a.url), &file, None).map_err(|e| format!("curl: {e}"))?;
     if !st.success() { let _ = std::fs::remove_dir_all(&tmp); return Err(format!("{}: could not fetch {}", t.name, a.url)); }
     let got = sha256_file(&file)?;
     if got != a.sha256 { let _ = std::fs::remove_dir_all(&tmp); return Err(format!("{}: {} gave sha256 {got}, packaging/toolchain.lock says {}: refused, and not kept", t.name, a.url, a.sha256)); }
@@ -66,6 +67,7 @@ pub fn fetch(t: &Tool) -> R<PathBuf> {
     io(std::fs::rename(tmp.join(&a.dir), &dst), &dst)?;
     let _ = std::fs::remove_dir_all(&tmp);
     say(&format!("toolchain: {} {} checked and unpacked into {}", t.name, t.version, dst.display()));
+    step.done();
     Ok(dst)
 }
 
@@ -81,23 +83,24 @@ pub fn wasi_sdk(root: &Path) -> R<PathBuf> {
     }
     fetch(&t)
 }
+/// Hermes, JSI and Yoga for the React Native runtime (base/react-native, docs/react-native.md): PISCO_HERMES; or
+/// where tools/setup-toolchain.sh hermes builds them from their sources (Meta publishes no WebAssembly build of them)
+pub fn hermes(root: &Path) -> R<PathBuf> {
+    if let Some(h) = std::env::var_os("PISCO_HERMES") { return Ok(h.into()); }
+    let t = tool(root, "hermes")?;
+    let p = tools_dir().join(format!("hermes-{}", t.version));
+    if p.join("lib/libhermesvmlean_a.a").is_file() && p.join("bin/hermesc").is_file() { return Ok(p); }
+    Err(format!("Hermes {} is not built on this machine ({}): `tools/setup-toolchain.sh hermes` builds it from its source (about 20 minutes), or PISCO_HERMES says where it is", t.version, p.display()))
+}
+/// The C library and compiler-rt's builtins for wasm64 (a recipe's [hints.pisco] width = "wasm64", docs/memory.md):
+/// WASM64_SYSROOT; or where tools/setup-toolchain.sh wasm64 builds them from their sources (wasi-sdk ships wasm32's only)
+pub fn wasm64_sysroot() -> R<PathBuf> {
+    let p = std::env::var_os("WASM64_SYSROOT").map(PathBuf::from).unwrap_or(tools_dir().join("wasm64-sysroot-34.1"));
+    if p.join("sysroot/lib/wasm64-wasip1-threads/libc.a").is_file() { return Ok(p); }
+    Err(format!("no C library for wasm64 in {}: `tools/setup-toolchain.sh wasm64` builds it (about two minutes), or WASM64_SYSROOT says where it is", p.display()))
+}
 /// tools/setup-toolchain.sh's folder: TOOLS, or ~/tools
 fn tools_dir() -> PathBuf { std::env::var_os("TOOLS").map(PathBuf::from).unwrap_or(crate::build::home().join("tools")) }
-
-/// An extractor (innoextract, cabextract): `var` (INNOEXTRACT), tools/setup-toolchain.sh's in a checkout, the lock's
-/// archive for this machine (fetched), or the system's; when there is none, which package has it
-pub fn extractor(root: &Path, name: &str, var: &str, setup: &str) -> R<PathBuf> {
-    if let Some(p) = std::env::var_os(var) { return Ok(p.into()); }
-    if kit::is_checkout(root) { let p = tools_dir().join(setup); if p.is_file() { return Ok(p); } }
-    let t = tool(root, name)?;
-    if let Some(a) = &t.archive { let d = fetch(&t)?; return Ok(d.join(a.bin.as_deref().unwrap_or(name))); }
-    if let Some(p) = on_path(name) { return Ok(p); }
-    let pkg = t.package.as_deref().unwrap_or(name);
-    Err(format!("{name} is not on this machine, and its publisher has no binary for {}: install the system's package {pkg} (apt install {pkg}, dnf install {pkg}, brew install {pkg}), or say where it is ({var}=<path>)", host()))
-}
-fn on_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(name)).find(|f| f.is_file()))
-}
 
 /// `pisco toolchain [fetch <tool>...]`: where each tool a build may run is on this machine; fetch: fetched now
 pub fn cmd(root: &Path, words: &[String]) -> R<()> {
@@ -107,19 +110,15 @@ pub fn cmd(root: &Path, words: &[String]) -> R<()> {
             Ok(())
         }
         None => {
-            let where_ = |r: R<PathBuf>| r.map(|p| p.display().to_string()).unwrap_or_else(|e| format!("missing: {e}"));
-            // (asking for wasi-sdk or an extractor would fetch it: here only what is there is said)
-            for (n, var, setup) in [("wasi-sdk", "WASI_SDK", ""), ("innoextract", "INNOEXTRACT", "innoextract/bin/amd64/innoextract"), ("cabextract", "CABEXTRACT", "cabextract/bin/cabextract")] {
-                let t = tool(root, n)?;
-                let have = if let Some(p) = std::env::var_os(var) { Ok(PathBuf::from(p)) }
-                    else if let Some(a) = &t.archive {
-                        let d = folder().join(&a.dir);
-                        let c = if n == "wasi-sdk" { tools_dir().join(&a.dir) } else { tools_dir().join(setup) };
-                        if kit::is_checkout(root) && c.exists() { Ok(c) } else if d.is_dir() { Ok(d) } else { Err(format!("not fetched yet ({}: a build fetches it)", a.url)) }
-                    } else if kit::is_checkout(root) && tools_dir().join(setup).is_file() { Ok(tools_dir().join(setup)) }
-                    else { on_path(n).ok_or(format!("not on this machine: the system's package {}", t.package.as_deref().unwrap_or(n))) };
-                println!("{n:12} {:10} {}", t.version, where_(have));
-            }
+            // (asking for wasi-sdk would fetch it: here only what is there is said)
+            let t = tool(root, "wasi-sdk")?;
+            let have = if let Some(p) = std::env::var_os("WASI_SDK") { Ok(PathBuf::from(p)) }
+                else if let Some(a) = &t.archive {
+                    let (c, d) = (tools_dir().join(&a.dir), folder().join(&a.dir));
+                    if kit::is_checkout(root) && c.exists() { Ok(c) } else if d.is_dir() { Ok(d) } else { Err(format!("not fetched yet ({}: a build fetches it)", a.url)) }
+                } else { Err(format!("packaging/toolchain.lock has no archive for {}", host())) };
+            println!("{:12} {:10} {}", "wasi-sdk", t.version, have.map(|p| p.display().to_string()).unwrap_or_else(|e| format!("missing: {e}")));
+            println!("{:12} {:10} read inside pisco (Inno Setup, cabinets, Wise, InstallShield, zip): nothing to fetch", "installers", "");
             Ok(())
         }
         _ => Err("pisco toolchain [fetch <tool>...]".into()),

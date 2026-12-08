@@ -21,11 +21,26 @@ game's files and writes an `HMISET.CFG` of its own, with no sound device by defa
 ## Running it
 
 ```
-tools/daggerfall-dir.sh ".../steamapps/common/The Elder Scrolls II Daggerfall/DF/DAGGER" ~/daggerfall-run
+tools/daggerfall-dir.sh ".../steamapps/common/The Elder Scrolls Daggerfall/DF/DAGGER" ~/daggerfall-run
 BASE=dos tools/build-app.sh ~/daggerfall-run/FALL.EXE out/daggerfall
 SW_CLOCK=16667 node web/run-node.mjs out/daggerfall/app.wasm ~/daggerfall-run/FALL.EXE z.cfg     # Node
 CHROME_ARGS=--disable-extensions node tools/run-chrome.mjs out/daggerfall/app.wasm ~/daggerfall-run/FALL.EXE z.cfg
 ```
+
+As an image, from its recipe (`recipes/daggerfall`, Steam's `DAGGER` folder as it is, with Steam's `HMISET.CFG`: sound
+effects and music):
+
+```
+target/release/pisco build recipes/daggerfall     # finds DF/DAGGER in your Steam libraries ([input.steam]; pisco steam)
+target/release/pisco build recipes/daggerfall --input folder=".../steamapps/common/The Elder Scrolls Daggerfall/DF/DAGGER"
+target/release/pisco open out/images/daggerfall
+```
+
+The recipe's input is not pinned: Steam's DOSBox writes the player's saved games and settings into that folder.
+`tests/run.sh daggerfall` (`DAGGER`: the folder) checks that its `FALL.EXE` is Steam's 1.07.213 before it builds.
+Bethesda's own free release of 2009 (`DFInstall.zip`) is the 1996 CD and a DOS patcher, not that folder: its
+unpatched `FALL.EXE` (1,837,675 bytes) builds from the same recipe, but stops before its first picture, at a call
+into code the lifter did not find (0x25f200), with `tools/build-app.sh` as with `pisco build`.
 
 `z.cfg` is the game's own argument: `DAGGER.EXE`, the launcher Steam's DOSBox runs, starts `fall.exe z.cfg`. Its `path` line names `c:\dagger\arena2\`, which
 the runtime finds in the program's folder. In the page, keys go to the game as scan codes and the mouse as int 33h.

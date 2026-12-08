@@ -16,6 +16,7 @@
 static const char *static_mount(const char *d);
 
 HOST("stat") s64 host_stat(const char *name, u32 len);                        // size, -1 missing, -2 directory
+HOST("mtime") s64 host_mtime(const char *name, u32 len);                      // a file's time, seconds since 1970: 0 none (a folder, a file of no zip), -1 missing
 HOST("list") u32 host_list(const char *name, u32 len, char *buf, u32 cap);   // "name\n" lines, directories end in '/'
 // persistent local storage (S:\, mount "pls") survives the app: the host keeps its files (OPFS in the browser,
 // a folder in Node). It hands them over at the start; every change is sent back.
@@ -50,6 +51,13 @@ static void store_load(void) {
 static Node *node(const char *p) { store_load(); return node_raw(p); }
 static Node *node_new(const char *p) { Node *n = node_raw(p); if (n) return n; n = calloc(1, sizeof *n); n->path = strdup(p); u32 h = hash(p); n->next = nodes[h]; nodes[h] = n; return n; }
 static u64 now_ft(void) { struct timespec t; clock_gettime(CLOCK_REALTIME, &t); return (u64)t.tv_sec * 10000000 + (u64)t.tv_nsec / 100 + 116444736000000000ull; }
+static const char *game_rel(const char *p, char *buf, size_t cap);
+// the time the host gives a file of the app's folder or the drive, as a FILETIME; 0 when it has none
+static u64 host_ft(const char *p) {
+  char gb[1100]; const char *g = game_rel(p, gb, sizeof gb); if (!g) return 0;
+  s64 s = host_mtime(g, (u32)strlen(g));
+  return s > 0 ? (u64)s * 10000000ull + 116444736000000000ull : 0;
+}
 
 // ---- paths: "mount/a/b", lower case, '/' separated, no "." or ".." ----
 int vfs_path(const char *in, char *out, size_t cap) {
@@ -86,9 +94,24 @@ int vfs_path(const char *in, char *out, size_t cap) {
     tmp[n] = 0;
     s = e;
   }
+  // a Windows app from an image (SW_EXE, its exe's path on C:): its folder there is the title's folder, by either name
+  const char *td = vfs_title_dir();
+  if (td && !strncmp(tmp, "c/", 2)) { size_t tl = strlen(td); if (!strncmp(tmp + 2, td, tl) && (!tmp[2 + tl] || tmp[2 + tl] == '/')) { memmove(tmp + 4, tmp + 2 + tl, n - 2 - tl + 1); memcpy(tmp, "game", 4); n = n - 2 - tl + 4; } }
   if (n >= cap) return 0;
   memcpy(out, tmp, n + 1);
   return 1;
+}
+// The folder of a Windows app's exe on C: (SW_EXE 'C:\ezEngine\Bin\x.exe' -> "ezengine/bin"), or 0: lower case, as vfs_path's
+const char *vfs_title_dir(void) {
+  static char dir[512]; static int done;
+  if (!done) {
+    const char *e = getenv("SW_EXE"); const char *slash = e ? strrchr(e, '\\') : 0;
+    if (e && (e[0] == 'C' || e[0] == 'c') && e[1] == ':' && e[2] == '\\' && slash > e + 2 && (size_t)(slash - e) < sizeof dir) {
+      size_t k = 0; for (const char *q = e + 3; q < slash; q++) dir[k++] = *q == '\\' ? '/' : (char)tolower((u8)*q); dir[k] = 0;
+    }
+    done = 1;
+  }
+  return dir[0] ? dir : 0;
 }
 static const char *static_mount(const char *d) {
   static char names[26][4];
@@ -127,6 +150,7 @@ static Node *writable(const char *p) {
   u64 size = 0; int k = n && n->gone ? 0 : kind(p, &size);
   n = node_new(p); n->gone = 0; n->dir = 0; n->mtime = now_ft();
   if (k == 1) {
+    u64 t = host_ft(p); if (t) n->mtime = t;   // a copy keeps the file's time until it is written
     char gb[1100]; const char *g = game_rel(p, gb, sizeof gb);
     n->data = malloc(size + 1); n->cap = size + 1; n->size = size;
     if (size) host_read_file(g, (u32)strlen(g), 0, size, (u64)(uptr)n->data);
@@ -208,7 +232,20 @@ void vfs_truncate(VFile *f, u64 size) {
   nd->size = size;
   pthread_mutex_unlock(&vfs_lock);
 }
-u64 vfs_mtime(VFile *f) { Node *n = node(f->path); return n ? n->mtime : 132000000000000000ull; }
+// a file's time: the overlay's when the app wrote it, else the host's (a zip's files have theirs), else a fixed one
+u64 vfs_mtime(VFile *f) {
+  pthread_mutex_lock(&vfs_lock);
+  Node *n = node(f->path); u64 t = n && !n->gone ? n->mtime : host_ft(f->path);
+  pthread_mutex_unlock(&vfs_lock);
+  return t ? t : 132000000000000000ull;
+}
+u64 vfs_time(const char *guest) {
+  char p[1024]; if (!vfs_path(guest, p, sizeof p)) return 0;
+  pthread_mutex_lock(&vfs_lock);
+  Node *n = node(p); u64 t = n ? (n->gone || n->dir ? 0 : n->mtime) : host_ft(p);
+  pthread_mutex_unlock(&vfs_lock);
+  return t;
+}
 
 // ---- names ----
 u32 vfs_stat(const char *guest, u64 *size) {

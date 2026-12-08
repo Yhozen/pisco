@@ -3,7 +3,7 @@
 // standard output, its input what the host writes in the console ring (keys typed in a terminal or the page, or
 // a pipe), an exit port at 0xf4 as QEMU's isa-debug-exit (a byte written there ends the machine
 // with that status), the CMOS clock (ports 0x70 and 0x71: the virtual clock's date, from 2005-01-01 12:00 UTC as
-// rt/clock.c's, in BCD and 24 hours), the keyboard controller's and port 0xcf9's resets (the machine ends with 125, as the oracle
+// rt/clock.c's, or from SW_DATE, in BCD and 24 hours), the keyboard controller's and port 0xcf9's resets (the machine ends with 125, as the oracle
 // says of a machine that did not end at the exit port). There are no 8259s: their ports read as ones, and a
 // kernel that probes them finds none. A port nothing answers reads as ones and is said once with SW_TRACE.
 #include <unistd.h>
@@ -59,8 +59,14 @@ static void uart_out(unsigned r, u8 v) {
 // ---- the CMOS clock ----
 static u8 cmos_index, cmos_b = 0x02;
 static u8 bcd(unsigned v) { return (u8)((v / 10) << 4 | (v % 10)); }
+// (SW_DATE=<seconds since 1970>: from that date instead; a service that checks a request's time, or a certificate's)
+static u64 cmos_base(void) {
+  static u64 base; if (base) return base;
+  const char *e = getenv("SW_DATE"); unsigned long long v = e ? strtoull(e, 0, 10) : 0;
+  return base = v > 946684800ull ? v : 1104580800ull;
+}
 static u32 cmos_read(void) {
-  u64 t = 1104580800ull + mc.now / 1000000000ull;   // seconds since 1970
+  u64 t = cmos_base() + mc.now / 1000000000ull;   // seconds since 1970
   unsigned sec = t % 60, min = (t / 60) % 60, hour = (t / 3600) % 24; u64 days = t / 86400;
   // the civil date of a day count (Howard Hinnant's algorithm)
   u64 z = days + 719468, era = z / 146097, doe = z - era * 146097, yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
@@ -91,8 +97,11 @@ u32 rt_in(Cpu *c, u16 port, unsigned size) {
   unknown("a read of", port);
   return size == 1 ? 0xFF : size == 2 ? 0xFFFF : 0xFFFFFFFFu;
 }
+// a device another runtime adds to the machine (rt/android-x64/host.c: the Android process's host, at port 0xE6)
+__attribute__((weak)) int machine_port_out(Cpu *c, u16 port, u32 v);
 void rt_out(Cpu *c, u16 port, unsigned size, u32 v) {
-  (void)c; (void)size;
+  (void)size;
+  if (machine_port_out && machine_port_out(c, port, v)) return;
   if (port >= 0x3F8 && port <= 0x3FF) { uart_out(port - 0x3F8, (u8)v); return; }
   if (port == 0xF4) { uart_flush(); rt_exit_process(v & 0xFF); }
   if ((port == 0x64 && (v & 0xFF) == 0xFE) || (port == 0xCF9 && (v & 4))) { uart_flush(); rt_log("machine: reset"); rt_exit_process(125); }

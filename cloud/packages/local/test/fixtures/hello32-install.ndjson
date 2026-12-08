@@ -1,0 +1,69 @@
+{"command":"install","event":"start","pisco":"0.3.0","t":0.0,"what":"hello32"}
+{"event":"log","t":0.0,"text":"hello32: built here from this checkout's sources (pisco install hello32 --pull takes the official image instead)"}
+{"event":"log","t":0.001,"text":"hello32: FROM base/windows-x86:1"}
+{"event":"step","input":"program","step":"check","t":0.001,"text":"Checking it is the right file"}
+{"event":"log","t":0.001,"text":"input: <checkout>/recipes/hello32/../../fixtures/hello/target/i686-pc-windows-msvc/release/hello.exe (program) is built here by tests/run.sh build (it has 3364c1d12e1abb9d1ecd2d3b4e778b3bd6049194d6636c727b8d2a21c6635786): not pinned"}
+{"event":"step-done","seconds":0.0,"step":"check","t":0.001}
+{"event":"step","kind":"file","step":"unpack","t":0.001,"text":"Unpacking the installer"}
+{"event":"log","t":0.001,"text":"extract: <checkout>/recipes/hello32/../../fixtures/hello/target/i686-pc-windows-msvc/release/hello.exe with file (0.0 s)"}
+{"event":"step-done","seconds":0.0,"step":"unpack","t":0.001}
+{"event":"step","program":"hello.exe","step":"read","t":0.036,"text":"Reading its code"}
+{"event":"step-done","seconds":0.0,"step":"read","t":0.042}
+{"event":"step","program":"hello.exe","step":"compile","t":0.042,"text":"Compiling it"}
+{"done":0,"event":"progress","of":8,"step":"compile","t":0.042}
+{"done":1,"event":"progress","of":8,"step":"compile","t":0.175}
+{"done":2,"event":"progress","of":8,"step":"compile","t":0.199}
+{"done":3,"event":"progress","of":8,"step":"compile","t":0.304}
+{"done":4,"event":"progress","of":8,"step":"compile","t":0.324}
+{"done":5,"event":"progress","of":8,"step":"compile","t":0.561}
+{"done":6,"event":"progress","of":8,"step":"compile","t":0.572}
+{"done":7,"event":"progress","of":8,"step":"compile","t":0.696}
+{"done":8,"event":"progress","of":8,"step":"compile","t":0.765}
+{"event":"step-done","seconds":0.7,"step":"compile","t":0.765}
+{"event":"log","t":0.765,"text":"lift: lifted in 0.0 s, 8 files of C compiled in 0.7 s (lift key 17423260b9df37fa)"}
+{"event":"log","t":0.767,"text":"imports: 4 imports: 4 base"}
+{"base":"base/windows-x86:1","event":"step","libraries":[],"step":"system","t":0.767,"text":"Adding the system it expects"}
+{"done":0,"event":"progress","of":31,"step":"system","t":0.77}
+{"done":1,"event":"progress","of":31,"step":"system","t":0.879}
+{"done":2,"event":"progress","of":31,"step":"system","t":0.953}
+{"done":3,"event":"progress","of":31,"step":"system","t":1.072}
+{"done":4,"event":"progress","of":31,"step":"system","t":1.156}
+{"done":5,"event":"progress","of":31,"step":"system","t":1.17}
+{"done":6,"event":"progress","of":31,"step":"system","t":1.348}
+{"done":7,"event":"progress","of":31,"step":"system","t":1.44}
+{"done":8,"event":"progress","of":31,"step":"system","t":1.563}
+{"done":9,"event":"progress","of":31,"step":"system","t":1.613}
+{"done":10,"event":"progress","of":31,"step":"system","t":1.703}
+{"done":11,"event":"progress","of":31,"step":"system","t":1.767}
+{"done":12,"event":"progress","of":31,"step":"system","t":2.01}
+{"done":13,"event":"progress","of":31,"step":"system","t":2.11}
+{"done":14,"event":"progress","of":31,"step":"system","t":2.216}
+{"done":15,"event":"progress","of":31,"step":"system","t":2.31}
+{"done":16,"event":"progress","of":31,"step":"system","t":2.538}
+{"done":17,"event":"progress","of":31,"step":"system","t":2.609}
+{"done":18,"event":"progress","of":31,"step":"system","t":2.823}
+{"done":19,"event":"progress","of":31,"step":"system","t":2.983}
+{"done":20,"event":"progress","of":31,"step":"system","t":3.041}
+{"done":21,"event":"progress","of":31,"step":"system","t":3.142}
+{"done":22,"event":"progress","of":31,"step":"system","t":3.457}
+{"done":23,"event":"progress","of":31,"step":"system","t":3.576}
+{"done":24,"event":"progress","of":31,"step":"system","t":4.122}
+{"done":25,"event":"progress","of":31,"step":"system","t":4.187}
+{"done":26,"event":"progress","of":31,"step":"system","t":4.294}
+{"done":27,"event":"progress","of":31,"step":"system","t":4.323}
+{"done":28,"event":"progress","of":31,"step":"system","t":4.48}
+{"done":29,"event":"progress","of":31,"step":"system","t":4.558}
+{"done":30,"event":"progress","of":31,"step":"system","t":4.578}
+{"done":31,"event":"progress","of":31,"step":"system","t":4.586}
+{"event":"log","t":4.909,"text":"runtime: 31 sources, 31 compiled, 0 cached (4.1 s)"}
+{"event":"step-done","seconds":4.1,"step":"system","t":4.909}
+{"event":"step","step":"pack","t":4.909,"text":"Putting it together"}
+{"event":"log","t":4.98,"text":"link: 41 objects (0.1 s)"}
+{"event":"log","t":4.984,"text":"  layer  base     sha256:9db0657ad1b197f64cfc9ca7ab2154c17b4a596a2659429605f9951c06d1d1e6     854528 bytes  base/windows-x86:1"}
+{"event":"log","t":4.984,"text":"  layer  app      sha256:608dd13287ed1a2ff7cc3b3821c8549ea045d63b5e74cb3c9aed9792b3984634      10752 bytes  hello32"}
+{"event":"log","t":4.984,"text":"  module module   sha256:7db824b39ec98ab893108d956eeec469c05ffbc5938bf962f4e4c511c3ef4357    1801932 bytes  app.wasm"}
+{"event":"log","t":4.984,"text":"  config          sha256:f2fab19fc9b173e0de739ed59c908ae5e3d9e5864d77e61fcf9301a2d81be730       2103 bytes  "}
+{"event":"step-done","seconds":0.1,"step":"pack","t":4.984}
+{"event":"log","t":4.984,"text":"image <home>/tmp/hello32.53653: manifest sha256:5868c65b7b37c417cd7b1c9e9544811cceee2d702e735f1f69d828c6cec6d37c (5.0 s)"}
+{"app":"hello32","event":"built","image":"<home>/tmp/hello32.53653","manifest":"sha256:5868c65b7b37c417cd7b1c9e9544811cceee2d702e735f1f69d828c6cec6d37c","seconds":5.0,"t":4.984}
+{"app":"hello32","dir":"<home>/apps/hello32","event":"done","manifest":"sha256:5868c65b7b37c417cd7b1c9e9544811cceee2d702e735f1f69d828c6cec6d37c","source":"official","t":4.985}
