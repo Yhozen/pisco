@@ -398,6 +398,35 @@ static inline u8 fpred(u8 p, double a, double b) { switch (p & 7) { case 0: retu
 #define ATOM32(a) ((u32 *)GP(a))
 #define ATOM64(a) ((u64 *)GP(a))
 #endif
+// The lifter's LK_*: the atomic operation when the process may have another thread (rt_threads, which rt/core.c's
+// pthread_create sets before the thread starts: the link wraps pthread_create, every thread the runtime starts), else
+// the plain one, as Linux's own code skips the lock of a lone thread. wasm's atomics are x86's lock instructions on
+// x64 (lock cmpxchg ~20 cycles and a drained store buffer; mfence): Zig's malloc locks a slot at each malloc and free.
+// A machine's image (GUEST_MACHINE: its kernel's CPUs) and NO_LK always take the atomic one.
+#if defined(GUEST_MACHINE) || defined(NO_LK)
+#define LK_exchange_n __atomic_exchange_n
+#define LK_fetch_add __atomic_fetch_add
+#define LK_fetch_sub __atomic_fetch_sub
+#define LK_fetch_and __atomic_fetch_and
+#define LK_fetch_or __atomic_fetch_or
+#define LK_fetch_xor __atomic_fetch_xor
+#define LK_compare_exchange_n __atomic_compare_exchange_n
+#define LK_fence() __atomic_thread_fence(5)
+#else
+extern int rt_threads;
+#define LK_RMW_(p, v, m, atomic, expr) ({ __typeof__(p) p_ = (p); __typeof__(*p_) v_ = (v), o_; \
+  if (__builtin_expect(rt_threads, 0)) o_ = atomic(p_, v_, m); else { o_ = *p_; *p_ = (expr); } o_; })
+#define LK_exchange_n(p, v, m) LK_RMW_(p, v, m, __atomic_exchange_n, v_)
+#define LK_fetch_add(p, v, m) LK_RMW_(p, v, m, __atomic_fetch_add, o_ + v_)
+#define LK_fetch_sub(p, v, m) LK_RMW_(p, v, m, __atomic_fetch_sub, o_ - v_)
+#define LK_fetch_and(p, v, m) LK_RMW_(p, v, m, __atomic_fetch_and, o_ & v_)
+#define LK_fetch_or(p, v, m) LK_RMW_(p, v, m, __atomic_fetch_or, o_ | v_)
+#define LK_fetch_xor(p, v, m) LK_RMW_(p, v, m, __atomic_fetch_xor, o_ ^ v_)
+#define LK_compare_exchange_n(p, e, n, w, s, f) ({ __typeof__(p) p_ = (p); __typeof__(*p_) *e_ = (e), n_ = (n); u8 k_; \
+  if (__builtin_expect(rt_threads, 0)) k_ = __atomic_compare_exchange_n(p_, e_, n_, w, s, f); \
+  else { __typeof__(*p_) c_ = *p_; k_ = c_ == *e_; if (k_) *p_ = n_; else *e_ = c_; } k_; })
+#define LK_fence() do { if (__builtin_expect(rt_threads, 0)) __atomic_thread_fence(5); } while (0)
+#endif
 // cmpxchg16b: wasm has no 16-byte atomic, so one of 64 spin locks, picked by the 16-byte line, makes it atomic against
 // every other cmpxchg16b of that line (rt/core.c has the locks)
 extern u32 rt_x16_locks[64];

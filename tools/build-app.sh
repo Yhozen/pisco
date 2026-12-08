@@ -138,5 +138,5 @@ for f in $RT_FILES; do b=$(echo "${f#$root/rt/}" | tr / _ | sed "s/\.c$//"); X="
 wait
 "$W/clang" $TARGET -pthread "$out"/app*.c.o $(for d in $progs; do ls "$d"/app*.c.o; done) $([ -f "$out/programs.gen.o" ] && echo "$out/programs.gen.o") "$out"/rt_*.o "$out/imports.gen.o" "$out/recipe.gen.o" $AUDIO_LIBS -o "$out/app.wasm" -mllvm -wasm-enable-sjlj -lsetjmp \
   -Wl,--import-memory,--shared-memory,--initial-memory=$INITIAL_MEMORY,--max-memory=$MAX_MEMORY,--export=wasi_thread_start,--export=rt_last_pc,--export=rt_pc_ring,$LAYOUT \
-  -Wl,--export=__heap_base $SIDE_LINK
+  -Wl,--export=__heap_base,--wrap=pthread_create $SIDE_LINK
 [ "${NARROW32:-0}" = 0 ] || [ "$WIDTH" = wasm64 ] || python3 "$root/tools/narrow32.py" "$out/app.wasm"

@@ -2756,7 +2756,7 @@ impl Emit<'_> {
                     M::Bt => format!("{{{n}f.cf=(M{bits}({addr})>>n)&1;}}"),
                     _ if i.has_lock_prefix() => {
                         let (op, arg) = match m { M::Bts => ("or", format!("(u{bits})(1u<<n)")), M::Btr => ("and", format!("(u{bits})~(1u<<n)")), _ => ("xor", format!("(u{bits})(1u<<n)")) };
-                        format!("{{{n}u{bits} o=__atomic_fetch_{op}(ATOM{bits}({addr}),{arg},5);f.cf=(o>>n)&1;}}")
+                        format!("{{{n}u{bits} o=LK_fetch_{op}(ATOM{bits}({addr}),{arg},5);f.cf=(o>>n)&1;}}")
                     }
                     _ => {
                         let new = match m { M::Bts => "v|(1u<<n)", M::Btr => "v&~(1u<<n)", _ => "v^(1u<<n)" };
@@ -4241,14 +4241,14 @@ fn extra(i: &Instruction, elf: bool, machine: bool) -> Option<String> {
         M::Xchg if mem0 || i.op_kind(1) == OpKind::Memory => {
             let (mn, rn) = if mem0 { (0, 1) } else { (1, 0) };
             let _ = mn;
-            format!("{{u{bits} t=__atomic_exchange_n(ATOM{bits}({}),({}),5);{}}}", ea(i), rreg(i.op_register(rn)), wreg(i.op_register(rn), "t"))
+            format!("{{u{bits} t=LK_exchange_n(ATOM{bits}({}),({}),5);{}}}", ea(i), rreg(i.op_register(rn)), wreg(i.op_register(rn), "t"))
         }
-        M::Xadd if mem0 => format!("{{u{bits} b={};u{bits} o=__atomic_fetch_add(ATOM{bits}({}),b,5);(void)add{bits}(&f,o,b,0);{}}}", rreg(i.op_register(1)), ea(i), wreg(i.op_register(1), "o")),
+        M::Xadd if mem0 => format!("{{u{bits} b={};u{bits} o=LK_fetch_add(ATOM{bits}({}),b,5);(void)add{bits}(&f,o,b,0);{}}}", rreg(i.op_register(1)), ea(i), wreg(i.op_register(1), "o")),
         M::Xadd => format!("{{u{bits} a={},b={};{}{}}}", rd(i, 0), rd(i, 1), wr(i, 0, &format!("add{bits}(&f,a,b,0)")), wreg(i.op_register(1), "a")),
         M::Cmpxchg => {
             let acc = match bits { 8 => Register::AL, 16 => Register::AX, 32 => Register::EAX, _ => Register::RAX };
             if mem0 {
-                format!("{{u{bits} e={},o=e;u8 ok=__atomic_compare_exchange_n(ATOM{bits}({}),&o,({}),0,5,5);(void)sub{bits}(&f,e,o,0);if(!ok){{{}}}}}", rreg(acc), ea(i), rreg(i.op_register(1)), wreg(acc, "o"))
+                format!("{{u{bits} e={},o=e;u8 ok=LK_compare_exchange_n(ATOM{bits}({}),&o,({}),0,5,5);(void)sub{bits}(&f,e,o,0);if(!ok){{{}}}}}", rreg(acc), ea(i), rreg(i.op_register(1)), wreg(acc, "o"))
             } else {
                 format!("{{u{bits} e={},o={};(void)sub{bits}(&f,e,o,0);if(f.zf){{{}}}else{{{}}}}}", rreg(acc), rd(i, 0), wr(i, 0, &rd(i, 1)), wreg(acc, "o"))
             }
@@ -4266,9 +4266,9 @@ fn extra(i: &Instruction, elf: bool, machine: bool) -> Option<String> {
             };
             let keep_cf = if matches!(m, M::Inc | M::Dec) { "u8 cf=f.cf;" } else { "" };
             let restore = if matches!(m, M::Inc | M::Dec) { "f.cf=cf;" } else { "" };
-            format!("{{u{bits} b=(u{bits}){b};u{bits} o=__atomic_fetch_{op}(ATOM{bits}({}),b,5);{keep_cf}(void){fl};{restore}}}", ea(i))
+            format!("{{u{bits} b=(u{bits}){b};u{bits} o=LK_fetch_{op}(ATOM{bits}({}),b,5);{keep_cf}(void){fl};{restore}}}", ea(i))
         }
-        M::Mfence | M::Lfence | M::Sfence => "__atomic_thread_fence(5);".into(),
+        M::Mfence | M::Lfence | M::Sfence => "LK_fence();".into(),
         M::Prefetcht0 | M::Prefetcht1 | M::Prefetcht2 | M::Prefetchnta | M::Prefetchw | M::Wait => String::new(),
         // ---- bit operations ----
         M::Bt | M::Bts | M::Btr | M::Btc => {
@@ -4287,7 +4287,7 @@ fn extra(i: &Instruction, elf: bool, machine: bool) -> Option<String> {
                 } else if i.has_lock_prefix() {
                     let op = match m { M::Bts => "or", M::Btr => "and", _ => "xor" };
                     let arg = match m { M::Btr => format!("(u{bits})~(1ull<<n)"), _ => format!("(u{bits})(1ull<<n)") };
-                    format!("{{u64 n={bit};u{bits} o=__atomic_fetch_{op}(ATOM{bits}({addr}),{arg},5);f.cf=(o>>n)&1;}}")
+                    format!("{{u64 n={bit};u{bits} o=LK_fetch_{op}(ATOM{bits}({addr}),{arg},5);f.cf=(o>>n)&1;}}")
                 } else {
                     format!("{{u64 n={bit};u{bits} v={at};f.cf=(v>>n)&1;{at}=(u{bits})({new});}}")
                 }

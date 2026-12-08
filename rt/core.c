@@ -22,6 +22,16 @@ void rt_trap(u64 a) { rt_fatal("guest trap (int3 / ud2 / divide error) at 0x%llx
 void rt_unimpl(u64 a) { rt_fatal("instruction at 0x%llx is not lifted yet", a); }
 
 u32 rt_x16_locks[64];   // cmpxchg16b's (rt/cpu.h X16_LOCK)
+// Whether the process may have a second thread: the lifted lock instructions are atomic only then (rt/cpu.h LK_*).
+// The link wraps pthread_create (tools/build-app.sh: --wrap=pthread_create), so every thread the runtime starts, a
+// guest's or its own, sets it first; the new thread sees it (its start comes after the store).
+int rt_threads;
+#include <pthread.h>
+int __real_pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
+int __wrap_pthread_create(pthread_t *t, const pthread_attr_t *a, void *(*f)(void *), void *x) {
+  __atomic_store_n(&rt_threads, 1, __ATOMIC_SEQ_CST);
+  return __real_pthread_create(t, a, f, x);
+}
 
 // ---- memory: guest regions come from the top of linear memory; malloc shares it through sbrk ----
 static pthread_mutex_t mem_lock = PTHREAD_MUTEX_INITIALIZER;
