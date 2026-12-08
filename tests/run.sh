@@ -12,7 +12,8 @@
 #            (the link from `clang -###`'s wasm-ld line): the image is pisco build's (the same manifest digest).
 #            Then tests/pagebuild-builder.mjs (docs/building-in-the-page.md#bp2): hello32 built by web/builder/ with
 #            YoWASP's clang in Node and in headless Chrome, each stopped after a piece and built again from what was
-#            kept; its file layers, drive.json and config (the compiler aside) pisco build's, its 7 checks pass; and
+#            kept; its file layers, drive.json and config (the compiler aside) pisco build's, its 7 checks pass (in
+#            Chrome, played from OPFS by the player); and
 #            Stockfish's and the PS5 demo's programs lifted by lifter.wasm as natively (PAGEBUILD_STOCKFISH and
 #            PAGEBUILD_PS5: their zips). Fetches @yowasp/clang from npm once (tools/builder-bundle.sh).
 #            Skipped without the target (tools/setup-toolchain.sh rust)

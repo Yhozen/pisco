@@ -8,7 +8,8 @@
 //   2. its image against `pisco build`'s: the base and app layers and drive.json the same, the config the same but
 //      for build.clang and build.lift (YoWASP's clang is another clang); its module passes hello32's 7 checks
 //   3. the same in headless Chrome (tools/build-chrome.mjs; CHROME, or google-chrome; skipped without), the page
-//      closed after one piece and opened again: the same manifest as in Node, the times and the peak memory said
+//      closed after one piece and opened again: the same manifest as in Node, the times and the peak memory said;
+//      then the player plays it from OPFS (?app=hello32&from=opfs, BP5) and its 7 checks pass
 //   4. Stockfish's and the PS5 demo's programs lifted by lifter.wasm (Node's WASI) and by the native lifter: the same
 //      C. Their inputs from PAGEBUILD_STOCKFISH and PAGEBUILD_PS5 (their recipes' zips; skipped without)
 import fs from 'node:fs'; import path from 'node:path'; import { spawnSync } from 'node:child_process'; import { WASI } from 'node:wasi';
@@ -87,7 +88,10 @@ if (spawnSync(chrome, ['--version']).status !== 0) console.log(`no Chrome (${chr
 else {
   const out = path.join(T, 'chrome');
   fs.rmSync(out, { recursive: true, force: true });
-  const r = spawnSync(process.execPath, [path.join(root, 'tools/build-chrome.mjs'), path.join(T, 'bundle'), 'hello32', input, '--close-after', '1'], { encoding: 'utf8', env: { ...process.env, OUT: out }, timeout: 1800e3 });
+  // (the player beside the bundle, to play the build from OPFS: BP5)
+  const ex = spawnSync(process.execPath, [path.join(root, 'tools/web-export.mjs'), path.join(T, 'bundle'), '--version', v], { encoding: 'utf8' });
+  if (ex.status !== 0) fail(`web-export: ${ex.stderr}`);
+  const r = spawnSync(process.execPath, [path.join(root, 'tools/build-chrome.mjs'), path.join(T, 'bundle'), 'hello32', input, '--close-after', '1'], { encoding: 'utf8', env: { ...process.env, OUT: out, PLAY: '1' }, timeout: 1800e3 });
   const ev = r.stdout.split('\n').filter((l) => l.startsWith('BUILD ')).map((l) => JSON.parse(l.slice(6)));
   if (r.status !== 0) fail(`in Chrome: ${r.stdout.split('\n').slice(-6).join('\n')}${r.stderr}`);
   const closed = ev.find((e) => e.event === 'closed'), i = ev.indexOf(closed), after = ev.slice(i + 1);
@@ -97,8 +101,10 @@ else {
   const built = after.find((e) => e.event === 'built'), peak = ev.find((e) => e.event === 'peak');
   if (built?.manifest !== manifestNode) fail(`in Chrome: ${built?.manifest}, in Node ${manifestNode}`);
   compare(out, 'in Chrome');
+  const played = r.stdout.split('\n').filter((l) => l.startsWith('PLAY [PASS]')).length;
+  if (played !== 7) fail(`in Chrome: played from OPFS, hello32 passed ${played} of its 7 checks:\n${r.stdout.split('\n').filter((l) => l.startsWith('PLAY')).slice(-5).join('\n')}`);
   const firstRun = ev.slice(0, i).filter((e) => e.at !== undefined).pop();
-  console.log(`in Chrome: closed after a piece (${s1(firstRun.at)} s), opened again: built in ${s1(built.seconds)} s from what OPFS kept (compile from ${again.done}), the same manifest as in Node; peak memory: renderer ${peak.renderer_mib} MiB, Chrome ${peak.chrome_mib} MiB`);
+  console.log(`in Chrome: closed after a piece (${s1(firstRun.at)} s), opened again: built in ${s1(built.seconds)} s from what OPFS kept (compile from ${again.done}), the same manifest as in Node, and played from OPFS by the player (its 7 checks pass); peak memory: renderer ${peak.renderer_mib} MiB, Chrome ${peak.chrome_mib} MiB`);
 }
 
 // ---- 4. Stockfish's and the PS5 demo's programs, lifted in WebAssembly and natively ----

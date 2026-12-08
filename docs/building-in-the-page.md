@@ -198,7 +198,8 @@ taken up again: YoWASP's clang makes the same objects every time. `tests/run.sh 
   again) and built again: the second build's `read` is `step-done cached`, its `compile` begins with the kept pieces
   counted as done. The image's base and app layers, its `drive.json` and its config are `pisco build`'s, but for
   `build.clang` and `build.lift` (YoWASP's clang 22.1.6 against wasi-sdk's 23); its module (1.80 MB, as wasi-sdk's)
-  passes hello32's 7 checks.
+  passes hello32's 7 checks. The build in Chrome is then played from OPFS by BP5's player
+  (`/play/<v>/?app=hello32&from=opfs`), and its 7 checks pass there too.
 - **Stockfish's and the PS5 demo's programs** (their recipes' zips from GitHub, given as `PAGEBUILD_STOCKFISH` and
   `PAGEBUILD_PS5`), lifted by `lifter.wasm` in Node's WASI and by the native lifter: the same files. Stockfish is 9
   files, 145.1 MB of C, in 6.3 s against 4.6 s natively; the PS5 demo 9 files, 0.5 MB.

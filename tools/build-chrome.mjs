@@ -7,6 +7,8 @@
 // from /proc every 200 ms: the renderer that holds the page and its workers, and all of them together).
 // --close-after n: when n pieces are compiled the page is closed (its workers end), then opened again with the same
 // profile: the build goes on from what OPFS kept.
+// PLAY=1: once built, the player plays it from OPFS (/play/<v>/?app=<app>&from=opfs&autostart=1, which tools/web-export.mjs
+// <bundle> puts there), its lines printed as `PLAY <line>` until `pisco exit <n>`.
 // OUT=<dir>: the image kept in OPFS is copied there (index.json, drive.json, blobs/sha256/: the manifest, the config
 // and the module). Environment: CHROME (default google-chrome), PROFILE (a profile folder; default a new one),
 // JOBS (compilers), TIMEOUT (s, default 1800).
@@ -20,7 +22,7 @@ const port = 7600 + Math.floor(Math.random() * 300), dbg = port + 1000;
 const profile = process.env.PROFILE || fs.mkdtempSync(path.join(os.tmpdir(), 'pisco-builder-chrome-'));
 const server = spawn(process.execPath, [path.join(root, 'tools/serve.mjs'), port, path.resolve(bundle), path.join(root, 'web'), path.dirname(path.resolve(input))], { stdio: ['ignore', 'ignore', 'inherit'] });
 const chrome = spawn(process.env.CHROME || 'google-chrome', ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, '--no-first-run',
-  '--no-sandbox', '--disable-dev-shm-usage', 'about:blank'], { stdio: 'ignore' });
+  '--no-sandbox', '--disable-dev-shm-usage', '--autoplay-policy=no-user-gesture-required', 'about:blank'], { stdio: 'ignore' });
 const stop = (code) => { try { chrome.kill('SIGKILL'); } catch {} try { server.kill(); } catch {} if (!process.env.PROFILE) fs.rmSync(profile, { recursive: true, force: true }); process.exit(code); };
 
 const peak = { renderer: 0, all: 0 };
@@ -44,7 +46,7 @@ for (let i = 0; ; i++) {
 }
 await new Promise((r) => ws.addEventListener('open', r));
 const url = `http://127.0.0.1:${port}/files/0/builder/index.html?` + new URLSearchParams({ bundle: `/play/${version}/builder.json`, app, input: `/files/1/${encodeURIComponent(path.basename(input))}`, auto: '1', ...(process.env.JOBS ? { jobs: process.env.JOBS } : {}) });
-let pieces = 0, closed = false, t0 = Date.now(), base = null;
+let closed = false, playing = false, t0 = Date.now(), base = null;
 const evaluate = async (expression) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result;
 ws.addEventListener('message', async (ev) => {
   const msg = JSON.parse(ev.data);
@@ -52,6 +54,7 @@ ws.addEventListener('message', async (ev) => {
   if (msg.method === 'Runtime.exceptionThrown') { console.log('BUILD ' + JSON.stringify({ event: 'exception', text: msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text })); stop(1); }
   if (msg.method !== 'Runtime.consoleAPICalled') return;
   const text = msg.params.args.map((a) => a.value ?? a.description ?? '').join(' ');
+  if (playing) { console.log('PLAY ' + text); const x = /^pisco exit (\d+)/.exec(text); if (x) stop(+x[1] === 0 ? 0 : 1); return; }   // (the player's last line)
   if (!text.startsWith('BUILD ')) return;
   const e = JSON.parse(text.slice(6));
   if (e.event !== 'log' || !e.stderr) console.log('BUILD ' + JSON.stringify({ ...e, at: (Date.now() - t0) / 1000 }));
@@ -78,6 +81,7 @@ ws.addEventListener('message', async (ev) => {
       fs.writeFileSync(path.join(out, 'drive.json'), await get(`${at}/drive.json`));
       for (const d of blobs) fs.writeFileSync(path.join(out, 'blobs/sha256', d.slice(7)), await get(`${at}/blobs/sha256/${d.slice(7)}`));
     }
+    if (e.state === 'done' && process.env.PLAY) { playing = true; await send('Page.navigate', { url: `http://127.0.0.1:${port}/play/${version}/?app=${encodeURIComponent(app)}&from=opfs&autostart=1&SW_CLOCK=16667` }); return; }
     stop(e.state === 'done' ? 0 : 1);
   }
 });
