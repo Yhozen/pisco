@@ -117,14 +117,18 @@ fn copy_tree(src: &Path, dst: &Path) -> R<usize> {
     Ok(1)
 }
 
-/// `pisco kit <folder> [--bin <folder>] [--host <file>] [--launcher <folder>]`: a kit made from this checkout: packaging/kit.toml's files,
+/// `pisco kit <folder> [--bin <folder>] [--host <file>] [--launcher <folder>] [--store <folder>]`: a kit made from this checkout: packaging/kit.toml's files,
 /// the two programs (from --bin, default target/release), the 32-bit import libraries' stdcall sizes (apis/i686,
 /// from llvm-mingw: MINGW) and kit.json; with --host, the experimental run host as bin/pisco-host, and Bun's licence
 /// notice beside it (<file>.LICENSE.md, which tools/build-host.sh writes); with --launcher, the launcher's built pages
-/// as launcher/. The folder must not exist, or be empty
-pub fn make(root: &Path, out: &Path, bin: Option<&Path>, host: Option<&Path>, launcher: Option<&Path>) -> R<()> {
+/// as launcher/; with --store, the store's built pages as store/. The folder must not exist, or be empty
+pub fn make(root: &Path, out: &Path, bin: Option<&Path>, host: Option<&Path>, launcher: Option<&Path>, store_pages: Option<&Path>) -> R<()> {
     if !is_checkout(root) { return Err(format!("{}: not a checkout of the repository: a kit is made from one", root.display())); }
     if out.exists() && io(std::fs::read_dir(out), out)?.next().is_some() { return Err(format!("{}: not empty", out.display())); }
+    // the store's pages are checked before anything is copied
+    if let Some(d) = store_pages {
+        if !d.join("index.html").is_file() || !d.join("404.html").is_file() { return Err(format!("{}: not the store's built pages (no index.html or 404.html: pnpm --filter @pisco-cloud/store build in cloud/)", d.display())); }
+    }
     let l = list(root)?;
     let mut n = 0;
     for p in &l.files { n += copy_tree(&root.join(p), &out.join(p))?; }
@@ -144,6 +148,10 @@ pub fn make(root: &Path, out: &Path, bin: Option<&Path>, host: Option<&Path>, la
         if !d.join("index.html").is_file() { return Err(format!("{}: not the launcher's built pages (no index.html: pnpm --filter @pisco-cloud/launcher build in cloud/)", d.display())); }
         n += copy_tree(d, &out.join(LAUNCHER))?;
     }
+    if let Some(d) = store_pages {
+        if !l.made.iter().any(|m| m == STORE) { return Err(format!("packaging/kit.toml: made has no {STORE}")); }
+        n += copy_tree(d, &out.join(STORE))?;
+    }
     if l.made.iter().any(|m| m == "apis/i686") {
         let st = Command::new(root.join("tools/stdcall-sizes.sh")).arg("--all").arg(out.join("apis/i686")).status().map_err(|e| format!("tools/stdcall-sizes.sh: {e}"))?;
         if !st.success() { return Err("tools/stdcall-sizes.sh --all failed (it needs llvm-mingw: tools/setup-toolchain.sh mingw, or MINGW)".into()); }
@@ -151,7 +159,7 @@ pub fn make(root: &Path, out: &Path, bin: Option<&Path>, host: Option<&Path>, la
     let commit = Command::new("git").args(["rev-parse", "HEAD"]).current_dir(root).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
     let j = json!({ "schema": 1, "pisco": VERSION, "lifter": lifter_hash(root)?, "commit": commit, "abi": oci::ABI });
     io(std::fs::write(out.join("kit.json"), serde_json::to_string_pretty(&j).unwrap() + "\n"), out)?;
-    for m in &l.made { if !out.join(m).exists() && !(m.starts_with(HOST) && host.is_none()) && !(m == LAUNCHER && launcher.is_none()) { return Err(format!("packaging/kit.toml: {m} is in made, and was not made")); } }
+    for m in &l.made { if !out.join(m).exists() && !(m.starts_with(HOST) && host.is_none()) && !(m == LAUNCHER && launcher.is_none()) && !(m == STORE && store_pages.is_none()) { return Err(format!("packaging/kit.toml: {m} is in made, and was not made")); } }
     println!("{}: a kit for pisco {VERSION}{}, {n} files", out.display(), if host.is_some() { " with the Bun host" } else { "" });
     Ok(())
 }
@@ -162,6 +170,16 @@ pub const LAUNCHER: &str = "launcher";
 /// launcher/, else in a checkout cloud/apps/launcher/dist (pnpm --filter @pisco-cloud/launcher build in cloud/)
 pub fn launcher(root: &Path) -> Option<PathBuf> {
     let d = match std::env::var_os("PISCO_LAUNCHER") { Some(d) => PathBuf::from(d), None if is_checkout(root) => root.join("cloud/apps/launcher/dist"), None => root.join(LAUNCHER) };
+    d.join("index.html").is_file().then_some(d)
+}
+/// The store's built pages in a kit (made with pisco kit --store), served at the addresses that are not pisco's own
+/// roots (docs/spec/local.md)
+pub const STORE: &str = "store";
+/// Where the store's pages are: PISCO_STORE_PAGES (a folder; PISCO_STORE is the store's origin on the web), else in a
+/// checkout cloud/apps/store/dist (pnpm --filter @pisco-cloud/store build in cloud/), else a kit's store/. None when
+/// that folder has no index.html
+pub fn store_pages(root: &Path) -> Option<PathBuf> {
+    let d = match std::env::var_os("PISCO_STORE_PAGES") { Some(d) => PathBuf::from(d), None if is_checkout(root) => root.join("cloud/apps/store/dist"), None => root.join(STORE) };
     d.join("index.html").is_file().then_some(d)
 }
 /// The experimental run host in a kit (made with pisco kit --host)

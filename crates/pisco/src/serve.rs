@@ -143,7 +143,7 @@ pub fn serve(root: &Path, list: bool) -> R<()> {
         return Ok(());
     }
     let s = start(root)?;
-    println!("pisco: serving PISCO on this computer at http://127.0.0.1:{}/ (API: /v1/, docs/spec/local.md) until Ctrl-C", s.port);
+    println!("pisco: serving PISCO on this computer at http://127.0.0.1:{}/ (API: /v1/, docs/spec/local.md{}) until Ctrl-C", s.port, if kit::store_pages(root).is_some() { "; the store's pages: /" } else { "" });
     loop { std::thread::park(); }
 }
 /// The version of the pisco serving on this computer's port, if one is
@@ -629,6 +629,8 @@ impl Server {
         let v = kit::VERSION;
         let parts: Vec<&str> = req.path.trim_start_matches('/').split('/').collect();
         let immutable = "public, max-age=31536000, immutable";
+        // the store's pages, when this pisco has them: every address that is not one of pisco's own roots
+        if !ROOTS.contains(&parts[0]) { if let Some(dir) = kit::store_pages(&self.root) { self.store(req, w, &dir)?; return Ok(true); } }
         match parts.as_slice() {
             [""] => { let body = format!("PISCO {v} on this computer. The API: /v1/ (docs/spec/local.md); an app: /play/{v}/?app=<name>; the launcher: /launcher/\n"); respond(w, 200, &[("Content-Type", "text/plain; charset=utf-8".into())], body.as_bytes())?; }
             ["play", pv, rest @ ..] if *pv == v => {
@@ -681,18 +683,33 @@ impl Server {
         }
         Ok(true)
     }
+    /// The store's built pages (docs/spec/local.md), at the addresses the site's Worker gives them
+    /// (cloud/apps/site/src/paths.ts): a page that is not there is the store's 404.html, with status 404
+    fn store(&self, req: &Req, w: &mut TcpStream, dir: &Path) -> std::io::Result<()> {
+        let Some((key, page)) = store_key(&req.path) else { return error(w, 404, "not found") };
+        let f = dir.join(&key);
+        let name = key.rsplit('/').next().unwrap_or("index.html");
+        // Vite names a file under assets/ by its content: such a name never has other bytes
+        let cache = if key.starts_with("assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
+        match std::fs::read(&f) {
+            Ok(b) if f.is_file() => self.document_as(req, w, 200, name, b, cache),
+            _ if page => match std::fs::read(dir.join("404.html")) { Ok(b) => self.document_as(req, w, 404, "404.html", b, "no-cache"), Err(_) => error(w, 404, "not found") },
+            _ => error(w, 404, "not found"),
+        }
+    }
     /// A document (the page's files, index.json, drive.json): short-lived, compressed when the browser takes gzip
     /// and it is smaller so
-    fn document(&self, req: &Req, w: &mut TcpStream, name: &str, body: Vec<u8>) -> std::io::Result<()> {
-        let mut h: Vec<(&str, String)> = vec![("Content-Type", crate::web::content_type(name).into()), ("Cache-Control", "no-cache".into()), ("Vary", "Accept-Encoding".into())];
+    fn document(&self, req: &Req, w: &mut TcpStream, name: &str, body: Vec<u8>) -> std::io::Result<()> { self.document_as(req, w, 200, name, body, "no-cache") }
+    fn document_as(&self, req: &Req, w: &mut TcpStream, status: u16, name: &str, body: Vec<u8>, cache: &str) -> std::io::Result<()> {
+        let mut h: Vec<(&str, String)> = vec![("Content-Type", crate::web::content_type(name).into()), ("Cache-Control", cache.into()), ("Vary", "Accept-Encoding".into())];
         let gzip = req.header("accept-encoding").is_some_and(|a| a.split(',').any(|e| e.split(';').next().unwrap_or("").trim() == "gzip"));
         let body = if gzip && body.len() > 1024 {
             let key = oci::sha256(&body);
             let z = { let c = self.gz.lock().unwrap().get(&key).cloned(); c }.unwrap_or_else(|| { let z = Arc::new(gzip_bytes(&body)); self.gz.lock().unwrap().insert(key, z.clone()); z });
             if z.len() < body.len() { h.push(("Content-Encoding", "gzip".into())); z.to_vec() } else { body }
         } else { body };
-        if req.method == "HEAD" { return respond_head(w, 200, &h, body.len() as u64); }
-        respond(w, 200, &h, &body)
+        if req.method == "HEAD" { return respond_head(w, status, &h, body.len() as u64); }
+        respond(w, status, &h, &body)
     }
     /// Bytes of a file (all, or a Range of them), read from where they are, in pieces
     fn ranged(&self, req: &Req, w: &mut TcpStream, f: &Path, offset: u64, size: u64, ctype: &str, cache: &str) -> std::io::Result<()> {
@@ -709,6 +726,33 @@ impl Server {
         file.seek(SeekFrom::Start(offset + from))?;
         std::io::copy(&mut file.take(len), w)?;
         w.flush()
+    }
+}
+/// pisco's own roots: what is not below one of them is the store's, when this pisco has its pages
+const ROOTS: &[&str] = &["v1", "play", "images", "files", "net", "launcher"];
+/// The store's file for an address, as the site's Worker maps it (cloud/apps/site/src/paths.ts, pageKeyOf), and
+/// whether it is a page: `/` is index.html; a last segment with no dot is a page (`/apps/doom` is apps/doom.html);
+/// one with a dot is that file. None: a segment the Worker refuses (empty, `..`, `\`)
+fn store_key(path: &str) -> Option<(String, bool)> {
+    if path == "/" { return Some(("index.html".into(), true)); }
+    let parts: Vec<&str> = path.strip_prefix('/')?.split('/').collect();
+    let segment = |s: &str| s.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._~+-".contains(&b));
+    if !parts.iter().all(|p| segment(p)) { return None; }
+    let page = !parts.last()?.contains('.');
+    Some((format!("{}{}", parts.join("/"), if page { ".html" } else { "" }), page))
+}
+#[cfg(test)]
+mod tests {
+    use super::store_key;
+    #[test]
+    fn store_keys() {
+        let k = |p: &str| store_key(p).map(|(k, page)| format!("{k} {page}"));
+        assert_eq!(k("/").as_deref(), Some("index.html true"));
+        assert_eq!(k("/apps").as_deref(), Some("apps.html true"));
+        assert_eq!(k("/apps/doom").as_deref(), Some("apps/doom.html true"));
+        assert_eq!(k("/library").as_deref(), Some("library.html true"));
+        assert_eq!(k("/assets/index-1a2b.js").as_deref(), Some("assets/index-1a2b.js false"));
+        for bad in ["/../x", "/a/../b", "/a//b", "/apps/", "/a\\b", "/.hidden", "/a b", ""] { assert_eq!(k(bad), None, "{bad}"); }
     }
 }
 /// `Range: bytes=a-b` (one range) of a body of `size` bytes: (first, last), or Err when it is not satisfiable; None
