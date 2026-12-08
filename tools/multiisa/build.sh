@@ -59,8 +59,14 @@ for step in $steps; do
 	snapshot)
 		node "$here/snapshot.mjs" "$uk" "$uk/vendor/build/kernel/vmlinux32.wasm" "$WORK/initrd.cpio" "$WORK/multiisa.snap" 256 | tee "$WORK/snapshot-timings.txt"
 		;;
-	aot) (cd "$pisco" && cargo build --release -p pisco -p pisco-lifter && tools/build-app.sh "$WORK/guest/x86_64/coremark" "$WORK/aot/coremark-x64" &&
-		LIFTER_AGAIN=0 tools/build-app.sh "$WORK/doom/x86_64/doom" "$WORK/aot/doom-x64") ;;
+	aot) # x86-64 → C → wasm: registers in locals in loop functions (their resume entries in a copy, which lets the loops
+		# count their rounds too), each function in the file of its callers and a higher inline threshold, so that clang
+		# inlines the calls that store and load every register (crates/lifter: LIFTER_LOCAL_REGS, LIFTER_SPLIT_GRAPH).
+		# CoreMark 20.7k → 25.0k it/s, Doom's timedemo 4.25 → 4.10 s in the guest; Doom's wasm 1.0 MB gzipped (was 0.5).
+		(cd "$pisco" && cargo build --release -p pisco -p pisco-lifter &&
+			export LIFTER_LOCAL_REGS=1 LIFTER_SPLIT_GRAPH=1 OPT="-O2 -fno-slp-vectorize -mllvm -inline-threshold=1500" &&
+			tools/build-app.sh "$WORK/guest/x86_64/coremark" "$WORK/aot/coremark-x64" &&
+			tools/build-app.sh "$WORK/doom/x86_64/doom" "$WORK/aot/doom-x64") ;;
 	results) GUEST=$WORK/guest AOT=$WORK/aot/coremark-x64/app.wasm PISCO=$pisco OUT=$WORK/results.json sh "$here/measure-host.sh" ;;
 	site)
 		[ -d "$WORK/node_modules/esbuild" ] || (cd "$WORK" && npm init -y >/dev/null && npm i esbuild@0.25.12 playwright-core@1.65.2 @xterm/xterm@6 @xterm/addon-fit@0.11)
