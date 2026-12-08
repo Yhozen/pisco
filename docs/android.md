@@ -32,7 +32,7 @@ no SurfaceFlinger, no SELinux and no GPU:
   under `/apex`). Its files the app's process opens, as the oracle's trace lists them (`recipes/android/files.txt`),
   go on the machine's disk with the launcher and the app (`tools/android/build.sh`).
 
-Why not the spike's own dex translator ([research/android-runtime.md](research/android-runtime.md)): ART is the
+Why not the spike's own dex translator ([folded](folded.md#android-runtime-spike-ar0)): ART is the
 class library's runtime, collector, threads, reflection and JNI already, and the framework's natives are Android's
 own libraries; the lifter reads them. And not a whole Android on the machine: one process, not a system.
 
@@ -300,7 +300,7 @@ Each Android library is lifted when the machine first meets its code (`web/lift.
 
 | # | Milestone | State |
 |---|---|---|
-| AR0 | the spike ([research/android-runtime.md](research/android-runtime.md)) | done |
+| AR0 | the spike ([folded](folded.md#android-runtime-spike-ar0)) | done |
 | AR1 | the native oracle: the app's login screen, typed into, its login request answered, in one process on Android's own ART and framework with no Android system under it (`android/`) | done |
 | AR2 | ART on the machine: fixtures/android-hello printed by `dalvikvm` on the lifted Linux, its second thread's line too, and exit 0 | done |
 | AR3 | the app's login screen on the machine, in Node, against the oracle's: the same but for the text cursor's 20 pixels (it blinks). Typed into, its login request answered by the service: the same pixels as the oracle's answer | done |

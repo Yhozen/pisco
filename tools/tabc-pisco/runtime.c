@@ -2,7 +2,7 @@
 // tabc-pisco's runtime (docs/research/tabc-pisco.md): x86-64 programs lifted by PISCO, run as tasks of unkernel's
 // kernel (Linux built for wasm), as tabc ships it. The kernel's one entry into user code, kw_run (include/kw_emu.h,
 // ABI 4), is patched (patch-kernel.mjs) to ask this module first: a task whose kw_regs are marked x86-64 runs here,
-// on lifted code, instead of on kwemu. Started as experiment 2 of docs/research/microvm-speed.md.
+// on lifted code, instead of on kwemu. Started as experiment 2 of docs/research/microvm-speed.md (docs/folded.md#microvm-speed-experiments).
 //
 // The contract kept from kw_emu.h: kw_run(cpu, regs) runs user code until an event, leaves the task's whole state
 // in regs, and returns the event (a system call, a fault it cannot take, the budget, an interrupt). The x86-64

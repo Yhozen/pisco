@@ -20,6 +20,8 @@ export const Input = Schema.Struct({
   how: Schema.Literals(["built", "publisher", "yours"]),
   sha256: Schema.NullOr(Schema.Array(Schema.String)),
   size: Schema.NullOr(Schema.Number),
+  // Where its publisher has it (an input fetched for the person, with their yes).
+  url: Schema.optionalKey(Schema.Array(Schema.String)),
   // The Steam app that ships it (docs/spec/recipe.md#steam): PISCO finds it in the person's Steam libraries.
   steam: Schema.optionalKey(Schema.NullOr(Schema.Struct({ app: Schema.Number, path: Schema.String }))),
 });
@@ -48,6 +50,8 @@ export const CatalogueApp = Schema.Struct({
   publisher: Text,
   blurb: Schema.String,
   about: Schema.Array(Schema.String),
+  // What it takes from the person: keyboard, mouse, gamepad.
+  devices: Schema.optionalKey(Schema.Array(Schema.String)),
   controls: Schema.Array(Schema.Struct({ keys: Schema.String, does: Schema.String })),
   saves: Text,
   get: Schema.NullOr(Schema.Record(Schema.String, Schema.Struct({ how: Schema.String, page: Text }))),

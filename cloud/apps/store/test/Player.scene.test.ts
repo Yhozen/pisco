@@ -9,7 +9,7 @@ import type { CatalogueApp } from "../src/catalogue/app.ts";
 import { EnterFullScreen, FollowFullScreen, FollowPlayer, TellPlayer } from "../src/player/browser.ts";
 import type { PlayerSays } from "../src/player/messages.ts";
 import { decodePlayerSays } from "../src/player/messages.ts";
-import { PlayerMessage, PlayerNoDeps, WaitForWord, WaitNotice } from "../src/player/Player.ts";
+import { PlayerEvents, PlayerMessage, PlayerNoDeps, WaitForWord, WaitNotice } from "../src/player/Player.ts";
 import { cow, maze } from "./fixture.ts";
 
 const button = (name: string) => HtmlLocator.role("button", { name });
@@ -41,7 +41,12 @@ const start = (app: CatalogueApp, args?: string) =>
   );
 
 const run = (app: CatalogueApp, args?: string) =>
-  Effect.map(start(app, args), (s) => s.mounted(FollowPlayer, firstFrame).resolve(HtmlCommand.Focus, { found: true }));
+  Effect.map(start(app, args), (s) =>
+    s
+      .mounted(FollowPlayer, firstFrame)
+      .emitted(PlayerEvents.Started({ firstMs: 1640 }))
+      .resolve(HtmlCommand.Focus, { found: true }),
+  );
 
 describe("Player", () => {
   it.effect("before the click there is a picture and no frame", () =>
@@ -70,6 +75,7 @@ describe("Player", () => {
         .expect(now)
         .toHaveText(/^Preparing its code/)
         .mounted(FollowPlayer, firstFrame)
+        .emitted(PlayerEvents.Started({ firstMs: 1640 }))
         .resolve(HtmlCommand.Focus, { found: true })
         .expect(frame)
         .toHaveAttribute("inert", false)
@@ -84,6 +90,7 @@ describe("Player", () => {
     Effect.gen(function* () {
       const s = yield* start(maze);
       s.click(button("Cancel"))
+        .emitted(PlayerEvents.Stopped())
         .resolve(HtmlCommand.Focus, { found: true })
         .expect(frame)
         .toBeAbsent()
@@ -106,6 +113,7 @@ describe("Player", () => {
         .expect(frame)
         .toExist()
         .mounted(FollowPlayer, ready)
+        .emitted(PlayerEvents.Stopped())
         .resolve(HtmlCommand.Focus, { found: true })
         .expect(frame)
         .toBeAbsent();
@@ -130,6 +138,7 @@ describe("Player", () => {
       s.expect(frame)
         .toHaveAttribute("src", "/play/1.0.0/?app=cow&embed=1&autostart=1&args=moo%20%26%20moo")
         .mounted(FollowPlayer, { player: 1, type: "exit", code: 3, ms: 1900 })
+        .emitted(PlayerEvents.Exited({ code: 3, ms: 1900 }))
         .expect(bar)
         .toHaveText(/Finished, exit 3.*first line at 1\.6 s, done at 1\.9 s/)
         .expect(frame)
@@ -141,6 +150,7 @@ describe("Player", () => {
     Effect.gen(function* () {
       const s = yield* run(maze);
       s.mounted(FollowPlayer, { player: 1, type: "exit", code: 0, ms: 252_000 })
+        .emitted(PlayerEvents.Exited({ code: 0, ms: 252_000 }))
         .expect(Locator.text("Maze has ended."))
         .toExist()
         .expect(Locator.attr("class", "player-state player-state--middle"))
@@ -156,6 +166,7 @@ describe("Player", () => {
     Effect.gen(function* () {
       const s = yield* run(maze);
       s.mounted(FollowPlayer, { player: 1, type: "crash", code: 134, line: "unreachable", report: "…", ms: 9400 })
+        .emitted(PlayerEvents.Crashed({ code: 134, line: "unreachable" }))
         .expect(alert)
         .toHaveText(/Maze stopped after 9\.4 s.*unreachable/)
         .expect(bar)
@@ -167,6 +178,7 @@ describe("Player", () => {
     Effect.gen(function* () {
       const s = yield* start(maze);
       s.mounted(FollowPlayer, { player: 1, type: "unsupported", what: "webgpu" })
+        .emitted(PlayerEvents.Refused({ what: "webgpu" }))
         .expect(alert)
         .toHaveText(/Maze needs WebGPU/)
         .click(button("Watch a recording"))
@@ -181,6 +193,7 @@ describe("Player", () => {
     Effect.gen(function* () {
       const s = yield* start(cow);
       s.mounted(FollowPlayer, { player: 1, type: "unsupported", what: "isolation" })
+        .emitted(PlayerEvents.Refused({ what: "isolation" }))
         .expect(alert)
         .toHaveText(/Cow cannot run in this page/)
         .expect(button("Watch a recording"))
@@ -195,6 +208,7 @@ describe("Player", () => {
         .expectMount(FollowPlayer())
         .fire(frame, "load")
         .resolve(WaitForWord, PlayerMessage.ElapsedSilence({ run: 1 }))
+        .emitted(PlayerEvents.Refused({ what: "absent" }))
         .expect(alert)
         .toHaveText(/no player beside it/);
     }),
@@ -244,6 +258,27 @@ describe("Player", () => {
         .toExist()
         .mounted(FollowFullScreen, false)
         .expect(hint)
+        .toBeAbsent();
+    }),
+  );
+});
+
+describe("Player, started by a page that already had the click", () => {
+  it.effect("starts at once, and says how the run went; on this computer, no store's links", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(PlayerNoDeps, { app: cow, play: cow.play ?? "", start: true, place: "computer" });
+      s.expectMount(FollowFullScreen())
+        .expectMount(FollowPlayer())
+        .expect(frame)
+        .toHaveAttribute("src", "/play/1.0.0/?app=cow&embed=1&autostart=1")
+        .mounted(FollowPlayer, firstFrame)
+        .emitted(PlayerEvents.Started({ firstMs: 1640 }))
+        .resolve(HtmlCommand.Focus, { found: true })
+        .mounted(FollowPlayer, { player: 1, type: "exit", code: 0, ms: 2000 })
+        .emitted(PlayerEvents.Exited({ code: 0, ms: 2000 }))
+        .expect(bar)
+        .toHaveText(/Finished, exit 0/)
+        .expect(button("Share"))
         .toBeAbsent();
     }),
   );

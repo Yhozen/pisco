@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The one-click chain, message by message: each way a game is got, and each way it ends.
+import { assert, describe, it } from "@effect/vitest";
+import { Effect } from "effect";
+import { readFileSync } from "node:fs";
+import { Component, Router } from "effect/ui";
+import { Story } from "effect/ui/testing";
+import type { InstallEvent } from "@pisco-cloud/local/events";
+import { readEvents } from "@pisco-cloud/local/events";
+import { MoveFocus } from "../src/pad/Pads.ts";
+import { CancelJob, FindPlay, GamePageMessage, GamePageNoDeps, InstallGame } from "../src/pages/GamePage.ts";
+import { Play } from "../src/play/chain.ts";
+import { shelf } from "./fixture.ts";
+
+// hello32's real install (packages/local/test/fixtures), as the server sends it.
+const recorded = readEvents(
+  readFileSync(new URL("../../../packages/local/test/fixtures/hello32-install.ndjson", import.meta.url), "utf8"),
+);
+
+const job = (state: "queued" | "running" | "done" | "failed" | "cancelled"): InstallEvent => ({
+  event: "job",
+  id: "maze2-1",
+  app: "maze2",
+  state,
+});
+
+const heard = (event: InstallEvent) => GamePageMessage.ReceivedInstallEvent({ event });
+
+const open = (name: string, then?: "play") =>
+  Effect.map(Story.make(GamePageNoDeps, { name, then }), (s) => s.loaded("shelf", shelf));
+
+const tag = (play: Play) =>
+  Play.match(play, {
+    Idle: () => "Idle",
+    Consent: () => "Consent",
+    NeedsFile: () => "NeedsFile",
+    Installing: () => "Installing",
+    Starting: () => "Starting",
+    Running: () => "Running",
+    Ended: () => "Ended",
+    Failed: () => "Failed",
+  });
+
+describe("the chain", () => {
+  it.effect(
+    "installed: Play starts the player; its first frame is Running, its exit Ended; Play again is a new run",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open("maze");
+        assert.deepStrictEqual(s.subscriptions, ["pad"]);
+
+        s.send(GamePageMessage.ClickedPlay());
+        assert.deepStrictEqual(s.model.play, Play.Starting({ play: "/play/0.3.0/?app=maze", run: 1 }));
+        // The pad is the game's while it has the window.
+        assert.deepStrictEqual(s.subscriptions, []);
+
+        s.send(GamePageMessage.StartedPlayer({ firstMs: 2400 }));
+        assert.strictEqual(tag(s.model.play), "Running");
+
+        s.send(GamePageMessage.ExitedPlayer({ code: 0, ms: 9000 }));
+        assert.deepStrictEqual(s.model.play, Play.Ended({ play: "/play/0.3.0/?app=maze", run: 1, code: 0, ms: 9000 }));
+
+        s.send(GamePageMessage.ClickedPlay());
+        assert.deepStrictEqual(s.model.play, Play.Starting({ play: "/play/0.3.0/?app=maze", run: 2 }));
+      }),
+  );
+
+  it.effect("ready to pull: Play installs at once, the steps follow the events, then it starts", () =>
+    Effect.gen(function* () {
+      const s = yield* open("maze2");
+      s.send(GamePageMessage.ClickedPlay()).expectExact(InstallGame.make({ app: "maze2", fetch: false }));
+
+      for (const event of [job("queued"), job("running"), ...recorded.slice(0, 40)]) {
+        s.next(InstallGame, heard(event));
+      }
+
+      const now = s.model.play;
+      assert.isTrue(Play.is("Installing")(now) && now.build.steps.some((step) => step.state === "now"));
+
+      for (const event of [...recorded.slice(40), job("done")]) {
+        s.next(InstallGame, heard(event));
+      }
+
+      s.expectHas(FindPlay.make({ name: "maze2" }))
+        .resolve(FindPlay, GamePageMessage.SucceededFindPlay({ play: "/play/0.3.0/?app=maze2" }))
+        // The stream ends after the job's last event: that changes nothing.
+        .next(InstallGame, GamePageMessage.EndedInstall())
+        .end(InstallGame);
+
+      assert.deepStrictEqual(s.model.play, Play.Starting({ play: "/play/0.3.0/?app=maze2", run: 1 }));
+    }),
+  );
+
+  it.effect("from its maker: it asks first; No goes back, Yes installs with the person's yes", () =>
+    Effect.gen(function* () {
+      const s = yield* open("paint");
+      s.send(GamePageMessage.ClickedPlay());
+      assert.strictEqual(tag(s.model.play), "Consent");
+      assert.deepStrictEqual(s.pending, []);
+
+      s.send(GamePageMessage.ClickedNo());
+      assert.strictEqual(tag(s.model.play), "Idle");
+
+      s.send(GamePageMessage.ClickedPlay())
+        .send(GamePageMessage.ClickedYes())
+        .expectExact(InstallGame.make({ app: "paint", fetch: true }))
+        .end(InstallGame);
+      assert.strictEqual(tag(s.model.play), "Installing");
+    }),
+  );
+
+  it.effect("your file: found in Steam it installs; not found, it says which file and how to get it", () =>
+    Effect.gen(function* () {
+      const steam = yield* open("castle");
+      steam
+        .send(GamePageMessage.ClickedPlay())
+        .expectExact(InstallGame.make({ app: "castle", fetch: false }))
+        .end(InstallGame);
+
+      const yours = yield* open("pyramid");
+      yours.send(GamePageMessage.ClickedPlay());
+      assert.strictEqual(tag(yours.model.play), "NeedsFile");
+      assert.deepStrictEqual(yours.pending, []);
+    }),
+  );
+
+  it.effect("built only from source: Play says so", () =>
+    Effect.gen(function* () {
+      const s = yield* open("kernel");
+      s.send(GamePageMessage.ClickedPlay());
+      assert.deepStrictEqual(
+        s.model.play,
+        Play.Failed({ message: "Kernel is built only from PISCO’s source for now." }),
+      );
+    }),
+  );
+
+  it.effect("Cancel asks the job to stop; its events say it stopped, and nothing is installed", () =>
+    Effect.gen(function* () {
+      const s = yield* open("maze2");
+      s.send(GamePageMessage.ClickedPlay())
+        .next(InstallGame, heard(job("queued")))
+        .next(InstallGame, heard(job("running")));
+      s.send(GamePageMessage.ClickedCancel())
+        .expectHas(CancelJob.make({ job: "maze2-1" }))
+        .resolve(CancelJob, Component.noop);
+
+      const stopping = s.model.play;
+      assert.isTrue(Play.is("Installing")(stopping) && stopping.stopping);
+
+      // A second press sends nothing more.
+      s.send(GamePageMessage.ClickedCancel()).expectExact(InstallGame);
+
+      s.next(InstallGame, heard({ event: "cancelled", id: "maze2-1", app: "maze2", removed: [] }))
+        .next(InstallGame, heard(job("cancelled")))
+        .next(InstallGame, GamePageMessage.EndedInstall())
+        .end(InstallGame);
+
+      assert.strictEqual(tag(s.model.play), "Idle");
+      assert.strictEqual(s.model.notice, "Stopped. What was done is kept; nothing of it was installed.");
+    }),
+  );
+
+  it.effect("an install that fails says what went wrong; Try again starts over", () =>
+    Effect.gen(function* () {
+      const s = yield* open("maze2");
+      s.send(GamePageMessage.ClickedPlay())
+        .next(InstallGame, heard(job("running")))
+        .next(InstallGame, heard({ event: "error", message: "no space left on the disk" }))
+        .next(InstallGame, heard(job("failed")))
+        .end(InstallGame);
+
+      assert.deepStrictEqual(s.model.play, Play.Failed({ message: "no space left on the disk" }));
+
+      s.send(GamePageMessage.ClickedPlay()).expectExact(InstallGame).end(InstallGame);
+      assert.strictEqual(tag(s.model.play), "Installing");
+    }),
+  );
+
+  it.effect("PISCO stops answering midway: it fails, it does not hang", () =>
+    Effect.gen(function* () {
+      const s = yield* open("maze2");
+      s.send(GamePageMessage.ClickedPlay())
+        .next(InstallGame, heard(job("running")))
+        .next(InstallGame, GamePageMessage.EndedInstall())
+        .end(InstallGame);
+
+      assert.deepStrictEqual(
+        s.model.play,
+        Play.Failed({ message: "The connection to PISCO ended before the install did." }),
+      );
+    }),
+  );
+
+  it.effect("a crash or a window that cannot run it is a failure, with its words", () =>
+    Effect.gen(function* () {
+      const s = yield* open("maze");
+      s.send(GamePageMessage.ClickedPlay()).send(GamePageMessage.CrashedPlayer({ code: 134, line: "unreachable" }));
+      assert.deepStrictEqual(s.model.play, Play.Failed({ message: "It stopped unexpectedly (exit 134): unreachable" }));
+
+      s.send(GamePageMessage.ClickedPlay()).send(GamePageMessage.RefusedPlayer({ what: "webgpu" }));
+      assert.deepStrictEqual(s.model.play, Play.Failed({ message: "This window cannot draw it: it has no WebGPU." }));
+    }),
+  );
+
+  it.effect("stopped from the player's bar: back to the game's page", () =>
+    Effect.gen(function* () {
+      const s = yield* open("maze");
+      s.send(GamePageMessage.ClickedPlay())
+        .send(GamePageMessage.StartedPlayer({ firstMs: 1 }))
+        .send(GamePageMessage.StoppedPlayer());
+      assert.strictEqual(tag(s.model.play), "Idle");
+    }),
+  );
+
+  it.effect("then=play starts it once the game is known, and leaves the address", () =>
+    Effect.gen(function* () {
+      const s = yield* open("maze", "play");
+      assert.strictEqual(tag(s.model.play), "Starting");
+      s.expectHas(Router.Replace).resolve(Router.Replace, "navigated");
+
+      // Read again (the shelf is read on each showing): it does not start twice.
+      s.send(GamePageMessage.ExitedPlayer({ code: 0, ms: 5 })).loaded("shelf", shelf);
+      assert.strictEqual(tag(s.model.play), "Ended");
+    }),
+  );
+
+  it.effect("the pad: B leaves the question, then the page; the d-pad moves the focus", () =>
+    Effect.gen(function* () {
+      const s = yield* open("paint");
+      s.send(GamePageMessage.ClickedPlay()).send(GamePageMessage.PressedPad({ action: "back" }));
+      assert.strictEqual(tag(s.model.play), "Idle");
+      assert.deepStrictEqual(s.pending, []);
+
+      s.send(GamePageMessage.PressedPad({ action: "back" }))
+        .expectExact(Router.Push)
+        .resolve(Router.Push, "navigated");
+      s.send(GamePageMessage.PressedPad({ action: "down" }))
+        .expectExact(MoveFocus.make({ direction: "down" }))
+        .resolve(MoveFocus, undefined);
+    }),
+  );
+});

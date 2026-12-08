@@ -49,12 +49,12 @@ this stack keep them).
 | Effect and Effect UI's own guides | the installed package: `node_modules/effect/AGENTS.md` and `ai-docs/src/90_ui/` | everything; not a skill to install, the first thing to read (AGENTS.md says how) |
 | `test-behaviour` | rat-stack (`npx skills add joelhooks/rat-stack`) | choosing a Story, a Scene or a property test, and planting a bug to prove a test |
 | `learn-alchemy` | rat-stack | deploying the site: how a stack is planned and applied |
-| `uncomplect` | rat-stack | keeping the catalogue's data, the player and the views apart |
-| `investigate-a-failure` | rat-stack | a hydration mismatch, a flaky Scene |
 | `add-a-capability` | rat-stack | only when the store gets an API (search of sources nobody listed, reports); not before |
 | `port-a-mock` | to write here | one mock screen to one Effect UI page: keep `tokens.css` and `store.css`, map the mock's parts to the kit's, compare with the mock's screenshot at three widths, light and dark |
-| `embed-the-player` | to write here | the frame and its messages: the same origin, start on a click, the fade over the poster, the keyboard lent and taken back, sound, what to show when the browser lacks something |
 | `add-a-listing` | to write here | a new app in the store: its `listing.toml`, what is derived and never typed, the title card when the art is not ours |
+
+`uncomplect`, `investigate-a-failure` and `embed-the-player` were in this table until 2026-12-08: removed as unused
+(`cloud/.agents/skills/UPSTREAM.md`). The player's frame and messages are in `docs/player.md` and `src/player/`.
 
 No skill for Effect UI exists upstream today (rat-stack's are for Effect, Alchemy and tests; Foldkit's is for the
 library Effect UI continues). If one appears, take it and record it in `UPSTREAM.md`.
@@ -86,7 +86,9 @@ From the mocks ([store.md](../../../docs/design/store.md), its last section), no
 2. For a game we do not build (Tag, MOHAA): a title card only, or a frame of our own run.
 3. Whether the test programs are in the store at all.
 4. For a "Your copy" app that is free elsewhere: a link to where it is.
-5. On a person's computer: an application of its own, or `pisco open` in the browser.
+5. On a person's computer: an application of its own, or `pisco open` in the browser. Answered for games (2026-12-08): an
+   app of its own, PISCO Play ([launcher/README.md](../../../launcher/README.md)); S5 shares its local client and its
+   build-progress view (`cloud/packages/local`).
 6. "Ask for it": a public GitHub issue with a file's name, size and fingerprint, when the person clicks.
 7. No analytics, said in one line.
 8. Windows for the store on a person's computer: when, and through what.

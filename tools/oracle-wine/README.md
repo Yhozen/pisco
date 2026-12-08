@@ -13,6 +13,10 @@ $O play   narbacular-drop recipes/narbacular-drop/sessions/menu-to-level.json
 $O stop   narbacular-drop
 ```
 
+A title shipped as a zip and unpacked with `unzip` gets its files' DOS times, read as local time; `zip-times.py
+<zip> <folder>` sets the NTFS times instead, as `pisco build` keeps them (ezEngine compiles its shaders again when
+its files are newer than its cache, docs/ezengine.md).
+
 Screenshots, Wine's log and what the title played (`wine-audio.wav`) go to the run folder, `out/oracle/<title>/`
 (`ORACLE_RUN` overrides it). `out/` is ignored by git: screenshots, sound and logs of an app never enter the repository.
 

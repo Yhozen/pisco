@@ -35,32 +35,9 @@ its image; what it prints must be `recipes/fastfetch/traces/pipe.txt`.
 
 ## What it took
 
-| | |
-|---|---|
-| Lifted | 1,764 functions (1,653 named by the symbols and the unwind tables, the rest call targets and code addresses in data), 314,314 instructions, none left unlifted; 100 jump tables |
-| Module | `app.wasm`, 5.8 MB; lifted and compiled in about a minute |
-| System calls | 30 different ones in a run; all answered except `socket` (no network: `EAFNOSUPPORT`, and the Local IP line is left out) |
-| Files it reads | `/etc/os-release`, `/proc/cpuinfo`, `/proc/meminfo`, `/proc/uptime` (by `sysinfo`), `/proc/self/exe`, `/etc/passwd`, `/proc/mounts`, and about a hundred it looks for and does not find (other distributions' files, package databases, DMI entries) |
-
-What the lifter and the runtime gained for it, each also checked by `fixtures/linux-hello` (`tests/run.sh linux`),
-whose output from its C library must be what the same program prints when run natively on the machine that builds it:
-
-- **ELF**: the lifter reads a static, not position-independent x86-64 ELF; its loadable segments are what a PE's
-  sections are. Functions start where the symbols and `.eh_frame` say, then as in a PE.
-- **`syscall`** is a call into the runtime (`rt_syscall`, `rt/linux-x64/syscall.c`); **FS** is the thread pointer,
-  which musl sets with `arch_prctl` after reading the auxiliary vector the runtime puts on the first stack.
-- **`setjmp` / `longjmp`**: a lifted function returns by returning, so the C library's `longjmp` is replaced by the
-  runtime's, which goes on at the address `setjmp` saved (since neofetch: by entering the function there,
-  [neofetch.md](neofetch.md#what-it-took)).
-- **The x87 at 64 bits of precision**: musl's `printf` and `strtod` do their arithmetic in `long double`. With the
-  registers kept as doubles (right for Windows code, which runs the x87 at 53 bits) `printf("%f")` truncated
-  instead of rounding. A Linux app's registers are the module's `long double` (binary128), each result rounded to
-  64 bits (`rt/cpu.h` `fpx`).
-- **The direction flag** (`std`: musl's `memmove` copies backwards with it) and `cvttpd2dq`.
-- **The machine**: `/proc`, `/sys`, `/dev` and the files of `/etc` every system has are generated
-  (`rt/linux-x64/proc.c`); the app's folder, or its image's drive, is the root, read-only.
-- **The page** shows an app's text in a terminal's colours (the SGR sequences; no cursor movement), and a Linux
-  app's image gets the page as its terminal (`SW_TTY`).
+Every instruction lifted (1,764 functions, measured 2026-11-26); 30 different system calls in a run, all answered
+except `socket` (no network, so no Local IP line). A Linux app's x87 registers are `long double`, rounded to 64 bits
+(`rt/cpu.h` `fpx`). What the lifter and the runtime gained for it: [folded](folded.md#fastfetch-what-it-took).
 
 ## Limits
 

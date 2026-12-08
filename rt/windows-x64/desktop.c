@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The desktop around a 64-bit Windows app's window (first for ezEngine: docs/ezengine.md): one monitor of 1920x1080 at
-// 96 dpi and its one mode, the system's metrics and settings, the cursor (shown, free, where the app puts it), raw
-// input (registered; its data comes as messages that are never sent), the machine's memory and times, the user's
+// 96 dpi and its one mode, the system's metrics and settings, the cursor (shown, free, moved by the mouse and the
+// app), the keyboard and the mouse as raw input and as the legacy messages, the machine's memory and times, the user's
 // name and folders, CLSIDs read from text, shlwapi's memory stream, and the event tracing (ETW) and job APIs,
 // which answer that they are not there.
 #include <ctype.h>
 #include "rt.h"
 #include "vfs.h"
+#include "input.h"
 #define E_NOTIMPL 0x80004001u
 #define E_INVALIDARG 0x80070057u
 
@@ -93,15 +94,169 @@ IMP(user32, MessageBeep) { RET(1); }
 IMP(user32, SetProcessDPIAware) { RET(1); }
 IMP(user32, SetProcessDpiAwarenessContext) { RET(1); }
 
-// ---- the cursor: shown, free to leave the window; where the app puts it is where it is ----
+// ---- the cursor: shown, free to leave the window. The mouse's motion moves it (rt_window_input below), and so
+// does the app; it starts at the centre of the first window. GetCursorPos (rt/gdk/window.c) reads it. ----
 static s32 cursor_shown;
+static s32 cursor_x = SCREEN_W / 2, cursor_y = SCREEN_H / 2; static int cursor_placed;
+static pthread_mutex_t input_lock = PTHREAD_MUTEX_INITIALIZER;   // the cursor, the raw input devices and records
+static void cursor_clamp(void) {
+  if (cursor_x < 0) cursor_x = 0; if (cursor_x >= SCREEN_W) cursor_x = SCREEN_W - 1;
+  if (cursor_y < 0) cursor_y = 0; if (cursor_y >= SCREEN_H) cursor_y = SCREEN_H - 1;
+}
+void rt_window_cursor(s32 *x, s32 *y) { pthread_mutex_lock(&input_lock); *x = cursor_x; *y = cursor_y; pthread_mutex_unlock(&input_lock); }
 IMP(user32, ShowCursor) { RET((u32)(cursor_shown += ARG(0) ? 1 : -1)); }   // the display count
 IMP(user32, ClipCursor) { RET(1); }
-IMP(user32, SetCursorPos) { RET(1); }
+IMP(user32, SetCursorPos) {
+  pthread_mutex_lock(&input_lock); cursor_x = (s32)ARG(0); cursor_y = (s32)ARG(1); cursor_placed = 1; cursor_clamp(); pthread_mutex_unlock(&input_lock);
+  RET(1);
+}
 IMP(user32, SetCursor) { RET(0); }
-// ---- raw input: devices can be registered; no WM_INPUT is ever sent, so there is no data to read ----
-IMP(user32, RegisterRawInputDevices) { RET(1); }
-IMP(user32, GetRawInputData) { if (ARG(3)) M32(ARG(3)) = 0; RET(0); }
+
+// ---- raw input. RegisterRawInputDevices keeps which usages of a page a window asked for (the generic desktop
+// page 1: the mouse 2, the keyboard 6). Each key, and each motion, button or wheel of the mouse, is then a record
+// (RAWINPUT at 64-bit Windows' layout) sent as WM_INPUT (wParam RIM_INPUT, lParam the record's handle) to the window
+// that asked (hwndTarget) or the one in front; GetRawInputData reads it. The legacy messages (WM_KEYDOWN,
+// WM_MOUSEMOVE, ...) go to the window in front after it, unless the usage was registered with RIDEV_NOLEGACY. ----
+void rt_window_origin(u64 h, s32 *x, s32 *y);   // rt/gdk/window.c
+void rt_window_size(u64 h, u32 *w, u32 *ht);
+void rt_window_post(u64 hwnd, u32 msg, u64 wp, u64 lp);
+void rt_window_post_key(u64 hwnd, u32 msg, u64 wp, u64 lp, u32 ch);   // with the character TranslateMessage makes of it
+enum { RIDEV_REMOVE = 1, RIDEV_EXCLUDE = 0x10, RIDEV_PAGEONLY = 0x20, RIDEV_NOLEGACY = 0x30, RIDEV_MODE = 0x30 };
+enum { RIM_TYPEMOUSE = 0, RIM_TYPEKEYBOARD = 1, RID_INPUT = 0x10000003, RID_HEADER = 0x10000005, WM_INPUT = 0xFF };
+enum { HDEVICE_MOUSE = 0x10041, HDEVICE_KEYBOARD = 0x10043 };   // the two devices' handles, as RAWINPUTHEADER's hDevice
+typedef struct { u16 page, usage; u32 flags; u64 target; } RawDevice;
+static RawDevice raw_devices[16]; static int raw_count;
+// (RAWINPUTDEVICE[], count, its size: 16): usage page, usage, RIDEV_* flags, target window. A usage registered again
+// takes the new flags and window; RIDEV_REMOVE (with no window) takes it away.
+IMP(user32, RegisterRawInputDevices) {
+  u64 p = ARG(0); u32 n = (u32)ARG(1);
+  if ((u32)ARG(2) != 16 || (n && !p)) { SET_LAST_ERROR(87); RET(0); return; }   // ERROR_INVALID_PARAMETER
+  for (u32 i = 0; i < n; i++) if ((M32(p + 16 * i + 4) & RIDEV_REMOVE) && M64(p + 16 * i + 8)) { SET_LAST_ERROR(87); RET(0); return; }
+  pthread_mutex_lock(&input_lock);
+  for (u32 i = 0; i < n; i++) {
+    RawDevice d = {M16(p + 16 * i), M16(p + 16 * i + 2), M32(p + 16 * i + 4), M64(p + 16 * i + 8)};
+    int k = 0; while (k < raw_count && (raw_devices[k].page != d.page || raw_devices[k].usage != d.usage)) k++;
+    if (rt_trace) rt_log("RegisterRawInputDevices: page %u usage %u flags 0x%x window 0x%llx", d.page, d.usage, d.flags, (unsigned long long)d.target);
+    if (d.flags & RIDEV_REMOVE) { if (k < raw_count) raw_devices[k] = raw_devices[--raw_count]; }
+    else if (k < raw_count || raw_count < 16) { raw_devices[k] = d; if (k == raw_count) raw_count++; }
+  }
+  pthread_mutex_unlock(&input_lock);
+  RET(1);
+}
+// Whether a usage of the generic desktop page sends raw input, and how: its own registration (unless that one
+// excludes it), or the page's (RIDEV_PAGEONLY). Called with input_lock held.
+static int raw_wanted(u16 usage, RawDevice *out) {
+  const RawDevice *page = 0;
+  for (int i = 0; i < raw_count; i++) {
+    const RawDevice *d = &raw_devices[i];
+    if (d->page != 1) continue;
+    if (d->usage == usage) { if ((d->flags & RIDEV_MODE) == RIDEV_EXCLUDE) return 0; *out = *d; return 1; }
+    if (!d->usage && (d->flags & RIDEV_MODE) == RIDEV_PAGEONLY) page = d;
+  }
+  if (page) { *out = *page; return 1; }
+  return 0;
+}
+// The records WM_INPUT carries, the last 256: a record's handle is its number, which GetRawInputData checks
+enum { RECORDS = 256, HRAWINPUT0 = 0x52000000 };
+typedef struct { u32 serial, size; u8 data[48]; } RawRecord;
+static RawRecord records[RECORDS]; static u32 record_count;
+// RAWINPUTHEADER (24 bytes): type, the record's size, the device (8 bytes), wParam (8 bytes, RIM_INPUT 0); the body after it
+static u64 raw_record(u32 type, const void *body, u32 n) {
+  RawRecord *r = &records[++record_count % RECORDS]; memset(r, 0, sizeof *r);
+  r->serial = record_count; r->size = 24 + n;
+  u32 head[6] = {type, r->size, type == RIM_TYPEMOUSE ? HDEVICE_MOUSE : HDEVICE_KEYBOARD, 0, 0, 0};
+  memcpy(r->data, head, 24); memcpy(r->data + 24, body, n);
+  return HRAWINPUT0 + (record_count & 0xFFFFFF);
+}
+// (HRAWINPUT, RID_INPUT or RID_HEADER, buffer or 0, &size, the header's size: 24): with no buffer, the size needed
+// (40 for a key, 48 for the mouse, 24 for the header) and 0; else the bytes copied, or -1 for a buffer too small
+IMP(user32, GetRawInputData) {
+  u64 h = ARG(0), to = ARG(2), size = ARG(3); u32 cmd = (u32)ARG(1);
+  if ((u32)ARG(4) != 24 || !size || (cmd != RID_INPUT && cmd != RID_HEADER)) { SET_LAST_ERROR(87); RET(~0u); return; }
+  pthread_mutex_lock(&input_lock);
+  const RawRecord *r = &records[(u32)(h - HRAWINPUT0) % RECORDS];
+  if (h < HRAWINPUT0 || h - HRAWINPUT0 > 0xFFFFFF || !r->serial || (r->serial & 0xFFFFFF) != h - HRAWINPUT0) {
+    pthread_mutex_unlock(&input_lock); SET_LAST_ERROR(6); RET(~0u); return;   // ERROR_INVALID_HANDLE
+  }
+  u32 need = cmd == RID_HEADER ? 24 : r->size; u8 copy[48]; memcpy(copy, r->data, need);
+  pthread_mutex_unlock(&input_lock);
+  if (!to) { M32(size) = need; RET(0); return; }
+  if (M32(size) < need) { SET_LAST_ERROR(122); RET(~0u); return; }   // ERROR_INSUFFICIENT_BUFFER
+  memcpy((void *)GP(to), copy, need); RET(need);
+}
+// the virtual key a message carries: the generic one for the shifts, controls and alts, as Windows sends (raw
+// input's VKey too)
+static u32 message_vk(u32 scan) { u32 vk = input_vk_of_scan(scan); return vk == 0xA0 || vk == 0xA1 ? 0x10 : vk == 0xA2 || vk == 0xA3 ? 0x11 : vk == 0xA4 || vk == 0xA5 ? 0x12 : vk; }
+// The keys and buttons as of the event being turned into messages (rt/input.c's state is as of the last event,
+// which may be later): what the messages' Alt bit and MK_* say
+static u8 held_keys[256], held_buttons[8];
+static u32 mouse_keys(void) { // the mouse messages' wParam (MK_*): the buttons, Shift and Ctrl that are down
+  const u8 *b = held_buttons, *k = held_keys;
+  return (b[0] ? 1 : 0) | (b[1] ? 2 : 0) | (b[2] ? 0x10 : 0) | (b[3] ? 0x20 : 0) | (b[4] ? 0x40 : 0) | (k[0x2A] || k[0x36] ? 4 : 0) | (k[0x1D] || k[0x9D] ? 8 : 0);
+}
+static u32 input_seen;
+// rt/input.c's events since the last look (the page's keyboard and mouse, a session's steps), as the messages
+// Windows posts for them: the raw input record first, then the legacy message. rt/gdk/window.c calls it before it
+// reads the queue, with the window in front.
+void rt_window_input(u64 fg) {
+  input_poll();
+  pthread_mutex_lock(&input_lock);
+  if (fg && !cursor_placed) {
+    s32 x, y; u32 w, h; rt_window_origin(fg, &x, &y); rt_window_size(fg, &w, &h);
+    cursor_x = x + (s32)w / 2; cursor_y = y + (s32)h / 2; cursor_placed = 1; cursor_clamp();
+  }
+  u32 n = input_event_count();
+  if (n - input_seen > 1024) input_seen = n - 1024;
+  for (; input_seen < n; input_seen++) {
+    const InputEvent *e = input_event(input_seen); if (!e) continue;
+    RawDevice d = {0}; int raw = raw_wanted(e->kind == INPUT_KEY ? 6 : 2, &d), legacy = fg && (!raw || (d.flags & RIDEV_MODE) != RIDEV_NOLEGACY);
+    u64 target = raw && d.target ? d.target : fg;   // no window: the input goes nowhere, as on Windows
+    s32 ox = 0, oy = 0; if (fg) rt_window_origin(fg, &ox, &oy);
+    if (e->kind == INPUT_KEY) {
+      u32 scan = e->code, vk = message_vk(scan);
+      held_keys[scan] = e->value != 0;
+      u32 alt = held_keys[0x38] || held_keys[0xB8];   // lParam's context bit: Alt down once this happened (Alt's own press too)
+      int sys = alt || vk == 0x12 || vk == 0x79;   // with Alt down, Alt itself, and F10: WM_SYSKEYDOWN / WM_SYSKEYUP
+      u32 msg = (e->value ? 0x100 : 0x101) + (sys ? 4 : 0);
+      // RAWKEYBOARD: MakeCode, Flags (RI_KEY_BREAK 1, RI_KEY_E0 2), Reserved, VKey, Message, ExtraInformation
+      if (raw && target) {
+        u16 k[8] = {(u16)(scan & 0x7F), (u16)((e->value ? 0 : 1) | (scan & 0x80 ? 2 : 0)), 0, (u16)vk, (u16)msg, 0, 0, 0};
+        rt_window_post(target, WM_INPUT, 0, raw_record(RIM_TYPEKEYBOARD, k, 16));
+      }
+      // the character TranslateMessage will make of a key going down: from the Shift and Ctrl down at this event
+      u32 ch = e->value ? input_char_of(scan, held_keys[0x2A] || held_keys[0x36], held_keys[0x1D] || held_keys[0x9D]) : 0;
+      if (legacy) rt_window_post_key(fg, msg, vk, 1 | (scan & 0x7F) << 16 | (scan & 0x80 ? 1u << 24 : 0) | (alt ? 1u << 29 : 0) | (e->value ? 0 : 3u << 30), ch);
+      continue;
+    }
+    // RAWMOUSE: usFlags (MOUSE_MOVE_RELATIVE 0), usButtonFlags (+4), usButtonData (+6), ulRawButtons, lLastX (+12),
+    // lLastY (+16), ulExtraInformation
+    u8 m[24] = {0}; u16 flags = 0, data = 0; s32 dx = 0, dy = 0; u32 msg, wp, lp;
+    if (e->kind == INPUT_AXIS && e->code < 2) {
+      // the x and y of one motion: one record, one WM_MOUSEMOVE
+      const InputEvent *next = input_event(input_seen + 1);
+      if (e->code == 0) dx = e->value; else dy = e->value;
+      if (e->code == 0 && next && next->kind == INPUT_AXIS && next->code == 1 && next->sequence == e->sequence) { dy = next->value; input_seen++; }
+      cursor_x += dx; cursor_y += dy; cursor_clamp();
+      msg = 0x200; wp = mouse_keys(); lp = (u32)((cursor_x - ox) & 0xFFFF) | (u32)((cursor_y - oy) & 0xFFFF) << 16;
+    } else if (e->kind == INPUT_AXIS && e->code == 2) {
+      flags = 0x400; data = (u16)e->value;   // RI_MOUSE_WHEEL, the notches (120 each) in usButtonData
+      // WM_MOUSEWHEEL: the notches in wParam's high word, the cursor in screen coordinates
+      msg = 0x20A; wp = mouse_keys() | (u32)(e->value & 0xFFFF) << 16; lp = (u32)(cursor_x & 0xFFFF) | (u32)(cursor_y & 0xFFFF) << 16;
+    } else if (e->kind == INPUT_BUTTON && e->code < 5) {
+      held_buttons[e->code] = e->value != 0;
+      flags = (u16)(1u << (2 * e->code + (e->value ? 0 : 1)));   // RI_MOUSE_BUTTON_1_DOWN 1, _1_UP 2; then 2, 3 (middle), 4, 5
+      static const u32 down[5] = {0x201, 0x204, 0x207, 0x20B, 0x20B};   // WM_LBUTTONDOWN, R, M, X; each one's UP after it
+      msg = down[e->code] + (e->value ? 0 : 1); wp = mouse_keys() | (e->code >= 3 ? (e->code - 2) << 16 : 0);
+      lp = (u32)((cursor_x - ox) & 0xFFFF) | (u32)((cursor_y - oy) & 0xFFFF) << 16;
+    } else continue;
+    if (raw && target) {
+      memcpy(m + 4, &flags, 2); memcpy(m + 6, &data, 2); memcpy(m + 12, &dx, 4); memcpy(m + 16, &dy, 4);
+      rt_window_post(target, WM_INPUT, 0, raw_record(RIM_TYPEMOUSE, m, 24));
+    }
+    if (legacy) rt_window_post(fg, msg, wp, lp);
+  }
+  pthread_mutex_unlock(&input_lock);
+}
 // (lParam's scan code, buffer, size): the key's name, from its scan code: not known, an empty name
 IMP(user32, GetKeyNameTextW) { if (ARG(2)) M16(ARG(1)) = 0; RET(0); }
 IMP(gdi32, GetStockObject) { RET(0x80000000u + ((u32)ARG(0) & 0xFF)); }   // a handle nothing draws with
@@ -182,7 +337,15 @@ IMP(ole32, CoCreateGuid) {
   M8(g + 7) = (M8(g + 7) & 0x0F) | 0x40; M8(g + 8) = (M8(g + 8) & 0x3F) | 0x80;
   RET(0);
 }
-IMP(ole32, PropVariantClear) { if (ARG(0)) memset((void *)GP(ARG(0)), 0, 16 + PTR_SIZE); RET(0); }
+// (PROPVARIANT *): its type at 0, its value at 8; a string or a blob is the callee's CoTaskMemAlloc, freed here (as
+// wasapi.c's weak one does: this one is linked when both are, and a device's name read by FMOD was left allocated)
+IMP(ole32, PropVariantClear) {
+  u64 v = ARG(0); if (!v) { RET(0); return; }
+  u16 vt = M16(v);
+  if (vt == 31 || vt == 30) free((void *)GP(MP(v + 8)));             // VT_LPWSTR, VT_LPSTR
+  if (vt == 65) free((void *)GP(MP(v + 8 + PTR_SIZE)));               // VT_BLOB: size, then the bytes
+  memset((void *)GP(v), 0, 16 + PTR_SIZE); RET(0);
+}
 IMP(rpcrt4, UuidCreate) { // a random (version 4) UUID, as CoCreateGuid's: RPC_S_OK
   u64 g = ARG(0); for (int i = 0; i < 16; i++) M8(g + i) = (u8)rand();
   M8(g + 7) = (M8(g + 7) & 0x0F) | 0x40; M8(g + 8) = (M8(g + 8) & 0x3F) | 0x80;

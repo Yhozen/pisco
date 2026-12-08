@@ -10,8 +10,9 @@
 // channels, to its own format. The event of an event-driven stream is signalled every period the mixer plays (10 ms,
 // whether the stream had frames or not), as Windows' engine does.
 // Under a virtual clock (SW_CLOCK) the mixer plays only when the clock moves (mixer.h), so a thread that waits on a
-// stream's event, with nothing else to wake it, moves the clock to the stream's next period (rt_wait_device, called
-// by rt_wait): the time it waits passes at once, as a Sleep's does.
+// stream's event, with nothing else to wake it, waits until the clock reaches the stream's next period
+// (rt_wait_device, called by rt_wait): as for a Sleep, that time passes at once before the first frame and on the
+// thread that presents frames, and another thread waits for the clock to get there.
 // What Wine answers is the oracle (fixtures/wasapi): its device periods, its buffer sizes (at least three periods),
 // its error codes. No exclusive mode, no capture devices, no notifications of devices coming and going.
 #include "rt.h"
@@ -144,17 +145,16 @@ static void mix(Cpu *c, float *out, u32 n, void *ctx) {
 static void start_mixer(void) { static int added; if (!added) { added = 1; mixer_add_source(mix, 0); } mixer_start(); }
 static u32 padding(const Stream *s) { return (u32)(s->written - (u64)s->read); }
 
-// rt_wait's question under a virtual clock: is one of these objects a started stream's event? Then the clock moves
-// to that stream's next period (the mixer plays it and signals the event) and the wait looks again: 1. Otherwise 0.
-int rt_wait_device(Object *const *os, u32 n) {
+// rt_wait's question under a virtual clock: is one of these objects a started stream's event? Then the time to that
+// stream's next period, in microseconds: once the clock has moved that far the mixer has played it and signalled the
+// event (rt_wait moves the clock there, or waits for it: docs/spec/sessions.md, Time). Otherwise 0.
+u64 rt_wait_device(Object *const *os, u32 n) {
   u32 frames = 0;
   pthread_mutex_lock(&mixer_lock);
   for (Stream *s = streams; s && !frames; s = s->next)
     for (u32 i = 0; i < n; i++) if (s->started && s->event_obj && s->event_obj == os[i]) { frames = s->period_left; break; }
   pthread_mutex_unlock(&mixer_lock);
-  if (!frames) return 0;
-  rt_clock_advance(((u64)frames * 1000000 + MIXER_RATE - 1) / MIXER_RATE);
-  return 1;
+  return frames ? ((u64)frames * 1000000 + MIXER_RATE - 1) / MIXER_RATE : 0;
 }
 
 // ---- the objects: one structure for all of them ----
