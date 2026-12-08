@@ -2425,6 +2425,11 @@ fn liveout(funcs: &BTreeMap<u64, Func>, img: &Image) -> std::collections::HashMa
     // back comes from that target's returns); LIFTER_LIVEOUT_TAIL=0: all
     let tail = abi && std::env::var("LIFTER_LIVEOUT_TAIL").as_deref() != Ok("0");
     let tail_ind = |ip: u64, f: &Func| tail && is_tail_ind(ip, f);
+    // (LIFTER_LIVEOUT_CALLABI=1: a direct call's return address reads only what the ABI gives back, rax, rdx and what a
+    // callee keeps: compiled code reads no other register a call leaves before it writes it; clang makes no
+    // interprocedural register allocation, GCC's -fipa-ra does, and hand-written assembly need not)
+    let callabi = abi && std::env::var("LIFTER_LIVEOUT_CALLABI").as_deref() == Ok("1");
+    const CALL_OUT: u16 = 0xF03D;
     let pres = saved_regs_t(funcs, tail);
     if std::env::var_os("LIFTER_LIST_LIVEOUT").is_some() { for (a, m) in &pres { eprintln!("pres 0x{a:x} {m:04x}"); } }
     let walk = |a: u64, f: &Func, ret: u16, ue: &std::collections::HashMap<u64, u16>, ue_ind: u16| -> BTreeMap<u64, u16> {
@@ -2497,7 +2502,7 @@ fn liveout(funcs: &BTreeMap<u64, Func>, img: &Image) -> std::collections::HashMa
                 match i.flow_control() {
                     FlowControl::Call if is_near(i) && i.mnemonic() != Mnemonic::Syscall && funcs.contains_key(&i.near_branch_target()) => {
                         if why == Some(i.near_branch_target()) { eprintln!("why call at 0x{ip:x} in 0x{a:x} (lo {lo_f:04x}): {:04x}", at(next)); }
-                        add.push((i.near_branch_target(), at(next)))
+                        add.push((i.near_branch_target(), if callabi { at(next) & CALL_OUT } else { at(next) }))
                     }
                     FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch if is_near(i) && !f.insns.contains_key(&i.near_branch_target()) => add.push((i.near_branch_target(), lo_f)),
                     _ => {}
