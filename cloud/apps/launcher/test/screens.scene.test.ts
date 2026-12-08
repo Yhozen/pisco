@@ -4,6 +4,7 @@ import { describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
+import { Router } from "effect/ui";
 import { Player, PlayerEvents } from "@pisco-cloud/store/player/Player";
 import { GamePageMessage, GamePageNoDeps, InstallGame } from "../src/pages/GamePage.ts";
 import { LibraryNoDeps } from "../src/pages/Library.ts";
@@ -17,7 +18,7 @@ const button = (name: string) => HtmlLocator.role("button", { name });
 const game = (name: string) => Effect.map(HtmlScene.make(GamePageNoDeps, { name }), (s) => s.loaded("shelf", shelf));
 
 describe("Library", () => {
-  it.effect("installed games first, each with Play; the others in their groups, each with Get", () =>
+  it.effect("a game on this computer large, with Play; the rest in rows, each saying what getting it takes", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(LibraryNoDeps, {});
       s.loaded("shelf", shelf)
@@ -25,16 +26,17 @@ describe("Library", () => {
         .toExist()
         .expect(Locator.text("1 installed, 5 more to get. They run here, from this computer."))
         .toExist()
-        .expect(HtmlLocator.role("heading", { level: 2 }))
-        .toHaveCount(5)
+        .expect(HtmlLocator.role("region", { name: "On this computer" }))
+        .toHaveText(/Maze/)
         .expect(link("Play Maze"))
         .toHaveAttribute("href", "/game/maze?then=play")
+        // Each group has fewer than a row's worth: one row, in the order of the first of them.
+        .expect(HtmlLocator.role("heading", { level: 2 }))
+        .toHaveCount(1)
         .expect(link("Get Paint"))
         .toHaveAttribute("href", "/game/paint")
-        .expect(HtmlLocator.role("region", { name: "In your Steam library" }))
-        .toHaveText(/Castle/)
-        .expect(HtmlLocator.role("region", { name: "Needs your file" }))
-        .toHaveText(/Pyramid/)
+        .expect(HtmlLocator.role("region", { name: "Get more" }))
+        .toHaveText(/Maze 2[\s\S]*Paint[\s\S]*Steam[\s\S]*Castle[\s\S]*Your file[\s\S]*Pyramid/)
         .expect(link("Get Kernel"))
         .toBeAbsent();
     }),
@@ -135,6 +137,20 @@ describe("a game", () => {
         .toHaveText(/pyramid\.binYour dump of the cartridge\./)
         .expect(Locator.text("pisco install pyramid --input rom=<pyramid.bin>"))
         .toExist();
+    }),
+  );
+
+  it.effect("in the controller mode: B (Esc) goes back to the row", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(GamePageNoDeps, { name: "maze", tv: true });
+      s.loaded("shelf", shelf)
+        .expect(button("Play Maze"))
+        .toExist()
+        .expect(link("Back to your games"))
+        .toBeAbsent()
+        .fireDocument("keydown", { key: "Escape" })
+        .expectExact(Router.Push)
+        .resolve(Router.Push, "navigated");
     }),
   );
 

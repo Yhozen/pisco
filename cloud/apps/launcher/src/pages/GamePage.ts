@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// A game: its title card, what it is, how far it is checked, its controls, and one Play button that does whatever the
-// game needs first (the chain, ../play/chain.ts), then gives it the window.
+// A game (docs/design/launcher/: A's page for a mouse, B's with `tv` for a controller): its title card, what it is,
+// how far it is checked, its controls, and one Play button that does whatever the game needs first (the chain,
+// ../play/chain.ts), then gives it the window.
 import { Array as Arr, Effect, Layer, Option, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
+import type { View } from "effect/ui";
 import { Command, Component, Head, Router, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Html, HtmlSubscription } from "effect/ui/html";
 import { BuildProgress } from "@pisco-cloud/local/BuildProgress";
 import type { BuildSteps } from "@pisco-cloud/local/BuildSteps";
 import { ended, step } from "@pisco-cloud/local/BuildSteps";
 import { InstallEvent } from "@pisco-cloud/local/events";
 import { Local } from "@pisco-cloud/local/Local";
 import type { CatalogueApp } from "@pisco-cloud/store/catalogue/app";
-import { mb, sentence, systemOf, took } from "@pisco-cloud/store/catalogue/words";
+import { mb, sentence, took } from "@pisco-cloud/store/catalogue/words";
 import { CommandLine } from "@pisco-cloud/store/components/CopyButton";
-import { LevelMeter } from "@pisco-cloud/store/components/marks";
-import { Poster } from "@pisco-cloud/store/components/Poster";
 import { Player } from "@pisco-cloud/store/player/Player";
+import { Hint, Level, System } from "../components/marks.ts";
+import { TitleCard } from "../components/TitleCard.ts";
 import { moveOrPress, padSubscription } from "../pad/Pads.ts";
 import { PadAction } from "../pad/pad.ts";
 import { afterYes, FirstStep, firstStep, isPlaying, Play } from "../play/chain.ts";
@@ -140,7 +142,12 @@ const gameOf = (shelf: AsyncResult.AsyncResult<ReadonlyArray<Game>, unknown>, na
 
 export const GamePageNoDeps = Html.component({
   name: "GamePage",
-  props: Schema.Struct({ name: Schema.String, then: Schema.optional(Schema.Literal("play")) }),
+  props: Schema.Struct({
+    name: Schema.String,
+    then: Schema.optional(Schema.Literal("play")),
+    // the controller mode's look; B goes back to its row
+    tv: Schema.optional(Schema.Boolean),
+  }),
   model: Schema.Struct({
     play: Play,
     runs: Schema.Number,
@@ -182,7 +189,12 @@ export const GamePageNoDeps = Html.component({
       });
     };
 
-    const toLibrary = () => $.run(Router.push(LauncherRoute, LauncherRoute.Library({})).pipe(Command.asNoop));
+    const toLibrary = () =>
+      $.run(
+        Router.push(LauncherRoute, props.tv === true ? LauncherRoute.Tv({}) : LauncherRoute.Library({})).pipe(
+          Command.asNoop,
+        ),
+      );
 
     const installing = Play.is("Installing")(model.play) ? model.play : null;
 
@@ -196,7 +208,10 @@ export const GamePageNoDeps = Html.component({
         return begin()
           .evolve({ asked: true })
           .run(
-            Router.replace(LauncherRoute, LauncherRoute.Game({ params: { name: props.name } })).pipe(Command.asNoop),
+            Router.replace(
+              LauncherRoute,
+              LauncherRoute.Game({ params: { name: props.name }, search: props.tv === true ? { mode: "tv" } : {} }),
+            ).pipe(Command.asNoop),
           );
       },
       ClickedPlay: () =>
@@ -266,6 +281,10 @@ export const GamePageNoDeps = Html.component({
         isPlaying(model.play) ? $.evolve({ play: Play.Failed({ message: refusals[what] }) }) : $,
       StoppedPlayer: () => (isPlaying(model.play) ? $.evolve({ play: Play.Idle() }) : $),
       PressedPad: ({ action }) => {
+        if (action === "details" || action === "menu") {
+          return $;
+        }
+
         if (action !== "back") {
           return $.run(moveOrPress(action));
         }
@@ -275,59 +294,98 @@ export const GamePageNoDeps = Html.component({
     });
   },
   // The pad moves the focus, except while the game has the window: then it is the game's.
-  subscriptions: ({ model }) =>
-    isPlaying(model.play) ? [] : [padSubscription((action) => GamePageMessage.PressedPad({ action }))],
+  // In the controller mode, Esc is B.
+  subscriptions: ({ model, props }) =>
+    isPlaying(model.play)
+      ? []
+      : [
+          padSubscription((action) => GamePageMessage.PressedPad({ action })),
+          props.tv === true &&
+            HtmlSubscription.keySequences([{ key: "Escape", message: GamePageMessage.PressedPad({ action: "back" }) }]),
+        ],
   head: ({ queries, props }) => {
     const game = gameOf(queries.shelf, props.name);
 
     return [Head.title(`${game === null ? props.name : game.app.title} · PISCO Play`)];
   },
   view: (h, model) => {
-    const button = (message: GamePageMessage, label: string, ...classes: ReadonlyArray<string>) =>
+    const tv = h.props.tv === true;
+
+    const button = (message: GamePageMessage, label: string, primary = false) =>
       h.button
-        .class("button", ...classes)
+        .class(
+          "rounded-full px-6 py-3 font-semibold transition-[scale,background-color] duration-200 ease-spring hover:scale-[1.03] active:scale-[0.97]",
+          "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white",
+          primary
+            ? "bg-power text-white shadow-[0_10px_30px_-10px] shadow-power hover:bg-power-2"
+            : "text-ink-2 ring-1 ring-white/15 hover:bg-white/5 hover:text-ink",
+        )
         .attr("type", "button")
         .on("click", message)
         .children(label);
 
-    const library = h.a.class("button").attr("href", LauncherRoute.Library.href()).children("Back to your games");
+    const library = h.a
+      .class(
+        "rounded-full px-6 py-3 font-semibold text-ink-2 no-underline ring-1 ring-white/15 hover:bg-white/5 hover:text-ink",
+      )
+      .attr("href", tv ? LauncherRoute.Tv.href() : LauncherRoute.Library.href())
+      .children("Back to your games");
 
     const PlayButton = (app: CatalogueApp, label: string) =>
       h.button
-        .class("button", "button--power", "button--lg", "play-button")
+        .class(
+          "play-button",
+          "inline-flex items-center gap-3 rounded-full bg-power font-semibold text-white shadow-[0_10px_30px_-10px] shadow-power",
+          "transition-[scale,background-color] duration-200 ease-spring hover:scale-[1.03] hover:bg-power-2 active:scale-[0.97]",
+          "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white",
+          tv ? "px-9 py-4.5 text-xl" : "px-8 py-4 text-lg",
+        )
         .attrs({ type: "button", autofocus: "" })
         .on("click", GamePageMessage.ClickedPlay())
-        .children(label === "Play" ? `Play ${app.title}` : label);
+        .children(
+          h.svg
+            .class("size-4")
+            .attrs({ viewBox: "0 0 16 16", fill: "currentColor", "aria-hidden": "true" })
+            .children(h.path.attr("d", "M4 2.5v11l9.5-5.5z")),
+          label === "Play" ? `Play ${app.title}` : label,
+        );
+
+    const box = "grid animate-fade gap-4 rounded-2xl bg-black/40 p-6 ring-1 ring-white/8 backdrop-blur-xl";
 
     const Consent = (app: CatalogueApp) => {
       const fetched = app.inputs.filter(({ how }) => how === "publisher");
 
       return h.div
-        .class("consent")
+        .class(box)
         .attrs({ role: "group", "aria-label": "Download it from its maker?" })
         .children(
-          h.h2.class("t-heading").children(`Download ${app.title} from ${app.publisher ?? app.maker}?`),
+          h.h2
+            .class("m-0 text-xl font-bold tracking-tight")
+            .children(`Download ${app.title} from ${app.publisher ?? app.maker}?`),
           h.p
-            .class("t-small")
+            .class("m-0 text-sm leading-relaxed text-ink-2")
             .children(
               "PISCO downloads these from the maker’s own site, checks each is the file it knows, and builds the game on this computer.",
               app.build !== null && ` It took ${took(app.build.seconds * 1000)} on ${app.build.machine}.`,
             ),
-          h.ul.attr("role", "list").children(
-            fetched.map((input) =>
-              h.li.key(input.id).children(
-                h.span.class("mono", "t-small").children(input.file),
-                input.size !== null && h.span.class("t-small").children(` (${mb(input.size)})`),
-                (input.url ?? []).map((url) =>
-                  h.div.key(url).class("mono", "t-small", "muted").children(`from ${url}`),
+          h.ul
+            .class("m-0 grid list-none gap-2 p-0")
+            .attr("role", "list")
+            .children(
+              fetched.map((input) =>
+                h.li.key(input.id).children(
+                  h.span.class("font-mono text-sm").children(input.file),
+                  input.size !== null && h.span.class("text-sm text-ink-2").children(` (${mb(input.size)})`),
+                  (input.url ?? []).map((url) =>
+                    h.div.key(url).class("font-mono text-xs break-all text-muted").children(`from ${url}`),
+                  ),
                 ),
               ),
             ),
-          ),
           h.div
-            .class("row")
+            .class("flex gap-3")
             .children(
-              button(GamePageMessage.ClickedYes(), "Yes, download and build it", "button--power").attr("autofocus", ""),
+              button(GamePageMessage.ClickedYes(), "Yes, download and build it", true).attr("autofocus", ""),
               button(GamePageMessage.ClickedNo(), "No"),
             ),
         );
@@ -337,34 +395,40 @@ export const GamePageNoDeps = Html.component({
       const given = app.inputs.filter(({ how }) => how === "yours");
 
       return h.div
-        .class("consent")
+        .class(box)
         .attr("role", "group")
         .attr("aria-label", "It needs your file")
         .children(
-          h.h2.class("t-heading").children(`${app.title} needs your copy`),
-          h.ul.attr("role", "list").children(
-            given.map((input) => {
-              const get = app.get?.[input.id];
+          h.h2.class("m-0 text-xl font-bold tracking-tight").children(`${app.title} needs your copy`),
+          h.ul
+            .class("m-0 grid list-none gap-3 p-0")
+            .attr("role", "list")
+            .children(
+              given.map((input) => {
+                const get = app.get?.[input.id];
 
-              return h.li
-                .key(input.id)
-                .children(
-                  h.span.class("mono", "t-small").children(input.file),
-                  get !== undefined &&
-                    h.p
-                      .class("t-small")
-                      .children(
-                        sentence(get.how),
-                        get.page !== null && [" ", h.a.attr("href", get.page).children(new URL(get.page).hostname)],
-                      ),
-                );
-            }),
-          ),
+                return h.li
+                  .key(input.id)
+                  .children(
+                    h.span.class("font-mono text-sm").children(input.file),
+                    get !== undefined &&
+                      h.p
+                        .class("mt-1 mb-0 text-sm text-ink-2")
+                        .children(
+                          sentence(get.how),
+                          get.page !== null && [
+                            " ",
+                            h.a.class("text-ink").attr("href", get.page).children(new URL(get.page).hostname),
+                          ],
+                        ),
+                  );
+              }),
+            ),
           h.p
-            .class("t-small")
+            .class("m-0 text-sm text-ink-2")
             .children("Then, in a terminal, with the path of your file. It is read on this computer and sent nowhere."),
           app.install !== null && CommandLine(h, app.install),
-          h.div.class("row").children(button(GamePageMessage.ClickedDone(), "Back")),
+          h.div.class("flex gap-3").children(button(GamePageMessage.ClickedDone(), "Back")),
         );
     };
 
@@ -372,24 +436,24 @@ export const GamePageNoDeps = Html.component({
       Play.match(model.play, {
         Idle: () =>
           h.div
-            .class("chain")
+            .class("grid justify-items-start gap-3")
             .children(
               PlayButton(game.app, "Play"),
-              h.p.class("t-small", "muted").children(whatPlayDoes(game)),
-              model.notice !== null && h.p.attr("role", "status").children(model.notice),
+              h.p.class("m-0 text-sm text-ink-2").children(whatPlayDoes(game)),
+              model.notice !== null && h.p.class("m-0 text-sm").attr("role", "status").children(model.notice),
             ),
         Consent: () => Consent(game.app),
         NeedsFile: () => NeedsFile(game.app),
         Installing: ({ build, stopping }) =>
           h.div
-            .class("chain")
+            .class(box)
             .children(
               BuildProgress(h, build, game.app.title),
               h.div
-                .class("row")
+                .class("flex gap-3")
                 .children(
                   stopping
-                    ? h.span.attr("role", "status").children("Stopping…")
+                    ? h.span.class("text-sm text-ink-2").attr("role", "status").children("Stopping…")
                     : button(GamePageMessage.ClickedCancel(), "Cancel").attr(
                         "disabled",
                         build.job === null ? "" : undefined,
@@ -399,20 +463,25 @@ export const GamePageNoDeps = Html.component({
         Starting: () => null,
         Running: () => null,
         Ended: ({ code, ms }) =>
-          h.div
-            .class("chain")
-            .children(
-              h.p
-                .attr("role", "status")
-                .children(h.b(`${game.app.title} has ended`), `, exit ${code}, after ${took(ms)}.`),
-              h.div.class("row").children(PlayButton(game.app, "Play again"), library),
-            ),
+          h.div.class("grid justify-items-start gap-4").children(
+            h.p
+              .class("m-0 text-ink-2")
+              .attr("role", "status")
+              .children(
+                h.b.class("text-ink").children(`${game.app.title} has ended`),
+                `, exit ${code}, after ${took(ms)}.`,
+              ),
+            h.div.class("flex items-center gap-3").children(PlayButton(game.app, "Play again"), library),
+          ),
         Failed: ({ message }) =>
           h.div
-            .class("chain")
+            .class("grid justify-items-start gap-4")
             .children(
-              h.div.class("build__error").attr("role", "alert").children(message),
-              h.div.class("row").children(PlayButton(game.app, "Try again"), library),
+              h.div
+                .class("rounded-xl bg-[#ff6b6b]/10 px-4 py-3 text-sm text-[#ffb3b3] ring-1 ring-[#ff6b6b]/30")
+                .attr("role", "alert")
+                .children(message),
+              h.div.class("flex items-center gap-3").children(PlayButton(game.app, "Try again"), library),
             ),
       });
 
@@ -434,76 +503,159 @@ export const GamePageNoDeps = Html.component({
           }),
         );
 
+    const Meta = (app: CatalogueApp) => {
+      return h.div
+        .class("flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-ink-2")
+        .children(
+          System(h, app),
+          app.year !== null && h.span.class("font-mono").children(`${app.year}`),
+          h.span.class("text-muted").children(app.maker),
+          Level(h, app, "large"),
+        );
+    };
+
+    const Devices = (app: CatalogueApp) =>
+      (app.devices ?? []).length > 0 &&
+      h.div
+        .class("flex flex-wrap gap-2")
+        .attr("aria-label", "It takes")
+        .children(
+          (app.devices ?? []).map((device) =>
+            h.span
+              .key(device)
+              .class("rounded-full bg-white/6 px-3 py-1 text-sm text-ink-2 ring-1 ring-white/8")
+              .children(device),
+          ),
+        );
+
+    const Controls = (app: CatalogueApp) =>
+      app.controls.length > 0 &&
+      h.section
+        .class("grid content-start gap-3")
+        .children(
+          h.h2.class("m-0 text-xs font-semibold tracking-[0.2em] text-muted uppercase").children("Controls"),
+          h.dl
+            .class("m-0 grid grid-cols-[minmax(7rem,auto)_1fr] gap-x-5 gap-y-2.5 text-sm")
+            .children(
+              app.controls.flatMap((control) => [
+                h.dt.key(control.keys).class("font-medium text-ink").children(control.keys),
+                h.dd.key(`${control.keys}: does`).class("m-0 text-ink-2").children(control.does),
+              ]),
+            ),
+        );
+
+    // For a mouse: the card's colours across the top, then what it is and the one button.
     const Page = (game: Game) => {
       const { app } = game;
-      const system = systemOf(app);
 
-      return h.div.class("game").children(
-        h.div
-          .class("stack")
-          .children(
-            Poster(h, app),
-            app.controls.length > 0 &&
-              h.section.children(
-                h.h2.class("t-label").children("Controls"),
-                h.dl
-                  .class("facts")
-                  .children(
-                    app.controls.flatMap((control) => [
-                      h.dt.key(control.keys).children(control.keys),
-                      h.dd.key(`${control.keys}: does`).children(control.does),
-                    ]),
-                  ),
-              ),
-          ),
-        h.div.class("stack").children(
-          h.h1(app.title, app.subtitle !== null && h.small(app.subtitle)),
+      return h.div
+        .class("pb-16")
+        .children(
           h.div
-            .class("row")
+            .class("relative -mx-10 h-72 overflow-hidden")
             .children(
-              h.span.class("system").attr("data-system", system.id).children(system.label),
-              app.year !== null && h.span.class("t-small", "num").children(`${app.year}`),
-              h.span.class("t-small", "muted").children(app.maker),
-              LevelMeter(h, app, "large"),
+              h.div
+                .class("absolute inset-0 animate-fade-slow")
+                .children(TitleCard(h, app, { wide: true, bare: true, class: "size-full rounded-none" })),
+              h.div.class("absolute inset-0 bg-linear-to-t from-night via-night/40 to-transparent"),
             ),
-          h.p.class("t-lede").children(app.blurb),
-          (app.devices ?? []).length > 0 &&
-            h.div
-              .class("devices")
-              .attr("aria-label", "It takes")
-              .children((app.devices ?? []).map((device) => h.span.key(device).class("chip").children(device))),
-          Chain(game),
-        ),
-      );
+          h.div
+            .class("relative -mt-24 grid animate-rise gap-12 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]")
+            .children(
+              h.div
+                .class("grid content-start gap-5")
+                .children(
+                  h.div
+                    .class("flex items-end gap-6")
+                    .children(
+                      h.div
+                        .class("w-36 shrink-0 shadow-[0_30px_60px_-20px_rgb(0_0_0/0.9)]")
+                        .children(TitleCard(h, app)),
+                      h.div(
+                        h.h1.class("m-0 text-5xl leading-none font-black tracking-tight").children(app.title),
+                        app.subtitle !== null && h.p.class("mt-2 mb-0 text-lg text-ink-2").children(app.subtitle),
+                      ),
+                    ),
+                  Meta(app),
+                  h.p.class("m-0 max-w-2xl text-lg leading-relaxed text-ink-2").children(app.blurb),
+                  Devices(app),
+                  Chain(game),
+                ),
+              h.div.class("grid content-start gap-8 pt-28").children(Controls(app)),
+            ),
+        );
     };
+
+    // For a controller: the card's colours fill the screen, the title large, the buttons named at the bottom.
+    const TvPage = (game: Game) => {
+      const { app } = game;
+
+      return h.div
+        .class("relative h-dvh overflow-hidden")
+        .children(
+          h.div
+            .class(
+              "absolute inset-y-0 right-0 w-[78%] animate-fade-slow [mask-image:linear-gradient(to_right,transparent,black_40%)]",
+            )
+            .children(TitleCard(h, app, { wide: true, bare: true, class: "size-full rounded-none" })),
+          h.div.class("absolute inset-0 bg-linear-to-t from-night via-night/60 via-40% to-transparent"),
+          h.div
+            .class("relative grid h-full max-w-3xl animate-rise content-center gap-5 px-14 pb-20")
+            .children(
+              h.h1
+                .class(
+                  "m-0 text-[64px] leading-[0.95] font-black tracking-[-0.03em] text-balance [text-shadow:0_4px_30px_rgb(0_0_0/0.6)]",
+                )
+                .children(app.title),
+              app.subtitle !== null && h.p.class("m-0 text-xl text-ink-2").children(app.subtitle),
+              Meta(app),
+              h.p.class("m-0 max-w-xl text-lg leading-relaxed text-ink-2").children(app.blurb),
+              Devices(app),
+              Chain(game),
+            ),
+          h.footer
+            .class(
+              "absolute inset-x-0 bottom-0 flex h-14 items-center gap-6 bg-black/45 px-8 text-sm font-semibold text-ink-2 backdrop-blur-xl",
+            )
+            .children(h.span.class("flex-1"), Hint(h, "B", "Back"), Hint(h, "A", "Choose")),
+        );
+    };
+
+    const Missing = (body: View.Children<GamePageMessage, never>) =>
+      h.div.class(tv ? "grid h-dvh content-center gap-4 px-14" : "grid gap-4 py-16").children(body);
 
     return h.div(
       AsyncResult.match(h.queries.shelf, {
-        onInitial: () => h.p.class("empty").children("Asking PISCO…"),
+        onInitial: () => Missing([h.p.class("text-muted").children("Asking PISCO…")]),
         onFailure: () =>
-          h.div.attr("role", "alert").children(h.h1.class("t-title").children("PISCO did not answer"), library),
+          Missing([
+            h.div
+              .attr("role", "alert")
+              .children(h.h1.class("m-0 text-4xl font-black tracking-tight").children("PISCO did not answer")),
+            library,
+          ]),
         onSuccess: ({ value }) => {
           const game = value.find((g) => g.app.name === h.props.name) ?? null;
 
           if (game === null) {
-            return h.div
-              .class("shelf-head", "stack")
-              .children(
-                h.h1.class("t-title").children("Not a game PISCO knows"),
-                h.p(`The catalogue has no game called ${h.props.name}.`),
-                library,
-              );
+            return Missing([
+              h.h1.class("m-0 text-4xl font-black tracking-tight").children("Not a game PISCO knows"),
+              h.p.class("m-0 text-ink-2").children(`The catalogue has no game called ${h.props.name}.`),
+              h.div.children(library),
+            ]);
           }
 
+          const shown = tv ? TvPage(game) : Page(game);
+
           return Play.match(model.play, {
-            Idle: () => Page(game),
-            Consent: () => Page(game),
-            NeedsFile: () => Page(game),
-            Installing: () => Page(game),
+            Idle: () => shown,
+            Consent: () => shown,
+            NeedsFile: () => shown,
+            Installing: () => shown,
             Starting: ({ play, run }) => Stage(game, play, run),
             Running: ({ play, run }) => Stage(game, play, run),
-            Ended: () => Page(game),
-            Failed: () => Page(game),
+            Ended: () => shown,
+            Failed: () => shown,
           });
         },
       }),

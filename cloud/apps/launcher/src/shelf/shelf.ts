@@ -76,3 +76,34 @@ export const grouped = (
 
     return games.length === 0 ? [] : [{ ...group, games }];
   });
+
+// The library's rows (docs/design/launcher/, direction A): what is installed, then each group with enough games to
+// fill a row, then the rest together. A row of one or two games looks empty.
+export const FULL_ROW = 4;
+
+export interface Row {
+  readonly id: GroupId | "more";
+  readonly title: string;
+  readonly what: string;
+  readonly games: Shelf;
+}
+
+export const rows = (shelf: Shelf): ReadonlyArray<Row> => {
+  const groups = grouped(shelf).filter((group) => group.id !== "installed");
+  const rest = groups.filter((group) => group.games.length < FULL_ROW).flatMap((group) => group.games);
+  const more: Row = { id: "more", title: "Get more", what: "Each says what getting it takes.", games: rest };
+  // The small groups together take the place of the first of them: a click's cost decides the order, not a count.
+  const first = groups.findIndex((group) => group.games.length < FULL_ROW);
+
+  return groups.flatMap((group, i): ReadonlyArray<Row> => {
+    if (group.games.length >= FULL_ROW) {
+      return [group];
+    }
+
+    return i === first ? [more] : [];
+  });
+};
+
+// Installed first, then what a click can get, as the controller mode's one row has them.
+export const inOrder = (shelf: Shelf): Shelf =>
+  GROUPS.flatMap((group) => shelf.filter((game) => groupOf(game) === group.id));

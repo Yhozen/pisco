@@ -6,8 +6,9 @@ with Effect UI: its data is local, so nothing is made at build time.
 
 | Address | Is |
 |---|---|
-| `/launcher/` | the library: installed games, then Ready, Free from its maker, In your Steam library, Needs your file |
-| `/launcher/game/<name>` | a game, with its Play button |
+| `/launcher/` | the library, for a mouse: a game on this computer large, then rows by what a click takes |
+| `/launcher/tv` | the controller mode: one row, the focused game's colours on the whole screen (the shell's `--tv`) |
+| `/launcher/game/<name>` | a game, with its Play button; `mode=tv` in the controller mode's look |
 | `/launcher/game/<name>?then=play` | the same, started at once (the store's "Play on this computer", `pisco://play/<name>`) |
 
 ## Commands (from cloud/)

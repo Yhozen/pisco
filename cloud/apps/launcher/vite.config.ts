@@ -3,6 +3,7 @@
 // development, what is not the launcher's (the API, the player, the apps' files) comes from the PISCO running on this
 // computer.
 import { fileURLToPath } from "node:url";
+import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite-plus";
 
 // The mocks' CSS and the logo live outside this package (docs/), and are read from there, unchanged.
@@ -26,6 +27,7 @@ const headers = {
 };
 
 export default defineConfig({
+  plugins: [tailwindcss()],
   base: "/launcher/",
   build: { outDir: "dist", emptyOutDir: true },
   server: { fs: { allow: [repository] }, headers, proxy: fromPisco },
