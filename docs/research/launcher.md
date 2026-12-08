@@ -32,6 +32,7 @@ says what it is; this page says what was built and measured.
 | the Electron window (stand-in pages), from a `pisco://play/doom` link | the page's first script 0.44 to 0.48 s after launch; isolated, WebGPU; Doom's first frame 2.1 to 2.3 s |
 | the Electron window with the real pages, `pisco://play/doom` | Doom running 5.2 s after the app started, its first picture at 3.3 s |
 | the AppImage | 125 MiB (130,898,497 bytes); its page's first script 2.2 s after launch (the mount); Doom's first frame 2.2 to 2.3 s |
+| the `.dmg` (arm64), made by `launcher.yml` on GitHub's macOS runner (run 47971011691, 2026-12-08) | 124,272,668 bytes, the artifact `pisco-play-macos`; not opened on a Mac yet |
 
 Checks: `tests/run.sh store` (5b: `/launcher/`), `tests/run.sh launcher` (the window, 23 checks), `pnpm test` in
 `cloud/` (169), `node cloud/apps/launcher/test/e2e/run.mjs` (the three runs above).
@@ -48,9 +49,10 @@ Checks: `tests/run.sh store` (5b: `/launcher/`), `tests/run.sh launcher` (the wi
 
 ## Not checked
 
-- The `.dmg`, a Mac, a real controller (only the pure mapping is tested; the polling never ran with a pad).
+- Opening the `.dmg` on a Mac, and a real controller (only the pure mapping is tested; the polling never ran with a pad).
 - The consent screen and "Needs your file" against a real download or a Steam copy: Scenes only.
-- F11 (keys sent over DevTools skip the shell's key handler); full screen only through `--tv`.
+- F11: a real key through X (XTEST, under Xvfb with metacity) reaches the shell's handler, which turns full screen on and
+  off; the window's size under that window manager was not seen to change. `--tv` starts full screen.
 
 ## Found on the way, for later
 
