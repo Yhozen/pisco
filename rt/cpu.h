@@ -79,7 +79,8 @@ void rt_again(struct Cpu *c, void (*fn)(struct Cpu *));   // rt/core.c: fn(c), w
 #define AGAIN_ENTER() ({ u64 at_ = c->again, fl_ = c->again_f; c->again = 0; again_ = (long long)c->again_n; \
   again_next_ = again_ < (AGAIN_FIRST << 18) ? again_ * 2 : 0x7fffffffffffffffll; __builtin_memcpy(&f, &fl_, sizeof f); at_; })
 #define AGAIN_(t, fn, keep) do { if (__builtin_expect(--again_ <= 0, 0)) { u64 fl_ = 0; \
-  if (keep) __builtin_memcpy(&fl_, &f, sizeof f); c->again_f = fl_; c->again = (t); c->again_n = (u64)again_next_; rt_again(c, fn); return; } } while (0)
+  if (keep) __builtin_memcpy(&fl_, &f, sizeof f); c->again_f = fl_; c->again = (t); c->again_n = (u64)again_next_; AGAIN_SYNC(); rt_again(c, fn); return; } } while (0)
+#define AGAIN_SYNC() ((void)0)   // (a body with its registers in locals, LIFTER_LOCAL_REGS, writes them to c->r first)
 #define AGAIN(t, fn) AGAIN_(t, fn, 0)      // (nothing reads the flags where the loop is entered before it writes them)
 #define AGAIN_F(t, fn) AGAIN_(t, fn, 1)
 #define AGAIN_TICK() ((void)--again_)      // (a round of a loop inside one that counts)

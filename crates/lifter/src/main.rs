@@ -2824,7 +2824,8 @@ impl Emit<'_> {
         let mut again: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
         let mut ticks: BTreeSet<u64> = BTreeSet::new();
         if again_ok {
-            for (e, body) in count_loops(f, entry, entries, self.cut, self.img.elf) {
+            // (with resume_clone, a resume entry is in the r_ copy, not a second way into the loop of f_ itself)
+            for (e, body) in count_loops(f, entry, entries, self.cut, self.img.elf && !resume_clone_on()) {
                 if body.iter().map(|a| f.insns[a].len() as u64).sum::<u64>() < again_span() { continue; }
                 ticks.extend(body.iter().copied().filter(|a| { let i = &f.insns[a]; matches!(i.flow_control(), FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch) && is_near(i) && i.near_branch_target() <= *a && i.near_branch_target() != e && body.contains(&i.near_branch_target()) }));
                 again.insert(e, body);
@@ -2956,11 +2957,15 @@ impl Emit<'_> {
         // LIFTER_LOCAL_REGS=1 (a Linux app's plain functions): the registers in a local array, so that clang may keep them
         // in wasm locals across a loop; c->r is shared memory (wasm32-wasip1-threads), so clang may not move a store to
         // it out of a loop by itself. In sync with c->r around each statement that hands c to anyone, and at returns.
-        // (Not with a loop that counts its rounds, AGAIN: re-entered through its switch, its body would read rl unset.)
-        if local_regs() != 0 && again.is_empty() && self.img.elf && f.pads.is_empty() && f.alts.is_empty() && !self.img.dos && !self.img.machine && s[..head_len].contains("PROF_FN(")
+        // A loop that counts its rounds (AGAIN) leaves through rt_again: AGAIN_SYNC writes rl to c->r there; re-entered,
+        // the function fills rl from c->r before its AGAIN switch. (LIFTER_LOCAL_REGS_AGAIN=0: not with AGAIN, as before.)
+        let again_ok = again.is_empty() || std::env::var("LIFTER_LOCAL_REGS_AGAIN").map(|v| v != "0").unwrap_or(true);
+        if local_regs() != 0 && again_ok && self.img.elf && f.pads.is_empty() && f.alts.is_empty() && !self.img.dos && !self.img.machine && s[..head_len].contains("PROF_FN(")
             && (local_regs() == 2 || has_loop(&s, head_len)) {
             let mut t = local_regs_fn(&s, head_len);
+            if !again.is_empty() { t = format!("#undef AGAIN_SYNC\n#define AGAIN_SYNC() __builtin_memcpy(c->r,rl,sizeof rl)\n{t}"); }
             t.push_str("}\n#undef R\n#define R (c->r)\n");
+            if !again.is_empty() { t.push_str("#undef AGAIN_SYNC\n#define AGAIN_SYNC() ((void)0)\n"); }
             return t;
         }
         s.push_str("}\n");
