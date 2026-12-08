@@ -440,6 +440,16 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   glycin's Rust image loaders) maps its window; on the way, the lifter bounds Rust's jump tables (a range carried
   back, a table read up to the next object) and the page and supervisor stop waiting on held connections and stale
   locks.
+- **Research, formal verification** ([research/formal-verification.md](research/formal-verification.md),
+  `tools/proofs`, `tests/run.sh proofs`): which prover fits which part of PISCO, and a proof of concept in four. A SAT
+  solver (CBMC) on the lifter's own output for 1,506 instruction forms, against Intel's manual written as C and
+  tested on the CPU: 1,472 proved for every input, 29 shown wrong (rotates of a byte by 8, OF after `shld`, a 32-bit
+  `shld` by 0, divisions whose quotient does not fit, a 64-bit `idiv` that stops), 5 open. All 29 fixed in
+  `rt/cpu.h` and the lifter: then 1,494 proved, 0 wrong, 12 open (divisions and the 64-bit multiplications, which
+  the solver does not finish). `tests/run.sh insn`, a default step, runs the forms on the CPU against the lifted C
+  and the specification, no prover needed. The same
+  facts in Lean 4 and Rocq, `mulhu64` proved where the solvers give no answer, and the GPU ring model-checked in
+  TLA+: it holds without its timeouts.
 - **Research, x86-64 paths** ([research/x86-paths.md](research/x86-paths.md)): why the lifted path is rough (a
   compiler in the run path, translation that must be complete, a foreign system-call ABI), why a lifted kernel is
   not a CPU, and the direction: an x86-64 front end in kwemu with the x86-64 ABI in the kernel (a fork of unkernel,
