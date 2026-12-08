@@ -649,9 +649,9 @@ The forms are `gen.py`'s, with `vec=True`; they are not proved (CBMC reads no `x
   not compute them.
 - **The comparison.** Every byte of every vector register and MXCSR, besides the registers. A difference in which
   each lane that differs is a NaN on both sides is reported as kind `nan` (the NaN's sign or payload), apart from
-  `result` and `stop`; `known.txt` lists a form with its kind, and `wasm` for the wasm build alone. The lifted C
-  built for this machine runs a vector helper that is wasm SIMD as a stop (the stub `wasm_simd128.h`): such a form
-  is compared as wasm only, and the summary line counts them.
+  `result` and `stop`; `known.txt` lists a form with its kind, `wasm` for the wasm build alone, and `either` where
+  it differs as the compiler chooses. The lifted C built for this machine runs a vector helper that is wasm SIMD as
+  a stop (the stub `wasm_simd128.h`): such a form is compared as wasm only, and the summary line counts them.
 
 Measured 2026-12-08 (Intel Xeon @ 2.90 GHz):
 
@@ -663,11 +663,15 @@ Measured 2026-12-08 (Intel Xeon @ 2.90 GHz):
 | comparisons: `cmpps` ... `cmpsd` with the 8 predicates, `ucomiss`, `comiss`, `ucomisd`, `comisd` | 36 | nothing |
 | conversions: `cvtsi2ss` ... `cvttsd2si` at 32 and 64 bits, `cvtss2sd`, `cvtsd2ss`, `cvtps2pd`, `cvtpd2ps`, `cvtdq2ps`, `cvtdq2pd`, `cvt(t)ps2dq`, `cvt(t)pd2dq`; `rcpps`, `rcpss`, `rsqrtps`, `rsqrtss`; `roundps` ... `roundsd` with imm 0-4 and 9 | 50 | 2: RC ignored (fixed); RCP at the edges (listed) |
 | the same with MXCSR rounding down, up or toward zero, or FTZ, or DAZ | 60 | 3: RC, FTZ, DAZ in arithmetic (listed) |
-| integer arithmetic: `padd`, `psub` (wrapping, signed and unsigned saturation), `pavg`, `pcmpeq`, `pcmpgt`, `pmullw`, `pmulhw`, `pmulhuw`, `pmuludq`, `pmaddwd`, `psadbw`, `pminub`, `pmaxub`, `pminsw`, `pmaxsw` | 35 | nothing |
+| integer arithmetic: `padd`, `psub` (wrapping, signed and unsigned saturation), `pavg`, `pcmpeq`, `pcmpgt`, `pmullw`, `pmulhw`, `pmulhuw`, `pmuludq`, `pmaddwd`, `psadbw`, `pminub`, `pmaxub`, `pminsw`, `pmaxsw`; `packsswb`, `packssdw`, `packuswb`, `punpckl`/`h` at four widths, `unpcklps` ... `unpckhpd` | 50 | nothing |
 | shifts: `psll`, `psrl`, `psra` of words, dwords, quadwords by 0, 1, half, width - 1, width and 200, and by XMM2; `pslldq`, `psrldq` by 0 to 200 | 68 | nothing |
-| packs, unpacks, shuffles: `packsswb`, `packssdw`, `packuswb`, `punpckl`/`h` at four widths, `unpcklps` ... `unpckhpd`, `pshufd`, `pshuflw`, `pshufhw`, `shufps`, `shufpd` with several immediates, `pmovmskb`, `movmskps`, `movmskpd`, `pextrw`, `pinsrw` | 50 | nothing |
+| shuffles: `pshufd`, `pshuflw`, `pshufhw`, `shufps`, `shufpd` with several immediates, `pmovmskb`, `movmskps`, `movmskpd`, `pextrw`, `pinsrw` | 35 | nothing |
+| SSE3: `addsubps`, `addsubpd`, `haddps` ... `hsubpd`, `movddup`, `movshdup`, `movsldup` | 9 | 7: two NaNs as wasm (listed) |
+| SSSE3: `pabs`, `psign`, `phadd`, `phsub` (and saturating), `pmaddubsw`, `pmulhrsw`, `pshufb`, `palignr` by 0 to 0xc8 | 26 | nothing |
+| SSE4.1: `pmin`/`pmax` at the new widths, `pmulld`, `pmuldq`, `pcmpeqq`, `pcmpgtq` (SSE4.2), `packusdw`, `pmovsx`, `pmovzx`, `blendps` ... `pblendvb`, `insertps`, `extractps`, `pextrb` ... `pinsrq`, `ptest`, `phminposuw`, `dpps`, `dppd`, `pclmulqdq` | 89 | 5: `dpps`, `dppd` (fixed) |
+| SSE4.2: `crc32` at four widths; `pcmpestri`, `pcmpistri`, `pcmpestrm`, `pcmpistrm` with each element format, aggregation and polarity, both index ends and mask shapes, and with REX.W | 52 | 6: `pcmpestri` with REX.W not lifted (fixed) |
 
-The specification agrees with the CPU in all 359 forms, the approximations within the manual's bound (and RCP's
+The specification agrees with the CPU in all 535 forms, the approximations within the manual's bound (and RCP's
 flush where the manual says it is sure). The lifted C agrees with the CPU but for these, the same as wasm and built
 for this machine:
 
@@ -701,6 +705,25 @@ machine, where the C conversion of 2^31 happens to give the CPU's indefinite: th
 The SSE2 integer forms agree everywhere, as wasm and (for the 128 whose helpers are no wasm SIMD) built for this
 machine. Faults planted in `psrad` (a count past 31 taken as 30) and in `packuswb` (signed saturation) fail
 `psrad` by 32, by 200 and by XMM2, and `packuswb`.
+
+In the SSE3 to SSE4.2 forms:
+
+5. **`dpps` and `dppd`** summed the picked products in a running sum from +0.0. The manual adds them in pairs,
+   (p0 + p1) + (p2 + p3), and a running sum rounds otherwise and turns a sum of -0.0s into +0.0: `dppd` 0x33 with
+   two products of -0 gave +0 (the CPU: -0), `dpps` 0xf1 gave 0x027e33dd (the CPU: 0x027e33de). *Fixed* in
+   `rt/cpu.h`, the same number of operations. Which NaN the CPU returns from `dpps` differs from lane to lane and is not the manual's
+   order: the specification calls a NaN result's sign and payload undefined.
+6. **`pcmpestri` and `pcmpestrm` with REX.W** (lengths from RAX and RDX) were not lifted: iced-x86 names them
+   `Pcmpestri64` and `Pcmpestrm64`, and the lifter matched only the 32-bit names. *Fixed*. The string compares
+   otherwise agree with the CPU; the states give them lengths from -13 to 18 and a zero element now and then.
+7. **Two NaN sources in `haddps`, `haddpd` and `addsubpd`** (kind `nan`), as finding 1, but whether clang swaps
+   the operands depends on its version and target. Here the wasm build of `haddpd` and `addsubpd` differs and the
+   native build agrees; on CI's machine and clang the native build of `haddps` and `haddpd` differs too. From
+   0xfff0000123456789 and 0x7ff8000000000000, `addsubpd` gives 0xfff8000123456789 on the CPU and 0x7ff8000000000000
+   as wasm. Listed: `addsubpd` with `wasm`, the two `hadd` forms with `either` (allowed, and not asked to differ).
+
+Faults planted in the specification's equal-ordered override and in the lifted C's ranges (`<` for `<=`) fail 11
+and 10 string-compare forms.
 
 ## What is trusted, and what is not covered
 

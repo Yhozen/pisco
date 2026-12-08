@@ -51,7 +51,8 @@ tools/proofs/run.sh x86          # one leg (x86 rv64 a64 lean rocq tla smt)
 - `known.txt`: the forms that fail today, with the kind of failure: none since the research page's 29 were fixed.
   The leg fails when a run's list differs, and `native.sh test` when the lifted C (built for this machine or as
   wasm) differs from the CPU in a form it does not list, or agrees with it in one it lists. The CPU test's kinds are
-  `result`, `stop` and `nan` (only the bits of NaNs differ); `wasm` marks a difference of the wasm build alone.
+  `result`, `stop` and `nan` (only the bits of NaNs differ); `wasm` marks a difference of the wasm build alone,
+  `either` one that comes and goes with the compiler (allowed, not asked).
 
 Adding an instruction is one `form(...)` line in `gen.py` and, if the manual's operation is new, a function in
 `x86spec.h`.

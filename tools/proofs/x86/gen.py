@@ -299,78 +299,198 @@ for names, modes in (
         for m in modes:
             sse(f[0] + 'mx', f'{name}_{m}', f[2], f[3], mxcsr=MX[m])
 
-# integers: each instruction's Operation lane by lane (x86sse.h: XA is XMM1, XB XMM2, lane k of n bits)
+# integers, shuffles and the rest: each instruction's Operation lane by lane (x86sse.h: XA the first source, XB the
+# second, lane k of n bits of a 128-bit half; XB0 the count of a shift)
 W8 = {8: 'b', 16: 'w', 32: 'd', 64: 'q'}
 
 
-def ilanes(group, name, text, n, expr, count=None):
-    """XMM1 := its 128 / n lanes of n bits, each expr (of k)"""
-    sse(group, name, text, lanes(n, count or 128 // n, expr))
+def vlanes(n, expr, a=1, b=2, d=1, halves=1, vex=False, fp=None, pre=''):
+    """register d := lanes of n bits, 128 / n per half, each expr (of k and the half h_), all computed before any is
+    written; vex: a VEX.128 form, bits 128 and up cleared"""
+    per = 128 // n
+    s = (f'{{unsigned xa_={a},xb_={b},h_;(void)xa_;(void)xb_;uint64_t t[32];{pre}'
+         f'for(h_=0;h_<{halves};h_++)for(unsigned k=0;k<{per};k++)t[h_*{per}+k]={expr};'
+         f'for(unsigned k=0;k<{halves * per};k++)x_lane_set(s,{d},{n},k,t[k]);')
+    if vex and halves == 1:
+        s += f'x_vex128(s,{d});'
+    if fp:
+        s += f's->xfp[{d}]={fp};'
+    return s + '}'
+
+
+# (mnemonic, lane bits, Operation, ISA extension). A legacy form `op xmm1, xmm2` of each
+IOPS = []
+
+
+def iop(name, n, expr, ext='sse2', fp=None):
+    IOPS.append((name, n, expr, ext, fp))
 
 
 for n in (8, 16, 32, 64):
-    ilanes('sseint', f'padd{W8[n]}', f'padd{W8[n]} xmm1, xmm2', n, f'XA({n},k)+XB({n},k)')
-    ilanes('sseint', f'psub{W8[n]}', f'psub{W8[n]} xmm1, xmm2', n, f'XA({n},k)-XB({n},k)')
+    iop(f'padd{W8[n]}', n, f'XA({n},k)+XB({n},k)')
+    iop(f'psub{W8[n]}', n, f'XA({n},k)-XB({n},k)')
 for n in (8, 16):
     w = W8[n]
-    ilanes('sseint', f'padds{w}', f'padds{w} xmm1, xmm2', n, f'x_sat_s(x_sx(XA({n},k),{n})+x_sx(XB({n},k),{n}),{n})')
-    ilanes('sseint', f'psubs{w}', f'psubs{w} xmm1, xmm2', n, f'x_sat_s(x_sx(XA({n},k),{n})-x_sx(XB({n},k),{n}),{n})')
-    ilanes('sseint', f'paddus{w}', f'paddus{w} xmm1, xmm2', n, f'x_sat_u((int64_t)XA({n},k)+(int64_t)XB({n},k),{n})')
-    ilanes('sseint', f'psubus{w}', f'psubus{w} xmm1, xmm2', n, f'x_sat_u((int64_t)XA({n},k)-(int64_t)XB({n},k),{n})')
-    ilanes('sseint', f'pavg{w}', f'pavg{w} xmm1, xmm2', n, f'(XA({n},k)+XB({n},k)+1)>>1')
-    ilanes('sseint', f'pcmpeq{w}', f'pcmpeq{w} xmm1, xmm2', n, f'XA({n},k)==XB({n},k)?x_mask({n}):0')
-    ilanes('sseint', f'pcmpgt{w}', f'pcmpgt{w} xmm1, xmm2', n, f'x_sx(XA({n},k),{n})>x_sx(XB({n},k),{n})?x_mask({n}):0')
-ilanes('sseint', 'pcmpeqd', 'pcmpeqd xmm1, xmm2', 32, 'XA(32,k)==XB(32,k)?x_mask(32):0')
-ilanes('sseint', 'pcmpgtd', 'pcmpgtd xmm1, xmm2', 32, 'x_sx(XA(32,k),32)>x_sx(XB(32,k),32)?x_mask(32):0')
-ilanes('sseint', 'pcmpeqd_same', 'pcmpeqd xmm1, xmm1', 32, 'x_mask(32)')
-ilanes('sseint', 'pmullw', 'pmullw xmm1, xmm2', 16, 'XA(16,k)*XB(16,k)')
-ilanes('sseint', 'pmulhw', 'pmulhw xmm1, xmm2', 16, '(uint64_t)(x_sx(XA(16,k),16)*x_sx(XB(16,k),16))>>16')
-ilanes('sseint', 'pmulhuw', 'pmulhuw xmm1, xmm2', 16, '(XA(16,k)*XB(16,k))>>16')
-ilanes('sseint', 'pmuludq', 'pmuludq xmm1, xmm2', 64, 'XA(32,2*k)*XB(32,2*k)')
-ilanes('sseint', 'pmaddwd', 'pmaddwd xmm1, xmm2', 32, '(uint64_t)(x_sx(XA(16,2*k),16)*x_sx(XB(16,2*k),16)+x_sx(XA(16,2*k+1),16)*x_sx(XB(16,2*k+1),16))')
-ilanes('sseint', 'psadbw', 'psadbw xmm1, xmm2', 64, 'x_sad(s,k)')
-ilanes('sseint', 'pminub', 'pminub xmm1, xmm2', 8, 'XA(8,k)<XB(8,k)?XA(8,k):XB(8,k)')
-ilanes('sseint', 'pmaxub', 'pmaxub xmm1, xmm2', 8, 'XA(8,k)>XB(8,k)?XA(8,k):XB(8,k)')
-ilanes('sseint', 'pminsw', 'pminsw xmm1, xmm2', 16, 'x_sx(XA(16,k),16)<x_sx(XB(16,k),16)?XA(16,k):XB(16,k)')
-ilanes('sseint', 'pmaxsw', 'pmaxsw xmm1, xmm2', 16, 'x_sx(XA(16,k),16)>x_sx(XB(16,k),16)?XA(16,k):XB(16,k)')
+    iop(f'padds{w}', n, f'x_sat_s(x_sx(XA({n},k),{n})+x_sx(XB({n},k),{n}),{n})')
+    iop(f'psubs{w}', n, f'x_sat_s(x_sx(XA({n},k),{n})-x_sx(XB({n},k),{n}),{n})')
+    iop(f'paddus{w}', n, f'x_sat_u((int64_t)XA({n},k)+(int64_t)XB({n},k),{n})')
+    iop(f'psubus{w}', n, f'x_sat_u((int64_t)XA({n},k)-(int64_t)XB({n},k),{n})')
+    iop(f'pavg{w}', n, f'(XA({n},k)+XB({n},k)+1)>>1')
+for n in (8, 16, 32, 64):
+    w = W8[n]
+    iop(f'pcmpeq{w}', n, f'XA({n},k)==XB({n},k)?x_mask({n}):0', 'sse2' if n < 64 else 'sse41')
+    iop(f'pcmpgt{w}', n, f'x_sx(XA({n},k),{n})>x_sx(XB({n},k),{n})?x_mask({n}):0', 'sse2' if n < 64 else 'sse42')
+iop('pmullw', 16, 'XA(16,k)*XB(16,k)')
+iop('pmulhw', 16, '(uint64_t)(x_sx(XA(16,k),16)*x_sx(XB(16,k),16))>>16')
+iop('pmulhuw', 16, '(XA(16,k)*XB(16,k))>>16')
+iop('pmuludq', 64, 'XA(32,2*k)*XB(32,2*k)')
+iop('pmaddwd', 32, '(uint64_t)(x_sx(XA(16,2*k),16)*x_sx(XB(16,2*k),16)+x_sx(XA(16,2*k+1),16)*x_sx(XB(16,2*k+1),16))')
+iop('psadbw', 64, 'x_sad(s,xa_,xb_,k+2*h_)')
+for name, n, sgn, ext in (('ub', 8, 0, 'sse2'), ('sw', 16, 1, 'sse2'), ('sb', 8, 1, 'sse41'), ('uw', 16, 0, 'sse41'), ('sd', 32, 1, 'sse41'),
+                          ('ud', 32, 0, 'sse41')):
+    a, b = (f'x_sx(XA({n},k),{n})', f'x_sx(XB({n},k),{n})') if sgn else (f'XA({n},k)', f'XB({n},k)')
+    iop(f'pmin{name}', n, f'{a}<{b}?XA({n},k):XB({n},k)', ext)
+    iop(f'pmax{name}', n, f'{a}>{b}?XA({n},k):XB({n},k)', ext)
+iop('packsswb', 8, 'x_sat_s(x_sx(k<8?XA(16,k):XB(16,k-8),16),8)')
+iop('packssdw', 16, 'x_sat_s(x_sx(k<4?XA(32,k):XB(32,k-4),32),16)')
+iop('packuswb', 8, 'x_sat_u(x_sx(k<8?XA(16,k):XB(16,k-8),16),8)')
+iop('packusdw', 16, 'x_sat_u(x_sx(k<4?XA(32,k):XB(32,k-4),32),16)', 'sse41')
+for n in (8, 16, 32, 64):
+    w = {8: 'bw', 16: 'wd', 32: 'dq', 64: 'qdq'}[n]
+    iop(f'punpckl{w}', n, f'k%2?XB({n},k/2):XA({n},k/2)')
+    iop(f'punpckh{w}', n, f'k%2?XB({n},{64 // n}+k/2):XA({n},{64 // n}+k/2)')
+for op, n, hi in (('unpcklps', 32, 0), ('unpckhps', 32, 2), ('unpcklpd', 64, 0), ('unpckhpd', 64, 1)):
+    iop(op, n, f'k%2?XB({n},{hi}+k/2):XA({n},{hi}+k/2)')
+# SSSE3
+for n in (8, 16, 32):
+    w = W8[n]
+    iop(f'pabs{w}', n, f'(uint64_t)(x_sx(XB({n},k),{n})<0?-x_sx(XB({n},k),{n}):x_sx(XB({n},k),{n}))', 'ssse3')
+    iop(f'psign{w}', n, f'x_sx(XB({n},k),{n})<0?(uint64_t)-x_sx(XA({n},k),{n}):XB({n},k)?XA({n},k):0', 'ssse3')
+for n in (16, 32):
+    w, h = W8[n], 64 // n
+    iop(f'phadd{w}', n, f'k<{h}?XA({n},2*k)+XA({n},2*k+1):XB({n},2*(k-{h}))+XB({n},2*(k-{h})+1)', 'ssse3')
+    iop(f'phsub{w}', n, f'k<{h}?XA({n},2*k)-XA({n},2*k+1):XB({n},2*(k-{h}))-XB({n},2*(k-{h})+1)', 'ssse3')
+iop('phaddsw', 16, 'x_sat_s(k<4?x_sx(XA(16,2*k),16)+x_sx(XA(16,2*k+1),16):x_sx(XB(16,2*(k-4)),16)+x_sx(XB(16,2*(k-4)+1),16),16)', 'ssse3')
+iop('phsubsw', 16, 'x_sat_s(k<4?x_sx(XA(16,2*k),16)-x_sx(XA(16,2*k+1),16):x_sx(XB(16,2*(k-4)),16)-x_sx(XB(16,2*(k-4)+1),16),16)', 'ssse3')
+iop('pmaddubsw', 16, 'x_sat_s((int64_t)XA(8,2*k)*x_sx(XB(8,2*k),8)+(int64_t)XA(8,2*k+1)*x_sx(XB(8,2*k+1),8),16)', 'ssse3')
+iop('pmulhrsw', 16, '(uint64_t)((((x_sx(XA(16,k),16)*x_sx(XB(16,k),16))>>14)+1)>>1)', 'ssse3')
+iop('pshufb', 8, 'XB(8,k)&0x80?0:XA(8,XB(8,k)&15)', 'ssse3')
+# SSE4.1
+iop('pmulld', 32, 'XA(32,k)*XB(32,k)', 'sse41')
+iop('pmuldq', 64, '(uint64_t)(x_sx(XA(32,2*k),32)*x_sx(XB(32,2*k),32))', 'sse41')
+iop('pblendvb', 8, 'XR(0,8,k)>>7?XB(8,k):XA(8,k)', 'sse41')
+iop('blendvps', 32, 'XR(0,32,k)>>31?XB(32,k):XA(32,k)', 'sse41')
+iop('blendvpd', 64, 'XR(0,64,k)>>63?XB(64,k):XA(64,k)', 'sse41')
+# SSE3, floats: the lanes as the manual pairs them, each through x_farith (its NaN rules)
+iop('haddps', 32, 'k<2?x_farith(s,X_FADD,32,XA(32,2*k),XA(32,2*k+1)):x_farith(s,X_FADD,32,XB(32,2*k-4),XB(32,2*k-3))', 'sse3', 32)
+iop('hsubps', 32, 'k<2?x_farith(s,X_FSUB,32,XA(32,2*k),XA(32,2*k+1)):x_farith(s,X_FSUB,32,XB(32,2*k-4),XB(32,2*k-3))', 'sse3', 32)
+iop('haddpd', 64, 'k?x_farith(s,X_FADD,64,XB(64,0),XB(64,1)):x_farith(s,X_FADD,64,XA(64,0),XA(64,1))', 'sse3', 64)
+iop('hsubpd', 64, 'k?x_farith(s,X_FSUB,64,XB(64,0),XB(64,1)):x_farith(s,X_FSUB,64,XA(64,0),XA(64,1))', 'sse3', 64)
+iop('addsubps', 32, 'x_farith(s,k%2?X_FADD:X_FSUB,32,XA(32,k),XB(32,k))', 'sse3', 32)
+iop('addsubpd', 64, 'x_farith(s,k%2?X_FADD:X_FSUB,64,XA(64,k),XB(64,k))', 'sse3', 64)
+iop('movddup', 64, 'XB(64,0)', 'sse3')
+iop('movshdup', 32, 'XB(32,k|1)', 'sse3')
+iop('movsldup', 32, 'XB(32,k&~1u)', 'sse3')
+
+GROUP_OF = {'sse2': 'sseint', 'sse3': 'sse3', 'ssse3': 'ssse3', 'sse41': 'sse41', 'sse42': 'sse41'}
+XMM0 = ('pblendvb', 'blendvps', 'blendvpd')   # (XMM0 the mask, named in the assembly)
+for name, n, expr, ext, fp in IOPS:
+    sse(GROUP_OF[ext], name, f'{name} xmm1, xmm2' + (', xmm0' if name in XMM0 else ''), vlanes(n, expr, fp=fp))
+sse('sseint', 'pcmpeqd_same', 'pcmpeqd xmm1, xmm1', vlanes(32, 'x_mask(32)'))
+sse('ssse3', 'pshufb_same', 'pshufb xmm1, xmm1', vlanes(8, 'XB(8,k)&0x80?0:XA(8,XB(8,k)&15)', b=1))
+
+
+# with an immediate: (mnemonic, lane bits, Operation of I, immediates, extension)
+IMMOPS = []
+for c in (0, 1, 7, 15, 16, 200):
+    IMMOPS.append(('pslldq', 8, f'k>={min(c, 16)}?XA(8,k-{min(c, 16)}):0', c, 'sse2'))
+    IMMOPS.append(('psrldq', 8, f'k+{min(c, 16)}<16?XA(8,k+{min(c, 16)}):0', c, 'sse2'))
+for imm in (0x1b, 0x00, 0xe4, 0x4e, 0xb1):
+    IMMOPS.append(('pshufd', 32, f'XB(32,({imm}>>(2*k))&3)', imm, 'sse2'))
+    IMMOPS.append(('pshuflw', 16, f'k<4?XB(16,({imm}>>(2*k))&3):XB(16,k)', imm, 'sse2'))
+    IMMOPS.append(('pshufhw', 16, f'k<4?XB(16,k):XB(16,4+(({imm}>>(2*(k-4)))&3))', imm, 'sse2'))
+    IMMOPS.append(('shufps', 32, f'k<2?XA(32,({imm}>>(2*k))&3):XB(32,({imm}>>(2*k))&3)', imm, 'sse2'))
+for imm in range(4):
+    IMMOPS.append(('shufpd', 64, f'k?XB(64,({imm}>>1)&1):XA(64,{imm}&1)', imm, 'sse2'))
+for imm in (0, 1, 3, 8, 15, 16, 17, 31, 32, 200):
+    IMMOPS.append(('palignr', 8, f'k+{imm}<16?XB(8,k+{imm}):k+{imm}<32?XA(8,k+{imm}-16):0', imm, 'ssse3'))
+for imm in (0x00, 0xa5, 0x5a, 0xff, 0x0f):
+    IMMOPS.append(('pblendw', 16, f'({imm}>>k)&1?XB(16,k):XA(16,k)', imm, 'sse41'))
+for imm in (0, 5, 10, 15):
+    IMMOPS.append(('blendps', 32, f'({imm}>>k)&1?XB(32,k):XA(32,k)', imm, 'sse41'))
+for imm in range(4):
+    IMMOPS.append(('blendpd', 64, f'({imm}>>k)&1?XB(64,k):XA(64,k)', imm, 'sse41'))
+for imm in (0x00, 0x11, 0x01, 0x10):
+    IMMOPS.append(('pclmulqdq', 64, f'x_clmul(XA(64,{imm}&1),XB(64,({imm}>>4)&1),k)', imm, 'sse41'))
+for op, n, expr, imm, ext in IMMOPS:
+    sse('sseshift' if op in ('pslldq', 'psrldq') else GROUP_OF[ext] if ext != 'sse2' else 'sseshuf', f'{op}_{imm:x}',
+        f'{op} xmm1, {"xmm2, " if op not in ("pslldq", "psrldq") else ""}{imm}', vlanes(n, expr))
 # shifts: by an immediate (counts at and past the lane's width among them) and by XMM2's low quadword
 for n in (16, 32, 64):
     w = W8[n]
     for c in (0, 1, n // 2 - 1, n - 1, n, 200):
-        ilanes('sseshift', f'psll{w}_{c}', f'psll{w} xmm1, {c}', n, f'{c}>{n - 1}?0:XA({n},k)<<{c}')
-        ilanes('sseshift', f'psrl{w}_{c}', f'psrl{w} xmm1, {c}', n, f'{c}>{n - 1}?0:XA({n},k)>>{c}')
+        sse('sseshift', f'psll{w}_{c}', f'psll{w} xmm1, {c}', vlanes(n, f'{c}>{n - 1}?0:XA({n},k)<<{c}'))
+        sse('sseshift', f'psrl{w}_{c}', f'psrl{w} xmm1, {c}', vlanes(n, f'{c}>{n - 1}?0:XA({n},k)>>{c}'))
         if n < 64:
-            ilanes('sseshift', f'psra{w}_{c}', f'psra{w} xmm1, {c}', n, f'(uint64_t)(x_sx(XA({n},k),{n})>>({c}>{n - 1}?{n - 1}:{c}))')
-    ilanes('sseshift', f'psll{w}_x', f'psll{w} xmm1, xmm2', n, f'XB(64,0)>{n - 1}?0:XA({n},k)<<XB(64,0)')
-    ilanes('sseshift', f'psrl{w}_x', f'psrl{w} xmm1, xmm2', n, f'XB(64,0)>{n - 1}?0:XA({n},k)>>XB(64,0)')
+            sse('sseshift', f'psra{w}_{c}', f'psra{w} xmm1, {c}', vlanes(n, f'(uint64_t)(x_sx(XA({n},k),{n})>>({c}>{n - 1}?{n - 1}:{c}))'))
+    sse('sseshift', f'psll{w}_x', f'psll{w} xmm1, xmm2', vlanes(n, f'XB0(64)>{n - 1}?0:XA({n},k)<<XB0(64)'))
+    sse('sseshift', f'psrl{w}_x', f'psrl{w} xmm1, xmm2', vlanes(n, f'XB0(64)>{n - 1}?0:XA({n},k)>>XB0(64)'))
     if n < 64:
-        ilanes('sseshift', f'psra{w}_x', f'psra{w} xmm1, xmm2', n, f'(uint64_t)(x_sx(XA({n},k),{n})>>(XB(64,0)>{n - 1}?{n - 1}:XB(64,0)))')
-for c in (0, 1, 7, 15, 16, 200):
-    ilanes('sseshift', f'pslldq_{c}', f'pslldq xmm1, {c}', 8, f'k>={min(c, 16)}?XA(8,k-{min(c, 16)}):0')
-    ilanes('sseshift', f'psrldq_{c}', f'psrldq xmm1, {c}', 8, f'k+{min(c, 16)}<16?XA(8,k+{min(c, 16)}):0')
-# packs, unpacks, shuffles
-ilanes('sseshuf', 'packsswb', 'packsswb xmm1, xmm2', 8, 'x_sat_s(x_sx(k<8?XA(16,k):XB(16,k-8),16),8)')
-ilanes('sseshuf', 'packssdw', 'packssdw xmm1, xmm2', 16, 'x_sat_s(x_sx(k<4?XA(32,k):XB(32,k-4),32),16)')
-ilanes('sseshuf', 'packuswb', 'packuswb xmm1, xmm2', 8, 'x_sat_u(x_sx(k<8?XA(16,k):XB(16,k-8),16),8)')
-for n in (8, 16, 32, 64):
-    w = {8: 'bw', 16: 'wd', 32: 'dq', 64: 'qdq'}[n]
-    half = 64 // n
-    ilanes('sseshuf', f'punpckl{w}', f'punpckl{w} xmm1, xmm2', n, f'k%2?XB({n},k/2):XA({n},k/2)')
-    ilanes('sseshuf', f'punpckh{w}', f'punpckh{w} xmm1, xmm2', n, f'k%2?XB({n},{half}+k/2):XA({n},{half}+k/2)')
-for op, n, hi in (('unpcklps', 32, 0), ('unpckhps', 32, 2), ('unpcklpd', 64, 0), ('unpckhpd', 64, 1)):
-    ilanes('sseshuf', op, f'{op} xmm1, xmm2', n, f'k%2?XB({n},{hi}+k/2):XA({n},{hi}+k/2)')
-for imm in (0x1b, 0x00, 0xe4, 0x4e, 0xb1):
-    ilanes('sseshuf', f'pshufd_{imm:x}', f'pshufd xmm1, xmm2, {imm}', 32, f'XB(32,({imm}>>(2*k))&3)')
-    ilanes('sseshuf', f'pshuflw_{imm:x}', f'pshuflw xmm1, xmm2, {imm}', 16, f'k<4?XB(16,({imm}>>(2*k))&3):XB(16,k)')
-    ilanes('sseshuf', f'pshufhw_{imm:x}', f'pshufhw xmm1, xmm2, {imm}', 16, f'k<4?XB(16,k):XB(16,4+(({imm}>>(2*(k-4)))&3))')
-    ilanes('sseshuf', f'shufps_{imm:x}', f'shufps xmm1, xmm2, {imm}', 32, f'k<2?XA(32,({imm}>>(2*k))&3):XB(32,({imm}>>(2*k))&3)')
-for imm in range(4):
-    ilanes('sseshuf', f'shufpd_{imm}', f'shufpd xmm1, xmm2, {imm}', 64, f'k?XB(64,({imm}>>1)&1):XA(64,{imm}&1)')
+        sse('sseshift', f'psra{w}_x', f'psra{w} xmm1, xmm2', vlanes(n, f'(uint64_t)(x_sx(XA({n},k),{n})>>(XB0(64)>{n - 1}?{n - 1}:XB0(64)))'))
+# to and from general registers
 for op, n in (('pmovmskb', 8), ('movmskps', 32), ('movmskpd', 64)):
-    sse('sseshuf', op, f'{op} ebx, xmm2', put('rbx', 32, f'x_movmsk(s,2,{n})'))
+    sse('sseshuf', op, f'{op} ebx, xmm2', put('rbx', 32, f'x_movmsk(s,2,{n},128)'))
 for imm in (0, 3, 7, 13):
-    sse('sseshuf', f'pextrw_{imm}', f'pextrw ebx, xmm2, {imm}', put('rbx', 32, f'XB(16,{imm & 7})'))
+    sse('sseshuf', f'pextrw_{imm}', f'pextrw ebx, xmm2, {imm}', put('rbx', 32, f'x_lane(s,2,16,{imm & 7})'))
     sse('sseshuf', f'pinsrw_{imm}', f'pinsrw xmm1, ebx, {imm}', f'x_lane_set(s,1,16,{imm & 7},{g("rbx", 16)});')
+for op, n, imms in (('pextrb', 8, (0, 5, 15, 17)), ('pextrd', 32, (0, 3, 6)), ('pextrq', 64, (0, 1, 3))):
+    for imm in imms:
+        w = 64 if n == 64 else 32
+        sse('sse41', f'{op}_{imm}', f'{op} {reg("rbx", w)}, xmm2, {imm}', put('rbx', w, f'x_lane(s,2,{n},{imm % (128 // n)})'))
+for op, n, imms in (('pinsrb', 8, (0, 5, 15, 17)), ('pinsrd', 32, (0, 3, 6)), ('pinsrq', 64, (0, 1, 3))):
+    for imm in imms:
+        sse('sse41', f'{op}_{imm}', f'{op} xmm1, {reg("rbx", 64 if n == 64 else 32)}, {imm}', f'x_lane_set(s,1,{n},{imm % (128 // n)},{g("rbx", n)});')
+for imm in (0, 1, 2, 3, 6):
+    sse('sse41', f'extractps_{imm}', f'extractps ebx, xmm2, {imm}', put('rbx', 32, f'x_lane(s,2,32,{imm & 3})'))
+for imm in (0x00, 0x1c, 0x4e, 0xb0, 0xf3, 0x0f):
+    sse('sse41', f'insertps_{imm:x}', f'insertps xmm1, xmm2, {imm}',
+        vlanes(32, f'({imm}>>k)&1?0:k==(({imm}>>4)&3)?XB(32,{imm}>>6):XA(32,k)'))
+# PMOVSX, PMOVZX: the low lanes of SRC widened
+for (frm, to) in ((8, 16), (8, 32), (8, 64), (16, 32), (16, 64), (32, 64)):
+    nm = W8[frm] + W8[to]
+    sse('sse41', f'pmovsx{nm}', f'pmovsx{nm} xmm1, xmm2', vlanes(to, f'(uint64_t)x_sx(XB({frm},k),{frm})'))
+    sse('sse41', f'pmovzx{nm}', f'pmovzx{nm} xmm1, xmm2', vlanes(to, f'XB({frm},k)'))
+sse('sse41', 'ptest', 'ptest xmm1, xmm2', 'x_ptest(s,1,2,16);')
+sse('sse41', 'ptest_same', 'ptest xmm1, xmm1', 'x_ptest(s,1,1,16);')
+sse('sse41', 'phminposuw', 'phminposuw xmm1, xmm2', 'x_phminposuw(s,1,2);')
+for imm in (0xff, 0xf1, 0x31, 0x7f, 0x0f, 0xa5):
+    sse('sse41', f'dpps_{imm:x}', f'dpps xmm1, xmm2, {imm}', f'x_dpps(s,1,1,2,{imm},0);')
+for imm in (0x33, 0x31, 0x13, 0x22):
+    sse('sse41', f'dppd_{imm:x}', f'dppd xmm1, xmm2, {imm}', f'x_dppd(s,1,1,2,{imm});')
+for n in (8, 16, 32, 64):
+    sse('sse42', f'crc32_{n}', f'crc32 {reg("rbx", 64 if n == 64 else 32)}, {reg("rcx", n)}',
+        put('rbx', 64 if n == 64 else 32, f'x_crc32c({g("rbx", 32)},{g("rcx", n)},{n})'))
+# PCMPxSTRx: each element format, aggregation and polarity, the index's two ends and the mask's two shapes. The
+# explicit forms first bring EAX and EDX to -13..18, so the lengths are short, long and negative
+def pcmpstr(name, op, imm, explicit, wide=False):
+    w = 64 if wide else 32
+    pre, spec = [], ''
+    if explicit:
+        for r in ('rax', 'rdx'):
+            pre += [f'and {reg(r, w)}, 31', f'sub {reg(r, w)}, 13']
+            spec += put(r, w, f'{g(r, w)}&31') + put(r, w, f'{g(r, w)}-13')
+    sse('sse42', name, pre + [f'{op} xmm1, xmm2, {imm}'],
+        spec + f'x_pcmpstr(s,{imm},{int(explicit)},{int(wide)},{int(op.endswith(("m", "mq")))});')
+
+
+for imm in (0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x08, 0x0c, 0x0d, 0x18, 0x1a, 0x38, 0x44, 0x4c, 0x7c):
+    pcmpstr(f'pcmpestri_{imm:x}', 'pcmpestri', imm, True)
+    pcmpstr(f'pcmpistri_{imm:x}', 'pcmpistri', imm, False)
+for imm in (0x00, 0x40, 0x41, 0x46, 0x0c, 0x78, 0x3a):
+    pcmpstr(f'pcmpestrm_{imm:x}', 'pcmpestrm', imm, True)
+    pcmpstr(f'pcmpistrm_{imm:x}', 'pcmpistrm', imm, False)
+pcmpstr('pcmpestriq_c', 'pcmpestriq', 0x0c, True, True)
+pcmpstr('pcmpestrmq_40', 'pcmpestrmq', 0x40, True, True)
 
 GROUPS = []
 for f in FORMS:

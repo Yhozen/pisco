@@ -54,18 +54,23 @@ lift() {
 # built for this machine, the lines without `wasm` (a difference of the wasm build alone). `result` allows `nan` too
 # (native.c's kinds: nan, result, stop); a line with `wasm` alone allows any
 known() {
-  sed 's/#.*//' "$H/known.txt" | awk -v w="$1" 'NF > 1 { m = 0; for (i = 2; i <= NF; i++) m += $i == "wasm"; if (m && !w) next
-    if (m == NF - 1) { print $1 " result"; print $1 " nan"; print $1 " stop"; next }
-    for (i = 2; i <= NF; i++) if ($i != "wasm") { print $1 " " $i; if ($i == "result") print $1 " nan" } }'
+  sed 's/#.*//' "$H/known.txt" | awk -v w="$1" 'NF > 1 { m = 0; e = 0; for (i = 2; i <= NF; i++) { m += $i == "wasm"; e += $i == "either" }
+    if (m && !w) next
+    if (m + e == NF - 1) { print $1 " result"; print $1 " nan"; print $1 " stop"; next }
+    for (i = 2; i <= NF; i++) if ($i != "wasm" && $i != "either") { print $1 " " $i; if ($i == "result") print $1 " nan" } }'
 }
 # unlisted <log> <wasm or empty>: the differences of the lifted C there that known.txt does not list
 unlisted() { grep ^LIFTED "$1" | sed 's/^LIFTED \([^ :]*\) \([a-z]*\):.*/\1 \2/' | grep -vxF -f <(known "$2"); }
 # gone <log> <wasm or empty>: the forms known.txt lists for that build that do not differ there (take them off the
-# list); a line with `ub` is the prover's alone and not asked
+# list); a line with `ub` is the prover's alone and not asked, nor one with `either`
 gone() {
-  sed 's/#.*//' "$H/known.txt" | awk -v w="$2" 'NF > 1 { m = 0; u = 0; for (i = 2; i <= NF; i++) { m += $i == "wasm"; u += $i == "ub" }
+  sed 's/#.*//' "$H/known.txt" | awk -v w="$2" 'NF > 1 { m = 0; u = 0; for (i = 2; i <= NF; i++) { m += $i == "wasm"; u += $i == "ub" || $i == "either" }
     if ((m && !w) || u) next; print $1 }' | grep -vxF -f <(grep ^LIFTED "$1" | sed 's/^LIFTED \([^ :]*\) .*/\1/')
 }
+
+# shown <log> <forms and kinds>: the log's report of those forms, first ones first (the last line, the list, is what a
+# failed step shows)
+shown() { echo "$2" | awk '{ print "^LIFTED " $1 " " }' | head -4 | while IFS= read -r f; do grep -m1 -A2 "$f" "$1"; done; }
 
 test_() {
   local o=$1 rc bad n=${PROOFS_VECTORS:-2000} w=${WASI_SDK:-$HOME/tools/wasi-sdk-34.0-x86_64-linux} s
@@ -77,7 +82,7 @@ test_() {
   [ $rc = 0 ] || { grep ^SPEC "$o/native.log" | head -5; return 1; }
   # the lifted C may differ from the CPU only in a form known.txt lists
   bad=$(unlisted "$o/native.log" "")
-  [ -z "$bad" ] || { echo "x86: the lifted C differs from the CPU where known.txt does not say so: $(echo $bad)"; grep -A4 ^LIFTED "$o/native.log" | head -20; return 1; }
+  [ -z "$bad" ] || { shown "$o/native.log" "$bad"; echo "x86: the lifted C differs from the CPU where known.txt does not say so: $(echo $bad)"; return 1; }
   # (with fewer states than the default, a rare difference may not be met: the list is not asked then)
   [ "$n" -lt 2000 ] || bad=$(gone "$o/native.log" "")
   [ -z "$bad" ] || { echo "x86: known.txt lists forms the lifted C agrees with the CPU in: $(echo $bad)"; return 1; }
@@ -91,7 +96,7 @@ test_() {
     [ "$s" = "0 0 0" ] || { echo "x86: the run as wasm stopped (native runs, node, native random: $s)"; return 1; }
     echo "x86: as wasm, $(tail -1 "$o/wasm.log" | sed 's/^native: //')"
     bad=$(unlisted "$o/wasm.log" wasm)
-    [ -z "$bad" ] || { echo "x86: the lifted C as wasm differs from the CPU where known.txt does not say so: $(echo $bad)"; grep -A4 ^LIFTED "$o/wasm.log" | head -20; return 1; }
+    [ -z "$bad" ] || { shown "$o/wasm.log" "$bad"; echo "x86: the lifted C as wasm differs from the CPU where known.txt does not say so: $(echo $bad)"; return 1; }
     [ "$n" -lt 2000 ] || bad=$(gone "$o/wasm.log" wasm)
     [ -z "$bad" ] || { echo "x86: known.txt lists forms the lifted C as wasm agrees with the CPU in: $(echo $bad)"; return 1; }
   else

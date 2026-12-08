@@ -4,7 +4,9 @@
 # gone, and then its line goes too. docs/research/formal-verification.md says what each one is. native.sh test
 # fails when the lifted C differs from the CPU in a form not listed, or agrees with it in one listed (but for `ub`);
 # its kinds are native.c's: result, stop, nan (only the bits of NaNs differ; `result` allows it too). A form whose
-# wasm build alone differs (native.sh's run as wasm; prove.py ignores the kind) is listed with `wasm` as well.
+# wasm build alone differs (native.sh's run as wasm; prove.py ignores the kind) is listed with `wasm` as well. A
+# form that differs or not as the compiler chooses (one clang against another) is listed with `either`: allowed, and
+# not asked to differ.
 
 # (the integer forms: none since 2026-12-08, the 29 the research page lists were fixed in rt/cpu.h and crates/lifter)
 
@@ -64,3 +66,9 @@ ucomiss_daz result
 cmpps_1_daz result
 cvtss2sd_daz result
 sqrtss_daz result
+# SSE3: two NaN sources in a lane of haddps, haddpd (a0 + a1) or addsubpd (a1 + b1), and the second's NaN comes out
+# as with addps above. Whether clang swaps the operands depends on its version and target: here the wasm build of
+# haddpd and addsubpd, on CI (another clang) the native build of haddps and haddpd.
+haddps nan either
+haddpd nan either
+addsubpd nan wasm

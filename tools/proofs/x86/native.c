@@ -123,6 +123,7 @@ static Run state(const struct Form *f, unsigned k) {
   if (rnd() % 8 == 0) { memcpy(io.x[2], io.x[1], 16); memcpy(io.yh[2], io.yh[1], 16); }
   if (rnd() % 8 == 0) { memcpy(io.x[3], io.x[2], 16); memcpy(io.yh[3], io.yh[2], 16); }
   if (rnd() % 8 == 0) for (int b = 0; b < 16; b += 4) if (rnd() % 2) memcpy(io.x[2] + b, io.x[1] + b, 4);
+  for (int i = 1; i <= 2; i++) if (rnd() % 4 == 0) memset(io.x[i] + 2 * (rnd() % 8), 0, 2);   // a string's end
   return io;
 }
 
