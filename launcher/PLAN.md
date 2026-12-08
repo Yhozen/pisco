@@ -1,0 +1,27 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+# PISCO Play: the proof of concept
+
+Decided with the owner (2026-12-08): the window is Electron, its own Chromium (WebGPU, sound without a click, the
+keys the game's); the launcher is built first, and what the store's library (S5) also needs is written once
+(`cloud/packages/local`).
+
+Status (2026-12-08): L0 to L5 done in this sandbox; what was measured is in
+[docs/research/launcher.md](../docs/research/launcher.md). The `.dmg`, a Mac and a real controller are the owner's.
+
+| # | What | Passes when |
+|---|---|---|
+| L0 | this folder: what it is, its contracts and rules; the store's question answered | the docs say it |
+| L1 | `pisco serve` serves the pages at `/launcher/`; `pisco launcher`; `pisco kit --launcher` | `tests/run.sh store` (5b): `/launcher/` and a path below it, isolated |
+| L2 | `cloud/packages/local`: the local API's client, a build's steps from its events, the progress view | Stories on a real install's events; `pnpm check`, `pnpm test` |
+| L3 | `cloud/apps/launcher`: Library, a game, getting it, playing; the one-click chain; a controller | Scenes and Stories; in headless Chrome against `pisco serve`, Doom from one click and an install with its steps |
+| L4 | `launcher/shell`: the Electron window, `pisco://`, the keys | under Xvfb: isolated, WebGPU, Doom draws, a `pisco://` address lands |
+| L5 | an AppImage and a `.dmg`, a workflow that makes them by hand; the store's "Play on this computer" | the AppImage runs here; the `.dmg` and a controller on the owner's Mac |
+
+## Not in the proof of concept
+
+- A controller for games that take only keys and a mouse (a listing key, mapped by the shell); a keyboard on screen.
+- Saves as files for every host: a save made in Chrome (`pisco open`) is not in PISCO Play's window, which keeps its
+  own storage.
+- Games added to Steam (Steam Deck's gaming mode), signing and notarising, updates, Windows.
+- The native host (`docs/hosts.md`, option 4): measured first, then chosen per game under this window.
+- A design of its own (mocks under `docs/design/launcher/`): it uses the store's tokens.

@@ -3,11 +3,16 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./*.css": "./src/*.css",
+    "./*": "./src/*.ts"
+  },
   "scripts": {
     "dev": "vp dev",
     "build": "vp build"
   },
   "dependencies": {
+    "@pisco-cloud/local": "workspace:*",
     "effect": "catalog:"
   }
 }

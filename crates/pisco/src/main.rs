@@ -13,13 +13,14 @@
 //   pisco open <image | name> [--port <n>] [--browser <name> | --no-browser] [-- app arguments]: the app in a browser's page (WebGPU, sound,
 //     keyboard and mouse): serves the player and the app on this machine itself (no Node) and opens the page. `pisco run` is Node: no screen
 //   pisco steam [--json]: Steam's libraries on this computer, and the apps whose input Steam ships that Steam has here
+//   pisco launcher [--port <n>] [--browser <name> | --no-browser]: the launcher's page (launcher/README.md), in Chrome's app mode
 //   pisco serve: PISCO on this computer for a page, http://127.0.0.1:7472/ with its API (/v1/: docs/spec/local.md)
 //   --json (build, install): the steps as events a page can follow, one JSON object a line (crates/pisco/src/events.rs)
 //   pisco census <image | title.exe> [--recipe <recipe dir> | --from base/windows-x86:1 --libraries a,b] [--dll-dir <system32>] [--all]
 //   pisco inspect <image> [--files]
 //   pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]: the runtime files an app of that base links
 //   pisco toolchain [fetch <tool>...]: the tools a build runs (packaging/toolchain.lock), where they are, fetched now
-//   pisco kit <folder> [--bin <folder>] [--host <file>]: a kit (packaging/kit.toml) made from this checkout; pisco --version
+//   pisco kit <folder> [--bin <folder>] [--host <file>] [--launcher <folder>]: a kit (packaging/kit.toml) made from this checkout; pisco --version
 // Its files (bases/, rt/, web/, tools) are a checkout's, found from this program's own place (target/release/pisco) or
 // SW_ROOT, or a kit's ($PISCO_HOME/kit/<version>: crates/pisco/src/kit.rs).
 mod build;
@@ -44,7 +45,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn usage() -> ! {
-    eprintln!("usage:\n  pisco --version\n  pisco build <recipe dir> [--input <id>=<path>]... [--yes] [--json] [--files-only] [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir> [--rev <commit>] [--input <id>=<path>]... [--pull] [--yes] [--json]\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]\n  pisco open <image | name> [--port <n>] [--browser <name> | --no-browser] [-- app arguments]\n  pisco serve\n  pisco steam [--json]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]\n  pisco toolchain [fetch <tool>...]\n  pisco kit <folder> [--bin <folder>] [--host <file>]");
+    eprintln!("usage:\n  pisco --version\n  pisco build <recipe dir> [--input <id>=<path>]... [--yes] [--json] [--files-only] [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir> [--rev <commit>] [--input <id>=<path>]... [--pull] [--yes] [--json]\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]\n  pisco open <image | name> [--port <n>] [--browser <name> | --no-browser] [-- app arguments]\n  pisco serve\n  pisco launcher [--port <n>] [--browser <name> | --no-browser]\n  pisco steam [--json]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]\n  pisco toolchain [fetch <tool>...]\n  pisco kit <folder> [--bin <folder>] [--host <file>] [--launcher <folder>]");
     std::process::exit(2);
 }
 struct Args { pos: Vec<String>, opts: Vec<(String, Option<String>)>, rest: Vec<String> }
@@ -80,7 +81,7 @@ fn main() {
     let r = match cmd.as_str() {
         "--version" | "-V" | "version" => { version(&root); Ok(()) }
         "toolchain" => toolchain::cmd(&root, &args[1..]),
-        "kit" => { let a = parse(&args[1..], &["bin", "host"]); let Some(out) = a.pos.first() else { usage() }; kit::make(&root, Path::new(out), a.get("bin").as_deref(), a.get("host").as_deref()) }
+        "kit" => { let a = parse(&args[1..], &["bin", "host", "launcher"]); let Some(out) = a.pos.first() else { usage() }; kit::make(&root, Path::new(out), a.get("bin").as_deref(), a.get("host").as_deref(), a.get("launcher").as_deref()) }
         "build" => { let a = parse(&args[1..], &["source", "out", "cache", "compare", "with", "input"]); let Some(p) = a.pos.first() else { usage() };
             build::build(&root, &build::Opts { recipe: p.into(), lock: a.flag("lock"), files_only: a.flag("files-only"), keep_inputs: false, yes: a.flag("yes"), source: a.get("source"), out: a.get("out"), cache: a.get("cache"), compare: a.get("compare"),
                 with: a.opts.iter().filter(|(n, _)| n == "with" || n == "input").filter_map(|(_, v)| v.as_ref()?.split_once('=').map(|(k, p)| (k.to_string(), PathBuf::from(p)))).collect() }) }
@@ -103,6 +104,7 @@ fn main() {
         "remove" => { let a = parse(&args[1..], &[]); let Some(n) = a.pos.first() else { usage() }; store::remove(n).map(|_| println!("{n}: removed")) }
         "run" => run(&root, &parse(&args[1..], &["session", "saves"])),
         "open" => open(&root, &parse(&args[1..], &["port", "browser"])),
+        "launcher" => launcher(&root, &parse(&args[1..], &["port", "browser"])),
         "serve" => serve::serve(&root, parse(&args[1..], &[]).flag("list")),
         "steam" => steam_cmd(&root, &parse(&args[1..], &[])),
         "recipe" => recipe_cmd(&parse(&args[1..], &[])),
@@ -208,19 +210,48 @@ fn open(root: &Path, a: &Args) -> R<()> {
     if server.is_some() { println!("{name}: served from this machine until Ctrl-C. The page needs a browser with WebGPU (it is tested in Chrome): click the page to give it the keyboard and the mouse"); }
     else { println!("{name}: served by the pisco serve already running on 127.0.0.1:{port}"); }
     let name = name.as_str();
-    if !a.flag("no-browser") {
-        // --browser <program or macOS app>, or `default` (the system's); otherwise Chrome when it is there, as the page
-        // is tested in it and the system's default may have no WebGPU (Safari before macOS 26)
-        let quiet = |c: &mut Command| c.arg(&url).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
-        let system = || quiet(&mut Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }));
-        let with = |b: &str| if cfg!(target_os = "macos") { quiet(Command::new("open").args(["-a", b])) } else { Command::new(b).arg(&url).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_ok() };
-        let opened = match a.get("browser").map(|b| b.to_string_lossy().into_owned()) {
-            Some(b) if b == "default" => system(),
-            Some(b) => with(&b) || { println!("{name}: {b} could not be started"); false },
-            None => (if cfg!(target_os = "macos") { vec!["Google Chrome"] } else { vec!["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"] }).into_iter().any(with) || system(),
-        };
-        if !opened { println!("{name}: no browser was opened: open the address above in one with WebGPU"); }
+    if !a.flag("no-browser") && !browse(a, &url, false) { println!("{name}: no browser was opened: open the address above in one with WebGPU"); }
+    if server.is_some() { loop { std::thread::park(); } }
+    Ok(())
+}
+
+/// Opens `url` in a browser: --browser <program or macOS app>, or `default` (the system's); otherwise Chrome when it is
+/// there, as the page is tested in it and the system's default may have no WebGPU (Safari before macOS 26). `app`: in
+/// Chrome's app mode (a window of its own, no address bar), for the launcher
+fn browse(a: &Args, url: &str, app: bool) -> bool {
+    let quiet = |c: &mut Command| c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
+    let system = || quiet(Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(url));
+    let chrome_args: Vec<String> = if app { vec![format!("--app={url}")] } else { vec![url.to_string()] };
+    let with = |b: &str| if cfg!(target_os = "macos") { quiet(Command::new("open").args(if app { vec!["-na", b, "--args"] } else { vec!["-a", b] }).args(&chrome_args)) }
+        else { Command::new(b).args(&chrome_args).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_ok() };
+    match a.get("browser").map(|b| b.to_string_lossy().into_owned()) {
+        Some(b) if b == "default" => system(),
+        Some(b) => with(&b) || { println!("{b} could not be started"); false },
+        None => (if cfg!(target_os = "macos") { vec!["Google Chrome"] } else { vec!["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"] }).into_iter().any(with) || system(),
     }
+}
+
+/// `pisco launcher [--port <n>] [--browser <name> | --no-browser]`: the launcher (launcher/README.md), a page of PISCO
+/// on this computer at /launcher/: a pisco serve of this version already running serves it, else this one does
+/// until Ctrl-C. Opened in Chrome's app mode when Chrome is there. The launcher's own app (launcher/shell) does the
+/// same with a window of its own
+fn launcher(root: &Path, a: &Args) -> R<()> {
+    kit::require(root)?;
+    let port: u16 = match a.get("port") {
+        Some(p) => p.to_string_lossy().parse().map_err(|_| format!("--port {}: a port number", p.display()))?,
+        None => serve::port(),
+    };
+    let server = match serve::running(port) {
+        Some(v) if v == kit::VERSION => None,
+        Some(v) => return Err(format!("127.0.0.1:{port}: pisco {v} is serving there, and this is pisco {}: stop it first", kit::VERSION)),
+        None => {
+            if kit::launcher(root).is_none() { return Err("the launcher's pages are not here: in a checkout, pnpm --filter @pisco-cloud/launcher build in cloud/ (or PISCO_LAUNCHER=<folder>)".into()); }
+            Some(serve::start_on(root, port)?)
+        }
+    };
+    let url = format!("http://127.0.0.1:{port}/launcher/");
+    println!("the launcher: {url}{}", if server.is_some() { " (served from this machine until Ctrl-C)" } else { " (served by the pisco serve already running)" });
+    if !a.flag("no-browser") && !browse(a, &url, true) { println!("no browser was opened: open the address above in one with WebGPU"); }
     if server.is_some() { loop { std::thread::park(); } }
     Ok(())
 }

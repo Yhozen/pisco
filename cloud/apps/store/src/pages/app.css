@@ -168,3 +168,8 @@
     position: static;
   }
 }
+
+/* The way to the launcher (src/local/PlayOnComputer.ts): nothing, until PISCO answers. */
+.play-here:empty {
+  display: none;
+}

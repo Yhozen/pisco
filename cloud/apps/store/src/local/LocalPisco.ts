@@ -5,7 +5,7 @@ import { Schema } from "effect";
 import { Command, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { CheckIcon } from "../components/icons.ts";
-import { AskLocal, MayReach, ReadMayReach } from "./browser.ts";
+import { AskLocal, MayReach, ReadMayReach } from "@pisco-cloud/local/probe";
 
 const Search = UiSchema.TaggedEnum({
   Silent: {},

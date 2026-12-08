@@ -182,6 +182,7 @@ pisco install @ns/app                # a listed source's (sources.toml), or one 
 pisco open narbacular-drop           # in your browser (WebGPU): its picture, its sound, the keyboard and the mouse
 pisco run hello32                    # in Node, in the terminal: what it prints (no screen: a game runs unseen there)
 pisco list; pisco remove hello32
+pisco launcher                       # PISCO Play's pages, games only, in Chrome's app mode (launcher/README.md)
 ```
 
 **Run or open.** `pisco run <app>` is the Node host. It has no screen and no keyboard: a program that prints

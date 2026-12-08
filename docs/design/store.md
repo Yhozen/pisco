@@ -178,7 +178,9 @@ a Mac app that starts PISCO (question 6). The full list of asks and its numbers:
 4. Should the test programs be in the store at all? They are folded away at the end of the catalogue.
 5. For a "Your copy" app that is free elsewhere (DESI:Re on itch.io, Daggerfall on Steam): link to where to get
    it, as the mocks do?
-6. Rung 2: a Mac app, or `pisco open` in the browser? The mocks work for both.
+6. Rung 2: a Mac app, or `pisco open` in the browser? The mocks work for both. **Answered (2026-12-08): for games, an
+   app of its own, PISCO Play ([launcher/README.md](../../launcher/README.md)), an Electron window on the same local
+   API; the store's general library (S5) stays a page served by `pisco`, and shares its parts.**
 7. "Ask for it" opens a GitHub issue with a file's name, size and fingerprint, if the person clicks. Acceptable?
 8. Analytics: none, and say so in one line, as Heroic does?
 9. Windows for rung 2: when, and through what (WSL or a native kit)?

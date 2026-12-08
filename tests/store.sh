@@ -17,7 +17,8 @@
 #      url gives other bytes is refused and nothing of it kept. Without a terminal and without --yes nothing is
 #      fetched; a list of urls whose first is dead falls to the second; a server that says another size than the
 #      recipe's is refused before the body (no GET); a dead link says so and prints the input's where
-#  5b. PISCO on this computer (pisco serve, docs/spec/local.md): its version answered, and the store's origin's Private
+#  5b. PISCO on this computer (pisco serve, docs/spec/local.md): its version answered, the launcher's pages at /launcher/
+#      (a file, an address with no file, nothing outside its folder), and the store's origin's Private
 #      Network Access preflight; refused without the token, from another origin, and for another host name. hello32
 #      installed through the API, its events read to the end (JSON, the steps by name, done); the space it takes.
 #      Another app, whose input comes slowly, cancelled midway: nothing of it is left, and installing it again works.
@@ -178,11 +179,18 @@ $P remove fetched > /dev/null
 mkdir -p $repo/recipes/slow; third slow | sed "s|^file = .*|&\nurl = \"$W/slow/hello.exe\"|" > $repo/recipes/slow/recipe.toml
 git -C $repo add -A && git -C $repo -c user.name=t -c user.email=t@t commit -qm slow
 S=http://127.0.0.1:$PISCO_PORT
-$P serve > $T/serve.log 2>&1 & srv=$!
+mkdir -p $T/launcher/assets && echo '<!doctype html><title>launcher</title>' > $T/launcher/index.html && echo 'export {}' > $T/launcher/assets/a.js
+PISCO_LAUNCHER=$T/launcher $P serve > $T/serve.log 2>&1 & srv=$!
 for _ in $(seq 50); do curl -sf $S/v1/version > $T/version.json && break; sleep 0.1; done
 grep -q '"api":1' $T/version.json || bad "pisco serve: GET /v1/version: $(cat $T/version.json $T/serve.log)"
 tok=$(node -pe 'JSON.parse(require("fs").readFileSync(process.argv[1])).token' $PISCO_HOME/serve.json)
 api() { curl -s -H "Authorization: Bearer $tok" "$@"; }
+# the launcher's pages (launcher/README.md): a file, its page for an address with no file, isolated; nothing outside it
+curl -s -D $T/l.h $S/launcher/ | grep -q '<title>launcher' && grep -qi '^cross-origin-embedder-policy: require-corp' $T/l.h || bad "pisco serve: /launcher/: $(cat $T/l.h)"
+curl -s $S/launcher/game/doom | grep -q '<title>launcher' || bad "pisco serve: /launcher/game/doom is not the launcher's page"
+curl -s -D - -o /dev/null $S/launcher/assets/a.js | grep -qi '^content-type: text/javascript' || bad "pisco serve: /launcher/assets/a.js"
+[ "$(curl -s -o /dev/null -w '%{http_code}' $S/launcher/assets/none.js)" = 404 ] || bad "pisco serve: a missing file below /launcher/ is not a 404"
+[ "$(curl -s --path-as-is -o /dev/null -w '%{http_code}' $S/launcher/../../serve.json)" = 404 ] || bad "pisco serve: /launcher/ left its folder"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST $S/v1/install -d '{"app":"hello32"}')" = 401 ] || bad "pisco serve: an install without the token was taken"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: pisco.example' $S/v1/apps)" = 421 ] || bad "pisco serve: answered another host name (DNS rebinding)"
 [ "$(api -o /dev/null -w '%{http_code}' -H 'Origin: https://pisco.example' -X POST $S/v1/install -d '{"app":"hello32"}')" = 403 ] || bad "pisco serve: took an install from another origin"
@@ -273,7 +281,7 @@ $P remove hello-third > /dev/null; $P remove hello32 > /dev/null; $P remove hell
 V=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)   # the version being released: the kit's, its tag's, its images'
 K=$(mktemp -d /tmp/pisco-kit.XXXXXX)   # outside the repository: nothing of the checkout may be found from there
 unset SW_ROOT
-$P kit $K/kit > /dev/null || bad "pisco kit"
+$P kit $K/kit --launcher $T/launcher > /dev/null && [ -f $K/kit/launcher/index.html ] || bad "pisco kit (with --launcher)"
 rel=$K/rel/download/v$V; mkdir -p $rel && tar -czf $rel/pisco-$(uname -s | sed 's/Linux/linux/;s/Darwin/macos/')-$(uname -m | sed 's/aarch64/arm64/;s/amd64/x86_64/').tar.gz -C $K/kit . && (cd $rel && sha256sum *.tar.gz > SHA256SUMS)
 mkdir -p $K/bad/download/v$V && cp $rel/*.tar.gz $K/bad/download/v$V/ && sed 's/^[0-9a-f]*/0000000000000000000000000000000000000000000000000000000000000000/' $rel/SHA256SUMS > $K/bad/download/v$V/SHA256SUMS
 PISCO_HOME=$K/refused PISCO_RELEASES=file://$K/bad sh packaging/install.sh $V > $K/refused.log 2>&1 && bad "install.sh installed an archive whose sha256 is not SHA256SUMS'"
