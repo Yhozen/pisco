@@ -324,6 +324,15 @@ is left to find. The C undefined behaviour, which no test sees while the compile
 And a second defect inside forms already flagged: for `shrd ebx, esi, cl` the solver's counterexample is a count of
 0, which was not the defect read from the code beforehand (OF).
 
+**The same C as wasm (2026-12-08).** Apps do not run the C that host clang compiles: they run wasi-sdk's wasm32
+build of it, at `-O2`, where `rt/cpu.h`'s vector helpers are wasm SIMD. `native.sh test` now also builds `forms.c`
+that way (`wasm.c`, with the real `wasm_simd128.h`) and runs it in Node from the same 3,012,000 states, against the
+same CPU: 0 forms differ, 8,250 runs stop at #DE on both sides. The run as wasm takes 4 s, the whole step 30 s. A
+fault planted in `div64x` under `__wasm__` (the remainder's low bit flipped) left the host build passing and failed
+`div64` as wasm, as it should. What goes in and out of the wasm build is the whole of the Cpu a form can touch,
+XMM, YMM's high halves and MXCSR included (`run.h`), so the SSE and AVX forms, which cannot be built for this
+machine, can be tested there.
+
 **The first run failed five forms, and the fault was the specification's.** `add bx, imm8` and its four siblings:
 `x86spec.h` did not cut a sign-extended immediate to 16 bits before adding. The CPU run shows it at once (the
 specification disagrees with the CPU), which is why the picture above has three corners. A wrong specification and

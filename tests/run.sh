@@ -21,8 +21,11 @@
 #   insn     tools/proofs/x86/native.sh: 1,506 instruction forms (tools/proofs/x86/gen.py) assembled, lifted, and run
 #            on this machine's CPU from 2,000 register states each, against the lifted C with the real rt/cpu.h and
 #            against x86spec.h, written from Intel's manual: both must leave what the CPU leaves (bits the manual
-#            leaves undefined aside) and stop where it faults. No prover (`tests/run.sh proofs` proves the same forms).
-#            Skipped without x86-64, GNU as, ld and objcopy, clang, or the built lifter
+#            leaves undefined aside) and stop where it faults. Then, when wasi-sdk and node are there, the same lifted
+#            C built as an app's is (wasm32, -O2) and run in Node from the same states, against the same CPU (else
+#            one line says it is not run). Both must agree but for the forms in tools/proofs/x86/known.txt (none).
+#            30 s. No prover (`tests/run.sh proofs` proves the same forms). Skipped without x86-64, GNU as, ld and
+#            objcopy, clang, or the built lifter
 #   insn32   tools/proofs/x86/native32.sh: 1,419 forms of 32-bit code (tools/proofs/x86/gen32.py: rcl and rcr,
 #            the #DE cases of div and idiv, the stack, loop and jecxz among them) assembled once, lifted as a Windows
 #            program (PE32) and as a DOS program (LE), and run on this machine's CPU in 32-bit mode from 2,000

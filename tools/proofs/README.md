@@ -33,11 +33,17 @@ tools/proofs/run.sh x86          # one leg (x86 rv64 a64 lean rocq tla smt)
   outside the bits the manual leaves undefined, and the lifted C stops only where the CPU faults.
 - `native.sh`: assembles and lifts the forms (`lift`), and runs them on the CPU against the lifted C and
   `x86spec.h` (`test`). `run.sh x86` and `tests/run.sh insn` both call it.
+- `wasm.c`, `wasm.mjs`: the same lifted C built as an app's is (wasi-sdk, wasm32, `-O2 -ffreestanding`, setjmp as
+  wasm exceptions, `rt/cpu.h` and `rt/avx.h` on the real `wasm_simd128.h`) and run in Node. `native runs` writes the
+  states the CPU run starts from, `wasm.mjs` runs them, and `native random ... <results>` compares the results with
+  the CPU's. A run is `run.h`'s record: the registers, XMM0-15, the high halves of YMM0-15 and MXCSR in and out, so
+  a form on the vector unit (whose helpers are wasm SIMD and are only declared in the build for this machine) needs
+  no other format.
 - `prove.py`: runs CBMC on the units, then on each failed form alone for its counterexample, and runs that on the
   CPU.
 - `known.txt`: the forms that fail today, with the kind of failure: none since the research page's 29 were fixed.
-  The leg fails when a run's list differs, and `native.sh test` when the lifted C differs from the CPU in a form it
-  does not list.
+  The leg fails when a run's list differs, and `native.sh test` when the lifted C (built for this machine or as
+  wasm) differs from the CPU in a form it does not list. The kind `wasm` marks a difference of the wasm build alone.
 
 Adding an instruction is one `form(...)` line in `gen.py` and, if the manual's operation is new, a function in
 `x86spec.h`.

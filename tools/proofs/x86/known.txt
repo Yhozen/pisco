@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The instruction forms `tools/proofs/run.sh x86` does not prove today, each with its kinds of failure (prove.py:
 # result, stop, ub; in that order). The leg fails when a run finds another list: a new failure, or one of these
-# gone, and then its line goes too. docs/research/formal-verification.md says what each one is.
+# gone, and then its line goes too. docs/research/formal-verification.md says what each one is. native.sh test
+# fails when the lifted C differs from the CPU in a form not listed; a form whose wasm build alone differs (native.sh's
+# run as wasm; prove.py ignores the kind) is listed with the kind `wasm`.
 
 # (none since 2026-12-08: the 29 forms the research page lists were fixed in rt/cpu.h and crates/lifter)
