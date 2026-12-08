@@ -5,6 +5,9 @@ Decided with the owner (2026-12-08): the window is Electron, its own Chromium (W
 keys the game's); the launcher is built first, and what the store's library (S5) also needs is written once
 (`cloud/packages/local`).
 
+Status (2026-12-08): L0 to L5 done in this sandbox; what was measured is in
+[docs/research/launcher.md](../docs/research/launcher.md). The `.dmg`, a Mac and a real controller are the owner's.
+
 | # | What | Passes when |
 |---|---|---|
 | L0 | this folder: what it is, its contracts and rules; the store's question answered | the docs say it |
