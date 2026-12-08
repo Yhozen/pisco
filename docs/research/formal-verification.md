@@ -588,6 +588,48 @@ no load before it, as the manual says; the lifter's always succeeds, which is ri
 states are outside the statement); addresses of 4 GiB and over (the lifted code's memory is 32 bits); system
 registers, `svc`, calls and returns; and sequences of instructions.
 
+## 32-bit code and DOS programs (insn32)
+
+The lifter's 32-bit path (`insn32` in `crates/lifter/src/main.rs`) lifts Windows programs (PE32) and DOS programs
+(Watcom's LE behind a DOS extender, `crates/lifter/src/dos.rs`). A DOS program here is 32-bit protected-mode code,
+not real mode: no 16-bit lifter exists, and its 16-bit operations are 32-bit code's with an operand-size prefix.
+#217 changed templates of both (the division's stop, `idiv` without undefined C, the rotates' CF, `shld` and `shrd`,
+the DOS rewrite of the stop into `{dos_divide_error(...);}else{...}`) with no test of either. `tools/proofs/x86`
+now tests them (`gen32.py`, `x86spec32.h`, `native32.c`, `call32.s`, `native32.sh`; `tests/run.sh insn32`, a
+default step), measured 2026-12-08 on an Intel Xeon @ 2.90 GHz, Linux 6.18.56:
+
+- **The forms.** 1,419 of 8, 16 and 32 bits: gen.py's groups, without 64-bit operands, plus `rcl` and `rcr` by CL,
+  by 1 and by counts past the width (lifted in 32-bit code only), `shld` and `shrd` by 0, `bts`, `btr`, `btc`,
+  `xadd`, `cmpxchg`, the one-byte `inc` and `dec`, `lea` that wraps at 4 GiB, divisions after `xor edx, edx`, `cdq`,
+  `cwd` and `cbw`, `push` and `pop`, `pushfd` and `popfd`, `loop`, `loope`, `loopne` and `jecxz`. The flags go in
+  by `cmp ebp, 0x80000000; sahf` and come out by `mov ebp, eax; lahf; seto al` (32-bit code has no R8 to R11).
+- **The programs.** The forms are assembled once (clang for `i686-pc-windows-msvc`), linked by lld-link as a PE32 at
+  0x20000000, and the same bytes are written into an LE (`gen32.py le`, as `tests/dos.sh` makes one) whose object
+  the lifter places at the same address. An entry calls every form, so each is a function of its own in both. The
+  lifter lifts both as it lifts any program; both lifts leave no instruction unlifted.
+- **The oracle.** This machine's CPU, in 32-bit mode. A 64-bit Linux process can run 32-bit code: Linux gives every
+  process a 32-bit code segment (selector 0x23) beside its 64-bit one, and a far return switches between them
+  (`call32.s`). A #DE in 32-bit mode comes back as SIGFPE. No Unicorn is needed.
+- **The runs.** `native32.c` runs each form from 2,000 register states on the CPU, through `x86spec.h` (its
+  operations, unchanged: `x_rotate` had RCL and RCR from the manual already) and through the lifted C of each
+  program with the real `rt/cpu.h`. The DOS program's divide error is run twice: once as a stop, once resuming
+  after the instruction as Daggerfall's handler does, when the registers and flags must be those from before the
+  division. 2,838,000 runs per program, 6,931 of them a #DE; 30 s for the step with the lifting and compiling.
+
+Found: nothing. The specification agrees with the CPU on all 1,419 forms, and the lifted C of both programs agrees
+with the CPU on all of them, including the 12 division forms on the DOS handler's way on: #217's changes hold in
+32-bit code and in a DOS program. 20,000 states per form with two other seeds found nothing either. Planted faults
+show the step can fail: `rcl##N` setting OF to the result's top bit alone fails 11 forms in both programs (`rcl` and
+a condition read after one); the 32-bit
+`div`'s stop put back to `if(!d)` (as before #217) fails `div32` in both; a DOS handler that changes EDX on its way
+back fails the 12 division forms of the DOS program. `known32.txt` is empty.
+
+Not covered for 32-bit code: memory operands other than the stack, string instructions, x87, MMX and SSE; the BCD
+instructions (`aaa`, `daa` and the rest), `salc`, `into` and `bound`, which the lifter does not lift (function
+discovery takes them for data); `tzcnt` and `lzcnt`, lifted as `bsf` and `bsr` on purpose (an old CPU runs them so);
+`jcxz` and `loop` on CX, not lifted; `pushad`, `popad`, `enter`, `leave`; FS-relative addresses. No proof: the forms
+run against the CPU only (CBMC on them would need a harness of 8 registers and the DOS calls; not done).
+
 ## What is trusted, and what is not covered
 
 Trusted in leg 1: `x86spec.h` (tested against one CPU, an Intel Xeon; AMD's undefined bits may differ, and are
@@ -597,8 +639,8 @@ mnemonics say), and that the forms are the instructions real programs contain.
 Not covered:
 
 - Memory operands, `push` and `pop`, string instructions, calls. The forms use registers only.
-- 32-bit code (`insn32`, where `rcl` and `rcr` are lifted; in 64-bit code the lifter reports them "not lifted yet"),
-  DOS, and the 6502.
+- Proofs of 32-bit code and DOS programs: their forms run against the CPU only
+  ([above](#32-bit-code-and-dos-programs-insn32)). The 6502.
 - SSE, AVX and x87. Integer SIMD is within a solver's reach; floating point needs CBMC's float support or a real
   model, and x87's 80-bit arithmetic is its own project.
 - Sequences. Each form is one instruction, or two for the conditions. The lazy flags are proved for the pairs
@@ -616,7 +658,8 @@ In order of value for the effort:
    (`tools/proofs/x86/native.sh`). It needs an assembler and clang, no prover; 4 seconds on the CPU, 18 s with
    the assembling, lifting and compiling. It found every form the proof found.
 3. **Keep leg 1 as a check** (`tests/run.sh proofs`) and grow the list: memory operands (a small array as the
-   guest's memory), `insn32`'s forms from a 32-bit ELF, integer SSE. One line of `gen.py` per form.
+   guest's memory), integer SSE. 32-bit code and DOS programs: done against the CPU (`tests/run.sh insn32`), not
+   proved. One line of `gen.py` per form.
 4. **Replace the hand-written specification** by sail-x86 through Isla's SMT output, or by libLISA's export, and keep
    the run on the CPU. The hand-written file then becomes the second opinion.
 5. **A TLA+ model per shared-memory protocol**, written with the code: the wait lists of `rt/`, the snapshot's cut,

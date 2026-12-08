@@ -3,7 +3,8 @@
 
 The proofs behind [docs/research/formal-verification.md](../../docs/research/formal-verification.md). Nothing here is
 part of a build. The default `tests/run.sh` runs three parts, the forms on the CPU or in Unicorn with no prover
-(`tests/run.sh insn`: `x86/native.sh`; `rv64insn`: `rv64/check.sh`; `a64insn`: `a64/check.sh`); `tests/run.sh proofs`
+(`tests/run.sh insn`: `x86/native.sh`; `insn32`: `x86/native32.sh`; `rv64insn`: `rv64/check.sh`; `a64insn`:
+`a64/check.sh`); `tests/run.sh proofs`
 runs all of it.
 
 ```sh
@@ -46,6 +47,24 @@ tools/proofs/run.sh x86          # one leg (x86 rv64 a64 lean rocq tla smt)
 
 Adding an instruction is one `form(...)` line in `gen.py` and, if the manual's operation is new, a function in
 `x86spec.h`.
+
+### 32-bit code and DOS programs
+
+The same test for the lifter's 32-bit path, against this machine's CPU in 32-bit mode, with no prover
+(`tests/run.sh insn32`):
+
+- `gen32.py`: 1,419 forms of 8, 16 and 32 bits (gen.py's helpers; `rcl`, `rcr`, the stack, `loop` and `jecxz`
+  among them). The flags go in by `cmp ebp, 0x80000000; sahf` and come out by `mov ebp, eax; lahf; seto al`. `le`
+  writes the assembled bytes into a DOS extender's program (LE) at the PE32's addresses.
+- `x86spec32.h`: what a 32-bit test function runs around its instruction, and BTS, BTR, BTC; the rest is
+  `x86spec.h`'s.
+- `call32.s`: runs a test function's bytes in 32-bit mode from a 64-bit process (a far return to Linux's 32-bit code
+  segment, 0x23, and back to 0x33).
+- `native32.c`: each form from `PROOFS_VECTORS` (2000) states on the CPU, through the specification and through
+  the lifted C; built once on the PE32's C and once (`-DGUEST_DOS`) on the LE's, where a divide error is also run
+  resuming after the instruction. `native32 case <form> <eax..edi>` shows one state.
+- `native32.sh`: `can`, `lift` (clang for `i686-pc-windows-msvc`, lld-link, the lifter on both programs), `test`.
+  `known32.txt`: the forms whose lifted C differs today, by program (none).
 
 ## rv64/
 

@@ -26,6 +26,13 @@
 #            one line says it is not run). Both must agree but for the forms in tools/proofs/x86/known.txt (none).
 #            30 s. No prover (`tests/run.sh proofs` proves the same forms). Skipped without x86-64, GNU as, ld and
 #            objcopy, clang, or the built lifter
+#   insn32   tools/proofs/x86/native32.sh: 1,419 forms of 32-bit code (tools/proofs/x86/gen32.py: rcl and rcr,
+#            the #DE cases of div and idiv, the stack, loop and jecxz among them) assembled once, lifted as a Windows
+#            program (PE32) and as a DOS program (LE), and run on this machine's CPU in 32-bit mode from 2,000
+#            register states each, against both lifted C files with the real rt/cpu.h and against x86spec.h. The DOS
+#            one's divide error is run twice: as a stop, and resuming after the instruction (dos_divide_error). 30 s.
+#            Skipped without x86-64 and a kernel that runs 32-bit code, clang and lld-link, objcopy, or the built
+#            lifter
 #   rv64insn tools/proofs/rv64/check.sh: the RV64 front end's 450 forms (tools/proofs/rv64/gen.py: integer,
 #            compressed, loads, stores, atomics, F and D) assembled by llvm-mc, lifted by `lifter --rv64-one`, and run
 #            in Unicorn (QEMU's RISC-V core) from 2,000 states each, against the lifted C with the real
@@ -699,7 +706,7 @@ WINSDK=${WINSDK:-$HOME/winsdk}
 SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.zip}
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
-for s in ${*:-build layout spec store relay node bench loops insn rv64insn a64insn win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog folded}; do case $s in
+for s in ${*:-build layout spec store relay node bench loops insn insn32 rv64insn a64insn win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog folded}; do case $s in
   build)  step build build ;;
   layout) step layout tests/layout.sh ;;
   spec) step spec tests/spec.sh ;;
@@ -709,6 +716,7 @@ for s in ${*:-build layout spec store relay node bench loops insn rv64insn a64in
   bench)  step bench bench ;;
   loops)  LINES_SHOWN=2 step loops loops ;;
   insn)   if why=$(tools/proofs/x86/native.sh can); then step insn tools/proofs/x86/native.sh test out/insn; else echo "skip  insn: $why"; fi ;;
+  insn32) if why=$(tools/proofs/x86/native32.sh can); then LINES_SHOWN=2 step insn32 tools/proofs/x86/native32.sh test out/insn32; else echo "skip  insn32: $why"; fi ;;
   rv64insn) if why=$(tools/proofs/rv64/check.sh can); then step rv64insn tools/proofs/rv64/check.sh test out/rv64insn; else echo "skip  rv64insn: $why"; fi ;;
   a64insn) if why=$(tools/proofs/a64/check.sh can); then step a64insn tools/proofs/a64/check.sh test out/a64insn; else echo "skip  a64insn: $why"; fi ;;
   win32)  LINES_SHOWN=4 step win32 win32 ;;
