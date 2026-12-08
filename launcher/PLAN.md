@@ -25,4 +25,5 @@ controller is the owner's.
   own storage.
 - Games added to Steam (Steam Deck's gaming mode), signing and notarising, updates, Windows.
 - The native host (`docs/hosts.md`, option 4): measured first, then chosen per game under this window.
-- A design of its own (mocks under `docs/design/launcher/`): it uses the store's tokens.
+- A design of its own: three directions are mocked in [docs/design/launcher/](../docs/design/launcher/README.md); the
+  launcher still uses the store's tokens until one is chosen.
