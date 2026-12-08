@@ -1,8 +1,9 @@
 YoWASP's port of LLVM's Support library, clang's driver and lld to WASI (https://github.com/YoWASP/llvm-project,
 commit 97196c8eeb1d on llvmorg-22.1.0+wasm: "Conditionalize use of POSIX features missing on WASI/WebAssembly"),
-refreshed to apply without fuzz to LLVM 895aa2c896ad (wasi-sdk 34's), its libc++ part left out. tools/build-clang-wasm.sh
-applies it. It changes what the host program calls (signals, processes, file locks, setjmp), not what clang or lld
-make. Licence: Apache-2.0 WITH LLVM-exception, as LLVM's (REUSE.toml).
+refreshed to apply without fuzz to LLVM 895aa2c896ad (wasi-sdk 34's): its libc++ part left out, AddSignalHandler's
+stub given the third argument LLVM has since. tools/build-clang-wasm.sh applies it. It changes what the host program
+calls (signals, processes, file locks, setjmp), not what clang or lld make. Licence: Apache-2.0 WITH LLVM-exception,
+as LLVM's (REUSE.toml).
 
 diff --git a/clang/include/clang/Support/Compiler.h b/clang/include/clang/Support/Compiler.h
 index d7f7a0b09..66d6c5b30 100644
@@ -318,10 +319,10 @@ index 1f234ab58..a3a3c0dde 100644
    getrlimit(RLIMIT_STACK, &RL);
    return RL.rlim_cur;
 diff --git a/llvm/lib/Support/Signals.cpp b/llvm/lib/Support/Signals.cpp
-index 8b839c78e..13d8ce853 100644
+index 8b839c78e..17bfa3dbf 100644
 --- a/llvm/lib/Support/Signals.cpp
 +++ b/llvm/lib/Support/Signals.cpp
-@@ -357,9 +357,19 @@ static bool printMarkupStackTrace(StringRef Argv0, void **StackTrace, int Depth,
+@@ -357,9 +357,20 @@ static bool printMarkupStackTrace(StringRef Argv0, void **StackTrace, int Depth,
  }
  
  // Include the platform-specific parts of this class.
@@ -329,7 +330,8 @@ index 8b839c78e..13d8ce853 100644
 +#if defined(__wasi__)
 +// WASI does not have signals.
 +void llvm::sys::AddSignalHandler(sys::SignalHandlerCallback FnPtr,
-+                                 void *Cookie) {}
++                                 void *Cookie,
++                                 bool NeedsPOSIXUtilitySignalHandling) {}
 +void llvm::sys::RunInterruptHandlers() {}
 +void sys::CleanupOnSignal(uintptr_t Context) {}
 +bool llvm::sys::RemoveFileOnSignal(StringRef Filename, std::string *ErrMsg) {
