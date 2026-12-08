@@ -16,6 +16,15 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>The AArch64 and RV64 bases, fixed after review <span class="d">2026-12-08</span><span class="tag">PR #233</span></h3>
+<p>What a review of the multi-ISA demo (#216) and its proofs found, fixed.</p>
+<ul>
+<li><b>AArch64 front end</b> (<code>crates/lifter/src/a64.rs</code>, and <code>tools/multiisa/a2c/a2c.py</code> alike: the same C on every form tried): a SIMD&amp;FP scalar (<code>s0</code>, <code>d0</code>) is no longer read or written as <code>X0</code>; <code>mov s0, v1.s[1]</code>, <code>add</code>/<code>sub</code>/<code>neg</code> on <code>d</code> registers, vector <code>rev64</code>/<code>rev32</code> of 16- and 32-bit elements, <code>fmov v.4s, #imm</code> into every lane, the fixed-point conversions (<code>fcvtzs w0, s0, #16</code>, <code>scvtf s0, w0, #16</code>) and <code>st1</code> of one lane with post-index are lifted right; BTI and the pointer-authentication hints are no-ops instead of traps.</li>
+<li><b>Linux on the generic system call table</b> (<code>rt/linux-generic</code>): <code>renameat2</code> (riscv64's only rename), O_DIRECTORY at aarch64's value, the realtime clocks and an absolute <code>clock_nanosleep</code>, <code>getcwd</code>'s length, the old action and mask of <code>rt_sigaction</code> and <code>rt_sigprocmask</code>, no <code>fd_pread</code> import. rv2c's runtime answers Linux's errno values.</li>
+<li><b>The bases</b> <code>base/linux-a64</code> (architecture <code>arm64</code>, OCI's name) and <code>base/linux-rv64</code> are in the specification.</li>
+<li><b>Builds</b>: the release and launcher workflows build Capstone (the lifter's AArch64 decoder) for musl with musl's gcc; <code>tools/build-app.sh</code> gives an ELF's own size room in the initial memory; <code>tests/run.sh rv64insn</code> fails when the lifted C traps or crashes before the last form, instead of passing on half a log.</li>
+</ul>
+
 <h3>AArch64 instructions checked in Unicorn, and proved <span class="d">2026-12-08</span><span class="tag">PR #225</span></h3>
 <p>The single-instruction proofs of the x86 lifter now cover the AArch64 front end too
 (<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/formal-verification.md">docs/research/formal-verification.md</a>).
