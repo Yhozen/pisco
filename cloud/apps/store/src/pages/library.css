@@ -1,0 +1,92 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* The library (/library): the mock's own styles, unchanged (docs/design/store/library.html). */
+.lib-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  gap: var(--s-4);
+  flex-wrap: wrap;
+  padding: var(--s-6) 0 var(--s-5);
+}
+.lib-drop {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-3) var(--s-4);
+  border: 1.5px dashed var(--rule-strong);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  color: var(--muted);
+  margin-bottom: var(--s-5);
+  transition:
+    border-color var(--t-fast) ease,
+    background-color var(--t-fast) ease;
+}
+.lib-drop[data-drag-over] {
+  border-color: var(--power);
+  background: color-mix(in oklab, var(--power) 5%, transparent);
+  color: var(--ink);
+}
+.lib-drop svg {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+.lib-group {
+  margin: var(--s-6) 0 var(--s-3);
+  display: flex;
+  gap: var(--s-3);
+  align-items: baseline;
+}
+.lib-group:first-of-type {
+  margin-top: 0;
+}
+.storage {
+  display: grid;
+  gap: var(--s-2);
+  font-size: var(--text-sm);
+  padding: var(--s-4);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+}
+.storage__bar {
+  display: flex;
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.storage__bar i {
+  display: block;
+}
+.storage dl {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 0.3rem 0.6rem;
+  align-items: center;
+  font-size: var(--text-xs);
+}
+.storage dt {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 2px;
+}
+.storage dd {
+  margin: 0;
+}
+.storage dd.num {
+  text-align: right;
+  color: var(--muted);
+}
+
+/* "choose one": a button that reads as a link in the sentence */
+.lib-drop .link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}

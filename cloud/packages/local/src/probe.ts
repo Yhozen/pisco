@@ -52,3 +52,19 @@ export const AskLocal = Command.make("AskLocal", {}, () =>
     Effect.orElseSucceed(() => null),
   ),
 );
+
+// Whether PISCO serves this very page (the store on a person's computer, docs/spec/local.md): its version, or null on
+// the web, where the same address is the site's and is not PISCO's API.
+export const ReadServedHere = Mount.make("ReadServedHere", {}, (_: HTMLElement) =>
+  Effect.tryPromise(async (signal) => {
+    const response = await fetch("/v1/version", { cache: "no-store", signal });
+
+    // SAFETY: widening only; the answer is decoded by decodeVersion below.
+    return response.ok ? ((await response.json()) as unknown) : null;
+  }).pipe(
+    Effect.flatMap((answer) =>
+      answer === null ? Effect.succeed(null) : decodeVersion(answer).pipe(Effect.map(({ pisco }) => pisco)),
+    ),
+    Effect.orElseSucceed((): string | null => null),
+  ),
+);

@@ -21,6 +21,9 @@ export const prerender = Effect.gen(function* () {
     ...apps.map(({ name }) => StoreRoute.App.href({ params: { name } })),
     StoreRoute.Check.href(),
     StoreRoute.Get.href(),
+    // On a person's computer, PISCO serves these with what it has; on the web they say where the library is.
+    StoreRoute.Library.href(),
+    StoreRoute.Build.href(),
     // 404.html, for every address with no file. An app added to the catalogue after this build is at one of them: the
     // browser reads the address and the site's catalogue, and shows its page.
     "/404",

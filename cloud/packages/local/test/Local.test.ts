@@ -28,6 +28,7 @@ const pisco = (seen: Ref.Ref<ReadonlyArray<Seen>>, options: { readonly steam: bo
     HttpClient.make((request, url) =>
       Effect.gen(function* () {
         const body = Predicate.isTagged(request.body, "Uint8Array") ? new TextDecoder().decode(request.body.body) : "";
+        const authorized = request.headers["authorization"] === "Bearer t0ken";
         yield* Ref.update(seen, (all) => [
           ...all,
           { method: request.method, path: url.pathname, authorization: request.headers["authorization"], body },
@@ -36,19 +37,34 @@ const pisco = (seen: Ref.Ref<ReadonlyArray<Seen>>, options: { readonly steam: bo
         const route = `${request.method} ${url.pathname}`;
 
         const answer =
-          route === "GET /v1/token"
-            ? json(200, { token: "t0ken" })
-            : route === "GET /v1/apps"
-              ? json(200, { apps: [{ name: "doom", version: "1", play: "/play/0.3.0/?app=doom", future: 1 }] })
-              : route === "GET /v1/steam" && options.steam
-                ? json(200, { libraries: [], apps: [{ app: "daggerfall", input: "game", found: { path: "/s" } }] })
-                : route === "POST /v1/install" && request.headers["authorization"] === "Bearer t0ken"
-                  ? new Response(
-                      `${JSON.stringify({ event: "job", id: "j1", app: "hello32", state: "queued" })}\n${recording}`,
-                    )
-                  : route === "POST /v1/install"
-                    ? json(401, { error: "this changes something: it needs the token" })
-                    : json(404, { error: `${route}: not a path of the API` });
+          route === "GET /v1/space"
+            ? json(200, { apps: 50, compiler: 600, cache: 80, inputs: 27, saves: 0, home: "/h" })
+            : route === "GET /v1/jobs"
+              ? json(200, { jobs: [{ id: "j1", app: "hello32", state: "running", events: 12, seconds: 3.5 }] })
+              : route === "GET /v1/jobs/j1/events"
+                ? new Response(recording)
+                : route === "PUT /v1/inputs" && authorized
+                  ? json(200, { sha256: "ab", size: 5, kept: true, apps: [{ app: "tag", input: "setup" }] })
+                  : route === "POST /v1/install" && url.search === "?stream=0" && authorized
+                    ? json(202, { id: "j2", app: "tag", state: "queued", events: 1, seconds: null })
+                    : route === "GET /v1/token"
+                      ? json(200, { token: "t0ken" })
+                      : route === "GET /v1/apps"
+                        ? json(200, {
+                            apps: [{ name: "doom", version: "1", play: "/play/0.3.0/?app=doom", future: 1 }],
+                          })
+                        : route === "GET /v1/steam" && options.steam
+                          ? json(200, {
+                              libraries: [],
+                              apps: [{ app: "daggerfall", input: "game", found: { path: "/s" } }],
+                            })
+                          : route === "POST /v1/install" && request.headers["authorization"] === "Bearer t0ken"
+                            ? new Response(
+                                `${JSON.stringify({ event: "job", id: "j1", app: "hello32", state: "queued" })}\n${recording}`,
+                              )
+                            : route === "POST /v1/install"
+                              ? json(401, { error: "this changes something: it needs the token" })
+                              : json(404, { error: `${route}: not a path of the API` });
 
         return HttpClientResponse.fromWeb(request, answer);
       }),
@@ -71,6 +87,31 @@ const run = <A, E>(
   });
 
 describe("Local", () => {
+  it.effect(
+    "the library's calls: space and jobs read; a dropped file kept and an install started, with the token",
+    () =>
+      run(true, (local, seen) =>
+        Effect.gen(function* () {
+          const space = yield* local.space;
+          const jobs = yield* local.jobs;
+          const kept = yield* local.keep(new TextEncoder().encode("hello"));
+          const job = yield* local.start({ app: "tag", fetch: false });
+          const followed = yield* Stream.runCollect(local.follow("j1"));
+
+          assert.deepStrictEqual([space.compiler, space.home], [600, "/h"]);
+          assert.deepStrictEqual(jobs, [{ id: "j1", app: "hello32", state: "running", seconds: 3.5 }]);
+          assert.deepStrictEqual(kept.apps, [{ app: "tag", input: "setup" }]);
+          assert.deepStrictEqual([job.id, job.state], ["j2", "queued"]);
+          // The same events a stream from POST /v1/install gives: a page opened again follows the same build.
+          assert.strictEqual(followed.length, 69);
+
+          const sent = yield* Ref.get(seen);
+          const put = sent.find(({ method }) => method === "PUT");
+          assert.deepStrictEqual([put?.path, put?.authorization, put?.body], ["/v1/inputs", "Bearer t0ken", "hello"]);
+        }),
+      ),
+  );
+
   it.effect("an install: the token asked once, sent as a bearer, the body as the spec has it, the events decoded", () =>
     run(true, (local, seen) =>
       Effect.gen(function* () {

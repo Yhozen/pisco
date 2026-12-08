@@ -157,16 +157,16 @@ the output we recorded when it cannot run. All are on one sheet: [store/player.h
 
 ## What the mocks ask of the engineering
 
-Everything the mocks asked of the engineering is built but two things. Where it lives now: the catalogue's fields
+Everything the mocks asked of the engineering is built. Where it lives now: the catalogue's fields
 and each recipe's `listing.toml` in [spec/catalogue.md](../spec/catalogue.md) (C3). The player's messages, its embed
 mode, the Esc rule and sound in [player.md](../player.md) (W1). Serving with ranges and compression in
 [spec/image.md](../spec/image.md#an-image-over-http) and `tools/serve.mjs` (W0). The local server on one port, its
 events, installers read inside `pisco`, and how a page on the web finds it (Private Network Access) in
 [spec/local.md](../spec/local.md) (U0, U1); `pisco open` needs no Node (W2). The site, with its isolation headers, on Cloudflare in
 [cloud/](../../cloud/README.md) (C0, C2). Building in the tab, measured, in
-[research/builder-in-the-page.md](../research/builder-in-the-page.md) (X0). Not built: the store and the library
-served by `pisco open` from this computer (S5, next, [cloud/apps/store/PLAN.md](../../cloud/apps/store/PLAN.md)), and
-a Mac app that starts PISCO (question 6). The full list of asks and its numbers: [folded](../folded.md#store-engineering-asks).
+[research/builder-in-the-page.md](../research/builder-in-the-page.md) (X0). The store and the library
+served by `pisco serve` from this computer (S5, [cloud/apps/store/PLAN.md](../../cloud/apps/store/PLAN.md)), and a Mac
+app that starts PISCO (question 6: PISCO Play, [launcher/README.md](../../launcher/README.md)). The full list of asks and its numbers: [folded](../folded.md#store-engineering-asks).
 
 ### Questions only the owner can answer
 
