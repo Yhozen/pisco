@@ -439,9 +439,26 @@ fn resume_clone(e: u64, b: &str) -> Option<String> {
     if !b[r0..r1].contains("case 0x") { return None; }
     let head_len = b[r1..].find('\n').map(|k| r1 + k + 1)?;
     if !backend::has_loop(b, head_len) { return None; }
-    let clone = format!("{}static __attribute__((noinline,cold)) void r_{e:x}(Cpu*__restrict c){{{}", &b[..at], &b[at + sig.len()..]);
+    let clone = format!("{}static __attribute__((noinline,cold)) void r_{e:x}(Cpu*__restrict c){{{}", &b[..at], &no_inline_calls(&b[at + sig.len()..]));
     let fast = format!("{}if(__builtin_expect(c->resume!=0,0)){{r_{e:x}(c);return;}}{}", &b[..r0], &b[r1..]);
     Some(format!("{clone}{fast}"))
+}
+/// The copy's calls (`;f_<addr>(c);`) as [[clang::noinline]] statements: it runs once per resume, so the inliner,
+/// which a raised -inline-threshold makes fill it as much as the function itself (Doom: the copies were 45 % of the
+/// code), leaves it alone. LIFTER_RESUME_INLINE=1: as the function.
+fn no_inline_calls(b: &str) -> String {
+    if std::env::var("LIFTER_RESUME_INLINE").is_ok_and(|v| v != "0") { return b.to_string(); }
+    let mut o = String::with_capacity(b.len() + b.len() / 16);
+    let mut rest = b;
+    while let Some(k) = rest.find(";f_") {
+        o.push_str(&rest[..k + 1]);
+        let t = &rest[k + 1..];
+        let hex = t[2..].bytes().take_while(|ch| ch.is_ascii_hexdigit()).count();
+        if hex > 0 && t[2 + hex..].starts_with("(c);") { o.push_str("[[clang::noinline]]"); }
+        rest = t;
+    }
+    o.push_str(rest);
+    o
 }
 /// LIFTER_SPLIT_GRAPH=1: --split puts a function in the file of the functions that call it (so that clang may inline it)
 fn split_graph_on() -> bool {
