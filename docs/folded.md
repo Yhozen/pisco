@@ -32,6 +32,19 @@ or play something; rules; and the facts other files link to.
    the commit (`https://github.com/Yhozen/pisco/blob/<commit>/docs/...`).
 4. To change a record later, write it again from the full text, not from the record.
 
+What the first fold got wrong, so check it:
+
+- **Done is checked, not read off the page**: the step in `tests/run.sh`, the file, the merged pull request. A
+  milestone's "first part", or text `main` gained in the last days, is under way.
+- **A record's "Now" is checked against the code.** A limit copied from an old "Not yet" list was no longer true.
+- **Links come from the whole repository**, not only `docs/`: comments in `rt/`, `web/`, `crates/`, `tools/` and
+  `tests/`, recipes, `THIRD_PARTY.md`, `cloud/`, and the records here that link a page being deleted.
+- **A fold leaves contradictions beside it.** Read what is left of the page, and its rows in `plan.md` and
+  `status.md`: a summary row can still say what the folded section no longer does.
+- **The test does not see everything.** It checks records and links to pages, not anchors inside a page, nor that
+  nothing current was lost: read the diff once for each removed command, limit, open item and number.
+- **When `main` changed a folded part**, keep the short section and keep `main`'s new text in the page.
+
 ## From `docs/plan.md`
 
 ### plan-now-first-milestones
