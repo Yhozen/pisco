@@ -396,6 +396,28 @@ fn index_switch() -> bool {
     static M: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *M.get_or_init(|| std::env::var("LIFTER_INDEX_SWITCH").map(|v| v != "0").unwrap_or(true))
 }
+/// LIFTER_NORETURN=0: no function declared noreturn (as before)
+fn noreturn_on() -> bool {
+    std::env::var("LIFTER_NORETURN").map(|v| v != "0").unwrap_or(true)
+}
+/// A lifted function's C that cannot return: one function (no soft entries, no parts), no `return` (tail calls and
+/// AGAIN's way out are returns too), and its last statement a jump or a trap, so that it cannot run off its end.
+/// Its ways out are calls that do not return themselves (exit's system call loop, a trap) or loops that never end.
+fn noreturn_body(e: u64, b: &str) -> bool {
+    let core: Vec<&str> = b.lines().filter(|l| !l.starts_with('#')).collect();
+    let Some(first) = core.first() else { return false };
+    if !first.starts_with(&format!("void f_{e:x}(Cpu*__restrict c){{")) || b.matches("Cpu*__restrict c").count() != 1 || b.contains(PIECE) { return false; }
+    if b.contains("AGAIN(") || b.contains("AGAIN_F(") || b.contains("musttail") || b.contains("setjmp") { return false; }
+    let by = b.as_bytes();
+    let word = |i: usize, n: usize| (i == 0 || !(by[i - 1].is_ascii_alphanumeric() || by[i - 1] == b'_')) && by.get(i + n).is_none_or(|c| !(c.is_ascii_alphanumeric() || *c == b'_'));
+    if b.match_indices("return").any(|(i, _)| word(i, 6)) { return false; }
+    // the last statement before the closing brace
+    let Some(last) = core.last() else { return false };
+    if *last != "}" || core.len() < 2 { return false; }
+    let prev = core[core.len() - 2].trim_end();
+    let stmt = prev.rsplit(|ch| ch == ';' || ch == '{' || ch == '}').nth(1).unwrap_or("").trim();
+    stmt.starts_with("goto L_") || stmt.starts_with("rt_trap(") || stmt.starts_with("rt_unimpl(")
+}
 fn tail_jump(t: u64, dos: bool) -> String {
     static MUSTTAIL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let save_flags = if dos { "c->eflags=eflags_get(c,&f);" } else { "" };
@@ -3736,16 +3758,9 @@ fn lift() {
     // functions' declarations in a header of their own, and each function in the part its address says, so that a
     // lift with a function more changes few parts' text and tools/build-side.sh compiles only those again
     let stable = user.is_some() && parts > 1;
-    let mut decls = String::new();
-    if user.is_some() { decls.push_str("extern u64 pic_delta;\n"); }
-    for e in &entries {
-        writeln!(decls, "void f_{e:x}(Cpu*c);").unwrap();
-    }
-    let decls_name = format!("{}_decls.h", std::path::Path::new(&args[2]).file_stem().unwrap().to_string_lossy());
-    if stable { writeln!(header, "#include \"{decls_name}\"").unwrap(); } else { header.push_str(&decls); }
-    let mut bodies: Vec<String> = vec![header.clone(); parts];
+    // the bodies first: which functions never return is read from their C (noreturn_body), for their declarations
+    let mut lifted: Vec<(u64, String)> = Vec::with_capacity(funcs.len());
     let mut total = 0;
-    let mut sizes = vec![0usize; parts];
     for (e, f) in &funcs {
         total += f.insns.len();
         // a Linux app's sigsetjmp is its setjmp (no signal is ever delivered, so there is no mask to keep) and its
@@ -3757,6 +3772,27 @@ fn lift() {
             _ if img.machine && img.named.iter().any(|(n, v)| n.starts_with("__SCT__") && v.0 == *e) => format!("void f_{e:x}(Cpu*__restrict c){{rt_static_call(c,0x{e:x}ull);}}\n"),
             _ => em.func(*e, f, &entries),
         };
+        lifted.push((*e, body));
+    }
+    // a Linux app's functions that never return (I_Error, exit): declared so, a call to one ends its path in the
+    // caller's C. A loop with such a call on a cold path (Doom's cmap_to_fb: I_Error for a depth it does not know)
+    // would otherwise go through the call and back, so clang keeps its registers in c->r across the whole loop
+    let noret: BTreeSet<u64> = if img.elf && !img.machine && !img.dos && user.is_none() && noreturn_on() {
+        lifted.iter().filter(|(e, b)| noreturn_body(*e, b)).map(|(e, _)| *e).collect()
+    } else { BTreeSet::new() };
+    if !noret.is_empty() { eprintln!("{} functions never return (declared noreturn)", noret.len()); }
+    let mut decls = String::new();
+    if user.is_some() { decls.push_str("extern u64 pic_delta;\n"); }
+    for e in &entries {
+        if noret.contains(e) { writeln!(decls, "__attribute__((noreturn)) void f_{e:x}(Cpu*c);").unwrap(); }
+        else { writeln!(decls, "void f_{e:x}(Cpu*c);").unwrap(); }
+    }
+    let decls_name = format!("{}_decls.h", std::path::Path::new(&args[2]).file_stem().unwrap().to_string_lossy());
+    if stable { writeln!(header, "#include \"{decls_name}\"").unwrap(); } else { header.push_str(&decls); }
+    let mut bodies: Vec<String> = vec![header.clone(); parts];
+    let mut sizes = vec![0usize; parts];
+    for (e, body) in &lifted {
+        let e = e;
         // (a body in parts: each part may go to another file)
         for piece in body.split(PIECE) {
             let k = if stable { 1 + ((e.wrapping_mul(0x9E3779B97F4A7C15) >> 40) as usize) % (parts - 1) } else { (0..parts).min_by_key(|&k| sizes[k]).unwrap() };
