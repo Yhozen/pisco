@@ -23,6 +23,13 @@
 #            against x86spec.h, written from Intel's manual: both must leave what the CPU leaves (bits the manual
 #            leaves undefined aside) and stop where it faults. No prover (`tests/run.sh proofs` proves the same forms).
 #            Skipped without x86-64, GNU as, ld and objcopy, clang, or the built lifter
+#   rv64insn tools/proofs/rv64/check.sh: the RV64 front end's 450 forms (tools/proofs/rv64/gen.py: integer,
+#            compressed, loads, stores, atomics, F and D) assembled by llvm-mc, lifted by `lifter --rv64-one`, and run
+#            in Unicorn (QEMU's RISC-V core) from 2,000 states each, against the lifted C with the real
+#            rt/linux-rv64/rv64.h (on this machine, and as wasm in Node when wasi-sdk is there) and against rvspec.h,
+#            written from the RISC-V manual: both must leave what Unicorn leaves, but for the forms in
+#            tools/proofs/rv64/known.txt. 35 s. Skipped without llvm-mc, clang, the built lifter, or Unicorn's C
+#            library (pip install unicorn==2.1.4; PROOFS_PYTHON names the python3 it is in)
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again)
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
@@ -102,7 +109,8 @@
 #   proofs   (not in the default) tools/proofs/run.sh: the proof of concept of docs/research/formal-verification.md.
 #            1,506 instruction forms, assembled and lifted, proved by CBMC to leave every register and flag as Intel's
 #            manual says (tools/proofs/x86: the forms known to fail are listed there, and the step fails when the list
-#            changes); the same facts in Lean and in Rocq; the GPU ring's model checked by TLC. 30 minutes. A leg
+#            changes); the RV64 front end's integer forms against the RISC-V manual the same way (tools/proofs/rv64);
+#            the same facts in Lean and in Rocq; the GPU ring's model checked by TLC. 55 minutes. A leg
 #            whose prover is not in ~/tools/proofs is skipped (tools/proofs/setup.sh)
 #   folded   tests/folded.mjs: every record in docs/folded.md names its full text at a commit (found there when the
 #            commit is in this clone), every link to a record finds one, and no Markdown link points to a missing page
@@ -680,7 +688,7 @@ WINSDK=${WINSDK:-$HOME/winsdk}
 SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.zip}
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
-for s in ${*:-build layout spec store relay node bench loops insn win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog folded}; do case $s in
+for s in ${*:-build layout spec store relay node bench loops insn rv64insn win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog folded}; do case $s in
   build)  step build build ;;
   layout) step layout tests/layout.sh ;;
   spec) step spec tests/spec.sh ;;
@@ -690,6 +698,7 @@ for s in ${*:-build layout spec store relay node bench loops insn win32 win64 uc
   bench)  step bench bench ;;
   loops)  LINES_SHOWN=2 step loops loops ;;
   insn)   if why=$(tools/proofs/x86/native.sh can); then step insn tools/proofs/x86/native.sh test out/insn; else echo "skip  insn: $why"; fi ;;
+  rv64insn) if why=$(tools/proofs/rv64/check.sh can); then step rv64insn tools/proofs/rv64/check.sh test out/rv64insn; else echo "skip  rv64insn: $why"; fi ;;
   win32)  LINES_SHOWN=4 step win32 win32 ;;
   win64)  step win64 win64 ;;
   ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;

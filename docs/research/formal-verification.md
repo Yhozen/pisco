@@ -452,6 +452,58 @@ empty.
 None of these is likely to be behind an app that fails today: compilers rarely rotate a byte by a variable count
 and then read CF, or read OF after `shld`. They are the corners a proof reaches and a session of play does not.
 
+## The same process on the RV64 front end (#216)
+
+Pull request #216 adds a RISC-V front end to the lifter (`crates/lifter/src/rv64.rs`) with its runtime
+`rt/linux-rv64/rv64.h`. `tools/proofs/rv64` applies leg 1 to it, measured 2026-12-08 on the host above:
+
+- **The forms.** 450, from `rv64/gen.py`. 298 integer forms: every RV64I and M register and immediate operation,
+  the immediates at their edges, the aliases (`li`, `mv`, `not`, `neg`, `seqz`, `sext.w` and the rest), every
+  branch, `jal`, `jalr`, `auipc`, `lui`; every load and store size; `lr`, `sc` and every AMO at 32 and 64 bits; the
+  compressed forms at their fields' edges. 152 F and D forms: the arithmetic, fused multiply-add, sign injection,
+  FMIN and FMAX, the comparisons, FCLASS, every conversion, the moves, loads and stores, each with the rounding
+  modes the lifter can be given (static `rne`, `rtz`, `rdn`, `rup`, and `dyn` from a random `frm`). Each is
+  assembled by `llvm-mc` and lifted by `lifter --rv64-one`.
+- **The oracle.** This host has no RISC-V CPU. Unicorn 2.1.4 (QEMU 5.0's RISC-V core) stands for it: `rv64/emu.c`
+  runs each form there, through `rvspec.h` and `rvfspec.h` (the manual, Volume I 20240411, in C) and through the
+  lifted C, 2,000 states each. The specification agrees with Unicorn on all 450 forms (900,000 runs; 11,962 of them
+  compared with the manual only, where QEMU 5.0 predates NaN-boxing and F 2.2's FMIN and FMAX). The lifted C is
+  also built as an app's is (wasi-sdk, wasm32, `-O2`) and run in Node from the same states: on this host x86-64's
+  `fmin` and `fmax` treat zeros' signs differently from wasm's, so for 4 forms only the wasm run counts.
+- **The proof.** CBMC on the 298 integer forms with the x86 statement (registers, next pc or call, memory; no stop;
+  no undefined C). Memory is a 24-byte window around the operand at any address below 4 GiB with any content.
+  284 proved for every state, 0 not, 14 open; 1,348 s with 2 at a time. The 14 open are the multiplications and
+  divisions (`mul`, `mulh`, `mulhsu`, `mulhu`, `div`, `divu`, `rem`, `remu` and their 32-bit forms, and `mulhu`
+  with one register twice): their values are not finished in 120 s, and all 14 are proved not to stop and to have
+  no undefined C. Their values are checked only in Unicorn.
+
+What it found, all in floating point, all confirmed in Unicorn and in the wasm build:
+
+1. **Single precision ignores NaN-boxing** (55 forms). A single-precision value lives in the low half of a 64-bit
+   register whose high half is all ones; the manual reads any other register as the canonical NaN. `FS` reads the
+   low 32 bits whatever the high half holds, so `fadd.s` of a register last written by `fld` (a double) computes
+   with half of that double. A compiler does not do this; hand-written code that moves bits through `fmv.d` might.
+2. **NaN results are not canonical** (32 forms). The manual's arithmetic returns 0x7fc00000 (or 0x7ff8000000000000)
+   for any NaN result. `PS` and `PD` store whatever NaN the host made. In wasm that is not even deterministic: the
+   same `.wasm` on the same input gave `fnmadd.d` 0x7ff8000000000000 in one run and 0xfffc000000000000 in another
+   (wasm leaves a NaN result's sign and payload to the engine). A program that compares NaN bits (or hashes doubles)
+   sees different answers from run to run.
+3. **The rounding mode is not used for arithmetic** (32 forms). `fadd.s rtz`, `fcvt.s.l rup`, and the `dyn` forms
+   under a `frm` other than round-to-nearest round to nearest. Conversions to integers do use it (`CVT_*`, `RND`).
+   Wasm has only round-to-nearest, so this needs software rounding (or a correction step from the exact error, as
+   `2Sum` gives for add and sub); it is not fixed here.
+4. **FCLASS says quiet for a signalling NaN** (2 forms), as `rv64.h`'s own comment says.
+
+No integer form differs: the specification, Unicorn, the lifted C on this host and as wasm agree, and CBMC finds
+no state where the lifted C leaves what the manual does not. `rv64/known.txt` lists the 91 forms by kind.
+
+Not covered for RV64: a proof of the floating-point forms (CBMC's floating point is exact but slow, and the
+specification's NaN rules are the part to trust; they are checked in Unicorn only); `fflags`, the exception flags,
+which neither the lifter nor the comparison keeps; the CSRs but `frm`; the vector extension; a misaligned atomic
+(the manual faults, the lifted code does not); addresses of 4 GiB and over; `ecall` and `fence.i`; and
+sequences of instructions. Unicorn's FP is QEMU 5.0's: the runs where it is older than the manual are compared
+with `rvfspec.h` alone, so there that file is trusted, not checked.
+
 ## What is trusted, and what is not covered
 
 Trusted in leg 1: `x86spec.h` (tested against one CPU, an Intel Xeon; AMD's undefined bits may differ, and are

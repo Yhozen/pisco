@@ -3,17 +3,18 @@
 
 The proofs behind [docs/research/formal-verification.md](../../docs/research/formal-verification.md). Nothing here is
 part of a build. The default `tests/run.sh` runs one part, the forms on the CPU with no prover (`tests/run.sh insn`:
-`x86/native.sh`); `tests/run.sh proofs` runs all of it.
+`x86/native.sh`; `tests/run.sh rv64insn`: `rv64/check.sh`); `tests/run.sh proofs` runs all of it.
 
 ```sh
 tools/proofs/setup.sh            # CBMC, TLC, Lean, Rocq, Z3 and cvc5 into ~/tools/proofs (Linux x86-64)
 tools/proofs/run.sh              # the four legs; a leg without its tool is skipped in one line
-tools/proofs/run.sh x86          # one leg (x86 lean rocq tla smt)
+tools/proofs/run.sh x86          # one leg (x86 rv64 lean rocq tla smt)
 ```
 
 | Leg | What is proved | About | By |
 |---|---|---|---|
 | `x86/` | 1,506 instruction forms leave every register and flag as Intel's manual says, from every state | the C `crates/lifter` writes for the instruction's bytes, with the real `rt/cpu.h` | CBMC 6.11 (a SAT solver under a C front end) |
+| `rv64/` | 298 integer forms of the RV64 front end (RV64IMAC, the compressed forms at their fields' edges, loads, stores, atomics) leave every register, the next pc and memory as the RISC-V manual says, from every state; 152 floating-point forms run against it in Unicorn, not proved | the C `crates/lifter/src/rv64.rs` writes for the instruction's bytes (`lifter --rv64-one`), with the real `rt/linux-rv64/rv64.h` | CBMC 6.11; Unicorn 2.1 for the oracle |
 | `lean/Pisco.lean` | `rt/cpu.h`'s flag formulas and the lifter's lazy conditions at 8, 16, 32, 64 bits; `mulhu64` is the high half of the product | a transcription of the C and the Rust | Lean 4.36: `bv_decide`, `omega`, `grind` |
 | `rocq/Pisco.v` | the lazy conditions at every width at once; one formula at 8 bits; `mulhu64` | a transcription | Rocq 9.3: `lia`, `ring`, `vm_compute` |
 | `tla/GpuRing.tla` | the GPU ring loses no record, keeps their order, and shows every record without a timeout's help | a model of `rt/gpu_ring.c` and `web/gpu/ring.js` | TLC 2.19 |
@@ -37,3 +38,27 @@ tools/proofs/run.sh x86          # one leg (x86 lean rocq tla smt)
 
 Adding an instruction is one `form(...)` line in `gen.py` and, if the manual's operation is new, a function in
 `x86spec.h`.
+
+## rv64/
+
+The x86 leg's process for the RV64 front end (`crates/lifter/src/rv64.rs`, `rt/linux-rv64`). This machine is no
+RISC-V one: Unicorn (QEMU's RISC-V core, through its C library from PyPI's `unicorn` wheel) stands in for the CPU.
+
+- `gen.py`: the forms. Each is assembled by `llvm-mc` (a compressed form with `+c`, the others without, so nothing is
+  compressed behind the list's back) and lifted by `lifter --rv64-one`, the C the front end writes for one
+  instruction.
+- `rvspec.h`, `rvfspec.h`: what the RISC-V manual (Volume I, 20240411) says, on 128-bit integers; the F and D
+  extensions on this machine's IEEE arithmetic with the manual's own rules written out (NaN-boxing, the canonical
+  NaN, FMIN and FMAX, the conversions' clamping, FCLASS).
+- `harness.c`: the statement, for the integer forms. For all 31 registers and all memory: the lifted C leaves the
+  registers the manual says, goes to its pc (or makes its call), touches only the bytes the manual names and writes
+  what it says. Memory is a window of 24 bytes around the operand: `LD` and `ST` are redefined on it with
+  `rv64.h`'s meaning, the one place the proof does not use the runtime's own text.
+- `emu.c`: each form's bytes in Unicorn against the specification and the lifted C from 2,000 states each.
+  Unicorn's RISC-V core is QEMU 5.0's, from before NaN-boxing and before F 2.2's FMIN and FMAX: where that shows,
+  the lifted C is compared with the manual only, and the line says so.
+- `wasm.c`, `wasm.mjs`: the same lifted C built as an app's is (wasi-sdk, wasm32, `-O2 -ffreestanding`) and run in
+  Node from the same states, then compared the same way. A floating-point difference can be the host's alone (its
+  `fmin`); the wasm run is the one that counts.
+- `check.sh`: `lift`, and `test` (both runs; `run.sh rv64` and `tests/run.sh rv64insn` call it). `prove.py`: CBMC
+  on the integer forms, a counterexample run in Unicorn. `known.txt`: the forms that differ today, by kind.
