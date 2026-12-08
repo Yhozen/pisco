@@ -16,6 +16,18 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Narbacular Drop at its own speed again <span class="d">2026-12-08</span><span class="tag">PR #236</span></h3>
+<p>Narbacular Drop sometimes ran about ten times too fast on an Apple M1. Its frame timer counts a frame shorter than a
+millisecond as about 9 ms, and the game asks for no vertical sync. Lifted code got faster on 2026-12-07 (<code>da07bde</code>:
+a frame of the first level from 3.26 ms to 1.93 ms in Node), and the lighter views crossed that line. The game now
+waits for the display's refresh at every frame, as a driver's "vertical sync: force on" did.</p>
+<ul>
+<li><b>Two recipe keys</b> say it: <code>run.display = "640x480@60"</code>, the screen's refresh (60 when not said), and <code>[quirks] vsync = "forced"</code>, every present waits for it. <code>base/windows-x86</code>'s Direct3D 9 only, and only Narbacular Drop's recipe asks for it; other apps pace as before.</li>
+<li>The virtual clock is unchanged, so every session gives what it gave.</li>
+<li><code>tests/run.sh ndplay</code> checks it on the host's clock: 10 s more are about 600 frames more.</li>
+<li><a href="https://github.com/Yhozen/pisco/blob/main/docs/narbacular-drop.md">docs/narbacular-drop.md</a> has the timer, the measurements and the fix.</li>
+</ul>
+
 <h3>The AArch64 and RV64 bases, fixed after review <span class="d">2026-12-08</span><span class="tag">PR #233</span></h3>
 <p>What a review of the multi-ISA demo (#216) and its proofs found, fixed.</p>
 <ul>
