@@ -487,7 +487,7 @@ export const GamePageNoDeps = Html.component({
 
     const Stage = (game: Game, play: string, run: number) =>
       h.section
-        .class("stage", "launcher-stage")
+        .class("launcher-stage")
         .attr("aria-label", game.app.title)
         .children(
           Player(h, {
