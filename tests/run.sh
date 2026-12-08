@@ -142,6 +142,10 @@
 #   web      tests/web.sh: images exported for a web server (tools/web-export.mjs) the same twice, run in headless
 #            Chrome from the tree as from their folders, and the player embedded and driven through its states
 #            (tests/player.mjs, docs/player.md); the images pulled into the store (skipped without)
+#   opfsplay tests/opfsplay.mjs: hello32 and Doom copied into this origin's OPFS from a page of the same origin, then
+#            played by the player from there (?app=<n>&from=opfs) in headless Chrome with the server holding none of
+#            their files: hello32's 7 checks pass, Doom draws its first picture. The images from the store, else pulled
+#            (target/release/pisco pull) into out/opfsplay/home
 #   montezuma800xl  tests/gfx/montezuma800xl.sh: Montezuma's Revenge on the Atari 800XL, when its cartridge is there
 #            (MONTEZUMA_800XL_ROM): its recipe built by pisco build, its session played by pisco run to its end; with
 #            atari800 (tools/setup-toolchain.sh atari800) how many of its pictures are the oracle's (measured)
@@ -750,6 +754,7 @@ for s in ${*:-build layout spec store relay node bench loops insn insn32 rv64ins
           elif [ -f out/images/linux/index.json ]; then LINES_SHOWN=2 step p9 tests/p9.sh; else echo "skip  p9: out/images/linux is not built (pisco build recipes/linux)"; fi ;;
   chrome) LINES_SHOWN=6 step chrome chrome ;;
   web)    LINES_SHOWN=8 step web tests/web.sh ;;
+  opfsplay) LINES_SHOWN=5 step opfsplay node tests/opfsplay.mjs ;;
   montezuma2600) if [ ! -f "${MONTEZUMA_2600_ROM:-$HOME/games/montezuma_revenge.bin}" ]; then echo "skip  montezuma2600: no ROM at MONTEZUMA_2600_ROM=${MONTEZUMA_2600_ROM:-$HOME/games/montezuma_revenge.bin}"
           elif ! "$HOME/tools/ale-venv/bin/python" -c 'import ale_py' 2> /dev/null; then echo "skip  montezuma2600: no Stella (tools/setup-toolchain.sh stella)"
           else LINES_SHOWN=8 step montezuma2600 montezuma2600; fi ;;

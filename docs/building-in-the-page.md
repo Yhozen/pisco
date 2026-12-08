@@ -6,8 +6,9 @@ player. X0 measured that it works ([research/builder-in-the-page.md](research/bu
 numbers in [folded.md](folded.md#builder-x0)): Narbacular Drop built in a Chrome tab in 515 s against 210 s natively,
 hello32 in 8 s, 1.1 to 1.8 GiB of memory while building. The lifter's change it asked for first (LP) is done.
 
-Status (2026-12-08): planned; nothing of BP1 to BP7 is built. X1 (BP1 to BP5) is the engine's part, the store's S6
-(BP6) the page's. The store's S6 is not the state research's S6 ([folded.md](folded.md#state-as-a-file-s0)).
+Status (2026-12-08): planned; of BP1 to BP7 only BP5 (the player from OPFS) is built. X1 (BP1 to BP5) is the
+engine's part, the store's S6 (BP6) the page's. The store's S6 is not the state research's S6
+([folded.md](folded.md#state-as-a-file-s0)).
 
 What the owner decided: rung 3 is offered as "an experiment", for about 30 MB fetched once, 1 to 2 GiB of memory
 while it builds, and minutes for a game. It is not for phones.
@@ -27,7 +28,7 @@ Read against the code on 2026-12-08, the research page's recommendation needed t
    32-bit app (`apis/i686`, which a kit carries) and the exact order of `LC_ALL=C sort -u`.
 4. **No recipe's `url` can be fetched by a page:** DigiPen's are `http` (an `https` page cannot fetch them), and
    GitHub's release files send no CORS headers. In the tab, the person drops every input.
-5. **The player reads images from the server only** (`web/image.mjs`, `web/browser/worker.js`).
+5. **The player read images from the server only** (`web/image.mjs`, `web/browser/worker.js`); BP5 changed that.
 6. **X0's compile times predate c669b2c3** (its `-mllvm` limits); they are measured again.
 7. **The site sends gzip, not brotli:** the first fetch is about 30 MB, not 20.
 
@@ -144,11 +145,38 @@ X0 did not count the scripts in Rust, `pisco` itself on WASI, or a compiler buil
 
 ## BP5. The player from OPFS
 
-- `web/image.mjs` reads through a source: the server, or an OPFS folder with the same tree. Where the workers take
-  a file (`worker.js`, and the shaders in `main.js`) they get a lookup: for an OPFS image, blob URLs. First check
-  that a worker's synchronous XHR to a blob URL works, with a range; if not, one worker holds the OPFS handles and
-  answers the others (a handle is the worker's alone).
-- `?app=<n>&from=opfs`, in [player.md](player.md).
+Done (2026-12-08); `tests/run.sh opfsplay` passes.
+
+- `web/image.mjs` reads through a source: `httpSource` (the server, as before) or `opfsSource(app, version)`, the
+  same tree in `pisco-build/images/<app>/<v>/` and `pisco-build/files/sha256/`. Blobs are checked against their
+  digests either way, and the workers check each file against its sha256 as before. Where the workers take a file
+  (`worker.js`, and the shaders in `main.js`) they get `files`: the server's folder of files, or for an OPFS image
+  a map from each hash to a blob URL (`URL.createObjectURL` of the OPFS `File`), made when the drive is loaded.
+- A worker's synchronous XHR to such a blob URL works, so no worker has to hold the OPFS handles for the others.
+  Measured in headless Chrome 158 on Linux: a 100 MiB file read whole in 1.49 s (status 200); a Range of 4 KiB gives
+  206 with its `Content-Range`, in 1.5 ms; 100 ranges of 1 MiB in 1.69 s; a 10-byte file read 1000 times in 4.9 s
+  (5 ms a read); 2000 `getFile` and `createObjectURL` made side by side in 1.3 s. In the runs of the test the map
+  took 9 to 164 ms for hello32's 19 files, 10 to 90 ms for Doom's 27.
+- Writing into OPFS is the slow side (for BP2 and BP6): 2000 one-byte files written one after another with
+  `createWritable` took 45 s, 23 ms a file; the test's copy of hello32 and Doom, 56 files and 32.4 MiB, 8 at a time,
+  1.6 to 10.6 s.
+- `?app=<n>&from=opfs`, in [player.md](player.md): the version is the page's, as for `?app=`.
+- What the player trusts, and so what a writer of `pisco-build/` (BP2, BP6) must do:
+  - each file in `files/sha256/` has the size `drive.json` gives, or the image is refused at load (125). A copy
+    stopped part way leaves files empty or short, and this catches them without reading their bytes;
+  - `index.json` is the commit point: it is written last, and removed first when an image is written again in place.
+    Nothing else ties `drive.json` to the manifest, so a writer that left a new `index.json` beside an old
+    `drive.json` would play a mixed image without an error;
+  - a file changed or removed while an app plays makes its blob URL fail. The worker then says so and treats the
+    file as missing, as a 404 over HTTP. So a build never rewrites a file in `files/sha256/` (its name is its hash,
+    so it has no reason to), and a removal counts what other images still use.
+- The bytes read from OPFS are counted in the player's `fetching`, as from the server. The store (BP6) shows them
+  as read, not fetched, for an app built in the tab.
+- `tests/run.sh opfsplay`: hello32 and Doom copied into OPFS by a page of the same origin, then played from there
+  with the server holding none of their files: hello32's 7 checks pass, Doom's fifth frame is a picture (1.2 to 6.7 s
+  after the page was opened), and no request for `images/` or `files/` reaches the server. A file of hello32's left
+  empty in OPFS ends the player with 125 before the app starts. No image in it has a file over 64 MiB, so the read
+  by ranges from OPFS is checked by the measurement above only.
 
 ## BP6. The store's S6
 
