@@ -21,6 +21,7 @@ event on its own window (for a page that opens it in a window of its own); it ta
 |---|---|
 | `app=<name>` | the image `images/<name>/<the player's version>/` of the same tree |
 | `image=<url>` | an image at that URL instead (a folder served by `tools/serve.mjs`, or an exported one) |
+| `from=opfs` | with `app=`: the image kept in this origin's OPFS instead, `pisco-build/images/<name>/<the player's version>/` and its files in `pisco-build/files/sha256/` (the tree as exported; [building-in-the-page.md](building-in-the-page.md)). Not one file of it is fetched; an image not there ends with 125 |
 | `embed=1` | only the screen, or for an app that prints, the terminal, filling the frame: no status line, no log |
 | `poster=<url>` | a picture shown until the app's first frame |
 | `autostart=1` | start at once. Without it the player waits for a click on its start button or a `start` message, and fetches nothing of the image before. `?image=` and `?wasm=` (the developer's page, as in 0.2.0) start at once unless `autostart=0` |
