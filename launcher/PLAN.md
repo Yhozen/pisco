@@ -5,8 +5,9 @@ Decided with the owner (2026-12-08): the window is Electron, its own Chromium (W
 keys the game's); the launcher is built first, and what the store's library (S5) also needs is written once
 (`cloud/packages/local`).
 
-Status (2026-12-08): L0 to L5 done in this sandbox; what was measured is in
-[docs/research/launcher.md](../docs/research/launcher.md). The `.dmg`, a Mac and a real controller are the owner's.
+Status (2026-12-08): L0 to L5 done in this sandbox, and the `.dmg` on the owner's Mac (Narbacular Drop from one
+click, playing at 274 s); what was measured is in [docs/research/launcher.md](../docs/research/launcher.md). A real
+controller is the owner's.
 
 | # | What | Passes when |
 |---|---|---|
@@ -15,7 +16,7 @@ Status (2026-12-08): L0 to L5 done in this sandbox; what was measured is in
 | L2 | `cloud/packages/local`: the local API's client, a build's steps from its events, the progress view | Stories on a real install's events; `pnpm check`, `pnpm test` |
 | L3 | `cloud/apps/launcher`: Library, a game, getting it, playing; the one-click chain; a controller | Scenes and Stories; in headless Chrome against `pisco serve`, Doom from one click and an install with its steps |
 | L4 | `launcher/shell`: the Electron window, `pisco://`, the keys | under Xvfb: isolated, WebGPU, Doom draws, a `pisco://` address lands |
-| L5 | an AppImage and a `.dmg`, a workflow that makes them by hand; the store's "Play on this computer" | the AppImage runs here; the `.dmg` and a controller on the owner's Mac |
+| L5 | an AppImage and a `.dmg`, a workflow that makes them by hand; the store's "Play on this computer" | the AppImage runs here; the `.dmg` on the owner's Mac; a controller not yet |
 
 ## Not in the proof of concept
 
