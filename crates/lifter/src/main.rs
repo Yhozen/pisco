@@ -1933,6 +1933,12 @@ fn ea32(i: &Instruction) -> String {
     format!("((u32)({s}))")
 }
 fn ea(i: &Instruction) -> String {
+    ea_(i, true)
+}
+/// The address of a memory operand, for an access (`w`: each 64-bit term in EA(), which a wasm32 build without a guest
+/// MMU makes 32 bits, the width the access keeps: the sum wraps the same, and V8 then does it in 32-bit registers, no
+/// zero extension before each load) or for its value (lea: all 64 bits).
+fn ea_(i: &Instruction, w: bool) -> String {
     if is32(i) {
         return ea32(i);
     }
@@ -1940,23 +1946,27 @@ fn ea(i: &Instruction) -> String {
         return format!("0x{:x}ull", i.ip_rel_memory_address());
     }
     let mut s = String::new();
+    let a32 = i.memory_base().size() == 4 || i.memory_index().size() == 4;
+    // which operands: LIFTER_EA32=0 none, 1 all, default those with an index register (base+index*scale: CoreMark's
+    // matrix loops, +3% in the guest; every operand loses as much in core_bench_state's switch, Doom neutral)
+    let w = w && !a32 && match std::env::var("LIFTER_EA32").as_deref() { Ok("0") => false, Ok("1") => true, _ => i.memory_index() != Register::None };
+    let t = |r: &str| if w { format!("EA({r})") } else { r.to_string() };
     if i.memory_base() != Register::None {
-        write!(s, "R[{}]", gpr(i.memory_base())).unwrap();
+        s.push_str(&t(&format!("R[{}]", gpr(i.memory_base()))));
     }
     if i.memory_index() != Register::None {
-        write!(s, "{}R[{}]*{}", if s.is_empty() { "" } else { "+" }, gpr(i.memory_index()), i.memory_index_scale()).unwrap();
+        write!(s, "{}{}*{}", if s.is_empty() { "" } else { "+" }, t(&format!("R[{}]", gpr(i.memory_index()))), i.memory_index_scale()).unwrap();
     }
     let d = i.memory_displacement64();
     // 32-bit addressing (prefix 67h: `movzbl -0x1(%edi),%eax`, ART's string compare): the sum wraps at 4 GiB, the
     // displacement a 32-bit number (iced gives it zero-extended), the registers' upper halves not part of it
-    let a32 = i.memory_base().size() == 4 || i.memory_index().size() == 4;
     if a32 {
         if d != 0 || s.is_empty() {
             write!(s, "{}0x{:x}u", if s.is_empty() { "" } else { "+" }, d as u32).unwrap();
         }
         s = format!("(u64)(u32)({s})");
     } else if d != 0 || s.is_empty() {
-        write!(s, "{}0x{:x}ull", if s.is_empty() { "" } else { "+" }, d).unwrap();
+        write!(s, "{}{}", if s.is_empty() { "" } else { "+" }, t(&format!("0x{:x}ull", d))).unwrap();
     }
     if i.segment_prefix() == Register::GS {
         s.push_str("+c->gs_base");
@@ -2267,7 +2277,7 @@ impl Emit<'_> {
             M::Mov => wr(i, 0, &rd(i, 1)),
             M::Movzx => wr(i, 0, &rd(i, 1)),
             M::Movsx | M::Movsxd => wr(i, 0, &format!("(s{})(s{}){}", bits, opsize(i, 1) * 8, rd(i, 1))),
-            M::Lea => wr(i, 0, &ea(i)),
+            M::Lea => wr(i, 0, &ea_(i, false)),
             M::Add | M::Sub | M::Cmp if self.lazy_ok(i) => {
                 // the operands in locals, read once; a condition after it compares them (Lazy)
                 let ip = i.ip();

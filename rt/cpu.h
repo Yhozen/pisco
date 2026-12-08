@@ -111,6 +111,13 @@ extern unsigned char rt_gm_base[] __attribute__((weak));
 #else
 #define GM(a) ((unsigned char *)GP(a))
 #endif
+// a term of a memory operand's address (the lifter's ea): wasm32 keeps the low 32 bits of the sum, so each term may be
+// cut to 32 bits first, which V8 adds in 32-bit registers (no zero extension of the sum before each access)
+#if defined(__wasm__) && !defined(__wasm64__) && !defined(GUEST_MACHINE) && !defined(NO_EA32)
+#define EA(x) ((u32)(x))
+#else
+#define EA(x) (x)
+#endif
 #define M8(a)  (*(u8a *)GM(a))
 #define M16(a) (*(u16a *)GM(a))
 #define M32(a) (*(u32a *)GM(a))
