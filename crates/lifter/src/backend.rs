@@ -112,7 +112,11 @@ pub(crate) fn local_regs_fn(s: &str, head_len: usize, entry: u64) -> String {
         if m == 0xFFFF { return (if out { OUT } else { IN }).to_string(); }
         (0..16).filter(|n| m >> n & 1 != 0).map(|n| if out { format!("c->r[{n}]=rl[{n}];") } else { format!("rl[{n}]=c->r[{n}];") }).collect()
     };
-    let ret_out = sets.and_then(|m| m.get(&entry)).map_or(OUT.to_string(), |&(_, w)| copy(w, true));
+    let lo = LIVEOUT.get().and_then(|m| m.get(&entry)).copied().unwrap_or(0xFFFF);
+    let ret_out = copy(sets.and_then(|m| m.get(&entry)).map_or(0xFFFF, |&(_, w)| w) & lo, true);
+    // (LIFTER_LIVEOUT: between two LO_MARKs, which main.rs takes out once it placed the bodies in files as if each
+    // return wrote all sixteen: the files' clusters as they were)
+    let ret_out = if LIVEOUT.get().is_some() && lo != 0xFFFF { format!("{LO_MARK}{ret_out}{LO_MARK}") } else { ret_out };
     let b = s.as_bytes();
     let ident = |ch: u8| ch.is_ascii_alphanumeric() || ch == b'_';
     let mut ins: Vec<(usize, String)> = Vec::new();
@@ -145,6 +149,9 @@ pub(crate) fn local_regs_fn(s: &str, head_len: usize, entry: u64) -> String {
     out
 }
 
+/// LIFTER_LIVEOUT=1: the registers each function's callers may read after it returns (main.rs liveout)
+pub(crate) const LO_MARK: char = '\u{3}';
+pub(crate) static LIVEOUT: std::sync::OnceLock<std::collections::HashMap<u64, u16>> = std::sync::OnceLock::new();
 /// LIFTER_REGSETS=1: each lifted function's registers read and written (main.rs regsets)
 pub(crate) static REGSETS: std::sync::OnceLock<std::collections::HashMap<u64, (u16, u16)>> = std::sync::OnceLock::new();
 pub(crate) fn regsets_on() -> bool { std::env::var("LIFTER_REGSETS").map(|v| v == "1").unwrap_or(false) }

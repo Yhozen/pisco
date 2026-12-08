@@ -2277,6 +2277,162 @@ fn saved_regs(funcs: &BTreeMap<u64, Func>) -> BTreeMap<u64, u16> {
     if std::env::var_os("LIFTER_LIST_REGSETS").is_some() { for (a, m) in &pres { if *m != 0 { eprintln!("saved 0x{a:x} {m:04x}"); } } }
     pres
 }
+/// LIFTER_LIVEOUT=1 (a Linux app's): for each function, the general registers some caller may read after it returns
+/// (bit n: R[n]): what is live at the return addresses of its direct calls, by a backward walk of each caller's
+/// instructions (a call keeps what is live after it and adds what the callee may read, regsets; a jump out to another
+/// function adds what that one may read, and that function's returns give back what this one's do). A function whose
+/// address is in the image (any 4 bytes of a section, code or data, or a RIP-relative operand: an indirect call may
+/// reach it), the entry, setjmp and its kind, and one no direct call or jump reaches: all sixteen. None at all with
+/// landing pads (an unwinder reads registers at a pad no walk here reaches) or soft entries.
+fn liveout(funcs: &BTreeMap<u64, Func>, img: &Image) -> std::collections::HashMap<u64, u16> {
+    const ALL: u16 = 0xFFFF;
+    const SP: u16 = 1 << 4;
+    let mut lo: std::collections::HashMap<u64, u16> = funcs.keys().map(|&a| (a, 0)).collect();
+    if funcs.values().any(|f| !f.pads.is_empty() || !f.alts.is_empty()) || img.bits != 64 {
+        for v in lo.values_mut() { *v = ALL; }
+        return lo;
+    }
+    // addresses taken: 4 bytes anywhere in the image that are a function's start, or a RIP-relative operand's address
+    let mut taken: BTreeSet<u64> = BTreeSet::new();
+    for (va, bytes, _) in &img.sections {
+        for k in 0..bytes.len().saturating_sub(3) {
+            let v = u64::from(u32::from_le_bytes([bytes[k], bytes[k + 1], bytes[k + 2], bytes[k + 3]]));
+            if lo.contains_key(&v) { taken.insert(v); }
+        }
+        let _ = va;
+    }
+    let mut reached: BTreeSet<u64> = BTreeSet::new();
+    for f in funcs.values() {
+        for i in f.insns.values() {
+            if i.is_ip_rel_memory_operand() { taken.insert(i.ip_rel_memory_address()); }
+            match i.flow_control() {
+                FlowControl::Call | FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch if is_near(i) && !f.insns.contains_key(&i.near_branch_target()) => { reached.insert(i.near_branch_target()); }
+                _ => {}
+            }
+            if !matches!(i.flow_control(), FlowControl::UnconditionalBranch | FlowControl::Return | FlowControl::IndirectBranch | FlowControl::Exception | FlowControl::Interrupt) && !f.insns.contains_key(&i.next_ip()) { reached.insert(i.next_ip()); }
+        }
+        for ts in f.tables.values() { for t in ts { if !f.insns.contains_key(t) { reached.insert(*t); } } }
+    }
+    let abi = std::env::var("LIFTER_LIVEOUT_ABI").as_deref() != Ok("0");
+    // (and an indirect call reads what the ABI passes in: rdi, rsi, rdx, rcx, r8, r9, al for varargs, rsp)
+    const ABI_IN: u16 = 1 | 1 << 1 | 1 << 2 | 1 << 4 | 1 << 6 | 1 << 7 | 1 << 8 | 1 << 9;
+    for (&a, v) in lo.iter_mut() {
+        // (a function whose address is taken is called as the ABI says, by compiled code: its caller reads rax, rdx and
+        // the registers a callee gives back, rbx, rbp, rsp, r12-r15; LIFTER_LIVEOUT_ABI=0: all)
+        if taken.contains(&a) || a == img.entry || img.jumps.contains_key(&a) || !reached.contains(&a) {
+            *v = if taken.contains(&a) && a != img.entry && !img.jumps.contains_key(&a) && abi { 0xF03D } else { ALL };
+            if std::env::var_os("LIFTER_LIST_LIVEOUT").is_some() { eprintln!("liveall 0x{a:x} taken {} reached {}", taken.contains(&a), reached.contains(&a)); }
+        }
+    }
+    let mut info = InstructionInfoFactory::new();
+    // each instruction's own (uses, kills)
+    let mut uk: std::collections::HashMap<u64, (u16, u16)> = std::collections::HashMap::new();
+    for f in funcs.values() {
+        for (&ip, i) in &f.insns {
+            let (mut u, mut k) = (0u16, 0u16);
+            for x in info.info(i).used_registers() {
+                let r = x.register();
+                if !r.full_register().is_gpr64() { continue; }
+                let bit = 1u16 << r.full_register().number();
+                match x.access() {
+                    OpAccess::Write if r.size() >= 4 => k |= bit,
+                    OpAccess::NoMemAccess => {}
+                    _ => u |= bit,
+                }
+            }
+            // (xor r,r and sub r,r of a register with itself: a zero, no read)
+            if matches!(i.mnemonic(), Mnemonic::Xor | Mnemonic::Sub) && i.op_count() == 2 && i.op0_kind() == OpKind::Register && i.op1_kind() == OpKind::Register
+                && i.op0_register() == i.op1_register() && i.op0_register().size() >= 4 && i.op0_register().full_register().is_gpr64() {
+                let bit = 1u16 << gpr(i.op0_register());
+                u &= !bit; k |= bit;
+            }
+            uk.insert(ip, (u, k & !u));
+        }
+    }
+    // the registers live before each instruction of f, when its returns give back `ret` (and a jump out to another
+    // function: what that one reads first, and `ret` through it); a call: what is live after it and what the callee
+    // reads first (ue), an indirect call what any function whose address is taken reads first
+    // (a push of a register f gives back, saved_regs: a read of it only when its returns give it back; the push and
+    // its pop keep the value for the caller)
+    let pres = saved_regs(funcs);
+    let walk = |a: u64, f: &Func, ret: u16, ue: &std::collections::HashMap<u64, u16>, ue_ind: u16| -> BTreeMap<u64, u16> {
+        let keep = pres.get(&a).copied().unwrap_or(0) & !ret;
+        let mut live: BTreeMap<u64, u16> = BTreeMap::new();
+        loop {
+            let mut changed = false;
+            for (&ip, i) in f.insns.iter().rev() {
+                let at = |t: u64, live: &BTreeMap<u64, u16>| -> u16 {
+                    if f.insns.contains_key(&t) { live.get(&t).copied().unwrap_or(0) } else if let Some(&u) = ue.get(&t) { u | ret } else { ALL }
+                };
+                let next = i.next_ip();
+                let out: u16 = if i.mnemonic() == Mnemonic::Syscall {
+                    at(next, &live) | 1 | 1 << 7 | 1 << 6 | 1 << 2 | 1 << 10 | 1 << 8 | 1 << 9
+                } else if matches!(i.mnemonic(), Mnemonic::Ud2 | Mnemonic::Int3) {
+                    0
+                } else { match i.flow_control() {
+                    FlowControl::Return => ret | SP,
+                    FlowControl::Call if is_near(i) && ue.contains_key(&i.near_branch_target()) => at(next, &live) | ue[&i.near_branch_target()],
+                    FlowControl::IndirectCall => at(next, &live) | ue_ind,
+                    FlowControl::Call | FlowControl::Interrupt | FlowControl::Exception => ALL,
+                    FlowControl::IndirectBranch => match f.tables.get(&ip) { Some(ts) => ts.iter().fold(0, |m, &t| m | at(t, &live)), None => ALL },
+                    FlowControl::UnconditionalBranch => if is_near(i) { at(i.near_branch_target(), &live) } else { ALL },
+                    FlowControl::ConditionalBranch => (if is_near(i) { at(i.near_branch_target(), &live) } else { ALL }) | at(next, &live),
+                    _ => at(next, &live),
+                } };
+                let (mut u, k) = uk[&ip];
+                if i.mnemonic() == Mnemonic::Push && i.op0_kind() == OpKind::Register && i.op0_register().size() == 8 { u &= !(keep & 1 << gpr(i.op0_register())); }
+                let v = (out & !k) | u | SP;
+                if live.get(&ip) != Some(&v) { live.insert(ip, v); changed = true; }
+            }
+            if !changed { break; }
+        }
+        live
+    };
+    // what each function reads before it writes it (its returns give back nothing), to a fixed point from none
+    let mut ue: std::collections::HashMap<u64, u16> = funcs.keys().map(|&a| (a, SP)).collect();
+    let mut rounds = 0;
+    loop {
+        rounds += 1;
+        let ue_ind = if abi { ABI_IN } else { taken.iter().filter_map(|t| ue.get(t)).fold(SP, |m, &u| m | u) };
+        let mut changed = false;
+        for (&a, f) in funcs {
+            let v = walk(a, f, 0, &ue, ue_ind).get(&a).copied().unwrap_or(ALL);
+            if v != ue[&a] { ue.insert(a, v); changed = true; }
+        }
+        if !changed { break; }
+    }
+    let ue_ind = if abi { ABI_IN } else { taken.iter().filter_map(|t| ue.get(t)).fold(SP, |m, &u| m | u) };
+    if std::env::var_os("LIFTER_LIST_LIVEOUT").is_some() { eprintln!("ue_ind {ue_ind:04x}"); }
+    loop {
+        rounds += 1;
+        let mut add: Vec<(u64, u16)> = Vec::new();
+        for (&a, f) in funcs {
+            let lo_f = lo[&a];
+            let live = walk(a, f, lo_f, &ue, ue_ind);
+            for (&ip, i) in &f.insns {
+                let next = i.next_ip();
+                let at = |t: u64| if f.insns.contains_key(&t) { live.get(&t).copied().unwrap_or(0) } else { ALL };
+                match i.flow_control() {
+                    FlowControl::Call if is_near(i) && i.mnemonic() != Mnemonic::Syscall && funcs.contains_key(&i.near_branch_target()) => add.push((i.near_branch_target(), at(next))),
+                    FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch if is_near(i) && !f.insns.contains_key(&i.near_branch_target()) => add.push((i.near_branch_target(), lo_f)),
+                    _ => {}
+                }
+                if !matches!(i.flow_control(), FlowControl::UnconditionalBranch | FlowControl::Return | FlowControl::IndirectBranch | FlowControl::Exception | FlowControl::Interrupt) && !f.insns.contains_key(&next) { add.push((next, lo_f)); }
+                if let Some(ts) = f.tables.get(&ip) { for &t in ts { if !f.insns.contains_key(&t) { add.push((t, lo_f)); } } }
+            }
+        }
+        let mut changed = false;
+        for (t, m) in add {
+            if let Some(v) = lo.get_mut(&t) { let n = *v | m | SP; if n != *v { *v = n; changed = true; } }
+        }
+        if !changed { break; }
+    }
+    if std::env::var_os("LIFTER_LIST_LIVEOUT").is_some() { for (a, m) in &ue { eprintln!("ue 0x{a:x} {m:04x}"); } }
+    if std::env::var_os("LIFTER_LIST_LIVEOUT").is_some() { for (a, m) in &lo { eprintln!("liveout 0x{a:x} {m:04x}"); } }
+    let n = lo.values().filter(|&&m| m != ALL).count();
+    eprintln!("liveout: {n} of {} functions give back fewer than all registers ({rounds} rounds)", lo.len());
+    lo
+}
 fn gpr(r: Register) -> usize {
     r.full_register().number()
 }
@@ -4295,6 +4451,7 @@ fn lift() {
     }
     // LIFTER_REGSETS=1: each function's registers read and written, itself and through what it calls (backend::REGSETS)
     if backend::regsets_on() && img.elf && !img.dos && !img.machine { let _ = backend::REGSETS.set(regsets(&funcs)); }
+    if std::env::var("LIFTER_LIVEOUT").is_ok_and(|v| v == "1") && img.elf && !img.dos && !img.machine && local_regs() != 0 { let _ = backend::LIVEOUT.set(liveout(&funcs, &img)); }
     if std::env::var_os("LIFTER_AGAIN_ALL").is_none() && !img.dos && !img.machine && again_span() != 0 { em.rare = Some(rare_funcs(&funcs, cut)); }
     let _ = em.img;
     let parts: usize = args.iter().position(|a| a == "--split").map(|i| args[i + 1].parse().expect("--split N")).unwrap_or(1).max(1);
@@ -4355,8 +4512,18 @@ fn lift() {
     // LIFTER_REGARGS=1: a Linux app's functions with their registers in rl (LIFTER_LOCAL_REGS) take them as wasm
     // arguments and give back rax (regargs)
     // (the files as the bodies were: a body's second copy makes the files' clusters others, LIFTER_REGARGS_GRAPH=after)
-    let len_pre: BTreeMap<u64, usize> = if regargs_on() { lifted.iter().map(|(e, b)| (*e, main_part(b).len())).collect() } else { BTreeMap::new() };
-    let graph_pre = if !stable && parts > 1 && split_graph_on() && regargs_on() && std::env::var("LIFTER_REGARGS_GRAPH").as_deref() != Ok("after") {
+    // (LIFTER_LIVEOUT: the files as if each return wrote all registers, backend::LO_MARK)
+    let lo_norm: Option<Vec<(u64, String)>> = backend::LIVEOUT.get().map(|_| lifted.iter().map(|(e, b)| {
+        let mut o = String::with_capacity(b.len()); let mut inside = false;
+        for (k, part) in b.split(backend::LO_MARK).enumerate() { if k > 0 { inside = !inside; } if inside { o.push_str("__builtin_memcpy(c->r,rl,sizeof rl);"); } else { o.push_str(part); } }
+        (*e, o)
+    }).collect());
+    if lo_norm.is_some() { for (_, b) in lifted.iter_mut() { if b.contains(backend::LO_MARK) { *b = b.replace(backend::LO_MARK, ""); } } }
+    let len_pre: BTreeMap<u64, usize> = if let Some(n) = &lo_norm { n.iter().map(|(e, b)| (*e, main_part(b).len())).collect() } else if regargs_on() { lifted.iter().map(|(e, b)| (*e, main_part(b).len())).collect() } else { BTreeMap::new() };
+    let graph_pre = if let (Some(n), true) = (&lo_norm, !stable && parts > 1 && split_graph_on()) {
+        let main: Vec<(u64, String)> = n.iter().map(|(e, b)| (*e, main_part(b).to_string())).collect();
+        Some(split_graph(&main, parts))
+    } else if !stable && parts > 1 && split_graph_on() && regargs_on() && std::env::var("LIFTER_REGARGS_GRAPH").as_deref() != Ok("after") {
         let main: Vec<(u64, String)> = lifted.iter().map(|(e, b)| (*e, main_part(b).to_string())).collect();
         Some(split_graph(&main, parts))
     } else { None };
