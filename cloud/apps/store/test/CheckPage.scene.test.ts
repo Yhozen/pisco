@@ -17,7 +17,7 @@ const wrong = "cd".repeat(32);
 const answer = Locator.inside(HtmlLocator.role("article"), HtmlLocator.role("heading", { level: 2 }));
 const link = (name: string) => HtmlLocator.role("link", { name });
 const button = (name: string) => HtmlLocator.role("button", { name });
-const zone = Locator.attr("class", "file-drop");
+const zone = HtmlLocator.role("group", { name: "Check a file" });
 
 const fileOf = (name: string, text = "a game") => new File([text], name);
 const dropped = (...files: ReadonlyArray<File>) => Drag.Dropped({ files });

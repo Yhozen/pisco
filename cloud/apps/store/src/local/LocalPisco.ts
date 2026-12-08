@@ -5,7 +5,15 @@ import { Schema } from "effect";
 import { Command, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { CheckIcon } from "../components/icons.ts";
+import { button } from "../ui/style.ts";
 import { AskLocal, MayReach, ReadMayReach } from "@pisco-cloud/local/probe";
+
+// A card that promises something, with a green mark before it; the Get page draws one too.
+export const promise =
+  "grid grid-cols-[auto_1fr] items-start gap-3 rounded-md border border-rule bg-surface p-4 text-sm/[1.55] [&_svg]:mt-[0.1rem] [&_svg]:size-5 [&_svg]:text-level-plays";
+
+// A question with its button under it.
+const OFFER = "grid justify-items-start gap-3";
 
 const Search = UiSchema.TaggedEnum({
   Silent: {},
@@ -55,13 +63,13 @@ export const LocalPisco = Html.component({
     const look = (label: string) =>
       h.button
         .key("look")
-        .class("button")
+        .class(button())
         .attr("type", "button")
         .on("click", LocalPiscoMessage.ClickedLook())
         .children(label);
 
     return h.div
-      .class("local")
+      .class("empty:hidden [&_p]:text-sm/[1.55] [&_p]:text-ink-2")
       .attr("aria-live", "polite")
       .onMount(ReadMayReach().pipe(Mount.map((may) => LocalPiscoMessage.ReadMayReach({ may }))))
       .children(
@@ -69,22 +77,22 @@ export const LocalPisco = Html.component({
           Silent: () => null,
           Offered: () =>
             h.div
-              .class("local__offer")
+              .class(OFFER)
               .children(
                 h.p("Is PISCO running on this computer already? Your browser may ask you before this page looks."),
                 look("Look for it"),
               ),
-          Looking: () => h.div.class("local__offer").children(h.p("Looking for PISCO on this computer…")),
+          Looking: () => h.div.class(OFFER).children(h.p("Looking for PISCO on this computer…")),
           Found: ({ version }) =>
             h.div
-              .class("promise")
+              .class(promise)
               .children(
                 CheckIcon(h),
                 h.div(h.b(`PISCO ${version} is running on this computer.`), " You do not need to install it."),
               ),
           Absent: () =>
             h.div
-              .class("local__offer")
+              .class(OFFER)
               .children(
                 h.p(
                   "No PISCO answered. It answers while ",
