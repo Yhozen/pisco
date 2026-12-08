@@ -76,12 +76,19 @@ function run(d, stateLib = null) {
   // a name the runtime asks for: in the app's folder, or "c:/..." on the drive (only an app image has one)
   const urlOf = (name) => (drive ? drive + enc_(driveName(name, folder)) : /^c:(\/|$)/i.test(name) ? null : dir + enc_(name));
   let index = null; const indexed = () => (index ??= Drive.fromIndex(driveIndex));   // (made when first asked: most pooled workers never are)
+  // a request sent; false when it could not be made. A blob URL of an OPFS file (?from=opfs) stops working once the
+  // file is changed or removed while the app runs: the request throws instead of answering 404, and the file is then
+  // missing, as a 404 is
+  const sent = (x, h) => {
+    try { x.send(); return true; } catch (e) { bus.postMessage({ out: `pisco: ${h ?? 'a file'} changed or was removed while the app ran (${e.message}): not read\n` }); return false; }
+  };
   const file = (name) => {
     if (!files.has(name)) {
       const h = driveIndex ? indexed().sha256(driveName(name, folder)) : null, u = driveIndex ? h && fileUrl(filesAt, h) : urlOf(name);
       let data = null;
       if (u) {
-        const x = new XMLHttpRequest(); x.open('GET', u, false); x.responseType = 'arraybuffer'; x.send();
+        const x = new XMLHttpRequest(); x.open('GET', u, false); x.responseType = 'arraybuffer';
+        if (!sent(x, h)) { files.set(name, null); return null; }
         if (x.status === 200) { data = new Uint8Array(x.response); bus.postMessage({ fetched: data.length }); }
         // a file named by its hash is checked against it (docs/spec/image.md#an-image-over-http)
         if (data && h && sha256(data) !== h) { bus.postMessage({ out: `pisco: ${u} does not have that sha256: not read\n` }); data = null; }
@@ -96,7 +103,8 @@ function run(d, stateLib = null) {
   const piece = (u, i, hashes, size) => {
     const key = `${u} ${i}`; if (pieces.has(key)) return pieces.get(key);
     const a = i * PIECE, b = Math.min(size, a + PIECE) - 1;
-    const x = new XMLHttpRequest(); x.open('GET', u, false); x.responseType = 'arraybuffer'; x.setRequestHeader('Range', `bytes=${a}-${b}`); x.send();
+    const x = new XMLHttpRequest(); x.open('GET', u, false); x.responseType = 'arraybuffer'; x.setRequestHeader('Range', `bytes=${a}-${b}`);
+    if (!sent(x, hashes[i])) return null;
     let data = x.status === 206 ? new Uint8Array(x.response) : x.status === 200 ? new Uint8Array(x.response).slice(a, b + 1) : null;
     if (data) bus.postMessage({ fetched: data.length });
     if (data && sha256(data) !== hashes[i]) { bus.postMessage({ out: `pisco: ${u}: its piece ${i} does not have its sha256: not read\n` }); data = null; }

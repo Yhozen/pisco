@@ -166,7 +166,8 @@ local server and the hosted site serve it):
 interface is version 0 ([host.md](host.md)), so a page runs only images of its own version. The files are at
 `../../../files/sha256/` from the image's folder; a server need know nothing of images to serve the tree.
 The page also plays the same tree kept in its origin's OPFS, below `pisco-build/` (`?app=<app>&from=opfs`,
-[player.md](../player.md)).
+[player.md](../player.md)). There each file's size must be the one `drive.json` gives, and `index.json` is written
+last.
 
 `drive.json` is a JSON document:
 

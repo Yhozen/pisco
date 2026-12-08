@@ -8,6 +8,7 @@
 //      /play/<v>/?app=hello32&from=opfs (its 7 checks pass) and ?app=doom&from=opfs (its fifth frame not one colour),
 //      and no request for images/ or files/ reaches the server
 //   3. an app that is not in OPFS: the player ends with 125
+//   4. one of hello32's files left empty in OPFS (a copy stopped part way): the player ends with 125 before it starts
 // The images: the arguments, or those of hello32 and doom in the store (PISCO_HOME, default ~/.pisco), or pulled
 // from the registry into out/opfsplay/home (target/release/pisco pull; PISCO names another pisco).
 import { spawn, spawnSync } from 'node:child_process'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os';
@@ -118,6 +119,16 @@ ok(asked.length === 0, `no request for the images' folders while they played fro
 await open(`?app=nothere&from=opfs&autostart=1`);
 exit = await until((l) => /^pisco exit /.test(l), 30000);
 ok(exit === 'pisco exit 125' && lines.some((l) => /opfs:pisco-build\/images\/nothere\/.*not found/.test(l)), `an app not in OPFS: ${exit || 'no exit'}, "${lines.find((l) => /not found/.test(l)) || ''}"`);
+
+// 4. a file of hello32's drive emptied, as a copy stopped part way leaves it
+const sizes = JSON.parse(fs.readFileSync(path.join(moved[0][1], 'hello32', version, 'drive.json'), 'utf8')).entries.filter((e) => e.sha256 && e.size > 0);
+const emptied = sizes[0]?.sha256;
+await evaluate(`(async () => { const d = await (await (await (await navigator.storage.getDirectory()).getDirectoryHandle('pisco-build')).getDirectoryHandle('files')).getDirectoryHandle('sha256');
+  const w = await (await d.getFileHandle('${emptied}')).createWritable(); await w.close(); })()`);
+await open(`?app=hello32&from=opfs&autostart=1&SW_CLOCK=16667`);
+exit = await until((l) => /^pisco exit /.test(l), 30000);
+ok(exit === 'pisco exit 125' && lines.some((l) => l.includes(emptied) && /do not have their size/.test(l)) && !lines.some((l) => /^\[PASS\]/.test(l)),
+  `a file left empty in OPFS: ${exit || 'no exit'}, "${lines.find((l) => /do not have their size/.test(l)) || ''}"`);
 
 console.log(failed ? `${failed} failed` : 'all passed');
 end(failed ? 1 : 0);

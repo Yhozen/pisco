@@ -495,6 +495,7 @@ async function start() {
   await gpuP;
   if (!adapter && q.get('needs')?.split(',').includes('webgpu')) { unsupported('webgpu', needsSay.webgpu); console.log('pisco exit 125'); return; }
   // an app image: its documents first (index.json, the manifest, the config: a few kB), then what the app needs is known
+  if (q.get('from') === 'opfs' && imageSource) log('image: from=opfs goes with ?app=: ?image= is read from its URL');
   if (q.get('app') && !version) log('image: ?app= needs the page as tools/web-export.mjs writes it (play/<version>/); ?image=<url> otherwise');
   let image = null;
   if (imageSource || q.get('app')) {

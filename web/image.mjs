@@ -258,7 +258,7 @@ export function httpSource(url) {
       const bytes = new Uint8Array(n); n = 0; for (const p of parts) { bytes.set(p, n); n += p.length; }
       return bytes;
     },
-    files: async () => new URL('../../../files/sha256/', base).href,
+    files: async () => new URL('../../../files/sha256/', base).href,   // (a file's size is checked when it is read)
   };
 }
 // An image in this origin's OPFS. A worker reads a file by a synchronous request, and it can make one to the blob URL
@@ -279,12 +279,17 @@ export function opfsSource(app, version) {
         const bytes = new Uint8Array(await f.arrayBuffer()); onBytes(bytes.length); return bytes;
       } catch (e) { if (missing(e)) return null; throw new Error(`image: ${where}${rel}: ${e.message}`); }
     },
-    async files(hexes) {
+    // each file must be there with the size drive.json gives: a copy stopped part way leaves files that are empty or
+    // short (getFileHandle with create makes the file before its bytes are written), and such an image is refused here
+    async files(sizes) {
       const d = await folder(['pisco-build', 'files', 'sha256']).catch((e) => { if (missing(e)) return null; throw e; });
-      const gone = [], urls = new Map(await Promise.all([...hexes].map(async (h) => {
-        try { return [h, URL.createObjectURL(await (await d.getFileHandle(h)).getFile())]; } catch (e) { if (d && !missing(e)) throw e; gone.push(h); return [h, null]; }
+      const gone = [], short = [], urls = new Map(await Promise.all([...sizes].map(async ([h, size]) => {
+        let f; try { f = await (await d.getFileHandle(h)).getFile(); } catch (e) { if (d && !missing(e)) throw e; gone.push(h); return [h, null]; }
+        if (f.size !== size) { short.push(`${h} (${f.size} bytes, not ${size})`); return [h, null]; }
+        return [h, URL.createObjectURL(f)];
       })));
       if (gone.length) throw new Error(`image: ${gone.length} of the drive's files are not in OPFS (pisco-build/files/sha256/), ${gone[0]} among them`);
+      if (short.length) throw new Error(`image: ${short.length} of the drive's files in OPFS do not have their size, ${short[0]} among them`);
       return urls;
     },
   };
@@ -293,7 +298,6 @@ export function opfsSource(app, version) {
 export const fileUrl = (files, hex) => (typeof files === 'string' ? files + hex : files.get(hex) ?? null);
 // The image's documents (index.json, the manifest, the config), each blob checked against its digest; the drive and
 // the modules when asked. onBytes(n): the bytes as they come (the page's `fetching`)
-export const fetchImage = (url, options) => readImage(httpSource(url), options);
 export async function readImage(source, { onBytes = () => {} } = {}) {
   const get = async (rel, digest) => {
     const bytes = await source.read(rel, { cache: !!digest, onBytes });
@@ -314,7 +318,7 @@ export async function readImage(source, { onBytes = () => {} } = {}) {
   image.loadDrive = async () => {
     const d = await source.read('drive.json', { cache: false, onBytes });
     image.driveIndex = d ? JSON.parse(utf8.decode(d)) : null;
-    if (image.driveIndex) image.files = await source.files(new Set(image.driveIndex.entries.filter((e) => e.sha256).map((e) => e.sha256)));
+    if (image.driveIndex) image.files = await source.files(new Map(image.driveIndex.entries.filter((e) => e.sha256).map((e) => [e.sha256, e.size ?? 0])));
     else if (source.layers) image.drive = source.layers;
     else throw new Error(`image: ${source.where}drive.json: not found`);
     return image;
