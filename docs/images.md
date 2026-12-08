@@ -165,7 +165,7 @@ its program. What the machine needs besides:
 |---|---|
 | run an app (`pisco run`) | Node 24 (`--chrome`: Google Chrome too) |
 | see and play one (`pisco open`) | a browser with WebGPU (`pisco` serves the page itself) |
-| build one (`pisco build`, `pisco install` of an app that is built here) | bash and Python 3 (the import table, the recipe's CPU); curl and tar. The compiler is fetched ([below](#the-toolchain)); the installers are read by `pisco` |
+| build one (`pisco build`, `pisco install` of an app that is built here) | curl and tar. The compiler is fetched ([below](#the-toolchain)); the installers are read by `pisco`, and the import table and the recipe's CPU are made by it (`pisco gen`: no bash or Python 3 since BP1) |
 | take a recipe from a git source | git |
 
 A Homebrew formula over v0.2.0's archives, `packaging/homebrew/pisco.rb`, declares Node, innoextract and
@@ -360,8 +360,7 @@ Both are pisco 0.2.0, so each replaces the other in `$PISCO_HOME/kit/0.2.0`; ins
   and Doom with an empty PATH (no node, no bun); in CI that day, hello64 and linux-hello on all four machines.
 - **What does not:** an app of `base/microvm-x64` (`linux`, `alpine`): Bun 1.4.5's JSPI fails on the machine's task
   switches (`JSPI stack scan failed: unrecognized type of Wasm frame: RestoreFrameMode`, with Bun 1.4.4 and 1.4.5;
-  only a canary Bun fixes it). `pisco run` says so in one line and how to run it with Node (`PISCO_HOST=node`). Building still needs bash and
-  Python 3, and a `[warmup]` build (Desire's) still runs `tools/hlsl-prep.mjs` with `node` (it needs dxc and a
+  only a canary Bun fixes it). `pisco run` says so in one line and how to run it with Node (`PISCO_HOST=node`). A `[warmup]` build (Desire's) still runs `tools/hlsl-prep.mjs` with `node` (it needs dxc and a
   checkout anyway).
 - **The stack:** Bun ignores a worker's `resourceLimits.stackSizeMb`, so `PISCO_STACK_MB` does nothing there.
   Node's default for pisco is 64 MB (`STACK_MB` in `web/run-node.mjs`, there since the first commit). No app we
