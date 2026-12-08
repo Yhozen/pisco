@@ -16,9 +16,9 @@ const button = (name: string) => HtmlLocator.role("button", { name });
 const frame = Locator.tag("iframe");
 const alert = HtmlLocator.role("alert");
 const now = Locator.attr("aria-current", "step");
-const bar = Locator.attr("class", "stage__bar");
+const bar = Locator.attr("data-stage-bar");
 
-const hint = Locator.attr("class", "fs-hint");
+const hint = Locator.attr("data-fs-hint");
 
 const ready: PlayerSays = { player: 1, type: "ready" };
 const firstFrame: PlayerSays = { player: 1, type: "first-frame", ms: 1640 };
@@ -153,7 +153,7 @@ describe("Player", () => {
         .emitted(PlayerEvents.Exited({ code: 0, ms: 252_000 }))
         .expect(Locator.text("Maze has ended."))
         .toExist()
-        .expect(Locator.attr("class", "player-state player-state--middle"))
+        .expect(Locator.attr("data-layer", "ended"))
         .toHaveText(/It ran for 4 min 12 s/)
         .click(button("Play again"))
         .expectMount(FollowPlayer())

@@ -90,21 +90,22 @@
   display: none;
 }
 
-/* Running: the player is the whole window (the store's player, its own CSS) */
+/* Running: the player is the whole window (the store's player, its own classes; found here by its data attributes) */
 .launcher-stage {
   position: fixed;
   inset: 0;
   z-index: 50;
-  border-radius: 0;
   display: grid;
   grid-template-rows: 1fr auto;
+  background: var(--color-stage);
+  color: var(--color-stage-ink);
 }
-.launcher-stage .player {
+.launcher-stage [data-player] {
   display: grid;
   grid-template-rows: 1fr auto;
   height: 100vh;
 }
-.launcher-stage .stage__screen {
+.launcher-stage [data-stage-screen] {
   aspect-ratio: auto;
   height: 100%;
   min-height: 0;
