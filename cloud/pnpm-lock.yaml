@@ -284,6 +284,15 @@ importers:
 
   apps/store:
     dependencies:
+      '@pisco-cloud/local':
+        specifier: workspace:*
+        version: link:../../packages/local
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.0
+
+  packages/local:
+    dependencies:
       effect:
         specifier: 'catalog:'
         version: 4.2.0

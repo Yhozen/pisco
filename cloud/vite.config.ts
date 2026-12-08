@@ -7,6 +7,9 @@ const notOurs = [
   ".claude/**",
   "apps/store/*.md",
   "apps/store/dist/**",
+  "apps/launcher/*.md",
+  "apps/launcher/dist/**",
+  "apps/launcher/test/e2e/*.md",
   "tools/oxlint/anti-slop/**",
   "pnpm-lock.yaml",
 ];
@@ -41,7 +44,7 @@ export default defineConfig({
     ignorePatterns: notOurs,
   },
   test: {
-    include: ["apps/*/test/**/*.test.ts"],
+    include: ["apps/*/test/**/*.test.ts", "packages/*/test/**/*.test.ts"],
     exclude: ["**/node_modules/**", "apps/site/test/smoke.test.ts"],
     testTimeout: 30_000,
     hookTimeout: 60_000,

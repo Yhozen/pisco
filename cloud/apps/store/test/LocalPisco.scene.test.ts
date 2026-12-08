@@ -4,7 +4,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
-import { AskLocal, ReadMayReach } from "../src/local/browser.ts";
+import { AskLocal, ReadMayReach } from "@pisco-cloud/local/probe";
 import { LocalPisco } from "../src/local/LocalPisco.ts";
 
 const button = (name: string) => HtmlLocator.role("button", { name });
