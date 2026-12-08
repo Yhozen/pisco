@@ -1,0 +1,193 @@
+# Building in the page: the plan (X1 and the store's S6)
+
+Rung 3 of [design/store.md](design/store.md#rung-3-nothing-installed-your-own-file): a person drops their own
+installer on the store, the browser tab builds the app with nothing installed, keeps it, and plays it with the same
+player. X0 measured that it works ([research/builder-in-the-page.md](research/builder-in-the-page.md), and its
+numbers in [folded.md](folded.md#builder-x0)): Narbacular Drop built in a Chrome tab in 515 s against 210 s natively,
+hello32 in 8 s, 1.1 to 1.8 GiB of memory while building. The lifter's change it asked for first (LP) is done.
+
+Status (2026-12-08): planned; nothing of BP1 to BP7 is built. X1 (BP1 to BP5) is the engine's part, the store's S6
+(BP6) the page's. The store's S6 is not the state research's S6 ([folded.md](folded.md#state-as-a-file-s0)).
+
+What the owner decided: rung 3 is offered as "an experiment", for about 30 MB fetched once, 1 to 2 GiB of memory
+while it builds, and minutes for a game. It is not for phones.
+
+## What changed since X0
+
+Read against the code on 2026-12-08, the research page's recommendation needed these corrections:
+
+1. **Extraction is Rust inside `pisco`** (`crates/pisco/src/installers.rs`: the `inno` and `cab` crates, our Wise,
+   InstallShield and zip readers). X0's innoextract and cabextract for WASI are not needed.
+2. **The same objects are not the same digest.** The image's config records clang's `--version` line (also in the
+   lift key), `pisco`'s version when it read an Inno Setup installer or a cabinet (`build.tools`), the lifter's
+   source hash (`kit.json`) and any `LIFTER_*` or `PISCO_TRACE_PC` setting; every object names its compiler in its
+   `producers` section.
+3. **The generated C is bash and python** (`tools/gen-imports.sh`, `tools/stdcall-sizes.sh`,
+   `tools/recipe-gen.py`), which a page cannot run. `imports.gen.c` also needs llvm-mingw's stdcall sizes for every
+   32-bit app (`apis/i686`, which a kit carries) and the exact order of `LC_ALL=C sort -u`.
+4. **No recipe's `url` can be fetched by a page:** DigiPen's are `http` (an `https` page cannot fetch them), and
+   GitHub's release files send no CORS headers. In the tab, the person drops every input.
+5. **The player reads images from the server only** (`web/image.mjs`, `web/browser/worker.js`).
+6. **X0's compile times predate c669b2c3** (its `-mllvm` limits); they are measured again.
+7. **The site sends gzip, not brotli:** the first fetch is about 30 MB, not 20.
+
+## What is decided
+
+- **The page runs `pisco` itself.** `pisco` and the lifter are built for `wasm32-wasip1` (their dependencies build
+  for it) and run on `browser_wasi_shim` over a kit held in memory: `bases/`, `rt/`, `apis/i686`, `kit.json`, and
+  the recipes the page can build, as they are at the release's tag. What runs a tool (the lifter, clang, the link)
+  goes through one boundary, so the tab's JavaScript runs those in workers. The build's file-system code stays; the
+  memory's file system is case-sensitive, as Linux is.
+- **The generated C in Rust:** `pisco gen imports|recipe|lifter-options`, the same bytes as the three scripts, which
+  it replaces. A native build then needs no python3.
+- **The runtime is compiled in the page**, once (about 15 s), and kept in OPFS by `compile_cached`'s key, which is
+  stable there (the root is always `/pisco`). No runtime objects are published.
+- **Linking as the driver does.** The tab runs `clang -###` in its own clang (nothing is run by it), and runs the
+  `wasm-ld` line it prints. The native build keeps the driver.
+- **The compiler**, in two steps: YoWASP's clang (`@yowasp/clang`, pinned) while the page is built; for done, a
+  clang and lld for WebAssembly built from wasi-sdk 34's LLVM (`895aa2c896ad`), with wasi-sdk's settings so that
+  `--version` reads the same, pinned in `packaging/toolchain.lock`. The test: the page's manifest digest is
+  `pisco build`'s. If a 32-bit host makes other code, the fallback is the same tree and config with another module,
+  and the page says "built in this browser", not PISCO's own bytes.
+- **Published per release, by content:** each part a blob at `/files/sha256/<hex>` (immutable, kept once, with a
+  gzip copy), listed by `/play/<v>/builder.json`: `pisco.wasm`, `lifter.wasm`, the kit as a tar, clang and lld,
+  and the C part of wasi-sdk 34's `wasm32-wasip1-threads` sysroot. The site and `pisco serve` send wasm there as
+  `application/wasm`, so a module compiles as it arrives and the browser keeps its code.
+- **The builder lives with the player**, in `web/builder/` (plain JavaScript), served under `/play/<v>/builder/`.
+  The store reaches it through a service in `@pisco-cloud/local`.
+- **Its events are `pisco`'s `InstallEvent`s** ([spec/local.md](spec/local.md)), ending with `job`: the store's
+  `BuildSteps` and `BuildProgress` draw them as they are, a kept piece as `step-done cached`.
+- **Kept in this origin's OPFS**, apart from the player's saves (`pisco/`): `pisco-build/toolchain/`,
+  `inputs/sha256/`, `cache/`, `images/<app>/<v>/` and `files/sha256/` (as served), `jobs/`. Written whole, then
+  closed; one build at a time (a Web Lock); `navigator.storage.persist()` asked when a build starts.
+- **The player reads an image from OPFS** with `?app=<n>&from=opfs`.
+- **The apps it builds:** a recipe of pinned, dropped files on a base the bundle has, with no `[warmup]`, no
+  `[shaders] translate`, no `width = "wasm64"`, no `copy` steps and no folder or Steam-only input. First
+  `windows-x86` (Narbacular Drop, Tag, MOHAA's demo), then Stockfish, Montezuma's Revenge and the PS5 demo. The
+  catalogue derives it as a top-level `in_tab` per app (not `page`, which names a maker's web page in `get`).
+  hello32 is built by the tests as a fixture, its input given by the test, outside this rule.
+
+## The order
+
+| # | What | Passes when |
+|---|---|---|
+| BP0 | this page; the research page folded; the links | `tests/run.sh folded spec` |
+| BP1 | `pisco` in phases, the generated C in Rust, `pisco` and the lifter for `wasm32-wasip1` | `tests/run.sh build store images layout spec`; the layers and the configs (lifter hash and lift key aside) of Narbacular Drop, Tag and hello32 unchanged; `pisco page prepare` for hello32 under Node's WASI |
+| BP2 | `web/builder/` with YoWASP's clang | `tests/run.sh pagebuild`: hello32 built in Node's WASI and in headless Chrome, its app layer and config (compiler aside) `pisco build`'s, its 7 checks pass; a stopped build goes on from its kept pieces; Stockfish's and the PS5 demo's lifted C the native lifter's |
+| BP3 | the bundle made and published per release; the catalogue's `builder` and `in_tab`; the spec | the two workflows on a branch write a tree `pnpm put --dry-run` takes; the smoke test fetches `builder.json` and a wasm blob, isolated, as `application/wasm` |
+| BP4 | clang and lld from `pisco build`'s own LLVM | Narbacular Drop built in headless Chrome has `pisco build`'s manifest digest, and hello32 in `tests/run.sh pagebuild`; the times against a native build measured again |
+| BP5 | the player from OPFS | hello32 and Doom's first picture played from OPFS in headless Chrome |
+| BP6 | the store's S6: `/build?where=web` | Scenes for every state; a Story; `pnpm test`; in headless Chrome, from `/check` to playing; screenshots |
+| BP7 | the other bases; Firefox, Safari, a real laptop; the results | a table of apps and browsers, with numbers |
+
+BP0 first. BP4 starts at once beside BP1: it needs nothing else, a try takes hours, and it decides done. Then BP2;
+then BP3 and BP5 side by side; BP6 can start on a stand-in builder once BP2 fixes the worker's messages. One pull
+request each; the spec changes with what it describes.
+
+The cost, in a person's working days: BP0 1, BP1 6 to 9, BP2 5 to 6, BP3 3, BP4 5 to 8, BP5 2, BP6 6, BP7 3; 31 to
+38 in all. X1 alone (BP1 to BP5) is 21 to 28 days, about 4 to 5 weeks, more than the 2 to 3 weeks first estimated:
+X0 did not count the scripts in Rust, `pisco` itself on WASI, or a compiler built to match.
+
+## BP1. `pisco` in phases, and for WebAssembly
+
+- `pisco gen imports|recipe|lifter-options`. Like the scripts: `IMP(...)` lines sorted and made unique as raw text
+  before they are rewritten (`gen-imports.sh`), names split at `@` as `stdcall-sizes.sh`'s awk does, `apis/i686`
+  read through a callback that natively fills `out/apis/i686` with `llvm-nm` as today. A test compares its output
+  with the scripts' for every recipe and `build-app.sh`'s fixtures; then `tools/build-app.sh` uses it, and the
+  scripts leave `packaging/kit.toml` and `publish.yml`.
+- `build.rs` in phases, each tool run through a `Runner`: `prepare` (the recipe, the inputs, extraction, `[files]`,
+  the tree and its lock, the census, the lift's arguments), `lift`, `compile` (each job's command and output, kept
+  ones left out), `link`, `pack`. Natively the `Runner` starts processes as now; `pisco page <phase>
+  <request.json>` runs one phase and writes the jobs it needs, for the tab to run. `clang --version` comes through
+  it too.
+- `pisco` for `wasm32-wasip1`: its 13 uses of `std::os::unix`, `libc` and `kill` by target; clippy's
+  `disallowed-methods` on the code `pisco page` runs (a process or a thread compiles for WASI and fails only when
+  it runs).
+- The lifter for `wasm32-wasip1`: its 256 MB stack set in `crates/lifter/build.rs` for that target alone;
+  `capstone-sys` behind a default feature, `a64`, left off there (an AArch64 ELF is refused, saying so).
+- Inno Setup's names that differ only in case make another tree on macOS than on Linux. The page follows Linux; a
+  test keeps it so, and the difference on macOS is a known one.
+
+## BP2. The builder in a page
+
+- `web/builder/build.mjs`: a module worker per build that runs `pisco.wasm` and `lifter.wasm` over the kit in
+  memory and posts the events. `compile.mjs`: the compilers, largest piece first (from X0's `compile-worker.mjs`),
+  clang's `WebAssembly.Module` compiled once and posted to each. `opfs.mjs`: what is kept, as above.
+  `drive.mjs`: `drive.json` from the layers, by `web/image.mjs`'s `driveIndex`.
+- `min(4, hardwareConcurrency - 1)` compilers, one where `navigator.deviceMemory` says under 8 (only Chrome has it;
+  without it, nothing is refused). Every worker ends before `done`, so the player has the memory.
+- `tools/builder-bundle.sh` makes the bundle from a kit and wasi-sdk 34. `browser_wasi_shim` and `@yowasp/clang`
+  in `THIRD_PARTY.md` and REUSE.
+
+## BP3. Published per release
+
+- `release.yml` makes the bundle (with llvm-mingw for `apis/i686`, as its kits job) and attaches
+  `builder-<v>.tar.gz`; `publish.yml` puts the blobs and `play/<v>/builder.json`; `tools/web-export.mjs` copies
+  `web/builder/`. The recipes go in as they are at the tag (`pisco recipe --json`, which the catalogue has, lacks
+  the extraction steps).
+- The uploader and `pisco serve` send wasm under `/files/` as `application/wasm`.
+- The catalogue: `builder` (`pisco`'s version and the bytes, once that version's `builder.json` is published) and
+  each app's `in_tab`, derived. [spec/catalogue.md](spec/catalogue.md), its schema and `tests/catalogue.mjs`;
+  [spec/image.md](spec/image.md) and `cloud/README.md` for `/files/` and `builder.json`; the licences (wasi-libc,
+  compiler-rt, LLVM) in `THIRD_PARTY.md` and `cloud/REUSE.toml`.
+- Tests run on `tools/serve.mjs` over a `web-export` tree. `pisco serve` does not serve the bundle: on a computer
+  with PISCO, rung 2 builds.
+
+## BP4. The compiler of `pisco build`'s own LLVM
+
+- `.github/workflows/clang-wasm.yml`, by hand: clang and lld for `wasm32-wasip1` from LLVM `895aa2c896ad`, with
+  wasi-sdk 34's CMake settings, after YoWASP's recipe; one module for both; a release of its own, pinned in
+  `toolchain.lock` and read by `tools/setup-toolchain.sh`. If one runner's six hours are not enough: two stages
+  with a cache, or once by hand on a large machine.
+- Early: one lifted piece and one runtime file compiled by it in Node's WASI, against wasi-sdk's objects.
+- The reference build runs with `LIFTER_*`, `PISCO_TRACE_PC`, `PISCO_HIGH_HEAP` and `WASI_SDK` unset.
+
+## BP5. The player from OPFS
+
+- `web/image.mjs` reads through a source: the server, or an OPFS folder with the same tree. Where the workers take
+  a file (`worker.js`, and the shaders in `main.js`) they get a lookup: for an OPFS image, blob URLs. First check
+  that a worker's synchronous XHR to a blob URL works, with a range; if not, one worker holds the OPFS handles and
+  answers the others (a handle is the worker's alone).
+- `?app=<n>&from=opfs`, in [player.md](player.md).
+
+## BP6. The store's S6
+
+- `@pisco-cloud/local`: `TabBuild`, provided once for the whole store (`entry.client.ts`) so a build goes on from
+  page to page: `supported`, `start({ app, version, input })` (a Stream of events), `stop`, `built`, `remove` (a file
+  another image uses stays), `space`; over `/play/<v>/builder/`, `<v>` the catalogue's `builder.pisco`; a stand-in
+  for tests.
+- From `/check` to `/build`: the file is copied into OPFS by its sha256 before the first step, and
+  `/build?where=web&app=<a>&input=<sha>` names it, so a reload finds it, and a build a reload stopped is offered to
+  go on.
+- `Build.ts` for the web: no job is not "lost" there; Play and the end come from the builder. Its words: "Building
+  in this tab", "Keep this tab open", "Built in this browser"; Stop: "What was done is kept; building again starts
+  from there".
+- Before it starts, what it costs, as [AnyPS5](https://boykopovar.github.io/AnyPS5/) says it: about N MB fetched
+  once and kept by the browser (`builder.bytes`; none when kept), 1 to 2 GB of memory, about M minutes (the
+  listing's `[build] seconds` times BP4's measured ratio, said to be an estimate; "a few minutes" without one), the
+  tab stays open, the app is kept in this browser only, the file goes nowhere. Then "Build it here".
+- No file yet: the drop zone, with the file's name, size and where to get it. A browser without what it needs
+  (OPFS writes, module workers, cross-origin isolation): one sentence and Get PISCO.
+- Where it starts, for apps with `in_tab`: `/check`'s exact match, "Build it in this tab (experiment)"; an app's Free
+  and Your copy panels, "Try building it in this tab (experiment)". Whether PISCO is on the computer comes from
+  `ReadServedHere`, or from asking `127.0.0.1` once the browser has allowed it: asking on every dropped file would
+  make Chrome ask the person each time.
+- `/library` on the web: "Built in this browser", each with Play and Remove, and the space they take, above the
+  card that says where the computer's library is. An app's page: "Play (built in this browser)".
+- The changelog gets one entry here, as this is what a person sees.
+
+## BP7. The other bases, other browsers, the results
+
+Stockfish, Montezuma's Revenge (both Ataris), the PS5 demo and MOHAA's demo built in the tab and compared with
+`pisco build`; Firefox and Safari (what works, what the page says where not); the owner's Mac's numbers. The results
+go here; then this page is folded.
+
+## Not in it
+
+- Saving the result outside the browser (a ZIP or a folder, as AnyPS5 does).
+- A tab's build handed to an installed PISCO.
+- An input fetched by the page (no CORS).
+- Phones.
+- The lifter writing WebAssembly itself (8 to 12 weeks; [folded.md](folded.md#builder-x0)).
+- brotli copies on the site.
+- The macOS difference in case for Inno Setup's names: said, not fixed.

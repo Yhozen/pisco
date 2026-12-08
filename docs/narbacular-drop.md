@@ -112,7 +112,7 @@ DLL as shipped is not liftable; a recipe has to unpack it or leave it out.
 One body (0x4976ca to 0x4c318e, six entry points into it) is 1.8 MB of C, and clang took 150 s for it at -O1,
 three quarters of the build. Since 2026-12-04 the lifter writes it as 13 parts (`split_body`): `pisco build` with
 an empty cache went from 210.0 s to 92.8 s on a 4-thread VM, with the same files and the same session
-checkpoints ([research/builder-in-the-page.md](research/builder-in-the-page.md#the-steps)).
+checkpoints ([folded.md](folded.md#builder-x0), X0 and LP).
 
 ## Start-up and the session without a screen (M2, M3)
 

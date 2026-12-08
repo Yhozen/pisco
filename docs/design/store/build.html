@@ -39,11 +39,12 @@
   const tick = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`;
   const from = app.kind === 'free' ? app.publisher : 'your file';
   // The steps, with what each took when Narbacular Drop was installed by pisco 0.2.0 from nothing (2026-12-04, Linux,
-  // 4 cores shared with a browser: 431 s; docs/images.md says about 4 minutes on a quiet machine). In the tab, the
-  // numbers are estimates the experiment (rung 3) would replace.
+  // 4 cores shared with a browser: 431 s; docs/images.md says about 4 minutes on a quiet machine). In the tab (rung 3),
+  // X0 measured the compiler's size and the compile's ratio (docs/research/builder-in-the-page.md); the person drops the
+  // file, as a page cannot fetch it from the maker's site (docs/building-in-the-page.md).
   const STEPS = [
-    { id: 'compiler', name: web ? 'Getting the compiler for this tab' : 'Getting the compiler', what: web ? 'Once. A C compiler that runs in the browser. The browser keeps it for next time.' : 'Once, for every app you build: 192 MB from its maker (wasi-sdk 34), checked, then kept.', t: 7.3, size: web ? '~60 MB (estimate)' : '192 MB', once: true },
-    { id: 'fetch', name: app.kind === 'free' ? `Downloading ${app.title} from ${app.publisher}` : `Reading ${app.input?.file || 'your file'}`, what: app.kind === 'free' ? `${mb(app.input.bytes)} from ${app.input.url.replace(/^https?:\/\//, '').split('/')[0]}, its maker’s own server.` : 'From your computer. It is not copied anywhere else.', t: 0.3, size: app.input?.bytes ? mb(app.input.bytes) : '' },
+    { id: 'compiler', name: web ? 'Getting the compiler for this tab' : 'Getting the compiler', what: web ? 'Once. A C compiler that runs in the browser. The browser keeps it for next time.' : 'Once, for every app you build: 192 MB from its maker (wasi-sdk 34), checked, then kept.', t: 7.3, size: web ? 'about 30 MB' : '192 MB', once: true },
+    { id: 'fetch', name: app.kind === 'free' && !web ? `Downloading ${app.title} from ${app.publisher}` : `Reading ${app.input?.file || 'your file'}`, what: app.kind === 'free' && !web ? `${mb(app.input.bytes)} from ${app.input.url.replace(/^https?:\/\//, '').split('/')[0]}, its maker’s own server.` : 'From your computer. It is not copied anywhere else.', t: 0.3, size: app.input?.bytes ? mb(app.input.bytes) : '' },
     { id: 'check', name: 'Checking it is the right file', what: 'Its fingerprint (sha256) is the one the recipe names, to the last byte.', t: 0.4 },
     { id: 'unpack', name: 'Unpacking the installer', what: 'The files it would have put in Program Files, without running it.', t: 2.7 },
     { id: 'read', name: 'Reading its code', what: 'Its 1.45 MB Windows program, read and translated, one function at a time.', t: 2.9 },
@@ -56,7 +57,7 @@
     Object.assign(STEPS[4], { t: 28.1, what: 'Its Windows program, read and translated, one function at a time.' }), Object.assign(STEPS[5], { t: 673.7 }), Object.assign(STEPS[6], { t: 0.7, what: 'Direct3D 9, DirectInput and FMOD Ex, as PISCO imitates them: 36 files, 35 already built.' }),
     Object.assign(STEPS[7], { what: web ? STEPS[7].what : 'The app is kept on this computer: 113.8 MB.' });
   const native = STEPS.reduce((n, s) => n + s.t, 0);
-  if (web) STEPS[5].t *= 2.5;   // an estimate: clang in WebAssembly is slower than native (the experiment will measure it)
+  if (web) STEPS[5].t *= 2.2;   // clang in WebAssembly: 2.13 to 2.4 times the native compile (X0)
   const total = STEPS.reduce((n, s) => n + s.t, 0);
   const fmt = (s) => s < 60 ? `${s.toFixed(s < 10 ? 1 : 0)} s` : `${Math.floor(s / 60)} min ${String(Math.round(s % 60)).padStart(2, '0')} s`;
   const left = (s) => s < 50 ? 'less than a minute left' : `about ${Math.ceil(s / 60)} min left`;
@@ -72,14 +73,14 @@
       <div id="result"></div>
     </div>
     <aside class="stack">
-      ${web ? `<div class="done-card" style="gap:var(--s-3)"><h2 class="t-heading">In the tab, or on your computer</h2><p class="t-small muted">What building here would change. Numbers in amber are estimates: the experiment (rung 3) is what would measure them.</p>
+      ${web ? `<div class="done-card" style="gap:var(--s-3)"><h2 class="t-heading">In the tab, or on your computer</h2><p class="t-small muted">What building here would change. Numbers in amber are estimates or what is planned; the others are measured.</p>
         <div class="compare"><div><span></span><span>This tab</span><span>PISCO installed</span></div>
           <div><span>Install</span><span>nothing</span><span>one line, 4 MB</span></div>
-          <div><span>Compiler</span><span class="est">~60 MB, kept by the browser</span><span>192 MB, once</span></div>
+          <div><span>Compiler</span><span class="est">about 30 MB once, kept by the browser</span><span>192 MB, once</span></div>
           <div><span>Building</span><span class="est">~${Math.round(total / 60)} min, tab open</span><span>${fmt(native)}; the window can close</span></div>
           <div><span>Your file</span><span>stays in the tab</span><span>stays on the computer</span></div>
           <div><span>The app</span><span>this browser only</span><span>any browser, any folder</span></div>
-          <div><span>If the tab closes</span><span class="est">starts over (or resumes, if we keep parts)</span><span>goes on</span></div></div></div>`
+          <div><span>If the tab closes</span><span class="est">what was built is kept; it goes on from there</span><span>goes on</span></div></div></div>`
         : `<div class="done-card" style="gap:var(--s-3)"><h2 class="t-heading">While it builds</h2><p class="t-small">The game’s code is translated and compiled once, on this computer, so it can run in a browser without an emulator. Next time it starts at once.</p>
           <p class="t-small muted">Nothing of ${esc(app.title)} is sent anywhere. Stopping is safe: what is done is kept, and building again starts from there.</p>
           <button class="button" type="button" id="cancel">Stop building</button></div>`}
