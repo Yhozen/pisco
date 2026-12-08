@@ -18,6 +18,11 @@
 #            multiply-adds and register copies: each line must be what the same source prints built for this
 #            machine (fixtures/loops/expected.txt), the lifted C must hold a loop that keeps its flags, and the
 #            lifter must say a loop with a call inside counts its rounds
+#   insn     tools/proofs/x86/native.sh: 1,506 instruction forms (tools/proofs/x86/gen.py) assembled, lifted, and run
+#            on this machine's CPU from 2,000 register states each, against the lifted C with the real rt/cpu.h and
+#            against x86spec.h, written from Intel's manual: both must leave what the CPU leaves (bits the manual
+#            leaves undefined aside) and stop where it faults. No prover (`tests/run.sh proofs` proves the same forms).
+#            Skipped without x86-64, GNU as, ld and objcopy, clang, or the built lifter
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again)
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
@@ -94,6 +99,11 @@
 #            AgentFS reads, what the host writes the guest reads, a file open and a loop writing across a snapshot
 #            (needs the Linux image; out/tools/agentfs from tools/setup-agentfs.sh cli, or the SDK)
 #   changelog  tools/changelog.mjs: every entry in changelog/ (the changelog on GitHub Pages) is well formed
+#   proofs   (not in the default) tools/proofs/run.sh: the proof of concept of docs/research/formal-verification.md.
+#            1,506 instruction forms, assembled and lifted, proved by CBMC to leave every register and flag as Intel's
+#            manual says (tools/proofs/x86: the forms known to fail are listed there, and the step fails when the list
+#            changes); the same facts in Lean and in Rocq; the GPU ring's model checked by TLC. 30 minutes. A leg
+#            whose prover is not in ~/tools/proofs is skipped (tools/proofs/setup.sh)
 #   folded   tests/folded.mjs: every record in docs/folded.md names its full text at a commit (found there when the
 #            commit is in this clone), every link to a record finds one, and no Markdown link points to a missing page
 #   chrome   hello, threads and cxx again in headless Chrome (WebGPU on SwiftShader), the 32-bit apps and linux-hello
@@ -670,7 +680,7 @@ WINSDK=${WINSDK:-$HOME/winsdk}
 SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.zip}
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
-for s in ${*:-build layout spec store relay node bench loops win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog folded}; do case $s in
+for s in ${*:-build layout spec store relay node bench loops insn win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog folded}; do case $s in
   build)  step build build ;;
   layout) step layout tests/layout.sh ;;
   spec) step spec tests/spec.sh ;;
@@ -679,6 +689,7 @@ for s in ${*:-build layout spec store relay node bench loops win32 win64 ucrt wa
   node)   LINES_SHOWN=8 step node tests/regress.sh ;;
   bench)  step bench bench ;;
   loops)  LINES_SHOWN=2 step loops loops ;;
+  insn)   if why=$(tools/proofs/x86/native.sh can); then step insn tools/proofs/x86/native.sh test out/insn; else echo "skip  insn: $why"; fi ;;
   win32)  LINES_SHOWN=4 step win32 win32 ;;
   win64)  step win64 win64 ;;
   ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
@@ -720,6 +731,7 @@ for s in ${*:-build layout spec store relay node bench loops win32 win64 ucrt wa
   gdi)    LINES_SHOWN=5 step gdi gdi ;;
   d3dreflect) step d3dreflect d3dreflect ;;
   changelog) step changelog node tools/changelog.mjs ;;
+  proofs) if [ -d "${PROOFS_TOOLS:-$HOME/tools/proofs}" ]; then LINES_SHOWN=8 step proofs tools/proofs/run.sh; else echo "skip  proofs: no provers in ${PROOFS_TOOLS:-$HOME/tools/proofs} (tools/proofs/setup.sh)"; fi ;;
   folded) step folded node tests/folded.mjs ;;
   d3dx)   if [ -f "$D3DX_DLL" ]; then step d3dx d3dx; else echo "skip  d3dx: no d3dx9_35.dll in D3DX_DLL=$D3DX_DLL (Tag's installer has one)"; fi ;;
   ndgfx)  if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=16 ND=$ND step ndgfx tests/gfx/nd.sh; else echo "skip  ndgfx: the game is not installed (ND=$ND)"; fi ;;

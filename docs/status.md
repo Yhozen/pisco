@@ -367,6 +367,16 @@ reasoning and the measurements that chose it: [folded](folded.md#kernel-as-an-ap
   10 of [research/x86-paths.md](research/x86-paths.md)): `tools/x64` builds the fork's kernel with our patches
   (`tools/x64/patches`), and `tests/run.sh x64` runs our process and libc tests on it against their native runs.
   Summaries: [folded](folded.md#status-microvm-x86-research).
+- **Research, formal verification** ([research/formal-verification.md](research/formal-verification.md),
+  `tools/proofs`, `tests/run.sh proofs`): which prover fits which part of PISCO, and a proof of concept in four. A SAT
+  solver (CBMC) on the lifter's own output for 1,506 instruction forms, against Intel's manual written as C and
+  tested on the CPU: 1,472 proved for every input, 29 shown wrong (rotates of a byte by 8, OF after `shld`, a 32-bit
+  `shld` by 0, divisions whose quotient does not fit, a 64-bit `idiv` that stops), 5 open. All 29 fixed in
+  `rt/cpu.h` and the lifter: then 1,494 proved, 0 wrong, 12 open (divisions and the 64-bit multiplications, which
+  the solver does not finish). `tests/run.sh insn`, a default step, runs the forms on the CPU against the lifted C
+  and the specification, no prover needed. The same
+  facts in Lean 4 and Rocq, `mulhu64` proved where the solvers give no answer, and the GPU ring model-checked in
+  TLA+: it holds without its timeouts.
 - **Research, upstream's x86-64 as the base** (x86-paths.md, section 11): unkernel's `x86-exp` runs x86-64 programs as
   tasks beside arm64 ones on one kernel; merged into Yhozen/unkernel's `poc2` it is the base now, with an "x86-64"
   folder in the page's launcher (Debian's amd64 Galculator and GTK 3 demo, Sublime Text's own x64 build). The

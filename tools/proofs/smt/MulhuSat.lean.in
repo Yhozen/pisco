@@ -1,0 +1,27 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+/-
+rt/cpu.h's mulhu64 for halves of HALF bits, as a question for Lean's bit-blaster. tools/proofs/run.sh smt writes the
+width in (HALF, FULL = 2 HALF, WIDE = 4 HALF) and times it; mulhu.py asks the SMT solvers the same question.
+tools/proofs/lean/Pisco.lean has the proof at 32 bits that needs no solver.
+-/
+import Std.Tactic.BVDecide
+
+def mulhu (a b : BitVec FULL) : BitVec FULL :=
+  let al := (a.setWidth HALF).setWidth FULL
+  let ah := a >>> HALF
+  let bl := (b.setWidth HALF).setWidth FULL
+  let bh := b >>> HALF
+  let lo := al * bl
+  let m := ah * bl
+  let n := al * bh
+  let mid := m + n
+  let c1 : BitVec FULL := if mid.ult m then 1 else 0
+  let mid2 := mid + (lo >>> HALF)
+  let c2 : BitVec FULL := if mid2.ult mid then 1 else 0
+  ah * bh + (mid2 >>> HALF) + ((c1 + c2) <<< HALF)
+
+theorem mulhu_sat (a b : BitVec FULL) :
+    mulhu a b = ((a.setWidth WIDE * b.setWidth WIDE) >>> FULL).setWidth FULL := by
+  simp only [mulhu]; bv_decide (config := { timeout := 100 })
+
+#print axioms mulhu_sat
