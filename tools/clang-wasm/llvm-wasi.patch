@@ -1,9 +1,10 @@
 YoWASP's port of LLVM's Support library, clang's driver and lld to WASI (https://github.com/YoWASP/llvm-project,
 commit 97196c8eeb1d on llvmorg-22.1.0+wasm: "Conditionalize use of POSIX features missing on WASI/WebAssembly"),
-refreshed to apply without fuzz to LLVM 895aa2c896ad (wasi-sdk 34's): its libc++ part left out, AddSignalHandler's
-stub given the third argument LLVM has since. tools/build-clang-wasm.sh applies it. It changes what the host program
-calls (signals, processes, file locks, setjmp), not what clang or lld make. Licence: Apache-2.0 WITH LLVM-exception,
-as LLVM's (REUSE.toml).
+refreshed for LLVM 895aa2c896ad (wasi-sdk 34's) to apply without fuzz: its libc++ part left out; what LLVM changed
+since, made the same way (AddSignalHandler's and installExceptionOrSignalHandlers's stubs take the argument they take
+now, randomAccessImpl has no madvise, the driver raises no signal). tools/build-clang-wasm.sh applies it. It changes
+what the host program calls (signals, processes, file locks, setjmp, madvise), not what clang or lld make.
+Licence: Apache-2.0 WITH LLVM-exception, as LLVM's (REUSE.toml).
 
 diff --git a/clang/include/clang/Support/Compiler.h b/clang/include/clang/Support/Compiler.h
 index d7f7a0b09..66d6c5b30 100644
@@ -31,6 +32,28 @@ index e606cdc4c..7743813a0 100644
        getpid();
  #else
        0;
+diff --git a/clang/tools/driver/driver.cpp b/clang/tools/driver/driver.cpp
+index d4d913a89..82a78686c 100644
+--- a/clang/tools/driver/driver.cpp
++++ b/clang/tools/driver/driver.cpp
+@@ -55,7 +55,7 @@
+ #include <optional>
+ #include <set>
+ #include <system_error>
+-#if LLVM_ON_UNIX
++#if LLVM_ON_UNIX && !defined(__wasi__)
+ #include <signal.h>
+ #endif
+ 
+@@ -474,7 +474,7 @@ int clang_main(int Argc, char **Argv, const llvm::ToolContext &ToolContext) {
+     Res = 1;
+ #endif
+ 
+-#if LLVM_ON_UNIX
++#if LLVM_ON_UNIX && !defined(__wasi__)
+   // On Unix, signals are represented by return codes of 128 plus the signal
+   // number. If the return code indicates it was from a signal handler, raise
+   // the signal so that the exit code includes the signal number, as required
 diff --git a/lld/Common/Filesystem.cpp b/lld/Common/Filesystem.cpp
 index c2d364419..c2c97c482 100644
 --- a/lld/Common/Filesystem.cpp
@@ -140,7 +163,7 @@ index 9fe748981..5c8b94e44 100644
  }
  
 diff --git a/llvm/lib/Support/CrashRecoveryContext.cpp b/llvm/lib/Support/CrashRecoveryContext.cpp
-index 493ba951f..df96ad1f8 100644
+index 493ba951f..d8afb3b96 100644
 --- a/llvm/lib/Support/CrashRecoveryContext.cpp
 +++ b/llvm/lib/Support/CrashRecoveryContext.cpp
 @@ -13,8 +13,15 @@
@@ -191,7 +214,7 @@ index 493ba951f..df96ad1f8 100644
  
      // Otherwise let the caller decide of the outcome of the crash. Currently
      // this occurs when using SEH on Windows with MSVC or clang-cl.
-@@ -335,7 +344,16 @@ static void uninstallExceptionOrSignalHandlers() {
+@@ -335,7 +344,17 @@ static void uninstallExceptionOrSignalHandlers() {
    }
  }
  
@@ -202,14 +225,15 @@ index 493ba951f..df96ad1f8 100644
 +//
 +// WASI traps are always fatal, and recovery is not possible. Do nothing.
 +
-+static void installExceptionOrSignalHandlers() {}
++static void
++installExceptionOrSignalHandlers(bool NeedsPOSIXUtilitySignalHandling) {}
 +static void uninstallExceptionOrSignalHandlers() {}
 +
 +#else // !_WIN32 && !__wasi__
  
  // Generic POSIX implementation.
  //
-@@ -431,10 +449,12 @@ bool CrashRecoveryContext::RunSafely(function_ref<void()> Fn) {
+@@ -431,10 +450,12 @@ bool CrashRecoveryContext::RunSafely(function_ref<void()> Fn) {
      CrashRecoveryContextImpl *CRCI = new CrashRecoveryContextImpl(this);
      Impl = CRCI;
  
@@ -222,7 +246,7 @@ index 493ba951f..df96ad1f8 100644
    }
  
    Fn();
-@@ -481,7 +501,9 @@ bool CrashRecoveryContext::isCrash(int RetCode) {
+@@ -481,7 +502,9 @@ bool CrashRecoveryContext::isCrash(int RetCode) {
  bool CrashRecoveryContext::throwIfCrash(int RetCode) {
    if (!isCrash(RetCode))
      return false;
@@ -363,7 +387,7 @@ index bac208a7d..2fa9db84c 100644
    if (M.Address == nullptr || M.AllocatedSize == 0)
      return std::error_code();
 diff --git a/llvm/lib/Support/Unix/Path.inc b/llvm/lib/Support/Unix/Path.inc
-index d01967330..feeac99bb 100644
+index d01967330..0cf21f3c2 100644
 --- a/llvm/lib/Support/Unix/Path.inc
 +++ b/llvm/lib/Support/Unix/Path.inc
 @@ -31,7 +31,9 @@
@@ -458,6 +482,15 @@ index d01967330..feeac99bb 100644
    // If we don't have madvise, or it isn't beneficial, treat this as a no-op.
  #elif defined(POSIX_MADV_WILLNEED)
    ::posix_madvise(Mapping, Size, POSIX_MADV_WILLNEED);
+@@ -948,7 +963,7 @@ void mapped_file_region::randomAccessImpl() {
+   assert(Mode == mapped_file_region::readonly);
+   if (!Mapping)
+     return;
+-#if defined(__MVS__) || defined(_AIX)
++#if defined(__MVS__) || defined(_AIX) || defined(__wasi__)
+   // If we don't have madvise, or it isn't beneficial, treat this as a no-op.
+ #elif defined(POSIX_MADV_RANDOM)
+   ::posix_madvise(Mapping, Size, POSIX_MADV_RANDOM);
 @@ -1318,6 +1333,9 @@ Expected<size_t> readNativeFileSlice(file_t FD, MutableArrayRef<char> Buf,
  
  std::error_code tryLockFile(int FD, std::chrono::milliseconds Timeout,
