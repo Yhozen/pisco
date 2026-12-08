@@ -28,7 +28,8 @@
 #            in Unicorn (QEMU's RISC-V core) from 2,000 states each, against the lifted C with the real
 #            rt/linux-rv64/rv64.h (on this machine, and as wasm in Node when wasi-sdk is there) and against rvspec.h,
 #            written from the RISC-V manual: both must leave what Unicorn leaves, but for the forms in
-#            tools/proofs/rv64/known.txt. 35 s. Skipped without llvm-mc, clang, the built lifter, or Unicorn's C
+#            tools/proofs/rv64/known.txt (none). Before that rounding.c: rv64.h's rounding modes other than to
+#            nearest against this machine's. 40 s. Skipped without llvm-mc, clang, the built lifter, or Unicorn's C
 #            library (pip install unicorn==2.1.4; PROOFS_PYTHON names the python3 it is in)
 #   a64insn  tools/proofs/a64/check.sh: 1,155 AArch64 integer, load and store forms (tools/proofs/a64/gen.py)
 #            assembled (llvm-mc), lifted one word at a time (`lifter --a64-one`), and run in Unicorn (QEMU's AArch64

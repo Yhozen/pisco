@@ -335,10 +335,12 @@ def emit(pc, ins, size, label, out):
             put = (lambda e: f'{F(rd)}=PS({e});') if S else (lambda e: f'{F(rd)}=PD({e});')
             A, B, C = g(fa), g(fb), g(fc)
             sfx = 'f' if S else ''
-            e = {'fadd': f'{A}+{B}', 'fsub': f'{A}-{B}', 'fmul': f'{A}*{B}', 'fdiv': f'{A}/{B}', 'fsqrt': f'__builtin_sqrt{sfx}({A})',
+            x = 'S' if S else 'D'   # (the operations that round take the instruction's rm: rv2c-rt.h)
+            e = {'fadd': f'FADD_{x}({A},{B},{rm})', 'fsub': f'FSUB_{x}({A},{B},{rm})', 'fmul': f'FMUL_{x}({A},{B},{rm})',
+                 'fdiv': f'FDIV_{x}({A},{B},{rm})', 'fsqrt': f'FSQRT_{x}({A},{rm})',
                  'fmin': f'FMIN{sfx.upper() or "D"}({A},{B})', 'fmax': f'FMAX{sfx.upper() or "D"}({A},{B})',
-                 'fmadd': f'__builtin_fma{sfx}({A},{B},{C})', 'fmsub': f'__builtin_fma{sfx}({A},{B},-{C})',
-                 'fnmsub': f'__builtin_fma{sfx}(-{A},{B},{C})', 'fnmadd': f'__builtin_fma{sfx}(-{A},{B},-{C})'}.get(base)
+                 'fmadd': f'FMA_{x}({A},{B},{C},{rm})', 'fmsub': f'FMA_{x}({A},{B},-{C},{rm})',
+                 'fnmsub': f'FMA_{x}(-{A},{B},{C},{rm})', 'fnmadd': f'FMA_{x}(-{A},{B},-{C},{rm})'}.get(base)
             if e: out.append(put(e))
             else:
                 if S:
@@ -359,16 +361,19 @@ def emit(pc, ins, size, label, out):
             W(f'{fn}((double){g}({fa}),{rm})')
         elif n.startswith(('fcvt.s.', 'fcvt.d.')) and n.split('.')[2] in ('w', 'wu', 'l', 'lu'):
             kind = n.split('.')[2]; S = n.startswith('fcvt.s')
-            src = {'w': f'(i32){a}', 'wu': f'(u32){a}', 'l': f'(i64){a}', 'lu': f'(u64){a}'}[kind]
-            out.append(f'{F(rd)}=' + (f'PS((float){src});' if S else f'PD((double){src});'))
-        elif n == 'fcvt.s.d': out.append(f'{F(rd)}=PS((float)FD({fa}));')
+            v = {(True, 'w'): f'PS(CVT_S_L((i64)(i32){a},{rm}))', (True, 'wu'): f'PS(CVT_S_L((i64)(u32){a},{rm}))',
+                 (True, 'l'): f'PS(CVT_S_L((i64){a},{rm}))', (True, 'lu'): f'PS(CVT_S_LU((u64){a},{rm}))',
+                 (False, 'w'): f'PD((double)(i32){a})', (False, 'wu'): f'PD((double)(u32){a})',
+                 (False, 'l'): f'PD(CVT_D_L((i64){a},{rm}))', (False, 'lu'): f'PD(CVT_D_LU((u64){a},{rm}))'}[(S, kind)]
+            out.append(f'{F(rd)}={v};')
+        elif n == 'fcvt.s.d': out.append(f'{F(rd)}=PS(CVT_S_D(FD({fa}),{rm}));')
         elif n == 'fcvt.d.s': out.append(f'{F(rd)}=PD((double)FS({fa}));')
         elif n == 'fmv.x.w': W(f'(i64)(i32)(u32){fa}')
         elif n == 'fmv.x.d': W(fa)
         elif n == 'fmv.w.x': out.append(f'{F(rd)}=BOX((u32){a});')
         elif n == 'fmv.d.x': out.append(f'{F(rd)}={a};')
-        elif n == 'fclass.s': W(f'FCLASS((double)FS({fa}),1)')
-        elif n == 'fclass.d': W(f'FCLASS(FD({fa}),0)')
+        elif n == 'fclass.s': W(f'FCLASS_S(UNBOX({fa}))')
+        elif n == 'fclass.d': W(f'FCLASS_D({fa})')
         else: raise Exception('no emitter for ' + n)
 
 def main():

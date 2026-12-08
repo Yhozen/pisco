@@ -490,8 +490,7 @@ What it found, all in floating point, all confirmed in Unicorn and in the wasm b
    sees different answers from run to run.
 3. **The rounding mode is not used for arithmetic** (32 forms). `fadd.s rtz`, `fcvt.s.l rup`, and the `dyn` forms
    under a `frm` other than round-to-nearest round to nearest. Conversions to integers do use it (`CVT_*`, `RND`).
-   Wasm has only round-to-nearest, so this needs software rounding (or a correction step from the exact error, as
-   `2Sum` gives for add and sub); it is not fixed here.
+   Wasm has only round-to-nearest, so this needs software rounding, or a correction step from the exact error.
 4. **FCLASS says quiet for a signalling NaN** (2 forms), as `rv64.h`'s own comment says.
 
 No integer form differs: the specification, Unicorn, the lifted C on this host and as wasm agree, and CBMC finds
@@ -501,7 +500,29 @@ no state where the lifted C leaves what the manual does not.
 register whose upper half is not all ones as the canonical NaN; `PS` and `PD` write the canonical NaN for any NaN.
 One comparison more per single-precision operand and per result. After the fixes, in Unicorn and as wasm, 34
 forms differ (32 rounding, 2 FCLASS), and 38 on this host (4 more: x86-64's `fmin` and `fmax`); `rv64/known.txt`
-lists them. The integer forms, and so the proof, do not change. 3 and 4 are open.
+lists them. The integer forms, and so the proof, do not change.
+
+**Fixed** (3, 4, and x86-64's `fmin`, the same two files and both front ends, `rv64.rs` and `rv2c.py`, which still
+write the same C: byte-identical for an ELF of all 450 forms). An operation that rounds (the arithmetic, `fsqrt`,
+the fused forms, the conversions to floating point that can be inexact) takes the instruction's `rm` and reads
+`frm` for `dyn`. In round-to-nearest, the only mode wasm has and the one programs use, it is the host's operation
+and one test of `frm`: on 50 million dependent multiply, add, divide and subtract in Node, no measurable
+difference. In the other four (toward zero, down, up, to nearest with ties away) the result rounded to nearest
+moves one step when the exact result says so. What says so is the sign of the exact result less the rounded one,
+and whether that is a tie, computed exactly from a few doubles: a single's operation is exact in double; a
+double's sum by TwoSum, its products by `fma` on the operands' mantissas (`frexp`), so that nothing underflows; a
+quotient by the sign of `a - r*b`, a root by that of `a - r*r`; their sum's sign by Shewchuk's grow-expansion.
+Plus IEEE 754's rule for an exact zero sum rounding down (-0). `FCLASS` reads the register's bits, not a value
+converted to double (which quietens a signalling NaN). `FMIN` and `FMAX` are written out, not libm's.
+
+The forms in Unicorn do not reach the corners (and `rvfspec.h`, on fenv, has no ties-away arithmetic), so
+`rv64/rounding.c` tests the slow path alone against this machine's own directed rounding, with RMM from a wider
+format (a tie is exact there), on inputs at the edges: subnormal, near overflow, few bits, exponents far apart,
+sums that cancel. 112 million operations (each of add, mul, div, sqrt, fma and four conversions, single and double,
+four modes) and none differs; five faults planted in it one at a time (no ties, no -0 for a zero `fma`, either
+end of `fma`'s exponent gap, TwoSum's error dropped) are each found in 200,000 inputs a mode. After the fixes 0 of
+450 forms differ, on this host and as wasm (900,000 runs each); `rv64/known.txt` is empty, and `check.sh` now also
+fails when it lists a form that no longer differs.
 
 Not covered for RV64: a proof of the floating-point forms (CBMC's floating point is exact but slow, and the
 specification's NaN rules are the part to trust; they are checked in Unicorn only); `fflags`, the exception flags,
