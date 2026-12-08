@@ -2,7 +2,8 @@
 // Starts a lifted title in this page: ?wasm=<title.wasm>&exe=<the title's .exe>&args=<space-separated>
 // or an app image (web/image.mjs, docs/images.md): ?image=<the image's URL, served by tools/serve.mjs>&args=<more>
 // or, where the page was exported beside its images (tools/web-export.mjs: play/<version>/), ?app=<name>: the image
-// images/<name>/<the page's version>/ of the same tree
+// images/<name>/<the page's version>/ of the same tree; ?app=<name>&from=opfs: the same folder in this origin's OPFS
+// (pisco-build/images/<name>/<version>/, its files in pisco-build/files/sha256/: docs/building-in-the-page.md)
 // The app's threads (its main thread too) run in workers; this page owns what a console would: the GPU
 // (web/gpu/backend.js, on this thread), the speakers (an AudioWorklet playing the app's mixer ring), and the
 // gamepad and the keys held (written into the app's input block) and, for a Windows app (desktop or console), the
@@ -23,7 +24,7 @@
 //          &touch=<controls> (experimental, docs/player.md#touch: the app's gamepad drawn over the picture where there
 //          is a touchscreen and no gamepad; touch.js, loaded only then)
 import { startBackend } from '../gpu/backend.js';
-import { fetchImage, Drive, driveName } from '../image.mjs';
+import { readImage, httpSource, opfsSource, fileUrl, Drive, driveName } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
 import { memoryImport, appMemory, checkMemory } from '../memory64.mjs';
 import { startVideo as mediaVideo, startAudio as mediaAudio } from './media.js';
@@ -482,8 +483,10 @@ const gpuP = (async () => {
   if (adapter) gpuName = `${adapter.info?.vendor || ''} ${adapter.info?.architecture || ''} ${adapter.info?.description || ''}`.trim();
   return adapter;
 })();
-const imageUrl = q.get('image') ? new URL(q.get('image'), location.href).href
-  : q.get('app') && version ? new URL(`../../images/${encodeURIComponent(q.get('app'))}/${version}/`, location.href).href : null;
+// where the image is read from: a URL, the tree beside the page, or this origin's OPFS (the same tree, of the page's version)
+const fromOpfs = q.get('from') === 'opfs' && !q.get('image');
+const imageSource = q.get('image') ? httpSource(new URL(q.get('image'), location.href).href)
+  : q.get('app') && version ? (fromOpfs ? opfsSource(q.get('app'), version) : httpSource(new URL(`../../images/${encodeURIComponent(q.get('app'))}/${version}/`, location.href).href)) : null;
 async function start() {
   if (starting || player.ended) return; starting = true;
   player.t0 = performance.now(); startButton.hidden = true;
@@ -494,8 +497,8 @@ async function start() {
   // an app image: its documents first (index.json, the manifest, the config: a few kB), then what the app needs is known
   if (q.get('app') && !version) log('image: ?app= needs the page as tools/web-export.mjs writes it (play/<version>/); ?image=<url> otherwise');
   let image = null;
-  if (imageUrl || q.get('app')) {
-    image = imageUrl ? await fetchImage(imageUrl, { onBytes: counted }).catch((e) => { log(e.message); return null; }) : null;
+  if (imageSource || q.get('app')) {
+    image = imageSource ? await readImage(imageSource, { onBytes: counted }).catch((e) => { log(e.message); return null; }) : null;
     if (!image) { ended(125, `the image could not be read: ${player.recent.at(-1) || 'no image'}`); console.log('pisco exit 125'); return; }
     if (image.settings.draws && !adapter) { unsupported('webgpu', needsSay.webgpu); console.log('pisco exit 125'); return; }
     if (image.config.os === 'microvm' && typeof WebAssembly.Suspending !== 'function') { unsupported('jspi', needsSay.jspi); console.log('pisco exit 125'); return; }
@@ -556,9 +559,9 @@ async function run(image) {
     } catch (err) { log(`gpu: ${err.message}`); }
   } else log('gpu: WebGPU is not available in this browser');
   // the image's drive (drive.json, or below <image>/c/) and its modules; the most it can read is said as `total`
-  let wasm, lifted = [], side = [];
+  let wasm, lifted = [], side = [], driveMs = 0;
   if (image) {
-    await image.loadDrive();
+    driveMs = performance.now(); await image.loadDrive(); driveMs = performance.now() - driveMs;
     const modules = [image.module, ...image.manifest.layers.filter((l) => l !== image.module && l.mediaType === image.module.mediaType && Object.values({ ...image.config.lifted, ...image.config.side }).includes(l.digest))];
     player.total = player.bytes + modules.reduce((n, l) => n + l.size, 0) + (image.driveIndex ? image.driveIndex.entries.reduce((n, e) => n + (e.size || 0), 0) : 0);
     tell('state', { state: 'fetching', bytes: player.bytes, total: player.total });
@@ -573,10 +576,11 @@ async function run(image) {
   drawn = !!image?.settings.draws;
   if (image) {
     drive = image.drive; folder = image.settings.folder;
-    // the GPU back end's own reads (shaders) by URL: below <image>/c/, or for a drive.json a file by its hash
+    // the GPU back end's own reads (shaders) by URL: below <image>/c/, or for a drive.json a file by its hash (a blob
+    // URL for an image in OPFS)
     if (drive) dir = drive + folder.split('/').map(encodeURIComponent).join('/') + '/';
-    else { const d = Drive.fromIndex(image.driveIndex); dir = (rel) => { const h = d.sha256(driveName(rel, folder)); return h ? image.files + h : null; }; }
-    console.log(`image: ${image.settings.name} (manifest ${image.digest}${image.driveIndex ? `, drive.json: ${image.driveIndex.entries.length} entries` : ''})`);
+    else { const d = Drive.fromIndex(image.driveIndex); dir = (rel) => { const h = d.sha256(driveName(rel, folder)); return h ? fileUrl(image.files, h) : null; }; }
+    console.log(`image: ${image.settings.name} (manifest ${image.digest}${image.driveIndex ? `, drive.json: ${image.driveIndex.entries.length} entries` : ''}${fromOpfs && image.files ? `, from OPFS: ${image.files.size} blob URLs in ${Math.round(driveMs)} ms` : ''})`);
   }
   else dir = new URL(q.get('exe'), location.href).href.replace(/[^/]*$/, ''); // the app's folder
   const memInfo = image ? checkMemory(image.config, memoryImport(wasm)) : memoryImport(wasm);   // (an image's config says which)

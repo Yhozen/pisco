@@ -3,9 +3,10 @@
 // whichever worker writes.
 // The app's files come from its folder's URL (`dir`), or for an app image from its drive (`drive`: the file layers,
 // served by tools/serve.mjs) where its folder is `folder` (web/image.mjs), or, for an image exported for a web server, its
-// drive.json (`driveIndex`): what is on the drive is answered here, and a file is read from `files` by its sha256.
+// drive.json (`driveIndex`): what is on the drive is answered here, and a file is read by its sha256 from `files`: the
+// server's folder of files, or for an image in OPFS a map from each hash to a blob URL (web/image.mjs fileUrl).
 import { loadSide, imageKeyParts } from '../side.mjs';
-import { driveName, Drive } from '../image.mjs';
+import { driveName, Drive, fileUrl } from '../image.mjs';
 import { sha256 } from '../sha256.mjs';
 import { processImports } from '../kernel.mjs';
 let bus = null;
@@ -26,7 +27,7 @@ onmessage = (e) => {
   else run(e.data);
 };
 function run(d, stateLib = null) {
-  const { module, memory, dir, drive = null, driveIndex = null, files: filesUrl = null, folder = null, tids, tid, args, env, start, pool, store = [], t0 = 0, kernel = null, programs = null, side = [], lifted = new Map(), pid = 1, mode = 'start', wide = false } = d;
+  const { module, memory, dir, drive = null, driveIndex = null, files: filesAt = null, folder = null, tids, tid, args, env, start, pool, store = [], t0 = 0, kernel = null, programs = null, side = [], lifted = new Map(), pid = 1, mode = 'start', wide = false } = d;
   // one monotonic clock for every thread: each worker's performance.now() counts from its own start
   const clock = () => performance.timeOrigin + performance.now() - t0;
   const u8 = () => new Uint8Array(memory.buffer), dv = () => new DataView(memory.buffer);
@@ -77,7 +78,7 @@ function run(d, stateLib = null) {
   let index = null; const indexed = () => (index ??= Drive.fromIndex(driveIndex));   // (made when first asked: most pooled workers never are)
   const file = (name) => {
     if (!files.has(name)) {
-      const h = driveIndex ? indexed().sha256(driveName(name, folder)) : null, u = driveIndex ? h && filesUrl + h : urlOf(name);
+      const h = driveIndex ? indexed().sha256(driveName(name, folder)) : null, u = driveIndex ? h && fileUrl(filesAt, h) : urlOf(name);
       let data = null;
       if (u) {
         const x = new XMLHttpRequest(); x.open('GET', u, false); x.responseType = 'arraybuffer'; x.send();
@@ -136,7 +137,7 @@ function run(d, stateLib = null) {
       if (ps) {
         const p = driveName(n, folder), size = indexed().stat(p), end = Math.min(o + l, size); let k = 0;
         for (let at = o; at < end;) {
-          const b = piece(filesUrl + indexed().sha256(p), Math.floor(at / PIECE), ps, size); if (!b) return k;
+          const b = piece(fileUrl(filesAt, indexed().sha256(p)), Math.floor(at / PIECE), ps, size); if (!b) return k;
           const from = at % PIECE, m = Math.min(b.length - from, end - at); if (m <= 0) break;
           u8().set(b.subarray(from, from + m), Number(dst) + k); k += m; at += m;
         }

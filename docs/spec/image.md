@@ -165,6 +165,8 @@ local server and the hosted site serve it):
 `<version>` is the version of `pisco` that built the image, and the page of the same version runs it: the host
 interface is version 0 ([host.md](host.md)), so a page runs only images of its own version. The files are at
 `../../../files/sha256/` from the image's folder; a server need know nothing of images to serve the tree.
+The page also plays the same tree kept in its origin's OPFS, below `pisco-build/` (`?app=<app>&from=opfs`,
+[player.md](../player.md)).
 
 `drive.json` is a JSON document:
 
