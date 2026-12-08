@@ -1491,8 +1491,13 @@ The branch was merged with `main` after its speed work (pull requests 196 and 19
   Asteroids built so on the 4-core Linux machine, two compiles at a time: its 16 files of C in 868 s (the image in
   907 s), and its session twice in Node, strict, on the virtual clock: `start` at frame 901 and `shooting` at 1,135
   both times, the frames of the build before the merge. Testing Chambers the same way: its 32 files in 1,423 s (the
-  image in 1,568 s), `main` at frame 3,597 and `walked` at 3,846 on two runs. Their pictures so built have not been
-  taken yet.
+  image in 1,568 s), `main` at frame 3,597 and `walked` at 3,846 on two runs.
+- **On the M1, so built** (2026-12-08, the branch at 4c7cb44): Asteroids in 214 s (its C in 171 s; 1,753 s before
+  the option), Testing Chambers in 358 s (275 s). Both images have the digests of the Linux machine's builds, to the
+  byte. In Chrome on the M1's GPU, each session twice on the virtual clock: Asteroids' two shots the same to the
+  pixel, their mean colour that of the build checked before the merge (13.33, 27.99, 39.42); Testing Chambers'
+  `main` and `walked` 0.24 % and 0.02 % of pixels more than 2 levels apart (0.65 % and 0.53 % before), mean levels
+  52 and 60 as before. On the host's clock Testing Chambers ran at 37.1 frames a second up to `main`.
 
 ## Progress
 
