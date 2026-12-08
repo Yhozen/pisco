@@ -70,9 +70,12 @@ for step in $steps; do
 		# Doom's framebuffer copy has them, Doom -3% (CPU -4%), CoreMark and mb the same wasm.
 		# LIFTER_ZEXT=1: a 32-bit copy of a register known zero-extended copies it whole, so LLVM's DFA jump threading
 		# finds CoreMark's state machine in any file layout (1 file 22.7k → 28.2k, 16 files 20.0k → 24.3k; as is: the same).
+		# LIFTER_LIVEOUT=1 LIFTER_LIVEOUT_CALLABI=1: a function writes back only the registers its callers may read after it
+		# returns, which compiled code (clang, no IPRA) does only of rax, rdx and the callee-saved ones: Doom's framebuffer
+		# loop keeps no dead temporaries across iterations, Doom -7% (guest 3.97 → 3.67 s), mb trees -11%, CoreMark the same.
 		# NARROW32 (tools/narrow32.py, when wasm-tools is there): the 32-bit ops in 32 bits, Doom +2%, its wasm 14% smaller.
 		(cd "$pisco" && cargo build --release -p pisco -p pisco-lifter &&
-			export LIFTER_LOCAL_REGS=1 LIFTER_LR_CALL_BYTES=4000 LIFTER_SPLIT_GRAPH=1 LIFTER_IC=1 LIFTER_LR_NORET=1 LIFTER_ZEXT=1 OPT="-O2 -fno-slp-vectorize -mllvm -inline-threshold=1500" &&
+			export LIFTER_LOCAL_REGS=1 LIFTER_LR_CALL_BYTES=4000 LIFTER_SPLIT_GRAPH=1 LIFTER_IC=1 LIFTER_LR_NORET=1 LIFTER_ZEXT=1 LIFTER_LIVEOUT=1 LIFTER_LIVEOUT_CALLABI=1 OPT="-O2 -fno-slp-vectorize -mllvm -inline-threshold=1500" &&
 			export NARROW32=$(command -v wasm-tools >/dev/null && echo 1 || echo 0) &&
 			tools/build-app.sh "$WORK/guest/x86_64/coremark" "$WORK/aot/coremark-x64" &&
 			tools/build-app.sh "$WORK/doom/x86_64/doom" "$WORK/aot/doom-x64") ;;
