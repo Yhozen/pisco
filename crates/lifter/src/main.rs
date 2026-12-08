@@ -2324,6 +2324,38 @@ fn liveout(funcs: &BTreeMap<u64, Func>, img: &Image) -> std::collections::HashMa
             if std::env::var_os("LIFTER_LIST_LIVEOUT").is_some() { eprintln!("liveall 0x{a:x} taken {} reached {}", taken.contains(&a), reached.contains(&a)); }
         }
     }
+    // a system call whose number is set just before it (`mov $n,%eax`, nothing in between writes rax): rax and only
+    // the arguments that call has (rt_syscall and a kernel read the others and do nothing with them)
+    let mut sys_in: std::collections::HashMap<u64, u16> = std::collections::HashMap::new();
+    {
+        const ARGS: [u16; 7] = [0, 1 << 7, 1 << 7 | 1 << 6, 1 << 7 | 1 << 6 | 1 << 2, 1 << 7 | 1 << 6 | 1 << 2 | 1 << 10, 1 << 7 | 1 << 6 | 1 << 2 | 1 << 10 | 1 << 8, 1 << 7 | 1 << 6 | 1 << 2 | 1 << 10 | 1 << 8 | 1 << 9];
+        let arity = |n: u64| -> Option<usize> { Some(match n {
+            39 | 57 | 58 | 102 | 104 | 107 | 108 | 110 | 186 | 15 | 24 => 0,
+            3 | 12 | 22 | 32 | 60 | 63 | 74 | 87 | 218 | 231 => 1,
+            4 | 5 | 6 | 11 | 21 | 33 | 35 | 62 | 77 | 79 | 82 | 83 | 96 | 158 | 200 | 228 | 293 => 2,
+            0 | 1 | 2 | 7 | 8 | 10 | 16 | 19 | 20 | 28 | 59 | 72 | 89 | 217 | 234 | 263 | 292 | 318 => 3,
+            13 | 14 | 17 | 18 | 61 | 230 | 257 | 262 | 302 | 334 => 4,
+            23 | 25 | 56 => 5,
+            _ => return None,
+        }) };
+        for f in funcs.values() {
+            for (&ip, i) in &f.insns {
+                if i.mnemonic() != Mnemonic::Syscall { continue; }
+                // back through this block's instructions (none a leader past the first) to the write of rax
+                for (&pa, p) in f.insns.range(..ip).rev().take(12) {
+                    if p.next_ip() != f.insns.range(pa..).nth(1).map_or(0, |x| *x.0) { break; }
+                    let writes_rax = info_rax(p);
+                    if writes_rax {
+                        if p.mnemonic() == Mnemonic::Mov && p.op0_kind() == OpKind::Register && matches!(p.op0_register(), Register::EAX | Register::RAX) && matches!(p.op1_kind(), OpKind::Immediate32 | OpKind::Immediate32to64) {
+                            if let Some(n) = arity(p.immediate(1)) { sys_in.insert(ip, 1 | ARGS[n]); }
+                        }
+                        break;
+                    }
+                    if f.leaders.contains(&pa) { break; }
+                }
+            }
+        }
+    }
     let mut info = InstructionInfoFactory::new();
     // each instruction's own (uses, kills)
     let mut uk: std::collections::HashMap<u64, (u16, u16)> = std::collections::HashMap::new();
@@ -2366,7 +2398,7 @@ fn liveout(funcs: &BTreeMap<u64, Func>, img: &Image) -> std::collections::HashMa
                 };
                 let next = i.next_ip();
                 let out: u16 = if i.mnemonic() == Mnemonic::Syscall {
-                    at(next, &live) | 1 | 1 << 7 | 1 << 6 | 1 << 2 | 1 << 10 | 1 << 8 | 1 << 9
+                    at(next, &live) | sys_in.get(&ip).copied().unwrap_or(1 | 1 << 7 | 1 << 6 | 1 << 2 | 1 << 10 | 1 << 8 | 1 << 9)
                 } else if matches!(i.mnemonic(), Mnemonic::Ud2 | Mnemonic::Int3) {
                     0
                 } else { match i.flow_control() {
@@ -2432,6 +2464,12 @@ fn liveout(funcs: &BTreeMap<u64, Func>, img: &Image) -> std::collections::HashMa
     let n = lo.values().filter(|&&m| m != ALL).count();
     eprintln!("liveout: {n} of {} functions give back fewer than all registers ({rounds} rounds)", lo.len());
     lo
+}
+/// The instruction writes rax (or a part of it), or may: a call, anything that is no plain instruction
+fn info_rax(i: &Instruction) -> bool {
+    if !matches!(i.flow_control(), FlowControl::Next) { return true; }
+    let mut info = InstructionInfoFactory::new();
+    info.info(i).used_registers().iter().any(|u| u.register().full_register() == Register::RAX && !matches!(u.access(), OpAccess::Read | OpAccess::CondRead | OpAccess::NoMemAccess))
 }
 fn gpr(r: Register) -> usize {
     r.full_register().number()
