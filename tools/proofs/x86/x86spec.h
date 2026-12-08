@@ -19,6 +19,14 @@ typedef struct {
   uint8_t undef;                    // the flags that are undefined now (X_* bits)
   uint64_t any[16];                 // the bits of each register that hold an undefined value: any value is right
   int fault;                        // the instruction raises #DE
+  // the vector unit (x86sse.h): YMM0-15, bytes 0-15 the XMM register and 16-31 the upper half, and MXCSR
+  uint8_t x[16][32];
+  uint32_t mxcsr;
+  uint8_t xany[16][32];             // the bits of each that hold an undefined value
+  uint8_t xfp[16];                  // the floating-point format of a register's lanes after the instruction (32,
+                                    // 64; 0: integers), to tell a NaN's bits from other differences
+  uint8_t approx[16];               // the 32-bit lanes (bit k: bytes 4k..4k+3) that are within the manual's bound of
+                                    // x[] only (RCPPS, RSQRTPS: the manual gives a bound, not the bits)
 } X86;
 typedef __int128 x_int;             // wide enough for any exact result here
 typedef unsigned __int128 x_nat;
@@ -259,3 +267,6 @@ static void x_after_setcc(X86 *s, unsigned cc) {
   x_set(s, X_R10, 8, v); if (s->undef & needs) s->any[X_R10] |= 0xff;
   s->r[X_RSP] += 8;
 }
+#ifndef __CPROVER__   // (the vector unit is tested on the CPU, not proved yet)
+#include "x86sse.h"
+#endif

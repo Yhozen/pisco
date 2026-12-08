@@ -630,6 +630,40 @@ discovery takes them for data); `tzcnt` and `lzcnt`, lifted as `bsf` and `bsr` o
 `jcxz` and `loop` on CX, not lifted; `pushad`, `popad`, `enter`, `leave`; FS-relative addresses. No proof: the forms
 run against the CPU only (CBMC on them would need a harness of 8 registers and the DOS calls; not done).
 
+## SSE and AVX forms
+
+The lifter's SSE and AVX semantics (`crates/lifter/src/main.rs`, `avx.rs`, `rt/cpu.h`, `rt/avx.h`) are wasm SIMD
+underneath, so they are tested as wasm: `tests/run.sh insn` runs them on the CPU and in Node from the same states.
+The forms are `gen.py`'s, with `vec=True`; they are not proved (CBMC reads no `x86sse.h`).
+
+- **The state.** A run carries the sixteen registers, YMM0-15 and MXCSR in and out (`run.h`). `call.s` loads XMM and
+  the YMM upper halves (`vinsertf128`) and MXCSR before the test function and stores them after, so the step needs a
+  CPU with AVX2. A form may name the MXCSR its states start from (`mxcsr=`; else 0x1f80).
+- **The values.** Each vector register is random bytes, floats or doubles (zeros of both signs, infinities, quiet
+  and signalling NaNs with payloads, denormals, the largest normals, the integer limits a conversion meets, halves,
+  small numbers, numbers near 1), integer lanes of one width at their edges (0x80, 0x7f, 0x8000, ...), small numbers
+  (shift counts, shuffle indices), or a few values so that lanes are equal; XMM2 is now and then XMM1, whole or lane
+  for lane. Each form's states come from a sequence of its own, and `native show <form> <vector>` makes one again.
+- **The specification.** `x86sse.h`, from the manual: a legacy SSE instruction leaves bits 128 and up, a VEX.128 one
+  clears them. MXCSR's six exception flags are not compared: the lifted code keeps none and the specification does
+  not compute them.
+- **The comparison.** Every byte of every vector register and MXCSR, besides the registers. A difference in which
+  each lane that differs is a NaN on both sides is reported as kind `nan` (the NaN's sign or payload), apart from
+  `result` and `stop`; `known.txt` lists a form with its kind, and `wasm` for the wasm build alone. The lifted C
+  built for this machine runs a vector helper that is wasm SIMD as a stop (the stub `wasm_simd128.h`): such a form
+  is compared as wasm only, and the summary line counts them.
+
+Measured 2026-12-08 (Intel Xeon @ 2.90 GHz):
+
+| Group | Forms | Found |
+|---|---|---|
+| moves (`movaps` ... `movdqu`, `movd` and `movq` both ways, `movss`, `movsd`, `movhlps`, `movlhps`) | 18 | nothing |
+| bitwise (`pand`, `pandn`, `por`, `pxor` and the `ps`, `pd` forms; `pxor xmm1, xmm1`) | 14 | nothing |
+
+The integer forms are compared on the vector registers too now: none of them touches one. A fault planted in
+`vfrom64` (bit 64 set from bit 63) fails `movq xmm1, rbx` and `movq xmm1, xmm2`; one planted in the specification's
+`movhlps` fails it against the CPU.
+
 ## What is trusted, and what is not covered
 
 Trusted in leg 1: `x86spec.h` (tested against one CPU, an Intel Xeon; AMD's undefined bits may differ, and are
@@ -641,8 +675,9 @@ Not covered:
 - Memory operands, `push` and `pop`, string instructions, calls. The forms use registers only.
 - Proofs of 32-bit code and DOS programs: their forms run against the CPU only
   ([above](#32-bit-code-and-dos-programs-insn32)). The 6502.
-- SSE, AVX and x87. Integer SIMD is within a solver's reach; floating point needs CBMC's float support or a real
-  model, and x87's 80-bit arithmetic is its own project.
+- Proofs of SSE and AVX, and most of their instructions: the [forms above](#sse-and-avx-forms) run against the CPU
+  only. Integer SIMD is within a solver's reach; floating point needs CBMC's float support or a real model. x87's
+  80-bit arithmetic is its own project.
 - Sequences. Each form is one instruction, or two for the conditions. The lazy flags are proved for the pairs
   listed, not for every path through a function.
 - Control-flow recovery, the loader, the system calls.

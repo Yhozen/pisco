@@ -12,8 +12,7 @@
 #include <string.h>
 #include "cpu.h"
 #include LIFTED
-#include "x86spec.h"
-#define FORM_LIFTED 1
+#define FORM_LIFTED 1   // (glue.h: the lifted C alone, no specification)
 #include GLUE
 #include "run.h"
 #define COUNT (sizeof lifted_forms / sizeof *lifted_forms)
