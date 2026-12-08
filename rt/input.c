@@ -97,7 +97,9 @@ static int scan_of(const char *s) {
   static const struct { const char *name; u8 scan; } named[] = {{"space", 0x39}, {"enter", 0x1C}, {"Return", 0x1C}, {"esc", 0x01}, {"BackSpace", 0x0E}, {"backspace", 0x0E}, {"escape", 0x01}, {"Escape", 0x01}, {"tab", 0x0F}, {"Tab", 0x0F},
     {"shift", 0x2A}, {"Shift_L", 0x2A}, {"Shift_R", 0x36}, {"ctrl", 0x1D}, {"Control_L", 0x1D}, {"Control_R", 0x9D}, {"alt", 0x38}, {"Alt_L", 0x38}, {"Alt_R", 0xB8}, {"up", 0xC8}, {"Up", 0xC8}, {"down", 0xD0}, {"Down", 0xD0}, {"left", 0xCB}, {"Left", 0xCB}, {"right", 0xCD}, {"Right", 0xCD},
     {"grave", 0x29}, {"`", 0x29}, {"~", 0x29}, {" ", 0x39},
-    {"F1", 0x3B}, {"F2", 0x3C}, {"F3", 0x3D}, {"F4", 0x3E}, {"F5", 0x3F}, {"F6", 0x40}, {"F7", 0x41}, {"F8", 0x42}, {"F9", 0x43}, {"F10", 0x44}, {"F11", 0x57}, {"F12", 0x58}};
+    {"F1", 0x3B}, {"F2", 0x3C}, {"F3", 0x3D}, {"F4", 0x3E}, {"F5", 0x3F}, {"F6", 0x40}, {"F7", 0x41}, {"F8", 0x42}, {"F9", 0x43}, {"F10", 0x44}, {"F11", 0x57}, {"F12", 0x58},
+    {"KP_0", 0x52}, {"KP_1", 0x4F}, {"KP_2", 0x50}, {"KP_3", 0x51}, {"KP_4", 0x4B}, {"KP_5", 0x4C}, {"KP_6", 0x4D}, {"KP_7", 0x47}, {"KP_8", 0x48}, {"KP_9", 0x49},
+    {"KP_Multiply", 0x37}, {"KP_Add", 0x4E}, {"KP_Subtract", 0x4A}, {"KP_Decimal", 0x53}, {"KP_Divide", 0xB5}, {"KP_Enter", 0x9C}};
   static const char rows[] = "1234567890-=\0\0qwertyuiop[]\0\0asdfghjkl;'`\0\\zxcvbnm,./";   // scan codes 0x02..0x35, row by row
   for (unsigned i = 0; i < sizeof named / sizeof named[0]; i++) if (!strcmp(named[i].name, s)) return named[i].scan;
   if (s[0] && !s[1]) { char ch = s[0] >= 'A' && s[0] <= 'Z' ? s[0] + 32 : s[0]; for (unsigned i = 0; i < sizeof rows - 1; i++) if (rows[i] == ch) return 2 + (int)i; }
@@ -175,18 +177,35 @@ u32 input_vk_of_scan(u32 scan) {
   case 0xC7: return 0x24; case 0xCF: return 0x23; case 0xC9: return 0x21; case 0xD1: return 0x22; case 0xD2: return 0x2D; case 0xD3: return 0x2E; // Home End PgUp PgDn Ins Del
   case 0x0C: return 0xBD; case 0x0D: return 0xBB; case 0x1A: return 0xDB; case 0x1B: return 0xDD; case 0x27: return 0xBA; case 0x28: return 0xDE;
   case 0x29: return 0xC0; case 0x2B: return 0xDC; case 0x33: return 0xBC; case 0x34: return 0xBE; case 0x35: return 0xBF;
+  case 0x9C: return 0x0D;   // the keypad's Enter
+  // the keypad, Num Lock on: digits VK_NUMPAD0..9, then * + - . /
+  case 0x52: return 0x60; case 0x4F: return 0x61; case 0x50: return 0x62; case 0x51: return 0x63; case 0x4B: return 0x64;
+  case 0x4C: return 0x65; case 0x4D: return 0x66; case 0x47: return 0x67; case 0x48: return 0x68; case 0x49: return 0x69;
+  case 0x37: return 0x6A; case 0x4E: return 0x6B; case 0x4A: return 0x6D; case 0x53: return 0x6E; case 0xB5: return 0x6F;
   }
   return 0;
 }
-// The character a key going down makes, as TranslateMessage posts it (a US keyboard, Caps Lock off), 0 for none:
-// Shift picks the upper row; Ctrl makes a letter its control code (Ctrl+A 1 ... Ctrl+Z 26) and the other keys of
-// the rows none. Esc 27, Backspace 8, Tab 9, Enter (the keypad's too) 13 and Space have theirs.
+// The character a key going down makes, as TranslateMessage posts it (a US keyboard, Caps Lock off, Num Lock on), 0
+// for none, as Windows' kbdus table has them: Shift picks the upper row; Ctrl makes a letter its control code
+// (Ctrl+A 1 ... Ctrl+Z 26), [ \ ] 27 28 29, Shift+6 30 and Shift+- 31, and the other keys of the rows none. Esc 27,
+// Tab 9 (none with Ctrl), Space; Enter (the keypad's too) 13, 10 with Ctrl; Backspace 8, 127 with Ctrl. The keypad
+// makes its digits and * + - . / (none with Ctrl).
 u32 input_char_of(u32 scan, int shift, int ctrl) {
   static const char plain[] = "1234567890-=\0\0qwertyuiop[]\0\0asdfghjkl;'`\0\\zxcvbnm,./", shifted[] = "!@#$%^&*()_+\0\0QWERTYUIOP{}\0\0ASDFGHJKL:\"~\0|ZXCVBNM<>?";
-  switch (scan) { case 0x01: return 27; case 0x0E: return 8; case 0x0F: return 9; case 0x1C: case 0x9C: return 13; case 0x39: return ' '; }
+  switch (scan) {
+  case 0x01: return 27; case 0x0E: return ctrl ? 0x7F : 8; case 0x0F: return ctrl ? 0 : 9; case 0x1C: case 0x9C: return ctrl ? 10 : 13; case 0x39: return ' ';
+  }
+  static const char pad[] = "789-456+1230.";   // scan codes 0x47..0x53
+  if (scan >= 0x47 && scan <= 0x53) return ctrl ? 0 : (u32)pad[scan - 0x47];
+  if (scan == 0x37 || scan == 0xB5) return ctrl ? 0 : scan == 0x37 ? '*' : '/';
   if (scan < 0x02 || scan > 0x35) return 0;
   u32 ch = (u8)(shift ? shifted : plain)[scan - 2];
-  if (ctrl && ch) { if (ch >= 'a' && ch <= 'z') return ch - 'a' + 1; if (ch >= 'A' && ch <= 'Z') return ch - 'A' + 1; return 0; }
+  if (ctrl && ch) {
+    if (ch >= 'a' && ch <= 'z') return ch - 'a' + 1; if (ch >= 'A' && ch <= 'Z') return ch - 'A' + 1;
+    if (!shift && (ch == '[' || ch == '\\' || ch == ']')) return ch == '[' ? 27 : ch == '\\' ? 28 : 29;
+    if (ch == '^') return 30; if (ch == '_') return 31;
+    return 0;
+  }
   return ch;
 }
 int input_scan_of_vk(u32 vk) {

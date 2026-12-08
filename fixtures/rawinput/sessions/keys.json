@@ -1,8 +1,10 @@
-{"schema": 1, "app": "rawinput", "about": "keys (A; Up and Right Ctrl, extended; Alt), keys that make characters or none (Shift+A, 1, Space, Enter, Backspace, Esc, F1, Ctrl+C, Alt+X), a motion, two clicks; Q switches to keys without legacy messages and no raw mouse; then a key, a motion and a click again",
+{"schema": 1, "app": "rawinput", "about": "keys (A; Up and Right Ctrl, extended; Alt), keys that make characters or none (Shift+A, 1, Space, Enter, Backspace, Esc, F1, Ctrl+C, Alt+X; Ctrl+Enter, Ctrl+Backspace, Ctrl+[; the keypad's 7 and +), a motion, two clicks; Q switches to keys without legacy messages and no raw mouse; then a key, a motion and a click again",
  "steps": [{"wait": 100}, {"key": "a", "ms": 50}, {"key": "Up", "ms": 50}, {"key": "Control_R", "ms": 50}, {"key": "Alt_L", "ms": 50},
            {"key": "Shift_L", "down": true}, {"key": "a", "ms": 50}, {"key": "Shift_L", "down": false}, {"wait": 50},
            {"key": "1", "ms": 50}, {"key": "space", "ms": 50}, {"key": "Return", "ms": 50}, {"key": "BackSpace", "ms": 50}, {"key": "Escape", "ms": 50}, {"key": "F1", "ms": 50},
            {"key": "Control_L", "down": true}, {"key": "c", "ms": 50}, {"key": "Control_L", "down": false}, {"wait": 50},
+           {"key": "Control_L", "down": true}, {"key": "Return", "ms": 50}, {"key": "BackSpace", "ms": 50}, {"key": "[", "ms": 50}, {"key": "Control_L", "down": false}, {"wait": 50},
+           {"key": "KP_7", "ms": 50}, {"key": "KP_Add", "ms": 50},
            {"key": "Alt_L", "down": true}, {"key": "x", "ms": 50}, {"key": "Alt_L", "down": false}, {"wait": 50},
            {"move": [24, -12], "ms": 50}, {"click": "left", "ms": 50}, {"click": "right", "ms": 50},
            {"key": "q", "ms": 50}, {"wait": 50}, {"key": "a", "ms": 50}, {"move": [12, 0], "ms": 20}, {"click": "left", "ms": 50}, {"wait": 50}]}

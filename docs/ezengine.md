@@ -401,8 +401,9 @@ there are zeros and are not compared.
   `OMGetRenderTargets`, `RSGetViewports`, `PSGetShaderResources` and the rest, for the vertex, pixel and compute
   stages) answer what is bound, each object with a reference; the geometry, hull and domain stages answer nothing
   bound.
-- **Refused.** `CreateGeometryShader`, `CreateGeometryShaderWithStreamOutput`, `CreateHullShader` and
-  `CreateDomainShader` answer `E_NOTIMPL` (WebGPU has no such stages; ezEngine's cache has 2 geometry shaders).
+- **Refused.** `CreateGeometryShaderWithStreamOutput`, `CreateHullShader` and `CreateDomainShader` answer
+  `E_NOTIMPL` (WebGPU has no such stages). `CreateGeometryShader` makes the shader since 2026-12-08, and a draw with
+  one bound is skipped ([below](#the-geometry-shaders); ezEngine's cache has 2).
   `CreateDeferredContext` answers `E_NOTIMPL` too: replaying a recorded list needs buffer renaming, texture writes
   and the ring kept in the list's order from other threads, not done yet.
 
@@ -708,17 +709,20 @@ messages when the window's queue is read (`rt/gdk/window.c` calls it; the Xbox r
 - `TranslateMessage` of a `WM_KEYDOWN` that makes a character posts `WM_CHAR` (of a `WM_SYSKEYDOWN`,
   `WM_SYSCHAR`), with the key's `lParam`, first in the queue, so it comes right after its key. The character is
   `rt/input.c`'s `input_char_of`, the table the 32-bit runtime already used (a US keyboard, Caps Lock off, no dead
-  keys): Shift picks the upper row, Ctrl makes a letter its control code, and Esc, Backspace, Tab, Enter and Space
-  have theirs. Shift and Ctrl are read as of the key's event, not as of the call: a session can let go of Shift
+  keys, Num Lock on), as Windows' `kbdus` table has it: Shift picks the upper row; Ctrl makes a letter its control
+  code, `[` `\` `]` 27 28 29, Shift+6 30 and Shift+- 31; Esc, Backspace, Tab, Enter and Space have theirs, Ctrl+Enter
+  10 and Ctrl+Backspace 0x7F; the keypad makes its digits and `*` `+` `-` `.` `/`, with their virtual keys
+  (`VK_NUMPAD0`.., `VK_MULTIPLY`..). Shift and Ctrl are read as of the key's event, not as of the call: a session can let go of Shift
   before the app reads the key. It returns nonzero for the four key messages, as the documentation says. With
   `RIDEV_NOLEGACY` there is no `WM_KEYDOWN`, so no `WM_CHAR` either.
 - `RIDEV_REMOVE`, `RIDEV_PAGEONLY` and `RIDEV_EXCLUDE` are kept as Windows keeps them. The cursor starts at the
   window's centre; the mouse's motion and `SetCursorPos` move it, and `GetCursorPos` reads it.
 
 `fixtures/rawinput` registers as ezEngine does and prints each message it gets while a session plays: A, Up,
-right Ctrl, Alt; Shift+A, 1, Space, Enter, Backspace, Esc, F1, Ctrl+C, Alt+X; a motion, two clicks, then Q, after
+right Ctrl, Alt; Shift+A, 1, Space, Enter, Backspace, Esc, F1, Ctrl+C, Ctrl+Enter, Ctrl+Backspace, Ctrl+[, the
+keypad's 7 and +, Alt+X; a motion, two clicks, then Q, after
 which it asks for keys without legacy messages and removes the mouse. In Node, strict, on the virtual clock, it
-prints 43 `WM_INPUT` records, 45 legacy messages and 10 characters, the same twice (`tests/run.sh rawinput`).
+prints 55 `WM_INPUT` records, 57 legacy messages and 15 characters, the same twice (`tests/run.sh rawinput`).
 `expected.txt` was checked by hand against the Win32 documentation, not made under Wine: the oracle's player is
 not paced by frames, so a motion would split into other steps. The character lines were checked against the pages
 of `WM_CHAR` (wParam the character, lParam the key's; Backspace 0x08, Enter 0x0D, Esc 0x1B), `WM_SYSCHAR` (Alt+X:
@@ -726,11 +730,12 @@ of `WM_CHAR` (wParam the character, lParam the key's; Backspace 0x08, Enter 0x0D
 1 0x31, Space 0x20, Ctrl+C 0x03, Q 0x71, and none for Up, right Ctrl, Alt, Shift, left Ctrl, F1, a key going up,
 or the A pressed after `RIDEV_NOLEGACY`. The new key lines (Shift 0x2A, left Ctrl 0x1D, F1 0x3B, and the rest)
 were checked against the scan codes of a US keyboard, as the first ones were. The session names Backspace
-`BackSpace`, its X keysym, which the session reader now knows.
+`BackSpace`, its X keysym, which the session reader now knows, and the keypad's keys `KP_7`, `KP_Add` and the
+rest. Ctrl+Enter 0x0A, Ctrl+Backspace 0x7F, Ctrl+[ 0x1B, the keypad's 7 0x37 (`VK_NUMPAD7` 0x67) and + 0x2B
+(`VK_ADD` 0x6B) were checked against `kbdus` and the virtual-key codes page. The 32-bit `TranslateMessage` now
+also returns nonzero for any of the four key messages, as the 64-bit one does.
 
-Not done, and not needed by Asteroids as far as its source shows: the keypad's digits and its `/`, `*`, `-`, `+`
-(no character with Num Lock on; `input_vk_of_scan` has no virtual keys for them either), Ctrl+Enter (10 on
-Windows, 13 here) and Ctrl+Backspace (0x7F, 8 here), Ctrl+[, Ctrl+\ and Ctrl+] (27, 28, 29 on Windows, none here), Pause (`RI_KEY_E1`) and Print Screen's two-key forms, `GetRawInputBuffer`,
+Not done, and not needed by Asteroids as far as its source shows: Num Lock off (the keypad as arrows), Pause (`RI_KEY_E1`) and Print Screen's two-key forms, `GetRawInputBuffer`,
 `GetRawInputDeviceList`, `GetRawInputDeviceInfo`, `GetRegisteredRawInputDevices`. Asteroids' image was not built
 for this change (it takes most of an hour), so `start.json` has not been played on it yet.
 
@@ -1173,9 +1178,12 @@ drawn without normals (`ColMeshMaterial`'s also gives each vertex its barycentri
 
 So no permutation with a geometry shader draws the scene once it is loaded. Two answers were weighed:
 
-- **`E_NOTIMPL`, kept.** `ezShaderPermutationResource` then logs two errors and leaves the permutation invalid;
+- **`E_NOTIMPL`.** `ezShaderPermutationResource` then logs two errors and leaves the permutation invalid;
   `ezRenderContext::ApplyContextStates` fails for it, and the draw is skipped. A mesh whose material is still loading
-  is not drawn, rather than drawn with the loading texture.
+  is not drawn, rather than drawn with the loading texture. Kept until 2026-12-08: the permutation it left half made
+  (three bind group layouts and a pipeline layout) made the engine assert as it exited, `Allocator 'GALDevice' leaked
+  4 allocation(s)`. Since then the shader is made, `GSSetShader` and `GSGetShader` keep it, and a draw with one bound
+  is skipped, said once: the same draws are skipped as before, and the permutation is whole.
 - **A shader object that does nothing.** The program would be valid and bound, and the draw would go from the vertex
   to the pixel shader. For Direct3D the vertex shader writes no normal (`USE_NORMAL` is defined for its WGSL build
   only); the pixel shader reads the one the geometry shader writes. Such a draw would be refused by WebGPU (an input of
@@ -1355,20 +1363,11 @@ for threads ([above](#the-clock-and-threads-ez3)) two runs are the same: `start`
 
 ### Not yet
 
-- The geometry shader of `FallbackMaterial`'s depth-only permutation is refused (`E_NOTIMPL`); the engine logs
-  `Shader program creation failed` for it once.
+- The geometry shaders' draws are skipped (`FallbackMaterial`'s depth-only permutation, Jolt's debug meshes).
 - Testing Chambers' pictures against Wine's, level by level (EZ5's gate), with an oracle picture taken after the
-  scene has loaded: llvmpipe cannot give one ([below](#wines-testing-chambers-ez5-ez6-the-oracle)).
+  scene has loaded: llvmpipe cannot give one ([below](#wines-testing-chambers-ez5-ez6-the-oracle)). Wine on the Mac,
+  with its GPU, was the next try; it is not being used for now, so EZ5 stays open.
 - More frames a second (EZ7: the page's side, above), and the scene played by hand.
-- After Escape the engine asserts as it exits: `Allocator 'GALDevice' leaked 4 allocation(s)`
-  (`ezMemoryTracker::DeregisterAllocator`), on the host's clock and on the virtual one. The four are the engine's
-  own count at shutdown, `3 bind group layouts have not been cleaned up` and `1 pipeline layouts` (three of 104
-  bytes, one of 40): what the permutation whose geometry shader we refuse had made before `CreateGeometryShader`
-  failed. With the shader made and a draw with one bound skipped (the branch `ez/geometry-shader-accepted`, with a
-  geometry shader in `fixtures/d3d11/triangle`), the assert and the two errors in the log are gone and the
-  checkpoints are the same. It is not merged: the exit then goes on and does not end. After the last plugin is
-  unloaded one thread spins in `ezTaskSystem::WaitForCondition`, from `ezResourceManager::EnsureResourceLoadingState`,
-  from `ezUtilities`' config file resource code, on both clocks. The assert had ended the process before that.
 
 ## Wine's Testing Chambers (EZ5, EZ6: the oracle)
 
@@ -1498,6 +1497,23 @@ The branch was merged with `main` after its speed work (pull requests 196 and 19
   pixel, their mean colour that of the build checked before the merge (13.33, 27.99, 39.42); Testing Chambers'
   `main` and `walked` 0.24 % and 0.02 % of pixels more than 2 levels apart (0.65 % and 0.53 % before), mean levels
   52 and 60 as before. On the host's clock Testing Chambers ran at 37.1 frames a second up to `main`.
+
+### The exit (fixed)
+
+After Escape the engine asserted as it exited, `Allocator 'GALDevice' leaked 4 allocation(s)`
+(`ezMemoryTracker::DeregisterAllocator`): the permutation whose geometry shader was refused ([above](#the-geometry-shaders)).
+With the shader made, the exit went on and did not end: the app's main thread waited for ever in
+`ezTaskSystem::WaitForCondition`. A CPU profile of the stuck run (Node, `--cpu-prof`) gave the whole chain:
+`ezGameApplicationBase::Deinit_UnloadPlugins`, `ezPlugin::UnloadAllPlugins`, `ezPlugin::EndPluginChanges`,
+`ezStartup::PluginEventHandler`, `ezStartup::ReinitToCurrentState`, then `ezUtilities`' config file resource
+subsystem starting again, which sets its missing-resource fallback, which waits for a resource the shutting-down
+resource manager never loads. On Windows that subsystem is gone by then: `ezUtilities.dll` is imported by plugins
+only (Kraut's), the plugin's last `FreeLibrary` frees it too, and its static objects (the subsystem's registration)
+are destroyed. Our loader loaded the DLLs a plugin imports but never freed them. Now each on-demand module that
+imports another holds one reference to it, as Windows' loader counts them (`rt/process.c`), and `fixtures/dll`
+checks it: a plugin loaded with `LoadLibrary` brings the DLL only it imports, one `FreeLibrary` of two keeps both, the
+last frees both (it fails without the change). Testing Chambers' session in Node now ends with status 0, no assert,
+no leak, its checkpoints at the same frames.
 
 ## Progress
 

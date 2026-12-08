@@ -282,13 +282,15 @@ IMP(user32, SetTimer) { // (window, id, ms, procedure): the id (a new one for a 
 }
 IMP(user32, KillTimer) { for (int i = 0; i < 16; i++) if (timers[i].used && timers[i].hwnd == (u32)ARG(0) && timers[i].id == (u32)ARG(1)) { timers[i].used = 0; RET(1); return; } RET(0); }
 // TranslateMessage: a key that makes a character posts WM_CHAR after it (rt/input.c's input_char_of: a US keyboard,
-// Caps Lock off)
+// Caps Lock off). As Windows does, it returns nonzero for any key message (WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN,
+// WM_SYSKEYUP), with a character or not, and zero for the others.
 IMP(user32, TranslateMessage) {
   u64 m = ARG(0); u32 msg = M32(m + 4);
-  if (msg != 0x100 && msg != 0x104) { RET(0); return; }
+  if (msg < 0x100 || msg > 0x105 || msg == 0x102 || msg == 0x103) { RET(0); return; }
+  if (msg == 0x101 || msg == 0x105) { RET(1); return; }
   const u8 *k = input_keys();
   u32 ch = input_char_of((M32(m + 12) >> 16 & 0x7F) | (M32(m + 12) & (1u << 24) ? 0x80 : 0), k[0x2A] || k[0x36], k[0x1D] || k[0x9D]);
-  if (!ch) { RET(0); return; }
+  if (!ch) { RET(1); return; }
   pthread_mutex_lock(&q_lock);
   // first in the queue: the character comes before anything posted after the key
   if (q_tail - q_head < QUEUE) { q_head--; queue[q_head % QUEUE] = (Msg){M32(m), msg == 0x104 ? 0x106u : 0x102u, ch, M32(m + 12), M32(m + 16), cursor_x, cursor_y}; }

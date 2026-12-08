@@ -162,7 +162,7 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   and runs the compute one with Wine's numbers (DX2). DX2's second part adds `GenerateMips`, cleared unordered access
   views, slices of arrays and cubes as targets, 4-sample multisampling with a real resolve, queries that do not wait
   (occlusion counted), and the context's `Get` methods: two fixtures more, both within 2 levels of Wine's pictures.
-  Geometry shaders and deferred contexts answer `E_NOTIMPL`. Its shaders translate to WGSL (SH0): 183 of the 185
+  Deferred contexts answer `E_NOTIMPL`; a geometry shader is made and a draw with one bound is skipped. Its shaders translate to WGSL (SH0): 183 of the 185
   different ones, the other two geometry shaders. The image carries them, translated at build time from a recipe's
   `[shaders] translate` (SH1). A DXBC shader the app compiles at run time is translated by the GPU back end, in the
   page and in Node, when it is first used (SH2). EZ1: MeshRenderSample runs in Node, strict, through Tracy's start
@@ -194,7 +194,7 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   frames of its loading screen and stopped at its first indirect draw. DX4: `DrawInstancedIndirect`,
   `DrawIndexedInstancedIndirect` and `DispatchIndirect` read their arguments on the GPU (WebGPU's indirect calls
   take Direct3D 11's layouts), and every `ID3D11*` method ezEngine's renderer calls is answered or refused on
-  purpose (`OpenSharedResource`, the geometry, hull and domain shaders: the two geometry shaders in the release's
+  purpose (`OpenSharedResource`, the hull and domain shaders, the geometry shaders' draws: the two geometry shaders in the release's
   cache belong to the loading and missing material and to Jolt's debug meshes). The run's 952 "inconsistent" texture
   writes were the null back end's check taking every texel as 4 bytes. `fixtures/d3d11/indirect` draws Wine's
   picture in Chrome, 0 % of pixels apart (`tests/run.sh d3d11`). In headless Chrome on an M1 it overflowed the stack
