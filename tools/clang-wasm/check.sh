@@ -19,7 +19,8 @@ run() { node "$root/tools/clang-wasm/run.mjs" "$mod" "$@"; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
 # 1. the version line
-native=$("$CLANG" --version | head -1); ours=$(run "$CLANG" --version | head -1)
+# (read whole: a pipe closed early is an error for the module)
+native=$("$CLANG" --version); native=${native%%$'\n'*}; ours=$(run "$CLANG" --version); ours=${ours%%$'\n'*}
 [ "$native" = "$ours" ] || { echo "--version: differs: native \"$native\", module \"$ours\""; exit 1; }
 echo "--version: the same: $ours"
 
@@ -44,21 +45,27 @@ if [ -z "$log" ]; then
   exit 0
 fi
 
-# 2. every compile and link of the log (a file per command, its arguments each NUL-ended; by time: the links last)
-n=0; same=0; tw=0
+# 2. every compile and link of the log (a file per command: its folder, then its arguments, each NUL-ended; by time:
+# the links last)
+# pisco writes <key>.o.tmp<pid> (a lift: in <key>.tmp<pid>/; a link: <key>.wasm.tmp<pid>/app.wasm) and renames it:
+# a command is compared with what it was renamed to, and run in the folder it was renamed to
+kept() { sed -E 's/\.tmp[0-9]+(\/|$)/\1/' <<< "$1"; }
+n=0; same=0; tw=0; tn=0
 for f in $(ls -tr "$log"); do
-  mapfile -d '' -t a < "$log/$f"
+  mapfile -d '' -t a < "$log/$f"; cwd=$(kept "${a[0]}"); a=("${a[@]:1}")
   out=; is_link=1
   for ((i = 0; i < ${#a[@]}; i++)); do case ${a[i]} in -o) out=${a[i+1]} ;; -c) is_link=0 ;; esac; done
   [ -n "$out" ] || continue
-  # pisco writes <key>.o.tmp<pid> and renames it: compare with what it was renamed to
-  kept=${out%.tmp*}; [ -f "$kept" ] || kept=$out
+  case $out in /*) ;; *) out=$cwd/$out ;; esac
+  kept=$(kept "$out"); [ -f "$kept" ] || kept=$(dirname "$kept")   # (a link's <key>.wasm.tmp<pid>/app.wasm is <key>.wasm)
   [ -f "$kept" ] || { echo "skipped (not kept): $out"; continue; }
-  args=(); for ((i = 0; i < ${#a[@]}; i++)); do if [ "${a[i]}" = -o ]; then i=$((i + 1)); else args+=("${a[i]}"); fi; done
+  # (WASI has no current folder: clang is told the command's, and given the output's path whole)
+  args=(); [ "$cwd" = / ] || args=("-working-directory=$cwd")
+  for ((i = 0; i < ${#a[@]}; i++)); do if [ "${a[i]}" = -o ]; then i=$((i + 1)); else args+=("${a[i]}"); fi; done
   n=$((n + 1))
   if [ $is_link = 0 ]; then
-    t0=$(date +%s.%N); run "$CLANG" "${args[@]}" -o "$tmp/x.o"; t1=$(date +%s.%N)
-    tw=$(awk -v a="$tw" -v b="$t0" -v c="$t1" 'BEGIN { print a + c - b }')
+    t0=$(date +%s.%N); run "$CLANG" "${args[@]}" -o "$tmp/x.o"; t1=$(date +%s.%N); "$CLANG" "${args[@]}" -o "$tmp/n.o"; t2=$(date +%s.%N)
+    tw=$(awk -v a="$tw" -v b="$t0" -v c="$t1" 'BEGIN { print a + c - b }'); tn=$(awk -v a="$tn" -v b="$t1" -v c="$t2" 'BEGIN { print a + c - b }')
     cmp -s "$tmp/x.o" "$kept" || { echo "compile $n: the objects differ: ${args[*]: -1} (module $(wc -c < "$tmp/x.o") bytes, native $(wc -c < "$kept"))"; exit 1; }
     same=$((same + 1))
   else
@@ -75,4 +82,4 @@ for f in $(ls -tr "$log"); do
     same=$((same + 1))
   fi
 done
-echo "$same of $n commands of the log: the same bytes as wasi-sdk's; the module's compiles took $(printf %.1f "$tw") s in all"
+echo "$same of $n commands of the log: the same bytes as wasi-sdk's; its compiles one at a time: $(printf %.1f "$tw") s in the module, $(printf %.1f "$tn") s natively"
