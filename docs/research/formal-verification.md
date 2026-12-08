@@ -338,9 +338,9 @@ Both files transcribe the C by hand. What they prove is about the transcription;
 | `rt/cpu.h`'s flag formulas for `add`, `adc`, `sub`, `sbb`, `cmp` (xor, and, shifts) | `bv_decide`, one line per width, at 8, 16, 32, 64 bits | no tactic for it in the distribution; done at 8 bits by running all 65,536 cases |
 | the lifter's conditions after `cmp`, `add`, `inc`, `dec` | `bv_decide`, per width | `lia`, **for every width at once** (a register is an integer below 2M) |
 | `mulhu64` is the high half of the product | 30 lines: to integers, `grind` for the polynomial identity, `omega` | 25 lines: `ring`, then `lia` |
-| a counterexample as a theorem (`rol8` by 8) | `decide` | - |
+| `rol8`'s CF: the old helper's counterexample (by 8), and the fixed one is the manual's for every input | `decide`; `decide` over the 256 counts, then `simp` | - |
 | rests on | the kernel; for each `bv_decide` one axiom (the compiled checker of the SAT certificate said yes); the integer proof on Lean's three standard axioms | the kernel only ("Closed under the global context") |
-| size, time | 203 lines, 20 theorems, 8 s | 108 lines, 8 theorems, 7 s |
+| size, time | 223 lines, 22 theorems, 8 s | 108 lines, 8 theorems, 7 s |
 | to install | elan, a download of a minute | opam builds it from source: 10 minutes (no Docker on this machine) |
 
 Both got `mulhu64` within three attempts, with the same argument. The difference that matters for PISCO is

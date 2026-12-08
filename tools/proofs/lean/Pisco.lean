@@ -119,21 +119,41 @@ theorem lazyIncDec16 : LazyIncDec 16 := by lazy
 theorem lazyIncDec32 : LazyIncDec 32 := by lazy
 theorem lazyIncDec64 : LazyIncDec 64 := by lazy
 
-/-! ## A place where rt/cpu.h is not the manual: `rol` of 8 bits by a count of 8
+/-! ## A place where rt/cpu.h was not the manual: `rol` of 8 bits by a count of 8
 
-`rol##N` masks the count with MSB and returns when nothing is left (`n &= MSB; if (!n) return a;`). The manual masks
-the count with 31 first: a count of 8 rotates a byte all the way round, which leaves the byte and sets CF to its low
-bit. The proofs of tools/proofs/x86 find this from the lifted C; this is the same fact, small enough to evaluate. -/
+Until 2026-12-08 `rol##N` masked the count with MSB and returned when nothing was left (`n &= MSB; if (!n) return
+a;`). The manual masks the count with 31 first: a count of 8 rotates a byte all the way round, which leaves the byte
+and sets CF to its low bit. The proofs of tools/proofs/x86 found this from the lifted C; `rol8_cf_differed` is the
+same fact, small enough to evaluate. `rol##N` now masks as the manual does, and `rol8_cf` proves its CF for every
+byte, count and CF before. -/
 
 /-- CF after `rol` of a byte: the manual (the count masked to five bits; CF is the result's low bit when it is not 0) -/
 def rol8SpecCf (a : BitVec 8) (n : BitVec 8) (cf : Bool) : Bool :=
   if n &&& 31 == 0 then cf else (a.rotateLeft ((n &&& 31).toNat % 8)).getLsbD 0
 
-/-- CF after `rol8` of rt/cpu.h -/
-def rol8CCf (a : BitVec 8) (n : BitVec 8) (cf : Bool) : Bool :=
+/-- CF after `rol8` of rt/cpu.h before the fix -/
+def rol8OldCf (a : BitVec 8) (n : BitVec 8) (cf : Bool) : Bool :=
   if n &&& 7 == 0 then cf else (a.rotateLeft (n &&& 7).toNat).getLsbD 0
 
-theorem rol8_cf_differs : rol8CCf 1 8 false ≠ rol8SpecCf 1 8 false := by decide
+theorem rol8_cf_differed : rol8OldCf 1 8 false ≠ rol8SpecCf 1 8 false := by decide
+
+/-- CF after `rol8` of rt/cpu.h: `n &= 31; if (!n) return a; u8 m = n & MSB; U r = m ? <rotated by m> : a;
+f->cf = r & 1;` -/
+def rol8CCf (a : BitVec 8) (n : BitVec 8) (cf : Bool) : Bool :=
+  if n &&& 31 == 0 then cf
+  else (if (n &&& 31) &&& 7 == 0 then a else a.rotateLeft ((n &&& 31) &&& 7).toNat).getLsbD 0
+
+/-- the count `rol8` rotates by is the manual's, for each of the 256 counts -/
+theorem rol8_amount : ∀ n : BitVec 8, ((n &&& 31) &&& 7).toNat = (n &&& 31).toNat % 8 := by decide
+
+theorem rol8_cf (a n : BitVec 8) (cf : Bool) : rol8CCf a n cf = rol8SpecCf a n cf := by
+  unfold rol8CCf rol8SpecCf
+  rw [← rol8_amount n]
+  split
+  · rfl
+  · split
+    · next h => simp_all
+    · rfl
 
 /-! ## mulhu64
 
@@ -199,5 +219,5 @@ end Pisco
 solver's certificate said yes. The integer proof rests on Lean's three usual axioms only. -/
 #print axioms Pisco.arith64
 #print axioms Pisco.lazySub64
-#print axioms Pisco.rol8_cf_differs
+#print axioms Pisco.rol8_cf
 #print axioms Pisco.mulhu64_spec
