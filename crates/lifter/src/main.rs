@@ -460,6 +460,117 @@ fn no_inline_calls(b: &str) -> String {
     o.push_str(rest);
     o
 }
+/// LIFTER_REGARGS=1 (experiment, with LIFTER_LOCAL_REGS; off by default): a register copy each way at a call (16
+/// stores, 16 loads: most of a call's cost, explore-1209 calls2) is what the registers in rl cost. A plain function
+/// (one body, not noreturn, no AGAIN) that a body with rl calls, directly or through such functions, gets a second
+/// copy `u64 ra_<addr>(c, r0..r15)`: rl from its arguments; it returns rax and writes to c->r only the registers it
+/// may write (regsets, less those it gives back: saved_regs). A body with rl calls it with rl and reads back those
+/// registers. `f_<addr>` stays as it was (fn_ptrs, the runtime, the other bodies, resume: fork and longjmp go on
+/// only through fn_ptrs, and every call of the memory ABI writes all of rl to c->r first). A function without rl has
+/// its body with rl after RA_PART, for its copy. The files are as without the copies (their sizes before: else the
+/// copies move functions to other files, and what clang inlines with them: CoreMark -13%). V8 passes 16 arguments
+/// cheaply but returns many values slowly (explore-1209 abi/), so one value comes back.
+/// Measured (explore-1209 JOURNAL): calls2 with LR=all heavy() 9.0 -> 4.9 ns; site config CoreMark +1.5..4%,
+/// Doom and mb within noise; wasm +12..17% (LIFTER_REGARGS_MAX=8000). Not adopted.
+/// Where a body's copy with rl starts (LIFTER_REGARGS), after the function's own body
+const RA_PART: char = '\u{2}';
+fn main_part(b: &str) -> &str { b.split(RA_PART).next().unwrap() }
+/// LIFTER_REGARGS_MAX=<n>: the copy with rl only for a body of at most n bytes of C
+fn regargs_max() -> usize { std::env::var("LIFTER_REGARGS_MAX").ok().and_then(|v| v.parse().ok()).unwrap_or(usize::MAX) }
+fn regargs_on() -> bool { std::env::var("LIFTER_REGARGS").map(|v| v == "1").unwrap_or(false) }
+fn regargs(lifted: &mut [(u64, String)], noret: &BTreeSet<u64>, rs: &std::collections::HashMap<u64, (u16, u16)>) -> BTreeMap<u64, u16> {
+    const HEAD: &str = "#undef R\n#define R rl\n";
+    const OUT: &str = "__builtin_memcpy(c->r,rl,sizeof rl);";
+    const IN: &str = "__builtin_memcpy(rl,c->r,sizeof rl);";
+    const R0: &str = "if(__builtin_expect(c->resume!=0,0)){u64 at=c->resume;c->resume=0;RESUME_FLAGS();switch(at){";
+    // a body with rl (one with AGAIN starts with its AGAIN_SYNC)
+    let rl_body = |b: &str| b.starts_with(HEAD) || b.starts_with(&format!("#undef AGAIN_SYNC\n#define AGAIN_SYNC() __builtin_memcpy(c->r,rl,sizeof rl)\n{HEAD}"));
+    // the body with rl: the function itself's, or the one after RA_PART
+    let lr = |b: &str| -> Option<(usize, usize)> { match b.find(RA_PART) { Some(k) => Some((k + RA_PART.len_utf8(), b.len())), None => b.starts_with(HEAD).then_some((0, b.len())) } };
+    let ok = |e: u64, b: &str| b.starts_with(HEAD) && b.matches("Cpu*__restrict c").count() == 1 + b.contains(&format!("void r_{e:x}(Cpu*__restrict c){{")) as usize && !b.contains("AGAIN") && !b.contains(PIECE)
+        && !noret.contains(&e) && b.contains(&format!("void f_{e:x}(Cpu*__restrict c){{"));
+    let el: BTreeSet<u64> = lifted.iter().filter(|(e, b)| lr(b).is_some_and(|(x, y)| ok(*e, &b[x..y]))).map(|(e, _)| *e).collect();
+    // (only those a body with rl calls: LIFTER_REGARGS_ALL=1 every one)
+    let el: BTreeSet<u64> = if std::env::var("LIFTER_REGARGS_ALL").is_ok_and(|v| v == "1") { el } else {
+        let callees = |b: &str| -> Vec<u64> {
+            let mut v = Vec::new();
+            for (k, _) in b.match_indices(&format!("{OUT}f_")) {
+                let t = &b[k + OUT.len() + 2..];
+                let hex = t.bytes().take_while(|ch| ch.is_ascii_hexdigit()).count();
+                if let Ok(h) = u64::from_str_radix(&t[..hex], 16) { if el.contains(&h) && t[hex..].starts_with(&format!("(c);{IN}")) { v.push(h); } }
+            }
+            v
+        };
+        let by: std::collections::HashMap<u64, &String> = lifted.iter().map(|(e, b)| (*e, b)).collect();
+        let mut called = BTreeSet::new();
+        let mut work: Vec<u64> = lifted.iter().filter(|(_, b)| rl_body(b)).flat_map(|(_, b)| callees(b)).collect();
+        while let Some(h) = work.pop() {
+            if !called.insert(h) { continue; }
+            let b = by[&h]; let (x, y) = lr(b).unwrap();
+            work.extend(callees(&b[x..y]));
+        }
+        called
+    };
+    let wr = |e: u64| rs.get(&e).map_or(0xFFFF, |m| m.1) & !1;
+    let args: String = (0..16).map(|k| format!(",rl[{k}]")).collect();
+    // the calls of an eligible function from a body with rl
+    let calls = |b: &str| -> String {
+        let mut o = String::with_capacity(b.len());
+        let mut rest = b;
+        let pat = format!("{OUT}f_");
+        while let Some(k) = rest.find(&pat) {
+            let t = &rest[k + pat.len()..];
+            let hex = t.bytes().take_while(|ch| ch.is_ascii_hexdigit()).count();
+            let tail = format!("(c);{IN}");
+            match u64::from_str_radix(&t[..hex], 16) {
+                Ok(h) if hex > 0 && el.contains(&h) && t[hex..].starts_with(&tail) => {
+                    o.push_str(&rest[..k]);
+                    write!(o, "rl[0]=ra_{h:x}(c{args});").unwrap();
+                    let m = wr(h);
+                    for r in 1..16 { if m >> r & 1 != 0 { write!(o, "rl[{r}]=c->r[{r}];").unwrap(); } }
+                    rest = &t[hex + tail.len()..];
+                }
+                _ => { o.push_str(&rest[..k + pat.len()]); rest = t; }
+            }
+        }
+        o.push_str(rest);
+        o
+    };
+    let mut n = BTreeMap::new();
+    for (e, whole) in lifted.iter_mut() {
+        // (a body without rl: as it was, without its copy with rl)
+        let k = whole.find(RA_PART);
+        if whole.contains(PIECE) || (k.is_none() && !rl_body(whole)) { continue; }
+        if !el.contains(e) { if let Some(k) = k { whole.truncate(k); } else { *whole = calls(whole); } continue; }
+        let e = *e;
+        let (main, b) = match k { Some(k) => (whole[..k].to_string(), whole[k + RA_PART.len_utf8()..].to_string()), None => (String::new(), whole.clone()) };
+        let b = b.as_str();
+        let sig = format!("void f_{e:x}(Cpu*__restrict c){{");
+        let at = b.find(&sig).unwrap();
+        // the resume switch, or resume_clone's call of the copy with it
+        let cl = format!("if(__builtin_expect(c->resume!=0,0)){{r_{e:x}(c);return;}}");
+        let res = b[at..].find(R0).map(|r| r + at).and_then(|r0| b[r0..].find("}rt_unimpl(at);}").map(|r1| (r0, r0 + r1 + "}rt_unimpl(at);}".len())))
+            .or_else(|| b[at..].find(&cl).map(|r| (r + at, r + at + cl.len())));
+        // f_<addr> as it was (its calls as below, if with rl), then the function of registers as arguments
+        let mut o = if k.is_some() { main } else { calls(b) };
+        let pre = if b.starts_with(HEAD) { HEAD } else { "" };
+        let mut fast = String::from(pre);
+        write!(fast, "u64 ra_{e:x}(Cpu*__restrict c{}){{", (0..16).map(|k| format!(",u64 p{k}")).collect::<String>()).unwrap();
+        let mut body = match res { Some((r0, r1)) => format!("{}{}", &b[at + sig.len()..r0], &b[r1..]), None => b[at + sig.len()..].to_string() };
+        let pl: String = (0..16).map(|k| format!("p{k}")).collect::<Vec<_>>().join(",");
+        assert!(body.contains(&format!("u64 rl[16];{IN}")), "rl's fill in 0x{e:x}");
+        body = body.replacen(&format!("u64 rl[16];{IN}"), &format!("u64 rl[16]={{{pl}}};"), 1);
+        let m = wr(e);
+        let st: String = (1..16).filter(|r| m >> r & 1 != 0).map(|r| format!("c->r[{r}]=rl[{r}];")).collect();
+        body = body.replace(&format!("{OUT}return;"), &format!("{st}return rl[0];"));
+        assert!(!body.contains("return;"), "a return of 0x{e:x} without its copy");
+        fast.push_str(&calls(&body));
+        o.push_str(&fast);
+        *whole = o;
+        n.insert(e, m);
+    }
+    n
+}
 /// LIFTER_SPLIT_GRAPH=1: --split puts a function in the file of the functions that call it (so that clang may inline it)
 fn split_graph_on() -> bool {
     std::env::var("LIFTER_SPLIT_GRAPH").map(|v| v != "0").unwrap_or(false)
@@ -478,7 +589,7 @@ fn split_graph(lifted: &[(u64, String)], parts: usize) -> BTreeMap<u64, u64> {
             let at = i + k + 2;
             let hex: String = b[at..].chars().take_while(|c| c.is_ascii_hexdigit()).collect();
             i = at + hex.len();
-            if !b[i..].starts_with("(c)") { continue; }
+            if !b[i..].starts_with("(c)") && !(b[..at].ends_with("ra_") && b[i..].starts_with("(c,rl[0]")) { continue; }
             if let Ok(t) = u64::from_str_radix(&hex, 16) { if t != *e { if let Some(&n) = size.get(&t) { edges.push((n, *e, t)); } } }
         }
     }
@@ -1990,6 +2101,7 @@ fn ic_on() -> bool { std::env::var("LIFTER_IC").map(|v| v == "1").unwrap_or(fals
 /// rest. Anything else that may read or write c->r (an indirect call or jump that is no jump table of the function, a
 /// call or jump to no function, a system call, an interrupt, a stop) counts as all sixteen. RSP is always in both.
 fn regsets(funcs: &BTreeMap<u64, Func>) -> std::collections::HashMap<u64, (u16, u16)> {
+    let fine = std::env::var("LIFTER_REGSETS_SYSCALL").as_deref() != Ok("all");
     const ALL: u16 = 0xFFFF;
     const SP: u16 = 1 << 4;
     let mut info = InstructionInfoFactory::new();
@@ -2000,6 +2112,10 @@ fn regsets(funcs: &BTreeMap<u64, Func>) -> std::collections::HashMap<u64, (u16, 
             if funcs.contains_key(&t) { edges.push(t); } else { *rd = ALL; *wr = ALL; }
         };
         for i in f.insns.values() {
+            // (a Linux app's system call reads rax and its six arguments and writes rax, rt/linux-x64 rt_syscall; a
+            // trap ends the run: LIFTER_REGSETS_SYSCALL=all as anything else)
+            if fine && i.mnemonic() == Mnemonic::Syscall { rd |= 1 | 1 << 7 | 1 << 6 | 1 << 2 | 1 << 10 | 1 << 8 | 1 << 9; wr |= 1; continue; }
+            if fine && matches!(i.mnemonic(), Mnemonic::Ud2 | Mnemonic::Int3) { continue; }
             match i.flow_control() {
                 FlowControl::IndirectCall | FlowControl::Interrupt | FlowControl::Exception => { rd = ALL; wr = ALL; }
                 FlowControl::IndirectBranch if !f.tables.contains_key(&i.ip()) => { rd = ALL; wr = ALL; }
@@ -2029,12 +2145,15 @@ fn regsets(funcs: &BTreeMap<u64, Func>) -> std::collections::HashMap<u64, (u16, 
         if !f.alts.is_empty() { rd = ALL; wr = ALL; }
         own.insert(a, (rd, wr, edges));
     }
-    let mut sets: std::collections::HashMap<u64, (u16, u16)> = own.iter().map(|(&a, o)| (a, (o.0, o.1))).collect();
+    let pres = if std::env::var("LIFTER_REGSETS_SAVED").as_deref() == Ok("0") { BTreeMap::new() } else { saved_regs(funcs) };
+    let keep = |a: u64| !pres.get(&a).copied().unwrap_or(0);
+    let mut sets: std::collections::HashMap<u64, (u16, u16)> = own.iter().map(|(&a, o)| (a, (o.0, o.1 & keep(a)))).collect();
     loop {
         let mut changed = false;
         for (&a, (_, _, edges)) in &own {
             let (mut rd, mut wr) = sets[&a];
             for t in edges { let (r2, w2) = sets[t]; rd |= r2; wr |= w2; }
+            wr &= keep(a);
             if (rd, wr) != sets[&a] { sets.insert(a, (rd, wr)); changed = true; }
         }
         if !changed { break; }
@@ -2043,6 +2162,120 @@ fn regsets(funcs: &BTreeMap<u64, Func>) -> std::collections::HashMap<u64, (u16, 
         for (a, (r, w)) in &sets { eprintln!("regsets 0x{a:x} read {r:04x} write {w:04x}"); }
     }
     sets
+}
+/// The callee-saved registers (rbx, rbp, r12-r15) each function gives back as it was entered with (LIFTER_REGSETS:
+/// they are none of what it writes), by a walk of its instructions that follows where each one's value on entry is:
+/// in the register, or in a slot of the stack (by its offset from rsp on entry), through pushes, pops, rsp's moves
+/// by an immediate and the frame pointer (`mov rbp,rsp`, `leave`, `lea rsp,[rbp+d]`). A call keeps those the callee
+/// gives back (the greatest fixed point: a recursion is taken to); an indirect call none. At each exit (a return, a
+/// jump or running on into another function, which must give it back too) rsp is as on entry and the register holds
+/// its value. A function with landing pads, soft entries or an indirect jump out: none. (Stores to the stack are taken
+/// not to touch the slots: compiled code does not.)
+fn saved_regs(funcs: &BTreeMap<u64, Func>) -> BTreeMap<u64, u16> {
+    const CAND: u16 = 1 << 3 | 1 << 5 | 1 << 12 | 1 << 13 | 1 << 14 | 1 << 15;
+    #[derive(Clone, PartialEq)]
+    struct St { off: Option<i64>, fp: Option<i64>, has: u16, slot: [Option<i64>; 16] }
+    let meet = |a: &St, b: &St| -> St {
+        let mut slot = [None; 16];
+        for r in 0..16 { if a.slot[r] == b.slot[r] { slot[r] = a.slot[r]; } }
+        St { off: if a.off == b.off { a.off } else { None }, fp: if a.fp == b.fp { a.fp } else { None }, has: a.has & b.has, slot }
+    };
+    let mut info = InstructionInfoFactory::new();
+    let mut pres: BTreeMap<u64, u16> = funcs.iter().map(|(&a, f)| (a, if f.pads.is_empty() && f.alts.is_empty() { CAND } else { 0 })).collect();
+    loop {
+        let mut changed = false;
+        for (&a, f) in funcs {
+            if pres[&a] == 0 { continue; }
+            let mut m = pres[&a];
+            let mut st: BTreeMap<u64, St> = BTreeMap::new();
+            st.insert(a, St { off: Some(0), fp: None, has: CAND, slot: [None; 16] });
+            let mut work: Vec<u64> = vec![a];
+            let exit = |s: &St, t: Option<u64>, m: &mut u16| {
+                if s.off != Some(0) { *m = 0; return; }
+                *m &= s.has;
+                if let Some(t) = t { *m &= pres.get(&t).copied().unwrap_or(0); }
+            };
+            while let Some(ip) = work.pop() {
+                if m == 0 { break; }
+                let i = f.insns[&ip];
+                let mut s = st[&ip].clone();
+                let reg = |i: &Instruction| (i.op_count() >= 1 && i.op0_kind() == OpKind::Register && i.op0_register().size() == 8).then(|| gpr(i.op0_register()));
+                let mn = i.mnemonic();
+                let mut ok = true;
+                match mn {
+                    Mnemonic::Push => {
+                        s.off = s.off.map(|o| o - 8);
+                        if let Some(r) = reg(&i) { if s.has >> r & 1 != 0 { s.slot[r] = s.off; } }
+                    }
+                    Mnemonic::Pop => {
+                        if let Some(r) = reg(&i) {
+                            let back = s.off.is_some() && s.slot[r] == s.off;
+                            if back { s.has |= 1 << r; } else { s.has &= !(1 << r); }
+                            if r == 5 { s.fp = None; }
+                            if r == 4 { ok = false; }
+                        }
+                        s.off = s.off.map(|o| o + 8);
+                    }
+                    Mnemonic::Pushfq => s.off = s.off.map(|o| o - 8),
+                    Mnemonic::Popfq => s.off = s.off.map(|o| o + 8),
+                    Mnemonic::Leave => {
+                        s.off = s.fp;
+                        let back = s.off.is_some() && s.slot[5] == s.off;
+                        if back { s.has |= 1 << 5; } else { s.has &= !(1 << 5); }
+                        s.fp = None;
+                        s.off = s.off.map(|o| o + 8);
+                    }
+                    _ => {
+                        let mut rsp_w = false;
+                        for u in info.info(&i).used_registers() {
+                            let r = u.register();
+                            if !r.full_register().is_gpr64() || matches!(u.access(), OpAccess::Read | OpAccess::CondRead | OpAccess::NoMemAccess) { continue; }
+                            let n = r.full_register().number();
+                            if n == 4 { rsp_w = true; } else {
+                                s.has &= !(1u16 << n);
+                                if n == 5 { s.fp = if mn == Mnemonic::Mov && i.op1_kind() == OpKind::Register && i.op1_register() == Register::RSP && i.op0_register() == Register::RBP { s.off } else { None }; }
+                            }
+                        }
+                        if rsp_w && !matches!(i.flow_control(), FlowControl::Call | FlowControl::IndirectCall | FlowControl::Return) {
+                            let imm = matches!(i.op1_kind(), OpKind::Immediate8to64 | OpKind::Immediate32to64 | OpKind::Immediate8 | OpKind::Immediate32).then(|| i.immediate(1) as i64);
+                            s.off = match (mn, imm) {
+                                (Mnemonic::Sub, Some(k)) if i.op0_register() == Register::RSP => s.off.map(|o| o - k),
+                                (Mnemonic::Add, Some(k)) if i.op0_register() == Register::RSP => s.off.map(|o| o + k),
+                                (Mnemonic::Mov, _) if i.op0_register() == Register::RSP && i.op1_kind() == OpKind::Register && i.op1_register() == Register::RBP => s.fp,
+                                (Mnemonic::Lea, _) if i.op0_register() == Register::RSP && i.memory_base() == Register::RBP && i.memory_index() == Register::None => s.fp.map(|o| o + i.memory_displacement64() as i64),
+                                _ => None,
+                            };
+                        }
+                    }
+                }
+                if !ok { m = 0; break; }
+                let fc = i.flow_control();
+                if fc == FlowControl::Call { if is_near(&i) { s.has &= pres.get(&i.near_branch_target()).copied().unwrap_or(0) | !CAND; } else { s.has &= !CAND; } }
+                if fc == FlowControl::IndirectCall { s.has &= !CAND; }
+                let mut succ: Vec<u64> = Vec::new();
+                match fc {
+                    FlowControl::Return => { exit(&s, None, &mut m); }
+                    FlowControl::IndirectBranch => match f.tables.get(&ip) { Some(ts) => succ.extend(ts.iter().copied()), None => m = 0 },
+                    FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch => {
+                        let t = if is_near(&i) { Some(i.near_branch_target()) } else { None };
+                        match t { Some(t) if f.insns.contains_key(&t) => succ.push(t), Some(t) => exit(&s, Some(t), &mut m), None => m = 0 }
+                        if fc == FlowControl::ConditionalBranch { succ.push(i.next_ip()); }
+                    }
+                    FlowControl::Exception | FlowControl::Interrupt if !matches!(mn, Mnemonic::Syscall) => {}
+                    _ => succ.push(i.next_ip()),
+                }
+                for t in succ {
+                    if !f.insns.contains_key(&t) { exit(&s, Some(t), &mut m); continue; }
+                    let n = match st.get(&t) { Some(o) => meet(o, &s), None => s.clone() };
+                    if st.get(&t) != Some(&n) { st.insert(t, n); work.push(t); }
+                }
+            }
+            if m != pres[&a] { pres.insert(a, m); changed = true; }
+        }
+        if !changed { break; }
+    }
+    if std::env::var_os("LIFTER_LIST_REGSETS").is_some() { for (a, m) in &pres { if *m != 0 { eprintln!("saved 0x{a:x} {m:04x}"); } } }
+    pres
 }
 fn gpr(r: Register) -> usize {
     r.full_register().number()
@@ -3206,13 +3439,24 @@ impl Emit<'_> {
         // A loop that counts its rounds (AGAIN) leaves through rt_again: AGAIN_SYNC writes rl to c->r there; re-entered,
         // the function fills rl from c->r before its AGAIN switch. (LIFTER_LOCAL_REGS_AGAIN=0: not with AGAIN, as before.)
         let again_ok = again.is_empty() || std::env::var("LIFTER_LOCAL_REGS_AGAIN").map(|v| v != "0").unwrap_or(true);
-        if local_regs() != 0 && again_ok && self.img.elf && f.pads.is_empty() && f.alts.is_empty() && !self.img.dos && !self.img.machine && s[..head_len].contains("PROF_FN(")
+        let lr_base = local_regs() != 0 && again_ok && self.img.elf && f.pads.is_empty() && f.alts.is_empty() && !self.img.dos && !self.img.machine && s[..head_len].contains("PROF_FN(");
+        if lr_base
             && (local_regs() == 2 || match lr_call_bytes() { Some(per) => has_sparse_loop(&s, head_len, per), None => has_loop(&s, head_len) }) {
             let mut t = local_regs_fn(&s, head_len, entry);
             if !again.is_empty() { t = format!("#undef AGAIN_SYNC\n#define AGAIN_SYNC() __builtin_memcpy(c->r,rl,sizeof rl)\n{t}"); }
             t.push_str("}\n#undef R\n#define R (c->r)\n");
             if !again.is_empty() { t.push_str("#undef AGAIN_SYNC\n#define AGAIN_SYNC() ((void)0)\n"); }
             return t;
+        }
+        // LIFTER_REGARGS: a function whose registers are not in rl has the body with rl after RA_PART too, for the
+        // copy that takes them as arguments (regargs), if a body with rl calls it
+        if lr_base && again.is_empty() && regargs_on() && s.len() - head_len <= regargs_max() {
+            let mut t = local_regs_fn(&s, head_len, entry);
+            t.push_str("}\n#undef R\n#define R (c->r)\n");
+            s.push_str("}\n");
+            s.push(RA_PART);
+            s.push_str(&t);
+            return s;
         }
         s.push_str("}\n");
         s
@@ -4083,32 +4327,50 @@ fn lift() {
     // caller's C. A loop with such a call on a cold path (Doom's cmap_to_fb: I_Error for a depth it does not know)
     // would otherwise go through the call and back, so clang keeps its registers in c->r across the whole loop
     let noret: BTreeSet<u64> = if img.elf && !img.machine && !img.dos && user.is_none() && noreturn_on() {
-        lifted.iter().filter(|(e, b)| noreturn_body(*e, b)).map(|(e, _)| *e).collect()
+        lifted.iter().filter(|(e, b)| noreturn_body(*e, main_part(b))).map(|(e, _)| *e).collect()
     } else { BTreeSet::new() };
     if !noret.is_empty() { eprintln!("{} functions never return (declared noreturn)", noret.len()); }
     // a Linux app's function with a loop and resume points: its resume entries in a copy of its own (resume_clone)
     if img.elf && !img.machine && !img.dos && user.is_none() && resume_clone_on() {
         let mut n = 0;
         for (e, b) in lifted.iter_mut() {
-            if let Some(t) = resume_clone(*e, b) { *b = t; n += 1; }
+            let (m, rest) = b.split_at(main_part(b).len());
+            if let Some(t) = resume_clone(*e, m) { *b = format!("{t}{rest}"); n += 1; }
         }
         if n > 0 { eprintln!("{n} functions with a loop have their resume entries in a copy (r_<addr>)"); }
     }
+    // LIFTER_REGARGS=1: a Linux app's functions with their registers in rl (LIFTER_LOCAL_REGS) take them as wasm
+    // arguments and give back rax (regargs)
+    // (the files as the bodies were: a body's second copy makes the files' clusters others, LIFTER_REGARGS_GRAPH=after)
+    let len_pre: BTreeMap<u64, usize> = if regargs_on() { lifted.iter().map(|(e, b)| (*e, main_part(b).len())).collect() } else { BTreeMap::new() };
+    let graph_pre = if !stable && parts > 1 && split_graph_on() && regargs_on() && std::env::var("LIFTER_REGARGS_GRAPH").as_deref() != Ok("after") {
+        let main: Vec<(u64, String)> = lifted.iter().map(|(e, b)| (*e, main_part(b).to_string())).collect();
+        Some(split_graph(&main, parts))
+    } else { None };
+    if img.elf && !img.machine && !img.dos && user.is_none() && regargs_on() {
+        let rs = regsets(&funcs);
+        let n = regargs(&mut lifted, &noret, &rs);
+        eprintln!("{} functions take their registers as arguments (ra_<addr>)", n.len());
+    }
+    for (_, b) in lifted.iter_mut() { if let Some(k) = b.find(RA_PART) { b.truncate(k); } }
     let mut decls = String::new();
     if user.is_some() { decls.push_str("extern u64 pic_delta;\n"); }
     for e in &entries {
         if noret.contains(e) { writeln!(decls, "__attribute__((noreturn)) void f_{e:x}(Cpu*c);").unwrap(); }
         else { writeln!(decls, "void f_{e:x}(Cpu*c);").unwrap(); }
     }
+    for (e, b) in &lifted {
+        if b.contains(&format!("u64 ra_{e:x}(Cpu*__restrict c,")) { writeln!(decls, "u64 ra_{e:x}(Cpu*c{});", ",u64".repeat(16)).unwrap(); }
+    }
     let decls_name = format!("{}_decls.h", std::path::Path::new(&args[2]).file_stem().unwrap().to_string_lossy());
     if stable { writeln!(header, "#include \"{decls_name}\"").unwrap(); } else { header.push_str(&decls); }
     let mut bodies: Vec<String> = vec![header.clone(); parts];
     let mut sizes = vec![0usize; parts];
-    let graph_part = if !stable && parts > 1 && split_graph_on() { split_graph(&lifted, parts) } else { BTreeMap::new() };
+    let graph_part = if let Some(g) = graph_pre { g } else if !stable && parts > 1 && split_graph_on() { split_graph(&lifted, parts) } else { BTreeMap::new() };
     if !graph_part.is_empty() {
         // the clusters first, each to the file with the least C so far, largest first
         let mut cl: BTreeMap<u64, (usize, Vec<u64>)> = BTreeMap::new();
-        for (e, b) in &lifted { if let Some(&r) = graph_part.get(e) { let x = cl.entry(r).or_default(); x.0 += b.len(); x.1.push(*e); } }
+        for (e, b) in &lifted { if let Some(&r) = graph_part.get(e) { let x = cl.entry(r).or_default(); x.0 += len_pre.get(e).copied().unwrap_or(b.len()); x.1.push(*e); } }
         let mut cl: Vec<(usize, Vec<u64>)> = cl.into_values().collect();
         cl.sort_by(|a, b| b.0.cmp(&a.0));
         let by: BTreeMap<u64, &String> = lifted.iter().map(|(e, b)| (*e, b)).collect();
@@ -4124,7 +4386,7 @@ fn lift() {
         // (a body in parts: each part may go to another file)
         for piece in body.split(PIECE) {
             let k = if stable { 1 + ((e.wrapping_mul(0x9E3779B97F4A7C15) >> 40) as usize) % (parts - 1) } else { (0..parts).min_by_key(|&k| sizes[k]).unwrap() };
-            sizes[k] += piece.len();
+            sizes[k] += if body.contains(PIECE) { piece.len() } else { len_pre.get(e).copied().unwrap_or(piece.len()) };
             bodies[k].push_str(piece);
         }
     }
