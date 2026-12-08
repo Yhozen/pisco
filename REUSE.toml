@@ -80,3 +80,9 @@ path = "tools/hermes/wasi.patch"
 precedence = "override"
 SPDX-FileCopyrightText = ["Meta Platforms, Inc. and affiliates", "2026 PISCO contributors"]
 SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "web/third_party/browser_wasi_shim/**"
+precedence = "override"
+SPDX-FileCopyrightText = "bjorn3 and the browser_wasi_shim contributors (https://github.com/bjorn3/browser_wasi_shim)"
+SPDX-License-Identifier = "MIT OR Apache-2.0"

@@ -1,0 +1,16 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- The builder's own page (docs/building-in-the-page.md#bp2), for development and the tests: a file and an app,
+     built in this tab by build.mjs, its events listed as they come (and on the console, one `BUILD <json>` a line).
+     The store's page (BP6) is the one people use. Served under /play/<v>/builder/, beside /play/<v>/builder.json.
+     Query: bundle=<builder.json's URL> (default ../builder.json) · app=<recipe> · input=<a URL to fetch the file from,
+     for tests> · auto=1 (start at once) · jobs=<compilers> · stop-after=<pieces> (stop when that many are compiled) -->
+<meta charset="utf-8">
+<title>PISCO: build in this tab</title>
+<style>body { font: 14px ui-monospace, monospace; margin: 2em; max-width: 60em; } pre { white-space: pre-wrap; } label { margin-right: 1em; }</style>
+<h1>Build in this tab (experiment)</h1>
+<p>The file stays in this browser. Nothing is sent anywhere.</p>
+<p><label>App <select id="app"></select></label><label>File <input id="file" type="file"></label>
+<button id="go" disabled>Build it here</button> <button id="stop" disabled>Stop</button></p>
+<pre id="log"></pre>
+<script type="module" src="page.mjs"></script>
