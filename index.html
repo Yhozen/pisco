@@ -16,6 +16,30 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>AArch64 instructions checked in Unicorn, and proved <span class="d">2026-12-08</span><span class="tag">PR #225</span></h3>
+<p>The single-instruction proofs of the x86 lifter now cover the AArch64 front end too
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/formal-verification.md">docs/research/formal-verification.md</a>).
+1,155 integer, load and store forms are assembled, lifted one word at a time, run in Unicorn (QEMU's AArch64 core)
+against the Arm ARM's pseudocode written as C, and proved by CBMC for every state of the registers, the flags and
+a window of memory.</p>
+<ul>
+<li><b>The fixes</b>: <code>sbfiz</code> no longer shifts a negative signed value left (undefined in C; 28 forms); <code>ngcs</code>, <code>bfc</code>, <code>cls</code>, <code>smnegl</code> and <code>umnegl</code> are lifted instead of trapping.</li>
+<li><b><code>tests/run.sh a64insn</code></b>, a default step: the forms in Unicorn from 2,000 states each. Skipped without a python3 that imports unicorn (<code>PROOFS_PYTHON</code>).</li>
+<li>After the fixes the prover proves 1,136 forms, finds none wrong, and does not finish the values of 19 (the multiplies and divides).</li>
+</ul>
+
+<h3>RISC-V instructions checked in Unicorn, and proved <span class="d">2026-12-08</span><span class="tag">PR #225</span></h3>
+<p>The single-instruction proofs of the x86 lifter now cover the RV64 front end too
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/formal-verification.md">docs/research/formal-verification.md</a>).
+450 forms (RV64IMAC, the compressed forms, F and D) are assembled, lifted one instruction at a time, and run in
+Unicorn (QEMU's RISC-V core) against the RISC-V manual written as C, on this machine and as wasm. CBMC proves the
+298 integer forms for every state of the registers and a window of memory. No integer form was wrong.</p>
+<ul>
+<li><b>The fixes</b>, in floating point: a single-precision register that is not NaN-boxed is read as the canonical NaN, as the manual says, instead of as its low 32 bits (55 forms); a NaN result is the canonical NaN (32 forms). Before, a NaN's bits in wasm could differ from one run of the same program to the next.</li>
+<li><b><code>tests/run.sh rv64insn</code></b>, a default step: the 450 forms in Unicorn from 2,000 states each. Skipped without Unicorn's C library (<code>pip install unicorn==2.1.4</code>; <code>PROOFS_PYTHON</code>).</li>
+<li>Still open, and listed in <code>tools/proofs/rv64/known.txt</code>: the rounding mode of arithmetic and of conversions to floating point (32 forms round to nearest whatever <code>rm</code> or <code>frm</code> says), and FCLASS of a signalling NaN.</li>
+</ul>
+
 <h3>Ctrl characters and the keypad, as Windows gives them <span class="d">2026-12-08</span><span class="tag">PR #209</span></h3>
 <p>A review of <code>WM_CHAR</code> found keys that made the wrong character or none. Ctrl+Enter now makes 10 and Ctrl+Backspace
 0x7F, as Windows' US keyboard table has them (13 and 8 before); Ctrl+[, Ctrl+\ and Ctrl+] make 27, 28 and 29;
