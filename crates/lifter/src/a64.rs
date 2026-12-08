@@ -259,6 +259,7 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
         return setr(&rn!(0), &format!("({tt})({}+({tt}){b}+C)", V!(1)));
     }
     if mm == "ngc" { return setr(&rn!(0), &format!("({tt})(~{}+C)", V!(1))); }
+    if mm == "ngcs" { return setr(&rn!(0), &format!("ADDC{sfx}(0,({tt})(~{}),C)", V!(1))); }
     if matches!(mm, "neg" | "negs") && !vec!(0) {
         return setr(&rn!(0), &if mm == "negs" { format!("SUBS{sfx}(0,{})", V!(1)) } else { format!("({tt})(0-{})", V!(1)) });
     }
@@ -298,7 +299,8 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
             "ubfx" => return setr(&rn!(0), &format!("({v}>>{lsb})&{mask}")),
             "sbfx" => return setr(&rn!(0), &format!("({tt})((({ss})({v}<<{}))>>{})", w_ - lsb - wid, w_ - wid)),
             "ubfiz" => return setr(&rn!(0), &format!("({tt})(({v}&{mask})<<{lsb})")),
-            "sbfiz" => return setr(&rn!(0), &format!("({tt})(((({ss})({v}<<{}))>>{})<<{lsb})", w_ - wid, w_ - wid)),
+            // (the sign-extended field shifted left unsigned: a negative signed value shifted left is undefined in C)
+            "sbfiz" => return setr(&rn!(0), &format!("({tt})(({tt})((({ss})({v}<<{}))>>{})<<{lsb})", w_ - wid, w_ - wid)),
             _ => {}
         }
         let d = format!("(({tt}){})", rr(&rn!(0))?);
@@ -316,6 +318,16 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
         return setr(&rn!(0), &e);
     }
     if mm == "clz" { return setr(&rn!(0), &format!("CLZ{sfx}({})", rr(&rn!(1))?)); }
+    // CLS: the leading zeros of x<N-1:1> EOR x<N-2:0>, an N-1-bit value (its top bit cleared here, so one less)
+    if mm == "cls" {
+        let x = format!("(({tt}){})", rr(&rn!(1))?);
+        return setr(&rn!(0), &format!("({tt})(CLZ{sfx}(({tt})({x}^({x}>>1))&(({tt})~({tt})0>>1))-1)"));
+    }
+    if mm == "bfc" {
+        let (lsb, wid) = (cx.op(1)?.imm as i128, cx.op(2)?.imm as i128);
+        if !(1..=64).contains(&wid) { return Err(()); }
+        return setr(&rn!(0), &format!("(({tt}){})&~({tt})(0x{}ULL<<{lsb})", rr(&rn!(0))?, hx((1i128 << wid) - 1)));
+    }
     if mm == "mul" { return setr(&rn!(0), &format!("({tt})({}*{})", V!(1), V!(2))); }
     if mm == "madd" { return setr(&rn!(0), &format!("({tt})({}+{}*{})", V!(3), V!(1), V!(2))); }
     if mm == "msub" { return setr(&rn!(0), &format!("({tt})({}-{}*{})", V!(3), V!(1), V!(2))); }
@@ -614,6 +626,10 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     if matches!(mm, "smsubl" | "umsubl") {
         let p = if mm.starts_with('u') { format!("((u64)(u32){}*(u64)(u32){})", rr(&rn!(1))?, rr(&rn!(2))?) } else { format!("((u64)((i64)(i32){}*(i64)(i32){}))", rr(&rn!(1))?, rr(&rn!(2))?) };
         return setr(&rn!(0), &format!("{}-{p}", rr(&rn!(3))?));
+    }
+    if matches!(mm, "smnegl" | "umnegl") {
+        let p = if mm.starts_with('u') { format!("((u64)(u32){}*(u64)(u32){})", rr(&rn!(1))?, rr(&rn!(2))?) } else { format!("((u64)((i64)(i32){}*(i64)(i32){}))", rr(&rn!(1))?, rr(&rn!(2))?) };
+        return setr(&rn!(0), &format!("0-{p}"));
     }
     if mm == "mrs" {
         if ins.op_str.contains("fpcr") || ins.op_str.contains("fpsr") { return setr(&rn!(0), "0"); }

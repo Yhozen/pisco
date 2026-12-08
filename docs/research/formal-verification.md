@@ -452,6 +452,112 @@ empty.
 None of these is likely to be behind an app that fails today: compilers rarely rotate a byte by a variable count
 and then read CF, or read OF after `shld`. They are the corners a proof reaches and a session of play does not.
 
+## The same process on the RV64 front end (#216)
+
+Pull request #216 adds a RISC-V front end to the lifter (`crates/lifter/src/rv64.rs`) with its runtime
+`rt/linux-rv64/rv64.h`. `tools/proofs/rv64` applies leg 1 to it, measured 2026-12-08 on the host above:
+
+- **The forms.** 450, from `rv64/gen.py`. 298 integer forms: every RV64I and M register and immediate operation,
+  the immediates at their edges, the aliases (`li`, `mv`, `not`, `neg`, `seqz`, `sext.w` and the rest), every
+  branch, `jal`, `jalr`, `auipc`, `lui`; every load and store size; `lr`, `sc` and every AMO at 32 and 64 bits; the
+  compressed forms at their fields' edges. 152 F and D forms: the arithmetic, fused multiply-add, sign injection,
+  FMIN and FMAX, the comparisons, FCLASS, every conversion, the moves, loads and stores, each with the rounding
+  modes the lifter can be given (static `rne`, `rtz`, `rdn`, `rup`, and `dyn` from a random `frm`). Each is
+  assembled by `llvm-mc` and lifted by `lifter --rv64-one`.
+- **The oracle.** This host has no RISC-V CPU. Unicorn 2.1.4 (QEMU 5.0's RISC-V core) stands for it: `rv64/emu.c`
+  runs each form there, through `rvspec.h` and `rvfspec.h` (the manual, Volume I 20240411, in C) and through the
+  lifted C, 2,000 states each. The specification agrees with Unicorn on all 450 forms (900,000 runs; 11,962 of them
+  compared with the manual only, where QEMU 5.0 predates NaN-boxing and F 2.2's FMIN and FMAX). The lifted C is
+  also built as an app's is (wasi-sdk, wasm32, `-O2`) and run in Node from the same states: on this host x86-64's
+  `fmin` and `fmax` treat zeros' signs differently from wasm's, so for 4 forms only the wasm run counts.
+- **The proof.** CBMC on the 298 integer forms with the x86 statement (registers, next pc or call, memory; no stop;
+  no undefined C). Memory is a 24-byte window around the operand at any address below 4 GiB with any content.
+  284 proved for every state, 0 not, 14 open; 1,348 s with 2 at a time. The 14 open are the multiplications and
+  divisions (`mul`, `mulh`, `mulhsu`, `mulhu`, `div`, `divu`, `rem`, `remu` and their 32-bit forms, and `mulhu`
+  with one register twice): their values are not finished in 120 s, and all 14 are proved not to stop and to have
+  no undefined C. Their values are checked only in Unicorn.
+
+What it found, all in floating point, all confirmed in Unicorn and in the wasm build:
+
+1. **Single precision ignores NaN-boxing** (55 forms). A single-precision value lives in the low half of a 64-bit
+   register whose high half is all ones; the manual reads any other register as the canonical NaN. `FS` reads the
+   low 32 bits whatever the high half holds, so `fadd.s` of a register last written by `fld` (a double) computes
+   with half of that double. A compiler does not do this; hand-written code that moves bits through `fmv.d` might.
+2. **NaN results are not canonical** (32 forms). The manual's arithmetic returns 0x7fc00000 (or 0x7ff8000000000000)
+   for any NaN result. `PS` and `PD` store whatever NaN the host made. In wasm that is not even deterministic: the
+   same `.wasm` on the same input gave `fnmadd.d` 0x7ff8000000000000 in one run and 0xfffc000000000000 in another
+   (wasm leaves a NaN result's sign and payload to the engine). A program that compares NaN bits (or hashes doubles)
+   sees different answers from run to run.
+3. **The rounding mode is not used for arithmetic** (32 forms). `fadd.s rtz`, `fcvt.s.l rup`, and the `dyn` forms
+   under a `frm` other than round-to-nearest round to nearest. Conversions to integers do use it (`CVT_*`, `RND`).
+   Wasm has only round-to-nearest, so this needs software rounding (or a correction step from the exact error, as
+   `2Sum` gives for add and sub); it is not fixed here.
+4. **FCLASS says quiet for a signalling NaN** (2 forms), as `rv64.h`'s own comment says.
+
+No integer form differs: the specification, Unicorn, the lifted C on this host and as wasm agree, and CBMC finds
+no state where the lifted C leaves what the manual does not.
+
+**Fixed** (1 and 2, in `rt/linux-rv64/rv64.h` and `tools/multiisa/rv2c/rv2c-rt.h` alike): `FS` and `UNBOX` read a
+register whose upper half is not all ones as the canonical NaN; `PS` and `PD` write the canonical NaN for any NaN.
+One comparison more per single-precision operand and per result. After the fixes, in Unicorn and as wasm, 34
+forms differ (32 rounding, 2 FCLASS), and 38 on this host (4 more: x86-64's `fmin` and `fmax`); `rv64/known.txt`
+lists them. The integer forms, and so the proof, do not change. 3 and 4 are open.
+
+Not covered for RV64: a proof of the floating-point forms (CBMC's floating point is exact but slow, and the
+specification's NaN rules are the part to trust; they are checked in Unicorn only); `fflags`, the exception flags,
+which neither the lifter nor the comparison keeps; the CSRs but `frm`; the vector extension; a misaligned atomic
+(the manual faults, the lifted code does not); addresses of 4 GiB and over; `ecall` and `fence.i`; and
+sequences of instructions. Unicorn's FP is QEMU 5.0's: the runs where it is older than the manual are compared
+with `rvfspec.h` alone, so there that file is trusted, not checked.
+
+## The same process on the AArch64 front end (#216)
+
+Pull request #216 adds an AArch64 front end to the lifter (`crates/lifter/src/a64.rs`, a2c ported to Rust, on
+Capstone) with its runtime `rt/linux-a64/a64.h`. `tools/proofs/a64` applies leg 1 to it, measured 2026-12-08 on the
+host above:
+
+- **The forms.** 1,155, from `a64/gen.py`: add, sub and their flag-setting forms on shifted registers, every
+  extension with shifts 0, 2 and 4 and SP, and immediates; adc, sbc, ngc, neg; the eight logical operations on
+  shifted registers (LSL, LSR, ASR, ROR) and bitmask immediates; movz, movn, movk at each half-word; every alias of
+  SBFM, BFM and UBFM, and the raw encodings on a grid of immr and imms; extr, ror, the shifts by register; clz,
+  cls, rbit, rev; every multiply and divide; csel and its aliases, ccmp and ccmn on all 16 conditions; b.cond,
+  cbz, cbnz, tbz, tbnz, adr, adrp; 81 loads and stores (each size and sign, unscaled, pre- and post-index, register
+  offsets with each extension, pairs, SP as the base, XZR as the data, ldar, ldxr, stlr). Each is one instruction,
+  assembled by `llvm-mc`, its word lifted by `lifter --a64-one`.
+- **The oracle.** This host has no AArch64 CPU. Unicorn 2.1.4 (QEMU's AArch64 core) stands for it: `a64/emu.c` runs
+  each word there, through `a64spec.h` (the manual's pseudocode in C) and through the lifted C, 2,000 states each.
+  The specification agrees with Unicorn on all 1,155 forms (2,294,008 runs, 46 s). The lifted C agrees with
+  Unicorn on every form it lifts; 8 forms it does not lift (it traps).
+- **The proof.** CBMC with the same statement as x86 (registers, flags, next pc, memory; no trap; no undefined C).
+  Memory is a 64-byte window at any address below 4 GiB with any content; a byte the lifted code reads or writes
+  outside what the manual touches fails the proof. 1,102 proved for every state, 36 not, 17 open; 1,759 s with 2
+  at a time. The 17 open are the multiplies and divides other than `mul`: their values are not finished in 120 s,
+  and all 17 are proved not to trap and to have no undefined C. Their values are checked only in Unicorn.
+
+What it found, all confirmed in Unicorn (which agrees with the manual each time):
+
+1. **Undefined C in `sbfiz`** (28 forms: `sbfiz` and the `sbfm` encodings Capstone prints as it, at 32 and 64
+   bits). The lifter writes `(((i64)(v<<k))>>k)<<lsb`: the field is sign-extended and then shifted left as a signed
+   value, which C leaves undefined when it is negative (`sbfm w3, w4, #16, #0` from x4 = 1). clang gives the right
+   value today, so the 2,000 runs in Unicorn find nothing; the prover does.
+2. **Eight forms not lifted**: `ngcs`, `bfc` (ARMv8.2), `cls`, `smnegl`, `umnegl`, at each width. Capstone decodes
+   them and the lifter writes a trap, so a program that uses one stops with "not translated" instead of going
+   wrong.
+
+**Fixed** (in `crates/lifter/src/a64.rs` and `tools/multiisa/a2c/a2c.py` alike, so that the two still write the
+same C: 1,121 of the forms compared, the branches and `adrp` aside): `sbfiz` shifts the sign-extended field as an
+unsigned value; `ngcs`, `bfc`, `cls`, `smnegl` and `umnegl` are lifted (`cls` as `clz` of `x ^ x >> 1` with its top
+bit cleared, less one). After the fixes, on #216 merged with main: in Unicorn 0 forms differ and 0 are not lifted
+(2,310,000 runs); CBMC proves 1,136 forms, finds none wrong, and does not finish the values of 19 (every multiply
+and divide but `mul`), all 19 proved free of traps and undefined C; 1,654 s with 2 at a time. `a64/known.txt` is
+empty.
+
+Not covered for AArch64: floating point and the vector unit; `stxr` (Unicorn's exclusive monitor fails a store with
+no load before it, as the manual says; the lifter's always succeeds, which is right for one thread after its
+`ldxr`); an `ldar`, `ldxr` or `stlr` not aligned to its size (the manual faults, the lifted code does not; such
+states are outside the statement); addresses of 4 GiB and over (the lifted code's memory is 32 bits); system
+registers, `svc`, calls and returns; and sequences of instructions.
+
 ## What is trusted, and what is not covered
 
 Trusted in leg 1: `x86spec.h` (tested against one CPU, an Intel Xeon; AMD's undefined bits may differ, and are
