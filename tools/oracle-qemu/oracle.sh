@@ -12,7 +12,7 @@
 #   oracle.sh dir <title>      prints the run folder
 # Environment: ORACLE_RUN (the run folder, default out/oracle/<title>), ORACLE_TIMEOUT (seconds, default 300), and
 #   env.sh's QEMU, ORACLE_QEMU_MACHINE, ORACLE_QEMU_CPU, ORACLE_QEMU_MEMORY.
-# The K0 gate (docs/research/kernel-as-an-app.md) is `run` on less hardware:
+# The K0 gate (docs/folded.md#kernel-as-an-app) is `run` on less hardware:
 #   ORACLE_QEMU_MACHINE=q35,hpet=off,pit=off,pic=off oracle.sh run linux tsc_early_khz=2900000
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd); . "$here/env.sh"

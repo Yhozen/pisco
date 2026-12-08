@@ -9,7 +9,7 @@ t0=$(date +%s)
 apk add -q xorg-server xf86-video-fbdev xf86-input-evdev ${WM:-jwm} xterm font-misc-misc font-cursor-misc xeyes xclock xsetroot font-dejavu fontconfig 2>&1 | tail -3
 echo "apk took $(( $(date +%s) - t0 )) s"
 # (LATIN_FONTS: only the ISO 8859 bitmap fonts, the cursor font and nil2: what lifted Xorg loaded before a signal's
-# frame went below x86-64's red zone, docs/research/linux-gui.md; a smaller font load for xterm, for comparisons)
+# frame went below x86-64's red zone, docs/folded.md#linux-gui-first-tier-fast; a smaller font load for xterm, for comparisons)
 if [ -n "$LATIN_FONTS" ]; then
   for f in /usr/share/fonts/misc/*.pcf.gz; do case "$f" in *ISO8859*|*/cursor.pcf.gz|*/nil2.pcf.gz) ;; *) rm -f "$f";; esac; done
   mkfontdir /usr/share/fonts/misc

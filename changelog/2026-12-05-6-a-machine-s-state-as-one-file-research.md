@@ -2,7 +2,7 @@
 title: a machine's state as one file (research)
 ---
 Can a running app be one file that goes on wherever it is opened? A stack of pull requests (#85 to #90) tried it on
-the lifted Linux and measured it ([docs/research/state-as-a-file.md](https://github.com/Yhozen/pisco/blob/main/docs/research/state-as-a-file.md)).
+the lifted Linux and measured it ([docs/research/state-as-a-file.md](https://github.com/Yhozen/pisco/blob/f97c12f24e3d/docs/research/state-as-a-file.md)).
 
 - **A running Linux in one AgentFS file** (SQLite): snapshotted, then gone on from in another process, Chrome to
   Node and back.

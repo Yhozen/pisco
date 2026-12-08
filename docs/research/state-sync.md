@@ -9,7 +9,7 @@ status: research (S2), done, against a sync server on this machine; Turso's clou
 
 # A machine's state file on several devices: Turso's sync, its conflicts, and branches
 
-S0 ([state-as-a-file.md](state-as-a-file.md)) made a running machine one AgentFS file and wired Turso's cloud replicas
+S0 ([folded](../folded.md#state-as-a-file-s0)) made a running machine one AgentFS file and wired Turso's cloud replicas
 without running them. This page runs them, against a sync server on this machine, and reports what broke and what the
 file's format became so that two devices can both go on from one snapshot.
 

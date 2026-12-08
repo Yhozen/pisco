@@ -802,7 +802,7 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     }
     let mut t = tools(root)?;
     if r.width == "wasm64" { t.wasm64 = Some(crate::toolchain::wasm64_sysroot()?); }
-    // PISCO_HIGH_HEAP=1, with width = "wasm64": the runtime's data and heap above 4 GiB (docs/memory.md#the-high-heap-mem3-2026-12-06)
+    // PISCO_HIGH_HEAP=1, with width = "wasm64": the runtime's data and heap above 4 GiB (docs/memory.md#wasm64-images-and-the-high-heap-mem3-2026-12-06)
     let high_heap = std::env::var_os("PISCO_HIGH_HEAP").is_some_and(|v| !v.is_empty() && v != "0");
     if high_heap && t.wasm64.is_none() { return Err("PISCO_HIGH_HEAP: for a recipe whose [hints.pisco] width is \"wasm64\"".into()); }
     let exe_guest = recipe::drive_path(&r.exe)?;

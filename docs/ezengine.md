@@ -54,65 +54,13 @@ virtual CPU reports no AVX, so the engine takes its SSE paths. LF0 lifts them: o
 modules 3 are left (AVX-512 in `RmlCore.dll`), besides FMOD's AVX-512 code on `zmm` registers. Compiled, the lifted C of four DLLs measured gave 16
 to 18 bytes of wasm and 0.3 to 0.45 ms of clang per instruction: MeshRenderSample's module would be about 80 MB and
 take about 30 CPU-minutes to build. The lifter did not finish `d3dcompiler_47.dll` in four CPU-minutes (a bug: a
-switch's bound taken from another value's compare); since LF0 it lifts in 13 seconds, 2.3 million instructions. It
-stays `builtin` in the recipes (shaders come from the cache).
+switch's bound taken from another value's compare); since LF0 it lifts in 13 seconds, 2.3 million instructions. Since
+EZ2 the three recipes lift it with the app, for the shaders a sample compiles at run time.
 
-MeshRenderSample stopped in Node at `indirect call or jump to 0x12822282, which is no lifted function`: a case of a
-switch in `ezRendererDX11.dll` whose table the lifter had not found. LF1 counted every `jmp reg` left in the 18
-modules it loads, each lifted on its own (`LIFTER_LIST_JMP=1` lists them):
-
-| Module | Before LF1 | After | | Module | Before LF1 | After |
-|---|---|---|---|---|---|---|
-| MeshRenderSample.exe | 1 | 1 | | Lua | 16 | 5 |
-| vcruntime140 | 5 | 5 | | ezTexture | 53 | 1 |
-| vcruntime140_1 | 4 | 4 | | stb | 36 | 1 |
-| msvcp140 | 4 | 4 | | ezRendererFoundation | 1 | 1 |
-| ezFoundation | 15 | 9 | | ezRendererCore | 1 | 1 |
-| TracyClient | 4 | 1 | | ozz | 3 | 3 |
-| zlib | 8 | 1 | | ezRendererDX11 | 5 | 3 |
-| zstd | 21 | 20 | | ezShaderCompilerHLSL | 1 | 1 |
-| enet | 1 | 1 | | ezCore | 2 | 2 |
-
-181 before, 64 after (a jump counts once in each function that holds it); the tables recovered went from 608 to
-743. The 117 were switches in three forms: an index table whose address names the image base as its index register
-(`movzx eax,byte [rax+r13+itab]`, the one that stopped the run), a function in chunks whose chunk with the `jmp` has
-neither the compare nor the `lea` of the image base, and a compare on a path decoded after the jump (zlib's
-inflate). The 64 left are no switches: tail calls through a pointer after the epilogue (`pop rbx; jmp rax`, most of
-zstd's), Control Flow Guard's dispatch (`jmp rax` alone), the C runtime's `memcpy` and `longjmp` thunks. One table
-in ezFoundation had been found with 2 of its cases (read while its entries looked like code, in a chunk without the
-bound); it has all of them now. The lifted C of the 10 modules where no switch changed is byte for byte what it was.
-
-With `d3dcompiler_47.dll` lifted with the app, the run stopped again at `indirect call or jump to 0x12a4d57d`: a
-switch whose `jmp` is in a cold chunk at RVA 0x31b5e7, far from its function (0x4d3c0..0x4e5dd), the chunk's
-unwind information chained to the function's (UNW_FLAG_CHAININFO; 3,900 of the DLL's 10,562 entries are chained).
-The function reaches the chunk by a `jmp` after its `cmp`/`ja`, and holds the `lea r8,[__ImageBase]`; one case is
-back in the function. LF2 decodes such a function with all its chunks when a jump in one is left without a table,
-and takes the bound from the one way into the jump's block (a `jmp` too), and from the one path that leads there:
-copies of a value share its bound (`mov eax,r8d` ... `cmp eax,0xd4; ja` bounds r8, the index table's index, in a
-switch MSVC split by a binary search), and a compare with a register set to a constant counts. `jmp reg` left in
-`d3dcompiler_47.dll` lifted alone: 451 before LF1, 141 after it, 5 after LF2 (2,132 tables); the 5 are a jump
-through a pointer, two `memcpy` thunks, Control Flow Guard's dispatch and an unwinding continuation. The 18 modules
-above lift to the same C as after LF1.
-
-LF2 as first merged stopped the run at `0x12a40a97`, a case missing from the switch at RVA 0x40d59: its index
-table, reached by `cmp eax,0x8a; jbe` from 0x40a8c, was bounded at 1 by a compare of another path just above it in
-address order, and the switch took the cases of another switch in its function. That second fault is old: a rule
-for tables several jumps share (bionic's memcmp) keyed them by the `lea` before each jump, and MSVC's tables all
-name the image base. Now the shared rule leaves the image base out, and an index table's bound is taken first from
-the one path that leads to it. `tools/check-tables.py` reads every recovered table again from the file by MSVC's
-layout (a table of offsets ends where its index table starts; an index table ends at the next table or at its first
-entry past the table of offsets) and compares the cases:
-
-| Lifted alone | Tables (distinct) | Wrong cases | Missing cases |
-|---|---|---|---|
-| `d3dcompiler_47.dll`, LF1 | 494 | 103 | 17 |
-| `d3dcompiler_47.dll`, LF2 as merged | 552 | 111 | 7 |
-| `d3dcompiler_47.dll`, now | 508 | 0 | 0 |
-| the 18 modules, before LF1 | | 15 (ezFoundation 5, zstd 7, ezRendererDX11, ezTexture, stb) | 4 |
-| the 18 modules, now | 435 | 0 | 0 |
-
-A wrong case is a label the jump never takes (its target is computed from the file's table); a missing one stops
-the run. In the 18 modules the lifted C changed only in the `switch` lines of the tables that were wrong (five modules).
+The lifter recovers every MSVC switch in the 18 modules MeshRenderSample loads and in `d3dcompiler_47.dll` (LF1,
+LF2): `tools/check-tables.py` finds 0 wrong and 0 missing cases in them. None of the `jmp reg` left (64 in the 18
+modules, 5 in `d3dcompiler_47.dll`; `LIFTER_LIST_JMP=1` lists them) is a switch. [how-it-works.md](how-it-works.md)
+says how; the measurements are [folded](folded.md#ezengine-lf1-lf2-switches).
 
 ### What they import
 
@@ -205,8 +153,8 @@ Five lines of pull requests, each off `main`, each with its own gate. Only the E
 | Line | Milestone | What it adds | Passes when | Needs |
 |---|---|---|---|---|
 | **EZ** | EZ0 | this page; the zip step's `files`; three recipes, listings and sessions; the oracle | the images' files build; Wine's sessions recorded | |
-| | EZ1 | MeshRenderSample lifted and started in Node, strict, up to `D3D11CreateDevice`: the missing kernel32, UCRT, user32 and advapi32 functions it reaches; plugins loaded on demand, a plugin loaded from a copy of itself (`.loaded`) | its calls up to there are Wine's | |
-| | EZ2 | its first frame | Chrome's picture against Wine's (done: [above](#toward-the-first-frame-ez2)) | EZ1, DX1, SH0 |
+| | EZ1 | MeshRenderSample lifted and started in Node, strict, up to `D3D11CreateDevice`: the missing kernel32, UCRT, user32 and advapi32 functions it reaches; plugins loaded on demand, a plugin loaded from a copy of itself (`.loaded`) | its calls up to there are Wine's (done: [below](#toward-the-first-frame-ez2)) | |
+| | EZ2 | its first frame | Chrome's picture against Wine's (done: [below](#toward-the-first-frame-ez2)) | EZ1, DX1, SH0 |
 | | EZ3 | Asteroids played: raw input, XInput, the plugin's copy | `start.json` the same on every run; its pictures Wine's | EZ2 |
 | | EZ4 | Testing Chambers in Node: Jolt, AngelScript, RmlUi, FMOD's DLLs on the runtime | it reaches its main loop, strict | EZ3 |
 | | EZ5 | its pixels: particles, decals, shadows, post-processing | its shots within a few levels of 255 of Wine's | DX2 |
@@ -226,9 +174,8 @@ Five lines of pull requests, each off `main`, each with its own gate. Only the E
 | | LF2 | the lifter: a switch in a cold chunk chained to its function (d3dcompiler_47), a bound through copies and constants on the one path to the jump; no cases shared through the image base; `tools/check-tables.py` | `fixtures/switch` in Node; every switch in `d3dcompiler_47.dll` recovered (done: [above](#the-samples)) | |
 
 Later, not planned in detail yet: Monster Attack (a separate repository with a 51 MB release zip, MIT), PacMan
-and RTS, the samples' shaders compiled at run time (Microsoft's `d3dcompiler_47.dll` lifted), and Skyrim Special
-Edition from the user's own copy: `tools/census.sh` on its exe answers its imports, size and shaders in minutes.
-Steam's executable is encrypted by its DRM wrapper as far as we know; the GOG build is the one to lift.
+and RTS, and Skyrim Special Edition from the user's own copy: `tools/census.sh` on its exe answers its imports, size
+and shaders in minutes. Steam's executable is encrypted by its DRM wrapper as far as we know; the GOG build is the one to lift.
 
 ### What the attached roadmap said, and what changed
 
@@ -560,86 +507,15 @@ the hosts' memory set-up, AU `rt/gdk/`'s audio, LF `crates/lifter`. They meet in
 the base's `provides` list and the docs each pull request edits. The machine this was planned on has 4 cores and 8
 GB, so only one large lift and compile runs at a time; the fixtures are small.
 
-## Starting MeshRenderSample (EZ1)
-
-The image: 4.7 million instructions lifted from the exe and its 17 DLLs (msvcp140 and vcruntime with them), 200 MB
-of C in 8 files, a module of 76.8 MB as wasm32. Compiling it takes about 30 CPU-minutes, each file about 8 minutes
-and 2.5 GB of clang's memory: on this 8 GB machine two at once beside other work is the limit, and once clang was
-killed. A build that stops now leaves what it compiled for the next one ([images.md](images.md)).
-
-Run in Node, strict, on the virtual clock, it stops at each function the runtime does not answer. What it needed,
-in the order it asked:
-
-- **Before it ran**, from the census (211 functions): the 64-bit runtime had little of a desktop. Now:
-  - winsock and winmm, moved from the 32-bit runtime to `rt/windows/`, which both Windows runtimes link, with
-    WSADATA, HOSTENT, fd_set and `INVALID_SOCKET` at a 64-bit app's widths; `accept`, `listen`,
-    `getaddrinfo` (no name resolves), `WSAPoll`, `WSASendTo`, `WSARecvFrom`, `inet_pton` and `inet_ntop`
-    (Tracy's and enet's);
-  - the locale's functions (`rt/windows/locale.c`, also from the 32-bit runtime), with `CompareStringEx`,
-    `LCMapStringEx`, `EnumSystemLocalesW`, `GetDateFormatW`, `GetTimeFormatW`;
-  - `rt/windows-x64/desktop.c`: one monitor (`EnumDisplayMonitors`, `GetMonitorInfoW`, `EnumDisplayDevicesW`,
-    `EnumDisplaySettingsW`), the system's metrics and settings, the cursor, raw input, `GlobalMemoryStatusEx`,
-    the user's name and folders (`SHGetKnownFolderPath`), event tracing (providers register, sessions are
-    refused), and the features this machine lacks (other processes, pipes, completion ports, folder change
-    notifications, links, the thread pool's timers) answered as Windows answers when they are not
-    there, so the caller's fallback runs;
-  - the window keeps what `SetWindowLongPtrW` puts in it (ezWindow's `this`), its place, and `SetWindowPos`;
-  - the CRT: `qsort` and `bsearch` with the app's comparison, the time functions (`_time64`, `_localtime64_s`,
-    `_mktime64`...), `_stat64`, `fgets`, `strncpy_s` and others;
-  - LoadLibrary of a plugin's copy (`ezRendererDX11.loaded`) finds the lifted DLL;
-  - the exe's path: an image's Windows app is told where its exe is (`SW_EXE`, `run.exe`), so `GetModuleFileName`
-    answers `C:\ezEngine\Output\Bin\WinVs2026Dev64\MeshRenderSample.exe` and ezEngine finds `Data` from it; that
-    folder and `C:\title` are one.
-- **Tracy**, linked into the Dev build, refuses a CPU without an invariant time stamp counter: the virtual CPU
-  now says it has one (CPUID 0x80000007), which it does (a steady 3 GHz count).
-- **WinMain's** narrow command line.
-- **The low 4 GiB.** Then ezFoundation prints `Reserved 3757.398 MB (18 vallocs, 282 heap allocs) of
-  low-memory.` and fails: a Dev build reserves all the address space below 4 GiB at start, and the heap's
-  blocks there, so that everything it allocates afterwards lies above it (a check for pointers cut to 32 bits).
-  In wasm32 there is nothing above it. The recipe asks for wasm64 (MEM3's `[hints.pisco] width`); then the
-  reservation ends at the first block above 4 GiB, as on Windows.
-
 ## Toward the first frame (EZ2)
 
-As wasm64, with LF1's switches, the image is 106.7 MB of wasm. It builds in about 25 minutes on this machine
-(16 files, two at a time), and its run reaches the first frame in seconds. In order:
-
-- **ezRendererDX11's switch** at 0x12822282 (LF1) is recovered. The device, the swap chain (1024x768, format 29)
-  and raw input start, in Node and in headless Chrome on SwiftShader's WebGPU, which runs the wasm64 module too.
-- **The shader cache.** Then ezEngine compiled the sample's two shaders at run time and failed. Two causes, the
-  second hidden by the first:
-  - Every file in our runtime had the same time, and a cached permutation is rebuilt when its sources' times
-    (in seconds, their sum and their latest) differ from the ones it stored. The image now keeps a zip's times
-    (PR #183), from each entry's NTFS field. Its DOS time is 2 hours later on all 17,330 entries (the zip was
-    made at UTC+2), and the cache stores the NTFS times: with the DOS ones ezEngine said `Detected file change in
-    'Shaders/Materials/DefaultMaterial.ezShader' (TimeStamp 1787150478 > MaxTimeStamp 1787143276)`.
-  - The release's cache has no permutation for `Shaders/Sample1.ezShader` and `Sample2.ezShader`, the sample's
-    own: the oracle compiled them at run time under Wine, with Microsoft's compiler. vkd3d 1.19 cannot compile
-    them (`EvaluateAttributeAtSample` is not defined; an array size it cannot evaluate). dxc gives DXIL, which
-    `D3DReflect` cannot read. So the recipe now lifts the release's `d3dcompiler_47.dll` with the app
-    (2.3 million instructions, at 0x12a00000), and its DXBC is translated by the GPU back end when first used
-    (SH2).
-- **What the compiler imports**: CryptoAPI's MD5, SHA-1 and SHA-256 (`rt/windows/crypt.c`; checked against
-  coreutils on 100,000 random bytes), the registry's W forms, `CreateFileMappingW` and `MapViewOfFileEx` (no view
-  at an address the app chooses), `HeapCreate`, `ExpandEnvironmentStringsW`, `GetFullPathNameA`, `lstrcmpiA`,
-  `UuidCreate`, and `DeviceIoControl`, which fails as for a device that does not answer.
-- **A switch in a cold chunk** of the compiler: its `jmp` at RVA 0x31b5e7 is in a chunk without the bound or the
-  image base, which the parent function sets before it jumps there, and its table mixes cases of both. LF2
-  recovers it, then a two-level switch at RVA 0x40d59 whose cases came out wrong: a rule that let jumps share a
-  table keyed them by the `lea` of the image base, which every MSVC table names. `tools/check-tables.py` now
-  reads every recovered table again from the file: 0 wrong and 0 missing in the compiler and the 18 modules.
-- **A fence that never came.** After its first frame the sample printed nothing more. A V8 CPU profile of the
-  run (`node --cpu-prof`; the lifted functions are named by address) showed the main thread in
-  `Context_GetData` and `Sleep`: ezEngine's fence is an event query ended with nothing drawn since the last
-  flush, a batch that is never sent, so its query stayed pending. Such a query now belongs to the batch before.
-- **The picture.** In headless Chrome the sample compiles its two shaders with the lifted compiler, the page
-  translates the three containers it gets (9.5, 0.4 and 0.2 ms), and it draws the checkered torus and the blue
-  sphere as Wine does, turning. The colours were too dark at first: the back buffer is sRGB (format 29) and the
-  present read it through its sRGB view, decoding it. Now it reads the bytes. The angle differs from the
-  oracle's picture, which was taken at another time.
-
-The virtual clock moves when a thread sleeps, and ezEngine's three worker threads sleep in their wait loops, so
-its startup takes hundreds of virtual seconds (`Startup Engine (3906 sec)`). The run is still the same each time.
+EZ1 and EZ2 are done. MeshRenderSample, built as wasm64 (its Dev build reserves the low 4 GiB; see MEM3 under
+[Progress](#progress)), runs strict in Node and draws its torus and sphere in headless Chrome as under Wine. Its own
+two shaders are compiled by the lifted `d3dcompiler_47.dll` and translated by the page (SH2). Its module is 106.7 MB
+of wasm and builds in about 25 minutes on 4 cores and 8 GB. The virtual clock moves when a thread sleeps, and
+ezEngine's three worker threads sleep in their wait loops, so its startup takes hundreds of virtual seconds
+(`Startup Engine (3906 sec)`). The run is still the same each time. What it needed, step by step:
+[folded](folded.md#ezengine-ez1-ez2).
 
 ## What Asteroids and Testing Chambers import (EZ3, first part)
 
