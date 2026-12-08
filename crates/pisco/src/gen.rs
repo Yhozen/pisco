@@ -5,7 +5,9 @@
 //   pisco gen imports <guest bits> <lifted dir> <out.c> <runtime sources...>   the import table (and imports.txt beside it)
 //   pisco gen recipe [recipe.json]                                            the recipe's CPU, registry and quirks as C
 //   pisco gen lifter-options <recipe.json>                                    the lifter's options the recipe implies
-// recipe.json is what `pisco recipe <dir> --json` writes.
+// recipe.json is what `pisco recipe <dir> --json` writes. Its `dll` table is read sorted by name (serde_json without
+// preserve_order), so the lifter's --builtin options come in that order; the script kept the JSON's order, which for
+// `pisco recipe --json` is the same (it writes them sorted).
 //
 // The import table: every IMP(dll, name) the runtime's sources define, sorted and made unique as raw text (as
 // `LC_ALL=C sort -u` did) before it is rewritten; every ALIAS(dll, "imported name", fn, bytes); and for a 32-bit app
@@ -137,7 +139,9 @@ pub fn stdcall_sizes(names: &[String], table: &dyn Fn(&str) -> R<Option<String>>
     let mut out = Vec::new();
     for dll in dlls {
         let mut size: BTreeMap<String, String> = BTreeMap::new();
-        if let Some(t) = table(dll)? { for l in t.split('\n') { let f = fields(l); if !l.is_empty() { size.insert(field(&f, 1).to_string(), field(&f, 2).to_string()); } } }
+        // (a name no DLL has, as a lifted string can give: no table, as the script found none; never a path)
+        let odd = dll.is_empty() || dll.contains(['/', '\\']) || dll.contains(char::is_whitespace) || dll.starts_with('.');
+        if let Some(t) = if odd { None } else { table(dll)? } { for l in t.split('\n') { let f = fields(l); if !l.is_empty() { size.insert(field(&f, 1).to_string(), field(&f, 2).to_string()); } } }
         let crt = is_crt(dll);
         for line in &names {
             let mut a = line.split('!');

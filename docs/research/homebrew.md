@@ -72,8 +72,8 @@ archives of the release), and:
 | Requirement | For | Under Homebrew, macOS | Under Homebrew, Linux |
 |---|---|---|---|
 | Node 24 or later | `pisco run`, `[warmup]` builds | `depends_on "node"` (26.14.0 today), first on `pisco`'s PATH | same |
-| Python 3 | every build (`tools/recipe-gen.py`) | macOS's `/usr/bin/python3` (3.9, with the Command Line Tools Homebrew needs) | `python@3.15`, through `uses_from_macos` |
-| bash | every build (`tools/gen-imports.sh`, `tools/stdcall-sizes.sh`) | macOS's `/bin/bash` 3.2: the scripts start with `#!/bin/bash`, so a Homebrew bash would not be used | the system's `/bin/bash` |
+| Python 3 | every build of pisco 0.2.0 and earlier (`tools/recipe-gen.py`; after that `pisco gen`, and none is needed: drop `uses_from_macos "python"` at the next version) | macOS's `/usr/bin/python3` (3.9, with the Command Line Tools Homebrew needs) | `python@3.15`, through `uses_from_macos` |
+| bash | every build of pisco 0.2.0 and earlier (`tools/gen-imports.sh`, `tools/stdcall-sizes.sh`; after that `pisco gen`) | macOS's `/bin/bash` 3.2: the scripts start with `#!/bin/bash`, so a Homebrew bash would not be used | the system's `/bin/bash` |
 | curl, tar | fetching inputs, the toolchain, images | macOS's | the system's (Homebrew needs curl itself) |
 | xz | unpacking the publisher's innoextract (`.tar.xz`) | not needed: macOS's tar reads xz, and the formula's innoextract is used | not needed: the formula's innoextract is used |
 | git | a recipe from a git source | the Command Line Tools' (Homebrew needs them) | the system's (Homebrew needs git itself) |

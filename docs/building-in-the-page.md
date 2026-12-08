@@ -162,7 +162,12 @@ with the same arguments and runs the wasm-ld line it prints. `pack` writes the i
 objects): asking for a phase whose earlier jobs have not run is an error. A phase may give jobs of a later one (a
 stopped build's lifted C is compiled from the lift on); `cwd` and every path are the request's. The page refuses
 what it does not build (above): `[warmup]`, `[shaders] translate`, wasm64, copy steps, folder inputs, a machine's or
-React Native's base.
+React Native's base, and under WASI a Linux base (its drive has links; WASI's `symlink` is not in the shim).
+
+- `cwd` null: the job has no folder of its own (the runtime's objects, the generated C, the link); run it at `root`.
+- `inputs` names a job's main files only (the C it compiles, the objects it links), not the headers, the sysroot or
+  the libraries: it says what must be written before the job, not all it reads.
+- `env` maps names to values; a value null means the variable is unset for the job.
 
 ## BP2. The builder in a page
 

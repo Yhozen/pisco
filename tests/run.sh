@@ -6,7 +6,7 @@
 #   layout   tests/layout.sh: the runtime's files are listed only by the bases, and every one is in some base
 #   gen      tests/gen.sh: `pisco gen` writes the bytes the three scripts it replaced wrote (taken from git): every
 #            recipe's recipe.gen.c and lifter options, and the import table of every lifted folder in out/ with each
-#            base's runtime and each recipe's (skipped in a clone without their history)
+#            base's runtime and each recipe's (the scripts fetched from git when the clone lacks them)
 #   pagebuild  tests/pagebuild.mjs: pisco built for wasm32-wasip1 (docs/building-in-the-page.md#bp1) and run in Node's
 #            WASI: `pisco page prepare` for hello32, then each later phase with its jobs run as the tab will run them
 #            (the link from `clang -###`'s wasm-ld line): the image is pisco build's (the same manifest digest).

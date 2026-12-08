@@ -18,9 +18,10 @@ S=${GEN_SCRIPTS:-}
 if [ -z "$S" ]; then
   if [ -f tools/gen-imports.sh ]; then S=tools
   else
-    # (HEAD's, while their removal is not committed; else the last commit before it)
-    at=HEAD; git cat-file -e HEAD:tools/gen-imports.sh 2> /dev/null || at=$(git rev-list -1 HEAD -- tools/gen-imports.sh 2> /dev/null)^
-    git cat-file -e "$at:tools/gen-imports.sh" 2> /dev/null || { echo "skip: the scripts are not in this clone's history (GEN_SCRIPTS=<folder> gives them)"; exit 0; }
+    # the last commit that had them: fetched when this clone does not have it (CI's checkout has no history)
+    at=41c384465b2d8fe5901e3094d951a682f5717981
+    git cat-file -e "$at:tools/gen-imports.sh" 2> /dev/null || git fetch -q --depth=1 origin "$at" 2> /dev/null
+    git cat-file -e "$at:tools/gen-imports.sh" 2> /dev/null || { echo "the scripts are not in this clone and could not be fetched ($at; GEN_SCRIPTS=<folder> gives them)"; exit 1; }
     S=$T/scripts; mkdir -p $S
     for f in gen-imports.sh stdcall-sizes.sh recipe-gen.py; do git show "$at:tools/$f" > $S/$f; done
   fi

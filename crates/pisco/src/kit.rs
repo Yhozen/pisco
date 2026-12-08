@@ -49,11 +49,11 @@ pub fn info(root: &Path) -> R<Info> {
     Ok(Info { version: s("pisco")?, lifter: s("lifter")? })
 }
 
-/// The lifter's hash: its version and the hash of its sources and Cargo.lock (part of every lift key, and of the
+/// The lifter's hash: its version and the hash of its sources, its build.rs and Cargo.lock (part of every lift key, and of the
 /// config's build.lifter). A kit records it when it is made, from the same files
 pub fn lifter_hash(root: &Path) -> R<String> {
     let mut h = String::new();
-    let mut files = vec![root.join("crates/lifter/Cargo.toml"), root.join("Cargo.lock")];
+    let mut files = vec![root.join("crates/lifter/Cargo.toml"), root.join("crates/lifter/build.rs"), root.join("Cargo.lock")];
     let srcd = root.join("crates/lifter/src");
     let mut src: Vec<PathBuf> = io(std::fs::read_dir(&srcd), &srcd)?.filter_map(|e| e.ok()).map(|e| e.path()).collect();
     src.sort(); files.extend(src);

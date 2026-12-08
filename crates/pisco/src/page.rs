@@ -22,6 +22,8 @@ fn check(root: &Path, r: &recipe::Recipe) -> R<()> {
     if !r.source.adds.is_empty() { return no("a copy step takes a folder"); }
     if r.inputs.iter().any(|i| i.folder) { return no("a folder input"); }
     if matches!(base.os.as_str(), "microvm" | "react-native") { return no(&format!("{} is not a base the page builds", base.reference())); }
+    // (a Linux drive has links, and WASI's symlink is not there in a page's file system: refused before it fails)
+    if cfg!(target_os = "wasi") && base.os == "linux" { return no(&format!("{}'s drive has links, which this file system does not make", base.reference())); }
     Ok(())
 }
 
