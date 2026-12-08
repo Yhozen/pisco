@@ -885,7 +885,7 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     if !st.success() { return Err("tools/gen-imports.sh failed".into()); }
     let features = r.cpu.clone().unwrap_or(base.cpu.clone());
     // (the registry is not built in: it reaches the runtime from the config)
-    let cpu_json = json!({ "cpu": { "features": features }, "quirks": { "heap_fill": r.heap_fill }, "registry": [] });
+    let cpu_json = json!({ "cpu": { "features": features }, "quirks": { "heap_fill": r.heap_fill, "vsync": r.vsync_forced.then_some("forced") }, "run": { "display": r.display }, "registry": [] });
     io(std::fs::write(gen.join("recipe.json"), cpu_json.to_string()), &gen)?;
     let o2 = Command::new("python3").args(["-I", &root.join("tools/recipe-gen.py").to_string_lossy(), "recipe.json"]).current_dir(&gen).output().map_err(|e| e.to_string())?;
     if !o2.status.success() { return Err(format!("tools/recipe-gen.py: {}", String::from_utf8_lossy(&o2.stderr))); }

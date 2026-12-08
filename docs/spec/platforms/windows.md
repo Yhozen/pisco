@@ -9,7 +9,7 @@ GDK's console build, whose kernel is a Windows one).
 | Key | Type | Required | Means |
 |---|---|---|---|
 | `exe` | string | yes | the program the app starts with: `C:\...\x.exe` |
-| `display` | string | no | the screen's size, `<width>x<height>` (a full-screen app's mode, a window's client area) |
+| `display` | string | no | the screen: its size, `<width>x<height>` (a full-screen app's mode, a window's client area), and its refresh, `@<hz>` (60 when not said; what `[quirks] vsync = "forced"` waits for) |
 | `args` | list of strings | no | its command line after the program's name |
 
 ## The drive

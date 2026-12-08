@@ -152,7 +152,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_NET_SOCKS` | run | the machine: `<host>:<port>`, its network's TCP through a SOCKS5 proxy there (Node; for a service that refuses this machine's address) |
 | `SW_NO_CARGO` | tool | pisco: do not build the lifter first |
 | `SW_OPL_LOG` | debug | a DOS app: the OPL3's register writes from the first note on (rt/dos/opl.c) |
-| `SW_PACE` | run | `off`: a present does not wait for the next 60 Hz frame |
+| `SW_PACE` | run | `off`: a present does not wait for the next 60 Hz frame (DXGI with an interval, the PS5) or the display's refresh (a recipe's `[quirks] vsync = "forced"`) |
 | `SW_PROFILE` | debug | the machine in Node: each lifted function of a training run (PISCO_PROFILE) noted in this file as it first runs: its module and its offset in the image |
 | `SW_PROGRAMS` | config | the machine: programs in modules of their own to load (the config's `side`, and `<name>.wasm` files beside the module) |
 | `SW_RANDOM` | run | the values the app's random source answers first (a session's `random`) |

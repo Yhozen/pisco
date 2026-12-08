@@ -24,6 +24,7 @@ u64 rt_uptime_us(void);
 int rt_clock_virtual(void);
 void rt_clock_advance(u64 us);       // nothing unless the clock is virtual
 void rt_clock_advance_frame(void);   // a frame was presented
+void rt_clock_vblank_wait(u32 hz);   // a present waits for the display's next vertical blank (host clock; none on a virtual one)
 void rt_clock_polled(void);          // the app read the clock: a virtual one moves on after many reads in a row
 void rt_clock_advance_to(u64 us);    // a virtual clock to `us` since it started, unless it is past it
 u64 rt_clock_virtual_us(void);       // the virtual clock since it started
@@ -235,6 +236,7 @@ enum { CPU_FPU = 1, CPU_TSC = 2, CPU_CX8 = 4, CPU_CMOV = 8, CPU_MMX = 0x10, CPU_
        CPU_SSSE3 = 0x200, CPU_SSE41 = 0x400, CPU_SSE42 = 0x800, CPU_POPCNT = 0x1000, CPU_CX16 = 0x2000, CPU_PCLMUL = 0x4000 };
 extern const unsigned rt_cpu_features;
 extern const int rt_heap_fill;   // [quirks] heap_fill, or -1
+extern const int rt_display_hz, rt_vsync_forced;   // run.display's refresh (60 when not said); [quirks] vsync = "forced": 1
 // registry values: `key` is the full key path ("HKEY_LOCAL_MACHINE\\Software\\..."), a number (REG_DWORD) or a string (REG_SZ)
 typedef struct { const char *key, *name, *string; unsigned number; } RegistryValue;
 extern const RegistryValue rt_registry[]; extern const unsigned rt_registry_count;

@@ -98,6 +98,9 @@ s#^url = .*#url = ["https://example.org/x", 3]#|a string, or a list of strings
 s#^sha256 = .*#unpinned = "any"#|url is for a file input pinned
 s#^size = .*#size = "58 MB"#|its size in bytes
 s/^\[registry\]/[quirks]\nheap_fil = 1\n[registry]/|heap_fil: not a quirk
+s/^\[registry\]/[quirks]\nvsync = "on"\n[registry]/|quirks.vsync: "forced"
+s/^display = "1024x768"/display = "1024x768@0"/|a refresh of 1 to 1000 Hz
+s/^display = "1024x768"/display = "1024x768 60Hz"/|<width>x<height>@<hz>
 s/^where = .*/&\nsteam = { ap = 1 }/|ap is not a key of it
 s/^where = .*/&\nsteam = { path = "x" }/|app, the app's id on Steam, is required
 s/^where = .*/&\nsteam = { app = 1, manifest = "12" }/|manifest is a depot's
