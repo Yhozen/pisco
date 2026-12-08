@@ -443,6 +443,42 @@ fn resume_clone(e: u64, b: &str) -> Option<String> {
     let fast = format!("{}if(__builtin_expect(c->resume!=0,0)){{r_{e:x}(c);return;}}{}", &b[..r0], &b[r1..]);
     Some(format!("{clone}{fast}"))
 }
+/// LIFTER_SPLIT_GRAPH=1: --split puts a function in the file of the functions that call it (so that clang may inline it)
+fn split_graph_on() -> bool {
+    std::env::var("LIFTER_SPLIT_GRAPH").map(|v| v != "0").unwrap_or(false)
+}
+/// Clusters of functions joined by their direct calls, smallest callees first, none past about 1.5 files' worth of C
+/// (union-find): function -> its cluster's root. Bodies in parts (PIECE) stay out.
+fn split_graph(lifted: &[(u64, String)], parts: usize) -> BTreeMap<u64, u64> {
+    let size: BTreeMap<u64, usize> = lifted.iter().filter(|(_, b)| !b.contains(PIECE)).map(|(e, b)| (*e, b.len())).collect();
+    let total: usize = size.values().sum();
+    let cap = total * 3 / (2 * parts);
+    let mut edges: Vec<(usize, u64, u64)> = Vec::new();
+    for (e, b) in lifted {
+        if !size.contains_key(e) { continue; }
+        let mut i = 0;
+        while let Some(k) = b[i..].find("f_") {
+            let at = i + k + 2;
+            let hex: String = b[at..].chars().take_while(|c| c.is_ascii_hexdigit()).collect();
+            i = at + hex.len();
+            if !b[i..].starts_with("(c)") { continue; }
+            if let Ok(t) = u64::from_str_radix(&hex, 16) { if t != *e { if let Some(&n) = size.get(&t) { edges.push((n, *e, t)); } } }
+        }
+    }
+    edges.sort();
+    edges.dedup();
+    let mut up: BTreeMap<u64, u64> = size.keys().map(|&e| (e, e)).collect();
+    let mut csize = size.clone();
+    fn root(up: &mut BTreeMap<u64, u64>, mut x: u64) -> u64 { while up[&x] != x { let p = up[&up[&x]]; up.insert(x, p); x = p; } x }
+    for (_, a, b) in edges {
+        let (ra, rb) = (root(&mut up, a), root(&mut up, b));
+        if ra == rb || csize[&ra] + csize[&rb] > cap { continue; }
+        up.insert(rb, ra);
+        let n = csize[&rb]; *csize.get_mut(&ra).unwrap() += n;
+    }
+    let keys: Vec<u64> = up.keys().copied().collect();
+    keys.into_iter().map(|e| (e, root(&mut up, e))).collect()
+}
 fn tail_jump(t: u64, dos: bool) -> String {
     static MUSTTAIL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let save_flags = if dos { "c->eflags=eflags_get(c,&f);" } else { "" };
@@ -3829,8 +3865,23 @@ fn lift() {
     if stable { writeln!(header, "#include \"{decls_name}\"").unwrap(); } else { header.push_str(&decls); }
     let mut bodies: Vec<String> = vec![header.clone(); parts];
     let mut sizes = vec![0usize; parts];
+    let graph_part = if !stable && parts > 1 && split_graph_on() { split_graph(&lifted, parts) } else { BTreeMap::new() };
+    if !graph_part.is_empty() {
+        // the clusters first, each to the file with the least C so far, largest first
+        let mut cl: BTreeMap<u64, (usize, Vec<u64>)> = BTreeMap::new();
+        for (e, b) in &lifted { if let Some(&r) = graph_part.get(e) { let x = cl.entry(r).or_default(); x.0 += b.len(); x.1.push(*e); } }
+        let mut cl: Vec<(usize, Vec<u64>)> = cl.into_values().collect();
+        cl.sort_by(|a, b| b.0.cmp(&a.0));
+        let by: BTreeMap<u64, &String> = lifted.iter().map(|(e, b)| (*e, b)).collect();
+        for (n, es) in cl {
+            let k = (0..parts).min_by_key(|&k| sizes[k]).unwrap();
+            sizes[k] += n;
+            for e in es { bodies[k].push_str(by[&e]); }
+        }
+    }
     for (e, body) in &lifted {
         let e = e;
+        if graph_part.contains_key(e) { continue; }
         // (a body in parts: each part may go to another file)
         for piece in body.split(PIECE) {
             let k = if stable { 1 + ((e.wrapping_mul(0x9E3779B97F4A7C15) >> 40) as usize) % (parts - 1) } else { (0..parts).min_by_key(|&k| sizes[k]).unwrap() };
