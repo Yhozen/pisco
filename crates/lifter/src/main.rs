@@ -222,6 +222,24 @@ impl Image {
                 _ => {}
             }
         }
+        // stripped (no setjmp, longjmp symbol): musl's x86-64 setjmp and longjmp by their bytes (src/setjmp/x86_64/*.s;
+        // a longjmp resumes after the call of a setjmp, which the lifter knows only of one it knows)
+        if !img.jumps.values().any(|&k| k == 1) || !img.jumps.values().any(|&k| k == 3) {
+            const SETJMP: &[u8] = &[0x48, 0x89, 0x1f, 0x48, 0x89, 0x6f, 0x08, 0x4c, 0x89, 0x67, 0x10, 0x4c, 0x89, 0x6f, 0x18, 0x4c, 0x89, 0x77, 0x20,
+                0x4c, 0x89, 0x7f, 0x28, 0x48, 0x8d, 0x54, 0x24, 0x08, 0x48, 0x89, 0x57, 0x30, 0x48, 0x8b, 0x14, 0x24, 0x48, 0x89, 0x57, 0x38, 0x31, 0xc0, 0xc3];
+            const LONGJMP: &[u8] = &[0x31, 0xc0, 0x83, 0xfe, 0x01, 0x11, 0xf0, 0x48, 0x8b, 0x1f, 0x48, 0x8b, 0x6f, 0x08, 0x4c, 0x8b, 0x67, 0x10, 0x4c, 0x8b,
+                0x6f, 0x18, 0x4c, 0x8b, 0x77, 0x20, 0x4c, 0x8b, 0x7f, 0x28, 0x48, 0x8b, 0x67, 0x30, 0xff, 0x67, 0x38];
+            let mut found: Vec<(u64, u8)> = Vec::new();
+            for (va, bytes, _) in &img.sections {
+                for (pat, kind) in [(SETJMP, 1u8), (LONGJMP, 3u8)] {
+                    if img.jumps.values().any(|&k| k == kind) { continue; }
+                    for k in 0..bytes.len().saturating_sub(pat.len() - 1) {
+                        if &bytes[k..k + pat.len()] == pat && img.is_code(va + k as u64) { found.push((va + k as u64, kind)); }
+                    }
+                }
+            }
+            for (a, kind) in found { img.jumps.insert(a, kind); img.seeds.push(a); }
+        }
         // .eh_frame: each FDE begins a function (what is left of the functions when the symbols are stripped)
         if let Some(sec) = file.section_by_name(".eh_frame") {
             let (va, d) = (sec.address(), sec.data().map_err(|e| e.to_string())?);
