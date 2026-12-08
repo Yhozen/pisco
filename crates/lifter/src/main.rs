@@ -2229,9 +2229,9 @@ impl Emit<'_> {
             M::Mul if bits == 32 => format!("{{u64 p=(u64)(u32)R[0]*{};R[0]=(u32)p;R[2]=p>>32;f.cf=f.of=R[2]!=0;}}", rd(i, 0)),
             M::Imul if bits == 64 => format!("imul64x(c,&f,{});", rd(i, 0)),
             M::Div if bits == 64 => format!("div64x(c,{},0x{:x}ull);", rd(i, 0), i.ip()),
-            M::Div if bits == 32 => format!("{{u64 n=(R[2]<<32)|(u32)R[0];u32 d={};if(!d)rt_trap(0x{:x});R[0]=(u32)(n/d);R[2]=(u32)(n%d);}}", rd(i, 0), i.ip()),
+            M::Div if bits == 32 => format!("{{u64 n=(R[2]<<32)|(u32)R[0];u32 d={};if((u32)R[2]>=d)rt_trap(0x{:x});R[0]=(u32)(n/d);R[2]=(u32)(n%d);}}", rd(i, 0), i.ip()),
             M::Idiv if bits == 64 => format!("idiv64x(c,(s64){},0x{:x}ull);", rd(i, 0), i.ip()),
-            M::Idiv if bits == 32 => format!("{{s64 n=(s64)((R[2]<<32)|(u32)R[0]);s32 d=(s32){};if(!d)rt_trap(0x{:x});R[0]=(u32)(n/d);R[2]=(u32)(n%d);}}", rd(i, 0), i.ip()),
+            M::Idiv if bits == 32 => format!("{{s64 n=(s64)((R[2]<<32)|(u32)R[0]),q;s32 d=(s32){};if(!d||(d==-1&&n==(s64)(1ull<<63))||(q=n/d)!=(s32)q)rt_trap(0x{:x});R[0]=(u32)q;R[2]=(u32)(n%d);}}", rd(i, 0), i.ip()),
             M::Cdq => "R[2]=(u32)((s32)R[0]>>31);".into(),
             M::Cqo => "R[2]=(u64)((s64)R[0]>>63);".into(),
             M::Cdqe => "R[0]=(u64)(s64)(s32)R[0];".into(),
@@ -2611,8 +2611,8 @@ impl Emit<'_> {
             M::Rcl | M::Rcr => wr(i, 0, &format!("{}{bits}(&f,{},{})", if m == M::Rcl { "rcl" } else { "rcr" }, rd(i, 0), count())),
             M::Imul if i.op_count() == 1 && bits == 8 => format!("{{s16 p=(s16)(s8)R[0]*(s8){};R[0]=(R[0]&~0xFFFFull)|(u16)p;f.cf=f.of=p!=(s8)p;}}", rd(i, 0)),
             M::Imul if i.op_count() == 1 && bits == 16 => format!("{{s32 p=(s32)(s16)R[0]*(s16){};R[0]=(R[0]&~0xFFFFull)|(u16)p;R[2]=(R[2]&~0xFFFFull)|(u16)(p>>16);f.cf=f.of=p!=(s16)p;}}", rd(i, 0)),
-            M::Idiv if bits == 8 => format!("{{s16 n=(s16)R[0];s8 d=(s8){};if(!d)rt_trap(0x{ip:x});R[0]=(R[0]&~0xFFFFull)|(u16)((u8)(n%d)<<8|(u8)(n/d));}}", rd(i, 0)),
-            M::Idiv if bits == 16 => format!("{{s32 n=(s32)(((u32)(u16)R[2]<<16)|(u16)R[0]);s16 d=(s16){};if(!d)rt_trap(0x{ip:x});R[0]=(R[0]&~0xFFFFull)|(u16)(n/d);R[2]=(R[2]&~0xFFFFull)|(u16)(n%d);}}", rd(i, 0)),
+            M::Idiv if bits == 8 => format!("{{s16 n=(s16)R[0];s8 d=(s8){};s32 q;if(!d||(q=n/d)!=(s8)q)rt_trap(0x{ip:x});R[0]=(R[0]&~0xFFFFull)|(u16)((u8)(n%d)<<8|(u8)q);}}", rd(i, 0)),
+            M::Idiv if bits == 16 => format!("{{s32 n=(s32)(((u32)(u16)R[2]<<16)|(u16)R[0]);s16 d=(s16){};s64 q;if(!d||(q=(s64)n/d)!=(s16)q)rt_trap(0x{ip:x});R[0]=(R[0]&~0xFFFFull)|(u16)q;R[2]=(R[2]&~0xFFFFull)|(u16)((s64)n%d);}}", rd(i, 0)),
             M::Bt | M::Bts | M::Btr | M::Btc if i.op_kind(0) == OpKind::Memory && i.op_kind(1) == OpKind::Register => {
                 // a register bit offset reaches past the operand, in both directions
                 let off = format!("(s{bits})R[{}]", gpr(i.op_register(1)));
@@ -2790,9 +2790,9 @@ impl Emit<'_> {
             // a DOS program's divide error goes to its exception handler (Daggerfall's skips the instruction with EAX
             // and EDX 0: its faction simulation divides by zero)
             if self.img.dos && matches!(i.mnemonic(), Mnemonic::Div | Mnemonic::Idiv) {
-                let trap = format!("if(!d)rt_trap(0x{:x});", i.ip());
+                let trap = format!("rt_trap(0x{:x});", i.ip());
                 if let Some(k) = body.find(&trap) {
-                    body.replace_range(k..k + trap.len(), &format!("if(!d){{dos_divide_error(c,0x{:x}u,0x{:x}u);}}else{{", i.ip(), i.next_ip()));
+                    body.replace_range(k..k + trap.len(), &format!("{{dos_divide_error(c,0x{:x}u,0x{:x}u);}}else{{", i.ip(), i.next_ip()));
                     body.insert(body.len() - 1, '}');
                 }
             }
@@ -4211,13 +4211,22 @@ fn extra(i: &Instruction, elf: bool, machine: bool) -> Option<String> {
         M::Bswap => wr(i, 0, &format!("__builtin_bswap32({})", rd(i, 0))),
         M::Shld | M::Shrd => {
             let n = if is_imm(i.op_kind(2)) { format!("{}", i.immediate(2) & (if bits == 64 { 63 } else { 31 })) } else { format!("(R[1]&{})", if bits == 64 { 63 } else { 31 }) };
-            let e = if m == M::Shld {
-                format!("(n?(u{bits})((a<<n)|((u64)b>>({bits}-n))):a)")
-            } else {
-                format!("(n?(u{bits})((a>>n)|((u64)b<<({bits}-n))):a)")
+            // at 16 bits the two operands are one 32-bit value, so that a count past 16 (its result undefined) is
+            // still a defined C shift
+            let (e, cf) = match (m == M::Shld, bits == 16) {
+                (true, true) => ("(u16)((((u64)a<<16|b)<<n)>>16)".to_string(), "(((u64)a<<16|b)>>(32-n))&1".to_string()),
+                (false, true) => ("(u16)(((u64)b<<16|a)>>n)".into(), "(((u64)b<<16|a)>>(n-1))&1".into()),
+                (true, false) => (format!("(u{bits})((a<<n)|((u64)b>>({bits}-n)))"), format!("(a>>({bits}-n))&1")),
+                (false, false) => (format!("(u{bits})((a>>n)|((u64)b<<({bits}-n)))"), "(a>>(n-1))&1".into()),
             };
-            let cf = if m == M::Shld { format!("(a>>({bits}-n))&1") } else { "(a>>(n-1))&1".into() };
-            format!("{{u{bits} a={},b={};u32 n={n};if(n){{f.cf={cf};u{bits} r={e};{}(void)logic{bits}(&f,r);f.cf=(n?({cf}):0);}}}}", rd(i, 0), rd(i, 1), wr(i, 0, "r"))
+            // OF: the sign changed (the manual's, for a count of 1; undefined for others). A register is written
+            // whatever the count: a 32-bit one by 0 still has its upper half cleared
+            let flags = format!("(void)logic{bits}(&f,r);f.cf={cf};f.of=((a^r)>>{})&1;", bits - 1);
+            if i.op_kind(0) == OpKind::Register {
+                format!("{{u{bits} a={},b={};u32 n={n};u{bits} r=a;if(n){{r={e};{flags}}}{}}}", rd(i, 0), rd(i, 1), wr(i, 0, "r"))
+            } else {
+                format!("{{u{bits} a={},b={};u32 n={n};if(n){{u{bits} r={e};{}{flags}}}}}", rd(i, 0), rd(i, 1), wr(i, 0, "r"))
+            }
         }
         M::Sahf => "f.sf=(R[0]>>15)&1;f.zf=(R[0]>>14)&1;f.af=(R[0]>>12)&1;f.pf=(R[0]>>10)&1;f.cf=(R[0]>>8)&1;".into(),
         M::Lahf => "R[0]=(R[0]&~0xFF00ull)|((u64)(f.sf<<7|f.zf<<6|f.af<<4|f.pf<<2|2|f.cf)<<8);".into(),
@@ -4232,10 +4241,10 @@ fn extra(i: &Instruction, elf: bool, machine: bool) -> Option<String> {
             else { format!("{{u32 p=(u32)(u16)R[0]*{};R[0]=(R[0]&~0xFFFFull)|(u16)p;R[2]=(R[2]&~0xFFFFull)|(p>>16);f.cf=f.of=(p>>16)!=0;}}", rd(i, 0)) }
         }
         M::Imul if i.op_count() == 1 && bits == 32 => format!("{{s64 p=(s64)(s32)R[0]*(s32){};R[0]=(u32)p;R[2]=(u32)(p>>32);f.cf=f.of=p!=(s32)p;}}", rd(i, 0)),
-        M::Div if bits == 8 => format!("{{u16 n=(u16)R[0];u8 d={};if(!d)rt_trap(0x{:x});R[0]=(R[0]&~0xFFFFull)|(u16)((n%d)<<8|(u8)(n/d));}}", rd(i, 0), i.ip()),
-        M::Div if bits == 16 => format!("{{u32 n=((u32)(u16)R[2]<<16)|(u16)R[0];u16 d={};if(!d)rt_trap(0x{:x});R[0]=(R[0]&~0xFFFFull)|(u16)(n/d);R[2]=(R[2]&~0xFFFFull)|(u16)(n%d);}}", rd(i, 0), i.ip()),
-        M::Idiv if bits == 8 => format!("{{s16 n=(s16)R[0];s8 d=(s8){};if(!d)rt_trap(0x{:x});R[0]=(R[0]&~0xFFFFull)|(u16)((u8)(n%d)<<8|(u8)(n/d));}}", rd(i, 0), i.ip()),
-        M::Idiv if bits == 16 => format!("{{s32 n=(s32)(((u32)(u16)R[2]<<16)|(u16)R[0]);s16 d=(s16){};if(!d)rt_trap(0x{:x});R[0]=(R[0]&~0xFFFFull)|(u16)(n/d);R[2]=(R[2]&~0xFFFFull)|(u16)(n%d);}}", rd(i, 0), i.ip()),
+        M::Div if bits == 8 => format!("{{u16 n=(u16)R[0];u8 d={};if((n>>8)>=d)rt_trap(0x{:x});R[0]=(R[0]&~0xFFFFull)|(u16)((n%d)<<8|(u8)(n/d));}}", rd(i, 0), i.ip()),
+        M::Div if bits == 16 => format!("{{u32 n=((u32)(u16)R[2]<<16)|(u16)R[0];u16 d={};if((u16)R[2]>=d)rt_trap(0x{:x});R[0]=(R[0]&~0xFFFFull)|(u16)(n/d);R[2]=(R[2]&~0xFFFFull)|(u16)(n%d);}}", rd(i, 0), i.ip()),
+        M::Idiv if bits == 8 => format!("{{s16 n=(s16)R[0];s8 d=(s8){};s32 q;if(!d||(q=n/d)!=(s8)q)rt_trap(0x{:x});R[0]=(R[0]&~0xFFFFull)|(u16)((u8)(n%d)<<8|(u8)q);}}", rd(i, 0), i.ip()),
+        M::Idiv if bits == 16 => format!("{{s32 n=(s32)(((u32)(u16)R[2]<<16)|(u16)R[0]);s16 d=(s16){};s64 q;if(!d||(q=(s64)n/d)!=(s16)q)rt_trap(0x{:x});R[0]=(R[0]&~0xFFFFull)|(u16)q;R[2]=(R[2]&~0xFFFFull)|(u16)((s64)n%d);}}", rd(i, 0), i.ip()),
         M::Imul if i.op_count() == 1 && bits == 8 => format!("{{s16 p=(s16)(s8)R[0]*(s8){};R[0]=(R[0]&~0xFFFFull)|(u16)p;f.cf=f.of=p!=(s8)p;}}", rd(i, 0)),
         M::Imul if i.op_count() == 1 && bits == 16 => format!("{{s32 p=(s32)(s16)R[0]*(s16){};R[0]=(R[0]&~0xFFFFull)|(u16)p;R[2]=(R[2]&~0xFFFFull)|(u16)(p>>16);f.cf=f.of=p!=(s16)p;}}", rd(i, 0)),
         // ---- the virtual CPU ----
