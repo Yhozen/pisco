@@ -465,6 +465,25 @@ fn resume_clone(e: u64, b: &str) -> Option<String> {
     let fast = format!("{}if(__builtin_expect(c->resume!=0,0)){{r_{e:x}(c);return;}}{}", &b[..r0], &b[r1..]);
     Some(format!("{clone}{fast}"))
 }
+/// LIFTER_AGAIN_CLONE: `f_<addr>`'s definition (the last one, which runs to the body's end) with its AGAIN head as a
+/// copy `a_<addr>`, and in `f_<addr>` itself none: it calls the copy while `c->again` is set (entered again) or in its
+/// first 64 calls
+fn again_clone(e: u64, b: &str) -> Option<String> {
+    let sig = format!("void f_{e:x}(Cpu*__restrict c){{");
+    let at = b.rfind(&sig)?;
+    if at > 0 && !b[..at].ends_with('\n') && !b[..at].ends_with('}') { return None; }
+    if b.contains(PIECE) || b[at..].matches("Cpu*__restrict c").count() != 1 { return None; }
+    const H0: &str = "AGAIN_HEAD();if(__builtin_expect(c->again!=0,0)){switch(AGAIN_ENTER()){";
+    let h0 = b[at..].find(H0)? + at;
+    let h1 = b[h0..].find("}rt_unimpl(0);}")? + h0 + "}rt_unimpl(0);}".len();
+    // (the definition ends at its last line `}`; after it, the #defines that put R and AGAIN_SYNC back)
+    let end = b[at..].rfind("\n}\n").map(|k| at + k + 3)?;
+    let (def, trailer) = (&b[at..end], &b[end..]);
+    let copy = format!("static __attribute__((noinline,cold)) void a_{e:x}(Cpu*__restrict c){{{}", no_inline_calls(&def[sig.len()..]));
+    let gate = format!("{{static u32 n_;u32 k_=__atomic_load_n(&n_,__ATOMIC_RELAXED);if(__builtin_expect(c->again!=0||k_<64,0)){{__atomic_store_n(&n_,k_+1,__ATOMIC_RELAXED);a_{e:x}(c);return;}}}}");
+    let tail = b[h1..end].replace("AGAIN_F(", "AGAIN_NO(").replace("AGAIN(", "AGAIN_NO(").replace("AGAIN_TICK();", "");
+    Some(format!("{}{copy}{}{gate}{tail}{trailer}", &b[..at], &b[at..h0]))
+}
 /// The copy's calls (`;f_<addr>(c);`) as [[clang::noinline]] statements: it runs once per resume, so the inliner,
 /// which a raised -inline-threshold makes fill it as much as the function itself (Doom: the copies were 45 % of the
 /// code), leaves it alone. LIFTER_RESUME_INLINE=1: as the function.
@@ -4740,6 +4759,19 @@ else if(n)__builtin_memmove(D,S,n);c->r[0]=d;",
             if let Some(t) = resume_clone(*e, m) { *b = format!("{t}{rest}"); n += 1; }
         }
         if n > 0 { eprintln!("{n} functions with a loop have their resume entries in a copy (r_<addr>)"); }
+    }
+    // LIFTER_AGAIN_CLONE=1: a function whose loops count their rounds (rt/cpu.h AGAIN) counts them only in its first 64
+    // calls, in a copy (a_<addr>); after that the engine has compiled it well, and its own body counts nothing (the
+    // count, and the registers it keeps for the call it makes, cost Doom's column drawer, called through a pointer)
+    if img.elf && !img.machine && !img.dos && user.is_none() && std::env::var("LIFTER_AGAIN_CLONE").is_ok_and(|v| v == "1") {
+        let mut n = 0;
+        let lim: Option<(u64, u64)> = std::env::var("LIFTER_AGAIN_CLONE_IN").ok().and_then(|v| { let (a, b) = v.split_once(':')?; Some((u64::from_str_radix(a, 16).ok()?, u64::from_str_radix(b, 16).ok()?)) });
+        for (e, b) in lifted.iter_mut() {
+            let (m, rest) = b.split_at(main_part(b).len());
+            if lim.is_some_and(|l: (u64, u64)| *e < l.0 || *e >= l.1) { continue; }
+            if let Some(t) = again_clone(*e, m) { *b = format!("{t}{rest}"); n += 1; }
+        }
+        if n > 0 { eprintln!("{n} functions count their loops' rounds in a copy, in their first 64 calls (a_<addr>)"); }
     }
     // LIFTER_REGARGS=1: a Linux app's functions with their registers in rl (LIFTER_LOCAL_REGS) take them as wasm
     // arguments and give back rax (regargs)
