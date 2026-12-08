@@ -4,7 +4,7 @@
 # clang and wasm-ld (WASI_SDK, default ~/tools/wasi-sdk-34.0-<os-cpu>), run under Node's WASI (tools/clang-wasm/run.mjs)
 # with the native clang's path as argv[0], so both read the same clang.cfg, headers and sysroot.
 #   1. `clang --version`'s first line is wasi-sdk's (it is in every object's producers section and in the lift key).
-#   2. Without a log: one runtime file (rt/windows-x86/core.c) compiled with the flags `pisco build` gives hello32's
+#   2. Without a log: one runtime file (rt/core.c) compiled with the flags `pisco build` gives hello32's
 #      runtime (crates/pisco/src/build.rs cflags): the same bytes as wasi-sdk's clang's object.
 #   2. With a log (the folder tools/clang-wasm/logging-sdk.sh's clang wrote, a file per command): every compile in it run again by
 #      the module, each object compared with the one the native clang left (pisco's cache keeps them); every link
@@ -36,7 +36,7 @@ if [ -z "$log" ]; then
     -fno-strict-aliasing -Wno-everything -mllvm -memdep-block-scan-limit=2000 -mllvm -memdep-block-number-limit=5000
     -mllvm -dse-memoryssa-scanlimit=2000 -mllvm -dse-memoryssa-walklimit=1000 -mllvm -dse-memoryssa-defs-per-block-limit=50000
     -mllvm -earlycse-mssa-optimization-cap=5000 "-I$root/rt" -DGUEST_BITS=32 "-ffile-prefix-map=$tmp=/pisco-cache" "-ffile-prefix-map=$root=/pisco")
-  for f in rt/windows-x86/core.c; do
+  for f in rt/core.c; do
     t=$(compile "$tmp/a.o" "${flags[@]}" -c "$root/$f")
     cmp -s "$tmp/a.o" "$tmp/a.o.native" || { echo "$f: the objects differ ($(wc -c < "$tmp/a.o") bytes, native $(wc -c < "$tmp/a.o.native"))"; exit 1; }
     echo "$f: the same object ($(wc -c < "$tmp/a.o") bytes); native ${t% *} s, module ${t#* } s"
