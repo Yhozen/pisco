@@ -172,7 +172,7 @@ def main():
     known = {}
     for line in open(os.path.join(HERE, 'known.txt')):
         p = line.split('#')[0].split()
-        kinds = [k for k in p[1:] if k != 'wasm']   # (wasm: native.sh's, the wasm build alone; not the prover's)
+        kinds = [k for k in p[1:] if k not in ('wasm', 'either')]   # (wasm, either: native.sh's; not the prover's)
         if kinds:
             known[p[0]] = kinds
     ran = {f for u in units for f in u[1]}

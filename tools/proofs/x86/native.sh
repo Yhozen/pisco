@@ -54,16 +54,17 @@ lift() {
 # built for this machine, the lines without `wasm` (a difference of the wasm build alone). `result` allows `nan` too
 # (native.c's kinds: nan, result, stop); a line with `wasm` alone allows any
 known() {
-  sed 's/#.*//' "$H/known.txt" | awk -v w="$1" 'NF > 1 { m = 0; for (i = 2; i <= NF; i++) m += $i == "wasm"; if (m && !w) next
-    if (m == NF - 1) { print $1 " result"; print $1 " nan"; print $1 " stop"; next }
-    for (i = 2; i <= NF; i++) if ($i != "wasm") { print $1 " " $i; if ($i == "result") print $1 " nan" } }'
+  sed 's/#.*//' "$H/known.txt" | awk -v w="$1" 'NF > 1 { m = 0; e = 0; for (i = 2; i <= NF; i++) { m += $i == "wasm"; e += $i == "either" }
+    if (m && !w) next
+    if (m + e == NF - 1) { print $1 " result"; print $1 " nan"; print $1 " stop"; next }
+    for (i = 2; i <= NF; i++) if ($i != "wasm" && $i != "either") { print $1 " " $i; if ($i == "result") print $1 " nan" } }'
 }
 # unlisted <log> <wasm or empty>: the differences of the lifted C there that known.txt does not list
 unlisted() { grep ^LIFTED "$1" | sed 's/^LIFTED \([^ :]*\) \([a-z]*\):.*/\1 \2/' | grep -vxF -f <(known "$2"); }
 # gone <log> <wasm or empty>: the forms known.txt lists for that build that do not differ there (take them off the
-# list); a line with `ub` is the prover's alone and not asked
+# list); a line with `ub` is the prover's alone and not asked, nor one with `either`
 gone() {
-  sed 's/#.*//' "$H/known.txt" | awk -v w="$2" 'NF > 1 { m = 0; u = 0; for (i = 2; i <= NF; i++) { m += $i == "wasm"; u += $i == "ub" }
+  sed 's/#.*//' "$H/known.txt" | awk -v w="$2" 'NF > 1 { m = 0; u = 0; for (i = 2; i <= NF; i++) { m += $i == "wasm"; u += $i == "ub" || $i == "either" }
     if ((m && !w) || u) next; print $1 }' | grep -vxF -f <(grep ^LIFTED "$1" | sed 's/^LIFTED \([^ :]*\) .*/\1/')
 }
 

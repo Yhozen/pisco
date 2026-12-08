@@ -649,9 +649,9 @@ The forms are `gen.py`'s, with `vec=True`; they are not proved (CBMC reads no `x
   not compute them.
 - **The comparison.** Every byte of every vector register and MXCSR, besides the registers. A difference in which
   each lane that differs is a NaN on both sides is reported as kind `nan` (the NaN's sign or payload), apart from
-  `result` and `stop`; `known.txt` lists a form with its kind, and `wasm` for the wasm build alone. The lifted C
-  built for this machine runs a vector helper that is wasm SIMD as a stop (the stub `wasm_simd128.h`): such a form
-  is compared as wasm only, and the summary line counts them.
+  `result` and `stop`; `known.txt` lists a form with its kind, `wasm` for the wasm build alone, and `either` where
+  it differs as the compiler chooses. The lifted C built for this machine runs a vector helper that is wasm SIMD as
+  a stop (the stub `wasm_simd128.h`): such a form is compared as wasm only, and the summary line counts them.
 
 Measured 2026-12-08 (Intel Xeon @ 2.90 GHz):
 
@@ -716,10 +716,11 @@ In the SSE3 to SSE4.2 forms:
 6. **`pcmpestri` and `pcmpestrm` with REX.W** (lengths from RAX and RDX) were not lifted: iced-x86 names them
    `Pcmpestri64` and `Pcmpestrm64`, and the lifter matched only the 32-bit names. *Fixed*. The string compares
    otherwise agree with the CPU; the states give them lengths from -13 to 18 and a zero element now and then.
-7. **Two NaN sources in `haddpd` and `addsubpd`, as wasm only** (kind `nan`). Built for this machine the lifted C
-   agrees; as wasm the second source's NaN comes out where the CPU returns the first's: from 0xfff0000123456789 and
-   0x7ff8000000000000, `addsubpd` gives 0xfff8000123456789 on the CPU and 0x7ff8000000000000 as wasm. clang swaps
-   the operands of the add, as in finding 1, here in its wasm lowering only. Listed (`wasm`).
+7. **Two NaN sources in `haddps`, `haddpd` and `addsubpd`** (kind `nan`), as finding 1, but whether clang swaps
+   the operands depends on its version and target. Here the wasm build of `haddpd` and `addsubpd` differs and the
+   native build agrees; on CI's machine and clang the native build of `haddps` and `haddpd` differs too. From
+   0xfff0000123456789 and 0x7ff8000000000000, `addsubpd` gives 0xfff8000123456789 on the CPU and 0x7ff8000000000000
+   as wasm. Listed: `addsubpd` with `wasm`, the two `hadd` forms with `either` (allowed, and not asked to differ).
 
 Faults planted in the specification's equal-ordered override and in the lifted C's ranges (`<` for `<=`) fail 11
 and 10 string-compare forms.
