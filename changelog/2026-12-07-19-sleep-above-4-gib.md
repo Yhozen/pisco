@@ -1,5 +1,6 @@
 ---
 title: A sleep from a thread above 4 GiB
+video: ez-testing-chambers-walked-2026-12-08
 ---
 In a wasm64 build with the high heap, every thread but the first has its stack above 4 GiB. Our port of the C library
 had left `poll_oneoff`'s pointers cut to 32 bits (its declaration is on two lines, and the port read one), so a
@@ -10,3 +11,5 @@ with three cores less busy. The port is fixed and checks itself; the library's f
 `~/tools/wasm64-sysroot-34.1` (`tools/setup-toolchain.sh wasm64` builds it, about a minute), and
 `tests/run.sh memory64` has a thread that sleeps and looks at the time. That step's first check also links again
 (`rt_again`, which the lifter calls since the loops' change).
+
+The picture: the session's `walked` checkpoint on the M1, with the fixed library.
