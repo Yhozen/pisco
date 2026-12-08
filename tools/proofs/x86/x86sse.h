@@ -223,3 +223,16 @@ static void x_rcp(X86 *s, int rsqrt, unsigned lanes, unsigned d, unsigned src) {
   }
   memcpy(s->x[d], r, 16); s->xfp[d] = 32;
 }
+
+// ---- integers (PADDB ... PSADBW, the shifts, packs, unpacks and shuffles). gen.py writes each instruction's
+// "Operation" lane by lane on XA (DEST, the first source: XMM1) and XB (SRC: XMM2), lane k of n bits ----
+#define XA(n, k) x_lane(s, 1, n, k)
+#define XB(n, k) x_lane(s, 2, n, k)
+static int64_t x_sx(uint64_t v, unsigned n) { return (int64_t)x_signed(v, n); }
+// SaturateToSignedByte and the others: the value cut to the nearest of the type's limits
+static uint64_t x_sat_s(int64_t v, unsigned n) { int64_t hi = ((int64_t)1 << (n - 1)) - 1, lo = -hi - 1; return (uint64_t)(v > hi ? hi : v < lo ? lo : v) & x_mask(n); }
+static uint64_t x_sat_u(int64_t v, unsigned n) { int64_t hi = (int64_t)x_mask(n); return (uint64_t)(v > hi ? hi : v < 0 ? 0 : v); }
+// PSADBW: the sum of the absolute differences of the eight bytes of quadword k
+static uint64_t x_sad(const X86 *s, unsigned k) { uint64_t t = 0; for (unsigned j = 0; j < 8; j++) { int64_t d = (int64_t)XA(8, 8 * k + j) - (int64_t)XB(8, 8 * k + j); t += (uint64_t)(d < 0 ? -d : d); } return t; }
+// PMOVMSKB, MOVMSKPS, MOVMSKPD: the top bit of each lane of n bits of the low 128, from bit 0 up
+static uint64_t x_movmsk(const X86 *s, unsigned reg, unsigned n) { uint64_t m = 0; for (unsigned k = 0; k < 128 / n; k++) m |= (x_lane(s, reg, n, k) >> (n - 1) & 1) << k; return m; }
