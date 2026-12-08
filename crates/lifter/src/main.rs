@@ -3910,10 +3910,11 @@ fn count_loops(f: &Func, entry: u64, entries: &BTreeSet<u64>, cut: &BTreeSet<u64
 /// outermost loops counting) and keeps less of the function's state known across the loop.
 /// Called often: called from inside a loop, or by itself, or by a function that is called often. The rest are the
 /// program's entry, a thread's start, what those call once, and the functions only reached through a pointer.
-fn rare_funcs(funcs: &BTreeMap<u64, Func>, cut: &BTreeSet<u64>) -> BTreeSet<u64> {
+fn rare_funcs(funcs: &BTreeMap<u64, Func>, cut: &BTreeSet<u64>, img: &Image) -> BTreeSet<u64> {
     let mut calls: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
     let mut often: BTreeSet<u64> = BTreeSet::new();
     let entries: BTreeSet<u64> = funcs.keys().copied().collect();
+    let mut ind_loop = false;
     for (&e, f) in funcs {
         let fl = Flow::new(f, e, &entries, cut);
         let mut looped = vec![false; fl.at.len()];
@@ -3921,12 +3922,26 @@ fn rare_funcs(funcs: &BTreeMap<u64, Func>, cut: &BTreeSet<u64>) -> BTreeSet<u64>
             for k in body { looped[k as usize] = true; }
         }
         for (k, i) in f.insns.values().enumerate() {
+            if matches!(i.flow_control(), FlowControl::IndirectCall) && looped[k] { ind_loop = true; }
             if !matches!(i.flow_control(), FlowControl::Call | FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch) || !is_near(i) { continue; }
             let t = i.near_branch_target();
             // (a jump to another function is a call of it; a jump to this one's entry is a loop)
             if funcs.contains_key(&t) && (i.flow_control() == FlowControl::Call || (t != e && (!f.insns.contains_key(&t) || cut.contains(&t)))) {
                 if t == e || looped[k] { often.insert(t); }
                 calls.entry(e).or_default().push(t);
+            }
+        }
+    }
+    // (LIFTER_AGAIN_TAKEN=1: a Linux app with a call through a pointer inside a loop: each function whose address is
+    // in the image (4 bytes of a section: data or an operand) may be called from that loop, so is called often:
+    // Doom's column and span drawers, through colfunc and spanfunc)
+    if ind_loop && img.elf && std::env::var("LIFTER_AGAIN_TAKEN").is_ok_and(|v| v == "1") {
+        // (not main: the entry passes its address to __libc_start_main, which calls it once)
+        let start: BTreeSet<u64> = funcs.get(&img.entry).map(|f| f.insns.values().flat_map(|i| (0..i.op_count()).filter(|&o| matches!(i.op_kind(o), OpKind::Immediate32 | OpKind::Immediate32to64 | OpKind::Immediate64)).map(|o| i.immediate(o)).chain(i.is_ip_rel_memory_operand().then(|| i.ip_rel_memory_address())).collect::<Vec<u64>>()).collect()).unwrap_or_default();
+        for (_, bytes, _) in &img.sections {
+            for k in 0..bytes.len().saturating_sub(3) {
+                let v = u64::from(u32::from_le_bytes([bytes[k], bytes[k + 1], bytes[k + 2], bytes[k + 3]]));
+                if funcs.contains_key(&v) && v != img.entry && !start.contains(&v) { often.insert(v); }
             }
         }
     }
@@ -4642,7 +4657,7 @@ fn lift() {
     if backend::regsets_on() && img.elf && !img.dos && !img.machine { let _ = backend::REGSETS.set(regsets(&funcs)); }
     if std::env::var("LIFTER_ZEXT").is_ok_and(|v| v == "1") && img.elf && !img.dos && !img.machine && img.bits == 64 { let z = zext_regs(&funcs); if std::env::var_os("LIFTER_LIST_ZEXT").is_some() { let mut v: Vec<_> = z.iter().collect(); v.sort(); for (a, m) in v { eprintln!("zext 0x{a:x} {m:04x}"); } } let _ = ZEXT.set(z); }
     if std::env::var("LIFTER_LIVEOUT").is_ok_and(|v| v == "1") && img.elf && !img.dos && !img.machine && local_regs() != 0 { let _ = backend::LIVEOUT.set(liveout(&funcs, &img)); }
-    if std::env::var_os("LIFTER_AGAIN_ALL").is_none() && !img.dos && !img.machine && again_span() != 0 { em.rare = Some(rare_funcs(&funcs, cut)); }
+    if std::env::var_os("LIFTER_AGAIN_ALL").is_none() && !img.dos && !img.machine && again_span() != 0 { em.rare = Some(rare_funcs(&funcs, cut, &img)); }
     let _ = em.img;
     let parts: usize = args.iter().position(|a| a == "--split").map(|i| args[i + 1].parse().expect("--split N")).unwrap_or(1).max(1);
     // (a 64-bit app's files stay as they were: cpu.h takes GUEST_BITS as 64 when it is not defined)
