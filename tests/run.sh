@@ -44,6 +44,15 @@
 #            one's divide error is run twice: as a stop, and resuming after the instruction (dos_divide_error). 30 s.
 #            Skipped without x86-64 and a kernel that runs 32-bit code, clang and lld-link, objcopy, or the built
 #            lifter
+#   insnseq  tools/proofs/x86/seq.sh: 202 functions of random sequences of insn's forms (tools/proofs/x86/seq.py: 200
+#            from seed 1, and the fixed cases), with if/else diamonds, counted loops (some past 256 rounds, where a
+#            loop that counts its rounds enters its function again) and conditions read far from their flags,
+#            assembled, lifted five ways (the defaults, LIFTER_AGAIN=0, LIFTER_LOCAL_REGS=1 and =all, with and
+#            without AGAIN; the same C is built once), and run on this machine's CPU from 100 states each against
+#            the lifted C built for this machine and as wasm in Node. Compared: every register, XMM and YMM, MXCSR
+#            but its exception flags, and the flags at the end but those the manual leaves undefined there (a flow
+#            analysis of each function). PROOFS_SEQ_SEED, PROOFS_SEQ_COUNT, PROOFS_SEQ_STATES run others. 36 s.
+#            Skipped as insn is
 #   rv64insn tools/proofs/rv64/check.sh: the RV64 front end's 450 forms (tools/proofs/rv64/gen.py: integer,
 #            compressed, loads, stores, atomics, F and D) assembled by llvm-mc, lifted by `lifter --rv64-one`, and run
 #            in Unicorn (QEMU's RISC-V core) from 2,000 states each, against the lifted C with the real
@@ -727,7 +736,7 @@ WINSDK=${WINSDK:-$HOME/winsdk}
 SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.zip}
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
-for s in ${*:-build layout gen pagebuild spec store relay node bench loops insn insn32 rv64insn a64insn win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog folded}; do case $s in
+for s in ${*:-build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq rv64insn a64insn win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog folded}; do case $s in
   build)  step build build ;;
   layout) step layout tests/layout.sh ;;
   gen)    step gen tests/gen.sh ;;
@@ -740,6 +749,7 @@ for s in ${*:-build layout gen pagebuild spec store relay node bench loops insn 
   loops)  LINES_SHOWN=2 step loops loops ;;
   insn)   if why=$(tools/proofs/x86/native.sh can); then step insn tools/proofs/x86/native.sh test out/insn; else echo "skip  insn: $why"; fi ;;
   insn32) if why=$(tools/proofs/x86/native32.sh can); then LINES_SHOWN=2 step insn32 tools/proofs/x86/native32.sh test out/insn32; else echo "skip  insn32: $why"; fi ;;
+  insnseq) if why=$(tools/proofs/x86/seq.sh can); then step insnseq tools/proofs/x86/seq.sh test out/insnseq; else echo "skip  insnseq: $why"; fi ;;
   rv64insn) if why=$(tools/proofs/rv64/check.sh can); then step rv64insn tools/proofs/rv64/check.sh test out/rv64insn; else echo "skip  rv64insn: $why"; fi ;;
   a64insn) if why=$(tools/proofs/a64/check.sh can); then step a64insn tools/proofs/a64/check.sh test out/a64insn; else echo "skip  a64insn: $why"; fi ;;
   win32)  LINES_SHOWN=4 step win32 win32 ;;

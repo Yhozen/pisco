@@ -383,7 +383,10 @@ reasoning and the measurements that chose it: [folded](folded.md#kernel-as-an-ap
   `vmovddup` on ymm cleared the high half, `vmovmskpd xmm` read it, and `pcmpestri` with REX.W, `vaddsubpd`,
   `vhsubpd`, `vpermilpd` by a register and `vpclmulqdq` were not lifted (fixed); two NaN sources give the second's
   NaN (also `haddps`, `haddpd`, `addsubpd`, by clang version), RCP and RSQRT at denormals, RC, FTZ, DAZ in
-  arithmetic, and FMA, which rounds twice, differ (listed). The same
+  arithmetic, and FMA, which rounds twice, differ (listed). `tests/run.sh insnseq` runs random functions of those
+  forms, with diamonds, loops past AGAIN's 256 rounds and conditions read far from their flags, lifted under the
+  defaults, `LIFTER_AGAIN=0` and `LIFTER_LOCAL_REGS`, against the CPU natively and as wasm: a rotate by CL of 0
+  was taken as a write of CF, and a loop's carry was lost when it entered its function again (fixed). The same
   facts in Lean 4 and Rocq, `mulhu64` proved where the solvers give no answer, and the GPU ring model-checked in
   TLA+: it holds without its timeouts. The same process on the RV64 and AArch64 front ends (#216), with Unicorn
   (QEMU's cores) where the CPU stood: the integer forms proved but the multiplies and divides (RV64 298, AArch64

@@ -460,12 +460,26 @@ fn table_bound(prev: &[&Instruction], load_ip: u64, index: Register) -> Option<u
 /// The bound comes from the `cmp I,N; ja` before it; without one, entries are read while they land in the function.
 /// The bound of a jump table whose block is reached by a branch from far away (GCC puts the table's block at the end
 /// of the function: `cmp I,N; jbe <block>` near its start): the compare before a conditional branch to the block.
-// whether the arithmetic flags may be read at t before all of them are written (a loop's carry, kept from one turn
-// to the next): the code from t, up to 64 instructions, through direct jumps; a call ends it (no compiler reads the
-// flags a call leaves), anything else (an indirect jump, a return) counts as a read
+/// The flags an instruction writes whatever its operands: iced's modified flags, but none for a shift or rotate
+/// whose count is CL or an immediate that masks to 0, which leaves every flag as it was at a count of 0. A loop's
+/// `ror r12, cl` before an `sbb` that reads the carry from the round before: taken as a write of CF, the carry was
+/// dead there, and the loop that counts its rounds entered its function again without it (AGAIN for AGAIN_F; seq.sh)
+fn flags_killed(i: &Instruction) -> u32 {
+    use Mnemonic as M;
+    if matches!(i.mnemonic(), M::Shl | M::Sal | M::Shr | M::Sar | M::Rol | M::Ror | M::Rcl | M::Rcr | M::Shld | M::Shrd) {
+        let n = i.op_count() - 1;
+        if i.op_kind(n) == OpKind::Register { return 0; }
+        let mask = if opsize(i, 0) == 8 { 63 } else { 31 };
+        if is_imm(i.op_kind(n)) && (i.immediate(n) & mask) == 0 { return 0; }
+    }
+    i.rflags_modified()
+}
 // whether an instruction writes one of the arithmetic flags (OF SF ZF AF CF PF). iced counts the x87 condition codes
 // C0-C3 among an instruction's flags too, and nearly every x87 instruction writes C1: `cmp eax,5; fild ...; fstp ...;
 // ja` is still a compare and its branch (MOHAA's switch at 0x4e78fc, whose bound was lost so)
+// whether the arithmetic flags may be read at t before all of them are written (a loop's carry, kept from one turn
+// to the next): the code from t, up to 64 instructions, through direct jumps; a call ends it (no compiler reads the
+// flags a call leaves), anything else (an indirect jump, a return) counts as a read
 fn arith_flags_modified(i: &Instruction) -> bool {
     use iced_x86::RflagsBits as R;
     i.rflags_modified() & (R::OF | R::SF | R::ZF | R::AF | R::CF | R::PF) != 0
@@ -477,7 +491,7 @@ fn flags_live_at(insns: &BTreeMap<u64, Instruction>, t: u64) -> bool {
     for _ in 0..64 {
         let Some(i) = insns.get(&at) else { return true };
         if i.rflags_read() & ALL & !written != 0 { return true; }
-        written |= i.rflags_modified() & ALL;
+        written |= flags_killed(i) & ALL;
         if written == ALL { return false; }
         at = match i.flow_control() {
             FlowControl::Next => i.next_ip(),
@@ -515,7 +529,7 @@ fn flags_in(funcs: &BTreeMap<u64, Func>, entries: &BTreeSet<u64>, cut: &BTreeSet
             let Some(i) = f.insns.get(&at) else { continue };
             if matches!(i.flow_control(), FlowControl::Call | FlowControl::IndirectCall) { continue; }
             if i.rflags_read() & ALL & !written != 0 { return Out::Read; }
-            let written = written | (i.rflags_modified() & ALL);
+            let written = written | (flags_killed(i) & ALL);
             if written == ALL { continue; }
             // (address, how): 0 runs on into it, 1 a branch (to a label of this function not cut by an entry, else to
             // another entry), 2 a case of a table (to any label of this function), as `func` and `insn` emit them

@@ -817,6 +817,87 @@ what the manual says. The AVX conversions already read MXCSR.RC and agree under 
 `v_permilps` (index & 1) and in the specification's FMA (c never negated) fail 2 and 32 forms. `native.c` now hides
 rt's empty `asm` statements from the whole native build (`rt/avx.h` has one too).
 
+## Sequences
+
+Each form above is one instruction, or two for a condition. What none of them shows: a flag written by one
+instruction and read several later, past other flag writers and labels (the lifter's lazy flags, `Lazy`, end at a
+label or at the next instruction that writes a flag); the lifter's passes over a whole function
+(`LIFTER_LOCAL_REGS`'s local array of registers, the loops that count their rounds and enter their function again,
+AGAIN); partial register writes in a row; the vector unit mixed with the general registers. `tests/run.sh insnseq`
+(`tools/proofs/x86/seq.py`, `seq.c`, `seq.sh`, a default step) tests these against the CPU.
+
+- **The functions.** `seq.py` writes random functions from a fixed seed: 5 to 30 units at the top, a unit a form of
+  `gen.py` with its registers renamed (any of 13 general registers; AH to DH only with the four legacy ones; XMM1
+  to XMM15), a flag reader (`setcc`, `cmovcc` of 16, 32 or 64 bits, `adc`, `sbb`, `cmc`, `lahf`), a move of a count
+  (0, 1, 8, 16, 31, 32, 63, 64, ...), an if/else diamond, or a loop, nested two deep. A loop is counted by a register
+  nothing else in it writes, in five shapes: `dec`/`jnz`, `sub 1`/`jne`, `inc`/`cmp`/`jb` (or `jne`, `jl`),
+  `lea -1`/`test`/`jnz`, and a test at the top with a `jmp` back; between the counter's update and the jump, now and
+  then an instruction that writes no flag. One loop in five at the top runs 257 to 700 rounds, past AGAIN's 256.
+  Three functions in ten use the vector forms too. Divisions get a divisor and dividend that cannot fault, `bsf` and
+  `bsr` a source with a bit set (`bts`), `shld` and `shrd` of 16 bits by CL a count below 16, so that no result is
+  undefined.
+- **The flags.** Each instruction defines some flags, leaves some undefined and keeps the rest, as Intel's manual
+  says (a table in `seq.py`). A shift or rotate by CL may count 0: it keeps defined the flags it would define, and
+  leaves undefined OF and AF (and CF of 8 and 16 bits) that it might. A flow analysis over the function's
+  instructions (the union of undefined flags over the ways into each, to a fixed point) checks that no reader reads
+  a flag undefined on some path to it (the generator only writes such readers), and gives the flags undefined at the
+  end. The function ends `seto r10b; mov r11, rax; lahf; ret`, and the comparison leaves out of AH and R10B the bits
+  of those flags. Sound for every path and count; what it loses is a flag defined on every path that the analysis
+  calls undefined (a shift by CL after an undefined flag).
+- **The runs.** `seq.c` runs each function from 100 random states (registers, YMM0-15; MXCSR 0x1f80) on the CPU
+  (`call.s`) and as the lifted C, compared on every register, XMM0-15 and YMM's upper halves byte for byte, and
+  MXCSR but its exception flags. The program is lifted five ways: the defaults, `LIFTER_AGAIN=0`,
+  `LIFTER_LOCAL_REGS=1` with `LIFTER_AGAIN=0` (with AGAIN on, a loop that counts has no local registers, and a
+  function without a loop has none at 1: the same C as the defaults), `LIFTER_LOCAL_REGS=all` and `all` with
+  `LIFTER_AGAIN=0`. Each lift is built for this machine (a function that reaches a wasm SIMD helper runs as wasm
+  only) and as wasm (`wasm.c`, as an app's), run in Node from the same states. A lifted run that has not ended in a
+  second is a stop (a loop on a wrong condition). 203 functions (200 random and the fixed cases, 11,151
+  instructions), 20,300 runs per build, 36 s on 4 cores.
+- **Minimizing.** `seq.sh min <out> <function> <config> [wasm]` takes lines out of a function while the rest still
+  differs from the same states (delta debugging, each try lifted and built alone), and prints what is left.
+
+Measured 2026-12-08 on the same Xeon: the default seed, and seeds 2 to 30 with 500 functions each (14,577
+functions, 1,457,700 runs in each of the five lifts, each natively and as wasm). Found:
+
+12. **A rotate by CL taken as a write of the flags** (5 functions in seeds 2 to 13; seed 3's minimized). `again_at` writes AGAIN_F, which saves the flags when
+    the loop enters its function again, only where `flags_live_at` finds a flag read before it is written, and it
+    counted `ror r12, cl` as a write of CF. With CL 0 the rotate keeps every flag, and the `sbb` after it reads the
+    carry of the round before. Minimized:
+
+    ```
+    and ecx, 0x41; test rax, r8; mov ebx, 0
+    top: ror r12, cl; sbb r14b, al; inc ebx; cmp ebx, 648; jl top
+    ```
+
+    At round 256 the function was entered again with the flags zeroed: R14 differed whenever CL & 63 was 0 and the
+    carry was 1. *Fixed*: `flags_killed` in `crates/lifter/src/main.rs` counts no flag written by a shift, rotate,
+    `shld` or `shrd` whose count is CL or an immediate that masks to 0, in `flags_live_at` and in `flags_in` (the
+    flags a jump into another function passes). A cost at lift time only; such a loop now saves its 7 bytes of
+    flags in the rare call that enters the function again. The lifted C of `fixtures/avx`, `eh.exe`, the dll
+    fixture's `title.exe` and the store test's `hello.exe` is the same byte for byte; the five functions now agree.
+13. **Two NaN sources, again** (seeds 2 to 18, before the generator left these out). The float arithmetic of two
+    sources returns the other NaN, as finding 1, in `vaddps`, `vsubpd`, `vmulps`, `vaddsubps`, `vdivpd` and the
+    rest; and clang folds `x - 0.0` to `x`, so `vsubpd ymm8, ymm15, ymm14` after `vpsrad xmm14, ...` (which clears
+    YMM14's upper half, known to clang as zero) leaves the signalling NaN 0xfff0000123456789 where the CPU quiets it
+    to 0xfff8000123456789. In a single form two NaNs seldom meet; in a sequence a compare's all-ones mask is a NaN,
+    and the NaN's bits then reach an integer operation: `vaddps ymm2, ymm13, ymm15; ...; pslld xmm2, 1` and
+    `vcmpps xmm6, xmm2, xmm4, 15; vdivpd ymm7, ymm5, ymm6; pcmpistrm xmm10, xmm7, 58` differ in plain bits. Not
+    fixed, as finding 1: the generator leaves out the float arithmetic of two sources, and `seq.c` still reports a
+    difference in NaNs' bits only apart (`NAN`), not as a failure. Seeds 19 on, with them out: no such difference.
+
+Nothing else differed: every lazy condition read far from its flags, past diamonds and loops, under every
+configuration, as wasm and natively; the local registers around the 64-bit multiply and divide helpers, which take
+`c`; AH to DH and the 8, 16 and 32-bit writes in a row; `movd`, `movq`, `pmovmskb`, the conversions and `ucomiss`
+before a `jcc`. Faults planted in the lifter: the lazy flags kept across a label (`self.lazy = None` at a label taken
+out) fail 19 to 23 functions in each lift (some loop for ever and are stopped by the second's limit); the local
+registers not read back after a helper that takes `c` (`local_regs_fn`'s `IN` after a call taken out) fail 51, 15
+and 66 functions in the three lifts with local registers, and none in the two without.
+
+Not covered by the sequences: memory, calls (a function is a leaf), the stack, `pushf` and `popf`, `rcl` and `rcr`
+(not lifted in 64-bit code), MXCSR's other modes (no `ldmxcsr`), x87 and MMX; the float arithmetic of two sources,
+DPPS and DPPD, FMA, RCP and RSQRT; `LIFTER_PART_BYTES` (not for a Linux program's functions) and soft entries;
+32-bit code. No CBMC proof of a sequence was made.
+
 ## What is trusted, and what is not covered
 
 Trusted in leg 1: `x86spec.h` (tested against one CPU, an Intel Xeon; AMD's undefined bits may differ, and are
@@ -834,8 +915,9 @@ Not covered:
   operands (`vbroadcastf128`, `vmaskmov`, the gathers, `movntdqa`), the VEX string compares, F16C, `vpclmulqdq` on
   ymm, AVX-512, the MMX forms, `ldmxcsr` with exceptions unmasked. Integer SIMD is within a solver's reach; floating point needs CBMC's float support or a real model. x87's
   80-bit arithmetic is its own project.
-- Sequences. Each form is one instruction, or two for the conditions. The lazy flags are proved for the pairs
-  listed, not for every path through a function.
+- Proofs of sequences. Each proved form is one instruction, or two for the conditions; the lazy flags are proved for
+  the pairs listed. Random functions of the forms, with branches and loops, run against the CPU only
+  ([above](#sequences)), without memory or calls.
 - Control-flow recovery, the loader, the system calls.
 - clang and the wasm engine: the proof is about the C. clang could still miscompile it, more so where the C has
   undefined behaviour, which is why those findings are listed.
