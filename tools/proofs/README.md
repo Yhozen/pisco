@@ -2,19 +2,21 @@
 # tools/proofs: a proof of concept in four provers
 
 The proofs behind [docs/research/formal-verification.md](../../docs/research/formal-verification.md). Nothing here is
-part of a build. The default `tests/run.sh` runs one part, the forms on the CPU with no prover (`tests/run.sh insn`:
-`x86/native.sh`; `tests/run.sh rv64insn`: `rv64/check.sh`); `tests/run.sh proofs` runs all of it.
+part of a build. The default `tests/run.sh` runs three parts, the forms on the CPU or in Unicorn with no prover
+(`tests/run.sh insn`: `x86/native.sh`; `rv64insn`: `rv64/check.sh`; `a64insn`: `a64/check.sh`); `tests/run.sh proofs`
+runs all of it.
 
 ```sh
 tools/proofs/setup.sh            # CBMC, TLC, Lean, Rocq, Z3 and cvc5 into ~/tools/proofs (Linux x86-64)
 tools/proofs/run.sh              # the four legs; a leg without its tool is skipped in one line
-tools/proofs/run.sh x86          # one leg (x86 rv64 lean rocq tla smt)
+tools/proofs/run.sh x86          # one leg (x86 rv64 a64 lean rocq tla smt)
 ```
 
 | Leg | What is proved | About | By |
 |---|---|---|---|
 | `x86/` | 1,506 instruction forms leave every register and flag as Intel's manual says, from every state | the C `crates/lifter` writes for the instruction's bytes, with the real `rt/cpu.h` | CBMC 6.11 (a SAT solver under a C front end) |
 | `rv64/` | 298 integer forms of the RV64 front end (RV64IMAC, the compressed forms at their fields' edges, loads, stores, atomics) leave every register, the next pc and memory as the RISC-V manual says, from every state; 152 floating-point forms run against it in Unicorn, not proved | the C `crates/lifter/src/rv64.rs` writes for the instruction's bytes (`lifter --rv64-one`), with the real `rt/linux-rv64/rv64.h` | CBMC 6.11; Unicorn 2.1 for the oracle |
+| `a64/` | 1,155 AArch64 integer, load and store forms leave X0-X30, SP, NZCV, the next pc and the memory as the Arm ARM says, from every state | the C `crates/lifter/src/a64.rs` writes for the instruction's word (`lifter --a64-one`), with the real `rt/linux-a64/a64.h` | CBMC 6.11 |
 | `lean/Pisco.lean` | `rt/cpu.h`'s flag formulas and the lifter's lazy conditions at 8, 16, 32, 64 bits; `mulhu64` is the high half of the product | a transcription of the C and the Rust | Lean 4.36: `bv_decide`, `omega`, `grind` |
 | `rocq/Pisco.v` | the lazy conditions at every width at once; one formula at 8 bits; `mulhu64` | a transcription | Rocq 9.3: `lia`, `ring`, `vm_compute` |
 | `tla/GpuRing.tla` | the GPU ring loses no record, keeps their order, and shows every record without a timeout's help | a model of `rt/gpu_ring.c` and `web/gpu/ring.js` | TLC 2.19 |
@@ -62,3 +64,26 @@ RISC-V one: Unicorn (QEMU's RISC-V core, through its C library from PyPI's `unic
   `fmin`); the wasm run is the one that counts.
 - `check.sh`: `lift`, and `test` (both runs; `run.sh rv64` and `tests/run.sh rv64insn` call it). `prove.py`: CBMC
   on the integer forms, a counterexample run in Unicorn. `known.txt`: the forms that differ today, by kind.
+## a64/
+
+The same process for the AArch64 front end of #216 (`crates/lifter/src/a64.rs`, Capstone's decoding). This host has
+no AArch64 CPU, so Unicorn 2.1.4 (QEMU's AArch64 core, from its Python wheel; `PROOFS_PYTHON` names the python3 that
+imports it) stands where the CPU stands for x86.
+
+- `gen.py`: the one list of forms, one instruction each, 4 bytes apart from 0x400000, on X3 to X6, SP and XZR;
+  loads and stores through X4 or SP with an index in X5. Assembled by `llvm-mc`.
+- `a64spec.h`: the Arm ARM's pseudocode (AddWithCarry, ShiftReg, ExtendReg, DecodeBitMasks and the bitfield
+  operation, ConditionHolds, CountLeadingSignBits, Mem[]) in plain C, written from the manual, not from `a64.h`.
+- `harness.c`: the statement. For every X0-X30, SP, NZCV and memory: the lifted C and the specification leave the
+  same registers, flags, next pc and memory; the lifted C reads and writes no byte the manual does not; it does not
+  trap. Memory is a window of 64 bytes at any address below 4 GiB (the lifted code's memory is 32 bits); a state
+  where an address is 4 GiB or more, or where the manual raises an alignment fault (`ldar`, `ldxr`, `stlr` not
+  aligned), is outside the statement.
+- `emu.c`: the words run in Unicorn, through `a64spec.h` and through the lifted C, from `PROOFS_VECTORS` (2000)
+  states each, in one C program on Unicorn's library. `emu case <form> <x0..x30 sp nzcv>` shows one state.
+- `check.sh`: `can`, `lift`, `test` (as `x86/native.sh`). `prove.py`: as `x86/prove.py`. `known.txt`: the forms
+  that fail today.
+
+Not covered: floating point and the vector unit, `stxr` (Unicorn's exclusive monitor fails a store with no load
+before it; the lifter's always succeeds, one thread), system registers, calls and returns (`bl`, `blr`, `ret`: a
+nested run), and sequences of instructions.

@@ -510,6 +510,46 @@ which neither the lifter nor the comparison keeps; the CSRs but `frm`; the vecto
 sequences of instructions. Unicorn's FP is QEMU 5.0's: the runs where it is older than the manual are compared
 with `rvfspec.h` alone, so there that file is trusted, not checked.
 
+## The same process on the AArch64 front end (#216)
+
+Pull request #216 adds an AArch64 front end to the lifter (`crates/lifter/src/a64.rs`, a2c ported to Rust, on
+Capstone) with its runtime `rt/linux-a64/a64.h`. `tools/proofs/a64` applies leg 1 to it, measured 2026-12-08 on the
+host above:
+
+- **The forms.** 1,155, from `a64/gen.py`: add, sub and their flag-setting forms on shifted registers, every
+  extension with shifts 0, 2 and 4 and SP, and immediates; adc, sbc, ngc, neg; the eight logical operations on
+  shifted registers (LSL, LSR, ASR, ROR) and bitmask immediates; movz, movn, movk at each half-word; every alias of
+  SBFM, BFM and UBFM, and the raw encodings on a grid of immr and imms; extr, ror, the shifts by register; clz,
+  cls, rbit, rev; every multiply and divide; csel and its aliases, ccmp and ccmn on all 16 conditions; b.cond,
+  cbz, cbnz, tbz, tbnz, adr, adrp; 81 loads and stores (each size and sign, unscaled, pre- and post-index, register
+  offsets with each extension, pairs, SP as the base, XZR as the data, ldar, ldxr, stlr). Each is one instruction,
+  assembled by `llvm-mc`, its word lifted by `lifter --a64-one`.
+- **The oracle.** This host has no AArch64 CPU. Unicorn 2.1.4 (QEMU's AArch64 core) stands for it: `a64/emu.c` runs
+  each word there, through `a64spec.h` (the manual's pseudocode in C) and through the lifted C, 2,000 states each.
+  The specification agrees with Unicorn on all 1,155 forms (2,294,008 runs, 46 s). The lifted C agrees with
+  Unicorn on every form it lifts; 8 forms it does not lift (it traps).
+- **The proof.** CBMC with the same statement as x86 (registers, flags, next pc, memory; no trap; no undefined C).
+  Memory is a 64-byte window at any address below 4 GiB with any content; a byte the lifted code reads or writes
+  outside what the manual touches fails the proof. 1,102 proved for every state, 36 not, 17 open; 1,759 s with 2
+  at a time. The 17 open are the multiplies and divides other than `mul`: their values are not finished in 120 s,
+  and all 17 are proved not to trap and to have no undefined C. Their values are checked only in Unicorn.
+
+What it found, all confirmed in Unicorn (which agrees with the manual each time):
+
+1. **Undefined C in `sbfiz`** (28 forms: `sbfiz` and the `sbfm` encodings Capstone prints as it, at 32 and 64
+   bits). The lifter writes `(((i64)(v<<k))>>k)<<lsb`: the field is sign-extended and then shifted left as a signed
+   value, which C leaves undefined when it is negative (`sbfm w3, w4, #16, #0` from x4 = 1). clang gives the right
+   value today, so the 2,000 runs in Unicorn find nothing; the prover does.
+2. **Eight forms not lifted**: `ngcs`, `bfc` (ARMv8.2), `cls`, `smnegl`, `umnegl`, at each width. Capstone decodes
+   them and the lifter writes a trap, so a program that uses one stops with "not translated" instead of going
+   wrong.
+
+Not covered for AArch64: floating point and the vector unit; `stxr` (Unicorn's exclusive monitor fails a store with
+no load before it, as the manual says; the lifter's always succeeds, which is right for one thread after its
+`ldxr`); an `ldar`, `ldxr` or `stlr` not aligned to its size (the manual faults, the lifted code does not; such
+states are outside the statement); addresses of 4 GiB and over (the lifted code's memory is 32 bits); system
+registers, `svc`, calls and returns; and sequences of instructions.
+
 ## What is trusted, and what is not covered
 
 Trusted in leg 1: `x86spec.h` (tested against one CPU, an Intel Xeon; AMD's undefined bits may differ, and are

@@ -1,6 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# tools/proofs/run.sh [leg...]: the proofs of docs/research/formal-verification.md. Default: x86 rv64 lean rocq tla.
+# tools/proofs/run.sh [leg...]: the proofs of docs/research/formal-verification.md. Default: x86 rv64 a64 lean rocq
+# tla.
 # A leg whose tool is missing is skipped in one line (tools/proofs/setup.sh installs them, outside the repository).
 # Exit status 1 when a leg's result is not the one expected.
 #
@@ -18,6 +19,13 @@
 #         atomics) assembled by llvm-mc, lifted by lifter --rv64-one, run in Unicorn against rv64/rvspec.h and the
 #         lifted C (rv64/check.sh), then proved by CBMC (rv64/prove.py). Needs CBMC, llvm-mc, clang, the built
 #         lifter, and Unicorn's C library (PyPI's unicorn wheel; PROOFS_PYTHON names its python3).
+#   a64   crates/lifter/src/a64.rs and rt/linux-a64/a64.h against the Arm ARM, the same way (a64/): gen.py's 1,155
+#         integer, load and store forms are assembled (llvm-mc), each word lifted by `lifter --a64-one`, and for each
+#         one CBMC proves that the lifted C leaves X0-X30, SP, NZCV, the next pc and the memory as a64/a64spec.h says,
+#         from every state. Before that the same words run in Unicorn (QEMU's AArch64 core; this host has no AArch64
+#         CPU) against a64spec.h and the lifted C, 2,000 times each (a64/check.sh, which tests/run.sh a64insn runs
+#         alone). The forms known to fail are in a64/known.txt. Needs CBMC, llvm-mc, clang, the built lifter, and a
+#         python3 with unicorn for the run in Unicorn (PROOFS_PYTHON); without unicorn the forms are proved, not run.
 #   lean  lean/Pisco.lean: rt/cpu.h's flag formulas and the lifter's lazy conditions at 8, 16, 32 and 64 bits by
 #         bit-blasting (bv_decide), and mulhu64 by an argument over the integers. Needs Lean 4.36.
 #   rocq  rocq/Pisco.v: the lazy conditions for every width at once (lia), one formula at 8 bits by running all its
@@ -56,6 +64,19 @@ rv64() {
   # the forms assembled and lifted, and run in Unicorn first (rv64/check.sh: what tests/run.sh rv64insn runs alone)
   "$H/rv64/check.sh" test "$o" || return 1
   (cd "$H/rv64" && python3 prove.py "$o" "$cbmc" "${PROOFS_JOBS:-3}" "${PROOFS_HARD:-120}")
+}
+
+a64() {
+  local cbmc=$T/cbmc/usr/bin/cbmc o=$O/a64 why
+  [ -x "$cbmc" ] || { echo "skip  a64: no CBMC in $T (tools/proofs/setup.sh cbmc)"; return 0; }
+  mkdir -p "$o/logs"
+  if why=$("$H/a64/check.sh" can); then "$H/a64/check.sh" test "$o" || return 1
+  else
+    rm -f "$o/emu"; echo "a64: $why: a64spec.h is not checked against Unicorn, and no counterexample is run in it"
+    command -v llvm-mc > /dev/null && [ -x "$R/target/release/lifter" ] || { echo "skip  a64: it needs llvm-mc and the built lifter"; return 0; }
+    "$H/a64/check.sh" lift "$o" || return 1
+  fi
+  python3 "$H/a64/prove.py" "$o" "$cbmc" "${PROOFS_JOBS:-3}" "${PROOFS_HARD:-120}"
 }
 
 lean() {
@@ -110,12 +131,12 @@ smt() {
   done
 }
 
-[ $# -gt 0 ] || set -- x86 rv64 lean rocq tla
+[ $# -gt 0 ] || set -- x86 rv64 a64 lean rocq tla
 status=0
 for leg in "$@"; do
   case $leg in
-    x86|rv64|lean|rocq|tla|smt) $leg || status=1 ;;
-    *) echo "run.sh: no leg $leg (x86 rv64 lean rocq tla smt)" >&2; exit 2 ;;
+    x86|rv64|a64|lean|rocq|tla|smt) $leg || status=1 ;;
+    *) echo "run.sh: no leg $leg (x86 rv64 a64 lean rocq tla smt)" >&2; exit 2 ;;
   esac
 done
 exit $status
