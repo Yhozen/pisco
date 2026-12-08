@@ -263,6 +263,10 @@ def glue(nm, path):
         out.append(f'  {{"{group}","{name}","{text}",f_{at[name]:x},spec_{name},t_{name}}},')
     out.append('};')
     out.append('#endif')
+    # the lifted C alone, in the same order (wasm.c: no native bytes there)
+    out.append('#ifdef FORM_LIFTED')
+    out.append('static void (*const lifted_forms[])(Cpu *) = {' + ','.join(f'f_{at[f[1]]:x}' for f in FORMS) + '};')
+    out.append('#endif')
     # a proof's entry point for one form (-DPROVE_ONE=<name>), to ask the prover for the registers it fails from
     out += [f'#define lifted_{f[1]} f_{at[f[1]]:x}' for f in FORMS]
     out += ['#ifdef PROVE_ONE', '#define ONE_(a, b) a##b', '#define ONE(a, b) ONE_(a, b)',

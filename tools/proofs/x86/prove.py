@@ -172,8 +172,9 @@ def main():
     known = {}
     for line in open(os.path.join(HERE, 'known.txt')):
         p = line.split('#')[0].split()
-        if p:
-            known[p[0]] = p[1:]
+        kinds = [k for k in p[1:] if k != 'wasm']   # (wasm: native.sh's, the wasm build alone; not the prover's)
+        if kinds:
+            known[p[0]] = kinds
     ran = {f for u in units for f in u[1]}
     status = 0
     for f in sorted(ran):
