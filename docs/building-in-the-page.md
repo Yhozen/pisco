@@ -1,4 +1,3 @@
-<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
 # Building in the page: the plan (X1 and the store's S6)
 
 Rung 3 of [design/store.md](design/store.md#rung-3-nothing-installed-your-own-file): a person drops their own
@@ -20,8 +19,9 @@ Read against the code on 2026-12-08, the research page's recommendation needed t
 1. **Extraction is Rust inside `pisco`** (`crates/pisco/src/installers.rs`: the `inno` and `cab` crates, our Wise,
    InstallShield and zip readers). X0's innoextract and cabextract for WASI are not needed.
 2. **The same objects are not the same digest.** The image's config records clang's `--version` line (also in the
-   lift key), `pisco`'s version (`build.tools`), the lifter's source hash (`kit.json`) and any `LIFTER_*` or
-   `PISCO_TRACE_PC` setting; every object names its compiler in its `producers` section.
+   lift key), `pisco`'s version when it read an Inno Setup installer or a cabinet (`build.tools`), the lifter's
+   source hash (`kit.json`) and any `LIFTER_*` or `PISCO_TRACE_PC` setting; every object names its compiler in its
+   `producers` section.
 3. **The generated C is bash and python** (`tools/gen-imports.sh`, `tools/stdcall-sizes.sh`,
    `tools/recipe-gen.py`), which a page cannot run. `imports.gen.c` also needs llvm-mingw's stdcall sizes for every
    32-bit app (`apis/i686`, which a kit carries) and the exact order of `LC_ALL=C sort -u`.
@@ -64,7 +64,8 @@ Read against the code on 2026-12-08, the research page's recommendation needed t
 - **The apps it builds:** a recipe of pinned, dropped files on a base the bundle has, with no `[warmup]`, no
   `[shaders] translate`, no `width = "wasm64"`, no `copy` steps and no folder or Steam-only input. First
   `windows-x86` (Narbacular Drop, Tag, MOHAA's demo), then Stockfish, Montezuma's Revenge and the PS5 demo. The
-  catalogue derives it as a top-level `page`.
+  catalogue derives it as a top-level `in_tab` per app (not `page`, which names a maker's web page in `get`).
+  hello32 is built by the tests as a fixture, its input given by the test, outside this rule.
 
 ## The order
 
@@ -73,7 +74,7 @@ Read against the code on 2026-12-08, the research page's recommendation needed t
 | BP0 | this page; the research page folded; the links | `tests/run.sh folded spec` |
 | BP1 | `pisco` in phases, the generated C in Rust, `pisco` and the lifter for `wasm32-wasip1` | `tests/run.sh build store images layout spec`; the layers and the configs (lifter hash and lift key aside) of Narbacular Drop, Tag and hello32 unchanged; `pisco page prepare` for hello32 under Node's WASI |
 | BP2 | `web/builder/` with YoWASP's clang | `tests/run.sh pagebuild`: hello32 built in Node's WASI and in headless Chrome, its app layer and config (compiler aside) `pisco build`'s, its 7 checks pass; a stopped build goes on from its kept pieces; Stockfish's and the PS5 demo's lifted C the native lifter's |
-| BP3 | the bundle made and published per release; the catalogue's `builder` and `page`; the spec | the two workflows on a branch write a tree `pnpm put --dry-run` takes; the smoke test fetches `builder.json` and a wasm blob, isolated, as `application/wasm` |
+| BP3 | the bundle made and published per release; the catalogue's `builder` and `in_tab`; the spec | the two workflows on a branch write a tree `pnpm put --dry-run` takes; the smoke test fetches `builder.json` and a wasm blob, isolated, as `application/wasm` |
 | BP4 | clang and lld from `pisco build`'s own LLVM | Narbacular Drop built in headless Chrome has `pisco build`'s manifest digest, and hello32 in `tests/run.sh pagebuild`; the times against a native build measured again |
 | BP5 | the player from OPFS | hello32 and Doom's first picture played from OPFS in headless Chrome |
 | BP6 | the store's S6: `/build?where=web` | Scenes for every state; a Story; `pnpm test`; in headless Chrome, from `/check` to playing; screenshots |
@@ -126,7 +127,7 @@ X0 did not count the scripts in Rust, `pisco` itself on WASI, or a compiler buil
   the extraction steps).
 - The uploader and `pisco serve` send wasm under `/files/` as `application/wasm`.
 - The catalogue: `builder` (`pisco`'s version and the bytes, once that version's `builder.json` is published) and
-  each app's `page`, derived. [spec/catalogue.md](spec/catalogue.md), its schema and `tests/catalogue.mjs`;
+  each app's `in_tab`, derived. [spec/catalogue.md](spec/catalogue.md), its schema and `tests/catalogue.mjs`;
   [spec/image.md](spec/image.md) and `cloud/README.md` for `/files/` and `builder.json`; the licences (wasi-libc,
   compiler-rt, LLVM) in `THIRD_PARTY.md` and `cloud/REUSE.toml`.
 - Tests run on `tools/serve.mjs` over a `web-export` tree. `pisco serve` does not serve the bundle: on a computer
@@ -167,7 +168,7 @@ X0 did not count the scripts in Rust, `pisco` itself on WASI, or a compiler buil
   tab stays open, the app is kept in this browser only, the file goes nowhere. Then "Build it here".
 - No file yet: the drop zone, with the file's name, size and where to get it. A browser without what it needs
   (OPFS writes, module workers, cross-origin isolation): one sentence and Get PISCO.
-- Where it starts, for apps with `page`: `/check`'s exact match, "Build it in this tab (experiment)"; an app's Free
+- Where it starts, for apps with `in_tab`: `/check`'s exact match, "Build it in this tab (experiment)"; an app's Free
   and Your copy panels, "Try building it in this tab (experiment)". Whether PISCO is on the computer comes from
   `ReadServedHere`, or from asking `127.0.0.1` once the browser has allowed it: asking on every dropped file would
   make Chrome ask the person each time.

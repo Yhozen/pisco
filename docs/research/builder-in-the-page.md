@@ -15,12 +15,12 @@ status: research (X0), done; its measurements are folded (docs/folded.md#builder
 # A build in the page: measured
 
 Can a person drop their own installer on a web page and get a running app, with nothing installed (rung 3 of
-[design/store.md](../design/store.md#rung-3-nothing-installed-your-own-file))? X0 ran each step of `pisco build` in
-a tab, on hello32 and on Narbacular Drop. **Yes, it runs:** Narbacular Drop was built in Chrome from DigiPen's
-installer in 515 s against 210 s natively, and its module plays the recipe's session with the 14 recorded
-checkpoints; hello32 builds in 8 s. Compiling was nearly all of the time, and one giant lifted function most of
-that (1.8 MB of C, about 150 s at -O1 natively), which the lifter now writes as parts (LP). The measurements, the giant function, and the other way (the lifter writing
-WebAssembly itself) are in [folded.md](../folded.md#builder-x0). What follows is what the plan
+[design/store.md](../design/store.md#rung-3-nothing-installed-your-own-file))? X0 ran each step of `pisco build` in a
+tab, on hello32 and on Narbacular Drop. **Yes, it runs:** Narbacular Drop was built in Chrome from DigiPen's installer
+in 515 s against 210 s natively, and its module plays the recipe's session with the 14 recorded checkpoints; hello32
+builds in 8 s. Compiling was nearly all of the time, and one giant lifted function most of that (1.8 MB of C, about 150
+s at -O1 natively), which the lifter now writes as parts (LP). The measurements, the giant function, and the other way
+(the lifter writing WebAssembly itself) are in [folded.md](../folded.md#builder-x0). What follows is what the plan
 ([building-in-the-page.md](../building-in-the-page.md)) still stands on.
 
 ## What is fetched, and what compresses

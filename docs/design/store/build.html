@@ -73,14 +73,14 @@
       <div id="result"></div>
     </div>
     <aside class="stack">
-      ${web ? `<div class="done-card" style="gap:var(--s-3)"><h2 class="t-heading">In the tab, or on your computer</h2><p class="t-small muted">What building here would change. Numbers in amber are estimates; the others X0 measured.</p>
+      ${web ? `<div class="done-card" style="gap:var(--s-3)"><h2 class="t-heading">In the tab, or on your computer</h2><p class="t-small muted">What building here would change. Numbers in amber are estimates or what is planned; the others are measured.</p>
         <div class="compare"><div><span></span><span>This tab</span><span>PISCO installed</span></div>
           <div><span>Install</span><span>nothing</span><span>one line, 4 MB</span></div>
-          <div><span>Compiler</span><span>about 30 MB once, kept by the browser</span><span>192 MB, once</span></div>
+          <div><span>Compiler</span><span class="est">about 30 MB once, kept by the browser</span><span>192 MB, once</span></div>
           <div><span>Building</span><span class="est">~${Math.round(total / 60)} min, tab open</span><span>${fmt(native)}; the window can close</span></div>
           <div><span>Your file</span><span>stays in the tab</span><span>stays on the computer</span></div>
           <div><span>The app</span><span>this browser only</span><span>any browser, any folder</span></div>
-          <div><span>If the tab closes</span><span>what was built is kept; it goes on from there</span><span>goes on</span></div></div></div>`
+          <div><span>If the tab closes</span><span class="est">what was built is kept; it goes on from there</span><span>goes on</span></div></div></div>`
         : `<div class="done-card" style="gap:var(--s-3)"><h2 class="t-heading">While it builds</h2><p class="t-small">The game’s code is translated and compiled once, on this computer, so it can run in a browser without an emulator. Next time it starts at once.</p>
           <p class="t-small muted">Nothing of ${esc(app.title)} is sent anywhere. Stopping is safe: what is done is kept, and building again starts from there.</p>
           <button class="button" type="button" id="cancel">Stop building</button></div>`}

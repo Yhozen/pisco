@@ -101,7 +101,7 @@ On the web (rung 1, nothing installed)                On this computer (rung 2, 
 
 The same build page in the tab (`/build?where=web`), with what changes beside it: nothing to install; the
 person drops every file the recipe names (a page cannot fetch from the makers' sites); a compiler for the tab,
-about 30 MB fetched once and kept by the browser; 1 to 2 GB of memory while it builds; building takes longer (the
+about 30 MB fetched once and kept by the browser; 1 to 2 GiB of memory while it builds; building takes longer (the
 compile 2.1 to 2.4 times the native one, measured by X0) and the tab stays open; the app is kept in this browser
 only, in "Built in this browser" on `/library`, and played by the same player. Not for phones. It is offered as an
 experiment, from `/check`'s answer and an app's page. The plan is [building-in-the-page.md](../building-in-the-page.md)
