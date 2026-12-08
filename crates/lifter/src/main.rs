@@ -2099,7 +2099,7 @@ fn mmx(i: &Instruction) -> Option<String> {
         M::Cvtpi2ps => format!("{{u64 s={};X[{x}].ps[0]=(float)(s32)s;X[{x}].ps[1]=(float)(s32)(s>>32);}}", src(1), x = reg(0)),
         M::Cvttps2pi | M::Cvtps2pi => {
             let s = if i.op_kind(1) == OpKind::Memory { format!("vfrom64(M64({}))", ea(i)) } else { format!("X[{}]", reg(1)) };
-            let (l, r) = if m == M::Cvtps2pi { ("__builtin_rintf(", ")") } else { ("", "") };
+            let (l, r) = if m == M::Cvtps2pi { ("sse_rintf(", ",c->mxcsr)") } else { ("", "") };
             format!("{{V v={s};c->mm[{d}]=(u64)(u32)cvt_f2i32({l}v.ps[0]{r})|((u64)(u32)cvt_f2i32({l}v.ps[1]{r})<<32);}}")
         }
         _ => return Some(String::from("\u{1}")),   // not lifted: the caller counts it
@@ -4419,14 +4419,14 @@ fn extra(i: &Instruction, elf: bool, machine: bool) -> Option<String> {
         }
         M::Blendvps | M::Blendvpd => format!("X[{d}]={}(X[{d}],{},X[0]);", format!("{m:?}").to_lowercase(), xsrc(i), d = xd()),
         M::Blendpd => format!("X[{d}]=blendpd(X[{d}],{},{});", xsrc(i), i.immediate(2), d = xd()),
-        M::Roundps | M::Roundpd => format!("X[{}]={}({},{});", xd(), format!("{m:?}").to_lowercase(), xsrc(i), i.immediate(2)),
+        M::Roundps | M::Roundpd => format!("X[{}]={}({},{},c->mxcsr);", xd(), format!("{m:?}").to_lowercase(), xsrc(i), i.immediate(2)),
         M::Roundss => {
             let src = if i.op_kind(1) == OpKind::Register { format!("X[{}].ps[0]", i.op_register(1).number()) } else { format!("MF32({})", ea(i)) };
-            format!("X[{}].ps[0]=sse_roundf({src},{});", xd(), i.immediate(2))
+            format!("X[{}].ps[0]=sse_roundf({src},{},c->mxcsr);", xd(), i.immediate(2))
         }
         M::Roundsd => {
             let src = if i.op_kind(1) == OpKind::Register { format!("X[{}].pd[0]", i.op_register(1).number()) } else { format!("MF64({})", ea(i)) };
-            format!("X[{}].pd[0]=sse_round({src},{});", xd(), i.immediate(2))
+            format!("X[{}].pd[0]=sse_round({src},{},c->mxcsr);", xd(), i.immediate(2))
         }
         M::Pmuldq => format!("X[{d}]=pmuldq(X[{d}],{});", xsrc(i), d = xd()),
         M::Phminposuw => format!("X[{}]=phminposuw({});", xd(), xsrc(i)),
@@ -4469,13 +4469,15 @@ fn extra(i: &Instruction, elf: bool, machine: bool) -> Option<String> {
             let src = if i.op_kind(1) == OpKind::Register {
                 format!("(double)X[{}].{}[0]", i.op_register(1).number(), if matches!(m, M::Cvttsd2si | M::Cvtsd2si) { "pd" } else { "ps" })
             } else if matches!(m, M::Cvttsd2si | M::Cvtsd2si) { format!("MF64({})", ea(i)) } else { format!("(double)MF32({})", ea(i)) };
-            let v = if matches!(m, M::Cvtsd2si | M::Cvtss2si) { format!("__builtin_rint({src})") } else { src };
+            let v = if matches!(m, M::Cvtsd2si | M::Cvtss2si) { format!("sse_rint({src},c->mxcsr)") } else { src };
             let b = i.op_register(0).size() * 8;
             wreg(i.op_register(0), &format!("cvt_f2i{b}({v})"))
         }
         M::Cvtdq2ps => format!("{{V s={};__asm__(\"\":\"+r\"(s.d));for(int k=0;k<4;k++)X[{d}].ps[k]=(float)s.sd[k];}}", xsrc(i), d = xd()),
-        M::Cvttpd2dq | M::Cvtpd2dq => format!("{{V s={};X[{d}].sd[0]=cvt_f2i32({r}s.pd[0]{e});X[{d}].sd[1]=cvt_f2i32({r}s.pd[1]{e});X[{d}].q[1]=0;}}", xsrc(i), d = xd(), r = if m == M::Cvtpd2dq { "__builtin_rint(" } else { "" }, e = if m == M::Cvtpd2dq { ")" } else { "" }),
-        M::Cvttps2dq | M::Cvtps2dq => format!("{{V s={};for(int k=0;k<4;k++)X[{d}].sd[k]=cvt_f2i32({}s.ps[k]{});}}", xsrc(i), if m == M::Cvtps2dq { "__builtin_rintf(" } else { "" }, if m == M::Cvtps2dq { ")" } else { "" }, d = xd()),
+        M::Cvttpd2dq => format!("{{V s={};X[{d}].sd[0]=cvt_f2i32(s.pd[0]);X[{d}].sd[1]=cvt_f2i32(s.pd[1]);X[{d}].q[1]=0;}}", xsrc(i), d = xd()),
+        M::Cvtpd2dq => format!("X[{}]=cvtpd2dq({},c->mxcsr);", xd(), xsrc(i)),
+        M::Cvttps2dq => format!("{{V s={};for(int k=0;k<4;k++)X[{d}].sd[k]=cvt_f2i32(s.ps[k]);}}", xsrc(i), d = xd()),
+        M::Cvtps2dq => format!("X[{}]=cvtps2dq({},c->mxcsr);", xd(), xsrc(i)),
         M::Cvtdq2pd => format!("{{V s={};X[{d}].pd[0]=(double)s.sd[0];X[{d}].pd[1]=(double)s.sd[1];}}", if i.op_kind(1) == OpKind::Memory { format!("vlow64(M64({}))", ea(i)) } else { format!("X[{}]", i.op_register(1).number()) }, d = xd()),
         M::Cvtps2pd => format!("{{V s={};X[{d}].pd[0]=(double)s.ps[0];X[{d}].pd[1]=(double)s.ps[1];}}", if i.op_kind(1) == OpKind::Memory { format!("vlow64(M64({}))", ea(i)) } else { format!("X[{}]", i.op_register(1).number()) }, d = xd()),
         M::Cvtpd2ps => format!("{{V s={};V r=vzero();r.ps[0]=(float)s.pd[0];r.ps[1]=(float)s.pd[1];X[{d}]=r;}}", xsrc(i), d = xd()),

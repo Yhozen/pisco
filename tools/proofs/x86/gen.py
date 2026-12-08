@@ -231,6 +231,74 @@ for ops, kind in ((('pand', 'andps', 'andpd'), 'X_AND'), (('pandn', 'andnps', 'a
 sse('sselogic', 'pxor_same', 'pxor xmm1, xmm1', 'x_logic128(s,X_XOR,1,1,1,16);')
 sse('sselogic', 'xorps_same', 'xorps xmm4, xmm4', 'x_logic128(s,X_XOR,4,4,4,16);')
 
+# floating point: (suffix, lane bits, bytes written)
+FP = (('ps', 32, 16), ('pd', 64, 16), ('ss', 32, 4), ('sd', 64, 8))
+for op in ('add', 'sub', 'mul', 'div', 'min', 'max', 'sqrt'):
+    for suf, bits, n in FP:
+        sse('ssefp', f'{op}{suf}', f'{op}{suf} xmm1, xmm2', f'x_fp2(s,X_F{op.upper()},{bits},{n},1,1,2);')
+for suf, bits, n in (('ps', 32, 16), ('sd', 64, 8)):
+    sse('ssefp', f'add{suf}_same', f'add{suf} xmm1, xmm1', f'x_fp2(s,X_FADD,{bits},{n},1,1,1);')
+for suf, bits, n in FP:
+    for p in range(8):
+        sse('ssecmp', f'cmp{suf}_{p}', f'cmp{suf} xmm1, xmm2, {p}', f'x_fcmp(s,{p},{bits},{n},1,1,2);')
+for op, bits in (('ucomiss', 32), ('comiss', 32), ('ucomisd', 64), ('comisd', 64)):
+    sse('ssecmp', op, f'{op} xmm1, xmm2', f'x_comis(s,{bits},1,2);')
+
+
+def lanes(out_bits, n_out, expr, zero_hi=False, fp=None):
+    """DEST (XMM1) lanes 0..n_out-1 of out_bits := expr (C, of k), all computed before any is written; zero_hi: the
+    rest of the low 128 bits := 0"""
+    s = f'{{uint64_t t[4];for(int k=0;k<{n_out};k++)t[k]={expr};'
+    if zero_hi:
+        s += f'memset(s->x[1]+{n_out * out_bits // 8},0,{16 - n_out * out_bits // 8});'
+    s += f'for(int k=0;k<{n_out};k++)x_lane_set(s,1,{out_bits},k,t[k]);'
+    if fp:
+        s += f's->xfp[1]={fp};'
+    return s + '}'
+
+
+CVT = [
+    ('cvtsi2ss_r32', 'cvtsi2ss xmm1, ebx', lanes(32, 1, f'x_i2f(s,32,{g("rbx", 32)},32)', fp=32)),
+    ('cvtsi2ss_r64', 'cvtsi2ss xmm1, rbx', lanes(32, 1, f'x_i2f(s,32,{g("rbx", 64)},64)', fp=32)),
+    ('cvtsi2sd_r32', 'cvtsi2sd xmm1, ebx', lanes(64, 1, f'x_i2f(s,64,{g("rbx", 32)},32)', fp=64)),
+    ('cvtsi2sd_r64', 'cvtsi2sd xmm1, rbx', lanes(64, 1, f'x_i2f(s,64,{g("rbx", 64)},64)', fp=64)),
+    ('cvtss2sd', 'cvtss2sd xmm1, xmm2', lanes(64, 1, 'x_f2f(s,32,64,x_lane(s,2,32,k))', fp=64)),
+    ('cvtsd2ss', 'cvtsd2ss xmm1, xmm2', lanes(32, 1, 'x_f2f(s,64,32,x_lane(s,2,64,k))', fp=32)),
+    ('cvtps2pd', 'cvtps2pd xmm1, xmm2', lanes(64, 2, 'x_f2f(s,32,64,x_lane(s,2,32,k))', fp=64)),
+    ('cvtpd2ps', 'cvtpd2ps xmm1, xmm2', lanes(32, 2, 'x_f2f(s,64,32,x_lane(s,2,64,k))', zero_hi=True, fp=32)),
+    ('cvtdq2ps', 'cvtdq2ps xmm1, xmm2', lanes(32, 4, 'x_i2f(s,32,x_lane(s,2,32,k),32)', fp=32)),
+    ('cvtdq2pd', 'cvtdq2pd xmm1, xmm2', lanes(64, 2, 'x_i2f(s,64,x_lane(s,2,32,k),32)', fp=64)),
+    ('cvtps2dq', 'cvtps2dq xmm1, xmm2', lanes(32, 4, 'x_f2i(s,32,x_lane(s,2,32,k),32,0)')),
+    ('cvttps2dq', 'cvttps2dq xmm1, xmm2', lanes(32, 4, 'x_f2i(s,32,x_lane(s,2,32,k),32,1)')),
+    ('cvtpd2dq', 'cvtpd2dq xmm1, xmm2', lanes(32, 2, 'x_f2i(s,64,x_lane(s,2,64,k),32,0)', zero_hi=True)),
+    ('cvttpd2dq', 'cvttpd2dq xmm1, xmm2', lanes(32, 2, 'x_f2i(s,64,x_lane(s,2,64,k),32,1)', zero_hi=True)),
+]
+for t, bits in (('ss', 32), ('sd', 64)):
+    for tr in ('', 't'):
+        for n in (32, 64):
+            CVT.append((f'cvt{tr}{t}2si_r{n}', f'cvt{tr}{t}2si {reg("rbx", n)}, xmm2', put('rbx', n, f'x_f2i(s,{bits},x_lane(s,2,{bits},0),{n},{int(bool(tr))})')))
+for name, text, spec in CVT:
+    sse('ssecvt', name, text, spec)
+for op, rs, n in (('rcpps', 0, 4), ('rcpss', 0, 1), ('rsqrtps', 1, 4), ('rsqrtss', 1, 1)):
+    sse('ssecvt', op, f'{op} xmm1, xmm2', f'x_rcp(s,{rs},{n},1,2);')
+for suf, bits, n in FP:
+    for imm in (0, 1, 2, 3, 4, 9):
+        sse('ssecvt', f'round{suf}_{imm}', f'round{suf} xmm1, xmm2, {imm}', lanes(bits, n * 8 // bits, f'x_round(s,{bits},x_lane(s,2,{bits},k),{imm})', fp=bits))
+
+# MXCSR other than at reset: rounding down, up, toward zero (RC), flush to zero (FTZ), denormals are zeros (DAZ)
+MX = {'rd': 0x3f80, 'ru': 0x5f80, 'rz': 0x7f80, 'ftz': 0x9f80, 'daz': 0x1fc0}
+by_name = {f[1]: f for f in FORMS}
+for names, modes in (
+    (('addps', 'mulss', 'divsd', 'sqrtps', 'cvtsi2ss_r32', 'cvtsi2sd_r64', 'cvtss2si_r32', 'cvtsd2si_r64', 'cvtps2dq', 'cvtpd2dq',
+      'cvtsd2ss', 'cvtdq2ps', 'roundps_4', 'roundsd_4', 'cvttss2si_r32'), ('rd', 'ru', 'rz')),
+    (('addps', 'mulps', 'divss', 'subsd', 'cvtsd2ss', 'cvtpd2ps'), ('ftz',)),
+    (('addps', 'minps', 'maxss', 'ucomiss', 'cmpps_1', 'cvtss2sd', 'sqrtss', 'cvtss2si_r32', 'roundps_0'), ('daz',)),
+):
+    for name in names:
+        f = by_name[name]
+        for m in modes:
+            sse(f[0] + 'mx', f'{name}_{m}', f[2], f[3], mxcsr=MX[m])
+
 GROUPS = []
 for f in FORMS:
     if f[0] not in GROUPS:

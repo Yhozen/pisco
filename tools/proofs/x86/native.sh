@@ -71,14 +71,15 @@ test_() {
   local o=$1 rc bad n=${PROOFS_VECTORS:-2000} w=${WASI_SDK:-$HOME/tools/wasi-sdk-34.0-x86_64-linux} s
   lift "$o" || return 1
   objcopy -L _start "$o/forms.o" "$o/forms-native.o" && clang -O1 -w -I "$o/stub" -I "$R/rt" -I "$H" -DLIFTED="\"$o/forms.c\"" -DGLUE="\"$o/glue.h\"" \
-    -o "$o/native" "$H/native.c" "$H/call.s" "$o/forms-native.o" || return 1
+    -o "$o/native" "$H/native.c" "$H/call.s" "$o/forms-native.o" -lm || return 1
   "$o/native" random "$n" > "$o/native.log"; rc=$?
   echo "x86: on this CPU, $(tail -1 "$o/native.log" | sed 's/^native: //')"
   [ $rc = 0 ] || { grep ^SPEC "$o/native.log" | head -5; return 1; }
   # the lifted C may differ from the CPU only in a form known.txt lists
   bad=$(unlisted "$o/native.log" "")
   [ -z "$bad" ] || { echo "x86: the lifted C differs from the CPU where known.txt does not say so: $(echo $bad)"; grep -A4 ^LIFTED "$o/native.log" | head -20; return 1; }
-  bad=$(gone "$o/native.log" "")
+  # (with fewer states than the default, a rare difference may not be met: the list is not asked then)
+  [ "$n" -lt 2000 ] || bad=$(gone "$o/native.log" "")
   [ -z "$bad" ] || { echo "x86: known.txt lists forms the lifted C agrees with the CPU in: $(echo $bad)"; return 1; }
   # the same lifted C built as an app's is (wasi-sdk, wasm32, rt/cpu.h on the real wasm_simd128.h), run in Node from
   # the same states (the same seed), against the same CPU
@@ -91,7 +92,7 @@ test_() {
     echo "x86: as wasm, $(tail -1 "$o/wasm.log" | sed 's/^native: //')"
     bad=$(unlisted "$o/wasm.log" wasm)
     [ -z "$bad" ] || { echo "x86: the lifted C as wasm differs from the CPU where known.txt does not say so: $(echo $bad)"; grep -A4 ^LIFTED "$o/wasm.log" | head -20; return 1; }
-    bad=$(gone "$o/wasm.log" wasm)
+    [ "$n" -lt 2000 ] || bad=$(gone "$o/wasm.log" wasm)
     [ -z "$bad" ] || { echo "x86: known.txt lists forms the lifted C as wasm agrees with the CPU in: $(echo $bad)"; return 1; }
   else
     echo "x86: the lifted C not run as wasm: no wasi-sdk in $w (tools/setup-toolchain.sh wasi) or no node"

@@ -18,15 +18,17 @@
 #            multiply-adds and register copies: each line must be what the same source prints built for this
 #            machine (fixtures/loops/expected.txt), the lifted C must hold a loop that keeps its flags, and the
 #            lifter must say a loop with a call inside counts its rounds
-#   insn     tools/proofs/x86/native.sh: 1,536 instruction forms (tools/proofs/x86/gen.py: 1,506 integer ones, 30
-#            SSE moves and bitwise ones) assembled, lifted, and run on this machine's CPU from 2,000 states each
+#   insn     tools/proofs/x86/native.sh: 1,712 instruction forms (tools/proofs/x86/gen.py: 1,506 integer ones, 206
+#            SSE and SSE2 ones: moves, bitwise, float arithmetic, compares, conversions, also under other MXCSR
+#            modes) assembled, lifted, and run on this machine's CPU from 2,000 states each
 #            (registers, YMM0-15, MXCSR), against the lifted C with the real rt/cpu.h and against x86spec.h and
 #            x86sse.h, written from Intel's manual: both must leave what the CPU leaves (bits the manual leaves
 #            undefined and MXCSR's exception flags aside) and stop where it faults. Then, when wasi-sdk and node are
 #            there, the same lifted C built as an app's is (wasm32, -O2) and run in Node from the same states,
 #            against the same CPU (else one line says it is not run). Both must agree but for the forms in
-#            tools/proofs/x86/known.txt (none). 35 s. No prover (`tests/run.sh proofs` proves the integer forms).
-#            Skipped without x86-64 with AVX2, GNU as, ld and objcopy, clang, or the built lifter
+#            tools/proofs/x86/known.txt (45 vector forms, each with its reason). 40 s. No prover (`tests/run.sh
+#            proofs` proves the integer forms). Skipped without x86-64 with AVX2, GNU as, ld and objcopy, clang, or
+#            the built lifter
 #   insn32   tools/proofs/x86/native32.sh: 1,419 forms of 32-bit code (tools/proofs/x86/gen32.py: rcl and rcr,
 #            the #DE cases of div and idiv, the stack, loop and jecxz among them) assembled once, lifted as a Windows
 #            program (PE32) and as a DOS program (LE), and run on this machine's CPU in 32-bit mode from 2,000
