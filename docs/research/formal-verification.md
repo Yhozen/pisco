@@ -752,6 +752,9 @@ In the AVX, AVX2 and FMA forms (`crates/lifter/src/avx.rs`, `rt/avx.h`):
     float forms exact but for rare double rounding; the default build is the one tested. The specification fuses
     through this machine's `fma` and leaves which NaN comes out of three sources undefined.
 
+`vhaddps` and `vhaddpd` are as finding 7: on CI's clang their native build returns the second NaN, here neither
+build does (listed with `either`).
+
 The VEX.128 forms clear bits 128 and up everywhere, the legacy forms leave them, and `vzeroupper` and `vzeroall` do
 what the manual says. The AVX conversions already read MXCSR.RC and agree under every mode. Faults planted in
 `v_permilps` (index & 1) and in the specification's FMA (c never negated) fail 2 and 32 forms. `native.c` now hides
