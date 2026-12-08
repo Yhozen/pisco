@@ -16,6 +16,133 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Ctrl characters and the keypad, as Windows gives them <span class="d">2026-12-08</span><span class="tag">PR #209</span></h3>
+<p>A review of <code>WM_CHAR</code> found keys that made the wrong character or none. Ctrl+Enter now makes 10 and Ctrl+Backspace
+0x7F, as Windows' US keyboard table has them (13 and 8 before); Ctrl+[, Ctrl+\ and Ctrl+] make 27, 28 and 29;
+Ctrl+Shift+6 and Ctrl+Shift+- make 30 and 31. The keypad's digits and <code>*</code> <code>+</code> <code>-</code> <code>.</code> <code>/</code> make their characters and
+have their virtual keys (<code>VK_NUMPAD0</code>.., <code>VK_ADD</code>..). The 32-bit <code>TranslateMessage</code> returns nonzero for any key
+message, as the documentation says. <code>fixtures/rawinput</code> plays five more keys and checks each.</p>
+
+<h3>Testing Chambers exits cleanly <span class="d">2026-12-08</span><span class="tag">PR #209</span></h3>
+<p>After Escape, Testing Chambers asserted as it exited (<code>Allocator 'GALDevice' leaked 4 allocation(s)</code>): the shader
+permutation whose geometry shader we refused was left half made. A geometry shader is now made, and a draw with one
+bound is skipped (WebGPU has no geometry stage). The exit then waited for ever: while the engine unloaded its
+plugins, a subsystem of <code>ezUtilities.dll</code> started again and waited for a resource that would never load. On Windows
+that DLL is freed with the last plugin that imports it; our loader never freed the DLLs a plugin imports. Each
+importer now holds a reference, as Windows counts them, and <code>fixtures/dll</code> checks it. The session ends with status 0.</p>
+
+<h3>A recipe's options for LLVM <span class="d">2026-12-07</span><span class="tag">PR #209</span></h3>
+<p>With <code>main</code>'s lifter ezEngine's build took 8 times longer. Nine tenths of clang's time was one pass, GVN, looking for
+the store each load depends on. A recipe's <code>[hints.pisco] opt</code> now takes LLVM's own options after clang's level
+(<code>-mllvm -&lt;name&gt;=&lt;value&gt;</code>, nothing else), and the three ezEngine recipes turn that search off: one of their files
+compiles in 37 s for 386 s. It is not the default: Stockfish so built is ready in 459 s for 1,320 s and runs its
+<code>bench</code> 5.3 % slower.</p>
+
+<h3>A sleep from a thread above 4 GiB <span class="d">2026-12-07</span><span class="tag">PR #209</span></h3>
+<img src="https://github.com/Yhozen/pisco/releases/download/ez-testing-chambers-walked-2026-12-08/testing-chambers-walked.jpg" alt="" loading="lazy" style="max-width:100%">
+<p>In a wasm64 build with the high heap, every thread but the first has its stack above 4 GiB. Our port of the C library
+had left <code>poll_oneoff</code>'s pointers cut to 32 bits (its declaration is on two lines, and the port read one), so a
+sleep from such a thread read a time of 0 from below 4 GiB and did not wait: the mixer's thread and any thread of the
+app in <code>Sleep</code> span, and the host wrote a word of zeros at the wrong address each time. Found in a Chrome trace of
+ezEngine's Testing Chambers, which now draws 36 frames a second on an M1 up to its first checkpoint (34 before)
+with three cores less busy. The port is fixed and checks itself; the library's folder is now
+<code>~/tools/wasm64-sysroot-34.1</code> (<code>tools/setup-toolchain.sh wasm64</code> builds it, about a minute), and
+<code>tests/run.sh memory64</code> has a thread that sleeps and looks at the time. That step's first check also links again
+(<code>rt_again</code>, which the lifter calls since the loops' change).</p>
+<p>The picture: the session's <code>walked</code> checkpoint on the M1, with the fixed library.</p>
+
+<h3>A test for a recording made by several threads <span class="d">2026-12-07</span><span class="tag">PR #209</span></h3>
+<p><code>SW_AUDIO_WAV</code> in Node lost the sound when the mixer ran on more than one thread: each thread kept its own place in
+the file. That was fixed without a test. <code>fixtures/wasapi --threads</code> now plays each of its two tones on a thread of
+its own, with the main thread waiting, and <code>tests/run.sh wasapi</code> records it twice on the virtual clock: three threads
+mix, and the recording must be 2.0 s, each second at -15 dB, the same samples as the run without threads. With the
+old <code>audio_dump</code> the file said it held 0.02 s and the check failed; with the fix it passes.</p>
+
+<h3>WM_CHAR on 64-bit Windows <span class="d">2026-12-07</span><span class="tag">PR #209</span></h3>
+<p>On the 64-bit Windows runtime <code>TranslateMessage</code> now posts <code>WM_CHAR</code> for a key that makes a character, and
+<code>WM_SYSCHAR</code> with Alt, as the 32-bit runtime did. ezEngine's console reads its text from <code>WM_CHAR</code>. Before, the
+64-bit <code>TranslateMessage</code> returned 0 and posted nothing. The two runtimes share one table now (a US keyboard), and
+the 64-bit one reads Shift and Ctrl as of the key's event. <code>fixtures/rawinput</code> plays Shift+A, 1, Space, Enter,
+Backspace, Esc, F1, Ctrl+C and Alt+X besides its first keys: 10 characters, none for the arrows, F1, Shift, Ctrl
+and Alt alone, and none once the keyboard is registered with <code>RIDEV_NOLEGACY</code>. Each line was checked by hand
+against the Win32 documentation; the run is the same twice.</p>
+
+<h3>Testing Chambers' sound, against Wine's <span class="d">2026-12-07</span><span class="tag">PR #209</span></h3>
+<video src="https://github.com/Yhozen/pisco/releases/download/ez-testing-chambers-video-2026-12-08/testing-chambers-in-the-browser.mp4" poster="https://github.com/Yhozen/pisco/releases/download/ez-testing-chambers-video-2026-12-08/poster.png" controls playsinline preload="metadata"></video>
+<p>ezEngine's Testing Chambers plays its sound through FMOD, on our WASAPI and mixer. Recorded from a run of its
+session on the virtual clock and measured second by second beside Wine's recordings: the room's ambience at -24.3 dB
+for Wine's -25.9 and -25.0, the same peak (-10.9 dB), the same on both channels. The shot at the end of the session
+is in ours (left -17.7 dB, right -22.4 dB); Wine on a software renderer was drawing one frame in minutes when the
+click came. The first recording was silence: in Node each thread kept its own place in the file, and ezEngine's
+threads wrote over each other. <code>tools/wav-levels.mjs</code> is the meter. On 64-bit Windows <code>PropVariantClear</code> now frees a
+string or a blob: the one that was linked only cleared the struct, so a device's name stayed allocated.</p>
+<p>The video: the session's first 65 seconds with their sound, in Chrome on an M1's GPU (the build of 2026-12-08).</p>
+
+<h3>Asteroids' ships and rocks are back <span class="d">2026-12-07</span><span class="tag">PR #209</span></h3>
+<img src="https://github.com/Yhozen/pisco/releases/download/ez-asteroids-shooting-2026-12-08/asteroids-shooting.jpg" alt="" loading="lazy" style="max-width:100%">
+<p>A change made for speed had taken them away: a Direct3D 11 buffer the app cannot read was no longer read back from
+the GPU, but the next upload from the app's memory wrote the old bytes over what the GPU had put there. ezEngine
+fills such buffers by a copy on the GPU, so Asteroids drew its background only and Testing Chambers' room was dark,
+with no error. The back end now holds the bytes the GPU wrote of such a buffer and leaves them out of uploads until
+the app writes them again. Asteroids' first screenshot has Wine's 26 rocks, each within a pixel of Wine's place,
+and its four ships; two runs on the virtual clock are still the same, every pixel. Testing Chambers keeps its speed
+(no read back in a run, 34 frames a second up to its first checkpoint on an Apple M1).</p>
+<p>The picture: Asteroids' <code>shooting</code> checkpoint on the M1, every ship and rock drawn.</p>
+
+<h3>Two runs of Asteroids, the same <span class="d">2026-12-07</span><span class="tag">PR #209</span></h3>
+<video src="https://github.com/Yhozen/pisco/releases/download/ez-asteroids-video-2026-12-08/asteroids-in-the-browser.mp4" poster="https://github.com/Yhozen/pisco/releases/download/ez-asteroids-video-2026-12-08/poster.png" controls playsinline preload="metadata"></video>
+<p>ezEngine's Asteroids, played from its session on the virtual clock in Chrome, twice: the first screenshot at frame
+901 and the second at frame 1135 on both runs, and no pixel of difference between the runs' pictures. Before, the
+first shot fell on frame 661 on one run and 660 on the next, and 76 % of the pixels differed by a level or two.
+Four things moved the app's clock by other amounts on each run, found by counting them in a trial build. A thread
+that sleeps in a loop still moved it before the first frame. The engine's profiler reads the clock about 450 times a
+frame, and 64 reads in a row moved it. A worker that read the clock was taken for an idle thread, so the clock
+jumped while the main thread waited for it. And a thread that found a critical section taken was counted as blocked
+after its owner had left. Testing Chambers needed two more (its main thread spins on <code>Sleep(0)</code> for FMOD's threads,
+and asks a Direct3D 11 query 6.4 million times while the page compiles shaders). It now reaches its two
+checkpoints at the same frames on two runs, 3597 and 3846, with under 1 % of its pictures' pixels more than 2 levels
+apart. <code>tests/run.sh clockthreads</code> has the new cases.</p>
+<p>The video: Asteroids' session in Chrome on an M1's GPU, on the host's clock (the build of 2026-12-08).</p>
+
+<h3>Testing Chambers at 30 frames a second <span class="d">2026-12-07</span><span class="tag">PR #209</span></h3>
+<p>ezEngine's Testing Chambers went from 17 to 30 frames a second in Chrome on an Apple M1, after three fixes found
+with Chrome traces. <code>Present</code> no longer waits a whole period after a frame that came late. A Direct3D 11 buffer the
+app cannot read is no longer read back from the GPU after each batch of draws. And a call from one lifted DLL into
+another now names its function, where it searched every lifted function by address (ezEngine is 41 DLLs: 123,244
+such calls). <code>tools/run-chrome.mjs</code> records a trace with <code>TRACE=&lt;file&gt;</code>, and <code>tools/trace-top.mjs</code> sums it by
+thread and function.</p>
+
+<h3>Testing Chambers draws in Chrome <span class="d">2026-12-07</span><span class="tag">PR #209</span></h3>
+<p>ezEngine's Testing Chambers runs its main loop in Node with nothing it imports left unanswered, and draws its first
+room in Chrome on a Mac's GPU (an Apple M1, Metal): the sky, the shadows, the weapon and the text, at 17 frames a
+second; its session's player walks down the corridor. Asteroids has 60 frames a second there. Two fixes to the GPU
+back end got it there: a buffer the GPU wrote is read back once a segment, not once for each draw it was bound in,
+and a compute shader's storage texture takes the format of the view bound to it (one channel of 8 bits, with
+WebGPU's <code>texture-formats-tier1</code>). <code>tools/run-chrome.mjs</code> takes <code>GPU=host</code> for the machine's own GPU, and the
+wasm64 sysroot builds on macOS.</p>
+
+<h3>The virtual clock with threads <span class="d">2026-12-07</span><span class="tag">PR #209</span></h3>
+<p>On the virtual clock (<code>SW_CLOCK</code>), a sleep used to move the app's time at once, whichever thread slept. ezEngine's
+Asteroids has a thread (Tracy's) that calls <code>Sleep(10)</code> in a loop: during its session the sleeps moved the clock
+34,270 s, and the session played in 6 frames where Wine shows about 60 a second. Now the thread that presents frames
+is the frame thread. After the first frame only its sleeps move the clock; another thread's sleep waits until the
+clock gets there, and waits with a time-out end on the clock's time. When every thread waits, the clock moves to the
+earliest time one of them wakes at, so a frame thread that waits for a sleeping thread goes on.
+<code>fixtures/clockthreads</code> has a sleeping thread, a thread that sleeps and signals, and a spinning one: the times it
+prints are its frames times 16.667 ms plus what its main thread waited, the same on every run
+(<code>tests/run.sh clockthreads</code>). Before, its first wait printed 46,386,613 ms on one run and 47,564,193 ms on the next.
+Apps with a thread that sleeps after their first frame now get other frame numbers on the virtual clock.</p>
+
+<h3>A loop across the chunks of a function <span class="d">2026-12-07</span><span class="tag">PR #209</span></h3>
+<p>Testing Chambers overflowed the stack in headless Chrome on an M1 while it loaded its scene: a loop in ezCore's
+<code>ComputeFaceNormals</code> crossed the chunks of a function MSVC split, each chunk was lifted as a function of its own,
+and every turn of the loop nested three calls.</p>
+<ul>
+<li>a function and the chunks whose unwind information is chained to it are lifted as one function: a jump between them is a <code>goto</code>, and a chunk's start is an entry only if something else names it</li>
+<li>Testing Chambers' 41 modules lifted alone: 325,660 functions become 255,886, the C from 594 MB to 375 MB; the same 1,430 switches and 869 <code>jmp reg</code>, 0 wrong cases; LF4's flag stores 2,185 become 6</li>
+<li><code>fixtures/switch</code>: a loop across three chunks, a million turns, overflows Node's stack with the old lifter and passes now; all 15 checks pass in Node</li>
+</ul>
+
 <h3>MOHAA's demo reaches its menu again <span class="d">2026-12-07</span><span class="tag">PR #214</span></h3>
 <p>Medal of Honor: Allied Assault's demo stopped in its menu: "indirect call or jump to 0x4e794e, which is no lifted
 function". A switch there has x87 code between its compare and its branch (<code>cmp eax,5; fild; ...; ja; jmp
@@ -28,6 +155,14 @@ that runs without the game's files has such a switch. One has now (a unit test o
 <li><b><code>tests/run.sh memory64</code></b> linked lifted code with stand-ins for the runtime's functions, and had none for the one a counting loop calls since this morning (<code>rt_again</code>): it did not link. It has.</li>
 <li><b>Still open</b>: on the virtual clock the level's first sound drops out in about one run in three (the frames counted differ from run to run too), which fails the comparison with Wine's recording when it happens. With the clock's rule for threads of pull request #209 six runs of six were the same, and within 0.2 dB of Wine's.</li>
 </ul>
+
+<h3>Direct3D 11's indirect draws <span class="d">2026-12-07</span><span class="tag">PR #209</span></h3>
+<p>Direct3D 11's <code>DrawInstancedIndirect</code> and <code>DrawIndexedInstancedIndirect</code> draw, with their arguments read on the
+GPU, where a compute shader may have written them; <code>DispatchIndirect</code> no longer waits for the GPU. ezEngine's
+Testing Chambers stopped at its first frame of the scene for want of them. Every Direct3D 11 method ezEngine's
+renderer calls now has an answer, and 21 more of the methods no app had reached do too. The geometry shaders stay
+refused: in ezEngine they draw only the loading material and debug meshes. Node no longer counts block-compressed
+and 8- and 16-bit texture uploads as inconsistent.</p>
 
 <h3>HEVC in software in the page <span class="d">2026-12-07</span><span class="tag">PR #213</span></h3>
 <p>Where WebCodecs has no HEVC decoder (Chrome on Linux, Firefox), the page decodes an Android app's HEVC video in
@@ -44,6 +179,12 @@ WebCodecs decodes HEVC (Chrome on macOS and Windows; not checked yet).</p>
 <li><code>PRESS=&lt;s&gt;:&lt;key&gt;</code> in tools/run-chrome.mjs: a key at a time by its name (Escape is an Android app's Back).</li>
 </ul>
 
+<h3>A session's step after a long frame <span class="d">2026-12-07</span><span class="tag">PR #209</span></h3>
+<p>A session step that was due more than a second of the app's time before the frame that reaches it now begins at
+that frame. ezEngine's Asteroids loads its world between its first and second frames while its clock moves on,
+and the whole of its session used to play inside that gap: each key went down and up before the game looked.
+Now its keys reach the game, and Escape ends it. Sessions whose frames come regularly play as before.</p>
+
 <h3>Android, the app in the page (work in progress) <span class="d">2026-12-07</span><span class="tag">PR #207</span></h3>
 <p>The Android runtime's image runs in headless Chrome from the exported tree: the app's first frame 14.1 s after it
 starts, signed in through a relay on the computer serving the page, and a live stream's AAC sound decoded by WebCodecs
@@ -53,6 +194,15 @@ No picture there: the stream is HEVC, which headless Chrome on Linux does not de
 <li><b>Only the code that runs</b>: a training run notes each function as it first runs, by its offset in its image, and <code>tools/android/page-lift.mjs</code> lifts each image again with only those: 344 MB instead of 1,016 MB, enough in Node (<code>PISCO_LIFTED</code>, <code>PISCO_LIFTED_LEARN</code> finds every gap in one run).</li>
 <li><b>What a run cannot foresee</b>: the page's runs took paths no training run took. The page's modules also hold the catch blocks of every method that ran, small oat files whole, and libraries of up to 2 MB of code whole, with every function their unwind table lists: 1,062 MB.</li>
 <li>The disk read as the guest uses it, the video codecs the host decodes (<code>SW_VIDEO_CODECS</code>, set by the page from WebCodecs), and <code>SW_TRACE</code> saying which images the machine asks the page for.</li>
+</ul>
+
+<h3>Flags into a chunk of a function <span class="d">2026-12-07</span><span class="tag">PR #209</span></h3>
+<p>Testing Chambers asserted in ezFoundation's <code>ezStringBuilder::ReplaceSubString</code>: a chunk of the function, lifted
+as a function of its own, read the flags of the function's compare, and a lifted function's flags started at zero.</p>
+<ul>
+<li>the lifter finds the entries whose code may read a flag before it writes it; they start from the flags in the Cpu (<code>c-&gt;jf</code>), and a jump there from another function stores them first. A call passes none</li>
+<li>Testing Chambers' 41 modules lifted alone: 1,125 of 325,660 functions start from the Cpu's flags, 2,185 jumps store them (916 in ezTerrainPlugin, <code>comiss; jmp chunk</code> ... <code>seta</code>); no other line of C changed</li>
+<li><code>fixtures/switch</code>: three such chunks, entered by a <code>jne</code>, a <code>jmp</code> through a second chunk, a <code>jmp</code> after a <code>comiss</code>. They fail with the old lifter and pass in Node</li>
 </ul>
 
 <h3>A machine's disk by ranges and its network in the page <span class="d">2026-12-07</span><span class="tag">PR #206</span></h3>
@@ -66,6 +216,15 @@ network through the computer that serves the page (<a href="https://github.com/Y
 <li><code>tools/run-chrome.mjs</code> <code>TAPS=&lt;s&gt;:&lt;x&gt;,&lt;y&gt;;...</code>: clicks at those times at those points of the app's screen.</li>
 </ul>
 
+<h3>FMOD's memset switch <span class="d">2026-12-07</span><span class="tag">PR #209</span></h3>
+<p>Testing Chambers stopped in <code>fmodstudio.dll</code>'s <code>memset</code>, on a case of a switch the lifter had not recognised.</p>
+<ul>
+<li>the lifter recovers a switch whose sum lands in the base register: <code>mov eax,[r9+r8*4+rva]; add r9,rax; jmp r9</code> (the static C runtime's <code>memset</code>, in <code>fmod.dll</code> and <code>fmodstudio.dll</code>)</li>
+<li>every <code>jmp reg</code> left in Testing Chambers' 41 modules sorted by what the jump's register holds: 912 left, of 914; none is a switch. 715 read a pointer from a global (698 are Jolt's allocator hooks), 88 one from memory through a register, 15 copy an argument, 51 are thunks or chunks entered with the register set</li>
+<li><code>tools/check-tables.py</code>: 0 wrong and 0 missing cases in each of the 41 modules; only FMOD's two DLLs lift to other C</li>
+<li><code>fixtures/switch</code>: the form as <code>sw10</code>, its table in <code>.rdata</code></li>
+</ul>
+
 <h3>Android, video and sound on the machine (work in progress) <span class="d">2026-12-07</span><span class="tag">PR #205</span></h3>
 <p>On the lifted machine, in Node, the app plays a live 1080p HEVC stream: about 31 new frames a second on the screen,
 its AAC sound in step, the player's clock at real time with no frame dropped, 10 minutes without a restart
@@ -74,6 +233,23 @@ its AAC sound in step, the player's clock at real time with no frame dropped, 10
 <li><b>Decoded by the host</b>: MediaCodec, MediaCodecList and AudioTrack are the launcher's own natives (<code>pisco.android.Media</code>); the access units go to the host, ffmpeg in Node (<code>web/video-node.mjs</code>) or WebCodecs in the page (<code>web/browser/media.js</code>), and the frames and the PCM come back through rings. What a track plays goes to the host's sound output.</li>
 <li><b>ART's compiled code</b>: the image's boot image and a profile-guided odex of the app (<code>tools/android/app-odex.sh</code>), libart without nterp (<code>tools/android/nterp-off.sh</code>), every oat method's start and catch block told to the lifter (<code>tools/android/oat-starts.sh</code>), oat files lifted a part at a time, 32-bit addressing in 64-bit code, and <code>CONFIG_CROSS_MEMORY_ATTACH</code> so a null check's fault becomes a NullPointerException. In the interpreter the player rendered 2 frames and dropped 150 in each 10 s.</li>
 <li><b><code>android/in-root.sh</code></b>: the image's root is entered only through it. A bare chroot into a root without <code>/proc</code> started a chain of crash handlers that took all of an 8 GB machine's memory, three times in one day.</li>
+</ul>
+
+<h3>Asteroids' ships, measured <span class="d">2026-12-07</span><span class="tag">PR #209</span></h3>
+<p>Asteroids' ships looked paler in Wine's picture than in ours, and ours glowed. Measured pass by pass, nothing was
+wrong on our side. The scene under the ships is Wine's to within 3 levels: the red ship's (8.48, 1.10, 1.08),
+tonemapped, is (249, 165, 163), and Wine shows (250, 164, 166). The glow is the engine's bloom, which adds
+(5.1, 0.67, 0.61) there. Wine's picture has no bloom. The editor's own thumbnail of the ship's material, made on
+Windows, has a glow of the same hue as ours.</p>
+<ul>
+<li><b><code>&amp;passprobe=&lt;s&gt;@&lt;u&gt;,&lt;v&gt;;...</code></b>: the page logs one frame's full-screen draws: their targets, textures and constant buffers at the given points (<code>web/gpu/probe.js</code>).</li>
+</ul>
+
+<h3>Testing Chambers starts <span class="d">2026-12-07</span><span class="tag">PR #209</span></h3>
+<p>ezEngine's Testing Chambers (<code>ezPlayer.exe</code> with twelve plugins) now starts in Node and reads its FMOD configuration.</p>
+<ul>
+<li>The runtime had room for 8,192 imports. Testing Chambers has 12,923, and the ones past the end were written over the runtime's locks, so its first thread waited for ever. There is room for 32,768 now, and an image with more stops with a message.</li>
+<li><code>fxsave</code> and <code>fxrstor</code> are lifted in programs too, not only in machines' images: FMOD reads the SSE state's mask with <code>fxsave</code>.</li>
 </ul>
 
 <h3>Android, signed in on the machine (work in progress) <span class="d">2026-12-07</span><span class="tag">PR #204</span></h3>
@@ -85,6 +261,27 @@ its AAC sound in step, the player's clock at real time with no frame dropped, 10
 <li><b>Room on the disk</b>: <code>tools/android/mkdisk.sh</code> leaves 512 MiB free (<code>DISK_FREE</code>); a disk sized to its files failed with <code>SQLITE_FULL</code>.</li>
 <li><b>CA certificates</b> on the disk: the oracle's trace never opened them, and a TLS check failed without them.</li>
 </ul>
+
+<h3>Raw input for 64-bit apps <span class="d">2026-12-07</span><span class="tag">PR #209</span></h3>
+<p>A 64-bit Windows app now gets the keyboard and the mouse as Windows gives them. ezEngine reads its keys only
+through raw input: it registers the keyboard and the mouse and reads each <code>WM_INPUT</code> with <code>GetRawInputData</code>.
+Before, registering worked but no <code>WM_INPUT</code> was ever sent, so Asteroids' player one could not move. Now each key
+and each motion, click or wheel of the mouse is a <code>RAWINPUT</code> record at 64-bit Windows' layout, with the scan code
+and the E0 flag of an extended key. The legacy messages (<code>WM_KEYDOWN</code>, <code>WM_MOUSEMOVE</code>, the buttons, the wheel)
+follow it, unless the app registered with <code>RIDEV_NOLEGACY</code>. ezEngine takes its clicks and its cursor from those.
+<code>fixtures/rawinput</code> plays a session in Node and prints 19 <code>WM_INPUT</code> records and 21 legacy messages, the same on
+every run (<code>tests/run.sh rawinput</code>).</p>
+
+<h3>Testing Chambers' C runtime functions <span class="d">2026-12-07</span><span class="tag">PR #209</span></h3>
+<p>Testing Chambers' <code>ezPlayer.exe</code> (ezEngine 26.9) imports 14 functions of the Universal C runtime that the 64-bit
+runtime did not answer. Now it does, before the image is built.</p>
+<ul>
+<li><code>_Getdays</code>, <code>_Getmonths</code>, <code>_Gettnames</code> and their wide forms: the "C" locale's day and month names, as msvcp140's <code>time_get</code> and <code>time_put</code> read them</li>
+<li><code>_Strftime</code> and <code>_Wcsftime</code>, with a locale's names and pictures or the "C" locale's</li>
+<li><code>_wremove</code>, <code>_wrename</code>, <code>_wrmdir</code>, <code>_wchdir</code>, with errno as the UCRT sets it</li>
+<li><code>fgetwc</code> and <code>fputwc</code>: two bytes a character in a binary stream, one in a text stream</li>
+</ul>
+<p><code>fixtures/ucrt</code> calls each of them; its 183 lines are what it prints under Wine.</p>
 
 <h3>Asteroids draws <span class="d">2026-12-07</span><span class="tag">PR #190</span></h3>
 <p>ezEngine's Asteroids draws its frame in headless Chrome: the rocks and the four ships where Wine's picture has
