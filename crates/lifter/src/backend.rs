@@ -31,6 +31,64 @@ pub(crate) fn has_loop(s: &str, head_len: usize) -> bool {
     false
 }
 
+/// The calls in a body's C from `from` to `to` that cost a loop with its registers in `rl` its copies: the statements
+/// that pass `c` to a call (as local_regs_fn finds them: `name(c,` `name(c)` `name(&c`, not __builtin_expect) of the
+/// runtime, a helper of rt/cpu.h, an indirect call, or a lifted function that reaches a recursion (FN_RECURSES). A
+/// call of another lifted function does not count: clang inlines it, or it is a call the loop would make anyway.
+fn calls_in(s: &str, from: usize, to: usize) -> usize {
+    let b = s.as_bytes();
+    let ident = |ch: u8| ch.is_ascii_alphanumeric() || ch == b'_';
+    let rec = FN_RECURSES.get();
+    let mut n = 0;
+    for i in from.max(1)..to.min(b.len().saturating_sub(3)) {
+        if b[i] == b'(' && ident(b[i - 1]) && (b[i + 1..].starts_with(b"c,") || b[i + 1..].starts_with(b"c)") || (b[i + 1..].starts_with(b"&c") && !ident(b[i + 3]))) {
+            let mut n0 = i; while n0 > 0 && ident(b[n0 - 1]) { n0 -= 1; }
+            let name = &s[n0..i];
+            let lifted = name.strip_prefix("f_").and_then(|h| u64::from_str_radix(h, 16).ok());
+            if name != "__builtin_expect" && lifted.is_none_or(|a| rec.is_some_and(|r| r.contains(&a))) { n += 1; }
+        }
+    }
+    n
+}
+
+/// The lifted functions whose direct calls reach a recursion (set once the functions are found).
+pub(crate) static FN_RECURSES: std::sync::OnceLock<BTreeSet<u64>> = std::sync::OnceLock::new();
+
+/// LIFTER_LR_CALL_BYTES=<n> (with LIFTER_LOCAL_REGS=1): the registers in `rl` only for a function with loops, each of
+/// which has at least n bytes of C (from its label to the jump back) per call that counts (calls_in), or none. `rl`
+/// costs a copy of all 16 registers each way at each call: in a loop of calls of the runtime, a helper, a function
+/// pointer (printf_core's, qsort's) or a recursion (binary-trees' main) that costs more than it saves. 4000 (the
+/// multiisa build): CoreMark +17% and Doom -2% against every function with a loop, and the mb set
+/// (explore: fannkuch, nbody, sha256, binary-trees, qsort, snprintf) back to the default build's times, where every
+/// function with a loop had it up to 23% slower (snprintf).
+pub(crate) fn lr_call_bytes() -> Option<usize> {
+    static N: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *N.get_or_init(|| std::env::var("LIFTER_LR_CALL_BYTES").ok().and_then(|v| v.parse().ok()))
+}
+
+/// Whether each loop of a body (has_loop's jumps back; a loop is taken as the text from its label to the jump back,
+/// the blocks being in address order) has at least `per` bytes of C per call that counts, and it has one.
+pub(crate) fn has_sparse_loop(s: &str, head_len: usize, per: usize) -> bool {
+    let body = &s[head_len..];
+    let mut seen = std::collections::HashMap::new();
+    let (mut i, mut any) = (0, false);
+    while i < body.len() {
+        let rest = &body[i..];
+        if rest.starts_with("L_") && (i == 0 || body.as_bytes()[i - 1] == b'\n') {
+            if let Some(e) = rest.find(":;") { seen.insert(&rest[..e], i); }
+        } else if let Some(t) = rest.strip_prefix("goto L_") {
+            let e = t.find(';').unwrap_or(t.len());
+            if let Some(&at) = seen.get(&rest[5..5 + 2 + e]) {
+                let n = calls_in(body, at, i);
+                if n != 0 && (i - at) / n < per { return false; }
+                any = true;
+            }
+        }
+        i += rest.chars().next().map_or(1, |c| c.len_utf8());
+    }
+    any
+}
+
 /// One plain function with its registers in `rl` (LIFTER_LOCAL_REGS): `rl` filled from c->r on entry; c->r written
 /// before each statement that passes `c` to a call (a lifted function, the runtime, a helper of rt/cpu.h) and read
 /// back after it; c->r written before each return. Statements are the emitted ones: they end at `;` and start after

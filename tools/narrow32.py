@@ -44,4 +44,4 @@ t=p+'.narrow.wasm'
 subprocess.run(['wasm-tools','parse','-o',t,'-'],check=True,input='\n'.join(out),text=True)
 subprocess.run(['wasm-tools','strip','-d',r'^\.debug_','-o',t,t],check=True)
 subprocess.run(['wasm-tools','validate','--features','all',t],check=True)
-os.replace(t,p); print(f'narrow32: {n} 32-bit ops, {ns} 16-byte copies split',file=sys.stderr)
+m=os.stat(p).st_mode; os.replace(t,p); os.chmod(p,m); print(f'narrow32: {n} 32-bit ops, {ns} 16-byte copies split',file=sys.stderr)

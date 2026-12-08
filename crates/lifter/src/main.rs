@@ -13,7 +13,7 @@ mod atari2600;
 mod rv64;
 mod a64;
 mod backend;
-use backend::{has_loop, local_regs, local_regs_fn, machine_stores, part_bytes, split_body, PIECE};
+use backend::{has_loop, has_sparse_loop, local_regs, lr_call_bytes, local_regs_fn, machine_stores, part_bytes, split_body, PIECE};
 mod avx;
 mod dos;
 mod ps5;
@@ -3024,7 +3024,7 @@ impl Emit<'_> {
         // the function fills rl from c->r before its AGAIN switch. (LIFTER_LOCAL_REGS_AGAIN=0: not with AGAIN, as before.)
         let again_ok = again.is_empty() || std::env::var("LIFTER_LOCAL_REGS_AGAIN").map(|v| v != "0").unwrap_or(true);
         if local_regs() != 0 && again_ok && self.img.elf && f.pads.is_empty() && f.alts.is_empty() && !self.img.dos && !self.img.machine && s[..head_len].contains("PROF_FN(")
-            && (local_regs() == 2 || has_loop(&s, head_len)) {
+            && (local_regs() == 2 || match lr_call_bytes() { Some(per) => has_sparse_loop(&s, head_len, per), None => has_loop(&s, head_len) }) {
             let mut t = local_regs_fn(&s, head_len);
             if !again.is_empty() { t = format!("#undef AGAIN_SYNC\n#define AGAIN_SYNC() __builtin_memcpy(c->r,rl,sizeof rl)\n{t}"); }
             t.push_str("}\n#undef R\n#define R (c->r)\n");
@@ -3839,6 +3839,19 @@ fn lift() {
     // a fallthrough into another function's entry is emitted as a call to it: make sure it exists
     let cut = found32.as_ref().map(|f| &f.hard).unwrap_or(&entries);
     let mut em = Emit { trace_pc: args.iter().any(|a| a == "--trace-pc"), img: &img, unimpl: BTreeMap::new(), avx: 0, unresolved: 0, cut, counted: BTreeSet::new(), unresolved_at: BTreeSet::new(), pointer_jumps: BTreeSet::new(), rare: None, again: [0; 3], lazy: None };
+    // LIFTER_LR_CALL_BYTES: the functions whose direct calls reach a recursion (a loop's call of one of them counts)
+    if backend::lr_call_bytes().is_some() {
+        fn recurses(a: u64, funcs: &BTreeMap<u64, Func>, m: &mut BTreeMap<u64, bool>, on: &mut BTreeSet<u64>) -> bool {
+            if let Some(&r) = m.get(&a) { return r; }
+            let Some(f) = funcs.get(&a) else { return false };
+            if !on.insert(a) { return true; }
+            let r = f.insns.values().any(|i| i.flow_control() == FlowControl::Call && recurses(i.near_branch_target(), funcs, m, on));
+            on.remove(&a); m.insert(a, r); r
+        }
+        let mut m = BTreeMap::new();
+        for &a in funcs.keys() { recurses(a, &funcs, &mut m, &mut BTreeSet::new()); }
+        let _ = backend::FN_RECURSES.set(m.into_iter().filter(|x| x.1).map(|x| x.0).collect());
+    }
     if std::env::var_os("LIFTER_AGAIN_ALL").is_none() && !img.dos && !img.machine && again_span() != 0 { em.rare = Some(rare_funcs(&funcs, cut)); }
     let _ = em.img;
     let parts: usize = args.iter().position(|a| a == "--split").map(|i| args[i + 1].parse().expect("--split N")).unwrap_or(1).max(1);
