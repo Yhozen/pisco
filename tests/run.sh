@@ -220,6 +220,10 @@
 #            fixtures/memory64 built as wasm64 (tools/build-app.sh WIDTH=wasm64), in Node, at 3.9 to 12 GiB touched
 #            sparsely: what it prints must be what it prints under Wine (fixtures/memory64/expected.txt). Skipped
 #            without the wasm64 C library (tools/setup-toolchain.sh wasm64). Not a default step
+#   launcher launcher/shell/test/smoke.mjs: PISCO Play (Electron) in a window, under Xvfb with metacity when there is no
+#            screen: the window from a pisco:// link, isolation and WebGPU, a second instance's link, Doom's first
+#            frame (the official image, pulled), the server it starts stopped on quit. Skipped without
+#            launcher/shell/node_modules (npm ci there). Not a default step
 # Default: build layout spec store node bench loops win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
@@ -757,6 +761,9 @@ for s in ${*:-build layout spec store relay node bench loops win32 win64 ucrt wa
   memory64) LINES_SHOWN=8 step memory64 bash tests/memory64/run.sh ;;
   x64)    if [ -x "${MUSL:-$HOME/tools/musl-1.2.5}/bin/musl-gcc" ]; then LINES_SHOWN=14 step x64 tests/x64.sh; else echo "skip  x64: no musl (tools/setup-toolchain.sh musl)"; fi ;;
   xcl)    if [ -f out/xcltitle-game/xcl_testtitle.exe ]; then LINES_SHOWN=3 step xcl tests/gfx/xcl.sh; else echo "skip  xcl: out/xcltitle-game/xcl_testtitle.exe is not built"; fi ;;
+  launcher) if [ ! -d launcher/shell/node_modules ]; then echo "skip  launcher: launcher/shell/node_modules is not there (npm ci in launcher/shell)"
+          elif [ -n "${DISPLAY:-}" ] || [ "$(uname)" = Darwin ]; then LINES_SHOWN=2 step launcher node launcher/shell/test/smoke.mjs
+          else LINES_SHOWN=2 step launcher xvfb-run -a -s '-screen 0 1600x1000x24' sh -c 'metacity > /dev/null 2>&1 & node launcher/shell/test/smoke.mjs'; fi ;;
   *) echo "unknown step: $s"; fail=1 ;;
 esac; done
 exit $fail
