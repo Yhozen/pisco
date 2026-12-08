@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# tools/narrow32.py <app.wasm>: a peephole on the linked module (in place; needs wasm-tools). A 32-bit x86 result
+# (R = (u32)(a + b)) is a 64-bit op and a mask to LLVM, which folds the C's (u64)((u32)a + (u32)b) back to it:
+#   X; i64.add|sub|mul|or|xor|and; i64.const 4294967295; i64.and      (X: i64.const or local.get, the second operand)
+# On x64 V8 does that as written: movabs/mov, a 64-bit op, then mov r32,r32. The same value is the op in 32 bits
+# (whose result x64 zero-extends for free) on both operands wrapped:
+#   i32.wrap_i64; X (as i32: i32.const, or local.get + i32.wrap_i64); i32.op; i64.extend_i32_u
+# Also i64.shl by a constant below 32. Doom (site config) +2% in the guest, CoreMark neutral. The DWARF sections go
+# (their code offsets would be stale: wasm-tools encodes the LEBs wasm-ld pads, the code is ~7% smaller).
+import os,re,subprocess,sys
+p=sys.argv[1]
+L=subprocess.run(['wasm-tools','print',p],check=True,capture_output=True,text=True).stdout.split('\n')
+ops={'i64.add':'i32.add','i64.sub':'i32.sub','i64.mul':'i32.mul','i64.or':'i32.or','i64.xor':'i32.xor','i64.and':'i32.and'}
+out=[];i=0;n=0
+st=lambda k:L[k].strip() if k<len(L) else ''
+while i<len(L):
+    a,b,c,d=st(i),st(i+1),st(i+2),st(i+3)
+    if c=='i64.const 4294967295' and d=='i64.and' and (b in ops or b=='i64.shl'):
+        ind=L[i][:len(L[i])-len(L[i].lstrip())]
+        m=re.fullmatch(r'i64\.const (-?\d+)',a)
+        if m and (b!='i64.shl' or 0<=int(m.group(1))<32):
+            v=int(m.group(1))&0xffffffff
+            out+=[ind+'i32.wrap_i64',ind+'i32.const %d'%(v-(1<<32) if v>=1<<31 else v),ind+(ops.get(b) or 'i32.shl'),ind+'i64.extend_i32_u']; i+=4; n+=1; continue
+        if b in ops and a.startswith('local.get '):
+            out+=[ind+'i32.wrap_i64',L[i],ind+'i32.wrap_i64',ind+ops[b],ind+'i64.extend_i32_u']; i+=4; n+=1; continue
+    out.append(L[i]); i+=1
+t=p+'.narrow.wasm'
+subprocess.run(['wasm-tools','parse','-o',t,'-'],check=True,input='\n'.join(out),text=True)
+subprocess.run(['wasm-tools','strip','-d',r'^\.debug_','-o',t,t],check=True)
+subprocess.run(['wasm-tools','validate','--features','all',t],check=True)
+os.replace(t,p); print(f'narrow32: {n} 32-bit ops',file=sys.stderr)

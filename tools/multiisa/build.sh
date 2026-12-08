@@ -63,8 +63,10 @@ for step in $steps; do
 		# count their rounds too), each function in the file of its callers and a higher inline threshold, so that clang
 		# inlines the calls that store and load every register (crates/lifter: LIFTER_LOCAL_REGS, LIFTER_SPLIT_GRAPH).
 		# CoreMark 20.7k → 25.0k it/s, Doom's timedemo 4.25 → 4.10 s in the guest; Doom's wasm 1.0 MB gzipped (was 0.5).
+		# NARROW32 (tools/narrow32.py, when wasm-tools is there): the 32-bit ops in 32 bits, Doom +2%, its wasm 14% smaller.
 		(cd "$pisco" && cargo build --release -p pisco -p pisco-lifter &&
 			export LIFTER_LOCAL_REGS=1 LIFTER_SPLIT_GRAPH=1 OPT="-O2 -fno-slp-vectorize -mllvm -inline-threshold=1500" &&
+			export NARROW32=$(command -v wasm-tools >/dev/null && echo 1 || echo 0) &&
 			tools/build-app.sh "$WORK/guest/x86_64/coremark" "$WORK/aot/coremark-x64" &&
 			tools/build-app.sh "$WORK/doom/x86_64/doom" "$WORK/aot/doom-x64") ;;
 	results) GUEST=$WORK/guest AOT=$WORK/aot/coremark-x64/app.wasm PISCO=$pisco OUT=$WORK/results.json sh "$here/measure-host.sh" ;;

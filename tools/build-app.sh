@@ -16,6 +16,8 @@
 # HIGH_HEAP=1 (with WIDTH=wasm64): the runtime's data and heap above 4 GiB, so that everything malloc, HeapAlloc and
 # VirtualAlloc give is there and a pointer cut to 32 bits shows (docs/memory.md). The images and the runtime's stack
 # stay below.
+# NARROW32=1: tools/narrow32.py on the linked app.wasm (needs wasm-tools): the 32-bit x86 ops LLVM leaves as a 64-bit
+# op and a mask done in 32 bits, the DWARF sections dropped.
 # RECIPE=<recipe.toml>: the app's recipe (CPU features, registry values, builtin DLLs), as `pisco recipe --json` reads it
 # (pisco is the one reader of recipes); tools/recipe-gen.py takes that.
 set -euo pipefail
@@ -137,3 +139,4 @@ wait
 "$W/clang" $TARGET -pthread "$out"/app*.c.o $(for d in $progs; do ls "$d"/app*.c.o; done) $([ -f "$out/programs.gen.o" ] && echo "$out/programs.gen.o") "$out"/rt_*.o "$out/imports.gen.o" "$out/recipe.gen.o" $AUDIO_LIBS -o "$out/app.wasm" -mllvm -wasm-enable-sjlj -lsetjmp \
   -Wl,--import-memory,--shared-memory,--initial-memory=$INITIAL_MEMORY,--max-memory=$MAX_MEMORY,--export=wasi_thread_start,--export=rt_last_pc,--export=rt_pc_ring,$LAYOUT \
   -Wl,--export=__heap_base $SIDE_LINK
+[ "${NARROW32:-0}" = 0 ] || [ "$WIDTH" = wasm64 ] || python3 "$root/tools/narrow32.py" "$out/app.wasm"
