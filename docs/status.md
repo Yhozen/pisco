@@ -153,7 +153,7 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   and runs the compute one with Wine's numbers (DX2). DX2's second part adds `GenerateMips`, cleared unordered access
   views, slices of arrays and cubes as targets, 4-sample multisampling with a real resolve, queries that do not wait
   (occlusion counted), and the context's `Get` methods: two fixtures more, both within 2 levels of Wine's pictures.
-  Geometry shaders and deferred contexts answer `E_NOTIMPL`. Its shaders translate to WGSL (SH0): 183 of the 185
+  Deferred contexts answer `E_NOTIMPL`; a geometry shader is made and a draw with one bound is skipped. Its shaders translate to WGSL (SH0): 183 of the 185
   different ones, the other two geometry shaders. The image carries them, translated at build time from a recipe's
   `[shaders] translate` (SH1). A DXBC shader the app compiles at run time is translated by the GPU back end, in the
   page and in Node, when it is first used (SH2). EZ1: MeshRenderSample runs in Node, strict, through Tracy's start
@@ -166,7 +166,57 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   ezEngine (`tests/run.sh d3dreflect`). DX3: Asteroids' frame draws in headless Chrome, its asteroids and four ships
   where Wine's picture has them: a depth buffer read as a float texture, a pixel shader's 17 textures folded under
   WebGPU's 16, empty slots read as zeros, and two fixes to `d3d11.c`'s tables (an image built before them draws
-  too). On SwiftShader a full frame takes 3 to 8 seconds.
+  too). On SwiftShader a full frame takes 3 to 8 seconds. EZ3's input: a 64-bit app gets raw input (`WM_INPUT`,
+  `GetRawInputData`), which is how ezEngine reads its keys, and the legacy keyboard and mouse messages after it,
+  with `WM_CHAR` from `TranslateMessage` for its console's text (`tests/run.sh rawinput`); played on Asteroids' image in Node (`start.json`: its keys reach the game and Escape
+  ends it, after a session rule for a long frame, [ezengine.md](ezengine.md#asteroids-session-ez3-played)). The
+  ships' colours, measured pass by pass (`&passprobe`): the scene under them is Wine's to within 3 levels, and the
+  glow is the engine's bloom, which Wine's picture lacks and the editor's thumbnails, made on Windows, have. For
+  EZ4, the 14 UCRT functions Testing Chambers' `ezPlayer.exe` imported that nothing answered are answered: the wide
+  file functions, `fgetwc` / `fputwc`, and the time names and `_Strftime` msvcp140 uses; `fixtures/ucrt` prints what
+  it prints under Wine (`tests/run.sh ucrt`), and the census of `ezPlayer.exe` names none missing (607 of its 4,971
+  imports answered by the base). Its image starts in Node and reads its FMOD configuration, after two fixes: room
+  for its 12,923 imports (the runtime's tables held 8,192 and the rest overran its locks) and `fxsave` lifted in
+  programs. Then it stopped in FMOD's `memset`, on a switch whose sum lands in the base register (`add r9,rax; jmp
+  r9`); the lifter recovers it now (LF3), and none of the other 912 `jmp reg` in its 41 modules is a switch. Then it
+  asserted in ezFoundation's `ReplaceSubString`: a chunk of the function, an entry of its own, read the flags of the
+  function's compare, and a lifted function's flags started at zero. A jump into a function that reads them first
+  now passes them in the Cpu (LF4; 2,185 such jumps in the 41 modules). Then it loaded its scene, presented 1,101
+  frames of its loading screen and stopped at its first indirect draw. DX4: `DrawInstancedIndirect`,
+  `DrawIndexedInstancedIndirect` and `DispatchIndirect` read their arguments on the GPU (WebGPU's indirect calls
+  take Direct3D 11's layouts), and every `ID3D11*` method ezEngine's renderer calls is answered or refused on
+  purpose (`OpenSharedResource`, the hull and domain shaders, the geometry shaders' draws: the two geometry shaders in the release's
+  cache belong to the loading and missing material and to Jolt's debug meshes). The run's 952 "inconsistent" texture
+  writes were the null back end's check taking every texel as 4 bytes. `fixtures/d3d11/indirect` draws Wine's
+  picture in Chrome, 0 % of pixels apart (`tests/run.sh d3d11`). In headless Chrome on an M1 it overflowed the stack
+  while loading its scene: a loop in ezCore crossed the chunks of a function MSVC split, each lifted as a function,
+  so every turn nested three calls. LF5 lifts a function's chained chunks with it, so the loop is `goto`s
+  ([ezengine.md](ezengine.md#a-loop-across-chunks-lf5); `fixtures/switch`'s `lp1`, a million turns; in the 41
+  modules 325,660 functions become 255,886, the same switches and `jmp reg`). Built again, it runs in Node, strict,
+  for 50 minutes with no import unanswered (EZ4's gate), and it draws in Chrome on that M1 (Metal, `GPU=host`): the
+  first room, its sky and shadows, the weapon and the text, after two fixes to the GPU back end (a buffer the GPU
+  wrote is read back once a segment, not once a draw: 629 MB; a compute shader's storage texture takes the bound
+  view's format, `r8unorm` with WebGPU's `texture-formats-tier1`). Its session's checkpoints fall on frames 830 and
+  896, at 17.4 frames a second (1920 x 1080); Asteroids has 60.5 there. On the Mac an image builds in 3 to 6 minutes
+  (25 to 55 on the cloud machine), with the same digests. Three fixes found with Chrome traces took it to 29.7
+  frames a second: `Present` no longer waits a period after a late frame, a Direct3D 11 buffer the app cannot read
+  is not read back from the GPU, and a call from one lifted image into another names its function instead of
+  searching all 255,886 by address (LF6; `tools/run-chrome.mjs`'s `TRACE` and `tools/trace-top.mjs`). The page's
+  thread and the GPU process limit it now. On the virtual clock two runs of Asteroids' session are now the same:
+  `start` at frame 901, `shooting` at frame 1135, and no pixel of difference between the runs' pictures, after the
+  clock's rule for threads and four more causes found by counting what moved it (sleeps before the first frame, the
+  profiler's reads of the clock, a worker taken for an idle thread, a critical section left in between;
+  [ezengine.md](ezengine.md#the-same-on-two-runs)). Testing Chambers reaches its checkpoints at the same frames on
+  two runs (3597 and 3846); its clock differs by 4 ms and under 1 % of its pictures' pixels differ by more than 2
+  levels. Asteroids' `start` has Wine's 26 rocks within a pixel of Wine's places and its four ships. Between the
+  read-back change and its fix (bytes the GPU wrote are held, not uploaded over:
+  [ezengine.md](ezengine.md#testing-chambers-frames-a-second-ez7-first-part)) Asteroids drew no ship or rock and
+  Testing Chambers' room was dark. Its sound (EZ6) is at Wine's level: the ambience -24.3 dB for Wine's
+  -25.9 and -25.0, the same peak, and the shot ([ezengine.md](ezengine.md#testing-chambers-sound-ez6)). Not yet: its
+  pictures against Wine's level by level
+  ([ezengine.md](ezengine.md#testing-chambers-the-main-loop-and-its-first-pictures-ez4-ez5-first-part)). Wine on
+  llvmpipe draws a frame of the scene every few minutes once it is up, and never a loaded one in 20 minutes; its
+  sound is an ambience at -26 dB ([ezengine.md](ezengine.md#wines-testing-chambers-ez5-ez6-the-oracle)).
 - **WASAPI** (AU0, [ezengine.md](ezengine.md#sound)): Windows Core Audio's shared mode on the runtime's mixer, for
   FMOD Studio and miniaudio, which ezEngine's samples play through. `fixtures/wasapi` (two tones, polled and
   event-driven) prints Wine's 73 lines in Node, strict, on the virtual and the host's clock, and its sound is the

@@ -31,7 +31,8 @@ tests/run.sh layout spec                              # quick checks for base/sp
 
 ## Troubleshooting
 
-- **Hitting a browser performance wall?** Profile first (a Chrome Performance trace of the app's worker): the case
+- **Hitting a browser performance wall?** Profile first (a Chrome Performance trace of the app's worker;
+  `TRACE=<file> node tools/run-chrome.mjs ...` records one and `node tools/trace-top.mjs <file>` sums it): the case
   in [docs/hosts.md](docs/hosts.md) looked like the browser and was ours. If it really is the browser (WebGPU's
   features, memory, the GPU process), that page has the alternatives weighed and the proposed fix: a native Rust host
   (wasmtime + wgpu) next to the browser.

@@ -38,6 +38,12 @@ const [{ sessionEnv, sessionSteps }, { isImageDir, openImageDir, driveName, blob
   await Promise.all([import('./session.mjs'), import('./image.mjs'), import('./kernel.mjs'), import('./side.mjs')]);
 
 if (isMainThread) {
+  // SW_AUDIO_WAV: the file starts as a WAV header (48 kHz, stereo, 32-bit float) with no sound; the app's threads
+  // add to it (audio_dump below)
+  if (process.env.SW_AUDIO_WAV) {
+    const h = Buffer.alloc(44); h.write('RIFF', 0); h.writeUInt32LE(36, 4); h.write('WAVEfmt ', 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(3, 20); h.writeUInt16LE(2, 22); h.writeUInt32LE(48000, 24); h.writeUInt32LE(48000 * 8, 28); h.writeUInt16LE(8, 32); h.writeUInt16LE(32, 34); h.write('data', 36);
+    fs.writeFileSync(process.env.SW_AUDIO_WAV, h);
+  }
   // a wasm64 build's memory (web/memory64.mjs): only this thread makes the app's memory
   const { memoryImport, appMemory, checkMemory } = await import('./memory64.mjs');
   const [first, ...rest] = process.argv.slice(2);
@@ -312,12 +318,15 @@ if (isMainThread) {
     gpu_open: (ring) => { GPU_OPEN.postMessage(A(ring)); },
     audio_open: () => {}, // no output in Node: the mixer's ring turns on its own
     // SW_AUDIO_WAV=<file> (with a virtual clock; the Android runtime's sound with any): everything mixed, as a 48 kHz
-    // stereo 32-bit float WAV
+    // stereo 32-bit float WAV. The mixer runs on the thread that moved the clock, one at a time (mixer_lock), and
+    // each thread has this function of its own: so each adds where the file ends, never at a place it counted itself
+    // (ezEngine's threads wrote over each other's seconds, and the file held silence)
     audio_dump: (p, n) => {
       p >>>= 0; n >>>= 0;   // (addresses past 2 GB arrive negative)
-      if (!wav) { wav = { fd: fs.openSync(env.SW_AUDIO_WAV, 'w'), bytes: 0 }; const h = Buffer.alloc(44); h.write('RIFF', 0); h.write('WAVEfmt ', 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(3, 20); h.writeUInt16LE(2, 22); h.writeUInt32LE(48000, 24); h.writeUInt32LE(48000 * 8, 28); h.writeUInt16LE(8, 32); h.writeUInt16LE(32, 34); h.write('data', 36); fs.writeSync(wav.fd, h, 0, 44, 0); }
-      fs.writeSync(wav.fd, new Uint8Array(memory.buffer, p, 8 * n), 0, 8 * n, 44 + wav.bytes); wav.bytes += 8 * n;
-      const size = Buffer.alloc(4); size.writeUInt32LE(36 + wav.bytes); fs.writeSync(wav.fd, size, 0, 4, 4); size.writeUInt32LE(wav.bytes); fs.writeSync(wav.fd, size, 0, 4, 40);
+      if (!wav) wav = { fd: fs.openSync(env.SW_AUDIO_WAV, 'r+') };
+      const at = Math.max(44, fs.fstatSync(wav.fd).size), bytes = at - 44 + 8 * n;
+      fs.writeSync(wav.fd, new Uint8Array(memory.buffer, p, 8 * n), 0, 8 * n, at);
+      const size = Buffer.alloc(4); size.writeUInt32LE(36 + bytes); fs.writeSync(wav.fd, size, 0, 4, 4); size.writeUInt32LE(bytes); fs.writeSync(wav.fd, size, 0, 4, 40);
     },
     store_info: (i, name, cap) => { const f = store[i]; if (!f) return -1n; const b = Buffer.from(f.name + '\0'); if (b.length <= cap) u8().set(b, name); return BigInt(f.data.length); },
     store_read: (i, dst) => { u8().set(store[i].data, dst); },

@@ -27,6 +27,7 @@ typedef long double fpx;
 typedef double fpx;
 #define FXC(x) x
 #endif
+typedef struct { u8 cf, zf, sf, of, pf, af, df; } Flags; // df: 32-bit code only (64-bit code assumes it clear)
 typedef struct Cpu {
   u64 r[16];
   V x[16];
@@ -41,6 +42,7 @@ typedef struct Cpu {
   u64 resume;     // a Linux app: the return address the function entered next goes on from (0: its entry)
   V yh[16];       // AVX: the high 128 bits of ymm0..15 (rt/avx.h)
   u64 mm[8];      // MMX's registers, apart from the x87 ones (the lifter's mmx())
+  Flags jf;       // the flags a jump into another lifted function passes, when that function reads them first (the lifter's flags_in)
   u64 again, again_n, again_f;   // a loop that enters its function again (AGAIN, below): where, its next count, its flags
 #ifdef GUEST_DOS
   u64 sb[6];      // a DOS app (rt/dos/): the base of each segment register's selector (ES CS SS DS FS GS; 0 for a flat one)
@@ -57,7 +59,6 @@ typedef struct Landing { void *jb; u64 entry_rsp; u64 resume; struct Landing *pr
 // A freestanding lift can run without libc if none of its functions has a landing pad.
 #define LANDING(body) _Static_assert(0, "lifted landing pads require setjmp.h")
 #endif
-typedef struct { u8 cf, zf, sf, of, pf, af, df; } Flags; // df: 32-bit code only (64-bit code assumes it clear)
 // A helper that takes the function's flags is always inlined. Left to the compiler's judgement, a few thousand calls
 // to add64 and sub64 stayed calls in Stockfish (4,540 in one eighth of it), and one such call in a function is enough
 // for its flags to stop being values the compiler follows: they become bytes in memory, written by every instruction

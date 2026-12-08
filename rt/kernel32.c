@@ -56,10 +56,10 @@ IMP(kernel32, GetActiveProcessorGroupCount) { RET(1); }
 IMP(kernel32, GetLogicalProcessorInformationEx) { SET_LAST_ERROR(50); RET(0); }
 IMP(kernel32, GetNumaProcessorNodeEx) { if (ARG(1)) M16(ARG(1)) = 0; RET(1); }
 IMP(kernel32, GetLargePageMinimum) { RET(0); }
-IMP(kernel32, SwitchToThread) { sched_yield(); RET(1); }
+IMP(kernel32, SwitchToThread) { if (rt_clock_virtual()) rt_clock_spun(); else sched_yield(); RET(1); }
 IMP(kernel32, Sleep) {
   u32 ms = (u32)ARG(0);
-  if (rt_clock_virtual()) { rt_clock_advance(1000ull * ms); return; } // a virtual clock (SW_CLOCK): the time passes at once
+  if (rt_clock_virtual()) { rt_clock_sleep(1000ull * ms); return; } // a virtual clock (SW_CLOCK): process.c
   if (!ms) { sched_yield(); return; }
   struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000};
   nanosleep(&ts, 0);
@@ -241,8 +241,30 @@ IMP(kernel32, DeleteCriticalSection) {
   pthread_mutex_t *m = (pthread_mutex_t *)GP(MP(ARG(0)));
   if (m) { pthread_mutex_destroy(m); free(m); MP(ARG(0)) = 0; }
 }
-IMP(kernel32, EnterCriticalSection) { pthread_mutex_lock(cs_mutex(ARG(0))); }
-IMP(kernel32, LeaveCriticalSection) { pthread_mutex_unlock(cs_mutex(ARG(0))); }
+// a virtual clock: a thread that blocks on a critical section counts as waiting (process.c) while another thread
+// holds it. It waits on cs_cond and tries again at every leave, so that it is never counted with the section free
+// (a leave between its first try and its wait let the clock move, once in some hundred frames of ezEngine)
+static pthread_mutex_t cs_wait_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t cs_cond = PTHREAD_COND_INITIALIZER;
+static int cs_waiters;
+static void cs_lock(pthread_mutex_t *m) {
+  if (!rt_clock_virtual()) { pthread_mutex_lock(m); return; }
+  if (!pthread_mutex_trylock(m)) return;
+  ClockWait w = {0};
+  __atomic_add_fetch(&cs_waiters, 1, __ATOMIC_SEQ_CST);
+  pthread_mutex_lock(&cs_wait_lock);
+  while (pthread_mutex_trylock(m)) rt_clock_wait(&w, &cs_wait_lock, &cs_cond, m, CLOCK_NEVER);
+  rt_clock_wait_end(&w);
+  pthread_mutex_unlock(&cs_wait_lock);
+  __atomic_sub_fetch(&cs_waiters, 1, __ATOMIC_SEQ_CST);
+}
+static void cs_unlock(pthread_mutex_t *m) {
+  pthread_mutex_unlock(m);
+  if (!__atomic_load_n(&cs_waiters, __ATOMIC_SEQ_CST)) return;
+  pthread_mutex_lock(&cs_wait_lock); rt_clock_release(m); pthread_cond_broadcast(&cs_cond); pthread_mutex_unlock(&cs_wait_lock);
+}
+IMP(kernel32, EnterCriticalSection) { cs_lock(cs_mutex(ARG(0))); }
+IMP(kernel32, LeaveCriticalSection) { cs_unlock(cs_mutex(ARG(0))); }
 IMP(kernel32, TryEnterCriticalSection) { RET(pthread_mutex_trylock(cs_mutex(ARG(0))) == 0); }
 
 // ---- memory ----
@@ -690,9 +712,10 @@ static void *lazy(u64 at, size_t size) {
 }
 static void srw_lock(u64 at, int excl) {
   Srw *l = lazy(at, sizeof(Srw)); pthread_mutex_lock(&l->m);
-  if (excl) { while (l->writer || l->readers) pthread_cond_wait(&l->cv, &l->m); l->writer = 1; }
-  else { while (l->writer) pthread_cond_wait(&l->cv, &l->m); l->readers++; }
-  pthread_mutex_unlock(&l->m);
+  ClockWait w = {0}; int virt = rt_clock_virtual();
+  if (excl) { while (l->writer || l->readers) { if (virt) rt_clock_wait(&w, &l->m, &l->cv, l, CLOCK_NEVER); else pthread_cond_wait(&l->cv, &l->m); } l->writer = 1; }
+  else { while (l->writer) { if (virt) rt_clock_wait(&w, &l->m, &l->cv, l, CLOCK_NEVER); else pthread_cond_wait(&l->cv, &l->m); } l->readers++; }
+  rt_clock_wait_end(&w); pthread_mutex_unlock(&l->m);
 }
 static int srw_try(u64 at, int excl) {
   Srw *l = lazy(at, sizeof(Srw)); int ok = 0; pthread_mutex_lock(&l->m);
@@ -702,6 +725,7 @@ static int srw_try(u64 at, int excl) {
 static void srw_unlock(u64 at, int excl) {
   Srw *l = lazy(at, sizeof(Srw)); pthread_mutex_lock(&l->m);
   if (excl) l->writer = 0; else l->readers--;
+  if (rt_clock_virtual()) rt_clock_release(l);
   pthread_cond_broadcast(&l->cv); pthread_mutex_unlock(&l->m);
 }
 IMP(kernel32, InitializeSRWLock) { MP(ARG(0)) = 0; }
@@ -712,19 +736,25 @@ IMP(kernel32, TryAcquireSRWLockShared) { RET(srw_try(ARG(0), 0)); }
 IMP(kernel32, ReleaseSRWLockExclusive) { srw_unlock(ARG(0), 1); }
 IMP(kernel32, ReleaseSRWLockShared) { srw_unlock(ARG(0), 0); }
 IMP(kernel32, InitializeConditionVariable) { MP(ARG(0)) = 0; }
-static void cond_wake(u64 at) { Cond *v = lazy(at, sizeof(Cond)); pthread_mutex_lock(&v->m); v->seq++; pthread_cond_broadcast(&v->cv); pthread_mutex_unlock(&v->m); }
+static void cond_wake(u64 at) { Cond *v = lazy(at, sizeof(Cond)); pthread_mutex_lock(&v->m); v->seq++; if (rt_clock_virtual()) rt_clock_release(v); pthread_cond_broadcast(&v->cv); pthread_mutex_unlock(&v->m); }
 IMP(kernel32, WakeConditionVariable) { cond_wake(ARG(0)); }
 IMP(kernel32, WakeAllConditionVariable) { cond_wake(ARG(0)); }
-// the waiter takes the condition's mutex before it lets go of the lock, so no wake falls between the two
+// the waiter takes the condition's mutex before it lets go of the lock, so no wake falls between the two.
+// A virtual clock: the wait counts as one (process.c), and after the first frame a time-out is the clock's
 static int cond_wait(Cpu *c, u64 at, u32 ms, void (*release)(u64, int), void (*acquire)(u64, int), u64 lock, int mode) {
   Cond *v = lazy(at, sizeof(Cond)); int ok = 1;
   pthread_mutex_lock(&v->m); u64 seq = v->seq;
   release(lock, mode);
+  int virt = rt_clock_virtual(), clock_timed = ms && ms != 0xFFFFFFFF && rt_clock_threads(); ClockWait w = {0};
+  u64 wake = clock_timed ? rt_clock_virtual_us() + 1000ull * ms : CLOCK_NEVER;
   struct timespec until; if (ms != 0xFFFFFFFF) { clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += ms / 1000; until.tv_nsec += (long)(ms % 1000) * 1000000; if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; } }
   while (v->seq == seq) {
-    if (ms == 0xFFFFFFFF) pthread_cond_wait(&v->cv, &v->m);
+    if (clock_timed && rt_clock_virtual_us() >= wake) { ok = 0; break; }
+    if (virt && (ms == 0xFFFFFFFF || clock_timed)) rt_clock_wait(&w, &v->m, &v->cv, v, wake);
+    else if (ms == 0xFFFFFFFF) pthread_cond_wait(&v->cv, &v->m);
     else if (pthread_cond_timedwait(&v->cv, &v->m, &until)) { ok = v->seq != seq; break; }
   }
+  rt_clock_wait_end(&w);
   pthread_mutex_unlock(&v->m);
   acquire(lock, mode);
   if (!ok) SET_LAST_ERROR(1460); // ERROR_TIMEOUT
@@ -732,8 +762,8 @@ static int cond_wait(Cpu *c, u64 at, u32 ms, void (*release)(u64, int), void (*a
 }
 static void srw_release(u64 l, int shared) { srw_unlock(l, !shared); }
 static void srw_acquire(u64 l, int shared) { srw_lock(l, !shared); }
-static void cs_release(u64 l, int x) { (void)x; pthread_mutex_unlock(cs_mutex(l)); }
-static void cs_acquire(u64 l, int x) { (void)x; pthread_mutex_lock(cs_mutex(l)); }
+static void cs_release(u64 l, int x) { (void)x; cs_unlock(cs_mutex(l)); }
+static void cs_acquire(u64 l, int x) { (void)x; cs_lock(cs_mutex(l)); }
 IMP(kernel32, SleepConditionVariableSRW) { RET(cond_wait(c, ARG(0), (u32)ARG(2), srw_release, srw_acquire, ARG(1), (int)(ARG(3) & 1))); }
 IMP(kernel32, SleepConditionVariableCS) { RET(cond_wait(c, ARG(0), (u32)ARG(2), cs_release, cs_acquire, ARG(1), 0)); }
 
@@ -789,15 +819,20 @@ IMP(kernel32, WaitOnAddress) { // (address, compare, size, ms): returns when *ad
   struct timespec until; if (ms != 0xFFFFFFFF) { clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += ms / 1000; until.tv_nsec += (long)(ms % 1000) * 1000000; if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; } }
   pthread_mutex_lock(&addr_lock);
   u64 seq = addr_seq; int ok = 1;
+  int virt = rt_clock_virtual(), clock_timed = ms && ms != 0xFFFFFFFF && rt_clock_threads(); ClockWait w = {0};   // as cond_wait
+  u64 wake = clock_timed ? rt_clock_virtual_us() + 1000ull * ms : CLOCK_NEVER;
   while (same(a, cmp, size) && seq == addr_seq) {
-    if (ms == 0xFFFFFFFF) pthread_cond_wait(&addr_cond, &addr_lock);
+    if (clock_timed && rt_clock_virtual_us() >= wake) { ok = 0; break; }
+    if (virt && (ms == 0xFFFFFFFF || clock_timed)) rt_clock_wait(&w, &addr_lock, &addr_cond, &addr_cond, wake);
+    else if (ms == 0xFFFFFFFF) pthread_cond_wait(&addr_cond, &addr_lock);
     else if (pthread_cond_timedwait(&addr_cond, &addr_lock, &until)) { ok = !same(a, cmp, size) || seq != addr_seq; break; }
   }
+  rt_clock_wait_end(&w);
   pthread_mutex_unlock(&addr_lock);
   if (!ok) SET_LAST_ERROR(1460);
   RET(ok);
 }
-static void addr_wake(void) { pthread_mutex_lock(&addr_lock); addr_seq++; pthread_cond_broadcast(&addr_cond); pthread_mutex_unlock(&addr_lock); }
+static void addr_wake(void) { pthread_mutex_lock(&addr_lock); addr_seq++; if (rt_clock_virtual()) rt_clock_release(&addr_cond); pthread_cond_broadcast(&addr_cond); pthread_mutex_unlock(&addr_lock); }
 IMP(kernel32, WakeByAddressSingle) { addr_wake(); }
 IMP(kernel32, WakeByAddressAll) { addr_wake(); }
 
@@ -836,7 +871,7 @@ static void tp_main(Cpu *c, void *arg) {
   TpRun *r = arg; static u8 instance[64]; // PTP_CALLBACK_INSTANCE: an opaque pointer the callback may hand back to us
   if (r->simple) rt_guest_call(c, r->cb, (uptr)instance, r->ctx, 0, 0);      // (instance, context)
   else rt_guest_call(c, r->cb, (uptr)instance, r->ctx, (uptr)r->w, 0);      // (instance, context, work)
-  if (r->w) { pthread_mutex_lock(&r->w->m); r->w->pending--; pthread_cond_broadcast(&r->w->cv); pthread_mutex_unlock(&r->w->m); }
+  if (r->w) { pthread_mutex_lock(&r->w->m); r->w->pending--; if (rt_clock_virtual()) rt_clock_release(r->w); pthread_cond_broadcast(&r->w->cv); pthread_mutex_unlock(&r->w->m); }
   free(r);
 }
 IMP(kernel32, CreateThreadpoolWork) { // (callback, context, environment)
@@ -850,7 +885,9 @@ IMP(kernel32, SubmitThreadpoolWork) {
 }
 IMP(kernel32, WaitForThreadpoolWorkCallbacks) { // (work, cancel pending): ours have all started
   TpWork *w = tp_work(ARG(0)); if (!w) return;
-  pthread_mutex_lock(&w->m); while (w->pending) pthread_cond_wait(&w->cv, &w->m); pthread_mutex_unlock(&w->m);
+  ClockWait cw = {0};
+  pthread_mutex_lock(&w->m); while (w->pending) { if (rt_clock_virtual()) rt_clock_wait(&cw, &w->m, &w->cv, w, CLOCK_NEVER); else pthread_cond_wait(&w->cv, &w->m); }
+  rt_clock_wait_end(&cw); pthread_mutex_unlock(&w->m);
 }
 IMP(kernel32, CloseThreadpoolWork) {} // kept: a callback still running may name it
 IMP(kernel32, TrySubmitThreadpoolCallback) { TpRun *r = calloc(1, sizeof *r); r->cb = ARG(0); r->ctx = ARG(1); r->simple = 1; rt_spawn_native(tp_main, r); RET(1); }

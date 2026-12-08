@@ -31,6 +31,7 @@ typedef struct D11 { u64 vtbl; u32 magic, kind; s32 refs; u32 id; } D11;
 typedef struct Res {
   D11 o; u32 dim, format, width, height, depth, mips, samples, usage, bind, cpu, misc, stride; // dim: 0 buffer, 1, 2, 3
   u64 mem; u32 bytes, slot_bytes, slots, cur; u32 *busy;   // a buffer: `slots` copies of `bytes` in guest memory; busy: the batch that last used a slot
+  u8 *held;                                                // ... and a slot's: the GPU wrote it, and its bytes are not in guest memory (gpu_wrote)
   u64 *maps;                                               // a texture: each subresource's mapped memory
   u32 last;                                                // the batch that last used it (a texture)
   u32 asked, quality;                                      // the sample count and quality the app asked for (samples: WebGPU's, 1 or 4)
@@ -98,6 +99,7 @@ typedef struct {
   D11 o;
   List words; u32 batch; u32 batch_head[4096];
   Stage st[STAGES], cs; View *cs_uav[64]; u32 n_cs_uav;
+  D11 *gs;   // the geometry shader bound: its draws are not drawn (prepare_draw)
   struct { Res *buf; u32 stride, offset; } vb[32]; u32 n_vb; Res *ib; u32 ib_format, ib_offset;
   Layout *il; u32 topology; State *blend, *rast, *depth; float blend_factor[4]; u32 sample_mask, stencil_ref;
   View *rtv[8], *dsv; u32 n_rtv;
@@ -154,7 +156,7 @@ static void destroy(D11 *o) {
     Res *r = (Res *)o; u32 id = o->id; rec_words(GPU_R_DESTROY, &id, 1);
     if (r->mem) bury((void *)(uptr)r->mem);
     if (r->maps) { for (u32 i = 0; i < r->mips * (r->dim == 3 ? 1 : r->depth); i++) if (r->maps[i]) bury((void *)(uptr)r->maps[i]); bury(r->maps); }
-    bury(r->busy);
+    bury(r->busy); bury(r->held);
   } else if (o->kind >= K_SRV && o->kind <= K_UAV) unref(&((View *)o)->res->o);
   else if (o->kind >= K_VS && o->kind <= K_CS) bury(((Shader *)o)->code);
   else if (o->kind == K_IL) bury(((Layout *)o)->elems);
@@ -288,11 +290,37 @@ IMP(d3d11, Device_CheckFeatureSupport) {
   RET(S_OK);
 }
 IMP(d3d11, Device_CheckCounterInfo) { if (ARG(1)) memset((void *)GP(ARG(1)), 0, 12); }
+// no counters (CheckCounterInfo says none of the device's own): CheckCounter's description is not one, CreateCounter's
+// counter is not supported
+IMP(d3d11, Device_CheckCounter) { RET(E_INVALIDARG); }
+IMP(d3d11, Device_CreateCounter) { if (ARG(2)) M64(ARG(2)) = 0; RET(0x887A0004u); } // DXGI_ERROR_UNSUPPORTED
+// (event, &cookie): the device is never removed, so the event is never set
+IMP(d3d11, Device_RegisterDeviceRemovedEvent) { if (ARG(2)) M32(ARG(2)) = 0; RET(S_OK); }
+IMP(d3d11, Device_UnregisterDeviceRemoved) {}
+// what is shared with another process or device, fences, class instances and saved context states are not made: the
+// call fails (E_NOTIMPL, the object null), said once for each, as the refused shader stages are
+static void refuse(Cpu *c, const char *what, u64 out) {
+  static const char *told[16]; static int n;
+  int seen = 0; for (int i = 0; i < n; i++) if (told[i] == what) seen = 1;
+  if (!seen) { if (n < 16) told[n++] = what; rt_log("d3d11: %s: E_NOTIMPL", what); }
+  if (out) M64(out) = 0;
+  RET(0x80004001u);
+}
+IMP(d3d11, Device_OpenSharedResource) { refuse(c, "OpenSharedResource", ARG(3)); }        // (handle, riid, &resource)
+IMP(d3d11, Device_OpenSharedResource1) { refuse(c, "OpenSharedResource1", ARG(3)); }
+IMP(d3d11, Device_OpenSharedResourceByName) { refuse(c, "OpenSharedResourceByName", ARG(4)); } // (name, access, riid, &resource)
+IMP(d3d11, Device_OpenSharedFence) { refuse(c, "OpenSharedFence", ARG(3)); }
+IMP(d3d11, Device_CreateFence) { refuse(c, "CreateFence", ARG(4)); }                       // (value, flags, riid, &fence)
+IMP(d3d11, Device_CreateDeviceContextState) { refuse(c, "CreateDeviceContextState", ARG(7)); } // (flags, levels, count, SDK, riid, &level, &state)
+IMP(d3d11, ClassLinkage_GetClassInstance) { refuse(c, "GetClassInstance", ARG(3)); }       // (name, index, &instance)
+IMP(d3d11, ClassLinkage_CreateClassInstance) { refuse(c, "CreateClassInstance", ARG(6)); } // (type, 4 offsets, &instance)
+IMP(d3d11, CommandList_GetContextFlags) { RET(0); }
 
 // ---- resources ----
 static void res_record(Res *r) {
   u32 dim = r->dim == 0 ? 0 : r->dim;   // the ring's: 0 buffer, 1 tex1d, 2 tex2d, 3 tex3d
-  u32 flags = (r->bind & 0x20 ? 1 : 0) | (r->bind & 0x40 ? 2 : 0) | (r->bind & 0x80 ? 4 : 0) | (r->dim == 0 ? GPU_RESOURCE_CBV_TAIL : 0);
+  u32 flags = (r->bind & 0x20 ? 1 : 0) | (r->bind & 0x40 ? 2 : 0) | (r->bind & 0x80 ? 4 : 0) | (r->dim == 0 ? GPU_RESOURCE_CBV_TAIL : 0)
+    | (r->dim == 0 && !(r->cpu & 0x20000) ? GPU_RESOURCE_WRITE_ONLY : 0);   // (no D3D11_CPU_ACCESS_READ)
   u64 size = r->dim == 0 ? (u64)r->slot_bytes * r->slots : r->width;
   u32 w[15] = {r->o.id, dim, r->format, (u32)size, (u32)(size >> 32), r->height, r->depth, r->mips, r->samples, flags, r->dim == 0 ? 2 : 1, (u32)r->mem, (u32)r->mem, (u32)(r->mem >> 32), (u32)(r->mem >> 32)};
   rec_words(GPU_R_RESOURCE, w, 15);
@@ -314,7 +342,7 @@ IMP(d3d11, Device_CreateBuffer) { // (desc, initial data, &buffer)
   r->mem = (uptr)aligned_alloc(256, (size_t)r->slot_bytes * r->slots);
   if (!r->mem) { free(r); RET(E_OUTOFMEMORY); return; }
   memset((void *)GP(r->mem), 0, (size_t)r->slot_bytes * r->slots);
-  r->busy = calloc(r->slots, 4);
+  r->busy = calloc(r->slots, 4); r->held = calloc(r->slots, 1);
   if (init && M64(init)) memcpy((void *)GP(r->mem), (void *)GP(M64(init)), r->bytes);
   res_record(r);
   if (rt_trace) rt_log("d3d11: buffer %u %u bytes usage %u bind 0x%x, %u slots", r->o.id, r->bytes, r->usage, r->bind, r->slots);
@@ -538,13 +566,15 @@ static void create_shader(Cpu *c, int k, u64 code, u64 size, u64 out) {
 }
 IMP(d3d11, Device_CreateVertexShader) { create_shader(c, K_VS, ARG(1), ARG(2), ARG(4)); }   // (code, size, class linkage, &shader)
 IMP(d3d11, Device_CreatePixelShader) { create_shader(c, K_PS, ARG(1), ARG(2), ARG(4)); }
-// WebGPU has no geometry, hull or domain stage: their shaders are refused (E_NOTIMPL, and *shader null), once said
+// WebGPU has no geometry, hull or domain stage. A hull or domain shader is refused (E_NOTIMPL, and *shader null), once
+// said. A geometry shader is made, and a draw with one bound is not drawn (prepare_draw): refused, ezEngine left its
+// permutation half made (three bind group layouts and a pipeline layout never freed: its allocator's assert at exit).
 static void no_stage(Cpu *c, const char *what, u64 out) {
   static int told; if (!told++) rt_log("d3d11: %s: E_NOTIMPL (WebGPU has no geometry, hull or domain stage)", what);
   if (out) M64(out) = 0;
   RET(0x80004001u);
 }
-IMP(d3d11, Device_CreateGeometryShader) { no_stage(c, "CreateGeometryShader", ARG(4)); }
+IMP(d3d11, Device_CreateGeometryShader) { create_shader(c, K_GS, ARG(1), ARG(2), ARG(4)); }
 IMP(d3d11, Device_CreateHullShader) { no_stage(c, "CreateHullShader", ARG(4)); }
 IMP(d3d11, Device_CreateDomainShader) { no_stage(c, "CreateDomainShader", ARG(4)); }
 IMP(d3d11, Device_CreateComputeShader) { create_shader(c, K_CS, ARG(1), ARG(2), ARG(4)); }
@@ -679,6 +709,11 @@ IMP(d3d11, Context_SetMarkerInt) {}
 IMP(d3d11, Context_BeginEventInt) {}
 IMP(d3d11, Context_EndEvent) {}
 IMP(d3d11, Context_IsAnnotationEnabled) { RET(0); }
+// the immediate context records no command list (DXGI_ERROR_INVALID_CALL), and no deferred context makes one to execute
+IMP(d3d11, Context_FinishCommandList) { if (ARG(2)) M64(ARG(2)) = 0; RET(0x887A0001u); }
+IMP(d3d11, Context_ExecuteCommandList) {}
+IMP(d3d11, Context_GetHardwareProtectionState) { if (ARG(1)) M32(ARG(1)) = 0; }
+IMP(d3d11, Context_SetHardwareProtectionState) {}
 
 // bindings: (start, count, objects) into a stage's array
 static void set_many(void *arr, u32 cap, u32 start, u32 n, u64 list, u32 *count, int *dirty) {
@@ -711,14 +746,17 @@ IMP(d3d11, Context_CSSetSamplers) { set_smps(c, 2); }
 IMP(d3d11, Context_VSSetShader) { set_shader(c, 0); } // (shader, class instances, count)
 IMP(d3d11, Context_PSSetShader) { set_shader(c, 1); }
 IMP(d3d11, Context_CSSetShader) { set_shader(c, 2); }
-// the stages without a table yet (hull, domain, geometry): a shader set there is noted once, and its draws go without it
-static void unsupported_stage(Cpu *c, const char *what) { static int told; if (ARG(1) && !told) { told = 1; rt_log("d3d11: %s: the hull, domain and geometry stages are not drawn yet", what); } }
-IMP(d3d11, Context_GSSetShader) { unsupported_stage(c, "GSSetShader"); }
+// the stages without a table yet (hull, domain): a shader set there is noted once, and its draws go without it
+static void unsupported_stage(Cpu *c, const char *what) { static int told; if (ARG(1) && !told) { told = 1; rt_log("d3d11: %s: the hull and domain stages are not drawn yet", what); } }
+IMP(d3d11, Context_GSSetShader) { CTX; hold(&x->gs, obj(ARG(1))); }   // (shader, class instances, count)
 IMP(d3d11, Context_HSSetShader) { unsupported_stage(c, "HSSetShader"); }
 IMP(d3d11, Context_DSSetShader) { unsupported_stage(c, "DSSetShader"); }
 IMP(d3d11, Context_GSSetConstantBuffers) {}
 IMP(d3d11, Context_HSSetConstantBuffers) {}
 IMP(d3d11, Context_DSSetConstantBuffers) {}
+IMP(d3d11, Context_GSSetConstantBuffers1) {}
+IMP(d3d11, Context_HSSetConstantBuffers1) {}
+IMP(d3d11, Context_DSSetConstantBuffers1) {}
 IMP(d3d11, Context_GSSetShaderResources) {}
 IMP(d3d11, Context_HSSetShaderResources) {}
 IMP(d3d11, Context_DSSetShaderResources) {}
@@ -840,6 +878,9 @@ static u64 sampler_table(Ctx *x, Stage *st) {
 }
 static int cbs_moved(Stage *st, View **uav, u32 uavs) { for (u32 i = 0; i < 14; i++) if ((st->cb[i] ? slot_va(st->cb[i]) : 0) != st->cb_va[i]) return 1; return slots_sig(st, uav, uavs) != st->slots_sig; }
 static void use_buffer(Ctx *x, Res *r) { if (r && r->dim == 0) r->busy[r->cur] = x->batch; else if (r) r->last = x->batch; }
+// What the GPU writes to a buffer the app cannot read (GPU_RESOURCE_WRITE_ONLY) stays on the GPU: the back end holds
+// those bytes, and guest memory has them no more. gpu_wrote(): the GPU writes the buffer's current slot.
+static void gpu_wrote(Res *r) { if (r && r->dim == 0 && r->held && !(r->cpu & 0x20000)) r->held[r->cur] = 1; }
 
 // pipeline states: one for each set of shaders, layout, states, targets and topology type
 typedef struct { void *vs, *ps, *il, *blend, *rast, *depth; u32 topo_type, rtv[8], dsv, samples, sample_mask; } PsoKey;
@@ -904,6 +945,7 @@ static void batch_start(Ctx *x) {
 static int prepare_draw(Ctx *x) {
   Stage *vs = &x->st[0], *ps = &x->st[1];
   if (!vs->shader) { static int told; if (!told++) rt_log("d3d11: a draw without a vertex shader: skipped"); return 0; }
+  if (x->gs) { static int told; if (!told++) rt_log("d3d11: a draw with a geometry shader: skipped (WebGPU has no geometry stage)"); return 0; }
   arena_room(x);
   batch_start(x);
   if (!(x->tables_sent & SENT_ROOT)) { x->tables_sent |= SENT_ROOT; u32 *p = emit(x, GPU_L_ROOTSIG, 2); p[0] = 0; p[1] = root_signature(0); }
@@ -927,7 +969,7 @@ static int prepare_draw(Ctx *x) {
     }
     for (u32 i = 0; i < 14; i++) use_buffer(x, st->cb[i]);
     for (u32 i = 0; i < st->n_srv; i++) if (st->srv[i]) use_buffer(x, st->srv[i]->res);
-    for (u32 i = 0; i < 8; i++) if (st->uav[i]) use_buffer(x, st->uav[i]->res);
+    for (u32 i = 0; i < 8; i++) if (st->uav[i]) { use_buffer(x, st->uav[i]->res); gpu_wrote(st->uav[i]->res); }
   }
   for (u32 i = 0; i < x->n_vb && !x->vb_dirty; i++) if (x->vb[i].buf && slot_va(x->vb[i].buf) + x->vb[i].offset != x->vb_va[i]) x->vb_dirty = 1;
   if (x->vb_dirty && x->n_vb) {
@@ -972,6 +1014,24 @@ IMP(d3d11, Context_Draw) { CTX; if (!prepare_draw(x)) return; u32 *p = emit(x, G
 IMP(d3d11, Context_DrawInstanced) { CTX; if (!prepare_draw(x)) return; u32 *p = emit(x, GPU_L_DRAW, 4); p[0] = (u32)ARG(1); p[1] = (u32)ARG(2); p[2] = (u32)ARG(3); p[3] = (u32)ARG(4); }
 IMP(d3d11, Context_DrawIndexed) { CTX; if (!prepare_draw(x)) return; u32 *p = emit(x, GPU_L_DRAW_INDEXED, 5); p[0] = (u32)ARG(1); p[1] = 1; p[2] = (u32)ARG(2); p[3] = (u32)ARG(3); p[4] = 0; } // (indices, first, base vertex)
 IMP(d3d11, Context_DrawIndexedInstanced) { CTX; if (!prepare_draw(x)) return; u32 *p = emit(x, GPU_L_DRAW_INDEXED, 5); p[0] = (u32)ARG(1); p[1] = (u32)ARG(2); p[2] = (u32)ARG(3); p[3] = (u32)ARG(4); p[4] = (u32)ARG(5); }
+// the arguments of an indirect draw or dispatch stay on the GPU (a compute shader may have written them): the words
+// name the buffer and the offset into it, from the slot it is at now. `bytes`: the arguments' size. An offset that is
+// not a multiple of 4 or runs past the buffer is a call Direct3D 11's debug layer refuses: dropped, said once
+static int indirect_at(Res *r, u32 off, u32 bytes, u64 *at) {
+  if (!r || r->dim || (off & 3) || (u64)off + bytes > r->bytes) { static int told; if (!told++) rt_log("d3d11: an indirect call with no buffer or arguments outside it: skipped"); return 0; }
+  *at = slot_va(r) - r->mem + off; return 1;
+}
+static void draw_indirect(Ctx *x, u32 op, u64 buf, u32 off, u32 bytes) { // (buffer, offset)
+  Res *r = res_of(buf); u64 at;
+  if (!indirect_at(r, off, bytes, &at) || !prepare_draw(x)) return;
+  at = slot_va(r) - r->mem + off;   // (prepare_draw may have waited for the GPU; the slot is the same)
+  u32 *p = emit(x, op, 3); p[0] = r->o.id; p[1] = (u32)at; p[2] = (u32)(at >> 32);
+  use_buffer(x, r);
+}
+IMP(d3d11, Context_DrawInstancedIndirect) { CTX; draw_indirect(x, GPU_L_DRAW_INDIRECT, ARG(1), (u32)ARG(2), 16); }
+IMP(d3d11, Context_DrawIndexedInstancedIndirect) { CTX; draw_indirect(x, GPU_L_DRAW_INDEXED_INDIRECT, ARG(1), (u32)ARG(2), 20); }
+// stream output is not drawn (SOSetTargets), so no buffer holds what DrawAuto would draw: nothing, said once
+IMP(d3d11, Context_DrawAuto) { static int told; if (!told++) rt_log("d3d11: DrawAuto: no stream output here, nothing drawn"); }
 // clears: copies of the view's descriptor, as D3D12's lists carry
 IMP(d3d11, Context_ClearRenderTargetView) { CTX; View *v = (View *)obj(ARG(1)); if (!v) return; u32 *p = emit(x, GPU_L_CLEAR_RTV, 12); memcpy(p, v->w, 32); memcpy(p + 8, (void *)GP(ARG(2)), 16); use_buffer(x, v->res); }
 IMP(d3d11, Context_ClearDepthStencilView) { // (view, flags, depth (xmm2... the fourth argument: xmm3), stencil)
@@ -981,6 +1041,7 @@ IMP(d3d11, Context_ClearDepthStencilView) { // (view, flags, depth (xmm2... the 
 IMP(d3d11, Context_ClearState) {
   CTX;
   for (int s = 0; s < STAGES; s++) { Stage *st = &x->st[s]; hold(&st->shader, 0); set_many(st->cb, 14, 0, 14, 0, 0, 0); set_many(st->srv, 128, 0, 128, 0, &st->n_srv, 0); set_many(st->smp, 16, 0, 16, 0, &st->n_smp, 0); set_many(st->uav, 8, 0, 8, 0, 0, 0); st->dirty = st->smp_dirty = 1; }
+  hold(&x->gs, 0);
   hold(&x->cs.shader, 0); set_many(x->cs.cb, 14, 0, 14, 0, 0, 0); set_many(x->cs.srv, 128, 0, 128, 0, &x->cs.n_srv, 0); set_many(x->cs.smp, 16, 0, 16, 0, &x->cs.n_smp, 0); set_many(x->cs_uav, 64, 0, 64, 0, &x->n_cs_uav, 0);
   for (u32 i = 0; i < 32; i++) hold(&x->vb[i].buf, 0);
   x->n_vb = 0; hold(&x->ib, 0); hold(&x->il, 0); hold(&x->blend, 0); hold(&x->rast, 0); hold(&x->depth, 0); set_targets(x, 0, 0, 0);
@@ -1019,7 +1080,7 @@ IMP(d3d11, Context_PSGetShader) { CTX; get_shader(c, x->st[1].shader); }
 IMP(d3d11, Context_CSGetShader) { CTX; get_shader(c, x->cs.shader); }
 IMP(d3d11, Context_CSGetUnorderedAccessViews) { CTX; get_many(x->cs_uav, 64, (u32)ARG(1), (u32)ARG(2), ARG(3)); }
 // the stages without shaders here (geometry, hull, domain): nothing bound
-IMP(d3d11, Context_GSGetShader) { get_shader(c, 0); }
+IMP(d3d11, Context_GSGetShader) { CTX; get_shader(c, x->gs); }
 IMP(d3d11, Context_HSGetShader) { get_shader(c, 0); }
 IMP(d3d11, Context_DSGetShader) { get_shader(c, 0); }
 IMP(d3d11, Context_GSGetConstantBuffers) { get_none(ARG(3), (u32)ARG(2)); }
@@ -1067,6 +1128,16 @@ IMP(d3d11, Context_RSGetScissorRects) {
 }
 
 // ---- copies and the CPU's writes ----
+// buffer_home(): the app writes [lo, hi) of a buffer's slot that the GPU wrote (gpu_wrote), so the back end takes them
+// from guest memory again (GPU_L_BUFFER_HOME); with `keep` the app writes only some of them, and what the GPU wrote
+// comes back into guest memory first.
+static void buffer_home(Ctx *x, Res *r, u32 lo, u32 hi, int keep) {
+  if (!r->held || !r->held[r->cur]) return;
+  u64 a = slot_va(r) - r->mem + lo;
+  u32 *p = emit(x, GPU_L_BUFFER_HOME, 6); p[0] = r->o.id; p[1] = (u32)a; p[2] = (u32)(a >> 32); p[3] = hi - lo; p[4] = 0; p[5] = keep;
+  if (keep) ctx_finish(x);
+  if (keep || (!lo && hi >= r->bytes)) r->held[r->cur] = 0;
+}
 // the buffer's next slot, free of the GPU; `keep`: with the current slot's bytes
 static u64 rename_buffer(Ctx *x, Res *r, int keep) {
   u32 k = (r->cur + 1) % r->slots;
@@ -1082,8 +1153,10 @@ IMP(d3d11, Context_UpdateSubresource) {
   if (r->dim == 0) {
     u32 lo = box ? M32(box) : 0, hi = box ? M32(box + 12) : r->bytes; if (hi > r->bytes) hi = r->bytes; if (lo >= hi) return;
     u64 at = slot_va(r);
-    if (batch_busy(x, r->busy[r->cur])) at = r->slots > 1 ? rename_buffer(x, r, lo > 0 || hi < r->bytes) : (ctx_finish(x), slot_va(r));
+    int whole = !lo && hi >= r->bytes, stay = r->slots < 2 || (!whole && r->held && r->held[r->cur]);   // (a held slot's other bytes are on the GPU: no other slot has them)
+    if (batch_busy(x, r->busy[r->cur])) at = stay ? (ctx_finish(x), slot_va(r)) : rename_buffer(x, r, !whole);
     memcpy((void *)GP(at + lo), (void *)GP(src), hi - lo);
+    buffer_home(x, r, lo, hi, 0);
     return;
   }
   ctx_flush(x); // the words before see the old texels
@@ -1098,6 +1171,7 @@ IMP(d3d11, Context_CopyResource) { // (dst, src)
   CTX; Res *d = res_of(ARG(1)), *s = res_of(ARG(2)); if (!d || !s) return;
   if (d->dim == 0 && s->dim == 0) {
     if (batch_busy(x, d->busy[d->cur]) && d->slots > 1 && d->busy[d->cur] != x->batch) rename_buffer(x, d, 0);
+    gpu_wrote(d);
     u32 *p = emit(x, GPU_L_COPY_BUFFER, 8); u64 a = slot_va(d) - d->mem, b = slot_va(s) - s->mem, n = d->bytes < s->bytes ? d->bytes : s->bytes;
     p[0] = d->o.id; p[1] = (u32)a; p[2] = (u32)(a >> 32); p[3] = s->o.id; p[4] = (u32)b; p[5] = (u32)(b >> 32); p[6] = (u32)n; p[7] = 0;
   } else { u32 *p = emit(x, GPU_L_COPY_RESOURCE, 2); p[0] = d->o.id; p[1] = s->o.id; }
@@ -1108,6 +1182,7 @@ IMP(d3d11, Context_CopySubresourceRegion) {
   CTX; Res *d = res_of(ARG(1)), *s = res_of(ARG(6)); u64 box = ARG(8); if (!d || !s) return;
   if (d->dim == 0 && s->dim == 0) {
     u32 lo = box ? M32(box) : 0, hi = box ? M32(box + 12) : s->bytes, to = (u32)ARG(3);
+    gpu_wrote(d);
     u32 *p = emit(x, GPU_L_COPY_BUFFER, 8); u64 a = slot_va(d) - d->mem + to, b = slot_va(s) - s->mem + lo, n = hi - lo;
     p[0] = d->o.id; p[1] = (u32)a; p[2] = (u32)(a >> 32); p[3] = s->o.id; p[4] = (u32)b; p[5] = (u32)(b >> 32); p[6] = (u32)n; p[7] = 0;
   } else { // texture to texture: D3D12's locations by subresource (type 0), and the box
@@ -1174,6 +1249,14 @@ static void clear_uav(Ctx *x, View *v, u64 values, int is_float) {
 }
 IMP(d3d11, Context_ClearUnorderedAccessViewUint) { CTX; clear_uav(x, (View *)obj(ARG(1)), ARG(2), 0); }
 IMP(d3d11, Context_ClearUnorderedAccessViewFloat) { CTX; clear_uav(x, (View *)obj(ARG(1)), ARG(2), 1); }
+// (view, colour[4], rectangles, count): the whole of a render target or unordered access view, as their own clears do;
+// a clear of some rectangles only is not done (said once)
+IMP(d3d11, Context_ClearView) {
+  CTX; View *v = (View *)obj(ARG(1)); if (!v || !ARG(2)) return;
+  if (ARG(3) && (u32)ARG(4)) { static int told; if (!told++) rt_log("d3d11: ClearView of rectangles: not done"); return; }
+  if (v->o.kind == K_RTV) { u32 *p = emit(x, GPU_L_CLEAR_RTV, 12); memcpy(p, v->w, 32); memcpy(p + 8, (void *)GP(ARG(2)), 16); use_buffer(x, v->res); }
+  else if (v->o.kind == K_UAV) clear_uav(x, v, ARG(2), 1);
+}
 
 // (resource, subresource, type, flags, D3D11_MAPPED_SUBRESOURCE {data, row pitch, depth pitch}): types 1 read, 2 write,
 // 3 read and write, 4 write with DISCARD, 5 write with NO_OVERWRITE
@@ -1182,7 +1265,8 @@ IMP(d3d11, Context_Map) {
   if (!r) { RET(E_INVALIDARG); return; }
   if (r->dim == 0) {
     u64 at = slot_va(r);
-    if (type == 4) at = r->slots > 1 ? rename_buffer(x, r, 0) : (batch_busy(x, r->busy[r->cur]) ? (ctx_finish(x), at) : at);
+    if (type == 4) { at = r->slots > 1 ? rename_buffer(x, r, 0) : (batch_busy(x, r->busy[r->cur]) ? (ctx_finish(x), at) : at); buffer_home(x, r, 0, r->bytes, 0); }
+    else if (type != 1 && r->held && r->held[r->cur]) buffer_home(x, r, 0, r->bytes, 1);   // (it writes some bytes, which ones is not known: all of them are in guest memory first)
     else if (type != 5 && (batch_busy(x, r->busy[r->cur]) || type != 2)) { // the GPU's writes are there, its reads done
       if (ARG(4) & 0x100000 && batch_busy(x, r->busy[r->cur])) { ctx_flush(x); RET(DXGI_ERROR_WAS_STILL_DRAWING); return; } // D3D11_MAP_FLAG_DO_NOT_WAIT
       ctx_finish(x);
@@ -1240,7 +1324,8 @@ IMP(d3d11, Context_End) {
 IMP(d3d11, Context_GetData) { // (query, data, size, flags): D3D11_ASYNC_GETDATA_DONOTFLUSH is 1
   CTX; Query *q = (Query *)obj(ARG(1)); u64 d = ARG(2); u32 n = (u32)ARG(3);
   if (!q) { RET(E_INVALIDARG); return; }
-  if (batch_busy(x, q->done)) { if (q->done == x->batch && !(ARG(4) & 1)) ctx_flush(x); RET(S_FALSE); return; }
+  // not done: on a virtual clock the thread that asks again in a loop waits for the host, not for time (process.c)
+  if (batch_busy(x, q->done)) { if (q->done == x->batch && !(ARG(4) & 1)) ctx_flush(x); rt_clock_host_busy(); RET(S_FALSE); return; }
   if (d && n) {
     memset((void *)GP(d), 0, n);
     u64 count = q->buf ? *(u64 *)(uptr)q->buf->mem : 0;
@@ -1270,9 +1355,9 @@ static u32 cs_pso(Shader *s) {
   rec_end();
   return s->pso = id;
 }
-static void dispatch(Ctx *x, u32 gx, u32 gy, u32 gz) {
+static int prepare_dispatch(Ctx *x) {
   Stage *st = &x->cs;
-  if (!st->shader) { static int told; if (!told++) rt_log("d3d11: a dispatch without a compute shader: skipped"); return; }
+  if (!st->shader) { static int told; if (!told++) rt_log("d3d11: a dispatch without a compute shader: skipped"); return 0; }
   arena_room(x); batch_start(x);
   if (!(x->tables_sent & 1u << 17)) { x->tables_sent |= 1u << 17; u32 *p = emit(x, GPU_L_ROOTSIG, 2); p[0] = 1; p[1] = root_signature(1); }
   if (st->dirty || !st->table || t_rows(st) > st->t_rows || cbs_moved(st, x->cs_uav, 64)) { st->table = stage_table(x, st, x->cs_uav, 64); x->tables_sent &= ~(1u << 18); }
@@ -1282,12 +1367,16 @@ static void dispatch(Ctx *x, u32 gx, u32 gy, u32 gz) {
   emit(x, GPU_L_PSO, 1)[0] = cs_pso(st->shader); x->pso = 0;   // (the next draw says its own again)
   for (u32 i = 0; i < 14; i++) use_buffer(x, st->cb[i]);
   for (u32 i = 0; i < st->n_srv; i++) if (st->srv[i]) use_buffer(x, st->srv[i]->res);
-  for (u32 i = 0; i < x->n_cs_uav; i++) if (x->cs_uav[i]) use_buffer(x, x->cs_uav[i]->res);
-  u32 *p = emit(x, GPU_L_DISPATCH, 3); p[0] = gx; p[1] = gy; p[2] = gz;
+  for (u32 i = 0; i < x->n_cs_uav; i++) if (x->cs_uav[i]) { use_buffer(x, x->cs_uav[i]->res); gpu_wrote(x->cs_uav[i]->res); }
+  return 1;
 }
-IMP(d3d11, Context_Dispatch) { CTX; dispatch(x, (u32)ARG(1), (u32)ARG(2), (u32)ARG(3)); }
-IMP(d3d11, Context_DispatchIndirect) { // (buffer, offset): the group counts the GPU may have written, read once it is done
-  CTX; Res *r = res_of(ARG(1)); if (!r || r->dim) return;
-  ctx_finish(x); u32 *g = (u32 *)(uptr)(slot_va(r) + (u32)ARG(2));
-  dispatch(x, g[0], g[1], g[2]);
+IMP(d3d11, Context_Dispatch) { CTX; if (!prepare_dispatch(x)) return; u32 *p = emit(x, GPU_L_DISPATCH, 3); p[0] = (u32)ARG(1); p[1] = (u32)ARG(2); p[2] = (u32)ARG(3); }
+// (buffer, offset): the group counts stay on the GPU, as an indirect draw's arguments (before, the context waited for
+// the GPU and read them)
+IMP(d3d11, Context_DispatchIndirect) {
+  CTX; Res *r = res_of(ARG(1)); u32 off = (u32)ARG(2); u64 at;
+  if (!indirect_at(r, off, 12, &at) || !prepare_dispatch(x)) return;
+  at = slot_va(r) - r->mem + off;
+  u32 *p = emit(x, GPU_L_DISPATCH_INDIRECT, 3); p[0] = r->o.id; p[1] = (u32)at; p[2] = (u32)(at >> 32);
+  use_buffer(x, r);
 }

@@ -44,12 +44,13 @@ static void *waiter_main(void *arg) {
   (void)arg;
   for (;;) {
     u32 e = __atomic_load_n(&ring[GPU_H_EPOCH], __ATOMIC_ACQUIRE);
-    pthread_mutex_lock(&waiter_lock);
+    pthread_mutex_lock(&waiter_lock); int fired = 0;
     for (Waiter **pw = &waiters; *pw;) {
       Waiter *w = *pw;
-      if (fence_value(w->f) >= w->value) { *pw = w->next; set_event(w->event); free(w); } else pw = &w->next;
+      if (fence_value(w->f) >= w->value) { *pw = w->next; set_event(w->event); free(w); fired++; } else pw = &w->next;
     }
     pthread_mutex_unlock(&waiter_lock);
+    if (fired) rt_clock_host_pending(-fired);
     __builtin_wasm_memory_atomic_wait32((int *)&ring[GPU_H_EPOCH], (int)e, 100000000);
   }
   return 0;
@@ -620,6 +621,7 @@ IMP(d3d12, Fence_SetEventOnCompletion) { // (value, event): no event = wait here
   if (!ev) { fence_wait(self, v); RET(S_OK); return; }
   if (fence_value(self) >= v) { set_event(ev); RET(S_OK); return; }
   Waiter *w = calloc(1, sizeof *w); w->f = self; w->value = v; w->event = ev;
+  rt_clock_host_pending(1);   // a virtual clock does not move for a thread that waits on the GPU (process.c)
   pthread_mutex_lock(&waiter_lock); w->next = waiters; waiters = w;
   if (!waiter_thread) { waiter_thread = 1; pthread_t t; pthread_create(&t, 0, waiter_main, 0); pthread_detach(t); }
   pthread_mutex_unlock(&waiter_lock);

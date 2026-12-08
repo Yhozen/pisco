@@ -23,7 +23,7 @@
 #                                                          (built from its source; needs cc and make); pisco needs it not
 #   linux-headers  the Linux kernel's headers (Alpine 3.20's linux-headers 6.6 and, for <drm/...>, its libdrm-dev, each
 #          checked by sha256) in ~/tools/linux-headers-6.6-r0      tools/build-fastfetch.sh, tools/build-neofetch.sh
-#   wasm64 wasi-libc and compiler-rt's builtins for wasm64 in ~/tools/wasm64-sysroot-34, built from their sources
+#   wasm64 wasi-libc and compiler-rt's builtins for wasm64 in ~/tools/wasm64-sysroot-34.1, built from their sources
 #          (tools/wasm64/build-sysroot.sh; cmake 3.26 and ninja, from PyPI if older; 2 minutes)   tools/build-app.sh
 #                                                          WIDTH=wasm64: guest memory past 4 GiB (docs/memory.md)
 #   musl   musl 1.2.5 in ~/tools/musl-1.2.5                fixtures/linux-hello, tools/build-fastfetch.sh: Linux apps are
@@ -83,9 +83,9 @@ for step in ${*:-wasi mingw rust naga dxil wine dxc upx reuse stella atari800 in
       WASI_SDK=${WASI_SDK:-$T/$(lock wasi-sdk "$HOST" dir)} "$root/tools/hermes/build.sh" "$tmp/hermes.tar.gz" "$tmp/yoga.tar.gz" "$T/hermes-$v"; rm -rf "$tmp"
     fi ;;
   wasm64)
-    if [ -f "$T/wasm64-sysroot-34/sysroot/lib/wasm64-wasip1-threads/libc.a" ]; then echo "have $T/wasm64-sysroot-34"; else
+    if [ -f "$T/wasm64-sysroot-34.1/sysroot/lib/wasm64-wasip1-threads/libc.a" ]; then echo "have $T/wasm64-sysroot-34.1"; else
       tmp=$(mktemp -d "$T/.fetch.XXXXXX"); fetch wasi-libc source "$tmp/wasi-libc.tar.gz"; fetch llvm-project source "$tmp/llvm.tar.xz"
-      WASI_SDK=${WASI_SDK:-$T/$(lock wasi-sdk "$HOST" dir)} "$root/tools/wasm64/build-sysroot.sh" "$tmp/wasi-libc.tar.gz" "$tmp/llvm.tar.xz" "$T/wasm64-sysroot-34"; rm -rf "$tmp"
+      WASI_SDK=${WASI_SDK:-$T/$(lock wasi-sdk "$HOST" dir)} "$root/tools/wasm64/build-sysroot.sh" "$tmp/wasi-libc.tar.gz" "$tmp/llvm.tar.xz" "$T/wasm64-sysroot-34.1"; rm -rf "$tmp"
     fi ;;
   musl)
     # for the baseline x86-64 the runtime's virtual CPU is (rt/linux-x64/), whatever gcc defaults to (Ubuntu 26.04's

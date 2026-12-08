@@ -32,12 +32,22 @@ The machine has 8 GB and no swap: Linux's overcommit check refuses Wine a 12 GiB
 (`--dense`: every byte written) of 8 GiB or more needs a bigger machine, and is still to do.
 
 A wasm64 build needs a C library for wasm64 (`tools/wasm64/build-sysroot.sh` after `tools/wasm64/port-wasi-libc.py`;
-`tools/setup-toolchain.sh wasm64` puts it in `~/tools/wasm64-sysroot-34`) and hosts that make a 64-bit memory and take
+`tools/setup-toolchain.sh wasm64` puts it in `~/tools/wasm64-sysroot-34.1`) and hosts that make a 64-bit memory and take
 BigInt pointers ([spec/host.md](spec/host.md), `web/memory64.mjs`). A 64-bit app's regions of 1 MiB or more come
 straight from `memory.grow` (`rt/core.c`, `RT_SPANS`) and are not written to zero them; a released one is reused and
 zeroed only where a page is not zero (`rt_zero_pages`). In wasm32 a request of 4 GiB or more fails. `lock cmpxchg16b`
 runs under one of 64 spin locks (`rt/cpu.h` `X16_LOCK`). How it was built and the bugs it found:
 [folded](folded.md#memory-mem0-what-it-took).
+
+The library's folder was `wasm64-sysroot-34` until 2026-12-07: the port read each import's declaration with its type
+and name on one line, and `poll_oneoff`'s are on two, so its four pointers were still cut to 32 bits. A sleep
+(`nanosleep`: `Sleep`, the mixer's thread) from a thread whose stack is above 4 GiB, as every thread but the first is
+with the high heap, gave the host the address less 4 GiB: it read a time of 0 there, did not wait, and wrote its count
+of events (a word of zeros) there. The thread span. Found in a Chrome trace of ezEngine's Testing Chambers
+([ezengine.md](ezengine.md#threads-that-did-not-sleep)). The port now takes the two lines, counts the declarations it
+read against those there, and stops if a wrapper still cuts a pointer or a size; `fixtures/memory64 --where`'s thread
+sleeps five times 20 ms and checks the time (0 ms with the old library with the high heap, `tests/run.sh memory64`).
+A new folder name, so the old library is not used by mistake.
 
 ## In Chrome (MEM1, 2026-12-06)
 
