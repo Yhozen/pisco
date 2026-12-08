@@ -1,0 +1,24 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# bench [iterations]: CoreMark once per ISA in this guest; one line each.
+# Without iterations each run lasts at least 10 s (CoreMark's own rule).
+list="x86_64 aarch64 riscv64"
+# i386 (the same CoreMark built for i686: kwemu's x86 front end in 32-bit mode)
+command -v coremark-i386 >/dev/null && list="x86_64 i386 aarch64 riscv64"
+# the pisco-lifted x86-64 build, when the initramfs has it (a wasm module run through kwwasi)
+command -v coremark-x86_64-aot >/dev/null && list="$list x86_64-aot"
+# the riscv64 build lifted ahead of time by pisco (its RV64 front end; a WASI module)
+command -v coremark-riscv64-aot >/dev/null && list="$list riscv64-aot"
+# the aarch64 build lifted ahead of time by pisco (its AArch64 front end; a WASI module)
+command -v coremark-aarch64-aot >/dev/null && list="$list aarch64-aot"
+for a in $list; do
+	# -jit: the ELF on kwemu even when it has a translation (which coremark-$a would run)
+	c=coremark-$a; case $a in *-aot) ;; *) c=coremark-$a-jit;; esac
+	if [ -n "$1" ]; then out=$($c 0x0 0x0 0x66 "$1" 2>&1); else out=$($c 2>&1); fi
+	ips=$(echo "$out" | sed -n 's/^Iterations\/Sec *: //p')
+	secs=$(echo "$out" | sed -n 's/^Total time (secs): //p')
+	it=$(echo "$out" | sed -n 's/^Iterations *: //p')
+	if [ -z "$ips" ]; then echo "BENCH $a: did not run${out:+ ($out)}"; continue; fi
+	crc=$(echo "$out" | grep -q 'crclist *: 0xe714' && echo "crc ok" || echo "CRC BAD")
+	printf 'BENCH %-10s %10.1f it/s  %6d it  %7.2f s  %s\n' "$a" "$ips" "$it" "$secs" "$crc"
+done

@@ -121,10 +121,16 @@ void rt_vfree(u64 a) {   // (a host address: the same as GP(a) where guest addre
 void rt_again(Cpu *c, void (*fn)(Cpu *)) { fn(c); }
 
 // ---- lifted functions: an indirect call or jump finds its target by address ----
+// A direct-mapped cache in front of the binary search: each slot holds an index into fn_addrs, checked against
+// the address on use, so a stale or racing slot only costs the search (u32 slots: whole loads and stores).
+static u32 fn_cache[4096];
 int rt_fn_index(u64 t) {
+  u32 h = (u32)(t ^ (t >> 12)) & 4095, k = __atomic_load_n(&fn_cache[h], __ATOMIC_RELAXED);
+  if (k < fn_count && fn_addrs[k] == t) return (int)k;
   unsigned lo = 0, hi = fn_count;
   while (lo < hi) { unsigned m = (lo + hi) / 2; if (fn_addrs[m] < t) lo = m + 1; else hi = m; }
-  return lo < fn_count && fn_addrs[lo] == t ? (int)lo : -1;
+  if (lo < fn_count && fn_addrs[lo] == t) { __atomic_store_n(&fn_cache[h], (u32)lo, __ATOMIC_RELAXED); return (int)lo; }
+  return -1;
 }
 // The targets found last, 1,024 of them by a hash of the address: a call that goes where one went before is one load
 // and one compare, where the search over a program's functions (16,000 in Stockfish) is 14 steps. An entry is one

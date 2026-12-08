@@ -1,0 +1,224 @@
+From 420f313e55efbecab1f0768398d7e94946a36b17 Mon Sep 17 00:00:00 2001
+From: Gabriel Perez <gabriel@garox.org>
+Date: Mon, 7 Dec 2026 16:38:48 -0300
+Subject: [PATCH] x64: compat-mode MOV moffs and PUSH imm/m32 as JIT ops
+
+In i386 code (compatibility mode) A0-A3 (MOV AL/AX/EAX <-> [disp32]) and
+PUSH imm32/imm8/m32 were decoded as generic ops: each left compiled code
+for the reference executor. The i386 Doom build runs 237M of the moffs
+forms and 54M pushes in its timedemo.
+
+A0-A3 without a segment override become load_u/store_r of [disp32]
+(base 17, absolute in compatibility mode: the ModRM form's encoding, DS).
+PUSH imm and PUSH m32 become a new op push_v: the operand is read first,
+then the stack written as push_r.
+
+i386 Doom timedemo: 68.9/66.9 -> 88.0/84.0 fps (+27 %), same frames and
+last picture. The unit test now covers the moffs and push forms in both
+modes (rel32 loop, a final compat moffs read fault). zig build
+test-x64-unit: all variants 109/109; test/x64-test.mjs 212 ok.
+---
+ src/x64/jit/mem.zig   | 20 +++++++++++++++++++-
+ src/x64/jit/tests.zig | 31 ++++++++++++++++++++++++++++---
+ src/x64/opexec.zig    | 17 +++++++++++++++++
+ src/x64/ops.zig       | 25 +++++++++++++++++++++++++
+ 4 files changed, 89 insertions(+), 4 deletions(-)
+
+diff --git a/src/x64/jit/mem.zig b/src/x64/jit/mem.zig
+index 4f34778..19a34c6 100644
+--- a/src/x64/jit/mem.zig
++++ b/src/x64/jit/mem.zig
+@@ -29,6 +29,7 @@ pub const kinds = [_]H{
+     .alu_mem,
+     .imul_m,
+     .inc_dec_m,
++    .push_v,
+ };
+ 
+ pub const Ext = struct {};
+@@ -37,7 +38,7 @@ const lt0 = cm.l_mem;
+ 
+ pub fn supported(o: Op) bool {
+     return switch (o.h) {
+-        .lea_m, .load_u, .load_s, .store_r, .store_i, .push_r, .pop_r, .alu_m, .alu_mem, .imul_m, .inc_dec_m => true,
++        .lea_m, .load_u, .load_s, .store_r, .store_i, .push_r, .pop_r, .alu_m, .alu_mem, .imul_m, .inc_dec_m, .push_v => true,
+         .load_v, .store_v => true,
+         else => false,
+     };
+@@ -104,6 +105,7 @@ pub fn usage(o: Op) Use {
+             .flags_write = true,
+         }),
+         .inc_dec_m => memAddrUse(o).with(.{ .flags_read = true, .flags_write = true }),
++        .push_v => memAddrUse(o).with(.{ .read = cm.xbit(state.RSP), .write = cm.xbit(state.RSP), .flags_read = true }),
+         else => unreachable,
+     };
+ }
+@@ -460,6 +462,22 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
+             if (o.sz == 32) e.mem(W.i64_store32, 0, 0) else e.mem(W.i64_store, 0, 0);
+             advanceStack(e, -@as(i64, @intCast(step)));
+         },
++        .push_v => {
++            if (o.aux & 0x80 != 0) {
++                var address = o;
++                address.aux &= 0x3f;
++                // the operand is read before the stack is written (a fault on either leaves ESP as it was)
++                loadScalar(e, address, at, 4);
++                e.set(cm.l_u);
++            }
++            emitStackVa(e, -4);
++            segmentCheck(e, at, 3, 4, true);
++            alignmentCheck(e, at, 4);
++            e.tlbCheck(at.k, at.pc, jc.tlb_w_off, 4);
++            if (o.aux & 0x80 != 0) e.get(cm.l_u) else e.k64(o.imm & 0xffff_ffff);
++            e.mem(W.i64_store32, 0, 0);
++            advanceStack(e, -4);
++        },
+         .pop_r => {
+             const step: u64 = o.sz >> 3;
+             emitStackVa(e, 0);
+diff --git a/src/x64/jit/tests.zig b/src/x64/jit/tests.zig
+index 28f1118..3b7af2d 100644
+--- a/src/x64/jit/tests.zig
++++ b/src/x64/jit/tests.zig
+@@ -2796,7 +2796,7 @@ test "x64 jit: targeted ALU, lazy flags, shifts, imul, cmov, setcc, bmi, stack,
+     try t.expectEqual(@as(u32, kw.KW_EV_SYSCALL), ev_t);
+ }
+ 
+-test "x64 jit: INC/DEC m and IMUL r, m keep CF and match the reference, long and compat mode" {
++test "x64 jit: INC/DEC m, IMUL r, m, PUSH imm/m and MOV moffs match the reference, long and compat mode" {
+     for ([_]bool{ false, true }) |compat| {
+         var ms: [2]Machine = .{ try Machine.init(t.allocator, compat), try Machine.init(t.allocator, compat) };
+         defer for (&ms) |*m| m.deinit();
+@@ -2828,17 +2828,42 @@ test "x64 jit: INC/DEC m and IMUL r, m keep CF and match the reference, long and
+         pushInsn(&prog, &n, &.{ 0x83, 0xdb, 0x00 }); // sbb ebx, 0 (CF kept by DEC)
+         pushInsn(&prog, &n, &.{ 0xff, 0x44, 0x8f, 0x10 }); // inc dword [rdi+rcx*4+16]
+         pushInsn(&prog, &n, &.{ 0x0f, 0xaf, 0x5c, 0x8f, 0x10 }); // imul ebx, [rdi+rcx*4+16]
++        pushInsn(&prog, &n, &.{ 0x68, 0x78, 0x56, 0x34, 0x12 }); // push 0x12345678
++        pushInsn(&prog, &n, &.{ 0x6a, 0xfb }); // push -5
++        pushInsn(&prog, &n, &.{ 0xff, 0x77, 0x08 }); // push dword/qword [rdi+8]
++        pushInsn(&prog, &n, &.{ 0xff, 0x34, 0x24 }); // push [rsp]
++        pushInsn(&prog, &n, &.{0x5a}); // pop edx
++        pushInsn(&prog, &n, &.{0x5e}); // pop esi
++        pushInsn(&prog, &n, &.{ 0x01, 0xf3 }); // add ebx, esi
++        pushInsn(&prog, &n, &.{0x5e}); // pop esi
++        pushInsn(&prog, &n, &.{ 0x31, 0xf3 }); // xor ebx, esi
++        pushInsn(&prog, &n, &.{0x5e}); // pop esi
++        pushInsn(&prog, &n, &.{ 0x29, 0xf3 }); // sub ebx, esi
++        if (compat) {
++            pushInsn(&prog, &n, &.{ 0xa1, 0x10, 0x00, 0x02, 0x00 }); // mov eax, [0x20010]
++            pushInsn(&prog, &n, &.{ 0x01, 0xd8 }); // add eax, ebx
++            pushInsn(&prog, &n, &.{ 0xa3, 0x10, 0x00, 0x02, 0x00 }); // mov [0x20010], eax
++            pushInsn(&prog, &n, &.{ 0xa0, 0x11, 0x00, 0x02, 0x00 }); // mov al, [0x20011]
++            pushInsn(&prog, &n, &.{ 0xa2, 0x23, 0x00, 0x02, 0x00 }); // mov [0x20023], al
++            pushInsn(&prog, &n, &.{ 0x66, 0xa1, 0x12, 0x00, 0x02, 0x00 }); // mov ax, [0x20012]
++            pushInsn(&prog, &n, &.{ 0x66, 0xa3, 0x25, 0x00, 0x02, 0x00 }); // mov [0x20025], ax
++        }
+         if (!compat) {
+             pushInsn(&prog, &n, &.{ 0x48, 0xff, 0x47, 0x08 }); // inc qword [rdi+8]
+             pushInsn(&prog, &n, &.{ 0x48, 0x0f, 0xaf, 0x07 }); // imul rax, [rdi]
+         }
+         pushInsn(&prog, &n, &.{ 0x83, 0xe9, 0x01 }); // sub ecx, 1
+-        const back: i64 = @as(i64, @intCast(loop)) - @as(i64, @intCast(n + 2));
+-        pushInsn(&prog, &n, &.{ 0x75, @bitCast(@as(i8, @intCast(back))) }); // jnz loop
++        const back: i32 = @intCast(@as(i64, @intCast(loop)) - @as(i64, @intCast(n + 6)));
++        const rel: [4]u8 = @bitCast(back);
++        pushInsn(&prog, &n, &.{ 0x0f, 0x85, rel[0], rel[1], rel[2], rel[3] }); // jnz loop (rel32)
+         pushInsn(&prog, &n, &.{ 0xff, 0x05, 0x00, 0x00, 0x03, 0x00 }); // inc dword [0x30000] (unmapped in compat; RIP-relative in long mode)
+         pushInsn(&prog, &n, &.{0xcc});
++        if (compat) {
++            pushInsn(&prog, &n, &.{ 0xa1, 0xf0, 0xff, 0x03, 0x00 }); // mov eax, [0x3fff0] (unmapped: a read fault)
++        }
+         for (&ms) |*m| {
+             m.mapData(0x20000, 1, PTE_R | PTE_W);
++            m.setupStack(0x30000);
+             m.code(0x10000, prog[0..n]);
+             m.regs.rip = 0x10000;
+         }
+diff --git a/src/x64/opexec.zig b/src/x64/opexec.zig
+index a168cb9..db37d86 100644
+--- a/src/x64/opexec.zig
++++ b/src/x64/opexec.zig
+@@ -1263,6 +1263,23 @@ pub fn runOps(
+                     break :sw;
+                 }
+             },
++            .push_v => {
++                const op = o[0];
++                var value: u64 = op.imm;
++                if (op.aux & 0x80 != 0) {
++                    var mem_op = op;
++                    mem_op.aux &= 0x3f;
++                    value = readScalar(s, calcEa(s, mem_op), 32) catch |err| return accessError(s, err, o, cap);
++                }
++                const new_sp = c.maskVa(r, r.gpr[c.RSP] -% 4);
++                c.writeMem(s, u32, c.segmentAddress(s, 3, new_sp), @truncate(value)) catch |err| return accessError(s, err, o, cap);
++                r.gpr[c.RSP] = new_sp & 0xffff_ffff;
++                if (cpu.priv.smc != 0) {
++                    r.rip = c.maskVa(r, vpage + op.off + op.len);
++                    pass = .side;
++                    break :sw;
++                }
++            },
+             .test_rr => {
+                 logicFlagsSized(r, readGprCode(r, o[0].d) & readGprCode(r, o[0].e), o[0].sz);
+                 dirty = false;
+diff --git a/src/x64/ops.zig b/src/x64/ops.zig
+index fc59b39..71dbcc4 100644
+--- a/src/x64/ops.zig
++++ b/src/x64/ops.zig
+@@ -56,6 +56,9 @@ pub const H = enum(u8) {
+     /// INC/DEC m (FF /0, /1), 32/64-bit: e/aux bits 0-5/imm the memory
+     /// operand as for alu_m, aux bit 6 DEC. CF is kept, as for inc_dec_r.
+     inc_dec_m,
++    /// PUSH imm and PUSH m in compatibility mode (32-bit): aux bit 7 a memory operand (e/aux bits 0-5/imm as for
++    /// alu_m), else the value in imm (e and aux 16: no registers).
++    push_v,
+ };
+ 
+ pub const BitKind = enum(u8) {
+@@ -529,6 +532,20 @@ pub fn decode(insn: d.Insn, pc: u64, off: u16, raw_off: u16, isa: u64) Dec {
+                 if (encodeMem(insn, next_raw, false)) |me|
+                     return aluMemEnc(insn, me, size, 4, if (size == 8) gpr8Code(insn.regField(), insn.has_rex) else insn.regField(), null, true, off);
+             },
++            // MOV AL/EAX, moffs and MOV moffs, AL/EAX (i386 code's absolute loads and stores of globals): the
++            // load_u / store_r of the ModRM form `[disp32]` (base 17 with an absolute disp in compatibility mode)
++            0xa0...0xa3 => if (insn.is_compat and insn.addr_size == 32 and insn.seg == 0 and !insn.p_lock) {
++                const size: u8 = if (insn.op & 1 == 0) 8 else insn.op_size;
++                const wbits: u8 = switch (size) {
++                    8 => 0,
++                    16 => 1,
++                    else => 2,
++                };
++                return .{
++                    .op = .{ .h = if (insn.op >= 0xa2) .store_r else .load_u, .d = 0, .e = 0x80 | 17, .sz = size, .len = insn.len, .aux = (wbits << 6) | 16, .off = off, .imm = insn.imm & 0xffff_ffff },
++                    .ends = false,
++                };
++            },
+             0x88...0x8b => {
+                 const size: u8 = if (insn.op & 1 == 0) 8 else insn.op_size;
+                 const store = insn.op & 2 == 0;
+@@ -569,6 +586,9 @@ pub fn decode(insn: d.Insn, pc: u64, off: u16, raw_off: u16, isa: u64) Dec {
+                 var dec = helperEnc(insn, .push_i, 0, 0, 64, 0, off);
+                 dec.op.imm |= @as(u32, @truncate(v));
+                 return dec;
++            } else if (insn.is_compat and !insn.p_66) {
++                const v = if (insn.op == 0x6a) sextVal(insn.imm, 8) else sextVal(insn.imm, 32);
++                return .{ .op = .{ .h = .push_v, .e = 16, .sz = 32, .len = insn.len, .aux = 16, .off = off, .imm = v & 0xffff_ffff }, .ends = false };
+             },
+             0x8d => if (!insn.isReg() and (insn.op_size == 32 or insn.op_size == 64)) {
+                 if (encodeMem(insn, next_raw, true)) |me| {
+@@ -690,6 +710,11 @@ pub fn decode(insn: d.Insn, pc: u64, off: u16, raw_off: u16, isa: u64) Dec {
+                         .op = .{ .h = if (sub == 2) .call_m else .jmp_m, .e = me.e, .sz = if (insn.is_compat) 32 else 64, .len = insn.len, .aux = me.idx_seg, .off = off, .imm = me.disp },
+                         .ends = true,
+                     };
++                } else if (sub == 6 and insn.is_compat and !insn.p_66) {
++                    if (encodeMem(insn, next_raw, false)) |me| return .{
++                        .op = .{ .h = .push_v, .e = me.e, .sz = 32, .len = insn.len, .aux = 0x80 | me.idx_seg, .off = off, .imm = me.disp },
++                        .ends = false,
++                    };
+                 } else if (sub == 6 and (insn.rexW() or !insn.p_66)) {
+                     if (helperMemEnc(insn, .push_m, 0, 64, 0, off)) |dec| return dec;
+                 }
+-- 
+2.47.3
+

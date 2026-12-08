@@ -10,6 +10,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 mod atari2600;
+mod rv64;
+mod a64;
+mod backend;
+use backend::{has_loop, local_regs, local_regs_fn, machine_stores, part_bytes, split_body, PIECE};
 mod avx;
 mod dos;
 mod ps5;
@@ -2986,6 +2990,16 @@ impl Emit<'_> {
             w.push_str("}rt_unimpl(0);}");
             s.insert_str(at, &w);
         }
+        // LIFTER_LOCAL_REGS=1 (a Linux app's plain functions): the registers in a local array, so that clang may keep them
+        // in wasm locals across a loop; c->r is shared memory (wasm32-wasip1-threads), so clang may not move a store to
+        // it out of a loop by itself. In sync with c->r around each statement that hands c to anyone, and at returns.
+        // (Not with a loop that counts its rounds, AGAIN: re-entered through its switch, its body would read rl unset.)
+        if local_regs() != 0 && again.is_empty() && self.img.elf && f.pads.is_empty() && f.alts.is_empty() && !self.img.dos && !self.img.machine && s[..head_len].contains("PROF_FN(")
+            && (local_regs() == 2 || has_loop(&s, head_len)) {
+            let mut t = local_regs_fn(&s, head_len);
+            t.push_str("}\n#undef R\n#define R (c->r)\n");
+            return t;
+        }
         s.push_str("}\n");
         s
     }
@@ -3128,127 +3142,6 @@ fn rare_funcs(funcs: &BTreeMap<u64, Func>, cut: &BTreeSet<u64>) -> BTreeSet<u64>
 fn again_span() -> u64 {
     static SPAN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *SPAN.get_or_init(|| std::env::var("LIFTER_AGAIN").ok().and_then(|v| v.parse().ok()).unwrap_or(1))
-}
-
-/// The most bytes of C one lifted body is written as (LIFTER_PART_BYTES; 0: no limit). clang's time on one function
-/// grows faster than its size (CodeGenPrepare, WebAssembly's register stackify and coloring): Narbacular Drop's
-/// largest body, 1.8 MB of C, took 150 s at -O1, three quarters of its build (docs/research/builder-in-the-page.md).
-fn part_bytes() -> usize {
-    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *N.get_or_init(|| match std::env::var("LIFTER_PART_BYTES").ok().and_then(|v| v.parse::<usize>().ok()) { Some(0) => usize::MAX, Some(n) => n, None => PART_BYTES })
-}
-const PART_BYTES: usize = 131072;
-/// Marks where the C of one function may go to another file than the one before it (main's --split): a body's parts.
-const PIECE: char = '\u{1}';
-
-/// A body over part_bytes() as parts: each a function of its own, `u64 p_<entry>_<k>(c, at, &flags)`, entered at one of
-/// its labels (`at`), returning the label of another part to go on at, or 0 when the guest function returns. The
-/// function itself (`f_<entry>`, or `b_<entry>` when soft entries share the body) runs the parts in turn, so a loop
-/// that crosses parts does not grow the stack. The parts are cut at labels, in address order, so the part that holds
-/// a label is known by the label's address. The flags go from part to part through `fp_`; the registers are in `c`
-/// already. Only for bodies whose one local is the flags (no landing pads, not a Linux app's, a DOS program's or a
-/// machine's), and whose returns are plain `return;` (no LIFTER_MUSTTAIL). Each part may go to a file of its own (PIECE).
-fn split_body(entry: u64, head: &str, body: &str, plain: bool) -> String {
-    // the body's lines, cut before a label once a part has its size
-    let label_of = |l: &str| -> Option<u64> { l.strip_prefix("L_").and_then(|r| r.strip_suffix(":;")).and_then(|h| u64::from_str_radix(h, 16).ok()) };
-    let mut parts: Vec<(u64, String)> = Vec::new();   // (its first label, its C)
-    let (mut cur, mut start) = (String::new(), None::<u64>);
-    for line in body.lines() {
-        if let Some(l) = label_of(line) {
-            if start.is_none() { start = Some(l); }
-            else if cur.len() >= part_bytes() {
-                writeln!(cur, "goto L_{l:x};").unwrap();   // what runs on into the next part
-                parts.push((start.unwrap(), std::mem::take(&mut cur)));
-                start = Some(l);
-            }
-        }
-        cur.push_str(line); cur.push('\n');
-    }
-    parts.push((start.unwrap_or(entry), cur));
-    // the labels each part holds; a goto to another part's label becomes a return to the loop, with the flags
-    let owns: Vec<BTreeSet<u64>> = parts.iter().map(|(_, c)| c.lines().filter_map(label_of).collect()).collect();
-    let part_of = |a: u64| owns.iter().position(|o| o.contains(&a));
-    let mut enter: Vec<BTreeSet<u64>> = vec![BTreeSet::new(); parts.len()];   // where each part is entered
-    if let Some(k) = part_of(entry) { enter[k].insert(entry); }
-    for a in head.match_indices("case 0x").filter_map(|(i, _)| head[i + 7..].split(|c: char| !c.is_ascii_hexdigit()).next()).filter_map(|h| u64::from_str_radix(h, 16).ok()) {
-        if let Some(k) = part_of(a) { enter[k].insert(a); }
-    }
-    let mut texts = Vec::new();
-    for (k, (_, c)) in parts.iter().enumerate() {
-        let mut out = String::with_capacity(c.len() + 1024); let mut rest = c.as_str();
-        while let Some(i) = rest.find("goto L_") {
-            let hex: String = rest[i + 7..].chars().take_while(|ch| ch.is_ascii_hexdigit()).collect();
-            let t = u64::from_str_radix(&hex, 16).expect("a label");
-            out.push_str(&rest[..i]);
-            let after = &rest[i + 7 + hex.len()..];
-            if owns[k].contains(&t) || !after.starts_with(';') { out.push_str(&rest[i..i + 7 + hex.len()]); }
-            else {
-                let j = part_of(t).expect("a goto to a label of the body");
-                enter[j].insert(t);
-                write!(out, "{{*fp_=f;return 0x{t:x}ull;}}").unwrap();
-                rest = &after[1..]; continue;
-            }
-            rest = after;
-        }
-        out.push_str(rest);
-        texts.push(out.replace("return;", "return 0;"));
-    }
-    // the function: its declarations, its soft entries (from the head), and the loop over the parts
-    let mut s = String::new();
-    for k in 0..parts.len() { writeln!(s, "u64 p_{entry:x}_{k}(Cpu*__restrict c,u64 at,Flags*fp_);").unwrap(); }
-    let (sig, first) = if plain { (format!("void f_{entry:x}(Cpu*__restrict c)"), format!("0x{entry:x}ull")) }
-        else {
-            let def = format!("static void b_{entry:x}(Cpu*__restrict c,u64 at){{");
-            s.push_str(&head[..head.find(&def).expect("the shared body's definition")]);
-            (format!("static void b_{entry:x}(Cpu*__restrict c,u64 at)"), format!("at?at:0x{entry:x}ull"))
-        };
-    let init = if head.contains("Flags f=c->jf;") { "c->jf" } else { "{0}" };   // (flags_in)
-    write!(s, "{sig}{{Flags f={init};u64 a={first};do{{").unwrap();
-    for (k, (st, _)) in parts.iter().enumerate() {
-        if k + 1 < parts.len() { write!(s, "if(a<0x{:x}ull)a=p_{entry:x}_{k}(c,a,&f);else ", parts[k + 1].0).unwrap(); }
-        else { write!(s, "a=p_{entry:x}_{k}(c,a,&f);").unwrap(); }
-        let _ = st;
-    }
-    s.push_str("}while(a);}\n");
-    for (k, t) in texts.iter().enumerate() {
-        s.push(PIECE);
-        write!(s, "u64 p_{entry:x}_{k}(Cpu*__restrict c,u64 at,Flags*fp_){{Flags f=*fp_;(void)f;switch(at){{").unwrap();
-        for a in &enter[k] { write!(s, "case 0x{a:x}ull:goto L_{a:x};").unwrap(); }
-        writeln!(s, "}}rt_trap(at);return 0;").unwrap();
-        s.push_str(t);
-        s.push_str("return 0;}\n");
-    }
-    s
-}
-
-/// A machine's image: each store of an instruction's C (`M64(a)=(v);`, reads and writes being one macro in a
-/// program) as a call (`MW64(a,(v));`), so that the MMU knows a write and a device's register sees it.
-fn machine_stores(s: &str) -> String {
-    const NAMES: [&str; 7] = ["MF32", "MF64", "M8", "M16", "M32", "M64", "MV"];
-    let b = s.as_bytes();
-    let close = |from: usize| -> usize { // the index of the ')' closing the '(' before `from`
-        let mut depth = 1; let mut k = from;
-        while k < b.len() { match b[k] { b'(' => depth += 1, b')' => { depth -= 1; if depth == 0 { return k; } } _ => {} } k += 1; }
-        panic!("unbalanced parentheses in {s}");
-    };
-    let mut out = String::new(); let mut k = 0;
-    while k < b.len() {
-        let at = NAMES.iter().find(|n| s[k..].starts_with(&format!("{n}(")) && (k == 0 || !(b[k - 1].is_ascii_alphanumeric() || b[k - 1] == b'_')));
-        let Some(name) = at else { out.push(b[k] as char); k += 1; continue };
-        let open = k + name.len() + 1; let end = close(open);
-        let inner = machine_stores(&s[open..end]);
-        if b.get(end + 1) == Some(&b'=') && b.get(end + 2) != Some(&b'=') {
-            // the value: up to the `;` (or the end of the enclosing group) at this depth
-            let mut depth = 0i32; let mut e = end + 2;
-            while e < b.len() { match b[e] { b'(' | b'{' | b'[' => depth += 1, b')' | b'}' | b']' => { if depth == 0 { break; } depth -= 1; } b';' if depth == 0 => break, _ => {} } e += 1; }
-            out.push_str(&format!("MW{}({inner},({}))", &name[1..], machine_stores(&s[end + 2..e])));
-            k = e;
-        } else {
-            out.push_str(&format!("{name}({inner})"));
-            k = end + 1;
-        }
-    }
-    out
 }
 
 /// One byte of state per byte of the executable sections: 0 nothing known, 1 the first byte of an instruction,
@@ -3625,11 +3518,37 @@ fn lift() {
             for v in std::fs::read_to_string(&f).expect("--entries <file>").split_whitespace() { args.push("--entry".into()); args.push(v.to_string()); }
         } else { args.push(a); }
     }
+    // a2c/difftest.py: the AArch64 front end's C for single instructions
+    if args.len() == 3 && args[1] == "--a64-one" {
+        match std::fs::read_to_string(&args[2]).map_err(|e| e.to_string()).and_then(|t| a64::one_lines(&t)) {
+            Ok(o) => print!("{o}"),
+            Err(e) => { eprintln!("lifter: {e}"); std::process::exit(1); }
+        }
+        return;
+    }
+    // rv2c/difftest.py: the RV64 front end's C for single instructions
+    if args.len() == 3 && args[1] == "--rv64-one" {
+        match std::fs::read_to_string(&args[2]) {
+            Ok(t) => print!("{}", rv64::one_lines(&t)),
+            Err(e) => { eprintln!("lifter: {e}"); std::process::exit(1); }
+        }
+        return;
+    }
     if args.len() < 3 {
         eprintln!("usage: lifter <image.exe> <out.c> [--split N] [--base hex] [--entry hex]... [--entries <file>] [--only] [--have <file>] [--builtin name.dll]... [--dll-dir <folder>=<guest folder>]... [--load <file>=<name>]... [--trace-pc] [--machine] [--program <elf>]... [--user <name>] [--platform atari-2600|atari-800xl]");
         std::process::exit(2);
     }
     let exe = std::path::Path::new(&args[1]);
+    // an aarch64 ELF: the AArch64 front end (a64.rs, a2c ported to Rust; runtime rt/linux-a64)
+    if std::fs::read(exe).map(|d| a64::is_aarch64_elf(&d)).unwrap_or(false) {
+        if let Err(e) = a64::lift(exe, std::path::Path::new(&args[2])) { eprintln!("lifter: {e}"); std::process::exit(1); }
+        return;
+    }
+    // a riscv64 ELF: the RV64 front end (rv64.rs), which has its own translation and runtime (rt/linux-rv64)
+    if std::fs::read(exe).map(|d| rv64::is_riscv64_elf(&d)).unwrap_or(false) {
+        if let Err(e) = rv64::lift(exe, std::path::Path::new(&args[2])) { eprintln!("lifter: {e}"); std::process::exit(1); }
+        return;
+    }
     // --platform atari-2600: a cartridge, which has no header to know it by (atari2600.rs)
     if let Some(p) = args.iter().position(|a| a == "--platform").and_then(|i| args.get(i + 1)) {
         match p.as_str() {

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# base/linux-a64:1, what a Linux aarch64 app is built FROM: one statically linked AArch64 ELF, lifted by the AArch64
+# front end (crates/lifter/src/a64.rs, decoding by Capstone), and its own runtime (rt/linux-a64/: memory, the aarch64
+# Linux system calls on top of WASI, the flag and float helpers). It shares none of the x86 runtime (rt/core.c, rt/cpu.h).
+name = "base/linux-a64"
+version = 1
+platform = "linux-a64"
+stability = "experimental"
+architecture = "aarch64"
+os = "linux"
+
+[impl]
+sources = ["rt/linux-a64/*.c", "rt/linux-generic/*.c"]
+opt = "-O2"
