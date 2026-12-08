@@ -8,7 +8,7 @@ import { AskLocal, ReadMayReach } from "@pisco-cloud/local/probe";
 import { LocalPisco } from "../src/local/LocalPisco.ts";
 
 const button = (name: string) => HtmlLocator.role("button", { name });
-const region = Locator.attr("class", "local");
+const region = Locator.attr("data-local", "");
 
 const open = (offer = true) => HtmlScene.make(LocalPisco, { offer });
 

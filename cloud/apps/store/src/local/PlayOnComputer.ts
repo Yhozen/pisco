@@ -7,6 +7,7 @@ import { Command, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { AskLocal, MayReach, ReadMayReach } from "@pisco-cloud/local/probe";
 import { PlayIcon } from "../components/icons.ts";
+import { button, card, small } from "../ui/style.ts";
 
 // PISCO's one address on a person's computer (docs/spec/local.md#where), and the launcher below it.
 const launcher = "http://127.0.0.1:7472/launcher";
@@ -44,7 +45,8 @@ export const PlayOnComputer = Html.component({
     }),
   view: (h, found) =>
     h.div
-      .class("play-here")
+      // Nothing, until PISCO answers
+      .class("empty:hidden")
       .attr("aria-live", "polite")
       .onMount(ReadMayReach().pipe(Mount.map((may) => PlayOnComputerMessage.ReadMayReach({ may }))))
       .children(
@@ -52,17 +54,17 @@ export const PlayOnComputer = Html.component({
           Silent: () => null,
           Here: ({ version }) =>
             h.div
-              .class("panel", "stack")
+              .class(card, "grid gap-4 p-6")
               .children(
                 h.a
-                  .class("button", "button--power", "button--lg")
+                  .class(button("power", "lg"), "w-full [&>svg]:size-[1.1em]")
                   .attr("href", launcherAt(h.props.name))
                   .children(PlayIcon(h), h.span("Play on this computer")),
                 h.p
-                  .class("t-small", "muted")
+                  .class(small, "text-ink-2")
                   .children(`PISCO ${version} runs here: it installs ${h.props.title} if it needs to, then starts it.`),
                 h.p
-                  .class("t-small")
+                  .class(small, "text-ink-2")
                   .children(
                     h.a.attr("href", piscoLink(h.props.name)).children("Open in PISCO Play, if it is installed"),
                   ),
