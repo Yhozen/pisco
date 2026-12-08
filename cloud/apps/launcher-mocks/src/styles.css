@@ -1,0 +1,118 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* PISCO Play's mocks: Tailwind, and the theme the three directions share. Everything else is utilities in the views.
+   Motion: short, eased out, only transform and opacity; with reduced motion, a fade or nothing. */
+@import "tailwindcss";
+
+@theme {
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-serif: ui-serif, "New York", "Source Serif 4", "Iowan Old Style", Georgia, serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+
+  /* Night: four steps of a blue-black, and ink */
+  --color-night: #0a0c10;
+  --color-night-2: #0f1217;
+  --color-panel: #161a21;
+  --color-panel-2: #1e232c;
+  --color-panel-3: #282e39;
+  --color-ink: #eef0f4;
+  --color-ink-2: #b9c0cc;
+  --color-muted: #7c8594;
+
+  /* The power light: the store's one accent, a step brighter for the dark. Play and running only. */
+  --color-power: #ff5b2e;
+  --color-power-2: #ff7a52;
+
+  /* Where a game is (the store's kinds), and how far it is checked */
+  --color-installed: #46c784;
+  --color-free: #5b9cf0;
+  --color-steam: #8fb3d6;
+  --color-yours: #a48fe0;
+  --color-plays: #46c784;
+  --color-starts: #e3a33b;
+  --color-builds: #8b93a1;
+
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
+
+  --animate-drift: drift 14s ease-in-out infinite;
+  --animate-rise: rise 620ms var(--ease-out-expo) both;
+  --animate-fade: fade 520ms var(--ease-out-expo) both;
+  --animate-sheen: sheen 2.4s ease-in-out infinite;
+  --animate-breathe: breathe 2.8s ease-in-out infinite;
+
+  @keyframes drift {
+    0%,
+    100% {
+      translate: 0 0;
+    }
+    50% {
+      translate: 0 -3%;
+    }
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      translate: 0 14px;
+    }
+  }
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes sheen {
+    from {
+      translate: -100% 0;
+    }
+    to {
+      translate: 200% 0;
+    }
+  }
+  @keyframes breathe {
+    0%,
+    100% {
+      opacity: 0.55;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+}
+
+/* A title card's motif moves a little, out of step with its neighbours */
+.motif-late {
+  animation-delay: -7s;
+}
+
+/* Pages and cards that change place: the browser morphs them (view transitions) */
+::view-transition-group(*) {
+  animation-duration: 460ms;
+  animation-timing-function: var(--ease-out-expo);
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 320ms;
+}
+
+/* Scroll rows without a bar; the arrows and the pad move them */
+.no-bar {
+  scrollbar-width: none;
+}
+.no-bar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}

@@ -7,3 +7,10 @@ path = ["store/media/doom-frame.png", "store/media/doom-loop.mp4", "store/shots/
 precedence = "closest"
 SPDX-FileCopyrightText = ["2026 PISCO contributors", "1993-2024 Contributors to the Freedoom project"]
 SPDX-License-Identifier = "GPL-2.0-or-later AND BSD-3-Clause"
+
+# PISCO Play's mocks (docs/design/launcher): the screenshots show frames of Doom drawn by PISCO (Freedoom).
+[[annotations]]
+path = ["launcher/shots/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = ["2026 PISCO contributors", "1993-2024 Contributors to the Freedoom project"]
+SPDX-License-Identifier = "GPL-2.0-or-later AND BSD-3-Clause"

@@ -3,3 +3,4 @@ node_modules/
 *.log
 apps/store/dist/
 apps/launcher/dist/
+apps/launcher-mocks/dist/

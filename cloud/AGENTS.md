@@ -23,6 +23,8 @@ apps/site/test/             Vitest: the real Worker in miniflare; smoke.test.ts 
 apps/store/                 the store's frontend (Effect UI, prerendered by Vite); its PLAN.md and AGENTS.md first
 apps/launcher/              the launcher, PISCO Play (Effect UI, client-rendered, served by pisco serve at
                             /launcher/); its AGENTS.md first
+apps/launcher-mocks/        three directions for PISCO Play's look (Effect UI's kit and Tailwind, client-rendered);
+                            docs/design/launcher/
 packages/local/             @pisco-cloud/local: PISCO on this computer (Local), an install's steps (BuildSteps,
                             BuildProgress), the version probe; shared by the store and the launcher
 .agents/skills/             skills (learn-alchemy, test-behaviour; port-a-mock, add-a-listing for the store);
@@ -40,6 +42,7 @@ pnpm --filter @pisco-cloud/store build # the store's pages, prerendered to apps/
 pnpm --filter @pisco-cloud/store dev   # the store with Vite, rendered on each request
 pnpm --filter @pisco-cloud/launcher build # the launcher's pages, to apps/launcher/dist/ (pisco serve serves them)
 pnpm --filter @pisco-cloud/launcher dev   # the launcher with Vite; the API and the player from the PISCO running here
+pnpm --filter @pisco-cloud/launcher-mocks dev # the launcher's mocks (docs/design/launcher/), nothing from anywhere
 # The store's pages are made from the site's catalogue. PISCO_SITE=<origin> takes another site's (and, in dev, its
 # player and files); PISCO_CATALOGUE=<URL or file> another index.json.
 # A build also asks GitHub for pisco's newest release (its tags and its files) and fails if it cannot
