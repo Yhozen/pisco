@@ -5,7 +5,8 @@
 // clang.cfg, headers and sysroot as wasi-sdk's own clang when argv0 is that clang's path. WASI has no current folder
 // ("/" for wasi-libc): give paths whole. Exits with the program's code; CLANG_WASM_TIME=1 says the time taken on stderr.
 import { readFileSync } from 'node:fs';
-import { WASI } from 'node:wasi';
+process.removeAllListeners('warning');   // (node:wasi is "experimental": said once per run, on stderr, where clang -### writes)
+const { WASI } = await import('node:wasi');
 
 const [mod, ...args] = process.argv.slice(2);
 if (!mod || !args.length) { console.error('usage: run.mjs <clang-wasm.wasm> <argv0> [args...]'); process.exit(2); }
