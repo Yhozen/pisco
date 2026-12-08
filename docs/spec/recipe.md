@@ -95,7 +95,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `extract.files` | list of strings | `cab`; no for `zip` | `cab`: the files taken out of it. `zip`: only these files and folders of the archive (paths below `root`, `/` between names; a folder takes everything below it), each where the archive has it; one that is not in the archive is an error |
 | `extract.to` | string | `cab`, `copy` | the folder the files go to |
 | `run.exe` | string | windows, linux | the program the app starts with |
-| `run.display` | string | no | windows: the screen's size, `<width>x<height>` |
+| `run.display` | string | no | windows: the screen, `<width>x<height>` or `<width>x<height>@<hz>`: its size, and its refresh rate in Hz (1 to 1000; 60 when not said), which a forced vertical sync waits for ([quirks](#quirks)) |
 | `run.args` | list of strings | no | its arguments (a host's own arguments replace them, as a container's command does) |
 | `run.kernel` | string | microvm | the kernel the machine boots ([platforms/microvm-x64.md](platforms/microvm-x64.md)) |
 | `run.initrd` | string | no | microvm: the kernel's initramfs |
@@ -255,6 +255,7 @@ Behaviour of the system that one app depends on and others must not get.
 <!-- quirks -->
 | Quirk | Value | Means |
 |---|---|---|
+| `vsync` | `"forced"` | every present waits for the display's next vertical blank (`run.display`'s refresh), whatever interval the app asked for: a driver's "vertical sync: force on". For an app whose timing breaks at a high frame rate (Narbacular Drop's timer counts a frame shorter than a millisecond as 9 ms). `base/windows-x86`'s Direct3D 9; refused on other bases. No wait on a virtual clock, where a frame is its time already |
 | `heap_fill` | a byte, 0 to 255 | what a heap block the app did not ask to be zeroed holds, below 0x7F000 bytes into it (Windows' heap leaves its fill pattern there; above, it gives fresh pages, which are zero). Default: whatever the base's allocator leaves |
 <!-- /quirks -->
 

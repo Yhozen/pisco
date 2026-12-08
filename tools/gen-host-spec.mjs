@@ -40,7 +40,7 @@ const SW = {
   SW_SNAPSHOT_CHUNK: ['debug', 'the machine in Node: a snapshot\'s chunks in KiB, a power of two from 4 to 64 (default 16)'],
   SW_9P: ['run', 'the machine in Node, with SW_STATE: a folder of the state file shared with the guest over virtio-9p, tag `state`'],
   SW_STRICT: ['run', 'stop at the first call the runtime does not answer, instead of going on'],
-  SW_PACE: ['run', '`off`: a present does not wait for the next 60 Hz frame'],
+  SW_PACE: ['run', '`off`: a present does not wait for the next 60 Hz frame (DXGI with an interval, the PS5) or the display\'s refresh (a recipe\'s `[quirks] vsync = "forced"`)'],
   SW_EXIT_FRAMES: ['run', 'end the run after this many presents'],
   SW_MAX_FRAMES: ['run', 'PS5: end the run after this many flips'],
   SW_KEYS: ['run', 'a scripted keyboard: `[[ms, code, keyCode, down], ...]` on the virtual clock'],

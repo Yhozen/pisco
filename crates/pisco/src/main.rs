@@ -296,7 +296,7 @@ fn recipe_cmd(a: &Args) -> R<()> {
         "about": { "display_name": r.display_name, "version": r.version, "revision": r.revision },
         "inputs": r.inputs.iter().map(|i| json!({ "id": i.id, "kind": if i.folder { "folder" } else { "file" }, "file": i.file, "files": i.files, "pin": pin(&i.pin), "url": i.urls, "size": i.size, "where": i.where_, "steam": i.steam.as_ref().map(|x| json!({ "app": x.app, "depot": x.depot, "manifest": x.manifest, "path": x.path })) })).collect::<Vec<_>>(),
         "run": { "exe": r.exe, "display": r.display, "args": r.args, "initrd": r.initrd, "cmdline": r.cmdline },
-        "cpu": { "features": r.cpu }, "dll": r.dll, "files": r.files, "quirks": { "heap_fill": r.heap_fill }, "permissions": { "network": r.network },
+        "cpu": { "features": r.cpu }, "dll": r.dll, "files": r.files, "quirks": { "heap_fill": r.heap_fill, "vsync": r.vsync_forced.then_some("forced") }, "permissions": { "network": r.network },
         "registry": r.registry.iter().map(|v| match &v.data {
             recipe::RegData::Dword(n) => json!({ "key": v.key, "name": v.name, "type": "dword", "value": n }),
             recipe::RegData::Sz(s) => json!({ "key": v.key, "name": v.name, "type": "sz", "value": s }) }).collect::<Vec<_>>(),

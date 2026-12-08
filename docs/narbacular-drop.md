@@ -464,6 +464,56 @@ Not checked by hand yet: leaving Pointer Lock with Esc and clicking back in, bot
 level 1, options kept across a reload in this browser (the scripted check in headless Chrome passes), and the
 later levels. What is left is listed in [status.md](status.md).
 
+## Its frame timer: too fast above 1,000 frames a second (2026-12-08)
+
+On the owner's M1 the game sometimes ran about ten times too fast: the princess, the torches, everything. The game
+measures time in one place, a timer object (`0x40b820`, its pointer at `0x576dc4`), once a frame:
+
+- `dt` is the time since the last frame from the C runtime's `clock()`: whole milliseconds, from
+  `GetSystemTimeAsFileTime`, the game's only clock.
+- A frame in the same millisecond as the one before (`dt` 0) is given an estimate, the last real `dt` shared over the
+  frames of the last such run, and the estimate is kept as a debt.
+- The next frame whose `dt` is not 0 pays the debt. When the debt is larger than that `dt`, the frame becomes 9 ms
+  (`0x3c1374bc`) whatever its length, and most of the debt stays.
+
+So a frame shorter than a millisecond counts as about 9 ms. The timer transcribed to Python, run on frames of one
+length (±30 % where said):
+
+| Frame | Game time per real second, our clock (1 ms) | Windows' clock (15.6 ms) |
+|---|---|---|
+| 3 ms and longer | 1.00 | 1.07 |
+| 1.5 ms | 1.00 | 1.49 |
+| 1 ms ±30 % | 3.48 | 1.57 |
+| 0.8 ms | 9.13 | 1.62 |
+| 0.5 ms | 9.51 | 1.79 |
+
+The game asks Direct3D 9 for no vertical sync (`PresentationInterval` `D3DPRESENT_INTERVAL_IMMEDIATE`,
+`0x80000000`), so nothing holds it to the display. On Windows the clock's 15.6 ms tick kept the error small; ours
+moves every millisecond. In Node with the null GPU on the host's clock, every build since November ran the menu fast:
+7.5 s of game time in 0.83 s from frame 6,000 to 14,000.
+
+What changed is the frame's length. The app's side of a frame in the first level (menu-to-level, frames 4,500 to
+6,000, Node, the null GPU, the virtual clock, this Xeon, one run each):
+
+| Build | ms a frame |
+|---|---|
+| main before #196 (`86e26da`) | 3.26 |
+| `da07bde`, the first speed-up of lifted code, alone | 1.93 |
+| #196 merged (`ef3b3a7`) | 2.32 |
+| #197 merged (`28eea01`), the second round | 2.30 |
+
+In November the M1 drew the lighter views at 294 to 355 frames a second (above). With `da07bde` they cross 1 ms a
+frame, and the game speeds up there and not in the heavier views. Not seen in any test: every session runs on the
+virtual clock, at exactly 1/60 s a frame.
+
+**The fix** is the recipe's: `run.display = "640x480@60"` says the screen's refresh, and `[quirks] vsync = "forced"`
+makes every `Present` wait for it, as a driver's "vertical sync: force on" did (DXVK's game profiles do the same with
+`d3d9.presentInterval`). `rt_clock_vblank_wait` (`rt/clock.c`) waits on a 60 Hz grid of the host's clock; on the
+virtual clock it waits for nothing, so the sessions are as they were. `tests/run.sh ndplay` checks it on the host's
+clock: 10 s more must be about 600 frames more (604 here).
+With the fix, the same timer object read in Node on the host's clock: from frame 500 to frame 1,000, 8.44 s of
+game time in 8.44 s, a frame every 16.9 ms.
+
 ## What this decides
 
 | Question | Answer |

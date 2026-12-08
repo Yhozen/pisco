@@ -3,7 +3,7 @@
 # recipe-gen.py [recipe.json] > recipe.gen.c: what an app's recipe says, for the runtime (rt/rt.h has the types).
 # It reads the recipe as `pisco recipe <dir> --json` writes it (pisco is the one reader of recipe.toml:
 # docs/spec/recipe.md): cpu.features (the virtual CPU; without it, every feature the lifter supports), the registry
-# (key, name, type, value), quirks.heap_fill. With no recipe: the defaults.
+# (key, name, type, value), quirks.heap_fill, run.display's refresh and quirks.vsync. With no recipe: the defaults.
 # recipe-gen.py --lifter-options recipe.json prints the lifter's options the recipe implies instead:
 # `--builtin name.dll` for each `[dll] "name.dll" = "builtin"` (a shipped DLL the runtime answers for).
 import sys, json
@@ -35,3 +35,11 @@ print(f'const unsigned rt_registry_count = {len(rows)};')
 fill = (recipe.get('quirks') or {}).get('heap_fill')
 if fill is not None and not (isinstance(fill, int) and 0 <= fill <= 255): sys.exit(f'recipe-gen.py: quirks.heap_fill is a byte, not {fill!r}')
 print(f'const int rt_heap_fill = {-1 if fill is None else fill};')
+# run.display's refresh (`<width>x<height>@<hz>`, 60 when it is not said: pisco has checked the form) and [quirks]
+# vsync = "forced": every present waits for the display's next vertical blank (rt/clock.c rt_clock_vblank_wait)
+display = (recipe.get('run') or {}).get('display') or ''
+hz = int(display.split('@')[1]) if '@' in display else 60
+vsync = (recipe.get('quirks') or {}).get('vsync')
+if vsync not in (None, 'forced'): sys.exit(f'recipe-gen.py: quirks.vsync is "forced", not {vsync!r}')
+print(f'const int rt_display_hz = {hz};')
+print(f'const int rt_vsync_forced = {1 if vsync else 0};')

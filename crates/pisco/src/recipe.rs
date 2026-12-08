@@ -85,6 +85,9 @@ pub struct Recipe {
     /// [permissions] network: the app may be given a network (docs/spec/recipe.md#permissions)
     pub network: bool,
     pub heap_fill: Option<u8>, // [quirks] heap_fill: the byte a heap block the app did not ask to be zeroed holds
+    /// [quirks] vsync = "forced": every present waits for the display's next vertical blank, whatever interval the app
+    /// asked for (base/windows-x86's Direct3D 9); the display's refresh is run.display's `@<hz>`
+    pub vsync_forced: bool,
     pub shaders: Option<Shaders>,
     /// [shaders] translate: the app's own shader bytecode (an engine's shader cache), by its place on the drive: each
     /// file, or every file below each folder, translated to WGSL when the image is built (docs/spec/recipe.md#shaders)
@@ -180,13 +183,25 @@ pub fn opt_words(opt: &str) -> R<Vec<String>> {
     if w.len() % 2 == 0 || w[1..].chunks(2).any(|c| c[0] != "-mllvm" || !llvm(c[1])) { return Err(format!("\"{opt}\": after the level, LLVM's options as -mllvm -<name>=<value>")); }
     Ok(w.into_iter().map(String::from).collect())
 }
+/// run.display: `<width>x<height>`, or `<width>x<height>@<hz>` with the display's refresh in Hz (1 to 1000; 60 when
+/// it is not said): (width, height, refresh)
+pub fn display_mode(d: &str) -> R<(u32, u32, u32)> {
+    let form = || format!("\"{d}\": <width>x<height>, or <width>x<height>@<hz>");
+    let num = |x: &str| if !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()) { x.parse::<u32>().ok() } else { None };
+    let (size, hz) = match d.split_once('@') { Some((a, b)) => (a, Some(b)), None => (d, None) };
+    let (w, h) = size.split_once('x').ok_or_else(form)?;
+    let (w, h) = (num(w).ok_or_else(form)?, num(h).ok_or_else(form)?);
+    let hz = match hz { None => 60, Some(x) => num(x).ok_or_else(form)? };
+    if !(1..=1000).contains(&hz) { return Err(format!("\"{d}\": a refresh of 1 to 1000 Hz")); }
+    Ok((w, h, hz))
+}
 /// pisco's own options, [hints.pisco] (docs/spec/recipe.md)
 pub const HINTS: &[&str] = &["split", "opt", "programs", "modules", "lifted", "width"];
 /// The keys of [input.steam] (docs/spec/recipe.md#steam)
 pub const STEAM_KEYS: &[&str] = &["app", "depot", "manifest", "path"];
 pub const EXTRACT_KINDS: &[&str] = &["innosetup", "zip", "wise", "installshield", "file", "folder", "cab", "copy"];
 pub const DLL_CHOICES: &[&str] = &["native", "builtin"];
-pub const QUIRKS: &[&str] = &["heap_fill"];
+pub const QUIRKS: &[&str] = &["heap_fill", "vsync"];
 /// The CPU features a recipe may name (tools/recipe-gen.py has their bits)
 pub const CPU_FEATURES: &[&str] = &["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "sse3", "ssse3", "sse4.1", "sse4.2", "popcnt", "cx16", "pclmul"];
 
@@ -371,7 +386,10 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
         network,
         display_name: s(&about, "display_name"), version: s(&about, "version"), revision: about.get("revision").and_then(|v| v.as_integer()),
         libraries: strs(&t, "libraries")?.unwrap_or_default(),
-        display: s(run, "display"),
+        display: match s(run, "display") {
+            None => None,
+            Some(d) => { display_mode(&d).map_err(|e| format!("{at}: run.display: {e}"))?; Some(d) }
+        },
         args: strs(run, "args")?.unwrap_or_default(),
         initrd: s(run, "initrd"), cmdline: s(run, "cmdline"),
         memory: run.get("memory").map(|v| v.as_integer().filter(|n| (32..=3072).contains(n)).ok_or(format!("{at}: run.memory: the machine's RAM in MiB, 32 to 3072"))).transpose()?,
@@ -392,6 +410,14 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
                 Some("wasm64") => return Err(format!("{at}: [hints.pisco] width = \"wasm64\": for a 64-bit Windows app (base/windows-x64)")),
                 _ => return Err(format!("{at}: hints.pisco.width: \"wasm32\" or \"wasm64\"")),
             },
+        },
+        vsync_forced: match quirks.get("vsync") {
+            None => false,
+            Some(v) if v.as_str() == Some("forced") => {
+                if platform != "windows-x86" { return Err(format!("{at}: [quirks] vsync: for base/windows-x86's Direct3D 9")); }
+                true
+            }
+            Some(_) => return Err(format!("{at}: quirks.vsync: \"forced\" (every present waits for the display's refresh)")),
         },
         heap_fill: match quirks.get("heap_fill") {
             None => None,

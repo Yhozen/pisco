@@ -25,7 +25,7 @@ input = "installer"
 
 [run]
 exe = 'C:\Program Files\Narbacular Drop\Narbacular Drop.exe'
-display = "640x480"
+display = "640x480@60"   # a 60 Hz screen: what [quirks] vsync waits for
 
 [cpu]
 # A Pentium without MMX: D3DX links hand-written MMX, 3DNow and SSE paths the lifter does not take; without
@@ -39,6 +39,10 @@ features = ["fpu", "tsc", "cx8"]
 [quirks]
 # its player attaches the camera only if a pointer is non-zero before it is set (rt/kernel32.c heap_fresh)
 heap_fill = 0xCD
+# its frame timer (0x40b820) counts a frame shorter than clock()'s millisecond as about 9 ms, so above 1,000 frames a
+# second the game runs about ten times too fast. It asks Direct3D 9 for no vertical sync (D3DPRESENT_INTERVAL_IMMEDIATE):
+# every present waits for the display's refresh anyway, as a driver's "vertical sync: force on" did (docs/narbacular-drop.md)
+vsync = "forced"
 
 [registry]
 # D3DX's switches for its processor-specific code, all off: what the virtual CPU makes it do anyway, said

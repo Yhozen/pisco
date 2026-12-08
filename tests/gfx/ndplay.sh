@@ -8,6 +8,8 @@
 #      (tools/oracle-wine/fsound-compare.py): the start-up's calls and results must be Wine's.
 #   2. Node, the menu-quit session twice with one SW_SAVES folder: the first run finds no system.opt, Quit makes the
 #      game write it (out/nd/saves/@game/system.opt, equal to the oracle's when it is there), the second run reads it.
+#   2b. Node, on the host's clock: the recipe's [quirks] vsync = "forced" holds the game to the display's 60 Hz
+#      (its timer at 0x40b820 counts a frame shorter than a millisecond as about 9 ms): 10 s more are about 600 frames more.
 #   3. Chrome (unless NDPLAY_CHROME=0), the level1-portals session drawn: a PNG at every checkpoint
 #      (out/nd/play-shots), the table of differences with the oracle's screenshots when they are there; then the
 #      menu-quit session in one page and a second page in the same browser profile, which must find system.opt
@@ -46,6 +48,14 @@ same=""; [ -f $oracle/quit/system.opt ] && { cmp -s out/nd/saves/@game/system.op
 SW_TRACE=1 SW_SAVES=out/nd/saves SW_SESSION=$S/menu-quit.json node_run > out/nd.quit.2.log 2>&1 || { echo "menu-quit (second run) ended with exit code $?"; exit 1; }
 grep -q 'from game/system.opt gave 20 (overlay)' out/nd.quit.2.log || { echo "the second run did not read system.opt"; exit 1; }
 echo "saves (Node): Quit wrote system.opt ($(stat -c %s out/nd/saves/@game/system.opt) bytes$same); the next run read it"
+
+# 2b. at the display's refresh on the host's clock: the frames of 10 s more (a session's wait is the app's time, here
+# the host's; what the two runs share cancels out)
+host_run() { SW_SESSION_STEPS="wait $1" timeout 300 node web/run-node.mjs out/nd/app.wasm "$exe" > out/nd.vsync.$1.log 2>&1 || { echo "the run of $1 ms on the host's clock ended with exit code $?"; return 1; }; sed -n 's/^pisco: session done: .*, \([0-9]*\) frames$/\1/p' out/nd.vsync.$1.log; }
+a=$(host_run 2000) || { echo "$a"; exit 1; }; b=$(host_run 12000) || { echo "$b"; exit 1; }
+more=$((b - a))
+[ "$more" -ge 450 ] && [ "$more" -le 630 ] || { echo "10 s more on the host's clock gave $more frames, not 600 (60 a second; out/nd.vsync.12000.log)"; exit 1; }
+echo "vsync (Node, the host's clock): 10 s more, $more frames more: the display's 60 Hz"
 
 [ "${NDPLAY_CHROME:-1}" = 0 ] && exit 0
 # 3. Chrome: the portals drawn, then a reload that keeps system.opt
