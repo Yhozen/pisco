@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>The x86 instruction tests run as wasm too <span class="d">2026-12-08</span><span class="tag">PR #237</span></h3>
+<p><code>tests/run.sh insn</code> ran the lifted C of 1,506 x86-64 instruction forms built by this machine's clang. Apps run
+wasi-sdk's wasm32 build of that C. The step now builds it that way too and runs it in Node from the same 3,012,000
+register states, against the same CPU: 0 forms differ
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/formal-verification.md">docs/research/formal-verification.md</a>).</p>
+<ul>
+<li><b><code>tools/proofs/x86/wasm.c</code></b>: the real <code>rt/cpu.h</code> and <code>rt/avx.h</code> on the real <code>wasm_simd128.h</code>, <code>-O2</code>, as <code>tools/build-app.sh</code> builds an app. 4 s of the step's 30.</li>
+<li><b>Ready for SSE and AVX</b>: a run carries XMM, YMM and MXCSR in and out, so forms whose helpers are wasm SIMD can be tested next.</li>
+</ul>
+
 <h3>Narbacular Drop at its own speed again <span class="d">2026-12-08</span><span class="tag">PR #236</span></h3>
 <p>Narbacular Drop sometimes ran about ten times too fast on an Apple M1. Its frame timer counts a frame shorter than a
 millisecond as about 9 ms, and the game asks for no vertical sync. Lifted code got faster on 2026-12-07 (<code>da07bde</code>:
