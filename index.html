@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>AVX, AVX2 and FMA instructions checked on the CPU <span class="d">2026-12-08</span><span class="tag">PR #244</span></h3>
+<p>868 VEX forms join the single-instruction test (<code>tests/run.sh insn</code>), run on the CPU and as wasm against Intel's
+manual written as C
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/formal-verification.md#sse-and-avx-forms">docs/research/formal-verification.md</a>).</p>
+<ul>
+<li><b>Covered</b>: the SSE to SSE4.1 operations as VEX.128 and VEX.256, the 32 compare predicates, conversions and rounding under each MXCSR mode, variable shifts, permutes, broadcasts, 128-bit inserts and extracts, <code>vptest</code>, <code>vtestps</code>, <code>vzeroupper</code>, <code>vzeroall</code>, and FMA3. A VEX.128 write clears bits 128 and up in every form.</li>
+<li><b>Fixed</b>: <code>vmovddup</code> on ymm cleared the high half; <code>vmovmskpd</code> on xmm read it. <code>vaddsubpd</code>, <code>vhsubpd</code>, <code>vpermilpd</code> by a register and <code>vpclmulqdq</code> were not lifted.</li>
+<li><b>Listed</b>: FMA rounds twice (one unit in the last place off at times); RCP, RSQRT and MXCSR's modes in arithmetic as for SSE.</li>
+</ul>
+
 <h3>SSE3 to SSE4.2 instructions checked on the CPU <span class="d">2026-12-08</span><span class="tag">PR #243</span></h3>
 <p>176 SSE3, SSSE3, SSE4.1 and SSE4.2 forms join the single-instruction test (<code>tests/run.sh insn</code>), run on the CPU
 and as wasm against Intel's manual written as C
