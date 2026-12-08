@@ -492,6 +492,273 @@ for imm in (0x00, 0x40, 0x41, 0x46, 0x0c, 0x78, 0x3a):
 pcmpstr('pcmpestriq_c', 'pcmpestriq', 0x0c, True, True)
 pcmpstr('pcmpestrmq_40', 'pcmpestrmq', 0x40, True, True)
 
+# ---- AVX, AVX2, FMA: the VEX forms. XMM1/YMM1 the destination, 2 the first source, 3 the second, 4 a fourth (a
+# blend's mask). A VEX.128 form clears bits 128 and up of its destination (x_vex128); a VEX.256 one runs the
+# Operation on each 128-bit half where the manual's is "in lane" (vlanes' halves=2) ----
+def V(w):
+    return 'ymm' if w == 256 else 'xmm'
+
+
+def vexit(w, d=1):
+    """the end of a form's specification: VEX.128 clears the upper half"""
+    return f'x_vex128(s,{d});' if w == 128 else ''
+
+
+# moves
+for op in ('movaps', 'movups', 'movapd', 'movupd', 'movdqa', 'movdqu'):
+    for w in (128, 256):
+        sse('avxmov', f'v{op}_{w}', f'v{op} {V(w)}1, {V(w)}2', f'x_mov(s,1,2,{w // 8});' + vexit(w))
+sse('avxmov', 'vmovss', 'vmovss xmm1, xmm2, xmm3', vlanes(32, 'k?XA(32,k):XB(32,0)', a=2, b=3, vex=True))
+sse('avxmov', 'vmovsd', 'vmovsd xmm1, xmm2, xmm3', vlanes(64, 'k?XA(64,k):XB(64,0)', a=2, b=3, vex=True))
+sse('avxmov', 'vmovq_x_x', 'vmovq xmm1, xmm2', 'x_movq(s,1,2);x_vex128(s,1);')
+sse('avxmov', 'vmovd_x_r32', 'vmovd xmm1, ebx', f'x_movd_to(s,1,{g("rbx", 32)},32);x_vex128(s,1);')
+sse('avxmov', 'vmovq_x_r64', 'vmovq xmm1, rbx', f'x_movd_to(s,1,{g("rbx", 64)},64);x_vex128(s,1);')
+sse('avxmov', 'vmovd_r32_x', 'vmovd ebx, xmm1', put('rbx', 32, 'x_lane(s,1,32,0)'))
+sse('avxmov', 'vmovhlps', 'vmovhlps xmm1, xmm2, xmm3', vlanes(64, 'k?XA(64,1):XB(64,1)', a=2, b=3, vex=True))
+sse('avxmov', 'vmovlhps', 'vmovlhps xmm1, xmm2, xmm3', vlanes(64, 'k?XB(64,0):XA(64,0)', a=2, b=3, vex=True))
+for w in (128, 256):
+    for op, n in (('vmovddup', 64), ('vmovshdup', 32), ('vmovsldup', 32)):
+        expr = {'vmovddup': 'XB(64,0)', 'vmovshdup': 'XB(32,k|1)', 'vmovsldup': 'XB(32,k&~1u)'}[op]
+        sse('avxmov', f'{op}_{w}', f'{op} {V(w)}1, {V(w)}3', vlanes(n, expr, b=3, halves=w // 128, vex=w == 128))
+# VZEROUPPER: bits 128 and up of YMM0-15 := 0; VZEROALL: YMM0-15 := 0
+sse('avxmov', 'vzeroupper', 'vzeroupper', 'for(int i=0;i<16;i++)x_vex128(s,i);')
+sse('avxmov', 'vzeroall', 'vzeroall', 'for(int i=0;i<16;i++)memset(s->x[i],0,32);')
+# the upper half after a VEX.128 write of the register a form reads, and after a legacy write of a VEX.256 result
+sse('avxmov', 'vpxor_same_128', 'vpxor xmm1, xmm1, xmm1', 'memset(s->x[1],0,32);')
+sse('avxmov', 'vpaddd_then_paddd', ['vpaddd ymm1, ymm2, ymm3', 'paddd xmm1, xmm2'],
+    vlanes(32, 'XA(32,k)+XB(32,k)', a=2, b=3, halves=2) + vlanes(32, 'XA(32,k)+XB(32,k)'))
+
+# bitwise
+for ops, kind in ((('pand', 'andps', 'andpd'), 'X_AND'), (('pandn', 'andnps', 'andnpd'), 'X_ANDN'), (('por', 'orps', 'orpd'), 'X_OR'),
+                  (('pxor', 'xorps', 'xorpd'), 'X_XOR')):
+    for op in ops:
+        for w in (128, 256):
+            sse('avxlogic', f'v{op}_{w}', f'v{op} {V(w)}1, {V(w)}2, {V(w)}3', f'x_logic128(s,{kind},1,2,3,{w // 8});' + vexit(w))
+
+# floating point
+for op in ('add', 'sub', 'mul', 'div', 'min', 'max', 'sqrt'):
+    for suf, bits, n in FP:
+        for w in ((128, 256) if suf[0] == 'p' else (128,)):
+            src = f'{V(w)}1, {V(w)}3' if op == 'sqrt' and suf[0] == 'p' else f'{V(w)}1, {V(w)}2, {V(w)}3'
+            sse('avxfp', f'v{op}{suf}_{w}', f'v{op}{suf} {src}', f'x_fp2(s,X_F{op.upper()},{bits},{n if w == 128 else 32},1,2,3);' + vexit(w))
+for w in (128, 256):
+    for suf, bits in (('ps', 32), ('pd', 64)):
+        h = 128 // bits
+        sse('avxfp', f'vhadd{suf}_{w}', f'vhadd{suf} {V(w)}1, {V(w)}2, {V(w)}3',
+            vlanes(bits, f'k<{h // 2}?x_farith(s,X_FADD,{bits},XA({bits},2*k),XA({bits},2*k+1)):x_farith(s,X_FADD,{bits},XB({bits},2*k-{h}),XB({bits},2*k-{h - 1}))',
+                   a=2, b=3, halves=w // 128, vex=w == 128, fp=bits))
+        sse('avxfp', f'vaddsub{suf}_{w}', f'vaddsub{suf} {V(w)}1, {V(w)}2, {V(w)}3',
+            vlanes(bits, f'x_farith(s,k%2?X_FADD:X_FSUB,{bits},XA({bits},k),XB({bits},k))', a=2, b=3, halves=w // 128, vex=w == 128, fp=bits))
+    sse('avxfp', f'vhsubpd_{w}', f'vhsubpd {V(w)}1, {V(w)}2, {V(w)}3',
+        vlanes(64, 'k?x_farith(s,X_FSUB,64,XB(64,0),XB(64,1)):x_farith(s,X_FSUB,64,XA(64,0),XA(64,1))', a=2, b=3, halves=w // 128, vex=w == 128, fp=64))
+    sse('avxfp', f'vhsubps_{w}', f'vhsubps {V(w)}1, {V(w)}2, {V(w)}3',
+        vlanes(32, 'k<2?x_farith(s,X_FSUB,32,XA(32,2*k),XA(32,2*k+1)):x_farith(s,X_FSUB,32,XB(32,2*k-4),XB(32,2*k-3))',
+               a=2, b=3, halves=w // 128, vex=w == 128, fp=32))
+# compares: VCMP's 32 predicates (bit 4: the signalling and quiet twins)
+for p in range(32):
+    sse('avxcmp', f'vcmpps_128_{p}', f'vcmpps xmm1, xmm2, xmm3, {p}', f'x_fcmp(s,{p},32,16,1,2,3);x_vex128(s,1);')
+for p in (0, 1, 2, 3, 4, 13, 14, 17, 21, 30):
+    sse('avxcmp', f'vcmppd_128_{p}', f'vcmppd xmm1, xmm2, xmm3, {p}', f'x_fcmp(s,{p},64,16,1,2,3);x_vex128(s,1);')
+    sse('avxcmp', f'vcmpps_256_{p}', f'vcmpps ymm1, ymm2, ymm3, {p}', f'x_fcmp(s,{p},32,32,1,2,3);')
+    sse('avxcmp', f'vcmppd_256_{p}', f'vcmppd ymm1, ymm2, ymm3, {p}', f'x_fcmp(s,{p},64,32,1,2,3);')
+    sse('avxcmp', f'vcmpss_{p}', f'vcmpss xmm1, xmm2, xmm3, {p}', f'x_fcmp(s,{p},32,4,1,2,3);x_vex128(s,1);')
+    sse('avxcmp', f'vcmpsd_{p}', f'vcmpsd xmm1, xmm2, xmm3, {p}', f'x_fcmp(s,{p},64,8,1,2,3);x_vex128(s,1);')
+for op, bits in (('vucomiss', 32), ('vcomiss', 32), ('vucomisd', 64), ('vcomisd', 64)):
+    sse('avxcmp', op, f'{op} xmm1, xmm2', f'x_comis(s,{bits},1,2);')
+
+
+# conversions: (name, assembly, specification)
+def vcvt(out_bits, n_out, expr, fp=None, w=128):
+    """DEST (XMM1, YMM1) := n_out lanes of expr (of k); the rest of the register 0 (VEX)"""
+    s = f'{{uint64_t t[16];for(int k=0;k<{n_out};k++)t[k]={expr};memset(s->x[1],0,32);'
+    s += f'for(int k=0;k<{n_out};k++)x_lane_set(s,1,{out_bits},k,t[k]);'
+    if fp:
+        s += f's->xfp[1]={fp};'
+    return s + '}'
+
+
+VCVT = []
+for w in (128, 256):
+    nd, nq = w // 32, w // 64   # dword and qword lanes of the wider side
+    VCVT += [
+        (f'vcvtdq2ps_{w}', f'vcvtdq2ps {V(w)}1, {V(w)}2', vcvt(32, nd, 'x_i2f(s,32,x_lane(s,2,32,k),32)', 32)),
+        (f'vcvtps2dq_{w}', f'vcvtps2dq {V(w)}1, {V(w)}2', vcvt(32, nd, 'x_f2i(s,32,x_lane(s,2,32,k),32,0)')),
+        (f'vcvttps2dq_{w}', f'vcvttps2dq {V(w)}1, {V(w)}2', vcvt(32, nd, 'x_f2i(s,32,x_lane(s,2,32,k),32,1)')),
+        (f'vcvtps2pd_{w}', f'vcvtps2pd {V(w)}1, xmm2', vcvt(64, nq, 'x_f2f(s,32,64,x_lane(s,2,32,k))', 64)),
+        (f'vcvtdq2pd_{w}', f'vcvtdq2pd {V(w)}1, xmm2', vcvt(64, nq, 'x_i2f(s,64,x_lane(s,2,32,k),32)', 64)),
+        (f'vcvtpd2ps_{w}', f'vcvtpd2ps xmm1, {V(w)}2', vcvt(32, nq, 'x_f2f(s,64,32,x_lane(s,2,64,k))', 32)),
+        (f'vcvtpd2dq_{w}', f'vcvtpd2dq xmm1, {V(w)}2', vcvt(32, nq, 'x_f2i(s,64,x_lane(s,2,64,k),32,0)')),
+        (f'vcvttpd2dq_{w}', f'vcvttpd2dq xmm1, {V(w)}2', vcvt(32, nq, 'x_f2i(s,64,x_lane(s,2,64,k),32,1)')),
+    ]
+    for suf, bits in (('ps', 32), ('pd', 64)):
+        for imm in (0, 1, 2, 3, 4, 9):
+            VCVT.append((f'vround{suf}_{w}_{imm}', f'vround{suf} {V(w)}1, {V(w)}2, {imm}',
+                         vcvt(bits, w // bits, f'x_round(s,{bits},x_lane(s,2,{bits},k),{imm})', bits)))
+    for op, rs in (('vrcpps', 0), ('vrsqrtps', 1)):
+        VCVT.append((f'{op}_{w}', f'{op} {V(w)}1, {V(w)}2', f'x_rcp(s,{rs},{w // 32},1,2);' + vexit(w)))
+VCVT += [
+    ('vcvtss2sd', 'vcvtss2sd xmm1, xmm2, xmm3', vlanes(64, 'k?XA(64,k):x_f2f(s,32,64,XB(32,0))', a=2, b=3, vex=True, fp=64)),
+    ('vcvtsd2ss', 'vcvtsd2ss xmm1, xmm2, xmm3', vlanes(32, 'k?XA(32,k):x_f2f(s,64,32,XB(64,0))', a=2, b=3, vex=True, fp=32)),
+    ('vcvtsi2ss_r32', 'vcvtsi2ss xmm1, xmm2, ebx', vlanes(32, f'k?XA(32,k):x_i2f(s,32,{g("rbx", 32)},32)', a=2, vex=True, fp=32)),
+    ('vcvtsi2sd_r64', 'vcvtsi2sd xmm1, xmm2, rbx', vlanes(64, f'k?XA(64,k):x_i2f(s,64,{g("rbx", 64)},64)', a=2, vex=True, fp=64)),
+    ('vrcpss', 'vrcpss xmm1, xmm2, xmm3', 'x_mov(s,1,2,16);x_rcp(s,0,1,1,3);x_vex128(s,1);'),
+    ('vrsqrtss', 'vrsqrtss xmm1, xmm2, xmm3', 'x_mov(s,1,2,16);x_rcp(s,1,1,1,3);x_vex128(s,1);'),
+]
+for suf, bits in (('ss', 32), ('sd', 64)):
+    for imm in (0, 3, 4):
+        VCVT.append((f'vround{suf}_{imm}', f'vround{suf} xmm1, xmm2, xmm3, {imm}',
+                     vlanes(bits, f'k?XA({bits},k):x_round(s,{bits},XB({bits},0),{imm})', a=2, b=3, vex=True, fp=bits)))
+    for tr in ('', 't'):
+        for n in (32, 64):
+            VCVT.append((f'vcvt{tr}{suf}2si_r{n}', f'vcvt{tr}{suf}2si {reg("rbx", n)}, xmm2', put('rbx', n, f'x_f2i(s,{bits},x_lane(s,2,{bits},0),{n},{int(bool(tr))})')))
+for name, text, spec in VCVT:
+    sse('avxcvt', name, text, spec)
+by_name = {f[1]: f for f in FORMS}
+for names, modes in ((('vcvtps2dq_256', 'vcvtpd2dq_256', 'vroundps_256_4', 'vroundsd_4', 'vcvtss2si_r32', 'vcvtsd2si_r64', 'vaddps_256'), ('rd', 'ru', 'rz')),
+                     (('vaddps_256', 'vcvtps2dq_256'), ('ftz', 'daz'))):
+    for name in names:
+        f = by_name[name]
+        for m in modes:
+            sse('avxmx', f'{name}_{m}', f[2], f[3], mxcsr=MX[m])
+
+# integers and the rest of IOPS and IMMOPS: VEX.128 and VEX.256 (AVX2; AVX for the floats'), on each half
+ONE = ('pabsb', 'pabsw', 'pabsd', 'movddup', 'movshdup', 'movsldup')   # one source, the second operand
+for name, n, expr, ext, fp in IOPS:
+    if name in ONE or name.startswith(('hadd', 'hsub', 'addsub')):
+        continue   # (above)
+    for w in (128, 256):
+        e = expr.replace('XR(0,', 'XR(4,')
+        four = ', xmm4' if name in XMM0 else ''
+        four = four.replace('xmm', V(w))
+        sse('avxint' if fp is None else 'avxfp', f'v{name}_{w}', f'v{name} {V(w)}1, {V(w)}2, {V(w)}3{four}',
+            vlanes(n, e, a=2, b=3, halves=w // 128, vex=w == 128, fp=fp))
+for name in ('pabsb', 'pabsw', 'pabsd'):
+    n, expr = next((x[1], x[2]) for x in IOPS if x[0] == name)
+    for w in (128, 256):
+        sse('avxint', f'v{name}_{w}', f'v{name} {V(w)}1, {V(w)}3', vlanes(n, expr, b=3, halves=w // 128, vex=w == 128))
+# with an immediate. A VEX.256 blend reads imm bits per lane across both halves, vshufpd two bits per half
+AVXIMM = {
+    'blendps': lambda imm: f'({imm}>>(k+4*h_))&1?XB(32,k):XA(32,k)',
+    'blendpd': lambda imm: f'({imm}>>(k+2*h_))&1?XB(64,k):XA(64,k)',
+    'shufpd': lambda imm: f'k?XB(64,({imm}>>(1+2*h_))&1):XA(64,({imm}>>(2*h_))&1)',
+}
+for op, n, expr, imm, ext in IMMOPS:
+    for w in (128, 256):
+        if op == 'pclmulqdq' and w == 256:
+            continue   # (VPCLMULQDQ, another extension)
+        if op in AVXIMM:
+            expr_w = AVXIMM[op](imm)
+        else:
+            expr_w = expr
+        if op in ('pslldq', 'psrldq'):
+            text, a, b = f'v{op} {V(w)}1, {V(w)}2, {imm}', 2, 2
+        elif op in ('pshufd', 'pshuflw', 'pshufhw'):
+            text, a, b = f'v{op} {V(w)}1, {V(w)}3, {imm}', 3, 3
+        else:
+            text, a, b = f'v{op} {V(w)}1, {V(w)}2, {V(w)}3, {imm}', 2, 3
+        sse('avxshuf', f'v{op}_{w}_{imm:x}', text, vlanes(n, expr_w, a=a, b=b, halves=w // 128, vex=w == 128))
+# shifts by an immediate and by XMM3's low quadword; AVX2's by each lane's own count
+for n in (16, 32, 64):
+    w8 = W8[n]
+    for w in (128, 256):
+        hv = dict(halves=w // 128, vex=w == 128)
+        for c in (1, n - 1, n, 200):
+            sse('avxshift', f'vpsll{w8}_{w}_{c}', f'vpsll{w8} {V(w)}1, {V(w)}2, {c}', vlanes(n, f'{c}>{n - 1}?0:XA({n},k)<<{c}', a=2, **hv))
+            sse('avxshift', f'vpsrl{w8}_{w}_{c}', f'vpsrl{w8} {V(w)}1, {V(w)}2, {c}', vlanes(n, f'{c}>{n - 1}?0:XA({n},k)>>{c}', a=2, **hv))
+            if n < 64:
+                sse('avxshift', f'vpsra{w8}_{w}_{c}', f'vpsra{w8} {V(w)}1, {V(w)}2, {c}',
+                    vlanes(n, f'(uint64_t)(x_sx(XA({n},k),{n})>>({c}>{n - 1}?{n - 1}:{c}))', a=2, **hv))
+        sse('avxshift', f'vpsll{w8}_{w}_x', f'vpsll{w8} {V(w)}1, {V(w)}2, xmm3', vlanes(n, f'XB0(64)>{n - 1}?0:XA({n},k)<<XB0(64)', a=2, b=3, **hv))
+        sse('avxshift', f'vpsrl{w8}_{w}_x', f'vpsrl{w8} {V(w)}1, {V(w)}2, xmm3', vlanes(n, f'XB0(64)>{n - 1}?0:XA({n},k)>>XB0(64)', a=2, b=3, **hv))
+        if n < 64:
+            sse('avxshift', f'vpsra{w8}_{w}_x', f'vpsra{w8} {V(w)}1, {V(w)}2, xmm3',
+                vlanes(n, f'(uint64_t)(x_sx(XA({n},k),{n})>>(XB0(64)>{n - 1}?{n - 1}:XB0(64)))', a=2, b=3, **hv))
+        if n > 16:
+            sse('avxshift', f'vpsllv{w8}_{w}', f'vpsllv{w8} {V(w)}1, {V(w)}2, {V(w)}3', vlanes(n, f'XB({n},k)>{n - 1}?0:XA({n},k)<<XB({n},k)', a=2, b=3, **hv))
+            sse('avxshift', f'vpsrlv{w8}_{w}', f'vpsrlv{w8} {V(w)}1, {V(w)}2, {V(w)}3', vlanes(n, f'XB({n},k)>{n - 1}?0:XA({n},k)>>XB({n},k)', a=2, b=3, **hv))
+        if n == 32:
+            sse('avxshift', f'vpsravd_{w}', f'vpsravd {V(w)}1, {V(w)}2, {V(w)}3',
+                vlanes(32, '(uint64_t)(x_sx(XA(32,k),32)>>(XB(32,k)>31?31:XB(32,k)))', a=2, b=3, **hv))
+
+# permutes, broadcasts, inserts, extracts: across the halves. Lane j of the whole register is k + per * h_
+for w in (128, 256):
+    hv = dict(halves=w // 128, vex=w == 128)
+    for imm in (0x1b, 0xe4, 0x4e, 0xb1):
+        sse('avxperm', f'vpermilps_{w}_{imm:x}', f'vpermilps {V(w)}1, {V(w)}2, {imm}', vlanes(32, f'XA(32,({imm}>>(2*k))&3)', a=2, **hv))
+    for imm in (0x0, 0x5, 0xa, 0x6):
+        sse('avxperm', f'vpermilpd_{w}_{imm:x}', f'vpermilpd {V(w)}1, {V(w)}2, {imm}', vlanes(64, f'XA(64,({imm}>>(k+2*h_))&1)', a=2, **hv))
+    sse('avxperm', f'vpermilps_{w}_v', f'vpermilps {V(w)}1, {V(w)}2, {V(w)}3', vlanes(32, 'XA(32,XB(32,k)&3)', a=2, b=3, **hv))
+    sse('avxperm', f'vpermilpd_{w}_v', f'vpermilpd {V(w)}1, {V(w)}2, {V(w)}3', vlanes(64, 'XA(64,(XB(64,k)>>1)&1)', a=2, b=3, **hv))
+    for op, n in (('vpbroadcastb', 8), ('vpbroadcastw', 16), ('vpbroadcastd', 32), ('vpbroadcastq', 64), ('vbroadcastss', 32)):
+        sse('avxperm', f'{op}_{w}', f'{op} {V(w)}1, xmm2', vlanes(n, f'x_lane(s,2,{n},0)', **hv))
+    sse('avxperm', f'vpblendd_{w}_a5', f'vpblendd {V(w)}1, {V(w)}2, {V(w)}3, 0xa5', vlanes(32, '(0xa5>>(k+4*h_))&1?XB(32,k):XA(32,k)', a=2, b=3, **hv))
+    sse('avxperm', f'vptest_{w}', f'vptest {V(w)}1, {V(w)}2', f'x_ptest(s,1,2,{w // 8});')
+    for op, n in (('vtestps', 32), ('vtestpd', 64)):
+        sse('avxperm', f'{op}_{w}', f'{op} {V(w)}1, {V(w)}2', f'x_testp(s,1,2,{w // 8},{n});')
+    for op, n in (('vpmovmskb', 8), ('vmovmskps', 32), ('vmovmskpd', 64)):
+        sse('avxperm', f'{op}_{w}', f'{op} ebx, {V(w)}2', put('rbx', 32, f'x_movmsk(s,2,{n},{w})'))
+    # PMOVSX, PMOVZX: the low lanes of SRC widened, across the halves for VEX.256
+    for (frm, to) in ((8, 16), (8, 32), (8, 64), (16, 32), (16, 64), (32, 64)):
+        nm = W8[frm] + W8[to]
+        j = f'k+{128 // to}*h_'
+        sse('avxperm', f'vpmovsx{nm}_{w}', f'vpmovsx{nm} {V(w)}1, xmm2', vlanes(to, f'(uint64_t)x_sx(x_lane(s,2,{frm},{j}),{frm})', **hv))
+        sse('avxperm', f'vpmovzx{nm}_{w}', f'vpmovzx{nm} {V(w)}1, xmm2', vlanes(to, f'x_lane(s,2,{frm},{j})', **hv))
+    for imm in (0xff, 0xf1, 0x3c):
+        sse('avxperm', f'vdpps_{w}_{imm:x}', f'vdpps {V(w)}1, {V(w)}2, {V(w)}3, {imm}', f'x_dpps(s,1,2,3,{imm},{1 if w == 128 else 2});')
+for op, n in (('vbroadcastsd', 64),):
+    sse('avxperm', op, f'{op} ymm1, xmm2', vlanes(n, f'x_lane(s,2,{n},0)', halves=2))
+for imm in (0x00, 0x01, 0x10, 0x20, 0x31, 0x13, 0x08, 0x80, 0x28):
+    for op in ('vperm2f128', 'vperm2i128'):
+        sse('avxperm', f'{op}_{imm:x}', f'{op} ymm1, ymm2, ymm3, {imm}',
+            vlanes(64, f'({imm}>>(4*h_+3))&1?0:x_lane(s,({imm}>>(4*h_))&2?3:2,64,k+2*(({imm}>>(4*h_))&1))', a=2, b=3, halves=2))
+for op in ('vpermd', 'vpermps'):
+    sse('avxperm', op, f'{op} ymm1, ymm2, ymm3', vlanes(32, 'x_lane(s,3,32,x_lane(s,2,32,k+4*h_)&7)', halves=2))
+for imm in (0x1b, 0xe4, 0x4e, 0x00, 0xd8):
+    for op in ('vpermq', 'vpermpd'):
+        sse('avxperm', f'{op}_{imm:x}', f'{op} ymm1, ymm2, {imm}', vlanes(64, f'x_lane(s,2,64,({imm}>>(2*(k+2*h_)))&3)', halves=2))
+for imm in (0, 1, 3):
+    for op in ('vinsertf128', 'vinserti128'):
+        sse('avxperm', f'{op}_{imm}', f'{op} ymm1, ymm2, xmm3, {imm}', vlanes(64, f'h_==({imm}&1)?x_lane(s,3,64,k):XA(64,k)', a=2, halves=2))
+    for op in ('vextractf128', 'vextracti128'):
+        sse('avxperm', f'{op}_{imm}', f'{op} xmm1, ymm2, {imm}', vlanes(64, f'x_lane(s,2,64,k+2*({imm}&1))', vex=True))
+for imm in (0, 5, 15, 17):
+    sse('avxperm', f'vpinsrb_{imm}', f'vpinsrb xmm1, xmm2, ebx, {imm}', vlanes(8, f'k=={imm % 16}?{g("rbx", 8)}:XA(8,k)', a=2, vex=True))
+    sse('avxperm', f'vpextrb_{imm}', f'vpextrb ebx, xmm2, {imm}', put('rbx', 32, f'x_lane(s,2,8,{imm % 16})'))
+for imm in (0, 3, 7):
+    sse('avxperm', f'vpinsrw_{imm}', f'vpinsrw xmm1, xmm2, ebx, {imm}', vlanes(16, f'k=={imm}?{g("rbx", 16)}:XA(16,k)', a=2, vex=True))
+    sse('avxperm', f'vpextrw_{imm}', f'vpextrw ebx, xmm2, {imm}', put('rbx', 32, f'x_lane(s,2,16,{imm})'))
+for imm in (0, 1):
+    sse('avxperm', f'vpinsrq_{imm}', f'vpinsrq xmm1, xmm2, rbx, {imm}', vlanes(64, f'k=={imm}?{g("rbx", 64)}:XA(64,k)', a=2, vex=True))
+    sse('avxperm', f'vpextrq_{imm}', f'vpextrq rbx, xmm2, {imm}', put('rbx', 64, f'x_lane(s,2,64,{imm})'))
+for imm in (0x00, 0x1c, 0x4e, 0xf3):
+    sse('avxperm', f'vinsertps_{imm:x}', f'vinsertps xmm1, xmm2, xmm3, {imm}',
+        vlanes(32, f'({imm}>>k)&1?0:k==(({imm}>>4)&3)?XB(32,{imm}>>6):XA(32,k)', a=2, b=3, vex=True))
+sse('avxperm', 'vextractps_2', 'vextractps ebx, xmm2, 2', put('rbx', 32, 'x_lane(s,2,32,2)'))
+sse('avxperm', 'vphminposuw', 'vphminposuw xmm1, xmm2', 'x_phminposuw(s,1,2);x_vex128(s,1);')
+
+# FMA3: the digits name the operands multiplied and the one added (132: 1 * 3 + 2; 213: 2 * 1 + 3; 231: 2 * 3 + 1).
+# VFMADD (+ab + c), VFMSUB (+ab - c), VFNMADD (-ab + c), VFNMSUB (-ab - c); VFMADDSUB subtracts c in the even lanes,
+# VFMSUBADD in the odd ones. A scalar form keeps DEST's other lanes
+ORDER = {'132': (1, 3, 2), '213': (2, 1, 3), '231': (2, 3, 1)}
+FMAS = {'fmadd': ('0', '0'), 'fmsub': ('0', '1'), 'fnmadd': ('1', '0'), 'fnmsub': ('1', '1'),
+        'fmaddsub': ('0', '(k%2==0)'), 'fmsubadd': ('0', '(k%2==1)')}
+for op, (negp, negc) in FMAS.items():
+    for dig, (a, b, c) in ORDER.items():
+        if op in ('fmaddsub', 'fmsubadd', 'fnmsub') and dig != '213':
+            continue
+        for suf, bits in (('ps', 32), ('pd', 64), ('ss', 32), ('sd', 64)):
+            if suf[0] == 's' and op in ('fmaddsub', 'fmsubadd'):
+                continue
+            for w in ((128, 256) if suf[0] == 'p' else (128,)):
+                e = f'x_ffma(s,{bits},XR({a},{bits},k),XR({b},{bits},k),XR({c},{bits},k),{negp},{negc})'
+                if suf[0] == 's':
+                    e = f'k?XR(1,{bits},k):{e}'
+                sse('avxfma', f'v{op}{dig}{suf}_{w}', f'v{op}{dig}{suf} {V(w)}1, {V(w)}2, {V(w)}3',
+                    vlanes(bits, e, halves=w // 128, vex=w == 128, fp=bits) + f'x_fnan_any(s,1,{bits},{w // 8});')
+for m in ('rd', 'rz', 'ftz', 'daz'):
+    f = by_name['vfmadd213ps_256'] if 'vfmadd213ps_256' in by_name else next(x for x in FORMS if x[1] == 'vfmadd213ps_256')
+    sse('avxmx', f'vfmadd213ps_256_{m}', f[2], f[3], mxcsr=MX[m])
+
 GROUPS = []
 for f in FORMS:
     if f[0] not in GROUPS:

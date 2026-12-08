@@ -110,6 +110,7 @@ pub fn avx(i: &Instruction) -> Option<String> {
             let v = if i.op_kind(1) == OpKind::Memory { format!("M32({})", ea(i)) } else { format!("X[{}].d[0]", i.op_register(1).number()) };
             if wide { format!("{{V a=v_splat32({v});X[{d}]=a;c->yh[{d}]=a;}}") } else { format!("X[{d}]=v_splat32({v});{clear}") }
         }
+        M::Vmovddup if wide => un("v_movddup", ""),   // (each half's low quadword twice)
         M::Vmovddup => {
             let v = if i.op_kind(1) == OpKind::Memory { format!("vfrom64(M64({}))", ea(i)) } else { format!("X[{}]", i.op_register(1).number()) };
             format!("X[{d}]=v_movddup({v});{clear}")
@@ -318,6 +319,10 @@ __builtin_memcpy(r_,rv,sizeof rv);X[{d}]=r_[0];c->yh[{d}]={};X[{k}]=vzero();c->y
             if wide { format!("{{V a0={},a1={};X[{d}]=shufpd(a0,a0,{});c->yh[{d}]=shufpd(a1,a1,{});}}", lo(i, 1), hi(i, 1), imm(i) & 3, (imm(i) >> 2) & 3) } else { un("shufpd", "") .replace("shufpd(a0)", &format!("shufpd(a0,a0,{})", imm(i) & 3)) }
         }
         M::Vpermilps => bin("v_permilps", ""),
+        M::Vpermilpd => bin("v_permilpd", ""),
+        M::Vaddsubpd => bin("addsubpd", ""),
+        M::Vhsubpd => bin("hsubpd", ""),
+        M::Vpclmulqdq if !wide => bin("pclmulqdq", &format!(",{}", imm(i))),
         M::Vpsrad | M::Vpslld | M::Vpsrld | M::Vpsllw | M::Vpsrlw | M::Vpsraw | M::Vpsllq | M::Vpsrlq if i.op_count() == 3 => {
             // the count from an xmm register or memory's low 64 bits
             let n = if i.op_kind(2) == OpKind::Memory { format!("M64({})", ea(i)) } else { format!("X[{}].q[0]", i.op_register(2).number()) };
@@ -383,7 +388,8 @@ __builtin_memcpy(r_,rv,sizeof rv);X[{d}]=r_[0];c->yh[{d}]={};X[{k}]=vzero();c->y
         M::Vmovmskps | M::Vmovmskpd | M::Vpmovmskb => {
             let (f, sh) = match m { M::Vmovmskps => ("movmskps", 4), M::Vmovmskpd => ("movmskpd", 2), _ => ("pmovmskb", 16) };
             let r = i.op_register(1).number();
-            wreg(i.op0_register(), &format!("((u32){f}(X[{r}])|(u32){f}(c->yh[{r}])<<{sh})"))
+            // (a VEX.128 form reads the xmm register alone)
+            if wide { wreg(i.op0_register(), &format!("((u32){f}(X[{r}])|(u32){f}(c->yh[{r}])<<{sh})")) } else { wreg(i.op0_register(), &format!("{f}(X[{r}])")) }
         }
         M::Vptest => format!("v_ptest256(&f,X[{d}],c->yh[{d}],{},{});", lo(i, 1), hi(i, 1)),
         M::Vtestps | M::Vtestpd => format!("v_testp256(&f,X[{d}],c->yh[{d}],{},{},{});", lo(i, 1), if wide { hi(i, 1) } else { "vzero()".into() }, if m == M::Vtestps { 31 } else { 63 }),

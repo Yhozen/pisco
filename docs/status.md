@@ -377,11 +377,13 @@ reasoning and the measurements that chose it: [folded](folded.md#kernel-as-an-ap
   and the specification, no prover needed; `tests/run.sh insn32` does the same for 1,419 forms of 32-bit code
   (`rcl`, `rcr`, the #DE cases), lifted as a Windows program and as a DOS program and run on the CPU in 32-bit
   mode: none differs. The vector unit's forms run there too, on the CPU and as wasm, with YMM and MXCSR in the
-  state: 535 SSE to SSE4.2 forms so far (moves, bitwise, float arithmetic, compares, conversions, MXCSR's modes,
-  integer arithmetic, shifts, packs, shuffles, dot products, string compares, crc32).
-  Found: conversions ignored MXCSR's rounding mode, `dpps` and `dppd` summed in another order, `pcmpestri` with
-  REX.W was not lifted (fixed); two NaN sources give the second's NaN (also `haddps`, `haddpd`, `addsubpd`, by clang version), RCP and
-  RSQRT at denormals, and RC, FTZ, DAZ in arithmetic differ (listed). The same
+  state: 1,403 SSE to SSE4.2, AVX, AVX2 and FMA forms (moves, bitwise, float arithmetic, compares, conversions,
+  MXCSR's modes, integer arithmetic, shifts, packs, shuffles, permutes, dot products, string compares, crc32, fused
+  multiply-adds). Found: conversions ignored MXCSR's rounding mode, `dpps` and `dppd` summed in another order,
+  `vmovddup` on ymm cleared the high half, `vmovmskpd xmm` read it, and `pcmpestri` with REX.W, `vaddsubpd`,
+  `vhsubpd`, `vpermilpd` by a register and `vpclmulqdq` were not lifted (fixed); two NaN sources give the second's
+  NaN (also `haddps`, `haddpd`, `addsubpd`, by clang version), RCP and RSQRT at denormals, RC, FTZ, DAZ in
+  arithmetic, and FMA, which rounds twice, differ (listed). The same
   facts in Lean 4 and Rocq, `mulhu64` proved where the solvers give no answer, and the GPU ring model-checked in
   TLA+: it holds without its timeouts.
 - **Research, upstream's x86-64 as the base** (x86-paths.md, section 11): unkernel's `x86-exp` runs x86-64 programs as

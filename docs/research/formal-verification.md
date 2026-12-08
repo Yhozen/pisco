@@ -670,8 +670,19 @@ Measured 2026-12-08 (Intel Xeon @ 2.90 GHz):
 | SSSE3: `pabs`, `psign`, `phadd`, `phsub` (and saturating), `pmaddubsw`, `pmulhrsw`, `pshufb`, `palignr` by 0 to 0xc8 | 26 | nothing |
 | SSE4.1: `pmin`/`pmax` at the new widths, `pmulld`, `pmuldq`, `pcmpeqq`, `pcmpgtq` (SSE4.2), `packusdw`, `pmovsx`, `pmovzx`, `blendps` ... `pblendvb`, `insertps`, `extractps`, `pextrb` ... `pinsrq`, `ptest`, `phminposuw`, `dpps`, `dppd`, `pclmulqdq` | 89 | 5: `dpps`, `dppd` (fixed) |
 | SSE4.2: `crc32` at four widths; `pcmpestri`, `pcmpistri`, `pcmpestrm`, `pcmpistrm` with each element format, aggregation and polarity, both index ends and mask shapes, and with REX.W | 52 | 6: `pcmpestri` with REX.W not lifted (fixed) |
+| AVX moves: `vmovaps` ... `vmovdqu` at 128 and 256 bits, `vmovss`, `vmovsd`, `vmovd`, `vmovq`, `vmovhlps`, `vmovlhps`, `vmovddup`, `vmovshdup`, `vmovsldup`, `vzeroupper`, `vzeroall`; a VEX.256 result then a legacy SSE write | 30 | 8: `vmovddup` ymm (fixed) |
+| AVX bitwise at 128 and 256 bits | 24 | nothing |
+| AVX arithmetic: `vadd` ... `vsqrt` of `ps`, `pd` at both widths and `ss`, `sd`; `vhaddps` ... `vhsubpd`, `vaddsubps`, `vaddsubpd` | 54 | 10: `vaddsubpd`, `vhsubpd` not lifted (fixed) |
+| AVX compares: `vcmpps` with all 32 predicates, ten of them for `vcmppd`, the 256-bit and the scalar forms; `vucomiss` ... `vcomisd` | 86 | nothing |
+| AVX conversions: `vcvt*` at both widths and the scalars, `vround*`, `vrcpps`, `vrsqrtps` and scalars | 64 | RCP at the edges (listed, as 3) |
+| the same, and `vaddps` and `vfmadd213ps`, under MXCSR's other modes | 29 | RC, FTZ, DAZ in arithmetic (listed, as 4) |
+| AVX2 integer: every SSE2 to SSE4.1 operation above as VEX.128 and VEX.256 | 160 | nothing |
+| AVX2 with an immediate: the byte shifts, `vpshufd` ... `vshufpd`, `vpalignr`, the blends, `vpclmulqdq` (128 bits) | 122 | 10: `vpclmulqdq` not lifted (fixed) |
+| AVX2 shifts: by an immediate, by XMM3, and `vpsllv`, `vpsrlv`, `vpsravd` by each lane's own count | 90 | nothing |
+| permutes and the rest: `vpermilps`, `vpermilpd` (immediate and variable), `vperm2f128`, `vperm2i128`, `vpermd`, `vpermps`, `vpermq`, `vpermpd`, broadcasts from a register, `vinsertf128` ... `vextracti128`, `vpblendd`, `vptest`, `vtestps`, `vtestpd`, `vpmovmskb`, `vmovmskps`, `vmovmskpd`, `vpmovsx`, `vpmovzx` at 256 bits, `vdpps`, `vpinsr`, `vpextr`, `vinsertps`, `vphminposuw` | 141 | 9: `vmovmskpd` xmm (fixed); 10: `vpermilpd` by a register not lifted (fixed) |
+| FMA3: `vfmadd`, `vfmsub`, `vfnmadd` in the 132, 213 and 231 orders, `vfnmsub`, `vfmaddsub`, `vfmsubadd` (213), of `ps`, `pd` at both widths and `ss`, `sd` | 68 | 11: not fused (listed) |
 
-The specification agrees with the CPU in all 535 forms, the approximations within the manual's bound (and RCP's
+The specification agrees with the CPU in all 1,403 forms, the approximations within the manual's bound (and RCP's
 flush where the manual says it is sure). The lifted C agrees with the CPU but for these, the same as wasm and built
 for this machine:
 
@@ -725,6 +736,30 @@ In the SSE3 to SSE4.2 forms:
 Faults planted in the specification's equal-ordered override and in the lifted C's ranges (`<` for `<=`) fail 11
 and 10 string-compare forms.
 
+In the AVX, AVX2 and FMA forms (`crates/lifter/src/avx.rs`, `rt/avx.h`):
+
+8. **`vmovddup` on ymm** wrote the low half's result and cleared the high half; the CPU duplicates each half's low
+   quadword. With 0xce9ab7b9c1300000 the low quadword of YMM3's high half, the CPU writes it twice to YMM1's high
+   half; the lifted C wrote 0. *Fixed*: the 256-bit form runs on both halves.
+9. **`vmovmskpd xmm`** (VEX.128) read the high half too: its two sign bits went to bits 2 and 3 (EBX 4 where the
+   CPU leaves 0). Only the wasm build runs it (the helper is wasm SIMD). *Fixed*: the 128-bit form reads XMM alone.
+   `vmovmskps` and `vpmovmskb` take another path and were right.
+10. **Not lifted**: `vaddsubpd`, `vhsubpd`, `vpermilpd` by a register, and `vpclmulqdq` (VEX.128). An app with them
+    stopped at a trap. *Fixed*, each with the SSE helper (`v_permilpd` is new in `rt/avx.h`).
+11. **FMA is not fused** (72 forms with the MXCSR ones). `v_fma` multiplies, rounds, then adds: wasm has no fused
+    multiply-add. A result can be one unit in the last place off: `vfmadd231ps` from 0xc1e38984 * 0xc1e00000 +
+    0xc1e38984 gives 0x443ffc08, the CPU 0x443ffc07. Listed. `PISCO_FMA_EXACT=1` (product in double) makes the
+    float forms exact but for rare double rounding; the default build is the one tested. The specification fuses
+    through this machine's `fma` and leaves which NaN comes out of three sources undefined.
+
+`vhaddps` and `vhaddpd` are as finding 7: on CI's clang their native build returns the second NaN, here neither
+build does (listed with `either`).
+
+The VEX.128 forms clear bits 128 and up everywhere, the legacy forms leave them, and `vzeroupper` and `vzeroall` do
+what the manual says. The AVX conversions already read MXCSR.RC and agree under every mode. Faults planted in
+`v_permilps` (index & 1) and in the specification's FMA (c never negated) fail 2 and 32 forms. `native.c` now hides
+rt's empty `asm` statements from the whole native build (`rt/avx.h` has one too).
+
 ## What is trusted, and what is not covered
 
 Trusted in leg 1: `x86spec.h` (tested against one CPU, an Intel Xeon; AMD's undefined bits may differ, and are
@@ -738,8 +773,9 @@ Not covered:
   ([above](#32-bit-code-and-dos-programs-insn32)). The 6502.
 - MXCSR's exception flags and unmasked exceptions (every state masks them); RC, FTZ and DAZ in arithmetic (listed
   above).
-- Proofs of SSE and AVX, and most of their instructions: the [forms above](#sse-and-avx-forms) run against the CPU
-  only. Integer SIMD is within a solver's reach; floating point needs CBMC's float support or a real model. x87's
+- Proofs of SSE and AVX: the [forms above](#sse-and-avx-forms) run against the CPU only. Not among them: memory
+  operands (`vbroadcastf128`, `vmaskmov`, the gathers, `movntdqa`), the VEX string compares, F16C, `vpclmulqdq` on
+  ymm, AVX-512, the MMX forms, `ldmxcsr` with exceptions unmasked. Integer SIMD is within a solver's reach; floating point needs CBMC's float support or a real model. x87's
   80-bit arithmetic is its own project.
 - Sequences. Each form is one instruction, or two for the conditions. The lazy flags are proved for the pairs
   listed, not for every path through a function.

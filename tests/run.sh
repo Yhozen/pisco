@@ -18,15 +18,16 @@
 #            multiply-adds and register copies: each line must be what the same source prints built for this
 #            machine (fixtures/loops/expected.txt), the lifted C must hold a loop that keeps its flags, and the
 #            lifter must say a loop with a call inside counts its rounds
-#   insn     tools/proofs/x86/native.sh: 2,041 instruction forms (tools/proofs/x86/gen.py: 1,506 integer ones, 535
-#            SSE to SSE4.2 ones: moves, bitwise, float arithmetic, compares, conversions, also under other MXCSR
-#            modes, integer arithmetic, shifts, packs, shuffles, dot products, string compares, crc32) assembled, lifted, and run on this machine's CPU from 2,000 states each
+#   insn     tools/proofs/x86/native.sh: 2,909 instruction forms (tools/proofs/x86/gen.py: 1,506 integer ones,
+#            1,403 of SSE to SSE4.2, AVX, AVX2 and FMA: moves, bitwise, float arithmetic, compares, conversions, also
+#            under other MXCSR modes, integer arithmetic, shifts, packs, shuffles, permutes, dot products, string
+#            compares, crc32, fused multiply-adds; VEX.128 and VEX.256) assembled, lifted, and run on this machine's CPU from 2,000 states each
 #            (registers, YMM0-15, MXCSR), against the lifted C with the real rt/cpu.h and against x86spec.h and
 #            x86sse.h, written from Intel's manual: both must leave what the CPU leaves (bits the manual leaves
 #            undefined and MXCSR's exception flags aside) and stop where it faults. Then, when wasi-sdk and node are
 #            there, the same lifted C built as an app's is (wasm32, -O2) and run in Node from the same states,
 #            against the same CPU (else one line says it is not run). Both must agree but for the forms in
-#            tools/proofs/x86/known.txt (47 vector forms, each with its reason). 40 s. No prover (`tests/run.sh
+#            tools/proofs/x86/known.txt (134 vector forms, each with its reason). 70 s. No prover (`tests/run.sh
 #            proofs` proves the integer forms). Skipped without x86-64 with AVX2, GNU as, ld and objcopy, clang, or
 #            the built lifter
 #   insn32   tools/proofs/x86/native32.sh: 1,419 forms of 32-bit code (tools/proofs/x86/gen32.py: rcl and rcr,
