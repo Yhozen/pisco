@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>SSE3 to SSE4.2 instructions checked on the CPU <span class="d">2026-12-08</span><span class="tag">PR #243</span></h3>
+<p>176 SSE3, SSSE3, SSE4.1 and SSE4.2 forms join the single-instruction test (<code>tests/run.sh insn</code>), run on the CPU
+and as wasm against Intel's manual written as C
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/formal-verification.md#sse-and-avx-forms">docs/research/formal-verification.md</a>).</p>
+<ul>
+<li><b>Covered</b>: horizontal adds and subtracts, <code>addsubps</code>, <code>addsubpd</code>, the duplicating moves, <code>pabs</code>, <code>psign</code>, <code>pmaddubsw</code>, <code>pmulhrsw</code>, <code>pshufb</code>, <code>palignr</code>, the SSE4.1 minimums, maximums and multiplies, <code>pmovsx</code>, <code>pmovzx</code>, blends, <code>insertps</code>, the extracts and inserts, <code>ptest</code>, <code>phminposuw</code>, <code>dpps</code>, <code>dppd</code>, <code>pclmulqdq</code>, <code>crc32</code>, and the four string compares with each element format, aggregation, polarity and output.</li>
+<li><b>Fixed</b>: <code>dpps</code> and <code>dppd</code> added the products in a running sum; the manual pairs them, and a running sum turned -0 into +0 and rounded otherwise. <code>pcmpestri</code> and <code>pcmpestrm</code> with REX.W (lengths in RAX and RDX) were not lifted.</li>
+<li><b>Listed</b>: with two NaN sources, <code>haddps</code>, <code>haddpd</code> and <code>addsubpd</code> can return the second's NaN, the CPU the first's, depending on the clang that built them.</li>
+</ul>
+
 <h3>SSE2 integer instructions checked on the CPU <span class="d">2026-12-08</span><span class="tag">PR #242</span></h3>
 <p>153 SSE2 integer forms join the single-instruction test (<code>tests/run.sh insn</code>), run on the CPU and as wasm against
 Intel's manual written as C
