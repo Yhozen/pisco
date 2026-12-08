@@ -16,6 +16,15 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>SSE2 integer instructions checked on the CPU <span class="d">2026-12-08</span><span class="tag">PR #242</span></h3>
+<p>153 SSE2 integer forms join the single-instruction test (<code>tests/run.sh insn</code>), run on the CPU and as wasm against
+Intel's manual written as C
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/formal-verification.md#sse-and-avx-forms">docs/research/formal-verification.md</a>).</p>
+<ul>
+<li><b>Covered</b>: wrapping and saturating adds and subtracts, averages, compares, the multiplies and <code>pmaddwd</code>, <code>psadbw</code>, minimum and maximum, shifts by immediates and by a register at and past the lane's width, byte shifts, packs with saturation, unpacks, <code>pshufd</code>, <code>pshuflw</code>, <code>pshufhw</code>, <code>shufps</code>, <code>shufpd</code>, <code>pmovmskb</code>, <code>movmskps</code>, <code>pextrw</code>, <code>pinsrw</code>.</li>
+<li><b>Found</b>: nothing. Faults planted in <code>psrad</code> and <code>packuswb</code> are caught.</li>
+</ul>
+
 <h3>SSE floating point checked on the CPU, and conversions that follow MXCSR <span class="d">2026-12-08</span><span class="tag">PR #241</span></h3>
 <p>176 SSE and SSE2 floating-point forms join the single-instruction test (<code>tests/run.sh insn</code>): arithmetic, <code>min</code> and
 <code>max</code>, square roots, every compare predicate, <code>ucomiss</code> and <code>comiss</code>, the conversions, <code>rcpps</code> and <code>rsqrtps</code>,
