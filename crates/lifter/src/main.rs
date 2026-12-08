@@ -16,6 +16,7 @@ mod backend;
 use backend::{has_loop, has_sparse_loop, local_regs, lr_call_bytes, local_regs_fn, machine_stores, part_bytes, split_body, PIECE};
 mod avx;
 mod dos;
+mod libcfp;
 mod ps5;
 
 /// Guest addresses handed out for imports (the IAT slots hold these).
@@ -245,6 +246,7 @@ impl Image {
             for (a, kind) in found { img.jumps.insert(a, kind); img.seeds.push(a); }
         }
         // .eh_frame: each FDE begins a function (what is left of the functions when the symbols are stripped)
+        let mut fdes: BTreeMap<u64, u64> = BTreeMap::new(); // an FDE's function: start -> length
         if let Some(sec) = file.section_by_name(".eh_frame") {
             let (va, d) = (sec.address(), sec.data().map_err(|e| e.to_string())?);
             let mut cies: BTreeMap<usize, u8> = BTreeMap::new(); // a CIE's offset -> how its FDEs encode addresses
@@ -282,6 +284,7 @@ impl Image {
                     if let Some(v) = encoded(d, &mut p, enc) {
                         let a = if enc & 0x70 == 0x10 { field.wrapping_add(v) } else { v };
                         if img.is_code(a) { img.seeds.push(a); }
+                        if let Some(l) = encoded(d, &mut p, enc & 0x0F) { fdes.insert(a, l); }
                     }
                 }
                 at += 4 + len;
@@ -304,6 +307,22 @@ impl Image {
                     let fixup = (va + 12 * k as u64 + 4).wrapping_add(i32::from_le_bytes(e[4..8].try_into().unwrap()) as i64 as u64);
                     if img.is_code(fixup) { img.seeds.push(fixup); }
                 }
+            }
+        }
+        // (LIFTER_HLE=1: the C library's hot helpers known by their bytes, with or without symbols: libcfp.rs)
+        if !machine && hle_on() {
+            let secs: Vec<(u64, &[u8])> = img.sections.iter().map(|(va, b, _)| (*va, b.as_slice())).collect();
+            let found = libcfp::find(&secs, &|a| img.is_code(a), &img.seeds, &fdes, &|n| hle_op(n, "zig-").is_some() || hle_op(n, "musl-").is_some());
+            let mut add = Vec::new();
+            for f in found {
+                let Some(op) = hle_op(f.name, f.origin) else { continue };
+                if std::env::var_os("LIFTER_HLE_LOG").is_some() { eprintln!("hle: {} ({}) at 0x{:x}, {} B", f.name, f.origin, f.va, f.len); }
+                add.push((format!("hle:{op}@{:x}", f.va), f.va, f.len));
+            }
+            for (k, a, l) in add {
+                if img.named.iter().any(|(n, v)| n.starts_with("hle:") && v.0 == a) { continue; }
+                img.named.insert(k, (a, l));
+                img.seeds.push(a);
             }
         }
         img.seeds.sort();
@@ -2135,6 +2154,19 @@ fn is32(i: &Instruction) -> bool {
 }
 
 fn hle_on() -> bool { std::env::var("LIFTER_HLE").is_ok_and(|v| v == "1") }
+/// LIFTER_HLE=1: the host's version of a C library function found by its bytes (`name` of the build `origin`), by
+/// what it returns there: memcmp's difference of the bytes, zig's strcmp and strncmp -1/0/1, its bcmp 0/1
+fn hle_op(name: &str, origin: &str) -> Option<&'static str> {
+    let zig = origin.starts_with("zig-");
+    Some(match name {
+        "memcpy" => "memcpy", "memmove" => "memmove", "memset" => "memset", "strlen" => "strlen",
+        "memcmp" => "memcmp",
+        "bcmp" if zig => "bcmp01",
+        "strcmp" if zig => "strcmp1",
+        "strncmp" if zig => "strncmp1",
+        _ => return None,
+    })
+}
 
 /// LIFTER_IC=1: a Linux app's indirect calls and jumps through their own cache of the last target (rt/cpu.h IC_CALL)
 fn ic_on() -> bool { std::env::var("LIFTER_IC").map(|v| v == "1").unwrap_or(false) }
@@ -4712,6 +4744,7 @@ fn lift() {
             // they were, which no compiled caller reads), on guest memory as the host's: wasm's memory.copy and fill
             _ if !img.machine && img.named.iter().any(|(n, v)| n.starts_with("hle:") && v.0 == *e) => {
                 let n = img.named.iter().find(|(n, v)| n.starts_with("hle:") && v.0 == *e).unwrap().0.trim_start_matches("hle:");
+                let n = n.split('@').next().unwrap();
                 let op = match n {
                     // (up to 32 bytes by loads then stores, which an overlap leaves right: V8's memory.copy is a call)
                     "memcpy" | "memmove" => "u64 d=c->r[7];unsigned char*D=GM(EA(d));const unsigned char*S=GM(EA(c->r[6]));uptr n=(uptr)c->r[2];\
@@ -4721,7 +4754,16 @@ else if(n>=4&&n<8){u32 a=*(u32a*)S,b=*(u32a*)(S+n-4);*(u32a*)D=a;*(u32a*)(D+n-4)
 else if(n>0&&n<4){unsigned char a=S[0],b=S[n>>1],e=S[n-1];D[0]=a;D[n>>1]=b;D[n-1]=e;}\
 else if(n)__builtin_memmove(D,S,n);c->r[0]=d;",
                     "memset" => "u64 d=c->r[7];__builtin_memset(GM(EA(d)),(int)(u8)c->r[6],(uptr)c->r[2]);c->r[0]=d;",
-                    _ => "c->r[0]=(u64)__builtin_strlen((const char*)GM(EA(c->r[7])));",
+                    "strlen" => "c->r[0]=(u64)__builtin_strlen((const char*)GM(EA(c->r[7])));",
+                    // (the result in eax, rax's upper half zero, as the reference leaves it)
+                    "memcmp" => "const unsigned char*A=GM(EA(c->r[7])),*B=GM(EA(c->r[6]));uptr n=(uptr)c->r[2],k=0;u32 r=0;\
+for(;k<n;k++)if(A[k]!=B[k]){r=(u32)((int)A[k]-(int)B[k]);break;}c->r[0]=r;",
+                    "bcmp01" => "uptr n=(uptr)c->r[2];c->r[0]=n&&__builtin_memcmp(GM(EA(c->r[7])),GM(EA(c->r[6])),n)?1:0;",
+                    "strcmp1" => "const unsigned char*A=GM(EA(c->r[7])),*B=GM(EA(c->r[6]));u32 r=0;\
+if(A!=B){uptr k=0;while(A[k]&&A[k]==B[k])k++;if(A[k]!=B[k])r=A[k]<B[k]?0xFFFFFFFFu:1;}c->r[0]=r;",
+                    "strncmp1" => "const unsigned char*A=GM(EA(c->r[7])),*B=GM(EA(c->r[6]));uptr n=(uptr)c->r[2];u32 r=0;\
+if(A!=B)for(uptr k=0;k<n;k++){if(A[k]!=B[k]){r=A[k]<B[k]?0xFFFFFFFFu:1;break;}if(!A[k])break;}c->r[0]=r;",
+                    _ => unreachable!(),
                 };
                 format!("void f_{e:x}(Cpu*__restrict c){{PROF_FN(0x{e:x}ull);{op}c->r[RSP]+=8;}}\n")
             }
