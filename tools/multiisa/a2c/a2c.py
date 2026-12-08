@@ -403,6 +403,11 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
     if m == 'extr':
         s = ops[3].imm
         return SETR(rn(0), f'({T})((({T}){R(rn(2))}>>{s})|(({T}){R(rn(1))}<<{w - s}))' if s else R(rn(2)))
+    # (CLS of a lane: the lane sign-extended to s, the leading zeros of s^(s>>1) are the sign's run, the sign bit too)
+    if m in ('cls', 'clz') and vec(0):
+        es, n = VAS[ops[0].vas]; x = vreg(rn(1)); z = 64 - 8 * es
+        e = f'CLZ64(VGET({x},{es},i))-{z}' if m == 'clz' else f'CLZ64((u64)(VGETS({x},{es},i)^(VGETS({x},{es},i)>>1)))-{z + 1}'
+        return vgen(vreg(rn(0)), n // es, es, e)
     if m == 'clz': return SETR(rn(0), f'CLZ{sfx}({R(rn(1))})')
     # CLS: the leading zeros of x<N-1:1> EOR x<N-2:0>, an N-1-bit value (its top bit cleared here, so one less)
     if m == 'cls': x = f'(({T}){R(rn(1))})'; return SETR(rn(0), f'({T})(CLZ{sfx}(({T})({x}^({x}>>1))&(({T})~({T})0>>1))-1)')
@@ -523,12 +528,14 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
         if d[0] == 'd' and n[0] == 'd': return f'SETV64({vreg(d)},VD({vreg(n)}));'
         if d[0] == 's' and n[0] == 's': return f'SETV32({vreg(d)},(u32)VD({vreg(n)}));'
     if m == 'fcmp':
-        b = '0.0' if ops[1].type == A.ARM64_OP_FP else f'FD({vreg(rn(1))})'
-        if rn(0)[0] != 'd': raise Unsupported(m)
-        return f'FCMP(FD({vreg(rn(0))}),{b});'
+        F = {'d': 'FD', 's': 'FS'}.get(rn(0)[0])
+        if F is None: raise Unsupported(m)
+        b = '0.0' if ops[1].type == A.ARM64_OP_FP else f'{F}({vreg(rn(1))})'
+        return f'FCMP({F}({vreg(rn(0))}),{b});'
     if m in ('fdiv', 'fmul', 'fadd', 'fsub') and rn(0)[0] == 'd':
         op = {'fdiv': '/', 'fmul': '*', 'fadd': '+', 'fsub': '-'}[m]
-        return f'SETD({vreg(rn(0))},FD({vreg(rn(1))}){op}FD({vreg(rn(2))}));'
+        x, y = f'FD({vreg(rn(1))})', f'FD({vreg(rn(2))})'
+        return f'SETD({vreg(rn(0))},FOPD({x}{op}{y},{x},{y}));'
     # a fixed-point conversion (#fbits): to an integer of the value times 2^fbits, from one divided by it
     if m in ('fcvtzs', 'fcvtzu', 'scvtf', 'ucvtf') and len(ops) > 2 and ops[2].type == A.ARM64_OP_IMM \
             and not (m in ('scvtf', 'ucvtf') and rn(0)[0] == 'd' and rn(1)[0] in 'wx'):
@@ -565,7 +572,8 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
     if m == 'movi' and vec(0) and ops[0].vas in VAS and VAS[ops[0].vas][0] < 8:
         es, n = VAS[ops[0].vas]; v = ops[1].imm
         if ops[1].shift.type == A.ARM64_SFT_LSL: v <<= ops[1].shift.value
-        elif ops[1].shift.type: raise Unsupported('movi msl')
+        elif ops[1].shift.type == A.ARM64_SFT_MSL: v = (v << ops[1].shift.value) | ((1 << ops[1].shift.value) - 1)
+        elif ops[1].shift.type: raise Unsupported('movi')
         if es == 8 and v < 256 and v not in (0,): raise Unsupported('movi 2d mask')
         t = {1: 'u8', 2: 'u16', 4: 'u32', 8: 'u64'}[es]
         return f'{{u8 r_[16]={{0}};for(int i=0;i<{n // es};i++){{{t} e_=({t})0x{v:x}ULL;memcpy(r_+i*{es},&e_,{es});}}memcpy(VR[{vreg(rn(0))}],r_,16);}}'
@@ -608,17 +616,21 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
     if m in ('orr', 'bic', 'mvni', 'movi') and vec(0) and ops[1].type == A.ARM64_OP_IMM:
         es, n = VAS[ops[0].vas]; v = ops[1].imm
         if ops[1].shift.type == A.ARM64_SFT_LSL: v <<= ops[1].shift.value
-        elif ops[1].shift.type: raise Unsupported('msl')
+        elif ops[1].shift.type == A.ARM64_SFT_MSL: v = (v << ops[1].shift.value) | ((1 << ops[1].shift.value) - 1)
+        elif ops[1].shift.type: raise Unsupported(m)
         d = vreg(rn(0)); v &= (1 << (8 * es)) - 1
         e = {'orr': f'VGET({d},{es},i)|0x{v:x}ULL', 'bic': f'VGET({d},{es},i)&~0x{v:x}ULL', 'mvni': f'~0x{v:x}ULL', 'movi': f'0x{v:x}ULL'}[m]
         return vgen(d, n // es, es, e)
     if m == 'movi' and rn(0)[0] == 'd':
         return f'SETV64({vreg(rn(0))},0x{ops[1].imm & (2**64 - 1):x}ULL);'
-    if m in ('cmeq', 'cmtst', 'cmhi', 'cmgt', 'cmge', 'cmhs') and vec(0):
+    if m in ('cmeq', 'cmtst', 'cmhi', 'cmgt', 'cmge', 'cmhs', 'cmle', 'cmlt') and vec(0):
         es, n = VAS[ops[0].vas]; x = vreg(rn(1))
-        y = f'VGET{"S" if m in ("cmgt", "cmge") else ""}({vreg(rn(2))},{es},i)' if vec(2) else '0'
-        xx = f'VGET{"S" if m in ("cmgt", "cmge") else ""}({x},{es},i)'
-        c = {'cmeq': f'{xx}=={y}', 'cmtst': f'({xx}&{y})!=0', 'cmhi': f'{xx}>{y}', 'cmgt': f'{xx}>{y}', 'cmge': f'{xx}>={y}', 'cmhs': f'{xx}>={y}'}[m]
+        if m in ('cmle', 'cmlt') and vec(2): raise Unsupported(m)  # (only the form against #0)
+        sg = 'S' if m in ('cmgt', 'cmge', 'cmle', 'cmlt') else ''
+        y = f'VGET{sg}({vreg(rn(2))},{es},i)' if vec(2) else '0'
+        xx = f'VGET{sg}({x},{es},i)'
+        c = {'cmeq': f'{xx}=={y}', 'cmtst': f'({xx}&{y})!=0', 'cmhi': f'{xx}>{y}', 'cmgt': f'{xx}>{y}', 'cmge': f'{xx}>={y}', 'cmhs': f'{xx}>={y}',
+             'cmle': f'{xx}<={y}', 'cmlt': f'{xx}<{y}'}[m]
         return vgen(vreg(rn(0)), n // es, es, f'({c})?~0ULL:0')
     if m == 'dup' and vec(1):
         es, n = VAS[ops[0].vas]
@@ -672,18 +684,19 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
         return SETR(rn(0), f'__builtin_bswap{w}({R(rn(1))})')
     if m in ('fabs', 'fneg', 'fsqrt') and rn(0)[0] in 'sd':
         k = rn(0)[0]; F, SET = ('FS', 'SETS') if k == 's' else ('FD', 'SETD'); x = f'{F}({vreg(rn(1))})'
-        e = {'fabs': f'__builtin_fabs{"f" if k == "s" else ""}({x})', 'fneg': f'-{x}', 'fsqrt': f'__builtin_sqrt{"f" if k == "s" else ""}({x})'}[m]
+        e = {'fabs': f'__builtin_fabs{"f" if k == "s" else ""}({x})', 'fneg': f'-{x}', 'fsqrt': f'FOP1{k.upper()}(__builtin_sqrt{"f" if k == "s" else ""}({x}),{x})'}[m]
         return f'{SET}({vreg(rn(0))},{e});'
     if m in ('fdiv', 'fmul', 'fadd', 'fsub') and rn(0)[0] == 's':
         op = {'fdiv': '/', 'fmul': '*', 'fadd': '+', 'fsub': '-'}[m]
-        return f'SETS({vreg(rn(0))},FS({vreg(rn(1))}){op}FS({vreg(rn(2))}));'
+        x, y = f'FS({vreg(rn(1))})', f'FS({vreg(rn(2))})'
+        return f'SETS({vreg(rn(0))},FOPS({x}{op}{y},{x},{y}));'
     if m in ('ucvtf', 'scvtf') and rn(0)[0] == 's':
         n_ = rn(1); t = ('u' if m == 'ucvtf' else 'i') + ('64' if is64(n_) else '32')
         return f'SETS({vreg(rn(0))},(float)({t}){R(n_)});'
     if m == 'fcvt':
         d, n_ = rn(0), rn(1)
-        if d[0] == 'd' and n_[0] == 's': return f'SETD({vreg(d)},(double)FS({vreg(n_)}));'
-        if d[0] == 's' and n_[0] == 'd': return f'SETS({vreg(d)},(float)FD({vreg(n_)}));'
+        if d[0] == 'd' and n_[0] == 's': return f'SETD({vreg(d)},FCVTDS(FS({vreg(n_)})));'
+        if d[0] == 's' and n_[0] == 'd': return f'SETS({vreg(d)},FCVTSD(FD({vreg(n_)})));'
     if m == 'fcvtzs' and rn(0)[0] == 'w' and rn(1)[0] in 'sd':
         return SETR(rn(0), f'FCVTZS32({"FS" if rn(1)[0] == "s" else "FD"}({vreg(rn(1))}))')
     # ---- what Alpine's busybox adds ----
@@ -720,10 +733,17 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
         if rn(0)[0] == 'd': return f'SETV64({vreg(rn(0))},{f}(FD({vreg(rn(1))})));'
         if rn(0)[0] == 'x': return SETR(rn(0), f'{f}(FD({vreg(rn(1))}))')
         if rn(0)[0] == 'w' and m == 'fcvtzu': return SETR(rn(0), f'FCVTZU32(FD({vreg(rn(1))}))')
+    if m in ('fcvtzs', 'fcvtzu') and len(ops) == 2 and rn(1)[0] in 'sd':
+        u = 'U' if m == 'fcvtzu' else 'S'; x = f'{"FS" if rn(1)[0] == "s" else "FD"}({vreg(rn(1))})'
+        if rn(0)[0] == 'w': return SETR(rn(0), f'FCVTZ{u}32({x})')
+        if rn(0)[0] == 'x': return SETR(rn(0), f'FCVTZ{u}64({x})')
+        if rn(0)[0] == 's': return f'SETV32({vreg(rn(0))},(u32)FCVTZ{u}32({x}));'
+        raise Unsupported(m)
+    # FMSUB a-n*m, FNMADD -a-n*m, FNMSUB -a+n*m: the operands negated, not the result, as FPMulAdd(addend, n, m) has it
     if m in ('fmadd', 'fmsub', 'fnmadd', 'fnmsub') and rn(0)[0] in 'sd':
-        k = rn(0)[0]; F, SET, fma = ('FS', 'SETS', '__builtin_fmaf') if k == 's' else ('FD', 'SETD', '__builtin_fma')
+        k = rn(0)[0]; F, SET, fma = ('FS', 'SETS', 'FMAS') if k == 's' else ('FD', 'SETD', 'FMAD')
         x, y, z = (f'{F}({vreg(rn(i))})' for i in (1, 2, 3))
-        e = {'fmadd': f'{fma}({x},{y},{z})', 'fmsub': f'{fma}(-{x},{y},{z})', 'fnmadd': f'-{fma}({x},{y},{z})', 'fnmsub': f'{fma}({x},{y},-{z})'}[m]
+        e = {'fmadd': f'{fma}({z},{x},{y})', 'fmsub': f'{fma}({z},-{x},{y})', 'fnmadd': f'{fma}(-{z},-{x},{y})', 'fnmsub': f'{fma}(-{z},{x},{y})'}[m]
         return f'{SET}({vreg(rn(0))},{e});'
     if m == 'fmov' and vec(1) and ops[1].vector_index == 1: return SETR(rn(0), f'VGET({vreg(rn(1))},8,1)')
     if m == 'fmov' and vec(0) and ops[0].vector_index == 1:
@@ -735,7 +755,8 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
     if m in ('frintm', 'frintp', 'frintz', 'frinta', 'frintn', 'frintx', 'frinti') and rn(0)[0] in 'sd':
         k = rn(0)[0]; F, SET, sf = ('FS', 'SETS', 'f') if k == 's' else ('FD', 'SETD', '')
         f = {'frintm': 'floor', 'frintp': 'ceil', 'frintz': 'trunc', 'frinta': 'round', 'frintn': 'roundeven', 'frintx': 'rint', 'frinti': 'nearbyint'}[m]
-        return f'{SET}({vreg(rn(0))},__builtin_{f}{sf}({F}({vreg(rn(1))})));'
+        x = f'{F}({vreg(rn(1))})'
+        return f'{SET}({vreg(rn(0))},FOP1{k.upper()}(__builtin_{f}{sf}({x}),{x}));'
     if m in ('shl', 'ushr', 'sshr') and rn(0)[0] == 'd':
         k = ops[2].imm; x = f'VD({vreg(rn(1))})'
         e = {'shl': f'{x}<<{k}', 'ushr': f'({k}>=64?0:{x}>>{k})', 'sshr': f'(u64)((i64){x}>>{min(k, 63)})'}[m]

@@ -58,6 +58,44 @@ static inline u64 VGET(int r, int es, int i) { u64 v = 0; memcpy(&v, VR[r] + i *
 static inline i64 VGETS(int r, int es, int i) { u64 v = VGET(r, es, i); int s = 64 - 8 * es; return (i64)(v << s) >> s; }
 static inline float FS(int r) { float f; memcpy(&f, VR[r], 4); return f; }
 static inline void SETS(int r, float f) { u32 b; memcpy(&b, &f, 4); SETV32(r, b); }
+// Arm's NaNs (FPProcessNaNs, FPDefaultNaN, FPCR 0): of the NaN operands, the first signalling one quietened, else the
+// first quiet one, in operand order; a NaN made of numbers (0*inf, inf-inf, sqrt(-1)) is the default NaN, positive.
+// The host's bits differ (x86's default NaN is negative and takes its own operand order; wasm's are not fixed).
+static inline u32 FB32(float f) { u32 b; memcpy(&b, &f, 4); return b; }
+static inline float BF32(u32 b) { float f; memcpy(&f, &b, 4); return f; }
+static inline u64 FB64(double d) { u64 b; memcpy(&b, &d, 8); return b; }
+static inline double BF64(u64 b) { double d; memcpy(&d, &b, 8); return d; }
+static inline float NANS(int k, float a, float b, float c) {
+  u32 o[3] = {FB32(a), FB32(b), FB32(c)};
+  for (int i = 0; i < k; i++) if ((o[i] & 0x7fffffffu) > 0x7f800000u && !(o[i] & 0x400000u)) return BF32(o[i] | 0x400000u);
+  for (int i = 0; i < k; i++) if ((o[i] & 0x7fffffffu) > 0x7f800000u) return BF32(o[i]);
+  return BF32(0x7fc00000u);
+}
+static inline double NAND(int k, double a, double b, double c) {
+  u64 o[3] = {FB64(a), FB64(b), FB64(c)};
+  for (int i = 0; i < k; i++) if ((o[i] & 0x7fffffffffffffffULL) > 0x7ff0000000000000ULL && !(o[i] & 0x8000000000000ULL)) return BF64(o[i] | 0x8000000000000ULL);
+  for (int i = 0; i < k; i++) if ((o[i] & 0x7fffffffffffffffULL) > 0x7ff0000000000000ULL) return BF64(o[i]);
+  return BF64(0x7ff8000000000000ULL);
+}
+// r, the host's result of the operation on a (and b): itself if a number, else Arm's NaN
+static inline float FOP1S(float r, float a) { return r == r ? r : NANS(1, a, a, a); }
+static inline double FOP1D(double r, double a) { return r == r ? r : NAND(1, a, a, a); }
+static inline float FOPS(float r, float a, float b) { return r == r ? r : NANS(2, a, b, b); }
+static inline double FOPD(double r, double a, double b) { return r == r ? r : NAND(2, a, b, b); }
+// FPMulAdd(addend, op1, op2): its NaNs in that order; a quiet NaN addend with an infinity times a zero is the default NaN
+static inline float FMAS(float a, float n, float m) {
+  float r = __builtin_fmaf(n, m, a); if (r == r) return r;
+  if (a != a && (FB32(a) & 0x400000u) && ((__builtin_isinf(n) && m == 0) || (n == 0 && __builtin_isinf(m)))) return BF32(0x7fc00000u);
+  return NANS(3, a, n, m);
+}
+static inline double FMAD(double a, double n, double m) {
+  double r = __builtin_fma(n, m, a); if (r == r) return r;
+  if (a != a && (FB64(a) & 0x8000000000000ULL) && ((__builtin_isinf(n) && m == 0) || (n == 0 && __builtin_isinf(m)))) return BF64(0x7ff8000000000000ULL);
+  return NAND(3, a, n, m);
+}
+// FCVT between single and double: a NaN keeps its sign and the top of its payload, quietened (FPConvertNaN)
+static inline double FCVTDS(float f) { u32 a = FB32(f); if ((a & 0x7fffffffu) > 0x7f800000u) return BF64((u64)(a >> 31) << 63 | 0x7ff8000000000000ULL | (u64)(a & 0x3fffffu) << 29); return (double)f; }
+static inline float FCVTSD(double d) { u64 a = FB64(d); if ((a & 0x7fffffffffffffffULL) > 0x7ff0000000000000ULL) return BF32((u32)(a >> 63) << 31 | 0x7fc00000u | (u32)(a >> 29 & 0x3fffffu)); return (float)d; }
 static inline u32 FCVTZS32(double d) { if (d != d) return 0; if (d >= 2147483647.0) return 0x7fffffff; if (d <= -2147483648.0) return 0x80000000u; return (u32)(i32)d; }
 static inline u64 FCVTZS64(double d) { if (d != d) return 0; if (d >= 9223372036854775807.0) return 0x7fffffffffffffffULL; if (d <= -9223372036854775808.0) return 0x8000000000000000ULL; return (u64)(i64)d; }
 static inline u64 FCVTZU64(double d) { if (d != d || d <= 0) return 0; if (d >= 18446744073709551615.0) return ~0ULL; return (u64)d; }

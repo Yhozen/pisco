@@ -376,7 +376,12 @@ reasoning and the measurements that chose it: [folded](folded.md#kernel-as-an-ap
   the solver does not finish). `tests/run.sh insn`, a default step, runs the forms on the CPU against the lifted C
   and the specification, no prover needed. The same
   facts in Lean 4 and Rocq, `mulhu64` proved where the solvers give no answer, and the GPU ring model-checked in
-  TLA+: it holds without its timeouts.
+  TLA+: it holds without its timeouts. The same process on the RV64 and AArch64 front ends (#216), with Unicorn
+  (QEMU's cores) where the CPU stood: the integer forms proved but the multiplies and divides (RV64 298, AArch64
+  1,155: `sbfiz`'s undefined C and 8 forms not lifted, fixed); the floating-point and SIMD forms run against the
+  manuals in C (RV64 152: NaN-boxing, NaNs, rounding modes, FCLASS; AArch64 674: Arm's NaNs, `fnmadd`'s signs, 35
+  not lifted; all fixed). Now 0 forms differ, on this host and as wasm: `tests/run.sh rv64insn` and `a64insn`,
+  default steps. Not covered: FPCR (AArch64's rounding mode), the exception flags, a proof of the floating point.
 - **Research, upstream's x86-64 as the base** (x86-paths.md, section 11): unkernel's `x86-exp` runs x86-64 programs as
   tasks beside arm64 ones on one kernel; merged into Yhozen/unkernel's `poc2` it is the base now, with an "x86-64"
   folder in the page's launcher (Debian's amd64 Galculator and GTK 3 demo, Sublime Text's own x64 build). The
