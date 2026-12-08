@@ -64,3 +64,7 @@ ucomiss_daz result
 cmpps_1_daz result
 cvtss2sd_daz result
 sqrtss_daz result
+# SSE3, the wasm build alone: two NaN sources in a lane of haddpd (a0 + a1) or addsubpd (a1 + b1), and the second's
+# NaN comes out; clang swaps the operands as in addps above, here in its wasm lowering only.
+haddpd nan wasm
+addsubpd nan wasm

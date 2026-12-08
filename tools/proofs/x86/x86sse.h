@@ -224,15 +224,140 @@ static void x_rcp(X86 *s, int rsqrt, unsigned lanes, unsigned d, unsigned src) {
   memcpy(s->x[d], r, 16); s->xfp[d] = 32;
 }
 
-// ---- integers (PADDB ... PSADBW, the shifts, packs, unpacks and shuffles). gen.py writes each instruction's
-// "Operation" lane by lane on XA (DEST, the first source: XMM1) and XB (SRC: XMM2), lane k of n bits ----
-#define XA(n, k) x_lane(s, 1, n, k)
-#define XB(n, k) x_lane(s, 2, n, k)
+// ---- integers, shuffles and the rest, lane by lane. gen.py writes each instruction's "Operation" on XA (the first
+// source: DEST of a legacy form, the second operand of a VEX one) and XB (the second source), lane k of n bits of
+// one 128-bit half; for a VEX.256 form the same runs on each half (h_). The registers are the snippet's xa_ and
+// xb_. XB0: lane 0 of the second source, whatever the half (a shift's count) ----
+#define XA(n, k) x_lane(s, xa_, n, (k) + h_ * (128 / (n)))
+#define XB(n, k) x_lane(s, xb_, n, (k) + h_ * (128 / (n)))
+#define XB0(n) x_lane(s, xb_, n, 0)
+#define XR(r, n, k) x_lane(s, r, n, (k) + h_ * (128 / (n)))   // another register (XMM0, BLENDV's mask)
 static int64_t x_sx(uint64_t v, unsigned n) { return (int64_t)x_signed(v, n); }
 // SaturateToSignedByte and the others: the value cut to the nearest of the type's limits
 static uint64_t x_sat_s(int64_t v, unsigned n) { int64_t hi = ((int64_t)1 << (n - 1)) - 1, lo = -hi - 1; return (uint64_t)(v > hi ? hi : v < lo ? lo : v) & x_mask(n); }
 static uint64_t x_sat_u(int64_t v, unsigned n) { int64_t hi = (int64_t)x_mask(n); return (uint64_t)(v > hi ? hi : v < 0 ? 0 : v); }
-// PSADBW: the sum of the absolute differences of the eight bytes of quadword k
-static uint64_t x_sad(const X86 *s, unsigned k) { uint64_t t = 0; for (unsigned j = 0; j < 8; j++) { int64_t d = (int64_t)XA(8, 8 * k + j) - (int64_t)XB(8, 8 * k + j); t += (uint64_t)(d < 0 ? -d : d); } return t; }
-// PMOVMSKB, MOVMSKPS, MOVMSKPD: the top bit of each lane of n bits of the low 128, from bit 0 up
-static uint64_t x_movmsk(const X86 *s, unsigned reg, unsigned n) { uint64_t m = 0; for (unsigned k = 0; k < 128 / n; k++) m |= (x_lane(s, reg, n, k) >> (n - 1) & 1) << k; return m; }
+// PSADBW: the sum of the absolute differences of the eight bytes of quadword q of registers a and b
+static uint64_t x_sad(const X86 *s, unsigned a, unsigned b, unsigned q) {
+  uint64_t t = 0; for (unsigned j = 0; j < 8; j++) { int64_t d = (int64_t)x_lane(s, a, 8, 8 * q + j) - (int64_t)x_lane(s, b, 8, 8 * q + j); t += (uint64_t)(d < 0 ? -d : d); } return t;
+}
+// PMOVMSKB, MOVMSKPS, MOVMSKPD: the top bit of each lane of n bits of the low `bits` (128, 256), from bit 0 up
+static uint64_t x_movmsk(const X86 *s, unsigned reg, unsigned n, unsigned bits) { uint64_t m = 0; for (unsigned k = 0; k < bits / n; k++) m |= (x_lane(s, reg, n, k) >> (n - 1) & 1) << k; return m; }
+// PTEST (and VPTEST on `bytes` 16 or 32): ZF := (a AND b) = 0; CF := (NOT a AND b) = 0; AF, OF, PF, SF := 0
+static void x_ptest(X86 *s, unsigned a, unsigned b, unsigned bytes) {
+  int z = 1, c = 1; for (unsigned i = 0; i < bytes; i++) { if (s->x[a][i] & s->x[b][i]) z = 0; if ((uint8_t)~s->x[a][i] & s->x[b][i]) c = 0; }
+  s->zf = (uint8_t)z; s->cf = (uint8_t)c; s->af = s->of = s->pf = s->sf = 0; s->undef = 0;
+}
+// VTESTPS, VTESTPD: the same on the sign bits of lanes of n bits only
+static void x_testp(X86 *s, unsigned a, unsigned b, unsigned bytes, unsigned n) {
+  int z = 1, c = 1;
+  for (unsigned k = 0; k < bytes * 8 / n; k++) { uint64_t x = x_lane(s, a, n, k) >> (n - 1) & 1, y = x_lane(s, b, n, k) >> (n - 1) & 1; if (x & y) z = 0; if (!x & y) c = 0; }
+  s->zf = (uint8_t)z; s->cf = (uint8_t)c; s->af = s->of = s->pf = s->sf = 0; s->undef = 0;
+}
+// PHMINPOSUW: the least unsigned word of SRC in word 0, the index of its first place in word 1 (3 bits), zeros above
+static void x_phminposuw(X86 *s, unsigned d, unsigned src) {
+  unsigned at = 0; for (unsigned k = 1; k < 8; k++) if (x_lane(s, src, 16, k) < x_lane(s, src, 16, at)) at = k;
+  uint64_t m = x_lane(s, src, 16, at); memset(s->x[d], 0, 16); x_lane_set(s, d, 16, 0, m); x_lane_set(s, d, 16, 1, at);
+}
+// DPPS (DP_primitive): the products imm bits 4-7 pick (else +0.0), summed as (p0 + p1) + (p2 + p3), into the lanes
+// imm bits 0-3 pick (else +0.0); each multiply and add as the manual's own (x_farith: its NaNs, DAZ, FTZ, RC). vex: 1
+// a VEX.128 form, 2 a VEX.256 one (each half). Which NaN comes out of a sum with NaNs is not the manual's order on
+// this CPU, and not even the same in two lanes of one result (from p0 = the default NaN, p1 = 0xfff80000 it writes
+// 0xfff80000 to lanes 0 and 2 and 0xffc00000 to 1 and 3): a NaN result's sign and payload are left undefined (xany)
+static void x_dpps(X86 *s, unsigned d, unsigned a, unsigned b, unsigned imm, int vex) {
+  uint8_t r[32]; memcpy(r, s->x[d], 32);
+  for (unsigned h = 0; h < (vex == 2 ? 2u : 1u); h++) {
+    uint64_t p[4];
+    for (unsigned k = 0; k < 4; k++) p[k] = imm >> (4 + k) & 1 ? x_farith(s, X_FMUL, 32, x_lane(s, a, 32, 4 * h + k), x_lane(s, b, 32, 4 * h + k)) : 0;
+    uint64_t sum = x_farith(s, X_FADD, 32, x_farith(s, X_FADD, 32, p[0], p[1]), x_farith(s, X_FADD, 32, p[2], p[3]));
+    for (unsigned k = 0; k < 4; k++) {
+      uint32_t v = imm >> k & 1 ? (uint32_t)sum : 0; memcpy(r + 16 * h + 4 * k, &v, 4);
+      if (imm >> k & 1 && x_isnan(sum, 32)) { uint32_t m = 0x807fffff; memcpy(s->xany[d] + 16 * h + 4 * k, &m, 4); }
+    }
+  }
+  memcpy(s->x[d], r, 32); if (vex == 1) x_vex128(s, d); s->xfp[d] = 32;
+}
+static void x_dppd(X86 *s, unsigned d, unsigned a, unsigned b, unsigned imm) {
+  uint64_t p[2];
+  for (unsigned k = 0; k < 2; k++) p[k] = imm >> (4 + k) & 1 ? x_farith(s, X_FMUL, 64, x_lane(s, a, 64, k), x_lane(s, b, 64, k)) : 0;
+  uint64_t sum = x_farith(s, X_FADD, 64, p[0], p[1]);
+  for (unsigned k = 0; k < 2; k++) {
+    x_lane_set(s, d, 64, k, imm >> k & 1 ? sum : 0);
+    if (imm >> k & 1 && x_isnan(sum, 64)) { uint64_t m = 0x800fffffffffffffull; memcpy(s->xany[d] + 8 * k, &m, 8); }
+  }
+  s->xfp[d] = 64;
+}
+// PCLMULQDQ: quadword k of the carry-less product of a and b
+static uint64_t x_clmul(uint64_t a, uint64_t b, unsigned k) {
+  uint64_t lo = 0, hi = 0;
+  for (unsigned i = 0; i < 64; i++) if (b >> i & 1) { lo ^= a << i; if (i) hi ^= a >> (64 - i); }
+  return k ? hi : lo;
+}
+// CRC32 (SSE4.2): the CRC-32C (Castagnoli, polynomial 11EDC6F41H) of the n bits of SRC, on the 32 of DEST; the
+// manual's bit-reflected division, written as the usual reflected loop
+static uint64_t x_crc32c(uint64_t crc, uint64_t v, unsigned n) {
+  uint32_t c = (uint32_t)crc;
+  for (unsigned i = 0; i < n; i++) { c ^= (uint32_t)(v >> i & 1); c = c & 1 ? (c >> 1) ^ 0x82f63b78u : c >> 1; }
+  return c;
+}
+// PCMPESTRI, PCMPESTRM, PCMPISTRI, PCMPISTRM (volume 2, 4.1), src1 XMM1, src2 XMM2. imm bits 0-1: the elements
+// (unsigned bytes, unsigned words, signed bytes, signed words); 2-3: the aggregation (equal any, ranges, equal each,
+// equal ordered); 4-5: the polarity (+, -, masked +, masked -); 6: the most significant set bit instead of the least
+// (index), bytes or words instead of bits (mask). A length is EAX or EDX (RAX, RDX with REX.W) made absolute and
+// saturated to the count (explicit), or the place of the first zero element (implicit); table 4-7 overrides the
+// comparison of an element past its length. CF: IntRes2 is not 0; ZF: src2 is shorter than the count; SF: src1 is;
+// OF: IntRes2 bit 0; AF, PF: 0. The index goes to ECX (the count when IntRes2 is 0), the mask to XMM0
+static int64_t x_pelem(const X86 *s, unsigned reg, unsigned fmt, unsigned i) {
+  uint64_t v = x_lane(s, reg, fmt & 1 ? 16 : 8, i);
+  return fmt & 2 ? x_sx(v, fmt & 1 ? 16 : 8) : (int64_t)v;
+}
+static unsigned x_plen(const X86 *s, unsigned reg, unsigned fmt, int explicit_, int64_t len) {
+  unsigned n = fmt & 1 ? 8 : 16;
+  if (explicit_) {
+    if (len < 0) len = len == INT64_MIN ? INT64_MAX : -len;
+    return len > (int64_t)n ? n : (unsigned)len;
+  }
+  unsigned l = 0;
+  while (l < n && x_pelem(s, reg, fmt, l)) l++;
+  return l;
+}
+static void x_pcmpstr(X86 *s, unsigned imm, int explicit_, int wide, int mask_out) {
+  unsigned fmt = imm & 3, n = fmt & 1 ? 8 : 16, agg = imm >> 2 & 3, pol = imm >> 4 & 3;
+  int64_t ea = wide ? (int64_t)s->r[X_RAX] : x_sx(s->r[X_RAX], 32), ed = wide ? (int64_t)s->r[X_RDX] : x_sx(s->r[X_RDX], 32);
+  unsigned l1 = x_plen(s, 1, fmt, explicit_, ea), l2 = x_plen(s, 2, fmt, explicit_, ed);
+  int b[16][16];   // BoolRes[i][j]: src1 element i against src2 element j
+  for (unsigned i = 0; i < n; i++)
+    for (unsigned j = 0; j < n; j++) {
+      int64_t e1 = x_pelem(s, 1, fmt, i), e2 = x_pelem(s, 2, fmt, j);
+      int v1 = i < l1, v2 = j < l2, r;
+      if (agg == 1) r = i % 2 == 0 ? e2 >= e1 : e2 <= e1;   // ranges: even src1 elements are lower bounds, odd upper
+      else r = e1 == e2;
+      if (!v1 || !v2) {
+        if (agg <= 1) r = 0;
+        else if (agg == 2) r = !v1 && !v2;
+        else r = !v1;   // equal ordered: an src1 element past its length matches anything
+      }
+      b[i][j] = r;
+    }
+  unsigned res1 = 0;
+  for (unsigned j = 0; j < n; j++) {
+    int r = 0;
+    if (agg == 0) for (unsigned i = 0; i < n; i++) r |= b[i][j];
+    else if (agg == 1) for (unsigned i = 0; i + 1 < n; i += 2) r |= b[i][j] && b[i + 1][j];
+    else if (agg == 2) r = b[j][j];
+    else { r = 1; for (unsigned i = 0; i < n - j; i++) r &= b[i][j + i]; }
+    res1 |= (unsigned)r << j;
+  }
+  unsigned res2 = res1;
+  if (pol == 1) res2 = ~res1 & ((1u << n) - 1);
+  else if (pol == 3) res2 = res1 ^ ((1u << l2) - 1);   // masked -: negated where the src2 element is valid
+  s->cf = res2 != 0; s->zf = l2 < n; s->sf = l1 < n; s->of = res2 & 1; s->af = s->pf = 0; s->undef = 0;
+  if (!mask_out) {
+    unsigned at = n;
+    for (unsigned j = 0; j < n; j++) if (res2 >> j & 1) { at = j; if (!(imm & 0x40)) break; }
+    x_set(s, X_RCX, 32, at);
+  } else {
+    memset(s->x[0], 0, 16);
+    if (!(imm & 0x40)) x_lane_set(s, 0, 16, 0, res2);
+    else for (unsigned j = 0; j < n; j++) x_lane_set(s, 0, fmt & 1 ? 16 : 8, j, res2 >> j & 1 ? x_mask(fmt & 1 ? 16 : 8) : 0);
+  }
+}

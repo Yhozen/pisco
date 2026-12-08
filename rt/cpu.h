@@ -740,8 +740,12 @@ static inline V pmuldq(V a, V b) { V r; r.sq[0] = (s64)a.sd[0] * b.sd[0]; r.sq[1
 // phminposuw: the smallest of the eight unsigned words, and its index (the first, when several are)
 static inline V phminposuw(V a) { unsigned m = 0; for (int k = 1; k < 8; k++) if (a.w[k] < a.w[m]) m = k; V r = {0}; r.w[0] = a.w[m]; r.w[1] = m; return r; }
 static inline V insertps(V a, u32 v, u8 m) { V r = a; r.d[(m >> 4) & 3] = v; for (int i = 0; i < 4; i++) if ((m >> i) & 1) r.d[i] = 0; return r; }
-static inline V dpps(V a, V b, u8 m) { float s = 0; for (int i = 0; i < 4; i++) if ((m >> (4 + i)) & 1) s += a.ps[i] * b.ps[i]; V r; for (int i = 0; i < 4; i++) r.ps[i] = (m >> i) & 1 ? s : 0.0f; return r; }
-static inline V dppd(V a, V b, u8 m) { double s = 0; for (int i = 0; i < 2; i++) if ((m >> (4 + i)) & 1) s += a.pd[i] * b.pd[i]; V r; for (int i = 0; i < 2; i++) r.pd[i] = (m >> i) & 1 ? s : 0.0; return r; }
+// dpps, dppd: the products the immediate picks (else +0.0), summed as the manual pairs them, (p0 + p1) + (p2 + p3):
+// a running sum from 0 rounds otherwise and turns a sum of -0.0s into +0.0
+static inline V dpps(V a, V b, u8 m) { float p[4]; for (int i = 0; i < 4; i++) p[i] = (m >> (4 + i)) & 1 ? a.ps[i] * b.ps[i] : 0.0f;
+  float s = (p[0] + p[1]) + (p[2] + p[3]); V r; for (int i = 0; i < 4; i++) r.ps[i] = (m >> i) & 1 ? s : 0.0f; return r; }
+static inline V dppd(V a, V b, u8 m) { double p0 = m & 0x10 ? a.pd[0] * b.pd[0] : 0.0, p1 = m & 0x20 ? a.pd[1] * b.pd[1] : 0.0, s = p0 + p1;
+  V r; for (int i = 0; i < 2; i++) r.pd[i] = (m >> i) & 1 ? s : 0.0; return r; }
 // A training run (PISCO_PROFILE, tools/build-side.sh): each lifted function says once that it ran (rt_prof_fn), so
 // that a library can be lifted again with only the functions that run (lifter --only)
 #ifdef PISCO_PROFILE

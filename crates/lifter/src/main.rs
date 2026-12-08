@@ -4452,15 +4452,15 @@ fn extra(i: &Instruction, elf: bool, machine: bool) -> Option<String> {
         M::Movmskps => wreg(i.op_register(0), &format!("movmskps(X[{}])", i.op_register(1).number())),
         M::Movmskpd => wreg(i.op_register(0), &format!("movmskpd(X[{}])", i.op_register(1).number())),
         M::Ptest => format!("ptest(&f,X[{}],{});", xd(), xsrc(i)),
-        M::Pcmpistri | M::Pcmpestri | M::Pcmpistrm | M::Pcmpestrm => {
+        M::Pcmpistri | M::Pcmpestri | M::Pcmpistrm | M::Pcmpestrm | M::Pcmpestri64 | M::Pcmpestrm64 => {
             let imm = i.immediate(2) as u8;
-            let wide = format!("{:?}", i.code()).contains("64");
-            let (la, lb) = if matches!(m, M::Pcmpestri | M::Pcmpestrm) {
+            let wide = matches!(m, M::Pcmpestri64 | M::Pcmpestrm64);
+            let (la, lb) = if matches!(m, M::Pcmpestri | M::Pcmpestrm | M::Pcmpestri64 | M::Pcmpestrm64) {
                 if wide { ("(s64)R[0]".to_string(), "(s64)R[2]".to_string()) } else { ("(s64)(s32)R[0]".to_string(), "(s64)(s32)R[2]".to_string()) }
             } else { ("-1".to_string(), "-1".to_string()) };
             let abs = |x: &str| if x == "-1" { x.to_string() } else { format!("({x}<0?-{x}:{x})") };
             let r = format!("pcmpstr(&f,X[{}],{},{},{},{imm})", xd(), xsrc(i), abs(&la), abs(&lb));
-            if matches!(m, M::Pcmpistri | M::Pcmpestri) { format!("{{u32 r={r};R[1]=pcmpstri(r,{imm});}}") } else { format!("{{u32 r={r};X[0]=pcmpstrm(r,{imm});}}") }
+            if matches!(m, M::Pcmpistri | M::Pcmpestri | M::Pcmpestri64) { format!("{{u32 r={r};R[1]=pcmpstri(r,{imm});}}") } else { format!("{{u32 r={r};X[0]=pcmpstrm(r,{imm});}}") }
         }
         M::Rdsspq | M::Rdsspd => wr(i, 0, "0"), // no shadow stack: reads as 0, as when CET is off
         M::Movntdq | M::Movntps | M::Movntpd | M::Movntdqa => format!("{}=VV({});", xmm_op(i, 0), xmm_op(i, 1)),
