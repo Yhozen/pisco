@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Run from the repository root (tests/run.sh memory64; docs/memory.md). Three checks:
 #   1. lifted code alone (no runtime) at 5 GiB: the FNV workload above 5 GiB, in plain and shared memory, against its
-#      native checksum. WAMR and Wasmtime are optional (docs/research/wamr-unkernel-tabc.md).
+#      native checksum. WAMR and Wasmtime are optional (docs/folded.md#wamr-unkernel-tabc).
 #   2. fixtures/memory64 (a mingw program, memory past 4 GiB) built with WIDTH=wasm64 and run in Node, one process per
 #      size (3.9, 4, 4.1, 5 and 8 GiB, then 12): what it prints must be what it prints under Wine
 #      (fixtures/memory64/expected.txt, Wine's run of the five; tools/oracle-wine/oracle.sh run makes it again), its

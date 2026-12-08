@@ -8,7 +8,7 @@ status: research (S1), done; saves in the state file were built at the tag `rese
 
 # A game's state in the file: its saves, a snapshot, or a replay
 
-A machine's state is one file ([state-as-a-file.md](state-as-a-file.md)): an AgentFS database with the machine's
+A machine's state is one file ([folded](../folded.md#state-as-a-file-s0)): an AgentFS database with the machine's
 snapshots in it. This page covers the other runtimes (Windows x86, Windows x64, Xbox Series, PS5). The first part
 was built on the stack: what an app saves went into the same file. The rest of the page asks what it would take to resume a
 running game, not only its saves, and compares a snapshot with replaying the user's input.
@@ -82,7 +82,7 @@ node tools/serve.mjs 8000 web out/saves/wasm out/saves/game --states out/states
 
 ## A full snapshot of a running game
 
-What a machine needed ([state-as-a-file.md](state-as-a-file.md)) and what a game would need:
+What a machine needed ([folded](../folded.md#state-as-a-file-s0)) and what a game would need:
 
 | Part | The machine (built on the stack) | A Windows or console game |
 |---|---|---|

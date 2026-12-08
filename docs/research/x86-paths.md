@@ -9,7 +9,7 @@ status: research and a decision; first measurements on the fork in section 8; th
 
 # x86-64 in the tab: an emulator underneath, the lifter as an optional cache on top
 
-The GTK runs of [linux-gui.md](linux-gui.md) raised four questions. Why is the lifted path rough (a big program's
+The GTK runs of [linux-gui.md](linux-gui.md) ([folded](../folded.md#linux-gui-first-tier-fast)) raised four questions. Why is the lifted path rough (a big program's
 first run takes minutes to hours, and each new program needed lifter or runtime work, while arm64 on kwemu just
 worked)? Was the lifted kernel (microvm-x64) the answer? What is special about aarch64? How would a random AppImage
 run? This page answers them and records the direction taken.
@@ -250,8 +250,8 @@ and it runs at about 1 MB/s; `head`'s copy loop is about 20 times slower. The is
 not what this run saw.
 
 For the conditions of Phase 0: it does not pass the fixtures, and it is not within 2 times of aarch64 everywhere.
-A report of both bugs and the slow paths for the fork, to be posted on unkernel's issue 92:
-[x86-paths/fork-report.md](x86-paths/fork-report.md).
+A report of both bugs for unkernel's issue 92 was drafted and never posted; the fork's head fixed the bugs (section 9).
+Record: [folded](../folded.md#x64-fork-report).
 
 ## 9. Our fork: floating point (2026-11-29)
 

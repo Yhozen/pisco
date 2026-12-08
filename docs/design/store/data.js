@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // What the mocks show of each app. The fields the catalogue's index.json has today (pisco 0.2.0: name,
 // display_name, version, platform, needs, level, inputs' sha256 / size / url / where, install) are copied from it;
-// every other field is one the store needs and index.json does not have (docs/design/store.md, "What the mocks ask
-// of the engineering"). Measured numbers say where and how they were measured.
+// every other field is one the store needs and index.json did not have then (docs/folded.md#store-engineering-asks;
+// the fields as built are in docs/spec/catalogue.md). Measured numbers say where and how they were measured.
 
 export const SYSTEMS = {
   xbox: { label: 'Xbox Series', long: 'an Xbox Series console' },

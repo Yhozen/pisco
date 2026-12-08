@@ -4,15 +4,15 @@ The plan to run Linux itself: a real [Linux](https://kernel.org) kernel (6.18.65
 source with our own configuration, lifted ahead of time like any other app, on a runtime that imitates a small
 x86-64 machine (`rt/microvm-x64`, `base/microvm-x64`). The Linux x64 runtime ([fastfetch.md](fastfetch.md)) imitates the
 kernel one system call at a time; here `fork`, signals, pipes and files are the kernel's own work. Why this route,
-what was measured before taking it and how the machine is designed: [research/kernel-as-an-app.md](research/kernel-as-an-app.md).
+what was measured before taking it and how the machine was designed: [folded](folded.md#kernel-as-an-app).
 
-**So far (K4) Linux runs, lifted, with its programs, as an image, and can be typed into.** The kernel and the initramfs's busybox, lifted into one
-module, boot on the machine in Node and run `/init` to its end: pipes, a shell in a shell, awk, a 4 MiB file written
-and hashed, a child killed, a signal handled, ten programs executed. They print the 15 lines they print on QEMU,
-the same on every run, in 2.5 s from the start of Node to the exit port. `fork`, `exec`, signals, pipes and files
-are the kernel's own work. `pisco build recipes/linux` makes it an image like any other app's, and with `/bin/sh`
-as its first program its shell can be typed into, in a terminal or in the page. The machine was first checked on `fixtures/microvm-hello`, a kernel of about 300 lines
-that does what Linux asks of it, and prints what QEMU prints.
+**K0 to K17 are done ([Progress](#progress)).** Linux runs lifted, with its programs, as an image, in Node and in
+the page. The kernel boots on the machine and runs `/init`: busybox, bash in a module of its own, fastfetch, cowsay
+on perl, and, in Node, programs and libraries that no build lifted, lifted when their code is first met. They print
+what they print on QEMU. Its shell can be typed into, in a terminal or in the page; it has a disk, a network (in Node, and in the page through the computer serving it),
+and its state in a file, in Node and in the page. The machine was first
+checked on `fixtures/microvm-hello`, a kernel of about 300 lines that does what Linux asks of it, and prints what
+QEMU prints.
 
 ## The files
 
@@ -39,11 +39,11 @@ module is then under GPL-2.0 ([LICENSING.md](../LICENSING.md)).
 |---|---|
 | `mmu.c` | RAM (256 MiB, `SW_MEMORY` in MiB) and the APIC's page, reached through the kernel's page tables (4 KiB, 2 MiB and 1 GiB pages, accessed and dirty bits, user and write rights); a software TLB for kernel code and one for user code |
 | `cpu.c` | exceptions, interrupts and system calls as nested runs of lifted code, their return (`iretq`, `sysretq`), MSRs, control registers, the GDT, IDT and TSS |
-| `apic.c` | the local APIC (xAPIC): its timer (one-shot, periodic, TSC-deadline), priorities and EOI; the virtual clock; CPUID (an Intel CPU, the TSC at 1 GHz) |
+| `apic.c` | the local APIC (xAPIC): its timer (one-shot, periodic, TSC-deadline), priorities and EOI; the IOAPIC (24 pins at `0xfec00000`); the virtual clock; CPUID (an Intel CPU, the TSC at 1 GHz) |
 | `devices.c` | a 16550 at `0x3f8` (the console, both ways), the exit port at `0xf4` (as QEMU's `isa-debug-exit`), the CMOS clock, resets through `0x64` and `0xcf9` |
 | `virtio.c` | virtio's MMIO transport, a page from `0xd0000000` and a pin from 5 for each device, announced on the kernel's command line; its block device: a disk (`SW_DISK=<file>` beside the kernel, or `SW_DISK=<n>M` of zeros), its writes kept in memory |
 | `net.c` | virtio's network device (`SW_NET=1`): frames to the host as they are sent, and from a ring the host writes (K14) |
-| `run.c` | the loader (the ELF at its physical addresses, CR3 on `early_top_pgt`, entered at `common_startup_64`), the loops that enter lifted code by address, a host stack for each of the kernel's tasks |
+| `run.c` | the loader (the ELF at its physical addresses, CR3 on `early_top_pgt`, entered at `common_startup_64`), what a boot loader hands Linux (the zero page with the memory map, the command line, the initramfs at the top of RAM) and an MP table, the loops that enter lifted code by address, a host stack for each of the kernel's tasks |
 
 How it works:
 
@@ -59,7 +59,12 @@ How it works:
   by 4 ns; `hlt` moves it to the next timer. So a run is the same every time.
 - **Each kernel task has a host stack of its own** (JSPI, on by default in Node 24 and Chrome). The stack switch in
   `__switch_to_asm` parks one and resumes or starts the other. A call that comes back on another stack than it was
-  made on is a fatal error, so a stack switch the machine missed cannot go unnoticed.
+  made on is a fatal error, so a stack switch the machine missed cannot go unnoticed. The exceptions
+  (`rt_check_return` in `run.c`): a return through the call's own return address (Linux's `error_entry` moves the
+  stack on purpose), and a program's own long jump.
+- **The kernel's code as it runs, not as the file has it.** The lifter reads the kernel's runtime constants
+  (`runtime_ptr_*`, `runtime_shift_*`) from memory and decodes the static-call trampolines (`__SCT__*`) as the
+  kernel has written them. Alternatives are left unpatched: the code before patching is correct on any CPU.
 
 ## Build it and run it
 
@@ -100,95 +105,16 @@ target/release/lifter out/linux/vmlinux out/linux/census/app.c --split 16 --mach
 `recipes/linux/traces/programs.txt`, also on a machine without HPET, PIT and 8259; and its image, run by `pisco run`
 in Node, must boot twice the same to `/init` (`traces/boot.txt`), its programs must print what they print on QEMU,
 and a shell typed into through the console (`recipes/linux/console-input.txt`) must answer as `traces/console.txt`
-(`KERNEL_RECORD=1` records the traces again). It is skipped until `out/linux` is built, and says so when QEMU is missing. `tests/run.sh microvm` (a
+(`KERNEL_RECORD=1` records the traces again). `traces/boot.txt` differs from QEMU's boot where the machines differ:
+the CPU's name and features, the TSC at 1 GHz, the MSRs the machine leaves at 0 (it says which, on its standard
+error). It is skipped until `out/linux` is built, and says so when QEMU is missing. `tests/run.sh microvm` (a
 default step, in CI) builds and runs the test kernel: it must print `fixtures/microvm-hello/expected.txt`, what QEMU
 prints, and does under QEMU too when QEMU is there; `tests/run.sh chrome` runs it in the page.
 
-## What it took (K0)
+## What it took (K0 to K3)
 
-- **Three measurements before any design was trusted**: stacks that switch (JSPI), memory through a software TLB a
-  fault can come back through, and this kernel on the hardware the machine will have. All three are in the research
-  page, with their numbers.
-- **The lifter reads a kernel** (`--machine`): an image above 4 GiB that stays at its link addresses (`OS=microvm`
-  in `app.env`), whose code is what its sections say is code. A kernel's executable segment holds its read-only
-  data too, and taking that for code made 52,729 instructions of strings.
-- **Operands the 64-bit emitters took for general registers.** `mov cr3, rax` was lifted as a write to RBX, and
-  `mov ax, ds` as a read of RBX. In a program a segment register now reads as its selector and takes a write
-  without effect; control, debug, MMX and mask registers are counted as not lifted.
-- **The census**: 10,853 functions, 583,233 instructions, 3,958 of them not lifted (0.68 %), all instructions of the
-  system: `sti`, `cli`, `pushfq`, `wrmsr`, `rdmsr`, `in`, `out`, `swapgs`, `iretq` and about fifty rarer kinds.
-- **What the kernel forces**: `CONFIG_HPET_TIMER` and `CONFIG_MICROCODE` cannot be turned off on x86-64, so the build
-  checks every line of the recipe's configuration against the kernel's own and stops at a line it did not take.
-- **An oracle that prints the same every time.** The shell's own "Terminated" for a killed child came or not with
-  the machine's load; `/init` now hides it, and silences the kernel's console before its checks.
-
-## What it took (K1)
-
-- **The test kernel first** (`fixtures/microvm-hello`): built with gcc as Linux is, linked at `0xffffffff81000000`,
-  with a 32-bit start for QEMU (a PVH note) that PISCO skips. Its 20 lines check paging and `invlpg`, a page fault
-  returned from, one fixed up, `int3`, `ud2` as a warning, the timer while halted, two tasks switching stacks, and a
-  ring-3 task that makes system calls and is preempted. QEMU printed them on the first run; in Node it took two
-  fixes, and Chrome printed them as Node did.
-- **The lifter's machine mode**: the system's instructions as calls of the machine (`cli`, `sti`, `hlt`, `pushfq`,
-  `iretq`, `sysretq`, `syscall`, `swapgs`, MSRs, control and segment registers, the descriptor tables, `in` and
-  `out`, `invlpg`); stores as writes; interrupt polls; decoding that goes on past an `int3`, `int n` or `ud2` (a
-  handler comes back after it), but not into padding: a 2 MiB alignment of `int3`s once made a function of two million
-  of them.
-- **A stack switch the machine does not see is caught.** `__switch_to_asm`, written in assembly, has no symbol
-  size, so the machine's hook covered only its first instruction: the plain `mov rsp` "returned" onto the other
-  task's stack, and the boot task went on there with nothing noticed. Labels now reach to the next function, and a
-  call in a machine's image checks that it comes back with the stack it was made with.
-- **Shared code made safe for it**: `rt/cpu.h`'s helpers store through `MW` forms, and `f80_load` and `f80_store`
-  take the CPU state, for every app; `rt_cpuid` and `rt_rdtsc` in `rt/core.c` are weak, so a machine has its own.
-- **Linux's census with the machine mode**: 602,001 instructions, 56 not lifted (`xsave` and `fxsave` forms,
-  `cmpxchg16b`, `lkgs`, a few AVX-512 and AMX ones, string I/O).
-
-## What it took (K2)
-
-The lifted kernel (11,612 functions, 636,773 instructions; a 42 MB module, compiled in under six minutes on four
-cores) printed most of its boot on the first run. What it needed after that:
-
-| Stop | What the kernel did | What changed |
-|---|---|---|
-| `error_entry` came back on another stack | it saves the registers above its own return address, on purpose | a call may come back on a moved stack through its own return address; only another address is a missed switch |
-| the CPU went on at `int3_selftest_asm`+5 | the boot's `int3` self-test emulates a 5-byte call at the `int3` | a label after each `int3`, and 5 bytes on |
-| an address `0x0123456789abcdef`-based | the dentry hash's address and shift and `USER_PTR_MAX` are runtime constants, patched into the code at boot | the lifter reads `runtime_ptr_*` and `runtime_shift_*`; those immediates are read from memory |
-
-Done before the first run, from the kernel's source: the static-call trampolines (`__SCT__*`) decode the jump the
-kernel has written into them; the exception table's fix-ups and the entry stubs at computed addresses
-(`early_idt_handler_array`, `irq_entries_start`) are functions; CPUID reports SERIALIZE, so `sync_core()` needs
-no `iretq` to itself; `fxsave`, `fxrstor` and `cmpxchg16b`; the boot protocol (the zero page with its memory map,
-the command line, the initramfs at the top of RAM), an MP table with the IOAPIC, the IOAPIC, the 16550's
-interrupt, a CMOS clock on the virtual clock's date, and the microcode revision MSR (high, so the TSC-deadline
-timer is not turned off for an erratum). The alternatives were left as the file has them: the code before patching
-is correct on any CPU, and the boot showed nothing that needed more.
-
-`recipes/linux/traces/boot.txt` is the boot up to `/init`. It differs from QEMU's where the machines differ: the
-CPU's name and features, the TSC at 1 GHz, the MSRs the machine leaves at 0 (it says which, on its standard error).
-
-## What it took (K3)
-
-- **The programs in the kernel's module**: `lifter --program <elf>` (`PROGRAMS` for `tools/build-app.sh`) lifts
-  static programs with a machine's image, at their own addresses, which are where the kernel loads them. One
-  module, 15,310 functions; the kernel finds a program's code by address when it returns to user mode.
-- **A program's own `longjmp`**: no hook of setjmp and longjmp in a machine (the Linux runtime's are for programs
-  without a kernel); an indirect jump to a return address abandons what was running and enters there.
-- That was all: busybox's `fork`, `exec`, pipes, signals and page faults went through the kernel, on the nested
-  runs and task stacks K1 built, and printed QEMU's lines on the first run.
-
-Timed from the host, each line of the console stamped as it arrives (Node 24 on the 4-core test machine; QEMU
-11.0 with its CPU emulated in software on the same machine, the same kernel and initramfs):
-
-| | lifted, in Node | QEMU |
-|---|---|---|
-| from the start to `Run /init` | 0.83 s | 1.15 s |
-| `awk`: 100,000 iterations | 0.86 s | 0.78 s |
-| 4 MiB written to a file and hashed | 0.44 s | 0.71 s |
-| ten programs executed (`/bin/true`) | 18 ms | 16 ms |
-
-The same awk on the Linux runtime took 0.48 s, and twenty processes started there 2.1 s
-([research/wamr-unkernel-tabc.md](research/wamr-unkernel-tabc.md)): memory through the MMU costs here, and a
-process costs about a hundredth of what it costs there.
+The groundwork, the machine on its test kernel, the kernel's boot and busybox lifted with it are
+[folded](folded.md#linux-k0-k3).
 
 ## What it took (K4)
 
@@ -376,14 +302,14 @@ Two things the network brought out, which were not the network's:
   image's alone, a program lifted before that change would have been taken from the cache as it was.
 
 `tests/run.sh net` types into a shell: `udhcpc` gets its lease, `nslookup localhost` an answer from the host's resolver,
-and `wget` a page from a web server on the host's loopback. The page has no network yet: it needs a host that
-terminates the frames there (unkernel's own does it through a Wisp server over a WebSocket).
+and `wget` a page from a web server on the host's loopback. In the page, the same stack runs on the page's thread and its connections go through the computer
+the page came from ([player.md](player.md#the-network)); the hosted player has none.
 
 ## What it took (K15): the machine's state in a file (Node)
 
 A running machine is snapshotted into one file, an [AgentFS](https://github.com/tursodatabase/agentfs) database
 (SQLite), and goes on from it in another process. This is the machine's part of the research in
-[research/state-as-a-file.md](research/state-as-a-file.md), taken again from `main` with the state off unless a run
+state-as-a-file ([folded](folded.md#state-as-a-file-s0)), taken again from `main` with the state off unless a run
 asks for it: in Node only, with `SW_STATE=<file>`. Without it a run imports none of this code
 (`web/state-node.mjs`, `web/state.mjs`, `web/p9.mjs`), the machine never asks for a snapshot and has no 9P device
 (`tests/run.sh microvm` checks the imports). The page answers the new host functions as a host with no state does
@@ -501,7 +427,7 @@ runs each, within 3 MB): the renderer 412 MB against 697 MB, all of Chrome's pro
 ## Limits
 
 - In the page only programs lifted before it starts run: those of the build, and those an image carries already
-  lifted (`[hints.pisco] lifted`, below); in Node any program or library is lifted when its code is first met, static or
+  lifted (`[hints.pisco] lifted`, K12); in Node any program or library is lifted when its code is first met, static or
   dynamically linked.
 - A library's image is taken when its code is first met, with its data as it is then: a library whose data the
   program has written before calling it (no constructor) has another image, and another lift, when that data
@@ -512,11 +438,14 @@ runs each, within 3 MB): the renderer 412 MB against 697 MB, all of Chrome's pro
   the fault; with one CPU and no other task in between, the same.
 - On QEMU without the PIT the kernel has no timer interrupt (its emulated CPU has no TSC-deadline timer): `/init`
   ends all the same, but that boot says nothing of the timer the machine will have.
-- One CPU. The network only in Node, IPv4 only, and of UDP only DHCP and DNS (unkernel's stack has no more). The
+- One CPU. The network in Node, and in the page only through the computer serving it; IPv4 only, and of UDP only DHCP and DNS (unkernel's stack has no more). The
   disk's writes stay in memory: the file it was read from does not change.
-- Only what was lifted before the kernel starts can run: here the kernel and busybox.
+- Each kernel task's host stack is a JSPI stack, 984 KB by default in V8: lifted calls nest as the guest's do, and
+  no depth limit was built, so recursion deeper than that stack holds would overflow it.
+- Not handled: code a program makes while it runs (a JIT). Not tried: Go's signal preemption, whose handler returns
+  to an instruction it chose.
 - Snapshots in Node (K15) and in the page with `&state=` (K16); the 9P share in Node only. None of a machine with a network, none after a program was
-  lifted while the machine ran. What the stack of pull requests #85 to #90 did beyond this (the page, sync, Teleport)
+  lifted while the machine ran. What the stack of pull requests #85 to #90 did beyond this (sync, Teleport)
   is research: [research/state-on-the-machine.md](research/state-on-the-machine.md).
 
 ## Progress

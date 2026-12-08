@@ -40,7 +40,7 @@ A few addresses are worth knowing:
 | `tokens.css` | colours, type, space and motion, as custom properties; light and dark |
 | `store.css` | the components, one block each, styled through Effect UI's kit's data attributes |
 | `store.js` | the components' behaviour: SiteBar, Poster, AppCard, Stage and Player, FileDrop, the theme |
-| `data.js` | the apps: index.json's fields and the ones the store needs that it lacks (store.md) |
+| `data.js` | the apps: index.json's fields and the ones the store needed that it lacked then ([folded](../../folded.md#store-engineering-asks)) |
 | `output.js` | what fastfetch, neofetch, cowsay and hello print, recorded from the 0.2.0 images |
 | `index.html` `apps.html` `app.html` `check.html` `get.html` | the web (rung 1) |
 | `library.html` `build.html` | on the person's computer (rung 2); `build.html?where=web` is rung 3 |

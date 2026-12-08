@@ -133,7 +133,7 @@ pub fn lift(rom_path: &std::path::Path, out: &std::path::Path) -> Result<(), Str
 }
 
 /// Lifts an Atari 800XL cartridge: 16 KB at 0x8000-0xBFFF (Atari's standard one), for rt/atari-800xl/. The same 6502,
-/// with the 800XL's own names (a8 for a26) and an interrupt looked for before each instruction (atari800xl.rs)
+/// with the 800XL's own names (a8 for a26) and an interrupt looked for before each instruction
 pub fn lift_800xl(rom_path: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
     let rom = std::fs::read(rom_path).map_err(|e| format!("{}: {e}", rom_path.display()))?;
     if rom.len() != 16384 { return Err(format!("an 800XL cartridge of {} bytes: the standard 16 KB one is read", rom.len())); }

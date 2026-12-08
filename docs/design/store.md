@@ -3,8 +3,8 @@
 
 PISCO's claim is "run anything, anywhere". Today proving it takes a terminal, a release and a recipe. The store
 proves it in one click: an app runs in the tab, or is one click away, on the first screen. The mocks are in
-[store/](store/README.md), with real PISCO 0.2.0 apps running in them. What was looked at first is in
-[inspiration.md](inspiration.md).
+[store/](store/README.md), with real PISCO 0.2.0 apps running in them. What was looked at first, a survey of
+23 other sites, is [folded](../folded.md#store-inspiration).
 
 It is one interface in two places. **On the web** it is the catalogue, and the apps that run from a link. **On a
 person's computer** the same pages are served by PISCO, with a library of what they built. A small mark in the
@@ -157,92 +157,21 @@ the output we recorded when it cannot run. All are on one sheet: [store/player.h
 
 ## What the mocks ask of the engineering
 
-### What the catalogue's `index.json` does not have
-
-`index.json` today has, per app: `name`, `display_name`, `version`, `platform`, `needs`, `level`, each input's
-`sha256`, `url`, `size` and `where`, and `install`. The screens also need:
-
-| Field | For | Notes |
-|---|---|---|
-| `type`: game, program or test | the catalogue's groups, "Play" or "Run" | the hellos are tests |
-| `title` and `subtitle`, apart | every card | `display_name` mixes them: "Doom (doomgeneric with Freedoom)", "Montezuma's Revenge (Atari 2600)" |
-| `year`, `maker`, `publisher` | cards, "Free from DigiPen" | |
-| `blurb` (one line), `about` (two short paragraphs) | cards, app page | in a person's words |
-| `where`, for a person, and the page to get it from | "Your copy", the file check | today's `where` is for developers: "the demo's download, mohaaspdemo.zip (docs/mohaa.md)" |
-| `poster` | every card | a frame from our own run for apps of our own sources; for a program, its output. `publish.yml` already runs each image once and checks what it prints: keep that output |
-| `recording` (video with sound, or output text) | the player without WebGPU | `tools/serve.mjs --capture` makes it; 20 s of Doom with its sound is 1.6 MB at 640×400 (drawn at about 19 frames a second on SwiftShader) |
-| `controls`, `inputs` (keyboard, mouse, gamepad) | the app page, the player | |
-| `saves` | the app page, the player's note | where they go, in the tab and on the computer |
-| `needs_gpu` | the player's check before fetching | derivable from the config's `run.display` |
-| `download`: bytes the page fetches, and compressed | the play button | Doom's image is 31.3 MB; the page fetched 31.3 MB, 11 MB if gzip-compressed (the WAD 28.8 → 10.4 MB, the module 1.85 → 0.58 MB) |
-| `installed_size`, `build_seconds` on a named machine | "Free download · 58 MB · ~6 min" | Narbacular Drop: 51.6 MB, 430.7 s; Tag: 113.8 MB, 705 s (4 cores, shared) |
-| `first_frame_seconds`, measured per release | the play button | Doom 1.1 to 1.9 s; done: fastfetch 1.6 to 2.0 s, cowsay 3.7 s, neofetch 8.2 s (Chrome 158, 4 cores, SwiftShader, served from the same machine) |
-| `licences`: each part's SPDX, and its sources | "Where it comes from" | today in `THIRD_PARTY.md` and the docs |
-| `level` apart from its note, the oracle, and the date | "How far it is checked" | `level` today is "plays (into level 2)" |
-| `history`: dated entries | the app page | release added, level changes |
-| Daggerfall, the PS5 demo, Stockfish | the catalogue | they run, but have no recipe in the catalogue |
-
-### What the player must tell the page around it, and take from it
-
-The mocks embed `web/browser/index.html` of pisco 0.2.0 in an iframe, and read its console and its text to know
-its state, which only works on the same origin. The player should say it with `postMessage`:
-
-- **Out:** `state` (`checking`, `fetching` with bytes and total, `compiling`, `starting`, `running`), `first-frame`
-  (ms; for a program, its first line), `exit` (code, ms run), `crash` (code, the last line, a report to copy),
-  `save` (name, bytes, where), `keyboard` (captured or released), `unsupported` (`webgpu`, `isolation`, ...),
-  and the screen's size.
-- **In:** `stop`, `restart`, `release-keyboard`, `args` (the cow's words), mute and volume.
-- **An embed mode** (`&embed=1`): only the screen or the terminal, filling the frame; no status line, no log.
-  The mocks inject CSS into the frame to get this.
-- **Check before fetching.** Today the page fetches the image, then says "no WebGPU device" when the app first
-  draws. It should say so before fetching 31 MB.
-- **Bytes read by workers count.** Doom's 28.8 MB WAD is read by a worker's synchronous request, which the page
-  around it cannot see; the `fetching` total must include it.
-- **The keyboard.** Holding Esc for ~1 s releases it (the mock does this from outside the frame). In full screen,
-  `navigator.keyboard.lock()` so a short Esc reaches the game. A Windows app's Esc today both leaves pointer lock
-  and is sent to the game: one rule for both.
-- **Sound.** The click is on the page around the player; the frame needs `allow="autoplay"`, or the player's own
-  first click must resume its AudioContext.
-- **Serving.** `tools/serve.mjs` sends `.css`, `.png` and `.mp4` as `application/octet-stream` and does no ranges,
-  so the mocks have a small server of their own (`store/serve.mjs`). It should also compress (Doom: 31 → 11 MB).
-
-### What `pisco` must do for rung 2
-
-- **`pisco open` with no app**: serve the store and the library from this computer.
-- **One port, always.** `pisco open` takes a free port each time, and the page keeps saves in OPFS, which belongs
-  to an origin, port included: a save made in one session is not found in the next. A fixed port (or a host name)
-  for the local store.
-- **Progress a page can read**: `pisco install --json`, one event per step and one per compiled file. Today the
-  408 s of compiling print nothing.
-- **No tool left to the person.** cabextract has no binary from its publisher, and Tag's first build here stopped
-  for it. Ship one for each machine, as innoextract is.
-- **No terminal.** A Mac app that starts `pisco open` and opens the browser; no Node to install (the Bun host, or a
-  native host).
-- **From the web to the computer.** A link that hands an app to a local PISCO (`pisco://install/tag`), or a page
-  that finds the local store. Chrome's Private Network Access blocks a public page from reaching `127.0.0.1`
-  unless the local server answers its preflight.
-
-### For rung 1 to be hosted at all
-
-- **GitHub Pages sends no COOP/COEP headers** (checked: only `access-control-allow-origin: *`). Without them the
-  page has no shared memory and no app can run. Host it where headers can be set, or add them with a service
-  worker (coi-serviceworker), which takes a reload on the first visit.
-- **ghcr.io cannot be read from a page**: it wants a token and sends no CORS headers (checked: 401, no
-  `access-control-*`). The published images' files (about 135 MB for the seven apps) must be copied to a static
-  host that sends CORS and CORP.
-
-### For rung 3, the experiment
-
-What it must measure: the size of clang and wasm-ld built for the browser, and how long Narbacular Drop's 16
-pieces take to compile in a tab against 408.5 s natively; the tab's peak memory; whether innoextract and
-cabextract run in the tab; whether a build can resume after the tab is closed.
-
-Measured (X0): [research/builder-in-the-page.md](../research/builder-in-the-page.md). It runs: Narbacular Drop from its
-installer in 515 s in a tab against 210 s natively on the same machine, most of it one lifted function.
+Everything the mocks asked of the engineering is built but two things. Where it lives now: the catalogue's fields
+and each recipe's `listing.toml` in [spec/catalogue.md](../spec/catalogue.md) (C3). The player's messages, its embed
+mode, the Esc rule and sound in [player.md](../player.md) (W1). Serving with ranges and compression in
+[spec/image.md](../spec/image.md#an-image-over-http) and `tools/serve.mjs` (W0). The local server on one port, its
+events, installers read inside `pisco`, and how a page on the web finds it (Private Network Access) in
+[spec/local.md](../spec/local.md) (U0, U1); `pisco open` needs no Node (W2). The site, with its isolation headers, on Cloudflare in
+[cloud/](../../cloud/README.md) (C0, C2). Building in the tab, measured, in
+[research/builder-in-the-page.md](../research/builder-in-the-page.md) (X0). Not built: the store and the library
+served by `pisco open` from this computer (S5, next, [cloud/apps/store/PLAN.md](../../cloud/apps/store/PLAN.md)), and
+a Mac app that starts PISCO (question 6). The full list of asks and its numbers: [folded](../folded.md#store-engineering-asks).
 
 ### Questions only the owner can answer
 
-1. Where does the web store live, given GitHub Pages' headers and ghcr.io's lack of CORS?
+1. Where does the web store live, given GitHub Pages' headers and ghcr.io's lack of CORS? Answered: at
+   https://pisco.rccpr.tech, a Worker and R2 on Cloudflare (C0, C2 in [plan.md](../plan.md)).
 2. Are these the words: *Runs here, Free download, Your copy*; *Plays, Starts, Builds*?
 3. A frame from our own run of a game we do not build (Tag, MOHAA): title cards only, or frames? The app page
    has a switch that shows both, with a stand-in picture.

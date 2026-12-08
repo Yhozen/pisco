@@ -31,7 +31,7 @@ const STACK_MB = +(process.env.PISCO_STACK_MB || 64); // wasm frames of recursiv
 // Node's compile cache (in the system's temporary folder) for the host's modules, here and in the workers: about 4 ms
 module.enableCompileCache?.();
 // The first process's worker starts first, and is given its data when the main thread has it: a worker takes about
-// 33 ms to start, which then overlaps the main thread's imports and compile (docs/research/daisy-speed.md).
+// 33 ms to start, which then overlaps the main thread's imports and compile (docs/speed.md, change 10; docs/folded.md#daisy-speed-196).
 const early = isMainThread ? new Worker(new URL(import.meta.url), { workerData: { early: true }, resourceLimits: { stackSizeMb: STACK_MB } }) : null;
 // (imported after that start, in both threads)
 const [{ sessionEnv, sessionSteps }, { isImageDir, openImageDir, driveName, blobPath }, { createKernel, processImports }, { loadSide }] =
