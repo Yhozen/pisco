@@ -14,6 +14,7 @@ import { LibraryPage } from "./pages/Library.ts";
 import { NotFound } from "./pages/NotHere.ts";
 import { release } from "./release/current.ts";
 import { StoreRoute } from "./routes.ts";
+import { page } from "./ui/style.ts";
 
 export const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: StoreRoute },
@@ -71,7 +72,7 @@ export const App = Html.component({
   view: (h, { route }) =>
     h.div(
       SiteBar(h, { key: "bar", props: { current: sections[route._tag] } }),
-      h.main.class("page").children(
+      h.main.class(page).children(
         StoreRoute.match(route, {
           Home: () => HomePage(h, { key: "home" }),
           // Keyed by the path alone: what is typed in the search changes the address, and the page must stay.

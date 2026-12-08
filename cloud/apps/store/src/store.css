@@ -1,16 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* The mocks' CSS, unchanged: docs/design/store/store.css, which imports tokens.css beside it. */
-@import "../../../../docs/design/store/store.css";
-@import "./player/player.css";
-@import "./pages/home.css";
-@import "./pages/apps.css";
-@import "./pages/app.css";
-@import "./pages/check.css";
-@import "./pages/get.css";
-@import "./pages/library.css";
-@import "./pages/build.css";
-
-/* The mock has this one inline (docs/design/store/store.js, siteFoot). */
-.site-foot__grid > p:first-child {
-  max-width: 34em;
-}
+/* The store's styles: Tailwind, with the store's tokens as its theme (theme.css). Every part is styled by its classes
+   in the TypeScript beside it (src/ui/style.ts has the ones pages share); there is no other CSS. */
+@import "tailwindcss";
+@import "./theme.css";
+@source "../../../packages/local/src";

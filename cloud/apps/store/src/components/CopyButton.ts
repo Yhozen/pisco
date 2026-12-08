@@ -4,6 +4,7 @@ import { Effect, Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { CopyIcon, ShareIcon } from "./icons.ts";
+import { button } from "../ui/style.ts";
 
 // A page is made before its site is known, so an address is completed at the click.
 export const Copied = UiSchema.TaggedEnum({ Text: { text: Schema.String }, Address: { path: Schema.String } });
@@ -42,7 +43,12 @@ export const WaitNotice = Command.make("WaitNotice", {}, () =>
 
 export const CopyButtonNoDeps = Html.component({
   name: "CopyButton",
-  props: Schema.Struct({ label: Schema.String, what: Copied }),
+  props: Schema.Struct({
+    label: Schema.String,
+    what: Copied,
+    // In a command line, small beside the line
+    size: Schema.optional(Schema.Literals(["md", "sm"])),
+  }),
   model: Schema.Struct({ notice: Schema.Literals(["none", "copied", "failed"]) }),
   message: CopyButtonMessage,
 }).make({
@@ -57,7 +63,7 @@ export const CopyButtonNoDeps = Html.component({
     const words = { none: h.props.label, copied: "Copied", failed: "Could not copy" };
 
     return h.button
-      .class("button")
+      .class(button("default", h.props.size ?? "md"), "font-sans")
       .attr("type", "button")
       .on("click", CopyButtonMessage.ClickedCopy())
       .children(
@@ -73,8 +79,15 @@ export const CopyButton = CopyButtonNoDeps.pipe(Component.provide(CopyToClipboar
 export const CommandLine = <M>(h: Html.H<M>, line: string) =>
   h.div
     .key(line)
-    .class("command")
+    .class(
+      "flex max-w-full min-w-0 items-center gap-2 rounded-sm border border-rule bg-surface py-[0.35rem] pr-[0.35rem] pl-[0.85rem] font-mono text-sm leading-[1.4]",
+    )
     .children(
-      h.code.attr("tabindex", "0").children(line),
-      CopyButton(h, { key: line, props: { label: "Copy", what: Copied.Text({ text: line }) } }),
+      h.code
+        .class(
+          "flex-1 overflow-x-auto whitespace-nowrap [scrollbar-width:none] before:text-muted before:content-['$_']",
+        )
+        .attr("tabindex", "0")
+        .children(line),
+      CopyButton(h, { key: line, props: { label: "Copy", what: Copied.Text({ text: line }), size: "sm" } }),
     );

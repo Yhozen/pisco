@@ -72,7 +72,9 @@ export const ThemeSwitchNoDeps = Html.component({
   },
   view: (h, { theme }) =>
     h.button
-      .class("theme-switch")
+      .class(
+        "grid size-9 cursor-pointer place-items-center rounded-sm border-0 bg-transparent text-muted transition-transform duration-(--t-press) ease-out active:scale-[0.94] [&_svg]:size-[1.1rem]",
+      )
       .attr("type", "button")
       .attr("aria-label", labels[theme])
       .on("click", ThemeSwitchMessage.ClickedThemeSwitch())

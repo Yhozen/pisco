@@ -14,5 +14,9 @@
   "dependencies": {
     "@pisco-cloud/local": "workspace:*",
     "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "tailwindcss": "4.3.5"
   }
 }
