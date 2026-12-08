@@ -2,11 +2,11 @@ YoWASP's port of LLVM's Support library, clang's driver and lld to WASI (https:/
 commit 97196c8eeb1d on llvmorg-22.1.0+wasm: "Conditionalize use of POSIX features missing on WASI/WebAssembly"),
 refreshed for LLVM 895aa2c896ad (wasi-sdk 34's) to apply without fuzz: its libc++ part left out; what LLVM changed
 since, made the same way (AddSignalHandler's and installExceptionOrSignalHandlers's stubs take the argument they take
-now, randomAccessImpl has no madvise, the driver raises no signal); and one fix: SafelyCloseFileDescriptor returned
-whatever errno was left from before (an EINVAL of a readlink made every compile of a larger file fail with "IO
-failure on output stream: Invalid argument"), now only close's. tools/build-clang-wasm.sh applies it. It changes
-what the host program calls (signals, processes, file locks, setjmp, madvise), not what clang or lld make.
-Licence: Apache-2.0 WITH LLVM-exception, as LLVM's (REUSE.toml).
+now, randomAccessImpl has no madvise, the driver raises no signal, abort's <cstdlib> is included); and one fix:
+SafelyCloseFileDescriptor returned whatever errno was left from before (an EINVAL of a readlink made every compile
+of a larger file fail with "IO failure on output stream: Invalid argument"), now only close's.
+tools/build-clang-wasm.sh applies it. It changes what the host program calls (signals, processes, file locks,
+setjmp, madvise), not what clang or lld make. Licence: Apache-2.0 WITH LLVM-exception, as LLVM's (REUSE.toml).
 
 diff --git a/clang/include/clang/Support/Compiler.h b/clang/include/clang/Support/Compiler.h
 index d7f7a0b09..66d6c5b30 100644
@@ -165,13 +165,14 @@ index 9fe748981..5c8b94e44 100644
  }
  
 diff --git a/llvm/lib/Support/CrashRecoveryContext.cpp b/llvm/lib/Support/CrashRecoveryContext.cpp
-index 493ba951f..d8afb3b96 100644
+index 493ba951f..5472e6a3b 100644
 --- a/llvm/lib/Support/CrashRecoveryContext.cpp
 +++ b/llvm/lib/Support/CrashRecoveryContext.cpp
-@@ -13,8 +13,15 @@
+@@ -13,8 +13,16 @@
  #include "llvm/Support/Signals.h"
  #include "llvm/Support/thread.h"
  #include <cassert>
++#include <cstdlib>
 +#if !defined(__wasi__)
 +#include <csignal>
 +#endif
@@ -184,7 +185,7 @@ index 493ba951f..d8afb3b96 100644
  #ifdef __APPLE__
  #include <sys/resource.h>
  #endif
-@@ -34,7 +41,9 @@ struct CrashRecoveryContextImpl {
+@@ -34,7 +42,9 @@ struct CrashRecoveryContextImpl {
    const CrashRecoveryContextImpl *Next;
  
    CrashRecoveryContext *CRC;
@@ -194,7 +195,7 @@ index 493ba951f..d8afb3b96 100644
    volatile unsigned Failed : 1;
    unsigned SwitchedThread : 1;
    unsigned ValidJumpBuffer : 1;
-@@ -53,9 +62,7 @@ public:
+@@ -53,9 +63,7 @@ public:
    /// Called when the separate crash-recovery thread was finished, to
    /// indicate that we don't need to clear the thread-local CurrentContext.
    void setSwitchedThread() {
@@ -204,7 +205,7 @@ index 493ba951f..d8afb3b96 100644
    }
  
    // If the function ran by the CrashRecoveryContext crashes or fails, then
-@@ -75,9 +82,11 @@ public:
+@@ -75,9 +83,11 @@ public:
  
      CRC->RetCode = RetCode;
  
@@ -216,7 +217,7 @@ index 493ba951f..d8afb3b96 100644
  
      // Otherwise let the caller decide of the outcome of the crash. Currently
      // this occurs when using SEH on Windows with MSVC or clang-cl.
-@@ -335,7 +344,17 @@ static void uninstallExceptionOrSignalHandlers() {
+@@ -335,7 +345,17 @@ static void uninstallExceptionOrSignalHandlers() {
    }
  }
  
@@ -235,7 +236,7 @@ index 493ba951f..d8afb3b96 100644
  
  // Generic POSIX implementation.
  //
-@@ -431,10 +450,12 @@ bool CrashRecoveryContext::RunSafely(function_ref<void()> Fn) {
+@@ -431,10 +451,12 @@ bool CrashRecoveryContext::RunSafely(function_ref<void()> Fn) {
      CrashRecoveryContextImpl *CRCI = new CrashRecoveryContextImpl(this);
      Impl = CRCI;
  
@@ -248,7 +249,7 @@ index 493ba951f..d8afb3b96 100644
    }
  
    Fn();
-@@ -481,7 +502,9 @@ bool CrashRecoveryContext::isCrash(int RetCode) {
+@@ -481,7 +503,9 @@ bool CrashRecoveryContext::isCrash(int RetCode) {
  bool CrashRecoveryContext::throwIfCrash(int RetCode) {
    if (!isCrash(RetCode))
      return false;
