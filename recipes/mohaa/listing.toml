@@ -31,3 +31,10 @@ saves = "Its settings and saves are kept in this browser; with pisco, on your co
 
 [get.installer]
 how = "Your copy of the demo's download, mohaaspdemo.zip (183.8 MB), as game sites have kept it since 2002. If it came in parts, join them first."
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#3c4128", "#16180e"]
+ink = "#e6dfc4"
+motif = "stripes"
+face = "wide"
