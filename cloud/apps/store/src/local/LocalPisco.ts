@@ -5,12 +5,8 @@ import { Schema } from "effect";
 import { Command, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { CheckIcon } from "../components/icons.ts";
-import { button } from "../ui/style.ts";
+import { button, promise } from "../ui/style.ts";
 import { AskLocal, MayReach, ReadMayReach } from "@pisco-cloud/local/probe";
-
-// A card that promises something, with a green mark before it; the Get page draws one too.
-export const promise =
-  "grid grid-cols-[auto_1fr] items-start gap-3 rounded-md border border-rule bg-surface p-4 text-sm/[1.55] [&_svg]:mt-[0.1rem] [&_svg]:size-5 [&_svg]:text-level-plays";
 
 // A question with its button under it.
 const OFFER = "grid justify-items-start gap-3";

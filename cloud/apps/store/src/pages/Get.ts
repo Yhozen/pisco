@@ -13,10 +13,10 @@ import { aboutMinutes, kindOf, mb } from "../catalogue/words.ts";
 import { CommandLine } from "../components/CopyButton.ts";
 import { ShieldIcon } from "../components/icons.ts";
 import { Poster } from "../components/Poster.ts";
-import { LocalPisco, promise } from "../local/LocalPisco.ts";
+import { LocalPisco } from "../local/LocalPisco.ts";
 import { installLine, opens, Release, startLine } from "../release/release.ts";
 import { StoreRoute } from "../routes.ts";
-import { label, lede, muted, num, small, title } from "../ui/style.ts";
+import { facts, label, promise, lede, muted, num, small, title, toggle, toggleGroup } from "../ui/style.ts";
 
 const System = Schema.Literals(["mac", "linux", "windows"]);
 
@@ -55,16 +55,6 @@ const STEP =
 
 // A column of the page; what is in it may be narrower than its content (a long command scrolls).
 const COLUMN = "grid min-w-0 gap-6 *:min-w-0";
-
-// The systems, as a toggle group: the one chosen is raised.
-const TOGGLES = "inline-flex flex-wrap gap-1 rounded-md bg-surface-2 p-[3px]";
-
-const TOGGLE =
-  "inline-flex cursor-pointer items-center gap-[0.45em] rounded-[7px] border-0 bg-transparent px-3 py-2 text-sm/none font-medium text-ink-2 transition-transform duration-(--t-press) ease-out active:scale-[0.97] data-pressed:bg-surface data-pressed:text-ink data-pressed:shadow-1";
-
-// Terms and what they are: a rule above each pair.
-const FACTS =
-  "grid grid-cols-[minmax(7rem,max-content)_1fr] text-sm/[1.55] *:border-t *:border-rule *:py-[0.6rem] [&>dd]:min-w-0 [&>dd]:text-ink [&>dd]:wrap-anywhere [&>dt]:pr-4 [&>dt]:text-muted";
 
 const Banner = <M>(h: Html.H<M>, app: CatalogueApp) => {
   const { build, publisher, maker, title } = app;
@@ -226,14 +216,14 @@ export const GetPageNoDeps = Html.component({
                   .children(
                     tabs
                       .list(h.div)
-                      .class(TOGGLES)
+                      .class(toggleGroup)
                       .attr("aria-label", "Your computer")
                       .children(
                         System.literals.map((value) =>
                           tabs
                             .tab({ element: h.button, value })
                             .key(value)
-                            .class(TOGGLE)
+                            .class(toggle)
                             .attr("data-pressed", value === system ? "" : undefined)
                             .children(systemNames[value]),
                         ),
@@ -278,7 +268,7 @@ export const GetPageNoDeps = Html.component({
               h.section(
                 h.h2.class(label, "mb-3").children("What it needs"),
                 h.dl
-                  .class(FACTS)
+                  .class(facts)
                   .children(
                     h.dt("To build an app"),
                     h.dd("Python 3, bash, curl and tar"),

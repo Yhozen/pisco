@@ -29,13 +29,13 @@ import { Player } from "../player/Player.ts";
 import { release } from "../release/current.ts";
 import { startLine } from "../release/release.ts";
 import { StoreRoute } from "../routes.ts";
-import { button, card, label, muted, num, prose, small } from "../ui/style.ts";
+import { button, label, muted, num, panel, prose, small } from "../ui/style.ts";
 import { NotFound, Unreadable } from "./NotHere.ts";
 
 const repository = "https://github.com/Yhozen/pisco";
 
 // A box in the side column. Its words are a little smaller and softer than the page's, the muted ones too.
-const PANEL = `${card} grid gap-4 p-6`;
+const PANEL = `${panel} gap-4`;
 
 const PANEL_HEAD = "text-md/[1.3] font-semibold";
 

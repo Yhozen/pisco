@@ -15,10 +15,10 @@ import { ReadApp } from "../catalogue/Catalogue.ts";
 import { verbOf } from "../catalogue/words.ts";
 import { Poster, TitleCard } from "../components/Poster.ts";
 import { StoreRoute } from "../routes.ts";
-import { arrive, button, heading, label, muted, row, small } from "../ui/style.ts";
+import { arrive, button, heading, label, muted, panel, row, small } from "../ui/style.ts";
 
 // A card that says where a build is, or where the library is; the library draws it too. Its gap is the caller's.
-export const doneCard = `grid rounded-lg border border-rule bg-surface p-6 ${arrive}`;
+const doneCard = `${panel} ${arrive}`;
 
 // The steps a build from a person's file takes; one that does not come is dropped as a later one begins.
 const FROM_A_FILE = ["compiler", "check", "unpack", "read", "compile", "system", "pack"];

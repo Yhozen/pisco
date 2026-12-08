@@ -12,7 +12,7 @@ import { AppCard } from "../components/AppCard.ts";
 import { SearchIcon } from "../components/icons.ts";
 import { dotOf, KindMark } from "../components/marks.ts";
 import { StoreRoute } from "../routes.ts";
-import { button, heading, label, muted, small, title } from "../ui/style.ts";
+import { appGrid, button, heading, label, muted, small, title, toggle as pressed, toggleGroup } from "../ui/style.ts";
 import { Unreadable } from "./NotHere.ts";
 
 const AppsRoute = StoreRoute.subset(["Apps"]);
@@ -35,16 +35,11 @@ const SearchBox = Html.ref("SearchBox", "input");
 // Under the bar's width the filters do not stick, and a row of toggles or machines scrolls rather than wraps.
 const SCROLLS = "max-desk:max-w-full max-desk:flex-nowrap max-desk:overflow-x-auto max-desk:[scrollbar-width:none]";
 
-const TOGGLE_GROUP = `inline-flex flex-wrap gap-1 rounded-md bg-surface-2 p-[3px] ${SCROLLS}`;
-
-const TOGGLE =
-  "inline-flex cursor-pointer items-center gap-[0.45em] rounded-[7px] border-0 bg-transparent px-3 py-2 text-sm leading-none font-medium tracking-normal text-ink-2 transition-transform duration-(--t-press) ease-out active:scale-[0.97] data-pressed:bg-surface data-pressed:text-ink data-pressed:shadow-1 max-desk:flex-none";
+const TOGGLE_GROUP = `${toggleGroup} ${SCROLLS}`;
 
 // A machine to look for: a chip with its colour's dot.
 const CHIP =
   "inline-flex cursor-pointer items-center gap-[0.45em] whitespace-nowrap rounded-full border border-rule bg-transparent px-[0.7rem] py-[0.45rem] text-sm leading-none font-medium tracking-normal text-ink-2 transition-transform duration-(--t-press) ease-out before:mr-[0.1em] before:size-[0.55em] before:flex-none before:rounded-full before:bg-(--dot) active:scale-[0.97] data-pressed:border-ink data-pressed:bg-surface data-pressed:text-ink max-desk:flex-none";
-
-const APP_GRID = "grid grid-cols-[repeat(auto-fill,minmax(min(100%,15.5rem),1fr))] gap-x-6 gap-y-8";
 
 // A heading: the words under the name are bold too, as the mock has them
 const GROUP_TITLE = "mt-8 mb-4 flex items-baseline gap-3 font-semibold first:mt-0";
@@ -92,7 +87,7 @@ export const AppsPageNoDeps = Html.component({
         .key(name)
         .attrs({ type: "button", "aria-pressed": on ? "true" : "false" })
         .attr("data-pressed", on ? "" : undefined)
-        .class(TOGGLE)
+        .class(pressed, "max-desk:flex-none")
         .on("click", message)
         .children(
           name,
@@ -220,7 +215,7 @@ export const AppsPageNoDeps = Html.component({
             ),
           h.div
             .key(group.kind)
-            .class(APP_GRID)
+            .class(appGrid)
             .children(group.apps.map((app) => AppCard(h, app))),
         ]),
         tests.length > 0 &&
@@ -240,7 +235,7 @@ export const AppsPageNoDeps = Html.component({
                       `${tests.length} small ${tests.length === 1 ? "program" : "programs"} that show a system works`,
                     ),
                 ),
-              h.div.class(APP_GRID).children(tests.map((app) => AppCard(h, app))),
+              h.div.class(appGrid).children(tests.map((app) => AppCard(h, app))),
             ),
       );
     };

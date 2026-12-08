@@ -16,8 +16,7 @@ import { SystemDot } from "../components/marks.ts";
 import { Poster, TitleCard } from "../components/Poster.ts";
 import { Drag, FollowDrag, PersonsFile } from "../file/browser.ts";
 import { StoreRoute } from "../routes.ts";
-import { button, heading, label, linkButton, muted, num, row, small, title } from "../ui/style.ts";
-import { doneCard } from "./Build.ts";
+import { arrive, button, heading, label, linkButton, muted, num, panel, row, small, title } from "../ui/style.ts";
 
 const Shelf = UiSchema.TaggedEnum({
   Asking: {},
@@ -363,7 +362,7 @@ export const LibraryPageNoDeps = Html.component({
         root.children(
           head(null),
           h.div
-            .class(doneCard, "gap-4")
+            .class(panel, arrive, "gap-4")
             .children(
               h.h2.class(heading).children("Your library is on your computer"),
               h.p.children(

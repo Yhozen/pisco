@@ -26,6 +26,26 @@ export const stack = "grid content-start";
 
 export const card = "rounded-lg border border-rule bg-surface";
 
+// A card with room inside: an app page's side panels, the end of a build
+export const panel = "grid rounded-lg border border-rule bg-surface p-6";
+
+// The apps as cards, as many across as fit
+export const appGrid = "grid grid-cols-[repeat(auto-fill,minmax(min(100%,15.5rem),1fr))] gap-x-6 gap-y-8";
+
+// Terms and what they are, typeset as a table with a rule above each pair
+export const facts =
+  "grid grid-cols-[minmax(7rem,max-content)_1fr] text-sm/[1.55] *:border-t *:border-rule *:py-[0.6rem] [&>dd]:min-w-0 [&>dd]:text-ink [&>dd]:wrap-anywhere [&>dt]:pr-4 [&>dt]:text-muted";
+
+// The one plain sentence that matters (about files, about PISCO found here), with its icon
+export const promise =
+  "grid grid-cols-[auto_1fr] items-start gap-3 rounded-md border border-rule bg-surface p-4 text-sm/[1.55] tracking-normal [&_svg]:mt-[0.1rem] [&_svg]:size-5 [&_svg]:text-level-plays";
+
+// A choice of a few, as pressed buttons in a tray (filters, a system's lines)
+export const toggleGroup = "inline-flex flex-wrap gap-1 rounded-md bg-surface-2 p-[3px]";
+
+export const toggle =
+  "inline-flex cursor-pointer items-center gap-[0.45em] rounded-[7px] border-0 bg-transparent px-3 py-2 text-sm leading-none font-medium tracking-normal text-ink-2 transition-transform duration-(--t-press) ease-out active:scale-[0.97] data-pressed:bg-surface data-pressed:text-ink data-pressed:shadow-1";
+
 // ---- Button ----
 type Tone = "default" | "primary" | "power" | "quiet";
 

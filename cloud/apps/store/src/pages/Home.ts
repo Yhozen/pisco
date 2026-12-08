@@ -16,7 +16,7 @@ import { dotOf, LevelMark, SystemMark } from "../components/marks.ts";
 import { Player } from "../player/Player.ts";
 import { stage as stageFrame } from "../player/stage.ts";
 import { StoreRoute } from "../routes.ts";
-import { button, lede, muted, row, section, sectionHead, small, stack, title } from "../ui/style.ts";
+import { appGrid, button, lede, muted, promise, row, section, sectionHead, small, stack, title } from "../ui/style.ts";
 import { Unreadable } from "./NotHere.ts";
 
 const onStage = ["doom", "fastfetch", "cowsay", "neofetch", "hello32"];
@@ -57,17 +57,12 @@ const COW_SAY =
 const COW_WORDS =
   "h-8 max-w-[22rem] flex-1 rounded-sm border border-white/16 bg-white/5 px-[0.6rem] font-mono text-sm leading-none text-white";
 
-const APP_GRID = "grid grid-cols-[repeat(auto-fill,minmax(min(100%,15.5rem),1fr))] gap-x-6 gap-y-8";
-
 const SYSTEMS = "columns-[2_22rem] gap-x-12";
 
 const SYSTEM =
   "grid break-inside-avoid grid-cols-[11rem_1fr] gap-3 border-t border-rule py-[0.7rem] text-sm/[1.55] tracking-normal max-[36rem]:grid-cols-1 max-[36rem]:gap-[0.2rem]";
 
 const OWN = "grid grid-cols-[1fr_1fr] items-center gap-8 max-[60rem]:grid-cols-1";
-
-const PROMISE =
-  "grid grid-cols-[auto_1fr] items-start gap-3 rounded-md border border-rule bg-surface p-4 text-sm/[1.55] tracking-normal [&_svg]:mt-[0.1rem] [&_svg]:size-5 [&_svg]:text-level-plays";
 
 const LEVELS_LIST = "grid max-w-[52rem] border-t border-rule";
 
@@ -216,7 +211,7 @@ export const HomePageNoDeps = Html.component({
               .attr("href", StoreRoute.Apps.href())
               .children(`All ${apps.filter((app) => !isTest(app)).length}, by system and by how far they are checked`),
           ),
-          h.div.class(APP_GRID).children(pick(apps, onCards).map((app) => AppCard(h, app))),
+          h.div.class(appGrid).children(pick(apps, onCards).map((app) => AppCard(h, app))),
         );
 
     const machines = (apps: ReadonlyArray<CatalogueApp>) => {
@@ -268,7 +263,7 @@ export const HomePageNoDeps = Html.component({
             h.p(h.a.class(button("primary")).attr("href", StoreRoute.Check.href()).children("Check a file")),
           ),
         h.div
-          .class(PROMISE)
+          .class(promise)
           .children(
             ShieldIcon(h),
             h.div(
