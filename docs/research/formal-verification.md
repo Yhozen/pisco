@@ -544,6 +544,14 @@ What it found, all confirmed in Unicorn (which agrees with the manual each time)
    them and the lifter writes a trap, so a program that uses one stops with "not translated" instead of going
    wrong.
 
+**Fixed** (in `crates/lifter/src/a64.rs` and `tools/multiisa/a2c/a2c.py` alike, so that the two still write the
+same C: 1,121 of the forms compared, the branches and `adrp` aside): `sbfiz` shifts the sign-extended field as an
+unsigned value; `ngcs`, `bfc`, `cls`, `smnegl` and `umnegl` are lifted (`cls` as `clz` of `x ^ x >> 1` with its top
+bit cleared, less one). After the fixes, on #216 merged with main: in Unicorn 0 forms differ and 0 are not lifted
+(2,310,000 runs); CBMC proves 1,136 forms, finds none wrong, and does not finish the values of 19 (every multiply
+and divide but `mul`), all 19 proved free of traps and undefined C; 1,654 s with 2 at a time. `a64/known.txt` is
+empty.
+
 Not covered for AArch64: floating point and the vector unit; `stxr` (Unicorn's exclusive monitor fails a store with
 no load before it, as the manual says; the lifter's always succeeds, which is right for one thread after its
 `ldxr`); an `ldar`, `ldxr` or `stlr` not aligned to its size (the manual faults, the lifted code does not; such

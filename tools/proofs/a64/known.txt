@@ -3,42 +3,5 @@
 # stop, ub; in that order), and the forms `check.sh test` lets differ from Unicorn or not be lifted. The leg fails when
 # a run finds another list: a new failure, or one of these gone, and then its line goes too.
 
-# not lifted: the lifter traps ("not translated") where these run; Unicorn and the manual agree on them
-ngcs32 stop
-ngcs64 stop
-bfc32 stop
-bfc64 stop
-cls32 stop
-cls64 stop
-smnegl stop
-umnegl stop
-# SBFIZ (and the SBFM encodings Capstone shows as it): the sign-extended field is shifted left as a signed value,
-# undefined in C when it is negative (from x4=1 for sbfm w3, w4, #16, #0). The values are right as clang compiles it today
-sbfiz32_31_1 ub
-sbfiz32_3_7 ub
-sbfiz32_5_27 ub
-sbfiz32_8_16 ub
-sbfiz64_3_7 ub
-sbfiz64_5_59 ub
-sbfiz64_63_1 ub
-sbfiz64_8_16 ub
-sbfm32_16_0 ub
-sbfm32_16_1 ub
-sbfm32_16_7 ub
-sbfm32_1_0 ub
-sbfm32_31_0 ub
-sbfm32_31_1 ub
-sbfm32_31_16 ub
-sbfm32_31_7 ub
-sbfm32_7_0 ub
-sbfm32_7_1 ub
-sbfm64_1_0 ub
-sbfm64_32_0 ub
-sbfm64_32_1 ub
-sbfm64_32_7 ub
-sbfm64_63_0 ub
-sbfm64_63_1 ub
-sbfm64_63_32 ub
-sbfm64_63_7 ub
-sbfm64_7_0 ub
-sbfm64_7_1 ub
+# (none since 2026-12-08: the 36 forms of docs/research/formal-verification.md's AArch64 section were fixed in
+# crates/lifter/src/a64.rs and tools/multiisa/a2c/a2c.py)
