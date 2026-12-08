@@ -23,6 +23,17 @@ Ctrl+Shift+6 and Ctrl+Shift+- make 30 and 31. The keypad's digits and <code>*</c
 have their virtual keys (<code>VK_NUMPAD0</code>.., <code>VK_ADD</code>..). The 32-bit <code>TranslateMessage</code> returns nonzero for any key
 message, as the documentation says. <code>fixtures/rawinput</code> plays five more keys and checks each.</p>
 
+<h3>Single instructions checked against the CPU, and proved <span class="d">2026-12-08</span><span class="tag">PR #217</span></h3>
+<p>A research page on formal verification for PISCO, with a proof of concept in four provers
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/formal-verification.md">docs/research/formal-verification.md</a>).
+1,506 instruction forms are assembled, lifted by the unmodified lifter, and proved by CBMC to leave every register
+and flag as Intel's manual says. It found 29 forms where the lifted code was not what the CPU does; all are fixed.</p>
+<ul>
+<li><b>The fixes</b>: <code>rol</code>, <code>ror</code> of 8 and 16 bits by a multiple of the width set CF; <code>shld</code>, <code>shrd</code> set OF for a count of 1, and a 32-bit one by 0 clears the register's upper half; <code>div</code>, <code>idiv</code> stop (#DE) when the quotient does not fit; a 64-bit <code>idiv</code> divides all 128 bits; no C undefined behaviour in 16-bit <code>shld</code>, <code>shrd</code> and in <code>idiv</code>.</li>
+<li><b><code>tests/run.sh insn</code></b>, a default step: the 1,506 forms run on this machine's CPU from 2,000 register states each, against the lifted C and the manual's operations written as C. No prover needed.</li>
+<li>After the fixes the prover proves 1,494 forms for every input, finds none wrong, and does not finish 12 (the divisions and the 64-bit multiplications).</li>
+</ul>
+
 <h3>Testing Chambers exits cleanly <span class="d">2026-12-08</span><span class="tag">PR #209</span></h3>
 <p>After Escape, Testing Chambers asserted as it exited (<code>Allocator 'GALDevice' leaked 4 allocation(s)</code>): the shader
 permutation whose geometry shader we refused was left half made. A geometry shader is now made, and a draw with one
