@@ -36,6 +36,11 @@ lift() {
   "$lifter" "$o/forms.elf" "$o/forms.c" > "$o/lift.log" 2>&1 || { tail -3 "$o/lift.log"; return 1; }
   grep -q "not lifted yet, in the other functions: 0 instructions" "$o/lift.log" || { echo "x86: the lifter left instructions of the test functions unlifted, see $o/lift.log"; return 1; }
   python3 "$H/gen.py" glue "$o/forms.nm" "$o/glue.h" || return 1
+  stub "$o/stub"
+}
+
+# stub <dir>: <dir>/wasm_simd128.h for a build of the lifted C for this machine (seq.sh uses it too)
+stub() {
   # rt/cpu.h includes wasm_simd128.h, which only a compiler for wasm has: its names, each a stop for this machine's
   # build (native.c's native_no_wasm: the lifted C that reaches one runs as wasm only) and a function without a body
   # for the prover's (no form it proves reaches one)
@@ -47,7 +52,7 @@ lift() {
     echo "__attribute__((noreturn)) void native_no_wasm(void);"
     grep -oh "wasm_[a-z0-9]*_[a-z0-9_]*" "$R/rt/cpu.h" "$R/rt/avx.h" | sort -u | while read -r f; do
       case $f in *_bitmask|*_extract_lane) echo "#define $f(...) (native_no_wasm(), 0u)";; *) echo "#define $f(...) (native_no_wasm(), (v128_t){{0, 0}})";; esac; done
-    echo "#endif"; } > "$o/stub/wasm_simd128.h"
+    echo "#endif"; } > "$1/wasm_simd128.h"
 }
 
 # the differences the lifted C may have from the CPU (known.txt), as "<form> <kind>": built as wasm, all it lists;
@@ -108,6 +113,7 @@ test_() {
 abs() { mkdir -p "$1" && (cd "$1" && pwd); }
 case ${1:-} in
   can) can ;;
+  stub) [ $# = 2 ] || exit 2; mkdir -p "$2" && stub "$2" ;;
   lift) [ $# = 2 ] || { echo "usage: native.sh lift <out>" >&2; exit 2; }; lift "$(abs "$2")" ;;
   test) [ $# = 2 ] || { echo "usage: native.sh test <out>" >&2; exit 2; }; test_ "$(abs "$2")" ;;
   *) echo "usage: native.sh can | lift <out> | test <out>" >&2; exit 2 ;;

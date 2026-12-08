@@ -3,7 +3,7 @@
 
 The proofs behind [docs/research/formal-verification.md](../../docs/research/formal-verification.md). Nothing here is
 part of a build. The default `tests/run.sh` runs three parts, the forms on the CPU or in Unicorn with no prover
-(`tests/run.sh insn`: `x86/native.sh`; `insn32`: `x86/native32.sh`; `rv64insn`: `rv64/check.sh`; `a64insn`:
+(`tests/run.sh insn`: `x86/native.sh`; `insn32`: `x86/native32.sh`; `insnseq`: `x86/seq.sh`; `rv64insn`: `rv64/check.sh`; `a64insn`:
 `a64/check.sh`); `tests/run.sh proofs`
 runs all of it.
 
@@ -74,6 +74,30 @@ The same test for the lifter's 32-bit path, against this machine's CPU in 32-bit
   resuming after the instruction. `native32 case <form> <eax..edi>` shows one state.
 - `native32.sh`: `can`, `lift` (clang for `i686-pc-windows-msvc`, lld-link, the lifter on both programs), `test`.
   `known32.txt`: the forms whose lifted C differs today, by program (none).
+
+### Sequences
+
+gen.py's forms in random functions, with branches and loops, against this machine's CPU, with no prover
+(`tests/run.sh insnseq`): what a single form cannot show, a flag read far from where it was written, the lifter's
+passes over a whole function, partial register writes and the vector unit mixed with the general registers.
+
+- `seq.py`: the generator. A function is blocks of gen.py's integer forms and (in three functions of ten) its vector
+  forms, their registers renamed; flag readers (`setcc`, `cmovcc`, `adc`, `sbb`, `cmc`, `lahf`) on conditions
+  whose flags are defined; moves of counts (0, 8, 32, 64, ...); if/else diamonds; loops counted by a register, some
+  past 256 rounds (rt/cpu.h's AGAIN). A flow analysis over the function's instructions, from what each one does to
+  each flag by Intel's manual, checks that no reader reads an undefined flag and gives the flags undefined at the
+  end. `CASES`: the fixed functions, among them each finding, minimized. Left out of the pool: what `known.txt`
+  lists, FMA, other MXCSR modes, RCP, RSQRT, DPPS, DPPD and the float arithmetic of two sources (which NaN comes
+  out is clang's choice).
+- `seq.c`: each function from random states (`state.h`, shared with `native.c`) on the CPU (`call.s`) and as the
+  lifted C, compared on every register, XMM, YMM, MXCSR but its exception flags, and the flags the function's end
+  leaves in AH and R10B but those undefined there. A run of the lifted C that has not ended in a second stops (a
+  loop on a wrong condition). `seq show <function> <state>` makes one state again.
+- `seq.sh`: `can`, `test <out>` (lifts under the defaults, `LIFTER_AGAIN=0`, `LIFTER_LOCAL_REGS=1` with AGAIN 0,
+  `LIFTER_LOCAL_REGS=all` with and without AGAIN; the same C is built once; each built for this machine and as wasm
+  with `wasm.c`), `min <out> <function> <config> [wasm]` (the fewest lines of a function that still differ).
+  `PROOFS_SEQ_SEED` (1), `PROOFS_SEQ_COUNT` (200), `PROOFS_SEQ_STATES` (100) choose the run; `PROOFS_LIFTER`
+  another lifter binary.
 
 ## rv64/
 

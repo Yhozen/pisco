@@ -22,6 +22,7 @@ void rt_trap(u64 addr) { (void)addr; longjmp(stop, 2); }
 void rt_unimpl(u64 addr) { (void)addr; longjmp(stop, 3); }
 void rt_call(Cpu *c, u64 t) { (void)c; (void)t; longjmp(stop, 3); }
 void rt_dispatch(Cpu *c, u64 t) { (void)c; (void)t; longjmp(stop, 3); }
+void rt_again(Cpu *c, void (*fn)(Cpu *)) { fn(c); }   // (rt/core.c's: a loop that counts its rounds enters its function again, seq.sh)
 
 static Cpu c;    // (static: what the lifted C wrote before a longjmp is kept)
 static Run io;
