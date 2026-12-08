@@ -35,11 +35,15 @@ def regnum(n):
 
 def is64(n): return n[0] == 'x' or n in ('fp', 'lr', 'sp', 'xzr')
 
+def gpr(n):  # a general register's name: a SIMD&FP scalar (b0, h0, s0, d0, q0) is not X[n]
+    if n[0] not in 'wx' and n not in ('fp', 'lr'): raise Unsupported(n)
+
 def R(n):
     if n in ('xzr',): return '0ULL'
     if n in ('wzr',): return '0U'
     if n == 'sp': return 'SP'
     if n == 'wsp': return '((u32)SP)'
+    gpr(n)
     if n[0] == 'w': return f'((u32)X[{regnum(n)}])'
     return f'X[{regnum(n)}]'
 
@@ -47,6 +51,7 @@ def SETR(n, e):
     if n in ('xzr', 'wzr'): return f'(void)({e});'
     if n == 'sp': return f'SP=(u64)({e});'
     if n == 'wsp': return f'SP=(u32)({e});'
+    gpr(n)
     if n[0] == 'w': return f'X[{regnum(n)}]=(u32)({e});'
     return f'X[{regnum(n)}]=(u64)({e});'
 
@@ -308,6 +313,8 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
     cc = CC.get(ins.cc)
     vec = lambda k: ops[k].type == A.ARM64_OP_REG and ins.reg_name(ops[k].reg)[0] == 'v'
     if m == 'nop' or m == 'dmb' or m == 'clrex' or m == 'hint' or m in ('prfm', 'prfum'): return ';'
+    if m in ('bti', 'paciasp', 'autiasp', 'pacibsp', 'autibsp', 'paciaz', 'autiaz', 'pacibz', 'autibz', 'pacia1716', 'autia1716',
+             'pacib1716', 'autib1716', 'xpaclri', 'yield', 'csdb', 'esb'): return ';'  # hints by name: no-ops for a program
     if m not in ('mov', 'umov', 'smov', 'dup', 'ins', 'fmov', 'st1', 'mul', 'mla', 'mls', 'smull', 'smull2', 'umull', 'umull2',
                  'smlal', 'smlal2', 'umlal', 'umlal2') and any(o.type == A.ARM64_OP_REG and o.vector_index != -1 for o in ops):
         raise Unsupported(m + ' by element')
@@ -320,6 +327,8 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
         if vec(1):  # umov
             es = VAS[ops[1].vas][0] if ops[1].vas in VAS else {'b': 1, 'h': 2, 's': 4, 'd': 8}[re.search(r'v\d+\.([bhsd])\[', ins.op_str).group(1)]
             t = {1: 'u8', 2: 'u16', 4: 'u32', 8: 'u64'}[es]
+            if rn(0)[0] in 'bhsd':  # into a SIMD&FP scalar: the element in its low bytes, the rest zero
+                return f'{{{t} t_;memcpy(&t_,VR[{vreg(rn(1))}]+{es * ops[1].vector_index},{es});memset(VR[{vreg(rn(0))}],0,16);memcpy(VR[{vreg(rn(0))}],&t_,{es});}}'
             return f'{{{t} t_;memcpy(&t_,VR[{vreg(rn(1))}]+{es * ops[1].vector_index},{es});{SETR(rn(0), "t_")}}}'
         if vec(0):  # ins element from gpr
             es = VAS[ops[0].vas][0]; t = {1: 'u8', 2: 'u16', 4: 'u32', 8: 'u64'}[es]
@@ -336,6 +345,8 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
         boff = f'{ops[2].vector_index * es}' if ops[2].vector_index >= 0 else f'i*{es}'
         return (f'{{u8 r_[16]={{0}};for(int i=0;i<{n // es};i++){{{t} a_,b_,d_;memcpy(&a_,VR[{vreg(rn(1))}]+i*{es},{es});memcpy(&b_,VR[{vreg(rn(2))}]+{boff},{es});'
                 f'memcpy(&d_,VR[{d}]+i*{es},{es});d_=({t})(d_{"+" if m == "mla" else "-"}a_*b_);memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{d}],r_,16);}}')
+    if m in ('add', 'sub') and rn(0)[0] == 'd':
+        return f'SETV64({vreg(rn(0))},VD({vreg(rn(1))}){"+" if m == "add" else "-"}VD({vreg(rn(2))}));'
     if m in ('add', 'sub'):
         op = '+' if m == 'add' else '-'
         return SETR(rn(0), f'({T})({opv(ins, ops[1], w)}{op}{V(2)})')
@@ -350,6 +361,7 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
         return SETR(rn(0), f'({T})({V(1)}+({T}){b}+C)')
     if m == 'ngc': return SETR(rn(0), f'({T})(~{V(1)}+C)')
     if m == 'ngcs': return SETR(rn(0), f'ADDC{sfx}(0,({T})(~{V(1)}),C)')
+    if m == 'neg' and rn(0)[0] == 'd': return f'SETV64({vreg(rn(0))},0-VD({vreg(rn(1))}));'
     if m in ('neg', 'negs') and not vec(0):
         return SETR(rn(0), f'SUBS{sfx}(0,{V(1)})' if m == 'negs' else f'({T})(0-{V(1)})')
     if m in ('mvn', 'not') and vec(0):
@@ -496,6 +508,12 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
     # ---- floating point (scalar double) ----
     if m == 'fmov':
         d, n = rn(0), (rn(1) if ops[1].type == A.ARM64_OP_REG else None)
+        if ops[1].type == A.ARM64_OP_FP and vec(0):  # every lane; the upper half zero for a 64-bit arrangement
+            es, n_ = VAS[ops[0].vas]
+            if es == 4: b = struct.unpack('<I', struct.pack('<f', ops[1].fp))[0]
+            elif es == 8: b = struct.unpack('<Q', struct.pack('<d', ops[1].fp))[0]
+            else: raise Unsupported(m)
+            return f'{{u8 r_[16]={{0}};u64 b_=0x{b:x}ULL;for(int i=0;i<{n_ // es};i++)memcpy(r_+i*{es},&b_,{es});memcpy(VR[{vreg(d)}],r_,16);}}'
         if ops[1].type == A.ARM64_OP_FP:
             return f'SETD({vreg(d)},{repr(float(ops[1].fp))});' if d[0] == 'd' else f'{{float f_={repr(float(ops[1].fp))}f;u32 b_;memcpy(&b_,&f_,4);SETV32({vreg(d)},b_);}}'
         if d[0] == 'd' and n[0] == 'x': return f'SETV64({vreg(d)},{R(n)});'
@@ -511,6 +529,29 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
     if m in ('fdiv', 'fmul', 'fadd', 'fsub') and rn(0)[0] == 'd':
         op = {'fdiv': '/', 'fmul': '*', 'fadd': '+', 'fsub': '-'}[m]
         return f'SETD({vreg(rn(0))},FD({vreg(rn(1))}){op}FD({vreg(rn(2))}));'
+    # a fixed-point conversion (#fbits): to an integer of the value times 2^fbits, from one divided by it
+    if m in ('fcvtzs', 'fcvtzu', 'scvtf', 'ucvtf') and len(ops) > 2 and ops[2].type == A.ARM64_OP_IMM \
+            and not (m in ('scvtf', 'ucvtf') and rn(0)[0] == 'd' and rn(1)[0] in 'wx'):
+        fb = ops[2].imm
+        if not 1 <= fb <= 64: raise Unsupported(m)
+        p = repr(float(1 << fb)); d, n = rn(0)[0], rn(1)[0]
+        if m.startswith('fcvtz'):
+            x = {'s': f'((double)FS({vreg(rn(1))})*{p})', 'd': f'(FD({vreg(rn(1))})*{p})'}.get(n)
+            if x is None: raise Unsupported(m)
+            u = 'U' if m == 'fcvtzu' else 'S'
+            if d == 'w': return SETR(rn(0), f'FCVTZ{u}32({x})')
+            if d == 'x': return SETR(rn(0), f'FCVTZ{u}64({x})')
+            if d == 's': return f'SETV32({vreg(rn(0))},(u32)FCVTZ{u}32({x}));'
+            if d == 'd': return f'SETV64({vreg(rn(0))},FCVTZ{u}64({x}));'
+            raise Unsupported(m)
+        sg = 'u' if m == 'ucvtf' else 'i'
+        if n in 'wx': v = f'({sg}{64 if n == "x" else 32}){R(rn(1))}'
+        elif n == 's': v = f'({sg}32)(u32)VD({vreg(rn(1))})'
+        elif n == 'd': v = f'({sg}64)VD({vreg(rn(1))})'
+        else: raise Unsupported(m)
+        if d == 's': return f'SETS({vreg(rn(0))},(float){v}/{p}f);'
+        if d == 'd': return f'SETD({vreg(rn(0))},(double){v}/{p});'
+        raise Unsupported(m)
     if m in ('ucvtf', 'scvtf') and rn(0)[0] == 'd' and rn(1)[0] == 'd':
         return f'SETD({vreg(rn(0))},(double)({"u64" if m == "ucvtf" else "i64"})VD({vreg(rn(1))}));'
     if m in ('ucvtf', 'scvtf') and rn(0)[0] == 's' and rn(1)[0] == 's':
@@ -624,6 +665,8 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
         return s + '}'
     if m == 'st1' and ops[0].vector_index != -1 and len(ops) == 2:
         es = VAS[ops[0].vas][0]; base = ins.reg_name(ops[1].mem.base)
+        if ins.writeback:  # post-index by the element's size (no third operand)
+            return f'{{u64 a_={R(base)};memcpy(G+(u32)a_,VR[{vreg(rn(0))}]+{es * ops[0].vector_index},{es});{SETR(base, f"a_+(u64)({es})")}}}'
         return f'memcpy(G+(u32){R(base)},VR[{vreg(rn(0))}]+{es * ops[0].vector_index},{es});'
     if m == 'rev':
         return SETR(rn(0), f'__builtin_bswap{w}({R(rn(1))})')
@@ -651,7 +694,10 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
     if m == 'rev16' and not vec(0): return SETR(rn(0), f'({T})REV16_64({R(rn(1))})')
     if m == 'rev32' and not vec(0): return SETR(rn(0), f'((u64)__builtin_bswap32((u32)({R(rn(1))}>>32))<<32)|__builtin_bswap32((u32){R(rn(1))})')
     if m in ('rev16', 'rev32', 'rev64') and vec(0):
-        n = VAS[ops[0].vas][1]; g = {'rev16': 2, 'rev32': 4, 'rev64': 8}[m]
+        es, n = VAS[ops[0].vas]; g = {'rev16': 2, 'rev32': 4, 'rev64': 8}[m]
+        if es > 1:  # elements of es bytes reversed in each container of g, each element's bytes kept in order
+            if es >= g: raise Unsupported(m)
+            return f'{{u8 r_[16]={{0}};for(int i=0;i<{n};i++)r_[i]=VR[{vreg(rn(1))}][(i/{g})*{g}+{g - es}-((i%{g})/{es})*{es}+i%{es}];memcpy(VR[{vreg(rn(0))}],r_,16);}}'
         return f'{{u8 r_[16]={{0}};for(int i=0;i<{n};i++)r_[i]=VR[{vreg(rn(1))}][(i/{g})*{g}+{g - 1}-i%{g}];memcpy(VR[{vreg(rn(0))}],r_,16);}}'
     if m in ('smsubl', 'umsubl'):
         p_ = f'((u64)(u32){R(rn(1))}*(u64)(u32){R(rn(2))})' if m[0] == 'u' else f'((u64)((i64)(i32){R(rn(1))}*(i64)(i32){R(rn(2))}))'

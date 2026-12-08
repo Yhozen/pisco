@@ -93,6 +93,8 @@ fn regnum(n: &N) -> R<i64> {
     pyint(tail(s))
 }
 fn is64(n: &N) -> R<bool> { Ok(ch0(n)? == 'x' || matches!(n.as_deref(), Some("fp" | "lr" | "sp" | "xzr"))) }
+/// A general register's name (x0-x30, w0-w30, fp, lr): a SIMD&FP scalar (b0, h0, s0, d0, q0) is not X[n]
+fn gpr(n: &N) -> R<()> { if matches!(ch0(n)?, 'w' | 'x') || matches!(n.as_deref(), Some("fp" | "lr")) { Ok(()) } else { Err(()) } }
 fn rr(n: &N) -> R<String> {
     match n.as_deref() {
         Some("xzr") => return Ok("0ULL".into()),
@@ -101,6 +103,7 @@ fn rr(n: &N) -> R<String> {
         Some("wsp") => return Ok("((u32)SP)".into()),
         _ => {}
     }
+    gpr(n)?;
     if ch0(n)? == 'w' { return Ok(format!("((u32)X[{}])", regnum(n)?)); }
     Ok(format!("X[{}]", regnum(n)?))
 }
@@ -111,6 +114,7 @@ fn setr(n: &N, e: &str) -> R<String> {
         Some("wsp") => return Ok(format!("SP=(u32)({e});")),
         _ => {}
     }
+    gpr(n)?;
     if ch0(n)? == 'w' { return Ok(format!("X[{}]=(u32)({e});", regnum(n)?)); }
     Ok(format!("X[{}]=(u64)({e});", regnum(n)?))
 }
@@ -202,6 +206,10 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     macro_rules! c0 { ($k:expr) => { cx.r0c($k)? } }
     let mm = m.as_str();
     if mm == "nop" || mm == "dmb" || mm == "clrex" || mm == "hint" || matches!(mm, "prfm" | "prfum") { return Ok(";".into()); }
+    // hints Capstone shows by name: no-ops for a program (BTI, and pointer authentication in the HINT space, which a
+    // CPU without it runs as NOP)
+    if matches!(mm, "bti" | "paciasp" | "autiasp" | "pacibsp" | "autibsp" | "paciaz" | "autiaz" | "pacibz" | "autibz" | "pacia1716" | "autia1716"
+                 | "pacib1716" | "autib1716" | "xpaclri" | "yield" | "csdb" | "esb") { return Ok(";".into()); }
     if !matches!(mm, "mov" | "umov" | "smov" | "dup" | "ins" | "fmov" | "st1" | "mul" | "mla" | "mls" | "smull" | "smull2" | "umull" | "umull2"
                  | "smlal" | "smlal2" | "umlal" | "umlal2") && cx.ops.iter().any(|o| o.ty == OP_REG && o.vi != -1) { return Err(()); }
     if mm == "mov" {
@@ -220,6 +228,10 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
                 match re_c { 'b' => 1, 'h' => 2, 's' => 4, _ => 8 }
             };
             let t = ut(es)?;
+            // (into a SIMD&FP scalar, b0-d0: the element in its low bytes, the rest of the register zero)
+            if matches!(c0!(0), 'b' | 'h' | 's' | 'd') {
+                return Ok(format!("{{{t} t_;memcpy(&t_,VR[{}]+{},{es});memset(VR[{}],0,16);memcpy(VR[{}],&t_,{es});}}", vr!(1), es * o1.vi as i64, vr!(0), vr!(0)));
+            }
             return Ok(format!("{{{t} t_;memcpy(&t_,VR[{}]+{},{es});{}}}", vr!(1), es * o1.vi as i64, setr(&rn!(0), "t_")?));
         }
         if vec!(0) {
@@ -243,6 +255,9 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
         return Ok(format!("{{u8 r_[16]={{0}};for(int i=0;i<{};i++){{{t} a_,b_,d_;memcpy(&a_,VR[{}]+i*{es},{es});memcpy(&b_,VR[{}]+{boff},{es});memcpy(&d_,VR[{d}]+i*{es},{es});d_=({t})(d_{}a_*b_);memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{d}],r_,16);}}",
             n / es, vr!(1), vr!(2), if mm == "mla" { "+" } else { "-" }));
     }
+    if matches!(mm, "add" | "sub") && c0!(0) == 'd' {   // (a scalar of the SIMD&FP registers)
+        return Ok(format!("SETV64({},VD({}){}VD({}));", vr!(0), vr!(1), if mm == "add" { "+" } else { "-" }, vr!(2)));
+    }
     if matches!(mm, "add" | "sub") {
         let op = if mm == "add" { "+" } else { "-" };
         return setr(&rn!(0), &format!("({tt})({}{op}{})", V!(1), V!(2)));
@@ -260,6 +275,7 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     }
     if mm == "ngc" { return setr(&rn!(0), &format!("({tt})(~{}+C)", V!(1))); }
     if mm == "ngcs" { return setr(&rn!(0), &format!("ADDC{sfx}(0,({tt})(~{}),C)", V!(1))); }
+    if mm == "neg" && c0!(0) == 'd' { return Ok(format!("SETV64({},0-VD({}));", vr!(0), vr!(1))); }
     if matches!(mm, "neg" | "negs") && !vec!(0) {
         return setr(&rn!(0), &if mm == "negs" { format!("SUBS{sfx}(0,{})", V!(1)) } else { format!("({tt})(0-{})", V!(1)) });
     }
@@ -434,6 +450,12 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     // ---- floating point (scalar double) ----
     if mm == "fmov" {
         let d = rn!(0); let n = if cx.op(1)?.ty == OP_REG { rn!(1) } else { None };
+        // (fmov v.4s/v.2s/v.2d, #imm: every lane; the upper half zero for a 64-bit arrangement)
+        if cx.op(1)?.ty == OP_FP && vec!(0) {
+            let (es, n) = vas(cx.op(0)?.vas)?;
+            let b: u64 = match es { 4 => (cx.op(1)?.fp as f32).to_bits() as u64, 8 => cx.op(1)?.fp.to_bits(), _ => return Err(()) };
+            return Ok(format!("{{u8 r_[16]={{0}};u64 b_=0x{b:x}ULL;for(int i=0;i<{};i++)memcpy(r_+i*{es},&b_,{es});memcpy(VR[{}],r_,16);}}", n / es, vr!(0)));
+        }
         if cx.op(1)?.ty == OP_FP {
             let f = pyrepr(cx.op(1)?.fp);
             return Ok(if ch0(&d)? == 'd' { format!("SETD({},{f});", vreg(&d)?) } else { format!("{{float f_={f}f;u32 b_;memcpy(&b_,&f_,4);SETV32({},b_);}}", vreg(&d)?) });
@@ -454,6 +476,28 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     let fop = |m: &str| match m { "fdiv" => "/", "fmul" => "*", "fadd" => "+", _ => "-" };
     if matches!(mm, "fdiv" | "fmul" | "fadd" | "fsub") && c0!(0) == 'd' {
         return Ok(format!("SETD({},FD({}){}FD({}));", vr!(0), vr!(1), fop(mm), vr!(2)));
+    }
+    // a fixed-point conversion (#fbits, op 2): to an integer of the value times 2^fbits, from one divided by it (the
+    // general register to double form below already had it)
+    if matches!(mm, "fcvtzs" | "fcvtzu" | "scvtf" | "ucvtf") && cx.ops.len() > 2 && cx.op(2)?.ty == OP_IMM
+        && !(matches!(mm, "scvtf" | "ucvtf") && c0!(0) == 'd' && matches!(c0!(1), 'w' | 'x')) {
+        let fb = cx.op(2)?.imm; if !(1..=64).contains(&fb) { return Err(()); }
+        let p = pyrepr(2f64.powi(fb as i32)); let (d, n) = (c0!(0), c0!(1));
+        if mm.starts_with("fcvtz") {
+            let x = match n { 's' => format!("((double)FS({})*{p})", vr!(1)), 'd' => format!("(FD({})*{p})", vr!(1)), _ => return Err(()) };
+            let u = if mm == "fcvtzu" { "U" } else { "S" };
+            return match d {
+                'w' => setr(&rn!(0), &format!("FCVTZ{u}32({x})")), 'x' => setr(&rn!(0), &format!("FCVTZ{u}64({x})")),
+                's' => Ok(format!("SETV32({},(u32)FCVTZ{u}32({x}));", vr!(0))), 'd' => Ok(format!("SETV64({},FCVTZ{u}64({x}));", vr!(0))),
+                _ => Err(()),
+            };
+        }
+        let sg = if mm == "ucvtf" { "u" } else { "i" };
+        let v = match n {
+            'w' | 'x' => format!("({sg}{}){}", if n == 'x' { 64 } else { 32 }, rr(&rn!(1))?),
+            's' => format!("({sg}32)(u32)VD({})", vr!(1)), 'd' => format!("({sg}64)VD({})", vr!(1)), _ => return Err(()),
+        };
+        return match d { 's' => Ok(format!("SETS({},(float){v}/{p}f);", vr!(0))), 'd' => Ok(format!("SETD({},(double){v}/{p});", vr!(0))), _ => Err(()) };
     }
     if matches!(mm, "ucvtf" | "scvtf") && c0!(0) == 'd' && c0!(1) == 'd' {
         return Ok(format!("SETD({},(double)({})VD({}));", vr!(0), if mm == "ucvtf" { "u64" } else { "i64" }, vr!(1)));
@@ -589,6 +633,8 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     }
     if mm == "st1" && cx.op(0)?.vi != -1 && cx.ops.len() == 2 {
         let es = vas(cx.op(0)?.vas)?.0; let base = rname(cx.op(1)?.base);
+        // (post-index by the element's size: Capstone shows no third operand)
+        if ins.wb { return Ok(format!("{{u64 a_={};memcpy(G+(u32)a_,VR[{}]+{},{es});{}}}", rr(&base)?, vr!(0), es * cx.op(0)?.vi as i64, setr(&base, &format!("a_+(u64)({es})"))?)); }
         return Ok(format!("memcpy(G+(u32){},VR[{}]+{},{es});", rr(&base)?, vr!(0), es * cx.op(0)?.vi as i64));
     }
     if mm == "rev" { return setr(&rn!(0), &format!("__builtin_bswap{w}({})", rr(&rn!(1))?)); }
@@ -620,7 +666,12 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     if mm == "rev16" && !vec!(0) { return setr(&rn!(0), &format!("({tt})REV16_64({})", rr(&rn!(1))?)); }
     if mm == "rev32" && !vec!(0) { let x = rr(&rn!(1))?; return setr(&rn!(0), &format!("((u64)__builtin_bswap32((u32)({x}>>32))<<32)|__builtin_bswap32((u32){x})")); }
     if matches!(mm, "rev16" | "rev32" | "rev64") && vec!(0) {
-        let n = vas(cx.op(0)?.vas)?.1; let g = match mm { "rev16" => 2, "rev32" => 4, _ => 8 };
+        let (es, n) = vas(cx.op(0)?.vas)?; let g = match mm { "rev16" => 2, "rev32" => 4, _ => 8 };
+        // (the elements of es bytes reversed in each container of g, each element's bytes kept in order)
+        if es > 1 {
+            if es >= g { return Err(()); }
+            return Ok(format!("{{u8 r_[16]={{0}};for(int i=0;i<{n};i++)r_[i]=VR[{}][(i/{g})*{g}+{}-((i%{g})/{es})*{es}+i%{es}];memcpy(VR[{}],r_,16);}}", vr!(1), g - es, vr!(0)));
+        }
         return Ok(format!("{{u8 r_[16]={{0}};for(int i=0;i<{n};i++)r_[i]=VR[{}][(i/{g})*{g}+{}-i%{g}];memcpy(VR[{}],r_,16);}}", vr!(1), g - 1, vr!(0)));
     }
     if matches!(mm, "smsubl" | "umsubl") {

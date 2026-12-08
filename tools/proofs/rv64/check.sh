@@ -52,19 +52,22 @@ verdict() {
 }
 
 test_() {
-  local o=$1 u rc=0 w=${WASI_SDK:-$HOME/tools/wasi-sdk-34.0-x86_64-linux}
+  local o=$1 u e rc=0 w=${WASI_SDK:-$HOME/tools/wasi-sdk-34.0-x86_64-linux}
   lift "$o" || return 1
   u=$(unicorn) || { echo "rv64: no Unicorn"; return 1; }
   clang -O1 -w -fno-strict-aliasing -frounding-math -I "$R/rt/linux-rv64" -I "$H" -I "$u/include" -DGLUE="\"$o/glue.h\"" -o "$o/emu" "$H/emu.c" \
     "$u/lib/libunicorn.so.2" -Wl,-rpath,"$u/lib" -lm || return 1
-  "$o/emu" random "${PROOFS_VECTORS:-2000}" > "$o/emu.log"
+  "$o/emu" random "${PROOFS_VECTORS:-2000}" > "$o/emu.log"; e=$?
+  # (1: the specification differs, which verdict says; any other status, a trap or a crash, left the log unfinished)
+  [ $e -le 1 ] || { echo "rv64: emu stopped with status $e before the last form (a trap in the lifted C, or a crash)"; return 1; }
   verdict "$o/emu.log" "" || rc=1
   # the same forms' lifted C built as PISCO builds an app's (wasi-sdk, wasm32), run in Node from the same inputs
   if [ -x "$w/bin/clang" ] && command -v node > /dev/null; then
     "$w/bin/clang" --target=wasm32-wasip1 -mbulk-memory -msimd128 -mnontrapping-fptoint -msign-ext -O2 -fno-strict-aliasing -ffreestanding -Wno-everything \
       -I "$R/rt" -I "$R/rt/linux-rv64" -I "$H" -DGLUE="\"$o/glue.h\"" -o "$o/wasm.wasm" "$H/wasm.c" || return 1
     "$o/emu" runs "${PROOFS_WASM_VECTORS:-300}" 0 | node --no-warnings "$H/wasm.mjs" "$o/wasm.wasm" > "$o/wasm.bin" || return 1
-    "$o/emu" random "${PROOFS_WASM_VECTORS:-300}" 0 "$o/wasm.bin" > "$o/emu-wasm.log"
+    "$o/emu" random "${PROOFS_WASM_VECTORS:-300}" 0 "$o/wasm.bin" > "$o/emu-wasm.log"; e=$?
+    [ $e -le 1 ] || { echo "rv64: emu (the lifted C as wasm) stopped with status $e before the last form"; return 1; }
     verdict "$o/emu-wasm.log" wasm || rc=1
     rm -f "$o/wasm.bin"
   else

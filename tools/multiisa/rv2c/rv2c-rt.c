@@ -42,7 +42,22 @@ void CSR_W(int csr, u64 v) {
 	}
 }
 static char *cstr(u64 a) { return (char *)G + (u32)a; }
-static i64 err(void) { return -(i64)errno; }
+// wasi-libc's errno values are WASI's, not Linux's: the guest's libc wants Linux numbers (as a2c-rt.c)
+static i64 lx(int e) {
+	switch (e) {
+	case EPERM: return 1; case ENOENT: return 2; case ESRCH: return 3; case EINTR: return 4; case EIO: return 5;
+	case ENXIO: return 6; case E2BIG: return 7; case ENOEXEC: return 8; case EBADF: return 9; case ECHILD: return 10;
+	case EAGAIN: return 11; case ENOMEM: return 12; case EACCES: return 13; case EFAULT: return 14; case EBUSY: return 16;
+	case EEXIST: return 17; case EXDEV: return 18; case ENODEV: return 19; case ENOTDIR: return 20; case EISDIR: return 21;
+	case EINVAL: return 22; case ENFILE: return 23; case EMFILE: return 24; case ENOTTY: return 25; case ETXTBSY: return 26;
+	case EFBIG: return 27; case ENOSPC: return 28; case ESPIPE: return 29; case EROFS: return 30; case EMLINK: return 31;
+	case EPIPE: return 32; case EDOM: return 33; case ERANGE: return 34; case EDEADLK: return 35; case ENAMETOOLONG: return 36;
+	case ENOLCK: return 37; case ENOSYS: return 38; case ENOTEMPTY: return 39; case ELOOP: return 40; case EOVERFLOW: return 75;
+	case ENOTSOCK: return 88; case ENOTSUP: return 95; case ECONNREFUSED: return 111;
+	default: return 5;
+	}
+}
+static i64 err(void) { return -lx(errno); }
 static void put_stat(u64 a, struct stat *s) {
 	u8 *p = G + (u32)a; memset(p, 0, 128);
 	*(u64 *)(p + 0) = s->st_dev; *(u64 *)(p + 8) = s->st_ino; *(u32 *)(p + 16) = s->st_mode; *(u32 *)(p + 20) = s->st_nlink;
@@ -85,11 +100,11 @@ u64 SYS(u64 n, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5) {
 	case 80: { struct stat s; if (fstat((int)a0, &s) < 0) return err(); put_stat(a1, &s); return 0; }
 	case 79: { struct stat s; int r = (a3 & 0x1000) && !*cstr(a1) ? fstat((int)a0, &s) : stat(cstr(a1), &s); if (r < 0) return err(); put_stat(a2, &s); return 0; }
 	case 48: return access(cstr(a1), (int)a2) < 0 ? err() : 0;
-	case 78: return -ENOENT; // readlinkat
-	case 17: { if (a1 < 2) return -ERANGE; strcpy(cstr(a0), "/"); return a0; }
+	case 78: return -lx(ENOENT); // readlinkat
+	case 17: { if (a1 < 2) return -lx(ERANGE); strcpy(cstr(a0), "/"); return a0; }
 	case 29: // ioctl: TIOCGWINSZ on a terminal
 		if (a1 == 0x5413 && isatty((int)a0)) { memset(G + (u32)a2, 0, 8); LD(u16, a2) = 24; LD(u16, a2 + 2) = 80; return 0; }
-		return -ENOTTY;
+		return -lx(ENOTTY);
 	case 25: return 0; // fcntl
 	case 93: case 94: exiting = 1; return a0 & 0xff;
 	case 96: return 1; case 99: return 0; case 124: return 0;
@@ -111,22 +126,23 @@ u64 SYS(u64 n, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5) {
 		return brk_cur;
 	case 222: { // mmap
 		u64 len = (a1 + 4095) & ~4095ull, a;
-		if (a3 & 0x10) a = a0; else if (!(a = mmap_alloc(len))) return -ENOMEM;
+		if (a3 & 0x10) a = a0; else if (!(a = mmap_alloc(len))) return -lx(ENOMEM);
 		memset(G + (u32)a, 0, len);
 		if (!(a3 & 0x20) && (int)a4 >= 0) { if (pread((int)a4, G + (u32)a, a1, a5) < 0) return err(); }
 		return a;
 	}
 	case 215: case 226: case 233: return 0; // munmap, mprotect, madvise
-	case 216: return -ENOMEM; // mremap: musl copies instead
-	case 261: return -ENOSYS;
+	case 216: return -lx(ENOMEM); // mremap: musl copies instead
+	case 261: return -lx(ENOSYS);
 	case 278: { for (u64 i = 0; i < a1; i++) G[(u32)(a0 + i)] = (u8)rand(); return a1; }
-	case 291: return -ENOSYS; // statx: musl falls back to fstatat
+	case 291: return -lx(ENOSYS); // statx: musl falls back to fstatat
 	case 34: return mkdir(cstr(a1), (int)a2) < 0 ? err() : 0;
 	case 35: return ((a2 & 0x200) ? rmdir(cstr(a1)) : unlink(cstr(a1))) < 0 ? err() : 0;
 	case 38: return rename(cstr(a1), cstr(a3)) < 0 ? err() : 0; // renameat
+	case 276: if (a4) return -lx(EINVAL); return rename(cstr(a1), cstr(a3)) < 0 ? err() : 0; // renameat2 (riscv64 has no renameat)
 	}
 	if (getenv("RV2C_TRACE")) fprintf(stderr, "rv2c: syscall %llu not handled\n", (unsigned long long)n);
-	return -ENOSYS;
+	return -lx(ENOSYS);
 }
 
 int main(int argc, char **argv) {

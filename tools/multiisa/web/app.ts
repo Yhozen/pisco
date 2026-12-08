@@ -408,7 +408,9 @@ async function fork(n = 2) {
 	timings["fork: snapshot of the running machine (ms)"] = b - a;
 	const box = document.getElementById("clones")!;
 	box.hidden = false;
-	for (let i = 0; i < n; i++) {
+	// (a second fork adds copies after the first's: numbered on from them)
+	const first = clones.length, resumes: number[] = [];
+	for (let i = first; i < first + n; i++) {
 		const c0 = performance.now();
 		// each copy in a worker of its own (the original runs inline, on this thread)
 		const k = await createKernel({ worker: true, kernel: kernelModule, restore: snap, memoryMiB: MEM, vsock: true, display: DISPLAY, jit: JIT,
@@ -421,6 +423,7 @@ async function fork(n = 2) {
 			.then((r) => console.log(`[clone ${i + 1}] aot again: ${r.exitCode} ${r.stdout}${r.stderr}`))
 			.catch((e) => console.log(`[clone ${i + 1}] aot again: ${e}`));
 		timings[`fork: copy ${i + 1} createKernel (restore) (ms)`] = ms;
+		resumes.push(ms);
 		const div = document.createElement("div");
 		div.className = "clone";
 		div.innerHTML = `<canvas width="${DISPLAY.width}" height="200"></canvas><div class="lab">copy ${i + 1} · snapshot ${(b - a).toFixed(0)} ms + resume ${ms.toFixed(0)} ms <b class="fps"></b></div>`;
@@ -428,7 +431,7 @@ async function fork(n = 2) {
 		clones.push({ k, i: i + 1, ctx: div.querySelector("canvas")!.getContext("2d")!, fps: div.querySelector(".fps")!, last: SLOTS.map(() => 0), lastT: 0 });
 		if (clones.length === 1) requestAnimationFrame(paintClones);
 	}
-	term.write(`\r\x1b[2K\x1b[1;35m▸ ${n} copies running: snapshot ${(b - a).toFixed(0)} ms, resume ${clones.map((_, i) => (timings[`fork: copy ${i + 1} createKernel (restore) (ms)`] as number).toFixed(0)).join(" / ")} ms\x1b[0m`);
+	term.write(`\r\x1b[2K\x1b[1;35m▸ ${n} copies running: snapshot ${(b - a).toFixed(0)} ms, resume ${resumes.map((ms) => ms.toFixed(0)).join(" / ")} ms\x1b[0m`);
 	await type("", true);
 	lock(false);
 }

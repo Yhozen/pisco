@@ -43,12 +43,29 @@ static void put_stat(u64 a, struct stat *s) {
 	*(i64 *)(p + 88) = s->st_mtim.tv_sec; *(i64 *)(p + 96) = s->st_mtim.tv_nsec;
 	*(i64 *)(p + 104) = s->st_ctim.tv_sec; *(i64 *)(p + 112) = s->st_ctim.tv_nsec;
 }
-static int oflags(u64 f) {
+// (O_DIRECTORY is the one flag here whose value differs: 040000 on aarch64, where 0200000 is O_DIRECT; 0200000 on
+// riscv64 and the other generic-table ISAs)
+static int oflags(const struct lg_isa *isa, u64 f) {
 	int o = (f & 3) == 0 ? O_RDONLY : (f & 3) == 1 ? O_WRONLY : O_RDWR;
 	if (f & 0100) o |= O_CREAT; if (f & 01000) o |= O_TRUNC; if (f & 02000) o |= O_APPEND; if (f & 0200) o |= O_EXCL;
-	if (f & 0200000) o |= O_DIRECTORY;
+	if (f & (strcmp(isa->machine, "aarch64") ? 0200000 : 040000)) o |= O_DIRECTORY;
 	return o;
 }
+// pread without WASI's fd_pread (pisco's hosts have none): the offset moved and put back
+static ssize_t pread_(int fd, void *b, size_t n, off_t at) {
+	off_t was = lseek(fd, 0, SEEK_CUR);
+	if (was < 0 || lseek(fd, at, SEEK_SET) < 0) return -1;
+	ssize_t r = read(fd, b, n); int e = errno;
+	lseek(fd, was, SEEK_SET); errno = e;
+	return r;
+}
+// a clock id (linux/time.h) as one WASI has: 1 the realtime ones, 0 the others (monotonic); -1 an id Linux has not
+static int clock_of(u64 id) {
+	if ((i32)id < 0) return 0;   // a process's or a thread's CPU clock
+	switch (id) { case 0: case 5: case 8: case 11: return 1; case 1: case 2: case 3: case 4: case 6: case 7: case 9: return 0; }
+	return -1;
+}
+#define WCLOCK(k) ((k) ? CLOCK_REALTIME : CLOCK_MONOTONIC)
 static u64 mmap_alloc(u64 len) {
 	len = (len + 4095) & ~4095ull;
 	if (mmap_cur + len > mem_top) return 0;
@@ -70,9 +87,9 @@ static u64 sys1(const struct lg_isa *isa, u64 n, u64 a0, u64 a1, u64 a2, u64 a3,
 		}
 		return t;
 	}
-	case 67: { ssize_t r = pread((int)a0, G + (u32)a1, a2, a3); return r < 0 ? err() : r; }
+	case 67: { ssize_t r = pread_((int)a0, G + (u32)a1, a2, a3); return r < 0 ? err() : r; }
 	case 56: { // openat; a program that closed fd 0-2 expects the next open to take the lowest one
-		int fd = open(cstr(a1), oflags(a2), (int)a3);
+		int fd = open(cstr(a1), oflags(isa, a2), (int)a3);
 		if (fd < 0) return err();
 		for (int k = 0; k < 3; k++)
 			if (std_closed & (1 << k)) { if (__wasi_fd_renumber(fd, k)) break; std_closed &= ~(1 << k); return k; }
@@ -83,29 +100,46 @@ static u64 sys1(const struct lg_isa *isa, u64 n, u64 a0, u64 a1, u64 a2, u64 a3,
 	case 79: { struct stat s; int r = (a3 & 0x1000) && !*cstr(a1) ? fstat((int)a0, &s) : stat(cstr(a1), &s); if (r < 0) return err(); put_stat(a2, &s); return 0; }
 	case 48: return access(cstr(a1), (int)a2) < 0 ? err() : 0;
 	case 78: return -lx(ENOENT); // readlinkat
-	case 17: { if (a1 < 2) return -lx(ERANGE); strcpy(cstr(a0), "/"); return a0; }
+	case 17: { if (a1 < 2) return -lx(ERANGE); strcpy(cstr(a0), "/"); return 2; } // getcwd: the length, with its NUL
 	case 29: // ioctl: TIOCGWINSZ on a terminal
 		if (a1 == 0x5413 && isatty((int)a0)) { memset(G + (u32)a2, 0, 8); LD(u16, a2) = 24; LD(u16, a2 + 2) = 80; return 0; }
 		return -lx(ENOTTY);
-	case 25: return 0; // fcntl
+	case 25: // fcntl: WASI has no dup (F_DUPFD, F_DUPFD_CLOEXEC); the rest are taken and change nothing
+		return a1 == 0 || a1 == 1030 ? -lx(EINVAL) : 0;
 	case 24: { // dup3: WASI has no dup; fd_renumber moves the descriptor (what busybox's xmove_fd wants)
 		if (a0 == a1) return -lx(EINVAL);
 		return __wasi_fd_renumber((int)a0, (int)a1) ? -lx(EBADF) : (i64)a1; }
 	case 93: case 94: *exit_code = (int)(a0 & 0xff); return a0 & 0xff;
 	case 96: return 1; case 99: return 0; case 124: return 0;
 	case 129: case 130: case 131: *exit_code = 128 + 6; return 0; // kill/tkill/tgkill (abort)
-	case 132: case 134: case 135: return 0;
+	case 132: if (a1) { memset(G + (u32)a1, 0, 24); LD(u64, a1 + 8) = 2; } return 0; // sigaltstack: none (SS_DISABLE)
+	// rt_sigaction, rt_sigprocmask: nothing is delivered; the old action (SIG_DFL, with sa_restorer on aarch64) and the
+	// old mask are empty
+	case 134: if (a2) memset(G + (u32)a2, 0, 16 + (strcmp(isa->machine, "aarch64") ? 0 : 8) + (a3 ? a3 : 8)); return 0;
+	case 135: if (a2) memset(G + (u32)a2, 0, a3 ? a3 : 8); return 0;
 	case 172: case 173: case 178: return 1;
 	case 174: case 175: case 176: case 177: return 0;
 	case 160: { char *u = cstr(a0); memset(u, 0, 65 * 6); strcpy(u, "Linux"); strcpy(u + 65, isa->name); strcpy(u + 130, "6.0.0"); strcpy(u + 195, "#1"); strcpy(u + 260, isa->machine); return 0; }
 	case 113: case 114: { // clock_gettime, clock_getres
-		struct timespec t; clock_gettime(a0 == 0 ? CLOCK_REALTIME : CLOCK_MONOTONIC, &t);
+		int k = clock_of(a0); if (k < 0) return -lx(EINVAL);
+		struct timespec t; clock_gettime(WCLOCK(k), &t);
 		if (n == 114) { t.tv_sec = 0; t.tv_nsec = 1; }
 		if (a1) { LD(u64, a1) = t.tv_sec; LD(u64, a1 + 8) = t.tv_nsec; }
 		return 0;
 	}
 	case 169: { struct timespec t; clock_gettime(CLOCK_REALTIME, &t); if (a0) { LD(u64, a0) = t.tv_sec; LD(u64, a0 + 8) = t.tv_nsec / 1000; } return 0; }
-	case 101: case 115: { u64 r = n == 101 ? a0 : a2; struct timespec t = { (time_t)LD(u64, r), (long)LD(u64, r + 8) }; nanosleep(&t, 0); return 0; }
+	case 101: case 115: { // nanosleep, clock_nanosleep (TIMER_ABSTIME: until the clock says that time)
+		u64 r = n == 101 ? a0 : a2; struct timespec t = { (time_t)LD(u64, r), (long)LD(u64, r + 8) };
+		if (n == 115) {
+			int k = clock_of(a0); if (k < 0) return -lx(EINVAL);
+			if (a1 & 1) {
+				struct timespec now; clock_gettime(WCLOCK(k), &now);
+				i64 ns = (i64)(t.tv_sec - now.tv_sec) * 1000000000 + (t.tv_nsec - now.tv_nsec);
+				if (ns <= 0) return 0;
+				t.tv_sec = ns / 1000000000; t.tv_nsec = ns % 1000000000;
+			}
+		}
+		nanosleep(&t, 0); return 0; }
 	case 214: // brk
 		if (a0 >= brk_start && a0 <= brk_max) { if (a0 > brk_cur) memset(G + (u32)brk_cur, 0, a0 - brk_cur); brk_cur = a0; }
 		return brk_cur;
@@ -113,7 +147,7 @@ static u64 sys1(const struct lg_isa *isa, u64 n, u64 a0, u64 a1, u64 a2, u64 a3,
 		u64 len = (a1 + 4095) & ~4095ull, a;
 		if (a3 & 0x10) a = a0; else if (!(a = mmap_alloc(len))) return -lx(ENOMEM);
 		memset(G + (u32)a, 0, len);
-		if (!(a3 & 0x20) && (int)a4 >= 0) { if (pread((int)a4, G + (u32)a, a1, a5) < 0) return err(); }
+		if (!(a3 & 0x20) && (int)a4 >= 0) { if (pread_((int)a4, G + (u32)a, a1, a5) < 0) return err(); }
 		return a;
 	}
 	case 215: case 226: case 233: return 0; // munmap, mprotect, madvise
@@ -123,7 +157,8 @@ static u64 sys1(const struct lg_isa *isa, u64 n, u64 a0, u64 a1, u64 a2, u64 a3,
 	case 291: return -lx(ENOSYS); // statx: musl falls back to fstatat
 	case 34: return mkdir(cstr(a1), (int)a2) < 0 ? err() : 0;
 	case 35: return ((a2 & 0x200) ? rmdir(cstr(a1)) : unlink(cstr(a1))) < 0 ? err() : 0;
-	case 38: return rename(cstr(a1), cstr(a3)) < 0 ? err() : 0; // renameat
+	case 38: return rename(cstr(a1), cstr(a3)) < 0 ? err() : 0; // renameat (aarch64 has it; riscv64 has only renameat2)
+	case 276: if (a4) return -lx(EINVAL); return rename(cstr(a1), cstr(a3)) < 0 ? err() : 0; // renameat2, no flags
 	}
 	if (isa->trace && getenv(isa->trace)) fprintf(stderr, "%s: syscall %llu not handled\n", isa->name, (unsigned long long)n);
 	return -lx(ENOSYS);
