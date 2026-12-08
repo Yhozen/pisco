@@ -16,6 +16,17 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>32-bit and DOS instructions checked on the CPU <span class="d">2026-12-08</span><span class="tag">PR #238</span></h3>
+<p>The single-instruction test of the x86 lifter now covers its 32-bit path
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/formal-verification.md">docs/research/formal-verification.md</a>).
+1,419 forms of 8, 16 and 32 bits are assembled once, lifted as a Windows program (PE32) and as a DOS program (LE),
+and run on this machine's CPU in 32-bit mode against both lifted C files and Intel's manual written as C.</p>
+<ul>
+<li><b><code>tests/run.sh insn32</code></b>, a default step: 2,000 states per form, 30 s. A 64-bit Linux process runs the 32-bit code itself, through the 32-bit code segment Linux gives every process; no emulator.</li>
+<li><b>Covered</b>: <code>rcl</code> and <code>rcr</code> (lifted in 32-bit code only), the divisions that raise #DE, <code>shld</code> and <code>shrd</code> by 0, the stack, <code>pushfd</code> and <code>popfd</code>, <code>loop</code> and <code>jecxz</code>, the sixteen conditions after each flag writer. A DOS program's divide error runs both as a stop and resuming after the instruction.</li>
+<li><b>Found</b>: nothing. The CPU, the manual and both lifted programs agree on every form.</li>
+</ul>
+
 <h3>The x86 instruction tests run as wasm too <span class="d">2026-12-08</span><span class="tag">PR #237</span></h3>
 <p><code>tests/run.sh insn</code> ran the lifted C of 1,506 x86-64 instruction forms built by this machine's clang. Apps run
 wasi-sdk's wasm32 build of that C. The step now builds it that way too and runs it in Node from the same 3,012,000
