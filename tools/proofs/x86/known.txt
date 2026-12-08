@@ -6,4 +6,61 @@
 # its kinds are native.c's: result, stop, nan (only the bits of NaNs differ; `result` allows it too). A form whose
 # wasm build alone differs (native.sh's run as wasm; prove.py ignores the kind) is listed with `wasm` as well.
 
-# (none since 2026-12-08: the 29 forms the research page lists were fixed in rt/cpu.h and crates/lifter)
+# (the integer forms: none since 2026-12-08, the 29 the research page lists were fixed in rt/cpu.h and crates/lifter)
+
+# SSE floating point (x86sse.h; the research page, "SSE and AVX forms"), the CPU test only (prove.py: not proved). Both
+# builds.
+# Two NaN sources: the CPU returns the first's, made quiet. The lifted C is `a + b` on vectors, and clang swaps the
+# operands of a commutative operation (C gives a + b no order for NaNs): the second NaN comes out. A fix costs a test
+# per operation; a program that tells two NaNs apart by their payload is rare.
+addps nan
+addpd nan
+mulps nan
+mulpd nan
+# RCP and RSQRT: the lifted C is 1/x and 1/sqrt(x), within the manual's bound everywhere it is defined, but a
+# denormal source is no zero to it (the CPU: an infinity) and a tiny reciprocal is not flushed to 0. The bits of
+# the CPU's approximation differ between Intel and AMD anyway; a fix would cost two operations per lane.
+rcpps result
+rcpss result
+rsqrtps result
+rsqrtss result
+# MXCSR other than at reset: the lifted C rounds to nearest and keeps denormals whatever RC, FTZ and DAZ say (wasm
+# has no other rounding and no flush; each would be a slow path per operation). Read from MXCSR: the conversions
+# that round (cvtss2si, cvtsd2si, cvtps2dq, cvtpd2dq) and roundps/ss/pd/sd with imm bit 2, which pass.
+addps_rd result
+addps_ru result
+addps_rz result
+mulss_rd result
+mulss_ru result
+mulss_rz result
+divsd_rd result
+divsd_ru result
+divsd_rz result
+sqrtps_rd result
+sqrtps_ru result
+sqrtps_rz result
+cvtsi2ss_r32_rd result
+cvtsi2ss_r32_ru result
+cvtsi2ss_r32_rz result
+cvtsi2sd_r64_rd result
+cvtsi2sd_r64_ru result
+cvtsi2sd_r64_rz result
+cvtsd2ss_rd result
+cvtsd2ss_ru result
+cvtsd2ss_rz result
+cvtdq2ps_rd result
+cvtdq2ps_ru result
+cvtdq2ps_rz result
+addps_ftz result
+mulps_ftz result
+divss_ftz result
+subsd_ftz result
+cvtsd2ss_ftz result
+cvtpd2ps_ftz result
+addps_daz result
+minps_daz result
+maxss_daz result
+ucomiss_daz result
+cmpps_1_daz result
+cvtss2sd_daz result
+sqrtss_daz result

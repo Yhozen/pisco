@@ -697,11 +697,29 @@ static inline V palignr(V dst, V src, u8 n) { u8 t[32]; __builtin_memcpy(t, &src
 static inline V pblendw(V a, V b, u8 m) { V r; for (int i = 0; i < 8; i++) r.w[i] = (m >> i) & 1 ? b.w[i] : a.w[i]; return r; }
 static inline V blendps(V a, V b, u8 m) { V r; for (int i = 0; i < 4; i++) r.d[i] = (m >> i) & 1 ? b.d[i] : a.d[i]; return r; }
 static inline V pblendvb(V a, V b, V m) { return FROMV(wasm_v128_bitselect(TOV(b), TOV(a), wasm_i8x16_shr(TOV(m), 7))); }
-// SSE4.1's rounding (imm bits 1:0: to nearest even, down, up, toward zero; bit 2: MXCSR's mode, taken as nearest)
-static inline double sse_round(double x, u8 m) { switch (m & 4 ? 0 : m & 3) { case 1: return __builtin_floor(x); case 2: return __builtin_ceil(x); case 3: return __builtin_trunc(x); default: return __builtin_rint(x); } }
-static inline float sse_roundf(float x, u8 m) { switch (m & 4 ? 0 : m & 3) { case 1: return __builtin_floorf(x); case 2: return __builtin_ceilf(x); case 3: return __builtin_truncf(x); default: return __builtin_rintf(x); } }
-static inline V roundps(V a, u8 m) { V r; for (int i = 0; i < 4; i++) r.ps[i] = sse_roundf(a.ps[i], m); return r; }
-static inline V roundpd(V a, u8 m) { V r; for (int i = 0; i < 2; i++) r.pd[i] = sse_round(a.pd[i], m); return r; }
+// Rounding as MXCSR.RC says (CVTSS2SI, CVTPS2DQ and the other conversions that round; ROUNDPS with imm bit 2): to
+// nearest unless the app changed RC. The other modes are out of line, so that the common case costs a test of MXCSR
+// and stays as small as rint alone
+#define RC_OF(mxcsr) (((mxcsr) >> 13) & 3)
+__attribute__((noinline)) static double sse_rint_rc(double x, u32 mxcsr) { switch (RC_OF(mxcsr)) { case 1: return __builtin_floor(x); case 2: return __builtin_ceil(x); case 3: return __builtin_trunc(x); default: return __builtin_rint(x); } }
+__attribute__((noinline)) static float sse_rintf_rc(float x, u32 mxcsr) { switch (RC_OF(mxcsr)) { case 1: return __builtin_floorf(x); case 2: return __builtin_ceilf(x); case 3: return __builtin_truncf(x); default: return __builtin_rintf(x); } }
+static inline double sse_rint(double x, u32 mxcsr) { return __builtin_expect(RC_OF(mxcsr) != 0, 0) ? sse_rint_rc(x, mxcsr) : __builtin_rint(x); }
+static inline float sse_rintf(float x, u32 mxcsr) { return __builtin_expect(RC_OF(mxcsr) != 0, 0) ? sse_rintf_rc(x, mxcsr) : __builtin_rintf(x); }
+// SSE4.1's rounding: imm bits 1:0 to nearest even, down, up, toward zero; bit 2 as MXCSR says (the lifter passes a
+// constant imm: MXCSR is read only for bit 2)
+static inline double sse_round(double x, u8 m, u32 mxcsr) { if (m & 4) return sse_rint(x, mxcsr); switch (m & 3) { case 1: return __builtin_floor(x); case 2: return __builtin_ceil(x); case 3: return __builtin_trunc(x); default: return __builtin_rint(x); } }
+static inline float sse_roundf(float x, u8 m, u32 mxcsr) { if (m & 4) return sse_rintf(x, mxcsr); switch (m & 3) { case 1: return __builtin_floorf(x); case 2: return __builtin_ceilf(x); case 3: return __builtin_truncf(x); default: return __builtin_rintf(x); } }
+// the packed forms test MXCSR once, and their loop of rint is the one clang makes wasm SIMD of
+// (on plain vector types, which wasm passes in a register: a union V goes through the stack)
+typedef float sse_f4 __attribute__((vector_size(16))); typedef double sse_d2 __attribute__((vector_size(16)));
+__attribute__((noinline)) static sse_f4 roundps_rc(sse_f4 a, u32 mxcsr) { for (int i = 0; i < 4; i++) a[i] = sse_rintf_rc(a[i], mxcsr); return a; }
+__attribute__((noinline)) static sse_d2 roundpd_rc(sse_d2 a, u32 mxcsr) { for (int i = 0; i < 2; i++) a[i] = sse_rint_rc(a[i], mxcsr); return a; }
+static inline V roundps(V a, u8 m, u32 mxcsr) {
+  if (m & 4 && __builtin_expect(RC_OF(mxcsr) != 0, 0)) a.ps = roundps_rc(a.ps, mxcsr);
+  V r; for (int i = 0; i < 4; i++) r.ps[i] = sse_roundf(a.ps[i], m & 3, 0); return r; }
+static inline V roundpd(V a, u8 m, u32 mxcsr) {
+  if (m & 4 && __builtin_expect(RC_OF(mxcsr) != 0, 0)) a.pd = roundpd_rc(a.pd, mxcsr);
+  V r; for (int i = 0; i < 2; i++) r.pd[i] = sse_round(a.pd[i], m & 3, 0); return r; }
 static inline V blendpd(V a, V b, u8 m) { V r; for (int i = 0; i < 2; i++) r.q[i] = (m >> i) & 1 ? b.q[i] : a.q[i]; return r; }
 static inline V blendvps(V a, V b, V m) { V r; for (int i = 0; i < 4; i++) r.d[i] = m.d[i] >> 31 ? b.d[i] : a.d[i]; return r; }
 static inline V blendvpd(V a, V b, V m) { V r; for (int i = 0; i < 2; i++) r.q[i] = m.q[i] >> 63 ? b.q[i] : a.q[i]; return r; }
@@ -801,4 +819,11 @@ static inline V pcmpstrm(u32 r, u8 imm) {
 FI void ptest(Flags *f, V a, V b) { f->zf = ((a.q[0] & b.q[0]) | (a.q[1] & b.q[1])) == 0; f->cf = ((~a.q[0] & b.q[0]) | (~a.q[1] & b.q[1])) == 0; f->of = f->sf = f->af = f->pf = 0; }
 static inline s32 cvt_f2i32(double v) { return (v >= -2147483648.0 && v < 2147483648.0) ? (s32)v : (s32)0x80000000; }
 static inline s64 cvt_f2i64(double v) { return (v >= -9223372036854775808.0 && v < 9223372036854775808.0) ? (s64)v : (s64)0x8000000000000000ull; }
+// CVTPS2DQ, CVTPD2DQ: rounded as MXCSR says, tested once (the loop of rint and the range check are wasm SIMD)
+static inline V cvtps2dq(V s, u32 mxcsr) {
+  V r; if (__builtin_expect(RC_OF(mxcsr) != 0, 0)) s.ps = roundps_rc(s.ps, mxcsr);
+  for (int k = 0; k < 4; k++) r.sd[k] = cvt_f2i32(__builtin_rintf(s.ps[k])); return r; }
+static inline V cvtpd2dq(V s, u32 mxcsr) {
+  V r = vzero(); if (__builtin_expect(RC_OF(mxcsr) != 0, 0)) s.pd = roundpd_rc(s.pd, mxcsr);
+  r.sd[0] = cvt_f2i32(__builtin_rint(s.pd[0])); r.sd[1] = cvt_f2i32(__builtin_rint(s.pd[1])); return r; }
 #include "avx.h"

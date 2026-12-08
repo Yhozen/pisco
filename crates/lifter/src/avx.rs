@@ -194,7 +194,7 @@ pub fn avx(i: &Instruction) -> Option<String> {
         }
         M::Vcvtss2sd => format!("{{V a=X[{}];a.pd[0]=(double){};X[{d}]=a;{clear}}}", i.op_register(1).number(), f32src(i, 2)),
         M::Vcvttss2si | M::Vcvtss2si => {
-            let v = if m == M::Vcvtss2si { format!("__builtin_rint((double){})", f32src(i, 1)) } else { format!("(double){}", f32src(i, 1)) };
+            let v = if m == M::Vcvtss2si { format!("sse_rint((double){},c->mxcsr)", f32src(i, 1)) } else { format!("(double){}", f32src(i, 1)) };
             wreg(i.op0_register(), &format!("cvt_f2i{}({v})", i.op0_register().size() * 8))
         }
         M::Vucomiss | M::Vcomiss => format!("fcmp(&f,X[{}].ps[0],{});", i.op_register(0).number(), f32src(i, 1)),
@@ -373,7 +373,7 @@ __builtin_memcpy(r_,rv,sizeof rv);X[{d}]=r_[0];c->yh[{d}]={};X[{k}]=vzero();c->y
         M::Vcvtpd2ps | M::Vcvttpd2dq | M::Vcvtpd2dq => {
             // four doubles (ymm source) or two into the low elements
             let w = i.op_kind(1) == OpKind::Register && i.op_register(1).is_ymm() || i.op_kind(1) == OpKind::Memory && i.memory_size().size() == 32;
-            let cv = match m { M::Vcvtpd2ps => "r.ps[k]=(float)s[k];", M::Vcvttpd2dq => "r.sd[k]=cvt_f2i32(s[k]);", _ => "r.sd[k]=cvt_f2i32(__builtin_rint(s[k]));" };
+            let cv = match m { M::Vcvtpd2ps => "r.ps[k]=(float)s[k];", M::Vcvttpd2dq => "r.sd[k]=cvt_f2i32(s[k]);", _ => "r.sd[k]=cvt_f2i32(sse_rint(s[k],c->mxcsr));" };
             format!("{{V a0={},a1={};double s[4]={{a0.pd[0],a0.pd[1],a1.pd[0],a1.pd[1]}};V r=vzero();for(int k=0;k<{};k++){cv}X[{d}]=r;{clear}}}", lo(i, 1), if w { hi(i, 1) } else { "vzero()".into() }, if w { 4 } else { 2 })
         }
         M::Vcvtdq2pd => {
@@ -417,7 +417,7 @@ __builtin_memcpy(r_,rv,sizeof rv);X[{d}]=r_[0];c->yh[{d}]={};X[{k}]=vzero();c->y
         }
         M::Vcvttsd2si | M::Vcvtsd2si => {
             let x = if i.op_kind(1) == OpKind::Memory { format!("MF64({})", ea(i)) } else { format!("X[{}].pd[0]", i.op_register(1).number()) };
-            let v = if m == M::Vcvtsd2si { format!("__builtin_rint({x})") } else { x };
+            let v = if m == M::Vcvtsd2si { format!("sse_rint({x},c->mxcsr)") } else { x };
             wreg(i.op0_register(), &format!("cvt_f2i{}({v})", i.op0_register().size() * 8))
         }
         M::Vucomisd | M::Vcomisd => {

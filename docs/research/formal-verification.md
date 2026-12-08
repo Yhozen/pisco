@@ -657,12 +657,44 @@ Measured 2026-12-08 (Intel Xeon @ 2.90 GHz):
 
 | Group | Forms | Found |
 |---|---|---|
-| moves (`movaps` ... `movdqu`, `movd` and `movq` both ways, `movss`, `movsd`, `movhlps`, `movlhps`) | 18 | nothing |
+| moves (`movaps` ... `movdqu`, `movd` and `movq` both ways, `movss`, `movsd`, `movhlps`, `movlhps`) | 16 | nothing |
 | bitwise (`pand`, `pandn`, `por`, `pxor` and the `ps`, `pd` forms; `pxor xmm1, xmm1`) | 14 | nothing |
+| arithmetic: `add`, `sub`, `mul`, `div`, `min`, `max`, `sqrt` of `ps`, `pd`, `ss`, `sd`; `addps xmm1, xmm1` | 30 | 1: two NaNs (listed) |
+| comparisons: `cmpps` ... `cmpsd` with the 8 predicates, `ucomiss`, `comiss`, `ucomisd`, `comisd` | 36 | nothing |
+| conversions: `cvtsi2ss` ... `cvttsd2si` at 32 and 64 bits, `cvtss2sd`, `cvtsd2ss`, `cvtps2pd`, `cvtpd2ps`, `cvtdq2ps`, `cvtdq2pd`, `cvt(t)ps2dq`, `cvt(t)pd2dq`; `rcpps`, `rcpss`, `rsqrtps`, `rsqrtss`; `roundps` ... `roundsd` with imm 0-4 and 9 | 50 | 2: RC ignored (fixed); RCP at the edges (listed) |
+| the same with MXCSR rounding down, up or toward zero, or FTZ, or DAZ | 60 | 3: RC, FTZ, DAZ in arithmetic (listed) |
 
-The integer forms are compared on the vector registers too now: none of them touches one. A fault planted in
-`vfrom64` (bit 64 set from bit 63) fails `movq xmm1, rbx` and `movq xmm1, xmm2`; one planted in the specification's
-`movhlps` fails it against the CPU.
+The specification agrees with the CPU in all 206 forms, the approximations within the manual's bound (and RCP's
+flush where the manual says it is sure). The lifted C agrees with the CPU but for these, the same as wasm and built
+for this machine:
+
+1. **Two NaN sources** (`addps`, `addpd`, `mulps`, `mulpd`; kind `nan`). The CPU returns the first source's NaN made
+   quiet; the lifted C, `X[d].ps + s.ps`, returns the second's: clang swaps the operands of a commutative operation,
+   which C allows (`a + b` has no order for NaNs). From XMM1 = 0xffffffff and XMM2 = 0x7f800001 in a lane, the CPU
+   leaves 0xffffffff, the lifted C 0x7fc00001. Not wasm's freedom: V8 runs `f32x4.add` as `addps` in the order it is
+   given. Listed, not fixed: a fix is a test per operation, and a program that tells two NaNs apart by payload is
+   rare. The scalar forms, `min`, `max` (`a < b ? a : b`) and the conversions return the CPU's NaN everywhere.
+2. **The rounding mode in conversions** (`cvtss2si`, `cvtsd2si`, `cvtps2dq`, `cvtpd2dq`, `cvtps2pi`, and `roundps`
+   ... `roundsd` with imm bit 2). The CPU rounds as MXCSR.RC says; the lifted C rounded to nearest (`rint`), though
+   the AVX forms read RC already. With RC = down and 1.5 the CPU gives 1, the lifted C gave 2. *Fixed*: `sse_rint`,
+   `cvtps2dq`, `cvtpd2dq` in `rt/cpu.h` test RC and take an out-of-line path when it is not 0; `sse_round` reads
+   MXCSR only for imm bit 2, known when lifting. Cost, measured as wasm in Node (min of 12 runs of 10^8): a scalar
+   conversion 0.67 to 0.89 ns, `cvtps2dq` 0.65 to 0.77 ns; the fast path is 6 wasm instructions more (a load of
+   MXCSR, a test, a branch) and `cvtps2dq` stays `f32x4.nearest` and `i32x4.trunc_sat_f32x4_s`. A first try that
+   switched on RC per lane made clang scalarise `cvtps2dq` (64 instructions to 238): the test is per instruction.
+3. **RCP and RSQRT at the edges** (`rcpps`, `rcpss`, `rsqrtps`, `rsqrtss`). The lifted C is `1/x` and `1/sqrt(x)`,
+   within the bound everywhere, but a denormal source is no zero to it and a tiny result is not flushed: `rcpss` of
+   0x00400000 gives 0x7f000000 (the CPU: infinity), `rcpps` of 0xff00ff80 gives the denormal 0x803f813d (the CPU:
+   -0), `rsqrtss` of -0x10 (a negative denormal) gives the default NaN (the CPU: -infinity). Listed: a fix is two
+   operations per lane, and the CPU's own bits differ between Intel and AMD.
+4. **MXCSR's other modes in arithmetic** (36 of the 60 forms). The lifted C rounds to nearest and keeps denormals:
+   wasm has no other rounding and no flush, and each would be a slow path per operation. `addps` with FTZ from two
+   denormals 0x42 gives 0x84 (the CPU: 0); `ucomiss` with DAZ of a denormal against 0 says less (the CPU: equal);
+   `cvtsi2ss`, `cvtsd2ss`, `cvtdq2ps` round to nearest whatever RC says. Listed. The truncating conversions and
+   `roundps` with an immediate mode are right under any RC.
+
+A fault planted in `cvt_f2i32` (2^31 taken as in range) fails 21 conversion forms as wasm and none built for this
+machine, where the C conversion of 2^31 happens to give the CPU's indefinite: the run as wasm is the one that counts.
 
 ## What is trusted, and what is not covered
 
@@ -675,6 +707,8 @@ Not covered:
 - Memory operands, `push` and `pop`, string instructions, calls. The forms use registers only.
 - Proofs of 32-bit code and DOS programs: their forms run against the CPU only
   ([above](#32-bit-code-and-dos-programs-insn32)). The 6502.
+- MXCSR's exception flags and unmasked exceptions (every state masks them); RC, FTZ and DAZ in arithmetic (listed
+  above).
 - Proofs of SSE and AVX, and most of their instructions: the [forms above](#sse-and-avx-forms) run against the CPU
   only. Integer SIMD is within a solver's reach; floating point needs CBMC's float support or a real model. x87's
   80-bit arithmetic is its own project.
