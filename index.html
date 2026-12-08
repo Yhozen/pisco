@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>SSE forms checked on the CPU, with the vector registers in the state <span class="d">2026-12-08</span><span class="tag">PR #239</span></h3>
+<p>The single-instruction test of the x86 lifter (<code>tests/run.sh insn</code>) now carries the vector unit: each run starts
+from random YMM0-15 and an MXCSR, runs on the CPU, through Intel's manual written as C (<code>tools/proofs/x86/x86sse.h</code>)
+and through the lifted C as wasm, and compares every vector byte and MXCSR as well as the registers
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/formal-verification.md#sse-and-avx-forms">docs/research/formal-verification.md</a>).</p>
+<ul>
+<li><b>First forms</b>: 30 SSE moves and bitwise instructions (<code>movaps</code>, <code>movd</code>, <code>movq</code>, <code>movss</code>, <code>movhlps</code>, <code>pxor</code>, ...). Nothing found; the 1,506 integer forms leave the vector registers alone.</li>
+<li><b>Floats' values</b>: zeros, infinities, quiet and signalling NaNs with payloads, denormals, integer limits. A difference only in a NaN's bits is reported apart (<code>nan</code>), so wasm's freedom there is not hidden in a plain wrong result.</li>
+</ul>
+
 <h3>32-bit and DOS instructions checked on the CPU <span class="d">2026-12-08</span><span class="tag">PR #238</span></h3>
 <p>The single-instruction test of the x86 lifter now covers its 32-bit path
 (<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/formal-verification.md">docs/research/formal-verification.md</a>).
