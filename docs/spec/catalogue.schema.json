@@ -41,6 +41,7 @@
     "app": {
       "type": "object",
       "required": [
+        "card",
         "name",
         "app",
         "source",
@@ -320,6 +321,56 @@
                   }
                 }
               }
+            }
+          }
+        },
+        "card": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "added: its listing's [card], how the launcher draws its title card: the gradient's two colours (top left to bottom right), the title's ink and face, and a motif of ours (frame: the app's own poster); null when it has none",
+          "required": [
+            "colours",
+            "ink",
+            "motif",
+            "face"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "colours": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              }
+            },
+            "ink": {
+              "type": "string",
+              "pattern": "^#[0-9a-f]{6}$"
+            },
+            "motif": {
+              "enum": [
+                "frame",
+                "portals",
+                "paint",
+                "rocks",
+                "chambers",
+                "moon",
+                "stripes",
+                "maze",
+                "pyramid"
+              ]
+            },
+            "face": {
+              "enum": [
+                "sans",
+                "serif",
+                "mono",
+                "wide"
+              ]
             }
           }
         },
@@ -724,6 +775,7 @@
         "get",
         "build",
         "touch",
+        "card",
         "base",
         "platform",
         "state",
@@ -917,6 +969,56 @@
                   }
                 }
               }
+            }
+          }
+        },
+        "card": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "added: its listing's [card], how the launcher draws its title card: the gradient's two colours (top left to bottom right), the title's ink and face, and a motif of ours (frame: the app's own poster); null when it has none",
+          "required": [
+            "colours",
+            "ink",
+            "motif",
+            "face"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "colours": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              }
+            },
+            "ink": {
+              "type": "string",
+              "pattern": "^#[0-9a-f]{6}$"
+            },
+            "motif": {
+              "enum": [
+                "frame",
+                "portals",
+                "paint",
+                "rocks",
+                "chambers",
+                "moon",
+                "stripes",
+                "maze",
+                "pyramid"
+              ]
+            },
+            "face": {
+              "enum": [
+                "sans",
+                "serif",
+                "mono",
+                "wide"
+              ]
             }
           }
         },

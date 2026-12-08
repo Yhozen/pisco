@@ -19,3 +19,10 @@ devices = ["keyboard", "mouse"]
 [get.folder]
 how = "The game's folder from Steam (app 1812390), free"
 page = "https://store.steampowered.com/app/1812390/"
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#3b1116", "#12060a"]
+ink = "#f1d9a0"
+motif = "moon"
+face = "serif"
