@@ -335,6 +335,8 @@ left as traps). RV64: CoreMark, isa, Doom and busybox (846 / 770 / 1,040 / 1,370
 sign (`fmul.d` of inf × 0 gives the host's default NaN 0xfff8…, RISC-V's canonical one is 0x7ff8…; rv2c.py
 writes the same C); not compared: fflags (not kept) and the upper half of single-precision results (Unicorn
 2.1's core does not NaN-box them; the C does). One operator flipped in the C is caught.
+Since Dec 8 (`tools/proofs/rv64`) a NaN result is RISC-V's canonical NaN, so that sign no longer
+differs.
 
 AArch64 front end in the lifter, Dec 7 13:10–13:35: `a64.rs`'s C is `diff -r`-identical to a2c.py's for the
 guest's CoreMark, isa, Doom (stripped and doom.sym) and Alpine's busybox-static (225,774 instructions, 3,163

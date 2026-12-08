@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The forms whose lifted C differs from the RISC-V manual today, each with its kinds (the CBMC leg's: result, next,
+# memory, stop, ub; check.sh's, all floating point: unboxed, nan, rounding, snan, host-libm). check.sh test fails
+# when the lifted C differs from Unicorn in a form not listed; prove.py when a proved form's kinds change.
+#
+#   unboxed    a single-precision operand whose register is not NaN-boxed is read as its low 32 bits; the manual reads
+#              it as the canonical NaN (FS, UNBOX in rt/linux-rv64/rv64.h)
+#   nan        a NaN result keeps an input's NaN, or the host's; the manual's is the canonical NaN (PS, PD)
+#   rounding   the instruction's rounding mode (rtz, rdn, rup), or frm's, is not used: the arithmetic and the
+#              conversions to floating point round to nearest (a conversion to an integer does use it: CVT_*)
+#   snan       FCLASS says quiet for a signalling NaN (rv64.h's own comment: "signalling ones are not told apart")
+#   host-libm  only when the lifted C is compiled for this machine: x86-64's fmin and fmax return either zero for
+#              -0 and +0; wasi-libc's (an app's) do as the manual says
+
+fadd.s_frm rounding
+fadd.s_rtz rounding
+fsub.s_frm rounding
+fsub.s_rtz rounding
+fmul.s_frm rounding
+fmul.s_rtz rounding
+fdiv.s_frm rounding
+fdiv.s_rtz rounding
+fmadd.s_rdn rounding
+fclass.s snan
+fcvt.s.w_rtz rounding
+fcvt.s.w_rup rounding
+fcvt.s.wu_rtz rounding
+fcvt.s.wu_rup rounding
+fcvt.s.l_rtz rounding
+fcvt.s.l_rup rounding
+fcvt.s.lu_rtz rounding
+fcvt.s.lu_rup rounding
+fadd.d_frm rounding
+fadd.d_rtz rounding
+fsub.d_frm rounding
+fsub.d_rtz rounding
+fmul.d_frm rounding
+fmul.d_rtz rounding
+fdiv.d_frm rounding
+fdiv.d_rtz rounding
+fmadd.d_rdn rounding
+fclass.d snan
+fcvt.d.l_rtz rounding
+fcvt.d.l_rup rounding
+fcvt.d.lu_rtz rounding
+fcvt.d.lu_rup rounding
+fcvt.s.d_frm rounding
+fcvt.s.d_rtz rounding
+fmin.s host-libm
+fmax.s host-libm
+fmin.d host-libm
+fmax.d host-libm

@@ -39,7 +39,7 @@ display = "1024x768"   # Game Data\TAG.ini: full screen (bWindowed = 0) at 1024x
 
 [cpu]
 # As for Narbacular Drop: d3dx9_35.dll has hand-written MMX and 3DNow paths the lifter does not take (7727 of its
-# instructions, docs/tag.md); on a Pentium without MMX it runs its plain x87 code
+# instructions, docs/folded.md#tag-t0-census); on a Pentium without MMX it runs its plain x87 code
 features = ["fpu", "tsc", "cx8"]
 
 [registry]

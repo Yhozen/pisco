@@ -197,7 +197,8 @@ pub(crate) fn split_body(entry: u64, head: &str, body: &str, plain: bool) -> Str
             s.push_str(&head[..head.find(&def).expect("the shared body's definition")]);
             (format!("static void b_{entry:x}(Cpu*__restrict c,u64 at)"), format!("at?at:0x{entry:x}ull"))
         };
-    write!(s, "{sig}{{Flags f={{0}};u64 a={first};do{{").unwrap();
+    let init = if head.contains("Flags f=c->jf;") { "c->jf" } else { "{0}" };   // (flags_in)
+    write!(s, "{sig}{{Flags f={init};u64 a={first};do{{").unwrap();
     for (k, (st, _)) in parts.iter().enumerate() {
         if k + 1 < parts.len() { write!(s, "if(a<0x{:x}ull)a=p_{entry:x}_{k}(c,a,&f);else ", parts[k + 1].0).unwrap(); }
         else { write!(s, "a=p_{entry:x}_{k}(c,a,&f);").unwrap(); }

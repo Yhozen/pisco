@@ -27,6 +27,7 @@ typedef long double fpx;
 typedef double fpx;
 #define FXC(x) x
 #endif
+typedef struct { u8 cf, zf, sf, of, pf, af, df; } Flags; // df: 32-bit code only (64-bit code assumes it clear)
 typedef struct Cpu {
   u64 r[16];
   V x[16];
@@ -41,6 +42,7 @@ typedef struct Cpu {
   u64 resume;     // a Linux app: the return address the function entered next goes on from (0: its entry)
   V yh[16];       // AVX: the high 128 bits of ymm0..15 (rt/avx.h)
   u64 mm[8];      // MMX's registers, apart from the x87 ones (the lifter's mmx())
+  Flags jf;       // the flags a jump into another lifted function passes, when that function reads them first (the lifter's flags_in)
   u64 again, again_n, again_f;   // a loop that enters its function again (AGAIN, below): where, its next count, its flags
 #ifdef GUEST_DOS
   u64 sb[6];      // a DOS app (rt/dos/): the base of each segment register's selector (ES CS SS DS FS GS; 0 for a flat one)
@@ -57,7 +59,6 @@ typedef struct Landing { void *jb; u64 entry_rsp; u64 resume; struct Landing *pr
 // A freestanding lift can run without libc if none of its functions has a landing pad.
 #define LANDING(body) _Static_assert(0, "lifted landing pads require setjmp.h")
 #endif
-typedef struct { u8 cf, zf, sf, of, pf, af, df; } Flags; // df: 32-bit code only (64-bit code assumes it clear)
 // A helper that takes the function's flags is always inlined. Left to the compiler's judgement, a few thousand calls
 // to add64 and sub64 stayed calls in Stockfish (4,540 in one eighth of it), and one such call in a function is enough
 // for its flags to stop being values the compiler follows: they become bytes in memory, written by every instruction
@@ -327,10 +328,10 @@ FI U shr##N(Flags *f, U a, u8 n) { n &= (N == 64 ? 63 : 31); if (!n) return a; \
 FI U sar##N(Flags *f, U a, u8 n) { n &= (N == 64 ? 63 : 31); if (!n) return a; if (n > MSB) n = MSB + 1; \
   U r = n > MSB ? (U)((S)a < 0 ? -1 : 0) : (U)((S)a >> n); f->cf = n > MSB ? (a >> MSB) & 1 : (a >> (n - 1)) & 1; f->of = 0; \
   f->zf = r == 0; f->sf = r >> MSB; f->pf = parity(r); return r; } \
-FI U rol##N(Flags *f, U a, u8 n) { n &= MSB; if (!n) return a; U r = (U)(a << n) | (U)(a >> (MSB + 1 - n)); \
-  f->cf = r & 1; f->of = (r >> MSB) ^ f->cf; return r; } \
-FI U ror##N(Flags *f, U a, u8 n) { n &= MSB; if (!n) return a; U r = (U)(a >> n) | (U)(a << (MSB + 1 - n)); \
-  f->cf = r >> MSB; f->of = ((r >> MSB) ^ (r >> (MSB - 1))) & 1; return r; }
+FI U rol##N(Flags *f, U a, u8 n) { n &= (N == 64 ? 63 : 31); if (!n) return a; u8 m = n & MSB; \
+  U r = m ? (U)((U)(a << m) | (U)(a >> (MSB + 1 - m))) : a; f->cf = r & 1; f->of = (r >> MSB) ^ f->cf; return r; } \
+FI U ror##N(Flags *f, U a, u8 n) { n &= (N == 64 ? 63 : 31); if (!n) return a; u8 m = n & MSB; \
+  U r = m ? (U)((U)(a >> m) | (U)(a << (MSB + 1 - m))) : a; f->cf = r >> MSB; f->of = ((r >> MSB) ^ (r >> (MSB - 1))) & 1; return r; }
 ARITH(8, u8, s8, 7) ARITH(16, u16, s16, 15) ARITH(32, u32, s32, 31) ARITH(64, u64, s64, 63)
 #define SUB_(N, f, a, b, ci) (__builtin_constant_p(ci) && (ci) == 0 ? subz##N(f, a, b) : subc##N(f, a, b, ci))
 #define sub8(f, a, b, ci) SUB_(8, f, a, b, ci)
@@ -357,12 +358,23 @@ static inline u64 mulhs64(u64 a, u64 b) { return mulhu64(a, b) - ((s64)a < 0 ? b
 FI u64 imul64(Flags *f, u64 a, u64 b) { u64 r = a * b; f->cf = f->of = mulhs64(a, b) != (u64)((s64)r >> 63); return r; }
 FI void mul64x(Cpu *c, Flags *f, u64 b) { u64 a = c->r[0]; c->r[0] = a * b; c->r[2] = mulhu64(a, b); f->cf = f->of = c->r[2] != 0; }
 FI void imul64x(Cpu *c, Flags *f, u64 b) { u64 a = c->r[0]; c->r[0] = a * b; c->r[2] = mulhs64(a, b); f->cf = f->of = c->r[2] != (u64)((s64)c->r[0] >> 63); }
-static inline void div64x(Cpu *c, u64 d, u64 ip) { u64 hi = c->r[2], lo = c->r[0]; if (!d || hi >= d) rt_trap(ip);
-  if (!hi) { c->r[0] = lo / d; c->r[2] = lo % d; return; }
+// hi:lo / d, for hi < d (the quotient fits in 64 bits); the remainder in *rem
+static inline u64 divu128(u64 hi, u64 lo, u64 d, u64 *rem) {
+  if (!hi) { *rem = lo % d; return lo / d; }
   u64 q = 0, r = hi; for (int i = 63; i >= 0; i--) { u8 top = r >> 63; r = (r << 1) | ((lo >> i) & 1); if (top || r >= d) { r -= d; q |= 1ull << i; } }
-  c->r[0] = q; c->r[2] = r; }
-static inline void idiv64x(Cpu *c, s64 d, u64 ip) { s64 lo = (s64)c->r[0]; if (!d || c->r[2] != (u64)(lo >> 63) || (d == -1 && lo == (s64)(1ull << 63))) rt_trap(ip);
-  c->r[0] = (u64)(lo / d); c->r[2] = (u64)(lo % d); }
+  *rem = r; return q; }
+static inline void div64x(Cpu *c, u64 d, u64 ip) { u64 hi = c->r[2], lo = c->r[0], r; if (!d || hi >= d) rt_trap(ip);
+  c->r[0] = divu128(hi, lo, d, &r); c->r[2] = r; }
+// RDX:RAX / d. A dividend that fits in 64 bits (RDX is RAX's sign) is one C division; another is divided by its
+// magnitude. #DE (rt_trap) when d is 0 or the quotient does not fit in 64 bits, signed
+static inline void idiv64x(Cpu *c, s64 d, u64 ip) { s64 lo = (s64)c->r[0]; u64 hi = c->r[2];
+  if (__builtin_expect(hi == (u64)(lo >> 63), 1)) { if (!d || (d == -1 && lo == (s64)(1ull << 63))) rt_trap(ip);
+    c->r[0] = (u64)(lo / d); c->r[2] = (u64)(lo % d); return; }
+  u8 neg = hi >> 63, qneg = neg ^ (d < 0); u64 ml = neg ? -(u64)lo : (u64)lo, mh = neg ? ~hi + (ml == 0) : hi, md = d < 0 ? -(u64)d : (u64)d, r;
+  if (mh >= md) rt_trap(ip);   // (d is 0, or the quotient needs more than 64 bits)
+  u64 q = divu128(mh, ml, md, &r);
+  if (q > (1ull << 63) - !qneg) rt_trap(ip);
+  c->r[0] = qneg ? -q : q; c->r[2] = neg ? -r : r; }
 
 // SSE helpers
 static inline V vzero(void) { V v; v.q = (typeof(v.q)){0, 0}; return v; }

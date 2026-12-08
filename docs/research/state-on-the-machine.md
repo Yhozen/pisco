@@ -6,7 +6,7 @@ measured:
   node: v24.22.2
   browser: headless Chrome (the only browser measured), WebGPU on SwiftShader
   agentfs: agentfs-sdk 0.6.4 (npm), AgentFS's command at 0a014eb (v0.6.4); Turso's wasm and sync packages 0.8.4
-status: research (S0 to S6), done. The code is at the tag `research/state-stack` (commit `3fe81caa`); nothing of it is in web/, rt/ or crates/ on main
+status: research (S0 to S6), done. The code is at the tag `research/state-stack` (commit `3fe81caa`); K15 to K17 took S0, S1, S5 (Node), S6 and the runtime side of S3 again from main, and S2, S4 and the rest are not on main
 ---
 
 # The state stack on the machine: what it measured
@@ -14,54 +14,22 @@ status: research (S0 to S6), done. The code is at the tag `research/state-stack`
 This page keeps what `docs/linux.md` said on the stack of pull requests #85 to #90 about the Microvm runtime's
 state: a running Linux snapshotted into one AgentFS file (S0), synced (S2), continued elsewhere (S4), snapshotted
 smaller and in the background (S3), its files shared over virtio-9p (S5), and a slim demo image (S6). The reasoning
-is in [state-as-a-file.md](state-as-a-file.md), [game-state.md](game-state.md) and [state-sync.md](state-sync.md).
+is in state-as-a-file ([folded](../folded.md#state-as-a-file-s0)), [game-state.md](game-state.md) and [state-sync.md](state-sync.md).
+S0, S5, S6 and the clock's fix are back on `main`: their sections here are short and link to the stack's text, folded.
 
-> **Research, not on `main`.** Every file, host function, `SW_*` variable, page parameter and `tests/run.sh` step
-> below was written on the stack and is kept at the tag `research/state-stack` (commit `3fe81caa`). None of it is on
-> `main` yet. The plan is to take it again from `main` in pieces, each with state off unless asked for; this page
-> says what was measured, not what `main` does.
+> **Research, partly on `main` again.** Every file, host function, `SW_*` variable, page parameter and `tests/run.sh`
+> step below was written on the stack and is kept at the tag `research/state-stack` (commit `3fe81caa`). K15, K16 and
+> K17 took S0, S1, S5 (in Node only), S6, the clock's fix and the runtime side of S3 (`ram_dirty`, chunks of 16 KiB,
+> autosaves) again from `main`, state off unless asked for ([linux.md](../linux.md#what-it-took-k15-the-machines-state-in-a-file-node)).
+> The sync (S2), continuing elsewhere (S4: the panel, Teleport, the timeline, `pisco state`), `restoreAt` and
+> `ChunkCache` are not on `main`. This page says what the stack measured, not what `main` does.
 
 ## S0: the machine's state as one file
 
-A running machine is snapshotted into one file, an [AgentFS](https://github.com/tursodatabase/agentfs) database
-(SQLite), and goes on from it in another process: in Node, in the page, or one after the other. Why this design, and
-what unkernel and AgentFS taught: [state-as-a-file.md](state-as-a-file.md).
-
-- **All the machine is in the module's memory**: its RAM, its registers (`Cpu`, `Machine`), the APIC, the 16550, virtio's
-  queues, the disk's bytes, the runtime's own heap. What is not is the host stack of each kernel task (JSPI). A snapshot
-  is taken where those hold nothing the guest's stacks do not (`rt/microvm-x64/snapshot.c`): at a poll at a function's
-  start, or at a halt, once no task waits in a fault's handler (each level says whether a fresh host stack could go
-  back where it returns: `resumable`).
-- **Going on** (`rt_restore`): the memory is put back into a new instance of the same module, its programs' modules
-  loaded first as they were (bash: the same table slots, the same addresses). Every host stack is dropped. The CPU
-  goes on where the snapshot was taken, and every other task starts afresh on a new host stack when it is switched to,
-  as a task never run does, entering the code after `__switch_to_asm`'s stack switch, its registers and return
-  addresses on its kernel stack. The clock goes on from the machine's time.
-- **The lifter** makes the instruction after a `hlt` an entry of lifted code, as it already did for return addresses,
-  the instructions after `syscall`s and loops' heads.
-- **The file** (`web/state.mjs`): `/machine/snapshots/<id>.json` (where the CPU goes on, the memory's size, its 64 KiB
-  chunks by sha256, the console's last screen, the host that took it, its parent), `/machine/chunks/<sha256>` (each
-  chunk gzipped, chunks of zeros left out, one file per chunk however many snapshots hold it), `machine:head` in the
-  key-value store, and a log of every snapshot and restore (`tool_calls`: `agentfs timeline <file>`). It is written
-  through `agentfs-sdk`: Turso's engine in Node, Turso's wasm build in the page, the file in OPFS.
-- **Hosts**: Node with `SW_STATE=<file>` goes on from the file's last snapshot, and Ctrl-] in a terminal takes one and
-  ends the run. The page keeps `pisco-<image>.db` in OPFS, with a panel to take a snapshot, go back to any snapshot,
-  push the file to the server or pull one from it (`tools/serve.mjs --states <dir>`, the folder Node's runs read), and
-  download or open the file. With `SW_STATE_URL` (Node) or `&turso=<url>` (the page) the file is a replica of a
-  database on a Turso sync server: checked against `tursodb --sync-server` on this machine (S2, below), not yet
-  against Turso's cloud.
-
-```sh
-tools/setup-agentfs.sh                                   # out/npm: agentfs-sdk, Turso's engines, the page's bundle
-SW_STATE=out/states/pisco-linux.db SW_CMDLINE="$(cat recipes/linux/cmdline) rdinit=/bin/sh" target/release/pisco run out/images/linux
-                                                         # a shell; Ctrl-] keeps it in the file; the same again goes on from it
-node tools/serve.mjs 8000 web out/images/linux --states out/states   # the page: its panel pushes and pulls that same file
-# http://127.0.0.1:8000/browser/index.html?image=/files/0/&SW_CMDLINE=console%3DttyS0%20rdinit%3D/bin/sh&pull=1
-```
-
-`tests/run.sh snapshot` checks it: the test kernel snapshotted in ring 3 goes on to its end in another process, as an
-unbroken run prints it, and a Linux shell's file in its tmpfs, its variable, its working folder and a counter in the
-background all go on in a second process.
+Back on `main` in Node (K15) and in the page (K16):
+[linux.md](../linux.md#what-it-took-k15-the-machines-state-in-a-file-node). Why this design: state-as-a-file
+([folded](../folded.md#state-as-a-file-s0)). The stack's version, with the panel that pushed and pulled the file:
+[folded](../folded.md#state-machine-s0).
 
 ## S2: sync between devices
 
@@ -154,67 +122,19 @@ What a real deployment would serve is three things, and only the third is new:
 
 ## S6: the demo image, a slim Linux and a garden
 
-`recipes/linux-demo` is the image the demo video shows: the same kernel, a busybox with 49 applets, and sprout
-(`fixtures/linux-sprout`, our own), a garden that grows in the terminal. `/init` (`recipes/linux-demo/init`) starts
-sprout at once; its `s` key drops to a busybox shell (`uptime`, `ps`, `dmesg | head` show the machine's boot), and
-`sprout` there, or `exit`, goes back to the garden as it was (its state is kept in `/tmp/sprout.state`). Without
-`/bin` (`rm -rf /bin`) `/init` waits for a line rather than spin.
+Back on `main` (K17): [linux.md](../linux.md#the-demo-image), sprout in `fixtures/linux-sprout/sprout.c`. To build and
+run it:
 
 ```sh
 tools/build-linux.sh                                       # out/linux: the kernel, and busybox's source
 tools/build-linux-demo.sh                                  # out/linux-demo/root: busybox with few applets, sprout, the initramfs
 target/release/pisco build recipes/linux-demo --out out/images/linux-demo   # 3 minutes when the kernel's lift is cached
 target/release/pisco run out/images/linux-demo             # the garden in this terminal; s: a shell
-node tools/serve.mjs 8000 web out/images/linux-demo --states out/states   # http://127.0.0.1:8000/browser/index.html?image=/files/0/
+node tools/serve.mjs 8000 web out/images/linux-demo        # http://127.0.0.1:8000/browser/index.html?image=/files/0/
 tests/run.sh demo                                          # 12 frames of a fresh garden, as fixtures/linux-sprout/expected.txt
 ```
 
-**sprout.** A gardener (`@`) walks on the ground (left, right) and plants a seed (space); up rains on the plants
-near it. Each plant grows a segment every 5 frames (2 when it rains), branches, puts out leaves and blooms; a seed
-falls by itself twice a day; a sun and a moon cross the sky (a day is 240 frames, a minute); a bee wanders by day and
-a firefly by night. The status line counts the frames, the days and the time since the machine booted
-(`CLOCK_BOOTTIME`), so the frame that goes on after a snapshot is resumed elsewhere is the next one, and the machine's
-age is the first host's. What grows depends on the keys (each plant draws from the garden's random numbers), so two
-machines resumed from one snapshot and given different keys grow apart.
-
-**Its output fits the console.** The 16550 is written a byte at a time by the kernel's 8250 driver, which moves
-130 to 170 KB/s to Node's standard output and 25 to 80 KB/s into the page (`sprout --bench <n>`, timed by the guest on
-the host's clock). sprout draws 4 frames a second and writes only the cells that changed: 70 bytes a frame, 280 bytes
-a second. Every 20 frames it clears the screen and writes every cell that is not blank (about 1 KB), so the last 4 KB
-of the console, which a host shows first when it goes on from a snapshot, always draw the whole screen.
-
-**What the module is made of** (`out/images/linux-demo`; the full image's is 209 MB):
-
-| | |
-|---|---|
-| the kernel's code | 69.7 MB: by its symbols, the network 21 % (14.7 MB), file systems and block devices 22 %, memory management 7 %, zstd, xz and crypto 4 %, perf 3 %, BPF 1 % |
-| busybox | 4.5 MB with 49 applets (18.9 MB with all 401) |
-| sprout, the runtime | 0.35 MB, 0.11 MB |
-| the module | 76.7 MB; 12.7 MB gzipped, 9.5 MB in brotli (quality 9; 11 at a window of 2^24 took 6 minutes for 20 % less) |
-| what a page downloads | the module 9.5 MB, the kernel's file 2.6 MB (13.0 MB raw), the initramfs 0.19 MB, all in brotli |
-
-clang's `-Os` and `-Oz` make the lifted C no smaller (a busybox part: 1.381 MB at `-O2`, 1.375 at `-Os`, 1.432 at
-`-Oz`). What is left to cut is the kernel: a configuration for the demo without the network, BPF, perf and the block
-layer would take a third of it out, at the price of a kernel of its own (a build and a 12-minute lift).
-
-**Memory.** `[run] memory = 48` (MiB; `run.memory` in the recipe, `SW_MEMORY` from the config): the kernel,
-busybox and sprout leave 28 MiB free (32 MiB boots too, with 14 free; 24 does not hold the kernel). In headless
-Chrome the page's renderer holds 303 MB of anonymous memory with sprout running; it held 589 MB at 256 MiB of RAM
-and with the 32 workers the page used to start ahead of time for guest threads, which a machine's app never starts
-(the page starts none for it now: 84 MB).
-
-**Opening the page** (headless Chrome, 4 cores, loopback): the module's fetch and compile take 0.8 to 1.5 s
-(`WebAssembly.compileStreaming` as it arrives; compiling from bytes takes 0.3 to 0.5 s, V8 compiles a function when
-it first runs), its sha256 0.3 s, the kernel's first line comes about 2 s after the page starts and sprout's first
-frame about 3 s after that. The page now fetches the image while the GPU starts (SwiftShader took up to 4.7 s), and
-`tools/serve.mjs` serves blobs as immutable, compressed once. Chrome keeps the compiled code (23 MB in its code cache
-after a run), but a second open in the same profile was no faster: with lazy compilation the code cache saves
-little of the open.
-
-**A snapshot** of the running garden is 297 chunks of 64 KiB (of 1,065 pages of the module's memory), 3.3 MiB
-gzipped: a 4.1 MB file. Node took one at frame 80 (`SW_STATE=<file> SW_SNAPSHOT_ON="frame 0000080"`, a keyframe's
-status line), and the page pulled it (`&pull=1`) and went on from frame 80 with the same plants, the same count of keys and the
-same time since boot.
+What the stack measured of its module, console, memory and opening: [folded](../folded.md#state-machine-s6).
 
 ## S3: snapshots smaller and in the background
 
@@ -316,96 +236,22 @@ and a second process goes on from the last one, its counter still counting.
 
 ## The clock after a snapshot
 
-The machine's clock has two paces (`rt/microvm-x64/apic.c`). Where someone types (`SW_CONSOLE=tty`: a terminal, the
-page) it is the host's, and an idle machine waits for its next timer. Fed from a pipe it is virtual: an idle machine
-jumps to its next timer at once. Both were kept in the snapshot's memory, with the rest of the runtime's state:
-`mc_paced`, set once at the start from the environment, and the console's end of input, set when the pipe that fed it
-ended. A snapshot taken by a run fed from a pipe went on in a terminal or the page with the virtual clock: the guest's
-uptime ran ahead of the host's by whatever the idle machine could jump. With a shell that sleeps a second at a time,
-`/proc/uptime` moved 10159 to 11037 s in 10 s of the host's (three snapshots, one taken in `call_timer_fn`, one at the
-halt in `default_idle`, one in busybox); with a program that draws its screen, less.
-
-- **What the snapshot's place has to do with it**: nothing, but a virtual clock's snapshots are taken in timer code
-  as often as not (of 11 autosaves of an idle shell, 3 in `hrtimer_interrupt`, `call_timer_fn` and
-  `run_timer_softirq`), where a paced machine's are nearly all at the halt (21 of 23 in `default_idle`, 2 in
-  `hrtimer_interrupt`). A paced machine went on at the host's pace from either place: 10 resumes, 1.001 to 1.013.
-- **The pace is the host's** (`rt_restore`): the environment is read again from the host that goes on
-  (`__wasilibc_initialize_environ`), `mc_paced` is decided from it as at the start (`machine_paced`), and the
-  console's input is open until that host says it ended. The clock goes on from the machine's time, as before.
-  Measured after it: five resumes of a virtual clock's autosaves (two in `run_timer_softirq`, one in
-  `hrtimer_interrupt`, one in `default_idle`, one in busybox) ran 1.002 to 1.008 times as fast as the host; two of a
-  paced run whose pipe had ended (10199 times before), 1.006 and 1.008.
-- **Checked** by `tests/run.sh snapshot`: a machine fed from a pipe that ends autosaves every second; the autosave
-  taken in timer code (or the last) goes on with `SW_CONSOLE=tty`, and the guest's uptime over 10 s is within 5 % of
-  the host's.
+Fixed on the stack and again on `main`: [linux.md](../linux.md#the-clock-after-a-snapshot). The stack's measurements:
+[folded](../folded.md#state-machine-clock).
 
 ## S5: the guest's files are AgentFS files
 
-With `SW_9P=<folder>` (and a state file, `SW_STATE`), that folder of the machine's state file is the guest's too: the
-machine has a virtio-9p device tagged `state`, and Linux mounts it with `mount -t 9p -o trans=virtio,version=9p2000.L
-state /mnt`. What the guest writes there is AgentFS's own rows (`fs_inode`, `fs_dentry`, `fs_data` in 4 KiB chunks,
-`fs_symlink`, as its `SPEC.md` and `agentfs-sdk` write them), so the host reads it with AgentFS's tools, and what the
-host writes there the guest reads.
-
-- **The kernel** gains `CONFIG_NET_9P`, `CONFIG_NET_9P_VIRTIO` and `CONFIG_9P_FS`, built in.
-- **The device** (`rt/microvm-x64/p9.c`): one queue, the tag in its configuration. A request's chain is the
-  T-message in the descriptors the device reads and room for the answer in those it writes; Linux's zero-copy reads
-  and writes spread a message over more descriptors, and the device reads it as their concatenation.
-- **The server** (`web/p9.mjs`, 9P2000.L) runs where the database is, on Node's main thread. The machine's worker
-  hands it a whole message (`host_p9`) and waits on a shared word (`Atomics.wait`) until the answer is in memory. A
-  JSPI import would have done too, but the wait is simpler, and a page's worker can wait the same way. Every message
-  that writes is one transaction. A qid's path is the inode's number.
-- **No request is in flight at a snapshot.** The device answers a request inside the guest's write to its notify
-  register: `host_p9` returns with the answer before the instruction that rang the device ends. A snapshot is taken
-  only at a poll or a halt (S0), so it never falls between a request and its answer, and the queue holds only
-  requests already answered.
-- **The fids are in the module's memory**: a table of 8192 (`P9Fid`: flags, uid, inode) that the device allocates and
-  the server reads and writes. A snapshot holds them with the rest of memory. A run that goes on from it tells the
-  host where the table is again (`host_p9_open`, from `rt_restore`), and the guest's open files go on: in
-  `tests/run.sh p9` a descriptor opened before the snapshot reads its next line in the second process.
-- **The files are not in a snapshot, and an older snapshot sees them as they are now.** A snapshot holds the guest's
-  memory, its fids among it, but not the files: they are the user's, and going back to an older memory must not roll
-  them back. A machine that goes on from any snapshot finds the share as the file has it then, as a machine whose
-  share is on a network finds it after a pause. Linux's v9fs with its default `cache=none` keeps no file's data and
-  asks for its attributes each time, so it reads what is there. A fid whose file was removed meanwhile answers
-  `ESTALE`. Unkernel does the opposite for its disks (a restore refuses a disk written since): a disk is a block
-  device the guest caches, a 9P share is not.
+Back on `main` in Node (K15), not in the page: [linux.md](../linux.md#the-9p-share). A run with the share:
 
 ```sh
 tools/setup-agentfs.sh cli                               # out/tools/agentfs: AgentFS's command, built from its source
 SW_STATE=out/states/linux.db SW_9P=/files SW_CMDLINE="$(cat recipes/linux/cmdline) rdinit=/bin/sh" target/release/pisco run out/images/linux
 # / # mount -t devtmpfs dev /dev; mount -t 9p -o trans=virtio,version=9p2000.L state /mnt; echo hi > /mnt/hello
-out/tools/agentfs fs out/states/linux.db ls              # (after the run) files, files/hello
-out/tools/agentfs fs out/states/linux.db cat /files/hello
+out/tools/agentfs fs out/states/linux.db cat /files/hello  # after the run
 ```
 
-Measured in Node on this machine (4 cores, shared): writing 16 MiB of zeros to the share takes 2.3 s (7.1 MB/s;
-into the guest's tmpfs, 0.12 s), reading them back 0.59 s, and 200 small files are made in 0.39 s, about 2 ms each.
-Each 128 KiB write is one message and one transaction of 32 chunk rows. The server was also checked against QEMU's
-Linux (the same kernel, `trans=fd` over a second serial port to a TCP socket on the host): the same files, links,
-renames, appends, truncation and `df`, in 1505 messages, read back by `agentfs fs <file> cat`.
-
-`tests/run.sh p9` checks it: the guest writes a file, a folder, a symbolic link and a file of 588,895 bytes (larger
-than a message), and `agentfs fs <file> cat` reads them out of the state file. A snapshot ends the run while a
-descriptor is open on that file and a loop appends a line at a time to another; the host then writes a file into the
-state file. In a second process the guest reads the host's file, reads the next line through the descriptor it had
-open, and the loop goes on: its file holds 1 to n in order, so no write was lost or made twice across the snapshot.
-
-Not done: the page (its worker answers every 9P message with an error: the server would run on its main thread,
-where `web/browser/state.js` keeps the database), extended attributes (none), locks (always granted), and a file the
-host writes while the machine runs (the CLI and the run would both have the file open; between runs it works).
-Files the guest makes on two replicas of one file that have diverged do not collide: Turso's sync keeps the last
-push of each row, so the server numbers a new file's inode and directory entry as `web/state.mjs` numbers its own
-(S2), by the hash of the file's path (`freeRowId`; the shared folder and its parents too), not one after another as
-AgentFS does. Two devices' new files at different paths are different rows, and both are kept. What is not merged is
-one file changed on both: a file made at one path on both devices is the same rows, the last push's, and a file both
-write is kept chunk by chunk (4 KiB rows), each the last push's, so it can hold some of each device's writes. A file
-renamed on one device and made again at its old path on the other gets the next hash (`<path>#1`) there, and both
-are kept.
-
-## Limits
-
-- In the page only programs lifted before it starts run: those of the build, and those an image carries already
+The stack's measurements, its check against QEMU and its rules for diverged replicas:
+[folded](../folded.md#state-machine-s5).
 
 ## Limits it had
 

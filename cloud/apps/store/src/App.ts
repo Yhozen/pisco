@@ -8,7 +8,9 @@ import { AppPage } from "./pages/AppPage.ts";
 import { AppsPage } from "./pages/Apps.ts";
 import { CheckPage } from "./pages/Check.ts";
 import { GetPage } from "./pages/Get.ts";
+import { BuildPage } from "./pages/Build.ts";
 import { HomePage } from "./pages/Home.ts";
+import { LibraryPage } from "./pages/Library.ts";
 import { NotFound } from "./pages/NotHere.ts";
 import { release } from "./release/current.ts";
 import { StoreRoute } from "./routes.ts";
@@ -23,6 +25,8 @@ const titles: Record<StoreRoute["_tag"], string | null> = {
   App: "Apps",
   Check: "Do you have the file?",
   Get: "Get PISCO",
+  Library: "Your library",
+  Build: "Building",
   NotFound: "Nothing at this address",
 };
 
@@ -33,6 +37,9 @@ const sections: Record<StoreRoute["_tag"], StoreRoute["_tag"]> = {
   App: "Apps",
   Check: "Check",
   Get: "Get",
+  Library: "Library",
+  // A build is followed from the library.
+  Build: "Library",
   NotFound: "NotFound",
 };
 
@@ -63,7 +70,7 @@ export const App = Html.component({
   },
   view: (h, { route }) =>
     h.div(
-      SiteBar(h, sections[route._tag]),
+      SiteBar(h, { key: "bar", props: { current: sections[route._tag] } }),
       h.main.class("page").children(
         StoreRoute.match(route, {
           Home: () => HomePage(h, { key: "home" }),
@@ -72,10 +79,16 @@ export const App = Html.component({
           App: (app) => AppPage(h, { key: StoreRoute.printPath(app), props: { name: app.params.name } }),
           Check: () => CheckPage(h, { key: "check" }),
           Get: ({ search }) => GetPage(h, { key: "get", props: { app: search.app, release } }),
+          Library: () => LibraryPage(h, { key: "library" }),
+          Build: ({ search }) =>
+            BuildPage(h, {
+              key: `build/${search.job ?? ""}`,
+              props: { job: search.job ?? null, app: search.app ?? null },
+            }),
           NotFound: () => NotFound(h),
         }),
       ),
       SiteFoot(h),
-      TabBar(h, sections[route._tag]),
+      TabBar(h, { key: "tabs", props: { current: sections[route._tag] } }),
     ),
 });

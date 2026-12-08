@@ -95,7 +95,7 @@ pub fn hermes(root: &Path) -> R<PathBuf> {
 /// The C library and compiler-rt's builtins for wasm64 (a recipe's [hints.pisco] width = "wasm64", docs/memory.md):
 /// WASM64_SYSROOT; or where tools/setup-toolchain.sh wasm64 builds them from their sources (wasi-sdk ships wasm32's only)
 pub fn wasm64_sysroot() -> R<PathBuf> {
-    let p = std::env::var_os("WASM64_SYSROOT").map(PathBuf::from).unwrap_or(tools_dir().join("wasm64-sysroot-34"));
+    let p = std::env::var_os("WASM64_SYSROOT").map(PathBuf::from).unwrap_or(tools_dir().join("wasm64-sysroot-34.1"));
     if p.join("sysroot/lib/wasm64-wasip1-threads/libc.a").is_file() { return Ok(p); }
     Err(format!("no C library for wasm64 in {}: `tools/setup-toolchain.sh wasm64` builds it (about two minutes), or WASM64_SYSROOT says where it is", p.display()))
 }

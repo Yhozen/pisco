@@ -35,7 +35,7 @@ int rt_file_write(int fd, const void *p, u32 n) { u32 done = 0; while (done < n)
 int rt_file_read(int fd, void *p, u32 n) { ssize_t k = read(fd, p, n); return (int)k; }
 
 // FILE*: a 48-byte guest block whose address maps to one of these
-typedef struct { u64 g; int fd, eof, err, unget; VFile *vf; int append; } Stream;
+typedef struct { u64 g; int fd, eof, err, unget; VFile *vf; int append, binary; } Stream;   // binary: opened with 'b'
 static Stream streams[256];
 static u64 iob;
 #define FILE_BYTES (PTR_SIZE == 4 ? 32ull : 48ull)   // sizeof(FILE): what &_iob[n] steps by
@@ -67,7 +67,7 @@ static u64 stream_open(Cpu *c, const char *name, const char *mode) {
   else if (plus) access |= 0x40000000u;
   u32 e; VFile *f = vfs_open(name, access, disp, &e);
   if (!f || vfs_is_dir(f)) { if (f) vfs_close(f); M32(THREAD(c)->teb + TEB_ERRNO) = e == 2 || e == 3 ? 2 : 13; return 0; }
-  u64 g = stream_new(-1); Stream *s = stream(g); s->vf = f; s->append = mode[0] == 'a';
+  u64 g = stream_new(-1); Stream *s = stream(g); s->vf = f; s->append = mode[0] == 'a'; s->binary = strchr(mode, 'b') != 0;
   return g;
 }
 
@@ -555,12 +555,28 @@ IMP(msvcrt, fread) {
 }
 IMP(msvcrt, fputc) { Stream *s = FILEARG(1); RET(s ? (s64)sputc(s, (int)ARG(0)) : -1); }
 IMP(msvcrt, putc) { Stream *s = FILEARG(1); RET(s ? (s64)sputc(s, (int)ARG(0)) : -1); }
-IMP(msvcrt, putwc) { Stream *s = FILEARG(1); RET(s ? (s64)sputc(s, (int)(u16)ARG(0)) : 0xFFFF); }
+// wide characters: two bytes in a binary stream; one in a text stream, through the "C" locale (a character above
+// 255 is EILSEQ). WEOF is 0xFFFF
+static u32 sputwc(Cpu *c, Stream *s, u16 ch) {
+  if (!s) return 0xFFFF;
+  if (s->binary) { u8 b[2] = {(u8)ch, (u8)(ch >> 8)}; return swrite(s, b, 2) == 2 ? ch : 0xFFFF; }
+  if (ch > 255) { M32(THREAD(c)->teb + TEB_ERRNO) = 42; return 0xFFFF; }
+  return sputc(s, ch) < 0 ? 0xFFFF : ch;
+}
+static u32 sgetwc(Stream *s) {
+  if (!s) return 0xFFFF;
+  int a = sgetc(s); if (a < 0) return 0xFFFF;
+  if (!s->binary) return (u32)a;
+  int b = sgetc(s); return b < 0 ? 0xFFFF : (u32)(a | b << 8);
+}
+IMP(msvcrt, putwc) { RET(sputwc(c, FILEARG(1), (u16)ARG(0))); }
+IMP(msvcrt, fputwc) { RET(sputwc(c, FILEARG(1), (u16)ARG(0))); }
 IMP(msvcrt, fputs) { Stream *s = FILEARG(1); RET(s && swrite(s, GSTR(ARG(0)), (u32)strlen(GSTR(ARG(0)))) >= 0 ? 0 : -1); }
 IMP(msvcrt, puts) { const char *p = GSTR(ARG(0)); rt_file_write(1, p, (u32)strlen(p)); rt_file_write(1, "\n", 1); RET(0); }
 IMP(msvcrt, getc) { Stream *s = FILEARG(0); RET(s ? (s64)sgetc(s) : -1); }
 IMP(msvcrt, fgetc) { Stream *s = FILEARG(0); RET(s ? (s64)sgetc(s) : -1); }
-IMP(msvcrt, getwc) { Stream *s = FILEARG(0); int v = s ? sgetc(s) : -1; RET(v < 0 ? 0xFFFF : (u64)v); }
+IMP(msvcrt, getwc) { RET(sgetwc(FILEARG(0))); }
+IMP(msvcrt, fgetwc) { RET(sgetwc(FILEARG(0))); }
 IMP(msvcrt, ungetc) { Stream *s = FILEARG(1); if (s && (s32)ARG(0) != -1) { s->unget = (u8)ARG(0); s->eof = 0; RET((u8)ARG(0)); } else RET(-1); }
 IMP(msvcrt, ungetwc) { Stream *s = FILEARG(1); if (s && (u16)ARG(0) != 0xFFFF) { s->unget = (u8)ARG(0); RET((u16)ARG(0)); } else RET(0xFFFF); }
 IMP(msvcrt, feof) { Stream *s = FILEARG(0); RET(s && s->eof); }

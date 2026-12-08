@@ -123,6 +123,8 @@ wamrc --enable-multi-thread -o out/bench/exnref.aot out/bench/exnref.wasm  # sam
    - Tauri's calls into Rust are asynchronous, and our app's thread blocks: the Rust side would not answer file
      checks by itself.
    Tauri does fit as the window around option 4: a library, settings, building a title from its installer.
+   (2026-12-08: the launcher, PISCO Play, takes option 2 as its window instead, Electron, because the browser host is
+   the one that runs today; option 4 would plug in under it, per game: [launcher/README.md](../launcher/README.md).)
 4. **A native Rust host: wasmtime + wgpu** — the proposed fix if the browser becomes the limit. A third host,
    inside `pisco run`, next to the browser and Node:
    - direct files, Metal / Vulkan / D3D12 through wgpu, real threads, the module compiled ahead of time at build;
@@ -145,6 +147,9 @@ are still marked unstable.
 When an app needs one of: a WebGPU feature it lacks (bindless, mesh shaders, 64-bit integers), more than wasm32's
 memory, or a speed the browser cannot reach after profiling shows the time is in the browser (the GPU process, the
 upload path), not in our code. Profile first: the Tag case looked like a browser limit and was ours.
+
+A probe ran x86-64 code from a Wasm module through a Wasmtime import backed by KVM, and libkrun was weighed and
+measured on an M1 (pull request #43): [folded](folded.md#hosts-kvm-probe).
 
 ## Sources
 

@@ -13,6 +13,7 @@ import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { startExplicit } from './explicit.js';
 import { isExplicit } from './records.js';
 import { translate, isDxbc } from './dxbc2wgsl.js';
+import { passProbe as makePassProbe } from './probe.js';
 
 const FORMATS = {
   1: 'rgba32float', 2: 'rgba32float', 3: 'rgba32uint', 4: 'rgba32sint', 9: 'rgba16float', 10: 'rgba16float', 11: 'rgba16unorm', 12: 'rgba16uint', 13: 'rgba16snorm', 14: 'rgba16sint',
@@ -35,6 +36,23 @@ const VERTEX_SIZE = { float32x4: 16, uint32x4: 16, sint32x4: 16, float32x3: 12, 
 // an unordered access view have others (Asteroids' r8unorm), which are then only sampled and drawn into
 const STORAGE = new Set(['rgba8unorm', 'rgba8snorm', 'rgba8uint', 'rgba8sint', 'rgba16uint', 'rgba16sint', 'rgba16float',
   'r32uint', 'r32sint', 'r32float', 'rg32uint', 'rg32sint', 'rg32float', 'rgba32uint', 'rgba32sint', 'rgba32float']);
+// more formats a storage texture may have with WebGPU's texture-formats-tier1 (written only), and the ones a shader may
+// read and write with texture-formats-tier2 (without it: r32float, r32uint, r32sint)
+const STORAGE_TIER1 = new Set(['r8unorm', 'r8snorm', 'r8uint', 'r8sint', 'rg8unorm', 'rg8snorm', 'rg8uint', 'rg8sint', 'r16unorm', 'r16snorm', 'r16uint', 'r16sint', 'r16float',
+  'rg16unorm', 'rg16snorm', 'rg16uint', 'rg16sint', 'rg16float', 'rgba16unorm', 'rgba16snorm', 'rgb10a2uint', 'rgb10a2unorm', 'rg11b10ufloat']);
+const STORAGE_RW = new Set(['r32float', 'r32uint', 'r32sint']);
+const STORAGE_RW_TIER2 = new Set(['r8unorm', 'r8uint', 'r8sint', 'rgba8unorm', 'rgba8uint', 'rgba8sint', 'r16uint', 'r16sint', 'r16float', 'rgba16uint', 'rgba16sint', 'rgba16float',
+  'rgba32uint', 'rgba32sint', 'rgba32float']);
+// ranges [a, e) of a buffer's bytes, sorted and apart: with one more, without one, and the parts of one that are in
+// the list (inside) or in none of it
+const rangesWith = (l, a, e) => { const out = []; for (const [x, y] of l) { if (y < a || x > e) out.push([x, y]); else { a = Math.min(a, x); e = Math.max(e, y); } } out.push([a, e]); return out.sort((p, q) => p[0] - q[0]); };
+const rangesWithout = (l, a, e) => { const out = []; for (const [x, y] of l) { if (y <= a || x >= e) out.push([x, y]); else { if (x < a) out.push([x, a]); if (y > e) out.push([e, y]); } } return out; };
+const rangesPart = (l, a, e, inside) => {
+  const out = [];
+  for (const [x, y] of l) { if (y <= a) continue; if (x >= e) break; if (inside) out.push([Math.max(a, x), Math.min(e, y)]); else if (x > a) out.push([a, x]); a = Math.max(a, y); }
+  if (!inside && a < e) out.push([a, e]);
+  return out;
+};
 const SRGB = { rgba8unorm: 'rgba8unorm-srgb', 'rgba8unorm-srgb': 'rgba8unorm', bgra8unorm: 'bgra8unorm-srgb', 'bgra8unorm-srgb': 'bgra8unorm' };
 const BLEND = [null, 'zero', 'one', 'src', 'one-minus-src', 'src-alpha', 'one-minus-src-alpha', 'dst-alpha', 'one-minus-dst-alpha', 'dst', 'one-minus-dst', 'src-alpha-saturated', null, null, 'constant', 'one-minus-constant', 'src1', 'one-minus-src1', 'src1-alpha', 'one-minus-src1-alpha'];
 const BLEND_OP = [null, 'add', 'subtract', 'reverse-subtract', 'min', 'max'];
@@ -101,11 +119,15 @@ export function titleLayout(r) {
   return { subs: out, size: off };
 }
 
-export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch }) {
+export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch, passProbe = null }) {
   const ring = new Ring(memory, ringAddr, wide), g = ring.g;
   const res = new Map(), rootsigs = new Map(), psos = new Map(), shaders = new Map(), queryHeaps = new Map();
+  // the formats this device can have a storage texture of, and of those the ones a shader may read and write
+  const storable = (f) => STORAGE.has(f) || (f === 'bgra8unorm' && device.features.has('bgra8unorm-storage')) || (STORAGE_TIER1.has(f) && device.features.has('texture-formats-tier1'));
+  const readWritable = (f) => STORAGE_RW.has(f) || (STORAGE_RW_TIER2.has(f) && device.features.has('texture-formats-tier2'));
   const vas = []; // buffers by address: [va, end, r]
   const errors = { count: 0 };
+  const probe = passProbe ? makePassProbe(passProbe, { device, log }) : null, viewOf = new WeakMap(); // (?passprobe: probe.js)
   // (the first 20, then each other first line once: a later kind of error is not hidden behind an early one's repeats)
   const errorKinds = new Set();
   device.onuncapturederror = (e) => {
@@ -126,6 +148,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const layouts = new WeakMap(), ids = new WeakMap(); let nextId = 1;
   const idOf = (o) => { let i = ids.get(o); if (!i) ids.set(o, i = nextId++); return i; };
   const skip = (why) => { stats.skipped[why] = (stats.skipped[why] || 0) + 1; };
+  const warned = {};   // what is said once a run
 
   const findVA = (va) => {
     let lo = 0, hi = vas.length;
@@ -163,7 +186,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       let usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC;
       // render targets, multisampled textures, and unordered access views (cleared in a render pass, GPU_L_CLEAR_UAV)
       if ((flags & 3) || samples > 1 || ((flags & 4) && renderable(f))) usage |= GPUTextureUsage.RENDER_ATTACHMENT;
-      if ((flags & 4) && samples <= 1 && (STORAGE.has(f) || (f === 'bgra8unorm' && device.features.has('bgra8unorm-storage')))) usage |= GPUTextureUsage.STORAGE_BINDING;
+      if ((flags & 4) && samples <= 1 && storable(f)) usage |= GPUTextureUsage.STORAGE_BINDING;
       const size = { width: r.width, height: dim === 1 ? 1 : height, depthOrArrayLayers: depth };
       const viewFormats = SRGB[f] ? [SRGB[f]] : [];
       r.gpu = device.createTexture({ size, format: f, usage, mipLevelCount: mips, sampleCount: samples, dimension: dim === 3 ? '3d' : dim === 1 ? '1d' : '2d', viewFormats });
@@ -180,7 +203,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       else if (aspect === 'stencil-only' && format.includes('stencil8')) format = 'stencil8';
       const d = { format, dimension: dim, baseMipLevel: mip, mipLevelCount: mips, baseArrayLayer: slice, arrayLayerCount: dim === '3d' ? 1 : slices, aspect };
       if (dim === 'cube') d.arrayLayerCount = 6;
-      v = r.gpu.createView(d); r.views.set(key, v);
+      v = r.gpu.createView(d); r.views.set(key, v); viewOf.set(v, { r, mip, slice });
     }
     return v;
   };
@@ -303,11 +326,25 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     return c;
   };
   const wroteDepth = (r) => { if (r && isDepth(r.format)) r.depthGen = (r.depthGen ?? 0) + 1; };
-  // a compute pipeline state's WebGPU pipeline, once
-  const computePipeline = async (p) => {
-    const key = `c${p.id}`; let pl = pipelineCache.get(key);
+  // A storage texture is declared in a format the translator took from the shader's type (rgba8unorm for a unorm
+  // one, rgba16float for a float one, r32float for one it reads too); WebGPU wants the format of the view bound. The
+  // shader is made again with the bound views' formats, formats: "0=r8unorm,2=rg16float" (binding=format)
+  const storageAs = (sh, formats) => {
+    const m = (sh.storage ??= new Map()); let v = m.get(formats);
+    if (!v) {
+      const to = new Map(formats.split(',').map((x) => x.split('=')));
+      const code = sh.code.replace(/^(@group\(3\) @binding\((\d+)\) var u\d+: texture_storage_\w+<)\w+(, \w+>;)/gm, (x, a, b, z) => (to.has(b) ? a + to.get(b) + z : x));
+      v = { digest: sh.digest, code, info: sh.info, module: device.createShaderModule({ code }), types: sh.types };
+      m.set(formats, v);
+    }
+    return v;
+  };
+  // a compute pipeline state's WebGPU pipeline, once (and once for each set of storage formats it is bound with)
+  const computePipeline = async (p, formats = '') => {
+    const key = `c${p.id}|${formats}`; let pl = pipelineCache.get(key);
     if (pl !== undefined) return pl;
-    const cs = p.cs ? await p.cs : null; if (!cs) { pipelineCache.set(key, null); return null; }
+    let cs = p.cs ? await p.cs : null; if (!cs) { pipelineCache.set(key, null); return null; }
+    if (formats) cs = storageAs(cs, formats);
     try { pl = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: cs.module, entryPoint: 'main' } }); } catch (e) { log(`gpu: compute pipeline ${p.id}: ${e.message}`); pl = null; }
     pl && (pl.stages = [cs], pl.visibility = [0]);
     pipelineCache.set(key, pl);
@@ -416,10 +453,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const w = words(g, at, n >> 2);
     const st = { pso: null, root: [null, null], args: [[], []], rts: [], dsv: null, vp: null, sc: null, topo: 4, vbs: [], ib: null, blend: [1, 1, 1, 1], stencil: 0, bias: null, active: new Set() };
     const clears = new Map(), clearAt = new Map(); // a clear's values and its view, by the key of its target
-    let groupCache, enc, uniforms, uploads, written, temps, pass, passKey, passSize, passFormats, passDepth, passSamples, qs, qn, drawQueries, resolves;
+    let groupCache, enc, uniforms, uploads, written, holding, temps, pass, passKey, passSize, passFormats, passDepth, passSamples, qs, qn, drawQueries, resolves;
     const begin = () => {
       groupCache = new Map();
-      enc = device.createCommandEncoder(); uniforms = []; uploads = new Map(); written = new Map(); temps = [];
+      enc = device.createCommandEncoder(); uniforms = []; uploads = new Map(); written = new Map(); holding = new Map(); temps = [];
       pass = null; passKey = ''; passSize = null; passFormats = null; passDepth = null; passSamples = 1; qs = null; qn = 0; drawQueries = []; resolves = [];
       st.uniformBuffer = device.createBuffer({ size: 256 * 1024, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     };
@@ -427,15 +464,50 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const endPass = () => { if (pass) { pass.end(); pass = null; passKey = ''; } };
     // what the segment reads of a buffer in guest memory (offset, bytes; undefined: all of it)
     const useBuffer = (r, off = 0, size) => { if (!r || !r.backing || r.dim !== 0) return; const l = uploads.get(r) || []; l.push([off, size ?? r.size - off]); uploads.set(r, l); };
-    const wrote = (r, off = 0, size) => { if (!r || !r.backing || r.dim !== 0) return; const l = written.get(r) || []; l.push([off, size ?? r.size - off]); written.set(r, l); };
+    // A buffer the app cannot read (GPU_RESOURCE_WRITE_ONLY) is not read back: a read back waits for the GPU, and
+    // Testing Chambers binds such buffers for writing in most segments of a frame. What the GPU wrote of it is held
+    // (r.held, ranges): there the GPU's bytes are the truth and the backing's are old, so an upload leaves them out
+    // (Asteroids copies each object's data into such a buffer on the GPU; uploaded over, no ship or rock was drawn),
+    // until the app writes them again (GPU_L_BUFFER_HOME, or a memory operation at their address).
+    const wrote = (r, off = 0, size) => { if (!r || !r.backing || r.dim !== 0) return; const m = r.flags & 0x40000000 ? holding : written, l = m.get(r) || []; l.push([off, size ?? r.size - off]); m.set(r, l); };
+    const word4 = (r, off, n) => [Math.floor(off / 4) * 4, Math.min(Math.ceil(r.size / 4) * 4, Math.ceil((off + n) / 4) * 4)];
+    const upload = (r, a, e) => { for (const [x, y] of r.held?.length ? rangesPart(r.held, a, e, false) : [[a, e]]) writeBuf(r.gpu, x, guestBytes(r.backing + x, y - x)); };
+    // [off, off + n) of a buffer is the backing's again; keep: with what the GPU wrote of it read back first
+    const home = async (r, off, n, keep) => {
+      if (holding.has(r)) await flush();   // (the segment's writes are held, or not, before this)
+      if (!r.held?.length) return;
+      const [a, e] = word4(r, off, n), parts = keep ? rangesPart(r.held, a, e, true) : [];
+      if (parts.length) {
+        await flush();   // the work before has written them
+        const total = parts.reduce((t, [x, y]) => t + y - x, 0), ce = device.createCommandEncoder();
+        const staging = device.createBuffer({ size: total, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        let to = 0; for (const [x, y] of parts) { ce.copyBufferToBuffer(r.gpu, x, staging, to, y - x); to += y - x; }
+        device.queue.submit([ce.finish()]);
+        await staging.mapAsync(GPUMapMode.READ); stats.readbacks++;
+        const src = new Uint8Array(staging.getMappedRange()); g.refresh(); to = 0;
+        for (const [x, y] of parts) { new Uint8Array(g.buf, r.backing + x, y - x).set(src.subarray(to, to + y - x)); to += y - x; }
+        staging.unmap(); staging.destroy();
+      }
+      r.held = rangesWithout(r.held, a, e);
+    };
+    const homeAt = async (va, n) => { const f = findVA(va); if (f && (f.r.held?.length || holding.has(f.r))) await home(f.r, f.offset, n, 0); };
     // bytes of guest memory no resource holds (an index buffer at an app address): a buffer for this segment
     const guestBuffer = (va, size) => {
       const n4 = Math.max(4, Math.ceil(size / 4) * 4), b = device.createBuffer({ size: n4, usage: GPUBufferUsage.INDEX | GPUBufferUsage.VERTEX | GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
       writeBuf(b, 0, guestBytes(va, n4)); temps.push(b); return { r: { gpu: b, size: n4 }, offset: 0 };
     };
+    // an indirect call's arguments: read by the GPU where they are (uploaded from guest memory first, as any buffer a
+    // segment reads; a compute shader's writes before it in the segment land after that upload). A first instance
+    // other than 0 needs the device's indirect-first-instance, else WebGPU skips the draw: said once
+    const argsBuffer = ([r, off], bytes) => {
+      if (!r || r.dim !== 0 || off % 4 || off + bytes > r.size) return false;
+      if (!device.features.has('indirect-first-instance') && !warned.firstInstance) { warned.firstInstance = true; log('gpu: indirect draws on a device without indirect-first-instance: one with a first instance is skipped'); }
+      useBuffer(r, off, bytes); return true;
+    };
     const bufferAt = (va, size) => { const f = findVA(va); if (f) { useBuffer(f.r, f.offset, size); return f; } return isGuest(va) && va ? guestBuffer(va, size) : null; };
     // a target's view: its mip and array slice (a 3D texture's: its depth slice, an attachment's depthSlice)
     const rtView = (d) => {
+      if (!d) return null;   // (an empty slot among the targets: Testing Chambers binds targets 0 and 2)
       const r = res.get(d[1]); if (!r || !r.gpu.createView) return null;
       const f = viewFormat(r, d[2]), is3 = r.dim === 3;
       return { r, key: `${d[1]}/${d[4]}/${d[6]}/${f}`, v: view(r, { format: f, dim: is3 ? '3d' : '2d', mip: d[4], slice: is3 ? 0 : d[6] }), f, mip: d[4], depthSlice: is3 ? d[6] : undefined };
@@ -555,6 +627,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         if (!bg) { try { bg = device.createBindGroup({ layout, entries }); } catch (e) { log(`gpu: bind group ${i}: ${e.message}`); return null; } groupCache.set(key, bg); }
         out.push([i, bg]);
       }
+      out.groups = groups;
       return out;
     };
     // a pixel shader with more sampled textures than the stage may have: the registers bound to the same view as an
@@ -573,8 +646,24 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (tex.length - alias.length > maxTextures && !ps.tooMany) { ps.tooMany = true; log(`gpu: shader ${ps.digest}: ${tex.length - alias.length} different textures bound, more than the stage's ${maxTextures}`); }
       return alias.join(',');
     };
-    const draw = async (indexed, args, ibOverride) => {
+    // a compute shader's storage textures whose bound view has another format than the one declared, as storageAs()
+    // takes them ('' when they all agree, or the device cannot have a storage texture of the view's format)
+    const storageFormats = async (p) => {
+      const cs = p.cs && await p.cs; if (!cs) return '';
+      const out = [];
+      for (const b of cs.info.resources) {
+        if (b.kind !== 'uav' || !b.format) continue;
+        const d = resolve(1, 'uav', b.space, b.register)?.desc; if (!d || d[0] !== GPU.D_UAV) continue;
+        const r = res.get(d[1]); if (!r || r.dim === 0) continue;
+        const f = viewFormat(r, d[2]), rw = (cs.types[`${b.group}/${b.binding}`] || '').includes('read_write');
+        if (f !== b.format && (rw ? readWritable(f) : storable(f))) out.push(`${b.binding}=${f}`);
+      }
+      return out.join(',');
+    };
+    // (indirect: [buffer resource, offset]: the arguments are the GPU's, at that offset; args is then unused)
+    const draw = async (indexed, args, ibOverride, indirect) => {
       const p = psos.get(st.pso); if (!p || p.kind !== 0) return skip('no graphics pipeline state');
+      if (indirect && !argsBuffer(indirect, indexed ? 20 : 16)) return skip('an indirect draw without its buffer');
       if (st.active.size && !qs) { endPass(); qs = device.createQuerySet({ type: 'occlusion', count: 4096 }); temps.push(qs); } // passes need it from their start
       if (!beginPass()) return skip('no render target');
       let ib = null;
@@ -600,19 +689,33 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (q >= 0) { pass.beginOcclusionQuery(q); drawQueries.push([q, [...st.active]]); }
       if (indexed) {
         pass.setIndexBuffer(ib.at.r.gpu, ib.format, ib.at.offset, Math.min(ib.size, ib.at.r.gpu.size - ib.at.offset));
-        pass.drawIndexed(args[0], args[1], args[2], args[3] | 0, args[4]);
-      } else pass.draw(args[0], args[1], args[2], args[3]);
+        if (indirect) pass.drawIndexedIndirect(indirect[0].gpu, indirect[1]); else pass.drawIndexed(args[0], args[1], args[2], args[3] | 0, args[4]);
+      } else if (indirect) pass.drawIndirect(indirect[0].gpu, indirect[1]);
+      else pass.draw(args[0], args[1], args[2], args[3]);
       if (q >= 0) pass.endOcclusionQuery();
+      if (probe?.active(presents) && !passDepth) {
+        // (?passprobe: the draw's targets, the pixel shader's textures and constant buffers, read after it)
+        endPass();
+        const ps = pl.stages[1], targets = st.rts.map(rtView).map((c, k) => c && { name: `rt${k}`, r: c.r, mip: c.mip, slice: c.depthSlice ?? 0 }).filter(Boolean), cbs = [];
+        for (const b of ps?.info.resources || []) {
+          const x = bgs.groups[b.group]?.get(b.binding); if (!x) continue;
+          if (b.kind === 'cbv' && x.buffer) cbs.push({ name: `cb${b.register}`, buffer: x.buffer, offset: x.offset ?? 0, size: x.size });
+          else if (b.kind === 'srv' && viewOf.has(x)) { const i = viewOf.get(x); targets.push({ name: `t${b.register}`, r: i.r, mip: i.mip, slice: i.slice }); }
+        }
+        probe.afterDraw(enc, ps?.digest.slice(0, 8), targets, cbs);
+      }
     };
     // a dispatch: its own compute pass, bound through the compute root signature (bind point 1)
-    const dispatch = async (a) => {
+    const dispatch = async (a, indirect) => {
       const p = psos.get(st.pso); if (!p || p.kind !== 1) return skip('no compute pipeline state');
-      const pl = await computePipeline(p); if (!pl) return skip('no compute pipeline');
+      if (indirect && !argsBuffer(indirect, 12)) return skip('an indirect dispatch without its buffer');
+      const pl = await computePipeline(p, await storageFormats(p)); if (!pl) return skip('no compute pipeline');
       endPass(); flushClears();
       const bgs = bindGroups(pl, 1); if (!bgs) return skip('a binding is missing');
       const cp = enc.beginComputePass(); cp.setPipeline(pl);
       for (const [i, bg] of bgs) cp.setBindGroup(i, bg);
-      cp.dispatchWorkgroups(a[0], a[1], a[2]); cp.end(); stats.dispatches = (stats.dispatches || 0) + 1;
+      if (indirect) cp.dispatchWorkgroupsIndirect(indirect[0].gpu, indirect[1]); else cp.dispatchWorkgroups(a[0], a[1], a[2]);
+      cp.end(); stats.dispatches = (stats.dispatches || 0) + 1;
     };
     const subOf = (r, x) => ({ mip: x % r.mips, layer: Math.floor(x / r.mips) });
     // ResolveSubresource: a render pass with the multisampled texture as its attachment and the destination as its
@@ -667,18 +770,32 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         for (const [o, s] of list) { const a = Math.floor(o / 4) * 4, e = Math.min(end, Math.ceil((o + s) / 4) * 4); if (e > a) spans.push([a, e]); }
         spans.sort((x, y) => x[0] - y[0]);
         let cur = null;
-        for (const sp of spans) { if (cur && sp[0] <= cur[1]) cur[1] = Math.max(cur[1], sp[1]); else { if (cur) writeBuf(r.gpu, cur[0], guestBytes(r.backing + cur[0], cur[1] - cur[0])); cur = sp; } }
-        if (cur) writeBuf(r.gpu, cur[0], guestBytes(r.backing + cur[0], cur[1] - cur[0]));
+        for (const sp of spans) { if (cur && sp[0] <= cur[1]) cur[1] = Math.max(cur[1], sp[1]); else { if (cur) upload(r, cur[0], cur[1]); cur = sp; } }
+        if (cur) upload(r, cur[0], cur[1]);
       }
+      // (what this segment writes of a buffer that is not read back is held from here on)
+      for (const [r, list] of holding) for (const [o, s] of list) { const [a, e] = word4(r, o, s); if (e > a) r.held = rangesWith(r.held || [], a, e); }
       // read back: ranges of written buffers, then the occlusion results, into one staging buffer
       const back = []; let total = 0;
-      for (const [r, list] of written) for (const [o, s] of list) { const a = Math.floor(o / 4) * 4, e = Math.min(Math.ceil(r.size / 4) * 4, Math.ceil((o + s) / 4) * 4); if (e > a) { back.push([r, a, e - a, total]); total += e - a; } }
+      // (each buffer's ranges merged, as for the uploads: a buffer bound for writing in many draws of a segment was
+      // read back once for each. Testing Chambers' first frame of its scene asked for a staging buffer of 629 MB,
+      // over WebGPU's default limit of 256 MB, and the page stopped)
+      for (const [r, list] of written) {
+        const end = Math.ceil(r.size / 4) * 4, spans = [];
+        for (const [o, s] of list) { const a = Math.floor(o / 4) * 4, e = Math.min(end, Math.ceil((o + s) / 4) * 4); if (e > a) spans.push([a, e]); }
+        spans.sort((x, y) => x[0] - y[0]);
+        let cur = null;
+        const take = () => { back.push([r, cur[0], cur[1] - cur[0], total]); total += cur[1] - cur[0]; };
+        for (const sp of spans) { if (cur && sp[0] <= cur[1]) cur[1] = Math.max(cur[1], sp[1]); else { if (cur) take(); cur = sp; } }
+        if (cur) take();
+      }
       let qAt = -1;
       if (qn) { const qb = device.createBuffer({ size: 8 * qn, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }); enc.resolveQuerySet(qs, 0, qn, qb, 0); temps.push(qb); qAt = total; total += 8 * qn; back.push([{ gpu: qb }, 0, 8 * qn, qAt]); }
       let staging = null;
       if (total) { staging = device.createBuffer({ size: total, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }); for (const [r, a, s, to] of back) enc.copyBufferToBuffer(r.gpu, a, staging, to, s); }
       device.queue.submit([enc.finish()]);
       stats.segments++;
+      if (probe) await probe.flushed();
       const ub = st.uniformBuffer, tmp = temps; device.queue.onSubmittedWorkDone().then(() => { ub.destroy(); for (const b of tmp) b.destroy(); });
       if (staging) {
         await staging.mapAsync(GPUMapMode.READ); stats.readbacks++;
@@ -733,6 +850,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         case GPU.L_DRAW: await draw(false, a); break;
         case GPU.L_DISPATCH: await dispatch(a); break;
         case GPU.L_DRAW_INDEXED: await draw(true, [a[0], a[1], a[2], a[3] | 0, a[4]]); break;
+        case GPU.L_DRAW_INDIRECT: await draw(false, null, null, [res.get(a[0]), u64(a[1], a[2])]); break;
+        case GPU.L_DRAW_INDEXED_INDIRECT: await draw(true, null, null, [res.get(a[0]), u64(a[1], a[2])]); break;
+        case GPU.L_DISPATCH_INDIRECT: await dispatch(null, [res.get(a[0]), u64(a[1], a[2])]); break;
         case GPU.L_DRAW_INDEXED_X: { const format = a[2] === 57 ? 'uint16' : 'uint32', size = a[3] * (format === 'uint16' ? 2 : 4), va = u64(a[0], a[1]); await draw(true, [a[3], 1, 0, 0, 0], { va, size, format, at: bufferAt(va, size) }); break; }
         case GPU.L_COPY_BUFFER: {
           endPass(); flushClears();
@@ -777,9 +897,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           break;
         }
         case GPU.L_QUERY_RESOLVE: resolves.push({ heap: a[0], type: a[1], first: a[2], count: a[3], dst: a[4], offset: u64(a[5], a[6]) }); break;
-        case GPU.L_MEM_WRITE: await flush(); memWrite(g, a); break;
-        case GPU.L_MEM_FILL: await flush(); memFill(g, a); break;
-        case GPU.L_MEM_COPY: await flush(); memCopy(g, a); break;
+        case GPU.L_MEM_WRITE: await flush(); memWrite(g, a); await homeAt(u64(a[0], a[1]), a[4]); break;
+        case GPU.L_MEM_FILL: await flush(); memFill(g, a); await homeAt(u64(a[0], a[1]), u64(a[2], a[3])); break;
+        case GPU.L_MEM_COPY: await flush(); memCopy(g, a); await homeAt(u64(a[0], a[1]), u64(a[4], a[5])); break;
+        case GPU.L_BUFFER_HOME: { const r = res.get(a[0]); if (r) await home(r, u64(a[1], a[2]), u64(a[3], a[4]), a[5]); break; }
         case GPU.L_MEM_WAIT: await flush(); await memWait(g, a, log); break;
         default: break;
         }
@@ -865,7 +986,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         inflight.add(read);
       }
     }
-    presents++; stats.presents = presents;
+    presents++; stats.presents = presents; probe?.present(presents);
     if (onPresent && r && r.dim !== 0) onPresent({ index: presents - 1, width: r.width, height: r.height });   // (the page's first-frame and size)
     device.queue.onSubmittedWorkDone().then(() => { ring.set(GPU.H_PRESENTS, presents); ring.bump(); });
   }

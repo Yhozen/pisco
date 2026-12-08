@@ -18,6 +18,16 @@ int main(int argc, char **argv) {
   ID3D11VertexShader *vs; ID3D11PixelShader *ps; ID3D11InputLayout *il;
   check(ID3D11Device_CreateVertexShader(dev, triangle_vs, sizeof triangle_vs, 0, &vs), "CreateVertexShader");
   check(ID3D11Device_CreatePixelShader(dev, triangle_ps, sizeof triangle_ps, 0, &ps), "CreatePixelShader");
+  // a geometry shader is made, bound, read back and taken off again (an engine makes them with its other shaders
+  // even when no draw of the frame uses one)
+  ID3D11GeometryShader *gs = 0, *bound = 0;
+  check(ID3D11Device_CreateGeometryShader(dev, triangle_gs, sizeof triangle_gs, 0, &gs), "CreateGeometryShader");
+  ID3D11DeviceContext_GSSetShader(ctx, gs, 0, 0); ID3D11DeviceContext_GSGetShader(ctx, &bound, 0, 0);
+  printf("triangle: geometry shader made, bound and read back: %s\n", gs && bound == gs ? "yes" : "no");
+  if (bound) ID3D11GeometryShader_Release(bound);
+  ID3D11DeviceContext_GSSetShader(ctx, 0, 0, 0); ID3D11DeviceContext_GSGetShader(ctx, &bound, 0, 0);
+  printf("triangle: geometry shader taken off: %s\n", bound ? "no" : "yes");
+  ID3D11GeometryShader_Release(gs);
   const D3D11_INPUT_ELEMENT_DESC el[] = {{"POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
     {"COLOR", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0}};
   check(ID3D11Device_CreateInputLayout(dev, el, 2, triangle_vs, sizeof triangle_vs, &il), "CreateInputLayout");

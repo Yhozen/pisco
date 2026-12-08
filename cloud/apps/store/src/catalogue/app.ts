@@ -20,11 +20,24 @@ export const Input = Schema.Struct({
   how: Schema.Literals(["built", "publisher", "yours"]),
   sha256: Schema.NullOr(Schema.Array(Schema.String)),
   size: Schema.NullOr(Schema.Number),
+  // Where its publisher has it (an input fetched for the person, with their yes).
+  url: Schema.optionalKey(Schema.Array(Schema.String)),
   // The Steam app that ships it (docs/spec/recipe.md#steam): PISCO finds it in the person's Steam libraries.
   steam: Schema.optionalKey(Schema.NullOr(Schema.Struct({ app: Schema.Number, path: Schema.String }))),
 });
 
 export type Input = typeof Input.Type;
+
+// How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient of two colours, the title's ink and
+// face, and a motif of ours; frame is the app's own poster.
+export const Card = Schema.Struct({
+  colours: Schema.Tuple([Schema.String, Schema.String]),
+  ink: Schema.String,
+  motif: Schema.Literals(["frame", "portals", "paint", "rocks", "chambers", "moon", "stripes", "maze", "pyramid"]),
+  face: Schema.Literals(["sans", "serif", "mono", "wide"]),
+});
+
+export type Card = typeof Card.Type;
 
 export const CatalogueApp = Schema.Struct({
   name: Schema.String,
@@ -48,10 +61,14 @@ export const CatalogueApp = Schema.Struct({
   publisher: Text,
   blurb: Schema.String,
   about: Schema.Array(Schema.String),
+  // What it takes from the person: keyboard, mouse, gamepad.
+  devices: Schema.optionalKey(Schema.Array(Schema.String)),
   controls: Schema.Array(Schema.Struct({ keys: Schema.String, does: Schema.String })),
   saves: Text,
   get: Schema.NullOr(Schema.Record(Schema.String, Schema.Struct({ how: Schema.String, page: Text }))),
   build: Schema.NullOr(Schema.Struct({ seconds: Schema.Number, machine: Schema.String, date: Schema.String })),
+  // Optional: a catalogue written before [card] has none.
+  card: Schema.optionalKey(Schema.NullOr(Card)),
   needs_gpu: Schema.Boolean,
   checked: Schema.NullOr(Schema.Struct({ level: Schema.NullOr(Level), note: Text, oracle: Schema.String, date: Text })),
   measured: Schema.NullOr(

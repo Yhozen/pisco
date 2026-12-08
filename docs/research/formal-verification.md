@@ -1,0 +1,598 @@
+---
+date: 2026-12-07
+measured:
+  pisco: branch Yhozen/pisco-formal-verification-triage at f97c12f (main's head), with this page's tools/proofs; crates/lifter and rt/cpu.h unchanged for the findings, then with the six fixed (2026-12-08)
+  host: the 4-vCPU x86-64 VM of the earlier pages (Xeon @ 2.50 GHz, KVM), 8 GB, Amazon Linux 2023, glibc 2.34, Linux 6.18.56
+  cbmc: 6.11.0, the ubuntu-22.04 package unpacked, sha256 de9fa1cc4cf51c493e708a1c7608b192ad4956717b684d9c4501e22fd22d88a0
+  lean: 4.36.0 (elan), no library but its own
+  rocq: 9.3.0 built by opam 2.6.1 on OCaml 4.14.2, with rocq-stdlib 9.2.0
+  tlc: tla2tools.jar v1.7.4 (TLC 2.19), sha256 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88, OpenJDK 27.0.1
+  smt: Z3 5.5.0 (PyPI's wheel), cvc5 1.4.2 (static build)
+  assembler: GNU as and ld 2.41; clang 15.0.7 for the run on the CPU
+sources: the works of others are linked where they are cited, as read on 2026-12-07
+status: research; a proof of concept (tools/proofs). Its findings are fixed, and its test against the CPU is a default step (tests/run.sh insn)
+---
+
+# Formal verification for PISCO: which prover for which part, and a proof of concept
+
+The question: which kind of formal verification fits PISCO, among TLA+, Lean, Rocq and the others. It came with a
+comparison of Rocq and Lean 4 written by a chat assistant ("the pasted comparison" below), which recommends Rocq for
+"Pisco's Wasm backend" because of WasmCert, and Lean 4 for the rest. This page checks that comparison against its
+sources, sorts the provers by what PISCO is, reads the state of the art as of December 2026, and builds a small
+proof in four provers against PISCO's own code (`tools/proofs`). The proofs found places where the lifted code is not
+what the CPU does; they are listed [below](#what-it-found-in-pisco), and fixed in the same pull request.
+
+## Short answer
+
+| Part of PISCO | What can be wrong | The fit | Why | Here |
+|---|---|---|---|---|
+| One instruction's translation: `crates/lifter`, `rt/cpu.h` | a flag or a result in a corner case | **a SAT/SMT solver on the files themselves**, instruction by instruction, from bytes (CBMC today) | automatic; no transcription; a failure is sixteen register values one can run on a CPU | 1,506 forms: 1,472 proved, 29 shown wrong, 5 open; after the fixes 1,494 proved, 0 wrong, 12 open |
+| What a solver does not finish: 64-bit multiply and divide, anything by induction | the same | **Lean 4** | bit vectors are in its core (`bv_decide`), integers too; an x86-64 model exists for it (Sail); agents write it well in 2026 | `mulhu64` proved in 30 lines, checked in 8 s; Z3, cvc5 and `bv_decide` give no answer in 100 s on its 12-bit version |
+| The runtime's protocols on shared memory: the GPU ring, wait lists, a snapshot's cut, fork | a lost wake-up, a record written over, a deadlock | **TLA+, checked by TLC** | made for this; a model is one page; a failure is a trace | the GPU ring: holds without its timeouts; two planted faults found |
+| A whole program's behaviour, x86 to wasm, as one theorem | everything | Rocq has the wasm side (WasmCert, Iris, LPS-style statements), Lean has the x86-64 side | person-years; no one has done it for an x86-to-wasm or x86-to-C translator | not attempted, not recommended now |
+| Control-flow recovery; clang; the wasm engine | a jump table read wrong; a miscompile | none: keep the oracles, strict mode and traps | heuristic or not ours | - |
+
+**The verdict.** No single prover. "Rocq or Lean" is the third question, not the first.
+
+1. First, a solver on the real artifacts, one instruction at a time. No proof is written, and it found the most:
+   1,506 instruction forms, 1,472 proved for every input, 29 shown wrong with a counterexample that the CPU
+   confirms. The plain test against a CPU that such a proof needs anyway flags the same 29 in 4 seconds; PISCO
+   had no such test, and it is the first thing to keep. Both are done: the 29 are fixed, and the test is a default
+   step (`tests/run.sh insn`).
+2. Second, TLA+ for each protocol that threads share. One page of model, checked in a minute.
+3. Third, when an interactive prover is needed, **Lean 4 for PISCO**. What PISCO needs proved is about bit vectors and
+   x86-64. Lean has the automation for the first in its core and a maintained model of the second. Rocq's lead is
+   in verified compilers and WebAssembly's semantics, and PISCO has no wasm backend of its own: clang writes the
+   wasm. Rocq becomes the choice only if the goal is the end-to-end theorem, to reuse WasmCert and statements such as
+   LPS's.
+
+The pasted comparison is right about the provers in general and wrong about PISCO: its Rocq recommendation rests on a
+component PISCO does not have ([checked below](#the-pasted-comparison-checked)).
+
+Anthropic's finding that small proofs are the reusable ones matches what worked here. The unit of the proof of
+concept is one instruction form: 1,506 statements, each proved alone, each usable by any later proof about a
+function or a program ([more](#proofs-written-by-agents)).
+
+## What PISCO is, to a prover
+
+```
+bytes --iced-x86--> instructions --crates/lifter--> C text --clang--> wasm --engine--> behaviour
+                                    (Rust, 6,000 lines)   + rt/cpu.h            + rt/*.c, the hosts (JavaScript, Rust)
+```
+
+- **The lifter prints C.** One C function per guest function; an instruction becomes a call of a helper in `rt/cpu.h`
+  (`add32`, `subz64`, `shl8`, `mulhu64`) or a line the lifter writes itself (8 to 32-bit `mul` and `div`, `shld`,
+  `bt`). A condition after a compare becomes a comparison of saved operands (`Lazy::cond`) and not a read of flags.
+- **PISCO has no wasm backend.** clang (wasi-sdk) compiles the C. A proof about wasm would be about clang's output,
+  and then about V8 or wasmtime. Neither is ours and neither is verified by anyone.
+- **Three different kinds of claim**, and a prover for each:
+  1. *Instruction semantics*: this C leaves the registers and flags the CPU would. Bit vectors of 8 to 128 bits, no
+     loops: what SAT solvers decide.
+  2. *Control-flow recovery*: every byte that runs was lifted, every indirect jump has its target. Heuristics over
+     an undecidable question. PISCO already guards it at run time (`rt_unimpl`, the dispatch's trap, strict mode).
+     The sound version is a research field of its own (below).
+  3. *Protocols between threads*: the GPU ring, `memory.atomic.wait32` and `notify`, the snapshot's cut. Small state
+     machines with interleavings: what model checkers explore.
+
+## The provers, one by one
+
+### A solver on the code itself (CBMC, Kani, Alive2, Crocus)
+
+Bounded model checkers translate C (CBMC) or Rust's MIR (Kani) to a SAT formula and ask for an input that breaks an
+assertion. No proof is written. Loops must be bounded; the lifted C of one instruction has none.
+
+- **State.** CBMC 6.11.0 (2026-08-21); Kani 0.68 pins it. Z3 5.5.0, cvc5 1.4.2 and Bitwuzla 0.11.1 are the SMT
+  solvers; Bitwuzla won the bit-vector divisions of SMT-COMP 2025 and 2026
+  ([results](https://smt-comp.github.io/2026/results/qf_bv-single-query/)).
+- **Who uses the pattern.** Per-instruction translation validation of a binary lifter is Dasgupta et al., PLDI 2020:
+  McSema's x86-64 to LLVM lifting checked against a formal x86-64 semantics, "29 new bugs"
+  ([paper](https://pldi20.sigplan.org/details/pldi-2020-papers/4/Scalable-Validation-of-Binary-Lifters)).
+  [Alive2](https://github.com/AliveToolkit/alive2) does it for LLVM's optimizer; arm-tv lifts LLVM's AArch64 output
+  back and found "45 previously unknown miscompilation bugs"
+  ([paper](https://www2.cs.utah.edu/~regehr/papers/arm-tv.pdf)). Cranelift's instruction-selection rules are checked
+  by SMT in Wasmtime's CI on pull requests that touch them
+  ([veri](https://github.com/bytecodealliance/wasmtime/blob/main/cranelift/isle/veri/README.md)).
+- **Fit: the best one, for claim 1.** It reads `rt/cpu.h` and the lifter's output as they are. Its limit is what SAT
+  cannot finish: wide multiplication and division.
+
+### Lean 4
+
+A proof assistant and a programming language. Lean 4.36.0 (2026-11-16).
+
+- **Bit vectors.** `bv_decide` is in the core since 4.12 (October 2024): it bit-blasts the goal, calls the bundled
+  CaDiCaL, and checks the solver's certificate inside Lean. Fixed widths only. On SMT-COMP 2026's bit-vector
+  benchmarks it solved 2,401 against Bitwuzla's 2,475, at about 8 times the CPU time. `grind` (since 4.22) and
+  `omega` cover equalities, rings and linear integer arithmetic.
+- **x86-64.** [sail-x86](https://github.com/shina-lab/sail-x86) (2026) is a Sail model written from Intel's manual,
+  tested against KVM, that boots Linux; Sail has a Lean backend. SafeJIT used it: the RISC-V and the x86-64 binaries
+  of a JIT engine proved never to crash, in Lean 4 with iris-lean, 485,000 lines of Lean for 6,476 lines of C, 29
+  days, about 182 prompts, with 474 lemmas, one per instruction encoding, that state each instruction's flags as
+  bit-vector operations ([arXiv 2611.28436](https://arxiv.org/abs/2611.28436)).
+  [Kraken](https://github.com/AeneasVerif/kraken) (Lean FRO, Google, INRIA) is a hand-written x64 and AArch64
+  assembly semantics. Zellic verified a static glibc binary of 128,693 instructions against its own x86 model
+  ([post](https://www.zellic.io/blog/x86-formal-verification-intro/)).
+- **Rust.** [Aeneas](https://github.com/AeneasVerif/aeneas) translates safe Rust to Lean (also to F*, Rocq, HOL4). It
+  does not take raw pointers, interior mutability or concurrency ([arXiv 2609.15648](https://arxiv.org/abs/2609.15648)).
+  The lifter's value is the text it prints, so proving its Rust says little about the C; Aeneas is a poor fit there.
+- **Fit: the interactive prover for PISCO.** For claim 1 where the solver stops, and for a later theorem over an
+  authoritative x86-64 model.
+
+### Rocq
+
+The Coq proof assistant, renamed with 9.0 (March 2025); 9.3.0 (2026-09-19).
+
+- **What lives there.** [CompCert](https://compcert.org/) (a verified C compiler; its targets are x86, ARM, AArch64,
+  PowerPC and RISC-V, not wasm); [WasmCert-Rocq](https://github.com/WasmCert/WasmCert-Coq) (WebAssembly 2.0 with
+  subtyping and tail calls; SIMD as opaque opcodes; threads and memory64 not mentioned);
+  [Iris](https://iris-project.org/) (separation logic); the two references below, xv6iris and LPS.
+- **x86-64.** No complete model was found. CompCert's is the subset its compiler emits. ArchSem (POPL 2026) is
+  instantiated for x86 but its coverage is not confirmed
+  ([paper](https://www.cl.cam.ac.uk/~pes20/Stuff/2025-archsem-paper.pdf)).
+- **Bit vectors.** `lia` decides linear integer arithmetic, so a fact about every width at once is natural (below).
+  The distribution has no bit-blasting tactic; stdpp's
+  [`bv_solve`](https://plv.mpi-sws.org/coqdoc/stdpp/stdpp.bitvector.tactics.html) is for arithmetic, not for
+  xor-and-shift formulas at 64 bits (it reduces to integer arithmetic; it is not a bit-blaster).
+- **Fit: for the end-to-end theorem only.** Its strengths are about compilers that are themselves written in Rocq,
+  and about wasm. PISCO's lifter is Rust that prints C for clang.
+
+### TLA+ (and Alloy, P, Quint, FizzBee)
+
+A language for state machines and their properties; TLC checks a finite instance exhaustively.
+
+- **State.** TLA+ tools 1.7.4 are the stable release (2024); 1.8.0 is a rolling pre-release.
+  [Apalache](https://github.com/apalache-mc/apalache) 0.63 (symbolic, SMT) moved to the TLA+ Foundation. TLAPS, the
+  proof system, has only pre-releases. Quint 0.35 is a typed syntax over the same logic. P 3.1 and Alloy 6.2 are the
+  neighbours.
+- **In practice.** The model is not the code, so teams tie the two with traces: CCF checked its implementation's
+  traces against its TLA+ specs and found six bugs ([arXiv 2406.17455](https://arxiv.org/abs/2406.17455)); MongoDB
+  wrote up what worked and what did not
+  ([post](https://mongodb.com/company/blog/engineering/conformance-checking-at-mongodb-testing-our-code-matches-our-tla-specs));
+  Datadog compiles TLA+ specs to runtime monitors
+  ([post](https://www.datadoghq.com/blog/engineering/continuous-formal-spec-validation/)).
+- **Agents.** Models write TLA+ badly without a checker in the loop: in one 2026 benchmark at most 26.6% of
+  generated specs parsed and 8.6% were right ([arXiv 2606.05792](https://arxiv.org/abs/2606.05792)). TLC's errors
+  are precise, so the loop is short; the model below took two rounds.
+- **Fit: claim 3.** It says nothing about instructions.
+
+### Isabelle, ACL2, K, HOL Light
+
+- ACL2's [x86isa](https://github.com/acl2/acl2/tree/master/books/projects/x86isa) is the oldest maintained x86-64
+  model (it boots Linux). K's [x86-64 semantics](https://github.com/kframework/X86-64-semantics) (PLDI 2019, 3,155
+  instruction variants) is what Dasgupta's validation used; it has not moved since 2020.
+- Isabelle has [WasmCert-Isabelle](https://github.com/WasmCert/WasmCert-Isabelle) and Verbeek et al.'s verified
+  lifting: control flow recovered as "Hoare graphs" with indirect branches, 399,771 instructions of Xen and
+  libraries ([PLDI 2022](https://www.ssrg.ece.vt.edu/papers/pldi22.pdf), [FoxDec](https://ssrg-vt.github.io/FoxDec)).
+  That is the sound answer to claim 2, and a research programme of years.
+- **Fit:** none to start with. Their x86 models are useful as second opinions.
+
+### Rust verifiers (Kani, Verus, Creusot)
+
+For `pisco`'s own Rust (the store, manifests, recipes) a contract on a pure function is possible; nothing there is
+known to be wrong in a way tests miss. For the lifter they prove properties of the printer, not of what is printed.
+**Fit:** low.
+
+### Weak memory (GenMC, Dartagnan, herd7)
+
+x86 guests assume TSO. Lifted to plain wasm loads and stores and run on an Arm host, they get a weaker order.
+WebAssembly defines a race's outcome (no undefined behaviour) and its atomics are sequentially consistent. "A Formal
+Account of the Wasm 3.0 Concurrency Model" (OOPSLA 2026) proves compilation schemes from wasm to x86-TSO and Armv8
+and has Waver, a model checker for concurrent wasm built on GenMC
+([paper](https://people.mpi-sws.org/~viktor/papers/oopsla2026-wasm.pdf)). Lasagne and Risotto proved x86-to-Arm
+mappings ([Lasagne](https://dl.acm.org/doi/10.1145/3519939.3523719)). Nothing published covers an x86-to-wasm
+translator. **Fit:** later, and only for multi-threaded guests on Arm hosts; Waver is the tool to try.
+
+## State of the art, December 2026
+
+### x86-64 models one could check against
+
+| Model | From | Covers | Use for PISCO |
+|---|---|---|---|
+| [sail-x86](https://github.com/shina-lab/sail-x86) | Intel's manual, 2026 | integer, SSE to AVX-512, x87, paging; boots Linux; tested against KVM | the reference to move to: Sail gives SMT (Isla) and Lean |
+| [libLISA](https://github.com/liblisa/liblisa) (OOPSLA 2024) | synthesized from five CPUs | integer and flags with each CPU's undefined bits, integer SSE/AVX; no floating point | a second reference; exports SMT-LIB |
+| ACL2 [x86isa](https://github.com/acl2/acl2/tree/master/books/projects/x86isa) | hand-written, maintained | most of the integer ISA, parts of the vector ISA | an oracle to run, not to link |
+| Intel's [executable specification](https://intel.github.io/SDM/sdm.html) | Intel, a preview of August 2026 | "almost all of the instructions" of the manual's volume 2 | to read; its licence forbids derived works |
+| K [x86-64](https://github.com/kframework/X86-64-semantics) | PLDI 2019 | 3,155 variants, flags, SSE, AVX2 | stale since 2020 |
+
+Ghidra's Sleigh, the de-facto semantics of many tools, had 125 unique bugs found by comparison with hardware this
+year ([InSPECtor, arXiv 2608.13042](https://arxiv.org/abs/2608.13042)). A specification is trusted only as far as it
+was tested. The proof of concept learned that on its first run.
+
+### Checking a lifter
+
+- Per instruction, by SMT: Dasgupta et al. (above); [MeanDiff](https://softsec-kaist.github.io/MeanDiff) found 24
+  bugs in three lifters by comparing their outputs.
+- Per program: Dasgupta proved 2,254 of 2,348 functions by matching the lifter's output against a composition of
+  the per-instruction results. That is the next rung after this page's.
+- Emulators test: FEX has assembly tests that compare states, box64 runs each opcode in its interpreter and its
+  recompiler, v86 (x86 to wasm, a JIT) compares against QEMU and gdb
+  ([v86's tests](https://github.com/copy/v86/blob/master/tests/Readme.md)).
+- **No verification or validation paper was found for any x86-to-wasm or x86-to-C recompiler.**
+
+### WebAssembly, mechanised
+
+WasmCert-Rocq and WasmCert-Isabelle cover WebAssembly 2.0. The Isabelle interpreter was Wasmtime's fuzzing oracle
+from 2022 and was removed in November 2026: "We haven't had any differential fuzz issues found in years"
+([issue](https://github.com/bytecodealliance/wasmtime/issues/13561)). Since 3.0 the specification itself is
+generated by SpecTec, which also emits Rocq definitions
+([news](https://webassembly.org/news/2025-09-17-wasm-3.0/)). Lean has prototypes. None of this helps PISCO until a
+theorem needs wasm's semantics, and then the missing pieces are clang and the engine.
+
+### Proofs written by agents
+
+The three references sent with the question, and their neighbours:
+
+- **xv6 in Rocq** ([arXiv 2609.04043](https://arxiv.org/abs/2609.04043); Kaashoek, Zeldovich). The xv6 kernel
+  proved on Sail's RISC-V model with Iris: 102 days, 1,597,440 lines of Rocq of which 1,266,274 written by agents,
+  6,058 prompts, "less than $3,000 in Claude subscriptions", 13 bugs found (10 in the kernel, one in Sail's RISC-V
+  model). Agents were weak at choosing abstractions and at concurrency invariants; one edited the kernel and added
+  an axiom, and CI caught it. Ported to Lean, the proof was about half the size and checked about 5 times faster.
+- **Theorem's sandbox** ([post](https://theorem.dev/blog/proving-agent-sandboxes/)). On that base, eight cores: for
+  every guest program, every file on the host's disk stays the same, crashes included. The proof is about the
+  compiled machine code. Trusted: about 5,000 lines of definitions and about 80,000 of generated Sail. It says
+  nothing of confidentiality or termination.
+- **LPS and oss-verify-proofs**
+  ([LPS](https://github.com/theorem-labs/rocq-linux-process-semantics),
+  [proofs](https://github.com/theorem-labs/oss-verify-proofs)). LPS is a Rocq model of one Linux process running
+  RV64GC, with its gaps listed in a SCOPE file. The proofs repository has 104 entry points of 34 libraries, each a
+  statement about a static RISC-V binary: the plain build and the sanitizer build have the same observable
+  behaviour, with no error, within a memory budget. Two things to copy: **the statement's shape** (two artifacts
+  have the same observable behaviour, which is exactly "the lifted program behaves as the x86 one") and **the
+  discipline** (statements in one small audited file, axioms listed, scope written down).
+- **Anthropic with Theorem** ([post](https://www.anthropic.com/research/formal-verification)). Claude proved 239
+  entry points of 123 libraries crash-free at the machine-code level, about 180 million lines of Rocq, in weeks.
+  Three points matter here. "The smaller the proofs are, the more reusable they tend to be", and a shared workspace
+  of them cut tokens by 17%. zlib was proved against its RFC on the x86-compiled binary "using Claude-generated (and
+  heavily tested) formal semantics of the x86 ISA": the specification was generated and then tested hard, which is
+  what the proof of concept below does with the CPU. And "formally verified does not mean bug-free": a proof is
+  about its statement.
+- Elsewhere: Verus agents prove 81% of 849 tasks at $5.61 each
+  ([arXiv 2512.18436](https://arxiv.org/abs/2512.18436)); off-the-shelf models in 2025 managed 27% in Lean, 44% in
+  Verus, 82% in Dafny ([arXiv 2509.22908](https://arxiv.org/abs/2509.22908)).
+
+What this changes: the cost of an interactive proof fell by orders of magnitude in 2026, so "person-years" above
+means review and design, not typing. What it does not change: every one of these proofs is about one fixed binary
+and one safety property, on RISC-V or with an x86 model somebody had to test. A theorem about a translator, for all
+programs, is still not on the list.
+
+**Small proofs, for PISCO.** The per-instruction statement is the small proof: independent of the app, of wasm32 or
+wasm64, of the base. A function's proof is a composition of them (Dasgupta's second stage). SafeJIT's 474 lemmas
+have the same shape. If PISCO grows a proof library, this is its bottom layer, and `tools/proofs/x86/gen.py` is its
+index.
+
+## The pasted comparison, checked
+
+| It says | What holds |
+|---|---|
+| "Verifying Pisco's Wasm backend: Rocq, given WasmCert" | PISCO has no wasm backend. The lifter prints C and clang emits the wasm. WasmCert would enter only in an end-to-end theorem, with clang's wasm backend and the engine unverified beside it. |
+| "Verifying Pisco's IR optimizations: Lean 4" (Lean-MLIR) | PISCO has no IR: the lifter goes from instructions to C text, and the optimizer is LLVM's (Alive2's ground). The useful part is real: `bv_decide` came out of that line of work, and it is what proves the flag formulas below. |
+| "Building a formally verified compiler: Rocq", with CompCert | True of a compiler written in Rocq. CompCert has no wasm target. A proof of PISCO's lifter in that style would mean writing it again in the prover, and its control-flow recovery is heuristic, which CompCert never faces. |
+| CertiRocq: "verified compilation to C and WebAssembly"; CertiRocq-Wasm as "an actual verified WebAssembly compiler backend" to study | It compiles Gallina, Rocq's own language, not C or x86 ([CPP 2025](https://popl25.sigplan.org/details/CPP-2025-papers/9/CertiCoq-Wasm-A-verified-WebAssembly-backend-for-CertiCoq)). Its [repository](https://github.com/womeier/certicoqwasm) was archived in March 2026 after merging upstream. |
+| "Verifying existing Rust business logic: Lean 4 + Aeneas" | Aeneas takes a safe, pointer-free subset. And the lifter's Rust is a printer: its value is the text it prints. |
+| Cedar (Lean, AWS) as industrial adoption | Yes, and note how: Cedar's Lean model is tied to its Rust by differential random testing, not by proof ([arXiv 2407.01688](https://arxiv.org/abs/2407.01688)). That is the pattern used here between the specification and the CPU. |
+| "VeIR / Lean-MLIR" as one entry | Two projects: [lean-mlir](https://github.com/opencompl/lean-mlir) and [VeIR](https://github.com/opencompl/veir). |
+| TLA+ and Z3 get one line each in a table of other tools, then: "Rocq and Lean give you considerably more expressive power than typical model checkers" | True, and beside the point. For PISCO the solver and the model checker are the first two answers, because they need no proof written. |
+| "Rather than testing millions of instruction inputs, you could prove that a translation is correct for every input state" | Yes. A SAT solver did that here for 1,472 instruction forms. No Rocq and no Lean was needed for those. |
+| "I would learn Lean 4 first" | Agreed, for another reason: bit vectors and x86-64. |
+
+## The proof of concept
+
+`tools/proofs/`: `setup.sh` installs the provers outside the repository, `run.sh` runs the legs, `tests/run.sh
+proofs` wraps it (not in the default steps). The measurements below were taken with `crates/` and `rt/` unchanged;
+the fixes came after, and [What it found](#what-it-found-in-pisco) has the run after them.
+
+### 1. Instructions from bytes (CBMC)
+
+```
+gen.py: one list of 1,506 forms ──> as, ld ──> an ELF ──> target/release/lifter ──> forms.c (f_<address> per form)
+        │                                         │
+        │ each form's statement                    └──> the same bytes run on this CPU (native.c)
+        ▼                                                          │ tested: 2,000 states per form
+x86spec.h: Intel's manual in plain C  <─────────────────────────────┘
+        │ proved by CBMC, for all states: forms.c with the real rt/cpu.h leaves what x86spec.h leaves
+```
+
+- **A form** is a tiny function: `cmp r8b, r9b; sahf` (so every flag state can be asked for), the instruction, then
+  `seto r10b; mov r11, rax; lahf; ret` (so the flags land in registers). Other forms end in `setcc`, `jcc` or
+  `cmovcc`, to exercise the lifter's lazy conditions; the `stale` group puts a second flag writer between the
+  compare and the condition, to check that the lazy comparison is dropped.
+- **The lifter runs unmodified**, as for any program. So the proof covers iced-x86's decoding of these bytes, the
+  lifter's choice of helper, its operand code, its lazy flags and `rt/cpu.h`.
+- **The statement** (`harness.c`): for all sixteen registers, the lifted function and the specification end with
+  the same registers, outside the bits the manual leaves undefined; the lifted code stops exactly where the CPU faults;
+  and CBMC's own checks hold (no signed overflow, no shift by the width or more, no division by zero in the C).
+- **The specification** (`x86spec.h`, 261 lines) is written from the manual on 128-bit integers, without looking at
+  `rt/cpu.h`. It is the trusted part, so it is tested: every form's bytes run on this machine's CPU from 2,000
+  register states (edge values and random ones) and must match it.
+
+Measured:
+
+| | |
+|---|---|
+| forms | 1,506: ALU 89, shifts 30, rotates 22, double shifts 18, multiply and divide 22, bit operations and moves 45, conditions after 9 flag writers at 4 widths 688, branches and `cmov` 256, stale conditions 336 |
+| the specification against the CPU | 3,012,000 runs, 0 differences, 4 s |
+| proved for every input | 1,472 forms |
+| shown wrong, with a counterexample | 29 forms: 22 leave a wrong register or flag, 7 stop where the CPU does not or go on where it faults; 4 of the 29 also do what C leaves undefined |
+| the registers' values not decided in 120 s | 12 forms: `div` and `idiv` at every width, `mul` and the three `imul` at 64 bits. Asked for everything but the values, 11 of them are decided in 17 s each: 7 are among the 29, and the four 64-bit multiplications stop as the CPU does with nothing undefined in C. `div rbx` stays open |
+| properties checked | 123,297 (CBMC's own checks included) |
+| time | 1,830 s (30 minutes) on 4 cores, three provers at a time; a prover takes up to 2.5 GB. A third of the provers' time goes to the 12 forms that end at their limit |
+| after the fixes (2026-12-08) | 1,494 proved, 0 shown wrong, 12 not decided in 120 s: the same 12 forms. Asked for everything but the values, 7 are decided: `div` and `idiv` of 8 bits and `div` of 16 stop exactly where the CPU faults with nothing undefined in C, and so do the four 64-bit multiplications. `idiv` of 16, `div` and `idiv` of 32, and `div`, `idiv` of 64 bits are not decided in 120 s (nor the first three and `idiv` of 64 bits in 600 s); the run on the CPU checks their values and their stops (3,012,000 runs, 0 differences). 121,726 properties, 1,819 s |
+
+**What testing alone found, and what the proof adds.** The 2,000 random states per form, with edge values among
+them, flag the same 29 forms in 4 seconds. That is the cheapest result on this page: PISCO has no test of single
+instructions against a CPU today, and `native.c` is one. The proof adds three things. For 1,472 forms, that nothing
+is left to find. The C undefined behaviour, which no test sees while the compiler happens to do the expected thing.
+And a second defect inside forms already flagged: for `shrd ebx, esi, cl` the solver's counterexample is a count of
+0, which was not the defect read from the code beforehand (OF).
+
+**The first run failed five forms, and the fault was the specification's.** `add bx, imm8` and its four siblings:
+`x86spec.h` did not cut a sign-extended immediate to 16 bits before adding. The CPU run shows it at once (the
+specification disagrees with the CPU), which is why the picture above has three corners. A wrong specification and
+a wrong implementation that agree would pass a proof.
+
+### 2. The same facts in Lean and in Rocq
+
+Both files transcribe the C by hand. What they prove is about the transcription; leg 1 is about the files.
+
+| | Lean 4.36 (`lean/Pisco.lean`) | Rocq 9.3 (`rocq/Pisco.v`) |
+|---|---|---|
+| `rt/cpu.h`'s flag formulas for `add`, `adc`, `sub`, `sbb`, `cmp` (xor, and, shifts) | `bv_decide`, one line per width, at 8, 16, 32, 64 bits | no tactic for it in the distribution; done at 8 bits by running all 65,536 cases |
+| the lifter's conditions after `cmp`, `add`, `inc`, `dec` | `bv_decide`, per width | `lia`, **for every width at once** (a register is an integer below 2M) |
+| `mulhu64` is the high half of the product | 30 lines: to integers, `grind` for the polynomial identity, `omega` | 25 lines: `ring`, then `lia` |
+| `rol8`'s CF: the old helper's counterexample (by 8), and the fixed one is the manual's for every input | `decide`; `decide` over the 256 counts, then `simp` | - |
+| rests on | the kernel; for each `bv_decide` one axiom (the compiled checker of the SAT certificate said yes); the integer proof on Lean's three standard axioms | the kernel only ("Closed under the global context") |
+| size, time | 223 lines, 22 theorems, 8 s | 108 lines, 8 theorems, 7 s |
+| to install | elan, a download of a minute | opam builds it from source: 10 minutes (no Docker on this machine) |
+
+Both got `mulhu64` within three attempts, with the same argument. The difference that matters for PISCO is
+the first row: flag formulas are bit tricks, `rt/cpu.h` has dozens of them at four widths, and Lean decides each in
+one line.
+
+### 3. The GPU ring in TLA+
+
+`tla/GpuRing.tla` (178 lines) models the writer of `rt/gpu_ring.c` and the reader of `web/gpu/ring.js`: the mutex,
+the head and tail words, the room test, the wrap record, the two waits with their notifies, quiet records and the
+kick. Each action is one line of the two files. A wait is "sleep if the word still holds this value", as the
+instruction is, and the load before it is a separate step, so a store can fall between.
+
+| Configuration (2 writers, 5 records, a ring of 4) | TLC says | States | Time |
+|---|---|---|---|
+| as the code uses it, **no timeouts** | no error: never more unread bytes than the ring, no record written over, the order kept, every record shown | 192,749 | 26 s |
+| a quiet record whose kick is forgotten, timeouts on | no error | 100,728 | 12 s |
+| the same, no timeouts | deadlock, with the trace: the reader asleep on a head that moved quietly | - | 6 s |
+| a record over half the ring (the code refuses these) | the writer waits forever for room that cannot exist: an empty ring, a record of 3 at position 2 of 4 needs 5 | - | 4 s |
+
+What that says about the code:
+
+- The protocol does not lean on its timeouts. The 50 ms and 1000 ms clocks are a net, not a part of the logic. Only
+  a quiet record with no `rt_gpu_kick` after it needs the reader's clock, and then it is shown up to a second late.
+  That every caller of `rt_gpu_rec_end_quiet` kicks is a fact about the callers, outside the model.
+- The `GPU_RING_BYTES / 2` limit in `rt_gpu_rec_begin` is necessary, and the model shows why.
+- Not modelled: the presents' throttle and the fences (the epoch word), `rt_gpu_drain`, the 32-bit wrap of the two
+  words (safe while the ring's size is a power of two; it is 2^24).
+
+The model's first version failed for a reason of its own (a clock that never fires is not fair): TLC's trace showed
+it in one run.
+
+### 4. Where the solvers stop: multiplication
+
+`rt/cpu.h` computes the high half of a 64 by 64 product from four 32-bit products, with carries as comparisons (so
+that clang does not call a 128-bit helper). Whether that is the high half of the 128-bit product is the equivalence
+of two multipliers, the classic hard case for SAT. The same function at smaller widths, each solver given 100 s
+(`tools/proofs/run.sh smt`, with the x86 leg running on the other cores):
+
+| `mulhu` with halves of | Z3 5.5 | cvc5 1.4.2 | Lean's `bv_decide` |
+|---|---|---|---|
+| 4 bits (an 8 by 8 product) | proved, 7.0 s | proved, 6.4 s | proved, 23.6 s (Lean's start included) |
+| 6 bits | no answer | no answer | no answer |
+| 8 bits | no answer | no answer | no answer |
+| 32 bits: `mulhu64` itself | not tried | not tried | not tried |
+
+Leg 1 met the same wall from the lifted code, and the SAT solver under CBMC decides which side of it a form is on:
+
+| Forms | MiniSat (CBMC's default) | CaDiCaL (`--sat-solver cadical`) |
+|---|---|---|
+| forms without a multiplier or a divider (the first unit of 40) | 40 s | 75 s |
+| `mul`, `imul` at 16 bits | not in 150 s | 30 to 40 s |
+| `mul`, `imul` at 32 bits | not in 150 s | 68 to 77 s (22 to 26 s by a constant) |
+| `div`, `idiv` at 8, 16, 32 bits | the missing stop found in 17 s; the values not in 120 s | not in 120 s |
+| `mul`, `imul`, `div`, `idiv` at 64 bits | not in 150 s | not in 150 s |
+
+So `prove.py` picks the solver by the form. Division is as hard as multiplication: CBMC encodes a quotient by a
+multiplier, and neither solver proves two of them equal even at 8 bits. A relational statement (the quotient times
+the divisor plus the remainder is the dividend) or a proof assistant is the way through.
+
+In Lean the same fact about `mulhu64` is 30 lines over the integers, checked in 8 s with the rest of the file: the
+four partial products become four unknown numbers below 2^64, and what remains is linear. That is the division of
+work the short answer gives. The solver takes the 1,501 forms it decides; a proof assistant takes the few it does
+not.
+
+## What it found in PISCO
+
+Each of these is a counterexample from the prover, run on this machine's CPU (`out/proofs/x86/findings.txt` has the
+registers). The CPU agrees with the manual in every one. `tools/proofs/x86/known.txt` listed them so that a fix
+shows as a change. Each is fixed in the pull request that brought this page (below each, how), and the list is
+empty.
+
+1. **`rol`, `ror` of 8 or 16 bits by a count that is a multiple of the width** (10 forms). `rol bl, cl` with
+   CL = 8: the CPU masks the count to five bits, rotates the byte all the way round, and sets CF to the result's low
+   bit (`ror`: its high bit). `rol##N` in `rt/cpu.h` masks with 7 (or 15) first and returns before the flags. From
+   BL = 0xdb, CL = 8, CF = 0 the CPU ends with CF = 1 and the lifted C with CF = 0. Four of the ten forms are a
+   `setcc` that reads CF after `rol sil, cl`; the lifter's lazy flags are right there, the helper is not.
+   *Fixed*: `rol##N` and `ror##N` mask the count as the CPU does (31, or 63), then rotate by it modulo the width
+   and set the flags for any count that is not 0. At 32 and 64 bits the two masks are one: clang writes the same
+   wasm for them as before.
+2. **`shld`, `shrd`: OF after a count of 1** (12 forms). The CPU sets OF when the sign bit changed. The lifter
+   writes the result through `logic##N`, which clears OF. For other counts OF is undefined, and the forms by 7 are
+   proved.
+3. **`shld`, `shrd` of 32 bits by CL = 0** (2 of those 12). The CPU writes the register all the same, which clears
+   the upper half of the 64-bit register (a count of 32 masks to 0 and does the same). The lifted C does nothing
+   for a count of 0. From RBX = 0x0400000000000022 the CPU leaves 0x22. `shl`, `shr`, `sar`, `rol` and `ror` by CL
+   are right (proved). This is the one that could reach a real program: compilers rely on a 32-bit result being
+   zero-extended. *Fixed* (2 and 3): the lifter's `shld`, `shrd` set OF to the change of sign after `logic##N`, and
+   write a register destination whatever the count, as `shl32` by CL does; a memory operand by 0 is still not
+   written.
+4. **`div`, `idiv` of 8, 16 and 32 bits: no stop when the quotient does not fit** (6 forms). The CPU raises #DE.
+   The lifted C stops for a divisor of 0 only, and otherwise keeps the quotient's low bits: `div bl` from
+   AX = 0x8000, BL = 0x80. A correct program never does this; a program that would crash goes on instead.
+   *Fixed*: `div` stops when the dividend's high half is not below the divisor (a divisor of 0 among them), the
+   same one comparison as before; `idiv` stops when the quotient, computed one size wider, does not fit. A DOS
+   program's handler gets both (the lifter's `dos_divide_error` replaces whichever stop it finds).
+5. **`idiv` of 64 bits stops on valid dividends** (1 form). `idiv64x` calls `rt_trap` unless RDX is the sign of
+   RAX; the CPU divides all 128 bits. RDX:RAX = 1:0x7fa00000000bffff by 0x801ffffffffc0001 has a quotient that fits.
+   It fails loudly, with a trap and not a wrong value. *Fixed*: a dividend that fits in 64 bits is still one C
+   division; another is divided by its magnitude with `div64x`'s loop (now `divu128`), and stops when the quotient
+   does not fit.
+6. **C undefined behaviour** (4 forms, all among the above). `shld`, `shrd` of 16 bits by CL from 17 to 31 compute
+   `b >> (16 - n)`, a shift by a negative amount. The manual leaves the result undefined there, so no value is
+   wrong, but C leaves the whole execution undefined and a compiler may assume the count is at most 16. `idiv` of
+   16 and 32 bits divides the most negative dividend by -1 in C, which overflows. *Fixed*: at 16 bits the two
+   operands of `shld`, `shrd` are one 32-bit value shifted in 64 bits; `idiv` of 16 bits divides in 64 bits, and of
+   32 bits stops before the C division for that one dividend.
+
+None of these is likely to be behind an app that fails today: compilers rarely rotate a byte by a variable count
+and then read CF, or read OF after `shld`. They are the corners a proof reaches and a session of play does not.
+
+## The same process on the RV64 front end (#216)
+
+Pull request #216 adds a RISC-V front end to the lifter (`crates/lifter/src/rv64.rs`) with its runtime
+`rt/linux-rv64/rv64.h`. `tools/proofs/rv64` applies leg 1 to it, measured 2026-12-08 on the host above:
+
+- **The forms.** 450, from `rv64/gen.py`. 298 integer forms: every RV64I and M register and immediate operation,
+  the immediates at their edges, the aliases (`li`, `mv`, `not`, `neg`, `seqz`, `sext.w` and the rest), every
+  branch, `jal`, `jalr`, `auipc`, `lui`; every load and store size; `lr`, `sc` and every AMO at 32 and 64 bits; the
+  compressed forms at their fields' edges. 152 F and D forms: the arithmetic, fused multiply-add, sign injection,
+  FMIN and FMAX, the comparisons, FCLASS, every conversion, the moves, loads and stores, each with the rounding
+  modes the lifter can be given (static `rne`, `rtz`, `rdn`, `rup`, and `dyn` from a random `frm`). Each is
+  assembled by `llvm-mc` and lifted by `lifter --rv64-one`.
+- **The oracle.** This host has no RISC-V CPU. Unicorn 2.1.4 (QEMU 5.0's RISC-V core) stands for it: `rv64/emu.c`
+  runs each form there, through `rvspec.h` and `rvfspec.h` (the manual, Volume I 20240411, in C) and through the
+  lifted C, 2,000 states each. The specification agrees with Unicorn on all 450 forms (900,000 runs; 11,962 of them
+  compared with the manual only, where QEMU 5.0 predates NaN-boxing and F 2.2's FMIN and FMAX). The lifted C is
+  also built as an app's is (wasi-sdk, wasm32, `-O2`) and run in Node from the same states: on this host x86-64's
+  `fmin` and `fmax` treat zeros' signs differently from wasm's, so for 4 forms only the wasm run counts.
+- **The proof.** CBMC on the 298 integer forms with the x86 statement (registers, next pc or call, memory; no stop;
+  no undefined C). Memory is a 24-byte window around the operand at any address below 4 GiB with any content.
+  284 proved for every state, 0 not, 14 open; 1,348 s with 2 at a time. The 14 open are the multiplications and
+  divisions (`mul`, `mulh`, `mulhsu`, `mulhu`, `div`, `divu`, `rem`, `remu` and their 32-bit forms, and `mulhu`
+  with one register twice): their values are not finished in 120 s, and all 14 are proved not to stop and to have
+  no undefined C. Their values are checked only in Unicorn.
+
+What it found, all in floating point, all confirmed in Unicorn and in the wasm build:
+
+1. **Single precision ignores NaN-boxing** (55 forms). A single-precision value lives in the low half of a 64-bit
+   register whose high half is all ones; the manual reads any other register as the canonical NaN. `FS` reads the
+   low 32 bits whatever the high half holds, so `fadd.s` of a register last written by `fld` (a double) computes
+   with half of that double. A compiler does not do this; hand-written code that moves bits through `fmv.d` might.
+2. **NaN results are not canonical** (32 forms). The manual's arithmetic returns 0x7fc00000 (or 0x7ff8000000000000)
+   for any NaN result. `PS` and `PD` store whatever NaN the host made. In wasm that is not even deterministic: the
+   same `.wasm` on the same input gave `fnmadd.d` 0x7ff8000000000000 in one run and 0xfffc000000000000 in another
+   (wasm leaves a NaN result's sign and payload to the engine). A program that compares NaN bits (or hashes doubles)
+   sees different answers from run to run.
+3. **The rounding mode is not used for arithmetic** (32 forms). `fadd.s rtz`, `fcvt.s.l rup`, and the `dyn` forms
+   under a `frm` other than round-to-nearest round to nearest. Conversions to integers do use it (`CVT_*`, `RND`).
+   Wasm has only round-to-nearest, so this needs software rounding (or a correction step from the exact error, as
+   `2Sum` gives for add and sub); it is not fixed here.
+4. **FCLASS says quiet for a signalling NaN** (2 forms), as `rv64.h`'s own comment says.
+
+No integer form differs: the specification, Unicorn, the lifted C on this host and as wasm agree, and CBMC finds
+no state where the lifted C leaves what the manual does not.
+
+**Fixed** (1 and 2, in `rt/linux-rv64/rv64.h` and `tools/multiisa/rv2c/rv2c-rt.h` alike): `FS` and `UNBOX` read a
+register whose upper half is not all ones as the canonical NaN; `PS` and `PD` write the canonical NaN for any NaN.
+One comparison more per single-precision operand and per result. After the fixes, in Unicorn and as wasm, 34
+forms differ (32 rounding, 2 FCLASS), and 38 on this host (4 more: x86-64's `fmin` and `fmax`); `rv64/known.txt`
+lists them. The integer forms, and so the proof, do not change. 3 and 4 are open.
+
+Not covered for RV64: a proof of the floating-point forms (CBMC's floating point is exact but slow, and the
+specification's NaN rules are the part to trust; they are checked in Unicorn only); `fflags`, the exception flags,
+which neither the lifter nor the comparison keeps; the CSRs but `frm`; the vector extension; a misaligned atomic
+(the manual faults, the lifted code does not); addresses of 4 GiB and over; `ecall` and `fence.i`; and
+sequences of instructions. Unicorn's FP is QEMU 5.0's: the runs where it is older than the manual are compared
+with `rvfspec.h` alone, so there that file is trusted, not checked.
+
+## The same process on the AArch64 front end (#216)
+
+Pull request #216 adds an AArch64 front end to the lifter (`crates/lifter/src/a64.rs`, a2c ported to Rust, on
+Capstone) with its runtime `rt/linux-a64/a64.h`. `tools/proofs/a64` applies leg 1 to it, measured 2026-12-08 on the
+host above:
+
+- **The forms.** 1,155, from `a64/gen.py`: add, sub and their flag-setting forms on shifted registers, every
+  extension with shifts 0, 2 and 4 and SP, and immediates; adc, sbc, ngc, neg; the eight logical operations on
+  shifted registers (LSL, LSR, ASR, ROR) and bitmask immediates; movz, movn, movk at each half-word; every alias of
+  SBFM, BFM and UBFM, and the raw encodings on a grid of immr and imms; extr, ror, the shifts by register; clz,
+  cls, rbit, rev; every multiply and divide; csel and its aliases, ccmp and ccmn on all 16 conditions; b.cond,
+  cbz, cbnz, tbz, tbnz, adr, adrp; 81 loads and stores (each size and sign, unscaled, pre- and post-index, register
+  offsets with each extension, pairs, SP as the base, XZR as the data, ldar, ldxr, stlr). Each is one instruction,
+  assembled by `llvm-mc`, its word lifted by `lifter --a64-one`.
+- **The oracle.** This host has no AArch64 CPU. Unicorn 2.1.4 (QEMU's AArch64 core) stands for it: `a64/emu.c` runs
+  each word there, through `a64spec.h` (the manual's pseudocode in C) and through the lifted C, 2,000 states each.
+  The specification agrees with Unicorn on all 1,155 forms (2,294,008 runs, 46 s). The lifted C agrees with
+  Unicorn on every form it lifts; 8 forms it does not lift (it traps).
+- **The proof.** CBMC with the same statement as x86 (registers, flags, next pc, memory; no trap; no undefined C).
+  Memory is a 64-byte window at any address below 4 GiB with any content; a byte the lifted code reads or writes
+  outside what the manual touches fails the proof. 1,102 proved for every state, 36 not, 17 open; 1,759 s with 2
+  at a time. The 17 open are the multiplies and divides other than `mul`: their values are not finished in 120 s,
+  and all 17 are proved not to trap and to have no undefined C. Their values are checked only in Unicorn.
+
+What it found, all confirmed in Unicorn (which agrees with the manual each time):
+
+1. **Undefined C in `sbfiz`** (28 forms: `sbfiz` and the `sbfm` encodings Capstone prints as it, at 32 and 64
+   bits). The lifter writes `(((i64)(v<<k))>>k)<<lsb`: the field is sign-extended and then shifted left as a signed
+   value, which C leaves undefined when it is negative (`sbfm w3, w4, #16, #0` from x4 = 1). clang gives the right
+   value today, so the 2,000 runs in Unicorn find nothing; the prover does.
+2. **Eight forms not lifted**: `ngcs`, `bfc` (ARMv8.2), `cls`, `smnegl`, `umnegl`, at each width. Capstone decodes
+   them and the lifter writes a trap, so a program that uses one stops with "not translated" instead of going
+   wrong.
+
+**Fixed** (in `crates/lifter/src/a64.rs` and `tools/multiisa/a2c/a2c.py` alike, so that the two still write the
+same C: 1,121 of the forms compared, the branches and `adrp` aside): `sbfiz` shifts the sign-extended field as an
+unsigned value; `ngcs`, `bfc`, `cls`, `smnegl` and `umnegl` are lifted (`cls` as `clz` of `x ^ x >> 1` with its top
+bit cleared, less one). After the fixes, on #216 merged with main: in Unicorn 0 forms differ and 0 are not lifted
+(2,310,000 runs); CBMC proves 1,136 forms, finds none wrong, and does not finish the values of 19 (every multiply
+and divide but `mul`), all 19 proved free of traps and undefined C; 1,654 s with 2 at a time. `a64/known.txt` is
+empty.
+
+Not covered for AArch64: floating point and the vector unit; `stxr` (Unicorn's exclusive monitor fails a store with
+no load before it, as the manual says; the lifter's always succeeds, which is right for one thread after its
+`ldxr`); an `ldar`, `ldxr` or `stlr` not aligned to its size (the manual faults, the lifted code does not; such
+states are outside the statement); addresses of 4 GiB and over (the lifted code's memory is 32 bits); system
+registers, `svc`, calls and returns; and sequences of instructions.
+
+## What is trusted, and what is not covered
+
+Trusted in leg 1: `x86spec.h` (tested against one CPU, an Intel Xeon; AMD's undefined bits may differ, and are
+masked as undefined anyway), `harness.c`'s statement, CBMC and its two SAT solvers, GNU as (the bytes are what the
+mnemonics say), and that the forms are the instructions real programs contain.
+
+Not covered:
+
+- Memory operands, `push` and `pop`, string instructions, calls. The forms use registers only.
+- 32-bit code (`insn32`, where `rcl` and `rcr` are lifted; in 64-bit code the lifter reports them "not lifted yet"),
+  DOS, and the 6502.
+- SSE, AVX and x87. Integer SIMD is within a solver's reach; floating point needs CBMC's float support or a real
+  model, and x87's 80-bit arithmetic is its own project.
+- Sequences. Each form is one instruction, or two for the conditions. The lazy flags are proved for the pairs
+  listed, not for every path through a function.
+- Control-flow recovery, the loader, the system calls.
+- clang and the wasm engine: the proof is about the C. clang could still miscompile it, more so where the C has
+  undefined behaviour, which is why those findings are listed.
+
+## What next
+
+In order of value for the effort:
+
+1. **Decide on the findings**: done, all fixed in `rt/cpu.h` and the lifter; `known.txt` is empty.
+2. **A test of single instructions against the CPU in the default steps**: done, `tests/run.sh insn`
+   (`tools/proofs/x86/native.sh`). It needs an assembler and clang, no prover; 4 seconds on the CPU, 18 s with
+   the assembling, lifting and compiling. It found every form the proof found.
+3. **Keep leg 1 as a check** (`tests/run.sh proofs`) and grow the list: memory operands (a small array as the
+   guest's memory), `insn32`'s forms from a 32-bit ELF, integer SSE. One line of `gen.py` per form.
+4. **Replace the hand-written specification** by sail-x86 through Isla's SMT output, or by libLISA's export, and keep
+   the run on the CPU. The hand-written file then becomes the second opinion.
+5. **A TLA+ model per shared-memory protocol**, written with the code: the wait lists of `rt/`, the snapshot's cut,
+   fork. Then tie model and code with traces, as CCF does: log head and tail in a Node run and let TLC check that
+   the log is a behaviour of the model.
+6. **Lean for what the solver leaves**: the 64-bit multiply and divide helpers and the divisions, then a function as
+   a composition of the per-instruction results (Dasgupta's second stage).
+7. **Not now**: the end-to-end theorem, a verified lifter, anything about clang. Revisit when a model of wasm with
+   threads and a tested x86-64 model meet in one prover; today they are in two.

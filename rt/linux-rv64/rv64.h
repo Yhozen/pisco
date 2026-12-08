@@ -24,12 +24,14 @@ static inline i64 DIV(u64 a, u64 b) { if (!b) return -1; if ((i64)a == INT64_MIN
 static inline i64 REM(u64 a, u64 b) { if (!b) return (i64)a; if ((i64)a == INT64_MIN && (i64)b == -1) return 0; return (i64)a % (i64)b; }
 static inline i32 DIVW(u64 a, u64 b) { i32 x = (i32)a, y = (i32)b; if (!y) return -1; if (x == INT32_MIN && y == -1) return x; return x / y; }
 static inline i32 REMW(u64 a, u64 b) { i32 x = (i32)a, y = (i32)b; if (!y) return x; if (x == INT32_MIN && y == -1) return 0; return x % y; }
-static inline float FS(u64 r) { u32 b = (u32)r; float f; __builtin_memcpy(&f, &b, 4); return f; }
+// a single-precision register: its low 32 bits when NaN-boxed (the upper 32 all 1), else the canonical NaN (the F
+// extension, 12.2); a NaN result is the canonical NaN, whatever the inputs' or the host's (11.3)
+static inline float FS(u64 r) { u32 b = (r >> 32) == 0xffffffffu ? (u32)r : 0x7fc00000u; float f; __builtin_memcpy(&f, &b, 4); return f; }
 static inline double FD(u64 r) { double d; __builtin_memcpy(&d, &r, 8); return d; }
 static inline u64 BOX(u32 b) { return 0xffffffff00000000ULL | b; }
-static inline u64 UNBOX(u64 r) { return r & 0xffffffffULL; }
-static inline u64 PS(float f) { u32 b; __builtin_memcpy(&b, &f, 4); return BOX(b); }
-static inline u64 PD(double d) { u64 b; __builtin_memcpy(&b, &d, 8); return b; }
+static inline u64 UNBOX(u64 r) { return (r >> 32) == 0xffffffffu ? r & 0xffffffffULL : 0x7fc00000ULL; }
+static inline u64 PS(float f) { u32 b; __builtin_memcpy(&b, &f, 4); return BOX(f != f ? 0x7fc00000u : b); }
+static inline u64 PD(double d) { u64 b; __builtin_memcpy(&b, &d, 8); return d != d ? 0x7ff8000000000000ULL : b; }
 #define FMINF(a, b) __builtin_fminf(a, b)
 #define FMAXF(a, b) __builtin_fmaxf(a, b)
 #define FMIND(a, b) __builtin_fmin(a, b)

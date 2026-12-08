@@ -27,3 +27,10 @@ page = "https://github.com/ezEngine/ezEngine/releases/tag/release-26.9"
 [get.redist]
 how = "A folder with Microsoft's C++ runtime for 64-bit Windows (msvcp140.dll, msvcp140_1.dll, msvcp140_2.dll, vcruntime140.dll, vcruntime140_1.dll, version 14.44 or later), from a Windows PC's System32 or Microsoft's installer"
 page = "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist"
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#d7dbe0", "#9aa3ae"]
+ink = "#11151a"
+motif = "chambers"
+face = "sans"

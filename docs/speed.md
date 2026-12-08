@@ -8,10 +8,10 @@ runs at 0.13. On DAISY's own small benchmark PISCO is still behind both of DAISY
 is mostly calls, and on arm64 V8's better compiler, which gains little over its fast one on this code. The way past
 both is a native build of the lifted C; it is not built.**
 
-The work was done twice on the same day, in two pull requests, and this page is the two put together.
-[research/daisy-speed.md](research/daisy-speed.md) is the first one's record (#196: lazy flags, the `pextrw` fix,
-`qsort`, Node's start). The second (#197) is the rest of this page. Where the two solved the same thing two ways,
-both were measured and one was kept ([the two side by side](#the-two-pull-requests-side-by-side)).
+The work was done twice on the same day, in two pull requests, and this page is the two put together. The first
+(#196: lazy flags, the `pextrw` fix, `qsort`, Node's start) has its own record ([folded](folded.md#daisy-speed-196)).
+The second (#197) is the rest of this page. Where the two solved the same thing two ways, both were measured and one
+was kept ([the two side by side](folded.md#speed-196-197-side-by-side)).
 
 ## The comparison that started it
 
@@ -36,8 +36,9 @@ The work was done and measured on a Linux machine (a Xeon), and the result measu
 ## What was changed
 
 Each change is in `rt/cpu.h` (the lifted code's helpers) unless said. The ones marked #196 came with that pull
-request and are measured in its page; the others have a line in `fixtures/loops` that must print what the same
-source prints built for the machine (`tests/run.sh loops`), and their numbers are from when each was made.
+request and are measured in its record ([folded](folded.md#daisy-speed-196)); the others have a line in
+`fixtures/loops` that must print what the same source prints built for the machine (`tests/run.sh loops`), and their
+numbers are from when each was made.
 
 1. **Guest memory is an object of its own** (both pull requests; the name kept is #196's). Lifted code reaches guest
    memory through `rt_gm_base`, a weak symbol at address 0. To the compiler a guest store can then no longer be a
@@ -82,9 +83,11 @@ once, and so is a game's main loop.
 
 So a loop counts its rounds, and at 256 the function calls itself, to go on where the loop is entered (`AGAIN` in
 `rt/cpu.h`, the lifter's `count_loops` and `rare_funcs`). The registers are in the `Cpu` at a call anyway; the flags
-the loop's first instruction reads go with them. Each such call doubles the count before the next, and after 19 no
-more are made. The lifter says how many loops count (`1655 loops count their rounds, in 689 functions; 1015 of them
-have a call inside`, for Stockfish).
+the loop's first instruction reads go with them, and in 32-bit code all of them (`AGAIN_F`): the direction flag is one
+of the function's flags, and no instruction's list of flags names it. A loop that lost it copied backwards and then
+forwards (`fixtures/loops` has such a copy, with and without a call inside). Each such call doubles the count before
+the next, and after 19 no more are made. The lifter says how many loops count (`1655 loops count their rounds, in
+689 functions; 1015 of them have a call inside`, for Stockfish).
 
 Which loops count was settled by measuring what the wrong choices cost:
 
@@ -114,34 +117,6 @@ Which loops count was settled by measuring what the wrong choices cost:
   whole of it was a loop, and `main` was "called from inside a loop". And a jump to another function's entry is
   written as a call of that function, even when this function's instructions run through that entry: it is no way
   round a loop of this one. Stockfish had 684 such loops, each with an entry and nothing that counted.
-
-## The two pull requests side by side
-
-Both were built from the same Stockfish and the same benchmark, on the same machines, runs taken in turn.
-
-| | #196 alone (main) | #197 alone | Together (this page) |
-|---|---|---|---|
-| Stockfish 19 `bench` on the M1, nodes a second | 370,720 | 416,041 (*) | 492,782 |
-| Stockfish 19 `bench` on the Linux machine | 266,444 | 283,789 | 335,380 |
-| Stockfish's module | 52.1 MB | 34.4 MB | 33.2 MB |
-| DAISY's benchmark with `qsort`, the M1 | 1.245 s | 1.186 s (*) | 1.190 s |
-| DAISY's benchmark with `qsort`, the Linux machine | 0.784 s | 0.808 s | 0.802 s |
-| A long loop with a call inside, the M1 | 1.219 s | 1.354 s (*) | 1.203 s |
-| A long loop with a call inside, the Linux machine | 1.115 s | 1.578 s | 1.123 s |
-
-(*) From an earlier sitting at the Mac the same day, in which #196 did 366,531 nodes a second, 1.195 s and 1.236 s.
-
-- **Where a loop enters its function again.** #196 did it on every jump back whose target does not read the flags,
-  in every function, after 1,048,576 rounds, at most 8 times per function in a run ("valves"): 54,616 places in
-  6,178 of Stockfish's 15,941 functions. This page's rule gives 1,655 loops in 689 functions. The valves are gone.
-- **A crash the valves had.** A valve did not carry the flags, and the direction flag is one of a 32-bit function's
-  flags that no instruction's list of flags names. A 32-bit program that copies 3,000,000 bytes backwards in one
-  loop (`std`, then `lodsb; stosb` a byte a round) ended with "pisco: fatal": from round 1,048,576 on it copied
-  forwards. A loop in 32-bit code keeps all its flags here (`AGAIN_F`), and `fixtures/loops` has such a copy, with
-  and without a call inside.
-- **What #197 lacked**: the `pextrw` fix (its Stockfish computed the right nodes, but did the accumulators' work
-  again), lazy flags, the direct call in `qsort`, the faster start, and loops with a call.
-- **What #196 lacked**: changes 3, 4, 7 and 8 above, and the cheaper `pmulhw`.
 
 ## Numbers
 
@@ -175,8 +150,8 @@ for the benchmark and 15 for the 29-line program, nothing else running:
 | A 29-line program, start to end | 0.153 s | 0.078 s | 0.078 s (Node alone: 0.024 s) | |
 
 The lifted Stockfish runs its SSE4.1 code (the virtual CPU reports no AVX); its native build on this machine chose
-its AVX-512 code, so that column is not like for like ([research/daisy-speed.md](research/daisy-speed.md) has the
-SSE4.1 build's native number, about 700,000).
+its AVX-512 code, so that column is not like for like. Its SSE4.1 build, the one PISCO runs, does about 700,000
+natively, measured under Wine with libgcc's CPU check patched to see no OSXSAVE ([folded](folded.md#daisy-speed-196)).
 
 **Why the benchmark gained less on the M1.** Timed under V8's compilers alone (#197's build, earlier in the work):
 on the M1 the fast one alone takes 1.157 s and the better one alone 1.117 s; on the Linux machine, 1.513 s and
@@ -208,7 +183,7 @@ tests/run.sh loops bench                       # the fixtures: right first
 BASE=windows-x64 tools/build-app.sh <exe> out/<app>      # its log says how many loops count their rounds
 node web/run-node.mjs out/<app>/app.wasm <exe>
 node --cpu-prof --cpu-prof-dir=/tmp/prof web/run-node.mjs out/<app>/app.wasm <exe>   # where the time goes
-LIFTER_AGAIN=0 ...                             # no loop counts its rounds (the lifter reads it)
+LIFTER_AGAIN=0 ...                             # no loop counts its rounds (the lifter reads it; a lift of its own for pisco build)
 ```
 
 A machine that is building something gives timings that are wrong by half: wait for it, or count CPU time.

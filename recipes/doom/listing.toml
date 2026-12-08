@@ -43,3 +43,10 @@ pad = [
   ["x", "Run"],
   ["menu", "Menu"],
 ]
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#3a1410", "#0d0605"]
+ink = "#ffffff"
+motif = "frame"
+face = "wide"

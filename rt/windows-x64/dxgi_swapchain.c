@@ -140,9 +140,12 @@ IMP(dxgi, SwapChain_Present) {
   if (rt_clock_virtual()) { rt_clock_advance_frame(); RET(S_OK); return; }
   if (interval && !d3d12_pace_off()) {
     static u64 next; u64 now = (u64)host_now_us(), period = 16667ull * (interval > 4 ? 4 : interval);
-    if (!next || now > next + period) next = now;
+    // (a frame that comes later than its time is shown at once: the wait is only what is left of the period. An app
+    // slower than the display, Testing Chambers at 58 ms a frame, used to wait a whole period more after every frame)
+    if (!next) next = now;
     next += period;
     if (next > now) { struct timespec ts = {(time_t)((next - now) / 1000000), (long)((next - now) % 1000000) * 1000}; nanosleep(&ts, 0); }
+    else next = now;
   }
   RET(S_OK);
 }

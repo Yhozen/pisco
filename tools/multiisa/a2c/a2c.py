@@ -349,6 +349,7 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
         if m in ('adcs', 'sbcs'): return SETR(rn(0), f'ADDC{sfx}({V(1)},({T}){b},C)')
         return SETR(rn(0), f'({T})({V(1)}+({T}){b}+C)')
     if m == 'ngc': return SETR(rn(0), f'({T})(~{V(1)}+C)')
+    if m == 'ngcs': return SETR(rn(0), f'ADDC{sfx}(0,({T})(~{V(1)}),C)')
     if m in ('neg', 'negs') and not vec(0):
         return SETR(rn(0), f'SUBS{sfx}(0,{V(1)})' if m == 'negs' else f'({T})(0-{V(1)})')
     if m in ('mvn', 'not') and vec(0):
@@ -379,7 +380,8 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
         if m == 'ubfx': return SETR(rn(0), f'({v}>>{lsb})&{mask}')
         if m == 'sbfx': return SETR(rn(0), f'({T})((({S})({v}<<{w - lsb - wid}))>>{w - wid})')
         if m == 'ubfiz': return SETR(rn(0), f'({T})(({v}&{mask})<<{lsb})')
-        if m == 'sbfiz': return SETR(rn(0), f'({T})(((({S})({v}<<{w - wid}))>>{w - wid})<<{lsb})')
+        # (the sign-extended field shifted left unsigned: a negative signed value shifted left is undefined in C)
+        if m == 'sbfiz': return SETR(rn(0), f'({T})(({T})((({S})({v}<<{w - wid}))>>{w - wid})<<{lsb})')
         d = f'(({T}){R(rn(0))})'
         if m == 'bfxil': return SETR(rn(0), f'({d}&~{mask})|(({v}>>{lsb})&{mask})')
         return SETR(rn(0), f'({d}&~({T})({mask}<<{lsb}))|({T})(({v}&{mask})<<{lsb})')
@@ -390,6 +392,11 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
         s = ops[3].imm
         return SETR(rn(0), f'({T})((({T}){R(rn(2))}>>{s})|(({T}){R(rn(1))}<<{w - s}))' if s else R(rn(2)))
     if m == 'clz': return SETR(rn(0), f'CLZ{sfx}({R(rn(1))})')
+    # CLS: the leading zeros of x<N-1:1> EOR x<N-2:0>, an N-1-bit value (its top bit cleared here, so one less)
+    if m == 'cls': x = f'(({T}){R(rn(1))})'; return SETR(rn(0), f'({T})(CLZ{sfx}(({T})({x}^({x}>>1))&(({T})~({T})0>>1))-1)')
+    if m == 'bfc':
+        lsb, wid = ops[1].imm, ops[2].imm
+        return SETR(rn(0), f'(({T}){R(rn(0))})&~({T})(0x{(1 << wid) - 1:x}ULL<<{lsb})')
     if m == 'mul': return SETR(rn(0), f'({T})({V(1)}*{V(2)})')
     if m == 'madd': return SETR(rn(0), f'({T})({V(3)}+{V(1)}*{V(2)})')
     if m == 'msub': return SETR(rn(0), f'({T})({V(3)}-{V(1)}*{V(2)})')
@@ -649,6 +656,9 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
     if m in ('smsubl', 'umsubl'):
         p_ = f'((u64)(u32){R(rn(1))}*(u64)(u32){R(rn(2))})' if m[0] == 'u' else f'((u64)((i64)(i32){R(rn(1))}*(i64)(i32){R(rn(2))}))'
         return SETR(rn(0), f'{R(rn(3))}-{p_}')
+    if m in ('smnegl', 'umnegl'):
+        p_ = f'((u64)(u32){R(rn(1))}*(u64)(u32){R(rn(2))})' if m[0] == 'u' else f'((u64)((i64)(i32){R(rn(1))}*(i64)(i32){R(rn(2))}))'
+        return SETR(rn(0), f'0-{p_}')
     if m == 'mrs':
         if 'fpcr' in ins.op_str or 'fpsr' in ins.op_str: return SETR(rn(0), '0')
         if 'dczid_el0' in ins.op_str: return SETR(rn(0), '0x14')  # DZP: DC ZVA prohibited (block size 64)

@@ -11,20 +11,27 @@ they point to.
 | --- | --- | --- |
 | `learn-alchemy` | `skills/learn-alchemy/SKILL.md` | the Pisco stack, its state store, reading a plan without changing anything |
 | `test-behaviour` | `skills/test-behaviour/SKILL.md` | picking a test's shape; planting a bug |
-| `uncomplect` | `skills/uncomplect/SKILL.md` | design reviews: finding braided responsibilities and fencing them apart |
-| `investigate-a-failure` | `skills/investigate-a-failure/SKILL.md` | crashes, flaky tests, wrong output, slow runs |
 
 ## Written here
 
-Three skills are PISCO's own, written for the store (`apps/store/PLAN.md`), not copied: GPL-2.0-or-later, as the
+Two skills are PISCO's own, written for the store (`apps/store/PLAN.md`), not copied: GPL-2.0-or-later, as the
 rest of the repository (`cloud/REUSE.toml`). No upstream skill for Effect UI existed when they were written; if one
 appears, take it and record it in the table above.
 
 | Skill | Use it for |
 | --- | --- |
 | `port-a-mock` | one mock screen to one Effect UI page: the mocks' CSS kept, compared with its screenshot |
-| `embed-the-player` | the player's frame and its messages (`docs/player.md`) in the Stage |
 | `add-a-listing` | a new app in the store: its `listing.toml`, what is derived and never typed, its picture |
+
+## Removed
+
+On 2026-12-08, as unused: nothing in cloud/'s notes or in another skill sent an agent to them, and none had changed
+since it was added.
+
+- `uncomplect` and `investigate-a-failure` (rat-stack's `skills/uncomplect/`, `skills/investigate-a-failure/`):
+  methods for design reviews and for finding a failure's cause, with little of cloud/ in them.
+- `embed-the-player` (written here): the Player is built (`apps/store/src/player/`), with other message names than
+  the skill gave. The player's contract is `docs/player.md`.
 
 ## Ownership
 
@@ -48,7 +55,3 @@ matter, used by rat-stack's site, is dropped.
   cannot change the account, agents never deploy, and the gotchas found while building it.
 - **test-behaviour**: the Foldkit Scene section is dropped (no interface here yet); the HTTP section is new: the real
   Worker in miniflare, and the same checks run against the deployed site.
-- **uncomplect**: the braids are cloud/'s (HTTP policy, the Store service, infra imports, input decoding); the
-  rat-stack braids about capabilities, machines, features and flags are dropped until cloud/ has them.
-- **investigate-a-failure**: the principle files it links (not copied here) are summarised in place; the torn-read
-  example is kept and labelled as rat-stack's; `docs/hosts.md` is named as this repository's own case.

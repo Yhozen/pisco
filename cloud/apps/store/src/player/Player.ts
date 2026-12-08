@@ -43,6 +43,18 @@ export const PlayerMessage = UiSchema.TaggedEnum({
 
 export type PlayerMessage = typeof PlayerMessage.Type;
 
+// What a run came to, for a page that follows it (the launcher's chain): the app's first picture or line, its end, a
+// crash, a browser that cannot run it, and the frame given up for the poster.
+export const PlayerEvents = UiSchema.TaggedEnum({
+  Started: { firstMs: Schema.Number },
+  Exited: { code: Schema.Number, ms: Schema.Number },
+  Crashed: { code: Schema.Number, line: Schema.String },
+  Refused: { what: Schema.Literals(["isolation", "webgpu", "jspi", "absent"]) },
+  Stopped: {},
+});
+
+export type PlayerEvents = typeof PlayerEvents.Type;
+
 const StartButton = Html.ref("StartButton", "button");
 
 const FullScreenButton = Html.ref("FullScreenButton", "button");
@@ -96,8 +108,16 @@ const stepOrder = ["fetching", "compiling", "starting"] as const;
 
 export const PlayerNoDeps = Html.component({
   name: "Player",
-  // `args`: what to run the app with, in place of its own arguments.
-  props: Schema.Struct({ app: CatalogueApp, play: Schema.String, args: Schema.optional(Schema.String) }),
+  // `args`: what to run the app with, in place of its own arguments. `start`: the click was made already (the
+  // launcher's Play), so it starts at once. `place`: "computer" when PISCO serves the page, which has no store's pages
+  // to link to.
+  props: Schema.Struct({
+    app: CatalogueApp,
+    play: Schema.String,
+    args: Schema.optional(Schema.String),
+    start: Schema.optional(Schema.Boolean),
+    place: Schema.optional(Schema.Literals(["web", "computer"])),
+  }),
   model: Schema.Struct({
     stage: Stage,
     runs: Schema.Number,
@@ -106,8 +126,18 @@ export const PlayerNoDeps = Html.component({
     notices: Schema.Number,
   }),
   message: PlayerMessage,
+  events: PlayerEvents,
 }).make({
-  init: () => ({ stage: Stage.Poster(), runs: 0, fullScreen: false, notice: null, notices: 0 }),
+  init: ($) => ({
+    stage:
+      $.props.start === true
+        ? Stage.Framed({ run: 1, src: sourceOf($.props.play, $.props.args), phase: Phase.Opening() })
+        : Stage.Poster(),
+    runs: $.props.start === true ? 1 : 0,
+    fullScreen: false,
+    notice: null,
+    notices: 0,
+  }),
   update: ($, message) => {
     const { model, props } = $;
 
@@ -122,7 +152,9 @@ export const PlayerNoDeps = Html.component({
 
     // The button that was clicked goes with the bar: the focus goes to the start button, not to the top of the page.
     const toPoster = () =>
-      $.evolve({ stage: Stage.Poster() }).run(HtmlCommand.Focus.make({ ref: StartButton }).pipe(Command.asNoop));
+      $.evolve({ stage: Stage.Poster() })
+        .run(HtmlCommand.Focus.make({ ref: StartButton }).pipe(Command.asNoop))
+        .emit(PlayerEvents.Stopped());
 
     const notify = (text: string, stage = model.stage) => {
       const id = model.notices + 1;
@@ -160,7 +192,9 @@ export const PlayerNoDeps = Html.component({
         const stage = framed(run);
 
         return stage !== null && Phase.is("Opening")(stage.phase)
-          ? $.evolve({ stage: Stage.Framed({ ...stage, phase: Phase.Unsupported({ what: "absent" }) }) })
+          ? $.evolve({ stage: Stage.Framed({ ...stage, phase: Phase.Unsupported({ what: "absent" }) }) }).emit(
+              PlayerEvents.Refused({ what: "absent" }),
+            )
           : $;
       },
       Heard: ({ run, says }) => {
@@ -179,7 +213,23 @@ export const PlayerNoDeps = Html.component({
         const heard = Stage.Framed({ ...stage, phase });
 
         if (says.type === "first-frame" && Phase.is("Running")(phase)) {
-          return $.evolve({ stage: heard }).run(HtmlCommand.Focus.make({ ref: Frame }).pipe(Command.asNoop));
+          return $.evolve({ stage: heard })
+            .run(HtmlCommand.Focus.make({ ref: Frame }).pipe(Command.asNoop))
+            .emit(PlayerEvents.Started({ firstMs: phase.firstMs }));
+        }
+
+        const ended = Phase.match(phase, {
+          Opening: () => null,
+          Loading: () => null,
+          Running: () => null,
+          Leaving: () => null,
+          Ended: ({ code, ms }) => PlayerEvents.Exited({ code, ms }),
+          Crashed: ({ code, line }) => PlayerEvents.Crashed({ code, line }),
+          Unsupported: ({ what }) => PlayerEvents.Refused({ what }),
+        });
+
+        if (ended !== null && !Phase.isAnyOf(["Ended", "Crashed", "Unsupported"])(stage.phase)) {
+          return $.evolve({ stage: heard }).emit(ended);
         }
 
         if (says.type === "save") {
@@ -347,10 +397,11 @@ export const PlayerNoDeps = Html.component({
                 h.div.class("row").children(
                   recording !== null &&
                     button(PlayerMessage.ClickedRecording(), "button--power").children("Watch a recording"),
-                  h.a
-                    .class("button")
-                    .attr("href", StoreRoute.Get.href({ search: { app: h.props.app.name } }))
-                    .children("Run it on your computer"),
+                  h.props.place !== "computer" &&
+                    h.a
+                      .class("button")
+                      .attr("href", StoreRoute.Get.href({ search: { app: h.props.app.name } }))
+                      .children("Run it on your computer"),
                 ),
               ),
           ),
@@ -420,13 +471,14 @@ export const PlayerNoDeps = Html.component({
             h.span.class("num").children(`${first} at ${took(firstMs)}, done at ${took(ms)}`),
           grow,
           startAgain(PlayerMessage.ClickedStart()),
-          CopyButton(h, {
-            key: "share",
-            props: {
-              label: "Share",
-              what: Copied.Address({ path: StoreRoute.App.href({ params: { name: app.name } }) }),
-            },
-          }),
+          h.props.place !== "computer" &&
+            CopyButton(h, {
+              key: "share",
+              props: {
+                label: "Share",
+                what: Copied.Address({ path: StoreRoute.App.href({ params: { name: app.name } }) }),
+              },
+            }),
         ],
         Crashed: ({ code }) => [status("bad", `Stopped, exit ${code}`)],
         Unsupported: ({ what }) => [status("bad", "Not running"), grow, h.span(missing[what].bar)],

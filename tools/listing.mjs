@@ -14,6 +14,7 @@ const KEYS = {
   schema: [true, 'int'], type: [true, 'str'], title: [true, 'str'], subtitle: [false, 'str'], year: [false, 'int'],
   maker: [true, 'str'], publisher: [false, 'str'], blurb: [true, 'str'], about: [true, 'str'], devices: [true, 'list'],
   controls: [false, 'pairs'], saves: [false, 'str'], get: [false, 'table'], build: [false, 'table'], touch: [false, 'table'],
+  card: [false, 'table'],
 };
 export const LISTING_KEYS = Object.keys(KEYS);
 // an app without a recipe has these as well
@@ -24,6 +25,12 @@ const BUILD_KEYS = { seconds: [true, 'num'], installed_bytes: [true, 'int'], mac
 // web/browser/touch.js), each with the word drawn on it
 const TOUCH_KEYS = { pad: [true, 'pairs'] };
 // the player's option for a listing's touch (&touch=<it>, docs/player.md#touch): control:label, separated by commas
+// [card]: how the launcher draws the app's title card, since it shows no art of a game we do not build: a gradient of
+// two colours, the title's ink and type, and a motif of ours (frame: the app's own poster, for an app we build and show)
+const CARD_KEYS = { colours: [true, 'list'], ink: [true, 'str'], motif: [true, 'str'], face: [true, 'str'] };
+export const MOTIFS = ['frame', 'portals', 'paint', 'rocks', 'chambers', 'moon', 'stripes', 'maze', 'pyramid'];
+export const FACES = ['sans', 'serif', 'mono', 'wide'];
+const COLOUR = /^#[0-9a-f]{6}$/;
 export const touchOption = (touch) => touch.pad.map(({ control, label }) => `${control}:${encodeURIComponent(label)}`).join(',');
 
 function check(t, keys, where, bad) {
@@ -65,6 +72,14 @@ export function readListing(file, inputs) {
     }
     if (!(t.devices ?? []).includes('gamepad')) bad.push(`${where}: [touch]: the pad drawn is the app's gamepad, and devices does not have gamepad`);
   }
+  if (t.card) {
+    check(t.card, CARD_KEYS, `${where}: [card]`, bad);
+    const { colours, ink, motif, face } = t.card;
+    if (Array.isArray(colours) && (colours.length !== 2 || !colours.every((c) => COLOUR.test(c)))) bad.push(`${where}: [card]: colours: two colours, each #rrggbb (lower case)`);
+    if (typeof ink === 'string' && !COLOUR.test(ink)) bad.push(`${where}: [card]: ink: ${ink}: a colour, #rrggbb (lower case)`);
+    if (typeof motif === 'string' && !MOTIFS.includes(motif)) bad.push(`${where}: [card]: motif: ${motif}: one of ${MOTIFS.join(', ')}`);
+    if (typeof face === 'string' && !FACES.includes(face)) bad.push(`${where}: [card]: face: ${face}: one of ${FACES.join(', ')}`);
+  }
   const listing = {
     type: t.type, title: t.title, subtitle: t.subtitle ?? null, year: t.year ?? null, maker: t.maker, publisher: t.publisher ?? null,
     blurb: t.blurb, about: (t.about ?? '').trim().split(/\n\s*\n/).map((p) => p.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean),
@@ -72,6 +87,7 @@ export function readListing(file, inputs) {
     get: t.get ? Object.fromEntries(Object.entries(t.get).map(([id, g]) => [id, { how: g.how, page: g.page ?? null }])) : null,
     build: t.build ? { seconds: t.build.seconds, installed_bytes: t.build.installed_bytes, machine: t.build.machine, date: t.build.date } : null,
     touch: Array.isArray(t.touch?.pad) ? { pad: t.touch.pad.filter((p) => Array.isArray(p)).map(([control, label]) => ({ control, label })) } : null,
+    card: t.card ? { colours: t.card.colours, ink: t.card.ink, motif: t.card.motif, face: t.card.face } : null,
   };
   if (!inputs) Object.assign(listing, { base: t.base, state: t.state, why: t.why });
   return { listing, errors: bad };

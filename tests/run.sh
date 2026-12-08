@@ -18,10 +18,31 @@
 #            multiply-adds and register copies: each line must be what the same source prints built for this
 #            machine (fixtures/loops/expected.txt), the lifted C must hold a loop that keeps its flags, and the
 #            lifter must say a loop with a call inside counts its rounds
+#   insn     tools/proofs/x86/native.sh: 1,506 instruction forms (tools/proofs/x86/gen.py) assembled, lifted, and run
+#            on this machine's CPU from 2,000 register states each, against the lifted C with the real rt/cpu.h and
+#            against x86spec.h, written from Intel's manual: both must leave what the CPU leaves (bits the manual
+#            leaves undefined aside) and stop where it faults. No prover (`tests/run.sh proofs` proves the same forms).
+#            Skipped without x86-64, GNU as, ld and objcopy, clang, or the built lifter
+#   rv64insn tools/proofs/rv64/check.sh: the RV64 front end's 450 forms (tools/proofs/rv64/gen.py: integer,
+#            compressed, loads, stores, atomics, F and D) assembled by llvm-mc, lifted by `lifter --rv64-one`, and run
+#            in Unicorn (QEMU's RISC-V core) from 2,000 states each, against the lifted C with the real
+#            rt/linux-rv64/rv64.h (on this machine, and as wasm in Node when wasi-sdk is there) and against rvspec.h,
+#            written from the RISC-V manual: both must leave what Unicorn leaves, but for the forms in
+#            tools/proofs/rv64/known.txt. 35 s. Skipped without llvm-mc, clang, the built lifter, or Unicorn's C
+#            library (pip install unicorn==2.1.4; PROOFS_PYTHON names the python3 it is in)
+#   a64insn  tools/proofs/a64/check.sh: 1,155 AArch64 integer, load and store forms (tools/proofs/a64/gen.py)
+#            assembled (llvm-mc), lifted one word at a time (`lifter --a64-one`), and run in Unicorn (QEMU's AArch64
+#            core: this step's CPU) from 2,000 states each, against the lifted C with the real rt/linux-a64/a64.h
+#            and against a64spec.h, written from the Arm ARM. No prover (`tools/proofs/run.sh a64` proves the same
+#            forms). Skipped without llvm-mc, clang, the built lifter, or a python3 that imports unicorn
+#            (PROOFS_PYTHON)
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again)
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
 #            printf family with its arguments in the call, more than four and doubles among them, and its qsort
+#   ucrt     fixtures/ucrt, a 64-bit program (llvm-mingw) that calls the Universal C runtime's API sets: the wide file
+#            functions, fgetwc / fputwc, _Getdays, _Gettnames, _Strftime, _Wcsftime and their kin; what it prints in
+#            Node, strict, must be what it prints under Wine (fixtures/ucrt/expected.txt)
 #   dos      two small LE programs in Node: a jump and fall-through into a separate lifted entry preserve the flags
 #   atari2600  tests/atari2600.sh: an Atari 2600 cartridge of our own (8 KB, E0 bank switching), made by the test,
 #            lifted and run in Node: its RAM holds the values its code works out (decimal arithmetic, a table of
@@ -91,6 +112,15 @@
 #            AgentFS reads, what the host writes the guest reads, a file open and a loop writing across a snapshot
 #            (needs the Linux image; out/tools/agentfs from tools/setup-agentfs.sh cli, or the SDK)
 #   changelog  tools/changelog.mjs: every entry in changelog/ (the changelog on GitHub Pages) is well formed
+#   proofs   (not in the default) tools/proofs/run.sh: the proof of concept of docs/research/formal-verification.md.
+#            1,506 instruction forms, assembled and lifted, proved by CBMC to leave every register and flag as Intel's
+#            manual says (tools/proofs/x86: the forms known to fail are listed there, and the step fails when the list
+#            changes); the RV64 and AArch64 front ends' integer forms against their manuals the same way
+#            (tools/proofs/rv64, tools/proofs/a64); the same facts in Lean and in Rocq; the GPU ring's model checked by
+#            TLC. 85 minutes. A leg
+#            whose prover is not in ~/tools/proofs is skipped (tools/proofs/setup.sh)
+#   folded   tests/folded.mjs: every record in docs/folded.md names its full text at a commit (found there when the
+#            commit is in this clone), every link to a record finds one, and no Markdown link points to a missing page
 #   chrome   hello, threads and cxx again in headless Chrome (WebGPU on SwiftShader), the 32-bit apps and linux-hello
 #   web      tests/web.sh: images exported for a web server (tools/web-export.mjs) the same twice, run in headless
 #            Chrome from the tree as from their folders, and the player embedded and driven through its states
@@ -184,13 +214,14 @@
 #   xcl      tests/gfx/xcl.sh: XCL's console test title in Chrome, when it has been built into out/xcltitle-game
 #   d3d11    tests/gfx/d3d11.sh: the Direct3D 11 fixtures (fixtures/d3d11: a triangle; a textured cube with depth,
 #            an index buffer and constant buffers; render to texture with blending; a compute shader; levels, arrays,
-#            cube maps, cleared unordered access views and the state read back; multisampling and queries), their HLSL
+#            cube maps, cleared unordered access views and the state read back; multisampling and queries; indirect
+#            draws and a dispatch with their arguments on the GPU, BC1 and R8 levels), their HLSL
 #            compiled by Microsoft's d3dcompiler_47.dll under Wine (D3DCOMPILER: ezEngine's release has it; skipped
 #            without it or without Wine), run under Wine: what they print, their frames' checksums and the compute
 #            shader's numbers, must be fixtures/d3d11/expected.txt; their pictures go to out/oracle/d3d11. Then the
-#            six lifted (rt/windows-x64/d3d11.c), strict in Node, and with tools/shader-prep.mjs and Chrome
+#            seven lifted (rt/windows-x64/d3d11.c), strict in Node, and with tools/shader-prep.mjs and Chrome
 #            played against Wine's pictures and what they print
-#   d3d11w64 the same, the six built as wasm64 with the high heap (D3D11_WIDTH=wasm64): their resources, the GPU ring
+#   d3d11w64 the same, the seven built as wasm64 with the high heap (D3D11_WIDTH=wasm64): their resources, the GPU ring
 #            and the fences above 4 GiB. Needs the wasm64 C library (tools/setup-toolchain.sh wasm64). Not a default step
 #   rtshaders  tests/gfx/runtime-shaders.sh: shaders without a translation in the image, translated by the GPU back end
 #            at run time (web/gpu/dxbc2wgsl.js): fixtures/d3d11-runtime draws with three DXBC shaders of ezEngine's
@@ -199,12 +230,26 @@
 #   audio    tests/audio/run.sh: the XMA2 / Opus decoders (builds FFmpeg's the first time)
 #   wasapi   tests/audio/wasapi.sh: fixtures/wasapi (WASAPI's shared mode, polled and event-driven) in Node, strict:
 #            what it prints Wine's (fixtures/wasapi/expected.txt) on the virtual and the host's clock, its two tones
-#            the same samples on two runs, their course Wine's recording's when the oracle's is there
+#            the same samples on two runs, their course Wine's recording's when the oracle's is there; with --threads
+#            (each tone on a thread of its own) the same lines, and the recording several threads wrote (SW_AUDIO_WAV)
+#            the same two seconds and the same samples, twice
+#   rawinput tests/rawinput.sh: fixtures/rawinput (raw input as ezEngine reads it) in Node, strict, playing its
+#            session: each key and mouse event as WM_INPUT and as the legacy message (and TranslateMessage's
+#            WM_CHAR), then with RIDEV_NOLEGACY and
+#            the mouse removed; what it prints fixtures/rawinput/expected.txt, twice
+#   clockthreads  tests/clockthreads.sh: fixtures/clockthreads (a thread that calls Sleep(10) in a loop, one that
+#            sleeps and signals the main thread, one that spins on Sleep(0), while the main thread presents 120
+#            frames) in Node, strict, on the virtual clock: the times it prints are the frames times 16.667 ms plus
+#            what the main thread waited and slept (fixtures/clockthreads/expected.txt), twice
 #   memory64 tests/memory64/run.sh: guest memory past 4 GiB (docs/memory.md): lifted code alone at 5 GiB, then
 #            fixtures/memory64 built as wasm64 (tools/build-app.sh WIDTH=wasm64), in Node, at 3.9 to 12 GiB touched
 #            sparsely: what it prints must be what it prints under Wine (fixtures/memory64/expected.txt). Skipped
 #            without the wasm64 C library (tools/setup-toolchain.sh wasm64). Not a default step
-# Default: build layout spec store node bench loops win32 win64 wasapi dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
+#   launcher launcher/shell/test/smoke.mjs: PISCO Play (Electron) in a window, under Xvfb with metacity when there is no
+#            screen: the window from a pisco:// link, isolation and WebGPU, a second instance's link, Doom's first
+#            frame (the official image, pulled), the server it starts stopped on quit. Skipped without
+#            launcher/shell/node_modules (npm ci there). Not a default step
+# Default: build layout spec store node bench loops win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
@@ -227,6 +272,9 @@ build() {
   mkdir -p fixtures/dll/game
   "$CXX" -O2 -static -shared fixtures/dll/lib.cpp -o fixtures/dll/game/gamelib.dll -Wl,--out-implib,fixtures/dll/game/libgamelib.a || return 1
   "$CXX" -O2 -static fixtures/dll/main.cpp -o fixtures/dll/game/title.exe -Lfixtures/dll/game -lgamelib || return 1
+  # (a plugin the title loads itself, and a DLL only the plugin imports)
+  "$CXX" -O2 -static -shared fixtures/dll/helper.cpp -o fixtures/dll/game/helper.dll -Wl,--out-implib,fixtures/dll/game/libhelper.a || return 1
+  "$CXX" -O2 -static -shared fixtures/dll/plugin.cpp -o fixtures/dll/game/plugin.dll -Lfixtures/dll/game -lhelper || return 1
   (cd fixtures/hello && cargo build -q --release --target i686-pc-windows-msvc) || return 1
   # the exe and its DLL again as 32-bit programs (several 32-bit images lifted together)
   local CXX32=$MINGW/bin/i686-w64-mingw32-clang++; mkdir -p fixtures/dll/game32
@@ -278,6 +326,14 @@ win32() {
   if cmp -s out/crt32/got.txt fixtures/crt32/expected.txt; then echo "crt32: $(wc -l < fixtures/crt32/expected.txt) lines (msvcrt.dll maths and printf, SList) equal what it prints under Wine"
   else echo "crt32: differs from what it prints under Wine (< ours, > Wine):"; diff out/crt32/got.txt fixtures/crt32/expected.txt | head -12; ok=1; fi
   return $ok
+}
+ucrt() {
+  local d=out/ucrt
+  fixtures/ucrt/build.sh $d > /dev/null || { echo "ucrt: does not compile"; return 1; }
+  BASE=windows-x64 tools/build-app.sh $d/ucrt.exe $d/wasm > out/ucrt.build.log 2>&1 || { echo "ucrt: build failed (out/ucrt.build.log)"; return 1; }
+  SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/ucrt.exe > $d/got.txt 2>&1
+  if cmp -s $d/got.txt fixtures/ucrt/expected.txt; then echo "ucrt: $(wc -l < fixtures/ucrt/expected.txt) lines (file names, wide streams, time names and strftime) equal what it prints under Wine"
+  else echo "ucrt: differs from what it prints under Wine (< ours, > Wine):"; diff $d/got.txt fixtures/ucrt/expected.txt | head -12; return 1; fi
 }
 linux() {
   local d=out/linux-hello
@@ -639,7 +695,7 @@ WINSDK=${WINSDK:-$HOME/winsdk}
 SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.zip}
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
-for s in ${*:-build layout spec store relay node bench loops win32 win64 wasapi dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog}; do case $s in
+for s in ${*:-build layout spec store relay node bench loops insn rv64insn a64insn win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog folded}; do case $s in
   build)  step build build ;;
   layout) step layout tests/layout.sh ;;
   spec) step spec tests/spec.sh ;;
@@ -648,8 +704,12 @@ for s in ${*:-build layout spec store relay node bench loops win32 win64 wasapi 
   node)   LINES_SHOWN=8 step node tests/regress.sh ;;
   bench)  step bench bench ;;
   loops)  LINES_SHOWN=2 step loops loops ;;
+  insn)   if why=$(tools/proofs/x86/native.sh can); then step insn tools/proofs/x86/native.sh test out/insn; else echo "skip  insn: $why"; fi ;;
+  rv64insn) if why=$(tools/proofs/rv64/check.sh can); then step rv64insn tools/proofs/rv64/check.sh test out/rv64insn; else echo "skip  rv64insn: $why"; fi ;;
+  a64insn) if why=$(tools/proofs/a64/check.sh can); then step a64insn tools/proofs/a64/check.sh test out/a64insn; else echo "skip  a64insn: $why"; fi ;;
   win32)  LINES_SHOWN=4 step win32 win32 ;;
   win64)  step win64 win64 ;;
+  ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   dos)    step dos bash tests/dos.sh ;;
   atari2600) step atari2600 bash tests/atari2600.sh ;;
   atari800xl) step atari800xl bash tests/atari800xl.sh ;;
@@ -688,6 +748,8 @@ for s in ${*:-build layout spec store relay node bench loops win32 win64 wasapi 
   gdi)    LINES_SHOWN=5 step gdi gdi ;;
   d3dreflect) step d3dreflect d3dreflect ;;
   changelog) step changelog node tools/changelog.mjs ;;
+  proofs) if [ -d "${PROOFS_TOOLS:-$HOME/tools/proofs}" ]; then LINES_SHOWN=8 step proofs tools/proofs/run.sh; else echo "skip  proofs: no provers in ${PROOFS_TOOLS:-$HOME/tools/proofs} (tools/proofs/setup.sh)"; fi ;;
+  folded) step folded node tests/folded.mjs ;;
   d3dx)   if [ -f "$D3DX_DLL" ]; then step d3dx d3dx; else echo "skip  d3dx: no d3dx9_35.dll in D3DX_DLL=$D3DX_DLL (Tag's installer has one)"; fi ;;
   ndgfx)  if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=16 ND=$ND step ndgfx tests/gfx/nd.sh; else echo "skip  ndgfx: the game is not installed (ND=$ND)"; fi ;;
   ndplay) if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=16 ND=$ND step ndplay tests/gfx/ndplay.sh; else echo "skip  ndplay: the game is not installed (ND=$ND)"; fi ;;
@@ -716,16 +778,21 @@ for s in ${*:-build layout spec store relay node bench loops win32 win64 wasapi 
           else export D3DCOMPILER; LINES_SHOWN=4 step d3d11 tests/gfx/d3d11.sh; fi ;;
   d3d11w64) if [ ! -f "${D3DCOMPILER:=$HOME/oracle/ez/ezEngine.Release.26.9.0/Output/Bin/WinVs2026Dev64/d3dcompiler_47.dll}" ]; then echo "skip  d3d11w64: no d3dcompiler_47.dll at D3DCOMPILER=$D3DCOMPILER (ezEngine's release has it)"
           elif [ ! -x "${WINE_HOME:-$HOME/opt/wine-11.22-amd64-wow64}/bin/wine" ]; then echo "skip  d3d11w64: no Wine (tools/oracle-wine/setup.sh)"
-          elif [ ! -d "${WASM64_SYSROOT:-$HOME/tools/wasm64-sysroot-34}" ]; then echo "skip  d3d11w64: no wasm64 C library (tools/setup-toolchain.sh wasm64)"
+          elif [ ! -d "${WASM64_SYSROOT:-$HOME/tools/wasm64-sysroot-34.1}" ]; then echo "skip  d3d11w64: no wasm64 C library (tools/setup-toolchain.sh wasm64)"
           else export D3DCOMPILER; D3D11_WIDTH=wasm64 LINES_SHOWN=5 step d3d11w64 tests/gfx/d3d11.sh; fi ;;
   rtshaders) if [ ! -f "${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}" ]; then echo "skip  rtshaders: no ezEngine release at EZ_ZIP=${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}"
           elif [ ! -x "${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  rtshaders: no llvm-mingw (tools/setup-toolchain.sh mingw)"
           else LINES_SHOWN=4 step rtshaders tests/gfx/runtime-shaders.sh; fi ;;
   audio)  step audio tests/audio/run.sh ;;
   wasapi) LINES_SHOWN=3 step wasapi tests/audio/wasapi.sh ;;
+  rawinput) step rawinput tests/rawinput.sh ;;
+  clockthreads) step clockthreads tests/clockthreads.sh ;;
   memory64) LINES_SHOWN=8 step memory64 bash tests/memory64/run.sh ;;
   x64)    if [ -x "${MUSL:-$HOME/tools/musl-1.2.5}/bin/musl-gcc" ]; then LINES_SHOWN=14 step x64 tests/x64.sh; else echo "skip  x64: no musl (tools/setup-toolchain.sh musl)"; fi ;;
   xcl)    if [ -f out/xcltitle-game/xcl_testtitle.exe ]; then LINES_SHOWN=3 step xcl tests/gfx/xcl.sh; else echo "skip  xcl: out/xcltitle-game/xcl_testtitle.exe is not built"; fi ;;
+  launcher) if [ ! -d launcher/shell/node_modules ]; then echo "skip  launcher: launcher/shell/node_modules is not there (npm ci in launcher/shell)"
+          elif [ -n "${DISPLAY:-}" ] || [ "$(uname)" = Darwin ]; then LINES_SHOWN=2 step launcher node launcher/shell/test/smoke.mjs
+          else LINES_SHOWN=2 step launcher xvfb-run -a -s '-screen 0 1600x1000x24' sh -c 'metacity > /dev/null 2>&1 & node launcher/shell/test/smoke.mjs'; fi ;;
   *) echo "unknown step: $s"; fail=1 ;;
 esac; done
 exit $fail

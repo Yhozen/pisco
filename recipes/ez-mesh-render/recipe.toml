@@ -87,3 +87,6 @@ translate = ['C:\ezEngine\Output\ShaderCache\DX11_SM50']
 width = "wasm64"
 # the lifted C in 16 files of about 12 MB: clang needs about 1.3 GB for each instead of 2.5 (two at once on 8 GB)
 split = 16
+# without GVN's search for the store a load depends on: nine tenths of clang's time on this code (one file in 37 s
+# for 386 s, its object the same size). Stockfish so built runs 5 % slower (docs/ezengine.md, With main's lifter)
+opt = "-O2 -mllvm -enable-gvn-memdep=false"

@@ -49,12 +49,12 @@ this stack keep them).
 | Effect and Effect UI's own guides | the installed package: `node_modules/effect/AGENTS.md` and `ai-docs/src/90_ui/` | everything; not a skill to install, the first thing to read (AGENTS.md says how) |
 | `test-behaviour` | rat-stack (`npx skills add joelhooks/rat-stack`) | choosing a Story, a Scene or a property test, and planting a bug to prove a test |
 | `learn-alchemy` | rat-stack | deploying the site: how a stack is planned and applied |
-| `uncomplect` | rat-stack | keeping the catalogue's data, the player and the views apart |
-| `investigate-a-failure` | rat-stack | a hydration mismatch, a flaky Scene |
 | `add-a-capability` | rat-stack | only when the store gets an API (search of sources nobody listed, reports); not before |
 | `port-a-mock` | to write here | one mock screen to one Effect UI page: keep `tokens.css` and `store.css`, map the mock's parts to the kit's, compare with the mock's screenshot at three widths, light and dark |
-| `embed-the-player` | to write here | the frame and its messages: the same origin, start on a click, the fade over the poster, the keyboard lent and taken back, sound, what to show when the browser lacks something |
 | `add-a-listing` | to write here | a new app in the store: its `listing.toml`, what is derived and never typed, the title card when the art is not ours |
+
+`uncomplect`, `investigate-a-failure` and `embed-the-player` were in this table until 2026-12-08: removed as unused
+(`cloud/.agents/skills/UPSTREAM.md`). The player's frame and messages are in `docs/player.md` and `src/player/`.
 
 No skill for Effect UI exists upstream today (rat-stack's are for Effect, Alchemy and tests; Foldkit's is for the
 library Effect UI continues). If one appears, take it and record it in `UPSTREAM.md`.
@@ -71,6 +71,19 @@ library Effect UI continues). If one appears, take it and record it in `UPSTREAM
 | S5 | The store on a person's computer: the same build carried in the kit, the library, a build followed step by step from `pisco`'s events | on a clean machine: start PISCO, drop Narbacular Drop's installer, watch it build, play |
 | S6 | Building in the page, only if X0 said yes | as X0's page sets it |
 
+S0 to S5 are done. S5: `pisco serve` serves the built pages at every address that is not its own, with the
+catalogue and its pictures (`docs/spec/local.md`); a kit carries them (`pisco kit --store`, PISCO Play's kit has
+them). The bar finds that it is served by PISCO (`/v1/version` of its own origin) and links the library in place of
+"Get PISCO". `/library` polls `/v1/apps`, `/v1/space` and `/v1/jobs` every two seconds, takes a dropped installer
+(`PUT /v1/inputs`, then an install of the app whose recipe names it) and removes an app; `/build?job=` follows a
+job's events into the steps of `BuildProgress`. Checked in this sandbox: hello32 installed through the API and
+followed on `/build` to Run, the library listing it. Not checked here: Narbacular Drop's installer dropped on a
+clean Mac (no copy of it here); that is the owner's check.
+
+S6 waits: X0 said building in the page can be done, and put the work in the backlog as X1, an estimate of 2 to 3
+weeks ([builder-in-the-page.md](../../../docs/research/builder-in-the-page.md)). The page S6 needs is the one S5
+made; S6 starts when X1 does.
+
 An address with no file answers with the store's `404.html` (status 404): an app added after the pages were made is
 drawn there, from the site's catalogue. `catalogue.yml` makes the pages again from each catalogue it writes and puts
 them on the site.
@@ -86,7 +99,9 @@ From the mocks ([store.md](../../../docs/design/store.md), its last section), no
 2. For a game we do not build (Tag, MOHAA): a title card only, or a frame of our own run.
 3. Whether the test programs are in the store at all.
 4. For a "Your copy" app that is free elsewhere: a link to where it is.
-5. On a person's computer: an application of its own, or `pisco open` in the browser.
+5. On a person's computer: an application of its own, or `pisco open` in the browser. Answered for games (2026-12-08): an
+   app of its own, PISCO Play ([launcher/README.md](../../../launcher/README.md)); S5 shares its local client and its
+   build-progress view (`cloud/packages/local`).
 6. "Ask for it": a public GitHub issue with a file's name, size and fingerprint, when the person clicks.
 7. No analytics, said in one line.
 8. Windows for the store on a person's computer: when, and through what.

@@ -17,7 +17,11 @@
 #      url gives other bytes is refused and nothing of it kept. Without a terminal and without --yes nothing is
 #      fetched; a list of urls whose first is dead falls to the second; a server that says another size than the
 #      recipe's is refused before the body (no GET); a dead link says so and prints the input's where
-#  5b. PISCO on this computer (pisco serve, docs/spec/local.md): its version answered, and the store's origin's Private
+#  5b. PISCO on this computer (pisco serve, docs/spec/local.md): its version answered, the launcher's pages at /launcher/
+#      (a file, an address with no file, nothing outside its folder); the store's pages (a stand-in folder,
+#      PISCO_STORE_PAGES) at the addresses that are not pisco's own, as the site's Worker maps them, a page not there
+#      its 404.html, and without them / as before; /catalogue/index.json, and a picture of /media/ fetched from the
+#      store's site once and kept; the store's origin's Private
 #      Network Access preflight; refused without the token, from another origin, and for another host name. hello32
 #      installed through the API, its events read to the end (JSON, the steps by name, done); the space it takes.
 #      Another app, whose input comes slowly, cancelled midway: nothing of it is left, and installing it again works.
@@ -178,11 +182,37 @@ $P remove fetched > /dev/null
 mkdir -p $repo/recipes/slow; third slow | sed "s|^file = .*|&\nurl = \"$W/slow/hello.exe\"|" > $repo/recipes/slow/recipe.toml
 git -C $repo add -A && git -C $repo -c user.name=t -c user.email=t@t commit -qm slow
 S=http://127.0.0.1:$PISCO_PORT
-$P serve > $T/serve.log 2>&1 & srv=$!
+mkdir -p $T/launcher/assets && echo '<!doctype html><title>launcher</title>' > $T/launcher/index.html && echo 'export {}' > $T/launcher/assets/a.js
+# a stand-in for the store's built pages (cloud/apps/store/dist), each page saying which it is
+mkdir -p $T/store-pages/apps $T/store-pages/assets $T/no-store-pages
+for p in index apps apps/doom library 404; do echo "<!doctype html><title>store $p</title>" > $T/store-pages/$p.html; done
+echo 'export {}' > $T/store-pages/assets/a.js
+PISCO_LAUNCHER=$T/launcher PISCO_STORE_PAGES=$T/store-pages $P serve > $T/serve.log 2>&1 & srv=$!
 for _ in $(seq 50); do curl -sf $S/v1/version > $T/version.json && break; sleep 0.1; done
 grep -q '"api":1' $T/version.json || bad "pisco serve: GET /v1/version: $(cat $T/version.json $T/serve.log)"
 tok=$(node -pe 'JSON.parse(require("fs").readFileSync(process.argv[1])).token' $PISCO_HOME/serve.json)
 api() { curl -s -H "Authorization: Bearer $tok" "$@"; }
+# the launcher's pages (launcher/README.md): a file, its page for an address with no file, isolated; nothing outside it
+curl -s -D $T/l.h $S/launcher/ | grep -q '<title>launcher' && grep -qi '^cross-origin-embedder-policy: require-corp' $T/l.h || bad "pisco serve: /launcher/: $(cat $T/l.h)"
+curl -s $S/launcher/game/doom | grep -q '<title>launcher' || bad "pisco serve: /launcher/game/doom is not the launcher's page"
+curl -s -D - -o /dev/null $S/launcher/assets/a.js | grep -qi '^content-type: text/javascript' || bad "pisco serve: /launcher/assets/a.js"
+[ "$(curl -s -o /dev/null -w '%{http_code}' $S/launcher/assets/none.js)" = 404 ] || bad "pisco serve: a missing file below /launcher/ is not a 404"
+[ "$(curl -s --path-as-is -o /dev/null -w '%{http_code}' $S/launcher/../../serve.json)" = 404 ] || bad "pisco serve: /launcher/ left its folder"
+# the store's pages (docs/spec/local.md): the site's addresses, isolated; a page not there is its 404.html
+code() { curl -s --path-as-is -o $T/s.body -D $T/s.h -w '%{http_code}' "$@"; }
+[ "$(code $S/)" = 200 ] && grep -q '<title>store index<' $T/s.body && grep -qi '^cross-origin-embedder-policy: require-corp' $T/s.h && grep -qi '^cross-origin-opener-policy: same-origin' $T/s.h && grep -qi '^content-type: text/html' $T/s.h && grep -qi '^cache-control: no-cache' $T/s.h || bad "pisco serve: / is not the store's index.html: $(cat $T/s.h $T/s.body)"
+for a in library 'library?app=x' apps apps/doom; do
+  [ "$(code "$S/$a")" = 200 ] && grep -q "<title>store ${a%%\?*}<" $T/s.body || bad "pisco serve: /$a is not the store's ${a%%\?*}.html: $(head -c 200 $T/s.body)"
+done
+[ "$(code $S/assets/a.js)" = 200 ] && grep -q 'export' $T/s.body && grep -qi '^cache-control: public, max-age=31536000, immutable' $T/s.h && grep -qi '^content-type: text/javascript' $T/s.h || bad "pisco serve: /assets/a.js: $(cat $T/s.h)"
+[ "$(code $S/nothing)" = 404 ] && grep -q '<title>store 404<' $T/s.body || bad "pisco serve: /nothing is not the store's 404.html with a 404: $(head -c 200 $T/s.body)"
+[ "$(code $S/assets/missing.js)" = 404 ] && ! grep -q '<title>store' $T/s.body || bad "pisco serve: a missing file is not a plain 404"
+[ "$(code $S/../x)" = 404 ] && ! grep -q '<title>store' $T/s.body || bad "pisco serve: /../x is not a 404"
+[ "$(code $S/../../serve.json)" = 404 ] && ! grep -q token $T/s.body || bad "pisco serve: the store's pages left their folder"
+[ "$(code $S/apps/)" = 404 ] || bad "pisco serve: /apps/ (an empty segment) is not a 404"
+code $S/v1/version > /dev/null; grep -q '"api":1' $T/s.body || bad "pisco serve: with the store's pages, /v1/version is not the API"
+code $S/launcher/ > /dev/null; grep -q '<title>launcher' $T/s.body || bad "pisco serve: with the store's pages, /launcher/ is not the launcher"
+[ "$(code $S/play/0.0.0/)" = 404 ] && ! grep -q '<title>store' $T/s.body || bad "pisco serve: /play/ of another version is the store's"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST $S/v1/install -d '{"app":"hello32"}')" = 401 ] || bad "pisco serve: an install without the token was taken"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: pisco.example' $S/v1/apps)" = 421 ] || bad "pisco serve: answered another host name (DNS rebinding)"
 [ "$(api -o /dev/null -w '%{http_code}' -H 'Origin: https://pisco.example' -X POST $S/v1/install -d '{"app":"hello32"}')" = 403 ] || bad "pisco serve: took an install from another origin"
@@ -210,6 +240,22 @@ api -N -X POST $S/v1/install -d '{"app":"@someone/slow","fetch":true}' > $T/slow
 tail -1 $T/slow2.ndjson | grep -q '"state":"done"' || bad "pisco serve: installing again after a cancel: $(tail -3 $T/slow2.ndjson)"
 $P run slow > $T/run-slow.txt 2>&1; grep -q PASS $T/run-slow.txt || bad "the app installed through pisco serve does not run"
 api -X DELETE $S/v1/apps/slow | grep -q '"removed"' || bad "pisco serve: DELETE /v1/apps/slow"
+kill $srv 2>/dev/null; wait $srv 2>/dev/null
+# without the store's pages (a folder with no index.html, so that a checkout's cloud/apps/store/dist is not taken), /
+# is the line of text it was, and another address a 404. The catalogue and its pictures, for the store's pages: the
+# catalogue as PISCO reads it, a picture fetched once from the store's site (here the test's web server) and kept
+mkdir -p $T/web/media/x/0.0.0; echo picture > $T/web/media/x/0.0.0/poster.png; rm -rf $root/out/pisco-cache/media/x
+echo '{"schema":1,"apps":[{"name":"x"}]}' > $T/catalogue.json
+PISCO_STORE_PAGES=$T/no-store-pages PISCO_STORE=$W PISCO_CATALOGUE=$T/catalogue.json $P serve > $T/serve2.log 2>&1 & srv=$!
+for _ in $(seq 50); do curl -sf $S/v1/version > /dev/null && break; sleep 0.1; done
+curl -s -D $T/s.h $S/ | grep -q "^PISCO .* on this computer" && grep -qi '^content-type: text/plain' $T/s.h || bad "pisco serve: without the store's pages, / is not the line of text: $(cat $T/s.h $T/serve2.log)"
+[ "$(curl -s -o /dev/null -w '%{http_code}' $S/library)" = 404 ] || bad "pisco serve: without the store's pages, /library is not a 404"
+[ "$(code $S/catalogue/index.json)" = 200 ] && grep -q '"name":"x"' $T/s.body && grep -qi '^cross-origin-embedder-policy: require-corp' $T/s.h || bad "pisco serve: /catalogue/index.json: $(cat $T/s.h $T/s.body)"
+[ "$(code $S/media/x/0.0.0/poster.png)" = 200 ] && grep -q picture $T/s.body && grep -qi '^content-type: image/png' $T/s.h || bad "pisco serve: /media/ did not fetch the store's picture: $(cat $T/s.h $T/s.body)"
+rm $T/web/media/x/0.0.0/poster.png
+[ "$(code $S/media/x/0.0.0/poster.png)" = 200 ] && grep -q picture $T/s.body || bad "pisco serve: /media/ did not keep the picture it fetched"
+[ "$(code $S/media/x/0.0.0/none.png)" = 404 ] || bad "pisco serve: a picture the site has not is not a 404"
+[ "$(code $S/media/../../serve.json)" = 404 ] && ! grep -q token $T/s.body || bad "pisco serve: /media/ left its folder"
 kill $srv 2>/dev/null; wait $srv 2>/dev/null
 # Ctrl-C on pisco install (a TERM here: a script's background job does not take SIGINT): what it left is removed by
 # the next install
@@ -273,7 +319,9 @@ $P remove hello-third > /dev/null; $P remove hello32 > /dev/null; $P remove hell
 V=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)   # the version being released: the kit's, its tag's, its images'
 K=$(mktemp -d /tmp/pisco-kit.XXXXXX)   # outside the repository: nothing of the checkout may be found from there
 unset SW_ROOT
-$P kit $K/kit > /dev/null || bad "pisco kit"
+$P kit $K/kit --launcher $T/launcher --store $T/store-pages > /dev/null && [ -f $K/kit/launcher/index.html ] || bad "pisco kit (with --launcher)"
+[ -f $K/kit/store/index.html ] && [ -f $K/kit/store/404.html ] && [ -f $K/kit/store/apps/doom.html ] && [ -f $K/kit/store/assets/a.js ] || bad "pisco kit --store: the store's pages are not in the kit as store/"
+$P kit $K/kit-bad --store $T/no-store-pages > /dev/null 2>&1 && bad "pisco kit --store took a folder that is not the store's pages"
 rel=$K/rel/download/v$V; mkdir -p $rel && tar -czf $rel/pisco-$(uname -s | sed 's/Linux/linux/;s/Darwin/macos/')-$(uname -m | sed 's/aarch64/arm64/;s/amd64/x86_64/').tar.gz -C $K/kit . && (cd $rel && sha256sum *.tar.gz > SHA256SUMS)
 mkdir -p $K/bad/download/v$V && cp $rel/*.tar.gz $K/bad/download/v$V/ && sed 's/^[0-9a-f]*/0000000000000000000000000000000000000000000000000000000000000000/' $rel/SHA256SUMS > $K/bad/download/v$V/SHA256SUMS
 PISCO_HOME=$K/refused PISCO_RELEASES=file://$K/bad sh packaging/install.sh $V > $K/refused.log 2>&1 && bad "install.sh installed an archive whose sha256 is not SHA256SUMS'"

@@ -49,6 +49,8 @@ generic-table Linux layer (`rt/linux-generic`); the shared boundary (step 2) and
   differences except a NaN's sign (`fmul.d` of inf × 0 gives the host's default NaN 0xfff8…, RISC-V's
   canonical NaN is 0x7ff8…; rv2c.py the same), fflags (not kept) and Unicorn's missing NaN-boxing of
   single results (not compared). Negative controls (one operator flipped in the C) are caught.
+  Since Dec 8 (`tools/proofs/rv64`) a NaN result is RISC-V's canonical NaN, so that sign no longer
+  differs.
 
 ## Why it is more than a port
 
