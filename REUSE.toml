@@ -80,3 +80,9 @@ path = "tools/hermes/wasi.patch"
 precedence = "override"
 SPDX-FileCopyrightText = ["Meta Platforms, Inc. and affiliates", "2026 PISCO contributors"]
 SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "tools/clang-wasm/llvm-wasi.patch"
+precedence = "override"
+SPDX-FileCopyrightText = ["LLVM contributors", "Catherine (whitequark), YoWASP (https://github.com/YoWASP/llvm-project)"]
+SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"

@@ -392,12 +392,13 @@ archive, and refuses a download with another sha256 without keeping it:
 | Tool | When | Where it comes from |
 |---|---|---|
 | wasi-sdk 34 (clang, wasm-ld) | every build | its publisher's archive, for all four machines (about 190 MB) |
+| clang-wasm (clang and lld for `wasm32-wasip1`) | the page's builder ([building-in-the-page.md](building-in-the-page.md)), not a build here | one module built from wasi-sdk 34's LLVM by `tools/build-clang-wasm.sh`, a release of this repository (`clang-wasm-895aa2c`), the same for every machine |
 
 The installers a recipe's steps take apart need no tool: `pisco` reads them itself ([Recipes](#recipes)).
 innoextract and cabextract stay in the lock for `tools/setup-toolchain.sh` only, to compare `pisco`'s extraction
 with theirs. `WASI_SDK` names another wasi-sdk. In a checkout, where `tools/setup-toolchain.sh` puts it (`~/tools`)
 comes first. `pisco toolchain` says where it is. `pisco toolchain fetch wasi-sdk` fetches it now, before the first
-build.
+build. `pisco toolchain fetch clang-wasm` keeps the module as it is, in `toolchain/clang-wasm-<sha>/`.
 
 ## The store
 
