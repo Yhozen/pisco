@@ -27,6 +27,7 @@ installed on this computer, so that the store's pages and the player are of one 
 | `/play/<version>/` | the player of this `pisco`'s version ([player.md](../player.md)): `?app=<app>` runs an installed app; another version is `404` |
 | `/images/<app>/<version>/index.json`, `drive.json`, `blobs/sha256/<d>` | an installed app's image (its manifest, config and modules; its files are in `drive.json`) |
 | `/files/sha256/<hex>` | a file of an installed app's drive, by the sha256 of its bytes |
+| `/launcher/` | the launcher's built pages ([launcher/README.md](../../launcher/README.md)), when this `pisco` has them (`PISCO_LAUNCHER`, a kit made with `--launcher`, or a checkout's `cloud/apps/launcher/dist`; else `404`). An address below it with no file is its `index.html`: the page reads the address |
 | `/net/tcp`, `/net/lookup` | the network of a page's machine: a TCP connection over a WebSocket, a name's addresses ([player.md](../player.md#the-network)); only from a page of this origin |
 
 `drive.json` and the files are made from the image's layers when first asked for, the same bytes as

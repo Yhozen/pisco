@@ -86,7 +86,9 @@ From the mocks ([store.md](../../../docs/design/store.md), its last section), no
 2. For a game we do not build (Tag, MOHAA): a title card only, or a frame of our own run.
 3. Whether the test programs are in the store at all.
 4. For a "Your copy" app that is free elsewhere: a link to where it is.
-5. On a person's computer: an application of its own, or `pisco open` in the browser.
+5. On a person's computer: an application of its own, or `pisco open` in the browser. Answered for games (2026-12-08): an
+   app of its own, PISCO Play ([launcher/README.md](../../../launcher/README.md)); S5 shares its local client and its
+   build-progress view (`cloud/packages/local`).
 6. "Ask for it": a public GitHub issue with a file's name, size and fingerprint, when the person clicks.
 7. No analytics, said in one line.
 8. Windows for the store on a person's computer: when, and through what.
