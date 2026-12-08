@@ -193,6 +193,7 @@ impl Image {
             sections.push((va, bytes.to_vec(), memsz));
             raw.push(off);
             if p.p_flags(en) & elf::PF_X != 0 { text.push((va, va + memsz)); }
+            if p.p_flags(en) & elf::PF_W == 0 { ro_ranges(|r| r.push((va, va + filesz))); }
         }
         // an image in the upper half of the address space is a machine's own (a kernel), said so or not
         let machine = machine || sections.iter().any(|s| s.0 >> 47 != 0);
@@ -380,6 +381,20 @@ impl Func {
 fn musttail_indirect() -> bool {
     static M: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *M.get_or_init(|| std::env::var("LIFTER_MUSTTAIL").map(|v| v == "2").unwrap_or(false))
+}
+/// An ELF's segments that are not writable (va, end of their file bytes): a jump table in one cannot change while the
+/// app runs, so its `jmp [idx*8+table]` may switch on the index (wasm's br_table) before it loads the target
+fn ro_ranges<T>(f: impl FnOnce(&mut Vec<(u64, u64)>) -> T) -> T {
+    static RO: std::sync::Mutex<Vec<(u64, u64)>> = std::sync::Mutex::new(Vec::new());
+    f(&mut RO.lock().unwrap())
+}
+fn in_ro(a: u64, n: u64) -> bool {
+    ro_ranges(|r| r.iter().any(|&(s, e)| a >= s && a.saturating_add(n) <= e))
+}
+/// LIFTER_INDEX_SWITCH=0: the jump tables of read-only memory dispatched on the loaded target only (as before)
+fn index_switch() -> bool {
+    static M: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *M.get_or_init(|| std::env::var("LIFTER_INDEX_SWITCH").map(|v| v != "0").unwrap_or(true))
 }
 fn tail_jump(t: u64, dos: bool) -> String {
     static MUSTTAIL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -2271,6 +2286,28 @@ impl Emit<'_> {
                     }
                 }
                 if let Some(ts) = f.tables.get(&i.ip()) {
+                    // `jmp [idx*8+table]` with the table in read-only memory: a switch on the index first, which clang
+                    // makes a br_table (the switch on the target below is a tree of compares on 64-bit addresses);
+                    // an index past the cases falls to the load
+                    if index_switch() && !self.img.machine && self.img.elf && i.op_kind(0) == OpKind::Memory && i.memory_base() == Register::None
+                        && i.memory_index() != Register::None && i.memory_index().size() == 8 && i.memory_index_scale() == 8 && i.memory_segment() == Register::DS {
+                        let d = i.memory_displacement64();
+                        let set: BTreeSet<u64> = ts.iter().copied().collect();
+                        let mut cases = String::new();
+                        for k in 0..4096u64 {
+                            let a = d + 8 * k;
+                            if !in_ro(a, 8) { break; }
+                            let Some(b) = self.img.bytes(a).filter(|b| b.len() >= 8) else { break };
+                            let t = u64::from_le_bytes(b[..8].try_into().unwrap());
+                            if !set.contains(&t) { break; }
+                            if f.insns.contains_key(&t) && f.leaders.contains(&t) {
+                                write!(cases, "case {k}:goto L_{t:x};").unwrap();
+                            } else if entries.contains(&t) {
+                                write!(cases, "case {k}:{}", tail_jump(t, false)).unwrap();
+                            } else { break; }
+                        }
+                        if !cases.is_empty() { s = format!("switch({}){{{cases}}}{s}", rreg(i.memory_index())); }
+                    }
                     s.push_str("switch(t){");
                     for t in ts.iter().collect::<BTreeSet<_>>() {
                         if f.insns.contains_key(t) && f.leaders.contains(t) {
