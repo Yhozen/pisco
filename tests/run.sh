@@ -27,7 +27,7 @@
 #            undefined and MXCSR's exception flags aside) and stop where it faults. Then, when wasi-sdk and node are
 #            there, the same lifted C built as an app's is (wasm32, -O2) and run in Node from the same states,
 #            against the same CPU (else one line says it is not run). Both must agree but for the forms in
-#            tools/proofs/x86/known.txt (130 vector forms, each with its reason). 70 s. No prover (`tests/run.sh
+#            tools/proofs/x86/known.txt (134 vector forms, each with its reason). 70 s. No prover (`tests/run.sh
 #            proofs` proves the integer forms). Skipped without x86-64 with AVX2, GNU as, ld and objcopy, clang, or
 #            the built lifter
 #   insn32   tools/proofs/x86/native32.sh: 1,419 forms of 32-bit code (tools/proofs/x86/gen32.py: rcl and rcr,

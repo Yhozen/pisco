@@ -86,6 +86,11 @@ vrcpss result
 vrsqrtps_128 result
 vrsqrtps_256 result
 vrsqrtss result
+# vhaddps, vhaddpd: two NaN sources, as haddps above; CI's clang swaps the operands in the native build
+vhaddps_128 nan either
+vhaddps_256 nan either
+vhaddpd_128 nan either
+vhaddpd_256 nan either
 # FMA3: the lifted C multiplies, rounds, then adds (rt/avx.h v_fma; wasm has no fused multiply-add), so a result may
 # be one unit in the last place off the CPU's single rounding: vfmadd231ps from 0xc1e38984 * 0xc1e00000 + 0xc1e38984
 # gives 0x443ffc08, the CPU 0x443ffc07. Building with PISCO_FMA_EXACT=1 makes the float forms exact but for rare
