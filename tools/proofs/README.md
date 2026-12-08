@@ -17,7 +17,7 @@ tools/proofs/run.sh x86          # one leg (x86 rv64 a64 lean rocq tla smt)
 |---|---|---|---|
 | `x86/` | 1,506 instruction forms leave every register and flag as Intel's manual says, from every state | the C `crates/lifter` writes for the instruction's bytes, with the real `rt/cpu.h` | CBMC 6.11 (a SAT solver under a C front end) |
 | `rv64/` | 298 integer forms of the RV64 front end (RV64IMAC, the compressed forms at their fields' edges, loads, stores, atomics) leave every register, the next pc and memory as the RISC-V manual says, from every state; 152 floating-point forms run against it in Unicorn, not proved | the C `crates/lifter/src/rv64.rs` writes for the instruction's bytes (`lifter --rv64-one`), with the real `rt/linux-rv64/rv64.h` | CBMC 6.11; Unicorn 2.1 for the oracle |
-| `a64/` | 1,155 AArch64 integer, load and store forms leave X0-X30, SP, NZCV, the next pc and the memory as the Arm ARM says, from every state | the C `crates/lifter/src/a64.rs` writes for the instruction's word (`lifter --a64-one`), with the real `rt/linux-a64/a64.h` | CBMC 6.11 |
+| `a64/` | 1,155 AArch64 integer, load and store forms leave X0-X30, SP, NZCV, the next pc and the memory as the Arm ARM says, from every state; 674 floating-point, vector and SIMD&FP load and store forms run against it in Unicorn, not proved | the C `crates/lifter/src/a64.rs` writes for the instruction's word (`lifter --a64-one`), with the real `rt/linux-a64/a64.h` | CBMC 6.11; Unicorn 2.1 for the oracle |
 | `lean/Pisco.lean` | `rt/cpu.h`'s flag formulas and the lifter's lazy conditions at 8, 16, 32, 64 bits; `mulhu64` is the high half of the product | a transcription of the C and the Rust | Lean 4.36: `bv_decide`, `omega`, `grind` |
 | `rocq/Pisco.v` | the lazy conditions at every width at once; one formula at 8 bits; `mulhu64` | a transcription | Rocq 9.3: `lia`, `ring`, `vm_compute` |
 | `tla/GpuRing.tla` | the GPU ring loses no record, keeps their order, and shows every record without a timeout's help | a model of `rt/gpu_ring.c` and `web/gpu/ring.js` | TLC 2.19 |
@@ -118,9 +118,16 @@ imports it) stands where the CPU stands for x86.
   aligned), is outside the statement.
 - `emu.c`: the words run in Unicorn, through `a64spec.h` and through the lifted C, from `PROOFS_VECTORS` (2000)
   states each, in one C program on Unicorn's library. `emu case <form> <x0..x30 sp nzcv>` shows one state.
-- `check.sh`: `can`, `lift`, `test` (as `x86/native.sh`). `prove.py`: as `x86/prove.py`. `known.txt`: the forms
-  that fail today.
+- `fpgen.py`, `a64fspec.h`, `fpemu.c`: the same for floating point and SIMD. 674 forms on V3 to V6 (and X3 to X6),
+  4 bytes apart from 0x600000: the scalar floating point, the vector integer forms on every arrangement, the moves
+  between lanes, the loads and stores of SIMD&FP registers. `a64fspec.h` is the manual's FP pseudocode
+  (FPProcessNaNs, FPDefaultNaN, FPMulAdd, FPToFixed, FPConvertNaN, FPCompare) for the 126 scalar forms; the vector
+  forms are compared with Unicorn alone. FPCR is 0, as Linux starts a process. `fpemu random <n>` runs each form
+  in Unicorn, through its statement and through the lifted C; `fpemu runs <n>` writes the same states for
+  `fpwasm.c`, the lifted C built for wasm32 as an app's is and run in Node (`rv64/wasm.mjs`).
+- `check.sh`: `can`, `lift`, `test` (as `x86/native.sh`; `test` runs `emu`, then `fpemu` on this machine and as
+  wasm). `prove.py`: as `x86/prove.py`. `known.txt`: the forms that fail today, of either list.
 
-Not covered: floating point and the vector unit, `stxr` (Unicorn's exclusive monitor fails a store with no load
+Not covered: FPCR and FPSR (`msr fpcr` is ignored), a proof of the floating-point and vector forms, `stxr` (Unicorn's exclusive monitor fails a store with no load
 before it; the lifter's always succeeds, one thread), system registers, calls and returns (`bl`, `blr`, `ret`: a
 nested run), and sequences of instructions.

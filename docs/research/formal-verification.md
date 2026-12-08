@@ -484,7 +484,10 @@ Pull request #216 adds a RISC-V front end to the lifter (`crates/lifter/src/rv64
   284 proved for every state, 0 not, 14 open; 1,348 s with 2 at a time. The 14 open are the multiplications and
   divisions (`mul`, `mulh`, `mulhsu`, `mulhu`, `div`, `divu`, `rem`, `remu` and their 32-bit forms, and `mulhu`
   with one register twice): their values are not finished in 120 s, and all 14 are proved not to stop and to have
-  no undefined C. Their values are checked only in Unicorn.
+  no undefined C. Their values are checked only in Unicorn. `div` with one register twice is on the edge: alone it
+  is proved in 67 s and 72 s, but beside two other provers it took 122 s once and was not finished in 180 s
+  another time (2026-12-08, the whole leg with `PROOFS_HARD=180`: 283 proved, 15 open, 1,953 s). A longer limit
+  does not settle it; a run of that unit alone does.
 
 What it found, all in floating point, all confirmed in Unicorn and in the wasm build:
 
@@ -582,11 +585,65 @@ bit cleared, less one). After the fixes, on #216 merged with main: in Unicorn 0 
 and divide but `mul`), all 19 proved free of traps and undefined C; 1,654 s with 2 at a time. `a64/known.txt` is
 empty.
 
-Not covered for AArch64: floating point and the vector unit; `stxr` (Unicorn's exclusive monitor fails a store with
-no load before it, as the manual says; the lifter's always succeeds, which is right for one thread after its
-`ldxr`); an `ldar`, `ldxr` or `stlr` not aligned to its size (the manual faults, the lifted code does not; such
-states are outside the statement); addresses of 4 GiB and over (the lifted code's memory is 32 bits); system
-registers, `svc`, calls and returns; and sequences of instructions.
+### AArch64 floating point and SIMD
+
+`tools/proofs/a64/fpgen.py` lists 674 more forms, run the same way in Unicorn (`a64/fpemu.c`), measured 2026-12-08:
+
+- **The forms.** 126 scalar floating-point forms, single and double: the arithmetic, `fsqrt`, the seven `frint`,
+  the four fused forms, `fcmp` and `fcmpe` (also against `#0.0`), `fcsel` on six conditions, `fmov` of immediates
+  and between registers, `fcvtzs` and `fcvtzu` to W, X and the same size, `scvtf` and `ucvtf` from them, with and
+  without fraction bits, `fcvt` between single and double. 2 reads of FPCR and FPSR. 514 vector forms on every
+  arrangement: integer arithmetic, compares (also against `#0`), shifts, reductions across lanes, `dup`, `ext`,
+  `movi`, `mvni`, `orr` and `bic` with immediates, the widening and narrowing forms, `fneg`, `fabs` and `fmov` on
+  lanes, the scalar forms on D registers, the moves between lanes and general registers, `tbl`. 32 loads and stores
+  of the SIMD&FP registers, with the memory compared.
+- **The oracle.** Unicorn with FPCR 0 (round to nearest, no flush to zero, NaNs propagated), as Linux starts a
+  process. The 126 scalar forms and `mrs fpcr` also have their statement in `a64fspec.h`, the manual's pseudocode (FPProcessNaNs,
+  FPDefaultNaN, FPMulAdd, FPToFixed, FPConvertNaN, FPCompare) in C. It agrees with Unicorn on all of them. The vector
+  forms have no statement: Unicorn is the only oracle. Not proved: CBMC's floating point is exact but slow, and the
+  spec of the lanes would be the work.
+- **The wasm build.** The lifted C is also built as an app's is (wasi-sdk, wasm32, `-O2`, `a64/fpwasm.c`) and run in
+  Node from the same states.
+
+What it found, against the lifter on `main` (#216 and the fixes above), in 300 runs a form:
+
+1. **NaN results are the host's** (14 forms: `fadd`, `fmul`, `fdiv`, `fsqrt` and the four fused forms in single
+   precision, `fmul`, `fsqrt` and the fused forms in double). Arm takes the first signalling NaN operand quietened,
+   else the first quiet one, and makes a positive default NaN; x86-64 makes a negative one and picks its own operand.
+   Wasm does not fix a NaN result's bits at all.
+2. **`fnmadd` negates the result** (2 of the 14) (`-fma(n, m, a)`), where the manual negates the operands
+   (`fma(-n, m, -a)`). The two differ in the sign of a zero and of a NaN.
+3. **Not lifted** (35 forms): `fcmp` and `fcmpe` in single precision; `fcvtzu` to W and `fcvtzs`/`fcvtzu` to X
+   from single precision; `fcvtzs` and `fcvtzu` to a SIMD&FP register; vector `cls` and `clz`; `cmle` and `cmlt`
+   against `#0`; `movi` with `msl`.
+
+**Fixed** (in `rt/linux-a64/a64.h` and `tools/multiisa/a2c/a2c-rt.h`, `a64.rs` and `a2c.py` alike: the same C on all
+674 forms). A floating-point result is the host's when it is a number; when it is a NaN, `NANS` and `NAND` make Arm's
+from the operands' bits (`FOPS`, `FOPD`, `FOP1S`, `FOP1D`; `FMAS` and `FMAD` for FPMulAdd, with its default NaN for a
+quiet NaN addend and infinity times zero). `frint` takes the same path, and `fcvt` keeps the top of a NaN's
+payload by hand, because wasm does not. The fused forms negate operands, not the result. The 35 forms are lifted.
+After the fixes, on this host (1,348,000 runs, 2,000 per form) and as wasm (202,200 runs), 0 forms differ and 0 are
+not lifted; `a64/known.txt` is still empty. `check.sh test` (and so `tests/run.sh a64insn`) runs both, about 2
+minutes with the integer forms.
+
+Faults planted one at a time: the host's NaN for `fsqrt` and `frint` is found (on wasm also in `frinta`, which on
+this host keeps the NaN); a negative default NaN in the lifted C, or in the statement, is found in 3 forms. Two are
+not found: `FMAS` without its quiet-NaN condition (it needs a signalling NaN addend with infinity times zero, which
+random states do not reach), and `fcvt` by plain conversion (x86-64 and V8 both keep the payload, which wasm does
+not promise).
+
+Not lifted, outside the list: scalar `fmin`, `fmax`, `fminnm`, `fmaxnm`, `fnmul`, `fabd`, `fccmp` and the
+conversions that round (`fcvtas`, `fcvtms`, `fcvtns`, `fcvtps` and their unsigned forms); vector floating-point
+arithmetic, `fmla`, the `fcm` compares and the conversions; `sqadd` and the other saturating, halving and rounding
+forms, `trn1` and `trn2`, `sli` and `sri`, the widening adds and subtracts, `tbx`, `ld1` and `st1` of several
+registers, `ld2` and `st2`. A program that runs one stops with "not translated".
+
+Not covered for AArch64: FPCR (`msr fpcr` is ignored and `mrs fpcr` reads 0, so a program that sets another
+rounding mode, flush to zero or the default-NaN mode runs with FPCR 0) and FPSR's exception flags; `stxr`
+(Unicorn's exclusive monitor fails a store with no load before it, as the manual says; the lifter's always succeeds,
+which is right for one thread after its `ldxr`); an `ldar`, `ldxr` or `stlr` not aligned to its size (the manual
+faults, the lifted code does not; such states are outside the statement); addresses of 4 GiB and over (the lifted
+code's memory is 32 bits); system registers, `svc`, calls and returns; and sequences of instructions.
 
 ## 32-bit code and DOS programs (insn32)
 

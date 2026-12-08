@@ -13,7 +13,7 @@ type R<T> = Result<T, ()>;
 type N = Option<String>;
 
 const OP_REG: u32 = 1; const OP_IMM: u32 = 2; const OP_MEM: u32 = 3; const OP_FP: u32 = 4;
-const SFT_LSL: u32 = 1; const SFT_LSR: u32 = 3; const SFT_ASR: u32 = 4; const SFT_ROR: u32 = 5;
+const SFT_LSL: u32 = 1; const SFT_MSL: u32 = 2; const SFT_LSR: u32 = 3; const SFT_ASR: u32 = 4; const SFT_ROR: u32 = 5;
 const EXT_SXTB: u32 = 5; const EXT_SXTH: u32 = 6; const EXT_SXTW: u32 = 7;
 const M64: i128 = (1i128 << 64) - 1;
 
@@ -333,6 +333,12 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
         let e = if s != 0 { format!("({tt})((({tt}){}>>{s})|(({tt}){}<<{}))", rr(&rn!(2))?, rr(&rn!(1))?, w as i64 - s) } else { rr(&rn!(2))? };
         return setr(&rn!(0), &e);
     }
+    // (CLS of a lane: the lane sign-extended to s, the leading zeros of s^(s>>1) are the sign's run, the sign bit too)
+    if matches!(mm, "cls" | "clz") && vec!(0) {
+        let (es, n) = vas(cx.op(0)?.vas)?; let x = vr!(1); let z = 64 - 8 * es;
+        let e = if mm == "clz" { format!("CLZ64(VGET({x},{es},i))-{z}") } else { format!("CLZ64((u64)(VGETS({x},{es},i)^(VGETS({x},{es},i)>>1)))-{}", z + 1) };
+        return Ok(vgen(vr!(0), n / es, es, &e));
+    }
     if mm == "clz" { return setr(&rn!(0), &format!("CLZ{sfx}({})", rr(&rn!(1))?)); }
     // CLS: the leading zeros of x<N-1:1> EOR x<N-2:0>, an N-1-bit value (its top bit cleared here, so one less)
     if mm == "cls" {
@@ -469,13 +475,14 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
         if dc == 's' && ch0(&n)? == 's' { return Ok(format!("SETV32({},(u32)VD({}));", vreg(&d)?, vreg(&n)?)); }
     }
     if mm == "fcmp" {
-        let b = if cx.op(1)?.ty == OP_FP { "0.0".to_string() } else { format!("FD({})", vr!(1)) };
-        if c0!(0) != 'd' { return Err(()); }
-        return Ok(format!("FCMP(FD({}),{b});", vr!(0)));
+        let f = match c0!(0) { 'd' => "FD", 's' => "FS", _ => return Err(()) };
+        let b = if cx.op(1)?.ty == OP_FP { "0.0".to_string() } else { format!("{f}({})", vr!(1)) };
+        return Ok(format!("FCMP({f}({}),{b});", vr!(0)));
     }
     let fop = |m: &str| match m { "fdiv" => "/", "fmul" => "*", "fadd" => "+", _ => "-" };
     if matches!(mm, "fdiv" | "fmul" | "fadd" | "fsub") && c0!(0) == 'd' {
-        return Ok(format!("SETD({},FD({}){}FD({}));", vr!(0), vr!(1), fop(mm), vr!(2)));
+        let (x, y) = (format!("FD({})", vr!(1)), format!("FD({})", vr!(2)));
+        return Ok(format!("SETD({},FOPD({x}{}{y},{x},{y}));", vr!(0), fop(mm)));
     }
     // a fixed-point conversion (#fbits, op 2): to an integer of the value times 2^fbits, from one divided by it (the
     // general register to double form below already had it)
@@ -515,7 +522,7 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     // ---- vector ----
     if mm == "movi" && vec!(0) && vas(cx.op(0)?.vas).is_ok() && vas(cx.op(0)?.vas)?.0 < 8 {
         let (es, n) = vas(cx.op(0)?.vas)?; let o1 = cx.op(1)?; let mut v = o1.imm as i128;
-        if o1.st == SFT_LSL { v <<= o1.sv; } else if o1.st != 0 { return Err(()); }
+        if o1.st == SFT_LSL { v <<= o1.sv; } else if o1.st == SFT_MSL { v = (v << o1.sv) | ((1i128 << o1.sv) - 1); } else if o1.st != 0 { return Err(()); }
         if es == 8 && v < 256 && v != 0 { return Err(()); }
         let t = ut(es)?;
         return Ok(format!("{{u8 r_[16]={{0}};for(int i=0;i<{};i++){{{t} e_=({t})0x{}ULL;memcpy(r_+i*{es},&e_,{es});}}memcpy(VR[{}],r_,16);}}", n / es, hx(v), vr!(0)));
@@ -568,18 +575,20 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     }
     if matches!(mm, "orr" | "bic" | "mvni" | "movi") && vec!(0) && cx.op(1)?.ty == OP_IMM {
         let (es, n) = vas(cx.op(0)?.vas)?; let o1 = cx.op(1)?; let mut v = o1.imm as i128;
-        if o1.st == SFT_LSL { v <<= o1.sv; } else if o1.st != 0 { return Err(()); }
+        if o1.st == SFT_LSL { v <<= o1.sv; } else if o1.st == SFT_MSL { v = (v << o1.sv) | ((1i128 << o1.sv) - 1); } else if o1.st != 0 { return Err(()); }
         let d = vr!(0); v &= (1i128 << (8 * es)) - 1; let h = hx(v);
         let e = match mm { "orr" => format!("VGET({d},{es},i)|0x{h}ULL"), "bic" => format!("VGET({d},{es},i)&~0x{h}ULL"), "mvni" => format!("~0x{h}ULL"), _ => format!("0x{h}ULL") };
         return Ok(vgen(d, n / es, es, &e));
     }
     if mm == "movi" && c0!(0) == 'd' { return Ok(format!("SETV64({},0x{}ULL);", vr!(0), hx(cx.op(1)?.imm as i128 & M64))); }
-    if matches!(mm, "cmeq" | "cmtst" | "cmhi" | "cmgt" | "cmge" | "cmhs") && vec!(0) {
+    if matches!(mm, "cmeq" | "cmtst" | "cmhi" | "cmgt" | "cmge" | "cmhs" | "cmle" | "cmlt") && vec!(0) {
         let (es, n) = vas(cx.op(0)?.vas)?; let x = vr!(1);
-        let sgs = if matches!(mm, "cmgt" | "cmge") { "S" } else { "" };
+        // (cmle and cmlt have only the form against #0)
+        if matches!(mm, "cmle" | "cmlt") && vec!(2) { return Err(()); }
+        let sgs = if matches!(mm, "cmgt" | "cmge" | "cmle" | "cmlt") { "S" } else { "" };
         let y = if vec!(2) { format!("VGET{sgs}({},{es},i)", vr!(2)) } else { "0".into() };
         let xx = format!("VGET{sgs}({x},{es},i)");
-        let c = match mm { "cmeq" => format!("{xx}=={y}"), "cmtst" => format!("({xx}&{y})!=0"), "cmhi" | "cmgt" => format!("{xx}>{y}"), _ => format!("{xx}>={y}") };
+        let c = match mm { "cmeq" => format!("{xx}=={y}"), "cmtst" => format!("({xx}&{y})!=0"), "cmhi" | "cmgt" => format!("{xx}>{y}"), "cmle" => format!("{xx}<={y}"), "cmlt" => format!("{xx}<{y}"), _ => format!("{xx}>={y}") };
         return Ok(vgen(vr!(0), n / es, es, &format!("({c})?~0ULL:0")));
     }
     if mm == "dup" && vec!(1) {
@@ -641,11 +650,12 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     if matches!(mm, "fabs" | "fneg" | "fsqrt") && "sd".contains(c0!(0)) {
         let k = c0!(0); let (f, set) = if k == 's' { ("FS", "SETS") } else { ("FD", "SETD") }; let x = format!("{f}({})", vr!(1));
         let fs = if k == 's' { "f" } else { "" };
-        let e = match mm { "fabs" => format!("__builtin_fabs{fs}({x})"), "fneg" => format!("-{x}"), _ => format!("__builtin_sqrt{fs}({x})") };
+        let e = match mm { "fabs" => format!("__builtin_fabs{fs}({x})"), "fneg" => format!("-{x}"), _ => format!("FOP1{}(__builtin_sqrt{fs}({x}),{x})", k.to_ascii_uppercase()) };
         return Ok(format!("{set}({},{e});", vr!(0)));
     }
     if matches!(mm, "fdiv" | "fmul" | "fadd" | "fsub") && c0!(0) == 's' {
-        return Ok(format!("SETS({},FS({}){}FS({}));", vr!(0), vr!(1), fop(mm), vr!(2)));
+        let (x, y) = (format!("FS({})", vr!(1)), format!("FS({})", vr!(2)));
+        return Ok(format!("SETS({},FOPS({x}{}{y},{x},{y}));", vr!(0), fop(mm)));
     }
     if matches!(mm, "ucvtf" | "scvtf") && c0!(0) == 's' {
         let n_ = rn!(1); let t = format!("{}{}", if mm == "ucvtf" { "u" } else { "i" }, if is64(&n_)? { "64" } else { "32" });
@@ -653,8 +663,8 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     }
     if mm == "fcvt" {
         let (d, n_) = (rn!(0), rn!(1));
-        if ch0(&d)? == 'd' && ch0(&n_)? == 's' { return Ok(format!("SETD({},(double)FS({}));", vreg(&d)?, vreg(&n_)?)); }
-        if ch0(&d)? == 's' && ch0(&n_)? == 'd' { return Ok(format!("SETS({},(float)FD({}));", vreg(&d)?, vreg(&n_)?)); }
+        if ch0(&d)? == 'd' && ch0(&n_)? == 's' { return Ok(format!("SETD({},FCVTDS(FS({})));", vreg(&d)?, vreg(&n_)?)); }
+        if ch0(&d)? == 's' && ch0(&n_)? == 'd' { return Ok(format!("SETS({},FCVTSD(FD({})));", vreg(&d)?, vreg(&n_)?)); }
     }
     if mm == "fcvtzs" && c0!(0) == 'w' && "sd".contains(c0!(1)) {
         return setr(&rn!(0), &format!("FCVTZS32({}({}))", if c0!(1) == 's' { "FS" } else { "FD" }, vr!(1)));
@@ -700,10 +710,18 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
         if c0!(0) == 'x' { return setr(&rn!(0), &format!("{f}(FD({}))", vr!(1))); }
         if c0!(0) == 'w' && mm == "fcvtzu" { return setr(&rn!(0), &format!("FCVTZU32(FD({}))", vr!(1))); }
     }
+    if matches!(mm, "fcvtzs" | "fcvtzu") && cx.ops.len() == 2 && "sd".contains(c0!(1)) {
+        let u = if mm == "fcvtzu" { "U" } else { "S" }; let x = format!("{}({})", if c0!(1) == 's' { "FS" } else { "FD" }, vr!(1));
+        return match c0!(0) {
+            'w' => setr(&rn!(0), &format!("FCVTZ{u}32({x})")), 'x' => setr(&rn!(0), &format!("FCVTZ{u}64({x})")),
+            's' => Ok(format!("SETV32({},(u32)FCVTZ{u}32({x}));", vr!(0))), _ => Err(()),
+        };
+    }
     if matches!(mm, "fmadd" | "fmsub" | "fnmadd" | "fnmsub") && "sd".contains(c0!(0)) {
-        let k = c0!(0); let (f, set, fma) = if k == 's' { ("FS", "SETS", "__builtin_fmaf") } else { ("FD", "SETD", "__builtin_fma") };
+        // (FMSUB a-n*m, FNMADD -a-n*m, FNMSUB -a+n*m: the operands negated, not the result, as FPMulAdd(addend, n, m) has it)
+        let k = c0!(0); let (f, set, fma) = if k == 's' { ("FS", "SETS", "FMAS") } else { ("FD", "SETD", "FMAD") };
         let (x, y, z) = (format!("{f}({})", vr!(1)), format!("{f}({})", vr!(2)), format!("{f}({})", vr!(3)));
-        let e = match mm { "fmadd" => format!("{fma}({x},{y},{z})"), "fmsub" => format!("{fma}(-{x},{y},{z})"), "fnmadd" => format!("-{fma}({x},{y},{z})"), _ => format!("{fma}({x},{y},-{z})") };
+        let e = match mm { "fmadd" => format!("{fma}({z},{x},{y})"), "fmsub" => format!("{fma}({z},-{x},{y})"), "fnmadd" => format!("{fma}(-{z},-{x},{y})"), _ => format!("{fma}(-{z},{x},{y})") };
         return Ok(format!("{set}({},{e});", vr!(0)));
     }
     if mm == "fmov" && vec!(1) && cx.op(1)?.vi == 1 { return setr(&rn!(0), &format!("VGET({},8,1)", vr!(1))); }
@@ -716,7 +734,8 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     if matches!(mm, "frintm" | "frintp" | "frintz" | "frinta" | "frintn" | "frintx" | "frinti") && "sd".contains(c0!(0)) {
         let k = c0!(0); let (f, set, sf) = if k == 's' { ("FS", "SETS", "f") } else { ("FD", "SETD", "") };
         let fnm = match mm { "frintm" => "floor", "frintp" => "ceil", "frintz" => "trunc", "frinta" => "round", "frintn" => "roundeven", "frintx" => "rint", _ => "nearbyint" };
-        return Ok(format!("{set}({},__builtin_{fnm}{sf}({f}({})));", vr!(0), vr!(1)));
+        let x = format!("{f}({})", vr!(1));
+        return Ok(format!("{set}({},FOP1{}(__builtin_{fnm}{sf}({x}),{x}));", vr!(0), k.to_ascii_uppercase()));
     }
     if matches!(mm, "shl" | "ushr" | "sshr") && c0!(0) == 'd' {
         let k = cx.op(2)?.imm; let x = format!("VD({})", vr!(1));

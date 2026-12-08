@@ -23,8 +23,9 @@
 #         integer, load and store forms are assembled (llvm-mc), each word lifted by `lifter --a64-one`, and for each
 #         one CBMC proves that the lifted C leaves X0-X30, SP, NZCV, the next pc and the memory as a64/a64spec.h says,
 #         from every state. Before that the same words run in Unicorn (QEMU's AArch64 core; this host has no AArch64
-#         CPU) against a64spec.h and the lifted C, 2,000 times each (a64/check.sh, which tests/run.sh a64insn runs
-#         alone). The forms known to fail are in a64/known.txt. Needs CBMC, llvm-mc, clang, the built lifter, and a
+#         CPU) against a64spec.h and the lifted C, 2,000 times each, and so do a64/fpgen.py's 674 floating-point,
+#         vector and SIMD&FP load and store forms (not proved), also as wasm (a64/check.sh, which tests/run.sh a64insn
+#         runs alone). The forms known to fail are in a64/known.txt. Needs CBMC, llvm-mc, clang, the built lifter, and a
 #         python3 with unicorn for the run in Unicorn (PROOFS_PYTHON); without unicorn the forms are proved, not run.
 #   lean  lean/Pisco.lean: rt/cpu.h's flag formulas and the lifter's lazy conditions at 8, 16, 32 and 64 bits by
 #         bit-blasting (bv_decide), and mulhu64 by an argument over the integers. Needs Lean 4.36.

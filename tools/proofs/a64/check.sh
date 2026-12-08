@@ -8,8 +8,12 @@
 #                         <out>/glue.h (what prove.py and emu.c read)
 #   check.sh test <out>   lift, then <out>/emu (emu.c, built with the real rt/linux-a64/a64.h) runs each form's word
 #                         in Unicorn, through a64spec.h and through the lifted C from PROOFS_VECTORS (2000) states.
-#                         Prints its summary line. Exit status 1 when the specification differs from Unicorn in any
-#                         form, or the lifted C in a form known.txt does not list
+#                         Then the same for fpgen.py's floating-point, vector and SIMD&FP load and store forms
+#                         (<out>/fp: fpemu.c, a64fspec.h for the scalar floating point, Unicorn alone for the rest),
+#                         and with wasi-sdk and Node, their lifted C again built for wasm32 as an app's is (fpwasm.c),
+#                         from PROOFS_WASM_VECTORS (300) states. Prints a summary line for each. Exit status 1 when a
+#                         specification differs from Unicorn in any form, or the lifted C in a form known.txt does not
+#                         list
 #
 # Needs llvm-mc and llvm-objcopy, clang, the built lifter, and a python3 that imports unicorn (PROOFS_PYTHON; the
 # Unicorn library comes from its wheel: pip install unicorn==2.1.4).
@@ -32,10 +36,23 @@ lift() {
     llvm-objcopy -O binary -j .text "$o/forms.o" "$o/text.bin" || return 1
   python3 "$H/gen.py" one "$o/text.bin" "$o/one.txt" && "$lifter" --a64-one "$o/one.txt" > "$o/lifted.txt" || return 1
   python3 "$H/gen.py" glue "$o/text.bin" "$o/lifted.txt" "$o/glue.h" || return 1
+  # fpgen.py's forms, the same way, in <out>/fp
+  mkdir -p "$o/fp" && python3 "$H/fpgen.py" asm "$o/fp/forms.s" &&
+    llvm-mc --triple=aarch64 -mattr=+v8.2a -filetype=obj -o "$o/fp/forms.o" "$o/fp/forms.s" &&
+    llvm-objcopy -O binary -j .text "$o/fp/forms.o" "$o/fp/text.bin" || return 1
+  python3 "$H/fpgen.py" one "$o/fp/text.bin" "$o/fp/one.txt" && "$lifter" --a64-one "$o/fp/one.txt" > "$o/fp/lifted.txt" || return 1
+  python3 "$H/fpgen.py" glue "$o/fp/text.bin" "$o/fp/lifted.txt" "$o/fp/glue.h" > /dev/null || return 1
+}
+
+# verdict <log> <leg>: status 1 when the lifted C differs from Unicorn, or is not lifted, in a form known.txt does not list
+verdict() {
+  local bad
+  bad=$(grep -E '^(LIFTED|UNLIFTED) ' "$1" | sed 's/^[A-Z]* \([^:]*\):.*/\1/' | while read -r f; do grep -q "^$f " "$H/known.txt" || echo "$f"; done)
+  [ -z "$bad" ] || { echo "$2: the lifted C differs from Unicorn in forms known.txt does not list: $(echo $bad)"; grep -E '^(LIFTED|UNLIFTED)' "$1" | head -5 | cut -c1-300; return 1; }
 }
 
 test_() {
-  local o=$1 rc bad lib
+  local o=$1 rc e lib w=${WASI_SDK:-$HOME/tools/wasi-sdk-34.0-x86_64-linux}
   lift "$o" || return 1
   lib=$("$py" -c "import os, unicorn; print(os.path.join(os.path.dirname(unicorn.__file__), 'lib'))") || return 1
   "$py" - "$o/uc.h" <<'EOF' || return 1
@@ -44,7 +61,9 @@ from unicorn import arm64_const as U, unicorn_const as K
 open(sys.argv[1], 'w').write(''.join(f'#define {n} {v}\n' for n, v in (
     ('UC_ARCH_ARM64_', K.UC_ARCH_ARM64), ('UC_MODE_ARM_', K.UC_MODE_ARM), ('UC_PROT_ALL_', K.UC_PROT_ALL),
     ('UC_X0', U.UC_ARM64_REG_X0), ('UC_X29', U.UC_ARM64_REG_X29), ('UC_X30', U.UC_ARM64_REG_X30),
-    ('UC_SP', U.UC_ARM64_REG_SP), ('UC_NZCV', U.UC_ARM64_REG_NZCV), ('UC_PC', U.UC_ARM64_REG_PC))))
+    ('UC_SP', U.UC_ARM64_REG_SP), ('UC_NZCV', U.UC_ARM64_REG_NZCV), ('UC_PC', U.UC_ARM64_REG_PC),
+    ('UC_Q0', U.UC_ARM64_REG_Q0), ('UC_FPCR', U.UC_ARM64_REG_FPCR), ('UC_FPSR', U.UC_ARM64_REG_FPSR))))
+assert U.UC_ARM64_REG_Q31 - U.UC_ARM64_REG_Q0 == 31
 assert U.UC_ARM64_REG_X28 - U.UC_ARM64_REG_X0 == 28
 EOF
   clang -O1 -w -fno-strict-aliasing -I "$o" -I "$R/rt/linux-a64" -I "$H" -DGLUE="\"$o/glue.h\"" -o "$o/emu" "$H/emu.c" \
@@ -53,8 +72,29 @@ EOF
   echo "a64: in Unicorn, $(tail -1 "$o/emu.log" | sed 's/^emu: //')"
   [ $rc = 0 ] || { grep ^SPEC "$o/emu.log" | head -5; return 1; }
   # the lifted C may differ from Unicorn, or not be lifted, only in a form known.txt lists
-  bad=$(grep -E '^(LIFTED|UNLIFTED) ' "$o/emu.log" | sed 's/^[A-Z]* \([^:]*\):.*/\1/' | while read -r f; do grep -q "^$f " "$H/known.txt" || echo "$f"; done)
-  [ -z "$bad" ] || { echo "a64: the lifted C differs from Unicorn in forms known.txt does not list: $(echo $bad)"; grep -E '^(LIFTED|UNLIFTED)' "$o/emu.log" | head -5; return 1; }
+  verdict "$o/emu.log" a64 || return 1
+  # floating point and SIMD (fpgen.py)
+  clang -O1 -w -fno-strict-aliasing -I "$o" -I "$R/rt/linux-a64" -I "$H" -DGLUE="\"$o/fp/glue.h\"" -o "$o/fp/fpemu" "$H/fpemu.c" \
+    "$lib"/libunicorn.so.2 -Wl,-rpath,"$lib" -lm || return 1
+  "$o/fp/fpemu" random "${PROOFS_VECTORS:-2000}" > "$o/fp/fpemu.log"; e=$?
+  [ $e -le 1 ] || { echo "a64: fpemu stopped with status $e before the last form (a crash)"; return 1; }
+  tail -1 "$o/fp/fpemu.log"
+  [ $e = 0 ] || { grep ^SPEC "$o/fp/fpemu.log" | head -5 | cut -c1-300; rc=1; }
+  verdict "$o/fp/fpemu.log" "a64 fp" || rc=1
+  # the same forms' lifted C built as PISCO builds an app's (wasi-sdk, wasm32), run in Node from the same inputs
+  if [ -x "$w/bin/clang" ] && command -v node > /dev/null; then
+    "$w/bin/clang" --target=wasm32-wasip1 -mbulk-memory -msimd128 -mnontrapping-fptoint -msign-ext -O2 -fno-strict-aliasing -ffreestanding -Wno-everything \
+      -I "$R/rt" -I "$R/rt/linux-a64" -I "$H" -DGLUE="\"$o/fp/glue.h\"" -o "$o/fp/fpwasm.wasm" "$H/fpwasm.c" -lm || return 1
+    "$o/fp/fpemu" runs "${PROOFS_WASM_VECTORS:-300}" 0 | node --no-warnings "$R/tools/proofs/rv64/wasm.mjs" "$o/fp/fpwasm.wasm" > "$o/fp/wasm.bin" || return 1
+    "$o/fp/fpemu" random "${PROOFS_WASM_VECTORS:-300}" 0 "$o/fp/wasm.bin" > "$o/fp/fpemu-wasm.log"; e=$?
+    [ $e -le 1 ] || { echo "a64: fpemu (the lifted C as wasm) stopped with status $e before the last form"; return 1; }
+    tail -1 "$o/fp/fpemu-wasm.log"
+    verdict "$o/fp/fpemu-wasm.log" "a64 fp (wasm)" || rc=1
+    rm -f "$o/fp/wasm.bin"
+  else
+    echo "a64: the floating-point forms not run as wasm: no wasi-sdk in $w (tools/setup-toolchain.sh wasi) or no node"
+  fi
+  return $rc
 }
 
 abs() { mkdir -p "$1" && (cd "$1" && pwd); }
