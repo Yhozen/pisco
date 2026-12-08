@@ -48,6 +48,8 @@ export const CatalogueApp = Schema.Struct({
   publisher: Text,
   blurb: Schema.String,
   about: Schema.Array(Schema.String),
+  // What it takes from the person: keyboard, mouse, gamepad.
+  devices: Schema.optionalKey(Schema.Array(Schema.String)),
   controls: Schema.Array(Schema.Struct({ keys: Schema.String, does: Schema.String })),
   saves: Text,
   get: Schema.NullOr(Schema.Record(Schema.String, Schema.Struct({ how: Schema.String, page: Text }))),

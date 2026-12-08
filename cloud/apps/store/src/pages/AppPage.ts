@@ -24,6 +24,7 @@ import { CommandLine, Copied, CopyButton } from "../components/CopyButton.ts";
 import { CheckIcon } from "../components/icons.ts";
 import { KindBadge, LevelMeter, SystemDot } from "../components/marks.ts";
 import { Poster } from "../components/Poster.ts";
+import { PlayOnComputer } from "../local/PlayOnComputer.ts";
 import { Player } from "../player/Player.ts";
 import { release } from "../release/current.ts";
 import { startLine } from "../release/release.ts";
@@ -428,29 +429,34 @@ const Page = <M>(h: Html.H<M>, app: CatalogueApp) =>
             LevelMeter(h, app, "large"),
           ),
       ),
-    h.div
-      .class("app-main")
-      .children(
-        h.div(
-          Stage(h, app),
-          h.div
-            .class("details")
-            .children(
-              h.section(
-                h.h2("About"),
-                h.div.class("prose").children(app.about.map((paragraph) => h.p.key(paragraph).children(paragraph))),
-              ),
-              Checked(h, app),
-              Controls(h, app),
-              Origin(h, app),
-              History(h, app),
+    h.div.class("app-main").children(
+      h.div(
+        Stage(h, app),
+        h.div
+          .class("details")
+          .children(
+            h.section(
+              h.h2("About"),
+              h.div.class("prose").children(app.about.map((paragraph) => h.p.key(paragraph).children(paragraph))),
             ),
-        ),
-        h.aside
-          .class("side")
-          .attr("aria-label", `Getting ${app.title}`)
-          .children(panels[kindOf(app)](h, app), Safety(h, app), Facts(h, app), Curious(h, app)),
+            Checked(h, app),
+            Controls(h, app),
+            Origin(h, app),
+            History(h, app),
+          ),
       ),
+      h.aside
+        .class("side")
+        .attr("aria-label", `Getting ${app.title}`)
+        .children(
+          app.type === "game" &&
+            PlayOnComputer(h, { key: "play-on-computer", props: { name: app.name, title: app.title } }),
+          panels[kindOf(app)](h, app),
+          Safety(h, app),
+          Facts(h, app),
+          Curious(h, app),
+        ),
+    ),
   );
 
 export const AppPageNoDeps = Html.component({
