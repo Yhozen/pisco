@@ -3945,6 +3945,16 @@ fn rare_funcs(funcs: &BTreeMap<u64, Func>, cut: &BTreeSet<u64>, img: &Image) -> 
             }
         }
     }
+    // (LIFTER_AGAIN_COUNTS=FILE, a counting run's `count <address> <entries>` lines, rt/cpu.h PISCO_COUNT: a function
+    // entered 64 times or more is called often, a thread's start or main that ran once still counts)
+    if let Ok(p) = std::env::var("LIFTER_AGAIN_COUNTS") {
+        for l in std::fs::read_to_string(&p).expect("LIFTER_AGAIN_COUNTS").lines() {
+            let mut w = l.split_whitespace();
+            if w.next() != Some("count") { continue; }
+            let (Some(a), Some(n)) = (w.next().and_then(|a| u64::from_str_radix(a.trim_start_matches("0x"), 16).ok()), w.next().and_then(|n| n.parse::<u64>().ok())) else { continue };
+            if n >= 64 && funcs.contains_key(&a) { often.insert(a); }
+        }
+    }
     let mut work: Vec<u64> = often.iter().copied().collect();
     while let Some(e) = work.pop() {
         for &t in calls.get(&e).map(|v| v.as_slice()).unwrap_or(&[]) {
