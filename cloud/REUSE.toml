@@ -28,10 +28,8 @@ SPDX-License-Identifier = "MIT"
 [[annotations]]
 path = [
   ".agents/skills/port-a-mock/**",
-  ".agents/skills/embed-the-player/**",
   ".agents/skills/add-a-listing/**",
   ".claude/skills/port-a-mock",
-  ".claude/skills/embed-the-player",
   ".claude/skills/add-a-listing",
 ]
 precedence = "closest"
