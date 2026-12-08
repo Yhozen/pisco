@@ -49,6 +49,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup target add ${{ matrix.target }}
+      # capstone-sys (the lifter's AArch64 front end) compiles C: on Linux, musl's own compiler, for a static program
+      - if: ${{ matrix.os == 'linux' }}
+        run: |
+          sudo apt-get install -y musl-tools
+          echo "CC_$(echo '${{ matrix.target }}' | tr '-' '_')=musl-gcc" >> "$GITHUB_ENV"
       # statically linked on Linux (musl): it runs on any distribution's C library
       - run: cargo build --release --locked --target ${{ matrix.target }} -p pisco -p pisco-lifter
       - name: the programs say their version
