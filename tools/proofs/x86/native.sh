@@ -67,6 +67,10 @@ gone() {
     if ((m && !w) || u) next; print $1 }' | grep -vxF -f <(grep ^LIFTED "$1" | sed 's/^LIFTED \([^ :]*\) .*/\1/')
 }
 
+# shown <log> <forms and kinds>: the log's report of those forms, first ones first (the last line, the list, is what a
+# failed step shows)
+shown() { echo "$2" | awk '{ print "^LIFTED " $1 " " }' | head -4 | while IFS= read -r f; do grep -m1 -A2 "$f" "$1"; done; }
+
 test_() {
   local o=$1 rc bad n=${PROOFS_VECTORS:-2000} w=${WASI_SDK:-$HOME/tools/wasi-sdk-34.0-x86_64-linux} s
   lift "$o" || return 1
@@ -77,7 +81,7 @@ test_() {
   [ $rc = 0 ] || { grep ^SPEC "$o/native.log" | head -5; return 1; }
   # the lifted C may differ from the CPU only in a form known.txt lists
   bad=$(unlisted "$o/native.log" "")
-  [ -z "$bad" ] || { echo "x86: the lifted C differs from the CPU where known.txt does not say so: $(echo $bad)"; grep -A4 ^LIFTED "$o/native.log" | head -20; return 1; }
+  [ -z "$bad" ] || { shown "$o/native.log" "$bad"; echo "x86: the lifted C differs from the CPU where known.txt does not say so: $(echo $bad)"; return 1; }
   # (with fewer states than the default, a rare difference may not be met: the list is not asked then)
   [ "$n" -lt 2000 ] || bad=$(gone "$o/native.log" "")
   [ -z "$bad" ] || { echo "x86: known.txt lists forms the lifted C agrees with the CPU in: $(echo $bad)"; return 1; }
@@ -91,7 +95,7 @@ test_() {
     [ "$s" = "0 0 0" ] || { echo "x86: the run as wasm stopped (native runs, node, native random: $s)"; return 1; }
     echo "x86: as wasm, $(tail -1 "$o/wasm.log" | sed 's/^native: //')"
     bad=$(unlisted "$o/wasm.log" wasm)
-    [ -z "$bad" ] || { echo "x86: the lifted C as wasm differs from the CPU where known.txt does not say so: $(echo $bad)"; grep -A4 ^LIFTED "$o/wasm.log" | head -20; return 1; }
+    [ -z "$bad" ] || { shown "$o/wasm.log" "$bad"; echo "x86: the lifted C as wasm differs from the CPU where known.txt does not say so: $(echo $bad)"; return 1; }
     [ "$n" -lt 2000 ] || bad=$(gone "$o/wasm.log" wasm)
     [ -z "$bad" ] || { echo "x86: known.txt lists forms the lifted C as wasm agrees with the CPU in: $(echo $bad)"; return 1; }
   else
