@@ -34,7 +34,7 @@ outside projects. Re-check the numbers on the versions in the front matter befor
   makes it ask PISCO first. That one change took forks from 9 ms to 0.12 ms, and lifted compute ran 1.5 to 5 times
   faster than unkernel's own aarch64 emulator on 4 of 5 workloads (1.2 times slower on fib).
 - **Native speed comes from a different place for each kind of title.** On a host with hardware virtualisation, run
-  the image's own x86-64 kernel and files (KVM, or an arm64 VM with FEX on Apple silicon). Windows and console
+  the image's own x86-64 kernel and files (KVM, or an arm64 VM with FEX on Apple silicon: measured on an M1 in [folded](../folded.md#hosts-kvm-probe)). Windows and console
   titles get wasmtime with the GPU ring run by wgpu. The browser keeps lifted code, and the lifted wasm stays in
   every image as the reference that runs everywhere.
 - **Keep the GPU ring as the one GPU contract**; wasi:webgpu does not fit PISCO's modules today.

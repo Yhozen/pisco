@@ -146,6 +146,9 @@ When an app needs one of: a WebGPU feature it lacks (bindless, mesh shaders, 64-
 memory, or a speed the browser cannot reach after profiling shows the time is in the browser (the GPU process, the
 upload path), not in our code. Profile first: the Tag case looked like a browser limit and was ours.
 
+A probe ran x86-64 code from a Wasm module through a Wasmtime import backed by KVM, and libkrun was weighed and
+measured on an M1 (pull request #43): [folded](folded.md#hosts-kvm-probe).
+
 ## Sources
 
 - Tauri and WebGPU: [tauri#6381](https://github.com/tauri-apps/tauri/issues/6381);
