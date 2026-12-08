@@ -96,13 +96,13 @@ IMP(ws2_32, recv) {
   wsa_error(c, WSAEWOULDBLOCK); RET(0xFFFFFFFFu);
 }
 // select(n, read fd_set *, write, except, timeval *): nothing is ever readable; every socket can be written to. With
-// nothing to report, it waits for its time-out (a virtual clock moves on by it). fd_set: count, then the sockets.
+// nothing to report, it waits for its time-out (on a virtual clock, as a Sleep). fd_set: count, then the sockets.
 IMP(ws2_32, select) {
   u64 rd = ARG(1), wr = ARG(2), ex = ARG(3), tv = ARG(4); u32 ready = 0;
   if (rd) M32(rd) = 0;
   if (ex) M32(ex) = 0;
   if (wr) ready += M32(wr);
-  if (!ready && tv) { u64 us = (u64)M32(tv) * 1000000 + M32(tv + 4); if (rt_clock_virtual()) rt_clock_advance(us); }
+  if (!ready && tv) { u64 us = (u64)M32(tv) * 1000000 + M32(tv + 4); if (rt_clock_virtual()) rt_clock_sleep(us); }
   RET(ready);
 }
 // fd_set: a count, then the sockets (pointer-sized, from +PTR_SIZE)
@@ -150,7 +150,7 @@ IMP(ws2_32, WSAPoll) {
     M16(f + PTR_SIZE + 2) = rev; ready += rev != 0;
   }
   s32 ms = (s32)ARG(2);
-  if (!ready && ms > 0) { if (rt_clock_virtual()) rt_clock_advance(1000ull * ms); else { struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000}; nanosleep(&ts, 0); } }
+  if (!ready && ms > 0) { if (rt_clock_virtual()) rt_clock_sleep(1000ull * ms); else { struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000}; nanosleep(&ts, 0); } }
   RET(ready);
 }
 // (socket, WSABUF array, count, &sent, flags, address, length, overlapped, routine): sent, to nowhere

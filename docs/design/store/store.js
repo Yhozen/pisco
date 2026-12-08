@@ -247,7 +247,7 @@ export function player(root, app, { autostart = false } = {}) {
       frame.style.opacity = ''; setTimeout(() => $('.poster', screen)?.setAttribute('hidden', ''), 200);
       running(); frame.focus();
     };
-    // the page tells us nothing yet (store.md, section 7: the messages a player must send); until it does, its
+    // the page tells us nothing yet (the messages a player must send: docs/folded.md#store-engineering-asks, as built in docs/player.md); until it does, its
     // console and its text are read, as it is on our own origin
     const watch = setInterval(() => {
       const w = frame.contentWindow; if (!w || w.location.href === 'about:blank' || w.__pisco || !w.document.head) return;

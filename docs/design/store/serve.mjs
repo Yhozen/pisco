@@ -2,7 +2,7 @@
 // The mocks' server: node serve.mjs <port> <kit> <app image>... (serve.sh starts it).
 // What tools/serve.mjs of pisco 0.2.0 does for the page (the headers shared memory needs; an app image's files below
 // /files/<n>/, its C: drive below /files/<n>/c/), plus the mocks at /store/ and a type for CSS and media, which
-// tools/serve.mjs does not send (store.md, section 7). Only on 127.0.0.1.
+// tools/serve.mjs did not send then (docs/folded.md#store-engineering-asks). Only on 127.0.0.1.
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { pathToFileURL } from 'node:url';
 const [port, kit, ...apps] = process.argv.slice(2);
 const { isImageDir, openImageDir } = await import(pathToFileURL(path.join(kit, 'web/image.mjs')).href);

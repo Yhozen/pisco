@@ -31,36 +31,23 @@ Each size runs in a process of its own; every 4 GiB address inside the region is
 The machine has 8 GB and no swap: Linux's overcommit check refuses Wine a 12 GiB commit at once. A dense run
 (`--dense`: every byte written) of 8 GiB or more needs a bigger machine, and is still to do.
 
-What it took:
+A wasm64 build needs a C library for wasm64 (`tools/wasm64/build-sysroot.sh` after `tools/wasm64/port-wasi-libc.py`;
+`tools/setup-toolchain.sh wasm64` puts it in `~/tools/wasm64-sysroot-34.1`) and hosts that make a 64-bit memory and take
+BigInt pointers ([spec/host.md](spec/host.md), `web/memory64.mjs`). A 64-bit app's regions of 1 MiB or more come
+straight from `memory.grow` (`rt/core.c`, `RT_SPANS`) and are not written to zero them; a released one is reused and
+zeroed only where a page is not zero (`rt_zero_pages`). In wasm32 a request of 4 GiB or more fails. `lock cmpxchg16b`
+runs under one of 64 spin locks (`rt/cpu.h` `X16_LOCK`). How it was built and the bugs it found:
+[folded](folded.md#memory-mem0-what-it-took).
 
-- **A C library for wasm64.** The first runtime was freestanding and could be built either way (§3.2 of
-  [journey.md](journey.md): the measurements below); when it was rewritten on wasi-libc with threads (§3.3) the
-  wasm64 option went, as wasi-libc is wasm32 only. The repository's history starts after that (its first commit
-  already builds wasm32 alone). `tools/wasm64/build-sysroot.sh` now builds wasi-libc (wasi-sdk 34's commit) and
-  compiler-rt's builtins (LLVM 23.1.0, wasi-sdk 34's) for `wasm64-wasip1-threads` with wasi-sdk's clang, after
-  `tools/wasm64/port-wasi-libc.py`: WASI's pointers and sizes as `intptr_t` (64 bits in wasm64, unchanged in
-  wasm32), `<wasi/api.h>`'s wasm32 layout asserts kept for wasm32, the thread entry and stack pointer in i64,
-  a pointer-wide `a_cas_p`. About two minutes; `~/tools/wasm64-sysroot-34`.
-- **The hosts.** A host reads the module's memory import: a 64-bit one gets a 64-bit shared memory of the
-  module's maximum (16 GiB, the JS API's cap; `web/memory64.mjs`). Node's WASI and `host` functions take its
-  pointers as BigInts, an iovec as two u64s ([spec/host.md](spec/host.md)).
-- **The runtime.** It compiles for wasm64 as it is: host pointers and guest addresses are both 64 bits there.
-  A region of 1 MiB or more (VirtualAlloc, big stacks) comes straight from `memory.grow`, not from malloc, so
-  it is not written to zero it (`rt/core.c`): before, `rt_valloc` cleared every region, which would have made
-  all of 8 GiB resident. A released region is reused, and zeroed then only where a page is not zero already
-  (reading a page never written costs nothing on Linux). In wasm32, a request of 4 GiB or more now fails; it
-  wrapped to a small block before.
-- **`lock cmpxchg16b`** was lifted only for a machine's image, and as two plain halves: it is now lifted for every
-  app, under one of 64 spin locks chosen by the 16-byte line (`rt/cpu.h` `X16_LOCK`), as wasm has no 16-byte
-  atomic. The fixture's 4 threads count 400,000 exact.
-- **Two bugs that wasm32 hid.** `strcasestr` and `malloc_usable_size` were called undeclared, so as functions
-  returning `int`: in wasm64 the linker found a signature mismatch and made the call a trap (declared in
-  `rt/rt.h`). `fixtures/cxx/eh.cpp` read `e.what()` after its catch block, when the exception is freed; in wasm64
-  the exception dispatcher's next allocation took that block. It now compares inside the catch.
-
-The regression apps built as wasm64 in Node: hello 7/7, threads 9/9, cxx 7/7, dll 7/7.
-
-Times (ms) of the fixture's 1 GiB case, Node: wasm32 2,590 (the region zeroed by `memset`), wasm64 492.
+The library's folder was `wasm64-sysroot-34` until 2026-12-07: the port read each import's declaration with its type
+and name on one line, and `poll_oneoff`'s are on two, so its four pointers were still cut to 32 bits. A sleep
+(`nanosleep`: `Sleep`, the mixer's thread) from a thread whose stack is above 4 GiB, as every thread but the first is
+with the high heap, gave the host the address less 4 GiB: it read a time of 0 there, did not wait, and wrote its count
+of events (a word of zeros) there. The thread span. Found in a Chrome trace of ezEngine's Testing Chambers
+([ezengine.md](ezengine.md#threads-that-did-not-sleep)). The port now takes the two lines, counts the declarations it
+read against those there, and stops if a wrapper still cuts a pointer or a size; `fixtures/memory64 --where`'s thread
+sleeps five times 20 ms and checks the time (0 ms with the old library with the high heap, `tests/run.sh memory64`).
+A new folder name, so the old library is not used by mistake.
 
 ## In Chrome (MEM1, 2026-12-06)
 
@@ -77,7 +64,7 @@ Headless Chrome (Google Chrome on Linux, WebGPU on SwiftShader), `tools/run-chro
 
 What it prints is what Node prints, so Wine's (`tests/run.sh memory64` checks 4.1 and 8 GiB). The sum is over
 every Chrome process (browser, GPU, renderer, utilities), counted each 50 ms; it does not grow from 4.1 to 12 GiB, as
-only the touched pages are resident. The 1 GiB case:
+only the touched pages are resident. The fixture's 1 GiB case:
 wasm32 1,396 ms, wasm64 276 ms. As in Node, the regions are touched a word every MiB; a dense 8 GiB run in Chrome
 is still to do on a bigger machine.
 
@@ -146,7 +133,7 @@ What was cut to 32 bits and showed under the high heap, or would have:
   `win32_input_open`, `input_open`) were `u32`. They are `uptr` now: an i64 in wasm64, as for every other pointer
   ([spec/host.md](spec/host.md)).
 - The GPU ring's records carried guest addresses (a resource's backing, fences, read-backs) as one 32-bit word.
-  Widening them for wasm64 is #180's (`gpu/wasm64-ring`), not this change's.
+  They have a high word now ([The GPU above 4 GiB](#the-gpu-above-4-gib-2026-12-06)).
 - `GetFileInformationByHandle`'s file index kept the low half of an address. It now writes both halves.
 
 Built this way, hello 7/7, threads 9/9, cxx 7/7 and dll 7/7 pass in Node (`WIDTH=wasm64 HIGH_HEAP=1

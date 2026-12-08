@@ -3,8 +3,8 @@
 // node tools/serve.mjs <port> <dir>... [--capture <out.mp4>] [--shots <dir>] — the first dir is the root;
 // /files/<n>/ maps to the n-th extra dir. With --capture, the page's presented frames (POST /capture/frame) go to
 // ffmpeg at a fixed frame rate by their timestamps (a frame is repeated or dropped so the video runs in real
-// time), the audio (POST /capture/audio, stereo float) is kept beside it, and POST /capture/end writes <out.mp4>
-// with both. With --shots, a frame the page sends under a name (POST /capture/shot: a session's checkpoint)
+// time; a frame smaller than 640 wide is doubled; one of another size than the first is dropped), the audio (POST
+// /capture/audio, stereo float) is kept beside it, and POST /capture/end writes <out.mp4> with both. With --shots, a frame the page sends under a name (POST /capture/shot: a session's checkpoint)
 // is saved as <dir>/<name>.png.
 // An extra dir that is an app image (web/image.mjs) is served as it is (index.json, blobs/...), and its C: drive, the
 // file layers stacked, below /files/<n>/c/ (with ?stat, ?mtime and ?list as for a folder; a Range is read from the layer).
@@ -65,11 +65,17 @@ let cap = null, audioChunks = [], marks = []; // audio chunks (with their times)
 function captureFrame(meta, body) {
   // a frame cut short (the page stopped while sending it) or arriving after the end is dropped
   if (body.length !== meta.width * meta.height * 4 || cap?.ending) return;
+  // a frame of another size than the first (a window resized) is dropped: the video's size is the first frame's
+  if (cap && (meta.width !== cap.width || meta.height !== cap.height)) { cap.resized++; return; }
   if (!cap) {
     const tmp = captureOut + '.video.mp4';
     const ff = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', meta.format.startsWith('bgra') ? 'bgra' : 'rgba', '-s', `${meta.width}x${meta.height}`, '-r', String(FPS), '-i', '-',
-      '-vf', `scale=${meta.width * 2}:${meta.height * 2}:flags=neighbor`, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '18', '-preset', 'veryfast', tmp], { stdio: ['pipe', 'inherit', 'inherit'] });
-    cap = { ff, tmp, t0: meta.time, written: 0, last: null, frames: 0, done: new Promise((r) => ff.on('close', r)) };
+      // a small frame (a console's, Doom's 320x200) doubled, its pixels kept sharp; a desktop app's (1280x720 and up) as
+      // it is, at the fastest preset: a 1080p frame doubled could not be encoded as fast as it came, and the frames
+      // waiting for ffmpeg filled the memory until the write failed (EINVAL)
+      ...(meta.width < 640 ? ['-vf', `scale=${meta.width * 2}:${meta.height * 2}:flags=neighbor`] : []), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '18', '-preset', meta.width < 640 ? 'veryfast' : 'ultrafast', tmp], { stdio: ['pipe', 'inherit', 'inherit'] });
+    ff.stdin.on('error', (e) => { console.log(`capture: ffmpeg's input: ${e.message}`); });
+    cap = { ff, tmp, t0: meta.time, written: 0, last: null, frames: 0, resized: 0, width: meta.width, height: meta.height, done: new Promise((r) => ff.on('close', r)) };
   }
   if (cap.ending) return;   // a frame that arrives while the recording is being finished
   cap.frames++;
@@ -99,7 +105,7 @@ async function captureEnd() {
   args.push(captureOut);
   await new Promise((r) => spawn('ffmpeg', args, { stdio: 'inherit' }).on('close', r));
   for (const f of [cap.tmp, pcm]) fs.rmSync(f, { force: true });
-  return `${captureOut}: ${cap.frames} frames presented, ${cap.written} video frames at ${FPS} fps, ${(audioChunks.reduce((n, c) => n + c.data.length, 0) / 8 / rate).toFixed(1)} s of audio, ${marks.length} marks`;
+  return `${captureOut}: ${cap.frames} frames presented, ${cap.resized ? `${cap.resized} of another size dropped, ` : ''}${cap.written} video frames at ${FPS} fps, ${(audioChunks.reduce((n, c) => n + c.data.length, 0) / 8 / rate).toFixed(1)} s of audio, ${marks.length} marks`;
 }
 // A frame as an 8-bit RGB PNG (what the oracle's screenshots are: tools/oracle-wine/play.py): alpha is left out
 function savePng(file, meta, body) {

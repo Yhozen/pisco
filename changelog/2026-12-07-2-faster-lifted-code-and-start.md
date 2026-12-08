@@ -4,7 +4,7 @@ title: Faster lifted code, and a faster start in Node
 Lifted programs got faster, measured against another project that rewrites Windows programs for the Mac (DAISY).
 On one Xeon, against the previous release: Stockfish 19's `bench` from about 150,000 to about 250,000 nodes a
 second (about 700,000 native), a 64-bit benchmark from about 1.29 s to 0.79 s (1.02 s to 0.66 s without its `qsort`;
-0.46 s native), and a console program's whole run in Node from about 0.16 s to 0.08 s. DAISY is still faster on an M1 by our estimate ([research](https://github.com/Yhozen/pisco/blob/main/docs/research/daisy-speed.md)).
+0.46 s native), and a console program's whole run in Node from about 0.16 s to 0.08 s. DAISY is still faster on an M1 by our estimate ([research](https://github.com/Yhozen/pisco/blob/f97c12f24e3d/docs/research/daisy-speed.md)).
 
 - **A lifting bug fixed**: SSE4.1's `pextrw` with a memory operand wrote AL instead of memory. Stockfish's NNUE
   never saw its accumulators as computed and computed them again, and a clang build of Stockfish played wrong moves.

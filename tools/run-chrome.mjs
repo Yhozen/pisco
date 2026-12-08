@@ -23,6 +23,9 @@
 //   Input.dispatchMouseEvent, Runtime.evaluate, Page.captureScreenshot: <SHOTS>-input-<s>.png, ...) sent that many seconds after the first console line that matches
 //   INPUT_AFTER (a regular expression; default: the first line); INIT_SCRIPT=<js> runs in the page before its own
 //   scripts (Page.addScriptToEvaluateOnNewDocument: a stand-in gamepad, say);
+//   TRACE=<out.json> a Chrome trace with the CPU profile of every thread (the app's workers too), TRACE_AT=<s>,<s>:
+//   from that many seconds after the page is opened, for that many (default 30,10); tools/trace-top.mjs reads it
+//   GPU=host: WebGPU on the machine's own GPU instead of SwiftShader (a Mac's Metal: frames a second as a person gets them)
 //   CPU_PROFILE=<prefix> CPU_PROFILE_AT=<from>,<to> (s): the page's workers profiled between those times (V8's
 //   sampler), each into <prefix>-<n>.cpuprofile (Chrome's DevTools opens it), and the functions with the most samples
 //   printed (where a machine's worker spends its time)
@@ -52,7 +55,9 @@ if (process.env.SW_SESSION) {
 const keepProfile = !!process.env.CHROME_PROFILE;
 const profile = keepProfile ? path.resolve(process.env.CHROME_PROFILE) : fs.mkdtempSync(path.join(os.tmpdir(), 'pisco-chrome-'));
 fs.mkdirSync(profile, { recursive: true });
-const gpuFlags = ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--use-gl=angle', '--autoplay-policy=no-user-gesture-required'];
+// GPU=host: the machine's own GPU (Metal on a Mac, as a person's browser has it), not SwiftShader: for frames a second
+const gpuFlags = process.env.GPU === 'host' ? ['--enable-unsafe-webgpu', '--autoplay-policy=no-user-gesture-required']
+  : ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--use-gl=angle', '--autoplay-policy=no-user-gesture-required'];
 // Chrome: google-chrome on Linux, the app's binary on macOS, or CHROME=<path>
 const chromeBin = process.env.CHROME || (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
 const chrome = spawn(chromeBin, ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-sandbox', '--window-size=1100,720', ...gpuFlags, ...(process.env.CHROME_LOG ? ['--enable-logging=stderr', '--v=0'] : []), ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(' ') : []), 'about:blank'], { stdio: process.env.CHROME_LOG ? ['ignore', 'ignore', 'inherit'] : 'ignore' });
@@ -73,6 +78,7 @@ let targets;
 for (let i = 0; i < 100 && !targets; i++) { await new Promise((r) => setTimeout(r, 200)); try { targets = await (await fetch(`http://127.0.0.1:${dbg}/json`)).json(); } catch {} }
 const page = targets.find((t) => t.type === 'page');
 const ws = new WebSocket(page.webSocketDebuggerUrl);
+let traceFd = 0, traceN = 0;
 let id = 0, url = '', shotId = 0, exitCode = 0; const timed = new Map(); const send = (method, params = {}) => ws.send(JSON.stringify({ id: ++id, method, params }));
 const replies = new Map(); const ask = (method, params = {}) => new Promise((resolve) => { replies.set(id + 1, resolve); send(method, params); });   // (a call whose answer is wanted)
 const workers = [], profiled = new Map();
@@ -102,6 +108,8 @@ ws.onmessage = (e) => {
   if (replies.has(m.id)) { replies.get(m.id)(m); replies.delete(m.id); }
   if (timed.has(m.id)) { if (m.result?.data) fs.writeFileSync(timed.get(m.id), Buffer.from(m.result.data, 'base64')); timed.delete(m.id); }
   if (shotId && m.id === shotId) { if (m.result?.data) fs.writeFileSync(process.env.SCREENSHOT, Buffer.from(m.result.data, 'base64')); done(exitCode); }
+  if (m.method === 'Tracing.dataCollected') for (const ev of m.params.value) { fs.writeSync(traceFd, (traceN++ ? ',\n' : '') + JSON.stringify(ev)); }
+  if (m.method === 'Tracing.tracingComplete') { fs.writeSync(traceFd, ']}\n'); fs.closeSync(traceFd); console.log(`trace: ${traceN} events in ${process.env.TRACE}`); }
   if (m.method === 'Runtime.exceptionThrown') console.error('page exception:', m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
 };
 // INPUT: each command at its time
@@ -121,6 +129,12 @@ ws.onopen = () => {
   }
   url = `http://127.0.0.1:${port}/${tree ? `play/${version}/` : 'browser/index.html'}?${tree ? `app=${encodeURIComponent(app)}&autostart=1` : image ? 'image=/files/0/' : `wasm=/files/0/${path.basename(wasm)}&exe=/files/1/${path.basename(exe)}`}&args=${encodeURIComponent(args.join(' '))}${process.env.SW_TRACE ? `&trace=${process.env.SW_TRACE}` : ''}${capture ? '&capture=1' : ''}${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}`;
   send('Page.navigate', { url });
+  if (process.env.TRACE) {
+    const [at, len] = (process.env.TRACE_AT || '30,10').split(',').map(Number);
+    setTimeout(() => { traceFd = fs.openSync(process.env.TRACE, 'w'); fs.writeSync(traceFd, '{"traceEvents":[\n');
+      send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['disabled-by-default-v8.cpu_profiler', 'devtools.timeline', 'disabled-by-default-devtools.timeline', 'toplevel', 'gpu', '__metadata'] } });
+      setTimeout(() => send('Tracing.end'), len * 1000); }, at * 1000);
+  }
   // SHOTS_AT=<s>,<s>...: the page then, as <SHOTS (default shot)>-<s>.png
   for (const t of (process.env.SHOTS_AT || '').split(',').filter(Boolean)) setTimeout(() => { timed.set(++id, `${process.env.SHOTS || 'shot'}-${t}.png`); ws.send(JSON.stringify({ id, method: 'Page.captureScreenshot', params: { format: 'png' } })); }, +t * 1000);
   if (process.env.KEYS) setTimeout(() => send('Runtime.evaluate', { expression: `window.swKeys && window.swKeys(${process.env.KEYS})` }), 3000);

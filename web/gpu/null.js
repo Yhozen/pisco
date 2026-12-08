@@ -19,6 +19,13 @@ import { translate, isDxbc } from './dxbc2wgsl.js';
 const R = Object.fromEntries(Object.entries(GPU).filter(([k]) => k.startsWith('R_')).map(([k, v]) => [v, k.slice(2)]));
 const L = Object.fromEntries(Object.entries(GPU).filter(([k]) => k.startsWith('L_')).map(([k, v]) => [v, k.slice(2)]));
 export function digestOf(g, at) { return Buffer.from(g.bytes(at + 4, 16)).toString('hex'); }
+// a DXGI format's texel block: its side (4 for the block-compressed formats BC1 to BC7) and its bytes. Before, every
+// texel was taken as 4 bytes, so each write of BC1, BC4, an 8- or 16-bit format, and each level of a compressed
+// texture smaller than 4 x 4, was counted as inconsistent (Testing Chambers counted 952 of its 1,526 while it loads)
+export function dxgiBlock(f) {
+  if ((f >= 70 && f <= 84) || (f >= 94 && f <= 99)) return [4, f <= 72 || (f >= 79 && f <= 81) ? 8 : 16];
+  return [1, f >= 1 && f <= 4 ? 16 : f >= 5 && f <= 8 ? 12 : f >= 9 && f <= 22 ? 8 : (f >= 48 && f <= 59) || f === 85 || f === 86 || f === 115 ? 2 : f >= 60 && f <= 65 ? 1 : 4];
+}
 
 export function startNull(memory, addr, { dir, log, wide = false }) {
   const ring = new Ring(memory, addr, wide), g = ring.g;
@@ -91,10 +98,13 @@ export function startNull(memory, addr, { dir, log, wide = false }) {
       break;
     }
     case GPU.R_WRITE_TEXTURE: {
-      const r = res.get(w[0]), mip = w[1]; count.textureWrites++; count.bytes += w[8] * w[6] * w[7]; trace(`write texture ${w[0]} level ${mip} ${w[2]},${w[3]},${w[4]} ${w[5]}x${w[6]}x${w[7]}`);
+      // (rows of a block-compressed format are rows of 4 x 4 blocks; a level smaller than a block is written as one
+      // whole block, which WebGPU's writeTexture takes: its copy may fill the level's last blocks)
+      const r = res.get(w[0]), mip = w[1], [block, bytes] = dxgiBlock(r?.format); count.textureWrites++; count.bytes += w[8] * Math.ceil(w[6] / block) * w[7]; trace(`write texture ${w[0]} level ${mip} ${w[2]},${w[3]},${w[4]} ${w[5]}x${w[6]}x${w[7]}`);
       if (!r || r.dim === 0) { wrong(`a write to texture ${w[0]}, which does not exist`); break; }
-      const side = (v) => Math.max(1, v >> mip);
-      if (mip >= r.mips || w[2] + w[5] > side(r.width) || w[3] + w[6] > side(r.height) || w[4] + w[7] > (r.dim === 3 ? side(r.depth) : r.depth || 1) || w[8] < 4 * w[5]) wrong(`a write to texture ${w[0]} level ${mip} outside it`);
+      const side = (v) => Math.max(1, v >> mip), blocks = (v) => Math.ceil(side(v) / block) * block;
+      if (mip >= r.mips || w[2] % block || w[3] % block || w[2] + w[5] > blocks(r.width) || w[3] + w[6] > blocks(r.height) || w[4] + w[7] > (r.dim === 3 ? side(r.depth) : r.depth || 1)) wrong(`a write to texture ${w[0]} level ${mip} outside it`);
+      else if (w[8] < Math.ceil(w[5] / block) * bytes) wrong(`a write to texture ${w[0]} level ${mip} with rows of ${w[8]} bytes, shorter than ${w[5]} texels of format ${r.format}`);
       break;
     }
     case GPU.R_READ_TEXTURE: {   // no pixels here: the guest's bytes stay as they are

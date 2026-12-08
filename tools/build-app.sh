@@ -12,10 +12,12 @@
 # only its base's files and every library of the base (LICENSING.md); with RECIPE, the recipe's base and libraries.
 # WIDTH=wasm64: the app built for a 64-bit memory (Memory64) of up to 16 GiB, so its guest memory can pass 4 GiB
 # (docs/memory.md); a 64-bit Windows app on base windows-x64 only, with the C library tools/setup-toolchain.sh wasm64
-# builds (WASM64_SYSROOT, default ~/tools/wasm64-sysroot-34). Default: wasm32, a memory of at most 4 GiB.
+# builds (WASM64_SYSROOT, default ~/tools/wasm64-sysroot-34.1). Default: wasm32, a memory of at most 4 GiB.
 # HIGH_HEAP=1 (with WIDTH=wasm64): the runtime's data and heap above 4 GiB, so that everything malloc, HeapAlloc and
 # VirtualAlloc give is there and a pointer cut to 32 bits shows (docs/memory.md). The images and the runtime's stack
 # stay below.
+# LOAD="<file>=<name> ...": DLLs the app loads itself (LoadLibrary), lifted with it and loaded on demand (the lifter's
+# --load; a recipe's [code] load does the same for pisco build). <name> is the DLL's path in the app's folder.
 # RECIPE=<recipe.toml>: the app's recipe (CPU features, registry values, builtin DLLs), as `pisco recipe --json` reads it
 # (pisco is the one reader of recipes); tools/recipe-gen.py takes that.
 set -euo pipefail
@@ -28,7 +30,7 @@ TARGET="--target=wasm32-wasip1-threads -matomics -mbulk-memory -msimd128 -mnontr
 WIDTH=${WIDTH:-wasm32}; MAX_MEMORY=4294967296
 case $WIDTH in
   wasm32) ;;
-  wasm64) W64=${WASM64_SYSROOT:-$HOME/tools/wasm64-sysroot-34}
+  wasm64) W64=${WASM64_SYSROOT:-$HOME/tools/wasm64-sysroot-34.1}
     [ -f "$W64/sysroot/lib/wasm64-wasip1-threads/libc.a" ] || { echo "build-app.sh: no C library for wasm64 in $W64 (tools/setup-toolchain.sh wasm64)" >&2; exit 2; }
     TARGET="--target=wasm64-wasip1-threads --sysroot=$W64/sysroot -resource-dir=$W64/resource -matomics -mbulk-memory -msimd128 -mnontrapping-fptoint -msign-ext"
     MAX_MEMORY=17179869184 ;;   # 16 GiB: what the JS API allows a 64-bit memory
@@ -43,7 +45,7 @@ PISCO=$root/target/release/pisco; [ -x "$PISCO" ] || { echo "build-app.sh: $PISC
 RJ=""; if [ -n "${RECIPE:-}" ]; then RJ=$out/recipe.json; "$PISCO" recipe "$RECIPE" --json > "$RJ" || exit 2; fi
 # a cartridge has no header to know it by: the base says what it is
 PLATFORM=""; case "${BASE:-}" in atari-2600|atari-800xl) PLATFORM="--platform $BASE" ;; esac
-"$root/target/release/lifter" "$exe" "$out/app.c" $PLATFORM --split "${SPLIT:-8}" ${TRACE_PC:+--trace-pc} ${DLL_DIR:+--dll-dir "$DLL_DIR=c:/WINDOWS/system32"} $([ -n "$RJ" ] && python3 "$root/tools/recipe-gen.py" --lifter-options "$RJ")
+"$root/target/release/lifter" "$exe" "$out/app.c" $PLATFORM $(for l in ${LOAD:-}; do printf -- "--load %s " "$l"; done) --split "${SPLIT:-8}" ${TRACE_PC:+--trace-pc} ${DLL_DIR:+--dll-dir "$DLL_DIR=c:/WINDOWS/system32"} $([ -n "$RJ" ] && python3 "$root/tools/recipe-gen.py" --lifter-options "$RJ")
 GUEST_BITS=64; IMAGE_LOW=0; IMAGE_HIGH=0; FIXED_BASE=0; OS=windows
 [ -f "$out/app.env" ] && . "$out/app.env"
 [ -z "${PROFILE:-}" ] || { echo "build-app.sh: PROFILE is gone; BASE=windows-x86, windows-x64, xbox-series or linux-x64" >&2; exit 2; }

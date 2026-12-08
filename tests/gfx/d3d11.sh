@@ -1,20 +1,20 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# tests/gfx/d3d11.sh: the Direct3D 11 fixtures (fixtures/d3d11: triangle, cube, rtt, compute, textures, msaa), built with their
+# tests/gfx/d3d11.sh: the Direct3D 11 fixtures (fixtures/d3d11: triangle, cube, rtt, compute, textures, msaa, indirect), built with their
 # shaders compiled by Microsoft's d3dcompiler_47.dll under Wine (fixtures/d3d11/build.sh), then:
 # 1. run under Wine (the oracle: Direct3D 11 on wined3d and llvmpipe) with --save: what they print, the checksums of
 #    their last frames and the compute shader's numbers included, must be fixtures/d3d11/expected.txt, and their
 #    pictures go to out/oracle/d3d11/<name>.png. D3D11_RECORD=1 records expected.txt again.
-# 2. the six lifted (rt/windows-x64/d3d11.c) and run strict in Node (the null GPU back end): they must print what
+# 2. the seven lifted (rt/windows-x64/d3d11.c) and run strict in Node (the null GPU back end): they must print what
 #    they print under Wine, without a checksum (Node draws nothing), without the compute shader's numbers (nor
 #    does it run compute shaders), without pixels read back (`<n>:` before them) and without lines that say "gpu"
 #    (what the GPU counted).
 # 3. with WGSL for their shaders (tools/shader-prep.mjs, the SH line's; SHADER_PREP=<path> another) and Chrome: each
 #    played in headless Chrome with fixtures/d3d11/sessions/<name>.json; its shot is set against Wine's picture
 #    (tools/oracle-wine/shot-compare.py): pixels more than 2 levels apart at most the share in `limit` below. The
-#    compute fixture with --save: all it prints, its 64 items and its frame's checksum, must be Wine's. textures and
-#    msaa run with --save too, in the same run as their shot: all they print but their checksums must be Wine's.
-# D3D11_WIDTH=wasm64 (tests/run.sh d3d11w64): steps 2 and 3 with the six built as wasm64 with the high heap
+#    compute fixture with --save: all it prints, its 64 items and its frame's checksum, must be Wine's. textures,
+#    msaa and indirect run with --save too, in the same run as their shot: all they print but their checksums must be Wine's.
+# D3D11_WIDTH=wasm64 (tests/run.sh d3d11w64): steps 2 and 3 with the seven built as wasm64 with the high heap
 # (tools/build-app.sh WIDTH=wasm64 HIGH_HEAP=1), so that every resource's memory, the GPU ring, the descriptor arena and
 # the fences sit above 4 GiB: what they print and draw must be the same; Node's GPU trace must show a buffer's guest
 # memory above 4 GiB.
@@ -28,17 +28,17 @@ width=${D3D11_WIDTH:-wasm32}; w=wasm; build=; [ "$width" = wasm64 ] && { w=wasm6
 fixtures/d3d11/build.sh $d > $d.build.log 2>&1 || { echo "the fixtures did not build ($d.build.log)"; exit 1; }
 export ORACLE_DISPLAY=${ORACLE_DISPLAY:-:81} ORACLE_SOUND=0 ORACLE_RUN=$root/$d/oracle
 mkdir -p $o
-(cd $d/game && for p in triangle cube rtt compute textures msaa; do timeout 120 "$root/tools/oracle-wine/oracle.sh" run d3d11 $p.exe --save; done) > $o/got.txt 2>&1
+(cd $d/game && for p in triangle cube rtt compute textures msaa indirect; do timeout 120 "$root/tools/oracle-wine/oracle.sh" run d3d11 $p.exe --save; done) > $o/got.txt 2>&1
 mv $d/game/*.png $o/ 2>/dev/null
 (cd $d/game && timeout 120 "$root/tools/oracle-wine/oracle.sh" run d3d11 copy.exe --gpu) > $o/copy.txt 2>&1
 if tr -d "\r" < $o/copy.txt | cmp -s - fixtures/d3d12/expected.txt; then echo "Wine: copy (Direct3D 12 on vkd3d) prints fixtures/d3d12/expected.txt"
 else echo "Wine: copy differs from fixtures/d3d12/expected.txt ($o/copy.txt)"; fail=1; fi
 if [ "${D3D11_RECORD:-0}" = 1 ]; then cp $o/got.txt fixtures/d3d11/expected.txt; echo "recorded fixtures/d3d11/expected.txt"; fi
-if cmp -s $o/got.txt fixtures/d3d11/expected.txt; then echo "Wine: the six fixtures print fixtures/d3d11/expected.txt ($(grep -c checksum $o/got.txt) frames' checksums, 64 items); pictures in $o"
+if cmp -s $o/got.txt fixtures/d3d11/expected.txt; then echo "Wine: the seven fixtures print fixtures/d3d11/expected.txt ($(grep -c checksum $o/got.txt) frames' checksums, 64 items); pictures in $o"
 else echo "Wine: differs from fixtures/d3d11/expected.txt (< now, > recorded):"; diff $o/got.txt fixtures/d3d11/expected.txt | head -8; fail=1; fi
 
 # 2. lifted, strict in Node
-progs="triangle cube rtt textures msaa"
+progs="triangle cube rtt textures msaa indirect"
 for p in $progs compute copy; do
   [ $d/$w-$p/app.wasm -nt $d/game/$p.exe ] && [ $d/$w-$p/app.wasm -nt rt/windows-x64/d3d11.c ] && [ $d/$w-$p/app.wasm -nt rt/gdk/d3d12.c ] && continue
   env JOBS=${JOBS:-2} BASE=windows-x64 $build tools/build-app.sh $d/game/$p.exe $d/$w-$p > $d/build-$w-$p.log 2>&1 || { echo "$p: did not lift or compile as $width ($d/build-$w-$p.log)"; fail=1; }
@@ -61,7 +61,7 @@ done
 [ "$width" = wasm64 ] && [ $fail = 0 ] && echo "Node ($width): in all $high, every buffer's guest memory is above 4 GiB"
 
 # 3. in Chrome, against Wine's pictures
-declare -A limit=([triangle]=0 [cube]=1.5 [rtt]=0.5 [textures]=1 [msaa]=1.5)
+declare -A limit=([triangle]=0 [cube]=1.5 [rtt]=0.5 [textures]=1 [msaa]=1.5 [indirect]=0.5)
 prep=${SHADER_PREP:-tools/shader-prep.mjs}; chrome=${CHROME:-google-chrome}
 if [ ! -f "$prep" ]; then echo "Chrome ($width): skipped (no $prep: the SH line's DXBC-to-WGSL translator makes the fixtures' WGSL)"
 elif ! command -v "$chrome" > /dev/null; then echo "Chrome ($width): skipped (no $chrome)"
@@ -69,7 +69,7 @@ else
   node "$prep" $d/cso/*.cso --out $d/game/shaders > $d/shader-prep.log 2>&1 || { echo "shader-prep failed ($d/shader-prep.log)"; fail=1; }
   for p in $progs; do
     rm -f $d/$w-$p/shots/$p.png
-    save=; case $p in textures|msaa) save=--save;; esac
+    save=; case $p in textures|msaa|indirect) save=--save;; esac
     SW_SESSION=fixtures/d3d11/sessions/$p.json SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $d/$w-$p/app.wasm $d/game/$p.exe --frames 60 $save > $d/chrome-$w-$p.txt 2>&1
     if [ -n "$save" ]; then
       if grep "^$p: " $d/chrome-$w-$p.txt | grep -v -e checksum -e ' frames$' | cmp -s - <(grep "^$p: " fixtures/d3d11/expected.txt | tr -d '\r' | grep -v -e checksum -e ' frames$'); then echo "Chrome ($width): $p prints what it prints under Wine (but its checksum)"

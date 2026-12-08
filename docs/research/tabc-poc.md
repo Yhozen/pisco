@@ -19,7 +19,7 @@ for wasm), and the image's aarch64 programs on kwemu, unkernel's aarch64 CPU. An
 in the guest. PISCO lifts x86-64 code to wasm ahead of time (AOT), kernel included ([linux.md](../linux.md)). This page
 builds the smallest container that makes the two comparable: the same Alpine image, run the same way, in the same
 browser, on the same machine. It then measures whether lifting beats tabc. The earlier analysis is
-[wamr-unkernel-tabc.md](wamr-unkernel-tabc.md).
+[folded](../folded.md#wamr-unkernel-tabc).
 
 ## Short answer
 
@@ -154,7 +154,7 @@ code costs: 0 to 16% here.
 | fork + exec, `/bin/true` | 0.02 (0.02) | 0.78 (0.70) | 0.20 (0.18) | 38.94 (37.82) |
 
 That is about 9 ms a fork and 16 ms a fork and exec on PISCO, against 0.6 ms and 4 ms on tabc's arm64. The
-Linux runtime, which copies the whole memory, took 105 ms a process ([wamr-unkernel-tabc.md](wamr-unkernel-tabc.md)).
+Linux runtime, which copies the whole memory, took 105 ms a process ([folded](../folded.md#wamr-unkernel-tabc)).
 
 ### Memory
 
@@ -190,7 +190,7 @@ lifted functions, every load and store goes through the TLB check (`MR`, `MWR` i
 `pop` included. Every function entry and jump back also polls for interrupts.
 
 - Compiled code is 3 to 30 times native here. The same lifter's code without the machine (`fixtures/bench` on the
-  Linux runtime) is 1.2 to 4 times native, and the earlier software-TLB prototype 1.6 to 6 times. The machine's
+  Linux runtime) is 1.2 to 4 times native, and the earlier software-TLB prototype ([folded](../folded.md#wamr-unkernel-tabc)) 1.6 to 6 times. The machine's
   full TLB (permissions, two TLBs, a fault path), the polls and the resume check at each function's entry cost
   more than the prototype measured.
 - Chrome is slower than Node on the same image: awk 2.3 to 2.8 s in the page against 1.8 to 2.1 s in Node, and
@@ -227,7 +227,7 @@ In the order of what they would buy:
 1. **The machine's cost on user code.** An inline cache for indirect calls (the PLT's `jmp *GOT` resolves to the same
    function every time), a larger or set-associative user TLB, and stack accesses that check the TLB once per
    function instead of per `push`. Polls could be cheaper too: a counter in a register, not in memory. The target is
-   the prototype's 1.3 to 2.2 times the Linux runtime, which would put compute at 2 to 3 times tabc's arm64.
+   the prototype's 1.3 to 2.2 times the Linux runtime ([folded](../folded.md#wamr-unkernel-tabc)), which would put compute at 2 to 3 times tabc's arm64.
 2. **Snapshots** (K14, next on linux.md): boot once at build time and ship the machine's memory after `/init` has
    started. That removes the kernel's boot and the initramfs's unpacking from every cold start (2 s in the page).
 3. **Fewer bytes and less compiling**: serve the modules compressed (49.5 MB to 4.9 MB brotli for the kernel's);
@@ -237,8 +237,8 @@ In the order of what they would buy:
 4. **Memory**: guest RAM that grows as it is used (a memory that starts small and grows, or pages handed out
    lazily), and not keeping the fetched bytes of modules once they are compiled.
 5. **fork and exec** follow from 1 and 2: they are the kernel's code, running through the same MMU.
-6. **Programs met for the first time in the page** need the lifter in the page (step 2 of
-   [wamr-unkernel-tabc.md](wamr-unkernel-tabc.md#could-pisco-run-any-docker-image)), or an interpreter as a fallback.
+6. **Programs met for the first time in the page** need the lifter in the page (a run-time translator, since replaced by
+   [x86-paths.md](x86-paths.md)'s x86-64 front end in kwemu; [folded](../folded.md#wamr-unkernel-tabc)), or an interpreter as a fallback.
 
 The side module's PIC code is not where the time goes (0 to 16%), and neither is V8's tiering.
 
