@@ -29,10 +29,14 @@ tools/proofs/run.sh x86          # one leg (x86 rv64 a64 lean rocq tla smt)
 - `x86spec.h`: what Intel's manual says each instruction does, in plain C on wide integers. It is written from the
   manual, not from `rt/cpu.h`, and it is the trusted part: `native.c` runs every form's bytes on this machine's CPU
   against it.
+- `x86sse.h`: the same for the vector unit (SSE, AVX), on YMM0-15 as bytes and MXCSR. The forms that use it
+  (`vec=True` in `gen.py`) run on the CPU and as wasm only; they are not proved.
 - `harness.c`: the statement. For all sixteen registers: the lifted C and the specification leave the same registers,
   outside the bits the manual leaves undefined, and the lifted C stops only where the CPU faults.
 - `native.sh`: assembles and lifts the forms (`lift`), and runs them on the CPU against the lifted C and
-  `x86spec.h` (`test`). `run.sh x86` and `tests/run.sh insn` both call it.
+  `x86spec.h` (`test`). `run.sh x86` and `tests/run.sh insn` both call it. `call.s` runs a form's bytes with the
+  state's registers, YMM0-15 and MXCSR (AVX2 needed). `native show <form> <vector>` makes one of a form's random
+  states again and shows what each side leaves.
 - `wasm.c`, `wasm.mjs`: the same lifted C built as an app's is (wasi-sdk, wasm32, `-O2 -ffreestanding`, setjmp as
   wasm exceptions, `rt/cpu.h` and `rt/avx.h` on the real `wasm_simd128.h`) and run in Node. `native runs` writes the
   states the CPU run starts from, `wasm.mjs` runs them, and `native random ... <results>` compares the results with
@@ -43,7 +47,8 @@ tools/proofs/run.sh x86          # one leg (x86 rv64 a64 lean rocq tla smt)
   CPU.
 - `known.txt`: the forms that fail today, with the kind of failure: none since the research page's 29 were fixed.
   The leg fails when a run's list differs, and `native.sh test` when the lifted C (built for this machine or as
-  wasm) differs from the CPU in a form it does not list. The kind `wasm` marks a difference of the wasm build alone.
+  wasm) differs from the CPU in a form it does not list, or agrees with it in one it lists. The CPU test's kinds are
+  `result`, `stop` and `nan` (only the bits of NaNs differ); `wasm` marks a difference of the wasm build alone.
 
 Adding an instruction is one `form(...)` line in `gen.py` and, if the manual's operation is new, a function in
 `x86spec.h`.

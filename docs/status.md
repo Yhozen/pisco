@@ -376,7 +376,8 @@ reasoning and the measurements that chose it: [folded](folded.md#kernel-as-an-ap
   the solver does not finish). `tests/run.sh insn`, a default step, runs the forms on the CPU against the lifted C
   and the specification, no prover needed; `tests/run.sh insn32` does the same for 1,419 forms of 32-bit code
   (`rcl`, `rcr`, the #DE cases), lifted as a Windows program and as a DOS program and run on the CPU in 32-bit
-  mode: none differs. The same
+  mode: none differs. The vector unit's forms run there too, on the CPU and as wasm, with YMM and MXCSR in the
+  state: 30 SSE moves and bitwise forms so far, none differs. The same
   facts in Lean 4 and Rocq, `mulhu64` proved where the solvers give no answer, and the GPU ring model-checked in
   TLA+: it holds without its timeouts.
 - **Research, upstream's x86-64 as the base** (x86-paths.md, section 11): unkernel's `x86-exp` runs x86-64 programs as
