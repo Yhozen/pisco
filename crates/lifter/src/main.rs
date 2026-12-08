@@ -4330,6 +4330,19 @@ fn lift() {
         lifted.iter().filter(|(e, b)| noreturn_body(*e, main_part(b))).map(|(e, _)| *e).collect()
     } else { BTreeSet::new() };
     if !noret.is_empty() { eprintln!("{} functions never return (declared noreturn)", noret.len()); }
+    // (LIFTER_LR_NORET=1, with LIFTER_LR_CALL_BYTES: a call of one does not count against rl in a loop, so a body
+    // whose loops have one on a cold path is emitted again: Doom's cmap_to_fb, I_FinishUpdate's pixel loop)
+    if !noret.is_empty() && local_regs() != 0 && lr_call_bytes().is_some() && std::env::var("LIFTER_LR_NORET").is_ok_and(|v| v == "1") {
+        let _ = backend::FN_NORET.set(noret.clone());
+        let calls_one = |b: &str| noret.iter().any(|t| b.contains(&format!("f_{t:x}(c);")));
+        let mut n = 0;
+        for (e, b) in lifted.iter_mut() {
+            if b.starts_with("#undef") || noret.contains(e) || img.jumps.contains_key(e) || !calls_one(b) { continue; }
+            let again = em.func(*e, &funcs[e], &entries);
+            if again.starts_with("#undef") { *b = again; n += 1; }
+        }
+        if n > 0 { eprintln!("{n} functions with a loop that calls one have their registers in rl now"); }
+    }
     // a Linux app's function with a loop and resume points: its resume entries in a copy of its own (resume_clone)
     if img.elf && !img.machine && !img.dos && user.is_none() && resume_clone_on() {
         let mut n = 0;

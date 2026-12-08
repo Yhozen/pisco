@@ -45,7 +45,8 @@ fn calls_in(s: &str, from: usize, to: usize) -> usize {
             let mut n0 = i; while n0 > 0 && ident(b[n0 - 1]) { n0 -= 1; }
             let name = &s[n0..i];
             let lifted = name.strip_prefix("f_").and_then(|h| u64::from_str_radix(h, 16).ok());
-            if name != "__builtin_expect" && lifted.is_none_or(|a| !lr_rec_free() && rec.is_some_and(|r| r.contains(&a))) { n += 1; }
+            let noret = lifted.is_some_and(|a| FN_NORET.get().is_some_and(|m| m.contains(&a)));
+            if name != "__builtin_expect" && !noret && lifted.is_none_or(|a| !lr_rec_free() && rec.is_some_and(|r| r.contains(&a))) { n += 1; }
         }
     }
     n
@@ -54,6 +55,10 @@ fn calls_in(s: &str, from: usize, to: usize) -> usize {
 /// LIFTER_LR_REC=0: a call of a lifted function that reaches a recursion counts as cheap too (with LIFTER_REGARGS it
 /// passes the registers as arguments)
 fn lr_rec_free() -> bool { std::env::var("LIFTER_LR_REC").is_ok_and(|v| v == "0") }
+
+/// A Linux app's functions that never return (main.rs noreturn_body): a call of one costs a loop no copies, its path
+/// ends there (set after the bodies are first emitted; the bodies with loops that call one are emitted again)
+pub(crate) static FN_NORET: std::sync::OnceLock<BTreeSet<u64>> = std::sync::OnceLock::new();
 
 /// The lifted functions whose direct calls reach a recursion (set once the functions are found).
 pub(crate) static FN_RECURSES: std::sync::OnceLock<BTreeSet<u64>> = std::sync::OnceLock::new();
