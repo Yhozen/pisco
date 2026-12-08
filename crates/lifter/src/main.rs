@@ -215,6 +215,10 @@ impl Image {
             }
             if !img.is_code(a) || !matches!(sym.kind(), SymbolKind::Text | SymbolKind::Unknown | SymbolKind::Label) { continue; }
             img.seeds.push(a);
+            // (LIFTER_HLE=1: the C library's memcpy, memmove, memset and strlen, by their symbols, run as the host's)
+            if !machine && matches!(sym.name().unwrap_or(""), "memcpy" | "memmove" | "memset" | "strlen") && hle_on() {
+                img.named.insert(format!("hle:{}", sym.name().unwrap_or("")), (a, sym.size()));
+            }
             match sym.name().unwrap_or("") {
                 "setjmp" | "_setjmp" | "__setjmp" | "___setjmp" => { img.jumps.insert(a, 1); }
                 "sigsetjmp" | "__sigsetjmp" => { img.jumps.insert(a, 2); }
@@ -2110,6 +2114,8 @@ fn dos_seg(i: &Instruction) -> &'static str {
 fn is32(i: &Instruction) -> bool {
     i.code_size() == CodeSize::Code32
 }
+
+fn hle_on() -> bool { std::env::var("LIFTER_HLE").is_ok_and(|v| v == "1") }
 
 /// LIFTER_IC=1: a Linux app's indirect calls and jumps through their own cache of the last target (rt/cpu.h IC_CALL)
 fn ic_on() -> bool { std::env::var("LIFTER_IC").map(|v| v == "1").unwrap_or(false) }
@@ -4658,6 +4664,23 @@ fn lift() {
         let body = match if img.machine { None } else { img.jumps.get(e) } {
             Some(2) if img.jumps.values().any(|k| *k == 1) => format!("void f_{e:x}(Cpu*__restrict c){{f_{:x}(c);}}\n", img.jumps.iter().find(|(_, k)| **k == 1).unwrap().0),
             Some(3) => format!("void f_{e:x}(Cpu*__restrict c){{rt_longjmp(c);}}\n"),
+            // LIFTER_HLE=1: as the ABI says (rdi, rsi, rdx in; rax out; the other caller-saved registers are left as
+            // they were, which no compiled caller reads), on guest memory as the host's: wasm's memory.copy and fill
+            _ if !img.machine && img.named.iter().any(|(n, v)| n.starts_with("hle:") && v.0 == *e) => {
+                let n = img.named.iter().find(|(n, v)| n.starts_with("hle:") && v.0 == *e).unwrap().0.trim_start_matches("hle:");
+                let op = match n {
+                    // (up to 32 bytes by loads then stores, which an overlap leaves right: V8's memory.copy is a call)
+                    "memcpy" | "memmove" => "u64 d=c->r[7];unsigned char*D=GM(EA(d));const unsigned char*S=GM(EA(c->r[6]));uptr n=(uptr)c->r[2];\
+if(n>=8&&n<=16){u64 a=*(u64a*)S,b=*(u64a*)(S+n-8);*(u64a*)D=a;*(u64a*)(D+n-8)=b;}\
+else if(n>16&&n<=32){u64 a=*(u64a*)S,b=*(u64a*)(S+8),e=*(u64a*)(S+n-16),g=*(u64a*)(S+n-8);*(u64a*)D=a;*(u64a*)(D+8)=b;*(u64a*)(D+n-16)=e;*(u64a*)(D+n-8)=g;}\
+else if(n>=4&&n<8){u32 a=*(u32a*)S,b=*(u32a*)(S+n-4);*(u32a*)D=a;*(u32a*)(D+n-4)=b;}\
+else if(n>0&&n<4){unsigned char a=S[0],b=S[n>>1],e=S[n-1];D[0]=a;D[n>>1]=b;D[n-1]=e;}\
+else if(n)__builtin_memmove(D,S,n);c->r[0]=d;",
+                    "memset" => "u64 d=c->r[7];__builtin_memset(GM(EA(d)),(int)(u8)c->r[6],(uptr)c->r[2]);c->r[0]=d;",
+                    _ => "c->r[0]=(u64)__builtin_strlen((const char*)GM(EA(c->r[7])));",
+                };
+                format!("void f_{e:x}(Cpu*__restrict c){{PROF_FN(0x{e:x}ull);{op}c->r[RSP]+=8;}}\n")
+            }
             // a machine's static-call trampoline (Linux's __SCT__*): the kernel rewrites it, so it is decoded as it is now
             _ if img.machine && img.named.iter().any(|(n, v)| n.starts_with("__SCT__") && v.0 == *e) => format!("void f_{e:x}(Cpu*__restrict c){{rt_static_call(c,0x{e:x}ull);}}\n"),
             _ => em.func(*e, f, &entries),
