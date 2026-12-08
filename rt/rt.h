@@ -52,7 +52,7 @@ int rt_module_free(Cpu *c, const ModuleDef *m);           // FreeLibrary: an on-
 #if GUEST_BITS == 32
 // Arguments of a 32-bit call (stdcall or cdecl), as an import sees them: all on the stack, above the return
 // address ESP points at. The import returns normally; rt_call then removes the return address and, for a
-// stdcall function, its arguments (the sizes come from tools/stdcall-sizes.sh).
+// stdcall function, its arguments (the sizes come from `pisco gen imports`).
 #define ARG(n) ((u64)M32(R[RSP] + 4 + 4 * (n)))
 // Floating-point arguments and results (the C runtime's math functions): DA(n) is the nth argument when the ones
 // before it are doubles (8 bytes each on the stack), FA(n) when they are floats (4 bytes); DA_INT / FA_INT an integer
@@ -221,7 +221,7 @@ typedef void (*ImportFn)(Cpu *c);
 #define IMP(dll, name) void imp_##dll##_##name(Cpu *c)
 // ALIAS(dll, "imported name", fn, bytes): an import that is not a C identifier (by ordinal, "#23"; a C++ method,
 // "?createSound@System@FMOD@@QAG..."; a name with other characters) is answered by IMP(dll, fn), which removes
-// `bytes` of arguments from a 32-bit guest's stack (-1: as the import libraries say for fn). tools/gen-imports.sh
+// `bytes` of arguments from a 32-bit guest's stack (-1: as the import libraries say for fn). `pisco gen imports`
 // collects them into the module's alias table; `pisco census` and the progress map read them as well.
 #define ALIAS(dll, name, fn, bytes) extern const int rt_alias_unused_
 // a data import: the IAT slot gets the address `rt_data_import` returns
@@ -230,7 +230,7 @@ u64 rt_dynamic_import(const char *dll, const char *name); // GetProcAddress
 const char *rt_import_name(u64 addr);
 u64 rt_stub_import(const char *full);                     // a named address that only logs (unknown vtable slots)
 
-// ---- the app's recipe (recipe.gen.c, from tools/recipe-gen.py) ----
+// ---- the app's recipe (recipe.gen.c, from `pisco gen recipe`) ----
 // The virtual CPU's features, one bit each. Without a recipe an app gets all of them.
 enum { CPU_FPU = 1, CPU_TSC = 2, CPU_CX8 = 4, CPU_CMOV = 8, CPU_MMX = 0x10, CPU_FXSR = 0x20, CPU_SSE = 0x40, CPU_SSE2 = 0x80, CPU_SSE3 = 0x100,
        CPU_SSSE3 = 0x200, CPU_SSE41 = 0x400, CPU_SSE42 = 0x800, CPU_POPCNT = 0x1000, CPU_CX16 = 0x2000, CPU_PCLMUL = 0x4000 };

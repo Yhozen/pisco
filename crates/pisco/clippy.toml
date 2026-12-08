@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What `pisco page` runs is built for wasm32-wasip1, where a process or a thread compiles and fails only when it runs:
+# the modules it uses deny these (#![deny(clippy::disallowed_methods)]); the others allow them
+# (docs/building-in-the-page.md#bp1). Natively a job is a process in native.rs.
+disallowed-methods = [
+  { path = "std::process::Command::new", reason = "a job for the Runner (crates/pisco/src/runner.rs)" },
+  { path = "std::thread::spawn", reason = "no threads under WASI" },
+  { path = "std::thread::scope", reason = "no threads under WASI" },
+  { path = "std::thread::Builder::spawn", reason = "no threads under WASI" },
+]

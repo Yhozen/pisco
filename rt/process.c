@@ -46,7 +46,7 @@ static const char *import_name_of[IMPORT_MAX];
 static unsigned import_total; // the image's imports, then GetProcAddress results
 // 32-bit guests: the bytes of arguments each import removes from the stack when it returns (stdcall), 0 for
 // cdecl, -1 when nothing says (calling it stops the run: a wrong guess would corrupt the caller's stack).
-// From imports.gen.c (tools/stdcall-sizes.sh), or the name's own decoration (`_Name@12`).
+// From imports.gen.c (`pisco gen imports`), or the name's own decoration (`_Name@12`).
 typedef struct { const char *name; int bytes; } StdcallDef;
 extern const StdcallDef rt_stdcall_table[]; extern const unsigned rt_stdcall_table_count;
 static short import_pop[IMPORT_MAX];

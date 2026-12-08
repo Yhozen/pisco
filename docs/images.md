@@ -36,7 +36,7 @@ checks one). What is `pisco`'s own:
 - **One module per program.** The lifted code, the runtime and the import tables are linked into one module
   (`app.wasm`); a Linux app's other programs are a module each (role `program`, named in the config's `programs`),
   a machine's are in the kernel's module or in side modules (`side`).
-- **The CPU features are built into the module** (`rt_cpu_features`, by `tools/recipe-gen.py`); **the registry is
+- **The CPU features are built into the module** (`rt_cpu_features`, by `pisco gen recipe`); **the registry is
   not**: the host hands the config's values to the runtime at start (`SW_REGISTRY`, one value a line:
   `<key>\t<name>\tdword|sz\t<value>`), and `rt/windows/registry.c` reads them. So a registry change leaves
   the module as it was.
@@ -105,7 +105,7 @@ opt = "-O1"
 
 `pisco build <recipe> --input <id>=<path>` names an input (`--source <path>`: the one the first step reads; `--with
 <ID>=<folder>` as before). `pisco recipe <recipe> --json` prints the recipe as `pisco` reads it: `tools/build-app.sh`
-(`RECIPE=...`) and `tools/recipe-gen.py` take that, so `pisco` is the one reader of recipes.
+(`RECIPE=...`) and `pisco gen` take that, so `pisco` is the one reader of recipes.
 
 What the steps do here:
 
@@ -480,9 +480,21 @@ manifest digest is the last line on stdout):
    minutes each: one failed file used to cost all 40 minutes again;
 4. **the runtime**: each source compiled once per key: its own bytes, every header, table, included source and
    font under `rt/`, the flags and clang's version (`<cache>/rt/<key>.o`); the import table
-   (`tools/gen-imports.sh`, which `tools/build-app.sh` uses too) and the CPU features are compiled once per content;
+   (`pisco gen imports`, which `tools/build-app.sh` uses too) and the CPU features are compiled once per content;
 5. **the link**, once per set of objects (`<cache>/link/<key>.wasm`);
 6. **the image**: the layers, the module, the config, the manifest and the index, into `out/images/<name>` (`--out`).
+
+The C a module is built with besides the runtime is made inside `pisco` (`crates/pisco/src/gen.rs`), the bytes three
+scripts used to make (`tests/run.sh gen` compares them): `pisco gen imports <guest bits> <lifted dir> <out.c>
+<runtime sources...>` (the import table, with a 32-bit app's stdcall sizes from the import libraries' tables:
+`apis/i686` in a kit, `out/apis/i686` made with llvm-mingw's `llvm-nm` in a checkout), `pisco gen recipe
+[recipe.json]` (the CPU features and quirks) and `pisco gen lifter-options <recipe.json>`, where `recipe.json` is
+`pisco recipe --json`'s. A build needs no python3.
+
+Every program a build starts (the lifter, clang, the link, curl, node) is a job for a runner
+(`crates/pisco/src/runner.rs`): natively a process. The steps above are the phases prepare (1 and 2), lift, compile
+(3's C and 4), link and pack, and `pisco page <phase> <request.json>` (not in the usage) runs one of them and
+writes its jobs as JSON for a page to run ([building-in-the-page.md](building-in-the-page.md#the-jobs)).
 
 The cache (`out/pisco-cache`, `--cache`) only saves time: an image never depends on what was in it. A change of the
 recipe's registry, display or arguments touches only the config: nothing is lifted, compiled or linked again, and

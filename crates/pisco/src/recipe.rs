@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Recipes (recipes/<app>/recipe.toml, docs/spec/recipe.md) and the bases they start FROM (bases/<name>/<version>/base.toml).
 // docs/images.md has the reference of both.
+#![deny(clippy::disallowed_methods)]
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use toml::{Table, Value};
@@ -202,7 +203,7 @@ pub const STEAM_KEYS: &[&str] = &["app", "depot", "manifest", "path"];
 pub const EXTRACT_KINDS: &[&str] = &["innosetup", "zip", "wise", "installshield", "file", "folder", "cab", "copy"];
 pub const DLL_CHOICES: &[&str] = &["native", "builtin"];
 pub const QUIRKS: &[&str] = &["heap_fill", "vsync"];
-/// The CPU features a recipe may name (tools/recipe-gen.py has their bits)
+/// The CPU features a recipe may name (crates/pisco/src/gen.rs has their bits)
 pub const CPU_FEATURES: &[&str] = &["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "sse3", "ssse3", "sse4.1", "sse4.2", "popcnt", "cx16", "pclmul"];
 
 /// A table's keys, each one of `known` (keys of KEYS under `prefix`); the message lists them

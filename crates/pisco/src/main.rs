@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // pisco: builds, runs and inspects app images (docs/images.md).
 //   pisco build <recipe dir> [--input <id>=<path>]... [--yes] [--json] [--files-only] [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]
-//   pisco recipe <recipe dir> [--json | --keys]: the recipe as pisco reads it (JSON, for tools/recipe-gen.py), or the keys schema 1 knows
+//   pisco recipe <recipe dir> [--json | --keys]: the recipe as pisco reads it (JSON, for pisco gen and tools/build-app.sh), or the keys schema 1 knows
 //   pisco install <name | recipe dir> [--rev <commit>] [--input <id>=<path>]... [--pull] [--yes] [--json]: built into the store
 //     ($PISCO_HOME, ~/.pisco), or for an official app made only from this repository's sources, pulled (always
 //     without a checkout; with --pull in one). A name: tag (official), owner/repo/tag (GitHub), @ns/tag, <git url>#tag
@@ -21,17 +21,24 @@
 //   pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]: the runtime files an app of that base links
 //   pisco toolchain [fetch <tool>...]: the tools a build runs (packaging/toolchain.lock), where they are, fetched now
 //   pisco kit <folder> [--bin <folder>] [--host <file>] [--launcher <folder>] [--store <folder>]: a kit (packaging/kit.toml) made from this checkout; pisco --version
+//   pisco gen imports|recipe|lifter-options ...: the C a module is built with besides the runtime (crates/pisco/src/gen.rs)
+//   (pisco page <phase> <request.json>: one phase of a build, its jobs written for a page to run: crates/pisco/src/page.rs)
 // Its files (bases/, rt/, web/, tools) are a checkout's, found from this program's own place (target/release/pisco) or
 // SW_ROOT, or a kit's ($PISCO_HOME/kit/<version>: crates/pisco/src/kit.rs).
+#![allow(clippy::disallowed_methods)]   // (denied in the modules `pisco page` runs: crates/pisco/clippy.toml)
 mod build;
 mod census;
 mod events;
+mod gen;
 mod installers;
 mod kit;
+mod native;
 mod oci;
+mod page;
 mod recipe;
 mod registry;
 mod relay;
+mod runner;
 mod serve;
 mod sources;
 mod steam;
@@ -45,7 +52,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn usage() -> ! {
-    eprintln!("usage:\n  pisco --version\n  pisco build <recipe dir> [--input <id>=<path>]... [--yes] [--json] [--files-only] [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir> [--rev <commit>] [--input <id>=<path>]... [--pull] [--yes] [--json]\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]\n  pisco open <image | name> [--port <n>] [--browser <name> | --no-browser] [-- app arguments]\n  pisco serve\n  pisco launcher [--port <n>] [--browser <name> | --no-browser]\n  pisco steam [--json]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]\n  pisco toolchain [fetch <tool>...]\n  pisco kit <folder> [--bin <folder>] [--host <file>] [--launcher <folder>] [--store <folder>]");
+    eprintln!("usage:\n  pisco --version\n  pisco build <recipe dir> [--input <id>=<path>]... [--yes] [--json] [--files-only] [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir> [--rev <commit>] [--input <id>=<path>]... [--pull] [--yes] [--json]\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]\n  pisco open <image | name> [--port <n>] [--browser <name> | --no-browser] [-- app arguments]\n  pisco serve\n  pisco launcher [--port <n>] [--browser <name> | --no-browser]\n  pisco steam [--json]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]\n  pisco toolchain [fetch <tool>...]\n  pisco kit <folder> [--bin <folder>] [--host <file>] [--launcher <folder>] [--store <folder>]\n  pisco gen imports <guest bits> <lifted dir> <out.c> <runtime sources...> | gen recipe [recipe.json] | gen lifter-options <recipe.json>");
     std::process::exit(2);
 }
 struct Args { pos: Vec<String>, opts: Vec<(String, Option<String>)>, rest: Vec<String> }
@@ -81,6 +88,8 @@ fn main() {
     let r = match cmd.as_str() {
         "--version" | "-V" | "version" => { version(&root); Ok(()) }
         "toolchain" => toolchain::cmd(&root, &args[1..]),
+        "gen" => gen::cmd(&root, &args[1..], &|dll| native::api_table(&root, dll)),
+        "page" => page::cmd(&root, &args[1..]),
         "kit" => { let a = parse(&args[1..], &["bin", "host", "launcher", "store"]); let Some(out) = a.pos.first() else { usage() }; kit::make(&root, Path::new(out), a.get("bin").as_deref(), a.get("host").as_deref(), a.get("launcher").as_deref(), a.get("store").as_deref()) }
         "build" => { let a = parse(&args[1..], &["source", "out", "cache", "compare", "with", "input"]); let Some(p) = a.pos.first() else { usage() };
             build::build(&root, &build::Opts { recipe: p.into(), lock: a.flag("lock"), files_only: a.flag("files-only"), keep_inputs: false, yes: a.flag("yes"), source: a.get("source"), out: a.get("out"), cache: a.get("cache"), compare: a.get("compare"),
@@ -274,7 +283,7 @@ fn base_cmd(root: &Path, a: &Args) -> R<()> {
     Ok(())
 }
 
-/// `pisco recipe <dir> --json`: the recipe as pisco reads it, the one reader of recipes (tools/recipe-gen.py and
+/// `pisco recipe <dir> --json`: the recipe as pisco reads it, the one reader of recipes (pisco gen and
 /// tools/build-app.sh take this); `--keys`: what schema 1 knows, for tests/run.sh spec
 fn recipe_cmd(a: &Args) -> R<()> {
     if a.flag("keys") {
@@ -420,7 +429,7 @@ fn census(root: &Path, a: &Args) -> R<()> {
         let rec = a.get("recipe").map(|r| recipe::load_recipe(&r)).transpose()?;
         let builtin: Vec<String> = rec.as_ref().map(|r| r.dll.keys().cloned().collect()).unwrap_or_default();
         let tmp = kit::cache(root).join("census"); let _ = std::fs::remove_dir_all(&tmp); std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
-        let t = build::tools(root)?;
+        let t = build::tools(root, &native::Native)?;
         // --dll-dir <folder>: DLLs it imports from the system's folder (an image's C:\WINDOWS\system32) are lifted with it
         let dll_dir = a.get("dll-dir").map(|d| format!("{}=c:/WINDOWS/system32", d.canonicalize().unwrap_or(d.clone()).display()));
         // the recipe's [code] load: DLLs the app loads itself (plugins), lifted with it, so their imports are counted too

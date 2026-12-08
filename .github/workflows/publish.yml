@@ -19,7 +19,7 @@ on:
       dry_run: { description: "push to a test registry in the job, not to ghcr.io", type: boolean, default: true }
       apps: { description: "only these apps (names with spaces between; empty: every app of tools/publish.sh --list)", type: string, default: "" }
   pull_request:
-    paths: ['packaging/registry.toml', 'packaging/toolchain.lock', 'parts.toml', 'tools/parts.mjs', 'tools/measure.mjs', 'tools/publish.sh', 'tools/stdcall-sizes.sh', 'tools/gen-imports.sh', '.github/workflows/publish.yml', 'crates/pisco/src/registry.rs']
+    paths: ['packaging/registry.toml', 'packaging/toolchain.lock', 'parts.toml', 'tools/parts.mjs', 'tools/measure.mjs', 'tools/publish.sh', 'crates/pisco/src/gen.rs', 'crates/pisco/src/native.rs', '.github/workflows/publish.yml', 'crates/pisco/src/registry.rs']
 permissions:
   contents: read
 concurrency: { group: "publish-${{ github.ref }}", cancel-in-progress: true }

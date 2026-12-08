@@ -7,13 +7,20 @@
 //   3. the runtime's sources (the base's core and the recipe's libraries) are compiled, once per source and flags
 //   4. the module is linked (once per set of objects), the file layers written as tars, the config and the manifest
 // The cache is out/pisco-cache (--cache): what is in it only saves time, an image never depends on it.
+// The build goes in phases (runner.rs Phase): prepare (the recipe, the inputs, the extraction, [files], the tree and
+// its lock, the lift's arguments), lift, compile (the lifted C and the runtime), link, pack. Every program it starts
+// is a job for a Runner: natively a process (native.rs); for `pisco page` (page.rs) a job written down, which the
+// tab runs before it asks for the next phase. Each part of the build is kept in the cache once whole, so a phase
+// asked for again finds what the earlier ones made and goes on from there. Nothing here starts a process or a thread
+// itself (clippy's disallowed-methods: crates/pisco/clippy.toml).
+#![deny(clippy::disallowed_methods)]
 use crate::census::Census;
 use crate::oci::{self, Layout, Tree, LAYER, LOCAL, MODULE, ROLE, TITLE};
 use crate::recipe::{self, Base, Pin, RegData, Recipe, R};
+use crate::runner::{Job, Phase, Runner, Then};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Instant;
 
 pub struct Opts { pub recipe: PathBuf, pub source: Option<PathBuf>, pub out: Option<PathBuf>, pub cache: Option<PathBuf>, pub compare: Option<PathBuf>,
@@ -31,12 +38,29 @@ pub struct Opts { pub recipe: PathBuf, pub source: Option<PathBuf>, pub out: Opt
 /// its target if it is a link, else its bytes and whether it is executable
 pub enum Found { Link(String), File(Vec<u8>, bool) }
 pub fn found(p: &Path, modes: bool) -> R<Found> {
-    use std::os::unix::fs::PermissionsExt;
     let m = io(std::fs::symlink_metadata(p), p)?;
     if modes && m.file_type().is_symlink() { return Ok(Found::Link(io(std::fs::read_link(p), p)?.to_string_lossy().into_owned())); }
-    let exec = modes && io(std::fs::metadata(p), p)?.permissions().mode() & 0o100 != 0;
+    let exec = modes && executable(&io(std::fs::metadata(p), p)?);
     Ok(Found::File(io(std::fs::read(p), p)?, exec))
 }
+/// Whether the owner may run a file (WASI's files have no modes: none is)
+#[cfg(unix)]
+fn executable(m: &std::fs::Metadata) -> bool { use std::os::unix::fs::PermissionsExt; m.permissions().mode() & 0o100 != 0 }
+#[cfg(not(unix))]
+fn executable(_: &std::fs::Metadata) -> bool { false }
+#[cfg(unix)]
+pub fn symlink(target: &str, at: &Path) -> std::io::Result<()> { std::os::unix::fs::symlink(target, at) }
+/// (a link is a Linux drive's: a page does not build one)
+#[cfg(not(unix))]
+pub fn symlink(_: &str, _: &Path) -> std::io::Result<()> { Err(std::io::ErrorKind::Unsupported.into()) }
+/// This process's id in the names of what it makes half way. Under WASI there is none: a page builds one app at a
+/// time, and its phases, each a process of its own, take up the same half-made parts
+pub fn pid() -> u32 { if cfg!(target_os = "wasi") { 1 } else { std::process::id() } }
+/// Whether the process `pid` has ended (kill(pid, 0) fails with ESRCH); under WASI none is known to have
+#[cfg(unix)]
+pub fn ended(p: i32) -> bool { p as u32 != pid() && unsafe { libc::kill(p, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) }
+#[cfg(not(unix))]
+pub fn ended(_: i32) -> bool { false }
 fn digest_line(rel: &str, p: &Path, modes: bool) -> R<(String, char, String)> {
     Ok(match found(p, modes)? { Found::Link(t) => (rel.to_string(), 'l', t), Found::File(d, x) => (rel.to_string(), if x { 'x' } else { 'f' }, oci::sha256(&d)) })
 }
@@ -68,13 +92,13 @@ fn input_cache() -> PathBuf { crate::store::home().join("inputs/sha256") }
 /// Where an input is when the command line does not say: beside the recipe (`file`), in the store's inputs (by one of
 /// its sha256s), in the person's Steam libraries ([input.steam]), or fetched from its `url` into the store's inputs.
 /// The input is checked by its caller
-fn locate(r: &Recipe, i: &recipe::Input, yes: bool) -> R<PathBuf> {
+fn locate(r: &Recipe, i: &recipe::Input, yes: bool, run: &dyn Runner) -> R<PathBuf> {
     let beside = r.dir.join(&i.file);
     if beside.exists() { return Ok(beside); }
     let shas: &[String] = match &i.pin { Pin::Sha256(l) => l, _ => &[] };
     if !i.folder { if let Some(p) = shas.iter().map(|h| input_cache().join(h)).find(|p| p.is_file()) { say(&format!("input: {} from the store's inputs ({})", i.id, p.display())); return Ok(p); } }
     if let Some(s) = &i.steam { if let Some(p) = from_steam(i, s)? { return Ok(p); } }
-    if !i.urls.is_empty() { return fetch_input(r, i, shas, yes); }
+    if !i.urls.is_empty() { return fetch_input(r, i, shas, yes, run); }
     // a folder the recipe names that is not there yet: its own message, from the build (a built_by input)
     if i.folder && matches!(i.pin, Pin::BuiltBy(_)) { return Ok(beside); }
     let pin = match &i.pin { Pin::Sha256(l) => format!("sha256 {}", l.join(" or ")), Pin::BuiltBy(b) => format!("made by {b}"), Pin::Unpinned(w) => format!("any version: {w}") };
@@ -97,7 +121,7 @@ fn from_steam(i: &recipe::Input, s: &recipe::SteamRef) -> R<Option<PathBuf>> {
 /// An input fetched from its publisher (its `url`s, in order: docs/spec/recipe.md#inputs), as the AUR's sources are:
 /// first the user is asked (--yes answers; with no terminal to ask on, it is refused); a server that says another
 /// size than the recipe's is not downloaded from; what is downloaded is kept only if its sha256 is the recipe's
-fn fetch_input(r: &Recipe, i: &recipe::Input, shas: &[String], yes: bool) -> R<PathBuf> {
+fn fetch_input(r: &Recipe, i: &recipe::Input, shas: &[String], yes: bool, run: &dyn Runner) -> R<PathBuf> {
     let size = i.size.map(|n| format!("{n} bytes ({:.1} MB)", n as f64 / 1e6)).unwrap_or("its size is not said".into());
     let wh = i.where_.as_ref().map(|w| format!("\npisco:   where: {w}")).unwrap_or_default();
     let urls = i.urls.iter().enumerate().map(|(n, u)| format!("\npisco:   {} {u}", if n == 0 { "from" } else { "  or" })).collect::<String>();
@@ -111,29 +135,28 @@ fn fetch_input(r: &Recipe, i: &recipe::Input, shas: &[String], yes: bool) -> R<P
         if !matches!(a.trim(), "y" | "Y" | "yes") { return Err(format!("{}: input {} not fetched (--input {}=<path> gives the file)", r.name, i.id, i.id)); }
     }
     let dir = input_cache(); io(std::fs::create_dir_all(&dir), &dir)?;
-    let tmp = dir.join(format!(".fetch{}", std::process::id()));
+    let tmp = dir.join(format!(".fetch{}", pid()));
     let mut why = Vec::new();
     for url in &i.urls {
         let _ = std::fs::remove_file(&tmp);
         // the size first, from the headers alone (the last answer after redirects): another size is not downloaded
         if let Some(want) = i.size {
-            let h = Command::new("curl").args(["-sSIL", "--proto", "=https,http", "--max-time", "60", url]).output().map_err(|e| format!("curl: {e}"))?;
+            let h = run.run(Job::new("curl", Path::new("curl"), url.clone()).args(["-sSIL", "--proto", "=https,http", "--max-time", "60", url]))?;
             let text = String::from_utf8_lossy(&h.stdout);
             let last = text.split("\r\n\r\n").filter(|b| b.trim_start().starts_with("HTTP/")).last().unwrap_or("");
             let status = last.split_whitespace().nth(1).and_then(|c| c.parse::<u32>().ok()).unwrap_or(0);
             let len = last.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("content-length")).and_then(|(_, v)| v.trim().parse::<u64>().ok()));
-            if !h.status.success() && status == 0 { why.push(format!("{url}: does not answer ({})", String::from_utf8_lossy(&h.stderr).trim())); continue; }
+            if !h.ok && status == 0 { why.push(format!("{url}: does not answer ({})", String::from_utf8_lossy(&h.stderr).trim())); continue; }
             if status == 404 || status == 410 { why.push(format!("{url}: {status}, a dead link")); continue; }
             if status == 200 { if let Some(n) = len.filter(|n| *n != want) { why.push(format!("{url}: the server says {n} bytes, the recipe {want}: not downloaded")); continue; } }
         }
         say(&format!("input: {} fetched from {url}", i.id));
         let step = crate::events::step("fetch", json!({ "from": "publisher", "input": i.id, "url": url, "host": url.split("://").nth(1).and_then(|h| h.split('/').next()).unwrap_or(""), "total": i.size }));
         let progress = !crate::events::json() && std::io::IsTerminal::is_terminal(&std::io::stderr());
-        let mut c = Command::new("curl");
-        c.args(["-fL", "--proto", "=https,http", if progress { "--progress-bar" } else { "-sS" }]);
-        if let Some(n) = i.size { c.args(["--max-filesize", &n.to_string()]); }
-        let st = crate::events::curl_to(&step, c.arg("-o").arg(&tmp).arg(url), &tmp, i.size).map_err(|e| format!("curl: {e}"))?;
-        if !st.success() { why.push(format!("{url}: could not be fetched (curl: {})", st.code().unwrap_or(-1))); continue; }
+        let mut c = Job::new("curl", Path::new("curl"), url.clone()).args(["-fL", "--proto", "=https,http", if progress { "--progress-bar" } else { "-sS" }]);
+        if let Some(n) = i.size { c = c.args(["--max-filesize", &n.to_string()]); }
+        let st = run.fetch(c.arg("-o").arg(&tmp).arg(url).output(&tmp), &step, &tmp, i.size)?;
+        if !st.ok { why.push(format!("{url}: could not be fetched (curl: {})", st.code.unwrap_or(-1))); continue; }
         step.done();
         let sha = crate::toolchain::sha256_file(&tmp)?;
         if !shas.contains(&sha) { let _ = std::fs::remove_file(&tmp); why.push(format!("{url} gave sha256 {sha}, the recipe wants {}: not kept", shas.join(" or "))); continue; }
@@ -148,7 +171,7 @@ fn keep_input(src: &Path, sha: &str) -> R<()> {
     let dir = input_cache(); io(std::fs::create_dir_all(&dir), &dir)?;
     let dst = dir.join(sha);
     if dst.exists() || src.starts_with(&dir) { return Ok(()); }
-    let tmp = dir.join(format!(".keep{}", std::process::id()));
+    let tmp = dir.join(format!(".keep{}", pid()));
     let _ = std::fs::remove_file(&tmp);
     if std::fs::hard_link(src, &tmp).is_err() { io(std::fs::copy(src, &tmp), &tmp)?; }
     io(std::fs::rename(&tmp, &dst), &dst)
@@ -169,52 +192,27 @@ fn target(t: &Tools) -> Vec<String> {
 
 /// `wasm64`: a recipe's [hints.pisco] width = "wasm64" (docs/memory.md): what is compiled and linked is for a 64-bit memory
 pub struct Tools { pub root: PathBuf, pub clang: PathBuf, pub clang_version: String, pub lifter: PathBuf, pub lifter_hash: String, pub wasm64: Option<PathBuf> }
-pub fn tools(root: &Path) -> R<Tools> {
+pub fn tools(root: &Path, run: &dyn Runner) -> R<Tools> {
     // the wasi-sdk of this machine (Linux or macOS, x86-64 or arm64): packaging/toolchain.lock's, fetched when a build first needs it
     let wasi = crate::toolchain::wasi_sdk(root)?;
     let clang = wasi.join("bin/clang");
-    let v = Command::new(&clang).arg("--version").output().map_err(|e| format!("{}: {e} (WASI_SDK says another wasi-sdk)", clang.display()))?;
-    let clang_version = String::from_utf8_lossy(&v.stdout).lines().next().unwrap_or("").to_string();
+    let clang_version = clang_version(&clang, run).map_err(|e| format!("{e} (WASI_SDK says another wasi-sdk)"))?;
     let (lifter, lifter_hash) = crate::kit::lifter(root)?;
     Ok(Tools { root: root.to_path_buf(), clang, clang_version, lifter, lifter_hash, wasm64: None })
 }
+/// The first line of `clang --version` (in every lift key and compile key, and in the config)
+pub fn clang_version(clang: &Path, run: &dyn Runner) -> R<String> {
+    let v = run.run(Job::new("clang", clang, "clang --version").arg("--version"))?;
+    Ok(String::from_utf8_lossy(&v.stdout).lines().next().unwrap_or("").to_string())
+}
 pub fn home() -> PathBuf { PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into())) }
 
-// ---- running compiles in parallel ----
-/// With a step, each finished job is a piece of it (events: progress, done of of); `already` pieces of it needed no
-/// job (they were in the cache)
-fn run_all(jobs: Vec<(String, Command)>, step: Option<(&crate::events::Step, usize)>) -> R<()> {
-    let (already, of) = (step.map(|s| s.1).unwrap_or(0), step.map(|s| s.1).unwrap_or(0) + jobs.len());
-    let finished = std::sync::atomic::AtomicUsize::new(already);
-    if let Some((s, _)) = step { if of > 0 { s.progress_parts(already, of); } }
-    let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
-    let n = std::env::var("JOBS").ok().and_then(|j| j.parse().ok()).unwrap_or(n).max(1);
-    let queue = std::sync::Mutex::new(jobs.into_iter().collect::<Vec<_>>());
-    let errors = std::sync::Mutex::new(Vec::<String>::new());
-    std::thread::scope(|s| {
-        for _ in 0..n {
-            s.spawn(|| loop {
-                let job = queue.lock().unwrap().pop();
-                let Some((what, mut cmd)) = job else { break };
-                match cmd.output() {
-                    Ok(o) if o.status.success() => {}
-                    Ok(o) => errors.lock().unwrap().push(format!("{what}: {}", String::from_utf8_lossy(&o.stderr).lines().take(8).collect::<Vec<_>>().join("\n  "))),
-                    Err(e) => errors.lock().unwrap().push(format!("{what}: {e}")),
-                }
-                let k = finished.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-                if let Some((s, _)) = step { s.progress_parts(k, of); }
-            });
-        }
-    });
-    let e = errors.into_inner().unwrap();
-    if e.is_empty() { Ok(()) } else { Err(e.join("\n")) }
-}
 /// A finished cache entry is renamed into place, so a build that stops leaves nothing half made
 fn publish(tmp: &Path, dst: &Path) -> R<()> {
     if dst.exists() { let _ = std::fs::remove_dir_all(tmp); let _ = std::fs::remove_file(tmp); return Ok(()); }
     io(std::fs::rename(tmp, dst), dst)
 }
-fn tmp_name(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(format!(".tmp{}", std::process::id())); PathBuf::from(s) }
+fn tmp_name(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(format!(".tmp{}", pid())); PathBuf::from(s) }
 /// A stopped build's lifted C, kept to be taken up again (serve::sweep makes it of the build's <key>.tmp<pid>)
 pub fn partial_name(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(".partial"); PathBuf::from(s) }
 
@@ -426,7 +424,7 @@ fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, Pat
                 for (rel, p) in fs {
                     let dst = tmp.join("app").join(&rel);
                     // a link stays a link on a Linux drive (its target as written); a file keeps its mode (std::fs::copy)
-                    match found(&p, modes(r))? { Found::Link(t) => io(std::os::unix::fs::symlink(&t, &dst), &dst)?, Found::File(..) => { io(std::fs::copy(&p, &dst), &p)?; } }
+                    match found(&p, modes(r))? { Found::Link(t) => io(symlink(&t, &dst), &dst)?, Found::File(..) => { io(std::fs::copy(&p, &dst), &p)?; } }
                 }
             }
             "zip" => { times = unzip(src, r.source.root.as_deref(), &r.source.only, &tmp.join("app"))?; }
@@ -583,9 +581,11 @@ fn find_ci(dir: &Path, rel: &str) -> Option<PathBuf> {
     Some(p)
 }
 /// `user`: a machine's program (lifter --user <name>), lifted on its own under that name
-fn lift(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user: Option<&str>) -> R<Lifted> { lift_as(t, r, exe, ex, cache, user, false) }
-/// `pic`: compiled position-independent, for a side module (a program in a module of its own)
-fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user: Option<&str>, pic: bool) -> R<Lifted> {
+fn lift(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user: Option<&str>, run: &dyn Runner) -> R<Option<Lifted>> { lift_as(t, r, exe, ex, cache, user, false, run) }
+/// `pic`: compiled position-independent, for a side module (a program in a module of its own). None: the lifter's job
+/// is written down (a page's build), and nothing of the lift is there yet
+#[allow(clippy::too_many_arguments)]
+fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user: Option<&str>, pic: bool, run: &dyn Runner) -> R<Option<Lifted>> {
     let dir = exe.parent().unwrap();
     // the images the lifter reads: the exe and every DLL beside it that is not builtin, and the DLLs the image puts in
     // C:\WINDOWS\system32 (a [[extract]] cab's), which it may import too: the lifter looks in their folders
@@ -636,77 +636,89 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
     let out = cache.join("lift").join(&key);
     let time = Instant::now();
     let program = json!({ "program": user.map(String::from).unwrap_or_else(|| exe.file_name().unwrap_or_default().to_string_lossy().into_owned()) });
+    let flags_of = |bits: u32, os: &str| { let mut f = cflags(t, cache, &r.opt, bits, os); if pic { f.push("-fPIC".into()); } f };
+    let tmp = tmp_name(&out);
     if out.join("ok").is_file() {
-        say(&format!("lift: cached, lift key {}: not lifted or compiled again", &key[..16]));
-        crate::events::step("read", program.clone()).cached();
-        crate::events::step("compile", program.clone()).cached();
-    } else {
-        let read = crate::events::step("read", program.clone());
-        let tmp = tmp_name(&out); let _ = std::fs::remove_dir_all(&tmp);
-        // a stopped build of the same key left its lifted C and some objects (<key>.partial, kept by serve::sweep): this
-        // build takes it over (a rename: one build at a time) and compiles what is missing
-        // (<key>.partial, or a <key>.tmp<pid> whose build is no longer running: kill(pid, 0) fails with ESRCH)
-        let mut left = vec![partial_name(&out)];
-        let stem = format!("{key}.tmp");
-        for e in std::fs::read_dir(cache.join("lift")).into_iter().flatten().filter_map(|e| e.ok()) {
-            let n = e.file_name().to_string_lossy().into_owned();
-            if let Some(pid) = n.strip_prefix(&stem).and_then(|p| p.parse::<i32>().ok()) {
-                if pid as u32 != std::process::id() && unsafe { libc::kill(pid, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) { left.push(e.path()); }
-            }
+        // the objects were compiled with these flags: when they change (they are not in the key), compiled again, as
+        // a stopped build's lifted C is (below)
+        let (bits, _, _, os) = env_of(&out)?;
+        if std::fs::read_to_string(out.join("cflags")).unwrap_or_default() == flags_of(bits, &os).join(" ") {
+            say(&format!("lift: cached, lift key {}: not lifted or compiled again", &key[..16]));
+            crate::events::step("read", program.clone()).cached();
+            crate::events::step("compile", program.clone()).cached();
+            return lifted_of(&out, user, key, true).map(Some);
         }
-        let resumed = left.iter().any(|l| l.join("lifted").is_file() && std::fs::rename(l, &tmp).is_ok()) && tmp.join("app.env").is_file();
-        if resumed {
-            // (clang writes an object under another name and renames it when it is whole: what a stopped clang left goes)
-            for e in io(std::fs::read_dir(&tmp), &tmp)?.filter_map(|e| e.ok()) { if e.file_name().to_string_lossy().ends_with(".o.tmp") { let _ = std::fs::remove_file(e.path()); } }
+        say("lift: compiled with other flags than these: the lifted C compiled again");
+        let _ = std::fs::remove_dir_all(&tmp);
+        io(std::fs::rename(&out, &tmp), &out)?;
+        for c in c_files(&tmp)? { let _ = std::fs::remove_file(tmp.join(format!("{c}.o"))); }
+        for f in ["ok", "cflags"] { let _ = std::fs::remove_file(tmp.join(f)); }
+        io(std::fs::write(tmp.join("lifted"), b""), &tmp)?;
+    }
+    let read = crate::events::step("read", program.clone());
+    // this build's own lifted C (a page's build, phase after phase), or a stopped build's of the same key, taken over
+    // (a rename: one build at a time) to compile what is missing: <key>.partial (kept by serve::sweep), or a
+    // <key>.tmp<pid> whose build is no longer running
+    let own = tmp.join("lifted").is_file() && tmp.join("app.env").is_file();
+    if !own { let _ = std::fs::remove_dir_all(&tmp); }
+    let mut left = vec![partial_name(&out)];
+    let stem = format!("{key}.tmp");
+    for e in std::fs::read_dir(cache.join("lift")).into_iter().flatten().filter_map(|e| e.ok()) {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if let Some(p) = n.strip_prefix(&stem).and_then(|p| p.parse::<i32>().ok()) { if ended(p) { left.push(e.path()); } }
+    }
+    let resumed = own || (left.iter().any(|l| l.join("lifted").is_file() && std::fs::rename(l, &tmp).is_ok()) && tmp.join("app.env").is_file());
+    if resumed {
+        // (clang writes an object under another name and renames it when it is whole: what a stopped clang left goes)
+        for e in io(std::fs::read_dir(&tmp), &tmp)?.filter_map(|e| e.ok()) { if e.file_name().to_string_lossy().ends_with(".o.tmp") { let _ = std::fs::remove_file(e.path()); } }
+        if !own {
             let (all, done) = (c_files(&tmp)?.len(), c_files(&tmp)?.iter().filter(|c| tmp.join(format!("{c}.o")).is_file()).count());
             say(&format!("lift: a stopped build's lifted C taken up again: {done} of its {all} files of C compiled already"));
-        } else {
-            let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
-            let o = Command::new(&t.lifter).arg(exe).arg("app.c").args(&args).args(&dll_dirs).args(&loads).current_dir(&tmp).output().map_err(|e| format!("lifter: {e}"))?;
-            io(std::fs::write(tmp.join("lifter.log"), [&o.stdout[..], &o.stderr[..]].concat()), &tmp)?;
-            if !o.status.success() { return Err(format!("the lifter failed: see {}", tmp.join("lifter.log").display())); }
-            io(std::fs::write(tmp.join("lifted"), b""), &tmp)?;
         }
-        let lifted_at = time.elapsed().as_secs_f64();
-        read.done();
-        let (bits, _, _, os) = env_of(&tmp)?;
-        let mut flags = cflags(t, cache, &r.opt, bits, &os); if pic { flags.push("-fPIC".into()); }
-        // (a stopped build's objects were made with the flags it wrote down; with other flags they are made again)
-        if resumed && std::fs::read_to_string(tmp.join("cflags.part")).unwrap_or_default() != flags.join(" ") { for c in c_files(&tmp)? { let _ = std::fs::remove_file(tmp.join(format!("{c}.o"))); } }
-        io(std::fs::write(tmp.join("cflags.part"), flags.join(" ")), &tmp)?;
-        let mut jobs = Vec::new();
-        for c in c_files(&tmp)? {
-            if resumed && tmp.join(format!("{c}.o")).is_file() { continue; }
-            let mut cmd = Command::new(&t.clang);
-            cmd.args(&flags).arg("-ffreestanding").arg("-c").arg(&c).arg("-o").arg(format!("{c}.o")).current_dir(&tmp);
-            jobs.push((c, cmd));
-        }
-        let n = jobs.len();
-        let compile = crate::events::step("compile", program.clone());
-        run_all(jobs, Some((&compile, 0)))?;
-        compile.done();
-        let _ = std::fs::remove_file(tmp.join("cflags.part"));
-        io(std::fs::write(tmp.join("cflags"), flags.join(" ")), &tmp)?;
-        io(std::fs::write(tmp.join("ok"), b""), &tmp)?;
-        publish(&tmp, &out)?;
-        say(&format!("lift: lifted in {lifted_at:.1} s, {n} files of C compiled in {:.1} s (lift key {})", time.elapsed().as_secs_f64() - lifted_at, &key[..16]));
+    } else {
+        let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
+        run.phase(Phase::Lift);
+        let job = Job::new("lifter", &t.lifter, exe.file_name().unwrap_or_default().to_string_lossy()).arg(exe).arg("app.c").args(&args).args(&dll_dirs).args(&loads).cwd(&tmp)
+            .output(&tmp).log(&tmp.join("lifter.log")).then(Then::Touch(tmp.join("lifted")));
+        let job = images.iter().fold(job, |j, (_, p)| j.input(p));
+        let o = run.run(job)?;
+        if o.deferred { std::mem::forget(read); return Ok(None); }
+        if !o.ok { return Err(format!("the lifter failed: see {}", tmp.join("lifter.log").display())); }
     }
-    let (bits, low, high, os) = env_of(&out)?;
-    // the objects were compiled with these flags: when they change (they are not in the key), compiled again
-    let mut flags = cflags(t, cache, &r.opt, bits, &os); if pic { flags.push("-fPIC".into()); }
-    let had = std::fs::read_to_string(out.join("cflags")).unwrap_or_default();
-    if had != flags.join(" ") {
-        if !had.is_empty() || !out.join("cflags").exists() { say("lift: compiled with other flags than these: the lifted C compiled again"); }
-        let mut jobs = Vec::new();
-        for c in c_files(&out)? { let mut cmd = Command::new(&t.clang); cmd.args(&flags).arg("-ffreestanding").arg("-c").arg(&c).arg("-o").arg(format!("{c}.o")).current_dir(&out); jobs.push((c, cmd)); }
-        let compile = crate::events::step("compile", program.clone());
-        run_all(jobs, Some((&compile, 0)))?;
-        compile.done();
-        io(std::fs::write(out.join("cflags"), flags.join(" ")), &out)?;
+    let lifted_at = time.elapsed().as_secs_f64();
+    read.done();
+    let (bits, _, _, os) = env_of(&tmp)?;
+    let flags = flags_of(bits, &os);
+    // (a stopped build's objects were made with the flags it wrote down; with other flags they are made again)
+    if resumed && std::fs::read_to_string(tmp.join("cflags.part")).unwrap_or_default() != flags.join(" ") { for c in c_files(&tmp)? { let _ = std::fs::remove_file(tmp.join(format!("{c}.o"))); } }
+    io(std::fs::write(tmp.join("cflags.part"), flags.join(" ")), &tmp)?;
+    let mut jobs = Vec::new();
+    for c in c_files(&tmp)? {
+        if tmp.join(format!("{c}.o")).is_file() { continue; }
+        jobs.push(Job::new("clang", &t.clang, c.clone()).args(&flags).arg("-ffreestanding").arg("-c").arg(&c).arg("-o").arg(format!("{c}.o")).cwd(&tmp).input(&tmp.join(&c)).output(&tmp.join(format!("{c}.o"))));
     }
-    let objects = c_files(&out)?.into_iter().map(|c| out.join(format!("{c}.o"))).collect();
-    let imports = if user.is_some() { vec![] } else { lifted_imports(&out.join("app.c"))? };   // (a machine's program has no import table)
-    Ok(Lifted { imports, dir: out, bits, low, high, linux: os == "linux", os, key, objects })
+    let n = jobs.len();
+    let compile = crate::events::step("compile", program.clone());
+    run.phase(Phase::Compile);
+    let before = run.pending();
+    run.run_all(jobs, Some((&compile, 0)))?;
+    // compiled by the tab: the next phase finds the objects
+    if run.pending() > before { std::mem::forget(compile); return lifted_of(&tmp, user, key, false).map(Some); }
+    compile.done();
+    let _ = std::fs::remove_file(tmp.join("cflags.part"));
+    io(std::fs::write(tmp.join("cflags"), flags.join(" ")), &tmp)?;
+    io(std::fs::write(tmp.join("ok"), b""), &tmp)?;
+    publish(&tmp, &out)?;
+    if n > 0 { say(&format!("lift: lifted in {lifted_at:.1} s, {n} files of C compiled in {:.1} s (lift key {})", time.elapsed().as_secs_f64() - lifted_at, &key[..16])); }
+    lifted_of(&out, user, key, true).map(Some)
+}
+/// What was lifted into `dir`; `ready`: its objects are all compiled (else it is the lifted C alone, in the folder of
+/// a build under way)
+fn lifted_of(dir: &Path, user: Option<&str>, key: String, ready: bool) -> R<Lifted> {
+    let (bits, low, high, os) = env_of(dir)?;
+    let objects = if ready { c_files(dir)?.into_iter().map(|c| dir.join(format!("{c}.o"))).collect() } else { Vec::new() };
+    let imports = if user.is_some() { vec![] } else { lifted_imports(&dir.join("app.c"))? };   // (a machine's program has no import table)
+    Ok(Lifted { imports, dir: dir.to_path_buf(), bits, low, high, linux: os == "linux", os, key, objects })
 }
 fn c_files(dir: &Path) -> R<Vec<String>> {
     let mut v: Vec<String> = io(std::fs::read_dir(dir), dir)?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("app") && n.ends_with(".c")).collect();
@@ -731,7 +743,7 @@ fn rt_deps(root: &Path) -> R<String> {
     }
     Ok(oci::sha256(h.as_bytes()))
 }
-fn compile_cached(t: &Tools, cache: &Path, kind: &str, items: Vec<(String, PathBuf, String)>, flags: &[String], step: Option<&crate::events::Step>) -> R<(Vec<PathBuf>, usize)> {
+fn compile_cached(t: &Tools, cache: &Path, kind: &str, items: Vec<(String, PathBuf, String)>, flags: &[String], step: Option<&crate::events::Step>, run: &dyn Runner) -> R<(Vec<PathBuf>, usize)> {
     // (what, source, key material) -> cache/<kind>/<key>.o
     io(std::fs::create_dir_all(cache.join(kind)), cache)?;
     let (mut objs, mut jobs) = (Vec::new(), Vec::new());
@@ -739,37 +751,49 @@ fn compile_cached(t: &Tools, cache: &Path, kind: &str, items: Vec<(String, PathB
         let key = oci::sha256(format!("{material}\nclang {}\nflags {}\n", t.clang_version, flags.join(" ")).as_bytes());
         let o = cache.join(kind).join(format!("{key}.o"));
         if !o.is_file() {
+            // (written under another name, then renamed into place when whole)
             let tmp = tmp_name(&o);
-            let mut cmd = Command::new(&t.clang);
-            cmd.args(flags).arg("-c").arg(&src).arg("-o").arg(&tmp);
-            jobs.push((what, cmd, tmp, o.clone()));
+            jobs.push(Job::new("clang", &t.clang, what).args(flags).arg("-c").arg(&src).arg("-o").arg(&tmp).input(&src).output(&tmp).then(Then::Rename(tmp.clone(), o.clone())));
         }
         objs.push(o);
     }
     let n = jobs.len();
-    let mut renames = Vec::new();
-    run_all(jobs.into_iter().map(|(w, c, tmp, o)| { renames.push((tmp, o)); (w, c) }).collect(), step.map(|s| (s, objs.len() - n)))?;
-    for (tmp, o) in renames { io(std::fs::rename(&tmp, &o), &o)?; }
+    run.run_all(jobs, step.map(|s| (s, objs.len() - n)))?;
     Ok((objs, n))
 }
 
 // ---- the build ----
-pub fn build(root: &Path, o: &Opts) -> R<()> {
+pub fn build(root: &Path, o: &Opts) -> R<()> { build_with(root, o, &crate::native::Native, None, Phase::Pack).map(|_| ()) }
+/// The end of a phase: with jobs of it or of an earlier one written down and not run (a page's runner), the build
+/// stops: here, when the page asked for this phase; else they should have been run before it asked
+fn end_of(run: &dyn Runner, p: Phase, stop: Phase) -> R<bool> {
+    if p == stop { return Ok(true); }
+    let n = run.pending_upto(p);
+    if n > 0 { return Err(format!("{n} jobs of the phases up to {} are not run yet: run them first", p.name())); }
+    Ok(false)
+}
+/// The build, up to the end of phase `stop` (pisco page; Pack: all of it): the manifest's digest, or None when it
+/// stopped before the image. `tools`: the page's (else this machine's)
+pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<Tools>, stop: Phase) -> R<Option<String>> {
     let start = Instant::now();
+    // (a page's build says its image's digest in its answer, not on stdout)
+    let page = tools_given.is_some();
+    run.phase(Phase::Prepare);
     crate::kit::require(root)?;
     let r = recipe::load_recipe(&o.recipe)?;
     let base = recipe::load_base(root, &r.from)?;
     for l in &r.libraries { if !base.libraries.contains_key(l) { return Err(format!("library {l} is not one of {}'s ({})", base.reference(), base.libraries.keys().cloned().collect::<Vec<_>>().join(", "))); } }
     let cache = o.cache.clone().unwrap_or(crate::kit::cache(root));
     io(std::fs::create_dir_all(&cache), &cache)?;
-    let cache = io(cache.canonicalize(), &cache)?;
+    // (WASI has no canonical paths: a page names its folders from the root)
+    let cache = match cache.canonicalize() { Err(_) if cfg!(target_os = "wasi") && cache.is_absolute() => cache, c => io(c, &cache)? };
     let out = o.out.clone().unwrap_or(crate::kit::images(root).join(&r.name));
     if out.exists() && !oci::is_image(&out) && io(std::fs::read_dir(&out), &out)?.next().is_some() { return Err(format!("{}: not an image, and not empty: not replaced", out.display())); }
     if base.stability == "experimental" { say(&format!("{} is experimental: what its platform page says may change in any pull request (docs/spec/README.md#stability)", base.reference())); }
     say(&format!("{}: FROM {}{}", r.name, base.reference(), if r.libraries.is_empty() { String::new() } else { format!(", libraries {}", r.libraries.join(" ")) }));
 
     // 1. the source, then its files
-    let src = match o.source.clone().or_else(|| bound(&o.with, &r.primary.id).cloned()) { Some(p) => p, None => locate(&r, &r.primary, o.yes)? };
+    let src = match o.source.clone().or_else(|| bound(&o.with, &r.primary.id).cloned()) { Some(p) => p, None => locate(&r, &r.primary, o.yes, run)? };
     // a folder input (an app the user built or copied) is known by its tree digest
     let check = crate::events::step("check", json!({ "input": r.primary.id }));
     let sha = if r.primary.folder {
@@ -800,21 +824,22 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     let (tree, tree_files) = game.digest();
     lock(&r, &tree, tree_files, o.lock)?;
     // [shaders]: the app's own shader bytecode, translated (a layer with the warm-up's, below)
-    let translated = translate_shaders(root, &r, &ex, &cache)?;
+    let translated = translate_shaders(root, &r, &ex, &cache, run)?;
     if o.files_only {
         say(&format!("{}: its files, {tree_files}, tree sha256:{tree}{} (--files-only: nothing compiled{})", r.name, if r.dir.join("recipe.lock").is_file() { ", the lock's" } else { "" }, if translated.is_some() { ", its shaders translated" } else { "" }));
         if crate::events::json() { crate::events::emit(json!({ "event": "built", "app": r.name, "tree": format!("sha256:{tree}"), "files": tree_files, "seconds": (start.elapsed().as_secs_f64() * 10.0).round() / 10.0 })); }
         else { println!("sha256:{tree}"); }
-        return Ok(());
+        return Ok(None);
     }
-    let mut t = tools(root)?;
+    let mut t = match tools_given { Some(t) => t, None => tools(root, run)? };
     if r.width == "wasm64" { t.wasm64 = Some(crate::toolchain::wasm64_sysroot()?); }
     // PISCO_HIGH_HEAP=1, with width = "wasm64": the runtime's data and heap above 4 GiB (docs/memory.md#wasm64-images-and-the-high-heap-mem3-2026-12-06)
     let high_heap = std::env::var_os("PISCO_HIGH_HEAP").is_some_and(|v| !v.is_empty() && v != "0");
     if high_heap && t.wasm64.is_none() { return Err("PISCO_HIGH_HEAP: for a recipe whose [hints.pisco] width is \"wasm64\"".into()); }
     let exe_guest = recipe::drive_path(&r.exe)?;
     let exe = ex.files.iter().find(|(g, _)| g.eq_ignore_ascii_case(&exe_guest)).map(|x| x.1.clone()).ok_or(format!("{}: not among the installer's files", r.exe))?;
-    if base.os == "react-native" { return react_native(root, &r, &base, &t, &cache, &out, &ex, &game, &tree, tree_files, &sha, &exe, start); }
+    if base.os == "react-native" { return react_native(root, &r, &base, &t, &cache, &out, &ex, &game, &tree, tree_files, &sha, &exe, start, run).map(Some); }
+    if end_of(run, Phase::Prepare, stop)? { return Ok(None); }
 
     // 2. lifted: the exe, or every program of a Linux app (each ELF among its files: execve starts them; the same
     // program under two names is lifted once). A Linux app's exe may be a script: its first process starts in
@@ -822,15 +847,15 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     let is_elf = |p: &Path| std::fs::File::open(p).ok().and_then(|mut f| { let mut b = [0u8; 4]; std::io::Read::read_exact(&mut f, &mut b).ok().map(|_| b == *b"\x7fELF") }).unwrap_or(false);
     let programs: Vec<(String, PathBuf)> = if base.os == "linux" { ex.files.iter().filter(|(_, h)| !h.is_symlink() && is_elf(h)).map(|(g, h)| (g.clone(), h.clone())).collect() } else { vec![(exe_guest.clone(), exe.clone())] };
     if programs.is_empty() { return Err(format!("{}: no program among the app's files", r.exe)); }
-    let mut lifts: Vec<Lifted> = Vec::new(); let mut lift_of: BTreeMap<String, usize> = BTreeMap::new(); let mut by_sha: BTreeMap<String, usize> = BTreeMap::new();
+    let mut lifts: Vec<Option<Lifted>> = Vec::new(); let mut lift_of: BTreeMap<String, usize> = BTreeMap::new(); let mut by_sha: BTreeMap<String, usize> = BTreeMap::new();
     for (g, h) in &programs {
         let sha = oci::sha256(&io(std::fs::read(h), h)?);
-        let k = match by_sha.get(&sha) { Some(&k) => k, None => { if programs.len() > 1 { say(&format!("program /{g}")); } lifts.push(lift(&t, &r, h, &ex, &cache, None)?); by_sha.insert(sha, lifts.len() - 1); lifts.len() - 1 } };
+        let k = match by_sha.get(&sha) { Some(&k) => k, None => { if programs.len() > 1 { say(&format!("program /{g}")); } lifts.push(lift(&t, &r, h, &ex, &cache, None, run)?); by_sha.insert(sha, lifts.len() - 1); lifts.len() - 1 } };
         lift_of.insert(g.clone(), k);
     }
     // a machine's programs (its kernel's initramfs, [hints.pisco] programs): each lifted on its own under its name, linked
     // into the kernel's module with their list (programs.gen.c: rt/microvm-x64/run.c finds the one that runs)
-    let mut user_lifts: Vec<(String, Lifted)> = Vec::new();
+    let mut user_lifts: Vec<(String, Option<Lifted>)> = Vec::new();
     if base.os == "microvm" {
         for p in &r.programs {
             let g = recipe::drive_path(p)?;
@@ -838,12 +863,12 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
             let name: String = g.rsplit('/').next().unwrap().chars().map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' }).collect();
             let name = if name.starts_with(|ch: char| ch.is_ascii_digit()) { format!("_{name}") } else { name };
             say(&format!("program {p} ({name})"));
-            user_lifts.push((name.clone(), lift(&t, &r, &h, &ex, &cache, Some(&name))?));
+            user_lifts.push((name.clone(), lift(&t, &r, &h, &ex, &cache, Some(&name), run)?));
         }
     }
     // a machine's programs in modules of their own ([hints.pisco] modules): lifted position-independent, each linked as a
     // wasm side module (web/side.mjs loads it); the app's module exports what they import
-    let mut side_lifts: Vec<(String, Lifted)> = Vec::new();
+    let mut side_lifts: Vec<(String, Option<Lifted>)> = Vec::new();
     if base.os == "microvm" {
         for p in &r.modules {
             let g = recipe::drive_path(p)?;
@@ -851,9 +876,14 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
             let name: String = g.rsplit('/').next().unwrap().chars().map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' }).collect();
             let name = if name.starts_with(|ch: char| ch.is_ascii_digit()) { format!("_{name}") } else { name };
             say(&format!("module {p} ({name})"));
-            side_lifts.push((name.clone(), lift_as(&t, &r, &h, &ex, &cache, Some(&name), true)?));
+            side_lifts.push((name.clone(), lift_as(&t, &r, &h, &ex, &cache, Some(&name), true, run)?));
         }
     }
+    if end_of(run, Phase::Lift, stop)? { return Ok(None); }
+    // (past the lift's end every lifter has run)
+    let lifts: Vec<Lifted> = lifts.into_iter().map(|l| l.unwrap()).collect();
+    let user_lifts: Vec<(String, Lifted)> = user_lifts.into_iter().map(|(n, l)| (n, l.unwrap())).collect();
+    let side_lifts: Vec<(String, Lifted)> = side_lifts.into_iter().map(|(n, l)| (n, l.unwrap())).collect();
     let main_lift = lift_of.get(&exe_guest).copied().unwrap_or(0);
     let lifted = &lifts[main_lift];
     // the imports against what the base and the libraries answer for
@@ -878,40 +908,36 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     if t.wasm64.is_some() && (lifted.bits != 64 || lifted.os != "windows") { return Err(format!("{}: [hints.pisco] width = \"wasm64\" is for a 64-bit Windows program", r.exe)); }
     let rt_flags = cflags(&t, &cache, &base.opt, lifted.bits, &lifted.os);
     let items = sources.iter().map(|s| { let p = root.join(s); let c = std::fs::read(&p).map(|d| oci::sha256(&d)).unwrap_or_default(); (s.clone(), p, format!("source {s} {c}\ndeps {deps}")) }).collect();
-    let (rt_objs, rt_new) = compile_cached(&t, &cache, "rt", items, &rt_flags, Some(&system))?;
+    run.phase(Phase::Compile);
+    let (rt_objs, rt_new) = compile_cached(&t, &cache, "rt", items, &rt_flags, Some(&system), run)?;
     // the import table and the recipe's CPU (registry values are not built in: they reach the runtime from the config)
-    let gen = tmp_name(&cache.join("gen-work")); io(std::fs::create_dir_all(&gen), &gen)?;
-    let st = Command::new(root.join("tools/gen-imports.sh")).arg(lifted.bits.to_string()).arg(&lifted.dir).arg(gen.join("imports.gen.c")).args(sources.iter().map(|s| root.join(s))).status().map_err(|e| e.to_string())?;
-    if !st.success() { return Err("tools/gen-imports.sh failed".into()); }
+    // (crates/pisco/src/gen.rs; a 32-bit app's stdcall sizes from the import libraries' tables, the runner's)
+    let source_paths: Vec<PathBuf> = sources.iter().map(|s| root.join(s)).collect();
+    let (_, imports_c) = crate::gen::imports_of(root, lifted.bits, &lifted.dir, &source_paths, &|dll| run.api_table(root, dll))?;
     let features = r.cpu.clone().unwrap_or(base.cpu.clone());
     // (the registry is not built in: it reaches the runtime from the config)
     let cpu_json = json!({ "cpu": { "features": features }, "quirks": { "heap_fill": r.heap_fill, "vsync": r.vsync_forced.then_some("forced") }, "run": { "display": r.display }, "registry": [] });
-    io(std::fs::write(gen.join("recipe.json"), cpu_json.to_string()), &gen)?;
-    let o2 = Command::new("python3").args(["-I", &root.join("tools/recipe-gen.py").to_string_lossy(), "recipe.json"]).current_dir(&gen).output().map_err(|e| e.to_string())?;
-    if !o2.status.success() { return Err(format!("tools/recipe-gen.py: {}", String::from_utf8_lossy(&o2.stderr))); }
-    io(std::fs::write(gen.join("recipe.gen.c"), &o2.stdout), &gen)?;
-    let mut gen_items = Vec::new();
-    let mut gen_files = vec!["imports.gen.c", "recipe.gen.c"];
+    let mut gen_files = vec![("imports.gen.c", imports_c), ("recipe.gen.c", crate::gen::recipe_c(Some(&cpu_json), Some("recipe.json"))?)];
     if !user_lifts.is_empty() {
         let decl: String = user_lifts.iter().map(|(n, _)| format!("extern const ProgramDef {n}_program;\n")).collect();
         let list: String = user_lifts.iter().map(|(n, _)| format!("&{n}_program,")).collect();
-        io(std::fs::write(gen.join("programs.gen.c"), format!("#include \"cpu.h\"\n{decl}const ProgramDef *const rt_programs[] = {{{list}}};\nconst unsigned rt_program_count = {};\n", user_lifts.len())), &gen)?;
-        gen_files.push("programs.gen.c");
+        gen_files.push(("programs.gen.c", format!("#include \"cpu.h\"\n{decl}const ProgramDef *const rt_programs[] = {{{list}}};\nconst unsigned rt_program_count = {};\n", user_lifts.len())));
     }
-    for f in gen_files {
-        let c = io(std::fs::read(gen.join(f)), &gen)?;
+    let mut gen_items = Vec::new();
+    for (f, c) in gen_files {
         // the file is compiled where it is kept: its name in the cache does not depend on this build's folder
-        let kept = cache.join("gen").join(format!("{}.c", oci::sha256(&c)));
+        let kept = cache.join("gen").join(format!("{}.c", oci::sha256(c.as_bytes())));
         io(std::fs::create_dir_all(cache.join("gen")), &cache)?;
         if !kept.is_file() { io(std::fs::write(&kept, &c), &kept)?; }
-        gen_items.push((f.to_string(), kept, format!("generated {}", oci::sha256(&c))));
+        gen_items.push((f.to_string(), kept, format!("generated {}", oci::sha256(c.as_bytes()))));
     }
-    let _ = std::fs::remove_dir_all(&gen);
-    let (gen_objs, _) = compile_cached(&t, &cache, "gen", gen_items, &rt_flags, None)?;
+    let (gen_objs, _) = compile_cached(&t, &cache, "gen", gen_items, &rt_flags, None, run)?;
     say(&format!("runtime: {} sources, {rt_new} compiled, {} cached ({:.1} s)", sources.len(), sources.len() - rt_new, t3.elapsed().as_secs_f64()));
-    if rt_new == 0 { system.cached(); } else { system.done(); }
+    if rt_new == 0 { system.cached(); } else if run.pending() > 0 { std::mem::forget(system); } else { system.done(); }
+    if end_of(run, Phase::Compile, stop)? { return Ok(None); }
 
     // 4. the modules: a machine's side modules first (what they import, the app's module exports)
+    run.phase(Phase::Link);
     let pack = crate::events::step("pack", json!({}));
     let wasm_ld = t.clang.parent().unwrap().join("wasm-ld");
     let mut side_wasms: Vec<(String, PathBuf)> = Vec::new(); let mut side_needs: BTreeSet<String> = BTreeSet::new();
@@ -922,8 +948,9 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
         let key = oci::sha256(key.as_bytes()); let w = cache.join("link").join(format!("{key}-{n}.wasm"));
         if !w.is_file() {
             io(std::fs::create_dir_all(cache.join("link")), &cache)?;
-            let o = Command::new(&wasm_ld).args(["-shared", "--experimental-pic", "--shared-memory", &format!("--export={n}_program"), "--unresolved-symbols=import-dynamic", "-o"]).arg(&w).args(&l.objects).output().map_err(|e| e.to_string())?;
-            if !o.status.success() { return Err(format!("linking {n}'s module failed: {}", String::from_utf8_lossy(&o.stderr).lines().take(6).collect::<Vec<_>>().join("\n"))); }
+            let o = run.run(Job::new("wasm-ld", &wasm_ld, format!("{n}'s module")).args(["-shared", "--experimental-pic", "--shared-memory", &format!("--export={n}_program"), "--unresolved-symbols=import-dynamic", "-o"]).arg(&w).args(&l.objects).output(&w))?;
+            if o.deferred { return Err("a machine's side modules are not linked in a page".into()); }
+            if !o.ok { return Err(format!("linking {n}'s module failed: {}", String::from_utf8_lossy(&o.stderr).lines().take(6).collect::<Vec<_>>().join("\n"))); }
             say(&format!("link: {n}'s module ({} objects)", l.objects.len()));
         }
         for (m, f) in wasm_imports(&io(std::fs::read(&w), &w)?)? { if m == "env:function" || m == "GOT.mem" { side_needs.insert(f); } }
@@ -958,20 +985,24 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     let key = oci::sha256(key.as_bytes());
     let wasm = cache.join("link").join(format!("{key}.wasm"));
     let t4 = Instant::now();
-    if wasm.is_file() { say(&format!("link: cached ({})", &key[..16])); } else {
+    // linked as "app.wasm" in a folder of its own: wasm-ld names the module after its output file (the name section)
+    let tmp = tmp_name(&wasm);
+    if wasm.is_file() { say(&format!("link: cached ({})", &key[..16])); let _ = std::fs::remove_dir_all(&tmp); } else {
         io(std::fs::create_dir_all(cache.join("link")), &cache)?;
-        // linked as "app.wasm" in a folder of its own: wasm-ld names the module after its output file (the name section)
-        let tmp = tmp_name(&wasm); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
-        let o = Command::new(&t.clang).args(&link).args(&objects).arg("-o").arg(tmp.join("app.wasm")).args(&tail).output().map_err(|e| e.to_string())?;
-        if !o.status.success() { return Err(format!("link failed: {}", String::from_utf8_lossy(&o.stderr).lines().take(12).collect::<Vec<_>>().join("\n"))); }
-        io(std::fs::rename(tmp.join("app.wasm"), &wasm), &wasm)?;
+        let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
+        let job = Job::new("clang", &t.clang, "app.wasm").args(&link).args(&objects).arg("-o").arg(tmp.join("app.wasm")).args(&tail).output(&tmp.join("app.wasm")).then(Then::Rename(tmp.join("app.wasm"), wasm.clone()));
+        let o = run.run(objects.iter().fold(job, |j, p| j.input(p)))?;
+        if o.deferred { return Ok(wasm); }
+        if !o.ok { return Err(format!("link failed: {}", String::from_utf8_lossy(&o.stderr).lines().take(12).collect::<Vec<_>>().join("\n"))); }
         let _ = std::fs::remove_dir_all(&tmp);
         say(&format!("link: {} objects ({:.1} s)", objects.len(), t4.elapsed().as_secs_f64()));
     }
     Ok(wasm)
     };
-    let wasms: Vec<PathBuf> = lifts.iter().map(|l| link_module(l)).collect::<R<_>>()?;
+    let wasms: Vec<PathBuf> = lifts.iter().map(link_module).collect::<R<_>>()?;
     let wasm = wasms[main_lift].clone();
+    if end_of(run, Phase::Link, stop)? { std::mem::forget(pack); return Ok(None); }
+    run.phase(Phase::Pack);
 
     // 5. the image; with [warmup], written twice: once to run it and collect the shaders it compiles, then with them
     let local = !r.inputs.iter().all(|i| matches!(i.pin, Pin::BuiltBy(_)));
@@ -1075,7 +1106,7 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
             let first = write(translated.as_ref())?;
             pack.done();
             let s = crate::events::step("shaders", json!({}));
-            let mut tree = shaders_layer(root, &r, sh, &out, &first, &folder, &cache)?;
+            let mut tree = shaders_layer(root, &r, sh, &out, &first, &folder, &cache, run)?;
             if let Some(t) = translated { for (k, v) in t.entries { tree.entries.entry(k).or_insert(v); } }
             s.done();
             let pack = crate::events::step("pack", json!({}));
@@ -1086,8 +1117,8 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     };
     say(&format!("image {}: manifest sha256:{} ({:.1} s)", out.display(), digest, start.elapsed().as_secs_f64()));
     if crate::events::json() { crate::events::emit(json!({ "event": "built", "app": r.name, "image": out, "manifest": format!("sha256:{digest}"), "seconds": (start.elapsed().as_secs_f64() * 10.0).round() / 10.0 })); }
-    else { println!("sha256:{digest}"); }
-    Ok(())
+    else if !page { println!("sha256:{digest}"); }
+    Ok(Some(digest))
 }
 
 /// A React Native app (base/react-native, docs/react-native.md): nothing of it is lifted. Its module is the base's
@@ -1096,7 +1127,7 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
 /// bytecode) that the runtime runs.
 #[allow(clippy::too_many_arguments)]
 fn react_native(root: &Path, r: &Recipe, base: &Base, t: &Tools, cache: &Path, out: &Path, ex: &Extracted, game: &Tree, tree: &str, tree_files: usize,
-                sha: &str, exe: &Path, start: Instant) -> R<()> {
+                sha: &str, exe: &Path, start: Instant, run: &dyn Runner) -> R<String> {
     // the bundle: named as in an APK's assets/ (the runtime finds it there, app.config beside it), Hermes's bytecode of
     // the version the VM runs (a bundle of plain JavaScript would need the compiler)
     if !r.exe.ends_with("/index.android.bundle") { return Err(format!("[run] exe = \"{}\": a React Native app's is its index.android.bundle (docs/spec/platforms/react-native.md)", r.exe)); }
@@ -1118,8 +1149,8 @@ fn react_native(root: &Path, r: &Recipe, base: &Base, t: &Tools, cache: &Path, o
     cxx_flags.extend(["-std=c++20".into(), "-fwasm-exceptions".into(), "-mllvm".into(), "-wasm-use-legacy-eh=false".into(), format!("-I{}", hermes.join("include").display()), format!("-ffile-prefix-map={}=/hermes", hermes.display())]);
     let (cs, cxxs): (Vec<&String>, Vec<&String>) = base.sources.iter().partition(|s| s.ends_with(".c"));
     let item = |s: &String, extra: &str| { let p = root.join(s); let c = std::fs::read(&p).map(|d| oci::sha256(&d)).unwrap_or_default(); (s.clone(), p, format!("source {s} {c}\ndeps {deps}{extra}")) };
-    let (mut objs, n1) = compile_cached(t, cache, "rt", cs.iter().map(|s| item(s, "")).collect(), &c_flags, Some(&system))?;
-    let (o2, n2) = compile_cached(t, cache, "rt", cxxs.iter().map(|s| item(s, &format!("\n{hermes_id}"))).collect(), &cxx_flags, Some(&system))?;
+    let (mut objs, n1) = compile_cached(t, cache, "rt", cs.iter().map(|s| item(s, "")).collect(), &c_flags, Some(&system), run)?;
+    let (o2, n2) = compile_cached(t, cache, "rt", cxxs.iter().map(|s| item(s, &format!("\n{hermes_id}"))).collect(), &cxx_flags, Some(&system), run)?;
     objs.extend(o2);
     // env.js: React Native's native modules and Fabric's UI manager in JavaScript, as Hermes's bytecode in a C array
     let env = root.join("rt/react-native/env.js");
@@ -1129,15 +1160,15 @@ fn react_native(root: &Path, r: &Recipe, base: &Base, t: &Tools, cache: &Path, o
     if !gen.is_file() {
         io(std::fs::create_dir_all(cache.join("gen")), cache)?;
         let hbc = tmp_name(&gen.with_extension("hbc"));
-        let o = Command::new(hermes.join("bin/hermesc")).args(["-O", "-emit-binary", "-out"]).arg(&hbc).arg(&env).output().map_err(|e| format!("hermesc: {e}"))?;
-        if !o.status.success() { return Err(format!("hermesc rt/react-native/env.js: {}", String::from_utf8_lossy(&o.stderr).lines().take(8).collect::<Vec<_>>().join("\n"))); }
+        let o = run.run(Job::new("hermesc", &hermes.join("bin/hermesc"), "env.js").args(["-O", "-emit-binary", "-out"]).arg(&hbc).arg(&env))?;
+        if !o.ok { return Err(format!("hermesc rt/react-native/env.js: {}", String::from_utf8_lossy(&o.stderr).lines().take(8).collect::<Vec<_>>().join("\n"))); }
         let b = io(std::fs::read(&hbc), &hbc)?; let _ = std::fs::remove_file(&hbc);
         let mut c = String::from("const unsigned char rn_env_hbc[] __attribute__((aligned(16))) = {");
         for (i, x) in b.iter().enumerate() { if i % 32 == 0 { c.push('\n'); } c.push_str(&x.to_string()); c.push(','); }
         c.push_str(&format!("\n}};\nconst unsigned rn_env_hbc_size = {};\n", b.len()));
         let tmp = tmp_name(&gen); io(std::fs::write(&tmp, c), &tmp)?; io(std::fs::rename(&tmp, &gen), &gen)?;
     }
-    let (o3, n3) = compile_cached(t, cache, "gen", vec![("env.c".into(), gen.clone(), format!("generated {key}"))], &c_flags, None)?;
+    let (o3, n3) = compile_cached(t, cache, "gen", vec![("env.c".into(), gen.clone(), format!("generated {key}"))], &c_flags, None, run)?;
     objs.extend(o3);
     let n = n1 + n2 + n3;
     say(&format!("runtime: {} sources and env.js, {n} compiled ({:.1} s)", base.sources.len(), t3.elapsed().as_secs_f64()));
@@ -1160,8 +1191,8 @@ fn react_native(root: &Path, r: &Recipe, base: &Base, t: &Tools, cache: &Path, o
     if wasm.is_file() { say(&format!("link: cached ({})", &key[..16])); } else {
         io(std::fs::create_dir_all(cache.join("link")), cache)?;
         let tmp = tmp_name(&wasm); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
-        let o = Command::new(t.clang.with_file_name("clang++")).args(&link).args(&objs).args(&libs).arg("-o").arg(tmp.join("app.wasm")).args(&tail).output().map_err(|e| e.to_string())?;
-        if !o.status.success() { return Err(format!("link failed: {}", String::from_utf8_lossy(&o.stderr).lines().take(12).collect::<Vec<_>>().join("\n"))); }
+        let o = run.run(Job::new("clang", &t.clang.with_file_name("clang++"), "app.wasm").args(&link).args(&objs).args(&libs).arg("-o").arg(tmp.join("app.wasm")).args(&tail))?;
+        if !o.ok { return Err(format!("link failed: {}", String::from_utf8_lossy(&o.stderr).lines().take(12).collect::<Vec<_>>().join("\n"))); }
         io(std::fs::rename(tmp.join("app.wasm"), &wasm), &wasm)?;
         let _ = std::fs::remove_dir_all(&tmp);
         say(&format!("link: {} objects and Hermes", objs.len()));
@@ -1204,13 +1235,13 @@ fn react_native(root: &Path, r: &Recipe, base: &Base, t: &Tools, cache: &Path, o
     say(&format!("image {}: manifest sha256:{} ({:.1} s)", out.display(), digest, start.elapsed().as_secs_f64()));
     if crate::events::json() { crate::events::emit(json!({ "event": "built", "app": r.name, "image": out, "manifest": format!("sha256:{digest}"), "seconds": (start.elapsed().as_secs_f64() * 10.0).round() / 10.0 })); }
     else { println!("sha256:{digest}"); }
-    Ok(())
+    Ok(digest)
 }
 
 /// [shaders] translate: the app's files below each place it names (an engine's shader cache), every shader container
 /// in them translated by tools/shader-prep.mjs (DXBC by web/gpu/dxbc2wgsl.js, DXIL by dxil2spv and naga) into
 /// <cache>/shaders/files-<key>/shaders, once per set of files and version of the tools: that folder, or None
-fn translate_shaders(root: &Path, r: &Recipe, ex: &Extracted, cache: &Path) -> R<Option<PathBuf>> {
+fn translate_shaders(root: &Path, r: &Recipe, ex: &Extracted, cache: &Path, run: &dyn Runner) -> R<Option<PathBuf>> {
     if r.translate.is_empty() { return Ok(None); }
     let mut files: Vec<(&String, &PathBuf)> = Vec::new();
     for p in &r.translate {
@@ -1228,11 +1259,9 @@ fn translate_shaders(root: &Path, r: &Recipe, ex: &Extracted, cache: &Path) -> R
     let t = Instant::now();
     if dir.is_dir() { say(&format!("shaders: {} files' shaders, cached ({})", files.len(), &key[..16])); return Ok(Some(dir.join("shaders"))); }
     let tmp = tmp_name(&dir); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
-    let o = Command::new("node").arg(root.join("tools/shader-prep.mjs")).args(files.iter().map(|(_, h)| h.as_os_str())).arg("--out").arg(tmp.join("shaders"))
-        .output().map_err(|e| format!("node: {e}"))?;
     let log = tmp.join("prep.log");
-    io(std::fs::write(&log, [&o.stdout[..], &o.stderr[..]].concat()), &log)?;
-    if !o.status.success() { return Err(format!("[shaders] translate: tools/shader-prep.mjs failed: see {}", log.display())); }
+    let o = run.run(Job::new("node", Path::new("node"), "tools/shader-prep.mjs").arg(root.join("tools/shader-prep.mjs")).args(files.iter().map(|(_, h)| h.as_os_str())).arg("--out").arg(tmp.join("shaders")).log(&log))?;
+    if !o.ok { return Err(format!("[shaders] translate: tools/shader-prep.mjs failed: see {}", log.display())); }
     let line = String::from_utf8_lossy(&o.stdout).lines().last().unwrap_or("").split(" -> ").next().unwrap_or("").trim_start_matches("shader-prep: ").to_string();
     publish(&tmp, &dir)?;
     say(&format!("shaders: {line} ({:.1} s)", t.elapsed().as_secs_f64()));
@@ -1253,7 +1282,8 @@ fn shader_tree(dir: &Path, folder: &str) -> R<Tree> {
 /// answers with a placeholder; SW_EXIT_FRAMES: the run ends after that many presents), the logged sources compiled
 /// by tools/hlsl-prep.mjs (dxc, then tools/shader-prep.mjs: dxil2spv and naga) into <cache>/shaders/<key>, once per
 /// image and session; returned as a layer: the files under the folder of the app's exe, `shaders/`
-fn shaders_layer(root: &Path, r: &Recipe, sh: &recipe::Shaders, image: &Path, image_digest: &str, app_guest: &str, cache: &Path) -> R<Tree> {
+#[allow(clippy::too_many_arguments)]
+fn shaders_layer(root: &Path, r: &Recipe, sh: &recipe::Shaders, image: &Path, image_digest: &str, app_guest: &str, cache: &Path, run: &dyn Runner) -> R<Tree> {
     let session = sh.session.as_ref().map(|s| r.dir.join(s));
     let mut key = format!("image {image_digest}\nframes {}\n", sh.frames);
     if let Some(s) = &session { key.push_str(&format!("session {}\n", oci::sha256(&io(std::fs::read(s), s)?))); }
@@ -1264,18 +1294,15 @@ fn shaders_layer(root: &Path, r: &Recipe, sh: &recipe::Shaders, image: &Path, im
     if dir.is_dir() { say(&format!("shaders: cached ({})", &key[..16])); } else {
         let tmp = tmp_name(&dir); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let mut cmd = Command::new(exe);
-        cmd.arg("run").arg(image).env("SW_HLSL_CAPTURE", "1").env("SW_EXIT_FRAMES", sh.frames.to_string()).env("SW_PACE", "off").env_remove("SW_STRICT");
-        if let Some(s) = &session { cmd.arg("--session").arg(s); }
-        let o = cmd.output().map_err(|e| format!("pisco run: {e}"))?;
         let log = tmp.join("capture.log");
-        io(std::fs::write(&log, [&o.stdout[..], &o.stderr[..]].concat()), &log)?;
+        let mut cmd = Job::new("pisco", &exe, "[warmup]").arg("run").arg(image).env("SW_HLSL_CAPTURE", "1").env("SW_EXIT_FRAMES", sh.frames.to_string()).env("SW_PACE", "off").env_remove("SW_STRICT").log(&log);
+        if let Some(s) = &session { cmd = cmd.arg("--session").arg(s); }
+        let o = run.run(cmd)?;
         let sources = String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).matches("d3dcompile-source ").count();
-        if !o.status.success() && sources == 0 { return Err(format!("[warmup]: the run ended with {} and compiled nothing: see {}", o.status, log.display())); }
+        if !o.ok && sources == 0 { return Err(format!("[warmup]: the run ended with {} and compiled nothing: see {}", o.code.map(|c| format!("exit status {c}")).unwrap_or("a signal".into()), log.display())); }
         let app = tmp.join("app");
-        let o = Command::new("node").arg(root.join("tools/hlsl-prep.mjs")).arg(&log).arg("--app").arg(&app).output().map_err(|e| format!("node: {e}"))?;
-        io(std::fs::write(tmp.join("prep.log"), [&o.stdout[..], &o.stderr[..]].concat()), &tmp)?;
-        if !o.status.success() { return Err(format!("[warmup]: tools/hlsl-prep.mjs failed: see {}", tmp.join("prep.log").display())); }
+        let o = run.run(Job::new("node", Path::new("node"), "tools/hlsl-prep.mjs").arg(root.join("tools/hlsl-prep.mjs")).arg(&log).arg("--app").arg(&app).log(&tmp.join("prep.log")))?;
+        if !o.ok { return Err(format!("[warmup]: tools/hlsl-prep.mjs failed: see {}", tmp.join("prep.log").display())); }
         publish(&tmp, &dir)?;
         say(&format!("shaders: {sources} sources compiled and translated ({:.1} s)", t.elapsed().as_secs_f64()));
     }

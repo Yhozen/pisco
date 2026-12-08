@@ -11,7 +11,16 @@ use std::fmt::Write as _;
 
 mod atari2600;
 mod rv64;
+#[cfg(all(feature = "a64", not(target_family = "wasm")))]
 mod a64;
+/// Built without the AArch64 front end (the feature a64: Capstone, a C library, is not built for WebAssembly)
+#[cfg(not(all(feature = "a64", not(target_family = "wasm"))))]
+mod a64 {
+    const WHY: &str = "an AArch64 program: this lifter is built without its AArch64 front end (the feature a64; the page's lifter has none)";
+    pub fn is_aarch64_elf(d: &[u8]) -> bool { d.len() > 20 && &d[..4] == b"\x7fELF" && d[4] == 2 && u16::from_le_bytes([d[18], d[19]]) == 183 }
+    pub fn one_lines(_: &str) -> Result<String, String> { Err(WHY.into()) }
+    pub fn lift(_: &std::path::Path, _: &std::path::Path) -> Result<(), String> { Err(WHY.into()) }
+}
 mod backend;
 use backend::{has_loop, local_regs, local_regs_fn, machine_stores, part_bytes, split_body, PIECE};
 mod avx;
@@ -3503,8 +3512,8 @@ fn main() {
         std::process::exit(101);
     }
 }
-// Built for WebAssembly (wasm32-wasip1, a research build: docs/research/builder-in-the-page.md) there are no threads:
-// the main stack is made as large instead, by the link (-C link-arg=-zstack-size=268435456)
+// Built for WebAssembly (wasm32-wasip1: the page's lifter, docs/building-in-the-page.md) there are no threads: the
+// main stack is made as large instead, by the link (build.rs)
 #[cfg(target_family = "wasm")]
 fn main() { lift() }
 

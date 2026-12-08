@@ -110,7 +110,7 @@ for step in ${*:-wasi mingw rust naga dxil wine dxc upx reuse stella atari800 in
   wasi)  untar wasi-sdk "$HOST" ;;
   mingw) untar llvm-mingw x86_64-linux ;;
   dxc-linux) [ -x "$T/dxc-linux/bin/dxc" ] && echo "have $T/dxc-linux" || untar dxc x86_64-linux dxc-linux ;;
-  rust)  rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc ;;
+  rust)  rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc wasm32-wasip1 ;;
   naga)  command -v naga >/dev/null && echo "have naga" || cargo install naga-cli --version "$NAGA_VERSION" --locked ;;
   dxil)
     if [ ! -f "$D/dxil-spirv/build/libdxil-spirv-c-shared.so" ]; then

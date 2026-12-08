@@ -61,6 +61,9 @@ pub fn lifter_hash(root: &Path) -> R<String> {
     Ok(oci::sha256(h.as_bytes()))
 }
 
+/// The lifter's hash without the lifter: a checkout's sources', or kit.json's (a page's build, pisco page)
+pub fn lifter_hash_of(root: &Path) -> R<String> { if is_checkout(root) { lifter_hash(root) } else { Ok(info(root)?.lifter) } }
+
 /// The lifter and its hash: in a checkout built first (unless SW_NO_CARGO), so that the hash of the sources is the
 /// lifter's; in a kit, the kit's (or one beside this program) and kit.json's hash
 pub fn lifter(root: &Path) -> R<(PathBuf, String)> {
@@ -99,7 +102,6 @@ pub fn list(root: &Path) -> R<List> {
 }
 
 fn copy_tree(src: &Path, dst: &Path) -> R<usize> {
-    use std::os::unix::fs::PermissionsExt;
     let m = io(std::fs::symlink_metadata(src), src)?;
     if m.is_dir() {
         io(std::fs::create_dir_all(dst), dst)?;
@@ -112,8 +114,11 @@ fn copy_tree(src: &Path, dst: &Path) -> R<usize> {
     if let Some(p) = dst.parent() { io(std::fs::create_dir_all(p), p)?; }
     io(std::fs::copy(src, dst), src)?;
     // the mode is the repository's: executable or not, nothing else
-    let x = m.permissions().mode() & 0o111 != 0;
-    io(std::fs::set_permissions(dst, std::fs::Permissions::from_mode(if x { 0o755 } else { 0o644 })), dst)?;
+    #[cfg(unix)] {
+        use std::os::unix::fs::PermissionsExt;
+        let x = m.permissions().mode() & 0o111 != 0;
+        io(std::fs::set_permissions(dst, std::fs::Permissions::from_mode(if x { 0o755 } else { 0o644 })), dst)?;
+    }
     Ok(1)
 }
 
@@ -152,10 +157,7 @@ pub fn make(root: &Path, out: &Path, bin: Option<&Path>, host: Option<&Path>, la
         if !l.made.iter().any(|m| m == STORE) { return Err(format!("packaging/kit.toml: made has no {STORE}")); }
         n += copy_tree(d, &out.join(STORE))?;
     }
-    if l.made.iter().any(|m| m == "apis/i686") {
-        let st = Command::new(root.join("tools/stdcall-sizes.sh")).arg("--all").arg(out.join("apis/i686")).status().map_err(|e| format!("tools/stdcall-sizes.sh: {e}"))?;
-        if !st.success() { return Err("tools/stdcall-sizes.sh --all failed (it needs llvm-mingw: tools/setup-toolchain.sh mingw, or MINGW)".into()); }
-    }
+    if l.made.iter().any(|m| m == "apis/i686") { crate::native::api_tables(&out.join("apis/i686"))?; }
     let commit = Command::new("git").args(["rev-parse", "HEAD"]).current_dir(root).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
     let j = json!({ "schema": 1, "pisco": VERSION, "lifter": lifter_hash(root)?, "commit": commit, "abi": oci::ABI });
     io(std::fs::write(out.join("kit.json"), serde_json::to_string_pretty(&j).unwrap() + "\n"), out)?;

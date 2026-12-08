@@ -4,6 +4,7 @@
 // and 6 cabinets it often carries (data1.hdr: the file table; data<N>.cab: each file in chunks, each chunk a deflate
 // stream of its own). Written from the formats as they are found in the files themselves and as unshield (MIT)
 // documents InstallShield's; nothing of either program is run, and no code of unshield's is used.
+#![deny(clippy::disallowed_methods)]
 use crate::recipe::R;
 use miniz_oxide::inflate::core::{decompress, inflate_flags, DecompressorOxide};
 use miniz_oxide::inflate::TINFLStatus;
@@ -234,18 +235,29 @@ pub fn inno_path(p: &str) -> String {
 /// path (without regard to case) with different bytes are refused: innoextract chooses between them by their
 /// versions and times, which is not done here. Data in .bin slices beside the installer is found there
 pub fn innosetup(src: &std::path::Path, to: &std::path::Path) -> R<usize> {
-    let io = |e: std::io::Error, p: &std::path::Path| format!("{}: {e}", p.display());
     let mut setup = inno::Inno::open(src).map_err(|e| format!("not an Inno Setup installer that can be read: {e}"))?;
     // [Dirs]: made even when empty (DirectoryFlags::DELETE_AFTER_INSTALL is 1 << 1)
     let mut dirs: Vec<String> = setup.directories().iter().filter(|d| d.flags().bits() & 2 == 0).filter_map(|d| d.name().map(inno_path)).filter(|p| !p.is_empty()).collect();
     // the files: FileFlags::DELETE_AFTER_INSTALL is 1 << 3
+    let files = setup.files().filter_map(|f| {
+        let (e, data) = match f { Ok(x) => x, Err(e) => return Some(Err(format!("a file of the installer: {e}"))) };
+        let file = e.file();
+        if file.flags().bits() & (1 << 3) != 0 { return None; }
+        file.destination().map(inno_path).filter(|p| !p.is_empty()).map(|p| Ok((p, data.to_vec())))
+    });
+    dirs.sort();
+    inno_write(files, &dirs, to)
+}
+/// An Inno Setup installer's files (each where it installs it), then its [Dirs], written into `to`. Two files whose
+/// paths differ only in case: with the same bytes the later one's name is kept, as innoextract keeps it; with others
+/// it is refused. Folders whose names differ only in case stay two folders, as on Linux (and in the page's memory),
+/// where names are told apart by case; on macOS they would be one (docs/building-in-the-page.md#bp1)
+fn inno_write(files: impl Iterator<Item = R<(String, Vec<u8>)>>, dirs: &[String], to: &std::path::Path) -> R<usize> {
+    let io = |e: std::io::Error, p: &std::path::Path| format!("{}: {e}", p.display());
     let mut written: BTreeMap<String, (String, [u8; 32])> = BTreeMap::new();
     let mut n = 0;
-    for f in setup.files() {
-        let (e, data) = f.map_err(|e| format!("a file of the installer: {e}"))?;
-        let file = e.file();
-        if file.flags().bits() & (1 << 3) != 0 { continue; }
-        let Some(path) = file.destination().map(inno_path).filter(|p| !p.is_empty()) else { continue };
+    for f in files {
+        let (path, data) = f?;
         use sha2::Digest;
         let digest: [u8; 32] = sha2::Sha256::digest(&data).into();
         let key = path.to_lowercase();
@@ -260,7 +272,6 @@ pub fn innosetup(src: &std::path::Path, to: &std::path::Path) -> R<usize> {
         written.insert(key, (path, digest));
         n += 1;
     }
-    dirs.sort();
     for d in dirs { let p = to.join(d); std::fs::create_dir_all(&p).map_err(|e| io(e, &p))?; }
     Ok(n)
 }
@@ -299,5 +310,25 @@ mod inno_tests {
         assert_eq!(inno_path(r"{app}\..\..\evil.txt"), "evil.txt");
         assert_eq!(inno_path(r"{{literal}\.\b\\c"), "{literal}/b/c");
         assert_eq!(inno_path(r"{app}\what?.txt"), "app/what$.txt");
+    }
+    /// Names that differ only in case, as Linux (and the page's memory) keeps them: two folders stay two, and of two
+    /// files with the same bytes the later name is kept. On macOS's case-insensitive disks the folders would be one:
+    /// a known difference (docs/building-in-the-page.md#bp1)
+    #[test]
+    #[cfg_attr(target_os = "macos", ignore = "macOS's disks do not tell names apart by case")]
+    fn names_that_differ_in_case() {
+        let d = std::env::temp_dir().join(format!("pisco-test-innocase-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let files = [("app/Data/a.txt", b"a"), ("app/data/b.txt", b"b"), ("app/README.TXT", b"r"), ("app/readme.txt", b"r")];
+        let n = super::inno_write(files.iter().map(|(p, b)| Ok((p.to_string(), b.to_vec()))), &["app/DATA".to_string()], &d).unwrap();
+        assert_eq!(n, 4);
+        let mut names: Vec<String> = std::fs::read_dir(d.join("app")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        assert_eq!(names, ["DATA", "Data", "data", "readme.txt"]);
+        assert_eq!(std::fs::read(d.join("app/Data/a.txt")).unwrap(), b"a");
+        assert_eq!(std::fs::read(d.join("app/data/b.txt")).unwrap(), b"b");
+        let other = [("app/X.txt", b"1"), ("app/x.txt", b"2")];
+        assert!(super::inno_write(other.iter().map(|(p, b)| Ok((p.to_string(), b.to_vec()))), &[], &d).unwrap_err().contains("different bytes"));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

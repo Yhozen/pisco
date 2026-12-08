@@ -168,8 +168,7 @@ pub fn start_on(root: &Path, port: u16) -> R<Arc<Server>> {
     let f = info_file();
     if let Some(p) = f.parent() { let _ = std::fs::create_dir_all(p); }
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut o = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&f).map_err(|e| format!("{}: {e}", f.display()))?;
+        let mut o = crate::store::private(std::fs::OpenOptions::new().write(true).create(true).truncate(true)).open(&f).map_err(|e| format!("{}: {e}", f.display()))?;
         writeln!(o, "{}", json!({ "port": port, "token": s.token, "pid": std::process::id(), "pisco": kit::VERSION })).map_err(|e| format!("{}: {e}", f.display()))?;
     }
     let w = s.clone();
@@ -344,12 +343,12 @@ impl Server {
         }
     }
     fn run(&self, j: &Arc<Job>) {
-        use std::os::unix::process::CommandExt;
         let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("pisco"));
         let mut cmd = std::process::Command::new(exe);
         cmd.arg("install").arg(&j.app).arg("--json").args(&j.args).env("SW_ROOT", &self.root)
-            .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
-            .process_group(0);   // its own group: a cancel stops it and every compiler it started
+            .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+        // its own group: a cancel stops it and every compiler it started
+        #[cfg(unix)] std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => { j.push(json!({ "event": "error", "message": format!("pisco: {e}") }).to_string()); let mut i = j.inner.lock().unwrap(); i.state = JobState::Failed; i.ended = Some(0.0); j.cv.notify_all(); return; }
@@ -374,7 +373,7 @@ impl Server {
         if let Some(t) = err { let _ = t.join(); }
         let cancelled = j.inner.lock().unwrap().cancel;
         // the compilers it started may outlive it: the group is ended before its leftovers are cleaned
-        kill_group(pid, libc::SIGKILL);
+        kill_group(pid, true);
         let state = if cancelled {
             let kept = sweep(&self.root, pid);
             j.push(json!({ "event": "cancelled", "id": j.id, "app": j.app, "removed": kept.0, "kept": "what was finished: downloads checked by their sha256, the compiler, compiled pieces in the cache; the app as it was before" }).to_string());
@@ -403,9 +402,9 @@ impl Server {
             JobState::Running => {
                 i.cancel = true;
                 if let Some(pid) = i.pid {
-                    kill_group(pid, libc::SIGTERM);
+                    kill_group(pid, false);
                     // what does not stop in 5 s is stopped
-                    std::thread::spawn(move || { std::thread::sleep(Duration::from_secs(5)); kill_group(pid, libc::SIGKILL); });
+                    std::thread::spawn(move || { std::thread::sleep(Duration::from_secs(5)); kill_group(pid, true); });
                 }
             }
             _ => {}
@@ -477,7 +476,11 @@ fn respond_no_corp(w: &mut TcpStream, status: u16, headers: &[(&str, String)], b
     h.push_str("\r\n");
     w.write_all(h.as_bytes())?; w.write_all(body)?; w.flush()
 }
-fn kill_group(pid: u32, sig: i32) { unsafe { libc::kill(-(pid as i32), sig); } }
+/// The process group `pid` started: stopped (SIGTERM), or with `hard` killed (SIGKILL)
+#[cfg(unix)]
+fn kill_group(pid: u32, hard: bool) { unsafe { libc::kill(-(pid as i32), if hard { libc::SIGKILL } else { libc::SIGTERM }); } }
+#[cfg(not(unix))]
+fn kill_group(_: u32, _: bool) {}
 
 /// A job's events from its first, then as they come, until it has ended
 fn stream(j: &Arc<Job>, w: &mut TcpStream) -> std::io::Result<()> {
@@ -558,7 +561,7 @@ pub fn sweep_dead(root: &Path) {
     for p in pids {
         if p == std::process::id() { continue; }
         // a process that is not running: kill(pid, 0) fails with ESRCH
-        let dead = unsafe { libc::kill(p as i32, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        let dead = crate::build::ended(p as i32);
         if dead { let (removed, _) = sweep(root, p); for r in removed { crate::build::say(&format!("removed what a stopped build left: {r}")); } }
     }
 }

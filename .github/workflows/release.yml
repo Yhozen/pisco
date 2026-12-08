@@ -15,7 +15,7 @@ on:
     tags: ['v*']
   workflow_dispatch:
   pull_request:
-    paths: ['packaging/**', '.github/workflows/release.yml', 'crates/pisco/src/kit.rs', 'tools/stdcall-sizes.sh', 'tools/build-host.sh']
+    paths: ['packaging/**', '.github/workflows/release.yml', 'crates/pisco/src/kit.rs', 'crates/pisco/src/native.rs', 'tools/build-host.sh']
 permissions:
   contents: read
 concurrency: { group: "release-${{ github.ref }}", cancel-in-progress: true }
@@ -70,7 +70,7 @@ jobs:
     # and narbacular-drop is installed from DigiPen (pisco fetches the compiler). Not on a pull request: it downloads
     # 85 MB from DigiPen and builds for minutes on each runner. It does not hold the release back. It runs the kit a
     # person installs (install.sh, from this run's archives), not the bare binaries: a checkout has neither llvm-mingw
-    # nor the kit's apis/i686, which a 32-bit app's imports need (tools/stdcall-sizes.sh)
+    # nor the kit's apis/i686, which a 32-bit app's imports need (`pisco gen imports`)
     needs: [what, kits]
     if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.what.outputs.stable == 'true' && needs.kits.result == 'success' }}
     strategy:

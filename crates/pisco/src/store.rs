@@ -7,6 +7,7 @@
 //     saves/<name>/           what the app keeps between runs (SW_SAVES), which installing it again leaves alone
 // An app is installed by building its recipe into a folder of the store's and moving that folder into place, so an
 // install that stops leaves the app as it was.
+#![deny(clippy::disallowed_methods)]
 use crate::oci;
 use crate::recipe::R;
 use serde_json::Value;
@@ -56,7 +57,7 @@ pub fn adopt(built: &Path, name: &str, annotations: &[(&str, String)]) -> R<Path
         if dst.exists() { io(std::fs::remove_file(e.path()), &e.path())?; } else { io(std::fs::rename(e.path(), &dst), &dst)?; }
     }
     io(std::fs::remove_dir_all(built.join("blobs")), built)?;
-    io(std::os::unix::fs::symlink("../../blobs", built.join("blobs")), built)?;
+    io(crate::build::symlink("../../blobs", &built.join("blobs")), built)?;
     let mut index: Value = serde_json::from_slice(&io(std::fs::read(built.join("index.json")), built)?).map_err(|e| e.to_string())?;
     let m = &mut index["manifests"][0]["annotations"];
     m[oci::REF] = Value::String(name.to_string());
@@ -122,4 +123,9 @@ pub fn gc() -> R<()> {
         if !keep.contains(&*e.file_name().to_string_lossy()) { io(std::fs::remove_file(e.path()), &e.path())?; }
     }
     Ok(())
+}
+/// Options that open a file only this user may read (where there are modes)
+pub fn private(o: &mut std::fs::OpenOptions) -> &mut std::fs::OpenOptions {
+    #[cfg(unix)] std::os::unix::fs::OpenOptionsExt::mode(o, 0o600);
+    o
 }
