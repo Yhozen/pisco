@@ -2,7 +2,7 @@
 import { Effect, Schema } from "effect";
 import { Route } from "effect/ui";
 
-// The store's pages on the web.
+// The store's pages: on the web, and the same pages served by PISCO on a person's computer.
 export const StoreRoute = Route.union({
   Home: Route.make("/"),
   // What a person looks for is in the address, so a link or a reload shows the same apps.
@@ -23,6 +23,9 @@ export const StoreRoute = Route.union({
   Check: Route.make("/check"),
   // `app`: the one a person came from, to say its own steps.
   Get: Route.make("/get", { search: { app: Schema.optional(Schema.String) } }),
+  // On a person's computer, served by PISCO (S5): what is installed, what is building, and one build followed.
+  Library: Route.make("/library"),
+  Build: Route.make("/build", { search: { job: Schema.optional(Schema.String), app: Schema.optional(Schema.String) } }),
   NotFound: Route.make("/*"),
 });
 

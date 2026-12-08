@@ -6,7 +6,7 @@ import { Ndjson } from "effect/encoding";
 import type { HttpClientError, HttpClientResponse } from "effect/http";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import type { InstallEvent } from "./events.ts";
-import { readEvent } from "./events.ts";
+import { JobState, readEvent } from "./events.ts";
 
 // Nothing answered, or what answered is not PISCO's API.
 export class LocalUnreachable extends Schema.TaggedError<LocalUnreachable>()("LocalUnreachable", {
@@ -42,6 +42,8 @@ export const InstalledApp = Schema.Struct({
   saves: Schema.optionalKey(Schema.Boolean),
   // The player's address for it.
   play: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  // Its entry in the catalogue, as the catalogue has it (null: none): a page decodes it with its own schema.
+  catalogue: Schema.optionalKey(Schema.NullOr(Schema.Unknown)),
 });
 
 export type InstalledApp = typeof InstalledApp.Type;
@@ -61,6 +63,40 @@ export type SteamApp = typeof SteamApp.Type;
 export const Steam = Schema.Struct({ libraries: Schema.Array(Schema.Unknown), apps: Schema.Array(SteamApp) });
 
 export type Steam = typeof Steam.Type;
+
+// What PISCO keeps on this computer, in bytes, and the one folder it is all in (GET /v1/space).
+export const Space = Schema.Struct({
+  apps: Schema.Number,
+  compiler: Schema.Number,
+  cache: Schema.Number,
+  inputs: Schema.Number,
+  saves: Schema.Number,
+  home: Schema.String,
+});
+
+export type Space = typeof Space.Type;
+
+// An install the server has run or is running (GET /v1/jobs).
+export const Job = Schema.Struct({
+  id: Schema.String,
+  app: Schema.String,
+  state: JobState,
+  seconds: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+});
+
+export type Job = typeof Job.Type;
+
+const Jobs = Schema.Struct({ jobs: Schema.Array(Job) });
+
+// A file a person dropped, as PISCO kept it: by its sha256, and the apps whose recipes name it (none: not kept).
+export const Kept = Schema.Struct({
+  sha256: Schema.String,
+  size: Schema.Number,
+  kept: Schema.Boolean,
+  apps: Schema.Array(Schema.Struct({ app: Schema.String, input: Schema.String })),
+});
+
+export type Kept = typeof Kept.Type;
 
 const noSteam: Steam = { libraries: [], apps: [] };
 
@@ -90,6 +126,33 @@ const answered = (response: HttpClientResponse.HttpClientResponse) =>
         Effect.flatMap((message) => Effect.fail(new LocalRefused({ status: response.status, message }))),
       );
 
+// An install's events, one per line as PISCO writes them; a line it does not know is skipped.
+const eventsOf = (response: Effect.Effect<HttpClientResponse.HttpClientResponse, LocalError>) =>
+  response.pipe(
+    Effect.map((answer) =>
+      answer.stream.pipe(
+        Stream.pipeThroughChannel(Ndjson.decode({ ignoreEmptyLines: true })),
+        Stream.mapError((error) => new LocalUnreachable({ message: error.message })),
+      ),
+    ),
+    Stream.unwrap,
+    Stream.flatMap((line) => Stream.fromIterable(Option.toArray(readEvent(line)))),
+  );
+
+const decoded =
+  <S extends Schema.Top>(schema: S) =>
+  (response: HttpClientResponse.HttpClientResponse) =>
+    Effect.mapError(response.json, unreachable).pipe(
+      Effect.flatMap((json) => Effect.mapError(Schema.decodeUnknownEffect(schema)(json), unreachable)),
+    );
+
+const installRequest = (install: Install, path: string) =>
+  HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(path), {
+    app: install.app,
+    inputs: install.inputs ?? {},
+    fetch: install.fetch,
+  });
+
 export class Local extends Context.Service<
   Local,
   {
@@ -102,6 +165,14 @@ export class Local extends Context.Service<
     readonly steam: Effect.Effect<Steam, LocalError>;
     // The install's events as they come; an event this page does not know is left out.
     readonly install: (install: Install) => Stream.Stream<InstallEvent, LocalError>;
+    // The same install, queued, answered with its job at once: a page that goes to another follows it there.
+    readonly start: (install: Install) => Effect.Effect<Job, LocalError>;
+    // A job's events from its first, then as they come, until it ends: a page opened again follows the same build.
+    readonly follow: (job: string) => Stream.Stream<InstallEvent, LocalError>;
+    readonly jobs: Effect.Effect<ReadonlyArray<Job>, LocalError>;
+    readonly space: Effect.Effect<Space, LocalError>;
+    // A file the person dropped, its bytes kept by PISCO if a recipe names it.
+    readonly keep: (bytes: Uint8Array) => Effect.Effect<Kept, LocalError>;
     readonly cancel: (job: string) => Effect.Effect<void, LocalError>;
     readonly remove: (name: string) => Effect.Effect<void, LocalError>;
   }
@@ -130,23 +201,7 @@ export class Local extends Context.Service<
         const withToken = (request: HttpClientRequest.HttpClientRequest) =>
           Effect.flatMap(token, (t) => send(HttpClientRequest.bearerToken(request, t)));
 
-        const install = (install: Install) =>
-          withToken(
-            HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post("/v1/install"), {
-              app: install.app,
-              inputs: install.inputs ?? {},
-              fetch: install.fetch,
-            }),
-          ).pipe(
-            Effect.map((response) =>
-              response.stream.pipe(
-                Stream.pipeThroughChannel(Ndjson.decode({ ignoreEmptyLines: true })),
-                Stream.mapError((error) => new LocalUnreachable({ message: error.message })),
-              ),
-            ),
-            Stream.unwrap,
-            Stream.flatMap((line) => Stream.fromIterable(Option.toArray(readEvent(line)))),
-          );
+        const install = (install: Install) => eventsOf(withToken(installRequest(install, "/v1/install")));
 
         return Local.of({
           version: read("/v1/version", Version),
@@ -159,6 +214,15 @@ export class Local extends Context.Service<
             ),
           ),
           install,
+          start: (install) =>
+            withToken(installRequest(install, "/v1/install?stream=0")).pipe(Effect.flatMap(decoded(Job))),
+          follow: (job) => eventsOf(send(HttpClientRequest.get(`/v1/jobs/${encodeURIComponent(job)}/events`))),
+          jobs: Effect.map(read("/v1/jobs", Jobs), ({ jobs }) => jobs),
+          space: read("/v1/space", Space),
+          keep: (bytes) =>
+            withToken(
+              HttpClientRequest.bodyUint8Array(HttpClientRequest.put("/v1/inputs"), bytes, "application/octet-stream"),
+            ).pipe(Effect.flatMap(decoded(Kept))),
           cancel: (job) =>
             Effect.asVoid(withToken(HttpClientRequest.post(`/v1/jobs/${encodeURIComponent(job)}/cancel`))),
           remove: (name) => Effect.asVoid(withToken(HttpClientRequest.delete(`/v1/apps/${encodeURIComponent(name)}`))),

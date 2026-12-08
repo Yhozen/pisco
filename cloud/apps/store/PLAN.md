@@ -71,6 +71,19 @@ library Effect UI continues). If one appears, take it and record it in `UPSTREAM
 | S5 | The store on a person's computer: the same build carried in the kit, the library, a build followed step by step from `pisco`'s events | on a clean machine: start PISCO, drop Narbacular Drop's installer, watch it build, play |
 | S6 | Building in the page, only if X0 said yes | as X0's page sets it |
 
+S0 to S5 are done. S5: `pisco serve` serves the built pages at every address that is not its own, with the
+catalogue and its pictures (`docs/spec/local.md`); a kit carries them (`pisco kit --store`, PISCO Play's kit has
+them). The bar finds that it is served by PISCO (`/v1/version` of its own origin) and links the library in place of
+"Get PISCO". `/library` polls `/v1/apps`, `/v1/space` and `/v1/jobs` every two seconds, takes a dropped installer
+(`PUT /v1/inputs`, then an install of the app whose recipe names it) and removes an app; `/build?job=` follows a
+job's events into the steps of `BuildProgress`. Checked in this sandbox: hello32 installed through the API and
+followed on `/build` to Run, the library listing it. Not checked here: Narbacular Drop's installer dropped on a
+clean Mac (no copy of it here); that is the owner's check.
+
+S6 waits: X0 said building in the page can be done, and put the work in the backlog as X1, an estimate of 2 to 3
+weeks ([builder-in-the-page.md](../../../docs/research/builder-in-the-page.md)). The page S6 needs is the one S5
+made; S6 starts when X1 does.
+
 An address with no file answers with the store's `404.html` (status 404): an app added after the pages were made is
 drawn there, from the site's catalogue. `catalogue.yml` makes the pages again from each catalogue it writes and puts
 them on the site.
