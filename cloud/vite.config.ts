@@ -9,7 +9,7 @@ const notOurs = [
   "apps/store/dist/**",
   "apps/launcher/*.md",
   "apps/launcher/dist/**",
-  "apps/launcher/test/e2e/*.md",
+  "apps/launcher/test/e2e/**",
   "tools/oxlint/anti-slop/**",
   "pnpm-lock.yaml",
 ];

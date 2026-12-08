@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The launcher's screens as a person meets them, found by roles and names.
+import { describe, it } from "@effect/vitest";
+import { Effect } from "effect";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+import { Player, PlayerEvents } from "@pisco-cloud/store/player/Player";
+import { GamePageMessage, GamePageNoDeps, InstallGame } from "../src/pages/GamePage.ts";
+import { LibraryNoDeps } from "../src/pages/Library.ts";
+import { ShelfUnreadable } from "../src/shelf/ReadShelf.ts";
+import { shelf } from "./fixture.ts";
+
+const heading = (name: string) => HtmlLocator.role("heading", { name });
+const link = (name: string) => HtmlLocator.role("link", { name });
+const button = (name: string) => HtmlLocator.role("button", { name });
+
+const game = (name: string) => Effect.map(HtmlScene.make(GamePageNoDeps, { name }), (s) => s.loaded("shelf", shelf));
+
+describe("Library", () => {
+  it.effect("installed games first, each with Play; the others in their groups, each with Get", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(LibraryNoDeps, {});
+      s.loaded("shelf", shelf)
+        .expect(heading("Your games"))
+        .toExist()
+        .expect(Locator.text("1 installed, 5 more to get. They run here, from this computer."))
+        .toExist()
+        .expect(HtmlLocator.role("heading", { level: 2 }))
+        .toHaveCount(5)
+        .expect(link("Play Maze"))
+        .toHaveAttribute("href", "/game/maze?then=play")
+        .expect(link("Get Paint"))
+        .toHaveAttribute("href", "/game/paint")
+        .expect(HtmlLocator.role("region", { name: "In your Steam library" }))
+        .toHaveText(/Castle/)
+        .expect(HtmlLocator.role("region", { name: "Needs your file" }))
+        .toHaveText(/Pyramid/)
+        .expect(link("Get Kernel"))
+        .toBeAbsent();
+    }),
+  );
+
+  it.effect("PISCO does not answer: it says so", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(LibraryNoDeps, {});
+      s.loadFailed("shelf", new ShelfUnreadable({ message: "gone" }))
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText(/PISCO did not answer/);
+    }),
+  );
+});
+
+describe("a game", () => {
+  it.effect("its title card, how far it is checked, its controls and devices, and one Play button", () =>
+    Effect.gen(function* () {
+      const s = yield* game("maze");
+      s.expect(heading("Maze"))
+        .toExist()
+        .expect(HtmlLocator.role("meter", { name: "Checked: Plays" }))
+        .toExist()
+        .expect(Locator.text("Arrows"))
+        .toExist()
+        .expect(Locator.text("gamepad"))
+        .toExist()
+        .expect(button("Play Maze"))
+        .toExist()
+        .expect(Locator.text("Installed. It starts at once."))
+        .toExist();
+    }),
+  );
+
+  it.effect("Play on an installed game: the player, full window, started; its exit is the end", () =>
+    Effect.gen(function* () {
+      const s = yield* game("maze");
+      s.click(button("Play Maze"))
+        .expect(HtmlLocator.role("region", { name: "Maze" }))
+        .toExist()
+        .expect(button("Play Maze"))
+        .toBeAbsent()
+        .childEmit(Player, "run-1", PlayerEvents.Started({ firstMs: 2400 }))
+        .childEmit(Player, "run-1", PlayerEvents.Exited({ code: 0, ms: 61_000 }))
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Maze has ended, exit 0, after 1 min 1 s.")
+        .expect(button("Play again"))
+        .toExist();
+    }),
+  );
+
+  it.effect("from its maker: what it downloads, from where, and how big, before anything is fetched", () =>
+    Effect.gen(function* () {
+      const s = yield* game("paint");
+      s.click(button("Play Paint"))
+        .expect(HtmlLocator.role("group", { name: "Download it from its maker?" }))
+        .toHaveText(/Paint\.exe \(58 MB\)from https:\/\/school\.example\/files\/Paint\.exe/)
+        .click(button("No"))
+        .expect(button("Play Paint"))
+        .toExist();
+    }),
+  );
+
+  it.effect("installing: the steps as they come, and Cancel", () =>
+    Effect.gen(function* () {
+      const s = yield* game("maze2");
+      s.click(button("Play Maze 2"))
+        .expectExact(InstallGame)
+        .next(
+          InstallGame,
+          GamePageMessage.ReceivedInstallEvent({ event: { event: "job", id: "j", app: "maze2", state: "running" } }),
+        )
+        .next(
+          InstallGame,
+          GamePageMessage.ReceivedInstallEvent({
+            event: { event: "step", step: "fetch", text: "Downloading", url: null, total: 100 },
+          }),
+        )
+        .next(
+          InstallGame,
+          GamePageMessage.ReceivedInstallEvent({ event: { event: "progress", step: "fetch", bytes: 25, total: 100 } }),
+        )
+        .expect(HtmlLocator.role("list", { name: "Installing Maze 2" }))
+        .toHaveText(/Downloading: now/)
+        .expect(HtmlLocator.role("progressbar", { name: "Downloading" }))
+        .toHaveAttribute("aria-valuenow", "25")
+        .expect(button("Cancel"))
+        .toBeDisabled(false)
+        .end(InstallGame);
+    }),
+  );
+
+  it.effect("your file, not in Steam: which file, where to get it, and the command", () =>
+    Effect.gen(function* () {
+      const s = yield* game("pyramid");
+      s.click(button("Play Pyramid"))
+        .expect(HtmlLocator.role("group", { name: "It needs your file" }))
+        .toHaveText(/pyramid\.binYour dump of the cartridge\./)
+        .expect(Locator.text("pisco install pyramid --input rom=<pyramid.bin>"))
+        .toExist();
+    }),
+  );
+
+  it.effect("a name the catalogue does not have as a game", () =>
+    Effect.gen(function* () {
+      const s = yield* game("nothing");
+      s.expect(heading("Not a game PISCO knows")).toExist().expect(link("Back to your games")).toExist();
+    }),
+  );
+});
