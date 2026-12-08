@@ -2465,6 +2465,65 @@ fn liveout(funcs: &BTreeMap<u64, Func>, img: &Image) -> std::collections::HashMa
     eprintln!("liveout: {n} of {} functions give back fewer than all registers ({rounds} rounds)", lo.len());
     lo
 }
+/// LIFTER_ZEXT=1: before each instruction, the registers whose upper 32 bits are known zero (bit n: R[n]), a forward
+/// walk of each function from none at its entry: a 32-bit write (cmov too) sets it, an 8- or 16-bit one keeps it, a
+/// 64-bit one only when the value fits (mov of a small immediate, movzx, xor/sub of itself), a call or anything else
+/// that is no plain instruction clears all; where paths meet, what all agree on
+static ZEXT: std::sync::OnceLock<std::collections::HashMap<u64, u16>> = std::sync::OnceLock::new();
+fn zext_regs(funcs: &BTreeMap<u64, Func>) -> std::collections::HashMap<u64, u16> {
+    let mut info = InstructionInfoFactory::new();
+    let mut all: std::collections::HashMap<u64, u16> = std::collections::HashMap::new();
+    for (&a, f) in funcs {
+        if !f.pads.is_empty() || !f.alts.is_empty() { continue; }
+        let mut st: BTreeMap<u64, u16> = BTreeMap::new();
+        st.insert(a, 0);
+        let mut work = vec![a];
+        while let Some(ip) = work.pop() {
+            let Some(i) = f.insns.get(&ip) else { continue };
+            let mut m = st[&ip];
+            let mn = i.mnemonic();
+            if matches!(i.flow_control(), FlowControl::Next | FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch | FlowControl::IndirectBranch) {
+                for u in info.info(i).used_registers() {
+                    let r = u.register();
+                    if !r.full_register().is_gpr64() || matches!(u.access(), OpAccess::Read | OpAccess::CondRead | OpAccess::NoMemAccess) { continue; }
+                    let bit = 1u16 << r.full_register().number();
+                    let cond = matches!(u.access(), OpAccess::CondWrite | OpAccess::ReadCondWrite);
+                    // (the width of the write: that of the explicit register operand it is; an implicit one: unknown)
+                    let explicit = (0..i.op_count()).find(|&k| i.op_kind(k) == OpKind::Register && i.op_register(k).full_register() == r.full_register()).map(|k| i.op_register(k));
+                    let Some(r) = explicit else { m &= !bit; continue };
+                    match r.size() {
+                        4 if !cond || (mn as u32 >= Mnemonic::Cmova as u32 && mn as u32 <= Mnemonic::Cmovs as u32) => m |= bit,
+                        1 | 2 => {}
+                        8 if !cond && i.op_count() >= 1 && i.op0_kind() == OpKind::Register && i.op0_register() == r && (
+                            (mn == Mnemonic::Mov && matches!(i.op_kind(1), OpKind::Immediate32to64 | OpKind::Immediate64) && i.immediate(1) <= 0xFFFF_FFFF)
+                            || (mn == Mnemonic::Movzx)
+                            || (matches!(mn, Mnemonic::Xor | Mnemonic::Sub) && i.op_kind(1) == OpKind::Register && i.op_register(1) == r)) => m |= bit,
+                        _ => m &= !bit,
+                    }
+                }
+            } else { m = 0; }
+            let mut succ: Vec<u64> = Vec::new();
+            match i.flow_control() {
+                FlowControl::Return | FlowControl::Exception | FlowControl::Interrupt => {}
+                FlowControl::IndirectBranch => { if let Some(ts) = f.tables.get(&ip) { succ.extend(ts.iter().copied()); } }
+                FlowControl::UnconditionalBranch => { if is_near(i) { succ.push(i.near_branch_target()); } }
+                FlowControl::ConditionalBranch => { if is_near(i) { succ.push(i.near_branch_target()); } succ.push(i.next_ip()); }
+                _ => succ.push(i.next_ip()),
+            }
+            for t in succ {
+                if !f.insns.contains_key(&t) { continue; }
+                let n = st.get(&t).map_or(m, |&o| o & m);
+                if st.get(&t) != Some(&n) { st.insert(t, n); work.push(t); }
+            }
+        }
+        // (an entry other than the function's own, a landing pad or a resume point: what is in the registers there is
+        // whatever ran before: none)
+        for l in &f.rets { st.insert(*l, 0); }
+        if std::env::var_os("LIFTER_LIST_ZEXT").is_some() { eprintln!("zext fn 0x{a:x} {} states {} nonzero", st.len(), st.values().filter(|&&m| m != 0).count()); }
+        for (ip, m) in st { if m != 0 { all.insert(ip, m); } }
+    }
+    all
+}
 /// The instruction writes rax (or a part of it), or may: a call, anything that is no plain instruction
 fn info_rax(i: &Instruction) -> bool {
     if !matches!(i.flow_control(), FlowControl::Next) { return true; }
@@ -2882,6 +2941,11 @@ impl Emit<'_> {
         }
         match m {
             M::Nop | M::Endbr64 | M::Pause => String::new(),
+            // (LIFTER_ZEXT: a 32-bit copy of a register whose upper half is known zero copies all of it, no mask: a
+            // switch on the copy stays a switch on the phi of the guest's values, which LLVM's DFA jump threading needs)
+            M::Mov if i.op_kind(0) == OpKind::Register && i.op_kind(1) == OpKind::Register && i.op0_register().size() == 4 && i.op_register(1).size() == 4
+                && i.op_register(1).full_register().is_gpr64() && ZEXT.get().and_then(|z| z.get(&i.ip())).is_some_and(|m| m >> gpr(i.op_register(1)) & 1 != 0) =>
+                format!("R[{}]=R[{}];", gpr(i.op0_register()), gpr(i.op_register(1))),
             M::Mov => wr(i, 0, &rd(i, 1)),
             M::Movzx => wr(i, 0, &rd(i, 1)),
             M::Movsx | M::Movsxd => wr(i, 0, &format!("(s{})(s{}){}", bits, opsize(i, 1) * 8, rd(i, 1))),
@@ -4489,6 +4553,7 @@ fn lift() {
     }
     // LIFTER_REGSETS=1: each function's registers read and written, itself and through what it calls (backend::REGSETS)
     if backend::regsets_on() && img.elf && !img.dos && !img.machine { let _ = backend::REGSETS.set(regsets(&funcs)); }
+    if std::env::var("LIFTER_ZEXT").is_ok_and(|v| v == "1") && img.elf && !img.dos && !img.machine && img.bits == 64 { let z = zext_regs(&funcs); if std::env::var_os("LIFTER_LIST_ZEXT").is_some() { let mut v: Vec<_> = z.iter().collect(); v.sort(); for (a, m) in v { eprintln!("zext 0x{a:x} {m:04x}"); } } let _ = ZEXT.set(z); }
     if std::env::var("LIFTER_LIVEOUT").is_ok_and(|v| v == "1") && img.elf && !img.dos && !img.machine && local_regs() != 0 { let _ = backend::LIVEOUT.set(liveout(&funcs, &img)); }
     if std::env::var_os("LIFTER_AGAIN_ALL").is_none() && !img.dos && !img.machine && again_span() != 0 { em.rare = Some(rare_funcs(&funcs, cut)); }
     let _ = em.img;
