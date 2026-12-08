@@ -75,7 +75,10 @@ export const App = Html.component({
             .children(
               h.a
                 .class("rounded-lg bg-white/8 px-4 py-2 font-semibold text-ink no-underline")
-                .attrs({ href: LauncherRoute.Library.href(), "aria-current": "page" })
+                .attrs({
+                  href: LauncherRoute.Library.href(),
+                  "aria-current": LauncherRoute.isAnyOf(["Library"])(route) ? "page" : undefined,
+                })
                 .children("Library"),
               h.a
                 .class("rounded-lg px-4 py-2 font-semibold text-ink-2 no-underline transition-colors hover:text-ink")
