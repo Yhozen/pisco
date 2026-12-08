@@ -418,6 +418,31 @@ fn noreturn_body(e: u64, b: &str) -> bool {
     let stmt = prev.rsplit(|ch| ch == ';' || ch == '{' || ch == '}').nth(1).unwrap_or("").trim();
     stmt.starts_with("goto L_") || stmt.starts_with("rt_trap(") || stmt.starts_with("rt_unimpl(")
 }
+/// LIFTER_RESUME_CLONE=1 on, =0 off; by default on with LIFTER_LOCAL_REGS, whose loops it makes fast (alone it changes
+/// little and makes Doom's wasm 40 % larger)
+fn resume_clone_on() -> bool {
+    std::env::var("LIFTER_RESUME_CLONE").map(|v| v != "0").unwrap_or_else(|_| local_regs() != 0)
+}
+/// A Linux app's function is entered at any of its return addresses when `c->resume` says so (a forked process, a
+/// longjmp). A return address inside a loop (a call in the loop) is then a second way into the loop: the loop is
+/// irreducible, so clang does none of its loop work on it and WebAssembly's lowering turns it into a dispatch on a
+/// label variable at each round (Doom's cmap_to_fb, CoreMark's core_bench_state). Such a function gets a copy,
+/// `r_<addr>`, with the resume switch; `f_<addr>` itself calls the copy when `c->resume` is set, and its own loops
+/// have one way in. The copy is the same C, so it does what the function would have done from that entry.
+fn resume_clone(e: u64, b: &str) -> Option<String> {
+    let sig = format!("void f_{e:x}(Cpu*__restrict c){{");
+    let at = b.find(&sig)?;
+    if b.matches("Cpu*__restrict c").count() != 1 || b.contains(PIECE) { return None; }
+    const R0: &str = "if(__builtin_expect(c->resume!=0,0)){u64 at=c->resume;c->resume=0;RESUME_FLAGS();switch(at){";
+    let r0 = b[at..].find(R0)? + at;
+    let r1 = b[r0..].find("}rt_unimpl(at);}")? + r0 + "}rt_unimpl(at);}".len();
+    if !b[r0..r1].contains("case 0x") { return None; }
+    let head_len = b[r1..].find('\n').map(|k| r1 + k + 1)?;
+    if !backend::has_loop(b, head_len) { return None; }
+    let clone = format!("{}static __attribute__((noinline,cold)) void r_{e:x}(Cpu*__restrict c){{{}", &b[..at], &b[at + sig.len()..]);
+    let fast = format!("{}if(__builtin_expect(c->resume!=0,0)){{r_{e:x}(c);return;}}{}", &b[..r0], &b[r1..]);
+    Some(format!("{clone}{fast}"))
+}
 fn tail_jump(t: u64, dos: bool) -> String {
     static MUSTTAIL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let save_flags = if dos { "c->eflags=eflags_get(c,&f);" } else { "" };
@@ -3781,6 +3806,14 @@ fn lift() {
         lifted.iter().filter(|(e, b)| noreturn_body(*e, b)).map(|(e, _)| *e).collect()
     } else { BTreeSet::new() };
     if !noret.is_empty() { eprintln!("{} functions never return (declared noreturn)", noret.len()); }
+    // a Linux app's function with a loop and resume points: its resume entries in a copy of its own (resume_clone)
+    if img.elf && !img.machine && !img.dos && user.is_none() && resume_clone_on() {
+        let mut n = 0;
+        for (e, b) in lifted.iter_mut() {
+            if let Some(t) = resume_clone(*e, b) { *b = t; n += 1; }
+        }
+        if n > 0 { eprintln!("{n} functions with a loop have their resume entries in a copy (r_<addr>)"); }
+    }
     let mut decls = String::new();
     if user.is_some() { decls.push_str("extern u64 pic_delta;\n"); }
     for e in &entries {
