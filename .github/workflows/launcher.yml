@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # PISCO Play, the launcher's app (launcher/shell/README.md), packaged: an AppImage for Linux x86-64 and an unsigned
-# .dmg for macOS arm64, each with a kit of pisco inside (pisco kit --launcher: the launcher's pages in it). By hand
+# .dmg for macOS arm64, each with a kit of pisco inside (pisco kit --launcher --store: the launcher's and the store's
+# pages in it). By hand
 # only, never on a push or a release: the two files are this run's artifacts, and nothing is published, signed or
 # notarised. No secret is used.
 name: launcher
@@ -20,6 +21,10 @@ jobs:
         run: corepack enable && cd cloud && pnpm install --frozen-lockfile && pnpm --filter @pisco-cloud/launcher build
       - uses: actions/upload-artifact@v4
         with: { name: launcher-ui, path: cloud/apps/launcher/dist, if-no-files-found: error }
+      - name: the store's pages (cloud/apps/store/dist), from the site's catalogue
+        run: cd cloud && pnpm --filter @pisco-cloud/store build
+      - uses: actions/upload-artifact@v4
+        with: { name: store-ui, path: cloud/apps/store/dist, if-no-files-found: error }
   binaries:
     strategy:
       matrix:
@@ -57,12 +62,14 @@ jobs:
         with: { path: bins, pattern: "bin-*" }
       - uses: actions/download-artifact@v4
         with: { name: launcher-ui, path: ui }
-      - name: a kit for each, with the launcher's pages, packed (a tar keeps the programs executable)
+      - uses: actions/download-artifact@v4
+        with: { name: store-ui, path: store-ui }
+      - name: a kit for each, with the launcher's and the store's pages, packed (a tar keeps the programs executable)
         run: |
           mkdir -p dist
           for n in linux macos; do
             chmod +x bins/bin-$n/pisco bins/bin-$n/lifter
-            target/release/pisco kit kits/$n --bin bins/bin-$n --launcher ui
+            target/release/pisco kit kits/$n --bin bins/bin-$n --launcher ui --store store-ui
             tar -czf dist/kit-$n.tar.gz -C kits/$n .
           done
           ls -l dist
