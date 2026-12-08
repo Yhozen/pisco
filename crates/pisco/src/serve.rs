@@ -630,7 +630,7 @@ impl Server {
         let parts: Vec<&str> = req.path.trim_start_matches('/').split('/').collect();
         let immutable = "public, max-age=31536000, immutable";
         match parts.as_slice() {
-            [""] => { let body = format!("PISCO {v} on this computer. The API: /v1/ (docs/spec/local.md); an app: /play/{v}/?app=<name>\n"); respond(w, 200, &[("Content-Type", "text/plain; charset=utf-8".into())], body.as_bytes())?; }
+            [""] => { let body = format!("PISCO {v} on this computer. The API: /v1/ (docs/spec/local.md); an app: /play/{v}/?app=<name>; the launcher: /launcher/\n"); respond(w, 200, &[("Content-Type", "text/plain; charset=utf-8".into())], body.as_bytes())?; }
             ["play", pv, rest @ ..] if *pv == v => {
                 if rest.is_empty() || rest == [""] || rest == ["index.html"] {
                     match crate::web::page_index(&self.root, v) { Ok(b) => self.document(req, w, "index.html", b)?, Err(e) => error(w, 500, &e)? }
@@ -640,6 +640,15 @@ impl Server {
                     let f = self.root.join("web").join(rest.join("/"));
                     match std::fs::read(&f) { Ok(b) if f.is_file() => self.document(req, w, rest.last().unwrap(), b)?, _ => error(w, 404, "not found")? }
                 }
+            }
+            // the launcher (launcher/README.md): its built pages, of this origin so that it reaches the API and the
+            // player as a page of PISCO's own; an address below it with no file is its page (it reads the address)
+            ["launcher", rest @ ..] => {
+                let Some(dir) = crate::kit::launcher(&self.root) else { error(w, 404, "the launcher is not here: in a checkout, pnpm --filter @pisco-cloud/launcher build in cloud/; a kit carries it when made with --launcher")?; return Ok(true) };
+                if rest.iter().any(|p| *p == "." || *p == ".." || p.contains('\\')) { error(w, 404, "not found")?; return Ok(true); }
+                let f = dir.join(rest.join("/"));
+                let (f, name) = if f.is_file() { (f, rest.last().copied().unwrap_or("index.html")) } else { (dir.join("index.html"), "index.html") };
+                match std::fs::read(&f) { Ok(b) => self.document(req, w, name, b)?, Err(_) => error(w, 404, "not found")? }
             }
             ["play", pv, ..] => error(w, 404, &format!("this is pisco {v}: its page is /play/{v}/, and it runs the images of that version only (not {pv})"))?,
             ["images", app, iv, rest @ ..] => {
