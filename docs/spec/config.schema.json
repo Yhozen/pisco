@@ -16,9 +16,9 @@
         "revision": { "type": ["integer", "null"], "minimum": 1 }
       }
     },
-    "platform": { "enum": ["windows-x86", "windows-x64", "xbox-series", "linux-x64", "microvm-x64", "ps5", "dos", "atari-2600", "atari-800xl", "react-native"] },
+    "platform": { "enum": ["windows-x86", "windows-x64", "xbox-series", "linux-x64", "linux-a64", "linux-rv64", "microvm-x64", "ps5", "dos", "atari-2600", "atari-800xl", "react-native"] },
     "base": { "type": "string", "pattern": "^base/[a-z0-9-]+:[0-9]+$" },
-    "architecture": { "enum": ["386", "amd64", "6502", "wasm"] },
+    "architecture": { "enum": ["386", "amd64", "arm64", "riscv64", "6502", "wasm"] },
     "os": { "enum": ["windows", "linux", "microvm", "ps5", "dos", "atari2600", "atari800xl", "react-native"] },
     "abi": { "const": "pisco.host/0" },
     "run": {

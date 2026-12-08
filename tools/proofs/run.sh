@@ -73,7 +73,7 @@ a64() {
   if why=$("$H/a64/check.sh" can); then "$H/a64/check.sh" test "$o" || return 1
   else
     rm -f "$o/emu"; echo "a64: $why: a64spec.h is not checked against Unicorn, and no counterexample is run in it"
-    command -v llvm-mc > /dev/null && [ -x "$R/target/release/lifter" ] || { echo "skip  a64: it needs llvm-mc and the built lifter"; return 0; }
+    command -v llvm-mc > /dev/null && command -v llvm-objcopy > /dev/null && [ -x "$R/target/release/lifter" ] || { echo "skip  a64: it needs llvm-mc, llvm-objcopy and the built lifter"; return 0; }
     "$H/a64/check.sh" lift "$o" || return 1
   fi
   python3 "$H/a64/prove.py" "$o" "$cbmc" "${PROOFS_JOBS:-3}" "${PROOFS_HARD:-120}"

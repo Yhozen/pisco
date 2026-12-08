@@ -77,11 +77,13 @@ CF="$CF -mllvm -memdep-block-scan-limit=2000 -mllvm -memdep-block-number-limit=5
 # its memory starts at 0 (the interrupt table), so an access there is not undefined
 [ "$OS" = dos ] && CF="$CF -DGUEST_DOS=1 -fno-delete-null-pointer-checks"
 # a riscv64 program (the lifter's RV64 front end, rt/linux-rv64): its memory is one array of RV_MEM_MB (default 128)
-# MiB in the module's data, which the initial memory has to hold
+# MiB in the module's data, which the initial memory has to hold, with the stack, the runtime's data and a copy of the
+# ELF's loadable bytes (at most the file's size)
 INITIAL_MEMORY=67108864
-if [ "$OS" = linuxrv64 ]; then RV_MEM_MB=${RV_MEM_MB:-128}; CF="$CF -DRV_MEM_MB=$RV_MEM_MB -fno-slp-vectorize"; INITIAL_MEMORY=$(( (RV_MEM_MB + 24) << 20 )); fi
+ELF_MB=$(( ($(wc -c < "$exe") + 1048575) >> 20 ))
+if [ "$OS" = linuxrv64 ]; then RV_MEM_MB=${RV_MEM_MB:-128}; CF="$CF -DRV_MEM_MB=$RV_MEM_MB -fno-slp-vectorize"; INITIAL_MEMORY=$(( (RV_MEM_MB + ELF_MB + 24) << 20 )); fi
 # an aarch64 program (the lifter's AArch64 front end, rt/linux-a64): the same, A_MEM_MB (default 128) MiB
-if [ "$OS" = linuxa64 ]; then A_MEM_MB=${A_MEM_MB:-128}; CF="$CF -DA_MEM_MB=$A_MEM_MB -fno-slp-vectorize"; INITIAL_MEMORY=$(( (A_MEM_MB + 24) << 20 )); fi
+if [ "$OS" = linuxa64 ]; then A_MEM_MB=${A_MEM_MB:-128}; CF="$CF -DA_MEM_MB=$A_MEM_MB -fno-slp-vectorize"; INITIAL_MEMORY=$(( (A_MEM_MB + ELF_MB + 24) << 20 )); fi
 # The memory layout. By default the runtime's stack, data and heap come first and the images sit above them
 # (the lifter moves them there). An image that has to load low (a 32-bit app's exe at 0x400000, often with no
 # relocations) gets a gap instead: the runtime's stack below it, the runtime's data and heap above it.

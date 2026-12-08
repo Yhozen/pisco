@@ -31,6 +31,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup target add ${{ matrix.target }}
+      # (the lifter's AArch64 front end compiles Capstone's C (capstone-sys): on Linux with musl's gcc, for the musl target)
+      - if: matrix.os == 'linux'
+        run: sudo apt-get install -y musl-tools && echo "CC_$(echo ${{ matrix.target }} | tr - _)=musl-gcc" >> "$GITHUB_ENV"
       - run: cargo build --release --locked --target ${{ matrix.target }} -p pisco -p pisco-lifter
       - run: target/${{ matrix.target }}/release/pisco --version
       - uses: actions/upload-artifact@v4
