@@ -248,7 +248,7 @@ for op, bits in (('ucomiss', 32), ('comiss', 32), ('ucomisd', 64), ('comisd', 64
 def lanes(out_bits, n_out, expr, zero_hi=False, fp=None):
     """DEST (XMM1) lanes 0..n_out-1 of out_bits := expr (C, of k), all computed before any is written; zero_hi: the
     rest of the low 128 bits := 0"""
-    s = f'{{uint64_t t[4];for(int k=0;k<{n_out};k++)t[k]={expr};'
+    s = f'{{uint64_t t[16];for(int k=0;k<{n_out};k++)t[k]={expr};'
     if zero_hi:
         s += f'memset(s->x[1]+{n_out * out_bits // 8},0,{16 - n_out * out_bits // 8});'
     s += f'for(int k=0;k<{n_out};k++)x_lane_set(s,1,{out_bits},k,t[k]);'
@@ -298,6 +298,79 @@ for names, modes in (
         f = by_name[name]
         for m in modes:
             sse(f[0] + 'mx', f'{name}_{m}', f[2], f[3], mxcsr=MX[m])
+
+# integers: each instruction's Operation lane by lane (x86sse.h: XA is XMM1, XB XMM2, lane k of n bits)
+W8 = {8: 'b', 16: 'w', 32: 'd', 64: 'q'}
+
+
+def ilanes(group, name, text, n, expr, count=None):
+    """XMM1 := its 128 / n lanes of n bits, each expr (of k)"""
+    sse(group, name, text, lanes(n, count or 128 // n, expr))
+
+
+for n in (8, 16, 32, 64):
+    ilanes('sseint', f'padd{W8[n]}', f'padd{W8[n]} xmm1, xmm2', n, f'XA({n},k)+XB({n},k)')
+    ilanes('sseint', f'psub{W8[n]}', f'psub{W8[n]} xmm1, xmm2', n, f'XA({n},k)-XB({n},k)')
+for n in (8, 16):
+    w = W8[n]
+    ilanes('sseint', f'padds{w}', f'padds{w} xmm1, xmm2', n, f'x_sat_s(x_sx(XA({n},k),{n})+x_sx(XB({n},k),{n}),{n})')
+    ilanes('sseint', f'psubs{w}', f'psubs{w} xmm1, xmm2', n, f'x_sat_s(x_sx(XA({n},k),{n})-x_sx(XB({n},k),{n}),{n})')
+    ilanes('sseint', f'paddus{w}', f'paddus{w} xmm1, xmm2', n, f'x_sat_u((int64_t)XA({n},k)+(int64_t)XB({n},k),{n})')
+    ilanes('sseint', f'psubus{w}', f'psubus{w} xmm1, xmm2', n, f'x_sat_u((int64_t)XA({n},k)-(int64_t)XB({n},k),{n})')
+    ilanes('sseint', f'pavg{w}', f'pavg{w} xmm1, xmm2', n, f'(XA({n},k)+XB({n},k)+1)>>1')
+    ilanes('sseint', f'pcmpeq{w}', f'pcmpeq{w} xmm1, xmm2', n, f'XA({n},k)==XB({n},k)?x_mask({n}):0')
+    ilanes('sseint', f'pcmpgt{w}', f'pcmpgt{w} xmm1, xmm2', n, f'x_sx(XA({n},k),{n})>x_sx(XB({n},k),{n})?x_mask({n}):0')
+ilanes('sseint', 'pcmpeqd', 'pcmpeqd xmm1, xmm2', 32, 'XA(32,k)==XB(32,k)?x_mask(32):0')
+ilanes('sseint', 'pcmpgtd', 'pcmpgtd xmm1, xmm2', 32, 'x_sx(XA(32,k),32)>x_sx(XB(32,k),32)?x_mask(32):0')
+ilanes('sseint', 'pcmpeqd_same', 'pcmpeqd xmm1, xmm1', 32, 'x_mask(32)')
+ilanes('sseint', 'pmullw', 'pmullw xmm1, xmm2', 16, 'XA(16,k)*XB(16,k)')
+ilanes('sseint', 'pmulhw', 'pmulhw xmm1, xmm2', 16, '(uint64_t)(x_sx(XA(16,k),16)*x_sx(XB(16,k),16))>>16')
+ilanes('sseint', 'pmulhuw', 'pmulhuw xmm1, xmm2', 16, '(XA(16,k)*XB(16,k))>>16')
+ilanes('sseint', 'pmuludq', 'pmuludq xmm1, xmm2', 64, 'XA(32,2*k)*XB(32,2*k)')
+ilanes('sseint', 'pmaddwd', 'pmaddwd xmm1, xmm2', 32, '(uint64_t)(x_sx(XA(16,2*k),16)*x_sx(XB(16,2*k),16)+x_sx(XA(16,2*k+1),16)*x_sx(XB(16,2*k+1),16))')
+ilanes('sseint', 'psadbw', 'psadbw xmm1, xmm2', 64, 'x_sad(s,k)')
+ilanes('sseint', 'pminub', 'pminub xmm1, xmm2', 8, 'XA(8,k)<XB(8,k)?XA(8,k):XB(8,k)')
+ilanes('sseint', 'pmaxub', 'pmaxub xmm1, xmm2', 8, 'XA(8,k)>XB(8,k)?XA(8,k):XB(8,k)')
+ilanes('sseint', 'pminsw', 'pminsw xmm1, xmm2', 16, 'x_sx(XA(16,k),16)<x_sx(XB(16,k),16)?XA(16,k):XB(16,k)')
+ilanes('sseint', 'pmaxsw', 'pmaxsw xmm1, xmm2', 16, 'x_sx(XA(16,k),16)>x_sx(XB(16,k),16)?XA(16,k):XB(16,k)')
+# shifts: by an immediate (counts at and past the lane's width among them) and by XMM2's low quadword
+for n in (16, 32, 64):
+    w = W8[n]
+    for c in (0, 1, n // 2 - 1, n - 1, n, 200):
+        ilanes('sseshift', f'psll{w}_{c}', f'psll{w} xmm1, {c}', n, f'{c}>{n - 1}?0:XA({n},k)<<{c}')
+        ilanes('sseshift', f'psrl{w}_{c}', f'psrl{w} xmm1, {c}', n, f'{c}>{n - 1}?0:XA({n},k)>>{c}')
+        if n < 64:
+            ilanes('sseshift', f'psra{w}_{c}', f'psra{w} xmm1, {c}', n, f'(uint64_t)(x_sx(XA({n},k),{n})>>({c}>{n - 1}?{n - 1}:{c}))')
+    ilanes('sseshift', f'psll{w}_x', f'psll{w} xmm1, xmm2', n, f'XB(64,0)>{n - 1}?0:XA({n},k)<<XB(64,0)')
+    ilanes('sseshift', f'psrl{w}_x', f'psrl{w} xmm1, xmm2', n, f'XB(64,0)>{n - 1}?0:XA({n},k)>>XB(64,0)')
+    if n < 64:
+        ilanes('sseshift', f'psra{w}_x', f'psra{w} xmm1, xmm2', n, f'(uint64_t)(x_sx(XA({n},k),{n})>>(XB(64,0)>{n - 1}?{n - 1}:XB(64,0)))')
+for c in (0, 1, 7, 15, 16, 200):
+    ilanes('sseshift', f'pslldq_{c}', f'pslldq xmm1, {c}', 8, f'k>={min(c, 16)}?XA(8,k-{min(c, 16)}):0')
+    ilanes('sseshift', f'psrldq_{c}', f'psrldq xmm1, {c}', 8, f'k+{min(c, 16)}<16?XA(8,k+{min(c, 16)}):0')
+# packs, unpacks, shuffles
+ilanes('sseshuf', 'packsswb', 'packsswb xmm1, xmm2', 8, 'x_sat_s(x_sx(k<8?XA(16,k):XB(16,k-8),16),8)')
+ilanes('sseshuf', 'packssdw', 'packssdw xmm1, xmm2', 16, 'x_sat_s(x_sx(k<4?XA(32,k):XB(32,k-4),32),16)')
+ilanes('sseshuf', 'packuswb', 'packuswb xmm1, xmm2', 8, 'x_sat_u(x_sx(k<8?XA(16,k):XB(16,k-8),16),8)')
+for n in (8, 16, 32, 64):
+    w = {8: 'bw', 16: 'wd', 32: 'dq', 64: 'qdq'}[n]
+    half = 64 // n
+    ilanes('sseshuf', f'punpckl{w}', f'punpckl{w} xmm1, xmm2', n, f'k%2?XB({n},k/2):XA({n},k/2)')
+    ilanes('sseshuf', f'punpckh{w}', f'punpckh{w} xmm1, xmm2', n, f'k%2?XB({n},{half}+k/2):XA({n},{half}+k/2)')
+for op, n, hi in (('unpcklps', 32, 0), ('unpckhps', 32, 2), ('unpcklpd', 64, 0), ('unpckhpd', 64, 1)):
+    ilanes('sseshuf', op, f'{op} xmm1, xmm2', n, f'k%2?XB({n},{hi}+k/2):XA({n},{hi}+k/2)')
+for imm in (0x1b, 0x00, 0xe4, 0x4e, 0xb1):
+    ilanes('sseshuf', f'pshufd_{imm:x}', f'pshufd xmm1, xmm2, {imm}', 32, f'XB(32,({imm}>>(2*k))&3)')
+    ilanes('sseshuf', f'pshuflw_{imm:x}', f'pshuflw xmm1, xmm2, {imm}', 16, f'k<4?XB(16,({imm}>>(2*k))&3):XB(16,k)')
+    ilanes('sseshuf', f'pshufhw_{imm:x}', f'pshufhw xmm1, xmm2, {imm}', 16, f'k<4?XB(16,k):XB(16,4+(({imm}>>(2*(k-4)))&3))')
+    ilanes('sseshuf', f'shufps_{imm:x}', f'shufps xmm1, xmm2, {imm}', 32, f'k<2?XA(32,({imm}>>(2*k))&3):XB(32,({imm}>>(2*k))&3)')
+for imm in range(4):
+    ilanes('sseshuf', f'shufpd_{imm}', f'shufpd xmm1, xmm2, {imm}', 64, f'k?XB(64,({imm}>>1)&1):XA(64,{imm}&1)')
+for op, n in (('pmovmskb', 8), ('movmskps', 32), ('movmskpd', 64)):
+    sse('sseshuf', op, f'{op} ebx, xmm2', put('rbx', 32, f'x_movmsk(s,2,{n})'))
+for imm in (0, 3, 7, 13):
+    sse('sseshuf', f'pextrw_{imm}', f'pextrw ebx, xmm2, {imm}', put('rbx', 32, f'XB(16,{imm & 7})'))
+    sse('sseshuf', f'pinsrw_{imm}', f'pinsrw xmm1, ebx, {imm}', f'x_lane_set(s,1,16,{imm & 7},{g("rbx", 16)});')
 
 GROUPS = []
 for f in FORMS:

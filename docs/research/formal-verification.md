@@ -663,8 +663,11 @@ Measured 2026-12-08 (Intel Xeon @ 2.90 GHz):
 | comparisons: `cmpps` ... `cmpsd` with the 8 predicates, `ucomiss`, `comiss`, `ucomisd`, `comisd` | 36 | nothing |
 | conversions: `cvtsi2ss` ... `cvttsd2si` at 32 and 64 bits, `cvtss2sd`, `cvtsd2ss`, `cvtps2pd`, `cvtpd2ps`, `cvtdq2ps`, `cvtdq2pd`, `cvt(t)ps2dq`, `cvt(t)pd2dq`; `rcpps`, `rcpss`, `rsqrtps`, `rsqrtss`; `roundps` ... `roundsd` with imm 0-4 and 9 | 50 | 2: RC ignored (fixed); RCP at the edges (listed) |
 | the same with MXCSR rounding down, up or toward zero, or FTZ, or DAZ | 60 | 3: RC, FTZ, DAZ in arithmetic (listed) |
+| integer arithmetic: `padd`, `psub` (wrapping, signed and unsigned saturation), `pavg`, `pcmpeq`, `pcmpgt`, `pmullw`, `pmulhw`, `pmulhuw`, `pmuludq`, `pmaddwd`, `psadbw`, `pminub`, `pmaxub`, `pminsw`, `pmaxsw` | 35 | nothing |
+| shifts: `psll`, `psrl`, `psra` of words, dwords, quadwords by 0, 1, half, width - 1, width and 200, and by XMM2; `pslldq`, `psrldq` by 0 to 200 | 68 | nothing |
+| packs, unpacks, shuffles: `packsswb`, `packssdw`, `packuswb`, `punpckl`/`h` at four widths, `unpcklps` ... `unpckhpd`, `pshufd`, `pshuflw`, `pshufhw`, `shufps`, `shufpd` with several immediates, `pmovmskb`, `movmskps`, `movmskpd`, `pextrw`, `pinsrw` | 50 | nothing |
 
-The specification agrees with the CPU in all 206 forms, the approximations within the manual's bound (and RCP's
+The specification agrees with the CPU in all 359 forms, the approximations within the manual's bound (and RCP's
 flush where the manual says it is sure). The lifted C agrees with the CPU but for these, the same as wasm and built
 for this machine:
 
@@ -695,6 +698,9 @@ for this machine:
 
 A fault planted in `cvt_f2i32` (2^31 taken as in range) fails 21 conversion forms as wasm and none built for this
 machine, where the C conversion of 2^31 happens to give the CPU's indefinite: the run as wasm is the one that counts.
+The SSE2 integer forms agree everywhere, as wasm and (for the 128 whose helpers are no wasm SIMD) built for this
+machine. Faults planted in `psrad` (a count past 31 taken as 30) and in `packuswb` (signed saturation) fail
+`psrad` by 32, by 200 and by XMM2, and `packuswb`.
 
 ## What is trusted, and what is not covered
 

@@ -18,9 +18,9 @@
 #            multiply-adds and register copies: each line must be what the same source prints built for this
 #            machine (fixtures/loops/expected.txt), the lifted C must hold a loop that keeps its flags, and the
 #            lifter must say a loop with a call inside counts its rounds
-#   insn     tools/proofs/x86/native.sh: 1,712 instruction forms (tools/proofs/x86/gen.py: 1,506 integer ones, 206
+#   insn     tools/proofs/x86/native.sh: 1,865 instruction forms (tools/proofs/x86/gen.py: 1,506 integer ones, 359
 #            SSE and SSE2 ones: moves, bitwise, float arithmetic, compares, conversions, also under other MXCSR
-#            modes) assembled, lifted, and run on this machine's CPU from 2,000 states each
+#            modes, integer arithmetic, shifts, packs and shuffles) assembled, lifted, and run on this machine's CPU from 2,000 states each
 #            (registers, YMM0-15, MXCSR), against the lifted C with the real rt/cpu.h and against x86spec.h and
 #            x86sse.h, written from Intel's manual: both must leave what the CPU leaves (bits the manual leaves
 #            undefined and MXCSR's exception flags aside) and stop where it faults. Then, when wasi-sdk and node are
