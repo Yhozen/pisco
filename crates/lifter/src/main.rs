@@ -1984,6 +1984,66 @@ fn is32(i: &Instruction) -> bool {
 
 /// LIFTER_IC=1: a Linux app's indirect calls and jumps through their own cache of the last target (rt/cpu.h IC_CALL)
 fn ic_on() -> bool { std::env::var("LIFTER_IC").map(|v| v == "1").unwrap_or(false) }
+/// LIFTER_REGSETS: for each function, the general registers it may read (`.0`) and write (`.1`) as bit masks (bit n:
+/// R[n]), its own instructions' and those of the functions it calls or jumps to, to a fixed point. Flow-insensitive:
+/// a register read anywhere counts, also one only pushed to be popped back, and a write of 8 or 16 bits reads the
+/// rest. Anything else that may read or write c->r (an indirect call or jump that is no jump table of the function, a
+/// call or jump to no function, a system call, an interrupt, a stop) counts as all sixteen. RSP is always in both.
+fn regsets(funcs: &BTreeMap<u64, Func>) -> std::collections::HashMap<u64, (u16, u16)> {
+    const ALL: u16 = 0xFFFF;
+    const SP: u16 = 1 << 4;
+    let mut info = InstructionInfoFactory::new();
+    let mut own: BTreeMap<u64, (u16, u16, Vec<u64>)> = BTreeMap::new();
+    for (&a, f) in funcs {
+        let (mut rd, mut wr, mut edges) = (SP, SP, Vec::new());
+        let out = |t: u64, rd: &mut u16, wr: &mut u16, edges: &mut Vec<u64>| {
+            if funcs.contains_key(&t) { edges.push(t); } else { *rd = ALL; *wr = ALL; }
+        };
+        for i in f.insns.values() {
+            match i.flow_control() {
+                FlowControl::IndirectCall | FlowControl::Interrupt | FlowControl::Exception => { rd = ALL; wr = ALL; }
+                FlowControl::IndirectBranch if !f.tables.contains_key(&i.ip()) => { rd = ALL; wr = ALL; }
+                FlowControl::Call => { if is_near(i) { out(i.near_branch_target(), &mut rd, &mut wr, &mut edges); } else { rd = ALL; wr = ALL; } }
+                FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch if is_near(i) && !f.insns.contains_key(&i.near_branch_target()) => out(i.near_branch_target(), &mut rd, &mut wr, &mut edges),
+                _ => {}
+            }
+            if matches!(i.mnemonic(), Mnemonic::Syscall | Mnemonic::Sysenter | Mnemonic::Int | Mnemonic::Int1 | Mnemonic::Int3 | Mnemonic::Into | Mnemonic::Ud2 | Mnemonic::Hlt) { rd = ALL; wr = ALL; }
+            // what runs on past the instruction: into another function (emitted as a call of it) or out of the code
+            if !matches!(i.flow_control(), FlowControl::UnconditionalBranch | FlowControl::Return | FlowControl::IndirectBranch | FlowControl::Exception | FlowControl::Interrupt) && !f.insns.contains_key(&i.next_ip()) {
+                out(i.next_ip(), &mut rd, &mut wr, &mut edges);
+            }
+            for u in info.info(i).used_registers() {
+                let r = u.register();
+                if !r.full_register().is_gpr64() { continue; }
+                let bit = 1u16 << r.full_register().number();
+                let (reads, writes) = match u.access() {
+                    OpAccess::Read | OpAccess::CondRead => (true, false),
+                    OpAccess::Write | OpAccess::CondWrite => (r.size() < 4 || u.access() == OpAccess::CondWrite, true),
+                    OpAccess::ReadWrite | OpAccess::ReadCondWrite => (true, true),
+                    _ => (true, true),
+                };
+                if reads { rd |= bit; }
+                if writes { wr |= bit; }
+            }
+        }
+        if !f.alts.is_empty() { rd = ALL; wr = ALL; }
+        own.insert(a, (rd, wr, edges));
+    }
+    let mut sets: std::collections::HashMap<u64, (u16, u16)> = own.iter().map(|(&a, o)| (a, (o.0, o.1))).collect();
+    loop {
+        let mut changed = false;
+        for (&a, (_, _, edges)) in &own {
+            let (mut rd, mut wr) = sets[&a];
+            for t in edges { let (r2, w2) = sets[t]; rd |= r2; wr |= w2; }
+            if (rd, wr) != sets[&a] { sets.insert(a, (rd, wr)); changed = true; }
+        }
+        if !changed { break; }
+    }
+    if std::env::var_os("LIFTER_LIST_REGSETS").is_some() {
+        for (a, (r, w)) in &sets { eprintln!("regsets 0x{a:x} read {r:04x} write {w:04x}"); }
+    }
+    sets
+}
 fn gpr(r: Register) -> usize {
     r.full_register().number()
 }
@@ -3148,7 +3208,7 @@ impl Emit<'_> {
         let again_ok = again.is_empty() || std::env::var("LIFTER_LOCAL_REGS_AGAIN").map(|v| v != "0").unwrap_or(true);
         if local_regs() != 0 && again_ok && self.img.elf && f.pads.is_empty() && f.alts.is_empty() && !self.img.dos && !self.img.machine && s[..head_len].contains("PROF_FN(")
             && (local_regs() == 2 || match lr_call_bytes() { Some(per) => has_sparse_loop(&s, head_len, per), None => has_loop(&s, head_len) }) {
-            let mut t = local_regs_fn(&s, head_len);
+            let mut t = local_regs_fn(&s, head_len, entry);
             if !again.is_empty() { t = format!("#undef AGAIN_SYNC\n#define AGAIN_SYNC() __builtin_memcpy(c->r,rl,sizeof rl)\n{t}"); }
             t.push_str("}\n#undef R\n#define R (c->r)\n");
             if !again.is_empty() { t.push_str("#undef AGAIN_SYNC\n#define AGAIN_SYNC() ((void)0)\n"); }
@@ -3989,6 +4049,8 @@ fn lift() {
         for &a in funcs.keys() { recurses(a, &funcs, &mut m, &mut BTreeSet::new()); }
         let _ = backend::FN_RECURSES.set(m.into_iter().filter(|x| x.1).map(|x| x.0).collect());
     }
+    // LIFTER_REGSETS=1: each function's registers read and written, itself and through what it calls (backend::REGSETS)
+    if backend::regsets_on() && img.elf && !img.dos && !img.machine { let _ = backend::REGSETS.set(regsets(&funcs)); }
     if std::env::var_os("LIFTER_AGAIN_ALL").is_none() && !img.dos && !img.machine && again_span() != 0 { em.rare = Some(rare_funcs(&funcs, cut)); }
     let _ = em.img;
     let parts: usize = args.iter().position(|a| a == "--split").map(|i| args[i + 1].parse().expect("--split N")).unwrap_or(1).max(1);

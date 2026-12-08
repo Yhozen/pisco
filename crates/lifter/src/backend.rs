@@ -93,25 +93,36 @@ pub(crate) fn has_sparse_loop(s: &str, head_len: usize, per: usize) -> bool {
 /// before each statement that passes `c` to a call (a lifted function, the runtime, a helper of rt/cpu.h) and read
 /// back after it; c->r written before each return. Statements are the emitted ones: they end at `;` and start after
 /// `;`, `{`, `}` or a line's start.
-pub(crate) fn local_regs_fn(s: &str, head_len: usize) -> String {
+pub(crate) fn local_regs_fn(s: &str, head_len: usize, entry: u64) -> String {
     const OUT: &str = "__builtin_memcpy(c->r,rl,sizeof rl);";
     const IN: &str = "__builtin_memcpy(rl,c->r,sizeof rl);";
+    // LIFTER_REGSETS: a direct call of a lifted function writes only the registers it may read and reads back only
+    // those it may write; a return writes only those this function may write (the others are as they were in c->r)
+    let sets = REGSETS.get();
+    let copy = |m: u16, out: bool| -> String {
+        if m == 0xFFFF { return (if out { OUT } else { IN }).to_string(); }
+        (0..16).filter(|n| m >> n & 1 != 0).map(|n| if out { format!("c->r[{n}]=rl[{n}];") } else { format!("rl[{n}]=c->r[{n}];") }).collect()
+    };
+    let ret_out = sets.and_then(|m| m.get(&entry)).map_or(OUT.to_string(), |&(_, w)| copy(w, true));
     let b = s.as_bytes();
     let ident = |ch: u8| ch.is_ascii_alphanumeric() || ch == b'_';
-    let mut ins: Vec<(usize, &str)> = Vec::new();
+    let mut ins: Vec<(usize, String)> = Vec::new();
     let mut i = head_len;
     while i + 3 < b.len() {
         // `name(c,` `name(c)` `name(&c`
         if b[i] == b'(' && i > head_len && ident(b[i - 1]) && (b[i + 1..].starts_with(b"c,") || b[i + 1..].starts_with(b"c)") || (b[i + 1..].starts_with(b"&c") && !ident(b[i + 3]))) {
             let mut n0 = i; while n0 > 0 && ident(b[n0 - 1]) { n0 -= 1; }
-            if &s[n0..i] != "__builtin_expect" {
+            let name = &s[n0..i];
+            if name != "__builtin_expect" {
                 let mut j = n0; while j > head_len && !matches!(b[j - 1], b';' | b'{' | b'}' | b'\n') { j -= 1; }
                 let (mut k, mut depth) = (i, 0i32);
                 while k < b.len() { if b[k] == b'(' { depth += 1; } else if b[k] == b')' { depth -= 1; if depth == 0 { break; } } k += 1; }
-                if let Some(e) = s[k..].find(';') { ins.push((j, OUT)); ins.push((k + e + 1, IN)); }
+                let callee = if b[i + 1..].starts_with(b"c)") { name.strip_prefix("f_").and_then(|h| u64::from_str_radix(h, 16).ok()).and_then(|a| sets.and_then(|m| m.get(&a))) } else { None };
+                let (o, n) = match callee { Some(&(r, w)) => (copy(r, true), copy(w, false)), None => (OUT.to_string(), IN.to_string()) };
+                if let Some(e) = s[k..].find(';') { ins.push((j, o)); ins.push((k + e + 1, n)); }
             }
         }
-        if b[i..].starts_with(b"return") && !ident(b[i - 1]) && !ident(b[i + 6]) { ins.push((i, OUT)); }
+        if b[i..].starts_with(b"return") && !ident(b[i - 1]) && !ident(b[i + 6]) { ins.push((i, ret_out.clone())); }
         i += 1;
     }
     ins.sort_by_key(|x| x.0);
@@ -120,10 +131,14 @@ pub(crate) fn local_regs_fn(s: &str, head_len: usize) -> String {
     out.push_str("#undef R\n#define R rl\n");
     out.push_str(&s[..p]); out.push_str("u64 rl[16];"); out.push_str(IN); out.push_str(&s[p..head_len]);
     let mut last = head_len;
-    for (at, t) in ins { out.push_str(&s[last..at]); out.push_str(t); last = at; }
+    for (at, t) in ins { out.push_str(&s[last..at]); out.push_str(&t); last = at; }
     out.push_str(&s[last..]);
     out
 }
+
+/// LIFTER_REGSETS=1: each lifted function's registers read and written (main.rs regsets)
+pub(crate) static REGSETS: std::sync::OnceLock<std::collections::HashMap<u64, (u16, u16)>> = std::sync::OnceLock::new();
+pub(crate) fn regsets_on() -> bool { std::env::var("LIFTER_REGSETS").map(|v| v == "1").unwrap_or(false) }
 
 /// The most bytes of C one lifted body is written as (LIFTER_PART_BYTES; 0: no limit). clang's time on one function
 /// grows faster than its size (CodeGenPrepare, WebAssembly's register stackify and coloring): Narbacular Drop's
