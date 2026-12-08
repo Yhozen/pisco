@@ -16,6 +16,17 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>SSE floating point checked on the CPU, and conversions that follow MXCSR <span class="d">2026-12-08</span><span class="tag">PR #241</span></h3>
+<p>176 SSE and SSE2 floating-point forms join the single-instruction test (<code>tests/run.sh insn</code>): arithmetic, <code>min</code> and
+<code>max</code>, square roots, every compare predicate, <code>ucomiss</code> and <code>comiss</code>, the conversions, <code>rcpps</code> and <code>rsqrtps</code>,
+<code>roundps</code>, each also under MXCSR's other rounding modes, FTZ and DAZ
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/formal-verification.md#sse-and-avx-forms">docs/research/formal-verification.md</a>).</p>
+<ul>
+<li><b>Fixed</b>: <code>cvtss2si</code>, <code>cvtsd2si</code>, <code>cvtps2dq</code>, <code>cvtpd2dq</code> and <code>roundps</code> with imm bit 2 rounded to nearest whatever MXCSR said. They read its rounding mode now; the common case costs a test (0.67 to 0.89 ns a conversion as wasm).</li>
+<li><b>Listed, not fixed</b>: with two NaN sources <code>addps</code> and <code>mulps</code> return the second's NaN (clang swaps their operands); <code>rcpps</code> and <code>rsqrtps</code> treat a denormal as a number; arithmetic ignores RC, FTZ and DAZ. Each fix would cost every operation.</li>
+<li><b>Agrees</b>: <code>minps</code>, <code>maxps</code>, the compares, the conversions' integer indefinite and every NaN the scalar forms return.</li>
+</ul>
+
 <h3>SSE forms checked on the CPU, with the vector registers in the state <span class="d">2026-12-08</span><span class="tag">PR #239</span></h3>
 <p>The single-instruction test of the x86 lifter (<code>tests/run.sh insn</code>) now carries the vector unit: each run starts
 from random YMM0-15 and an MXCSR, runs on the CPU, through Intel's manual written as C (<code>tools/proofs/x86/x86sse.h</code>)
