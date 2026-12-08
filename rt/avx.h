@@ -117,6 +117,7 @@ static inline V v_cvtps2dq(V a, u32 mxcsr) { V r; for (int i = 0; i < 4; i++) r.
 static inline V v_blendvpd(V a, V b, V m) { V r; for (int i = 0; i < 2; i++) r.q[i] = (s64)m.q[i] < 0 ? b.q[i] : a.q[i]; return r; }
 // vpermilps with a variable control: each element picks one of its own half's four
 static inline V v_permilps(V a, V c) { V r; for (int i = 0; i < 4; i++) r.d[i] = a.d[c.d[i] & 3]; return r; }
+static inline V v_permilpd(V a, V c) { V r; for (int i = 0; i < 2; i++) r.q[i] = a.q[(c.q[i] >> 1) & 1]; return r; }
 // vpermd / vpermps: eight dwords of the table (t0, t1) the indices (i0, i1) pick
 static inline void v_permd(V i0, V i1, V t0, V t1, V *r0, V *r1) {
   u32 t[8], ix[8]; __builtin_memcpy(t, &t0, 16); __builtin_memcpy(t + 4, &t1, 16); __builtin_memcpy(ix, &i0, 16); __builtin_memcpy(ix + 4, &i1, 16);

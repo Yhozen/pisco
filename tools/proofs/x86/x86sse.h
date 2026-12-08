@@ -203,9 +203,10 @@ static uint64_t x_round(const X86 *s, unsigned bits, uint64_t v, unsigned imm) {
 // table: Intel's and AMD's differ). The manual: a 0.0 or a denormal source gives an infinity of its sign; RCP's tiny
 // results are 0.0 of the operand's sign; RSQRT of a number below 0 is the default NaN; a NaN comes back quiet. Here
 // the exact value, its lane marked approximate (X86.approx). RCP is sure to flush from |x| = 1.00000000000110000000001b
-// * 2^126 and sure not to up to 1.11111111110100000000000b * 2^125; between them the lane is undefined
+// * 2^126 and sure not to up to 1.11111111110100000000000b * 2^125; between them the lane is undefined. lanes: 1 (the
+// scalar forms), 4 or 8 (VEX.256)
 static void x_rcp(X86 *s, int rsqrt, unsigned lanes, unsigned d, unsigned src) {
-  uint8_t r[16]; memcpy(r, s->x[d], 16);
+  uint8_t r[32]; memcpy(r, s->x[d], 32);
   for (unsigned k = 0; k < lanes; k++) {
     uint32_t v = (uint32_t)x_lane(s, src, 32, k), out; float f; memcpy(&f, &v, 4);
     int approx = 0;
@@ -221,7 +222,7 @@ static void x_rcp(X86 *s, int rsqrt, unsigned lanes, unsigned d, unsigned src) {
     memcpy(r + 4 * k, &out, 4);
     if (approx) s->approx[d] |= (uint8_t)(1u << k);
   }
-  memcpy(s->x[d], r, 16); s->xfp[d] = 32;
+  memcpy(s->x[d], r, lanes > 4 ? 32 : 16); s->xfp[d] = 32;
 }
 
 // ---- integers, shuffles and the rest, lane by lane. gen.py writes each instruction's "Operation" on XA (the first
@@ -271,7 +272,7 @@ static void x_dpps(X86 *s, unsigned d, unsigned a, unsigned b, unsigned imm, int
     uint64_t sum = x_farith(s, X_FADD, 32, x_farith(s, X_FADD, 32, p[0], p[1]), x_farith(s, X_FADD, 32, p[2], p[3]));
     for (unsigned k = 0; k < 4; k++) {
       uint32_t v = imm >> k & 1 ? (uint32_t)sum : 0; memcpy(r + 16 * h + 4 * k, &v, 4);
-      if (imm >> k & 1 && x_isnan(sum, 32)) { uint32_t m = 0x807fffff; memcpy(s->xany[d] + 16 * h + 4 * k, &m, 4); }
+      if (imm >> k & 1 && x_isnan(sum, 32)) { uint32_t m = 0x803fffff; memcpy(s->xany[d] + 16 * h + 4 * k, &m, 4); }
     }
   }
   memcpy(s->x[d], r, 32); if (vex == 1) x_vex128(s, d); s->xfp[d] = 32;
@@ -282,9 +283,37 @@ static void x_dppd(X86 *s, unsigned d, unsigned a, unsigned b, unsigned imm) {
   uint64_t sum = x_farith(s, X_FADD, 64, p[0], p[1]);
   for (unsigned k = 0; k < 2; k++) {
     x_lane_set(s, d, 64, k, imm >> k & 1 ? sum : 0);
-    if (imm >> k & 1 && x_isnan(sum, 64)) { uint64_t m = 0x800fffffffffffffull; memcpy(s->xany[d] + 8 * k, &m, 8); }
+    if (imm >> k & 1 && x_isnan(sum, 64)) { uint64_t m = 0x8007ffffffffffffull; memcpy(s->xany[d] + 8 * k, &m, 8); }
   }
   s->xfp[d] = 64;
+}
+// VFMADD, VFMSUB, VFNMADD, VFNMSUB (and the ADDSUB forms lane by lane) on one lane: (-)(a * b) (-) c, rounded once
+// as RC says (this machine's fma under fesetround), DAZ on the sources and FTZ on the result. Invalid: an infinity
+// times 0, or a product that is an infinity plus c the infinity of the other sign: the default NaN. With a NaN among
+// the sources the result is a NaN; which one the manual's three-operand rule picks is left undefined (x_fnan_any)
+static uint64_t x_ffma(const X86 *s, unsigned bits, uint64_t a, uint64_t b, uint64_t c, int negp, int negc) {
+  a = x_daz(s, a, bits); b = x_daz(s, b, bits); c = x_daz(s, c, bits);
+  if (x_isnan(a, bits)) return x_quiet(a, bits);
+  if (x_isnan(b, bits)) return x_quiet(b, bits);
+  int ia = x_isinf(a, bits), ib = x_isinf(b, bits);
+  if ((ia && x_iszero(b, bits)) || (ib && x_iszero(a, bits))) return x_defnan(bits);
+  if (x_isnan(c, bits)) return x_quiet(c, bits);
+  uint64_t top = (uint64_t)1 << (bits - 1);
+  if (negp) a ^= top;
+  if (negc) c ^= top;
+  int product_neg = !x_sign(a, bits) != !x_sign(b, bits);
+  if ((ia || ib) && x_isinf(c, bits) && product_neg != !!x_sign(c, bits)) return x_defnan(bits);
+  int was = fegetround(); fesetround(x_rc(s));
+  uint64_t r;
+  if (bits == 64) { volatile double v = fma(x_d(a, 64), x_d(b, 64), x_d(c, 64)); r = x_bits_of(v, 64); }
+  else { volatile float v = fmaf((float)x_d(a, 32), (float)x_d(b, 32), (float)x_d(c, 32)); float f = v; uint32_t w; memcpy(&w, &f, 4); r = w; }
+  fesetround(was);
+  return x_ftz(s, r, bits);
+}
+// the NaN lanes of `bytes` of register d: their sign and payload undefined (a NaN result is still a quiet NaN)
+static void x_fnan_any(X86 *s, unsigned d, unsigned bits, unsigned bytes) {
+  uint64_t m = bits == 32 ? 0x803fffffu : 0x8007ffffffffffffull;
+  for (unsigned k = 0; k < bytes * 8 / bits; k++) if (x_isnan(x_lane(s, d, bits, k), bits)) memcpy(s->xany[d] + k * bits / 8, &m, bits / 8);
 }
 // PCLMULQDQ: quadword k of the carry-less product of a and b
 static uint64_t x_clmul(uint64_t a, uint64_t b, unsigned k) {

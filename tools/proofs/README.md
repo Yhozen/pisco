@@ -32,7 +32,7 @@ tools/proofs/run.sh x86          # one leg (x86 rv64 a64 lean rocq tla smt)
 - `x86sse.h`: the same for the vector unit (SSE, AVX), on YMM0-15 as bytes and MXCSR. For floats it writes out what
   the manual adds to IEEE arithmetic (which NaN comes out, the default NaN, MIN and MAX, DAZ, FTZ, the integer
   indefinite, RC; the value itself is this machine's arithmetic under `fesetround`), and marks RCP's and RSQRT's
-  lanes as within the manual's bound only. The forms that use it (`vec=True` in `gen.py`, `mxcsr=` for another
+  lanes as within the manual's bound only; FMA is this machine's `fma` under the same rules. The forms that use it (`vec=True` in `gen.py`, `mxcsr=` for another
   MXCSR) run on the CPU and as wasm only; they are not proved.
 - `harness.c`: the statement. For all sixteen registers: the lifted C and the specification leave the same registers,
   outside the bits the manual leaves undefined, and the lifted C stops only where the CPU faults.

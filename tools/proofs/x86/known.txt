@@ -72,3 +72,93 @@ sqrtss_daz result
 haddps nan either
 haddpd nan either
 addsubpd nan wasm
+
+# AVX, AVX2 (the VEX forms; the research page, "SSE and AVX forms"), both builds. RCP and RSQRT, and RC, FTZ and DAZ
+# in arithmetic, as for the SSE forms above.
+vaddps_256_daz result
+vaddps_256_ftz result
+vaddps_256_rd result
+vaddps_256_ru result
+vaddps_256_rz result
+vrcpps_128 result
+vrcpps_256 result
+vrcpss result
+vrsqrtps_128 result
+vrsqrtps_256 result
+vrsqrtss result
+# FMA3: the lifted C multiplies, rounds, then adds (rt/avx.h v_fma; wasm has no fused multiply-add), so a result may
+# be one unit in the last place off the CPU's single rounding: vfmadd231ps from 0xc1e38984 * 0xc1e00000 + 0xc1e38984
+# gives 0x443ffc08, the CPU 0x443ffc07. Building with PISCO_FMA_EXACT=1 makes the float forms exact but for rare
+# double rounding (tests/avx.sh does); the default build is the one tested here.
+vfmadd132pd_128 result
+vfmadd132pd_256 result
+vfmadd132ps_128 result
+vfmadd132ps_256 result
+vfmadd132sd_128 result
+vfmadd132ss_128 result
+vfmadd213pd_128 result
+vfmadd213pd_256 result
+vfmadd213ps_128 result
+vfmadd213ps_256 result
+vfmadd213ps_256_daz result
+vfmadd213ps_256_ftz result
+vfmadd213ps_256_rd result
+vfmadd213ps_256_rz result
+vfmadd213sd_128 result
+vfmadd213ss_128 result
+vfmadd231pd_128 result
+vfmadd231pd_256 result
+vfmadd231ps_128 result
+vfmadd231ps_256 result
+vfmadd231sd_128 result
+vfmadd231ss_128 result
+vfmaddsub213pd_128 result
+vfmaddsub213pd_256 result
+vfmaddsub213ps_128 result
+vfmaddsub213ps_256 result
+vfmsub132pd_128 result
+vfmsub132pd_256 result
+vfmsub132ps_128 result
+vfmsub132ps_256 result
+vfmsub132sd_128 result
+vfmsub132ss_128 result
+vfmsub213pd_128 result
+vfmsub213pd_256 result
+vfmsub213ps_128 result
+vfmsub213ps_256 result
+vfmsub213sd_128 result
+vfmsub213ss_128 result
+vfmsub231pd_128 result
+vfmsub231pd_256 result
+vfmsub231ps_128 result
+vfmsub231ps_256 result
+vfmsub231sd_128 result
+vfmsub231ss_128 result
+vfmsubadd213pd_128 result
+vfmsubadd213pd_256 result
+vfmsubadd213ps_128 result
+vfmsubadd213ps_256 result
+vfnmadd132pd_128 result
+vfnmadd132pd_256 result
+vfnmadd132ps_128 result
+vfnmadd132ps_256 result
+vfnmadd132sd_128 result
+vfnmadd132ss_128 result
+vfnmadd213pd_128 result
+vfnmadd213pd_256 result
+vfnmadd213ps_128 result
+vfnmadd213ps_256 result
+vfnmadd213sd_128 result
+vfnmadd213ss_128 result
+vfnmadd231pd_128 result
+vfnmadd231pd_256 result
+vfnmadd231ps_128 result
+vfnmadd231ps_256 result
+vfnmadd231sd_128 result
+vfnmadd231ss_128 result
+vfnmsub213pd_128 result
+vfnmsub213pd_256 result
+vfnmsub213ps_128 result
+vfnmsub213ps_256 result
+vfnmsub213sd_128 result
+vfnmsub213ss_128 result

@@ -25,8 +25,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define __asm__(...)   // (rt's and the lifted C's empty asm, a vector in a wasm register "+r", is nothing here)
 #include "cpu.h"
-#define __asm__(...)   // (the lifted C's empty asm, a vector in a wasm register "+r", is nothing here)
 #include LIFTED
 #undef __asm__
 #include "x86spec.h"
