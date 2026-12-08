@@ -16,6 +16,19 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Random instruction sequences checked against the CPU <span class="d">2026-12-08</span><span class="tag">PR #248</span></h3>
+<p>A new default step, <code>tests/run.sh insnseq</code>, writes random functions out of the single-instruction test's forms
+(<code>tools/proofs/x86/seq.py</code>): straight-line blocks, if/else diamonds, counted loops, some past 256 rounds, where a
+loop enters its function again, and conditions read far from the instruction that set their flags. Each is lifted
+under the defaults, <code>LIFTER_AGAIN=0</code> and <code>LIFTER_LOCAL_REGS</code>, and run on the CPU and as the lifted C, natively and as
+wasm, compared on every register, vector register and the flags the manual defines at the end
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/formal-verification.md#sequences">docs/research/formal-verification.md</a>).</p>
+<ul>
+<li><b>Found and fixed</b>: a rotate or shift by CL was taken as a write of the flags. With CL 0 it keeps them, so a loop's carry read by <code>sbb</code> after <code>ror r12, cl</code> was dead to the lifter, and lost when the loop entered its function again at round 256.</li>
+<li><b>Not a lifter fault</b>: two NaN sources in one float operation give the other NaN, and clang folds <code>x - 0.0</code>, so a signalling NaN passes unquieted. In sequences those bits reach integer operations; the generator leaves the float arithmetic of two sources out.</li>
+<li><b>Planted faults</b> in the lazy flags and in the local-registers pass are caught.</li>
+</ul>
+
 <h3>AVX, AVX2 and FMA instructions checked on the CPU <span class="d">2026-12-08</span><span class="tag">PR #244</span></h3>
 <p>868 VEX forms join the single-instruction test (<code>tests/run.sh insn</code>), run on the CPU and as wasm against Intel's
 manual written as C
