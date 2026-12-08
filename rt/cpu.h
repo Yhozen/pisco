@@ -144,6 +144,12 @@ void rt_trap(u64 addr) __attribute__((noreturn));
 void rt_unimpl(u64 addr) __attribute__((noreturn));
 void rt_call(Cpu *c, u64 target);       // each runtime's: its imports, then rt_dispatch
 void rt_dispatch(Cpu *c, u64 target);   // core.c: the lifted function at that address
+// LIFTER_IC=1 (a Linux app's): an indirect call's own cache of the target it went to last, one 64-bit word (the
+// address's low half and the function's index plus one, as rt_dispatch's): a hit is one load, one compare and the call
+void rt_call_ic(Cpu *c, u64 target, u64 *ic);
+extern void (*const fn_ptrs[])(struct Cpu *);
+#define IC_CALL(c, t) do { static u64 ic_; u64 icv_ = __atomic_load_n(&ic_, __ATOMIC_RELAXED); \
+  if (__builtin_expect((u32)icv_ == (u32)(t) && !((t) >> 32) && (icv_ >> 32), 1)) fn_ptrs[(icv_ >> 32) - 1](c); else rt_call_ic(c, (t), &ic_); } while (0)
 void rt_syscall(Cpu *c, u64 next);      // a Linux app's `syscall` instruction (rt/linux-x64/syscall.c); next: where it returns
 void rt_longjmp(Cpu *c);                // a Linux app's longjmp, in place of its C library's (rt/linux-x64/jump.c)
 void rt_cpuid(Cpu *c);

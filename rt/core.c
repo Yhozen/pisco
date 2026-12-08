@@ -167,6 +167,12 @@ void rt_dispatch(Cpu *c, u64 t) {
   rt_fatal("indirect call or jump to 0x%llx, which is no lifted function (return address 0x%llx)", t, (u64)MP(R[RSP]));
 }
 
+void rt_call_ic(Cpu *c, u64 t, u64 *ic) {
+  int i = t >> 32 ? -1 : rt_fn_index(t);
+  if (i >= 0) { __atomic_store_n(ic, ((u64)(i + 1) << 32) | (u32)t, __ATOMIC_RELAXED); fn_ptrs[i](c); return; }
+  rt_call(c, t);
+}
+
 volatile u32 rt_last_pc;
 // --trace-pc: the last 256 blocks entered, and SW_BREAK=<hex address>: when that block is entered, the registers,
 // the top of the stack and the blocks before it are logged (the run goes on); SW_BREAK_SKIP=<n>: from its n+1th time

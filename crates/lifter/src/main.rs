@@ -1982,6 +1982,8 @@ fn is32(i: &Instruction) -> bool {
     i.code_size() == CodeSize::Code32
 }
 
+/// LIFTER_IC=1: a Linux app's indirect calls and jumps through their own cache of the last target (rt/cpu.h IC_CALL)
+fn ic_on() -> bool { std::env::var("LIFTER_IC").map(|v| v == "1").unwrap_or(false) }
 fn gpr(r: Register) -> usize {
     r.full_register().number()
 }
@@ -2488,7 +2490,7 @@ impl Emit<'_> {
                 let t = self.bound[&i.ip_rel_memory_address()];
                 format!("{{u64 t={};PUSH64(0x{:x}ull);if(__builtin_expect(t==0x{t:x}ull,1))f_{t:x}(c);else rt_call(c,t);}}", rd(i, 0), i.next_ip())
             }
-            M::Call => format!("{{u64 t={};PUSH64(0x{:x}ull);rt_call(c,t);}}", rd(i, 0), i.next_ip()),
+            M::Call => format!("{{u64 t={};PUSH64(0x{:x}ull);{}}}", rd(i, 0), i.next_ip(), if ic_on() && self.img.elf && !self.img.machine && !self.img.dos { "IC_CALL(c,t);" } else { "rt_call(c,t);" }),
             M::Ret => format!("R[RSP]+={};return;", 8 + if i.op_count() == 1 { i.immediate(0) } else { 0 }),
             M::Jmp if i.op_kind(0) == OpKind::NearBranch64 => goto(i.near_branch_target()),
             M::Jrcxz => format!("if(!R[RCX]){{{}}}", goto(i.near_branch_target())),
@@ -2543,7 +2545,7 @@ impl Emit<'_> {
                         write!(s, "if(__builtin_expect(t==0x{t:x}ull,1)){{{}}}", tail_jump(*t, false, self.flags_in.contains(t))).unwrap();
                     }
                 }
-                s.push_str(if self.img.machine && musttail_indirect() { "{void(*fn_)(Cpu*)=rt_resolve(c,t);__attribute__((musttail)) return fn_(c);}}" } else { "rt_call(c,t);return;}" });
+                s.push_str(if self.img.machine && musttail_indirect() { "{void(*fn_)(Cpu*)=rt_resolve(c,t);__attribute__((musttail)) return fn_(c);}}" } else if ic_on() && self.img.elf && !self.img.dos { "IC_CALL(c,t);return;}" } else { "rt_call(c,t);return;}" });
                 s
             }
             _ if i.flow_control() == FlowControl::ConditionalBranch && i.condition_code() != ConditionCode::None => {
