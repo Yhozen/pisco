@@ -11,8 +11,9 @@
 #            WASI: `pisco page prepare` for hello32, then each later phase with its jobs run as the tab will run them
 #            (the link from `clang -###`'s wasm-ld line): the image is pisco build's (the same manifest digest).
 #            Then tests/pagebuild-builder.mjs (docs/building-in-the-page.md#bp2): hello32 built by web/builder/ with
-#            YoWASP's clang in Node and in headless Chrome, each stopped after a piece and built again from what was
-#            kept; its file layers, drive.json and config (the compiler aside) pisco build's, its 7 checks pass (in
+#            the bundle's compiler (below) in Node and in headless Chrome, each stopped after a piece and built again
+#            from what was kept; with clang-wasm its manifest digest pisco build's, with YoWASP's clang its file layers,
+#            drive.json and config (the compiler aside) pisco build's; its 7 checks pass (in
 #            Chrome, played from OPFS by the player); and
 #            Stockfish's and the PS5 demo's programs lifted by lifter.wasm as natively (PAGEBUILD_STOCKFISH and
 #            PAGEBUILD_PS5: their zips). The builder's compiler is COMPILER: clang-wasm (default; BP4, fetched by

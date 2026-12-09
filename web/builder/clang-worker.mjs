@@ -121,7 +121,13 @@ async function wasmJob(m, log) {
   return n.data.slice();
 }
 
-listen(async (m) => {
+// { exit: true } (node.mjs): the thread ends once the job it has is done, not in the middle of it
+let current = Promise.resolve();
+listen((m) => {
+  if (m.exit) { current.then(() => (node ? process.exit(0) : self.close())); return; }
+  current = current.then(() => handle(m), () => handle(m));
+});
+async function handle(m) {
   if (m.init?.module) {
     send({ ready: true, version: await wasmInit(m.init) });
     return;
@@ -166,5 +172,5 @@ listen(async (m) => {
   } catch (e) {
     send({ id: m.id, ok: false, log: log.join('') + (e.code === undefined ? String(e.stack || e) : `exit ${e.code}`), s: (performance.now() - t) / 1000 });
   }
-});
+}
 send({ started: true });

@@ -205,14 +205,14 @@ export async function build(o) {
     stepDone();
     const seconds = secs(t0);
     emit({ event: 'built', app: o.app, image: kept.at, manifest: a.manifest, seconds });
-    pool.end(); pool = null;
+    await pool.end(); pool = null;
     Object.assign(job, { state: 'done', ended: new Date().toISOString(), manifest: a.manifest, image: kept.at, seconds });
     await store.writeJson(`jobs/${id}.json`, job);
     emit({ event: 'done', app: o.app, dir: kept.at, manifest: a.manifest });
     emit({ event: 'job', id, app: o.app, state: 'done' });
     return { manifest: a.manifest, image: kept.at, seconds, drive: kept, kept: loaded.files };
   } catch (e) {
-    pool?.end();
+    await pool?.end();
     const stopped = e instanceof Stopped;
     // (a stop is the server's `cancelled`, which puts the step back to waiting; a failure ends the step failed)
     if (stopped) emit({ event: 'cancelled', id, app: o.app, removed: [], kept: [] }); else if (open) stepDone({ failed: true });

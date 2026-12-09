@@ -285,9 +285,9 @@ began, in this order:
 
 `clang_version` is the line the build gives `pisco page` (in every lift key and in the config); the compilers check
 that theirs says the same. Since BP4 the default bundle's compiler is clang-wasm: `"compiler": "clang-wasm"` and one
-part `clang` in place of `clang.js`, `clang.core*` and `clang.resources` ([BP4](#bp4-the-compiler-of-pisco-builds-own-llvm));
-a `builder.json` without `compiler` is YoWASP's, as below. The parts, raw and with gzip -9: `pisco` (`pisco.wasm`) 2.6 and 0.9 MB, `lifter` 2.1 and
-0.6, `kit` (a tar of `bases/`, `rt/`, `apis/i686/`, `kit.json` and `recipes/<app>/`) 7.2 and 1.8, `sysroot` (a tar of
+part `clang` in place of `clang.js`, `clang.core*` and `clang.resources`
+([BP4](#bp4-the-compiler-of-pisco-builds-own-llvm)); a `builder.json` without `compiler` is YoWASP's, as below. The
+parts, raw and with gzip -9: `pisco` (`pisco.wasm`) 2.6 and 0.9 MB, `lifter` 2.1 and 0.6, `kit` (a tar of `bases/`, `rt/`, `apis/i686/`, `kit.json` and `recipes/<app>/`) 7.2 and 1.8, `sysroot` (a tar of
 wasi-sdk 34's `wasm32-wasip1-threads` C headers, `crt1-command.o`, `libc.a`, `libm.a`, `libpthread.a`,
 `libsetjmp.a` and compiler-rt's builtins, at wasi-sdk's own paths) 4.4 and 1.4, YoWASP's `bundle.js` and four
 modules 74.8 and 22.7, and clang's own headers (`include/*.h` of YoWASP's resources) 7.4 and 0.6: 98.4 MB, 27.9 MB
@@ -391,7 +391,9 @@ now clang-wasm by default (`COMPILER=yowasp` keeps BP2's).
   `clang.cfg`) 12.5 and 2.0, `clang` 67.2 and 20.2: 91.5 MB, 25.5 MB with gzip, against YoWASP's 98.4 and 27.9.
 - Seen once in three runs of `tests/pagebuild-builder.mjs`: Node 24.22 stopped with a V8 fatal error ("Check
   failed: jit_page_->allocations_.erase(addr) == 1", in `UnregisterWasmAllocation`) while a build cut short ended
-  its worker threads. The two runs after it passed whole. Not seen in Chrome.
+  its worker threads. The two runs after it passed whole. Not seen in Chrome. Since, a compiler in Node is asked to
+  exit after the job it has (`node.mjs`; `terminate()` only if it has not within 5 s), and the build waits for every
+  compiler's end before it returns (`Pool.end()`); in a page `terminate()` stays. Four runs since: no such error.
 
 - `tools/build-clang-wasm.sh`: LLVM at `895aa2c896ad`, fetched shallowly (one commit, 23 s); `llvm-tblgen`,
   `llvm-min-tblgen` and `clang-tblgen` for this machine (5.5 minutes on 4 cores); then LLVM, clang and lld
@@ -422,7 +424,9 @@ now clang-wasm by default (`COMPILER=yowasp` keeps BP2's).
   fix to `sys::Wait` and the licences step). Run 48204052484, from fbf2ff69 (tag `clang-wasm-build-1`, `fresh`: no
   ccache, 0 of 2,757 compiles from a cache, 3,707 s), whose `tools/build-clang-wasm.sh`, `llvm-wasi.patch` and
   workflow are byte-identical to this pull request's (sha256 `51ee6e78...`, `f95dfa72...`, `adfc708f...`), built
-  the same bytes again: sha256 `aae67343...`, and the same `clang-wasm-895aa2c-LICENSES.txt` (`b1fd1947...`).
+  the same bytes again: sha256 `aae67343...`, and the same `clang-wasm-895aa2c-LICENSES.txt`. That file was
+  written again afterwards from the same sources with wasi-libc's cloudlibc licence (BSD-2-Clause) added
+  (`59162cc2...`); the module was not rebuilt.
   `sys::Wait` is not linked into the module (nothing calls it), so the fix changed no byte; and two runners, one
   with ccache and precompiled headers' history and one without, gave the same module. Its attestation:
   `gh attestation verify clang-wasm-895aa2c.wasm -R Yhozen/pisco`.

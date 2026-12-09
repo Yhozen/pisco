@@ -11,7 +11,7 @@
 #                       wasm    the cross build: $OUT/clang-wasm-<short sha>.wasm and its .sha256
 #                       licenses  $OUT/clang-wasm-<short sha>-LICENSES.txt: what the module is made of and under which
 #                               licences (LLVM, clang, lld; libc++, libc++abi and compiler-rt's builtins, wasi-libc and
-#                               its musl, which wasi-sdk's sysroot links into it), and its .sha256
+#                               its cloudlibc and musl, which wasi-sdk's sysroot links into it), and its .sha256
 # Environment: WORK (default ~/scratch/clang-wasm: the source and the two builds), OUT (default $WORK/out), WASI_SDK
 # (default ~/tools/wasi-sdk-34.0-<os-cpu>: tools/setup-toolchain.sh wasi), JOBS (default nproc). ccache is used when
 # it is there. Needs cmake 3.20 or later, ninja (both from PyPI into $WORK/.venv when missing), git, python3, a C++
@@ -96,17 +96,17 @@ for step in ${*:-source native wasm licenses}; do case $step in
     curl -fsSL --retry 5 -o "$tmp/libc.tar.gz" "$url"
     got=$( (command -v sha256sum > /dev/null && sha256sum "$tmp/libc.tar.gz" || shasum -a 256 "$tmp/libc.tar.gz") | cut -d' ' -f1)
     [ "$got" = "$sum" ] || { echo "$url: sha256 $got, packaging/toolchain.lock says $sum" >&2; exit 1; }
-    tar -xzf "$tmp/libc.tar.gz" -C "$tmp" "$dir/LICENSE" "$dir/LICENSE-APACHE" "$dir/LICENSE-APACHE-LLVM" "$dir/LICENSE-MIT" "$dir/libc-top-half/musl/COPYRIGHT"
+    tar -xzf "$tmp/libc.tar.gz" -C "$tmp" "$dir/LICENSE" "$dir/LICENSE-APACHE" "$dir/LICENSE-APACHE-LLVM" "$dir/LICENSE-MIT" "$dir/libc-bottom-half/cloudlibc/LICENSE" "$dir/libc-top-half/musl/COPYRIGHT"
     L=$OUT/clang-wasm-$SHORT-LICENSES.txt
     {
       echo "clang-wasm-$SHORT.wasm: clang and lld for wasm32-wasip1, one module, built by tools/build-clang-wasm.sh of"
       echo "https://github.com/Yhozen/pisco from LLVM $LLVM_COMMIT ($LLVM_REPO) with"
       echo "tools/clang-wasm/llvm-wasi.patch (YoWASP's port of LLVM's Support library to WASI, under LLVM's licence), and"
       echo "linked with wasi-sdk 34's wasm32-wasip1 sysroot: libc++ and libc++abi (LLVM), compiler-rt's builtins (LLVM) and"
-      echo "wasi-libc ($url), which holds musl. Their licences follow, each under its path."
+      echo "wasi-libc ($url), which holds cloudlibc and musl. Their licences follow, each under its path."
       for f in llvm/LICENSE.TXT clang/LICENSE.TXT lld/LICENSE.TXT libcxx/LICENSE.TXT libcxxabi/LICENSE.TXT compiler-rt/LICENSE.TXT; do
         printf '\n\n==== llvm-project/%s ====\n\n' "$f"; cat "$SRC/$f"; done
-      for f in LICENSE LICENSE-APACHE LICENSE-APACHE-LLVM LICENSE-MIT libc-top-half/musl/COPYRIGHT; do
+      for f in LICENSE LICENSE-APACHE LICENSE-APACHE-LLVM LICENSE-MIT libc-bottom-half/cloudlibc/LICENSE libc-top-half/musl/COPYRIGHT; do
         printf '\n\n==== wasi-libc/%s ====\n\n' "$f"; cat "$tmp/$dir/$f"; done
     } > "$L"
     (cd "$OUT" && { command -v sha256sum > /dev/null && sha256sum "${L##*/}" || shasum -a 256 "${L##*/}"; } > "${L##*/}.sha256")

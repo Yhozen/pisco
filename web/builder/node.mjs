@@ -45,9 +45,19 @@ class DirHandle {
 }
 export function opfsAt(dir) { fs.mkdirSync(dir, { recursive: true }); return new DirHandle(path.resolve(dir)); }
 
+// end(): the worker is asked to exit after the job it has, and terminated only if it has not after a few seconds; a
+// promise of its exit. (Node 24.22 once stopped with a V8 fatal error, "jit_page_->allocations_.erase", when
+// terminate() ended threads that held clang-wasm's module while a build cut short ended its compilers)
 export function spawnNode() {
   const w = new Worker(new URL('./clang-worker.mjs', import.meta.url));
-  return { post: (m, t) => w.postMessage(m, t), on: (f, err) => { w.on('message', f); w.on('error', err); }, end: () => w.terminate() };
+  let exited = false; const gone = new Promise((resolve) => w.once('exit', () => { exited = true; resolve(); }));
+  const end = () => {
+    if (exited) return gone;
+    w.postMessage({ exit: true });
+    const t = setTimeout(() => w.terminate(), 5000); t.unref?.();
+    return gone.then(() => clearTimeout(t));
+  };
+  return { post: (m, t) => w.postMessage(m, t), on: (f, err) => { w.on('message', f); w.on('error', err); }, end };
 }
 
 export function bundleAt(dir) {

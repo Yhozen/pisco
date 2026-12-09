@@ -46,5 +46,6 @@ export class Pool {
     await Promise.all(this.workers.map(one));
     if (failed) throw failed;
   }
-  end() { for (const w of this.started || []) w.end(); this.workers = []; this.started = []; }
+  // every worker ended: a promise of their ends (in Node each ends after the job it has, then exits: node.mjs)
+  end() { const all = (this.started || []).map((w) => w.end()); this.workers = []; this.started = []; return Promise.all(all); }
 }
