@@ -317,8 +317,9 @@ that is not ASCII would overflow): `wasi.mjs` answers `args_sizes_get` itself.
 - Early: one lifted piece and one runtime file compiled by it in Node's WASI, against wasi-sdk's objects.
 - The reference build runs with `LIFTER_*`, `PISCO_TRACE_PC`, `PISCO_HIGH_HEAP` and `WASI_SDK` unset.
 
-Status (2026-12-09): the compiler is built and checked; the page that uses it (BP2) is not, so Narbacular Drop in
-headless Chrome is still to do.
+Status (2026-12-09): the compiler is built and checked, and hello32 built by `pisco page`'s phases with it has `pisco
+build`'s manifest digest in Node's WASI. Not done yet: the same in headless Chrome through BP2's builder, and
+Narbacular Drop there.
 
 - `tools/build-clang-wasm.sh`: LLVM at `895aa2c896ad`, fetched shallowly (one commit, 23 s); `llvm-tblgen`,
   `llvm-min-tblgen` and `clang-tblgen` for this machine (5.5 minutes on 4 cores); then LLVM, clang and lld
@@ -345,9 +346,14 @@ headless Chrome is still to do.
   module (8 lifted pieces, 31 runtime files, 2 generated) give the same object bytes. The link, done as the page
   will do it (the module's `clang -###`, then the `wasm-ld` line it prints, run by the module), gives the same
   `app.wasm` (1,802,081 bytes). So a 32-bit host made the same code here; the fallback was not needed.
-- Time, one compile at a time on the same machine: 102 to 140 s in the module against 15 to 19 s natively for
-  hello32's 41 compiles, about 7 times. That includes Node compiling the 67 MB module again for each command. The
-  times against a native build in the page are measured when BP2 runs it.
+- `tests/pagebuild.mjs` with `CLANG_WASM=<module>` (`tests/run.sh pagebuild`): `pisco.wasm`'s phases in Node's WASI
+  with every clang and wasm-ld job run by the module (3 at a time, the machine's cores) give hello32's image with
+  `pisco build`'s manifest digest (`sha256:77d61e22...`, after BP1's lifter hash). Time, on the same 4-core machine:
+  `pisco build` 7.8 s natively; the phases from the lift to the image 62.4 s, of which compile 61.5 s (41 jobs) and
+  link 0.9 s; about 8 times. Each job starts a Node that compiles the 67 MB module again; a page compiles it once
+  per worker.
+- One compile at a time on the same machine: 102 to 140 s in the module against 15 to 19 s natively for hello32's
+  41 compiles, about 7 times.
 
 ## BP5. The player from OPFS
 
