@@ -459,8 +459,8 @@ What the first fold got wrong, so check it:
 ### bp1-pisco-in-phases
 
 **BP1: `pisco` in phases, the generated C in Rust, `pisco` and the lifter for WebAssembly (done 2026-12-08).**
-Folded on 2026-12-09 from `docs/building-in-the-page.md` (What changed since X0, lines 19 to 36; BP1 but The jobs,
-lines 95 to 139).
+Folded on 2026-12-09 from `docs/building-in-the-page.md` (What changed since X0 and The order, lines 19 to 36
+and 74 to 94; BP1 but The jobs, lines 95 to 139).
 
 - **Now:** `pisco gen imports|recipe|lifter-options` (`crates/pisco/src/gen.rs`) writes what `gen-imports.sh`,
   `stdcall-sizes.sh` and `recipe-gen.py` wrote; the scripts are gone and a native build needs no python3
@@ -484,17 +484,20 @@ lines 95 to 139).
     feature `a64`) is not a dependency there, so an AArch64 ELF is refused.
   - Inno Setup names that differ only in case make another tree on macOS than on Linux; the page follows Linux and
     `installers::inno_write`'s test keeps it so.
-- **The full text also has:** the plan's bullets for BP1 (the order of `LC_ALL=C sort -u`, names split at `@` as
+- **The full text also has:** the order BP0 to BP7 with each step's test (BP4 started at once beside BP1, as a try
+  took hours), and the estimate in a person's days (BP0 1, BP1 6 to 9, BP2 5 to 6, BP3 3, BP4 5 to 8, BP5 2, BP6 6,
+  BP7 3: 31 to 38 in all, X1 alone 21 to 28, more than X0's 2 to 3 weeks); the plan's bullets for BP1 (the order of
+  `LC_ALL=C sort -u`, names split at `@` as
   `stdcall-sizes.sh`'s awk did, `apis/i686` read through a callback); hello32's phases in Node's WASI (prepare
   0.1 s, lift 1 job, compile 41, link 1); the list of modules under `disallowed-methods`.
 - **Keywords:** `BP1`, `pisco gen`, `gen-imports.sh`, `stdcall-sizes.sh`, `recipe-gen.py`, `Runner`, `pisco page`,
   `wasm32-wasip1`, `disallowed-methods`, `capstone-sys`, `a64`, `226 files`, `What changed since X0`
-- **Full text:** `git show c2141a367819:docs/building-in-the-page.md` (lines 19 to 36 and 95 to 139)
+- **Full text:** `git show c2141a367819:docs/building-in-the-page.md` (lines 19 to 36, 74 to 94 and 95 to 139)
 
 ### bp2-builder-in-a-page
 
 **BP2: `web/builder/`, the builder in a page, first with YoWASP's clang (done 2026-12-08).** Folded on 2026-12-09
-from `docs/building-in-the-page.md` (BP2 but The events and The bundle, lines 178 to 248 and 297 to 300).
+from `docs/building-in-the-page.md` (BP2 but The events, lines 178 to 248 and 272 to 300).
 
 - **Now:** `web/builder/`: `build.mjs` (a module worker per build that asks `pisco page` for each phase and runs its
   jobs), `compile.mjs` (the compilers, largest piece first), `clang-worker.mjs`, `wasi.mjs` (the files in memory:
@@ -517,10 +520,11 @@ from `docs/building-in-the-page.md` (BP2 but The events and The bundle, lines 17
   - Left from BP2: the whole cache is read from OPFS when a build starts, and it grows with every app built.
 - **The full text also has:** the compilers' count (`min(4, hardwareConcurrency - 1)`, one under 8 GB of
   `deviceMemory`); how YoWASP's `bundle.js` was loaded from its text and answered from the compiled modules; the
-  cut-short writes the test plants; how a job's `cwd` was mirrored at `/` for YoWASP's clang.
+  cut-short writes the test plants; how a job's `cwd` was mirrored at `/` for YoWASP's clang; the bundle as BP2 made
+  it, with YoWASP's clang (`clang.js`, four `clang.core*` modules and `clang.resources`: 98.4 MB, 27.9 MB gzipped).
 - **Keywords:** `BP2`, `build.mjs`, `compile.mjs`, `clang-worker.mjs`, `wasi.mjs`, `opfs.mjs`, `drive.mjs`,
   `.kept.json`, `.writing~`, `NoModificationAllowedError`, `args_sizes_get`, `YoWASP`, `browser_wasi_shim`, `27.9 s`
-- **Full text:** `git show c2141a367819:docs/building-in-the-page.md` (lines 178 to 248 and 297 to 300)
+- **Full text:** `git show c2141a367819:docs/building-in-the-page.md` (lines 178 to 248 and 272 to 300)
 
 ### bp3-published-per-release
 
