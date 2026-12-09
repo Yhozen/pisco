@@ -388,10 +388,12 @@ offers nothing there until it does.
   `look` (what the browser has for one app), `building` (the app this tab builds), `keep` and `free` (the compiler's
   parts and the cache).
   - The build is held by the service: a page that comes back to it, with or without the file in its address,
-    follows it from its first event. It gets an id of the store's (`<app>-<time>`), so the store knows its
-    `jobs/<id>.json`.
+    follows it from its first event. A build that ended between the page's look and its follow (`NotBuilding`)
+    sends the page back to looking, which shows Play or the card. It gets an id of the store's (`<app>-<time>`), so
+    the store knows its `jobs/<id>.json`.
   - One at a time: a second app in this tab, or any build while another tab holds the lock `pisco-build`, is
-    refused; the page says "A build is running in another tab of this browser. One at a time." with nothing to press.
+    refused; the page says "A build is running in another tab of this browser. One at a time." with nothing to press,
+    and asks the lock again every 3 s, to show the card once that build ends.
     `look` asks the lock before and after it reads the builds, and says a build written down as `running` was
     stopped (`interrupted`) only when both answers say the lock is free.
   - Remove and free take the same lock (`ifAvailable`): while a build runs they do nothing and say "A build is
@@ -401,8 +403,8 @@ offers nothing there until it does.
   - Stop: the builder stops at its next piece. The lifter runs in one go (a game's takes minutes), so a builder that
     has not ended 10 s after Stop is ended here: the store writes its `jobs/<id>.json` `cancelled`, says that the
     step it was in is done again next time, and the next visit offers to go on.
-  - `keep` hashes the file as it copies it (`stream().tee()`), and a file that is not the sha256 it was checked as
-    is not kept. Not handled: the builder's sweep of `.writing~` files when a build starts could remove a file the
+  - `keep` hashes the file as it copies it (a `TransformStream` in the pipe to the disk, so nothing of a large file
+    is held), and a file that is not the sha256 it was checked as is not kept. Not handled: the builder's sweep of `.writing~` files when a build starts could remove a file the
     store is copying at that moment, in another tab; the copy then fails and the person drops the file again.
   - A browser builds when it is cross-origin isolated, has workers, OPFS files it can write and move, and is not a
     phone (a coarse pointer and a window under 48rem). On a phone the entry points are not shown.

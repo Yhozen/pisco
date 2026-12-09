@@ -185,14 +185,19 @@ export const keepInput = async (root: Folder, file: Blob, sha256: string, hasher
   }
 
   const entry = await top.getFileHandle(`${sha256}.writing~`, { create: true });
-  const [toDisk, toHash] = file.stream().tee();
-  const writing = toDisk.pipeTo(await entry.createWritable());
 
-  for await (const piece of toHash) {
-    hasher.update(piece);
-  }
+  // Hashed as it goes to the disk, a piece at a time: nothing of a file of gigabytes is held whole.
+  const hashing = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+    transform: (piece, to) => {
+      hasher.update(piece);
+      to.enqueue(piece);
+    },
+  });
 
-  await writing;
+  await file
+    .stream()
+    .pipeThrough(hashing)
+    .pipeTo(await entry.createWritable());
 
   if (hasher.hex() !== sha256) {
     await top.removeEntry(`${sha256}.writing~`).catch(() => undefined);

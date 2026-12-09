@@ -27,6 +27,9 @@ export class TabBuildError extends Schema.TaggedError<TabBuildError>()("TabBuild
   message: Schema.String,
 }) {}
 
+// A page with no file asked to follow the build of an app this tab no longer builds: it ended in between.
+export class NotBuilding extends Schema.TaggedError<NotBuilding>()("NotBuilding", { app: Schema.String }) {}
+
 // What this browser has for one app's build, asked before it starts.
 export const TabHere = Schema.Struct({
   // Whether this browser builds at all: OPFS that can be written and moved in, workers, cross-origin isolation, and
@@ -83,11 +86,13 @@ export class TabBuild extends Context.Service<
     }) => Effect.Effect<TabHere, TabBuildError>;
     // The app this tab builds now, or null.
     readonly building: Effect.Effect<string | null>;
+    // Whether another tab of this browser builds now (the lock is held, and not by this one).
+    readonly elsewhere: Effect.Effect<boolean>;
     // A file the person dropped, kept by its sha256: hashed as it is copied, written whole, then moved to its name.
     readonly keep: (o: { readonly file: Blob; readonly sha256: string }) => Effect.Effect<void, TabBuildError>;
     // The build's events from its first, then as they come, until its `job`. The app this tab builds already is
     // followed, not started again.
-    readonly start: (o: TabStart) => Stream.Stream<InstallEvent, TabBuildError>;
+    readonly start: (o: TabStart) => Stream.Stream<InstallEvent, TabBuildError | NotBuilding>;
     // Asked of the builder: at the next piece it says `cancelled` (as pisco serve does), then its `job` cancelled;
     // what was done is kept. One that does not answer in `stopWait` is ended here (its step is done again next time).
     readonly stop: Effect.Effect<void>;
@@ -106,6 +111,7 @@ export class TabBuild extends Context.Service<
       supported: Effect.succeed(false),
       look: () => Effect.succeed(nothingHere(false)),
       building: Effect.succeed(null),
+      elsewhere: Effect.succeed(false),
       keep: () => Effect.fail(new TabBuildError({ message: notHere })),
       start: () => Stream.fail(new TabBuildError({ message: notHere })),
       stop: Effect.void,
@@ -162,6 +168,7 @@ const fake = (tab: FakeTab, events: Queue.Queue<InstallEvent, Cause.Done>): TabB
           : nothingHere(false),
       ),
     building: Effect.sync(() => running),
+    elsewhere: Effect.sync(() => tab.elsewhere ?? false),
     keep: ({ sha256 }) =>
       tab.supported
         ? Effect.sync(() => {
@@ -413,7 +420,7 @@ const overParts = (parts: BrowserParts): TabBuild["Service"] => {
 
   const begin = Effect.fnUntraced(function* ({ app, version, input }: TabStart) {
     if (input === undefined || input === null) {
-      return yield* new TabBuildError({ message: `This tab is not building ${app}.` });
+      return yield* new NotBuilding({ app });
     }
 
     if (yield* Effect.promise(parts.lockHeld)) {
@@ -518,6 +525,7 @@ const overParts = (parts: BrowserParts): TabBuild["Service"] => {
       );
     },
     building: Effect.sync(() => live()?.app ?? null),
+    elsewhere: Effect.promise(async () => live() === null && (await parts.lockHeld())),
     keep: ({ file, sha256 }) =>
       parts.canBuild()
         ? rooted("The file could not be kept in this browser", (root) => keepInput(root, file, sha256, parts.hasher()))

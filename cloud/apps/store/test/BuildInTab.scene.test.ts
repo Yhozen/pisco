@@ -21,6 +21,7 @@ import {
   KeepInput,
   LookInTab,
   StopTabBuild,
+  WatchElsewhere,
 } from "../src/pages/Build.ts";
 import { builder, cow, paint } from "./fixture.ts";
 
@@ -335,13 +336,53 @@ describe("a build in this tab", () => {
       }),
   );
 
-  it.effect("another tab of this browser builds: said, with nothing to press", () =>
+  it.effect("another tab of this browser builds: said, with nothing to press; when it ends, the card", () =>
     Effect.gen(function* () {
       const s = yield* open(yield* fake({ supported: true, inputs: [right], elsewhere: true }));
 
       s.expect(HtmlLocator.role("status"))
         .toHaveText("A build is running in another tab of this browser. One at a time.")
         .expect(HtmlLocator.role("button"))
+        .toHaveCount(0)
+        .expectMount(WatchElsewhere());
+
+      // The other tab's build ends: what the browser has is asked again.
+      const here = yield* (yield* fake({ supported: true, inputs: [right] })).tab.look({
+        app: "paint",
+        version: builder.pisco,
+        input: right,
+      });
+
+      s.mounted(WatchElsewhere, BuildInTabMessage.FoundLockFree())
+        .mounted(LookInTab, BuildInTabMessage.ReadTab({ here }))
+        .expect(button("Build it here"))
+        .toExist();
+    }),
+  );
+
+  it.effect("the build ended between the look and the follow: asked again, and Play", () =>
+    Effect.gen(function* () {
+      const play = "/play/0.3.0/?app=paint&from=opfs";
+      const following = FollowTabBuild({ app: "paint", version: builder.pisco, input: null, run: 1 });
+
+      const after = yield* fake({
+        supported: true,
+        built: [{ app: "paint", version: "0.3.0", bytes: 1, own: 1, play }],
+      });
+
+      const here = yield* after.tab.look({ app: "paint", version: builder.pisco, input: null });
+
+      const s = (yield* HtmlScene.make(BuildInTabNoDeps, { app: "paint", input: null }))
+        .loaded("app", paint)
+        .loaded("builder", builder);
+
+      s.mounted(LookInTab, BuildInTabMessage.ReadTab({ here: { ...here, running: true } }))
+        .expectMount(following)
+        .mounted(FollowTabBuild, BuildInTabMessage.FoundBuildEnded())
+        .mounted(LookInTab, BuildInTabMessage.ReadTab({ here }))
+        .expect(HtmlLocator.role("link", { name: "Play" }))
+        .toHaveAttribute("href", play)
+        .expect(HtmlLocator.role("alert"))
         .toHaveCount(0);
     }),
   );

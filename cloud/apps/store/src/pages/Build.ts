@@ -2,7 +2,7 @@
 // A build followed (S5, docs/design/store/build.html), at /build?job=<id>&app=<name>: the job's events from its
 // first (GET /v1/jobs/<id>/events), so a page opened again, or opened from the library, follows the same build. The
 // steps as BuildProgress draws them for the launcher too (@pisco-cloud/local), Stop, and Play when it is done.
-import { Effect, Layer, Option, Schema, Stream, Struct } from "effect";
+import { Effect, Layer, Option, Schedule, Schema, Stream, Struct } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { FetchHttpClient } from "effect/http";
 import { Command, Component, Mount, Router, UiSchema } from "effect/ui";
@@ -326,6 +326,10 @@ export const BuildInTabMessage = UiSchema.TaggedEnum({
   ReceivedEvent: { event: InstallEvent },
   EndedEvents: {},
   FailedEvents: { message: Schema.String },
+  // The build this page came to follow had ended: what the browser has is asked again.
+  FoundBuildEnded: {},
+  // The other tab's build ended.
+  FoundLockFree: {},
   Dragged: { drag: Drag },
   ClickedChoose: {},
   ChoseFiles: { files: Schema.Array(PersonsFile) },
@@ -360,10 +364,24 @@ export const FollowTabBuild = Mount.makeStream(
         tab.start({ app, version, input }).pipe(
           Stream.map((event) => BuildInTabMessage.ReceivedEvent({ event })),
           Stream.concat(Stream.succeed(BuildInTabMessage.EndedEvents())),
+          Stream.catchTag("NotBuilding", () => Stream.succeed(BuildInTabMessage.FoundBuildEnded())),
           Stream.catch((error) => Stream.succeed(BuildInTabMessage.FailedEvents({ message: error.message }))),
         ),
       ),
     ),
+);
+
+// While another tab builds: asked again every 3 s, until that build ends.
+export const WatchElsewhere = Mount.makeStream("WatchElsewhere", {}, (_: HTMLElement) =>
+  Stream.unwrap(
+    Effect.map(TabBuild, (tab) =>
+      Stream.fromEffectSchedule(tab.elsewhere, Schedule.spaced("3 seconds")).pipe(
+        Stream.filter((held) => !held),
+        Stream.take(1),
+        Stream.map(() => BuildInTabMessage.FoundLockFree()),
+      ),
+    ),
+  ),
 );
 
 export class StopTabBuild extends Command.Service<StopTabBuild>()("store/build/StopTabBuild", {}) {
@@ -517,6 +535,9 @@ export const BuildInTabNoDeps = Html.component({
           ? $
           : $.evolve({ tab: InTab.Failed({ message: "The builder ended before the build did." }) }),
       FailedEvents: ({ message: why }) => $.evolve({ tab: InTab.Failed({ message: why }) }),
+      FoundBuildEnded: () =>
+        following === null ? $ : $.evolve({ tab: InTab.Looking(), build: expect(FROM_A_FILE), log: [] }),
+      FoundLockFree: () => (InTab.is("Elsewhere")(tab) ? $.evolve({ tab: InTab.Looking() }) : $),
       Dragged: ({ drag }) =>
         Drag.match(drag, {
           Entered: () => $.evolve({ over: true }),
@@ -792,7 +813,11 @@ export const BuildInTabNoDeps = Html.component({
           ),
       ],
       Elsewhere: () => [
-        h.div.key("elsewhere").class(doneCard, "gap-4").children(h.p.attr("role", "status").children(oneAtATime)),
+        h.div
+          .key("elsewhere")
+          .class(doneCard, "gap-4")
+          .onMount(WatchElsewhere())
+          .children(h.p.attr("role", "status").children(oneAtATime)),
         steps,
       ],
       NoFile: ({ drop }) => [Drop(drop), steps],

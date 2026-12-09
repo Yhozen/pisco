@@ -239,6 +239,26 @@ describe("TabBuild in a browser", () => {
     }),
   );
 
+  it.effect("a page with no file, when this tab builds nothing: NotBuilding, so the page looks again", () =>
+    Effect.gen(function* () {
+      const { tab: make } = setUp();
+      const tab = yield* make;
+      const error = yield* Effect.flip(Stream.runDrain(tab.start({ app: "hello32", version: "0.3.0" })));
+
+      assert.strictEqual(error._tag, "NotBuilding");
+    }),
+  );
+
+  it.effect("another tab builds while the lock is held and this tab builds nothing", () =>
+    Effect.gen(function* () {
+      const held = setUp({ held: true });
+      assert.isTrue(yield* (yield* held.tab).elsewhere);
+
+      held.state.held = false;
+      assert.isFalse(yield* (yield* held.tab).elsewhere);
+    }),
+  );
+
   it.effect("nothing is removed while a build runs in this browser", () =>
     Effect.gen(function* () {
       const { tab: make } = setUp({ held: true });
