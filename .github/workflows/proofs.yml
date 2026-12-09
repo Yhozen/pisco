@@ -276,7 +276,8 @@ jobs:
           jobs=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" --paginate \
             -q '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | .name' || true)
           [ -n "$jobs" ] || jobs=$bad
-          issue=$(gh issue list --state open --search 'in:title "nightly proofs"' --json number,title -q '.[] | select(.title == "nightly proofs") | .number' | head -1)
+          # (by its label through the REST API: the search index lags, and missed an issue opened minutes before)
+          issue=$(gh api "repos/$GH_REPO/issues?state=open&labels=nightly&per_page=100" -q '.[] | select(.title == "nightly proofs") | .number' | head -1)
           if [ -z "$bad" ]; then
             echo "green: every job passed or was not asked for"
             [ -n "$issue" ] || exit 0
