@@ -154,7 +154,7 @@ jobs:
       - name: "the bundle, made here as release.yml makes it (a dry run)"
         if: env.DRY_RUN == 'true'
         run: |
-          tools/setup-toolchain.sh wasi mingw && rustup target add wasm32-wasip1
+          tools/setup-toolchain.sh wasi mingw clang-wasm && rustup target add wasm32-wasip1
           tools/builder-bundle.sh out/builder-site
       - name: "the tree: builder.json, its parts, and the pages (play/<v>/ and play/<v>/builder/)"
         run: |

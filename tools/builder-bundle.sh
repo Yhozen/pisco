@@ -157,7 +157,7 @@ for (const name of compiler === 'clang-wasm' ? ['pisco', 'lifter', 'kit', 'sysro
 const { parseToml } = await import(path.join(process.cwd(), 'tools/toml.mjs'));
 const recipe = (a) => parseToml(fs.readFileSync(path.join('recipes', a, 'recipe.toml'), 'utf8'), a);
 const json = { schema: 1, pisco: v, ...(compiler === 'clang-wasm' ? { compiler } : {}), clang_version: Buffer.concat(said).toString().split('\n')[0],
-  apps: apps.split(' ').map((a) => ({ name: a, inputs: (recipe(a).input || []).map((i) => i.id) })), parts };
+  apps: apps.split(' ').map((a) => ({ name: a, inputs: (recipe(a).input || []).map((i) => ({ id: i.id, sha256: [].concat(i.sha256 ?? []) })) })), parts };
 fs.writeFileSync(path.join(out, 'play', v, 'builder.json'), JSON.stringify(json, null, 1) + '\n');
 const mb = (n) => (n / 1e6).toFixed(1);
 console.log(`${out}/play/${v}/builder.json: ${Object.entries(parts).map(([k, p]) => `${k} ${mb(p.size)} MB`).join(', ')}; ${mb(Object.values(parts).reduce((n, p) => n + p.size, 0))} MB in all`);

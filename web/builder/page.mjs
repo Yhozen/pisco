@@ -27,7 +27,7 @@ async function start(input) {
   worker.postMessage({ start: { app: $('app').value, bundle, inputs: { [input.id]: input.bytes }, jobs: +q.get('jobs') || undefined, stopAfter: +q.get('stop-after') || undefined } });
 }
 // the recipe's first input is the file given (the apps a page builds have one)
-const inputId = () => json.apps.find((a) => a.name === $('app').value).inputs[0];
+const inputId = () => { const i = json.apps.find((a) => a.name === $('app').value).inputs[0]; return i.id ?? i; };
 $('go').onclick = async () => { const f = $('file').files[0]; if (f) start({ id: q.get('input-id') || inputId(), bytes: new Uint8Array(await f.arrayBuffer()) }); };
 // Stop: the worker ends, and its compilers with it; what was kept is kept, and the next build goes on from there
 // (asked first, so that the build says it ended; ended after 10 s if it has not)
