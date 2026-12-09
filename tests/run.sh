@@ -156,7 +156,8 @@
 #            manual says (tools/proofs/x86: the forms known to fail are listed there, and the step fails when the list
 #            changes); the RV64 and AArch64 front ends' integer forms against their manuals the same way
 #            (tools/proofs/rv64, tools/proofs/a64); the same facts in Lean and in Rocq; the GPU ring's model checked by
-#            TLC. 85 minutes. A leg
+#            TLC. 85 minutes the first time; then a CBMC run whose C and options are unchanged is not run again
+#            (tools/proofs/cache.py, ~/.cache/pisco-proofs). A leg
 #            whose prover is not in ~/tools/proofs is skipped (tools/proofs/setup.sh)
 #   folded   tests/folded.mjs: every record in docs/folded.md names its full text at a commit (found there when the
 #            commit is in this clone), every link to a record finds one, and no Markdown link points to a missing page

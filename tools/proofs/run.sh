@@ -36,8 +36,13 @@
 #   smt   (not in the default) how long Z3, cvc5 and Lean's bv_decide take to prove mulhu for halves of 4, 6 and 8
 #         bits (mulhu64 has halves of 32), 100 s each at most: the measure behind "the solvers do not finish it".
 #
+# The CBMC legs keep each run's answer by what CBMC reads (cache.py): the C prove() can reach, preprocessed, and the
+# options. A run whose key was answered before (proved, or stopped at its limit) is not run again; a failure always is.
+# Lean, Rocq and TLA run each time (they prove transcriptions of the C, which no key covers).
+#
 # PROOFS_TOOLS (~/tools/proofs)   PROOFS_JOBS (3: provers at once in x86; one takes up to 2.5 GB)
 # PROOFS_HARD (120: seconds a multiplication's or a division's proof may take)   PROOFS_VECTORS (2000: on the CPU)
+# PROOFS_CACHE (~/.cache/pisco-proofs; off: every run again)   PROOFS_RETRY (1: the runs stopped at their limit again)
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1   # (prove.py imports gen.py: no __pycache__ in the tree)
 R=$(cd "$(dirname "$0")/../.." && pwd)
@@ -134,6 +139,8 @@ smt() {
 
 [ $# -gt 0 ] || set -- x86 rv64 a64 lean rocq tla
 status=0
+# the key first: what it must see and must not (a second, no prover)
+case " $* " in *" x86 "*|*" rv64 "*|*" a64 "*) python3 "$H/cache.py" test || { echo "cache.py test: the key of the kept results is wrong"; exit 1; } ;; esac
 for leg in "$@"; do
   case $leg in
     x86|rv64|a64|lean|rocq|tla|smt) $leg || status=1 ;;

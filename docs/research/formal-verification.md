@@ -338,6 +338,27 @@ machine, can be tested there.
 specification disagrees with the CPU), which is why the picture above has three corners. A wrong specification and
 a wrong implementation that agree would pass a proof.
 
+**Answers kept, by what the prover reads (2026-12-09).** A CBMC run depends only on the C it reads and its
+options, so `tools/proofs/cache.py` keeps each run's answer under a key of that: the harness as `cbmc --preprocess`
+gives it for the unit, cut to what `prove()` reaches by name (anything whose name the cutter is not sure of goes
+into every key), the lifted functions' addresses numbered, CBMC's version, the options and the time limit. Proved
+runs and runs stopped at their limit are kept; failures never. Measured on a 4-core machine (`tools/proofs/run.sh
+x86`):
+
+| | |
+|---|---|
+| cold | 1,484 proved, 22 not finished in 120 s (12 on the faster machine above), 595,533 properties; the provers 5,006 s, the leg 85 min |
+| again, nothing changed | the same counts and properties; all 87 runs kept; the provers 41 s, the leg 2 min 19 s (the run on the CPU and as wasm is most of it) |
+| keying | 0.7 s a unit |
+| one lifted form changed (`add8`'s function) | 1 of 65 units' keys change (`alu_0`) |
+| a helper of `rt/cpu.h` changed (`div64x`) | 1 (`muldiv64_div64`) |
+| an unused function, or a comment, in `rt/cpu.h` | 0; CBMC's own program (`--show-goto-functions`, lines aside) is the same, checked on two units |
+| a carry made wrong in `add##N` (`rt/cpu.h`), store warm | `alu_0` proved again and fails on its 7 add and adc forms, with counterexamples; `shift` kept |
+
+The replay over the 11 merges after #217 (lifted at each one, keys compared) gave 0 units to prove again in 10 and
+all 65 in one, #239, which grew the `X86` state every `prove()` declares. rv64 and a64 keep the same way (three
+units each, cold then kept). Not covered: Lean, Rocq and TLA, which prove transcriptions of the C.
+
 ### 2. The same facts in Lean and in Rocq
 
 Both files transcribe the C by hand. What they prove is about the transcription; leg 1 is about the files.
