@@ -6,9 +6,10 @@ player. X0 measured that it works ([research/builder-in-the-page.md](research/bu
 numbers in [folded.md](folded.md#builder-x0)): Narbacular Drop built in a Chrome tab in 515 s against 210 s natively,
 hello32 in 8 s, 1.1 to 1.8 GiB of memory while building. The lifter's change it asked for first (LP) is done.
 
-Status (2026-12-08): BP1 ([below](#bp1-pisco-in-phases-and-for-webassembly)) and BP5 (the player from OPFS) done;
-the others planned. X1 (BP1 to BP5) is the engine's part, the store's S6 (BP6) the page's. The store's S6 is not
-the state research's S6 ([folded.md](folded.md#state-as-a-file-s0)).
+Status (2026-12-09): BP1 ([below](#bp1-pisco-in-phases-and-for-webassembly)) and BP5 (the player from OPFS) done;
+BP4's compiler built and checked ([below](#bp4-the-compiler-of-pisco-builds-own-llvm)); the others planned. X1 (BP1
+to BP5) is the engine's part, the store's S6 (BP6) the page's. The store's S6 is not the state research's S6
+([folded.md](folded.md#state-as-a-file-s0)).
 
 What the owner decided: rung 3 is offered as "an experiment", for about 30 MB fetched once, 1 to 2 GiB of memory
 while it builds, and minutes for a game. It is not for phones.
@@ -203,6 +204,38 @@ React Native's base, and under WASI a Linux base (its drive has links; WASI's `s
   with a cache, or once by hand on a large machine.
 - Early: one lifted piece and one runtime file compiled by it in Node's WASI, against wasi-sdk's objects.
 - The reference build runs with `LIFTER_*`, `PISCO_TRACE_PC`, `PISCO_HIGH_HEAP` and `WASI_SDK` unset.
+
+Status (2026-12-09): the compiler is built and checked; the page that uses it (BP2) is not, so Narbacular Drop in
+headless Chrome is still to do.
+
+- `tools/build-clang-wasm.sh`: LLVM at `895aa2c896ad`, fetched shallowly (one commit, 23 s); `llvm-tblgen`,
+  `llvm-min-tblgen` and `clang-tblgen` for this machine (5.5 minutes on 4 cores); then LLVM, clang and lld
+  cross-compiled by wasi-sdk 34 for `wasm32-wasip1`, single-threaded, as LLVM's multi-call `llvm-driver` holding
+  only clang and lld (its names: `clang`, `clang++`, `wasm-ld`, `ld.lld`, `lld-link`, `ld64.lld`, `lld`). What
+  makes it wasi-sdk's clang: `LLVM_VERSION_SUFFIX=-wasi-sdk` (wasi-sdk's `cmake/wasi-sdk-toolchain.cmake`), the
+  repository and revision of the `--version` line set (`LLVM_FORCE_VC_*`), the default target `wasm32-wasip1`,
+  `MinSizeRel` with assertions off, the WebAssembly target only. The host side follows YoWASP: mmap emulated, no
+  setjmp, an 8 MiB stack first, memory up to 4 GiB, no LTO.
+- YoWASP's port of LLVM's Support library to WASI is not upstream: `tools/clang-wasm/llvm-wasi.patch` is their
+  patch for LLVM 22.1, refreshed for this commit. Five things had changed in LLVM since and needed the same kind of
+  guard. One was a bug in the port: on WASI, closing a file returned whatever `errno` was left over, so every
+  compile of a file past a few kilobytes failed with "IO failure on output stream: Invalid argument" (an earlier
+  `readlink`'s `EINVAL`). The patch changes what the host program calls, not what clang or lld make.
+- On a GitHub runner the cross build took 61 minutes (3,632 s, ccache nearly cold), well inside one job's six hours,
+  so no second stage. Locally on 4 cores and 8 GB: 75 minutes. The module is 67,183,823 bytes, 20.3 MB gzipped;
+  it imports only `wasi_snapshot_preview1`. Released as `clang-wasm-895aa2c` and pinned in
+  `packaging/toolchain.lock` (`[clang-wasm]`, key `wasm32-wasip1`); `pisco toolchain fetch clang-wasm` and
+  `tools/setup-toolchain.sh clang-wasm` fetch it.
+- Checked under Node's WASI (`tools/clang-wasm/check.sh`, the module given wasi-sdk's clang's path as `argv[0]`, so
+  both read the same `clang.cfg`, headers and sysroot). The `--version` line is the same, and the whole output is
+  too. hello32, built natively through `tools/clang-wasm/logging-sdk.sh` (a wasi-sdk whose clang logs each
+  command; the manifest digest, `sha256:ad4cb50b...`, is the same as without it): all 41 compiles run again by the
+  module (8 lifted pieces, 31 runtime files, 2 generated) give the same object bytes. The link, done as the page
+  will do it (the module's `clang -###`, then the `wasm-ld` line it prints, run by the module), gives the same
+  `app.wasm` (1,802,081 bytes). So a 32-bit host made the same code here; the fallback was not needed.
+- Time, one compile at a time on the same machine: 102 to 140 s in the module against 15 to 19 s natively for
+  hello32's 41 compiles, about 7 times. That includes Node compiling the 67 MB module again for each command. The
+  times against a native build in the page are measured when BP2 runs it.
 
 ## BP5. The player from OPFS
 
