@@ -121,6 +121,7 @@ for w in $what; do
   done
   # (each side's first run beside the summary, out/perf/*.log: what .github/workflows/proofs.yml keeps)
   for s in base head; do for f in "$L/$s.1.log" "$L/$s.1.log.run"; do [ -f "$f" ] && cp "$f" "$O/$w.$s${f##*.1.log}.log"; done; done
+  for f in "$L"/*.t; do sed "s|^|${f##*/} |" "$f"; done > "$O/$w.times.log"   # (every run's numbers)
   [ $ok = 1 ] || { fail=1; continue; }
   # the checks: a side's runs all print (a fixture) or reach (a game) the same; a fixture's checksums the same on both
   # sides; a game's checkpoints its trace's
@@ -133,12 +134,12 @@ for w in $what; do
   # the times: min of each series
   awk -v w="$w" -v limit="$limit" -v note="$([ $runner = run_game ] && sed 's/: [0-9a-f]*$//' "$L/head.1.check")" '
     { split(FILENAME, p, "/"); split(p[length(p)], q, "."); s = q[1]; k = $1; v = $2 + 0
-      if (!((s, k) in m) || v < m[s, k]) m[s, k] = v; keys[k] = 1; order[k] = order[k] ? order[k] : ++n }
+      if (!((s, k) in m) || v < m[s, k]) m[s, k] = v; keys[k] = 1; if (!(k in order)) order[k] = ++n }
     END {
       bad = 0
       for (k in keys) list[order[k]] = k
       for (i = 1; i <= n; i++) { k = list[i]; b = m["base", k]; h = m["head", k]; a = m["again", k]
-        if (b <= 0) continue
+        if (!(b > 0) || !(h > 0)) { printf "FAIL  %s %-12s no time measured (base %s, head %s)\n", w, k, b, h; bad = 1; continue }
         d = 100 * (h - b) / b; noise = 100 * (a > b ? a - b : b - a) / b; lim = limit > 2 * noise ? limit : 2 * noise
         game = w == "nd" || w == "tag"; f = game ? "%9.3f" : "%9d"; unit = game ? "ms a frame" : "ms"
         info = k ~ /-wall$/   # (a game is gated on its CPU time a frame; the wall time is said: another job on the machine moves it)

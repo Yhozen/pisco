@@ -18,8 +18,9 @@ const linux = process.platform === 'linux';
 const tick = linux ? 1000 / Number(execFileSync('getconf', ['CLK_TCK']).toString().trim() || 100) : 0;
 
 // the CPU time (ms) of pid and the processes under it, all their threads: each thread's time on a CPU in ns
-// (/proc/<pid>/task/<tid>/schedstat), else the process's user and system time in clock ticks (10 ms: too coarse for
-// a window of a few hundred ms)
+// (/proc/<pid>/task/<tid>/schedstat), or the process's user and system time in clock ticks if that is more: the
+// ticks (10 ms, coarse for a window of a few hundred ms) keep the time of threads that have ended, which the
+// threads' own counts lose, so the sum never goes back
 function threads(p) {
   let sum = 0;
   try { for (const t of fs.readdirSync(`/proc/${p}/task`)) sum += Number(fs.readFileSync(`/proc/${p}/task/${t}/schedstat`, 'latin1').split(' ')[0]) / 1e6; }
@@ -36,7 +37,7 @@ function cpu(root) {
     parent.set(+p, +f[1]); used.set(+p, (+f[11] + +f[12]) * tick);
   }
   let sum = 0;
-  for (const [p, t] of used) { for (let q = p; q; q = parent.get(q)) if (q === root) { sum += threads(p) ?? t; break; } }
+  for (const [p, t] of used) { for (let q = p; q; q = parent.get(q)) if (q === root) { sum += Math.max(threads(p) ?? 0, t); break; } }
   return sum.toFixed(1);
 }
 
