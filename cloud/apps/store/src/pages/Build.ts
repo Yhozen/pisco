@@ -2,7 +2,7 @@
 // A build followed (S5, docs/design/store/build.html), at /build?job=<id>&app=<name>: the job's events from its
 // first (GET /v1/jobs/<id>/events), so a page opened again, or opened from the library, follows the same build. The
 // steps as BuildProgress draws them for the launcher too (@pisco-cloud/local), Stop, and Play when it is done.
-import { Effect, Layer, Option, Schema, Stream } from "effect";
+import { Effect, Layer, Option, Schema, Stream, Struct } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { FetchHttpClient } from "effect/http";
 import { Command, Component, Mount, Router, UiSchema } from "effect/ui";
@@ -12,7 +12,7 @@ import { BuildSteps, ended, expect, step } from "@pisco-cloud/local/BuildSteps";
 import { InstallEvent } from "@pisco-cloud/local/events";
 import { playAddress } from "@pisco-cloud/local/kept";
 import { Local } from "@pisco-cloud/local/Local";
-import { TabBuild, TabHere } from "@pisco-cloud/local/TabBuild";
+import { oneAtATime, TabBuild, TabHere } from "@pisco-cloud/local/TabBuild";
 import type { CatalogueApp, Input } from "../catalogue/app.ts";
 import { ReadApp, ReadBuilder } from "../catalogue/Catalogue.ts";
 import { aboutMinutes, fileSize, kindOf, mb, sentence, verbOf } from "../catalogue/words.ts";
@@ -33,6 +33,9 @@ const FROM_A_FILE = ["compiler", "check", "unpack", "read", "compile", "system",
 const LOG_LINES = 200;
 
 const Follow = UiSchema.TaggedEnum({
+  // No job in the address, before the browser has it: the page made at build time is this, empty, as /build serves
+  // ?where=web too.
+  Opening: {},
   Following: { stopping: Schema.Boolean },
   Done: { play: Schema.NullOr(Schema.String) },
   Stopped: {},
@@ -42,6 +45,7 @@ const Follow = UiSchema.TaggedEnum({
 });
 
 export const BuildPageMessage = UiSchema.TaggedEnum({
+  FoundNoJob: {},
   ReceivedEvent: { event: InstallEvent },
   EndedEvents: {},
   FailedEvents: { message: Schema.String },
@@ -81,6 +85,9 @@ export class FindPlay extends Command.Service<FindPlay>()("store/build/FindPlay"
   );
 }
 
+// In the browser: the address names no job.
+export const SayNoJob = Mount.make("SayNoJob", {}, (_: HTMLElement) => Effect.succeed(BuildPageMessage.FoundNoJob()));
+
 // The job's events as PISCO writes them, while the page follows it.
 export const FollowJob = Mount.makeStream("FollowJob", { args: { job: Schema.String } }, (_, { job }) =>
   Stream.unwrap(
@@ -103,10 +110,7 @@ export const BuildPageNoDeps = Html.component({
   restore: false,
 }).make({
   init: ($) => ({
-    follow:
-      $.props.job === null
-        ? Follow.Lost({ message: "This address names no build." })
-        : Follow.Following({ stopping: false }),
+    follow: $.props.job === null ? Follow.Opening() : Follow.Following({ stopping: false }),
     build: expect(FROM_A_FILE),
     log: [],
   }),
@@ -115,6 +119,7 @@ export const BuildPageNoDeps = Html.component({
     const following = Follow.is("Following")(follow) ? follow : null;
 
     return BuildPageMessage.match(message, {
+      FoundNoJob: () => $.evolve({ follow: Follow.Lost({ message: "This address names no build." }) }),
       ReceivedEvent: ({ event }) => {
         const next = step(build, event);
         const lines = event.event === "log" ? [...log, event.text].slice(-LOG_LINES) : log;
@@ -162,7 +167,12 @@ export const BuildPageNoDeps = Html.component({
     const title = entry?.title ?? h.props.app ?? "An app";
     const library = h.a.class(button()).attr("href", StoreRoute.Library.href()).children("Your library");
 
+    if (Follow.is("Opening")(model.follow)) {
+      return h.div.class("min-h-[60vh]").onMount(SayNoJob());
+    }
+
     const Side = Follow.match(model.follow, {
+      Opening: () => null,
       Following: ({ stopping }) =>
         h.div.class(doneCard, "gap-3").children(
           h.h2.class(heading).children("While it builds"),
@@ -236,6 +246,7 @@ export const BuildPageNoDeps = Html.component({
             h.div.class("[&>*+*]:mt-4").children(
               h.span.class(label).children(
                 Follow.match(model.follow, {
+                  Opening: () => "",
                   Following: () => "Building on this computer",
                   Done: () => "Built on this computer",
                   Stopped: () => "Stopped on this computer",
@@ -296,7 +307,9 @@ export const InTab = UiSchema.TaggedEnum({
   // Asking this browser what it has.
   Looking: {},
   Unsupported: {},
-  NoFile: { drop: Dropping },
+  // Another tab of this browser builds: one at a time.
+  Elsewhere: {},
+  NoFile: { drop: Dropping, compiler: Schema.Boolean },
   // The cost, then Build it here. `resume`: a build of it stopped (a reload, or Stop), and what was done is kept.
   Ready: { compiler: Schema.Boolean, resume: Schema.Boolean },
   Following: { stopping: Schema.Boolean },
@@ -340,7 +353,7 @@ export const LookInTab = Mount.make(
 // so building again after a stop mounts it again.
 export const FollowTabBuild = Mount.makeStream(
   "FollowTabBuild",
-  { args: { app: Schema.String, version: Schema.String, input: Schema.String, run: Schema.Number } },
+  { args: { app: Schema.String, version: Schema.String, input: Schema.NullOr(Schema.String), run: Schema.Number } },
   (_: HTMLElement, { app, version, input }) =>
     Stream.unwrap(
       Effect.map(TabBuild, (tab) =>
@@ -424,8 +437,11 @@ export const BuildInTabNoDeps = Html.component({
     const entry = AsyncResult.isSuccess($.queries.app) ? $.queries.app.value : null;
     const builder = AsyncResult.isSuccess($.queries.builder) ? $.queries.builder.value : null;
     const following = InTab.is("Following")(tab) ? tab : null;
-    const drop = InTab.is("NoFile")(tab) ? tab.drop : null;
-    const dropped = (next: typeof Dropping.Type) => $.evolve({ tab: InTab.NoFile({ drop: next }) });
+    const noFile = InTab.is("NoFile")(tab) ? tab : null;
+    const drop = noFile?.drop ?? null;
+
+    const dropped = (next: typeof Dropping.Type, compiler = noFile?.compiler ?? false) =>
+      $.evolve({ tab: InTab.NoFile({ drop: next, compiler }) });
 
     const take = (files: ReadonlyArray<File>) => {
       const [file] = files;
@@ -434,9 +450,9 @@ export const BuildInTabNoDeps = Html.component({
         return $.evolve({ over: false });
       }
 
-      return $.evolve({ over: false, tab: InTab.NoFile({ drop: Dropping.Reading({ file, percent: 0 }) }) }).run(
-        ReadFile.make({ file }).pipe(Command.map((reading) => BuildInTabMessage.HeardReading({ reading }))),
-      );
+      return dropped(Dropping.Reading({ file, percent: 0 }))
+        .evolve({ over: false })
+        .run(ReadFile.make({ file }).pipe(Command.map((reading) => BuildInTabMessage.HeardReading({ reading }))));
     };
 
     return BuildInTabMessage.match(message, {
@@ -449,6 +465,10 @@ export const BuildInTabNoDeps = Html.component({
           return $.evolve({ tab: InTab.Following({ stopping: false }), run: run + 1 });
         }
 
+        if (here.elsewhere) {
+          return $.evolve({ tab: InTab.Elsewhere() });
+        }
+
         const stopped = here.last?.state === "interrupted" || here.last?.state === "cancelled";
 
         if (here.built !== null && !stopped) {
@@ -457,18 +477,20 @@ export const BuildInTabNoDeps = Html.component({
 
         return here.input
           ? $.evolve({ tab: InTab.Ready({ compiler: here.compiler, resume: stopped }) })
-          : dropped(Dropping.Waiting());
+          : dropped(Dropping.Waiting(), here.compiler);
       },
       FailedLook: ({ message: why }) => $.evolve({ tab: InTab.Failed({ message: why }) }),
       ClickedBuild: () =>
-        InTab.is("Ready")(tab) || InTab.is("Stopped")(tab) || InTab.is("Failed")(tab)
+        (InTab.is("Ready")(tab) || InTab.is("Stopped")(tab) || InTab.is("Failed")(tab)) && $.props.input !== null
           ? $.evolve({ tab: InTab.Following({ stopping: false }), build: expect(FROM_A_FILE), log: [], run: run + 1 })
           : $,
       ClickedStop: () =>
         following === null || following.stopping
           ? $
           : $.evolve({ tab: InTab.Following({ stopping: true }) }).run(StopTabBuild.make()),
-      ReceivedEvent: ({ event }) => {
+      ReceivedEvent: ({ event: said }) => {
+        // The input's id ("program") under the check step says nothing to a person.
+        const event = said.event === "step" ? Struct.omit(said, ["input"]) : said;
         const next = step(build, event);
         const lines = event.event === "log" ? [...log, event.text].slice(-LOG_LINES) : log;
         const now = $.evolve({ build: next, log: lines });
@@ -623,13 +645,14 @@ export const BuildInTabNoDeps = Html.component({
     const Side = InTab.match(tab, {
       Looking: () => null,
       Unsupported: () => null,
-      NoFile: () =>
+      Elsewhere: () => null,
+      NoFile: ({ compiler }) =>
         h.div
           .class(doneCard, "gap-4")
           .children(
             h.h2.class(heading).children("Building in this tab"),
             h.p.class(small, muted).children("An experiment. Once your file is here, this is what it takes:"),
-            cost(false),
+            cost(compiler),
           ),
       Ready: ({ compiler, resume }) =>
         h.div.class(doneCard, "gap-4").children(
@@ -721,6 +744,7 @@ export const BuildInTabNoDeps = Html.component({
     const where = InTab.match(tab, {
       Looking: () => "Building in this tab · experiment",
       Unsupported: () => "Building in this tab · experiment",
+      Elsewhere: () => "Building in this tab · experiment",
       NoFile: () => "Building in this tab · experiment",
       Ready: () => "Building in this tab · experiment",
       Following: () => "Building in this tab · experiment",
@@ -747,13 +771,13 @@ export const BuildInTabNoDeps = Html.component({
           ),
       );
 
-    const progress = BuildProgress(h, model.build, title, {
-      done: `${title} is built in this browser.`,
-      list: `Building ${title}`,
-    });
+    const words = { done: `${title} is built in this browser.`, list: `Building ${title}` };
+    const progress = BuildProgress(h, model.build, title, words);
+    // Before it starts: the steps alone, without a head that would say it waits.
+    const steps = BuildProgress(h, model.build, title, { ...words, head: false });
 
     const Main = InTab.match(tab, {
-      Looking: () => [h.p.key("looking").class(muted).children("Looking at what this browser keeps…"), progress],
+      Looking: () => [h.p.key("looking").class(muted).children("Looking at what this browser keeps…"), steps],
       Unsupported: () => [
         h.div
           .key("unsupported")
@@ -762,13 +786,17 @@ export const BuildInTabNoDeps = Html.component({
             h.p
               .attr("role", "alert")
               .children(
-                "This browser cannot build apps in a tab: it needs one that keeps files for a site and runs workers in an isolated page, as Chrome and Edge on a computer do.",
+                "This browser cannot build apps here. Chrome or Edge on a computer can, and so can PISCO on your computer.",
               ),
             h.div.class(row).children(getPisco, appPage),
           ),
       ],
-      NoFile: ({ drop }) => [Drop(drop), progress],
-      Ready: () => [progress],
+      Elsewhere: () => [
+        h.div.key("elsewhere").class(doneCard, "gap-4").children(h.p.attr("role", "status").children(oneAtATime)),
+        steps,
+      ],
+      NoFile: ({ drop }) => [Drop(drop), steps],
+      Ready: () => [steps],
       Following: () => [progress],
       Done: () => [progress],
       Stopped: () => [progress],
@@ -802,29 +830,28 @@ export const BuildInTabNoDeps = Html.component({
         ? h.div
         : InTab.is("Looking")(tab)
           ? h.div.onMount(LookInTab({ app, version, input: input_ }))
-          : InTab.is("Following")(tab) && input_ !== null
+          : InTab.is("Following")(tab)
             ? h.div.onMount(FollowTabBuild({ app, version, input: input_, run: model.run }))
             : h.div;
 
+    // Two columns: the steps, then what is printed, at the left; the card at the right, over both rows. In one column
+    // (a narrow window) the card comes before what is printed.
     return page
-      .class("grid grid-cols-[minmax(0,1fr)_20rem] items-start gap-12 py-8 max-[60rem]:grid-cols-1 max-[60rem]:gap-8")
+      .class(
+        "grid grid-cols-[minmax(0,1fr)_20rem] items-start gap-x-12 gap-y-10 py-8 max-[60rem]:grid-cols-1 max-[60rem]:gap-8",
+      )
       .children(
-        h.div
-          .class("grid gap-10")
-          .children(
-            Head,
-            Main,
-            model.log.length > 0 &&
-              h.details.children(
-                h.summary.class(small).children("What PISCO is printing"),
-                h.pre
-                  .class(
-                    "mt-3 max-h-64 overflow-auto rounded-sm border border-rule bg-surface p-3 font-mono text-xs leading-[1.55] whitespace-pre-wrap text-muted",
-                  )
-                  .children(model.log.join("\n")),
-              ),
+        h.div.class("grid gap-10").children(Head, Main),
+        h.aside.class("row-span-2").children(Side),
+        model.log.length > 0 &&
+          h.details.children(
+            h.summary.class(small).children("What PISCO is printing"),
+            h.pre
+              .class(
+                "mt-3 max-h-64 overflow-auto rounded-sm border border-rule bg-surface p-3 font-mono text-xs leading-[1.55] whitespace-pre-wrap text-muted",
+              )
+              .children(model.log.join("\n")),
           ),
-        h.aside.children(Side),
       );
   },
 });

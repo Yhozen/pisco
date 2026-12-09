@@ -3,122 +3,19 @@
 // browser's does: two apps that share a file, a removal, the space, the builds written down, a file kept.
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
-import type { Entry, Folder } from "../src/kept.ts";
-import { builtApps, compilerKept, inputKept, keepInput, lastJob, removeApp, spaceOf } from "../src/kept.ts";
-
-const gone = () => Object.assign(new Error("not found"), { name: "NotFoundError" });
-
-// A folder as OPFS has it: names to folders or files; a file is written whole when its stream closes.
-class MemoryFolder implements Folder {
-  readonly kind = "directory";
-  readonly children = new Map<string, MemoryFolder | MemoryFile>();
-
-  getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<Folder> {
-    const found = this.children.get(name);
-
-    if (found?.kind === "directory") {
-      return Promise.resolve(found);
-    }
-
-    if (found !== undefined || options?.create !== true) {
-      return Promise.reject(gone());
-    }
-
-    const made = new MemoryFolder();
-    this.children.set(name, made);
-
-    return Promise.resolve(made);
-  }
-
-  getFileHandle(name: string, options?: { create?: boolean }): Promise<Entry> {
-    const found = this.children.get(name);
-
-    if (found?.kind === "file") {
-      return Promise.resolve(found);
-    }
-
-    if (found !== undefined || options?.create !== true) {
-      return Promise.reject(gone());
-    }
-
-    const made = new MemoryFile(this, name);
-    this.children.set(name, made);
-
-    return Promise.resolve(made);
-  }
-
-  removeEntry(name: string): Promise<void> {
-    return this.children.delete(name) ? Promise.resolve() : Promise.reject(gone());
-  }
-
-  async *entries(): AsyncIterable<[string, Folder | Entry]> {
-    yield* this.children.entries();
-  }
-
-  // Test helpers: a file put at a path, and the paths of every file below.
-  put(path: string, data: string | Uint8Array<ArrayBuffer>): void {
-    const names = path.split("/");
-    const name = names.pop() ?? "";
-    let at: MemoryFolder = this;
-
-    for (const part of names) {
-      const next = at.children.get(part);
-      const folder = next?.kind === "directory" ? next : new MemoryFolder();
-      at.children.set(part, folder);
-      at = folder;
-    }
-
-    const file = new MemoryFile(at, name);
-    file.data = new Blob([data]);
-    at.children.set(name, file);
-  }
-
-  paths(prefix = ""): ReadonlyArray<string> {
-    return [...this.children].flatMap(([name, child]) =>
-      child.kind === "directory" ? child.paths(`${prefix}${name}/`) : [`${prefix}${name}`],
-    );
-  }
-}
-
-class MemoryFile implements Entry {
-  readonly kind = "file";
-  data = new Blob([]);
-
-  private readonly folder: MemoryFolder;
-  private name: string;
-
-  constructor(folder: MemoryFolder, name: string) {
-    this.folder = folder;
-    this.name = name;
-  }
-
-  getFile(): Promise<Blob> {
-    return Promise.resolve(this.data);
-  }
-
-  createWritable(): Promise<WritableStream<Blob | BufferSource>> {
-    const parts: Array<Blob | BufferSource> = [];
-
-    return Promise.resolve(
-      new WritableStream({
-        write: (part) => {
-          parts.push(part);
-        },
-        close: () => {
-          this.data = new Blob(parts);
-        },
-      }),
-    );
-  }
-
-  move = (name: string): Promise<void> => {
-    this.folder.children.delete(this.name);
-    this.folder.children.set(name, this);
-    this.name = name;
-
-    return Promise.resolve();
-  };
-}
+import { createHash } from "node:crypto";
+import {
+  builtApps,
+  compilerKept,
+  freeCompiler,
+  inputKept,
+  keepInput,
+  lastJob,
+  markJob,
+  removeApp,
+  spaceOf,
+} from "../src/kept.ts";
+import { MemoryFolder } from "./memory.ts";
 
 const drive = (files: Record<string, number>) =>
   JSON.stringify({
@@ -142,12 +39,26 @@ const twoApps = () => {
   root.put(`${top}/files/sha256/mine`, new Uint8Array(10));
   root.put(`${top}/files/sha256/wad`, new Uint8Array(1000));
   // An image half written: no index yet, so not an app.
-  root.put(`${top}/images/tag/0.3.0/drive.json`, drive({ wad: 1000 }));
+  root.put(`${top}/images/tag/0.3.0/drive.json`, drive({ other: 7 }));
 
   return root;
 };
 
 const promise = <A>(f: () => Promise<A>) => Effect.promise(f);
+
+// Node's SHA-256, fed as the page feeds web/sha256.mjs's.
+const hasher = () => {
+  const hash = createHash("sha256");
+
+  return {
+    update: (bytes: Uint8Array) => {
+      hash.update(bytes);
+    },
+    hex: () => hash.digest("hex"),
+  };
+};
+
+const hexOf = (text: string) => createHash("sha256").update(text).digest("hex");
 
 describe("what the builder keeps", () => {
   it.effect("the apps built: an image counts once its index is there; what removing it gives back", () =>
@@ -170,7 +81,10 @@ describe("what the builder keeps", () => {
   it.effect("an app removed: its image, and the files no other app uses; a shared file stays", () =>
     Effect.gen(function* () {
       const root = twoApps();
-      yield* promise(() => removeApp(root, "hello32"));
+      const given = yield* promise(() => removeApp(root, "hello32", "0.3.0"));
+
+      // its blob (5), its index (2), its drive.json, and the file only it used (10)
+      assert.strictEqual(given, 5 + 2 + drive({ shared: 100, mine: 10 }).length + 10);
 
       const left = root.paths();
       assert.notInclude(left, "pisco-build/files/sha256/mine");
@@ -181,6 +95,61 @@ describe("what the builder keeps", () => {
         (yield* promise(() => builtApps(root))).map(({ app }) => app),
         ["doom"],
       );
+    }),
+  );
+
+  it.effect("a file an image still being written names stays: the build writing it took it as there", () =>
+    Effect.gen(function* () {
+      const root = twoApps();
+      root.put("pisco-build/images/tag/0.3.0/drive.json", drive({ mine: 10 }));
+      yield* promise(() => removeApp(root, "hello32", "0.3.0"));
+
+      assert.include(root.paths(), "pisco-build/files/sha256/mine");
+    }),
+  );
+
+  it.effect("one version removed; another of the same app stays", () =>
+    Effect.gen(function* () {
+      const root = twoApps();
+      root.put("pisco-build/images/hello32/0.4.0/index.json", "{}");
+      root.put("pisco-build/images/hello32/0.4.0/drive.json", drive({ mine: 10 }));
+      yield* promise(() => removeApp(root, "hello32", "0.3.0"));
+
+      assert.include(root.paths(), "pisco-build/files/sha256/mine");
+      assert.deepStrictEqual(
+        (yield* promise(() => builtApps(root))).map(({ app, version }) => `${app} ${version}`).toSorted(),
+        ["doom 0.3.0", "hello32 0.4.0"],
+      );
+    }),
+  );
+
+  it.effect("the compiler and the cache freed; the apps stay", () =>
+    Effect.gen(function* () {
+      const root = twoApps();
+      root.put("pisco-build/toolchain/c", new Uint8Array(3));
+      root.put("pisco-build/cache/lift/x.o", new Uint8Array(2));
+      yield* promise(() => freeCompiler(root));
+
+      const left = root.paths();
+      assert.isFalse(
+        left.some((path) => path.startsWith("pisco-build/toolchain") || path.startsWith("pisco-build/cache")),
+      );
+      assert.include(left, "pisco-build/images/doom/0.3.0/index.json");
+    }),
+  );
+
+  it.effect("a build the store ended itself is written down cancelled", () =>
+    Effect.gen(function* () {
+      const root = new MemoryFolder();
+      root.put("pisco-build/jobs/j.json", JSON.stringify({ id: "j", app: "hello32", state: "running", started: "x" }));
+      yield* promise(() => markJob(root, "j", "cancelled"));
+
+      assert.deepStrictEqual(yield* promise(() => lastJob(root, "hello32", false)), {
+        id: "j",
+        app: "hello32",
+        state: "cancelled",
+      });
+      assert.deepStrictEqual(root.paths(), ["pisco-build/jobs/j.json"]);
     }),
   );
 
@@ -230,11 +199,26 @@ describe("what the builder keeps", () => {
   it.effect("a file kept: by its sha256, written whole, nothing left under another name", () =>
     Effect.gen(function* () {
       const root = new MemoryFolder();
-      yield* promise(() => keepInput(root, new Blob(["MZ installer"]), "ff00"));
+      const hex = hexOf("MZ installer");
+      yield* promise(() => keepInput(root, new Blob(["MZ installer"]), hex, hasher()));
 
-      assert.deepStrictEqual(root.paths(), ["pisco-build/inputs/sha256/ff00"]);
-      assert.strictEqual(yield* promise(async () => (await inputKept(root, "ff00"))?.text()), "MZ installer");
+      assert.deepStrictEqual(root.paths(), [`pisco-build/inputs/sha256/${hex}`]);
+      assert.strictEqual(yield* promise(async () => (await inputKept(root, hex))?.text()), "MZ installer");
       assert.isNull(yield* promise(() => inputKept(root, "0000")));
+    }),
+  );
+
+  it.effect("a file that is not the sha256 it was given is not kept, under any name", () =>
+    Effect.gen(function* () {
+      const root = new MemoryFolder();
+      const hex = hexOf("MZ installer");
+
+      const refused = yield* Effect.flip(
+        Effect.tryPromise(() => keepInput(root, new Blob(["MZ installer, changed"]), hex, hasher())),
+      );
+
+      assert.match(String(refused.cause), /it is not/);
+      assert.deepStrictEqual(root.paths(), []);
     }),
   );
 

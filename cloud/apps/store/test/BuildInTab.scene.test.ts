@@ -36,7 +36,7 @@ const build: ReadonlyArray<InstallEvent> = [
   { event: "step", step: "compiler", text: "Getting the compiler", total: 98_400_000, t: 0.1 },
   { event: "progress", step: "compiler", bytes: 98_400_000, total: 98_400_000, t: 4 },
   { event: "step-done", step: "compiler", seconds: 4, t: 4.1 },
-  { event: "step", step: "check", text: "Checking it is the right file", input: "installer", t: 4.1 },
+  { event: "step", step: "check", text: "Checking it is the right file", input: "program", t: 4.1 },
   { event: "step-done", step: "check", seconds: 0.4, t: 4.5 },
   { event: "step", step: "unpack", text: "Unpacking the installer", t: 4.5 },
   { event: "step-done", step: "unpack", seconds: 2.7, t: 7.2 },
@@ -177,7 +177,7 @@ describe("a build in this tab", () => {
       const s = yield* open(yield* fake({ supported: false }));
 
       s.expect(HtmlLocator.role("alert"))
-        .toHaveText(/This browser cannot build apps in a tab/)
+        .toHaveText(/This browser cannot build apps here\./)
         .expect(link("Get PISCO"))
         .toHaveAttribute("href", "/get?app=paint")
         .expect(button("Build it here"))
@@ -305,6 +305,57 @@ describe("a build in this tab", () => {
 
       const s = yield* open(tab, null);
       s.expect(link("Play")).toHaveAttribute("href", play);
+    }),
+  );
+
+  it.effect(
+    "started from /check, then the app's page: the page with no file follows the same build, and stops it",
+    () =>
+      Effect.gen(function* () {
+        const tab = yield* fake({ supported: true, inputs: [right] });
+        const building = yield* Effect.forkChild(said(tab, build.slice(0, 5)));
+        yield* Effect.yieldNow;
+
+        // The app's page links to the build without the file: the page follows the build this tab runs.
+        const s = yield* open(tab, null);
+        const following = FollowTabBuild({ app: "paint", version: builder.pisco, input: null, run: 1 });
+        s.expectMount(following);
+        heard(s, build.slice(0, 5))
+          .expect(HtmlLocator.role("list", { name: "Building Paint" }))
+          .toHaveText(/Checking it is the right file: now/)
+          .click(button("Stop building"))
+          .expectExact(StopTabBuild)
+          .resolve(StopTabBuild, Component.noop);
+
+        yield* tab.tab.stop;
+        const rest = (yield* Fiber.join(building)).slice(5);
+        heard(s, rest)
+          .expect(HtmlLocator.role("heading", { name: "Stopped." }))
+          .toExist();
+      }),
+  );
+
+  it.effect("another tab of this browser builds: said, with nothing to press", () =>
+    Effect.gen(function* () {
+      const s = yield* open(yield* fake({ supported: true, inputs: [right], elsewhere: true }));
+
+      s.expect(HtmlLocator.role("status"))
+        .toHaveText("A build is running in another tab of this browser. One at a time.")
+        .expect(HtmlLocator.role("button"))
+        .toHaveCount(0);
+    }),
+  );
+
+  it.effect("before it starts, no head says it waits; the check step does not name the input's id", () =>
+    Effect.gen(function* () {
+      const tab = yield* fake({ supported: true, inputs: [right] });
+      const s = yield* open(tab);
+      s.expect(Locator.text("Waiting…")).toBeAbsent().click(button("Build it here")).expectMount(started());
+      heard(s, build.slice(0, 6))
+        .expect(Locator.text("Checking it is the right file"))
+        .toExist()
+        .expect(Locator.text("program"))
+        .toBeAbsent();
     }),
   );
 

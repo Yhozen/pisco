@@ -55,9 +55,10 @@ const named = (tag, words) => `[...document.querySelectorAll(${JSON.stringify(ta
 const go = async (url) => { await send('Page.navigate', { url }); await sleep(500); };
 
 await send('Runtime.enable'); await send('Page.enable');
-// THEME=dark|light: the store's theme, as a person's choice is kept; WIDTH=390: a phone's width
+// THEME=dark|light: the store's theme, as a person's choice is kept; WIDTH=390: a phone's width, with a mouse (a
+// phone itself, its pointer coarse, is offered no build: the tests say so)
 const width = +(process.env.WIDTH || 1280);
-await send('Emulation.setDeviceMetricsOverride', { width, height: 1400, deviceScaleFactor: 1, mobile: width < 600 });
+await send('Emulation.setDeviceMetricsOverride', { width, height: 1400, deviceScaleFactor: 1, mobile: false });
 if (process.env.THEME) { await go(origin); await run(`localStorage.setItem('pisco-theme', ${JSON.stringify(process.env.THEME)}), true`); }
 
 // /check: the file dropped on the page; its fingerprint read in the tab

@@ -6,6 +6,7 @@ import { Router } from "effect/ui";
 import { BrowserHost, BrowserRouter, HtmlHydrate } from "effect/ui/html";
 import { App } from "./App.ts";
 import { TabBuild } from "@pisco-cloud/local/TabBuild";
+import { Sha256 } from "../../../../web/sha256.mjs";
 import { Catalogue } from "./catalogue/Catalogue.ts";
 import { notFoundId } from "./pages/NotHere.ts";
 import { StoreRoute } from "./routes.ts";
@@ -38,7 +39,7 @@ if (app !== null) {
       BrowserRouter.layer({ routes: StoreRoute }),
       Catalogue.layerHttp.pipe(Layer.provide(FetchHttpClient.layer)),
       // Once for the whole store, so a build in this tab goes on from page to page.
-      TabBuild.layerBrowser,
+      TabBuild.layerBrowser(() => new Sha256()),
     ]),
     Layer.launch,
     Effect.runFork,

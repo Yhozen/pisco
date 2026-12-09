@@ -145,23 +145,33 @@ const sizeOf = async (folder: Folder | null): Promise<number> => {
 export const buildFolder = (root: Folder, create = false) => folderAt(root, ["pisco-build"], create);
 
 // A file written whole: under a name of its own, moved to its name once closed, so a tab closed part way leaves no
-// file of that name (opfs.mjs does the same). Where the browser cannot move a file, it is written in place.
-export const writeWhole = async (folder: Folder, name: string, data: Blob): Promise<void> => {
-  const entry = await folder.getFileHandle(`${name}.writing~`, { create: true });
-  const movable = entry.move !== undefined;
-  const target = movable ? entry : await folder.getFileHandle(name, { create: true });
-  await data.stream().pipeTo(await target.createWritable());
-
-  if (movable && entry.move !== undefined) {
-    await folder.removeEntry(name).catch(() => undefined);
-    await entry.move(name);
-  } else {
-    await folder.removeEntry(`${name}.writing~`).catch(() => undefined);
+// file of that name (opfs.mjs does the same). A browser that cannot move a file does not build here (TabBuild).
+const moved = async (folder: Folder, entry: Entry, name: string): Promise<void> => {
+  if (entry.move === undefined) {
+    throw new Error("this browser cannot move a file in its storage");
   }
+
+  await folder.removeEntry(name).catch(() => undefined);
+  await entry.move(name);
 };
 
-// The file dropped, kept by its sha256 where the builder looks for it (inputs/sha256/<hex>), unless it is there.
-export const keepInput = async (root: Folder, file: Blob, sha256: string): Promise<void> => {
+export const writeWhole = async (folder: Folder, name: string, data: Blob): Promise<void> => {
+  const entry = await folder.getFileHandle(`${name}.writing~`, { create: true });
+  await data.stream().pipeTo(await entry.createWritable());
+  await moved(folder, entry, name);
+};
+
+// A SHA-256 fed piece by piece (web/sha256.mjs's Sha256).
+export interface Hasher {
+  update(bytes: Uint8Array): void;
+  hex(): string;
+}
+
+export class NotThatFile extends Error {}
+
+// The file dropped, kept by its sha256 where the builder looks for it (inputs/sha256/<hex>), unless it is there. It
+// is hashed as it is copied, and a file that is not `sha256` is not kept.
+export const keepInput = async (root: Folder, file: Blob, sha256: string, hasher: Hasher): Promise<void> => {
   const top = await folderAt(root, ["pisco-build", "inputs", "sha256"], true);
 
   if (top === null) {
@@ -170,17 +180,36 @@ export const keepInput = async (root: Folder, file: Blob, sha256: string): Promi
 
   const kept = await fileAt(top, [sha256]);
 
-  if (kept === null || kept.size !== file.size) {
-    await writeWhole(top, sha256, file);
+  if (kept !== null && kept.size === file.size) {
+    return;
   }
+
+  const entry = await top.getFileHandle(`${sha256}.writing~`, { create: true });
+  const [toDisk, toHash] = file.stream().tee();
+  const writing = toDisk.pipeTo(await entry.createWritable());
+
+  for await (const piece of toHash) {
+    hasher.update(piece);
+  }
+
+  await writing;
+
+  if (hasher.hex() !== sha256) {
+    await top.removeEntry(`${sha256}.writing~`).catch(() => undefined);
+
+    throw new NotThatFile(`the file changed after it was checked: it is not ${sha256}`);
+  }
+
+  await moved(top, entry, sha256);
 };
 
 export const inputKept = async (root: Folder, sha256: string): Promise<Blob | null> =>
   fileAt(root, ["pisco-build", "inputs", "sha256", sha256]);
 
-// Each image kept: its app, its version, and the files its drive names (by sha256, with their sizes).
+// Each image kept, or being written: its app, its version, whether its index is there (an image is there once its
+// index is: the builder writes it last), and the files its drive names (by sha256, with their sizes).
 const images = async (root: Folder) => {
-  const found: Array<{ app: string; version: string; folder: Folder; files: Map<string, number> }> = [];
+  const found: Array<{ app: string; version: string; folder: Folder; whole: boolean; files: Map<string, number> }> = [];
 
   for (const [app, byApp] of await children(await folderAt(root, ["pisco-build", "images"]))) {
     if (!isFolder(byApp)) {
@@ -188,11 +217,11 @@ const images = async (root: Folder) => {
     }
 
     for (const [version, folder] of await children(byApp)) {
-      // An image is there once its index is: the builder writes it last.
-      if (!isFolder(folder) || (await fileAt(folder, ["index.json"])) === null) {
+      if (!isFolder(folder)) {
         continue;
       }
 
+      const whole = (await fileAt(folder, ["index.json"])) !== null;
       const drive = decodeDrive((await textAt(folder, ["drive.json"])) ?? "");
       const files = new Map<string, number>();
 
@@ -202,7 +231,7 @@ const images = async (root: Folder) => {
         }
       }
 
-      found.push({ app, version, folder, files });
+      found.push({ app, version, folder, whole, files });
     }
   }
 
@@ -218,39 +247,50 @@ export const builtApps = async (root: Folder): Promise<ReadonlyArray<BuiltApp>> 
   const all = await images(root);
 
   return Promise.all(
-    all.map(async ({ app, version, folder, files }) => {
-      const others = new Set(
-        all.filter((image) => image.folder !== folder).flatMap((image) => [...image.files.keys()]),
-      );
+    all
+      .flatMap(({ whole, ...image }) => (whole ? [image] : []))
+      .map(async ({ app, version, folder, files }) => {
+        const others = new Set(
+          all.filter((image) => image.folder !== folder).flatMap((image) => [...image.files.keys()]),
+        );
 
-      const blobs = await sizeOf(await folderAt(folder, ["blobs"]));
+        const blobs = await sizeOf(await folderAt(folder, ["blobs"]));
 
-      return {
-        app,
-        version,
-        bytes: blobs + total(files.values()),
-        own: blobs + total([...files].flatMap(([sha256, size]) => (others.has(sha256) ? [] : [size]))),
-        play: playAddress(app, version),
-      };
-    }),
+        return {
+          app,
+          version,
+          bytes: blobs + total(files.values()),
+          own: blobs + total([...files].flatMap(([sha256, size]) => (others.has(sha256) ? [] : [size]))),
+          play: playAddress(app, version),
+        };
+      }),
   );
 };
 
-// An app removed, every version of it: its index first (so the player no longer takes it), then the rest, then each
-// file no other image names. A file another image uses stays (BP5: a file removed while an app plays fails it).
-export const removeApp = async (root: Folder, app: string): Promise<void> => {
+// A version of an app removed: its index first (so the player no longer takes it), then the rest, then each file no
+// other image names, those of an image still being written too. A file another image uses stays (BP5: a file removed
+// while an app plays fails it). Run while no build runs in this browser (TabBuild holds the builder's lock): a build
+// does not write a file of files/sha256/ that is there already. The bytes it gave back.
+export const removeApp = async (root: Folder, app: string, version: string): Promise<number> => {
   const all = await images(root);
-  const mine = all.filter((image) => image.app === app);
-  const others = new Set(all.filter((image) => image.app !== app).flatMap((image) => [...image.files.keys()]));
+  const mine = all.find((image) => image.app === app && image.version === version);
 
-  for (const { folder } of mine) {
-    await folder.removeEntry("index.json").catch(() => undefined);
+  if (mine === undefined) {
+    return 0;
   }
 
-  const byApp = await folderAt(root, ["pisco-build", "images"]);
+  const others = new Set(all.filter((image) => image !== mine).flatMap((image) => [...image.files.keys()]));
+  let bytes = await sizeOf(mine.folder);
+  await mine.folder.removeEntry("index.json").catch(() => undefined);
+
+  const byApp = await folderAt(root, ["pisco-build", "images", app]);
 
   try {
-    await byApp?.removeEntry(app, { recursive: true });
+    await byApp?.removeEntry(version, { recursive: true });
+
+    if (byApp !== null && (await children(byApp)).length === 0) {
+      await (await folderAt(root, ["pisco-build", "images"]))?.removeEntry(app);
+    }
   } catch (error) {
     if (!isGone(error)) {
       throw error;
@@ -259,11 +299,45 @@ export const removeApp = async (root: Folder, app: string): Promise<void> => {
 
   const files = await folderAt(root, ["pisco-build", "files", "sha256"]);
 
-  for (const sha256 of new Set(mine.flatMap((image) => [...image.files.keys()]))) {
-    if (!others.has(sha256)) {
-      await files?.removeEntry(sha256).catch(() => undefined);
+  for (const sha256 of mine.files.keys()) {
+    if (!others.has(sha256) && files !== null) {
+      const file = await fileAt(files, [sha256]);
+      await files.removeEntry(sha256).catch(() => undefined);
+      bytes += file?.size ?? 0;
     }
   }
+
+  return bytes;
+};
+
+// The compiler's parts and pisco's cache removed: the next build fetches the parts again and compiles everything.
+// Under the same lock as removeApp.
+export const freeCompiler = async (root: Folder): Promise<void> => {
+  const top = await buildFolder(root);
+
+  for (const name of ["toolchain", "cache"]) {
+    await top?.removeEntry(name, { recursive: true }).catch(() => undefined);
+  }
+};
+
+// A build written down, changed: what TabBuild says of a build it ended itself.
+export const markJob = async (root: Folder, id: string, state: string): Promise<void> => {
+  const jobs = await folderAt(root, ["pisco-build", "jobs"]);
+  const text = jobs === null ? null : await textAt(jobs, [`${id}.json`]);
+
+  if (jobs === null || text === null) {
+    return;
+  }
+
+  const job = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)))(text);
+
+  const next = JSON.stringify(
+    { ...Option.getOrElse(job, () => ({})), state, ended: new Date().toISOString() },
+    null,
+    1,
+  );
+
+  await writeWhole(jobs, `${id}.json`, new Blob([`${next}\n`]));
 };
 
 export const spaceOf = async (root: Folder): Promise<TabSpace> => {

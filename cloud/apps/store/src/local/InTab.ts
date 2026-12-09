@@ -9,7 +9,7 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Mount, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { piscoHere } from "@pisco-cloud/local/probe";
-import { TabBuild } from "@pisco-cloud/local/TabBuild";
+import { isPhone, TabBuild } from "@pisco-cloud/local/TabBuild";
 import { ReadBuilder } from "../catalogue/Catalogue.ts";
 import { PlayIcon } from "../components/icons.ts";
 import { PersonsFile } from "../file/browser.ts";
@@ -20,13 +20,21 @@ import { button, muted, small } from "../ui/style.ts";
 const Offer = UiSchema.TaggedEnum({
   Silent: {},
   // `play`: the player's address for it, built in this browser already.
-  Offered: { supported: Schema.Boolean, play: Schema.NullOr(Schema.String) },
+  // `building`: this tab builds it now.
+  Offered: { supported: Schema.Boolean, play: Schema.NullOr(Schema.String), building: Schema.Boolean },
   Keeping: {},
   Failed: { message: Schema.String },
 });
 
 export const InTabMessage = UiSchema.TaggedEnum({
-  ReadInTab: { pisco: Schema.Boolean, supported: Schema.Boolean, play: Schema.NullOr(Schema.String) },
+  ReadInTab: {
+    pisco: Schema.Boolean,
+    // A phone: rung 3 is not offered there.
+    phone: Schema.Boolean,
+    supported: Schema.Boolean,
+    building: Schema.Boolean,
+    play: Schema.NullOr(Schema.String),
+  },
   ClickedBuild: {},
   KeptInput: {},
   FailedKeep: { message: Schema.String },
@@ -45,7 +53,9 @@ export const ReadInTab = Mount.make(
 
       return InTabMessage.ReadInTab({
         pisco,
+        phone: isPhone(),
         supported,
+        building: (yield* tab.building) === app,
         play: built.find((b) => b.app === app && b.version === version)?.play ?? null,
       });
     }),
@@ -85,8 +95,8 @@ export const InTabNoDeps = Html.component({
   init: () => Offer.Silent(),
   update: ($, message) =>
     InTabMessage.match(message, {
-      ReadInTab: ({ pisco, supported, play }) =>
-        pisco ? $.set(Offer.Silent()) : $.set(Offer.Offered({ supported, play })),
+      ReadInTab: ({ pisco, phone, supported, building, play }) =>
+        pisco || phone ? $.set(Offer.Silent()) : $.set(Offer.Offered({ supported, play, building })),
       ClickedBuild: () => {
         const { file } = $.props;
 
@@ -120,25 +130,32 @@ export const InTabNoDeps = Html.component({
     return root.onMount(ReadInTab({ app, version: builder.pisco })).children(
       Offer.match(offer, {
         Silent: () => null,
-        Offered: ({ supported, play }) => [
-          play !== null &&
-            h.a
-              .key("play")
-              .class(button("power", "lg"), "w-full [&>svg]:size-[1.1em]")
-              .attrs({ href: play, rel: "external" })
-              .children(PlayIcon(h), h.span("Play (built in this browser)")),
-          // A browser that cannot build is told so on the build's page, with what it can do instead.
-          play === null &&
-            (file === null || !supported
-              ? h.a.key("build").class(button()).attr("href", buildInTab(app, file?.sha256)).children(words)
-              : h.button
-                  .key("build")
-                  .class(button())
-                  .attr("type", "button")
-                  .on("click", InTabMessage.ClickedBuild())
-                  .children(words)),
-          play === null && h.div.key("note").children(note),
-        ],
+        Offered: ({ supported, play, building }) =>
+          building
+            ? h.a
+                .key("building")
+                .class(button("power", "lg"), "w-full")
+                .attr("href", buildInTab(app))
+                .children("Building in this tab: follow it")
+            : [
+                play !== null &&
+                  h.a
+                    .key("play")
+                    .class(button("power", "lg"), "w-full [&>svg]:size-[1.1em]")
+                    .attrs({ href: play, rel: "external" })
+                    .children(PlayIcon(h), h.span("Play (built in this browser)")),
+                // A browser that cannot build is told so on the build's page, with what it can do instead.
+                play === null &&
+                  (file === null || !supported
+                    ? h.a.key("build").class(button()).attr("href", buildInTab(app, file?.sha256)).children(words)
+                    : h.button
+                        .key("build")
+                        .class(button())
+                        .attr("type", "button")
+                        .on("click", InTabMessage.ClickedBuild())
+                        .children(words)),
+                play === null && h.div.key("note").children(note),
+              ],
         Keeping: () => h.p.class(small).attr("role", "status").children("Keeping your file in this browser…"),
         Failed: ({ message: why }) => h.p.class(small).attr("role", "alert").children(why),
       }),

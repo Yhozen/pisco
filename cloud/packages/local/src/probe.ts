@@ -10,7 +10,7 @@ export const LocalVersion = Schema.Struct({ pisco: Schema.String });
 // "unknown" is a browser without that permission, which has nothing to ask.
 export const MayReach = Schema.Literals(["granted", "prompt", "denied", "unknown"]);
 
-type MayReach = typeof MayReach.Type;
+export type MayReach = typeof MayReach.Type;
 
 // Chrome's name for it, and the one before. TypeScript's DOM library has neither; a browser throws for one it does not
 // know.
@@ -74,10 +74,17 @@ export const ReadServedHere = Mount.make("ReadServedHere", {}, (_: HTMLElement) 
 // Whether PISCO is on this computer, as far as a page can tell without the browser asking the person: it serves
 // this page, or it answers at 127.0.0.1 where the browser has allowed this site to ask already. Asked on every
 // dropped file, the other way would make Chrome ask each time.
-export const piscoHere: Effect.Effect<boolean> = Effect.gen(function* () {
-  if ((yield* servedHere) !== null) {
-    return true;
-  }
+export const piscoHereWith = (o: {
+  readonly servedHere: Effect.Effect<string | null>;
+  readonly mayReach: Effect.Effect<MayReach>;
+  readonly askLocal: Effect.Effect<string | null>;
+}): Effect.Effect<boolean> =>
+  Effect.gen(function* () {
+    if ((yield* o.servedHere) !== null) {
+      return true;
+    }
 
-  return (yield* mayReach) === "granted" ? (yield* askLocal) !== null : false;
-});
+    return (yield* o.mayReach) === "granted" ? (yield* o.askLocal) !== null : false;
+  });
+
+export const piscoHere = piscoHereWith({ servedHere, mayReach, askLocal });

@@ -167,7 +167,14 @@ interface is version 0 ([host.md](host.md)), so a page runs only images of its o
 `../../../files/sha256/` from the image's folder; a server need know nothing of images to serve the tree.
 The page also plays the same tree kept in its origin's OPFS, below `pisco-build/` (`?app=<app>&from=opfs`,
 [player.md](../player.md)). There each file's size must be the one `drive.json` gives, and `index.json` is written
-last.
+last. What writes there (the builder in the page, and the store, [building-in-the-page.md](../building-in-the-page.md)):
+
+- a file the person dropped is kept as `pisco-build/inputs/sha256/<hex>`, the sha256 of its bytes;
+- every file is written as `<name>.writing~` and moved to its name once closed, so a closed tab leaves no file of a
+  real name half written; a `.writing~` file is never read, and is removed when found;
+- a build holds the Web Lock `pisco-build` while it runs, one at a time in the origin; what removes an image or the
+  builder's parts takes the same lock, and does nothing while it is held. An image removed loses its `index.json`
+  first, and a file of `files/sha256/` stays while another image's `drive.json` names it.
 
 `drive.json` is a JSON document:
 

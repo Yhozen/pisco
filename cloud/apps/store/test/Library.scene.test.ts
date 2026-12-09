@@ -11,6 +11,7 @@ import type { InstalledApp, Job, Space } from "@pisco-cloud/local/Local";
 import {
   BuiltHereMessage,
   BuiltHereNoDeps,
+  FreeCompiler,
   LibraryMessage,
   LibraryPageNoDeps,
   ReadBuiltHere,
@@ -21,6 +22,7 @@ import {
 } from "../src/pages/Library.ts";
 import { FollowDrag } from "../src/file/browser.ts";
 import type { BuiltApp } from "@pisco-cloud/local/kept";
+import { removeLater } from "@pisco-cloud/local/TabBuild";
 import { apps, cow, maze, paint } from "./fixture.ts";
 
 const space: Space = { apps: 50e6, compiler: 600e6, cache: 80e6, inputs: 27e6, saves: 1e6, home: "/Users/a/.pisco" };
@@ -136,7 +138,7 @@ describe("Library, built in this browser", () => {
         .toHaveAttribute("href", "/play/0.3.0/?app=paint&from=opfs")
         .expect(
           Locator.text(
-            "This browser keeps 238 MB for them: the apps 52 MB, the compiler 98 MB, what a build keeps to go faster 30 MB, your files 58 MB.",
+            "This browser keeps 238 MB for building here: the apps 52 MB, the compiler 98 MB, what a build keeps to go faster 30 MB, your files 58 MB.",
           ),
         )
         .toExist();
@@ -152,10 +154,45 @@ describe("Library, built in this browser", () => {
         .expect(HtmlLocator.role("group", { name: "Remove Paint?" }))
         .toHaveText(/It gives back 40 MB; its saves are kept\./)
         .click(HtmlLocator.role("button", { name: "Remove" }))
-        .expectExact(RemoveBuilt.make({ app: "paint" }))
-        .resolve(RemoveBuilt, BuiltHereMessage.EndedRemove({ message: null }))
+        .expectExact(RemoveBuilt.make({ which: { app: "paint", version: "0.3.0" }, name: "Paint" }))
+        .resolve(RemoveBuilt, BuiltHereMessage.EndedRemove({ name: "Paint", bytes: 39_000_000 }))
         .expectMount(ReadBuiltHere({ read: 1 }))
-        .mounted(ReadBuiltHere, BuiltHereMessage.FoundNothingBuilt())
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Paint is removed: 39 MB given back. Its saves are kept.")
+        .mounted(ReadBuiltHere, BuiltHereMessage.ReadBuilt({ apps: [], space: { ...tabSpace, apps: 0 } }))
+        .expect(Locator.text("No app is built in this browser now."))
+        .toExist();
+    }),
+  );
+
+  it.effect("a removal while a build runs: refused, and said", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(BuiltHereNoDeps, {});
+      s.loaded("apps", [paint])
+        .mounted(ReadBuiltHere, BuiltHereMessage.ReadBuilt({ apps: built, space: tabSpace }))
+        .click(HtmlLocator.role("button", { name: "Remove Paint" }))
+        .click(HtmlLocator.role("button", { name: "Remove" }))
+        .resolve(RemoveBuilt, BuiltHereMessage.FailedRemove({ message: removeLater }))
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText(removeLater)
+        .expect(HtmlLocator.role("link", { name: "Play Paint" }))
+        .toExist();
+    }),
+  );
+
+  it.effect("the compiler and its cache can be freed, with no app left", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(BuiltHereNoDeps, {});
+      s.loaded("apps", apps)
+        .mounted(ReadBuiltHere, BuiltHereMessage.ReadBuilt({ apps: [], space: { ...tabSpace, apps: 0, inputs: 0 } }))
+        .click(HtmlLocator.role("button", { name: "Free 128 MB: the compiler and its cache" }))
+        .expectExact(FreeCompiler.make())
+        .resolve(FreeCompiler, BuiltHereMessage.EndedFree())
+        .expectMount(ReadBuiltHere({ read: 1 }))
+        .mounted(
+          ReadBuiltHere,
+          BuiltHereMessage.ReadBuilt({ apps: [], space: { apps: 0, compiler: 0, cache: 0, inputs: 0 } }),
+        )
         .expect(HtmlLocator.role("heading"))
         .toHaveCount(0);
     }),

@@ -28,6 +28,7 @@ schema 1, and none is removed or changes its meaning. `pisco` 0.2.0 reads `schem
 | `pisco` | the version of the `pisco` that wrote it; the images it names are that version's |
 | `images` | where the official images are (`<images>/<app>:<pisco>`) |
 | `apps` | one entry per app, below |
+| `builder` | added, from BP3 on ([building-in-the-page.md](../building-in-the-page.md#bp3-published-per-release)): the builder in the page this site publishes, `{ pisco, bytes }`: the version whose `/play/<pisco>/builder.json` and `builder/` are there, and the bytes a first build fetches (its parts as sent, with gzip). Absent or null where none is published: the store then offers no build in a tab |
 | `without_recipe` | added: apps that run but have no recipe yet (none today: Daggerfall, the PS5 demo and Stockfish have recipes now): each a [listing](#listings), with `app`, `base`, `platform`, `state` (how far it runs), `why` (why there is no recipe) and `needs_gpu`. `pisco install` cannot install them, so they are not in `apps` |
 
 Each app:
@@ -70,6 +71,7 @@ Each app:
 | `measured` | added, measured when the release ran its image ([below](#what-a-release-measures)): `date`, `machine`, `host`, `how`, `first_seconds`, `end_seconds`, `image` (the manifest's digest); null when not measured |
 | `download` | added, derived from the image: what a page fetches, `bytes` and `gzip`, `files`, `file_bytes`, `module_bytes`; null when not measured |
 | `media` | added: the site's paths of its `poster` and `recording`, or null |
+| `in_tab` | added, derived, from BP3 on: whether the builder in the page builds it ([building-in-the-page.md](../building-in-the-page.md#what-is-decided), "The apps it builds"): a recipe of pinned, dropped files on a base the bundle has, with no `[warmup]`, no `[shaders] translate`, no `width = "wasm64"`, no `copy` steps and no folder or Steam-only input. Absent where the writer is older |
 | `play` | added: a published app's link to the player on the same site, `/play/<version>/?app=<app>`, with `&needs=webgpu` when it draws and `&touch=<controls>` when its listing has [`[touch]`](#touch) ([player.md](../player.md)); null otherwise |
 <!-- /catalogue-app -->
 

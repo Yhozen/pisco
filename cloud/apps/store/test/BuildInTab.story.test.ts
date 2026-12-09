@@ -13,7 +13,15 @@ import { builder, paint } from "./fixture.ts";
 
 const right = "ab".repeat(32);
 
-const nothing: TabHere = { supported: true, compiler: false, input: false, running: false, last: null, built: null };
+const nothing: TabHere = {
+  supported: true,
+  compiler: false,
+  input: false,
+  running: false,
+  elsewhere: false,
+  last: null,
+  built: null,
+};
 
 const open = (input: string | null = right) =>
   Effect.map(Story.make(BuildInTabNoDeps, { app: "paint", input }), (s) =>
@@ -119,7 +127,10 @@ describe("BuildInTab's update", () => {
         .end(ReadFile)
         .expectExact(KeepInput.make({ file, sha256: right }))
         .resolve(KeepInput, BuildInTabMessage.FailedKeep({ message: "full" }));
-      assert.deepStrictEqual(s.model.tab, InTab.NoFile({ drop: Dropping.Failed({ message: "full" }) }));
+      assert.deepStrictEqual(
+        s.model.tab,
+        InTab.NoFile({ drop: Dropping.Failed({ message: "full" }), compiler: false }),
+      );
     }),
   );
 });

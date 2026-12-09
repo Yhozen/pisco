@@ -381,26 +381,49 @@ Done (2026-12-08); `tests/run.sh opfsplay` passes.
 Done (2026-12-09), on BP2's builder (PR #249) and before BP3: the site publishes no `builder` yet, so the store
 offers nothing there until it does.
 
-- `cloud/packages/local/src/TabBuild.ts`: the service, `layerBrowser` (the worker of `/play/<v>/builder/build.mjs`,
-  as `web/builder/page.mjs` drives it, the input posted as the `File` read from OPFS; the build held by the service,
-  so a page that comes back follows it from its first event), `layerAbsent` (the prerendered pages) and
-  `layerFake` (the tests: a build's events are what the test offers, and Stop answers as the builder does,
-  `cancelled` then `job` cancelled). Beyond the list above it has `look` (what the browser has for one app: the
-  compiler's parts kept, the file kept, the last build, the app built) and `keep` (the file, written as
-  `<hex>.writing~` and moved to its name). `kept.ts` reads OPFS for them: a build written down as `running` while
-  no tab holds the Web Lock `pisco-build` is one a closed tab stopped (`interrupted`), and is offered to go on.
+- `cloud/packages/local/src/TabBuild.ts`: the service over the browser's parts (`layerWith`; `layerBrowser` gives
+  the browser's: the worker of `/play/<v>/builder/build.mjs`, driven as `web/builder/page.mjs` drives it, OPFS, Web
+  Locks), `layerAbsent` (the prerendered pages) and `layerFake` (the page's tests: a build's events are what the test
+  offers, and Stop answers as the builder does, `cancelled` then `job` cancelled). Beyond the list above it has
+  `look` (what the browser has for one app), `building` (the app this tab builds), `keep` and `free` (the compiler's
+  parts and the cache).
+  - The build is held by the service: a page that comes back to it, with or without the file in its address,
+    follows it from its first event. It gets an id of the store's (`<app>-<time>`), so the store knows its
+    `jobs/<id>.json`.
+  - One at a time: a second app in this tab, or any build while another tab holds the lock `pisco-build`, is
+    refused; the page says "A build is running in another tab of this browser. One at a time." with nothing to press.
+    `look` asks the lock before and after it reads the builds, and says a build written down as `running` was
+    stopped (`interrupted`) only when both answers say the lock is free.
+  - Remove and free take the same lock (`ifAvailable`): while a build runs they do nothing and say "A build is
+    running in this browser; remove it when it ends." The builder does not write a file of `files/sha256/` that is
+    there already, so a removal during a build could take one the build counts on. A removal counts the files of
+    every image, those still being written too, and says the bytes it gave back.
+  - Stop: the builder stops at its next piece. The lifter runs in one go (a game's takes minutes), so a builder that
+    has not ended 10 s after Stop is ended here: the store writes its `jobs/<id>.json` `cancelled`, says that the
+    step it was in is done again next time, and the next visit offers to go on.
+  - `keep` hashes the file as it copies it (`stream().tee()`), and a file that is not the sha256 it was checked as
+    is not kept. Not handled: the builder's sweep of `.writing~` files when a build starts could remove a file the
+    store is copying at that moment, in another tab; the copy then fails and the person drops the file again.
+  - A browser builds when it is cross-origin isolated, has workers, OPFS files it can write and move, and is not a
+    phone (a coarse pointer and a window under 48rem). On a phone the entry points are not shown.
+- `kept.ts` reads and changes OPFS for it; `probe.ts`'s `piscoHere` asks 127.0.0.1 only when the browser has allowed
+  the site already.
 - The catalogue's `builder` and each app's `in_tab` are read where they are, optional both (`app.ts`,
-  `Catalogue.ts`); [spec/catalogue.md](spec/catalogue.md) gets them with BP3.
+  `Catalogue.ts`), and are in [spec/catalogue.md](spec/catalogue.md) as written from BP3 on; what is kept in OPFS,
+  the lock and the `.writing~` rule are in [spec/image.md](spec/image.md).
 - The minutes before it starts are the listing's `[build] seconds` times X0's ratio, 515 s against 210 s, until
   BP4 measures again; said as an estimate.
 - On `/check` the file is kept in OPFS when "Build it in this tab (experiment)" is pressed, then the build's page
   opens with `input=<sha256>`. On `/build?where=web` with no file, the file dropped there is read for its sha256,
-  kept only if it is the app's, and the address replaced to name it.
-- Tests: `BuildInTab.scene.test.ts` (no file and the drop, the card, the compiler kept, unsupported, following,
-  stopped and built again, reloaded and offered to go on, done, failed, built before, an app not built in a tab;
-  what the browser has and the events from `layerFake`), `BuildInTab.story.test.ts` (`update`), `InTab.scene.test.ts`
-  (the entry points), the library's section in `Library.scene.test.ts`, and `packages/local/test/kept.test.ts` (over
-  a folder in memory: a removal keeps a file another app uses, the space, a closed tab's build, a file kept whole).
+  kept only if it is the app's, and the address replaced to name it. `/build` made at build time is empty: it is
+  the page of every build's address, `?where=web` too.
+- What changed from the mock (`docs/design/store/build.html`, web): the list of what it costs takes the place of the
+  comparison table, and there is no overall bar; before it starts, the steps are shown without a head.
+- Tests: `BuildInTab.scene.test.ts` (each state, and a page that follows the build without the file),
+  `BuildInTab.story.test.ts` (`update`), `InTab.scene.test.ts` (the entry points, a phone, PISCO here, a build
+  running), the library's section in `Library.scene.test.ts`, `packages/local/test/kept.test.ts` (OPFS in memory),
+  `TabBuild.test.ts` (the browser's layer with a stand-in worker: a page that comes back, a worker that fails, the
+  stop's 10 s, one at a time, no removal during a build) and `probe.test.ts` (when 127.0.0.1 is asked).
 - `tools/store-tab-chrome.mjs`: from `/check` to playing in headless Chrome. Run on the store built against a local
   tree (BP2's `web/` as `play/0.3.0/`, its bundle's `builder.json` and blobs, and the site's catalogue with `builder`
   and hello32 as an app with `in_tab` and its `hello.exe`): the file dropped on `/check`, kept, built, played from

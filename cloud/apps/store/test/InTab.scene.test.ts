@@ -16,8 +16,14 @@ const open = (file: File | null) =>
     s.loaded("builder", builder).expectMount(ReadInTab({ app: "paint", version: "0.3.0" })),
   );
 
-const read = (o: { pisco?: boolean; supported?: boolean; play?: string | null }) =>
-  InTabMessage.ReadInTab({ pisco: o.pisco ?? false, supported: o.supported ?? true, play: o.play ?? null });
+const read = (o: { pisco?: boolean; phone?: boolean; supported?: boolean; building?: boolean; play?: string | null }) =>
+  InTabMessage.ReadInTab({
+    pisco: o.pisco ?? false,
+    phone: o.phone ?? false,
+    supported: o.supported ?? true,
+    building: o.building ?? false,
+    play: o.play ?? null,
+  });
 
 describe("a build in this tab, where it starts", () => {
   it.effect("an app's page: Try building it in this tab (experiment), to the build's page", () =>
@@ -76,6 +82,26 @@ describe("a build in this tab, where it starts", () => {
         .toHaveAttribute("href", "/play/0.3.0/?app=paint&from=opfs")
         .expect(HtmlLocator.role("link", { name: "Try building it in this tab (experiment)" }))
         .toBeAbsent();
+    }),
+  );
+
+  it.effect("this tab builds it already: the page offers to follow that build, and nothing else", () =>
+    Effect.gen(function* () {
+      const s = yield* open(null);
+      s.mounted(ReadInTab, read({ building: true }))
+        .expect(HtmlLocator.role("link", { name: "Building in this tab: follow it" }))
+        .toHaveAttribute("href", "/build?app=paint&where=web")
+        .expect(HtmlLocator.role("link"))
+        .toHaveCount(1);
+    }),
+  );
+
+  it.effect("a phone: nothing is offered (building in a tab is not for phones)", () =>
+    Effect.gen(function* () {
+      const s = yield* open(null);
+      s.mounted(ReadInTab, read({ phone: true }))
+        .expect(HtmlLocator.role("link"))
+        .toHaveCount(0);
     }),
   );
 
