@@ -16,6 +16,17 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A change to rt/avx.h now lifts and compiles again <span class="d">2026-12-09</span><span class="tag">PR #252</span></h3>
+<p><code>pisco build</code> keeps each lift's C and objects under a lift key. The key hashed <code>rt/cpu.h</code> and <code>rt/modules.h</code> only,
+but lifted x86 C also reads <code>rt/avx.h</code> (<code>rt/cpu.h</code> includes it), and a cartridge's lifted C reads
+<code>rt/atari-2600/atari.h</code> or <code>rt/atari-800xl/a8.h</code>. A change to one of those kept the old objects
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/images.md">docs/images.md</a>).</p>
+<ul>
+<li><b>Now</b>: the key holds every runtime header the platform's lifted C reads, following its <code>#include</code>s. Checked with hello32: a comment added to <code>rt/avx.h</code> gives a new lift key, and the build lifts and compiles again.</li>
+<li><b><code>tools/build-app.sh</code></b> compiles lifted C again when <code>rt/avx.h</code> or <code>rt/modules.h</code> is newer than its object, as it did for <code>rt/cpu.h</code>.</li>
+<li><b>Once</b>: every cached lift is made again on the first build with this <code>pisco</code>.</li>
+</ul>
+
 <h3>Random instruction sequences checked against the CPU <span class="d">2026-12-08</span><span class="tag">PR #248</span></h3>
 <p>A new default step, <code>tests/run.sh insnseq</code>, writes random functions out of the single-instruction test's forms
 (<code>tools/proofs/x86/seq.py</code>): straight-line blocks, if/else diamonds, counted loops, some past 256 rounds, where a
