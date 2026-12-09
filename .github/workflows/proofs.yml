@@ -29,6 +29,9 @@ on:
 permissions:
   contents: read
 concurrency: { group: "proofs-${{ github.ref }}", cancel-in-progress: "${{ github.event_name == 'pull_request' }}" }
+defaults:
+  run:
+    shell: bash   # (-eo pipefail: a command's failure is not hidden by the tee after it)
 env:
   # outside ~/tools, which is tests.yml's cache (restored here, never saved)
   PROOFS_TOOLS: ${{ github.workspace }}/../proofs-tools
@@ -168,12 +171,14 @@ jobs:
           echo "insnseq's seed: $seed (PROOFS_SEQ_SEED=$seed PROOFS_SEQ_COUNT=2000 tests/run.sh insnseq runs it again)" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: insn, insn32 from 20,000 states a form
         run: |
+          mkdir -p out
           PROOFS_VECTORS=20000 tests/run.sh insn insn32 | tee out/fuzz-insn.txt
           if grep '^skip' out/fuzz-insn.txt; then exit 1; fi
       - name: insnseq, 2,000 functions from the seed
         if: always()
         env: { PROOFS_SEQ_SEED: "${{ steps.seed.outputs.seed }}", PROOFS_SEQ_COUNT: 2000 }
         run: |
+          mkdir -p out
           tests/run.sh insnseq | tee out/fuzz-insnseq.txt
           if grep '^skip' out/fuzz-insnseq.txt; then exit 1; fi
       - name: logs
