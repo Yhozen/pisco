@@ -43,24 +43,40 @@ export class Store {
     try { const f = await (await d.getFileHandle(name)).getFile(); return size === null || f.size === size; } catch { return false; }
   }
   // (getFileHandle makes the file at once, empty: a tab closed before `close` would leave a file at its name that is
-  // not whole. So it is written as <name>.writing~ and moved to its name once closed; such a file is never read, and
-  // `sweep` removes it)
-  async write(path, data) {
+  // not whole. So it is written as <name>.<random>.writing~ and moved to its name once closed; such a file is never
+  // read, and `sweep` removes it. Its name is its own: a closed tab's worker may still hold one open for a while.
+  // `fixed`: <name>.writing~, for a file whose last whole copy is wanted when the move was cut (.kept.json))
+  async write(path, data, { fixed = false } = {}) {
     const p = split(path), name = p.pop(), d = await this.dir(p.join('/'), true);
-    const h = await d.getFileHandle(`${name}.writing~`, { create: true });
+    const h = await d.getFileHandle(fixed ? `${name}.writing~` : `${name}.${Math.random().toString(36).slice(2, 10)}.writing~`, { create: true });
     const w = await h.createWritable();
     try { await w.write(data); await w.close(); } catch (e) { await w.abort?.().catch(() => {}); throw e; }
     await d.removeEntry(name).catch(() => {}); await h.move(name);
   }
-  // what closed tabs left being written, anywhere below pisco-build/ (a part of the toolchain can be 75 MB)
-  async sweep() {
-    let n = 0;
-    for await (const [p, h] of this.walk('')) if (h && p.endsWith('.writing~')) { await this.remove(p); n++; }
-    return n;
+  // what closed tabs left being written, anywhere below pisco-build/ (a part of the toolchain can be 75 MB), but for
+  // `keep` (a .kept.json.writing~, which Mirror.load reads). One a closed tab's worker still holds is left for the
+  // next time
+  async sweep(keep = []) {
+    let removed = 0, left = 0;
+    for await (const [p, h] of this.walk('')) if (h && p.endsWith('.writing~') && !keep.includes(p)) { if (await this.remove(p, { busy: true })) removed++; else left++; }
+    return { removed, left };
   }
-  async remove(path) {
+  // `busy`: a file another worker still holds (a closed tab's, which the browser has not ended yet) is left, and the
+  // answer is false
+  async remove(path, { busy = false } = {}) {
     const p = split(path), name = p.pop(), d = await this.dir(p.join('/'));
-    if (d) await d.removeEntry(name, { recursive: true }).catch((e) => { if (e.name !== 'NotFoundError') throw e; });
+    if (!d) return true;
+    try { await d.removeEntry(name, { recursive: true }); return true; }
+    catch (e) {
+      if (e.name === 'NotFoundError') return true;
+      if (busy && (e.name === 'NoModificationAllowedError' || e.name === 'InvalidModificationError')) return false;
+      throw e;
+    }
+  }
+  async move(from, to) {
+    const p = split(from), name = p.pop(), d = await this.dir(p.join('/'));
+    await d.removeEntry(split(to).pop()).catch(() => {});
+    await (await d.getFileHandle(name)).move(split(to).pop());
   }
   // every file below a folder: [path from it, FileSystemFileHandle]; and its folders, when `dirs`
   async *walk(path, { dirs = false } = {}) {
@@ -90,7 +106,13 @@ export class Mirror {
   constructor(store, path, fs) { this.store = store; this.path = path; this.fs = fs; this.known = new Map(); this.chain = Promise.resolve(); this.written = 0; }
   // fs: { walk(), put(path, bytes), mkdir(path), remove(path) } over the memory's folder (build.mjs)
   async load() {
-    const kept = (await this.store.json(`${this.path}/${KEPT}`).catch(() => null)) || { files: {}, dirs: [] };
+    // (.kept.json is written as .kept.json.writing~, the old one removed, and that moved to its name: a tab closed
+    // between the two leaves only the new list, whole, under the other name)
+    const at = `${this.path}/${KEPT}`, json = (p) => this.store.json(p).catch(() => null);
+    let kept = await json(at);
+    if (kept) await this.store.remove(`${at}.writing~`, { busy: true });
+    else if ((kept = await json(`${at}.writing~`))) await this.store.move(`${at}.writing~`, at);
+    kept ||= { files: {}, dirs: [] };
     const files = new Map(Object.entries(kept.files)), dirs = new Set(kept.dirs), bad = new Set(), loaded = new Map();
     for (const [p, size] of files) {
       const data = await this.store.read(`${this.path}/${p}`);
@@ -103,8 +125,8 @@ export class Mirror {
     for (const [p, data] of loaded) if (ok(p)) { this.known.set(p, this.fs.put(p, data)); n++; bytes += data.length; }
     // what is not whole goes
     const gone = [];
-    for await (const [p, h] of this.store.walk(this.path, { dirs: true })) if (p !== KEPT && !this.known.has(p)) gone.push(p);
-    for (const p of gone.sort().reverse()) await this.store.remove(`${this.path}/${p}`);
+    for await (const [p] of this.store.walk(this.path, { dirs: true })) if (p !== KEPT && !this.known.has(p)) gone.push(p);
+    for (const p of gone.sort().reverse()) await this.store.remove(`${this.path}/${p}`, { busy: true });
     return { files: n, bytes, dropped: [...bad], removed: gone.length };
   }
   sync() { return (this.chain = this.chain.then(() => this.#sync())); }
@@ -123,7 +145,7 @@ export class Mirror {
     // 2. the list of what is whole
     const files = {}, dirs = [];
     for (const [p, node] of now) if (node === 'dir') dirs.push(p); else files[p] = node.data.length;
-    await this.store.writeJson(`${this.path}/${KEPT}`, { schema: 1, files, dirs });
+    await this.store.write(`${this.path}/${KEPT}`, new TextEncoder().encode(JSON.stringify({ schema: 1, files, dirs })), { fixed: true });
     // 3. what is gone (a folder moved away), deepest first
     for (const p of [...this.known.keys()].filter((p) => !now.has(p)).sort().reverse()) { await this.store.remove(`${this.path}/${p}`); this.known.delete(p); }
   }

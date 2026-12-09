@@ -38,12 +38,6 @@ export async function build(o) {
   const json = o.bundle.json, version = json.pisco;
   emit({ event: 'start', command: 'build', what: o.app, pisco: version });
   const store = await Store.open(o.root);
-  // what closed tabs left: files half written, and builds said to be running (one build at a time: none is)
-  await store.sweep();
-  for await (const [p, h] of store.walk('jobs')) {
-    const j = h && p.endsWith('.json') ? await store.json(`jobs/${p}`).catch(() => null) : null;
-    if (j?.state === 'running') await store.writeJson(`jobs/${p}`, { ...j, state: j.stop ? 'cancelled' : 'failed', ...(j.stop ? {} : { error: 'the tab was closed while it built' }) });
-  }
   const job = { id, app: o.app, pisco: version, state: 'running', started: new Date().toISOString(), inputs: {} };
   await store.writeJson(`jobs/${id}.json`, job);
   // (a stop asked is written down: if the tab closes before the build ends, the next one says it was cancelled)
@@ -53,6 +47,13 @@ export async function build(o) {
   const stepDone = (extra = {}) => { if (open) emit({ event: 'step-done', step: open.s, seconds: secs(open.t), ...extra }); open = null; };
   const stop = () => { if (o.signal?.aborted) throw new Stopped(); };
   try {
+    // what closed tabs left: files half written, and builds said to be running (one build at a time: none but this)
+    const swept = await store.sweep(['cache/.kept.json.writing~']);
+    if (swept.left) emit({ event: 'log', text: `${swept.left} files a closed tab was writing are still held by it: left for the next build` });
+    for await (const [p, h] of store.walk('jobs')) {
+      const j = h && p.endsWith('.json') ? await store.json(`jobs/${p}`).catch(() => null) : null;
+      if (j?.state === 'running' && p !== `${id}.json`) await store.writeJson(`jobs/${p}`, { ...j, state: j.stop ? 'cancelled' : 'failed', ...(j.stop ? {} : { error: 'the tab was closed while it built' }) });
+    }
     // ---- compiler: the bundle's parts, from OPFS or fetched (and kept) ----
     const parts = {}, missing = [];
     for (const name of PARTS) {
@@ -204,7 +205,7 @@ export async function build(o) {
     await store.writeJson(`jobs/${id}.json`, job);
     emit({ event: 'done', app: o.app, dir: kept.at, manifest: a.manifest });
     emit({ event: 'job', id, app: o.app, state: 'done' });
-    return { manifest: a.manifest, image: kept.at, seconds, drive: kept };
+    return { manifest: a.manifest, image: kept.at, seconds, drive: kept, kept: loaded.files };
   } catch (e) {
     pool?.end();
     const stopped = e instanceof Stopped;

@@ -23,7 +23,7 @@ const profile = process.env.PROFILE || fs.mkdtempSync(path.join(os.tmpdir(), 'pi
 const server = spawn(process.execPath, [path.join(root, 'tools/serve.mjs'), port, path.resolve(bundle), path.join(root, 'web'), path.dirname(path.resolve(input))], { stdio: ['ignore', 'ignore', 'inherit'] });
 const chrome = spawn(process.env.CHROME || 'google-chrome', ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, '--no-first-run',
   '--no-sandbox', '--disable-dev-shm-usage', '--autoplay-policy=no-user-gesture-required', 'about:blank'], { stdio: 'ignore' });
-const stop = (code) => { try { chrome.kill('SIGKILL'); } catch {} try { server.kill(); } catch {} if (!process.env.PROFILE) fs.rmSync(profile, { recursive: true, force: true }); process.exit(code); };
+const stop = (code) => { try { chrome.kill('SIGKILL'); } catch {} try { server.kill(); } catch {} if (!process.env.PROFILE) try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 }); } catch {} process.exit(code); };   // (Chrome's last writes may still land as the profile goes)
 
 const peak = { renderer: 0, all: 0 };
 const rss = (pid) => { try { return +/VmRSS:\s+(\d+)/.exec(fs.readFileSync(`/proc/${pid}/status`, 'utf8'))[1] * 1024; } catch { return 0; } };

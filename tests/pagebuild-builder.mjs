@@ -5,8 +5,9 @@
 //   1. hello32 built by web/builder/build.mjs in Node (node.mjs: OPFS over a folder, the compilers on worker threads):
 //      stopped when one piece is compiled and kept, then built again: the lifted C is not lifted again (read:
 //      step-done cached) and the kept pieces are not compiled again (compile's first progress counts them)
-//      Then a write to OPFS cut short (the tab closed) in the lifted folder pisco moved into place, and in an
-//      extraction: the next build succeeds, with the same manifest
+//      Then a write to OPFS cut short (the tab closed) in the lifted folder pisco moved into place, in an extraction,
+//      and between .kept.json's removal and its new copy's move: the next build succeeds, with the same manifest (and
+//      in the last, with the cache kept)
 //   2. its image against `pisco build`'s: the base and app layers and drive.json the same, the config the same but
 //      for build.clang and build.lift (YoWASP's clang is another clang); its module passes hello32's 7 checks
 //   3. the same in headless Chrome (tools/build-chrome.mjs; CHROME, or google-chrome; skipped without), the page
@@ -64,21 +65,28 @@ const manifestNode = runs[1].r.manifest;
 // (a write fails once, as when the tab closes in it: in the lifted folder pisco moved into place, in an extraction)
 {
   const write = Store.prototype.write, said = [];
-  for (const [what, re] of [['the lifted C moved into place', /^cache\/lift\/[0-9a-f]{64}\/app_3\.c\.o$/], ['an extraction', /^cache\/extract\/[^/]+\/app\/hello\.exe$/]]) {
+  // (.kept.json: its new copy written whole, the old one removed, and the tab closed before the move, at its 6th sync)
+  const keptCut = async function (p, d) { await write.call(this, `${p}.writing~`, d); await this.remove(p); };
+  for (const [what, re, nth = 1, before = null] of [['the lifted C moved into place', /^cache\/lift\/[0-9a-f]{64}\/app_3\.c\.o$/], ['an extraction', /^cache\/extract\/[^/]+\/app\/hello\.exe$/],
+    ['the move of the list of what is whole', /^cache\/\.kept\.json$/, 6, keptCut]]) {
     const D = path.join(T, `opfs-cut-${what.split(' ').pop()}`);
     fs.rmSync(D, { recursive: true, force: true }); fs.mkdirSync(path.join(D, 'pisco-build'), { recursive: true });
     fs.cpSync(path.join(opfs, 'pisco-build/toolchain'), path.join(D, 'pisco-build/toolchain'), { recursive: true });
-    let armed = true, hit = false;
-    Store.prototype.write = async function (p, d) { if (armed && re.test(p)) { armed = false; hit = true; throw new Error(`(a tab closed while ${p} was written)`); } return write.call(this, p, d); };
+    let armed = true, hit = false, count = 0;
+    Store.prototype.write = async function (p, d, o) {
+      if (armed && re.test(p) && ++count === nth) { armed = false; hit = true; if (before) await before.call(this, p, d); throw new Error(`(a tab closed while ${p} was written)`); }
+      return write.call(this, p, d, o);
+    };
     const go = () => build({ app: 'hello32', inputs: { program: new Uint8Array(fs.readFileSync(input)) }, bundle, root: opfsAt(D), spawn: spawnNode, emit: () => {} });
     const cut = await go().then(() => null, (e) => e);
     Store.prototype.write = write;
     if (!hit || !cut) fail(`cut short in ${what}: ${hit ? 'the build went on' : 'no such file was written'}`);
     const again = await go().catch((e) => fail(`cut short in ${what}, then built again: ${e.message}`));
     if (again.manifest !== manifestNode) fail(`cut short in ${what}, then built again: ${again.manifest}, not ${manifestNode}`);
+    if (before && !again.kept) fail(`cut short in ${what}: the next build kept nothing of the cache`);
     said.push(what);
   }
-  console.log(`a write to OPFS cut short in ${said.join(' and in ')}: the next build is whole, with the same manifest`);
+  console.log(`a write to OPFS cut short in ${said.join(', in ')}: the next build is whole, with the same manifest`);
 }
 
 // ---- 2. against pisco build's ----

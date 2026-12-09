@@ -192,8 +192,8 @@ Done (2026-12-08). What was measured, on the X0 machine's kind (4 logical CPUs, 
 | the lifted C (8 pieces) / the runtime (31 files and 2 generated) | | 8.2 s / 14.7 to 17.7 s | 5.2 s / 17.2 s |
 | peak memory | | 1.3 GiB (the process and its threads) | renderer 1.3 GiB, all of Chrome 2.8 GiB |
 
-Three compilers (`min(4, 4 - 1)`). Compiling the runtime is most of the time, as X0 said (about 15 s once; kept
-after). The Node and Chrome builds give the same manifest (`sha256:9d1e88aa…` at this commit), and so does a build stopped and
+Three compilers (`min(4, 4 - 1)`). Compiling the runtime is most of the time, as X0 said (about 15 s once; kept after).
+The Node and Chrome builds give the same manifest (`sha256:9d1e88aa…` at this commit), and so does a build stopped and
 taken up again: YoWASP's clang makes the same objects every time. `tests/run.sh pagebuild` checks:
 
 - **hello32 in Node and in Chrome**, each stopped after a compiled piece (in Chrome the page is closed and opened
@@ -203,10 +203,12 @@ taken up again: YoWASP's clang makes the same objects every time. `tests/run.sh 
   passes hello32's 7 checks. The build in Chrome is then played from OPFS by BP5's player
   (`/play/<v>/?app=hello32&from=opfs`), and its 7 checks pass there too.
 - **A tab closed while the cache was being written**: a write to OPFS fails once (in Node), in the lifted folder
-  pisco moved into place, and in an extraction; the next build succeeds, with the same manifest.
+  pisco moved into place, in an extraction, and between `.kept.json`'s removal and its new copy's move; the next
+  build succeeds, with the same manifest (and in the last, with the cache kept).
 - **Stockfish's and the PS5 demo's programs**, only when their recipes' zips (from GitHub) are given as
-  `PAGEBUILD_STOCKFISH` and `PAGEBUILD_PS5` (without them, and so in CI, this check is skipped), lifted by `lifter.wasm` in Node's WASI and by the native lifter: the same files. Stockfish is 9
-  files, 145.1 MB of C, in 6.3 s against 4.6 s natively; the PS5 demo 9 files, 0.5 MB.
+  `PAGEBUILD_STOCKFISH` and `PAGEBUILD_PS5` (without them, and so in CI, this check is skipped), lifted by `lifter.wasm`
+  in Node's WASI and by the native lifter: the same files. Stockfish is 9 files, 145.1 MB of C, in 6.3 s against 4.6 s
+  natively; the PS5 demo 9 files, 0.5 MB.
 
 How it is made:
 
@@ -220,20 +222,23 @@ How it is made:
   its own `cwd` are also put at `/`, where its relative names lead. A link runs `clang -###` and the `wasm-ld` line it
   prints, with compiler-rt's builtins named at `/wasi-sdk/...` (YoWASP's own `/usr` is over anything put there).
 - `opfs.mjs`: pisco's cache is read from OPFS into memory when a build starts, and written back after each phase and
-  each job. pisco trusts a folder of its cache that is there (an extraction, a lift), so OPFS never keeps half of
-  one: a sync writes what is new or changed, then `cache/.kept.json` (every file with its size, every folder), and
-  only then removes what pisco removed or moved away. A build takes only what `.kept.json` lists, drops a folder
-  (`lift/<key>`, `extract/<key>`, ...) whole when a file it lists is missing or of another size, and removes what it
-  does not list. `getFileHandle` makes a file at once, empty, so a file is written as `<name>.writing~` and moved to
-  its name when closed; a browser without `FileSystemFileHandle.move` is refused, and a build begins by removing
-  every `*.writing~` below `pisco-build/` (a part of the toolchain can be 75 MB). A kept file (an input, a drive's
-  file, a blob, a part) is taken by its name and its size. A `jobs/<id>.json` still `running` when a build begins
-  (its tab was closed) is marked `failed`, or `cancelled` if a stop had been asked.
+  each job. pisco trusts a folder of its cache that is there (an extraction, a lift), so OPFS never keeps half of one: a
+  sync writes what is new or changed, then `cache/.kept.json` (every file with its size, every folder), and only then
+  removes what pisco removed or moved away. A build takes only what `.kept.json` lists, drops a folder (`lift/<key>`,
+  `extract/<key>`, ...) whole when a file it lists is missing or of another size, and removes what it does not list.
+  `.kept.json` is written as `.kept.json.writing~`, the old one removed, and the new one moved to its name: a tab closed
+  between the two leaves the new list whole under the other name, which the next build reads. `getFileHandle` makes a
+  file at once, empty, so any other file is written as `<name>.<random>.writing~` and moved to its name when closed; a
+  browser without `FileSystemFileHandle.move` is refused, and a build begins by removing every `*.writing~` below
+  `pisco-build/` (a part of the toolchain can be 75 MB). A closed tab's worker can still hold one open for a moment when
+  the tab is opened again (Chrome refuses its removal with `NoModificationAllowedError`): it is left, for the next build
+  to remove, and a name of its own keeps a new write off it. A kept file (an input, a drive's file, a blob, a part) is
+  taken by its name and its size. A `jobs/<id>.json` still `running` when a build begins (its tab was closed) is marked
+  `failed`, or `cancelled` if a stop had been asked.
 - `drive.mjs` keeps the image as `tools/web-export.mjs` writes one: `images/<app>/<v>/` with `index.json` (removed
-  first, written last),
-  the manifest, the config and the module under `blobs/sha256/`, and `drive.json`; its files once in
-  `files/sha256/`. The file layers' tars are not kept. `jobs/<id>.json`: the app, the inputs' sha256, the state, the
-  times, the manifest.
+  first, written last), the manifest, the config and the module under `blobs/sha256/`, and `drive.json`; its files
+  once in `files/sha256/`. The file layers' tars are not kept. `jobs/<id>.json`: the app, the inputs' sha256, the
+  state, the times, the manifest.
 - `index.html` and `page.mjs`: the builder's own page, for development and the tests (`?app=&input=&auto=1`);
   `tools/build-chrome.mjs` drives it in headless Chrome. Stop asks the worker (`{ stop: true }`): the build ends
   `cancelled` at the next piece. One build at a time (a Web Lock, `pisco-build`); the page asks
