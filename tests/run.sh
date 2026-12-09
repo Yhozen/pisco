@@ -10,7 +10,8 @@
 #   pagebuild  tests/pagebuild.mjs: pisco built for wasm32-wasip1 (docs/building-in-the-page.md#bp1) and run in Node's
 #            WASI: `pisco page prepare` for hello32, then each later phase with its jobs run as the tab will run them
 #            (the link from `clang -###`'s wasm-ld line): the image is pisco build's (the same manifest digest).
-#            Skipped without the target (tools/setup-toolchain.sh rust)
+#            Skipped without the target (tools/setup-toolchain.sh rust). CLANG_WASM=<clang-wasm.wasm> (BP4: tools/setup-toolchain.sh
+#            clang-wasm) runs its clang and wasm-ld jobs with that module in Node's WASI instead, and says the times
 #   spec     tests/spec.sh: the specification (docs/spec/) lists what pisco knows, and pisco refuses what it does not
 #   store    tests/store.sh: hello32 installed by name into a store of its own, run from another folder, a base's
 #            layer shared by two apps, and removed without what the other uses
