@@ -12,6 +12,8 @@
 //                         left the test function's address (so the others have it there too)
 //   +0x400 ... +0x1000    the data: random bytes, with a run of zeros (+0x800) and one of 0x5a (+0x900) for the
 //                         string compares and scans; the registers a form names point into +0x600 ... +0xe00
+// SLOT, the data's first 16 bytes, hold an x87 form's memory operand: native32.c writes new ones before each of its runs
+// (Run32 slot), the bytes win_fill left there before any other form's.
 // PROBE, the window's first 4 bytes, are 0: the return address the lifted C of a DOS program finds at ESP_IN (its
 // `ret` reads the byte there to see whether an `int n; ret` is there; the CPU's is run32's own).
 #pragma once
@@ -22,6 +24,8 @@
 #define PROBE WIN_AT
 #define DATA_LO (WIN_AT + 0x600u)
 #define DATA_SPAN 0x800u
+#define SLOT (WIN_AT + 0x400u)
+#define SLOT_SIZE 16u
 
 static void win_fill(uint8_t *m) {
   uint64_t s = 7;
@@ -64,5 +68,27 @@ typedef struct {
   uint32_t nd;        // out: the window's bytes that differ from the start
   uint64_t hash;      // out: win_hash of the window, when nd is not 0
   uint32_t diff[16];  // out: the first of them (win_diff)
+  // the x87 (gen32.py's x87 forms; the others run with what it is): in, and out as the run left it
+  uint16_t fcw;       // the control word
+  uint16_t fsw;       // the status word, TOP in bits 11 to 13 (as fnstsw has it)
+  uint8_t valid;      // in: a bit for each ST(i) that holds a value (the others are empty); out: not used
+  uint8_t pad[3];
+  uint8_t st[8][10];  // ST(0) to ST(7), each in the 80-bit format (fxsave's order)
+  uint8_t slot[16];   // in: the bytes at SLOT for this run
 } Run32;
-_Static_assert(sizeof(Run32) == 120, "Run32 has no padding (wasm32.mjs reads 120 bytes a record)");
+_Static_assert(sizeof(Run32) == 224, "Run32 has no padding (wasm32.mjs reads 224 bytes a record)");
+
+#ifdef X87_CPU
+// The lifted C's x87 (rt/cpu.h's Cpu, included before) from a run's and back: its registers are doubles here, and
+// they go in and out through rt/cpu.h's own f80_load and f80_store, which fld m80 and fstp m80 run. MXCSR as the
+// CPU's run has it (call32.s: native32.c's fxrstor image)
+#define MXCSR_IN 0x1f80u
+static void x87_to_cpu(Cpu *c, const Run32 *io) {
+  c->fcw = io->fcw; c->fsw = io->fsw & ~0x3800; c->ftop = (io->fsw >> 11) & 7; c->mxcsr = MXCSR_IN;
+  for (int i = 0; i < 8; i++) ST(i) = f80_load(c, (u64)(uptr)io->st[i]);
+}
+static void x87_from_cpu(Cpu *c, Run32 *io) {
+  io->fcw = c->fcw; io->fsw = fstsw(c);
+  for (int i = 0; i < 8; i++) f80_store(c, (u64)(uptr)io->st[i], ST(i));
+}
+#endif

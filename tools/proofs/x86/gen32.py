@@ -431,6 +431,187 @@ for w, suf in ((8, 'b'), (16, 'w'), (32, 'd')):
         form('string', f'rep_movs{suf}_overlap{"_std" if df else ""}', (['std'] if df else []) + [f'rep movs{suf}'] + (['cld'] if df else []),
              f'x_string(s,0,{w},1,{df});', regs={'rsi': 'p', 'rdi': 'o', 'rcx': 'n'})
 
+# ---- x87: the FPU of the games (Narbacular Drop and Tag run x87 only). native32.c gives each form a control word
+# and the FPU's state (FPU's kinds: ST(0) to ST(3) hold values, ST(4) to ST(7) are empty; SLOT holds the memory
+# operand, ESI points at it). Most forms run under three control words: a Windows thread's (0x27F: 53 bits, to
+# nearest), Direct3D 9's 24 bits (0x07F), and rounding toward zero (0xE7F, as _ftol sets it around fistp). Not here:
+# fbld and fbstp (packed BCD), which the lifter does not lift; unmasked exceptions (every form runs with them masked);
+# a stack that overflows or underflows (ST(4) to ST(7) are empty, and no form pushes past them) ----
+FPU = {}   # name: (control word, ST kind, SLOT kind) (native32.c x87_value, slot_value)
+CW = {'': 0x27F, '_p24': 0x07F, '_rz': 0xE7F}
+SA = f'(uint32_t)({r32("rsi")})'
+
+
+def x87(group, name, asm, spec, cw=0x27F, st='d', slot='-', regs=None, tail='flags'):
+    r = dict(regs or {})
+    if slot != '-':
+        r['rsi'] = 'x'
+    form(group, name, asm, spec, tail, r or None)
+    FPU[name] = (cw, st, slot)
+
+
+def at(k):
+    return f'(uint32_t)({r32("rsi")}+{k})'
+
+
+# a memory operand at SLOT: its assembly, its value as the FPU loads it, SLOT's kind
+FM = {'m32': ('dword ptr [esi]', f'xf_from_bits(x_ld({SA},32),32)', '4'),
+      'm64': ('qword ptr [esi]', f'xf_from_bits(x_ld({SA},64),64)', '8'),
+      'm16i': ('word ptr [esi]', f'xf_from_int((int16_t)x_ld({SA},16))', 'w'),
+      'm32i': ('dword ptr [esi]', f'xf_from_int((int32_t)x_ld({SA},32))', 'i')}
+ARITH = {'add': ('XF_ADD', 0), 'sub': ('XF_SUB', 0), 'subr': ('XF_SUB', 1), 'mul': ('XF_MUL', 0), 'div': ('XF_DIV', 0), 'divr': ('XF_DIV', 1)}
+for sfx, cw in CW.items():
+    for op, (k, rev) in ARITH.items():
+        x87('x87arith', f'f{op}_st0_st2{sfx}', f'f{op} st(0), st(2)', f'xf_arith({k},{rev},0,xf_get(2),0);', cw)
+        x87('x87arith', f'f{op}_st2_st0{sfx}', f'f{op} st(2), st(0)', f'xf_arith({k},{rev},2,xf_get(0),0);', cw)
+        x87('x87arith', f'f{op}p{sfx}', f'f{op}p st(1), st(0)', f'xf_arith({k},{rev},1,xf_get(0),1);', cw)
+        for m in ('m32', 'm64'):
+            x87('x87arith', f'f{op}_{m}{sfx}', f'f{op} {FM[m][0]}', f'xf_arith({k},{rev},0,{FM[m][1]},0);', cw, slot=FM[m][2])
+        for m in ('m16i', 'm32i'):
+            x87('x87arith', f'fi{op}_{m}{sfx}', f'fi{op} {FM[m][0]}', f'xf_arith({k},{rev},0,{FM[m][1]},0);', cw, slot=FM[m][2])
+    x87('x87arith', f'fsqrt{sfx}', 'fsqrt', 'xf_put(0,xf_sqrt(xf_get(0)));xf_cund();', cw)
+    x87('x87round', f'frndint{sfx}', 'frndint', 'xf_put(0,xf_rndint(xf_get(0)));xf_cund();', cw, st='i')
+    # stores: RC applies (PC does not)
+    for w, sz in ((32, 'dword'), (64, 'qword')):
+        x87('x87store', f'fst_m{w}{sfx}', f'fst {sz} ptr [esi]', f'x_st({SA},{w},xf_to_bits(xf_get(0),{w},xf_rc()));xf_cund();', cw, slot='r')
+        x87('x87store', f'fstp_m{w}{sfx}', f'fstp {sz} ptr [esi]', f'x_st({SA},{w},xf_to_bits(xf_get(0),{w},xf_rc()));xf_pop();xf_cund();', cw, slot='r')
+    for w, sz in ((16, 'word'), (32, 'dword'), (64, 'qword')):
+        if w != 64:
+            x87('x87store', f'fist_m{w}{sfx}', f'fist {sz} ptr [esi]', f'x_st({SA},{w},xf_to_int(xf_get(0),{w},xf_rc()));xf_cund();', cw, st='i', slot='r')
+        x87('x87store', f'fistp_m{w}{sfx}', f'fistp {sz} ptr [esi]', f'x_st({SA},{w},xf_to_int(xf_get(0),{w},xf_rc()));xf_pop();xf_cund();', cw, st='i', slot='r')
+    # the constants: rounded to 64 bits as RC says
+    for mn, (hi, lo, e) in {'fldpi': (0xc90fdaa22168c234, 0xc4c6628b80dc1cd1, 1), 'fldl2e': (0xb8aa3b295c17f0bb, 0xbe87fed0691d3e88, 0),
+                            'fldl2t': (0xd49a784bcd1b8afe, 0x492bf6ff4dafdb4c, 1), 'fldlg2': (0x9a209a84fbcff798, 0x8f8959ac0b7c9178, -2),
+                            'fldln2': (0xb17217f7d1cf79ab, 0xc9e3b39803f2f6af, -1)}.items():
+        x87('x87const', f'{mn}{sfx}', mn, f'xf_push(xf_const({hi:#x}ull,{lo:#x}ull,{e}));xf_cund();', cw)
+# the edges, apart (the forms above run values of a program's size, kind d): NaNs (which one comes out, their
+# payloads), values past a double's range (a float's at 24 bits), kinds N and R
+for op in ('add', 'sub', 'mul', 'div'):
+    k = ARITH[op][0]
+    x87('x87edge', f'f{op}_nan', f'f{op} st(0), st(2)', f'xf_arith({k},0,0,xf_get(2),0);', st='N')
+    x87('x87edge', f'f{op}_range', f'f{op} st(0), st(2)', f'xf_arith({k},0,0,xf_get(2),0);', st='R')
+    x87('x87edge', f'f{op}_range_p24', f'f{op} st(0), st(2)', f'xf_arith({k},0,0,xf_get(2),0);', 0x07F, st='R')
+x87('x87edge', 'fsqrt_nan', 'fsqrt', 'xf_put(0,xf_sqrt(xf_get(0)));xf_cund();', st='N')
+x87('x87edge', 'fchs_nan', 'fchs', 'xf_put(0,xf_neg(xf_get(0)));xf_cund();', st='N')
+x87('x87edge', 'fcom_nan', ['fucom st(1)', 'fnstsw ax', 'sahf'], 'xf_com(xf_get(1),0);xf_fnstsw_ax(s);xf_sahf(s);', st='M')   # (M: the two NaNs a program meets)
+x87('x87edge', 'fst_m32_range', 'fst dword ptr [esi]', f'x_st({SA},32,xf_to_bits(xf_get(0),32,xf_rc()));xf_cund();', st='R', slot='r')
+x87('x87edge', 'fistp_m32_range', 'fistp dword ptr [esi]', f'x_st({SA},32,xf_to_int(xf_get(0),32,xf_rc()));xf_pop();xf_cund();', st='R', slot='r')
+for w, sz in ((16, 'word'), (32, 'dword'), (64, 'qword')):
+    x87('x87store', f'fisttp_m{w}', f'fisttp {sz} ptr [esi]', f'x_st({SA},{w},xf_to_int(xf_get(0),{w},3));xf_pop();xf_cund();', st='i', slot='r')
+x87('x87store', 'fstp_m80', 'fstp tbyte ptr [esi]', f'xf_st80({SA},xf_get(0));xf_pop();xf_cund();', slot='r')
+x87('x87store', 'fst_st2', 'fst st(2)', 'xf_put(2,xf_get(0));xf_cund();')
+x87('x87store', 'fstp_st1', 'fstp st(1)', 'xf_put(1,xf_get(0));xf_pop();xf_cund();')
+
+# loads
+x87('x87load', 'fld_st2', 'fld st(2)', 'xf_push(xf_get(2));xf_cund();')
+x87('x87load', 'fld_m32', f'fld {FM["m32"][0]}', f'xf_push({FM["m32"][1]});xf_cund();', slot='4')
+x87('x87load', 'fld_m64', f'fld {FM["m64"][0]}', f'xf_push({FM["m64"][1]});xf_cund();', slot='8')
+x87('x87load', 'fld_m80', 'fld tbyte ptr [esi]', f'xf_push(xf_ld80({SA}));xf_cund();', slot='e')
+x87('x87load', 'fild_m16', f'fild {FM["m16i"][0]}', f'xf_push({FM["m16i"][1]});xf_cund();', slot='w')
+x87('x87load', 'fild_m32', f'fild {FM["m32i"][0]}', f'xf_push({FM["m32i"][1]});xf_cund();', slot='i')
+x87('x87load', 'fild_m64', 'fild qword ptr [esi]', f'xf_push(xf_from_int((int64_t)x_ld({SA},64)));xf_cund();', slot='q')
+x87('x87load', 'fld1', 'fld1', 'xf_push(xf_from_int(1));xf_cund();')
+x87('x87load', 'fldz', 'fldz', 'xf_push(xf_zero(0));xf_cund();')
+# copies through the FPU: a 64-bit integer (compilers move 8 bytes so), a double with a NaN's payload, 80 bits
+x87('x87load', 'fild_fistp_m64', ['fild qword ptr [esi]', 'fistp qword ptr [esi+8]'],
+    f'xf_push(xf_from_int((int64_t)x_ld({SA},64)));x_st({at(8)},64,xf_to_int(xf_get(0),64,xf_rc()));xf_pop();xf_cund();', slot='q')
+x87('x87load', 'fld_fstp_m64', ['fld qword ptr [esi]', 'fstp qword ptr [esi+8]'],
+    f'xf_push({FM["m64"][1]});x_st({at(8)},64,xf_to_bits(xf_get(0),64,xf_rc()));xf_pop();xf_cund();', slot='n')
+x87('x87load', 'fld_fstp_m80', ['fld tbyte ptr [esi]', 'fstp tbyte ptr [esi]'], f'xf_push(xf_ld80({SA}));xf_st80({SA},xf_get(0));xf_pop();xf_cund();', slot='e')
+
+# the stack and the sign
+for name, text, spec in (
+    ('fxch_st1', 'fxch st(1)', '{X80 t=xf_get(0);xf_put(0,xf_get(1));xf_put(1,t);xf_cund();}'),
+    ('fxch_st3', 'fxch st(3)', '{X80 t=xf_get(0);xf_put(0,xf_get(3));xf_put(3,t);xf_cund();}'),
+    ('fchs', 'fchs', 'xf_put(0,xf_neg(xf_get(0)));xf_cund();'),
+    ('fabs', 'fabs', '{X80 v=xf_get(0);v.se&=0x7fff;xf_put(0,v);xf_cund();}'),
+    ('fincstp', 'fincstp', 'xf.top=(xf.top+1)&7;xf_cund();'),
+    ('fdecstp', 'fdecstp', 'xf.top=(xf.top-1)&7;xf_cund();'),
+    ('ffreep', 'ffreep st(0)', 'xf_pop();xf_cund();'),
+    ('ffree_st1', 'ffree st(1)', 'xf.valid[(xf.top+1)&7]=0;xf_cund();'),
+    ('fnop', 'fnop', 'xf_cund();'),
+    ('fxtract', 'fxtract', 'xf_fxtract();'),
+    ('fprem', 'fprem', 'xf_fprem(0);'),
+    ('fprem1', 'fprem1', 'xf_fprem(1);'),
+    ('fscale', 'fscale', 'xf_fscale();'),
+):
+    x87('x87misc', name, text, spec, st={'fprem': 'r', 'fprem1': 'r', 'fscale': 's'}.get(name, 'd'))
+# FCMOVcc ST(0), ST(1) on EFLAGS (b e be u, and not)
+for cc, k in (('b', 'b'), ('e', 'e'), ('be', 'be'), ('u', 'p'), ('nb', 'ae'), ('ne', 'ne'), ('nbe', 'a'), ('nu', 'np')):
+    x87('x87misc', f'fcmov{cc}', f'fcmov{cc} st(0), st(1)', f'if(x_cc(s,{CC.index(k)},0))xf_put(0,xf_get(1));xf_cund();')
+
+# compares: C3 C2 C0, read as a program reads them (fnstsw ax, sahf, then the flags); FCOMI sets EFLAGS itself
+SW = 'xf_fnstsw_ax(s);xf_sahf(s);'
+for name, text, spec, slot in (
+    ('fcom_st1', 'fcom st(1)', 'xf_com(xf_get(1),0);', '-'),
+    ('fcom_m32', f'fcom {FM["m32"][0]}', f'xf_com({FM["m32"][1]},0);', '4'),
+    ('fcom_m64', f'fcom {FM["m64"][0]}', f'xf_com({FM["m64"][1]},0);', '8'),
+    ('fcomp_st2', 'fcomp st(2)', 'xf_com(xf_get(2),1);', '-'),
+    ('fcompp', 'fcompp', 'xf_com(xf_get(1),2);', '-'),
+    ('fucom_st1', 'fucom st(1)', 'xf_com(xf_get(1),0);', '-'),
+    ('fucomp_st1', 'fucomp st(1)', 'xf_com(xf_get(1),1);', '-'),
+    ('fucompp', 'fucompp', 'xf_com(xf_get(1),2);', '-'),
+    ('ficom_m16', f'ficom {FM["m16i"][0]}', f'xf_com({FM["m16i"][1]},0);', 'w'),
+    ('ficom_m32', f'ficom {FM["m32i"][0]}', f'xf_com({FM["m32i"][1]},0);', 'i'),
+    ('ficomp_m32', f'ficomp {FM["m32i"][0]}', f'xf_com({FM["m32i"][1]},1);', 'i'),
+    ('ftst', 'ftst', 'xf_com(xf_zero(0),0);', '-'),
+    ('fxam', 'fxam', 'xf_fxam();', '-'),
+):
+    x87('x87com', name, [text, 'fnstsw ax', 'sahf'], spec + SW, slot=slot)
+# (in memory, C1 and the exception flags cleared by the test function: they are not compared)
+x87('x87com', 'fcom_fnstsw_m', ['fcom st(1)', 'fnstsw word ptr [esi]', 'and word ptr [esi], 0xfd80'],
+    f'xf_com(xf_get(1),0);x_st({SA},16,x_logic(s,16,xf_sw()&0xfd80));', slot='r')
+for name, text, spec in (('fcomi', 'fcomi st(0), st(1)', 'xf_comi(s,1,0);'), ('fcomip', 'fcomip st(0), st(1)', 'xf_comi(s,1,1);'),
+                         ('fucomi', 'fucomi st(0), st(2)', 'xf_comi(s,2,0);'), ('fucomip', 'fucomip st(0), st(1)', 'xf_comi(s,1,1);')):
+    x87('x87com', name, text, spec)
+
+# the transcendentals: the CPU's approximations, compared within a bound (x87spec.h XF_LOOSE)
+for name, spec, st in (('fsin', 'xf_fsin(0);', 't'), ('fcos', 'xf_fsin(1);', 't'), ('fsincos', 'xf_fsincos();', 't'), ('fptan', 'xf_fptan();', 't'),
+                       ('fpatan', 'xf_fpatan();', 'a'), ('f2xm1', 'xf_f2xm1();', 'u'), ('fyl2x', 'xf_fyl2x(0);', 'l'), ('fyl2xp1', 'xf_fyl2x(1);', 'p')):
+    x87('x87trans', name, name, spec, st=st)
+
+# the control word, the status word, the environment and the whole state. Bytes the specification does not model
+# (the tag word as the CPU computes it, the instruction and operand pointers, MXCSR_MASK, XMM8-15's place) are
+# written over by the test function after a round trip, so the window compares what is modelled
+x87('x87env', 'fnstcw_m', 'fnstcw word ptr [esi]', f'x_st({SA},16,xf.cw);xf_cund();', slot='r')
+x87('x87env', 'fldcw_m', 'fldcw word ptr [esi]', f'xf.cw=(uint16_t)x_ld({SA},16);xf_cund();', slot='c')
+x87('x87env', 'fldcw_fnstcw', ['fldcw word ptr [esi]', 'fnstcw word ptr [esi+2]'], f'xf.cw=(uint16_t)x_ld({SA},16);x_st({at(2)},16,xf.cw);xf_cund();', slot='c')
+x87('x87env', 'fnstsw_ax', 'fnstsw ax', 'xf_fnstsw_ax(s);')
+x87('x87env', 'fninit', 'fninit', 'xf.cw=0x37f;xf.sw=0;xf.top=0;for(int i=0;i<8;i++)xf.valid[i]=0;xf.sw_any&=~XF_CC;')
+x87('x87env', 'fnclex', 'fnclex', 'xf.sw&=0x7f00;xf_cund();')
+ENV = f'x_st({SA},32,0xffff0000u|xf.cw);x_st({at(4)},32,0xffff0000u|xf_sw());'
+
+
+def zero(a, b):
+    return ''.join(f'x_st({at(k)},32,0);' for k in range(a, b, 4))
+
+
+x87('x87env', 'fnstenv', ['fnstenv [esi]', 'fldenv [esi]'] + [f'mov dword ptr [esi+{k}], 0' for k in range(8, 28, 4)],
+    ENV + zero(8, 28) + 'xf_cund();', regs={'rsi': 'p'})
+x87('x87env', 'fnsave', ['fnsave [esi]', 'frstor [esi]'] + [f'mov dword ptr [esi+{k}], 0' for k in range(8, 28, 4)],
+    ENV + ''.join(f'xf_st80({at(28 + 10 * i)},xf.r[(xf.top+{i})&7]);' for i in range(8)) + zero(8, 28), regs={'rsi': 'p'})
+FX = (f'x_st({SA},16,xf.cw);x_st({at(2)},16,xf_sw());' + zero(4, 24) + f'x_st({at(24)},32,0x1f80u);x_st({at(28)},32,0);'
+      + ''.join(f'xf_st80({at(32 + 16 * i)},xf.r[(xf.top+{i})&7]);x_st({at(42 + 16 * i)},16,0);x_st({at(44 + 16 * i)},32,0);' for i in range(8))
+      + zero(160, 416) + put('rcx', 32, '0') + put('rdi', 32, f'{r32("rsi")}+416') + put('rax', 32, '0'))
+x87('x87env', 'fxsave', ['and esi, -16', 'fxsave [esi]', 'fxrstor [esi]'] + [f'mov dword ptr [esi+{k}], 0' for k in range(4, 24, 4)]
+    + ['mov dword ptr [esi+28], 0', 'lea edi, [esi+288]', 'mov ecx, 32', 'xor eax, eax', 'rep stosd'],
+    put('rsi', 32, f'{r32("rsi")}&~15ull') + FX + 'x_logic(s,32,0);', regs={'rsi': 'p'})
+
+# what compilers write: _ftol (Visual C++ 6's: the rounding set toward zero around fistp, the old control word
+# back), at a Windows thread's control word and at Direct3D 9's
+FTOL = ['push ebp', 'mov ebp, esp', 'add esp, -12', 'wait', 'fnstcw word ptr [ebp-2]', 'wait', 'mov ax, word ptr [ebp-2]', 'or ah, 0xc',
+        'mov word ptr [ebp-4], ax', 'fldcw word ptr [ebp-4]', 'fistp qword ptr [ebp-12]', 'fldcw word ptr [ebp-2]',
+        'mov eax, dword ptr [ebp-12]', 'mov edx, dword ptr [ebp-8]', 'leave']
+BP = r32('rbp')
+FTOL_SPEC = (f'x_push(s,32,{BP});' + put('rbp', 32, r32('rsp')) + put('rsp', 32, f'x_add(s,32,{r32("rsp")},(uint64_t)-12ll,0)')
+             + f'x_st((uint32_t)({BP}-2),16,xf.cw);' + put('rax', 16, f'x_ld((uint32_t)({BP}-2),16)')
+             + 'x_seth(s,X_RAX,x_logic(s,8,x_geth(s,X_RAX)|0xc));' + f'x_st((uint32_t)({BP}-4),16,{g("rax", 16)});'
+             + f'xf.cw=(uint16_t)x_ld((uint32_t)({BP}-4),16);x_st((uint32_t)({BP}-12),64,xf_to_int(xf_get(0),64,xf_rc()));xf_pop();'
+             + f'xf.cw=(uint16_t)x_ld((uint32_t)({BP}-2),16);' + put('rax', 32, f'x_ld((uint32_t)({BP}-12),32)')
+             + put('rdx', 32, f'x_ld((uint32_t)({BP}-8),32)') + 'x_leave(s);xf_cund();')
+for sfx in ('', '_p24'):
+    x87('x87idiom', f'ftol{sfx}', FTOL, FTOL_SPEC, CW[sfx], st='i')
+
 GROUPS = []
 for f in FORMS:
     if f[0] not in GROUPS:
@@ -525,11 +706,12 @@ def glue(map_path, path):
         out.append(f'static void spec_{name}(X86*s){{x32_before(s);{spec}{end}}}')
     out.append('#endif')
     out.append('#ifdef FORM_TABLE')
-    out.append('static const struct Form { const char *group, *name, *text; void (*lifted)(Cpu *); void (*spec)(X86 *); uint32_t at; const char *set; } forms[] = {')
+    out.append('static const struct Form { const char *group, *name, *text; void (*lifted)(Cpu *); void (*spec)(X86 *); uint32_t at; const char *set; uint16_t fcw; const char *fpu; } forms[] = {')
     for group, name, lines, spec, tail in FORMS:
         text = '; '.join(lines) + ('' if tail == 'flags' else f'{tail[1]}' if tail[0] == 'loop' else f'; {tail[0]} {CC[tail[1]]}')
         a = at[f't_{name}']
-        out.append(f'  {{"{group}","{name}","{text}",f_{a:x},spec_{name},0x{a:x}u,"{SET.get(name, "........")}"}},')
+        cw, st, slot = FPU.get(name, (0, '-', '-'))   # (0: not an x87 form)
+        out.append(f'  {{"{group}","{name}","{text}",f_{a:x},spec_{name},0x{a:x}u,"{SET.get(name, "........")}",0x{cw:x},"{st}{slot}"}},')
     out.append('};')
     out.append('#endif')
     # the lifted C alone, in the same order, and where each form is (wasm32.c: no specification there)

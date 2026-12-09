@@ -47,18 +47,21 @@
 #            tools/proofs/x86/known.txt (134 vector forms, each with its reason). 70 s. No prover (`tests/run.sh
 #            proofs` proves the integer forms). Skipped without x86-64 with AVX2, GNU as, ld and objcopy, clang, or
 #            the built lifter
-#   insn32   tools/proofs/x86/native32.sh: 1,825 forms of 32-bit code (tools/proofs/x86/gen32.py: rcl and rcr,
+#   insn32   tools/proofs/x86/native32.sh: 2,092 forms of 32-bit code (tools/proofs/x86/gen32.py: rcl and rcr,
 #            the #DE cases of div and idiv, loop and jecxz among them; 406 on memory: addressing modes, the integer
 #            groups on memory, push, pop, pushad, enter, leave, call and ret, the string instructions with DF both
-#            ways, xchg, xadd, cmpxchg and lock) assembled once, lifted as a Windows program (PE32) and as a DOS
-#            program (LE), and run on this machine's CPU in 32-bit mode from 2,000 states each (registers and a 4 KiB
-#            memory window at the same address everywhere: tools/proofs/x86/run32.h), against both lifted C files with
-#            the real rt/cpu.h and against x86spec.h. The DOS one's divide error is run twice: as a stop, and resuming
-#            after the instruction (dos_divide_error). Then, when wasi-sdk and node are there, each program's lifted C
-#            built as a 32-bit app's is (wasm32, -O2) and run in Node from the same states, against the same CPU. Both
-#            must agree but for tools/proofs/x86/known32.txt (6 forms as wasm: an atomic not aligned). 137 s of CPU.
-#            Skipped without x86-64 and a kernel that runs 32-bit code, clang and lld-link, objcopy, or the built
-#            lifter
+#            ways, xchg, xadd, cmpxchg and lock; 267 x87: loads, stores, arithmetic, compares, the transcendentals,
+#            the environment, at control words 0x27F, 0x07F and 0xE7F) assembled once, lifted as a Windows program
+#            (PE32) and as a DOS program (LE), and run on this machine's CPU in 32-bit mode from 2,000 states each
+#            (registers, the x87 and a 4 KiB memory window at the same address everywhere: tools/proofs/x86/run32.h),
+#            against both lifted C files with the real rt/cpu.h and against x86spec.h and x87spec.h. The DOS one's
+#            divide error is run twice: as a stop, and resuming after the instruction (dos_divide_error). Then, when
+#            wasi-sdk and node are there, each program's lifted C built as a 32-bit app's is (wasm32, -O2) and run in
+#            Node from the same states, against the same CPU. Both must agree but for tools/proofs/x86/known32.txt
+#            (as wasm, 6 atomics not aligned; 76 x87 forms by class: RC ignored, double rounding at 24 bits, the
+#            exponent's range, NaN payloads, 80 and 64-bit values through a double, fprem, fisttp, fscale, the
+#            transcendentals). 3 to 4.5 minutes, 175 s of CPU. Skipped without x86-64 and a kernel that runs 32-bit
+#            code, clang and lld-link, objcopy, or the built lifter
 #   insnseq  tools/proofs/x86/seq.sh: 202 functions of random sequences of insn's forms (tools/proofs/x86/seq.py: 200
 #            from seed 1, and the fixed cases), with if/else diamonds, counted loops (some past 256 rounds, where a
 #            loop that counts its rounds enters its function again) and conditions read far from their flags,

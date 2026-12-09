@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The forms of gen32.py whose lifted C differs from the CPU today, one a line: the program (win: the PE32's C, dos:
-# the LE's), the build (native: for this machine, wasm: as an app's), the form, the kind of difference (native32.c's
-# LIFTED lines: result, memory, stop), then why. native32.sh test fails when the lifted C differs in a form not listed
-# here for that program and build, or when a listed one agrees (with the default 2,000 states).
+# the LE's), the build (native: for this machine, wasm: as an app's), `*` for both, the form, the kind of difference
+# (native32.c's LIFTED lines: x87, result, memory, stop), then why. native32.sh test fails when the lifted C differs
+# in a form not listed here for that program and build, or when a listed one agrees (with the default 2,000 states).
+# A class's example is a line to run (native32-win is out/insn32/native32-win; @n is the form's nth state).
 
 # ---- an atomic access that is not aligned (found 2026-12-09) ----
 # The lifter writes `xchg` with memory, `xadd` and `cmpxchg` with memory and the `lock` forms as C11 atomics on the
@@ -19,3 +20,129 @@ win wasm xadd32_mu stop       unaligned atomic access traps in wasm
 win wasm cmpxchg32_mu stop    unaligned atomic access traps in wasm
 win wasm lock_add32_mu stop   unaligned atomic access traps in wasm
 win wasm lock_bts32_mu stop   unaligned atomic access traps in wasm
+
+# ==== x87 (found 2026-12-09; gen32.py's x87 forms). The lifted C's registers are doubles by design (rt/cpu.h fpx):
+# a register is compared with the CPU's rounded to 53 bits, its exponent kept. Every class differs the same way in
+# both programs and both builds (`* *`) unless its line says. One example a class: `native32-win case <form>
+# @<vector>` (the form's state of that number, as a LIFTED line gives it). Listed, not fixed.
+
+# ---- RC ignored in arithmetic and in fst m32: rt/cpu.h's x87 arithmetic and its float store round to nearest
+# whatever the control word says (fist, fistp and frndint honour RC; fst m64 of a double is exact). Control word
+# 0xE7F (toward zero):
+#   native32-win case fadd_st2_st0_rz @2
+* * fadd_st0_st2_rz      x87     RC ignored
+* * fadd_st2_st0_rz      x87     RC ignored
+* * faddp_rz             x87     RC ignored
+* * fadd_m32_rz          x87     RC ignored
+* * fadd_m64_rz          x87     RC ignored
+* * fiadd_m16i_rz        x87     RC ignored
+* * fiadd_m32i_rz        x87     RC ignored
+* * fsub_st0_st2_rz      x87     RC ignored
+* * fsub_st2_st0_rz      x87     RC ignored
+* * fsubp_rz             x87     RC ignored
+* * fsub_m32_rz          x87     RC ignored
+* * fsub_m64_rz          x87     RC ignored
+* * fisub_m16i_rz        x87     RC ignored
+* * fisub_m32i_rz        x87     RC ignored
+* * fsubr_st0_st2_rz     x87     RC ignored
+* * fsubr_st2_st0_rz     x87     RC ignored
+* * fsubrp_rz            x87     RC ignored
+* * fsubr_m32_rz         x87     RC ignored
+* * fsubr_m64_rz         x87     RC ignored
+* * fisubr_m16i_rz       x87     RC ignored
+* * fisubr_m32i_rz       x87     RC ignored
+* * fmul_st0_st2_rz      x87     RC ignored
+* * fmul_st2_st0_rz      x87     RC ignored
+* * fmulp_rz             x87     RC ignored
+* * fmul_m32_rz          x87     RC ignored
+* * fmul_m64_rz          x87     RC ignored
+* * fimul_m16i_rz        x87     RC ignored
+* * fimul_m32i_rz        x87     RC ignored
+* * fdiv_st0_st2_rz      x87     RC ignored
+* * fdiv_st2_st0_rz      x87     RC ignored
+* * fdivp_rz             x87     RC ignored
+* * fdiv_m32_rz          x87     RC ignored
+* * fdiv_m64_rz          x87     RC ignored
+* * fidiv_m16i_rz        x87     RC ignored
+* * fidiv_m32i_rz        x87     RC ignored
+* * fdivr_st0_st2_rz     x87     RC ignored
+* * fdivr_st2_st0_rz     x87     RC ignored
+* * fdivrp_rz            x87     RC ignored
+* * fdivr_m32_rz         x87     RC ignored
+* * fdivr_m64_rz         x87     RC ignored
+* * fidivr_m16i_rz       x87     RC ignored
+* * fidivr_m32i_rz       x87     RC ignored
+* * fsqrt_rz             x87     RC ignored
+* * fst_m32_rz           memory  RC ignored
+* * fstp_m32_rz          memory  RC ignored
+
+# ---- double rounding at 24 bits: at PC=00 (Direct3D 9's control word, 0x07F) the CPU rounds once to 24 bits; the
+# lifted C rounds to a double, then to a float (rt/cpu.h fprec). 1 to 12 of 2,000 states, operands of few bits
+#   native32-win case fiadd_m32i_p24 @253      2.8e-12 + 16777217 at 24 bits: the CPU 16777218, the lifted C 16777216
+* * fiadd_m32i_p24       x87     double rounding at 24 bits
+* * fisub_m32i_p24       x87     double rounding at 24 bits
+* * fisubr_m32i_p24      x87     double rounding at 24 bits
+* * fdiv_m64_p24         x87     double rounding at 24 bits
+* * fdivr_m32_p24        x87     double rounding at 24 bits
+
+# ---- the exponent's range: the x87 keeps 15 bits of exponent at every precision; a double overflows past 2^1024 and
+# loses bits below 2^-1022, and at 24 bits the lifted C's float does so past 2^128 and below 2^-126. The forms
+# *_range run values over a double's whole range (kind R); the same forms on values of a program's size agree
+#   native32-win case fadd_range @281          DBL_MAX + 3.9e304: the CPU 1.798e308, the lifted C inf
+#   native32-win case fdiv_range_p24 @0        1e-300 / -8.2e-90 at 24 bits: the CPU -1.2e-211, the lifted C -0
+* * fadd_range           x87     exponent range
+* * fmul_range           x87     exponent range
+* * fdiv_range           x87     exponent range
+* * fadd_range_p24       x87     exponent range (a float's at 24 bits)
+* * fsub_range_p24       x87     exponent range (a float's at 24 bits)
+* * fmul_range_p24       x87     exponent range (a float's at 24 bits)
+* * fdiv_range_p24       x87     exponent range (a float's at 24 bits)
+
+# ---- 80 bits through a double: fld m80 then fstp m80 loses the significand's last 11 bits, a value past a double's
+# range and a NaN's payload (rt/cpu.h f80_load)
+#   native32-win case fld_fstp_m80 @3
+* * fld_fstp_m80         memory  80 bits through a double
+
+# ---- fild m64 above 2^53: the CPU holds a 64-bit integer exactly, the double does not; fild then fistp (a
+# compiler's 8-byte copy) changes it
+#   native32-win case fild_fistp_m64 @7        the low byte: the CPU fb, the lifted C 00
+* * fild_fistp_m64       memory  fild m64 above 2^53
+
+# ---- NaN payloads: a NaN that comes in is the default NaN in the lifted C's register (f80_load), which NaN of two
+# comes out follows C's doubles, not the x87's rule (the larger significand), and fld m64 then fstp m64 copies an
+# SNaN without quieting it. Kind N: NaNs with payloads (the default NaN and the indefinite alone agree: fcom_nan)
+#   native32-win case fmul_nan @0              ST(2) 7fff c7a94ac7c99f6c2e: the lifted C's 7fff c000000000000000
+#   native32-win case fld_fstp_m64 @1          an SNaN: the CPU stores it quiet (byte 6 fe), the lifted C as it was (f6)
+* * fadd_nan             x87     NaN payloads
+* * fsub_nan             x87     NaN payloads
+* * fmul_nan             x87     NaN payloads
+* * fdiv_nan             x87     NaN payloads
+* * fsqrt_nan            x87     NaN payloads
+* * fchs_nan             x87     NaN payloads
+* * fld_fstp_m64         memory  NaN payloads: an SNaN not quieted
+
+# ---- fprem always complete: rt/cpu.h's fprem reduces at once (C2 0); the CPU gives a partial remainder and sets C2
+# where the exponents differ by 64 or more
+#   native32-win case fprem @26                the status word: the CPU 3400 (C2), the lifted C 3000
+* * fprem                x87     fprem always complete
+* * fprem1               x87     fprem always complete
+
+# ---- undefined C: fisttp is (s64)trunc(v), its low bits stored (out of 16 or 32 bits, a NaN, an infinity: the CPU
+# stores the integer indefinite; as wasm the conversion saturates, so fisttp m64 differs there too); fscale is
+# ldexp(v, (int)trunc(ST(1))) (an infinite or NaN ST(1)), and its result past a double's range
+#   native32-win case fisttp_m16 @0            -inf: the CPU 8000, the lifted C 0000
+#   native32-win case fscale @4                -38050 * 2^1023: the CPU -3.4e312, the lifted C -inf
+* * fisttp_m16           memory  undefined C in fisttp
+* * fisttp_m32           memory  undefined C in fisttp
+* wasm fisttp_m64        memory  undefined C in fisttp (wasm saturates)
+* * fscale               x87     undefined C in fscale; exponent range
+
+# ---- the transcendentals, compared within 2^-50 (relative): the x87 reduces its argument with a 66-bit pi, the C
+# library exactly, so near a multiple of pi/2 the results differ in more than the last bits; and fptan of an
+# infinity pushes the NaN where the lifted C pushes 1. glibc and musl agree within the bound elsewhere
+#   native32-win case fcos @3                  3*pi/2 as a double: the CPU -1.836909e-16, the lifted C -1.836970e-16
+#   native32-win case fptan @4                 pi as a double: tan near 0, the last digits pi66's
+* * fsin                 x87     transcendental: a 66-bit pi
+* * fcos                 x87     transcendental: a 66-bit pi
+* * fsincos              x87     transcendental: a 66-bit pi
+* * fptan                x87     transcendental: a 66-bit pi; NaN pushed for an infinity

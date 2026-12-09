@@ -761,14 +761,98 @@ fails the 12 `rep movs` forms in both programs, native and as wasm; the same cop
 `memory` alone; `+0x7f` changed to `+0x7e` in the lifted C of `store32_disp8` fails it as `memory`; PUSHAD's
 specification pushing ESP as it goes fails `pushad` as a specification difference.
 
-Not covered for 32-bit code: x87, MMX and SSE; `cmpxchg8b`, which the lifter does not lift in 32-bit code;
-string instructions with 16-bit addresses or an FS or GS source, and `ins` and `outs` (not lifted);
-calls and jumps through registers or memory (the harness has no dispatcher: `rt_call` stops a run); `pop esp`;
-self-modifying stores to code; two threads (the `lock` forms run in one); the BCD instructions (`aaa`, `daa` and the
-rest), `salc`, `into` and `bound`, which the lifter does not lift (function discovery takes them for data); `tzcnt`
-and `lzcnt`, lifted as `bsf` and `bsr` on purpose (an old CPU runs them so); `jcxz` and `loop` on CX, not lifted;
-FS-relative addresses. No proof: the forms run against the CPU only (CBMC on them would need a harness of 8
-registers, the window and the DOS calls; not done).
+Not covered for 32-bit code: MMX and SSE (the x87: below); `cmpxchg8b`, which the lifter does not lift in 32-bit
+code; string instructions with 16-bit addresses or an FS or GS source, and `ins` and `outs` (not lifted); calls and
+jumps through registers or memory (the harness has no dispatcher: `rt_call` stops a run); `pop esp`; self-modifying
+stores to code; two threads (the `lock` forms run in one); the BCD instructions (`aaa`, `daa` and the rest), `salc`,
+`into` and `bound`, which the lifter does not lift (function discovery takes them for data); `tzcnt` and `lzcnt`,
+lifted as `bsf` and `bsr` on purpose (an old CPU runs them so); `jcxz` and `loop` on CX, not lifted; FS-relative
+addresses. No proof: the forms run against the CPU only (CBMC on them would need a harness of 8 registers, the window
+and the DOS calls; not done).
+
+### x87 (2026-12-09)
+
+Narbacular Drop and Tag compute with the x87 only, under Direct3D 9's control word (0x07F: 24-bit precision), and
+convert with `_ftol`. The lifted C keeps the x87's registers as doubles (`rt/cpu.h`: `fpx`, `fprec` for PC=00 as a
+cast to float, `fround` for RC in `fist` and `frndint`, `f80_load` and `f80_store` at the 80-bit format's edges).
+`insn32` now runs the x87 too:
+
+- **The state.** A run's record (`run32.h`) carries the control word, the status word, TOP, the eight registers as
+  80-bit images and a 16-byte `SLOT` in the window for the memory operand. `call32.s` loads them into the CPU by
+  `fxrstor` before the test function and saves them by `fxsave` after; the host's x87 is saved first and put back.
+  The lifted C gets the same state through `f80_load` (so as doubles) and gives it back through `f80_store`. Each
+  form's states start from its control word; TOP is random, ST(0) to ST(3) hold values, ST(4) to ST(7) are empty,
+  C0, C2 and C3 are random and C1 is 0.
+- **The values.** By kind, per form: doubles of exponent -40 to 40 (most forms), NaNs with payloads, the default
+  NaN, doubles of the whole range, integer limits and halves (`fist`, `_ftol`), and each transcendental's domain
+  (around multiples of pi/2 and up to 2^63 for the trig, |x| < 1 for `f2xm1`, the operands of `fyl2x`, `fyl2xp1`,
+  `fpatan`, `fprem`, `fscale`). `SLOT` holds a float, a double, an 80-bit value, an integer of 16, 32 or 64 bits or
+  a control word.
+- **The forms**, 267 of them, one `x87(...)` line each in `gen32.py`: under each of 0x27F (a Windows thread's: 53
+  bits, to nearest), 0x07F (24 bits) and 0xE7F (toward zero), the six arithmetic operations in seven forms each
+  (ST(0), ST(i); ST(i), ST(0); the popping form; m32; m64; m16int; m32int), `fsqrt`, `frndint`, `fst` and `fstp` m32
+  and m64, `fist` m16 and m32, `fistp` m16, m32 and m64, and the five constants (pi, log2(10), log2(e), log10(2),
+  ln(2): rounded by RC); at 0x27F only, `fisttp`, `fstp` m80, the loads (`fld` of ST(i), m32, m64, m80, `fild` m16,
+  m32, m64, `fld1`, `fldz`, and round trips through m64, m64int and m80), `fxch`, `fchs`, `fabs`, `fincstp`,
+  `fdecstp`, `ffree`, `ffreep`, `fnop`, `fxtract`, `fprem`, `fprem1`, `fscale`, the eight `fcmovcc`, `fcom`,
+  `fcomp`, `fcompp`, `fucom`, `fucomp`, `fucompp`, `ficom`, `ficomp`, `ftst` each followed by `fnstsw ax` and `sahf`,
+  `fcomi`, `fcomip`, `fucomi`, `fucomip`, `fxam`, the eight transcendentals, `fnstcw`, `fldcw`, `fnstsw`, `fninit`,
+  `fnclex`, `fnstenv` with `fldenv`, `fnsave` with `frstor`, `fxsave` with `fxrstor`; 17 edge forms (the four
+  operations, `fsqrt` and `fchs` on NaNs with payloads, the operations over a double's whole range at 53 and 24
+  bits, `fcom` of a NaN, `fst` m32 and `fistp` m32 out of range); and `_ftol` as Visual C++ 6 writes it at 0x27F and
+  0x07F.
+- **The specification.** `x87spec.h`, from the manual: a soft float on 80-bit values with one rounding to 24, 53 or
+  64 bits by PC and RC and a 15-bit exponent at every precision, the NaN rules of volume 1's Table 4-7 (of two
+  NaNs the larger significand, the positive one when equal, as the CPU does), the condition codes of each
+  instruction, `fprem` and `fprem1` partial when the exponents differ by 64 or more. The transcendentals are this
+  machine's `long double` library after an exact reduction by the 66-bit pi/2 the manual describes (8.3.10), and
+  agree with the CPU within 2^-58 relative: both are within about an ulp of 64 bits of the same reduced function.
+- **The comparison.** The specification against the CPU: every bit of the registers, the status word but its
+  exception flags, the control word. The lifted C against the CPU: as doubles, the CPU's registers rounded to 53
+  bits with their exponent kept (so a value past a double's range differs), C1 and the exception flags masked (the
+  lifted C keeps neither), the tag word not compared (empty registers are not compared); the transcendentals within
+  2^-50, a few ulps of a double, since the C library and the CPU each round once. A difference in the x87 alone is
+  kind `x87`, in the window kind `memory`.
+
+Measured 2026-12-09 on the same Xeon, shared: 2,092 forms, 4,184,000 runs per program and build; the step takes 3 to
+4.5 minutes, 175 s of CPU. The specification agrees with the CPU on all 267 x87 forms. Both lifts leave no instruction
+unlifted. The lifted C differs from the CPU in 75 x87 forms in both programs, native and as wasm, and in one more as
+wasm. They are listed in `known32.txt` by class, each with a line that shows one:
+
+| Class | Forms | Example (`out/insn32/native32-win case ...`) |
+|---|---|---|
+| RC ignored: arithmetic and `fst` m32 round to nearest whatever RC says (`fist`, `fistp`, `frndint` honour it) | 45 at 0xE7F | `fadd_st2_st0_rz @2` |
+| Double rounding at 24 bits: a double, then a float | 5 at 0x07F | `fiadd_m32i_p24 @253`: 2.8e-12 + 16777217, the CPU 16777218, the lifted C 16777216 |
+| The exponent's range: a double's (a float's at 24 bits) where the x87 keeps 15 bits | 7 edge forms | `fadd_range @281`: DBL_MAX + 3.9e304, the CPU 1.798e308, the lifted C inf; `fdiv_range_p24 @0`: the CPU -1.2e-211, the lifted C -0 |
+| 80 bits through a double: `fld` m80, `fstp` m80 | 1 | `fld_fstp_m80 @3` |
+| `fild` m64 above 2^53: `fild`, `fistp` m64 (a compiler's 8-byte copy) changes the value | 1 | `fild_fistp_m64 @7`: the low byte, the CPU fb, the lifted C 00 |
+| NaN payloads: a NaN in is the default NaN, which of two NaNs comes out is C's, an SNaN copied through m64 is not quieted | 7 | `fmul_nan @0`; `fld_fstp_m64 @1` |
+| `fprem` always complete: no partial remainder, C2 0 | 2 | `fprem @26`: status word 3400 on the CPU, 3000 lifted |
+| `fisttp` and `fscale` out of range: a C conversion or `ldexp` where the manual gives the integer indefinite or an 80-bit result (as wasm the conversion saturates, so `fisttp` m64 differs there too) | 3, and 1 as wasm | `fisttp_m16 @0`: -inf, the CPU 8000, the lifted C 0000; `fscale @4` |
+| The transcendentals: the C library reduces exactly, the CPU by a 66-bit pi, so near a multiple of pi/2 the results differ past 2^-50; `fptan` of an infinity pushes 1, not the NaN | 4 | `fcos @3`: 3*pi/2 as a double, the CPU -1.836909e-16, the lifted C -1.836970e-16 |
+
+Everything else agrees: all forms on values of a program's size at 0x27F, `_ftol` at 0x27F and 0x07F, `fist` and
+`fistp` under all three control words, the compares and their flags through `fnstsw ax` and `sahf`, `fcomi`,
+`fxam`, `fcmovcc`, `fxtract`, `fpatan`, `f2xm1`, `fyl2x`, `fyl2xp1`, the constants, the environment and the save
+forms. glibc's and musl's transcendentals agree within the bound: native and wasm differ only in `fisttp` m64.
+
+What the games can reach. At 0x07F the double rounding is rare (1 to 12 of 2,000 states, with operands of few
+bits) and changes the last bit of a float; the float's exponent range is met only by results past 3.4e38 or below
+1.2e-38. Either can change a game's float in its last bit or turn a tiny value into 0. The transcendentals differ
+only near multiples of pi/2, in the last digits. `_ftol` agrees: `fistp` honours RC, and arithmetic under RC
+toward zero happens only in code that computes while `_ftol`'s control word is set, which `_ftol` does not. NaN
+payloads, `fprem` of distant exponents, integers past 2^53, `fisttp` (SSE3) and `fscale` by infinities are
+unlikely in these games.
+
+Planted faults show the step can fail: `fist` rounding to nearest whatever RC says (a scratch `rt/cpu.h`) fails
+`fist` and `fistp` at 0xE7F and both `_ftol` forms; `fcom` setting the flags of greater-than wrong fails 14 compare
+forms.
+
+Not covered for the x87: `fbld` and `fbstp` (packed BCD, not lifted); unmasked exceptions and the exception flags
+(the lifted C keeps none); stack overflow and underflow (the lifted C keeps no tags: an empty register is a value);
+the tag word, the instruction and operand pointers and the opcode in `fnstenv`, `fnsave` and `fxsave` (written
+over by the test function); denormal inputs to the transcendentals beyond what the domains give; the x87 mixed
+with MMX.
 
 ## SSE and AVX forms
 
