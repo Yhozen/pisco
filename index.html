@@ -16,6 +16,17 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>The 32-bit instruction test reaches memory, and runs as wasm <span class="d">2026-12-09</span><span class="tag">PR #258</span></h3>
+<p><code>tests/run.sh insn32</code> ran 32-bit forms on registers only, and only as C built for this machine. It now has a 4 KiB
+memory window at the same address on the CPU, in the native build and in wasm, filled before each run and compared
+after it, and builds each program's lifted C as a 32-bit app's is to run it in Node
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/formal-verification.md#memory-and-the-32-bit-forms-as-wasm-2026-12-09">docs/research/formal-verification.md</a>).</p>
+<ul>
+<li><b>406 forms more, 1,825 in all</b>: addressing modes (and addresses that wrap at 4 GiB), the integer groups on memory, <code>bt</code> with a bit offset past the operand, <code>push</code>, <code>pop</code>, <code>pushad</code>, <code>popad</code>, <code>enter</code>, <code>leave</code>, calls and returns, <code>rep movs</code>, <code>stos</code>, <code>lods</code>, <code>cmps</code> and <code>scas</code> with DF both ways, a count of 0 and copies onto themselves, <code>xchg</code>, <code>xadd</code>, <code>cmpxchg</code> and the <code>lock</code> forms. Each from 2,000 states, in the Windows and the DOS program.</li>
+<li><b>Found</b>: as wasm, the Windows program's <code>xchg</code>, <code>xadd</code>, <code>cmpxchg</code> and <code>lock</code> forms on an operand that is not aligned trap, where the CPU goes on: the lifter writes them as wasm atomics, which must be aligned. Listed in <code>tools/proofs/x86/known32.txt</code>, not fixed here. A DOS program's build runs them (its atomics are plain accesses). Everything else agrees with the CPU.</li>
+<li>Planted faults show the memory is compared: <code>rep movs</code> copying the wrong way, or one byte short, and a store one byte off fail their forms, native and as wasm.</li>
+</ul>
+
 <h3>Build it in this tab, in Firefox too <span class="d">2026-12-09</span><span class="tag">PR #254</span></h3>
 <p>The builder in the page works in Firefox as well as in Chrome: measured in headless Firefox 157 on Linux, it built
 hello32, Tag, Montezuma's Revenge for the 2600 and the PS5 demo, each the same app, to the byte, as PISCO builds on a
