@@ -83,8 +83,17 @@ export const CatalogueApp = Schema.Struct({
   download: Schema.NullOr(Schema.Struct({ bytes: Schema.Number, gzip: Schema.Number, files: Schema.Number })),
   media: Schema.NullOr(Schema.Struct({ poster: Text, recording: Text })),
   play: Text,
+  // Whether the builder in the page builds it (docs/building-in-the-page.md, "The apps it builds"). Optional: a
+  // catalogue written before BP3 has none, and no app is offered.
+  in_tab: Schema.optionalKey(Schema.Boolean),
 });
 
 export type CatalogueApp = typeof CatalogueApp.Type;
 
 export const Apps = Schema.Array(CatalogueApp);
+
+// The builder in the page this site publishes (/play/<pisco>/builder.json), and the bytes a first build fetches.
+// Optional: a catalogue written before BP3 has none, and nothing is built in a tab.
+export const Builder = Schema.Struct({ pisco: Schema.String, bytes: Schema.Number });
+
+export type Builder = typeof Builder.Type;

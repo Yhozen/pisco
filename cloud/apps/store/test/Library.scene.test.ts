@@ -8,9 +8,20 @@ import { HtmlFiles } from "effect/ui/html";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import type { InstalledApp, Job, Space } from "@pisco-cloud/local/Local";
-import { LibraryMessage, LibraryPageNoDeps, ReadShelf, RemoveApp, SendInstaller } from "../src/pages/Library.ts";
+import {
+  BuiltHereMessage,
+  BuiltHereNoDeps,
+  LibraryMessage,
+  LibraryPageNoDeps,
+  ReadBuiltHere,
+  ReadShelf,
+  RemoveApp,
+  RemoveBuilt,
+  SendInstaller,
+} from "../src/pages/Library.ts";
 import { FollowDrag } from "../src/file/browser.ts";
-import { cow, maze } from "./fixture.ts";
+import type { BuiltApp } from "@pisco-cloud/local/kept";
+import { apps, cow, maze, paint } from "./fixture.ts";
 
 const space: Space = { apps: 50e6, compiler: 600e6, cache: 80e6, inputs: 27e6, saves: 1e6, home: "/Users/a/.pisco" };
 
@@ -102,6 +113,61 @@ describe("Library", () => {
         .toExist()
         .expect(HtmlLocator.role("link", { name: "Get PISCO" }))
         .toHaveAttribute("href", "/get");
+    }),
+  );
+});
+
+// On the web: the apps built in this browser (S6), above the card that says where the computer's library is.
+const built: ReadonlyArray<BuiltApp> = [
+  { app: "paint", version: "0.3.0", bytes: 51_600_000, own: 40_000_000, play: "/play/0.3.0/?app=paint&from=opfs" },
+];
+
+const tabSpace = { apps: 51_600_000, compiler: 98_400_000, cache: 30_000_000, inputs: 58_215_165 };
+
+describe("Library, built in this browser", () => {
+  it.effect("each app with Play from this browser and Remove, and the space the builder keeps", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(BuiltHereNoDeps, {});
+      s.loaded("apps", apps)
+        .mounted(ReadBuiltHere, BuiltHereMessage.ReadBuilt({ apps: built, space: tabSpace }))
+        .expect(HtmlLocator.role("heading", { name: /Built in this browser/ }))
+        .toExist()
+        .expect(HtmlLocator.role("link", { name: "Play Paint" }))
+        .toHaveAttribute("href", "/play/0.3.0/?app=paint&from=opfs")
+        .expect(
+          Locator.text(
+            "This browser keeps 238 MB for them: the apps 52 MB, the compiler 98 MB, what a build keeps to go faster 30 MB, your files 58 MB.",
+          ),
+        )
+        .toExist();
+    }),
+  );
+
+  it.effect("Remove asks first, says what it gives back, and reads the browser again", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(BuiltHereNoDeps, {});
+      s.loaded("apps", [paint])
+        .mounted(ReadBuiltHere, BuiltHereMessage.ReadBuilt({ apps: built, space: tabSpace }))
+        .click(HtmlLocator.role("button", { name: "Remove Paint" }))
+        .expect(HtmlLocator.role("group", { name: "Remove Paint?" }))
+        .toHaveText(/It gives back 40 MB; its saves are kept\./)
+        .click(HtmlLocator.role("button", { name: "Remove" }))
+        .expectExact(RemoveBuilt.make({ app: "paint" }))
+        .resolve(RemoveBuilt, BuiltHereMessage.EndedRemove({ message: null }))
+        .expectMount(ReadBuiltHere({ read: 1 }))
+        .mounted(ReadBuiltHere, BuiltHereMessage.FoundNothingBuilt())
+        .expect(HtmlLocator.role("heading"))
+        .toHaveCount(0);
+    }),
+  );
+
+  it.effect("nothing built here, or a browser that cannot build: nothing is shown", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(BuiltHereNoDeps, {});
+      s.loaded("apps", apps)
+        .mounted(ReadBuiltHere, BuiltHereMessage.FoundNothingBuilt())
+        .expect(HtmlLocator.role("heading"))
+        .toHaveCount(0);
     }),
   );
 });

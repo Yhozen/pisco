@@ -24,47 +24,60 @@ declare global {
 
 const permission = async (name: Reaching): Promise<MayReach> => (await navigator.permissions.query({ name })).state;
 
-export const ReadMayReach = Mount.make("ReadMayReach", {}, (_: HTMLElement) =>
+export const mayReach: Effect.Effect<MayReach> = Effect.suspend(() =>
   Effect.tryPromise(() => permission("loopback-network")).pipe(
     Effect.catch(() => Effect.tryPromise(() => permission("local-network-access"))),
     Effect.orElseSucceed((): MayReach => "unknown"),
   ),
 );
 
+export const ReadMayReach = Mount.make("ReadMayReach", {}, (_: HTMLElement) => mayReach);
+
 const decodeVersion = Schema.decodeUnknownEffect(LocalVersion);
 
 // Null when nothing answers, or something else does. The wait is long: the browser may be asking the person.
-export const AskLocal = Command.make("AskLocal", {}, () =>
-  Effect.tryPromise(async (signal) => {
-    const response = await fetch("http://127.0.0.1:7472/v1/version", {
-      cache: "no-store",
-      credentials: "omit",
-      signal,
-    });
+export const askLocal: Effect.Effect<string | null> = Effect.tryPromise(async (signal) => {
+  const response = await fetch("http://127.0.0.1:7472/v1/version", {
+    cache: "no-store",
+    credentials: "omit",
+    signal,
+  });
 
-    const answer: unknown = await response.json();
+  const answer: unknown = await response.json();
 
-    return answer;
-  }).pipe(
-    Effect.flatMap(decodeVersion),
-    Effect.map(({ pisco }): string | null => pisco),
-    Effect.timeout("1 minute"),
-    Effect.orElseSucceed(() => null),
-  ),
+  return answer;
+}).pipe(
+  Effect.flatMap(decodeVersion),
+  Effect.map(({ pisco }): string | null => pisco),
+  Effect.timeout("1 minute"),
+  Effect.orElseSucceed(() => null),
 );
+
+export const AskLocal = Command.make("AskLocal", {}, () => askLocal);
 
 // Whether PISCO serves this very page (the store on a person's computer, docs/spec/local.md): its version, or null on
 // the web, where the same address is the site's and is not PISCO's API.
-export const ReadServedHere = Mount.make("ReadServedHere", {}, (_: HTMLElement) =>
-  Effect.tryPromise(async (signal) => {
-    const response = await fetch("/v1/version", { cache: "no-store", signal });
+export const servedHere: Effect.Effect<string | null> = Effect.tryPromise(async (signal) => {
+  const response = await fetch("/v1/version", { cache: "no-store", signal });
 
-    // SAFETY: widening only; the answer is decoded by decodeVersion below.
-    return response.ok ? ((await response.json()) as unknown) : null;
-  }).pipe(
-    Effect.flatMap((answer) =>
-      answer === null ? Effect.succeed(null) : decodeVersion(answer).pipe(Effect.map(({ pisco }) => pisco)),
-    ),
-    Effect.orElseSucceed((): string | null => null),
+  // SAFETY: widening only; the answer is decoded by decodeVersion below.
+  return response.ok ? ((await response.json()) as unknown) : null;
+}).pipe(
+  Effect.flatMap((answer) =>
+    answer === null ? Effect.succeed(null) : decodeVersion(answer).pipe(Effect.map(({ pisco }) => pisco)),
   ),
+  Effect.orElseSucceed((): string | null => null),
 );
+
+export const ReadServedHere = Mount.make("ReadServedHere", {}, (_: HTMLElement) => servedHere);
+
+// Whether PISCO is on this computer, as far as a page can tell without the browser asking the person: it serves
+// this page, or it answers at 127.0.0.1 where the browser has allowed this site to ask already. Asked on every
+// dropped file, the other way would make Chrome ask each time.
+export const piscoHere: Effect.Effect<boolean> = Effect.gen(function* () {
+  if ((yield* servedHere) !== null) {
+    return true;
+  }
+
+  return (yield* mayReach) === "granted" ? (yield* askLocal) !== null : false;
+});

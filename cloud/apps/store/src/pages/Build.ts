@@ -5,17 +5,23 @@
 import { Effect, Layer, Option, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { FetchHttpClient } from "effect/http";
-import { Command, Component, Mount, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Command, Component, Mount, Router, UiSchema } from "effect/ui";
+import { Html, HtmlFiles } from "effect/ui/html";
 import { BuildProgress } from "@pisco-cloud/local/BuildProgress";
 import { BuildSteps, ended, expect, step } from "@pisco-cloud/local/BuildSteps";
 import { InstallEvent } from "@pisco-cloud/local/events";
+import { playAddress } from "@pisco-cloud/local/kept";
 import { Local } from "@pisco-cloud/local/Local";
-import { ReadApp } from "../catalogue/Catalogue.ts";
-import { verbOf } from "../catalogue/words.ts";
+import { TabBuild, TabHere } from "@pisco-cloud/local/TabBuild";
+import type { CatalogueApp, Input } from "../catalogue/app.ts";
+import { ReadApp, ReadBuilder } from "../catalogue/Catalogue.ts";
+import { aboutMinutes, fileSize, kindOf, mb, sentence, verbOf } from "../catalogue/words.ts";
+import { CheckIcon, DropIcon, PlayIcon } from "../components/icons.ts";
 import { Poster, TitleCard } from "../components/Poster.ts";
+import { Drag, FollowDrag, PersonsFile, ReadFile } from "../file/browser.ts";
+import { Reading } from "../file/fingerprint.ts";
 import { StoreRoute } from "../routes.ts";
-import { arrive, button, heading, label, muted, panel, row, small } from "../ui/style.ts";
+import { arrive, button, heading, label, muted, num, panel, row, small } from "../ui/style.ts";
 
 // A card that says where a build is, or where the library is; the library draws it too. Its gap is the caller's.
 const doneCard = `${panel} ${arrive}`;
@@ -265,4 +271,565 @@ export const BuildPage = BuildPageNoDeps.pipe(
       Layer.provide(FetchHttpClient.layer),
     ),
   ),
+);
+
+// ---- On the web: building in this tab (S6, docs/building-in-the-page.md#bp6-the-stores-s6) ----
+// At /build?where=web&app=<name>&input=<sha256>: the builder of /play/<v>/builder/ in a worker (TabBuild, provided
+// once for the whole store), its events drawn as a build on a computer is. The file is kept in this browser by its
+// sha256 before the first step, and named in the address: a reload finds it, and offers to go on from what was kept.
+// There is no job to lose here: the end, and Play, come from the builder.
+
+// A build in a tab takes this many times a native build's time: Narbacular Drop, 515 s in a Chrome tab against
+// 210 s natively (X0, docs/folded.md#builder-x0), until BP4 measures its own compiler again.
+const TAB_RATIO = 515 / 210;
+
+// A file dropped on the page, as it goes: its fingerprint read, then kept in this browser.
+export const Dropping = UiSchema.TaggedEnum({
+  Waiting: {},
+  Reading: { file: PersonsFile, percent: Schema.Number },
+  Keeping: { name: Schema.String, size: Schema.Number },
+  Wrong: { name: Schema.String, size: Schema.Number, hex: Schema.String },
+  Failed: { message: Schema.String },
+});
+
+export const InTab = UiSchema.TaggedEnum({
+  // Asking this browser what it has.
+  Looking: {},
+  Unsupported: {},
+  NoFile: { drop: Dropping },
+  // The cost, then Build it here. `resume`: a build of it stopped (a reload, or Stop), and what was done is kept.
+  Ready: { compiler: Schema.Boolean, resume: Schema.Boolean },
+  Following: { stopping: Schema.Boolean },
+  Done: { play: Schema.String },
+  Stopped: {},
+  Failed: { message: Schema.String },
+});
+
+export const BuildInTabMessage = UiSchema.TaggedEnum({
+  ReadTab: { here: TabHere },
+  FailedLook: { message: Schema.String },
+  ClickedBuild: {},
+  ClickedStop: {},
+  ReceivedEvent: { event: InstallEvent },
+  EndedEvents: {},
+  FailedEvents: { message: Schema.String },
+  Dragged: { drag: Drag },
+  ClickedChoose: {},
+  ChoseFiles: { files: Schema.Array(PersonsFile) },
+  HeardReading: { reading: Reading },
+  KeptInput: { sha256: Schema.String },
+  FailedKeep: { message: Schema.String },
+});
+
+export type BuildInTabMessage = typeof BuildInTabMessage.Type;
+
+// What this browser has for the build: whether it can, what is kept, the last build of the app.
+export const LookInTab = Mount.make(
+  "LookInTab",
+  { args: { app: Schema.String, version: Schema.String, input: Schema.NullOr(Schema.String) } },
+  (_: HTMLElement, args) =>
+    Effect.flatMap(TabBuild, (tab) => tab.look(args)).pipe(
+      Effect.match({
+        onSuccess: (here) => BuildInTabMessage.ReadTab({ here }),
+        onFailure: (error) => BuildInTabMessage.FailedLook({ message: error.message }),
+      }),
+    ),
+);
+
+// The build's events from its first: started, or followed when this tab builds it already. `run` counts the tries,
+// so building again after a stop mounts it again.
+export const FollowTabBuild = Mount.makeStream(
+  "FollowTabBuild",
+  { args: { app: Schema.String, version: Schema.String, input: Schema.String, run: Schema.Number } },
+  (_: HTMLElement, { app, version, input }) =>
+    Stream.unwrap(
+      Effect.map(TabBuild, (tab) =>
+        tab.start({ app, version, input }).pipe(
+          Stream.map((event) => BuildInTabMessage.ReceivedEvent({ event })),
+          Stream.concat(Stream.succeed(BuildInTabMessage.EndedEvents())),
+          Stream.catch((error) => Stream.succeed(BuildInTabMessage.FailedEvents({ message: error.message }))),
+        ),
+      ),
+    ),
+);
+
+export class StopTabBuild extends Command.Service<StopTabBuild>()("store/build/StopTabBuild", {}) {
+  static readonly layer = this.toLayer(Effect.map(TabBuild, (tab) => () => tab.stop));
+}
+
+// The file, kept in this browser by its sha256, where the builder looks for it.
+export class KeepInput extends Command.Service<KeepInput>()("store/build/KeepInput", {
+  args: { file: PersonsFile, sha256: Schema.String },
+  success: BuildInTabMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      TabBuild,
+      (tab) =>
+        ({ file, sha256 }) =>
+          tab.keep({ file, sha256 }).pipe(
+            Effect.match({
+              onSuccess: () => BuildInTabMessage.KeptInput({ sha256 }),
+              onFailure: (error) => BuildInTabMessage.FailedKeep({ message: error.message }),
+            }),
+          ),
+    ),
+  );
+}
+
+// The file the person drops: the app's first that the recipe does not build (an app built in a tab has one).
+export const droppedInput = (app: CatalogueApp | null): Input | null =>
+  app?.inputs.find(({ how }) => how !== "built") ?? null;
+
+// The address of a build in this tab.
+export const buildInTab = (app: string, input?: string): string =>
+  StoreRoute.Build.href({ search: input === undefined ? { where: "web", app } : { where: "web", app, input } });
+
+const tabMinutes = (app: CatalogueApp): string =>
+  app.build === null
+    ? "A few minutes."
+    : `${sentence(aboutMinutes(app.build.seconds * TAB_RATIO))} An estimate, from the time it takes on a computer.`;
+
+const fromWhom = (app: CatalogueApp): string =>
+  kindOf(app) === "free" ? `Free from ${app.publisher ?? app.maker}` : "From your copy";
+
+const COST = "grid gap-[0.45rem] text-sm/[1.55]";
+
+const COST_ITEM =
+  "grid grid-cols-[1rem_1fr] gap-2 text-ink-2 [&>svg]:mt-[0.2rem] [&>svg]:size-4 [&>svg]:text-level-plays";
+
+const DROP =
+  "grid place-items-center gap-3 rounded-lg border-[1.5px] border-dashed border-rule-strong bg-surface px-6 py-10 text-center transition-[border-color,background-color] duration-(--t-fast) ease-out data-drag-over:border-power data-drag-over:bg-[color-mix(in_oklab,var(--color-power)_5%,var(--color-surface))]";
+
+export const BuildInTabNoDeps = Html.component({
+  name: "BuildInTab",
+  props: Schema.Struct({ app: Schema.NullOr(Schema.String), input: Schema.NullOr(Schema.String) }),
+  model: Schema.Struct({
+    tab: InTab,
+    build: BuildSteps,
+    log: Schema.Array(Schema.String),
+    over: Schema.Boolean,
+    run: Schema.Number,
+  }),
+  message: BuildInTabMessage,
+  queries: {
+    app: { query: ReadApp, args: ({ props }) => ({ name: props.app ?? "" }) },
+    builder: { query: ReadBuilder, args: () => ({}) },
+  },
+  restore: false,
+}).make({
+  init: () => ({ tab: InTab.Looking(), build: expect(FROM_A_FILE), log: [], over: false, run: 0 }),
+  update: ($, message) => {
+    const { tab, build, log, run } = $.model;
+    const entry = AsyncResult.isSuccess($.queries.app) ? $.queries.app.value : null;
+    const builder = AsyncResult.isSuccess($.queries.builder) ? $.queries.builder.value : null;
+    const following = InTab.is("Following")(tab) ? tab : null;
+    const drop = InTab.is("NoFile")(tab) ? tab.drop : null;
+    const dropped = (next: typeof Dropping.Type) => $.evolve({ tab: InTab.NoFile({ drop: next }) });
+
+    const take = (files: ReadonlyArray<File>) => {
+      const [file] = files;
+
+      if (file === undefined || drop === null || Dropping.is("Keeping")(drop)) {
+        return $.evolve({ over: false });
+      }
+
+      return $.evolve({ over: false, tab: InTab.NoFile({ drop: Dropping.Reading({ file, percent: 0 }) }) }).run(
+        ReadFile.make({ file }).pipe(Command.map((reading) => BuildInTabMessage.HeardReading({ reading }))),
+      );
+    };
+
+    return BuildInTabMessage.match(message, {
+      ReadTab: ({ here }) => {
+        if (!here.supported) {
+          return $.evolve({ tab: InTab.Unsupported() });
+        }
+
+        if (here.running) {
+          return $.evolve({ tab: InTab.Following({ stopping: false }), run: run + 1 });
+        }
+
+        const stopped = here.last?.state === "interrupted" || here.last?.state === "cancelled";
+
+        if (here.built !== null && !stopped) {
+          return $.evolve({ tab: InTab.Done({ play: here.built.play }) });
+        }
+
+        return here.input
+          ? $.evolve({ tab: InTab.Ready({ compiler: here.compiler, resume: stopped }) })
+          : dropped(Dropping.Waiting());
+      },
+      FailedLook: ({ message: why }) => $.evolve({ tab: InTab.Failed({ message: why }) }),
+      ClickedBuild: () =>
+        InTab.is("Ready")(tab) || InTab.is("Stopped")(tab) || InTab.is("Failed")(tab)
+          ? $.evolve({ tab: InTab.Following({ stopping: false }), build: expect(FROM_A_FILE), log: [], run: run + 1 })
+          : $,
+      ClickedStop: () =>
+        following === null || following.stopping
+          ? $
+          : $.evolve({ tab: InTab.Following({ stopping: true }) }).run(StopTabBuild.make()),
+      ReceivedEvent: ({ event }) => {
+        const next = step(build, event);
+        const lines = event.event === "log" ? [...log, event.text].slice(-LOG_LINES) : log;
+        const now = $.evolve({ build: next, log: lines });
+
+        if (following === null || event.event !== "job") {
+          return now;
+        }
+
+        if (event.state === "done") {
+          return now.evolve({ tab: InTab.Done({ play: playAddress(event.app, builder?.pisco ?? "") }) });
+        }
+
+        if (event.state === "cancelled") {
+          return now.evolve({ tab: InTab.Stopped() });
+        }
+
+        return event.state === "failed"
+          ? now.evolve({ tab: InTab.Failed({ message: next.error ?? "The build stopped." }) })
+          : now;
+      },
+      // The stream ended: after the build's last event, or before it, when the builder broke.
+      EndedEvents: () =>
+        following === null || ended(build)
+          ? $
+          : $.evolve({ tab: InTab.Failed({ message: "The builder ended before the build did." }) }),
+      FailedEvents: ({ message: why }) => $.evolve({ tab: InTab.Failed({ message: why }) }),
+      Dragged: ({ drag }) =>
+        Drag.match(drag, {
+          Entered: () => $.evolve({ over: true }),
+          Left: () => $.evolve({ over: false }),
+          Dropped: ({ files }) => take(files),
+        }),
+      ClickedChoose: () => $.run(HtmlFiles.pick(({ files }) => BuildInTabMessage.ChoseFiles({ files }))),
+      ChoseFiles: ({ files }) => take(files),
+      HeardReading: ({ reading }) => {
+        if (drop === null || !Dropping.is("Reading")(drop)) {
+          return $;
+        }
+
+        const { file } = drop;
+        const { name, size } = file;
+
+        return Reading.match(reading, {
+          Read: ({ percent }) => dropped(Dropping.Reading({ file, percent })),
+          Failed: () =>
+            dropped(Dropping.Failed({ message: `${name} could not be read. It may be a folder, or it was moved.` })),
+          Done: ({ hex }) =>
+            (droppedInput(entry)?.sha256 ?? []).includes(hex)
+              ? dropped(Dropping.Keeping({ name, size })).run(KeepInput.make({ file, sha256: hex }))
+              : dropped(Dropping.Wrong({ name, size, hex })),
+        });
+      },
+      // The address names the file now: a reload finds it.
+      KeptInput: ({ sha256 }) =>
+        $.props.app === null
+          ? $
+          : $.run(
+              Router.replace(
+                StoreRoute,
+                StoreRoute.Build({ search: { where: "web", app: $.props.app, input: sha256 } }),
+              ).pipe(Command.asNoop),
+            ),
+      FailedKeep: ({ message: why }) => dropped(Dropping.Failed({ message: why })),
+    });
+  },
+  view: (h, model) => {
+    const entry = AsyncResult.isSuccess(h.queries.app) ? h.queries.app.value : null;
+    const builder = AsyncResult.isSuccess(h.queries.builder) ? h.queries.builder.value : null;
+    const loaded = AsyncResult.isSuccess(h.queries.app) && AsyncResult.isSuccess(h.queries.builder);
+    const title = entry?.title ?? h.props.app ?? "An app";
+    const input = droppedInput(entry);
+    const offered = entry !== null && builder !== null && entry.in_tab === true && input !== null;
+    const { tab } = model;
+
+    const getPisco = h.a
+      .class(button("primary"))
+      .attr("href", StoreRoute.Get.href({ search: entry === null ? {} : { app: entry.name } }))
+      .children("Get PISCO");
+
+    const appPage =
+      entry !== null &&
+      h.a
+        .class(button())
+        .attr("href", StoreRoute.App.href({ params: { name: entry.name } }))
+        .children(`${title}’s page`);
+
+    const cost = (compiler: boolean) =>
+      h.ul
+        .class(COST)
+        .attrs({ role: "list", "aria-label": "What it takes" })
+        .children(
+          [
+            compiler || builder === null
+              ? "Nothing to fetch: the compiler is kept in this browser already."
+              : `About ${mb(builder.bytes)} fetched once, for the compiler, and kept by this browser.`,
+            "1 to 2 GB of memory while it builds.",
+            entry === null ? "A few minutes." : tabMinutes(entry),
+            "Keep this tab open while it builds.",
+            `${title} is kept in this browser only.`,
+            "Your file goes nowhere: it is read here, in this tab.",
+          ].map((line) => h.li.key(line).class(COST_ITEM).children(CheckIcon(h), h.span(line))),
+        );
+
+    const Drop = (dropping: typeof Dropping.Type) => {
+      const get = input === null ? undefined : entry?.get?.[input.id];
+
+      return h.div
+        .class(DROP)
+        .attrs({ "data-drag-over": model.over ? "" : undefined, role: "group", "aria-label": "Give it your file" })
+        .onMount(FollowDrag().pipe(Mount.map((drag) => BuildInTabMessage.Dragged({ drag }))))
+        .children(
+          DropIcon(h),
+          h.span
+            .class("text-lg/[1.3] font-semibold tracking-[-0.01em]")
+            .children(
+              "Drop ",
+              h.span.class(num, "wrap-anywhere").children(input?.file ?? "the file"),
+              input?.size === null || input?.size === undefined ? " here" : ` (${fileSize(input.size)}) here`,
+            ),
+          h.button
+            .class(button("primary"))
+            .attr("type", "button")
+            .on("click", BuildInTabMessage.ClickedChoose())
+            .children("Choose the file"),
+          get !== undefined &&
+            h.p
+              .class(small, muted)
+              .children(
+                sentence(get.how),
+                get.page !== null && [" ", h.a.attr("href", get.page).children(`See ${new URL(get.page).hostname}`)],
+              ),
+          h.p
+            .class(small, muted)
+            .attr("aria-live", "polite")
+            .children(
+              Dropping.match(dropping, {
+                Waiting: () => "It is read in this tab and kept in this browser. It is never sent anywhere.",
+                Reading: ({ file, percent }) => `Reading ${file.name}: ${percent}%`,
+                Keeping: ({ name }) => `${name} is the right file. Keeping it in this browser…`,
+                Wrong: ({ name, size, hex }) =>
+                  h.span
+                    .attr("role", "alert")
+                    .children(
+                      `${name}, ${fileSize(size)}, is not the file ${title} is built from (its fingerprint is ${hex.slice(0, 12)}…). It may be another version, or a download that did not finish.`,
+                    ),
+                Failed: ({ message: why }) => h.span.attr("role", "alert").children(why),
+              }),
+            ),
+        );
+    };
+
+    const Side = InTab.match(tab, {
+      Looking: () => null,
+      Unsupported: () => null,
+      NoFile: () =>
+        h.div
+          .class(doneCard, "gap-4")
+          .children(
+            h.h2.class(heading).children("Building in this tab"),
+            h.p.class(small, muted).children("An experiment. Once your file is here, this is what it takes:"),
+            cost(false),
+          ),
+      Ready: ({ compiler, resume }) =>
+        h.div.class(doneCard, "gap-4").children(
+          h.h2.class(heading).children(resume ? "Go on building" : "Build it in this tab"),
+          resume &&
+            h.p
+              .class(small)
+              .attr("role", "status")
+              .children(
+                "The last build stopped before it ended. What was done is kept; building again starts from there.",
+              ),
+          cost(compiler),
+          h.button
+            .class(button("power", "lg"), "w-full")
+            .attr("type", "button")
+            .on("click", BuildInTabMessage.ClickedBuild())
+            .children(resume ? "Go on building" : "Build it here"),
+          h.p.class(small, muted).children("Or build it on your computer with PISCO: the window can close."),
+        ),
+      Following: ({ stopping }) =>
+        h.div.class(doneCard, "gap-3").children(
+          h.h2.class(heading).children("Keep this tab open"),
+          h.p
+            .class(small)
+            .children(
+              "Its code is translated and compiled here, in this tab, so it runs in this browser without an emulator. You can use other pages of this site while it builds.",
+            ),
+          h.p
+            .class(small, muted)
+            .children(`Nothing of ${title} is sent anywhere. Stopping is safe: what is done is kept.`),
+          h.button
+            .class(button())
+            .attrs({ type: "button", disabled: stopping ? "" : undefined })
+            .on("click", BuildInTabMessage.ClickedStop())
+            .children(stopping ? "Stopping…" : "Stop building"),
+        ),
+      Done: ({ play }) =>
+        h.div
+          .class(doneCard, "gap-4")
+          .attr("role", "status")
+          .children(
+            h.h2.class(heading).children(`${title} is ready.`),
+            h.p.class(small).children("It is kept in this browser, for this site. The installer is no longer needed."),
+            h.div.class(row).children(
+              h.a
+                .class(button("power", "lg"))
+                .attrs({ href: play, rel: "external" })
+                .children(PlayIcon(h), h.span(entry === null ? "Play" : verbOf(entry))),
+              h.a.class(button()).attr("href", StoreRoute.Library.href()).children("Built in this browser"),
+            ),
+          ),
+      Stopped: () =>
+        h.div
+          .class(doneCard, "gap-4")
+          .attr("role", "status")
+          .children(
+            h.h2.class(heading).children("Stopped."),
+            h.p.class(small).children("What was done is kept; building again starts from there."),
+            h.div
+              .class(row)
+              .children(
+                h.button
+                  .class(button("primary"))
+                  .attr("type", "button")
+                  .on("click", BuildInTabMessage.ClickedBuild())
+                  .children("Go on building"),
+              ),
+          ),
+      Failed: ({ message: why }) =>
+        h.div
+          .class(doneCard, "gap-4")
+          .children(
+            h.h2.class(heading).children("It did not build."),
+            h.p.class(small).attr("role", "alert").children(why),
+            h.div
+              .class(row)
+              .children(
+                h.props.input !== null &&
+                  h.button
+                    .class(button())
+                    .attr("type", "button")
+                    .on("click", BuildInTabMessage.ClickedBuild())
+                    .children("Try again"),
+                getPisco,
+              ),
+          ),
+    });
+
+    const where = InTab.match(tab, {
+      Looking: () => "Building in this tab · experiment",
+      Unsupported: () => "Building in this tab · experiment",
+      NoFile: () => "Building in this tab · experiment",
+      Ready: () => "Building in this tab · experiment",
+      Following: () => "Building in this tab · experiment",
+      Done: () => "Built in this browser",
+      Stopped: () => "Stopped in this tab",
+      Failed: () => "A build in this tab",
+    });
+
+    const Head = h.div
+      .class("grid grid-cols-[8rem_1fr] items-center gap-4 max-[36rem]:grid-cols-[5rem_1fr]")
+      .children(
+        entry === null ? TitleCard(h, title, { corners: "sm" }) : Poster(h, entry, { corners: "sm" }),
+        h.div
+          .class("[&>*+*]:mt-4")
+          .children(
+            h.span.class(label).children(where),
+            h.h1.class("font-serif text-xl leading-[1.15] font-semibold").children(title),
+            h.p
+              .class(small, muted)
+              .children(
+                entry === null ? "" : `${fromWhom(entry)} · `,
+                InTab.is("Done")(tab) ? "kept in this browser" : "keep this tab open",
+              ),
+          ),
+      );
+
+    const progress = BuildProgress(h, model.build, title, {
+      done: `${title} is built in this browser.`,
+      list: `Building ${title}`,
+    });
+
+    const Main = InTab.match(tab, {
+      Looking: () => [h.p.key("looking").class(muted).children("Looking at what this browser keeps…"), progress],
+      Unsupported: () => [
+        h.div
+          .key("unsupported")
+          .class(doneCard, "gap-4")
+          .children(
+            h.p
+              .attr("role", "alert")
+              .children(
+                "This browser cannot build apps in a tab: it needs one that keeps files for a site and runs workers in an isolated page, as Chrome and Edge on a computer do.",
+              ),
+            h.div.class(row).children(getPisco, appPage),
+          ),
+      ],
+      NoFile: ({ drop }) => [Drop(drop), progress],
+      Ready: () => [progress],
+      Following: () => [progress],
+      Done: () => [progress],
+      Stopped: () => [progress],
+      Failed: () => [progress],
+    });
+
+    const notOffered = (why: string) =>
+      h.div
+        .class("grid gap-6 py-8")
+        .children(
+          Head,
+          h.div
+            .class(doneCard, "gap-4")
+            .children(h.p.attr("role", "alert").children(why), h.div.class(row).children(getPisco, appPage)),
+        );
+
+    if (h.props.app === null) {
+      return notOffered("This address names no app.");
+    }
+
+    if (loaded && !offered) {
+      return notOffered(`${title} is not built in a tab on this site. With PISCO on your computer, it is.`);
+    }
+
+    const version = builder?.pisco ?? null;
+    const input_ = h.props.input;
+    const app = h.props.app;
+
+    const page =
+      version === null
+        ? h.div
+        : InTab.is("Looking")(tab)
+          ? h.div.onMount(LookInTab({ app, version, input: input_ }))
+          : InTab.is("Following")(tab) && input_ !== null
+            ? h.div.onMount(FollowTabBuild({ app, version, input: input_, run: model.run }))
+            : h.div;
+
+    return page
+      .class("grid grid-cols-[minmax(0,1fr)_20rem] items-start gap-12 py-8 max-[60rem]:grid-cols-1 max-[60rem]:gap-8")
+      .children(
+        h.div
+          .class("grid gap-10")
+          .children(
+            Head,
+            Main,
+            model.log.length > 0 &&
+              h.details.children(
+                h.summary.class(small).children("What PISCO is printing"),
+                h.pre
+                  .class(
+                    "mt-3 max-h-64 overflow-auto rounded-sm border border-rule bg-surface p-3 font-mono text-xs leading-[1.55] whitespace-pre-wrap text-muted",
+                  )
+                  .children(model.log.join("\n")),
+              ),
+          ),
+        h.aside.children(Side),
+      );
+  },
+});
+
+// The Commands' own Layers; TabBuild is the store's, provided once (entry.client.ts).
+export const BuildInTab = BuildInTabNoDeps.pipe(
+  Component.provide(Layer.mergeAll(StopTabBuild.layer, KeepInput.layer, ReadApp.layer, ReadBuilder.layer)),
 );

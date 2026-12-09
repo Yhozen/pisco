@@ -3,12 +3,14 @@
 import { Effect, Layer } from "effect";
 import { layerHttp } from "effect/ui/html/HtmlServerHttp";
 import { document } from "virtual:effect/ui/document";
+import { TabBuild } from "@pisco-cloud/local/TabBuild";
 import { App } from "./App.ts";
 import { Catalogue } from "./catalogue/Catalogue.ts";
 import { layerNode } from "./catalogue/server.ts";
 import { StoreRoute } from "./routes.ts";
 
-export default layerHttp(App, { routes: StoreRoute, document }).pipe(Layer.provide(layerNode));
+// A page made at build time has no browser behind it: nothing is built in a tab there.
+export default layerHttp(App, { routes: StoreRoute, document }).pipe(Layer.provide([layerNode, TabBuild.layerAbsent]));
 
 // One page per app of the catalogue. A catalogue that cannot be read fails here, and the build with it.
 export const prerender = Effect.gen(function* () {

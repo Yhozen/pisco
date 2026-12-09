@@ -4,12 +4,16 @@
 // PISCO every two seconds while the page is open, so a build started elsewhere shows up. On the web this address is
 // the site's, and says where the library is.
 import { Effect, Layer, Option, Schedule, Schema, Stream } from "effect";
+import { AsyncResult } from "effect/reactivity";
 import { FetchHttpClient } from "effect/http";
 import { Command, Component, Mount, Router, UiSchema } from "effect/ui";
 import { Html, HtmlFiles } from "effect/ui/html";
 import type { LocalError } from "@pisco-cloud/local/Local";
+import { BuiltApp, TabSpace } from "@pisco-cloud/local/kept";
 import { InstalledApp, Job, Local, LocalUnreachable, Space } from "@pisco-cloud/local/Local";
+import { TabBuild } from "@pisco-cloud/local/TabBuild";
 import { CatalogueApp } from "../catalogue/app.ts";
+import { ReadApps } from "../catalogue/Catalogue.ts";
 import { fileSize, mb, verbOf } from "../catalogue/words.ts";
 import { DropIcon } from "../components/icons.ts";
 import { SystemDot } from "../components/marks.ts";
@@ -361,6 +365,7 @@ export const LibraryPageNoDeps = Html.component({
       Away: () =>
         root.children(
           head(null),
+          BuiltHere(h, { key: "built-here" }),
           h.div
             .class(panel, arrive, "gap-4")
             .children(
@@ -432,6 +437,168 @@ export const LibraryPageNoDeps = Html.component({
     });
   },
 });
+
+// ---- On the web: the apps built in this browser (S6) ----
+// Above the card that says where the computer's library is: each app built in a tab, with Play and Remove, and the
+// space the builder keeps. Nothing, where nothing was built here or this browser cannot build.
+
+const Kept = UiSchema.TaggedEnum({
+  Asking: {},
+  None: {},
+  Here: { apps: Schema.Array(BuiltApp), space: TabSpace },
+});
+
+export const BuiltHereMessage = UiSchema.TaggedEnum({
+  ReadBuilt: { apps: Schema.Array(BuiltApp), space: TabSpace },
+  FoundNothingBuilt: {},
+  ClickedRemove: { app: Schema.String },
+  ClickedKeep: {},
+  ClickedSure: { app: Schema.String },
+  EndedRemove: { message: Schema.NullOr(Schema.String) },
+});
+
+// What this browser keeps: read when the page shows it, and again after a removal (`read` counts them).
+export const ReadBuiltHere = Mount.make("ReadBuiltHere", { args: { read: Schema.Number } }, (_: HTMLElement) =>
+  Effect.gen(function* () {
+    const tab = yield* TabBuild;
+
+    if (!(yield* tab.supported)) {
+      return BuiltHereMessage.FoundNothingBuilt();
+    }
+
+    const [apps, space] = yield* Effect.all([tab.built, tab.space]);
+
+    return BuiltHereMessage.ReadBuilt({ apps, space });
+  }).pipe(Effect.orElseSucceed(() => BuiltHereMessage.FoundNothingBuilt())),
+);
+
+export class RemoveBuilt extends Command.Service<RemoveBuilt>()("store/library/RemoveBuilt", {
+  args: { app: Schema.String },
+  success: BuiltHereMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      TabBuild,
+      (tab) =>
+        ({ app }) =>
+          tab.remove(app).pipe(
+            Effect.as(BuiltHereMessage.EndedRemove({ message: null })),
+            Effect.catch((error) => Effect.succeed(BuiltHereMessage.EndedRemove({ message: error.message }))),
+          ),
+    ),
+  );
+}
+
+export const BuiltHereNoDeps = Html.component({
+  name: "BuiltHere",
+  model: Schema.Struct({
+    kept: Kept,
+    removing: Schema.NullOr(Schema.String),
+    read: Schema.Number,
+    error: Schema.NullOr(Schema.String),
+  }),
+  message: BuiltHereMessage,
+  queries: { apps: { query: ReadApps, args: () => ({}) } },
+  restore: false,
+}).make({
+  init: () => ({ kept: Kept.Asking(), removing: null, read: 0, error: null }),
+  update: ($, message) =>
+    BuiltHereMessage.match(message, {
+      ReadBuilt: ({ apps, space }) => $.evolve({ kept: apps.length === 0 ? Kept.None() : Kept.Here({ apps, space }) }),
+      FoundNothingBuilt: () => $.evolve({ kept: Kept.None() }),
+      ClickedRemove: ({ app }) => $.evolve({ removing: app }),
+      ClickedKeep: () => $.evolve({ removing: null }),
+      ClickedSure: ({ app }) => $.evolve({ removing: null }).run(RemoveBuilt.make({ app })),
+      EndedRemove: ({ message: why }) => $.evolve({ error: why, kept: Kept.Asking(), read: $.model.read + 1 }),
+    }),
+  view: (h, model) => {
+    const catalogue = AsyncResult.isSuccess(h.queries.apps) ? h.queries.apps.value : [];
+    const root = Kept.is("Asking")(model.kept) ? h.section.onMount(ReadBuiltHere({ read: model.read })) : h.section;
+
+    const Row = (built: BuiltApp) => {
+      const entry = catalogue.find((app) => app.name === built.app) ?? null;
+      const name = entry?.title ?? built.app;
+      const verb = entry === null ? "Run" : verbOf(entry);
+
+      return h.div
+        .key(`${built.app}/${built.version}`)
+        .class(ITEM)
+        .children(
+          entry === null
+            ? TitleCard(h, name, { corners: "sm", compact: true })
+            : Poster(h, entry, { corners: "sm", compact: true }),
+          h.div(
+            h.div.class(ITEM_NAME).children(name),
+            h.div
+              .class(ITEM_META)
+              .children(
+                entry !== null && SystemDot(h, entry),
+                h.span.class(num).children(mb(built.bytes)),
+                h.span("built in this browser"),
+              ),
+          ),
+          model.removing === built.app
+            ? h.div
+                .class(row)
+                .attrs({ role: "group", "aria-label": `Remove ${name}?` })
+                .children(
+                  h.span.class(small).children(`Remove it? It gives back ${mb(built.own)}; its saves are kept.`),
+                  h.button
+                    .class(button("primary"))
+                    .attr("type", "button")
+                    .on("click", BuiltHereMessage.ClickedSure({ app: built.app }))
+                    .children("Remove"),
+                  h.button
+                    .class(button())
+                    .attr("type", "button")
+                    .on("click", BuiltHereMessage.ClickedKeep())
+                    .children("Keep"),
+                )
+            : h.div.class(row).children(
+                h.a
+                  .class(button("primary"))
+                  .attrs({ href: built.play, rel: "external", "aria-label": `${verb} ${name}` })
+                  .children(verb),
+                h.button
+                  .class(button("quiet"))
+                  .attrs({ type: "button", "aria-label": `Remove ${name}` })
+                  .on("click", BuiltHereMessage.ClickedRemove({ app: built.app }))
+                  .children("Remove"),
+              ),
+        );
+    };
+
+    return root.class("mb-8 empty:hidden").children(
+      Kept.match(model.kept, {
+        Asking: () => null,
+        None: () => null,
+        Here: ({ apps, space }) => {
+          const total = space.apps + space.compiler + space.cache + space.inputs;
+
+          return [
+            h.h2
+              .key("head")
+              .class(GROUP)
+              .children(
+                h.span.class(heading).children("Built in this browser"),
+                h.span.class(small, muted).children("kept by this browser, for this site"),
+              ),
+            h.div.key("list").class(LIST).children(apps.map(Row)),
+            h.p
+              .key("space")
+              .class(small, muted, "mt-3")
+              .children(
+                `This browser keeps ${mb(total)} for them: the apps ${mb(space.apps)}, the compiler ${mb(space.compiler)}, what a build keeps to go faster ${mb(space.cache)}, your files ${mb(space.inputs)}.`,
+              ),
+            model.error !== null && h.p.key("error").class(small).attr("role", "alert").children(model.error),
+          ];
+        },
+      }),
+    );
+  },
+});
+
+export const BuiltHere = BuiltHereNoDeps.pipe(Component.provide(Layer.mergeAll(RemoveBuilt.layer, ReadApps.layer)));
 
 // PISCO on this computer is the page's own origin (its server serves this page): no address to give.
 export const LibraryPage = LibraryPageNoDeps.pipe(

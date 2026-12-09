@@ -133,14 +133,25 @@ export const BuildStepRow = <M>(h: Html.H<M>, step: BuildStep, t: number) =>
       h.span.class("font-mono text-sm leading-normal tracking-normal tabular-nums").children(time(step, t)),
     );
 
+// What the head and the list say where a build is not an install (a build in a tab of the browser).
+export interface ProgressWords {
+  readonly done: string;
+  readonly list: string;
+}
+
 // The whole of it: where it is, how long so far, and each step.
-export const BuildProgress = <M>(h: Html.H<M>, build: BuildSteps, title: string) => {
+export const BuildProgress = <M>(
+  h: Html.H<M>,
+  build: BuildSteps,
+  title: string,
+  words: ProgressWords = { done: `${title} is installed.`, list: `Installing ${title}` },
+) => {
   const now = current(build);
   const failed = build.steps.find((s) => s.state === "failed") ?? null;
 
   const head = (() => {
     if (build.installed) {
-      return `${title} is installed.`;
+      return words.done;
     }
 
     if (build.state === "cancelled") {
@@ -168,7 +179,7 @@ export const BuildProgress = <M>(h: Html.H<M>, build: BuildSteps, title: string)
       ),
     h.ol
       .class("grid border-t border-rule")
-      .attrs({ role: "list", "aria-label": `Installing ${title}` })
+      .attrs({ role: "list", "aria-label": words.list })
       .children(build.steps.map((s) => BuildStepRow(h, s, build.t))),
     build.error !== null &&
       h.p

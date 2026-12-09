@@ -24,6 +24,7 @@ import { CommandLine, Copied, CopyButton } from "../components/CopyButton.ts";
 import { CheckIcon } from "../components/icons.ts";
 import { KindBadge, LevelMeter, SystemDot } from "../components/marks.ts";
 import { Poster } from "../components/Poster.ts";
+import { InTab } from "../local/InTab.ts";
 import { PlayOnComputer } from "../local/PlayOnComputer.ts";
 import { Player } from "../player/Player.ts";
 import { release } from "../release/current.ts";
@@ -168,6 +169,10 @@ const HerePanel = <M>(h: Html.H<M>, app: CatalogueApp) => {
   ];
 };
 
+// With nothing installed, for an app the builder in the page builds: this browser builds it (S6).
+const TryInTab = <M>(h: Html.H<M>, app: CatalogueApp) =>
+  app.in_tab === true && InTab(h, { key: "in-tab", props: { app: app.name, file: null } });
+
 const FreePanel = <M>(h: Html.H<M>, app: CatalogueApp) => {
   const from = app.publisher ?? app.maker;
   const fetched = app.inputs.filter(({ how }) => how === "publisher");
@@ -194,6 +199,7 @@ const FreePanel = <M>(h: Html.H<M>, app: CatalogueApp) => {
       .attr("href", StoreRoute.Get.href({ search: { app: app.name } }))
       .children(`Get ${app.title} with PISCO`),
     app.install !== null && CommandLine(h, app.install),
+    TryInTab(h, app),
     pages.map((page) =>
       h.p
         .key(page)
@@ -216,6 +222,7 @@ const YoursPanel = <M>(h: Html.H<M>, app: CatalogueApp) => {
     // A folder has no fingerprint to check.
     given.some(({ kind, sha256 }) => kind === "file" && sha256 !== null) &&
       h.a.class(button("primary"), "w-full").attr("href", StoreRoute.Check.href()).children("Check your file"),
+    TryInTab(h, app),
     app.install !== null && CommandLine(h, app.install),
     given.flatMap((input) => {
       const get = app.get?.[input.id];

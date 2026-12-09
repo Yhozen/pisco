@@ -25,7 +25,15 @@ export const StoreRoute = Route.union({
   Get: Route.make("/get", { search: { app: Schema.optional(Schema.String) } }),
   // On a person's computer, served by PISCO (S5): what is installed, what is building, and one build followed.
   Library: Route.make("/library"),
-  Build: Route.make("/build", { search: { job: Schema.optional(Schema.String), app: Schema.optional(Schema.String) } }),
+  // On the web (`where=web`, S6): a build in this tab, of the file kept in this browser by its sha256 (`input`).
+  Build: Route.make("/build", {
+    search: {
+      job: Schema.optional(Schema.String),
+      app: Schema.optional(Schema.String),
+      where: Schema.optional(Schema.Literal("web")),
+      input: Schema.optional(Schema.String),
+    },
+  }),
   NotFound: Route.make("/*"),
 });
 
