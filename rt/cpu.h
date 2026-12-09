@@ -438,7 +438,6 @@ long double remainderl(long double, long double); long double frexpl(long double
 #define FX_ABS fabsl
 #define FX_SCALB scalbnl
 #define FX_FMOD fmodl
-#define FX_REMAINDER remainderl
 #define FX_FREXP frexpl
 // binary128 rounded to 64 bits of mantissa, to nearest even (the bits below the 63rd fraction bit go)
 static inline fpx fx64(fpx v) {
@@ -461,7 +460,6 @@ static inline fpx fx64(fpx v) {
 #define FX_ABS __builtin_fabs
 #define FX_SCALB ldexp
 #define FX_FMOD fmod
-#define FX_REMAINDER remainder
 #define FX_FREXP frexp
 #define FXR(c, v) (v)
 #endif
@@ -628,14 +626,16 @@ static inline void fprem(Cpu *c, int nearest) {
   int fin = !__builtin_isnan(a + b) && !__builtin_isinf(a) && !__builtin_isinf(b) && b != 0;
   if (fin && a != 0) { (void)FX_FREXP(a, &ea); (void)FX_FREXP(b, &eb); }
   if (ea - eb >= 64) { ST(0) = FX_FMOD(a, FX_SCALB(b, ((ea - eb) & ~31) - 32)); c->fsw = (u16)((c->fsw & ~0x4700) | 0x400); return; }
+  fpx m = FX_FMOD(a, b);
   if (fin) {
     fpx B = FX_ABS(b), r = FX_ABS(FX_FMOD(a, b * 8));   // (8 * ST(1) past the range: an infinity, and fmod gives ST(0))
     if (r >= 4 * B) { r -= 4 * B; n |= 4; }
     if (r >= 2 * B) { r -= 2 * B; n |= 2; }
     if (r >= B) { r -= B; n |= 1; }
-    if (nearest && (2 * r > B || (2 * r == B && (n & 1)))) n++;
+    // (r is |m| now; fprem1 rounding the quotient up takes one more ST(1) out, exactly: r is at least half of it)
+    if (nearest && (2 * r > B || (2 * r == B && (n & 1)))) { n++; m = a < 0 ? B - r : r - B; }
   }
-  ST(0) = nearest ? FX_REMAINDER(a, b) : FX_FMOD(a, b);
+  ST(0) = m;
   c->fsw = (u16)((c->fsw & ~0x4700) | ((n & 4) ? 0x100 : 0) | ((n & 2) ? 0x4000 : 0) | ((n & 1) ? 0x200 : 0));
 }
 static inline void fxtract(Cpu *c) {
