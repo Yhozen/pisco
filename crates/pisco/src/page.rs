@@ -48,10 +48,11 @@ pub fn cmd(root: &Path, args: &[String]) -> R<()> {
     let o = Opts { recipe: dir, source: None, out: s("out"), cache: s("cache"), compare: None, lock: false, files_only: false, keep_inputs: false, yes: false, with };
     let manifest = build::build_with(&root, &o, &run, Some(t), stop)?;
     let jobs = run.jobs.into_inner().unwrap();
+    let progress: Vec<Value> = run.progress.into_inner().unwrap().into_iter().map(|(s, done, of)| json!({ "step": s, "done": done, "of": of })).collect();
     let next = Phase::ALL.into_iter().find(|p| *p > stop).filter(|_| manifest.is_none());
     let out = json!({ "phase": stop.name(), "next": next.map(|p| p.name()), "app": r.name,
         "jobs": jobs.iter().enumerate().map(|(i, (p, j))| j.to_json(i, p.name())).collect::<Vec<_>>(),
-        "manifest": manifest.map(|d| format!("sha256:{d}")) });
+        "progress": progress, "manifest": manifest.map(|d| format!("sha256:{d}")) });
     println!("{out}");
     Ok(())
 }

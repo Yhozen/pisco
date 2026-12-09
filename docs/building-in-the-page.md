@@ -149,7 +149,7 @@ Every input of the recipe is given by its id. `clang_version` answers the build'
 and in the config). The answer, on stdout:
 
 ```json
-{ "phase": "compile", "next": "link", "app": "hello32", "manifest": null,
+{ "phase": "compile", "next": "link", "app": "hello32", "manifest": null, "progress": [ { "step": "system", "done": 0, "of": 31 } ],
   "jobs": [ { "id": 0, "phase": "compile", "tool": "clang", "what": "app.c", "argv": ["/wasi-sdk/bin/clang", "..."],
               "cwd": "/pisco-build/cache/lift/<key>.tmp1", "env": {}, "inputs": ["..."], "outputs": ["..."],
               "log": null, "then": [ { "rename": ["<from>", "<to>"] }, { "touch": "<file>" } ] } ] }
@@ -165,6 +165,8 @@ stopped build's lifted C is compiled from the lift on); `cwd` and every path are
 what it does not build (above): `[warmup]`, `[shaders] translate`, wasm64, copy steps, folder inputs, a machine's or
 React Native's base, and under WASI a Linux base (its drive has links; WASI's `symlink` is not in the shim).
 
+- `progress`: for each batch of a step's jobs, the pieces already done (kept) and of how many, as natively the step's
+  first `progress` event says (the runtime's objects; the generated C is not counted in it).
 - `cwd` null: the job has no folder of its own (the runtime's objects, the generated C, the link); run it at `root`.
 - `inputs` names a job's main files only (the C it compiles, the objects it links), not the headers, the sysroot or
   the libraries: it says what must be written before the job, not all it reads.
@@ -191,7 +193,7 @@ Done (2026-12-08). What was measured, on the X0 machine's kind (4 logical CPUs, 
 | peak memory | | 1.3 GiB (the process and its threads) | renderer 1.3 GiB, all of Chrome 2.8 GiB |
 
 Three compilers (`min(4, 4 - 1)`). Compiling the runtime is most of the time, as X0 said (about 15 s once; kept
-after). The Node and Chrome builds give the same manifest (`sha256:5cfadd24…`), and so does a build stopped and
+after). The Node and Chrome builds give the same manifest (`sha256:9d1e88aa…` at this commit), and so does a build stopped and
 taken up again: YoWASP's clang makes the same objects every time. `tests/run.sh pagebuild` checks:
 
 - **hello32 in Node and in Chrome**, each stopped after a compiled piece (in Chrome the page is closed and opened
@@ -200,8 +202,10 @@ taken up again: YoWASP's clang makes the same objects every time. `tests/run.sh 
   `build.clang` and `build.lift` (YoWASP's clang 22.1.6 against wasi-sdk's 23); its module (1.80 MB, as wasi-sdk's)
   passes hello32's 7 checks. The build in Chrome is then played from OPFS by BP5's player
   (`/play/<v>/?app=hello32&from=opfs`), and its 7 checks pass there too.
-- **Stockfish's and the PS5 demo's programs** (their recipes' zips from GitHub, given as `PAGEBUILD_STOCKFISH` and
-  `PAGEBUILD_PS5`), lifted by `lifter.wasm` in Node's WASI and by the native lifter: the same files. Stockfish is 9
+- **A tab closed while the cache was being written**: a write to OPFS fails once (in Node), in the lifted folder
+  pisco moved into place, and in an extraction; the next build succeeds, with the same manifest.
+- **Stockfish's and the PS5 demo's programs**, only when their recipes' zips (from GitHub) are given as
+  `PAGEBUILD_STOCKFISH` and `PAGEBUILD_PS5` (without them, and so in CI, this check is skipped), lifted by `lifter.wasm` in Node's WASI and by the native lifter: the same files. Stockfish is 9
   files, 145.1 MB of C, in 6.3 s against 4.6 s natively; the PS5 demo 9 files, 0.5 MB.
 
 How it is made:
@@ -215,11 +219,18 @@ How it is made:
   (the native jobs rely on wasi-sdk's default sysroot); YoWASP's clang has no folder to run in, so a job's files of
   its own `cwd` are also put at `/`, where its relative names lead. A link runs `clang -###` and the `wasm-ld` line it
   prints, with compiler-rt's builtins named at `/wasi-sdk/...` (YoWASP's own `/usr` is over anything put there).
-- `opfs.mjs`: pisco's cache is read from OPFS into memory when a build starts, and written back after each job (what
-  pisco removed or moved is removed). `getFileHandle` makes a file at once, empty, and a tab closed before the write
-  ends would leave an empty object that pisco takes as compiled: so a file is written as `<name>.writing~` and moved
-  to its name when closed (where `move` is there; such a file is removed when found).
-- `drive.mjs` keeps the image as `tools/web-export.mjs` writes one: `images/<app>/<v>/` with `index.json` (last),
+- `opfs.mjs`: pisco's cache is read from OPFS into memory when a build starts, and written back after each phase and
+  each job. pisco trusts a folder of its cache that is there (an extraction, a lift), so OPFS never keeps half of
+  one: a sync writes what is new or changed, then `cache/.kept.json` (every file with its size, every folder), and
+  only then removes what pisco removed or moved away. A build takes only what `.kept.json` lists, drops a folder
+  (`lift/<key>`, `extract/<key>`, ...) whole when a file it lists is missing or of another size, and removes what it
+  does not list. `getFileHandle` makes a file at once, empty, so a file is written as `<name>.writing~` and moved to
+  its name when closed; a browser without `FileSystemFileHandle.move` is refused, and a build begins by removing
+  every `*.writing~` below `pisco-build/` (a part of the toolchain can be 75 MB). A kept file (an input, a drive's
+  file, a blob, a part) is taken by its name and its size. A `jobs/<id>.json` still `running` when a build begins
+  (its tab was closed) is marked `failed`, or `cancelled` if a stop had been asked.
+- `drive.mjs` keeps the image as `tools/web-export.mjs` writes one: `images/<app>/<v>/` with `index.json` (removed
+  first, written last),
   the manifest, the config and the module under `blobs/sha256/`, and `drive.json`; its files once in
   `files/sha256/`. The file layers' tars are not kept. `jobs/<id>.json`: the app, the inputs' sha256, the state, the
   times, the manifest.
@@ -241,12 +252,13 @@ began, in this order:
 | `step` `unpack`, `step-done` | `pisco page prepare`; `cached` when nothing new was extracted |
 | `step` `read` (`program`), `step-done` | the lifter; `cached` when the lift was kept |
 | `step` `compile`, `progress` (`done`, `of`), `step-done` | the lifted C, a piece at a time; the first `progress` counts the kept pieces as done; `cached` when all were |
-| `step` `system`, `progress`, `step-done` | the runtime and the generated C; `cached` when all were kept |
+| `step` `system`, `progress`, `step-done` | the runtime and the generated C; the first `progress` counts the kept objects as done (`pisco page`'s `progress`); `cached` when all were kept |
 | `step` `pack`, `step-done` | the link, the image written, kept in OPFS |
 | `log` | what `pisco` says (once, though each phase says it again), and a compiler's output (`stderr: true`) |
 | `built` | `app`, `image` (`images/<app>/<v>`), `manifest`, `seconds` |
 | `done` | `app`, `dir` (as `image`), `manifest`; every compiler has ended before it |
 | `error` | `message`; the open step ends with `failed: true` |
+| `cancelled` | on a stop (`{ stop: true }`): `id`, `app`, `removed: []`, `kept: []`, as the server says it (the open step goes back to waiting; no `step-done`); what was done stays in OPFS |
 | `job` | always last: `id`, `app`, `state` `done`, `failed` or `cancelled` |
 
 ### The bundle

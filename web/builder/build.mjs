@@ -7,7 +7,8 @@
 //   start, then the steps compiler (the bundle's parts, fetched or kept), check, unpack, read, compile (the lifted
 //   C, in pieces: `done` of `of`, those kept counted as done), system (the runtime), pack (linked, and the image
 //   kept); `step-done` with `cached` when nothing was done again; `log` (what pisco says, and a tool's output, with
-//   `stderr`); `built`, then `done`; or `error`; and last `job` with the build's state (done, failed, cancelled).
+//   `stderr`); `built`, then `done`; or `error` (the step it was in ends `failed`), or on a stop `cancelled`; and
+//   last `job` with the build's state (done, failed, cancelled).
 // A module worker in a page: one per build, started with { start: { app, bundle, inputs, id } } and posting each
 // event. In Node (tests/pagebuild.mjs) `build` is called with node.mjs's stand-ins for OPFS and the workers.
 import { tree, put, lookup, mkdirs, walk, untar, run, own, Directory } from './wasi.mjs';
@@ -37,8 +38,16 @@ export async function build(o) {
   const json = o.bundle.json, version = json.pisco;
   emit({ event: 'start', command: 'build', what: o.app, pisco: version });
   const store = await Store.open(o.root);
+  // what closed tabs left: files half written, and builds said to be running (one build at a time: none is)
+  await store.sweep();
+  for await (const [p, h] of store.walk('jobs')) {
+    const j = h && p.endsWith('.json') ? await store.json(`jobs/${p}`).catch(() => null) : null;
+    if (j?.state === 'running') await store.writeJson(`jobs/${p}`, { ...j, state: j.stop ? 'cancelled' : 'failed', ...(j.stop ? {} : { error: 'the tab was closed while it built' }) });
+  }
   const job = { id, app: o.app, pisco: version, state: 'running', started: new Date().toISOString(), inputs: {} };
   await store.writeJson(`jobs/${id}.json`, job);
+  // (a stop asked is written down: if the tab closes before the build ends, the next one says it was cancelled)
+  o.signal?.addEventListener('abort', () => { job.stop = true; store.writeJson(`jobs/${id}.json`, job).catch(() => {}); });
   let open = null, pool = null;
   const step = (s, extra = {}) => { emit({ event: 'step', step: s, text: TEXT[s], ...extra }); open = { s, t: performance.now() }; };
   const stepDone = (extra = {}) => { if (open) emit({ event: 'step-done', step: open.s, seconds: secs(open.t), ...extra }); open = null; };
@@ -82,7 +91,7 @@ export async function build(o) {
     const given = {};
     for (const [k, bytes] of Object.entries(o.inputs)) {
       const h = sha256(bytes), at = `inputs/sha256/${h}`;
-      if (!(await store.has(at))) await store.write(at, bytes);
+      if (!(await store.has(at, bytes.length))) await store.write(at, bytes);
       put(fs, at, bytes); given[k] = `${B}/${at}`; job.inputs[k] = h;
     }
     await store.writeJson(`jobs/${id}.json`, job);
@@ -93,6 +102,7 @@ export async function build(o) {
       put: (p, b) => put(fs, `cache/${p}`, b), mkdir: (p) => mkdirs(fs, `cache/${p}`) });
     const loaded = await mirror.load();
     if (loaded.files) emit({ event: 'log', text: `kept from an earlier build: ${loaded.files} files of pisco's cache (${(loaded.bytes / 1e6).toFixed(1)} MB)` });
+    if (loaded.dropped.length) emit({ event: 'log', text: `not whole in OPFS, done again: ${loaded.dropped.join(', ')}` });
     put(fs, 'request.json', new TextEncoder().encode(JSON.stringify({ root: KIT, recipe: `${KIT}/recipes/${o.app}`, inputs: given, cache: `${B}/cache`,
       out: `${B}/out/${o.app}`, tools: { clang: `${SDK}/bin/clang`, lifter: '/bin/lifter', clang_version: json.clang_version } })));
 
@@ -102,6 +112,7 @@ export async function build(o) {
       const said = utf8.decode(r.stderr).split('\n').filter(Boolean).map((l) => l.replace(/^pisco: /, ''));
       for (const text of said) if (!heard.has(text)) { heard.add(text); emit({ event: 'log', text }); }   // (each phase says again what the ones before it said)
       if (r.code !== 0) throw new Error(said.slice(-3).join('\n') || `pisco page ${name}: exit ${r.code}`);
+      await mirror.sync();   // (what pisco did itself: an extraction, a folder moved into place)
       return JSON.parse(utf8.decode(r.stdout).trim().split('\n').pop());
     };
     const done = new Set();
@@ -114,7 +125,7 @@ export async function build(o) {
       }
       await mirror.sync();
     };
-    const runJobs = async (jobs, expect) => {
+    const runJobs = async (jobs, expect, progress = []) => {
       const groups = { read: [], compile: [], system: [], pack: [] };
       for (const j of jobs) groups[j.tool === 'lifter' ? 'read' : j.tool === 'clang' && j.argv.includes('-c') ? (j.cwd?.startsWith(`${B}/cache/lift/`) ? 'compile' : 'system') : 'pack'].push(j);
       const cached = (s) => { if (!done.has(s)) { step(s, {}); stepDone({ cached: true }); done.add(s); } };
@@ -138,7 +149,12 @@ export async function build(o) {
           const dir = lookup(fs, rel(list[0].cwd));
           of = [...dir.contents.keys()].filter((x) => x.endsWith('.c')).length; n = of - list.length;
           step('compile', { program: o.app });
-        } else step('system', {});
+        } else {
+          // (the objects kept are counted as done, as pisco says natively)
+          const p = progress.filter((x) => x.step === 'system');
+          if (p.length) { n = p.reduce((k, x) => k + x.done, 0); of = n + list.length; }   // (and the generated C, which pisco counts apart)
+          step('system', {});
+        }
         done.add(s);
         emit({ event: 'progress', step: s, done: n, of });
         await pool.run(list.map((j) => compileTask(fs, j)), async (t, a) => {
@@ -173,7 +189,7 @@ export async function build(o) {
       if (name === 'link' || name === 'pack') { if (open?.s !== 'pack') step('pack', {}); done.add('pack'); }
       a = await phase(name);
       // the steps this phase ends; those it gave no job for were kept (said as cached, in their order)
-      await runJobs(a.jobs, { lift: ['read'], compile: ['read', 'compile', 'system'] }[name] || []);
+      await runJobs(a.jobs, { lift: ['read'], compile: ['read', 'compile', 'system'] }[name] || [], a.progress);
     }
     if (a.next !== null || !a.manifest) throw new Error(`pisco page pack: no image (${JSON.stringify(a).slice(0, 200)})`);
     // the image kept as served, beside the others
@@ -192,7 +208,8 @@ export async function build(o) {
   } catch (e) {
     pool?.end();
     const stopped = e instanceof Stopped;
-    if (open) stepDone({ failed: true });
+    // (a stop is the server's `cancelled`, which puts the step back to waiting; a failure ends the step failed)
+    if (stopped) emit({ event: 'cancelled', id, app: o.app, removed: [], kept: [] }); else if (open) stepDone({ failed: true });
     if (!stopped) emit({ event: 'error', message: String(e.message || e) });
     Object.assign(job, { state: stopped ? 'cancelled' : 'failed', ended: new Date().toISOString(), ...(stopped ? {} : { error: String(e.message || e) }) });
     await store.writeJson(`jobs/${id}.json`, job).catch(() => {});
@@ -255,9 +272,9 @@ if (typeof WorkerGlobalScope !== 'undefined' && globalThis instanceof WorkerGlob
   globalThis.onmessage = async ({ data }) => {
     if (data.stop) { stopping.abort(); return; }   // (a stop: at the next piece, the build ends cancelled)
     if (!data.start) return;
-    const s = data.start, url = new URL(s.bundle, location.href);
-    const emit = (e) => postMessage(e);
+    const s = data.start, emit = (e) => postMessage(e);
     try {
+      const url = new URL(s.bundle, location.href);
       const json = await (await fetch(url, { cache: 'no-cache' })).json();
       const bundle = { json, async get(hex, onBytes) {
         const r = await fetch(new URL(`../../files/sha256/${hex}`, url));

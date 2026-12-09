@@ -45,7 +45,8 @@ v=$(sed -n 's/^version *= *"\(.*\)"/\1/p' crates/pisco/Cargo.toml | head -1)
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/parts" "$work/y"
-T=("$tar" --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 --format=gnu)
+# (the same bytes whatever the umask: --mode)
+T=("$tar" --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 --mode=u+rwX,go=rX --format=gnu)
 # the kit: what pisco page reads
 target/release/pisco kit "$work/kit" > /dev/null
 for a in "${apps[@]}"; do [ -f "recipes/$a/recipe.toml" ] || { echo "builder-bundle: no recipe $a"; exit 1; }; mkdir -p "$work/kit/recipes"; cp -r "recipes/$a" "$work/kit/recipes/"; done

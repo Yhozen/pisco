@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The tests that need no game files and no SDK (tests/run.sh's default steps: build, layout, gen, pagebuild, spec, store, node, bench, insn, insn32, insnseq, win32, win64, linux,
-# microvm, ffp, sm, gdi, changelog, folded) and `reuse lint`, on every pull request. The steps with a game, the oracle or Chrome run on a developer's
+# microvm, ffp, sm, gdi, changelog, folded) and `reuse lint`, on every pull request. pagebuild drives the runner's google-chrome (the builder in a
+# page) and fetches @yowasp/clang from npm into out/npm-cache, kept here. The steps with a game, the oracle or Chrome's GPU run on a developer's
 # machine (docs/plan.md, rule 3); here they are not asked for.
 name: tests
 on:
@@ -37,6 +38,11 @@ jobs:
             fixtures/*/target
           key: cargo-${{ hashFiles('**/Cargo.lock') }}-${{ github.sha }}
           restore-keys: cargo-${{ hashFiles('**/Cargo.lock') }}-
+      - name: npm cache (YoWASP's clang for pagebuild)
+        uses: actions/cache@v4
+        with:
+          path: out/npm-cache
+          key: npm-cache-${{ hashFiles('tools/builder-bundle.sh') }}
       - name: licences
         run: ~/tools/reuse-venv/bin/reuse lint
       - name: tests/run.sh (the default steps)

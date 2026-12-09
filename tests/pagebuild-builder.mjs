@@ -5,6 +5,8 @@
 //   1. hello32 built by web/builder/build.mjs in Node (node.mjs: OPFS over a folder, the compilers on worker threads):
 //      stopped when one piece is compiled and kept, then built again: the lifted C is not lifted again (read:
 //      step-done cached) and the kept pieces are not compiled again (compile's first progress counts them)
+//      Then a write to OPFS cut short (the tab closed) in the lifted folder pisco moved into place, and in an
+//      extraction: the next build succeeds, with the same manifest
 //   2. its image against `pisco build`'s: the base and app layers and drive.json the same, the config the same but
 //      for build.clang and build.lift (YoWASP's clang is another clang); its module passes hello32's 7 checks
 //   3. the same in headless Chrome (tools/build-chrome.mjs; CHROME, or google-chrome; skipped without), the page
@@ -15,6 +17,7 @@
 import fs from 'node:fs'; import path from 'node:path'; import { spawnSync } from 'node:child_process'; import { WASI } from 'node:wasi';
 import { build } from '../web/builder/build.mjs';
 import { opfsAt, spawnNode, bundleAt } from '../web/builder/node.mjs';
+import { Store } from '../web/builder/opfs.mjs';
 import { openImageDir, manifestOf, blobPath, driveIndex, MEDIA } from '../web/image.mjs';
 import { sha256 } from '../web/sha256.mjs';
 
@@ -40,13 +43,15 @@ const last = (ev, f) => ev.filter(f).pop(), first = (ev, f) => ev.find(f);
 {
   const [a, b] = runs;
   if (!a.r.stopped || last(a.events, (e) => e.event === 'job')?.state !== 'cancelled') fail(`the stopped build: ${JSON.stringify(a.events.slice(-3))}`);
+  // (a stop is said as the server says it, `cancelled`, not as a step that failed)
+  if (!a.events.some((e) => e.event === 'cancelled') || a.events.some((e) => e.failed)) fail(`the stopped build: ${JSON.stringify(a.events.slice(-3))}`);
   const kept = last(a.events, (e) => e.event === 'progress' && e.step === 'compile').done;
   const read = first(b.events, (e) => e.event === 'step-done' && e.step === 'read'), again = first(b.events, (e) => e.event === 'progress' && e.step === 'compile');
   if (!read?.cached) fail(`built again: the lift was done again (${JSON.stringify(read)})`);
   if (!again || again.done < kept) fail(`built again: ${kept} pieces were kept, compile began at ${JSON.stringify(again)}`);
   if (last(b.events, (e) => e.event === 'job')?.state !== 'done' || !b.r.manifest) fail(`built again: ${JSON.stringify(b.events.slice(-3))}`);
   // every event is one InstallEvent knows (cloud/packages/local/src/events.ts), the job's last
-  const kinds = new Set(['start', 'step', 'progress', 'step-done', 'log', 'built', 'done', 'error', 'job']);
+  const kinds = new Set(['start', 'step', 'progress', 'step-done', 'log', 'built', 'done', 'error', 'job', 'cancelled']);
   for (const e of [...a.events, ...b.events]) if (!kinds.has(e.event) || typeof e.t !== 'number') fail(`not an InstallEvent: ${JSON.stringify(e)}`);
   if (b.events.at(-1).event !== 'job') fail('the last event is not job');
   const secs = (ev, s) => ev.filter((e) => e.event === 'step-done' && e.step === s).reduce((n, e) => n + e.seconds, 0);
@@ -54,6 +59,27 @@ const last = (ev, f) => ev.filter(f).pop(), first = (ev, f) => ev.find(f);
   console.log(`in Node: stopped after ${kept} of ${of} pieces kept (${s1(a.events.at(-1).t)} s), built again from them in ${s1(b.r.seconds)} s (read cached; compile from ${again.done}; system ${s1(secs(b.events, 'system'))} s): ${b.r.manifest}`);
 }
 const manifestNode = runs[1].r.manifest;
+
+// ---- 1b. a tab closed while the cache was being written to OPFS: the next build is whole, with the same image ----
+// (a write fails once, as when the tab closes in it: in the lifted folder pisco moved into place, in an extraction)
+{
+  const write = Store.prototype.write, said = [];
+  for (const [what, re] of [['the lifted C moved into place', /^cache\/lift\/[0-9a-f]{64}\/app_3\.c\.o$/], ['an extraction', /^cache\/extract\/[^/]+\/app\/hello\.exe$/]]) {
+    const D = path.join(T, `opfs-cut-${what.split(' ').pop()}`);
+    fs.rmSync(D, { recursive: true, force: true }); fs.mkdirSync(path.join(D, 'pisco-build'), { recursive: true });
+    fs.cpSync(path.join(opfs, 'pisco-build/toolchain'), path.join(D, 'pisco-build/toolchain'), { recursive: true });
+    let armed = true, hit = false;
+    Store.prototype.write = async function (p, d) { if (armed && re.test(p)) { armed = false; hit = true; throw new Error(`(a tab closed while ${p} was written)`); } return write.call(this, p, d); };
+    const go = () => build({ app: 'hello32', inputs: { program: new Uint8Array(fs.readFileSync(input)) }, bundle, root: opfsAt(D), spawn: spawnNode, emit: () => {} });
+    const cut = await go().then(() => null, (e) => e);
+    Store.prototype.write = write;
+    if (!hit || !cut) fail(`cut short in ${what}: ${hit ? 'the build went on' : 'no such file was written'}`);
+    const again = await go().catch((e) => fail(`cut short in ${what}, then built again: ${e.message}`));
+    if (again.manifest !== manifestNode) fail(`cut short in ${what}, then built again: ${again.manifest}, not ${manifestNode}`);
+    said.push(what);
+  }
+  console.log(`a write to OPFS cut short in ${said.join(' and in ')}: the next build is whole, with the same manifest`);
+}
 
 // ---- 2. against pisco build's ----
 const ours = path.join(opfs, 'pisco-build/images/hello32', v);
