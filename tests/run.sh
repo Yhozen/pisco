@@ -27,7 +27,8 @@
 #   relay    tests/relay.mjs: the relay a page's machine makes its network through, in tools/serve.mjs and `pisco serve`
 #            (a WebSocket to a TCP echo server and back, another origin refused, names looked up)
 #   node     tests/regress.sh: every app in Node (XCL's app and Stockfish too when their files are there)
-#   bench    the benchmark app's checksums against the same work built natively
+#   bench    the benchmark app's checksums against the same work built natively; its five times said with the load
+#            average, and kept in out/bench.txt
 #   loops    fixtures/loops, as a 64-bit and a 32-bit program: what the speed work must keep right (docs/speed.md).
 #            A carry and a direction flag kept across a loop that enters its function again, with and without a
 #            call inside the loop, loops in a loop with a call, a loop through a switch, qsort with the program's
@@ -71,6 +72,12 @@
 #            but its exception flags, and the flags at the end but those the manual leaves undefined there (a flow
 #            analysis of each function). PROOFS_SEQ_SEED, PROOFS_SEQ_COUNT, PROOFS_SEQ_STATES run others. 36 s.
 #            Skipped as insn is
+#   cost     tools/perf/cost.py: the cost table, a tripwire for the lifted code's speed (docs/speed.md#the-speed-gate):
+#            insn's 2,909 forms (at -O2) and insn32's 2,092 (as a Windows program, at -O1 and -O2) lifted and compiled
+#            with an app's flags; each form's count of wasm instructions and the hash of its opcodes must be its line
+#            in tools/perf/cost64.txt and cost32.txt (COST_RECORD=1 records them again). A minute. Skipped when the
+#            clang is not packaging/toolchain.lock's wasi-sdk, or without GNU as, ld and nm, clang and lld-link, or
+#            the built lifter
 #   rv64insn tools/proofs/rv64/check.sh: the RV64 front end's 450 forms (tools/proofs/rv64/gen.py: integer,
 #            compressed, loads, stores, atomics, F and D) assembled by llvm-mc, lifted by `lifter --rv64-one`, and run
 #            in Unicorn (QEMU's RISC-V core) from 2,000 states each, against the lifted C with the real
@@ -171,6 +178,15 @@
 #            TLC. 85 minutes the first time; then a CBMC run whose C and options are unchanged is not run again
 #            (tools/proofs/cache.py, ~/.cache/pisco-proofs). A leg
 #            whose prover is not in ~/tools/proofs is skipped (tools/proofs/setup.sh)
+#   perf     (not in the default) tools/perf/ab.sh: the lifted code's speed, this checkout against PERF_REF (default:
+#            the commit where HEAD left origin/main; `baseline`: tools/perf/baseline's), each side built by its own
+#            pisco and lifter (the base in a git worktree, out/perf/base): fixtures/perf32 (x87, at -O1), fixtures/bench
+#            (at -O2), Narbacular Drop's menu-to-level and Tag's level2-paint sessions (ms a frame in windows of them;
+#            their installers fetched by pisco build --yes; a game whose download fails is skipped). PERF_WHAT: some of
+#            perf32 bench nd tag. Each round runs base, head and base again (PERF_PAIRS, 7), the least time of each
+#            kept; fails when head is slower by more than 3 % (PERF_LIMIT; 10 with CI) or twice the base-against-base
+#            noise, or when a game's checkpoints are not its trace's or the fixtures' checksums differ. Tag's build is
+#            about 11 minutes a side the first time (docs/speed.md#the-speed-gate)
 #   folded   tests/folded.mjs: every record in docs/folded.md names its full text at a commit (found there when the
 #            commit is in this clone), every link to a record finds one, and no Markdown link points to a missing page
 #   chrome   hello, threads and cxx again in headless Chrome (WebGPU on SwiftShader), the 32-bit apps and linux-hello
@@ -310,7 +326,7 @@
 #            screen: the window from a pisco:// link, isolation and WebGPU, a second instance's link, Doom's first
 #            frame (the official image, pulled), the server it starts stopped on quit. Skipped without
 #            launcher/shell/node_modules (npm ci there). Not a default step
-# Default: build layout gen pagebuild spec store node bench loops win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
+# Default: build layout gen pagebuild spec store node bench loops cost win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
@@ -612,8 +628,9 @@ fastfetch() {
 bench() {
   tools/build-app.sh fixtures/bench/$R/bench.exe out/bench > out/bench.build.log 2>&1 || { echo "build failed (out/bench.build.log)"; return 1; }
   local want got; want=$(fixtures/bench-native/target/release/bench-native | grep -o 'checksum [0-9a-f]*')
-  got=$(node web/run-node.mjs out/bench/app.wasm fixtures/bench/$R/bench.exe 2>&1 | grep -o 'checksum [0-9a-f]*')
-  [ -n "$want" ] && [ "$want" = "$got" ] && echo "$(wc -l <<<"$want") checksums equal the native build's" || { echo "checksums differ from the native build's"; return 1; }
+  # (its times kept in out/bench.txt and said, with the load: tools/perf/ab.sh compares them with another commit's)
+  node web/run-node.mjs out/bench/app.wasm fixtures/bench/$R/bench.exe > out/bench.txt 2>&1; got=$(grep -o 'checksum [0-9a-f]*' out/bench.txt)
+  [ -n "$want" ] && [ "$want" = "$got" ] && echo "$(wc -l <<<"$want") checksums equal the native build's; ms: $(awk '{ for (i = 3; i < NF; i++) if ($i == "ms" && $(i + 1) == "checksum") { printf "%s%s %s", s, $1, $(i - 1); s = ", " } }' out/bench.txt) (load $(cut -d' ' -f1 /proc/loadavg 2> /dev/null || echo '?'))" || { echo "checksums differ from the native build's"; return 1; }
 }
 loops() {
   local d=out/loops ok=0 w
@@ -765,7 +782,7 @@ WINSDK=${WINSDK:-$HOME/winsdk}
 SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.zip}
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
-for s in ${*:-build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq rv64insn a64insn win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog folded}; do case $s in
+for s in ${*:-build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq cost rv64insn a64insn win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog folded}; do case $s in
   build)  step build build ;;
   layout) step layout tests/layout.sh ;;
   gen)    step gen tests/gen.sh ;;
@@ -779,6 +796,8 @@ for s in ${*:-build layout gen pagebuild spec store relay node bench loops insn 
   insn)   if why=$(tools/proofs/x86/native.sh can); then step insn tools/proofs/x86/native.sh test out/insn; else echo "skip  insn: $why"; fi ;;
   insn32) if why=$(tools/proofs/x86/native32.sh can); then LINES_SHOWN=4 step insn32 tools/proofs/x86/native32.sh test out/insn32; else echo "skip  insn32: $why"; fi ;;
   insnseq) if why=$(tools/proofs/x86/seq.sh can); then step insnseq tools/proofs/x86/seq.sh test out/insnseq; else echo "skip  insnseq: $why"; fi ;;
+  cost)   if why=$(python3 tools/perf/cost.py can); then step cost python3 tools/perf/cost.py; else echo "skip  cost: $why"; fi ;;
+  perf)   LINES_SHOWN=16 step perf tools/perf/ab.sh "${PERF_REF:-$(git merge-base HEAD origin/main 2> /dev/null || echo baseline)}" ${PERF_WHAT:-} ;;
   rv64insn) if why=$(tools/proofs/rv64/check.sh can); then step rv64insn tools/proofs/rv64/check.sh test out/rv64insn; else echo "skip  rv64insn: $why"; fi ;;
   a64insn) if why=$(tools/proofs/a64/check.sh can); then step a64insn tools/proofs/a64/check.sh test out/a64insn; else echo "skip  a64insn: $why"; fi ;;
   win32)  LINES_SHOWN=4 step win32 win32 ;;

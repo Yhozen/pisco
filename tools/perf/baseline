@@ -1,0 +1,5 @@
+70046a5c3efbbddcca08fd6403f0197389f5b9c6 pisco 0.4.0 (#256): the lifted code the speed gate was added against
+# SPDX-License-Identifier: GPL-2.0-or-later
+# tools/perf/baseline: the commit the nightly speed run compares with (tools/perf/ab.sh baseline), so that small
+# steps cannot add up unseen. Its first line: the commit, then why. Moved forward in a pull request of its own, when a
+# change's cost has been measured and accepted (docs/plan.md rule 9; docs/speed.md#the-speed-gate).
