@@ -96,16 +96,17 @@ jobs:
         run: tar -czf "out/site-${{ matrix.app }}.tar.gz" -C out site
       - uses: actions/upload-artifact@v4
         with: { name: "site-${{ matrix.app }}", path: "out/site-${{ matrix.app }}.tar.gz", if-no-files-found: error }
-      - name: attached to the release
-        if: github.event_name == 'release'
-        run: gh release upload "$GITHUB_REF_NAME" "out/site-${{ matrix.app }}.tar.gz" --clobber
-        env: { GH_TOKEN: "${{ github.token }}" }
       - name: put on https://pisco.rccpr.tech, as plain files with the page that runs it (docs/spec/image.md#an-image-over-http)
         if: env.DRY_RUN != 'true' && env.SITE == 'true'
         env: { CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_API_TOKEN }}", CLOUDFLARE_ACCOUNT_ID: "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}", LEFTHOOK: "0" }
         run: |
           node tools/web-export.mjs out/site "out/publish/${{ matrix.app }}"
           corepack enable && cd cloud && pnpm install --frozen-lockfile && pnpm put ../out/site
+      # (after the put: a measurement attached is what gives the app its play link in the catalogue, tools/catalogue.mjs)
+      - name: attached to the release
+        if: github.event_name == 'release'
+        run: gh release upload "$GITHUB_REF_NAME" "out/site-${{ matrix.app }}.tar.gz" --clobber
+        env: { GH_TOKEN: "${{ github.token }}" }
       - name: logs
         if: failure()
         uses: actions/upload-artifact@v4

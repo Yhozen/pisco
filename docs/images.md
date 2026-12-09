@@ -273,15 +273,22 @@ it, into `out/site/` ([spec/catalogue.md](spec/catalogue.md#what-a-release-measu
 What the owner does, once the version in `crates/pisco/Cargo.toml` (and `crates/lifter/Cargo.toml`) is the one to
 release, and is on `main`:
 
-1. `git tag v<version> && git push origin v<version>`. `release.yml` builds the four archives and makes a **draft**
-   release with them, `SHA256SUMS` and `install.sh`. It refuses a tag that is not `v` and the crate's version.
-2. Read the draft (`gh release view v<version>`), try `install.sh` from it, then publish it. Publishing starts
-   `publish.yml`, which builds and pushes the official images to ghcr.io, one job per app, and `catalogue.yml`.
+1. `git tag v<version> && git push origin v<version>`. `release.yml` builds the four archives and the builder in a
+   page (`builder-<version>.tar.gz`, [building-in-the-page.md](building-in-the-page.md)) and makes a **draft** release
+   with them, `SHA256SUMS` and `install.sh`. It refuses a tag that is not `v` and the crate's version.
+2. Read the draft (`gh release view v<version>`: the four archives, `builder-<version>.tar.gz`, each in `SHA256SUMS`),
+   try `install.sh` from it, then publish it. Publishing starts `publish.yml`, which builds and pushes the official
+   images to ghcr.io and puts each on the site, one job per app, and puts the builder (its job `builder`). When it
+   ends, `catalogue.yml` writes the catalogue and the store's pages for the new version. Until the release is
+   published, the site keeps the last version's catalogue (`catalogue.yml` puts nothing while `v<version>` of main's
+   crate is a draft or missing), and an app gets a play link only once its job has measured and put it. An app whose
+   job failed: run `publish.yml` again for it (`-f dry_run=false -f apps=<app>`), then `catalogue.yml` by hand.
 3. The first time only: each image is a package of the owner's on ghcr.io (`ghcr.io/yhozen/pisco/<app>`). Make each
    package public (its settings on GitHub, "Change visibility"), so that a pull needs no login, and link it to the
    repository if GitHub did not.
 4. Check from a machine with no checkout: `install.sh`, `pisco install hello32`, `pisco run hello32`,
-   `pisco search`.
+   `pisco search`. On the site: `/catalogue/index.json` names the version and a `builder`, `/play/<version>/builder.json`
+   and `/play/<version>/builder/` answer, and the store's Play opens an app.
 
 Both workflows can be run by hand as dry runs first (Actions, "Run workflow"): release.yml keeps the archives as
 the run's artifacts, and publish.yml pushes to a test registry inside each job.

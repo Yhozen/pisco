@@ -72,7 +72,7 @@ Each app:
 | `measured` | added, measured when the release ran its image ([below](#what-a-release-measures)): `date`, `machine`, `host`, `how`, `first_seconds`, `end_seconds`, `image` (the manifest's digest); null when not measured |
 | `download` | added, derived from the image: what a page fetches, `bytes` and `gzip`, `files`, `file_bytes`, `module_bytes`; null when not measured |
 | `media` | added: the site's paths of its `poster` and `recording`, or null |
-| `play` | added: a published app's link to the player on the same site, `/play/<version>/?app=<app>`, with `&needs=webgpu` when it draws and `&touch=<controls>` when its listing has [`[touch]`](#touch) ([player.md](../player.md)); null otherwise |
+| `play` | added: a published app's link to the player on the same site, `/play/<version>/?app=<app>`, with `&needs=webgpu` when it draws and `&touch=<controls>` when its listing has [`[touch]`](#touch) ([player.md](../player.md)); null otherwise, and null for an app this version's release has not measured (not published yet, or its job failed), so no link names a page that would not find it |
 <!-- /catalogue-app -->
 
 `tests/catalogue.mjs` (`tests/run.sh spec`) checks that what `tools/catalogue.mjs` writes is what the schema says,
