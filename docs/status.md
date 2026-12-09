@@ -374,9 +374,10 @@ reasoning and the measurements that chose it: [folded](folded.md#kernel-as-an-ap
   `shld` by 0, divisions whose quotient does not fit, a 64-bit `idiv` that stops), 5 open. All 29 fixed in
   `rt/cpu.h` and the lifter: then 1,494 proved, 0 wrong, 12 open (divisions and the 64-bit multiplications, which
   the solver does not finish). `tests/run.sh insn`, a default step, runs the forms on the CPU against the lifted C
-  and the specification, no prover needed; `tests/run.sh insn32` does the same for 1,419 forms of 32-bit code
-  (`rcl`, `rcr`, the #DE cases), lifted as a Windows program and as a DOS program and run on the CPU in 32-bit
-  mode: none differs. The vector unit's forms run there too, on the CPU and as wasm, with YMM and MXCSR in the
+  and the specification, no prover needed; `tests/run.sh insn32` does the same for 1,825 forms of 32-bit code
+  (`rcl`, `rcr`, the #DE cases; 406 on memory: addressing modes, the stack, `enter`, string instructions,
+  `lock`), lifted as a Windows program and as a DOS program and run on the CPU in 32-bit mode and as wasm: only
+  the Windows program's atomics on an operand that is not aligned differ (they trap in wasm; listed). The vector unit's forms run there too, on the CPU and as wasm, with YMM and MXCSR in the
   state: 1,403 SSE to SSE4.2, AVX, AVX2 and FMA forms (moves, bitwise, float arithmetic, compares, conversions,
   MXCSR's modes, integer arithmetic, shifts, packs, shuffles, permutes, dot products, string compares, crc32, fused
   multiply-adds). Found: conversions ignored MXCSR's rounding mode, `dpps` and `dppd` summed in another order,

@@ -47,11 +47,16 @@
 #            tools/proofs/x86/known.txt (134 vector forms, each with its reason). 70 s. No prover (`tests/run.sh
 #            proofs` proves the integer forms). Skipped without x86-64 with AVX2, GNU as, ld and objcopy, clang, or
 #            the built lifter
-#   insn32   tools/proofs/x86/native32.sh: 1,419 forms of 32-bit code (tools/proofs/x86/gen32.py: rcl and rcr,
-#            the #DE cases of div and idiv, the stack, loop and jecxz among them) assembled once, lifted as a Windows
-#            program (PE32) and as a DOS program (LE), and run on this machine's CPU in 32-bit mode from 2,000
-#            register states each, against both lifted C files with the real rt/cpu.h and against x86spec.h. The DOS
-#            one's divide error is run twice: as a stop, and resuming after the instruction (dos_divide_error). 30 s.
+#   insn32   tools/proofs/x86/native32.sh: 1,825 forms of 32-bit code (tools/proofs/x86/gen32.py: rcl and rcr,
+#            the #DE cases of div and idiv, loop and jecxz among them; 406 on memory: addressing modes, the integer
+#            groups on memory, push, pop, pushad, enter, leave, call and ret, the string instructions with DF both
+#            ways, xchg, xadd, cmpxchg and lock) assembled once, lifted as a Windows program (PE32) and as a DOS
+#            program (LE), and run on this machine's CPU in 32-bit mode from 2,000 states each (registers and a 4 KiB
+#            memory window at the same address everywhere: tools/proofs/x86/run32.h), against both lifted C files with
+#            the real rt/cpu.h and against x86spec.h. The DOS one's divide error is run twice: as a stop, and resuming
+#            after the instruction (dos_divide_error). Then, when wasi-sdk and node are there, each program's lifted C
+#            built as a 32-bit app's is (wasm32, -O2) and run in Node from the same states, against the same CPU. Both
+#            must agree but for tools/proofs/x86/known32.txt (6 forms as wasm: an atomic not aligned). 137 s of CPU.
 #            Skipped without x86-64 and a kernel that runs 32-bit code, clang and lld-link, objcopy, or the built
 #            lifter
 #   insnseq  tools/proofs/x86/seq.sh: 202 functions of random sequences of insn's forms (tools/proofs/x86/seq.py: 200
@@ -769,7 +774,7 @@ for s in ${*:-build layout gen pagebuild spec store relay node bench loops insn 
   bench)  step bench bench ;;
   loops)  LINES_SHOWN=2 step loops loops ;;
   insn)   if why=$(tools/proofs/x86/native.sh can); then step insn tools/proofs/x86/native.sh test out/insn; else echo "skip  insn: $why"; fi ;;
-  insn32) if why=$(tools/proofs/x86/native32.sh can); then LINES_SHOWN=2 step insn32 tools/proofs/x86/native32.sh test out/insn32; else echo "skip  insn32: $why"; fi ;;
+  insn32) if why=$(tools/proofs/x86/native32.sh can); then LINES_SHOWN=4 step insn32 tools/proofs/x86/native32.sh test out/insn32; else echo "skip  insn32: $why"; fi ;;
   insnseq) if why=$(tools/proofs/x86/seq.sh can); then step insnseq tools/proofs/x86/seq.sh test out/insnseq; else echo "skip  insnseq: $why"; fi ;;
   rv64insn) if why=$(tools/proofs/rv64/check.sh can); then step rv64insn tools/proofs/rv64/check.sh test out/rv64insn; else echo "skip  rv64insn: $why"; fi ;;
   a64insn) if why=$(tools/proofs/a64/check.sh can); then step a64insn tools/proofs/a64/check.sh test out/a64insn; else echo "skip  a64insn: $why"; fi ;;

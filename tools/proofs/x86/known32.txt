@@ -1,5 +1,21 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The forms of gen32.py whose lifted C differs from the CPU today, one a line: the program (win: the PE32's C, dos:
-# the LE's) and the form, then why. native32.sh test fails when the lifted C differs in a form not listed here.
+# the LE's), the build (native: for this machine, wasm: as an app's), the form, the kind of difference (native32.c's
+# LIFTED lines: result, memory, stop), then why. native32.sh test fails when the lifted C differs in a form not listed
+# here for that program and build, or when a listed one agrees (with the default 2,000 states).
 
-# (none since 2026-12-08: the first run found none)
+# ---- an atomic access that is not aligned (found 2026-12-09) ----
+# The lifter writes `xchg` with memory, `xadd` and `cmpxchg` with memory and the `lock` forms as C11 atomics on the
+# operand's address (crates/lifter/src/main.rs extra(): ATOM32, __atomic_exchange_n and the rest). wasm's atomic
+# accesses must be aligned to their size: one that is not traps ("operation does not support unaligned accesses"),
+# and the app stops there. The CPU does them at any address. A DOS program has one thread, and rt/cpu.h makes its
+# atomics plain accesses (GUEST_DOS), so the LE's C runs them; a Windows program's are real atomics. The same forms on
+# an aligned operand (xchg32_m, lock_add32_m, ...) agree. Example:
+#   native32-win case xchg32_mu 7f 32 336a ff 100300 fffffffe 100c92 ffffff8c
+#   ESI = 0x100c92: the CPU and the lifted C built for this machine exchange [ESI] and ECX; as wasm the run traps
+win wasm xchg16_mu stop       unaligned atomic access traps in wasm
+win wasm xchg32_mu stop       unaligned atomic access traps in wasm
+win wasm xadd32_mu stop       unaligned atomic access traps in wasm
+win wasm cmpxchg32_mu stop    unaligned atomic access traps in wasm
+win wasm lock_add32_mu stop   unaligned atomic access traps in wasm
+win wasm lock_bts32_mu stop   unaligned atomic access traps in wasm
