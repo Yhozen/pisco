@@ -116,15 +116,15 @@ side_exports=""
 for p in ${SIDE_PROGRAMS:-}; do
   n=$(basename "$p" | tr -c 'a-zA-Z0-9_\n' '_' | sed 's/^\([0-9]\)/_\1/'); sd="$out/side-$n"; mkdir -p "$sd"
   "$root/target/release/lifter" "$p" "$sd/app.c" --split "${SPLIT:-8}" --user "$n" > "$sd/lifter.log" 2>&1 || { echo "build-app.sh: the lifter failed on $p ($sd/lifter.log)" >&2; exit 1; }
-  for f in "$sd"/app*.c; do [ "$f.o" -nt "$f" ] && [ "$f.o" -nt "$root/rt/cpu.h" ] || echo "$f"; done | xargs -r -P "$JOBS" -I{} sh -c '"$0"/clang $1 -fPIC -ffreestanding -c "{}" -o "{}.o"' "$W" "$CF"
+  for f in "$sd"/app*.c; do [ "$f.o" -nt "$f" ] && [ "$f.o" -nt "$root/rt/cpu.h" ] && [ "$f.o" -nt "$root/rt/avx.h" ] && [ "$f.o" -nt "$root/rt/modules.h" ] || echo "$f"; done | xargs -r -P "$JOBS" -I{} sh -c '"$0"/clang $1 -fPIC -ffreestanding -c "{}" -o "{}.o"' "$W" "$CF"
   "$W/wasm-ld" -shared --experimental-pic --shared-memory --export="${n}_program" --unresolved-symbols=import-dynamic -o "$out/$n.wasm" "$sd"/app*.c.o
   side_exports="$side_exports $(node -e 'const m = new WebAssembly.Module(require("fs").readFileSync(process.argv[1])); console.log(WebAssembly.Module.imports(m).filter((i) => (i.module === "env" && i.kind === "function") || i.module === "GOT.mem").map((i) => i.name).join(" "))' "$out/$n.wasm")"
 done
 # (a machine's app always exports them, with rt/microvm-x64/side-exports.txt: a program may be lifted when it first runs)
 [ "$OS" = microvm ] && side_exports="$side_exports $(grep -v '^#' "$root/rt/microvm-x64/side-exports.txt")"
 SIDE_LINK=""; [ -z "${side_exports// }" ] || SIDE_LINK="-Wl,--export-table,--growable-table,--export=__stack_pointer$(for x in $(echo $side_exports | tr ' ' '\n' | sort -u); do printf ',--export=%s' "$x"; done)"
-# lifted code: freestanding, no libc
-for f in "$out"/app*.c $(for d in $progs; do ls "$d"/app*.c; done); do [ "$f.o" -nt "$f" ] && [ "$f.o" -nt "$root/rt/cpu.h" ] || echo "$f"; done | xargs -r -P "$JOBS" -I{} sh -c '"$0"/clang $1 -ffreestanding -c "{}" -o "{}.o"' "$W" "$CF"
+# lifted code: freestanding, no libc. Compiled again when the C or a header it reads (rt/cpu.h, rt/avx.h, rt/modules.h) is newer than its object
+for f in "$out"/app*.c $(for d in $progs; do ls "$d"/app*.c; done); do [ "$f.o" -nt "$f" ] && [ "$f.o" -nt "$root/rt/cpu.h" ] && [ "$f.o" -nt "$root/rt/avx.h" ] && [ "$f.o" -nt "$root/rt/modules.h" ] || echo "$f"; done | xargs -r -P "$JOBS" -I{} sh -c '"$0"/clang $1 -ffreestanding -c "{}" -o "{}.o"' "$W" "$CF"
 # XMA2 / Opus decoding: FFmpeg's decoders when tools/build-ffmpeg-audio.sh has built them (else silent voices)
 FF="$root/out/ffmpeg"; AUDIO_LIBS=""
 if [ -f "$FF/lib/libavcodec.a" ]; then AUDIO_LIBS="$FF/lib/libavcodec.a $FF/lib/libswresample.a $FF/lib/libavutil.a -lm"; fi
