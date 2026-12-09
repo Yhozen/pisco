@@ -702,11 +702,73 @@ a condition read after one); the 32-bit
 `div`'s stop put back to `if(!d)` (as before #217) fails `div32` in both; a DOS handler that changes EDX on its way
 back fails the 12 division forms of the DOS program. `known32.txt` is empty.
 
-Not covered for 32-bit code: memory operands other than the stack, string instructions, x87, MMX and SSE; the BCD
-instructions (`aaa`, `daa` and the rest), `salc`, `into` and `bound`, which the lifter does not lift (function
-discovery takes them for data); `tzcnt` and `lzcnt`, lifted as `bsf` and `bsr` on purpose (an old CPU runs them so);
-`jcxz` and `loop` on CX, not lifted; `pushad`, `popad`, `enter`, `leave`; FS-relative addresses. No proof: the forms
-run against the CPU only (CBMC on them would need a harness of 8 registers and the DOS calls; not done).
+### Memory, and the 32-bit forms as wasm (2026-12-09)
+
+The step above ran registers only, and only the lifted C built for this machine. Now:
+
+- **A memory window.** 4 KiB at 0x100000 (`run32.h`), the same address on all sides. On the CPU and in the native
+  build a guest address is a host pointer: `native32.c` maps the window there with `MAP_FIXED_NOREPLACE`. As wasm a
+  guest address is an offset in linear memory (`rt/cpu.h` `GM`, `rt_gm_base` 0): `wasm32.c` is linked with
+  `--no-stack-first --global-base=2 MiB`, so the window is memory nothing else uses, and it checks that at start.
+  The first KiB is the stack (ESP starts at 0x100300, where the return address is), the rest data: random bytes, a
+  run of zeros and one of 0x5a for the string compares. Every run starts from the same bytes (the test function's
+  address below ESP, as `call32.s` leaves it); after it the window is compared and put back. The stack is compared
+  as any other byte, so the four stack forms of the first step (`push_pop32`, `pushfd`, ...) now say what they push.
+- **Registers by kind.** A form names what some registers hold (gen32.py `SET`): an address in the data (any byte,
+  or aligned to 4), one plus 2 GiB, 1 GiB plus a small index (so that the address wraps at 4 GiB), a count (0 one
+  time in eight), a bit offset of up to 600 either way, EDI a few bytes from ESI (an overlapping copy), what a scan
+  looks for, and EAX equal to the operand half the time (so that `cmpxchg` exchanges).
+- **406 forms more**, 1,825 in all: addressing modes (base, disp8 and disp32 both ways, index times 1, 2, 4 and 8,
+  index without a base, an address alone, EBP and ESP as the base, and two that wrap at 4 GiB), loads and stores of 8,
+  16 and 32 bits, the `moffs` forms on EAX, `movzx`, `movsx` and `xlatb` from memory (52); the ALU group on memory
+  both ways and with immediates, `inc`, `dec`, `neg`, `not` (94); shifts and rotates of memory by CL, 1 and 3, `shld`
+  and `shrd` into memory (71); `mul`, `imul`, `div`, `idiv` of memory (18); `bt`, `bts`, `btr`, `btc` with a register
+  offset that reaches past the operand and with an immediate, `bsf`, `bsr`, `popcnt`, `cmovcc` and `setcc` with memory
+  (30); `xchg`, `xadd`, `cmpxchg` with memory, plain and with `lock`, and the `lock` forms of the ALU group and of
+  `bts`, `btr`, `btc`, on aligned operands, and six on any byte (43); `push` and `pop` of memory and of immediates,
+  `push esp`, `pop` to an address on ESP, `pushad`, `popad`, `pushfd` to memory, `leave`, `enter` at levels 0, 1, 2
+  and 3, a call to a label of the function and its `ret` and `ret 8` (20); `movs`, `stos`, `lods`, `cmps`, `scas` at
+  bytes, words and dwords, alone and with `rep`, `repe` and `repne`, DF clear and set, and `rep movs` onto itself
+  both ways (78). Both lifts still leave no instruction unlifted.
+- **The specification** gained memory (`x86spec32.h`: `x_ld`, `x_st`, `x_push`, `x_pop`, PUSHAD and POPAD, ENTER and
+  LEAVE, BT and the rest on memory, and the manual's loop of the string instructions); an access outside the window
+  is a mistake of the form and fails the step.
+- **As wasm.** Each program's lifted C is built as `crates/pisco/src/build.rs` builds a 32-bit program's (wasm32 with
+  threads and atomics, `-O2`, `-fno-strict-aliasing`, `GUEST_BITS=32`, and `GUEST_DOS` with
+  `-fno-delete-null-pointer-checks` for the LE), in a translation unit of its own as an app's is (its memory goes
+  through `rt_gm_base`), and run in Node from the same states (`native32 runs | node wasm32.mjs | native32 random`).
+  `wasm32.c` is a reactor: a trap of wasm's own ends that run only (`wasm32.mjs` puts the stack pointer back), and
+  shows as a stop. A DOS program's `ret` reads the byte at its return address, so the DOS build's memory reaches the
+  code's addresses (520 MiB, reserved, not used: 63 MB resident).
+
+Measured 2026-12-09 on the same Xeon, shared with other work: 3,650,000 runs per program and build, 12,434 of them
+a #DE (run twice in the DOS program); the specification agrees with the CPU on every form. The step took 3.5 minutes
+there, 137 s of CPU (30 s before): the two wasm builds at `-O2` take about 25 s each, and the wasm runs as long
+again.
+
+Found: one kind, listed in `known32.txt`. **An atomic access that is not aligned traps in wasm.** The lifter writes
+`xchg` with memory, `xadd`, `cmpxchg` and the `lock` forms as C11 atomics, and wasm's atomics must be aligned to their
+size; the CPU does them at any address. `xchg32_mu`, `xchg16_mu`, `xadd32_mu`, `cmpxchg32_mu`, `lock_add32_mu` and
+`lock_bts32_mu` stop the Windows program's build as wasm ("operation does not support unaligned accesses") where the
+CPU and the native build go on. The DOS program's build runs them: `rt/cpu.h` makes a DOS program's atomics plain
+accesses (one thread). The same forms on an aligned operand agree. Everything else agrees with the CPU, on both
+programs and both builds: the addressing modes and their wrap at 4 GiB, the bit offsets past the operand, the string
+instructions in both directions, with a count of 0 and onto themselves, `enter` at level 3, the DOS handler's resume
+after a division of memory.
+
+Planted faults show the window is compared: `rep_movs` copying downwards when DF is clear (a scratch `rt/cpu.h`)
+fails the 12 `rep movs` forms in both programs, native and as wasm; the same copy one byte short fails 6 of them as
+`memory` alone; `+0x7f` changed to `+0x7e` in the lifted C of `store32_disp8` fails it as `memory`; PUSHAD's
+specification pushing ESP as it goes fails `pushad` as a specification difference.
+
+Not covered for 32-bit code: x87, MMX and SSE; `cmpxchg8b`, which the lifter does not lift in 32-bit code;
+string instructions with 16-bit addresses or an FS or GS source, and `ins` and `outs` (not lifted);
+calls and jumps through registers or memory (the harness has no dispatcher: `rt_call` stops a run); `pop esp`;
+self-modifying stores to code; two threads (the `lock` forms run in one); the BCD instructions (`aaa`, `daa` and the
+rest), `salc`, `into` and `bound`, which the lifter does not lift (function discovery takes them for data); `tzcnt`
+and `lzcnt`, lifted as `bsf` and `bsr` on purpose (an old CPU runs them so); `jcxz` and `loop` on CX, not lifted;
+FS-relative addresses. No proof: the forms run against the CPU only (CBMC on them would need a harness of 8
+registers, the window and the DOS calls; not done).
 
 ## SSE and AVX forms
 
@@ -927,7 +989,8 @@ mnemonics say), and that the forms are the instructions real programs contain.
 
 Not covered:
 
-- Memory operands, `push` and `pop`, string instructions, calls. The forms use registers only.
+- Memory operands, `push` and `pop`, string instructions, calls in 64-bit code: its forms use registers only (32-bit
+  code has them, against the CPU: [above](#memory-and-the-32-bit-forms-as-wasm-2026-12-09)).
 - Proofs of 32-bit code and DOS programs: their forms run against the CPU only
   ([above](#32-bit-code-and-dos-programs-insn32)). The 6502.
 - MXCSR's exception flags and unmasked exceptions (every state masks them); RC, FTZ and DAZ in arithmetic (listed
