@@ -104,8 +104,10 @@ for (const a of apps) {
   a.download = m?.download ?? null;
   a.media = m ? { poster: m.media?.poster ?? null, recording: m.media?.recording ?? null } : null;
   // the player of this version, on the site (docs/player.md): a published app's link, which says before any fetch that it
-  // draws, and which controls to draw on a touchscreen (its listing's [touch], experimental)
-  a.play = a.source === 'official' && a.needs === 'pull' ? `/play/${version}/?app=${a.app}${a.needs_gpu ? '&needs=webgpu' : ''}${a.touch ? `&touch=${touchOption(a.touch)}` : ''}` : null;
+  // draws, and which controls to draw on a touchscreen (its listing's [touch], experimental). Only where the release
+  // measured it (m): publish.yml measures each image it publishes, so an app this version has not published (yet, or
+  // whose job failed) gets no link to a page that would not find it
+  a.play = m ? `/play/${version}/?app=${a.app}${a.needs_gpu ? '&needs=webgpu' : ''}${a.touch ? `&touch=${touchOption(a.touch)}` : ''}` : null;
 }
 
 // apps that run but have no recipe yet (listings/<app>.toml): said apart, so that pisco search does not offer them

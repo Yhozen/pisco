@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The catalogue (tools/catalogue.mjs: index.html and index.json, which pisco search reads without a checkout), from the
-# official recipes and the listed sources: when they change on main, when a release is published (the images it lists
-# are that release's), and when the release's images are published (publish.yml: what was measured of each, its
-# site-<app>.tar.gz attached to the release). It is written into out/site/ as the site lays it out (catalogue/,
-# measured/, media/), kept as this run's artifact `site`, and put on https://pisco.rccpr.tech (cloud/: pnpm put) when the
-# site's secrets are there, unless the owner sets the variable PISCO_CLOUD_DEPLOY to 'false'
+# official recipes and the listed sources: when they change on main, and when a release's images are published
+# (publish.yml: what was measured of each, its site-<app>.tar.gz attached to the release). The site gets it only once
+# the release of main's version (v<version> of crates/pisco/Cargo.toml) is published: between a version's bump on main
+# and its release's images, the site keeps the last catalogue, whose links name pages that are there. It is written
+# into out/site/ as the site lays it out (catalogue/, measured/, media/), kept as this run's artifact `site`, and put on
+# https://pisco.rccpr.tech (cloud/: pnpm put) when the site's secrets are there, unless the owner sets the variable PISCO_CLOUD_DEPLOY to 'false'
 # (docs/spec/catalogue.md#where). Nothing is written to gh-pages: the catalogue there is pisco 0.2.0's, left as it is
 # for 0.2.x's kits. A prerelease (the experimental Bun host's) changes nothing here. Then the store's pages are made
 # from that catalogue and put on the site too (the job `store`).
@@ -13,8 +14,6 @@ on:
   push:
     branches: [main]
     paths: ['recipes/**', 'listings/**', 'sources.toml', 'parts.toml', 'docs/status.md', 'packaging/registry.toml', 'tools/catalogue.mjs', 'tools/in-tab.mjs', 'tools/parts.mjs', 'tools/listing.mjs', 'tools/toml.mjs', 'cloud/apps/store/**', 'cloud/pnpm-lock.yaml', 'docs/design/store/**', 'docs/img/pisco.png', '.github/workflows/catalogue.yml']
-  release:
-    types: [published]
   workflow_run:
     workflows: [publish]
     types: [completed]
@@ -24,8 +23,10 @@ permissions:
 concurrency: { group: "catalogue-${{ github.ref }}", cancel-in-progress: false }   # (a put is not cut off halfway)
 jobs:
   site:
-    if: ${{ !(github.event_name == 'release' && (github.event.release.prerelease || contains(github.event.release.tag_name, '-'))) && !(github.event_name == 'workflow_run' && github.event.workflow_run.event != 'release') }}
+    if: ${{ !(github.event_name == 'workflow_run' && github.event.workflow_run.event != 'release') }}
     runs-on: ubuntu-latest
+    outputs:
+      live: ${{ steps.live.outputs.live }}
     env:
       # the site (https://pisco.rccpr.tech, cloud/README.md) is written unless the owner sets PISCO_CLOUD_DEPLOY to 'false'
       SITE: ${{ vars.PISCO_CLOUD_DEPLOY != 'false' && secrets.CLOUDFLARE_API_TOKEN != '' }}
@@ -34,6 +35,13 @@ jobs:
         with: { fetch-depth: 0 }   # the history: the day each level last changed (tools/listing.mjs)
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
+      - name: "whether main's version is released (v<version> published): else the site keeps its catalogue"
+        id: live
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)
+          if [ "$(gh release view "v$v" --json isDraft --jq .isDraft 2> /dev/null)" = false ]; then echo "live=true" >> "$GITHUB_OUTPUT"
+          else echo "live=false" >> "$GITHUB_OUTPUT"; echo "v$v is not published yet: the catalogue is made and kept as an artifact, not put on the site"; fi
       - name: what this version's release measured (site-<app>.tar.gz), when it has been published
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
@@ -52,7 +60,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: site, path: out/site/, if-no-files-found: error }
       - name: put on https://pisco.rccpr.tech (the catalogue, and what the release measured)
-        if: env.SITE == 'true'
+        if: env.SITE == 'true' && steps.live.outputs.live == 'true'
         env: { CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_API_TOKEN }}", CLOUDFLARE_ACCOUNT_ID: "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}", LEFTHOOK: "0" }
         run: corepack enable && cd cloud && pnpm install --frozen-lockfile && pnpm put ../out/site
   # The store's pages (cloud/apps/store), made from the catalogue just written, put on the site under store/, where the
@@ -68,7 +76,7 @@ jobs:
       LEFTHOOK: "0"
     steps:
       - uses: actions/checkout@v4
-        with: { ref: "${{ (github.event_name == 'release' || github.event_name == 'workflow_run') && 'main' || github.sha }}" }
+        with: { ref: "${{ github.event_name == 'workflow_run' && 'main' || github.sha }}" }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - uses: actions/download-artifact@v4
@@ -86,6 +94,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: store, path: out/store-site/store/, if-no-files-found: error }
       - name: put on https://pisco.rccpr.tech
-        if: env.SITE == 'true'
+        if: env.SITE == 'true' && needs.site.outputs.live == 'true'
         env: { CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_API_TOKEN }}", CLOUDFLARE_ACCOUNT_ID: "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}" }
         run: cd cloud && pnpm put ../out/store-site

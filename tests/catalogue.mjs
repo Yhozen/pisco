@@ -61,7 +61,7 @@ let scanned = 0;
 for (const [app, a] of Object.entries(apps)) {
   appProblems(app, all).forEach((e) => { if (!errors.includes(e)) fail(e); });
   for (const id of a.not_in_image ?? []) if (!parts[id]) fail(`parts.toml: [apps.${app}]: not_in_image: ${id} is not a part`);
-  const mine = new Set([...(a.parts ?? []), ...(a.not_in_image ?? [])].flatMap((id) => [parts[id]?.url, parts[id]?.git]).filter(Boolean));
+  const mine = new Set([...(a.parts ?? []), ...(a.not_in_image ?? [])].flatMap((id) => [parts[id]?.url, parts[id]?.git, ...(parts[id]?.mirrors ?? [])]).filter(Boolean));
   const seen = new Set(), todo = [...(a.scripts ?? [])];
   while (todo.length) {
     const f = todo.shift(); if (seen.has(f)) continue; seen.add(f);
@@ -146,6 +146,10 @@ let catalogueApps = 0;
     fs.writeFileSync(path.join(tmp, 'times.json'), JSON.stringify({ how: 'a test', first_seconds: 1.5, end_seconds: 2 }));
     fs.writeFileSync(path.join(tmp, 'poster.txt'), '< moo >\n');
     execFileSync('node', [path.join(root, 'tools/measure.mjs'), 'record', 'cowsay', version, measuredImage, path.join(tmp, 'times.json'), path.join(tmp, 'site'), '--poster', path.join(tmp, 'poster.txt')], { stdio: ['ignore', 'pipe', 'pipe'] });
+    // doom measured too (cowsay's measurement, named doom's): its play link carries its [touch]
+    const mc = JSON.parse(fs.readFileSync(path.join(tmp, 'site/measured/cowsay', `${version}.json`), 'utf8'));
+    fs.mkdirSync(path.join(tmp, 'site/measured/doom'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'site/measured/doom', `${version}.json`), JSON.stringify({ ...mc, app: 'doom' }));
     // a builder in a page as the site has it: a part under 1 KiB (sent as it is) and 1 MiB of zeros (sent as gzip -9,
     // about 1 KB): what a first build fetches is about 1.1 KB, not the parts' 1 MiB
     const btree = path.join(tmp, 'builder'), small = Buffer.from('a part of 100 bytes'.padEnd(100, '.')), zeros = Buffer.alloc(1 << 20);
@@ -177,6 +181,9 @@ let catalogueApps = 0;
     // a listing's [touch] (experimental) is the entry's, and its play link gives it to the player
     const doom = index.apps.find((a) => a.app === 'doom');
     if (!doom?.touch?.pad.some((c) => c.control === 'b' && c.label === 'Fire') || !doom.play?.includes('&touch=left-stick:Move,') || !doom.play.includes(',b:Fire,')) fail(`index.json: doom: its listing's [touch] is not in its entry and its play link: ${JSON.stringify({ touch: doom?.touch, play: doom?.play })}`);
+    // a published app (measured) has a play link; one this version has not published has none
+    const hello = index.apps.find((a) => a.app === 'hello64');
+    if (!hello || !cow?.play || hello.measured || hello.play) fail(`index.json: play links: cowsay's ${cow?.play}, hello64's (not measured) ${hello?.play}`);
     if (index.apps.some((a) => !a.touch && a.play?.includes('touch='))) fail('index.json: a play link has touch= for an app whose listing has no [touch]');
     // a listing's [card] is the entry's
     if (doom?.card?.motif !== 'frame' || doom.card.colours?.[0] !== '#3a1410') fail(`index.json: doom: its listing's [card] is not in its entry: ${JSON.stringify(doom?.card)}`);

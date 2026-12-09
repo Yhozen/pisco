@@ -72,7 +72,7 @@ Each app:
 | `measured` | added, measured when the release ran its image ([below](#what-a-release-measures)): `date`, `machine`, `host`, `how`, `first_seconds`, `end_seconds`, `image` (the manifest's digest); null when not measured |
 | `download` | added, derived from the image: what a page fetches, `bytes` and `gzip`, `files`, `file_bytes`, `module_bytes`; null when not measured |
 | `media` | added: the site's paths of its `poster` and `recording`, or null |
-| `play` | added: a published app's link to the player on the same site, `/play/<version>/?app=<app>`, with `&needs=webgpu` when it draws and `&touch=<controls>` when its listing has [`[touch]`](#touch) ([player.md](../player.md)); null otherwise |
+| `play` | added: a published app's link to the player on the same site, `/play/<version>/?app=<app>`, with `&needs=webgpu` when it draws and `&touch=<controls>` when its listing has [`[touch]`](#touch) ([player.md](../player.md)); null otherwise, and null for an app this version's release has not measured (not published yet, or its job failed), so no link names a page that would not find it |
 <!-- /catalogue-app -->
 
 `tests/catalogue.mjs` (`tests/run.sh spec`) checks that what `tools/catalogue.mjs` writes is what the schema says,
@@ -191,6 +191,7 @@ named once in `parts.toml`, at the root of the repository, with its licence and 
 | `git` and `commit` (or `tag`) | its source's repository and the commit (or tag) the build takes |
 | `ours = true` and `path` | this repository's own files, at the release's tag (`v<version>`) |
 | `unpinned` | why no build pins it (Rust's core library: rustup's stable toolchain) |
+| `mirrors` | other URLs of the same archive, tried by its script when `url` does not answer; the sha256 is checked whichever answers (optional) |
 | `pinned_in` | the file that pins it: a build script, or `packaging/toolchain.lock` (`toolchain`: its table there) |
 
 `[apps.<app>]` lists an app's `parts`, the `scripts` that make its inputs, and `not_in_image`: parts its scripts
