@@ -16,6 +16,15 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>fprem and fprem1 as the CPU does them <span class="d">2026-12-09</span><span class="tag">PR #264</span></h3>
+<p><code>fprem</code> and <code>fprem1</code> gave the whole remainder at once, and their quotient bits (C0, C3, C1) came from a rounded
+division, wrong once the quotient passed 2^53. Now, where the exponents differ by 64 or more, they give the CPU's
+partial remainder and set C2 (a program loops until it is clear), and the quotient's low three bits are exact. Both
+are gone from <code>tools/proofs/x86/known32.txt</code>: 71 x87 forms listed, not 73.</p>
+<ul>
+<li><b>The speed gate</b>: the cost table changes in <code>fprem</code> and <code>fprem1</code> only (the helper is now called, not inlined); <code>perf32</code> and the games measured within their noise, both games' traces as recorded.</li>
+</ul>
+
 <h3>fisttp stores the integer indefinite <span class="d">2026-12-09</span><span class="tag">PR #263</span></h3>
 <p><code>fisttp</code> of a value out of its store's range, a NaN or an infinity was a C conversion: undefined, and as wasm it
 saturated. It now stores the integer indefinite (0x8000, 0x80000000, 0x8000000000000000), as the CPU does and as
