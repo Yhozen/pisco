@@ -6,9 +6,10 @@ player. X0 measured that it works ([research/builder-in-the-page.md](research/bu
 numbers in [folded.md](folded.md#builder-x0)): Narbacular Drop built in a Chrome tab in 515 s against 210 s natively,
 hello32 in 8 s, 1.1 to 1.8 GiB of memory while building. The lifter's change it asked for first (LP) is done.
 
-Status (2026-12-08): BP1 ([below](#bp1-pisco-in-phases-and-for-webassembly)), BP2 ([below](#bp2-the-builder-in-a-page))
-and BP5 (the player from OPFS) done; the others planned. X1 (BP1 to BP5) is the engine's part, the store's S6 (BP6)
-the page's. The store's S6 is not the state research's S6 ([folded.md](folded.md#state-as-a-file-s0)).
+Status (2026-12-09): BP1 ([below](#bp1-pisco-in-phases-and-for-webassembly)), BP2 ([below](#bp2-the-builder-in-a-page)),
+BP5 (the player from OPFS) and BP6 (the store's side, [below](#bp6-the-stores-s6)) done; the others planned. X1 (BP1
+to BP5) is the engine's part, the store's S6 (BP6) the page's. The store's S6 is not the state research's S6
+([folded.md](folded.md#state-as-a-file-s0)).
 
 What the owner decided: rung 3 is offered as "an experiment", for about 30 MB fetched once, 1 to 2 GiB of memory
 while it builds, and minutes for a game. It is not for phones.
@@ -376,6 +377,39 @@ Done (2026-12-08); `tests/run.sh opfsplay` passes.
 - `/library` on the web: "Built in this browser", each with Play and Remove, and the space they take, above the
   card that says where the computer's library is. An app's page: "Play (built in this browser)".
 - The changelog gets one entry here, as this is what a person sees.
+
+Done (2026-12-09), on BP2's builder (PR #249) and before BP3: the site publishes no `builder` yet, so the store
+offers nothing there until it does.
+
+- `cloud/packages/local/src/TabBuild.ts`: the service, `layerBrowser` (the worker of `/play/<v>/builder/build.mjs`,
+  as `web/builder/page.mjs` drives it, the input posted as the `File` read from OPFS; the build held by the service,
+  so a page that comes back follows it from its first event), `layerAbsent` (the prerendered pages) and
+  `layerFake` (the tests: a build's events are what the test offers, and Stop answers as the builder does,
+  `cancelled` then `job` cancelled). Beyond the list above it has `look` (what the browser has for one app: the
+  compiler's parts kept, the file kept, the last build, the app built) and `keep` (the file, written as
+  `<hex>.writing~` and moved to its name). `kept.ts` reads OPFS for them: a build written down as `running` while
+  no tab holds the Web Lock `pisco-build` is one a closed tab stopped (`interrupted`), and is offered to go on.
+- The catalogue's `builder` and each app's `in_tab` are read where they are, optional both (`app.ts`,
+  `Catalogue.ts`); [spec/catalogue.md](spec/catalogue.md) gets them with BP3.
+- The minutes before it starts are the listing's `[build] seconds` times X0's ratio, 515 s against 210 s, until
+  BP4 measures again; said as an estimate.
+- On `/check` the file is kept in OPFS when "Build it in this tab (experiment)" is pressed, then the build's page
+  opens with `input=<sha256>`. On `/build?where=web` with no file, the file dropped there is read for its sha256,
+  kept only if it is the app's, and the address replaced to name it.
+- Tests: `BuildInTab.scene.test.ts` (no file and the drop, the card, the compiler kept, unsupported, following,
+  stopped and built again, reloaded and offered to go on, done, failed, built before, an app not built in a tab;
+  what the browser has and the events from `layerFake`), `BuildInTab.story.test.ts` (`update`), `InTab.scene.test.ts`
+  (the entry points), the library's section in `Library.scene.test.ts`, and `packages/local/test/kept.test.ts` (over
+  a folder in memory: a removal keeps a file another app uses, the space, a closed tab's build, a file kept whole).
+- `tools/store-tab-chrome.mjs`: from `/check` to playing in headless Chrome. Run on the store built against a local
+  tree (BP2's `web/` as `play/0.3.0/`, its bundle's `builder.json` and blobs, and the site's catalogue with `builder`
+  and hello32 as an app with `in_tab` and its `hello.exe`): the file dropped on `/check`, kept, built, played from
+  OPFS, its 7 checks passed; 59 to 62 s from the drop to Play, about 3 s of it the 98 MB bundle from the machine's
+  own server; `/library` lists it. With `RELOAD=1` the page reloaded while it compiled: "Go on building" was offered
+  and the build ended with the same manifest (`sha256:9d1e88aa…`), 77 s in all.
+- Left for after BP3: the same run against `web-export`'s tree and the site's own catalogue (its `builder.bytes`
+  then the gzip size, about 28 MB, where the local run said 98 MB raw), a step in `tests/run.sh`, and a game's
+  build (BP7).
 
 ## BP7. The other bases, other browsers, the results
 

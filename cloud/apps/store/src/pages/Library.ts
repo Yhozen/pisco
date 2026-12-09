@@ -588,7 +588,7 @@ export const BuiltHereNoDeps = Html.component({
               .key("space")
               .class(small, muted, "mt-3")
               .children(
-                `This browser keeps ${mb(total)} for them: the apps ${mb(space.apps)}, the compiler ${mb(space.compiler)}, what a build keeps to go faster ${mb(space.cache)}, your files ${mb(space.inputs)}.`,
+                `This browser keeps ${fileSize(total)} for them: the apps ${fileSize(space.apps)}, the compiler ${fileSize(space.compiler)}, what a build keeps to go faster ${fileSize(space.cache)}, your files ${fileSize(space.inputs)}.`,
               ),
             model.error !== null && h.p.key("error").class(small).attr("role", "alert").children(model.error),
           ];
