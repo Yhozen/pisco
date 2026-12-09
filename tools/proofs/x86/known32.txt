@@ -127,14 +127,10 @@ win wasm lock_bts32_mu stop   unaligned atomic access traps in wasm
 * * fprem                x87     fprem always complete
 * * fprem1               x87     fprem always complete
 
-# ---- undefined C: fisttp is (s64)trunc(v), its low bits stored (out of 16 or 32 bits, a NaN, an infinity: the CPU
-# stores the integer indefinite; as wasm the conversion saturates, so fisttp m64 differs there too); fscale is
-# ldexp(v, (int)trunc(ST(1))) (an infinite or NaN ST(1)), and its result past a double's range
-#   native32-win case fisttp_m16 @0            -inf: the CPU 8000, the lifted C 0000
+# ---- undefined C in fscale: ldexp(v, (int)trunc(ST(1))), an infinite or NaN ST(1) converted to an int (as wasm
+# the conversion saturates), and its result past a double's range. The fix (the CPU's infinity, zero or indefinite
+# for an infinite ST(1)) changed Tag's recorded trace: listed until it is checked against Wine
 #   native32-win case fscale @4                -38050 * 2^1023: the CPU -3.4e312, the lifted C -inf
-* * fisttp_m16           memory  undefined C in fisttp
-* * fisttp_m32           memory  undefined C in fisttp
-* wasm fisttp_m64        memory  undefined C in fisttp (wasm saturates)
 * * fscale               x87     undefined C in fscale; exponent range
 
 # ---- the transcendentals, compared within 2^-50 (relative): the x87 reduces its argument with a 66-bit pi, the C

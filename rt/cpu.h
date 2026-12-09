@@ -543,11 +543,14 @@ static inline void fxam(Cpu *c) {
   if (__builtin_signbit(v)) c->fsw |= 0x200;
   if (v != v) c->fsw |= 0x100; else if (__builtin_isinf(v)) c->fsw |= 0x500; else if (v == 0) c->fsw |= 0x4000; else c->fsw |= 0x400;
 }
-static inline s64 fist(Cpu *c, fpx v, int bits) {
-  fpx r = fround(c, v); fpx lim = bits == 64 ? 9223372036854775808.0 : bits == 32 ? 2147483648.0 : 32768.0;
+// an integer for fist / fistp (r rounded by RC) and fisttp (r chopped): out of the store's range, a NaN or an
+// infinity is the integer indefinite (the lowest integer of that size)
+static inline s64 fint(fpx r, int bits) {
+  fpx lim = bits == 64 ? 9223372036854775808.0 : bits == 32 ? 2147483648.0 : 32768.0;
   if (!(r >= -lim && r < lim)) return bits == 64 ? (s64)0x8000000000000000ull : bits == 32 ? (s64)(s32)0x80000000u : (s64)(s16)0x8000;
   return (s64)r;
 }
+static inline s64 fist(Cpu *c, fpx v, int bits) { return fint(fround(c, v), bits); }
 
 // ---- 32-bit code: EFLAGS as a whole, string operations with a direction, the rest of x87 ----
 // pushfd / popfd. The arithmetic flags and DF are the function's; AC and ID round-trip through the CPU state

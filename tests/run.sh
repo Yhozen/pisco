@@ -59,10 +59,10 @@
 #            divide error is run twice: as a stop, and resuming after the instruction (dos_divide_error). Then, when
 #            wasi-sdk and node are there, each program's lifted C built as a 32-bit app's is (wasm32, -O2) and run in
 #            Node from the same states, against the same CPU. Both must agree but for tools/proofs/x86/known32.txt
-#            (as wasm, 6 atomics not aligned; 76 x87 forms by class: RC ignored, double rounding at 24 bits, the
-#            exponent's range, NaN payloads, 80 and 64-bit values through a double, fprem, fisttp, fscale, the
-#            transcendentals). 3 to 4.5 minutes, 175 s of CPU. Skipped without x86-64 and a kernel that runs 32-bit
-#            code, clang and lld-link, objcopy, or the built lifter
+#            (as wasm, 6 atomics not aligned; 73 x87 forms by class: RC ignored, double rounding at 24 bits, the
+#            exponent's range, NaN payloads, 80 and 64-bit values through a double, fprem, fscale, the transcendentals).
+#            3 to 4.5 minutes, 175 s of CPU. Skipped without x86-64 and a kernel that runs 32-bit code, clang and
+#            lld-link, objcopy, or the built lifter
 #   insnseq  tools/proofs/x86/seq.sh: 202 functions of random sequences of insn's forms (tools/proofs/x86/seq.py: 200
 #            from seed 1, and the fixed cases), with if/else diamonds, counted loops (some past 256 rounds, where a
 #            loop that counts its rounds enters its function again) and conditions read far from their flags,

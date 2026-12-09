@@ -816,8 +816,8 @@ cast to float, `fround` for RC in `fist` and `frndint`, `f80_load` and `f80_stor
 
 Measured 2026-12-09 on the same Xeon, shared: 2,092 forms, 4,184,000 runs per program and build; the step takes 3 to
 4.5 minutes, 175 s of CPU. The specification agrees with the CPU on all 267 x87 forms. Both lifts leave no instruction
-unlifted. The lifted C differs from the CPU in 75 x87 forms in both programs, native and as wasm, and in one more as
-wasm. They are listed in `known32.txt` by class, each with a line that shows one:
+unlifted. The lifted C differs from the CPU in 73 x87 forms in both programs, native and as wasm (75, and one more as
+wasm, before `fisttp` was fixed: [Triage](#triage-2026-12-09)). They are listed in `known32.txt` by class, each with a line that shows one:
 
 | Class | Forms | Example (`out/insn32/native32-win case ...`) |
 |---|---|---|
@@ -828,20 +828,20 @@ wasm. They are listed in `known32.txt` by class, each with a line that shows one
 | `fild` m64 above 2^53: `fild`, `fistp` m64 (a compiler's 8-byte copy) changes the value | 1 | `fild_fistp_m64 @7`: the low byte, the CPU fb, the lifted C 00 |
 | NaN payloads: a NaN in is the default NaN, which of two NaNs comes out is C's, an SNaN copied through m64 is not quieted | 7 | `fmul_nan @0`; `fld_fstp_m64 @1` |
 | `fprem` always complete: no partial remainder, C2 0 | 2 | `fprem @26`: status word 3400 on the CPU, 3000 lifted |
-| `fisttp` and `fscale` out of range: a C conversion or `ldexp` where the manual gives the integer indefinite or an 80-bit result (as wasm the conversion saturates, so `fisttp` m64 differs there too) | 3, and 1 as wasm | `fisttp_m16 @0`: -inf, the CPU 8000, the lifted C 0000; `fscale @4` |
+| `fscale` out of range: `ldexp` of `(int)` of an infinite or NaN ST(1), and a result past a double's range | 1 | `fscale @4`: -38050 * 2^1023, the CPU -3.4e312, the lifted C -inf |
 | The transcendentals: the C library reduces exactly, the CPU by a 66-bit pi, so near a multiple of pi/2 the results differ past 2^-50; `fptan` of an infinity pushes 1, not the NaN | 4 | `fcos @3`: 3*pi/2 as a double, the CPU -1.836909e-16, the lifted C -1.836970e-16 |
 
 Everything else agrees: all forms on values of a program's size at 0x27F, `_ftol` at 0x27F and 0x07F, `fist` and
 `fistp` under all three control words, the compares and their flags through `fnstsw ax` and `sahf`, `fcomi`,
 `fxam`, `fcmovcc`, `fxtract`, `fpatan`, `f2xm1`, `fyl2x`, `fyl2xp1`, the constants, the environment and the save
-forms. glibc's and musl's transcendentals agree within the bound: native and wasm differ only in `fisttp` m64.
+forms. glibc's and musl's transcendentals agree within the bound: native and wasm give the same results.
 
 What the games can reach. At 0x07F the double rounding is rare (1 to 12 of 2,000 states, with operands of few
 bits) and changes the last bit of a float; the float's exponent range is met only by results past 3.4e38 or below
 1.2e-38. Either can change a game's float in its last bit or turn a tiny value into 0. The transcendentals differ
 only near multiples of pi/2, in the last digits. `_ftol` agrees: `fistp` honours RC, and arithmetic under RC
 toward zero happens only in code that computes while `_ftol`'s control word is set, which `_ftol` does not. NaN
-payloads, `fprem` of distant exponents, integers past 2^53, `fisttp` (SSE3) and `fscale` by infinities are
+payloads, `fprem` of distant exponents, integers past 2^53 and `fscale` by infinities are
 unlikely in these games.
 
 Planted faults show the step can fail: `fist` rounding to nearest whatever RC says (a scratch `rt/cpu.h`) fails
@@ -1064,6 +1064,18 @@ Not covered by the sequences: memory, calls (a function is a leaf), the stack, `
 (not lifted in 64-bit code), MXCSR's other modes (no `ldmxcsr`), x87 and MMX; the float arithmetic of two sources,
 DPPS and DPPD, FMA, RCP and RSQRT; `LIFTER_PART_BYTES` (not for a Linux program's functions) and soft entries;
 32-bit code. No CBMC proof of a sequence was made.
+
+## Triage (2026-12-09)
+
+Each difference `known32.txt` and `known.txt` list went through rule 9 of [plan.md](../plan.md): fixed as a default
+only where the common path costs the same (the cost table's lines for the games' forms unchanged, `tests/run.sh
+perf` within its limits on both games and `perf32`); else left listed with the reason; a recipe option only for an
+app that needs it (none does). Speed: `tools/perf/ab.sh origin/main`, seven rounds, CPU time for the games, this
+4-core Xeon; "noise" is the base-against-base figure of the same run.
+
+| Class | Decision | Cost |
+|---|---|---|
+| `fisttp` out of range: undefined C (a C conversion; as wasm it saturates) | fixed: `fint` stores the integer indefinite, as `fist` does (they share it) | cost table: `fisttp_m16`, `_m32`, `_m64` 53 to 65, 65 and 64 instructions; no other line. Speed (noise): `perf32` +0.3, +0.3, -0.3, -0.9, +0.5, 0.0 % (0.0 to 2.1); Narbacular Drop's level 0.0 % (1.8), Tag's level 2 +0.6 % (7.0); both traces as recorded |
 
 ## What is trusted, and what is not covered
 
