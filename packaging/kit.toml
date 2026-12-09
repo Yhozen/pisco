@@ -9,9 +9,6 @@ files = [
   "bases",                     # the bases: base.toml and their files
   "rt",                        # the runtimes' sources, compiled into each app
   "web",                       # the hosts: Node (web/run-node.mjs) and the page (web/browser)
-  "tools/gen-imports.sh",      # a build: the import table
-  "tools/stdcall-sizes.sh",    # a build: what a 32-bit import removes from the stack (with apis/i686, below)
-  "tools/recipe-gen.py",       # a build: the recipe's CPU and quirks, as C
   "tools/hlsl-prep.mjs",       # a build with [warmup]: the shaders an app compiles
   "tools/shader-prep.mjs",      # with [warmup] and [shaders]: shader bytecode to WGSL
   "tools/dxbc-wgsl/dxbc2wgsl.mjs",
@@ -35,6 +32,6 @@ made = [
   "store",                     # the store's built pages (cloud/apps/store/dist): only in a kit made with --store; pisco
                                # serve serves them at the addresses that are not its own (docs/spec/local.md)
   "apis/i686",                 # every 32-bit import library's functions and stdcall sizes (llvm-mingw's), so that a
-                               # build needs no llvm-mingw (tools/stdcall-sizes.sh --all)
+                               # build needs no llvm-mingw (made by pisco kit: crates/pisco/src/native.rs)
   "kit.json",                  # pisco's version, the lifter's hash (in every lift key), the commit
 ]

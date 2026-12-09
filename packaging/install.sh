@@ -32,4 +32,4 @@ rm -rf "$home/kit/$version"; mv "$tmp/kit" "$home/kit/$version"
 ln -sfn "../kit/$version/bin/pisco" "$home/bin/pisco"
 echo "pisco $version: installed in $home/kit/$version"
 case ":$PATH:" in *":$home/bin:"*) ;; *) echo "add it to your PATH: export PATH=\"$home/bin:\$PATH\"" ;; esac
-for t in node python3 bash git; do command -v $t > /dev/null || echo "note: no $t on this machine (docs/images.md#installing-pisco says what each is for)"; done
+for t in node git; do command -v $t > /dev/null || echo "note: no $t on this machine (docs/images.md#installing-pisco says what each is for)"; done

@@ -86,7 +86,7 @@ u64 rt_wic_factory(void) { return (uptr)make(K_FACTORY); }
 static void drop(Wic *o) { if (--o->refs) return; free(o->rgba); free(o->data); o->magic = 0; free(o); }
 static void share(Wic *to, const Wic *from) { to->w = from->w; to->h = from->h; size_t n = (size_t)from->w * from->h * 4; to->rgba = malloc(n ? n : 1); if (from->rgba) memcpy(to->rgba, from->rgba, n); }
 // every interface an object is asked for is the object (the factory's IWICImagingFactory2, a frame's IWICBitmapSource, ...).
-// (Written out for each kind: tools/gen-imports.sh finds the methods by their IMP lines.)
+// (Written out for each kind: pisco gen imports finds the methods by their IMP lines.)
 static void query(Cpu *c) { Wic *o = self(c); if (!ARG(2)) { RET(E_INVALIDARG); return; } if (!o) { M64(ARG(2)) = 0; RET(E_NOINTERFACE); return; } o->refs++; M64(ARG(2)) = ARG(0); RET(S_OK); }
 static void add_ref(Cpu *c) { Wic *o = self(c); RET(o ? ++o->refs : 0); }
 static void release(Cpu *c) { Wic *o = self(c); if (!o) { RET(0); return; } u32 r = o->refs - 1; drop(o); RET(r); }

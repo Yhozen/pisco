@@ -8,7 +8,7 @@
 int rt_trace;
 extern const u64 rt_reloc_values[];
 
-// ---- imports: every IMP of the base (library, name) (tools/gen-imports.sh), by "lib!name" ----
+// ---- imports: every IMP of the base (library, name) (pisco gen imports), by "lib!name" ----
 typedef struct { const char *name; ImportFn fn; } ImportDef;
 extern const ImportDef rt_import_table[]; extern const unsigned rt_import_table_count;
 static ImportFn *import_fn;

@@ -3,6 +3,7 @@
 // that says which Steam app ships it ([input.steam], docs/spec/recipe.md#steam). pisco reads two kinds of Steam's own
 // files, libraryfolders.vdf and appmanifest_<app>.acf, and then the input's folder or file. It never reads Steam's
 // login, never talks to Steam's servers, and starts nothing of Steam's. What it finds is checked as any input is.
+#![deny(clippy::disallowed_methods)]
 use crate::recipe::{SteamRef, R};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};

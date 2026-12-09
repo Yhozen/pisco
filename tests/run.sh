@@ -4,6 +4,13 @@
 #   build    pisco's unit tests; hello, threads, bench (cargo) and cxx, dll, switch (llvm-mingw), where tests/regress.sh looks for them;
 #            the 32-bit apps: hello again for i686, and fixtures/x87; fixtures/crt64 (64-bit, its C from msvcrt.dll alone)
 #   layout   tests/layout.sh: the runtime's files are listed only by the bases, and every one is in some base
+#   gen      tests/gen.sh: `pisco gen` writes the bytes the three scripts it replaced wrote (taken from git): every
+#            recipe's recipe.gen.c and lifter options, and the import table of every lifted folder in out/ with each
+#            base's runtime and each recipe's (the scripts fetched from git when the clone lacks them)
+#   pagebuild  tests/pagebuild.mjs: pisco built for wasm32-wasip1 (docs/building-in-the-page.md#bp1) and run in Node's
+#            WASI: `pisco page prepare` for hello32, then each later phase with its jobs run as the tab will run them
+#            (the link from `clang -###`'s wasm-ld line): the image is pisco build's (the same manifest digest).
+#            Skipped without the target (tools/setup-toolchain.sh rust)
 #   spec     tests/spec.sh: the specification (docs/spec/) lists what pisco knows, and pisco refuses what it does not
 #   store    tests/store.sh: hello32 installed by name into a store of its own, run from another folder, a base's
 #            layer shared by two apps, and removed without what the other uses
@@ -279,7 +286,7 @@
 #            screen: the window from a pisco:// link, isolation and WebGPU, a second instance's link, Doom's first
 #            frame (the official image, pulled), the server it starts stopped on quit. Skipped without
 #            launcher/shell/node_modules (npm ci there). Not a default step
-# Default: build layout spec store node bench loops win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
+# Default: build layout gen pagebuild spec store node bench loops win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
@@ -709,6 +716,10 @@ d3dx() {
   if cmp -s out/d3dx/got.txt fixtures/d3dx/expected.txt; then echo "the preprocessed text and 3 bytecodes equal what Microsoft's D3DX makes under Wine"
   else echo "differs from Wine's (< ours, > Wine):"; diff out/d3dx/got.txt fixtures/d3dx/expected.txt | head -8; return 1; fi
 }
+pagebuild() {
+  cargo build -q --release -p pisco -p pisco-lifter && cargo build -q --release --target wasm32-wasip1 -p pisco || return 1
+  node --no-warnings tests/pagebuild.mjs
+}
 gdi() {
   mkdir -p out/gdi
   cc -O1 -DFONT_NO_EMBED -Irt/windows-x86 tests/gdi/fonts.c rt/windows-x86/font.c -lm -o out/gdi/fonts || return 1
@@ -725,9 +736,11 @@ WINSDK=${WINSDK:-$HOME/winsdk}
 SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.zip}
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
-for s in ${*:-build layout spec store relay node bench loops insn insn32 insnseq rv64insn a64insn win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog folded}; do case $s in
+for s in ${*:-build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq rv64insn a64insn win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog folded}; do case $s in
   build)  step build build ;;
   layout) step layout tests/layout.sh ;;
+  gen)    step gen tests/gen.sh ;;
+  pagebuild) if rustup target list --installed 2> /dev/null | grep -qx wasm32-wasip1; then LINES_SHOWN=2 step pagebuild pagebuild; else echo "skip  pagebuild: no wasm32-wasip1 target (tools/setup-toolchain.sh rust)"; fi ;;
   spec) step spec tests/spec.sh ;;
   store) step store tests/store.sh ;;
   relay) step relay node tests/relay.mjs ;;

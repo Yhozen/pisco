@@ -9,7 +9,7 @@
 #include "../rt.h"
 
 // ---- the x87 "_CI" functions: ST0 (and ST1 for two arguments) in, ST0 out, nothing on the stack ----
-// (each written out: tools/gen-imports.sh collects the IMP(...) names as they are written)
+// (each written out: pisco gen imports collects the IMP(...) names as they are written)
 IMP(msvcrt, _CIsin) { double x = ST(0); ST(0) = sin(x); }
 IMP(msvcrt, _CIcos) { double x = ST(0); ST(0) = cos(x); }
 IMP(msvcrt, _CItan) { double x = ST(0); ST(0) = tan(x); }

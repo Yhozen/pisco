@@ -37,7 +37,7 @@
 #      archive whose sha256 is not SHA256SUMS' is refused). With SW_ROOT unset, its pisco, and a copy of the two
 #      programs elsewhere, run --version and list, and build and run hello32 from a recipe folder: the image is the
 #      one a checkout builds
-#      A 32-bit app's stdcall sizes: without llvm-mingw and without a kit's tables, tools/stdcall-sizes.sh stops
+#      A 32-bit app's stdcall sizes: without llvm-mingw and without a kit's tables, `pisco gen imports` stops
 #      and says so (it used to give an empty table, and an app that stopped at its first call); the kit's have them
 #   9. the toolchain (packaging/toolchain.lock): with no WASI_SDK and an empty toolchain folder, the kit's build of
 #      section 8 fetches wasi-sdk (the publisher's archive, served from this machine: tests/files.mjs) into
@@ -357,10 +357,12 @@ for pisco in $PISCO_HOME/bin/pisco $K/elsewhere/bin/pisco; do
   [ -s $K/fails.txt ] && { cat $K/fails.txt; fail=1; }
 done
 # a 32-bit import's stdcall size: from the kit's tables with no llvm-mingw; with neither, an error, not an empty answer
-mkdir -p $K/bare/tools && cp tools/stdcall-sizes.sh $K/bare/tools/
-[ "$(echo 'kernel32.dll!GetStdHandle' | MINGW=/nonexistent $PISCO_HOME/kit/$V/tools/stdcall-sizes.sh 2>&1)" = "kernel32.dll!GetStdHandle 4" ] || bad "the kit's stdcall tables do not answer without llvm-mingw"
-out=$(echo 'kernel32.dll!GetStdHandle' | MINGW=/nonexistent $K/bare/tools/stdcall-sizes.sh 2>&1) && bad "stdcall-sizes.sh answered without llvm-mingw and without a kit's tables: $out"
-echo "$out" | grep -q "no llvm-mingw" || bad "stdcall-sizes.sh without llvm-mingw: stopped, but not saying why: $out"
+mkdir -p $K/gen $K/bare/rt/windows-x86 && cp rt/windows-x86/stdcall.txt $K/bare/rt/windows-x86/ && : > $K/gen/none.c
+echo 'const char*const import_names[]={"kernel32.dll!GetStdHandle",};' > $K/gen/app.c
+MINGW=/nonexistent SW_ROOT=$PISCO_HOME/kit/$V $PISCO_HOME/kit/$V/bin/pisco gen imports 32 $K/gen $K/gen/kit.c $K/gen/none.c > $K/gen/kit.log 2>&1
+grep -qF '{"kernel32.dll!GetStdHandle", 4},' $K/gen/kit.c 2> /dev/null || bad "the kit's stdcall tables do not answer without llvm-mingw: $(tail -1 $K/gen/kit.log)"
+out=$(MINGW=/nonexistent SW_ROOT=$K/bare $PISCO_HOME/kit/$V/bin/pisco gen imports 32 $K/gen $K/gen/bare.c $K/gen/none.c 2>&1) && bad "pisco gen imports answered without llvm-mingw and without a kit's tables: $out"
+echo "$out" | grep -q "no llvm-mingw" || bad "pisco gen imports without llvm-mingw: stopped, but not saying why: $out"
 [ -d $root/out/pisco-cache ] && [ -n "$(ls $PISCO_HOME/cache 2> /dev/null)" ] || bad "a build from the kit did not keep its cache in \$PISCO_HOME/cache"
 [ -x $PISCO_HOME/toolchain/${wasi%.tar.gz}/bin/clang ] || bad "the kit's build did not fetch wasi-sdk into \$PISCO_HOME/toolchain"
 [ "$(grep -c "^GET /$wasi" $K/files.log)" = 1 ] || bad "wasi-sdk was fetched $(grep -c "^GET /$wasi" $K/files.log) times, not once"

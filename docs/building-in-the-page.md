@@ -6,9 +6,9 @@ player. X0 measured that it works ([research/builder-in-the-page.md](research/bu
 numbers in [folded.md](folded.md#builder-x0)): Narbacular Drop built in a Chrome tab in 515 s against 210 s natively,
 hello32 in 8 s, 1.1 to 1.8 GiB of memory while building. The lifter's change it asked for first (LP) is done.
 
-Status (2026-12-08): planned; of BP1 to BP7 only BP5 (the player from OPFS) is built. X1 (BP1 to BP5) is the
-engine's part, the store's S6 (BP6) the page's. The store's S6 is not the state research's S6
-([folded.md](folded.md#state-as-a-file-s0)).
+Status (2026-12-08): BP1 ([below](#bp1-pisco-in-phases-and-for-webassembly)) and BP5 (the player from OPFS) done;
+the others planned. X1 (BP1 to BP5) is the engine's part, the store's S6 (BP6) the page's. The store's S6 is not
+the state research's S6 ([folded.md](folded.md#state-as-a-file-s0)).
 
 What the owner decided: rung 3 is offered as "an experiment", for about 30 MB fetched once, 1 to 2 GiB of memory
 while it builds, and minutes for a game. It is not for phones.
@@ -108,6 +108,67 @@ X0 did not count the scripts in Rust, `pisco` itself on WASI, or a compiler buil
   `capstone-sys` behind a default feature, `a64`, left off there (an AArch64 ELF is refused, saying so).
 - Inno Setup's names that differ only in case make another tree on macOS than on Linux. The page follows Linux; a
   test keeps it so, and the difference on macOS is a known one.
+
+Done (2026-12-08). What was measured:
+
+- `pisco gen` (`crates/pisco/src/gen.rs`) writes the scripts' bytes: `tests/run.sh gen` takes the scripts from git
+  and compares 226 files: every recipe's `recipe.gen.c` and lifter options, and 171 import tables (9 lifted folders,
+  `tools/build-app.sh`'s fixtures among them, with each of the 13 bases' runtimes; each recipe's runtime with a 32-bit
+  and a 64-bit one). The one difference is the generator's name in `recipe.gen.c`'s
+  first line, a comment. The kit's `apis/i686` made in Rust is the script's (458 files, `diff -r`), and so are the
+  tables of `out/apis/i686` made with `llvm-nm`. The scripts are gone; a native build needs no python3.
+- The images are the same. Built with an empty cache before and after, hello32, hello64 and linux-hello have the same
+  base, app and module layers, and the same config but for `build.lifter` and `build.lift` (the lifter's
+  `Cargo.toml` changed, so its hash did). Narbacular Drop's and Tag's installers were not on the machine: their
+  images were not compared.
+- `cargo build --release --target wasm32-wasip1 -p pisco -p pisco-lifter` needs no C compiler: `pisco.wasm` is 2.6 MB,
+  `lifter.wasm` 2.1 MB. The lifter's 256 MiB stack is `crates/lifter/build.rs`'s link argument for wasm targets;
+  `capstone-sys` is the default feature `a64`, and is not a dependency for wasm (an AArch64 ELF is refused, saying
+  so). Under WASI `pisco` has no symlinks, modes, `kill` or process id (`pid()` is 1: one build at a time).
+- `tests/run.sh pagebuild` runs `pisco.wasm` in Node's WASI: `pisco page prepare` checks and extracts hello32's
+  input (0.1 s, no job), then lift (1 job), compile (41: 8 of lifted C, 31 of the runtime, 2 generated), link (1, run
+  as `clang -###`'s wasm-ld line) and pack (none) give the manifest digest `pisco build` gives.
+- clippy's `disallowed-methods` (`Command::new`, `thread::spawn`, `thread::scope`, `thread::Builder::spawn`) is
+  denied in `build.rs`, `gen.rs`, `runner.rs`, `page.rs` and the modules they use (`recipe`, `oci`, `census`,
+  `installers`, `steam`, `store`); natively the jobs run in `native.rs`. `kit` and `toolchain` keep their processes
+  (cargo, git, curl, tar): `pisco page` calls only their file reading.
+- Inno Setup: `installers::inno_write`'s test keeps two folders whose names differ in case as two, and of two files
+  with the same bytes the later name (ignored on macOS).
+
+### The jobs
+
+`pisco page <phase> <request.json>`, the phase one of `prepare`, `lift`, `compile`, `link`, `pack`. The request:
+
+```json
+{ "root": "/pisco", "recipe": "/pisco/recipes/hello32", "inputs": { "program": "/pisco-build/inputs/sha256/<hex>" },
+  "cache": "/pisco-build/cache", "out": "/pisco-build/images/hello32/<v>",
+  "tools": { "clang": "/wasi-sdk/bin/clang", "lifter": "/bin/lifter", "clang_version": "<clang --version's first line>" } }
+```
+
+Every input of the recipe is given by its id. `clang_version` answers the build's `clang --version` (in every key
+and in the config). The answer, on stdout:
+
+```json
+{ "phase": "compile", "next": "link", "app": "hello32", "manifest": null,
+  "jobs": [ { "id": 0, "phase": "compile", "tool": "clang", "what": "app.c", "argv": ["/wasi-sdk/bin/clang", "..."],
+              "cwd": "/pisco-build/cache/lift/<key>.tmp1", "env": {}, "inputs": ["..."], "outputs": ["..."],
+              "log": null, "then": [ { "rename": ["<from>", "<to>"] }, { "touch": "<file>" } ] } ] }
+```
+
+The caller runs every job (those of one phase may run side by side), writes its stdout then its stderr to `log` when
+there is one, and after it succeeds does its `then` steps in order; a job that fails stops the build. Then it asks for
+`next`. `tool` is `lifter`, `clang` or `wasm-ld`; a `clang` job without `-c` is a link: the caller runs `clang -###`
+with the same arguments and runs the wasm-ld line it prints. `pack` writes the image and answers its `manifest`, with
+`next` null. Each phase does again what the earlier ones did, finding it in the cache (the extraction, the lift, the
+objects): asking for a phase whose earlier jobs have not run is an error. A phase may give jobs of a later one (a
+stopped build's lifted C is compiled from the lift on); `cwd` and every path are the request's. The page refuses
+what it does not build (above): `[warmup]`, `[shaders] translate`, wasm64, copy steps, folder inputs, a machine's or
+React Native's base, and under WASI a Linux base (its drive has links; WASI's `symlink` is not in the shim).
+
+- `cwd` null: the job has no folder of its own (the runtime's objects, the generated C, the link); run it at `root`.
+- `inputs` names a job's main files only (the C it compiles, the objects it links), not the headers, the sysroot or
+  the libraries: it says what must be written before the job, not all it reads.
+- `env` maps names to values; a value null means the variable is unset for the job.
 
 ## BP2. The builder in a page
 

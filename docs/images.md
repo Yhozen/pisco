@@ -36,7 +36,7 @@ checks one). What is `pisco`'s own:
 - **One module per program.** The lifted code, the runtime and the import tables are linked into one module
   (`app.wasm`); a Linux app's other programs are a module each (role `program`, named in the config's `programs`),
   a machine's are in the kernel's module or in side modules (`side`).
-- **The CPU features are built into the module** (`rt_cpu_features`, by `tools/recipe-gen.py`); **the registry is
+- **The CPU features are built into the module** (`rt_cpu_features`, by `pisco gen recipe`); **the registry is
   not**: the host hands the config's values to the runtime at start (`SW_REGISTRY`, one value a line:
   `<key>\t<name>\tdword|sz\t<value>`), and `rt/windows/registry.c` reads them. So a registry change leaves
   the module as it was.
@@ -105,7 +105,7 @@ opt = "-O1"
 
 `pisco build <recipe> --input <id>=<path>` names an input (`--source <path>`: the one the first step reads; `--with
 <ID>=<folder>` as before). `pisco recipe <recipe> --json` prints the recipe as `pisco` reads it: `tools/build-app.sh`
-(`RECIPE=...`) and `tools/recipe-gen.py` take that, so `pisco` is the one reader of recipes.
+(`RECIPE=...`) and `pisco gen` take that, so `pisco` is the one reader of recipes.
 
 What the steps do here:
 
@@ -165,7 +165,7 @@ its program. What the machine needs besides:
 |---|---|
 | run an app (`pisco run`) | Node 24 (`--chrome`: Google Chrome too) |
 | see and play one (`pisco open`) | a browser with WebGPU (`pisco` serves the page itself) |
-| build one (`pisco build`, `pisco install` of an app that is built here) | bash and Python 3 (the import table, the recipe's CPU); curl and tar. The compiler is fetched ([below](#the-toolchain)); the installers are read by `pisco` |
+| build one (`pisco build`, `pisco install` of an app that is built here) | curl and tar. The compiler is fetched ([below](#the-toolchain)); the installers are read by `pisco`, and the import table and the recipe's CPU are made by it (`pisco gen`: no bash or Python 3 since BP1) |
 | take a recipe from a git source | git |
 
 A Homebrew formula over v0.2.0's archives, `packaging/homebrew/pisco.rb`, declares Node, innoextract and
@@ -360,8 +360,7 @@ Both are pisco 0.2.0, so each replaces the other in `$PISCO_HOME/kit/0.2.0`; ins
   and Doom with an empty PATH (no node, no bun); in CI that day, hello64 and linux-hello on all four machines.
 - **What does not:** an app of `base/microvm-x64` (`linux`, `alpine`): Bun 1.4.5's JSPI fails on the machine's task
   switches (`JSPI stack scan failed: unrecognized type of Wasm frame: RestoreFrameMode`, with Bun 1.4.4 and 1.4.5;
-  only a canary Bun fixes it). `pisco run` says so in one line and how to run it with Node (`PISCO_HOST=node`). Building still needs bash and
-  Python 3, and a `[warmup]` build (Desire's) still runs `tools/hlsl-prep.mjs` with `node` (it needs dxc and a
+  only a canary Bun fixes it). `pisco run` says so in one line and how to run it with Node (`PISCO_HOST=node`). A `[warmup]` build (Desire's) still runs `tools/hlsl-prep.mjs` with `node` (it needs dxc and a
   checkout anyway).
 - **The stack:** Bun ignores a worker's `resourceLimits.stackSizeMb`, so `PISCO_STACK_MB` does nothing there.
   Node's default for pisco is 64 MB (`STACK_MB` in `web/run-node.mjs`, there since the first commit). No app we
@@ -480,9 +479,21 @@ manifest digest is the last line on stdout):
    minutes each: one failed file used to cost all 40 minutes again;
 4. **the runtime**: each source compiled once per key: its own bytes, every header, table, included source and
    font under `rt/`, the flags and clang's version (`<cache>/rt/<key>.o`); the import table
-   (`tools/gen-imports.sh`, which `tools/build-app.sh` uses too) and the CPU features are compiled once per content;
+   (`pisco gen imports`, which `tools/build-app.sh` uses too) and the CPU features are compiled once per content;
 5. **the link**, once per set of objects (`<cache>/link/<key>.wasm`);
 6. **the image**: the layers, the module, the config, the manifest and the index, into `out/images/<name>` (`--out`).
+
+The C a module is built with besides the runtime is made inside `pisco` (`crates/pisco/src/gen.rs`), the bytes three
+scripts used to make (`tests/run.sh gen` compares them): `pisco gen imports <guest bits> <lifted dir> <out.c>
+<runtime sources...>` (the import table, with a 32-bit app's stdcall sizes from the import libraries' tables:
+`apis/i686` in a kit, `out/apis/i686` made with llvm-mingw's `llvm-nm` in a checkout), `pisco gen recipe
+[recipe.json]` (the CPU features and quirks) and `pisco gen lifter-options <recipe.json>`, where `recipe.json` is
+`pisco recipe --json`'s. A build needs no python3.
+
+Every program a build starts (the lifter, clang, the link, curl, node) is a job for a runner
+(`crates/pisco/src/runner.rs`): natively a process. The steps above are the phases prepare (1 and 2), lift, compile
+(3's C and 4), link and pack, and `pisco page <phase> <request.json>` (not in the usage) runs one of them and
+writes its jobs as JSON for a page to run ([building-in-the-page.md](building-in-the-page.md#the-jobs)).
 
 The cache (`out/pisco-cache`, `--cache`) only saves time: an image never depends on what was in it. A change of the
 recipe's registry, display or arguments touches only the config: nothing is lifted, compiled or linked again, and

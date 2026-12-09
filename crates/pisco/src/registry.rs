@@ -51,13 +51,12 @@ impl Client {
     }
     /// One request with curl: the headers (and the token) from a file only this user can read
     fn raw(&self, method: &str, url: &str, headers: &[String], body: Option<&Path>, basic: Option<&(String, String)>) -> R<Resp> {
-        use std::os::unix::fs::OpenOptionsExt;
         let hf = self.tmp.join("headers"); let out = self.tmp.join("body"); let got = self.tmp.join("got");
         let mut h = headers.to_vec();
         if let Some((u, p)) = basic { h.push(format!("Authorization: Basic {}", b64(format!("{u}:{p}").as_bytes()))); }
         else if let Some(t) = &self.token { h.push(format!("Authorization: Bearer {t}")); }
         let _ = std::fs::remove_file(&hf);
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&hf).map_err(|e| e.to_string())?;
+        let mut f = crate::store::private(std::fs::OpenOptions::new().write(true).create_new(true)).open(&hf).map_err(|e| e.to_string())?;
         std::io::Write::write_all(&mut f, (h.join("\n") + "\n").as_bytes()).map_err(|e| e.to_string())?;
         drop(f);
         let mut c = Command::new("curl");

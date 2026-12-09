@@ -3,6 +3,7 @@
 // manifest whose config and layers have PISCO's own media types. File layers are plain tar files written
 // here so that the same files always give the same bytes: entries sorted, owner 0, fixed modes, every time 0 but a
 // zip's files' (their times are part of the input: docs/spec/image.md#files).
+#![deny(clippy::disallowed_methods)]
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;

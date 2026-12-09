@@ -3,7 +3,7 @@
 # build-app.sh <image.exe> <out dir>: lift an app, compile it with the runtime into <out dir>/app.wasm
 # Environment: WASI_SDK (default ~/tools/wasi-sdk-34.0-x86_64-linux), JOBS (parallel compiles), OPT (default -O2)
 # A 32-bit app (the lifter says so in <out dir>/app.env) gets the runtime built for a 32-bit guest
-# (-DGUEST_BITS=32), the stdcall argument sizes of its imports (tools/stdcall-sizes.sh, needs llvm-mingw's
+# (-DGUEST_BITS=32), the stdcall argument sizes of its imports (`pisco gen imports`, needs llvm-mingw's
 # import libraries), and its own memory layout: see "the memory layout" below.
 # BASE picks the runtime (a base of bases/, which lists its files; `pisco sources` reads them): windows-x86,
 # windows-x64, xbox-series, linux-x64, linux-rv64, linux-a64, ps5, microvm-x64, dos, atari-2600 or atari-800xl (an Atari cartridge: only BASE says so); default: linux-x64 for an x86-64 ELF (the lifter says so too: OS=linux), linux-rv64 for a riscv64 one (OS=linuxrv64; RV_MEM_MB, default 128: its memory), linux-a64 for an aarch64 one (OS=linuxa64; A_MEM_MB likewise), ps5 for a
@@ -19,7 +19,7 @@
 # LOAD="<file>=<name> ...": DLLs the app loads itself (LoadLibrary), lifted with it and loaded on demand (the lifter's
 # --load; a recipe's [code] load does the same for pisco build). <name> is the DLL's path in the app's folder.
 # RECIPE=<recipe.toml>: the app's recipe (CPU features, registry values, builtin DLLs), as `pisco recipe --json` reads it
-# (pisco is the one reader of recipes); tools/recipe-gen.py takes that.
+# (pisco is the one reader of recipes); `pisco gen recipe` takes that.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); exe=$1; out=$2; mkdir -p "$out"
 # (the wasi-sdk of this machine: Linux or macOS, x86-64 or arm64, as tools/setup-toolchain.sh fetches it)
@@ -45,7 +45,7 @@ PISCO=$root/target/release/pisco; [ -x "$PISCO" ] || { echo "build-app.sh: $PISC
 RJ=""; if [ -n "${RECIPE:-}" ]; then RJ=$out/recipe.json; "$PISCO" recipe "$RECIPE" --json > "$RJ" || exit 2; fi
 # a cartridge has no header to know it by: the base says what it is
 PLATFORM=""; case "${BASE:-}" in atari-2600|atari-800xl) PLATFORM="--platform $BASE" ;; esac
-"$root/target/release/lifter" "$exe" "$out/app.c" $PLATFORM $(for l in ${LOAD:-}; do printf -- "--load %s " "$l"; done) --split "${SPLIT:-8}" ${TRACE_PC:+--trace-pc} ${DLL_DIR:+--dll-dir "$DLL_DIR=c:/WINDOWS/system32"} $([ -n "$RJ" ] && python3 "$root/tools/recipe-gen.py" --lifter-options "$RJ")
+"$root/target/release/lifter" "$exe" "$out/app.c" $PLATFORM $(for l in ${LOAD:-}; do printf -- "--load %s " "$l"; done) --split "${SPLIT:-8}" ${TRACE_PC:+--trace-pc} ${DLL_DIR:+--dll-dir "$DLL_DIR=c:/WINDOWS/system32"} $([ -n "$RJ" ] && "$PISCO" gen lifter-options "$RJ")
 GUEST_BITS=64; IMAGE_LOW=0; IMAGE_HIGH=0; FIXED_BASE=0; OS=windows
 [ -f "$out/app.env" ] && . "$out/app.env"
 [ -z "${PROFILE:-}" ] || { echo "build-app.sh: PROFILE is gone; BASE=windows-x86, windows-x64, xbox-series or linux-x64" >&2; exit 2; }
@@ -60,9 +60,9 @@ RT_FILES=$(for f in $RT_FILES; do echo "$root/$f"; done)
 # (a 32-bit app has its 4 GiB already; the other runtimes' hosts and the console's address tags are wasm32's)
 if [ "$WIDTH" = wasm64 ] && { [ "$GUEST_BITS" != 64 ] || [ "$OS" != windows ] || ! echo "$RT_FILES" | grep -q '/rt/windows-x64/'; }; then
   echo "build-app.sh: WIDTH=wasm64 is for a 64-bit Windows app on base windows-x64 only" >&2; exit 2; fi
-python3 "$root/tools/recipe-gen.py" ${RJ:+"$RJ"} > "$out/recipe.gen.c"
+"$PISCO" gen recipe ${RJ:+"$RJ"} > "$out/recipe.gen.c"
 # the import table: every IMP(dll, name) the runtime defines, and for a 32-bit app the stdcall sizes
-"$root/tools/gen-imports.sh" "$GUEST_BITS" "$out" "$out/imports.gen.c" $RT_FILES
+"$PISCO" gen imports "$GUEST_BITS" "$out" "$out/imports.gen.c" $RT_FILES
 CF="$TARGET -mllvm -wasm-enable-sjlj ${OPT:--O2} -fno-strict-aliasing -I$root/rt -Wno-everything -DGUEST_BITS=$GUEST_BITS"
 # The compiler's memory analysis looks further than its defaults (100 to 150 instructions, then it gives up): a lifted
 # function is long, and a register written at its top is read hundreds of instructions on. With the defaults a store

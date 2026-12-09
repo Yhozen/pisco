@@ -28,7 +28,7 @@ list() {
 }
 # what each app's inputs are made by (its recipe's built_by), and the toolchain steps that needs
 setup() { case $1 in
-  hello32) echo rust mingw ;;   # (mingw: a 32-bit app's stdcall sizes come from its import libraries, tools/stdcall-sizes.sh)
+  hello32) echo rust mingw ;;   # (mingw: a 32-bit app's stdcall sizes come from its import libraries, pisco gen imports)
   hello64) echo rust ;;
   linux-hello) echo musl ;;
   fastfetch) echo musl linux-headers mingw ;;
