@@ -8,11 +8,15 @@
 //      same manifest digest), built natively first with a cache of its own
 // Needs target/wasm32-wasip1/release/pisco.wasm (cargo build --release --target wasm32-wasip1 -p pisco), the native
 // lifter and pisco, wasi-sdk (WASI_SDK) and hello.exe for i686 (tests/run.sh build; PAGEBUILD_INPUT gives another).
-// PAGEBUILD_PREPARE_ONLY=1 stops after 1.
+// PAGEBUILD_PREPARE_ONLY=1 stops after 1. CLANG_WASM=<clang-wasm.wasm> (tools/build-clang-wasm.sh, BP4): every clang
+// and wasm-ld job, and the -### of the link, run by that module in Node's WASI instead of wasi-sdk's programs (as
+// many at a time as the machine has cores, as `pisco build` does), its --version line the build's; the times of
+// `pisco build` and of the phases are said.
 import { WASI } from 'node:wasi';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, spawn } from 'node:child_process';
+import os from 'node:os';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const T = path.join(root, 'out/pagebuild');
@@ -26,13 +30,25 @@ const host = { 'linux-x64': 'x86_64-linux', 'linux-arm64': 'arm64-linux', 'darwi
 const sdk = process.env.WASI_SDK || path.join(process.env.HOME, `tools/wasi-sdk-34.0-${host}`);
 const clang = path.join(sdk, 'bin/clang');
 const lifter = path.join(root, 'target/release/lifter');
-const clangVersion = spawnSync(clang, ['--version'], { encoding: 'utf8' }).stdout.split('\n')[0];
+// with CLANG_WASM, a tool's argv run by the module: argv[0] the native path (the same clang.cfg, headers and sysroot);
+// WASI has no current folder, so clang is told it and given its output's path whole
+const clangWasm = process.env.CLANG_WASM && path.resolve(process.env.CLANG_WASM);
+const viaWasm = (argv, cwd) => {
+  if (!clangWasm) return argv;
+  const a = [...argv]; const o = a.indexOf('-o');
+  if (cwd && o > 0 && !path.isAbsolute(a[o + 1])) a[o + 1] = path.join(cwd, a[o + 1]);
+  if (cwd && /clang$/.test(a[0])) a.splice(1, 0, `-working-directory=${cwd}`);
+  return [process.execPath, path.join(root, 'tools/clang-wasm/run.mjs'), clangWasm, ...a];
+};
+const clangVersion = spawnSync(viaWasm([clang, '--version'])[0], viaWasm([clang, '--version']).slice(1), { encoding: 'utf8' }).stdout.split('\n')[0];
 
 // pisco natively, for the reference digest (and the 32-bit import libraries' tables in out/apis/i686, which the page
 // reads as a kit's)
+const tn = performance.now();
 const native = spawnSync(path.join(root, 'target/release/pisco'), ['build', 'recipes/hello32', '--input', `program=${input}`, '--out', path.join(T, 'native'), '--cache', path.join(T, 'native-cache')], { cwd: root, encoding: 'utf8' });
 if (native.status !== 0) fail(`pisco build failed: ${native.stderr.split('\n').slice(-4).join('\n')}`);
 const want = native.stdout.trim().split('\n').pop();
+const nativeSeconds = (performance.now() - tn) / 1000;
 
 const module = await WebAssembly.compile(fs.readFileSync(wasm));
 const request = path.join(T, 'request.json');
@@ -51,16 +67,23 @@ async function phase(name) {
   return { ...JSON.parse(fs.readFileSync(out, 'utf8')), ms: performance.now() - t0 };
 }
 // a job as the tab will run it: its program, its log, then its `then` steps
-function job(j) {
+const run = (argv, opts) => new Promise((ok) => {
+  const c = spawn(argv[0], argv.slice(1), opts); const out = [], err = [];
+  c.stdout.on('data', (d) => out.push(d)); c.stderr.on('data', (d) => err.push(d));
+  c.on('close', (status) => ok({ status, stdout: Buffer.concat(out), stderr: Buffer.concat(err) }));
+});
+async function job(j) {
   let argv = j.argv;
   if (j.tool === 'clang' && !argv.includes('-c')) {
     // a link: the driver says what it would run (-###), and that wasm-ld line is run
-    const r = spawnSync(argv[0], ['-###', ...argv.slice(1)], { cwd: j.cwd || root, encoding: 'utf8' });
+    const hash = viaWasm([argv[0], '-###', ...argv.slice(1)], j.cwd);
+    const r = spawnSync(hash[0], hash.slice(1), { cwd: j.cwd || root, encoding: 'utf8' });
     const line = r.stderr.split('\n').filter((l) => /^ "/.test(l)).pop();
     if (!line || !/wasm-ld"/.test(line.split('" ')[0] + '"')) fail(`clang -### gave no wasm-ld line:\n${r.stderr}`);
     argv = [...line.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1].replace(/\\(.)/g, '$1'));
   }
-  const r = spawnSync(argv[0], argv.slice(1), { cwd: j.cwd || root, env: { ...process.env, ...Object.fromEntries(Object.entries(j.env).filter(([, v]) => v !== null)) }, maxBuffer: 1 << 28 });
+  if (j.tool !== 'lifter') argv = viaWasm(argv, j.cwd);
+  const r = await run(argv, { cwd: j.cwd || root, env: { ...process.env, ...Object.fromEntries(Object.entries(j.env).filter(([, v]) => v !== null)) } });
   if (j.log) fs.writeFileSync(j.log, Buffer.concat([r.stdout || Buffer.alloc(0), r.stderr || Buffer.alloc(0)]));
   if (r.status !== 0) fail(`job ${j.id} (${j.tool} ${j.what}) failed: ${String(r.stderr).split('\n').slice(0, 4).join('\n')}`);
   for (const t of j.then) { if (t.rename) fs.renameSync(t.rename[0], t.rename[1]); else if (t.touch) fs.writeFileSync(t.touch, ''); }
@@ -75,13 +98,17 @@ console.log(`pisco page prepare in Node's WASI: hello32's input checked and extr
 if (process.env.PAGEBUILD_PREPARE_ONLY) process.exit(0);
 
 // 2. the other phases, their jobs run here (a pool of as many as the machine has, as the tab's workers)
-let last = p; const counts = [];
+let last = p; const counts = []; const t0 = performance.now();
+const pool = Math.max(1, Number(process.env.JOBS) || os.availableParallelism());
 for (const name of ['lift', 'compile', 'link', 'pack']) {
   if (last.next !== name) fail(`after ${last.phase}, next is ${last.next}, not ${name}`);
+  const tp = performance.now();
   last = await phase(name);
-  for (const j of last.jobs) job(j);
-  counts.push(`${name} ${last.jobs.length}`);
+  const queue = [...last.jobs];
+  await Promise.all(Array.from({ length: pool }, async () => { while (queue.length) await job(queue.shift()); }));
+  counts.push(`${name} ${last.jobs.length} in ${((performance.now() - tp) / 1000).toFixed(1)} s`);
 }
 if (last.next !== null || !last.manifest) fail(`pisco page pack: no image: ${JSON.stringify(last)}`);
 if (last.manifest !== want) fail(`the page's image ${last.manifest}, pisco build's ${want}`);
-console.log(`the other phases' jobs run here (${counts.join(', ')}): manifest ${last.manifest}, pisco build's`);
+console.log(`the other phases' jobs run here (${counts.join(', ')}${clangWasm ? `; clang and wasm-ld: ${path.basename(clangWasm)} in Node's WASI, ${pool} at a time` : ''}): manifest ${last.manifest}, pisco build's`);
+if (clangWasm) console.log(`times: pisco build ${nativeSeconds.toFixed(1)} s natively; the page's phases from lift to pack ${((performance.now() - t0) / 1000).toFixed(1)} s (prepare ${(p.ms / 1000).toFixed(1)} s)`);

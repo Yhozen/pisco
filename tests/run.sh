@@ -16,7 +16,8 @@
 #            Chrome, played from OPFS by the player); and
 #            Stockfish's and the PS5 demo's programs lifted by lifter.wasm as natively (PAGEBUILD_STOCKFISH and
 #            PAGEBUILD_PS5: their zips). Fetches @yowasp/clang from npm once (tools/builder-bundle.sh).
-#            Skipped without the target (tools/setup-toolchain.sh rust)
+#            Skipped without the target (tools/setup-toolchain.sh rust). CLANG_WASM=<clang-wasm.wasm> (BP4: tools/setup-toolchain.sh
+#            clang-wasm): tests/pagebuild.mjs runs its clang and wasm-ld jobs with that module in Node's WASI, and says the times
 #   spec     tests/spec.sh: the specification (docs/spec/) lists what pisco knows, and pisco refuses what it does not
 #   store    tests/store.sh: hello32 installed by name into a store of its own, run from another folder, a base's
 #            layer shared by two apps, and removed without what the other uses
