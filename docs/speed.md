@@ -176,6 +176,134 @@ the vector and the integer registers.
   program's function is entered where its calls return to as well, so such a loop has more than one way in).
 - **Not measured**: the browser (no Chrome on the machine the work was done on; the browser runs the same V8).
 
+## The speed gate
+
+The instruction tests ([formal-verification.md](research/formal-verification.md), `tests/run.sh insn insn32
+insnseq`) found real bugs, and some fixes added work to code that was right: `idiv r/m32` runs about 11 more wasm
+instructions per division. Narbacular Drop and Tag run well, so no change may make lifted code slower without
+anyone seeing it (rule 9 of [plan.md](plan.md)). Two checks see it:
+
+- **The cost table** (`tests/run.sh cost`, a default step, about a minute): `tools/perf/cost.py` lifts the forms of
+  `insn` (2,909, 64-bit) and `insn32` (2,092, 32-bit, as a Windows program), compiles them with an app's flags
+  (`crates/pisco/src/build.rs` `cflags`; the 64-bit forms at `-O2`, the 32-bit ones at `-O1`, Narbacular Drop's
+  level, and `-O2`), and reads `clang -S`. The 32-bit forms include 267 x87 ones and the memory forms: what the
+  two games run (their recipes give the CPU only `fpu`, `tsc` and `cx8`), so the table covers the games'
+  instructions. For each form's function: its count of wasm instructions and a hash of
+  their opcodes, operands' numbers left out (addresses move when forms are added). The step fails when a form's
+  line is not the one in `tools/perf/cost64.txt` or `cost32.txt`, and names the forms with their counts, old and
+  new. A pull request that changes the lifted code records the tables again (`COST_RECORD=1 tests/run.sh cost`), and
+  its diff shows which forms changed. It says *that* the code changed, not what it costs. It is skipped when the
+  clang is not `packaging/toolchain.lock`'s wasi-sdk (another clang emits other code).
+- **Speed by running** (`tests/run.sh perf`, not a default step; `tools/perf/ab.sh <ref> [perf32 bench nd tag]`):
+  `<ref>` is checked out in a git worktree (`out/perf/base`) with its own `pisco`, lifter and build cache, and this
+  checkout is the head. The same programs are built by both and run in Node:
+  - `fixtures/perf32` (below), lifted and compiled at `-O1`, and `fixtures/bench` at `-O2`: each workload's ms; the
+    checksums must be the same on both sides.
+  - Narbacular Drop and Tag: `pisco build recipes/<app> --yes` on each side (the installers fetched once from
+    DigiPen into `~/.pisco/inputs`; a download that fails skips the game in one line), then the recorded session
+    with `SW_STRICT=1 SW_CLOCK=16667 SW_D3D9_STATS=1` under `tools/perf/frames.mjs`, which stamps each `pisco:
+    checkpoint` line with the wall time and the CPU time of the process and those under it (every thread's
+    `schedstat`, in ns). Measured: CPU ms a frame from `level-title` to `level` (1,050 frames in Narbacular Drop's
+    first level) and from `tutorial` to `tutorial-4` (slides); Tag from `level2-gun` to `erase` (618 frames in
+    level 2, painting). The wall time a frame is said beside it (`-wall`), not gated: with another job on this
+    4-core machine, base against base, Narbacular Drop's level moved 8.7 % in wall time and 0.3 % in CPU time. Each
+    run's checkpoint lines must be the side's recorded trace
+    (`recipes/narbacular-drop/traces/menu-to-level.txt`, `recipes/tag/traces/level2-paint.txt`), and every run of
+    a side the same.
+  - Each round runs base, head, then base again; seven rounds; a workload's time is the least of its runs. The two
+    base series give the noise (`base again`). A workload fails when head is slower than base by more than 3 %, or
+    twice the noise if that is more; with `CI` set the floor is 10 % until the runners' noise is measured
+    (`PERF_LIMIT` sets it). `PERF_PAIRS` sets the rounds; one round is a smoke test, not a measure (it failed a workload base against base).
+  - `tests/run.sh perf` compares with `PERF_REF` (default: the commit where `HEAD` left `origin/main`) and runs
+    `PERF_WHAT` (default: all four). `tools/perf/baseline` holds a pinned commit, `tools/perf/ab.sh baseline` uses
+    it: the nightly compares with it, so small steps cannot add up unseen; it moves in a pull request of its own,
+    when a cost has been measured and accepted. Exit status 1 when a workload fails or a check does not hold, 2
+    when it cannot run.
+  - Time: the first run builds each game on both sides (Narbacular Drop about 4 minutes a side, Tag 11 to 22), then
+    a round takes about 30 s for Narbacular Drop (a session of 10 s), 4 minutes for Tag (76 s), 12 s for `perf32`.
+
+### perf32
+
+`fixtures/perf32` is for a machine without the games: a 32-bit Windows program with no C runtime and no SSE,
+built as `fixtures/x87` is (`-march=i586 -mfpmath=387`), its hot loops in assembly where Visual C++ 7.1's idioms
+matter. Its six workloads come from a `node --cpu-prof` of each game's session (the lifted functions with the most
+self time, their instructions read in the games' executables with `objdump`), not from a guess:
+
+| Workload | What it stands for |
+|---|---|
+| `filter` | Narbacular Drop's hottest lifted function (6.3 % of its session's main thread): D3DX's texture filter, float pixels averaged and stored as bytes with `fistp`, the control word set to truncate around the loop |
+| `ftol` | the C runtime's `_ftol2` (1.3 %): `fistp qword`, `fild`, the difference's sign, `adc` and `sbb`, called for every value |
+| `cull` | the game's own tests of spheres and planes (four of its ten hottest functions): dot products, `fcomp`, `fnstsw ax`, `test ah, 0x41` / `jnp` |
+| `matrix` | Tag's hottest lifted function, 12 % of all its session's time: `D3DXMatrixMultiply`, its columns held in four registers, `fld st(3)`, `fmul` from memory, `fxch`, `faddp`, and `ffree` instead of pops |
+| `transform` | D3DX's vector code (Tag's third): points through a matrix, divided by w, normals normalized with `fsqrt` |
+| `parse` | D3DX's table-driven parser and its text measuring (the integer code among the hot functions): 16-bit tables read with `movsx`, a stack of states, bytes scanned to a zero |
+
+What the profiles showed: lifted code was 34 % of Narbacular Drop's session in its main thread (the rest: the
+runtime's MP3 decoder and mixer, the GPU ring, the draw calls) and 57 % of Tag's. In the 30 hottest lifted functions
+of each, weighted by their time: about 45 % integer moves and address arithmetic, 20 % branches and compares, 16 to
+22 % x87 loads and stores, 10 to 12 % x87 adds and multiplies, 2 to 3 % x87 compares, and almost no division (one
+`div` in the first 1.5 KB of the 60 functions). The tools that read the profiles were throwaway scripts; the way is
+`NODE_OPTIONS="--cpu-prof --cpu-prof-dir=<dir>" pisco run <image> --session ...` (the game's thread is the worker's
+profile, `*.1.*.cpuprofile`), self time summed by function name, and `objdump -d` of the executable at the address in
+the name (`f_<address>`; a DLL loaded elsewhere than its preferred base is shifted, as Tag's `d3dx9_35.dll` at
+0x600000).
+
+**Checked:** base against base (the same commit built twice, its Tag image the same digest) and a slowed helper:
+`fpush` in `rt/cpu.h` given four volatile adds made `perf32`'s x87 workloads 15 to 180 % slower and failed them,
+`parse` (integer) +0.4 %, passed; an extra compare in `add32`'s flags failed `tests/run.sh cost`, naming 41 64-bit
+and 29 32-bit forms.
+
+Base against base (70046a5c built twice, seven rounds, 2026-12-09, this 4-core Xeon shared with other agents' builds,
+load average 1.7 to 2.1): head against base, then the second base series against the first.
+
+| Workload | head vs base | base again |
+|---|---|---|
+| `perf32` filter, ftol, cull, matrix, transform, parse | -0.3, +1.1, 0.0, -1.5, -1.8, -1.4 % | +0.3, 0.0, +0.2, -0.9, -0.5, -1.8 % |
+| `bench` calls, bytes, sort, float, memory (26 to 760 ms) | 0.0, -1.3, +4.4, +3.8, -4.3 % | +7.7, -5.3, +7.6, +1.9, -4.8 % |
+| Narbacular Drop's level, CPU / wall | -0.3 / -8.7 % | -0.3 / +4.5 % |
+| Narbacular Drop's slides, CPU / wall | 0.0 / -7.7 % | +7.2 / +17.0 % |
+| Tag's level 2, CPU / wall | +3.6 / +4.8 % | +2.4 / +4.6 % |
+
+`perf32` is within 1.8 %, Narbacular Drop's level within 0.3 % in CPU time. Not within 1.5 %: `bench` (its short
+workloads), Narbacular Drop's slides (140 ms of CPU in the window; this run's CPU time was the 10 ms clock ticks,
+since then every thread's `schedstat`) and Tag (2.4 to 3.6 % on a busy machine). Wall time on a shared machine
+moves by 5 to 17 %; that is why the games are gated on CPU time. On a quieter run (load 1.2) the noise was 0.0 to
+1.8 % for `perf32`, 0.9 to 2.1 % for the games.
+
+### The audit: what the fixes cost
+
+Two comparisons with HEAD (70046a5c's lifted code; `tools/perf/ab.sh`, seven rounds, load average 0.6 to 2.4, CPU
+time for the games):
+
+- **f97c12f** (before #217): everything between, the runtime's changes too.
+- **HEAD without the fixes** (a branch made for this, not merged: HEAD with #217's `crates/lifter` and `rt/cpu.h`
+  changes and the shift-by-CL flags fix of `insnseq` reversed): what the instruction fixes alone cost.
+
+| Workload | HEAD vs f97c12f (noise) | HEAD vs HEAD without the fixes (noise) |
+|---|---|---|
+| `perf32` filter | +1.0 % (0.3) | -2.0 % (1.3) |
+| `perf32` ftol | +0.6 % (0.6) | -0.6 % (0.6) |
+| `perf32` cull | +1.3 % (0.5) | -0.7 % (0.5) |
+| `perf32` matrix | +0.9 % (0.0) | +0.3 % (0.3) |
+| `perf32` transform | 0.0 % (1.8) | -2.9 % (0.3) |
+| `perf32` parse | +0.4 % (0.2) | -0.4 % (0.0) |
+| `bench` calls, bytes, sort, float, memory | 0.0, -0.7, +1.0, 0.0, -4.7 % | 0.0, 0.0, +2.9, 0.0, +1.5 % |
+| Narbacular Drop's level | -3.0 % (2.5) | -1.3 % (1.6) |
+| Narbacular Drop's slides | -0.3 % (1.0) | +1.2 % (0.9) |
+| Tag's level 2 | +9.8 % (0.9), not the same work | +3.1 % (2.0) |
+
+- **The fixes cost nothing measurable** on `perf32`, `bench` and Narbacular Drop: every row is within the noise or
+  faster. Tag's level 2 is 3.1 % slower with them, against 2.0 % of noise: inside the gate's limit (4.0 %), and
+  above its noise. The profiles found almost no division in the games' hot code, so where those 3 % come from is
+  not known; it is the number for A2 to look at.
+- **The fixes change what Tag computes**: without them its run reaches every checkpoint at the same frame but makes
+  a few Direct3D calls more or fewer (607,768 against 607,766 calls by `menu-start`, and so on to the end), the
+  same on all seven runs. With them it is the recorded trace. Narbacular Drop's trace is the same either way.
+- **Against f97c12f, Tag does other work:** its session's checkpoints fall 118 to 142 frames later at HEAD (the
+  virtual clock's rules changed between), and from `level2-gun` to `erase` it makes 1,352,825 Direct3D calls
+  against 1,322,640 (2.3 % more) in other scenes. Its +9.8 % is not the lifted code alone: the second comparison is the one for
+  the fixes.
+
 ## How to measure
 
 ```sh
@@ -184,6 +312,10 @@ BASE=windows-x64 tools/build-app.sh <exe> out/<app>      # its log says how many
 node web/run-node.mjs out/<app>/app.wasm <exe>
 node --cpu-prof --cpu-prof-dir=/tmp/prof web/run-node.mjs out/<app>/app.wasm <exe>   # where the time goes
 LIFTER_AGAIN=0 ...                             # no loop counts its rounds (the lifter reads it; a lift of its own for pisco build)
+tests/run.sh cost                              # did a form's lifted code change? (COST_RECORD=1: it was meant to)
+tools/perf/ab.sh origin/main perf32 bench      # this checkout against main, the fixtures (a few minutes)
+tools/perf/ab.sh origin/main nd tag            # and the games (fetched by pisco build --yes; Tag an hour the first time)
 ```
 
-A machine that is building something gives timings that are wrong by half: wait for it, or count CPU time.
+A machine that is building something gives timings that are wrong by half: wait for it, or count CPU time (the
+games' rows in `ab.sh` are CPU time for that reason).
