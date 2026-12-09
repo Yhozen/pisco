@@ -16,6 +16,18 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Build it in this tab, an experiment <span class="d">2026-12-09</span><span class="tag">PR #250</span></h3>
+<p>The store can build an app in the browser tab, with nothing installed: drop your file, press "Build it here", and
+keep the tab open. The app is then kept in this browser and played from there. It is offered for the apps the
+builder in the page can build, once the site publishes that builder.</p>
+<ul>
+<li><b>Where it starts:</b> "Build it in this tab (experiment)" when <code>/check</code> knows your file, and "Try building it in this tab (experiment)" on the app's page. Where PISCO answers from your computer, the store does not offer it: PISCO builds it there. It is not offered on phones.</li>
+<li><b>Before it starts</b> the page says what it takes: the compiler fetched once and kept by the browser, 1 to 2 GB of memory, about how many minutes (an estimate, from the build on a computer), the tab open; the app is kept in this browser only, and your file is not sent anywhere.</li>
+<li><b>Stop, or a reload:</b> what was done is kept, and building again starts from there. One build at a time, in all the tabs of a browser.</li>
+<li><b>Your library</b> on the web lists what was built in this browser, with Play and Remove, and the space it takes.</li>
+<li>Measured in headless Chrome on a 4-core machine, with hello32: from the file dropped on <code>/check</code> to Play in 59 to 62 s, then its 7 checks passed in the player.</li>
+</ul>
+
 <h3>A change to rt/avx.h now lifts and compiles again <span class="d">2026-12-09</span><span class="tag">PR #252</span></h3>
 <p><code>pisco build</code> keeps each lift's C and objects under a lift key. The key hashed <code>rt/cpu.h</code> and <code>rt/modules.h</code> only,
 but lifted x86 C also reads <code>rt/avx.h</code> (<code>rt/cpu.h</code> includes it), and a cartridge's lifted C reads
