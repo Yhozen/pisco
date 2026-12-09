@@ -5,6 +5,7 @@ import { Effect, Layer } from "effect";
 import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
+import { TabBuild } from "@pisco-cloud/local/TabBuild";
 import { App } from "../src/App.ts";
 import type { CatalogueApp } from "../src/catalogue/app.ts";
 import { Catalogue } from "../src/catalogue/Catalogue.ts";
@@ -19,7 +20,11 @@ const fastfetch: CatalogueApp = { ...cow, name: "fastfetch", title: "fastfetch",
 
 const HomeTest = Layer.mergeAll(
   Router.memory({ routes: StoreRoute, url: "/" }),
-  Layer.succeed(Catalogue, Catalogue.of({ apps: Effect.succeed([cowsay, doom, fastfetch, hello, paint]) })),
+  Layer.succeed(
+    Catalogue,
+    Catalogue.of({ apps: Effect.succeed([cowsay, doom, fastfetch, hello, paint]), builder: Effect.succeed(null) }),
+  ),
+  TabBuild.layerAbsent,
 ).pipe(Layer.provideMerge(TestHost.layer()));
 
 const tab = (name: string | RegExp) => HtmlLocator.role("tab", { name });

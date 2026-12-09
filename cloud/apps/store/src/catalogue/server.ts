@@ -3,7 +3,7 @@
 // for pisco; without it, the site's (PISCO_SITE, or production).
 import { Config, Effect, Layer, Schema } from "effect";
 import { readFile } from "node:fs/promises";
-import { Catalogue, CatalogueUnreadable, readIndex } from "./Catalogue.ts";
+import { Catalogue, CatalogueUnreadable, readBuilder, readIndex } from "./Catalogue.ts";
 
 const Where = Config.String("PISCO_CATALOGUE").pipe(
   Config.orElse(() =>
@@ -33,7 +33,7 @@ export const layerNode = Layer.effect(
   Effect.gen(function* () {
     const where = yield* Where;
 
-    const apps = yield* Effect.tryPromise({
+    const index = yield* Effect.tryPromise({
       try: () => read(where),
       catch: (cause) => new CatalogueUnreadable({ message: `${where}: ${String(cause)}` }),
     }).pipe(
@@ -42,10 +42,9 @@ export const layerNode = Layer.effect(
           Effect.mapError(() => new CatalogueUnreadable({ message: `${where} is not JSON` })),
         ),
       ),
-      Effect.flatMap(readIndex),
       Effect.cached,
     );
 
-    return Catalogue.of({ apps });
+    return Catalogue.of({ apps: Effect.flatMap(index, readIndex), builder: Effect.flatMap(index, readBuilder) });
   }),
 );

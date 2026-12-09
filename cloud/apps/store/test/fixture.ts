@@ -2,6 +2,7 @@
 // A small catalogue for the tests, in index.json's own form: an app of each kind, and a test program.
 import { Effect, Layer } from "effect";
 import type { CatalogueApp } from "../src/catalogue/app.ts";
+import { TabBuild } from "@pisco-cloud/local/TabBuild";
 import { Catalogue } from "../src/catalogue/Catalogue.ts";
 
 const blank: CatalogueApp = {
@@ -79,6 +80,7 @@ export const paint: CatalogueApp = {
   ],
   get: { installer: { how: "Free from The School", page: "https://school.example/paint" } },
   build: { seconds: 705, machine: "4 cores", date: "2026-12-04" },
+  in_tab: true,
   checked: checked("plays"),
 };
 
@@ -102,4 +104,11 @@ export const hello: CatalogueApp = { ...blank, name: "hello", title: "Hello", ty
 
 export const apps: ReadonlyArray<CatalogueApp> = [cow, hello, kernel, maze, paint, pyramid];
 
-export const CatalogueFixture = Layer.succeed(Catalogue, Catalogue.of({ apps: Effect.succeed(apps) }));
+// The builder in the page, as BP3 will publish it: its version and the bytes a first build fetches.
+export const builder = { pisco: "0.3.0", bytes: 27_900_000 };
+
+// With a browser that builds nothing: a page that does not build has nothing of it.
+export const CatalogueFixture = Layer.mergeAll(
+  Layer.succeed(Catalogue, Catalogue.of({ apps: Effect.succeed(apps), builder: Effect.succeed(builder) })),
+  TabBuild.layerAbsent,
+);

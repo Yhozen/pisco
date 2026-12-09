@@ -45,6 +45,14 @@ describe("the prerendered page", () => {
     }),
   );
 
+  it.effect("/build, the page every build's address is served, says nothing before the browser reads the address", () =>
+    Effect.gen(function* () {
+      const page = yield* render(StoreRoute.Build({ search: {} }));
+      assert.notInclude(page.html, "names no build");
+      assert.notInclude(page.html, "Building on this computer");
+    }),
+  );
+
   it.effect("the page for an address with no file says so, and has what the browser finds it by", () =>
     Effect.gen(function* () {
       const page = yield* render(StoreRoute.NotFound({ params: { "*": "404" } }));

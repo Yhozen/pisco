@@ -133,14 +133,27 @@ export const BuildStepRow = <M>(h: Html.H<M>, step: BuildStep, t: number) =>
       h.span.class("font-mono text-sm leading-normal tracking-normal tabular-nums").children(time(step, t)),
     );
 
+// What the head and the list say where a build is not an install (a build in a tab of the browser).
+export interface ProgressWords {
+  readonly done: string;
+  readonly list: string;
+  // The head that says where it is and how long so far; none before a build starts.
+  readonly head?: boolean;
+}
+
 // The whole of it: where it is, how long so far, and each step.
-export const BuildProgress = <M>(h: Html.H<M>, build: BuildSteps, title: string) => {
+export const BuildProgress = <M>(
+  h: Html.H<M>,
+  build: BuildSteps,
+  title: string,
+  words: ProgressWords = { done: `${title} is installed.`, list: `Installing ${title}` },
+) => {
   const now = current(build);
   const failed = build.steps.find((s) => s.state === "failed") ?? null;
 
   const head = (() => {
     if (build.installed) {
-      return `${title} is installed.`;
+      return words.done;
     }
 
     if (build.state === "cancelled") {
@@ -155,20 +168,21 @@ export const BuildProgress = <M>(h: Html.H<M>, build: BuildSteps, title: string)
   })();
 
   return h.div.class("grid gap-6").children(
-    h.div
-      .class("grid gap-2 rounded-lg border border-rule bg-surface p-4")
-      .attr("role", "status")
-      .children(
-        h.div
-          .class("flex flex-wrap items-baseline justify-between gap-3")
-          .children(
-            h.b.class("text-lg leading-[1.2] font-semibold tracking-normal").children(head),
-            h.span.class("font-mono text-sm tracking-normal text-muted tabular-nums").children(seconds(build.t)),
-          ),
-      ),
+    words.head !== false &&
+      h.div
+        .class("grid gap-2 rounded-lg border border-rule bg-surface p-4")
+        .attr("role", "status")
+        .children(
+          h.div
+            .class("flex flex-wrap items-baseline justify-between gap-3")
+            .children(
+              h.b.class("text-lg leading-[1.2] font-semibold tracking-normal").children(head),
+              h.span.class("font-mono text-sm tracking-normal text-muted tabular-nums").children(seconds(build.t)),
+            ),
+        ),
     h.ol
       .class("grid border-t border-rule")
-      .attrs({ role: "list", "aria-label": `Installing ${title}` })
+      .attrs({ role: "list", "aria-label": words.list })
       .children(build.steps.map((s) => BuildStepRow(h, s, build.t))),
     build.error !== null &&
       h.p

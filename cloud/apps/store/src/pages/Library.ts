@@ -4,12 +4,16 @@
 // PISCO every two seconds while the page is open, so a build started elsewhere shows up. On the web this address is
 // the site's, and says where the library is.
 import { Effect, Layer, Option, Schedule, Schema, Stream } from "effect";
+import { AsyncResult } from "effect/reactivity";
 import { FetchHttpClient } from "effect/http";
 import { Command, Component, Mount, Router, UiSchema } from "effect/ui";
 import { Html, HtmlFiles } from "effect/ui/html";
 import type { LocalError } from "@pisco-cloud/local/Local";
+import { BuiltApp, TabSpace } from "@pisco-cloud/local/kept";
 import { InstalledApp, Job, Local, LocalUnreachable, Space } from "@pisco-cloud/local/Local";
+import { TabBuild } from "@pisco-cloud/local/TabBuild";
 import { CatalogueApp } from "../catalogue/app.ts";
+import { ReadApps } from "../catalogue/Catalogue.ts";
 import { fileSize, mb, verbOf } from "../catalogue/words.ts";
 import { DropIcon } from "../components/icons.ts";
 import { SystemDot } from "../components/marks.ts";
@@ -361,6 +365,7 @@ export const LibraryPageNoDeps = Html.component({
       Away: () =>
         root.children(
           head(null),
+          BuiltHere(h, { key: "built-here" }),
           h.div
             .class(panel, arrive, "gap-4")
             .children(
@@ -432,6 +437,246 @@ export const LibraryPageNoDeps = Html.component({
     });
   },
 });
+
+// ---- On the web: the apps built in this browser (S6) ----
+// Above the card that says where the computer's library is: each app built in a tab, with Play and Remove, and the
+// space the builder keeps, with a way to free the compiler's part. Nothing, where the builder keeps nothing or this
+// browser cannot build.
+
+const Kept = UiSchema.TaggedEnum({
+  Asking: {},
+  None: {},
+  Here: { apps: Schema.Array(BuiltApp), space: TabSpace },
+});
+
+// An app built here is one version of it: the player's that plays it.
+const Which = Schema.Struct({ app: Schema.String, version: Schema.String });
+
+export const BuiltHereMessage = UiSchema.TaggedEnum({
+  ReadBuilt: { apps: Schema.Array(BuiltApp), space: TabSpace },
+  FoundNothingBuilt: {},
+  ClickedRemove: { which: Which },
+  ClickedKeep: {},
+  ClickedSure: { which: Which },
+  ClickedFree: {},
+  // What was given back, or why nothing was.
+  EndedRemove: { name: Schema.String, bytes: Schema.Number },
+  EndedFree: {},
+  FailedRemove: { message: Schema.String },
+});
+
+// What this browser keeps: read when the page shows it, and again after a removal (`read` counts them).
+export const ReadBuiltHere = Mount.make("ReadBuiltHere", { args: { read: Schema.Number } }, (_: HTMLElement) =>
+  Effect.gen(function* () {
+    const tab = yield* TabBuild;
+
+    if (!(yield* tab.supported)) {
+      return BuiltHereMessage.FoundNothingBuilt();
+    }
+
+    const [apps, space] = yield* Effect.all([tab.built, tab.space]);
+
+    return BuiltHereMessage.ReadBuilt({ apps, space });
+  }).pipe(Effect.orElseSucceed(() => BuiltHereMessage.FoundNothingBuilt())),
+);
+
+// Not while a build runs in this browser: TabBuild says so.
+export class RemoveBuilt extends Command.Service<RemoveBuilt>()("store/library/RemoveBuilt", {
+  args: { which: Which, name: Schema.String },
+  success: BuiltHereMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      TabBuild,
+      (tab) =>
+        ({ which, name }) =>
+          tab.remove(which).pipe(
+            Effect.match({
+              onSuccess: (bytes) => BuiltHereMessage.EndedRemove({ name, bytes }),
+              onFailure: (error) => BuiltHereMessage.FailedRemove({ message: error.message }),
+            }),
+          ),
+    ),
+  );
+}
+
+export class FreeCompiler extends Command.Service<FreeCompiler>()("store/library/FreeCompiler", {
+  success: BuiltHereMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      TabBuild,
+      (tab) => () =>
+        tab.free.pipe(
+          Effect.match({
+            onSuccess: () => BuiltHereMessage.EndedFree(),
+            onFailure: (error) => BuiltHereMessage.FailedRemove({ message: error.message }),
+          }),
+        ),
+    ),
+  );
+}
+
+const same = (a: typeof Which.Type | null, b: typeof Which.Type) =>
+  a !== null && a.app === b.app && a.version === b.version;
+
+export const BuiltHereNoDeps = Html.component({
+  name: "BuiltHere",
+  model: Schema.Struct({
+    kept: Kept,
+    removing: Schema.NullOr(Which),
+    read: Schema.Number,
+    // What the last removal said: what it gave back, or why it did not.
+    said: Schema.NullOr(Schema.Struct({ text: Schema.String, alert: Schema.Boolean })),
+  }),
+  message: BuiltHereMessage,
+  queries: { apps: { query: ReadApps, args: () => ({}) } },
+  restore: false,
+}).make({
+  init: () => ({ kept: Kept.Asking(), removing: null, read: 0, said: null }),
+  update: ($, message) => {
+    const again = (said: { text: string; alert: boolean }) =>
+      $.evolve({ said, kept: Kept.Asking(), read: $.model.read + 1 });
+
+    const title = (app: string) =>
+      (AsyncResult.isSuccess($.queries.apps) ? $.queries.apps.value : []).find((a) => a.name === app)?.title ?? app;
+
+    return BuiltHereMessage.match(message, {
+      ReadBuilt: ({ apps, space }) =>
+        $.evolve({
+          kept:
+            apps.length === 0 && space.apps + space.compiler + space.cache + space.inputs === 0
+              ? Kept.None()
+              : Kept.Here({ apps, space }),
+        }),
+      FoundNothingBuilt: () => $.evolve({ kept: Kept.None() }),
+      ClickedRemove: ({ which }) => $.evolve({ removing: which, said: null }),
+      ClickedKeep: () => $.evolve({ removing: null }),
+      ClickedSure: ({ which }) => $.evolve({ removing: null }).run(RemoveBuilt.make({ which, name: title(which.app) })),
+      ClickedFree: () => $.evolve({ said: null }).run(FreeCompiler.make()),
+      EndedRemove: ({ name, bytes }) =>
+        again({ text: `${name} is removed: ${fileSize(bytes)} given back. Its saves are kept.`, alert: false }),
+      EndedFree: () =>
+        again({
+          text: "The compiler and its cache are removed. The next build fetches the compiler again.",
+          alert: false,
+        }),
+      FailedRemove: ({ message: why }) => $.evolve({ said: { text: why, alert: true } }),
+    });
+  },
+  view: (h, model) => {
+    const catalogue = AsyncResult.isSuccess(h.queries.apps) ? h.queries.apps.value : [];
+    const root = Kept.is("Asking")(model.kept) ? h.section.onMount(ReadBuiltHere({ read: model.read })) : h.section;
+
+    const Row = (built: BuiltApp) => {
+      const entry = catalogue.find((app) => app.name === built.app) ?? null;
+      const name = entry?.title ?? built.app;
+      const verb = entry === null ? "Run" : verbOf(entry);
+      const which = { app: built.app, version: built.version };
+
+      return h.div
+        .key(`${built.app}/${built.version}`)
+        .class(ITEM)
+        .children(
+          entry === null
+            ? TitleCard(h, name, { corners: "sm", compact: true })
+            : Poster(h, entry, { corners: "sm", compact: true }),
+          h.div(
+            h.div.class(ITEM_NAME).children(name),
+            h.div
+              .class(ITEM_META)
+              .children(
+                entry !== null && SystemDot(h, entry),
+                h.span.class(num).children(fileSize(built.bytes)),
+                h.span("built in this browser"),
+              ),
+          ),
+          same(model.removing, which)
+            ? h.div
+                .class(row)
+                .attrs({ role: "group", "aria-label": `Remove ${name}?` })
+                .children(
+                  h.span.class(small).children(`Remove it? It gives back ${fileSize(built.own)}; its saves are kept.`),
+                  h.button
+                    .class(button("primary"))
+                    .attr("type", "button")
+                    .on("click", BuiltHereMessage.ClickedSure({ which }))
+                    .children("Remove"),
+                  h.button
+                    .class(button())
+                    .attr("type", "button")
+                    .on("click", BuiltHereMessage.ClickedKeep())
+                    .children("Keep"),
+                )
+            : h.div.class(row).children(
+                h.a
+                  .class(button("primary"))
+                  .attrs({ href: built.play, rel: "external", "aria-label": `${verb} ${name}` })
+                  .children(verb),
+                h.button
+                  .class(button("quiet"))
+                  .attrs({ type: "button", "aria-label": `Remove ${name}` })
+                  .on("click", BuiltHereMessage.ClickedRemove({ which }))
+                  .children("Remove"),
+              ),
+        );
+    };
+
+    const said =
+      model.said !== null &&
+      h.p
+        .key("said")
+        .class(small, "mt-3")
+        .attr("role", model.said.alert ? "alert" : "status")
+        .children(model.said.text);
+
+    return root.class("mb-8 empty:hidden").children(
+      Kept.match(model.kept, {
+        Asking: () => (model.said === null ? null : said),
+        None: () => said,
+        Here: ({ apps, space }) => {
+          const total = space.apps + space.compiler + space.cache + space.inputs;
+
+          return [
+            h.h2
+              .key("head")
+              .class(GROUP)
+              .children(
+                h.span.class(heading).children("Built in this browser"),
+                h.span.class(small, muted).children("kept by this browser, for this site"),
+              ),
+            apps.length > 0
+              ? h.div.key("list").class(LIST).children(apps.map(Row))
+              : h.p.key("none").class(small, muted).children("No app is built in this browser now."),
+            h.p
+              .key("space")
+              .class(small, muted, "mt-3")
+              .children(
+                `This browser keeps ${fileSize(total)} for building here: the apps ${fileSize(space.apps)}, the compiler ${fileSize(space.compiler)}, what a build keeps to go faster ${fileSize(space.cache)}, your files ${fileSize(space.inputs)}.`,
+              ),
+            space.compiler + space.cache > 0 &&
+              h.div
+                .key("free")
+                .class(row, "mt-3")
+                .children(
+                  h.button
+                    .class(button())
+                    .attr("type", "button")
+                    .on("click", BuiltHereMessage.ClickedFree())
+                    .children(`Free ${fileSize(space.compiler + space.cache)}: the compiler and its cache`),
+                  h.span.class(small, muted).children("The apps stay. The next build fetches the compiler again."),
+                ),
+            said,
+          ];
+        },
+      }),
+    );
+  },
+});
+
+export const BuiltHere = BuiltHereNoDeps.pipe(
+  Component.provide(Layer.mergeAll(RemoveBuilt.layer, FreeCompiler.layer, ReadApps.layer)),
+);
 
 // PISCO on this computer is the page's own origin (its server serves this page): no address to give.
 export const LibraryPage = LibraryPageNoDeps.pipe(

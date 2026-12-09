@@ -11,6 +11,7 @@ import { lastRead, ReadApps } from "../catalogue/Catalogue.ts";
 import { aboutMinutes, fileSize, kindOf, sentence } from "../catalogue/words.ts";
 import { DropIcon } from "../components/icons.ts";
 import { Poster } from "../components/Poster.ts";
+import { InTab } from "../local/InTab.ts";
 import { Drag, FollowDrag, PersonsFile, ReadFile } from "../file/browser.ts";
 import { Reading } from "../file/fingerprint.ts";
 import type { Known } from "../file/recognise.ts";
@@ -24,8 +25,9 @@ const named = { name: Schema.String, size: Schema.Number };
 const Checking = UiSchema.TaggedEnum({
   Waiting: {},
   TooMany: {},
-  Reading: { ...named, percent: Schema.Number },
-  Read: { ...named, hex: Schema.String },
+  // The file itself goes along, for a build in this tab (InTab keeps it in this browser).
+  Reading: { ...named, file: PersonsFile, percent: Schema.Number },
+  Read: { ...named, file: PersonsFile, hex: Schema.String },
   Failed: named,
 });
 
@@ -78,7 +80,7 @@ const askFor = ({ hex, name, size }: ReadOf): string =>
     body: `File: ${name}\nSize: ${size} bytes\nsha256: ${hex}\nWhat it is: `,
   })}`;
 
-const Yes = <M>(h: Html.H<M>, { app, input }: Known, { hex, size }: ReadOf) => {
+const Yes = <M>(h: Html.H<M>, { app, input }: Known, { file, hex, size }: ReadOf) => {
   const free = kindOf(app) === "free";
   const others = app.inputs.filter(({ how, id }) => how === "yours" && id !== input.id);
 
@@ -139,6 +141,8 @@ const Yes = <M>(h: Html.H<M>, { app, input }: Known, { hex, size }: ReadOf) => {
             .attr("href", StoreRoute.App.href({ params: { name: app.name } }))
             .children(`See ${app.title}’s page`),
         ),
+        // Or with nothing installed: this browser builds it (S6), for an app the builder in the page builds.
+        app.in_tab === true && InTab(h, { key: "in-tab", props: { app: app.name, file: { file, sha256: hex } } }),
       ),
     );
 };
@@ -168,7 +172,7 @@ export const CheckPageNoDeps = Html.component({
 
       return $.evolve({
         over: false,
-        checking: Checking.Reading({ name: file.name, size: file.size, percent: 0 }),
+        checking: Checking.Reading({ name: file.name, size: file.size, file, percent: 0 }),
       }).run(ReadFile.make({ file }).pipe(Command.map((reading) => CheckPageMessage.HeardReading({ reading }))));
     };
 
@@ -191,12 +195,12 @@ export const CheckPageNoDeps = Html.component({
           return $;
         }
 
-        const { name, size } = checking;
+        const { file, name, size } = checking;
 
         return $.evolve({
           checking: Reading.match(reading, {
-            Read: ({ percent }) => Checking.Reading({ name, size, percent }),
-            Done: ({ hex }) => Checking.Read({ name, size, hex }),
+            Read: ({ percent }) => Checking.Reading({ name, size, file, percent }),
+            Done: ({ hex }) => Checking.Read({ name, size, file, hex }),
             Failed: () => Checking.Failed({ name, size }),
           }),
         });

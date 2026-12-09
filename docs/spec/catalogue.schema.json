@@ -29,6 +29,27 @@
         "$ref": "#/$defs/app"
       }
     },
+    "builder": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "added, from BP3 on: the builder in the page this site publishes (docs/building-in-the-page.md): its version, whose /play/<pisco>/builder.json and builder/ are there, and the bytes a first build fetches; absent or null where none is",
+      "required": [
+        "pisco",
+        "bytes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "pisco": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
     "without_recipe": {
       "type": "array",
       "items": {
@@ -567,6 +588,10 @@
               ]
             }
           }
+        },
+        "in_tab": {
+          "type": "boolean",
+          "description": "added, derived, from BP3 on: whether the builder in the page builds it (docs/building-in-the-page.md, \"The apps it builds\"); absent where the writer is older"
         },
         "play": {
           "type": [

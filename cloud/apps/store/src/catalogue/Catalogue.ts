@@ -5,7 +5,7 @@ import { Array as Arr, Cause, Context, Effect, Layer, Option, Schema } from "eff
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { AsyncResult } from "effect/reactivity";
 import { Query } from "effect/ui";
-import { Apps, CatalogueApp } from "./app.ts";
+import { Apps, Builder, CatalogueApp } from "./app.ts";
 
 export class CatalogueUnreadable extends Schema.TaggedError<CatalogueUnreadable>()("CatalogueUnreadable", {
   message: Schema.String,
@@ -22,6 +22,10 @@ const IndexOfOfficial = Schema.Struct({ apps: Apps });
 
 const decodeIndex = Schema.decodeUnknownEffect(Index);
 
+const IndexBuilder = Schema.Struct({ builder: Schema.optionalKey(Schema.NullOr(Builder)) });
+
+const decodeBuilder = Schema.decodeUnknownEffect(IndexBuilder);
+
 const decodeOfficial = Schema.decodeUnknownEffect(IndexOfOfficial);
 
 export const readIndex = Effect.fnUntraced(
@@ -36,9 +40,24 @@ export const readIndex = Effect.fnUntraced(
   ),
 );
 
+// The index's `builder`, or null where it has none.
+export const readBuilder = Effect.fnUntraced(
+  function* (json: Schema.Json) {
+    const { builder } = yield* decodeBuilder(json);
+
+    return builder ?? null;
+  },
+  Effect.mapError(
+    (error) => new CatalogueUnreadable({ message: `the catalogue's builder is not one we read: ${error.message}` }),
+  ),
+);
+
 export class Catalogue extends Context.Service<
   Catalogue,
-  { readonly apps: Effect.Effect<ReadonlyArray<CatalogueApp>, CatalogueUnreadable> }
+  {
+    readonly apps: Effect.Effect<ReadonlyArray<CatalogueApp>, CatalogueUnreadable>;
+    readonly builder: Effect.Effect<Builder | null, CatalogueUnreadable>;
+  }
 >()("store/catalogue/Catalogue") {
   // The site's own index.json, read once for as long as the page is open.
   static readonly layerHttp = Layer.effect(
@@ -46,15 +65,17 @@ export class Catalogue extends Context.Service<
     Effect.gen(function* () {
       const http = yield* HttpClient.HttpClient;
 
-      const apps = yield* http.get("/catalogue/index.json").pipe(
+      const index = yield* http.get("/catalogue/index.json").pipe(
         Effect.flatMap(HttpClientResponse.filterStatusOk),
         Effect.flatMap((response) => response.json),
         Effect.mapError((error) => new CatalogueUnreadable({ message: error.message })),
-        Effect.flatMap(readIndex),
         Effect.cached,
       );
 
-      return Catalogue.of({ apps });
+      return Catalogue.of({
+        apps: Effect.flatMap(index, readIndex),
+        builder: Effect.flatMap(index, readBuilder),
+      });
     }),
   );
 }
@@ -103,4 +124,12 @@ export class ReadApp extends Query.Service<ReadApp>()("store/ReadApp", {
           ),
     ),
   );
+}
+
+export class ReadBuilder extends Query.Service<ReadBuilder>()("store/ReadBuilder", {
+  success: Schema.NullOr(Builder),
+  error: CatalogueUnreadable,
+  staleTime,
+}) {
+  static readonly layer = this.toLayer(Effect.map(Catalogue, (catalogue) => () => catalogue.builder));
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The store's root: it holds the route, draws the frame (SiteBar, TabBar, SiteFoot) and picks the page.
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
 import { Head, Router, UiSchema } from "effect/ui";
 import { Html, HtmlHead } from "effect/ui/html";
 import { SiteBar, SiteFoot, TabBar } from "./components/SiteBar.ts";
@@ -8,7 +8,7 @@ import { AppPage } from "./pages/AppPage.ts";
 import { AppsPage } from "./pages/Apps.ts";
 import { CheckPage } from "./pages/Check.ts";
 import { GetPage } from "./pages/Get.ts";
-import { BuildPage } from "./pages/Build.ts";
+import { BuildInTab, BuildPage } from "./pages/Build.ts";
 import { HomePage } from "./pages/Home.ts";
 import { LibraryPage } from "./pages/Library.ts";
 import { NotFound } from "./pages/NotHere.ts";
@@ -44,6 +44,10 @@ const sections: Record<StoreRoute["_tag"], StoreRoute["_tag"]> = {
   NotFound: "NotFound",
 };
 
+// A build in a tab is reached from an app, not from the library on a computer.
+const sectionOf = (route: StoreRoute): StoreRoute["_tag"] =>
+  Predicate.isTagged(route, "Build") && route.search.where === "web" ? "Apps" : sections[route._tag];
+
 export const App = Html.component({
   name: "App",
   props: Schema.Struct({ route: StoreRoute }),
@@ -71,7 +75,7 @@ export const App = Html.component({
   },
   view: (h, { route }) =>
     h.div(
-      SiteBar(h, { key: "bar", props: { current: sections[route._tag] } }),
+      SiteBar(h, { key: "bar", props: { current: sectionOf(route) } }),
       h.main.class(page).children(
         // A page that comes in rises a little; one whose search changes stays (the key is the path alone)
         h.div
@@ -87,15 +91,20 @@ export const App = Html.component({
               Get: ({ search }) => GetPage(h, { key: "get", props: { app: search.app, release } }),
               Library: () => LibraryPage(h, { key: "library" }),
               Build: ({ search }) =>
-                BuildPage(h, {
-                  key: `build/${search.job ?? ""}`,
-                  props: { job: search.job ?? null, app: search.app ?? null },
-                }),
+                search.where === "web"
+                  ? BuildInTab(h, {
+                      key: `build/web/${search.app ?? ""}/${search.input ?? ""}`,
+                      props: { app: search.app ?? null, input: search.input ?? null },
+                    })
+                  : BuildPage(h, {
+                      key: `build/${search.job ?? ""}`,
+                      props: { job: search.job ?? null, app: search.app ?? null },
+                    }),
               NotFound: () => NotFound(h),
             }),
           ),
       ),
       SiteFoot(h),
-      TabBar(h, { key: "tabs", props: { current: sections[route._tag] } }),
+      TabBar(h, { key: "tabs", props: { current: sectionOf(route) } }),
     ),
 });

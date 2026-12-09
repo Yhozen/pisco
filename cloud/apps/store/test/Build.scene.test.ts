@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { Component } from "effect/ui";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { readEvents } from "@pisco-cloud/local/events";
-import { BuildPageMessage, BuildPageNoDeps, FindPlay, FollowJob, StopBuild } from "../src/pages/Build.ts";
+import { BuildPageMessage, BuildPageNoDeps, FindPlay, FollowJob, SayNoJob, StopBuild } from "../src/pages/Build.ts";
 import { maze } from "./fixture.ts";
 
 const recorded = readEvents(
@@ -65,8 +65,13 @@ describe("a build followed", () => {
   it.effect("no job in the address: it says so and follows nothing", () =>
     Effect.gen(function* () {
       const s = yield* open(null);
-      // Nothing is mounted to follow: the end check would fail on a mount left unanswered.
-      s.expect(HtmlLocator.role("alert")).toHaveText("This address names no build.");
+      // Empty until the browser has the address (the page made at build time serves ?where=web too); then it says so,
+      // and nothing is mounted to follow.
+      s.expect(HtmlLocator.role("alert"))
+        .toHaveCount(0)
+        .mounted(SayNoJob, BuildPageMessage.FoundNoJob())
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText("This address names no build.");
     }),
   );
 });
