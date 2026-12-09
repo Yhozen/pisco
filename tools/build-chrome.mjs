@@ -2,7 +2,8 @@
 // node tools/build-chrome.mjs <bundle> <app> <input file> [--close-after <pieces>]: an app built by web/builder/ in
 // headless Chrome (docs/building-in-the-page.md#bp2). tools/serve.mjs serves the bundle tools/builder-bundle.sh
 // wrote as its root (/play/<v>/builder.json, /files/sha256/), web/ as /files/0/ and the input's folder as /files/1/;
-// the builder's page (web/builder/index.html) builds the app from that file. Its events are printed as they come
+// the builder's page builds the app from that file: /play/<v>/builder/ when tools/web-export.mjs <bundle> put it
+// there (as a release publishes it), else web/builder/index.html. Its events are printed as they come
 // (`BUILD <json>`), with the seconds since the page was opened, then the peak memory of Chrome's processes (VmRSS
 // from /proc every 200 ms: the renderer that holds the page and its workers, and all of them together).
 // --close-after n: when n pieces are compiled the page is closed (its workers end), then opened again with the same
@@ -45,7 +46,10 @@ for (let i = 0; ; i++) {
   await new Promise((r) => setTimeout(r, 200));
 }
 await new Promise((r) => ws.addEventListener('open', r));
-const url = `http://127.0.0.1:${port}/files/0/builder/index.html?` + new URLSearchParams({ bundle: `/play/${version}/builder.json`, app, input: `/files/1/${encodeURIComponent(path.basename(input))}`, auto: '1', ...(process.env.JOBS ? { jobs: process.env.JOBS } : {}) });
+// the builder's page as a release publishes it (tools/web-export.mjs <bundle>: /play/<v>/builder/, reading ../builder.json),
+// or web/builder/ from the checkout when the bundle has no page beside it
+const exported = fs.existsSync(path.join(bundle, 'play', version, 'builder/index.html'));
+const url = `http://127.0.0.1:${port}${exported ? `/play/${version}/builder/index.html` : '/files/0/builder/index.html'}?` + new URLSearchParams({ ...(exported ? {} : { bundle: `/play/${version}/builder.json` }), app, input: `/files/1/${encodeURIComponent(path.basename(input))}`, auto: '1', ...(process.env.JOBS ? { jobs: process.env.JOBS } : {}) });
 let closed = false, playing = false, t0 = Date.now(), base = null;
 const evaluate = async (expression) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result;
 ws.addEventListener('message', async (ev) => {

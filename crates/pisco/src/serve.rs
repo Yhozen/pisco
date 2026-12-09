@@ -680,13 +680,13 @@ impl Server {
                         if !ok.iter().any(|x| x.trim_start_matches("sha256:") == *d) { error(w, 404, "not a blob of this image served here (its file layers are its files: drive.json)")?; return Ok(true); }
                         let f = dir.join("blobs/sha256").join(d);
                         let len = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
-                        self.ranged(req, w, &f, 0, len, "application/octet-stream", immutable)?;
+                        self.ranged(req, w, &f, 0, len, sniff(&f, 0, len), immutable)?;
                     }
                     _ => error(w, 404, "not found")?,
                 }
             }
             ["files", "sha256", hex] if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) => match self.file(hex) {
-                Some(p) => self.ranged(req, w, &p.blob, p.offset, p.size, "application/octet-stream", immutable)?,
+                Some(p) => self.ranged(req, w, &p.blob, p.offset, p.size, sniff(&p.blob, p.offset, p.size), immutable)?,
                 None => error(w, 404, "no file of that sha256 in the images here")?,
             },
             _ => error(w, 404, "not found")?,
@@ -754,6 +754,15 @@ impl Server {
         w.flush()
     }
 }
+/// The type of a blob or a file named by its hash (it has no extension): `application/wasm` when its first four bytes
+/// are a WebAssembly module's, so that a browser compiles it as it arrives (the site's uploader says the same,
+/// cloud/apps/site/scripts/objects.ts); otherwise `application/octet-stream`
+fn sniff(f: &Path, offset: u64, size: u64) -> &'static str {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut magic = [0u8; 4];
+    let read = size >= 4 && std::fs::File::open(f).and_then(|mut file| { file.seek(SeekFrom::Start(offset))?; file.read_exact(&mut magic) }).is_ok();
+    if read && magic == *b"\0asm" { "application/wasm" } else { "application/octet-stream" }
+}
 /// pisco's own roots: what is not below one of them is the store's, when this pisco has its pages
 const ROOTS: &[&str] = &["v1", "play", "images", "files", "net", "launcher", "catalogue", "media"];
 /// A segment of an address the site's Worker takes (cloud/apps/site/src/paths.ts): no `..`, no empty one, no `\`
@@ -770,7 +779,21 @@ fn store_key(path: &str) -> Option<(String, bool)> {
 }
 #[cfg(test)]
 mod tests {
-    use super::store_key;
+    use super::{sniff, store_key};
+    // a module is application/wasm where it is in its file (a blob, or a file at its offset in a layer); anything
+    // else, or too short to say, is application/octet-stream
+    #[test]
+    fn sniffs_wasm() {
+        let dir = std::env::temp_dir().join(format!("pisco-sniff-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("blob");
+        std::fs::write(&f, b"tar header\0asm\x01\0\0\0").unwrap();
+        assert_eq!(sniff(&f, 10, 8), "application/wasm");
+        assert_eq!(sniff(&f, 0, 18), "application/octet-stream");
+        assert_eq!(sniff(&f, 10, 3), "application/octet-stream");
+        assert_eq!(sniff(&dir.join("none"), 0, 8), "application/octet-stream");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
     #[test]
     fn store_keys() {
         let k = |p: &str| store_key(p).map(|(k, page)| format!("{k} {page}"));

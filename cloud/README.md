@@ -53,8 +53,13 @@ Worker sees to `br, gzip`). `Content-Length` is then the compressed size; the si
 `drive.json`. Responses carry `Vary: Accept-Encoding` and their own `ETag`; a matching `If-None-Match` gets 304.
 
 **Content types** come from the file's extension; a blob of an image without one is `application/wasm` if it starts
-with wasm's magic, `application/json` if it parses as JSON, `application/octet-stream` otherwise. Files under
-`/files/` are `application/octet-stream`.
+with wasm's magic, `application/json` if it parses as JSON, `application/octet-stream` otherwise. A file under
+`/files/` is `application/wasm` if it starts with wasm's magic (a part of the builder in a page, so that a browser
+compiles it as it arrives), `application/octet-stream` otherwise, whatever else it holds.
+
+**The builder in a page** of a release (`docs/spec/image.md#the-builder-in-a-page`) is `/play/<version>/builder.json`,
+its page `/play/<version>/builder/`, and its parts under `/files/sha256/`, beside the drives' files. `publish.yml`'s
+job `builder` puts them from the release's `builder-<version>.tar.gz`.
 
 ## Putting files in the bucket
 
@@ -63,7 +68,8 @@ what `tools/web-export.mjs` writes; `catalogue/`, `measured/`, `media/`: what `t
 measurements write) through Cloudflare's API. Content-addressed objects already there are
 skipped, and one whose content's sha256 is not its name is refused. Content-addressed objects go first, the rest
 after, so an `index.json` never names a blob that is not there yet. It reads `CLOUDFLARE_API_TOKEN` (R2 write) and
-`CLOUDFLARE_ACCOUNT_ID`.
+`CLOUDFLARE_ACCOUNT_ID`. With `--dry-run` it reads and checks the tree the same way, prints each object's key, type
+and size, and puts nothing; it needs no secret.
 
 `publish.yml` does it for each app it publishes, after pushing it to the registry: `tools/web-export.mjs` writes the
 image and the page to `out/site/`, and `pnpm put ../out/site` puts them. Only for a real publication (never a dry
@@ -88,7 +94,8 @@ pnpm install --frozen-lockfile
 CI=true pnpm infra:plan --stage prod     # must show only: [Files] create (pisco-files), [Site] create (pisco-site)
 pnpm infra:deploy --stage prod           # the domain pisco.rccpr.tech must be free (the placeholder destroyed first)
 pnpm smoke:seed                          # puts the smoke test's one file (324 KB) in pisco-files
-pnpm smoke                               # checks https://pisco.rccpr.tech (PISCO_SITE=<url> for another)
+pnpm smoke                               # checks https://pisco.rccpr.tech (PISCO_SITE=<url> for another); the builder
+                                         # in a page too, once the catalogue names one (skipped before)
 ```
 
 State lives in the Worker `alchemy-state-store-pisco`, never the account's shared store.

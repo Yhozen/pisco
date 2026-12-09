@@ -7,8 +7,9 @@ numbers in [folded.md](folded.md#builder-x0)): Narbacular Drop built in a Chrome
 hello32 in 8 s, 1.1 to 1.8 GiB of memory while building. The lifter's change it asked for first (LP) is done.
 
 Status (2026-12-09): BP1 ([below](#bp1-pisco-in-phases-and-for-webassembly)), BP2 ([below](#bp2-the-builder-in-a-page)),
-BP5 (the player from OPFS) and BP6 (the store's side, [below](#bp6-the-stores-s6)) done; the others planned. X1 (BP1
-to BP5) is the engine's part, the store's S6 (BP6) the page's. The store's S6 is not the state research's S6
+BP3 ([below](#bp3-published-per-release)), BP5 (the player from OPFS) and BP6 (the store's side,
+[below](#bp6-the-stores-s6)) done; the others planned. X1 (BP1 to BP5) is the engine's part, the store's S6 (BP6)
+the page's. The store's S6 is not the state research's S6
 ([folded.md](folded.md#state-as-a-file-s0)).
 
 What the owner decided: rung 3 is offered as "an experiment", for about 30 MB fetched once, 1 to 2 GiB of memory
@@ -269,7 +270,8 @@ began, in this order:
 
 ### The bundle
 
-`tools/builder-bundle.sh <out> [<app>...]` writes it as the site will publish it (BP3 moves this to the spec):
+`tools/builder-bundle.sh <out> [<app>...]` writes it as the site publishes it
+([spec/image.md](spec/image.md#the-builder-in-a-page)):
 `<out>/play/<v>/builder.json`, and each part at `<out>/files/sha256/<hex>`, found from `builder.json`'s address as
 `../../files/sha256/<hex>`.
 
@@ -290,7 +292,7 @@ with gzip. The npm package is fetched once and checked by its sha256; `browser_w
 `web/third_party/`.
 
 What is not done here: Narbacular Drop, Tag and MOHAA's demo in the tab (their installers were not on the machine;
-BP7); `tools/web-export.mjs` copying `web/builder/` (BP3); the whole cache is read from OPFS when a build starts,
+BP7); the whole cache is read from OPFS when a build starts,
 which grows with every app built. The shim counted an argument's characters for its size, not its bytes (a name
 that is not ASCII would overflow): `wasi.mjs` answers `args_sizes_get` itself.
 
@@ -307,6 +309,32 @@ that is not ASCII would overflow): `wasi.mjs` answers `args_sizes_get` itself.
   compiler-rt, LLVM) in `THIRD_PARTY.md` and `cloud/REUSE.toml`.
 - Tests run on `tools/serve.mjs` over a `web-export` tree. `pisco serve` does not serve the bundle: on a computer
   with PISCO, rung 2 builds.
+
+Done (2026-12-09), but for a run of the two workflows on GitHub, which the pull request starts (their dry runs):
+
+- `release.yml`'s job `builder` runs `tools/builder-bundle.sh` (wasi-sdk and llvm-mingw from
+  `tools/setup-toolchain.sh`) and packs the tree as `builder-<v>.tar.gz`; the draft release waits for it and
+  attaches it beside the kits. `publish.yml`'s job `builder` takes it from the release, adds the pages
+  (`tools/web-export.mjs`, which now copies `web/builder/` but `node.mjs` to `play/<v>/builder/`) and puts the tree
+  as the apps' are. In a dry run it makes the bundle itself and runs `pnpm put --dry-run` (new: the tree read and
+  checked as for a put, each object said with its type, nothing sent, no secret needed), and fails unless
+  `pisco.wasm` goes as `application/wasm`. Here: 53 objects, 98.9 MB, 28.1 MB as stored compressed.
+- The recipes the page builds are `tools/in-tab.mjs`'s: it reads each `recipe.toml` as written, since `pisco recipe
+  --json` lacks the extraction steps and `[shaders]`. The bundle's kit carries those and hello32; the catalogue's
+  `in_tab` is the same function. Today: Narbacular Drop, Tag, MOHAA's demo, Stockfish, both Montezuma's Revenges
+  and the PS5 demo, as this plan names them. A listed source's app is never `in_tab`: its recipe is not in the kit.
+- The catalogue's `builder` is given only when the site's `builder.json` is the release's (`catalogue.yml`
+  compares them). Its `bytes` is what a first build fetches with gzip, each part as the uploader stores it (its gzip
+  -9 copy where that is at least a tenth smaller): 27,903,327 bytes for this bundle, against 98.5 MB raw.
+- A file under `/files/` that starts with `\0asm` is `application/wasm` from the uploader (`objects.ts`), the Worker
+  (which sends the type stored), `pisco serve` and `tools/serve.mjs`; any other is octet-stream. Each was checked by
+  planting the bug: the site's test (`site.test.ts`, the same `builderIsServed` the smoke test runs), `pisco`'s unit
+  test, and `tools/serve.mjs` from main against this one over the bundle. The smoke test checks `builder.json` and
+  `pisco.wasm` (a Range of it) once the catalogue names a builder, and is skipped before.
+- `tests/run.sh pagebuild` now serves the web-export tree with `tools/serve.mjs` (builder.json, `pisco.wasm` as
+  `application/wasm`, the kit as octet-stream, the builder's page, all isolated) and builds hello32 in headless
+  Chrome from `/play/<v>/builder/`, as the site will serve it: the same manifest as in Node, its 7 checks pass.
+- The compiler stays YoWASP's; BP4 adds the switch to `tools/builder-bundle.sh`.
 
 ## BP4. The compiler of `pisco build`'s own LLVM
 

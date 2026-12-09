@@ -5,8 +5,9 @@
 #   play/<v>/builder.json      pisco's version, clang's --version line, and each part by its sha256 and size
 #   files/sha256/<hex>         each part:
 #     pisco, lifter            pisco.wasm and lifter.wasm (target/wasm32-wasip1/release; built here if missing)
-#     kit                      a tar of the kit's bases/, rt/, apis/i686/, kit.json and recipes/<app>/ for each app
-#                              (default: the apps a page builds, hello32 among them), made by `pisco kit`
+#     kit                      a tar of the kit's bases/, rt/, apis/i686/, kit.json and recipes/<app>/ for each app,
+#                              as they are in this checkout (default: the apps a page builds, `node tools/in-tab.mjs`,
+#                              and hello32, the tests' fixture), made by `pisco kit`
 #     sysroot                  the C part of wasi-sdk 34's wasm32-wasip1-threads sysroot, as a tar of wasi-sdk's
 #                              own paths: wasi-libc's headers, crt1-command.o, libc.a, libm.a, libpthread.a,
 #                              libsetjmp.a, and compiler-rt's builtins
@@ -20,8 +21,7 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:?usage: tools/builder-bundle.sh <out> [<app>...]}; shift
-apps=("${@:-hello32 narbacular-drop tag mohaa stockfish montezumas-revenge-2600 montezumas-revenge-800xl ps5-raymarch}")
-read -r -a apps <<< "${apps[*]}"
+if [ $# -gt 0 ]; then apps=("$@"); else apps=(hello32 $(node "$root/tools/in-tab.mjs")) || exit 1; fi
 case "$(uname -s)-$(uname -m)" in Linux-x86_64) host=x86_64-linux;; Linux-aarch64) host=arm64-linux;; Darwin-arm64) host=arm64-macos;; *) host=x86_64-macos;; esac
 S=${WASI_SDK:-$HOME/tools/wasi-sdk-34.0-$host}
 [ -x "$S/bin/clang" ] || { echo "builder-bundle: no wasi-sdk 34 at $S (tools/setup-toolchain.sh wasi)"; exit 1; }

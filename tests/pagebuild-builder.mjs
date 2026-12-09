@@ -116,15 +116,32 @@ const got = compare(ours, 'in Node');
   console.log(`its file layers, drive.json and config (build.clang and build.lift aside) are pisco build's; its module (${(got.module.size / 1e6).toFixed(2)} MB, wasi-sdk's ${(nm.size / 1e6).toFixed(2)} MB) passes hello32's 7 checks`);
 }
 
-// ---- 3. in headless Chrome ----
+// ---- 3. the bundle as the site has it, from tools/serve.mjs, and in headless Chrome ----
+// (the player and the builder's page beside the bundle, as a release publishes them: tools/web-export.mjs)
+{
+  const ex = spawnSync(process.execPath, [path.join(root, 'tools/web-export.mjs'), path.join(T, 'bundle'), '--version', v], { encoding: 'utf8' });
+  if (ex.status !== 0) fail(`web-export: ${ex.stderr}`);
+  // builder.json, a module of it as application/wasm and another part not, the builder's page: each isolated
+  const port = 20000 + (process.pid % 20000);
+  const { spawn } = await import('node:child_process');
+  const server = spawn(process.execPath, [path.join(root, 'tools/serve.mjs'), String(port), path.join(T, 'bundle')], { stdio: 'ignore' });
+  try {
+    const get = async (p) => { for (let i = 0; ; i++) { try { return await fetch(`http://127.0.0.1:${port}${p}`, { headers: { Range: 'bytes=0-3' } }); } catch (e) { if (i > 50) throw e; await new Promise((r) => setTimeout(r, 100)); } } };
+    const want = { [`/play/${v}/builder.json`]: 'application/json', [`/files/sha256/${bundle.json.parts.pisco.sha256}`]: 'application/wasm',
+      [`/files/sha256/${bundle.json.parts.kit.sha256}`]: 'application/octet-stream', [`/play/${v}/builder/index.html`]: 'text/html; charset=utf-8' };
+    for (const [p, type] of Object.entries(want)) {
+      const r = await get(p);
+      if (r.status !== 206 || r.headers.get('content-type') !== type || r.headers.get('cross-origin-embedder-policy') !== 'require-corp' || r.headers.get('cross-origin-opener-policy') !== 'same-origin')
+        fail(`tools/serve.mjs ${p}: ${r.status} ${r.headers.get('content-type')}, COEP ${r.headers.get('cross-origin-embedder-policy')}; 206 ${type}, isolated expected`);
+    }
+    console.log(`tools/serve.mjs over the web-export tree: builder.json, pisco.wasm as application/wasm, the kit, the builder's page; isolated`);
+  } finally { server.kill(); }
+}
 const chrome = process.env.CHROME || 'google-chrome';
 if (spawnSync(chrome, ['--version']).status !== 0) console.log(`no Chrome (${chrome}): the build in a page not run`);
 else {
   const out = path.join(T, 'chrome');
   fs.rmSync(out, { recursive: true, force: true });
-  // (the player beside the bundle, to play the build from OPFS: BP5)
-  const ex = spawnSync(process.execPath, [path.join(root, 'tools/web-export.mjs'), path.join(T, 'bundle'), '--version', v], { encoding: 'utf8' });
-  if (ex.status !== 0) fail(`web-export: ${ex.stderr}`);
   const r = spawnSync(process.execPath, [path.join(root, 'tools/build-chrome.mjs'), path.join(T, 'bundle'), 'hello32', input, '--close-after', '1'], { encoding: 'utf8', env: { ...process.env, OUT: out, PLAY: '1' }, timeout: 1800e3 });
   const ev = r.stdout.split('\n').filter((l) => l.startsWith('BUILD ')).map((l) => JSON.parse(l.slice(6)));
   if (r.status !== 0) fail(`in Chrome: ${r.stdout.split('\n').slice(-6).join('\n')}${r.stderr}`);

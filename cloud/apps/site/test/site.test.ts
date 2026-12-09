@@ -7,7 +7,14 @@ import { putTree } from "../scripts/put-tree.ts";
 import { smokeKey, writeSmokeTree } from "../scripts/smoke-tree.ts";
 import { LocalSite, localStore } from "../scripts/local-site.ts";
 import { rawGet } from "./raw-get.ts";
-import { fileByRange, fileCompressed, fileWhole, logoIsServed, pageIsIsolated } from "./smoke-checks.ts";
+import {
+  builderIsServed,
+  fileByRange,
+  fileCompressed,
+  fileWhole,
+  logoIsServed,
+  pageIsIsolated,
+} from "./smoke-checks.ts";
 
 const site = Layer.provideMerge(localStore, LocalSite.layer);
 const environment = Layer.mergeAll(site, NodeServices.layer);
@@ -82,6 +89,43 @@ layer(environment)("the site", (it) => {
       assert.strictEqual(json.headers["content-encoding"], "gzip");
       assert.strictEqual(json.headers["cache-control"], "no-cache");
     }),
+  );
+
+  it.effect("sends a builder's list, and a file named by its sha256 that is a module as a module, isolated", () =>
+    Effect.gen(function* () {
+      const { url } = yield* LocalSite;
+      const module = new Uint8Array([...wasm, ...new Uint8Array(2048).fill(7)]);
+      const json = text(JSON.stringify({ a: 1 }));
+      const drive = text("MZ, a drive's file");
+
+      const builder = {
+        schema: 1,
+        pisco: "9.9.8",
+        parts: { pisco: { sha256: sha256Hex(module), size: module.length } },
+      };
+
+      const root = yield* writeTree(
+        new Map([
+          [`files/sha256/${sha256Hex(module)}`, module],
+          [`files/sha256/${sha256Hex(json)}`, json],
+          [`files/sha256/${sha256Hex(drive)}`, drive],
+          ["play/9.9.8/builder.json", text(JSON.stringify(builder))],
+        ]),
+      );
+
+      yield* putTree(root);
+      yield* builderIsServed(url, "9.9.8");
+
+      const whole = yield* rawGet(`${url}/files/sha256/${sha256Hex(module)}`, { "Accept-Encoding": "gzip" });
+      assert.strictEqual(whole.headers["content-type"], "application/wasm");
+      assert.strictEqual(whole.headers["content-encoding"], "gzip");
+
+      // any other file of a drive is octet-stream, whatever it holds
+      for (const other of [json, drive]) {
+        const got = yield* rawGet(`${url}/files/sha256/${sha256Hex(other)}`);
+        assert.strictEqual(got.headers["content-type"], "application/octet-stream");
+      }
+    }).pipe(Effect.scoped),
   );
 
   it.effect("answers a range past the end with 416, HEAD with the size, and a known ETag with 304", () =>

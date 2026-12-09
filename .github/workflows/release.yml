@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # A release of pisco (docs/images.md#installing-pisco): on a tag v<version>, pisco and the lifter for Linux and macOS,
 # x86-64 and arm64, each archive a kit (packaging/kit.toml), with SHA256SUMS and packaging/install.sh, in a draft
-# release the owner reads and publishes by hand (publishing it starts publish.yml: the official images).
+# release the owner reads and publishes by hand (publishing it starts publish.yml: the official images), and with
+# builder-<v>.tar.gz: the builder in a page's bundle (tools/builder-bundle.sh), which publish.yml puts on the site.
 # On a tag v<version>-bun.<n>, the experimental release instead (docs/images.md#the-experimental-bun-host): the same
 # kits with the Bun host in them (bin/pisco-host, tools/build-host.sh: all four built on one Linux runner), in a
 # draft *prerelease*: never the latest, so the default install.sh does not take it, and publish.yml and catalogue.yml
@@ -15,7 +16,7 @@ on:
     tags: ['v*']
   workflow_dispatch:
   pull_request:
-    paths: ['packaging/**', '.github/workflows/release.yml', 'crates/pisco/src/kit.rs', 'crates/pisco/src/native.rs', 'tools/build-host.sh']
+    paths: ['packaging/**', '.github/workflows/release.yml', 'crates/pisco/src/kit.rs', 'crates/pisco/src/native.rs', 'tools/build-host.sh', 'tools/builder-bundle.sh', 'tools/in-tab.mjs']
 permissions:
   contents: read
 concurrency: { group: "release-${{ github.ref }}", cancel-in-progress: true }
@@ -168,15 +169,45 @@ jobs:
       - if: needs.what.outputs.bun == 'true'
         uses: actions/upload-artifact@v4
         with: { name: release-bun, path: dist-bun, if-no-files-found: error }
+  # The builder in a page (docs/building-in-the-page.md, docs/spec/image.md#the-builder-in-a-page): its bundle
+  # (tools/builder-bundle.sh: pisco and the lifter for WebAssembly, the kit with the recipes the page builds as they
+  # are at this tag, wasi-sdk's sysroot, the compiler), as the site lays it out (play/<v>/builder.json and
+  # files/sha256/), packed as builder-<v>.tar.gz for the release; publish.yml puts it on the site. Stable kits only
+  builder:
+    needs: what
+    if: needs.what.outputs.stable == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: "wasi-sdk (the sysroot) and llvm-mingw (its import libraries: the kit's apis/i686)"
+        uses: actions/cache@v4
+        with: { path: ~/tools, key: "toolchain-builder-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}" }
+      - run: tools/setup-toolchain.sh wasi mingw && rustup target add wasm32-wasip1
+      - name: the bundle, packed
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)
+          tools/builder-bundle.sh out/builder
+          test -s out/builder/play/$v/builder.json
+          mkdir -p dist-builder && tar -czf dist-builder/builder-$v.tar.gz -C out/builder .
+          (cd dist-builder && sha256sum builder-$v.tar.gz && ls -l)
+      - uses: actions/upload-artifact@v4
+        with: { name: builder, path: dist-builder, if-no-files-found: error }
   release:
-    needs: [what, kits]
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' && needs.kits.result == 'success' }}
+    needs: [what, kits, builder]
+    # (a stable release waits for its builder's bundle; the Bun host's has none)
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' && needs.kits.result == 'success' && (needs.what.outputs.stable != 'true' || needs.builder.result == 'success') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with: { name: "${{ needs.what.outputs.bun == 'true' && 'release-bun' || 'release' }}", path: dist }
+      - if: needs.what.outputs.stable == 'true'
+        uses: actions/download-artifact@v4
+        with: { name: builder, path: dist }
       - name: "a draft release with the archives (the owner reads it and publishes it)"
         run: |
           v=${GITHUB_REF_NAME#v}

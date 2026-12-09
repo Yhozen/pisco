@@ -11,6 +11,7 @@
 // A plain file is sent with its type, answers a Range, and is compressed (br or gzip, as the browser asks) when that
 // makes it smaller; a folder's index.html is sent for the folder. Files named by their hash (below blobs/sha256/ or
 // files/sha256/: an image exported by tools/web-export.mjs) are said never to change; the rest are checked each time.
+// Such a file that is a WebAssembly module (its first four bytes) is sent as application/wasm.
 // /npm/ is out/npm, when the root has none of its own: the page's AgentFS bundle (&state=, web/browser/state.js;
 // tools/setup-agentfs.sh page), found from web/browser/ as ../npm/.
 import { isImageDir, openImageDir } from '../web/image.mjs';
@@ -42,8 +43,16 @@ async function compressed(file, st, enc) {
 }
 const immutable = (p) => /\/(blobs|files)\/sha256\/[0-9a-f]{64}$/.test(p);
 // a plain file, as a web server sends it: a Range, or compressed when the browser takes it and it shrinks
+// a file named by its hash has no extension: a WebAssembly module among them (a module of an image, a part of the
+// page's builder) is sent as one, by its first four bytes, so that the browser compiles it as it arrives
+const WASM = Buffer.from([0x00, 0x61, 0x73, 0x6d]);
+async function sniff(file, st) {
+  if (st.size < 4) return 'application/octet-stream';
+  const fd = await fs.promises.open(file, 'r');
+  try { const b = Buffer.alloc(4); await fd.read(b, 0, 4, 0); return b.equals(WASM) ? 'application/wasm' : 'application/octet-stream'; } finally { await fd.close(); }
+}
 async function sendFile(req, res, file, st, head, p) {
-  const type = types[path.extname(file).toLowerCase()] || 'application/octet-stream';
+  const type = types[path.extname(file).toLowerCase()] || (immutable(p) ? await sniff(file, st) : 'application/octet-stream');
   const h = { ...head, 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': immutable(p) ? 'public, max-age=31536000, immutable' : 'no-cache', 'Vary': 'Accept-Encoding' };
   const range = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
   if (range && (range[1] || range[2])) {
