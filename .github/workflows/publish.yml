@@ -73,6 +73,11 @@ jobs:
         run: |
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)
           [ "$GITHUB_REF_NAME" = "v$v" ] || { echo "the release's tag $GITHUB_REF_NAME is not v$v (crates/pisco/Cargo.toml)"; exit 1; }
+      - name: "by hand, for real (an app published again): the release's tag, so that the image is the release's"
+        if: github.event_name == 'workflow_dispatch' && env.DRY_RUN != 'true'
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)
+          git fetch --depth 1 origin tag "v$v" && git checkout -q "v$v"
       - name: toolchains (cached)
         uses: actions/cache@v4
         with: { path: ~/tools, key: "publish-${{ matrix.app }}-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock', 'tools/publish.sh') }}" }
@@ -103,9 +108,11 @@ jobs:
           node tools/web-export.mjs out/site "out/publish/${{ matrix.app }}"
           corepack enable && cd cloud && pnpm install --frozen-lockfile && pnpm put ../out/site
       # (after the put: a measurement attached is what gives the app its play link in the catalogue, tools/catalogue.mjs)
-      - name: attached to the release
-        if: github.event_name == 'release'
-        run: gh release upload "$GITHUB_REF_NAME" "out/site-${{ matrix.app }}.tar.gz" --clobber
+      - name: attached to the release (also when an app is published again by hand, so that it gets its play link back)
+        if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && env.DRY_RUN != 'true')
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)
+          gh release upload "v$v" "out/site-${{ matrix.app }}.tar.gz" --clobber
         env: { GH_TOKEN: "${{ github.token }}" }
       - name: logs
         if: failure()
