@@ -7,12 +7,14 @@
 // compares this build's runs with the CPU's.
 //
 // A reactor: wasm32.mjs puts each Run32 record (run32.h), a form and the registers going in, at w32_init's address,
-// calls w32_run, and takes back the registers the lifted C leaves, whether it stopped, and what it left in the window.
+// calls w32_run, and takes back the registers the lifted C leaves (the x87's too), whether it stopped, and what it left
+// in the window.
 // A trap (wasm's own stop: an atomic access not aligned, an address past the memory) ends that run only: wasm32.mjs
 // calls w32_trapped, and the run reads as stopped 5.
 #include <setjmp.h>
 #include <string.h>
 #include "cpu.h"
+#define X87_CPU 1
 #define FORM_LIFTED 1   // (glue.h: the lifted C's functions and addresses alone)
 #include GLUE
 #include "run32.h"
@@ -39,6 +41,11 @@ static Run32 io;
 static uint8_t before[WIN_SIZE], *win;
 static uint32_t form = ~0u;
 #define EXPORT(name) __attribute__((export_name(name)))
+// the lifted C's x87 from the record, and SLOT's bytes in the window (and in what it is compared with)
+static void x87_in(void) {
+  x87_to_cpu(&c, &io);
+  memcpy(before + (SLOT - WIN_AT), io.slot, SLOT_SIZE); memcpy(win + (SLOT - WIN_AT), io.slot, SLOT_SIZE);
+}
 // where wasm32.mjs puts each record (0: the program's data or stack would be below the window's end)
 EXPORT("w32_init") Run32 *w32_init(void) {
   uint8_t *volatile at = (uint8_t *)(uintptr_t)WIN_AT; win = at;   // (an address, not an object the compiler knows)
@@ -58,6 +65,7 @@ EXPORT("w32_run") int w32_run(void) {
   memset(&c, 0, sizeof c);
   for (int i = 0; i < 8; i++) c.r[i] = io.r[i];
   c.r[4] = ESP_IN;
+  x87_in();
 #ifdef GUEST_DOS
   dos_resume = (int)io.resume;
 #endif
@@ -65,6 +73,7 @@ EXPORT("w32_run") int w32_run(void) {
   if (!s) lifted_forms[io.form](&c);
   for (int i = 0; i < 8; i++) io.r[i] = (uint32_t)c.r[i];
   io.stopped = (uint32_t)s;
+  x87_from_cpu(&c, &io);
   left();
   return 0;
 }
@@ -72,5 +81,6 @@ EXPORT("w32_run") int w32_run(void) {
 EXPORT("w32_trapped") void w32_trapped(void) {
   for (int i = 0; i < 8; i++) io.r[i] = (uint32_t)c.r[i];
   io.stopped = 5;
+  x87_from_cpu(&c, &io);
   left();
 }

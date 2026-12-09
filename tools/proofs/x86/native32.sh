@@ -49,12 +49,12 @@ lift() {
       case $f in *_bitmask|*_extract_lane) echo "unsigned $f();";; *) echo "v128_t $f();";; esac; done; } > "$o/stub/wasm_simd128.h"
 }
 
-# known32.txt's lines for a program and a build (native or wasm), as "<form> <kind>"
-known() { sed 's/#.*//' "$H/known32.txt" | awk -v p="$1" -v b="$2" 'NF >= 4 && $1 == p && $2 == b { print $3 " " $4 }'; }
+# known32.txt's lines for a program and a build (native or wasm; `*` for either), as "<form> <kind>"
+known() { sed 's/#.*//' "$H/known32.txt" | awk -v p="$1" -v b="$2" 'NF >= 4 && ($1 == p || $1 == "*") && ($2 == b || $2 == "*") { print $3 " " $4 }'; }
 # unlisted <log> <program> <build>: the differences of the lifted C there that known32.txt does not list
-unlisted() { grep ^LIFTED "$1" | sed 's/^LIFTED \([^ ]*\) \([a-z]*\):.*/\1 \2/' | grep -vxF -f <(known "$2" "$3"; echo "-"); }
+unlisted() { grep ^LIFTED "$1" | sed 's/^LIFTED \([^ ]*\) \([a-z0-9]*\):.*/\1 \2/' | grep -vxF -f <(known "$2" "$3"; echo "-"); }
 # gone <log> <program> <build>: the forms known32.txt lists there that do not differ (take them off the list)
-gone() { known "$2" "$3" | grep -vxF -f <(grep ^LIFTED "$1" | sed 's/^LIFTED \([^ ]*\) \([a-z]*\):.*/\1 \2/'; echo "-"); }
+gone() { known "$2" "$3" | grep -vxF -f <(grep ^LIFTED "$1" | sed 's/^LIFTED \([^ ]*\) \([a-z0-9]*\):.*/\1 \2/'; echo "-"); }
 # check <log> <program> <build> <where> <as>: the summary line, then the differences against the list
 check() {
   local bad
@@ -75,7 +75,7 @@ test_() {
     dos=; [ $kind = dos ] && dos=-DGUEST_DOS=1
     # (no PIE: call32.s and the stack it runs 32-bit code on are below 4 GiB)
     clang -O1 -w -no-pie $dos -DGUEST_BITS=32 -I "$o/stub" -I "$R/rt" -I "$H" -DLIFTED="\"$o/$kind/forms.c\"" -DGLUE="\"$o/glue.h\"" \
-      -DTEXT_BIN="\"$o/forms.bin\"" -DTEXT_AT=0x20001000u -o "$o/native32-$kind" "$H/native32.c" "$H/call32.s" || return 1
+      -DTEXT_BIN="\"$o/forms.bin\"" -DTEXT_AT=0x20001000u -o "$o/native32-$kind" "$H/native32.c" "$H/call32.s" -lm || return 1
     "$o/native32-$kind" random "$n" > "$o/native32-$kind.log"; rc=$?
     [ $rc = 3 ] && { echo "skip  x86-32: $(tail -1 "$o/native32-$kind.log" | sed 's/^native32: //')"; return 0; }
     [ $rc = 0 ] || { echo "x86-32 ($kind): on this CPU, $(tail -1 "$o/native32-$kind.log" | sed 's/^native32: //')"; grep "^SPEC\|reached outside" "$o/native32-$kind.log" | head -5; ok=1; continue; }

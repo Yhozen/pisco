@@ -94,30 +94,40 @@ Adding an instruction is one `form(...)` line in `gen.py` and, if the manual's o
 The same test for the lifter's 32-bit path, against this machine's CPU in 32-bit mode, with no prover
 (`tests/run.sh insn32`):
 
-- `gen32.py`: 1,825 forms of 8, 16 and 32 bits (gen.py's helpers; `rcl`, `rcr`, `loop` and `jecxz` among them),
-  406 of them on memory: addressing modes, the integer groups on a memory operand, the stack (`push`, `pop`,
-  `pushad`, `popad`, `enter`, `leave`, `call` and `ret`), the string instructions with DF both ways, `xchg`,
-  `xadd`, `cmpxchg` and the `lock` forms. The flags go in by `cmp ebp, 0x80000000; sahf` and come out by `mov ebp,
-  eax; lahf; seto al`. `SET` says what a form's registers hold (an address in the memory window, a count, a bit
-  offset; the kinds are `native32.c`'s `state`). `le` writes the assembled bytes into a DOS extender's program (LE)
-  at the PE32's addresses.
+- `gen32.py`: 2,092 forms of 8, 16 and 32 bits (gen.py's helpers; `rcl`, `rcr`, `loop` and `jecxz` among them), 267 of
+  them x87 (one `x87(...)` line each: the control word the states start from, 0x27F, 0x07F or 0xE7F, and what ST(0) to
+  ST(3) and `SLOT`, 16 bytes of the window, hold), 406 on memory: addressing modes, the integer groups on a memory
+  operand, the stack (`push`, `pop`, `pushad`, `popad`, `enter`, `leave`, `call` and `ret`), the string instructions
+  with DF both ways, `xchg`, `xadd`, `cmpxchg` and the `lock` forms. The flags go in by `cmp ebp, 0x80000000; sahf` and
+  come out by `mov ebp, eax; lahf; seto al`. `SET` says what a form's registers hold (an address in the memory window, a
+  count, a bit offset; the kinds are `native32.c`'s `state`). `le` writes the assembled bytes into a DOS extender's
+  program (LE) at the PE32's addresses.
+- `x87spec.h`: the x87 from Intel's manual, a soft float on 80-bit values: one rounding to 24, 53 or 64 bits by
+  the control word's PC and RC, the 15-bit exponent at every precision, the manual's NaN rules (Table 4-7), the
+  condition codes of each instruction, `fprem`'s partial remainder. The transcendentals are the host's `long double`
+  library after an exact reduction by the x87's 66-bit pi, within 2^-58.
 - `x86spec32.h`: what a 32-bit test function runs around its instruction, memory (loads, stores, the stack, PUSHAD,
   ENTER, BT on memory, the string instructions' loop), BTS, BTR, BTC; the rest is `x86spec.h`'s.
 - `run32.h`: the memory window, 4 KiB at 0x100000 at the same address on every side (the stack, then data), how it
-  is filled, and one run as a record for the wasm build.
+  is filled, and one run as a record for the wasm build: the registers, the x87's control and status words, TOP and
+  registers as 80-bit images, and `SLOT`. `x87_to_cpu` and `x87_from_cpu` move them into and out of the lifted C's
+  doubles as `rt/cpu.h`'s `f80_load` and `f80_store` do.
 - `call32.s`: runs a test function's bytes in 32-bit mode from a 64-bit process (a far return to Linux's 32-bit code
-  segment, 0x23, and back to 0x33).
+  segment, 0x23, and back to 0x33). The x87 goes in by `fxrstor` and out by `fxsave`; the host's is put back.
 - `native32.c`: each form from `PROOFS_VECTORS` (2000) states on the CPU, through the specification and through
   the lifted C, the window mapped at its address (`MAP_FIXED_NOREPLACE`), filled before each run, compared after it
   and put back; built once on the PE32's C and once (`-DGUEST_DOS`) on the LE's, where a divide error is also run
-  resuming after the instruction. `native32 case <form> <eax..edi>` shows one state, and the bytes written.
+  resuming after the instruction. `native32 case <form> <eax..edi>` shows one state, and the bytes written; `native32
+  case <form> @<n>` the form's nth (with the x87's registers on each side); `native32 classes` says why each x87
+  form differs. The x87 is compared as doubles: the CPU's registers rounded to 53 bits, C1 and the exception flags
+  masked, the tag word not compared.
   `native32 runs` writes the states for the wasm build, `native32 random ... <results>` compares its results.
 - `wasm32.c`, `wasm32.mjs`: each program's lifted C built as a 32-bit app's is (`build.rs`'s flags: wasm32 with
   threads and atomics, `-O2`; its own translation unit), linked above the window (`--no-stack-first`,
   `--global-base`), a reactor that Node calls per run; a trap of wasm's ends that run only, as a stop.
 - `native32.sh`: `can`, `lift` (clang for `i686-pc-windows-msvc`, lld-link, the lifter on both programs), `test`.
-  `known32.txt`: the forms whose lifted C differs today, by program, build and kind (as wasm, the Windows program's
-  atomics on an operand that is not aligned trap).
+  `known32.txt`: the forms whose lifted C differs today, by program, build (`*` for any) and kind (as wasm, the
+  Windows program's atomics on an operand that is not aligned trap; the x87's classes, each with an example).
 
 ### Sequences
 
