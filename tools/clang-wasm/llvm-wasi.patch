@@ -2,11 +2,12 @@ YoWASP's port of LLVM's Support library, clang's driver and lld to WASI (https:/
 commit 97196c8eeb1d on llvmorg-22.1.0+wasm: "Conditionalize use of POSIX features missing on WASI/WebAssembly"),
 refreshed for LLVM 895aa2c896ad (wasi-sdk 34's) to apply without fuzz: its libc++ part left out; what LLVM changed
 since, made the same way (AddSignalHandler's and installExceptionOrSignalHandlers's stubs take the argument they take
-now, randomAccessImpl has no madvise, the driver raises no signal, abort's <cstdlib> is included); and one fix:
+now, randomAccessImpl has no madvise, the driver raises no signal, abort's <cstdlib> is included); and two fixes:
 SafelyCloseFileDescriptor returned whatever errno was left from before (an EINVAL of a readlink made every compile
-of a larger file fail with "IO failure on output stream: Invalid argument"), now only close's.
-tools/build-clang-wasm.sh applies it. It changes what the host program calls (signals, processes, file locks,
-setjmp, madvise), not what clang or lld make. Licence: Apache-2.0 WITH LLVM-exception, as LLVM's (REUSE.toml).
+of a larger file fail with "IO failure on output stream: Invalid argument"), now only close's; sys::Wait fell off
+its end (an assert, compiled out), now returns a failed wait (ReturnCode -1). tools/build-clang-wasm.sh applies it.
+It changes what the host program calls (signals, processes, file locks, setjmp, madvise), not what clang or lld
+make. Licence: Apache-2.0 WITH LLVM-exception, as LLVM's (REUSE.toml).
 
 diff --git a/clang/include/clang/Support/Compiler.h b/clang/include/clang/Support/Compiler.h
 index d7f7a0b09..66d6c5b30 100644
@@ -668,7 +669,7 @@ index 1c0a29787..7430b5c45 100644
    if (ioctl(FileID, TIOCGWINSZ, &ws) == 0)
      Columns = ws.ws_col;
 diff --git a/llvm/lib/Support/Unix/Program.inc b/llvm/lib/Support/Unix/Program.inc
-index 489ca03b3..06a24e5f5 100644
+index 489ca03b3..3f5a2dc7e 100644
 --- a/llvm/lib/Support/Unix/Program.inc
 +++ b/llvm/lib/Support/Unix/Program.inc
 @@ -27,9 +27,11 @@
@@ -762,17 +763,22 @@ index 489ca03b3..06a24e5f5 100644
  using ::wait4;
  #endif
  
-@@ -382,6 +397,9 @@ ProcessInfo llvm::sys::Wait(const ProcessInfo &PI,
+@@ -382,6 +397,14 @@ ProcessInfo llvm::sys::Wait(const ProcessInfo &PI,
                              std::string *ErrMsg,
                              std::optional<ProcessStatistics> *ProcStat,
                              bool Polling) {
 +#if defined(__wasi__)
-+  assert(false && "Unsupported");
++  // No process was started (Execute fails on WASI): say so, as a failed wait.
++  ProcessInfo WaitResult;
++  WaitResult.ReturnCode = -1;
++  if (ErrMsg)
++    *ErrMsg = "WASI does not support waiting for subprocesses";
++  return WaitResult;
 +#else
    struct sigaction Act, Old;
    assert(PI.Pid && "invalid pid to wait on, process not started?");
  
-@@ -499,6 +517,7 @@ ProcessInfo llvm::sys::Wait(const ProcessInfo &PI,
+@@ -499,6 +522,7 @@ ProcessInfo llvm::sys::Wait(const ProcessInfo &PI,
      WaitResult.ReturnCode = -2;
    }
    return WaitResult;
