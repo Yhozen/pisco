@@ -395,6 +395,10 @@ Narbacular Drop there.
   per worker.
 - One compile at a time on the same machine: 102 to 140 s in the module against 15 to 19 s natively for hello32's
   41 compiles, about 7 times.
+- Narbacular Drop (its installer fetched by its recipe's URL, built natively through the logging wasi-sdk in 277 s):
+  all 59 compiles replayed by the module give the same objects, and the link the same `app.wasm` (8,864,105 bytes).
+  One at a time, its compiles took 461 s in the module against 269 s natively, 1.7 times: with large lifted pieces,
+  the compile itself outweighs starting Node and compiling the module.
 
 ## BP5. The player from OPFS
 
