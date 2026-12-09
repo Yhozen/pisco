@@ -4370,7 +4370,7 @@ fn extra(i: &Instruction, elf: bool, machine: bool) -> Option<String> {
         }
         M::Fist | M::Fistp | M::Fisttp => {
             let b = i.memory_size().size() * 8;
-            let v = if m == M::Fisttp { format!("(s64)FX_TRUNC(ST(0))") } else { format!("fist(c,ST(0),{b})") };
+            let v = if m == M::Fisttp { format!("fint(FX_TRUNC(ST(0)),{b})") } else { format!("fist(c,ST(0),{b})") };
             format!("M{b}({})=(u{b}){v};{}", ea(i), if m == M::Fist { "" } else { "fpop(c);" })
         }
         M::Fxch => format!("{{fpx t=ST(0);ST(0)=ST({n});ST({n})=t;}}", n = if i.op_count() > 0 { sti(i.op_register(i.op_count() - 1)) } else { 1 }), // `fxch st(i)` is (st0, sti)
