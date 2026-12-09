@@ -9,10 +9,13 @@
 # Steps (default: all): source  LLVM at wasi-sdk 34's commit, fetched shallowly, the patch applied
 #                       native  llvm-tblgen, llvm-min-tblgen and clang-tblgen for this machine
 #                       wasm    the cross build: $OUT/clang-wasm-<short sha>.wasm and its .sha256
+#                       licenses  $OUT/clang-wasm-<short sha>-LICENSES.txt: what the module is made of and under which
+#                               licences (LLVM, clang, lld; libc++, libc++abi and compiler-rt's builtins, wasi-libc and
+#                               its musl, which wasi-sdk's sysroot links into it), and its .sha256
 # Environment: WORK (default ~/scratch/clang-wasm: the source and the two builds), OUT (default $WORK/out), WASI_SDK
 # (default ~/tools/wasi-sdk-34.0-<os-cpu>: tools/setup-toolchain.sh wasi), JOBS (default nproc). ccache is used when
 # it is there. Needs cmake 3.20 or later, ninja (both from PyPI into $WORK/.venv when missing), git, python3, a C++
-# compiler. About 3 hours on 4 cores.
+# compiler. About 80 minutes on 4 cores, an hour on a GitHub runner.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 LLVM_COMMIT=895aa2c896ada719451be2e3673c83da8ddf1141   # wasi-sdk 34's src/llvm-project
@@ -30,7 +33,7 @@ command -v ninja > /dev/null || {
 # (ccache caches no compile that uses a precompiled header: with it, there are none)
 launcher=(); command -v ccache > /dev/null && launcher=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON)
 
-for step in ${*:-source native wasm}; do case $step in
+for step in ${*:-source native wasm licenses}; do case $step in
   source)
     # (a fetch of the one commit: about 300 MB, not the history's 5 GB)
     if [ "$(git -C "$SRC" rev-parse HEAD 2> /dev/null)" != $LLVM_COMMIT ]; then
@@ -84,5 +87,29 @@ for step in ${*:-source native wasm}; do case $step in
     cp "$m" "$OUT/clang-wasm-$SHORT.wasm"
     (cd "$OUT" && { command -v sha256sum > /dev/null && sha256sum "clang-wasm-$SHORT.wasm" || shasum -a 256 "clang-wasm-$SHORT.wasm"; } > "clang-wasm-$SHORT.wasm.sha256")
     echo "wasm: $OUT/clang-wasm-$SHORT.wasm, $(wc -c < "$OUT/clang-wasm-$SHORT.wasm") bytes, sha256 $(cut -d' ' -f1 "$OUT/clang-wasm-$SHORT.wasm.sha256")" ;;
-  *) echo "unknown step: $step (source, native, wasm)" >&2; exit 2 ;;
+  licenses)
+    # wasi-libc's notices: its source at wasi-sdk 34's commit, by packaging/toolchain.lock (url and sha256)
+    lock() { awk -v t="[$1]" -v k="$2" -v f="$3" '$0 == t {on = 1; next} /^\[/ {on = 0}
+      on && $1 == k { if (match($0, f " = \"[^\"]*\"")) { v = substr($0, RSTART, RLENGTH); sub(/^[^"]*"/, "", v); sub(/"$/, "", v); print v; exit } }' "$root/packaging/toolchain.lock"; }
+    url=$(lock wasi-libc source url); sum=$(lock wasi-libc source sha256); dir=$(lock wasi-libc source dir)
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+    curl -fsSL --retry 5 -o "$tmp/libc.tar.gz" "$url"
+    got=$( (command -v sha256sum > /dev/null && sha256sum "$tmp/libc.tar.gz" || shasum -a 256 "$tmp/libc.tar.gz") | cut -d' ' -f1)
+    [ "$got" = "$sum" ] || { echo "$url: sha256 $got, packaging/toolchain.lock says $sum" >&2; exit 1; }
+    tar -xzf "$tmp/libc.tar.gz" -C "$tmp" "$dir/LICENSE" "$dir/LICENSE-APACHE" "$dir/LICENSE-APACHE-LLVM" "$dir/LICENSE-MIT" "$dir/libc-top-half/musl/COPYRIGHT"
+    L=$OUT/clang-wasm-$SHORT-LICENSES.txt
+    {
+      echo "clang-wasm-$SHORT.wasm: clang and lld for wasm32-wasip1, one module, built by tools/build-clang-wasm.sh of"
+      echo "https://github.com/Yhozen/pisco from LLVM $LLVM_COMMIT ($LLVM_REPO) with"
+      echo "tools/clang-wasm/llvm-wasi.patch (YoWASP's port of LLVM's Support library to WASI, under LLVM's licence), and"
+      echo "linked with wasi-sdk 34's wasm32-wasip1 sysroot: libc++ and libc++abi (LLVM), compiler-rt's builtins (LLVM) and"
+      echo "wasi-libc ($url), which holds musl. Their licences follow, each under its path."
+      for f in llvm/LICENSE.TXT clang/LICENSE.TXT lld/LICENSE.TXT libcxx/LICENSE.TXT libcxxabi/LICENSE.TXT compiler-rt/LICENSE.TXT; do
+        printf '\n\n==== llvm-project/%s ====\n\n' "$f"; cat "$SRC/$f"; done
+      for f in LICENSE LICENSE-APACHE LICENSE-APACHE-LLVM LICENSE-MIT libc-top-half/musl/COPYRIGHT; do
+        printf '\n\n==== wasi-libc/%s ====\n\n' "$f"; cat "$tmp/$dir/$f"; done
+    } > "$L"
+    (cd "$OUT" && { command -v sha256sum > /dev/null && sha256sum "${L##*/}" || shasum -a 256 "${L##*/}"; } > "${L##*/}.sha256")
+    echo "licenses: $L, $(wc -c < "$L") bytes, sha256 $(cut -d' ' -f1 "$L.sha256")" ;;
+  *) echo "unknown step: $step (source, native, wasm, licenses)" >&2; exit 2 ;;
 esac; done
