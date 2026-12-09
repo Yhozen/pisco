@@ -56,6 +56,7 @@ export async function build(o) {
     }
     // ---- compiler: the bundle's parts, from OPFS or fetched (and kept) ----
     const parts = {}, missing = [];
+    if (json.schema !== 1) throw new Error(`builder.json: schema ${json.schema}, and this builder reads 1`);
     for (const name of PARTS) {
       const p = json.parts[name]; if (!p) throw new Error(`builder.json has no ${name}`);
       const b = await store.read(`toolchain/${p.sha256}`);

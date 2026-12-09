@@ -40,8 +40,10 @@ const byExtension = new Map([
 
 const wasmMagic = [0x00, 0x61, 0x73, 0x6d];
 
+const isWasm = (body: Uint8Array): boolean => wasmMagic.every((byte, index) => body[index] === byte);
+
 const sniff = (body: Uint8Array): string => {
-  if (wasmMagic.every((byte, index) => body[index] === byte)) {
+  if (isWasm(body)) {
     return "application/wasm";
   }
 
@@ -58,8 +60,19 @@ const sniff = (body: Uint8Array): string => {
   return "application/octet-stream";
 };
 
+// A name with no extension is typed by its bytes: an image's blob (a module, or a document), and a file named by its
+// sha256 that is a module (a part of the page's builder, play/<v>/builder.json), so that a browser compiles it as it
+// arrives. Any other file of a drive is octet-stream, whatever it holds.
+const typeOfUnnamed = (key: string, body: Uint8Array): string => {
+  if (key.startsWith("images/")) {
+    return sniff(body);
+  }
+
+  return key.startsWith("files/") && isWasm(body) ? "application/wasm" : "application/octet-stream";
+};
+
 export const contentTypeOf = (key: string, extension: string, body: Uint8Array): string =>
-  byExtension.get(extension) ?? (key.startsWith("images/") ? sniff(body) : "application/octet-stream");
+  byExtension.get(extension) ?? typeOfUnnamed(key, body);
 
 export const worthCompressing = (raw: Uint8Array, compressed: Uint8Array): boolean =>
   raw.byteLength >= 1024 && compressed.byteLength <= raw.byteLength * 0.9;

@@ -7,16 +7,16 @@ objects. Until the catalogue's page replaces it (C2), the page at `/` is the "So
 
 ## What it serves
 
-| Path                                                    | From                                                                                                                                      | `Cache-Control`                       |
-| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| `/`                                                     | the store's first page (`store/index.html`), or else the catalogue's page (below), or else the Soon page                                  | `no-cache`                            |
-| `/catalogue/`                                           | the catalogue's page, as `tools/catalogue.mjs` writes it, with a link to run each published app (below); `/catalogue` is sent there (301) | `no-cache`                            |
-| `/files/sha256/<hex>`                                   | the bucket, key as the path                                                                                                               | `public, max-age=31536000, immutable` |
-| `/images/<app>/<version>/blobs/sha256/<hex>`            | the bucket                                                                                                                                | `public, max-age=31536000, immutable` |
-| `/images/…` (anything else: `index.json`, `drive.json`) | the bucket                                                                                                                                | `no-cache`                            |
-| `/play/<version>/`                                      | the bucket, `play/<version>/index.html`; `/play/<version>` is sent there (301)                                                            | `no-cache`                            |
-| `/play/…`, `/media/…`, `/catalogue/…`, `/measured/…`    | the bucket                                                                                                                                | `no-cache`                            |
-| anything else                                           | the store (below), or else the static pages (`apps/site/public/`: the Soon page, its logo), or else the store's `404.html` (status 404)   | the store's below; the assets' own    |
+| Path                                                    | From                                                                                                                                              | `Cache-Control`                       |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| `/`                                                     | the store's first page (`store/index.html`), or else the catalogue's page (below), or else the Soon page                                          | `no-cache`                            |
+| `/catalogue/`                                           | the catalogue's page, as `tools/catalogue.mjs` writes it, with a link to run each published app (below); `/catalogue` is sent there (301)         | `no-cache`                            |
+| `/files/sha256/<hex>`                                   | the bucket, key as the path                                                                                                                       | `public, max-age=31536000, immutable` |
+| `/images/<app>/<version>/blobs/sha256/<hex>`            | the bucket                                                                                                                                        | `public, max-age=31536000, immutable` |
+| `/images/…` (anything else: `index.json`, `drive.json`) | the bucket                                                                                                                                        | `no-cache`                            |
+| `/play/<version>/`, `/play/<version>/builder/`          | the bucket, the folder's `index.html` (any folder below `/play/<version>/`); `/play/<version>` and `/play/<version>/builder` are sent there (301) | `no-cache`                            |
+| `/play/…`, `/media/…`, `/catalogue/…`, `/measured/…`    | the bucket                                                                                                                                        | `no-cache`                            |
+| anything else                                           | the store (below), or else the static pages (`apps/site/public/`: the Soon page, its logo), or else the store's `404.html` (status 404)           | the store's below; the assets' own    |
 
 This is the server [docs/spec/image.md](../docs/spec/image.md#an-image-over-http) asks for: content-addressed
 objects never change; the documents and the page are revalidated (`no-cache`, a 304 when they have not changed).
@@ -53,17 +53,25 @@ Worker sees to `br, gzip`). `Content-Length` is then the compressed size; the si
 `drive.json`. Responses carry `Vary: Accept-Encoding` and their own `ETag`; a matching `If-None-Match` gets 304.
 
 **Content types** come from the file's extension; a blob of an image without one is `application/wasm` if it starts
-with wasm's magic, `application/json` if it parses as JSON, `application/octet-stream` otherwise. Files under
-`/files/` are `application/octet-stream`.
+with wasm's magic, `application/json` if it parses as JSON, `application/octet-stream` otherwise. A file under
+`/files/` is `application/wasm` if it starts with wasm's magic (a part of the builder in a page, so that a browser
+can compile it as it arrives), `application/octet-stream` otherwise, whatever else it holds.
+
+**The builder in a page** of a release (`docs/spec/image.md#the-builder-in-a-page`) is `/play/<version>/builder.json`,
+its page `/play/<version>/builder/`, and its parts under `/files/sha256/`, beside the drives' files. `publish.yml`'s
+job `builder` puts them from the release's `builder-<version>.tar.gz`.
 
 ## Putting files in the bucket
 
 `pnpm put <tree> [--bucket pisco-files]` puts a folder laid out as the site serves it (`images/`, `files/`, `play/`:
 what `tools/web-export.mjs` writes; `catalogue/`, `measured/`, `media/`: what `tools/catalogue.mjs` and the release's
 measurements write) through Cloudflare's API. Content-addressed objects already there are
-skipped, and one whose content's sha256 is not its name is refused. Content-addressed objects go first, the rest
+skipped (so one put before a change to its type keeps the type it was put with: a module put under `files/` before
+it was sent as `application/wasm` stays `application/octet-stream` until it is removed and put again), and one whose
+content's sha256 is not its name is refused. Content-addressed objects go first, the rest
 after, so an `index.json` never names a blob that is not there yet. It reads `CLOUDFLARE_API_TOKEN` (R2 write) and
-`CLOUDFLARE_ACCOUNT_ID`.
+`CLOUDFLARE_ACCOUNT_ID`. With `--dry-run` it reads and checks the tree the same way, prints each object's key, type
+and size, and puts nothing; it needs no secret.
 
 `publish.yml` does it for each app it publishes, after pushing it to the registry: `tools/web-export.mjs` writes the
 image and the page to `out/site/`, and `pnpm put ../out/site` puts them. Only for a real publication (never a dry
@@ -88,7 +96,8 @@ pnpm install --frozen-lockfile
 CI=true pnpm infra:plan --stage prod     # must show only: [Files] create (pisco-files), [Site] create (pisco-site)
 pnpm infra:deploy --stage prod           # the domain pisco.rccpr.tech must be free (the placeholder destroyed first)
 pnpm smoke:seed                          # puts the smoke test's one file (324 KB) in pisco-files
-pnpm smoke                               # checks https://pisco.rccpr.tech (PISCO_SITE=<url> for another)
+pnpm smoke                               # checks https://pisco.rccpr.tech (PISCO_SITE=<url> for another); the builder
+                                         # in a page too, once the catalogue names one (skipped before)
 ```
 
 State lives in the Worker `alchemy-state-store-pisco`, never the account's shared store.

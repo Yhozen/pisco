@@ -77,12 +77,19 @@ export const targetOf = (pathname: string): Target => {
     return { kind: "assets" };
   }
 
-  if (pathname === "/catalogue" || (parts[0] === "play" && parts.length === 2 && segment.test(parts[1] ?? ""))) {
+  // A release's page and the builder's page beside it are folders: /play/<v> and /play/<v>/builder are sent to theirs.
+  const isPlayFolder =
+    parts[0] === "play" &&
+    segment.test(parts[1] ?? "") &&
+    (parts.length === 2 || (parts.length === 3 && parts[2] === "builder"));
+
+  if (pathname === "/catalogue" || isPlayFolder) {
     return { kind: "redirect", location: `${pathname}/` };
   }
 
+  // A folder below a release's page (/play/<v>/, /play/<v>/builder/) is its index.html.
   const named =
-    parts[0] === "play" && parts.length === 3 && parts[2] === "" ? [...parts.slice(0, 2), "index.html"] : parts;
+    parts[0] === "play" && parts.length >= 3 && parts.at(-1) === "" ? [...parts.slice(0, -1), "index.html"] : parts;
 
   const key = named.join("/");
 

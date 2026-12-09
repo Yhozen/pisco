@@ -10,6 +10,8 @@
 # By hand (workflow_dispatch, dry_run by default) and on a pull request that touches it, a dry run: the same builds,
 # pushed to the test registry (tests/registry.mjs) inside the job, never to ghcr.io. By hand, `apps` names the apps
 # to do (one image published again: gh workflow run publish.yml -f dry_run=false -f apps=hello32).
+# The job `builder` puts the release's builder in a page (builder-<v>.tar.gz) on the site the same way; in a dry run it
+# makes the bundle itself and checks the tree with `pnpm put --dry-run`.
 name: publish
 on:
   release:
@@ -17,9 +19,9 @@ on:
   workflow_dispatch:
     inputs:
       dry_run: { description: "push to a test registry in the job, not to ghcr.io", type: boolean, default: true }
-      apps: { description: "only these apps (names with spaces between; empty: every app of tools/publish.sh --list)", type: string, default: "" }
+      apps: { description: "only these apps (names with spaces between; empty: every app of tools/publish.sh --list, and the builder); builder: the builder in a page", type: string, default: "" }
   pull_request:
-    paths: ['packaging/registry.toml', 'packaging/toolchain.lock', 'parts.toml', 'tools/parts.mjs', 'tools/measure.mjs', 'tools/publish.sh', 'crates/pisco/src/gen.rs', 'crates/pisco/src/native.rs', '.github/workflows/publish.yml', 'crates/pisco/src/registry.rs']
+    paths: ['packaging/registry.toml', 'packaging/toolchain.lock', 'parts.toml', 'tools/parts.mjs', 'tools/measure.mjs', 'tools/publish.sh', 'crates/pisco/src/gen.rs', 'crates/pisco/src/native.rs', '.github/workflows/publish.yml', 'crates/pisco/src/registry.rs', 'tools/builder-bundle.sh', 'tools/in-tab.mjs', 'tools/web-export.mjs', 'web/builder/**', 'cloud/apps/site/scripts/**']
 permissions:
   contents: read
 concurrency: { group: "publish-${{ github.ref }}", cancel-in-progress: true }
@@ -38,10 +40,11 @@ jobs:
         run: |
           all=$(tools/publish.sh --list)
           if [ -n "$ONLY" ]; then
-            for a in $ONLY; do grep -qx -- "$a" <<< "$all" || { echo "$a is not one of the apps published: $(echo $all)"; exit 1; }; done
-            all=$(printf '%s\n' $ONLY)
+            # (`builder` names the job builder below, not an app)
+            for a in $ONLY; do [ "$a" = builder ] || grep -qx -- "$a" <<< "$all" || { echo "$a is not one of the apps published, nor builder: $(echo $all)"; exit 1; }; done
+            all=$(printf '%s\n' $ONLY | grep -vx builder || true)
           fi
-          echo "apps=$(jq -R . <<< "$all" | jq -sc .)" >> "$GITHUB_OUTPUT"
+          echo "apps=$(grep . <<< "$all" | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
   app:
     needs: list
     strategy:
@@ -52,7 +55,7 @@ jobs:
     # a prerelease (the experimental Bun host's, v<version>-bun.<n>) publishes nothing: its kits run v<version>'s images.
     # Known by its tag too (a '-' in it): when v0.2.0-bun.1 was published, the event did not say prerelease, and only
     # the tag check below stopped these jobs
-    if: ${{ !(github.event_name == 'release' && (github.event.release.prerelease || contains(github.event.release.tag_name, '-'))) }}
+    if: ${{ !(github.event_name == 'release' && (github.event.release.prerelease || contains(github.event.release.tag_name, '-'))) && needs.list.outputs.apps != '[]' }}
     timeout-minutes: 120
     permissions:
       contents: write   # site-<app>.tar.gz attached to the release
@@ -107,3 +110,71 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with: { name: "publish-${{ matrix.app }}", path: "out/publish/*.log", if-no-files-found: ignore }
+  # The builder in a page (docs/spec/image.md#the-builder-in-a-page): the release's builder-<v>.tar.gz (release.yml),
+  # its parts under files/sha256/ and play/<v>/builder.json, with the player's and the builder's pages
+  # (tools/web-export.mjs: play/<v>/builder/), put on the site as the apps are; then catalogue.yml, which runs after
+  # this workflow, names it in the catalogue (`builder`). In a dry run the bundle is made here (tools/builder-bundle.sh)
+  # and the tree is read and checked by `pnpm put --dry-run`, which puts nothing and needs no secret.
+  builder:
+    # by hand: when `apps` is empty or names builder
+    if: ${{ !(github.event_name == 'release' && (github.event.release.prerelease || contains(github.event.release.tag_name, '-'))) && (github.event_name != 'workflow_dispatch' || inputs.apps == '' || contains(format(' {0} ', inputs.apps), ' builder ')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      DRY_RUN: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+      SITE: ${{ vars.PISCO_CLOUD_DEPLOY != 'false' && secrets.CLOUDFLARE_API_TOKEN != '' }}
+      LEFTHOOK: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: the tag is pisco's version
+        if: github.event_name == 'release'
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)
+          [ "$GITHUB_REF_NAME" = "v$v" ] || { echo "the release's tag $GITHUB_REF_NAME is not v$v (crates/pisco/Cargo.toml)"; exit 1; }
+      - name: "by hand, for real: the release's tag, so that the pages are the bundle's"
+        if: github.event_name == 'workflow_dispatch' && env.DRY_RUN != 'true'
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)
+          git fetch --depth 1 origin tag "v$v" && git checkout -q "v$v"
+      - name: the release's bundle
+        if: env.DRY_RUN != 'true'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml); mkdir -p out/rel out/builder-site
+          gh release download "v$v" -p "builder-$v.tar.gz" -D out/rel
+          tar -xzf "out/rel/builder-$v.tar.gz" -C out/builder-site
+      - name: "toolchains (a dry run: the bundle made here)"
+        if: env.DRY_RUN == 'true'
+        uses: actions/cache@v4
+        with: { path: ~/tools, key: "toolchain-builder-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}" }
+      - name: "the bundle, made here as release.yml makes it (a dry run)"
+        if: env.DRY_RUN == 'true'
+        run: |
+          tools/setup-toolchain.sh wasi mingw && rustup target add wasm32-wasip1
+          tools/builder-bundle.sh out/builder-site
+      - name: "the tree: builder.json, its parts, and the pages (play/<v>/ and play/<v>/builder/)"
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)
+          test -s out/builder-site/play/$v/builder.json
+          node tools/web-export.mjs out/builder-site
+          test -s out/builder-site/play/$v/builder/index.html
+      - name: "read and checked as a put reads it, nothing put (pnpm put --dry-run)"
+        run: |
+          corepack enable && cd cloud && pnpm install --frozen-lockfile
+          env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_ACCOUNT_ID pnpm put --dry-run ../out/builder-site > ../out/builder-put.txt
+          tail -1 ../out/builder-put.txt
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' ../crates/pisco/Cargo.toml)
+          h=$(node -p "require('../out/builder-site/play/$v/builder.json').parts.pisco.sha256")
+          grep -qx "files/sha256/$h application/wasm [0-9]*" ../out/builder-put.txt || { echo "pisco.wasm is not put as application/wasm"; exit 1; }
+      - name: put on https://pisco.rccpr.tech (cloud/README.md)
+        if: env.DRY_RUN != 'true' && env.SITE == 'true'
+        env: { CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_API_TOKEN }}", CLOUDFLARE_ACCOUNT_ID: "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}" }
+        run: cd cloud && pnpm put ../out/builder-site
+      - name: the tree's list of objects
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: builder-put, path: out/builder-put.txt, if-no-files-found: ignore }

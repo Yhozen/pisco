@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// node tools/catalogue.mjs [--out <dir>] [--sources <sources.toml>] [--measured <dir>]: the catalogue of apps, without a server
+// node tools/catalogue.mjs [--out <dir>] [--sources <sources.toml>] [--measured <dir>] [--builder <tree>]: the catalogue of apps, without a server
 // (docs/images.md#the-catalogue): <dir>/index.json and <dir>/index.html, from the official recipes (recipes/) and the
 // listed sources (sources.toml, or --sources: each fetched, one commit, only its recipes/). For each app: its base,
 // what it needs (ready to pull / fetched from its publisher / your own file, with each input's sha256 and where),
@@ -8,10 +8,12 @@
 // read and prints the list. --measured: what tools/publish.sh measured of this version's images
 // (<dir>/<app>/<version>.json: docs/spec/catalogue.md#what-a-release-measures). .github/workflows/catalogue.yml writes it into out/site/catalogue/ (the site's /catalogue/,
 // which .github/workflows/catalogue.yml puts on the site: docs/spec/catalogue.md#where), and pisco search reads index.json when there is
-// no checkout (packaging/registry.toml's catalogue).
+// no checkout (packaging/registry.toml's catalogue). --builder: this version's builder in a page as the site has it
+// (the catalogue's `builder`); each app's `in_tab` is tools/in-tab.mjs's.
 // Recipes are read by pisco itself (pisco recipe <dir> --json: the one reader of recipes); PISCO says which pisco.
-import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import { execFileSync } from 'node:child_process';
+import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import crypto from 'node:crypto'; import zlib from 'node:zlib'; import { execFileSync } from 'node:child_process';
 import { readParts, appParts } from './parts.mjs'; import { readListing, needsGpu, touchOption, levels as readLevels } from './listing.mjs';
+import { inTab, readRecipeToml } from './in-tab.mjs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const opt = (k) => { const i = process.argv.indexOf(k); return i < 0 ? null : process.argv[i + 1]; };
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -62,6 +64,8 @@ function entry(r, source, ns, dir) {
     needs, image, unpublished: (!ns && unpublished[r.name]) || null, level: ns ? null : (levels[r.name]?.full ?? null), inputs, install,
     ...(ns ? {} : appParts(r.name, version, partsList) ?? {}),
     ...(listing && !lerr.length ? listing : {}), needs_gpu: needsGpu(r.from, r.run), checked: ns ? null : (levels[r.name]?.checked ?? null),
+    // the builder in a page builds it (tools/in-tab.mjs): an official recipe only, as the bundle carries those
+    in_tab: !ns && inTab(readRecipeToml(dir)),
   };
 }
 
@@ -114,7 +118,35 @@ for (const f of (fs.existsSync(path.join(root, 'listings')) ? fs.readdirSync(pat
   withoutRecipe.push({ app: f.replace(/\.toml$/, ''), ...listing, platform, needs_gpu: needsGpu(listing.base) });
 }
 
-const index = { schema: 1, pisco: version, images, apps, without_recipe: withoutRecipe };
+// --builder <tree>: this version's builder in a page as the site has it (play/<v>/builder.json and files/sha256/,
+// tools/builder-bundle.sh; .github/workflows/catalogue.yml gives it only once the site has that builder.json). bytes:
+// what a first build fetches, each part as the site sends it to a browser that takes gzip (its gzip -9 copy where
+// the uploader keeps one: at least 1 KiB and a tenth smaller, cloud/apps/site/scripts/objects.ts)
+let builder = null;
+const builderTree = opt('--builder');
+if (builderTree) {
+  const f = path.join(builderTree, 'play', version, 'builder.json');
+  if (!fs.existsSync(f)) errors.push(`--builder ${builderTree}: no play/${version}/builder.json`);
+  else {
+    const b = JSON.parse(fs.readFileSync(f, 'utf8')); let bytes = 0;
+    if (b.schema !== 1 || b.pisco !== version) errors.push(`${f}: not pisco ${version}'s builder.json`);
+    for (const [name, p] of Object.entries(b.parts ?? {})) {
+      const file = path.join(builderTree, 'files/sha256', p.sha256), raw = fs.existsSync(file) ? fs.readFileSync(file) : null;
+      if (!raw || raw.length !== p.size || crypto.createHash('sha256').update(raw).digest('hex') !== p.sha256) { errors.push(`${f}: its part ${name} is not files/sha256/${p.sha256} of ${p.size} bytes`); continue; }
+      if (name === 'licenses') continue;   // (published beside the parts; a build does not fetch it)
+      // the uploader's rule (worthCompressing in cloud/apps/site/scripts/objects.ts): its gzip -9 copy when that is
+      // at least 1 KiB raw and a tenth smaller
+      const gz = zlib.gzipSync(raw, { level: 9 }).length;
+      bytes += raw.length >= 1024 && gz <= raw.length * 0.9 ? gz : raw.length;
+    }
+    builder = { pisco: version, bytes };
+    // in_tab only for an app this builder's kit carries, with the inputs its recipe has here
+    const carried = new Map((b.apps ?? []).map((a) => [a.name, (a.inputs ?? []).join(' ')]));
+    for (const a of apps) if (a.in_tab && carried.get(a.app) !== a.inputs.map((i) => i.id).join(' ')) a.in_tab = false;
+  }
+}
+
+const index = { schema: 1, pisco: version, images, ...(builder ? { builder } : {}), apps, without_recipe: withoutRecipe };
 const NEEDS = { pull: 'ready to pull', publisher: 'fetched from its publisher', yours: 'your own file', checkout: 'built in a checkout' };
 const size = (n) => (n == null ? '' : `, ${(n / 1e6).toFixed(1)} MB`);
 const inputHtml = (i) => {

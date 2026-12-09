@@ -1,6 +1,15 @@
 # Licences in cloud/ (cloud/AGENTS.md). Our own files are the root REUSE.toml's (GPL-2.0-or-later); these were copied
 # from others and keep their licence: the rat-stack skills (adapted, .agents/skills/UPSTREAM.md) and anti-slop
 # (unchanged, tools/oxlint/anti-slop/UPSTREAM.md), with ESLint Stylistic's rule inside it.
+#
+# What the site serves from its bucket is not in this folder, so it has no annotation here. Of others' work it
+# publishes with each release (THIRD_PARTY.md has each one's source):
+#   the builder in a page (/play/<v>/builder.json and its parts under /files/sha256/, docs/spec/image.md):
+#     LLVM's clang, lld and headers, built by YoWASP              Apache-2.0 WITH LLVM-exception; YoWASP's: Apache-2.0
+#     wasi-sdk 34's sysroot: wasi-libc                              Apache-2.0 WITH LLVM-exception, MIT, BSD-2-Clause
+#                            compiler-rt's builtins                 Apache-2.0 WITH LLVM-exception
+#   the pages (/play/<v>/third_party/browser_wasi_shim/)            MIT OR Apache-2.0
+# Their licence texts are published with them: the builder's `licenses` part, and the shim's LICENSE-* beside it.
 version = 1
 
 [[annotations]]

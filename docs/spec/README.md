@@ -21,7 +21,7 @@ The idea is winepak's (a packaged program that just works), with what Lutris, Bo
 |---|---|
 | [recipe.md](recipe.md) | the recipe (`recipe.toml`), schema 1: every key, and the lists of names it may use |
 | [base.md](base.md) | what a base promises its apps, its libraries, and when its version changes |
-| [image.md](image.md) | the image: its layout, media types, config, layers, and how its files behave; an image over HTTP (`drive.json`, its files by sha256) |
+| [image.md](image.md) | the image: its layout, media types, config, layers, and how its files behave; an image over HTTP (`drive.json`, its files by sha256), and the builder in a page (`builder.json`) |
 | [sessions.md](sessions.md) | sessions (what a player does, scripted) and what "the app works" means |
 | [distribution.md](distribution.md) | what may be published (the recipe, never what is made of the user's files) and how an app is named |
 | [local.md](local.md) | PISCO on a person's computer: the local server's address, its API (`/v1/`), and the events of a build a page follows |

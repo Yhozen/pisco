@@ -12,7 +12,7 @@ name: catalogue
 on:
   push:
     branches: [main]
-    paths: ['recipes/**', 'listings/**', 'sources.toml', 'parts.toml', 'docs/status.md', 'packaging/registry.toml', 'tools/catalogue.mjs', 'tools/parts.mjs', 'tools/listing.mjs', 'tools/toml.mjs', 'cloud/apps/store/**', 'cloud/pnpm-lock.yaml', 'docs/design/store/**', 'docs/img/pisco.png', '.github/workflows/catalogue.yml']
+    paths: ['recipes/**', 'listings/**', 'sources.toml', 'parts.toml', 'docs/status.md', 'packaging/registry.toml', 'tools/catalogue.mjs', 'tools/in-tab.mjs', 'tools/parts.mjs', 'tools/listing.mjs', 'tools/toml.mjs', 'cloud/apps/store/**', 'cloud/pnpm-lock.yaml', 'docs/design/store/**', 'docs/img/pisco.png', '.github/workflows/catalogue.yml']
   release:
     types: [published]
   workflow_run:
@@ -40,7 +40,15 @@ jobs:
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml); mkdir -p out/release
           gh release download "v$v" -p 'site-*.tar.gz' -D out/release 2> /dev/null || echo "v$v: no measurements attached (yet)"
           for f in out/release/site-*.tar.gz; do [ -f "$f" ] && tar -xzf "$f" -C out; done; true
-      - run: node tools/catalogue.mjs --out out/site/catalogue --measured out/site/measured
+      - name: "this version's builder in a page (builder-<v>.tar.gz), when the site has its builder.json (publish.yml)"
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml); mkdir -p out/rel out/builder
+          if gh release download "v$v" -p "builder-$v.tar.gz" -D out/rel 2> /dev/null && tar -xzf "out/rel/builder-$v.tar.gz" -C out/builder \
+            && curl -fsS "https://pisco.rccpr.tech/play/$v/builder.json" | cmp -s - "out/builder/play/$v/builder.json"; then
+            echo "BUILDER=--builder out/builder" >> "$GITHUB_ENV"
+          else echo "v$v: its builder is not on the site (yet)"; fi
+      - run: node tools/catalogue.mjs --out out/site/catalogue --measured out/site/measured $BUILDER
       - uses: actions/upload-artifact@v4
         with: { name: site, path: out/site/, if-no-files-found: error }
       - name: put on https://pisco.rccpr.tech (the catalogue, and what the release measured)

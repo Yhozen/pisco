@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-import { Config, Context, Effect, Layer, Redacted, Schedule, Schema } from "effect";
+import { Config, Console, Context, Effect, Layer, Redacted, Schedule, Schema } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 export class StoreError extends Schema.TaggedError<StoreError>()("StoreError", {
@@ -22,6 +22,20 @@ const Listing = Schema.Struct({
 });
 
 const encodeKey = (key: string) => key.split("/").map(encodeURIComponent).join("/");
+
+// A dry run (`pnpm put --dry-run`): the tree is read and checked as for a put (its paths, its content-addressed
+// names, each object's type), each object is said with its type, and nothing is sent anywhere. It needs no secret,
+// and holds nothing: every object counts as put.
+export const dryRunStore = (bucket: string) =>
+  Layer.succeed(
+    Store,
+    Store.of({
+      name: `${bucket} (a dry run)`,
+      has: () => Effect.succeed(false),
+      put: (key, body, contentType) =>
+        key.startsWith("gzip/") ? Effect.void : Console.log(`${key} ${contentType} ${body.byteLength}`),
+    }),
+  );
 
 export const cloudflareStore = (bucket: string) =>
   Layer.effect(

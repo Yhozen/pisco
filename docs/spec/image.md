@@ -158,8 +158,10 @@ local server and the hosted site serve it):
 /images/<app>/<version>/index.json          the image's index.json, as in its layout
 /images/<app>/<version>/blobs/sha256/<d>    the manifest, the config and the modules (not the file layers)
 /images/<app>/<version>/drive.json          the file layers stacked (below)
-/files/sha256/<hex>                         every file of every drive, once, named by the sha256 of its bytes
+/files/sha256/<hex>                         a file by the sha256 of its bytes, once: a drive's, or the page builder's
 /play/<version>/                            the page of that version of pisco, which runs ?app=<app>
+/play/<version>/builder.json                the builder in a page of that version: its parts (below)
+/play/<version>/builder/                    its page and its workers, which read ../builder.json
 ```
 
 `<version>` is the version of `pisco` that built the image, and the page of the same version runs it: the host
@@ -201,9 +203,42 @@ What a server sends:
 | Path | `Cache-Control` | Compressed |
 |---|---|---|
 | `blobs/sha256/<d>`, `files/sha256/<hex>` | `public, max-age=31536000, immutable`: they never change | when it makes them smaller (`br` or `gzip`, as the browser asks) |
-| `index.json`, `drive.json`, the page | short-lived (`no-cache`): a new export replaces them | yes |
+| `index.json`, `drive.json`, `builder.json`, the page | short-lived (`no-cache`): a new export replaces them | yes |
+
+A blob or a file whose first four bytes are a WebAssembly module's (`\0asm`) is sent as `Content-Type:
+application/wasm`, so that a browser can compile it as it arrives and keep its code; any other blob or file with no
+extension as `application/octet-stream` (a blob that is JSON, the manifest and the config, may be sent as
+`application/json`).
 
 Every response has `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp` and
 `Cross-Origin-Resource-Policy: same-origin`: the page needs shared memory, which needs cross-origin isolation, and
 keeps an app's saves in OPFS, which belongs to the origin. The store, the page and the images are served from one
 origin. A server should answer `Range` for the files (a seek in a video, a host that reads part of a file).
+
+### The builder in a page
+
+A release of `pisco` also publishes a builder that runs in a browser tab with nothing installed
+([docs/building-in-the-page.md](../building-in-the-page.md)): `pisco` and the lifter for WebAssembly, a kit, a
+sysroot and a compiler, each a file under `/files/sha256/`, listed by `/play/<version>/builder.json`. The release
+attaches the same tree as `builder-<version>.tar.gz` (`tools/builder-bundle.sh` makes it). Its parts are at
+`../../files/sha256/<hex>` from `builder.json`. The catalogue says when a version's builder is published
+([catalogue.md](catalogue.md), `builder`). `pisco serve` does not serve it.
+
+`builder.json` is a JSON document:
+
+| Field | Means |
+|---|---|
+| `schema` | 1. A builder must refuse a `schema` it does not know |
+| `pisco` | the version of `pisco` it is; the images it builds are that version's, run by `/play/<pisco>/` |
+| `clang_version` | the first line of its compiler's `--version`, which the build records in every lift key and in the config's `build.clang`; a compiler that says another refuses to run |
+| `apps` | the apps whose recipes its kit carries, each `{ name, inputs }`: the recipe's name and its inputs' `id`s, in order |
+| `parts` | each part by name, `{ sha256, size }`: the file `/files/sha256/<sha256>` of `size` bytes |
+
+The parts: `pisco` (`pisco.wasm`), `lifter` (`lifter.wasm`), `kit` (a tar of a kit's `bases/`, `rt/`,
+`apis/i686/`, `kit.json` and `recipes/<app>/` for each of `apps`, as they are at the release's tag), `sysroot` (a tar
+of the C part of wasi-sdk 34's `wasm32-wasip1-threads` sysroot, at wasi-sdk's own paths), and the compiler's: today
+YoWASP's clang, `clang.js` and its modules `clang.core` to `clang.core4`, and `clang.resources` (a tar of clang's own
+headers). `licenses` is a tar of the licence texts of what the other parts carry of others' work, a folder each
+(`<who>/<file>`: wasi-libc's, compiler-rt's, and the compiler's): a builder does not read it. A builder must check
+each part it uses against its sha256 first. The recipes in the kit are the official ones `tools/in-tab.mjs` names
+(the catalogue's `in_tab`), and `hello32`, which the tests build.

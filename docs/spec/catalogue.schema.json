@@ -23,31 +23,30 @@
       "type": "string",
       "description": "where the official images are (packaging/registry.toml's images)"
     },
-    "apps": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/app"
-      }
-    },
     "builder": {
-      "type": [
-        "object",
-        "null"
-      ],
-      "description": "added, from BP3 on: the builder in the page this site publishes (docs/building-in-the-page.md): its version, whose /play/<pisco>/builder.json and builder/ are there, and the bytes a first build fetches; absent or null where none is",
+      "type": "object",
       "required": [
         "pisco",
         "bytes"
       ],
       "additionalProperties": false,
+      "description": "added: the builder in a page of this version, present only once its /play/<pisco>/builder.json is published on the site (docs/spec/image.md#the-builder-in-a-page); absent, never null, where none is",
       "properties": {
         "pisco": {
-          "type": "string"
+          "type": "string",
+          "description": "its version: its list is /play/<pisco>/builder.json"
         },
         "bytes": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "what a first build fetches: every part as the site sends it to a browser that takes gzip"
         }
+      }
+    },
+    "apps": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/app"
       }
     },
     "without_recipe": {
@@ -399,6 +398,10 @@
           "type": "boolean",
           "description": "derived: whether it draws, as the player decides it from the config (web/image.mjs settings(config).draws)"
         },
+        "in_tab": {
+          "type": "boolean",
+          "description": "added, derived: whether the builder in a page builds it (tools/in-tab.mjs): an official recipe of pinned, dropped files on a base the bundle carries, with no [warmup], no [shaders] translate, no wasm64, no copy step, no folder or Steam-only input; with builder, only an app its builder.json names; absent where the writer is older"
+        },
         "checked": {
           "type": [
             "object",
@@ -588,10 +591,6 @@
               ]
             }
           }
-        },
-        "in_tab": {
-          "type": "boolean",
-          "description": "added, derived, from BP3 on: whether the builder in the page builds it (docs/building-in-the-page.md, \"The apps it builds\"); absent where the writer is older"
         },
         "play": {
           "type": [

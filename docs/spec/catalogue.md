@@ -27,8 +27,8 @@ schema 1, and none is removed or changes its meaning. `pisco` 0.2.0 reads `schem
 | `schema` | 1 |
 | `pisco` | the version of the `pisco` that wrote it; the images it names are that version's |
 | `images` | where the official images are (`<images>/<app>:<pisco>`) |
+| `builder` | added: the [builder in a page](image.md#the-builder-in-a-page) of this version, `{ pisco, bytes }`, present only once the site has its `/play/<pisco>/builder.json` (`tools/catalogue.mjs --builder <tree>`); absent, never null, where none is published or the writer is older, and the store then offers no build in a tab. `bytes`: what a first build fetches (its `licenses` part aside), every part as the site sends it to a browser that takes gzip (its gzip copy where the site keeps one), not the parts' raw sizes |
 | `apps` | one entry per app, below |
-| `builder` | added, from BP3 on ([building-in-the-page.md](../building-in-the-page.md#bp3-published-per-release)): the builder in the page this site publishes, `{ pisco, bytes }`: the version whose `/play/<pisco>/builder.json` and `builder/` are there, and the bytes a first build fetches (its parts as sent, with gzip). Absent or null where none is published: the store then offers no build in a tab |
 | `without_recipe` | added: apps that run but have no recipe yet (none today: Daggerfall, the PS5 demo and Stockfish have recipes now): each a [listing](#listings), with `app`, `base`, `platform`, `state` (how far it runs), `why` (why there is no recipe) and `needs_gpu`. `pisco install` cannot install them, so they are not in `apps` |
 
 Each app:
@@ -67,11 +67,11 @@ Each app:
 | `touch` | added, experimental: its listing's [`[touch]`](#touch), `{ pad: [{ control, label }] }`, or null when it has none |
 | `card` | added: its listing's [`[card]`](#card), `{ colours: [a, b], ink, motif, face }`, or null when it has none |
 | `needs_gpu` | added, derived: whether it draws, so a page can say what is missing before it fetches anything (the player's `needs=webgpu`, [docs/player.md](../player.md)). Decided as the player decides it from the config (`web/image.mjs`: a Windows app draws when it has a `run.display`; a Linux app or a machine's does not; the consoles', the PS5's, DOS's and the Ataris' always do) |
+| `in_tab` | added, derived: whether the [builder in a page](image.md#the-builder-in-a-page) builds it, so that a store can offer to build it in the browser with nothing installed. True for an official recipe whose inputs are all files the person drops, each pinned by `sha256` (none `built_by`, `unpinned`, a folder, or only from Steam), on a base the bundle carries (`windows-x86`, `windows-x64`, `ps5`, `atari-2600`, `atari-800xl`), with no `[warmup]`, no `[shaders] translate`, no `width = "wasm64"` and no `copy` step (`tools/in-tab.mjs`, which also names the recipes the bundle carries). A listed source's app is false: the bundle carries only the official recipes. With `builder`, only an app whose recipe that builder carries (its `builder.json`'s `apps`). Absent where the writer is older |
 | `checked` | added, derived from [status.md](../status.md#levels): `level` (`builds`, `starts`, `plays`) apart from its `note`, the `oracle`, the `tests` (steps of `tests/run.sh`), and `date`, the day the app's row there last changed (from git; null where the history is not there) |
 | `measured` | added, measured when the release ran its image ([below](#what-a-release-measures)): `date`, `machine`, `host`, `how`, `first_seconds`, `end_seconds`, `image` (the manifest's digest); null when not measured |
 | `download` | added, derived from the image: what a page fetches, `bytes` and `gzip`, `files`, `file_bytes`, `module_bytes`; null when not measured |
 | `media` | added: the site's paths of its `poster` and `recording`, or null |
-| `in_tab` | added, derived, from BP3 on: whether the builder in the page builds it ([building-in-the-page.md](../building-in-the-page.md#what-is-decided), "The apps it builds"): a recipe of pinned, dropped files on a base the bundle has, with no `[warmup]`, no `[shaders] translate`, no `width = "wasm64"`, no `copy` steps and no folder or Steam-only input. Absent where the writer is older |
 | `play` | added: a published app's link to the player on the same site, `/play/<version>/?app=<app>`, with `&needs=webgpu` when it draws and `&touch=<controls>` when its listing has [`[touch]`](#touch) ([player.md](../player.md)); null otherwise |
 <!-- /catalogue-app -->
 

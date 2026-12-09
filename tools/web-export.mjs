@@ -8,6 +8,8 @@
 //                                         file's pieces by theirs)
 //   files/sha256/<hex>                    every file of every drive, once
 //   play/<v>/                             the page (web/: what the browser loads of it), which runs ?app=<app>
+//   play/<v>/builder/                     the builder in a page (web/builder/), which reads ../builder.json and the
+//                                         blobs it names (tools/builder-bundle.sh writes them; a release publishes them)
 //   play/<v>/npm/agentfs-browser.js       with --state: what the page's &state= needs (tools/setup-agentfs.sh page,
 //                                         16 MB). Without it, a page asked for &state= says `no-state` and runs as
 //                                         without
@@ -67,6 +69,12 @@ if (player) {
     for (const m of text.toString().matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*)['"](\.{1,2}\/[^'"]+)['"]/g)) take(path.posix.normalize(path.posix.join(path.posix.dirname(rel), m[1])));
   };
   for (const f of fs.readdirSync(path.join(web, 'browser')).sort()) take(`browser/${f}`);
+  // the builder in a page (docs/building-in-the-page.md), beside the builder.json a release publishes: every file of
+  // web/builder/ (its workers are not imports) but node.mjs, which is Node's
+  for (const f of fs.readdirSync(path.join(web, 'builder')).sort()) if (f !== 'node.mjs') take(`builder/${f}`);
+  // others' code goes with its licence: the LICENSE* files of each third_party/<name>/ a page takes from
+  for (const dir of new Set([...seen].map((rel) => /^third_party\/[^/]+\//.exec(rel)?.[0]).filter(Boolean)))
+    for (const f of fs.readdirSync(path.join(web, dir)).sort()) if (/^(LICEN[CS]E|COPYING)/i.test(f)) take(`${dir}${f}`);
   // play/<v>/index.html: the page's own, its paths from one folder up, and the version it runs images of
   const html = fs.readFileSync(path.join(web, 'browser/index.html'), 'utf8')
     .replace(/(<script[^>]*\bsrc=")(?!\w+:|\/)/g, '$1browser/').replace(/(<link[^>]*\bhref=")(?!\w+:|\/)/g, '$1browser/')
