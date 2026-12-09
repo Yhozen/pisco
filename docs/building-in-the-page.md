@@ -418,6 +418,14 @@ now clang-wasm by default (`COMPILER=yowasp` keeps BP2's).
   `clang-wasm-build-*` (always fresh: `workflow_dispatch` reaches only what is on the default branch). Its artifact
   has the module, its licences, their sha256 and `inputs.sha256` (the script's, the patch's, the workflow's and
   wasi-sdk's clang's sha256, the commit and the run), and each file has a build provenance attestation.
+- Where the published module comes from: run 48187659408 built it first (from b1307c6b, before the review's patch
+  fix to `sys::Wait` and the licences step). Run 48204052484, from fbf2ff69 (tag `clang-wasm-build-1`, `fresh`: no
+  ccache, 0 of 2,757 compiles from a cache, 3,707 s), whose `tools/build-clang-wasm.sh`, `llvm-wasi.patch` and
+  workflow are byte-identical to this pull request's (sha256 `51ee6e78...`, `f95dfa72...`, `adfc708f...`), built
+  the same bytes again: sha256 `aae67343...`, and the same `clang-wasm-895aa2c-LICENSES.txt` (`b1fd1947...`).
+  `sys::Wait` is not linked into the module (nothing calls it), so the fix changed no byte; and two runners, one
+  with ccache and precompiled headers' history and one without, gave the same module. Its attestation:
+  `gh attestation verify clang-wasm-895aa2c.wasm -R Yhozen/pisco`.
 - Checked under Node's WASI (`tools/clang-wasm/check.sh`, the module given wasi-sdk's clang's path as `argv[0]`, so
   both read the same `clang.cfg`, headers and sysroot). The `--version` line is the same, and the whole output is
   too. hello32, built natively through `tools/clang-wasm/logging-sdk.sh` (a wasi-sdk whose clang logs each
