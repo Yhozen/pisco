@@ -59,6 +59,7 @@ pub fn step(id: &'static str, extra: Value) -> Step {
     Step { id, start: Instant::now(), ended: false }
 }
 impl Step {
+    pub fn id(&self) -> &'static str { self.id }
     pub fn progress_parts(&self, done: usize, of: usize) { emit(json!({ "event": "progress", "step": self.id, "done": done, "of": of })); }
     pub fn progress_bytes(&self, bytes: u64, total: Option<u64>) { emit(json!({ "event": "progress", "step": self.id, "bytes": bytes, "total": total })); }
     fn end(&mut self, extra: Value) {

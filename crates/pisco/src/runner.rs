@@ -82,10 +82,11 @@ impl Phase {
 
 /// The page's runner: runs nothing. A job of a tool the tab runs (the lifter, clang, wasm-ld) is written down with
 /// its phase; `clang --version` is answered from the request; any other tool is refused (the tab fetches nothing and
-/// runs no node)
-pub struct PageRunner { pub clang_version: Option<String>, pub jobs: Mutex<Vec<(Phase, Job)>>, pub now: Mutex<Phase> }
+/// runs no node). `progress`: for each batch of a step, the pieces already done (kept) and of how many, as the
+/// step's first progress says natively
+pub struct PageRunner { pub clang_version: Option<String>, pub jobs: Mutex<Vec<(Phase, Job)>>, pub now: Mutex<Phase>, pub progress: Mutex<Vec<(&'static str, usize, usize)>> }
 impl PageRunner {
-    pub fn new(clang_version: Option<String>) -> PageRunner { PageRunner { clang_version, jobs: Mutex::new(Vec::new()), now: Mutex::new(Phase::Prepare) } }
+    pub fn new(clang_version: Option<String>) -> PageRunner { PageRunner { clang_version, jobs: Mutex::new(Vec::new()), now: Mutex::new(Phase::Prepare), progress: Mutex::new(Vec::new()) } }
     fn keep(&self, job: Job) -> R<()> {
         if !matches!(job.tool, "lifter" | "clang" | "wasm-ld") { return Err(format!("{} ({}): not run in a page", job.tool, job.what)); }
         let p = *self.now.lock().unwrap();
@@ -102,7 +103,11 @@ impl Runner for PageRunner {
         self.keep(job)?;
         Ok(Out { ok: false, code: None, stdout: Vec::new(), stderr: Vec::new(), deferred: true })
     }
-    fn run_all(&self, jobs: Vec<Job>, _step: Option<(&crate::events::Step, usize)>) -> R<()> { for j in jobs { self.keep(j)?; } Ok(()) }
+    fn run_all(&self, jobs: Vec<Job>, step: Option<(&crate::events::Step, usize)>) -> R<()> {
+        if let Some((s, already)) = step { self.progress.lock().unwrap().push((s.id(), already, already + jobs.len())); }
+        for j in jobs { self.keep(j)?; }
+        Ok(())
+    }
     fn fetch(&self, job: Job, _step: &crate::events::Step, _dst: &Path, _total: Option<u64>) -> R<Out> { Err(format!("{}: a page fetches no input: give the file", job.what)) }
     fn pending(&self) -> usize { self.jobs.lock().unwrap().len() }
     fn pending_upto(&self, p: Phase) -> usize { self.jobs.lock().unwrap().iter().filter(|(q, _)| *q <= p).count() }

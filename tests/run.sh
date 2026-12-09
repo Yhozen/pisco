@@ -10,6 +10,12 @@
 #   pagebuild  tests/pagebuild.mjs: pisco built for wasm32-wasip1 (docs/building-in-the-page.md#bp1) and run in Node's
 #            WASI: `pisco page prepare` for hello32, then each later phase with its jobs run as the tab will run them
 #            (the link from `clang -###`'s wasm-ld line): the image is pisco build's (the same manifest digest).
+#            Then tests/pagebuild-builder.mjs (docs/building-in-the-page.md#bp2): hello32 built by web/builder/ with
+#            YoWASP's clang in Node and in headless Chrome, each stopped after a piece and built again from what was
+#            kept; its file layers, drive.json and config (the compiler aside) pisco build's, its 7 checks pass (in
+#            Chrome, played from OPFS by the player); and
+#            Stockfish's and the PS5 demo's programs lifted by lifter.wasm as natively (PAGEBUILD_STOCKFISH and
+#            PAGEBUILD_PS5: their zips). Fetches @yowasp/clang from npm once (tools/builder-bundle.sh).
 #            Skipped without the target (tools/setup-toolchain.sh rust)
 #   spec     tests/spec.sh: the specification (docs/spec/) lists what pisco knows, and pisco refuses what it does not
 #   store    tests/store.sh: hello32 installed by name into a store of its own, run from another folder, a base's
@@ -717,8 +723,11 @@ d3dx() {
   else echo "differs from Wine's (< ours, > Wine):"; diff out/d3dx/got.txt fixtures/d3dx/expected.txt | head -8; return 1; fi
 }
 pagebuild() {
-  cargo build -q --release -p pisco -p pisco-lifter && cargo build -q --release --target wasm32-wasip1 -p pisco || return 1
-  node --no-warnings tests/pagebuild.mjs
+  cargo build -q --release -p pisco -p pisco-lifter && cargo build -q --release --target wasm32-wasip1 -p pisco -p pisco-lifter || return 1
+  node --no-warnings tests/pagebuild.mjs || return 1
+  [ -n "${PAGEBUILD_PREPARE_ONLY:-}" ] && return 0
+  tools/builder-bundle.sh out/pagebuild/bundle hello32 stockfish ps5-raymarch > /dev/null || return 1
+  node --no-warnings tests/pagebuild-builder.mjs
 }
 gdi() {
   mkdir -p out/gdi
@@ -740,7 +749,7 @@ for s in ${*:-build layout gen pagebuild spec store relay node bench loops insn 
   build)  step build build ;;
   layout) step layout tests/layout.sh ;;
   gen)    step gen tests/gen.sh ;;
-  pagebuild) if rustup target list --installed 2> /dev/null | grep -qx wasm32-wasip1; then LINES_SHOWN=2 step pagebuild pagebuild; else echo "skip  pagebuild: no wasm32-wasip1 target (tools/setup-toolchain.sh rust)"; fi ;;
+  pagebuild) if rustup target list --installed 2> /dev/null | grep -qx wasm32-wasip1; then LINES_SHOWN=7 step pagebuild pagebuild; else echo "skip  pagebuild: no wasm32-wasip1 target (tools/setup-toolchain.sh rust)"; fi ;;
   spec) step spec tests/spec.sh ;;
   store) step store tests/store.sh ;;
   relay) step relay node tests/relay.mjs ;;

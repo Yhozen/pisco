@@ -1,0 +1,99 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# tools/builder-bundle.sh <out> [<app>...]: the bundle the builder in a page reads (web/builder/,
+# docs/building-in-the-page.md#the-bundle), for development: under <out>, as the site will publish it,
+#   play/<v>/builder.json      pisco's version, clang's --version line, and each part by its sha256 and size
+#   files/sha256/<hex>         each part:
+#     pisco, lifter            pisco.wasm and lifter.wasm (target/wasm32-wasip1/release; built here if missing)
+#     kit                      a tar of the kit's bases/, rt/, apis/i686/, kit.json and recipes/<app>/ for each app
+#                              (default: the apps a page builds, hello32 among them), made by `pisco kit`
+#     sysroot                  the C part of wasi-sdk 34's wasm32-wasip1-threads sysroot, as a tar of wasi-sdk's
+#                              own paths: wasi-libc's headers, crt1-command.o, libc.a, libm.a, libpthread.a,
+#                              libsetjmp.a, and compiler-rt's builtins
+#     clang.js, clang.core, clang.core2, clang.core3, clang.core4
+#                              YoWASP's clang and lld (@yowasp/clang, npm): its bundle.js and its four modules
+#     clang.resources          clang's own headers from YoWASP's resources (a tar of include/*.h: the rest of its
+#                              resources, wasi-libc for wasip1 and libc++, are not used)
+# The npm package is fetched from the registry and checked by its sha256 (below). <v> is pisco's version.
+# Environment: WASI_SDK (default ~/tools/wasi-sdk-34.0-<host>), MINGW (llvm-mingw, for the kit's apis/i686), NPM_CACHE
+# (where the package is kept, default out/npm-cache)
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+out=${1:?usage: tools/builder-bundle.sh <out> [<app>...]}; shift
+apps=("${@:-hello32 narbacular-drop tag mohaa stockfish montezumas-revenge-2600 montezumas-revenge-800xl ps5-raymarch}")
+read -r -a apps <<< "${apps[*]}"
+case "$(uname -s)-$(uname -m)" in Linux-x86_64) host=x86_64-linux;; Linux-aarch64) host=arm64-linux;; Darwin-arm64) host=arm64-macos;; *) host=x86_64-macos;; esac
+S=${WASI_SDK:-$HOME/tools/wasi-sdk-34.0-$host}
+[ -x "$S/bin/clang" ] || { echo "builder-bundle: no wasi-sdk 34 at $S (tools/setup-toolchain.sh wasi)"; exit 1; }
+tar=tar; if ! tar --version 2>/dev/null | grep -q GNU; then tar=gtar; fi   # GNU tar: --sort, --mtime
+
+# YoWASP's clang, pinned
+YOWASP=22.0.0-git20695-13 YOWASP_SHA=1fb5582be2ef27b0d2452ea5972b59bbc64b6cbbf99c33c4ac3510c60f3f56d6
+cache=${NPM_CACHE:-$root/out/npm-cache}; mkdir -p "$cache"
+tgz=$cache/yowasp-clang-$YOWASP.tgz
+if [ ! -f "$tgz" ] || ! echo "$YOWASP_SHA  $tgz" | sha256sum -c --status; then
+  curl -fsSL -o "$tgz.part" "https://registry.npmjs.org/@yowasp/clang/-/clang-$YOWASP.tgz"
+  echo "$YOWASP_SHA  $tgz.part" | sha256sum -c --status || { echo "builder-bundle: @yowasp/clang $YOWASP: not the sha256 pinned here"; rm -f "$tgz.part"; exit 1; }
+  mv "$tgz.part" "$tgz"
+fi
+
+# pisco and the lifter for WebAssembly, and the native pisco that makes the kit
+cd "$root"
+cargo build -q --release -p pisco -p pisco-lifter
+cargo build -q --release --target wasm32-wasip1 -p pisco -p pisco-lifter
+v=$(sed -n 's/^version *= *"\(.*\)"/\1/p' crates/pisco/Cargo.toml | head -1)
+
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/parts" "$work/y"
+# (the same bytes whatever the umask: --mode)
+T=("$tar" --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 --mode=u+rwX,go=rX --format=gnu)
+# the kit: what pisco page reads
+target/release/pisco kit "$work/kit" > /dev/null
+for a in "${apps[@]}"; do [ -f "recipes/$a/recipe.toml" ] || { echo "builder-bundle: no recipe $a"; exit 1; }; mkdir -p "$work/kit/recipes"; cp -r "recipes/$a" "$work/kit/recipes/"; done
+(cd "$work/kit" && "${T[@]}" -cf "$work/parts/kit" bases rt apis/i686 kit.json recipes)
+# the sysroot's C part, at wasi-sdk's own paths
+L=share/wasi-sysroot/lib/wasm32-wasip1-threads I=share/wasi-sysroot/include/wasm32-wasip1-threads
+B=$(cd "$S" && ls -d lib/clang/*/lib/wasm32-unknown-wasip1-threads/libclang_rt.builtins.a | head -1)
+(cd "$S" && "${T[@]}" -cf "$work/parts/sysroot" --exclude="$I/eh" --exclude="$I/noeh" --exclude="$I/c++" "$I" "$L/crt1-command.o" "$L/libc.a" "$L/libm.a" "$L/libpthread.a" "$L/libsetjmp.a" "$B")
+# YoWASP's files, and clang's own headers out of its resources (each folder before its files, as its reader needs)
+"$tar" -xzf "$tgz" -C "$work/y"
+G=$work/y/package/gen
+cp "$G/bundle.js" "$work/parts/clang.js"
+cp "$G/llvm.core.wasm" "$work/parts/clang.core"; cp "$G/llvm.core2.wasm" "$work/parts/clang.core2"
+cp "$G/llvm.core3.wasm" "$work/parts/clang.core3"; cp "$G/llvm.core4.wasm" "$work/parts/clang.core4"
+node --input-type=module - "$G/llvm-resources.tar" "$work/parts/clang.resources" <<'EOF'
+// its entries as they are (header and data): "include" and the files directly in it
+import fs from 'node:fs';
+const [from, to] = process.argv.slice(2), t = fs.readFileSync(from), keep = [];
+const field = (h, a, n) => h.subarray(a, a + n).toString('latin1').replace(/\0.*$/s, '');
+for (let at = 0; at + 512 <= t.length;) {
+  const h = t.subarray(at, at + 512); if (h.every((b) => b === 0)) break;
+  const name = field(h, 0, 100), size = parseInt(field(h, 124, 12).trim() || '0', 8), end = at + 512 + Math.ceil(size / 512) * 512;
+  if (name === 'include' || /^include\/[^/]+\.h$/.test(name)) keep.push(t.subarray(at, end));
+  at = end;
+}
+keep.push(Buffer.alloc(1024)); fs.writeFileSync(to, Buffer.concat(keep));
+EOF
+cp target/wasm32-wasip1/release/pisco.wasm "$work/parts/pisco"; cp target/wasm32-wasip1/release/lifter.wasm "$work/parts/lifter"
+
+# clang's --version line (in every lift key and in the image's config), then builder.json and the blobs
+mkdir -p "$out/files/sha256" "$out/play/$v"
+node --input-type=module - "$work" "$out" "$v" "${apps[*]}" <<'EOF'
+import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto';
+const [work, out, v, apps] = process.argv.slice(2);
+const { runLLVM } = await import(path.join(work, 'y/package/gen/bundle.js'));
+const said = []; await runLLVM(['clang', '--version'], {}, { stdout: (b) => b && said.push(Buffer.from(b)), stderr: () => {}, fetchProgress: () => {} });
+const parts = {};
+for (const name of ['pisco', 'lifter', 'kit', 'sysroot', 'clang.js', 'clang.core', 'clang.core2', 'clang.core3', 'clang.core4', 'clang.resources']) {
+  const b = fs.readFileSync(path.join(work, 'parts', name)), h = crypto.createHash('sha256').update(b).digest('hex');
+  const f = path.join(out, 'files/sha256', h); if (!fs.existsSync(f)) fs.writeFileSync(f, b);
+  parts[name] = { sha256: h, size: b.length };
+}
+const { parseToml } = await import(path.join(process.cwd(), 'tools/toml.mjs'));
+const recipe = (a) => parseToml(fs.readFileSync(path.join('recipes', a, 'recipe.toml'), 'utf8'), a);
+const json = { schema: 1, pisco: v, clang_version: Buffer.concat(said).toString().split('\n')[0],
+  apps: apps.split(' ').map((a) => ({ name: a, inputs: (recipe(a).input || []).map((i) => i.id) })), parts };
+fs.writeFileSync(path.join(out, 'play', v, 'builder.json'), JSON.stringify(json, null, 1) + '\n');
+const mb = (n) => (n / 1e6).toFixed(1);
+console.log(`${out}/play/${v}/builder.json: ${Object.entries(parts).map(([k, p]) => `${k} ${mb(p.size)} MB`).join(', ')}; ${mb(Object.values(parts).reduce((n, p) => n + p.size, 0))} MB in all`);
+EOF

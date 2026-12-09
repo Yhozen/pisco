@@ -6,9 +6,9 @@ player. X0 measured that it works ([research/builder-in-the-page.md](research/bu
 numbers in [folded.md](folded.md#builder-x0)): Narbacular Drop built in a Chrome tab in 515 s against 210 s natively,
 hello32 in 8 s, 1.1 to 1.8 GiB of memory while building. The lifter's change it asked for first (LP) is done.
 
-Status (2026-12-08): BP1 ([below](#bp1-pisco-in-phases-and-for-webassembly)) and BP5 (the player from OPFS) done;
-the others planned. X1 (BP1 to BP5) is the engine's part, the store's S6 (BP6) the page's. The store's S6 is not
-the state research's S6 ([folded.md](folded.md#state-as-a-file-s0)).
+Status (2026-12-08): BP1 ([below](#bp1-pisco-in-phases-and-for-webassembly)), BP2 ([below](#bp2-the-builder-in-a-page))
+and BP5 (the player from OPFS) done; the others planned. X1 (BP1 to BP5) is the engine's part, the store's S6 (BP6)
+the page's. The store's S6 is not the state research's S6 ([folded.md](folded.md#state-as-a-file-s0)).
 
 What the owner decided: rung 3 is offered as "an experiment", for about 30 MB fetched once, 1 to 2 GiB of memory
 while it builds, and minutes for a game. It is not for phones.
@@ -149,7 +149,7 @@ Every input of the recipe is given by its id. `clang_version` answers the build'
 and in the config). The answer, on stdout:
 
 ```json
-{ "phase": "compile", "next": "link", "app": "hello32", "manifest": null,
+{ "phase": "compile", "next": "link", "app": "hello32", "manifest": null, "progress": [ { "step": "system", "done": 0, "of": 31 } ],
   "jobs": [ { "id": 0, "phase": "compile", "tool": "clang", "what": "app.c", "argv": ["/wasi-sdk/bin/clang", "..."],
               "cwd": "/pisco-build/cache/lift/<key>.tmp1", "env": {}, "inputs": ["..."], "outputs": ["..."],
               "log": null, "then": [ { "rename": ["<from>", "<to>"] }, { "touch": "<file>" } ] } ] }
@@ -165,6 +165,8 @@ stopped build's lifted C is compiled from the lift on); `cwd` and every path are
 what it does not build (above): `[warmup]`, `[shaders] translate`, wasm64, copy steps, folder inputs, a machine's or
 React Native's base, and under WASI a Linux base (its drive has links; WASI's `symlink` is not in the shim).
 
+- `progress`: for each batch of a step's jobs, the pieces already done (kept) and of how many, as natively the step's
+  first `progress` event says (the runtime's objects; the generated C is not counted in it).
 - `cwd` null: the job has no folder of its own (the runtime's objects, the generated C, the link); run it at `root`.
 - `inputs` names a job's main files only (the C it compiles, the objects it links), not the headers, the sysroot or
   the libraries: it says what must be written before the job, not all it reads.
@@ -180,6 +182,116 @@ React Native's base, and under WASI a Linux base (its drive has links; WASI's `s
   without it, nothing is refused). Every worker ends before `done`, so the player has the memory.
 - `tools/builder-bundle.sh` makes the bundle from a kit and wasi-sdk 34. `browser_wasi_shim` and `@yowasp/clang`
   in `THIRD_PARTY.md` and REUSE.
+
+Done (2026-12-08). What was measured, on the X0 machine's kind (4 logical CPUs, 8 GiB, headless Chrome), hello32:
+
+| | Native `pisco build` | `web/builder/` in Node | in headless Chrome |
+|---|---|---|---|
+| a build with nothing kept | 5.0 s | 21.6 s | 27.9 s |
+| of it: the bundle read (98 MB, from a server on the machine in Chrome) | | 1.9 s | 4.1 s |
+| the lifted C (8 pieces) / the runtime (31 files and 2 generated) | | 8.2 s / 14.7 to 17.7 s | 5.2 s / 17.2 s |
+| peak memory | | 1.3 GiB (the process and its threads) | renderer 1.3 GiB, all of Chrome 2.8 GiB |
+
+Three compilers (`min(4, 4 - 1)`). Compiling the runtime is most of the time, as X0 said (about 15 s once; kept after).
+The Node and Chrome builds give the same manifest (`sha256:9d1e88aa…` at this commit), and so does a build stopped and
+taken up again: YoWASP's clang makes the same objects every time. `tests/run.sh pagebuild` checks:
+
+- **hello32 in Node and in Chrome**, each stopped after a compiled piece (in Chrome the page is closed and opened
+  again) and built again: the second build's `read` is `step-done cached`, its `compile` begins with the kept pieces
+  counted as done. The image's base and app layers, its `drive.json` and its config are `pisco build`'s, but for
+  `build.clang` and `build.lift` (YoWASP's clang 22.1.6 against wasi-sdk's 23); its module (1.80 MB, as wasi-sdk's)
+  passes hello32's 7 checks. The build in Chrome is then played from OPFS by BP5's player
+  (`/play/<v>/?app=hello32&from=opfs`), and its 7 checks pass there too.
+- **A tab closed while the cache was being written**: a write to OPFS fails once (in Node), in the lifted folder
+  pisco moved into place, in an extraction, and between `.kept.json`'s removal and its new copy's move; the next
+  build succeeds, with the same manifest (and in the last, with the cache kept).
+- **Stockfish's and the PS5 demo's programs**, only when their recipes' zips (from GitHub) are given as
+  `PAGEBUILD_STOCKFISH` and `PAGEBUILD_PS5` (without them, and so in CI, this check is skipped), lifted by `lifter.wasm`
+  in Node's WASI and by the native lifter: the same files. Stockfish is 9 files, 145.1 MB of C, in 6.3 s against 4.6 s
+  natively; the PS5 demo 9 files, 0.5 MB.
+
+How it is made:
+
+- `build.mjs` asks `pisco page` for each phase and runs its jobs; it says its own events, from the jobs (`pisco page`
+  prints none). `wasi.mjs` holds the files: the kit at `/pisco`, the build's at `/pisco-build`, the sysroot at
+  `/wasi-sdk`. The shim makes a file exactly as long as each write needs (a copy of the whole file per write); here
+  it grows by half again, and a file written is marked so that only what changed goes to OPFS.
+- `clang-worker.mjs` loads YoWASP's `bundle.js` from its text with its address replaced, and answers its fetches with
+  the modules the build's worker compiled once and posted. A compile runs `clang` with `--sysroot=/wasi-sdk/...`
+  (the native jobs rely on wasi-sdk's default sysroot); YoWASP's clang has no folder to run in, so a job's files of
+  its own `cwd` are also put at `/`, where its relative names lead. A link runs `clang -###` and the `wasm-ld` line it
+  prints, with compiler-rt's builtins named at `/wasi-sdk/...` (YoWASP's own `/usr` is over anything put there).
+- `opfs.mjs`: pisco's cache is read from OPFS into memory when a build starts, and written back after each phase and
+  each job. pisco trusts a folder of its cache that is there (an extraction, a lift), so OPFS never keeps half of one: a
+  sync writes what is new or changed, then `cache/.kept.json` (every file with its size, every folder), and only then
+  removes what pisco removed or moved away. A build takes only what `.kept.json` lists, drops a folder (`lift/<key>`,
+  `extract/<key>`, ...) whole when a file it lists is missing or of another size, and removes what it does not list.
+  `.kept.json` is written as `.kept.json.writing~`, the old one removed, and the new one moved to its name: a tab closed
+  between the two leaves the new list whole under the other name, which the next build reads. `getFileHandle` makes a
+  file at once, empty, so any other file is written as `<name>.<random>.writing~` and moved to its name when closed; a
+  browser without `FileSystemFileHandle.move` is refused, and a build begins by removing every `*.writing~` below
+  `pisco-build/` (a part of the toolchain can be 75 MB). A closed tab's worker can still hold one open for a moment when
+  the tab is opened again (Chrome refuses its removal with `NoModificationAllowedError`): it is left, for the next build
+  to remove, and a name of its own keeps a new write off it. A kept file (an input, a drive's file, a blob, a part) is
+  taken by its name and its size. A `jobs/<id>.json` still `running` when a build begins (its tab was closed) is marked
+  `failed`, or `cancelled` if a stop had been asked.
+- `drive.mjs` keeps the image as `tools/web-export.mjs` writes one: `images/<app>/<v>/` with `index.json` (removed
+  first, written last), the manifest, the config and the module under `blobs/sha256/`, and `drive.json`; its files
+  once in `files/sha256/`. The file layers' tars are not kept. `jobs/<id>.json`: the app, the inputs' sha256, the
+  state, the times, the manifest.
+- `index.html` and `page.mjs`: the builder's own page, for development and the tests (`?app=&input=&auto=1`);
+  `tools/build-chrome.mjs` drives it in headless Chrome. Stop asks the worker (`{ stop: true }`): the build ends
+  `cancelled` at the next piece. One build at a time (a Web Lock, `pisco-build`); the page asks
+  `navigator.storage.persist()`.
+
+### The events
+
+A build's events are `InstallEvent`s (`cloud/packages/local/src/events.ts`), each with `t`, the seconds since it
+began, in this order:
+
+| Event | When |
+|---|---|
+| `start` | `command: "build"`, `what` (the app), `pisco` (the bundle's version) |
+| `step` `compiler`, `progress` (`bytes`, `total`), `step-done` | the bundle's parts read from `toolchain/`, or fetched and kept there; `cached` when none was fetched |
+| `step` `check`, `step-done` | each input hashed and kept in `inputs/sha256/` |
+| `step` `unpack`, `step-done` | `pisco page prepare`; `cached` when nothing new was extracted |
+| `step` `read` (`program`), `step-done` | the lifter; `cached` when the lift was kept |
+| `step` `compile`, `progress` (`done`, `of`), `step-done` | the lifted C, a piece at a time; the first `progress` counts the kept pieces as done; `cached` when all were |
+| `step` `system`, `progress`, `step-done` | the runtime and the generated C; the first `progress` counts the kept objects as done (`pisco page`'s `progress`); `cached` when all were kept |
+| `step` `pack`, `step-done` | the link, the image written, kept in OPFS |
+| `log` | what `pisco` says (once, though each phase says it again), and a compiler's output (`stderr: true`) |
+| `built` | `app`, `image` (`images/<app>/<v>`), `manifest`, `seconds` |
+| `done` | `app`, `dir` (as `image`), `manifest`; every compiler has ended before it |
+| `error` | `message`; the open step ends with `failed: true` |
+| `cancelled` | on a stop (`{ stop: true }`): `id`, `app`, `removed: []`, `kept: []`, as the server says it (the open step goes back to waiting; no `step-done`); what was done stays in OPFS |
+| `job` | always last: `id`, `app`, `state` `done`, `failed` or `cancelled` |
+
+### The bundle
+
+`tools/builder-bundle.sh <out> [<app>...]` writes it as the site will publish it (BP3 moves this to the spec):
+`<out>/play/<v>/builder.json`, and each part at `<out>/files/sha256/<hex>`, found from `builder.json`'s address as
+`../../files/sha256/<hex>`.
+
+```json
+{ "schema": 1, "pisco": "0.3.0", "clang_version": "clang version 22.1.6 (https://codeberg.org/YoWASP/llvm-project a8982d30…)",
+  "apps": [ { "name": "hello32", "inputs": ["program"] } ],
+  "parts": { "pisco": { "sha256": "<hex>", "size": 2579456 }, "lifter": {}, "kit": {}, "sysroot": {}, "clang.js": {},
+             "clang.core": {}, "clang.core2": {}, "clang.core3": {}, "clang.core4": {}, "clang.resources": {} } }
+```
+
+`clang_version` is the line the build gives `pisco page` (in every lift key and in the config); the compilers check
+that theirs says the same. The parts, raw and with gzip -9: `pisco` (`pisco.wasm`) 2.6 and 0.9 MB, `lifter` 2.1 and
+0.6, `kit` (a tar of `bases/`, `rt/`, `apis/i686/`, `kit.json` and `recipes/<app>/`) 7.2 and 1.8, `sysroot` (a tar of
+wasi-sdk 34's `wasm32-wasip1-threads` C headers, `crt1-command.o`, `libc.a`, `libm.a`, `libpthread.a`,
+`libsetjmp.a` and compiler-rt's builtins, at wasi-sdk's own paths) 4.4 and 1.4, YoWASP's `bundle.js` and four
+modules 74.8 and 22.7, and clang's own headers (`include/*.h` of YoWASP's resources) 7.4 and 0.6: 98.4 MB, 27.9 MB
+with gzip. The npm package is fetched once and checked by its sha256; `browser_wasi_shim`'s `dist/` is in
+`web/third_party/`.
+
+What is not done here: Narbacular Drop, Tag and MOHAA's demo in the tab (their installers were not on the machine;
+BP7); `tools/web-export.mjs` copying `web/builder/` (BP3); the whole cache is read from OPFS when a build starts,
+which grows with every app built. The shim counted an argument's characters for its size, not its bytes (a name
+that is not ASCII would overflow): `wasi.mjs` answers `args_sizes_get` itself.
 
 ## BP3. Published per release
 
