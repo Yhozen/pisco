@@ -16,6 +16,18 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>The proofs are not run again when the C has not changed <span class="d">2026-12-09</span><span class="tag">PR #255</span></h3>
+<p><code>tests/run.sh proofs</code> took 85 minutes each time. CBMC's answer depends only on the C it reads and its options, so
+each run's answer is now kept under a key of that (<code>tools/proofs/cache.py</code>, in <code>~/.cache/pisco-proofs</code>), and a run
+with a known key is not run again
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/formal-verification.md#1-instructions-from-bytes-cbmc">docs/research/formal-verification.md</a>).</p>
+<ul>
+<li><b>The x86 leg again with nothing changed</b>: the provers 41 s instead of 5,006 s, the leg 2 minutes instead of 85, the same 1,484 forms proved and 595,533 properties.</li>
+<li><b>The key</b> is the C <code>prove()</code> reaches: a change to one lifted form proves one unit again, a change to a helper of <code>rt/cpu.h</code> the units that call it, a comment none. Anything the key's cutter is not sure of goes into every key.</li>
+<li><b>Never kept</b>: a failure. A wrong carry put into <code>rt/cpu.h</code> with every answer kept still fails the 7 forms it breaks.</li>
+<li><code>PROOFS_CACHE=off</code> runs everything; <code>PROOFS_RETRY=1</code> runs again what stopped at its time limit.</li>
+</ul>
+
 <h3>Build it in this tab, an experiment <span class="d">2026-12-09</span><span class="tag">PR #250</span></h3>
 <p>The store can build an app in the browser tab, with nothing installed: drop your file, press "Build it here", and
 keep the tab open. The app is then kept in this browser and played from there. It is offered for the apps the
