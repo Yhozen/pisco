@@ -30,6 +30,21 @@ const headers = {
   "Cross-Origin-Resource-Policy": "same-origin",
 };
 
+// Vite sends `server.headers` with the files it serves, not with the pages the server renders: every response gets
+// them here, so that a page in development is isolated as on the site (building in a tab needs it).
+const isolated: Plugin = {
+  name: "store:isolated",
+  configureServer: (server) => {
+    server.middlewares.use((_request, response, next) => {
+      for (const [name, value] of Object.entries(headers)) {
+        response.setHeader(name, value);
+      }
+
+      next();
+    });
+  },
+};
+
 // The preview answers an address with no file as Cloudflare's assets do with `not_found_handling: "404-page"`.
 const notFoundPage: Plugin = {
   name: "store:not-found-page",
@@ -68,7 +83,7 @@ const releaseFor = async (command: "build" | "serve") => {
 
 export default defineConfig(async ({ command }) => ({
   define: { "import.meta.env.VITE_PISCO_RELEASE": JSON.stringify(JSON.stringify(await releaseFor(command))) },
-  plugins: [tailwindcss(), plugin({ entry: "/src/entry.server.ts" }), notFoundPage],
+  plugins: [tailwindcss(), plugin({ entry: "/src/entry.server.ts" }), notFoundPage, isolated],
   server: { fs: { allow: [repository] }, headers, proxy: fromSite },
   preview: { headers, proxy: fromSite },
 }));

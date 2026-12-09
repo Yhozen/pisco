@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import type { InstallEvent } from "../src/events.ts";
 import { lastJob } from "../src/kept.ts";
 import type { BrowserParts, BuildMessage, BuildWorker } from "../src/TabBuild.ts";
-import { oneAtATime, removeLater, TabBuild } from "../src/TabBuild.ts";
+import { decodeBundle, oneAtATime, removeLater, TabBuild } from "../src/TabBuild.ts";
 import { MemoryFolder } from "./memory.ts";
 
 const input = "ab".repeat(32);
@@ -43,7 +43,7 @@ class FakeWorker implements BuildWorker {
   }
 }
 
-const setUp = (o: { readonly held?: boolean } = {}) => {
+const setUp = (o: { readonly held?: boolean; readonly persist?: () => Promise<boolean> } = {}) => {
   const root = new MemoryFolder();
   root.put(`pisco-build/inputs/sha256/${input}`, "MZ");
   const workers: Array<FakeWorker> = [];
@@ -61,7 +61,7 @@ const setUp = (o: { readonly held?: boolean } = {}) => {
     },
     lockHeld: () => Promise.resolve(state.held),
     withLock: (f) => (state.held ? Promise.resolve(null) : f()),
-    persist: () => Promise.resolve(true),
+    persist: o.persist ?? (() => Promise.resolve(true)),
     hasher: () => {
       const hash = createHash("sha256");
 
@@ -100,6 +100,40 @@ const settled = Effect.promise(
 const stepRead: InstallEvent = { event: "step", step: "read", text: "Reading its code" };
 
 describe("TabBuild in a browser", () => {
+  it.effect("builder.json is read as tools/builder-bundle.sh writes it, and as BP2's bundles were", () =>
+    Effect.gen(function* () {
+      const parts = { pisco: { sha256: "p1", size: 3 } };
+
+      const now = yield* Effect.promise(() =>
+        decodeBundle({
+          schema: 1,
+          pisco: "0.3.0",
+          apps: [{ name: "tag", inputs: [{ id: "installer", sha256: ["bb"] }] }],
+          parts,
+        }),
+      );
+
+      const before = yield* Effect.promise(() =>
+        decodeBundle({ schema: 1, pisco: "0.3.0", apps: [{ name: "hello32", inputs: ["program"] }], parts }),
+      );
+
+      assert.deepStrictEqual([now.apps[0]?.inputs[0], before.apps[0]?.inputs[0]], ["installer", "program"]);
+    }),
+  );
+
+  it.effect("the build starts while the browser still asks the person to keep this site's data (Firefox)", () =>
+    Effect.gen(function* () {
+      // Firefox's persist() stays pending until the person answers its question.
+      const { tab: make, workers } = setUp({ persist: () => new Promise<boolean>(() => {}) });
+      const tab = yield* make;
+
+      yield* Effect.forkChild(Stream.runCollect(Stream.take(tab.start(start), 1)));
+      yield* settled;
+
+      assert.strictEqual(workers.length, 1);
+    }),
+  );
+
   it.effect(
     "the worker is started with the file kept and an id of its own; a page that comes back is given every event",
     () =>

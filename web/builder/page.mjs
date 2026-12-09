@@ -15,7 +15,7 @@ $('go').disabled = !ok;
 
 async function start(input) {
   if (worker) return;
-  await navigator.storage.persist?.();
+  navigator.storage.persist?.().catch(() => {});   // (asked, not waited for: Firefox asks the person, and waits for them)
   worker = new Worker(new URL('./build.mjs', import.meta.url), { type: 'module' });
   $('go').disabled = true; $('stop').disabled = false;
   worker.onmessage = ({ data: e }) => {
