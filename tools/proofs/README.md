@@ -13,6 +13,16 @@ tools/proofs/run.sh              # the four legs; a leg without its tool is skip
 tools/proofs/run.sh x86          # one leg (x86 rv64 a64 lean rocq tla smt)
 ```
 
+The CBMC legs (`x86/`, `rv64/`, `a64/`) keep each run's answer in `~/.cache/pisco-proofs` (`PROOFS_CACHE`; `off`
+for none), by a key of what CBMC reads: `cache.py` takes the harness as CBMC preprocesses it for the unit, keeps the
+functions `prove()` reaches by name and the declarations and types they name (and anything whose name it is not
+sure of), numbers the lifted functions' `f_<address>` names, and hashes that with CBMC's version and the options. A
+run with a known key is not run again: a change to one lifted form proves its unit again, and a change in
+`rt/cpu.h` the units whose functions it touches. Proved runs and runs stopped at their limit are kept (the second
+still reported as not finished; `PROOFS_RETRY=1` runs them again); a failure or an error never is. `cache.py test`
+checks what the key must see and must not (`run.sh` runs it first); `cache.py key <cbmc> <arguments>` prints the text
+a unit's key hashes.
+
 | Leg | What is proved | About | By |
 |---|---|---|---|
 | `x86/` | 1,506 instruction forms leave every register and flag as Intel's manual says, from every state | the C `crates/lifter` writes for the instruction's bytes, with the real `rt/cpu.h` | CBMC 6.11 (a SAT solver under a C front end) |

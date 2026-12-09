@@ -27,8 +27,12 @@ import time
 
 import gen
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(os.path.dirname(__file__))))
+import cache  # noqa: E402  (tools/proofs/cache.py)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+KEPT = set()   # the logs of runs kept from before (cache.py)
 RESULT = re.compile(r'^\[(\S+)\] line \d+ (.*): (SUCCESS|FAILURE)$')
 INPUT = re.compile(r'^  in\[(\d+)l?\]=(\d+)ul? ')
 
@@ -38,17 +42,24 @@ def cbmc(out, tool, define, log, seconds, trace=False, more=()):
     cmd = [tool, os.path.join(HERE, 'harness.c'), '-I', os.path.join(ROOT, 'rt', 'linux-rv64'), '-I', HERE,
            f'-DGLUE="{out}/glue.h"', define, '--function', 'prove', '--unwind', '40', '--unwinding-assertions',
            '--no-pointer-check', '--no-bounds-check', '--object-bits', '16'] + (['--trace'] if trace else []) + list(more)
-    start = time.time()
-    with open(log, 'w') as f:
-        try:
-            code = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, timeout=seconds).returncode
-        except subprocess.TimeoutExpired:
-            return 'timeout', time.time() - start, []
-    took = time.time() - start
-    results = [(m.group(1), m.group(2), m.group(3) == 'SUCCESS') for m in map(RESULT.match, open(log, errors='replace')) if m]
-    if code not in (0, 10) or not results:
-        return 'error', took, results
-    return ('proved' if code == 0 else 'failed'), took, results
+
+    def prover():
+        start = time.time()
+        with open(log, 'w') as f:
+            try:
+                code = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, timeout=seconds).returncode
+            except subprocess.TimeoutExpired:
+                return 'timeout', time.time() - start, []
+        took = time.time() - start
+        results = [(m.group(1), m.group(2), m.group(3) == 'SUCCESS') for m in map(RESULT.match, open(log, errors='replace')) if m]
+        if code not in (0, 10) or not results:
+            return 'error', took, results
+        return ('proved' if code == 0 else 'failed'), took, results
+    # a run CBMC answered before, on the same C and options, is not run again (../cache.py)
+    result, kept = cache.run('rv64', tool, cmd[1:], log, seconds, [out, ROOT, HERE], prover)
+    if kept:
+        KEPT.add(log)
+    return result
 
 
 def kind_of(prop, text):
@@ -96,7 +107,7 @@ def main():
 
     proved, again, alone, unfinished, properties, times, log_of = [], [], [], [], 0, [], {}
     for (name, forms), (status, took, results) in first:
-        times.append(f'{name} {len(forms)} forms {status} {took:.1f} s {len(results)} properties')
+        times.append(f'{name} {len(forms)} forms {status} {took:.1f} s {len(results)} properties' + (' (kept from before)' if os.path.join(logs, name + '.log') in KEPT else ''))
         properties += len(results)
         if status == 'error':
             print(f'rv64: {name}: CBMC gave no result, see {logs}/{name}.log')
@@ -175,7 +186,7 @@ def main():
     print(f'rv64: {len(ran)} forms: {len(proved)} proved, {len(findings)} not ({", ".join(f"{v} {k}" for k, v in count.items())};'
           f' {out}/findings.txt), {len(unfinished)} with the result not finished in {hard} s ({" ".join(unfinished) or "none"};'
           f' of them {" ".join(stops_proved) or "none"} proved to have nothing undefined in C and to stop nowhere);'
-          f' {properties} properties, {time.time() - started:.0f} s with {jobs} at a time')
+          f' {properties} properties, {time.time() - started:.0f} s with {jobs} at a time; {len(KEPT)} of the runs kept from before (PROOFS_CACHE)')
     return status
 
 
