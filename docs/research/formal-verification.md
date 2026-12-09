@@ -751,7 +751,8 @@ Found: one kind, listed in `known32.txt`. **An atomic access that is not aligned
 size; the CPU does them at any address. `xchg32_mu`, `xchg16_mu`, `xadd32_mu`, `cmpxchg32_mu`, `lock_add32_mu` and
 `lock_bts32_mu` stop the Windows program's build as wasm ("operation does not support unaligned accesses") where the
 CPU and the native build go on. The DOS program's build runs them: `rt/cpu.h` makes a DOS program's atomics plain
-accesses (one thread). The same forms on an aligned operand agree. Everything else agrees with the CPU, on both
+accesses (one thread). The same forms on an aligned operand agree. Fixed since: an operand that is not aligned goes
+to `rt/cpu.h` `lock_mis` ([Triage](#triage-2026-12-09)). Everything else agrees with the CPU, on both
 programs and both builds: the addressing modes and their wrap at 4 GiB, the bit offsets past the operand, the string
 instructions in both directions, with a count of 0 and onto themselves, `enter` at level 3, the DOS handler's resume
 after a division of memory.

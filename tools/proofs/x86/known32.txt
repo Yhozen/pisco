@@ -5,22 +5,6 @@
 # in a form not listed here for that program and build, or when a listed one agrees (with the default 2,000 states).
 # A class's example is a line to run (native32-win is out/insn32/native32-win; @n is the form's nth state).
 
-# ---- an atomic access that is not aligned (found 2026-12-09) ----
-# The lifter writes `xchg` with memory, `xadd` and `cmpxchg` with memory and the `lock` forms as C11 atomics on the
-# operand's address (crates/lifter/src/main.rs extra(): ATOM32, __atomic_exchange_n and the rest). wasm's atomic
-# accesses must be aligned to their size: one that is not traps ("operation does not support unaligned accesses"),
-# and the app stops there. The CPU does them at any address. A DOS program has one thread, and rt/cpu.h makes its
-# atomics plain accesses (GUEST_DOS), so the LE's C runs them; a Windows program's are real atomics. The same forms on
-# an aligned operand (xchg32_m, lock_add32_m, ...) agree. Example:
-#   native32-win case xchg32_mu 7f 32 336a ff 100300 fffffffe 100c92 ffffff8c
-#   ESI = 0x100c92: the CPU and the lifted C built for this machine exchange [ESI] and ECX; as wasm the run traps
-win wasm xchg16_mu stop       unaligned atomic access traps in wasm
-win wasm xchg32_mu stop       unaligned atomic access traps in wasm
-win wasm xadd32_mu stop       unaligned atomic access traps in wasm
-win wasm cmpxchg32_mu stop    unaligned atomic access traps in wasm
-win wasm lock_add32_mu stop   unaligned atomic access traps in wasm
-win wasm lock_bts32_mu stop   unaligned atomic access traps in wasm
-
 # ==== x87 (found 2026-12-09; gen32.py's x87 forms). The lifted C's registers are doubles by design (rt/cpu.h fpx):
 # a register is compared with the CPU's rounded to 53 bits, its exponent kept. Every class differs the same way in
 # both programs and both builds (`* *`) unless its line says. One example a class: `native32-win case <form>

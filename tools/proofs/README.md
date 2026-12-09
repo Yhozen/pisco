@@ -126,8 +126,8 @@ The same test for the lifter's 32-bit path, against this machine's CPU in 32-bit
   threads and atomics, `-O2`; its own translation unit), linked above the window (`--no-stack-first`,
   `--global-base`), a reactor that Node calls per run; a trap of wasm's ends that run only, as a stop.
 - `native32.sh`: `can`, `lift` (clang for `i686-pc-windows-msvc`, lld-link, the lifter on both programs), `test`.
-  `known32.txt`: the forms whose lifted C differs today, by program, build (`*` for any) and kind (as wasm, the
-  Windows program's atomics on an operand that is not aligned trap; the x87's classes, each with an example).
+  `known32.txt`: the forms whose lifted C differs today, by program, build (`*` for any) and kind (the x87's
+  classes, each with an example).
 
 ### Sequences
 

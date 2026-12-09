@@ -417,6 +417,35 @@ extern u32 rt_x16_locks[64];
 #define __atomic_fetch_xor(p, v, o) ({ __typeof__(p) p_ = (p); __typeof__(*p_) o_ = *p_; *p_ = o_ ^ (v); o_; })
 #define __atomic_compare_exchange_n(p, e, d, w, s, f_) ({ __typeof__(p) p_ = (p); __typeof__(e) e_ = (e); int r_ = *p_ == *e_; if (r_) *p_ = (d); else *e_ = *p_; r_; })
 #endif
+// `lock` ops and xchg with memory (LK_XCHG, LK_FETCH, LK_CAS): the CPU does them at any address; wasm's atomic
+// accesses must be aligned to their size (one that is not traps). An aligned operand (as a compiler lays them out) is
+// the atomic; one that is not goes to lock_mis, out of line. There a 2- or 4-byte operand inside an aligned 8-byte
+// word is a compare-exchange of the word, atomic against every other access to it; one across 8 bytes (and an 8-byte
+// one not aligned) is a plain read and write: wasm has no atomic that covers it, and another thread's update of those
+// bytes between the two is lost (on the CPU a split lock). A DOS program's are plain accesses anyway.
+#ifdef GUEST_DOS
+#define LK_AL(p) 1
+#else
+#define LK_AL(p) __builtin_expect(((__UINTPTR_TYPE__)(p) & (sizeof *(p) - 1)) == 0, 1)
+#endif
+enum { LK_K_xchg, LK_K_add, LK_K_sub, LK_K_and, LK_K_or, LK_K_xor, LK_K_cas };
+static inline __attribute__((noinline)) u64 lock_mis(void *p, u32 n, u32 k, u64 v, u64 e) {
+  __UINTPTR_TYPE__ a = (__UINTPTR_TYPE__)p, w = a & ~(__UINTPTR_TYPE__)7; u32 sh = (u32)(a - w) * 8;
+  u64 m = n == 8 ? ~0ull : (1ull << (8 * n)) - 1, o, r;
+#define LK_NEW(o) (k == LK_K_xchg ? v : k == LK_K_add ? o + v : k == LK_K_sub ? o - v : k == LK_K_and ? (o & v) : k == LK_K_or ? (o | v) : k == LK_K_xor ? (o ^ v) : o == (e & m) ? v : o)
+  if (a - w + n <= 8) {
+    u64 *q = (u64 *)w, x = __atomic_load_n(q, 5), y;
+    do { o = (x >> sh) & m; r = LK_NEW(o); y = (x & ~(m << sh)) | ((r & m) << sh); } while (!__atomic_compare_exchange_n(q, &x, y, 0, 5, 5));
+    return o;
+  }
+  o = 0; __builtin_memcpy(&o, p, n); r = LK_NEW(o); __builtin_memcpy(p, &r, n);
+  return o;
+#undef LK_NEW
+}
+#define LK_XCHG(p, v) ({ __typeof__(p) lp_ = (p); __typeof__(*lp_) lv_ = (v); LK_AL(lp_) ? __atomic_exchange_n(lp_, lv_, 5) : (__typeof__(*lp_))lock_mis(lp_, sizeof *lp_, LK_K_xchg, lv_, 0); })
+#define LK_FETCH(op, p, v) ({ __typeof__(p) lp_ = (p); __typeof__(*lp_) lv_ = (v); LK_AL(lp_) ? __atomic_fetch_##op(lp_, lv_, 5) : (__typeof__(*lp_))lock_mis(lp_, sizeof *lp_, LK_K_##op, lv_, 0); })
+#define LK_CAS(p, e, d) ({ __typeof__(p) lp_ = (p); __typeof__(*lp_) *le_ = (e), ld_ = (d); LK_AL(lp_) ? __atomic_compare_exchange_n(lp_, le_, ld_, 0, 5, 5) \
+  : ({ __typeof__(*lp_) lo_ = (__typeof__(*lp_))lock_mis(lp_, sizeof *lp_, LK_K_cas, ld_, *le_); int lr_ = lo_ == *le_; *le_ = lo_; lr_; }); })
 u64 rt_random64(void);
 
 // ---- bit scans: the virtual CPU has no BMI1 / LZCNT, so tzcnt runs as bsf and lzcnt as bsr, as on such CPUs ----
