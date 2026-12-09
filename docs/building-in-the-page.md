@@ -7,7 +7,8 @@ numbers in [folded.md](folded.md#builder-x0)): Narbacular Drop built in a Chrome
 hello32 in 8 s, 1.1 to 1.8 GiB of memory while building. The lifter's change it asked for first (LP) is done.
 
 Status (2026-12-09): BP1 ([below](#bp1-pisco-in-phases-and-for-webassembly)), BP2 ([below](#bp2-the-builder-in-a-page)),
-BP3 ([below](#bp3-published-per-release)), BP5 (the player from OPFS) and BP6 (the store's side,
+BP3 ([below](#bp3-published-per-release)), BP4 ([below](#bp4-the-compiler-of-pisco-builds-own-llvm): Narbacular Drop
+built in Chrome with `pisco build`'s manifest digest), BP5 (the player from OPFS) and BP6 (the store's side,
 [below](#bp6-the-stores-s6)) done; the others planned. X1 (BP1 to BP5) is the engine's part, the store's S6 (BP6)
 the page's. The store's S6 is not the state research's S6
 ([folded.md](folded.md#state-as-a-file-s0)).
@@ -533,8 +534,8 @@ offers nothing there until it does.
 - The catalogue's `builder` and each app's `in_tab` are read where they are, optional both (`app.ts`,
   `Catalogue.ts`), and are in [spec/catalogue.md](spec/catalogue.md) as written from BP3 on; what is kept in OPFS,
   the lock and the `.writing~` rule are in [spec/image.md](spec/image.md).
-- The minutes before it starts are the listing's `[build] seconds` times X0's ratio, 515 s against 210 s, until
-  BP4 measures again; said as an estimate.
+- The minutes before it starts are the listing's `[build] seconds` times BP4's ratio, Narbacular Drop's 166.3 s in
+  Chrome against 121.8 s natively (X0's was 515 s against 210 s); said as an estimate.
 - On `/check` the file is kept in OPFS when "Build it in this tab (experiment)" is pressed, then the build's page
   opens with `input=<sha256>`. On `/build?where=web` with no file, the file dropped there is read for its sha256,
   kept only if it is the app's, and the address replaced to name it. `/build` made at build time is empty: it is

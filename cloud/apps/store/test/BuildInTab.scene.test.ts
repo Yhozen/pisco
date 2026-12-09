@@ -153,7 +153,7 @@ describe("a build in this tab", () => {
         .expect(costs)
         .toHaveText(/1 to 2 GB of memory while it builds\./)
         .expect(costs)
-        .toHaveText(/About 29 minutes\. An estimate/)
+        .toHaveText(/About 16 minutes\. An estimate/)
         .expect(costs)
         .toHaveText(/Keep this tab open while it builds\./)
         .expect(costs)
