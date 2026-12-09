@@ -16,6 +16,15 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>fisttp stores the integer indefinite <span class="d">2026-12-09</span><span class="tag">PR #263</span></h3>
+<p><code>fisttp</code> of a value out of its store's range, a NaN or an infinity was a C conversion: undefined, and as wasm it
+saturated. It now stores the integer indefinite (0x8000, 0x80000000, 0x8000000000000000), as the CPU does and as
+<code>fist</code> already did; <code>tests/run.sh insn32</code> lists 73 x87 forms, not 76.</p>
+<ul>
+<li><b>The speed gate</b>: the cost table changes in the three <code>fisttp</code> forms only; <code>perf32</code> and the games measured within their noise, both games' traces as recorded.</li>
+<li><b><code>fscale</code> stays listed</b>: the same kind of fix for an infinite or NaN count changed Tag's recorded trace (a few Direct3D calls more or fewer), so it waits for a check against Wine.</li>
+</ul>
+
 <h3>A speed gate for the lifted code <span class="d">2026-12-09</span><span class="tag">PR #262</span></h3>
 <p>The instruction tests found real bugs, and some fixes added work to code that was right. Nothing failed when lifted
 code got slower. Now two checks see it, before more tests bring more fixes
