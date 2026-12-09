@@ -5,7 +5,7 @@ Host: WebAssembly
 Kernel: Linux 6.1.0-pisco
 Uptime: 1 min
 CPU: pisco virtual (lifted x86-64) @ 3.00 GHz
-Memory: 64.00 MiB / 4.00 GiB (2%)
+Memory: 72.00 MiB / 4.00 GiB (2%)
 Swap: Unused
 Locale: C.UTF-8
 

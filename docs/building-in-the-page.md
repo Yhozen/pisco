@@ -149,7 +149,7 @@ began, in this order:
 `<out>/files/sha256/<hex>`, found from `builder.json`'s address as `../../files/sha256/<hex>`.
 
 ```json
-{ "schema": 1, "pisco": "0.3.0", "compiler": "clang-wasm",
+{ "schema": 1, "pisco": "0.4.0", "compiler": "clang-wasm",
   "clang_version": "clang version 23.1.0-wasi-sdk (https://github.com/llvm/llvm-project 895aa2c8…)",
   "apps": [ { "name": "hello32", "inputs": [ { "id": "program", "sha256": [] } ] } ],
   "parts": { "pisco": { "sha256": "<hex>", "size": 2579456 }, "lifter": {}, "kit": {}, "sysroot": {}, "clang": {},
@@ -258,12 +258,12 @@ pages can be served from the same tree as the builder (the Safari steps below).
   `node tools/serve.mjs 8001 out/storetab/site`. Then in Safari:
 
   1. With the Web Inspector's console open:
-     `http://127.0.0.1:8000/play/0.3.0/builder/?app=hello32&input=/files/1/hello.exe&auto=1`.
+     `http://127.0.0.1:8000/play/0.4.0/builder/?app=hello32&input=/files/1/hello.exe&auto=1`.
      Note the `BUILD` lines up to `job` (its `state`, `built`'s `seconds` and `manifest`, which should be
      `sha256:a1bf5778…` if `hello.exe` is the file of this machine's run), and the peak of "Safari Web Content" in
      Activity Monitor. If the page says it cannot build here, note what `crossOriginIsolated`,
      `'createWritable' in FileSystemFileHandle.prototype` and `'move' in FileSystemFileHandle.prototype` answer.
-  2. Then `http://127.0.0.1:8000/play/0.3.0/?app=hello32&from=opfs&autostart=1`: hello32's 7 checks in the console.
+  2. Then `http://127.0.0.1:8000/play/0.4.0/?app=hello32&from=opfs&autostart=1`: hello32's 7 checks in the console.
   3. A game the same way: `app=tag&input=/files/1/Tag_setup.exe`; its manifest should be `sha256:703c0a76…`.
   4. The store's side: `http://127.0.0.1:8001/check`, and drop `out/storetab/site/files/e2e/hello.exe`: either "Build
      it in this tab (experiment)" builds it to Play, or `/build` says "This browser cannot build apps here".
