@@ -6,15 +6,17 @@ player. X0 measured that it could ([folded.md](folded.md#builder-x0)); X1 (BP1 t
 the store's S6 (BP6) the page's. The store's S6 is not the state research's S6
 ([folded.md](folded.md#state-as-a-file-s0)).
 
-Status (2026-12-09): done, BP0 to BP7. The story of each step is folded: [BP1](folded.md#bp1-pisco-in-phases) (`pisco`
-in phases, `pisco gen`, `pisco` and the lifter for WebAssembly), [BP2](folded.md#bp2-builder-in-a-page)
-(`web/builder/`), [BP3](folded.md#bp3-published-per-release) (published per release),
-[BP4](folded.md#bp4-clang-wasm) (`clang-wasm-895aa2c`, the same manifest digest as `pisco build`),
+Status (2026-12-09): done, BP0 to BP7, but for Safari and a real laptop (the owner's). The story of each step is
+folded: [BP1](folded.md#bp1-pisco-in-phases) (`pisco` in phases, `pisco gen`, `pisco` and the lifter for
+WebAssembly), [BP2](folded.md#bp2-builder-in-a-page) (`web/builder/`), [BP3](folded.md#bp3-published-per-release)
+(published per release), [BP4](folded.md#bp4-clang-wasm) (`clang-wasm-895aa2c`, the manifest digest of `pisco build`),
 [BP5](folded.md#bp5-player-from-opfs) (the player from OPFS) and [BP6](folded.md#bp6-store-s6) (`/build?where=web`).
 BP7, the other bases and browsers, is the [results](#results) below; what is left is [after them](#what-is-left).
 
-What the owner decided: rung 3 is offered as "an experiment", for about 26 MB fetched once, 1 to 2 GiB of memory
-while it builds, and minutes for a game. It is not for phones.
+What the owner decided: rung 3 is offered as "an experiment", for about 30 MB fetched once (measured: 25,712,374
+bytes with gzip), 1 to 2 GiB of memory while it builds, and minutes for a game. It is not for phones. BP7's
+measurements contradicted the memory ([results](#results)), so the store now says "Up to 7 GB of memory while it
+builds: about 2.5 GB for a small app, more for a large game" in its place; the owner should confirm it.
 
 ## Where it lives
 
@@ -57,7 +59,9 @@ The contract: what is kept in OPFS, `builder.json` and `/files/sha256/` are in
 - **Kept in this origin's OPFS**, apart from the player's saves (`pisco/`): `pisco-build/toolchain/`,
   `inputs/sha256/`, `cache/`, `images/<app>/<v>/` and `files/sha256/` (as served), `jobs/`. Written whole, then
   closed and moved to its name; one build at a time (the Web Lock `pisco-build`); `navigator.storage.persist()` asked
-  when a build starts, and not waited for: Firefox asks the person, and its answer can be never.
+  when a build starts, and not waited for: Firefox asks the person, and its answer can be never. Until the browser
+  grants it, OPFS data (the bundle, the cache, the apps built) can be evicted when storage runs short, and an evicted
+  image ends the player with 125.
 - **The player reads an image from OPFS** with `?app=<n>&from=opfs`.
 - **The apps it builds:** a recipe of pinned, dropped files on a base the bundle has, with no `[warmup]`, no
   `[shaders] translate`, no `width = "wasm64"`, no `copy` steps and no folder or Steam-only input
@@ -66,6 +70,13 @@ The contract: what is kept in OPFS, `builder.json` and `/files/sha256/` are in
   given by the test, outside this rule.
 - **No input is fetched by the page:** DigiPen's URLs are `http` (an `https` page cannot fetch them), and GitHub's
   release files send no CORS headers. The person drops every input.
+- **What the store says it takes**, before a build: the bundle's bytes (the catalogue's `builder.bytes`), "Up to
+  7 GB of memory while it builds: about 2.5 GB for a small app, more for a large game", the minutes (the listing's
+  `[build] seconds` times BP4's ratio), the tab kept open, the app kept in this browser only unless the browser needs
+  the space. The memory is the whole browser's peak in Chrome with 3 compilers (2.4 to 2.5 GB for hello32, the PS5
+  demo and the 2600's Montezuma's Revenge, 4.8 GB for Tag, 6.9 GB for Stockfish); a machine of 5 or more cores runs 4
+  compilers, so it can be higher there. It replaces the owner's "1 to 2 GiB", which the measurements contradicted;
+  the owner should confirm it.
 - **A browser builds** when it is cross-origin isolated, has workers, OPFS files it can write (`createWritable`) and
   move (`FileSystemFileHandle.move`), and is not a phone (a coarse pointer and a window under 48rem): `canBuildHere`
   in `TabBuild.ts`. Elsewhere the store says so in one sentence and offers Get PISCO.
@@ -151,7 +162,8 @@ that theirs says the same. A `builder.json` without `compiler` is YoWASP's (`cla
 `lifter` 2.1 and 0.6, `kit` (a tar of `bases/`, `rt/`, `apis/i686/`, `kit.json` and `recipes/<app>/`) 7.2 and 1.8,
 `sysroot` (a tar of wasi-sdk 34's `wasm32-wasip1-threads` C headers, `crt1-command.o`, `libc.a`, `libm.a`,
 `libpthread.a`, `libsetjmp.a`, compiler-rt's builtins, `bin/clang.cfg` and clang's own headers, at wasi-sdk's own
-paths) 12.5 and 2.0, `clang` 67.2 and 20.2: 91.5 MB, 25.5 MB with gzip. `licenses` is not fetched by a build.
+paths) 12.5 and 2.0, `clang` 67.2 and 20.2: 91,557,132 bytes in all, 25,712,374 as the site sends them with gzip
+(this commit's bundle; the catalogue's `builder.bytes`). `licenses` is not fetched by a build.
 
 ## Results
 
@@ -184,11 +196,14 @@ What the numbers say:
 - **Every app built in a tab has `pisco build`'s manifest digest**, in Chrome and in Firefox: the bases
   `windows-x64`, `ps5` and `atari-2600` needed nothing the bundle did not carry. `atari-800xl` and the Wise and
   InstallShield readers (MOHAA's demo) are untried in a tab: no input could be fetched.
-- **A game with large pieces takes about as long in the tab as natively** (Tag, Stockfish): both wait on their
-  largest pieces, each compiled by one clang alone. Small apps take 10 to 12 s more in the tab: the bundle read, its
-  modules compiled, the runtime's objects (once; kept after).
+- **A game with large pieces took about as long in the tab as natively** (Tag, Stockfish). An explanation, not
+  measured: both wait on their largest pieces, each compiled by one clang alone. Small apps took 10 to 12 s more in
+  Chrome and 12 to 14 s more in Firefox (Montezuma's Revenge 44.3 s against 30.1 s): the bundle read, its modules
+  compiled, the runtime's objects (once; kept after).
 - **Memory is not 1 to 2 GiB for every app.** Three compilers on Stockfish's pieces (145 MB of C) held 5.7 GiB in the
-  renderer, and Tag's 3.4 GiB, on a machine of 8 GiB. The store says "1 to 2 GB" before every build.
+  renderer and 6.9 GB in all of Chrome, and Tag 3.4 GiB and 4.8 GB, on a machine of 8 GiB. The store said "1 to 2 GB"
+  before every build; it now says "Up to 7 GB of memory while it builds: about 2.5 GB for a small app, more for a
+  large game" ([above](#what-is-decided)). A machine of 5 or more cores runs 4 compilers, and can need more.
 
 Other browsers (`tools/build-browser.mjs`'s probe, and the store's `/build?where=web` opened in each):
 
@@ -209,37 +224,51 @@ Found and fixed in the store: `TabBuild` read `builder.json`'s `apps[].inputs` a
 the bundle BP3 publishes (`{ id, sha256 }`, as [spec/image.md](spec/image.md#the-builder-in-a-page) says) with
 "The builder could not be read from this site". It reads both now. `tests/run.sh storetab` found it: the store's run
 from `/check` to playing, over a site made as a release publishes one (the bundle, the pages, the catalogue with
-`builder`), 33 s here. The store's development server now sends the site's isolation headers with the pages it
-renders too (Vite sent them only with files), so a build in a tab works there.
+`builder`). It builds hello32 only: about 33 s for the whole step here, the bundle and the catalogue made and the
+store's server started, of which 22 s from `/check` opened to the player's exit. The store's development server
+now sends the site's isolation headers with the pages it renders too (Vite sent them only with files), so a build in
+a tab works there. `tools/serve.mjs` now answers `<name>` with `<name>.html`, as the site does, so the store's built
+pages can be served from the same tree as the builder (the Safari steps below).
 
 ## What is left
 
-- **Safari, on the owner's Mac and an iPhone.** On the Mac, in a checkout of this commit:
+- **Safari, on the owner's Mac (a real laptop) and an iPhone.** The trees are made on Linux, where the bundle and
+  hello32 build (llvm-mingw for x86_64 Linux, `lld-link` for `i686-pc-windows-msvc`, GNU tar), and copied to the Mac,
+  which only serves them with Node and opens Safari. On Linux, in a checkout of this commit, after
+  `tools/setup-toolchain.sh` (wasi, clang-wasm, mingw) and `pnpm install` in `cloud/`:
 
   ```sh
-  tools/setup-toolchain.sh wasi clang-wasm
   cargo build --release -p pisco -p pisco-lifter
   (cd fixtures/hello && cargo build --release --target i686-pc-windows-msvc)
   tools/builder-bundle.sh out/bp7 && node tools/web-export.mjs out/bp7
   mkdir -p out/bp7-in && cp fixtures/hello/target/i686-pc-windows-msvc/release/hello.exe out/bp7-in/
-  node tools/serve.mjs 8000 out/bp7 web out/bp7-in
+  curl -fLo out/bp7-in/Tag_setup.exe http://downloads.digipen.edu/arcade/downloads/043/Tag_setup.exe
+  sha256sum out/bp7-in/Tag_setup.exe   # recipes/tag/recipe.toml's: bb69d916...
+  tests/run.sh storetab                # leaves out/storetab/site: the bundle, the pages, the catalogue, hello.exe
+  # the store's pages, made from that site's catalogue, put into the same tree (the build asks GitHub for the release)
+  node tools/serve.mjs 8001 out/storetab/site & s=$!
+  (cd cloud/apps/store && PISCO_SITE=http://127.0.0.1:8001 pnpm exec vp build)
+  cp -r cloud/apps/store/dist/. out/storetab/site/
+  kill $s
   ```
 
-  1. In Safari, with the Web Inspector's console open:
+  Copy `out/bp7`, `out/bp7-in` and `out/storetab/site` to the same paths in a checkout of this commit on the Mac
+  (for example `rsync -a out/bp7 out/bp7-in out/storetab <mac>:<checkout>/out/`). On the Mac, Node alone:
+  `node tools/serve.mjs 8000 out/bp7 web out/bp7-in` and, in another terminal,
+  `node tools/serve.mjs 8001 out/storetab/site`. Then in Safari:
+
+  1. With the Web Inspector's console open:
      `http://127.0.0.1:8000/play/0.3.0/builder/?app=hello32&input=/files/1/hello.exe&auto=1`.
      Note the `BUILD` lines up to `job` (its `state`, `built`'s `seconds` and `manifest`, which should be
-     `sha256:a1bf5778…` if `hello.exe` is the same file), and the peak of "Safari Web Content" in Activity Monitor.
-     If the page says it cannot build here, note what `crossOriginIsolated`,
+     `sha256:a1bf5778…` if `hello.exe` is the file of this machine's run), and the peak of "Safari Web Content" in
+     Activity Monitor. If the page says it cannot build here, note what `crossOriginIsolated`,
      `'createWritable' in FileSystemFileHandle.prototype` and `'move' in FileSystemFileHandle.prototype` answer.
   2. Then `http://127.0.0.1:8000/play/0.3.0/?app=hello32&from=opfs&autostart=1`: hello32's 7 checks in the console.
-  3. A game the same way: put `Tag_setup.exe` (its recipe's `url`) in `out/bp7-in` and use
-     `app=tag&input=/files/1/Tag_setup.exe`.
-  4. Playwright's WebKit there too: `npx playwright install webkit`, then `node tools/build-browser.mjs webkit
-     out/bp7 hello32 out/bp7-in/hello.exe` prints the probe and the time (the memory only on Linux).
-  5. The store's side: `tests/run.sh storetab` makes `out/storetab/site`; then `node tools/serve.mjs 8001
-     out/storetab/site` and, in `cloud/apps/store`, `PISCO_SITE=http://127.0.0.1:8001 pnpm exec vp dev --port 8002`.
-     In Safari, `http://127.0.0.1:8002/check`, and drop `out/storetab/site/files/e2e/hello.exe`: either "Build it in
-     this tab (experiment)" builds it to Play, or `/build` says "This browser cannot build apps here".
+  3. A game the same way: `app=tag&input=/files/1/Tag_setup.exe`; its manifest should be `sha256:703c0a76…`.
+  4. The store's side: `http://127.0.0.1:8001/check`, and drop `out/storetab/site/files/e2e/hello.exe`: either "Build
+     it in this tab (experiment)" builds it to Play, or `/build` says "This browser cannot build apps here".
+  5. Optionally Playwright's WebKit on the Mac: `npx playwright install webkit`, then `node tools/build-browser.mjs
+     webkit out/bp7 hello32 out/bp7-in/hello.exe` prints the probe and the time (the memory only on Linux).
   6. On the iPhone, once a release publishes the builder: the store's `/check` with a file it knows, and an app's page,
      show no "Build it in this tab" (a phone is not offered one). A page served over plain `http` from the Mac is not a
      secure context there, so the builder itself cannot be tried on the phone that way.
@@ -248,9 +277,13 @@ renders too (Vite sent them only with files), so a build in a tab works there.
   not here. The Wise and InstallShield readers and the `atari-800xl` base are untried in a tab. With the files:
   `OUT=<dir> node tools/build-chrome.mjs out/bp7 mohaa mohaaspdemo.zip` against
   `pisco build recipes/mohaa --input installer=mohaaspdemo.zip`, and the same for `montezumas-revenge-800xl`.
-- **What the store says of memory.** It says 1 to 2 GB before every build; Tag held 3.4 GiB and Stockfish 5.7 GiB in
-  Chrome with three compilers. To decide: say it per app (measured, as `[build] seconds` is), or compile a large
-  piece with fewer compilers beside it.
+- **What the store says of memory.** "Up to 7 GB of memory while it builds: about 2.5 GB for a small app, more for a
+  large game" replaces the owner's "1 to 2 GiB", which the measurements contradicted; the owner should confirm it. A
+  machine of 5 or more cores runs 4 compilers, so the figure can be higher there. Later: a figure per app, measured
+  and kept in its listing as `[build] seconds` is, or a large piece compiled with fewer compilers beside it.
+- **A game's build through the store**: `tests/run.sh storetab` builds hello32 only; the games were built through the
+  builder's own page.
+- **Reading by ranges from OPFS** is checked by BP5's measurement only: no image in the tests has a file over 64 MiB.
 - **The whole cache is read from OPFS when a build starts**, and it grows with every app built (from BP2).
 - **The builder's sweep of `.writing~` files** in another tab can remove a file the store is copying (from BP6).
 - **WebKit on Linux** needs the system libraries above; the store's run end to end (`tools/store-tab-chrome.mjs`)

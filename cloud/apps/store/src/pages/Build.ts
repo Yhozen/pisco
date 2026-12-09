@@ -608,10 +608,10 @@ export const BuildInTabNoDeps = Html.component({
             compiler || builder === null
               ? "Nothing to fetch: the compiler is kept in this browser already."
               : `About ${mb(builder.bytes)} fetched once, for the compiler, and kept by this browser.`,
-            "1 to 2 GB of memory while it builds.",
+            "Up to 7 GB of memory while it builds: about 2.5 GB for a small app, more for a large game.",
             entry === null ? "A few minutes." : tabMinutes(entry),
             "Keep this tab open while it builds.",
-            `${title} is kept in this browser only.`,
+            `${title} is kept in this browser only, unless the browser needs the space.`,
             "Your file goes nowhere: it is read here, in this tab.",
           ].map((line) => h.li.key(line).class(COST_ITEM).children(CheckIcon(h), h.span(line))),
         );

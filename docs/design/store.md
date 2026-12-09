@@ -101,12 +101,14 @@ On the web (rung 1, nothing installed)                On this computer (rung 2, 
 
 The same build page in the tab (`/build?where=web`), with what changes beside it: nothing to install; the
 person drops every file the recipe names (a page cannot fetch from the makers' sites); a compiler for the tab,
-about 26 MB fetched once and kept by the browser; 1 to 2 GiB of memory while it builds (Tag took 3.4 GiB and
-Stockfish 5.7 GiB in Chrome); a game takes about as long as a build on the computer, a small app 10 to 12 s more, and
-the tab stays open; the app is kept in this browser only, in "Built in this browser" on `/library`, and played by the
-same player. Not for phones. It is offered as an experiment, from `/check`'s answer and an app's page. It is built:
-[building-in-the-page.md](../building-in-the-page.md) (the store's S6 was its BP6), with its results by app and
-browser; what X0 measured is in [research/builder-in-the-page.md](../research/builder-in-the-page.md).
+about 30 MB fetched once and kept by the browser (25.7 MB measured); up to 7 GB of memory while it builds, about
+2.5 GB for a small app, more for a large game (all of Chrome: 4.8 GB for Tag, 6.9 GB for Stockfish; this replaces
+the owner's 1 to 2 GiB, for the owner to confirm); a game took about as long as a build on the computer, a small app
+10 to 12 s more in Chrome and 12 to 14 s more in Firefox, and the tab stays open; the app is kept in this browser
+only, in "Built in this browser" on `/library`, and played by the same player. Not for phones. It is offered as an
+experiment, from `/check`'s answer and an app's page. It is built: [building-in-the-page.md](../building-in-the-page.md)
+(the store's S6 was its BP6), with its results by app and browser; what X0 measured is in
+[research/builder-in-the-page.md](../research/builder-in-the-page.md).
 
 ## The direction
 

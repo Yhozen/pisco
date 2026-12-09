@@ -37,6 +37,9 @@ const sample = setInterval(() => {
   for (const p of pids()) if (!before.has(p) && cmd(p).startsWith(exe)) { const r = rss(p); all += r; one = Math.max(one, r); }
   peak.all = Math.max(peak.all, all); peak.one = Math.max(peak.one, one);
 }, 300);
+// whatever happens below, the browser (and its profile, which Playwright removes) and the server end
+let status = 1;
+try {
 const page = await (await browser.newContext()).newPage();
 const t0 = Date.now(); let done;
 const finished = new Promise((r) => { done = r; });
@@ -75,7 +78,7 @@ const probe = await page.evaluate(async () => {
   return r;
 });
 console.log('PROBE ' + JSON.stringify(probe));
-if (process.env.PROBE_ONLY) { await browser.close(); server.kill(); process.exit(0); }
+if (process.env.PROBE_ONLY) status = 0; else {
 const t1 = Date.now();
 await page.goto(base + '?' + new URLSearchParams({ app, input: `/files/1/${encodeURIComponent(path.basename(input))}`, auto: '1' }));
 const timer = setTimeout(() => done('timeout'), +(process.env.TIMEOUT || 1800) * 1000);
@@ -88,5 +91,12 @@ if (state === 'done' && process.env.PLAY) {
   const code = await Promise.race([end, new Promise((r) => setTimeout(() => r('timeout'), 120000))]);
   console.log('PLAYED ' + code);
 }
-clearTimeout(timer); clearInterval(sample);
-await browser.close(); server.kill(); process.exit(0);
+clearTimeout(timer);
+status = state === 'done' ? 0 : 1;
+}
+} catch (e) { console.log('FAILED ' + e.message); } finally {
+  clearInterval(sample);
+  await browser.close().catch(() => {});
+  server.kill();
+}
+process.exit(status);

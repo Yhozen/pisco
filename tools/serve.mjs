@@ -9,7 +9,8 @@
 // An extra dir that is an app image (web/image.mjs) is served as it is (index.json, blobs/...), and its C: drive, the
 // file layers stacked, below /files/<n>/c/ (with ?stat, ?mtime and ?list as for a folder; a Range is read from the layer).
 // A plain file is sent with its type, answers a Range, and is compressed (br or gzip, as the browser asks) when that
-// makes it smaller; a folder's index.html is sent for the folder. Files named by their hash (below blobs/sha256/ or
+// makes it smaller; a folder's index.html is sent for the folder, and <name>.html for <name> when <name> is no file
+// (as the site's assets do: the store's pages). Files named by their hash (below blobs/sha256/ or
 // files/sha256/: an image exported by tools/web-export.mjs) are said never to change; the rest are checked each time.
 // Such a file that is a WebAssembly module (its first four bytes) is sent as application/wasm.
 // /npm/ is out/npm, when the root has none of its own: the page's AgentFS bundle (&state=, web/browser/state.js;
@@ -194,6 +195,8 @@ const server = http.createServer(async (req, res) => {
   if (query === '?exec') { fs.stat(file, (err, st) => res.writeHead(200, head).end(err || st.isDirectory() ? '-1' : st.mode & 0o100 ? '1' : '0')); return; }
   if (query === '?list') { fs.readdir(file, { withFileTypes: true }, (err, es) => { if (err) res.writeHead(404, head).end(); else res.writeHead(200, head).end(es.map((e) => e.name + (e.isDirectory() ? '/' : '') + '\n').join('')); }); return; }
   fs.stat(file, (err, st) => {
+    // a page by its name without .html, as the site's assets answer it (the store's pages: /check is check.html)
+    if ((err || st.isDirectory()) && !p.endsWith('/') && fs.existsSync(file + '.html')) { file += '.html'; try { st = fs.statSync(file); err = null; } catch (e) { err = e; } }
     if (!err && st.isDirectory()) {   // a folder: its index.html (a name without its last / is sent there first)
       if (!p.endsWith('/')) { res.writeHead(301, { ...head, Location: new URL(req.url, 'http://x').pathname + '/' + query }).end(); return; }
       file = path.join(file, 'index.html'); try { st = fs.statSync(file); } catch (e) { err = e; }

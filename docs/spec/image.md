@@ -177,6 +177,9 @@ last. What writes there (the builder in the page, and the store, [building-in-th
 - a build holds the Web Lock `pisco-build` while it runs, one at a time in the origin; what removes an image or the
   builder's parts takes the same lock, and does nothing while it is held. An image removed loses its `index.json`
   first, and a file of `files/sha256/` stays while another image's `drive.json` names it.
+- the builder asks `navigator.storage.persist()` when a build starts and does not wait for the answer. Until the
+  browser grants it, what is kept below `pisco-build/` (the builder's parts, the cache, the apps built) can be evicted
+  when the browser runs short of storage; a player given an image that was evicted ends with 125.
 
 `drive.json` is a JSON document:
 

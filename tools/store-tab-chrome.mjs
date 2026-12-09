@@ -17,13 +17,19 @@ const port = +(process.env.CDP_PORT || 9344);
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'store-tab-'));
 const chrome = spawn(process.env.CHROME || 'google-chrome', ['--headless=new', '--hide-scrollbars', `--remote-debugging-port=${port}`, '--no-first-run',
   `--user-data-dir=${profile}`, '--no-sandbox', '--disable-dev-shm-usage', '--window-size=1280,1400', 'about:blank'], { stdio: 'ignore' });
+// (the profile goes with it: a build leaves its bundle and the app in its OPFS, about 200 MB)
+const stop = (code) => {
+  try { chrome.kill('SIGKILL'); } catch {}
+  try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 }); } catch {}
+  process.exit(code);
+};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const t0 = Date.now(), at = () => ((Date.now() - t0) / 1000).toFixed(1);
 let target = null;
 for (let i = 0; !target; i++) {
   await sleep(200);
   target = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).then((l) => l.find((t) => t.type === 'page')).catch(() => null);
-  if (i > 100) { console.error('store-tab-chrome: no Chrome'); process.exit(1); }
+  if (i > 100) { console.error('store-tab-chrome: no Chrome'); stop(1); }
 }
 const ws = new WebSocket(target.webSocketDebuggerUrl);
 await new Promise((r) => ws.addEventListener('open', r));
@@ -40,12 +46,6 @@ ws.addEventListener('message', ({ data }) => {
 });
 const send = (method, params = {}) => new Promise((r) => { id++; waiting.set(id, r); ws.send(JSON.stringify({ id, method, params })); });
 const run = async (expression) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result?.result?.value;
-// (the profile goes with it: a build leaves its bundle and the app in its OPFS, about 200 MB)
-const stop = (code) => {
-  try { chrome.kill('SIGKILL'); } catch {}
-  try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 }); } catch {}
-  process.exit(code);
-};
 const until = async (what, expression, seconds) => {
   for (let i = 0; i < seconds * 4; i++) { if (await run(expression)) return; await sleep(250); }
   console.error(`store-tab-chrome: ${at()} s: no ${what}`); console.error(await run('document.querySelector("main")?.innerText')); stop(1);
