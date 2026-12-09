@@ -16,6 +16,17 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Build it in this tab, in Firefox too <span class="d">2026-12-09</span><span class="tag">PR #254</span></h3>
+<p>The builder in the page works in Firefox as well as in Chrome: measured in headless Firefox 157 on Linux, it built
+hello32, Tag, Montezuma's Revenge for the 2600 and the PS5 demo, each the same app, to the byte, as PISCO builds on a
+computer. Firefox asks whether the site may keep its data; a build no longer waits for that answer to start. The
+store offers building in the tab once the site publishes the builder, in Firefox too.</p>
+<ul>
+<li><b>The games, measured</b> in Chrome on a 4-core computer with 8 GB: Tag in 10 minutes, Stockfish in 18.5, Montezuma's Revenge for the 2600 in 42 s and the PS5 demo in 16 s; about as long as on the computer for the large ones.</li>
+<li><b>Memory:</b> the page now says up to 7 GB while it builds, about 2.5 GB for a small app: all of Chrome held 4.8 GB for Tag and 6.9 GB for Stockfish.</li>
+<li><b>Safari</b> is not checked yet.</li>
+</ul>
+
 <h3>The proofs are not run again when the C has not changed <span class="d">2026-12-09</span><span class="tag">PR #255</span></h3>
 <p><code>tests/run.sh proofs</code> took 85 minutes each time. CBMC's answer depends only on the C it reads and its options, so
 each run's answer is now kept under a key of that (<code>tools/proofs/cache.py</code>, in <code>~/.cache/pisco-proofs</code>), and a run
