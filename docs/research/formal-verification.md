@@ -953,7 +953,8 @@ In order of value for the effort:
    the assembling, lifting and compiling. It found every form the proof found.
 3. **Keep leg 1 as a check** (`tests/run.sh proofs`) and grow the list: memory operands (a small array as the
    guest's memory), integer SSE. 32-bit code and DOS programs: done against the CPU (`tests/run.sh insn32`), not
-   proved. One line of `gen.py` per form.
+   proved. One line of `gen.py` per form. Run every night: done, `.github/workflows/proofs.yml`
+   ([tools/proofs/README.md](../../tools/proofs/README.md#the-nightly)); a failure opens the issue "nightly proofs".
 4. **Replace the hand-written specification** by sail-x86 through Isla's SMT output, or by libLISA's export, and keep
    the run on the CPU. The hand-written file then becomes the second opinion.
 5. **A TLA+ model per shared-memory protocol**, written with the code: the wait lists of `rt/`, the snapshot's cut,

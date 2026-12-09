@@ -32,6 +32,28 @@ a unit's key hashes.
 | `rocq/Pisco.v` | the lazy conditions at every width at once; one formula at 8 bits; `mulhu64` | a transcription | Rocq 9.3: `lia`, `ring`, `vm_compute` |
 | `tla/GpuRing.tla` | the GPU ring loses no record, keeps their order, and shows every record without a timeout's help | a model of `rt/gpu_ring.c` and `web/gpu/ring.js` | TLC 2.19 |
 
+## The nightly
+
+`.github/workflows/proofs.yml` runs at 02:23 UTC every night, and on a pull request that touches `rt/cpu.h`,
+`rt/avx.h`, `crates/lifter/`, `tools/proofs/`, `tools/perf/` or the workflow:
+
+- **prove**: `run.sh x86`, `rv64`, `a64` and `tla`, one job each. The CBMC legs' `~/.cache/pisco-proofs` is a cache per
+  leg, saved by every run but a pull request's, so a run proves only what changed since the last one on `main`. Unicorn
+  and `llvm-mc` are installed, so the RV64 and AArch64 forms also run in Unicorn; a leg that says `skip` fails.
+- **deep**: `run.sh lean rocq`, Sundays only (Rocq is built each time).
+- **fuzz** (not on pull requests): `insn` and `insn32` from 20,000 states a form; `insnseq` with 2,000 functions from
+  a seed of the date (`PROOFS_SEQ_SEED=<yyyymmdd> PROOFS_SEQ_COUNT=2000 tests/run.sh insnseq` runs it again here).
+- **speed**: `tools/perf/ab.sh` for Narbacular Drop and Tag, against the pull request's base or, nightly,
+  `tools/perf/baseline`. It skips in one line while `tools/perf/ab.sh` is not in the tree, and a game when DigiPen's
+  download does not answer.
+- **report**: a failed run (nightly or by hand) comments on the open issue titled "nightly proofs", label `nightly`,
+  or opens it, with the failing jobs, the run and the seed; a green one closes it. On a pull request it prints the text.
+
+Cold (no store), on GitHub's 4-core runner: x86 50 minutes, a64 20, rv64 15, tla 1, Rocq 9 (its build), Lean 1.
+
+By hand: `gh workflow run proofs.yml` (`-f deep=true` adds Lean and Rocq; `-f fail=true` makes a job fail, to test
+the issue). Each job's `out/proofs/` (logs, `findings.txt`) is the run's artifact.
+
 ## x86/
 
 - `gen.py`: the one list of instruction forms. From it come the assembly, each form's statement, and the prover's

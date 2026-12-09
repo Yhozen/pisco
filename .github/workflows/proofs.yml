@@ -105,7 +105,7 @@ jobs:
         with: { name: "proofs-${{ matrix.leg }}", path: "out/proofs/", if-no-files-found: ignore, retention-days: 14 }
 
   deep:
-    if: github.event.schedule == '23 2 * * 0' || inputs.deep || github.event_name == 'pull_request'   # TEMPORARY: the PR's first runs
+    if: github.event.schedule == '23 2 * * 0' || inputs.deep
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
