@@ -16,6 +16,18 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A speed gate for the lifted code <span class="d">2026-12-09</span><span class="tag">PR #262</span></h3>
+<p>The instruction tests found real bugs, and some fixes added work to code that was right. Nothing failed when lifted
+code got slower. Now two checks see it, before more tests bring more fixes
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/speed.md#the-speed-gate">docs/speed.md</a>).</p>
+<ul>
+<li><b>The cost table</b> (<code>tests/run.sh cost</code>, a default step, about a minute): every tested form, 2,909 64-bit and 2,092 32-bit, compiled with an app's flags; its count of wasm instructions and a hash of its opcodes must be its line in <code>tools/perf/cost64.txt</code> or <code>cost32.txt</code>. An extra compare planted in <code>add32</code>'s flags failed it and named 70 forms.</li>
+<li><b>Speed by running</b> (<code>tests/run.sh perf</code>, <code>tools/perf/ab.sh &lt;commit&gt;</code>): this checkout against another commit, each built by its own <code>pisco</code>. Narbacular Drop and Tag from DigiPen's installers, their sessions timed in CPU ms a frame, their checkpoints checked against the recorded traces (Tag's <code>level2-paint</code> recorded now). Seven rounds of base, head and base again; a fail above 3 % or twice the noise.</li>
+<li><b><code>fixtures/perf32</code></b>: six x87 workloads for a machine without the games, chosen from profiles of the two games' sessions. Tag spends 12 % of its time in D3DX's matrix product; Narbacular Drop's hottest lifted function is D3DX's texture filter.</li>
+<li><b>The audit</b>: #217's instruction fixes cost nothing measurable on <code>perf32</code>, <code>bench</code> and Narbacular Drop; Tag's level 2 is 3.1 % slower with them (noise 2.0 %), and without them Tag makes a few other Direct3D calls.</li>
+<li><b>Rule 9</b> in <a href="https://github.com/Yhozen/pisco/blob/main/docs/plan.md">docs/plan.md</a>: tests apart from fixes, a finding listed first, and a fix that costs speed on right code is not a default.</li>
+</ul>
+
 <h3>The 32-bit instruction test runs the x87 <span class="d">2026-12-09</span><span class="tag">PR #260</span></h3>
 <p><code>tests/run.sh insn32</code> now carries the x87's state (control and status words, TOP, eight 80-bit registers) through
 the CPU, the specification and the lifted C, native and as wasm
