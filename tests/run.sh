@@ -15,7 +15,9 @@
 #            kept; its file layers, drive.json and config (the compiler aside) pisco build's, its 7 checks pass (in
 #            Chrome, played from OPFS by the player); and
 #            Stockfish's and the PS5 demo's programs lifted by lifter.wasm as natively (PAGEBUILD_STOCKFISH and
-#            PAGEBUILD_PS5: their zips). Fetches @yowasp/clang from npm once (tools/builder-bundle.sh).
+#            PAGEBUILD_PS5: their zips). The builder's compiler is COMPILER: clang-wasm (default; BP4, fetched by
+#            tools/setup-toolchain.sh clang-wasm, or CLANG_WASM), whose image must have pisco build's manifest digest, or
+#            yowasp (@yowasp/clang from npm, fetched once by tools/builder-bundle.sh).
 #            Skipped without the target (tools/setup-toolchain.sh rust). CLANG_WASM=<clang-wasm.wasm> (BP4: tools/setup-toolchain.sh
 #            clang-wasm): tests/pagebuild.mjs runs its clang and wasm-ld jobs with that module in Node's WASI, and says the times
 #   spec     tests/spec.sh: the specification (docs/spec/) lists what pisco knows, and pisco refuses what it does not
@@ -727,6 +729,8 @@ pagebuild() {
   cargo build -q --release -p pisco -p pisco-lifter && cargo build -q --release --target wasm32-wasip1 -p pisco -p pisco-lifter || return 1
   node --no-warnings tests/pagebuild.mjs || return 1
   [ -n "${PAGEBUILD_PREPARE_ONLY:-}" ] && return 0
+  # (the builder's compiler, COMPILER: clang-wasm, fetched by packaging/toolchain.lock, unless CLANG_WASM says one; or yowasp)
+  if [ "${COMPILER:-clang-wasm}" = clang-wasm ] && [ -z "${CLANG_WASM:-}" ]; then tools/setup-toolchain.sh clang-wasm > /dev/null || return 1; fi
   tools/builder-bundle.sh out/pagebuild/bundle hello32 stockfish ps5-raymarch > /dev/null || return 1
   node --no-warnings tests/pagebuild-builder.mjs
 }

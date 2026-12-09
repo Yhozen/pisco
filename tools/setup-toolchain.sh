@@ -112,9 +112,11 @@ for step in ${*:-wasi mingw rust naga dxil wine dxc upx reuse stella atari800 in
   stella) "$T/ale-venv/bin/python" -c 'import ale_py' 2> /dev/null && echo "have ale-py" || { python3 -m venv "$T/ale-venv"; "$T/ale-venv/bin/pip" install -q ale-py==0.12.1; } ;;
   wasi)  untar wasi-sdk "$HOST" ;;
   clang-wasm)
-    # (one file for every machine, kept as it is)
+    # (one file for every machine, kept as it is, and its licences beside it)
     dir=$(lock clang-wasm wasm32-wasip1 dir); url=$(lock clang-wasm wasm32-wasip1 url); f=$T/$dir/${url##*/}
-    if [ -f "$f" ]; then echo "have $f"; else mkdir -p "$T/$dir"; fetch clang-wasm wasm32-wasip1 "$f.part"; mv "$f.part" "$f"; fi ;;
+    lic=$(lock clang-wasm license url); l=$T/$dir/${lic##*/}
+    if [ -f "$f" ]; then echo "have $f"; else mkdir -p "$T/$dir"; fetch clang-wasm wasm32-wasip1 "$f.part"; mv "$f.part" "$f"; fi
+    [ -f "$l" ] || { fetch clang-wasm license "$l.part"; mv "$l.part" "$l"; } ;;
   mingw) untar llvm-mingw x86_64-linux ;;
   dxc-linux) [ -x "$T/dxc-linux/bin/dxc" ] && echo "have $T/dxc-linux" || untar dxc x86_64-linux dxc-linux ;;
   rust)  rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc wasm32-wasip1 ;;

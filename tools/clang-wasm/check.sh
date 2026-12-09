@@ -4,9 +4,9 @@
 # clang and wasm-ld (WASI_SDK, default ~/tools/wasi-sdk-34.0-<os-cpu>), run under Node's WASI (tools/clang-wasm/run.mjs)
 # with the native clang's path as argv[0], so both read the same clang.cfg, headers and sysroot.
 #   1. `clang --version`'s first line is wasi-sdk's (it is in every object's producers section and in the lift key).
-#   2. Without a log: one runtime file (rt/core.c) compiled with the flags `pisco build` gives hello32's
+#   2a. Without a log: one runtime file (rt/core.c) compiled with the flags `pisco build` gives hello32's
 #      runtime (crates/pisco/src/build.rs cflags): the same bytes as wasi-sdk's clang's object.
-#   2. With a log (the folder tools/clang-wasm/logging-sdk.sh's clang wrote, a file per command): every compile in it run again by
+#   2b. With a log (the folder tools/clang-wasm/logging-sdk.sh's clang wrote, a file per command): every compile in it run again by
 #      the module, each object compared with the one the native clang left (pisco's cache keeps them); every link
 #      in it run as the page will: `clang -###` by the module, then the wasm-ld line it prints run by the module, and
 #      the module compared with the native link's.

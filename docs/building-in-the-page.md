@@ -283,7 +283,9 @@ began, in this order:
 ```
 
 `clang_version` is the line the build gives `pisco page` (in every lift key and in the config); the compilers check
-that theirs says the same. The parts, raw and with gzip -9: `pisco` (`pisco.wasm`) 2.6 and 0.9 MB, `lifter` 2.1 and
+that theirs says the same. Since BP4 the default bundle's compiler is clang-wasm: `"compiler": "clang-wasm"` and one
+part `clang` in place of `clang.js`, `clang.core*` and `clang.resources` ([BP4](#bp4-the-compiler-of-pisco-builds-own-llvm));
+a `builder.json` without `compiler` is YoWASP's, as below. The parts, raw and with gzip -9: `pisco` (`pisco.wasm`) 2.6 and 0.9 MB, `lifter` 2.1 and
 0.6, `kit` (a tar of `bases/`, `rt/`, `apis/i686/`, `kit.json` and `recipes/<app>/`) 7.2 and 1.8, `sysroot` (a tar of
 wasi-sdk 34's `wasm32-wasip1-threads` C headers, `crt1-command.o`, `libc.a`, `libm.a`, `libpthread.a`,
 `libsetjmp.a` and compiler-rt's builtins, at wasi-sdk's own paths) 4.4 and 1.4, YoWASP's `bundle.js` and four
@@ -358,9 +360,37 @@ Done (2026-12-09), but for a run of the two workflows on GitHub, which the pull 
 - Early: one lifted piece and one runtime file compiled by it in Node's WASI, against wasi-sdk's objects.
 - The reference build runs with `LIFTER_*`, `PISCO_TRACE_PC`, `PISCO_HIGH_HEAP` and `WASI_SDK` unset.
 
-Status (2026-12-09): the compiler is built and checked, and hello32 built by `pisco page`'s phases with it has `pisco
-build`'s manifest digest in Node's WASI. Not done yet: the same in headless Chrome through BP2's builder, and
-Narbacular Drop there.
+Done (2026-12-09): Narbacular Drop built in headless Chrome by `web/builder/` with this compiler has `pisco build`'s
+manifest digest, and so has hello32 in `tests/run.sh pagebuild` (in Node and in Chrome). The builder's compiler is
+now clang-wasm by default (`COMPILER=yowasp` keeps BP2's).
+
+- The gate, measured on the same 4-core, 8 GB machine, Chrome headless, 3 compilers, from an empty OPFS:
+
+  | App | `pisco build` natively | in Chrome | Manifest |
+  |---|---|---|---|
+  | hello32 | 10.1 s | 24.2 s (6.8 s of it the bundle's 91.5 MB from a local server, and its modules compiled) | `sha256:3deef6a2...`, the same |
+  | Narbacular Drop | 121.8 s (its 16 lifted files compiled in 108.5 s) | 166.3 s (compile 130.1 s, the runtime 17.3 s; peak memory: renderer 1,359 MiB, Chrome 2,568 MiB) | `sha256:86648327...`, the same |
+
+  Narbacular Drop's installer is the one its recipe's URL gives (the page is given the file; it fetches nothing).
+  In Node, `tests/pagebuild-builder.mjs` builds hello32 from nothing in 12 to 15 s (2 compilers), and in Chrome
+  stopped after a piece and opened again it goes on from OPFS (11.6 to 27.1 s), with the same manifest; the
+  player then plays it from OPFS, its 7 checks passing. X0 had Narbacular Drop at 515 s in a tab against 210 s
+  natively with YoWASP's clang, before c669b2c3's limits.
+- How the builder runs it (`web/builder/clang-worker.mjs`): as a plain WASI command through `wasi.mjs`, as
+  `pisco.wasm` is; `argv[0]` is `/wasi-sdk/bin/clang` (an empty file there, and `wasm-ld` beside it), and the
+  bundle's `sysroot` carries `bin/clang.cfg` and `lib/clang/23/include`, so it reads its config, sysroot and headers
+  as wasi-sdk's clang does; a job's folder is given by `-working-directory`, its output by its whole path; a link
+  is the module's `clang -###`, then the wasm-ld line it prints, run by the same module. The shim answers
+  `readlink` with `ENOTSUP`, which made `realpath` fail, so clang did not know its own folder and found neither
+  `clang.cfg` nor its headers: in the compilers' workers only, `readlink` of a file that is not a link answers
+  `EINVAL`, as an OS does.
+- `tools/builder-bundle.sh`: `COMPILER=clang-wasm` (default) or `yowasp`, and `builder.json` says
+  `"compiler": "clang-wasm"` (BP2's bundles, without it, are YoWASP's). The parts with clang-wasm, raw and gzipped:
+  `pisco` 2.6 and 0.9 MB, `lifter` 2.1 and 0.6, `kit` 7.2 and 1.8, `sysroot` (now with clang's headers and
+  `clang.cfg`) 12.5 and 2.0, `clang` 67.2 and 20.2: 91.5 MB, 25.5 MB with gzip, against YoWASP's 98.4 and 27.9.
+- Seen once in three runs of `tests/pagebuild-builder.mjs`: Node 24.22 stopped with a V8 fatal error ("Check
+  failed: jit_page_->allocations_.erase(addr) == 1", in `UnregisterWasmAllocation`) while a build cut short ended
+  its worker threads. The two runs after it passed whole. Not seen in Chrome.
 
 - `tools/build-clang-wasm.sh`: LLVM at `895aa2c896ad`, fetched shallowly (one commit, 23 s); `llvm-tblgen`,
   `llvm-min-tblgen` and `clang-tblgen` for this machine (5.5 minutes on 4 cores); then LLVM, clang and lld
@@ -376,10 +406,17 @@ Narbacular Drop there.
   compile of a file past a few kilobytes failed with "IO failure on output stream: Invalid argument" (an earlier
   `readlink`'s `EINVAL`). The patch changes what the host program calls, not what clang or lld make.
 - On a GitHub runner the cross build took 61 minutes (3,632 s, ccache nearly cold), well inside one job's six hours,
-  so no second stage. Locally on 4 cores and 8 GB: 75 minutes. The module is 67,183,823 bytes, 20.3 MB gzipped;
-  it imports only `wasi_snapshot_preview1`. Released as `clang-wasm-895aa2c` and pinned in
-  `packaging/toolchain.lock` (`[clang-wasm]`, key `wasm32-wasip1`); `pisco toolchain fetch clang-wasm` and
-  `tools/setup-toolchain.sh clang-wasm` fetch it.
+  so no second stage; with ccache warm, 3 minutes. Locally on 4 cores and 8 GB: 75 minutes. The module is
+  67,183,823 bytes, 20.3 MB gzipped; it imports only `wasi_snapshot_preview1`. Released as `clang-wasm-895aa2c`
+  with its licences (`clang-wasm-895aa2c-LICENSES.txt`: LLVM's, clang's, lld's, libc++'s, libc++abi's,
+  compiler-rt's, wasi-libc's and musl's, which `tools/build-clang-wasm.sh` writes beside it), both pinned in
+  `packaging/toolchain.lock` (`[clang-wasm]`: the module under the key `wasm32-wasip1`, with its size, which is
+  checked, and `license`); `pisco toolchain fetch clang-wasm` and `tools/setup-toolchain.sh clang-wasm` fetch both,
+  and a folder without them is fetched again.
+- The workflow runs by hand (`fresh`: no ccache restored, for a release candidate) or for a tag
+  `clang-wasm-build-*` (always fresh: `workflow_dispatch` reaches only what is on the default branch). Its artifact
+  has the module, its licences, their sha256 and `inputs.sha256` (the script's, the patch's, the workflow's and
+  wasi-sdk's clang's sha256, the commit and the run), and each file has a build provenance attestation.
 - Checked under Node's WASI (`tools/clang-wasm/check.sh`, the module given wasi-sdk's clang's path as `argv[0]`, so
   both read the same `clang.cfg`, headers and sysroot). The `--version` line is the same, and the whole output is
   too. hello32, built natively through `tools/clang-wasm/logging-sdk.sh` (a wasi-sdk whose clang logs each

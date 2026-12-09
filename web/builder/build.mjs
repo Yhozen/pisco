@@ -24,8 +24,11 @@ const KIT = '/pisco', B = '/pisco-build', SDK = '/wasi-sdk', SYSROOT = `${SDK}/s
 const utf8 = new TextDecoder();
 export class Stopped extends Error { constructor() { super('the build was stopped'); this.name = 'Stopped'; } }
 
-// The bundle's parts by name (builder.json: docs/building-in-the-page.md#the-bundle)
-const PARTS = ['pisco', 'lifter', 'kit', 'sysroot', 'clang.js', 'clang.core', 'clang.core2', 'clang.core3', 'clang.core4', 'clang.resources'];
+// The bundle's parts by name (builder.json: docs/building-in-the-page.md#the-bundle), as its compiler is: clang-wasm
+// (BP4: one module, clang and lld from wasi-sdk 34's LLVM) or YoWASP's clang (BP2; builder.json without `compiler`)
+const PARTS = {
+  'clang-wasm': ['pisco', 'lifter', 'kit', 'sysroot', 'clang'],
+  yowasp: ['pisco', 'lifter', 'kit', 'sysroot', 'clang.js', 'clang.core', 'clang.core2', 'clang.core3', 'clang.core4', 'clang.resources'] };
 
 // o: { app, inputs: { <id>: Uint8Array }, bundle: { json, get(sha256, onBytes) -> Uint8Array }, root (the origin's
 // OPFS directory), emit(event), spawn() (a compiler: compile.mjs), jobs (compilers; default compilers()), id (the
@@ -35,7 +38,8 @@ export async function build(o) {
   const t0 = performance.now(), secs = (t) => Math.round((performance.now() - t) / 100) / 10;
   const emit = (e) => o.emit({ ...e, t: Math.round(performance.now() - t0) / 1000 });
   const id = o.id || `${o.app}-${Date.now().toString(36)}`;
-  const json = o.bundle.json, version = json.pisco;
+  const json = o.bundle.json, version = json.pisco, compiler = json.compiler || 'yowasp';
+  if (!PARTS[compiler]) throw new Error(`builder.json: compiler ${compiler}: not one this builder runs`);
   emit({ event: 'start', command: 'build', what: o.app, pisco: version });
   const store = await Store.open(o.root);
   const job = { id, app: o.app, pisco: version, state: 'running', started: new Date().toISOString(), inputs: {} };
@@ -57,7 +61,7 @@ export async function build(o) {
     // ---- compiler: the bundle's parts, from OPFS or fetched (and kept) ----
     const parts = {}, missing = [];
     if (json.schema !== 1) throw new Error(`builder.json: schema ${json.schema}, and this builder reads 1`);
-    for (const name of PARTS) {
+    for (const name of PARTS[compiler]) {
       const p = json.parts[name]; if (!p) throw new Error(`builder.json has no ${name}`);
       const b = await store.read(`toolchain/${p.sha256}`);
       if (b && b.length === p.size) parts[name] = b; else missing.push(name);
@@ -71,17 +75,17 @@ export async function build(o) {
       if (b.length !== p.size || sha256(b) !== p.sha256) throw new Error(`${name}: what was fetched is not ${p.sha256}`);
       await store.write(`toolchain/${p.sha256}`, b); parts[name] = b; stop();
     }
-    const [pisco, lifter, ...clang] = await Promise.all(['pisco', 'lifter', 'clang.core', 'clang.core2', 'clang.core3', 'clang.core4'].map((k) => WebAssembly.compile(parts[k])));
+    const [pisco, lifter, ...clang] = await Promise.all(['pisco', 'lifter', ...(compiler === 'yowasp' ? ['clang.core', 'clang.core2', 'clang.core3', 'clang.core4'] : ['clang'])].map((k) => WebAssembly.compile(parts[k])));
     stepDone(missing.length ? {} : { cached: true });
 
     // the kit and the sysroot in memory; the compilers started (they load clang while pisco prepares)
     const kit = untar(parts.kit, tree()), sdk = untar(parts.sysroot, tree()), fs = tree();
     const builtins = [...walk(sdk)].find(([p]) => p.endsWith('/libclang_rt.builtins.a'))?.[0];
     if (!lookup(kit, `recipes/${o.app}/recipe.toml`)) throw new Error(`${o.app}: the bundle has no recipe of that name`);
-    pool = new Pool({ spawn: o.spawn, count: o.jobs || compilers(), init: {
+    const base = { pisco: { rt: plain(lookup(kit, 'rt')) }, 'wasi-sdk': plain(sdk) };
+    pool = new Pool({ spawn: o.spawn, count: o.jobs || compilers(), init: compiler === 'clang-wasm' ? { module: clang[0], base } : {
       js: utf8.decode(parts['clang.js']), resources: parts['clang.resources'], builtins: `wasi-sdk/${builtins}`,
-      modules: { 'llvm.core.wasm': clang[0], 'llvm.core2.wasm': clang[1], 'llvm.core3.wasm': clang[2], 'llvm.core4.wasm': clang[3] },
-      base: { pisco: { rt: plain(lookup(kit, 'rt')) }, 'wasi-sdk': plain(sdk) } } });
+      modules: { 'llvm.core.wasm': clang[0], 'llvm.core2.wasm': clang[1], 'llvm.core3.wasm': clang[2], 'llvm.core4.wasm': clang[3] }, base } });
     const ready = pool.start().then((s) => {
       if (pool.version !== json.clang_version) throw new Error(`clang says "${pool.version}", builder.json "${json.clang_version}"`);
       return s;
@@ -159,7 +163,7 @@ export async function build(o) {
         }
         done.add(s);
         emit({ event: 'progress', step: s, done: n, of });
-        await pool.run(list.map((j) => compileTask(fs, j)), async (t, a) => {
+        await pool.run(list.map((j) => compileTask(fs, j, compiler)), async (t, a) => {
           if (a.log) emit({ event: 'log', text: a.log.trimEnd(), stderr: true });
           put(fs, rel(t.dest), a.out);
           await finish(t.job);
@@ -174,7 +178,7 @@ export async function build(o) {
         await ready;
         if (open?.s !== 'pack') step('pack', {});
         done.add('pack');
-        await pool.run(groups.pack.map((j) => linkTask(fs, j)), async (t, a) => { put(fs, rel(t.dest), a.out); await finish(t.job); });
+        await pool.run(groups.pack.map((j) => linkTask(fs, j, compiler)), async (t, a) => { put(fs, rel(t.dest), a.out); await finish(t.job); });
         stop();
       }
     };
@@ -243,9 +247,11 @@ function placeTree(t, path, data) {
   n[name] = data;
 }
 
-// A compile job for a compiler: its inputs at their paths (those in the folder it runs in, also at the root, where
-// its relative names lead: YoWASP's clang runs in /), the sysroot named, what it writes
-function compileTask(fs, j) {
+// A compile job for a compiler: its inputs at their paths (for YoWASP's clang, which runs in /, those in the folder
+// it runs in also at the root, where its relative names lead, and the sysroot named; clang-wasm is told the folder
+// and reads wasi-sdk's clang.cfg), what it writes
+const argvFor = (j, compiler) => (compiler === 'clang-wasm' ? j.argv : ['clang', `--sysroot=${SYSROOT}`, ...j.argv.slice(1)]);
+function compileTask(fs, j, compiler) {
   const files = {};
   let size = 0;
   for (const p of j.inputs) {
@@ -253,19 +259,19 @@ function compileTask(fs, j) {
     const n = lookup(fs, rel(p)); if (!n) throw new Error(`${p}: not there for ${j.what}`);
     const data = own(n.data); size += data.length;
     placeTree(files, p, data);
-    if (j.cwd && p.startsWith(`${j.cwd}/`)) placeTree(files, p.slice(j.cwd.length + 1), data);
+    if (compiler !== 'clang-wasm' && j.cwd && p.startsWith(`${j.cwd}/`)) placeTree(files, p.slice(j.cwd.length + 1), data);
   }
   if (!size) size = (lookup(fs, rel(j.outputs[0]).replace(/\.o(\.tmp\d+)?$/, '')) || { data: [] }).data.length;
   const out = j.argv[j.argv.indexOf('-o') + 1];
   const dest = out.startsWith('/') ? out : `${j.cwd}/${out}`;
-  return { job: j, dest, size, msg: { argv: ['clang', `--sysroot=${SYSROOT}`, ...j.argv.slice(1)], files, out } };
+  return { job: j, dest, size, msg: { argv: argvFor(j, compiler), files, out, cwd: j.cwd } };
 }
 // A link: the driver's wasm-ld line (clang-worker.mjs), with every object
-function linkTask(fs, j) {
+function linkTask(fs, j, compiler) {
   const files = {};
   for (const p of j.inputs) { if (p.startsWith(`${KIT}/`)) continue; const n = lookup(fs, rel(p)); if (!n) throw new Error(`${p}: not there for the link`); placeTree(files, p, own(n.data)); }
   const out = j.argv[j.argv.indexOf('-o') + 1];
-  return { job: j, dest: out, size: 0, msg: { link: true, argv: ['clang', `--sysroot=${SYSROOT}`, ...j.argv.slice(1)], files, out } };
+  return { job: j, dest: out, size: 0, msg: { link: true, argv: argvFor(j, compiler), files, out, cwd: j.cwd } };
 }
 
 // ---- a page's worker: one build, its events posted ----

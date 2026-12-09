@@ -11,7 +11,7 @@
 // PAGEBUILD_PREPARE_ONLY=1 stops after 1. CLANG_WASM=<clang-wasm.wasm> (tools/build-clang-wasm.sh, BP4): every clang
 // and wasm-ld job, and the -### of the link, run by that module in Node's WASI instead of wasi-sdk's programs (as
 // many at a time as the machine has cores, as `pisco build` does), its --version line the build's; the times of
-// `pisco build` and of the phases are said.
+// `pisco build` and of the phases are said. JOBS: how many jobs at a time (default: the cores Node sees).
 import { WASI } from 'node:wasi';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -37,7 +37,7 @@ const viaWasm = (argv, cwd) => {
   if (!clangWasm) return argv;
   const a = [...argv]; const o = a.indexOf('-o');
   if (cwd && o > 0 && !path.isAbsolute(a[o + 1])) a[o + 1] = path.join(cwd, a[o + 1]);
-  if (cwd && /clang$/.test(a[0])) a.splice(1, 0, `-working-directory=${cwd}`);
+  if (cwd && /clang(\+\+)?$/.test(a[0])) a.splice(1, 0, `-working-directory=${cwd}`);
   return [process.execPath, path.join(root, 'tools/clang-wasm/run.mjs'), clangWasm, ...a];
 };
 const clangVersion = spawnSync(viaWasm([clang, '--version'])[0], viaWasm([clang, '--version']).slice(1), { encoding: 'utf8' }).stdout.split('\n')[0];
@@ -49,6 +49,7 @@ const native = spawnSync(path.join(root, 'target/release/pisco'), ['build', 'rec
 if (native.status !== 0) fail(`pisco build failed: ${native.stderr.split('\n').slice(-4).join('\n')}`);
 const want = native.stdout.trim().split('\n').pop();
 const nativeSeconds = (performance.now() - tn) / 1000;
+fs.writeFileSync(path.join(T, 'native.seconds'), nativeSeconds.toFixed(1));   // (for tests/pagebuild-builder.mjs: pisco build from an empty cache)
 
 const module = await WebAssembly.compile(fs.readFileSync(wasm));
 const request = path.join(T, 'request.json');

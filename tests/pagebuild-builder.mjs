@@ -8,8 +8,10 @@
 //      Then a write to OPFS cut short (the tab closed) in the lifted folder pisco moved into place, in an extraction,
 //      and between .kept.json's removal and its new copy's move: the next build succeeds, with the same manifest (and
 //      in the last, with the cache kept)
-//   2. its image against `pisco build`'s: the base and app layers and drive.json the same, the config the same but
-//      for build.clang and build.lift (YoWASP's clang is another clang); its module passes hello32's 7 checks
+//   2. its image against `pisco build`'s: with the bundle's compiler clang-wasm (BP4: wasi-sdk 34's own LLVM), the
+//      same manifest digest; with YoWASP's clang, the base and app layers and drive.json the same, the config the same
+//      but for build.clang and build.lift (another clang). Its module passes hello32's 7 checks. The times of the
+//      build in Node and of `pisco build` are said
 //   3. the same in headless Chrome (tools/build-chrome.mjs; CHROME, or google-chrome; skipped without), the page
 //      closed after one piece and opened again: the same manifest as in Node, the times and the peak memory said;
 //      then the player plays it from OPFS (?app=hello32&from=opfs, BP5) and its 7 checks pass
@@ -28,6 +30,8 @@ const fail = (m) => { console.log(m); process.exit(1); };
 const input = path.resolve(process.env.PAGEBUILD_INPUT || path.join(root, 'fixtures/hello/target/i686-pc-windows-msvc/release/hello.exe'));
 const bundle = bundleAt(path.join(T, 'bundle')), v = bundle.json.pisco;
 const json = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
+const same = bundle.json.compiler === 'clang-wasm';   // (the compiler is pisco build's own: the whole image is the same)
+const nativeManifest = () => manifestOf(json(path.join(T, 'native/index.json'))).digest;
 const s1 = (x) => x.toFixed(1);
 
 // ---- 1. in Node, stopped after one piece, then again ----
@@ -89,6 +93,18 @@ const manifestNode = runs[1].r.manifest;
   console.log(`a write to OPFS cut short in ${said.join(', in ')}: the next build is whole, with the same manifest`);
 }
 
+// ---- 1c. from nothing, timed ----
+const fresh = await (async () => {
+  const D = path.join(T, 'opfs-fresh'); fs.rmSync(D, { recursive: true, force: true });
+  fs.mkdirSync(path.join(D, 'pisco-build'), { recursive: true });
+  fs.cpSync(path.join(opfs, 'pisco-build/toolchain'), path.join(D, 'pisco-build/toolchain'), { recursive: true });
+  const { compilers } = await import('../web/builder/compile.mjs');
+  const jobs = Number(process.env.JOBS) || compilers({ hardwareConcurrency: (await import('node:os')).availableParallelism() });
+  const r = await build({ app: 'hello32', inputs: { program: new Uint8Array(fs.readFileSync(input)) }, bundle, root: opfsAt(D), spawn: spawnNode, jobs, emit: () => {} });
+  if (r.manifest !== manifestNode) fail(`from nothing: ${r.manifest}, not ${manifestNode}`);
+  return { seconds: r.seconds, jobs };
+})();
+
 // ---- 2. against pisco build's ----
 const ours = path.join(opfs, 'pisco-build/images/hello32', v);
 const native = path.join(T, 'native');
@@ -100,6 +116,7 @@ function compare(dir, label) {
   const masked = (c) => { c = { ...c, build: { ...c.build } }; delete c.build.clang; delete c.build.lift; return JSON.stringify(c); };
   const c = json(path.join(dir, blobPath(m.config.digest))), nc = json(path.join(native, blobPath(n.config.digest)));
   if (masked(c) !== masked(nc)) fail(`${label}: its config is not pisco build's (build.clang and build.lift aside):\n${masked(c)}\n${masked(nc)}`);
+  if (same && manifestOf(index).digest !== manifestOf(nIndex).digest) fail(`${label}: built with clang-wasm, its manifest ${manifestOf(index).digest} is not pisco build's ${manifestOf(nIndex).digest}:\n${JSON.stringify(c.build)}\n${JSON.stringify(nc.build)}`);
   if (c.build.clang !== bundle.json.clang_version) fail(`${label}: build.clang is ${c.build.clang}`);
   const module = m.layers.find((l) => l.mediaType === MEDIA.module).digest;
   const out = spawnSync(process.execPath, [path.join(root, 'web/run-node.mjs'), path.join(dir, blobPath(module)), input], { encoding: 'utf8', env: { ...process.env, SW_STRICT: '1' }, timeout: 120000 });
@@ -113,7 +130,8 @@ const got = compare(ours, 'in Node');
   const want = JSON.stringify(driveIndex(img.drive, (node) => sha256(node.read(node.offset, node.size))));
   if (got.drive !== want) fail('in Node: its drive.json is not the one tools/web-export.mjs writes of pisco build\'s image');
   const nm = json(path.join(native, blobPath(manifestOf(json(path.join(native, 'index.json'))).digest))).layers.find((l) => l.mediaType === MEDIA.module);
-  console.log(`its file layers, drive.json and config (build.clang and build.lift aside) are pisco build's; its module (${(got.module.size / 1e6).toFixed(2)} MB, wasi-sdk's ${(nm.size / 1e6).toFixed(2)} MB) passes hello32's 7 checks`);
+  const nt = fs.existsSync(path.join(T, 'native.seconds')) ? ` (pisco build: ${fs.readFileSync(path.join(T, 'native.seconds'), 'utf8').trim()} s natively; in Node ${s1(runs[1].r.seconds)} s from what was kept, ${s1(fresh.seconds)} s from nothing, ${fresh.jobs} compilers)` : '';
+  console.log(`${same ? `the same manifest as pisco build's (${nativeManifest()}), with clang-wasm${nt}; ` : ''}its file layers, drive.json and config (build.clang and build.lift aside) are pisco build's; its module (${(got.module.size / 1e6).toFixed(2)} MB, wasi-sdk's ${(nm.size / 1e6).toFixed(2)} MB) passes hello32's 7 checks`);
 }
 
 // ---- 3. the bundle as the site has it, from tools/serve.mjs, and in headless Chrome ----
@@ -151,6 +169,7 @@ else {
   if (!read?.cached || !(again?.done >= 1)) fail(`in Chrome: opened again, ${JSON.stringify(read)} ${JSON.stringify(again)}`);
   const built = after.find((e) => e.event === 'built'), peak = ev.find((e) => e.event === 'peak');
   if (built?.manifest !== manifestNode) fail(`in Chrome: ${built?.manifest}, in Node ${manifestNode}`);
+  if (same && built.manifest !== nativeManifest()) fail(`in Chrome: ${built.manifest}, pisco build's ${nativeManifest()}`);
   compare(out, 'in Chrome');
   const played = r.stdout.split('\n').filter((l) => l.startsWith('PLAY [PASS]')).length;
   if (played !== 7) fail(`in Chrome: played from OPFS, hello32 passed ${played} of its 7 checks:\n${r.stdout.split('\n').filter((l) => l.startsWith('PLAY')).slice(-5).join('\n')}`);

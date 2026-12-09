@@ -25,9 +25,11 @@ arm64-macos = { url = "https://github.com/WebAssembly/wasi-sdk/releases/download
 # clang and lld for WebAssembly: one module for every machine (its key wasm32-wasip1), built from wasi-sdk 34's LLVM
 # by tools/build-clang-wasm.sh (.github/workflows/clang-wasm.yml) and released by this repository. Its --version line
 # and the objects it makes are wasi-sdk 34's clang's (tools/clang-wasm/check.sh). For the page's builder
-# (docs/building-in-the-page.md), not for a build here. size: bytes
+# (docs/building-in-the-page.md), not for a build here. size: bytes (checked). license: its licences and those of what
+# it links (LLVM, clang, lld, libc++, compiler-rt, wasi-libc and musl), fetched beside it
 [clang-wasm]
 version = "895aa2c"
+license = { url = "https://github.com/Yhozen/pisco/releases/download/clang-wasm-895aa2c/clang-wasm-895aa2c-LICENSES.txt", sha256 = "b1fd19475bc78287cea7a135cdf03c0457847426fa27572185e091a362d02229" }
 wasm32-wasip1 = { url = "https://github.com/Yhozen/pisco/releases/download/clang-wasm-895aa2c/clang-wasm-895aa2c.wasm", sha256 = "aae673434b0f5eeeac1d9846ef75711b4a494bdddac176a66036a413a6a64169", size = 67183823, dir = "clang-wasm-895aa2c" }
 
 # innoextract and cabextract: not for pisco, which reads a recipe's `innosetup` and `cab` steps itself
