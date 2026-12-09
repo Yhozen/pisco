@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// A build of an app wholly in a browser tab (docs/building-in-the-page.md#bp2): `pisco page <phase>` (pisco.wasm)
+// A build of an app wholly in a browser tab (docs/folded.md#bp2-builder-in-a-page): `pisco page <phase>` (pisco.wasm)
 // over the kit and pisco's cache held in memory (wasi.mjs), each phase's jobs run here: the lifter (lifter.wasm) on
 // the same files, clang and wasm-ld on the compilers (compile.mjs), the cache kept in OPFS as it grows (opfs.mjs),
 // and the image kept as a web server serves it (drive.mjs). What it does is said as pisco's own events

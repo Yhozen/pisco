@@ -251,7 +251,7 @@ pub fn innosetup(src: &std::path::Path, to: &std::path::Path) -> R<usize> {
 /// An Inno Setup installer's files (each where it installs it), then its [Dirs], written into `to`. Two files whose
 /// paths differ only in case: with the same bytes the later one's name is kept, as innoextract keeps it; with others
 /// it is refused. Folders whose names differ only in case stay two folders, as on Linux (and in the page's memory),
-/// where names are told apart by case; on macOS they would be one (docs/building-in-the-page.md#bp1)
+/// where names are told apart by case; on macOS they would be one (docs/folded.md#bp1-pisco-in-phases)
 fn inno_write(files: impl Iterator<Item = R<(String, Vec<u8>)>>, dirs: &[String], to: &std::path::Path) -> R<usize> {
     let io = |e: std::io::Error, p: &std::path::Path| format!("{}: {e}", p.display());
     let mut written: BTreeMap<String, (String, [u8; 32])> = BTreeMap::new();
@@ -313,7 +313,7 @@ mod inno_tests {
     }
     /// Names that differ only in case, as Linux (and the page's memory) keeps them: two folders stay two, and of two
     /// files with the same bytes the later name is kept. On macOS's case-insensitive disks the folders would be one:
-    /// a known difference (docs/building-in-the-page.md#bp1)
+    /// a known difference (docs/folded.md#bp1-pisco-in-phases)
     #[test]
     #[cfg_attr(target_os = "macos", ignore = "macOS's disks do not tell names apart by case")]
     fn names_that_differ_in_case() {

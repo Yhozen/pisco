@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Files in memory, and a WASI program run over them (docs/building-in-the-page.md#bp2): browser_wasi_shim's
+// Files in memory, and a WASI program run over them (docs/folded.md#bp2-builder-in-a-page): browser_wasi_shim's
 // Directory and File (web/third_party/browser_wasi_shim), the tree pisco.wasm and lifter.wasm see. Paths are
 // absolute and case-sensitive, as on Linux.
 import { WASI, File, Directory, OpenFile, PreopenDirectory, ConsoleStdout } from '../third_party/browser_wasi_shim/index.js';

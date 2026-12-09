@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // tests/opfsplay.mjs [hello32 image] [doom image]: the player plays an image kept in this origin's OPFS
-// (?app=<n>&from=opfs, docs/building-in-the-page.md BP5), in headless Chrome (WebGPU on SwiftShader).
+// (?app=<n>&from=opfs, docs/folded.md#bp5-player-from-opfs), in headless Chrome (WebGPU on SwiftShader).
 //   1. hello32's and Doom's images exported for a web server (tools/web-export.mjs) into out/opfsplay/tree, served by
 //      tools/serve.mjs; a page of that origin (the player's, idle) copies each image's folder into
 //      pisco-build/images/<app>/<v>/ and its drive's files into pisco-build/files/sha256/, as fetched

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // tests/pagebuild.mjs: `pisco page` (crates/pisco/src/page.rs) built for wasm32-wasip1 and run in Node's WASI, the
-// way the tab will run it (docs/building-in-the-page.md#bp1). hello32 from its recipe:
+// way the tab will run it (docs/folded.md#bp1-pisco-in-phases). hello32 from its recipe:
 //   1. `pisco page prepare`: the input checked and extracted, no job, the next phase "lift"
 //   2. then lift, compile, link and pack, each phase's jobs run here as the tab's JavaScript will run them: the lifter
 //      and clang natively, the link as `clang -###` prints its wasm-ld line (the driver is not run), each job's log

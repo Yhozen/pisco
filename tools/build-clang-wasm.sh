@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tools/build-clang-wasm.sh [step...]: clang and lld for wasm32-wasip1, one multi-call module (LLVM's llvm-driver: argv[0]
 # or the first argument says which, "clang" or "wasm-ld"), from the LLVM of wasi-sdk 34 and with its settings, so that
-# `clang --version` reads as wasi-sdk's and the objects it makes are wasi-sdk's clang's (docs/building-in-the-page.md, BP4).
+# `clang --version` reads as wasi-sdk's and the objects it makes are wasi-sdk's clang's (docs/folded.md#bp4-clang-wasm).
 # After YoWASP's recipe (https://github.com/YoWASP/clang, build.sh): LLVM's tablegens built for this machine, then
 # LLVM, clang and lld cross-compiled by wasi-sdk 34 for wasm32-wasip1, single-threaded, with YoWASP's port of LLVM's
 # Support library to WASI (tools/clang-wasm/llvm-wasi.patch). Only the WebAssembly target.

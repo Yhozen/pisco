@@ -31,7 +31,7 @@ const right = "ab".repeat(32);
 const button = (name: string) => HtmlLocator.role("button", { name });
 const link = (name: string) => HtmlLocator.role("link", { name });
 
-// A build of Paint as the builder says it (docs/building-in-the-page.md, BP2's table of events), from nothing kept.
+// A build of Paint as the builder says it (docs/building-in-the-page.md#the-events), from nothing kept.
 const build: ReadonlyArray<InstallEvent> = [
   { event: "start", command: "build", what: "paint", pisco: "0.3.0", t: 0 },
   { event: "step", step: "compiler", text: "Getting the compiler", total: 98_400_000, t: 0.1 },

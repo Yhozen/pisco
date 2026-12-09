@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // node tools/build-chrome.mjs <bundle> <app> <input file> [--close-after <pieces>]: an app built by web/builder/ in
-// headless Chrome (docs/building-in-the-page.md#bp2). tools/serve.mjs serves the bundle tools/builder-bundle.sh
+// headless Chrome (docs/folded.md#bp2-builder-in-a-page). tools/serve.mjs serves the bundle tools/builder-bundle.sh
 // wrote as its root (/play/<v>/builder.json, /files/sha256/), web/ as /files/0/ and the input's folder as /files/1/;
 // the builder's page builds the app from that file: /play/<v>/builder/ when tools/web-export.mjs <bundle> put it
 // there (as a release publishes it), else web/builder/index.html. Its events are printed as they come

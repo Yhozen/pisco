@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Where a build in this tab starts (S6, docs/building-in-the-page.md#bp6-the-stores-s6): on an app's page, "Try
+// Where a build in this tab starts (S6, docs/folded.md#bp6-store-s6): on an app's page, "Try
 // building it in this tab (experiment)"; on /check, once the file is the right one, "Build it in this tab
 // (experiment)", which keeps the file in this browser first; and "Play (built in this browser)" once it is built.
 // The parent draws it only for an app the catalogue says is built in a tab. Where PISCO is on this computer it says
