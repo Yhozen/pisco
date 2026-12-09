@@ -27,6 +27,17 @@ after it, and builds each program's lifted C as a 32-bit app's is to run it in N
 <li>Planted faults show the memory is compared: <code>rep movs</code> copying the wrong way, or one byte short, and a store one byte off fail their forms, native and as wasm.</li>
 </ul>
 
+<h3>The proofs run every night <span class="d">2026-12-09</span><span class="tag">PR #257</span></h3>
+<p><code>.github/workflows/proofs.yml</code> runs the proofs and the longer tests against the CPU at 02:23 UTC, and on a pull
+request that touches what they read
+(<a href="https://github.com/Yhozen/pisco/blob/main/tools/proofs/README.md#the-nightly">tools/proofs/README.md</a>).</p>
+<ul>
+<li><b>The four legs</b>: x86, RV64, AArch64 (CBMC; RV64 and AArch64 also run in Unicorn, which CI skipped before) and the GPU ring's TLA+ model, one job each. The proof store is cached per leg, so a run proves only what changed.</li>
+<li><b>Deeper tests</b>: 20,000 states a form instead of 2,000, and 2,000 random sequences from a seed of the date.</li>
+<li><b>Lean and Rocq</b> on Sundays.</li>
+<li><b>A failed night</b> comments on the issue "nightly proofs", or opens it, with the failing jobs and the seed; a green one closes it.</li>
+</ul>
+
 <h3>Build it in this tab, in Firefox too <span class="d">2026-12-09</span><span class="tag">PR #254</span></h3>
 <p>The builder in the page works in Firefox as well as in Chrome: measured in headless Firefox 157 on Linux, it built
 hello32, Tag, Montezuma's Revenge for the 2600 and the PS5 demo, each the same app, to the byte, as PISCO builds on a
