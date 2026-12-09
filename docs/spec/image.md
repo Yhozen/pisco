@@ -231,14 +231,18 @@ attaches the same tree as `builder-<version>.tar.gz` (`tools/builder-bundle.sh` 
 | `schema` | 1. A builder must refuse a `schema` it does not know |
 | `pisco` | the version of `pisco` it is; the images it builds are that version's, run by `/play/<pisco>/` |
 | `clang_version` | the first line of its compiler's `--version`, which the build records in every lift key and in the config's `build.clang`; a compiler that says another refuses to run |
-| `apps` | the apps whose recipes its kit carries, each `{ name, inputs }`: the recipe's name and its inputs' `id`s, in order |
+| `compiler` | which compiler its parts carry: `clang-wasm` (clang and lld from wasi-sdk 34's own LLVM, so its images are `pisco build`'s, digest for digest). Absent: YoWASP's clang (an older bundle) |
+| `apps` | the apps whose recipes its kit carries, each `{ name, inputs }`: the recipe's name and its inputs in order, each `{ id, sha256 }`, the input's `id` and the sha256s its recipe pins it by (a list; empty when it pins none) |
 | `parts` | each part by name, `{ sha256, size }`: the file `/files/sha256/<sha256>` of `size` bytes |
 
 The parts: `pisco` (`pisco.wasm`), `lifter` (`lifter.wasm`), `kit` (a tar of a kit's `bases/`, `rt/`,
 `apis/i686/`, `kit.json` and `recipes/<app>/` for each of `apps`, as they are at the release's tag), `sysroot` (a tar
-of the C part of wasi-sdk 34's `wasm32-wasip1-threads` sysroot, at wasi-sdk's own paths), and the compiler's: today
-YoWASP's clang, `clang.js` and its modules `clang.core` to `clang.core4`, and `clang.resources` (a tar of clang's own
-headers). `licenses` is a tar of the licence texts of what the other parts carry of others' work, a folder each
-(`<who>/<file>`: wasi-libc's, compiler-rt's, and the compiler's): a builder does not read it. A builder must check
+of the C part of wasi-sdk 34's `wasm32-wasip1-threads` sysroot, at wasi-sdk's own paths; with `clang-wasm`, also
+wasi-sdk's `bin/clang.cfg` and clang's own headers, `lib/clang/23/include`), and the compiler's: with `clang-wasm`,
+`clang`, one WebAssembly module, run as a WASI command with `argv[0]` `/wasi-sdk/bin/clang` (or `/wasi-sdk/bin/wasm-ld`
+for the link); without, YoWASP's clang, `clang.js` and its modules `clang.core` to `clang.core4`, and
+`clang.resources` (a tar of clang's own headers). `licenses` is a tar of the licence texts of what the other parts
+carry of others' work, a folder each (`<who>/<file>`: wasi-libc's, compiler-rt's, and the compiler's: LLVM's for
+clang, lld and the libc++ linked into clang-wasm, or YoWASP's): a builder does not read it. A builder must check
 each part it uses against its sha256 first. The recipes in the kit are the official ones `tools/in-tab.mjs` names
 (the catalogue's `in_tab`), and `hello32`, which the tests build.

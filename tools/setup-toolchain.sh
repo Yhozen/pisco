@@ -37,6 +37,9 @@
 #          20 minutes)                                     pisco build of a React Native app (base/react-native)
 #   bun    Bun 1.4.5 for this machine in ~/tools/bun-1.4.5-<os-cpu>, and its licence notice  tools/build-host.sh: the
 #          experimental run host
+#   clang-wasm  clang and lld for WebAssembly (wasm32-wasip1), one module built from wasi-sdk 34's LLVM by
+#          tools/build-clang-wasm.sh, in ~/tools/clang-wasm-<sha>     the page's builder (docs/building-in-the-page.md),
+#                                                          tools/clang-wasm/check.sh
 #   bun-all  Bun 1.4.5 for each of the four machines a release is for   tools/build-host.sh, cross-compiling them on one
 #          (needs unzip)
 # Environment: TOOLS (default ~/tools), DEPS (default ~/scratch/deps)
@@ -108,6 +111,12 @@ for step in ${*:-wasi mingw rust naga dxil wine dxc upx reuse stella atari800 in
   atari800) A800_DIR=$T/atari800 "$root/tools/oracle-atari800/setup.sh" ;;
   stella) "$T/ale-venv/bin/python" -c 'import ale_py' 2> /dev/null && echo "have ale-py" || { python3 -m venv "$T/ale-venv"; "$T/ale-venv/bin/pip" install -q ale-py==0.12.1; } ;;
   wasi)  untar wasi-sdk "$HOST" ;;
+  clang-wasm)
+    # (one file for every machine, kept as it is, and its licences beside it)
+    dir=$(lock clang-wasm wasm32-wasip1 dir); url=$(lock clang-wasm wasm32-wasip1 url); f=$T/$dir/${url##*/}
+    lic=$(lock clang-wasm license url); l=$T/$dir/${lic##*/}
+    if [ -f "$f" ]; then echo "have $f"; else mkdir -p "$T/$dir"; fetch clang-wasm wasm32-wasip1 "$f.part"; mv "$f.part" "$f"; fi
+    [ -f "$l" ] || { fetch clang-wasm license "$l.part"; mv "$l.part" "$l"; } ;;
   mingw) untar llvm-mingw x86_64-linux ;;
   dxc-linux) [ -x "$T/dxc-linux/bin/dxc" ] && echo "have $T/dxc-linux" || untar dxc x86_64-linux dxc-linux ;;
   rust)  rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc wasm32-wasip1 ;;

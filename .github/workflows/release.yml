@@ -185,7 +185,7 @@ jobs:
       - name: "wasi-sdk (the sysroot) and llvm-mingw (its import libraries: the kit's apis/i686)"
         uses: actions/cache@v4
         with: { path: ~/tools, key: "toolchain-builder-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}" }
-      - run: tools/setup-toolchain.sh wasi mingw && rustup target add wasm32-wasip1
+      - run: tools/setup-toolchain.sh wasi mingw clang-wasm && rustup target add wasm32-wasip1
       - name: the bundle, packed
         run: |
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)

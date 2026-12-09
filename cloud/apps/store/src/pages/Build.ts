@@ -290,9 +290,10 @@ export const BuildPage = BuildPageNoDeps.pipe(
 // sha256 before the first step, and named in the address: a reload finds it, and offers to go on from what was kept.
 // There is no job to lose here: the end, and Play, come from the builder.
 
-// A build in a tab takes this many times a native build's time: Narbacular Drop, 515 s in a Chrome tab against
-// 210 s natively (X0, docs/folded.md#builder-x0), until BP4 measures its own compiler again.
-const TAB_RATIO = 515 / 210;
+// A build in a tab takes this many times a native build's time: Narbacular Drop, 166.3 s in headless Chrome with
+// the builder's compiler (clang-wasm) against 121.8 s for `pisco build` on the same 4-core machine
+// (docs/building-in-the-page.md#bp4-the-compiler-of-pisco-builds-own-llvm). X0's YoWASP clang took 515 s to 210 s.
+const TAB_RATIO = 166.3 / 121.8;
 
 // A file dropped on the page, as it goes: its fingerprint read, then kept in this browser.
 export const Dropping = UiSchema.TaggedEnum({

@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# clang and lld for wasm32-wasip1 from wasi-sdk 34's LLVM (tools/build-clang-wasm.sh; docs/building-in-the-page.md, BP4),
+# by hand or by a tag. The module, its licences (clang-wasm-<short sha>-LICENSES.txt) and their sha256 are an artifact, with a
+# build provenance attestation (`gh attestation verify <file> -R <this repository>`). A release of them
+# (clang-wasm-<short sha>) is made by hand once its objects are checked against wasi-sdk's (tools/clang-wasm/check.sh,
+# tests/run.sh pagebuild), and packaging/toolchain.lock pins it. A release candidate is built with `fresh` (no ccache
+# restored: every object compiled in this run). ccache's cache is kept even when a run stops at the six hours, so the
+# next run goes on from it.
+name: clang-wasm
+on:
+  workflow_dispatch:
+    inputs:
+      fresh:
+        description: "a release candidate: build without restoring ccache's cache"
+        type: boolean
+        default: false
+  # a tag clang-wasm-build-<anything> builds a release candidate (fresh) from its commit: workflow_dispatch reaches
+  # only what is on the default branch
+  push:
+    tags: ["clang-wasm-build-*"]
+permissions:
+  contents: read
+  id-token: write       # (the attestation)
+  attestations: write
+concurrency: { group: "clang-wasm-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      WORK: ${{ github.workspace }}/../clang-wasm
+      OUT: ${{ github.workspace }}/out/clang-wasm
+      CCACHE_MAXSIZE: 4G
+      CCACHE_BASEDIR: ${{ github.workspace }}/..
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: toolchain (cached)
+        uses: actions/cache@v4
+        with: { path: ~/tools, key: "toolchain-wasi-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}" }
+      - name: setup
+        run: |
+          sudo apt-get install -y -q ninja-build ccache
+          tools/setup-toolchain.sh wasi
+      - name: ccache (restore)
+        if: ${{ !inputs.fresh && github.event_name != 'push' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ccache
+          key: clang-wasm-ccache-${{ hashFiles('tools/build-clang-wasm.sh', 'tools/clang-wasm/llvm-wasi.patch') }}-${{ github.run_id }}
+          restore-keys: |
+            clang-wasm-ccache-${{ hashFiles('tools/build-clang-wasm.sh', 'tools/clang-wasm/llvm-wasi.patch') }}-
+            clang-wasm-ccache-
+      - name: build
+        timeout-minutes: 320   # (then the cache is still saved)
+        run: |
+          ccache -z
+          start=$(date +%s)
+          tools/build-clang-wasm.sh
+          echo "built in $(( $(date +%s) - start )) s"; ccache -s
+      - name: inputs
+        run: |
+          # what the module was made from, for the release's notes
+          sha256sum tools/build-clang-wasm.sh tools/clang-wasm/llvm-wasi.patch .github/workflows/clang-wasm.yml ~/tools/wasi-sdk-34.0-x86_64-linux/bin/clang | tee "$OUT/inputs.sha256"
+          echo "commit $GITHUB_SHA, run $GITHUB_RUN_ID, fresh ${{ inputs.fresh || github.event_name == 'push' }}" | tee -a "$OUT/inputs.sha256"
+      - name: ccache (save)
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ccache
+          key: clang-wasm-ccache-${{ hashFiles('tools/build-clang-wasm.sh', 'tools/clang-wasm/llvm-wasi.patch') }}-${{ github.run_id }}
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            out/clang-wasm/clang-wasm-*.wasm
+            out/clang-wasm/clang-wasm-*-LICENSES.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clang-wasm
+          path: |
+            out/clang-wasm/clang-wasm-*
+            out/clang-wasm/inputs.sha256
+          if-no-files-found: error
+      - name: check against wasi-sdk's clang
+        run: tools/clang-wasm/check.sh "$OUT"/clang-wasm-*.wasm

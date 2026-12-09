@@ -11,12 +11,16 @@
 #            WASI: `pisco page prepare` for hello32, then each later phase with its jobs run as the tab will run them
 #            (the link from `clang -###`'s wasm-ld line): the image is pisco build's (the same manifest digest).
 #            Then tests/pagebuild-builder.mjs (docs/building-in-the-page.md#bp2): hello32 built by web/builder/ with
-#            YoWASP's clang in Node and in headless Chrome, each stopped after a piece and built again from what was
-#            kept; its file layers, drive.json and config (the compiler aside) pisco build's, its 7 checks pass (in
+#            the bundle's compiler (below) in Node and in headless Chrome, each stopped after a piece and built again
+#            from what was kept; with clang-wasm its manifest digest pisco build's, with YoWASP's clang its file layers,
+#            drive.json and config (the compiler aside) pisco build's; its 7 checks pass (in
 #            Chrome, played from OPFS by the player); and
 #            Stockfish's and the PS5 demo's programs lifted by lifter.wasm as natively (PAGEBUILD_STOCKFISH and
-#            PAGEBUILD_PS5: their zips). Fetches @yowasp/clang from npm once (tools/builder-bundle.sh).
-#            Skipped without the target (tools/setup-toolchain.sh rust)
+#            PAGEBUILD_PS5: their zips). The builder's compiler is COMPILER: clang-wasm (default; BP4, fetched by
+#            tools/setup-toolchain.sh clang-wasm, or CLANG_WASM), whose image must have pisco build's manifest digest, or
+#            yowasp (@yowasp/clang from npm, fetched once by tools/builder-bundle.sh).
+#            Skipped without the target (tools/setup-toolchain.sh rust). CLANG_WASM=<clang-wasm.wasm> (BP4: tools/setup-toolchain.sh
+#            clang-wasm): tests/pagebuild.mjs runs its clang and wasm-ld jobs with that module in Node's WASI, and says the times
 #   spec     tests/spec.sh: the specification (docs/spec/) lists what pisco knows, and pisco refuses what it does not
 #   store    tests/store.sh: hello32 installed by name into a store of its own, run from another folder, a base's
 #            layer shared by two apps, and removed without what the other uses
@@ -726,6 +730,8 @@ pagebuild() {
   cargo build -q --release -p pisco -p pisco-lifter && cargo build -q --release --target wasm32-wasip1 -p pisco -p pisco-lifter || return 1
   node --no-warnings tests/pagebuild.mjs || return 1
   [ -n "${PAGEBUILD_PREPARE_ONLY:-}" ] && return 0
+  # (the builder's compiler, COMPILER: clang-wasm, fetched by packaging/toolchain.lock, unless CLANG_WASM says one; or yowasp)
+  if [ "${COMPILER:-clang-wasm}" = clang-wasm ] && [ -z "${CLANG_WASM:-}" ]; then tools/setup-toolchain.sh clang-wasm > /dev/null || return 1; fi
   tools/builder-bundle.sh out/pagebuild/bundle hello32 stockfish ps5-raymarch > /dev/null || return 1
   node --no-warnings tests/pagebuild-builder.mjs
 }

@@ -140,9 +140,11 @@ if (builderTree) {
       bytes += raw.length >= 1024 && gz <= raw.length * 0.9 ? gz : raw.length;
     }
     builder = { pisco: version, bytes };
-    // in_tab only for an app this builder's kit carries, with the inputs its recipe has here
-    const carried = new Map((b.apps ?? []).map((a) => [a.name, (a.inputs ?? []).join(' ')]));
-    for (const a of apps) if (a.in_tab && carried.get(a.app) !== a.inputs.map((i) => i.id).join(' ')) a.in_tab = false;
+    // in_tab only for an app this builder's kit carries, with the inputs its recipe has here: the same ids, each
+    // pinned by the same sha256 (a kit whose recipe pins another file builds another app)
+    const pins = (list) => list.map((i) => `${i.id}=${[].concat(i.sha256 ?? []).sort().join(',')}`).join(' ');
+    const carried = new Map((b.apps ?? []).map((a) => [a.name, pins((a.inputs ?? []).map((i) => (typeof i === 'string' ? { id: i } : i)))]));
+    for (const a of apps) if (a.in_tab && carried.get(a.app) !== pins(a.inputs)) a.in_tab = false;
   }
 }
 
