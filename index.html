@@ -16,6 +16,17 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>The 32-bit instruction test runs the x87 <span class="d">2026-12-09</span><span class="tag">PR #260</span></h3>
+<p><code>tests/run.sh insn32</code> now carries the x87's state (control and status words, TOP, eight 80-bit registers) through
+the CPU, the specification and the lifted C, native and as wasm
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/formal-verification.md#x87-2026-12-09">docs/research/formal-verification.md</a>).</p>
+<ul>
+<li><b>267 x87 forms, 2,092 in all</b>: loads, stores, the arithmetic in all its forms, compares with <code>fnstsw ax</code> and <code>sahf</code>, <code>fcomi</code>, <code>fxam</code>, <code>fprem</code>, <code>fscale</code>, <code>fcmovcc</code>, the constants, the transcendentals, the environment and the save forms, and <code>_ftol</code>. Most run under three control words: a Windows thread's (0x27F), Direct3D 9's 24 bits (0x07F) and rounding toward zero (0xE7F).</li>
+<li><b>The specification</b> is new, <code>tools/proofs/x86/x87spec.h</code>, from Intel's manual: a soft float on 80-bit values. It agrees with the CPU on every form.</li>
+<li><b>Found</b>, listed in <code>tools/proofs/x86/known32.txt</code> by class and not fixed here: the lifted C's arithmetic ignores RC; at 24 bits it rounds twice (a double, then a float) and has a float's exponent range; NaN payloads are lost; 80-bit values and integers past 2^53 lose bits through a double; <code>fprem</code> is always complete; <code>fisttp</code> and <code>fscale</code> out of range differ; the transcendentals differ near multiples of pi/2. <code>_ftol</code> agrees.</li>
+<li>Planted faults show it can fail: <code>fist</code> ignoring RC, and <code>fcom</code> setting a wrong flag.</li>
+</ul>
+
 <h3>The 32-bit instruction test reaches memory, and runs as wasm <span class="d">2026-12-09</span><span class="tag">PR #258</span></h3>
 <p><code>tests/run.sh insn32</code> ran 32-bit forms on registers only, and only as C built for this machine. It now has a 4 KiB
 memory window at the same address on the CPU, in the native build and in wasm, filled before each run and compared
