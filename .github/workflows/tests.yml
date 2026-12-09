@@ -2,23 +2,33 @@
 # The tests that need no game files and no SDK (tests/run.sh's default steps: build, layout, gen, pagebuild, spec, store, node, bench, insn, insn32, insnseq, win32, win64, linux,
 # microvm, ffp, sm, gdi, changelog, folded) and `reuse lint`, on every pull request. The steps with a game, the oracle or Chrome run on a developer's
 # machine (docs/plan.md, rule 3); here they are not asked for.
+#
+# The caches: a pull request's own caches are read by no other pull request, and main's are read by all. So only main
+# saves (the toolchains, and cargo's target/ and registry after `tests/run.sh build`); pull requests only restore.
+# On main the job only builds, to fill the caches: the pull request's run tested the merge already.
 name: tests
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
-concurrency: { group: "tests-${{ github.ref }}", cancel-in-progress: true }
+# (main's runs are never cancelled: a cancelled run saves nothing)
+concurrency: { group: "tests-${{ github.ref }}", cancel-in-progress: "${{ github.event_name == 'pull_request' }}" }
 jobs:
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    env:
+      SAVE: ${{ github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - name: toolchains (cached)
-        uses: actions/cache@v4
+        id: toolchain
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/tools
@@ -28,19 +38,43 @@ jobs:
         run: |
           sudo apt-get install -y -q lld   # lld-link: the Rust fixtures' linker
           tools/setup-toolchain.sh wasi mingw rust naga reuse musl
+      - name: toolchains saved (main)
+        if: env.SAVE == 'true' && steps.toolchain.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/tools
+            ~/.cargo/bin/naga
+          key: ${{ steps.toolchain.outputs.cache-primary-key }}
       - name: cargo cache
-        uses: actions/cache@v4
+        id: cargo
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
             target
             fixtures/*/target
-          key: cargo-${{ hashFiles('**/Cargo.lock') }}-${{ github.sha }}
+          # one entry per state of the sources cargo builds, not per commit: a merge that changes no Rust saves nothing
+          key: cargo-${{ hashFiles('**/Cargo.lock') }}-${{ hashFiles('crates/**', 'fixtures/**') }}
           restore-keys: cargo-${{ hashFiles('**/Cargo.lock') }}-
       - name: licences
+        if: github.event_name != 'push'
         run: ~/tools/reuse-venv/bin/reuse lint
       - name: tests/run.sh (the default steps)
+        if: github.event_name != 'push'
         run: tests/run.sh
+      - name: tests/run.sh build (main, for the caches)
+        if: github.event_name == 'push'
+        run: tests/run.sh build
+      - name: cargo cache saved (main)
+        if: env.SAVE == 'true' && steps.cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+            fixtures/*/target
+          key: ${{ steps.cargo.outputs.cache-primary-key }}
       - name: logs
         if: failure()
         uses: actions/upload-artifact@v4
