@@ -618,10 +618,23 @@ double fmod(double, double); double remainder(double, double); double frexp(doub
 // precision control: with PC = 00 (24 bits; Direct3D 9 selects it) add, sub, mul, div and sqrt round to float;
 // 53 and 64 bits both stay doubles
 static inline fpx fprec(Cpu *c, fpx v) { return (c->fcw & 0x300) ? v : (fpx)(float)v; }
-// fprem / fprem1: the remainder is complete at once (C2 = 0); C0, C3, C1 are the quotient's low three bits
+// fprem / fprem1: where the exponents differ by less than 64 the remainder is complete (C2 = 0; C0, C3, C1 the
+// quotient's low three bits); else a partial remainder, as the CPU's: ST(1) * 2^(D - N) taken out of ST(0) a whole
+// number of times (chopped, for fprem1 too), N = 32 + D mod 32, C2 = 1 and C0, C3, C1 0. A program loops until
+// C2 is 0. The quotient's low bits are exact: ST(0) mod 8 * ST(1), then 4, 2 and 1 times ST(1) taken out of it
+// (each difference exact), rounded to nearest even for fprem1
 static inline void fprem(Cpu *c, int nearest) {
-  fpx a = ST(0), b = ST(1), q = a / b; q = nearest ? FX_RINT(q) : FX_TRUNC(q);
-  u64 n = (q > -9.0e18 && q < 9.0e18) ? (u64)(q < 0 ? -q : q) : 0;
+  fpx a = ST(0), b = ST(1); int ea = 0, eb = 0; u32 n = 0;
+  int fin = !__builtin_isnan(a + b) && !__builtin_isinf(a) && !__builtin_isinf(b) && b != 0;
+  if (fin && a != 0) { (void)FX_FREXP(a, &ea); (void)FX_FREXP(b, &eb); }
+  if (ea - eb >= 64) { ST(0) = FX_FMOD(a, FX_SCALB(b, ((ea - eb) & ~31) - 32)); c->fsw = (u16)((c->fsw & ~0x4700) | 0x400); return; }
+  if (fin) {
+    fpx B = FX_ABS(b), r = FX_ABS(FX_FMOD(a, b * 8));   // (8 * ST(1) past the range: an infinity, and fmod gives ST(0))
+    if (r >= 4 * B) { r -= 4 * B; n |= 4; }
+    if (r >= 2 * B) { r -= 2 * B; n |= 2; }
+    if (r >= B) { r -= B; n |= 1; }
+    if (nearest && (2 * r > B || (2 * r == B && (n & 1)))) n++;
+  }
   ST(0) = nearest ? FX_REMAINDER(a, b) : FX_FMOD(a, b);
   c->fsw = (u16)((c->fsw & ~0x4700) | ((n & 4) ? 0x100 : 0) | ((n & 2) ? 0x4000 : 0) | ((n & 1) ? 0x200 : 0));
 }

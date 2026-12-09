@@ -816,8 +816,9 @@ cast to float, `fround` for RC in `fist` and `frndint`, `f80_load` and `f80_stor
 
 Measured 2026-12-09 on the same Xeon, shared: 2,092 forms, 4,184,000 runs per program and build; the step takes 3 to
 4.5 minutes, 175 s of CPU. The specification agrees with the CPU on all 267 x87 forms. Both lifts leave no instruction
-unlifted. The lifted C differs from the CPU in 73 x87 forms in both programs, native and as wasm (75, and one more as
-wasm, before `fisttp` was fixed: [Triage](#triage-2026-12-09)). They are listed in `known32.txt` by class, each with a line that shows one:
+unlifted. The lifted C differs from the CPU in 71 x87 forms in both programs, native and as wasm (75, and one more as
+wasm, before `fisttp` and `fprem` were fixed: [Triage](#triage-2026-12-09)). They are listed in `known32.txt` by
+class, each with a line that shows one:
 
 | Class | Forms | Example (`out/insn32/native32-win case ...`) |
 |---|---|---|
@@ -827,7 +828,6 @@ wasm, before `fisttp` was fixed: [Triage](#triage-2026-12-09)). They are listed 
 | 80 bits through a double: `fld` m80, `fstp` m80 | 1 | `fld_fstp_m80 @3` |
 | `fild` m64 above 2^53: `fild`, `fistp` m64 (a compiler's 8-byte copy) changes the value | 1 | `fild_fistp_m64 @7`: the low byte, the CPU fb, the lifted C 00 |
 | NaN payloads: a NaN in is the default NaN, which of two NaNs comes out is C's, an SNaN copied through m64 is not quieted | 7 | `fmul_nan @0`; `fld_fstp_m64 @1` |
-| `fprem` always complete: no partial remainder, C2 0 | 2 | `fprem @26`: status word 3400 on the CPU, 3000 lifted |
 | `fscale` out of range: `ldexp` of `(int)` of an infinite or NaN ST(1), and a result past a double's range | 1 | `fscale @4`: -38050 * 2^1023, the CPU -3.4e312, the lifted C -inf |
 | The transcendentals: the C library reduces exactly, the CPU by a 66-bit pi, so near a multiple of pi/2 the results differ past 2^-50; `fptan` of an infinity pushes 1, not the NaN | 4 | `fcos @3`: 3*pi/2 as a double, the CPU -1.836909e-16, the lifted C -1.836970e-16 |
 
@@ -841,7 +841,7 @@ bits) and changes the last bit of a float; the float's exponent range is met onl
 1.2e-38. Either can change a game's float in its last bit or turn a tiny value into 0. The transcendentals differ
 only near multiples of pi/2, in the last digits. `_ftol` agrees: `fistp` honours RC, and arithmetic under RC
 toward zero happens only in code that computes while `_ftol`'s control word is set, which `_ftol` does not. NaN
-payloads, `fprem` of distant exponents, integers past 2^53 and `fscale` by infinities are
+payloads, integers past 2^53 and `fscale` by infinities are
 unlikely in these games.
 
 Planted faults show the step can fail: `fist` rounding to nearest whatever RC says (a scratch `rt/cpu.h`) fails
@@ -1076,6 +1076,7 @@ app that needs it (none does). Speed: `tools/perf/ab.sh origin/main`, seven roun
 | Class | Decision | Cost |
 |---|---|---|
 | `fisttp` out of range: undefined C (a C conversion; as wasm it saturates) | fixed: `fint` stores the integer indefinite, as `fist` does (they share it) | cost table: `fisttp_m16`, `_m32`, `_m64` 53 to 65, 65 and 64 instructions; no other line. Speed (noise): `perf32` +0.3, +0.3, -0.3, -0.9, +0.5, 0.0 % (0.0 to 2.1); Narbacular Drop's level 0.0 % (1.8), Tag's level 2 +0.6 % (7.0); both traces as recorded |
+| `fprem`, `fprem1`: always complete (no partial remainder, C2 0) where the exponents differ by 64 or more; and, found with it, the quotient bits from a rounded division (wrong past 2^53) | fixed: the CPU's partial remainder (N = 32 + D mod 32, as Bochs), C2 set; the quotient's low bits from ST(0) mod 8 * ST(1) with exact differences | cost table: `fprem` 98 to 41, `fprem1` 99 to 41 (the helper called, not inlined); no other line. Speed (noise): `perf32` +2.4, +0.3, +0.8, +0.3, -1.9, -0.6 % (0.5 to 1.4; `filter` has no `fprem`: its code is the same); Narbacular Drop's level -2.6 % (1.8), Tag's level 2 -5.9 % (3.6); both traces as recorded |
 
 ## What is trusted, and what is not covered
 

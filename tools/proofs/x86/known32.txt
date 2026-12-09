@@ -121,12 +121,6 @@ win wasm lock_bts32_mu stop   unaligned atomic access traps in wasm
 * * fchs_nan             x87     NaN payloads
 * * fld_fstp_m64         memory  NaN payloads: an SNaN not quieted
 
-# ---- fprem always complete: rt/cpu.h's fprem reduces at once (C2 0); the CPU gives a partial remainder and sets C2
-# where the exponents differ by 64 or more
-#   native32-win case fprem @26                the status word: the CPU 3400 (C2), the lifted C 3000
-* * fprem                x87     fprem always complete
-* * fprem1               x87     fprem always complete
-
 # ---- undefined C in fscale: ldexp(v, (int)trunc(ST(1))), an infinite or NaN ST(1) converted to an int (as wasm
 # the conversion saturates), and its result past a double's range. The fix (the CPU's infinity, zero or indefinite
 # for an infinite ST(1)) changed Tag's recorded trace: listed until it is checked against Wine
