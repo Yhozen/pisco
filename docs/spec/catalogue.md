@@ -191,6 +191,7 @@ named once in `parts.toml`, at the root of the repository, with its licence and 
 | `git` and `commit` (or `tag`) | its source's repository and the commit (or tag) the build takes |
 | `ours = true` and `path` | this repository's own files, at the release's tag (`v<version>`) |
 | `unpinned` | why no build pins it (Rust's core library: rustup's stable toolchain) |
+| `mirrors` | other URLs of the same archive, tried by its script when `url` does not answer; the sha256 is checked whichever answers (optional) |
 | `pinned_in` | the file that pins it: a build script, or `packaging/toolchain.lock` (`toolchain`: its table there) |
 
 `[apps.<app>]` lists an app's `parts`, the `scripts` that make its inputs, and `not_in_image`: parts its scripts

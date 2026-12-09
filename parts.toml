@@ -3,7 +3,8 @@
 # licence (an SPDX expression) and where its exact source is (docs/spec/catalogue.md#parts). The images give these
 # programs out as binaries, so each is named here with the archive (and its sha256) or the commit its build pins.
 #   [parts.<id>]   title, version, licence, home (its project's page), what (its place in an app, one line);
-#                  the exact source: url and sha256 (an archive), or git and commit; or ours = true (this
+#                  the exact source: url and sha256 (an archive; mirrors: other URLs of the same file, which its
+#                  script tries when url does not answer), or git and commit; or ours = true (this
 #                  repository's own files, under path, at the release's tag); or unpinned = "why" (a part no build
 #                  script pins, said plainly)
 #                  pinned_in: the file that pins it (a build script, or packaging/toolchain.lock with toolchain = its
@@ -35,6 +36,7 @@ licence = "GPL-3.0-or-later"
 home = "https://www.gnu.org/software/bash/"
 what = "the shell"
 url = "https://ftp.gnu.org/gnu/bash/bash-5.2.37.tar.gz"
+mirrors = ["https://mirrors.kernel.org/gnu/bash/bash-5.2.37.tar.gz"]
 sha256 = "9599b22ecd1d5787ad7d3b7bf0c59f312b3396d1e281175dd1f8a4014da621ff"
 pinned_in = "tools/build-bash.sh"
 

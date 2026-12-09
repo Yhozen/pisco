@@ -61,7 +61,7 @@ let scanned = 0;
 for (const [app, a] of Object.entries(apps)) {
   appProblems(app, all).forEach((e) => { if (!errors.includes(e)) fail(e); });
   for (const id of a.not_in_image ?? []) if (!parts[id]) fail(`parts.toml: [apps.${app}]: not_in_image: ${id} is not a part`);
-  const mine = new Set([...(a.parts ?? []), ...(a.not_in_image ?? [])].flatMap((id) => [parts[id]?.url, parts[id]?.git]).filter(Boolean));
+  const mine = new Set([...(a.parts ?? []), ...(a.not_in_image ?? [])].flatMap((id) => [parts[id]?.url, parts[id]?.git, ...(parts[id]?.mirrors ?? [])]).filter(Boolean));
   const seen = new Set(), todo = [...(a.scripts ?? [])];
   while (todo.length) {
     const f = todo.shift(); if (seen.has(f)) continue; seen.add(f);

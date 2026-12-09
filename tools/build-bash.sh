@@ -13,7 +13,10 @@ T=${TOOLS:-$HOME/tools}; MUSL=${MUSL:-$T/musl-1.2.5}; HEADERS=$T/linux-headers-6
 b=$dir/build/bash-5.2.37/bash
 if [ ! -x "$b" ]; then
   f=$dir/src/bash-5.2.37.tar.gz; mkdir -p "$dir/src" "$dir/build"
-  [ -f "$f" ] || { curl -fsSL -o "$f.part" https://ftp.gnu.org/gnu/bash/bash-5.2.37.tar.gz
+  # (GNU's own server first, then a mirror of it: ftp.gnu.org did not answer for minutes twice on 2026-12-09; the
+  # sha256 below is checked whichever answers)
+  [ -f "$f" ] || { curl -fsSL --connect-timeout 30 --retry 2 -o "$f.part" https://ftp.gnu.org/gnu/bash/bash-5.2.37.tar.gz \
+      || curl -fsSL --connect-timeout 30 --retry 2 -o "$f.part" https://mirrors.kernel.org/gnu/bash/bash-5.2.37.tar.gz
     echo "9599b22ecd1d5787ad7d3b7bf0c59f312b3396d1e281175dd1f8a4014da621ff  $f.part" | sha256sum -c --quiet; mv "$f.part" "$f"; }
   export SOURCE_DATE_EPOCH=0
   CF="-O2 -fno-stack-protector -isystem $HEADERS -ffile-prefix-map=$dir=."
