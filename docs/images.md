@@ -472,8 +472,9 @@ manifest digest is the last line on stdout):
    extraction, whose folder then ends in `-add-<key>`, the key being their names and sha256s;
 3. **lifting**: the lifter and clang on the lifted C, once per **lift key**: the sha256 of the images the lifter
    reads (the exe and every shipped DLL that is not `builtin`), the lifter (its version and a hash of its sources
-   and `Cargo.lock`; `pisco` builds it first), `rt/cpu.h` and `rt/modules.h`, the lifter's options, clang's version and
-   the recipe's `opt`. `<cache>/lift/<key>/` holds the C and the objects. A build that stops while it compiles
+   and `Cargo.lock`; `pisco` builds it first), the runtime's headers the lifted C reads (`rt/cpu.h`, `rt/modules.h` and
+   what they include, such as `rt/avx.h`; a cartridge's `rt/atari-2600/atari.h` or `rt/atari-800xl/a8.h`;
+   `build.rs` `lift_headers`), the lifter's options, clang's version and the recipe's `opt`. `<cache>/lift/<key>/` holds the C and the objects. A build that stops while it compiles
    (Ctrl-C, clang killed when memory runs out) leaves its lifted C and the objects it finished; the next build of the
    same key takes them up and compiles only the rest. ezEngine's MeshRenderSample is 8 files of 25 MB of C, about 8
    minutes each: one failed file used to cost all 40 minutes again;

@@ -580,6 +580,45 @@ fn find_ci(dir: &Path, rel: &str) -> Option<PathBuf> {
     }
     Some(p)
 }
+/// The runtime's headers a platform's lifted C reads, for the lift key: the ones the lifter's C includes
+/// (crates/lifter: main.rs for x86, atari2600.rs, rv64.rs, a64.rs), and every `#include "..."` they make, looked for
+/// beside the including file and then in rt/ (clang's -I rt). Sorted by path below the checkout: (rt/<file>, path).
+pub fn lift_headers(root: &Path, platform: &str) -> R<Vec<(String, PathBuf)>> {
+    let start: &[&str] = match platform {
+        "atari-2600" => &["atari-2600/atari.h", "modules.h"],
+        "atari-800xl" => &["atari-800xl/a8.h", "modules.h"],
+        "linux-rv64" => &["linux-rv64/rv64.h"],
+        "linux-a64" => &["linux-a64/a64.h"],
+        _ => &["cpu.h", "modules.h"],
+    };
+    let rt = std::path::absolute(root.join("rt")).map(|r| normal(&r)).map_err(|e| format!("{}: {e}", root.display()))?;
+    let mut seen: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let mut todo: Vec<PathBuf> = start.iter().map(|h| rt.join(h)).collect();
+    while let Some(p) = todo.pop() {
+        let rel = format!("rt/{}", p.strip_prefix(&rt).map_err(|_| format!("{}: not under rt/", p.display()))?.to_string_lossy().replace('\\', "/"));
+        if seen.contains_key(&rel) { continue; }
+        let text = io(std::fs::read_to_string(&p), &p)?;
+        seen.insert(rel, p.clone());
+        for line in text.lines() {
+            let Some(d) = line.trim_start().strip_prefix('#') else { continue };
+            let Some(d) = d.trim_start().strip_prefix("include") else { continue };
+            let Some(name) = d.trim_start().strip_prefix('"').and_then(|n| n.split('"').next()) else { continue };
+            // (a quoted include found in neither place is a system header's: clang finds it, it is not ours)
+            let near = p.parent().map(|d| d.join(name)).filter(|c| c.is_file());
+            if let Some(c) = near.or_else(|| Some(rt.join(name)).filter(|c| c.is_file())) {
+                todo.push(std::path::absolute(&c).map(|c| normal(&c)).unwrap_or(c));
+            }
+        }
+    }
+    Ok(seen.into_iter().collect())
+}
+/// a path without its `.` and `..` parts (an include of "../cpu.h" names the same file as "cpu.h")
+fn normal(p: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in p.components() { match c { std::path::Component::ParentDir => { out.pop(); } std::path::Component::CurDir => {} c => out.push(c) } }
+    out
+}
+
 /// `user`: a machine's program (lifter --user <name>), lifted on its own under that name
 fn lift(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user: Option<&str>, run: &dyn Runner) -> R<Option<Lifted>> { lift_as(t, r, exe, ex, cache, user, false, run) }
 /// `pic`: compiled position-independent, for a side module (a program in a module of its own). None: the lifter's job
@@ -626,7 +665,7 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
     for d in &sys_dirs { dll_dirs.extend(["--dll-dir".into(), format!("{}=c:/WINDOWS/system32", d.display())]); }
     key.push_str(&format!("options {}\n", args.join(" ")));
     for l in &r.load { key.push_str(&format!("load {l}\n")); }
-    for h in ["rt/cpu.h", "rt/modules.h"] { key.push_str(&format!("{h} {}\n", oci::sha256(&io(std::fs::read(t.root.join(h)), &t.root.join(h))?))); }
+    for (h, p) in lift_headers(&t.root, &r.platform)? { key.push_str(&format!("{h} {}\n", oci::sha256(&io(std::fs::read(&p), &p)?))); }
     key.push_str(&format!("clang {}\nopt {}\n", t.clang_version, r.opt));
     // the lifter's own switches that change the C it writes (docs/speed.md): a build with one set is another lift
     for v in ["LIFTER_AGAIN", "LIFTER_AGAIN_ALL", "LIFTER_MUSTTAIL", "LIFTER_PART_BYTES"] {
@@ -1361,6 +1400,28 @@ mod tests {
         out.extend(0x06054b50u32.to_le_bytes()); out.extend([0u8; 4]); out.extend(n.to_le_bytes()); out.extend(n.to_le_bytes());
         out.extend((dir.len() as u32).to_le_bytes()); out.extend(at.to_le_bytes()); out.extend(0u16.to_le_bytes());
         out
+    }
+    // the lift key's headers: what the lifted C of each platform reads (rt/cpu.h includes rt/avx.h), and an include
+    // followed beside the including file and through ".."
+    #[test]
+    fn lift_headers_follow_includes() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let names = |p: &str| super::lift_headers(&root, p).unwrap().into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+        let x86 = names("windows-x64");
+        for h in ["rt/cpu.h", "rt/modules.h", "rt/avx.h"] { assert!(x86.contains(&h.to_string()), "{h} not in {x86:?}"); }
+        assert!(names("atari-2600").contains(&"rt/atari-2600/atari.h".to_string()));
+        assert!(names("atari-800xl").contains(&"rt/atari-800xl/a8.h".to_string()));
+        assert!(names("linux-rv64").contains(&"rt/linux-rv64/rv64.h".to_string()));
+        assert!(names("linux-a64").contains(&"rt/linux-a64/a64.h".to_string()));
+        let d = tmp("lift-headers");
+        std::fs::create_dir_all(d.join("rt/sub")).unwrap();
+        std::fs::write(d.join("rt/cpu.h"), "#include \"sub/a.h\"\n#include <stdint.h>\n#include \"stddef.h\"\n").unwrap();
+        std::fs::write(d.join("rt/sub/a.h"), "  #  include \"b.h\"\n#include \"../modules.h\"\n").unwrap();
+        std::fs::write(d.join("rt/sub/b.h"), "").unwrap();
+        std::fs::write(d.join("rt/modules.h"), "#include \"cpu.h\"\n").unwrap();
+        assert_eq!(super::lift_headers(&d, "linux-x64").unwrap().into_iter().map(|(n, _)| n).collect::<Vec<_>>(),
+                   ["rt/cpu.h", "rt/modules.h", "rt/sub/a.h", "rt/sub/b.h"]);
+        std::fs::remove_dir_all(&d).unwrap();
     }
     fn tmp(name: &str) -> std::path::PathBuf { let d = std::env::temp_dir().join(format!("pisco-test-{name}-{}", std::process::id())); let _ = std::fs::remove_dir_all(&d); std::fs::create_dir_all(&d).unwrap(); d }
     #[test]
