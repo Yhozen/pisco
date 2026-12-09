@@ -207,7 +207,10 @@ jobs:
         with: { name: "${{ needs.what.outputs.bun == 'true' && 'release-bun' || 'release' }}", path: dist }
       - if: needs.what.outputs.stable == 'true'
         uses: actions/download-artifact@v4
-        with: { name: builder, path: dist }
+        with: { name: builder, path: dist-builder }
+      - name: "the builder's bundle beside the kits, in SHA256SUMS too"
+        if: needs.what.outputs.stable == 'true'
+        run: mv dist-builder/builder-*.tar.gz dist/ && (cd dist && sha256sum builder-*.tar.gz >> SHA256SUMS && cat SHA256SUMS)
       - name: "a draft release with the archives (the owner reads it and publishes it)"
         run: |
           v=${GITHUB_REF_NAME#v}

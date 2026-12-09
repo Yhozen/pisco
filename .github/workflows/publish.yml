@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run: { description: "push to a test registry in the job, not to ghcr.io", type: boolean, default: true }
-      apps: { description: "only these apps (names with spaces between; empty: every app of tools/publish.sh --list)", type: string, default: "" }
+      apps: { description: "only these apps (names with spaces between; empty: every app of tools/publish.sh --list, and the builder); builder: the builder in a page", type: string, default: "" }
   pull_request:
     paths: ['packaging/registry.toml', 'packaging/toolchain.lock', 'parts.toml', 'tools/parts.mjs', 'tools/measure.mjs', 'tools/publish.sh', 'crates/pisco/src/gen.rs', 'crates/pisco/src/native.rs', '.github/workflows/publish.yml', 'crates/pisco/src/registry.rs', 'tools/builder-bundle.sh', 'tools/in-tab.mjs', 'tools/web-export.mjs', 'web/builder/**', 'cloud/apps/site/scripts/**']
 permissions:
@@ -40,10 +40,11 @@ jobs:
         run: |
           all=$(tools/publish.sh --list)
           if [ -n "$ONLY" ]; then
-            for a in $ONLY; do grep -qx -- "$a" <<< "$all" || { echo "$a is not one of the apps published: $(echo $all)"; exit 1; }; done
-            all=$(printf '%s\n' $ONLY)
+            # (`builder` names the job builder below, not an app)
+            for a in $ONLY; do [ "$a" = builder ] || grep -qx -- "$a" <<< "$all" || { echo "$a is not one of the apps published, nor builder: $(echo $all)"; exit 1; }; done
+            all=$(printf '%s\n' $ONLY | grep -vx builder || true)
           fi
-          echo "apps=$(jq -R . <<< "$all" | jq -sc .)" >> "$GITHUB_OUTPUT"
+          echo "apps=$(grep . <<< "$all" | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
   app:
     needs: list
     strategy:
@@ -54,7 +55,7 @@ jobs:
     # a prerelease (the experimental Bun host's, v<version>-bun.<n>) publishes nothing: its kits run v<version>'s images.
     # Known by its tag too (a '-' in it): when v0.2.0-bun.1 was published, the event did not say prerelease, and only
     # the tag check below stopped these jobs
-    if: ${{ !(github.event_name == 'release' && (github.event.release.prerelease || contains(github.event.release.tag_name, '-'))) }}
+    if: ${{ !(github.event_name == 'release' && (github.event.release.prerelease || contains(github.event.release.tag_name, '-'))) && needs.list.outputs.apps != '[]' }}
     timeout-minutes: 120
     permissions:
       contents: write   # site-<app>.tar.gz attached to the release
@@ -115,7 +116,8 @@ jobs:
   # this workflow, names it in the catalogue (`builder`). In a dry run the bundle is made here (tools/builder-bundle.sh)
   # and the tree is read and checked by `pnpm put --dry-run`, which puts nothing and needs no secret.
   builder:
-    if: ${{ !(github.event_name == 'release' && (github.event.release.prerelease || contains(github.event.release.tag_name, '-'))) }}
+    # by hand: when `apps` is empty or names builder
+    if: ${{ !(github.event_name == 'release' && (github.event.release.prerelease || contains(github.event.release.tag_name, '-'))) && (github.event_name != 'workflow_dispatch' || inputs.apps == '' || contains(format(' {0} ', inputs.apps), ' builder ')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -133,6 +135,11 @@ jobs:
         run: |
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)
           [ "$GITHUB_REF_NAME" = "v$v" ] || { echo "the release's tag $GITHUB_REF_NAME is not v$v (crates/pisco/Cargo.toml)"; exit 1; }
+      - name: "by hand, for real: the release's tag, so that the pages are the bundle's"
+        if: github.event_name == 'workflow_dispatch' && env.DRY_RUN != 'true'
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)
+          git fetch --depth 1 origin tag "v$v" && git checkout -q "v$v"
       - name: the release's bundle
         if: env.DRY_RUN != 'true'
         env: { GH_TOKEN: "${{ github.token }}" }

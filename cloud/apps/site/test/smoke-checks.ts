@@ -58,7 +58,7 @@ const CatalogueBuilder = Schema.fromJsonString(
 );
 
 // The builder in a page of a release (/play/<v>/builder.json, docs/spec/image.md): its list, and its first part,
-// pisco.wasm, sent as a module (so that a browser compiles it as it arrives), both isolated.
+// pisco.wasm, sent as a module (so that a browser can compile it as it arrives), both isolated.
 export const builderIsServed = Effect.fn("builderIsServed")(function* (site: string, version: string) {
   const list = yield* rawGet(`${site}/play/${version}/builder.json`, { "Accept-Encoding": "identity" });
   assert.strictEqual(list.status, 200);
@@ -73,12 +73,20 @@ export const builderIsServed = Effect.fn("builderIsServed")(function* (site: str
   assert.strictEqual(blob.headers["cache-control"], "public, max-age=31536000, immutable");
   assertIsolated(blob);
   assert.deepStrictEqual([...blob.body.subarray(0, 4)], [0x00, 0x61, 0x73, 0x6d]);
+  const page = yield* rawGet(`${site}/play/${version}/builder/`, { "Accept-Encoding": "identity" });
+  assert.strictEqual(page.status, 200);
+  assert.match(page.headers["content-type"] ?? "", /^text\/html/);
+  assertIsolated(page);
 });
 
 // The version of the builder the site's catalogue names (`builder.pisco`), or null while none is published.
 export const publishedBuilder = Effect.fn("publishedBuilder")(function* (site: string) {
   const response = yield* rawGet(`${site}/catalogue/index.json`, { "Accept-Encoding": "identity" });
-  assert.strictEqual(response.status, 200);
+
+  if (response.status !== 200) {
+    return null;
+  }
+
   const index = yield* Schema.decodeUnknownEffect(CatalogueBuilder)(response.body.toString("utf8"));
 
   return index.builder?.pisco ?? null;

@@ -133,10 +133,16 @@ if (builderTree) {
     for (const [name, p] of Object.entries(b.parts ?? {})) {
       const file = path.join(builderTree, 'files/sha256', p.sha256), raw = fs.existsSync(file) ? fs.readFileSync(file) : null;
       if (!raw || raw.length !== p.size || crypto.createHash('sha256').update(raw).digest('hex') !== p.sha256) { errors.push(`${f}: its part ${name} is not files/sha256/${p.sha256} of ${p.size} bytes`); continue; }
+      if (name === 'licenses') continue;   // (published beside the parts; a build does not fetch it)
+      // the uploader's rule (worthCompressing in cloud/apps/site/scripts/objects.ts): its gzip -9 copy when that is
+      // at least 1 KiB raw and a tenth smaller
       const gz = zlib.gzipSync(raw, { level: 9 }).length;
       bytes += raw.length >= 1024 && gz <= raw.length * 0.9 ? gz : raw.length;
     }
     builder = { pisco: version, bytes };
+    // in_tab only for an app this builder's kit carries, with the inputs its recipe has here
+    const carried = new Map((b.apps ?? []).map((a) => [a.name, (a.inputs ?? []).join(' ')]));
+    for (const a of apps) if (a.in_tab && carried.get(a.app) !== a.inputs.map((i) => i.id).join(' ')) a.in_tab = false;
   }
 }
 

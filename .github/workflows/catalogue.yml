@@ -12,7 +12,7 @@ name: catalogue
 on:
   push:
     branches: [main]
-    paths: ['recipes/**', 'listings/**', 'sources.toml', 'parts.toml', 'docs/status.md', 'packaging/registry.toml', 'tools/catalogue.mjs', 'tools/parts.mjs', 'tools/listing.mjs', 'tools/toml.mjs', 'cloud/apps/store/**', 'cloud/pnpm-lock.yaml', 'docs/design/store/**', 'docs/img/pisco.png', '.github/workflows/catalogue.yml']
+    paths: ['recipes/**', 'listings/**', 'sources.toml', 'parts.toml', 'docs/status.md', 'packaging/registry.toml', 'tools/catalogue.mjs', 'tools/in-tab.mjs', 'tools/parts.mjs', 'tools/listing.mjs', 'tools/toml.mjs', 'cloud/apps/store/**', 'cloud/pnpm-lock.yaml', 'docs/design/store/**', 'docs/img/pisco.png', '.github/workflows/catalogue.yml']
   release:
     types: [published]
   workflow_run:

@@ -13,24 +13,17 @@ import {
 
 const site = (process.env["PISCO_SITE"] ?? "https://pisco.rccpr.tech").replace(/\/$/, "");
 
+// The builder the catalogue names, read before the tests are collected: none (or no catalogue) skips its test.
+const builder = await Effect.runPromise(publishedBuilder(site).pipe(Effect.orElseSucceed(() => null)));
+
 describe(`the site at ${site}`, () => {
   it.effect("sends its page cross-origin isolated", () => pageIsIsolated(site));
   it.effect("sends the page's logo", () => logoIsServed(site));
   it.effect("sends the smoke test's file whole", () => fileWhole(site));
   it.effect("sends the smoke test's file by range", () => fileByRange(site));
   it.effect("sends the smoke test's file compressed", () => fileCompressed(site));
-  // skipped until a release's builder is published and the catalogue names it
-  it.effect("sends the builder in a page's list and a module of it, as a module", (context) =>
-    Effect.gen(function* () {
-      const version = yield* publishedBuilder(site);
-
-      if (version === null) {
-        context.skip("the catalogue names no builder yet");
-
-        return;
-      }
-
-      yield* builderIsServed(site, version);
-    }),
+  it.effect.skipIf(builder === null)(
+    "sends the builder in a page: its list, a module as application/wasm, its page (once the catalogue names it)",
+    () => builderIsServed(site, builder ?? ""),
   );
 });

@@ -55,7 +55,7 @@ Read against the code on 2026-12-08, the research page's recommendation needed t
 - **Published per release, by content:** each part a blob at `/files/sha256/<hex>` (immutable, kept once, with a
   gzip copy), listed by `/play/<v>/builder.json`: `pisco.wasm`, `lifter.wasm`, the kit as a tar, clang and lld,
   and the C part of wasi-sdk 34's `wasm32-wasip1-threads` sysroot. The site and `pisco serve` send wasm there as
-  `application/wasm`, so a module compiles as it arrives and the browser keeps its code.
+  `application/wasm`, so a module can be compiled as it arrives and its code kept.
 - **The builder lives with the player**, in `web/builder/` (plain JavaScript), served under `/play/<v>/builder/`.
   The store reaches it through a service in `@pisco-cloud/local`.
 - **Its events are `pisco`'s `InstallEvent`s** ([spec/local.md](spec/local.md)), ending with `job`: the store's
@@ -325,7 +325,7 @@ Done (2026-12-09), but for a run of the two workflows on GitHub, which the pull 
   and the PS5 demo, as this plan names them. A listed source's app is never `in_tab`: its recipe is not in the kit.
 - The catalogue's `builder` is given only when the site's `builder.json` is the release's (`catalogue.yml`
   compares them). Its `bytes` is what a first build fetches with gzip, each part as the uploader stores it (its gzip
-  -9 copy where that is at least a tenth smaller): 27,903,327 bytes for this bundle, against 98.5 MB raw.
+  -9 copy where that is at least a tenth smaller): 27,905,229 bytes for this bundle, against 98.5 MB raw.
 - A file under `/files/` that starts with `\0asm` is `application/wasm` from the uploader (`objects.ts`), the Worker
   (which sends the type stored), `pisco serve` and `tools/serve.mjs`; any other is octet-stream. Each was checked by
   planting the bug: the site's test (`site.test.ts`, the same `builderIsServed` the smoke test runs), `pisco`'s unit
@@ -335,6 +335,19 @@ Done (2026-12-09), but for a run of the two workflows on GitHub, which the pull 
   `application/wasm`, the kit as octet-stream, the builder's page, all isolated) and builds hello32 in headless
   Chrome from `/play/<v>/builder/`, as the site will serve it: the same manifest as in Node, its 7 checks pass.
 - The compiler stays YoWASP's; BP4 adds the switch to `tools/builder-bundle.sh`.
+- After review: the site served only `/play/<v>/index.html` for a folder, so `/play/<v>/builder/` was a 404. Now any
+  folder below `/play/<v>/` is its `index.html`, and `/play/<v>/builder` is sent to `/play/<v>/builder/`;
+  `builderIsServed` fetches the page too (the site's test failed with the old mapping).
+- The licence texts go with what is published: a part `licenses` in `builder.json` (a tar of `<who>/<file>`:
+  wasi-libc's and compiler-rt's at the commits wasi-sdk 34 builds, YoWASP's package licence and README, LLVM's,
+  clang's and lld's at YoWASP's commit; each pinned by sha256 in `tools/builder-bundle.sh`). A build does not fetch
+  it, and the catalogue's `bytes` leaves it out. `browser_wasi_shim`'s `LICENSE-MIT` and `LICENSE-APACHE` are now in
+  `web/third_party/`, and `tools/web-export.mjs` copies the `LICENSE*` of each `third_party/` folder a page takes.
+  YoWASP's package says Apache-2.0 in its README and ISC in its `package.json`; `THIRD_PARTY.md` says both.
+- With `--builder`, an app is `in_tab` only if that `builder.json`'s `apps` names it with the inputs its recipe has.
+- `publish.yml`'s job `builder`, by hand, runs when `apps` is empty or names `builder`, and a real run checks out
+  the release's tag first, so the pages are the bundle's. `builder-<v>.tar.gz` is in the release's `SHA256SUMS`.
+- An object already in the bucket is skipped by `pnpm put` and keeps the type it was put with (`cloud/README.md`).
 
 ## BP4. The compiler of `pisco build`'s own LLVM
 

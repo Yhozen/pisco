@@ -755,7 +755,7 @@ impl Server {
     }
 }
 /// The type of a blob or a file named by its hash (it has no extension): `application/wasm` when its first four bytes
-/// are a WebAssembly module's, so that a browser compiles it as it arrives (the site's uploader says the same,
+/// are a WebAssembly module's, so that a browser can compile it as it arrives (the site's uploader says the same,
 /// cloud/apps/site/scripts/objects.ts); otherwise `application/octet-stream`
 fn sniff(f: &Path, offset: u64, size: u64) -> &'static str {
     use std::io::{Read, Seek, SeekFrom};

@@ -152,15 +152,19 @@ let catalogueApps = 0;
     const hex = (b) => crypto.createHash('sha256').update(b).digest('hex');
     fs.mkdirSync(path.join(btree, 'files/sha256'), { recursive: true }); fs.mkdirSync(path.join(btree, 'play', version), { recursive: true });
     for (const b of [small, zeros]) fs.writeFileSync(path.join(btree, 'files/sha256', hex(b)), b);
-    fs.writeFileSync(path.join(btree, 'play', version, 'builder.json'), JSON.stringify({ schema: 1, pisco: version, clang_version: 'clang', apps: [],
+    // its kit carries these recipes; not stockfish's, and ps5-raymarch's with another input than its recipe has here
+    const carried = [['tag', 'installer'], ['narbacular-drop', 'installer'], ['mohaa', 'installer'], ['ps5-raymarch', 'zip'],
+      ['montezumas-revenge-2600', 'rom'], ['montezumas-revenge-800xl', 'rom'], ['hello32', 'program']].map(([name, id]) => ({ name, inputs: [id] }));
+    fs.writeFileSync(path.join(btree, 'play', version, 'builder.json'), JSON.stringify({ schema: 1, pisco: version, clang_version: 'clang', apps: carried,
       parts: { pisco: { sha256: hex(small), size: small.length }, kit: { sha256: hex(zeros), size: zeros.length } } }));
     execFileSync('node', [path.join(root, 'tools/catalogue.mjs'), '--out', path.join(tmp, 'site/catalogue'), '--sources', path.join(tmp, 'sources.toml'), '--measured', path.join(tmp, 'site/measured'), '--builder', btree], { env: { ...process.env, PISCO: pisco }, stdio: ['ignore', 'pipe', 'pipe'] });
     const index = JSON.parse(fs.readFileSync(path.join(tmp, 'site/catalogue/index.json'), 'utf8'));
     validate(schema, index).forEach((e) => fail(`index.json ${e} (docs/spec/catalogue.schema.json)`));
     if (index.builder?.pisco !== version || !(index.builder.bytes > 1100 && index.builder.bytes < 2200)) fail(`index.json: builder is ${JSON.stringify(index.builder)}: pisco ${version} and about 1,150 bytes (100 raw, 1 MiB of zeros gzipped) expected`);
-    // in_tab (docs/building-in-the-page.md, "The apps it builds"), as the plan names them
+    // in_tab (docs/building-in-the-page.md, "The apps it builds"), as the plan names them, but for what this builder's
+    // kit does not carry as the recipe is here (stockfish, ps5-raymarch); hello32 is carried, and not dropped
     const tab = Object.fromEntries(index.apps.map((a) => [a.app, a.in_tab]));
-    for (const [app, want] of Object.entries({ tag: true, 'narbacular-drop': true, mohaa: true, stockfish: true, 'ps5-raymarch': true, 'montezumas-revenge-2600': true, 'montezumas-revenge-800xl': true,
+    for (const [app, want] of Object.entries({ tag: true, 'narbacular-drop': true, mohaa: true, stockfish: false, 'ps5-raymarch': false, 'montezumas-revenge-2600': true, 'montezumas-revenge-800xl': true,
       hello32: false, desire: false, 'ez-asteroids': false, daggerfall: false, doom: false, alpine: false, cowsay: false }))
       if (tab[app] !== want) fail(`index.json: ${app}: in_tab is ${tab[app]}, ${want} expected`);
     catalogueApps = index.apps.length;

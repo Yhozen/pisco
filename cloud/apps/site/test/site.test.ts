@@ -110,11 +110,16 @@ layer(environment)("the site", (it) => {
           [`files/sha256/${sha256Hex(json)}`, json],
           [`files/sha256/${sha256Hex(drive)}`, drive],
           ["play/9.9.8/builder.json", text(JSON.stringify(builder))],
+          ["play/9.9.8/builder/index.html", text("<!doctype html><title>PISCO: build in this tab</title>")],
         ]),
       );
 
       yield* putTree(root);
       yield* builderIsServed(url, "9.9.8");
+
+      const bare = yield* rawGet(`${url}/play/9.9.8/builder`);
+      assert.strictEqual(bare.status, 301);
+      assert.strictEqual(bare.headers["location"], "/play/9.9.8/builder/");
 
       const whole = yield* rawGet(`${url}/files/sha256/${sha256Hex(module)}`, { "Accept-Encoding": "gzip" });
       assert.strictEqual(whole.headers["content-type"], "application/wasm");

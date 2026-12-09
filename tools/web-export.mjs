@@ -72,6 +72,9 @@ if (player) {
   // the builder in a page (docs/building-in-the-page.md), beside the builder.json a release publishes: every file of
   // web/builder/ (its workers are not imports) but node.mjs, which is Node's
   for (const f of fs.readdirSync(path.join(web, 'builder')).sort()) if (f !== 'node.mjs') take(`builder/${f}`);
+  // others' code goes with its licence: the LICENSE* files of each third_party/<name>/ a page takes from
+  for (const dir of new Set([...seen].map((rel) => /^third_party\/[^/]+\//.exec(rel)?.[0]).filter(Boolean)))
+    for (const f of fs.readdirSync(path.join(web, dir)).sort()) if (/^(LICEN[CS]E|COPYING)/i.test(f)) take(`${dir}${f}`);
   // play/<v>/index.html: the page's own, its paths from one folder up, and the version it runs images of
   const html = fs.readFileSync(path.join(web, 'browser/index.html'), 'utf8')
     .replace(/(<script[^>]*\bsrc=")(?!\w+:|\/)/g, '$1browser/').replace(/(<link[^>]*\bhref=")(?!\w+:|\/)/g, '$1browser/')

@@ -44,7 +44,7 @@ async function compressed(file, st, enc) {
 const immutable = (p) => /\/(blobs|files)\/sha256\/[0-9a-f]{64}$/.test(p);
 // a plain file, as a web server sends it: a Range, or compressed when the browser takes it and it shrinks
 // a file named by its hash has no extension: a WebAssembly module among them (a module of an image, a part of the
-// page's builder) is sent as one, by its first four bytes, so that the browser compiles it as it arrives
+// page's builder) is sent as one, by its first four bytes, so that the browser can compile it as it arrives
 const WASM = Buffer.from([0x00, 0x61, 0x73, 0x6d]);
 async function sniff(file, st) {
   if (st.size < 4) return 'application/octet-stream';

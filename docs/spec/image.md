@@ -206,7 +206,7 @@ What a server sends:
 | `index.json`, `drive.json`, `builder.json`, the page | short-lived (`no-cache`): a new export replaces them | yes |
 
 A blob or a file whose first four bytes are a WebAssembly module's (`\0asm`) is sent as `Content-Type:
-application/wasm`, so that a browser compiles it as it arrives and keeps its code; any other blob or file with no
+application/wasm`, so that a browser can compile it as it arrives and keep its code; any other blob or file with no
 extension as `application/octet-stream` (a blob that is JSON, the manifest and the config, may be sent as
 `application/json`).
 
@@ -238,5 +238,7 @@ The parts: `pisco` (`pisco.wasm`), `lifter` (`lifter.wasm`), `kit` (a tar of a k
 `apis/i686/`, `kit.json` and `recipes/<app>/` for each of `apps`, as they are at the release's tag), `sysroot` (a tar
 of the C part of wasi-sdk 34's `wasm32-wasip1-threads` sysroot, at wasi-sdk's own paths), and the compiler's: today
 YoWASP's clang, `clang.js` and its modules `clang.core` to `clang.core4`, and `clang.resources` (a tar of clang's own
-headers). A builder must check each part against its sha256 before it uses it. The recipes in the kit are the
-official ones the catalogue marks `in_tab`, and `hello32`, which the tests build.
+headers). `licenses` is a tar of the licence texts of what the other parts carry of others' work, a folder each
+(`<who>/<file>`: wasi-libc's, compiler-rt's, and the compiler's): a builder does not read it. A builder must check
+each part it uses against its sha256 first. The recipes in the kit are the official ones `tools/in-tab.mjs` names
+(the catalogue's `in_tab`), and `hello32`, which the tests build.

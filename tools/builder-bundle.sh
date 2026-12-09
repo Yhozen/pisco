@@ -15,6 +15,8 @@
 #                              YoWASP's clang and lld (@yowasp/clang, npm): its bundle.js and its four modules
 #     clang.resources          clang's own headers from YoWASP's resources (a tar of include/*.h: the rest of its
 #                              resources, wasi-libc for wasip1 and libc++, are not used)
+#     licenses                 a tar of the licences of what the parts carry of others', <who>/<file>: wasi-libc's,
+#                              compiler-rt's, and the compiler's (YoWASP's package, LLVM's for clang and lld)
 # The npm package is fetched from the registry and checked by its sha256 (below). <v> is pisco's version.
 # Environment: WASI_SDK (default ~/tools/wasi-sdk-34.0-<host>), MINGW (llvm-mingw, for the kit's apis/i686), NPM_CACHE
 # (where the package is kept, default out/npm-cache)
@@ -39,8 +41,8 @@ fi
 
 # pisco and the lifter for WebAssembly, and the native pisco that makes the kit
 cd "$root"
-cargo build -q --release -p pisco -p pisco-lifter
-cargo build -q --release --target wasm32-wasip1 -p pisco -p pisco-lifter
+cargo build -q --release --locked -p pisco -p pisco-lifter
+cargo build -q --release --locked --target wasm32-wasip1 -p pisco -p pisco-lifter
 v=$(sed -n 's/^version *= *"\(.*\)"/\1/p' crates/pisco/Cargo.toml | head -1)
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
@@ -75,6 +77,36 @@ for (let at = 0; at + 512 <= t.length;) {
 keep.push(Buffer.alloc(1024)); fs.writeFileSync(to, Buffer.concat(keep));
 EOF
 cp target/wasm32-wasip1/release/pisco.wasm "$work/parts/pisco"; cp target/wasm32-wasip1/release/lifter.wasm "$work/parts/lifter"
+# the licences of what the bundle carries of others' (THIRD_PARTY.md), a tar of <who>/<file>: each fetched once from
+# its source at the commit the part is built from, and checked by its sha256. The sysroot's, then the compiler's
+# (YoWASP's: its package's LICENSE.txt and README, which says the package's licence, and LLVM's for clang and lld)
+mkdir -p "$cache/licenses" "$work/licenses/yowasp-clang"
+W=2e6fb9d8ee0cdf9e431fbcabe8af3115de000a13 LLVM=895aa2c896ada719451be2e3673c83da8ddf1141   # wasi-sdk 34's wasi-libc, LLVM
+YC=91e0dd6e5e509323a3f781213ce385cc79e8514b YL=a8982d303c49a9e9f0ec66fd2ab6de2180f58ccc       # YoWASP's clang, its LLVM
+while read -r to sha url; do
+  [ -n "$to" ] || continue
+  f=$cache/licenses/$sha
+  if [ ! -f "$f" ] || ! echo "$sha  $f" | sha256sum -c --status; then
+    curl -fsSL -o "$f.part" "$url"
+    echo "$sha  $f.part" | sha256sum -c --status || { echo "builder-bundle: $url: not the sha256 pinned here"; rm -f "$f.part"; exit 1; }
+    mv "$f.part" "$f"
+  fi
+  mkdir -p "$work/licenses/$(dirname "$to")"; cp "$f" "$work/licenses/$to"
+done <<LICENSES
+wasi-libc/LICENSE 2711a8b5a5cdfef0e639f96c1aca12ae23d7d64a02d0507f1bdf14d2b27bbc3a https://raw.githubusercontent.com/WebAssembly/wasi-libc/$W/LICENSE
+wasi-libc/LICENSE-APACHE a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 https://raw.githubusercontent.com/WebAssembly/wasi-libc/$W/LICENSE-APACHE
+wasi-libc/LICENSE-APACHE-LLVM 268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5 https://raw.githubusercontent.com/WebAssembly/wasi-libc/$W/LICENSE-APACHE-LLVM
+wasi-libc/LICENSE-MIT 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3 https://raw.githubusercontent.com/WebAssembly/wasi-libc/$W/LICENSE-MIT
+wasi-libc/cloudlibc-LICENSE c8b789cf5a746611e6300a0cc7750dbf92b61912a709d04e639245f7290656d0 https://raw.githubusercontent.com/WebAssembly/wasi-libc/$W/libc-bottom-half/cloudlibc/LICENSE
+wasi-libc/musl-COPYRIGHT b870108ec5e7790e9f9919064f1b9421d62d5f9b0e6c230c6adf7ea2da62e97b https://raw.githubusercontent.com/WebAssembly/wasi-libc/$W/libc-top-half/musl/COPYRIGHT
+compiler-rt/LICENSE.TXT 1a8f1058753f1ba890de984e48f0242a3a5c29a6a8f2ed9fd813f36985387e8d https://raw.githubusercontent.com/llvm/llvm-project/$LLVM/compiler-rt/LICENSE.TXT
+yowasp-clang/LICENSE.txt 65c6633c2c9effa87f95bfe794d5da07bd3faab2814e4a0a15883e28ec4e543f https://raw.githubusercontent.com/YoWASP/clang/$YC/LICENSE.txt
+llvm/LICENSE.TXT 8d85c1057d742e597985c7d4e6320b015a9139385cff4cbae06ffc0ebe89afee https://codeberg.org/YoWASP/llvm-project/raw/commit/$YL/llvm/LICENSE.TXT
+llvm/clang-LICENSE.TXT ebcd9bbf783a73d05c53ba4d586b8d5813dcdf3bbec50265860ccc885e606f47 https://codeberg.org/YoWASP/llvm-project/raw/commit/$YL/clang/LICENSE.TXT
+llvm/lld-LICENSE.TXT f7891568956e34643eb6a0db1462db30820d40d7266e2a78063f2fe233ece5a0 https://codeberg.org/YoWASP/llvm-project/raw/commit/$YL/lld/LICENSE.TXT
+LICENSES
+cp "$work/y/package/README.md" "$work/licenses/yowasp-clang/README.md"
+(cd "$work/licenses" && "${T[@]}" -cf "$work/parts/licenses" .)
 
 # clang's --version line (in every lift key and in the image's config), then builder.json and the blobs
 mkdir -p "$out/files/sha256" "$out/play/$v"
@@ -84,7 +116,7 @@ const [work, out, v, apps] = process.argv.slice(2);
 const { runLLVM } = await import(path.join(work, 'y/package/gen/bundle.js'));
 const said = []; await runLLVM(['clang', '--version'], {}, { stdout: (b) => b && said.push(Buffer.from(b)), stderr: () => {}, fetchProgress: () => {} });
 const parts = {};
-for (const name of ['pisco', 'lifter', 'kit', 'sysroot', 'clang.js', 'clang.core', 'clang.core2', 'clang.core3', 'clang.core4', 'clang.resources']) {
+for (const name of ['pisco', 'lifter', 'kit', 'sysroot', 'clang.js', 'clang.core', 'clang.core2', 'clang.core3', 'clang.core4', 'clang.resources', 'licenses']) {
   const b = fs.readFileSync(path.join(work, 'parts', name)), h = crypto.createHash('sha256').update(b).digest('hex');
   const f = path.join(out, 'files/sha256', h); if (!fs.existsSync(f)) fs.writeFileSync(f, b);
   parts[name] = { sha256: h, size: b.length };
