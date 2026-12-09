@@ -1,0 +1,299 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The proofs, the longer tests against the CPU and the speed of the two games, every night (tools/proofs/README.md#the-nightly).
+#   prove   tools/proofs/run.sh, one leg a job: x86, rv64, a64 (CBMC; RV64 and AArch64 also run in Unicorn first) and
+#           tla (TLC). The CBMC legs keep their answers in ~/.cache/pisco-proofs (tools/proofs/cache.py), cached per
+#           leg here and saved by every run but a pull request's: warm, a leg proves only what changed.
+#   deep    Lean and Rocq (tools/proofs/run.sh lean rocq), on Sundays and by hand (-f deep=true). Not cached: 4 GB of
+#           tools; Rocq is built by opam each time, about 10 minutes.
+#   fuzz    tests/run.sh insn insn32 from 20,000 states a form, and insnseq: 2,000 functions from a seed of the date
+#           (the job's output and the issue say it; PROOFS_SEQ_SEED=<seed> PROOFS_SEQ_COUNT=2000 tests/run.sh insnseq
+#           runs it again). Nightly and by hand.
+#   speed   tools/perf/ab.sh (docs/speed.md): Narbacular Drop and Tag, one job each, against the pull request's base or,
+#           nightly, against tools/perf/baseline. Skipped in one line while tools/perf/ab.sh is not in the tree, and a
+#           game when DigiPen's http download does not answer.
+#   report  a failed nightly or dispatch comments on the open issue titled "nightly proofs" (label nightly), or opens
+#           it; a green one closes it. On a pull request it only prints what it would post.
+# On a pull request that touches what the proofs read, the same jobs but fuzz and deep (the publish.yml pattern).
+# By hand: gh workflow run proofs.yml [-f deep=true] [-f fail=true] (fail: a job fails on purpose, to test the issue).
+name: proofs
+on:
+  schedule:
+    - cron: "23 2 * * 1-6"   # nightly
+    - cron: "23 2 * * 0"     # Sunday's: also Lean and Rocq (deep)
+  workflow_dispatch:
+    inputs:
+      fail: { description: "a job fails on purpose (tests the issue the report opens)", type: boolean, default: false }
+      deep: { description: "also Lean and Rocq", type: boolean, default: false }
+  pull_request:
+    paths: ['rt/cpu.h', 'rt/avx.h', 'crates/lifter/**', 'tools/proofs/**', 'tools/perf/**', '.github/workflows/proofs.yml']
+permissions:
+  contents: read
+concurrency: { group: "proofs-${{ github.ref }}", cancel-in-progress: "${{ github.event_name == 'pull_request' }}" }
+env:
+  # outside ~/tools, which is tests.yml's cache (restored here, never saved)
+  PROOFS_TOOLS: ${{ github.workspace }}/../proofs-tools
+jobs:
+  prove:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [x86, rv64, a64, tla]
+    env:
+      CBMC_LEG: ${{ matrix.leg != 'tla' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      # tests.yml's caches, with its keys and paths (a cache is found only by both)
+      - name: toolchains (tests.yml's, restored)
+        if: env.CBMC_LEG == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/tools
+            ~/.cargo/bin/naga
+          key: toolchain-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}
+      - name: cargo (tests.yml's, restored)
+        if: env.CBMC_LEG == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+            fixtures/*/target
+          key: cargo-${{ hashFiles('**/Cargo.lock') }}-${{ hashFiles('crates/**', 'fixtures/**') }}
+          restore-keys: cargo-${{ hashFiles('**/Cargo.lock') }}-
+      - name: setup
+        run: |
+          tools/proofs/setup.sh cbmc tla
+          if [ "$CBMC_LEG" = true ]; then
+            sudo apt-get update -q && sudo apt-get install -y -q llvm   # llvm-mc, llvm-objcopy (rv64, a64)
+            tools/setup-toolchain.sh wasi   # (the forms' lifted C again as wasm; there when the cache was)
+            cargo build --release -p pisco-lifter
+          fi
+          if [ "${{ matrix.leg }}" = rv64 ] || [ "${{ matrix.leg }}" = a64 ]; then
+            # Unicorn, the CPU of these legs (a venv: the system's python3 refuses pip, PEP 668)
+            python3 -m venv ~/unicorn-venv && ~/unicorn-venv/bin/pip install -q unicorn==2.1.4
+            echo "PROOFS_PYTHON=$HOME/unicorn-venv/bin/python3" >> "$GITHUB_ENV"
+          fi
+          if [ "${{ matrix.leg }}" = tla ]; then java -version 2>&1 | head -1; fi
+      - name: the proof store (restored)
+        if: env.CBMC_LEG == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/pisco-proofs
+          key: proofs-${{ matrix.leg }}-${{ github.run_id }}
+          restore-keys: proofs-${{ matrix.leg }}-
+      - name: tools/proofs/run.sh ${{ matrix.leg }}
+        run: |
+          mkdir -p out/proofs
+          echo "kept answers before the run: $(find ~/.cache/pisco-proofs -type f 2> /dev/null | wc -l)"
+          tools/proofs/run.sh ${{ matrix.leg }} | tee out/proofs/run-${{ matrix.leg }}.txt
+          # a leg that skips here has lost a tool: a failure, not a pass
+          if grep '^skip' out/proofs/run-${{ matrix.leg }}.txt; then exit 1; fi
+      - name: the proof store (saved; not from a pull request)
+        if: always() && env.CBMC_LEG == 'true' && github.event_name != 'pull_request'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/pisco-proofs
+          key: proofs-${{ matrix.leg }}-${{ github.run_id }}
+      - name: logs and findings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "proofs-${{ matrix.leg }}", path: "out/proofs/", if-no-files-found: ignore, retention-days: 14 }
+
+  deep:
+    if: github.event.schedule == '23 2 * * 0' || inputs.deep
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [lean, rocq]
+    steps:
+      - uses: actions/checkout@v4
+      - name: setup
+        run: |
+          # (opam builds OCaml and Rocq: m4 and GMP's headers besides what the runner has)
+          if [ "${{ matrix.leg }}" = rocq ]; then sudo apt-get update -q && sudo apt-get install -y -q m4 libgmp-dev pkg-config; fi
+          tools/proofs/setup.sh ${{ matrix.leg }}
+      - name: tools/proofs/run.sh ${{ matrix.leg }}
+        run: |
+          mkdir -p out/proofs
+          tools/proofs/run.sh ${{ matrix.leg }} | tee out/proofs/run-${{ matrix.leg }}.txt
+          if grep '^skip' out/proofs/run-${{ matrix.leg }}.txt; then exit 1; fi
+      - name: logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "proofs-${{ matrix.leg }}", path: "out/proofs/", if-no-files-found: ignore, retention-days: 14 }
+
+  fuzz:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      seed: ${{ steps.seed.outputs.seed }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: toolchains (tests.yml's, restored)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/tools
+            ~/.cargo/bin/naga
+          key: toolchain-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}
+      - name: cargo (tests.yml's, restored)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+            fixtures/*/target
+          key: cargo-${{ hashFiles('**/Cargo.lock') }}-${{ hashFiles('crates/**', 'fixtures/**') }}
+          restore-keys: cargo-${{ hashFiles('**/Cargo.lock') }}-
+      - name: setup
+        run: |
+          sudo apt-get install -y -q lld   # lld-link: insn32's 32-bit Windows program
+          tools/setup-toolchain.sh wasi
+          cargo build --release -p pisco-lifter
+      - name: the seed (the UTC date)
+        id: seed
+        run: |
+          seed=$(date -u +%Y%m%d)
+          echo "seed=$seed" >> "$GITHUB_OUTPUT"
+          echo "insnseq's seed: $seed (PROOFS_SEQ_SEED=$seed PROOFS_SEQ_COUNT=2000 tests/run.sh insnseq runs it again)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: insn, insn32 from 20,000 states a form
+        run: |
+          PROOFS_VECTORS=20000 tests/run.sh insn insn32 | tee out/fuzz-insn.txt
+          if grep '^skip' out/fuzz-insn.txt; then exit 1; fi
+      - name: insnseq, 2,000 functions from the seed
+        if: always()
+        env: { PROOFS_SEQ_SEED: "${{ steps.seed.outputs.seed }}", PROOFS_SEQ_COUNT: 2000 }
+        run: |
+          tests/run.sh insnseq | tee out/fuzz-insnseq.txt
+          if grep '^skip' out/fuzz-insnseq.txt; then exit 1; fi
+      - name: logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: fuzz-logs, path: "out/test-*.log", if-no-files-found: ignore, retention-days: 14 }
+
+  speed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [narbacular-drop, tag]
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }   # (the base, or tools/perf/baseline's commit, in a worktree)
+      - name: is the speed gate there
+        id: gate
+        run: |
+          if [ -x tools/perf/ab.sh ]; then echo "on=true" >> "$GITHUB_OUTPUT"; else echo "skip  speed: no tools/perf/ab.sh in this tree"; fi
+      - name: the installer's sha256
+        id: input
+        if: steps.gate.outputs.on == 'true'
+        run: |
+          r=recipes/${{ matrix.app }}/recipe.toml
+          echo "sha=$(sed -n 's/^sha256 = "\(.*\)"/\1/p' $r | head -1)" >> "$GITHUB_OUTPUT"
+          echo "url=$(sed -n 's/^url = "\(.*\)"/\1/p' $r | head -1)" >> "$GITHUB_OUTPUT"
+      - name: the installer (cached by its sha256)
+        if: steps.gate.outputs.on == 'true'
+        uses: actions/cache@v4
+        with: { path: ~/.pisco/inputs, key: "pisco-inputs-${{ steps.input.outputs.sha }}" }
+      - uses: actions/setup-node@v4
+        if: steps.gate.outputs.on == 'true'
+        with: { node-version: 24 }
+      - name: toolchains (tests.yml's, restored)
+        if: steps.gate.outputs.on == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/tools
+            ~/.cargo/bin/naga
+          key: toolchain-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}
+      - name: fetch the installer from DigiPen
+        id: fetch
+        if: steps.gate.outputs.on == 'true'
+        env: { SHA: "${{ steps.input.outputs.sha }}", URL: "${{ steps.input.outputs.url }}" }
+        run: |
+          # where pisco build looks first (crates/pisco/src/build.rs, the store's inputs)
+          f=~/.pisco/inputs/sha256/$SHA; mkdir -p "$(dirname "$f")"
+          if [ ! -f "$f" ] && curl -fsSL --max-time 900 -o "$f.part" "$URL"; then
+            if [ "$(sha256sum < "$f.part" | cut -d' ' -f1)" = "$SHA" ]; then mv "$f.part" "$f"; else rm -f "$f.part"; fi
+          fi
+          if [ -f "$f" ]; then echo "have=true" >> "$GITHUB_OUTPUT"; else echo "skip  speed ${{ matrix.app }}: DigiPen's download ($URL) did not answer or gave other bytes"; fi
+      - name: tools/perf/ab.sh against the ${{ github.event_name == 'pull_request' && 'base commit' || 'baseline' }}
+        if: steps.fetch.outputs.have == 'true'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PERF_APPS: ${{ matrix.app }}
+        run: |
+          tools/setup-toolchain.sh wasi
+          ref=${BASE:-$(grep -o '^[0-9a-f]\{7,40\}' tools/perf/baseline | head -1)}
+          echo "${{ matrix.app }}: this tree against $ref"
+          tools/perf/ab.sh "$ref"
+      - name: logs
+        if: always() && steps.fetch.outputs.have == 'true'
+        uses: actions/upload-artifact@v4
+        with: { name: "speed-${{ matrix.app }}", path: "out/perf/*.log", if-no-files-found: ignore, retention-days: 14 }
+
+  fail-on-purpose:
+    if: inputs.fail
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "this job fails on purpose (workflow_dispatch -f fail=true), to test the report's issue"; exit 1
+
+  report:
+    if: always()
+    needs: [prove, deep, fuzz, speed, fail-on-purpose]
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+      actions: read   # (the run's jobs, by name)
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      NEEDS: ${{ toJSON(needs) }}
+      SEED: ${{ needs.fuzz.outputs.seed }}
+      EVENT: ${{ github.event_name }}
+      URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: the issue "nightly proofs"
+        run: |
+          bad=$(jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key' <<< "$NEEDS")
+          # the failing jobs by their names (a matrix's legs apart)
+          jobs=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" --paginate \
+            -q '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | .name' || true)
+          [ -n "$jobs" ] || jobs=$bad
+          issue=$(gh issue list --state open --search 'in:title "nightly proofs"' --json number,title -q '.[] | select(.title == "nightly proofs") | .number' | head -1)
+          if [ -z "$bad" ]; then
+            echo "green: every job passed or was not asked for"
+            [ -n "$issue" ] || exit 0
+            text="Green again: $URL ($EVENT)."
+            if [ "$EVENT" = pull_request ]; then echo "a nightly would close #$issue with: $text"; exit 0; fi
+            gh issue close "$issue" --comment "$text"; echo "closed #$issue"; exit 0
+          fi
+          {
+            echo "The $EVENT run of $(date -u +%Y-%m-%d) failed: $URL"
+            echo
+            echo "Failing jobs:"
+            sed 's/^/- /' <<< "$jobs"
+            echo
+            if [ -n "$SEED" ]; then echo "insnseq's seed: $SEED (\`PROOFS_SEQ_SEED=$SEED PROOFS_SEQ_COUNT=2000 tests/run.sh insnseq\` runs it again)."
+            else echo "No fuzz seed: the fuzz job did not run."; fi
+            echo
+            echo "Each job's logs and findings are the run's artifacts (tools/proofs/README.md#the-nightly)."
+          } > body.md
+          cat body.md
+          if [ "$EVENT" = pull_request ]; then echo "(a pull request: nothing posted; a nightly would $([ -n "$issue" ] && echo "comment on #$issue" || echo "open the issue"))"; exit 0; fi
+          if [ -n "$issue" ]; then gh issue comment "$issue" --body-file body.md
+          else
+            gh label create nightly --color B60205 --description "a failed nightly run of proofs.yml" --force
+            gh issue create --title "nightly proofs" --label nightly --body-file body.md
+          fi
