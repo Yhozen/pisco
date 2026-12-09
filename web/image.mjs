@@ -262,8 +262,8 @@ export function httpSource(url) {
   };
 }
 // An image in this origin's OPFS. A worker reads a file by a synchronous request, and it can make one to the blob URL
-// of an OPFS file, with a Range too (measured in Chrome 158 for BP5: docs/building-in-the-page.md). So `files` is a
-// map from each file's hash to such a URL, made before the app starts (about 0.7 ms a file, made side by side)
+// of an OPFS file, with a Range too (measured in Chrome 158 for BP5: docs/folded.md#bp5-player-from-opfs). So `files`
+// is a map from each file's hash to such a URL, made before the app starts (about 0.7 ms a file, made side by side)
 export function opfsSource(app, version) {
   const top = ['pisco-build', 'images', app, version], where = `opfs:${top.join('/')}/`;
   const missing = (e) => e?.name === 'NotFoundError' || e?.name === 'TypeError';   // (TypeError: a name OPFS does not take)

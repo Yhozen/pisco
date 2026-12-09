@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// tests/pagebuild-builder.mjs: the builder in a page, web/builder/ (docs/building-in-the-page.md#bp2), after
+// tests/pagebuild-builder.mjs: the builder in a page, web/builder/ (docs/folded.md#bp2-builder-in-a-page), after
 // tests/pagebuild.mjs (which leaves `pisco build`'s hello32 in out/pagebuild/native) and tools/builder-bundle.sh
 // (out/pagebuild/bundle):
 //   1. hello32 built by web/builder/build.mjs in Node (node.mjs: OPFS over a folder, the compilers on worker threads):

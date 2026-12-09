@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-# clang and lld for wasm32-wasip1 from wasi-sdk 34's LLVM (tools/build-clang-wasm.sh; docs/building-in-the-page.md, BP4),
+# clang and lld for wasm32-wasip1 from wasi-sdk 34's LLVM (tools/build-clang-wasm.sh; docs/folded.md#bp4-clang-wasm),
 # by hand or by a tag. The module, its licences (clang-wasm-<short sha>-LICENSES.txt) and their sha256 are an artifact, with a
 # build provenance attestation (`gh attestation verify <file> -R <this repository>`). A release of them
 # (clang-wasm-<short sha>) is made by hand once its objects are checked against wasi-sdk's (tools/clang-wasm/check.sh,

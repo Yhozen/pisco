@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// `pisco page <phase> <request.json>` (not in the usage: the tab's builder runs it, docs/building-in-the-page.md#bp1):
+// `pisco page <phase> <request.json>` (not in the usage: the tab's builder runs it, docs/building-in-the-page.md#the-jobs):
 // one phase of `pisco build` (prepare, lift, compile, link, pack) with a runner that runs nothing. What the phase
 // needs run (the lifter, clang, the link) is written as jobs on stdout, as JSON; the caller runs them, then asks for
 // the next phase, which goes on from what they left in the cache. pisco itself runs no process and no thread here

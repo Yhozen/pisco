@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Building in this tab (docs/building-in-the-page.md#bp6-the-stores-s6): the builder of /play/<v>/builder/ (BP2) run
+// Building in this tab (docs/folded.md#bp6-store-s6): the builder of /play/<v>/builder/ (BP2) run
 // in a worker, its events pisco's own InstallEvents (docs/spec/local.md#events), and what it keeps in this origin's
 // OPFS (kept.ts). Provided once for the whole page, so a build goes on while a person moves from page to page; a
 // page that comes back to it follows the same build from its first event. One build at a time in the browser: the
 // builder holds the Web Lock `pisco-build` while it runs, and a removal takes it too.
 import type { Cause, Duration } from "effect";
-import { Context, Effect, Layer, Option, Predicate, Queue, Schema, Stream } from "effect";
+import { Context, Effect, Layer, Option, Predicate, Queue, Schema, SchemaTransformation, Stream } from "effect";
 import type { InstallEvent } from "./events.ts";
 import { readEvent } from "./events.ts";
 import type { BuiltApp, Folder, Hasher, TabJob, TabSpace } from "./kept.ts";
@@ -250,15 +250,27 @@ export interface BrowserParts {
   readonly now: () => number;
 }
 
+// An app's inputs, each `{ id, sha256 }` (docs/spec/image.md, `builder.json`) or its id alone (BP2's bundles): read
+// as the id.
+const BundleInput = Schema.Union([
+  Schema.String,
+  Schema.Struct({ id: Schema.String }).pipe(
+    Schema.decodeTo(
+      Schema.String,
+      SchemaTransformation.transform({ decode: (input) => input.id, encode: (id) => ({ id }) }),
+    ),
+  ),
+]);
+
 const Bundle = Schema.Struct({
   pisco: Schema.String,
-  apps: Schema.Array(Schema.Struct({ name: Schema.String, inputs: Schema.Array(Schema.String) })),
+  apps: Schema.Array(Schema.Struct({ name: Schema.String, inputs: Schema.Array(BundleInput) })),
   parts: Schema.Record(Schema.String, Schema.Struct({ sha256: Schema.String, size: Schema.Number })),
 });
 
 export type Bundle = typeof Bundle.Type;
 
-const decodeBundle = Schema.decodeUnknownPromise(Bundle);
+export const decodeBundle = Schema.decodeUnknownPromise(Bundle);
 
 const bundleAddress = (version: string) => `/play/${encodeURIComponent(version)}/builder.json`;
 
@@ -440,8 +452,9 @@ const overParts = (parts: BrowserParts): TabBuild["Service"] => {
       return yield* new TabBuildError({ message: "The file is no longer in this browser. Drop it again." });
     }
 
-    // Kept when the browser is short of space, if it lets this site ask.
-    yield* Effect.promise(parts.persist);
+    // Kept when the browser is short of space, if it lets this site ask. Asked, not waited for: Firefox asks the
+    // person, and its promise stays pending until they answer, so a build that waited would not start.
+    yield* Effect.sync(() => void parts.persist());
 
     const id = `${app}-${parts.now().toString(36)}`;
     const worker = parts.spawn(`/play/${encodeURIComponent(version)}/builder/build.mjs`);

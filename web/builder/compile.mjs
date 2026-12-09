@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The builder's compilers (docs/building-in-the-page.md#bp2): a pool of clang workers (clang-worker.mjs), each
+// The builder's compilers (docs/folded.md#bp2-builder-in-a-page): a pool of clang workers (clang-worker.mjs), each
 // given clang's modules compiled once by the build's worker. A batch of jobs runs the largest piece first, as X0's
 // page did, so that the longest one does not start last. Every worker is ended by `end()`, before the build says
 // `done`, so that the player has the memory.

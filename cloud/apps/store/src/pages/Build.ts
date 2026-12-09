@@ -284,7 +284,7 @@ export const BuildPage = BuildPageNoDeps.pipe(
   ),
 );
 
-// ---- On the web: building in this tab (S6, docs/building-in-the-page.md#bp6-the-stores-s6) ----
+// ---- On the web: building in this tab (S6, docs/folded.md#bp6-store-s6) ----
 // At /build?where=web&app=<name>&input=<sha256>: the builder of /play/<v>/builder/ in a worker (TabBuild, provided
 // once for the whole store), its events drawn as a build on a computer is. The file is kept in this browser by its
 // sha256 before the first step, and named in the address: a reload finds it, and offers to go on from what was kept.
@@ -292,7 +292,7 @@ export const BuildPage = BuildPageNoDeps.pipe(
 
 // A build in a tab takes this many times a native build's time: Narbacular Drop, 166.3 s in headless Chrome with
 // the builder's compiler (clang-wasm) against 121.8 s for `pisco build` on the same 4-core machine
-// (docs/building-in-the-page.md#bp4-the-compiler-of-pisco-builds-own-llvm). X0's YoWASP clang took 515 s to 210 s.
+// (docs/folded.md#bp4-clang-wasm). X0's YoWASP clang took 515 s to 210 s.
 const TAB_RATIO = 166.3 / 121.8;
 
 // A file dropped on the page, as it goes: its fingerprint read, then kept in this browser.
@@ -608,10 +608,10 @@ export const BuildInTabNoDeps = Html.component({
             compiler || builder === null
               ? "Nothing to fetch: the compiler is kept in this browser already."
               : `About ${mb(builder.bytes)} fetched once, for the compiler, and kept by this browser.`,
-            "1 to 2 GB of memory while it builds.",
+            "Up to 7 GB of memory while it builds: about 2.5 GB for a small app, more for a large game.",
             entry === null ? "A few minutes." : tabMinutes(entry),
             "Keep this tab open while it builds.",
-            `${title} is kept in this browser only.`,
+            `${title} is kept in this browser only, unless the browser needs the space.`,
             "Your file goes nowhere: it is read here, in this tab.",
           ].map((line) => h.li.key(line).class(COST_ITEM).children(CheckIcon(h), h.span(line))),
         );
@@ -808,7 +808,7 @@ export const BuildInTabNoDeps = Html.component({
             h.p
               .attr("role", "alert")
               .children(
-                "This browser cannot build apps here. Chrome or Edge on a computer can, and so can PISCO on your computer.",
+                "This browser cannot build apps here. Chrome, Edge or Firefox on a computer can, and so can PISCO on your computer.",
               ),
             h.div.class(row).children(getPisco, appPage),
           ),

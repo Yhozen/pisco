@@ -7,10 +7,10 @@
 #   gen      tests/gen.sh: `pisco gen` writes the bytes the three scripts it replaced wrote (taken from git): every
 #            recipe's recipe.gen.c and lifter options, and the import table of every lifted folder in out/ with each
 #            base's runtime and each recipe's (the scripts fetched from git when the clone lacks them)
-#   pagebuild  tests/pagebuild.mjs: pisco built for wasm32-wasip1 (docs/building-in-the-page.md#bp1) and run in Node's
+#   pagebuild  tests/pagebuild.mjs: pisco built for wasm32-wasip1 (docs/folded.md#bp1-pisco-in-phases) and run in Node's
 #            WASI: `pisco page prepare` for hello32, then each later phase with its jobs run as the tab will run them
 #            (the link from `clang -###`'s wasm-ld line): the image is pisco build's (the same manifest digest).
-#            Then tests/pagebuild-builder.mjs (docs/building-in-the-page.md#bp2): hello32 built by web/builder/ with
+#            Then tests/pagebuild-builder.mjs (docs/folded.md#bp2-builder-in-a-page): hello32 built by web/builder/ with
 #            the bundle's compiler (below) in Node and in headless Chrome, each stopped after a piece and built again
 #            from what was kept; with clang-wasm its manifest digest pisco build's, with YoWASP's clang its file layers,
 #            drive.json and config (the compiler aside) pisco build's; its 7 checks pass (in
@@ -169,6 +169,11 @@
 #   web      tests/web.sh: images exported for a web server (tools/web-export.mjs) the same twice, run in headless
 #            Chrome from the tree as from their folders, and the player embedded and driven through its states
 #            (tests/player.mjs, docs/player.md); the images pulled into the store (skipped without)
+#   storetab tests/storetab.sh: the store's build in a tab end to end in headless Chrome (building-in-the-page.md):
+#            over a site made here (the builder's bundle for hello32 with the pages, and the catalogue with hello32 as
+#            an app built in the tab), the store's pages from cloud/'s development server: the file dropped on /check,
+#            built, listed in /library, played from OPFS, its 7 checks passing. About 2 minutes. Skipped without
+#            cloud/node_modules (pnpm install in cloud/) or Chrome
 #   opfsplay tests/opfsplay.mjs: hello32 and Doom copied into this origin's OPFS from a page of the same origin, then
 #            played by the player from there (?app=<n>&from=opfs) in headless Chrome with the server holding none of
 #            their files: hello32's 7 checks pass, Doom draws its first picture. The images from the store, else pulled
@@ -794,6 +799,7 @@ for s in ${*:-build layout gen pagebuild spec store relay node bench loops insn 
   chrome) LINES_SHOWN=6 step chrome chrome ;;
   web)    LINES_SHOWN=8 step web tests/web.sh ;;
   opfsplay) LINES_SHOWN=5 step opfsplay node tests/opfsplay.mjs ;;
+  storetab) LINES_SHOWN=3 step storetab tests/storetab.sh ;;
   montezuma2600) if [ ! -f "${MONTEZUMA_2600_ROM:-$HOME/games/montezuma_revenge.bin}" ]; then echo "skip  montezuma2600: no ROM at MONTEZUMA_2600_ROM=${MONTEZUMA_2600_ROM:-$HOME/games/montezuma_revenge.bin}"
           elif ! "$HOME/tools/ale-venv/bin/python" -c 'import ale_py' 2> /dev/null; then echo "skip  montezuma2600: no Stella (tools/setup-toolchain.sh stella)"
           else LINES_SHOWN=8 step montezuma2600 montezuma2600; fi ;;

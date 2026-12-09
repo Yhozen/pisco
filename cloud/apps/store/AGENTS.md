@@ -6,7 +6,7 @@ when PISCO serves it from their computer. S0 to S5 are built: the frame, the cat
 page with the player (`src/player/`), the check of a person's file (`src/file/`), "Get PISCO" with the release it
 installs (`src/release/`) and the PISCO it finds on the computer (`src/local/`), and, when `pisco serve` serves the
 pages, the library (`/library`) and a build followed (`/build`), through `@pisco-cloud/local`. S6, building in the page, is built
-([building-in-the-page.md](../../../docs/building-in-the-page.md), BP6): `/build?where=web`, the entry points
+([building-in-the-page.md](../../../docs/building-in-the-page.md), and BP6 in [folded.md](../../../docs/folded.md#bp6-store-s6)): `/build?where=web`, the entry points
 (`src/local/InTab.ts`) and the library's "Built in this browser", over `TabBuild`; the plan S0 to S6 followed is folded
 ([store-plan](../../../docs/folded.md#store-plan)). The design is decided: [docs/design/store.md](../../../docs/design/store.md) and the mocks beside it,
 direction "Index".

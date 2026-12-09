@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// What the builder keeps, in this origin's OPFS (docs/building-in-the-page.md#bp2), apart from the player's saves
+// What the builder keeps, in this origin's OPFS (docs/folded.md#bp2-builder-in-a-page), apart from the player's saves
 // (pisco/):
 //   pisco-build/toolchain/<sha256>        a part of the bundle (builder.json): pisco.wasm, lifter.wasm, the kit,
 //                                         the sysroot, clang's modules and files

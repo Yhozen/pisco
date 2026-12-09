@@ -81,14 +81,14 @@ What the first fold got wrong, so check it:
 
 **The plan's later done rows: the page over plain files, recipes, the lifter's parts, research, React Native, Steam inputs, ezEngine's first lines and wasm64.** Folded on 2026-12-07 from `docs/plan.md` (Now (2026-11-27), rows W0/W1, W2, X0, R0, LP, AR0, S0 to S6, RN1, ST0, EZ0, DX0, DX1, SH0, SH1, EZ1 and MEM0 to MEM3, lines 110 to 140; the rows C1, C3, V0/E0, V1, V2 to V6, E2 to E6, C0/C2, S0 to S4, X1, TC0, ST1 and DX2 in that range are still in plan.md).
 
-- **Now:** Each is on its own page. The page over plain files, the player's messages and `pisco open` without Node: [player.md](player.md), [spec/image.md](spec/image.md#an-image-over-http), [images.md](images.md), `tools/web-export.mjs`, `tools/serve.mjs` (`tests/run.sh web store`; W0/W1's "done, unmerged" was stale, its code is on main). Recipes: `recipes/stockfish`, `recipes/ps5-raymarch`, `recipes/daggerfall` (`tests/run.sh stockfish ps5raymarch daggerfall`). The lifter's parts: `PART_BYTES` and `LIFTER_PART_BYTES` in `crates/lifter/src/main.rs`. React Native: [react-native.md](react-native.md) (`tests/run.sh expocounter`). Steam inputs: [research/steam.md](research/steam.md), `crates/pisco/src/steam.rs`. ezEngine, Direct3D 11 and DXBC: [ezengine.md](ezengine.md#progress) (`tests/run.sh d3d11 dxbc`); EZ1 and EZ2 are done ([folded](folded.md#ezengine-ez1-ez2)). wasm64: [memory.md](memory.md) (`tests/run.sh memory64`). The build in the page: X0's measurements in [builder-x0](#builder-x0), what is still current in [research/builder-in-the-page.md](research/builder-in-the-page.md), and the plan that follows (X1 and the store's S6) in [building-in-the-page.md](building-in-the-page.md).
+- **Now:** Each is on its own page. The page over plain files, the player's messages and `pisco open` without Node: [player.md](player.md), [spec/image.md](spec/image.md#an-image-over-http), [images.md](images.md), `tools/web-export.mjs`, `tools/serve.mjs` (`tests/run.sh web store`; W0/W1's "done, unmerged" was stale, its code is on main). Recipes: `recipes/stockfish`, `recipes/ps5-raymarch`, `recipes/daggerfall` (`tests/run.sh stockfish ps5raymarch daggerfall`). The lifter's parts: `PART_BYTES` and `LIFTER_PART_BYTES` in `crates/lifter/src/main.rs`. React Native: [react-native.md](react-native.md) (`tests/run.sh expocounter`). Steam inputs: [research/steam.md](research/steam.md), `crates/pisco/src/steam.rs`. ezEngine, Direct3D 11 and DXBC: [ezengine.md](ezengine.md#progress) (`tests/run.sh d3d11 dxbc`); EZ1 and EZ2 are done ([folded](folded.md#ezengine-ez1-ez2)). wasm64: [memory.md](memory.md) (`tests/run.sh memory64`). The build in the page: X0's measurements in [builder-x0](#builder-x0), what is still current in [research/builder-in-the-page.md](research/builder-in-the-page.md), and X1 and the store's S6, built since (2026-12-09), in [building-in-the-page.md](building-in-the-page.md) and its records ([bp1-pisco-in-phases](#bp1-pisco-in-phases) to [bp6-store-s6](#bp6-store-s6)).
 - **Learned:**
   - A build in the page took 515 s in Chrome against 210 s natively for Narbacular Drop, most of it one 1.8 MB lifted function (X0). Splitting bodies over 128 KB of C into parts (LP) took the native `pisco build` from 210.0 s to 92.8 s and its slowest piece from 186.8 s to 29.5 s.
   - The Dalvik-to-C spike (AR0: 78,113 methods, about 21 MB of wasm, an app's login screen under Robolectric) was not continued ([folded](folded.md#android-runtime-spike-ar0)). The Android runtime later took ART lifted on the Linux machine ([android.md](android.md)). React Native on Hermes for WebAssembly was built as its own runtime (RN1): first frame about 100 ms after the module starts in Node, a touch to its frame 8 to 17 ms.
   - DXBC: vkd3d-shader with naga was set aside for a translator of our own (`tools/dxbc-wgsl`): naga refused 173 of the 240 modules vkd3d wrote, 112 of them buffers as texel buffers. 183 of ezEngine's distinct shaders are valid; its 2 geometry shaders cannot be translated.
   - wasm64: about 300 MiB resident in Node and 1.7 GiB for all of Chrome's processes at every size. A decommitted page is not given back (wasm cannot). Doom (`xbox-series`) is not built as wasm64: its graphics memory (`rt/xbox-series/xmem.c`) tags addresses in bits 32 to 35. ezEngine's Dev build reserves all of the low 4 GiB, so MeshRenderSample is built as wasm64 (MEM3, EZ1).
   - The state-as-a-file research (S0 to S6) is at the tag `research/state-stack` (commit `3fe81caa`) and was not merged as is ([folded](folded.md#state-as-a-file-s0)). It came back from main in pieces, state off unless asked for, as K15 to K17 (see [linux.md](linux.md#progress)); the row's "nothing of it on main" is no longer true.
-- **The full text also has:** one row per milestone with its file lists and numbers: W0/W1's `drive.json`, each file once by its sha256, the page at `play/<version>/`, the keyboard's one rule for Esc; W2's Doom played in headless Chrome with no Node or Bun on the PATH; X0's tools (YoWASP's clang and wasm-ld, innoextract, cabextract); Stockfish's bench (2,497,913 nodes); R0's Daggerfall note, written when only Bethesda's 1996 CD files had been tried (today the recipe takes Steam's `DAGGER` folder and the CD's `FALL.EXE` stops before its first picture, [daggerfall.md](daggerfall.md)); AR0's 2,822 framework classes; the state research's pull requests #85 to #90, Turso sync and 1.5 ms snapshot wait; RN1's 0.6 to 0.7 s to the first frame in headless Chrome and its play by hand (2026-12-06); ST0's `[input.steam]`, `libraryfolders.vdf`, `GET /v1/steam`, tested against a Steam the test lays out, never a real one; EZ0's five lines (EZ, DX, SH, MEM, AU), three recipes, and 211 and 214 missing functions; DX0's four fixtures compiled by `d3dcompiler_47.dll` under Wine; DX1's 0 %, 0.8 % and 0.3 % of pixels more than 2 levels from Wine's; SH0's 234 cached shaders; SH1's `[shaders] translate` (its "run-time shaders wait for DX1" was later settled by SH2); EZ1's `rt/windows-x64/desktop.c`, `SW_EXE` and `.loaded` copy; MEM0's sizes 3.9 to 12 GiB; MEM2's 3 GiB as wasm32 (2 GiB before); MEM3's `PISCO_HIGH_HEAP`, `HIGH_HEAP` and `guest.memory64`. Note the ID clashes: these S0 to S6 are the state research, not the store's S0 to S6 (S0 to S5 built, [store-plan](#store-plan); the store's S6 planned in [building-in-the-page.md](building-in-the-page.md)); ST1's B1 and B2 (Steam options) are not the plan's B0 and B1.
+- **The full text also has:** one row per milestone with its file lists and numbers: W0/W1's `drive.json`, each file once by its sha256, the page at `play/<version>/`, the keyboard's one rule for Esc; W2's Doom played in headless Chrome with no Node or Bun on the PATH; X0's tools (YoWASP's clang and wasm-ld, innoextract, cabextract); Stockfish's bench (2,497,913 nodes); R0's Daggerfall note, written when only Bethesda's 1996 CD files had been tried (today the recipe takes Steam's `DAGGER` folder and the CD's `FALL.EXE` stops before its first picture, [daggerfall.md](daggerfall.md)); AR0's 2,822 framework classes; the state research's pull requests #85 to #90, Turso sync and 1.5 ms snapshot wait; RN1's 0.6 to 0.7 s to the first frame in headless Chrome and its play by hand (2026-12-06); ST0's `[input.steam]`, `libraryfolders.vdf`, `GET /v1/steam`, tested against a Steam the test lays out, never a real one; EZ0's five lines (EZ, DX, SH, MEM, AU), three recipes, and 211 and 214 missing functions; DX0's four fixtures compiled by `d3dcompiler_47.dll` under Wine; DX1's 0 %, 0.8 % and 0.3 % of pixels more than 2 levels from Wine's; SH0's 234 cached shaders; SH1's `[shaders] translate` (its "run-time shaders wait for DX1" was later settled by SH2); EZ1's `rt/windows-x64/desktop.c`, `SW_EXE` and `.loaded` copy; MEM0's sizes 3.9 to 12 GiB; MEM2's 3 GiB as wasm32 (2 GiB before); MEM3's `PISCO_HIGH_HEAP`, `HIGH_HEAP` and `guest.memory64`. Note the ID clashes: these S0 to S6 are the state research, not the store's S0 to S6 (S0 to S5 built, [store-plan](#store-plan); the store's S6 built since, [bp6-store-s6](#bp6-store-s6)); ST1's B1 and B2 (Steam options) are not the plan's B0 and B1.
 - **Keywords:** `web-export`, `drive.json`, `pisco open`, `X0`, `YoWASP`, `LIFTER_PART_BYTES`, `PART_BYTES`, `split_body`, `186.8`, `2,497,913`, `Robolectric`, `Dalvik`, `AR0`, `research/state-stack`, `3fe81caa`, `Hermes`, `expocounter`, `libraryfolders.vdf`, `[input.steam]`, `B2`, `dxbc-wgsl`, `vkd3d`, `d3dcompiler_47`, `EZ0`, `EZ1`, `DX0`, `DX1`, `SH0`, `SH1`, `memory64`, `MEM0`, `MEM3`, `PISCO_HIGH_HEAP`, `HIGH_HEAP`
 - **Full text:** `git show f97c12f24e3d:docs/plan.md` (lines 110 to 140)
 
@@ -446,13 +446,210 @@ What the first fold got wrong, so check it:
 
 **The store's frontend plan (2026-12-04): S0 to S5 built, the page deleted.** Folded on 2026-12-08 from `cloud/apps/store/PLAN.md` (the whole page, lines 1 to 112).
 
-- **Now:** The store is built and runs at https://pisco.rccpr.tech: the frame with the logo, light and dark (S0); the catalogue at `/apps` and a page for each app (S1); the player on the home page and on an app's page (S2); "Your file" at `/check` (S3); "Get PISCO" at `/get`, which finds a PISCO running on the computer (S4); and, when `pisco serve` serves the same pages, the library at `/library` and a build followed at `/build` (S5, [spec/local.md](spec/local.md)). The code is `cloud/apps/store/src/` and `cloud/packages/local/`; `pnpm test` in `cloud/` and `tests/run.sh store` check it. What the store is and its rules are in [cloud/apps/store/AGENTS.md](../cloud/apps/store/AGENTS.md); the owner's open questions are in [design/store.md](design/store.md#questions-only-the-owner-can-answer). The store's S6, building in the page, is planned as BP6 of [building-in-the-page.md](building-in-the-page.md), after X1 (BP1 to BP5). The pages are styled with Tailwind since 2026-12-08: the mocks' `tokens.css` is the store's `src/theme.css`, and the mocks' `store.css` is no longer imported.
+- **Now:** The store is built and runs at https://pisco.rccpr.tech: the frame with the logo, light and dark (S0); the catalogue at `/apps` and a page for each app (S1); the player on the home page and on an app's page (S2); "Your file" at `/check` (S3); "Get PISCO" at `/get`, which finds a PISCO running on the computer (S4); and, when `pisco serve` serves the same pages, the library at `/library` and a build followed at `/build` (S5, [spec/local.md](spec/local.md)). The code is `cloud/apps/store/src/` and `cloud/packages/local/`; `pnpm test` in `cloud/` and `tests/run.sh store` check it. What the store is and its rules are in [cloud/apps/store/AGENTS.md](../cloud/apps/store/AGENTS.md); the owner's open questions are in [design/store.md](design/store.md#questions-only-the-owner-can-answer). The store's S6, building in the page, was BP6 of [building-in-the-page.md](building-in-the-page.md), built on 2026-12-09 after X1 (BP1 to BP5) ([bp6-store-s6](#bp6-store-s6)). The pages are styled with Tailwind since 2026-12-08: the mocks' `tokens.css` is the store's `src/theme.css`, and the mocks' `store.css` is no longer imported.
 - **Learned:**
   - The plan put the store after what it stands on: the player's messages and embed mode (W1), `cloud/` on Cloudflare (C0), apps as plain files (W0, C2), the catalogue's fields and listings (C3), the local server (U0), and X0's answer on building in the page.
   - S5 was checked in a sandbox with hello32 installed through the API and followed on `/build` to Run. Dropping Narbacular Drop's installer on a clean Mac, the step's own test, is the owner's to do.
 - **The full text also has:** the decisions as first written (the design direction "Index", the logo's one 256-pixel version, one origin on Cloudflare, no server of ours, the stack with no Foldkit and no React, deploying by `cloud.yml` and `catalogue.yml`, GitHub Pages kept for the changelog); the table of what the store waited for and why; the table of skills (Effect UI's guides, `test-behaviour`, `learn-alchemy`, `add-a-capability`, `port-a-mock`, `add-a-listing`) and the three removed as unused; the order S0 to S6 with each step's test; the eight questions for the owner (also in design/store.md); what the mocks did not check (a real phone, Safari, Windows, the Mac's own fonts).
 - **Keywords:** `S0`, `S1`, `S2`, `S3`, `S4`, `S5`, `S6`, `port-a-mock`, `add-a-listing`, `add-a-capability`, `uncomplect`, `embed-the-player`, `Waiting for the owner`, `Not checked by the mocks`, `catalogue.yml`, `X0`, `X1`
 - **Full text:** `git show 360f30a80c7c:cloud/apps/store/PLAN.md` (lines 1 to 112)
+
+## From `docs/building-in-the-page.md`
+
+### bp1-pisco-in-phases
+
+**BP1: `pisco` in phases, the generated C in Rust, `pisco` and the lifter for WebAssembly (done 2026-12-08).**
+Folded on 2026-12-09 from `docs/building-in-the-page.md` (What changed since X0 and The order, lines 19 to 36
+and 74 to 94; BP1 but The jobs, lines 95 to 139).
+
+- **Now:** `pisco gen imports|recipe|lifter-options` (`crates/pisco/src/gen.rs`) writes what `gen-imports.sh`,
+  `stdcall-sizes.sh` and `recipe-gen.py` wrote; the scripts are gone and a native build needs no python3
+  (`tests/run.sh gen`). `build.rs` runs in phases (`prepare`, `lift`, `compile`, `link`, `pack`), each tool through a
+  `Runner` (`runner.rs`; natively `native.rs`); `pisco page <phase> <request.json>` (`page.rs`) runs one phase and
+  answers its jobs ([building-in-the-page.md](building-in-the-page.md#the-jobs)). `pisco` and the lifter build for
+  `wasm32-wasip1` with no C compiler; clippy's `disallowed-methods` keeps processes and threads out of the code
+  `pisco page` runs (`crates/pisco/clippy.toml`).
+- **Learned:**
+  - Read against the code on 2026-12-08, X0's recommendation needed seven corrections: extraction was Rust already;
+    the same objects are not the same digest (the config records clang's `--version` line, `pisco`'s version when it
+    read an Inno Setup installer or a cabinet, the lifter's hash, any `LIFTER_*`); the generated C was bash and
+    python; no recipe's `url` can be fetched by a page (DigiPen's are `http`, GitHub's release files send no CORS
+    headers); the player read images from the server only; X0's compile times predate c669b2c3's `-mllvm` limits;
+    the site sends gzip, not brotli (about 30 MB first, not 20).
+  - `tests/run.sh gen` compared 226 files with the scripts' (every recipe's `recipe.gen.c` and lifter options, 171
+    import tables over the 13 bases' runtimes): the one difference is the generator's name in a comment. hello32,
+    hello64 and linux-hello kept their layers and config but for `build.lifter` and `build.lift`.
+  - `pisco.wasm` was 2.6 MB, `lifter.wasm` 2.1 MB. Under WASI `pisco` has no symlinks, modes, `kill` or process id
+    (`pid()` is 1). The lifter's 256 MiB stack is a link argument for wasm targets; `capstone-sys` (the default
+    feature `a64`) is not a dependency there, so an AArch64 ELF is refused.
+  - Inno Setup names that differ only in case make another tree on macOS than on Linux; the page follows Linux and
+    `installers::inno_write`'s test keeps it so.
+- **The full text also has:** the order BP0 to BP7 with each step's test (BP4 started at once beside BP1, as a try
+  took hours), and the estimate in a person's days (BP0 1, BP1 6 to 9, BP2 5 to 6, BP3 3, BP4 5 to 8, BP5 2, BP6 6,
+  BP7 3: 31 to 38 in all, X1 alone 21 to 28, more than X0's 2 to 3 weeks); the plan's bullets for BP1 (the order of
+  `LC_ALL=C sort -u`, names split at `@` as
+  `stdcall-sizes.sh`'s awk did, `apis/i686` read through a callback); hello32's phases in Node's WASI (prepare
+  0.1 s, lift 1 job, compile 41, link 1); the list of modules under `disallowed-methods`.
+- **Keywords:** `BP1`, `pisco gen`, `gen-imports.sh`, `stdcall-sizes.sh`, `recipe-gen.py`, `Runner`, `pisco page`,
+  `wasm32-wasip1`, `disallowed-methods`, `capstone-sys`, `a64`, `226 files`, `What changed since X0`
+- **Full text:** `git show c2141a367819:docs/building-in-the-page.md` (lines 19 to 36, 74 to 94 and 95 to 139)
+
+### bp2-builder-in-a-page
+
+**BP2: `web/builder/`, the builder in a page, first with YoWASP's clang (done 2026-12-08).** Folded on 2026-12-09
+from `docs/building-in-the-page.md` (BP2 but The events, lines 178 to 248 and 272 to 300).
+
+- **Now:** `web/builder/`: `build.mjs` (a module worker per build that asks `pisco page` for each phase and runs its
+  jobs), `compile.mjs` (the compilers, largest piece first), `clang-worker.mjs`, `wasi.mjs` (the files in memory:
+  the kit at `/pisco`, the build's at `/pisco-build`, the sysroot at `/wasi-sdk`), `opfs.mjs` (what is kept),
+  `drive.mjs` (the image as `tools/web-export.mjs` writes one), `index.html` and `page.mjs` (its own page),
+  `node.mjs` (the same in Node). `tools/build-chrome.mjs` drives it in headless Chrome; `tests/run.sh pagebuild`
+  checks it. The rules for what is kept in OPFS are in [spec/image.md](spec/image.md#the-builder-in-a-page).
+- **Learned:**
+  - hello32 with YoWASP's clang, 4 logical CPUs, 8 GiB: 5.0 s natively, 21.6 s in Node, 27.9 s in headless Chrome
+    (4.1 s of it the 98 MB bundle; the runtime 17.2 s); peak memory 1.3 GiB in Node, the renderer 1.3 GiB and all of
+    Chrome 2.8 GiB in Chrome. Compiling the runtime is most of a small app's time (about 15 s once, kept after).
+  - OPFS never keeps half of a folder pisco trusts: a sync writes what is new, then `cache/.kept.json`, and only then
+    removes; a build takes only what `.kept.json` lists. Every file is written as `<name>.<random>.writing~` and moved
+    to its name once closed, so a browser without `FileSystemFileHandle.move` is refused. A closed tab's worker can
+    hold such a file open for a moment (Chrome's `NoModificationAllowedError`): it is left for the next sweep.
+  - The shim made a file exactly as long as each write (a copy per write): `wasi.mjs` grows it by half again. The shim
+    counted an argument's characters, not its bytes: `wasi.mjs` answers `args_sizes_get` itself.
+  - Stockfish's lifted C by `lifter.wasm` in Node's WASI: 9 files, 145.1 MB, in 6.3 s against 4.6 s natively, the
+    same bytes; the PS5 demo's 9 files, 0.5 MB, the same.
+  - Left from BP2: the whole cache is read from OPFS when a build starts, and it grows with every app built.
+- **The full text also has:** the compilers' count (`min(4, hardwareConcurrency - 1)`, one under 8 GB of
+  `deviceMemory`); how YoWASP's `bundle.js` was loaded from its text and answered from the compiled modules; the
+  cut-short writes the test plants; how a job's `cwd` was mirrored at `/` for YoWASP's clang; the bundle as BP2 made
+  it, with YoWASP's clang (`clang.js`, four `clang.core*` modules and `clang.resources`: 98.4 MB, 27.9 MB gzipped).
+- **Keywords:** `BP2`, `build.mjs`, `compile.mjs`, `clang-worker.mjs`, `wasi.mjs`, `opfs.mjs`, `drive.mjs`,
+  `.kept.json`, `.writing~`, `NoModificationAllowedError`, `args_sizes_get`, `YoWASP`, `browser_wasi_shim`, `27.9 s`
+- **Full text:** `git show c2141a367819:docs/building-in-the-page.md` (lines 178 to 248 and 272 to 300)
+
+### bp3-published-per-release
+
+**BP3: the bundle made and published per release; the catalogue's `builder` and `in_tab` (done 2026-12-09).**
+Folded on 2026-12-09 from `docs/building-in-the-page.md` (BP3, lines 302 to 353).
+
+- **Now:** `release.yml`'s job `builder` runs `tools/builder-bundle.sh` and attaches `builder-<v>.tar.gz` (in the
+  release's `SHA256SUMS`); `publish.yml`'s job `builder` puts it with the pages `tools/web-export.mjs` adds
+  (`play/<v>/builder/`). The apps a page builds are `tools/in-tab.mjs`'s; the catalogue's `builder` and each app's
+  `in_tab` ([spec/catalogue.md](spec/catalogue.md)). A file under `/files/` that starts with `\0asm` is sent as
+  `application/wasm` by the uploader, the Worker, `pisco serve` and `tools/serve.mjs`. `pnpm put --dry-run` checks a
+  tree and sends nothing. The licences go as the part `licenses` of `builder.json`.
+- **Learned:**
+  - A dry run: 53 objects, 98.9 MB, 28.1 MB as stored compressed (YoWASP's bundle). The catalogue's `bytes` is what a
+    first build fetches with gzip (27,905,229 for that bundle), the `licenses` part left out.
+  - The site first served only `/play/<v>/index.html` for a folder, so `/play/<v>/builder/` was a 404; now any folder
+    below `/play/<v>/` is its `index.html`, and `builderIsServed` (the site's test and the smoke test) fetches the
+    page too.
+  - An object already in the bucket is skipped by `pnpm put` and keeps the type it was put with.
+  - YoWASP's package says Apache-2.0 in its README and ISC in its `package.json`; `THIRD_PARTY.md` says both.
+- **The full text also has:** why `pisco recipe --json` is not used (it lacks the extraction steps and `[shaders]`);
+  how each type rule was checked by planting the bug; `publish.yml`'s rules for a run by hand (`apps` empty or
+  `builder`, the release's tag checked out first); `--builder` and `in_tab`.
+- **Keywords:** `BP3`, `builder-<v>.tar.gz`, `release.yml`, `publish.yml`, `in-tab.mjs`, `in_tab`, `builder.bytes`,
+  `application/wasm`, `builderIsServed`, `pnpm put --dry-run`, `licenses`
+- **Full text:** `git show c2141a367819:docs/building-in-the-page.md` (lines 302 to 353)
+
+### bp4-clang-wasm
+
+**BP4: clang and lld from `pisco build`'s own LLVM, `clang-wasm-895aa2c`, the builder's compiler (done
+2026-12-09).** Folded on 2026-12-09 from `docs/building-in-the-page.md` (BP4, lines 355 to 451).
+
+- **Now:** `tools/build-clang-wasm.sh` builds LLVM `895aa2c896ad`'s clang and lld for `wasm32-wasip1` with wasi-sdk
+  34's settings, so `--version` reads as wasi-sdk's clang; `.github/workflows/clang-wasm.yml` runs it (by hand, or a
+  tag `clang-wasm-build-*`). The module is released as `clang-wasm-895aa2c`, pinned in `packaging/toolchain.lock`
+  with its licences; `tools/setup-toolchain.sh clang-wasm` and `pisco toolchain fetch clang-wasm` fetch it.
+  `tools/clang-wasm/` has the WASI patch, `check.sh`, `logging-sdk.sh` and `run.mjs`. It is the builder's compiler
+  by default (`COMPILER=yowasp` keeps YoWASP's). Attestation: `gh attestation verify clang-wasm-895aa2c.wasm -R
+  Yhozen/pisco`. A reference build to compare a tab's with runs with `LIFTER_*`, `PISCO_TRACE_PC`, `PISCO_HIGH_HEAP`
+  and `WASI_SDK` unset.
+- **Learned:**
+  - Narbacular Drop built in headless Chrome with `pisco build`'s manifest digest (`sha256:86648327...`): 166.3 s
+    against 121.8 s natively, the renderer's peak 1,359 MiB, Chrome's 2,568 MiB; hello32 24.2 s against 10.1 s, the
+    same digest. A 32-bit host made the same code, so the fallback (another module, "built in this browser") was
+    not needed. X0 had 515 s against 210 s with YoWASP's clang. In Node, `tests/pagebuild-builder.mjs` built hello32
+    from nothing in 12 to 15 s (2 compilers); in Chrome, stopped after a piece and opened again, it went on from OPFS
+    in 11.6 to 27.1 s, with the same manifest.
+  - Every compile of hello32 (41) and Narbacular Drop (59) replayed by the module under Node's WASI gave wasi-sdk's
+    object bytes, and the link the same `app.wasm`. One at a time, Narbacular Drop's compiles took 461 s against
+    269 s natively (1.7 times); hello32's 102 to 140 s against 15 to 19 s (about 7 times, mostly starting Node).
+  - YoWASP's port of LLVM's Support library to WASI is not upstream: `llvm-wasi.patch` is theirs for LLVM 22.1,
+    refreshed. One bug in it: closing a file returned a leftover `errno`, so every compile past a few kilobytes failed
+    with "IO failure on output stream: Invalid argument". The shim answers `readlink` with `ENOTSUP`, so clang did
+    not find its folder, its `clang.cfg` or its headers: in the compilers' workers `readlink` of a file that is not a
+    link answers `EINVAL`.
+  - The cross build: 61 minutes on a GitHub runner with ccache nearly cold (3 minutes warm), 75 minutes locally on 4
+    cores; the module is 67,183,823 bytes, 20.3 MB gzipped, and imports only `wasi_snapshot_preview1`. Run
+    48204052484 (fresh, from fbf2ff69) built the same bytes as run 48187659408 (`aae67343...`).
+    `clang-wasm-895aa2c-LICENSES.txt` was written again afterwards from the same sources with wasi-libc's cloudlibc
+    licence (BSD-2-Clause) added (`59162cc2...`); the module was not rebuilt.
+  - Node 24.22 once stopped with a V8 fatal error in `UnregisterWasmAllocation` while a cut-short build ended its
+    worker threads; since, a compiler in Node is asked to exit after its job and the build awaits every compiler.
+- **The full text also has:** the CMake settings (`LLVM_VERSION_SUFFIX=-wasi-sdk`, `LLVM_FORCE_VC_*`, `MinSizeRel`,
+  the multi-call `llvm-driver` with clang and lld only, mmap emulated, an 8 MiB stack, memory up to 4 GiB); the five
+  places the patch needed guards; the workflow's artifact (`inputs.sha256`) and its provenance attestations; the
+  parts with clang-wasm (91.5 MB, 25.5 MB gzipped); `tests/pagebuild.mjs` with `CLANG_WASM` (62.4 s for the phases
+  against 7.8 s natively).
+- **Keywords:** `BP4`, `clang-wasm`, `clang-wasm-895aa2c`, `895aa2c896ad`, `build-clang-wasm.sh`, `llvm-wasi.patch`,
+  `logging-sdk.sh`, `ENOTSUP`, `EINVAL`, `readlink`, `IO failure on output stream`, `UnregisterWasmAllocation`,
+  `aae67343`, `59162cc2`, `166.3`, `121.8`
+- **Full text:** `git show c2141a367819:docs/building-in-the-page.md` (lines 355 to 451)
+
+### bp5-player-from-opfs
+
+**BP5: the player reads an image from OPFS (done 2026-12-08).** Folded on 2026-12-09 from
+`docs/building-in-the-page.md` (BP5, lines 453 to 486).
+
+- **Now:** `web/image.mjs` reads through `httpSource` or `opfsSource(app, version)`; `?app=<n>&from=opfs`
+  ([player.md](player.md)). The workers get each file of an OPFS image as a blob URL. What a writer of `pisco-build/`
+  must do (sizes as `drive.json` says, `index.json` written last and removed first, never a file of `files/sha256/`
+  rewritten) is in [spec/image.md](spec/image.md#the-builder-in-a-page). `tests/run.sh opfsplay` checks it.
+- **Learned:**
+  - A worker's synchronous XHR to a blob URL of an OPFS file works, Ranges too (206, 1.5 ms for 4 KiB); 100 MiB read
+    whole in 1.49 s; 100 ranges of 1 MiB in 1.69 s; a 10-byte file read 1000 times in 4.9 s. Writing is the slow
+    side: 2000 one-byte files with `createWritable` took 45 s (23 ms a file).
+  - An app that is not in OPFS, or one of its files left short or empty (a copy stopped part way), ends the player
+    with 125 before the app starts.
+  - No image in the test has a file over 64 MiB, so reading by ranges from OPFS is checked by the measurement above
+    only.
+  - The bytes read from OPFS count in the player's `fetching`; the store shows them as read, not fetched.
+- **The full text also has:** the map's times for hello32 and Doom (9 to 164 ms, 10 to 90 ms); the test's copy times;
+  what happens when a file changes while an app plays (its blob URL fails, as a 404).
+- **Keywords:** `BP5`, `opfsSource`, `httpSource`, `from=opfs`, `createObjectURL`, `opfsplay`, `blob URL`
+- **Full text:** `git show c2141a367819:docs/building-in-the-page.md` (lines 453 to 486)
+
+### bp6-store-s6
+
+**BP6: the store's S6, `/build?where=web` (done 2026-12-09).** Folded on 2026-12-09 from
+`docs/building-in-the-page.md` (BP6, lines 488 to 570).
+
+- **Now:** `cloud/packages/local/src/TabBuild.ts` is the service (`layerBrowser`, `layerAbsent`, `layerFake`):
+  `supported`, `look`, `building`, `keep`, `start`, `stop`, `built`, `remove`, `free`, `space`; `kept.ts` reads and
+  changes OPFS; `probe.ts`'s `piscoHere` asks 127.0.0.1 only once the browser allows it. The store's entry points:
+  `/check`'s "Build it in this tab (experiment)", an app's "Try building it in this tab (experiment)", `/build?where=
+  web&app=<a>&input=<sha>`, `/library`'s "Built in this browser". `tools/store-tab-chrome.mjs` goes from `/check` to
+  playing in headless Chrome; `tests/run.sh storetab` runs it (BP7).
+- **Learned:**
+  - The build is held by the service, so a page that comes back follows it from its first event; one build at a time
+    (the Web Lock `pisco-build`): while another tab holds it the page says so and asks the lock again every 3 s;
+    Remove and free take the same lock and do nothing while a build runs.
+  - The lifter runs in one go (minutes for a game), so a builder that has not ended 10 s after Stop is ended by the
+    store, which writes its job `cancelled` and offers to go on next time.
+  - `keep` hashes the file as it copies it; a file not of the sha256 it was checked as is not kept. Not handled: the
+    builder's sweep of `.writing~` files in another tab can remove a file the store is copying.
+  - A browser builds when it is cross-origin isolated, has workers, OPFS files it can write and move, and is not a
+    phone (a coarse pointer and a window under 48rem); a phone is not shown the entry points.
+  - The minutes said before a build are the listing's `[build] seconds` times BP4's ratio (166.3 s against 121.8 s).
+  - hello32 from `/check` to Play in 59 to 62 s on BP2's builder; reloaded part way, "Go on building" ended with the
+    same manifest, 77 s in all.
+- **The full text also has:** the words of each state; what changed from the mock (the cost list in place of the
+  comparison table); the test files (`BuildInTab.scene.test.ts`, `BuildInTab.story.test.ts`, `InTab.scene.test.ts`,
+  `Library.scene.test.ts`, `kept.test.ts`, `TabBuild.test.ts`, `probe.test.ts`).
+- **Keywords:** `BP6`, `S6`, `TabBuild`, `layerBrowser`, `layerFake`, `kept.ts`, `piscoHere`, `where=web`,
+  `Build it here`, `Go on building`, `Built in this browser`, `NotBuilding`, `store-tab-chrome.mjs`
+- **Full text:** `git show c2141a367819:docs/building-in-the-page.md` (lines 488 to 570)
 
 ## From `docs/research/android-runtime.md`
 
@@ -484,7 +681,7 @@ What the first fold got wrong, so check it:
   - The lifted C was 16 pieces (15.9 MB), and one piece (`app_14.c`, 2.4 MB) held a single 1.8 MB function, `b_4976ca` (six entry points share it, 0x4976ca to 0x4c318e): 155.8 s natively (peak 649 MB), 379 s alone in the tab (2.4×), while a typical piece (`app_4.c`, 0.9 MB) took 6.2 s against 10.6 to 11.2 s (1.8×). clang spent 46% of it in CodeGenPrepare, 18% in register stackify, 18% in register coloring. On that function alone: -O1 about 150 s (1.1 MB of object), `-mllvm -disable-cgp` 79.6 s, -O0 8.9 s (6.8 MB); `__attribute__((optnone))` did not help, as the back end's level is the file's. So the remedy was the lifter's: LP writes a body over 128 KB as parts, each a function that returns the label to go on at, run in turn (13 parts for that body). Measured after LP: the slowest piece 186.8 s → 29.5 s (4 jobs), the lifted C 200.3 s → 82.8 s, `pisco build` 210.0 s → 92.8 s, the app's files the lock's, the session's 14 checkpoints the recorded ones, the session 5.74 s against 5.66 s.
   - innoextract 1.9 for wasm32-wasip1 needed Boost 1.86, zlib, bzip2 and liblzma, a hand-written `configure.hpp`, `tzset` and `system` answered from outside its sources, an 8 MB stack, and one form of exception handling throughout: Chrome refuses a module that mixes the old instructions with the new ones (Node accepts it). cabextract 1.11 built unchanged. In the tab an extraction holds the installer and its files in memory: 67 MB for Narbacular Drop, 137 MB for Tag.
   - The other way, the lifter writing WebAssembly itself (no C compiler fetched, no giant-function problem), would have to do clang's work: structured control flow from `goto`s (a stackifier or relooper, or a `loop` and `br_table`), registers in locals around calls, flags computed only when read, about 180 helpers of `cpu.h` and `avx.h` (x87, SSE, AVX, MMX), setjmp landing pads as wasm exceptions and the `GUEST_*` variants. An estimate of 8 to 12 weeks for one person to a backend that runs Narbacular Drop's session, its code 1.5 to 3 times slower than -O1's; Binaryen's IR in between (its relooper and optimizer, about 10 MB as WebAssembly), 5 to 7 weeks, its compile time on 16 MB of code unmeasured; matching -O1's speed afterwards is open-ended. Set aside: the clang route is fast enough after LP.
-  - The Recommendation was X1, an estimate of 2 to 3 weeks: LP (done), a clang and wasm-ld from wasi-sdk's own LLVM, the runtime's objects and wasi-libc published beside the images with the generated tables in JavaScript, and `/build?where=web`; measured by Narbacular Drop's `app.wasm` equal to `pisco build`'s. Read against the code on 2026-12-08 it was corrected (extraction is Rust now, the config records the compiler's and `pisco`'s versions, the generated tables need llvm-mingw's stdcall sizes, no recipe's `url` is fetchable from a page) and estimated again at 21 to 28 days ([building-in-the-page.md](building-in-the-page.md#what-changed-since-x0)).
+  - The Recommendation was X1, an estimate of 2 to 3 weeks: LP (done), a clang and wasm-ld from wasi-sdk's own LLVM, the runtime's objects and wasi-libc published beside the images with the generated tables in JavaScript, and `/build?where=web`; measured by Narbacular Drop's `app.wasm` equal to `pisco build`'s. Read against the code on 2026-12-08 it was corrected (extraction is Rust now, the config records the compiler's and `pisco`'s versions, the generated tables need llvm-mingw's stdcall sizes, no recipe's `url` is fetchable from a page) and estimated again at 21 to 28 days ([bp1-pisco-in-phases](#bp1-pisco-in-phases)).
 - **The full text also has:** the lifter's wasm build note (1.66 MB, 400 KB brotli; 1.4 to 1.9 times slower than native under `browser_wasi_shim`); that the lifted C needed only `rt/cpu.h`, `avx.h`, `modules.h` and five wasi-libc headers (before c669b2c3); the estimate of about 3 minutes (the Short answer) or 3 to 4 minutes (the Recommendation, from the measured ratio) in a tab for Narbacular Drop after LP and of 60 s native on 4 jobs; that the Wise installer of MOHAA's demo and zip inputs were not tried in the tab; "what the owner decides: whether rung 3 is worth 20 MB and about 1.5 GiB of a person's machine for a few minutes"; the renderer's peak memory by run (1.07 to 1.17 GiB with 1 compiler, 1.65 to 1.79 GiB with 4; Chrome as a whole 2.3 to 2.9 GiB).
 - **Keywords:** `X0`, `LP`, `split_body`, `b_4976ca`, `app_14.c`, `CodeGenPrepare`, `disable-cgp`, `optnone`, `YoWASP`, `llvm.core.wasm`, `browser_wasi_shim`, `innoextract`, `cabextract`, `configure.hpp`, `exception handling`, `relooper`, `Binaryen`, `stackifier`, `514.9`, `3f115fb3`, `186.8`, `92.8`
 - **Full text:** `git show 757f406bde55:docs/research/builder-in-the-page.md` (lines 21 to 63, 94 to 177 and 189 to 209)

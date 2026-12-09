@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// What the builder in the page keeps in this origin's OPFS, below pisco-build/ (docs/building-in-the-page.md, BP2 and
-// BP5), as the store reads it: the apps built, the space each part takes, the builds, a file dropped. The builder
+// What the builder in the page keeps in this origin's OPFS, below pisco-build/ (docs/spec/image.md, BP2 and
+// BP5 in docs/folded.md), as the store reads it: the apps built, the space each part takes, the builds, a file dropped. The builder
 // writes the rest. Over a folder handle, so the tests give one held in memory.
 import { Option, Schema } from "effect";
 

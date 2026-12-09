@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// What runs a build's tools (docs/building-in-the-page.md#bp1): every program `pisco build` starts (the lifter, clang
+// What runs a build's tools (docs/folded.md#bp1-pisco-in-phases): every program `pisco build` starts (the lifter, clang
 // for a compile, a link or its `--version`, wasm-ld, curl, node, hermesc, pisco run) is a Job handed to a Runner.
 // natively (native.rs) the Runner starts processes, as pisco always did; in a page (`pisco page`, page.rs) it runs
 // nothing: it writes the jobs down for the tab's JavaScript to run, and the build goes on from what they left.

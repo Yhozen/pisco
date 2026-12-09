@@ -31,7 +31,7 @@ const right = "ab".repeat(32);
 const button = (name: string) => HtmlLocator.role("button", { name });
 const link = (name: string) => HtmlLocator.role("link", { name });
 
-// A build of Paint as the builder says it (docs/building-in-the-page.md, BP2's table of events), from nothing kept.
+// A build of Paint as the builder says it (docs/building-in-the-page.md#the-events), from nothing kept.
 const build: ReadonlyArray<InstallEvent> = [
   { event: "start", command: "build", what: "paint", pisco: "0.3.0", t: 0 },
   { event: "step", step: "compiler", text: "Getting the compiler", total: 98_400_000, t: 0.1 },
@@ -151,13 +151,13 @@ describe("a build in this tab", () => {
       s.expect(costs)
         .toHaveText(/About 28 MB fetched once, for the compiler, and kept by this browser\./)
         .expect(costs)
-        .toHaveText(/1 to 2 GB of memory while it builds\./)
+        .toHaveText(/Up to 7 GB of memory while it builds: about 2\.5 GB for a small app, more for a large game\./)
         .expect(costs)
         .toHaveText(/About 16 minutes\. An estimate/)
         .expect(costs)
         .toHaveText(/Keep this tab open while it builds\./)
         .expect(costs)
-        .toHaveText(/Paint is kept in this browser only\./)
+        .toHaveText(/Paint is kept in this browser only, unless the browser needs the space\./)
         .expect(costs)
         .toHaveText(/Your file goes nowhere/)
         .expect(button("Build it here"))
