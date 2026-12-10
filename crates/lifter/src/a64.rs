@@ -323,9 +323,11 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
                         format!("{t} o_=__atomic_fetch_{f}({p},{v},__ATOMIC_SEQ_CST);")
                     }
                     _ => {
+                        // a load and a store, no compare-and-swap loop: the exclusives' one-thread model, and a
+                        // loop the prover would unwind
                         let cmp = match op { "smax" => format!("(i{bits})v_>(i{bits})o_"), "smin" => format!("(i{bits})v_<(i{bits})o_"),
                                              "umax" => "v_>o_".into(), _ => "v_<o_".into() };
-                        format!("{t} v_={v},o_=__atomic_load_n({p},__ATOMIC_SEQ_CST);while(!__atomic_compare_exchange_n({p},&o_,{cmp}?v_:o_,0,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST));")
+                        format!("{t} v_={v},o_=__atomic_load_n({p},__ATOMIC_SEQ_CST);__atomic_store_n({p},{cmp}?v_:o_,__ATOMIC_SEQ_CST);")
                     }
                 };
                 s += &setr(&rt, "o_")?;

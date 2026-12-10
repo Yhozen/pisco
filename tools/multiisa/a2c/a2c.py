@@ -419,7 +419,7 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
                 s += f'{t} o_=__atomic_fetch_{f}({p},{v},{SC});'
             else:
                 cmp = {'smax': f'(i{bits})v_>(i{bits})o_', 'smin': f'(i{bits})v_<(i{bits})o_', 'umax': 'v_>o_', 'umin': 'v_<o_'}[op]
-                s += f'{t} v_={v},o_=__atomic_load_n({p},{SC});while(!__atomic_compare_exchange_n({p},&o_,{cmp}?v_:o_,0,{SC},{SC}));'
+                s += f'{t} v_={v},o_=__atomic_load_n({p},{SC});__atomic_store_n({p},{cmp}?v_:o_,{SC});'  # a load and a store, as the exclusives (one thread); no loop for the prover to unwind
             s += SETR(rt, 'o_')
         return s + '}'
     # FJCVTZS (FEAT_JSCVT): JavaScript's ToInt32 of a double; Z set where the conversion was exact, N, C and V clear
