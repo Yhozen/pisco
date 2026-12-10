@@ -209,7 +209,9 @@ anyone seeing it (rule 9 of [plan.md](plan.md)). Two checks see it:
     4-core machine, base against base, Narbacular Drop's level moved 8.7 % in wall time and 0.3 % in CPU time. Each
     run's checkpoint lines must be the side's recorded trace
     (`recipes/narbacular-drop/traces/menu-to-level.txt`, `recipes/tag/traces/level2-paint.txt`), and every run of
-    a side the same.
+    a side the same. Tag's moves with lifted code that computes the same values (a few Direct3D calls more or fewer
+    a checkpoint, every checkpoint at the same frame; [the triage](research/formal-verification.md#triage-2026-12-09)):
+    a moved Tag trace stops a fix until that is understood.
   - Each round runs base, head, then base again; seven rounds; a workload's time is the least of its runs. The two
     base series give the noise (`base again`). A workload fails when head is slower than base by more than 3 %, or
     twice the noise if that is more; with `CI` set the floor is 10 % until the runners' noise is measured

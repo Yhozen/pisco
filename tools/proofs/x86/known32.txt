@@ -12,6 +12,8 @@
 # and the app stops there. The CPU does them at any address. A DOS program has one thread, and rt/cpu.h makes its
 # atomics plain accesses (GUEST_DOS), so the LE's C runs them; a Windows program's are real atomics. The same forms on
 # an aligned operand (xchg32_m, lock_add32_m, ...) agree. Example:
+# Triage: a fix (an alignment test, out of line a compare-exchange of the 8-byte word) costs only the aligned test
+# but moved Tag's recorded trace; not merged (branch fv/triage-atomics, the triage on the research page)
 #   native32-win case xchg32_mu 7f 32 336a ff 100300 fffffffe 100c92 ffffff8c
 #   ESI = 0x100c92: the CPU and the lifted C built for this machine exchange [ESI] and ECX; as wasm the run traps
 win wasm xchg16_mu stop       unaligned atomic access traps in wasm
@@ -24,11 +26,14 @@ win wasm lock_bts32_mu stop   unaligned atomic access traps in wasm
 # ==== x87 (found 2026-12-09; gen32.py's x87 forms). The lifted C's registers are doubles by design (rt/cpu.h fpx):
 # a register is compared with the CPU's rounded to 53 bits, its exponent kept. Every class differs the same way in
 # both programs and both builds (`* *`) unless its line says. One example a class: `native32-win case <form>
-# @<vector>` (the form's state of that number, as a LIFTED line gives it). Listed, not fixed.
+# @<vector>` (the form's state of that number, as a LIFTED line gives it). Listed, not fixed: each class's
+# "Accepted" line says why (docs/research/formal-verification.md#triage-2026-12-09).
 
 # ---- RC ignored in arithmetic and in fst m32: rt/cpu.h's x87 arithmetic and its float store round to nearest
 # whatever the control word says (fist, fistp and frndint honour RC; fst m64 of a double is exact). Control word
 # 0xE7F (toward zero):
+# Accepted: wasm rounds to nearest only; another mode is several operations and a test in every add, sub, mul,
+# div and sqrt, the games' hot x87 code
 #   native32-win case fadd_st2_st0_rz @2
 * * fadd_st0_st2_rz      x87     RC ignored
 * * fadd_st2_st0_rz      x87     RC ignored
@@ -78,6 +83,7 @@ win wasm lock_bts32_mu stop   unaligned atomic access traps in wasm
 
 # ---- double rounding at 24 bits: at PC=00 (Direct3D 9's control word, 0x07F) the CPU rounds once to 24 bits; the
 # lifted C rounds to a double, then to a float (rt/cpu.h fprec). 1 to 12 of 2,000 states, operands of few bits
+# Accepted: rounding once needs the exact result in every operation at PC=00, which is all of both games' arithmetic
 #   native32-win case fiadd_m32i_p24 @253      2.8e-12 + 16777217 at 24 bits: the CPU 16777218, the lifted C 16777216
 * * fiadd_m32i_p24       x87     double rounding at 24 bits
 * * fisub_m32i_p24       x87     double rounding at 24 bits
@@ -88,6 +94,7 @@ win wasm lock_bts32_mu stop   unaligned atomic access traps in wasm
 # ---- the exponent's range: the x87 keeps 15 bits of exponent at every precision; a double overflows past 2^1024 and
 # loses bits below 2^-1022, and at 24 bits the lifted C's float does so past 2^128 and below 2^-126. The forms
 # *_range run values over a double's whole range (kind R); the same forms on values of a program's size agree
+# Accepted: the registers are doubles by design; a 15-bit exponent is a software float in every operation
 #   native32-win case fadd_range @281          DBL_MAX + 3.9e304: the CPU 1.798e308, the lifted C inf
 #   native32-win case fdiv_range_p24 @0        1e-300 / -8.2e-90 at 24 bits: the CPU -1.2e-211, the lifted C -0
 * * fadd_range           x87     exponent range
@@ -100,17 +107,21 @@ win wasm lock_bts32_mu stop   unaligned atomic access traps in wasm
 
 # ---- 80 bits through a double: fld m80 then fstp m80 loses the significand's last 11 bits, a value past a double's
 # range and a NaN's payload (rt/cpu.h f80_load)
+# Accepted: the registers are doubles by design
 #   native32-win case fld_fstp_m80 @3
 * * fld_fstp_m80         memory  80 bits through a double
 
 # ---- fild m64 above 2^53: the CPU holds a 64-bit integer exactly, the double does not; fild then fistp (a
 # compiler's 8-byte copy) changes it
+# Accepted: the registers are doubles by design (an integer shadow of each register would cost every x87 operation)
 #   native32-win case fild_fistp_m64 @7        the low byte: the CPU fb, the lifted C 00
 * * fild_fistp_m64       memory  fild m64 above 2^53
 
 # ---- NaN payloads: a NaN that comes in is the default NaN in the lifted C's register (f80_load), which NaN of two
 # comes out follows C's doubles, not the x87's rule (the larger significand), and fld m64 then fstp m64 copies an
 # SNaN without quieting it. Kind N: NaNs with payloads (the default NaN and the indefinite alone agree: fcom_nan)
+# Accepted: quieting in fld m64 measured +13 to +17 wasm instructions a double load, Narbacular Drop +2.7 % (noise
+# 1.9), Tag's trace moved; the x87's choice of two NaNs is a test in every operation
 #   native32-win case fmul_nan @0              ST(2) 7fff c7a94ac7c99f6c2e: the lifted C's 7fff c000000000000000
 #   native32-win case fld_fstp_m64 @1          an SNaN: the CPU stores it quiet (byte 6 fe), the lifted C as it was (f6)
 * * fadd_nan             x87     NaN payloads
@@ -123,13 +134,15 @@ win wasm lock_bts32_mu stop   unaligned atomic access traps in wasm
 
 # ---- undefined C in fscale: ldexp(v, (int)trunc(ST(1))), an infinite or NaN ST(1) converted to an int (as wasm
 # the conversion saturates), and its result past a double's range. The fix (the CPU's infinity, zero or indefinite
-# for an infinite ST(1)) changed Tag's recorded trace: listed until it is checked against Wine
+# for an infinite ST(1)) changed Tag's recorded trace, though Tag's session runs no fscale (a build that logged them
+# found none and moved the trace too): not merged until the trace's dependence on the build is understood
 #   native32-win case fscale @4                -38050 * 2^1023: the CPU -3.4e312, the lifted C -inf
 * * fscale               x87     undefined C in fscale; exponent range
 
 # ---- the transcendentals, compared within 2^-50 (relative): the x87 reduces its argument with a 66-bit pi, the C
 # library exactly, so near a multiple of pi/2 the results differ in more than the last bits; and fptan of an
 # infinity pushes the NaN where the lifted C pushes 1. glibc and musl agree within the bound elsewhere
+# Accepted: the x87's 66-bit pi would be an argument reduction of its own in each of the four
 #   native32-win case fcos @3                  3*pi/2 as a double: the CPU -1.836909e-16, the lifted C -1.836970e-16
 #   native32-win case fptan @4                 pi as a double: tan near 0, the last digits pi66's
 * * fsin                 x87     transcendental: a 66-bit pi
