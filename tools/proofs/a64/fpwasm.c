@@ -14,7 +14,7 @@
 #include "a64.h"
 #include "a64fspec.h"
 enum { DATA = 0x10000, DSIZE = 0x10000 };
-u8 G[DATA + DSIZE]; u64 X[32], SP, TPIDR; u32 N, Z, C, V; u8 VR[32][16];
+u8 G[DATA + DSIZE]; u64 X[32], SP, TPIDR, TPIDRRO; u32 N, Z, C, V; u8 VR[32][16];
 static u32 trapped;
 _Noreturn void trap(u64 pc, const char *why) { fprintf(stderr, "fpwasm: a trap at %llx: %s\n", (unsigned long long)pc, why); exit(3); }
 u64 SYS(u64 n, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5) { fprintf(stderr, "fpwasm: a system call\n"); exit(3); }

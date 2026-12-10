@@ -24,7 +24,7 @@ static u8 *at_(u32 a, unsigned n) {
 #define LD(t, a) (*(t##_ua *)at_((u32)(a), sizeof(t)))
 #define ST(t, a, v) (*(t##_ua *)at_((u32)(a), sizeof(t)) = (t)(v))
 #include "a64spec.h"
-u8 G[16]; u64 X[32], SP, TPIDR; u32 N, Z, C, V; u8 VR[32][16];
+u8 G[16]; u64 X[32], SP, TPIDR, TPIDRRO; u32 N, Z, C, V; u8 VR[32][16];
 u64 nondet_u64(void);
 unsigned nondet_unsigned(void);
 _Noreturn void trap(u64 pc, const char *why) { __CPROVER_assert(0, "the lifted code stops (trap)"); __CPROVER_assume(0); __builtin_unreachable(); }

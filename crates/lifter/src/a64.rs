@@ -19,7 +19,8 @@ const M64: i128 = (1i128 << 64) - 1;
 
 #[derive(Clone)]
 struct Op { ty: u32, reg: u32, imm: i64, fp: f64, base: u32, index: u32, disp: i32, st: u32, sv: u32, ext: u32, vas: u32, vi: i32 }
-struct Ins { addr: u64, bytes: [u8; 4], m: String, op_str: String, ops: Vec<Op>, cc: u32, wb: bool }
+// (om: the mnemonic as decoded, for the comment; m: the one the lifter runs it as, which differs only where norm() maps it)
+struct Ins { addr: u64, bytes: [u8; 4], m: String, om: String, op_str: String, ops: Vec<Op>, cc: u32, wb: bool }
 
 static mut CSH: cs::csh = 0;
 fn rname(id: u32) -> N {
@@ -62,11 +63,57 @@ fn disasm1(word: &[u8], addr: u64) -> Option<Ins> {
             });
         }
         let mut bytes = [0u8; 4]; bytes.copy_from_slice(&i.bytes[..4]);
-        let r = Ins { addr: i.address, bytes, m: cstr(&i.mnemonic), op_str: cstr(&i.op_str), ops, cc, wb };
+        let m = cstr(&i.mnemonic);
+        let mut r = Ins { addr: i.address, bytes, om: m.clone(), m, op_str: cstr(&i.op_str), ops, cc, wb };
         cs::cs_free(insn, n);
+        norm(&mut r);
         Some(r)
     }
 }
+
+// arm64e (FEAT_PAuth) and FEAT_LRCPC forms, run as kwemu runs an arm64e program, with the pointer authentication
+// keys off: an authenticated branch, call, return or load is the plain one (the modifier and the PAC unread, as a
+// CPU with the keys disabled does), LDAPR the LDAR it orders no more strictly than (one thread's view is the same),
+// LDAPUR/STLUR the LDUR/STUR. The mnemonic is mapped here, so the analysis (labels, calls, jump tables) and one()
+// see br/blr/ret/ldr; the operands Capstone gives no memory operand for are read from its text.
+fn norm(i: &mut Ins) {
+    let to = match i.m.as_str() {
+        "braa" | "brab" | "braaz" | "brabz" => "br",
+        "blraa" | "blrab" | "blraaz" | "blrabz" => "blr",
+        "retaa" | "retab" => "ret",
+        "ldraa" | "ldrab" => "ldr",
+        "ldapr" => "ldar", "ldaprb" => "ldarb", "ldaprh" => "ldarh",
+        "ldapur" => "ldur", "ldapurb" => "ldurb", "ldapurh" => "ldurh", "ldapursb" => "ldursb", "ldapursh" => "ldursh", "ldapursw" => "ldursw",
+        "stlur" => "stur", "stlurb" => "sturb", "stlurh" => "sturh",
+        _ => return,
+    };
+    i.m = to.to_string();
+    match to {
+        "br" | "blr" => i.ops.truncate(1),
+        "ret" => i.ops.clear(),
+        _ => if !i.ops.iter().any(|o| o.ty == OP_MEM) {
+            // `[xN]`, `[xN, #imm]` or `[xN, #imm]!` (an immediate offset in bytes, as Capstone prints it)
+            let Some(b) = i.op_str.find('[') else { return };
+            let Some(e) = i.op_str.find(']') else { return };
+            let inner = &i.op_str[b + 1..e];
+            let mut f = inner.split(',').map(|t| t.trim());
+            let Some(base) = f.next().and_then(reg_id) else { return };
+            let disp = match f.next().map(|t| t.trim_start_matches('#')) {
+                None => 0,
+                Some(t) => {
+                    let (neg, t) = match t.strip_prefix('-') { Some(t) => (true, t), None => (false, t) };
+                    let v = if let Some(h) = t.strip_prefix("0x") { i64::from_str_radix(h, 16) } else { t.parse::<i64>() };
+                    let Ok(v) = v else { return };
+                    if neg { -v } else { v }
+                }
+            };
+            i.ops.retain(|o| o.ty == OP_REG);
+            i.ops.push(Op { ty: OP_MEM, reg: 0, imm: 0, fp: 0.0, base, index: 0, disp: disp as i32, st: 0, sv: 0, ext: 0, vas: 0, vi: -1 });
+            i.wb = i.op_str[e + 1..].trim_start().starts_with('!');
+        }
+    }
+}
+fn reg_id(name: &str) -> Option<u32> { (1..1024).find(|&k| rname(k).as_deref() == Some(name)) }
 
 // ---- Python-like helpers ----
 fn hx(v: i128) -> String { if v < 0 { format!("-{:x}", -v) } else { format!("{:x}", v) } }
@@ -191,6 +238,25 @@ impl<'a> Cx<'a> {
     }
 }
 
+// An LSE atomic's mnemonic (FEAT_LSE: what arm64e code, built for ARMv8.3, uses for every atomic): (kind, its
+// operation for LD<op>/ST<op>, access bytes: 1 or 2 by suffix, else 0 for the register's width). The acquire and
+// release letters change nothing for one access.
+fn lse(m: &str) -> Option<(&'static str, &'static str, i64)> {
+    const OPS: [&str; 8] = ["add", "clr", "eor", "set", "smax", "smin", "umax", "umin"];
+    let (kind, op, rest) = if let Some(r) = m.strip_prefix("casp") { ("casp", "", r) }
+        else if let Some(r) = m.strip_prefix("cas") { ("cas", "", r) }
+        else if let Some(r) = m.strip_prefix("swp") { ("swp", "", r) }
+        else {
+            let (k, r) = if let Some(r) = m.strip_prefix("ld") { ("ld", r) } else if let Some(r) = m.strip_prefix("st") { ("st", r) } else { return None };
+            let op = OPS.iter().find(|o| r.starts_with(*o))?;
+            (k, *op, &r[op.len()..])
+        };
+    let (rest, sz) = if kind != "casp" && rest.ends_with('b') { (&rest[..rest.len() - 1], 1) }
+        else if kind != "casp" && rest.ends_with('h') { (&rest[..rest.len() - 1], 2) } else { (rest, 0) };
+    if !matches!(rest, "" | "a" | "l" | "al") { return None; }
+    Some((kind, op, sz))
+}
+
 fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     let ins = cx.ins;
     let mut m: String = m0.to_string();
@@ -210,6 +276,67 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     // CPU without it runs as NOP)
     if matches!(mm, "bti" | "paciasp" | "autiasp" | "pacibsp" | "autibsp" | "paciaz" | "autiaz" | "pacibz" | "autibz" | "pacia1716" | "autia1716"
                  | "pacib1716" | "autib1716" | "xpaclri" | "yield" | "csdb" | "esb") { return Ok(";".into()); }
+    // the arm64e forms outside the HINT space, with the keys off (as kwemu runs them): PAC* and AUT* leave the
+    // pointer as it is; XPACI/XPACD strip the PAC field as Linux's 48-bit address space with top-byte-ignore has it
+    // (bits 54:48 set to bit 55, the top byte kept; both masks of NT_ARM_PAC_MASK are that one). PACGA, whose value
+    // depends on the key, is not lifted.
+    if matches!(mm, "pacia" | "pacib" | "pacda" | "pacdb" | "autia" | "autib" | "autda" | "autdb"
+                 | "paciza" | "pacizb" | "pacdza" | "pacdzb" | "autiza" | "autizb" | "autdza" | "autdzb") { return Ok(";".into()); }
+    if matches!(mm, "xpaci" | "xpacd") {
+        let x = rr(&rn!(0))?;
+        return setr(&rn!(0), &format!("({x}&~(0x7fULL<<48))|((0ULL-(({x}>>55)&1))&(0x7fULL<<48))"));
+    }
+    // barriers and cache maintenance by address: nothing for one program's view of its memory (DC ZVA, which writes, below)
+    if matches!(mm, "isb" | "dsb" | "ssbb" | "pssbb" | "sb") || mm == "ic" || (mm == "dc" && !ins.op_str.contains("zva")) { return Ok(";".into()); }
+    // CRC32B/H/W/X and CRC32C*: the reflected CRC of the low bytes of Rm into Rn, no inversions (rt CRC32)
+    if let Some(r) = mm.strip_prefix("crc32") {
+        let (c, r) = match r.strip_prefix('c') { Some(r) => ("0x82f63b78u", r), None => ("0xedb88320u", r) };
+        let n = match r { "b" => 1, "h" => 2, "w" => 4, "x" => 8, _ => return Err(()) };
+        return setr(&rn!(0), &format!("CRC32({},{},{n},{c})", rr(&rn!(1))?, rr(&rn!(2))?));
+    }
+    // LSE atomics, as the C11 atomics of the access (a sequentially consistent one is at least as strong as each of
+    // A, L and AL; a lifted program with threads gets the wasm atomics). Rs is read before Rt is written; Rt (or Rs
+    // for CAS) gets the old value, zero-extended. CASP is two plain accesses (no 128-bit atomic in wasm32).
+    if let Some((kind, op, bsz)) = lse(mm) {
+        let mo = cx.ops.iter().find(|o| o.ty == OP_MEM).cloned().ok_or(())?;
+        let regs: Vec<N> = cx.ops.iter().filter(|o| o.ty == OP_REG).map(|o| rname(o.reg)).collect();
+        let r0 = regs.first().ok_or(())?;
+        let sz = if bsz != 0 { bsz } else if is64(r0)? { 8 } else { 4 };
+        let t = ut(sz)?; let bits = 8 * sz;
+        let p = format!("(({t}*)(G+(u32)a_))");
+        let mut s = format!("{{u64 a_={};", ea(&mo)?);
+        match kind {
+            "casp" => {
+                if regs.len() != 4 { return Err(()); }
+                s += &format!("{t} o0_=LD({t},a_),o1_=LD({t},a_+{sz});if(o0_==({t}){}&&o1_==({t}){}){{ST({t},a_,{});ST({t},a_+{sz},{});}}{}{}",
+                    rr(&regs[0])?, rr(&regs[1])?, rr(&regs[2])?, rr(&regs[3])?, setr(&regs[0], "o0_")?, setr(&regs[1], "o1_")?);
+            }
+            "cas" => s += &format!("{t} e_=({t}){};__atomic_compare_exchange_n({p},&e_,({t}){},0,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST);{}",
+                rr(r0)?, rr(regs.get(1).ok_or(())?)?, setr(r0, "e_")?),
+            "swp" => s += &format!("{t} o_=__atomic_exchange_n({p},({t}){},__ATOMIC_SEQ_CST);{}", rr(r0)?, setr(regs.get(1).ok_or(())?, "o_")?),
+            _ => {
+                let rt: N = if kind == "st" { Some(if sz == 8 { "xzr".into() } else { "wzr".into() }) } else { regs.get(1).ok_or(())?.clone() };
+                let v = format!("({t}){}", rr(r0)?);
+                s += &match op {
+                    "add" | "clr" | "eor" | "set" => {
+                        let (f, v) = match op { "add" => ("add", v), "clr" => ("and", format!("({t})~{v}")), "eor" => ("xor", v), _ => ("or", v) };
+                        format!("{t} o_=__atomic_fetch_{f}({p},{v},__ATOMIC_SEQ_CST);")
+                    }
+                    _ => {
+                        let cmp = match op { "smax" => format!("(i{bits})v_>(i{bits})o_"), "smin" => format!("(i{bits})v_<(i{bits})o_"),
+                                             "umax" => "v_>o_".into(), _ => "v_<o_".into() };
+                        format!("{t} v_={v},o_=__atomic_load_n({p},__ATOMIC_SEQ_CST);while(!__atomic_compare_exchange_n({p},&o_,{cmp}?v_:o_,0,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST));")
+                    }
+                };
+                s += &setr(&rt, "o_")?;
+            }
+        }
+        return Ok(s + "}");
+    }
+    // FJCVTZS (FEAT_JSCVT): JavaScript's ToInt32 of a double; Z set where the conversion was exact, N, C and V clear
+    if mm == "fjcvtzs" && c0!(0) == 'w' && c0!(1) == 'd' {
+        return Ok(format!("{{u64 r_=FJCVTZS(VD({}));{}N=0;Z=(u32)(r_>>32)^1;C=0;V=0;}}", vr!(1), setr(&rn!(0), "(u32)r_")?));
+    }
     if !matches!(mm, "mov" | "umov" | "smov" | "dup" | "ins" | "fmov" | "st1" | "mul" | "mla" | "mls" | "smull" | "smull2" | "umull" | "umull2"
                  | "smlal" | "smlal2" | "umlal" | "umlal2") && cx.ops.iter().any(|o| o.ty == OP_REG && o.vi != -1) { return Err(()); }
     if mm == "mov" {
@@ -403,13 +530,14 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     // ---- memory ----
     if matches!(mm, "ldr" | "ldrb" | "ldrh" | "ldrsb" | "ldrsh" | "ldrsw" | "ldur" | "ldurb" | "ldurh" | "ldursb" | "ldursh" | "ldursw"
                 | "str" | "strb" | "strh" | "stur" | "sturb" | "sturh" | "ldp" | "stp" | "ldpsw" | "ldnp" | "stnp" | "ldaxr" | "ldxr" | "ldaxrb" | "ldxrb" | "ldar" | "ldarb"
-                | "stlr" | "stlrb" | "stlxr" | "stxr" | "stxrb" | "stlxrb") {
+                | "stlr" | "stlrb" | "stlxr" | "stxr" | "stxrb" | "stlxrb" | "ldarh" | "ldaxrh" | "ldxrh" | "stlrh" | "stlxrh" | "stxrh" | "ldaxp" | "ldxp" | "stlxp" | "stxp") {
         let mut status: Option<N> = None;
-        if matches!(mm, "stlxr" | "stxr" | "stxrb" | "stlxrb") {
+        if matches!(mm, "stlxr" | "stxr" | "stxrb" | "stlxrb" | "stlxrh" | "stxrh" | "stlxp" | "stxp") {
             status = Some(rn!(0)); cx.ops = cx.ops[1.min(cx.ops.len())..].to_vec();
-            m = (if matches!(mm, "stlxr" | "stxr") { "str" } else { "strb" }).to_string();
+            m = (match mm { "stlxr" | "stxr" => "str", "stxrb" | "stlxrb" => "strb", "stlxp" | "stxp" => "stp", _ => "strh" }).to_string();
         }
-        m = match m.as_str() { "ldaxr" | "ldxr" | "ldar" => "ldr".into(), "ldaxrb" | "ldxrb" | "ldarb" => "ldrb".into(), "stlr" => "str".into(), "stlrb" => "strb".into(), _ => m };
+        m = match m.as_str() { "ldaxr" | "ldxr" | "ldar" => "ldr".into(), "ldaxrb" | "ldxrb" | "ldarb" => "ldrb".into(), "ldaxrh" | "ldxrh" | "ldarh" => "ldrh".into(), "ldaxp" | "ldxp" => "ldp".into(),
+                               "stlr" => "str".into(), "stlrb" => "strb".into(), "stlrh" => "strh".into(), _ => m };
         m = m.replace("ldur", "ldr").replace("stur", "str");
         m = match m.as_str() { "ldnp" => "ldp".into(), "stnp" => "stp".into(), _ => m };
         let m = m.as_str();
@@ -692,9 +820,28 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
         let p = if mm.starts_with('u') { format!("((u64)(u32){}*(u64)(u32){})", rr(&rn!(1))?, rr(&rn!(2))?) } else { format!("((u64)((i64)(i32){}*(i64)(i32){}))", rr(&rn!(1))?, rr(&rn!(2))?) };
         return setr(&rn!(0), &format!("0-{p}"));
     }
+    // FlagM and FlagM2: flags only
+    if mm == "cfinv" { return Ok("C^=1;".into()); }
+    if mm == "axflag" { return Ok("{u32 v_=V;Z|=v_;C&=v_^1;N=0;V=0;}".into()); }
+    if mm == "xaflag" { return Ok("{u32 c_=C,z_=Z;N=(c_|z_)^1;Z=z_&c_;C=c_|z_;V=(c_^1)&z_;}".into()); }
+    if mm == "setf8" || mm == "setf16" {
+        let b = if mm == "setf8" { 7 } else { 15 }; let x = rr(&rn!(0))?;
+        return Ok(format!("{{u32 t_={x};N=(t_>>{b})&1;Z=(t_&0x{:x}u)==0;V=((t_>>{})^(t_>>{b}))&1;}}", (1u32 << (b + 1)) - 1, b + 1));
+    }
+    if mm == "rmif" {
+        let sh = cx.ops.get(1).ok_or(())?.imm; let mk = cx.ops.get(2).ok_or(())?.imm;
+        let mut o = format!("{{u64 t_={};t_=(t_>>{})|(t_<<{});", rr(&rn!(0))?, sh & 63, (64 - (sh & 63)) & 63);
+        if sh & 63 == 0 { o = format!("{{u64 t_={};", rr(&rn!(0))?); }
+        for (k, f) in [(3, "N"), (2, "Z"), (1, "C"), (0, "V")] { if mk >> k & 1 == 1 { o += &format!("{f}=(t_>>{k})&1;"); } }
+        return Ok(o + "}");
+    }
+    if mm == "pacga" { return setr(&rn!(0), &format!("PACGA({},{})", rr(&rn!(1))?, rr(&rn!(2))?)); }
     if mm == "mrs" {
         if ins.op_str.contains("fpcr") || ins.op_str.contains("fpsr") { return setr(&rn!(0), "0"); }
         if ins.op_str.contains("dczid_el0") { return setr(&rn!(0), "0x14"); }
+        if ins.op_str.contains("tpidrro_el0") { return setr(&rn!(0), "TPIDRRO"); }
+        if ins.op_str.contains("cntfrq_el0") { return setr(&rn!(0), "24000000"); }
+        if ["cntvct_el0", "cntpct_el0", "cntvctss_el0", "cntpctss_el0"].iter().any(|r| ins.op_str.ends_with(r)) { return setr(&rn!(0), "CNTVCT()"); }
     }
     if mm == "msr" && (ins.op_str.contains("fpcr") || ins.op_str.contains("fpsr")) { return Ok(";".into()); }
     if mm == "dc" && ins.op_str.contains("zva") { return Ok(format!("memset(G+(u32)({}&~63ULL),0,64);", rr(&rname(cx.ops.last().ok_or(())?.reg))?)); }
@@ -1035,11 +1182,12 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
             let body = match body {
                 Ok(b) => b,
                 Err(()) => {
-                    if let Some(u) = unsup.iter_mut().find(|u| u.0 == m) { u.1 += 1 } else { unsup.push((m.to_string(), 1)); }
-                    format!("trap(0x{a:x}ULL,\"not translated: {m} {}\");", ins.op_str)
+                    let om = ins.om.as_str();
+                    if let Some(u) = unsup.iter_mut().find(|u| u.0 == om) { u.1 += 1 } else { unsup.push((om.to_string(), 1)); }
+                    format!("trap(0x{a:x}ULL,\"not translated: {om} {}\");", ins.op_str)
                 }
             };
-            out.push(format!("/*{a:x} {m} {}*/ {body}", ins.op_str));
+            out.push(format!("/*{a:x} {} {}*/ {body}", ins.om, ins.op_str));
             a += 4;
         }
         out.push(format!("return 0x{en:x}ULL;"));

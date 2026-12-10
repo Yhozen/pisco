@@ -323,6 +323,90 @@ mem('stp_zr', 'stp', 'imm', 0, t=ZR, t2=ZR)
 for op in ('ldar', 'ldarw', 'ldxr', 'ldaxrb', 'stlr', 'stlrw'):
     mem(op, op, 'imm', 0)
 
+# ---- arm64e and FEAT_LRCPC: what an iOS arm64e program has (llvm-mc -mattr=+v8.3a,+rcpc,+rcpc-immo,+jsconv). With
+# the pointer authentication keys off, as kwemu runs arm64e (Unicorn's max CPU, its keys not enabled, is the same):
+# PAC* and AUT* change nothing, LDRAA/LDRAB are LDR with a scaled offset; LDAPR is LDAR, LDAPUR/STLUR LDUR/STUR ----
+for op in ('pacia', 'pacib', 'pacda', 'pacdb', 'autia', 'autib', 'autda', 'autdb'):
+    form('pauth', op, f'{op} x3, x4', '')
+    form('pauth', f'{op}_sp', f'{op} x3, sp', '')
+for op in ('paciza', 'pacizb', 'pacdza', 'pacdzb', 'autiza', 'autizb', 'autdza', 'autdzb'):
+    form('pauth', op, f'{op} x3', '')
+MEMOPS.update({'ldraa': (8, 0, 64), 'ldrab': (8, 0, 64), 'ldapr': (8, 0, 64), 'ldaprw': (4, 0, 32), 'ldaprb': (1, 0, 32), 'ldaprh': (2, 0, 32),
+               'ldapur': (8, 0, 64), 'ldapurw': (4, 0, 32), 'ldapurb': (1, 0, 32), 'ldapurh': (2, 0, 32), 'ldapursbw': (1, 1, 32),
+               'ldapursbx': (1, 1, 64), 'ldapurshw': (2, 1, 32), 'ldapurshx': (2, 1, 64), 'ldapursw': (4, 1, 64), 'stlur': (8, 0, 64),
+               'stlurw': (4, 0, 32), 'stlurb': (1, 0, 32), 'stlurh': (2, 0, 32), 'ldarh': (2, 0, 32), 'stlrh': (2, 0, 32),
+               'ldaxrh': (2, 0, 32), 'ldxrh': (2, 0, 32)})
+_mem2 = mem
+
+
+def mem(name, op, kind, off, t=3, n=4, t2=None):
+    real = {'ldaprw': 'ldapr', 'ldapurw': 'ldapur', 'ldapursbw': 'ldapursb', 'ldapursbx': 'ldapursb', 'ldapurshw': 'ldapursh',
+            'ldapurshx': 'ldapursh', 'stlurw': 'stlur'}.get(op, op)
+    n0 = len(FORMS)
+    _mem2(name, op, kind, off, t, n, t2)
+    g_, nm, text, spec = FORMS[n0]
+    if op.startswith(('ldap', 'stlur')):   # (the alignment LDAR has: Unicorn faults on an unaligned one)
+        spec = spec.replace('{uint64_t a_=', f'{{uint64_t a_=a_aligned(s,', 1).replace(';', f',{MEMOPS[op][0]});', 1)
+    FORMS[n0] = (g_, nm, real + text[len(op):], spec)
+
+
+for kind, off in (('imm', 0), ('imm', 8), ('imm', -4096), ('imm', 4088), ('pre', -16), ('pre', 8)):
+    for op in ('ldraa', 'ldrab'):
+        mem(f'{op}_{kind}{"m" if off < 0 else ""}{abs(off)}', op, kind, off)
+for op in ('ldapr', 'ldaprw', 'ldaprb', 'ldaprh', 'ldarh', 'stlrh', 'ldaxrh', 'ldxrh'):
+    mem(op, op, 'imm', 0)
+for op, off in (('ldapur', -8), ('ldapur', 248), ('ldapurw', -4), ('ldapurb', 3), ('ldapurh', -2), ('ldapursbw', -1), ('ldapursbx', 5),
+                ('ldapurshw', 6), ('ldapurshx', -6), ('ldapursw', 12), ('stlur', -16), ('stlurw', 4), ('stlurb', 7), ('stlurh', -2)):
+    mem(f'{op}_{"m" if off < 0 else ""}{abs(off)}', op, 'imm', off)
+
+# ---- LSE atomics (FEAT_LSE, in all arm64e code), exclusive pairs, CRC32, barriers. The atomics' base in X4 is
+# 16-byte aligned (emu.c: the forms named lse_*), as the manual faults on an unaligned one ----
+def lse(name, text, size, w, body):
+    mask = u(2 ** (8 * size) - 1)
+    form('mem', 'lse_' + name, text, f'{{uint64_t a_=a_aligned(s,{g(4, 64)},{size});uint64_t o_=a_load(s,a_,{size});uint64_t v_={g(3, w)}&{mask};'
+         + body.replace('MASK', mask) + '}')
+
+
+LSEOPS = {'add': 'o_+v_', 'clr': 'o_&~v_', 'eor': 'o_^v_', 'set': 'o_|v_',
+          'smax': '(int64_t)a_sext(v_,B,64)>(int64_t)a_sext(o_,B,64)?v_:o_', 'smin': '(int64_t)a_sext(v_,B,64)<(int64_t)a_sext(o_,B,64)?v_:o_',
+          'umax': 'v_>o_?v_:o_', 'umin': 'v_<o_?v_:o_'}
+for k, (size, sfx, w) in enumerate(((8, '', 64), (4, '', 32), (2, 'h', 32), (1, 'b', 32))):
+    ord_ = ('', 'a', 'l', 'al')
+    o = lambda j: ord_[(j + k) % 4]
+    lse(f'cas{o(0)}{sfx}{w}', f'cas{o(0)}{sfx} {r(3, w)}, {r(6, w)}, [x4]', size, w,
+        f'if(o_==v_)a_store(s,a_,{size},{g(6, w)});{put(3, w, "o_")}')
+    lse(f'swp{o(1)}{sfx}{w}', f'swp{o(1)}{sfx} {r(3, w)}, {r(6, w)}, [x4]', size, w, f'a_store(s,a_,{size},v_);{put(6, w, "o_")}')
+    for j, (op, e) in enumerate(LSEOPS.items()):
+        if op in ('smax', 'smin') and size < 8:
+            continue   # (Unicorn, QEMU 5.0, compares a narrower one unsigned: it keeps -16 in memory for ldsmax w of 5)
+        e = e.replace('B', str(8 * size))
+        lse(f'ld{op}{o(j)}{sfx}{w}', f'ld{op}{o(j)}{sfx} {r(3, w)}, {r(6, w)}, [x4]', size, w, f'a_store(s,a_,{size},({e})&MASK);{put(6, w, "o_")}')
+    for op in ('add', 'umax'):
+        e = LSEOPS[op].replace('B', str(8 * size))
+        so = ('', 'l')[k % 2]   # (ST<op> has no acquire form)
+        lse(f'st{op}{so}{sfx}{w}', f'st{op}{so}{sfx} {r(3, w)}, [x4]', size, w, f'a_store(s,a_,{size},({e})&MASK);')
+for w, size in ((64, 8), (32, 4)):
+    form('mem', f'lse_caspal{w}', f'caspal {r(2, w)}, {r(3, w)}, {r(6, w)}, {r(7, w)}, [x4]',
+         f'{{uint64_t a_=a_aligned(s,{g(4, 64)},{2 * size});uint64_t o0_=a_load(s,a_,{size}),o1_=a_load(s,a_+{size},{size});'
+         f'if(o0_=={g(2, w)}&&o1_=={g(3, w)}){{a_store(s,a_,{size},{g(6, w)});a_store(s,a_+{size},{size},{g(7, w)});}}{put(2, w, "o0_")}{put(3, w, "o1_")}}}')
+    for op in ('ldaxp', 'ldxp'):
+        form('mem', f'lse_{op}{w}', f'{op} {r(3, w)}, {r(6, w)}, [x4]',
+             f'{{uint64_t a_=a_aligned(s,{g(4, 64)},{2 * size});{put(3, w, f"a_load(s,a_,{size})")}{put(6, w, f"a_load(s,a_+{size},{size})")}}}')
+for c, poly in (('', 0xedb88320), ('c', 0x82f63b78)):
+    for sfx, n, w in (('b', 1, 32), ('h', 2, 32), ('w', 4, 32), ('x', 8, 64)):
+        form('crc', f'crc32{c}{sfx}', f'crc32{c}{sfx} w3, w4, {r(5, w)}',
+             f'{{uint32_t c_={g(4, 32)};uint64_t v_={g(5, w)};for(int i_=0;i_<{8 * n};i_++)c_=(c_>>1)^(((c_^(uint32_t)(v_>>i_))&1)?0x{poly:x}u:0);{put(3, 32, "c_")}}}')
+form('flagm', 'cfinv', 'cfinv', 's->c^=1;')
+form('flagm', 'axflag', 'axflag', '{unsigned v_=s->v;s->z|=v_;s->c&=!v_;s->n=0;s->v=0;}')
+form('flagm', 'xaflag', 'xaflag', '{unsigned c_=s->c,z_=s->z;s->n=!(c_|z_);s->z=z_&c_;s->c=c_|z_;s->v=!c_&z_;}')
+for b, nm in ((8, 'setf8'), (16, 'setf16')):
+    form('flagm', nm, f'{nm} w4', f'{{uint64_t t_={g(4, 32)};s->n=(t_>>{b - 1})&1;s->z=(t_&a_mask({b}))==0;s->v=((t_>>{b})^(t_>>{b - 1}))&1;}}')
+for sh, mk in ((0, 15), (1, 8), (5, 6), (31, 1), (63, 15), (40, 9)):
+    form('flagm', f'rmif_{sh}_{mk}', f'rmif x4, #{sh}, #{mk}',
+         f'{{uint64_t t_=a_ror({g(4, 64)},{sh},64);' + ''.join(f's->{f}=(t_>>{k})&1;' for k, f in ((3, 'n'), (2, 'z'), (1, 'c'), (0, 'v')) if mk >> k & 1) + '}')
+for t in ('isb', 'dsb ish', 'dsb sy', 'dsb ishst'):
+    form('barrier', t.replace(' ', '_'), t, '')
+
 GROUPS = []
 for f in FORMS:
     if f[0] not in GROUPS:
@@ -331,7 +415,7 @@ assert len({f[1] for f in FORMS}) == len(FORMS), 'two forms with one name'
 
 # A unit is what one run of the prover takes: a group's forms, 40 at a time. A multiplication or a division is a unit
 # of its own: the solver may not finish it, and the run is stopped by the clock (prove.py).
-HARD = ('mul', 'div')
+HARD = ('mul', 'div', 'crc')
 UNITS = []
 for grp in GROUPS:
     names = [f[1] for f in FORMS if f[0] == grp]

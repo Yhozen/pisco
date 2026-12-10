@@ -18,7 +18,7 @@
 #define MEM ((u64)A_MEM_MB << 20)
 #define STACK (4u << 20)
 u8 G[MEM] __attribute__((aligned(4096)));
-u64 X[32], SP, TPIDR; u32 N, Z, C, V; u8 VR[32][16]; int A_RET;
+u64 X[32], SP, TPIDR, TPIDRRO; u32 N, Z, C, V; u8 VR[32][16]; int A_RET;
 static u64 brk_start, brk_cur, brk_max, mmap_cur;
 extern const struct a_seg a_segs[]; extern const int a_nsegs;
 extern const u64 a_entry, a_phdr; extern const int a_phnum, a_phent;
