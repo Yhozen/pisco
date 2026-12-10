@@ -22,6 +22,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 at its start, and CI's <code>linux</code> and <code>avx</code> steps failed. The bytes are now made in a buffer of their own and copied
 in, 64 KiB at a time, as the page's worker already did.</p>
 
+<h3>What the instruction tests found, decided <span class="d">2026-12-10</span><span class="tag">PR #265</span></h3>
+<p>Every difference <code>tools/proofs/x86/known32.txt</code> and <code>known.txt</code> list went through the speed rule (rule 9): a fix
+is a default only when the code that was right costs the same. The decisions, with what each fix measured, are
+on the research page (<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/formal-verification.md#triage-2026-12-09">Triage</a>).</p>
+<ul>
+<li><b>Fixed</b>: <code>fisttp</code> out of range (#263); <code>fprem</code> and <code>fprem1</code>, the partial remainder and exact quotient bits (#264).</li>
+<li><b>Not merged, though cheap</b>: <code>fscale</code> by infinities and atomics on an operand that is not aligned. Each moved Tag's recorded trace by a few Direct3D calls. A Tag build that logged every <code>fscale</code> found none in the session and moved the trace too: Tag's counts move with the build, for a reason not yet known.</li>
+<li><b>Accepted</b>: RC and double rounding in x87 arithmetic, a double's exponent and 53 bits, NaN payloads (quieting a double load measured +2.7 % on Narbacular Drop's level), the transcendentals' last bits, and the 64-bit vector classes. Each list says why.</li>
+</ul>
+
 <h3>fprem and fprem1 as the CPU does them <span class="d">2026-12-09</span><span class="tag">PR #264</span></h3>
 <p><code>fprem</code> and <code>fprem1</code> gave the whole remainder at once, and their quotient bits (C0, C3, C1) came from a rounded
 division, wrong once the quotient passed 2^53. Now, where the exponents differ by 64 or more, they give the CPU's
