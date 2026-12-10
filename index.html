@@ -16,6 +16,12 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Node 24.23 and an app's random bytes <span class="d">2026-12-10</span><span class="tag">PR #266</span></h3>
+<p>Node 24.23 refuses <code>crypto.getRandomValues</code> on a view of a <code>SharedArrayBuffer</code>, and the Node host filled an app's
+<code>random_get</code> that way: every app whose C library asked for random bytes (musl's <code>arc4random_buf</code> among them) stopped
+at its start, and CI's <code>linux</code> and <code>avx</code> steps failed. The bytes are now made in a buffer of their own and copied
+in, 64 KiB at a time, as the page's worker already did.</p>
+
 <h3>fprem and fprem1 as the CPU does them <span class="d">2026-12-09</span><span class="tag">PR #264</span></h3>
 <p><code>fprem</code> and <code>fprem1</code> gave the whole remainder at once, and their quotient bits (C0, C3, C1) came from a rounded
 division, wrong once the quotient passed 2^53. Now, where the exponents differ by 64 or more, they give the CPU's
