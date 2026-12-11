@@ -400,7 +400,7 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
         r0 = regs[0]
         sz = bsz or (8 if is64(r0) else 4)
         t = {1: 'u8', 2: 'u16', 4: 'u32', 8: 'u64'}[sz]; bits = 8 * sz
-        p = f'(({t}*)(G+(u32)a_))'
+        p = f'MP({t},a_)'
         s = f'{{u64 a_={ea(ins, mo)};'
         SC = '__ATOMIC_SEQ_CST'
         if kind == 'casp':
@@ -408,7 +408,7 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
             s += (f'{t} o0_=LD({t},a_),o1_=LD({t},a_+{sz});if(o0_==({t}){R(regs[0])}&&o1_==({t}){R(regs[1])}){{ST({t},a_,{R(regs[2])});ST({t},a_+{sz},{R(regs[3])});}}'
                   + SETR(regs[0], 'o0_') + SETR(regs[1], 'o1_'))
         elif kind == 'cas':
-            s += f'{t} e_=({t}){R(r0)};__atomic_compare_exchange_n({p},&e_,({t}){R(regs[1])},0,{SC},{SC});' + SETR(r0, 'e_')
+            s += f'{t} e_=({t}){R(r0)};ACAS({t},a_,e_,({t}){R(regs[1])});' + SETR(r0, 'e_')
         elif kind == 'swp':
             s += f'{t} o_=__atomic_exchange_n({p},({t}){R(r0)},{SC});' + SETR(regs[1], 'o_')
         else:
@@ -419,7 +419,7 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
                 s += f'{t} o_=__atomic_fetch_{f}({p},{v},{SC});'
             else:
                 cmp = {'smax': f'(i{bits})v_>(i{bits})o_', 'smin': f'(i{bits})v_<(i{bits})o_', 'umax': 'v_>o_', 'umin': 'v_<o_'}[op]
-                s += f'{t} v_={v},o_=__atomic_load_n({p},{SC});__atomic_store_n({p},{cmp}?v_:o_,{SC});'  # a load and a store, as the exclusives (one thread); no loop for the prover to unwind
+                s += f'{t} v_={v},o_;ARMW({t},a_,o_,{cmp}?v_:o_);'  # a compare-and-swap loop in the runtime, one load and store for the prover
             s += SETR(rt, 'o_')
         return s + '}'
     # FJCVTZS (FEAT_JSCVT): JavaScript's ToInt32 of a double; Z set where the conversion was exact, N, C and V clear

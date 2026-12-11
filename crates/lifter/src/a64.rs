@@ -303,7 +303,7 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
         let r0 = regs.first().ok_or(())?;
         let sz = if bsz != 0 { bsz } else if is64(r0)? { 8 } else { 4 };
         let t = ut(sz)?; let bits = 8 * sz;
-        let p = format!("(({t}*)(G+(u32)a_))");
+        let p = format!("MP({t},a_)");
         let mut s = format!("{{u64 a_={};", ea(&mo)?);
         match kind {
             "casp" => {
@@ -311,7 +311,7 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
                 s += &format!("{t} o0_=LD({t},a_),o1_=LD({t},a_+{sz});if(o0_==({t}){}&&o1_==({t}){}){{ST({t},a_,{});ST({t},a_+{sz},{});}}{}{}",
                     rr(&regs[0])?, rr(&regs[1])?, rr(&regs[2])?, rr(&regs[3])?, setr(&regs[0], "o0_")?, setr(&regs[1], "o1_")?);
             }
-            "cas" => s += &format!("{t} e_=({t}){};__atomic_compare_exchange_n({p},&e_,({t}){},0,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST);{}",
+            "cas" => s += &format!("{t} e_=({t}){};ACAS({t},a_,e_,({t}){});{}",
                 rr(r0)?, rr(regs.get(1).ok_or(())?)?, setr(r0, "e_")?),
             "swp" => s += &format!("{t} o_=__atomic_exchange_n({p},({t}){},__ATOMIC_SEQ_CST);{}", rr(r0)?, setr(regs.get(1).ok_or(())?, "o_")?),
             _ => {
@@ -323,11 +323,10 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
                         format!("{t} o_=__atomic_fetch_{f}({p},{v},__ATOMIC_SEQ_CST);")
                     }
                     _ => {
-                        // a load and a store, no compare-and-swap loop: the exclusives' one-thread model, and a
-                        // loop the prover would unwind
+                        // ARMW: a compare-and-swap loop in the runtime (a64.h), one load and store for the prover
                         let cmp = match op { "smax" => format!("(i{bits})v_>(i{bits})o_"), "smin" => format!("(i{bits})v_<(i{bits})o_"),
                                              "umax" => "v_>o_".into(), _ => "v_<o_".into() };
-                        format!("{t} v_={v},o_=__atomic_load_n({p},__ATOMIC_SEQ_CST);__atomic_store_n({p},{cmp}?v_:o_,__ATOMIC_SEQ_CST);")
+                        format!("{t} v_={v},o_;ARMW({t},a_,o_,{cmp}?v_:o_);")
                     }
                 };
                 s += &setr(&rt, "o_")?;

@@ -19,7 +19,7 @@
 #include "a64.h"
 #include "a64spec.h"
 #include "uc.h"
-// memory: the forms of the group mem read and write [DATA, DATA + DSIZE), random bytes each time, the same in Unicorn
+// memory: the forms of the groups mem and atomic read and write [DATA, DATA + DSIZE), random bytes each time, the same in Unicorn
 // and in G (the lifted code's memory; a64spec.h reads it through a_mem before the lifted code runs)
 enum { DATA = 0x10000, DSIZE = 0x10000 };
 u8 G[DATA + DSIZE]; uint8_t *a_mem = G; u64 X[32], SP, TPIDR, TPIDRRO; u32 N, Z, C, V; u8 VR[32][16];
@@ -44,7 +44,7 @@ int uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until, uint64_t timeout
 typedef struct { u64 x[31], sp, next; unsigned nzcv; int stopped; u64 memsum; } St;
 static u8 mem0[DSIZE], scratch[DSIZE];
 static u64 fnv(const u8 *b) { u64 h = 1469598103934665603ull; for (unsigned i = 0; i < DSIZE; i++) h = (h ^ b[i]) * 1099511628211ull; return h; }
-static int is_mem(const struct Form *f) { return !strcmp(f->group, "mem"); }
+static int is_mem(const struct Form *f) { return !strcmp(f->group, "mem") || !strcmp(f->group, "atomic"); }
 static uc_engine *uc;
 static const unsigned NF = sizeof forms / sizeof *forms;
 

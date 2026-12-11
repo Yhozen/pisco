@@ -13,6 +13,12 @@ typedef i32 i32_ua __attribute__((aligned(1))); typedef i64 i64_ua __attribute__
 extern u8 G[];
 #define LD(t, a) (*(t##_ua *)(G + (u32)(a)))
 #define ST(t, a, v) (*(t##_ua *)(G + (u32)(a)) = (t)(v))
+// LSE atomics: the memory at a as a t; a read-modify-write of it (o gets the old value; e, of o, is the new one), a
+// compare-and-swap loop; and a compare-and-swap (e, the expected value, gets the old one). tools/proofs/a64/harness.c has
+// all three on its window of memory, as plain loads and stores (CBMC's own compare-and-swap took 85 s and 5 GB a form)
+#define MP(t, a) ((t *)(G + (u32)(a)))
+#define ARMW(t, a, o, e) do o = __atomic_load_n(MP(t, a), __ATOMIC_SEQ_CST); while (!ACAS(t, a, o, e))
+#define ACAS(t, a, e, v) __atomic_compare_exchange_n(MP(t, a), &(e), (t)(v), 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)
 #define UNLIKELY(x) __builtin_expect(!!(x), 0)
 struct a_seg { u64 va; const unsigned char *data; u64 filesz, memsz; };
 // the guest's registers: x0-x30, sp, NZCV, TPIDR_EL0, TPIDRRO_EL0 (Darwin's thread pointer, set by its kernel), v0-v31

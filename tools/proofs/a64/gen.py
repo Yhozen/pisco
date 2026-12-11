@@ -363,18 +363,20 @@ for op, off in (('ldapur', -8), ('ldapur', 248), ('ldapurw', -4), ('ldapurb', 3)
 # 16-byte aligned (emu.c: the forms named lse_*), as the manual faults on an unaligned one ----
 def lse(name, text, size, w, body):
     mask = u(2 ** (8 * size) - 1)
-    form('mem', 'lse_' + name, text, f'{{uint64_t a_=a_aligned(s,{g(4, 64)},{size});uint64_t o_=a_load(s,a_,{size});uint64_t v_={g(3, w)}&{mask};'
+    form('atomic', 'lse_' + name, text, f'{{uint64_t a_=a_aligned(s,{g(4, 64)},{size});uint64_t o_=a_load(s,a_,{size});uint64_t v_={g(3, w)}&{mask};'
          + body.replace('MASK', mask) + '}')
 
 
 LSEOPS = {'add': 'o_+v_', 'clr': 'o_&~v_', 'eor': 'o_^v_', 'set': 'o_|v_',
           'smax': '(int64_t)a_sext(v_,B,64)>(int64_t)a_sext(o_,B,64)?v_:o_', 'smin': '(int64_t)a_sext(v_,B,64)<(int64_t)a_sext(o_,B,64)?v_:o_',
           'umax': 'v_>o_?v_:o_', 'umin': 'v_<o_?v_:o_'}
+# A compare-and-swap whose compare fails stores nothing; here it stores the old value back, which leaves the same
+# memory (one thread) and keeps the number of stores fixed: with a store only on a match, CBMC took 90 s and 5 GB a form.
 for k, (size, sfx, w) in enumerate(((8, '', 64), (4, '', 32), (2, 'h', 32), (1, 'b', 32))):
     ord_ = ('', 'a', 'l', 'al')
     o = lambda j: ord_[(j + k) % 4]
     lse(f'cas{o(0)}{sfx}{w}', f'cas{o(0)}{sfx} {r(3, w)}, {r(6, w)}, [x4]', size, w,
-        f'if(o_==v_)a_store(s,a_,{size},{g(6, w)});{put(3, w, "o_")}')
+        f'a_store(s,a_,{size},o_==v_?{g(6, w)}:o_);{put(3, w, "o_")}')
     lse(f'swp{o(1)}{sfx}{w}', f'swp{o(1)}{sfx} {r(3, w)}, {r(6, w)}, [x4]', size, w, f'a_store(s,a_,{size},v_);{put(6, w, "o_")}')
     for j, (op, e) in enumerate(LSEOPS.items()):
         if op in ('smax', 'smin') and size < 8:
@@ -386,11 +388,12 @@ for k, (size, sfx, w) in enumerate(((8, '', 64), (4, '', 32), (2, 'h', 32), (1, 
         so = ('', 'l')[k % 2]   # (ST<op> has no acquire form)
         lse(f'st{op}{so}{sfx}{w}', f'st{op}{so}{sfx} {r(3, w)}, [x4]', size, w, f'a_store(s,a_,{size},({e})&MASK);')
 for w, size in ((64, 8), (32, 4)):
-    form('mem', f'lse_caspal{w}', f'caspal {r(2, w)}, {r(3, w)}, {r(6, w)}, {r(7, w)}, [x4]',
+    form('atomic', f'lse_caspal{w}', f'caspal {r(2, w)}, {r(3, w)}, {r(6, w)}, {r(7, w)}, [x4]',
          f'{{uint64_t a_=a_aligned(s,{g(4, 64)},{2 * size});uint64_t o0_=a_load(s,a_,{size}),o1_=a_load(s,a_+{size},{size});'
-         f'if(o0_=={g(2, w)}&&o1_=={g(3, w)}){{a_store(s,a_,{size},{g(6, w)});a_store(s,a_+{size},{size},{g(7, w)});}}{put(2, w, "o0_")}{put(3, w, "o1_")}}}')
+         f'{{int e_=o0_=={g(2, w)}&&o1_=={g(3, w)};a_store(s,a_,{size},e_?{g(6, w)}:o0_);a_store(s,a_+{size},{size},e_?{g(7, w)}:o1_);}}'
+         f'{put(2, w, "o0_")}{put(3, w, "o1_")}}}')
     for op in ('ldaxp', 'ldxp'):
-        form('mem', f'lse_{op}{w}', f'{op} {r(3, w)}, {r(6, w)}, [x4]',
+        form('atomic', f'lse_{op}{w}', f'{op} {r(3, w)}, {r(6, w)}, [x4]',
              f'{{uint64_t a_=a_aligned(s,{g(4, 64)},{2 * size});{put(3, w, f"a_load(s,a_,{size})")}{put(6, w, f"a_load(s,a_+{size},{size})")}}}')
 for c, poly in (('', 0xedb88320), ('c', 0x82f63b78)):
     for sfx, n, w in (('b', 1, 32), ('h', 2, 32), ('w', 4, 32), ('x', 8, 64)):
@@ -413,16 +416,19 @@ for f in FORMS:
         GROUPS.append(f[0])
 assert len({f[1] for f in FORMS}) == len(FORMS), 'two forms with one name'
 
-# A unit is what one run of the prover takes: a group's forms, 40 at a time. A multiplication or a division is a unit
-# of its own: the solver may not finish it, and the run is stopped by the clock (prove.py).
+# A unit is what one run of the prover takes: a group's forms, 40 at a time (an atomic, 10: 40 took CBMC 433 s, more
+# than twice any other unit). A multiplication or a division is a unit of its own: the solver may not finish it, and the
+# run is stopped by the clock (prove.py).
 HARD = ('mul', 'div', 'crc')
+PER = {'atomic': 10}
 UNITS = []
 for grp in GROUPS:
     names = [f[1] for f in FORMS if f[0] == grp]
     if grp in HARD:
         UNITS += [(f'{grp}_{n}', [n]) for n in names]
     else:
-        UNITS += [(f'{grp}_{k // 40}' if len(names) > 40 else grp, names[k:k + 40]) for k in range(0, len(names), 40)]
+        n = PER.get(grp, 40)
+        UNITS += [(f'{grp}_{k // n}' if len(names) > n else grp, names[k:k + n]) for k in range(0, len(names), n)]
 
 
 def addr(k):
