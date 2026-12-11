@@ -67,6 +67,46 @@ CC = {A.ARM64_CC_EQ: 'C_EQ', A.ARM64_CC_NE: 'C_NE', A.ARM64_CC_HS: 'C_HS', A.ARM
 
 class Unsupported(Exception): pass
 
+
+# arm64e (FEAT_PAuth) and FEAT_LRCPC forms, run as kwemu runs an arm64e program, with the pointer authentication keys
+# off: an authenticated branch, call, return or load is the plain one, LDAPR the LDAR, LDAPUR/STLUR the LDUR/STUR.
+# The instruction is seen through a view with the mapped mnemonic (om: the decoded one, for the comment), so the
+# analysis and one() see br/blr/ret/ldr; the operands Capstone gives no memory operand for are read from its text.
+# (crates/lifter/src/a64.rs norm(), the same)
+NORM = {'braa': 'br', 'brab': 'br', 'braaz': 'br', 'brabz': 'br', 'blraa': 'blr', 'blrab': 'blr', 'blraaz': 'blr', 'blrabz': 'blr',
+        'retaa': 'ret', 'retab': 'ret', 'ldraa': 'ldr', 'ldrab': 'ldr', 'ldapr': 'ldar', 'ldaprb': 'ldarb', 'ldaprh': 'ldarh',
+        'ldapur': 'ldur', 'ldapurb': 'ldurb', 'ldapurh': 'ldurh', 'ldapursb': 'ldursb', 'ldapursh': 'ldursh', 'ldapursw': 'ldursw',
+        'stlur': 'stur', 'stlurb': 'sturb', 'stlurh': 'sturh'}
+
+
+class Normed:
+    def __init__(self, ins, m, ops, wb):
+        self._i, self.mnemonic, self.om, self.operands, self.writeback = ins, m, ins.mnemonic, ops, wb
+
+    def __getattr__(self, k):
+        return getattr(self._i, k)
+
+
+def norm(ins):
+    to = NORM.get(ins.mnemonic) if ins is not None else None
+    if to is None:
+        return ins
+    ops, wb = list(ins.operands), ins.writeback
+    if to in ('br', 'blr'):
+        ops = ops[:1]
+    elif to == 'ret':
+        ops = []
+    elif not any(o.type == A.ARM64_OP_MEM for o in ops):
+        mm = re.search(r'\[(\w+)(?:, #(-?(?:0x[0-9a-f]+|\d+)))?\](!?)', ins.op_str)
+        base = next((k for k in range(1, 1024) if mm and ins.reg_name(k) == mm.group(1)), None)
+        if base is None:
+            return ins
+        from types import SimpleNamespace as NS
+        ops = [o for o in ops if o.type == A.ARM64_OP_REG] + [NS(type=A.ARM64_OP_MEM, mem=NS(base=base, index=0, disp=int(mm.group(2) or '0', 0)),
+                                                                   ext=0, shift=NS(type=0, value=0), vector_index=-1, reg=0, vas=0)]
+        wb = mm.group(3) == '!'
+    return Normed(ins, to, ops, wb)
+
 def main():
     src, dst = sys.argv[1], sys.argv[2]
     e = Elf(open(src, 'rb').read())
@@ -77,7 +117,7 @@ def main():
         for off in range(0, len(b) - 3, 4):
             if e.code and not any(cv <= va + off < cv + cs for cv, cs in e.code): continue
             l = list(md.disasm(b[off:off + 4], va + off))
-            code[va + off] = l[0] if l else None
+            code[va + off] = norm(l[0]) if l else None
     lo = min(code); hi = max(code) + 4
     incode = lambda a: lo <= a < hi and a % 4 == 0 and code.get(a) is not None
     def rd32(a):
@@ -236,9 +276,10 @@ def main():
                 else:
                     body = one(ins, m, ops, a, nx, opv, ea, lab, adrp_target)
             except (Unsupported, KeyError, IndexError, AttributeError, ValueError, TypeError) as ex:
-                unsup[m] = unsup.get(m, 0) + 1
-                body = f'trap(0x{a:x}ULL,"not translated: {m} {ins.op_str}");'
-            W(f'/*{a:x} {m} {ins.op_str}*/ ' + body)
+                om = getattr(ins, 'om', m)
+                unsup[om] = unsup.get(om, 0) + 1
+                body = f'trap(0x{a:x}ULL,"not translated: {om} {ins.op_str}");'
+            W(f'/*{a:x} {getattr(ins, "om", m)} {ins.op_str}*/ ' + body)
         W(f'return 0x{en:x}ULL;')
         W('}')
         chunks.append((st, nins, '\n'.join(out)))
@@ -304,6 +345,25 @@ def ea(ins, o):
         return f'({base}+({v}<<{s}))'
     return f'({base}+(u64){m.disp}LL)'
 
+
+LSE_OPS = ('add', 'clr', 'eor', 'set', 'smax', 'smin', 'umax', 'umin')
+
+
+def lse(m):
+    """an LSE atomic's mnemonic: (kind, operation, access bytes by suffix or 0), else None (a64.rs lse(), the same)"""
+    if m.startswith('casp'): kind, op, rest = 'casp', '', m[4:]
+    elif m.startswith('cas'): kind, op, rest = 'cas', '', m[3:]
+    elif m.startswith('swp'): kind, op, rest = 'swp', '', m[3:]
+    elif m[:2] in ('ld', 'st'):
+        op = next((o for o in LSE_OPS if m[2:].startswith(o)), None)
+        if op is None: return None
+        kind, rest = m[:2], m[2 + len(op):]
+    else: return None
+    sz = 0
+    if kind != 'casp' and rest.endswith(('b', 'h')): sz = 1 if rest[-1] == 'b' else 2; rest = rest[:-1]
+    if rest not in ('', 'a', 'l', 'al'): return None
+    return kind, op, sz
+
 def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
     rn = lambda k: ins.reg_name(ops[k].reg)
     w = 64 if (ops and ops[0].type == A.ARM64_OP_REG and is64(rn(0))) else 32
@@ -315,6 +375,56 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
     if m == 'nop' or m == 'dmb' or m == 'clrex' or m == 'hint' or m in ('prfm', 'prfum'): return ';'
     if m in ('bti', 'paciasp', 'autiasp', 'pacibsp', 'autibsp', 'paciaz', 'autiaz', 'pacibz', 'autibz', 'pacia1716', 'autia1716',
              'pacib1716', 'autib1716', 'xpaclri', 'yield', 'csdb', 'esb'): return ';'  # hints by name: no-ops for a program
+    # the arm64e forms outside the HINT space, with the keys off (as kwemu runs them): PAC* and AUT* leave the pointer as it
+    # is; XPACI/XPACD strip the PAC field as Linux's 48-bit address space with top-byte-ignore has it (bits 54:48 set to
+    # bit 55). PACGA is translated below, with the key 0.
+    if m in ('pacia', 'pacib', 'pacda', 'pacdb', 'autia', 'autib', 'autda', 'autdb',
+             'paciza', 'pacizb', 'pacdza', 'pacdzb', 'autiza', 'autizb', 'autdza', 'autdzb'): return ';'
+    if m in ('xpaci', 'xpacd'):
+        x = R(rn(0))
+        return SETR(rn(0), f'({x}&~(0x7fULL<<48))|((0ULL-(({x}>>55)&1))&(0x7fULL<<48))')
+    # barriers and cache maintenance by address: nothing for one program's view of its memory (DC ZVA, which writes, below)
+    if m in ('isb', 'dsb', 'ssbb', 'pssbb', 'sb', 'ic') or (m == 'dc' and 'zva' not in ins.op_str): return ';'
+    # CRC32B/H/W/X and CRC32C*: the reflected CRC of the low bytes of Rm into Rn, no inversions (rt CRC32)
+    if m.startswith('crc32'):
+        r = m[5:]; c = '0xedb88320u'
+        if r.startswith('c'): c = '0x82f63b78u'; r = r[1:]
+        n = {'b': 1, 'h': 2, 'w': 4, 'x': 8}[r]
+        return SETR(rn(0), f'CRC32({R(rn(1))},{R(rn(2))},{n},{c})')
+    # LSE atomics, as the C11 atomics of the access; CASP two plain accesses (a64.rs, the same)
+    k = lse(m)
+    if k is not None:
+        kind, op, bsz = k
+        mo = next(o for o in ops if o.type == A.ARM64_OP_MEM)
+        regs = [ins.reg_name(o.reg) for o in ops if o.type == A.ARM64_OP_REG]
+        r0 = regs[0]
+        sz = bsz or (8 if is64(r0) else 4)
+        t = {1: 'u8', 2: 'u16', 4: 'u32', 8: 'u64'}[sz]; bits = 8 * sz
+        p = f'MP({t},a_)'
+        s = f'{{u64 a_={ea(ins, mo)};'
+        SC = '__ATOMIC_SEQ_CST'
+        if kind == 'casp':
+            if len(regs) != 4: raise Unsupported(m)
+            s += (f'{t} o0_=LD({t},a_),o1_=LD({t},a_+{sz});if(o0_==({t}){R(regs[0])}&&o1_==({t}){R(regs[1])}){{ST({t},a_,{R(regs[2])});ST({t},a_+{sz},{R(regs[3])});}}'
+                  + SETR(regs[0], 'o0_') + SETR(regs[1], 'o1_'))
+        elif kind == 'cas':
+            s += f'{t} e_=({t}){R(r0)};ACAS({t},a_,e_,({t}){R(regs[1])});' + SETR(r0, 'e_')
+        elif kind == 'swp':
+            s += f'{t} o_=__atomic_exchange_n({p},({t}){R(r0)},{SC});' + SETR(regs[1], 'o_')
+        else:
+            rt = ('xzr' if sz == 8 else 'wzr') if kind == 'st' else regs[1]
+            v = f'({t}){R(r0)}'
+            if op in ('add', 'clr', 'eor', 'set'):
+                f, v = {'add': ('add', v), 'clr': ('and', f'({t})~{v}'), 'eor': ('xor', v), 'set': ('or', v)}[op]
+                s += f'{t} o_=__atomic_fetch_{f}({p},{v},{SC});'
+            else:
+                cmp = {'smax': f'(i{bits})v_>(i{bits})o_', 'smin': f'(i{bits})v_<(i{bits})o_', 'umax': 'v_>o_', 'umin': 'v_<o_'}[op]
+                s += f'{t} v_={v},o_;ARMW({t},a_,o_,{cmp}?v_:o_);'  # a compare-and-swap loop in the runtime, one load and store for the prover
+            s += SETR(rt, 'o_')
+        return s + '}'
+    # FJCVTZS (FEAT_JSCVT): JavaScript's ToInt32 of a double; Z set where the conversion was exact, N, C and V clear
+    if m == 'fjcvtzs' and rn(0)[0] == 'w' and rn(1)[0] == 'd':
+        return f'{{u64 r_=FJCVTZS(VD({vreg(rn(1))}));{SETR(rn(0), "(u32)r_")}N=0;Z=(u32)(r_>>32)^1;C=0;V=0;}}'
     if m not in ('mov', 'umov', 'smov', 'dup', 'ins', 'fmov', 'st1', 'mul', 'mla', 'mls', 'smull', 'smull2', 'umull', 'umull2',
                  'smlal', 'smlal2', 'umlal', 'umlal2') and any(o.type == A.ARM64_OP_REG and o.vector_index != -1 for o in ops):
         raise Unsupported(m + ' by element')
@@ -462,12 +572,13 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
     # ---- memory ----
     if m in ('ldr', 'ldrb', 'ldrh', 'ldrsb', 'ldrsh', 'ldrsw', 'ldur', 'ldurb', 'ldurh', 'ldursb', 'ldursh', 'ldursw',
              'str', 'strb', 'strh', 'stur', 'sturb', 'sturh', 'ldp', 'stp', 'ldpsw', 'ldnp', 'stnp', 'ldaxr', 'ldxr', 'ldaxrb', 'ldxrb', 'ldar', 'ldarb',
-             'stlr', 'stlrb', 'stlxr', 'stxr', 'stxrb', 'stlxrb'):
+             'stlr', 'stlrb', 'stlxr', 'stxr', 'stxrb', 'stlxrb', 'ldarh', 'ldaxrh', 'ldxrh', 'stlrh', 'stlxrh', 'stxrh', 'ldaxp', 'ldxp', 'stlxp', 'stxp'):
         status = None
-        if m in ('stlxr', 'stxr', 'stxrb', 'stlxrb'):
+        if m in ('stlxr', 'stxr', 'stxrb', 'stlxrb', 'stlxrh', 'stxrh', 'stlxp', 'stxp'):
             status = rn(0); ops = ops[1:]
-            m = {'stlxr': 'str', 'stxr': 'str', 'stxrb': 'strb', 'stlxrb': 'strb'}[m]
-        m = {'ldaxr': 'ldr', 'ldxr': 'ldr', 'ldaxrb': 'ldrb', 'ldxrb': 'ldrb', 'ldar': 'ldr', 'ldarb': 'ldrb', 'stlr': 'str', 'stlrb': 'strb'}.get(m, m)
+            m = {'stlxr': 'str', 'stxr': 'str', 'stxrb': 'strb', 'stlxrb': 'strb', 'stlxrh': 'strh', 'stxrh': 'strh', 'stlxp': 'stp', 'stxp': 'stp'}[m]
+        m = {'ldaxr': 'ldr', 'ldxr': 'ldr', 'ldaxrb': 'ldrb', 'ldxrb': 'ldrb', 'ldar': 'ldr', 'ldarb': 'ldrb', 'ldaxrh': 'ldrh', 'ldxrh': 'ldrh',
+             'ldarh': 'ldrh', 'ldaxp': 'ldp', 'ldxp': 'ldp', 'stlr': 'str', 'stlrb': 'strb', 'stlrh': 'strh'}.get(m, m)
         m = m.replace('ldur', 'ldr').replace('stur', 'str')
         m = {'ldnp': 'ldp', 'stnp': 'stp'}.get(m, m)
         pair = m in ('ldp', 'stp', 'ldpsw')
@@ -718,9 +829,26 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
     if m in ('smnegl', 'umnegl'):
         p_ = f'((u64)(u32){R(rn(1))}*(u64)(u32){R(rn(2))})' if m[0] == 'u' else f'((u64)((i64)(i32){R(rn(1))}*(i64)(i32){R(rn(2))}))'
         return SETR(rn(0), f'0-{p_}')
+    # FlagM and FlagM2: flags only
+    if m == 'cfinv': return 'C^=1;'
+    if m == 'axflag': return '{u32 v_=V;Z|=v_;C&=v_^1;N=0;V=0;}'
+    if m == 'xaflag': return '{u32 c_=C,z_=Z;N=(c_|z_)^1;Z=z_&c_;C=c_|z_;V=(c_^1)&z_;}'
+    if m in ('setf8', 'setf16'):
+        b = 7 if m == 'setf8' else 15
+        return f'{{u32 t_={R(rn(0))};N=(t_>>{b})&1;Z=(t_&0x{(1 << (b + 1)) - 1:x}u)==0;V=((t_>>{b + 1})^(t_>>{b}))&1;}}'
+    if m == 'rmif':
+        sh, mk = ops[1].imm & 63, ops[2].imm
+        o = f'{{u64 t_={R(rn(0))};' + (f't_=(t_>>{sh})|(t_<<{(64 - sh) & 63});' if sh else '')
+        for k, f in ((3, 'N'), (2, 'Z'), (1, 'C'), (0, 'V')):
+            if mk >> k & 1: o += f'{f}=(t_>>{k})&1;'
+        return o + '}'
+    if m == 'pacga': return SETR(rn(0), f'PACGA({R(rn(1))},{R(rn(2))})')  # the keys 0, as kwemu runs
     if m == 'mrs':
         if 'fpcr' in ins.op_str or 'fpsr' in ins.op_str: return SETR(rn(0), '0')
         if 'dczid_el0' in ins.op_str: return SETR(rn(0), '0x14')  # DZP: DC ZVA prohibited (block size 64)
+        if 'tpidrro_el0' in ins.op_str: return SETR(rn(0), 'TPIDRRO')  # Darwin's thread pointer, set by its kernel
+        if 'cntfrq_el0' in ins.op_str: return SETR(rn(0), '24000000')
+        if ins.op_str.endswith(('cntvct_el0', 'cntpct_el0', 'cntvctss_el0', 'cntpctss_el0')): return SETR(rn(0), 'CNTVCT()')
     if m == 'msr' and ('fpcr' in ins.op_str or 'fpsr' in ins.op_str): return ';'
     if m == 'dc' and 'zva' in ins.op_str: return f'memset(G+(u32)({R(ins.reg_name(ops[-1].reg))}&~63ULL),0,64);'
     if m == 'fcmpe': return one(ins, 'fcmp', ops, a, nx, opv, ea, lab, adrp_target)

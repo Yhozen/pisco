@@ -17,7 +17,7 @@
 #include "a64fspec.h"
 #include "uc.h"
 enum { DATA = 0x10000, DSIZE = 0x10000 };
-u8 G[DATA + DSIZE]; u64 X[32], SP, TPIDR; u32 N, Z, C, V; u8 VR[32][16];
+u8 G[DATA + DSIZE]; u64 X[32], SP, TPIDR, TPIDRRO; u32 N, Z, C, V; u8 VR[32][16];
 static sigjmp_buf stop;
 u64 SYS(u64 n, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5) { (void)n; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; siglongjmp(stop, 3); }
 _Noreturn void trap(u64 pc, const char *why) { (void)pc; (void)why; siglongjmp(stop, 2); }
@@ -31,6 +31,7 @@ double roundeven(double); float roundevenf(float);
 
 typedef struct uc_struct uc_engine;
 int uc_open(int arch, int mode, uc_engine **uc);
+int uc_ctl(uc_engine *uc, int control, ...);
 int uc_mem_map(uc_engine *uc, uint64_t address, size_t size, uint32_t perms);
 int uc_mem_write(uc_engine *uc, uint64_t address, const void *bytes, size_t size);
 int uc_reg_write(uc_engine *uc, int regid, const void *value);
@@ -195,6 +196,8 @@ int main(int argc, char **argv) {
   }
   if (argc > 4 && !(wasm_results = fopen(argv[4], "rb"))) { perror(argv[4]); return 2; }
   if (uc_open(UC_ARCH_ARM64_, UC_MODE_ARM_, &uc)) { fprintf(stderr, "fpemu: uc_open failed\n"); return 2; }
+  // (QEMU's max CPU: the arm64e and RCpc forms; its pointer authentication keys are not enabled, as kwemu's)
+  if (uc_ctl(uc, UC_CTL_CPU_MODEL_W, UC_CPU_A64_MAX)) { fprintf(stderr, "emu: uc_ctl (the CPU model) failed\n"); return 2; }
   u64 lo = (forms[0].addr & ~0xfffull) - 0x10000, hi = ((forms[NF - 1].addr + 0x1000) & ~0xfffull) + 0x10000;
   uc_mem_map(uc, lo, hi - lo, UC_PROT_ALL_);
   for (unsigned i = 0; i < NF; i++) uc_mem_write(uc, forms[i].addr, &forms[i].word, 4);

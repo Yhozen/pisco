@@ -23,8 +23,15 @@ static u8 *at_(u32 a, unsigned n) {
 #undef ST
 #define LD(t, a) (*(t##_ua *)at_((u32)(a), sizeof(t)))
 #define ST(t, a, v) (*(t##_ua *)at_((u32)(a), sizeof(t)) = (t)(v))
+// the LSE atomics' (a64.h): the same window, and one thread, so a read-modify-write is one load and one store
+#undef MP
+#undef ARMW
+#undef ACAS
+#define MP(t, a) ((t *)at_((u32)(a), sizeof(t)))
+#define ARMW(t, a, o, e) do { o = *MP(t, a); *MP(t, a) = (t)(e); } while (0)
+#define ACAS(t, a, e, v) ({ t o_ = *MP(t, a); if (o_ == (e)) *MP(t, a) = (t)(v); int ok_ = o_ == (e); (e) = o_; ok_; })
 #include "a64spec.h"
-u8 G[16]; u64 X[32], SP, TPIDR; u32 N, Z, C, V; u8 VR[32][16];
+u8 G[16]; u64 X[32], SP, TPIDR, TPIDRRO; u32 N, Z, C, V; u8 VR[32][16];
 u64 nondet_u64(void);
 unsigned nondet_unsigned(void);
 _Noreturn void trap(u64 pc, const char *why) { __CPROVER_assert(0, "the lifted code stops (trap)"); __CPROVER_assume(0); __builtin_unreachable(); }

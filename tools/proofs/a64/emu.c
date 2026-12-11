@@ -19,10 +19,10 @@
 #include "a64.h"
 #include "a64spec.h"
 #include "uc.h"
-// memory: the forms of the group mem read and write [DATA, DATA + DSIZE), random bytes each time, the same in Unicorn
+// memory: the forms of the groups mem and atomic read and write [DATA, DATA + DSIZE), random bytes each time, the same in Unicorn
 // and in G (the lifted code's memory; a64spec.h reads it through a_mem before the lifted code runs)
 enum { DATA = 0x10000, DSIZE = 0x10000 };
-u8 G[DATA + DSIZE]; uint8_t *a_mem = G; u64 X[32], SP, TPIDR; u32 N, Z, C, V; u8 VR[32][16];
+u8 G[DATA + DSIZE]; uint8_t *a_mem = G; u64 X[32], SP, TPIDR, TPIDRRO; u32 N, Z, C, V; u8 VR[32][16];
 static sigjmp_buf stop;
 u64 SYS(u64 n, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5) { (void)n; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; siglongjmp(stop, 3); }
 _Noreturn void trap(u64 pc, const char *why) { (void)pc; (void)why; siglongjmp(stop, 2); }
@@ -32,6 +32,7 @@ u64 a_run(u64 pc) { (void)pc; siglongjmp(stop, 3); }
 
 typedef struct uc_struct uc_engine;
 int uc_open(int arch, int mode, uc_engine **uc);
+int uc_ctl(uc_engine *uc, int control, ...);
 int uc_mem_map(uc_engine *uc, uint64_t address, size_t size, uint32_t perms);
 int uc_mem_write(uc_engine *uc, uint64_t address, const void *bytes, size_t size);
 int uc_reg_write(uc_engine *uc, int regid, const void *value);
@@ -43,7 +44,7 @@ int uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until, uint64_t timeout
 typedef struct { u64 x[31], sp, next; unsigned nzcv; int stopped; u64 memsum; } St;
 static u8 mem0[DSIZE], scratch[DSIZE];
 static u64 fnv(const u8 *b) { u64 h = 1469598103934665603ull; for (unsigned i = 0; i < DSIZE; i++) h = (h ^ b[i]) * 1099511628211ull; return h; }
-static int is_mem(const struct Form *f) { return !strcmp(f->group, "mem"); }
+static int is_mem(const struct Form *f) { return !strcmp(f->group, "mem") || !strcmp(f->group, "atomic"); }
 static uc_engine *uc;
 static const unsigned NF = sizeof forms / sizeof *forms;
 
@@ -145,6 +146,8 @@ static int one_case(const char *name, char **hex) {
 
 int main(int argc, char **argv) {
   if (uc_open(UC_ARCH_ARM64_, UC_MODE_ARM_, &uc)) { fprintf(stderr, "emu: uc_open failed\n"); return 2; }
+  // (QEMU's max CPU: the arm64e and RCpc forms; its pointer authentication keys are not enabled, as kwemu's)
+  if (uc_ctl(uc, UC_CTL_CPU_MODEL_W, UC_CPU_A64_MAX)) { fprintf(stderr, "emu: uc_ctl (the CPU model) failed\n"); return 2; }
   // (with room around the forms for where their branches go: Unicorn fetches the target)
   u64 lo = (forms[0].addr & ~0xfffull) - 0x10000, hi = ((forms[NF - 1].addr + 0x1000) & ~0xfffull) + 0x10000;
   uc_mem_map(uc, lo, hi - lo, UC_PROT_ALL_);
@@ -163,7 +166,7 @@ int main(int argc, char **argv) {
       if (is_mem(f)) {   // the base registers in the middle of the data, an index small (and negative only where it is sign-extended)
         for (unsigned i = 0; i < DSIZE; i++) mem0[i] = (u8)rnd();
         // (aligned for the accesses the manual faults on otherwise: a64spec.h a_aligned)
-        in.x[4] = DATA + 0x2000 + (rnd() % 0x200) * (rnd() & 1 || strstr(f->text, "xr") || strstr(f->text, "ar ") || strstr(f->text, "lr ") ? 8 : 1); in.sp = DATA + 0x2000 + (rnd() % 0x200) * 16;
+        in.x[4] = DATA + 0x2000 + (rnd() % 0x200) * (!strncmp(f->name, "lse_", 4) ? 16 : rnd() & 1 || strstr(f->text, "xr") || strstr(f->text, "ar ") || strstr(f->text, "lr ") || strstr(f->text, "rh ") || !strncmp(f->text, "ldap", 4) || !strncmp(f->text, "stlur", 5) ? 8 : 1); in.sp = DATA + 0x2000 + (rnd() % 0x200) * 16;
         in.x[5] = strstr(f->text, "sxt") ? (u64)(int64_t)((int)(rnd() % 128) - 64) : rnd() % 64;
       }
       St e = by_emu(f, &in), s = by_spec(f, &in), l = by_lifted(f, &in);

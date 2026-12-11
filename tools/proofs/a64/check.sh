@@ -32,13 +32,13 @@ can() {
 
 lift() {
   local o=$1
-  python3 "$H/gen.py" asm "$o/forms.s" && llvm-mc --triple=aarch64 -mattr=+v8.2a -filetype=obj -o "$o/forms.o" "$o/forms.s" &&
+  python3 "$H/gen.py" asm "$o/forms.s" && llvm-mc --triple=aarch64 -mattr=+v8.3a,+rcpc,+rcpc-immo,+jsconv,+flagm,+altnzcv -filetype=obj -o "$o/forms.o" "$o/forms.s" &&
     llvm-objcopy -O binary -j .text "$o/forms.o" "$o/text.bin" || return 1
   python3 "$H/gen.py" one "$o/text.bin" "$o/one.txt" && "$lifter" --a64-one "$o/one.txt" > "$o/lifted.txt" || return 1
   python3 "$H/gen.py" glue "$o/text.bin" "$o/lifted.txt" "$o/glue.h" || return 1
   # fpgen.py's forms, the same way, in <out>/fp
   mkdir -p "$o/fp" && python3 "$H/fpgen.py" asm "$o/fp/forms.s" &&
-    llvm-mc --triple=aarch64 -mattr=+v8.2a -filetype=obj -o "$o/fp/forms.o" "$o/fp/forms.s" &&
+    llvm-mc --triple=aarch64 -mattr=+v8.3a,+rcpc,+rcpc-immo,+jsconv,+flagm,+altnzcv -filetype=obj -o "$o/fp/forms.o" "$o/fp/forms.s" &&
     llvm-objcopy -O binary -j .text "$o/fp/forms.o" "$o/fp/text.bin" || return 1
   python3 "$H/fpgen.py" one "$o/fp/text.bin" "$o/fp/one.txt" && "$lifter" --a64-one "$o/fp/one.txt" > "$o/fp/lifted.txt" || return 1
   python3 "$H/fpgen.py" glue "$o/fp/text.bin" "$o/fp/lifted.txt" "$o/fp/glue.h" > /dev/null || return 1
@@ -62,7 +62,10 @@ open(sys.argv[1], 'w').write(''.join(f'#define {n} {v}\n' for n, v in (
     ('UC_ARCH_ARM64_', K.UC_ARCH_ARM64), ('UC_MODE_ARM_', K.UC_MODE_ARM), ('UC_PROT_ALL_', K.UC_PROT_ALL),
     ('UC_X0', U.UC_ARM64_REG_X0), ('UC_X29', U.UC_ARM64_REG_X29), ('UC_X30', U.UC_ARM64_REG_X30),
     ('UC_SP', U.UC_ARM64_REG_SP), ('UC_NZCV', U.UC_ARM64_REG_NZCV), ('UC_PC', U.UC_ARM64_REG_PC),
-    ('UC_Q0', U.UC_ARM64_REG_Q0), ('UC_FPCR', U.UC_ARM64_REG_FPCR), ('UC_FPSR', U.UC_ARM64_REG_FPSR))))
+    ('UC_Q0', U.UC_ARM64_REG_Q0), ('UC_FPCR', U.UC_ARM64_REG_FPCR), ('UC_FPSR', U.UC_ARM64_REG_FPSR),
+    # (uc_ctl's code for writing the CPU model, UC_CTL(UC_CTL_CPU_MODEL, 1, UC_CTL_IO_WRITE), and the model with
+    # pointer authentication, RCpc and JSCVT)
+    ('UC_CTL_CPU_MODEL_W', K.UC_CTL_CPU_MODEL | 1 << 26 | K.UC_CTL_IO_WRITE << 30), ('UC_CPU_A64_MAX', U.UC_CPU_ARM64_MAX))))
 assert U.UC_ARM64_REG_Q31 - U.UC_ARM64_REG_Q0 == 31
 assert U.UC_ARM64_REG_X28 - U.UC_ARM64_REG_X0 == 28
 EOF

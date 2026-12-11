@@ -69,6 +69,8 @@ form('fp', 'fcvt s3, d4', 'f_cvt(s,32,3,4);')
 for a, b, spec in (('d3', 'x4', 'f_set(s,64,3,a_x(s,4,64));'), ('x3', 'd4', 'a_setx(s,3,f_get(s,64,4));'), ('s3', 'w4', 'f_set(s,32,3,a_x(s,4,32));'),
                    ('w3', 's4', 'a_setx(s,3,f_get(s,32,4));'), ('v3.d[1]', 'x4', 'memcpy(s->vr[3]+8,&s->x[4],8);'), ('x3', 'v4.d[1]', 'memcpy(&s->x[3],s->vr[4]+8,8);')):
     form('fp', f'fmov {a}, {b}', spec)
+# FJCVTZS (FEAT_JSCVT, in arm64e's JavaScriptCore): JavaScript's ToInt32, Z set where exact (Unicorn alone)
+form('fp', 'fjcvtzs w3, d4')
 form('fpcr', 'mrs x3, fpcr', 'a_setx(s,3,0);')
 form('fpcr', 'mrs x3, fpsr')
 
