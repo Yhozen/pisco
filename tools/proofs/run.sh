@@ -19,11 +19,11 @@
 #         atomics) assembled by llvm-mc, lifted by lifter --rv64-one, run in Unicorn against rv64/rvspec.h and the
 #         lifted C (rv64/check.sh), then proved by CBMC (rv64/prove.py). Needs CBMC, llvm-mc, clang, the built
 #         lifter, and Unicorn's C library (PyPI's unicorn wheel; PROOFS_PYTHON names its python3).
-#   a64   crates/lifter/src/a64.rs and rt/linux-a64/a64.h against the Arm ARM, the same way (a64/): gen.py's 1,155
+#   a64   crates/lifter/src/a64.rs and rt/linux-a64/a64.h against the Arm ARM, the same way (a64/): gen.py's 1,284
 #         integer, load and store forms are assembled (llvm-mc), each word lifted by `lifter --a64-one`, and for each
 #         one CBMC proves that the lifted C leaves X0-X30, SP, NZCV, the next pc and the memory as a64/a64spec.h says,
 #         from every state. Before that the same words run in Unicorn (QEMU's AArch64 core; this host has no AArch64
-#         CPU) against a64spec.h and the lifted C, 2,000 times each, and so do a64/fpgen.py's 674 floating-point,
+#         CPU) against a64spec.h and the lifted C, 2,000 times each, and so do a64/fpgen.py's 675 floating-point,
 #         vector and SIMD&FP load and store forms (not proved), also as wasm (a64/check.sh, which tests/run.sh a64insn
 #         runs alone). The forms known to fail are in a64/known.txt. Needs CBMC, llvm-mc, clang, the built lifter, and a
 #         python3 with unicorn for the run in Unicorn (PROOFS_PYTHON); without unicorn the forms are proved, not run.

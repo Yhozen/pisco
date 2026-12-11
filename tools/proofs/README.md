@@ -200,7 +200,7 @@ imports it) stands where the CPU stands for x86.
   proved 10 to a unit, the other groups 40.
 - `emu.c`: the words run in Unicorn, through `a64spec.h` and through the lifted C, from `PROOFS_VECTORS` (2000)
   states each, in one C program on Unicorn's library. `emu case <form> <x0..x30 sp nzcv>` shows one state.
-- `fpgen.py`, `a64fspec.h`, `fpemu.c`: the same for floating point and SIMD. 674 forms on V3 to V6 (and X3 to X6),
+- `fpgen.py`, `a64fspec.h`, `fpemu.c`: the same for floating point and SIMD. 675 forms on V3 to V6 (and X3 to X6),
   4 bytes apart from 0x600000: the scalar floating point, the vector integer forms on every arrangement, the moves
   between lanes, the loads and stores of SIMD&FP registers. `a64fspec.h` is the manual's FP pseudocode
   (FPProcessNaNs, FPDefaultNaN, FPMulAdd, FPToFixed, FPConvertNaN, FPCompare) for the 126 scalar forms; the vector

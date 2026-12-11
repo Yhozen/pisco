@@ -104,8 +104,6 @@ static inline double FMAD(double a, double n, double m) {
 static inline double FCVTDS(float f) { u32 a = FB32(f); if ((a & 0x7fffffffu) > 0x7f800000u) return BF64((u64)(a >> 31) << 63 | 0x7ff8000000000000ULL | (u64)(a & 0x3fffffu) << 29); return (double)f; }
 static inline float FCVTSD(double d) { u64 a = FB64(d); if ((a & 0x7fffffffffffffffULL) > 0x7ff0000000000000ULL) return BF32((u32)(a >> 63) << 31 | 0x7fc00000u | (u32)(a >> 29 & 0x3fffffu)); return (float)d; }
 static inline u32 FCVTZS32(double d) { if (d != d) return 0; if (d >= 2147483647.0) return 0x7fffffff; if (d <= -2147483648.0) return 0x80000000u; return (u32)(i32)d; }
-// CRC32/CRC32C: the reflected CRC (polynomial p, 0xedb88320 or 0x82f63b78) of the low n bytes of v into c, as
-// the instructions compute it (no inversion before or after)
 // CNTVCT_EL0, the virtual counter, at Apple's 24 MHz (CNTFRQ_EL0), from the host's monotonic clock
 static inline u64 CNTVCT(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (u64)t.tv_sec * 24000000ULL + (u64)t.tv_nsec * 3 / 125; }
 // PACGA with the key 0 (kwemu runs with the pointer authentication keys off): ComputePAC, QARMA-64, as the Arm ARM
@@ -149,6 +147,8 @@ static inline u64 PACGA(u64 data, u64 mod) {
 	for (int i = 0; i <= 4; i++) { w = PAC_SUB(w, isb); if (i < 4) w = PAC_SHUF(PAC_MULT(w), ish); m = PAC_TWK(m, 1); w ^= RC[4 - i] ^ m ^ 0xC0AC29B7C97C50DDULL; }
 	return w & 0xffffffff00000000ULL;
 }
+// CRC32/CRC32C: the reflected CRC (polynomial p, 0xedb88320 or 0x82f63b78) of the low n bytes of v into c, as
+// the instructions compute it (no inversion before or after)
 static inline u32 CRC32(u32 c, u64 v, int n, u32 p) { for (int i = 0; i < 8 * n; i++) c = (c >> 1) ^ (((c ^ (u32)(v >> i)) & 1) ? p : 0); return c; }
 // FJCVTZS: JavaScript's ToInt32 of the double with bits b (truncated, modulo 2^32; NaN, infinities and zeros 0), in
 // the low 32 bits; bit 32 set where it was not exact (a fraction dropped, out of the i32 range, NaN, an infinity,

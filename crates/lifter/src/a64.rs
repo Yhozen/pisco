@@ -278,8 +278,8 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
                  | "pacib1716" | "autib1716" | "xpaclri" | "yield" | "csdb" | "esb") { return Ok(";".into()); }
     // the arm64e forms outside the HINT space, with the keys off (as kwemu runs them): PAC* and AUT* leave the
     // pointer as it is; XPACI/XPACD strip the PAC field as Linux's 48-bit address space with top-byte-ignore has it
-    // (bits 54:48 set to bit 55, the top byte kept; both masks of NT_ARM_PAC_MASK are that one). PACGA, whose value
-    // depends on the key, is not lifted.
+    // (bits 54:48 set to bit 55, the top byte kept; both masks of NT_ARM_PAC_MASK are that one). PACGA is lifted
+    // below, with the key 0.
     if matches!(mm, "pacia" | "pacib" | "pacda" | "pacdb" | "autia" | "autib" | "autda" | "autdb"
                  | "paciza" | "pacizb" | "pacdza" | "pacdzb" | "autiza" | "autizb" | "autdza" | "autdzb") { return Ok(";".into()); }
     if matches!(mm, "xpaci" | "xpacd") {

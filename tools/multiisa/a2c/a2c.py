@@ -377,7 +377,7 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
              'pacib1716', 'autib1716', 'xpaclri', 'yield', 'csdb', 'esb'): return ';'  # hints by name: no-ops for a program
     # the arm64e forms outside the HINT space, with the keys off (as kwemu runs them): PAC* and AUT* leave the pointer as it
     # is; XPACI/XPACD strip the PAC field as Linux's 48-bit address space with top-byte-ignore has it (bits 54:48 set to
-    # bit 55). PACGA, whose value depends on the key, is not translated.
+    # bit 55). PACGA is translated below, with the key 0.
     if m in ('pacia', 'pacib', 'pacda', 'pacdb', 'autia', 'autib', 'autda', 'autdb',
              'paciza', 'pacizb', 'pacdza', 'pacdzb', 'autiza', 'autizb', 'autdza', 'autdzb'): return ';'
     if m in ('xpaci', 'xpacd'):
