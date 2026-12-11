@@ -1,0 +1,15 @@
+<!doctype html><meta charset="utf-8"><title>gpucost</title>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<script type="module">
+import { runBench } from './bench-core.mjs';
+const post = (o) => fetch('/result', { method: 'POST', body: JSON.stringify(o) });
+try {
+  const adapter = await navigator.gpu.requestAdapter();
+  const device = await adapter.requestDevice();
+  const info = adapter.info ?? {};
+  const q = new URLSearchParams(location.search);
+  const r = await runBench(device, { N: +(q.get('n') || 4000), L: +(q.get('l') || 40), frames: +(q.get('frames') || 14) });
+  const lim = {}; for (const k of ['maxSampledTexturesPerShaderStage', 'maxBindGroups', 'maxBufferSize', 'maxUniformBufferBindingSize', 'maxTextureDimension2D', 'maxColorAttachments']) lim[k] = adapter.limits[k];
+  await post({ ...r, adapter: `${info.vendor} ${info.architecture} ${info.device} ${info.description}`.trim(), isolated: crossOriginIsolated, features: [...adapter.features].sort(), limits: lim });
+} catch (e) { await post({ error: String(e && e.stack || e) }); }
+</script>
