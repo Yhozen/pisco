@@ -55,12 +55,12 @@ jobs:
           o=out/spike/$TRACER; mkdir -p $o
           echo "$(uname -a); $(nproc) cpus; $(git rev-parse HEAD)" > $o/machine.txt
           now() { date +%s.%N; }
-          for pass in plain A B; do
+          for pass in plain W A B; do   # W: untraced again, warm, the baseline for the overhead
             for s in $steps; do
               t0=$(now)
               case $pass-$TRACER in
-                plain-*) tests/run.sh $s > $o/$s.$pass.out 2>&1 ;;
-                *-strace) strace -f -qq -ttt -y -s 4096 -e trace=%file,%process,getdents64,fchdir -e signal=none \
+                plain-*|W-*) tests/run.sh $s > $o/$s.$pass.out 2>&1 ;;
+                *-strace) strace -f --seccomp-bpf -qq -ttt -y -s 4096 -e trace=%file,%process,getdents64,fchdir -e signal=none \
                             -o $o/$s.$pass.trace tests/run.sh $s > $o/$s.$pass.out 2>&1 ;;
                 *-fsatrace) fsatrace rwmdqt $o/$s.$pass.trace -- tests/run.sh $s > $o/$s.$pass.out 2>&1 ;;
               esac
