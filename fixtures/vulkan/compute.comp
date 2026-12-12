@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// fixtures/vulkan/vkcompute.c's compute shader: each item of a storage buffer times a specialization constant, plus
+// a uniform buffer's word and a push constant; items past the push constant's count are left alone.
+#version 450
+layout(local_size_x = 16) in;
+layout(constant_id = 0) const int MUL = 1;
+layout(set = 0, binding = 0) buffer Data { int v[]; } data;
+layout(set = 0, binding = 1) uniform Params { ivec4 add; } params;
+layout(push_constant) uniform Push { int offset; uint count; } pc;
+void main() {
+  uint i = gl_GlobalInvocationID.x;
+  if (i < pc.count) data.v[i] = data.v[i] * MUL + params.add[i & 3u] + pc.offset;
+}

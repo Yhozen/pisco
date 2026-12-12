@@ -304,9 +304,11 @@ its place on the drive as the extract steps left it:
 translate = ['C:\ezEngine\Output\ShaderCache\DX11_SM50']   # every file below the folder
 ```
 
-A builder finds every Direct3D shader container in those files (DXBC of shader models 4.0 to 5.0, and DXIL) and
-translates each one to WGSL for the GPU back end: `<digest>.wgsl` and `<digest>.json`, named by the container's own
-digest (its bytes 4 to 20, in hex), in `shaders/` in the folder of the app's exe. They are a layer of their own,
+A builder finds every Direct3D shader container in those files (DXBC of shader models 4.0 to 5.0, and DXIL), and
+every SPIR-V module (Vulkan's: its magic, then its instructions up to its last `OpFunctionEnd`, at any byte of any
+file, an exe's constant arrays too), and translates each one to WGSL for the GPU back end: `<digest>.wgsl` and
+`<digest>.json`, named by the container's own digest (its bytes 4 to 20, in hex) or a module's (the first 16 bytes of
+the SHA-256 of its bytes, in hex), in `shaders/` in the folder of the app's exe. They are a layer of their own,
 `shaders`, with what the [warm-up](#warm-up) compiled, never part of the tree digest. A place that holds none of the
 app's files is an error; a container of a stage WebGPU does not have (a geometry, hull or domain shader) is left out.
 `pisco` translates with `tools/shader-prep.mjs` (docs/ezengine.md#the-shaders-sh), and keeps the result by the
@@ -314,4 +316,23 @@ files' sha256 and the tools'.
 
 A shader with no translation in the image (one the app compiles at run time) is not an error. A host translates a
 DXBC one itself, from the bytes the pipeline state record carries ([host.md](host.md#rings)); the result must be what
-the builder would have written. A DXIL one without a translation draws nothing.
+the builder would have written. A DXIL or SPIR-V one without a translation draws nothing.
+
+A SPIR-V module's translation binds as a DXIL one does, so that a host resolves it against a root signature the same
+way. A descriptor (set s, binding b) is (space s, register b) of its type's class, at `@binding(b + 100 * s)` of the
+class's group: a uniform buffer `cbv` in `@group(0)`; a sampled image, uniform texel buffer or input attachment `srv` in
+`@group(1)`; a sampler `sampler` in `@group(2)`; a storage buffer, storage image or storage texel buffer `uav` in
+`@group(3)`. A combined image sampler is an `srv` and a `sampler` at the same (s, b). Sets 0 to 8 and bindings 0 to 99
+fit. Push constants are root constants at space 9, register 0 (`cbv`), read as `var<storage, read>` at `@group(0)
+@binding(900)` (their offsets are std430's). The builder's `tools/shader-prep.mjs` prepares a module with spirv-opt
+(combined image samplers split, spec constant operations folded) and its own steps (`web/gpu/spirv-prep.js`), then naga.
+A spec constant stays a WGSL override `@id(<constant id>)`, which a pipeline's specialization sets; one naga cannot keep
+(an `OpSpecConstantOp`'s operand, an array length, the workgroup size) is frozen at its default. The vertex position's
+y is multiplied by the override `pisco_ysign` (-1: Vulkan's y down; +1 for a pipeline drawn with a negative-height
+viewport). The JSON says, beside `stage`, `inputs` (`{semantic: "LOC", index, location}`: a vertex input by its
+location), `resources` (`{kind, space, register, count, resourceKind, group, binding}`, `push: true` for push
+constants; only those an entry point uses) and `workgroup`: `spirv: 1`; `entry` (the first entry point's WGSL name) and
+`entries` (`{name, stage, wgsl}`: each one's SPIR-V name, stage, WGSL name); `specs` (`{id, type, bits}`: those kept as
+overrides, their defaults' bits); `frozen` (the same, for those frozen); `ysign` (a vertex shader: `"pisco_ysign"`);
+`notes` (what was changed for naga: `isnan`, `isinf`, `pointsize`, `std140 arrays (<n>)`, `every spec constant
+frozen`).
