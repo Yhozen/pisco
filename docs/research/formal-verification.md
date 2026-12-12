@@ -1318,6 +1318,42 @@ not. Narbacular Drop's trace never moved. So a moved Tag trace says the lifted c
 that a value changed; why its counts depend on it is not known (a thread's timing on the virtual clock, or a value
 the program reads that it did not write, are the guesses). Until that is found, a fix that moves it waits.
 
+**Found (2026-12-12): the heap's addresses.** The same image moved the trace when only the environment changed: the
+session's path given whole instead of from the repository (607,764 calls by `menu-start`), one more variable of 8
+to 4,096 bytes, a block of 16 bytes taken from `malloc` before `main`'s work. A 32-bit app's heap is the runtime's
+`malloc`, which started right after the runtime's data and the environment's strings, so a build whose data is 16
+bytes longer moved it too (the `fscale` logging build's `__heap_base` was 64 bytes past `main`'s; one with 4,000
+bytes of padding in the runtime moved the trace the same way). Filling `HeapAlloc`'s blocks with 0xCD did not stop
+it: it is not a value read before it was written. With `SW_D3D9_FRAMES=1` the first frame that differs has one
+texture `AddRef` and `Release` more; logging them with the guest's return addresses put every difference in one
+place: D3DX's effect sets a sampler's texture (0x82f07c: `AddRef` the new one, `Release` the old, only when they
+differ), called from Tag's `Paint` technique (0x480090, `BaseTex`, `PaintTex`), called once per entry of a
+`std::map` that Tag fills during the frame and empties after drawing it (0x480bb0: the map at `+0x240`, its key a
+pointer compared unsigned, 0x480ec0). In frame 707 two objects swapped places (0x55033e0 below 0x5a6e3f0 in one
+run, 0x5f620b0 above 0x5521d80 in the other), their paint went in the other order, and the texture left in the
+sampler at the end of the frame differed, so the next frame's first pass made one pair of calls more or fewer.
+Draws, `SetTexture` and frames are the same. #294 starts the heap at a 1 MiB boundary
+([memory.md](../memory.md#32-bit-apps-an-image-that-must-load-low)); with it, Tag gave the recorded lines with the
+session's path whole, an extra 64-byte variable, and 4,000 bytes more runtime data. A start fixed at 16 MiB past
+`__global_base`, tried here before #294, did the same, and with it the `fscale` fix and the atomics fix gave the
+lines of the build without them: they change the length of the runtime's data, not what Tag does.
+
+**Not only Tag's: the runtime's `HeapSize` table** (a second check, 2026-12-12). A knob that only added bytes to
+#294's pad (same image, same environment) moved the trace for shifts of 16, 48 and 4,096 bytes, and also for 64 KiB
+and 1 MiB. A shift that large keeps every block's order and alignment, so it cannot swap entries of a map keyed by
+pointer. The cause is ours: `rt/kernel32.c` keeps the size each `HeapAlloc` asked for in an open-addressed table
+hashed on the block's absolute address (`asked_slot`). A put that lands on a tombstone does not count toward the
+table's growth, so when it grows depends on the addresses, and each growth `calloc`s and `malloc`s the new arrays and
+frees the old ones on the heap the guest's blocks come from. Two controls showed it: with the hash taken relative to
+the shift, the 64 KiB and 1 MiB shifts gave the recorded lines; with the table made large enough never to grow, the
+1 MiB shift gave the lines of no shift, and 16, 48 and 4,096 bytes still differed (the alignment gaps above). So two
+things move Tag's trace: Tag's map below 64 KiB, the runtime's table at any shift. #294 holds while what comes
+before the heap stays under the next boundary (Tag: 767,216 bytes of room, the pad from 0xe44ad0 to 0xf00000); past
+it the heap moves by 1 MiB and the trace moves. Seven `SW_` variables of 120,000 bytes on `main`'s own image put the
+heap at 0x1000000 and gave `menu` 10,808,858 and `menu-start` 607,768 calls, the lines of the knob's 1 MiB shift.
+Taking the table's arrays from memory the guest's blocks do not come from would make the 1 MiB crossing harmless; it
+also moves Tag's trace once, so it waits for the owner.
+
 ## What is trusted, and what is not covered
 
 Trusted in leg 1: `x86spec.h` (tested against one CPU, an Intel Xeon; AMD's undefined bits may differ, and are
