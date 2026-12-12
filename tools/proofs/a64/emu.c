@@ -50,6 +50,7 @@ static u8 mem0[DSIZE], scratch[DSIZE];
 static u64 fnv(const u8 *b) { u64 h = 1469598103934665603ull; for (unsigned i = 0; i < DSIZE; i++) h = (h ^ b[i]) * 1099511628211ull; return h; }
 static int is_mem(const struct Form *f) { return !strcmp(f->group, "mem") || !strcmp(f->group, "atomic"); }
 static uc_engine *uc;
+static u64 ARMPC;   // where an exclusive store's load runs: main maps it, below the forms
 static const unsigned NF = sizeof forms / sizeof *forms;
 
 static int reg_id(int i) { return i < 29 ? UC_X0 + i : i == 29 ? UC_X29 : UC_X30; }
@@ -58,6 +59,12 @@ static St by_emu(const struct Form *f, const St *in) {
   for (int i = 0; i < 31; i++) uc_reg_write(uc, reg_id(i), &in->x[i]);
   u64 nz = (u64)in->nzcv << 28; uc_reg_write(uc, UC_SP, &in->sp); uc_reg_write(uc, UC_NZCV, &nz);
   if (is_mem(f)) uc_mem_write(uc, DATA, mem0, DSIZE);
+  // an exclusive store: its exclusive load first (gen.py ARM, at ARMPC, below the forms), and x9 and x10 put back
+  if (f->arm) {
+    uc_mem_write(uc, ARMPC, &f->arm, 4);
+    if (uc_emu_start(uc, ARMPC, ARMPC + 4, 0, 1)) { o.stopped = 3; return o; }
+    uc_reg_write(uc, UC_X0 + 9, &in->x[9]); uc_reg_write(uc, UC_X0 + 10, &in->x[10]);
+  }
   if (uc_emu_start(uc, f->addr, f->addr + 4, 0, 1)) { o.stopped = 3; return o; }
   if (is_mem(f)) { uc_mem_read(uc, DATA, scratch, DSIZE); o.memsum = fnv(scratch); }
   for (int i = 0; i < 31; i++) uc_reg_read(uc, reg_id(i), &o.x[i]);
@@ -165,6 +172,7 @@ int main(int argc, char **argv) {
   // (with room around the forms for where their branches go: Unicorn fetches the target)
   u64 lo = (forms[0].addr & ~0xfffull) - 0x10000, hi = ((forms[NF - 1].addr + 0x1000) & ~0xfffull) + 0x10000;
   uc_mem_map(uc, lo, hi - lo, UC_PROT_ALL_);
+  ARMPC = lo;
   for (unsigned i = 0; i < NF; i++) uc_mem_write(uc, forms[i].addr, &forms[i].word, 4);
   uc_mem_map(uc, DATA, DSIZE, UC_PROT_ALL_);
   if (argc == 36 && !strcmp(argv[1], "case")) return one_case(argv[2], argv + 3);
