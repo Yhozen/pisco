@@ -16,6 +16,17 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Vulkan draws and presents on the Windows x64 runtime <span class="d">2026-12-12</span><span class="tag">PR #282</span></h3>
+<p><code>vulkan-1.dll</code> now draws, computes and presents: the four Vulkan fixtures print in Chrome what MoltenVK and
+SwiftShader print, pixels and checksums included, and their pictures on the page are the oracle's.</p>
+<ul>
+<li><b>Pipelines</b> (VK2): shader modules, samplers, descriptor set layouts, pools and sets, pipeline layouts as root signatures (each set a table of views and a table of samplers; push constants as root constants), graphics and compute pipelines with the SPIR-V trailer (entry points, specialization constants), pipeline caches.</li>
+<li><b>Commands</b>: render passes with subpasses and resolves, framebuffers, draws (indexed, indirect), dispatches (indirect too), push constants, dynamic uniform offsets, every dynamic state, <code>vkCmdClearAttachments</code>, blits (same size a copy, scaled or mirrored a new <code>GPU_L_BLIT</code>), resolves, occlusion queries and timestamps.</li>
+<li><b>The back end</b> copies between buffers and textures whose rows are not a multiple of 256 bytes (WebGPU's rule): row by row through an aligned buffer, or through guest memory when the offsets are not 4-aligned.</li>
+<li><b>The swapchain</b> (VK3, <code>rt/windows-x64/vulkan_wsi.c</code>): <code>VK_KHR_surface</code>, <code>VK_KHR_win32_surface</code>, <code>VK_KHR_get_surface_capabilities2</code>, <code>VK_KHR_swapchain</code>, and <code>VK_EXT_debug_utils</code> as names and labels only. <code>vkQueuePresentKHR</code> goes the way DXGI's <code>Present</code> goes (<code>rt_desktop_present</code>): the ring's present, input, the session's frame, the pacing.</li>
+<li>Checked: <code>tests/run.sh vulkan</code>, 16 of 16 (the oracle on MoltenVK and SwiftShader, the lifted programs in Node and in Chrome); two more programs (depth, <code>vkCmdClearAttachments</code>, queries, four kinds of blit, two sets, a dynamic offset, indexed and indirect draws) print in Chrome what MoltenVK prints; Direct3D 12's <code>copy</code> fixture is unchanged.</li>
+</ul>
+
 <h3>vulkan-1.dll's core, on the Windows x64 runtime <span class="d">2026-12-12</span><span class="tag">PR #278</span></h3>
 <p>The Windows x64 runtime answers for <code>vulkan-1.dll</code> now: the loader and the device at once, on the same GPU ring as
 Direct3D 11 and 12. This is Vulkan's core; pipelines, descriptor sets, render passes and the swapchain come next.</p>
