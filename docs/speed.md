@@ -298,6 +298,16 @@ since then every thread's `schedstat`) and Tag (2.4 to 3.6 % on a busy machine).
 moves by 5 to 17 %; that is why the games are gated on CPU time. On a quieter run (load 1.2) the noise was 0.0 to
 1.8 % for `perf32`, 0.9 to 2.1 % for the games.
 
+**`bench` fails an A/A run here** (2026-12-12, the atomics fix, #307). The gate gave `bench bytes` +4.2 % (base again
++0.8 %), a FAIL, for a change that left `bench`'s wasm the same instruction for instruction. A control with the two
+sides' `app.wasm` identical, every constant included (the base worktree at a path as long as head's), gave `bytes`
++4.2 % (base again +6.7 %), +4.2 % (base again 0.0 %: a FAIL) and -2.4 %, and `sort` -5.7, -1.2 and -3.7 % in three
+runs. So the least of seven runs is not enough for `bench`'s short workloads on this machine: base again can stay
+near 0 while head sits 4 % off. Read a `bench` FAIL only after the same comparison with the two sides' wasm equal
+(or `llvm-objdump -d` of both showing only moved constants). Where those constants come from: `ab.sh` builds the
+base in `out/perf/base`, 14 characters deeper than head, and `stb_image.h`'s asserts hold `__FILE__`, so every
+`ab.sh` run of `bench` moves the end of the string pool by that many bytes; nothing after the pool moves.
+
 ### The audit: what the fixes cost
 
 Two comparisons with HEAD (70046a5c's lifted code; `tools/perf/ab.sh`, seven rounds, load average 0.6 to 2.4, CPU
