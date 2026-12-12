@@ -107,9 +107,9 @@ Adding an instruction is one `form(...)` line in `gen.py` and, if the manual's o
 The same test for the lifter's 32-bit path, against this machine's CPU in 32-bit mode, with no prover
 (`tests/run.sh insn32`):
 
-- `gen32.py`: 2,092 forms of 8, 16 and 32 bits (gen.py's helpers; `rcl`, `rcr`, `loop` and `jecxz` among them), 267 of
+- `gen32.py`: 2,097 forms of 8, 16 and 32 bits (gen.py's helpers; `rcl`, `rcr`, `loop` and `jecxz` among them), 267 of
   them x87 (one `x87(...)` line each: the control word the states start from, 0x27F, 0x07F or 0xE7F, and what ST(0) to
-  ST(3) and `SLOT`, 16 bytes of the window, hold), 406 on memory: addressing modes, the integer groups on a memory
+  ST(3) and `SLOT`, 16 bytes of the window, hold), 411 on memory: addressing modes, the integer groups on a memory
   operand, the stack (`push`, `pop`, `pushad`, `popad`, `enter`, `leave`, `call` and `ret`), the string instructions
   with DF both ways, `xchg`, `xadd`, `cmpxchg` and the `lock` forms. The flags go in by `cmp ebp, 0x80000000; sahf` and
   come out by `mov ebp, eax; lahf; seto al`. `SET` says what a form's registers hold (an address in the memory window, a
@@ -143,11 +143,11 @@ The same test for the lifter's 32-bit path, against this machine's CPU in 32-bit
   threads and atomics, `-O2`; its own translation unit), linked above the window (`--no-stack-first`,
   `--global-base`), a reactor that Node calls per run; a trap of wasm's ends that run only, as a stop.
 - `native32.sh`: `can`, `lift` (clang for `i686-pc-windows-msvc`, lld-link, the lifter on both programs), `test`.
-  `known32.txt`: where the lifted C differs today, by program, build (`*` for any), form and kind (as wasm, the
-  Windows program's atomics on an operand that is not aligned trap; the x87's classes, each with an example). A
-  line names a form, or `*`: a class line allows its kind (`x87dr`, `x87range`) in every form, so a form that meets
-  the double rounding by chance needs no line, and any other difference in it still fails. From 2,000 states up a
-  line that names a form must still find it differing so; a class line is not asked (as `known.txt`'s `either`).
+  `known32.txt`: where the lifted C differs today, by program, build (`*` for any), form and kind (the x87's
+  classes, each with an example). A line names a form, or `*`: a class line allows its kind (`x87dr`, `x87range`)
+  in every form, so a form that meets the double rounding by chance needs no line, and any other difference in it
+  still fails. From 2,000 states up a line that names a form must still find it differing so; a class line is not
+  asked (as `known.txt`'s `either`).
 
 ### Sequences
 
