@@ -31,8 +31,15 @@ u64 SYS(u64 n, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5) {
 	return r;
 }
 
-// svc #0x80 is Darwin's system call: a Linux program has none
-void SVC80(u64 pc) { trap(pc, "svc #0x80: a Darwin system call (this runtime is Linux's)"); }
+// svc #0x80 is Darwin's system call: a Linux program has none. One is kept, Darwin's platform call (X16 0x80000000,
+// xnu's PLATFORM_SYSCALL_TRAP_NO; the code in X3), whose codes 2 and 3 set and read the thread pointer TPIDRRO_EL0
+// (libpthread's _pthread_set_self; xnu's machine_thread_set_tsd_base): with no kernel, nothing else sets it. A base
+// with its low 3 bits set (xnu keeps the CPU's number there) is refused, as xnu does; the rest stop the program
+void SVC80(u64 pc) {
+	if ((u32)X[16] == 0x80000000u && X[3] == 2) { if (!(X[0] & 7)) TPIDRRO = X[0]; return; }
+	if ((u32)X[16] == 0x80000000u && X[3] == 3) { X[0] = TPIDRRO & ~7ull; return; }
+	trap(pc, "svc #0x80: a Darwin system call (this runtime is Linux's)");
+}
 
 // RNDR, RNDRRS: the host's random numbers (getentropy, the source getrandom(2) reads)
 u64 RNDR(void) { u64 r = 0; if (getentropy(&r, sizeof r)) r = CNTVCT() * 0x9e3779b97f4a7c15ULL; return r; }
