@@ -148,10 +148,39 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // says the app ended: an app that ends at a frame, SW_EXIT_FRAMES, would lose its last one)
   const inflight = new Set();
   const stats = { executes: 0, draws: 0, presents: 0, segments: 0, readbacks: 0, errors, skipped: {}, settled: () => Promise.all([...inflight]) };
-  // bind groups: each pipeline's layouts kept, and within a segment a group of the same objects made once (a draw
-  // each made one, at hundreds of draws a frame; resources are not destroyed inside a segment)
-  const layouts = new WeakMap(), ids = new WeakMap(); let nextId = 1;
-  const idOf = (o) => { let i = ids.get(o); if (!i) ids.set(o, i = nextId++); return i; };
+  // bind groups: each pipeline's layouts kept, and a group of the same objects made once (a draw each made one, at
+  // hundreds of draws a frame). Kept across segments and frames: a group is keyed by its objects, and a destroyed
+  // resource's are never bound again (a new resource has new ones). Two generations: a present starts a new one, and
+  // the groups the frame before did not ask for are dropped with the old one (a destroyed buffer's among them)
+  let groupCache = new Map(), groupsOld = new Map();
+  const nextGroups = () => { groupsOld = groupCache; groupCache = new Map(); };
+  const ID = Symbol('id'); let nextId = 1;
+  const idOf = (o) => o[ID] ??= nextId++;
+  // a pipeline's bindings, worked out once: each group and binding as the first stage that has it, what kind of
+  // descriptor and texture dimension it takes, and whether some stage may write it (a UAV; a SPIR-V storage buffer
+  // every stage reads only is not read back). groups: [group, its bindings' indices in list], in order
+  const bindingsOf = (pl) => pl.bindings ??= (() => {
+    const list = [], groups = [], seen = new Set();
+    for (let si = 0; si < pl.stages.length; si++) for (const b of pl.stages[si].info.resources) {
+      const stg = pl.stages[si], gkey = `${b.group}/${b.binding}`;
+      if (seen.has(gkey)) continue;
+      seen.add(gkey);
+      const writes = b.kind === 'uav' && !pl.stages.every((s2) => { const o = s2.info.resources.find((q) => q.group === b.group && q.binding === b.binding); return !o || o.readonly; });
+      const type = stg.types[gkey] || '', isBuffer = type.startsWith('array') || type.startsWith('ptr') || !!stg.buffers?.has(gkey);
+      const dimension = type.startsWith('texture_cube_array') ? 'cube-array' : type.startsWith('texture_cube') || type.startsWith('texture_depth_cube') ? 'cube' : type.includes('2d_array') ? '2d-array' : type.startsWith('texture_3d') || type.includes('storage_3d') ? '3d' : type.startsWith('texture_1d') || type.includes('storage_1d') ? '1d' : '2d';
+      const descKind = { srv: GPU.D_SRV, uav: GPU.D_UAV, sampler: GPU.D_SAMPLER, cbv: GPU.D_CBV }[b.kind];
+      (groups[b.group] ??= [b.group, []])[1].push(list.length);
+      list.push({ b, stg, type, isBuffer, writes, vis: pl.visibility?.[si] ?? 0, descKind, dimension, prefix: `|${b.binding}:` });
+    }
+    return { list, groups: groups.filter(Boolean), layouts: [] };
+  })();
+  // what a binding of a kind takes of a root signature: [root parameter type, descriptor range type]
+  const WANT = { cbv: [2, 2], srv: [3, 0], uav: [4, 1], sampler: [-1, 3] };
+  // Root constants (a uniform block, or a SPIR-V shader's push constants, which it reads as a storage buffer): 256
+  // bytes each in one buffer for the run, so the groups that hold it are kept too. A segment writes it before its
+  // submit (queue.writeBuffer), and the queue runs that after the work of the segments submitted before
+  const uniformBuffer = device.createBuffer({ size: 256 * 1024, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  stats.groups = { asked: 0, made: 0 };
   // (shader: the digests a pipeline without a translation lacks: stats.skippedBy counts its draws and dispatches by them)
   const skip = (why, shader) => {
     stats.skipped[why] = (stats.skipped[why] || 0) + 1;
@@ -500,13 +529,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const w = words(g, at, n >> 2);
     const st = { pso: null, root: [null, null], args: [[], []], rts: [], dsv: null, vp: null, sc: null, topo: 4, vbs: [], ib: null, blend: [1, 1, 1, 1], stencil: 0, bias: null, active: new Set() };
     const clears = new Map(), clearAt = new Map(); // a clear's values and its view, by the key of its target
-    let groupCache, enc, uniforms, uploads, written, holding, temps, pass, passKey, passSize, passFormats, passDepth, passSamples, qs, qn, drawQueries, resolves;
+    // (uniformAt: where in uniformBuffer this segment put a root constants' values; a draw that changed none since the
+    // one before reads the same, so its groups can be the same)
+    let enc, uniforms, uniformAt, uploads, written, holding, temps, pass, passKey, passSize, passFormats, passDepth, passSamples, qs, qn, drawQueries, resolves;
     const begin = () => {
-      groupCache = new Map();
-      enc = device.createCommandEncoder(); uniforms = []; uploads = new Map(); written = new Map(); holding = new Map(); temps = [];
+      enc = device.createCommandEncoder(); uniforms = []; uniformAt = new Map(); uploads = new Map(); written = new Map(); holding = new Map(); temps = [];
       pass = null; passKey = ''; passSize = null; passFormats = null; passDepth = null; passSamples = 1; qs = null; qn = 0; drawQueries = []; resolves = [];
-      // (root constants: a uniform block, or a SPIR-V shader's push constants, which it reads as a storage buffer)
-      st.uniformBuffer = device.createBuffer({ size: 256 * 1024, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     };
     begin();
     const endPass = () => { if (pass) { pass.end(); pass = null; passKey = ''; } };
@@ -519,10 +547,23 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // until the app writes them again (GPU_L_BUFFER_HOME, or a memory operation at their address).
     const wrote = (r, off = 0, size) => { if (!r || !r.backing || r.dim !== 0) return; const m = r.flags & 0x40000000 ? holding : written, l = m.get(r) || []; l.push([off, size ?? r.size - off]); m.set(r, l); };
     const word4 = (r, off, n) => [Math.floor(off / 4) * 4, Math.min(Math.ceil(r.size / 4) * 4, Math.ceil((off + n) / 4) * 4)];
-    const upload = (r, a, e) => { for (const [x, y] of r.held?.length ? rangesPart(r.held, a, e, false) : [[a, e]]) writeBuf(r.gpu, x, guestBytes(r.backing + x, y - x)); };
+    // A Vulkan buffer in memory the app cannot map (a resource id from 0x60000000, rt/windows-x64/vulkan.c) changes in
+    // guest memory only by the queue's work: memory operations at its address, which home it. So what was uploaded
+    // of it stays current on the GPU (r.sent) until then, and is not sent again. vkQuake's world is copied into such
+    // buffers through guest memory once, at load, and was uploaded again in every segment that drew it: 2.5 MB a
+    // frame. (Direct3D's resources keep the rule above: their bytes are sent each segment that reads them.)
+    const sends = (r) => (r.flags & 0x40000000) && r.id >= 0x60000000;
+    const upload = (r, a, e) => {
+      for (const [x, y] of r.held?.length ? rangesPart(r.held, a, e, false) : [[a, e]])
+        for (const [u, v] of r.sent?.length ? rangesPart(r.sent, x, y, false) : [[x, y]]) writeBuf(r.gpu, u, guestBytes(r.backing + u, v - u));
+      if (sends(r)) r.sent = rangesWith(r.sent || [], a, e);
+    };
+    // guest bytes of a buffer written here, not on the GPU: its GPU copy is older
+    const stale = (r, off, n) => { if (r.sent?.length) { const [a, e] = word4(r, off, n); r.sent = rangesWithout(r.sent, a, e); } };
     // [off, off + n) of a buffer is the backing's again; keep: with what the GPU wrote of it read back first
     const home = async (r, off, n, keep) => {
       if (holding.has(r)) await flush();   // (the segment's writes are held, or not, before this)
+      stale(r, off, n);
       if (!r.held?.length) return;
       const [a, e] = word4(r, off, n), parts = keep ? rangesPart(r.held, a, e, true) : [];
       if (parts.length) {
@@ -538,7 +579,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       }
       r.held = rangesWithout(r.held, a, e);
     };
-    const homeAt = async (va, n) => { const f = findVA(va); if (f && (f.r.held?.length || holding.has(f.r))) await home(f.r, f.offset, n, 0); };
+    const homeAt = async (va, n) => { const f = findVA(va); if (f && (f.r.held?.length || f.r.sent?.length || holding.has(f.r))) await home(f.r, f.offset, n, 0); };
     // bytes of guest memory no resource holds (an index buffer at an app address): a buffer for this segment
     const guestBuffer = (va, size) => {
       const n4 = Math.max(4, Math.ceil(size / 4) * 4), b = device.createBuffer({ size: n4, usage: GPUBufferUsage.INDEX | GPUBufferUsage.VERTEX | GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
@@ -598,7 +639,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // (vis: the stage asking, as D3D12_SHADER_VISIBILITY; a parameter visible to another stage only is not its)
     const resolve = (bp, kind, space, reg, vis = 0) => {
       const rs = rootsigs.get(st.root[bp]); if (!rs) return null;
-      const want = { cbv: [2, 2], srv: [3, 0], uav: [4, 1], sampler: [-1, 3] }[kind];
+      const want = WANT[kind];
       if (kind === 'sampler') { const s = rs.samplers.find((s) => s.reg === reg && s.space === space); if (s) return { sampler: s }; }
       for (let i = 0; i < rs.params.length; i++) {
         const p = rs.params[i], a = st.args[bp][i];
@@ -614,26 +655,24 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       return null;
     };
     const bindGroups = (pl, bp) => {
-      const groups = [];
-      for (let si = 0; si < pl.stages.length; si++) for (const b of pl.stages[si].info.resources) {
-        const stg = pl.stages[si];
-        const gkey = `${b.group}/${b.binding}`;
-        groups[b.group] ??= new Map();
-        if (groups[b.group].has(b.binding)) continue;
-        // (writes: a UAV some stage may write; a SPIR-V storage buffer every stage reads only is not read back)
-        const writes = b.kind === 'uav' && !pl.stages.every((s2) => { const o = s2.info.resources.find((q) => q.group === b.group && q.binding === b.binding); return !o || o.readonly; });
-        const kind = b.kind, type = stg.types[gkey] || '', isBuffer = type.startsWith('array') || type.startsWith('ptr') || !!stg.buffers?.has(gkey);
-        let rr = resolve(bp, kind, b.space, b.register, pl.visibility?.[si] ?? 0);
+      const plan = bindingsOf(pl), list = plan.list, got = new Array(list.length);
+      for (let k = 0; k < list.length; k++) {
+        const { b, stg, type, isBuffer, writes, vis, descKind, dimension } = list[k], kind = b.kind;
+        let rr = resolve(bp, kind, b.space, b.register, vis);
         // a descriptor of another kind is no view of this one: null (a Direct3D 11 table shorter than the registers the
         // shader reads, before rt/windows-x64/d3d11.c wrote rows up to them, ended in the sampler table)
-        if (rr?.desc && rr.desc[0] && rr.desc[0] !== { srv: GPU.D_SRV, uav: GPU.D_UAV, sampler: GPU.D_SAMPLER, cbv: GPU.D_CBV }[kind]) rr = { desc: new Uint32Array(8) };
+        if (rr?.desc && rr.desc[0] && rr.desc[0] !== descKind) rr = { desc: new Uint32Array(8) };
         let resource = null;
         if (kind === 'sampler') {
           // (a null sampler is Direct3D 11's default: linear, clamped)
           const s = rr?.sampler ?? (rr?.desc && !rr.desc[0] ? { filter: 0x15, u: 3, v: 3, w: 3 } : rr?.desc ? { filter: rr.desc[1], u: rr.desc[2], v: rr.desc[3], w: rr.desc[4], aniso: rr.desc[5], compare: rr.desc[6] } : { filter: 0x15, u: 1, v: 1, w: 1 });
           resource = sampler(s);
         } else if (kind === 'cbv') {
-          if (rr?.constants) { const off = uniforms.length * 256; uniforms.push(rr.constants); resource = { buffer: st.uniformBuffer, offset: off, size: 256 }; }
+          if (rr?.constants) {
+            let off = uniformAt.get(rr.constants);
+            if (off === undefined) { off = uniforms.length * 256; uniforms.push(rr.constants); uniformAt.set(rr.constants, off); }
+            resource = { buffer: uniformBuffer, offset: off, size: 256 };
+          }
           else {
             const va = rr?.va ?? (rr?.desc ? u64(rr.desc[2], rr.desc[3]) : 0), size = rr?.desc ? rr.desc[4] : 65536, f = va && bufferAt(va, size || 65536);
             if (f) resource = { buffer: f.r.gpu, offset: f.offset, size: Math.min(65536, f.r.gpu.size - f.offset) };
@@ -642,7 +681,6 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           const r = res.get(rr.desc[1]);
           if (r && r.dim !== 0) {
             syncTitleTexture(r);
-            const dimension = type.startsWith('texture_cube_array') ? 'cube-array' : type.startsWith('texture_cube') || type.startsWith('texture_depth_cube') ? 'cube' : type.includes('2d_array') ? '2d-array' : type.startsWith('texture_3d') || type.includes('storage_3d') ? '3d' : type.startsWith('texture_1d') || type.includes('storage_1d') ? '1d' : '2d';
             const d = rr.desc, f = isDepth(r.format) ? r.format : viewFormat(r, d[2]);
             if (isDepth(r.format) && kind === 'srv' && (r.samples || 1) <= 1 && !type.startsWith('texture_depth') && !type.startsWith('texture_multisampled')) {
               // (a copy is a pass of its own: the draw's pass ends, and begins again after it, loading)
@@ -665,21 +703,29 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         if (resource && (kind === 'srv' || kind === 'uav') && isBuffer !== !!resource.buffer) {
           resource = nullResource(kind, isBuffer ? 'array' : type);
         }
-        groups[b.group].set(b.binding, resource);
+        got[k] = resource;
       }
+      // (the key: the layout's id, then each binding's number and objects; a buffer's with its offset and size)
       const out = [];
-      for (let i = 0; i < groups.length; i++) {
-        if (!groups[i]) continue;
-        const entries = [];
-        for (const [binding, resource] of groups[i]) { if (!resource) return null; entries.push({ binding, resource }); }
-        let ls = layouts.get(pl); if (!ls) layouts.set(pl, ls = []);
-        const layout = ls[i] ??= pl.getBindGroupLayout(i);
-        const key = idOf(layout) + entries.map((e) => `|${e.binding}:` + (e.resource.buffer ? `${idOf(e.resource.buffer)}@${e.resource.offset ?? 0}/${e.resource.size ?? ''}` : idOf(e.resource))).join('');
+      for (const [i, ks] of plan.groups) {
+        const layout = plan.layouts[i] ??= pl.getBindGroupLayout(i);
+        let key = '' + idOf(layout);
+        for (const k of ks) { const x = got[k]; if (!x) return null; key += x.buffer ? `${list[k].prefix}${idOf(x.buffer)}@${x.offset ?? 0}/${x.size ?? ''}` : list[k].prefix + idOf(x); }
+        stats.groups.asked++;
         let bg = groupCache.get(key);
-        if (!bg) { try { bg = device.createBindGroup({ layout, entries }); } catch (e) { log(`gpu: bind group ${i}: ${e.message}`); return null; } groupCache.set(key, bg); }
+        if (!bg) {
+          bg = groupsOld.get(key);
+          if (!bg) {
+            const entries = ks.map((k) => ({ binding: list[k].b.binding, resource: got[k] }));
+            try { bg = device.createBindGroup({ layout, entries }); } catch (e) { log(`gpu: bind group ${i}: ${e.message}`); return null; }
+            stats.groups.made++;
+          }
+          groupCache.set(key, bg);
+          if (groupCache.size > 16384) nextGroups();   // (an app that never presents)
+        }
         out.push([i, bg]);
       }
-      out.groups = groups;
+      if (probe) { out.groups = []; list.forEach(({ b }, k) => (out.groups[b.group] ??= new Map()).set(b.binding, got[k])); }
       return out;
     };
     // a pixel shader with more sampled textures than the stage may have: the registers bound to the same view as an
@@ -904,13 +950,14 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         const got = new Uint8Array(staging.getMappedRange());
         // (the GPU's copy of these bytes is older now: work that reads them uploads them from the backing)
         for (let k = 0; k < dep; k++) for (let r = 0; r < f.rows; r++) guestBytes(d.backing + dl.offset + f.at(k, r), f.rowBytes).set(got.subarray((k * f.rows + r) * ap, (k * f.rows + r) * ap + f.rowBytes));
+        stale(d, dl.offset, f.span);
         staging.unmap(); staging.destroy();
       } else skip('a copy from a texture to rows that are not 4-byte aligned in a buffer only the GPU has');
     }
     // the segment so far goes to the GPU; what it wrote of guest memory comes back before this returns
     const flush = async () => {
       endPass(); flushClears();
-      if (uniforms.length) { const u = new Uint32Array(uniforms.length * 64); uniforms.forEach((v, k) => u.set(v.subarray(0, 64), k * 64)); device.queue.writeBuffer(st.uniformBuffer, 0, u); }
+      if (uniforms.length) { const u = new Uint32Array(uniforms.length * 64); uniforms.forEach((v, k) => u.set(v.subarray(0, 64), k * 64)); device.queue.writeBuffer(uniformBuffer, 0, u); }
       // each buffer's ranges merged first: they all read guest memory now, so overlaps carry the same bytes (a root
       // CBV has no size and reads 64 KiB from its offset; one draw each into a constant ring made that 48 MB a frame)
       for (const [r, list] of uploads) {
@@ -944,7 +991,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       device.queue.submit([enc.finish()]);
       stats.segments++;
       if (probe) await probe.flushed();
-      const ub = st.uniformBuffer, tmp = temps; device.queue.onSubmittedWorkDone().then(() => { ub.destroy(); for (const b of tmp) b.destroy(); });
+      const tmp = temps; if (tmp.length) device.queue.onSubmittedWorkDone().then(() => { for (const b of tmp) b.destroy(); });
       if (staging) {
         await staging.mapAsync(GPUMapMode.READ); stats.readbacks++;
         const src = new Uint8Array(staging.getMappedRange()); g.refresh();
@@ -959,6 +1006,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       for (const v of resolves) {
         const r = res.get(v.dst); if (!r?.backing) continue; g.refresh();
         for (let i = 0; i < v.count; i++) { let x = sums.get(`${v.heap}/${v.first + i}`) ?? 0n; if (v.type === 1 && x) x = 1n; g.dv.setBigUint64(r.backing + v.offset + 8 * i, x, true); }
+        stale(r, v.offset, 8 * v.count);
       }
       begin();
     };
@@ -1172,7 +1220,7 @@ struct B { dst: vec4f, src: vec4f, size: vec2f, pad: vec2f };
       break;
     }
     case GPU.R_WAIT: { const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n; while (g.u64(fence + GPU.FENCE_VALUE) < v) await ring.waitEpoch(); break; }
-    case GPU.R_PRESENT: explicit.flush(); await present(words(g, at, 4)); break;
+    case GPU.R_PRESENT: explicit.flush(); nextGroups(); await present(words(g, at, 4)); break;
     case GPU.R_MARK: explicit.flush(); await mark(new TextDecoder().decode(g.copy(at, n)).replace(/\0+$/, '')); break;
     default: if (isExplicit(op)) await explicit.handle(op, at); break;
     }

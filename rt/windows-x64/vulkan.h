@@ -20,8 +20,10 @@ typedef struct { VHdr h; VQueue *queue; } VDevice;
 // memory the app allocates: guest memory, made when something needs its bytes (a map, a buffer bound to it); an
 // image's memory has none (textures are the GPU's)
 typedef struct { VHdr h; u32 type; u64 size, addr; } VMemory;
-// a buffer: a GPU_R_RESOURCE buffer once bound, its backing (and GPU address) its range of the memory
-typedef struct { VHdr h; u32 id, usage; u64 size, addr; } VBuffer;
+// a buffer: a GPU_R_RESOURCE buffer once bound, its backing (and GPU address) its range of the memory; host: that
+// memory is the app's to map (what the app writes there is in the backing by its submit); when not, the memory is
+// the GPU's (GPU_RESOURCE_WRITE_ONLY) and what the GPU writes there stays on the GPU
+typedef struct { VHdr h; u32 id, usage, host; u64 size, addr; } VBuffer;
 // an image: a GPU_R_RESOURCE texture once bound. vk: its VkFormat; dxgi: the ring's format (0: none)
 typedef struct { VHdr h; u32 id, type, vk, dxgi, width, height, depth, layers, mips, samples, usage, flags, tiling; } VImage;
 // views: the words of a descriptor (rt/d3d12_cmd.h): an image view's are a shader resource view's of its range, a
@@ -31,9 +33,12 @@ typedef struct { VHdr h; VBuffer *buffer; u32 w[8]; } VBufferView;
 typedef struct VCmd VCmd;
 typedef struct { VHdr h; VCmd *first; } VPool;
 // a command buffer: its words (GPU_L_ ops), and the bytes vkCmdUpdateBuffer gave and the copies of descriptor sets with
-// dynamic offsets (guest memory, freed when it resets); st: what it has bound (vulkan_cmd.c)
+// dynamic offsets (guest memory, freed when it resets); st: what it has bound; fix: its indexed draws' vertex buffer
+// sizes, known only when it is submitted (vulkan_cmd.c)
 typedef struct VState VState;
-struct VCmd { VHdr h; VPool *pool; VCmd *next; u32 *w; u32 n, cap; void **stash; u32 n_stash, cap_stash; VState *st; };
+typedef struct VFix VFix;
+struct VCmd { VHdr h; VPool *pool; VCmd *next; u32 *w; u32 n, cap; void **stash; u32 n_stash, cap_stash; VState *st;
+  VFix *fix; u32 n_fix, cap_fix; };
 // fences, semaphores and events: the back end writes `completed` (GPU_FENCE_VALUE bytes in). A fence is signalled
 // once completed >= want; a submission with it signals `next` and makes that the value wanted. A timeline
 // semaphore's value is `completed`. An event's state is `status` (VK_EVENT_SET or VK_EVENT_RESET), written by the
@@ -69,8 +74,9 @@ typedef struct { VHdr h; u32 n_att, n_sub; VAttach *att; VSubpass *sub; } VRende
 typedef struct { VHdr h; u32 n, width, height, layers; VImageView **views; } VFramebuffer;
 // a pipeline: its GPU_R_PSO's id, and what a command buffer says about it when it is bound or draws (bind 0 graphics, 1
 // compute; topology GPU_L_TOPOLOGY's; dyn: which states are dynamic, by bit (VkDynamicState); the static viewport,
-// scissor, blend constants and stencil reference; strides of its vertex buffers; nodraw: rasterizer discard)
-typedef struct { VHdr h; u32 id, bind, root, n_sets, push_words, topo, nodraw, dyn, n_vb, stride[16], bias_on, stencil_ref, has_vp, has_sc;
+// scissor, blend constants and stencil reference; strides of its vertex buffers, and which step per instance (inst, by
+// bit); nodraw: rasterizer discard)
+typedef struct { VHdr h; u32 id, bind, root, n_sets, push_words, topo, nodraw, dyn, n_vb, stride[16], inst, bias_on, stencil_ref, has_vp, has_sc;
   float vp[6], blend[4]; s32 sc[4]; } VPipeline;
 // a query pool: a guest buffer of results (u64 each; a GPU_R_RESOURCE buffer for occlusion, which the queue resolves
 // into) and after them a u64 for each, nonzero when the result is there

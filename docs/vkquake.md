@@ -233,9 +233,61 @@ What is still wrong in the picture:
 SDL3's 19 DXIL shaders need `target/dxil2spv`, which was not built. They belong to its Direct3D 12 renderer and are
 never used.
 
+### The frame rate: what compute writes stays on the GPU
+
+A trace of the page with `GPU=host` (frames 600 to 4,200 of demo1, `-window -width 1280 -height 720`, about 120 a
+second): the app's thread was 96 % in `vkWaitForFences`, and the page's main thread 49 % idle. Each frame's first
+submit runs `indirect.comp`, which writes the world's index buffers and indirect draw arguments (110,268 and 1,820
+bytes) into device-local memory. The back end read them back into guest memory after that submit and waited for the
+GPU before it decoded the next one: one read back a frame, 3.4 ms a frame of waiting. The page, the GPU and the app
+took turns.
+
+Memory the app cannot map (memory type 0) is now `GPU_RESOURCE_WRITE_ONLY` (rt/windows-x64/vulkan.c bind_buffer):
+what the GPU writes there is held on the GPU and not read back, as Direct3D 11's buffers without CPU read access are.
+Uploads went from 7.7 to 4.8 MB a frame, as the held bytes are no longer sent again. The copies that take such a
+buffer's bytes through guest memory have them read back first (`GPU_L_BUFFER_HOME` with keep, vulkan_cmd.c home()):
+an unaligned `vkCmdCopyBuffer` (its source, and its destination's part words), and a copy between it and an image
+whose rows the back end cannot copy on the GPU. `vkcompute` checks each of them against the oracle. Fills and
+updates need nothing: the back end homes a `GPU_L_MEM_` operation's whole words. A buffer that aliases another's
+memory would still see that buffer's old guest bytes; vkQuake does not do that.
+
+Frames a second between the shots at frames 600 and 4,200 (`GPU=host`), or 300 and 900 (SwiftShader), each value
+one run, before and after taken in turn, with other agents' builds and browsers running (load average 9 to 19 on
+the 8 cores):
+
+| | Before | After |
+|---|---|---|
+| `GPU=host` (Apple M1) | 126.1, 104.0, 119.8, 100.3, 101.9, 113.7, 119.4, 120.5, 117.2, 121.7, 104.2 (median 117) | 234.3, 185.0, 208.2, 157.3, 156.6, 160.7, 183.0, 198.0, 202.8, 197.2, 192.1, 184.3 (median 188) |
+| SwiftShader | 12.7, 11.7, 10.0, 14.1, 13.5, 13.1, 10.1, 9.7, 10.5 (median 11.7) | 16.8, 11.7, 10.1, 15.2, 14.4, 10.2, 10.2, 10.9, 12.8 (median 11.7) |
+
+Read backs a run: 2,347 for 2,352 presents before, none after. After, the frame is the page's main thread's time
+(89 % busy in a trace: `writeBuffer` and bind groups), so it falls more with the machine's load. SwiftShader runs
+its shaders on 8 threads of its own, and with the other agents' load its numbers are noise (after was ahead in 7 of
+the 9 pairs). On a quieter machine (load 4 to 9) the change to bind_buffer alone measured 124.1, 124.5, 119.2
+before and 238.8, 242.9, 233.3 after with `GPU=host`, and 19.9, 20.5, 20.7 against 22.4, 21.8, 22.7 on
+SwiftShader. Shots with one a second: the same frames differ by 1 or 2 pixels of 1 or 2 levels in a few shots, as
+two runs of the same build do.
+
+Then the page's main thread: two more changes, in the same pull request.
+
+- **Vertex and index bytes a draw reads.** `vkCmdBindIndexBuffer` and `vkCmdBindVertexBuffers` only store the
+  binding; each direct draw sends `GPU_L_IB` and `GPU_L_VB` sized from its own arguments (`firstIndex + count`
+  indices; `firstVertex + count` vertices, or `firstInstance + instanceCount` for a slot that steps per instance; an
+  indexed draw's vertex range from the largest index it reads, in a host-visible index buffer the GPU does not
+  write). Before, each bind sent everything from the bound offset to the buffer's end: 4.7 MB a frame went to 3.3.
+- **Bind groups kept across segments and frames** (web/gpu/backend.js, [hosts.md](hosts.md)): about 8 made a frame
+  where 170 were.
+
+All three together against main, interleaved, load average 19 (`GPU=host`, frames 600 to 4,200): 93.7 and 108.4
+frames a second before, 224.4 and 245.1 after. The 40 shots of one a second: 2 of them differ by 1 pixel of 1 level,
+as two runs of the same build do.
+
 ### Next
 
 1. The picture against the oracle's: a native run of the same demo frames, the status bar, demo2 and demo3.
-2. The frame rate in Chrome on the machine's GPU (about 110 a second with `GPU=host`, 12 to 20 with SwiftShader):
-   where the worker's time goes (`TRACE=<file> node tools/run-chrome.mjs`, `tools/trace-top.mjs`).
+2. The frame rate in Chrome: the page's main thread is still the limit. Device-local buffers are sent once
+   (web/gpu/backend.js `sent`: 256.5-262.2 frames a second before, 279.5-280.9 after, interleaved, load 15 to 20).
+   What is still uploaded every frame is host-visible memory the app maps: a 1 MiB buffer bound whole, 2 MB a
+   frame, and one of 768 KiB; then pipelining, so the page runs frame N while
+   the app records frame N+1.
 3. A fixture for the window messages of `SetWindowPos`, `ShowWindow` and style changes, its expected lines from Wine.
