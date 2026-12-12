@@ -192,6 +192,8 @@
 #            kept; fails when head is slower by more than 3 % (PERF_LIMIT; 10 with CI) or twice the base-against-base
 #            noise, or when a game's checkpoints are not its trace's or the fixtures' checksums differ. Tag's build is
 #            about 11 minutes a side the first time (docs/speed.md#the-speed-gate)
+#   spirv    tests/spirv.mjs: web/gpu/spirv-prep.js's rewrite on SPIR-V modules written word by word (a write of
+#            gl_PointSize removed, the other members of gl_PerVertex kept); what differs is in tests/spirv-known.txt
 #   folded   tests/folded.mjs: every record in docs/folded.md names its full text at a commit (found there when the
 #            commit is in this clone), every link to a record finds one, and no Markdown link points to a missing page
 #   chrome   hello, threads and cxx again in headless Chrome (WebGPU on SwiftShader), the 32-bit apps and linux-hello
@@ -305,6 +307,16 @@
 #            played against Wine's pictures and what they print
 #   d3d11w64 the same, the seven built as wasm64 with the high heap (D3D11_WIDTH=wasm64): their resources, the GPU ring
 #            and the fences above 4 GiB. Needs the wasm64 C library (tools/setup-toolchain.sh wasm64). Not a default step
+#   vulkan   tests/gfx/vulkan.sh: the Vulkan fixtures (fixtures/vulkan: buffer copies, fills and updates, fences, an
+#            image cleared and copied through buffers with rows not 256 bytes long; a triangle from a vertex buffer
+#            with push constants, again with a viewport of negative height; a compute shader with storage and
+#            uniform buffers, push constants and a specialization constant; three levels of two images sampled
+#            through a combined image sampler and a separate sampler), their GLSL compiled by glslangValidator. The
+#            same C built for this machine is the oracle: on its Vulkan (MoltenVK on a Mac) and on Chrome's
+#            SwiftShader it must print fixtures/vulkan/expected.txt. Then the Windows programs lifted (vulkan-1.dll:
+#            rt/windows-x64), strict in Node, and with tools/shader-prep.mjs and Chrome against what they print
+#            and the oracle's pictures; each part and program said PASS or FAIL (VULKAN_PARTS=oracle,node,chrome
+#            chooses). Skipped without glslangValidator or llvm-mingw. Not a default step
 #   rtshaders  tests/gfx/runtime-shaders.sh: shaders without a translation in the image, translated by the GPU back end
 #            at run time (web/gpu/dxbc2wgsl.js): fixtures/d3d11-runtime draws with three DXBC shaders of ezEngine's
 #            release (its zip, EZ_ZIP); in Node the null back end translates them, in Chrome the page does, and the frame
@@ -787,7 +799,7 @@ WINSDK=${WINSDK:-$HOME/winsdk}
 SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.zip}
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
-for s in ${*:-build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq cost rv64insn a64insn a64svc win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog folded}; do case $s in
+for s in ${*:-build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq cost rv64insn a64insn a64svc win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv folded}; do case $s in
   build)  step build build ;;
   layout) step layout tests/layout.sh ;;
   gen)    step gen tests/gen.sh ;;
@@ -850,6 +862,7 @@ for s in ${*:-build layout gen pagebuild spec store relay node bench loops insn 
   d3dreflect) step d3dreflect d3dreflect ;;
   changelog) step changelog node tools/changelog.mjs ;;
   proofs) if [ -d "${PROOFS_TOOLS:-$HOME/tools/proofs}" ]; then LINES_SHOWN=8 step proofs tools/proofs/run.sh; else echo "skip  proofs: no provers in ${PROOFS_TOOLS:-$HOME/tools/proofs} (tools/proofs/setup.sh)"; fi ;;
+  spirv)  LINES_SHOWN=2 step spirv node tests/spirv.mjs ;;
   folded) step folded node tests/folded.mjs ;;
   d3dx)   if [ -f "$D3DX_DLL" ]; then step d3dx d3dx; else echo "skip  d3dx: no d3dx9_35.dll in D3DX_DLL=$D3DX_DLL (Tag's installer has one)"; fi ;;
   ndgfx)  if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=16 ND=$ND step ndgfx tests/gfx/nd.sh; else echo "skip  ndgfx: the game is not installed (ND=$ND)"; fi ;;
@@ -881,6 +894,9 @@ for s in ${*:-build layout gen pagebuild spec store relay node bench loops insn 
           elif [ ! -x "${WINE_HOME:-$HOME/opt/wine-11.22-amd64-wow64}/bin/wine" ]; then echo "skip  d3d11w64: no Wine (tools/oracle-wine/setup.sh)"
           elif [ ! -d "${WASM64_SYSROOT:-$HOME/tools/wasm64-sysroot-34.1}" ]; then echo "skip  d3d11w64: no wasm64 C library (tools/setup-toolchain.sh wasm64)"
           else export D3DCOMPILER; D3D11_WIDTH=wasm64 LINES_SHOWN=5 step d3d11w64 tests/gfx/d3d11.sh; fi ;;
+  vulkan) if ! command -v glslangValidator > /dev/null; then echo "skip  vulkan: no glslangValidator (glslang)"
+          elif [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  vulkan: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW LINES_SHOWN=2 step vulkan tests/gfx/vulkan.sh; fi ;;
   rtshaders) if [ ! -f "${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}" ]; then echo "skip  rtshaders: no ezEngine release at EZ_ZIP=${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}"
           elif [ ! -x "${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  rtshaders: no llvm-mingw (tools/setup-toolchain.sh mingw)"
           else LINES_SHOWN=4 step rtshaders tests/gfx/runtime-shaders.sh; fi ;;

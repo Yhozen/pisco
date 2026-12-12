@@ -2,6 +2,9 @@
 // The null GPU back end (Node): consumes the ring, completes fences and presents at once, checks that every
 // pipeline's shaders were translated (shaders/<digest>.wgsl beside the app; a DXBC shader without them is translated
 // here, from the bytes its pipeline state carries, as the page's back end does), and can write a text trace.
+// A SPIR-V pipeline's trailer (its stages' entry points and specialization constants) is checked against the
+// translations' JSON: an entry point the translation lacks is an error (counted as the explicit records' are); a
+// constant frozen at build time to another value is said once.
 // Work that only moves bytes of guest memory runs for real (buffer copies between buffers with backing, the
 // console's memory operations); nothing is drawn.
 // The explicit records (Direct3D 9's) are checked for what WebGPU would refuse and counted: every shader a
@@ -15,10 +18,16 @@ import { Ring, words } from './ring.js';
 import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { isExplicit, readShader, readSampler, readPipeline, readPass, readDraw, shaderInterface } from './records.js';
 import { translate, isDxbc } from './dxbc2wgsl.js';
+import { isSpirv, shaderDigest, psoTrailer } from './spirv.js';
 
 const R = Object.fromEntries(Object.entries(GPU).filter(([k]) => k.startsWith('R_')).map(([k, v]) => [v, k.slice(2)]));
 const L = Object.fromEntries(Object.entries(GPU).filter(([k]) => k.startsWith('L_')).map(([k, v]) => [v, k.slice(2)]));
-export function digestOf(g, at) { return Buffer.from(g.bytes(at + 4, 16)).toString('hex'); }
+// a shader blob's digest: a DXBC container's bytes 4 to 20; a SPIR-V module's (size: its bytes) the SHA-256 of them (spirv.js)
+export function digestOf(g, at, size) {
+  const head = g.bytes(at, 4);
+  if (size && head[0] === 0x03 && head[1] === 0x02 && head[2] === 0x23 && head[3] === 0x07) return shaderDigest(g.copy(at, size));
+  return Buffer.from(g.bytes(at + 4, 16)).toString('hex');
+}
 // a DXGI format's texel block: its side (4 for the block-compressed formats BC1 to BC7) and its bytes. Before, every
 // texel was taken as 4 bytes, so each write of BC1, BC4, an 8- or 16-bit format, and each level of a compressed
 // texture smaller than 4 x 4, was counted as inconsistent (Testing Chambers counted 952 of its 1,526 while it loads)
@@ -33,6 +42,7 @@ export function startNull(memory, addr, { dir, log, wide = false }) {
   const out = tracePath ? fs.openSync(tracePath, 'w') : -1;
   let presents = 0, missing = 0;
   const atRunTime = new Map();   // digest -> translated at run time (true) or not translatable (false)
+  const said = new Set();       // what is logged once
   const trace = (s) => { if (out >= 0 && (onlyFrame === undefined || +onlyFrame === presents)) fs.writeSync(out, s + '\n'); };
   const fences = new Map(), res = new Map();
   const u64 = (lo, hi) => hi * 4294967296 + lo;
@@ -151,10 +161,23 @@ export function startNull(memory, addr, { dir, log, wide = false }) {
     case GPU.R_PSO: {
       const kind = w[2], base = at + 16, shaders = [];
       const stages = kind === 1 ? [[8, 'cs']] : [[8, 'vs'], [24, 'ps'], [40, 'ds'], [56, 'hs'], [72, 'gs']];
+      let trailer;
       for (const [o, name] of stages) {
         const off = Number(g.u64(base + o)), size = Number(g.u64(base + o + 8));
         if (!off || !size) continue;
-        const d = digestOf(g, at + off); shaders.push(`${name} ${d}`);
+        const d = digestOf(g, at + off, size); shaders.push(`${name} ${d}`);
+        if (isSpirv(g.bytes(at + off, 20))) {
+          // (the trailer: each stage's entry point and specialization constants, checked against the translation's JSON)
+          trailer ??= psoTrailer(g, at, n, base + (kind === 1 ? GPU.PSO_TRAILER_COMPUTE : GPU.PSO_TRAILER_GRAPHICS)) || {};
+          const t = trailer[(o - 8) / 16], stage = { cs: 'compute', vs: 'vertex', ps: 'pixel' }[name];
+          if (t) shaders.push(`(${t.entry ?? 'its entry'}${t.spec.length ? ` ${t.spec.map(([i, v]) => `${i}=${v}`).join(' ')}` : ''})`);
+          const j = dir && path.join(dir, 'shaders', `${d}.json`);
+          if (j && fs.existsSync(j)) {
+            const info = JSON.parse(fs.readFileSync(j, 'utf8'));
+            if (t?.entry && !info.entries?.some((e) => e.name === t.entry && e.stage === stage)) wrong(`pipeline ${w[0]}: ${name} shader ${d} has no ${stage} entry point "${t.entry}"`);
+            for (const [id, v] of t?.spec || []) if (info.frozen?.some((f) => f.id === id && f.bits !== v) && !said.has(`${d}|${id}|${v}`)) { said.add(`${d}|${id}|${v}`); log(`gpu: pipeline ${w[0]}: ${name} shader ${d}: specialization constant ${id} is ${v} here, frozen at its default when it was translated`); }
+          }
+        }
         if (!dir || fs.existsSync(path.join(dir, 'shaders', `${d}.wgsl`))) continue;
         if (!atRunTime.has(d)) {
           const bytes = g.copy(at + off, size), t0 = performance.now();
