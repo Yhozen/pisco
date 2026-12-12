@@ -26,6 +26,18 @@ tutorial. A new variable, <code>PERF_LIMITS</code>, gives a workload a floor of 
 <li><b>Checked</b>: with these floors none of the 66 would have failed (at 3 % for all, 4 would have). A test on made-up times: +4.5 % passes at 5 %; +8 % on the tutorial passes at 10 % and fails without <code>PERF_LIMITS</code>.</li>
 </ul>
 
+<h3>A lock op on an operand that is not aligned no longer stops the app <span class="d">2026-12-12</span><span class="tag">PR #307</span></h3>
+<p><code>xchg</code> with memory, <code>xadd</code>, <code>cmpxchg</code> and the <code>lock</code> forms are wasm atomics in the lifted C, and a wasm atomic on an
+address that is not a multiple of its size traps: the app stopped where the CPU goes on. Now an operand that is not
+aligned goes to a slow path out of line. Inside an aligned 8-byte word it is a compare-exchange of the word, atomic
+as on the CPU; across 8 bytes it is a plain read and write (wasm has nothing atomic that covers it). The six forms
+are gone from <code>tools/proofs/x86/known32.txt</code>.</p>
+<ul>
+<li><b>Tests</b>: five more forms on an operand at any byte (<code>lock_sub32_mu</code>, <code>lock_and32_mu</code>, <code>lock_xor32_mu</code>, <code>lock_xadd16_mu</code>, <code>cmpxchg16_mu</code>) reach the slow path's other arms; a fault planted in its sub, and and xor arms passed the six old forms and fails the new ones.</li>
+<li><b>The speed gate</b>: the 16- and 32-bit atomic forms grow by an alignment test and the slow path's call (the cost table's 32 lines, and the five new forms); the games' hot code has no atomics. Against <code>main</code> on 2026-12-12: <code>perf32</code> within its limits, Narbacular Drop's level +0.6 % (noise 1.7 %) and tutorial 0.0 %, both traces as recorded. <code>bench</code>'s code did not change (its wasm is the same instruction for instruction); its <code>bytes</code> read +4.2 %, which an A/A run with the same wasm on both sides also gives on this machine.</li>
+<li>Held from 2026-12-09 to 12-12 because Tag's trace moved with it; the cause was where Tag's heap began (#294).</li>
+</ul>
+
 <h3>xadd of a register with itself ends with the sum <span class="d">2026-12-12</span><span class="tag">PR #305</span></h3>
 <p><code>xadd ecx, ecx</code> left ECX as it was; the CPU leaves the sum (it writes the source, then the destination). The lifter
 wrote them the other way round. insnseq32 found it (finding 14 on the research page), and <code>known32seq.txt</code> listed it.
