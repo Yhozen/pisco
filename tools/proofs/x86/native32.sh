@@ -9,12 +9,13 @@
 #                            any program is: <out>/win/forms.c, <out>/dos/forms.c, glue.h
 #   native32.sh test <out>   lift, then <out>/native32-win and <out>/native32-dos (native32.c with the real rt/cpu.h)
 #                            run each form's bytes on the CPU, through x86spec32.h and through the lifted C from
-#                            PROOFS_VECTORS (2000) states each (registers and run32.h's memory window); then, with
-#                            wasi-sdk and Node, each program's lifted C again built for wasm32 as an app's is
-#                            (wasm32.c), from the same states against the same CPU. Prints a summary line for each.
-#                            Exit status 1 when the specification differs from the CPU in any form, or the lifted C
-#                            in a form known32.txt does not list for that program and build (or the list names a form
-#                            that agrees)
+#                            PROOFS_VECTORS (2000) states each (registers and run32.h's memory window; PROOFS_SEED:
+#                            another set of states than the fixed one, 0; `native32-win case <form> @<n> <seed>` makes
+#                            one again); then, with wasi-sdk and Node, each program's lifted C again built for wasm32
+#                            as an app's is (wasm32.c), from the same states against the same CPU. Prints a summary
+#                            line for each. Exit status 1 when the specification differs from the CPU in any form, or
+#                            the lifted C in a form with a kind known32.txt does not list for that program and build,
+#                            by form or by class (or, from 2,000 states up, a line that names a form finds it agreeing)
 #
 # Needs x86-64 with a kernel that runs 32-bit code (IA32 emulation), clang and lld-link, objcopy, python3, and the
 # built lifter; for the wasm runs, wasi-sdk (WASI_SDK, default ~/tools/wasi-sdk-34.0-x86_64-linux:
@@ -49,26 +50,34 @@ lift() {
       case $f in *_bitmask|*_extract_lane) echo "unsigned $f();";; *) echo "v128_t $f();";; esac; done; } > "$o/stub/wasm_simd128.h"
 }
 
-# known32.txt's lines for a program and a build (native or wasm; `*` for either), as "<form> <kind>"
+# known32.txt's lines for a program and a build (native or wasm; `*` for either), as "<form> <kind>"; a class line's
+# form is `*`: that kind is allowed in every form
 known() { sed 's/#.*//' "$H/known32.txt" | awk -v p="$1" -v b="$2" 'NF >= 4 && ($1 == p || $1 == "*") && ($2 == b || $2 == "*") { print $3 " " $4 }'; }
-# unlisted <log> <program> <build>: the differences of the lifted C there that known32.txt does not list
-unlisted() { grep ^LIFTED "$1" | sed 's/^LIFTED \([^ ]*\) \([a-z0-9]*\):.*/\1 \2/' | grep -vxF -f <(known "$2" "$3"; echo "-"); }
-# gone <log> <program> <build>: the forms known32.txt lists there that do not differ (take them off the list)
-gone() { known "$2" "$3" | grep -vxF -f <(grep ^LIFTED "$1" | sed 's/^LIFTED \([^ ]*\) \([a-z0-9]*\):.*/\1 \2/'; echo "-"); }
+# the log's LIFTED lines as "<form> <kind>"
+lifted() { grep ^LIFTED "$1" | sed 's/^LIFTED \([^ ]*\) \([a-z0-9]*\):.*/\1 \2/'; }
+# unlisted <log> <program> <build>: the differences of the lifted C there that known32.txt does not list, by form or
+# by class
+unlisted() { lifted "$1" | awk -v known="$(known "$2" "$3")" 'BEGIN { n = split(known, l, "\n"); for (i = 1; i <= n; i++) k[l[i]] = 1 }
+  !($0 in k) && !(("* " $2) in k)'; }
+# gone <log> <program> <build>: the forms known32.txt lists by name there that do not differ so (take them off the
+# list); a class line is not asked
+gone() { known "$2" "$3" | grep -v '^\* ' | grep -vxF -f <(lifted "$1"; echo "-"); }
 # check <log> <program> <build> <where> <as>: the summary line, then the differences against the list
 check() {
   local bad
-  echo "x86-32 ($2): $4, $(tail -1 "$1" | sed 's/^native32: //')"
+  echo "x86-32 ($2): $4${seed:+ from seed $seed}, $(tail -1 "$1" | sed 's/^native32: //')"
   grep "reached outside" "$1"
   bad=$(unlisted "$1" "$2" "$3")
-  [ -z "$bad" ] || { echo "x86-32 ($2): the lifted C$5 differs from the CPU where known32.txt does not say so: $(echo $bad)"; grep ^LIFTED "$1" | head -5; return 1; }
+  # (the LIFTED lines of those, first ones first: a line to run each again)
+  [ -z "$bad" ] || { echo "x86-32 ($2): the lifted C$5 differs from the CPU where known32.txt does not say so: $(echo $bad)"
+    grep -F -f <(echo "$bad" | awk '{ print "LIFTED " $1 " " $2 ":" }') "$1" | head -5; return 1; }
   # (with fewer states than the default, a rare difference may not be met: the list is not asked then)
   [ "${PROOFS_VECTORS:-2000}" -lt 2000 ] || bad=$(gone "$1" "$2" "$3")
   [ -z "$bad" ] || { echo "x86-32 ($2): known32.txt lists differences the lifted C$5 does not have: $(echo $bad)"; return 1; }
 }
 
 test_() {
-  local o=$1 rc kind ok=0 dos n=${PROOFS_VECTORS:-2000} w=${WASI_SDK:-$HOME/tools/wasi-sdk-34.0-x86_64-linux} s mem limits wasm=1
+  local o=$1 rc kind ok=0 dos n=${PROOFS_VECTORS:-2000} seed=${PROOFS_SEED:-} w=${WASI_SDK:-$HOME/tools/wasi-sdk-34.0-x86_64-linux} s mem limits wasm=1
   lift "$o" || return 1
   [ -x "$w/bin/clang" ] && command -v node > /dev/null || wasm=
   for kind in win dos; do
@@ -76,7 +85,7 @@ test_() {
     # (no PIE: call32.s and the stack it runs 32-bit code on are below 4 GiB)
     clang -O1 -w -no-pie $dos -DGUEST_BITS=32 -I "$o/stub" -I "$R/rt" -I "$H" -DLIFTED="\"$o/$kind/forms.c\"" -DGLUE="\"$o/glue.h\"" \
       -DTEXT_BIN="\"$o/forms.bin\"" -DTEXT_AT=0x20001000u -o "$o/native32-$kind" "$H/native32.c" "$H/call32.s" -lm || return 1
-    "$o/native32-$kind" random "$n" > "$o/native32-$kind.log"; rc=$?
+    "$o/native32-$kind" random "$n" "${seed:-0}" > "$o/native32-$kind.log"; rc=$?
     [ $rc = 3 ] && { echo "skip  x86-32: $(tail -1 "$o/native32-$kind.log" | sed 's/^native32: //')"; return 0; }
     [ $rc = 0 ] || { echo "x86-32 ($kind): on this CPU, $(tail -1 "$o/native32-$kind.log" | sed 's/^native32: //')"; grep "^SPEC\|reached outside" "$o/native32-$kind.log" | head -5; ok=1; continue; }
     check "$o/native32-$kind.log" $kind native "on this CPU" "" || ok=1
@@ -91,7 +100,7 @@ test_() {
     "$w/bin/clang" --target=wasm32-wasip1-threads -matomics -mbulk-memory -msimd128 -mnontrapping-fptoint -msign-ext -mllvm -wasm-enable-sjlj -O2 \
       -fno-strict-aliasing -Wno-everything $limits -I "$R/rt" -I "$H" -DGUEST_BITS=32 $dos ${dos:+-fno-delete-null-pointer-checks} -DGLUE="\"$o/glue.h\"" \
       -mexec-model=reactor -Wl,--no-stack-first,--global-base=2097152,--shared-memory,--export=__stack_pointer$mem -o "$o/wasm32-$kind.wasm" "$o/$kind/forms.c" "$H/wasm32.c" -lsetjmp || return 1
-    "$o/native32-$kind" runs "$n" 0 | node --no-warnings "$H/wasm32.mjs" "$o/wasm32-$kind.wasm" | "$o/native32-$kind" random "$n" 0 /dev/stdin > "$o/wasm32-$kind.log"; s="${PIPESTATUS[*]}"
+    "$o/native32-$kind" runs "$n" "${seed:-0}" | node --no-warnings "$H/wasm32.mjs" "$o/wasm32-$kind.wasm" | "$o/native32-$kind" random "$n" "${seed:-0}" /dev/stdin > "$o/wasm32-$kind.log"; s="${PIPESTATUS[*]}"
     [ "$s" = "0 0 0" ] || { echo "x86-32 ($kind): the run as wasm stopped (native32 runs, node, native32 random: $s)"; ok=1; continue; }
     check "$o/wasm32-$kind.log" $kind wasm "as wasm" " as wasm" || ok=1
   done
