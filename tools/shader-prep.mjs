@@ -108,7 +108,7 @@ function spirv(mod, digest) {
     const r = rewrite(bytes);
     fs.writeFileSync(s, r.bytes);
     run(naga, [s, w]);
-    const done = finish(fs.readFileSync(w, 'utf8'), r.info, f.frozen);
+    const done = finish(fs.readFileSync(w, 'utf8'), r.info, f.frozen, f.derived);
     fs.writeFileSync(v, done.wgsl); run(naga, [v]);
     return done;
   };

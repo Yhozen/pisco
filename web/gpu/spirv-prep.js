@@ -1,22 +1,31 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // spirv-prep: what tools/shader-prep.mjs does to a Vulkan SPIR-V module around spirv-opt and naga, on the module's
 // words (plain JavaScript, as dxbc2wgsl.js is, so that a back end could run it too). Three steps:
-//   freeze(bytes, all)    spec constants naga cannot keep as WGSL overrides become constants: those an
-//                         OpSpecConstantOp or an array length reads, and the workgroup size's (LocalSizeId, the
-//                         WorkgroupSize built-in). all: every one (when naga refused the module with them kept).
-//                         spirv-opt --fold-spec-const-op-composite then folds what reads them.
+//   freeze(bytes, all)    spec constants naga cannot keep as WGSL overrides become constants: those an array
+//                         length or the workgroup size reads (LocalSizeId, the WorkgroupSize built-in), and an
+//                         OpSpecConstantOp that is no 32-bit scalar sum of others. One that is becomes a spec
+//                         constant of its own (an id from 60000) that finish() writes as an override initialised
+//                         from the others. all: every one (when naga refused the module with them kept).
+//                         spirv-opt --fold-spec-const-op-composite then folds what reads the frozen ones.
 //   rewrite(bytes)        after spirv-opt --split-combined-image-sampler: the bindings (below), push constants as a
 //                         read-only storage buffer, what naga refuses that is cheap to change (OpIsNan, OpIsInf, a
-//                         write of gl_PointSize, a std140 array of scalars or 2-vectors in a uniform block); and what
-//                         the JSON says.
-//   finish(wgsl, info)    naga's WGSL with the y of the vertex position times the override pisco_ysign, and the JSON.
+//                         write of gl_PointSize, a std140 array of scalars or 2-vectors in a uniform block, a struct
+//                         whose first member is past offset 0, an input attachment, a uniform texel buffer, an
+//                         array of images or samplers); and what the JSON says.
+//   finish(wgsl, info)    naga's WGSL with the y of the vertex position times the override pisco_ysign, the derived
+//                         overrides, texel buffer reads by format, workgroupUniformLoad for a workgroup atomic
+//                         whose value decides whether a barrier runs; and the JSON.
 // Bindings (the DXIL scheme, so a back end resolves them against a root signature as it does a DXIL shader's): a
 // descriptor (set s, binding b) is (space s, register b) of the class of its type, at @binding(b + 100 * s) of the
 // class's group: a uniform buffer cbv @group(0), a sampled image, uniform texel buffer or input attachment srv
 // @group(1), a sampler @group(2), a storage buffer, storage image or storage texel buffer uav @group(3). A combined
 // image sampler is split by spirv-opt into an image (srv) and a sampler (sampler) at the same (s, b). Push constants:
 // space 9, register 0, cbv, @group(0) @binding(900), as `var<storage, read>` (their offsets are std430's, which a
-// WGSL uniform block cannot always have).
+// WGSL uniform block cannot always have). An input attachment is a 2D image the shader fetches at its pixel (srv). A
+// uniform texel buffer is a read-only storage buffer of words (srv), read by a function that decodes the texel by the
+// override <name>_format (the DXGI format of the view, which the back end sets). An array of N images or samplers is
+// N of them at registers b to b + N - 1: the first at the array's @binding, the others at 901 and up of the group. A
+// storage buffer the shader never writes says so ("readonly" in the JSON): the back end does not read it back.
 import { MODELS } from './spirv.js';
 
 export const SET_STRIDE = 100, PUSH_SPACE = 9, PUSH_BINDING = 900;
@@ -83,38 +92,110 @@ function uses(x, fnId, seen = new Set()) {
   return out;
 }
 
-// ---- step 1: spec constants frozen to their defaults ----
+// ---- step 1: spec constants frozen to their defaults, or made WGSL overrides ----
+// naga has no OpSpecConstantOp. One of a scalar type whose operation WGSL has (vkQuake's IEqual, LogicalOr, Select on a
+// float, IAdd) becomes a spec constant of its own (SpecId DERIVED_ID and up, its value at the defaults) that finish()
+// writes as an override computed from the others: `override o: f32 = select(2f, 8f, scaled_lm);`, so a pipeline's
+// specialization still decides it. One that sizes an array or the workgroup, or that WGSL cannot say, is frozen as
+// before: its spec constants become constants and the operation its value (or spirv-opt folds it).
 const SPEC = new Set([OP.SpecConstantTrue, OP.SpecConstantFalse, OP.SpecConstant]);
+export const DERIVED_ID = 60000;
+// SPIR-V opcode -> [WGSL operator or function, operand class]: 'u' unsigned ints, 's' signed, 'r' the result's type,
+// 'b' bools, 'sel' Select, '1' one operand
+const SPEC_OPS = {
+  128: ['+', 'r'], 130: ['-', 'r'], 132: ['*', 'r'], 134: ['/', 'u'], 135: ['/', 's'], 137: ['%', 'u'], 138: ['%', 's'],
+  194: ['>>', 'shu'], 195: ['>>', 'shs'], 196: ['<<', 'shr'], 197: ['|', 'r'], 198: ['^', 'r'], 199: ['&', 'r'], 200: ['~', '1r'], 126: ['-', '1s'],
+  164: ['==', 'b'], 165: ['!=', 'b'], 166: ['||', 'b'], 167: ['&&', 'b'], 168: ['!', '1b'], 169: ['select', 'sel'],
+  170: ['==', 'u'], 171: ['!=', 'u'], 172: ['>', 'u'], 173: ['>', 's'], 174: ['>=', 'u'], 175: ['>=', 's'], 176: ['<', 'u'], 177: ['<', 's'], 178: ['<=', 'u'], 179: ['<=', 's'],
+};
+// an operation's value at the operands' bits (32-bit ints and bools; Select takes any bits)
+function evalOp(op, a, b, c) {
+  const s = (v) => v | 0, u = (v) => v >>> 0, t = (v) => (v ? 1 : 0);
+  switch (op) {
+  case 128: return u(a + b); case 130: return u(a - b); case 132: return u(Math.imul(a, b));
+  case 134: return b ? u(Math.floor(u(a) / u(b))) : 0; case 135: return b ? u(Math.trunc(s(a) / s(b))) : 0;
+  case 137: return b ? u(u(a) % u(b)) : 0; case 138: return b ? u(s(a) % s(b)) : 0;
+  case 194: return u(a) >>> (b & 31); case 195: return u(s(a) >> (b & 31)); case 196: return u(a << (b & 31));
+  case 197: return u(a | b); case 198: return u(a ^ b); case 199: return u(a & b); case 200: return u(~a); case 126: return u(-s(a));
+  case 164: return t(!!a === !!b); case 165: return t(!!a !== !!b); case 166: return t(a || b); case 167: return t(a && b); case 168: return t(!a);
+  case 169: return a ? b : c;
+  case 170: return t(u(a) === u(b)); case 171: return t(u(a) !== u(b)); case 172: return t(u(a) > u(b)); case 173: return t(s(a) > s(b));
+  case 174: return t(u(a) >= u(b)); case 175: return t(s(a) >= s(b)); case 176: return t(u(a) < u(b)); case 177: return t(s(a) < s(b));
+  case 178: return t(u(a) <= u(b)); case 179: return t(s(a) <= s(b));
+  default: return undefined;
+  }
+}
+// a scalar constant's bits (undefined: not a 32-bit-or-less scalar constant)
+const scalarBits = (x, d) => {
+  const op = opOf(d);
+  if (op === OP.ConstantTrue || op === OP.SpecConstantTrue) return 1;
+  if (op === OP.ConstantFalse || op === OP.SpecConstantFalse) return 0;
+  if ((op === OP.Constant || op === OP.SpecConstant) && d.length === 4) return d[3] >>> 0;
+  return undefined;
+};
 export function freeze(bytes, all = false) {
   const m = parse(bytes), x = index(m), want = new Set();
+  // (the spec constants and operations a value is made of)
   const visit = (id) => {
     const d = x.defs.get(id); if (!d) return; const op = opOf(d);
     if (SPEC.has(op)) want.add(id);
     else if (op === OP.SpecConstantComposite) for (let k = 3; k < d.length; k++) visit(d[k]);
-    else if (op === OP.SpecConstantOp) for (let k = 4; k < d.length; k++) visit(d[k]);
+    else if (op === OP.SpecConstantOp) { want.add(id); for (let k = 4; k < d.length; k++) visit(d[k]); }
   };
+  // the operations a WGSL override can be: a scalar result of 32 bits or a bool, operands constants, spec constants
+  // or such operations
+  const scalarType = (t) => { const d = x.defs.get(t); return d && (opOf(d) === OP.TypeBool || ((opOf(d) === OP.TypeInt || opOf(d) === OP.TypeFloat) && d[2] <= 32)); };
+  const derivable = new Set();
+  for (const i of m.insts) {
+    if (opOf(i) !== OP.SpecConstantOp) continue;
+    const ok = SPEC_OPS[i[3]] && scalarType(i[1]) && i.slice(4).every((o) => { const d = x.defs.get(o); return d && (derivable.has(o) || (scalarBits(x, d) !== undefined && scalarType(d[1]))); });
+    if (ok) derivable.add(i[2]); else visit(i[2]);
+  }
   for (const [id, d] of x.defs) {
     const op = opOf(d);
-    if (all && SPEC.has(op)) want.add(id);
-    if (op === OP.SpecConstantOp) visit(id);
+    if (all && (SPEC.has(op) || op === OP.SpecConstantOp)) visit(id);
     if (op === OP.TypeArray) visit(d[3]);
     if (deco(x, id, DEC.BuiltIn)?.[3] === 25) visit(id);   // WorkgroupSize
   }
   for (const i of m.insts) if (opOf(i) === OP.ExecutionModeId && i[2] === 38) for (let k = 3; k < i.length; k++) visit(i[k]);   // LocalSizeId
-  if (!want.size) return { bytes, frozen: [], fold: false };
-  const frozen = [];
+  // values at the defaults, in the module's order (an operation's operands come before it)
+  const val = new Map();
+  for (const i of m.insts) {
+    const r = resultAt(opOf(i)); if (r !== 2) continue;
+    if (opOf(i) === OP.SpecConstantOp) { if (derivable.has(i[2])) val.set(i[2], evalOp(i[3], ...i.slice(4).map((o) => val.get(o)))); }
+    else { const b = scalarBits(x, i); if (b !== undefined) val.set(i[2], b); }
+  }
+  const frozen = [], derived = [];
   m.insts = m.insts.filter((i) => !(opOf(i) === OP.Decorate && i[2] === DEC.SpecId && want.has(i[1])));
-  let fold = false;
+  let fold = false, next = DERIVED_ID;
+  const asConstant = (i, bits) => {   // OpSpecConstantOp -> OpConstant (True, False) of its value
+    const bool = opOf(x.defs.get(i[1])) === OP.TypeBool;
+    i.splice(0, i.length, ...(bool ? ins(bits ? OP.ConstantTrue : OP.ConstantFalse, i[1], i[2]) : ins(OP.Constant, i[1], i[2], bits >>> 0)));
+  };
+  const decorate = [];
   for (const i of m.insts) {
     const op = opOf(i);
     if (SPEC.has(op) && want.has(i[2])) {
       const spec = deco(x, i[2], DEC.SpecId)?.[3], type = typeName(x, i[1]);
       frozen.push({ id: spec, type, bits: op === OP.SpecConstant ? i[3] >>> 0 : op === OP.SpecConstantTrue ? 1 : 0 });
       i[0] = { [OP.SpecConstant]: OP.Constant, [OP.SpecConstantTrue]: OP.ConstantTrue, [OP.SpecConstantFalse]: OP.ConstantFalse }[op];
+    } else if (op === OP.SpecConstantOp && derivable.has(i[2])) {
+      const bits = val.get(i[2]);
+      if (want.has(i[2])) { asConstant(i, bits); continue; }
+      // (an operand: an override by its SpecId, or a literal)
+      const arg = (o) => { const d = x.defs.get(o), spec = deco(x, o, DEC.SpecId)?.[3] ?? derived.find((e) => e.ref === o)?.id;
+        return { type: typeName(x, d[1]), bits: val.get(o), ...(spec !== undefined && !want.has(o) ? { spec } : {}) }; };
+      const e = { id: next++, ref: i[2], type: typeName(x, i[1]), op: i[3], args: i.slice(4).map(arg), bits };
+      derived.push(e);
+      const bool = e.type === 'bool';
+      i.splice(0, i.length, ...(bool ? ins(bits ? OP.SpecConstantTrue : OP.SpecConstantFalse, i[1], i[2]) : ins(OP.SpecConstant, i[1], i[2], bits >>> 0)));
+      decorate.push(ins(OP.Decorate, i[2], DEC.SpecId, e.id));
     } else if (op === OP.SpecConstantComposite || op === OP.SpecConstantOp) fold = true;
   }
+  if (decorate.length) m.insts.splice(firstDecorate(m), 0, ...decorate);
   frozen.sort((a, b) => a.id - b.id);
-  return { bytes: emit(m), frozen, fold };
+  if (!want.size && !derived.length) return { bytes, frozen: [], fold: false, derived: [] };
+  return { bytes: emit(m), frozen, fold, derived: derived.map(({ ref, ...e }) => e) };
 }
 // a scalar type as WGSL names it (an override's type)
 function typeName(x, t) {
@@ -129,8 +210,16 @@ function typeName(x, t) {
 
 // ---- step 2: bindings, push constants, and what naga refuses ----
 export function rewrite(bytes) {
-  const m = parse(bytes); order(m); let x = index(m);
+  const m = parse(bytes); order(m);
   const fixes = [];
+  // images naga has none of: input attachments, texel buffers, arrays of images (below)
+  const B = builder(m), split = new Map();
+  leadingOffsets(m, B, fixes);
+  inputAttachments(m, B, fixes);
+  const texels = texelBuffers(m, B, fixes);
+  imageArrays(m, B, fixes, split);
+  if (fixes.length) order(m);
+  let x = index(m);
   // the workgroup size: a WorkgroupSize constant (frozen by step 1) says it over LocalSize; LocalSizeId becomes LocalSize
   const wgConst = [...x.defs.keys()].find((id) => deco(x, id, DEC.BuiltIn)?.[3] === 25);
   const wg = wgConst && opOf(x.defs.get(wgConst)) === OP.ConstantComposite ? x.defs.get(wgConst).slice(3).map((c) => constValue(x, c)) : null;
@@ -143,7 +232,7 @@ export function rewrite(bytes) {
     } else if (opOf(i) === OP.ExecutionMode && i[2] === 17 && wg && wg.every((n) => n !== undefined)) i.splice(3, 3, ...wg);
   }
   // resources
-  const resources = new Map(), decorate = [];
+  const resources = new Map(), decorate = [], extra = {};
   let pushVars = 0;
   const strip = (t) => { let count = 1; for (;;) { const d = x.defs.get(t); if (d && opOf(d) === OP.TypeArray) { count *= constValue(x, d[3]) ?? 1; t = d[2]; } else if (d && opOf(d) === OP.TypeRuntimeArray) { count = 0; t = d[2]; } else return [t, count]; } };
   const imageKind = (d) => {
@@ -166,7 +255,8 @@ export function rewrite(bytes) {
       resources.set(`0/${PUSH_BINDING}`, { kind: 'cbv', space: PUSH_SPACE, register: 0, count: 1, resourceKind: RK.cbuffer, group: GROUP.cbv, binding: PUSH_BINDING, push: true, id });
       continue;
     }
-    if (sc === SC.Uniform) { kind = deco(x, t, DEC.BufferBlock) ? 'uav' : 'cbv'; rk = kind === 'cbv' ? RK.cbuffer : RK.structured; }
+    if (texels.has(id)) { kind = 'srv'; rk = RK.typed; }
+    else if (sc === SC.Uniform) { kind = deco(x, t, DEC.BufferBlock) ? 'uav' : 'cbv'; rk = kind === 'cbv' ? RK.cbuffer : RK.structured; }
     else if (sc === SC.StorageBuffer) { kind = 'uav'; rk = RK.structured; }
     else if (op === OP.TypeImage) { kind = d[7] === 2 ? 'uav' : 'srv'; rk = imageKind(d); }
     else if (op === OP.TypeSampler) { kind = 'sampler'; rk = RK.sampler; }
@@ -175,13 +265,20 @@ export function rewrite(bytes) {
     const set = deco(x, id, DEC.DescriptorSet), bind = deco(x, id, DEC.Binding);
     const s = set ? set[3] : 0, b = bind ? bind[3] : 0;
     if (s >= PUSH_SPACE || b >= SET_STRIDE) throw new Error(`descriptor set ${s} binding ${b} of ${x.names.get(id) || `%${id}`}: outside the scheme (sets 0 to 8, bindings 0 to 99)`);
-    const group = GROUP[kind], binding = b + SET_STRIDE * s;
+    // (an array's element past the first: register b + k, at a @binding of the group's above the scheme's)
+    const el = split.get(id), group = GROUP[kind], binding = el?.element ? (extra[group] = (extra[group] ?? ELEMENT_BINDING) + 1) - 1 : b + SET_STRIDE * s;
+    if (binding > 999) throw new Error(`more array elements than the bindings above ${ELEMENT_BINDING}`);
     if (set) set[3] = group; else decorate.push(ins(OP.Decorate, id, DEC.DescriptorSet, group));
     if (bind) bind[3] = binding; else decorate.push(ins(OP.Decorate, id, DEC.Binding, binding));
-    resources.set(`${group}/${binding}`, { kind, space: s, register: b, count, resourceKind: rk, group, binding, id });
+    // (a storage buffer the shader never writes, NonWritable on it or on each member of its struct: the back end does not
+    // read it back after the work. vkQuake's indirect.comp reads the visibility the CPU writes for the next frame there;
+    // read back, the GPU's old copy went over it, and the world drew few surfaces)
+    const mems = x.members.get(t) || [], nmem = d && opOf(d) === OP.TypeStruct ? d.length - 2 : 0;
+    const readonly = kind === 'uav' && rk === RK.structured && (!!deco(x, id, DEC.NonWritable) || (nmem > 0 && new Set(mems.filter((m) => m[3] === DEC.NonWritable).map((m) => m[2])).size === nmem));
+    resources.set(`${group}/${binding}`, { kind, space: s, register: b + (el?.element ?? 0), count: el ? 1 : count, resourceKind: rk, group, binding, id, ...(readonly ? { readonly } : {}), ...(texels.has(id) ? { texel: texels.get(id) } : {}) });
   }
   // (StorageBuffer is SPIR-V 1.3's; before, an extension's)
-  if (pushVars && m.header[1] < 0x10300 && !m.insts.some((i) => opOf(i) === OP.Extension && literal(i, 1)[0] === 'SPV_KHR_storage_buffer_storage_class')) {
+  if ((pushVars || texels.size) && m.header[1] < 0x10300 && !m.insts.some((i) => opOf(i) === OP.Extension && literal(i, 1)[0] === 'SPV_KHR_storage_buffer_storage_class')) {
     const k = m.insts.findIndex((i) => opOf(i) !== OP.Capability);
     m.insts.splice(k, 0, ins(OP.Extension, ...words('SPV_KHR_storage_buffer_storage_class')));
   }
@@ -211,8 +308,11 @@ export function rewrite(bytes) {
       const base = x.defs.get(i[3]); if (!base || opOf(base) !== OP.Variable || base[3] !== SC.Output) continue;
       const st = strip(ptee(x, base[1]))[0], mem = psMember.get(st);
       if (mem === undefined) continue;
-      // (gl_PerVertex, or gl_out[] of an array of them: the member's index is the last one)
-      if (constValue(x, i[i.length - 1]) === mem) ptrs.add(i[2]);
+      // (gl_PerVertex, or gl_out[] of an array of them: the member's index is the one after the arrays' indices, and
+      // only a chain that stops there points at the point size: gl_ClipDistance[1] ends in a 1 too)
+      let depth = 0;
+      for (let t = ptee(x, base[1]), d = x.defs.get(t); d && (opOf(d) === OP.TypeArray || opOf(d) === OP.TypeRuntimeArray); t = d[2], d = x.defs.get(t)) depth++;
+      if (i.length === 5 + depth && constValue(x, i[4 + depth]) === mem) ptrs.add(i[2]);
     }
     // (the stores go, and the access chains that only they used: naga refuses the built-in where any is)
     const before = m.insts.length;
@@ -259,6 +359,243 @@ export function rewrite(bytes) {
   specs.sort((a, b) => a.id - b.id);
   return { bytes: emit(m), info: { entries, inputs, resources, specs, fixes } };
 }
+// ---- images naga has none of ----
+// Ids, types and constants found or made: a new one goes before the first function, and order() then puts it after
+// what it names. A name or a decoration goes before the first decoration.
+function builder(m) {
+  const B = {
+    id: () => m.header[3]++,
+    type(op, ...w) {
+      const t = m.insts.find((i) => opOf(i) === op && i.length === w.length + 2 && w.every((v, k) => i[k + 2] === v));
+      if (t) return t[1];
+      const id = B.id(); B.global(ins(op, id, ...w)); return id;
+    },
+    constant(type, bits) {
+      const c = m.insts.find((i) => opOf(i) === OP.Constant && i[1] === type && i.length === 4 && i[3] === bits);
+      if (c) return c[2];
+      const id = B.id(); B.global(ins(OP.Constant, type, id, bits)); return id;
+    },
+    global(i) { const k = m.insts.findIndex((j) => opOf(j) === OP.Function); m.insts.splice(k < 0 ? m.insts.length : k, 0, i); },
+    annotate(...l) { m.insts.splice(firstDecorate(m), 0, ...l); },
+    // (what defines each id that has a type: OpLoad, OpFunctionParameter, a constant, a variable...)
+    defs() {
+      const types = new Set(m.insts.filter((i) => (opOf(i) >= 19 && opOf(i) <= 39) || opOf(i) === 5341).map((i) => i[1])), d = new Map();
+      for (const i of m.insts) if (i.length > 2 && types.has(i[1]) && !d.has(i[2]) && opOf(i) !== OP.Decorate && opOf(i) !== OP.Name) d.set(i[2], i);
+      d.types = new Map(m.insts.filter((i) => types.has(i[1]) && ((opOf(i) >= 19 && opOf(i) <= 39) || opOf(i) === 5341)).map((i) => [i[1], i]));
+      return d;
+    },
+  };
+  return B;
+}
+const OPI = { FunctionParameter: 55, Label: 248, ReturnValue: 254, VectorShuffle: 79, CompositeConstruct: 80, ConvertFToS: 110, Bitcast: 124, IAdd: 128,
+  SampledImage: 86, ImageFetch: 95, ImageRead: 98, Image: 100, IEqual: 170, Select: 169, MemberName: 6 };
+// image operations whose image (or sampled image) is their operand 3 and that have a result
+const IMAGE_OPS = new Set([87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 100, 101, 102, 103, 104, 105, 106, 107]);
+
+// A struct whose first member is not at offset 0 (vkQuake's modules: the members no stage reads were taken out, so a
+// fragment shader's push constants are { vec3 fog_color @64; float fog_density @76 }): naga's WGSL starts it at 0
+// all the same, and the shader reads other bytes. It gets members before it that fill the gap (an array of uvec4,
+// then u32s), and each index into it moves by their number, at whatever level of an access chain (a constant made
+// for the new index) or of an OpCompositeExtract or OpCompositeInsert it is.
+function leadingOffsets(m, B, fixes) {
+  const offs = new Map();   // struct -> [member, offset] decorations
+  for (const i of m.insts) if (opOf(i) === OP.MemberDecorate && i[3] === 35) { const l = offs.get(i[1]) || []; l.push(i); offs.set(i[1], l); }
+  const gaps = new Map();
+  for (const [t, l] of offs) { const first = Math.min(...l.map((d) => d[4])); if (first > 0 && first % 4 === 0) gaps.set(t, first); }
+  if (!gaps.size) return;
+  const u32 = B.type(OP.TypeInt, 32, 0), shift = new Map();
+  for (const [t, gap] of gaps) {
+    const pads = [], decos = [];
+    if (gap >= 16) {
+      const arr = B.id(); B.global(ins(OP.TypeArray, arr, B.type(OP.TypeVector, u32, 4), B.constant(u32, gap >> 4)));
+      B.annotate(ins(OP.Decorate, arr, DEC.ArrayStride, 16)); pads.push(arr);
+    }
+    for (let o = gap & ~15; o < gap; o += 4) pads.push(u32);
+    const k = pads.length; shift.set(t, k);
+    const st = m.insts.find((i) => opOf(i) === OP.TypeStruct && i[1] === t); st.splice(2, 0, ...pads);
+    for (const i of m.insts) if ((opOf(i) === OP.MemberDecorate || opOf(i) === OPI.MemberName) && i[1] === t) i[2] += k;
+    for (let j = 0, o = 0; j < k; j++) { decos.push(ins(OP.MemberDecorate, t, j, 35, o)); o += pads[j] === u32 ? 4 : gap & ~15; }
+    B.annotate(...decos);
+  }
+  // the indices into them, at every level of an access chain or a composite's literal indices (a struct with a gap
+  // may be a member of another, or an array's element): each index steps into the type, and one into such a struct moves
+  const def = B.defs(), pointee = (p) => def.types.get(def.get(p)?.[1])?.[3], typeOf = (v) => def.get(v)?.[1];
+  const walk = (t, at, n, index) => {   // index(j) -> [the index's value (undefined: not a constant), set(v)]
+    for (let j = at; j < at + n; j++) {
+      const d = def.types.get(t); if (!d) return;
+      const [k, set] = index(j), s = shift.get(t);
+      if (opOf(d) !== OP.TypeStruct) { t = d[2]; continue; }   // (a vector, matrix, array or run-time array: its element)
+      if (k === undefined) { if (s) throw new Error(`an index into a struct that is no constant (%${t})`); return; }
+      if (s) set(k + s);
+      t = d[2 + k + (s || 0)];
+    }
+  };
+  for (const i of [...m.insts]) {   // (a constant made goes before the functions: the list moves under a loop by index)
+    const op = opOf(i);
+    if (op === OP.AccessChain || op === OP.InBoundsAccessChain) {
+      walk(pointee(i[3]), 4, i.length - 4, (j) => {
+        const c = def.get(i[j]);
+        return [c && opOf(c) === OP.Constant ? c[3] : undefined, (v) => { i[j] = B.constant(c[1], v); }];
+      });
+    } else if (op === 81) walk(typeOf(i[3]), 4, i.length - 4, (j) => [i[j], (v) => { i[j] = v; }]);   // OpCompositeExtract
+    else if (op === 82) walk(typeOf(i[4]), 5, i.length - 5, (j) => [i[j], (v) => { i[j] = v; }]);   // OpCompositeInsert
+    else if (op === OPI.CompositeConstruct && shift.has(i[1])) throw new Error('a struct with a gap before its first member made whole');
+  }
+  fixes.push(`structs that start past 0 (${gaps.size})`);
+}
+
+// An input attachment (Dim SubpassData, read by OpImageRead at an offset from the fragment) becomes a 2D sampled image
+// (multisampled where it was) read with OpImageFetch at the fragment's position plus that offset, from a FragCoord
+// input made when there is none. Its descriptor is a view of the attachment (rt/windows-x64/vulkan.c writes an input
+// attachment's as a sampled image's), bound as a texture: WebGPU forbids it only while it is one of the pass's targets.
+function inputAttachments(m, B, fixes) {
+  const imgs = new Set(m.insts.filter((i) => opOf(i) === OP.TypeImage && i[3] === 6).map((i) => i[1]));
+  if (!imgs.size) return;
+  for (const i of m.insts) if (opOf(i) === OP.TypeImage && imgs.has(i[1])) { i[3] = 1; i[7] = 1; i[8] = 0; }
+  m.insts = m.insts.filter((i) => !(opOf(i) === OP.Capability && i[1] === 40) && !(opOf(i) === OP.Decorate && i[2] === 43));   // InputAttachment, InputAttachmentIndex
+  const def = B.defs(), reads = m.insts.filter((i) => opOf(i) === OPI.ImageRead && imgs.has(def.get(i[3])?.[1]));
+  fixes.push(`input attachments (${reads.length} reads)`);
+  if (!reads.length) return;
+  const float = B.type(OP.TypeFloat, 32), v4 = B.type(OP.TypeVector, float, 4), v2 = B.type(OP.TypeVector, float, 2), int = B.type(OP.TypeInt, 32, 1), v2i = B.type(OP.TypeVector, int, 2);
+  let fc = m.insts.find((i) => opOf(i) === OP.Decorate && i[2] === DEC.BuiltIn && i[3] === 15 && opOf(def.get(i[1]) || []) === OP.Variable)?.[1];
+  if (!fc) {
+    fc = B.id(); B.global(ins(OP.Variable, B.type(OP.TypePointer, SC.Input, v4), fc, SC.Input)); B.annotate(ins(OP.Decorate, fc, DEC.BuiltIn, 15));
+    for (const e of m.insts) if (opOf(e) === OP.EntryPoint && e[1] === 4) e.push(fc);
+  }
+  const lod0 = B.constant(int, 0);
+  for (const r of reads) {
+    const [, rt, res, img, coord, mask = 0, sample] = r;
+    if (mask & ~0x40) throw new Error(`an input attachment read with image operands 0x${mask.toString(16)}`);
+    const f = B.id(), xy = B.id(), ixy = B.id(), c = B.id();
+    m.insts.splice(m.insts.indexOf(r), 1, ins(OP.Load, v4, f, fc), ins(OPI.VectorShuffle, v2, xy, f, f, 0, 1), ins(OPI.ConvertFToS, v2i, ixy, xy), ins(OPI.IAdd, v2i, c, ixy, coord),
+      mask & 0x40 ? ins(OPI.ImageFetch, rt, res, img, c, 0x40, sample) : ins(OPI.ImageFetch, rt, res, img, c, 0x2, lod0));
+  }
+}
+
+// A uniform texel buffer (Dim Buffer, read by OpImageFetch) becomes a read-only storage buffer of 32-bit words at its
+// (set, binding), and each fetch a call of a function pisco_texel_<n>(i32) -> vec4<the sampled type>. finish()
+// writes that function's body: the texel decoded by the view's format, which the override pisco_texel_<n>_format (a
+// DXGI_FORMAT, rt/d3d12_cmd.h's descriptor word 2) says; the back end sets it from the bound view. Returns the
+// variables: id -> the override's name.
+function texelBuffers(m, B, fixes) {
+  const imgs = new Map(m.insts.filter((i) => opOf(i) === OP.TypeImage && i[3] === 5).map((i) => [i[1], i]));
+  const out = new Map();
+  if (!imgs.size) return out;
+  let def = B.defs();
+  const pointee = (p) => def.types.get(p)?.[3];
+  const vars = m.insts.filter((i) => opOf(i) === OP.Variable && i[3] === SC.UniformConstant && imgs.has(pointee(i[1])));
+  const u32 = B.type(OP.TypeInt, 32, 0), i32 = B.type(OP.TypeInt, 32, 1), ptrU = B.type(OP.TypePointer, SC.StorageBuffer, u32), zero = B.constant(i32, 0);
+  for (const v of vars) {
+    const img = imgs.get(pointee(v[1])), st = img[2], std = def.types.get(st), n = out.size;
+    if (img[7] === 2) throw new Error('a storage texel buffer');
+    const kind = opOf(std) === OP.TypeFloat ? 'f32' : std[3] ? 'i32' : 'u32', name = `pisco_texel_${n}`;
+    const rta = B.id(), struct = B.id(), ptr = B.id();
+    B.global(ins(OP.TypeRuntimeArray, rta, u32)); B.global(ins(OP.TypeStruct, struct, rta)); B.global(ins(OP.TypePointer, ptr, SC.StorageBuffer, struct));
+    B.annotate(ins(OP.Decorate, rta, DEC.ArrayStride, 4), ins(OP.Decorate, struct, DEC.Block), ins(OP.MemberDecorate, struct, 0, 35, 0), ins(OP.MemberDecorate, struct, 0, DEC.NonWritable), ins(OP.Decorate, v[2], DEC.NonWritable));
+    v[1] = ptr; v[3] = SC.StorageBuffer;
+    // the function: a stand-in body that reads the word (so that the variable is the entry point's), replaced by finish()
+    const v4 = B.type(OP.TypeVector, st, 4), fnT = B.type(33, v4, i32), fn = B.id(), p = B.id(), l = B.id(), a = B.id(), w = B.id(), c = B.id(), r = B.id();
+    m.insts.push(ins(OP.Function, v4, fn, 0, fnT), ins(OPI.FunctionParameter, i32, p), ins(OPI.Label, l), ins(OP.AccessChain, ptrU, a, v[2], zero, p), ins(OP.Load, u32, w, a),
+      ...(kind === 'u32' ? [] : [ins(OPI.Bitcast, st, c, w)]), ins(OPI.CompositeConstruct, v4, r, ...Array(4).fill(kind === 'u32' ? w : c)), ins(OPI.ReturnValue, r), ins(OP.FunctionEnd));
+    m.insts.splice(firstDecorate(m), 0, ins(OP.Name, fn, ...words(name)), ins(OPI.MemberName, struct, 0, ...words('texels')));
+    // its uses: the loads of it (and a sampled image or OpImage of those) go; a fetch is the call
+    def = B.defs();
+    const of = new Set(), gone = new Set();
+    for (let k = 0; k < m.insts.length; k++) {
+      const i = m.insts[k], op = opOf(i);
+      if (op === OP.Load && i[3] === v[2]) { of.add(i[2]); gone.add(i); }
+      else if ((op === OPI.SampledImage || op === OPI.Image) && of.has(i[3])) { of.add(i[2]); gone.add(i); }
+      else if (op === OPI.ImageFetch && of.has(i[3])) {
+        let coord = i[4];
+        if (def.get(coord)?.[1] !== i32) { const cc = B.id(); m.insts.splice(k++, 0, ins(OPI.Bitcast, i32, cc, coord)); coord = cc; }
+        m.insts[k] = ins(OP.FunctionCall, i[1], i[2], fn, coord);
+      } else if (op !== OP.Name && i.slice(1).some((id) => of.has(id))) throw new Error(`a texel buffer used by op ${op}`);
+    }
+    m.insts = m.insts.filter((i) => !gone.has(i));
+    out.set(v[2], `${name}_format`);
+  }
+  // (the buffer image types go: naga refuses the type itself)
+  const dead = new Set(imgs.keys());
+  for (const i of m.insts) if (opOf(i) === OP.TypeSampledImage && dead.has(i[2])) dead.add(i[1]);
+  for (const i of m.insts) if (opOf(i) === OP.TypePointer && dead.has(i[3])) dead.add(i[1]);
+  if ([...dead].some((t) => m.insts.some((i) => opOf(i) === OP.Variable && i[1] === t))) throw new Error('a texel buffer of a kind not rewritten (an array of them)');
+  m.insts = m.insts.filter((i) => !(((opOf(i) >= 19 && opOf(i) <= 39) && dead.has(i[1])) || (opOf(i) === OP.Capability && (i[1] === 46 || i[1] === 47))));   // SampledBuffer, ImageBuffer
+  fixes.push(`texel buffers (${vars.length})`);
+  return out;
+}
+
+// A constant-size array of images (WGSL has binding arrays only as an extension WebGPU lacks) becomes a variable for
+// each element: element k is register b + k of the binding's (set, binding), the first at the binding's own @binding,
+// the others at @binding(ELEMENT_BINDING) and up of the class's group. An element by a constant index is that
+// variable; by an index known only at run time, each image operation on it is made for every element and the results
+// picked with OpSelect on the index (N reads instead of one). split: variable -> { element }.
+export const ELEMENT_BINDING = 901;
+function imageArrays(m, B, fixes, split) {
+  let def = B.defs();
+  const pointee = (p) => def.types.get(p)?.[3];
+  const isArray = (t) => { const d = def.types.get(t); return d && opOf(d) === OP.TypeArray && [OP.TypeImage, OP.TypeSampler].includes(opOf(def.types.get(d[2]) || [])); };
+  const vars = m.insts.filter((i) => opOf(i) === OP.Variable && i[3] === SC.UniformConstant && isArray(pointee(i[1])));
+  if (!vars.length) return;
+  const cvalue = (id) => { const d = def.get(id); return d && opOf(d) === OP.Constant ? d[3] : undefined; };
+  let dynamic = 0;
+  for (const v of vars) {
+    const arr = def.types.get(pointee(v[1])), el = arr[2], n = cvalue(arr[3]);
+    if (!n || n > 16) throw new Error(`an array of ${n} images`);
+    const ptrEl = B.type(OP.TypePointer, SC.UniformConstant, el), decos = m.insts.filter((i) => opOf(i) === OP.Decorate && i[1] === v[2]);
+    const els = [];
+    for (let k = 0; k < n; k++) {
+      const id = B.id(); els.push(id); split.set(id, { element: k });
+      B.global(ins(OP.Variable, ptrEl, id, SC.UniformConstant));
+      B.annotate(...decos.map((d) => [d[0], id, ...d.slice(2)]));
+    }
+    m.insts = m.insts.filter((i) => i !== v && !decos.includes(i));
+    // (the array type goes, with its pointer types, when nothing else names them: naga enables binding arrays for it)
+    const ptrs = m.insts.filter((i) => opOf(i) === OP.TypePointer && i[3] === arr[1]).map((i) => i[1]);
+    const named = (id) => m.insts.some((i) => i.slice(1).includes(id) && i[1] !== id && !(opOf(i) === OP.TypePointer && i[3] === id) && opOf(i) !== OP.Name && opOf(i) !== OP.Decorate);
+    if (![arr[1], ...ptrs].some(named)) m.insts = m.insts.filter((i) => !((opOf(i) === OP.TypeArray && i[1] === arr[1]) || (opOf(i) === OP.TypePointer && ptrs.includes(i[1])) || ((opOf(i) === OP.Name || opOf(i) === OP.Decorate) && [arr[1], ...ptrs].includes(i[1]))));
+    for (const e of m.insts) if (opOf(e) === OP.EntryPoint) { const k = literal(e, 3)[1]; if (e.slice(k).includes(v[2])) e.splice(k, e.length - k, ...e.slice(k).filter((id) => id !== v[2]), ...els); }
+    def = B.defs();
+    // the access chains: by a constant, the element's variable; else the index
+    const fixed = new Map(), byIndex = new Map(), loads = new Map();
+    for (const i of m.insts) {
+      const op = opOf(i);
+      if ((op === OP.AccessChain || op === OP.InBoundsAccessChain) && i[3] === v[2]) {
+        if (i.length !== 5) throw new Error('an array of images indexed twice');
+        const c = cvalue(i[4]); if (c !== undefined) fixed.set(i[2], els[c]); else byIndex.set(i[2], i[4]);
+      } else if (op === OP.Load && fixed.has(i[3])) i[3] = fixed.get(i[3]);
+      else if (op === OP.Load && byIndex.has(i[3])) loads.set(i[2], { load: i, index: byIndex.get(i[3]) });
+    }
+    m.insts = m.insts.filter((i) => !((opOf(i) === OP.AccessChain || opOf(i) === OP.InBoundsAccessChain) && (fixed.has(i[2]) || byIndex.has(i[2]))));
+    if (!loads.size) continue;
+    dynamic++;
+    const bool = B.type(OP.TypeBool);
+    // values made from such a load (a sampled image of it), then the operations on them
+    const from = new Map(loads), gone = new Set([...loads.values()].map((l) => l.load));
+    for (let k = 0; k < m.insts.length; k++) {
+      const i = m.insts[k], op = opOf(i);
+      if (gone.has(i)) continue;
+      if (op === OPI.SampledImage && from.has(i[3])) { from.set(i[2], { ...from.get(i[3]), sampled: i }); gone.add(i); continue; }
+      const at = i.slice(1).findIndex((id) => from.has(id)); if (at < 0 || op === OP.Name) continue;
+      if (!IMAGE_OPS.has(op) || at + 1 !== 3) throw new Error(`an element of an array of images used by op ${op}`);
+      const f = from.get(i[3]), it = def.get(f.index)?.[1], made = [];
+      let acc = null;
+      for (let e = 0; e < n; e++) {
+        const l = B.id(); made.push(ins(OP.Load, el, l, els[e]));
+        let img = l; if (f.sampled) { img = B.id(); made.push(ins(OPI.SampledImage, f.sampled[1], img, l, f.sampled[4])); }
+        const r = B.id(); made.push([i[0], i[1], r, img, ...i.slice(4)]);
+        if (!acc) { acc = r; continue; }
+        const c = B.id(), s = e === n - 1 ? i[2] : B.id();
+        made.push(ins(OPI.IEqual, bool, c, f.index, B.constant(it, e)), ins(OPI.Select, i[1], s, c, r, acc));
+        acc = s;
+      }
+      k = m.insts.indexOf(i);   // (constants made before the functions moved it)
+      m.insts.splice(k, 1, ...made); k += made.length - 1;
+    }
+    m.insts = m.insts.filter((i) => !gone.has(i));
+  }
+  fixes.push(`arrays of images (${vars.length}${dynamic ? `, ${dynamic} indexed at run time` : ''})`);
+}
+
 // Types, constants and global variables in an order where each comes after what it names (spirv-opt's
 // --split-combined-image-sampler declares the sampler's variable before an existing pointer type it uses, which
 // spirv-val and naga refuse): a stable sort, so a module in order stays as it is
@@ -364,7 +701,114 @@ export const needsSplit = (bytes) => { const m = parse(bytes); return m.insts.so
 // with the override pisco_ysign (-1 by default; +1 when the pipeline is drawn with a negative-height viewport, which the
 // back end makes positive)
 export const YSIGN = 'pisco_ysign';
-export function finish(wgsl, info, frozen = []) {
+// a WGSL literal of a scalar's bits
+function literal32(type, bits) {
+  switch (type) {
+  case 'bool': return bits ? 'true' : 'false';
+  case 'u32': return `${bits >>> 0}u`;
+  case 'i32': return `${bits | 0}i`;
+  case 'f32': { const v = new Float32Array(new Uint32Array([bits]).buffer)[0]; return Number.isFinite(v) ? `${v}f` : `bitcast<f32>(${bits >>> 0}u)`; }
+  case 'f16': {
+    const e = (bits >> 10) & 31, f = bits & 1023, v = (bits & 0x8000 ? -1 : 1) * (e ? (1024 + f) * 2 ** (e - 25) : f * 2 ** -24);
+    if (e === 31) throw new Error('a half spec constant that is not finite');
+    return `${v}h`;
+  }
+  default: throw new Error(`a spec constant of type ${type}`);
+  }
+}
+// a derived spec constant's override expression (DERIVED_ID; name: an override's WGSL name by its @id)
+function derivedExpr(e, name) {
+  const [sym, cls] = SPEC_OPS[e.op];
+  const a = e.args.map((g) => ({ ...g, x: g.spec !== undefined && name.has(g.spec) ? name.get(g.spec) : literal32(g.type, g.bits) }));
+  // (between u32 and i32 a conversion is the bits as they are; naga has no bitcast in a constant expression)
+  const as = (g, t) => (g.type === t ? g.x : g.spec === undefined || !name.has(g.spec) ? literal32(t, g.bits) : `${t}(${g.x})`), R = e.type;
+  switch (cls) {
+  case 'r': return `(${as(a[0], R)} ${sym} ${as(a[1], R)})`;
+  case 'b': return `(${a[0].x} ${sym} ${a[1].x})`;
+  case 'u': case 's': { const t = cls === 'u' ? 'u32' : 'i32', v = `(${as(a[0], t)} ${sym} ${as(a[1], t)})`; return R === 'bool' || R === t ? v : `${R}${v}`; }
+  case 'shu': case 'shs': { const t = cls === 'shu' ? 'u32' : 'i32', v = `(${as(a[0], t)} >> ${as(a[1], 'u32')})`; return R === t ? v : `${R}${v}`; }
+  case 'shr': return `(${as(a[0], R)} << ${as(a[1], 'u32')})`;
+  case '1r': return `(${sym}${as(a[0], R)})`;
+  case '1s': return R === 'i32' ? `(-${as(a[0], 'i32')})` : `${R}(-${as(a[0], 'i32')})`;
+  case '1b': return `(!${a[0].x})`;
+  case 'sel': return `select(${a[2].x}, ${a[1].x}, ${a[0].x})`;
+  default: throw new Error(`spec constant operation ${e.op}`);
+  }
+}
+// A texel buffer's formats (DXGI_FORMAT, as a buffer view's descriptor says it): [class, bits a component, components,
+// swizzle]. The function of a float texel buffer decodes the float classes, an integer one's the integer classes
+const TEXEL_FORMATS = {
+  2: ['float', 32, 4], 6: ['float', 32, 3], 16: ['float', 32, 2], 41: ['float', 32, 1], 10: ['half', 16, 4], 34: ['half', 16, 2], 54: ['half', 16, 1],
+  11: ['unorm', 16, 4], 35: ['unorm', 16, 2], 56: ['unorm', 16, 1], 13: ['snorm', 16, 4], 37: ['snorm', 16, 2], 58: ['snorm', 16, 1],
+  28: ['unorm', 8, 4], 29: ['unorm', 8, 4], 49: ['unorm', 8, 2], 61: ['unorm', 8, 1], 87: ['unorm', 8, 4, '.zyxw'], 31: ['snorm', 8, 4], 51: ['snorm', 8, 2], 63: ['snorm', 8, 1], 24: ['unorm', [10, 10, 10, 2], 4],
+  3: ['uint', 32, 4], 7: ['uint', 32, 3], 17: ['uint', 32, 2], 42: ['uint', 32, 1], 12: ['uint', 16, 4], 36: ['uint', 16, 2], 57: ['uint', 16, 1], 30: ['uint', 8, 4], 50: ['uint', 8, 2], 62: ['uint', 8, 1],
+  4: ['sint', 32, 4], 8: ['sint', 32, 3], 18: ['sint', 32, 2], 43: ['sint', 32, 1], 14: ['sint', 16, 4], 38: ['sint', 16, 2], 59: ['sint', 16, 1], 32: ['sint', 8, 4], 52: ['sint', 8, 2], 64: ['sint', 8, 1],
+};
+export const TEXEL_DEFAULT_FORMAT = 28;   // R8G8B8A8_UNORM
+// the function's body: texel i of the words `buf` in the format the override `fmt` says (a format of another class:
+// zeros)
+function texelBody(kind, buf, fmt, i) {
+  const T = kind === 'f32' ? 'f32' : kind, cases = [];
+  for (const [f, [cls, bits, n, swz = '']] of Object.entries(TEXEL_FORMATS)) {
+    if ((kind === 'f32') !== ['float', 'half', 'unorm', 'snorm'].includes(cls)) continue;
+    const size = Array.isArray(bits) ? bits : Array(n).fill(bits), tb = size.reduce((a, b) => a + b, 0);
+    const comps = [];
+    for (let c = 0, at = 0; c < n; at += size[c++]) {
+      // (a component's bits: the word of the texel's first bit plus its own offset, shifted; no component spans words)
+      const b = size[c], w = tb >= 32 ? `${buf}[t * ${tb / 32}u + ${at >> 5}u]` : `${buf}[(t * ${tb}u + ${at}u) / 32u]`, sh = tb >= 32 ? `${at & 31}u` : `((t * ${tb}u + ${at}u) % 32u)`;
+      comps.push(cls === 'float' ? `bitcast<f32>(${w})` : cls === 'half' ? `unpack2x16float(${w} >> ${sh}).x`
+        : cls === 'unorm' ? `f32(extractBits(${w}, ${sh}, ${b}u)) / ${2 ** b - 1}.0`
+        : cls === 'snorm' ? `max(f32(extractBits(bitcast<i32>(${w}), ${sh}, ${b}u)) / ${2 ** (b - 1) - 1}.0, -1.0)`
+        : b === 32 ? `bitcast<${T}>(${w})` : cls === 'uint' ? `bitcast<${T}>(extractBits(${w}, ${sh}, ${b}u))` : `bitcast<${T}>(extractBits(bitcast<i32>(${w}), ${sh}, ${b}u))`);
+    }
+    while (comps.length < 4) comps.push(comps.length === 3 ? (T === 'f32' ? '1.0' : `${T}(1)`) : `${T}(0)`);
+    cases.push(`    case ${f}u: { return vec4<${T}>(${comps.join(', ')})${swz}; }`);
+  }
+  return `{\n  let t = u32(max(${i}, 0));\n  switch ${fmt} {\n${cases.join('\n')}\n    default: { return vec4<${T}>(); }\n  }\n}`;
+}
+// A barrier in control flow that depends on workgroup memory (vkQuake's update_lightmap: `if (!dlights) { ...
+// barrier(); }`, dlights read from shared atomics) is uniform in SPIR-V only because every invocation reads the same
+// value; WGSL's uniformity analysis (Chrome's Tint) refuses it unless the value comes from workgroupUniformLoad. So an
+// atomicLoad of a workgroup atomic whose value decides whether a barrier runs becomes one: its `let`, and what is
+// computed or stored from it in the same function (lets, variables, naga's phi variables), followed to the condition
+// of an if or switch whose braces hold a barrier. No other load changes: workgroupUniformLoad must itself be in
+// uniform control flow, and a load in a branch only some invocations take (thread 0 reading a reduction's sum) is
+// valid WGSL as an atomicLoad. (A value that leaves the function, or a condition that only breaks out of a loop that
+// holds a barrier, is not followed: such a load stays as it was.)
+const BARRIER = /\b(?:workgroupBarrier|storageBarrier|textureBarrier|workgroupUniformLoad)\(/;
+function uniformLoads(wgsl) {
+  const shared = new Set([...wgsl.matchAll(/var<workgroup>\s+(\w+)\s*:\s*(?:array<)?atomic</g)].map((mm) => mm[1]));
+  if (!shared.size || !BARRIER.test(wgsl)) return { wgsl, count: 0 };
+  // the end of the block whose `{` is at k
+  const close = (s, k) => { for (let d = 0; k < s.length; k++) { if (s[k] === '{') d++; else if (s[k] === '}' && !--d) return k + 1; } return s.length; };
+  const loads = [];   // positions of the atomicLoad calls to change
+  for (const f of wgsl.matchAll(/\bfn\s+\w+\s*\([^{]*\{/g)) {
+    const body = wgsl.slice(f.index, close(wgsl, f.index + f[0].length - 1));
+    const sets = [...body.matchAll(/^\s*(?:let\s+|var\s+)?(\w+)(?:\.\w+|\[[^\]\n]*\])*(?:\s*:\s*[\w<>, ]+)?\s*=(?!=)([^;\n]*);/gm)].map((mm) => [mm[1], new Set(mm[2].match(/\b[A-Za-z_]\w*\b/g) || [])]);
+    // the conditions of ifs and switches whose blocks (an if's else branches with it) hold a barrier
+    const guards = [];
+    for (const c of body.matchAll(/\b(if|switch)\b([^{\n]*)\{/g)) {
+      if (c[1] === 'if' && /\belse\s*$/.test(body.slice(0, c.index))) continue;   // (an else if: its if's block has it)
+      let end = close(body, c.index + c[0].length - 1), e;
+      while ((e = /^\s*else\b[^{\n]*\{/.exec(body.slice(end)))) end = close(body, end + e[0].length - 1);
+      if (BARRIER.test(body.slice(c.index + c[0].length, end))) guards.push(new Set(c[2].match(/\b[A-Za-z_]\w*\b/g) || []));
+    }
+    if (!guards.length) continue;
+    for (const l of body.matchAll(/\blet\s+(\w+)\s*=\s*atomicLoad\(\(?&(\w+)/g)) {
+      if (!shared.has(l[2])) continue;
+      const tainted = new Set([l[1]]);
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const [to, from] of sets) if (!tainted.has(to) && [...from].some((v) => tainted.has(v))) { tainted.add(to); grew = true; }
+      }
+      if (guards.some((g) => [...g].some((v) => tainted.has(v)))) loads.push(f.index + l.index + l[0].indexOf('atomicLoad'));
+    }
+  }
+  for (const at of loads.sort((a, b) => b - a)) wgsl = `${wgsl.slice(0, at)}workgroupUniformLoad${wgsl.slice(at + 'atomicLoad'.length)}`;
+  return { wgsl, count: loads.length };
+}
+
+export function finish(wgsl, info, frozen = [], derived = []) {
   const fns = [...wgsl.matchAll(/@(vertex|fragment|compute)\b[^\n]*\s*fn\s+(\w+)\s*\(/g)].map((m) => ({ stage: m[1] === 'fragment' ? 'pixel' : m[1], wgsl: m[2] }));
   const entries = [];
   for (const e of info.entries) {
@@ -402,6 +846,31 @@ export function finish(wgsl, info, frozen = []) {
   const wg = /@compute @workgroup_size\((\d+)(?:, (\d+))?(?:, (\d+))?\)/.exec(wgsl);
   if (wg) json.workgroup = [+wg[1], +(wg[2] || 1), +(wg[3] || 1)];
   if (flips) json.ysign = YSIGN;
+  const ul = uniformLoads(wgsl);
+  if (ul.count) { wgsl = ul.wgsl; (info.fixes = [...info.fixes]).push(`${ul.count} workgroup atomic loads uniform`); }
+  // texel buffers: the functions' bodies, and the overrides of the views' formats
+  for (const r of info.resources.values()) {
+    if (!r.texel) continue;
+    const fn = r.texel.replace(/_format$/, ''), buf = decl.get(`${r.group}/${r.binding}`);
+    if (!buf) continue;
+    // (naga names it pisco_texel_<n>_: a name that ends in a digit gets an underscore)
+    const at = wgsl.search(new RegExp(`fn ${fn}_?\\(`)), sig = at < 0 ? null : /^fn \w+\((\w+): i32\) -> vec4<(\w+)> /.exec(wgsl.slice(at));
+    if (!sig) throw new Error(`${fn} is not where naga writes it`);
+    let end = wgsl.indexOf('{', at), depth = 0;
+    for (let k = end; k < wgsl.length; k++) { if (wgsl[k] === '{') depth++; else if (wgsl[k] === '}' && !--depth) { end = k + 1; break; } }
+    const body = texelBody(sig[2], `${buf}.texels`, r.texel, sig[1]), open = wgsl.indexOf('{', at);
+    wgsl = `${wgsl.slice(0, open)}${body}${wgsl.slice(end)}`;
+    const top = wgsl.match(/^(?:(?:enable|requires|diagnostic)[^\n]*\n|\s*\n)*/)[0].length;
+    wgsl = `${wgsl.slice(0, top)}override ${r.texel}: u32 = ${TEXEL_DEFAULT_FORMAT}u;\n${wgsl.slice(top)}`;
+  }
+  // spec constant operations: overrides computed from the others (naga declares one as `@id(n) override name: T = v;`)
+  if (derived.length) {
+    const name = new Map([...wgsl.matchAll(/@id\((\d+)\)\s*override\s+(\w+)/g)].map((mm) => [+mm[1], mm[2]]));
+    for (const e of derived) {
+      if (!name.has(e.id)) continue;
+      wgsl = wgsl.replace(new RegExp(`@id\\(${e.id}\\)\\s*override\\s+(\\w+)\\s*:\\s*([\\w<>]+)[^;]*;`), (mm, n, t) => `override ${n}: ${t} = ${derivedExpr(e, name)};`);
+    }
+  }
   // spec constants: kept as overrides (@id(n) in the WGSL, given by a pipeline's specialization) or frozen
   const kept = new Set([...wgsl.matchAll(/@id\((\d+)\)\s*override/g)].map((mm) => +mm[1]));
   json.specs = info.specs.filter((s) => kept.has(s.id));

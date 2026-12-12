@@ -1,0 +1,1 @@
+# tests/spirv.mjs: cases known to differ, one a line: <case> <reason>

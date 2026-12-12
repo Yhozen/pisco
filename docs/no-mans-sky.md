@@ -44,6 +44,8 @@ which naga already turns into WGSL in `tools/shader-prep.mjs`'s DXIL route. The 
 | VK1 | The runtime's core: instance, device, memory, buffers, images, command buffers, copies, clears, fences, semaphores | `vkcopy` prints in Node what the oracle prints |
 | VK2 | SPIR-V to WGSL in `tools/shader-prep.mjs`; pipelines, descriptor sets, push constants, render passes, draws and dispatches | `vktriangle`, `vkcompute` and `vktextures` in Chrome match the oracle |
 | VK3 | The swapchain: `VK_KHR_win32_surface`, `VK_KHR_swapchain`, present on the page | a fixture presents 60 frames in Chrome, its shots within 2 levels of the oracle |
+| VKQ | vkQuake 1.37 (a public Vulkan game, [vkquake.md](vkquake.md)) as the stand-in: its recipe, the Win32 its SDL3 start needs | the image `pisco build recipes/vkquake` makes plays the three demos in Node, strict (no stub called) |
+| VKQ2 | vkQuake's picture: the SPIR-V naga refused (input attachments, texel buffers, arrays of images, specialization constants in types, struct offsets); full screen (Windows' window messages) | Chrome shows the first demo's world; full screen presents in Node, strict |
 | NMS1 | The Windows build's census and recipe | needs depot 275851 and the space for it |
 | NMS2 | The game starts | needs a way past `SteamAPI_Init` that does not fake ownership (a publisher's opt-in, [research/steam.md](research/steam.md)) |
 
@@ -54,3 +56,24 @@ which naga already turns into WGSL in `tools/shader-prep.mjs`'s DXIL route. The 
   same C built for macOS prints the same 35 lines on MoltenVK (Apple M1) and on Chrome's SwiftShader, checksums
   included, and saves the same pictures byte for byte (`VULKAN_PARTS=oracle tests/run.sh vulkan`). The Windows builds
   import 76 different Vulkan commands between them: the runtime's first checklist.
+- **VK1** (2026-12-12): `vulkan-1.dll`'s core (#278): instance, device, memory, buffers, images, command buffers,
+  copies, clears, fences, semaphores, events. `vkcopy` prints in Node what MoltenVK prints.
+- **VK2** (2026-12-12): SPIR-V to WGSL in `tools/shader-prep.mjs` (#277); shader modules, samplers, descriptor set
+  layouts, pools and sets, pipeline layouts as root signatures, graphics and compute pipelines (the SPIR-V trailer:
+  entry points, specialization constants), render passes and subpasses, framebuffers, draws (indexed, indirect),
+  dispatches, push constants, dynamic offsets, blits (`GPU_L_BLIT`), resolves, occlusion and timestamp queries. The
+  back end copies between buffers and textures whose rows are not 256 bytes. `vktriangle`, `vkcompute` and
+  `vktextures` print the oracle's lines in Chrome, checksums included; vkQuake 1.37's 80 Vulkan imports all exist.
+- **VK3** (2026-12-12): `VK_KHR_surface`, `VK_KHR_win32_surface`, `VK_KHR_get_surface_capabilities2`,
+  `VK_KHR_swapchain` (`rt/windows-x64/vulkan_wsi.c`) and a cheap `VK_EXT_debug_utils`; `vkQueuePresentKHR` is DXGI's
+  present (`rt_desktop_present`: the ring's present, input, the session's frame, the pacing). `vktriangle`'s and
+  `vktextures`' shots in Chrome are the oracle's pictures (no pixel more than 2 levels apart):
+  `tests/run.sh vulkan` passes all 16 of its checks (oracle on MoltenVK and SwiftShader, Node, Chrome).
+- **VKQ** (2026-12-12): vkQuake's recipe; window properties, cursor clipping, the screen's DC, raw input through
+  SDL3's thread, keyboard layout and state, imm32 and setupapi as a machine with no IME and no listed devices, fscanf on
+  files, 64-bit setjmp and longjmp (#283). The image the recipe makes plays demo1, demo2 and demo3 in Node with
+  `SW_STRICT=1` (9000 frames). In Chrome the demos run and the canvas is black: 37 of its SPIR-V modules have no
+  translation yet ([vkquake.md](vkquake.md#the-shaders)).
+- **VKQ2** (2026-12-12): 67 of vkQuake's 77 SPIR-V modules translate (39 before); Chrome shows the first demo's world
+  at about 110 frames a second on the Mac's GPU, 12 to 20 on SwiftShader. Without `-window` the game is full screen at
+  1920x1080 and presents in Node, strict, through its three demos.

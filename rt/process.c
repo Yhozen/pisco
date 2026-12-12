@@ -577,8 +577,10 @@ Thread *rt_thread_new(u64 stack_size) {
   t->cpu.gs_base = t->teb;
 #if GUEST_BITS == 32
   t->cpu.fs_base = t->teb; // 32-bit code reaches the TEB through fs
-  t->cpu.fcw = 0x027F;     // what Windows gives a 32-bit thread: 53-bit precision, round to nearest
 #endif
+  // what Windows gives a thread at either width: the x87's exceptions masked, 53-bit precision, round to nearest;
+  // SSE's exceptions masked, round to nearest (a 64-bit thread's control word was 0: all unmasked, 24-bit)
+  t->cpu.fcw = 0x027F;
   t->cpu.r[RSP] = t->stack_hi - 64;
   t->cpu.mxcsr = 0x1F80;
   t->handle = rt_object_new(OBJ_THREAD);
@@ -814,6 +816,15 @@ int main(int argc, char **argv) {
     rt_command_line = cl; }
   const char *tr = getenv("SW_TRACE");
   rt_trace = tr ? atoi(tr) : 0;
+#if GUEST_BITS == 32
+  // A 32-bit app's memory is malloc's (HeapAlloc, VirtualAlloc), so the addresses of its blocks are the guest's. They
+  // start at a 1 MiB boundary, wherever the blocks before end (the runtime's data, then the environment, which the
+  // first getenv copies, and the command line): else a string added to the runtime, or an SW_ variable, moves every
+  // block, and an app whose work depends on its addresses does other work (Tag: a few texture AddRef and Release calls
+  // more or fewer a checkpoint of its recorded trace, docs/speed.md). The pad is never freed
+  { static void *volatile pad; pad = malloc(1); u64 at = (u64)(uptr)pad, to = (at + 64 + 0xFFFFF) & ~0xFFFFFull; free(pad);
+    pad = malloc(to - at - 32); }
+#endif
   // the image sits at a fixed guest address: make linear memory reach past it first
   u64 top = 0;
   for (unsigned k = 0; k < rt_module_count; k++) if (rt_modules[k].base + rt_modules[k].size > top) top = rt_modules[k].base + rt_modules[k].size;

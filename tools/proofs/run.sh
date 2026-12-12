@@ -19,7 +19,7 @@
 #         atomics) assembled by llvm-mc, lifted by lifter --rv64-one, run in Unicorn against rv64/rvspec.h and the
 #         lifted C (rv64/check.sh), then proved by CBMC (rv64/prove.py). Needs CBMC, llvm-mc, clang, the built
 #         lifter, and Unicorn's C library (PyPI's unicorn wheel; PROOFS_PYTHON names its python3).
-#   a64   crates/lifter/src/a64.rs and rt/linux-a64/a64.h against the Arm ARM, the same way (a64/): gen.py's 1,394
+#   a64   crates/lifter/src/a64.rs and rt/linux-a64/a64.h against the Arm ARM, the same way (a64/): gen.py's 1,403
 #         integer, load, store and system forms are assembled (llvm-mc), each word lifted by `lifter --a64-one`, and
 #         for each one but the 16 indirect branches (run only) CBMC proves that the lifted C leaves X0-X30, SP, NZCV,
 #         the next pc and the memory as a64/a64spec.h says, from every state. Before that the same words run in

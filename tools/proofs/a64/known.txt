@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The A64 forms `tools/proofs/run.sh a64` does not prove today, each with its kinds of failure (prove.py: result,
-# stop, ub; in that order), and the forms `check.sh test` lets differ from Unicorn or not be lifted. The leg fails when
-# a run finds another list: a new failure, or one of these gone, and then its line goes too.
+# stop, ub; in that order), and the forms `check.sh test` lets differ from Unicorn, not be lifted, or have undefined
+# behaviour in C, with its kind: check.sh takes `ub` for undefined behaviour alone, and any other kind for a result
+# that differs, a word not lifted or a form compared with nothing. The leg fails when a run finds another list: a new
+# failure, or one of these gone, and then its line goes too.
 
 # (no form since 2026-12-08: the 36 forms of docs/research/formal-verification.md's AArch64 section were fixed in
 # crates/lifter/src/a64.rs and tools/multiisa/a2c/a2c.py)

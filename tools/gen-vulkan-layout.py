@@ -66,7 +66,7 @@ def layout(n):   # (size, align, [(member, offset)])
         for m in t.findall('member'):
             if not for_vulkan(m): continue
             mname = m.find('name').text
-            full = ''.join(m.itertext())
+            full = (m.text or '') + ''.join(('' if c.tag == 'comment' else ''.join(c.itertext())) + (c.tail or '') for c in m)   # (not its comment)
             tail = full.split(mname, 1)[1]
             if re.match(r'\s*:', tail): raise KeyError(f'{n}: bit fields')
             if '*' in full.split(mname, 1)[0]: s, a = 8, 8

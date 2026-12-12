@@ -13,8 +13,9 @@
 #                         (<out>/fp: fpemu.c, a64fspec.h for the scalar floating point, Unicorn alone for the rest),
 #                         and with wasi-sdk and Node, their lifted C again built for wasm32 as an app's is (fpwasm.c),
 #                         from PROOFS_WASM_VECTORS (300) states. Prints a summary line for each. Exit status 1 when a
-#                         specification differs from Unicorn in any form, or the lifted C in a form known.txt does not
-#                         list, or it does not link as wasm (but for known.txt's `intlink` line)
+#                         specification differs from Unicorn in any form, or the lifted C differs, is not lifted, is
+#                         compared with nothing or has undefined behaviour in C in a form known.txt does not list
+#                         with that kind (verdict), or it does not link as wasm (but for known.txt's `intlink` line)
 #
 # Needs llvm-mc and llvm-objcopy, clang, the built lifter, and a python3 that imports unicorn (PROOFS_PYTHON; the
 # Unicorn library comes from its wheel: pip install unicorn==2.1.4).
@@ -45,15 +46,22 @@ lift() {
   python3 "$H/fpgen.py" glue "$o/fp/text.bin" "$o/fp/lifted.txt" "$o/fp/glue.h" > /dev/null || return 1
 }
 
-# verdict <log> <leg>: status 1 when the lifted C differs from Unicorn, or is not lifted, in a form known.txt does not list
+# verdict <log> <leg>: status 1 when the lifted C differs from Unicorn, is not lifted, is compared with nothing (Unicorn
+# stops on every vector), or has undefined behaviour in C (ubcheck.h), in a form known.txt does not list with that kind:
+# its `ub` excuses only a UB line, so a form listed for undefined behaviour still fails when its result differs, and
+# its other kinds excuse only the other lines
 verdict() {
   local bad
-  bad=$(grep -E '^(LIFTED|UNLIFTED) ' "$1" | sed 's/^[A-Z]* \([^:]*\):.*/\1/' | while read -r f; do grep -q "^$f " "$H/known.txt" || echo "$f"; done)
-  [ -z "$bad" ] || { echo "$2: the lifted C differs from Unicorn in forms known.txt does not list: $(echo $bad)"; grep -E '^(LIFTED|UNLIFTED)' "$1" | head -5 | cut -c1-300; return 1; }
+  bad=$(grep -E '^(LIFTED|UNLIFTED|UNTESTED|UB) ' "$1" | sed 's/^\([A-Z]*\) \([^:]*\):.*/\1 \2/' | sort -u | while read -r k f; do
+    ks=$(awk -v f="$f" '$1 == f { sub(/#.*/, ""); for (i = 2; i <= NF; i++) print $i }' "$H/known.txt")
+    if [ "$k" = UB ]; then printf '%s\n' "$ks" | grep -qx ub || echo "$f"
+    else printf '%s\n' "$ks" | grep -vx ub | grep -q . || echo "$f"; fi
+  done | sort -u)
+  [ -z "$bad" ] || { echo "$2: the lifted C differs from Unicorn, or is not checked, in forms known.txt does not list: $(echo $bad)"; grep -E '^(LIFTED|UNLIFTED|UNTESTED|UB)' "$1" | head -5 | cut -c1-300; return 1; }
 }
 
 test_() {
-  local o=$1 rc e lib w=${WASI_SDK:-$HOME/tools/wasi-sdk-34.0-x86_64-linux}
+  local o=$1 rc e lib w=${WASI_SDK:-$HOME/tools/wasi-sdk-34.0-x86_64-linux} ubsan="-fsanitize=undefined -fno-sanitize=alignment,function -fsanitize-minimal-runtime"
   lift "$o" || return 1
   lib=$("$py" -c "import os, unicorn; print(os.path.join(os.path.dirname(unicorn.__file__), 'lib'))") || return 1
   "$py" - "$o/uc.h" <<'EOF' || return 1
@@ -70,8 +78,9 @@ open(sys.argv[1], 'w').write(''.join(f'#define {n} {v}\n' for n, v in (
 assert U.UC_ARM64_REG_Q31 - U.UC_ARM64_REG_Q0 == 31
 assert U.UC_ARM64_REG_X28 - U.UC_ARM64_REG_X0 == 28
 EOF
-  clang -O1 -w -fno-strict-aliasing -I "$o" -I "$R/rt/linux-a64" -I "$H" -DGLUE="\"$o/glue.h\"" -o "$o/emu" "$H/emu.c" \
-    "$lib"/libunicorn.so.2 -Wl,-rpath,"$lib" || return 1
+  # (UBSan's checks, with ubcheck.h's handlers in place of its runtime: compiled with them, linked without)
+  clang -O1 -w -fno-strict-aliasing $ubsan -I "$o" -I "$R/rt/linux-a64" -I "$H" -DGLUE="\"$o/glue.h\"" -c -o "$o/emu.o" "$H/emu.c" || return 1
+  clang -o "$o/emu" "$o/emu.o" "$lib"/libunicorn.so.2 -Wl,-rpath,"$lib" || return 1
   "$o/emu" random "${PROOFS_VECTORS:-2000}" > "$o/emu.log"; rc=$?
   echo "a64: in Unicorn, $(tail -1 "$o/emu.log" | sed 's/^emu: //')"
   [ $rc = 0 ] || { grep ^SPEC "$o/emu.log" | head -5; return 1; }
@@ -90,8 +99,8 @@ EOF
     fi
   fi
   # floating point and SIMD (fpgen.py)
-  clang -O1 -w -fno-strict-aliasing -I "$o" -I "$R/rt/linux-a64" -I "$H" -DGLUE="\"$o/fp/glue.h\"" -o "$o/fp/fpemu" "$H/fpemu.c" \
-    "$lib"/libunicorn.so.2 -Wl,-rpath,"$lib" -lm || return 1
+  clang -O1 -w -fno-strict-aliasing $ubsan -I "$o" -I "$R/rt/linux-a64" -I "$H" -DGLUE="\"$o/fp/glue.h\"" -c -o "$o/fp/fpemu.o" "$H/fpemu.c" || return 1
+  clang -o "$o/fp/fpemu" "$o/fp/fpemu.o" "$lib"/libunicorn.so.2 -Wl,-rpath,"$lib" -lm || return 1
   "$o/fp/fpemu" random "${PROOFS_VECTORS:-2000}" > "$o/fp/fpemu.log"; e=$?
   [ $e -le 1 ] || { echo "a64: fpemu stopped with status $e before the last form (a crash)"; return 1; }
   tail -1 "$o/fp/fpemu.log"

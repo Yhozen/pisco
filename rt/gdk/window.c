@@ -6,11 +6,13 @@
 #include "input.h"
 
 // ---- the title's window: on the console the screen, a hidden 1920x1080 frameless tool window; on the desktop the
-// window DXGI presents to, the size it was created with (its client area: there is no frame, AdjustWindowRect leaves
-// a rectangle as it is). Classes keep their window procedure; a queue holds posted messages (WM_QUIT), which
-// PeekMessageW / GetMessageW hand out and DispatchMessageW passes to the procedure. Nothing is sent at creation:
-// the titles seen hand every message but WM_CLOSE to DefWindowProc. ----
-typedef struct { u32 magic; u32 style, exstyle; u64 proc; s32 w, h; char *title; u64 user, id; s32 x, y; } Window;
+// window DXGI and Vulkan present to, the size it was created with until SetWindowPos, MoveWindow or ShowWindow changes
+// it (its client area: there is no frame, AdjustWindowRect leaves a rectangle as it is). Classes keep their window
+// procedure; a queue holds posted messages (WM_QUIT), which PeekMessageW / GetMessageW hand out and DispatchMessageW
+// passes to the procedure. Nothing is sent at creation: the titles seen hand every message but WM_CLOSE to
+// DefWindowProc. Changing the window's place, size, visibility or style sends what Windows sends (below). ----
+// (normal: the rectangle a maximised window is restored to)
+typedef struct { u32 magic; u32 style, exstyle; u64 proc; s32 w, h; char *title; u64 user, id; s32 x, y; s32 normal[4]; } Window;
 typedef struct { u16 atom; char name[64]; u64 proc; } WinClass;
 static WinClass classes[32]; static int nclasses;
 static pthread_mutex_t win_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -105,31 +107,197 @@ IMP(user32, PostQuitMessage) { rt_window_post(0, 0x12, (u32)ARG(0), 0); } // WM_
 IMP(user32, PostMessageW) { rt_window_post(ARG(0), (u32)ARG(1), ARG(2), ARG(3)); RET(1); }
 IMP(user32, SendMessageW) { RET(send(c, ARG(0), (u32)ARG(1), ARG(2), ARG(3))); }
 IMP(user32, DestroyWindow) { u64 h = ARG(0); send(c, h, 0x2, 0, 0); if (h == main_window) main_window = 0; RET(1); } // WM_DESTROY
-IMP(user32, ShowWindow) { RET(1); }
 IMP(user32, UpdateWindow) { RET(1); }
-IMP(user32, DefWindowProcW) { RET(0); }
-IMP(user32, DefWindowProcA) { RET(0); }
-// GWL_STYLE -16, GWL_EXSTYLE -20, GWLP_WNDPROC -4, GWLP_USERDATA -21, GWLP_ID -12: kept; Set returns the old value
+
+// ---- the window's place, size, visibility and style, changed as Windows changes them (Wine's dlls/win32u/window.c
+// and defwnd.c give the order): each message is sent to the window's procedure before the call returns.
+// - SetWindowPos (and MoveWindow): WM_WINDOWPOSCHANGING with the WINDOWPOS asked for (unless SWP_NOSENDCHANGING),
+//   whose procedure may change it; the window takes what is left there; then WM_WINDOWPOSCHANGED, when anything
+//   changed. DefWindowProc answers WM_WINDOWPOSCHANGING of a framed window (WS_THICKFRAME, or neither WS_POPUP nor
+//   WS_CHILD) by sending WM_GETMINMAXINFO and keeping the size within its tracking sizes, and WM_WINDOWPOSCHANGED by
+//   sending WM_MOVE (the client area moved) and WM_SIZE (it changed size, or the window was maximised or restored).
+//   That is how SDL learns a size it asked for.
+// - ShowWindow: WM_SHOWWINDOW when the visibility changes (not when maximising), then SetWindowPos with
+//   SWP_SHOWWINDOW or SWP_HIDEWINDOW. Maximising (command 3) fills the screen (WM_GETMINMAXINFO's maximised place and
+//   size) and restoring (1, 4, 9, 10) gives back the rectangle before; the window is never minimised (the minimising commands show it).
+// - SetWindowLong(GWL_STYLE or GWL_EXSTYLE): WM_STYLECHANGING (the procedure may change the new style), the style
+//   set, WM_STYLECHANGED. A style changes no size here (there is no frame); full screen is the app's SetWindowPos
+//   to the monitor's rectangle after it.
+// The windows have no order among themselves: of SetWindowPos's z order only HWND_TOPMOST and HWND_NOTOPMOST do
+// something (WS_EX_TOPMOST). No activation messages: the window is always the active one. No WM_NCCALCSIZE: the
+// client area is the window. SW_TRACE logs each message sent. ----
+enum { WM_MOVE = 3, WM_SIZE = 5, WM_SHOWWINDOW = 0x18, WM_GETMINMAXINFO = 0x24, WM_WINDOWPOSCHANGING = 0x46,
+       WM_WINDOWPOSCHANGED = 0x47, WM_STYLECHANGING = 0x7C, WM_STYLECHANGED = 0x7D };
+enum { SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOZORDER = 4, SWP_NOREDRAW = 8, SWP_NOACTIVATE = 0x10, SWP_FRAMECHANGED = 0x20,
+       SWP_SHOWWINDOW = 0x40, SWP_HIDEWINDOW = 0x80, SWP_NOSENDCHANGING = 0x400, SWP_NOCLIENTSIZE = 0x800,
+       SWP_NOCLIENTMOVE = 0x1000, SWP_STATECHANGED = 0x8000,
+       SWP_NOCHANGE = SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOCLIENTSIZE | SWP_NOCLIENTMOVE,
+       SWP_STATUS = SWP_NOCHANGE | SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_HIDEWINDOW };
+#define WS_VISIBLE 0x10000000u
+#define WS_MINIMIZE 0x20000000u
+#define WS_MAXIMIZE 0x01000000u
+#define WS_THICKFRAME 0x00040000u
+#define WS_POPUP 0x80000000u
+#define WS_CHILD 0x40000000u
+#define WS_EX_TOPMOST 0x8u
+// The desktop's screen (rt/windows-x64/desktop.c): where a window is maximised, and the largest a framed window
+// becomes. The console has none: a window is maximised to 1920x1080 and limited by nothing.
+__attribute__((weak)) void rt_window_screen(s32 *w, s32 *h);
+static const char *message_name(u32 m) {
+  switch (m) {
+  case WM_MOVE: return "WM_MOVE"; case WM_SIZE: return "WM_SIZE"; case WM_SHOWWINDOW: return "WM_SHOWWINDOW";
+  case WM_GETMINMAXINFO: return "WM_GETMINMAXINFO"; case WM_WINDOWPOSCHANGING: return "WM_WINDOWPOSCHANGING";
+  case WM_WINDOWPOSCHANGED: return "WM_WINDOWPOSCHANGED"; case WM_STYLECHANGING: return "WM_STYLECHANGING";
+  case WM_STYLECHANGED: return "WM_STYLECHANGED"; default: return "?";
+  }
+}
+// a message the window's changes send (logged with SW_TRACE, with what it carries)
+static u64 tell(Cpu *c, u64 h, u32 msg, u64 wp, u64 lp) {
+  if (rt_trace) {
+    if (msg == WM_WINDOWPOSCHANGING || msg == WM_WINDOWPOSCHANGED)
+      rt_log("window 0x%llx: %s %d,%d %dx%d flags 0x%x", (unsigned long long)h, message_name(msg), (s32)M32(lp + 16), (s32)M32(lp + 20), (s32)M32(lp + 24), (s32)M32(lp + 28), M32(lp + 32));
+    else if (msg == WM_STYLECHANGING || msg == WM_STYLECHANGED)
+      rt_log("window 0x%llx: %s %s 0x%x to 0x%x", (unsigned long long)h, message_name(msg), (s32)wp == -16 ? "GWL_STYLE" : "GWL_EXSTYLE", M32(lp), M32(lp + 4));
+    else if (msg == WM_MOVE || msg == WM_SIZE)
+      rt_log("window 0x%llx: %s %llu %d,%d", (unsigned long long)h, message_name(msg), (unsigned long long)wp, (s16)(u16)lp, (s16)(u16)(lp >> 16));
+    else rt_log("window 0x%llx: %s 0x%llx 0x%llx", (unsigned long long)h, message_name(msg), (unsigned long long)wp, (unsigned long long)lp);
+  }
+  return send(c, h, msg, wp, lp);
+}
+// MINMAXINFO (40 bytes): reserved, ptMaxSize (+8), ptMaxPosition (+16), ptMinTrackSize (+24), ptMaxTrackSize (+32).
+// Ours: maximised the screen at 0,0; no smallest size (there is no caption to keep); on the desktop no larger than the
+// screen. The procedure may change them (WM_GETMINMAXINFO).
+static void min_max(Cpu *c, u64 h, s32 out[8]) {
+  Window *w = window(h); s32 sw = 1920, sh = 1080, limit = rt_window_screen != 0;
+  if (rt_window_screen) rt_window_screen(&sw, &sh);
+  u64 m = (uptr)calloc(1, 40);
+  M32(m) = (u32)w->x; M32(m + 4) = (u32)w->y; M32(m + 8) = (u32)sw; M32(m + 12) = (u32)sh;
+  M32(m + 32) = limit ? (u32)sw : 0x7FFFFFFFu; M32(m + 36) = limit ? (u32)sh : 0x7FFFFFFFu;
+  tell(c, h, WM_GETMINMAXINFO, 0, m);
+  for (int i = 0; i < 8; i++) out[i] = (s32)M32(m + 8 + 4 * i);
+  if (out[6] < out[4]) out[6] = out[4];   // the largest tracking size is at least the smallest
+  if (out[7] < out[5]) out[7] = out[5];
+  free((void *)GP(m));
+}
+// SetWindowPos's work, after its flags say what does not change (Wine's fixup_swp_flags). 0 for no window.
+static int set_pos(Cpu *c, u64 h, u64 after, s32 x, s32 y, s32 cx, s32 cy, u32 f) {
+  Window *w = window(h); if (!w) return 0;
+  if (cx < 0) cx = 0; if (cy < 0) cy = 0;
+  if (w->style & WS_VISIBLE) f &= ~SWP_SHOWWINDOW; else { f &= ~SWP_HIDEWINDOW; if (!(f & SWP_SHOWWINDOW)) f |= SWP_NOREDRAW; }
+  if (w->w == cx && w->h == cy) f |= SWP_NOSIZE;
+  if (w->x == x && w->y == y) f |= SWP_NOMOVE;
+  int top = after == (u64)-1 ? 1 : after == (u64)-2 ? 0 : -1;   // HWND_TOPMOST, HWND_NOTOPMOST, any other place
+  if (top < 0 || top == ((w->exstyle & WS_EX_TOPMOST) != 0)) f |= SWP_NOZORDER;
+  // WINDOWPOS (40 bytes): hwnd, insert after (+8), x (+16), y, cx, cy, flags (+32)
+  u64 p = (uptr)calloc(1, 40);
+  M64(p) = h; M64(p + 8) = after; M32(p + 16) = (u32)x; M32(p + 20) = (u32)y; M32(p + 24) = (u32)cx; M32(p + 28) = (u32)cy; M32(p + 32) = f;
+  if (!(f & SWP_NOSENDCHANGING)) {
+    tell(c, h, WM_WINDOWPOSCHANGING, 0, p);
+    x = (s32)M32(p + 16); y = (s32)M32(p + 20); cx = (s32)M32(p + 24); cy = (s32)M32(p + 28); f = M32(p + 32);
+    if (cx < 0) cx = 0; if (cy < 0) cy = 0;
+  }
+  s32 ox = w->x, oy = w->y, ow = w->w, oh = w->h;
+  if (!(f & SWP_NOSIZE)) { w->w = cx; w->h = cy; }
+  if (!(f & SWP_NOMOVE)) { w->x = x; w->y = y; }
+  f |= SWP_NOCLIENTMOVE | SWP_NOCLIENTSIZE;
+  if (w->x != ox || w->y != oy) f &= ~SWP_NOCLIENTMOVE;
+  if (w->w != ow || w->h != oh) f &= ~SWP_NOCLIENTSIZE;
+  if (!(f & SWP_NOZORDER)) w->exstyle = top ? w->exstyle | WS_EX_TOPMOST : w->exstyle & ~WS_EX_TOPMOST;
+  if (f & SWP_SHOWWINDOW) w->style |= WS_VISIBLE; else if (f & SWP_HIDEWINDOW) w->style &= ~WS_VISIBLE;
+  if (rt_trace && !(f & SWP_NOCLIENTSIZE)) rt_log("window 0x%llx: client area %dx%d", (unsigned long long)h, w->w, w->h);
+  if ((f & SWP_STATUS) != SWP_NOCHANGE) {   // sent even with SWP_NOSENDCHANGING, with the window's new rectangle
+    M32(p + 16) = (u32)w->x; M32(p + 20) = (u32)w->y; M32(p + 24) = (u32)w->w; M32(p + 28) = (u32)w->h; M32(p + 32) = f;
+    tell(c, h, WM_WINDOWPOSCHANGED, 0, p);
+  }
+  free((void *)GP(p));
+  return 1;
+}
+// (hwnd, after, x, y, w, h, flags). The size is the client area's (there is no frame).
+IMP(user32, SetWindowPos) { RET(set_pos(c, ARG(0), ARG(1), (s32)ARG(2), (s32)ARG(3), (s32)ARG(4), (s32)ARG(5), (u32)ARG(6))); }
+// (hwnd, x, y, w, h, repaint)
+IMP(user32, MoveWindow) { RET(set_pos(c, ARG(0), 0, (s32)ARG(1), (s32)ARG(2), (s32)ARG(3), (s32)ARG(4), SWP_NOZORDER | SWP_NOACTIVATE | (ARG(5) ? 0 : SWP_NOREDRAW))); }
+// (hwnd, SW_* command): whether the window was visible before
+IMP(user32, ShowWindow) {
+  u64 h = ARG(0); u32 cmd = (u32)ARG(1); Window *w = window(h);
+  if (!w) { RET(0); return; }
+  int was = (w->style & WS_VISIBLE) != 0, show = cmd != 0;   // SW_HIDE 0
+  u32 f = SWP_NOSIZE | SWP_NOMOVE; s32 r[4] = {w->x, w->y, w->w, w->h};
+  switch (cmd) {
+  case 0: if (!was) { RET(0); return; } f |= SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOZORDER; break;
+  case 3: {   // maximised: the place and size WM_GETMINMAXINFO says
+    if ((w->style & WS_MAXIMIZE) && was) { RET(1); return; }
+    s32 mm[8]; min_max(c, h, mm);
+    if (!(w->style & WS_MAXIMIZE)) { memcpy(w->normal, r, sizeof r); w->style |= WS_MAXIMIZE; f = SWP_STATECHANGED; }
+    else f = 0;
+    r[0] = mm[2]; r[1] = mm[3]; r[2] = mm[0]; r[3] = mm[1];
+    f |= SWP_FRAMECHANGED | (was ? 0 : SWP_SHOWWINDOW);
+    break;
+  }
+  case 1: case 4: case 9: case 10:   // normal, normal not activated, restore, default: a maximised window restored
+    if (cmd == 4) f |= SWP_NOACTIVATE | SWP_NOZORDER;
+    if (w->style & WS_MAXIMIZE) { w->style &= ~WS_MAXIMIZE; memcpy(r, w->normal, sizeof r); f = (f & ~(SWP_NOSIZE | SWP_NOMOVE)) | SWP_STATECHANGED | SWP_FRAMECHANGED; }
+    else if (was) { RET(1); return; }
+    if (!was) f |= SWP_SHOWWINDOW;
+    break;
+  case 8: f |= SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW; break;   // shown not activated
+  default:   // shown (5); the minimising ones (2, 6, 7, 11): shown, as it is
+    if (was) { RET(1); return; }
+    f |= SWP_SHOWWINDOW | (cmd == 5 ? 0 : SWP_NOACTIVATE | SWP_NOZORDER);
+    break;
+  }
+  if ((show != was || cmd == 8) && cmd != 3 && !(f & SWP_STATECHANGED)) {
+    tell(c, h, WM_SHOWWINDOW, (u64)show, 0);
+    // (its procedure may have moved the window: SDL makes a window full screen when it is shown)
+    if ((f & SWP_NOSIZE) && (f & SWP_NOMOVE)) { r[0] = w->x; r[1] = w->y; r[2] = w->w; r[3] = w->h; }
+  }
+  set_pos(c, h, 0, r[0], r[1], r[2], r[3], f);
+  RET(was);
+}
+IMP(user32, IsZoomed) { Window *w = window(ARG(0)); RET(w && (w->style & WS_MAXIMIZE)); }
+// DefWindowProc: what Windows does for the messages of a window's changes (above); 0 for any other message
+static u64 def_proc(Cpu *c, u64 h, u32 msg, u64 wp, u64 lp) {
+  Window *w = window(h); (void)wp;
+  if (!w) return 0;
+  if (msg == WM_WINDOWPOSCHANGING) {
+    u32 f = M32(lp + 32);
+    if (!(f & SWP_NOSIZE) && ((w->style & WS_THICKFRAME) || !(w->style & (WS_POPUP | WS_CHILD)))) {
+      s32 mm[8]; min_max(c, h, mm); s32 cx = (s32)M32(lp + 24), cy = (s32)M32(lp + 28);
+      if (cx > mm[6]) cx = mm[6]; if (cy > mm[7]) cy = mm[7];
+      if (cx < mm[4]) cx = mm[4]; if (cy < mm[5]) cy = mm[5];
+      M32(lp + 24) = (u32)cx; M32(lp + 28) = (u32)cy;
+    }
+  } else if (msg == WM_WINDOWPOSCHANGED) {
+    u32 f = M32(lp + 32);
+    if (!(f & SWP_NOCLIENTMOVE)) tell(c, h, WM_MOVE, 0, (u16)w->x | (u32)(u16)w->y << 16);
+    if (!(f & SWP_NOCLIENTSIZE) || (f & SWP_STATECHANGED)) tell(c, h, WM_SIZE, w->style & WS_MAXIMIZE ? 2 : 0, (u16)w->w | (u32)(u16)w->h << 16);   // SIZE_MAXIMIZED, SIZE_RESTORED
+  }
+  return 0;
+}
+IMP(user32, DefWindowProcW) { RET(def_proc(c, ARG(0), (u32)ARG(1), ARG(2), ARG(3))); }
+IMP(user32, DefWindowProcA) { RET(def_proc(c, ARG(0), (u32)ARG(1), ARG(2), ARG(3))); }
+// GWL_STYLE -16, GWL_EXSTYLE -20, GWLP_WNDPROC -4, GWLP_USERDATA -21, GWLP_ID -12: kept; Set returns the old value.
+// A style is set between WM_STYLECHANGING and WM_STYLECHANGED (STYLESTRUCT: the old style, the new); WS_MINIMIZE
+// stays.
 static u64 *long_of(Window *w, s32 i) { return i == -4 ? &w->proc : i == -21 ? &w->user : i == -12 ? &w->id : 0; }
 static u64 get_long(u64 h, s32 i) { Window *w = window(h); u64 *v; return !w ? 0 : i == -16 ? w->style : i == -20 ? w->exstyle : (v = long_of(w, i)) ? *v : 0; }
-static u64 set_long(u64 h, s32 i, u64 n) {
+static u64 set_long(Cpu *c, u64 h, s32 i, u64 n) {
   Window *w = window(h); u64 old = get_long(h, i), *v;
   if (!w) return 0;
-  if (i == -16) w->style = (u32)n; else if (i == -20) w->exstyle = (u32)n; else if ((v = long_of(w, i))) *v = n;
+  if (i == -16 || i == -20) {
+    u64 s = (uptr)calloc(1, 8); M32(s) = (u32)old; M32(s + 4) = (u32)n;
+    tell(c, h, WM_STYLECHANGING, (u64)(s64)i, s);
+    n = M32(s + 4);
+    if (i == -16) w->style = (u32)n | (w->style & WS_MINIMIZE); else w->exstyle = (u32)n;
+    M32(s + 4) = i == -16 ? w->style : w->exstyle;
+    tell(c, h, WM_STYLECHANGED, (u64)(s64)i, s);
+    free((void *)GP(s));
+  } else if ((v = long_of(w, i))) *v = n;
   return old;
 }
 IMP(user32, GetWindowLongW) { RET((u32)get_long(ARG(0), (s32)ARG(1))); }
-IMP(user32, SetWindowLongW) { RET((u32)set_long(ARG(0), (s32)ARG(1), (u32)ARG(2))); }
+IMP(user32, SetWindowLongW) { RET((u32)set_long(c, ARG(0), (s32)ARG(1), (u32)ARG(2))); }
 IMP(user32, GetWindowLongPtrW) { RET(get_long(ARG(0), (s32)ARG(1))); }
-IMP(user32, SetWindowLongPtrW) { RET(set_long(ARG(0), (s32)ARG(1), ARG(2))); }
-// (hwnd, after, x, y, w, h, flags): SWP_NOSIZE 1, SWP_NOMOVE 2. The size is the client area's (there is no frame);
-// the picture keeps the swap chain's size until it is resized.
-IMP(user32, SetWindowPos) {
-  Window *w = window(ARG(0)); u32 f = (u32)ARG(6);
-  if (w && !(f & 2)) { w->x = (s32)ARG(2); w->y = (s32)ARG(3); }
-  if (w && !(f & 1) && (s32)ARG(4) > 0 && (s32)ARG(5) > 0) { w->w = (s32)ARG(4); w->h = (s32)ARG(5); }
-  RET(1);
-}
+IMP(user32, SetWindowLongPtrW) { RET(set_long(c, ARG(0), (s32)ARG(1), ARG(2))); }
 // Focus, activation and capture: the title's window has them all, always; each returns the window that had it
 IMP(user32, SetForegroundWindow) { RET(1); }
 IMP(user32, SetFocus) { RET(main_window); }
