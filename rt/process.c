@@ -816,6 +816,15 @@ int main(int argc, char **argv) {
     rt_command_line = cl; }
   const char *tr = getenv("SW_TRACE");
   rt_trace = tr ? atoi(tr) : 0;
+#if GUEST_BITS == 32
+  // A 32-bit app's memory is malloc's (HeapAlloc, VirtualAlloc), so the addresses of its blocks are the guest's. They
+  // start at a 1 MiB boundary, wherever the blocks before end (the runtime's data, then the environment, which the
+  // first getenv copies, and the command line): else a string added to the runtime, or an SW_ variable, moves every
+  // block, and an app whose work depends on its addresses does other work (Tag: a few texture AddRef and Release calls
+  // more or fewer a checkpoint of its recorded trace, docs/speed.md). The pad is never freed
+  { static void *volatile pad; pad = malloc(1); u64 at = (u64)(uptr)pad, to = (at + 64 + 0xFFFFF) & ~0xFFFFFull; free(pad);
+    pad = malloc(to - at - 32); }
+#endif
   // the image sits at a fixed guest address: make linear memory reach past it first
   u64 top = 0;
   for (unsigned k = 0; k < rt_module_count; k++) if (rt_modules[k].base + rt_modules[k].size > top) top = rt_modules[k].base + rt_modules[k].size;
