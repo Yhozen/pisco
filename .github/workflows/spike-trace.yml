@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tracer: [strace, fsatrace]
+        tracer: [fsatrace]   # strace measured in run 48985472936
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -44,6 +44,7 @@ jobs:
           if [ "${{ matrix.tracer }}" = strace ]; then sudo apt-get install -y -q strace; strace -V | head -1
           else
             git clone -q https://github.com/jacereda/fsatrace /tmp/fsatrace && git -C /tmp/fsatrace checkout -q 4d4a967293eed5bd2a0298c5be6858e3f7fccb28
+            cat .github/spike/fsatrace-fortify.c >> /tmp/fsatrace/src/unix/fsatraceso.c   # __open_2 and kin
             make -C /tmp/fsatrace > /dev/null && sudo cp /tmp/fsatrace/fsatrace /tmp/fsatrace/fsatrace.so /usr/local/bin/ && ls -la /usr/local/bin/fsatrace*
           fi
       - name: each step alone, untraced, then twice traced
