@@ -61,8 +61,16 @@ static uint64_t x_quiet(uint64_t v, unsigned bits) { return v | (uint64_t)1 << (
 static uint64_t x_defnan(unsigned bits) { return bits == 32 ? 0xffc00000u : 0xfff8000000000000ull; }
 // DAZ: a denormal source is a zero of its sign
 static uint64_t x_daz(const X86 *s, uint64_t v, unsigned bits) { return s->mxcsr & X_MX_DAZ && x_isdenormal(v, bits) ? x_sign(v, bits) : v; }
-// FTZ (with underflow masked, as in every state here): a denormal result is a zero of its sign
-static uint64_t x_ftz(const X86 *s, uint64_t v, unsigned bits) { return s->mxcsr & X_MX_FTZ && x_isdenormal(v, bits) ? x_sign(v, bits) : v; }
+// FTZ (with underflow masked, as in every state here): a tiny result is a zero of its sign. Tiny after rounding, as
+// volume 1 4.9.1.5 says ("the result of rounding with unbounded exponent") and the CPU does (measured 2026-12-12):
+// the result rounded as though the exponent had no lower bound is below the smallest normal. A denormal result is
+// tiny; the smallest normal is too when only the denormals' coarser spacing rounded it up (tiny_min: the caller's
+// operation again, scaled by 2^64, said so). mulps of 0x00ffffff by 0.5 is (1 - 2^-24) 2^-126, a float's 24 bits:
+// the CPU flushes it, the denormal format holds 0x00800000
+static uint64_t x_ftz(const X86 *s, uint64_t v, unsigned bits, int tiny_min) {
+  int tiny = x_isdenormal(v, bits) || (tiny_min && x_exp(v, bits) == 1 && !x_mant(v, bits));
+  return s->mxcsr & X_MX_FTZ && tiny ? x_sign(v, bits) : v;
+}
 static double x_d(uint64_t v, unsigned bits) { if (bits == 64) { double d; memcpy(&d, &v, 8); return d; } uint32_t w = (uint32_t)v; float f; memcpy(&f, &w, 4); return f; }
 static uint64_t x_bits_of(double d, unsigned bits) { if (bits == 64) { uint64_t v; memcpy(&v, &d, 8); return v; } float f = (float)d; uint32_t w; memcpy(&w, &f, 4); return w; }
 // MXCSR.RC (bits 13-14): 0 to nearest (even), 1 down, 2 up, 3 toward zero
@@ -70,6 +78,27 @@ static int x_rc_mode(unsigned rc) { static const int m[4] = {FE_TONEAREST, FE_DO
 static int x_rc(const X86 *s) { return x_rc_mode(s->mxcsr >> 13); }
 
 enum { X_FADD, X_FSUB, X_FMUL, X_FDIV, X_FMIN, X_FMAX, X_FSQRT };
+// x_ftz's tiny_min for x op y (add, sub, mul, div), in the rounding mode set: the operation again with the result
+// scaled by 2^64, below the smallest normal scaled so. The scaling is exact where the result is near the smallest
+// normal: a factor scaled up is the smaller one (below 2^-60), a dividend scaled up is below 1, a divisor scaled down
+// is above 2^125; a sum's operands are both small (a sum of larger ones is a multiple of their spacing). Past that
+// an overflow gives an infinity: not tiny
+static int x_tiny_d(int op, double x, double y) {
+  volatile double a = x, b = y;
+  if (op == X_FMUL) { if (fabs(a) < fabs(b)) a *= 0x1p64; else b *= 0x1p64; }
+  else if (op == X_FDIV) { if (fabs(a) < 1) a *= 0x1p64; else b *= 0x1p-64; }
+  else { a *= 0x1p64; b *= 0x1p64; }
+  volatile double v = op == X_FADD ? a + b : op == X_FSUB ? a - b : op == X_FMUL ? a * b : a / b;
+  return fabs(v) < 0x1p-958;
+}
+static int x_tiny_f(int op, float x, float y) {
+  volatile float a = x, b = y;
+  if (op == X_FMUL) { if (fabsf(a) < fabsf(b)) a *= 0x1p64f; else b *= 0x1p64f; }
+  else if (op == X_FDIV) { if (fabsf(a) < 1) a *= 0x1p64f; else b *= 0x1p-64f; }
+  else { a *= 0x1p64f; b *= 0x1p64f; }
+  volatile float v = op == X_FADD ? a + b : op == X_FSUB ? a - b : op == X_FMUL ? a * b : a / b;
+  return fabsf(v) < 0x1p-62f;
+}
 // ADDPS ... DIVSD, MINPS ... MAXSD, SQRTPS ... SQRTSD on one lane: a the first source (DEST of the legacy forms), b the
 // second (SQRT reads b alone)
 static uint64_t x_farith(const X86 *s, int op, unsigned bits, uint64_t a, uint64_t b) {
@@ -92,18 +121,20 @@ static uint64_t x_farith(const X86 *s, int op, unsigned bits, uint64_t a, uint64
   if ((op == X_FADD && ia && ib && !same) || (op == X_FSUB && ia && ib && same) || (op == X_FMUL && ((za && ib) || (ia && zb)))
       || (op == X_FDIV && ((za && zb) || (ia && ib))) || (op == X_FSQRT && x_sign(b, bits) && !zb)) return x_defnan(bits);
   int was = fegetround(); fesetround(x_rc(s));
-  uint64_t r;
+  uint64_t r; int tiny_min;
   if (bits == 64) {
     volatile double x = x_d(a, 64), y = x_d(b, 64);
     volatile double v = op == X_FADD ? x + y : op == X_FSUB ? x - y : op == X_FMUL ? x * y : op == X_FDIV ? x / y : sqrt(y);
     r = x_bits_of(v, 64);
+    tiny_min = op != X_FSQRT && fabs(v) == 0x1p-1022 && x_tiny_d(op, x, y);   // (a root is never near it)
   } else {
     volatile float x = (float)x_d(a, 32), y = (float)x_d(b, 32);
     volatile float v = op == X_FADD ? x + y : op == X_FSUB ? x - y : op == X_FMUL ? x * y : op == X_FDIV ? x / y : sqrtf(y);
     float f = v; uint32_t w; memcpy(&w, &f, 4); r = w;
+    tiny_min = op != X_FSQRT && fabsf(v) == 0x1p-126f && x_tiny_f(op, x, y);
   }
   fesetround(was);
-  return x_ftz(s, r, bits);
+  return x_ftz(s, r, bits, tiny_min);
 }
 // a packed (bytes 16 or 32) or scalar (bytes = bits / 8) operation: the lanes of DEST := a op b; a scalar one keeps
 // a's other lanes of the low 128 bits. Bits 128 and up of DEST are a's too, kept for the legacy forms (DEST is a);
@@ -186,7 +217,8 @@ static uint64_t x_f2f(const X86 *s, unsigned from, unsigned to, uint64_t v) {
   if (to == 64) return x_bits_of(x_d(v, 32), 64);
   int was = fegetround(); fesetround(x_rc(s));
   volatile double d = x_d(v, 64); volatile float f = (float)d; float g = f; uint32_t w; memcpy(&w, &g, 4);
-  fesetround(was); return x_ftz(s, w, 32);
+  int tiny_min = fabsf(g) == 0x1p-126f && fabsf((float)(d * 0x1p64)) < 0x1p-62f;   // (x_ftz: d * 2^64 is exact here)
+  fesetround(was); return x_ftz(s, w, 32, tiny_min);
 }
 
 // ROUNDPS, ROUNDPD, ROUNDSS, ROUNDSD: to an integral value, as imm bits 0-1 say or (bit 2 set) MXCSR.RC; a NaN made
@@ -304,11 +336,20 @@ static uint64_t x_ffma(const X86 *s, unsigned bits, uint64_t a, uint64_t b, uint
   int product_neg = !x_sign(a, bits) != !x_sign(b, bits);
   if ((ia || ib) && x_isinf(c, bits) && product_neg != !!x_sign(c, bits)) return x_defnan(bits);
   int was = fegetround(); fesetround(x_rc(s));
-  uint64_t r;
-  if (bits == 64) { volatile double v = fma(x_d(a, 64), x_d(b, 64), x_d(c, 64)); r = x_bits_of(v, 64); }
-  else { volatile float v = fmaf((float)x_d(a, 32), (float)x_d(b, 32), (float)x_d(c, 32)); float f = v; uint32_t w; memcpy(&w, &f, 4); r = w; }
+  uint64_t r; int tiny_min;
+  // (x_ftz's tiny_min as x_tiny_d says, the smaller factor and the addend scaled by 2^64: near the smallest normal a
+  // large addend would cancel a large product, whose sum is a multiple of a large spacing)
+  if (bits == 64) {
+    volatile double x = x_d(a, 64), y = x_d(b, 64), z = x_d(c, 64), v = fma(x, y, z); r = x_bits_of(v, 64);
+    if (fabs(x) < fabs(y)) x *= 0x1p64; else y *= 0x1p64;
+    tiny_min = fabs(v) == 0x1p-1022 && fabs(fma(x, y, z * 0x1p64)) < 0x1p-958;
+  } else {
+    volatile float x = (float)x_d(a, 32), y = (float)x_d(b, 32), z = (float)x_d(c, 32), v = fmaf(x, y, z); float f = v; uint32_t w; memcpy(&w, &f, 4); r = w;
+    if (fabsf(x) < fabsf(y)) x *= 0x1p64f; else y *= 0x1p64f;
+    tiny_min = fabsf(v) == 0x1p-126f && fabsf(fmaf(x, y, z * 0x1p64f)) < 0x1p-62f;
+  }
   fesetround(was);
-  return x_ftz(s, r, bits);
+  return x_ftz(s, r, bits, tiny_min);
 }
 // the NaN lanes of `bytes` of register d: their sign and payload undefined (a NaN result is still a quiet NaN)
 static void x_fnan_any(X86 *s, unsigned d, unsigned bits, unsigned bytes) {

@@ -387,7 +387,8 @@ reasoning and the measurements that chose it: [folded](folded.md#kernel-as-an-ap
   (they trap in wasm), and 71 x87 forms by class (arithmetic ignores RC, rounds twice at 24 bits and has a
   double's exponent; NaN payloads; 80 and 64-bit values through a double; `fscale` out of
   range; the transcendentals near multiples of pi/2); listed, not fixed (`fisttp` out of range and `fprem`'s partial
-  remainder were). `_ftol` agrees.
+  remainder were); the double rounding and the exponent's range as classes told by the value, in any form (since
+  2026-12-12, when the nightly met them in 12 more). `_ftol` agrees.
   The vector unit's forms run there too, on the CPU and as wasm, with YMM and MXCSR in the
   state: 1,403 SSE to SSE4.2, AVX, AVX2 and FMA forms (moves, bitwise, float arithmetic, compares, conversions,
   MXCSR's modes, integer arithmetic, shifts, packs, shuffles, permutes, dot products, string compares, crc32, fused

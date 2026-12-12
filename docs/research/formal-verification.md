@@ -812,19 +812,24 @@ cast to float, `fround` for RC in `fist` and `frndint`, `f80_load` and `f80_stor
   bits with their exponent kept (so a value past a double's range differs), C1 and the exception flags masked (the
   lifted C keeps neither), the tag word not compared (empty registers are not compared); the transcendentals within
   2^-50, a few ulps of a double, since the C library and the CPU each round once. A difference in the x87 alone is
-  kind `x87`, in the window kind `memory`.
+  kind `x87`, in the window kind `memory`. Where a register differs, `native32.c` runs the specification again with
+  each arithmetic result rounded as `rt/cpu.h`'s design rounds it, from the exact result to a double, then at PC=00
+  to a float, and names two kinds by the value (since 2026-12-12, below): `x87dr` when the register is that value
+  with the x87's exponent (the double rounding at 24 bits alone), `x87range` when it is that value with a double's
+  exponent range (a float's after it at PC=00) and the x87's exponent gives another.
 
 Measured 2026-12-09 on the same Xeon, shared: 2,092 forms, 4,184,000 runs per program and build; the step takes 3 to
 4.5 minutes, 175 s of CPU. The specification agrees with the CPU on all 267 x87 forms. Both lifts leave no instruction
 unlifted. The lifted C differs from the CPU in 71 x87 forms in both programs, native and as wasm (75, and one more as
 wasm, before `fisttp` and `fprem` were fixed: [Triage](#triage-2026-12-09)). They are listed in `known32.txt` by
-class, each with a line that shows one:
+class, each with a line that shows one; 59 forms by name, and two classes for any form, told by the value
+([below](#classes-by-the-value-2026-12-12)):
 
 | Class | Forms | Example (`out/insn32/native32-win case ...`) |
 |---|---|---|
 | RC ignored: arithmetic and `fst` m32 round to nearest whatever RC says (`fist`, `fistp`, `frndint` honour it) | 45 at 0xE7F | `fadd_st2_st0_rz @2` |
-| Double rounding at 24 bits: a double, then a float | 5 at 0x07F | `fiadd_m32i_p24 @253`: 2.8e-12 + 16777217, the CPU 16777218, the lifted C 16777216 |
-| The exponent's range: a double's (a float's at 24 bits) where the x87 keeps 15 bits | 7 edge forms | `fadd_range @281`: DBL_MAX + 3.9e304, the CPU 1.798e308, the lifted C inf; `fdiv_range_p24 @0`: the CPU -1.2e-211, the lifted C -0 |
+| Double rounding at 24 bits: a double, then a float (kind `x87dr`) | any arithmetic form at 0x07F: 5 in the default 2,000 states, 16 in 20,000 | `fiadd_m32i_p24 @253`: 2.8e-12 + 16777217, the CPU 16777218, the lifted C 16777216 |
+| The exponent's range: a double's (a float's at 24 bits) where the x87 keeps 15 bits (kind `x87range`) | any form: the 8 edge forms, 7 of them in 2,000 states | `fadd_range @281`: DBL_MAX + 3.9e304, the CPU 1.798e308, the lifted C inf; `fdiv_range_p24 @0`: the CPU -1.2e-211, the lifted C -0 |
 | 80 bits through a double: `fld` m80, `fstp` m80 | 1 | `fld_fstp_m80 @3` |
 | `fild` m64 above 2^53: `fild`, `fistp` m64 (a compiler's 8-byte copy) changes the value | 1 | `fild_fistp_m64 @7`: the low byte, the CPU fb, the lifted C 00 |
 | NaN payloads: a NaN in is the default NaN, which of two NaNs comes out is C's, an SNaN copied through m64 is not quieted | 7 | `fmul_nan @0`; `fld_fstp_m64 @1` |
@@ -848,6 +853,36 @@ Planted faults show the step can fail: `fist` rounding to nearest whatever RC sa
 `fist` and `fistp` at 0xE7F and both `_ftol` forms; `fcom` setting the flags of greater-than wrong fails 14 compare
 forms.
 
+#### Classes by the value (2026-12-12)
+
+The nightly runs `insn32` from 20,000 states a form. On 2026-12-10 and 2026-12-11 it failed (issue #267): 11 more
+forms at 0x07F met the double rounding (`fadd_m32_p24`, `fsub_m32_p24`, `fsubr_m32_p24`, `fimul_m32i_p24`, the six
+`fdiv` and `fdivr` forms on registers, `fdivr_m64_p24`) and `fsub_range` the exponent's range, in both programs and
+both builds. The list named forms: the 2,000 states of the default run had met only 5 and 7 of them. Listing every
+form that can meet them would not do: the list must name only forms that differ (else the default run fails, the
+"gone" check), and a line for a form also lets any other difference of that kind in it pass.
+
+So `native32.c` now tells these two by the value. Where a register differs, it runs the specification again with
+`x87spec.h`'s rounding replaced (`xf_reg_as`): each arithmetic result goes from the exact value to 53 bits, then at
+PC=00 to 24, as `rt/cpu.h` rounds (`fpx` is a double, `fprec` a cast to float), once with the x87's exponent range
+and once with a double's (a float's for the second rounding). `x87dr` is a register equal to the first where a
+result was rounded at PC=00 (the control word as it stood at that instruction), `x87range` one equal to the second
+where the two differ; anything else stays `x87`. `known32.txt` allows each in every form with one class line
+(`* * * x87dr`, `* * * x87range`), which the "gone" check does not ask, as `known.txt`'s `either`. The model takes
+the CPU's inputs and the CPU's RC, so the forms under RC toward zero, NaN payloads, 80-bit and 64-bit integer
+operands, `fscale` and the transcendentals stay listed by name.
+
+Measured (this 4-core Xeon, shared): the default run (2,000 states) 2 min 47 s, 71 forms differ in each program
+natively, as before; 12 of them now `x87dr` (5) or `x87range` (7), the other 59 listed by name. From 20,000 states,
+10 minutes: 83 forms differ natively, 16 `x87dr` and 8 `x87range`, the nightly's 12 among them, and the step passes
+in all four (each program, native and as wasm). The nightly now gives `insn` and `insn32` a seed of the date
+(`PROOFS_SEED`), as it gave `insnseq`: from the seeds 20261212 and 20261213, 20,000 states, `insn32` passes (17 and
+16 forms `x87dr`, 8 `x87range` each), and `insn` passes once its specification's FTZ was put right ([SSE and AVX
+forms](#sse-and-avx-forms): the first new seed met a case the fixed one never had). Planted in a scratch `rt/cpu.h`, faults in `fprec` that are not the
+double rounding fail the step in all four, as `x87` in the forms at 0x07F (the 42 arithmetic forms, `fsqrt` and
+the four `*_range_p24`): no float rounding at PC=00 (53 bits) and the float rounded toward zero fail 47 forms, one
+ulp up in a float of 256 (its low byte 0x5a) 46.
+
 Not covered for the x87: `fbld` and `fbstp` (packed BCD, not lifted); unmasked exceptions and the exception flags
 (the lifted C keeps none); stack overflow and underflow (the lifted C keeps no tags: an empty register is a value);
 the tag word, the instruction and operand pointers and the opcode in `fnstenv`, `fnsave` and `fxsave` (written
@@ -870,7 +905,14 @@ The forms are `gen.py`'s, with `vec=True`; they are not proved (CBMC reads no `x
   for lane. Each form's states come from a sequence of its own, and `native show <form> <vector>` makes one again.
 - **The specification.** `x86sse.h`, from the manual: a legacy SSE instruction leaves bits 128 and up, a VEX.128 one
   clears them. MXCSR's six exception flags are not compared: the lifted code keeps none and the specification does
-  not compute them.
+  not compute them. FTZ flushes a result that is tiny after rounding (the manual's rule, volume 1 4.9.1.5: "the
+  result of rounding with unbounded exponent ... is non-zero and tiny"; this CPU's too, measured): rounded as though
+  the exponent had no lower bound, below the smallest normal. Until 2026-12-12 it flushed only a denormal result,
+  against the manual, and missed the one case where the two rules differ: a result held by the format's 24 or 53
+  bits just below the smallest normal, which the denormals' coarser spacing rounds up to it. `mulps` of 0x00ffffff
+  by 0.5 with FTZ is (1 - 2^-24) 2^-126: the CPU gives 0, the old specification 0x00800000. The first nightly from
+  another seed met it once in 58 million runs; `mulss`, `divss`, `vfmadd231ss`, `cvtsd2ss` and their double forms
+  all flush it.
 - **The comparison.** Every byte of every vector register and MXCSR, besides the registers. A difference in which
   each lane that differs is a NaN on both sides is reported as kind `nan` (the NaN's sign or payload), apart from
   `result` and `stop`; `known.txt` lists a form with its kind, `wasm` for the wasm build alone, and `either` where
@@ -1081,8 +1123,8 @@ app that needs it (none does). Speed: `tools/perf/ab.sh origin/main`, seven roun
 | An atomic not aligned (`xchg`, `xadd`, `cmpxchg`, `lock`) traps in wasm | listed; the fix is not merged (branch `fv/triage-atomics`): it changed Tag's recorded trace | the fix: an aligned operand is the atomic after one test; one that is not goes out of line, to a compare-exchange of its aligned 8-byte word (atomic, as on the CPU), or a plain read and write when it crosses 8 bytes (wasm has nothing atomic that covers it: another thread's update between the two is lost, where the CPU takes a split lock). Cost table: the 32 16- and 32-bit atomic forms, +17 to +44 instructions (the slow path's call inline; on the aligned path an `and` and a branch); 8-bit forms the same. Speed (noise): `perf32` -0.7 to +0.2 % (1.0 to 3.5); Narbacular Drop's level -1.7 % (4.9), trace as recorded; Tag's level 2 -0.6 % (2.3), its counts moved by 2 to 4 calls a checkpoint. The games' hot code has no atomics |
 | NaN payloads: an SNaN copied by `fld` m64, `fstp` m64 is not made quiet; which NaN of two comes out of arithmetic; a NaN loaded from m80 is the default NaN | accepted | quieting in `fld` m64 (measured, not merged: a test of the loaded double and a cold path setting bit 51) costs `fld_m64` 51 to 68 instructions at -O1 (64 at -O2), on every double load; Narbacular Drop's level +2.7 % (noise 1.9), Tag's trace moved again; `perf32` has no `fld` m64 (within 1.8 %). The CPU's rule for two NaNs (the larger significand) is a test in every add, sub, mul and div |
 | RC ignored in arithmetic and `fst` m32 | accepted | wasm rounds to nearest only. Another mode is an error-free transformation (TwoSum, TwoProduct: 6 to 17 operations) and a test of the control word in every x87 add, sub, mul, div and sqrt, which are 10 to 12 % of the games' hot lifted code. `fist`, `fistp` and `frndint` honour RC already, so `_ftol` agrees |
-| Double rounding at 24 bits | accepted | rounding once to 24 bits needs the exact result (round to odd from the error term, as above) in every operation at PC = 24, Direct3D 9's control word: all of both games' x87 arithmetic. 1 to 12 states in 2,000, the last bit of a float |
-| The exponent's range; 80 bits through a double; `fild` m64 above 2^53 | accepted | the registers are doubles by design (`fpx`); the x87's 15-bit exponent and 64-bit significand are a software float in every operation, or an integer shadow of each register |
+| Double rounding at 24 bits | accepted | rounding once to 24 bits needs the exact result (round to odd from the error term, as above) in every operation at PC = 24, Direct3D 9's control word: all of both games' x87 arithmetic. 1 to 12 states in 2,000, the last bit of a float. Listed as a class since 2026-12-12 (kind `x87dr`, any form: [above](#classes-by-the-value-2026-12-12)) |
+| The exponent's range; 80 bits through a double; `fild` m64 above 2^53 | accepted | the registers are doubles by design (`fpx`); the x87's 15-bit exponent and 64-bit significand are a software float in every operation, or an integer shadow of each register. The exponent's range is a class since 2026-12-12 (kind `x87range`) |
 | The transcendentals near multiples of pi/2; `fptan` of an infinity | accepted | the x87's 66-bit pi would be its own argument reduction in each `fsin`, `fcos`, `fsincos`, `fptan`; the results differ past 2^-50 only near multiples of pi/2. (`fptan` of an infinity pushing the NaN is a test in `fptan` alone; not done, no program known to do it) |
 | 64-bit vector forms (`known.txt`): FMA not fused; RC, FTZ and DAZ in arithmetic; the NaN of two operands; `rcp`, `rsqrt` at the edges | accepted | wasm has no fused multiply-add (`PISCO_FMA_EXACT=1` makes the float forms exact at a cost); no rounding mode and no flush to zero (a slow path per operation); the NaN order is a test per operation; `rcp` and `rsqrt` would cost two operations a lane, and Intel's and AMD's bits differ anyway. No app is known to need them: no recipe option |
 

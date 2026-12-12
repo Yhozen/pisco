@@ -8,10 +8,12 @@
 #                          program is: <out>/forms.c, glue.h, and stub/ (what prove.py reads)
 #   native.sh test <out>   lift, then <out>/native (native.c, built with the real rt/cpu.h) runs each form's bytes on
 #                          the CPU, through x86spec.h and through the lifted C from PROOFS_VECTORS (2000) register
-#                          states; then, with wasi-sdk and Node, the lifted C again built for wasm32 as an app's is
-#                          (wasm.c), from the same states against the same CPU. Prints a summary line for each. Exit
-#                          status 1 when the specification differs from the CPU in any form, or the lifted C (either
-#                          build) in a form known.txt does not list (kind `wasm`: the wasm build's alone)
+#                          states (PROOFS_SEED: another set of states than the fixed one, 0; `native show <form>
+#                          <vector> <seed>` makes one again); then, with wasi-sdk and Node, the lifted C again built
+#                          for wasm32 as an app's is (wasm.c), from the same states against the same CPU. Prints a
+#                          summary line for each. Exit status 1 when the specification differs from the CPU in any
+#                          form, or the lifted C (either build) in a form known.txt does not list (kind `wasm`: the
+#                          wasm build's alone)
 #
 # Needs x86-64, GNU as and ld, objcopy, python3, clang, and the built lifter; for the wasm run, wasi-sdk (WASI_SDK,
 # default ~/tools/wasi-sdk-34.0-x86_64-linux: tools/setup-toolchain.sh wasi) and node, else it says so in one line.
@@ -78,12 +80,12 @@ gone() {
 shown() { echo "$2" | awk '{ print "^LIFTED " $1 " " }' | head -4 | while IFS= read -r f; do grep -m1 -A2 "$f" "$1"; done; }
 
 test_() {
-  local o=$1 rc bad n=${PROOFS_VECTORS:-2000} w=${WASI_SDK:-$HOME/tools/wasi-sdk-34.0-x86_64-linux} s
+  local o=$1 rc bad n=${PROOFS_VECTORS:-2000} seed=${PROOFS_SEED:-} w=${WASI_SDK:-$HOME/tools/wasi-sdk-34.0-x86_64-linux} s
   lift "$o" || return 1
   objcopy -L _start "$o/forms.o" "$o/forms-native.o" && clang -O1 -w -I "$o/stub" -I "$R/rt" -I "$H" -DLIFTED="\"$o/forms.c\"" -DGLUE="\"$o/glue.h\"" \
     -o "$o/native" "$H/native.c" "$H/call.s" "$o/forms-native.o" -lm || return 1
-  "$o/native" random "$n" > "$o/native.log"; rc=$?
-  echo "x86: on this CPU, $(tail -1 "$o/native.log" | sed 's/^native: //')"
+  "$o/native" random "$n" "${seed:-0}" > "$o/native.log"; rc=$?
+  echo "x86: on this CPU${seed:+ from seed $seed}, $(tail -1 "$o/native.log" | sed 's/^native: //')"
   [ $rc = 0 ] || { grep ^SPEC "$o/native.log" | head -5; return 1; }
   # the lifted C may differ from the CPU only in a form known.txt lists
   bad=$(unlisted "$o/native.log" "")
@@ -96,10 +98,10 @@ test_() {
   if [ -x "$w/bin/clang" ] && command -v node > /dev/null; then
     "$w/bin/clang" --target=wasm32-wasip1 -mbulk-memory -msimd128 -mnontrapping-fptoint -msign-ext -mllvm -wasm-enable-sjlj -O2 -fno-strict-aliasing \
       -ffreestanding -Wno-everything -I "$R/rt" -I "$H" -DLIFTED="\"$o/forms.c\"" -DGLUE="\"$o/glue.h\"" -o "$o/wasm.wasm" "$H/wasm.c" -lsetjmp || return 1
-    "$o/native" runs "$n" 0 | node --no-warnings "$H/wasm.mjs" "$o/wasm.wasm" | "$o/native" random "$n" 0 /dev/stdin > "$o/wasm.log"; s="${PIPESTATUS[*]}"
+    "$o/native" runs "$n" "${seed:-0}" | node --no-warnings "$H/wasm.mjs" "$o/wasm.wasm" | "$o/native" random "$n" "${seed:-0}" /dev/stdin > "$o/wasm.log"; s="${PIPESTATUS[*]}"
     # (random's 1 is the specification's difference, which the run above has already ruled out)
     [ "$s" = "0 0 0" ] || { echo "x86: the run as wasm stopped (native runs, node, native random: $s)"; return 1; }
-    echo "x86: as wasm, $(tail -1 "$o/wasm.log" | sed 's/^native: //')"
+    echo "x86: as wasm${seed:+ from seed $seed}, $(tail -1 "$o/wasm.log" | sed 's/^native: //')"
     bad=$(unlisted "$o/wasm.log" wasm)
     [ -z "$bad" ] || { shown "$o/wasm.log" "$bad"; echo "x86: the lifted C as wasm differs from the CPU where known.txt does not say so: $(echo $bad)"; return 1; }
     [ "$n" -lt 2000 ] || bad=$(gone "$o/wasm.log" wasm)
