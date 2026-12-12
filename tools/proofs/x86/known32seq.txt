@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # tools/proofs/x86/known32seq.txt: where seq32.sh found the lifted C and the CPU to differ, not fixed, each minimized
 # to a function of its own: seq32.py's case format (`= <name> <control word> <depth>`, then its lines). seq32.sh test
 # runs each from its states (the PE32 lifted with the defaults, built for this machine) and fails when one agrees

@@ -118,11 +118,12 @@ test_() {
     [ $s = 0 ] || rc=1
   done
   haswasm || echo "seq32: the lifted C not run as wasm: no wasi-sdk in $w (tools/setup-toolchain.sh wasi) or no node"
-  local nf known
-  known=$(known_ "$o/known" "$n") || { echo "$known"; rc=1; known=; }
+  local nf known kc=0
+  known=$(known_ "$o/known" "$n") || { echo "$known"; kc=1; known="the check of known32seq.txt fails, above"; }
   nf=$(sed -n 's/^seq32: \([0-9]*\) functions (\([0-9]*\) instructions).*/\1 functions (\2 instructions)/p' "$o/win-default.log")
   echo "seq32: $nf from seed ${PROOFS_SEQ_SEED:-1}, $n states each, ${#names[@]} lifts$(haswasm && echo ', each built for this machine and as wasm'):" \
     "$([ $rc = 0 ] && echo "the lifted C agrees with the CPU" || echo "the lifted C DIFFERS from the CPU, above")${known:+; $known}"
+  [ $kc = 0 ] || rc=1
   return $rc
 }
 

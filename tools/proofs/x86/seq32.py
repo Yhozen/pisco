@@ -1493,6 +1493,18 @@ CASES = [
                         f'fnstcw word ptr [{SCR:#x}] ; mov ax, word ptr [{SCR:#x}] ; or ah, 0xc ; mov word ptr [{SCR + 16:#x}], ax ; fldcw word ptr [{SCR + 16:#x}]',
                         'mov esi, 3', '.Lf:', f'mov edx, esi ; and edx, 7 ; fild dword ptr [edx*4+{I32:#x}] ; fiadd word ptr [{I16:#x}] ; fistp dword ptr [{SCR + 32:#x}]',
                         f'mov edx, dword ptr [{SCR + 32:#x}] ; add ebp, edx', 'dec esi', 'jnz .Lf', f'fldcw word ptr [{SCR:#x}]']),
+    # rounding down and up, at 53 and at 24 bits (CW_LIST's 0x67f, 0xa7f, 0x47f, 0x87f), which the random functions
+    # reach only now and then (seed 1's 150 never round down): fistp, fist and frndint of the table's floats, most
+    # not integers, half negative; and fxam's C1 (the sign) of F_Z's zeros, -0 a sixth of the time, read by test ah, 2
+    ('rounding', 0x67f, 0, [f'fld dword ptr [{F_NZ:#x}] ; fistp dword ptr [{SCR:#x}] ; mov eax, dword ptr [{SCR:#x}] ; xor ebx, eax',
+                            f'fld dword ptr [{F_NZ + 4:#x}] ; frndint',
+                            f'fldcw word ptr [{CWS + 12:#x}] ; fld dword ptr [{F_NZ + 8:#x}] ; fist word ptr [{SCR + 16:#x}] ; frndint ; mov cx, word ptr [{SCR + 16:#x}]',
+                            f'fldcw word ptr [{CWS + 10:#x}] ; fld dword ptr [{F_NZ + 12:#x}] ; fistp qword ptr [{SCR + 32:#x}] ; mov edx, dword ptr [{SCR + 32:#x}]',
+                            f'fld dword ptr [{F_NZ + 16:#x}] ; frndint ; fxch st(2)',
+                            f'fldcw word ptr [{CWS + 14:#x}] ; fld dword ptr [{F_NZ + 20:#x}] ; fist dword ptr [{SCR + 48:#x}] ; frndint ; mov ebp, dword ptr [{SCR + 48:#x}]',
+                            'mov esi, 4', '.Lz:',
+                            f'mov edi, esi ; and edi, 3 ; fld dword ptr [edi*4+{F_Z:#x}] ; fxam ; fnstsw ax ; test ah, 0x2 ; mov eax, 0x5', 'jz .Lp',
+                            'add ebx, esi', '.Lp:', 'fstp st(0)', 'dec esi', 'jnz .Lz']),
 ]
 
 

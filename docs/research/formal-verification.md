@@ -1101,9 +1101,12 @@ program's LE.
 
   A function starts at 0x27F or 0x07F (Direct3D 9's), with 0 to 3 registers holding values. Half of the loops start
   with a reader of the flags the last round left (`setcc`, `cmovcc`, `adc`, `sbb`, `lahf`, `pushfd`), summed into
-  memory each round; a `cmp` before the loop defines those flags for the first round. Three fixed cases are the
-  games' idioms by hand: `perf32`'s cull test, the matrix product's column, and `_ftol2`, `_ftol` and the filter's
-  truncation.
+  memory each round; a `cmp` before the loop defines those flags for the first round. Four fixed cases run every
+  time. Three are the games' idioms by hand: `perf32`'s cull test, the matrix product's column, and `_ftol2`, `_ftol`
+  and the filter's truncation. The fourth, `rounding`, rounds down and up at 53 and at 24 bits (`fist`, `fistp`,
+  `frndint` of the tables' floats) and reads `fxam`'s C1 of the tables' zeros, -0 among them. The random functions
+  reach those modes only now and then: seed 1's 150 never round down and round up in 8; seed 2's 500 round down in
+  17.
 - **What keeps the comparison exact.** One analysis reads every function and follows each path to a fixed point.
   The generator keeps a unit only when the analysis takes it. The minimizer keeps a cut only when the function still
   passes. The analysis tracks four things.
@@ -1134,7 +1137,8 @@ program's LE.
   tolerance and no accepted difference.
 
   The lifted C's arithmetic rounds to nearest whatever RC says (`known32.txt`'s class). So with RC other than to
-  nearest, only exact operations run. `fist`, `fistp` and `frndint` honour RC and are compared under every mode.
+  nearest, only exact operations run. `fist`, `fistp` and `frndint` honour RC and are compared under every mode: in
+  the `rounding` case on every run of the step, and in random functions at the nightly's size.
   When rounding down, no sum or difference that may be zero is allowed: an exact zero sum is -0 in that mode alone
   (finding 15).
 - **The runs.** `seq32.c` runs each function from 60 random states on the CPU in 32-bit mode (`call32.s`) and as
@@ -1156,8 +1160,8 @@ program's LE.
 
 Measured 2026-12-12 on the same Xeon (4 cores, shared).
 
-- **The default step.** 153 functions (150 random and the 3 cases, 16,508 instructions), 9,180 runs per build, four
-  lifts, each built natively and as wasm. It takes 49 s.
+- **The default step.** 154 functions (150 random and the 4 cases, 16,544 instructions), 9,240 runs per build, four
+  lifts, each built natively and as wasm. It takes 46 s.
 - **AGAIN and the parts.** In the PE's default lift, 254 loops count their rounds, in 111 functions, all with
   `AGAIN_F`. The parts lift cuts 156 functions into 1,253 parts.
 - **The hunt.** Seeds 2 to 9, with 500 functions each and the generator as merged: 4,024 functions (the cases in
@@ -1220,6 +1224,14 @@ the source put back after):
 - **`AGAIN` in place of `AGAIN_F`.** A loop's flags are zeroed where it enters its function again: 4 functions in
   the PE's default lift, natively and as wasm, and none in the other lifts, which have no AGAIN. It caught none
   before the loops summed their readers into memory: a reader's register was overwritten before the end.
+
+Faults planted in `rt/cpu.h`, one at a time, built for this machine, in all four lifts:
+- **`fround` truncating where RC says down.** On the default seed only the `rounding` case fails: none of the
+  random functions rounds down. Seed 2 with 500 functions: 9 random functions fail.
+- **`fround` truncating where RC says up.** The `rounding` case and 5 random functions fail on the default seed; 3
+  random functions at seed 2.
+- **`fxam`'s C1 from `v < 0` in place of the sign bit** (wrong for -0). On the default seed only the `rounding`
+  case fails; 4 random functions at seed 2.
 
 Not covered by the 32-bit sequences:
 - Calls other than the two helpers. The flags across a call are taken as the lifter's rule; a DOS program passes

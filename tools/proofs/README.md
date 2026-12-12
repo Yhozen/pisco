@@ -187,8 +187,9 @@ code, the integer forms' memory operands among the x87's.
   and at 24 bits an operation that rounds takes operands of 24 bits or a result the double holds exactly, so the
   lifted C's double rounded to a float is the CPU's one rounding (Figueroa 1995: 53 >= 2 * 24 + 2); with the rounding
   not to nearest only exact operations run, and rounding down no sum that may be zero (-0 in that mode alone). So
-  `known32.txt`'s x87 classes cannot occur, and every bit is compared. `CASES`: the games' idioms by hand. `check`
-  runs the pool and 300 functions through the analysis.
+  `known32.txt`'s x87 classes cannot occur, and every bit is compared. `CASES`: the games' idioms by hand, and
+  `rounding`: `fist`, `fistp` and `frndint` rounding down and up, at 53 and at 24 bits, and `fxam` of -0 (seed 1's
+  random functions never round down). `check` runs the pool and 300 functions through the analysis.
 - `seq32.c`: each function from random states on the CPU in 32-bit mode (`call32.s`) and as the lifted C (a PE32,
   or with `GUEST_DOS` an LE), compared on EAX to EDI, the flags the end leaves in AH and AL but those undefined, the
   8 KiB window (`seq32.h`: run32.h's, with the x87's tables above it), the control word, the status word's defined
