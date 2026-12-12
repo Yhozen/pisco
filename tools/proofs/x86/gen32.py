@@ -329,8 +329,8 @@ for w in (16, 32):
 for cc in ('b', 'e', 'l', 'a'):
     form('mbits', f'set{cc}_m', f'set{cc} {mem(8, ESI8)}', f'x_st({ESI8[1]},8,x_cc(s,{CC.index(cc)},0));', regs=P)
 
-# ---- exchanges and the lock forms: the lifter writes them as C11 atomics, which wasm runs only on an aligned
-# operand (ESI a multiple of 4: kind a) ----
+# ---- exchanges and the lock forms: the lifter writes them as LK_XCHG, LK_FETCH and LK_CAS (rt/cpu.h): on an aligned
+# operand (ESI a multiple of 4: kind a, these forms) the C11 atomic, as before ----
 ESI0 = ea('[esi]', r32('rsi'), A)
 for w in W32:
     for lock in ('', 'lock '):
@@ -354,7 +354,10 @@ for op, k in BITS.items():
     if op != 'bt':
         form('atomic', f'lock_{op}32_m', f'lock {op} {mem(32, ESI0)}, ecx', f'x_btm(s,{k},32,{ESI0[1]},x_signed({r32("rcx")},32));', regs={'rsi': 'a', 'rcx': 'b'})
         form('atomic', f'lock_{op}32_mi', f'lock {op} {mem(32, ESI0)}, 13', f'x_btm(s,{k},32,{ESI0[1]},13);', regs=A)
-# the same on an operand at any byte (ESI's kind p): the CPU does them; known32.txt says what wasm does
+# the same on an operand at any byte (ESI's kind p): the CPU does them. As wasm an operand that is not aligned goes to
+# rt/cpu.h's lock_mis: inside its 8-byte word (offsets 1 to 3 for 4 bytes; 1, 3, 5 for 2) a compare-exchange of the
+# word, across it (5 to 7; 7) a plain read and write. Between them the forms reach each of its arms: xchg, add, sub,
+# and, or (bts), xor, and the compare-exchange that succeeds and fails, at 16 and 32 bits
 for w in (16, 32):
     form('atomic', f'xchg{w}_mu', f'xchg {mem(w, ESI0)}, {reg("rcx", w)}',
          f'{{uint32_t a={ESI0[1]};uint64_t d=x_ld(a,{w});x_st(a,{w},{g("rcx", w)});' + put('rcx', w, 'd') + '}', regs=P)
@@ -365,6 +368,13 @@ form('atomic', 'cmpxchg32_mu', f'cmpxchg {mem(32, ESI0)}, ecx',
      regs={'rsi': 'p', 'rax': 'e'})
 form('atomic', 'lock_add32_mu', f'lock add {mem(32, ESI0)}, ecx', rmw(32, ESI0, ALU['add'].format(w=32, a='v', b=r32('rcx'))), regs=P)
 form('atomic', 'lock_bts32_mu', f'lock bts {mem(32, ESI0)}, ecx', f'x_btm(s,0,32,{ESI0[1]},x_signed({r32("rcx")},32));', regs={'rsi': 'p', 'rcx': 'b'})
+for op in ('sub', 'and', 'xor'):
+    form('atomic', f'lock_{op}32_mu', f'lock {op} {mem(32, ESI0)}, ecx', rmw(32, ESI0, ALU[op].format(w=32, a='v', b=r32('rcx'))), regs=P)
+form('atomic', 'lock_xadd16_mu', f'lock xadd {mem(16, ESI0)}, cx',
+     f'{{uint32_t a={ESI0[1]};uint64_t d=x_ld(a,16),t=x_add(s,16,d,{g("rcx", 16)},0);x_st(a,16,t);' + put('rcx', 16, 'd') + '}', regs=P)
+form('atomic', 'cmpxchg16_mu', f'cmpxchg {mem(16, ESI0)}, cx',
+     f'{{uint32_t a={ESI0[1]};uint64_t d=x_ld(a,16);(void)x_sub(s,16,{g("rax", 16)},d,0);if(s->zf)x_st(a,16,{g("rcx", 16)});else ' + put('rax', 16, 'd') + '}',
+     regs={'rsi': 'p', 'rax': 'e'})
 
 # ---- the stack: what is pushed is compared (the window's stack part). [ESP] holds the return address; below it the
 # CPU's run32 left the test function's address ----
