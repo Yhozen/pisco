@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A 32-bit app's heap starts at a fixed boundary, and Tag's trace holds again <span class="d">2026-12-12</span><span class="tag">PR #294</span></h3>
+<p>Tag's speed check failed on main since #278 with a few Direct3D 9 calls more or fewer at each checkpoint, on both
+sides of every run. The cause: a 32-bit app's blocks are the runtime's malloc's, which begin right after the
+runtime's data and the environment. #278 added 48 bytes of strings to <code>rt/process.c</code>, every block of Tag moved 48
+bytes, and Tag does work that depends on its addresses: only texture <code>AddRef</code> and <code>Release</code> counts changed, in pairs;
+draws, methods and frames did not. An <code>SW_</code> variable 200 bytes longer moved them the same way.</p>
+<p><code>rt/process.c</code>'s <code>main</code> now starts a 32-bit app's blocks at the next 1 MiB boundary after the runtime's data, the
+environment and the command line. Tag's trace is recorded again: it is the same with 48 bytes less of the runtime's
+data and with 777 bytes more of <code>SW_</code> variables. Narbacular Drop's trace is unchanged; 64-bit apps are not touched.</p>
+
 <h3>The point-size rewrite keeps clip distances, and image copies between array and 3D images take every layer <span class="d">2026-12-12</span><span class="tag">PR #286</span></h3>
 <p><code>web/gpu/spirv-prep.js</code> now takes an access chain for <code>gl_PointSize</code> only when the index after its arrays' indices is
 the point size's member and nothing follows it, so a shader's writes of <code>gl_ClipDistance[1]</code> and <code>gl_CullDistance[1]</code>
