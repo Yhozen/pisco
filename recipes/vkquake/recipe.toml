@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The recipe for vkQuake 1.37.0 (GPL-2.0; Quake's engine on Vulkan, with SDL3) playing LibreQuake (BSD-3-Clause):
+# `pisco build recipes/vkquake --input data=<LibreQuake's lite/id1 folder>` makes its image (docs/images.md), the
+# engine's release zip fetched from GitHub by its sha256. It stands in for a commercial Vulkan game while one is not
+# at hand. What is known of it on PISCO: docs/vkquake.md.
+schema = 1
+name = "vkquake"
+from = "base/windows-x64:1"
+
+[about]
+display_name = "vkQuake with LibreQuake"
+version = "1.37.0"
+revision = 1
+
+[[input]]
+# vkQuake's binary release for 64-bit Windows: the engine (MSVC, the Universal C runtime), SDL3 and the codecs' DLLs
+# (MinGW builds), its licence. GPL-2.0, the DLLs under their own licences (docs/vkquake.md#the-release)
+id = "release"
+file = "vkQuake-1.37.0_windows_x64.zip"
+sha256 = "c2f9a6c591c119681ada626aed029719871790bd8208bbae08b58185b62a7d83"
+url = "https://github.com/Novum/vkQuake/releases/download/1.37.0/vkQuake-1.37.0_windows_x64.zip"
+size = 5762231
+where = "vkQuake's release 1.37.0 on GitHub: https://github.com/Novum/vkQuake/releases/tag/1.37.0"
+
+[[input]]
+# LibreQuake's game data, the "lite" set of its release v0.09-beta (lite.zip, 55987573 bytes, sha256
+# 428e736b2f01d953e09a08c60bee975bdc4a0ac2219e97fa095c8af41754da83, from
+# https://github.com/lavenderdotpet/LibreQuake/releases/download/v0.09-beta/lite.zip): its two pak files, found in
+# the zip's lite/id1. A recipe unpacks one archive, so this one is given as the folder the user unpacked
+# (docs/vkquake.md#the-data); the sha256 is the folder's tree digest over the two files
+id = "data"
+kind = "folder"
+file = "id1"
+files = ["pak0.pak", "pak1.pak"]
+sha256 = "sha256:8c2d72e03ce8fdd5fe56552388a22611c0aa1f475658fb40e7abf6745afc8448"
+where = "LibreQuake v0.09-beta's lite.zip, unpacked: its lite/id1 folder (pisco build --input data=<folder>, or the environment variable DATA)"
+
+[[extract]]
+# the release as it is, but its debug symbols (vkQuake.pdb)
+kind = "zip"
+input = "release"
+app = 'C:\vkQuake'
+files = ["vkQuake.exe", "SDL3.dll", "libFLAC-8.dll", "libmad-0.dll", "libmikmod-3.dll", "libmpg123-0.dll", "libogg-0.dll",
+  "libopus-0.dll", "libopusfile-0.dll", "libvorbis-0.dll", "libvorbisfile-3.dll", "libxmp.dll", "LICENSE.txt"]
+
+[[extract]]
+# the game's data where the engine looks first: id1 below its current folder (the exe's)
+kind = "copy"
+input = "data"
+to = 'C:\vkQuake\id1'
+
+[run]
+exe = 'C:\vkQuake\vkQuake.exe'
+# a 1280x720 window; -condebug writes the console to qconsole.log in the user's folder (docs/vkquake.md#the-oracle)
+args = ["-window", "-width", "1280", "-height", "720", "-condebug"]
+display = "1280x720"
+
+[hints.pisco]
+# a million instructions lifted (ten images): the C in 16 files
+split = 16

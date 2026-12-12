@@ -9,11 +9,11 @@
 #   boat.sh new [name]            a sandbox from the snapshot, with this working tree on it; prints its id
 #   boat.sh sync <id>             this working tree (tracked and new files, not ignored ones) onto it, in ~/pisco
 #   boat.sh run <id> <command>    sync, then run the command in ~/pisco; its output here, its exit status
-#   boat.sh test [group...]       tests/run.sh's steps (default: all but the ones needing a game or an SDK), a group
-#                                 of them (steps joined by +) on each sandbox, from the snapshot, all at once (the
-#                                 lifter and pisco built again first, from this tree); logs
-#                                 in out/boat/<group>.log; the sandboxes are deleted after. (Keep the groups under the
-#                                 plan's starts a minute: 12 on the $20 plan)
+#   boat.sh test [group...]       tests/run.sh's steps, a group of them (steps joined by +) on each sandbox, from the
+#                                 snapshot, all at once (the lifter and pisco built again first, from this tree). By
+#                                 default the seven groups of `steps` below: a part of tests/run.sh's default steps,
+#                                 and images, chrome, fastfetch, neofetch and cowsay. Logs in out/boat/<group>.log;
+#                                 the sandboxes are deleted after. (Keep the groups under the plan's starts a minute: 12 on the $20 plan)
 #   boat.sh rm <id>...            delete sandboxes
 # Environment: BOAT_TYPE (default large), BOAT_SNAPSHOT (default pisco-dev).
 set -uo pipefail

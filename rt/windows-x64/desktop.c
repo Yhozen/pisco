@@ -28,6 +28,8 @@ IMP(user32, GetSystemMetrics) {
   }
 }
 IMP(user32, GetSystemMetricsForDpi) { imp_user32_GetSystemMetrics(c); }
+// The screen, for rt/gdk/window.c: where a window is maximised, and the largest a framed window becomes
+void rt_window_screen(s32 *w, s32 *h) { *w = SCREEN_W; *h = SCREEN_H; }
 // (hdc, clip rect, procedure, data): the procedure is called once, for the one monitor (its rectangle in guest memory)
 IMP(user32, EnumDisplayMonitors) {
   static u64 r; if (!r) { r = (uptr)calloc(1, 16); M32(r + 8) = SCREEN_W; M32(r + 12) = SCREEN_H; }
@@ -74,7 +76,10 @@ IMP(user32, EnumDisplaySettingsW) {
   RET(1);
 }
 IMP(user32, EnumDisplaySettingsExW) { imp_user32_EnumDisplaySettingsW(c); }
-IMP(user32, ChangeDisplaySettingsW) { RET(0); }     // DISP_CHANGE_SUCCESSFUL: the mode stays what it is
+// (DEVMODEW * or 0, flags) and (device, DEVMODEW * or 0, window, flags, parameter): DISP_CHANGE_SUCCESSFUL (0) for any
+// mode, and the display keeps its one mode (the canvas takes the frame's size). Windows answers a mode the display
+// lacks with DISP_CHANGE_BADMODE; here a title that asks for another mode goes on as it did before the one display.
+IMP(user32, ChangeDisplaySettingsW) { RET(0); }
 IMP(user32, ChangeDisplaySettingsExW) { RET(0); }
 // The display configuration API (monitor names): not there (ERROR_NOT_SUPPORTED); callers fall back to EnumDisplayDevices
 IMP(user32, GetDisplayConfigBufferSizes) { RET(50); }
@@ -99,13 +104,25 @@ IMP(user32, SetProcessDpiAwarenessContext) { RET(1); }
 static s32 cursor_shown;
 static s32 cursor_x = SCREEN_W / 2, cursor_y = SCREEN_H / 2; static int cursor_placed;
 static pthread_mutex_t input_lock = PTHREAD_MUTEX_INITIALIZER;   // the cursor, the raw input devices and records
+static s32 clip[4] = {0, 0, SCREEN_W, SCREEN_H};   // ClipCursor's rectangle: the cursor stays inside it
 static void cursor_clamp(void) {
-  if (cursor_x < 0) cursor_x = 0; if (cursor_x >= SCREEN_W) cursor_x = SCREEN_W - 1;
-  if (cursor_y < 0) cursor_y = 0; if (cursor_y >= SCREEN_H) cursor_y = SCREEN_H - 1;
+  if (cursor_x < clip[0]) cursor_x = clip[0]; if (cursor_x >= clip[2]) cursor_x = clip[2] - 1;
+  if (cursor_y < clip[1]) cursor_y = clip[1]; if (cursor_y >= clip[3]) cursor_y = clip[3] - 1;
 }
 void rt_window_cursor(s32 *x, s32 *y) { pthread_mutex_lock(&input_lock); *x = cursor_x; *y = cursor_y; pthread_mutex_unlock(&input_lock); }
 IMP(user32, ShowCursor) { RET((u32)(cursor_shown += ARG(0) ? 1 : -1)); }   // the display count
-IMP(user32, ClipCursor) { RET(1); }
+// (RECT * or 0): the rectangle, within the screen, the cursor is kept in; 0 frees it
+IMP(user32, ClipCursor) {
+  pthread_mutex_lock(&input_lock);
+  s32 r[4] = {0, 0, SCREEN_W, SCREEN_H};
+  if (ARG(0)) for (int i = 0; i < 4; i++) r[i] = (s32)M32(ARG(0) + 4 * i);
+  if (r[0] < 0) r[0] = 0; if (r[1] < 0) r[1] = 0; if (r[2] > SCREEN_W) r[2] = SCREEN_W; if (r[3] > SCREEN_H) r[3] = SCREEN_H;
+  if (r[2] <= r[0]) r[2] = r[0] + 1; if (r[3] <= r[1]) r[3] = r[1] + 1;
+  memcpy(clip, r, sizeof r); cursor_clamp();
+  pthread_mutex_unlock(&input_lock);
+  RET(1);
+}
+IMP(user32, GetClipCursor) { if (!ARG(0)) { RET(0); return; } pthread_mutex_lock(&input_lock); for (int i = 0; i < 4; i++) M32(ARG(0) + 4 * i) = (u32)clip[i]; pthread_mutex_unlock(&input_lock); RET(1); }
 IMP(user32, SetCursorPos) {
   pthread_mutex_lock(&input_lock); cursor_x = (s32)ARG(0); cursor_y = (s32)ARG(1); cursor_placed = 1; cursor_clamp(); pthread_mutex_unlock(&input_lock);
   RET(1);
@@ -124,7 +141,11 @@ void rt_window_post_key(u64 hwnd, u32 msg, u64 wp, u64 lp, u32 ch);   // with th
 enum { RIDEV_REMOVE = 1, RIDEV_EXCLUDE = 0x10, RIDEV_PAGEONLY = 0x20, RIDEV_NOLEGACY = 0x30, RIDEV_MODE = 0x30 };
 enum { RIM_TYPEMOUSE = 0, RIM_TYPEKEYBOARD = 1, RID_INPUT = 0x10000003, RID_HEADER = 0x10000005, WM_INPUT = 0xFF };
 enum { HDEVICE_MOUSE = 0x10041, HDEVICE_KEYBOARD = 0x10043 };   // the two devices' handles, as RAWINPUTHEADER's hDevice
-typedef struct { u16 page, usage; u32 flags; u64 target; } RawDevice;
+// A registration's thread: the one that registered (its window's, as SDL3's raw input thread has it). Its raw input goes
+// to the window queue (rt/gdk/window.c) as WM_INPUT when that thread reads the queue, else to the thread's own list,
+// which GetRawInputBuffer reads (and GetQueueStatus and MsgWaitForMultipleObjects see).
+static __thread char this_thread;   // a thread's identity: the address of its copy
+typedef struct { u16 page, usage; u32 flags; u64 target; const char *thread; } RawDevice;
 static RawDevice raw_devices[16]; static int raw_count;
 // (RAWINPUTDEVICE[], count, its size: 16): usage page, usage, RIDEV_* flags, target window. A usage registered again
 // takes the new flags and window; RIDEV_REMOVE (with no window) takes it away.
@@ -134,7 +155,7 @@ IMP(user32, RegisterRawInputDevices) {
   for (u32 i = 0; i < n; i++) if ((M32(p + 16 * i + 4) & RIDEV_REMOVE) && M64(p + 16 * i + 8)) { SET_LAST_ERROR(87); RET(0); return; }
   pthread_mutex_lock(&input_lock);
   for (u32 i = 0; i < n; i++) {
-    RawDevice d = {M16(p + 16 * i), M16(p + 16 * i + 2), M32(p + 16 * i + 4), M64(p + 16 * i + 8)};
+    RawDevice d = {M16(p + 16 * i), M16(p + 16 * i + 2), M32(p + 16 * i + 4), M64(p + 16 * i + 8), &this_thread};
     int k = 0; while (k < raw_count && (raw_devices[k].page != d.page || raw_devices[k].usage != d.usage)) k++;
     if (rt_trace) rt_log("RegisterRawInputDevices: page %u usage %u flags 0x%x window 0x%llx", d.page, d.usage, d.flags, (unsigned long long)d.target);
     if (d.flags & RIDEV_REMOVE) { if (k < raw_count) raw_devices[k] = raw_devices[--raw_count]; }
@@ -195,12 +216,30 @@ static u32 mouse_keys(void) { // the mouse messages' wParam (MK_*): the buttons,
   return (b[0] ? 1 : 0) | (b[1] ? 2 : 0) | (b[2] ? 0x10 : 0) | (b[3] ? 0x20 : 0) | (b[4] ? 0x40 : 0) | (k[0x2A] || k[0x36] ? 4 : 0) | (k[0x1D] || k[0x9D] ? 8 : 0);
 }
 static u32 input_seen;
+// The threads that read the window queue, and the raw input records waiting for the others (their handles)
+static const char *queue_readers[16]; static u32 reader_count;
+static struct { const char *thread; u64 record; } raw_waiting[RECORDS]; static u32 raw_waiting_count;
+static int reads_queue(const char *t) { for (u32 i = 0; i < reader_count; i++) if (queue_readers[i] == t) return 1; return 0; }
+static void deliver(u64 fg);
 // rt/input.c's events since the last look (the page's keyboard and mouse, a session's steps), as the messages
 // Windows posts for them: the raw input record first, then the legacy message. rt/gdk/window.c calls it before it
 // reads the queue, with the window in front.
 void rt_window_input(u64 fg) {
   input_poll();
   pthread_mutex_lock(&input_lock);
+  if (!reads_queue(&this_thread) && reader_count < 16) queue_readers[reader_count++] = &this_thread;
+  deliver(fg);
+  pthread_mutex_unlock(&input_lock);
+}
+// (input_lock held)
+static void raw_send(const RawDevice *d, u64 target, u32 type, const void *body, u32 n) {
+  if (!target) return;
+  u64 h = raw_record(type, body, n);
+  if (reads_queue(d->thread)) { rt_window_post(target, WM_INPUT, 0, h); return; }
+  if (raw_waiting_count == RECORDS) { memmove(raw_waiting, raw_waiting + 1, (RECORDS - 1) * sizeof raw_waiting[0]); raw_waiting_count--; }   // the oldest is lost
+  raw_waiting[raw_waiting_count].thread = d->thread; raw_waiting[raw_waiting_count++].record = h;
+}
+static void deliver(u64 fg) {
   if (fg && !cursor_placed) {
     s32 x, y; u32 w, h; rt_window_origin(fg, &x, &y); rt_window_size(fg, &w, &h);
     cursor_x = x + (s32)w / 2; cursor_y = y + (s32)h / 2; cursor_placed = 1; cursor_clamp();
@@ -219,9 +258,9 @@ void rt_window_input(u64 fg) {
       int sys = alt || vk == 0x12 || vk == 0x79;   // with Alt down, Alt itself, and F10: WM_SYSKEYDOWN / WM_SYSKEYUP
       u32 msg = (e->value ? 0x100 : 0x101) + (sys ? 4 : 0);
       // RAWKEYBOARD: MakeCode, Flags (RI_KEY_BREAK 1, RI_KEY_E0 2), Reserved, VKey, Message, ExtraInformation
-      if (raw && target) {
+      if (raw) {
         u16 k[8] = {(u16)(scan & 0x7F), (u16)((e->value ? 0 : 1) | (scan & 0x80 ? 2 : 0)), 0, (u16)vk, (u16)msg, 0, 0, 0};
-        rt_window_post(target, WM_INPUT, 0, raw_record(RIM_TYPEKEYBOARD, k, 16));
+        raw_send(&d, target, RIM_TYPEKEYBOARD, k, 16);
       }
       // the character TranslateMessage will make of a key going down: from the Shift and Ctrl down at this event
       u32 ch = e->value ? input_char_of(scan, held_keys[0x2A] || held_keys[0x36], held_keys[0x1D] || held_keys[0x9D]) : 0;
@@ -249,17 +288,421 @@ void rt_window_input(u64 fg) {
       msg = down[e->code] + (e->value ? 0 : 1); wp = mouse_keys() | (e->code >= 3 ? (e->code - 2) << 16 : 0);
       lp = (u32)((cursor_x - ox) & 0xFFFF) | (u32)((cursor_y - oy) & 0xFFFF) << 16;
     } else continue;
-    if (raw && target) {
+    if (raw) {
       memcpy(m + 4, &flags, 2); memcpy(m + 6, &data, 2); memcpy(m + 12, &dx, 4); memcpy(m + 16, &dy, 4);
-      rt_window_post(target, WM_INPUT, 0, raw_record(RIM_TYPEMOUSE, m, 24));
+      raw_send(&d, target, RIM_TYPEMOUSE, m, 24);
     }
     if (legacy) rt_window_post(fg, msg, wp, lp);
   }
+}
+// The window in front (rt/gdk/window.c's GetForegroundWindow)
+void imp_user32_GetForegroundWindow(Cpu *c);
+static u64 foreground(Cpu *c) { u64 r = R[RAX]; imp_user32_GetForegroundWindow(c); u64 fg = R[RAX]; R[RAX] = r; return fg; }
+// What a thread that does not read the window queue has: the input since the last look delivered, then whether raw
+// input waits for it (QS_RAWINPUT 0x400)
+static u32 raw_status(Cpu *c) {
+  input_poll();
+  u64 fg = foreground(c);
+  pthread_mutex_lock(&input_lock);
+  deliver(fg);
+  u32 st = 0; for (u32 i = 0; i < raw_waiting_count && !st; i++) if (raw_waiting[i].thread == &this_thread) st = 0x400;
   pthread_mutex_unlock(&input_lock);
+  return st;
+}
+// The kinds of messages waiting for the thread (QS_*): its raw input, and for a thread that reads the window queue
+// what is first in it (a key 1, the mouse's motion 2 or button 4, a posted message 8, raw input 0x400). Both words
+// say what is there now: what came since the last call is not told apart.
+void imp_user32_PeekMessageW(Cpu *c);
+static u32 queue_status(Cpu *c) {
+  u32 st = raw_status(c);
+  pthread_mutex_lock(&input_lock); int reader = reads_queue(&this_thread); pthread_mutex_unlock(&input_lock);
+  if (reader) {
+    u64 m = (uptr)calloc(1, 48), save[5] = {R[RCX], R[RDX], R[8], R[9], R[RAX]};
+    R[RCX] = m; R[RDX] = 0; R[8] = 0; R[9] = 0;
+    u64 sp = R[RSP]; R[RSP] -= 48; M64(R[RSP] + 40) = 0;   // PM_NOREMOVE (the fifth argument, on the stack)
+    imp_user32_PeekMessageW(c);
+    R[RSP] = sp;
+    if (R[RAX]) { u32 msg = M32(m + 8); st |= msg >= 0x100 && msg <= 0x109 ? 1 : msg == 0x200 ? 2 : msg > 0x200 && msg <= 0x20E ? 4 : msg == WM_INPUT ? 0x400 : 8; }
+    R[RCX] = save[0]; R[RDX] = save[1]; R[8] = save[2]; R[9] = save[3]; R[RAX] = save[4];
+    free((void *)GP(m));
+  }
+  return st;
+}
+IMP(user32, GetQueueStatus) { u32 f = (u32)ARG(0), st = queue_status(c) & f; RET(st << 16 | st); }   // (QS_* flags)
+// (count, handles, wait for all, milliseconds, QS_* mask): WAIT_OBJECT_0 + i for a handle, WAIT_OBJECT_0 + count when
+// messages of the mask wait, WAIT_TIMEOUT; the queue and the handles are looked at every millisecond
+IMP(user32, MsgWaitForMultipleObjects) {
+  u32 n = (u32)ARG(0), all = ARG(2) != 0, ms = (u32)ARG(3), mask = (u32)ARG(4); u64 hs[64];
+  if (n > 63) { SET_LAST_ERROR(87); RET(0xFFFFFFFFu); return; }
+  for (u32 i = 0; i < n; i++) hs[i] = MP(ARG(1) + 8 * i);
+  for (u32 waited = 0;; waited++) {
+    if (queue_status(c) & mask) { RET(n); return; }
+    if (ms != 0xFFFFFFFFu && waited >= ms) { RET(0x102); return; }
+    if (n) { u32 r = rt_wait(c, n, hs, (int)all, ms == 0 ? 0 : 1); if (r != 0x102) { RET(r); return; } }
+    else if (!ms) { RET(0x102); return; }
+    else if (rt_clock_virtual()) rt_clock_sleep(1000);
+    else { struct timespec t = {0, 1000000}; nanosleep(&t, 0); }
+  }
+}
+// (RAWINPUT buffer or 0, &size, the header's size: 24): the thread's waiting records, each at an 8-byte boundary,
+// as many as fit; with no buffer the size of the first. The records copied are taken off the list.
+IMP(user32, GetRawInputBuffer) {
+  u64 to = ARG(0), size = ARG(1);
+  if ((u32)ARG(2) != 24 || !size) { SET_LAST_ERROR(87); RET(~0u); return; }
+  raw_status(c);
+  pthread_mutex_lock(&input_lock);
+  u32 used = 0, count = 0, cap = M32(size), first = 0;
+  for (u32 i = 0; i < raw_waiting_count;) {
+    if (raw_waiting[i].thread != &this_thread) { i++; continue; }
+    const RawRecord *r = &records[(u32)(raw_waiting[i].record - HRAWINPUT0) % RECORDS];
+    if ((r->serial & 0xFFFFFF) != raw_waiting[i].record - HRAWINPUT0) { memmove(&raw_waiting[i], &raw_waiting[i + 1], (raw_waiting_count - i - 1) * sizeof raw_waiting[0]); raw_waiting_count--; continue; }   // written over: lost
+    u32 need = (r->size + 7) & ~7u;
+    if (!first) first = need;
+    if (!to || used + r->size > cap) break;
+    memcpy((void *)GP(to + used), r->data, r->size); used += need; count++;
+    memmove(&raw_waiting[i], &raw_waiting[i + 1], (raw_waiting_count - i - 1) * sizeof raw_waiting[0]); raw_waiting_count--;
+  }
+  pthread_mutex_unlock(&input_lock);
+  if (!to) { M32(size) = first; RET(0); return; }
+  if (!count && first) { M32(size) = first; SET_LAST_ERROR(122); RET(~0u); return; }   // ERROR_INSUFFICIENT_BUFFER
+  RET(count);
 }
 // (lParam's scan code, buffer, size): the key's name, from its scan code: not known, an empty name
 IMP(user32, GetKeyNameTextW) { if (ARG(2)) M16(ARG(1)) = 0; RET(0); }
+// The keyboard layout: one, US English (HKL 0x04090409), whose keys are rt/input.c's
+IMP(user32, GetKeyboardLayout) { RET(0x04090409); }
+// (BYTE[256]): each virtual key's state, 0x80 when it is down (the toggles' low bits are not kept)
+IMP(user32, GetKeyboardState) {
+  input_poll(); const u8 *k = input_keys(); u8 *out = (u8 *)GP(ARG(0));
+  if (!ARG(0)) { SET_LAST_ERROR(998); RET(0); return; }   // ERROR_NOACCESS
+  memset(out, 0, 256);
+  for (u32 scan = 0; scan < 256; scan++) if (k[scan]) {
+    u32 vk = input_vk_of_scan(scan); if (!vk) continue;
+    out[vk] = 0x80; u32 generic = message_vk(scan); if (generic != vk) out[generic] = 0x80;   // VK_LSHIFT and VK_SHIFT
+  }
+  for (u32 b = 0; b < 5; b++) if (input_mouse_buttons()[b]) out[b < 2 ? b + 1 : b + 2] = 0x80;   // VK_LBUTTON 1, RBUTTON 2, MBUTTON 4, XBUTTON1 5, XBUTTON2 6 (3 is VK_CANCEL)
+  RET(1);
+}
+// (code, type): MAPVK_VK_TO_VSC 0, MAPVK_VSC_TO_VK 1, MAPVK_VK_TO_CHAR 2, MAPVK_VSC_TO_VK_EX 3, MAPVK_VK_TO_VSC_EX 4.
+// A scan code with the E0 prefix is 0xE0xx; 0 for a key the layout does not have
+IMP(user32, MapVirtualKeyW) {
+  u32 code = (u32)ARG(0), type = (u32)ARG(1);
+  switch (type) {
+  case 0: case 4: {
+    // the generic shift, control and alt keys are the left ones
+    u32 vk = code == 0x10 ? 0xA0 : code == 0x11 ? 0xA2 : code == 0x12 ? 0xA4 : code;
+    int scan = input_scan_of_vk(vk); if (scan < 0) { RET(0); return; }
+    RET(scan & 0x80 ? (type == 4 ? 0xE000u | (scan & 0x7F) : (u32)(scan & 0x7F)) : (u32)scan); return;
+  }
+  case 1: case 3: {
+    u32 scan = (code & 0xFF00) == 0xE000 ? (code & 0x7F) | 0x80 : code & 0xFF; if (scan > 0xFF) { RET(0); return; }
+    u32 vk = input_vk_of_scan(scan);
+    if (type == 1 && (vk == 0xA0 || vk == 0xA1 || vk == 0xA2 || vk == 0xA3 || vk == 0xA4 || vk == 0xA5)) vk = message_vk(scan);   // VSC_TO_VK: the generic ones
+    RET(vk); return;
+  }
+  case 2: { int scan = input_scan_of_vk(code); u32 ch = scan < 0 ? 0 : input_char_of((u32)scan, 0, 0); RET(ch >= 'a' && ch <= 'z' ? ch - 32 : ch); return; }   // unshifted, letters upper-case
+  default: RET(0); return;
+  }
+}
+// (virtual key, scan code, BYTE[256] key state, buffer, its size, flags): the character the key makes with that
+// state's Shift, Ctrl and Caps Lock (a US keyboard: no dead keys); 1 when there is one, else 0. A key going up (the
+// scan code's 0x8000) makes none.
+IMP(user32, ToUnicode) {
+  u32 vk = (u32)ARG(0) & 0xFF; const u8 *ks = (const u8 *)GP(ARG(2)); u64 to = ARG(3); s32 n = (s32)ARG(4);
+  int scan = input_scan_of_vk(vk == 0x10 ? 0xA0 : vk == 0x11 ? 0xA2 : vk == 0x12 ? 0xA4 : vk);
+  if (scan < 0 || ((u32)ARG(1) & 0x8000) || !ks || n <= 0) { RET(0); return; }
+  int shift = (ks[0x10] | ks[0xA0] | ks[0xA1]) & 0x80, ctrl = (ks[0x11] | ks[0xA2] | ks[0xA3]) & 0x80;
+  if ((ks[0x14] & 1) && vk >= 'A' && vk <= 'Z') shift = !shift;   // Caps Lock: letters only
+  u32 ch = input_char_of((u32)scan, shift != 0, ctrl != 0);
+  if (!ch) { RET(0); return; }
+  M16(to) = (u16)ch; if (n > 1) M16(to + 2) = 0;
+  RET(1);
+}
+// The two raw input devices (RAWINPUTDEVICELIST: the device, its type; 16 bytes): the mouse and the keyboard
+IMP(user32, GetRawInputDeviceList) { // (list or 0, &count, its size)
+  u64 list = ARG(0), count = ARG(1);
+  if ((u32)ARG(2) != 16 || !count) { SET_LAST_ERROR(87); RET(~0u); return; }
+  if (!list) { M32(count) = 2; RET(0); return; }
+  if (M32(count) < 2) { M32(count) = 2; SET_LAST_ERROR(122); RET(~0u); return; }
+  M64(list) = HDEVICE_MOUSE; M64(list + 8) = RIM_TYPEMOUSE; M64(list + 16) = HDEVICE_KEYBOARD; M64(list + 24) = RIM_TYPEKEYBOARD;
+  RET(2);
+}
+// (device, RIDI_DEVICENAME 0x20000007 or RIDI_DEVICEINFO 0x2000000b, buffer or 0, &size): the name (characters, with
+// its terminator) of a HID device with no vendor, or RID_DEVICE_INFO (32 bytes: size, type, then the mouse's id,
+// buttons, sample rate and horizontal wheel, or the keyboard's type, subtype, mode, function keys, indicators, keys)
+static void raw_device_info(Cpu *c) {
+  u64 h = ARG(0), to = ARG(2), size = ARG(3); u32 cmd = (u32)ARG(1);
+  if (h != HDEVICE_MOUSE && h != HDEVICE_KEYBOARD) { SET_LAST_ERROR(6); RET(~0u); return; }
+  if (!size) { SET_LAST_ERROR(998); RET(~0u); return; }
+  if (cmd == 0x20000007) {
+    const char *name = h == HDEVICE_MOUSE ? "\\\\?\\HID#VID_0000&PID_0000&MI_01#7&0&0&0000#{378de44c-56ef-11d1-bc8c-00a0c91405dd}"
+                                          : "\\\\?\\HID#VID_0000&PID_0000&MI_00#7&0&0&0000#{884b96c3-56ef-11d1-bc8c-00a0c91405dd}";
+    u32 need = (u32)strlen(name) + 1;
+    if (!to) { M32(size) = need; RET(0); return; }
+    if (M32(size) < need) { M32(size) = need; SET_LAST_ERROR(122); RET(~0u); return; }
+    memcpy(GSTR(to), name, need);
+    RET(need); return;
+  }
+  if (cmd == 0x2000000b) {
+    if (!to) { M32(size) = 32; RET(0); return; }
+    if (M32(size) < 32) { M32(size) = 32; SET_LAST_ERROR(122); RET(~0u); return; }
+    u32 d[8] = {32, h == HDEVICE_MOUSE ? RIM_TYPEMOUSE : RIM_TYPEKEYBOARD};
+    if (h == HDEVICE_MOUSE) { d[2] = 0x100; d[3] = 5; }   // WHEELMOUSE_HID_HARDWARE, five buttons
+    else { d[2] = 4; d[3] = 0; d[4] = 1; d[5] = 12; d[6] = 3; d[7] = 101; }   // the enhanced 101-key keyboard: 12 function keys, 3 lights
+    memcpy((void *)GP(to), d, 32); RET(32); return;
+  }
+  SET_LAST_ERROR(87); RET(~0u);
+}
+IMP(user32, GetRawInputDeviceInfoA) { raw_device_info(c); }
 IMP(gdi32, GetStockObject) { RET(0x80000000u + ((u32)ARG(0) & 0xFF)); }   // a handle nothing draws with
+
+// ---- what a window keeps besides rt/gdk/window.c's: its properties (SetProp: a name, or an atom below 0x10000,
+// and a pointer-sized value). Names are matched without regard to case, as atoms are. ----
+void imp_user32_IsWindow(Cpu *c);
+static int is_window(Cpu *c, u64 h) { u64 a = R[RCX], r = R[RAX]; R[RCX] = h; imp_user32_IsWindow(c); int yes = R[RAX] != 0; R[RCX] = a; R[RAX] = r; return yes; }
+typedef struct { u64 hwnd, value; u32 atom; char name[64]; } Prop;
+static Prop *props; static u32 prop_count, prop_cap;
+static pthread_mutex_t prop_lock = PTHREAD_MUTEX_INITIALIZER;
+static Prop *prop_find(u64 hwnd, u64 key, u32 *atom, char *name) { // key: an atom, or a UTF-16 name
+  *atom = 0; name[0] = 0;
+  if (key < 0x10000) *atom = (u32)key;
+  else { u32 i = 0; for (const wchar16 *w = GWSTR(key); w[i] && i < 63; i++) name[i] = (char)tolower(w[i] < 0x80 ? w[i] : '?'); name[i] = 0; }
+  for (u32 i = 0; i < prop_count; i++) if (props[i].hwnd == hwnd && props[i].atom == *atom && !strcmp(props[i].name, name)) return &props[i];
+  return 0;
+}
+IMP(user32, SetPropW) { // (window, name, value)
+  if (!is_window(c, ARG(0))) { SET_LAST_ERROR(1400); RET(0); return; }   // ERROR_INVALID_WINDOW_HANDLE
+  u32 atom; char name[64];
+  pthread_mutex_lock(&prop_lock);
+  Prop *p = prop_find(ARG(0), ARG(1), &atom, name);
+  if (!p) {
+    if (prop_count == prop_cap) { prop_cap = prop_cap ? 2 * prop_cap : 16; props = realloc(props, prop_cap * sizeof *props); }
+    p = &props[prop_count++]; p->hwnd = ARG(0); p->atom = atom; strcpy(p->name, name);
+  }
+  p->value = ARG(2);
+  pthread_mutex_unlock(&prop_lock);
+  RET(1);
+}
+IMP(user32, GetPropW) { u32 atom; char name[64]; pthread_mutex_lock(&prop_lock); Prop *p = prop_find(ARG(0), ARG(1), &atom, name); RET(p ? p->value : 0); pthread_mutex_unlock(&prop_lock); }
+IMP(user32, RemovePropW) { // the value it had, and the property gone
+  u32 atom; char name[64]; pthread_mutex_lock(&prop_lock);
+  Prop *p = prop_find(ARG(0), ARG(1), &atom, name);
+  RET(p ? p->value : 0); if (p) *p = props[--prop_count];
+  pthread_mutex_unlock(&prop_lock);
+}
+// (procedure, window, message, wParam, lParam): the procedure called as the window's would be
+IMP(user32, CallWindowProcW) { RET(ARG(0) ? rt_guest_call(c, ARG(0), ARG(1), ARG(2), ARG(3), ARG(4)) : 0); }
+// Messages registered by name: each name its own number from 0xC000 up, the same for every call
+static char *message_names[256]; static u32 message_count;
+static u32 register_message(Cpu *c, char *name) {
+  if (!name[0]) { free(name); SET_LAST_ERROR(87); return 0; }
+  pthread_mutex_lock(&prop_lock);
+  u32 i = 0; while (i < message_count && strcasecmp(message_names[i], name)) i++;
+  if (i == message_count && message_count < 256) message_names[message_count++] = name; else free(name);
+  pthread_mutex_unlock(&prop_lock);
+  return i < 256 ? 0xC000 + 0x400 + i : 0;   // (above the classes' atoms, rt/gdk/window.c)
+}
+IMP(user32, RegisterWindowMessageA) { RET(register_message(c, strdup(GSTR(ARG(0))))); }
+IMP(user32, RegisterWindowMessageW) { RET(register_message(c, rt_narrow(GWSTR(ARG(0))))); }
+IMP(user32, DestroyCursor) { RET(1); }   // cursors are handles nothing draws (LoadCursor's are shared and stay)
+// Clipboard formats registered by name: numbers from the same table as the messages' (Windows' atoms)
+IMP(user32, RegisterClipboardFormatW) { RET(register_message(c, rt_narrow(GWSTR(ARG(0))))); }
+IMP(user32, GetMenu) { RET(0); }   // (window): no window here has a menu
+// (RECT *, POINT by value: x in the low half, y in the high): inside means left <= x < right, top <= y < bottom
+IMP(user32, PtInRect) {
+  u64 r = ARG(0); s32 x = (s32)ARG(1), y = (s32)(ARG(1) >> 32);
+  RET(r && x >= (s32)M32(r) && x < (s32)M32(r + 8) && y >= (s32)M32(r + 4) && y < (s32)M32(r + 12));
+}
+// SetClassLongPtr(window, index, value): the class's icons, cursor and background brush (GCLP_HICON -14, GCLP_HICONSM
+// -34, GCLP_HCURSOR -12, GCLP_HBRBACKGROUND -10), which nothing draws: kept by window (the classes of rt/gdk/window.c
+// keep their procedure only); the value before, or 0
+typedef struct { u64 hwnd; s32 index; u64 value; } ClassLong;
+static ClassLong class_longs[64]; static u32 class_long_count;
+static void set_class_long(Cpu *c) {
+  s32 i = (s32)ARG(1);
+  if (!is_window(c, ARG(0))) { SET_LAST_ERROR(1400); RET(0); return; }
+  if (i != -14 && i != -34 && i != -12 && i != -10) { SET_LAST_ERROR(1413); RET(0); return; }   // ERROR_INVALID_INDEX
+  pthread_mutex_lock(&prop_lock);
+  u32 k = 0; while (k < class_long_count && (class_longs[k].hwnd != ARG(0) || class_longs[k].index != i)) k++;
+  u64 old = k < class_long_count ? class_longs[k].value : 0;
+  if (k == class_long_count && k < 64) { class_longs[k].hwnd = ARG(0); class_longs[k].index = i; class_long_count++; }
+  if (k < 64) class_longs[k].value = ARG(2);
+  pthread_mutex_unlock(&prop_lock);
+  RET(old);
+}
+IMP(user32, SetClassLongPtrA) { set_class_long(c); }
+// OLE drag and drop: a window's drop target is kept (and held: IUnknown's AddRef) until it is revoked; nothing is ever
+// dragged onto a window here
+static struct { u64 hwnd, target; } drop_targets[16];
+IMP(ole32, RegisterDragDrop) { // (window, IDropTarget *)
+  if (!ARG(1)) { RET(E_INVALIDARG); return; }
+  if (!is_window(c, ARG(0))) { RET(0x80040102u); return; }   // DRAGDROP_E_INVALIDHWND
+  u64 h = ARG(0), t = ARG(1); int k = -1;
+  for (int i = 0; i < 16; i++) { if (drop_targets[i].hwnd == h) { RET(0x80040101u); return; } if (k < 0 && !drop_targets[i].hwnd) k = i; }   // DRAGDROP_E_ALREADYREGISTERED
+  if (k < 0) { RET(0x8007000Eu); return; }   // E_OUTOFMEMORY
+  drop_targets[k].hwnd = h; drop_targets[k].target = t;
+  rt_guest_call(c, MP(MP(t) + 8), t, 0, 0, 0);   // AddRef
+  RET(0);
+}
+IMP(ole32, RevokeDragDrop) { // (window): the target released
+  for (int i = 0; i < 16; i++) if (drop_targets[i].hwnd == ARG(0) && ARG(0)) {
+    u64 t = drop_targets[i].target; drop_targets[i].hwnd = drop_targets[i].target = 0;
+    rt_guest_call(c, MP(MP(t) + 16), t, 0, 0, 0);   // Release
+    RET(0); return;
+  }
+  RET(0x80040100u);   // DRAGDROP_E_NOTREGISTERED
+}
+// (dc, &size, file name): the display has no colour profile
+IMP(gdi32, GetICMProfileW) { SET_LAST_ERROR(2); RET(0); }
+
+// ---- GDI: device contexts of the screen and of windows, and compatible bitmaps, which nothing draws in: what an app
+// asks of them is the display's format (32 bits a pixel, BGRX). A handle is a tagged number. ----
+enum { HDC_SCREEN = 0x01010000, HBITMAP0 = 0x05050000, BITMAPS = 64 };
+static struct { s32 w, h; int used; } bitmaps[BITMAPS];
+static int is_dc(u64 h) { return (h & 0xFFFF0000u) == HDC_SCREEN && h >> 32 == 0; }
+// (window or 0): the window's DC (its handle says which), or the screen's
+IMP(user32, GetDC) { if (ARG(0) && !is_window(c, ARG(0))) { SET_LAST_ERROR(1400); RET(0); return; } RET(HDC_SCREEN + 1); }
+IMP(user32, ReleaseDC) { RET(is_dc(ARG(1))); }
+IMP(gdi32, CreateDCW) { RET(HDC_SCREEN + 2); }   // (driver "DISPLAY" or a monitor's device, ...): the display's
+IMP(gdi32, DeleteDC) { RET(is_dc(ARG(0))); }
+// (dc, index): the display's, at 96 dpi
+IMP(gdi32, GetDeviceCaps) {
+  switch ((s32)ARG(1)) {
+  case 2: RET(1); return;                                          // TECHNOLOGY: DT_RASDISPLAY
+  case 4: RET(SCREEN_W * 254 / 960); return; case 6: RET(SCREEN_H * 254 / 960); return;   // HORZSIZE, VERTSIZE in mm
+  case 8: case 118: RET(SCREEN_W); return; case 10: case 117: RET(SCREEN_H); return;      // HORZRES, VERTRES, DESKTOPHORZRES, DESKTOPVERTRES
+  case 12: RET(32); return; case 14: RET(1); return;               // BITSPIXEL, PLANES
+  case 24: RET(-1); return;                                        // NUMCOLORS: more than 256
+  case 88: case 90: RET(96); return;                               // LOGPIXELSX, LOGPIXELSY
+  case 108: RET(24); return;                                       // COLORRES
+  case 116: RET(60); return;                                       // VREFRESH
+  default: RET(0); return;
+  }
+}
+IMP(gdi32, CreateCompatibleBitmap) { // (dc, width, height)
+  for (u32 i = 1; i < BITMAPS; i++) if (!bitmaps[i].used) { bitmaps[i].used = 1; bitmaps[i].w = (s32)ARG(1); bitmaps[i].h = (s32)ARG(2); RET(HBITMAP0 + i); return; }
+  SET_LAST_ERROR(8); RET(0);
+}
+static int bitmap_of(u64 h) { return h > HBITMAP0 && h < HBITMAP0 + BITMAPS && bitmaps[h - HBITMAP0].used ? (int)(h - HBITMAP0) : 0; }
+IMP(gdi32, DeleteObject) {
+  int b = bitmap_of(ARG(0)); if (b) { bitmaps[b].used = 0; RET(1); return; }
+  RET((ARG(0) & 0xFFFFFF00u) == 0x80000000u);   // a stock object stays (GetStockObject)
+}
+// (dc, bitmap, first line, lines, bits or 0, BITMAPINFO *, DIB_RGB_COLORS 0): with no bits, the format. A header
+// whose biBitCount is 0 gets the bitmap's (32 bits, BI_BITFIELDS); one that says 32 bits and BI_BITFIELDS gets its
+// three masks after it (red 0xFF0000, green, blue). The pixels are black.
+IMP(gdi32, GetDIBits) {
+  int b = bitmap_of(ARG(1)); u64 bi = ARG(5);
+  if (!b || !is_dc(ARG(0)) || !bi || M32(bi) < 40) { RET(0); return; }
+  s32 w = bitmaps[b].w, h = bitmaps[b].h;
+  if (!ARG(4)) {
+    if (M16(bi + 14) == 0) {
+      M32(bi + 4) = (u32)w; M32(bi + 8) = (u32)h; M16(bi + 12) = 1; M16(bi + 14) = 32; M32(bi + 16) = 3;   // BI_BITFIELDS
+      M32(bi + 20) = (u32)(w * h * 4); M32(bi + 24) = 0; M32(bi + 28) = 0; M32(bi + 32) = 0; M32(bi + 36) = 0;
+    } else if (M16(bi + 14) == 32 && M32(bi + 16) == 3) { M32(bi + 40) = 0xFF0000; M32(bi + 44) = 0xFF00; M32(bi + 48) = 0xFF; }
+    RET(1); return;
+  }
+  u32 bpp = M16(bi + 14), first = (u32)ARG(2), lines = (u32)ARG(3);
+  if (bpp != 32 && bpp != 24) { RET(0); return; }
+  if (first >= (u32)(h < 0 ? -h : h)) { RET(0); return; }
+  if (lines > (u32)(h < 0 ? -h : h) - first) lines = (u32)(h < 0 ? -h : h) - first;
+  u32 pitch = ((u32)(w < 0 ? -w : w) * bpp / 8 + 3) & ~3u;
+  memset((void *)GP(ARG(4)), 0, (u64)pitch * lines);
+  RET(lines);
+}
+
+// ---- resources: EnumResourceNames walks the .rsrc of a lifted image (its headers are not loaded: the directory's
+// place is read from the image's file) ----
+static u32 up16(u32 ch) { return ch >= 'a' && ch <= 'z' ? ch - 32 : ch; }
+static u32 resource_dir(const ModuleDef *m) {
+  u8 h[1024];
+  if (host_read_file(m->name, (u32)strlen(m->name), 0, sizeof h, (u64)(uptr)h) != sizeof h) return 0;
+  u32 pe; memcpy(&pe, h + 0x3C, 4);
+  if (pe > sizeof h - 0x100 || memcmp(h + pe, "PE\0\0", 4)) return 0;
+  u16 magic; memcpy(&magic, h + pe + 24, 2);
+  u32 rva; memcpy(&rva, h + pe + 24 + (magic == 0x20B ? 112 : 96) + 8 * 2, 4);   // data directory 2, after a PE32+ or PE32 optional header's fields
+  return rva;
+}
+// (module, type, callback, parameter): the callback (module, type, name, parameter) for each name of the type,
+// until it returns FALSE. A name that is a string is given as a copy with its terminator, an id as itself
+IMP(kernel32, EnumResourceNamesW) {
+  const ModuleDef *m = ARG(0) ? rt_module_of(ARG(0)) : &rt_modules[0];
+  u32 rva = m ? resource_dir(m) : 0;
+  if (!rva) { SET_LAST_ERROR(1812); RET(0); return; }   // ERROR_RESOURCE_DATA_NOT_FOUND
+  u64 root = m->base + rva, type = ARG(1), dir = 0;
+  u16 named = M16(root + 12), ids = M16(root + 14);
+  for (u32 i = 0; i < (u32)named + ids && !dir; i++) {
+    u32 name = M32(root + 16 + 8 * i), off = M32(root + 16 + 8 * i + 4);
+    if (!(off >> 31)) continue;
+    int same;
+    if (i < named) {
+      if (type < 0x10000) continue;
+      u64 s = root + (name & 0x7FFFFFFF); u16 n = M16(s); const wchar16 *t = GWSTR(type);
+      same = rt_wcslen(t) == n; for (u16 k = 0; k < n && same; k++) same = up16(t[k]) == up16(M16(s + 2 + 2 * k));
+    } else same = type < 0x10000 && name == (u32)type;
+    if (same) dir = root + (off & 0x7FFFFFFF);
+  }
+  if (!dir) { SET_LAST_ERROR(1813); RET(0); return; }   // ERROR_RESOURCE_TYPE_NOT_FOUND
+  named = M16(dir + 12); ids = M16(dir + 14);
+  for (u32 i = 0; i < (u32)named + ids; i++) {
+    u32 name = M32(dir + 16 + 8 * i); u64 arg = name, copy = 0;
+    if (i < named) { u64 s = root + (name & 0x7FFFFFFF); u16 n = M16(s); copy = (uptr)calloc(n + 1, 2); memcpy((void *)GP(copy), (void *)GP(s + 2), 2ull * n); arg = copy; }
+    u64 more = rt_guest_call(c, ARG(2), ARG(0) ? ARG(0) : m->base, type, arg, ARG(3));
+    free((void *)GP(copy));
+    if (!(u32)more) break;
+  }
+  RET(1);
+}
+
+// ---- the version of Windows: 10.0, build 19045 (the base's registry says the same), a workstation ----
+// VerSetConditionMask(mask, type bit, condition): the condition in the type's three bits (the highest type given)
+IMP(kernel32, VerSetConditionMask) {
+  u64 mask = ARG(0); u32 type = (u32)ARG(1); u64 cond = (u8)ARG(2) & 7;
+  if (!type || !cond) { RET(mask); return; }
+  int k = 7; while (k > 0 && !(type & (1u << k))) k--;
+  RET(mask | cond << (3 * k));
+}
+static int version_holds(u64 have, u64 want, u32 cond) { // VER_EQUAL 1, GREATER 2, GREATER_EQUAL 3, LESS 4, LESS_EQUAL 5, AND 6, OR 7
+  switch (cond) {
+  case 1: return have == want; case 2: return have > want; case 3: return have >= want;
+  case 4: return have < want; case 5: return have <= want; case 6: return (have & want) != 0; case 7: return (have | want) != 0;
+  default: return 0;
+  }
+}
+// (OSVERSIONINFOEXW *, type mask, condition mask): major (+4), minor (+8), build (+12), platform (+16), service pack
+// major (+276) and minor (+278), suite (+280), product type (+282). The version is compared as one number (major,
+// minor, service pack major, minor): its parts after the first that differs are not looked at.
+IMP(kernel32, VerifyVersionInfoW) {
+  u64 v = ARG(0), cm = ARG(2); u32 tm = (u32)ARG(1);
+  if (!tm || !cm) { SET_LAST_ERROR(160); RET(0); return; }   // ERROR_BAD_ARGUMENTS
+  static const u32 have[8] = {0, 10, 19045, 2, 0, 0, 0x100, 1};   // minor, major, build, platform, SP minor, SP major, suite (VER_SUITE_SINGLEUSERTS), VER_NT_WORKSTATION
+  u64 want[8] = {M32(v + 8), M32(v + 4), M32(v + 12), M32(v + 16), M16(v + 278), M16(v + 276), M16(v + 280), M8(v + 282)};
+  int ok = 1;
+  static const int order[4] = {1, 0, 5, 4};   // major, minor, SP major, SP minor
+  for (int i = 0; i < 4 && ok; i++) {
+    int k = order[i]; if (!(tm & (1u << k))) continue;
+    u32 cond = (u32)(cm >> (3 * k)) & 7;
+    ok = version_holds(have[k], want[k], cond);
+    if (have[k] != want[k] && cond != 1) break;   // decided by this part
+  }
+  for (int k = 2; k < 8 && ok; k++) if (k == 2 || k == 3 || k >= 6) if (tm & (1u << k)) {
+    u32 cond = (u32)(cm >> (3 * k)) & 7;
+    ok = k == 6 ? (cond == 6 ? (have[6] & want[6]) == want[6] : (have[6] & want[6]) != 0) : version_holds(have[k], want[k], cond);   // suites: VER_AND all, VER_OR any
+  }
+  if (!ok) SET_LAST_ERROR(1150);   // ERROR_OLD_WIN_VERSION
+  RET(ok);
+}
+// SetErrorMode(SEM_* flags): the mode before; nothing here shows a critical-error box to turn off
+static u32 error_mode;
+IMP(kernel32, SetErrorMode) { u32 old = error_mode; error_mode = (u32)ARG(0); RET(old); }
+// SetThreadExecutionState(ES_* flags): the state before. A continuous state stays until another continuous one
+// replaces it; the start is the system's and the display's, and the user's presence
+static u32 execution_state = 1 | 2 | 4;
+IMP(kernel32, SetThreadExecutionState) {
+  u32 f = (u32)ARG(0), old = execution_state;
+  if (!(execution_state & 0x80000000u) || (f & 0x80000000u)) execution_state = f;
+  RET(old);
+}
 
 // ---- the machine ----
 // MEMORYSTATUSEX: 8 GB, most of it free; the 128 TB address space of 64-bit Windows
@@ -329,6 +772,19 @@ IMP(shell32, SHGetKnownFolderPath) {
   if (!f) { MP(ARG(3)) = 0; RET(0x80070002u); return; }   // HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)
   MP(ARG(3)) = (uptr)rt_widen_guest(f); RET(0);
 }
+// (window, CSIDL with flags, token, flags, path[MAX_PATH]): the folders known_folder has, by their CSIDL;
+// CSIDL_FLAG_CREATE (0x8000) makes the folder
+IMP(shell32, SHGetFolderPathW) {
+  u32 id;
+  switch ((u32)ARG(1) & 0xFF) {
+  case 0x1A: id = 0x3EB685DB; break; case 0x1C: id = 0xF1B32785; break; case 0x05: id = 0xFDD39AD0; break;   // APPDATA, LOCAL_APPDATA, PERSONAL
+  case 0x10: case 0x00: id = 0xB4BFCC3A; break; case 0x28: id = 0x5E6C858F; break; case 0x23: id = 0x62AB5D82; break;   // DESKTOPDIRECTORY, DESKTOP, PROFILE, COMMON_APPDATA
+  default: M16(ARG(4)) = 0; RET(E_INVALIDARG); return;
+  }
+  const char *f = known_folder(id);
+  if ((u32)ARG(1) & 0x8000) { char p[260]; for (const char *s = f; (s = strchr(s + 1, '\\'));) { snprintf(p, sizeof p, "%.*s", (int)(s - f), f); if (strlen(p) > 2) vfs_mkdir(p); } vfs_mkdir(f); }
+  put_wide(ARG(4), f, 260); RET(0);
+}
 IMP(ole32, CoTaskMemFree) { free((void *)GP(ARG(0))); }
 IMP(ole32, CoTaskMemAlloc) { RET((uptr)malloc(ARG(0) ? ARG(0) : 1)); }
 // (GUID *): version 4, from the runtime's random numbers
@@ -351,6 +807,10 @@ IMP(rpcrt4, UuidCreate) { // a random (version 4) UUID, as CoCreateGuid's: RPC_S
   M8(g + 7) = (M8(g + 7) & 0x0F) | 0x40; M8(g + 8) = (M8(g + 8) & 0x3F) | 0x80;
   RET(0);
 }
+// OLE's start: COM's (rt/windows-x64/wic.c), for the thread; drag and drop and the clipboard need nothing more here
+void imp_ole32_CoInitialize(Cpu *c); void imp_ole32_CoUninitialize(Cpu *c);
+IMP(ole32, OleInitialize) { imp_ole32_CoInitialize(c); }   // (reserved): S_OK, or S_FALSE when it was already
+IMP(ole32, OleUninitialize) { imp_ole32_CoUninitialize(c); }
 // (text, &CLSID): "{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}" read; no text is CLSID_NULL. Anything else would be a
 // ProgID, which the registry here does not list: CO_E_CLASSSTRING, as Windows answers for one it does not know
 IMP(ole32, CLSIDFromString) {
