@@ -103,7 +103,10 @@ static X80 xf_reg_p(int sign, int32_t e, xu128 sig, unsigned prec) {
   if (e < -16382 && prec < 64) xf.oom = 1;   // (below the 80-bit format's normals at 24 or 53 bits: not modelled)
   return xf_pack80(xf_round(sign, e, sig, prec, xf_rc(), -16382, 16383), prec);
 }
-static X80 xf_reg(int sign, int32_t e, xu128 sig) { return xf_reg_p(sign, e, sig, xf_prec()); }
+// not the manual's: set by native32.c to round the arithmetic's results another way (its model of the lifted C's
+// registers, to tell why the lifted C differs from the CPU); null, as the manual says
+static X80 (*xf_reg_as)(int sign, int32_t e, xu128 sig);
+static X80 xf_reg(int sign, int32_t e, xu128 sig) { return xf_reg_as ? xf_reg_as(sign, e, sig) : xf_reg_p(sign, e, sig, xf_prec()); }
 
 // ---- NaNs (volume 1, 4.8.3.5, Table 4-7, the x87 FPU's column) ----
 // one NaN: it, quiet; two: an SNaN and a QNaN give the QNaN; two of a kind the one with the larger significand (equal

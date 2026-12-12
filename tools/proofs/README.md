@@ -41,8 +41,12 @@ a unit's key hashes.
   leg, saved by every run but a pull request's, so a run proves only what changed since the last one on `main`. Unicorn
   and `llvm-mc` are installed, so the RV64 and AArch64 forms also run in Unicorn; a leg that says `skip` fails.
 - **deep**: `run.sh lean rocq`, Sundays only (Rocq is built each time).
-- **fuzz** (not on pull requests): `insn` and `insn32` from 20,000 states a form; `insnseq` with 2,000 functions from
-  a seed of the date (`PROOFS_SEQ_SEED=<yyyymmdd> PROOFS_SEQ_COUNT=2000 tests/run.sh insnseq` runs it again here).
+- **fuzz** (not on pull requests): `insn` and `insn32` from 20,000 states a form, and `insnseq` with 2,000
+  functions, all from a seed of the date, so each night runs states no night ran before (until 2026-12-12 `insn`
+  and `insn32` ran the same fixed states every night). The job's summary and the issue give the seed;
+  `PROOFS_SEED=<yyyymmdd> PROOFS_VECTORS=20000 tests/run.sh insn insn32` and `PROOFS_SEQ_SEED=<yyyymmdd>
+  PROOFS_SEQ_COUNT=2000 tests/run.sh insnseq` run it again here. Without `PROOFS_SEED` (or with 0) the states are
+  the fixed set the default steps run.
 - **speed**: `tools/perf/ab.sh` for Narbacular Drop and Tag, against the pull request's base or, nightly,
   `tools/perf/baseline`. It skips in one line while `tools/perf/ab.sh` is not in the tree, and a game when DigiPen's
   download does not answer.
@@ -62,16 +66,18 @@ the issue). Each job's `out/proofs/` (logs, `findings.txt`) is the run's artifac
   manual, not from `rt/cpu.h`, and it is the trusted part: `native.c` runs every form's bytes on this machine's CPU
   against it.
 - `x86sse.h`: the same for the vector unit (SSE, AVX), on YMM0-15 as bytes and MXCSR. For floats it writes out what
-  the manual adds to IEEE arithmetic (which NaN comes out, the default NaN, MIN and MAX, DAZ, FTZ, the integer
-  indefinite, RC; the value itself is this machine's arithmetic under `fesetround`), and marks RCP's and RSQRT's
+  the manual adds to IEEE arithmetic (which NaN comes out, the default NaN, MIN and MAX, DAZ, FTZ of a result tiny
+  after rounding, the integer indefinite, RC; the value itself is this machine's arithmetic under `fesetround`), and
+  marks RCP's and RSQRT's
   lanes as within the manual's bound only; FMA is this machine's `fma` under the same rules. The forms that use it (`vec=True` in `gen.py`, `mxcsr=` for another
   MXCSR) run on the CPU and as wasm only; they are not proved.
 - `harness.c`: the statement. For all sixteen registers: the lifted C and the specification leave the same registers,
   outside the bits the manual leaves undefined, and the lifted C stops only where the CPU faults.
 - `native.sh`: assembles and lifts the forms (`lift`), and runs them on the CPU against the lifted C and
   `x86spec.h` (`test`). `run.sh x86` and `tests/run.sh insn` both call it. `call.s` runs a form's bytes with the
-  state's registers, YMM0-15 and MXCSR (AVX2 needed). `native show <form> <vector>` makes one of a form's random
-  states again and shows what each side leaves.
+  state's registers, YMM0-15 and MXCSR (AVX2 needed). `native show <form> <vector> [seed]` makes one of a form's
+  random states again and shows what each side leaves. `PROOFS_VECTORS` (2,000) states a form, from `PROOFS_SEED`
+  (unset or 0: the fixed set; `insn32` takes it too).
 - `wasm.c`, `wasm.mjs`: the same lifted C built as an app's is (wasi-sdk, wasm32, `-O2 -ffreestanding`, setjmp as
   wasm exceptions, `rt/cpu.h` and `rt/avx.h` on the real `wasm_simd128.h`) and run in Node. `native runs` writes the
   states the CPU run starts from, `wasm.mjs` runs them, and `native random ... <results>` compares the results with
@@ -118,16 +124,23 @@ The same test for the lifter's 32-bit path, against this machine's CPU in 32-bit
   the lifted C, the window mapped at its address (`MAP_FIXED_NOREPLACE`), filled before each run, compared after it
   and put back; built once on the PE32's C and once (`-DGUEST_DOS`) on the LE's, where a divide error is also run
   resuming after the instruction. `native32 case <form> <eax..edi>` shows one state, and the bytes written; `native32
-  case <form> @<n>` the form's nth (with the x87's registers on each side); `native32 classes` says why each x87
-  form differs. The x87 is compared as doubles: the CPU's registers rounded to 53 bits, C1 and the exception flags
-  masked, the tag word not compared.
+  case <form> @<n> [seed]` the form's nth (with the x87's registers on each side); `native32 classes` says why each
+  x87 form differs. The x87 is compared as doubles: the CPU's registers rounded to 53 bits, C1 and the exception
+  flags masked, the tag word not compared. Where a register differs, the specification runs again with each
+  arithmetic result rounded as `rt/cpu.h`'s design rounds it (to a double, then at PC=00 to a float: `x87spec.h`'s
+  `xf_reg_as`), and the kind says how the value differs: `x87dr` when it is that value with the x87's exponent (the
+  double rounding at 24 bits), `x87range` when it is that value with a double's or a float's exponent range and the
+  x87's gives another, `x87` for anything else.
   `native32 runs` writes the states for the wasm build, `native32 random ... <results>` compares its results.
 - `wasm32.c`, `wasm32.mjs`: each program's lifted C built as a 32-bit app's is (`build.rs`'s flags: wasm32 with
   threads and atomics, `-O2`; its own translation unit), linked above the window (`--no-stack-first`,
   `--global-base`), a reactor that Node calls per run; a trap of wasm's ends that run only, as a stop.
 - `native32.sh`: `can`, `lift` (clang for `i686-pc-windows-msvc`, lld-link, the lifter on both programs), `test`.
-  `known32.txt`: the forms whose lifted C differs today, by program, build (`*` for any) and kind (as wasm, the
-  Windows program's atomics on an operand that is not aligned trap; the x87's classes, each with an example).
+  `known32.txt`: where the lifted C differs today, by program, build (`*` for any), form and kind (as wasm, the
+  Windows program's atomics on an operand that is not aligned trap; the x87's classes, each with an example). A
+  line names a form, or `*`: a class line allows its kind (`x87dr`, `x87range`) in every form, so a form that meets
+  the double rounding by chance needs no line, and any other difference in it still fails. From 2,000 states up a
+  line that names a form must still find it differing so; a class line is not asked (as `known.txt`'s `either`).
 
 ### Sequences
 

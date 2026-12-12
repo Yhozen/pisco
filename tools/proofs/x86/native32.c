@@ -14,15 +14,22 @@
 //   native32 random <n> <seed> <results>                 random, with wasm32.c's results for those runs (a file or
 //                                                        a pipe) in place of the lifted C built for this machine
 //   native32 case <form> <eax> ... <edi>                 one form from these registers (hex; ESP is the harness's)
-//   native32 case <form> @<n>                            one form from its nth random state (the x87's too)
+//   native32 case <form> @<n> [seed]                     one form from its nth random state (the x87's too)
 //   native32 classes <n> [seed [results]]                why each x87 form differs (a diagnostic: nan, range,
 //                                                        int64, rc, p24, fprem, fisttp, fscale, trans, other)
 // Exit status 1 when the specification and the CPU differ somewhere, 3 when this machine runs no 32-bit code.
 //
-// A LIFTED line names the form and the kind of difference: `stop` when one side stops and the other does not,
-// `memory` when only the window differs, `x87` when only the x87's state differs, else `result`. The x87's
-// registers are compared as doubles: the CPU's value rounded to 53 bits (its exponent kept), C1 and the exception
-// flags masked, the tag word not compared; the transcendentals within 2^-50.
+// A LIFTED line names the form and the worst kind of difference among its runs, worst first: `stop` when one side
+// stops and the other does not, `memory` when the window differs (no register), `result` when a register does, then
+// the x87's state alone: `x87`, `x87range`, `x87dr`. The x87's registers are compared as doubles: the CPU's value
+// rounded to 53 bits (its exponent kept), C1 and the exception flags masked, the tag word not compared; the
+// transcendentals within 2^-50. Where a register differs, the specification runs again with each arithmetic result
+// rounded as rt/cpu.h's design rounds it (a register is a double; at PC=00 a float after that: fprec): the exact
+// result rounded to 53 bits, then at PC=00 to 24, as RC says. `x87dr`: at PC=00, the register is that value with the
+// x87's 15-bit exponent (the double rounding alone). `x87range`: it is that value with a double's exponent range (and
+// a float's after it at PC=00), where the x87's exponent gives another (an overflow, a denormal). A run with both is
+// `x87range`. Any other difference in the x87 is `x87`: the control or status word, a transcendental past the bound,
+// a register that neither model gives.
 #include <setjmp.h>
 #include <signal.h>
 #include <stdio.h>
@@ -72,7 +79,7 @@ static uint8_t before[WIN_SIZE];                             // what every run o
 static uint8_t pristine[WIN_SIZE];                           // win_fill's bytes
 static uint8_t fx_tmpl[512] __attribute__((aligned(16)));     // the state fxrstor gives a run: the process's, MXCSR_IN, XMM0-7 zero
 static uint64_t seed0 = 0x9e3779b97f4a7c15ull, seed;
-static void reseed(unsigned k) { seed = seed0 ^ (0x632be59bd9b4e019ull * (k + 1)); }   // (each form's states its own)
+static void reseed(unsigned k) { seed = seed0 ^ (0x632be59bd9b4e019ull * (k + 1)); if (!seed) seed = 1; }   // (each form's states its own)
 static uint64_t rnd(void) { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return seed; }
 static uint32_t value(void) {
   static const uint32_t edge[] = {0, 1, 2, 0x7f, 0x80, 0xff, 0x100, 0x7fff, 0x8000, 0xffff, 0x10000, 0x7fffffff, 0x80000000, 0xffffffff, 0xfffffffe, 0xffff8000, 0xffffff80};
@@ -253,6 +260,10 @@ static void state(const struct Form *f, Run32 *io) {
 static void start_run(const Run32 *io) { memcpy(before + (SLOT - WIN_AT), io->slot, SLOT_SIZE); memcpy(win + (SLOT - WIN_AT), io->slot, SLOT_SIZE); }
 static X80 st_of(const uint8_t b[10]) { X80 v; memcpy(&v.m, b, 8); memcpy(&v.se, b + 8, 2); return v; }
 
+// how the lifted C differs from the CPU in a run, the worse the larger (the LIFTED line's kind: above)
+enum { K_SAME, K_DR, K_RANGE, K_X87, K_RESULT, K_MEMORY, K_STOP };
+static const char *const kinds[] = {"", "x87dr", "x87range", "x87", "result", "memory", "stop"};
+
 // stopped: 1 #DE on the CPU, 2 rt_trap, 3 another stop, 4 another signal, 5 a trap as wasm; same: no byte of the
 // window changed (m not kept), else m is the window as the run left it
 typedef struct { uint64_t r[8]; int stopped, same; uint8_t m[WIN_SIZE]; uint16_t fcw, fsw; uint8_t tag; X80 st[8]; } Out;   // (tag: R0..R7, the CPU's)
@@ -302,12 +313,12 @@ static void by_wasm(unsigned k, int resume, Out *o) {
   o->fcw = wasm_io.fcw; o->fsw = wasm_io.fsw; o->tag = 0;
   for (int i = 0; i < 8; i++) o->st[i] = st_of(wasm_io.st[i]);
 }
-// wasm32.c's window against one: 3 when they differ
+// wasm32.c's window against one: K_MEMORY when they differ
 static int wasm_differs_m(const uint8_t *m) {
   uint32_t none[1], nd = win_diff(m, before, none, 0);
-  return wasm_io.nd != nd || (nd && wasm_io.hash != win_hash(m)) ? 3 : 0;
+  return wasm_io.nd != nd || (nd && wasm_io.hash != win_hash(m)) ? K_MEMORY : K_SAME;
 }
-static int wasm_differs(const Out *cpu) { return cpu->same ? (wasm_io.nd ? 3 : 0) : wasm_differs_m(cpu->m); }
+static int wasm_differs(const Out *cpu) { return cpu->same ? (wasm_io.nd ? K_MEMORY : K_SAME) : wasm_differs_m(cpu->m); }
 static uint8_t spec_m[WIN_SIZE];
 static X86 by_spec(const struct Form *f, const Run32 *io) {
   X86 s; memset(&s, 0, sizeof s); for (int i = 0; i < 8; i++) s.r[i] = io->r[i];
@@ -348,19 +359,62 @@ static int x87_spec_differs(const struct Form *f, const Out *o) {
   }
   return 0;
 }
-// the lifted C's against the CPU's, as doubles (a transcendental within LIFTED_LOOSE bits)
+// ---- why the lifted C's x87 differs: the specification run again with its arithmetic's results rounded as
+// rt/cpu.h's design rounds them (x87spec.h xf_reg_as): from the exact result to a double, then at PC=00 to a float
+// (fprec). Its inputs are the CPU's: a form whose operands a double cannot hold (80 bits, 64-bit integers) is not
+// modelled, and differs as `x87` ----
+// a rounded value in the 80-bit format, whatever range it was rounded in (a double's or a float's denormal is a
+// normal value there, as f80_store makes it)
+static X80 x80_of_xr(XR r, unsigned prec) {
+  if (r.inf) return xf_inf(r.sign);
+  if (!r.n) return xf_zero(r.sign);
+  int msb = 63 - __builtin_clzll(r.n);   // (r.n * 2^(r.e - prec + 1))
+  X80 v = {r.n << (63 - msb), (uint16_t)(r.sign << 15 | (r.e - (int32_t)prec + 1 + msb + 16383))};
+  return v;
+}
+static int as_narrow;   // 0: the x87's exponents (15 bits); 1: a double's, then a float's
+// sig * 2^(e - 127) rounded to 53 bits, then at PC=00 to 24, each as the CPU's RC says. (rt/cpu.h rounds to nearest
+// whatever RC says, which is a class of its own, listed by form: under another RC this is not the lifted C's
+// rounding, and a form there gives no x87dr or x87range)
+static X80 reg_as_lifted(int sign, int32_t e, xu128 sig) {
+  if (!sig) return xf_zero(sign);
+  int z = xf_clz128(sig); sig <<= z; e -= z;
+  XR r = xf_round(sign, e, sig, 53, xf_rc(), as_narrow ? -1022 : -16382, as_narrow ? 1023 : 16383);
+  if (xf_prec() != 24 || r.inf || !r.n) return x80_of_xr(r, 53);
+  int msb = 63 - __builtin_clzll(r.n);   // (r.n * 2^(r.e - 52), as sig * 2^(e - 127) with sig's bit 127 set)
+  r = xf_round(sign, r.e - 52 + msb, (xu128)r.n << (127 - msb), 24, xf_rc(), as_narrow ? -126 : -16382, as_narrow ? 127 : 16383);
+  return x80_of_xr(r, 24);
+}
+// ST(0) to ST(7) as the specification leaves them with reg_as_lifted; the manual's run (xf, the window the
+// specification wrote) kept
+static void spec_as_lifted(const struct Form *f, const Run32 *io, int narrow, X80 st[8]) {
+  static __typeof__(xf) manual; static uint8_t m[WIN_SIZE]; int out = x32_m_out;
+  manual = xf; memcpy(m, spec_m, WIN_SIZE);
+  as_narrow = narrow; xf_reg_as = reg_as_lifted; (void)by_spec(f, io); xf_reg_as = 0;
+  for (unsigned i = 0; i < 8; i++) st[i] = xf.r[(xf.top + i) & 7];
+  xf = manual; memcpy(spec_m, m, WIN_SIZE); x32_m_out = out;
+}
+// the lifted C's against the CPU's, as doubles (a transcendental within LIFTED_LOOSE bits): K_SAME, or the worst of
+// the registers that differ: K_DR, K_RANGE or K_X87 (above). wide, narrow: ST(0) to ST(7) as rt/cpu.h's design gives
+// them, with the x87's exponents and with a double's and a float's (filled when a register differs)
 #define LIFTED_LOOSE 50
-static int x87_lifted_differs(const struct Form *f, const Out *l, const Out *cpu) {
-  if (!f->fcw) return 0;
-  if (l->fcw != cpu->fcw || ((l->fsw ^ cpu->fsw) & ~xf.sw_any)) return 1;
-  unsigned top = (cpu->fsw >> 11) & 7;
+static int x87_lifted_differs(const struct Form *f, const Run32 *io, const Out *l, const Out *cpu, X80 wide[8], X80 narrow[8]) {
+  if (!f->fcw) return K_SAME;
+  if (l->fcw != cpu->fcw || ((l->fsw ^ cpu->fsw) & ~xf.sw_any)) return K_X87;
+  unsigned top = (cpu->fsw >> 11) & 7; int k = K_SAME, p24 = ((f->fcw >> 8) & 3) == 0, modelled = 0;
   for (unsigned i = 0; i < 8; i++) {
     unsigned p = (top + i) & 7;
     if (!((cpu->tag >> p) & 1) || xf.loose[p] == 2) continue;
     X80 c = x80_at53(cpu->st[i]);
-    if (xf.loose[p] ? !x80_close(l->st[i], c, LIFTED_LOOSE) : !x80_same(l->st[i], c)) return 1;
+    if (xf.loose[p] ? x80_close(l->st[i], c, LIFTED_LOOSE) : x80_same(l->st[i], c)) continue;
+    if (xf.loose[p]) return K_X87;
+    if (!modelled++) { spec_as_lifted(f, io, 0, wide); spec_as_lifted(f, io, 1, narrow); }
+    // (only at PC=00 does the lifted C round twice; at PC=10 the model with the x87's exponents is the CPU's value)
+    if (p24 && x80_same(l->st[i], wide[i])) { if (k < K_DR) k = K_DR; }
+    else if (x80_same(l->st[i], narrow[i]) && !x80_same(narrow[i], wide[i])) k = K_RANGE;
+    else return K_X87;
   }
-  return 0;
+  return k;
 }
 // what differs between a run and the specification, outside the bits the manual leaves undefined: a bit per
 // register, bit 16 for a fault on one side only, bit 17 the memory
@@ -371,14 +425,15 @@ static unsigned differs(const Out *o, const X86 *s) {
   if (memcmp(mem_of(o), spec_m, WIN_SIZE)) d |= 1u << 17;
   return d;
 }
-// the lifted C against the CPU: 0 the same, 1 the x87 alone, 2 the registers, 3 the memory, 4 a stop on one side only
-// (or a stop that is not #DE)
-static int lifted_differs(const struct Form *f, const Out *l, const Out *cpu, const X86 *s, int as_wasm) {
-  if ((l->stopped != 0) != (cpu->stopped != 0) || l->stopped > 2) return 4;
-  if (cpu->stopped) return 0;
-  for (int i = 0; i < 8; i++) if ((l->r[i] ^ cpu->r[i]) & ~s->any[i]) return 2;
-  int m = as_wasm ? wasm_differs(cpu) : l->same && cpu->same ? 0 : memcmp(mem_of(l), mem_of(cpu), WIN_SIZE) ? 3 : 0;
-  return m ? m : x87_lifted_differs(f, l, cpu);
+// the lifted C against the CPU: K_SAME, the x87 alone (K_DR, K_RANGE, K_X87), K_RESULT a register, K_MEMORY the
+// window, K_STOP a stop on one side only (or a stop that is not #DE)
+static X80 st_wide[8], st_narrow[8];   // (x87_lifted_differs's)
+static int lifted_differs(const struct Form *f, const Run32 *io, const Out *l, const Out *cpu, const X86 *s, int as_wasm) {
+  if ((l->stopped != 0) != (cpu->stopped != 0) || l->stopped > 2) return K_STOP;
+  if (cpu->stopped) return K_SAME;
+  for (int i = 0; i < 8; i++) if ((l->r[i] ^ cpu->r[i]) & ~s->any[i]) return K_RESULT;
+  int m = as_wasm ? wasm_differs(cpu) : l->same && cpu->same ? K_SAME : memcmp(mem_of(l), mem_of(cpu), WIN_SIZE) ? K_MEMORY : K_SAME;
+  return m ? m : x87_lifted_differs(f, io, l, cpu, st_wide, st_narrow);
 }
 static const char *stop_name(int s) { return s == 1 ? "raises #DE" : s == 2 ? "stops (#DE)" : s == 3 ? "stops (another stop)" : s == 4 ? "faults (a signal not #DE)" : s == 5 ? "traps (wasm)" : "goes on"; }
 static const struct Form *form_named(const char *name) { for (unsigned i = 0; i < COUNT; i++) if (!strcmp(forms[i].name, name)) return &forms[i]; return 0; }
@@ -387,14 +442,14 @@ static void start_form(const struct Form *f) { win_at(before, f->at); win_at(win
 static void show_x80(const char *who, X80 v, int mark) {
   printf("  %-13s %04x %016llx  %-26.19Lg%s\n", who, v.se, (unsigned long long)v.m, xf_ld(v), mark ? "  <" : "");
 }
-// one state: the registers given (hex; an x87 form's FPU and SLOT as its first state has them), or @<n>: the form's
-// n-th state from the default seed (as a LIFTED line says "at vector n")
+// one state: the registers given (hex; an x87 form's FPU and SLOT as its first state has them), or @<n> [seed]: the
+// form's n-th state from the seed (as a LIFTED line says "at vector n"; random's seed, default 0)
 static int one_case(const char *name, char **arg, int nargs) {
   const struct Form *f = form_named(name);
   if (!f) { fprintf(stderr, "native32: no form %s\n", name); return 2; }
   start_form(f); reseed((unsigned)(f - forms));
   static Run32 io; memset(&io, 0, sizeof io);
-  long nth = nargs == 1 && arg[0][0] == '@' ? atol(arg[0] + 1) : 0;
+  long nth = nargs <= 2 && arg[0][0] == '@' ? atol(arg[0] + 1) : 0;
   for (long v = 0; v <= nth; v++) state(f, &io);
   if (nargs == 8) for (int i = 0; i < 8; i++) io.r[i] = (uint32_t)strtoull(arg[i], 0, 16);
   io.r[4] = ESP_IN;
@@ -414,7 +469,8 @@ static int one_case(const char *name, char **arg, int nargs) {
     for (int i = 0; i < 4; i++) { char w[16]; snprintf(w, sizeof w, "ST(%d)", i); show_x80(w, st_of(io.st[i]), 0); }
     printf("  x87 out: control word  the CPU %04x  the manual %04x  the lifted C %04x\n", cpu.fcw, xf.cw, lifted.fcw);
     printf("           status word   the CPU %04x  the manual %04x  the lifted C %04x  (not compared: %04x)\n", cpu.fsw, xf_sw(), lifted.fsw, xf.sw_any);
-    unsigned top = (cpu.fsw >> 11) & 7;
+    unsigned top = (cpu.fsw >> 11) & 7, modelled = 0; X80 wide[8], narrow[8];
+    spec_as_lifted(f, &io, 0, wide); spec_as_lifted(f, &io, 1, narrow);
     for (unsigned i = 0; i < 8; i++) {
       unsigned p = (top + i) & 7;
       if (!((cpu.tag >> p) & 1) && !xf.valid[(xf.top + i) & 7]) continue;
@@ -423,8 +479,12 @@ static int one_case(const char *name, char **arg, int nargs) {
       show_x80("the CPU", cpu.st[i], 0);
       show_x80("the manual", m, (cpu.tag >> p) & 1 && loose != 2 && (loose ? !x80_close(cpu.st[i], m, XF_LOOSE) : !x80_same(cpu.st[i], m)));
       show_x80("the CPU at 53", x80_at53(cpu.st[i]), 0);
-      show_x80("the lifted C", lifted.st[i], (cpu.tag >> p) & 1 && loose != 2 && (loose ? !x80_close(lifted.st[i], x80_at53(cpu.st[i]), LIFTED_LOOSE) : !x80_same(lifted.st[i], x80_at53(cpu.st[i]))));
+      int bad = (cpu.tag >> p) & 1 && loose != 2 && (loose ? !x80_close(lifted.st[i], x80_at53(cpu.st[i]), LIFTED_LOOSE) : !x80_same(lifted.st[i], x80_at53(cpu.st[i])));
+      show_x80("the lifted C", lifted.st[i], bad);
+      // (where the lifted C differs: what rt/cpu.h's design gives, x87_lifted_differs)
+      if (bad && !loose) { show_x80("rt/cpu.h's", wide[i], 0); show_x80("  narrower", narrow[i], 0); modelled = 1; }
     }
+    if (modelled) printf("  (rt/cpu.h's: the manual's exact result rounded to 53 bits, then at PC=00 to 24; narrower: so with a double's exponents, then a float's)\n");
     if (xf.oom) printf("  the manual's model was left: a stack fault, or an underflow below the 80-bit format's normals\n");
   }
   unsigned shown = 0;
@@ -438,8 +498,9 @@ static int one_case(const char *name, char **arg, int nargs) {
   if (!shown) printf("  (no byte of memory written)\n");
   if (x32_m_out) printf("  the manual reached outside the window: the form's registers are not an address in it\n");
   unsigned d1 = differs(&cpu, &s) || x87_spec_differs(f, &cpu);
-  int d2 = lifted_differs(f, &lifted, &cpu, &s, 0);
-  printf("  the CPU %s the manual; the lifted C %s the CPU\n", d1 ? "DIFFERS from" : "agrees with", d2 ? "DIFFERS from" : "agrees with");
+  int d2 = lifted_differs(f, &io, &lifted, &cpu, &s, 0);
+  printf("  the CPU %s the manual; the lifted C %s the CPU%s%s%s\n", d1 ? "DIFFERS from" : "agrees with", d2 ? "DIFFERS from" : "agrees with",
+    d2 ? " (" : "", kinds[d2], d2 ? ")" : "");
   return 0;
 }
 
@@ -505,11 +566,12 @@ int main(int argc, char **argv) {
   // can this kernel run 32-bit code at all (IA32 emulation)? the first form, once
   { static Run32 io; static Out o; start_form(&forms[0]); io.fcw = 0x27f; by_cpu(&forms[0], &io, &o);
     if (o.stopped == 4) { printf("native32: this kernel runs no 32-bit code (IA32 emulation is off)\n"); return 3; } }
-  if ((argc == 11 || argc == 4) && !strcmp(argv[1], "case")) return one_case(argv[2], argv + 3, argc - 3);
-  int classes = !strcmp(argv[1], "classes");
+  if (argc == 5 && !strcmp(argv[1], "case") && argv[3][0] == '@') seed0 ^= strtoull(argv[4], 0, 0);
+  if ((argc == 11 || argc == 4 || (argc == 5 && argv[3][0] == '@')) && !strcmp(argv[1], "case")) return one_case(argv[2], argv + 3, argc - 3);
+  int classes = argc > 1 && !strcmp(argv[1], "classes");
   if (classes) argv[1] = "random";
   if (argc < 3 || (strcmp(argv[1], "random") && strcmp(argv[1], "runs"))) {
-    fprintf(stderr, "usage: native32 random <vectors per form> [seed [results]] | native32 runs <vectors per form> [seed] | native32 case <form> <8 registers, hex> | native32 case <form> @<vector>\n");
+    fprintf(stderr, "usage: native32 random <vectors per form> [seed [results]] | native32 runs <vectors per form> [seed] | native32 case <form> <8 registers, hex> | native32 case <form> @<vector> [seed]\n");
     return 2;
   }
   long n = atol(argv[2]); if (argc > 3) seed0 ^= strtoull(argv[3], 0, 0);
@@ -531,7 +593,6 @@ int main(int argc, char **argv) {
     }
     return fflush(stdout) ? 2 : 0;
   }
-  static const char *const kinds[] = {"", "x87", "result", "memory", "stop"};
   unsigned spec_bad = 0, lifted_bad = 0, outside = 0; unsigned long long vectors = 0, faults = 0;
   static Out cpu, lifted;
   for (unsigned k = 0; k < COUNT; k++) {
@@ -546,8 +607,8 @@ int main(int argc, char **argv) {
       if (x32_m_out || xf.oom) outside++;
       if ((cpu.stopped > 1 || x32_m_out || xf.oom || differs(&cpu, &s) || x87_spec_differs(f, &cpu)) && spec_at < 0) { spec_at = v; memcpy(spec_in, in, sizeof spec_in); }
       if (wasm_results) by_wasm(k, 0, &lifted); else by_lifted(f, &io, &lifted);
-      int kind = lifted_differs(f, &lifted, &cpu, &s, wasm_results != 0);
-      if (kind > worst) { worst = kind; lifted_at = v; memcpy(lifted_in, in, sizeof in); }
+      int kind = lifted_differs(f, &io, &lifted, &cpu, &s, wasm_results != 0);
+      if (kind > worst) { worst = kind; lifted_at = v; memcpy(lifted_in, in, sizeof lifted_in); }
       if (classes && kind && f->fcw) { int w = why(f, &io, &lifted, &cpu); if (!why_n[w]++) why_at[w] = v; }
 #ifdef GUEST_DOS
       // the divide error's handler resumes after the instruction: the specification of a fault changes nothing, and
@@ -556,10 +617,10 @@ int main(int argc, char **argv) {
         dos_resume = 1;
         if (wasm_results) by_wasm(k, 1, &lifted); else by_lifted(f, &io, &lifted);
         dos_resume = 0;
-        int bad = lifted.stopped != 0 ? 4 : 0;
-        for (int i = 0; i < 8; i++) if (!bad && ((lifted.r[i] ^ s.r[i]) & ~s.any[i])) bad = 2;
-        if (!bad && (wasm_results ? wasm_differs_m(spec_m) : memcmp(mem_of(&lifted), spec_m, WIN_SIZE) != 0)) bad = 3;
-        if (bad > worst) { worst = bad; lifted_at = v; memcpy(lifted_in, in, sizeof in); }
+        int bad = lifted.stopped != 0 ? K_STOP : K_SAME;
+        for (int i = 0; i < 8; i++) if (!bad && ((lifted.r[i] ^ s.r[i]) & ~s.any[i])) bad = K_RESULT;
+        if (!bad && (wasm_results ? wasm_differs_m(spec_m) : memcmp(mem_of(&lifted), spec_m, WIN_SIZE) != 0)) bad = K_MEMORY;
+        if (bad > worst) { worst = bad; lifted_at = v; memcpy(lifted_in, in, sizeof lifted_in); }
       }
 #endif
     }
