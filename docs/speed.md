@@ -217,8 +217,13 @@ anyone seeing it (rule 9 of [plan.md](plan.md)). Two checks see it:
     were the heap: Tag draws its paint in the order of its objects' addresses (the triage, *Found*), and a change
     to the lifted code makes the data before the heap longer or shorter. The heap now starts at a 1 MiB boundary
     after them (`rt/process.c`'s `main`): with 48 bytes less of the runtime's data, or 777 bytes more of `SW_`
-    variables, the trace is the same. A moved Tag trace now says the app did other work, and stops a fix until that
-    is understood.
+    variables, the trace is the same. A moved Tag trace now says the app did other work, or that the data and the
+    environment crossed the next 1 MiB boundary ([memory.md](memory.md#32-bit-apps-an-image-that-must-load-low): the
+    runtime's `HeapSize` table depends on absolute addresses), and stops a fix until that is understood.
+    In CI the gate runs (`.github/workflows/proofs.yml`, the `speed` jobs) on a pull request that touches any file
+    the two games are built from, not only `rt/cpu.h`, `rt/avx.h` and the lifter: #278 changed `rt/process.c`, which
+    that list did not name, and Tag's trace moved on `main` with no job to see it ([the
+    list](../tools/proofs/README.md#the-nightly)).
   - Each round runs base, head, then base again; seven rounds; a workload's time is the least of its runs. The two
     base series give the noise (`base again`). A workload fails when head is slower than base by more than 3 %, or
     twice the noise if that is more. `PERF_LIMIT` sets the floor, `PERF_LIMITS` a workload's own
