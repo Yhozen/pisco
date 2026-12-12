@@ -425,7 +425,8 @@ IMP(vulkan_1, vkCmdBindIndexBuffer) { // (cb, buffer, offset, type): said at the
   VState *s = state(cm);
   s->ib = b && b->id ? b->addr + off : 0; s->ib_size = s->ib && b->size > off ? b->size - off : 0;
   s->ib_format = type == VK_INDEX_TYPE_UINT16 ? 57 : 42; s->ib_dirty = 1;
-  s->ib_scan = b && b->host && !(b->usage & (VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+  // (a buffer the queue's work can write, by a copy or a shader, may get its indices after the submit's scan)
+  s->ib_scan = b && b->host && !(b->usage & (VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT));
 }
 IMP(vulkan_1, vkCmdSetViewport) { // (cb, first, count, viewports): the first one (the device has one)
   VCmd *cm = CMD(ARG(0)); if (!cm || ARG(1) || !ARG(2)) return;
