@@ -3,8 +3,8 @@
 
 The proofs behind [docs/research/formal-verification.md](../../docs/research/formal-verification.md). Nothing here is
 part of a build. The default `tests/run.sh` runs three parts, the forms on the CPU or in Unicorn with no prover
-(`tests/run.sh insn`: `x86/native.sh`; `insn32`: `x86/native32.sh`; `insnseq`: `x86/seq.sh`; `rv64insn`: `rv64/check.sh`; `a64insn`:
-`a64/check.sh`); `tests/run.sh proofs`
+(`tests/run.sh insn`: `x86/native.sh`; `insn32`: `x86/native32.sh`; `insnseq`: `x86/seq.sh`; `insnseq32`:
+`x86/seq32.sh`; `rv64insn`: `rv64/check.sh`; `a64insn`: `a64/check.sh`); `tests/run.sh proofs`
 runs all of it.
 
 ```sh
@@ -44,8 +44,9 @@ a unit's key hashes.
   proof, or a run not finished) is not what CBMC gives now (`fresh-differs.txt` in the leg's artifact). Unicorn
   and `llvm-mc` are installed, so the RV64 and AArch64 forms also run in Unicorn; a leg that says `skip` fails.
 - **deep**: `run.sh lean rocq`, Sundays only (Rocq is built each time).
-- **fuzz** (not on pull requests): `insn` and `insn32` from 20,000 states a form; `insnseq` with 2,000 functions from
-  a seed of the date (`PROOFS_SEQ_SEED=<yyyymmdd> PROOFS_SEQ_COUNT=2000 tests/run.sh insnseq` runs it again here).
+- **fuzz** (not on pull requests): `insn` and `insn32` from 20,000 states a form; `insnseq` and `insnseq32` with
+  2,000 functions each from a seed of the date (`PROOFS_SEQ_SEED=<yyyymmdd> PROOFS_SEQ_COUNT=2000 tests/run.sh
+  insnseq insnseq32` runs them again here).
 - **speed**: `tools/perf/ab.sh` for Narbacular Drop and Tag, against the pull request's base or, nightly,
   `tools/perf/baseline`. It skips in one line while `tools/perf/ab.sh` is not in the tree, and a game when DigiPen's
   download does not answer.
@@ -155,6 +156,53 @@ passes over a whole function, partial register writes and the vector unit mixed 
   with `wasm.c`), `min <out> <function> <config> [wasm]` (the fewest lines of a function that still differ).
   `PROOFS_SEQ_SEED` (1), `PROOFS_SEQ_COUNT` (200), `PROOFS_SEQ_STATES` (100) choose the run; `PROOFS_LIFTER`
   another lifter binary.
+
+### 32-bit sequences
+
+The same for 32-bit code, with the x87 the two games compute with (`tests/run.sh insnseq32`): a compare's
+condition codes read through `fnstsw ax` and `sahf` or `test ah` several instructions later, the x87 stack's depth and
+TOP across branches and loops, the control word changed around a loop, AGAIN and the parts of a long body in 32-bit
+code, the integer forms' memory operands among the x87's.
+
+- `seq32.py`: the generator and its analysis. A function starts at control word 0x27F or 0x07F (Direct3D 9's) with 0
+  to 3 registers holding values, and is gen32.py's integer forms (but what `known32.txt` lists and the two whose
+  result is undefined), their registers renamed and their address registers set into the data by guards (run32.h's
+  kinds); flag readers; and x87 code shaped like the games' (`docs/speed.md`, `fixtures/perf32`): loads from a table
+  of floats, doubles of 24 and of 53 bits and integers that `seq32.c` fills for each state; dot products (`fld`,
+  `fmul`, `faddp` or `fsubrp`, `fxch`); arithmetic from memory and between registers; `fchs`, `fabs`, `fsqrt`,
+  `frndint`; stores (`fst`, `fstp`, `fist`, `fistp`, `fisttp`) to scratch, read back by integer code; compares
+  (`fcom`, `fucom`, `ficom`, `ftst`, `fxam`, popping 0 to 2) read by `fnstsw ax` and then `test ah, imm`, `sahf`, or
+  `and ah`, `cmp ah` and `movzx`, or by `fnstsw m16` and `and`; `fcomi`; `fcmovcc`; `_ftol2` and Visual C++ 6's
+  `_ftol` called, `_ftol` inline; the control word set to truncate and put back (the filter's), or to another
+  precision or rounding; `ffree` of each register in place of pops (the matrix's). Diamonds and loops as `seq.py`'s (a
+  loop's x87 values its own); now and then integer code between a compare and its `fnstsw`; half of the loops start
+  with a reader of the flags the last round left, summed into memory each round (where AGAIN enters the function
+  again, those flags come back once). An analysis follows every path to a fixed point: the flags (`seq.py`'s table,
+  the 32-bit forms', the x87's: `fcomi` writes ZF, PF and CF, `fcmovcc` reads them, `sahf` writes five, and a call
+  leaves all undefined, the lifter's rule for a Windows program); C0 to C3 (a compare defines C0, C2 and C3, `fxam` C1
+  too, anything else leaves them undefined, and AX after `fnstsw` is read only for its defined bits and then cleaned);
+  the stack's depth (no overflow, no underflow, the same on the ways into a label); and bounds of every register's and
+  scratch slot's value: magnitude, whether it may be zero, its sign, its significant bits. Every value stays a double
+  in range (no NaN, infinity or denormal; no division by what may be zero; no square root of what may be negative),
+  and at 24 bits an operation that rounds takes operands of 24 bits or a result the double holds exactly, so the
+  lifted C's double rounded to a float is the CPU's one rounding (Figueroa 1995: 53 >= 2 * 24 + 2); with the rounding
+  not to nearest only exact operations run, and rounding down no sum that may be zero (-0 in that mode alone). So
+  `known32.txt`'s x87 classes cannot occur, and every bit is compared. `CASES`: the games' idioms by hand. `check`
+  runs the pool and 300 functions through the analysis.
+- `seq32.c`: each function from random states on the CPU in 32-bit mode (`call32.s`) and as the lifted C (a PE32,
+  or with `GUEST_DOS` an LE), compared on EAX to EDI, the flags the end leaves in AH and AL but those undefined, the
+  8 KiB window (`seq32.h`: run32.h's, with the x87's tables above it), the control word, the status word's defined
+  bits and each register that holds a value, its 80 bits. A run of the CPU outside the analysis's model (an
+  exception flag but PE, a register not a double in range, another depth) is `MODEL`, the generator's fault: exit
+  status 2. `seq32 show <function> <state>`. `seq32w.c`: the same lifted C as wasm (`wasm32.mjs` takes its record's
+  size from `w32_size`).
+- `seq32.sh`: `can`, `test <out>` (the PE32 lifted with the defaults, `LIFTER_AGAIN=0` and `LIFTER_PART_BYTES=256`,
+  the LE with the defaults and `LIFTER_AGAIN=0`, which writes the same C; each built for this machine and as wasm),
+  `min <out> <function> <program>:<config> [wasm]`. `PROOFS_SEQ_SEED` (1), `PROOFS_SEQ_COUNT` (150),
+  `PROOFS_SEQ_STATES` (60), `PROOFS_SEQ_JOBS` (3 builds at a time), `PROOFS_LIFTER`.
+- `known32seq.txt`: differences found and not fixed, each minimized to a case (`xadd` of a register with itself).
+  `test` runs each and fails when one agrees with the CPU (fixed: move it to the research page). The generator
+  leaves each out.
 
 ## rv64/
 
