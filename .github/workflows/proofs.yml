@@ -6,9 +6,9 @@
 #           nothing is taken from it (PROOFS_FRESH=1): every unit is proved again and compared with what it kept.
 #   deep    Lean and Rocq (tools/proofs/run.sh lean rocq), on Sundays and by hand (-f deep=true). Not cached: 4 GB of
 #           tools; Rocq is built by opam each time, about 10 minutes.
-#   fuzz    tests/run.sh insn insn32 from 20,000 states a form, and insnseq: 2,000 functions from a seed of the date
-#           (the job's output and the issue say it; PROOFS_SEQ_SEED=<seed> PROOFS_SEQ_COUNT=2000 tests/run.sh insnseq
-#           runs it again). Nightly and by hand.
+#   fuzz    tests/run.sh insn insn32 from 20,000 states a form, and insnseq and insnseq32: 2,000 functions each from a
+#           seed of the date (the job's output and the issue say it; PROOFS_SEQ_SEED=<seed> PROOFS_SEQ_COUNT=2000
+#           tests/run.sh insnseq insnseq32 runs them again). Nightly and by hand.
 #   speed   tools/perf/ab.sh (docs/speed.md): Narbacular Drop and Tag, one job each, against the pull request's base or,
 #           nightly, against tools/perf/baseline. Skipped in one line while tools/perf/ab.sh is not in the tree, and a
 #           game when DigiPen's http download does not answer.
@@ -172,7 +172,7 @@ jobs:
         run: |
           seed=$(date -u +%Y%m%d)
           echo "seed=$seed" >> "$GITHUB_OUTPUT"
-          echo "insnseq's seed: $seed (PROOFS_SEQ_SEED=$seed PROOFS_SEQ_COUNT=2000 tests/run.sh insnseq runs it again)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "insnseq's and insnseq32's seed: $seed (PROOFS_SEQ_SEED=$seed PROOFS_SEQ_COUNT=2000 tests/run.sh insnseq insnseq32 runs them again)" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: insn, insn32 from 20,000 states a form
         run: |
           mkdir -p out
@@ -185,6 +185,13 @@ jobs:
           mkdir -p out
           tests/run.sh insnseq | tee out/fuzz-insnseq.txt
           if grep '^skip' out/fuzz-insnseq.txt; then exit 1; fi
+      - name: insnseq32, 2,000 functions from the seed
+        if: always()
+        env: { PROOFS_SEQ_SEED: "${{ steps.seed.outputs.seed }}", PROOFS_SEQ_COUNT: 2000 }
+        run: |
+          mkdir -p out
+          tests/run.sh insnseq32 | tee out/fuzz-insnseq32.txt
+          if grep '^skip' out/fuzz-insnseq32.txt; then exit 1; fi
       - name: logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -300,7 +307,7 @@ jobs:
             echo "Failing jobs:"
             sed 's/^/- /' <<< "$jobs"
             echo
-            if [ -n "$SEED" ]; then echo "insnseq's seed: $SEED (\`PROOFS_SEQ_SEED=$SEED PROOFS_SEQ_COUNT=2000 tests/run.sh insnseq\` runs it again)."
+            if [ -n "$SEED" ]; then echo "insnseq's and insnseq32's seed: $SEED (\`PROOFS_SEQ_SEED=$SEED PROOFS_SEQ_COUNT=2000 tests/run.sh insnseq insnseq32\` runs them again)."
             else echo "No fuzz seed: the fuzz job did not run."; fi
             echo
             echo "Each job's logs and findings are the run's artifacts (tools/proofs/README.md#the-nightly)."

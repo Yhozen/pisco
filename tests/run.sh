@@ -72,6 +72,20 @@
 #            but its exception flags, and the flags at the end but those the manual leaves undefined there (a flow
 #            analysis of each function). PROOFS_SEQ_SEED, PROOFS_SEQ_COUNT, PROOFS_SEQ_STATES run others. 36 s.
 #            Skipped as insn is
+#   insnseq32 tools/proofs/x86/seq32.sh: the same for 32-bit code, with the x87 the games compute with. 154
+#            functions (tools/proofs/x86/seq32.py: 150 from seed 1, and the fixed cases, one of them rounding down and
+#            up) of insn32's integer forms and x87 code shaped like the games' hot code: loads of floats, doubles and
+#            integers, dot products, compares read through fnstsw ax and test ah or sahf, fcomi, fcmov, _ftol and
+#            _ftol2, the control word set to truncate around a loop, ffree in place of pops; with diamonds and counted
+#            loops (some past 256 rounds, the flags read at their top summed in memory). Assembled as a PE32 and as an
+#            LE, lifted with the defaults, LIFTER_AGAIN=0 and (the PE32) LIFTER_PART_BYTES=256, and run on this
+#            machine's CPU in 32-bit mode from 60 states each against the lifted C built for this machine and as wasm.
+#            Compared: the registers, the flags at the end but those undefined there, an 8 KiB memory window, the
+#            x87's control word, its status word (TOP, and C0 to C3 where a compare defined them) and each register
+#            that holds a value, bit for bit. seq32.py's analysis keeps every x87 value a double in range and every
+#            rounding at 24 bits a single one, so known32.txt's x87 classes cannot occur. Then known32seq.txt's cases,
+#            each of which must still differ. PROOFS_SEQ_SEED, PROOFS_SEQ_COUNT, PROOFS_SEQ_STATES run others. 50 s.
+#            Skipped as insn32 is
 #   cost     tools/perf/cost.py: the cost table, a tripwire for the lifted code's speed (docs/speed.md#the-speed-gate):
 #            insn's 2,909 forms (at -O2) and insn32's 2,092 (as a Windows program, at -O1 and -O2) lifted and compiled
 #            with an app's flags; each form's count of wasm instructions and the hash of its opcodes must be its line
@@ -348,7 +362,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq cost rv64insn a64insn a64svc win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv folded"
+default="build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv folded"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -817,6 +831,7 @@ for s in ${*:-$default}; do case $s in
   insn)   if why=$(tools/proofs/x86/native.sh can); then step insn tools/proofs/x86/native.sh test out/insn; else echo "skip  insn: $why"; fi ;;
   insn32) if why=$(tools/proofs/x86/native32.sh can); then LINES_SHOWN=4 step insn32 tools/proofs/x86/native32.sh test out/insn32; else echo "skip  insn32: $why"; fi ;;
   insnseq) if why=$(tools/proofs/x86/seq.sh can); then step insnseq tools/proofs/x86/seq.sh test out/insnseq; else echo "skip  insnseq: $why"; fi ;;
+  insnseq32) if why=$(tools/proofs/x86/seq32.sh can); then step insnseq32 tools/proofs/x86/seq32.sh test out/insnseq32; else echo "skip  insnseq32: $why"; fi ;;
   cost)   if why=$(python3 tools/perf/cost.py can); then step cost python3 tools/perf/cost.py; else echo "skip  cost: $why"; fi ;;
   perf)   LINES_SHOWN=16 step perf tools/perf/ab.sh "${PERF_REF:-$(git merge-base HEAD origin/main 2> /dev/null || echo baseline)}" ${PERF_WHAT:-} ;;
   rv64insn) if why=$(tools/proofs/rv64/check.sh can); then step rv64insn tools/proofs/rv64/check.sh test out/rv64insn; else echo "skip  rv64insn: $why"; fi ;;
