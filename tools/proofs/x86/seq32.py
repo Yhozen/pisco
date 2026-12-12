@@ -985,9 +985,8 @@ class Gen:
                 if w in (8, 'h'):
                     small.add(f)
         kinds = dict(zip(FAMS, gen32.SET.get(name, '........')))
-        # (two of the form's registers become one only where nothing reads memory through them, and not in xadd:
-        # known32seq.txt's xadd_same)
-        memory = any('ptr' in l or '[' in l or parse(l)[1] == 'xadd' for l in text) or any(k != '.' for k in kinds.values())
+        # (two of the form's registers become one only where nothing reads memory through them)
+        memory = any('ptr' in l or '[' in l for l in text) or any(k != '.' for k in kinds.values())
         to, used = {}, set()
         for f in fams:
             if f in kept:
@@ -1505,6 +1504,8 @@ CASES = [
                             'mov esi, 4', '.Lz:',
                             f'mov edi, esi ; and edi, 3 ; fld dword ptr [edi*4+{F_Z:#x}] ; fxam ; fnstsw ax ; test ah, 0x2 ; mov eax, 0x5', 'jz .Lp',
                             'add ebx, esi', '.Lp:', 'fstp st(0)', 'dec esi', 'jnz .Lz']),
+    # finding 14: xadd of a register with itself ends with the sum (the source is written first), at 32, 16 and 8 bits
+    ('xadd_same', 0x27f, 0, ['xadd ecx, ecx ; xadd dx, dx ; xadd bl, bl ; xadd ah, ah ; add esi, ecx ; adc edi, edx']),
 ]
 
 

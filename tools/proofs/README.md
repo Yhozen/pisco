@@ -35,8 +35,12 @@ a unit's key hashes.
 
 ## The nightly
 
-`.github/workflows/proofs.yml` runs at 02:23 UTC every night, and on a pull request that touches `rt/cpu.h`,
-`rt/avx.h`, `crates/lifter/`, `tools/proofs/`, `tools/perf/` or the workflow:
+`.github/workflows/proofs.yml` runs at 02:23 UTC every night, and on a pull request that touches what the proofs
+read or what the two games are built from: the runtime's core (`rt/*.c`, `rt/*.h`) and `rt/windows/`,
+`rt/windows-x86/`, `bases/windows-x86/`, `crates/lifter/`, `crates/pisco/`, the two recipes, `fixtures/perf32/`,
+`fixtures/bench/`, `packaging/toolchain.lock`, `tools/proofs/`, `tools/perf/` or the workflow. Until 2026-12-12 the
+list stopped at `rt/cpu.h` and `rt/avx.h`, and #278's change to `rt/process.c` moved Tag's trace with no job to see
+it. A change to another platform's runtime (`rt/windows-x64/`, where the Vulkan work is) does not start it.
 
 - **prove**: `run.sh x86`, `rv64`, `a64` and `tla`, one job each. The CBMC legs' `~/.cache/pisco-proofs` is a cache per
   leg, saved by every run but a pull request's, so a run proves only what changed since the last one on `main`. On
@@ -213,7 +217,8 @@ code, the integer forms' memory operands among the x87's.
   the LE with the defaults and `LIFTER_AGAIN=0`, which writes the same C; each built for this machine and as wasm),
   `min <out> <function> <program>:<config> [wasm]`. `PROOFS_SEQ_SEED` (1), `PROOFS_SEQ_COUNT` (150),
   `PROOFS_SEQ_STATES` (60), `PROOFS_SEQ_JOBS` (3 builds at a time), `PROOFS_LIFTER`.
-- `known32seq.txt`: differences found and not fixed, each minimized to a case (`xadd` of a register with itself).
+- `known32seq.txt`: differences found and not fixed, each minimized to a case. None now: the first, `xadd` of a
+  register with itself, was fixed and is the fixed case `xadd_same` in `seq32.py`.
   `test` runs each and fails when one agrees with the CPU (fixed: move it to the research page). The generator
   leaves each out.
 

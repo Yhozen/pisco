@@ -217,12 +217,31 @@ anyone seeing it (rule 9 of [plan.md](plan.md)). Two checks see it:
     were the heap: Tag draws its paint in the order of its objects' addresses (the triage, *Found*), and a change
     to the lifted code makes the data before the heap longer or shorter. The heap now starts at a 1 MiB boundary
     after them (`rt/process.c`'s `main`): with 48 bytes less of the runtime's data, or 777 bytes more of `SW_`
-    variables, the trace is the same. A moved Tag trace now says the app did other work, and stops a fix until that
-    is understood.
+    variables, the trace is the same. A moved Tag trace now says the app did other work, or that the data and the
+    environment crossed the next 1 MiB boundary ([memory.md](memory.md#32-bit-apps-an-image-that-must-load-low): the
+    runtime's `HeapSize` table depends on absolute addresses), and stops a fix until that is understood.
+    In CI the gate runs (`.github/workflows/proofs.yml`, the `speed` jobs) on a pull request that touches any file
+    the two games are built from, not only `rt/cpu.h`, `rt/avx.h` and the lifter: #278 changed `rt/process.c`, which
+    that list did not name, and Tag's trace moved on `main` with no job to see it ([the
+    list](../tools/proofs/README.md#the-nightly)).
   - Each round runs base, head, then base again; seven rounds; a workload's time is the least of its runs. The two
     base series give the noise (`base again`). A workload fails when head is slower than base by more than 3 %, or
-    twice the noise if that is more; with `CI` set the floor is 10 % until the runners' noise is measured
-    (`PERF_LIMIT` sets it). `PERF_PAIRS` sets the rounds; one round is a smoke test, not a measure (it failed a workload base against base).
+    twice the noise if that is more. `PERF_LIMIT` sets the floor, `PERF_LIMITS` a workload's own
+    (`<app>:<window>=<percent>`). `PERF_PAIRS` sets the rounds; one round is a smoke test, not a measure (it failed a workload base against base).
+  - **On GitHub's runners** (`CI` set) the floor is 5 %, and 10 % for Narbacular Drop's tutorial
+    (`nd:tutorial=10`). It was 10 % for all until the runners' noise was measured: 22 runs of
+    `.github/workflows/proofs.yml`'s speed jobs (2026-12-11 and 12-12): 20 pull requests that did not change the
+    games' code, so head against base is noise too, and 2 nightlies against `tools/perf/baseline`. The largest
+    moves, head against base and base against base again:
+
+    | Workload | head slower than base, at most | head against base, mean of the sizes | base again, at most |
+    | --- | --- | --- | --- |
+    | Narbacular Drop, level | +4.1 % (base again +0.7 %) | 1.0 % | 3.8 % |
+    | Narbacular Drop, tutorial | +5.3 % (+3.3 %), +5.2 % (-0.5 %) | 2.3 % | 8.7 % |
+    | Tag, level 2 | +2.3 % | 0.7 % | 4.5 % |
+
+    With these floors and twice the noise, none of the 66 would have failed; at 3 % for all, 4 would have. The
+    tutorial is short (0.1 ms a frame).
   - `tests/run.sh perf` compares with `PERF_REF` (default: the commit where `HEAD` left `origin/main`) and runs
     `PERF_WHAT` (default: all four). `tools/perf/baseline` holds a pinned commit, `tools/perf/ab.sh baseline` uses
     it: the nightly compares with it, so small steps cannot add up unseen; it moves in a pull request of its own,
