@@ -287,7 +287,8 @@ as two runs of the same build do.
 1. The picture against the oracle's: a native run of the same demo frames, the status bar, demo2 and demo3.
 2. The frame rate in Chrome: the page's main thread is still the limit. Device-local buffers are sent once
    (web/gpu/backend.js `sent`: 256.5-262.2 frames a second before, 279.5-280.9 after, interleaved, load 15 to 20).
-   What is still uploaded every frame is host-visible memory the app maps: a 1 MiB buffer bound whole, 2 MB a
-   frame, and one of 768 KiB; then pipelining, so the page runs frame N while
-   the app records frame N+1.
+   Large ranges of host-visible memory the app maps are compared with a copy of what was sent, 4 KiB at a time,
+   and only the pages that differ are sent (a 1 MiB storage buffer bound whole in each draw was 2 MB a frame; a few
+   pages of it change): 342.2, 322.4, 319.4 frames a second before, 392.0, 374.5, 386.9 after (load 7 to 10). Next:
+   pipelining, so the page runs frame N while the app records frame N+1.
 3. A fixture for the window messages of `SetWindowPos`, `ShowWindow` and style changes, its expected lines from Wine.
