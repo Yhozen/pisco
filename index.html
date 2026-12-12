@@ -16,6 +16,18 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>The CI caches are saved on main only <span class="d">2026-12-12</span><span class="tag">PR #273</span></h3>
+<p>GitHub keeps 10 GiB of caches for the repository, and a cache saved by a pull request or a tag is read by nothing
+else. <code>publish.yml</code>, <code>release.yml</code>, <code>launcher.yml</code>, <code>clang-wasm.yml</code> and <code>proofs.yml</code> saved theirs from every pull
+request: 17.3 GiB on 2026-12-11, 10.2 of it <code>publish.yml</code>'s toolchains, so GitHub was dropping entries, <code>main</code>'s among
+them.</p>
+<ul>
+<li><b>Now</b> they restore <code>main</code>'s and save only on <code>main</code>. <code>publish.yml</code> and <code>release.yml</code> never run on <code>main</code>, so the new <code>caches.yml</code> makes their toolchains there: on a push that changes what one holds, and every Monday.</li>
+<li><b><code>release.yml</code> and <code>launcher.yml</code></b> kept llvm-mingw alone under <code>tests.yml</code>'s key (<code>toolchain-&lt;hash&gt;</code>); one saved first would have left <code>tests.yml</code> restoring the wrong set. Theirs is <code>toolchain-mingw-&lt;hash&gt;</code> now.</li>
+<li><b><code>tests.yml</code>'s npm cache</b> is gone: it held 12 KB (<code>out/npm-cache</code> is filled only with <code>COMPILER=yowasp</code>).</li>
+<li><b><code>tests.yml</code> fails</b> when a workflow uses <code>actions/cache@</code> again (it saves from any ref).</li>
+</ul>
+
 <h3>AArch64: arm64e pointer authentication, RCpc, FJCVTZS, LSE atomics, CRC32, FlagM and Darwin's system registers <span class="d">2026-12-10</span><span class="tag">PR #268</span></h3>
 <p>The AArch64 front end (<code>crates/lifter/src/a64.rs</code>, and <code>tools/multiisa/a2c/a2c.py</code> with it) now lifts what an
 arm64e program has beyond the HINT space, run as kwemu runs one: with the pointer authentication keys off. Before
