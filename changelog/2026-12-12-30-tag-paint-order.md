@@ -12,3 +12,7 @@ data. It is not a value read before it was written, since filling the heap with 
   variable, and with 4,000 bytes more runtime data.
 - **The held fixes**: with a fixed heap start, the `fscale` fix and the atomics fix gave the lines of the build
   without them. They change the length of the runtime's data, not what Tag does.
+- **The runtime's part**: a shift of the heap by 64 KiB or 1 MiB also moved the trace, which Tag's map cannot
+  explain. `rt/kernel32.c`'s `HeapSize` table is hashed on absolute addresses and grows on the guest's heap, so where
+  the heap starts changes the guest's layout. So #294 holds only while the data and environment stay below the next
+  1 MiB boundary (767,216 bytes of room for Tag); past it, the trace moves.

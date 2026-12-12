@@ -1290,12 +1290,27 @@ differ), called from Tag's `Paint` technique (0x480090, `BaseTex`, `PaintTex`), 
 pointer compared unsigned, 0x480ec0). In frame 707 two objects swapped places (0x55033e0 below 0x5a6e3f0 in one
 run, 0x5f620b0 above 0x5521d80 in the other), their paint went in the other order, and the texture left in the
 sampler at the end of the frame differed, so the next frame's first pass made one pair of calls more or fewer.
-Draws, `SetTexture` and frames are the same. Tag depends on its objects' addresses as it would on Windows; what was
-ours is that they depended on the build and the environment. #294 starts the heap at a 1 MiB boundary
+Draws, `SetTexture` and frames are the same. #294 starts the heap at a 1 MiB boundary
 ([memory.md](../memory.md#32-bit-apps-an-image-that-must-load-low)); with it, Tag gave the recorded lines with the
 session's path whole, an extra 64-byte variable, and 4,000 bytes more runtime data. A start fixed at 16 MiB past
 `__global_base`, tried here before #294, did the same, and with it the `fscale` fix and the atomics fix gave the
 lines of the build without them: they change the length of the runtime's data, not what Tag does.
+
+**Not only Tag's: the runtime's `HeapSize` table** (a second check, 2026-12-12). A knob that only added bytes to
+#294's pad (same image, same environment) moved the trace for shifts of 16, 48 and 4,096 bytes, and also for 64 KiB
+and 1 MiB. A shift that large keeps every block's order and alignment, so it cannot swap entries of a map keyed by
+pointer. The cause is ours: `rt/kernel32.c` keeps the size each `HeapAlloc` asked for in an open-addressed table
+hashed on the block's absolute address (`asked_slot`). A put that lands on a tombstone does not count toward the
+table's growth, so when it grows depends on the addresses, and each growth `calloc`s and `malloc`s the new arrays and
+frees the old ones on the heap the guest's blocks come from. Two controls showed it: with the hash taken relative to
+the shift, the 64 KiB and 1 MiB shifts gave the recorded lines; with the table made large enough never to grow, the
+1 MiB shift gave the lines of no shift, and 16, 48 and 4,096 bytes still differed (the alignment gaps above). So two
+things move Tag's trace: Tag's map below 64 KiB, the runtime's table at any shift. #294 holds while what comes
+before the heap stays under the next boundary (Tag: 767,216 bytes of room, the pad from 0xe44ad0 to 0xf00000); past
+it the heap moves by 1 MiB and the trace moves. Seven `SW_` variables of 120,000 bytes on `main`'s own image put the
+heap at 0x1000000 and gave `menu` 10,808,858 and `menu-start` 607,768 calls, the lines of the knob's 1 MiB shift.
+Taking the table's arrays from memory the guest's blocks do not come from would make the 1 MiB crossing harmless; it
+also moves Tag's trace once, so it waits for the owner.
 
 ## What is trusted, and what is not covered
 

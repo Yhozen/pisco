@@ -269,5 +269,8 @@ finding](research/formal-verification.md#triage-2026-12-09)). `malloc` began rig
 environment and the command line, so 48 bytes of strings added to the runtime (#278), or a longer `SW_` variable,
 moved every block and Tag's trace. `main` now takes one block, never freed, up to the next 1 MiB boundary after them:
 Tag's data and environment end at 14.3 MiB, its blocks start at 15 MiB. They move again only when what comes before
-them crosses that boundary (0.7 MiB more, for Tag), and then by 1 MiB. A 64-bit app's blocks still move with the
-runtime's data: `fixtures/bench`'s `calls` took 23 and 24 ms by turns as 0, 1, 2 and 3 KiB were added to it.
+them crosses that boundary (767,216 bytes more, for Tag), and then by 1 MiB, and that moves Tag's trace: the
+runtime's own `HeapSize` table (`rt/kernel32.c`, `asked_slot`) is hashed on absolute addresses, grows at points that
+depend on them, and takes its arrays from the same heap (the finding's second check). A 64-bit app's blocks still
+move with the runtime's data: `fixtures/bench`'s `calls` took 23 and 24 ms by turns as 0, 1, 2 and 3 KiB were added
+to it.
