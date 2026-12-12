@@ -1,0 +1,11 @@
+# tests/a64svc/run.sh: the cases where rt/linux-a64/sys.c's svc #0x80 is not xnu's platform call today
+# (stopped with 127: SVC80 stops on every svc #0x80, the platform call too, so nothing sets the thread pointer)
+set
+get
+set-low-bits
+get-low-bits
+code-32-bits
+number-32-bits
+code-0
+code-1
+code-7

@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The A64 forms `tools/proofs/run.sh a64` does not prove today, each with its kinds of failure (prove.py: result,
 # stop, ub; in that order), and the forms `check.sh test` lets differ from Unicorn, not be lifted, or have undefined
-# behaviour in C. The leg fails when a run finds another list: a new failure, or one of these gone, and then its line
-# goes too.
+# behaviour in C, with its kind: check.sh takes `ub` for undefined behaviour alone, and any other kind for a result
+# that differs, a word not lifted or a form compared with nothing. The leg fails when a run finds another list: a new
+# failure, or one of these gone, and then its line goes too.
 
 # check.sh test's floating-point and SIMD forms whose lifted C has undefined behaviour in C (ubcheck.h; UBSan's
 # signed-integer checks), with the vectors fpemu.c draws. Each gives Unicorn's result at -O1 today, but clang may

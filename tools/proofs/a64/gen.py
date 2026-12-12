@@ -414,9 +414,10 @@ for w, size in ((64, 8), (32, 4)):
     for op in ('ldaxp', 'ldxp'):
         form('atomic', f'lse_{op}{w}', f'{op} {r(3, w)}, {r(6, w)}, [x4]',
              f'{{uint64_t a_=a_aligned(s,{g(4, 64)},{2 * size});{put(3, w, f"a_load(s,a_,{size})")}{put(6, w, f"a_load(s,a_+{size},{size})")}}}')
-# The exclusive stores, as the lifter has them: one thread, so a store always happens and its status is 0. Unicorn's
-# monitor fails a store with no exclusive load before it (status 1, nothing stored), so the specification stands in for
-# it here (UNICORN_WRONG); the prover checks the lifted C against the specification as for any form.
+# The exclusive stores in the lifter's one-thread model, not the Arm ARM's: a store always happens and its status is 0.
+# On hardware, and in Unicorn's monitor, a store with no exclusive load before it fails (status 1, nothing stored), so
+# the statement stands in for Unicorn here (UNICORN_WRONG) and nothing independent checks the store's data; the
+# prover checks the lifted C against the statement as for any form.
 for op, size, w in (('stxr', 8, 64), ('stlxr', 4, 32), ('stxrb', 1, 32), ('stlxrb', 1, 32), ('stxrh', 2, 32), ('stlxrh', 2, 32)):
     form('atomic', f'lse_{op}{w}', f'{op} w5, {r(3, w)}, [x4]',
          f'{{uint64_t a_=a_aligned(s,{g(4, 64)},{size});a_store(s,a_,{size},{g(3, w)}&{u(2 ** (8 * size) - 1)});{put(5, 32, "0")}}}')
@@ -462,10 +463,11 @@ for op in ('ret', 'retaa', 'retab'):
     form('ibranch', op, op, f's->next={g(30, 64)};')
 form('ibranch', 'ret_x4', 'ret x4', f's->next={g(4, 64)};')
 
-# ---- TPIDRRO_EL0: Darwin's thread pointer, which a program only reads; 0 here, as on Linux and in Unicorn ----
+# ---- TPIDRRO_EL0: Darwin's thread pointer; 0 when a form starts, as in Unicorn (the runtime's SVC80 sets it from xnu's
+# platform call, tests/a64svc) ----
 form('sysreg', 'mrs_tpidrro', 'mrs x3, tpidrro_el0', put(3, 64, '0'))
 form('sysreg', 'mrs_cntfrq', 'mrs x3, cntfrq_el0', put(3, 64, '24000000'))   # (Apple's 24 MHz, as the runtimes' CNTVCT; QEMU has its own)
-UNICORN_WRONG.add('mrs_cntfrq')
+UNICORN_WRONG.add('mrs_cntfrq')   # (not wrong: a platform's value, QEMU's in Unicorn)
 # PSTATE's DIT and SSBS: 0 when a form starts, as Unicorn's; MSR changes no register
 form('sysreg', 'mrs_dit', 'mrs x3, dit', put(3, 64, '0'))
 form('sysreg', 'mrs_ssbs', 'mrs x3, ssbs', put(3, 64, '0'))

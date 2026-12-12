@@ -198,7 +198,7 @@ imports it) stands where the CPU stands for x86.
   compare fails is written in `gen.py` as storing the old value back, the same memory, so that every run of a form
   stores the same number of times (with a store only on a match CBMC took 90 s and 5 GB a form). The atomics are
   proved 10 to a unit, the other groups 40. The exclusive stores (`stxr`, `stlxr`, `stxp`, `stlxp` and the byte and
-  halfword ones) are the lifter's: one thread, so the store happens and the status is 0; Unicorn's monitor fails a
+  halfword ones) are the lifter's one-thread model, not the Arm ARM: the store happens and the status is 0; Unicorn's monitor fails a
   store with no exclusive load before it, so `emu.c` takes the statement in its place (`UNICORN_WRONG`).
 - `emu.c`: the words run in Unicorn, through `a64spec.h` and through the lifted C, from `PROOFS_VECTORS` (2000)
   states each, in one C program on Unicorn's library. `emu case <form> <x0..x30 sp nzcv>` shows one state.
@@ -217,7 +217,8 @@ imports it) stands where the CPU stands for x86.
   every vector with no statement to stand in. `prove.py`: as `x86/prove.py`. `known.txt`: the forms that fail today,
   of either list.
 
-Not covered: FPCR and FPSR (`msr fpcr` is ignored), a proof of the floating-point and vector forms, the registers that change by themselves (the counter-timer,
+Not covered: FPCR and FPSR (`msr fpcr` is ignored), a proof of the floating-point and vector forms, an exclusive store
+that fails (one with no exclusive load before it, which the lifter's one-thread model lets succeed), the registers that change by themselves (the counter-timer,
 RNDR), `bl` and the proof of `br`, `blr` and `ret` (the group `ibranch`, arm64e's `braa`, `blraaz`, `retab` and the
 rest with them, runs in Unicorn only: `emu.c` takes `a_run` as the call it is), `pacga` (Unicorn's max CPU traps it:
 no key to turn off), and sequences of instructions. Unicorn runs the max CPU (`uc_ctl`): pointer authentication with

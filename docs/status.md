@@ -405,7 +405,7 @@ reasoning and the measurements that chose it: [folded](folded.md#kernel-as-an-ap
   SM3, SM4 and the NEON forms Apple's compilers emit (98 Homebrew arm64 programs: 29,278 words refused, now 2,340,
   all SVE or data), MTE with tag access off, FCMA, FHM, FRINTTS, I8MM, the ID registers. Every word of iDroid's ISA
   census classes is lifted, and its probes, its commpage's features and its emulated registers. 1,403 + 1,507 forms
-  run in Unicorn's max CPU, 0 differ. Not lifted: SVE, SME (iDroid tells iOS it has neither); not run: iOS itself
+  run in Unicorn's max CPU, 0 differ; 16 have undefined behaviour in C (tools/proofs/a64/known.txt). Not lifted: SVE, SME (iDroid tells iOS it has neither); not run: iOS itself
   (Darwin's system calls, Mach-O).
 - **Research, upstream's x86-64 as the base** (x86-paths.md, section 11): unkernel's `x86-exp` runs x86-64 programs as
   tasks beside arm64 ones on one kernel; merged into Yhozen/unkernel's `poc2` it is the base now, with an "x86-64"
