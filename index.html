@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Tests for the point-size rewrite and for copies between array and 3D images <span class="d">2026-12-12</span><span class="tag">PR #285</span></h3>
+<p><code>tests/spirv.mjs</code> (a default step, <code>tests/run.sh spirv</code>) builds vertex shaders that write every member of
+<code>gl_PerVertex</code>, plainly and through <code>gl_out[]</code>, and checks that <code>web/gpu/spirv-prep.js</code> removes the point size's write
+and nothing else. Two cases are listed in <code>tests/spirv-known.txt</code>: today the rewrite also removes the writes of
+<code>gl_ClipDistance[1]</code> and <code>gl_CullDistance[1]</code>, because it takes any access chain that ends in index 1 for the point size.</p>
+<p><code>fixtures/vulkan/vkcopy.c</code> copies a 2D array image's three layers into a 3D image's three slices and back
+(VK_KHR_maintenance1), and <code>fixtures/vulkan/expected.txt</code> has the line a Vulkan driver prints for it (Mesa's lavapipe).
+Today <code>rt/windows-x64/vulkan_cmd.c</code> copies one layer or one box, so the Chrome part of <code>tests/gfx/vulkan.sh</code> prints
+"no" there until the fix that follows; the Node part leaves the line out, as it does every line with checksums.</p>
+
 <h3>Vulkan draws and presents on the Windows x64 runtime <span class="d">2026-12-12</span><span class="tag">PR #282</span></h3>
 <p><code>vulkan-1.dll</code> now draws, computes and presents: the four Vulkan fixtures print in Chrome what MoltenVK and
 SwiftShader print, pixels and checksums included, and their pictures on the page are the oracle's.</p>
