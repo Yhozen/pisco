@@ -28,7 +28,7 @@ a unit's key hashes.
 |---|---|---|---|
 | `x86/` | 1,506 instruction forms leave every register and flag as Intel's manual says, from every state | the C `crates/lifter` writes for the instruction's bytes, with the real `rt/cpu.h` | CBMC 6.11 (a SAT solver under a C front end) |
 | `rv64/` | 298 integer forms of the RV64 front end (RV64IMAC, the compressed forms at their fields' edges, loads, stores, atomics) leave every register, the next pc and memory as the RISC-V manual says, from every state; 152 floating-point forms run against it in Unicorn, not proved | the C `crates/lifter/src/rv64.rs` writes for the instruction's bytes (`lifter --rv64-one`), with the real `rt/linux-rv64/rv64.h` | CBMC 6.11; Unicorn 2.1 for the oracle |
-| `a64/` | 1,394 AArch64 integer, load, store and system forms (but for the 16 indirect branches, run only) leave X0-X30, SP, NZCV, the next pc and the memory as the Arm ARM says, from every state; 1,507 floating-point, vector and SIMD&FP load and store forms run against it in Unicorn, not proved | the C `crates/lifter/src/a64.rs` writes for the instruction's word (`lifter --a64-one`), with the real `rt/linux-a64/a64.h` | CBMC 6.11; Unicorn 2.1 for the oracle |
+| `a64/` | 1,403 AArch64 integer, load, store and system forms (but for the 16 indirect branches, run only) leave X0-X30, SP, NZCV, the next pc and the memory as the Arm ARM says, from every state; 1,507 floating-point, vector and SIMD&FP load and store forms run against it in Unicorn, not proved | the C `crates/lifter/src/a64.rs` writes for the instruction's word (`lifter --a64-one`), with the real `rt/linux-a64/a64.h` | CBMC 6.11; Unicorn 2.1 for the oracle |
 | `lean/Pisco.lean` | `rt/cpu.h`'s flag formulas and the lifter's lazy conditions at 8, 16, 32, 64 bits; `mulhu64` is the high half of the product | a transcription of the C and the Rust | Lean 4.36: `bv_decide`, `omega`, `grind` |
 | `rocq/Pisco.v` | the lazy conditions at every width at once; one formula at 8 bits; `mulhu64` | a transcription | Rocq 9.3: `lia`, `ring`, `vm_compute` |
 | `tla/GpuRing.tla` | the GPU ring loses no record, keeps their order, and shows every record without a timeout's help | a model of `rt/gpu_ring.c` and `web/gpu/ring.js` | TLC 2.19 |
@@ -200,22 +200,28 @@ imports it) stands where the CPU stands for x86.
   `ACAS`) that the harness has as plain loads and stores of the window (one thread); a compare-and-swap whose
   compare fails is written in `gen.py` as storing the old value back, the same memory, so that every run of a form
   stores the same number of times (with a store only on a match CBMC took 90 s and 5 GB a form). The atomics are
-  proved 10 to a unit, the other groups 40.
+  proved 10 to a unit, the other groups 40. The exclusive stores (`stxr`, `stlxr`, `stxp`, `stlxp` and the byte and
+  halfword ones) are the lifter's one-thread model, not the Arm ARM: the store happens and the status is 0; Unicorn's monitor fails a
+  store with no exclusive load before it, so `emu.c` takes the statement in its place (`UNICORN_WRONG`).
 - `emu.c`: the words run in Unicorn, through `a64spec.h` and through the lifted C, from `PROOFS_VECTORS` (2000)
   states each, in one C program on Unicorn's library. `emu case <form> <x0..x30 sp nzcv>` shows one state.
 - `fpgen.py`, `a64fspec.h`, `fpemu.c`: the same for floating point and SIMD. 1,507 forms on V3 to V6 (and X3 to X6),
   4 bytes apart from 0x600000: the scalar floating point, the vector integer forms on every arrangement, the moves
   between lanes, the loads and stores of SIMD&FP registers. `a64fspec.h` is the manual's FP pseudocode
-  (FPProcessNaNs, FPDefaultNaN, FPMulAdd, FPToFixed, FPConvertNaN, FPCompare) for the 127 scalar forms; the vector
-  forms are compared with Unicorn alone. FPCR is 0, as Linux starts a process. `fpemu random <n>` runs each form
+  (FPProcessNaNs, FPDefaultNaN, FPMulAdd, FPToFixed, FPConvertNaN, FPCompare) for the 127 scalar forms, and the
+  manual's Operation for the six I8MM forms (`usdot`, `sudot`, `smmla`, `ummla`, `usmmla`), which Unicorn 2.1.4 stops
+  on: there the statement stands in for it; the other vector forms are compared with Unicorn alone. FPCR is 0, as Linux starts a process. `fpemu random <n>` runs each form
   in Unicorn, through its statement and through the lifted C; `fpemu runs <n>` writes the same states for
   `fpwasm.c`, the lifted C built for wasm32 as an app's is and run in Node (`rv64/wasm.mjs`).
 - `check.sh`: `can`, `lift`, `test` (as `x86/native.sh`; `test` runs `emu`, links its forms' lifted C as an app's
   (`intlink.c`: wasm32 with threads and `-matomics`; a CAS that called clang's `__atomic_compare_exchange`, which wasm
-  has not got, was found so), then runs `fpemu` on this machine and as wasm). `prove.py`: as `x86/prove.py`. `known.txt`: the forms that fail today, of either list.
+  has not got, was found so), then runs `fpemu` on this machine and as wasm). `emu` and `fpemu` are built with UBSan's checks (`ubcheck.h`, in
+  place of its runtime), and a form whose lifted C has undefined behaviour in C fails, as does one Unicorn stops on in
+  every vector with no statement to stand in. `prove.py`: as `x86/prove.py`. `known.txt`: the forms that fail today,
+  of either list.
 
-Not covered: FPCR and FPSR (`msr fpcr` is ignored), a proof of the floating-point and vector forms, `stxr` (Unicorn's exclusive monitor fails a store with no load
-before it; the lifter's always succeeds, one thread), the registers that change by themselves (the counter-timer,
+Not covered: FPCR and FPSR (`msr fpcr` is ignored), a proof of the floating-point and vector forms, an exclusive store
+that fails (one with no exclusive load before it, which the lifter's one-thread model lets succeed), the registers that change by themselves (the counter-timer,
 RNDR), `bl` and the proof of `br`, `blr` and `ret` (the group `ibranch`, arm64e's `braa`, `blraaz`, `retab` and the
 rest with them, runs in Unicorn only: `emu.c` takes `a_run` as the call it is), `pacga` (Unicorn's max CPU traps it:
 no key to turn off), and sequences of instructions. Unicorn runs the max CPU (`uc_ctl`): pointer authentication with
