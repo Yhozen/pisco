@@ -18,7 +18,7 @@
 #define MEM ((u64)A_MEM_MB << 20)
 #define STACK (4u << 20)
 u8 G[MEM] __attribute__((aligned(4096)));
-u64 X[32], SP, TPIDR, TPIDRRO; u32 N, Z, C, V; u8 VR[32][16]; int A_RET;
+u64 X[32], SP, TPIDR, TPIDRRO, PSX; u32 N, Z, C, V; u8 VR[32][16]; int A_RET;
 static u64 brk_start, brk_cur, brk_max, mmap_cur;
 extern const struct a_seg a_segs[]; extern const int a_nsegs;
 extern const u64 a_entry, a_phdr; extern const int a_phnum, a_phent;
@@ -29,6 +29,10 @@ _Noreturn void trap(u64 pc, const char *why) {
 	if (getenv("A2C_ABORT")) __builtin_trap(); // a wasm trap: the engine prints the call stack
 	exit(127);
 }
+// svc #0x80 is Darwin's system call: a Linux program has none
+void SVC80(u64 pc) { trap(pc, "svc #0x80: a Darwin system call (this runtime is Linux's)"); }
+// RNDR, RNDRRS: the host's random numbers (getentropy, the source getrandom(2) reads)
+u64 RNDR(void) { u64 r = 0; if (getentropy(&r, sizeof r)) r = CNTVCT() * 0x9e3779b97f4a7c15ULL; return r; }
 static char *cstr(u64 a) { return (char *)G + (u32)a; }
 // wasi-libc's errno values are WASI's, not Linux's: the guest's libc wants Linux numbers
 static i64 lx(int e) {

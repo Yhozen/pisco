@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The toolchains other workflows keep in ~/tools, made and saved on main. A cache saved by a pull request or a tag is
+# read by nothing else, so the workflows only restore, and save only when they run on main; publish.yml and
+# release.yml never run on main, so their sets are made here. Each key and setup below is the one in the workflow
+# named beside it: keep them alike (a key no workflow asks for is a cache nobody reads). tests.yml saves its own.
+# On a push to main that changes what a set holds, every Monday (GitHub drops an entry no run read in 7 days; the
+# restore here is a read), and by hand.
+name: caches
+on:
+  push:
+    branches: [main]
+    paths: ['packaging/toolchain.lock', 'tools/setup-toolchain.sh', 'tools/publish.sh', 'packaging/registry.toml', 'recipes/*/recipe.toml', '.github/workflows/caches.yml']
+  schedule:
+    - cron: "41 3 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: { group: caches, cancel-in-progress: false }
+jobs:
+  list:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      apps: ${{ steps.list.outputs.apps }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: cargo (tests.yml's, restored)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+            fixtures/*/target
+          key: cargo-${{ hashFiles('**/Cargo.lock') }}-${{ hashFiles('crates/**', 'fixtures/**') }}
+          restore-keys: cargo-${{ hashFiles('**/Cargo.lock') }}-
+      - id: list
+        run: echo "apps=$(tools/publish.sh --list | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+
+  # publish.yml's job app
+  publish:
+    needs: list
+    if: needs.list.outputs.apps != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJson(needs.list.outputs.apps) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: publish-${{ matrix.app }} (restored, when there)
+        id: toolchains
+        uses: actions/cache/restore@v4
+        with: { path: ~/tools, key: "publish-${{ matrix.app }}-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock', 'tools/publish.sh') }}" }
+      - name: made
+        if: steps.toolchains.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q > /dev/null; sudo apt-get install -y -q lld flex bison bc libelf-dev > /dev/null
+          tools/setup-toolchain.sh wasi $(tools/publish.sh --setup ${{ matrix.app }})
+      - name: saved
+        if: steps.toolchains.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: ~/tools, key: "${{ steps.toolchains.outputs.cache-primary-key }}" }
+
+  sets:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: builder, setup: "wasi mingw clang-wasm" }   # release.yml's builder; publish.yml's builder (a dry run)
+          - { name: bun, setup: bun-all }                       # release.yml's hosts
+          - { name: mingw, setup: mingw }                       # release.yml's and launcher.yml's kits
+          - { name: wasi, setup: wasi }                         # clang-wasm.yml
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: toolchain-${{ matrix.name }} (restored, when there)
+        id: toolchains
+        uses: actions/cache/restore@v4
+        with: { path: ~/tools, key: "toolchain-${{ matrix.name }}-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}" }
+      - name: made
+        if: steps.toolchains.outputs.cache-hit != 'true'
+        run: tools/setup-toolchain.sh ${{ matrix.setup }}
+      - name: saved
+        if: steps.toolchains.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: ~/tools, key: "${{ steps.toolchains.outputs.cache-primary-key }}" }

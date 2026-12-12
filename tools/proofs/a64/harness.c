@@ -9,8 +9,8 @@
 //
 // Nothing here is a copy of PISCO's code.
 #include "a64.h"
-// Memory: one instruction reads or writes at most 16 bytes, so the memory is a window of 64 bytes at any address B_
-// (below 4 GiB, as the lifted code's memory is), with any content. The specification's accesses are assumed to be
+// Memory: one instruction reads or writes at most 32 bytes (STZ2G), so the memory is a window of 64 bytes at any
+// address B_ (below 4 GiB, as the lifted code's memory is), with any content. The specification's accesses are assumed to be
 // in it; one of the lifted code's outside it fails the proof (it reads or writes where the manual does not).
 static u32 B_; static u8 W_[64], W0_[64];
 static u8 *a_byte_(u32 a) { __CPROVER_assume((u32)(a - B_) < 64); return &W_[(u32)(a - B_)]; }
@@ -31,7 +31,7 @@ static u8 *at_(u32 a, unsigned n) {
 #define ARMW(t, a, o, e) do { o = *MP(t, a); *MP(t, a) = (t)(e); } while (0)
 #define ACAS(t, a, e, v) ({ t o_ = *MP(t, a); if (o_ == (e)) *MP(t, a) = (t)(v); int ok_ = o_ == (e); (e) = o_; ok_; })
 #include "a64spec.h"
-u8 G[16]; u64 X[32], SP, TPIDR, TPIDRRO; u32 N, Z, C, V; u8 VR[32][16];
+u8 G[16]; u64 X[32], SP, TPIDR, TPIDRRO, PSX; u32 N, Z, C, V; u8 VR[32][16];
 u64 nondet_u64(void);
 unsigned nondet_unsigned(void);
 _Noreturn void trap(u64 pc, const char *why) { __CPROVER_assert(0, "the lifted code stops (trap)"); __CPROVER_assume(0); __builtin_unreachable(); }

@@ -101,6 +101,8 @@ static ImportFn find_import(const char *full) {
   if (core) { snprintf(alt, sizeof alt, "kernel32.dll!%s", name); if ((f = find_exact(alt))) return f; }
   // psapi.dll's functions are kernel32's, named K32...
   if (!strncmp(full, "psapi.dll!", 10)) { snprintf(alt, sizeof alt, "kernel32.dll!K32%s", name); if ((f = find_exact(alt))) return f; }
+  // vulkan-1.dll's functions are the runtime's IMP(vulkan_1, ...): a C name has no hyphen
+  if (!strncmp(full, "vulkan-1.dll!", 13)) { snprintf(alt, sizeof alt, "vulkan_1.dll!%s", name); if ((f = find_exact(alt))) return f; }
   // the console's DLLs: kernelx is kernel32 with additions, xmem's functions are kernelx's
   if (!strncmp(full, "xmem.dll!", 9)) { snprintf(alt, sizeof alt, "kernelx.dll!%s", name); if ((f = find_exact(alt))) return f; }
   if (!strncmp(full, "kernelx.dll!", 12) || !strncmp(full, "xmem.dll!", 9) || strstr(full, "legacy.dll!")) {
@@ -117,10 +119,14 @@ static ImportFn find_import(const char *full) {
   return 0;
 }
 // An import nothing implements: a stub that logs its first call and returns what the DLL's functions
-// usually return (E_NOTIMPL for the console's HRESULT APIs, 0 otherwise), as XCL does. SW_STRICT=1 stops instead.
+// usually return (E_NOTIMPL for the console's HRESULT APIs, an error for Vulkan's, 0 otherwise), as XCL does.
+// SW_STRICT=1 stops instead.
 static int strict = -1;
 static u32 stub_value(const char *full) {
   if (strstr(full, "X::#")) return 0; // a D3D12.X extension slot no one models: 0, as XCL answers them
+  if (!strncmp(full, "vulkan-1.dll!", 13)) // VK_ERROR_INITIALIZATION_FAILED: a Vulkan command not implemented never says VK_SUCCESS;
+    // but one that answers a VkBool32 or an address answers 0 (false, none)
+    return strstr(full, "PresentationSupport") || strstr(full, "Address") ? 0 : 0xFFFFFFFDu;
   static const char *hresult[] = {"xgameruntime.dll!", "d3d12_xs.dll!", "d3d12.dll!", "dxgi.dll!", "xaudio2_9.dll!", "d3d12_x.dll!", "xg_xs.dll!", "xg_x.dll!", "acphal.dll!", "xapu.dll!", "chad.dll!", "xcrdapi.dll!", "gameinput.dll!", "mfplat.dll!", "d3dcompiler_47.dll!", "xaudio2_9.dll!", "libhttpclient.dll!", "xcurl.dll!"};
   for (unsigned i = 0; i < sizeof hresult / sizeof hresult[0]; i++) if (!strncmp(full, hresult[i], strlen(hresult[i]))) return 0x80004001u;
   return 0;

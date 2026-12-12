@@ -22,11 +22,13 @@
 // memory: the forms of the groups mem and atomic read and write [DATA, DATA + DSIZE), random bytes each time, the same in Unicorn
 // and in G (the lifted code's memory; a64spec.h reads it through a_mem before the lifted code runs)
 enum { DATA = 0x10000, DSIZE = 0x10000 };
-u8 G[DATA + DSIZE]; uint8_t *a_mem = G; u64 X[32], SP, TPIDR, TPIDRRO; u32 N, Z, C, V; u8 VR[32][16];
+u8 G[DATA + DSIZE]; uint8_t *a_mem = G; u64 X[32], SP, TPIDR, TPIDRRO, PSX; u32 N, Z, C, V; u8 VR[32][16];
 static sigjmp_buf stop;
 u64 SYS(u64 n, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5) { (void)n; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; siglongjmp(stop, 3); }
 _Noreturn void trap(u64 pc, const char *why) { (void)pc; (void)why; siglongjmp(stop, 2); }
-u64 a_run(u64 pc) { (void)pc; siglongjmp(stop, 3); }
+// a call (BLR): where it goes is the form's next pc, X30 as the form left it
+static u64 called;
+u64 a_run(u64 pc) { called = pc; siglongjmp(stop, 4); }
 #define FORM_TABLE 1
 #include GLUE
 
@@ -39,6 +41,7 @@ int uc_reg_write(uc_engine *uc, int regid, const void *value);
 int uc_reg_read(uc_engine *uc, int regid, void *value);
 int uc_mem_read(uc_engine *uc, uint64_t address, void *bytes, size_t size);
 int uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until, uint64_t timeout, size_t count);
+int uc_ctl(uc_engine *uc, int control, ...);
 
 // a state: x0-x30, sp, nzcv (bits 3-0: N Z C V), the next pc; stopped: 2 the lifted C trapped (not lifted), 3 another stop
 typedef struct { u64 x[31], sp, next; unsigned nzcv; int stopped; u64 memsum; } St;
@@ -66,9 +69,11 @@ static St by_lifted(const struct Form *f, const St *in) {
   memcpy(X, in->x, sizeof in->x); X[31] = 0; SP = in->sp;
   if (is_mem(f)) memcpy(G + DATA, mem0, DSIZE);
   N = in->nzcv >> 3 & 1; Z = in->nzcv >> 2 & 1; C = in->nzcv >> 1 & 1; V = in->nzcv & 1;
+  u64 t;
   o.stopped = sigsetjmp(stop, 1);
-  if (o.stopped) return o;
-  u64 t = f->lifted();
+  if (o.stopped == 4) { o.stopped = 0; t = called; }
+  else if (o.stopped) return o;
+  else t = f->lifted();
   memcpy(o.x, X, sizeof o.x); o.sp = SP; o.nzcv = (N & 1) << 3 | (Z & 1) << 2 | (C & 1) << 1 | (V & 1);
   o.next = t == 1 ? f->addr + 4 : t;
   if (is_mem(f)) o.memsum = fnv(G + DATA);
@@ -114,6 +119,14 @@ static uint64_t value(void) {
   if (k < 7) return rnd() & 0xffffffff;
   return rnd();
 }
+// the accesses the manual faults on when not aligned (without FEAT_LSE2): exclusive, acquire and release, LSE's atomics,
+// MTE's tag stores (a granule, 16 bytes)
+static int aligned(const char *t) {
+  static const char *const k[] = {"xr", "ar ", "lr ", "rh ", "xp ", "ldap", "stlur", "cas", "swp", "ldadd", "ldclr", "ldeor", "ldset", "ldsm", "ldum",
+    "stadd", "stclr", "steor", "stset", "stsm", "stum", "stg", "st2g", "stz"};
+  for (unsigned i = 0; i < sizeof k / sizeof *k; i++) if (strstr(t, k[i])) return 1;
+  return 0;
+}
 static const struct Form *find(const char *name) { for (unsigned i = 0; i < NF; i++) if (!strcmp(forms[i].name, name)) return &forms[i]; return 0; }
 
 static void show(const char *who, const St *o) {
@@ -156,7 +169,7 @@ int main(int argc, char **argv) {
   if (argc == 36 && !strcmp(argv[1], "case")) return one_case(argv[2], argv + 3);
   if (argc < 3 || strcmp(argv[1], "random")) { fprintf(stderr, "usage: emu random <vectors per form> [seed] | emu case <form> <x0..x30 sp nzcv, hex>\n"); return 2; }
   long n = atol(argv[2]); if (argc > 3) seed ^= strtoull(argv[3], 0, 0);
-  unsigned spec_bad = 0, lifted_bad = 0, unlifted = 0; unsigned long long vectors = 0;
+  unsigned spec_bad = 0, lifted_bad = 0, unlifted = 0, uwrong = 0; unsigned long long vectors = 0, uwrong_seen = 0;
   for (unsigned k = 0; k < NF; k++) {
     const struct Form *f = &forms[k]; long spec_at = -1, lifted_at = -1; St spec_in, lifted_in; int trapped = 0;
     for (long v = 0; v < n; v++) {
@@ -166,15 +179,27 @@ int main(int argc, char **argv) {
       if (is_mem(f)) {   // the base registers in the middle of the data, an index small (and negative only where it is sign-extended)
         for (unsigned i = 0; i < DSIZE; i++) mem0[i] = (u8)rnd();
         // (aligned for the accesses the manual faults on otherwise: a64spec.h a_aligned)
-        in.x[4] = DATA + 0x2000 + (rnd() % 0x200) * (!strncmp(f->name, "lse_", 4) ? 16 : rnd() & 1 || strstr(f->text, "xr") || strstr(f->text, "ar ") || strstr(f->text, "lr ") || strstr(f->text, "rh ") || !strncmp(f->text, "ldap", 4) || !strncmp(f->text, "stlur", 5) ? 8 : 1); in.sp = DATA + 0x2000 + (rnd() % 0x200) * 16;
+        in.x[4] = DATA + 0x2000 + (rnd() % 0x200) * (!strncmp(f->name, "lse_", 4) || aligned(f->text) ? 16 : rnd() & 1 ? 8 : 1); in.sp = DATA + 0x2000 + (rnd() % 0x200) * 16;
         in.x[5] = strstr(f->text, "sxt") ? (u64)(int64_t)((int)(rnd() % 128) - 64) : rnd() % 64;
       }
+      // CAS and CASP: half the time the values compared are the memory's, so that the store happens
+      if (!strncmp(f->text, "cas", 3) && rnd() % 2) {
+        u64 a = in.x[4] - DATA, v0, v1; memcpy(&v0, mem0 + a, 8); memcpy(&v1, mem0 + a + (f->text[5] == 'w' || strstr(f->text, " w2") ? 4 : 8), 8);
+        if (!strncmp(f->text, "casp", 4)) { in.x[2] = v0; in.x[3] = v1; } else in.x[3] = v0;
+      }
+      // a branch to a register: to one of the forms (Unicorn fetches there), or by X30
+      if (!strcmp(f->group, "ibranch")) { in.x[4] = forms[rnd() % NF].addr; in.x[30] = forms[rnd() % NF].addr; }
+      // XPAC*: a pointer with no code in it (bits 63:48 as bit 47, and so bit 55)
+      if (!strncmp(f->text, "xpac", 4)) { in.x[3] = (u64)((int64_t)(in.x[3] << 16) >> 16); in.x[30] = (u64)((int64_t)(in.x[30] << 16) >> 16); }
       St e = by_emu(f, &in), s = by_spec(f, &in), l = by_lifted(f, &in);
       vectors++;
+      // (where Unicorn is known wrong, gen.py UNICORN_WRONG: the specification stands in for it)
+      if (f->unicorn_wrong) { uwrong_seen += differs(&e, &s) != 0; e = s; }
       if (differs(&e, &s) && spec_at < 0) { spec_at = v; spec_in = in; }
       if (l.stopped == 2) { trapped = 1; break; }
       if (differs(&e, &l) && lifted_at < 0) { lifted_at = v; lifted_in = in; }
     }
+    uwrong += f->unicorn_wrong;
     if (trapped) { unlifted++; printf("UNLIFTED %s: the lifter does not lift it (it traps)\n", f->name); }
     if (spec_at >= 0) {
       spec_bad++; printf("SPEC %s: the specification and Unicorn differ, first at vector %ld:", f->name, spec_at);
@@ -187,7 +212,7 @@ int main(int argc, char **argv) {
       printf(" %llx %x\n", (unsigned long long)lifted_in.sp, lifted_in.nzcv);
     }
   }
-  printf("emu: %u forms, %llu vectors; the specification differs from Unicorn in %u forms; the lifted C differs from Unicorn in %u forms, and does not lift %u\n",
-    NF, vectors, spec_bad, lifted_bad, unlifted);
+  printf("emu: %u forms, %llu vectors; the specification differs from Unicorn in %u forms; the lifted C differs from Unicorn in %u forms, and does not lift %u; "
+    "%u forms against the specification where Unicorn is wrong or lacks the instruction (it differed in %llu vectors)\n", NF, vectors, spec_bad, lifted_bad, unlifted, uwrong, uwrong_seen);
   return spec_bad ? 1 : 0;
 }

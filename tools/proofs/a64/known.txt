@@ -3,5 +3,5 @@
 # stop, ub; in that order), and the forms `check.sh test` lets differ from Unicorn or not be lifted. The leg fails when
 # a run finds another list: a new failure, or one of these gone, and then its line goes too.
 
-# (none since 2026-12-08: the 36 forms of docs/research/formal-verification.md's AArch64 section were fixed in
+# (no form since 2026-12-08: the 36 forms of docs/research/formal-verification.md's AArch64 section were fixed in
 # crates/lifter/src/a64.rs and tools/multiisa/a2c/a2c.py)

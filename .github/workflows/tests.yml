@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The tests that need no game files and no SDK (tests/run.sh's default steps: build, layout, gen, pagebuild, spec, store, node, bench, insn, insn32, insnseq, win32, win64, linux,
 # microvm, ffp, sm, gdi, changelog, folded) and `reuse lint`, on every pull request. pagebuild drives the runner's google-chrome (the builder in a
-# page) and fetches @yowasp/clang from npm into out/npm-cache, kept here. The steps with a game, the oracle or Chrome's GPU run on a developer's
-# machine (docs/plan.md, rule 3); here they are not asked for.
+# page) with clang-wasm (packaging/toolchain.lock; COMPILER=yowasp, which fetches into out/npm-cache, is not run here). The steps with a game, the
+# oracle or Chrome's GPU run on a developer's machine (docs/plan.md, rule 3); here they are not asked for.
 #
 # The caches: a pull request's own caches are read by no other pull request, and main's are read by all. So only main
 # saves (the toolchains, and cargo's target/ and registry after `tests/run.sh build`); pull requests only restore.
@@ -58,14 +58,16 @@ jobs:
           # one entry per state of the sources cargo builds, not per commit: a merge that changes no Rust saves nothing
           key: cargo-${{ hashFiles('**/Cargo.lock') }}-${{ hashFiles('crates/**', 'fixtures/**') }}
           restore-keys: cargo-${{ hashFiles('**/Cargo.lock') }}-
-      - name: npm cache (YoWASP's clang for pagebuild)
-        uses: actions/cache@v4
-        with:
-          path: out/npm-cache
-          key: npm-cache-${{ hashFiles('tools/builder-bundle.sh') }}
       - name: licences
         if: github.event_name != 'push'
         run: ~/tools/reuse-venv/bin/reuse lint
+      - name: caches saved on main only
+        if: github.event_name != 'push'
+        # actions/cache saves from any ref; a pull request's or a tag's cache is read by nothing else (caches.yml)
+        run: |
+          if grep -nE '^ *(- )?uses: actions/cache@' .github/workflows/*.yml; then
+            echo "use actions/cache/restore, and actions/cache/save only on main (see caches.yml)"; exit 1
+          fi
       - name: tests/run.sh (the default steps)
         if: github.event_name != 'push'
         run: tests/run.sh

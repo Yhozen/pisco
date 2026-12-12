@@ -7,13 +7,14 @@
 #   check.sh lift <out>   gen.py's forms assembled (llvm-mc) and lifted one word at a time by `lifter --a64-one`:
 #                         <out>/glue.h (what prove.py and emu.c read)
 #   check.sh test <out>   lift, then <out>/emu (emu.c, built with the real rt/linux-a64/a64.h) runs each form's word
-#                         in Unicorn, through a64spec.h and through the lifted C from PROOFS_VECTORS (2000) states.
-#                         Then the same for fpgen.py's floating-point, vector and SIMD&FP load and store forms
+#                         in Unicorn, through a64spec.h and through the lifted C from PROOFS_VECTORS (2000) states;
+#                         with wasi-sdk, that C is linked as an app's is (intlink.c: wasm32, threads, -matomics), not
+#                         run. Then the same for fpgen.py's floating-point, vector and SIMD&FP load and store forms
 #                         (<out>/fp: fpemu.c, a64fspec.h for the scalar floating point, Unicorn alone for the rest),
 #                         and with wasi-sdk and Node, their lifted C again built for wasm32 as an app's is (fpwasm.c),
 #                         from PROOFS_WASM_VECTORS (300) states. Prints a summary line for each. Exit status 1 when a
 #                         specification differs from Unicorn in any form, or the lifted C in a form known.txt does not
-#                         list
+#                         list, or it does not link as wasm (but for known.txt's `intlink` line)
 #
 # Needs llvm-mc and llvm-objcopy, clang, the built lifter, and a python3 that imports unicorn (PROOFS_PYTHON; the
 # Unicorn library comes from its wheel: pip install unicorn==2.1.4).
@@ -32,13 +33,13 @@ can() {
 
 lift() {
   local o=$1
-  python3 "$H/gen.py" asm "$o/forms.s" && llvm-mc --triple=aarch64 -mattr=+v8.3a,+rcpc,+rcpc-immo,+jsconv,+flagm,+altnzcv -filetype=obj -o "$o/forms.o" "$o/forms.s" &&
+  python3 "$H/gen.py" asm "$o/forms.s" && llvm-mc --triple=aarch64 -mattr=+v8.5a,+rcpc,+rcpc-immo,+jsconv,+lse,+ssbs,+sb,+flagm,+altnzcv,+ccdp,+mte,+sve -filetype=obj -o "$o/forms.o" "$o/forms.s" &&
     llvm-objcopy -O binary -j .text "$o/forms.o" "$o/text.bin" || return 1
   python3 "$H/gen.py" one "$o/text.bin" "$o/one.txt" && "$lifter" --a64-one "$o/one.txt" > "$o/lifted.txt" || return 1
   python3 "$H/gen.py" glue "$o/text.bin" "$o/lifted.txt" "$o/glue.h" || return 1
   # fpgen.py's forms, the same way, in <out>/fp
   mkdir -p "$o/fp" && python3 "$H/fpgen.py" asm "$o/fp/forms.s" &&
-    llvm-mc --triple=aarch64 -mattr=+v8.3a,+rcpc,+rcpc-immo,+jsconv,+flagm,+altnzcv -filetype=obj -o "$o/fp/forms.o" "$o/fp/forms.s" &&
+    llvm-mc --triple=aarch64 -mattr=+v8.3a,+rcpc,+rcpc-immo,+jsconv,+flagm,+altnzcv,+fullfp16,+dotprod,+crc,+aes,+sha2,+sha3,+sm4,+i8mm,+rdm,+complxnum,+fp16fml,+fptoint -filetype=obj -o "$o/fp/forms.o" "$o/fp/forms.s" &&
     llvm-objcopy -O binary -j .text "$o/fp/forms.o" "$o/fp/text.bin" || return 1
   python3 "$H/fpgen.py" one "$o/fp/text.bin" "$o/fp/one.txt" && "$lifter" --a64-one "$o/fp/one.txt" > "$o/fp/lifted.txt" || return 1
   python3 "$H/fpgen.py" glue "$o/fp/text.bin" "$o/fp/lifted.txt" "$o/fp/glue.h" > /dev/null || return 1
@@ -76,6 +77,18 @@ EOF
   [ $rc = 0 ] || { grep ^SPEC "$o/emu.log" | head -5; return 1; }
   # the lifted C may differ from Unicorn, or not be lifted, only in a form known.txt lists
   verdict "$o/emu.log" a64 || return 1
+  # the same forms' lifted C linked as an app's is (intlink.c: wasm32 with threads and -matomics); not run. known.txt
+  # has a line `intlink ...` while it does not link
+  if [ -x "$w/bin/clang" ]; then
+    local known=0 linked=0; grep -q '^intlink ' "$H/known.txt" && known=1
+    "$w/bin/clang" --target=wasm32-wasip1-threads -matomics -mbulk-memory -msimd128 -mnontrapping-fptoint -msign-ext -O2 -fno-strict-aliasing -Wno-everything \
+      -I "$R/rt" -I "$R/rt/linux-a64" -I "$H" -DGLUE="\"$o/glue.h\"" -o "$o/intlink.wasm" "$H/intlink.c" > "$o/intlink.log" 2>&1 && linked=1
+    if [ $linked = 1 ] && [ $known = 0 ]; then echo "a64: the lifted C links as wasm (wasm32 with threads, -matomics)"
+    elif [ $linked = 1 ]; then echo "a64: the lifted C links as wasm, and known.txt says it does not"; return 1
+    elif [ $known = 1 ]; then echo "a64: the lifted C does not link as wasm, as known.txt says"
+    else echo "a64: the lifted C does not link as wasm (intlink.c):"; grep -o 'undefined symbol: [A-Za-z_0-9]*' "$o/intlink.log" | sort | uniq -c; return 1
+    fi
+  fi
   # floating point and SIMD (fpgen.py)
   clang -O1 -w -fno-strict-aliasing -I "$o" -I "$R/rt/linux-a64" -I "$H" -DGLUE="\"$o/fp/glue.h\"" -o "$o/fp/fpemu" "$H/fpemu.c" \
     "$lib"/libunicorn.so.2 -Wl,-rpath,"$lib" -lm || return 1
