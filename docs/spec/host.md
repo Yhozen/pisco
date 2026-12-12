@@ -100,6 +100,15 @@ finds a shader's WGSL in the image by the container's digest ([recipe.md](recipe
 and the container is DXBC (an `SHDR` or `SHEX` part), the host translates it from those bytes, as `pisco` does when it
 builds (`web/gpu/dxbc2wgsl.js` in the page and in Node).
 
+A shader of a pipeline state may be a SPIR-V module (Vulkan's), whose translation is named by the first 16 bytes of the
+SHA-256 of its bytes ([recipe.md](recipe.md#shaders); `web/gpu/spirv.js`). Its record has a trailer, which the
+desc's `CachedPSO` field names (`GPU_PSO_TRAILER_GRAPHICS`, `GPU_PSO_TRAILER_COMPUTE`, `GPU_PSO_SPIRV_MAGIC`):
+each stage's entry point by name and its specialization constants (constant id, value bits), which a host gives to the
+translation's overrides by `@id`. Its push constants are root constants at space `GPU_PUSH_SPACE` (9), register 0,
+which the translation reads at `@group(0) @binding(900)`. A SPIR-V pipeline drawn with a negative-height viewport
+(`GPU_L_VIEWPORTS`, Vulkan's flipped viewport) is drawn with the viewport made positive and the vertex shader's
+override `pisco_ysign` at +1 (-1 otherwise).
+
 ## `SW_*` variables
 
 Settings reach the runtime as environment variables. Their kinds: **config** (the host sets it from the image's

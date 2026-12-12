@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! shader-census <title folder>: every shader container in a title's files, wherever it is stored
-//! (packs, material files, the executable), with the stages, programs and RDNA2 instructions they use.
+//! (packs, material files, the executable), with the stages, programs and RDNA2 instructions they use, and every
+//! SPIR-V module (Vulkan's) with its entry points' stages.
 //! It reads the app's files and prints counts only; nothing is written.
 use shaders::census::{scan, Census};
 use std::path::Path;
@@ -16,6 +17,10 @@ fn main() {
     scan(&mut c, root, root);
     println!("{} files, {:.1} MB read", c.files, c.bytes as f64 / 1e6);
     println!("{} shader containers: {} console (RDNA2 code), {} with PC DXIL, {} console ones not parsed", c.containers, c.console, c.with_dxil, c.unparsed);
+    println!("{} SPIR-V modules ({:.1} MB), entry points by stage:", c.spirv, c.spirv_bytes as f64 / 1e6);
+    for (s, n) in &c.spirv_stages {
+        println!("  {n:7}  {s}");
+    }
     println!("{} console programs, by stage:", c.programs);
     for (s, n) in &c.stages {
         println!("  {n:7}  {s}");

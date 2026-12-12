@@ -81,6 +81,16 @@ version = "6.6-r0"
 headers = { url = "https://dl-cdn.alpinelinux.org/alpine/v3.20/main/x86_64/linux-headers-6.6-r0.apk", sha256 = "eac03f9d5ac52a86734f73bb444272aebf323e6dc03e9b69f87545f9da122f8a", dir = "linux-headers-6.6-r0" }
 drm = { url = "https://dl-cdn.alpinelinux.org/alpine/v3.20/main/x86_64/libdrm-dev-2.4.120-r0.apk", sha256 = "b61c61279b28dc4827cf0b05f067a36bdf6a1672c4dfb2e07cee79b09307cdea", dir = "libdrm-dev-2.4.120-r0" }
 
+# SPIRV-Tools' spirv-opt, for tools/shader-prep.mjs: a Vulkan app's SPIR-V made ready for naga (combined image samplers
+# split, spec constant operations folded). Built here from its source and the SPIRV-Headers its DEPS file names
+# (tools/setup-toolchain.sh spirv; cmake and ninja, from PyPI when the machine has none); Homebrew's spirv-tools
+# (the Vulkan SDK 1.4.363.0's, the same release) works too
+[spirv-tools]
+version = "2026.4"
+source = { url = "https://github.com/KhronosGroup/SPIRV-Tools/archive/refs/tags/v2026.4.tar.gz", sha256 = "92df4c377603f086c3d2a1eb2bd9b8f883a73ca890fb939d78a0cecdcc01686c", dir = "SPIRV-Tools-2026.4" }
+headers = { url = "https://github.com/KhronosGroup/SPIRV-Headers/archive/496543121ce6419f23d6fa5d7194ba66c36212d2.tar.gz", sha256 = "a9bb9c48713245eacf97cc539b6f1d45405a92d8813f8b82e635f0a085ee9898", dir = "SPIRV-Headers-496543121ce6419f23d6fa5d7194ba66c36212d2" }
+package = "spirv-tools"
+
 [upx]
 version = "5.3.0"
 x86_64-linux = { url = "https://github.com/upx/upx/releases/download/v5.3.0/upx-5.3.0-amd64_linux.tar.xz", sha256 = "79cea8a50b6fa102d10c7b79a419cd77dead3cc2d78661de2dc5e5815dc505c1", dir = "upx-5.3.0-amd64_linux" }
