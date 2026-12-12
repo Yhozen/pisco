@@ -17,6 +17,6 @@ Three small fixes. None changes the C the lifter writes.
   (`rt/process.c`). A thread made by `CreateThread` in a 64-bit program built with llvm-mingw read 0x0000 before and
   0x027F now. A 32-bit thread already had both values. The 32-bit runtime's `process.c` compiles to the same bytes
   as before, so Narbacular Drop and Tag do not change.
-- **The default steps** of `tests/run.sh` are now one list, `default`, at the end of its header. The header's copy
+- **The default steps** of `tests/run.sh` are now one list, `default`, right after its header. The header's copy
   lacked eight steps (`relay`, `insn`, `insn32`, `insnseq`, `rv64insn`, `a64insn`, `spirv`, `folded`). The copy in
   the comment of `.github/workflows/tests.yml` lacked more, and that comment now points to the list.
