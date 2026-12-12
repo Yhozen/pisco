@@ -129,6 +129,11 @@ for w in $what; do
     files=$(ls "$L"/$s.*.check; [ $s = head ] || ls "$L"/again.*.check)
     [ "$(cat $files /dev/null | md5sum | cut -c1-32)" = "$(for f in $files; do cat "$L/$s.1.check"; done | md5sum | cut -c1-32)" ] || { echo "FAIL  $w: the $s side's runs differ in what they print or reach ($L/*.check)"; fail=1; }
     grep -h differs "$L/$s.1.check" | sed "s/^/FAIL  $w ($s): /" | grep . && fail=1
+    # (and how, in the log itself: a CI log is read where its artifacts may not be; < the trace, > this run)
+    if grep -q differs "$L/$s.1.check" && [ -s "$L/$s.1.log.diff" ]; then
+      sed -n 1,40p "$L/$s.1.log.diff" | sed "s/^/      /"
+      echo "      (what else the run said, first 25 lines)"; grep -vE '^(checkpoint |session done: )' "$L/$s.1.log" | sed -n 1,25p | cut -c1-200 | sed "s/^/      /"
+    fi
   done
   if [ $runner = run_fixture ] && ! cmp -s "$L/base.1.check" "$L/head.1.check"; then echo "FAIL  $w: head's checksums are not base's (< base, > head):"; diff "$L/base.1.check" "$L/head.1.check" | head -6; fail=1; fi
   # the times: min of each series
