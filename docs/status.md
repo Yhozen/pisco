@@ -400,6 +400,13 @@ reasoning and the measurements that chose it: [folded](folded.md#kernel-as-an-ap
   manuals in C (RV64 152: NaN-boxing, NaNs, rounding modes, FCLASS; AArch64 674: Arm's NaNs, `fnmadd`'s signs, 35
   not lifted; all fixed). Now 0 forms differ, on this host and as wasm: `tests/run.sh rv64insn` and `a64insn`,
   default steps. Not covered: FPCR (AArch64's rounding mode), the exception flags, a proof of the floating point.
+  Then arm64e's instructions (iOS 27's code; #268, 2026-12-10): pointer authentication with its keys off, RCpc,
+  `fjcvtzs`, LSE, CRC32, FlagM, Darwin's registers; then (2026-12-11) FEAT_FP16, AES, PMULL, SHA-1/256/512, SHA-3,
+  SM3, SM4 and the NEON forms Apple's compilers emit (98 Homebrew arm64 programs: 29,278 words refused, now 2,340,
+  all SVE or data), MTE with tag access off, FCMA, FHM, FRINTTS, I8MM, the ID registers. Every word of iDroid's ISA
+  census classes is lifted, and its probes, its commpage's features and its emulated registers. 1,394 + 1,507 forms
+  run in Unicorn's max CPU, 0 differ. Not lifted: SVE, SME (iDroid tells iOS it has neither); not run: iOS itself
+  (Darwin's system calls, Mach-O).
 - **Research, upstream's x86-64 as the base** (x86-paths.md, section 11): unkernel's `x86-exp` runs x86-64 programs as
   tasks beside arm64 ones on one kernel; merged into Yhozen/unkernel's `poc2` it is the base now, with an "x86-64"
   folder in the page's launcher (Debian's amd64 Galculator and GTK 3 demo, Sublime Text's own x64 build). The

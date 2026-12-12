@@ -85,6 +85,9 @@ fn norm(i: &mut Ins) {
         "ldapr" => "ldar", "ldaprb" => "ldarb", "ldaprh" => "ldarh",
         "ldapur" => "ldur", "ldapurb" => "ldurb", "ldapurh" => "ldurh", "ldapursb" => "ldursb", "ldapursh" => "ldursh", "ldapursw" => "ldursw",
         "stlur" => "stur", "stlurb" => "sturb", "stlurh" => "sturh",
+        // (LDTR*, STTR*: the unprivileged forms, which at EL0 are the program's own LDUR* and STUR*)
+        "ldtr" => "ldur", "ldtrb" => "ldurb", "ldtrh" => "ldurh", "ldtrsb" => "ldursb", "ldtrsh" => "ldursh", "ldtrsw" => "ldursw",
+        "sttr" => "stur", "sttrb" => "sturb", "sttrh" => "sturh",
         _ => return,
     };
     i.m = to.to_string();
@@ -114,8 +117,16 @@ fn norm(i: &mut Ins) {
     }
 }
 fn reg_id(name: &str) -> Option<u32> { (1..1024).find(|&k| rname(k).as_deref() == Some(name)) }
+/// a half-precision immediate's bits (FMOV Hd, #imm: every such value is a normal half)
+fn half_bits(f: f64) -> R<u16> {
+    if f == 0.0 { return Err(()); }
+    let b = f.to_bits(); let e = ((b >> 52) & 0x7ff) as i64 - 1023; let m = b & ((1u64 << 52) - 1);
+    if !(-14..=15).contains(&e) || m & ((1u64 << 42) - 1) != 0 { return Err(()); }
+    Ok(((b >> 63) as u16) << 15 | ((e + 15) as u16) << 10 | (m >> 42) as u16)
+}
 
 // ---- Python-like helpers ----
+fn parse_imm(s: &str) -> R<i64> { let s = s.trim(); if let Some(h) = s.strip_prefix("0x") { i64::from_str_radix(h, 16).map_err(|_| ()) } else { s.parse().map_err(|_| ()) } }
 fn hx(v: i128) -> String { if v < 0 { format!("-{:x}", -v) } else { format!("{:x}", v) } }
 fn pyrepr(f: f64) -> String {
     let s = format!("{:?}", f);
@@ -271,7 +282,7 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     macro_rules! vec { ($k:expr) => { cx.vec($k)? } }
     macro_rules! c0 { ($k:expr) => { cx.r0c($k)? } }
     let mm = m.as_str();
-    if mm == "nop" || mm == "dmb" || mm == "clrex" || mm == "hint" || matches!(mm, "prfm" | "prfum") { return Ok(";".into()); }
+    if mm == "nop" || mm == "dmb" || mm == "dsb" || mm == "isb" || mm == "clrex" || mm == "hint" || matches!(mm, "prfm" | "prfum") { return Ok(";".into()); }
     // hints Capstone shows by name: no-ops for a program (BTI, and pointer authentication in the HINT space, which a
     // CPU without it runs as NOP)
     if matches!(mm, "bti" | "paciasp" | "autiasp" | "pacibsp" | "autibsp" | "paciaz" | "autiaz" | "pacibz" | "autibz" | "pacia1716" | "autia1716"
@@ -288,6 +299,8 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     }
     // barriers and cache maintenance by address: nothing for one program's view of its memory (DC ZVA, which writes, below)
     if matches!(mm, "isb" | "dsb" | "ssbb" | "pssbb" | "sb") || mm == "ic" || (mm == "dc" && !ins.op_str.contains("zva")) { return Ok(";".into()); }
+    // (DC CVADP, which Capstone 5 shows as SYS #3, C7, C13, #1)
+    if mm == "sys" && ins.op_str.starts_with("#3, c7, c13, #1,") { return Ok(";".into()); }
     // CRC32B/H/W/X and CRC32C*: the reflected CRC of the low bytes of Rm into Rn, no inversions (rt CRC32)
     if let Some(r) = mm.strip_prefix("crc32") {
         let (c, r) = match r.strip_prefix('c') { Some(r) => ("0x82f63b78u", r), None => ("0xedb88320u", r) };
@@ -338,8 +351,19 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     if mm == "fjcvtzs" && c0!(0) == 'w' && c0!(1) == 'd' {
         return Ok(format!("{{u64 r_=FJCVTZS(VD({}));{}N=0;Z=(u32)(r_>>32)^1;C=0;V=0;}}", vr!(1), setr(&rn!(0), "(u32)r_")?));
     }
+    if let Some(h) = fp16v(cx, mm)? { return Ok(h); }
+    if let Some(h) = half(cx, mm)? { return Ok(h); }
+    if let Some(v) = simd(cx, mm, a)? { return Ok(v); }
     if !matches!(mm, "mov" | "umov" | "smov" | "dup" | "ins" | "fmov" | "st1" | "mul" | "mla" | "mls" | "smull" | "smull2" | "umull" | "umull2"
-                 | "smlal" | "smlal2" | "umlal" | "umlal2") && cx.ops.iter().any(|o| o.ty == OP_REG && o.vi != -1) { return Err(()); }
+                 | "smlal" | "smlal2" | "umlal" | "umlal2" | "sdot" | "udot") && cx.ops.iter().any(|o| o.ty == OP_REG && o.vi != -1) { return Err(()); }
+    // SDOT and UDOT (DotProd): each 32-bit lane plus the dot product of its four bytes of Vn and of Vm (or of Vm's
+    // group of four bytes the index names)
+    if matches!(mm, "sdot" | "udot") && vec!(0) {
+        let n = vas(cx.op(0)?.vas)?.1; let (d, x, y) = (vr!(0), vr!(1), vr!(2)); let vi = cx.op(2)?.vi as i64;
+        let t = if mm == "sdot" { "i8" } else { "u8" };
+        let yoff = if vi >= 0 { format!("{}", 4 * vi) } else { "4*i".into() };
+        return Ok(format!("{{u8 r_[16]={{0}};for(int i=0;i<{};i++){{u32 s_;memcpy(&s_,VR[{d}]+4*i,4);for(int k=0;k<4;k++)s_+=(u32)((i32)({t})VR[{x}][4*i+k]*(i32)({t})VR[{y}][{yoff}+k]);memcpy(r_+4*i,&s_,4);}}memcpy(VR[{d}],r_,16);}}", n / 4));
+    }
     if mm == "mov" {
         if vec!(0) && vec!(1) && cx.op(0)?.vi == -1 {
             return Ok(if vas(cx.op(0)?.vas)?.1 == 16 { format!("memcpy(VR[{}],VR[{}],16);", vr!(0), vr!(1)) }
@@ -511,7 +535,10 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
         let o1 = cx.op(1)?; let s = if o1.st != 0 { o1.sv } else { 0 };
         return setr(&rn!(0), &format!("((({tt}){})&~(({tt})0xffffULL<<{s}))|(({tt})0x{}ULL<<{s})", rr(&rn!(0))?, hx(o1.imm as i128)));
     }
-    if matches!(mm, "movz" | "movn") { return Err(()); }
+    if matches!(mm, "movz" | "movn") {   // (as Capstone shows them: #0 with a shift; any other is MOV)
+        let o1 = cx.op(1)?; let s = if o1.st != 0 { o1.sv } else { 0 }; let nt = if mm == "movn" { "~" } else { "" };
+        return setr(&rn!(0), &format!("({tt}){nt}(0x{}ULL<<{s})", hx(o1.imm as i128 & 0xffff)));
+    }
     if mm == "adr" { return setr(&rn!(0), &format!("0x{}ULL", hx(cx.op(1)?.imm as i128 & M64))); }
     if mm == "adrp" { return setr(&rn!(0), &format!("0x{:x}ULL", adrp_target(ins))); }
     // ---- branches ----
@@ -525,9 +552,30 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     if mm == "blr" { return Ok(format!("{{u64 t_={};X[30]=0x{nx:x}ULL;u64 r_=a_run(t_);if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}", rr(&rn!(0))?)); }
     if mm == "br" { return Ok(format!("pc={};goto dispatch;", rr(&rn!(0))?)); }
     if mm == "ret" { return Ok(format!("return {};", if !cx.ops.is_empty() { rr(&rn!(0))? } else { "X[30]".into() })); }
+    // (svc #0x80: Darwin's system call, its number in X16; the runtime's SVC80 has the registers. Any other: Linux's,
+    // which ignores the immediate)
+    if mm == "svc" && cx.op(0).map(|o| o.imm).unwrap_or(0) == 0x80 { return Ok(format!("SVC80(0x{a:x}ULL);")); }
     if mm == "svc" { return Ok("X[0]=SYS(X[8],X[0],X[1],X[2],X[3],X[4],X[5]);".into()); }
     if mm == "mrs" && ins.op_str.contains("tpidr_el0") { return setr(&rn!(0), "TPIDR"); }
     if mm == "msr" && ins.op_str.contains("tpidr_el0") { return Ok(format!("TPIDR={};", rr(&rn!(1))?)); }
+    // PSTATE's DIT (data-independent timing, which Apple's corecrypto sets around its constant-time code), SSBS and
+    // TCO (MTE's tag check override): bits 24, 12 and 25 of PSX (a64.h), as MRS reads them; no effect on what the code
+    // computes
+    if matches!(mm, "mrs" | "msr") {
+        let f = ins.op_str.split(", ").collect::<Vec<_>>();
+        let (reg, other) = if mm == "mrs" { (f.get(1).copied().unwrap_or(""), f[0]) } else { (f[0], f.get(1).copied().unwrap_or("")) };
+        if let Some(bit) = match reg { "dit" => Some(24), "ssbs" => Some(12), "tco" => Some(25), _ => None } {
+            if mm == "mrs" { return setr(&rn!(0), &format!("(PSX&0x{:x}ULL)", 1u64 << bit)); }
+            if let Some(i) = other.strip_prefix('#') { let v = parse_imm(i)?; return Ok(format!("PSX=(PSX&~0x{:x}ULL)|0x{:x}ULL;", 1u64 << bit, (v as u64 & 1) << bit)); }
+            return Ok(format!("PSX=(PSX&~0x{m:x}ULL)|({}&0x{m:x}ULL);", rr(&rn!(1))?, m = 1u64 << bit));
+        }
+        // Apple's SPRR/TPRO permission register (s3_6_c15_c1_5) and TPIDR2_EL0 (SME's): read 0, writes ignored, as
+        // iDroid's kernel emulates them (kernel/signals.cpp) on a CPU without them
+        if matches!(reg, "s3_6_c15_c1_5" | "tpidr2_el0") { return if mm == "mrs" { setr(&rn!(0), "0") } else { Ok(";".into()) }; }
+        // CTR_EL0: the cache's lines, 64 bytes (a Cortex-A72's, as MIDR_EL1)
+        if mm == "mrs" && reg == "ctr_el0" { return setr(&rn!(0), "0x8444c004ULL"); }
+    }
+    if let Some(s) = mte(cx, mm)? { return Ok(s); }
     // ---- memory ----
     if matches!(mm, "ldr" | "ldrb" | "ldrh" | "ldrsb" | "ldrsh" | "ldrsw" | "ldur" | "ldurb" | "ldurh" | "ldursb" | "ldursh" | "ldursw"
                 | "str" | "strb" | "strh" | "stur" | "sturb" | "sturh" | "ldp" | "stp" | "ldpsw" | "ldnp" | "stnp" | "ldaxr" | "ldxr" | "ldaxrb" | "ldxrb" | "ldar" | "ldarb"
@@ -750,10 +798,11 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
         let (es, n) = vas(cx.op(1)?.vas)?; let x = vr!(1); let op = if mm == "sminv" { "<" } else { ">" };
         return Ok(format!("{{i64 r_=VGETS({x},{es},0);for(int i=1;i<{};i++){{i64 e_=VGETS({x},{es},i);if(e_{op}r_)r_=e_;}}SETV64({},(u64)r_&0x{}ULL);}}", n / es, vr!(0), hx((1i128 << (8 * es)) - 1)));
     }
-    if matches!(mm, "umaxp" | "uminp" | "addp") && vec!(0) && vec!(2) {
+    if matches!(mm, "umaxp" | "uminp" | "smaxp" | "sminp" | "addp") && vec!(0) && vec!(2) {
         let (es, n) = vas(cx.op(0)?.vas)?; let c = n / es; let (x, y) = (vr!(1), vr!(2));
-        let f = match mm { "umaxp" => "p_>q_?p_:q_", "uminp" => "p_<q_?p_:q_", _ => "p_+q_" };
-        return Ok(format!("{{u8 r_[16]={{0}};for(int i=0;i<{c};i++){{int s_=i<{}?{x}:{y},j_=2*(i%{});u64 p_=VGET(s_,{es},j_),q_=VGET(s_,{es},j_+1),d_={f};memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{}],r_,16);}}", c / 2, c / 2, vr!(0)));
+        let f = match &mm[1..] { "maxp" => "p_>q_?p_:q_", "minp" => "p_<q_?p_:q_", _ => "p_+q_" };
+        let v = if mm.starts_with('s') { format!("i64 p_=VGETS(s_,{es},j_),q_=VGETS(s_,{es},j_+1);u64 d_=(u64)({f});") } else { format!("u64 p_=VGET(s_,{es},j_),q_=VGET(s_,{es},j_+1),d_={f};") };
+        return Ok(format!("{{u8 r_[16]={{0}};for(int i=0;i<{c};i++){{int s_=i<{}?{x}:{y},j_=2*(i%{});{v}memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{}],r_,16);}}", c / 2, c / 2, vr!(0)));
     }
     if mm == "addp" && !vec!(0) { let x = vr!(1); return Ok(format!("SETV64({},VGET({x},8,0)+VGET({x},8,1));", vr!(0))); }
     if mm == "ushl" && vec!(0) {
@@ -839,10 +888,22 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     if mm == "pacga" { return setr(&rn!(0), &format!("PACGA({},{})", rr(&rn!(1))?, rr(&rn!(2))?)); }
     if mm == "mrs" {
         if ins.op_str.contains("fpcr") || ins.op_str.contains("fpsr") { return setr(&rn!(0), "0"); }
+        let sr = ins.op_str.rsplit(", ").next().unwrap_or("");
         if ins.op_str.contains("dczid_el0") { return setr(&rn!(0), "0x14"); }
         if ins.op_str.contains("tpidrro_el0") { return setr(&rn!(0), "TPIDRRO"); }
         if ins.op_str.contains("cntfrq_el0") { return setr(&rn!(0), "24000000"); }
-        if ["cntvct_el0", "cntpct_el0", "cntvctss_el0", "cntpctss_el0"].iter().any(|r| ins.op_str.ends_with(r)) { return setr(&rn!(0), "CNTVCT()"); }
+        // (also through Apple's names for the counter: ACNTPCT_EL0 s3_4_c15_c10_5, ACNTVCT_EL0 s3_4_c15_c10_6)
+        if ["cntvct_el0", "cntpct_el0", "cntvctss_el0", "cntpctss_el0", "s3_4_c15_c10_5", "s3_4_c15_c10_6"].iter().any(|r| ins.op_str.ends_with(r)) { return setr(&rn!(0), "CNTVCT()"); }
+        if sr == "midr_el1" { return setr(&rn!(0), "MIDR"); }
+        // the ID registers (op0 3, op1 0, CRn 0, CRm 0-7), which Linux answers for a program: a64.h's, else 0
+        let w = u32::from_le_bytes(ins.bytes);
+        if w >> 20 == 0xd53 && (w >> 19) & 1 == 1 && (w >> 16) & 7 == 0 && (w >> 12) & 15 == 0 && (w >> 8) & 15 < 8 {
+            let v = match ((w >> 8) & 15, (w >> 5) & 7) { (0, 0) => "MIDR", (0, 5) => "MPIDR", (4, 0) => "ID_AA64PFR0", (4, 1) => "ID_AA64PFR1",
+                                                           (6, 0) => "ID_AA64ISAR0", (6, 1) => "ID_AA64ISAR1", (7, 2) => "ID_AA64MMFR2", _ => "0" };
+            return setr(&rn!(0), v);
+        }
+        // RNDR, RNDRRS (FEAT_RNG): a number and NZCV 0000, success; sys.c says where the number comes from
+        if matches!(sr, "rndr" | "rndrrs") { return Ok(format!("{}N=Z=C=V=0;", setr(&rn!(0), "RNDR()")?)); }
     }
     if mm == "msr" && (ins.op_str.contains("fpcr") || ins.op_str.contains("fpsr")) { return Ok(";".into()); }
     if mm == "dc" && ins.op_str.contains("zva") { return Ok(format!("memset(G+(u32)({}&~63ULL),0,64);", rr(&rname(cx.ops.last().ok_or(())?.reg))?)); }
@@ -917,6 +978,560 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     let _ = (tt, ss);
     Err(())
 }
+// ---- the AdvSIMD and floating-point forms the code of Apple's compilers uses beyond the ones above (the helpers:
+// rt/linux-a64/a64.h LFOP, LFMA, LRINT, FCVTI, LFCM, LSLI, LSRI). Ok(None): not one of them.
+fn simd(cx: &Cx, mm: &str, a: u64) -> R<Option<String>> {
+    let isv = |k: usize| -> bool { cx.op(k).ok().filter(|o| o.ty == OP_REG).and_then(|o| ch0(&rname(o.reg)).ok()) == Some('v') };
+    let isr = |k: usize, c: &str| -> bool { cx.op(k).ok().filter(|o| o.ty == OP_REG).and_then(|o| ch0(&rname(o.reg)).ok()).is_some_and(|x| c.contains(x)) };
+    let vr = |k: usize| cx.vr(k);
+    let vi = |k: usize| cx.op(k).map(|o| o.vi as i64).unwrap_or(-1);
+    let n = cx.ops.len();
+    // ---- loads and stores of structures ----
+    let ldst = ["ld1", "ld2", "ld3", "ld4", "st1", "st2", "st3", "st4", "ld2r", "ld3r", "ld4r"];
+    if ldst.contains(&mm) && !(mm == "st1" && n == 2 && vi(0) >= 0) {
+        let mpos = cx.ops.iter().position(|o| o.ty == OP_MEM).ok_or(())?;
+        let regs: Vec<i64> = (0..mpos).map(vr).collect::<R<_>>()?;
+        let mo = cx.op(mpos)?; if mo.disp != 0 || mo.index != 0 { return Err(()); }
+        let lane = (0..mpos).map(vi).max().unwrap_or(-1); let rep = mm.ends_with('r');   // (Capstone puts a lane's index on one register of the list)
+        let (es, cnt) = vas(cx.op(0)?.vas).or_else(|_| -> R<(i64, i64)> {
+            Ok((match find_lane(&cx.ins.op_str).ok_or(())? { 'b' => 1, 'h' => 2, 's' => 4, _ => 8 }, 0)) })?;
+        let k = regs.len() as i64; let rb = cnt;   // (a register's bytes: 8 or 16; 0 for a lane)
+        let st = mm.starts_with("st");
+        let structs = mm.as_bytes()[2] - b'0';   // (ld1 with 4 registers: 1, each register whole; ld4: 4, interleaved)
+        let total = if lane >= 0 || rep { k * es } else { k * rb };
+        let rg = regs.iter().map(|r| r.to_string()).collect::<Vec<_>>().join(",");
+        let mut s = format!("{{u64 a_={};u8 t_[64];const int rg_[]={{{rg}}};", rr(&rname(mo.base))?);
+        if !st { s += &format!("memcpy(t_,G+(u32)a_,{total});"); }
+        if lane >= 0 {
+            s += &if st { format!("for(int r=0;r<{k};r++)memcpy(t_+r*{es},VR[rg_[r]]+{},{es});", lane * es) }
+                 else { format!("for(int r=0;r<{k};r++)memcpy(VR[rg_[r]]+{},t_+r*{es},{es});", lane * es) };
+        } else if rep {
+            s += &format!("for(int r=0;r<{k};r++){{u8 v_[16]={{0}};for(int i=0;i<{};i++)memcpy(v_+i*{es},t_+r*{es},{es});memcpy(VR[rg_[r]],v_,16);}}", rb / es);
+        } else if structs == 1 {
+            s += &if st { format!("for(int r=0;r<{k};r++)memcpy(t_+r*{rb},VR[rg_[r]],{rb});") }
+                 else { format!("for(int r=0;r<{k};r++){{memset(VR[rg_[r]],0,16);memcpy(VR[rg_[r]],t_+r*{rb},{rb});}}") };
+        } else {
+            if structs as i64 != k { return Err(()); }
+            s += &if st { format!("for(int i=0;i<{};i++)for(int r=0;r<{k};r++)memcpy(t_+(i*{k}+r)*{es},VR[rg_[r]]+i*{es},{es});", rb / es) }
+                 else { format!("for(int r=0;r<{k};r++)memset(VR[rg_[r]],0,16);for(int i=0;i<{};i++)for(int r=0;r<{k};r++)memcpy(VR[rg_[r]]+i*{es},t_+(i*{k}+r)*{es},{es});", rb / es) };
+        }
+        if st { s += &format!("memcpy(G+(u32)a_,t_,{total});"); }
+        if cx.ins.wb {
+            let inc = match cx.ops.get(mpos + 1) { Some(o) if o.ty == OP_IMM => o.imm.to_string(), Some(o) if o.ty == OP_REG => rr(&rname(o.reg))?, _ => total.to_string() };
+            s += &setr(&rname(mo.base), &format!("a_+(u64)({inc})"))?;
+        }
+        return Ok(Some(s + "}"));
+    }
+    // ---- integer lanes ----
+    let wid = |k: usize| -> R<(i64, i64)> { vas(cx.op(k)?.vas) };
+    let two = mm.ends_with('2') && !mm.starts_with("crc32");
+    let base = if two { &mm[..mm.len() - 1] } else { mm };
+    if matches!(base, "uaddl" | "saddl" | "usubl" | "ssubl" | "uabdl" | "sabdl" | "uaddw" | "saddw" | "usubw" | "ssubw" | "uabal" | "sabal") && isv(0) {
+        let (es, _) = wid(0)?; let hs = es / 2; if hs == 0 { return Err(()); }
+        let off = if two { 8 / hs } else { 0 };
+        let g = if base.starts_with('s') { "VGETS" } else { "VGET" };
+        let (d, x, y) = (vr(0)?, vr(1)?, vr(2)?);
+        let wide = base.ends_with('w');
+        let xa = if wide { format!("{g}({x},{es},i)") } else { format!("{g}({x},{hs},i+{off})") };
+        let ya = format!("{g}({y},{hs},i+{off})");
+        let e = match &base[1..4] { "add" => format!("(u64)({xa}+{ya})"), "sub" => format!("(u64)({xa}-{ya})"),
+            _ => { let ab = format!("(u64)({xa}>{ya}?{xa}-{ya}:{ya}-{xa})"); if base.ends_with("al") { format!("VGET({d},{es},i)+{ab}") } else { ab } } };
+        return Ok(Some(vgen(d, 16 / es, es, &e)));
+    }
+    if matches!(mm, "uabd" | "sabd" | "uaba" | "saba" | "uhadd" | "shadd" | "urhadd" | "srhadd" | "uhsub" | "shsub" | "trn1" | "trn2" | "orn") && isv(0) && isv(2) {
+        let (es, nb) = wid(0)?; let (d, x, y) = (vr(0)?, vr(1)?, vr(2)?);
+        let g = if mm.starts_with('s') { "VGETS" } else { "VGET" };
+        let (xa, ya) = (format!("{g}({x},{es},i)"), format!("{g}({y},{es},i)"));
+        let e = match mm {
+            "uabd" | "sabd" => format!("(u64)({xa}>{ya}?{xa}-{ya}:{ya}-{xa})"),
+            "uaba" | "saba" => format!("VGET({d},{es},i)+(u64)({xa}>{ya}?{xa}-{ya}:{ya}-{xa})"),
+            "uhadd" | "shadd" => format!("(u64)(({xa}+{ya})>>1)"), "urhadd" | "srhadd" => format!("(u64)(({xa}+{ya}+1)>>1)"),
+            "uhsub" | "shsub" => format!("(u64)(({xa}-{ya})>>1)"),
+            "trn1" | "trn2" => { let p = if mm == "trn2" { 1 } else { 0 }; format!("(i&1)?VGET({y},{es},(i&~1)+{p}):VGET({x},{es},i+{p})") }
+            _ => format!("{xa}|~{ya}"),
+        };
+        if matches!(mm, "uhadd" | "shadd" | "urhadd" | "srhadd" | "uhsub" | "shsub") && es == 8 { return Err(()); }
+        return Ok(Some(vgen(d, nb / es, es, &e)));
+    }
+    if matches!(base, "shrn" | "rshrn" | "addhn" | "subhn" | "raddhn" | "rsubhn") && isv(0) {
+        let (hs, _) = wid(0)?; let es = 2 * hs; let (d, x) = (vr(0)?, vr(1)?); let b = 8 * hs;
+        let v = if base.ends_with("shrn") {
+            let k = cx.op(2)?.imm; let r = if base == "rshrn" { format!("+((u128)1<<{})", k - 1) } else { String::new() };
+            format!("(u64)(((u128)VGET({x},{es},i){r})>>{k})")
+        } else {
+            let y = vr(2)?; let op = if base.contains("add") { "+" } else { "-" }; let r = if base.starts_with('r') { format!("+((u64)1<<{})", b - 1) } else { String::new() };
+            format!("(u64)((VGET({x},{es},i){op}VGET({y},{es},i){r})>>{b})")
+        };
+        let c = 8 / hs; let off = if two { 8 } else { 0 };
+        let keep = if two { format!("memcpy(r_,VR[{d}],8);") } else { String::new() };
+        return Ok(Some(format!("{{u8 r_[16]={{0}};{keep}for(int i=0;i<{c};i++){{u64 d_={v};memcpy(r_+{off}+i*{hs},&d_,{hs});}}memcpy(VR[{d}],r_,16);}}")));
+    }
+    if matches!(mm, "sli" | "sri") && isv(0) {
+        let (es, nb) = wid(0)?; let (d, x) = (vr(0)?, vr(1)?); let k = cx.op(2)?.imm;
+        let f = if mm == "sli" { "LSLI" } else { "LSRI" };
+        return Ok(Some(vgen(d, nb / es, es, &format!("{f}({},VGET({d},{es},i),VGET({x},{es},i),{k})", 8 * es))));
+    }
+    if (mm == "tbl" && n >= 4 || mm == "tbx" && n >= 3) && isv(0) {
+        let nb = wid(0)?.1; let d = vr(0)?; let ix = vr(n - 1)?;
+        let tabs: Vec<String> = (1..n - 1).map(|k| vr(k).map(|v| v.to_string())).collect::<R<_>>()?;
+        let k = tabs.len();
+        let miss = if mm == "tbx" { format!("VR[{d}][i]") } else { "0".into() };
+        return Ok(Some(format!("{{u8 t_[64],r_[16]={{0}};const int tg_[]={{{}}};for(int r=0;r<{k};r++)memcpy(t_+16*r,VR[tg_[r]],16);for(int i=0;i<{nb};i++){{u8 k_=VR[{ix}][i];r_[i]=k_<{}?t_[k_]:{miss};}}memcpy(VR[{d}],r_,16);}}", tabs.join(","), 16 * k)));
+    }
+    if matches!(mm, "cmeq" | "cmhi" | "cmhs" | "cmgt" | "cmge" | "cmtst") && isr(0, "d") && isr(1, "d") && isr(2, "d") {
+        let (x, y) = (format!("VD({})", vr(1)?), format!("VD({})", vr(2)?));
+        let c = match mm { "cmeq" => format!("{x}=={y}"), "cmhi" => format!("{x}>{y}"), "cmhs" => format!("{x}>={y}"), "cmgt" => format!("(i64){x}>(i64){y}"), "cmge" => format!("(i64){x}>=(i64){y}"), _ => format!("({x}&{y})!=0") };
+        return Ok(Some(format!("SETV64({},({c})?~0ULL:0);", vr(0)?)));
+    }
+    // ---- floating point on lanes ----
+    let fop = |m: &str| -> Option<i32> { Some(match m { "fadd" => 0, "fsub" => 1, "fmul" => 2, "fdiv" => 3, "fmax" => 4, "fmin" => 5, "fmaxnm" => 6, "fminnm" => 7, "fabd" => 8, "fnmul" => 9, _ => return None }) };
+    if let Some(k) = fop(mm) {
+        if isv(0) {
+            let (es, nb) = wid(0)?; let (d, x, y) = (vr(0)?, vr(1)?, vr(2)?);
+            if mm == "fnmul" || es < 4 { return Err(()); }
+            let yi = if vi(2) >= 0 { vi(2).to_string() } else { "i".into() };
+            return Ok(Some(vgen(d, nb / es, es, &format!("LFOP({k},{es},VGET({x},{es},i),VGET({y},{es},{yi}))"))));
+        }
+        // (by element: the scalar times a lane of Vm)
+        if isr(0, "sd") && isr(1, "sd") && isv(2) && vi(2) >= 0 && matches!(k, 2 | 9) {
+            let (d, x, y) = (vr(0)?, vr(1)?, vr(2)?); let es = if isr(0, "d") { 8 } else { 4 };
+            return Ok(Some(if es == 8 { format!("SETV64({d},LFOP({k},8,VD({x}),VGET({y},8,{})));", vi(2)) } else { format!("SETV32({d},(u32)LFOP({k},4,(u32)VD({x}),VGET({y},4,{})));", vi(2)) }));
+        }
+        if isr(0, "sd") && isr(1, "sd") && isr(2, "sd") && k >= 4 {
+            let (d, x, y) = (vr(0)?, vr(1)?, vr(2)?);
+            return Ok(Some(if isr(0, "d") { format!("SETV64({d},LFOP({k},8,VD({x}),VD({y})));") } else { format!("SETV32({d},(u32)LFOP({k},4,(u32)VD({x}),(u32)VD({y})));") }));
+        }
+        return Ok(None);
+    }
+    if matches!(mm, "fmla" | "fmls") && isr(0, "sd") && isv(2) && vi(2) >= 0 {
+        let es = if isr(0, "d") { 8 } else { 4 }; let (d, x, y) = (vr(0)?, vr(1)?, vr(2)?);
+        let neg = if mm == "fmls" { format!("^{}", if es == 4 { "0x80000000ULL" } else { "0x8000000000000000ULL" }) } else { String::new() };
+        let e = format!("LFMA({es},VGET({d},{es},0),VGET({x},{es},0){neg},VGET({y},{es},{}))", vi(2));
+        return Ok(Some(if es == 8 { format!("SETV64({d},{e});") } else { format!("SETV32({d},(u32){e});") }));
+    }
+    if matches!(mm, "fmla" | "fmls") && isv(0) {
+        let (es, nb) = wid(0)?; let (d, x, y) = (vr(0)?, vr(1)?, vr(2)?); if es < 4 { return Err(()); }
+        let yi = if vi(2) >= 0 { vi(2).to_string() } else { "i".into() };
+        let neg = if mm == "fmls" { format!("^{}", if es == 4 { "0x80000000ULL" } else { "0x8000000000000000ULL" }) } else { String::new() };
+        return Ok(Some(vgen(d, nb / es, es, &format!("LFMA({es},VGET({d},{es},i),VGET({x},{es},i){neg},VGET({y},{es},{yi}))"))));
+    }
+    // FMULX: FMUL but for 0 times infinity, which is 2 (signed); FRECPX: the exponent's complement
+    if mm == "fmulx" && (isv(0) || isr(0, "sd")) {
+        let (es, nb) = if isv(0) { wid(0)? } else if isr(0, "d") { (8, 8) } else { (4, 4) }; if es < 4 { return Err(()); }
+        let (d, x, y) = (vr(0)?, vr(1)?, vr(2)?);
+        let (xi, yi) = (if isv(0) { "i".to_string() } else { "0".into() }, if vi(2) >= 0 { vi(2).to_string() } else if isv(0) { "i".into() } else { "0".into() });
+        return Ok(Some(vgen(d, nb / es, es, &format!("LFMULX({es},VGET({x},{es},{xi}),VGET({y},{es},{yi}))"))));
+    }
+    if mm == "frecpx" && isr(0, "sd") {
+        let es = if isr(0, "d") { 8 } else { 4 };
+        return Ok(Some(vgen(vr(0)?, 1, es, &format!("LRECPX({es},VGET({},{es},0))", vr(1)?))));
+    }
+    let rint = |m: &str| -> Option<i32> { Some(match m { "frintn" => 0, "frintp" => 1, "frintm" => 2, "frintz" => 3, "frinta" => 4, "frintx" => 5, "frinti" => 6, _ => return None }) };
+    if let Some(k) = rint(mm) {
+        if !isv(0) { return Ok(None); }
+        let (es, nb) = wid(0)?; if es < 4 { return Err(()); }
+        return Ok(Some(vgen(vr(0)?, nb / es, es, &format!("LRINT({k},{es},VGET({},{es},i))", vr(1)?))));
+    }
+    if matches!(mm, "fcvtzs" | "fcvtzu" | "scvtf" | "ucvtf") && isv(0) && n == 2 {
+        let (es, nb) = wid(0)?; let x = vr(1)?; if es < 4 { return Err(()); }
+        let l = format!("VGET({x},{es},i)");
+        let e = match (mm, es) {
+            ("fcvtzs", 8) => format!("FCVTZS64(BF64({l}))"), ("fcvtzu", 8) => format!("FCVTZU64(BF64({l}))"),
+            ("fcvtzs", _) => format!("(u32)FCVTZS32((double)BF32((u32){l}))"), ("fcvtzu", _) => format!("(u32)FCVTZU32((double)BF32((u32){l}))"),
+            ("scvtf", 8) => format!("FB64((double)(i64){l})"), ("ucvtf", 8) => format!("FB64((double){l})"),
+            ("scvtf", _) => format!("FB32((float)(i32){l})"), _ => format!("FB32((float)(u32){l})"),
+        };
+        return Ok(Some(vgen(vr(0)?, nb / es, es, &e)));
+    }
+    // (of halves: FCVTL .4s from .4h, FCVTN .4h from .4s; FCVTXN: a double to a single rounded to odd)
+    if matches!(base, "fcvtl" | "fcvtn" | "fcvtxn") && isv(0) && wid(0)?.0 != if base == "fcvtl" { 8 } else { 4 } {
+        let (d, x) = (vr(0)?, vr(1)?);
+        if base == "fcvtl" { if wid(0)?.0 != 4 { return Err(()); } return Ok(Some(vgen(d, 4, 4, &format!("FB32(FCVTSH((u16)VGET({x},2,i+{})))", if two { 4 } else { 0 })))); }
+        if wid(0)?.0 != 2 || base == "fcvtxn" { return Err(()); }
+        let (off, keep) = if two { (8, format!("memcpy(r_,VR[{d}],8);")) } else { (0, String::new()) };
+        return Ok(Some(format!("{{u8 r_[16]={{0}};{keep}for(int i=0;i<4;i++){{u16 d_=F2H(BF32((u32)VGET({x},4,i)));memcpy(r_+{off}+2*i,&d_,2);}}memcpy(VR[{d}],r_,16);}}")));
+    }
+    if base == "fcvtxn" {
+        let (d, x) = (vr(0)?, vr(1)?);
+        if isr(0, "s") && isr(1, "d") { return Ok(Some(format!("SETV32({d},FCVTXN(VD({x})));"))); }
+        if !isv(0) { return Err(()); }
+        let (off, keep) = if two { (8, format!("memcpy(r_,VR[{d}],8);")) } else { (0, String::new()) };
+        return Ok(Some(format!("{{u8 r_[16]={{0}};{keep}for(int i=0;i<2;i++){{u32 d_=FCVTXN(VGET({x},8,i));memcpy(r_+{off}+4*i,&d_,4);}}memcpy(VR[{d}],r_,16);}}")));
+    }
+    if matches!(base, "fcvtl" | "fcvtn") && isv(0) {
+        let (d, x) = (vr(0)?, vr(1)?);
+        if base == "fcvtl" {
+            if wid(0)?.0 != 8 { return Err(()); }
+            let off = if two { 2 } else { 0 };
+            return Ok(Some(vgen(d, 2, 8, &format!("FB64(FCVTDS(BF32((u32)VGET({x},4,i+{off}))))"))));
+        }
+        if wid(0)?.0 != 4 { return Err(()); }
+        let (off, keep) = if two { (8, format!("memcpy(r_,VR[{d}],8);")) } else { (0, String::new()) };
+        return Ok(Some(format!("{{u8 r_[16]={{0}};{keep}for(int i=0;i<2;i++){{u32 d_=FB32(FCVTSD(BF64(VGET({x},8,i))));memcpy(r_+{off}+4*i,&d_,4);}}memcpy(VR[{d}],r_,16);}}")));
+    }
+    if matches!(mm, "fcmeq" | "fcmge" | "fcmgt" | "fcmle" | "fcmlt" | "facge" | "facgt") && (isv(0) || isr(0, "sd")) {
+        let (es, nb) = if isv(0) { wid(0)? } else if isr(0, "d") { (8, 8) } else { (4, 4) }; let x = vr(1)?; if es < 4 { return Err(()); }
+        let k = match mm { "fcmeq" => 0, "fcmge" => 1, "fcmgt" => 2, "fcmle" => 3, "fcmlt" => 4, "facge" => 5, _ => 6 };
+        let isv = |k: usize| isv(k) || isr(k, "sd");
+        let y = if isv(2) { format!("VGET({},{es},i)", vr(2)?) } else if cx.op(2)?.ty == OP_FP || cx.op(2)?.ty == OP_IMM { "0".into() } else { return Err(()) };
+        if (matches!(k, 3 | 4) && isv(2)) || (k >= 5 && !isv(2)) { return Err(()); }
+        return Ok(Some(vgen(vr(0)?, nb / es, es, &format!("LFCM({k},{es},VGET({x},{es},i),{y})"))));
+    }
+    // ---- scalar floating point ----
+    if matches!(mm, "fccmp" | "fccmpe") && isr(0, "sd") {
+        let f = if isr(0, "d") { "FD" } else { "FS" };
+        return Ok(Some(format!("if({})FCMP({f}({}),{f}({}));else NZCVI({});", ccs(cx.ins.cc), vr(0)?, vr(1)?, cx.op(2)?.imm)));
+    }
+    let cvt = |m: &str| -> Option<i32> { Some(match m { "fcvtns" | "fcvtnu" => 0, "fcvtps" | "fcvtpu" => 1, "fcvtms" | "fcvtmu" => 2, "fcvtas" | "fcvtau" => 4, _ => return None }) };
+    if let Some(k) = cvt(mm) {
+        if !(isr(0, "wx") && isr(1, "sd")) || n != 2 { return simd2(cx, mm, a); }
+        let x = if isr(1, "d") { format!("FD({})", vr(1)?) } else { format!("(double)FS({})", vr(1)?) };
+        let bits = if isr(0, "x") { 64 } else { 32 };
+        return Ok(Some(setr(&cx.rn(0)?, &format!("FCVTI({k},{x},{bits},{})", i32::from(mm.ends_with('s'))))?));
+    }
+    // (FMOV between X29 or X30, which Capstone names fp and lr, and a double)
+    if mm == "fmov" && n == 2 && cx.op(1)?.ty == OP_REG {
+        let (d, s) = (cx.rn(0)?, cx.rn(1)?);
+        if matches!(d.as_deref(), Some("fp" | "lr")) && isr(1, "d") { return Ok(Some(setr(&d, &format!("VD({})", vr(1)?))?)); }
+        if matches!(s.as_deref(), Some("fp" | "lr")) && isr(0, "d") { return Ok(Some(format!("SETV64({},{});", vr(0)?, rr(&s)?))); }
+    }
+    // ---- NZCV ----
+    if mm == "mrs" && cx.ins.op_str.ends_with("nzcv") { return Ok(Some(setr(&cx.rn(0)?, "((u64)N<<31|(u64)Z<<30|(u64)C<<29|(u64)V<<28)")?)); }
+    if mm == "msr" && cx.ins.op_str.starts_with("nzcv") { let x = rr(&cx.rn(1).or_else(|_| cx.rn(0))?)?; return Ok(Some(format!("NZCVI((u32)(({x})>>28)&15);"))); }
+    simd2(cx, mm, a)
+}
+// ---- crypto (AES, PMULL, SHA-1, SHA-256, SHA-512, SHA-3, SM3, SM4), saturating and rounding integer lanes, pairwise
+// and across-lane forms, estimates ----
+fn simd2(cx: &Cx, mm: &str, a: u64) -> R<Option<String>> {
+    let isv = |k: usize| -> bool { cx.op(k).ok().filter(|o| o.ty == OP_REG).and_then(|o| ch0(&rname(o.reg)).ok()) == Some('v') };
+    let vr = |k: usize| cx.vr(k);
+    let vi = |k: usize| cx.op(k).map(|o| o.vi as i64).unwrap_or(-1);
+    let wid = |k: usize| -> R<(i64, i64)> { vas(cx.op(k)?.vas) };
+    // a scalar SIMD&FP register's element size (b h s d), or a vector's (es, bytes)
+    let sca = |k: usize| -> Option<i64> { cx.op(k).ok().filter(|o| o.ty == OP_REG).and_then(|o| ch0(&rname(o.reg)).ok()).and_then(|c| match c { 'b' => Some(1), 'h' => Some(2), 's' => Some(4), 'd' => Some(8), _ => None }) };
+    let shape = |k: usize| -> R<(i64, i64)> { if let Some(e) = sca(k) { Ok((e, e)) } else { wid(k) } };
+    let n = cx.ops.len();
+    let two = mm.ends_with('2') && !mm.starts_with("sha");
+    let base = if two { &mm[..mm.len() - 1] } else { mm };
+    let imm = |k: usize| -> R<i64> { let o = cx.op(k)?; if o.ty != OP_IMM { return Err(()); } Ok(o.imm) };
+    let s = match mm {
+        "udf" => format!("trap(0x{a:x}ULL,\"udf\");"),
+        "aese" | "aesd" => format!("AESED({},{},{});", vr(0)?, vr(1)?, i32::from(mm == "aesd")),
+        "aesmc" | "aesimc" => format!("AESMIX({},{},{});", vr(0)?, vr(1)?, i32::from(mm == "aesimc")),
+        "sha1c" | "sha1p" | "sha1m" => format!("SHA1HASH({},{},{},{});", vr(0)?, vr(1)?, vr(2)?, match mm { "sha1c" => 0, "sha1p" => 1, _ => 2 }),
+        "sha1h" => format!("{{u32 t_;memcpy(&t_,VR[{}],4);SETV32({},ROL32(t_,30));}}", vr(1)?, vr(0)?),
+        "sha1su0" => format!("SHA1SU0({},{},{});", vr(0)?, vr(1)?, vr(2)?),
+        "sha1su1" => format!("SHA1SU1({},{});", vr(0)?, vr(1)?),
+        "sha256h" | "sha256h2" => format!("SHA256HASH({},{},{},{});", vr(0)?, vr(1)?, vr(2)?, i32::from(mm == "sha256h")),
+        "sha256su0" => format!("SHA256SU0({},{});", vr(0)?, vr(1)?),
+        "sha256su1" => format!("SHA256SU1({},{},{});", vr(0)?, vr(1)?, vr(2)?),
+        "sha512h" => format!("SHA512H({},{},{});", vr(0)?, vr(1)?, vr(2)?),
+        "sha512h2" => format!("SHA512H2({},{},{});", vr(0)?, vr(1)?, vr(2)?),
+        "sha512su0" => format!("SHA512SU0({},{});", vr(0)?, vr(1)?),
+        "sha512su1" => format!("SHA512SU1({},{},{});", vr(0)?, vr(1)?, vr(2)?),
+        "sm3ss1" => format!("SM3SS1({},{},{},{});", vr(0)?, vr(1)?, vr(2)?, vr(3)?),
+        "sm3tt1a" | "sm3tt1b" | "sm3tt2a" | "sm3tt2b" => format!("SM3TT({},{},{},{},{},{});", vr(0)?, vr(1)?, vr(2)?, vi(2), i32::from(mm.starts_with("sm3tt2")), i32::from(mm.ends_with('b'))),
+        "sm3partw1" => format!("SM3PARTW1({},{},{});", vr(0)?, vr(1)?, vr(2)?),
+        "sm3partw2" => format!("SM3PARTW2({},{},{});", vr(0)?, vr(1)?, vr(2)?),
+        "sm4e" => format!("SM4R({},{},0,0);", vr(0)?, vr(1)?),
+        "sm4ekey" => format!("SM4R({},{},{},1);", vr(0)?, vr(1)?, vr(2)?),
+        "eor3" => vgen(vr(0)?, 16, 1, &format!("VGET({},1,i)^VGET({},1,i)^VGET({},1,i)", vr(1)?, vr(2)?, vr(3)?)),
+        "bcax" => vgen(vr(0)?, 16, 1, &format!("VGET({},1,i)^(VGET({},1,i)&~VGET({},1,i))", vr(1)?, vr(2)?, vr(3)?)),
+        "rax1" => vgen(vr(0)?, 2, 8, &format!("VGET({},8,i)^ROR64(VGET({},8,i),63)", vr(1)?, vr(2)?)),
+        "xar" => vgen(vr(0)?, 2, 8, &format!("ROR64(VGET({},8,i)^VGET({},8,i),{})", vr(1)?, vr(2)?, imm(3)?)),
+        "pmull" | "pmull2" if isv(0) => {
+            let off = if two { 1 } else { 0 }; let (d, x, y) = (vr(0)?, vr(1)?, vr(2)?);
+            if cx.ins.op_str.contains(".1q") {
+                format!("{{u128 p_=CLMUL(VGET({x},8,{off}),VGET({y},8,{off}),64);memcpy(VR[{d}],&p_,16);}}")
+            } else if wid(0)?.0 == 2 { vgen(d, 8, 2, &format!("(u64)CLMUL(VGET({x},1,i+{}),VGET({y},1,i+{}),8)", 8 * off, 8 * off)) } else { return Err(()) }
+        }
+        "pmul" if isv(0) => { let nb = wid(0)?.1; vgen(vr(0)?, nb, 1, &format!("(u64)CLMUL(VGET({},1,i),VGET({},1,i),8)", vr(1)?, vr(2)?)) }
+        "rbit" if isv(0) => { let nb = wid(0)?.1; vgen(vr(0)?, nb, 1, &format!("(u64)(RBIT32((u32)VGET({},1,i))>>24)", vr(1)?)) }
+        "smov" => { let o1 = cx.op(1)?; let es = vas(o1.vas).map(|v| v.0).or_else(|_| -> R<i64> { Ok(match find_lane(&cx.ins.op_str).ok_or(())? { 'b' => 1, 'h' => 2, _ => 4 }) })?;
+                    setr(&cx.rn(0)?, &format!("(u64)VGETS({},{es},{})", vr(1)?, o1.vi))? }
+        "xtn2" => { let (es, _) = wid(0)?; let x = vr(1)?; let d = vr(0)?;
+                    format!("{{u8 r_[16];memcpy(r_,VR[{d}],8);for(int i=0;i<{};i++){{u64 t_=VGET({x},{},i);memcpy(r_+8+i*{es},&t_,{es});}}memcpy(VR[{d}],r_,16);}}", 8 / es, 2 * es) }
+        _ => String::new(),
+    };
+    if !s.is_empty() { return Ok(Some(s)); }
+    // ---- saturating and rounding integer lanes; a scalar (b h s d) is lane 0 of one, the rest of the register zero ----
+    let out = |d: i64, es: i64, nb: i64, e: &str| -> String { vgen(d, nb / es, es, e) };
+    if matches!(mm, "sqadd" | "sqsub" | "uqadd" | "uqsub" | "sshl" | "srshl" | "urshl" | "sqshl" | "uqshl" | "sqrshl" | "uqrshl" | "sqdmulh" | "sqrdmulh" | "sqrdmlah" | "sqrdmlsh")
+        && n == 3 && (isv(2) || sca(2).is_some()) && !(matches!(mm, "uqadd" | "uqsub") && (isv(0) || sca(0).is_some()))
+        || mm == "ushl" && sca(0) == Some(8) {   // (USHL: the scalar form; one() has the vector one)
+        let (es, nb) = shape(0)?; let (d, x, y) = (vr(0)?, vr(1)?, vr(2)?);
+        let yi = if vi(2) >= 0 { vi(2).to_string() } else { "i".into() };
+        let (xa, ya) = (format!("VGET({x},{es},i)"), format!("VGET({y},{es},{yi})"));
+        let sg = i32::from(!mm.starts_with('u'));
+        let e = match mm {
+            "sqadd" => format!("SSAT(LEXT({xa},{es},1)+LEXT({ya},{es},1),{es})"), "sqsub" => format!("SSAT(LEXT({xa},{es},1)-LEXT({ya},{es},1),{es})"),
+            "sqdmulh" | "sqrdmulh" => format!("LQDMULH({es},{},0,0,{xa},{ya})", i32::from(mm == "sqrdmulh")),
+            "sqrdmlah" | "sqrdmlsh" => format!("LQDMULH({es},1,{},VGET({d},{es},i),{xa},{ya})", if mm == "sqrdmlah" { 1 } else { -1 }),
+            _ => {
+                let rnd = i32::from(mm.contains("rshl")); let sat = if mm.starts_with("sq") { 1 } else if mm.starts_with("uq") { 2 } else { 0 };
+                format!("LSHL({es},{es},{sg},{rnd},{sat},{xa},(i8)VGET({y},{es},i))")
+            }
+        };
+        if matches!(mm, "sqdmulh" | "sqrdmulh" | "sqrdmlah" | "sqrdmlsh") && !matches!(es, 2 | 4) { return Err(()); }
+        return Ok(Some(out(d, es, nb, &e)));
+    }
+    if matches!(mm, "srshr" | "urshr" | "srsra" | "ursra" | "sqshl" | "uqshl" | "sqshlu") && n == 3 && cx.op(2)?.ty == OP_IMM {
+        let (es, nb) = shape(0)?; let (d, x) = (vr(0)?, vr(1)?); let k = imm(2)?;
+        let sg = i32::from(mm.starts_with('s'));
+        let e = match mm {
+            "srshr" | "urshr" => format!("LSHL({es},{es},{sg},1,0,VGET({x},{es},i),{})", -k),
+            "srsra" | "ursra" => format!("VGET({d},{es},i)+LSHL({es},{es},{sg},1,0,VGET({x},{es},i),{})", -k),
+            _ => format!("LSHL({es},{es},{sg},0,{},VGET({x},{es},i),{k})", if mm == "sqshl" { 1 } else { 2 }),
+        };
+        return Ok(Some(out(d, es, nb, &e)));
+    }
+    // narrowing: (SQ|UQ)(R)SHR(U)N(2), SQXTN(2), SQXTUN(2), UQXTN(2): lanes of the source's es/2
+    if matches!(base, "sqshrn" | "sqrshrn" | "sqshrun" | "sqrshrun" | "uqshrn" | "uqrshrn" | "sqxtn" | "sqxtun" | "uqxtn") {
+        let (hs, _) = shape(0)?; let es = 2 * hs; let (d, x) = (vr(0)?, vr(1)?);
+        let sg = i32::from(base.starts_with('s')); let sat = if base.starts_with("uq") || base.ends_with("un") { 2 } else { 1 };
+        let k = if base.contains("shr") { imm(2)? } else { 0 };
+        let rnd = i32::from(base.contains("rshr"));
+        let v = format!("LSHL({es},{hs},{sg},{rnd},{sat},VGET({x},{es},i),{})", -k);
+        if sca(0).is_some() { return Ok(Some(format!("{{u64 i=0;SETV64({d},({v})&0x{});}}", hx((1i128 << (8 * hs)) - 1)))); }
+        let c = 8 / hs; let off = if two { 8 } else { 0 };
+        let keep = if two { format!("memcpy(r_,VR[{d}],8);") } else { String::new() };
+        return Ok(Some(format!("{{u8 r_[16]={{0}};{keep}for(int i=0;i<{c};i++){{u64 d_={v};memcpy(r_+{off}+i*{hs},&d_,{hs});}}memcpy(VR[{d}],r_,16);}}")));
+    }
+    // saturating doubling widening multiplies: SQDMULL, SQDMLAL, SQDMLSL (2: the upper halves; by element; scalar). The
+    // product saturates, then the sum
+    if matches!(base, "sqdmull" | "sqdmlal" | "sqdmlsl") {
+        let (es, nb) = shape(0)?; let hs = es / 2; if !matches!(hs, 2 | 4) { return Err(()); }
+        let (d, x, y) = (vr(0)?, vr(1)?, vr(2)?); let off = if two { 8 / hs } else { 0 };
+        let yi = if vi(2) >= 0 { vi(2).to_string() } else { format!("i+{off}") };
+        let p = format!("SSAT(2*LEXT(VGET({x},{hs},i+{off}),{hs},1)*LEXT(VGET({y},{hs},{yi}),{hs},1),{es})");
+        let e = match base { "sqdmull" => p, "sqdmlal" => format!("SSAT(LEXT(VGET({d},{es},i),{es},1)+LEXT({p},{es},1),{es})"),
+                             _ => format!("SSAT(LEXT(VGET({d},{es},i),{es},1)-LEXT({p},{es},1),{es})") };
+        return Ok(Some(out(d, es, nb, &e)));
+    }
+    if matches!(mm, "usqadd" | "suqadd" | "sqneg" | "sqabs") && n == 2 {
+        let (es, nb) = shape(0)?; let (d, x) = (vr(0)?, vr(1)?);
+        let (dv, xs, xu) = (format!("VGET({d},{es},i)"), format!("LEXT(VGET({x},{es},i),{es},1)"), format!("LEXT(VGET({x},{es},i),{es},0)"));
+        let e = match mm { "usqadd" => format!("USAT(LEXT({dv},{es},0)+{xs},{es})"), "suqadd" => format!("SSAT(LEXT({dv},{es},1)+{xu},{es})"),
+                           "sqneg" => format!("SSAT(-{xs},{es})"), _ => format!("SSAT({xs}<0?-{xs}:{xs},{es})") };
+        return Ok(Some(out(d, es, nb, &e)));
+    }
+    // widening multiplies: SMLSL, UMLSL (SMULL, SMLAL above); by element too
+    if matches!(base, "smlsl" | "umlsl") && isv(0) {
+        let (es, _) = wid(0)?; let hs = es / 2; let off = if two { 8 / hs } else { 0 }; let (d, x, y) = (vr(0)?, vr(1)?, vr(2)?);
+        let g = if base.starts_with('s') { "VGETS" } else { "VGET" };
+        let yi = if vi(2) >= 0 { vi(2).to_string() } else { format!("i+{off}") };
+        return Ok(Some(vgen(d, 16 / es, es, &format!("VGET({d},{es},i)-(u64)({g}({x},{hs},i+{off})*{g}({y},{hs},{yi}))"))));
+    }
+    // pairwise and across lanes
+    if matches!(mm, "uaddlp" | "saddlp" | "uadalp" | "sadalp") {
+        let (es, nb) = wid(0)?; let hs = es / 2; let (d, x) = (vr(0)?, vr(1)?); let g = if mm.starts_with('s') { "VGETS" } else { "VGET" };
+        let acc = if mm.contains("dal") { format!("VGET({d},{es},i)+") } else { String::new() };
+        return Ok(Some(vgen(d, nb / es, es, &format!("{acc}(u64)({g}({x},{hs},2*i)+{g}({x},{hs},2*i+1))"))));
+    }
+    if matches!(mm, "uaddlv" | "saddlv") {
+        let (es, nb) = wid(1)?; let x = vr(1)?; let g = if mm.starts_with('s') { "VGETS" } else { "VGET" };
+        return Ok(Some(format!("{{u64 s_=0;for(int i=0;i<{};i++)s_+=(u64){g}({x},{es},i);SETV64({},s_&0x{});}}", nb / es, vr(0)?, hx((1i128 << (16 * es)) - 1))));
+    }
+    let fop = |m: &str| -> Option<i32> { Some(match m { "faddp" => 0, "fmaxp" | "fmaxv" => 4, "fminp" | "fminv" => 5, "fmaxnmp" | "fmaxnmv" => 6, "fminnmp" | "fminnmv" => 7, _ => return None }) };
+    if let Some(k) = fop(mm) {
+        if mm.ends_with('v') {
+            let (es, nb) = wid(1)?; if es != 4 || nb != 16 { return Err(()); } let x = vr(1)?;
+            return Ok(Some(format!("SETV32({},(u32)LFOP({k},4,LFOP({k},4,VGET({x},4,0),VGET({x},4,1)),LFOP({k},4,VGET({x},4,2),VGET({x},4,3))));", vr(0)?)));
+        }
+        if !isv(0) {   // (scalar: the pair of Vn's two lanes)
+            let es = sca(0).ok_or(())?; let x = vr(1)?; if es < 4 { return Err(()); }
+            return Ok(Some(format!("SETV64({},LFOP({k},{es},VGET({x},{es},0),VGET({x},{es},1)));", vr(0)?)));
+        }
+        let (es, nb) = wid(0)?; let c = nb / es; let (x, y) = (vr(1)?, vr(2)?); if es < 4 { return Err(()); }
+        return Ok(Some(format!("{{u8 r_[16]={{0}};for(int i=0;i<{c};i++){{int s_=i<{}?{x}:{y},j_=2*(i%{});u64 d_=LFOP({k},{es},VGET(s_,{es},j_),VGET(s_,{es},j_+1));memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{}],r_,16);}}", c / 2, c / 2, vr(0)?)));
+    }
+    // floating-point lanes: square root, estimates and their steps, conversions with a rounding or fixed point
+    if matches!(mm, "fsqrt" | "frecpe" | "frsqrte" | "frecps" | "frsqrts") && (isv(0) || mm != "fsqrt" && sca(0).is_some_and(|e| e >= 4)) {
+        let (es, nb) = shape(0)?; let d = vr(0)?; let x = vr(1)?; if es < 4 { return Err(()); }
+        let l = format!("VGET({x},{es},i)");
+        let e = match mm {
+            "fsqrt" => if es == 4 { format!("FB32(FOP1S(__builtin_sqrtf(BF32((u32){l})),BF32((u32){l})))") } else { format!("FB64(FOP1D(__builtin_sqrt(BF64({l})),BF64({l})))") },
+            "frecpe" | "frsqrte" => format!("LRECPE({es},{},{l})", i32::from(mm == "frsqrte")),
+            _ => format!("LRSTEP({es},{},{l},VGET({},{es},i))", i32::from(mm == "frsqrts"), vr(2)?),
+        };
+        return Ok(Some(out(d, es, nb, &e)));
+    }
+    let cvt = |m: &str| -> Option<i32> { Some(match m { "fcvtns" | "fcvtnu" => 0, "fcvtps" | "fcvtpu" => 1, "fcvtms" | "fcvtmu" => 2, "fcvtzs" | "fcvtzu" => 3, "fcvtas" | "fcvtau" => 4, _ => return None }) };
+    if let Some(k) = cvt(mm) {
+        if !isv(0) && !(sca(0).is_some_and(|e| e >= 4) && sca(1) == sca(0) && k != 3) { return Ok(None); }   // (scalar: S or D to the same; FCVTZ* are one()'s)
+        let (es, nb) = shape(0)?; if es < 4 { return Err(()); } let x = vr(1)?;
+        let fb = if n > 2 { imm(2)? } else { 0 }; let sc = if fb > 0 { format!("*{}", pyrepr(2f64.powi(fb as i32))) } else { String::new() };
+        let v = if es == 4 { format!("((double)BF32((u32)VGET({x},4,i)){sc})") } else { format!("(BF64(VGET({x},8,i)){sc})") };
+        return Ok(Some(out(vr(0)?, es, nb, &format!("FCVTI({k},{v},{},{})", 8 * es, i32::from(mm.ends_with('s'))))));
+    }
+    if matches!(mm, "scvtf" | "ucvtf") && isv(0) && n == 3 {
+        let (es, nb) = wid(0)?; if es < 4 { return Err(()); } let x = vr(1)?; let fb = imm(2)?;
+        let p = pyrepr(2f64.powi(fb as i32)); let l = format!("VGET({x},{es},i)");
+        let e = match (mm, es) { ("scvtf", 8) => format!("FB64((double)(i64){l}/{p})"), ("ucvtf", 8) => format!("FB64((double){l}/{p})"),
+                                 ("scvtf", _) => format!("FB32((float)((double)(i32){l}/{p}))"), _ => format!("FB32((float)((double)(u32){l}/{p}))") };
+        return Ok(Some(out(vr(0)?, es, nb, &e)));
+    }
+    // FEAT_FCMA: FCMLA (by element too), FCADD, on pairs of lanes
+    if matches!(mm, "fcmla" | "fcadd") && isv(0) {
+        let (es, nb) = wid(0)?; let (d, x, y) = (vr(0)?, vr(1)?, vr(2)?); let p = nb / es / 2;
+        let rot = (imm(n - 1)? / 90) as i32;
+        let (m0, m1) = if vi(2) >= 0 { (format!("{}", 2 * vi(2)), format!("{}", 2 * vi(2) + 1)) } else { ("2*e".into(), "2*e+1".into()) };
+        let call = if mm == "fcmla" { format!("LFCMLA({es},{rot},VGET({d},{es},2*e),VGET({d},{es},2*e+1),VGET({x},{es},2*e),VGET({x},{es},2*e+1),VGET({y},{es},{m0}),VGET({y},{es},{m1}),&a_,&b_)") }
+                   else { format!("LFCADD({es},{rot},VGET({x},{es},2*e),VGET({x},{es},2*e+1),VGET({y},{es},{m0}),VGET({y},{es},{m1}),&a_,&b_)") };
+        return Ok(Some(format!("{{u8 r_[16]={{0}};for(int e=0;e<{p};e++){{u64 a_,b_;{call};memcpy(r_+2*e*{es},&a_,{es});memcpy(r_+(2*e+1)*{es},&b_,{es});}}memcpy(VR[{d}],r_,16);}}")));
+    }
+    // FEAT_FHM: FMLAL, FMLSL (2: the upper halves), by element too
+    if matches!(base, "fmlal" | "fmlsl") && isv(0) {
+        let (_, nb) = wid(0)?; let c = nb / 4; let (d, x, y) = (vr(0)?, vr(1)?, vr(2)?); let off = if two { c } else { 0 };
+        let neg = if base == "fmlsl" { "^0x8000" } else { "" };
+        let mi = if vi(2) >= 0 { vi(2).to_string() } else { format!("i+{off}") };
+        return Ok(Some(vgen(d, c, 4, &format!("LFMLAL(VGET({d},4,i),VGET({x},2,i+{off}){neg},VGET({y},2,{mi}))"))));
+    }
+    // FEAT_FRINTTS: FRINT32Z, FRINT32X, FRINT64Z, FRINT64X
+    if let Some(rest) = mm.strip_prefix("frint").filter(|r| matches!(*r, "32z" | "32x" | "64z" | "64x")) {
+        let (es, nb) = shape(0)?; if es < 4 { return Err(()); }
+        let (bits, k) = (&rest[..2], if rest.ends_with('z') { 3 } else { 0 });
+        return Ok(Some(out(vr(0)?, es, nb, &format!("LRINTN({es},{k},{bits},VGET({},{es},i))", vr(1)?))));
+    }
+    // I8MM: USDOT, SUDOT (by element), SMMLA, UMMLA, USMMLA
+    if matches!(mm, "usdot" | "sudot") && isv(0) {
+        let nb = wid(0)?.1; let (d, x, y) = (vr(0)?, vr(1)?, vr(2)?);
+        let (tx, ty) = if mm == "usdot" { ("u8", "i8") } else { ("i8", "u8") };
+        let yoff = if vi(2) >= 0 { format!("{}", 4 * vi(2)) } else { "4*i".into() };
+        return Ok(Some(format!("{{u8 r_[16]={{0}};for(int i=0;i<{};i++){{u32 s_;memcpy(&s_,VR[{d}]+4*i,4);for(int k=0;k<4;k++)s_+=(u32)((i32)({tx})VR[{x}][4*i+k]*(i32)({ty})VR[{y}][{yoff}+k]);memcpy(r_+4*i,&s_,4);}}memcpy(VR[{d}],r_,16);}}", nb / 4)));
+    }
+    if matches!(mm, "smmla" | "ummla" | "usmmla") {
+        let (d, x, y) = (vr(0)?, vr(1)?, vr(2)?);
+        let (tx, ty) = match mm { "smmla" => ("i8", "i8"), "ummla" => ("u8", "u8"), _ => ("u8", "i8") };
+        return Ok(Some(format!("{{u8 r_[16];memcpy(r_,VR[{d}],16);for(int i=0;i<2;i++)for(int j=0;j<2;j++){{u32 s_;memcpy(&s_,r_+4*(2*i+j),4);for(int k=0;k<8;k++)s_+=(u32)((i32)({tx})VR[{x}][8*i+k]*(i32)({ty})VR[{y}][8*j+k]);memcpy(r_+4*(2*i+j),&s_,4);}}memcpy(VR[{d}],r_,16);}}")));
+    }
+    Ok(None)
+}
+// ---- half precision: FEAT_FP16's scalar forms, and FCVT, FMOV to and from a half (the helpers: rt/linux-a64/a64.h).
+// Ok(None) when the instruction is not one of them.
+fn half(cx: &Cx, mm: &str) -> R<Option<String>> {
+    let isr = |k: usize, c: &str| -> bool { cx.op(k).ok().filter(|o| o.ty == OP_REG).and_then(|o| ch0(&rname(o.reg)).ok()).is_some_and(|x| c.contains(x)) };
+    let (h0, h1) = (isr(0, "h"), isr(1, "h"));
+    if !(h0 || h1) || !(mm.starts_with('f') || matches!(mm, "scvtf" | "ucvtf")) { return Ok(None); }
+    let vr = |k: usize| cx.vr(k);
+    let fbits = || -> R<i64> { Ok(if cx.ops.len() > 2 && cx.op(2)?.ty == OP_IMM { let f = cx.op(2)?.imm; if !(1..=64).contains(&f) { return Err(()); } f } else { 0 }) };
+    let s = match mm {
+        "fmov" if h0 && cx.op(1)?.ty == OP_FP => format!("SETH({},0x{:x});", vr(0)?, half_bits(cx.op(1)?.fp)?),
+        "fmov" if h0 && h1 => format!("SETH({},HB({}));", vr(0)?, vr(1)?),
+        "fmov" if h0 && isr(1, "wx") => format!("SETH({},(u16){});", vr(0)?, rr(&cx.rn(1)?)?),
+        "fmov" if h1 && isr(0, "wx") => setr(&cx.rn(0)?, &format!("HB({})", vr(1)?))?,
+        "fadd" | "fsub" | "fmul" | "fdiv" if h0 && h1 && isr(2, "h") => {
+            let op = match mm { "fadd" => "+", "fsub" => "-", "fmul" => "*", _ => "/" };
+            format!("{{u16 a_=HB({}),b_=HB({});SETH({},HOP2(H2F(a_){op}H2F(b_),a_,b_));}}", vr(1)?, vr(2)?, vr(0)?)
+        }
+        // (FNMUL and FABD: FPNeg and FPAbs of the product and the difference, a NaN's sign too)
+        "fnmul" | "fabd" if h0 && h1 && isr(2, "h") => {
+            let (op, f) = if mm == "fnmul" { ("*", "^0x8000") } else { ("-", "&0x7fff") };
+            format!("{{u16 a_=HB({}),b_=HB({});SETH({},HOP2(H2F(a_){op}H2F(b_),a_,b_){f});}}", vr(1)?, vr(2)?, vr(0)?)
+        }
+        "fmax" | "fmin" | "fmaxnm" | "fminnm" if h0 && h1 && isr(2, "h") => {
+            let k = match mm { "fmax" => 4, "fmin" => 5, "fmaxnm" => 6, _ => 7 };
+            format!("SETH({},(u16)FMM({k},2,HB({}),HB({})));", vr(0)?, vr(1)?, vr(2)?)
+        }
+        "fccmp" | "fccmpe" if h0 && h1 => format!("if({})FCMP(H2D(HB({})),H2D(HB({})));else NZCVI({});", ccs(cx.ins.cc), vr(0)?, vr(1)?, cx.op(2)?.imm),
+        "fcvtns" | "fcvtnu" | "fcvtps" | "fcvtpu" | "fcvtms" | "fcvtmu" | "fcvtas" | "fcvtau" if h1 && isr(0, "wx") && cx.ops.len() == 2 => {
+            let k = match &mm[..5] { "fcvtn" => 0, "fcvtp" => 1, "fcvtm" => 2, _ => 4 };
+            setr(&cx.rn(0)?, &format!("FCVTI({k},H2D(HB({})),{},{})", vr(1)?, if isr(0, "x") { 64 } else { 32 }, i32::from(mm.ends_with('s'))))?
+        }
+        "fabs" if h0 && h1 => format!("SETH({},HB({})&0x7fff);", vr(0)?, vr(1)?),
+        "fneg" if h0 && h1 => format!("SETH({},HB({})^0x8000);", vr(0)?, vr(1)?),
+        "fsqrt" | "frintm" | "frintp" | "frintz" | "frinta" | "frintn" | "frintx" | "frinti" if h0 && h1 => {
+            let f = match mm { "fsqrt" => "sqrt", "frintm" => "floor", "frintp" => "ceil", "frintz" => "trunc", "frinta" => "round", "frintn" => "roundeven", "frintx" => "rint", _ => "nearbyint" };
+            format!("{{u16 a_=HB({});SETH({},HOP1(__builtin_{f}f(H2F(a_)),a_));}}", vr(1)?, vr(0)?)
+        }
+        "fcmp" | "fcmpe" if h0 => {
+            let b = if cx.op(1)?.ty == OP_FP { "0.0".to_string() } else if h1 { format!("H2D(HB({}))", vr(1)?) } else { return Err(()) };
+            format!("FCMP(H2D(HB({})),{b});", vr(0)?)
+        }
+        "fcsel" if h0 && h1 => format!("SETH({},{}?HB({}):HB({}));", vr(0)?, ccs(cx.ins.cc), vr(1)?, vr(2)?),
+        // (FPMulAdd(addend, op1, op2) with the operands negated, as for single and double)
+        "fmadd" | "fmsub" | "fnmadd" | "fnmsub" if h0 => {
+            let (na, nn) = match mm { "fmadd" => ("", ""), "fmsub" => ("", "^0x8000"), "fnmadd" => ("^0x8000", "^0x8000"), _ => ("^0x8000", "") };
+            format!("SETH({},HFMA(HB({}){na},HB({}){nn},HB({})));", vr(0)?, vr(3)?, vr(1)?, vr(2)?)
+        }
+        "fcvt" if h1 && isr(0, "s") => format!("SETS({},FCVTSH(HB({})));", vr(0)?, vr(1)?),
+        "fcvt" if h1 && isr(0, "d") => format!("SETD({},FCVTDH(HB({})));", vr(0)?, vr(1)?),
+        "fcvt" if h0 && isr(1, "s") => format!("SETH({},F2H(FS({})));", vr(0)?, vr(1)?),
+        "fcvt" if h0 && isr(1, "d") => format!("SETH({},D2H(FD({})));", vr(0)?, vr(1)?),
+        "fcvtzs" | "fcvtzu" if h1 && isr(0, "wx") => {
+            let fb = fbits()?; let x = if fb > 0 { format!("(H2D(HB({}))*{})", vr(1)?, pyrepr(2f64.powi(fb as i32))) } else { format!("H2D(HB({}))", vr(1)?) };
+            let w = if isr(0, "x") { 64 } else { 32 };
+            setr(&cx.rn(0)?, &format!("FCVTZ{}{w}({x})", if mm == "fcvtzu" { "U" } else { "S" }))?
+        }
+        "scvtf" | "ucvtf" if h0 && isr(1, "wx") => {
+            let n = rr(&cx.rn(1)?)?; let fb = fbits()?;
+            let (neg, mag) = if mm == "ucvtf" { ("0".to_string(), format!("(u64){n}")) }
+                else { let t = if isr(1, "x") { "i64" } else { "i32" }; (format!("(({t}){n}<0)"), format!("(({t}){n}<0?0-(u64)({t}){n}:(u64)({t}){n})")) };
+            format!("SETH({},HRND({neg},{mag},{}));", vr(0)?, -fb)
+        }
+        _ => return Err(()),
+    };
+    Ok(Some(s))
+}
+// ---- FEAT_FP16's AdvSIMD forms: lanes of .4h and .8h, and the scalar forms of a half only AdvSIMD has (FMULX, the
+// compares, the estimates, a conversion between a half and a 16-bit integer, by element) ----
+fn fp16v(cx: &Cx, mm: &str) -> R<Option<String>> {
+    let reg = |k: usize| -> Option<char> { cx.op(k).ok().filter(|o| o.ty == OP_REG).and_then(|o| ch0(&rname(o.reg)).ok()) };
+    let n = cx.ops.len();
+    let vh = |k: usize| -> bool { reg(k) == Some('v') && cx.op(k).ok().and_then(|o| vas(o.vas).ok()).is_some_and(|v| v.0 == 2) };
+    let vr = |k: usize| cx.vr(k);
+    let vi = |k: usize| cx.op(k).map(|o| o.vi as i64).unwrap_or(-1);
+    let byel = n > 2 && vi(2) >= 0;
+    let scalar_only = matches!(mm, "fmulx" | "fcmeq" | "fcmge" | "fcmgt" | "fcmle" | "fcmlt" | "facge" | "facgt" | "frecps" | "frsqrts" | "frecpe" | "frsqrte" | "frecpx")
+        || (mm.starts_with("fcvt") && reg(1) == Some('h')) || (matches!(mm, "scvtf" | "ucvtf") && reg(1) == Some('h'))
+        || (matches!(mm, "fmul" | "fmla" | "fmls") && byel);
+    let (d, c) = if vh(0) { (vr(0)?, vas(cx.op(0)?.vas)?.1 / 2) } else if reg(0) == Some('h') && (scalar_only || (n == 2 && (vh(1) || cx.op(1)?.vas == 7))) { (vr(0)?, 1) } else { return Ok(None) };
+    if !mm.starts_with('f') && !matches!(mm, "scvtf" | "ucvtf") { return Ok(None); }
+    let src = |k: usize| -> R<String> { Ok(format!("VGET({},2,{})", vr(k)?, if vi(k) >= 0 { vi(k).to_string() } else { "i".into() })) };
+    let imm = |k: usize| -> R<Option<i64>> { Ok(cx.ops.get(k).filter(|o| o.ty == OP_IMM).map(|o| o.imm)) };
+    let lop = |m: &str| -> Option<i32> { Some(match m { "fadd" => 0, "fsub" => 1, "fmul" => 2, "fdiv" => 3, "fmax" => 4, "fmin" => 5, "fmaxnm" => 6, "fminnm" => 7, "fabd" => 8, "fmulx" => 10, _ => return None }) };
+    let red = |m: &str| -> Option<i32> { Some(match m { "faddp" => 0, "fmaxp" | "fmaxv" => 4, "fminp" | "fminv" => 5, "fmaxnmp" | "fmaxnmv" => 6, "fminnmp" | "fminnmv" => 7, _ => return None }) };
+    // across lanes (FMAXV and the rest: a pairwise tree), a pair of a .2h, and the pairwise vector forms
+    if let Some(k) = red(mm) {
+        if c == 1 {
+            let (x, l) = (vr(1)?, if cx.op(1)?.vas == 7 { 2 } else { vas(cx.op(1)?.vas)?.1 / 2 });   // (7: Capstone's .2h)
+            fn tree(k: i32, x: i64, lo: i64, m: i64) -> String { if m == 1 { format!("VGET({x},2,{lo})") } else { format!("HLOP({k},{},{})", tree(k, x, lo, m / 2), tree(k, x, lo + m / 2, m / 2)) } }
+            return Ok(Some(vgen(d, 1, 2, &tree(k, x, 0, l))));
+        }
+        let (x, y) = (vr(1)?, vr(2)?);
+        return Ok(Some(format!("{{u8 r_[16]={{0}};for(int i=0;i<{c};i++){{int s_=i<{}?{x}:{y},j_=2*(i%{});u64 d_=HLOP({k},VGET(s_,2,j_),VGET(s_,2,j_+1));memcpy(r_+i*2,&d_,2);}}memcpy(VR[{d}],r_,16);}}", c / 2, c / 2)));
+    }
+    if mm == "fmov" && n == 2 && cx.op(1)?.ty == OP_FP { return Ok(Some(vgen(d, c, 2, &format!("0x{:x}", half_bits(cx.op(1)?.fp)?)))); }
+    let a1 = src(1)?;
+    let e = match mm {
+        _ if lop(mm).is_some() && n == 3 => format!("HLOP({},{a1},{})", lop(mm).unwrap(), src(2)?),
+        "fmla" | "fmls" => format!("HFMA((u16)VGET({d},2,i),(u16){a1}{},(u16){})", if mm == "fmls" { "^0x8000" } else { "" }, src(2)?),
+        "fcmeq" | "fcmge" | "fcmgt" | "fcmle" | "fcmlt" | "facge" | "facgt" => {
+            let k = match mm { "fcmeq" => 0, "fcmge" => 1, "fcmgt" => 2, "fcmle" => 3, "fcmlt" => 4, "facge" => 5, _ => 6 };
+            let b = if cx.ops.get(2).is_some_and(|o| o.ty == OP_FP || o.ty == OP_IMM) { "0".to_string() } else { src(2)? };
+            format!("LFCM({k},2,{a1},{b})")
+        }
+        "fsqrt" => format!("HOP1(__builtin_sqrtf(H2F((u16){a1})),(u16){a1})"),
+        "frintn" | "frintp" | "frintm" | "frintz" | "frinta" | "frintx" | "frinti" => {
+            let k = match mm { "frintn" => 0, "frintp" => 1, "frintm" => 2, "frintz" => 3, "frinta" => 4, "frintx" => 5, _ => 6 };
+            format!("LRINT({k},2,{a1})")
+        }
+        "frecpe" | "frsqrte" => format!("LRECPE(2,{},{a1})", i32::from(mm == "frsqrte")),
+        "frecps" | "frsqrts" => format!("LRSTEP(2,{},{a1},{})", i32::from(mm == "frsqrts"), src(2)?),
+        "frecpx" => format!("HRECPX({a1})"),
+        _ if mm.starts_with("fcvt") && mm.len() == 6 && "npmza".contains(&mm[4..5]) && "su".contains(&mm[5..6]) => {
+            let k = match &mm[4..5] { "n" => 0, "p" => 1, "m" => 2, "z" => 3, _ => 4 };
+            let fb = imm(2)?.unwrap_or(0); if !(0..=16).contains(&fb) { return Err(()); }
+            format!("FCVTI({k},H2D((u16){a1})*{},16,{})", pyrepr(2f64.powi(fb as i32)), i32::from(mm.ends_with('s')))
+        }
+        "scvtf" | "ucvtf" => {
+            let fb = imm(2)?.unwrap_or(0); if !(0..=16).contains(&fb) { return Err(()); }
+            if mm == "scvtf" { format!("HRND((i16){a1}<0,(u64)((i16){a1}<0?-(i32)(i16){a1}:(i32)(i16){a1}),{})", -fb) } else { format!("HRND(0,(u64)(u16){a1},{})", -fb) }
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(vgen(d, c, 2, &e)))
+}
 // re.search(r'v\d+\.([bhsd])\[', op_str).group(1)
 fn find_lane(s: &str) -> Option<char> {
     let b = s.as_bytes();
@@ -970,6 +1585,51 @@ fn cs_init() -> Result<(), String> {
     Ok(())
 }
 
+// ---- MTE as on a CPU whose tag access is off (SCTLR_EL1.ATA0 0, as a Linux process has until it asks for MTE; the
+// counterpart of pointer authentication with its keys off): a tag reads and is generated as 0 (IRG, ADDG, SUBG, LDG),
+// a tag store does nothing (STG, ST2G, STGP's tag, DC GVA), the zeroing stores still zero their 16 or 32 bytes (STZG,
+// STZ2G, DC GZVA); SUBP, SUBPS and GMI on the addresses' 56 bits and their tags ----
+const TAGLESS: &str = "0xf0ffffffffffffffULL";
+fn mte(cx: &Cx, mm: &str) -> R<Option<String>> {
+    let rn = |k: usize| cx.rn(k);
+    let sx56 = |e: String| format!("((u64)((i64)(({e})<<8)>>8))");
+    Ok(Some(match mm {
+        "irg" => setr(&rn(0)?, &format!("({}&{TAGLESS})", rr(&rn(1)?)?))?,
+        "addg" | "subg" => setr(&rn(0)?, &format!("(({}{}(u64){})&{TAGLESS})", rr(&rn(1)?)?, if mm == "addg" { "+" } else { "-" }, cx.op(2)?.imm))?,
+        "gmi" => setr(&rn(0)?, &format!("({}|(1ULL<<(({}>>56)&15)))", rr(&rn(2)?)?, rr(&rn(1)?)?))?,
+        "subp" => setr(&rn(0)?, &format!("({}-{})", sx56(rr(&rn(1)?)?), sx56(rr(&rn(2)?)?)))?,
+        "subps" | "cmpp" => {
+            let (d, x, y) = if mm == "cmpp" { (Some("xzr".to_string()), rn(0)?, rn(1)?) } else { (rn(0)?, rn(1)?, rn(2)?) };
+            setr(&d, &format!("ADDC64({},~{},1)", sx56(rr(&x)?), sx56(rr(&y)?)))?
+        }
+        "ldg" => { let t = rn(0)?; setr(&t, &format!("({}&{TAGLESS})", rr(&t)?))? }
+        "stg" | "stzg" | "st2g" | "stz2g" => {
+            let m = cx.op(1)?; if m.ty != OP_MEM { return Err(()); }
+            let b = rr(&rname(m.base))?;
+            let post = cx.ops.len() > 2;
+            let a = if post { b.clone() } else { format!("({b}+(u64){}LL)", m.disp) };
+            let n = if mm.contains('2') { 4 } else { 2 };
+            let z = if mm.starts_with("stz") { (0..n).map(|k| format!("ST(u64,a_+{},0ULL);", 8 * k)).collect::<String>() } else { String::new() };
+            let wb = if post { format!("{}=a_+(u64){}LL;", if b == "SP" { "SP".to_string() } else { b.clone() }, cx.op(2)?.imm) } else if cx.ins.wb { format!("{b}=a_;") } else { String::new() };
+            format!("{{u64 a_={a};{z}{wb}}}")
+        }
+        "dc" if cx.ins.op_str.starts_with("gva,") => ";".into(),
+        "dc" if cx.ins.op_str.starts_with("gzva,") => format!("memset(G+(u32)({}&~63ULL),0,64);", rr(&rname(cx.ops.last().ok_or(())?.reg))?),
+        _ => return Ok(None),
+    }))
+}
+// STGP (which Capstone 5 does not decode): STP of two X registers, and a tag store that does nothing (mte above)
+fn raw(w: u32, a: u64) -> Option<String> {
+    let _ = a;
+    let kind = match w & 0xffc0_0000 { 0x6880_0000 => 1, 0x6980_0000 => 2, 0x6900_0000 => 0, _ => return None };   // post, pre, offset
+    let imm = sx(((w >> 15) & 0x7f) as i64, 7) * 16;
+    let (t2, n, t) = ((w >> 10) & 31, (w >> 5) & 31, w & 31);
+    let x = |r: u32| if r == 31 { "0ULL".to_string() } else { format!("X[{r}]") };
+    let b = if n == 31 { "SP".to_string() } else { format!("X[{n}]") };
+    let a_ = if kind == 1 { b.clone() } else { format!("({b}+(u64){imm}LL)") };
+    let wb = match kind { 1 => format!("{b}=a_+(u64){imm}LL;"), 2 => format!("{b}=a_;"), _ => String::new() };
+    Some(format!("{{u64 a_={a_};ST(u64,a_,{});ST(u64,a_+8,{});{wb}}}", x(t), x(t2)))
+}
 /// For a2c/difftest.py (`lifter --a64-one <in> -`): each input line `<hex address> <hex instruction word>`
 /// becomes one output line, the C this front end writes for that one instruction outside any chunk (so a
 /// branch is `return <target>;`), or `UNSUP` where it would write a "not translated" trap.
@@ -982,10 +1642,10 @@ pub fn one_lines(input: &str) -> Result<String, String> {
         let (Some(a), Some(w)) = (f.next(), f.next()) else { continue };
         let a = u64::from_str_radix(a, 16).map_err(|e| e.to_string())?;
         let w = u32::from_str_radix(w, 16).map_err(|e| e.to_string())?;
-        let c = disasm1(&w.to_le_bytes(), a).and_then(|ins| {
-            let mut cx = Cx { ins: &ins, ops: ins.ops.clone(), labels: &labels, cur: (0, 0) };
-            one(&mut cx, &ins.m, a, a + 4).ok()
-        });
+        let c = match disasm1(&w.to_le_bytes(), a) {
+            Some(ins) => { let mut cx = Cx { ins: &ins, ops: ins.ops.clone(), labels: &labels, cur: (0, 0) }; one(&mut cx, &ins.m, a, a + 4).ok() }
+            None => raw(w, a),
+        };
         out += c.as_deref().unwrap_or("UNSUP");
         out.push('\n');
     }
@@ -1167,7 +1827,10 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
         while a < en {
             let ins = code.get(&a).and_then(|x| x.as_ref());
             if labels.contains(&a) || a == st { out.push(format!("L{a:x}:")); }
-            let Some(ins) = ins else { out.push(format!("trap(0x{a:x}ULL,\"undecoded\");")); a += 4; continue };
+            let Some(ins) = ins else {
+                let r = rdn(a as i128, 4, false).and_then(|w| raw(w as u32, a));
+                out.push(r.unwrap_or_else(|| format!("trap(0x{a:x}ULL,\"undecoded\");"))); a += 4; continue
+            };
             let m = ins.m.as_str(); let ops = &ins.ops; let nx = a + 4; nins += 1;
             let mut cx = Cx { ins, ops: ops.clone(), labels: &labels, cur: (st, en) };
             let body: R<String> = (|| {
@@ -1267,5 +1930,10 @@ mod tests {
         assert_eq!(pyrepr(1.0), "1.0"); assert_eq!(pyrepr(18446744073709551616.0), "1.8446744073709552e+19"); assert_eq!(pyrepr(1e-5), "1e-05");
         assert_eq!(hx(-31), "-1f"); assert_eq!(find_lane("w0, v1.s[2]"), Some('s'));
         assert_eq!(rr(&Some("w3".into())), Ok("((u32)X[3])".into())); assert!(rr(&None).is_err()); assert!(vreg(&Some("xzr".into())).is_err());
+    }
+    #[test]
+    fn arm64e() {
+        assert_eq!(half_bits(1.0), Ok(0x3c00)); assert_eq!(half_bits(-0.125), Ok(0xb000)); assert_eq!(half_bits(31.0), Ok(0x4fc0));
+        assert!(half_bits(0.1).is_err()); assert!(half_bits(65536.0).is_err());
     }
 }

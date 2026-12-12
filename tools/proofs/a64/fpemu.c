@@ -17,7 +17,7 @@
 #include "a64fspec.h"
 #include "uc.h"
 enum { DATA = 0x10000, DSIZE = 0x10000 };
-u8 G[DATA + DSIZE]; u64 X[32], SP, TPIDR, TPIDRRO; u32 N, Z, C, V; u8 VR[32][16];
+u8 G[DATA + DSIZE]; u64 X[32], SP, TPIDR, TPIDRRO, PSX; u32 N, Z, C, V; u8 VR[32][16];
 static sigjmp_buf stop;
 u64 SYS(u64 n, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5) { (void)n; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; siglongjmp(stop, 3); }
 _Noreturn void trap(u64 pc, const char *why) { (void)pc; (void)why; siglongjmp(stop, 2); }
@@ -38,6 +38,7 @@ int uc_reg_write(uc_engine *uc, int regid, const void *value);
 int uc_reg_read(uc_engine *uc, int regid, void *value);
 int uc_mem_read(uc_engine *uc, uint64_t address, void *bytes, size_t size);
 int uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until, uint64_t timeout, size_t count);
+int uc_ctl(uc_engine *uc, int control, ...);
 
 // a state; stopped: 2 the lifted C trapped (not lifted), 3 another stop
 typedef struct { u64 x[31], sp, next; unsigned nzcv; u8 v[32][16]; int stopped; u64 memsum; } St;
@@ -162,6 +163,26 @@ static u64 dbits(void) {
   if (k < 6) { double d = (double)((int)(rnd() % 4001) - 2000) / (1 << (rnd() % 4)); u64 b; memcpy(&b, &d, 8); return b; }
   return rnd();
 }
+// a half's bits near the edges: zeros, ones, ties, the largest, the smallest normal and subnormals, infinities, NaNs
+// quiet and signalling with payloads
+static u16 hbits(void) {
+  static const u16 e[] = {0, 0x8000, 0x3c00, 0xbc00, 0x3800, 0x3e00, 0x4100, 0xc100, 0x7c00, 0xfc00, 0x7e00, 0xfe00, 0x7e55, 0x7c01, 0xfd00,
+    0x7dff, 0x7bff, 0xfbff, 0x0400, 0x0001, 0x83ff, 0x03ff, 0x3bff, 0x3c01, 0x5bff, 0x6800, 0x7800, 0x7a00, 0x1400, 0x0200, 0x5640, 0xd640};
+  u32 k = rnd() % 8;
+  if (k < 4) return e[rnd() % (sizeof e / sizeof *e)];
+  return (u16)rnd();
+}
+// a double near JavaScript's ToInt32's edges: 2^31 and 2^32 and their neighbours, beyond 2^53, 2^63, 2^84 (no low
+// 32 bits left), fractions both sides of zero, -0, a subnormal
+static u64 jsbits(void) {
+  static const double e[] = {2147483647.0, 2147483648.0, -2147483648.0, -2147483649.0, 2147483647.5, -2147483648.5, 4294967295.0, 4294967296.0,
+    4294967301.0, -4294967301.0, 9007199254740993.0, 1e19, -1e19, 9223372036854775808.0, 19342813113834066795298816.0, 0.5, -0.5, -1.5, 1.5,
+    -0.0, 0x1p-1074, 1e300, 3.0, -7.0, 123456789.75};
+  u32 k = rnd() % 4;
+  if (k < 2) { u64 b; memcpy(&b, &e[rnd() % (sizeof e / sizeof *e)], 8); return b; }
+  if (k < 3) { double d = (double)(i64)rnd() / (double)(1ull << (rnd() % 40)); u64 b; memcpy(&b, &d, 8); return b; }
+  return dbits();
+}
 static void state(const struct Form *f, St *in) {
   memset(in, 0, sizeof *in);
   for (int i = 0; i < 31; i++) in->x[i] = value();
@@ -175,6 +196,22 @@ static void state(const struct Form *f, St *in) {
     for (unsigned i = 0; i < DSIZE; i++) mem0[i] = (u8)rnd();
     in->x[4] = DATA + 0x4000 + rnd() % 0x800; in->x[5] = rnd() % 64;
   }
+  if (!strcmp(f->group, "half")) {   // halves in every lane of every register; an integer to convert near a half's ties and its largest
+    static const u64 ie[] = {2049, 2051, 4097, 65504, 65519, 65520, 0x7fffffff, 0x80000001, 0xffffffffffff0000ull, 0x8010000000000001ull, 0x0000080100000000ull};
+    for (int r = 0; r < 32; r++) for (int l = 0; l < 8; l++) { u16 h = hbits(); memcpy(in->v[r] + 2 * l, &h, 2); }
+    if (rnd() % 2) in->x[4] = rnd() % 2 ? ie[rnd() % (sizeof ie / sizeof *ie)] : (u64)-(i64)ie[rnd() % (sizeof ie / sizeof *ie)];
+  }
+  if (!strcmp(f->group, "sat") && rnd() % 2) {   // lanes at saturation's edges, of a size drawn: the smallest, the largest, -1, 0, 1
+    int es = 1 << (rnd() % 4); u64 e[] = {1ull << (8 * es - 1), (1ull << (8 * es - 1)) - 1, ~0ull, 0, 1};
+    for (int r = 3; r <= 5; r++) for (int l = 0; l < 16 / es; l++) memcpy(in->v[r] + es * l, &e[rnd() % 5], es);
+  }
+  if (!strncmp(f->text, "fmulx", 5) && rnd() % 2) {   // zeros and infinities (FMULX's 2), as singles or as doubles
+    static const u32 es[] = {0, 0x80000000u, 0x7f800000u, 0xff800000u, 0x40000000u};
+    static const u64 ed[] = {0, 0x8000000000000000ull, 0x7ff0000000000000ull, 0xfff0000000000000ull, 0x4000000000000000ull};
+    int d = rnd() % 2;
+    for (int r = 4; r <= 5; r++) for (int l = 0; l < (d ? 2 : 4); l++) { if (d) memcpy(in->v[r] + 8 * l, &ed[rnd() % 5], 8); else memcpy(in->v[r] + 4 * l, &es[rnd() % 5], 4); }
+  }
+  if (!strcmp(f->group, "js")) { u64 b = jsbits(); memcpy(in->v[4], &b, 8); b = jsbits(); memcpy(in->v[31], &b, 8); }
 }
 static void show(const St *in) {
   for (int i = 0; i < 31; i++) printf(" %llx", (unsigned long long)in->x[i]);

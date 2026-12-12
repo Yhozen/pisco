@@ -21,7 +21,7 @@ typedef struct {
   // is not below 4 GiB, or wraps there (the lifted code's memory is wasm's, 32 bits: the proof assumes the guest's
   // addresses are), or when the manual raises an alignment fault (an exclusive or acquire-release access not aligned
   // to its size: the lifted code does not fault, and nothing is claimed about such a state)
-  struct { uint64_t a, v; unsigned n; } st[2];
+  struct { uint64_t a, v; unsigned n; } st[4];   // (STZ2G: four)
   unsigned nst;
   int covered;
 } A64;
