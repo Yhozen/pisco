@@ -555,8 +555,28 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const sends = (r) => (r.flags & 0x40000000) && r.id >= 0x60000000;
     const upload = (r, a, e) => {
       for (const [x, y] of r.held?.length ? rangesPart(r.held, a, e, false) : [[a, e]])
-        for (const [u, v] of r.sent?.length ? rangesPart(r.sent, x, y, false) : [[x, y]]) writeBuf(r.gpu, u, guestBytes(r.backing + u, v - u));
+        for (const [u, v] of r.sent?.length ? rangesPart(r.sent, x, y, false) : [[x, y]]) (v - u >= 65536 && compares(r) ? changed : send)(r, u, v);
       if (sends(r)) r.sent = rangesWith(r.sent || [], a, e);
+    };
+    // A Vulkan buffer the app maps, sent in large ranges: vkQuake binds a 1 MiB storage buffer whole in each draw and
+    // changes a few 4 KiB pages of it a frame. A copy of what was sent (r.shadow) is compared page by page, and only
+    // the pages that differ are sent. (The GPU's writes to such a buffer are read back into guest memory at the end of
+    // the segment, so they differ from the copy and are sent again: the GPU's bytes and the copy never disagree
+    // unseen.)
+    const send = (r, u, v) => writeBuf(r.gpu, u, guestBytes(r.backing + u, v - u));
+    const compares = (r) => !(r.flags & 0x40000000) && r.id >= 0x60000000 && r.backing % 4 === 0 && r.size % 4 === 0;
+    const changed = (r, u, v) => {
+      g.refresh();
+      const fresh = !r.shadow; if (fresh) r.shadow = new Uint32Array(Math.ceil(r.size / 4));
+      const sh = r.shadow, gw = new Uint32Array(g.buf, g.gp(r.backing), sh.length);
+      let run = -1;
+      for (let p = u & ~4095; p < v; p += 4096) {
+        const a = Math.max(u, p) >> 2, e = Math.min(v, p + 4096) + 3 >> 2;
+        let diff = fresh; if (!diff) for (let k = a; k < e; k++) if (gw[k] !== sh[k]) { diff = true; break; }
+        if (diff) { if (run < 0) run = Math.max(u, p); sh.set(gw.subarray(a, e), a); }
+        else if (run >= 0) { send(r, run, p); run = -1; }
+      }
+      if (run >= 0) send(r, run, v);
     };
     // guest bytes of a buffer written here, not on the GPU: its GPU copy is older
     const stale = (r, off, n) => { if (r.sent?.length) { const [a, e] = word4(r, off, n); r.sent = rangesWithout(r.sent, a, e); } };
