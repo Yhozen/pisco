@@ -230,8 +230,9 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   (`rt/windows-x64/vulkan.c`, `vulkan_cmd.c`; its structs' layout generated from Khronos' `vk.xml`,
   `tools/gen-vulkan-layout.py`): Vulkan 1.1, one device on WebGPU, memory in guest memory, buffers and images as
   the ring's resources, command buffers (and secondary ones), copies, fills, updates and clears, fences, binary and
-  timeline semaphores, events. `fixtures/vulkan`'s `vkcopy` prints in Node what MoltenVK prints. Pipelines,
-  descriptor sets, render passes and the swapchain come next (VK2, VK3).
+  timeline semaphores, events; pipelines from SPIR-V, descriptor sets, render passes, draws, dispatches, queries,
+  blits (VK2); the surface and the swapchain on the page (VK3). `tests/run.sh vulkan`: the four fixtures print in
+  Node and Chrome what MoltenVK and SwiftShader print, and Chrome's shots are their pictures.
 - **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
   digest), and the runtime reports them (`host_mtime`; GetFileAttributesExW, FindFirstFile,
   GetFileInformationByHandle, `_stat64`). MeshRenderSample's shader cache stores its sources' times: with every

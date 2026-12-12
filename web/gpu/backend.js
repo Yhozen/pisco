@@ -634,7 +634,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
             } else resource = view(r, { format: f, dim: dimension, mip: d[4], mips: kind === 'uav' ? 1 : Math.min(d[5] === 0xFFFFFFFF || !d[5] ? r.mips - d[4] : d[5], r.mips - d[4]), slice: d[6], slices: dimension === '2d' || dimension === '3d' ? 1 : Math.max(1, Math.min(d[7] || r.depth, r.depth - d[6])), aspect: isDepth(r.format) ? 'depth-only' : 'all' });
           } else if (r) { useBuffer(r); if (kind === 'uav') wrote(r); resource = { buffer: r.gpu }; }
         } else if (rr?.desc && rr.desc[0] && (rr.desc[3] === 1 || rr.desc[3] === 11)) { // a buffer's view in a table: words first element, count, stride (0: 4 bytes); 11: Direct3D 11's BufferEx (images built before d3d11.c sent it as 1)
-          const r = res.get(rr.desc[1]), e = rr.desc[6] || 4, off = rr.desc[4] * e, size = rr.desc[5] * e;
+          // (a typed view's elements, stride 0: a SPIR-V texel buffer's are texels of its format; DXBC's translations
+          // read 4-byte words)
+          const r = res.get(rr.desc[1]), e = rr.desc[6] || (stg.info.spirv && FORMATS[rr.desc[2]] ? texelBytes(FORMATS[rr.desc[2]]) : 4), off = rr.desc[4] * e, size = rr.desc[5] * e;
           if (r && r.dim === 0 && off % 256 === 0 && off < r.size) {
             useBuffer(r, off, size || undefined); if (kind === 'uav') wrote(r, off, size || undefined);
             resource = { buffer: r.gpu, offset: off, size: Math.ceil(Math.min(size || r.size - off, r.size - off) / 4) * 4 };
@@ -783,6 +785,24 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         p.draw(3); p.end();
       }
     };
+    // a blit (Vulkan's vkCmdBlitImage): a region of one level and layer drawn scaled into a region of another, the
+    // source sampled (nearest or linear) as a float texture; mirrored where a region's x1 < x0 or y1 < y0
+    const blitRegion = (a) => {
+      const d = res.get(a[0]), s = res.get(a[6]); if (!d || !s || d.dim === 0 || s.dim === 0) return;
+      const ds = subOf(d, a[1]), ss = subOf(s, a[7]), dr = Array.from(new Int32Array(a.buffer, a.byteOffset + 8, 4)), sr = Array.from(new Int32Array(a.buffer, a.byteOffset + 32, 4));
+      if (!renderable(d.format) || /int$/.test(d.format) || /int$/.test(s.format) || isDepth(s.format) || !(d.gpu.usage & GPUTextureUsage.RENDER_ATTACHMENT)) return skip('a blit of an integer or depth format, or into a texture that cannot be drawn into');
+      syncTitleTexture(s);
+      const tw = Math.max(1, d.width >> ds.mip), th = Math.max(1, d.height >> ds.mip);
+      const x0 = Math.max(0, Math.min(dr[0], dr[2])), y0 = Math.max(0, Math.min(dr[1], dr[3])), x1 = Math.min(tw, Math.max(dr[0], dr[2])), y1 = Math.min(th, Math.max(dr[1], dr[3]));
+      if (x1 <= x0 || y1 <= y0) return;
+      const u = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); temps.push(u);
+      device.queue.writeBuffer(u, 0, new Float32Array([...dr, ...sr, Math.max(1, s.width >> ss.mip), Math.max(1, s.height >> ss.mip), 0, 0]));
+      const pl = blitPipe(d.format), p = enc.beginRenderPass({ colorAttachments: [{ view: view(d, { format: d.format, dim: '2d', mip: ds.mip, slice: ds.layer }), loadOp: 'load', storeOp: 'store' }] });
+      p.setPipeline(pl); p.setScissorRect(x0, y0, x1 - x0, y1 - y0);
+      p.setBindGroup(0, device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: [{ binding: 0, resource: view(s, { format: s.format, dim: '2d', mip: ss.mip, slice: ss.layer }) },
+        { binding: 1, resource: blitSampler(a[12]) }, { binding: 2, resource: { buffer: u } }] }));
+      p.draw(3); p.end();
+    };
     // ClearUnorderedAccessView of a texture: render passes that clear the view's slices (its texture can be rendered to)
     const clearUAV = (a) => {
       const r = res.get(a[1]); if (!r || r.dim === 0) return;
@@ -796,6 +816,67 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       }
     };
     const location = (p) => ({ id: p[0], type: p[1], sub: p[2], offset: u64(p[3], p[4]), format: p[5], width: p[6], height: p[7], depth: p[8], pitch: p[9] });
+    // Copies between a buffer's placed footprint and a texture (box: the source box, of the texture or of the footprint).
+    // WebGPU's copies take rows of a multiple of 256 bytes; a footprint's rows may be any (Vulkan's bufferRowLength,
+    // Direct3D 11's UpdateSubresource). Other rows go through a buffer of rows of 256: copied one by one on the GPU when
+    // the footprint's offset, pitch and rows are multiples of 4 (copyBufferToBuffer's), else through guest memory
+    // (writeTexture takes any rows; a read-back is written there row by row), after the work before has run.
+    // (the footprint's span: from its offset to the end of its last row's texels; rows: of texel blocks)
+    const footprint = (fp, f, box, dep) => {
+      const bl = blockOf(f), bpe = texelBytes(f), wdt = box ? box[3] - box[0] : fp.width, hgt = box ? box[4] - box[1] : fp.height;
+      const rows = Math.ceil(hgt / bl), perImage = Math.ceil(fp.height / bl), rowBytes = Math.ceil(wdt / bl) * bpe;
+      return { bl, wdt, hgt, rows, perImage, rowBytes, span: fp.pitch * (perImage * (dep - 1) + rows - 1) + rowBytes, at: (z, r) => z * perImage * fp.pitch + r * fp.pitch };
+    };
+    const byRows = (fp, rowBytes) => fp.offset % 4 === 0 && fp.pitch % 4 === 0 && rowBytes % 4 === 0;
+    const writeTex = (dst, src, layout, size) => {
+      if (writeShared) { try { device.queue.writeTexture(dst, src, layout, size); return; } catch (e) { writeShared = false; } }
+      device.queue.writeTexture(dst, src.slice(), layout, size);
+    };
+    async function bufferToTexture(s, sl, d, dl, box, [x, y, z]) {
+      const m = subOf(d, dl.sub), dep = box ? box[5] - box[2] : sl.depth, f = footprint(sl, d.format, box, dep);
+      const off = sl.offset + (box ? box[2] * f.perImage * sl.pitch + box[1] / f.bl * sl.pitch + box[0] / f.bl * texelBytes(d.format) : 0);
+      // block-compressed: the copy covers whole 4x4 blocks (a mip smaller than a block included)
+      const dst = { texture: d.gpu, mipLevel: m.mip, origin: { x, y, z: d.dim === 3 ? z : m.layer } }, size = { width: Math.ceil(f.wdt / f.bl) * f.bl, height: Math.ceil(f.hgt / f.bl) * f.bl, depthOrArrayLayers: dep };
+      if (sl.pitch % 256 === 0) {
+        useBuffer(s, off, f.span);
+        enc.copyBufferToTexture({ buffer: s.gpu, offset: off, bytesPerRow: sl.pitch, rowsPerImage: f.perImage }, dst, size);
+      } else if (byRows({ offset: off, pitch: sl.pitch }, f.rowBytes)) {
+        useBuffer(s, off, f.span);
+        const ap = Math.ceil(f.rowBytes / 256) * 256, staging = device.createBuffer({ size: ap * f.rows * dep, usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST }); temps.push(staging);
+        for (let k = 0; k < dep; k++) for (let r = 0; r < f.rows; r++) enc.copyBufferToBuffer(s.gpu, off + f.at(k, r), staging, (k * f.rows + r) * ap, f.rowBytes);
+        enc.copyBufferToTexture({ buffer: staging, bytesPerRow: ap, rowsPerImage: f.rows }, dst, size);
+      } else if (s.backing) {
+        await flush();   // (the buffer's bytes as the work before left them; the texture's earlier use first)
+        writeTex(dst, guestBytes(s.backing + off, f.span), { bytesPerRow: sl.pitch, rowsPerImage: f.perImage }, size);
+      } else skip('a copy to a texture from rows that are not 4-byte aligned in a buffer only the GPU has');
+    }
+    async function textureToBuffer(s, sl, d, dl, box) {
+      syncTitleTexture(s);
+      const m = subOf(s, sl.sub), dep = box ? box[5] - box[2] : dl.depth, f = footprint(dl, s.format, box, dep);
+      const src = { texture: s.gpu, mipLevel: m.mip, origin: { x: box ? box[0] : 0, y: box ? box[1] : 0, z: s.dim === 3 ? (box ? box[2] : 0) : m.layer } }, size = { width: f.wdt, height: f.hgt, depthOrArrayLayers: dep };
+      // (bytes of the span between the rows are not written: they are the backing's, uploaded first)
+      const gaps = f.rowBytes < dl.pitch || f.rows < f.perImage;
+      if (dl.pitch % 256 === 0 || byRows(dl, f.rowBytes)) {
+        if (gaps) useBuffer(d, dl.offset, f.span);
+        if (dl.pitch % 256 === 0) enc.copyTextureToBuffer(src, { buffer: d.gpu, offset: dl.offset, bytesPerRow: dl.pitch, rowsPerImage: f.perImage }, size);
+        else {
+          const ap = Math.ceil(f.rowBytes / 256) * 256, staging = device.createBuffer({ size: ap * f.rows * dep, usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST }); temps.push(staging);
+          enc.copyTextureToBuffer(src, { buffer: staging, bytesPerRow: ap, rowsPerImage: f.rows }, size);
+          for (let k = 0; k < dep; k++) for (let r = 0; r < f.rows; r++) enc.copyBufferToBuffer(staging, (k * f.rows + r) * ap, d.gpu, dl.offset + f.at(k, r), f.rowBytes);
+        }
+        wrote(d, dl.offset, f.span);
+      } else if (d.backing) {
+        await flush();
+        const ap = Math.ceil(f.rowBytes / 256) * 256, staging = device.createBuffer({ size: ap * f.rows * dep, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), ce = device.createCommandEncoder();
+        ce.copyTextureToBuffer(src, { buffer: staging, bytesPerRow: ap, rowsPerImage: f.rows }, size);
+        device.queue.submit([ce.finish()]);
+        await staging.mapAsync(GPUMapMode.READ); stats.readbacks++;
+        const got = new Uint8Array(staging.getMappedRange());
+        // (the GPU's copy of these bytes is older now: work that reads them uploads them from the backing)
+        for (let k = 0; k < dep; k++) for (let r = 0; r < f.rows; r++) guestBytes(d.backing + dl.offset + f.at(k, r), f.rowBytes).set(got.subarray((k * f.rows + r) * ap, (k * f.rows + r) * ap + f.rowBytes));
+        staging.unmap(); staging.destroy();
+      } else skip('a copy from a texture to rows that are not 4-byte aligned in a buffer only the GPU has');
+    }
     // the segment so far goes to the GPU; what it wrote of guest memory comes back before this returns
     const flush = async () => {
       endPass(); flushClears();
@@ -884,6 +965,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         case GPU.L_RESOLVE: endPass(); flushClears(); resolveTexture(a); break;
         case GPU.L_GENERATE_MIPS: endPass(); flushClears(); generateMips(a); break;
         case GPU.L_CLEAR_UAV: endPass(); flushClears(); clearUAV(a); break;
+        case GPU.L_BLIT: endPass(); flushClears(); blitRegion(a); break;
         case GPU.L_DRAW: await draw(false, a); break;
         case GPU.L_DISPATCH: await dispatch(a); break;
         case GPU.L_DRAW_INDEXED: await draw(true, [a[0], a[1], a[2], a[3] | 0, a[4]]); break;
@@ -903,19 +985,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           const d = res.get(dl.id), s = res.get(sl.id); if (!d || !s) break;
           wroteDepth(d);
           const sub = (r, x) => ({ mipLevel: x % r.mips, layer: Math.floor(x / r.mips) });
-          if (dl.type === 0 && sl.type === 1) { // buffer footprint -> texture
-            const m = sub(d, dl.sub), bl = blockOf(d.format);
-            const wdt = box ? box[3] - box[0] : sl.width, hgt = box ? box[4] - box[1] : sl.height, dep = box ? box[5] - box[2] : sl.depth;
-            const off = sl.offset + (box ? box[1] / bl * sl.pitch + box[0] / bl * (d.format.startsWith('bc') ? (d.format.startsWith('bc1') || d.format.startsWith('bc4') ? 8 : 16) : 4) : 0);
-            useBuffer(s, off, sl.pitch * Math.ceil(hgt / bl) * dep);
-            // block-compressed: the copy covers whole 4x4 blocks (a mip smaller than a block included)
-            enc.copyBufferToTexture({ buffer: s.gpu, offset: off, bytesPerRow: sl.pitch, rowsPerImage: Math.ceil(sl.height / bl) }, { texture: d.gpu, mipLevel: m.mipLevel, origin: { x: a[10], y: a[11], z: d.dim === 3 ? a[12] : m.layer } }, { width: Math.ceil(wdt / bl) * bl, height: Math.ceil(hgt / bl) * bl, depthOrArrayLayers: dep });
-          } else if (dl.type === 1 && sl.type === 0) { // texture -> buffer footprint
-            syncTitleTexture(s);
-            const m = sub(s, sl.sub), hgt = box ? box[4] - box[1] : dl.height, dep = box ? box[5] - box[2] : dl.depth;
-            enc.copyTextureToBuffer({ texture: s.gpu, mipLevel: m.mipLevel, origin: { x: box ? box[0] : 0, y: box ? box[1] : 0, z: s.dim === 3 ? (box ? box[2] : 0) : m.layer } }, { buffer: d.gpu, offset: dl.offset, bytesPerRow: dl.pitch, rowsPerImage: Math.ceil(dl.height / blockOf(s.format)) }, { width: box ? box[3] - box[0] : dl.width, height: hgt, depthOrArrayLayers: dep });
-            wrote(d, dl.offset, dl.pitch * Math.ceil(hgt / blockOf(s.format)) * dep);
-          } else if (dl.type === 0 && sl.type === 0) {
+          if (dl.type === 0 && sl.type === 1) await bufferToTexture(s, sl, d, dl, box, [a[10], a[11], a[12]]); // buffer footprint -> texture
+          else if (dl.type === 1 && sl.type === 0) await textureToBuffer(s, sl, d, dl, box); // texture -> buffer footprint
+          else if (dl.type === 0 && sl.type === 0) {
             syncTitleTexture(s);
             const ms = sub(s, sl.sub), md = sub(d, dl.sub);
             const wd = Math.max(1, s.width >> ms.mipLevel), ht = Math.max(1, s.height >> ms.mipLevel);
@@ -957,6 +1029,21 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
 }` });
   const mipPipes = new Map();
   const mipPipe = (f) => { let p = mipPipes.get(f); if (!p) mipPipes.set(f, p = device.createRenderPipeline({ layout: 'auto', vertex: { module: mipModule, entryPoint: 'vs' }, fragment: { module: mipModule, entryPoint: 'fs', targets: [{ format: f }] }, primitive: { topology: 'triangle-list' } })); return p; };
+  // ---- GPU_L_BLIT: each pixel of the destination region reads the source where it falls in the source region ----
+  // (b.dst, b.src: x0, y0, x1, y1 in texels; b.size: the source level's size; a full-screen triangle, scissored)
+  const blitRegionModule = device.createShaderModule({ code: `
+struct B { dst: vec4f, src: vec4f, size: vec2f, pad: vec2f };
+@group(0) @binding(0) var t: texture_2d<f32>;
+@group(0) @binding(1) var s: sampler;
+@group(0) @binding(2) var<uniform> b: B;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); return vec4f(p * vec2f(2, -2) + vec2f(-1, 1), 0, 1); }
+@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+  let u = (p.xy - b.dst.xy) / (b.dst.zw - b.dst.xy);
+  return textureSampleLevel(t, s, mix(b.src.xy, b.src.zw, u) / b.size, 0.0);
+}` });
+  const blitPipes = new Map(), blitSamplers = [];
+  const blitPipe = (f) => { let p = blitPipes.get(f); if (!p) blitPipes.set(f, p = device.createRenderPipeline({ layout: 'auto', vertex: { module: blitRegionModule, entryPoint: 'vs' }, fragment: { module: blitRegionModule, entryPoint: 'fs', targets: [{ format: f }] }, primitive: { topology: 'triangle-list' } })); return p; };
+  const blitSampler = (linear) => (blitSamplers[linear ? 1 : 0] ??= device.createSampler({ minFilter: linear ? 'linear' : 'nearest', magFilter: linear ? 'linear' : 'nearest' }));
   // ClearUnorderedAccessViewFloat's values as they are; Uint's into an integer format as they are, into a float or
   // normalized one as each channel's bits (Direct3D 11's rule)
   const half = (b) => { const e = (b >> 10) & 31, m = b & 1023, v = e === 0 ? m / 1024 * 2 ** -14 : e === 31 ? (m ? NaN : Infinity) : (1 + m / 1024) * 2 ** (e - 15); return b & 0x8000 ? -v : v; };

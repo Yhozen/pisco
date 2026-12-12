@@ -219,6 +219,10 @@
 // They are the backing's again. keep 1: the app writes only some of them, so what the GPU wrote of them is read back
 // into the backing first, and the front end waits for that
 #define GPU_L_BUFFER_HOME 39
+// a region of a texture drawn into a region of another, scaled (Vulkan's vkCmdBlitImage): destination id, subresource,
+// x0, y0, x1, y1, source id, subresource, x0, y0, x1, y1 (signed; x1 < x0 or y1 < y0 mirrors), filter (0 nearest, 1
+// linear). The destination's format can be drawn into; the source's is sampled as a float
+#define GPU_L_BLIT 40
 
 // ---- descriptors: 32-byte records the front end writes into descriptor heaps in guest memory ----
 #define GPU_DESC_BYTES 32

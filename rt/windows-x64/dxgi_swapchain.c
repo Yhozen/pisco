@@ -119,25 +119,26 @@ IMP(dxgi, SwapChain_GetBuffer) { SC; u32 i = (u32)ARG(1); if (self->d3d11) { RET
 // SW_EXIT_FRAMES=N ends the process after N presents (pisco build's shader step: the run only lists the shaders)
 void rt_exit_process(u32 code);
 void rt_call_stats_print(const char *title, const char *dlls); // process.c (SW_CALL_STATS)
-// a session's `shot` step (rt/input.c): the checkpoint line, with the Direct3D 12 and DXGI methods called since the
+// a session's `shot` step (rt/input.c): the checkpoint line, with the Direct3D, DXGI and Vulkan calls made since the
 // last one (SW_CALL_STATS=1), and the frame just presented marked for the host to save
 void rt_session_shot(const char *name, u32 frame) {
   char title[96]; snprintf(title, sizeof title, "checkpoint %s frame %u", name, frame); rt_log("%s", title);
-  snprintf(title, sizeof title, "calls before checkpoint %s", name); rt_call_stats_print(title, "d3d11.dll,d3d12.dll,dxgi.dll,d3dcompiler_47.dll");
+  snprintf(title, sizeof title, "calls before checkpoint %s", name); rt_call_stats_print(title, "d3d11.dll,d3d12.dll,dxgi.dll,d3dcompiler_47.dll,vulkan-1.dll,vulkan_1.dll");
   if (!rt_gpu_ring) return;
   char text[64]; int n = snprintf(text, sizeof text, "shot %s", name);
   u8 *p = rt_gpu_rec_begin(GPU_R_MARK, (u32)n); memcpy(p, text, (size_t)n); rt_gpu_rec_end();
 }
-IMP(dxgi, SwapChain_Present) {
-  SC; u32 interval = (u32)ARG(1);
-  if (self->d3d11) { rt_d3d11_present(); rt_gpu_present(rt_d3d11_id(self->buffers[0]), ++self->frames, interval); }
-  else { rt_gpu_present(d3d12_id_of(self->buffers[self->index]), ++self->frames, interval); self->index = (self->index + 1) % self->count; }
+// A desktop app's frame shown: the texture presented (frame: the count of frames so far, from 1), then SW_EXIT_FRAMES,
+// the page's input, the session's steps, and the frame's time. DXGI's Present and Vulkan's vkQueuePresentKHR
+// (rt/windows-x64/vulkan_wsi.c) both end here.
+void rt_desktop_present(u32 resource, u64 frame, u32 interval) {
+  rt_gpu_present(resource, frame, interval);
   static s64 exit_after = -1; if (exit_after < 0) { const char *e = getenv("SW_EXIT_FRAMES"); exit_after = e ? atoll(e) : 0; }
-  if (exit_after && self->frames >= (u64)exit_after) { rt_log("exit after %llu frames (SW_EXIT_FRAMES)", (unsigned long long)self->frames); rt_exit_process(0); }
+  if (exit_after && frame >= (u64)exit_after) { rt_log("exit after %llu frames (SW_EXIT_FRAMES)", (unsigned long long)frame); rt_exit_process(0); }
   // a desktop app's session plays on (rt/input.c); on a virtual clock (SW_CLOCK) a frame is its time, nothing waits
   input_poll();
-  session_frame((u32)self->frames);
-  if (rt_clock_virtual()) { rt_clock_advance_frame(); RET(S_OK); return; }
+  session_frame((u32)frame);
+  if (rt_clock_virtual()) { rt_clock_advance_frame(); return; }
   if (interval && !d3d12_pace_off()) {
     static u64 next; u64 now = (u64)host_now_us(), period = 16667ull * (interval > 4 ? 4 : interval);
     // (a frame that comes later than its time is shown at once: the wait is only what is left of the period. An app
@@ -147,6 +148,11 @@ IMP(dxgi, SwapChain_Present) {
     if (next > now) { struct timespec ts = {(time_t)((next - now) / 1000000), (long)((next - now) % 1000000) * 1000}; nanosleep(&ts, 0); }
     else next = now;
   }
+}
+IMP(dxgi, SwapChain_Present) {
+  SC; u32 interval = (u32)ARG(1);
+  if (self->d3d11) { rt_d3d11_present(); rt_desktop_present(rt_d3d11_id(self->buffers[0]), ++self->frames, interval); }
+  else { u32 id = d3d12_id_of(self->buffers[self->index]); self->index = (self->index + 1) % self->count; rt_desktop_present(id, ++self->frames, interval); }
   RET(S_OK);
 }
 IMP(dxgi, SwapChain_Present1) { imp_dxgi_SwapChain_Present(c); }
