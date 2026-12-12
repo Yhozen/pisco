@@ -291,6 +291,23 @@ void rt_msvcrt_format(Cpu *c, u64 file, u64 buf, u64 cap, u64 fmt, u64 va, int *
   Args a = {c, 0, va, 0}; format(&o, GSTR(fmt), &a);
   *len = (int)o.len;
 }
+// fscanf: the conversions on the stream's next bytes (at most 4 KiB of them), then the stream left just after what they
+// read. EOF when the stream is at its end before any; a stream that is not a file (the console) has nothing to read.
+int rt_vsscanf_n(Cpu *c, const char *in, const char *f, u64 va, int *consumed);   // rt/ucrt.c
+int rt_msvcrt_scan(Cpu *c, u64 file, u64 fmt, u64 va) {
+  Stream *s = stream(file); if (!s || !s->vf) return -1;
+  char buf[4097]; int n = 0, had = s->unget >= 0;
+  if (had) buf[n++] = (char)s->unget;
+  u64 *pos = vfs_pos(s->vf), at = *pos;
+  u32 want = (u32)(sizeof buf - 1) - (u32)n; s64 k = vfs_read(s->vf, buf + n, want); if (k > 0) n += (int)k;
+  buf[n] = 0;
+  if (!n) { s->eof = 1; return -1; }
+  int used = 0, r = rt_vsscanf_n(c, buf, GSTR(fmt), va, &used);
+  if (had && used) s->unget = -1;
+  *pos = at + (u64)(used - (had && used ? 1 : 0));
+  if (used >= n && k < (s64)want) s->eof = 1;
+  return r;
+}
 IMP(msvcrt, __set_app_type) {}
 IMP(msvcrt, __setusermatherr) {}
 IMP(msvcrt, _initterm) { for (u64 p = ARG(0), e = ARG(1); p < e; p += PTR_SIZE) { u64 f = MP(p); if (f) rt_guest_call(c, f, 0, 0, 0, 0); } }
@@ -333,9 +350,42 @@ IMP(msvcrt, longjmp) {
   longjmp(*(jmp_buf *)l->jb, 1);
 }
 #else
-IMP(msvcrt, _setjmp3) { RET(0); } // 64-bit: longjmp is not supported yet, a setjmp that only ever returns once
-IMP(msvcrt, _setjmp) { RET(0); }
-IMP(msvcrt, longjmp) { rt_fatal("longjmp is not implemented yet (from 0x%llx)", (u64)MP(R[RSP])); }
+// setjmp / longjmp for 64-bit code, as for 32-bit code above. MSVC's _JUMP_BUFFER: Frame, Rbx, Rsp, Rbp, Rsi, Rdi,
+// R12 to R15, Rip, MxCsr, FpCsr, Spare, Xmm6 to Xmm15 (16 bytes each). Frame is where Windows' longjmp unwinds to
+// (running the __finally blocks and destructors on the way); here it keeps the entry stack pointer of the lifted
+// function the setjmp is in, whose landing (the lifter makes the return address of a call to a setjmp import a
+// landing pad) the longjmp resumes at. No frame's unwind handler runs. The innermost landing at setjmp is its
+// caller's own only because of those pads: code lifted before them (crates/lifter SETJMP64) must be lifted again.
+void rt_save_jmp(Cpu *c, u64 b) {   // (rt/ucrt.c's __intrinsic_setjmp too)
+  M64(b) = c->landing ? c->landing->entry_rsp : 0; M64(b + 8) = R[RBX]; M64(b + 16) = R[RSP] + 8; M64(b + 24) = R[RBP];
+  M64(b + 32) = R[RSI]; M64(b + 40) = R[RDI]; for (int i = 0; i < 4; i++) M64(b + 48 + 8 * i) = R[12 + i];
+  M64(b + 80) = M64(R[RSP]); M32(b + 88) = c->mxcsr; M16(b + 92) = c->fcw; M16(b + 94) = 0;   // where it returns
+  for (int i = 0; i < 10; i++) memcpy((void *)GP(b + 96 + 16 * i), &c->x[6 + i], 16);
+}
+IMP(msvcrt, _setjmp3) { rt_save_jmp(c, ARG(0)); RET(0); }
+IMP(msvcrt, _setjmp) { rt_save_jmp(c, ARG(0)); RET(0); }   // (jmp_buf, frame)
+IMP(msvcrt, longjmp) {
+  u64 b = ARG(0), want = M64(b), at = M64(b + 80); u32 v = (u32)ARG(1) ? (u32)ARG(1) : 1;
+  Landing *l = c->landing;
+  while (l && l->entry_rsp != want) l = l->prev;
+  if (!want || !l) rt_fatal("longjmp to 0x%llx: the frame its setjmp was called in (entry RSP 0x%llx) has no landing", (unsigned long long)at, (unsigned long long)want);
+  R[RBX] = M64(b + 8); R[RSP] = M64(b + 16); R[RBP] = M64(b + 24); R[RSI] = M64(b + 32); R[RDI] = M64(b + 40);
+  for (int i = 0; i < 4; i++) R[12 + i] = M64(b + 48 + 8 * i);
+  c->mxcsr = M32(b + 88); for (int i = 0; i < 10; i++) memcpy(&c->x[6 + i], (void *)GP(b + 96 + 16 * i), 16);
+  R[RAX] = v;
+  c->landing = l; l->resume = at;
+  if (rt_trace) rt_log("longjmp to 0x%llx (%u)", (unsigned long long)at, v);
+  longjmp(*(jmp_buf *)l->jb, 1);
+}
+// What a MinGW DLL's own C runtime start calls (the 32-bit runtime's are in rt/windows-x86/msvcrt32.c): its atexit
+// takes the C runtime's numbered lock and adds the function to the DLL's table, which runs when the DLL is unloaded.
+// A lifted DLL is never unloaded: the function is taken and never run.
+IMP(msvcrt, __dllonexit) { RET(ARG(0)); }    // (function, &begin, &end)
+static pthread_mutex_t crt_locks[64];
+static pthread_once_t crt_locks_once = PTHREAD_ONCE_INIT;
+static void crt_locks_init(void) { pthread_mutexattr_t a; pthread_mutexattr_init(&a); pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE); for (int i = 0; i < 64; i++) pthread_mutex_init(&crt_locks[i], &a); }
+IMP(msvcrt, _lock) { pthread_once(&crt_locks_once, crt_locks_init); pthread_mutex_lock(&crt_locks[ARG(0) & 63]); }
+IMP(msvcrt, _unlock) { pthread_once(&crt_locks_once, crt_locks_init); pthread_mutex_unlock(&crt_locks[ARG(0) & 63]); }
 #endif
 
 // ---- memory ----
@@ -856,3 +906,5 @@ IMP(msvcrt, _wgetcwd) { // (buffer or 0, size)
 }
 IMP(msvcrt, _wgetenv_s) { if (ARG(0)) M64(ARG(0)) = 0; if (ARG(1) && ARG(2)) M16(ARG(1)) = 0; RET(0); }   // (&length, buffer, size, name): no variables are set
 IMP(msvcrt, _wputenv_s) { RET(0); }
+IMP(msvcrt, _putenv) { RET(ARG(0) && strchr(GSTR(ARG(0)), '=') ? 0 : -1); }   // ("NAME=value"): accepted, not kept (SetEnvironmentVariableW's too)
+IMP(msvcrt, _putenv_s) { RET(ARG(0) && ARG(1) ? 0 : 22); }   // (name, value): EINVAL without them

@@ -343,8 +343,10 @@
 #            screen: the window from a pisco:// link, isolation and WebGPU, a second instance's link, Doom's first
 #            frame (the official image, pulled), the server it starts stopped on quit. Skipped without
 #            launcher/shell/node_modules (npm ci there). Not a default step
-# Default: build layout gen pagebuild spec store node bench loops cost win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
+# Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
+# Exit status 1 if a step fails.
 set -uo pipefail
+default="build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq cost rv64insn a64insn a64svc win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv folded"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -799,7 +801,7 @@ WINSDK=${WINSDK:-$HOME/winsdk}
 SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.zip}
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
-for s in ${*:-build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq cost rv64insn a64insn a64svc win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv folded}; do case $s in
+for s in ${*:-$default}; do case $s in
   build)  step build build ;;
   layout) step layout tests/layout.sh ;;
   gen)    step gen tests/gen.sh ;;

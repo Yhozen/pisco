@@ -327,12 +327,22 @@ fit. Push constants are root constants at space 9, register 0 (`cbv`), read as `
 @binding(900)` (their offsets are std430's). The builder's `tools/shader-prep.mjs` prepares a module with spirv-opt
 (combined image samplers split, spec constant operations folded) and its own steps (`web/gpu/spirv-prep.js`), then naga.
 A spec constant stays a WGSL override `@id(<constant id>)`, which a pipeline's specialization sets; one naga cannot keep
-(an `OpSpecConstantOp`'s operand, an array length, the workgroup size) is frozen at its default. The vertex position's
+(an array length, the workgroup size, an operand of an `OpSpecConstantOp` that is not a 32-bit scalar operation) is
+frozen at its default. An `OpSpecConstantOp` of 32-bit scalars stays an override without `@id`, initialised from the
+others, so it follows the specialization. An input attachment is a 2D texture (multisampled where it was) that the
+shader loads at its pixel's position. A uniform texel buffer is a read-only storage buffer of 32-bit words that the
+shader decodes by the format the override `pisco_texel_<n>_format` says (a DXGI format, default 28,
+`R8G8B8A8_UNORM`), which a host sets from the view bound there ([host.md](host.md#rings)). An array of N images or
+samplers is N bindings at registers b to b + N - 1: the first at the array's own `@binding`, the others at
+`@binding(901)` and up of the group, in order. The vertex position's
 y is multiplied by the override `pisco_ysign` (-1: Vulkan's y down; +1 for a pipeline drawn with a negative-height
 viewport). The JSON says, beside `stage`, `inputs` (`{semantic: "LOC", index, location}`: a vertex input by its
 location), `resources` (`{kind, space, register, count, resourceKind, group, binding}`, `push: true` for push
-constants; only those an entry point uses) and `workgroup`: `spirv: 1`; `entry` (the first entry point's WGSL name) and
+constants, `readonly: true` for a storage buffer no stage of the module writes, `texel: "<override>"` for a uniform
+texel buffer; only those an entry point uses) and `workgroup`: `spirv: 1`; `entry` (the first entry point's WGSL name) and
 `entries` (`{name, stage, wgsl}`: each one's SPIR-V name, stage, WGSL name); `specs` (`{id, type, bits}`: those kept as
 overrides, their defaults' bits); `frozen` (the same, for those frozen); `ysign` (a vertex shader: `"pisco_ysign"`);
 `notes` (what was changed for naga: `isnan`, `isinf`, `pointsize`, `std140 arrays (<n>)`, `every spec constant
-frozen`).
+frozen`, `structs that start past 0 (<n>)`, `input attachments (<n> reads)`, `texel buffers (<n>)`, `arrays of images
+(<n>)`, and for Chrome: `<n> workgroup atomic loads uniform`, an `atomicLoad` of a workgroup atomic whose value decides
+whether a barrier runs made a `workgroupUniformLoad`).

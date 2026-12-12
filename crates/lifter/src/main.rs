@@ -1607,6 +1607,8 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                     FlowControl::Call => {
                         if !m32 {
                             calls.insert(ins.near_branch_target());
+                            // 64-bit `call thunk` to a setjmp import: a longjmp resumes after the call (rt/msvcrt.c)
+                            if SETJMP64.iter().any(|n| is_import_thunk(img, ins.near_branch_target(), n)) { f.pads.insert(next); work.push(next); }
                         } else if is_near(&ins) && ins.near_branch_target() != next {
                             calls.insert(ins.near_branch_target()); // (`call $+5` only pushes its return address)
                             if is_setjmp_thunk(img, ins.near_branch_target()) { f.pads.insert(next); work.push(next); }   // (a longjmp resumes there)
@@ -1626,6 +1628,11 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                                 f.pads.insert(next);
                                 work.push(next);
                             }
+                        }
+                        // 64-bit `call [rip+slot]` to a setjmp import: the same
+                        if !m32 && ins.is_ip_rel_memory_operand() && img.imports.iter().any(|(slot, n)| *slot == ins.ip_rel_memory_address() && SETJMP64.iter().any(|x| n.rsplit('!').next() == Some(*x))) {
+                            f.pads.insert(next);
+                            work.push(next);
                         }
                         if !m32 && ins.is_ip_rel_memory_operand() && img.imports.iter().any(|(slot, n)| *slot == ins.ip_rel_memory_address() && n.ends_with("!_CxxThrowException")) {
                             calls.extend(throw_info_functions(img, &f.insns, &ins));
@@ -4864,6 +4871,9 @@ fn is_import_thunk(img: &Image, at: u64, name: &str) -> bool {
     let i = d.decode();
     i.mnemonic() == Mnemonic::Jmp && i.is_ip_rel_memory_operand() && img.imports.iter().any(|(slot, n)| *slot == i.ip_rel_memory_address() && n.ends_with(&format!("!{name}")))
 }
+/// 64-bit: the setjmps (MSVC's compiler calls `__intrinsic_setjmp`; MinGW's headers `_setjmp` and `_setjmpex`); a call
+/// to one returns twice, the second time from a longjmp, so its return address is a landing pad
+const SETJMP64: [&str; 4] = ["__intrinsic_setjmp", "_setjmp", "setjmp", "_setjmpex"];
 /// 32-bit: is `at` an import slot of a setjmp, or a thunk (`jmp [slot]`) to one? A call to it returns twice.
 fn is_setjmp_slot(img: &Image, slot: u64) -> bool {
     img.imports.iter().any(|(s, n)| *s == slot && ["!_setjmp3", "!_setjmp", "!setjmp"].iter().any(|x| n.ends_with(x)))
