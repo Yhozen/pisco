@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# A spike, not merged: each default step of tests/run.sh run alone, untraced, then twice under a tracer (strace, or
+# fsatrace, which needs no root), to learn what each step reads and writes. The traces are the run's artifacts.
+name: spike-trace
+on:
+  push:
+    branches: ['spike/trace-steps']
+permissions:
+  contents: read
+jobs:
+  trace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        tracer: [strace, fsatrace]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: toolchains (tests.yml's, restored)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/tools
+            ~/.cargo/bin/naga
+          key: toolchain-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}
+      - name: setup (as tests.yml's)
+        run: |
+          sudo apt-get install -y -q lld
+          tools/setup-toolchain.sh wasi mingw rust naga reuse musl
+      - name: cargo (tests.yml's, restored)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+            fixtures/*/target
+          key: cargo-${{ hashFiles('**/Cargo.lock') }}-${{ hashFiles('crates/**', 'fixtures/**') }}
+          restore-keys: cargo-${{ hashFiles('**/Cargo.lock') }}-
+      - name: the tracer
+        run: |
+          if [ "${{ matrix.tracer }}" = strace ]; then sudo apt-get install -y -q strace; strace -V | head -1
+          else
+            git clone -q https://github.com/jacereda/fsatrace /tmp/fsatrace && git -C /tmp/fsatrace checkout -q 4d4a967293eed5bd2a0298c5be6858e3f7fccb28
+            make -C /tmp/fsatrace > /dev/null && sudo cp /tmp/fsatrace/fsatrace /tmp/fsatrace/fsatrace.so /usr/local/bin/ && ls -la /usr/local/bin/fsatrace*
+          fi
+      - name: each step alone, untraced, then twice traced
+        env: { TRACER: "${{ matrix.tracer }}" }
+        run: |
+          set -u
+          steps=$(sed -n 's/^for s in \${\*:-\([^}]*\)}.*/\1/p' tests/run.sh)
+          echo "steps: $steps"
+          o=out/spike/$TRACER; mkdir -p $o
+          echo "$(uname -a); $(nproc) cpus; $(git rev-parse HEAD)" > $o/machine.txt
+          now() { date +%s.%N; }
+          for pass in plain A B; do
+            for s in $steps; do
+              t0=$(now)
+              case $pass-$TRACER in
+                plain-*) tests/run.sh $s > $o/$s.$pass.out 2>&1 ;;
+                *-strace) strace -f -qq -ttt -y -s 4096 -e trace=%file,%process,getdents64,fchdir -e signal=none \
+                            -o $o/$s.$pass.trace tests/run.sh $s > $o/$s.$pass.out 2>&1 ;;
+                *-fsatrace) fsatrace rwmdqt $o/$s.$pass.trace -- tests/run.sh $s > $o/$s.$pass.out 2>&1 ;;
+              esac
+              rc=$?; t1=$(now)
+              echo "$pass $s $rc $(echo "$t1 - $t0" | bc) $(head -c 160 $o/$s.$pass.out | head -1)" | tee -a $o/times.txt
+              [ -f $o/$s.$pass.trace ] && gzip -f $o/$s.$pass.trace
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "spike-${{ matrix.tracer }}", path: "out/spike/", retention-days: 14 }
