@@ -3,10 +3,5 @@
 # stop, ub; in that order), and the forms `check.sh test` lets differ from Unicorn or not be lifted. The leg fails when
 # a run finds another list: a new failure, or one of these gone, and then its line goes too.
 
-# check.sh's link of the lifted C as wasm (intlink.c): the CAS, SWP and min/max atomics call clang's
-# __atomic_compare_exchange, __atomic_load and __atomic_exchange (it takes G's alignment, 1, for MP's address), which
-# wasm has not got
-intlink link
-
 # (no form since 2026-12-08: the 36 forms of docs/research/formal-verification.md's AArch64 section were fixed in
 # crates/lifter/src/a64.rs and tools/multiisa/a2c/a2c.py)
