@@ -1,0 +1,129 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# tests/gfx/vulkan.sh: the Vulkan fixtures (fixtures/vulkan: vkcopy, vktriangle, vkcompute, vktextures), built by
+# fixtures/vulkan/build.sh (Windows programs, and the same C for this machine), then in three parts, each said per
+# program as PASS or FAIL:
+# oracle  the programs built for this machine, run with --save on its Vulkan loader's own driver (MoltenVK on a Mac,
+#         say) and, when it is there, on Chrome's SwiftShader too (its ICD file: VULKAN_ICD2, by default the one in
+#         Chrome's app on macOS or in /opt/google/chrome): what they print must be fixtures/vulkan/expected.txt on
+#         each, and the first one's pictures go to out/oracle/vulkan/<name>.png. VULKAN_RECORD=1 records
+#         expected.txt again from the first.
+# node    the Windows programs lifted (BASE=windows-x64 tools/build-app.sh: vulkan-1.dll is rt/windows-x64's) and run
+#         strict in Node (the null GPU back end): they must print what expected.txt says but the lines the null back
+#         end cannot make, as tests/gfx/d3d11.sh drops them: checksums (the pictures and every image read back:
+#         Node keeps no texels), items `<n>:<value>` (the compute shader's numbers and the texels sampled), sums,
+#         and ` gpu `. What is left: the instance, the fences, buffer copies, fills and updates (they run on guest
+#         memory there), and the frame counts.
+# chrome  their SPIR-V made WGSL (tools/shader-prep.mjs over the exes; SHADER_PREP=<path> another), each played in
+#         headless Chrome (WebGPU on SwiftShader): all they print must be expected.txt, checksums and pixels
+#         included (but the frame count: they run with --frames 60); vktriangle and vktextures also run with a
+#         session (fixtures/vulkan/sessions/<name>.json), and the frame presented, shot, is set against the
+#         oracle's picture (tools/oracle-wine/shot-compare.py): no pixel more than 2 levels apart.
+# VULKAN_PARTS=oracle,node,chrome chooses the parts (default all three). Environment: MINGW (see build.sh), JOBS
+# (compiles, default 2), CHROME.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
+if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; fi
+d=out/vulkan; o=out/oracle/vulkan; fail=0
+progs="vkcopy vktriangle vkcompute vktextures"
+parts=${VULKAN_PARTS:-oracle,node,chrome}
+want() { case ",$parts," in *",$1,"*) return 0;; esac; return 1; }
+passed=""   # "<part> <n of 4>" for the last line
+# result <part> <prog> PASS|FAIL [why]
+result() { printf '%-6s %-10s %s%s\n' "$1" "$2" "$3" "${4:+ ($4)}"; [ "$3" = PASS ] || fail=1; }
+tally() { passed="$passed${passed:+, }$1 $2/4"; }
+lines() { grep "^$1: " | tr -d '\r'; }   # a program's lines
+nofr() { grep -v ' frames$'; }
+# same <output> <prog> [filter]: the program's lines in the output, through the filter, are expected.txt's (which has some)
+same() { local f=${3:-cat}; [ -n "$(lines $2 < fixtures/vulkan/expected.txt)" ] && cmp -s <(lines $2 < "$1" | $f) <(lines $2 < fixtures/vulkan/expected.txt | $f); }
+
+mkdir -p $d $o
+fixtures/vulkan/build.sh $d > $d.build.log 2>&1 || { tail -5 $d.build.log; echo "the fixtures did not build ($d.build.log)"; echo FAIL; exit 1; }
+
+# oracle: the same C on this machine's Vulkan, on each ICD
+if want oracle; then
+  if [ ! -x $d/native/vkcopy ]; then echo "oracle: skipped (no native programs: no cc or no Vulkan loader, $d.build.log)"
+  else
+    icd2=${VULKAN_ICD2:-}
+    if [ -z "$icd2" ]; then
+      for f in "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/Current/Libraries/vk_swiftshader_icd.json" \
+               /opt/google/chrome/vk_swiftshader_icd.json; do [ -f "$f" ] && { icd2=$f; break; }; done
+    fi
+    n=0; first=1
+    for icd in default "$icd2"; do
+      [ -n "$icd" ] || continue
+      run=$o/run-$n; rm -rf "$run"; mkdir -p "$run"
+      for p in $progs; do
+        if [ "$icd" = default ]; then (cd "$run" && timeout 120 "$root/$d/native/$p" --save) >> "$run/got.txt" 2>> "$run/err.txt"
+        else (cd "$run" && VK_ICD_FILENAMES="$icd" timeout 120 "$root/$d/native/$p" --save) >> "$run/got.txt" 2>> "$run/err.txt"; fi
+      done
+      device=$(sed -n 's/^\[vkcopy\] device //p' "$run/err.txt" | head -1)
+      if [ $first = 1 ]; then
+        cp "$run/got.txt" $o/got.txt; mv "$run"/*.png $o/ 2>/dev/null
+        if [ "${VULKAN_RECORD:-0}" = 1 ]; then cp $o/got.txt fixtures/vulkan/expected.txt; echo "recorded fixtures/vulkan/expected.txt ($device)"; fi
+      fi
+      ok=0
+      for p in $progs; do
+        if same "$run/got.txt" $p; then result oracle $p PASS "$device"; ok=$((ok + 1))
+        else result oracle $p FAIL "$device: $run/got.txt"; diff <(lines $p < "$run/got.txt") <(lines $p < fixtures/vulkan/expected.txt) | head -4; fi
+      done
+      tally "oracle on ${device%%,*}" $ok
+      n=$((n + 1)); first=0
+    done
+  fi
+fi
+
+# node: lifted, strict, on the null GPU back end
+drop() { grep -v -e checksum -e '[0-9]:[0-9]' -e sum -e ' gpu '; }
+if want node || want chrome; then
+  for p in $progs; do
+    w=$d/wasm-$p/app.wasm
+    if [ -f $w ] && [ $w -nt $d/game/$p.exe ] && [ -z "$(find rt bases/windows-x64 tools/build-app.sh target/release/lifter -newer $w -print 2>/dev/null | head -1)" ]; then continue; fi
+    env JOBS=${JOBS:-2} BASE=windows-x64 tools/build-app.sh $d/game/$p.exe $d/wasm-$p > $d/build-$p.log 2>&1 || rm -f $w
+  done
+fi
+if want node; then
+  ok=0
+  for p in $progs; do
+    [ -f $d/wasm-$p/app.wasm ] || { result node $p FAIL "did not lift or compile: $d/build-$p.log"; continue; }
+    SW_GPU_TRACE=$d/node-$p.trace SW_STRICT=1 SW_CLOCK=16667 timeout 300 node web/run-node.mjs $d/wasm-$p/app.wasm $d/game/$p.exe > $d/node-$p.txt 2>&1; rc=$?
+    if [ $rc = 0 ] && same $d/node-$p.txt $p drop; then result node $p PASS; ok=$((ok + 1))
+    else result node $p FAIL "exit $rc: $d/node-$p.txt"; diff <(lines $p < $d/node-$p.txt | drop) <(lines $p < fixtures/vulkan/expected.txt | drop) | head -4; grep -v "^$p: " $d/node-$p.txt | tail -2; fi
+  done
+  tally node $ok
+fi
+
+# chrome: WGSL from the exes' SPIR-V, WebGPU on SwiftShader
+if want chrome; then
+  prep=${SHADER_PREP:-tools/shader-prep.mjs}
+  chrome=${CHROME:-}; [ -n "$chrome" ] || { [ "$(uname)" = Darwin ] && chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || chrome=google-chrome; }
+  if [ ! -x "$chrome" ] && ! command -v "$chrome" > /dev/null; then echo "chrome: skipped (no $chrome)"
+  else
+    node "$prep" $d/game/*.exe --out $d/game/shaders > $d/shader-prep.log 2>&1 || echo "chrome: shader-prep failed ($d/shader-prep.log): $(tail -1 $d/shader-prep.log)"
+    ok=0
+    for p in $progs; do
+      [ -f $d/wasm-$p/app.wasm ] || { result chrome $p FAIL "did not lift or compile: $d/build-$p.log"; continue; }
+      case $p in
+        vktriangle|vktextures)
+          rm -f $d/wasm-$p/shots/$p.png
+          CHROME="$chrome" SW_SESSION=fixtures/vulkan/sessions/$p.json SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $d/wasm-$p/app.wasm $d/game/$p.exe --frames 60 --save > $d/chrome-$p.txt 2>&1
+          if ! same $d/chrome-$p.txt $p nofr; then
+            result chrome $p FAIL "prints otherwise: $d/chrome-$p.txt"; diff <(lines $p < $d/chrome-$p.txt | nofr) <(lines $p < fixtures/vulkan/expected.txt | nofr) | head -4; continue
+          fi
+          [ -f $d/wasm-$p/shots/$p.png ] || { result chrome $p FAIL "no shot: $d/chrome-$p.txt"; continue; }
+          [ -f $o/$p.png ] || { result chrome $p FAIL "no oracle picture $o/$p.png (VULKAN_PARTS=oracle first)"; continue; }
+          line=$(python3 tools/oracle-wine/shot-compare.py $d/wasm-$p/shots/$p.png $o/$p.png --threshold 2 --diff $d/$p-diff.png | tail -1)
+          share=$(echo "$line" | awk '{print $4}')
+          if awk "BEGIN{exit !($share == 0)}"; then result chrome $p PASS "prints the oracle's lines; its shot is the oracle's picture"; ok=$((ok + 1))
+          else result chrome $p FAIL "$share % of the shot's pixels more than 2 levels from the oracle's: $d/$p-diff.png"; fi ;;
+        *)
+          CHROME="$chrome" SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $d/wasm-$p/app.wasm $d/game/$p.exe > $d/chrome-$p.txt 2>&1
+          if same $d/chrome-$p.txt $p; then result chrome $p PASS; ok=$((ok + 1))
+          else result chrome $p FAIL "prints otherwise: $d/chrome-$p.txt"; diff <(lines $p < $d/chrome-$p.txt) <(lines $p < fixtures/vulkan/expected.txt) | head -4; fi ;;
+      esac
+    done
+    tally chrome $ok
+  fi
+fi
+echo "vulkan: passed ${passed:-nothing (no part ran)}"
+[ $fail = 0 ] && echo PASS || echo FAIL; exit $fail
