@@ -16,6 +16,24 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Random 32-bit functions with the games' x87 code, checked against the CPU <span class="d">2026-12-12</span><span class="tag">PR #298</span></h3>
+<p>A new default step, <code>tests/run.sh insnseq32</code>, does for 32-bit code what <code>insnseq</code> does for 64-bit code
+(<code>tools/proofs/x86/seq32.py</code>). It writes random functions out of <code>insn32</code>'s integer forms and x87 code shaped like
+Narbacular Drop's and Tag's: dot products, compares read through <code>fnstsw ax</code> and <code>sahf</code> or <code>test ah</code> several
+instructions later, <code>fcomi</code>, <code>fcmov</code>, <code>_ftol</code> and <code>_ftol2</code>, the control word set to truncate around a loop. They
+have diamonds and loops, some past 256 rounds, where a loop enters its function again. Each is assembled as a PE32
+and as a DOS program's LE, lifted under the lifter's configurations for 32-bit code, and run on the CPU in 32-bit mode
+and as the lifted C, natively and as wasm. The comparison covers every general register, the flags the manual
+defines, 8 KiB of memory, the control word, TOP and the condition codes, and every x87 register, all 80 bits
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/formal-verification.md#32-bit-sequences-2026-12-12">docs/research/formal-verification.md</a>).</p>
+<ul>
+<li><b>Exact at 24-bit precision.</b> An analysis keeps every value a double in range, and at Direct3D 9's control word every rounded operation takes operands of 24 bits or fewer, or has a result a double holds exactly. Then the lifted C's double, rounded to a float, is the CPU's single rounding. No difference is accepted.</li>
+<li><b>Found, not fixed</b>: <code>xadd</code> of a register with itself (<code>xadd ecx, ecx</code>) leaves the register's old value in the lifted C, where the CPU leaves the sum. No compiler writes it. It is listed in <code>tools/proofs/x86/known32seq.txt</code>, and the step fails once it agrees.</li>
+<li><b>Already known</b>: with the rounding control set to round down, <code>1 - 1</code> is -0 on the CPU and +0 in the lifted C. This is <code>known32.txt</code>'s "RC ignored" class. The games change RC only to truncate around <code>fistp</code>.</li>
+<li><b>Planted faults</b> in <code>fxch</code>'s TOP, in the lazy flags across <code>fnstsw</code> and <code>sahf</code>, and in the flags a loop keeps when it enters its function again are caught.</li>
+<li><b>Every rounding mode on every run.</b> The random functions of the default seed never round down. A fixed case runs <code>fist</code>, <code>fistp</code> and <code>frndint</code> rounding down and up, and <code>fxam</code> of -0, each time the step runs. Faults planted in rounding down, in rounding up and in <code>fxam</code>'s sign are caught by it.</li>
+</ul>
+
 <h3>Vulkan: of a large mapped buffer, only the pages that changed are sent <span class="d">2026-12-12</span><span class="tag">PR #302</span></h3>
 <ul>
 <li><code>web/gpu/backend.js</code> keeps a copy of what it sent of a Vulkan buffer in memory the app maps (r.shadow), and a range of 64 KiB or more is compared with it 4 KiB at a time: only the pages that differ are sent. vkQuake binds a 1 MiB storage buffer whole in each draw and changes a few pages of it a frame; it was sent whole about twice a frame. What the GPU writes to such a buffer is read back into guest memory at the end of its segment, so it differs from the copy and is sent again. Direct3D's resources are sent as before.</li>
