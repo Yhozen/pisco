@@ -33,13 +33,13 @@ can() {
 
 lift() {
   local o=$1
-  python3 "$H/gen.py" asm "$o/forms.s" && llvm-mc --triple=aarch64 -mattr=+v8.3a,+rcpc,+rcpc-immo,+jsconv,+flagm,+altnzcv -filetype=obj -o "$o/forms.o" "$o/forms.s" &&
+  python3 "$H/gen.py" asm "$o/forms.s" && llvm-mc --triple=aarch64 -mattr=+v8.5a,+rcpc,+rcpc-immo,+jsconv,+lse,+ssbs,+sb,+flagm,+altnzcv,+ccdp,+mte,+sve -filetype=obj -o "$o/forms.o" "$o/forms.s" &&
     llvm-objcopy -O binary -j .text "$o/forms.o" "$o/text.bin" || return 1
   python3 "$H/gen.py" one "$o/text.bin" "$o/one.txt" && "$lifter" --a64-one "$o/one.txt" > "$o/lifted.txt" || return 1
   python3 "$H/gen.py" glue "$o/text.bin" "$o/lifted.txt" "$o/glue.h" || return 1
   # fpgen.py's forms, the same way, in <out>/fp
   mkdir -p "$o/fp" && python3 "$H/fpgen.py" asm "$o/fp/forms.s" &&
-    llvm-mc --triple=aarch64 -mattr=+v8.3a,+rcpc,+rcpc-immo,+jsconv,+flagm,+altnzcv -filetype=obj -o "$o/fp/forms.o" "$o/fp/forms.s" &&
+    llvm-mc --triple=aarch64 -mattr=+v8.3a,+rcpc,+rcpc-immo,+jsconv,+flagm,+altnzcv,+fullfp16,+dotprod,+crc,+aes,+sha2,+sha3,+sm4,+i8mm,+rdm,+complxnum,+fp16fml,+fptoint -filetype=obj -o "$o/fp/forms.o" "$o/fp/forms.s" &&
     llvm-objcopy -O binary -j .text "$o/fp/forms.o" "$o/fp/text.bin" || return 1
   python3 "$H/fpgen.py" one "$o/fp/text.bin" "$o/fp/one.txt" && "$lifter" --a64-one "$o/fp/one.txt" > "$o/fp/lifted.txt" || return 1
   python3 "$H/fpgen.py" glue "$o/fp/text.bin" "$o/fp/lifted.txt" "$o/fp/glue.h" > /dev/null || return 1

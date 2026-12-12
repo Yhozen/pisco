@@ -6,13 +6,14 @@
 #include "../linux-generic/generic.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 #ifndef A_MEM_MB
 #define A_MEM_MB 128
 #endif
 #define MEM ((u64)A_MEM_MB << 20)
 u8 G[MEM] __attribute__((aligned(4096)));
-u64 X[32], SP, TPIDR, TPIDRRO; u32 N, Z, C, V; u8 VR[32][16]; int A_RET;
+u64 X[32], SP, TPIDR, TPIDRRO, PSX; u32 N, Z, C, V; u8 VR[32][16]; int A_RET;
 extern const struct a_seg a_segs[]; extern const int a_nsegs;
 extern const u64 a_entry, a_phdr; extern const int a_phnum, a_phent;
 u64 a_run(u64 pc);
@@ -29,6 +30,12 @@ u64 SYS(u64 n, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5) {
 	if (code >= 0) exit(code);
 	return r;
 }
+
+// svc #0x80 is Darwin's system call: a Linux program has none
+void SVC80(u64 pc) { trap(pc, "svc #0x80: a Darwin system call (this runtime is Linux's)"); }
+
+// RNDR, RNDRRS: the host's random numbers (getentropy, the source getrandom(2) reads)
+u64 RNDR(void) { u64 r = 0; if (getentropy(&r, sizeof r)) r = CNTVCT() * 0x9e3779b97f4a7c15ULL; return r; }
 
 int main(int argc, char **argv) {
 	SP = lg_start(&isa, argc, argv, (const struct lg_seg *)a_segs, a_nsegs, a_entry, a_phdr, a_phnum, a_phent);
