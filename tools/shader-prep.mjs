@@ -5,8 +5,15 @@
 //   DXIL (shader model 6): target/dxil2spv (tools/dxil-wgsl/build.sh), then naga (cargo install naga-cli).
 //   DXBC with SHDR or SHEX (shader models 4.0 to 5.0): web/gpu/dxbc2wgsl.js, then validated by naga when it
 //   is on the PATH. Geometry, hull and domain shaders are counted as not translatable (WebGPU has no such stages).
+//   SPIR-V (Vulkan's), found by its magic and a walk of its instructions (web/gpu/spirv.js), named by the first 16
+//   bytes of its SHA-256: web/gpu/spirv-prep.js's steps around spirv-opt (SPIRV-Tools: tools/setup-toolchain.sh
+//   spirv) and naga, then the WGSL validated by naga again. Its JSON also says the entry points, the spec constants kept
+//   as overrides and those frozen, and `ysign` (vertex: the override that says the viewport's y direction).
+//   Environment: NAGA, SPIRV_OPT, DXIL2SPV (the tools, when they are not the defaults).
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import { execFileSync } from 'node:child_process';
 import { translate } from './dxbc-wgsl/dxbc2wgsl.mjs';
+import { findSpirv, spirvDigest } from '../web/gpu/spirv.js';
+import { freeze, rewrite, finish, needsSplit } from '../web/gpu/spirv-prep.js';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const argv = process.argv.slice(2); let out = null; const files = [];
 for (let i = 0; i < argv.length; i++) if (argv[i] === '--out') out = argv[++i]; else files.push(argv[i]);
@@ -16,8 +23,14 @@ fs.mkdirSync(out, { recursive: true });
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shader-prep-'));
 const dxil2spv = process.env.DXIL2SPV || path.join(root, 'target/dxil2spv'), naga = process.env.NAGA || 'naga';
 let hasNaga = true; try { execFileSync(naga, ['--version'], { stdio: 'ignore' }); } catch { hasNaga = false; }
+// spirv-opt: SPIRV_OPT, else the one tools/setup-toolchain.sh spirv built (its version from packaging/toolchain.lock), else the PATH's
+const spirvOpt = process.env.SPIRV_OPT || (() => {
+  const v = /\[spirv-tools\]\s*\nversion = "([^"]+)"/.exec(fs.existsSync(path.join(root, 'packaging/toolchain.lock')) ? fs.readFileSync(path.join(root, 'packaging/toolchain.lock'), 'utf8') : '')?.[1];
+  const p = v && path.join(process.env.TOOLS || path.join(os.homedir(), 'tools'), `spirv-tools-${v}`, 'bin/spirv-opt');
+  return p && fs.existsSync(p) ? p : 'spirv-opt';
+})();
 const STAGES = ['pixel', 'vertex', 'geometry', 'hull', 'domain', 'compute'];
-const count = { dxil: 0, dxbc: 0 }, stages = {}, digests = new Set();
+const count = { dxil: 0, dxbc: 0, spirv: 0 }, stages = {}, spirvStages = {}, digests = new Set();
 let made = 0, failed = 0, skipped = 0;
 const fail = (file, at, digest, msg) => { failed++; console.error(`shader-prep: ${path.basename(file)}+0x${at.toString(16)} (${digest}): ${msg}`); };
 for (const file of files) {
@@ -62,8 +75,45 @@ for (const file of files) {
       made++;
     } catch (e) { fail(file, at, digest, String(e.stderr || e).trim().split('\n').slice(-3).join(' | ')); }
   }
+  for (const s of findSpirv(b)) {
+    count.spirv++;
+    for (const m of s.models) spirvStages[m] = (spirvStages[m] || 0) + 1;
+    const mod = b.subarray(s.at, s.end), digest = spirvDigest(mod);
+    if (digests.has(digest)) continue;
+    digests.add(digest);
+    const wgsl = path.join(out, `${digest}.wgsl`), json = path.join(out, `${digest}.json`);
+    if (fs.existsSync(wgsl)) continue;
+    if (!s.models.some((m) => m === 'vertex' || m === 'fragment' || m === 'compute')) { skipped++; console.error(`shader-prep: ${path.basename(file)} (${digest}): not translatable: ${s.models.join(', ')} (WebGPU has only vertex, fragment and compute shaders)`); continue; }
+    try {
+      const r = spirv(mod, digest);
+      fs.writeFileSync(json, JSON.stringify(r.json) + '\n'); fs.writeFileSync(wgsl, r.wgsl); made++;
+    } catch (e) { fail(file, s.at, digest, e.message); }
+  }
 }
 fs.rmSync(tmp, { recursive: true, force: true });
+if (count.spirv) console.log(`shader-prep: ${count.spirv} SPIR-V modules (${Object.entries(spirvStages).map(([s, n]) => `${n} ${s}`).join(', ')})`);
 const byStage = Object.entries(stages).map(([s, n]) => `${n} ${s}`).join(', ');
 console.log(`shader-prep: ${count.dxil} DXIL and ${count.dxbc} DXBC shaders${byStage ? ` (${byStage})` : ''}, ${digests.size} different: ${made} translated now${count.dxbc && !hasNaga ? ' (no naga: not validated)' : ''}, ${skipped} not translatable, ${failed} failed -> ${out}`);
 process.exit(failed ? 1 : 0);
+
+// one SPIR-V module to WGSL and its JSON: spec constants frozen where naga needs it (all of them, when naga refused the
+// module with the others kept), spirv-opt, the rewrite, naga, the WGSL finished and validated by naga
+function spirv(mod, digest) {
+  const run = (cmd, args) => { try { return execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { const err = new Error(`${path.basename(cmd)}: ${String(e.stderr || e.message).trim().split('\n').filter((l) => !l.includes('WARN')).slice(0, 4).join(' | ')}`); err.tool = true; throw err; } };
+  const once = (all) => {
+    const f = freeze(mod, all); let bytes = f.bytes;
+    const passes = [...(needsSplit(bytes) ? ['--split-combined-image-sampler'] : []), ...(f.fold ? ['--fold-spec-const-op-composite'] : [])];
+    const a = path.join(tmp, `${digest}.in.spv`), o = path.join(tmp, `${digest}.opt.spv`), s = path.join(tmp, `${digest}.spv`), w = path.join(tmp, `${digest}.wgsl`), v = path.join(tmp, `${digest}.out.wgsl`);
+    if (passes.length) { fs.writeFileSync(a, bytes); run(spirvOpt, ['--skip-validation', ...passes, a, '-o', o]); bytes = fs.readFileSync(o); }   // (naga is the judge, not spirv-val)
+    const r = rewrite(bytes);
+    fs.writeFileSync(s, r.bytes);
+    run(naga, [s, w]);
+    const done = finish(fs.readFileSync(w, 'utf8'), r.info, f.frozen);
+    fs.writeFileSync(v, done.wgsl); run(naga, [v]);
+    return done;
+  };
+  try { return once(false); } catch (e) {
+    if (!e.tool) throw e;
+    try { const r = once(true); r.json.notes = [...(r.json.notes || []), 'every spec constant frozen']; return r; } catch { throw e; }
+  }
+}

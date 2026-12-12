@@ -16,6 +16,10 @@ pub struct Census {
     pub per_file: BTreeMap<String, u64>,
     pub stats: xbox::InstStats,
     pub programs: u64,
+    /// SPIR-V modules (Vulkan's), their bytes, and their entry points by stage (crate::spirv)
+    pub spirv: u64,
+    pub spirv_bytes: u64,
+    pub spirv_stages: BTreeMap<String, u64>,
 }
 
 pub fn scan(c: &mut Census, root: &Path, p: &Path) {
@@ -65,6 +69,14 @@ pub fn scan(c: &mut Census, root: &Path, p: &Path) {
         }
         at = o + size;
     }
+    for (o, m) in crate::spirv::find(&data) {
+        c.spirv += 1;
+        c.spirv_bytes += (m.end - o) as u64;
+        *c.per_file.entry(rel.clone()).or_default() += 1;
+        for model in &m.models {
+            *c.spirv_stages.entry(crate::spirv::model_name(*model).to_string()).or_default() += 1;
+        }
+    }
 }
 
 fn memchr4(h: &[u8], n: &[u8; 4]) -> Option<usize> {
@@ -90,5 +102,23 @@ mod tests {
         assert_eq!((c.containers, c.console, c.unparsed, c.programs), (1, 1, 0, 1), "{:?}", c.stages);
         assert_eq!(c.per_file.keys().next().map(|s| s.as_str()), Some("pack/materials.bin"));
         assert!(!c.stats.sorted().is_empty());
+    }
+    #[test]
+    fn finds_spirv_modules_inside_any_file() {
+        use crate::spirv::tests::module;
+        let dir = std::env::temp_dir().join(format!("shader-census-spirv-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut file = vec![0x55u8; 1001];
+        for model in [0, 4, 4, 5] {
+            file.extend(module(model));
+            file.extend(vec![0xAAu8; 3]);
+        }
+        std::fs::write(dir.join("game.exe"), &file).unwrap();
+        let mut c = Census::default();
+        scan(&mut c, &dir, &dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((c.spirv, c.containers), (4, 0));
+        assert_eq!(c.spirv_stages.iter().map(|(k, v)| (k.as_str(), *v)).collect::<Vec<_>>(), vec![("compute", 1), ("fragment", 2), ("vertex", 1)]);
+        assert_eq!(c.per_file.get("game.exe"), Some(&4));
     }
 }
