@@ -11,6 +11,7 @@ vkcopy: the fence reset and used again: signaled
 vkcopy: cleared level 0: 16x16 checksum a4ccc7c5 (8,8)=51,102,153,255 (2,2)=51,102,153,255 (13,2)=51,102,153,255 (2,13)=51,102,153,255 (4,5)=51,102,153,255
 vkcopy: cleared level 1: 8x8 checksum 5d74cb45 (4,4)=255,204,0,102 (2,2)=255,204,0,102 (5,2)=255,204,0,102 (2,5)=255,204,0,102 (2,2)=255,204,0,102
 vkcopy: through an image and back (rows of 13 and 11 texels): checksum 3bf57d1a, the texels the same: yes, the rest untouched: yes, (4,1)=81,42,94,133
+vkcopy: 2D array layers into a 3D image's slices and back: checksums ab858075 ab858075, the slices the layers: yes, the layers again: yes, slice 2 (1,1)=192,82,10,255
 vkcopy: done
 vktriangle: 320x240 checksum 28c95dd5 (160,120)=0,51,102,255 (2,2)=204,102,51,255 (317,2)=0,51,102,255 (2,237)=0,51,102,255 (80,80)=204,102,51,255
 vktriangle: negative viewport height: 320x240 checksum 96251685 (160,120)=0,51,102,255 (2,2)=0,51,102,255 (317,2)=0,51,102,255 (2,237)=51,153,204,255 (80,80)=0,51,102,255
