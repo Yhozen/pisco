@@ -37,6 +37,8 @@ static void *vnew(u32 kind, size_t size) {
   return h;
 }
 static void vfree(void *p) { if (p) { ((VHdr *)p)->magic = 0; free(p); } }
+void *vk_new(u32 kind, size_t size) { return vnew(kind, size); }   // (for vulkan_wsi.c)
+void vk_free(void *p) { vfree(p); }
 static u32 next_id = 0x60000000u;   // apart from Direct3D 12's (from 1) and Direct3D 11's (from 0x40000000)
 u32 vk_new_id(void) { return __atomic_fetch_add(&next_id, 1, __ATOMIC_RELAXED); }
 static int traced(void) { return rt_trace; }
@@ -118,9 +120,10 @@ static void put_format(u64 p, u32 vk) {
 }
 
 // ---- the instance ----
-static const char *const instance_extensions[][2] = {{"VK_KHR_get_physical_device_properties2", "2"}};
+static const char *const instance_extensions[][2] = {{"VK_KHR_get_physical_device_properties2", "2"}, {"VK_KHR_surface", "25"}, {"VK_KHR_win32_surface", "6"},
+  {"VK_KHR_get_surface_capabilities2", "1"}, {"VK_EXT_debug_utils", "2"}};   // (the last four: vulkan_wsi.c)
 static const char *const device_extensions[][2] = {{"VK_KHR_bind_memory2", "1"}, {"VK_KHR_dedicated_allocation", "3"}, {"VK_KHR_get_memory_requirements2", "1"},
-  {"VK_KHR_maintenance1", "2"}, {"VK_KHR_timeline_semaphore", "2"}};
+  {"VK_KHR_maintenance1", "2"}, {"VK_KHR_timeline_semaphore", "2"}, {"VK_KHR_swapchain", "70"}};
 #define N_INSTANCE_EXT (sizeof instance_extensions / sizeof instance_extensions[0])
 #define N_DEVICE_EXT (sizeof device_extensions / sizeof device_extensions[0])
 static void put_instance_ext(u64 at, u32 i) { put_name(at, VKS_VkExtensionProperties - 4, instance_extensions[i][0]); M32(at + VKO_VkExtensionProperties_specVersion) = (u32)atoi(instance_extensions[i][1]); }
@@ -177,7 +180,7 @@ static void put_properties(u64 p) {
   L32(maxImageDimension1D, 8192); L32(maxImageDimension2D, 8192); L32(maxImageDimension3D, 2048); L32(maxImageDimensionCube, 8192);
   L32(maxImageArrayLayers, 256); L32(maxTexelBufferElements, 65536); L32(maxUniformBufferRange, 65536); L32(maxStorageBufferRange, 134217728);
   L32(maxPushConstantsSize, 128); L32(maxMemoryAllocationCount, 4096); L32(maxSamplerAllocationCount, 4000); L64(bufferImageGranularity, 1);
-  L32(maxBoundDescriptorSets, 4); L32(maxPerStageDescriptorSamplers, 16); L32(maxPerStageDescriptorUniformBuffers, 12);
+  L32(maxBoundDescriptorSets, VSETS_MAX); L32(maxPerStageDescriptorSamplers, 16); L32(maxPerStageDescriptorUniformBuffers, 12);
   L32(maxPerStageDescriptorStorageBuffers, 8); L32(maxPerStageDescriptorSampledImages, 16); L32(maxPerStageDescriptorStorageImages, 4);
   L32(maxPerStageDescriptorInputAttachments, 4); L32(maxPerStageResources, 128);
   L32(maxDescriptorSetSamplers, 96); L32(maxDescriptorSetUniformBuffers, 72); L32(maxDescriptorSetUniformBuffersDynamic, 8);
@@ -201,7 +204,8 @@ static void put_properties(u64 p) {
   L32(maxColorAttachments, 8); L32(sampledImageColorSampleCounts, VK_SAMPLE_COUNT_1_BIT | VK_SAMPLE_COUNT_4_BIT); L32(sampledImageIntegerSampleCounts, VK_SAMPLE_COUNT_1_BIT);
   L32(sampledImageDepthSampleCounts, VK_SAMPLE_COUNT_1_BIT | VK_SAMPLE_COUNT_4_BIT); L32(sampledImageStencilSampleCounts, VK_SAMPLE_COUNT_1_BIT | VK_SAMPLE_COUNT_4_BIT);
   L32(storageImageSampleCounts, VK_SAMPLE_COUNT_1_BIT); L32(maxSampleMaskWords, 1);
-  L32(timestampComputeAndGraphics, 0); LF(timestampPeriod, 1.0f); L32(discreteQueuePriorities, 2);
+  L32(timestampComputeAndGraphics, 1); LF(timestampPeriod, 1000.0f);   // (timestamps: the CPU's time in microseconds, GPU_L_MEM_WRITE's)
+  L32(discreteQueuePriorities, 2);
   LF(pointSizeRange, 1.0f); MF32(l + VKO_VkPhysicalDeviceLimits_pointSizeRange + 4) = 1.0f;
   LF(lineWidthRange, 1.0f); MF32(l + VKO_VkPhysicalDeviceLimits_lineWidthRange + 4) = 1.0f;
   L32(standardSampleLocations, 1);
@@ -233,7 +237,7 @@ static void put_memory(u64 p) {
 static void put_family(u64 p) {
   M32(p + VKO_VkQueueFamilyProperties_queueFlags) = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
   M32(p + VKO_VkQueueFamilyProperties_queueCount) = 1;
-  M32(p + VKO_VkQueueFamilyProperties_timestampValidBits) = 0;
+  M32(p + VKO_VkQueueFamilyProperties_timestampValidBits) = 64;
   u64 g = p + VKO_VkQueueFamilyProperties_minImageTransferGranularity;
   M32(g + VKO_VkExtent3D_width) = 1; M32(g + VKO_VkExtent3D_height) = 1; M32(g + VKO_VkExtent3D_depth) = 1;
 }
@@ -478,7 +482,10 @@ static s32 bind_buffer(VBuffer *b, VMemory *m, u64 offset) {
   if (b->id) { u32 w = b->id; rt_gpu_rec_words(GPU_R_DESTROY, &w, 1); }
   b->id = vk_new_id(); b->addr = base + offset;
   u64 a = b->addr;
-  u32 w[15] = {b->id, 0, 0, (u32)b->size, (u32)(b->size >> 32), 1, 1, 1, 1, 0, 1, (u32)a, (u32)a, (u32)(a >> 32), (u32)(a >> 32)};
+  // (a uniform buffer gets 64 KiB past its end on the GPU: a shader's uniform block may be declared longer than the
+  // buffer's rest from the descriptor's offset, and WebGPU checks the bound range against the declaration)
+  u32 flags = b->usage & VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT ? GPU_RESOURCE_CBV_TAIL : 0;
+  u32 w[15] = {b->id, 0, 0, (u32)b->size, (u32)(b->size >> 32), 1, 1, 1, 1, flags, 1, (u32)a, (u32)a, (u32)(a >> 32), (u32)(a >> 32)};
   rt_gpu_rec_words(GPU_R_RESOURCE, w, 15);
   if (traced()) rt_log("vulkan: buffer %u, %llu bytes at 0x%llx", b->id, (unsigned long long)b->size, (unsigned long long)a);
   return VK_SUCCESS;
@@ -499,7 +506,8 @@ IMP(vulkan_1, vkCreateBufferView) { // (device, {buffer, format, offset, range},
   u64 off = M64(i + VKO_VkBufferViewCreateInfo_offset), range = M64(i + VKO_VkBufferViewCreateInfo_range);
   if (b && range == VK_WHOLE_SIZE) range = b->size - off;
   VBufferView *v = vnew(VO_BUFFER_VIEW, sizeof *v); v->buffer = b;
-  u32 w[8] = {GPU_D_SRV, b ? b->id : 0, dxgi, 1 /* D3D12_SRV_DIMENSION_BUFFER */, (u32)(off / bytes), (u32)(range / bytes), bytes, 0};
+  // a typed buffer view, as Direct3D 12's: first element and count in texels of the format, structure stride 0
+  u32 w[8] = {GPU_D_SRV, b ? b->id : 0, dxgi, 1 /* D3D12_SRV_DIMENSION_BUFFER */, (u32)(off / bytes), (u32)(range / bytes), 0, 0};
   memcpy(v->w, w, sizeof w);
   M64(ARG(3)) = (uptr)v; RES(VK_SUCCESS);
 }
@@ -565,6 +573,7 @@ static s32 bind_image(VImage *im, VMemory *m) {
   if (traced()) rt_log("vulkan: image %u %ux%ux%u, %u layers, %u levels, format %u (DXGI %u), flags %u", im->id, im->width, im->height, im->depth, im->layers, im->mips, im->vk, im->dxgi, flags);
   return VK_SUCCESS;
 }
+s32 vk_bind_image(VImage *im, VMemory *m) { return bind_image(im, m); }   // (for vulkan_wsi.c)
 IMP(vulkan_1, vkBindImageMemory) { RES(bind_image(VOBJ(VImage, VO_IMAGE, ARG(1)), VOBJ(VMemory, VO_MEMORY, ARG(2)))); } // (device, image, memory, offset)
 IMP(vulkan_1, vkBindImageMemory2) {
   s32 r = VK_SUCCESS;
@@ -625,3 +634,524 @@ static u64 proc(const char *name) {
 }
 IMP(vulkan_1, vkGetInstanceProcAddr) { RET(ARG(1) ? proc(GSTR(ARG(1))) : 0); } // (instance, name)
 IMP(vulkan_1, vkGetDeviceProcAddr) { RET(ARG(1) ? proc(GSTR(ARG(1))) : 0); }   // (device, name)
+
+// ---- shader modules: the SPIR-V bytes, which a pipeline state record carries (its translation is named by them) ----
+IMP(vulkan_1, vkCreateShaderModule) { // (device, {flags, code size, code}, allocator, &module)
+  u64 i = ARG(1); u64 size = M64(i + VKO_VkShaderModuleCreateInfo_codeSize);
+  VShader *s = vnew(VO_SHADER, sizeof *s);
+  s->size = (u32)size; s->code = malloc(size ? size : 4); memcpy(s->code, (void *)GP(M64(i + VKO_VkShaderModuleCreateInfo_pCode)), size);
+  M64(ARG(3)) = (uptr)s; RES(VK_SUCCESS);
+}
+IMP(vulkan_1, vkDestroyShaderModule) { VShader *s = VOBJ(VShader, VO_SHADER, ARG(1)); if (!s) return; free(s->code); vfree(s); }
+
+// ---- samplers: Direct3D 12's sampler descriptor (rt/d3d12_cmd.h) ----
+IMP(vulkan_1, vkCreateSampler) { // (device, info, allocator, &sampler)
+  u64 i = ARG(1);
+  // D3D12_FILTER: minification << 4 | magnification << 2 | mip (1 linear each); 0x55 anisotropic; 0x80 comparison
+  u32 filter = (M32(i + VKO_VkSamplerCreateInfo_minFilter) == VK_FILTER_LINEAR) << 4 | (M32(i + VKO_VkSamplerCreateInfo_magFilter) == VK_FILTER_LINEAR) << 2 |
+               (M32(i + VKO_VkSamplerCreateInfo_mipmapMode) == VK_SAMPLER_MIPMAP_MODE_LINEAR);
+  u32 aniso = M32(i + VKO_VkSamplerCreateInfo_anisotropyEnable) ? (u32)MF32(i + VKO_VkSamplerCreateInfo_maxAnisotropy) : 0;
+  if (aniso > 1) filter = 0x55;
+  u32 compare = M32(i + VKO_VkSamplerCreateInfo_compareEnable);
+  if (compare) filter |= 0x80;
+  VSampler *s = vnew(VO_SAMPLER, sizeof *s);
+  // address modes and comparisons: Vulkan's numbers and Direct3D 12's are one apart
+  u32 w[8] = {GPU_D_SAMPLER, filter, M32(i + VKO_VkSamplerCreateInfo_addressModeU) + 1, M32(i + VKO_VkSamplerCreateInfo_addressModeV) + 1,
+              M32(i + VKO_VkSamplerCreateInfo_addressModeW) + 1, aniso ? aniso : 1, compare ? M32(i + VKO_VkSamplerCreateInfo_compareOp) + 1 : 0, M32(i + VKO_VkSamplerCreateInfo_maxLod)};
+  memcpy(s->w, w, sizeof w);
+  M64(ARG(3)) = (uptr)s; RES(VK_SUCCESS);
+}
+IMP(vulkan_1, vkDestroySampler) { vfree(VOBJ(VSampler, VO_SAMPLER, ARG(1))); }
+
+// ---- descriptor set layouts, pools and sets ----
+// where a descriptor type's descriptors go: the CBV/SRV/UAV table's range type (0 SRV, 1 UAV, 2 CBV; -1 none) and
+// whether it has one in the sampler table
+static int range_type(u32 t) {
+  switch (t) {
+  case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER: case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC: return 2;
+  case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER: case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC: case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE: case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER: return 1;
+  case VK_DESCRIPTOR_TYPE_SAMPLER: return -1;
+  default: return 0;   // sampled and combined images, uniform texel buffers, input attachments
+  }
+}
+static int has_sampler(u32 t) { return t == VK_DESCRIPTOR_TYPE_SAMPLER || t == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; }
+static int is_dynamic(u32 t) { return t == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC || t == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC; }
+static int by_binding(const void *a, const void *b) { u32 x = ((const VBinding *)a)->binding, y = ((const VBinding *)b)->binding; return x < y ? -1 : x > y; }
+u32 vk_binding_at(VSetLayout *l, u32 binding) { u32 k = 0; while (k < l->n && l->b[k].binding != binding) k++; return k; }
+IMP(vulkan_1, vkCreateDescriptorSetLayout) { // (device, {flags, count, bindings}, allocator, &layout)
+  u64 i = ARG(1); u32 n = M32(i + VKO_VkDescriptorSetLayoutCreateInfo_bindingCount); u64 bs = M64(i + VKO_VkDescriptorSetLayoutCreateInfo_pBindings);
+  VSetLayout *l = vnew(VO_SET_LAYOUT, sizeof *l); l->refs = 1; l->b = calloc(n ? n : 1, sizeof *l->b);
+  for (u32 k = 0; k < n; k++) {
+    u64 b = bs + (u64)VKS_VkDescriptorSetLayoutBinding * k;
+    if (!M32(b + VKO_VkDescriptorSetLayoutBinding_descriptorCount)) continue;
+    VBinding *v = &l->b[l->n++];
+    v->binding = M32(b + VKO_VkDescriptorSetLayoutBinding_binding); v->type = M32(b + VKO_VkDescriptorSetLayoutBinding_descriptorType);
+    v->count = M32(b + VKO_VkDescriptorSetLayoutBinding_descriptorCount);
+    u64 im = M64(b + VKO_VkDescriptorSetLayoutBinding_pImmutableSamplers);
+    if (im && has_sampler(v->type)) {
+      v->immutable = calloc(v->count, sizeof *v->immutable);
+      for (u32 e = 0; e < v->count; e++) { VSampler *s = VOBJ(VSampler, VO_SAMPLER, M64(im + 8ull * e)); if (s) memcpy(v->immutable[e], s->w, 32); }
+    }
+    if (v->type > VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT) rt_log("vulkan: a descriptor set layout with descriptors of type %u, which the device does not have", v->type);
+  }
+  qsort(l->b, l->n, sizeof *l->b, by_binding);   // (dynamic offsets and writes past a binding's end go by binding number)
+  for (u32 k = 0; k < l->n; k++) {
+    VBinding *v = &l->b[k];
+    v->res = range_type(v->type) >= 0 ? (l->n_res += v->count) - v->count : ~0u;
+    v->smp = has_sampler(v->type) ? (l->n_smp += v->count) - v->count : ~0u;
+    v->dyn = is_dynamic(v->type) ? (l->n_dyn += v->count) - v->count : ~0u;
+  }
+  M64(ARG(3)) = (uptr)l; RES(VK_SUCCESS);
+}
+static void layout_unref(VSetLayout *l) {
+  if (!l || --l->refs) return;
+  for (u32 k = 0; k < l->n; k++) free(l->b[k].immutable);
+  free(l->b); vfree(l);
+}
+IMP(vulkan_1, vkDestroyDescriptorSetLayout) { layout_unref(VOBJ(VSetLayout, VO_SET_LAYOUT, ARG(1))); }
+IMP(vulkan_1, vkGetDescriptorSetLayoutSupport) { M32(ARG(2) + VKO_VkDescriptorSetLayoutSupport_supported) = 1; } // (device, info, &support)
+IMP(vulkan_1, vkCreateDescriptorPool) { VDescPool *p = vnew(VO_DESC_POOL, sizeof *p); M64(ARG(3)) = (uptr)p; RES(VK_SUCCESS); }
+static void set_free(VSet *s) { free(s->words); layout_unref(s->layout); vfree(s); }
+static void pool_reset(VDescPool *p) { for (VSet *s = p->first, *n; s; s = n) { n = s->next; set_free(s); } p->first = 0; }
+IMP(vulkan_1, vkDestroyDescriptorPool) { VDescPool *p = VOBJ(VDescPool, VO_DESC_POOL, ARG(1)); if (!p) return; pool_reset(p); vfree(p); }
+IMP(vulkan_1, vkResetDescriptorPool) { VDescPool *p = VOBJ(VDescPool, VO_DESC_POOL, ARG(1)); if (p) pool_reset(p); RES(VK_SUCCESS); }
+IMP(vulkan_1, vkAllocateDescriptorSets) { // (device, {pool, count, layouts}, &sets)
+  u64 i = ARG(1); VDescPool *p = VOBJ(VDescPool, VO_DESC_POOL, M64(i + VKO_VkDescriptorSetAllocateInfo_descriptorPool));
+  u32 n = M32(i + VKO_VkDescriptorSetAllocateInfo_descriptorSetCount); u64 ls = M64(i + VKO_VkDescriptorSetAllocateInfo_pSetLayouts);
+  for (u32 k = 0; k < n; k++) {
+    VSetLayout *l = VOBJ(VSetLayout, VO_SET_LAYOUT, M64(ls + 8ull * k));
+    if (!p || !l) { for (u32 j = 0; j < n; j++) M64(ARG(2) + 8ull * j) = 0; RES(VK_ERROR_OUT_OF_POOL_MEMORY); return; }
+    VSet *s = vnew(VO_SET, sizeof *s); s->layout = l; l->refs++; s->pool = p; s->next = p->first; p->first = s;
+    size_t bytes = 32ull * (l->n_res + l->n_smp); if (!bytes) bytes = 32;
+    s->words = aligned_alloc(32, bytes); memset(s->words, 0, bytes);   // (GPU_D_NONE: what a shader reads there is zeros)
+    for (u32 b = 0; b < l->n; b++) if (l->b[b].immutable) memcpy(s->words + 8 * (l->n_res + l->b[b].smp), l->b[b].immutable, 32ull * l->b[b].count);
+    M64(ARG(2) + 8ull * k) = (uptr)s;
+  }
+  RES(VK_SUCCESS);
+}
+IMP(vulkan_1, vkFreeDescriptorSets) { // (device, pool, count, sets)
+  VDescPool *p = VOBJ(VDescPool, VO_DESC_POOL, ARG(1));
+  for (u32 k = 0; p && k < (u32)ARG(2); k++) {
+    VSet *s = VOBJ(VSet, VO_SET, M64(ARG(3) + 8ull * k)); if (!s || s->pool != p) continue;
+    for (VSet **ps = &p->first; *ps; ps = &(*ps)->next) if (*ps == s) { *ps = s->next; break; }
+    set_free(s);
+  }
+  RES(VK_SUCCESS);
+}
+// the descriptor `elem` of a set's binding (its index k in the layout) written from the app's info for it
+static void write_one(VSet *set, u32 k, u32 elem, u32 type, u64 info) {
+  VSetLayout *l = set->layout; VBinding *b = &l->b[k];
+  u32 *r = b->res != ~0u ? set->words + 8 * (b->res + elem) : 0, *sm = b->smp != ~0u ? set->words + 8 * (l->n_res + b->smp + elem) : 0;
+  switch (type) {
+  case VK_DESCRIPTOR_TYPE_SAMPLER: case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER: case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+  case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE: case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT: {
+    if (sm && !b->immutable) { VSampler *s = VOBJ(VSampler, VO_SAMPLER, M64(info + VKO_VkDescriptorImageInfo_sampler)); if (s) memcpy(sm, s->w, 32); else memset(sm, 0, 32); }
+    if (!r) break;
+    VImageView *v = VOBJ(VImageView, VO_IMAGE_VIEW, M64(info + VKO_VkDescriptorImageInfo_imageView));
+    if (!v) { memset(r, 0, 32); break; }
+    memcpy(r, v->w, 32);
+    if (type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) { r[0] = GPU_D_UAV; r[5] = 1; }   // (an unordered access view: one level)
+    break;
+  }
+  case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER: case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER: {
+    VBufferView *v = VOBJ(VBufferView, VO_BUFFER_VIEW, info);   // (info: the VkBufferView itself)
+    if (!r) break;
+    if (!v) { memset(r, 0, 32); break; }
+    memcpy(r, v->w, 32); if (type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER) r[0] = GPU_D_UAV;
+    break;
+  }
+  default: {   // buffers: a constant buffer view (its guest address and size), or a raw buffer view of 4-byte elements
+    VBuffer *buf = VOBJ(VBuffer, VO_BUFFER, M64(info + VKO_VkDescriptorBufferInfo_buffer));
+    if (!r) break;
+    memset(r, 0, 32);
+    if (!buf || !buf->id) break;
+    u64 off = M64(info + VKO_VkDescriptorBufferInfo_offset), range = M64(info + VKO_VkDescriptorBufferInfo_range);
+    if (range == VK_WHOLE_SIZE) range = buf->size > off ? buf->size - off : 0;
+    if (range_type(type) == 2) { u64 va = buf->addr + off; r[0] = GPU_D_CBV; r[2] = (u32)va; r[3] = (u32)(va >> 32); r[4] = (u32)range; }
+    else { r[0] = GPU_D_UAV; r[1] = buf->id; r[3] = 1; r[4] = (u32)(off / 4); r[5] = (u32)((range + 3) / 4); r[6] = 4; }
+    break;
+  }
+  }
+}
+// the descriptor after (k, elem): the next element, or the first of the next binding (writes and copies go on there)
+static int next_slot(VSetLayout *l, u32 *k, u32 *elem) {
+  while (*k < l->n && *elem >= l->b[*k].count) { *elem -= l->b[*k].count; ++*k; }
+  return *k < l->n;
+}
+IMP(vulkan_1, vkUpdateDescriptorSets) { // (device, write count, writes, copy count, copies)
+  for (u32 w = 0; w < (u32)ARG(1); w++) {
+    u64 x = ARG(2) + (u64)VKS_VkWriteDescriptorSet * w;
+    VSet *s = VOBJ(VSet, VO_SET, M64(x + VKO_VkWriteDescriptorSet_dstSet)); if (!s) continue;
+    u32 type = M32(x + VKO_VkWriteDescriptorSet_descriptorType), k = vk_binding_at(s->layout, M32(x + VKO_VkWriteDescriptorSet_dstBinding)), elem = M32(x + VKO_VkWriteDescriptorSet_dstArrayElement);
+    u64 images = M64(x + VKO_VkWriteDescriptorSet_pImageInfo), buffers = M64(x + VKO_VkWriteDescriptorSet_pBufferInfo), texels = M64(x + VKO_VkWriteDescriptorSet_pTexelBufferView);
+    for (u32 j = 0; j < M32(x + VKO_VkWriteDescriptorSet_descriptorCount); j++, elem++) {
+      if (!next_slot(s->layout, &k, &elem)) break;
+      u64 info = type == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER || type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER ? M64(texels + 8ull * j)
+               : range_type(type) == 2 || type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC ? buffers + (u64)VKS_VkDescriptorBufferInfo * j
+               : images + (u64)VKS_VkDescriptorImageInfo * j;
+      write_one(s, k, elem, type, info);
+    }
+  }
+  for (u32 k = 0; k < (u32)ARG(3); k++) {
+    u64 x = ARG(4) + (u64)VKS_VkCopyDescriptorSet * k;
+    VSet *s = VOBJ(VSet, VO_SET, M64(x + VKO_VkCopyDescriptorSet_srcSet)), *d = VOBJ(VSet, VO_SET, M64(x + VKO_VkCopyDescriptorSet_dstSet));
+    if (!s || !d) continue;
+    u32 sk = vk_binding_at(s->layout, M32(x + VKO_VkCopyDescriptorSet_srcBinding)), se = M32(x + VKO_VkCopyDescriptorSet_srcArrayElement);
+    u32 dk = vk_binding_at(d->layout, M32(x + VKO_VkCopyDescriptorSet_dstBinding)), de = M32(x + VKO_VkCopyDescriptorSet_dstArrayElement);
+    for (u32 j = 0; j < M32(x + VKO_VkCopyDescriptorSet_descriptorCount); j++, se++, de++) {
+      if (!next_slot(s->layout, &sk, &se) || !next_slot(d->layout, &dk, &de)) break;
+      VBinding *sb = &s->layout->b[sk], *db = &d->layout->b[dk];
+      if (sb->res != ~0u && db->res != ~0u) memcpy(d->words + 8 * (db->res + de), s->words + 8 * (sb->res + se), 32);
+      if (sb->smp != ~0u && db->smp != ~0u && !db->immutable) memcpy(d->words + 8 * (d->layout->n_res + db->smp + de), s->words + 8 * (s->layout->n_res + sb->smp + se), 32);
+    }
+  }
+}
+
+// ---- pipeline layouts: root signatures (RTS0 version 1.0, as rt/windows-x64/d3d11.c writes them) ----
+// parameter 0: the push constants, 32-bit root constants at (space GPU_PUSH_SPACE, register 0); then for each set s its
+// CBV/SRV/UAV table and its sampler table, a range for each binding at (space s, register = binding), its offset the
+// binding's slot. Every parameter is visible to every stage.
+static u32 root_signature(VSetLayout **sets, u32 n_sets, u32 push_words) {
+  u32 ranges = 0;
+  for (u32 s = 0; s < n_sets; s++) if (sets[s]) for (u32 k = 0; k < sets[s]->n; k++) ranges += (sets[s]->b[k].res != ~0u) + (sets[s]->b[k].smp != ~0u);
+  u32 np = 1 + 2 * n_sets, total = 6 + 3 * np + 3 + 4 * n_sets + 5 * ranges, n = 0;
+  u32 *b = calloc(total, 4);
+  b[n++] = 1; b[n++] = np; b[n++] = 24; b[n++] = 0; b[n++] = 0; b[n++] = 0;   // version, parameters, their offset, static samplers, offset, flags
+  u32 params = n; n += 3 * np;
+  b[params] = 1; b[params + 1] = 0; b[params + 2] = 4 * n;   // D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS
+  b[n++] = 0; b[n++] = GPU_PUSH_SPACE; b[n++] = push_words;
+  for (u32 s = 0; s < n_sets; s++) for (u32 t = 0; t < 2; t++) {
+    u32 p = params + 3 * (1 + 2 * s + t), *table = b + n;
+    b[p] = 0; b[p + 1] = 0; b[p + 2] = 4 * n;   // a descriptor table
+    n += 2; table[1] = 4 * n;
+    VSetLayout *l = sets[s];
+    for (u32 k = 0; l && k < l->n; k++) {
+      VBinding *v = &l->b[k]; u32 slot = t ? v->smp : v->res;
+      if (slot == ~0u) continue;
+      u32 r[5] = {t ? 3 : (u32)range_type(v->type), v->count, v->binding, s, slot}; memcpy(b + n, r, 20); n += 5; table[0]++;
+    }
+  }
+  u32 id = vk_new_id(); u8 *p = rt_gpu_rec_begin(GPU_R_ROOTSIG, 8 + 4 * n);
+  ((u32 *)p)[0] = id; ((u32 *)p)[1] = 4 * n; memcpy(p + 8, b, 4 * n); rt_gpu_rec_end();
+  free(b);
+  return id;
+}
+IMP(vulkan_1, vkCreatePipelineLayout) { // (device, {flags, set count, sets, push range count, ranges}, allocator, &layout)
+  u64 i = ARG(1); u32 n = M32(i + VKO_VkPipelineLayoutCreateInfo_setLayoutCount), push = 0;
+  if (n > VSETS_MAX) { rt_log("vulkan: a pipeline layout of %u sets (the device has %u)", n, VSETS_MAX); RES(VK_ERROR_INITIALIZATION_FAILED); return; }
+  VSetLayout *sets[VSETS_MAX] = {0};
+  for (u32 s = 0; s < n; s++) sets[s] = VOBJ(VSetLayout, VO_SET_LAYOUT, M64(M64(i + VKO_VkPipelineLayoutCreateInfo_pSetLayouts) + 8ull * s));
+  for (u32 k = 0; k < M32(i + VKO_VkPipelineLayoutCreateInfo_pushConstantRangeCount); k++) {
+    u64 r = M64(i + VKO_VkPipelineLayoutCreateInfo_pPushConstantRanges) + (u64)VKS_VkPushConstantRange * k;
+    u32 end = M32(r + VKO_VkPushConstantRange_offset) + M32(r + VKO_VkPushConstantRange_size); if (end > push) push = end;
+  }
+  VPipeLayout *l = vnew(VO_PIPE_LAYOUT, sizeof *l);
+  l->n_sets = n; l->push_words = (push + 3) / 4; l->root = root_signature(sets, n, l->push_words);
+  M64(ARG(3)) = (uptr)l; RES(VK_SUCCESS);
+}
+IMP(vulkan_1, vkDestroyPipelineLayout) { vfree(VOBJ(VPipeLayout, VO_PIPE_LAYOUT, ARG(1))); }
+
+// ---- pipeline caches: nothing is kept (the back end's pipelines are made from the records); the data is a header ----
+IMP(vulkan_1, vkCreatePipelineCache) { M64(ARG(3)) = (uptr)vnew(VO_PIPE_CACHE, sizeof(VHdr)); RES(VK_SUCCESS); }
+IMP(vulkan_1, vkDestroyPipelineCache) { vfree(VOBJ(VHdr, VO_PIPE_CACHE, ARG(1))); }
+IMP(vulkan_1, vkMergePipelineCaches) { RES(VK_SUCCESS); }
+IMP(vulkan_1, vkGetPipelineCacheData) { // (device, cache, &size, data): VkPipelineCacheHeaderVersionOne alone
+  if (!ARG(3)) { M64(ARG(2)) = 32; RES(VK_SUCCESS); return; }
+  if (M64(ARG(2)) < 32) { M64(ARG(2)) = 0; RES(VK_INCOMPLETE); return; }
+  u64 p = ARG(3); M32(p) = 32; M32(p + 4) = 1 /* VK_PIPELINE_CACHE_HEADER_VERSION_ONE */; M32(p + 8) = 0; M32(p + 12) = 0;
+  memcpy((void *)GP(p + 16), "PISCO-vulkan-1.1", 16);
+  M64(ARG(2)) = 32; RES(VK_SUCCESS);
+}
+
+// ---- pipelines: GPU_R_PSO records ----
+// A record (rt/d3d12_cmd.h): id, root signature, kind, input element count, then the desc
+// (D3D12_GRAPHICS_PIPELINE_STATE_DESC, 656 bytes; D3D12_COMPUTE_PIPELINE_STATE_DESC, 56) with offsets into the record
+// for pointers, the input elements, and after them the names, the SPIR-V modules, the entry names, the specialization
+// constants and the trailer that tells them (GPU_PSO_SPIRV_MAGIC).
+typedef struct { u8 *p; u32 n, cap; } Bytes;
+static u32 put_bytes(Bytes *b, const void *src, u32 size) {   // appended 8-byte aligned: its offset
+  u32 at = (b->n + 7) & ~7u;
+  if (at + size > b->cap) { b->cap = (at + size) * 2 + 256; b->p = realloc(b->p, b->cap); }
+  memset(b->p + b->n, 0, at - b->n); if (src) memcpy(b->p + at, src, size); else memset(b->p + at, 0, size);
+  b->n = at + size; return at;
+}
+#define AT(b, o, T) (*(T *)((b)->p + (o)))
+static const u8 blend_factor[] = {1, 2, 3, 4, 9, 10, 5, 6, 7, 8, 14, 15, 14, 15, 11, 16, 17, 18, 19};   // VkBlendFactor -> D3D12_BLEND
+static u32 blend_of(u32 f) { return f < sizeof blend_factor ? blend_factor[f] : 2; }
+// a shader stage (VkPipelineShaderStageCreateInfo) into the record: its module at the desc's field, its trailer words
+static int put_stage(Bytes *r, u32 desc, u64 st, u32 *trailer, u32 *n_stages) {
+  u32 stage = M32(st + VKO_VkPipelineShaderStageCreateInfo_stage), slot, field;
+  switch (stage) {
+  case VK_SHADER_STAGE_VERTEX_BIT: case VK_SHADER_STAGE_COMPUTE_BIT: slot = 0; break;
+  case VK_SHADER_STAGE_FRAGMENT_BIT: slot = 1; break;
+  case VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT: slot = 2; break;
+  case VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT: slot = 3; break;
+  case VK_SHADER_STAGE_GEOMETRY_BIT: slot = 4; break;
+  default: rt_log("vulkan: a pipeline with a shader stage 0x%x, which the device does not have", stage); return 0;
+  }
+  field = desc + 8 + 16 * slot;
+  VShader *m = VOBJ(VShader, VO_SHADER, M64(st + VKO_VkPipelineShaderStageCreateInfo_module));
+  if (!m) { rt_log("vulkan: a pipeline stage without a shader module"); return 0; }
+  u32 code = put_bytes(r, m->code, m->size);
+  AT(r, field, u64) = code; AT(r, field + 8, u64) = m->size;
+  const char *name = GSTR(M64(st + VKO_VkPipelineShaderStageCreateInfo_pName));
+  u32 name_at = put_bytes(r, name, (u32)strlen(name) + 1);
+  u64 sp = M64(st + VKO_VkPipelineShaderStageCreateInfo_pSpecializationInfo); u32 n_spec = 0, spec_at = 0;
+  if (sp && M32(sp + VKO_VkSpecializationInfo_mapEntryCount)) {
+    n_spec = M32(sp + VKO_VkSpecializationInfo_mapEntryCount);
+    u32 *pairs = calloc(2 * n_spec, 4); u64 entries = M64(sp + VKO_VkSpecializationInfo_pMapEntries), data = M64(sp + VKO_VkSpecializationInfo_pData);
+    for (u32 k = 0; k < n_spec; k++) {
+      u64 e = entries + (u64)VKS_VkSpecializationMapEntry * k; u64 at = data + M32(e + VKO_VkSpecializationMapEntry_offset); u64 size = M64(e + VKO_VkSpecializationMapEntry_size);
+      pairs[2 * k] = M32(e + VKO_VkSpecializationMapEntry_constantID);
+      pairs[2 * k + 1] = size >= 4 ? M32(at) : size == 2 ? *(u16 *)GP(at) : size == 1 ? *(u8 *)GP(at) : 0;
+      if (size == 8) rt_log("vulkan: a 64-bit specialization constant (%u): its low 32 bits are given", pairs[2 * k]);
+    }
+    spec_at = put_bytes(r, pairs, 8 * n_spec); free(pairs);
+  }
+  u32 *t = trailer + 4 * (*n_stages)++; t[0] = slot; t[1] = name_at; t[2] = n_spec; t[3] = spec_at;
+  return 1;
+}
+// the trailer, at the desc's CachedPSO field
+static void put_trailer(Bytes *r, u32 field, const u32 *stages, u32 n) {
+  u32 *w = calloc(2 + 4 * n, 4); w[0] = GPU_PSO_SPIRV_MAGIC; w[1] = n; memcpy(w + 2, stages, 16ull * n);
+  u32 at = put_bytes(r, w, 8 + 16 * n); free(w);
+  AT(r, field, u64) = at; AT(r, field + 8, u64) = 8 + 16 * n;
+}
+static void send_pso(Bytes *r) { u8 *p = rt_gpu_rec_begin(GPU_R_PSO, (r->n + 3) & ~3u); memcpy(p, r->p, r->n); rt_gpu_rec_end(); free(r->p); }
+static VPipeline *pipeline_of(VPipeLayout *l, u32 bind) {
+  VPipeline *p = vnew(VO_PIPELINE, sizeof *p); p->id = vk_new_id(); p->bind = bind;
+  if (l) { p->root = l->root; p->n_sets = l->n_sets; p->push_words = l->push_words; }
+  return p;
+}
+static void stencil_face(u8 *f, u64 s) {   // D3D12_DEPTH_STENCILOP_DESC from a VkStencilOpState: fail, depth fail, pass, comparison
+  ((u32 *)f)[0] = M32(s + VKO_VkStencilOpState_failOp) + 1; ((u32 *)f)[1] = M32(s + VKO_VkStencilOpState_depthFailOp) + 1;
+  ((u32 *)f)[2] = M32(s + VKO_VkStencilOpState_passOp) + 1; ((u32 *)f)[3] = M32(s + VKO_VkStencilOpState_compareOp) + 1;
+}
+static VPipeline *graphics_pipeline(u64 ci) {
+  VPipeLayout *lay = VOBJ(VPipeLayout, VO_PIPE_LAYOUT, M64(ci + VKO_VkGraphicsPipelineCreateInfo_layout));
+  VRenderPass *rp = VOBJ(VRenderPass, VO_RENDER_PASS, M64(ci + VKO_VkGraphicsPipelineCreateInfo_renderPass));
+  u32 subpass = M32(ci + VKO_VkGraphicsPipelineCreateInfo_subpass);
+  VPipeline *p = pipeline_of(lay, 0);
+  u64 vi = M64(ci + VKO_VkGraphicsPipelineCreateInfo_pVertexInputState), ia = M64(ci + VKO_VkGraphicsPipelineCreateInfo_pInputAssemblyState);
+  u64 vs = M64(ci + VKO_VkGraphicsPipelineCreateInfo_pViewportState), rs = M64(ci + VKO_VkGraphicsPipelineCreateInfo_pRasterizationState);
+  u64 ms = M64(ci + VKO_VkGraphicsPipelineCreateInfo_pMultisampleState), ds = M64(ci + VKO_VkGraphicsPipelineCreateInfo_pDepthStencilState);
+  u64 cb = M64(ci + VKO_VkGraphicsPipelineCreateInfo_pColorBlendState), dy = M64(ci + VKO_VkGraphicsPipelineCreateInfo_pDynamicState);
+  for (u32 k = 0; dy && k < M32(dy + VKO_VkPipelineDynamicStateCreateInfo_dynamicStateCount); k++) {
+    u32 s = M32(M64(dy + VKO_VkPipelineDynamicStateCreateInfo_pDynamicStates) + 4ull * k);
+    if (s < 32) p->dyn |= 1u << s; else rt_log("vulkan: dynamic state %u, which the device does not have: the pipeline's is used", s);
+  }
+  u32 ne = vi ? M32(vi + VKO_VkPipelineVertexInputStateCreateInfo_vertexAttributeDescriptionCount) : 0;
+  Bytes r = {0};
+  put_bytes(&r, 0, 16 + 656 + 32 * ne);
+  AT(&r, 0, u32) = p->id; AT(&r, 4, u32) = p->root; AT(&r, 8, u32) = 0; AT(&r, 12, u32) = ne;
+  const u32 d = 16;
+  // shaders
+  u32 stages[4 * 5], n_stages = 0;
+  for (u32 k = 0; k < M32(ci + VKO_VkGraphicsPipelineCreateInfo_stageCount) && n_stages < 5; k++)
+    put_stage(&r, d, M64(ci + VKO_VkGraphicsPipelineCreateInfo_pStages) + (u64)VKS_VkPipelineShaderStageCreateInfo * k, stages, &n_stages);
+  // vertex input: elements "LOC" with the location as the semantic index; the buffers' strides go with the bound buffers
+  u32 loc = put_bytes(&r, "LOC", 4);
+  for (u32 k = 0; vi && k < M32(vi + VKO_VkPipelineVertexInputStateCreateInfo_vertexBindingDescriptionCount); k++) {
+    u64 b = M64(vi + VKO_VkPipelineVertexInputStateCreateInfo_pVertexBindingDescriptions) + (u64)VKS_VkVertexInputBindingDescription * k;
+    u32 slot = M32(b + VKO_VkVertexInputBindingDescription_binding); if (slot >= 16) continue;
+    p->stride[slot] = M32(b + VKO_VkVertexInputBindingDescription_stride); if (slot + 1 > p->n_vb) p->n_vb = slot + 1;
+  }
+  for (u32 k = 0; k < ne; k++) {
+    u64 a = M64(vi + VKO_VkPipelineVertexInputStateCreateInfo_pVertexAttributeDescriptions) + (u64)VKS_VkVertexInputAttributeDescription * k;
+    u32 slot = M32(a + VKO_VkVertexInputAttributeDescription_binding), rate = 0;
+    for (u32 j = 0; j < M32(vi + VKO_VkPipelineVertexInputStateCreateInfo_vertexBindingDescriptionCount); j++) {
+      u64 b = M64(vi + VKO_VkPipelineVertexInputStateCreateInfo_pVertexBindingDescriptions) + (u64)VKS_VkVertexInputBindingDescription * j;
+      if (M32(b + VKO_VkVertexInputBindingDescription_binding) == slot) rate = M32(b + VKO_VkVertexInputBindingDescription_inputRate);
+    }
+    u8 *e = r.p + 16 + 656 + 32 * k;
+    *(u64 *)e = loc; ((u32 *)e)[2] = M32(a + VKO_VkVertexInputAttributeDescription_location);
+    ((u32 *)e)[3] = vk_dxgi(M32(a + VKO_VkVertexInputAttributeDescription_format), 0, 0); ((u32 *)e)[4] = slot;
+    ((u32 *)e)[5] = M32(a + VKO_VkVertexInputAttributeDescription_offset); ((u32 *)e)[6] = rate == VK_VERTEX_INPUT_RATE_INSTANCE; ((u32 *)e)[7] = rate == VK_VERTEX_INPUT_RATE_INSTANCE;
+    if (!((u32 *)e)[3]) rt_log("vulkan: a vertex attribute of format %u, which the device does not have", M32(a + VKO_VkVertexInputAttributeDescription_format));
+  }
+  if (ne) { AT(&r, d + 552, u64) = 16 + 656; AT(&r, d + 560, u32) = ne; }
+  // topology: GPU_L_TOPOLOGY's numbers (D3D_PRIMITIVE_TOPOLOGY) and the desc's type
+  static const u8 topo[] = {1, 2, 3, 4, 5, 0, 10, 11, 12, 13, 33}, type[] = {1, 2, 2, 3, 3, 3, 2, 2, 3, 3, 4};
+  u32 t = ia ? M32(ia + VKO_VkPipelineInputAssemblyStateCreateInfo_topology) : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST; if (t > 10) t = 3;
+  p->topo = topo[t]; AT(&r, d + 572, u32) = type[t];
+  if (!p->topo) rt_log("vulkan: a pipeline of triangle fans, which WebGPU does not draw: its draws are skipped");
+  // rasterizer
+  u32 cull = 1, discard = 0;
+  if (rs) {
+    discard = M32(rs + VKO_VkPipelineRasterizationStateCreateInfo_rasterizerDiscardEnable);
+    u32 c = M32(rs + VKO_VkPipelineRasterizationStateCreateInfo_cullMode);
+    if (c == VK_CULL_MODE_FRONT_AND_BACK) discard = 1; else cull = c + 1;   // D3D12_CULL_MODE: none 1, front 2, back 3
+    AT(&r, d + 452, u32) = M32(rs + VKO_VkPipelineRasterizationStateCreateInfo_polygonMode) == VK_POLYGON_MODE_FILL ? 3 : 2;
+    AT(&r, d + 460, u32) = M32(rs + VKO_VkPipelineRasterizationStateCreateInfo_frontFace) == VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    p->bias_on = M32(rs + VKO_VkPipelineRasterizationStateCreateInfo_depthBiasEnable);
+    if (p->bias_on && !(p->dyn & 1u << VK_DYNAMIC_STATE_DEPTH_BIAS)) {
+      AT(&r, d + 464, s32) = (s32)MF32(rs + VKO_VkPipelineRasterizationStateCreateInfo_depthBiasConstantFactor);
+      AT(&r, d + 468, float) = MF32(rs + VKO_VkPipelineRasterizationStateCreateInfo_depthBiasClamp);
+      AT(&r, d + 472, float) = MF32(rs + VKO_VkPipelineRasterizationStateCreateInfo_depthBiasSlopeFactor);
+    }
+    AT(&r, d + 476, u32) = !M32(rs + VKO_VkPipelineRasterizationStateCreateInfo_depthClampEnable);
+  } else AT(&r, d + 452, u32) = 3;
+  AT(&r, d + 456, u32) = cull; p->nodraw = discard;
+  // multisampling
+  u32 samples = ms ? M32(ms + VKO_VkPipelineMultisampleStateCreateInfo_rasterizationSamples) : 1;
+  u64 mask = ms ? M64(ms + VKO_VkPipelineMultisampleStateCreateInfo_pSampleMask) : 0;
+  AT(&r, d + 448, u32) = mask ? M32(mask) : ~0u; AT(&r, d + 616, u32) = samples ? samples : 1;
+  AT(&r, d + 120, u32) = ms ? M32(ms + VKO_VkPipelineMultisampleStateCreateInfo_alphaToCoverageEnable) : 0;
+  // blending: each target its own (IndependentBlendEnable), write masks as they are (the same bits)
+  AT(&r, d + 124, u32) = 1;
+  for (u32 k = 0; k < 8; k++) { AT(&r, d + 128 + 40 * k + 8, u32) = 2; AT(&r, d + 128 + 40 * k + 12, u32) = 1; AT(&r, d + 128 + 40 * k + 16, u32) = 1;
+    AT(&r, d + 128 + 40 * k + 20, u32) = 2; AT(&r, d + 128 + 40 * k + 24, u32) = 1; AT(&r, d + 128 + 40 * k + 28, u32) = 1; AT(&r, d + 128 + 40 * k + 36, u8) = 0xF; }
+  for (u32 k = 0; cb && k < M32(cb + VKO_VkPipelineColorBlendStateCreateInfo_attachmentCount) && k < 8; k++) {
+    u64 a = M64(cb + VKO_VkPipelineColorBlendStateCreateInfo_pAttachments) + (u64)VKS_VkPipelineColorBlendAttachmentState * k; u32 o = d + 128 + 40 * k;
+    AT(&r, o, u32) = M32(a + VKO_VkPipelineColorBlendAttachmentState_blendEnable);
+    AT(&r, o + 8, u32) = blend_of(M32(a + VKO_VkPipelineColorBlendAttachmentState_srcColorBlendFactor)); AT(&r, o + 12, u32) = blend_of(M32(a + VKO_VkPipelineColorBlendAttachmentState_dstColorBlendFactor));
+    AT(&r, o + 16, u32) = M32(a + VKO_VkPipelineColorBlendAttachmentState_colorBlendOp) + 1;
+    AT(&r, o + 20, u32) = blend_of(M32(a + VKO_VkPipelineColorBlendAttachmentState_srcAlphaBlendFactor)); AT(&r, o + 24, u32) = blend_of(M32(a + VKO_VkPipelineColorBlendAttachmentState_dstAlphaBlendFactor));
+    AT(&r, o + 28, u32) = M32(a + VKO_VkPipelineColorBlendAttachmentState_alphaBlendOp) + 1;
+    AT(&r, o + 36, u8) = (u8)M32(a + VKO_VkPipelineColorBlendAttachmentState_colorWriteMask);
+  }
+  if (cb) for (u32 k = 0; k < 4; k++) p->blend[k] = MF32(cb + VKO_VkPipelineColorBlendStateCreateInfo_blendConstants + 4 * k);
+  // depth and stencil
+  if (ds) {
+    AT(&r, d + 496, u32) = M32(ds + VKO_VkPipelineDepthStencilStateCreateInfo_depthTestEnable);
+    AT(&r, d + 500, u32) = M32(ds + VKO_VkPipelineDepthStencilStateCreateInfo_depthWriteEnable);
+    AT(&r, d + 504, u32) = M32(ds + VKO_VkPipelineDepthStencilStateCreateInfo_depthCompareOp) + 1;
+    AT(&r, d + 508, u32) = M32(ds + VKO_VkPipelineDepthStencilStateCreateInfo_stencilTestEnable);
+    u64 f = ds + VKO_VkPipelineDepthStencilStateCreateInfo_front;
+    AT(&r, d + 512, u8) = (u8)M32(f + VKO_VkStencilOpState_compareMask); AT(&r, d + 513, u8) = (u8)M32(f + VKO_VkStencilOpState_writeMask);
+    stencil_face(r.p + d + 516, f); stencil_face(r.p + d + 532, ds + VKO_VkPipelineDepthStencilStateCreateInfo_back);
+    p->stencil_ref = M32(f + VKO_VkStencilOpState_reference);
+  } else { AT(&r, d + 504, u32) = 2; AT(&r, d + 500, u32) = 0; }
+  // targets: the subpass's formats
+  if (rp && subpass < rp->n_sub) {
+    VSubpass *s = &rp->sub[subpass]; u32 nrt = 0;
+    for (u32 k = 0; k < s->n_color; k++) { u32 a = s->color[k]; AT(&r, d + 580 + 4 * k, u32) = a < rp->n_att ? rp->att[a].dxgi : 0; if (a < rp->n_att) nrt = k + 1; }
+    AT(&r, d + 576, u32) = nrt; AT(&r, d + 612, u32) = s->depth < rp->n_att ? rp->att[s->depth].dxgi : 0;
+  }
+  // the static viewport and scissor rectangle (a command buffer says them when it binds the pipeline)
+  if (vs && !(p->dyn & 1u << VK_DYNAMIC_STATE_VIEWPORT) && M64(vs + VKO_VkPipelineViewportStateCreateInfo_pViewports)) {
+    p->has_vp = 1; memcpy(p->vp, (void *)GP(M64(vs + VKO_VkPipelineViewportStateCreateInfo_pViewports)), 24);
+  }
+  if (vs && !(p->dyn & 1u << VK_DYNAMIC_STATE_SCISSOR) && M64(vs + VKO_VkPipelineViewportStateCreateInfo_pScissors)) {
+    u64 s = M64(vs + VKO_VkPipelineViewportStateCreateInfo_pScissors); s32 x = (s32)M32(s), y = (s32)M32(s + 4);
+    p->has_sc = 1; p->sc[0] = x; p->sc[1] = y; p->sc[2] = x + (s32)M32(s + 8); p->sc[3] = y + (s32)M32(s + 12);
+  }
+  put_trailer(&r, d + GPU_PSO_TRAILER_GRAPHICS, stages, n_stages);
+  send_pso(&r);
+  if (traced()) rt_log("vulkan: graphics pipeline %u, root signature %u, %u stages, %u attributes, topology %u", p->id, p->root, n_stages, ne, p->topo);
+  return p;
+}
+static VPipeline *compute_pipeline(u64 ci) {
+  VPipeline *p = pipeline_of(VOBJ(VPipeLayout, VO_PIPE_LAYOUT, M64(ci + VKO_VkComputePipelineCreateInfo_layout)), 1);
+  Bytes r = {0};
+  put_bytes(&r, 0, 16 + 56);
+  AT(&r, 0, u32) = p->id; AT(&r, 4, u32) = p->root; AT(&r, 8, u32) = 1; AT(&r, 12, u32) = 0;
+  u32 stages[4], n_stages = 0;
+  put_stage(&r, 16, ci + VKO_VkComputePipelineCreateInfo_stage, stages, &n_stages);
+  put_trailer(&r, 16 + GPU_PSO_TRAILER_COMPUTE, stages, n_stages);
+  send_pso(&r);
+  if (traced()) rt_log("vulkan: compute pipeline %u, root signature %u", p->id, p->root);
+  return p;
+}
+IMP(vulkan_1, vkCreateGraphicsPipelines) { // (device, cache, count, infos, allocator, pipelines)
+  for (u32 k = 0; k < (u32)ARG(2); k++) M64(ARG(5) + 8ull * k) = (uptr)graphics_pipeline(ARG(3) + (u64)VKS_VkGraphicsPipelineCreateInfo * k);
+  RES(VK_SUCCESS);
+}
+IMP(vulkan_1, vkCreateComputePipelines) {
+  for (u32 k = 0; k < (u32)ARG(2); k++) M64(ARG(5) + 8ull * k) = (uptr)compute_pipeline(ARG(3) + (u64)VKS_VkComputePipelineCreateInfo * k);
+  RES(VK_SUCCESS);
+}
+IMP(vulkan_1, vkDestroyPipeline) { vfree(VOBJ(VPipeline, VO_PIPELINE, ARG(1))); }   // (its record stays: the back end keeps pipeline states)
+
+// ---- render passes and framebuffers ----
+IMP(vulkan_1, vkCreateRenderPass) { // (device, {flags, attachments, subpasses, dependencies}, allocator, &pass)
+  u64 i = ARG(1);
+  VRenderPass *rp = vnew(VO_RENDER_PASS, sizeof *rp);
+  rp->n_att = M32(i + VKO_VkRenderPassCreateInfo_attachmentCount); rp->n_sub = M32(i + VKO_VkRenderPassCreateInfo_subpassCount);
+  rp->att = calloc(rp->n_att + 1, sizeof *rp->att); rp->sub = calloc(rp->n_sub + 1, sizeof *rp->sub);
+  for (u32 k = 0; k < rp->n_att; k++) {
+    u64 a = M64(i + VKO_VkRenderPassCreateInfo_pAttachments) + (u64)VKS_VkAttachmentDescription * k; VAttach *t = &rp->att[k];
+    t->vk = M32(a + VKO_VkAttachmentDescription_format); t->dxgi = vk_dxgi(t->vk, 0, 0); t->samples = M32(a + VKO_VkAttachmentDescription_samples);
+    t->load = M32(a + VKO_VkAttachmentDescription_loadOp); t->stencil_load = M32(a + VKO_VkAttachmentDescription_stencilLoadOp); t->first = ~0u;
+  }
+  for (u32 s = 0; s < rp->n_sub; s++) {
+    u64 d = M64(i + VKO_VkRenderPassCreateInfo_pSubpasses) + (u64)VKS_VkSubpassDescription * s; VSubpass *v = &rp->sub[s];
+    u64 colors = M64(d + VKO_VkSubpassDescription_pColorAttachments), resolves = M64(d + VKO_VkSubpassDescription_pResolveAttachments), depth = M64(d + VKO_VkSubpassDescription_pDepthStencilAttachment);
+    v->n_color = M32(d + VKO_VkSubpassDescription_colorAttachmentCount); if (v->n_color > 8) v->n_color = 8;
+    for (u32 k = 0; k < v->n_color; k++) {
+      v->color[k] = M32(colors + (u64)VKS_VkAttachmentReference * k + VKO_VkAttachmentReference_attachment);
+      v->resolve[k] = resolves ? M32(resolves + (u64)VKS_VkAttachmentReference * k + VKO_VkAttachmentReference_attachment) : VK_ATTACHMENT_UNUSED;
+    }
+    v->depth = depth ? M32(depth + VKO_VkAttachmentReference_attachment) : VK_ATTACHMENT_UNUSED;
+    // (an attachment is cleared at the first subpass that uses it: as a target, a resolve target or an input)
+    u64 inputs = M64(d + VKO_VkSubpassDescription_pInputAttachments);
+    u32 used[8 + 8 + 1 + 16], n = 0;
+    for (u32 k = 0; k < v->n_color; k++) { used[n++] = v->color[k]; used[n++] = v->resolve[k]; }
+    used[n++] = v->depth;
+    for (u32 k = 0; k < M32(d + VKO_VkSubpassDescription_inputAttachmentCount) && k < 16; k++) used[n++] = M32(inputs + (u64)VKS_VkAttachmentReference * k + VKO_VkAttachmentReference_attachment);
+    for (u32 k = 0; k < n; k++) if (used[k] < rp->n_att && rp->att[used[k]].first == ~0u) rp->att[used[k]].first = s;
+  }
+  M64(ARG(3)) = (uptr)rp; RES(VK_SUCCESS);
+}
+IMP(vulkan_1, vkDestroyRenderPass) { VRenderPass *rp = VOBJ(VRenderPass, VO_RENDER_PASS, ARG(1)); if (!rp) return; free(rp->att); free(rp->sub); vfree(rp); }
+IMP(vulkan_1, vkGetRenderAreaGranularity) { M32(ARG(2)) = 1; M32(ARG(2) + 4) = 1; } // (device, pass, &extent)
+IMP(vulkan_1, vkCreateFramebuffer) { // (device, {flags, pass, count, views, width, height, layers}, allocator, &framebuffer)
+  u64 i = ARG(1);
+  VFramebuffer *f = vnew(VO_FRAMEBUFFER, sizeof *f);
+  f->n = M32(i + VKO_VkFramebufferCreateInfo_attachmentCount); f->width = M32(i + VKO_VkFramebufferCreateInfo_width);
+  f->height = M32(i + VKO_VkFramebufferCreateInfo_height); f->layers = M32(i + VKO_VkFramebufferCreateInfo_layers);
+  f->views = calloc(f->n + 1, sizeof *f->views);
+  if (M32(i + VKO_VkFramebufferCreateInfo_flags) & VK_FRAMEBUFFER_CREATE_IMAGELESS_BIT) rt_log("vulkan: an imageless framebuffer, which the device does not have");
+  else for (u32 k = 0; k < f->n; k++) f->views[k] = VOBJ(VImageView, VO_IMAGE_VIEW, M64(M64(i + VKO_VkFramebufferCreateInfo_pAttachments) + 8ull * k));
+  M64(ARG(3)) = (uptr)f; RES(VK_SUCCESS);
+}
+IMP(vulkan_1, vkDestroyFramebuffer) { VFramebuffer *f = VOBJ(VFramebuffer, VO_FRAMEBUFFER, ARG(1)); if (!f) return; free(f->views); vfree(f); }
+
+// ---- query pools: occlusion counts the queue resolves into the pool's buffer; timestamps the queue writes (the CPU's
+// time in microseconds when the work before is done: GPU_L_MEM_WRITE's, as Direct3D 11's timestamps are the CPU's) ----
+IMP(vulkan_1, vkCreateQueryPool) { // (device, {flags, type, count, statistics}, allocator, &pool)
+  u64 i = ARG(1);
+  VQueryPool *q = vnew(VO_QUERY_POOL, sizeof *q);
+  q->type = M32(i + VKO_VkQueryPoolCreateInfo_queryType); q->count = M32(i + VKO_VkQueryPoolCreateInfo_queryCount);
+  if (q->type != VK_QUERY_TYPE_OCCLUSION && q->type != VK_QUERY_TYPE_TIMESTAMP) rt_log("vulkan: queries of type %u, which the device does not have: never available", q->type);
+  u64 bytes = 16ull * (q->count ? q->count : 1);
+  void *w = aligned_alloc(256, (bytes + 255) & ~255ull); memset(w, 0, bytes); q->words = (uptr)w;
+  if (q->type == VK_QUERY_TYPE_OCCLUSION) {
+    q->id = vk_new_id(); u64 a = q->words, n = 8ull * q->count;
+    u32 r[15] = {q->id, 0, 0, (u32)n, 0, 1, 1, 1, 1, 0, 1, (u32)a, (u32)a, (u32)(a >> 32), (u32)(a >> 32)};
+    rt_gpu_rec_words(GPU_R_RESOURCE, r, 15);
+  }
+  M64(ARG(3)) = (uptr)q; RES(VK_SUCCESS);
+}
+IMP(vulkan_1, vkDestroyQueryPool) {
+  VQueryPool *q = VOBJ(VQueryPool, VO_QUERY_POOL, ARG(1)); if (!q) return;
+  if (q->id) { u32 w = q->id; rt_gpu_rec_words(GPU_R_DESTROY, &w, 1); }
+  free((void *)(uptr)q->words); vfree(q);
+}
+IMP(vulkan_1, vkResetQueryPool) { // (device, pool, first, count): from the host (Vulkan 1.2, VK_EXT_host_query_reset)
+  VQueryPool *q = VOBJ(VQueryPool, VO_QUERY_POOL, ARG(1)); u32 first = (u32)ARG(2), n = (u32)ARG(3);
+  if (!q || first >= q->count) return; if (n > q->count - first) n = q->count - first;
+  memset((void *)GP(q->words + 8ull * first), 0, 8ull * n); memset((void *)GP(q->words + 8ull * (q->count + first)), 0, 8ull * n);
+}
+typedef struct { VQueryPool *q; u32 first, n; } QueryWait;
+static int query_there(VQueryPool *q, u32 k) { return q->type == VK_QUERY_TYPE_TIMESTAMP ? M64(q->words + 8ull * k) != 0 : M64(q->words + 8ull * (q->count + k)) != 0; }
+static int queries_ready(void *a) { QueryWait *w = a; for (u32 k = w->first; k < w->first + w->n; k++) if (!query_there(w->q, k)) return 0; return 1; }
+IMP(vulkan_1, vkGetQueryPoolResults) { // (device, pool, first, count, data size, data, stride, flags)
+  VQueryPool *q = VOBJ(VQueryPool, VO_QUERY_POOL, ARG(1)); u32 first = (u32)ARG(2), n = (u32)ARG(3), flags = (u32)ARG(7); u64 data = ARG(5), stride = ARG(6);
+  if (!q || first + n > q->count) { RES(VK_ERROR_DEVICE_LOST); return; }
+  QueryWait w = {q, first, n};
+  if (flags & VK_QUERY_RESULT_WAIT_BIT) wait_for(queries_ready, &w, 2000000000ull);   // (2 s: the work it waits for was submitted)
+  s32 res = VK_SUCCESS;
+  for (u32 k = 0; k < n; k++) {
+    int there = query_there(q, first + k); u64 v = M64(q->words + 8ull * (first + k)), at = data + stride * k;
+    if (!there) res = VK_NOT_READY;
+    if (flags & VK_QUERY_RESULT_64_BIT) {
+      if (there || (flags & VK_QUERY_RESULT_PARTIAL_BIT)) M64(at) = v;
+      if (flags & VK_QUERY_RESULT_WITH_AVAILABILITY_BIT) M64(at + 8) = there;
+    } else {
+      if (there || (flags & VK_QUERY_RESULT_PARTIAL_BIT)) M32(at) = (u32)v;
+      if (flags & VK_QUERY_RESULT_WITH_AVAILABILITY_BIT) M32(at + 4) = there;
+    }
+  }
+  RES(res);
+}

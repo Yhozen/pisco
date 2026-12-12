@@ -54,3 +54,16 @@ which naga already turns into WGSL in `tools/shader-prep.mjs`'s DXIL route. The 
   same C built for macOS prints the same 35 lines on MoltenVK (Apple M1) and on Chrome's SwiftShader, checksums
   included, and saves the same pictures byte for byte (`VULKAN_PARTS=oracle tests/run.sh vulkan`). The Windows builds
   import 76 different Vulkan commands between them: the runtime's first checklist.
+- **VK1** (2026-12-12): `vulkan-1.dll`'s core (#278): instance, device, memory, buffers, images, command buffers,
+  copies, clears, fences, semaphores, events. `vkcopy` prints in Node what MoltenVK prints.
+- **VK2** (2026-12-12): SPIR-V to WGSL in `tools/shader-prep.mjs` (#277); shader modules, samplers, descriptor set
+  layouts, pools and sets, pipeline layouts as root signatures, graphics and compute pipelines (the SPIR-V trailer:
+  entry points, specialization constants), render passes and subpasses, framebuffers, draws (indexed, indirect),
+  dispatches, push constants, dynamic offsets, blits (`GPU_L_BLIT`), resolves, occlusion and timestamp queries. The
+  back end copies between buffers and textures whose rows are not 256 bytes. `vktriangle`, `vkcompute` and
+  `vktextures` print the oracle's lines in Chrome, checksums included; vkQuake 1.37's 80 Vulkan imports all exist.
+- **VK3** (2026-12-12): `VK_KHR_surface`, `VK_KHR_win32_surface`, `VK_KHR_get_surface_capabilities2`,
+  `VK_KHR_swapchain` (`rt/windows-x64/vulkan_wsi.c`) and a cheap `VK_EXT_debug_utils`; `vkQueuePresentKHR` is DXGI's
+  present (`rt_desktop_present`: the ring's present, input, the session's frame, the pacing). `vktriangle`'s and
+  `vktextures`' shots in Chrome are the oracle's pictures (no pixel more than 2 levels apart):
+  `tests/run.sh vulkan` passes all 16 of its checks (oracle on MoltenVK and SwiftShader, Node, Chrome).

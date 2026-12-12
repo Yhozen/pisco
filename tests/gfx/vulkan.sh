@@ -74,7 +74,7 @@ if want oracle; then
 fi
 
 # node: lifted, strict, on the null GPU back end
-drop() { grep -v -e checksum -e '[0-9]:[0-9]' -e sum -e ' gpu '; }
+drop() { grep -v -e checksum -e '[0-9]:-\{0,1\}[0-9]' -e sum -e ' gpu '; }
 if want node || want chrome; then
   for p in $progs; do
     w=$d/wasm-$p/app.wasm
