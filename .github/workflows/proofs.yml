@@ -207,9 +207,10 @@ jobs:
           r=recipes/${{ matrix.app }}/recipe.toml
           echo "sha=$(sed -n 's/^sha256 = "\(.*\)"/\1/p' $r | head -1)" >> "$GITHUB_OUTPUT"
           echo "url=$(sed -n 's/^url = "\(.*\)"/\1/p' $r | head -1)" >> "$GITHUB_OUTPUT"
-      - name: the installer (cached by its sha256)
+      - name: the installer (cached by its sha256; main's, restored)
+        id: inputs
         if: steps.gate.outputs.on == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with: { path: ~/.pisco/inputs, key: "pisco-inputs-${{ steps.input.outputs.sha }}" }
       - uses: actions/setup-node@v4
         if: steps.gate.outputs.on == 'true'
@@ -233,6 +234,10 @@ jobs:
             if [ "$(sha256sum < "$f.part" | cut -d' ' -f1)" = "$SHA" ]; then mv "$f.part" "$f"; else rm -f "$f.part"; fi
           fi
           if [ -f "$f" ]; then echo "have=true" >> "$GITHUB_OUTPUT"; else echo "skip  speed ${{ matrix.app }}: DigiPen's download ($URL) did not answer or gave other bytes"; fi
+      - name: the installer (saved by the nightly; a pull request's cache is read by no other)
+        if: steps.fetch.outputs.have == 'true' && github.ref == 'refs/heads/main' && steps.inputs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: ~/.pisco/inputs, key: "${{ steps.inputs.outputs.cache-primary-key }}" }
       - name: tools/perf/ab.sh against the ${{ github.event_name == 'pull_request' && 'base commit' || 'baseline' }}
         if: steps.fetch.outputs.have == 'true'
         env:
