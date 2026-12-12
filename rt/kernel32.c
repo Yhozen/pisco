@@ -98,11 +98,10 @@ IMP(kernel32, OutputDebugStringA) { rt_log("debug: %s", GSTR(ARG(0))); }
 IMP(kernel32, OutputDebugStringW) { char *s = rt_narrow(GWSTR(ARG(0))); rt_log("debug: %s", s); free(s); }
 IMP(kernel32, IsDebuggerPresent) { RET(0); }
 IMP(kernel32, CheckRemoteDebuggerPresent) { if (!ARG(0) || !ARG(1)) { SET_LAST_ERROR(87); RET(0); return; } M32(ARG(1)) = 0; RET(1); } // (process, BOOL *)
-#if GUEST_BITS == 64
 // (RUNTIME_FUNCTION *, count, base): a table of unwind entries for code the app made or a MinGW image's own; the
-// lifted code's exceptions are dispatched from the tables the lifter read, so the call only has to succeed
+// lifted code's exceptions are dispatched from the tables the lifter read, so the call only has to succeed (64-bit
+// Windows' function; defined for both widths, as the table of imports by name lists it for both)
 IMP(kernel32, RtlAddFunctionTable) { RET(1); }
-#endif
 // The last of an exception's handlers: on Windows the process ends (or a debugger is asked); here the run stops
 // with what was raised, where.
 IMP(kernel32, UnhandledExceptionFilter) { // (EXCEPTION_POINTERS*)
