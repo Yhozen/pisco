@@ -17,3 +17,9 @@ title: "AArch64 tests: exclusive stores, I8MM and undefined behaviour in the lif
   fix: `mul`, `mla` and `mls` on 16-bit lanes (`u16 * u16` is `int * int` in C), `abs .2d`, `smlal` and `smlal2`,
   `ssubw2 .2d`, and `sqrdmlah` and `sqrdmlsh` (`a64.h`'s `LQDMULH` shifts a negative value left). Each gives the
   right answer at `-O1` today; clang may assume the overflow never happens.
+- **known.txt's kinds:** a form listed as `ub` is excused only for undefined behaviour; a wrong result, an unlifted
+  word or a form compared with nothing still fails it (`check.sh`'s `verdict`). Before, any line excused all four.
+- **Darwin's platform call:** `tests/run.sh a64svc` (`tests/a64svc/`) runs `rt/linux-a64/sys.c`'s `svc #0x80`
+  against xnu's `platform_syscall`: codes 2 and 3 set and read the thread pointer TPIDRRO_EL0 (any value, as xnu
+  stores it), other codes change nothing, other calls stop the program. 9 of its 10 cases differ today, all listed in
+  `tests/a64svc/known.txt` (the runtime stops on every `svc #0x80`), until the fix.

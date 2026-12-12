@@ -243,27 +243,27 @@ int main(int argc, char **argv) {
   unsigned spec_bad = 0, lifted_bad = 0, unlifted = 0, ub = 0, untested = 0, specs = 0; unsigned long long vectors = 0, ustops = 0, stood = 0;
   for (unsigned k = 0; k < NF; k++) {
     ub_what = 0;
-    const struct Form *f = &forms[k]; long spec_at = -1, lifted_at = -1; St spec_in, lifted_in, lifted_e, lifted_l; unsigned __int128 spec_d = 0, lifted_d = 0; int trapped = 0; long compared = 0;
+    const struct Form *f = &forms[k]; long spec_at = -1, lifted_at = -1; St spec_in, lifted_in, lifted_e, lifted_l; unsigned __int128 spec_d = 0, lifted_d = 0; int trapped = 0, lifted_stmt = 0; long compared = 0;
     specs += f->spec != 0;
     for (long v = 0; v < n; v++) {
-      St in; state(f, &in);
+      St in; state(f, &in); int by_stmt = 0;
       St e = by_emu(f, &in), l = wasm_results ? by_wasm(f, &in) : by_lifted(f, &in);
       vectors++;
       // where Unicorn stops (an instruction its CPU model lacks: I8MM), a form's statement stands in for it
-      if (e.stopped && f->spec) { e = by_spec(f, &in); stood++; }
+      if (e.stopped && f->spec) { e = by_spec(f, &in); stood++; by_stmt = 1; }
       else if (e.stopped) { ustops++; continue; }
       compared++;
       if (f->spec) { St s = by_spec(f, &in); unsigned __int128 d = differs(&e, &s); if (d && spec_at < 0) { spec_at = v; spec_in = in; spec_d = d; } }
       if (l.stopped == 2) { trapped = 1; continue; }
       unsigned __int128 d = differs(&e, &l);
-      if (d && lifted_at < 0) { lifted_at = v; lifted_in = in; lifted_d = d; lifted_e = e; lifted_l = l; }
+      if (d && lifted_at < 0) { lifted_at = v; lifted_in = in; lifted_d = d; lifted_e = e; lifted_l = l; lifted_stmt = by_stmt; }
     }
     if (trapped) { unlifted++; printf("UNLIFTED %s: %s: the lifter does not lift it (it traps)\n", f->name, f->text); }
     if (ub_what) { ub++; printf("UB %s: %s: the lifted C's behaviour is undefined in C (%s)\n", f->name, f->text, ub_what); }
     // a form Unicorn stops on in every vector is compared with nothing: check.sh fails it unless known.txt lists it
     if (n > 0 && !compared) { untested++; printf("UNTESTED %s: %s: Unicorn stops on it in every vector, so nothing was compared\n", f->name, f->text); }
     if (spec_at >= 0) { spec_bad++; printf("SPEC %s: %s: the statement and Unicorn differ (", f->name, f->text); say(spec_d); printf(" ):"); show(&spec_in); }
-    if (lifted_at >= 0 && !trapped) { lifted_bad++; printf("LIFTED %s: %s: the lifted C and Unicorn differ (", f->name, f->text); say(lifted_d); printf(" ):"); values(&lifted_e, &lifted_l, lifted_d); printf(" from"); show(&lifted_in); }
+    if (lifted_at >= 0 && !trapped) { lifted_bad++; printf("LIFTED %s: %s: the lifted C and %s differ (", f->name, f->text, lifted_stmt ? "the statement (Unicorn stopped)" : "Unicorn"); say(lifted_d); printf(" ):"); values(&lifted_e, &lifted_l, lifted_d); printf(" from"); show(&lifted_in); }
   }
   printf("a64 fp%s: %u forms (%u with a statement), %llu vectors (%llu stopped by Unicorn, %llu more where a statement stood in for it); the statements differ from Unicorn in %u forms; the lifted C differs from Unicorn in %u forms, and does not lift %u; its behaviour is undefined in C in %u forms; %u forms are compared with nothing\n",
     wasm_results ? " (the lifted C as wasm)" : "", NF, specs, vectors, ustops, stood, spec_bad, lifted_bad, unlifted, ub, untested);

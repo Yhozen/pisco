@@ -13,8 +13,9 @@
 #                         (<out>/fp: fpemu.c, a64fspec.h for the scalar floating point, Unicorn alone for the rest),
 #                         and with wasi-sdk and Node, their lifted C again built for wasm32 as an app's is (fpwasm.c),
 #                         from PROOFS_WASM_VECTORS (300) states. Prints a summary line for each. Exit status 1 when a
-#                         specification differs from Unicorn in any form, or the lifted C in a form known.txt does not
-#                         list, or it does not link as wasm (but for known.txt's `intlink` line)
+#                         specification differs from Unicorn in any form, or the lifted C differs, is not lifted, is
+#                         compared with nothing or has undefined behaviour in C in a form known.txt does not list
+#                         with that kind (verdict), or it does not link as wasm (but for known.txt's `intlink` line)
 #
 # Needs llvm-mc and llvm-objcopy, clang, the built lifter, and a python3 that imports unicorn (PROOFS_PYTHON; the
 # Unicorn library comes from its wheel: pip install unicorn==2.1.4).
@@ -46,10 +47,16 @@ lift() {
 }
 
 # verdict <log> <leg>: status 1 when the lifted C differs from Unicorn, is not lifted, is compared with nothing (Unicorn
-# stops on every vector), or has undefined behaviour in C (ubcheck.h), in a form known.txt does not list
+# stops on every vector), or has undefined behaviour in C (ubcheck.h), in a form known.txt does not list with that kind:
+# its `ub` excuses only a UB line, so a form listed for undefined behaviour still fails when its result differs, and
+# its other kinds excuse only the other lines
 verdict() {
   local bad
-  bad=$(grep -E '^(LIFTED|UNLIFTED|UNTESTED|UB) ' "$1" | sed 's/^[A-Z]* \([^:]*\):.*/\1/' | while read -r f; do grep -q "^$f " "$H/known.txt" || echo "$f"; done)
+  bad=$(grep -E '^(LIFTED|UNLIFTED|UNTESTED|UB) ' "$1" | sed 's/^\([A-Z]*\) \([^:]*\):.*/\1 \2/' | sort -u | while read -r k f; do
+    ks=$(awk -v f="$f" '$1 == f { sub(/#.*/, ""); for (i = 2; i <= NF; i++) print $i }' "$H/known.txt")
+    if [ "$k" = UB ]; then printf '%s\n' "$ks" | grep -qx ub || echo "$f"
+    else printf '%s\n' "$ks" | grep -vx ub | grep -q . || echo "$f"; fi
+  done | sort -u)
   [ -z "$bad" ] || { echo "$2: the lifted C differs from Unicorn, or is not checked, in forms known.txt does not list: $(echo $bad)"; grep -E '^(LIFTED|UNLIFTED|UNTESTED|UB)' "$1" | head -5 | cut -c1-300; return 1; }
 }
 
