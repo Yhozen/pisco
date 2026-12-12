@@ -209,14 +209,17 @@ anyone seeing it (rule 9 of [plan.md](plan.md)). Two checks see it:
     4-core machine, base against base, Narbacular Drop's level moved 8.7 % in wall time and 0.3 % in CPU time. Each
     run's checkpoint lines must be the side's recorded trace
     (`recipes/narbacular-drop/traces/menu-to-level.txt`, `recipes/tag/traces/level2-paint.txt`), and every run of
-    a side the same. Tag's moves with lifted code that computes the same values (a few Direct3D calls more or fewer
-    a checkpoint, every checkpoint at the same frame; [the triage](research/formal-verification.md#triage-2026-12-09)):
-    a moved Tag trace stops a fix until that is understood. It also moved with where its heap began: a 32-bit app's
-    blocks are the runtime's malloc's, after the runtime's data, and 48 bytes of strings in `rt/process.c` (#278)
-    gave a few texture `AddRef` and `Release` calls more or fewer a checkpoint, the same draws; so did an `SW_`
-    variable of 200 bytes more (the environment is malloc's too). The heap now starts at a 1 MiB boundary after
-    both (`rt/process.c`'s `main`): with 48 bytes less of the runtime's data, or 777 bytes more of `SW_` variables,
-    the trace is the same.
+    a side the same. Tag's moved with lifted code that computed the same values (a few Direct3D calls more or fewer
+    a checkpoint, every checkpoint at the same frame; [the triage](research/formal-verification.md#triage-2026-12-09)),
+    and with where its heap began: a 32-bit app's blocks are the runtime's malloc's, after the runtime's data, and
+    48 bytes of strings in `rt/process.c` (#278) gave a few texture `AddRef` and `Release` calls more or fewer a
+    checkpoint, the same draws; so did an `SW_` variable of 200 bytes more (the environment is malloc's too). Both
+    were the heap: Tag draws its paint in the order of its objects' addresses (the triage, *Found*), and a change
+    to the lifted code makes the data before the heap longer or shorter. The heap now starts at a 1 MiB boundary
+    after them (`rt/process.c`'s `main`): with 48 bytes less of the runtime's data, or 777 bytes more of `SW_`
+    variables, the trace is the same. A moved Tag trace now says the app did other work, or that the data and the
+    environment crossed the next 1 MiB boundary ([memory.md](memory.md#32-bit-apps-an-image-that-must-load-low): the
+    runtime's `HeapSize` table depends on absolute addresses), and stops a fix until that is understood.
     In CI the gate runs (`.github/workflows/proofs.yml`, the `speed` jobs) on a pull request that touches any file
     the two games are built from, not only `rt/cpu.h`, `rt/avx.h` and the lifter: #278 changed `rt/process.c`, which
     that list did not name, and Tag's trace moved on `main` with no job to see it ([the
