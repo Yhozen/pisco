@@ -226,6 +226,12 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   (MEM0, MEM1); `VirtualAlloc` reserves, commits and decommits by the page, and a 12 GiB reservation committed in
   pieces answers as under Wine (MEM2). A recipe asks for wasm64 (`[hints.pisco] width`), and a high-heap mode puts
   the heap above 4 GiB; the test apps pass in it (MEM3).
+- **Vulkan's core** (VK1, [no-mans-sky.md](no-mans-sky.md#progress)): `vulkan-1.dll` in `base/windows-x64`
+  (`rt/windows-x64/vulkan.c`, `vulkan_cmd.c`; its structs' layout generated from Khronos' `vk.xml`,
+  `tools/gen-vulkan-layout.py`): Vulkan 1.1, one device on WebGPU, memory in guest memory, buffers and images as
+  the ring's resources, command buffers (and secondary ones), copies, fills, updates and clears, fences, binary and
+  timeline semaphores, events. `fixtures/vulkan`'s `vkcopy` prints in Node what MoltenVK prints. Pipelines,
+  descriptor sets, render passes and the swapchain come next (VK2, VK3).
 - **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
   digest), and the runtime reports them (`host_mtime`; GetFileAttributesExW, FindFirstFile,
   GetFileInformationByHandle, `_stat64`). MeshRenderSample's shader cache stores its sources' times: with every
