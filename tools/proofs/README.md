@@ -201,7 +201,8 @@ code, the integer forms' memory operands among the x87's.
   the LE with the defaults and `LIFTER_AGAIN=0`, which writes the same C; each built for this machine and as wasm),
   `min <out> <function> <program>:<config> [wasm]`. `PROOFS_SEQ_SEED` (1), `PROOFS_SEQ_COUNT` (150),
   `PROOFS_SEQ_STATES` (60), `PROOFS_SEQ_JOBS` (3 builds at a time), `PROOFS_LIFTER`.
-- `known32seq.txt`: differences found and not fixed, each minimized to a case (`xadd` of a register with itself).
+- `known32seq.txt`: differences found and not fixed, each minimized to a case. None now: the first, `xadd` of a
+  register with itself, was fixed and is the fixed case `xadd_same` in `seq32.py`.
   `test` runs each and fails when one agrees with the CPU (fixed: move it to the research page). The generator
   leaves each out.
 
