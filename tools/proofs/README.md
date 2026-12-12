@@ -19,7 +19,8 @@ functions `prove()` reaches by name and the declarations and types they name (an
 sure of), numbers the lifted functions' `f_<address>` names, and hashes that with CBMC's version and the options. A
 run with a known key is not run again: a change to one lifted form proves its unit again, and a change in
 `rt/cpu.h` the units whose functions it touches. Proved runs and runs stopped at their limit are kept (the second
-still reported as not finished; `PROOFS_RETRY=1` runs them again); a failure or an error never is. `cache.py test`
+still reported as not finished; `PROOFS_RETRY=1` runs them again); a failure or an error never is. `PROOFS_FRESH=1`
+audits the store: nothing is taken from it, and a kept answer a fresh run does not give fails the leg. `cache.py test`
 checks what the key must see and must not (`run.sh` runs it first); `cache.py key <cbmc> <arguments>` prints the text
 a unit's key hashes.
 
@@ -38,7 +39,9 @@ a unit's key hashes.
 `rt/avx.h`, `crates/lifter/`, `tools/proofs/`, `tools/perf/` or the workflow:
 
 - **prove**: `run.sh x86`, `rv64`, `a64` and `tla`, one job each. The CBMC legs' `~/.cache/pisco-proofs` is a cache per
-  leg, saved by every run but a pull request's, so a run proves only what changed since the last one on `main`. Unicorn
+  leg, saved by every run but a pull request's, so a run proves only what changed since the last one on `main`. On
+  Sundays it is audited: `PROOFS_FRESH=1` proves every unit again, and the leg fails when an answer the store kept (a
+  proof, or a run not finished) is not what CBMC gives now (`fresh-differs.txt` in the leg's artifact). Unicorn
   and `llvm-mc` are installed, so the RV64 and AArch64 forms also run in Unicorn; a leg that says `skip` fails.
 - **deep**: `run.sh lean rocq`, Sundays only (Rocq is built each time).
 - **fuzz** (not on pull requests): `insn` and `insn32` from 20,000 states a form; `insnseq` with 2,000 functions from

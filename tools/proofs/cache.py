@@ -18,6 +18,9 @@ or an error is never kept: it is run again each time.
 
   PROOFS_CACHE   where (default ~/.cache/pisco-proofs: outside the checkout, shared by its worktrees); off: none
   PROOFS_RETRY   1: the runs kept as timeout are run again
+  PROOFS_FRESH   1: an audit. Nothing is taken from the store: every run is made, and its answer compared with the one
+                 kept for its key. A run kept as proved that now fails or gives another count of properties, or one
+                 kept as not finished that now fails, is written to <out>/fresh-differs.txt, and run.sh fails the leg
 
   cache.py test                                what the key must see and must not, checked on C written here
   cache.py key <cbmc> <cbmc's arguments...>    the text a run's key hashes (and the key), for a look at a unit"""
@@ -28,6 +31,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 
 IDENT = re.compile(r'[A-Za-z_]\w*')
@@ -227,7 +231,7 @@ def key(tool, cmd, seconds, paths):
     return hashlib.sha256(text.encode()).hexdigest(), text
 
 
-def get(leg, k):
+def kept(leg, k):
     """(status, seconds, results, when) kept for key k, or None"""
     d = where()
     if not d or not k:
@@ -237,9 +241,34 @@ def get(leg, k):
         r = json.loads(gzip.decompress(open(p, 'rb').read()))
     except (OSError, ValueError):
         return None
-    if r['status'] == 'timeout' and os.environ.get('PROOFS_RETRY') == '1':
-        return None
     return r['status'], r['seconds'], [tuple(x) for x in r['results']], r['when']
+
+
+def get(leg, k):
+    """what a run takes from the store: kept(), but none with PROOFS_FRESH, nor a timeout with PROOFS_RETRY"""
+    r = kept(leg, k)
+    if not r or os.environ.get('PROOFS_FRESH') == '1':
+        return None
+    if r[0] == 'timeout' and os.environ.get('PROOFS_RETRY') == '1':
+        return None
+    return r
+
+
+def differs(before, now):
+    """why a fresh answer `now` (status, seconds, results) says another thing than the kept `before` (status,
+    seconds, results, when); None when it does not. A proof kept that a fresh run does not give is what the audit is
+    for; a slower machine not finishing what was proved is not (said, not failed)"""
+    (bs, _, br, when), (ns, _, nr) = before, now
+    if bs == 'proved' and ns in ('failed', 'error'):
+        return f'kept as proved ({when}), now {ns}'
+    if bs == 'timeout' and ns == 'failed':
+        return f'kept as not finished ({when}), now failed'
+    if bs == 'proved' and ns == 'proved' and len(br) != len(nr):
+        return f'proved both times, but {len(br)} properties kept and {len(nr)} now'
+    return None
+
+
+AUDIT = threading.Lock()
 
 
 def put(leg, k, status, seconds, results):
@@ -263,6 +292,17 @@ def run(leg, tool, cmd, log, seconds, paths, prover):
     except (ValueError, OSError) as e:   # no key: the run is made, and not kept
         print(f'cache.py: no key for {os.path.basename(log)}: {e}', file=sys.stderr)
         k = None
+    if os.environ.get('PROOFS_FRESH') == '1':
+        before = kept(leg, k)
+        status, took, results = prover()
+        why = differs(before, (status, took, results)) if before else None
+        if before and not why and before[0] == 'proved' and status == 'timeout':
+            print(f'cache.py: {os.path.basename(log)}: kept as proved ({before[3]}), not finished here in {seconds} s', file=sys.stderr)
+        if why:
+            with AUDIT, open(os.path.join(os.path.dirname(os.path.dirname(log)), 'fresh-differs.txt'), 'a') as f:
+                f.write(f'{os.path.basename(log)[:-4]}: {why} (key {k})\n')
+        put(leg, k, status, took, results)
+        return (status, took, results), False
     hit = get(leg, k)
     if hit:
         status, took, results, when = hit
@@ -315,6 +355,12 @@ def test():
     expect('a declaration of two names', k1, ['add', 'sub'])
     # a header whose name is not right before its parameters: in every key
     expect('a function returning a function pointer', edit(rt=base['rt'] + 'u8 (*pick(int x))(u8) { return 0; }\n'), ['add', 'sub'])
+    for b, n, want in ((('proved', 1, [1, 2], 'd'), ('failed', 1, [1, 2]), True), (('proved', 1, [1, 2], 'd'), ('error', 1, []), True),
+                       (('timeout', 1, [], 'd'), ('failed', 1, [1]), True), (('proved', 1, [1, 2], 'd'), ('proved', 1, [1]), True),
+                       (('proved', 1, [1, 2], 'd'), ('proved', 2, [3, 4]), False), (('proved', 1, [1], 'd'), ('timeout', 9, []), False),
+                       (('timeout', 1, [], 'd'), ('proved', 1, [1]), False)):
+        if bool(differs(b, n)) != want:
+            bad.append(f'the audit: kept {b[0]}, now {n[0]} ({len(b[2])} and {len(n[2])} properties): {"a difference" if want else "none"} expected')
     for line in bad:
         print('cache.py test:', line)
     return 1 if bad else 0
