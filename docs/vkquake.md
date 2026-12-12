@@ -151,34 +151,91 @@ Node 26, `SW_CLOCK=16667`, the recipe's arguments (`-window -width 1280 -height 
   the first demo's `Allocating visibility buffers` and stopped there. With VK2 and VK3 as they were committed (#282),
   SwiftShader, the three demos loop (7 demo starts in 120 s), no WebGPU error, but the canvas is black: of 484
   presents' work, 21,328 draws and 946 dispatches ran, and 54,032 draws and 471 dispatches were skipped because their
-  shaders have no translation (below). The skipped compute (about one a frame) is the one that writes the picture.
+  shaders have no translation (below). The skipped compute (about one a frame) is `update_lightmap_8bit.comp`, not
+  the one that writes the picture: that is `postprocess.frag`, a draw into the swap chain image.
+- **Chrome, with 67 of the shaders translated** (below; `tools/shader-prep.mjs` wrote them next to the exe), a session
+  of a shot each second for 20 s: the first demo's picture, walls, monsters and items, from the first shot (frame 61)
+  to the last (frame 1201). 1,162 presents, 161,466 draws, no WebGPU error, nothing skipped. Frames a second between
+  shots (the virtual clock does not pace frames, and the machine was never idle: other builds ran, a load average near
+  20, so they vary from run to run): SwiftShader 18 to 21 in one run, 13.4 to 20.6 in another, 11.7 over frames 601 to
+  1201 in a third; `GPU=host` (Apple Metal) 108 to 120 in one, 98.7 to 120.6 in another. The first second, while the
+  pipelines are made, is slower (6.3 and 11.3). `postprocess.frag` reads the scene's target (rgba8unorm) as an input
+  attachment and draws into the swap chain image (bgra8unorm) as a render pass's attachment, and that reaches the
+  canvas.
 
-Without `-window` (vkQuake's default, full screen at the desktop's size) only 8 frames are presented: after
-`quake.rc` the engine makes its swap chain again, and from then on `GL_CreateSwapChain` (gl_vidsdl.c:2553) returns
-false every frame, because the surface's `currentExtent` is not `vid.width` by `vid.height`, which come from SDL's
-idea of the window's size. The window (rt/gdk/window.c) sends no `WM_WINDOWPOSCHANGED` or `WM_SIZE`, which is how SDL
-learns a size it asked for.
+Without `-window` (vkQuake's default, full screen at the desktop's size), Node, strict: 4,000 frames presented to
+`SW_EXIT_FRAMES`, demo1 then demo2 (which starts between frames 3,500 and 4,000); with 12,000 the three demos play and
+demo1 starts again; exit 0, no stub called. Both swap chains (the second after `quake.rc`) are 1920x1080. In Chrome
+600 frames, the same swap chains. Before, only 8 frames were presented: `GL_CreateSwapChain` (gl_vidsdl.c:2553)
+returned false every frame after `quake.rc`, because the surface's `currentExtent` (the window's client area) was not
+`vid.width` by `vid.height`, which come from SDL's idea of the window's size, and SDL learns a size it asked for only
+from `WM_WINDOWPOSCHANGED`. The window (rt/gdk/window.c) now sends what Windows sends, in Wine's order:
+`SetWindowPos`, `MoveWindow` and `ShowWindow` send `WM_WINDOWPOSCHANGING` and `WM_WINDOWPOSCHANGED` (and
+`WM_SHOWWINDOW` first when the visibility changes), `DefWindowProc` answers the second with `WM_MOVE` and `WM_SIZE`,
+and `SetWindowLong` of a style sends `WM_STYLECHANGING` and `WM_STYLECHANGED`. What vkQuake's window received
+(`SW_TRACE`), created hidden at 1280x720: three `SetWindowPos` that change nothing but its frame (one
+`WM_WINDOWPOSCHANGED`), the move to 320,180 (`WM_WINDOWPOSCHANGED`, `WM_MOVE`); `WS_POPUP` added to its style
+(`WM_STYLECHANGING`, `WM_STYLECHANGED`); `ShowWindow`'s `WM_SHOWWINDOW`, in whose handling SDL makes it full screen:
+the style without its frame (`WM_STYLECHANGING`, `WM_STYLECHANGED`), then `SetWindowPos` to the monitor's rectangle
+(`WM_WINDOWPOSCHANGING`, `WM_WINDOWPOSCHANGED`, `WM_MOVE` 0,0, `WM_SIZE` 1920x1080); then `ShowWindow`'s own
+`SetWindowPos` with `SWP_SHOWWINDOW` (`WM_WINDOWPOSCHANGING`, `WM_WINDOWPOSCHANGED`). The display is one monitor of
+1920x1080 (rt/windows-x64/desktop.c), not the page's canvas: the canvas takes the swap chain's size. Its one mode is
+what `EnumDisplaySettings` lists; `ChangeDisplaySettingsEx` answers success for any mode and changes nothing, as
+before (Windows would answer `DISP_CHANGE_BADMODE`).
 
 ### The shaders
 
-`tools/shader-prep.mjs` on the exe and SDL3.dll: 90 SPIR-V modules (53 fragment, 15 vertex, 22 compute); of
-vkQuake's, 38 failed:
+`tools/shader-prep.mjs` on the exe and SDL3.dll: 90 SPIR-V modules (53 fragment, 15 vertex, 22 compute). vkQuake's
+are 77 (44 fragment, 11 vertex, 22 compute): 39 translated at first, 67 now.
 
-| Count | naga or the runtime said |
+What a frame skipped in Chrome before (SwiftShader, 428 presents): `world.frag` 46,736 draws (about 109 a frame),
+`postprocess.frag` and `wboit_resolve.frag` one a frame, `update_lightmap_8bit.comp` 415 dispatches.
+`screen_effects_8bit.comp` was never dispatched: vkQuake uses it only with its screen effects on.
+
+What `web/gpu/spirv-prep.js` now changes before naga (the JSON's notes count the modules):
+
+| Modules | The change |
 |---|---|
-| 19 | unsupported image dimension (subpass inputs: the engine's render passes read the previous subpass) |
-| 7 | unsupported instruction `SpecConstantOp` at a type |
-| 4 | unsupported storage class |
-| 3 | unsupported extension `SPV_KHR_physical_storage_buffer` |
-| 2 | invalid image |
-| 2 | a resource of a kind WebGPU has none of (type op 5341, an acceleration structure: ray queries) |
-| 1 | a global's initializer does not match its type |
+| 19 | An input attachment (`Dim SubpassData`) is a 2D image fetched at the pixel's own coordinates (FragCoord). The runtime writes it as an SRV already. |
+| 35 | A struct whose first member is past offset 0 gets members in front that fill the gap. vkQuake's fragment push constants are `{ vec3 fog_color @64; float fog_density @76 }`; naga started them at 0, and every alias model was flat red. The indices into such a struct move at every level (one inside another struct). |
+| 2 | A uniform texel buffer (`Dim Buffer`) is a read-only storage buffer of words, read by a function that decodes the format the view has (the override `<name>_format`, a DXGI format the back end sets). |
+| 2 | An array of images or samplers is one binding an element, at `@binding(901)` and up for the elements past the first. A dynamic index picks among them with `select`. |
+| 9 | An `OpSpecConstantOp` of 32-bit scalars stays a specialisation constant: a WGSL override initialised from the others (`world.frag` and its 4 OIT variants, `fte_particles.frag`, `ssao_evaluate.comp` and a variant of each). In `world.frag` it is `override_type: f32 = select(2f, 8f, ...)` of the constant `@id(4)`. |
+| 2 | Chrome refuses `workgroupBarrier` in control flow that depends on workgroup memory (`update_lightmap`). A load of a workgroup atomic whose value decides whether a barrier runs (followed through naga's lets and variables to an if's condition) becomes `workgroupUniformLoad`; other loads stay. A first version changed every load before the last barrier, and Chrome then refused a reduction that reads the sum in thread 0 only. |
 
-SDL3's 19 DXIL shaders need `target/dxil2spv`, which was not built; they belong to its Direct3D 12 renderer and are
+A storage buffer the shader never writes (`NonWritable`) is marked `readonly` in the JSON, and the back end does not
+read it back after the work. Before, the visibility buffer that `indirect.comp` reads was read back after each
+frame's compute, over the visibility the CPU had already written for a later frame. The world's indirect draws then
+had 15 or 0 indices instead of 621 or 189, and the world was black until something stalled the ring (the first
+shot). The same change halved the readbacks (1,157 instead of 2,314 for 1,162 presents).
+
+The 10 that do not translate are for features PISCO does not report, and vkQuake made no pipeline with any of them
+in Node or Chrome:
+
+| Modules | Why | Needs |
+|---|---|---|
+| `skinning.comp`, `skinning_8.comp`, `mesh_interpolate.comp` | `SPV_KHR_physical_storage_buffer` | buffer device address |
+| `update_lightmap_8bit_rt.comp`, `update_lightmap_10bit_rt.comp` | an acceleration structure | ray queries |
+| `ssao_mip*.comp` (4) | image atomics (storage class Image) | subgroups (vkQuake: "Entity SSAO requires subgroup operations") |
+| `ssao_composite_msaa.frag` | an initializer that does not match its type | MSAA and subgroups |
+
+`tools/dxbc-wgsl/webgpu-check.mjs` on the 67 (Chrome, SwiftShader): 50 make pipelines. Of the 17 refused, 8 are the
+check's own targets (an OIT shader's one-component output against its rgba32float target; in the game they draw),
+`md5_8.vert` has 13 vertex buffers (WebGPU: 8), 2 need `f16`, and 6 write storage formats SwiftShader lacks (r8unorm,
+rg16float, rgb10a2unorm: SSAO and the 10-bit variants).
+
+What is still wrong in the picture:
+- No status bar and no view model. LibreQuake's `demo1` is one of its menu camera demos (its progs.dat has
+  `LQ_PlayCameras` and `lq_camera`), so the status bar may not be expected. Not compared with a native run.
+- The first demo's camera does not move in 20 s, so moving views, water, particles and dynamic lights were not
+  looked at.
+
+SDL3's 19 DXIL shaders need `target/dxil2spv`, which was not built. They belong to its Direct3D 12 renderer and are
 never used.
 
 ### Next
 
-1. The pictures: the shaders above, the compute that writes the frame first (a uniform texel buffer, `Dim Buffer`; an
-   unsigned sampled image), then subpasses and specialisation constants (26 of the 38).
-2. The window's size when SDL changes it (full screen), so that the swap chain follows.
+1. The picture against the oracle's: a native run of the same demo frames, the status bar, demo2 and demo3.
+2. The frame rate in Chrome on the machine's GPU (about 110 a second with `GPU=host`, 12 to 20 with SwiftShader):
+   where the worker's time goes (`TRACE=<file> node tools/run-chrome.mjs`, `tools/trace-top.mjs`).
+3. A fixture for the window messages of `SetWindowPos`, `ShowWindow` and style changes, its expected lines from Wine.
