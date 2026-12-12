@@ -3,6 +3,11 @@
 // filled from and read back through host-visible buffers), a uniform buffer, push constants and a specialization
 // constant (MUL = 3, a plain OpSpecConstant used as a multiplier). Two dispatches of 4 groups of 16 with other push
 // constants and a barrier between them; the 64 integers and their sum printed.
+// Then, in another submit, the storage buffer is read and written by the copies that may go through its bytes in
+// memory rather than on the GPU (PISCO keeps what the GPU wrote to memory the app cannot map on the GPU): bytes
+// copied out of it and into it at offsets that are not multiples of 4, a fill, an image filled from rows of 7 bytes
+// of it, and an image's rows of 5 bytes copied into it 6 bytes apart. Each result is read back through host-visible
+// memory and printed as bytes.
 #include "common.h"
 #include "compute_comp.h"
 
@@ -67,6 +72,41 @@ int main(int argc, char **argv) {
     if (i % 8 == 7) printf("\n");
   }
   printf("vkcompute: sum %ld\n", sum);
+
+  Buf out = make_buffer(16, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 1), in = make_buffer(16, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 1);
+  Buf rows = make_buffer(16, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 1), all = make_buffer(256, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 1);
+  memset(out.map, 0x11, 16); memset(rows.map, 0x11, 16); memset(all.map, 0, 256);
+  for (int i = 0; i < 16; i++) in.map[i] = (unsigned char)(0xa0 + i);
+  Img im = make_image(5, 3, 1, VK_FORMAT_R8_UNORM, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+  cb = cmd_once();
+  VkBufferCopy from = {5, 1, 13}, into = {0, 103, 6};
+  vkCmdCopyBuffer(cb, data.buf, out.buf, 1, &from);
+  vkCmdCopyBuffer(cb, in.buf, data.buf, 1, &into);
+  vkCmdFillBuffer(cb, data.buf, 192, 16, 0x5a5a5a5au);
+  image_barrier(cb, im.img, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+  VkBufferImageCopy to_image = {128, 7, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {5, 3, 1}};
+  vkCmdCopyBufferToImage(cb, data.buf, im.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &to_image);
+  image_barrier(cb, im.img, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
+                VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+  VkBufferImageCopy packed = {0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {5, 3, 1}};
+  vkCmdCopyImageToBuffer(cb, im.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rows.buf, 1, &packed);
+  VkBufferImageCopy apart = {220, 6, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {5, 3, 1}};
+  vkCmdCopyImageToBuffer(cb, im.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, data.buf, 1, &apart);
+  memory_barrier(cb, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+  vkCmdCopyBuffer(cb, data.buf, all.buf, 1, &whole);
+  memory_barrier(cb, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT);
+  cmd_run(cb);
+  // "<what>: <offset>:<byte>..." (a byte is decimal)
+  #define BYTES(what, b, first, n) do { printf("vkcompute: %s:", what); for (int i = first; i < (first) + (n); i++) printf(" %d:%u", i, (b)[i]); printf("\n"); } while (0)
+  BYTES("bytes 5 to 17 copied out to 1", out.map, 0, 16);
+  BYTES("6 bytes copied in at 103", all.map, 100, 12);
+  BYTES("filled at 192", all.map, 188, 24);
+  BYTES("rows of 7 bytes at 128 into an image, its rows", rows.map, 0, 16);
+  BYTES("the image's rows into it 6 bytes apart at 220", all.map, 216, 24);
+  int rest = 1;   // the words none of these wrote: as the dispatches left them
+  for (int i = 0; i < 64; i++) if (!(i >= 25 && i <= 27) && !(i >= 48 && i <= 51) && !(i >= 55 && i <= 59) && ((const int32_t *)all.map)[i] != v[i]) rest = 0;
+  printf("vkcompute: the rest as the dispatches left it: %s\n", rest ? "yes" : "no");
   check(vkDeviceWaitIdle(vk.dev), "vkDeviceWaitIdle");
   printf("vkcompute: done\n");
   return 0;
