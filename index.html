@@ -16,6 +16,12 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Vulkan fixture: copies through a compute shader's storage buffer <span class="d">2026-12-12</span><span class="tag">PR #297</span></h3>
+<ul>
+<li><code>fixtures/vulkan/vkcompute.c</code> now goes on, in another submit, to read and write its device-local storage buffer with copies that may go through the buffer's bytes in memory: bytes copied out and in at offsets that are not multiples of 4, a fill, an image filled from rows of 7 bytes, and the image's rows copied back 6 bytes apart. Each result is read through host-visible memory and printed as bytes.</li>
+<li>It is there for the next change, which keeps what the GPU writes to memory the app cannot map on the GPU. On main it passes as it is: <code>VULKAN_PARTS=oracle,node,chrome tests/gfx/vulkan.sh</code>, 16 of 16 (MoltenVK, SwiftShader, Node, Chrome). Nothing in <code>rt/</code> changes.</li>
+</ul>
+
 <h3>Three leftovers: the lift key's switches, a 64-bit thread's control word, one list of default steps <span class="d">2026-12-12</span><span class="tag">PR #291</span></h3>
 <p>Three small fixes. None changes the C the lifter writes.</p>
 <ul>
