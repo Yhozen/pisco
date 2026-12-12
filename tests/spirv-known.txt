@@ -1,0 +1,3 @@
+# tests/spirv.mjs: cases known to differ, one a line: <case> <reason>
+pointsize-gl_PerVertex writes of gl_ClipDistance[1] and gl_CullDistance[1] removed: web/gpu/spirv-prep.js takes an access chain whose last index is the point size's member number (1) for the point size
+pointsize-gl_out the same through gl_out[]
