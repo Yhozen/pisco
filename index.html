@@ -16,6 +16,19 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>The x87's double rounding and exponent range, told by the value <span class="d">2026-12-12</span><span class="tag">PR #279</span></h3>
+<p>The nightly's <code>insn32</code> from 20,000 states a form failed on 2026-12-10 and 2026-12-11 (issue #267): 11 more x87
+forms at Direct3D 9's control word met the double rounding at 24 bits, and <code>fsub_range</code> a double's exponent range.
+Both are accepted differences, but <code>tools/proofs/x86/known32.txt</code> listed them form by form, only for the forms the
+default 2,000 states had met. Nothing in <code>rt/</code> or the lifter changes.</p>
+<ul>
+<li><b>Classes by the value.</b> Where an x87 register differs, <code>native32.c</code> runs the specification again with each result rounded as <code>rt/cpu.h</code> rounds it (to a double, then at PC=00 to a float) and names the kind: <code>x87dr</code> for the double rounding, <code>x87range</code> for a double's or a float's exponent range. <code>known32.txt</code> allows each in every form with one class line; any other difference in those forms is still <code>x87</code> and fails. Faults planted in <code>fprec</code> (no float rounding, rounding toward zero, one ulp off in a float of 256) fail 46 to 47 forms.</li>
+<li><b>Measured</b>: the default run passes as before (71 x87 forms differ: 59 listed by name, 12 by the two classes); from 20,000 states it passes too, in both programs, native and as wasm (16 forms <code>x87dr</code>, 8 <code>x87range</code>).</li>
+<li><b>A new seed every night.</b> <code>insn</code> and <code>insn32</code> take <code>PROOFS_SEED</code>, and the nightly gives them the date, as it gave <code>insnseq</code>: until now they ran the same 20,000 states each night. The job's summary and the issue print the lines that run a night again. Without it the default steps run the fixed states as before.</li>
+<li><b>Found by the first new seed, in the specification</b>: <code>x86sse.h</code> flushed only a denormal result under FTZ. The manual (volume 1, 4.9.1.5) and the CPU flush a result that is tiny after rounding, so also (1 - 2^-24) 2^-126, which the denormals round up to the smallest normal: <code>mulps</code> of 0x00ffffff by 0.5, once in 58 million runs. Fixed there, measured on the CPU for <code>mulss</code>, <code>divss</code>, <code>vfmadd231ss</code>, <code>cvtsd2ss</code> and the double forms.</li>
+<li><b>Fixed in the harness</b>: a LIFTED line of <code>insn32</code> printed two of the eight registers it names.</li>
+</ul>
+
 <h3>Random 32-bit functions with the games' x87 code, checked against the CPU <span class="d">2026-12-12</span><span class="tag">PR #298</span></h3>
 <p>A new default step, <code>tests/run.sh insnseq32</code>, does for 32-bit code what <code>insnseq</code> does for 64-bit code
 (<code>tools/proofs/x86/seq32.py</code>). It writes random functions out of <code>insn32</code>'s integer forms and x87 code shaped like
