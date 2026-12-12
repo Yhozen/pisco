@@ -86,14 +86,19 @@
 #            tools/proofs/rv64/known.txt (none). Before that rounding.c: rv64.h's rounding modes other than to
 #            nearest against this machine's. 40 s. Skipped without llvm-mc, clang, the built lifter, or Unicorn's C
 #            library (pip install unicorn==2.1.4; PROOFS_PYTHON names the python3 it is in)
-#   a64insn  tools/proofs/a64/check.sh: 1,394 AArch64 integer, load, store and system forms (tools/proofs/a64/gen.py)
+#   a64insn  tools/proofs/a64/check.sh: 1,403 AArch64 integer, load, store and system forms (tools/proofs/a64/gen.py)
 #            assembled (llvm-mc), lifted one word at a time (`lifter --a64-one`), and run in Unicorn (QEMU's AArch64
 #            core: this step's CPU) from 2,000 states each, against the lifted C with the real rt/linux-a64/a64.h and
 #            against a64spec.h, written from the Arm ARM; then 1,507 floating-point, vector and SIMD&FP load and
 #            store forms (fpgen.py) the same way, against a64fspec.h for the scalar floating point, and their lifted
 #            C again as wasm (wasi-sdk, Node); the integer forms' C linked as wasm (intlink.c). About 4 minutes. No
-#            prover (`tools/proofs/run.sh a64` proves the integer forms). Skipped without llvm-mc, clang, the built
+#            prover (`tools/proofs/run.sh a64` proves the integer forms). Built with UBSan's checks (ubcheck.h); fails
+#            on a form whose lifted C differs, is not lifted, is compared with nothing or has undefined behaviour in C,
+#            unless tools/proofs/a64/known.txt lists it with that kind. Skipped without llvm-mc, clang, the built
 #            lifter, or a python3 that imports unicorn (PROOFS_PYTHON)
+#   a64svc   tests/a64svc/run.sh: rt/linux-a64/sys.c's svc #0x80 against xnu's platform call (codes 2 and 3 set and
+#            read the thread pointer TPIDRRO_EL0, other codes change nothing, other calls stop the program), built with
+#            this machine's clang; the cases that differ are tests/a64svc/known.txt's. a2c-rt.c's copy has the same lines
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again)
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
@@ -187,6 +192,8 @@
 #            kept; fails when head is slower by more than 3 % (PERF_LIMIT; 10 with CI) or twice the base-against-base
 #            noise, or when a game's checkpoints are not its trace's or the fixtures' checksums differ. Tag's build is
 #            about 11 minutes a side the first time (docs/speed.md#the-speed-gate)
+#   spirv    tests/spirv.mjs: web/gpu/spirv-prep.js's rewrite on SPIR-V modules written word by word (a write of
+#            gl_PointSize removed, the other members of gl_PerVertex kept); what differs is in tests/spirv-known.txt
 #   folded   tests/folded.mjs: every record in docs/folded.md names its full text at a commit (found there when the
 #            commit is in this clone), every link to a record finds one, and no Markdown link points to a missing page
 #   chrome   hello, threads and cxx again in headless Chrome (WebGPU on SwiftShader), the 32-bit apps and linux-hello
@@ -336,8 +343,10 @@
 #            screen: the window from a pisco:// link, isolation and WebGPU, a second instance's link, Doom's first
 #            frame (the official image, pulled), the server it starts stopped on quit. Skipped without
 #            launcher/shell/node_modules (npm ci there). Not a default step
-# Default: build layout gen pagebuild spec store node bench loops cost win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
+# Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
+# Exit status 1 if a step fails.
 set -uo pipefail
+default="build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq cost rv64insn a64insn a64svc win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv folded"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -792,7 +801,7 @@ WINSDK=${WINSDK:-$HOME/winsdk}
 SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.zip}
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
-for s in ${*:-build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq cost rv64insn a64insn win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog folded}; do case $s in
+for s in ${*:-$default}; do case $s in
   build)  step build build ;;
   layout) step layout tests/layout.sh ;;
   gen)    step gen tests/gen.sh ;;
@@ -810,6 +819,7 @@ for s in ${*:-build layout gen pagebuild spec store relay node bench loops insn 
   perf)   LINES_SHOWN=16 step perf tools/perf/ab.sh "${PERF_REF:-$(git merge-base HEAD origin/main 2> /dev/null || echo baseline)}" ${PERF_WHAT:-} ;;
   rv64insn) if why=$(tools/proofs/rv64/check.sh can); then step rv64insn tools/proofs/rv64/check.sh test out/rv64insn; else echo "skip  rv64insn: $why"; fi ;;
   a64insn) if why=$(tools/proofs/a64/check.sh can); then step a64insn tools/proofs/a64/check.sh test out/a64insn; else echo "skip  a64insn: $why"; fi ;;
+  a64svc) if command -v clang > /dev/null; then LINES_SHOWN=2 step a64svc tests/a64svc/run.sh; else echo "skip  a64svc: no clang"; fi ;;
   win32)  LINES_SHOWN=4 step win32 win32 ;;
   win64)  step win64 win64 ;;
   ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
@@ -854,6 +864,7 @@ for s in ${*:-build layout gen pagebuild spec store relay node bench loops insn 
   d3dreflect) step d3dreflect d3dreflect ;;
   changelog) step changelog node tools/changelog.mjs ;;
   proofs) if [ -d "${PROOFS_TOOLS:-$HOME/tools/proofs}" ]; then LINES_SHOWN=8 step proofs tools/proofs/run.sh; else echo "skip  proofs: no provers in ${PROOFS_TOOLS:-$HOME/tools/proofs} (tools/proofs/setup.sh)"; fi ;;
+  spirv)  LINES_SHOWN=2 step spirv node tests/spirv.mjs ;;
   folded) step folded node tests/folded.mjs ;;
   d3dx)   if [ -f "$D3DX_DLL" ]; then step d3dx d3dx; else echo "skip  d3dx: no d3dx9_35.dll in D3DX_DLL=$D3DX_DLL (Tag's installer has one)"; fi ;;
   ndgfx)  if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=16 ND=$ND step ndgfx tests/gfx/nd.sh; else echo "skip  ndgfx: the game is not installed (ND=$ND)"; fi ;;

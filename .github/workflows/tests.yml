@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-# The tests that need no game files and no SDK (tests/run.sh's default steps: build, layout, gen, pagebuild, spec, store, node, bench, insn, insn32, insnseq, win32, win64, linux,
-# microvm, ffp, sm, gdi, changelog, folded) and `reuse lint`, on every pull request. pagebuild drives the runner's google-chrome (the builder in a
-# page) with clang-wasm (packaging/toolchain.lock; COMPILER=yowasp, which fetches into out/npm-cache, is not run here). The steps with a game, the
-# oracle or Chrome's GPU run on a developer's machine (docs/plan.md, rule 3); here they are not asked for.
+# The tests that need no game files and no SDK (tests/run.sh with no step named: its default steps, listed once, in
+# `default` right after its header; a step whose inputs are missing says so and is skipped) and `reuse lint`, on
+# every pull request. pagebuild drives the runner's google-chrome (the builder in a page) with clang-wasm
+# (packaging/toolchain.lock; COMPILER=yowasp, which fetches into out/npm-cache, is not run here). The steps with a
+# game, the oracle or Chrome's GPU run on a developer's machine (docs/plan.md, rule 3); here they are not asked for.
 #
 # The caches: a pull request's own caches are read by no other pull request, and main's are read by all. So only main
 # saves (the toolchains, and cargo's target/ and registry after `tests/run.sh build`); pull requests only restore.

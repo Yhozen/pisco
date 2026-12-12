@@ -233,6 +233,10 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   timeline semaphores, events; pipelines from SPIR-V, descriptor sets, render passes, draws, dispatches, queries,
   blits (VK2); the surface and the swapchain on the page (VK3). `tests/run.sh vulkan`: the four fixtures print in
   Node and Chrome what MoltenVK and SwiftShader print, and Chrome's shots are their pictures.
+- **vkQuake** ([vkquake.md](vkquake.md)): a public Vulkan game (SDL3, MSVC, the UCRT) from its recipe plays its three
+  demos in Node, strict, windowed or full screen. In Chrome it shows the first demo's world (67 of its 77 SPIR-V
+  modules translate; the other 10 need features the device does not report): about 110 frames a second on the
+  Mac's GPU.
 - **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
   digest), and the runtime reports them (`host_mtime`; GetFileAttributesExW, FindFirstFile,
   GetFileInformationByHandle, `_stat64`). MeshRenderSample's shader cache stores its sources' times: with every
@@ -411,8 +415,8 @@ reasoning and the measurements that chose it: [folded](folded.md#kernel-as-an-ap
   `fjcvtzs`, LSE, CRC32, FlagM, Darwin's registers; then (2026-12-11) FEAT_FP16, AES, PMULL, SHA-1/256/512, SHA-3,
   SM3, SM4 and the NEON forms Apple's compilers emit (98 Homebrew arm64 programs: 29,278 words refused, now 2,340,
   all SVE or data), MTE with tag access off, FCMA, FHM, FRINTTS, I8MM, the ID registers. Every word of iDroid's ISA
-  census classes is lifted, and its probes, its commpage's features and its emulated registers. 1,394 + 1,507 forms
-  run in Unicorn's max CPU, 0 differ. Not lifted: SVE, SME (iDroid tells iOS it has neither); not run: iOS itself
+  census classes is lifted, and its probes, its commpage's features and its emulated registers. 1,403 + 1,507 forms
+  run in Unicorn's max CPU, 0 differ; 16 have undefined behaviour in C (tools/proofs/a64/known.txt). Not lifted: SVE, SME (iDroid tells iOS it has neither); not run: iOS itself
   (Darwin's system calls, Mach-O).
 - **Research, upstream's x86-64 as the base** (x86-paths.md, section 11): unkernel's `x86-exp` runs x86-64 programs as
   tasks beside arm64 ones on one kernel; merged into Yhozen/unkernel's `poc2` it is the base now, with an "x86-64"

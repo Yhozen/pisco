@@ -466,12 +466,12 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
         return vlane(rn, n, es, t, f'a_{op}b_')
     if m == 'mul' and vec(0):
         es, n = VAS[ops[0].vas]; t = {1: 'u8', 2: 'u16', 4: 'u32', 8: 'u64'}[es]
-        return vlane(rn, n, es, t, 'a_*b_', ops[2].vector_index)
+        return vlane(rn, n, es, t, '(u32)a_*b_', ops[2].vector_index)   # ((u32): u16 * u16 would be int * int, which overflows)
     if m in ('mla', 'mls') and vec(0):
         es, n = VAS[ops[0].vas]; t = {1: 'u8', 2: 'u16', 4: 'u32', 8: 'u64'}[es]; d = vreg(rn(0))
         boff = f'{ops[2].vector_index * es}' if ops[2].vector_index >= 0 else f'i*{es}'
         return (f'{{u8 r_[16]={{0}};for(int i=0;i<{n // es};i++){{{t} a_,b_,d_;memcpy(&a_,VR[{vreg(rn(1))}]+i*{es},{es});memcpy(&b_,VR[{vreg(rn(2))}]+{boff},{es});'
-                f'memcpy(&d_,VR[{d}]+i*{es},{es});d_=({t})(d_{"+" if m == "mla" else "-"}a_*b_);memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{d}],r_,16);}}')
+                f'memcpy(&d_,VR[{d}]+i*{es},{es});d_=({t})(d_{"+" if m == "mla" else "-"}(u32)a_*b_);memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{d}],r_,16);}}')
     if m in ('add', 'sub') and rn(0)[0] == 'd':
         return f'SETV64({vreg(rn(0))},VD({vreg(rn(1))}){"+" if m == "add" else "-"}VD({vreg(rn(2))}));'
     if m in ('add', 'sub'):
@@ -496,7 +496,7 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
         return f'{{u8 r_[16]={{0}};for(int i=0;i<{n};i++)r_[i]=~VR[{vreg(rn(1))}][i];memcpy(VR[{vreg(rn(0))}],r_,16);}}'
     if m in ('neg', 'abs') and vec(0):
         es, n = VAS[ops[0].vas]
-        e = f'0-VGET({vreg(rn(1))},{es},i)' if m == 'neg' else f'(u64)(VGETS({vreg(rn(1))},{es},i)<0?-VGETS({vreg(rn(1))},{es},i):VGETS({vreg(rn(1))},{es},i))'
+        e = f'0-VGET({vreg(rn(1))},{es},i)' if m == 'neg' else f'(VGETS({vreg(rn(1))},{es},i)<0?0-VGET({vreg(rn(1))},{es},i):VGET({vreg(rn(1))},{es},i))'
         return vgen(vreg(rn(0)), n // es, es, e)
     if m == 'mvn': return SETR(rn(0), f'({T})~{V(1)}')
     if m in ('and', 'orr', 'eor', 'bic', 'orn', 'ands', 'tst') and not vec(0):
@@ -735,9 +735,11 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
         st = {1: 'i8', 2: 'i16', 4: 'i32'}[hs] if m[0] == 's' else {1: 'u8', 2: 'u16', 4: 'u32'}[hs]
         dt = {2: 'i16', 4: 'i32', 8: 'i64'}[es] if m[0] == 's' else {2: 'u16', 4: 'u32', 8: 'u64'}[es]
         acc = 'mlal' in m
+        ut = f'u{8 * es}'   # (the sum unsigned: a signed one overflows)
         boff = f'{ops[2].vector_index * hs}' if ops[2].vector_index >= 0 else f'{ho}+i*{hs}'
+        e = f'({dt})(({ut})d_+({ut})(({dt})a_*({dt})b_))' if acc else f'({dt})(({dt})a_*({dt})b_)'
         return (f'{{u8 r_[16];memcpy(r_,VR[{vreg(rn(0))}],16);for(int i=0;i<{16 // es};i++){{{st} a_,b_;{dt} d_;memcpy(&a_,VR[{vreg(rn(1))}]+{ho}+i*{hs},{hs});'
-                f'memcpy(&b_,VR[{vreg(rn(2))}]+{boff},{hs});memcpy(&d_,r_+i*{es},{es});d_={"d_+" if acc else ""}({dt})(({dt})a_*({dt})b_);memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{vreg(rn(0))}],r_,16);}}')
+                f'memcpy(&b_,VR[{vreg(rn(2))}]+{boff},{hs});memcpy(&d_,r_+i*{es},{es});d_={e};memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{vreg(rn(0))}],r_,16);}}')
     if m in ('addv', 'umaxv', 'uminv'):
         es, n = VAS[ops[1].vas]; t = {1: 'u8', 2: 'u16', 4: 'u32'}[es]
         f = {'addv': 'r_+=e_', 'umaxv': 'if(e_>r_)r_=e_', 'uminv': 'if(e_<r_)r_=e_'}[m]
@@ -887,7 +889,7 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
     if m == 'mrs':
         if 'fpcr' in ins.op_str or 'fpsr' in ins.op_str: return SETR(rn(0), '0')
         if 'dczid_el0' in ins.op_str: return SETR(rn(0), '0x14')  # DZP: DC ZVA prohibited (block size 64)
-        if 'tpidrro_el0' in ins.op_str: return SETR(rn(0), 'TPIDRRO')  # Darwin's thread pointer, set by its kernel
+        if 'tpidrro_el0' in ins.op_str: return SETR(rn(0), 'TPIDRRO')  # Darwin's thread pointer (the runtime's SVC80 sets it)
         if 'cntfrq_el0' in ins.op_str: return SETR(rn(0), '24000000')
         # (also through Apple's names for the counter: ACNTPCT_EL0 s3_4_c15_c10_5, ACNTVCT_EL0 s3_4_c15_c10_6)
         if ins.op_str.endswith(('cntvct_el0', 'cntpct_el0', 'cntvctss_el0', 'cntpctss_el0', 's3_4_c15_c10_5', 's3_4_c15_c10_6')):
@@ -1068,8 +1070,8 @@ def simd(ins, m, ops, a):
         d, x, y = vr(0), vr(1), vr(2)
         xa = f'{g}({x},{es},i)' if base.endswith('w') else f'{g}({x},{hs},i+{off})'
         ya = f'{g}({y},{hs},i+{off})'
-        if base[1:4] == 'add': e = f'(u64)({xa}+{ya})'
-        elif base[1:4] == 'sub': e = f'(u64)({xa}-{ya})'
+        if base[1:4] == 'add': e = f'(u64){xa}+(u64){ya}'
+        elif base[1:4] == 'sub': e = f'(u64){xa}-(u64){ya}'
         else:
             e = f'(u64)({xa}>{ya}?{xa}-{ya}:{ya}-{xa})'
             if base.endswith('al'): e = f'VGET({d},{es},i)+{e}'

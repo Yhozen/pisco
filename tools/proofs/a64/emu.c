@@ -19,6 +19,7 @@
 #include "a64.h"
 #include "a64spec.h"
 #include "uc.h"
+#include "ubcheck.h"
 // memory: the forms of the groups mem and atomic read and write [DATA, DATA + DSIZE), random bytes each time, the same in Unicorn
 // and in G (the lifted code's memory; a64spec.h reads it through a_mem before the lifted code runs)
 enum { DATA = 0x10000, DSIZE = 0x10000 };
@@ -70,10 +71,10 @@ static St by_lifted(const struct Form *f, const St *in) {
   if (is_mem(f)) memcpy(G + DATA, mem0, DSIZE);
   N = in->nzcv >> 3 & 1; Z = in->nzcv >> 2 & 1; C = in->nzcv >> 1 & 1; V = in->nzcv & 1;
   u64 t;
-  o.stopped = sigsetjmp(stop, 1);
+  o.stopped = sigsetjmp(stop, 1); ub_in = 0;
   if (o.stopped == 4) { o.stopped = 0; t = called; }
   else if (o.stopped) return o;
-  else t = f->lifted();
+  else { ub_in = 1; t = f->lifted(); ub_in = 0; }
   memcpy(o.x, X, sizeof o.x); o.sp = SP; o.nzcv = (N & 1) << 3 | (Z & 1) << 2 | (C & 1) << 1 | (V & 1);
   o.next = t == 1 ? f->addr + 4 : t;
   if (is_mem(f)) o.memsum = fnv(G + DATA);
@@ -169,8 +170,9 @@ int main(int argc, char **argv) {
   if (argc == 36 && !strcmp(argv[1], "case")) return one_case(argv[2], argv + 3);
   if (argc < 3 || strcmp(argv[1], "random")) { fprintf(stderr, "usage: emu random <vectors per form> [seed] | emu case <form> <x0..x30 sp nzcv, hex>\n"); return 2; }
   long n = atol(argv[2]); if (argc > 3) seed ^= strtoull(argv[3], 0, 0);
-  unsigned spec_bad = 0, lifted_bad = 0, unlifted = 0, uwrong = 0; unsigned long long vectors = 0, uwrong_seen = 0;
+  unsigned spec_bad = 0, lifted_bad = 0, unlifted = 0, ub = 0, uwrong = 0; unsigned long long vectors = 0, uwrong_seen = 0;
   for (unsigned k = 0; k < NF; k++) {
+    ub_what = 0;
     const struct Form *f = &forms[k]; long spec_at = -1, lifted_at = -1; St spec_in, lifted_in; int trapped = 0;
     for (long v = 0; v < n; v++) {
       St in; memset(&in, 0, sizeof in);
@@ -201,6 +203,7 @@ int main(int argc, char **argv) {
     }
     uwrong += f->unicorn_wrong;
     if (trapped) { unlifted++; printf("UNLIFTED %s: the lifter does not lift it (it traps)\n", f->name); }
+    if (ub_what) { ub++; printf("UB %s: the lifted C's behaviour is undefined in C (%s)\n", f->name, ub_what); }
     if (spec_at >= 0) {
       spec_bad++; printf("SPEC %s: the specification and Unicorn differ, first at vector %ld:", f->name, spec_at);
       for (int i = 0; i < 31; i++) printf(" %llx", (unsigned long long)spec_in.x[i]);
@@ -212,7 +215,7 @@ int main(int argc, char **argv) {
       printf(" %llx %x\n", (unsigned long long)lifted_in.sp, lifted_in.nzcv);
     }
   }
-  printf("emu: %u forms, %llu vectors; the specification differs from Unicorn in %u forms; the lifted C differs from Unicorn in %u forms, and does not lift %u; "
-    "%u forms against the specification where Unicorn is wrong or lacks the instruction (it differed in %llu vectors)\n", NF, vectors, spec_bad, lifted_bad, unlifted, uwrong, uwrong_seen);
+  printf("emu: %u forms, %llu vectors; the specification differs from Unicorn in %u forms; the lifted C differs from Unicorn in %u forms, and does not lift %u; its behaviour is undefined in C in %u forms; "
+    "%u forms against the specification where Unicorn is wrong or lacks the instruction (it differed in %llu vectors)\n", NF, vectors, spec_bad, lifted_bad, unlifted, ub, uwrong, uwrong_seen);
   return spec_bad ? 1 : 0;
 }
