@@ -6,4 +6,5 @@ pub mod container;
 pub mod rdna2;
 pub mod rdna2_spec;
 pub mod rdna2_xbox;
+pub mod spirv;
 pub mod xbox;

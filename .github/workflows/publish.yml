@@ -78,13 +78,20 @@ jobs:
         run: |
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)
           git fetch --depth 1 origin tag "v$v" && git checkout -q "v$v"
-      - name: toolchains (cached)
-        uses: actions/cache@v4
+      # (a cache saved by a pull request or a tag is read by nothing else: only main's are saved. caches.yml fills them,
+      # with the same key and setup: keep the two alike)
+      - name: toolchains (main's, restored)
+        id: toolchains
+        uses: actions/cache/restore@v4
         with: { path: ~/tools, key: "publish-${{ matrix.app }}-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock', 'tools/publish.sh') }}" }
       - name: what making its inputs needs
         run: |
           sudo apt-get update -q > /dev/null; sudo apt-get install -y -q lld flex bison bc libelf-dev ffmpeg > /dev/null   # lld-link (the Windows fixtures), the kernel's build; ffmpeg (Doom's poster and recording)
           tools/setup-toolchain.sh wasi $(tools/publish.sh --setup ${{ matrix.app }})
+      - name: "toolchains (saved: main only)"
+        if: github.ref == 'refs/heads/main' && steps.toolchains.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: ~/tools, key: "${{ steps.toolchains.outputs.cache-primary-key }}" }
       - name: the test registry (a dry run)
         if: env.DRY_RUN == 'true'
         run: |
@@ -155,15 +162,20 @@ jobs:
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml); mkdir -p out/rel out/builder-site
           gh release download "v$v" -p "builder-$v.tar.gz" -D out/rel
           tar -xzf "out/rel/builder-$v.tar.gz" -C out/builder-site
-      - name: "toolchains (a dry run: the bundle made here)"
+      - name: "toolchains (a dry run: the bundle made here; main's, restored)"
+        id: toolchains
         if: env.DRY_RUN == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with: { path: ~/tools, key: "toolchain-builder-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}" }
       - name: "the bundle, made here as release.yml makes it (a dry run)"
         if: env.DRY_RUN == 'true'
         run: |
           tools/setup-toolchain.sh wasi mingw clang-wasm && rustup target add wasm32-wasip1
           tools/builder-bundle.sh out/builder-site
+      - name: "toolchains (saved: main only)"
+        if: github.ref == 'refs/heads/main' && steps.toolchains.outputs.cache-hit != 'true' && env.DRY_RUN == 'true'
+        uses: actions/cache/save@v4
+        with: { path: ~/tools, key: "${{ steps.toolchains.outputs.cache-primary-key }}" }
       - name: "the tree: builder.json, its parts, and the pages (play/<v>/ and play/<v>/builder/)"
         run: |
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)

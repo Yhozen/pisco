@@ -1,0 +1,2 @@
+{"schema": 1, "app": "vktextures", "about": "the frame after half a second (run with --frames 60: the session lasts longer than the run, so the program prints before it ends)",
+ "steps": [{"wait": 500}, {"shot": "vktextures"}, {"wait": 1000}]}

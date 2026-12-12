@@ -24,12 +24,14 @@ function baseFiles(rt) { // every `sources = [...]` of the base (its core and it
   });
 }
 const implsOf = {}; // runtime -> Map "dll.dll!name" -> true when it does more than return E_NOTIMPL
+// the DLL an IMP(dll, ...) answers for: its C name, but vulkan_1 is vulkan-1.dll (rt/process.c's find_import)
+const dllOf = (c) => (c === 'vulkan_1' ? 'vulkan-1' : c);
 for (const rt of Object.keys(RUNTIMES)) {
   const m = new Map();
   for (const f of new Set(baseFiles(rt))) {
     const src = fs.readFileSync(path.join(root, f), 'utf8');
-    for (const x of src.matchAll(/^IMP\((\w+), *(\w+)\) *\{(.*)$/gm)) m.set(`${x[1]}.dll!${x[2]}`, !/^\s*RET\((E_NOTIMPL|0x80004001u?)\);\s*\}/.test(x[3]));
-    for (const x of src.matchAll(/^ALIAS\((\w+), *"([^"]*)", *(\w+), *-?\d+\)/gm)) m.set(`${x[1]}.dll!${x[2]}`, `${x[1]}.dll!${x[3]}`); // resolved below
+    for (const x of src.matchAll(/^IMP\((\w+), *(\w+)\) *\{(.*)$/gm)) m.set(`${dllOf(x[1])}.dll!${x[2]}`, !/^\s*RET\((E_NOTIMPL|0x80004001u?)\);\s*\}/.test(x[3]));
+    for (const x of src.matchAll(/^ALIAS\((\w+), *"([^"]*)", *(\w+), *-?\d+\)/gm)) m.set(`${dllOf(x[1])}.dll!${x[2]}`, `${dllOf(x[1])}.dll!${x[3]}`); // resolved below
   }
   for (const [k, v] of m) if (typeof v === 'string') m.set(k, m.get(v) === true); // an alias does what its target does
   implsOf[rt] = m;

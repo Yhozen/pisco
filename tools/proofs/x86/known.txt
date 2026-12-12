@@ -7,6 +7,8 @@
 # wasm build alone differs (native.sh's run as wasm; prove.py ignores the kind) is listed with `wasm` as well. A
 # form that differs or not as the compiler chooses (one clang against another) is listed with `either`: allowed, and
 # not asked to differ.
+# Accepted, each with its reason below (the triage: docs/research/formal-verification.md#triage-2026-12-09). No
+# recipe option: no app is known to need one.
 
 # (the integer forms: none since 2026-12-08, the 29 the research page lists were fixed in rt/cpu.h and crates/lifter)
 

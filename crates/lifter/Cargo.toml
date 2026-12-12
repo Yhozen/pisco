@@ -10,7 +10,10 @@ path = "src/main.rs"
 
 [dependencies]
 iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "instr_info", "intel"] }
-object = { version = "0.36", default-features = false, features = ["read_core", "pe", "elf", "std"] }
+# unaligned: a PE's 64-bit import thunks are read where the linker put them, which can be 4-aligned only (MinGW's
+# libxmp.dll in vkQuake 1.37.0: its lookup tables at RVA 0x6b03c); without it `object` stops at "Missing PE null
+# import thunk"
+object = { version = "0.36", default-features = false, features = ["read_core", "pe", "elf", "std", "unaligned"] }
 
 [features]
 default = ["a64"]

@@ -4,6 +4,10 @@
 // shader with its vertex buffers, each pixel shader behind a vertex shader that writes its inputs. With --run, the
 // compute shader of fixtures/dxbc/cs_ops.hlsl (by its digest) is dispatched with the inputs its header names and its
 // Out buffer compared with <expected> (what Direct3D 11 under Wine wrote, one word a line in hex).
+// A SPIR-V module's translation (its JSON says spirv) is built at its JSON's entry point, with its spec constants and
+// pisco_ysign given as overrides, its vertex inputs and fragment outputs read from its WGSL; and a bind group is made
+// for each group from its JSON's resources alone, which fails when they are not exactly what the pipeline's 'auto'
+// layout has (what the back end makes from them).
 // Environment: CHROME (default google-chrome).
 import { spawn } from 'node:child_process'; import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os';
 const argv = process.argv.slice(2), dir = path.resolve(argv[0] || ''), ri = argv.indexOf('--run');
@@ -18,12 +22,13 @@ const page = String.raw`<!doctype html><script>
 const fmt = { 'f32': 'float32x4', 'u32': 'uint32x4', 'i32': 'sint32x4' }, target = { 'f32': 'rgba32float', 'u32': 'rgba32uint', 'i32': 'rgba32sint' };
 async function device() {
   const a = await navigator.gpu.requestAdapter(); if (!a) throw new Error('no WebGPU adapter');
-  const requiredFeatures = ['float32-filterable'].filter((f) => a.features.has(f)), requiredLimits = {};
+  const requiredFeatures = ['float32-filterable', 'clip-distances', 'shader-f16'].filter((f) => a.features.has(f)), requiredLimits = {};
   for (const k of ['maxStorageBuffersPerShaderStage', 'maxSampledTexturesPerShaderStage', 'maxInterStageShaderVariables', 'maxBindingsPerBindGroup', 'maxStorageTexturesPerShaderStage', 'maxComputeWorkgroupStorageSize', 'maxComputeInvocationsPerWorkgroup', 'maxComputeWorkgroupSizeX', 'maxComputeWorkgroupSizeY', 'maxComputeWorkgroupSizeZ', 'maxColorAttachmentBytesPerSample']) if (k in a.limits) requiredLimits[k] = a.limits[k];
   return a.requestDevice({ requiredFeatures, requiredLimits });
 }
 const struct = (code, name) => { const m = new RegExp('struct ' + name + ' \\{([^}]*)\\}').exec(code); return m ? m[1].split(',\n').map((s) => s.trim()).filter(Boolean) : []; };
 async function pipeline(dev, code, info) {
+  if (info.spirv) return spirvPipeline(dev, code, info);
   const module = dev.createShaderModule({ code });
   const errors = (await module.getCompilationInfo()).messages.filter((m) => m.type === 'error').map((m) => m.lineNum + ': ' + m.message);
   if (errors.length) return errors.join(' | ');
@@ -45,6 +50,73 @@ async function pipeline(dev, code, info) {
     }
   } catch (e) { dev.popErrorScope(); return e.message; }
   const e = await dev.popErrorScope(); return e ? e.message : null;
+}
+// ---- SPIR-V translations ----
+const VFMT = { f32: 'float32', i32: 'sint32', u32: 'uint32' }, TFMT = { f32: 'rgba32float', i32: 'rgba32sint', u32: 'rgba32uint' };
+const vertexFormat = (t) => { const m = /^(?:vec(\d)<)?(f32|i32|u32)>?$/.exec(t); return m && VFMT[m[2]] + (m[1] ? 'x' + m[1] : ''); };
+const scalarOf = (t) => /(f32|i32|u32)/.exec(t)?.[1];
+const fnOf = (code, name) => {
+  const at = code.search(new RegExp('fn ' + name + '\\(')); if (at < 0) return null;
+  let i = code.indexOf('(', at), depth = 0, k = i;
+  for (; k < code.length; k++) { if (code[k] === '(') depth++; else if (code[k] === ')' && --depth === 0) break; }
+  const rest = code.slice(k + 1, code.indexOf('{', k)), arrow = rest.indexOf('->');
+  return { params: code.slice(i + 1, k), ret: arrow < 0 ? '' : rest.slice(arrow + 2).trim() };
+};
+const locations = (text) => [...text.matchAll(/@location\((\d+)\)((?:\s*@interpolate\([^)]*\))?)\s+(?:(\w+)\s*:\s*)?([\w<>]+)/g)].map((m) => ({ loc: +m[1], interp: m[2], type: m[4] }));
+const specValue = (s) => s.type === 'f32' || s.type === 'f16' ? new Float32Array(new Uint32Array([s.bits]).buffer)[0] : s.type === 'i32' ? s.bits | 0 : s.type === 'bool' ? (s.bits ? 1 : 0) : s.bits >>> 0;
+async function spirvPipeline(dev, code, info) {
+  const module = dev.createShaderModule({ code });
+  const errors = (await module.getCompilationInfo()).messages.filter((m) => m.type === 'error').map((m) => m.lineNum + ': ' + m.message);
+  if (errors.length) return errors.join(' | ');
+  const constants = Object.fromEntries((info.specs || []).map((s) => [String(s.id), specValue(s)]));
+  if (info.ysign) constants[info.ysign] = 1;
+  const stage = { module, entryPoint: info.entry, constants }, f = fnOf(code, info.entry);
+  if (!f) return 'no entry point ' + info.entry + ' in the WGSL';
+  dev.pushErrorScope('validation');
+  let p;
+  try {
+    if (info.stage === 'compute') p = await dev.createComputePipelineAsync({ layout: 'auto', compute: stage });
+    else if (info.stage === 'vertex') {
+      const buffers = locations(f.params).map((l) => ({ arrayStride: 16, attributes: [{ shaderLocation: l.loc, offset: 0, format: vertexFormat(l.type) }] }));
+      if (buffers.some((b) => !b.attributes[0].format)) return 'a vertex input of a type no vertex format reads: ' + f.params;
+      if (buffers.length !== info.inputs.length || buffers.some((b) => !info.inputs.some((i) => i.location === b.attributes[0].shaderLocation))) return 'the JSON inputs are not the WGSL ones';
+      p = await dev.createRenderPipelineAsync({ layout: 'auto', vertex: { ...stage, buffers }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'always' } });
+    } else {
+      const ins = locations(f.params);
+      const vs = dev.createShaderModule({ code: 'struct O { @builtin(position) p: vec4<f32>, ' + ins.map((l) => '@location(' + l.loc + ')' + l.interp + ' v' + l.loc + ': ' + l.type + ',').join(' ') + ' }\n@vertex fn main() -> O { var o: O; return o; }' });
+      const outs = /^@location/.test(f.ret) ? locations(f.ret) : locations(struct(code, f.ret).join(',\n'));
+      const targets = []; for (const o of outs) targets[o.loc] = { format: TFMT[scalarOf(o.type)] };
+      for (let i = 0; i < targets.length; i++) targets[i] ??= null;
+      const d = { layout: 'auto', vertex: { module: vs, entryPoint: 'main' }, fragment: { ...stage, targets } };
+      if (!targets.length || /frag_depth/.test(f.ret + struct(code, f.ret).join())) d.depthStencil = { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'always' };
+      p = await dev.createRenderPipelineAsync(d);
+    }
+  } catch (e) { dev.popErrorScope(); return e.message; }
+  let e = await dev.popErrorScope(); if (e) return e.message;
+  // the JSON's resources, one made for each by its WGSL type, bound in groups through the pipeline's own layouts
+  const types = {};
+  for (const m of code.matchAll(/@group\((\d+)\) @binding\((\d+)\)\s*var(<[^>]*>)?\s+\w+\s*:\s*([^;]+);/g)) types[m[1] + '/' + m[2]] = [m[3] || '', m[4].trim()];
+  const groups = {};
+  dev.pushErrorScope('validation');
+  for (const r of info.resources) {
+    const [space, type] = types[r.group + '/' + r.binding] || ['', ''];
+    let res;
+    if (space.startsWith('<uniform')) res = { buffer: dev.createBuffer({ size: 65536, usage: GPUBufferUsage.UNIFORM }) };
+    else if (space.startsWith('<storage')) res = { buffer: dev.createBuffer({ size: 65536, usage: GPUBufferUsage.STORAGE }) };
+    else if (type.startsWith('sampler')) res = dev.createSampler(type === 'sampler_comparison' ? { compare: 'less' } : {});
+    else if (type.startsWith('texture_storage_')) {
+      const m = /texture_storage_(\w+)<(\w+),/.exec(type), dim = m[1].replace('_array', '');
+      res = dev.createTexture({ size: [4, dim === '1d' ? 1 : 4, m[1].includes('array') || dim === '3d' ? 2 : 1], format: m[2], dimension: dim, usage: GPUTextureUsage.STORAGE_BINDING }).createView({ dimension: m[1].replace('_', '-') });
+    } else if (type.startsWith('texture_')) {
+      const m = /texture_(depth_)?(multisampled_)?(1d|2d_array|2d|3d|cube_array|cube)(?:<(\w+)>)?/.exec(type), cube = m[3].startsWith('cube');
+      const format = m[1] ? 'depth32float' : { i32: 'rgba8sint', u32: 'rgba8uint' }[m[4]] || 'rgba8unorm';
+      res = dev.createTexture({ size: [4, m[3] === '1d' ? 1 : 4, cube ? (m[3] === 'cube' ? 6 : 12) : m[3] === '2d_array' || m[3] === '3d' ? 2 : 1], format, sampleCount: m[2] ? 4 : 1,
+        dimension: m[3] === '1d' ? '1d' : m[3] === '3d' ? '3d' : '2d', usage: GPUTextureUsage.TEXTURE_BINDING | (m[2] ? GPUTextureUsage.RENDER_ATTACHMENT : 0) }).createView({ dimension: m[3].replace('_', '-') });
+    } else { dev.popErrorScope(); return 'resource ' + r.group + '/' + r.binding + ' of the JSON is not in the WGSL'; }
+    (groups[r.group] ??= []).push({ binding: r.binding, resource: res });
+  }
+  for (const g of Object.keys(groups)) dev.createBindGroup({ layout: p.getBindGroupLayout(+g), entries: groups[g] });
+  e = await dev.popErrorScope(); return e ? 'bind groups from the JSON: ' + e.message : null;
 }
 async function check(names) {
   const dev = await device(), out = {};

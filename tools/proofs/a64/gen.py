@@ -12,7 +12,9 @@ cannot drift apart.
 
 A form is one instruction at its own address, on X3 (the destination), X4, X5, X6, SP and XZR, from any state of
 X0-X30, SP and NZCV. A branch is compared by where it goes: `--a64-one` writes `return <target>;` for one taken,
-and the form's lifted function returns 1 when it falls through."""
+and the form's lifted function returns 1 when it falls through. A branch to a register (the group ibranch: BR, BLR,
+RET and arm64e's BRAA, BLRAAZ, RETAB, ...) goes to `dispatch`, or calls a_run for BLR; emu.c runs them in Unicorn,
+and the prover leaves them out (a call leaves the form: harness.c)."""
 import struct
 import sys
 
@@ -24,6 +26,9 @@ EXTS = ['uxtb', 'uxth', 'uxtw', 'uxtx', 'sxtb', 'sxth', 'sxtw', 'sxtx']
 ZR, SP = 31, 32
 
 FORMS = []   # (group, name, assembly, spec statements)
+# Where Unicorn 2.1 is wrong or lacks the instruction, emu.c compares the lifted C with the specification (which the
+# prover checks it against) in its place
+UNICORN_WRONG = set()
 
 
 def form(group, name, asm, spec):
@@ -129,6 +134,9 @@ for w in W:
         form('move', f'movn{w}_{sh}', f'movn {r(3, w)}, #0x8765, lsl #{sh}', put(3, w, f'~{u(0x8765 << sh)}'))
         form('move', f'movk{w}_{sh}', f'movk {r(3, w)}, #0x8765, lsl #{sh}', put(3, w, f'({g(3, w)}&~{u(0xffff << sh)})|{u(0x8765 << sh)}'))
     form('move', f'mov{w}_m2', f'mov {r(3, w)}, #-2', put(3, w, u(-2)))
+    for sh in range(16, w, 16):   # (#0 with a shift: Capstone shows these as MOVZ and MOVN, not MOV)
+        form('move', f'movz{w}_0_{sh}', f'movz {r(3, w)}, #0, lsl #{sh}', put(3, w, u(0)))
+        form('move', f'movn{w}_0_{sh}', f'movn {r(3, w)}, #0, lsl #{sh}', put(3, w, f'~{u(0)}'))
 
 # ---- bitfield: every alias of SBFM, BFM, UBFM, and the raw encodings on a grid of immr, imms ----
 BFM = {'sbfm': (1, 1), 'bfm': (0, 0), 'ubfm': (1, 0)}   # inzero, extend
@@ -323,22 +331,218 @@ mem('stp_zr', 'stp', 'imm', 0, t=ZR, t2=ZR)
 for op in ('ldar', 'ldarw', 'ldxr', 'ldaxrb', 'stlr', 'stlrw'):
     mem(op, op, 'imm', 0)
 
+# ---- arm64e and FEAT_LRCPC: what an iOS arm64e program has (llvm-mc -mattr=+v8.3a,+rcpc,+rcpc-immo,+jsconv). With
+# the pointer authentication keys off, as kwemu runs arm64e (Unicorn's max CPU, its keys not enabled, is the same):
+# PAC* and AUT* change nothing, LDRAA/LDRAB are LDR with a scaled offset; LDAPR is LDAR, LDAPUR/STLUR LDUR/STUR ----
+for op in ('pacia', 'pacib', 'pacda', 'pacdb', 'autia', 'autib', 'autda', 'autdb'):
+    form('pauth', op, f'{op} x3, x4', '')
+    form('pauth', f'{op}_sp', f'{op} x3, sp', '')
+for op in ('paciza', 'pacizb', 'pacdza', 'pacdzb', 'autiza', 'autizb', 'autdza', 'autdzb'):
+    form('pauth', op, f'{op} x3', '')
+MEMOPS.update({'ldraa': (8, 0, 64), 'ldrab': (8, 0, 64), 'ldapr': (8, 0, 64), 'ldaprw': (4, 0, 32), 'ldaprb': (1, 0, 32), 'ldaprh': (2, 0, 32),
+               'ldapur': (8, 0, 64), 'ldapurw': (4, 0, 32), 'ldapurb': (1, 0, 32), 'ldapurh': (2, 0, 32), 'ldapursbw': (1, 1, 32),
+               'ldapursbx': (1, 1, 64), 'ldapurshw': (2, 1, 32), 'ldapurshx': (2, 1, 64), 'ldapursw': (4, 1, 64), 'stlur': (8, 0, 64),
+               'stlurw': (4, 0, 32), 'stlurb': (1, 0, 32), 'stlurh': (2, 0, 32), 'ldarh': (2, 0, 32), 'stlrh': (2, 0, 32),
+               'ldaxrh': (2, 0, 32), 'ldxrh': (2, 0, 32)})
+_mem2 = mem
+
+
+def mem(name, op, kind, off, t=3, n=4, t2=None):
+    real = {'ldaprw': 'ldapr', 'ldapurw': 'ldapur', 'ldapursbw': 'ldapursb', 'ldapursbx': 'ldapursb', 'ldapurshw': 'ldapursh',
+            'ldapurshx': 'ldapursh', 'stlurw': 'stlur'}.get(op, op)
+    n0 = len(FORMS)
+    _mem2(name, op, kind, off, t, n, t2)
+    g_, nm, text, spec = FORMS[n0]
+    if op.startswith(('ldap', 'stlur')):   # (the alignment LDAR has: Unicorn faults on an unaligned one)
+        spec = spec.replace('{uint64_t a_=', f'{{uint64_t a_=a_aligned(s,', 1).replace(';', f',{MEMOPS[op][0]});', 1)
+    FORMS[n0] = (g_, nm, real + text[len(op):], spec)
+
+
+for kind, off in (('imm', 0), ('imm', 8), ('imm', -4096), ('imm', 4088), ('pre', -16), ('pre', 8)):
+    for op in ('ldraa', 'ldrab'):
+        mem(f'{op}_{kind}{"m" if off < 0 else ""}{abs(off)}', op, kind, off)
+for op in ('ldapr', 'ldaprw', 'ldaprb', 'ldaprh', 'ldarh', 'stlrh', 'ldaxrh', 'ldxrh'):
+    mem(op, op, 'imm', 0)
+for op, off in (('ldapur', -8), ('ldapur', 248), ('ldapurw', -4), ('ldapurb', 3), ('ldapurh', -2), ('ldapursbw', -1), ('ldapursbx', 5),
+                ('ldapurshw', 6), ('ldapurshx', -6), ('ldapursw', 12), ('stlur', -16), ('stlurw', 4), ('stlurb', 7), ('stlurh', -2)):
+    mem(f'{op}_{"m" if off < 0 else ""}{abs(off)}', op, 'imm', off)
+# LDTR*, STTR*: the unprivileged loads and stores, which at EL0 are the program's own LDUR* and STUR*
+MEMOPS.update({'ldtr': (8, 0, 64), 'ldtrw': (4, 0, 32), 'ldtrb': (1, 0, 32), 'ldtrh': (2, 0, 32), 'ldtrsbw': (1, 1, 32), 'ldtrsbx': (1, 1, 64),
+               'ldtrshw': (2, 1, 32), 'ldtrshx': (2, 1, 64), 'ldtrsw': (4, 1, 64), 'sttr': (8, 0, 64), 'sttrw': (4, 0, 32), 'sttrb': (1, 0, 32),
+               'sttrh': (2, 0, 32)})
+for op, off in (('ldtr', 8), ('ldtr', -256), ('ldtrw', 255), ('ldtrb', -1), ('ldtrh', 2), ('ldtrsbw', 0), ('ldtrsbx', -7), ('ldtrshw', 6),
+                ('ldtrshx', -2), ('ldtrsw', 4), ('sttr', -8), ('sttrw', 0), ('sttrb', 1), ('sttrh', -2)):
+    n0 = len(FORMS)
+    mem(f'{op}_{"m" if off < 0 else ""}{abs(off)}', op, 'imm', off)
+    real = {'ldtrw': 'ldtr', 'ldtrsbw': 'ldtrsb', 'ldtrsbx': 'ldtrsb', 'ldtrshw': 'ldtrsh', 'ldtrshx': 'ldtrsh', 'sttrw': 'sttr'}.get(op, op)
+    g_, nm, text, spec = FORMS[n0]
+    FORMS[n0] = (g_, nm, real + text[len(op):], spec)
+
+# ---- LSE atomics (FEAT_LSE, in all arm64e code), exclusive pairs, CRC32, barriers. The atomics' base in X4 is
+# 16-byte aligned (emu.c: the forms named lse_*), as the manual faults on an unaligned one ----
+def lse(name, text, size, w, body):
+    mask = u(2 ** (8 * size) - 1)
+    form('atomic', 'lse_' + name, text, f'{{uint64_t a_=a_aligned(s,{g(4, 64)},{size});uint64_t o_=a_load(s,a_,{size});uint64_t v_={g(3, w)}&{mask};'
+         + body.replace('MASK', mask) + '}')
+
+
+LSEOPS = {'add': 'o_+v_', 'clr': 'o_&~v_', 'eor': 'o_^v_', 'set': 'o_|v_',
+          'smax': '(int64_t)a_sext(v_,B,64)>(int64_t)a_sext(o_,B,64)?v_:o_', 'smin': '(int64_t)a_sext(v_,B,64)<(int64_t)a_sext(o_,B,64)?v_:o_',
+          'umax': 'v_>o_?v_:o_', 'umin': 'v_<o_?v_:o_'}
+# A compare-and-swap whose compare fails stores nothing; here it stores the old value back, which leaves the same
+# memory (one thread) and keeps the number of stores fixed: with a store only on a match, CBMC took 90 s and 5 GB a form.
+for k, (size, sfx, w) in enumerate(((8, '', 64), (4, '', 32), (2, 'h', 32), (1, 'b', 32))):
+    ord_ = ('', 'a', 'l', 'al')
+    o = lambda j: ord_[(j + k) % 4]
+    lse(f'cas{o(0)}{sfx}{w}', f'cas{o(0)}{sfx} {r(3, w)}, {r(6, w)}, [x4]', size, w,
+        f'a_store(s,a_,{size},o_==v_?{g(6, w)}:o_);{put(3, w, "o_")}')
+    lse(f'swp{o(1)}{sfx}{w}', f'swp{o(1)}{sfx} {r(3, w)}, {r(6, w)}, [x4]', size, w, f'a_store(s,a_,{size},v_);{put(6, w, "o_")}')
+    for j, (op, e) in enumerate(LSEOPS.items()):
+        if op in ('smax', 'smin') and size < 8:   # (Unicorn, QEMU 5.0, compares a narrower one unsigned: it keeps -16 in
+            UNICORN_WRONG.add(f'lse_ld{op}{o(j)}{sfx}{w}')   # memory for ldsmax w of 5)
+        e = e.replace('B', str(8 * size))
+        lse(f'ld{op}{o(j)}{sfx}{w}', f'ld{op}{o(j)}{sfx} {r(3, w)}, {r(6, w)}, [x4]', size, w, f'a_store(s,a_,{size},({e})&MASK);{put(6, w, "o_")}')
+    for op in ('add', 'umax'):
+        e = LSEOPS[op].replace('B', str(8 * size))
+        so = ('', 'l')[k % 2]   # (ST<op> has no acquire form)
+        lse(f'st{op}{so}{sfx}{w}', f'st{op}{so}{sfx} {r(3, w)}, [x4]', size, w, f'a_store(s,a_,{size},({e})&MASK);')
+for w, size in ((64, 8), (32, 4)):
+    form('atomic', f'lse_caspal{w}', f'caspal {r(2, w)}, {r(3, w)}, {r(6, w)}, {r(7, w)}, [x4]',
+         f'{{uint64_t a_=a_aligned(s,{g(4, 64)},{2 * size});uint64_t o0_=a_load(s,a_,{size}),o1_=a_load(s,a_+{size},{size});'
+         f'{{int e_=o0_=={g(2, w)}&&o1_=={g(3, w)};a_store(s,a_,{size},e_?{g(6, w)}:o0_);a_store(s,a_+{size},{size},e_?{g(7, w)}:o1_);}}'
+         f'{put(2, w, "o0_")}{put(3, w, "o1_")}}}')
+    for op in ('ldaxp', 'ldxp'):
+        form('atomic', f'lse_{op}{w}', f'{op} {r(3, w)}, {r(6, w)}, [x4]',
+             f'{{uint64_t a_=a_aligned(s,{g(4, 64)},{2 * size});{put(3, w, f"a_load(s,a_,{size})")}{put(6, w, f"a_load(s,a_+{size},{size})")}}}')
+# The exclusive stores in the lifter's one-thread model, not the Arm ARM's: a store always happens and its status is 0.
+# On hardware, and in Unicorn's monitor, a store with no exclusive load before it fails (status 1, nothing stored), so
+# the statement stands in for Unicorn here (UNICORN_WRONG) and nothing independent checks the store's data; the
+# prover checks the lifted C against the statement as for any form.
+for op, size, w in (('stxr', 8, 64), ('stlxr', 4, 32), ('stxrb', 1, 32), ('stlxrb', 1, 32), ('stxrh', 2, 32), ('stlxrh', 2, 32)):
+    form('atomic', f'lse_{op}{w}', f'{op} w5, {r(3, w)}, [x4]',
+         f'{{uint64_t a_=a_aligned(s,{g(4, 64)},{size});a_store(s,a_,{size},{g(3, w)}&{u(2 ** (8 * size) - 1)});{put(5, 32, "0")}}}')
+    UNICORN_WRONG.add(f'lse_{op}{w}')
+for op, size, w in (('stxp', 8, 64), ('stlxp', 4, 32)):
+    form('atomic', f'lse_{op}{w}', f'{op} w5, {r(3, w)}, {r(6, w)}, [x4]',
+         f'{{uint64_t a_=a_aligned(s,{g(4, 64)},{2 * size});a_store(s,a_,{size},{g(3, w)});a_store(s,a_+{size},{size},{g(6, w)});{put(5, 32, "0")}}}')
+    UNICORN_WRONG.add(f'lse_{op}{w}')
+for c, poly in (('', 0xedb88320), ('c', 0x82f63b78)):
+    for sfx, n, w in (('b', 1, 32), ('h', 2, 32), ('w', 4, 32), ('x', 8, 64)):
+        form('crc', f'crc32{c}{sfx}', f'crc32{c}{sfx} w3, w4, {r(5, w)}',
+             f'{{uint32_t c_={g(4, 32)};uint64_t v_={g(5, w)};for(int i_=0;i_<{8 * n};i_++)c_=(c_>>1)^(((c_^(uint32_t)(v_>>i_))&1)?0x{poly:x}u:0);{put(3, 32, "c_")}}}')
+form('flagm', 'cfinv', 'cfinv', 's->c^=1;')
+form('flagm', 'axflag', 'axflag', '{unsigned v_=s->v;s->z|=v_;s->c&=!v_;s->n=0;s->v=0;}')
+form('flagm', 'xaflag', 'xaflag', '{unsigned c_=s->c,z_=s->z;s->n=!(c_|z_);s->z=z_&c_;s->c=c_|z_;s->v=!c_&z_;}')
+for b, nm in ((8, 'setf8'), (16, 'setf16')):
+    form('flagm', nm, f'{nm} w4', f'{{uint64_t t_={g(4, 32)};s->n=(t_>>{b - 1})&1;s->z=(t_&a_mask({b}))==0;s->v=((t_>>{b})^(t_>>{b - 1}))&1;}}')
+for sh, mk in ((0, 15), (1, 8), (5, 6), (31, 1), (63, 15), (40, 9)):
+    form('flagm', f'rmif_{sh}_{mk}', f'rmif x4, #{sh}, #{mk}',
+         f'{{uint64_t t_=a_ror({g(4, 64)},{sh},64);' + ''.join(f's->{f}=(t_>>{k})&1;' for k, f in ((3, 'n'), (2, 'z'), (1, 'c'), (0, 'v')) if mk >> k & 1) + '}')
+for t in ('isb', 'dsb ish', 'dsb sy', 'dsb ishst'):
+    form('barrier', t.replace(' ', '_'), t, '')
+
+
+# ---- pointer authentication's other forms with the keys off: XPACI and XPACD strip a code, bits 54:48 set to bit 55
+# (the Arm ARM's Strip, with Linux's 48-bit addresses and top byte ignored; emu.c draws X3 and X30 with bits 63:48 all
+# bit 55, as Unicorn strips without the top byte ignored), and the HINT-space ones change nothing ----
+for op in ('xpaci', 'xpacd'):
+    form('pauth', op, f'{op} x3', f'{{uint64_t x_={g(3, 64)};a_set(s,3,64,(x_&~(0x7fULL<<48))|((0ULL-((x_>>55)&1))&(0x7fULL<<48)));}}')
+for op in ('paciasp', 'autiasp', 'pacibsp', 'autibsp', 'paciaz', 'autibz', 'pacia1716', 'autib1716', 'xpaclri'):
+    form('pauth', op, op, '')
+
+# ---- branches to a register, arm64e's too: BRAA and the rest branch to the register itself with the keys off ----
+for op, z in (('br', 0), ('braa', 0), ('brab', 0), ('braaz', 1), ('brabz', 1)):
+    t = f'{op} x4' + ('' if op == 'br' or z else (', x5' if op == 'braa' else ', sp'))
+    form('ibranch', op, t, f's->next={g(4, 64)};')
+for op, z in (('blr', 0), ('blraa', 0), ('blrab', 0), ('blraaz', 1), ('blrabz', 1)):
+    t = f'{op} x4' + ('' if op == 'blr' or z else (', x5' if op == 'blraa' else ', sp'))
+    form('ibranch', op, t, f'{{uint64_t t_={g(4, 64)};{put(30, 64, "s->pc+4")}s->next=t_;}}')
+form('ibranch', 'blr_x30', 'blr x30', f'{{uint64_t t_={g(30, 64)};{put(30, 64, "s->pc+4")}s->next=t_;}}')
+form('ibranch', 'blraaz_x30', 'blraaz x30', f'{{uint64_t t_={g(30, 64)};{put(30, 64, "s->pc+4")}s->next=t_;}}')
+for op in ('ret', 'retaa', 'retab'):
+    form('ibranch', op, op, f's->next={g(30, 64)};')
+form('ibranch', 'ret_x4', 'ret x4', f's->next={g(4, 64)};')
+
+# ---- TPIDRRO_EL0: Darwin's thread pointer; 0 when a form starts, as in Unicorn (the runtime's SVC80 sets it from xnu's
+# platform call, tests/a64svc) ----
+form('sysreg', 'mrs_tpidrro', 'mrs x3, tpidrro_el0', put(3, 64, '0'))
+form('sysreg', 'mrs_cntfrq', 'mrs x3, cntfrq_el0', put(3, 64, '24000000'))   # (Apple's 24 MHz, as the runtimes' CNTVCT; QEMU has its own)
+UNICORN_WRONG.add('mrs_cntfrq')   # (not wrong: a platform's value, QEMU's in Unicorn)
+# PSTATE's DIT and SSBS: 0 when a form starts, as Unicorn's; MSR changes no register
+form('sysreg', 'mrs_dit', 'mrs x3, dit', put(3, 64, '0'))
+form('sysreg', 'mrs_ssbs', 'mrs x3, ssbs', put(3, 64, '0'))
+for t, n in (('msr dit, #1', 'msr_dit_1'), ('msr dit, x4', 'msr_dit_x4'), ('msr ssbs, #0', 'msr_ssbs_0'), ('msr ssbs, x4', 'msr_ssbs_x4'),
+             ('dc cvau, x4', 'dc_cvau'), ('dc civac, x4', 'dc_civac'), ('dc cvac, x4', 'dc_cvac'), ('ic ivau, x4', 'ic_ivau'), ('sb', 'sb')):
+    form('sysreg', n, t, '')
+# Apple's SPRR/TPRO register and TPIDR2_EL0: read 0, writes ignored, as iDroid's kernel emulates them; DC CVADP
+form('sysreg', 'mrs_sprr', 'mrs x3, s3_6_c15_c1_5', put(3, 64, '0'))
+form('sysreg', 'msr_sprr', 'msr s3_6_c15_c1_5, x4', '')
+form('sysreg', 'mrs_tpidr2', 'mrs x3, s3_3_c13_c0_5', put(3, 64, '0'))
+form('sysreg', 'msr_tpidr2', 'msr s3_3_c13_c0_5, x4', '')
+form('sysreg', 'dc_cvadp', 'dc cvadp, x4', '')
+# (Unicorn 2.1's CPU has no DIT, SSBS, Apple's registers or TPIDR2_EL0: it faults; these too are compared with the
+# specification)
+UNICORN_WRONG |= {'mrs_dit', 'mrs_ssbs', 'msr_dit_1', 'msr_dit_x4', 'msr_ssbs_0', 'msr_ssbs_x4', 'mrs_sprr', 'msr_sprr', 'mrs_tpidr2', 'msr_tpidr2'}
+
+# ---- MTE as on a CPU whose tag access is off (SCTLR_EL1.ATA0 0): tags read and are generated as 0, a tag store does
+# nothing, the zeroing ones zero their granules; SUBP, SUBPS and GMI ----
+TL = '0xf0ffffffffffffffull'
+form('mte', 'irg', 'irg x3, x4', put(3, 64, f'{g(4, 64)}&{TL}'))
+form('mte', 'irg_sp', 'irg x3, sp, x5', put(3, 64, f'{g(SP, 64)}&{TL}'))
+form('mte', 'addg', 'addg x3, x4, #32, #3', put(3, 64, f'({g(4, 64)}+32)&{TL}'))
+form('mte', 'subg_sp', 'subg sp, x4, #1008, #15', put(SP, 64, f'({g(4, 64)}-1008)&{TL}'))
+form('mte', 'gmi', 'gmi x3, x4, x5', put(3, 64, f'{g(5, 64)}|(1ull<<(({g(4, 64)}>>56)&15))'))
+form('mte', 'subp', 'subp x3, x4, x5', put(3, 64, f'(uint64_t)(a_sint({g(4, 64)},56)-a_sint({g(5, 64)},56))'))
+form('mte', 'subps', 'subps x3, x4, x5', '{uint64_t r_=a_add(s,64,' + f'a_sext({g(4, 64)},56,64),~a_sext({g(5, 64)},56,64),1,1);' + put(3, 64, 'r_') + '}')
+form('mte', 'cmpp', 'cmpp x4, x5', f'(void)a_add(s,64,a_sext({g(4, 64)},56,64),~a_sext({g(5, 64)},56,64),1,1);')
+form('mem', 'ldg', 'ldg x3, [x4, #-16]', put(3, 64, f'{g(3, 64)}&{TL}'))
+for op, nz in (('stg', 0), ('stzg', 2), ('st2g', 0), ('stz2g', 4)):
+    for kind, off in (('imm', 16), ('pre', -32), ('post', 4080)):
+        text, addr, wb = ea(kind, 4, off)
+        body = ''.join(f'a_store(s,a_+{8 * k},8,0);' for k in range(nz))
+        form('mem', f'{op}_{kind}', f'{op} x3, {text}', f'{{uint64_t a_=a_aligned(s,{addr},16);{body}{wb}}}')
+text, addr, wb = ea('imm', SP, 0)
+form('mem', 'stzg_sp', f'stzg x3, {text}', f'{{uint64_t a_=a_aligned(s,{addr},16);a_store(s,a_,8,0);a_store(s,a_+8,8,0);{wb}}}')
+for kind, off in (('imm', 64), ('pre', -1024), ('post', 16)):
+    text, addr, wb = ea(kind, 4, off)
+    form('mem', f'stgp_{kind}', f'stgp x5, x6, {text}', f'{{uint64_t a_=a_aligned(s,{addr},16);a_store(s,a_,8,{g(5, 64)});a_store(s,a_+8,8,{g(6, 64)});{wb}}}')
+form('mte', 'dc_gva', 'dc gva, x4', '')
+form('mte', 'mrs_tco', 'mrs x3, tco', put(3, 64, '0'))
+form('mte', 'msr_tco_1', 'msr tco, #1', '')
+form('mte', 'msr_tco_x4', 'msr tco, x4', '')
+# the ID registers Linux answers for a program: what this lifter runs (a64.h), not Unicorn's CPU's
+for n, v in (('id_aa64isar0_el1', '0x1021111110212120ull'), ('id_aa64isar1_el1', '0x10001110211102ull'), ('id_aa64pfr0_el1', '0x1000000110011ull'),
+             ('id_aa64pfr1_el1', '0x120ull'), ('id_aa64mmfr2_el1', '0x100000000ull'), ('id_aa64zfr0_el1', '0'), ('id_aa64mmfr0_el1', '0'), ('mpidr_el1', '0x80000000ull'),
+             ('s3_0_c0_c7_7', '0')):
+    form('sysreg', f'mrs_{n}', f'mrs x3, {n}', put(3, 64, v))
+UNICORN_WRONG |= {f'mrs_{n}' for n in ('id_aa64isar0_el1', 'id_aa64isar1_el1', 'id_aa64pfr0_el1', 'id_aa64pfr1_el1', 'id_aa64mmfr2_el1', 'id_aa64zfr0_el1',
+                                         'id_aa64mmfr0_el1', 'mpidr_el1', 's3_0_c0_c7_7')}
+
+# (Unicorn 2.1's CPU has no MTE: it faults; the stores and LDG are in the group mem, for emu.c's memory)
+UNICORN_WRONG |= {f[1] for f in FORMS if f[0] == 'mte' or f[1].startswith(('stg', 'stzg', 'st2g', 'stz2g', 'ldg'))}
+
 GROUPS = []
 for f in FORMS:
     if f[0] not in GROUPS:
         GROUPS.append(f[0])
 assert len({f[1] for f in FORMS}) == len(FORMS), 'two forms with one name'
 
-# A unit is what one run of the prover takes: a group's forms, 40 at a time. A multiplication or a division is a unit
-# of its own: the solver may not finish it, and the run is stopped by the clock (prove.py).
-HARD = ('mul', 'div')
+# A unit is what one run of the prover takes: a group's forms, 40 at a time (an atomic, 10: 40 took CBMC 433 s, more
+# than twice any other unit). A multiplication or a division is a unit of its own: the solver may not finish it, and the
+# run is stopped by the clock (prove.py).
+HARD = ('mul', 'div', 'crc')
+PER = {'atomic': 10}
+UNPROVED = ('ibranch',)   # (a call leaves the form: emu.c runs them in Unicorn)
 UNITS = []
 for grp in GROUPS:
+    if grp in UNPROVED:
+        continue
     names = [f[1] for f in FORMS if f[0] == grp]
     if grp in HARD:
         UNITS += [(f'{grp}_{n}', [n]) for n in names]
     else:
-        UNITS += [(f'{grp}_{k // 40}' if len(names) > 40 else grp, names[k:k + 40]) for k in range(0, len(names), 40)]
+        n = PER.get(grp, 40)
+        UNITS += [(f'{grp}_{k // n}' if len(names) > n else grp, names[k:k + n]) for k in range(0, len(names), n)]
 
 
 def addr(k):
@@ -372,12 +576,15 @@ def glue(binfile, onefile, path):
             unsup.append(name)
             c = 'trap(0,"UNSUP");'
         # the lifted C of one instruction: `return <target>;` where a branch is taken, 1 where it falls through
-        out.append(f'static u64 lifted_{name}(void){{ {c} return 1; }}')
+        if group == 'ibranch':   # (its C goes to dispatch with pc)
+            out.append(f'static u64 lifted_{name}(void){{ u64 pc; {c} return 1; dispatch: return pc; }}')
+        else:
+            out.append(f'static u64 lifted_{name}(void){{ {c} return 1; }}')
         out.append(f'static void spec_{name}(A64*s){{s->next=s->pc+4;{spec}}}')
     out.append('#ifdef FORM_TABLE')
-    out.append('static const struct Form { const char *group, *name, *text; u32 word; u64 addr; u64 (*lifted)(void); void (*spec)(A64 *); } forms[] = {')
+    out.append('static const struct Form { const char *group, *name, *text; u32 word; u64 addr; u64 (*lifted)(void); void (*spec)(A64 *); int unicorn_wrong; } forms[] = {')
     for k, (group, name, text, spec) in enumerate(FORMS):
-        out.append(f'  {{"{group}","{name}","{text}",0x{ws[k]:08x},0x{addr(k):x},lifted_{name},spec_{name}}},')
+        out.append(f'  {{"{group}","{name}","{text}",0x{ws[k]:08x},0x{addr(k):x},lifted_{name},spec_{name},{int(name in UNICORN_WRONG)}}},')
     out.append('};')
     out.append('#endif')
     out += [f'#define addr_{f[1]} 0x{addr(k):x}ull' for k, f in enumerate(FORMS)]

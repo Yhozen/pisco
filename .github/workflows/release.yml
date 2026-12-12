@@ -109,10 +109,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - name: "Bun for the four machines (packaging/toolchain.lock)"
-        uses: actions/cache@v4
+      - name: "Bun for the four machines (packaging/toolchain.lock; main's, restored)"
+        id: toolchains
+        uses: actions/cache/restore@v4
         with: { path: ~/tools, key: "toolchain-bun-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}" }
       - run: tools/setup-toolchain.sh bun-all
+      - name: "Bun (saved: main only)"
+        if: github.ref == 'refs/heads/main' && steps.toolchains.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: ~/tools, key: "${{ steps.toolchains.outputs.cache-primary-key }}" }
       - name: "the four hosts, on this one machine"
         run: for m in x86_64-linux arm64-linux x86_64-macos arm64-macos; do tools/build-host.sh hosts/$m/pisco-host $m; done
       - uses: actions/upload-artifact@v4
@@ -125,10 +130,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - name: "llvm-mingw (its import libraries: the kit's apis/i686)"
-        uses: actions/cache@v4
-        with: { path: ~/tools, key: "toolchain-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}" }
+      # (toolchain-mingw-: toolchain-<hash> is tests.yml's, a larger set)
+      - name: "llvm-mingw (its import libraries: the kit's apis/i686; main's, restored)"
+        id: toolchains
+        uses: actions/cache/restore@v4
+        with: { path: ~/tools, key: "toolchain-mingw-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}" }
       - run: tools/setup-toolchain.sh mingw
+      - name: "llvm-mingw (saved: main only)"
+        if: github.ref == 'refs/heads/main' && steps.toolchains.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: ~/tools, key: "${{ steps.toolchains.outputs.cache-primary-key }}" }
       - run: cargo build --release --locked -p pisco
       - uses: actions/download-artifact@v4
         with: { path: bins, pattern: "bin-*" }
@@ -182,10 +193,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - name: "wasi-sdk (the sysroot) and llvm-mingw (its import libraries: the kit's apis/i686)"
-        uses: actions/cache@v4
+      - name: "wasi-sdk (the sysroot) and llvm-mingw (its import libraries: the kit's apis/i686; main's, restored)"
+        id: toolchains
+        uses: actions/cache/restore@v4
         with: { path: ~/tools, key: "toolchain-builder-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}" }
       - run: tools/setup-toolchain.sh wasi mingw clang-wasm && rustup target add wasm32-wasip1
+      - name: "toolchains (saved: main only)"
+        if: github.ref == 'refs/heads/main' && steps.toolchains.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: ~/tools, key: "${{ steps.toolchains.outputs.cache-primary-key }}" }
       - name: the bundle, packed
         run: |
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)

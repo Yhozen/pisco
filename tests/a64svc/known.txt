@@ -1,0 +1,1 @@
+# tests/a64svc/run.sh: the cases where rt/linux-a64/sys.c's svc #0x80 is not xnu's platform call today (none)

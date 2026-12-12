@@ -176,7 +176,7 @@ path = "rt/windows-x86"
 
 [parts.pisco-windows-x64]
 title = "PISCO's Windows x64 runtime (base/windows-x64:1)"
-licence = "GPL-2.0-or-later AND MIT AND (MIT OR Unlicense)"   # DirectX-Headers' layout, stb_image
+licence = "GPL-2.0-or-later AND MIT AND (MIT OR Unlicense)"   # DirectX-Headers' and Vulkan-Headers' layouts, stb_image
 home = "https://github.com/Yhozen/pisco"
 what = "the Windows it imitates, compiled into the app's module"
 ours = true

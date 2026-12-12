@@ -36,13 +36,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - name: toolchain (cached)
-        uses: actions/cache@v4
+      - name: toolchain (main's, restored)
+        id: toolchains
+        uses: actions/cache/restore@v4
         with: { path: ~/tools, key: "toolchain-wasi-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}" }
       - name: setup
         run: |
           sudo apt-get install -y -q ninja-build ccache
           tools/setup-toolchain.sh wasi
+      - name: "toolchain (saved: main only)"
+        if: github.ref == 'refs/heads/main' && steps.toolchains.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: ~/tools, key: "${{ steps.toolchains.outputs.cache-primary-key }}" }
       - name: ccache (restore)
         if: ${{ !inputs.fresh && github.event_name != 'push' }}
         uses: actions/cache/restore@v4

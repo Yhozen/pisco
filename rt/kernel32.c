@@ -97,6 +97,11 @@ IMP(kernel32, SetUnhandledExceptionFilter) { RET(0); }
 IMP(kernel32, OutputDebugStringA) { rt_log("debug: %s", GSTR(ARG(0))); }
 IMP(kernel32, OutputDebugStringW) { char *s = rt_narrow(GWSTR(ARG(0))); rt_log("debug: %s", s); free(s); }
 IMP(kernel32, IsDebuggerPresent) { RET(0); }
+IMP(kernel32, CheckRemoteDebuggerPresent) { if (!ARG(0) || !ARG(1)) { SET_LAST_ERROR(87); RET(0); return; } M32(ARG(1)) = 0; RET(1); } // (process, BOOL *)
+// (RUNTIME_FUNCTION *, count, base): a table of unwind entries for code the app made or a MinGW image's own; the
+// lifted code's exceptions are dispatched from the tables the lifter read, so the call only has to succeed (64-bit
+// Windows' function; defined for both widths, as the table of imports by name lists it for both)
+IMP(kernel32, RtlAddFunctionTable) { RET(1); }
 // The last of an exception's handlers: on Windows the process ends (or a debugger is asked); here the run stops
 // with what was raised, where.
 IMP(kernel32, UnhandledExceptionFilter) { // (EXCEPTION_POINTERS*)
@@ -546,7 +551,7 @@ static const struct { const char *name; u64 h; } system_modules[] = {
 #else
   // the desktop's DLLs a 64-bit app looks functions up in (rt/windows/, rt/windows-x64/)
   {"gdi32", 0x7FD00000ull}, {"winmm", 0x7FD30000ull}, {"dbghelp", 0x7FD70000ull}, {"ws2_32", 0x7FD80000ull}, {"ole32", 0x7FD90000ull},
-  {"shell32", 0x7FDA0000ull}, {"dwmapi", 0x7FDB0000ull}, {"d3d11", 0x7FDC0000ull},
+  {"shell32", 0x7FDA0000ull}, {"dwmapi", 0x7FDB0000ull}, {"d3d11", 0x7FDC0000ull}, {"vulkan-1", 0x7FDD0000ull},
 #endif
   // API sets and console variants: the DLL behind them
   {"ntuser", 0x7FF70000ull}, {"minuser", 0x7FF70000ull}, {"advapi32legacy", 0x7FF80000ull}, {"api-ms-win-core", 0x7FF00000ull},
@@ -579,6 +584,12 @@ IMP(kernel32, GetModuleHandleExW) {
   if (flags & 4) { const ModuleDef *m = rt_module_of(ARG(1)); h = m ? m->base : 0; } // GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
   else if (!ARG(1)) h = image_base;
   else { char *n = rt_narrow(GWSTR(ARG(1))); h = module_handle(n); free(n); }
+  MP(ARG(2)) = h; if (!h) SET_LAST_ERROR(126); RET(h != 0);
+}
+IMP(kernel32, GetModuleHandleExA) {
+  u32 flags = (u32)ARG(0); u64 h;
+  if (flags & 4) { const ModuleDef *m = rt_module_of(ARG(1)); h = m ? m->base : 0; } // GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+  else h = ARG(1) ? module_handle(GSTR(ARG(1))) : image_base;
   MP(ARG(2)) = h; if (!h) SET_LAST_ERROR(126); RET(h != 0);
 }
 static const char *module_path_of(u64 h) {

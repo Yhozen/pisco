@@ -524,6 +524,9 @@ fn wild(p: &[u8], s: &[u8]) -> bool {
     }
 }
 
+/// The DLL a runtime's IMP(dll, ...) answers for: its C name, but for the DLLs whose names are not C identifiers
+/// (rt/process.c's find_import maps an import of theirs back): vulkan_1 is vulkan-1.dll
+pub fn dll_of_c(c: &str) -> &str { if c == "vulkan_1" { "vulkan-1" } else { c } }
 /// Every IMP(dll, name) in the files: "dll.dll!name"
 pub fn implemented(root: &Path, files: &[String]) -> R<Vec<String>> {
     let mut out = Vec::new();
@@ -536,7 +539,7 @@ pub fn implemented(root: &Path, files: &[String]) -> R<Vec<String>> {
             if let Some((dll, name)) = rest[..end].split_once(',') {
                 let (dll, name) = (dll.trim(), name.trim());
                 let ok = |s: &str, upper: bool| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || (upper && b.is_ascii_uppercase()));
-                if ok(dll, false) && ok(name, true) { out.push(format!("{dll}.dll!{name}")); }
+                if ok(dll, false) && ok(name, true) { out.push(format!("{}.dll!{name}", dll_of_c(dll))); }
             }
         }
         // ALIAS(dll, "imported name", fn, bytes): an import by ordinal or by a C++ name, answered by IMP(dll, fn)
@@ -548,7 +551,7 @@ pub fn implemented(root: &Path, files: &[String]) -> R<Vec<String>> {
             let dll = rest[..comma].trim();
             let Some(q2) = rest[q1 + 1..].find('"') else { continue };
             let name = &rest[q1 + 1..q1 + 1 + q2];
-            if !dll.is_empty() && dll.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') && !name.is_empty() { out.push(format!("{dll}.dll!{name}")); }
+            if !dll.is_empty() && dll.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') && !name.is_empty() { out.push(format!("{}.dll!{name}", dll_of_c(dll))); }
         }
     }
     out.sort(); out.dedup();

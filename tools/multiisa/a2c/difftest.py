@@ -75,7 +75,7 @@ def main():
     harness = f'''#include "a2c-rt.h"
 #include <stdio.h>
 #include <stdlib.h>
-u8 G[{MEM}]; u64 X[32], SP, TPIDR; u32 N, Z, C, V; u8 VR[32][16]; int A_RET, TAKEN, UNSUP;
+u8 G[{MEM}]; u64 X[32], SP, TPIDR, TPIDRRO; u32 N, Z, C, V; u8 VR[32][16]; int A_RET, TAKEN, UNSUP;
 u64 SYS(u64 n, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5) {{ return 0; }}
 _Noreturn void trap(u64 pc, const char *why) {{ fprintf(stderr, "trap %llx %s\\n", (unsigned long long)pc, why); exit(3); }}
 u64 a_run(u64 pc) {{ return 0; }} int A_RETX;

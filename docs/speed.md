@@ -209,7 +209,14 @@ anyone seeing it (rule 9 of [plan.md](plan.md)). Two checks see it:
     4-core machine, base against base, Narbacular Drop's level moved 8.7 % in wall time and 0.3 % in CPU time. Each
     run's checkpoint lines must be the side's recorded trace
     (`recipes/narbacular-drop/traces/menu-to-level.txt`, `recipes/tag/traces/level2-paint.txt`), and every run of
-    a side the same.
+    a side the same. Tag's moves with lifted code that computes the same values (a few Direct3D calls more or fewer
+    a checkpoint, every checkpoint at the same frame; [the triage](research/formal-verification.md#triage-2026-12-09)):
+    a moved Tag trace stops a fix until that is understood. It also moved with where its heap began: a 32-bit app's
+    blocks are the runtime's malloc's, after the runtime's data, and 48 bytes of strings in `rt/process.c` (#278)
+    gave a few texture `AddRef` and `Release` calls more or fewer a checkpoint, the same draws; so did an `SW_`
+    variable of 200 bytes more (the environment is malloc's too). The heap now starts at a 1 MiB boundary after
+    both (`rt/process.c`'s `main`): with 48 bytes less of the runtime's data, or 777 bytes more of `SW_` variables,
+    the trace is the same.
   - Each round runs base, head, then base again; seven rounds; a workload's time is the least of its runs. The two
     base series give the noise (`base again`). A workload fails when head is slower than base by more than 3 %, or
     twice the noise if that is more; with `CI` set the floor is 10 % until the runners' noise is measured

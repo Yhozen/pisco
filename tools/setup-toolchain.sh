@@ -7,6 +7,9 @@
 #   rust   the Windows targets of the Rust fixtures
 #   naga   naga-cli (cargo install)                        tools/shader-prep.mjs, checks of generated WGSL
 #   dxil   dxil-spirv in ~/scratch/deps, target/dxil2spv   tools/shader-prep.mjs
+#   spirv  SPIRV-Tools 2026.4 (spirv-opt) in ~/tools/spirv-tools-2026.4, built from its source and the SPIRV-Headers it
+#          names (needs a C++ compiler and python3; cmake and ninja from PyPI when missing; a few minutes). Skipped when
+#          the PATH has a spirv-opt of that release (macOS: brew install spirv-tools)   tools/shader-prep.mjs: SPIR-V
 #   wine   portable Wine in ~/opt                          tools/oracle-wine, and dxc below
 #   dxc    Microsoft's dxc in ~/tools/dxc                  fixtures/doom (its Linux build needs glibc 2.38,
 #                                                          so the Windows build runs under Wine)
@@ -67,7 +70,7 @@ case "$(uname -s)-$(uname -m)" in Darwin-arm64) HOST=arm64-macos ;; Darwin-*) HO
 DXIL_SPIRV_COMMIT=7c048638ab59bcdbb1c43c19af2c4a057038435f
 NAGA_VERSION=30.0.2
 . "$root/tools/oracle-wine/env.sh"
-for step in ${*:-wasi mingw rust naga dxil wine dxc upx reuse stella atari800 innoextract cabextract musl linux-headers kernel qemu bun}; do case $step in
+for step in ${*:-wasi mingw rust naga spirv dxil wine dxc upx reuse stella atari800 innoextract cabextract musl linux-headers kernel qemu bun}; do case $step in
   bun|bun-all)
     v=$(lock bun version); [ $step = bun ] && machines=$HOST || machines="x86_64-linux arm64-linux x86_64-macos arm64-macos"
     for m in $machines; do untar bun $m bun-$v-$m; chmod +x "$T/bun-$v-$m/bun"; done
@@ -121,6 +124,24 @@ for step in ${*:-wasi mingw rust naga dxil wine dxc upx reuse stella atari800 in
   dxc-linux) [ -x "$T/dxc-linux/bin/dxc" ] && echo "have $T/dxc-linux" || untar dxc x86_64-linux dxc-linux ;;
   rust)  rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc wasm32-wasip1 ;;
   naga)  command -v naga >/dev/null && echo "have naga" || cargo install naga-cli --version "$NAGA_VERSION" --locked ;;
+  spirv)
+    v=$(lock spirv-tools version); to=$T/spirv-tools-$v
+    if [ -x "$to/bin/spirv-opt" ]; then echo "have $to"
+    elif command -v spirv-opt > /dev/null && spirv-opt --version | grep -q "SPIRV-Tools v$v "; then echo "have $(command -v spirv-opt) ($v)"
+    else
+      tmp=$(mktemp -d "$T/.fetch.XXXXXX"); fetch spirv-tools source "$tmp/tools.tar.gz"; fetch spirv-tools headers "$tmp/headers.tar.gz"
+      tar -xzf "$tmp/tools.tar.gz" -C "$tmp"; tar -xzf "$tmp/headers.tar.gz" -C "$tmp"
+      src=$tmp/$(lock spirv-tools source dir); mv "$tmp/$(lock spirv-tools headers dir)" "$src/external/spirv-headers"
+      # (cmake 3.22 or later and ninja: the machine's, or PyPI's in a venv kept beside the build)
+      if ! command -v cmake > /dev/null || ! command -v ninja > /dev/null; then
+        python3 -m venv "$tmp/venv"; "$tmp/venv/bin/pip" install -q cmake==4.5.1 ninja==1.13.2; PATH=$tmp/venv/bin:$PATH
+      fi
+      cmake -S "$src" -B "$tmp/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$to" -DSPIRV_SKIP_TESTS=ON \
+        -DSPIRV_WERROR=OFF -DSPIRV_TOOLS_BUILD_STATIC=ON -DBUILD_SHARED_LIBS=OFF > "$tmp/cmake.log" 2>&1 || { cat "$tmp/cmake.log" >&2; exit 1; }
+      ninja -C "$tmp/build" spirv-opt spirv-val spirv-dis > "$tmp/ninja.log" 2>&1 || { tail -30 "$tmp/ninja.log" >&2; exit 1; }
+      mkdir -p "$to/bin"; cp "$tmp/build/tools/spirv-opt" "$tmp/build/tools/spirv-val" "$tmp/build/tools/spirv-dis" "$to/bin/"
+      cp "$src/LICENSE" "$to/LICENSE"; rm -rf "$tmp"; echo "have $to"
+    fi ;;
   dxil)
     if [ ! -f "$D/dxil-spirv/build/libdxil-spirv-c-shared.so" ]; then
       [ -d "$D/dxil-spirv/.git" ] || git clone -q https://github.com/HansKristian-Work/dxil-spirv "$D/dxil-spirv"

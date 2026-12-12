@@ -1,0 +1,157 @@
+fadd v3.4h, v4.4h, v5.4h
+fsub v3.4h, v4.4h, v5.4h
+fmul v3.4h, v4.4h, v5.4h
+fdiv v3.4h, v4.4h, v5.4h
+fmax v3.4h, v4.4h, v5.4h
+fmin v3.4h, v4.4h, v5.4h
+fmaxnm v3.4h, v4.4h, v5.4h
+fminnm v3.4h, v4.4h, v5.4h
+fabd v3.4h, v4.4h, v5.4h
+fmla v3.4h, v4.4h, v5.4h
+fmls v3.4h, v4.4h, v5.4h
+fcmeq v3.4h, v4.4h, v5.4h
+fcmge v3.4h, v4.4h, v5.4h
+fcmgt v3.4h, v4.4h, v5.4h
+facge v3.4h, v4.4h, v5.4h
+facgt v3.4h, v4.4h, v5.4h
+faddp v3.4h, v4.4h, v5.4h
+fmaxp v3.4h, v4.4h, v5.4h
+fminp v3.4h, v4.4h, v5.4h
+fmaxnmp v3.4h, v4.4h, v5.4h
+fminnmp v3.4h, v4.4h, v5.4h
+frecps v3.4h, v4.4h, v5.4h
+frsqrts v3.4h, v4.4h, v5.4h
+fmulx v3.4h, v4.4h, v5.4h
+fabs v3.4h, v4.4h
+fneg v3.4h, v4.4h
+fsqrt v3.4h, v4.4h
+frintn v3.4h, v4.4h
+frintp v3.4h, v4.4h
+frintm v3.4h, v4.4h
+frintz v3.4h, v4.4h
+frinta v3.4h, v4.4h
+frintx v3.4h, v4.4h
+frinti v3.4h, v4.4h
+fcvtzs v3.4h, v4.4h
+fcvtzu v3.4h, v4.4h
+scvtf v3.4h, v4.4h
+ucvtf v3.4h, v4.4h
+fcvtns v3.4h, v4.4h
+fcvtnu v3.4h, v4.4h
+fcvtps v3.4h, v4.4h
+fcvtpu v3.4h, v4.4h
+fcvtms v3.4h, v4.4h
+fcvtmu v3.4h, v4.4h
+fcvtas v3.4h, v4.4h
+fcvtau v3.4h, v4.4h
+frecpe v3.4h, v4.4h
+frsqrte v3.4h, v4.4h
+fcmeq v3.4h, v4.4h, #0.0
+fcmge v3.4h, v4.4h, #0.0
+fcmgt v3.4h, v4.4h, #0.0
+fcmle v3.4h, v4.4h, #0.0
+fcmlt v3.4h, v4.4h, #0.0
+fmul v3.4h, v4.4h, v5.h[5]
+fmla v3.4h, v4.4h, v5.h[5]
+fmls v3.4h, v4.4h, v5.h[5]
+fmulx v3.4h, v4.4h, v5.h[5]
+fcvtzs v3.4h, v4.4h, #3
+fcvtzu v3.4h, v4.4h, #16
+scvtf v3.4h, v4.4h, #3
+ucvtf v3.4h, v4.4h, #1
+fmov v3.4h, #1.5
+fmov v3.4h, #-0.125
+fadd v3.8h, v4.8h, v5.8h
+fsub v3.8h, v4.8h, v5.8h
+fmul v3.8h, v4.8h, v5.8h
+fdiv v3.8h, v4.8h, v5.8h
+fmax v3.8h, v4.8h, v5.8h
+fmin v3.8h, v4.8h, v5.8h
+fmaxnm v3.8h, v4.8h, v5.8h
+fminnm v3.8h, v4.8h, v5.8h
+fabd v3.8h, v4.8h, v5.8h
+fmla v3.8h, v4.8h, v5.8h
+fmls v3.8h, v4.8h, v5.8h
+fcmeq v3.8h, v4.8h, v5.8h
+fcmge v3.8h, v4.8h, v5.8h
+fcmgt v3.8h, v4.8h, v5.8h
+facge v3.8h, v4.8h, v5.8h
+facgt v3.8h, v4.8h, v5.8h
+faddp v3.8h, v4.8h, v5.8h
+fmaxp v3.8h, v4.8h, v5.8h
+fminp v3.8h, v4.8h, v5.8h
+fmaxnmp v3.8h, v4.8h, v5.8h
+fminnmp v3.8h, v4.8h, v5.8h
+frecps v3.8h, v4.8h, v5.8h
+frsqrts v3.8h, v4.8h, v5.8h
+fmulx v3.8h, v4.8h, v5.8h
+fabs v3.8h, v4.8h
+fneg v3.8h, v4.8h
+fsqrt v3.8h, v4.8h
+frintn v3.8h, v4.8h
+frintp v3.8h, v4.8h
+frintm v3.8h, v4.8h
+frintz v3.8h, v4.8h
+frinta v3.8h, v4.8h
+frintx v3.8h, v4.8h
+frinti v3.8h, v4.8h
+fcvtzs v3.8h, v4.8h
+fcvtzu v3.8h, v4.8h
+scvtf v3.8h, v4.8h
+ucvtf v3.8h, v4.8h
+fcvtns v3.8h, v4.8h
+fcvtnu v3.8h, v4.8h
+fcvtps v3.8h, v4.8h
+fcvtpu v3.8h, v4.8h
+fcvtms v3.8h, v4.8h
+fcvtmu v3.8h, v4.8h
+fcvtas v3.8h, v4.8h
+fcvtau v3.8h, v4.8h
+frecpe v3.8h, v4.8h
+frsqrte v3.8h, v4.8h
+fcmeq v3.8h, v4.8h, #0.0
+fcmge v3.8h, v4.8h, #0.0
+fcmgt v3.8h, v4.8h, #0.0
+fcmle v3.8h, v4.8h, #0.0
+fcmlt v3.8h, v4.8h, #0.0
+fmul v3.8h, v4.8h, v5.h[5]
+fmla v3.8h, v4.8h, v5.h[5]
+fmls v3.8h, v4.8h, v5.h[5]
+fmulx v3.8h, v4.8h, v5.h[5]
+fcvtzs v3.8h, v4.8h, #3
+fcvtzu v3.8h, v4.8h, #16
+scvtf v3.8h, v4.8h, #3
+ucvtf v3.8h, v4.8h, #1
+fmov v3.8h, #1.5
+fmov v3.8h, #-0.125
+fmaxv h3, v4.8h
+fminv h3, v4.4h
+fmaxnmv h3, v4.8h
+fminnmv h3, v4.4h
+faddp h3, v4.2h
+fmaxp h3, v4.2h
+fminnmp h3, v4.2h
+fmul h3, h4, v5.h[3]
+fmla h3, h4, v5.h[1]
+fmls h3, h4, v5.h[7]
+fmulx h3, h4, v5.h[0]
+fmulx h3, h4, h5
+fcmeq h3, h4, h5
+fcmge h3, h4, h5
+fcmgt h3, h4, h5
+fcmgt h3, h4, #0.0
+fcmle h3, h4, #0.0
+fcmlt h3, h4, #0.0
+facge h3, h4, h5
+facgt h3, h4, h5
+frecpe h3, h4
+frsqrte h3, h4
+frecps h3, h4, h5
+frsqrts h3, h4, h5
+frecpx h3, h4
+fcvtzs h3, h4
+fcvtzu h3, h4, #4
+fcvtns h3, h4
+fcvtau h3, h4
+scvtf h3, h4
+ucvtf h3, h4, #2

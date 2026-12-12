@@ -120,3 +120,30 @@ static void f_cvt(F64 *s, unsigned wd, unsigned d, unsigned n) {
   else r = wd == 64 ? f_bd((double)f_f(a)) : f_bf((float)f_d(a));
   f_set(s, wd, d, r);
 }
+
+// ---- I8MM (FEAT_I8MM), integer lanes Unicorn does not run: the statements stand in for it in fpemu.c ----
+static int64_t v_byte(const F64 *s, unsigned r, unsigned i, int uns) { return uns ? (int64_t)s->vr[r][i] : (int64_t)(int8_t)s->vr[r][i]; }
+static uint32_t v_s(const F64 *s, unsigned r, unsigned e) { uint32_t v; memcpy(&v, s->vr[r] + 4 * e, 4); return v; }
+// USDOT and SUDOT (C7.2: "Dot Product with unsigned and signed integers"): each 32-bit lane e of Vd plus the four
+// products of Vn's bytes 4e..4e+3 with Vm's: the same bytes (vector), or bytes 4*idx..4*idx+3 of all of Vm (by
+// element, idx >= 0); un and um say which operand is unsigned. Modulo 2^32; .2s zeroes Vd's upper 64 bits
+static void v_dot8(F64 *s, unsigned d, unsigned n, unsigned m, unsigned lanes, int un, int um, int idx) {
+  uint32_t r[4] = {0};
+  for (unsigned e = 0; e < lanes; e++) {
+    int64_t t = 0;
+    for (unsigned i = 0; i < 4; i++) t += v_byte(s, n, 4 * e + i, un) * v_byte(s, m, idx < 0 ? 4 * e + i : 4 * (unsigned)idx + i, um);
+    r[e] = v_s(s, d, e) + (uint32_t)t;
+  }
+  memset(s->vr[d], 0, 16); memcpy(s->vr[d], r, 4 * lanes);
+}
+// SMMLA, UMMLA and USMMLA (C7.2; the shared MatMulAdd): Vn is a 2x8 matrix of bytes (row i its bytes 8i..8i+7), Vm
+// another (row j); Vd's 32-bit lane 2i+j plus the sum over k of Vn[8i+k] * Vm[8j+k]. Modulo 2^32
+static void v_mmla(F64 *s, unsigned d, unsigned n, unsigned m, int un, int um) {
+  uint32_t r[4];
+  for (unsigned i = 0; i < 2; i++) for (unsigned j = 0; j < 2; j++) {
+    int64_t t = 0;
+    for (unsigned k = 0; k < 8; k++) t += v_byte(s, n, 8 * i + k, un) * v_byte(s, m, 8 * j + k, um);
+    r[2 * i + j] = v_s(s, d, 2 * i + j) + (uint32_t)t;
+  }
+  memcpy(s->vr[d], r, 16);
+}

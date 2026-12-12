@@ -53,6 +53,27 @@
 // (D3D12_GRAPHICS_PIPELINE_STATE_DESC, 656 bytes) with every pointer replaced by an offset into
 // this record, input elements (32 bytes each, name at an offset), names, shader blobs
 #define GPU_R_PSO 4
+// A shader blob of a pipeline state may be a SPIR-V module (Vulkan's: its first word is 0x07230203, as given to
+// vkCreateShaderModule). Its translation is named by the first 16 bytes of the SHA-256 of the module's bytes, in hex
+// (web/gpu/spirv.js), and the record has a trailer, which the desc's CachedPSO field names: the trailer's offset into
+// the record (u64) and its bytes (u64), at desc + GPU_PSO_TRAILER_GRAPHICS or desc + GPU_PSO_TRAILER_COMPUTE. The
+// trailer: GPU_PSO_SPIRV_MAGIC, stage count, then GPU_PSO_STAGE_WORDS words for each stage:
+//   the desc's shader field it is for (0 VS or CS, 1 PS, 2 DS, 3 HS, 4 GS: their order in the desc),
+//   its entry point's name: an offset into the record (NUL-terminated UTF-8; 0: the translation's first entry point
+//   of that stage),
+//   its specialization constants: a count, and the offset into the record of that many (constant id, value) word
+//   pairs. A value is the constant's bits: a 32-bit one whole, a boolean 0 or 1, a 16-bit one in the low half (WGSL
+//   has no 64-bit override). The back end gives each to the override @id(<constant id>) the translation kept; one
+//   the translation froze to its default (an OpSpecConstantOp's operand, a workgroup size) is said once when it differs.
+// Offsets are 4-byte aligned. A SPIR-V module's bindings: docs/spec/recipe.md#shaders (set s, binding b at space s,
+// register b; push constants are root constants at space GPU_PUSH_SPACE, register 0, which the translation reads at
+// @group(0) @binding(GPU_PUSH_BINDING)).
+#define GPU_PSO_TRAILER_GRAPHICS 632
+#define GPU_PSO_TRAILER_COMPUTE 32
+#define GPU_PSO_SPIRV_MAGIC 1414942803
+#define GPU_PSO_STAGE_WORDS 4
+#define GPU_PUSH_SPACE 9
+#define GPU_PUSH_BINDING 900
 // queue id, then list words (GPU_L_ ops) up to the record's end
 #define GPU_R_EXECUTE 5
 // fence guest address lo, value lo, value hi, fence address hi: write it once all work before is done
@@ -131,6 +152,9 @@
 #define GPU_L_CLEAR_RTV 1
 #define GPU_L_CLEAR_DSV 2
 #define GPU_L_SET_RTS 3
+// count, then x, y, width, height, least depth, greatest depth (float bits) for each (the first is used). A pipeline
+// whose shaders are SPIR-V may have a negative height (Vulkan's flipped viewport, VK_KHR_maintenance1): the back end
+// draws it with the viewport made positive (y + height, -height) and the vertex shader's y not negated (pisco_ysign +1)
 #define GPU_L_VIEWPORTS 4
 #define GPU_L_SCISSORS 5
 #define GPU_L_PSO 6
@@ -195,6 +219,10 @@
 // They are the backing's again. keep 1: the app writes only some of them, so what the GPU wrote of them is read back
 // into the backing first, and the front end waits for that
 #define GPU_L_BUFFER_HOME 39
+// a region of a texture drawn into a region of another, scaled (Vulkan's vkCmdBlitImage): destination id, subresource,
+// x0, y0, x1, y1, source id, subresource, x0, y0, x1, y1 (signed; x1 < x0 or y1 < y0 mirrors), filter (0 nearest, 1
+// linear). The destination's format can be drawn into; the source's is sampled as a float
+#define GPU_L_BLIT 40
 
 // ---- descriptors: 32-byte records the front end writes into descriptor heaps in guest memory ----
 #define GPU_DESC_BYTES 32

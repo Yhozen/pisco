@@ -14,8 +14,9 @@ echo "== imports (implemented / total, by DLL)"
 bases=${BASE:+bases/$BASE/1/base.toml}; files=$(for b in ${bases:-$(cd "$root" && ls bases/*/*/base.toml)}; do d=$(dirname "$b"); "$root/target/release/pisco" sources "base/$(basename "$(dirname "$d")"):$(basename "$d")" --all-libraries; done | sort -u | sed "s#^#$root/#")
 grep -ho 'IMP([a-z0-9_]*, *[A-Za-z0-9_]*)' $files | sed -E 's/IMP\(([a-z0-9_]+), *([A-Za-z0-9_]+)\)/\1.dll!\2/' | sort -u > "$out/implemented.txt"
 grep -o '"[^"]*![^"]*",' "$out/app.c" | tr -d '",' | sort -u > "$out/imports.txt"
-# API sets and console DLLs resolve to the DLL behind them (see find_import in rt/process.c)
-canon() { sed -E 's/^api-ms-win-crt-[^!]*!/ucrtbase.dll!/; s/^(api-ms-win-core-|ext-ms-win-)[^!]*!/kernel32.dll!/; s/^vcruntime140[_0-9]*\.dll!/vcruntime140.dll!/'; }
+# API sets and console DLLs resolve to the DLL behind them, vulkan-1.dll to the runtime's IMP(vulkan_1, ...) (see
+# find_import in rt/process.c)
+canon() { sed -E 's/^api-ms-win-crt-[^!]*!/ucrtbase.dll!/; s/^(api-ms-win-core-|ext-ms-win-)[^!]*!/kernel32.dll!/; s/^vcruntime140[_0-9]*\.dll!/vcruntime140.dll!/; s/^vulkan-1\.dll!/vulkan_1.dll!/'; }
 shipped=$(ls "$dir" | tr 'A-Z' 'a-z')
 while read -r imp; do
   dll=$(echo "${imp%%!*}" | tr 'A-Z' 'a-z'); echo "$shipped" | grep -qxF "$dll" && continue # a DLL lifted with the app

@@ -3,8 +3,8 @@
 
 The proofs behind [docs/research/formal-verification.md](../../docs/research/formal-verification.md). Nothing here is
 part of a build. The default `tests/run.sh` runs three parts, the forms on the CPU or in Unicorn with no prover
-(`tests/run.sh insn`: `x86/native.sh`; `insn32`: `x86/native32.sh`; `insnseq`: `x86/seq.sh`; `rv64insn`: `rv64/check.sh`; `a64insn`:
-`a64/check.sh`); `tests/run.sh proofs`
+(`tests/run.sh insn`: `x86/native.sh`; `insn32`: `x86/native32.sh`; `insnseq`: `x86/seq.sh`; `insnseq32`:
+`x86/seq32.sh`; `rv64insn`: `rv64/check.sh`; `a64insn`: `a64/check.sh`); `tests/run.sh proofs`
 runs all of it.
 
 ```sh
@@ -19,7 +19,8 @@ functions `prove()` reaches by name and the declarations and types they name (an
 sure of), numbers the lifted functions' `f_<address>` names, and hashes that with CBMC's version and the options. A
 run with a known key is not run again: a change to one lifted form proves its unit again, and a change in
 `rt/cpu.h` the units whose functions it touches. Proved runs and runs stopped at their limit are kept (the second
-still reported as not finished; `PROOFS_RETRY=1` runs them again); a failure or an error never is. `cache.py test`
+still reported as not finished; `PROOFS_RETRY=1` runs them again); a failure or an error never is. `PROOFS_FRESH=1`
+audits the store: nothing is taken from it, and a kept answer a fresh run does not give fails the leg. `cache.py test`
 checks what the key must see and must not (`run.sh` runs it first); `cache.py key <cbmc> <arguments>` prints the text
 a unit's key hashes.
 
@@ -27,7 +28,7 @@ a unit's key hashes.
 |---|---|---|---|
 | `x86/` | 1,506 instruction forms leave every register and flag as Intel's manual says, from every state | the C `crates/lifter` writes for the instruction's bytes, with the real `rt/cpu.h` | CBMC 6.11 (a SAT solver under a C front end) |
 | `rv64/` | 298 integer forms of the RV64 front end (RV64IMAC, the compressed forms at their fields' edges, loads, stores, atomics) leave every register, the next pc and memory as the RISC-V manual says, from every state; 152 floating-point forms run against it in Unicorn, not proved | the C `crates/lifter/src/rv64.rs` writes for the instruction's bytes (`lifter --rv64-one`), with the real `rt/linux-rv64/rv64.h` | CBMC 6.11; Unicorn 2.1 for the oracle |
-| `a64/` | 1,155 AArch64 integer, load and store forms leave X0-X30, SP, NZCV, the next pc and the memory as the Arm ARM says, from every state; 674 floating-point, vector and SIMD&FP load and store forms run against it in Unicorn, not proved | the C `crates/lifter/src/a64.rs` writes for the instruction's word (`lifter --a64-one`), with the real `rt/linux-a64/a64.h` | CBMC 6.11; Unicorn 2.1 for the oracle |
+| `a64/` | 1,403 AArch64 integer, load, store and system forms (but for the 16 indirect branches, run only) leave X0-X30, SP, NZCV, the next pc and the memory as the Arm ARM says, from every state; 1,507 floating-point, vector and SIMD&FP load and store forms run against it in Unicorn, not proved | the C `crates/lifter/src/a64.rs` writes for the instruction's word (`lifter --a64-one`), with the real `rt/linux-a64/a64.h` | CBMC 6.11; Unicorn 2.1 for the oracle |
 | `lean/Pisco.lean` | `rt/cpu.h`'s flag formulas and the lifter's lazy conditions at 8, 16, 32, 64 bits; `mulhu64` is the high half of the product | a transcription of the C and the Rust | Lean 4.36: `bv_decide`, `omega`, `grind` |
 | `rocq/Pisco.v` | the lazy conditions at every width at once; one formula at 8 bits; `mulhu64` | a transcription | Rocq 9.3: `lia`, `ring`, `vm_compute` |
 | `tla/GpuRing.tla` | the GPU ring loses no record, keeps their order, and shows every record without a timeout's help | a model of `rt/gpu_ring.c` and `web/gpu/ring.js` | TLC 2.19 |
@@ -38,11 +39,14 @@ a unit's key hashes.
 `rt/avx.h`, `crates/lifter/`, `tools/proofs/`, `tools/perf/` or the workflow:
 
 - **prove**: `run.sh x86`, `rv64`, `a64` and `tla`, one job each. The CBMC legs' `~/.cache/pisco-proofs` is a cache per
-  leg, saved by every run but a pull request's, so a run proves only what changed since the last one on `main`. Unicorn
+  leg, saved by every run but a pull request's, so a run proves only what changed since the last one on `main`. On
+  Sundays it is audited: `PROOFS_FRESH=1` proves every unit again, and the leg fails when an answer the store kept (a
+  proof, or a run not finished) is not what CBMC gives now (`fresh-differs.txt` in the leg's artifact). Unicorn
   and `llvm-mc` are installed, so the RV64 and AArch64 forms also run in Unicorn; a leg that says `skip` fails.
 - **deep**: `run.sh lean rocq`, Sundays only (Rocq is built each time).
-- **fuzz** (not on pull requests): `insn` and `insn32` from 20,000 states a form; `insnseq` with 2,000 functions from
-  a seed of the date (`PROOFS_SEQ_SEED=<yyyymmdd> PROOFS_SEQ_COUNT=2000 tests/run.sh insnseq` runs it again here).
+- **fuzz** (not on pull requests): `insn` and `insn32` from 20,000 states a form; `insnseq` and `insnseq32` with
+  2,000 functions each from a seed of the date (`PROOFS_SEQ_SEED=<yyyymmdd> PROOFS_SEQ_COUNT=2000 tests/run.sh
+  insnseq insnseq32` runs them again here).
 - **speed**: `tools/perf/ab.sh` for Narbacular Drop and Tag, against the pull request's base or, nightly,
   `tools/perf/baseline`. It skips in one line while `tools/perf/ab.sh` is not in the tree, and a game when DigiPen's
   download does not answer.
@@ -153,6 +157,54 @@ passes over a whole function, partial register writes and the vector unit mixed 
   `PROOFS_SEQ_SEED` (1), `PROOFS_SEQ_COUNT` (200), `PROOFS_SEQ_STATES` (100) choose the run; `PROOFS_LIFTER`
   another lifter binary.
 
+### 32-bit sequences
+
+The same for 32-bit code, with the x87 the two games compute with (`tests/run.sh insnseq32`): a compare's
+condition codes read through `fnstsw ax` and `sahf` or `test ah` several instructions later, the x87 stack's depth and
+TOP across branches and loops, the control word changed around a loop, AGAIN and the parts of a long body in 32-bit
+code, the integer forms' memory operands among the x87's.
+
+- `seq32.py`: the generator and its analysis. A function starts at control word 0x27F or 0x07F (Direct3D 9's) with 0
+  to 3 registers holding values, and is gen32.py's integer forms (but what `known32.txt` lists and the two whose
+  result is undefined), their registers renamed and their address registers set into the data by guards (run32.h's
+  kinds); flag readers; and x87 code shaped like the games' (`docs/speed.md`, `fixtures/perf32`): loads from a table
+  of floats, doubles of 24 and of 53 bits and integers that `seq32.c` fills for each state; dot products (`fld`,
+  `fmul`, `faddp` or `fsubrp`, `fxch`); arithmetic from memory and between registers; `fchs`, `fabs`, `fsqrt`,
+  `frndint`; stores (`fst`, `fstp`, `fist`, `fistp`, `fisttp`) to scratch, read back by integer code; compares
+  (`fcom`, `fucom`, `ficom`, `ftst`, `fxam`, popping 0 to 2) read by `fnstsw ax` and then `test ah, imm`, `sahf`, or
+  `and ah`, `cmp ah` and `movzx`, or by `fnstsw m16` and `and`; `fcomi`; `fcmovcc`; `_ftol2` and Visual C++ 6's
+  `_ftol` called, `_ftol` inline; the control word set to truncate and put back (the filter's), or to another
+  precision or rounding; `ffree` of each register in place of pops (the matrix's). Diamonds and loops as `seq.py`'s (a
+  loop's x87 values its own); now and then integer code between a compare and its `fnstsw`; half of the loops start
+  with a reader of the flags the last round left, summed into memory each round (where AGAIN enters the function
+  again, those flags come back once). An analysis follows every path to a fixed point: the flags (`seq.py`'s table,
+  the 32-bit forms', the x87's: `fcomi` writes ZF, PF and CF, `fcmovcc` reads them, `sahf` writes five, and a call
+  leaves all undefined, the lifter's rule for a Windows program); C0 to C3 (a compare defines C0, C2 and C3, `fxam` C1
+  too, anything else leaves them undefined, and AX after `fnstsw` is read only for its defined bits and then cleaned);
+  the stack's depth (no overflow, no underflow, the same on the ways into a label); and bounds of every register's and
+  scratch slot's value: magnitude, whether it may be zero, its sign, its significant bits. Every value stays a double
+  in range (no NaN, infinity or denormal; no division by what may be zero; no square root of what may be negative),
+  and at 24 bits an operation that rounds takes operands of 24 bits or a result the double holds exactly, so the
+  lifted C's double rounded to a float is the CPU's one rounding (Figueroa 1995: 53 >= 2 * 24 + 2); with the rounding
+  not to nearest only exact operations run, and rounding down no sum that may be zero (-0 in that mode alone). So
+  `known32.txt`'s x87 classes cannot occur, and every bit is compared. `CASES`: the games' idioms by hand, and
+  `rounding`: `fist`, `fistp` and `frndint` rounding down and up, at 53 and at 24 bits, and `fxam` of -0 (seed 1's
+  random functions never round down). `check` runs the pool and 300 functions through the analysis.
+- `seq32.c`: each function from random states on the CPU in 32-bit mode (`call32.s`) and as the lifted C (a PE32,
+  or with `GUEST_DOS` an LE), compared on EAX to EDI, the flags the end leaves in AH and AL but those undefined, the
+  8 KiB window (`seq32.h`: run32.h's, with the x87's tables above it), the control word, the status word's defined
+  bits and each register that holds a value, its 80 bits. A run of the CPU outside the analysis's model (an
+  exception flag but PE, a register not a double in range, another depth) is `MODEL`, the generator's fault: exit
+  status 2. `seq32 show <function> <state>`. `seq32w.c`: the same lifted C as wasm (`wasm32.mjs` takes its record's
+  size from `w32_size`).
+- `seq32.sh`: `can`, `test <out>` (the PE32 lifted with the defaults, `LIFTER_AGAIN=0` and `LIFTER_PART_BYTES=256`,
+  the LE with the defaults and `LIFTER_AGAIN=0`, which writes the same C; each built for this machine and as wasm),
+  `min <out> <function> <program>:<config> [wasm]`. `PROOFS_SEQ_SEED` (1), `PROOFS_SEQ_COUNT` (150),
+  `PROOFS_SEQ_STATES` (60), `PROOFS_SEQ_JOBS` (3 builds at a time), `PROOFS_LIFTER`.
+- `known32seq.txt`: differences found and not fixed, each minimized to a case (`xadd` of a register with itself).
+  `test` runs each and fails when one agrees with the CPU (fixed: move it to the research page). The generator
+  leaves each out.
+
 ## rv64/
 
 The x86 leg's process for the RV64 front end (`crates/lifter/src/rv64.rs`, `rt/linux-rv64`). This machine is no
@@ -193,19 +245,37 @@ imports it) stands where the CPU stands for x86.
   same registers, flags, next pc and memory; the lifted C reads and writes no byte the manual does not; it does not
   trap. Memory is a window of 64 bytes at any address below 4 GiB (the lifted code's memory is 32 bits); a state
   where an address is 4 GiB or more, or where the manual raises an alignment fault (`ldar`, `ldxr`, `stlr` not
-  aligned), is outside the statement.
+  aligned), is outside the statement. The LSE atomics reach memory through three macros of `a64.h` (`MP`, `ARMW`,
+  `ACAS`) that the harness has as plain loads and stores of the window (one thread); a compare-and-swap whose
+  compare fails is written in `gen.py` as storing the old value back, the same memory, so that every run of a form
+  stores the same number of times (with a store only on a match CBMC took 90 s and 5 GB a form). The atomics are
+  proved 10 to a unit, the other groups 40. The exclusive stores (`stxr`, `stlxr`, `stxp`, `stlxp` and the byte and
+  halfword ones) are the lifter's one-thread model, not the Arm ARM: the store happens and the status is 0; Unicorn's monitor fails a
+  store with no exclusive load before it, so `emu.c` takes the statement in its place (`UNICORN_WRONG`).
 - `emu.c`: the words run in Unicorn, through `a64spec.h` and through the lifted C, from `PROOFS_VECTORS` (2000)
   states each, in one C program on Unicorn's library. `emu case <form> <x0..x30 sp nzcv>` shows one state.
-- `fpgen.py`, `a64fspec.h`, `fpemu.c`: the same for floating point and SIMD. 674 forms on V3 to V6 (and X3 to X6),
+- `fpgen.py`, `a64fspec.h`, `fpemu.c`: the same for floating point and SIMD. 1,507 forms on V3 to V6 (and X3 to X6),
   4 bytes apart from 0x600000: the scalar floating point, the vector integer forms on every arrangement, the moves
   between lanes, the loads and stores of SIMD&FP registers. `a64fspec.h` is the manual's FP pseudocode
-  (FPProcessNaNs, FPDefaultNaN, FPMulAdd, FPToFixed, FPConvertNaN, FPCompare) for the 126 scalar forms; the vector
-  forms are compared with Unicorn alone. FPCR is 0, as Linux starts a process. `fpemu random <n>` runs each form
+  (FPProcessNaNs, FPDefaultNaN, FPMulAdd, FPToFixed, FPConvertNaN, FPCompare) for the 127 scalar forms, and the
+  manual's Operation for the six I8MM forms (`usdot`, `sudot`, `smmla`, `ummla`, `usmmla`), which Unicorn 2.1.4 stops
+  on: there the statement stands in for it; the other vector forms are compared with Unicorn alone. FPCR is 0, as Linux starts a process. `fpemu random <n>` runs each form
   in Unicorn, through its statement and through the lifted C; `fpemu runs <n>` writes the same states for
   `fpwasm.c`, the lifted C built for wasm32 as an app's is and run in Node (`rv64/wasm.mjs`).
-- `check.sh`: `can`, `lift`, `test` (as `x86/native.sh`; `test` runs `emu`, then `fpemu` on this machine and as
-  wasm). `prove.py`: as `x86/prove.py`. `known.txt`: the forms that fail today, of either list.
+- `check.sh`: `can`, `lift`, `test` (as `x86/native.sh`; `test` runs `emu`, links its forms' lifted C as an app's
+  (`intlink.c`: wasm32 with threads and `-matomics`; a CAS that called clang's `__atomic_compare_exchange`, which wasm
+  has not got, was found so), then runs `fpemu` on this machine and as wasm). `emu` and `fpemu` are built with UBSan's checks (`ubcheck.h`, in
+  place of its runtime), and a form whose lifted C has undefined behaviour in C fails, as does one Unicorn stops on in
+  every vector with no statement to stand in. `prove.py`: as `x86/prove.py`. `known.txt`: the forms that fail today,
+  of either list.
 
-Not covered: FPCR and FPSR (`msr fpcr` is ignored), a proof of the floating-point and vector forms, `stxr` (Unicorn's exclusive monitor fails a store with no load
-before it; the lifter's always succeeds, one thread), system registers, calls and returns (`bl`, `blr`, `ret`: a
-nested run), and sequences of instructions.
+Not covered: FPCR and FPSR (`msr fpcr` is ignored), a proof of the floating-point and vector forms, an exclusive store
+that fails (one with no exclusive load before it, which the lifter's one-thread model lets succeed), the registers that change by themselves (the counter-timer,
+RNDR), `bl` and the proof of `br`, `blr` and `ret` (the group `ibranch`, arm64e's `braa`, `blraaz`, `retab` and the
+rest with them, runs in Unicorn only: `emu.c` takes `a_run` as the call it is), `pacga` (Unicorn's max CPU traps it:
+no key to turn off), and sequences of instructions. Unicorn runs the max CPU (`uc_ctl`): pointer authentication with
+its keys off, as the lifter has it (`pac*` and `aut*` leave a pointer as it is; `xpac*` is run on pointers with no
+code in them, and proved on every one), RCpc, FP16 and FJCVTZS; the default Cortex-A72 has none of them. The forms
+Unicorn has wrong or lacks (the narrow `ldsmax` and `ldsmin`, which it compares unsigned; DIT, SSBS, MTE with tag
+access off, Apple's SPRR register, TPIDR2_EL0 and the lifter's ID registers) are compared with `a64spec.h` instead
+(`UNICORN_WRONG` in `gen.py`) and proved.

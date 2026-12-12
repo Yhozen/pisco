@@ -482,9 +482,16 @@ manifest digest is the last line on stdout):
    reads (the exe and every shipped DLL that is not `builtin`), the lifter (its version and a hash of its sources
    and `Cargo.lock`; `pisco` builds it first), the runtime's headers the lifted C reads (`rt/cpu.h`, `rt/modules.h` and
    what they include, such as `rt/avx.h`; a cartridge's `rt/atari-2600/atari.h` or `rt/atari-800xl/a8.h`;
-   `build.rs` `lift_headers`), the lifter's options, clang's version and the recipe's `opt`. `<cache>/lift/<key>/` holds the C and the objects. A build that stops while it compiles
-   (Ctrl-C, clang killed when memory runs out) leaves its lifted C and the objects it finished; the next build of the
-   same key takes them up and compiles only the rest. ezEngine's MeshRenderSample is 8 files of 25 MB of C, about 8
+   `build.rs` `lift_headers`), the lifter's options, clang's version and the recipe's `opt`, and each variable of the
+   environment the lifter reads that changes the C it writes (`build.rs` `LIFT_ENV`: `LIFTER_AGAIN`,
+   `LIFTER_LOCAL_REGS`, `LIFTER_PART_BYTES`, the RV64 and AArch64 front ends' `RV2C_*` and `A2C_*`, ...; one that only
+   prints to stderr or writes a debugging file of its own is `LIFT_ENV_NOT`, and a unit test fails on a variable the
+   lifter reads that is in neither). Unset, they add nothing to the key. Set, each one counts on every platform (the
+   lifter picks its front end by the program's machine), and the image's config records the key: a shell that exports
+   `RV2C_CHUNK` lifts a Windows app again and gives it another digest, with the same C. `<cache>/lift/<key>/` holds
+   the C and the objects. A build that stops while it compiles (Ctrl-C, clang killed when memory runs out) leaves
+   its lifted C and the objects it finished; the next build of the same key takes them up and compiles only the
+   rest. ezEngine's MeshRenderSample is 8 files of 25 MB of C, about 8
    minutes each: one failed file used to cost all 40 minutes again;
 4. **the runtime**: each source compiled once per key: its own bytes, every header, table, included source and
    font under `rt/`, the flags and clang's version (`<cache>/rt/<key>.o`); the import table

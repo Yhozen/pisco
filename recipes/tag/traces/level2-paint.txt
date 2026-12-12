@@ -1,16 +1,17 @@
 # The level2-paint session (../sessions/level2-paint.json) in our runtime, on the virtual clock (SW_CLOCK=16667) in
 # strict mode, with the null Direct3D 9 device and SW_D3D9_STATS=1: each checkpoint with the frame it falls on and the
-# Direct3D 9 methods and calls made since the checkpoint before. Names and counts only. Two runs gave these lines
-# (2026-12-09); tools/perf/ab.sh tag compares each run of its speed measurement with them.
-checkpoint menu frame 2490: 86 methods, 10808858 calls
+# Direct3D 9 methods and calls made since the checkpoint before. Names and counts only. Three runs gave these lines
+# (2026-12-12; the same with 48 bytes less of the runtime's data, and with an SW_ variable of 200 or 777 bytes more:
+# rt/process.c's main); tools/perf/ab.sh tag compares each run of its speed measurement with them.
+checkpoint menu frame 2490: 86 methods, 10808860 calls
 checkpoint menu-start frame 2616: 38 methods, 607766 calls
-checkpoint menu-splash frame 2802: 55 methods, 1197656 calls
-checkpoint level1 frame 3882: 59 methods, 5024511 calls
-checkpoint level1-tooltips frame 4482: 43 methods, 2500576 calls
-checkpoint level1-goal frame 5022: 43 methods, 1386027 calls
-checkpoint level2 frame 7122: 43 methods, 4344962 calls
-checkpoint level2-gun frame 7512: 43 methods, 841072 calls
-checkpoint paint-floor frame 7692: 43 methods, 393256 calls
-checkpoint paint-wall frame 7950: 43 methods, 564837 calls
-checkpoint erase frame 8130: 43 methods, 394732 calls
+checkpoint menu-splash frame 2802: 55 methods, 1197654 calls
+checkpoint level1 frame 3882: 59 methods, 5024517 calls
+checkpoint level1-tooltips frame 4482: 43 methods, 2500574 calls
+checkpoint level1-goal frame 5022: 43 methods, 1386033 calls
+checkpoint level2 frame 7122: 43 methods, 4344946 calls
+checkpoint level2-gun frame 7512: 43 methods, 841070 calls
+checkpoint paint-floor frame 7692: 43 methods, 393252 calls
+checkpoint paint-wall frame 7950: 43 methods, 564845 calls
+checkpoint erase frame 8130: 43 methods, 394734 calls
 session done: 33 steps, 8130 frames
