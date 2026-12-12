@@ -6,6 +6,9 @@
 //   footprint, one array layer each; between images GPU_L_COPY_TEXTURE of subresources.
 // - vkCmdFillBuffer is GPU_L_MEM_FILL and vkCmdUpdateBuffer GPU_L_MEM_COPY from a copy of its bytes the command
 //   buffer keeps: buffers' bytes are guest memory, which the back end uploads for the work after.
+// - A buffer in memory the app cannot map (VBuffer gpu) keeps on the GPU what work wrote to it: its guest bytes are
+//   old there. A command that reads them through guest memory, or writes part of a word of them, has them read back
+//   first (home()); whole words written there are the back end's to take again (it homes a GPU_L_MEM_ operation's).
 // - Clearing an image is clearing a render target or depth view of each level and layer (WebGPU clears in a pass).
 // - Barriers are nothing (the back end runs the queue in order); events are a word the queue writes
 //   (GPU_L_MEM_WRITE) and waits for (GPU_L_MEM_WAIT).
@@ -20,15 +23,22 @@ static u32 *emit(VCmd *cm, u32 op, u32 n) {
   memset(p + 1, 0, 4ull * n);
   return p + 1;
 }
+// an indexed draw's vertex buffers to size when it is submitted: the GPU_L_VB's words at `at` (the slots in `slots`)
+// and the indices it reads (count of isz bytes from ix) with its vertex offset
+struct VFix { u32 at, slots, count, isz; s32 base; u64 ix; };
+static VFix *new_fix(VCmd *cm) {
+  if (cm->n_fix == cm->cap_fix) { cm->cap_fix = cm->cap_fix * 2 + 16; cm->fix = realloc(cm->fix, sizeof *cm->fix * cm->cap_fix); }
+  return &cm->fix[cm->n_fix++];
+}
 static void state_reset(VCmd *cm);
 static void state_unknown(VState *s);
 static VState *state(VCmd *cm);
 static void cmd_reset(VCmd *cm) {
-  cm->n = 0; state_reset(cm);
+  cm->n = 0; cm->n_fix = 0; state_reset(cm);
   for (u32 i = 0; i < cm->n_stash; i++) free(cm->stash[i]);
   cm->n_stash = 0;
 }
-static void cmd_free(VCmd *cm) { cmd_reset(cm); free(cm->w); free(cm->stash); free(cm->st); cm->h.magic = 0; free(cm); }
+static void cmd_free(VCmd *cm) { cmd_reset(cm); free(cm->w); free(cm->stash); free(cm->st); free(cm->fix); cm->h.magic = 0; free(cm); }
 
 // ---- pools and buffers ----
 IMP(vulkan_1, vkCreateCommandPool) { // (device, info, allocator, &pool)
@@ -69,6 +79,7 @@ IMP(vulkan_1, vkCmdExecuteCommands) { // (cb, count, buffers)
   for (u32 k = 0; k < (u32)ARG(1); k++) {
     VCmd *s = CMD(M64(ARG(2) + 8ull * k)); if (!s || !s->n) continue;
     if (cm->n + s->n > cm->cap) { cm->cap = (cm->n + s->n) * 2 + 64; cm->w = realloc(cm->w, 4ull * cm->cap); }
+    for (u32 f = 0; f < s->n_fix; f++) { VFix *x = new_fix(cm); *x = s->fix[f]; x->at += cm->n; }
     memcpy(cm->w + cm->n, s->w, 4ull * s->n); cm->n += s->n;
     state_unknown(state(cm));   // (what the secondary bound is the queue's now)
   }
@@ -80,13 +91,26 @@ static void mem_copy(VCmd *cm, u64 dst, u64 src, u64 n) {
   u32 *p = emit(cm, GPU_L_MEM_COPY, 6);
   p[0] = (u32)dst; p[1] = (u32)(dst >> 32); p[2] = (u32)src; p[3] = (u32)(src >> 32); p[4] = (u32)n; p[5] = (u32)(n >> 32);
 }
+// [off, off + n) of a buffer the GPU may hold: its guest bytes made what the GPU has (GPU_L_BUFFER_HOME, keep)
+static void home(VCmd *cm, VBuffer *b, u64 off, u64 n) {
+  if (b->host || off >= b->size) return;
+  if (n > b->size - off) n = b->size - off;
+  u32 *p = emit(cm, GPU_L_BUFFER_HOME, 6);
+  p[0] = b->id; p[1] = (u32)off; p[2] = (u32)(off >> 32); p[3] = (u32)n; p[4] = (u32)(n >> 32); p[5] = 1;
+}
 IMP(vulkan_1, vkCmdCopyBuffer) { // (cb, src, dst, count, regions {src offset, dst offset, size})
   VCmd *cm = CMD(ARG(0)); VBuffer *s = VOBJ(VBuffer, VO_BUFFER, ARG(1)), *d = VOBJ(VBuffer, VO_BUFFER, ARG(2));
   if (!cm || !s || !d || !s->id || !d->id) return;
   for (u32 k = 0; k < (u32)ARG(3); k++) {
     u64 r = ARG(4) + (u64)VKS_VkBufferCopy * k;
     u64 so = M64(r + VKO_VkBufferCopy_srcOffset), dof = M64(r + VKO_VkBufferCopy_dstOffset), n = M64(r + VKO_VkBufferCopy_size);
-    if ((so | dof | n) & 3) { mem_copy(cm, buf_addr(d, dof), buf_addr(s, so), n); continue; }
+    if ((so | dof | n) & 3) {
+      // (the source's bytes, and the destination's words it writes part of)
+      home(cm, s, so, n);
+      if (dof & 3) home(cm, d, dof & ~3ull, 4);
+      if ((dof + n) & 3) home(cm, d, (dof + n) & ~3ull, 4);
+      mem_copy(cm, buf_addr(d, dof), buf_addr(s, so), n); continue;
+    }
     u32 *p = emit(cm, GPU_L_COPY_BUFFER, 8);
     p[0] = d->id; p[1] = (u32)dof; p[2] = (u32)(dof >> 32); p[3] = s->id; p[4] = (u32)so; p[5] = (u32)(so >> 32); p[6] = (u32)n; p[7] = (u32)(n >> 32);
   }
@@ -124,6 +148,11 @@ static void buffer_image(VCmd *cm, VBuffer *b, VImage *im, u64 r, int to_image) 
   if (n == VK_REMAINING_ARRAY_LAYERS) n = im->layers - first;
   int is3 = im->type == VK_IMAGE_TYPE_3D;
   if (pitch % 256 && rt_trace) rt_log("vulkan: a copy with rows of %u bytes (WebGPU's copies take multiples of 256)", pitch);
+  // rows the back end cannot copy on the GPU go through the buffer's guest bytes (web/gpu/backend.js bufferToTexture,
+  // textureToBuffer: rows of 256, else an offset, pitch and row of multiples of 4): there they are made the GPU's
+  // first (an image's rows into a buffer leave the bytes between them as they were)
+  u64 at = M64(r + VKO_VkBufferImageCopy_bufferOffset), row_bytes = (u64)(w + block - 1) / block * bytes;
+  if (pitch % 256 && (at | pitch | row_bytes) & 3) home(cm, b, at, slice * n);
   for (u32 l = 0; l < n; l++) {
     u32 *p = emit(cm, GPU_L_COPY_TEXTURE, 30); u64 off = M64(r + VKO_VkBufferImageCopy_bufferOffset) + slice * l;
     u32 *img = to_image ? p : p + 13, *buf = to_image ? p + 13 : p;
@@ -236,13 +265,18 @@ IMP(vulkan_1, vkCmdWaitEvents) { event_waits(CMD(ARG(0)), (u32)ARG(1), ARG(2)); 
 IMP(vulkan_1, vkCmdWaitEvents2) { event_waits(CMD(ARG(0)), (u32)ARG(1), ARG(2)); }
 
 // ---- submission ----
-// a command buffer's words as GPU_R_EXECUTE records of at most 4 MiB each, cut between commands
+static void fix_sizes(u32 *w, const VFix *f);
+// a command buffer's words as GPU_R_EXECUTE records of at most 4 MiB each, cut between commands; its indexed draws'
+// vertex buffer sizes from the indices as they are now (in the record: the command buffer's words keep the whole
+// sizes, for a submit of it again)
 static void execute(VQueue *q, VCmd *cm) {
+  u32 f = 0;
   for (u32 at = 0; at < cm->n;) {
     u32 end = at;
     while (end < cm->n && (end == at || end - at + 1 + (cm->w[end] >> 16) <= (1u << 20))) end += 1 + (cm->w[end] >> 16);
     u8 *p = rt_gpu_rec_begin(GPU_R_EXECUTE, 4 + 4 * (end - at));
     *(u32 *)p = q->id; memcpy(p + 4, cm->w + at, 4ull * (end - at));
+    for (; f < cm->n_fix && cm->fix[f].at < end; f++) fix_sizes((u32 *)(p + 4) + (cm->fix[f].at - at), &cm->fix[f]);
     rt_gpu_rec_end();
     at = end;
   }
@@ -300,19 +334,29 @@ IMP(vulkan_1, vkQueueSubmit2) { // (queue, count, submits, fence)
 // signature and tables of its bind point, the push constants, the topology and the vertex buffers with the
 // pipeline's strides (WebGPU's vertex layout is the pipeline's; GPU_L_VB carries the stride). The words then say
 // only what changed since the last draw. A secondary command buffer's words leave all of it unknown.
+// The vertex and index buffers are said with the bytes a direct draw reads from the bound offset, not all the rest of
+// the buffer: the back end uploads what a draw's buffers cover (vkQuake binds 256 KiB and 1 MiB buffers of which a
+// frame's draws read tens of KiB). A draw's index range is its first index and count. Its vertex range is its first
+// vertex and count, or for an indexed draw the largest index it reads plus its vertex offset: the indices are read
+// when the command buffer is submitted (by then the app has written them), from a buffer in memory the app maps that
+// no copy or shader writes. A slot that steps per instance: its first instance and count. Otherwise (an indirect
+// draw, indices the GPU may have written, a stride of 0) all of it. The sizes said only grow while a buffer stays
+// bound (each range starts at the bound offset, so the larger covers the smaller); vb_said, ib_said: the sizes said
+// (0: say it again).
 struct VState {
   VPipeline *pipe[2];
   u32 sent_pso, sent_root[2], sent_topo, bound[2], dirty[2], push_dirty;
   u64 res[2][VSETS_MAX], smp[2][VSETS_MAX];
   u32 push[64];
-  u64 vb[16], vb_size[16]; u32 n_vb, vb_dirty, vb_stride[16], vb_sent;
+  u64 vb[16], vb_size[16]; u32 n_vb, vb_dirty, vb_stride[16], vb_sent, vb_said[16];
+  u64 ib, ib_size; u32 ib_format, ib_scan, ib_said, ib_dirty;   // ib_scan: its bytes are the app's to read (above)
   float bias[3], bias_sent[3];
   VRenderPass *rp; VFramebuffer *fb; u32 subpass; u8 clears[16][16];
 };
 static VState *state(VCmd *cm) { if (!cm->st) cm->st = calloc(1, sizeof *cm->st); return cm->st; }
 static void state_reset(VCmd *cm) { if (cm->st) memset(cm->st, 0, sizeof *cm->st); }
 static void state_unknown(VState *s) {   // (after words another command buffer recorded)
-  s->sent_pso = s->sent_root[0] = s->sent_root[1] = s->sent_topo = 0; s->dirty[0] = s->dirty[1] = ~0u; s->push_dirty = 3; s->vb_dirty = 1;
+  s->sent_pso = s->sent_root[0] = s->sent_root[1] = s->sent_topo = 0; s->dirty[0] = s->dirty[1] = ~0u; s->push_dirty = 3; s->vb_dirty = 1; s->ib_dirty = 1;
   s->bias_sent[0] = s->bias_sent[1] = s->bias_sent[2] = -1.0f / 0.0f;
 }
 static void *keep_bytes(VCmd *cm, size_t n, size_t align) {   // guest memory the command buffer keeps until it resets
@@ -374,12 +418,14 @@ IMP(vulkan_1, vkCmdBindVertexBuffers) { // (cb, first, count, buffers, offsets)
   }
   s->vb_dirty = 1;
 }
-IMP(vulkan_1, vkCmdBindIndexBuffer) { // (cb, buffer, offset, type)
+IMP(vulkan_1, vkCmdBindIndexBuffer) { // (cb, buffer, offset, type): said at the next indexed draw
   VCmd *cm = CMD(ARG(0)); VBuffer *b = VOBJ(VBuffer, VO_BUFFER, ARG(1)); u64 off = ARG(2); u32 type = (u32)ARG(3);
   if (!cm) return;
   if (type != VK_INDEX_TYPE_UINT16 && type != VK_INDEX_TYPE_UINT32) { said_once("an index buffer of 8-bit indices, which the device does not have"); return; }
-  u64 va = b && b->id ? b->addr + off : 0, size = b && b->size > off ? b->size - off : 0;
-  u32 *p = emit(cm, GPU_L_IB, 4); p[0] = (u32)va; p[1] = (u32)(va >> 32); p[2] = va ? (u32)size : 0; p[3] = type == VK_INDEX_TYPE_UINT16 ? 57 : 42;
+  VState *s = state(cm);
+  s->ib = b && b->id ? b->addr + off : 0; s->ib_size = s->ib && b->size > off ? b->size - off : 0;
+  s->ib_format = type == VK_INDEX_TYPE_UINT16 ? 57 : 42; s->ib_dirty = 1;
+  s->ib_scan = b && b->host && !(b->usage & (VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
 }
 IMP(vulkan_1, vkCmdSetViewport) { // (cb, first, count, viewports): the first one (the device has one)
   VCmd *cm = CMD(ARG(0)); if (!cm || ARG(1) || !ARG(2)) return;
@@ -421,30 +467,70 @@ static int prepare(VCmd *cm, u32 bp) {
   }
   if (bp) return 1;
   if (s->sent_topo != p->topo) { emit(cm, GPU_L_TOPOLOGY, 1)[0] = p->topo; s->sent_topo = p->topo; }
-  u32 n = s->n_vb > p->n_vb ? s->n_vb : p->n_vb, same = !s->vb_dirty && s->vb_sent == n;
-  for (u32 k = 0; same && k < n; k++) same = s->vb_stride[k] == p->stride[k];
-  if (!same && n) {
-    u32 *w = emit(cm, GPU_L_VB, 2 + 4 * n); w[0] = 0; w[1] = n;
-    for (u32 k = 0; k < n; k++) { u32 *v = w + 2 + 4 * k; v[0] = (u32)s->vb[k]; v[1] = (u32)(s->vb[k] >> 32); v[2] = s->vb[k] ? (u32)s->vb_size[k] : 0; v[3] = s->vb_stride[k] = p->stride[k]; }
-    s->vb_sent = n; s->vb_dirty = 0;
-  }
   // a dynamic depth bias (the pipeline's own is in its state; GPU_L_DEPTH_BIAS's zeros give it back)
   float want[3] = {0, 0, 0};
   if (p->bias_on && (p->dyn & 1u << VK_DYNAMIC_STATE_DEPTH_BIAS)) memcpy(want, s->bias, 12);
   if (memcmp(want, s->bias_sent, 12)) { memcpy(emit(cm, GPU_L_DEPTH_BIAS, 3), want, 12); memcpy(s->bias_sent, want, 12); }
   return 1;
 }
+static void fix_sizes(u32 *w, const VFix *f) {   // w: the GPU_L_VB's words in the record
+  u32 top = 0;
+  if (f->isz == 2) { const u16a *x = (const u16a *)GM(f->ix); for (u32 i = 0; i < f->count; i++) top = x[i] > top ? x[i] : top; }
+  else { const u32a *x = (const u32a *)GM(f->ix); for (u32 i = 0; i < f->count; i++) top = x[i] > top ? x[i] : top; }
+  s64 end = (s64)f->base + top + 1;
+  if (end <= 0) return;   // (every vertex it reads is out of the buffer: all of it, as said)
+  for (u32 k = 0; k < 16; k++) if (f->slots >> k & 1) {
+    u32 *v = w + 2 + 4 * k; u64 need = (u64)end * v[3];
+    if (need < v[2]) v[2] = (u32)need;
+  }
+}
+// what a draw reads of its vertex and index buffers said (above). indexed: an indexed draw; a: its arguments (count,
+// instances, first index or vertex, vertex offset, first instance), 0 for an indirect one
+static void draw_buffers(VCmd *cm, int indexed, const u64 *a) {
+  VState *s = state(cm); VPipeline *p = s->pipe[0];
+  u32 isz = s->ib_format == 57 ? 2 : 4;
+  if (indexed) {
+    u64 need = a && a[0] && (a[2] + a[0]) * isz <= s->ib_size ? (a[2] + a[0]) * isz : s->ib_size;
+    if (s->ib_dirty || need > s->ib_said) {
+      u32 *w = emit(cm, GPU_L_IB, 4); w[0] = (u32)s->ib; w[1] = (u32)(s->ib >> 32); w[2] = s->ib ? (u32)need : 0; w[3] = s->ib_format;
+      s->ib_said = (u32)need; s->ib_dirty = 0;
+    }
+  }
+  u32 n = s->n_vb > p->n_vb ? s->n_vb : p->n_vb, again = s->vb_dirty || s->vb_sent != n, later = 0; u64 need[16];
+  int scan = indexed && a && a[0] && s->ib && s->ib_scan && (a[2] + a[0]) * isz <= s->ib_size;
+  for (u32 k = 0; k < n; k++) {
+    u64 all = s->vb[k] ? s->vb_size[k] : 0, stride = k < p->n_vb ? p->stride[k] : 0, want = 0;
+    if (!all || !a || !stride) want = all;
+    else if (p->inst >> k & 1) want = (a[4] + a[1]) * stride;
+    else if (!indexed) want = (a[2] + a[0]) * stride;
+    else if (scan) { want = all; later |= 1u << k; }
+    else want = all;
+    need[k] = want && want <= all ? want : all;
+    if (s->vb_stride[k] != p->stride[k] || need[k] > s->vb_said[k]) again = 1;
+  }
+  if (!n || (!again && !later)) return;
+  u32 *w = emit(cm, GPU_L_VB, 2 + 4 * n); w[0] = 0; w[1] = n;
+  for (u32 k = 0; k < n; k++) {
+    u32 *v = w + 2 + 4 * k; v[0] = (u32)s->vb[k]; v[1] = (u32)(s->vb[k] >> 32); v[2] = (u32)need[k]; v[3] = s->vb_stride[k] = p->stride[k];
+    s->vb_said[k] = later >> k & 1 ? 0 : (u32)need[k];
+  }
+  s->vb_sent = n; s->vb_dirty = 0;
+  if (later) { VFix *f = new_fix(cm); f->at = (u32)(w - cm->w); f->slots = later; f->count = (u32)a[0]; f->isz = isz; f->base = (s32)a[3]; f->ix = s->ib + a[2] * isz; }
+}
 IMP(vulkan_1, vkCmdDraw) { // (cb, vertices, instances, first vertex, first instance)
   VCmd *cm = CMD(ARG(0)); if (!cm || !prepare(cm, 0)) return;
+  u64 a[5] = {(u32)ARG(1), (u32)ARG(2), (u32)ARG(3), 0, (u32)ARG(4)}; draw_buffers(cm, 0, a);
   u32 *p = emit(cm, GPU_L_DRAW, 4); p[0] = (u32)ARG(1); p[1] = (u32)ARG(2); p[2] = (u32)ARG(3); p[3] = (u32)ARG(4);
 }
 IMP(vulkan_1, vkCmdDrawIndexed) { // (cb, indices, instances, first index, vertex offset, first instance)
   VCmd *cm = CMD(ARG(0)); if (!cm || !prepare(cm, 0)) return;
+  u64 a[5] = {(u32)ARG(1), (u32)ARG(2), (u32)ARG(3), (u32)ARG(4), (u32)ARG(5)}; draw_buffers(cm, 1, a);
   u32 *p = emit(cm, GPU_L_DRAW_INDEXED, 5); p[0] = (u32)ARG(1); p[1] = (u32)ARG(2); p[2] = (u32)ARG(3); p[3] = (u32)ARG(4); p[4] = (u32)ARG(5);
 }
 static void indirect(VCmd *cm, u32 op, u32 bp, u64 buffer, u64 off, u32 n, u32 stride) {
   VBuffer *b = VOBJ(VBuffer, VO_BUFFER, buffer);
   if (!cm || !b || !b->id || !prepare(cm, bp)) return;
+  if (!bp) draw_buffers(cm, op == GPU_L_DRAW_INDEXED_INDIRECT, 0);
   for (u32 k = 0; k < n; k++, off += stride) { u32 *p = emit(cm, op, 3); p[0] = b->id; p[1] = (u32)off; p[2] = (u32)(off >> 32); }
 }
 IMP(vulkan_1, vkCmdDrawIndirect) { indirect(CMD(ARG(0)), GPU_L_DRAW_INDIRECT, 0, ARG(1), ARG(2), (u32)ARG(3), (u32)ARG(4)); } // (cb, buffer, offset, count, stride)
