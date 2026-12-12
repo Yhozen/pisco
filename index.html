@@ -16,6 +16,14 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>vkQuake twice as fast in Chrome: compute's output stays on the GPU <span class="d">2026-12-12</span><span class="tag">PR #299</span></h3>
+<ul>
+<li><b>What compute writes stays on the GPU.</b> Vulkan memory the app cannot map is <code>GPU_RESOURCE_WRITE_ONLY</code> (<code>rt/windows-x64/vulkan.c</code>). vkQuake's <code>indirect.comp</code> writes its index buffers and indirect draw arguments there every frame, and the back end read them back and waited for the GPU before the next submit: 2,347 read backs a run, none now. The copies that go through such a buffer's bytes in guest memory have them read back first (<code>GPU_L_BUFFER_HOME</code>, <code>vulkan_cmd.c</code> home()); <code>vkcompute</code> checks them against the oracle.</li>
+<li><b>A draw sends the vertex and index bytes it reads,</b> not the bound buffer's whole rest: 4.7 MB a frame to 3.3.</li>
+<li><b>Bind groups are kept across segments and frames</b> in <code>web/gpu/backend.js</code> (two generations; a present starts the next), with one root-constant buffer for the run: about 8 groups made a frame where 170 were. Direct3D 11 and 12 use the same path.</li>
+<li>vkQuake, <code>GPU=host</code> on an M1, frames 600 to 4,200, runs interleaved on a loaded machine: 93.7 and 108.4 frames a second before, 224.4 and 245.1 after. Shots match as two runs of one build do. <code>tests/gfx/vulkan.sh</code>: 16 of 16.</li>
+</ul>
+
 <h3>Vulkan fixture: copies through a compute shader's storage buffer <span class="d">2026-12-12</span><span class="tag">PR #297</span></h3>
 <ul>
 <li><code>fixtures/vulkan/vkcompute.c</code> now goes on, in another submit, to read and write its device-local storage buffer with copies that may go through the buffer's bytes in memory: bytes copied out and in at offsets that are not multiples of 4, a fill, an image filled from rows of 7 bytes, and the image's rows copied back 6 bytes apart. Each result is read through host-visible memory and printed as bytes.</li>
