@@ -16,6 +16,13 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>The speed gate's bench can fail with the same wasm on both sides <span class="d">2026-12-12</span><span class="tag">PR #308</span></h3>
+<p>A note in <code>docs/speed.md</code>. Measured while checking #307: <code>tools/perf/ab.sh</code>'s <code>bench bytes</code> read +4.2 % slower, a
+FAIL at 3 %, for a change that left <code>bench</code>'s wasm the same. With the two sides' wasm identical, three runs gave
+<code>bytes</code> +4.2, +4.2 (a FAIL, base again 0.0 %) and -2.4 %. So a <code>bench</code> FAIL is read only after the same comparison
+with equal wasm. The page also says why the two sides' <code>bench</code> differ by 14 bytes of strings in every run: the base is
+built 14 characters deeper, and <code>stb_image.h</code>'s asserts hold <code>__FILE__</code>.</p>
+
 <h3>The speed gate's limit on GitHub's runners is 5 %, from their measured noise <span class="d">2026-12-12</span><span class="tag">PR #306</span></h3>
 <p><code>tools/perf/ab.sh</code> failed a workload in CI only when it was 10 % slower (or twice its noise), a number set before the
 runners' noise was known. 22 runs of the speed jobs (66 workload results, most from pull requests that did not
