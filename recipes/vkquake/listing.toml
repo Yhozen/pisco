@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "vkQuake"
+subtitle = "with LibreQuake"
+maker = "Axel Gneiting and vkQuake's contributors; LibreQuake's team"
+blurb = "Quake's engine on Vulkan, playing LibreQuake's free levels and demos."
+about = """
+vkQuake is Quake's engine made to draw with Vulkan. It plays LibreQuake, a free set of levels, monsters and sounds
+made for Quake's engine. Both are free and open.
+
+PISCO downloads vkQuake's Windows release from GitHub, checks that it is the same file, and builds it on your
+computer with the LibreQuake files you give it. Nothing of either is kept or given out by us.
+"""
+devices = ["keyboard", "mouse"]
+controls = [
+  ["Click", "take the mouse"],
+  ["W A S D", "move"],
+  ["Mouse", "look"],
+  ["Left button", "fire"],
+  ["Space", "jump"],
+  ["Esc", "menu"],
+]
+saves = "Its settings are kept in this browser; with pisco, on your computer."
+
+[get.release]
+how = "Free on GitHub: PISCO fetches it for you"
+page = "https://github.com/Novum/vkQuake/releases/tag/1.37.0"
+
+[get.data]
+how = "Free: download LibreQuake's lite.zip, unpack it, and give its lite/id1 folder"
+page = "https://github.com/lavenderdotpet/LibreQuake/releases/tag/v0.09-beta"
+
+[card]
+colours = ["#3a2f25", "#1b1611"]
+ink = "#e8d9b5"
+motif = "rocks"
+face = "wide"

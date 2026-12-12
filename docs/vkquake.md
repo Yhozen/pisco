@@ -1,0 +1,184 @@
+# vkQuake on the Windows x64 runtime (2026-12-12)
+
+vkQuake 1.37.0 (Novum, GPL-2.0; Quake's engine on Vulkan, through SDL3) is the Vulkan game that stands in for a
+commercial one ([no-mans-sky.md](no-mans-sky.md): No Man's Sky's Windows build was not at hand). Everything about it
+is public: the release is on GitHub, and the game data is LibreQuake, so every check can run in CI. This page is the
+census, the oracle, and how far it got on the Vulkan runtime as it was on 2026-12-12. The game's files stay outside
+the repository (rule 4): this page holds names and counts only. The recipe is
+[recipes/vkquake/recipe.toml](../recipes/vkquake/recipe.toml).
+
+## The release
+
+| | |
+|---|---|
+| Zip | `vkQuake-1.37.0_windows_x64.zip`, 5,762,231 bytes, sha256 `c2f9a6c591c119681ada626aed029719871790bd8208bbae08b58185b62a7d83` (GitHub's asset; the download matched it); 14 files, no top folder |
+| `vkQuake.exe` | 2,635,776 bytes, MSVC (`Built with Microsoft C 195136260`), the Universal C runtime and `vcruntime140.dll` (not in the zip), image base `0x140000000` with relocations; `vkQuake.pdb` (7.9 MB) beside it gives every function's name and line |
+| `SDL3.dll` | 2,840,576 bytes, SDL 3.4.12, image base `0x180000000`; it carries 19 DXIL shaders (its Direct3D 12 back ends, never used here) |
+| Codecs | `libFLAC-8`, `libmad-0`, `libmikmod-3`, `libmpg123-0`, `libogg-0`, `libopus-0`, `libopusfile-0`, `libvorbis-0`, `libvorbisfile-3`, `libxmp`: MinGW builds, 25 KB to 420 KB each |
+| Licences | `LICENSE.txt` (GPL-2.0); the DLLs under their own |
+
+The engine loads `vulkan-1.dll` at run time (`SDL_Vulkan_LoadLibrary`), takes every Vulkan function through
+`vkGetInstanceProcAddr` and `vkGetDeviceProcAddr`, and compiles no shader at run time: its 90 SPIR-V modules are
+in the exe.
+
+## The data
+
+LibreQuake v0.09-beta (BSD-3-Clause), its "lite" set: `lite.zip`, 55,987,573 bytes, sha256
+`428e736b2f01d953e09a08c60bee975bdc4a0ac2219e97fa095c8af41754da83`, from
+`https://github.com/lavenderdotpet/LibreQuake/releases/download/v0.09-beta/lite.zip`. The engine needs only its
+`lite/id1/pak0.pak` and `pak1.pak`; it looks for `id1` below its current folder, which is the exe's.
+
+A recipe (schema 1, [spec/recipe.md](spec/recipe.md)) unpacks one archive and fetches only file inputs, so the data is
+a folder input: `pisco build recipes/vkquake --input data=<lite/id1>` (or `DATA=<folder>`), checked by its tree
+digest over the two files, `sha256:8c2d72e03ce8fdd5fe56552388a22611c0aa1f475658fb40e7abf6745afc8448`. The release is
+fetched by its url. `pisco build recipes/vkquake --input release=<zip> --input data=<folder> --files-only --lock`
+found both inputs with the recipe's sha256 and gave 15 files, tree `sha256:26a0097d…` (recipe.lock).
+
+## The census
+
+The lifter as of #275 (an import table that is not 8-aligned in `libxmp.dll`), ten images:
+
+| | |
+|---|---|
+| Lifted | 13,010 functions (15,486 entries from the exception tables), 1,012,202 instructions, 1,338 imports (233 between the images) |
+| Switches | 391 jump tables recovered; 126 `jmp reg` left as indirect calls |
+| Not lifted | 24 instructions: 11 `vpmullq` (EVEX), 6 `rcr`, 2 `fsin`, 2 `fcos`, 2 `outsb`, 1 `in`; none ran |
+| Built | 15.6 MB of wasm in 16 C files, 48 s |
+
+What the images import from the system (698 names), against the windows-x64 base on 2026-12-12: 542 implemented,
+156 not. By DLL (implemented / imported):
+
+| DLL | | DLL | |
+|---|---|---|---|
+| kernel32 | 165 / 182 | vulkan-1 | 80 / 80 |
+| user32 | 79 / 144 | msvcrt | 75 / 81 |
+| gdi32 | 7 / 24 | the UCRT's API sets | 96 / 98 |
+| shell32 | 3 / 12 | vcruntime140 | 10 / 12 |
+| imm32 | 3 / 11 | ole32 | 10 / 11 |
+| setupapi | 3 / 8 | advapi32 | 5 / 6 |
+| version | 0 / 3 | dbghelp, winmm | 4 / 4, 2 / 2 |
+| ws2_32 | by ordinal (19) | oleaut32 | 0 / 1 (`#6`, SysFreeString) |
+
+The census does not map `ws2_32.dll`'s ordinals to names (the runtime does: `IPv4 UDP Initialized` printed, no stub
+was called). Most of what is not implemented is SDL3's: menus, dialogs, the clipboard, icons, GDI drawing and
+OpenGL's pixel formats, the console, hooks, version resources. None of it is called on the way to the demos.
+
+## What the runtime gained
+
+Each was called on the way to the first frames (found with `SW_STRICT=1`, as Wine does them):
+
+- **SDL3's video start**: window properties (`SetPropW`, `GetPropW`, `RemovePropW`); `CallWindowProcW`;
+  `RegisterWindowMessageA/W` and `RegisterClipboardFormatW` (one table, numbers from `0xC400`); `SetClassLongPtrA`;
+  `GetMenu`; `DestroyCursor`; `ClipCursor` keeps its rectangle, with `GetClipCursor` and `PtInRect`; the screen's
+  device context (`GetDC`, `ReleaseDC`, `CreateDCW`, `DeleteDC`, `GetDeviceCaps`: 1920x1080, 32 bits, 96 dpi, 60 Hz),
+  `CreateCompatibleBitmap`, `GetDIBits` (the format query SDL makes: 32 bits, `BI_BITFIELDS`), `DeleteObject`;
+  `GetICMProfileW` (none); `EnumResourceNamesW` (from the image's `.rsrc`); `VerSetConditionMask` and
+  `VerifyVersionInfoW` (Windows 10.0.19045); `SetErrorMode`, `SetThreadExecutionState`; `RegisterDragDrop`,
+  `RevokeDragDrop`, `OleInitialize`; `SHGetFolderPathW` (with `CSIDL_FLAG_CREATE`).
+- **Raw input** (SDL's thread "SDLRawInput"): a record goes to the thread that registered for it, as `WM_INPUT` in
+  the queue when that thread reads it, otherwise kept for `GetRawInputBuffer`; `GetQueueStatus`,
+  `MsgWaitForMultipleObjects` (`QS_RAWINPUT` and the other queue bits); `GetRawInputDeviceList` and
+  `GetRawInputDeviceInfoA` (one mouse, one keyboard).
+- **The keyboard**: `GetKeyboardLayout` (en-US), `GetKeyboardState`, `MapVirtualKeyW`, `ToUnicode`.
+- **IME** (`imm32.dll`, rt/windows/imm32.c): a system without one; `ImmGetContext` gives none.
+- **Device notifications** (`setupapi.dll`, rt/windows/setupapi.c): `SetupDiGetClassDevsA` gives an empty set,
+  `SetupDiEnumDeviceInfo` answers `ERROR_NO_MORE_ITEMS`.
+- **The C runtime**: `GetCurrentDirectoryA` (the engine's base folder); `__stdio_common_vfscanf` (`fscanf`, the
+  demo files' header); `_putenv`, `_putenv_s`; MinGW's `_lock`, `_unlock`, `__dllonexit` for 64-bit DLLs;
+  `GetModuleHandleExA`, `CheckRemoteDebuggerPresent`, `RtlAddFunctionTable`.
+- **setjmp and longjmp for 64-bit code** (rt/msvcrt.c, rt/ucrt.c): below.
+
+### setjmp and longjmp
+
+Quake leaves a game with `longjmp`: `Host_EndGame` (host.c:208) jumps back to `_Host_Frame`'s `setjmp`
+(`__intrinsic_setjmp` from `vcruntime140.dll`) at the end of each demo. The 64-bit runtime had a setjmp that returned
+once and a longjmp that stopped the program, so the first demo's end stopped it.
+
+It is now as for 32-bit code: setjmp fills MSVC's `_JUMP_BUFFER` (rbx, rsp, rbp, rsi, rdi, r12 to r15, the return
+address, MXCSR, xmm6 to xmm15) and keeps, in its `Frame` field, the entry stack pointer of the lifted function's
+landing (rt/cpu.h `LANDING`); longjmp finds that landing, restores the registers and resumes at the return address
+as an exception resumes at a pad. No `__finally` block or destructor between the two runs (Windows' longjmp unwinds
+through them; Quake has none there).
+
+The lifter makes the return address of each 64-bit call to a setjmp import a landing pad, as it does for 32-bit
+`_setjmp3` (#283: calls through an import thunk and `call [rip+slot]`). In vkQuake the two calls (`_Host_Frame` and
+`SCR_DrawGUI`) become pads and the demos loop. Code lifted without those pads must be lifted again: at the setjmp the
+innermost landing is then an outer function's, and the longjmp resumes there at an address that is not one of its
+pads ("indirect call or jump to 0x1009182e, which is no lifted function").
+
+## The oracle
+
+`-condebug` writes the console to `qconsole.log` in SDL's preference folder
+(`C:\Users\player\AppData\Roaming\vkQuake\`), which the runtime does not keep; the same lines go to stdout and to
+`OutputDebugStringA`, which is what was compared. No Windows or Wine run was at hand (Wine would need MoltenVK for
+Vulkan), so the oracle is the engine's own lines and what the source says each means.
+
+The lines that describe the machine, not the game:
+
+| Line | Here | Where it comes from |
+|---|---|---|
+| `Detected 1 CPUs.` | 1 | SDL's count of the CPUs (`GetSystemInfo`) |
+| `Steam library not found.` | | no `steam_api64.dll` (Steam's library is optional) |
+| `Using Vulkan 1.1` | 1.1 | `vkEnumerateInstanceVersion` |
+| `Instance extensions:` | `VK_KHR_surface`, `VK_KHR_win32_surface`, `VK_KHR_get_surface_capabilities2`, `VK_KHR_get_physical_device_properties2` | the runtime's list |
+| `Vendor: Unknown (0x0)`, `Device: PISCO on WebGPU` | | `VkPhysicalDeviceProperties` |
+| `Device extensions:` | `VK_KHR_swapchain`, `VK_KHR_get_memory_requirements2`, `VK_KHR_dedicated_allocation` | the runtime's list |
+| `Using D24_S8 depth buffer format` | | the depth formats the device reports usable |
+| `Entity SSAO requires subgroup operations` | | no subgroup operations reported |
+| `Using FIFO present mode` | | the present modes offered |
+| `SDL audio driver: wasapi - Speakers (PISCO), 32768 bytes buffer` | 44,100 Hz, 2 channels | the runtime's WASAPI device |
+| `Exe: 03:10:38 Oct 12 2026` | | the exe's build time (the same on every machine) |
+
+The rest are the game's and must match on any machine: `Initializing vkQuake 1.37.0`, `Playing registered version.`
+(pak1.pak found), `3 demo(s) in loop`, the three demos' `VERSION 1.09 SERVER (22264 CRC)`, their map titles
+(`Baseless Base Banter`, `Cruel Cave Conundrum`, `Mountainous Mining Menace`), `Using protocol 15`, and the sizes in
+the `Allocating …` lines (16 KB, 264 KB, 91 draws, 107 KB for the first demo). `Couldn't load
+sound/player/slimbrn2.wav` and `Couldn't load 'localization/loc_english.txt'` are LibreQuake's lite set, which lacks
+them.
+
+## Progress (2026-12-12)
+
+The runtime of this tree (with the Vulkan files as other work left them that day), the lifter with the setjmp change,
+Node 26, `SW_CLOCK=16667`, the recipe's arguments (`-window -width 1280 -height 720`), 55 of the shaders translated
+(`tools/shader-prep.mjs`):
+
+- **Node, strict** (`SW_STRICT=1`): no stub called. 600 frames presented, exit 0; the swap chain is 1280x720, FIFO,
+  2 images. With `SW_EXIT_FRAMES=12000` the three demos play and the loop starts again at demo1 (three longjmps),
+  exit 0.
+- **Node, not strict**: the same, no stub logged. `+timedemo demo1`: `4527 frames 75.5 seconds 60.0 fps` (the
+  virtual clock), 1.75 s of the machine's time; the null GPU back end draws nothing.
+- **Chrome** (`tools/run-chrome.mjs`): with the Vulkan files as they were at 11:30, `GPU=host`, the console reached
+  the first demo's `Allocating visibility buffers` and stopped there. With VK2 and VK3 as they were committed (#282),
+  SwiftShader, the three demos loop (7 demo starts in 120 s), no WebGPU error, but the canvas is black: of 484
+  presents' work, 21,328 draws and 946 dispatches ran, and 54,032 draws and 471 dispatches were skipped because their
+  shaders have no translation (below). The skipped compute (about one a frame) is the one that writes the picture.
+
+Without `-window` (vkQuake's default, full screen at the desktop's size) only 8 frames are presented: after
+`quake.rc` the engine makes its swap chain again, and from then on `GL_CreateSwapChain` (gl_vidsdl.c:2553) returns
+false every frame, because the surface's `currentExtent` is not `vid.width` by `vid.height`, which come from SDL's
+idea of the window's size. The window (rt/gdk/window.c) sends no `WM_WINDOWPOSCHANGED` or `WM_SIZE`, which is how SDL
+learns a size it asked for.
+
+### The shaders
+
+`tools/shader-prep.mjs` on the exe and SDL3.dll: 90 SPIR-V modules (53 fragment, 15 vertex, 22 compute); of
+vkQuake's, 38 failed:
+
+| Count | naga or the runtime said |
+|---|---|
+| 19 | unsupported image dimension (subpass inputs: the engine's render passes read the previous subpass) |
+| 7 | unsupported instruction `SpecConstantOp` at a type |
+| 4 | unsupported storage class |
+| 3 | unsupported extension `SPV_KHR_physical_storage_buffer` |
+| 2 | invalid image |
+| 2 | a resource of a kind WebGPU has none of (type op 5341, an acceleration structure: ray queries) |
+| 1 | a global's initializer does not match its type |
+
+SDL3's 19 DXIL shaders need `target/dxil2spv`, which was not built; they belong to its Direct3D 12 renderer and are
+never used.
+
+### Next
+
+1. The pictures: the shaders above, the compute that writes the frame first (a uniform texel buffer, `Dim Buffer`; an
+   unsigned sampled image), then subpasses and specialisation constants (26 of the 38).
+2. The window's size when SDL changes it (full screen), so that the swap chain follows.

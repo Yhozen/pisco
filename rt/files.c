@@ -192,6 +192,9 @@ IMP(kernel32, GetFullPathNameA) {
   RET(need - 1);
 }
 IMP(kernel32, GetCurrentDirectoryW) { const char *d = "C:\\title"; u32 l = (u32)strlen(d); if (ARG(0) <= l) { RET(l + 1); return; } for (u32 i = 0; i <= l; i++) GWSTR(ARG(1))[i] = (u8)d[i]; RET(l); }
+#if GUEST_BITS == 64
+IMP(kernel32, GetCurrentDirectoryA) { const char *d = "C:\\title"; u32 l = (u32)strlen(d); if (ARG(0) <= l) { RET(l + 1); return; } memcpy(GSTR(ARG(1)), d, l + 1); RET(l); } // (size, buffer)
+#endif
 IMP(kernel32, SetCurrentDirectoryW) { RET(1); }
 IMP(kernel32, GetTempPathW) { const char *d = "T:\\"; u32 l = 3; if (ARG(0) <= l) { RET(l + 1); return; } for (u32 i = 0; i <= l; i++) GWSTR(ARG(1))[i] = (u8)d[i]; RET(l); }
 IMP(kernel32, GetDiskFreeSpaceExW) {
