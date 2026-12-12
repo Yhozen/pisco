@@ -201,8 +201,9 @@ imports it) stands where the CPU stands for x86.
   compare fails is written in `gen.py` as storing the old value back, the same memory, so that every run of a form
   stores the same number of times (with a store only on a match CBMC took 90 s and 5 GB a form). The atomics are
   proved 10 to a unit, the other groups 40. The exclusive stores (`stxr`, `stlxr`, `stxp`, `stlxp` and the byte and
-  halfword ones) are the lifter's one-thread model, not the Arm ARM: the store happens and the status is 0; Unicorn's monitor fails a
-  store with no exclusive load before it, so `emu.c` takes the statement in its place (`UNICORN_WRONG`).
+  halfword ones) are the lifter's one-thread model, not the Arm ARM: the store happens and the status is 0, as the
+  Arm ARM has it after an exclusive load of the same address; `emu.c` runs that load first in Unicorn (`gen.py`'s
+  `ARM`, into x9 and x10, put back after), so Unicorn's monitor checks the store's data and status.
 - `emu.c`: the words run in Unicorn, through `a64spec.h` and through the lifted C, from `PROOFS_VECTORS` (2000)
   states each, in one C program on Unicorn's library. `emu case <form> <x0..x30 sp nzcv>` shows one state.
 - `fpgen.py`, `a64fspec.h`, `fpemu.c`: the same for floating point and SIMD. 1,507 forms on V3 to V6 (and X3 to X6),
