@@ -44,6 +44,7 @@ which naga already turns into WGSL in `tools/shader-prep.mjs`'s DXIL route. The 
 | VK1 | The runtime's core: instance, device, memory, buffers, images, command buffers, copies, clears, fences, semaphores | `vkcopy` prints in Node what the oracle prints |
 | VK2 | SPIR-V to WGSL in `tools/shader-prep.mjs`; pipelines, descriptor sets, push constants, render passes, draws and dispatches | `vktriangle`, `vkcompute` and `vktextures` in Chrome match the oracle |
 | VK3 | The swapchain: `VK_KHR_win32_surface`, `VK_KHR_swapchain`, present on the page | a fixture presents 60 frames in Chrome, its shots within 2 levels of the oracle |
+| VKQ | vkQuake 1.37 (a public Vulkan game, [vkquake.md](vkquake.md)) as the stand-in: its recipe, the Win32 its SDL3 start needs | the image `pisco build recipes/vkquake` makes plays the three demos in Node, strict (no stub called) |
 | NMS1 | The Windows build's census and recipe | needs depot 275851 and the space for it |
 | NMS2 | The game starts | needs a way past `SteamAPI_Init` that does not fake ownership (a publisher's opt-in, [research/steam.md](research/steam.md)) |
 
@@ -67,3 +68,8 @@ which naga already turns into WGSL in `tools/shader-prep.mjs`'s DXIL route. The 
   present (`rt_desktop_present`: the ring's present, input, the session's frame, the pacing). `vktriangle`'s and
   `vktextures`' shots in Chrome are the oracle's pictures (no pixel more than 2 levels apart):
   `tests/run.sh vulkan` passes all 16 of its checks (oracle on MoltenVK and SwiftShader, Node, Chrome).
+- **VKQ** (2026-12-12): vkQuake's recipe; window properties, cursor clipping, the screen's DC, raw input through
+  SDL3's thread, keyboard layout and state, imm32 and setupapi as a machine with no IME and no listed devices, fscanf on
+  files, 64-bit setjmp and longjmp (#283). The image the recipe makes plays demo1, demo2 and demo3 in Node with
+  `SW_STRICT=1` (9000 frames). In Chrome the demos run and the canvas is black: 37 of its SPIR-V modules have no
+  translation yet ([vkquake.md](vkquake.md#the-shaders)).

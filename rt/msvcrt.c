@@ -291,6 +291,23 @@ void rt_msvcrt_format(Cpu *c, u64 file, u64 buf, u64 cap, u64 fmt, u64 va, int *
   Args a = {c, 0, va, 0}; format(&o, GSTR(fmt), &a);
   *len = (int)o.len;
 }
+// fscanf: the conversions on the stream's next bytes (at most 4 KiB of them), then the stream left just after what they
+// read. EOF when the stream is at its end before any; a stream that is not a file (the console) has nothing to read.
+int rt_vsscanf_n(Cpu *c, const char *in, const char *f, u64 va, int *consumed);   // rt/ucrt.c
+int rt_msvcrt_scan(Cpu *c, u64 file, u64 fmt, u64 va) {
+  Stream *s = stream(file); if (!s || !s->vf) return -1;
+  char buf[4097]; int n = 0, had = s->unget >= 0;
+  if (had) buf[n++] = (char)s->unget;
+  u64 *pos = vfs_pos(s->vf), at = *pos;
+  u32 want = (u32)(sizeof buf - 1) - (u32)n; s64 k = vfs_read(s->vf, buf + n, want); if (k > 0) n += (int)k;
+  buf[n] = 0;
+  if (!n) { s->eof = 1; return -1; }
+  int used = 0, r = rt_vsscanf_n(c, buf, GSTR(fmt), va, &used);
+  if (had && used) s->unget = -1;
+  *pos = at + (u64)(used - (had && used ? 1 : 0));
+  if (used >= n && k < (s64)want) s->eof = 1;
+  return r;
+}
 IMP(msvcrt, __set_app_type) {}
 IMP(msvcrt, __setusermatherr) {}
 IMP(msvcrt, _initterm) { for (u64 p = ARG(0), e = ARG(1); p < e; p += PTR_SIZE) { u64 f = MP(p); if (f) rt_guest_call(c, f, 0, 0, 0, 0); } }
@@ -360,6 +377,15 @@ IMP(msvcrt, longjmp) {
   if (rt_trace) rt_log("longjmp to 0x%llx (%u)", (unsigned long long)at, v);
   longjmp(*(jmp_buf *)l->jb, 1);
 }
+// What a MinGW DLL's own C runtime start calls (the 32-bit runtime's are in rt/windows-x86/msvcrt32.c): its atexit
+// takes the C runtime's numbered lock and adds the function to the DLL's table, which runs when the DLL is unloaded.
+// A lifted DLL is never unloaded: the function is taken and never run.
+IMP(msvcrt, __dllonexit) { RET(ARG(0)); }    // (function, &begin, &end)
+static pthread_mutex_t crt_locks[64];
+static pthread_once_t crt_locks_once = PTHREAD_ONCE_INIT;
+static void crt_locks_init(void) { pthread_mutexattr_t a; pthread_mutexattr_init(&a); pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE); for (int i = 0; i < 64; i++) pthread_mutex_init(&crt_locks[i], &a); }
+IMP(msvcrt, _lock) { pthread_once(&crt_locks_once, crt_locks_init); pthread_mutex_lock(&crt_locks[ARG(0) & 63]); }
+IMP(msvcrt, _unlock) { pthread_once(&crt_locks_once, crt_locks_init); pthread_mutex_unlock(&crt_locks[ARG(0) & 63]); }
 #endif
 
 // ---- memory ----
@@ -880,3 +906,5 @@ IMP(msvcrt, _wgetcwd) { // (buffer or 0, size)
 }
 IMP(msvcrt, _wgetenv_s) { if (ARG(0)) M64(ARG(0)) = 0; if (ARG(1) && ARG(2)) M16(ARG(1)) = 0; RET(0); }   // (&length, buffer, size, name): no variables are set
 IMP(msvcrt, _wputenv_s) { RET(0); }
+IMP(msvcrt, _putenv) { RET(ARG(0) && strchr(GSTR(ARG(0)), '=') ? 0 : -1); }   // ("NAME=value"): accepted, not kept (SetEnvironmentVariableW's too)
+IMP(msvcrt, _putenv_s) { RET(ARG(0) && ARG(1) ? 0 : 22); }   // (name, value): EINVAL without them

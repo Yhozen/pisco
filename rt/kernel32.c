@@ -97,6 +97,12 @@ IMP(kernel32, SetUnhandledExceptionFilter) { RET(0); }
 IMP(kernel32, OutputDebugStringA) { rt_log("debug: %s", GSTR(ARG(0))); }
 IMP(kernel32, OutputDebugStringW) { char *s = rt_narrow(GWSTR(ARG(0))); rt_log("debug: %s", s); free(s); }
 IMP(kernel32, IsDebuggerPresent) { RET(0); }
+IMP(kernel32, CheckRemoteDebuggerPresent) { if (!ARG(0) || !ARG(1)) { SET_LAST_ERROR(87); RET(0); return; } M32(ARG(1)) = 0; RET(1); } // (process, BOOL *)
+#if GUEST_BITS == 64
+// (RUNTIME_FUNCTION *, count, base): a table of unwind entries for code the app made or a MinGW image's own; the
+// lifted code's exceptions are dispatched from the tables the lifter read, so the call only has to succeed
+IMP(kernel32, RtlAddFunctionTable) { RET(1); }
+#endif
 // The last of an exception's handlers: on Windows the process ends (or a debugger is asked); here the run stops
 // with what was raised, where.
 IMP(kernel32, UnhandledExceptionFilter) { // (EXCEPTION_POINTERS*)
@@ -579,6 +585,12 @@ IMP(kernel32, GetModuleHandleExW) {
   if (flags & 4) { const ModuleDef *m = rt_module_of(ARG(1)); h = m ? m->base : 0; } // GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
   else if (!ARG(1)) h = image_base;
   else { char *n = rt_narrow(GWSTR(ARG(1))); h = module_handle(n); free(n); }
+  MP(ARG(2)) = h; if (!h) SET_LAST_ERROR(126); RET(h != 0);
+}
+IMP(kernel32, GetModuleHandleExA) {
+  u32 flags = (u32)ARG(0); u64 h;
+  if (flags & 4) { const ModuleDef *m = rt_module_of(ARG(1)); h = m ? m->base : 0; } // GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+  else h = ARG(1) ? module_handle(GSTR(ARG(1))) : image_base;
   MP(ARG(2)) = h; if (!h) SET_LAST_ERROR(126); RET(h != 0);
 }
 static const char *module_path_of(u64 h) {

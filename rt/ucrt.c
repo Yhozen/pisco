@@ -175,8 +175,12 @@ IMP(ucrtbase, _wrename) { char *a = rt_narrow(GWSTR(ARG(0))), *b = rt_narrow(GWS
 // sscanf: each conversion of the format is done by the host's sscanf on the rest of the input, then stored
 // through the guest pointer from the argument list (pointer-sized slots)
 int rt_vsscanf(Cpu *c, const char *in, const char *f, u64 va); // msvcrt's sscanf too (rt/windows-x86/msvcrt32.c)
+int rt_vsscanf_n(Cpu *c, const char *in, const char *f, u64 va, int *consumed);   // and how many characters it read
+int rt_msvcrt_scan(Cpu *c, u64 file, u64 fmt, u64 va);   // fscanf: the same on a stream's next bytes (rt/msvcrt.c)
 IMP(ucrtbase, __stdio_common_vsscanf) { RET((s64)rt_vsscanf(c, GSTR(OA(1)), GSTR(OA(3)), OA(5))); } // (options, buffer, count, format, locale, va_list)
-int rt_vsscanf(Cpu *c, const char *in, const char *f, u64 va) {
+IMP(ucrtbase, __stdio_common_vfscanf) { RET((s64)rt_msvcrt_scan(c, OA(1), OA(2), OA(4))); }   // (options, FILE *, format, locale, va_list)
+int rt_vsscanf(Cpu *c, const char *in, const char *f, u64 va) { int n; return rt_vsscanf_n(c, in, f, va, &n); }
+int rt_vsscanf_n(Cpu *c, const char *in, const char *f, u64 va, int *consumed) {
   const char *start = in; int assigned = 0;
   while (*f) {
     if (isspace((u8)*f)) { while (isspace((u8)*in)) in++; f++; continue; }
@@ -204,6 +208,7 @@ int rt_vsscanf(Cpu *c, const char *in, const char *f, u64 va) {
     else { if (sscanf(in, fmt2, GSTR(p), &used) < 1 || used < 0) break; }
     in += used; assigned++; f = end;
   }
+  *consumed = (int)(in - start);
   (void)c; return assigned;
 }
 IMP(user32, MessageBoxW) { char *t = rt_narrow(GWSTR(ARG(1))), *cap = ARG(2) ? rt_narrow(GWSTR(ARG(2))) : 0; rt_log("message box: %s%s%s", cap ? cap : "", cap ? ": " : "", t); free(t); free(cap); RET(1); }
