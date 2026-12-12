@@ -16,7 +16,9 @@ extern u8 G[];
 // LSE atomics: the memory at a as a t; a read-modify-write of it (o gets the old value; e, of o, is the new one), a
 // compare-and-swap loop; and a compare-and-swap (e, the expected value, gets the old one). tools/proofs/a64/harness.c has
 // all three on its window of memory, as plain loads and stores (CBMC's own compare-and-swap took 85 s and 5 GB a form)
-#define MP(t, a) ((t *)(G + (u32)(a)))
+// (aligned to its size, as an A64 atomic must be, else it faults; wasm's traps. Without the assumption clang takes G's
+// alignment, 1, and calls __atomic_load and __atomic_compare_exchange, which wasm has not got: the link fails)
+#define MP(t, a) ((t *)__builtin_assume_aligned(G + (u32)(a), sizeof(t)))
 #define ARMW(t, a, o, e) do o = __atomic_load_n(MP(t, a), __ATOMIC_SEQ_CST); while (!ACAS(t, a, o, e))
 #define ACAS(t, a, e, v) __atomic_compare_exchange_n(MP(t, a), &(e), (t)(v), 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)
 #define UNLIKELY(x) __builtin_expect(!!(x), 0)
