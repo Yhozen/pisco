@@ -577,8 +577,10 @@ Thread *rt_thread_new(u64 stack_size) {
   t->cpu.gs_base = t->teb;
 #if GUEST_BITS == 32
   t->cpu.fs_base = t->teb; // 32-bit code reaches the TEB through fs
-  t->cpu.fcw = 0x027F;     // what Windows gives a 32-bit thread: 53-bit precision, round to nearest
 #endif
+  // what Windows gives a thread at either width: the x87's exceptions masked, 53-bit precision, round to nearest;
+  // SSE's exceptions masked, round to nearest (a 64-bit thread's control word was 0: all unmasked, 24-bit)
+  t->cpu.fcw = 0x027F;
   t->cpu.r[RSP] = t->stack_hi - 64;
   t->cpu.mxcsr = 0x1F80;
   t->handle = rt_object_new(OBJ_THREAD);

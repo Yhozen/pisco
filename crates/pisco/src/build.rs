@@ -619,6 +619,22 @@ fn normal(p: &Path) -> PathBuf {
     out
 }
 
+/// The variables of the environment the lifter reads that change the C it writes (docs/speed.md; the RV64 and
+/// AArch64 front ends' own): each one set is a line of the lift key, so a build with it is another lift. The first
+/// four were the key's before the others were added, in this order; one unset adds nothing, so the key of a build
+/// without them is what it was.
+const LIFT_ENV: [&str; 14] = ["LIFTER_AGAIN", "LIFTER_AGAIN_ALL", "LIFTER_MUSTTAIL", "LIFTER_PART_BYTES", "LIFTER_LOCAL_REGS",
+    "RV2C_CHUNK", "RV2C_LEAF", "RV2C_INLINE", "RV2C_BUDGET", "RV2C_EXPERIMENT_NORET", "RV2C_CALLX", "LIFTER_RV2C_NAMES",
+    "A2C_NO_PFUNCS", "LIFTER_A2C_NAMES"];
+/// The ones it reads that change only what it says on stderr, or write a file of their own: not in the key. A unit
+/// test reads the lifter's sources and fails on a variable in neither list.
+#[cfg_attr(not(test), allow(dead_code))]
+const LIFT_ENV_NOT: [&str; 6] = ["LIFTER_DEBUG", "LIFTER_DEBUG_JMP", "LIFTER_LIST_JMP", "LIFTER_LIST_CHUNKS", "LIFTER_LIST_FLAGS", "PISCO_DOS_SPANS"];
+/// The lift key's lines for LIFT_ENV, `var` reading the environment (std::env::var_os)
+fn lift_env_key(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> String {
+    LIFT_ENV.iter().filter_map(|v| var(v).map(|x| format!("env {v}={}\n", x.to_string_lossy()))).collect()
+}
+
 /// `user`: a machine's program (lifter --user <name>), lifted on its own under that name
 fn lift(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user: Option<&str>, run: &dyn Runner) -> R<Option<Lifted>> { lift_as(t, r, exe, ex, cache, user, false, run) }
 /// `pic`: compiled position-independent, for a side module (a program in a module of its own). None: the lifter's job
@@ -668,9 +684,7 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
     for (h, p) in lift_headers(&t.root, &r.platform)? { key.push_str(&format!("{h} {}\n", oci::sha256(&io(std::fs::read(&p), &p)?))); }
     key.push_str(&format!("clang {}\nopt {}\n", t.clang_version, r.opt));
     // the lifter's own switches that change the C it writes (docs/speed.md): a build with one set is another lift
-    for v in ["LIFTER_AGAIN", "LIFTER_AGAIN_ALL", "LIFTER_MUSTTAIL", "LIFTER_PART_BYTES"] {
-        if let Some(x) = std::env::var_os(v) { key.push_str(&format!("env {v}={}\n", x.to_string_lossy())); }
-    }
+    key.push_str(&lift_env_key(|v| std::env::var_os(v)));
     let key = oci::sha256(key.as_bytes());
     let out = cache.join("lift").join(&key);
     let time = Instant::now();
@@ -1400,6 +1414,40 @@ mod tests {
         out.extend(0x06054b50u32.to_le_bytes()); out.extend([0u8; 4]); out.extend(n.to_le_bytes()); out.extend(n.to_le_bytes());
         out.extend((dir.len() as u32).to_le_bytes()); out.extend(at.to_le_bytes()); out.extend(0u16.to_le_bytes());
         out
+    }
+    // the lift key's environment: nothing when no variable is set (the key of such a build is what it was before
+    // LIFTER_LOCAL_REGS and the front ends' were added, so no cache goes stale), one line for each that is set, the
+    // first four as they were written before
+    #[test]
+    fn lift_env_key_unset_adds_nothing() {
+        use std::ffi::OsString;
+        assert_eq!(super::lift_env_key(|_| None), "");
+        assert_eq!(super::lift_env_key(|v| (v == "LIFTER_AGAIN").then(|| OsString::from("0"))), "env LIFTER_AGAIN=0\n");
+        assert_eq!(super::lift_env_key(|v| (v == "LIFTER_LOCAL_REGS").then(|| OsString::from("1"))), "env LIFTER_LOCAL_REGS=1\n");
+        assert_eq!(super::lift_env_key(|v| (v == "RV2C_CALLX").then(OsString::new)), "env RV2C_CALLX=\n");   // set but empty: RV2C_CALLX's loads change
+        let both = |v: &str| matches!(v, "LIFTER_MUSTTAIL" | "LIFTER_AGAIN").then(|| OsString::from("2"));
+        assert_eq!(super::lift_env_key(both), "env LIFTER_AGAIN=2\nenv LIFTER_MUSTTAIL=2\n");
+    }
+    // every variable the lifter's sources read (std::env::var, var_os, rv64.rs's env_num) is in LIFT_ENV or in
+    // LIFT_ENV_NOT, and every name there is still read
+    #[test]
+    fn lift_env_lists_what_the_lifter_reads() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../lifter/src");
+        let mut read = std::collections::BTreeSet::new();
+        for e in std::fs::read_dir(&src).unwrap() {
+            let p = e.unwrap().path();
+            if p.extension().is_none_or(|x| x != "rs") { continue; }
+            let text = std::fs::read_to_string(&p).unwrap();
+            for call in ["env::var(\"", "env::var_os(\"", "env_num(\""] {
+                for (at, _) in text.match_indices(call) {
+                    let rest = &text[at + call.len()..];
+                    read.insert(rest[..rest.find('"').unwrap()].to_string());
+                }
+            }
+        }
+        assert!(read.contains("LIFTER_LOCAL_REGS") && read.contains("RV2C_CHUNK"), "the scan found {read:?}");
+        for v in &read { assert!(super::LIFT_ENV.contains(&v.as_str()) || super::LIFT_ENV_NOT.contains(&v.as_str()), "the lifter reads {v}: in LIFT_ENV (it changes the C) or LIFT_ENV_NOT (build.rs)"); }
+        for v in super::LIFT_ENV.iter().chain(&super::LIFT_ENV_NOT) { assert!(read.contains(*v), "{v} is listed but the lifter no longer reads it"); }
     }
     // the lift key's headers: what the lifted C of each platform reads (rt/cpu.h includes rt/avx.h), and an include
     // followed beside the including file and through ".."
