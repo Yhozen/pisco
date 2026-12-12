@@ -2,7 +2,8 @@
 # The proofs, the longer tests against the CPU and the speed of the two games, every night (tools/proofs/README.md#the-nightly).
 #   prove   tools/proofs/run.sh, one leg a job: x86, rv64, a64 (CBMC; RV64 and AArch64 also run in Unicorn first) and
 #           tla (TLC). The CBMC legs keep their answers in ~/.cache/pisco-proofs (tools/proofs/cache.py), cached per
-#           leg here and saved by every run but a pull request's: warm, a leg proves only what changed.
+#           leg here and saved by every run but a pull request's: warm, a leg proves only what changed. On Sundays
+#           nothing is taken from it (PROOFS_FRESH=1): every unit is proved again and compared with what it kept.
 #   deep    Lean and Rocq (tools/proofs/run.sh lean rocq), on Sundays and by hand (-f deep=true). Not cached: 4 GB of
 #           tools; Rocq is built by opam each time, about 10 minutes.
 #   fuzz    tests/run.sh insn insn32 from 20,000 states a form, and insnseq: 2,000 functions from a seed of the date
@@ -45,6 +46,9 @@ jobs:
         leg: [x86, rv64, a64, tla]
     env:
       CBMC_LEG: ${{ matrix.leg != 'tla' }}
+      # Sunday's run is an audit of the store: every unit proved again, and the leg fails on a kept answer it does not
+      # give now (tools/proofs/cache.py, PROOFS_FRESH)
+      PROOFS_FRESH: ${{ github.event.schedule == '23 2 * * 0' && '1' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

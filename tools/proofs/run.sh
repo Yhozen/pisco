@@ -43,12 +43,16 @@
 # PROOFS_TOOLS (~/tools/proofs)   PROOFS_JOBS (3: provers at once in x86; one takes up to 2.5 GB)
 # PROOFS_HARD (120: seconds a multiplication's or a division's proof may take)   PROOFS_VECTORS (2000: on the CPU)
 # PROOFS_CACHE (~/.cache/pisco-proofs; off: every run again)   PROOFS_RETRY (1: the runs stopped at their limit again)
+# PROOFS_FRESH (1: an audit of the store: every run made, and a leg fails when an answer kept is not what it gives now)
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1   # (prove.py imports gen.py: no __pycache__ in the tree)
 R=$(cd "$(dirname "$0")/../.." && pwd)
 T=${PROOFS_TOOLS:-$HOME/tools/proofs}
 O=$R/out/proofs
 H=$R/tools/proofs
+
+# fresh <out>: with PROOFS_FRESH=1, the kept answers a fresh run did not give (cache.py's audit)
+fresh() { [ -s "$1/fresh-differs.txt" ] || return 0; echo "$(basename "$1"): answers kept that a fresh run does not give:"; sed 's/^/  /' "$1/fresh-differs.txt"; return 1; }
 
 x86() {
   local cbmc=$T/cbmc/usr/bin/cbmc o=$O/x86 why
@@ -59,7 +63,9 @@ x86() {
   # the forms assembled and lifted, and run on the CPU first (x86/native.sh: what tests/run.sh insn runs alone)
   if why=$("$H/x86/native.sh" can); then "$H/x86/native.sh" test "$o" || return 1
   else rm -f "$o/native"; echo "x86: $why: x86spec.h is not checked against this CPU, and no counterexample is run on it"; "$H/x86/native.sh" lift "$o" || return 1; fi
+  rm -f "$o/fresh-differs.txt"
   python3 "$H/x86/prove.py" "$o" "$cbmc" "${PROOFS_JOBS:-3}" "${PROOFS_HARD:-120}"
+  local rc=$?; fresh "$o" || rc=1; return $rc
 }
 
 rv64() {
@@ -69,7 +75,9 @@ rv64() {
   mkdir -p "$o/logs"
   # the forms assembled and lifted, and run in Unicorn first (rv64/check.sh: what tests/run.sh rv64insn runs alone)
   "$H/rv64/check.sh" test "$o" || return 1
+  rm -f "$o/fresh-differs.txt"
   (cd "$H/rv64" && python3 prove.py "$o" "$cbmc" "${PROOFS_JOBS:-3}" "${PROOFS_HARD:-120}")
+  local rc=$?; fresh "$o" || rc=1; return $rc
 }
 
 a64() {
@@ -82,7 +90,9 @@ a64() {
     command -v llvm-mc > /dev/null && command -v llvm-objcopy > /dev/null && [ -x "$R/target/release/lifter" ] || { echo "skip  a64: it needs llvm-mc, llvm-objcopy and the built lifter"; return 0; }
     "$H/a64/check.sh" lift "$o" || return 1
   fi
+  rm -f "$o/fresh-differs.txt"
   python3 "$H/a64/prove.py" "$o" "$cbmc" "${PROOFS_JOBS:-3}" "${PROOFS_HARD:-120}"
+  local rc=$?; fresh "$o" || rc=1; return $rc
 }
 
 lean() {
