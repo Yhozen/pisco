@@ -207,8 +207,9 @@ imports it) stands where the CPU stands for x86.
   forms are compared with Unicorn alone. FPCR is 0, as Linux starts a process. `fpemu random <n>` runs each form
   in Unicorn, through its statement and through the lifted C; `fpemu runs <n>` writes the same states for
   `fpwasm.c`, the lifted C built for wasm32 as an app's is and run in Node (`rv64/wasm.mjs`).
-- `check.sh`: `can`, `lift`, `test` (as `x86/native.sh`; `test` runs `emu`, then `fpemu` on this machine and as
-  wasm). `prove.py`: as `x86/prove.py`. `known.txt`: the forms that fail today, of either list.
+- `check.sh`: `can`, `lift`, `test` (as `x86/native.sh`; `test` runs `emu`, links its forms' lifted C as an app's
+  (`intlink.c`: wasm32 with threads and `-matomics`; a CAS that called clang's `__atomic_compare_exchange`, which wasm
+  has not got, was found so), then runs `fpemu` on this machine and as wasm). `prove.py`: as `x86/prove.py`. `known.txt`: the forms that fail today, of either list.
 
 Not covered: FPCR and FPSR (`msr fpcr` is ignored), a proof of the floating-point and vector forms, `stxr` (Unicorn's exclusive monitor fails a store with no load
 before it; the lifter's always succeeds, one thread), system registers, calls and returns (`bl`, `blr`, `ret`: a

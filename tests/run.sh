@@ -88,12 +88,12 @@
 #            library (pip install unicorn==2.1.4; PROOFS_PYTHON names the python3 it is in)
 #   a64insn  tools/proofs/a64/check.sh: 1,284 AArch64 integer, load and store forms (tools/proofs/a64/gen.py)
 #            assembled (llvm-mc), lifted one word at a time (`lifter --a64-one`), and run in Unicorn (QEMU's AArch64
-#            core: this step's CPU) from 2,000 states each, against the lifted C with the real rt/linux-a64/a64.h
-#            and against a64spec.h, written from the Arm ARM; then 675 floating-point, vector and SIMD&FP load and
-#            store forms (fpgen.py) the same way, against a64fspec.h for the scalar floating point, and their lifted
-#            C again as wasm (wasi-sdk, Node). About 2 minutes. No prover (`tools/proofs/run.sh a64` proves the
-#            integer forms). Skipped without llvm-mc, clang, the built lifter, or a python3 that imports unicorn
-#            (PROOFS_PYTHON)
+#            core: this step's CPU) from 2,000 states each, against the lifted C with the real rt/linux-a64/a64.h and
+#            against a64spec.h, written from the Arm ARM; then 675 floating-point, vector and SIMD&FP load and store
+#            forms (fpgen.py) the same way, against a64fspec.h for the scalar floating point, and their lifted C
+#            again as wasm (wasi-sdk, Node); the integer forms' C linked as wasm (intlink.c). About 2 minutes. No
+#            prover (`tools/proofs/run.sh a64` proves the integer forms). Skipped without llvm-mc, clang, the built
+#            lifter, or a python3 that imports unicorn (PROOFS_PYTHON)
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again)
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
