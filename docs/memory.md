@@ -253,9 +253,21 @@ wasi-sdk 34's linker):
 ```
 0 .. IMAGE_LOW            the runtime's own stack (--stack-first, -z stack-size: at most 8 MiB)
 IMAGE_LOW .. IMAGE_HIGH   the app's images: the exe where it was linked, its DLLs after it
-IMAGE_HIGH (to 1 MiB) ..  the runtime's data (--global-base), then its heap, which the guest's memory comes from
+IMAGE_HIGH (to 1 MiB) ..  the runtime's data (--global-base), the environment and the command line
+next 1 MiB boundary ..    its heap, which the guest's memory comes from (below)
 ```
 
 `IMAGE_LOW` / `IMAGE_HIGH` come from the lifter (`app.env`). Guest allocations stay below 2 GiB, as a program
 that is not large-address-aware expects. Addresses below `0x10000` are not a trap in wasm: a null pointer
 read returns the runtime's stack bytes (a known limit, as for 64-bit apps).
+
+**Where the heap starts** (2026-12-12, #294). The runtime's `malloc` is the app's heap: `HeapAlloc`, `VirtualAlloc`,
+the COM objects, the threads' stacks. Its addresses are the ones the app sees, and an app can depend on them: Tag
+keeps the paint it draws each frame in a `std::map` keyed by object address, and when two of those objects swap
+places D3DX's texture cache makes a pair of calls more or fewer ([the
+finding](research/formal-verification.md#triage-2026-12-09)). `malloc` began right after the runtime's data, the
+environment and the command line, so 48 bytes of strings added to the runtime (#278), or a longer `SW_` variable,
+moved every block and Tag's trace. `main` now takes one block, never freed, up to the next 1 MiB boundary after them:
+Tag's data and environment end at 14.3 MiB, its blocks start at 15 MiB. They move again only when what comes before
+them crosses that boundary (0.7 MiB more, for Tag), and then by 1 MiB. A 64-bit app's blocks still move with the
+runtime's data: `fixtures/bench`'s `calls` took 23 and 24 ms by turns as 0, 1, 2 and 3 KiB were added to it.

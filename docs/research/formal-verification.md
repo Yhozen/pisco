@@ -1094,6 +1094,27 @@ not. Narbacular Drop's trace never moved. So a moved Tag trace says the lifted c
 that a value changed; why its counts depend on it is not known (a thread's timing on the virtual clock, or a value
 the program reads that it did not write, are the guesses). Until that is found, a fix that moves it waits.
 
+**Found (2026-12-12): the heap's addresses.** The same image moved the trace when only the environment changed: the
+session's path given whole instead of from the repository (607,764 calls by `menu-start`), one more variable of 8
+to 4,096 bytes, a block of 16 bytes taken from `malloc` before `main`'s work. A 32-bit app's heap is the runtime's
+`malloc`, which started right after the runtime's data and the environment's strings, so a build whose data is 16
+bytes longer moved it too (the `fscale` logging build's `__heap_base` was 64 bytes past `main`'s; one with 4,000
+bytes of padding in the runtime moved the trace the same way). Filling `HeapAlloc`'s blocks with 0xCD did not stop
+it: it is not a value read before it was written. With `SW_D3D9_FRAMES=1` the first frame that differs has one
+texture `AddRef` and `Release` more; logging them with the guest's return addresses put every difference in one
+place: D3DX's effect sets a sampler's texture (0x82f07c: `AddRef` the new one, `Release` the old, only when they
+differ), called from Tag's `Paint` technique (0x480090, `BaseTex`, `PaintTex`), called once per entry of a
+`std::map` that Tag fills during the frame and empties after drawing it (0x480bb0: the map at `+0x240`, its key a
+pointer compared unsigned, 0x480ec0). In frame 707 two objects swapped places (0x55033e0 below 0x5a6e3f0 in one
+run, 0x5f620b0 above 0x5521d80 in the other), their paint went in the other order, and the texture left in the
+sampler at the end of the frame differed, so the next frame's first pass made one pair of calls more or fewer.
+Draws, `SetTexture` and frames are the same. Tag depends on its objects' addresses as it would on Windows; what was
+ours is that they depended on the build and the environment. #294 starts the heap at a 1 MiB boundary
+([memory.md](../memory.md#32-bit-apps-an-image-that-must-load-low)); with it, Tag gave the recorded lines with the
+session's path whole, an extra 64-byte variable, and 4,000 bytes more runtime data. A start fixed at 16 MiB past
+`__global_base`, tried here before #294, did the same, and with it the `fscale` fix and the atomics fix gave the
+lines of the build without them: they change the length of the runtime's data, not what Tag does.
+
 ## What is trusted, and what is not covered
 
 Trusted in leg 1: `x86spec.h` (tested against one CPU, an Intel Xeon; AMD's undefined bits may differ, and are
