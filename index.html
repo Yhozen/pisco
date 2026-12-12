@@ -16,6 +16,12 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Vulkan: of a large mapped buffer, only the pages that changed are sent <span class="d">2026-12-12</span><span class="tag">PR #302</span></h3>
+<ul>
+<li><code>web/gpu/backend.js</code> keeps a copy of what it sent of a Vulkan buffer in memory the app maps (r.shadow), and a range of 64 KiB or more is compared with it 4 KiB at a time: only the pages that differ are sent. vkQuake binds a 1 MiB storage buffer whole in each draw and changes a few pages of it a frame; it was sent whole about twice a frame. What the GPU writes to such a buffer is read back into guest memory at the end of its segment, so it differs from the copy and is sent again. Direct3D's resources are sent as before.</li>
+<li>vkQuake, <code>GPU=host</code> on an M1, frames 600 to 4,200, interleaved at load 7 to 10: 342.2, 322.4, 319.4 frames a second before, 392.0, 374.5, 386.9 after. Read backs 0 in both. Its 40 shots of one a second differ from main's by at most 3 pixels of 2 levels, as two runs of one build do; <code>tests/gfx/vulkan.sh</code> (oracle, Node, Chrome) passes.</li>
+</ul>
+
 <h3>Vulkan: an index buffer a shader can write through a texel view is not scanned <span class="d">2026-12-12</span><span class="tag">PR #301</span></h3>
 <ul>
 <li>An indexed draw's vertex range comes from the largest index it reads, scanned at submit, only in an index buffer the queue's work cannot write. <code>vkCmdBindIndexBuffer</code> excluded buffers usable as copy destinations and storage buffers, but not storage texel buffers, through which a shader writes too: such an index buffer could get its indices after the scan and draw with too few vertices sent. It is excluded now (<code>rt/windows-x64/vulkan_cmd.c</code>). Found in review of the change that added the scan. vkQuake binds no such buffer.</li>
