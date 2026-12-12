@@ -1,9 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-# The forms of gen32.py whose lifted C differs from the CPU today, one a line: the program (win: the PE32's C, dos:
-# the LE's), the build (native: for this machine, wasm: as an app's), `*` for both, the form, the kind of difference
-# (native32.c's LIFTED lines: x87, result, memory, stop), then why. native32.sh test fails when the lifted C differs
-# in a form not listed here for that program and build, or when a listed one agrees (with the default 2,000 states).
-# A class's example is a line to run (native32-win is out/insn32/native32-win; @n is the form's nth state).
+# Where the lifted C of gen32.py's forms differs from the CPU today, one a line: the program (win: the PE32's C, dos:
+# the LE's), the build (native: for this machine, wasm: as an app's), `*` for both, the form or `*` for every form,
+# the kind of difference (native32.c's LIFTED lines: x87dr, x87range, x87, result, memory, stop), then why. A line
+# with a form names that form; a line with `*` is a class, a kind native32.c tells by how the value differs (x87dr,
+# x87range), allowed in any form. native32.sh test fails when the lifted C differs in a form with a kind no line
+# allows for that program and build, or (from the default 2,000 states up) when a line that names a form finds it
+# agreeing or differing in another kind; a class line is not asked, as known.txt's `either` is not.
+# A class's example is a line to run (native32-win is out/insn32/native32-win; @n is the form's nth state, @n <seed>
+# with PROOFS_SEED's).
 
 # ---- an atomic access that is not aligned (found 2026-12-09) ----
 # The lifter writes `xchg` with memory, `xadd` and `cmpxchg` with memory and the `lock` forms as C11 atomics on the
@@ -81,29 +85,28 @@ win wasm lock_bts32_mu stop   unaligned atomic access traps in wasm
 * * fst_m32_rz           memory  RC ignored
 * * fstp_m32_rz          memory  RC ignored
 
+# The next two are classes (form `*`): native32.c tells them by the value, not by the form. Where a register
+# differs, it runs the specification again with each arithmetic result rounded as rt/cpu.h's design rounds it: the
+# exact result to a double, then at PC=00 to a float. The register must be that value, or the run is kind `x87`.
+
 # ---- double rounding at 24 bits: at PC=00 (Direct3D 9's control word, 0x07F) the CPU rounds once to 24 bits; the
-# lifted C rounds to a double, then to a float (rt/cpu.h fprec). 1 to 12 of 2,000 states, operands of few bits
+# lifted C rounds to a double, then to a float (rt/cpu.h fprec). Kind x87dr: at 0x07F, the register is the exact
+# result rounded to 53 bits, then to 24, with the x87's exponent. Any arithmetic form at 0x07F can meet it, on
+# operands of few bits: 1 to 12 runs in 2,000 where it is met at all (5 forms in the default 2,000 states, 16 in
+# the nightly's 20,000)
 # Accepted: rounding once needs the exact result in every operation at PC=00, which is all of both games' arithmetic
 #   native32-win case fiadd_m32i_p24 @253      2.8e-12 + 16777217 at 24 bits: the CPU 16777218, the lifted C 16777216
-* * fiadd_m32i_p24       x87     double rounding at 24 bits
-* * fisub_m32i_p24       x87     double rounding at 24 bits
-* * fisubr_m32i_p24      x87     double rounding at 24 bits
-* * fdiv_m64_p24         x87     double rounding at 24 bits
-* * fdivr_m32_p24        x87     double rounding at 24 bits
+* * * x87dr                 double rounding at 24 bits
 
 # ---- the exponent's range: the x87 keeps 15 bits of exponent at every precision; a double overflows past 2^1024 and
-# loses bits below 2^-1022, and at 24 bits the lifted C's float does so past 2^128 and below 2^-126. The forms
-# *_range run values over a double's whole range (kind R); the same forms on values of a program's size agree
+# loses bits below 2^-1022, and at 24 bits the lifted C's float does so past 2^128 and below 2^-126. Kind x87range:
+# the register is the exact result rounded as above with a double's exponent range (and a float's after it at
+# 0x07F), and the x87's exponent gives another value. The forms *_range run values over a double's whole range
+# (kind R); the same forms on values of a program's size agree
 # Accepted: the registers are doubles by design; a 15-bit exponent is a software float in every operation
 #   native32-win case fadd_range @281          DBL_MAX + 3.9e304: the CPU 1.798e308, the lifted C inf
 #   native32-win case fdiv_range_p24 @0        1e-300 / -8.2e-90 at 24 bits: the CPU -1.2e-211, the lifted C -0
-* * fadd_range           x87     exponent range
-* * fmul_range           x87     exponent range
-* * fdiv_range           x87     exponent range
-* * fadd_range_p24       x87     exponent range (a float's at 24 bits)
-* * fsub_range_p24       x87     exponent range (a float's at 24 bits)
-* * fmul_range_p24       x87     exponent range (a float's at 24 bits)
-* * fdiv_range_p24       x87     exponent range (a float's at 24 bits)
+* * * x87range              exponent range: a double's, a float's at 24 bits
 
 # ---- 80 bits through a double: fld m80 then fstp m80 loses the significand's last 11 bits, a value past a double's
 # range and a NaN's payload (rt/cpu.h f80_load)
