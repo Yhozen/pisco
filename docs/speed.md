@@ -217,6 +217,10 @@ anyone seeing it (rule 9 of [plan.md](plan.md)). Two checks see it:
     variable of 200 bytes more (the environment is malloc's too). The heap now starts at a 1 MiB boundary after
     both (`rt/process.c`'s `main`): with 48 bytes less of the runtime's data, or 777 bytes more of `SW_` variables,
     the trace is the same.
+    In CI the gate runs (`.github/workflows/proofs.yml`, the `speed` jobs) on a pull request that touches any file
+    the two games are built from, not only `rt/cpu.h`, `rt/avx.h` and the lifter: #278 changed `rt/process.c`, which
+    that list did not name, and Tag's trace moved on `main` with no job to see it ([the
+    list](../tools/proofs/README.md#the-nightly)).
   - Each round runs base, head, then base again; seven rounds; a workload's time is the least of its runs. The two
     base series give the noise (`base again`). A workload fails when head is slower than base by more than 3 %, or
     twice the noise if that is more; with `CI` set the floor is 10 % until the runners' noise is measured

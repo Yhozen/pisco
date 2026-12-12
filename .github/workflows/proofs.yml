@@ -14,7 +14,8 @@
 #           game when DigiPen's http download does not answer.
 #   report  a failed nightly or dispatch comments on the open issue titled "nightly proofs" (label nightly), or opens
 #           it; a green one closes it. On a pull request it only prints what it would post.
-# On a pull request that touches what the proofs read, the same jobs but fuzz and deep (the publish.yml pattern).
+# On a pull request that touches what the proofs read or what the games are built from (the paths below), the same
+# jobs but fuzz and deep (the publish.yml pattern).
 # By hand: gh workflow run proofs.yml [-f deep=true] [-f fail=true] (fail: a job fails on purpose, to test the issue).
 name: proofs
 on:
@@ -26,7 +27,12 @@ on:
       fail: { description: "a job fails on purpose (tests the issue the report opens)", type: boolean, default: false }
       deep: { description: "also Lean and Rocq", type: boolean, default: false }
   pull_request:
-    paths: ['rt/cpu.h', 'rt/avx.h', 'crates/lifter/**', 'tools/proofs/**', 'tools/perf/**', '.github/workflows/proofs.yml']
+    # what the proofs read, and what the two games are built from: the runtime's core and its Windows x86 folders
+    # (#278 changed rt/process.c and rt/kernel32.c, which this list did not name, and moved Tag's trace unseen),
+    # their base, pisco's build, the recipes and their traces, the speed gate's fixtures, the toolchain's lock
+    paths: ['rt/*.c', 'rt/*.h', 'rt/windows/**', 'rt/windows-x86/**', 'bases/windows-x86/**', 'crates/lifter/**',
+            'crates/pisco/**', 'recipes/narbacular-drop/**', 'recipes/tag/**', 'fixtures/perf32/**', 'fixtures/bench/**',
+            'packaging/toolchain.lock', 'tools/proofs/**', 'tools/perf/**', '.github/workflows/proofs.yml']
 permissions:
   contents: read
 concurrency: { group: "proofs-${{ github.ref }}", cancel-in-progress: "${{ github.event_name == 'pull_request' }}" }
