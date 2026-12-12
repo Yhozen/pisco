@@ -25,11 +25,12 @@
 // rounded to 53 bits (its exponent kept), C1 and the exception flags masked, the tag word not compared; the
 // transcendentals within 2^-50. Where a register differs, the specification runs again with each arithmetic result
 // rounded as rt/cpu.h's design rounds it (a register is a double; at PC=00 a float after that: fprec): the exact
-// result rounded to 53 bits, then at PC=00 to 24, as RC says. `x87dr`: at PC=00, the register is that value with the
-// x87's 15-bit exponent (the double rounding alone). `x87range`: it is that value with a double's exponent range (and
-// a float's after it at PC=00), where the x87's exponent gives another (an overflow, a denormal). A run with both is
-// `x87range`. Any other difference in the x87 is `x87`: the control or status word, a transcendental past the bound,
-// a register that neither model gives.
+// result rounded to 53 bits, then at PC=00 to 24, as RC says. `x87dr`: a result was rounded at PC=00 (the control
+// word as it stood at that instruction), and the register is that value with the x87's 15-bit exponent (the double
+// rounding alone). `x87range`: it is that value with a double's exponent range (and a float's after it at PC=00),
+// where the x87's exponent gives another (an overflow, a denormal). A run with both is `x87range`. Any other
+// difference in the x87 is `x87`: the control or status word, a transcendental past the bound, a register that
+// neither model gives.
 #include <setjmp.h>
 #include <signal.h>
 #include <stdio.h>
@@ -373,6 +374,7 @@ static X80 x80_of_xr(XR r, unsigned prec) {
   return v;
 }
 static int as_narrow;   // 0: the x87's exponents (15 bits); 1: a double's, then a float's
+static int as_p24;      // set when a result was rounded at PC=00, as the control word stood then
 // sig * 2^(e - 127) rounded to 53 bits, then at PC=00 to 24, each as the CPU's RC says. (rt/cpu.h rounds to nearest
 // whatever RC says, which is a class of its own, listed by form: under another RC this is not the lifted C's
 // rounding, and a form there gives no x87dr or x87range)
@@ -380,19 +382,22 @@ static X80 reg_as_lifted(int sign, int32_t e, xu128 sig) {
   if (!sig) return xf_zero(sign);
   int z = xf_clz128(sig); sig <<= z; e -= z;
   XR r = xf_round(sign, e, sig, 53, xf_rc(), as_narrow ? -1022 : -16382, as_narrow ? 1023 : 16383);
+  if (xf_prec() == 24) as_p24 = 1;
   if (xf_prec() != 24 || r.inf || !r.n) return x80_of_xr(r, 53);
   int msb = 63 - __builtin_clzll(r.n);   // (r.n * 2^(r.e - 52), as sig * 2^(e - 127) with sig's bit 127 set)
   r = xf_round(sign, r.e - 52 + msb, (xu128)r.n << (127 - msb), 24, xf_rc(), as_narrow ? -126 : -16382, as_narrow ? 127 : 16383);
   return x80_of_xr(r, 24);
 }
 // ST(0) to ST(7) as the specification leaves them with reg_as_lifted; the manual's run (xf, the window the
-// specification wrote) kept
-static void spec_as_lifted(const struct Form *f, const Run32 *io, int narrow, X80 st[8]) {
+// specification wrote) kept. Returns whether a result was rounded at PC=00 (the control word as it stood at that
+// instruction, not only the form's first)
+static int spec_as_lifted(const struct Form *f, const Run32 *io, int narrow, X80 st[8]) {
   static __typeof__(xf) manual; static uint8_t m[WIN_SIZE]; int out = x32_m_out;
   manual = xf; memcpy(m, spec_m, WIN_SIZE);
-  as_narrow = narrow; xf_reg_as = reg_as_lifted; (void)by_spec(f, io); xf_reg_as = 0;
+  as_narrow = narrow; as_p24 = 0; xf_reg_as = reg_as_lifted; (void)by_spec(f, io); xf_reg_as = 0;
   for (unsigned i = 0; i < 8; i++) st[i] = xf.r[(xf.top + i) & 7];
   xf = manual; memcpy(spec_m, m, WIN_SIZE); x32_m_out = out;
+  return as_p24;
 }
 // the lifted C's against the CPU's, as doubles (a transcendental within LIFTED_LOOSE bits): K_SAME, or the worst of
 // the registers that differ: K_DR, K_RANGE or K_X87 (above). wide, narrow: ST(0) to ST(7) as rt/cpu.h's design gives
@@ -401,14 +406,14 @@ static void spec_as_lifted(const struct Form *f, const Run32 *io, int narrow, X8
 static int x87_lifted_differs(const struct Form *f, const Run32 *io, const Out *l, const Out *cpu, X80 wide[8], X80 narrow[8]) {
   if (!f->fcw) return K_SAME;
   if (l->fcw != cpu->fcw || ((l->fsw ^ cpu->fsw) & ~xf.sw_any)) return K_X87;
-  unsigned top = (cpu->fsw >> 11) & 7; int k = K_SAME, p24 = ((f->fcw >> 8) & 3) == 0, modelled = 0;
+  unsigned top = (cpu->fsw >> 11) & 7; int k = K_SAME, p24 = 0, modelled = 0;
   for (unsigned i = 0; i < 8; i++) {
     unsigned p = (top + i) & 7;
     if (!((cpu->tag >> p) & 1) || xf.loose[p] == 2) continue;
     X80 c = x80_at53(cpu->st[i]);
     if (xf.loose[p] ? x80_close(l->st[i], c, LIFTED_LOOSE) : x80_same(l->st[i], c)) continue;
     if (xf.loose[p]) return K_X87;
-    if (!modelled++) { spec_as_lifted(f, io, 0, wide); spec_as_lifted(f, io, 1, narrow); }
+    if (!modelled++) { p24 = spec_as_lifted(f, io, 0, wide); spec_as_lifted(f, io, 1, narrow); }
     // (only at PC=00 does the lifted C round twice; at PC=10 the model with the x87's exponents is the CPU's value)
     if (p24 && x80_same(l->st[i], wide[i])) { if (k < K_DR) k = K_DR; }
     else if (x80_same(l->st[i], narrow[i]) && !x80_same(narrow[i], wide[i])) k = K_RANGE;

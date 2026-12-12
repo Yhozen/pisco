@@ -62,10 +62,11 @@ static uint64_t x_defnan(unsigned bits) { return bits == 32 ? 0xffc00000u : 0xff
 // DAZ: a denormal source is a zero of its sign
 static uint64_t x_daz(const X86 *s, uint64_t v, unsigned bits) { return s->mxcsr & X_MX_DAZ && x_isdenormal(v, bits) ? x_sign(v, bits) : v; }
 // FTZ (with underflow masked, as in every state here): a tiny result is a zero of its sign. Tiny after rounding, as
-// the CPU does it (4.9.1.5 lets either be; measured 2026-12-12): the result rounded as though the exponent had no
-// lower bound is below the smallest normal. A denormal result is tiny; the smallest normal is too when only the
-// denormals' coarser spacing rounded it up (tiny_min: the caller's operation again, scaled by 2^64, said so). mulps of
-// 0x00ffffff by 0.5 is (1 - 2^-24) 2^-126, a float's 24 bits: the CPU flushes it, the denormal format holds 0x00800000
+// volume 1 4.9.1.5 says ("the result of rounding with unbounded exponent") and the CPU does (measured 2026-12-12):
+// the result rounded as though the exponent had no lower bound is below the smallest normal. A denormal result is
+// tiny; the smallest normal is too when only the denormals' coarser spacing rounded it up (tiny_min: the caller's
+// operation again, scaled by 2^64, said so). mulps of 0x00ffffff by 0.5 is (1 - 2^-24) 2^-126, a float's 24 bits:
+// the CPU flushes it, the denormal format holds 0x00800000
 static uint64_t x_ftz(const X86 *s, uint64_t v, unsigned bits, int tiny_min) {
   int tiny = x_isdenormal(v, bits) || (tiny_min && x_exp(v, bits) == 1 && !x_mant(v, bits));
   return s->mxcsr & X_MX_FTZ && tiny ? x_sign(v, bits) : v;

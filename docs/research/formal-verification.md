@@ -865,11 +865,12 @@ form that can meet them would not do: the list must name only forms that differ 
 So `native32.c` now tells these two by the value. Where a register differs, it runs the specification again with
 `x87spec.h`'s rounding replaced (`xf_reg_as`): each arithmetic result goes from the exact value to 53 bits, then at
 PC=00 to 24, as `rt/cpu.h` rounds (`fpx` is a double, `fprec` a cast to float), once with the x87's exponent range
-and once with a double's (a float's for the second rounding). `x87dr` is a register equal to the first at PC=00,
-`x87range` one equal to the second where the two differ; anything else stays `x87`. `known32.txt` allows each in
-every form with one class line (`* * * x87dr`, `* * * x87range`), which the "gone" check does not ask, as
-`known.txt`'s `either`. The model takes the CPU's inputs and the CPU's RC, so the forms under RC toward zero, NaN
-payloads, 80-bit and 64-bit integer operands, `fscale` and the transcendentals stay listed by name.
+and once with a double's (a float's for the second rounding). `x87dr` is a register equal to the first where a
+result was rounded at PC=00 (the control word as it stood at that instruction), `x87range` one equal to the second
+where the two differ; anything else stays `x87`. `known32.txt` allows each in every form with one class line
+(`* * * x87dr`, `* * * x87range`), which the "gone" check does not ask, as `known.txt`'s `either`. The model takes
+the CPU's inputs and the CPU's RC, so the forms under RC toward zero, NaN payloads, 80-bit and 64-bit integer
+operands, `fscale` and the transcendentals stay listed by name.
 
 Measured (this 4-core Xeon, shared): the default run (2,000 states) 2 min 47 s, 71 forms differ in each program
 natively, as before; 12 of them now `x87dr` (5) or `x87range` (7), the other 59 listed by name. From 20,000 states,
@@ -904,9 +905,10 @@ The forms are `gen.py`'s, with `vec=True`; they are not proved (CBMC reads no `x
   for lane. Each form's states come from a sequence of its own, and `native show <form> <vector>` makes one again.
 - **The specification.** `x86sse.h`, from the manual: a legacy SSE instruction leaves bits 128 and up, a VEX.128 one
   clears them. MXCSR's six exception flags are not compared: the lifted code keeps none and the specification does
-  not compute them. FTZ flushes a result that is tiny after rounding (the manual lets either be; this CPU's rule,
-  measured): rounded as though the exponent had no lower bound, below the smallest normal. Until 2026-12-12 it
-  flushed only a denormal result, and missed the one case where they differ: a result held by the format's 24 or 53
+  not compute them. FTZ flushes a result that is tiny after rounding (the manual's rule, volume 1 4.9.1.5: "the
+  result of rounding with unbounded exponent ... is non-zero and tiny"; this CPU's too, measured): rounded as though
+  the exponent had no lower bound, below the smallest normal. Until 2026-12-12 it flushed only a denormal result,
+  against the manual, and missed the one case where the two rules differ: a result held by the format's 24 or 53
   bits just below the smallest normal, which the denormals' coarser spacing rounds up to it. `mulps` of 0x00ffffff
   by 0.5 with FTZ is (1 - 2^-24) 2^-126: the CPU gives 0, the old specification 0x00800000. The first nightly from
   another seed met it once in 58 million runs; `mulss`, `divss`, `vfmadd231ss`, `cvtsd2ss` and their double forms

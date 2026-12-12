@@ -17,7 +17,7 @@ default 2,000 states had met. Nothing in `rt/` or the lifter changes.
   gave `insnseq`: until now they ran the same 20,000 states each night. The job's summary and the issue print the
   lines that run a night again. Without it the default steps run the fixed states as before.
 - **Found by the first new seed, in the specification**: `x86sse.h` flushed only a denormal result under FTZ. The
-  CPU flushes a result that is tiny after rounding, so also (1 - 2^-24) 2^-126, which the denormals round up to the
-  smallest normal: `mulps` of 0x00ffffff by 0.5, once in 58 million runs. Fixed there, measured on the CPU for
-  `mulss`, `divss`, `vfmadd231ss`, `cvtsd2ss` and the double forms.
+  manual (volume 1, 4.9.1.5) and the CPU flush a result that is tiny after rounding, so also (1 - 2^-24) 2^-126,
+  which the denormals round up to the smallest normal: `mulps` of 0x00ffffff by 0.5, once in 58 million runs. Fixed
+  there, measured on the CPU for `mulss`, `divss`, `vfmadd231ss`, `cvtsd2ss` and the double forms.
 - **Fixed in the harness**: a LIFTED line of `insn32` printed two of the eight registers it names.
