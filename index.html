@@ -16,6 +16,12 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Vulkan: an index buffer a shader can write through a texel view is not scanned <span class="d">2026-12-12</span><span class="tag">PR #301</span></h3>
+<ul>
+<li>An indexed draw's vertex range comes from the largest index it reads, scanned at submit, only in an index buffer the queue's work cannot write. <code>vkCmdBindIndexBuffer</code> excluded buffers usable as copy destinations and storage buffers, but not storage texel buffers, through which a shader writes too: such an index buffer could get its indices after the scan and draw with too few vertices sent. It is excluded now (<code>rt/windows-x64/vulkan_cmd.c</code>). Found in review of the change that added the scan. vkQuake binds no such buffer.</li>
+<li><code>tests/gfx/vulkan.sh</code>: 16 of 16.</li>
+</ul>
+
 <h3>Vulkan device-local buffers are sent to the GPU once <span class="d">2026-12-12</span><span class="tag">PR #300</span></h3>
 <ul>
 <li>A Vulkan buffer in memory the app cannot map changes in guest memory only through the queue's memory operations, which home it. So <code>web/gpu/backend.js</code> now keeps what it uploaded of such a buffer as current on the GPU (<code>r.sent</code>) and does not send it again until a memory operation, a copy from an image through a read back, or query results write its guest bytes. Direct3D's resources are sent as before.</li>
