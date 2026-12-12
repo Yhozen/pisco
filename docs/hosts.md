@@ -45,6 +45,12 @@ the game. The page's main thread is 43 % idle; inclusive, `draw` 25 %, `bindGrou
 more, the next steps are ours again: bind groups cached across segments (or keyed by the descriptor heap's
 contents), and pipelining, so the page runs frame N while the app records frame N+1 (the fence wait).
 
+The first of those is done: bind groups are kept across segments and frames (two generations, a present starts the
+next), the root constants have one buffer for the run instead of one a segment, and draws that changed no constants
+share their slot. vkQuake on an M1 (GPU=host, with its device-local memory not read back: [vkquake.md](vkquake.md)): 400 groups asked a frame,
+8 made, where 170 were made before; `bindGroups` 0.65 ms a frame instead of 1.2–1.4, and 213–222 frames a second
+instead of 174–198 (a busy machine, runs interleaved).
+
 ## What in the browser is a real limit
 
 | Limit | What it costs | Who it hits |
