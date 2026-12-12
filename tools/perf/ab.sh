@@ -18,7 +18,9 @@
 #   A game whose installer cannot be fetched is skipped in one line.
 # Each round runs base, head, then base again (PERF_PAIRS rounds, default 7); a workload's time is the least of its
 # runs. The two base series give the noise: |base - base again| / base. A workload fails when head is slower than
-# base by more than PERF_LIMIT percent (default 3; 10 when CI is set) or twice the noise, whichever is more.
+# base by more than PERF_LIMIT percent (default 3; 5 when CI is set) or twice the noise, whichever is more.
+# PERF_LIMITS gives a workload a floor of its own, as `<app>:<window>=<percent>` separated by spaces (default when CI
+# is set: nd:tutorial=10, a window of 0.1 ms a frame that moved up to 5.3 % on GitHub's runners with the same code).
 # Prints one line a workload; exit status 1 when one fails or a check does not hold, 2 when it cannot run.
 # The machine should be quiet: the load average is printed before and after (docs/speed.md: a busy machine's times
 # are wrong by half).
@@ -29,7 +31,8 @@ ref=${1:?usage: tools/perf/ab.sh <ref | baseline> [perf32 bench nd tag]}; shift
 what=$(echo ${*:-${PERF_APPS:-perf32 bench nd tag}} | sed 's/narbacular-drop/nd/g')
 [ "$ref" = baseline ] && ref=$(sed -n 's/^\([0-9a-f]\{7,\}\).*/\1/p' tools/perf/baseline | head -1)
 commit=$(git rev-parse --verify -q "$ref^{commit}") || { echo "ab: no commit $ref" >&2; exit 2; }
-pairs=${PERF_PAIRS:-7}; limit=${PERF_LIMIT:-$([ -n "${CI:-}" ] && echo 10 || echo 3)}
+pairs=${PERF_PAIRS:-7}; limit=${PERF_LIMIT:-$([ -n "${CI:-}" ] && echo 5 || echo 3)}
+limits=${PERF_LIMITS-$([ -n "${CI:-}" ] && echo nd:tutorial=10)}
 O=$root/out/perf; base=${PERF_BASE:-$O/base}; mkdir -p "$O"; base=$(mkdir -p "$base" && cd "$base" && pwd)
 exec > >(tee "$O/ab.log") 2>&1   # (the lines said, kept as out/perf/ab.log)
 MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}
@@ -132,15 +135,17 @@ for w in $what; do
   done
   if [ $runner = run_fixture ] && ! cmp -s "$L/base.1.check" "$L/head.1.check"; then echo "FAIL  $w: head's checksums are not base's (< base, > head):"; diff "$L/base.1.check" "$L/head.1.check" | head -6; fail=1; fi
   # the times: min of each series
-  awk -v w="$w" -v limit="$limit" -v note="$([ $runner = run_game ] && sed 's/: [0-9a-f]*$//' "$L/head.1.check")" '
+  awk -v w="$w" -v limit="$limit" -v limits="$limits" -v note="$([ $runner = run_game ] && sed 's/: [0-9a-f]*$//' "$L/head.1.check")" '
     { split(FILENAME, p, "/"); split(p[length(p)], q, "."); s = q[1]; k = $1; v = $2 + 0
       if (!((s, k) in m) || v < m[s, k]) m[s, k] = v; keys[k] = 1; if (!(k in order)) order[k] = ++n }
     END {
-      bad = 0
+      bad = 0; nl = split(limits, ls, / +/)
+      for (i = 1; i <= nl; i++) if (split(ls[i], kv, "=") == 2) own[kv[1]] = kv[2] + 0
       for (k in keys) list[order[k]] = k
       for (i = 1; i <= n; i++) { k = list[i]; b = m["base", k]; h = m["head", k]; a = m["again", k]
         if (!(b > 0) || !(h > 0)) { printf "FAIL  %s %-12s no time measured (base %s, head %s)\n", w, k, b, h; bad = 1; continue }
-        d = 100 * (h - b) / b; noise = 100 * (a > b ? a - b : b - a) / b; lim = limit > 2 * noise ? limit : 2 * noise
+        d = 100 * (h - b) / b; noise = 100 * (a > b ? a - b : b - a) / b
+        floor = (w ":" k) in own ? own[w ":" k] : limit; lim = floor > 2 * noise ? floor : 2 * noise
         game = w == "nd" || w == "tag"; f = game ? "%9.3f" : "%9d"; unit = game ? "ms a frame" : "ms"
         info = k ~ /-wall$/   # (a game is gated on its CPU time a frame; the wall time is said: another job on the machine moves it)
         printf "%s  %s %-12s base " f "  head " f " %s (%+.1f%%); base again %+.1f%%; %s%s\n", (info ? "     " : d > lim ? "FAIL" : "ok  "), w, k, b, h, unit, d, (a - b) * 100 / b, (info ? "not gated" : sprintf("limit %.1f%%", lim)), (note != "" && !info ? "; " note : "")
