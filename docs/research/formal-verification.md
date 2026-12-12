@@ -1202,8 +1202,8 @@ program's LE.
 
 Measured 2026-12-12 on the same Xeon (4 cores, shared).
 
-- **The default step.** 154 functions (150 random and the 4 cases, 16,544 instructions), 9,240 runs per build, four
-  lifts, each built natively and as wasm. It takes 46 s.
+- **The default step.** 155 functions (150 random and the 5 cases, 16,545 instructions), 9,300 runs per build, four lifts,
+  each built natively and as wasm. It takes 50 s (154 functions and 46 s before `xadd_same`).
 - **AGAIN and the parts.** In the PE's default lift, 254 loops count their rounds, in 111 functions, all with
   `AGAIN_F`. The parts lift cuts 156 functions into 1,253 parts.
 - **The hunt.** Seeds 2 to 9, with 500 functions each and the generator as merged: 4,024 functions (the cases in
@@ -1226,9 +1226,12 @@ Found:
     - The flags agree. `xadd dl, dl` (DX 0x1234: the CPU 0x1268, the lifted C 0x1234) and `xadd cx, cx` differ too.
     - The emitter is the one 64-bit code's `xadd` goes through. 64-bit code was not run here.
 
-    No compiler is known to write it. Writing the source before the destination would give the CPU's result. Not
-    fixed: this work is tests only. It is listed in `tools/proofs/x86/known32seq.txt`, which the step runs each
-    time, and the generator leaves it out.
+    No compiler is known to write it. **Fixed 2026-12-12**: the lifter writes the source before the destination.
+    The fixed case `xadd_same` (`xadd ecx, ecx`, `dx, dx`, `bl, bl`, `ah, ah`) runs in the default step, and fails
+    in all four lifts with the old order; the generator gives a form's two registers one name in `xadd` again. Cost:
+    none. All 5,001 forms of the cost table give the same wasm (the forms' `xadd` has two registers, and the two
+    stores compile the same in either order). Narbacular Drop has no `xadd`; Tag.exe and its `d3dx9_35.dll` have
+    83, each with a memory operand, which another emitter writes. So the C of both games is the same.
 15. **-0 when rounding down** (seed 4, 400 functions, before the analysis left it out). At 0x67F (RC down, 53 bits),
     `fld1; fld st(0); fsub st(1), st(0)` gives ST(1) = -0 on the CPU and +0 in the lifted C. IEEE 754 gives an exact
     zero sum the sign - when rounding toward minus infinity, and + in every other mode; the lifted C rounds to

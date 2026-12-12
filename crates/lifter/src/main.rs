@@ -4237,7 +4237,9 @@ fn extra(i: &Instruction, elf: bool, machine: bool) -> Option<String> {
             format!("{{u{bits} t=__atomic_exchange_n(ATOM{bits}({}),({}),5);{}}}", ea(i), rreg(i.op_register(rn)), wreg(i.op_register(rn), "t"))
         }
         M::Xadd if mem0 => format!("{{u{bits} b={};u{bits} o=__atomic_fetch_add(ATOM{bits}({}),b,5);(void)add{bits}(&f,o,b,0);{}}}", rreg(i.op_register(1)), ea(i), wreg(i.op_register(1), "o")),
-        M::Xadd => format!("{{u{bits} a={},b={};{}{}}}", rd(i, 0), rd(i, 1), wr(i, 0, &format!("add{bits}(&f,a,b,0)")), wreg(i.op_register(1), "a")),
+        // the source is written before the destination, as the CPU does (SRC = DEST, then DEST = SRC + DEST): with one
+        // register for both, `xadd ecx, ecx`, the register ends with the sum
+        M::Xadd => format!("{{u{bits} a={},b={};{}{}}}", rd(i, 0), rd(i, 1), wreg(i.op_register(1), "a"), wr(i, 0, &format!("add{bits}(&f,a,b,0)"))),
         M::Cmpxchg => {
             let acc = match bits { 8 => Register::AL, 16 => Register::AX, 32 => Register::EAX, _ => Register::RAX };
             if mem0 {
