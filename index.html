@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>The proof store is audited every Sunday <span class="d">2026-12-12</span><span class="tag">PR #274</span></h3>
+<p>The nightly proofs take a CBMC answer from the store when what CBMC would read is unchanged
+(<code>tools/proofs/cache.py</code>). Equal keys had been checked against CBMC's own program on two units only. Now Sunday's
+run takes nothing from the store: <code>PROOFS_FRESH=1</code> proves every unit again and compares each answer with the one kept.</p>
+<ul>
+<li><b>A leg fails</b> when a unit kept as proved now fails or gives another count of properties, or one kept as not finished now fails; <code>fresh-differs.txt</code> in the leg's artifact names them.</li>
+<li><b>Checked</b> with a store forged to say <code>alu_0</code> is proved while a carry in <code>rt/cpu.h</code> was made wrong: without the audit the leg said 40 forms proved; with it, the 7 add and adc forms fail and the forged answer is named.</li>
+<li>A slower machine not finishing what was proved is said, not failed.</li>
+</ul>
+
 <h3>The CI caches are saved on main only <span class="d">2026-12-12</span><span class="tag">PR #273</span></h3>
 <p>GitHub keeps 10 GiB of caches for the repository, and a cache saved by a pull request or a tag is read by nothing
 else. <code>publish.yml</code>, <code>release.yml</code>, <code>launcher.yml</code>, <code>clang-wasm.yml</code> and <code>proofs.yml</code> saved theirs from every pull
