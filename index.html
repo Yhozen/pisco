@@ -16,6 +16,18 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>SPIR-V to WGSL, for Vulkan's shaders <span class="d">2026-12-12</span><span class="tag">PR #277</span></h3>
+<p><code>tools/shader-prep.mjs</code> now translates Vulkan's shaders as it does Direct3D's, and the GPU back ends run them: the
+shader half of Vulkan on the Windows x64 runtime.</p>
+<ul>
+<li><b>Found in any file</b>: a SPIR-V module is recognised by its magic, its header and a walk of its instructions to its last function, so modules kept as C arrays in a program are found too. It is named by the first 16 bytes of the SHA-256 of its bytes (<code>web/gpu/spirv.js</code>), the same in the build, the page and Node.</li>
+<li><b>Made to fit WebGPU</b> before naga 30.0.2 reads it (<code>web/gpu/spirv-prep.js</code>): combined image samplers split by SPIRV-Tools' <code>spirv-opt</code>; what WGSL cannot keep as an override (a constant computed from spec constants, a workgroup size) frozen to its default; push constants a read-only storage buffer; <code>isnan</code>, <code>isinf</code> and point sizes rewritten; std140 arrays as vectors. Then naga's WGSL is validated again by naga.</li>
+<li><b>Bindings</b>: Vulkan's set and binding become the contract's space and register, by class, so the back end's root signatures resolve them as they resolve Direct3D 12's (docs/spec/recipe.md).</li>
+<li><b>A pipeline's own values</b>: a pipeline state record for SPIR-V has a trailer with each stage's entry point and specialization constants, given to WebGPU as the overrides' values; a negative-height viewport draws with the vertex shader's y unflipped (<code>rt/d3d12_cmd.h</code>, docs/spec/host.md).</li>
+<li><b><code>tools/setup-toolchain.sh spirv</code></b>: SPIRV-Tools v2026.4, by sha256; <code>shader-census</code> counts SPIR-V modules.</li>
+<li>Checked: 14 test shaders (two attributes, push constant arrays, both kinds of sampler, std140, spec constants, workgroup sizes from ids) all translated and made into pipelines by Chrome; a compute shader with a specialization constant and push constants gave the CPU's values through <code>web/gpu/backend.js</code>.</li>
+</ul>
+
 <h3>Vulkan fixtures of our own, and their oracle <span class="d">2026-12-12</span><span class="tag">PR #276</span></h3>
 <p>The first step towards Vulkan on the Windows x64 runtime, for No Man's Sky's Windows build: four programs that use
 Vulkan as games do, and an oracle for them that needs no Windows machine.</p>
