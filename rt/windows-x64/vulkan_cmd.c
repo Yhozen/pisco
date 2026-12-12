@@ -149,17 +149,20 @@ IMP(vulkan_1, vkCmdCopyImage) { // (cb, src, layout, dst, layout, count, regions
   for (u32 k = 0; k < (u32)ARG(5); k++) {
     u64 r = ARG(6) + (u64)VKS_VkImageCopy * k, ss = r + VKO_VkImageCopy_srcSubresource, ds = r + VKO_VkImageCopy_dstSubresource;
     u64 so = r + VKO_VkImageCopy_srcOffset, dof = r + VKO_VkImageCopy_dstOffset, e = r + VKO_VkImageCopy_extent;
-    u32 n = M32(ss + VKO_VkImageSubresourceLayers_layerCount);
-    if (n == VK_REMAINING_ARRAY_LAYERS) n = s->layers - M32(ss + VKO_VkImageSubresourceLayers_baseArrayLayer);
     int s3 = s->type == VK_IMAGE_TYPE_3D, d3 = d->type == VK_IMAGE_TYPE_3D;
-    u32 sx = M32(so + VKO_VkOffset3D_x), sy = M32(so + VKO_VkOffset3D_y), sz = s3 ? M32(so + VKO_VkOffset3D_z) : 0;
-    u32 w = M32(e + VKO_VkExtent3D_width), h = M32(e + VKO_VkExtent3D_height), dd = s3 ? M32(e + VKO_VkExtent3D_depth) : 1;
+    u32 sl = M32(ss + VKO_VkImageSubresourceLayers_baseArrayLayer), dl = M32(ds + VKO_VkImageSubresourceLayers_baseArrayLayer);
+    // (the layers: the 2D side's count. Between a 2D array and a 3D image, VK_KHR_maintenance1's rule (core in 1.1):
+    // layer l is depth slice z + l, and the extent's depth is the layer count; 3D to 3D is one box of that depth)
+    u32 n = s3 ? (d3 ? 1 : M32(ds + VKO_VkImageSubresourceLayers_layerCount)) : M32(ss + VKO_VkImageSubresourceLayers_layerCount);
+    if (n == VK_REMAINING_ARRAY_LAYERS) n = s3 ? d->layers - dl : s->layers - sl;
+    u32 sx = M32(so + VKO_VkOffset3D_x), sy = M32(so + VKO_VkOffset3D_y), sz = s3 ? M32(so + VKO_VkOffset3D_z) : 0, dz = d3 ? M32(dof + VKO_VkOffset3D_z) : 0;
+    u32 w = M32(e + VKO_VkExtent3D_width), h = M32(e + VKO_VkExtent3D_height), dd = s3 && d3 ? M32(e + VKO_VkExtent3D_depth) : 1;
     for (u32 l = 0; l < n; l++) {
       u32 *p = emit(cm, GPU_L_COPY_TEXTURE, 30);
-      p[0] = d->id; p[2] = subresource(d, M32(ds + VKO_VkImageSubresourceLayers_mipLevel), d3 ? 0 : M32(ds + VKO_VkImageSubresourceLayers_baseArrayLayer) + l);
-      p[10] = M32(dof + VKO_VkOffset3D_x); p[11] = M32(dof + VKO_VkOffset3D_y); p[12] = d3 ? M32(dof + VKO_VkOffset3D_z) : 0;
-      p[13] = s->id; p[15] = subresource(s, M32(ss + VKO_VkImageSubresourceLayers_mipLevel), s3 ? 0 : M32(ss + VKO_VkImageSubresourceLayers_baseArrayLayer) + l);
-      p[23] = 1; p[24] = sx; p[25] = sy; p[26] = sz; p[27] = sx + w; p[28] = sy + h; p[29] = sz + dd;
+      p[0] = d->id; p[2] = subresource(d, M32(ds + VKO_VkImageSubresourceLayers_mipLevel), d3 ? 0 : dl + l);
+      p[10] = M32(dof + VKO_VkOffset3D_x); p[11] = M32(dof + VKO_VkOffset3D_y); p[12] = d3 ? dz + l : 0;
+      p[13] = s->id; p[15] = subresource(s, M32(ss + VKO_VkImageSubresourceLayers_mipLevel), s3 ? 0 : sl + l);
+      p[23] = 1; p[24] = sx; p[25] = sy; p[26] = s3 ? sz + l : 0; p[27] = sx + w; p[28] = sy + h; p[29] = (s3 ? sz + l : 0) + dd;
     }
   }
 }

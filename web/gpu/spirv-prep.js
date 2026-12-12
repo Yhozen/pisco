@@ -211,8 +211,11 @@ export function rewrite(bytes) {
       const base = x.defs.get(i[3]); if (!base || opOf(base) !== OP.Variable || base[3] !== SC.Output) continue;
       const st = strip(ptee(x, base[1]))[0], mem = psMember.get(st);
       if (mem === undefined) continue;
-      // (gl_PerVertex, or gl_out[] of an array of them: the member's index is the last one)
-      if (constValue(x, i[i.length - 1]) === mem) ptrs.add(i[2]);
+      // (gl_PerVertex, or gl_out[] of an array of them: the member's index is the one after the arrays' indices, and
+      // only a chain that stops there points at the point size: gl_ClipDistance[1] ends in a 1 too)
+      let depth = 0;
+      for (let t = ptee(x, base[1]), d = x.defs.get(t); d && (opOf(d) === OP.TypeArray || opOf(d) === OP.TypeRuntimeArray); t = d[2], d = x.defs.get(t)) depth++;
+      if (i.length === 5 + depth && constValue(x, i[4 + depth]) === mem) ptrs.add(i[2]);
     }
     // (the stores go, and the access chains that only they used: naga refuses the built-in where any is)
     const before = m.insts.length;
