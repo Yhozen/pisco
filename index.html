@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>xadd of a register with itself ends with the sum <span class="d">2026-12-12</span><span class="tag">PR #305</span></h3>
+<p><code>xadd ecx, ecx</code> left ECX as it was; the CPU leaves the sum (it writes the source, then the destination). The lifter
+wrote them the other way round. insnseq32 found it (finding 14 on the research page), and <code>known32seq.txt</code> listed it.
+The lifter now writes the source first. The fixed case <code>xadd_same</code> (32, 16 and 8 bits, <code>ah</code> too) runs in the default
+<code>insnseq32</code> step and fails in all four lifts with the old order. The generator again lets <code>xadd</code>'s two registers be
+one.</p>
+<ul>
+<li><b>Cost</b>: none. The cost table's 5,001 forms give the same wasm. Neither game has a register <code>xadd</code>: Narbacular Drop has no <code>xadd</code>, and Tag.exe and its <code>d3dx9_35.dll</code> have 83, all with memory, which another emitter writes.</li>
+</ul>
+
 <h3>Why Tag's work depends on its heap's addresses <span class="d">2026-12-12</span><span class="tag">PR #295</span></h3>
 <p>#294 made Tag's trace hold by starting a 32-bit app's heap at a fixed boundary. This entry says why Tag needed it.
 Tag draws its paint each frame in the order of a <code>std::map</code> keyed by object address. When two painted objects swap
