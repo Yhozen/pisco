@@ -310,7 +310,9 @@
 #   vulkan   tests/gfx/vulkan.sh: the Vulkan fixtures (fixtures/vulkan: buffer copies, fills and updates, fences, an
 #            image cleared and copied through buffers with rows not 256 bytes long; a triangle from a vertex buffer
 #            with push constants, again with a viewport of negative height; a compute shader with storage and
-#            uniform buffers, push constants and a specialization constant; three levels of two images sampled
+#            uniform buffers, push constants and a specialization constant, then its device-local storage buffer
+#            read and written by copies that go through memory (offsets not multiples of 4, a fill, an image's rows
+#            of 7 and 6 bytes); three levels of two images sampled
 #            through a combined image sampler and a separate sampler), their GLSL compiled by glslangValidator. The
 #            same C built for this machine is the oracle: on its Vulkan (MoltenVK on a Mac) and on Chrome's
 #            SwiftShader it must print fixtures/vulkan/expected.txt. Then the Windows programs lifted (vulkan-1.dll:
