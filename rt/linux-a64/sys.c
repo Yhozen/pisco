@@ -31,13 +31,18 @@ u64 SYS(u64 n, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5) {
 	return r;
 }
 
-// svc #0x80 is Darwin's system call: a Linux program has none. One is kept, Darwin's platform call (X16 0x80000000,
-// xnu's PLATFORM_SYSCALL_TRAP_NO; the code in X3), whose codes 2 and 3 set and read the thread pointer TPIDRRO_EL0
-// (libpthread's _pthread_set_self; xnu's machine_thread_set_tsd_base): with no kernel, nothing else sets it. A base
-// with its low 3 bits set (xnu keeps the CPU's number there) is refused, as xnu does; the rest stop the program
+// svc #0x80 is Darwin's system call: a Linux program has none. One is kept, Darwin's platform call (X16's low 32 bits
+// 0x80000000, xnu's PLATFORM_SYSCALL_TRAP_NO), as xnu's platform_syscall has it: the code is X3's low 32 bits, code 2
+// stores X0 as the thread pointer TPIDRRO_EL0 (libpthread's _pthread_set_self; machine_thread_set_tsd_base stores any
+// base since xnu-8019, macOS 12 and iOS 15, and clamps none here: there is no vm_map_max), code 3 reads it back, and
+// any other code changes nothing. With no kernel, nothing else sets it. Every other call stops the program
+// (tests/a64svc)
 void SVC80(u64 pc) {
-	if ((u32)X[16] == 0x80000000u && X[3] == 2) { if (!(X[0] & 7)) TPIDRRO = X[0]; return; }
-	if ((u32)X[16] == 0x80000000u && X[3] == 3) { X[0] = TPIDRRO & ~7ull; return; }
+	if ((u32)X[16] == 0x80000000u) {
+		if ((u32)X[3] == 2) TPIDRRO = X[0];
+		else if ((u32)X[3] == 3) X[0] = TPIDRRO;
+		return;
+	}
 	trap(pc, "svc #0x80: a Darwin system call (this runtime is Linux's)");
 }
 
