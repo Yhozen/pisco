@@ -89,7 +89,9 @@ Imports of a Windows or console app that nothing implements become stubs that lo
 - **Guest memory** is linear memory: a guest address is a wasm address. Images are rebased below 4 GiB.
   wasm32 by default; see [memory.md](memory.md) for wasm64.
 - **Threads**: a guest thread is a pthread of the runtime, i.e. a worker. In the browser they come from a
-  pool the page starts ahead of time (a worker cannot start one while it blocks).
+  pool the page starts ahead of time (a worker cannot start one while it blocks). A Windows thread, the first one
+  and each `CreateThread`'s, starts as Windows starts one, at either width: x87 control word 0x27F (exceptions
+  masked, 53-bit precision, round to nearest) and MXCSR 0x1F80 (`rt/process.c` `rt_thread_new`).
 - **Processes** (Linux): a forked process is a worker with memory of its own, copied from its parent's
   ([neofetch.md](neofetch.md)).
 - **Exceptions**: a lifted function with landing pads registers a `setjmp` landing; restoring a context

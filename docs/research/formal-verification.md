@@ -1063,7 +1063,189 @@ and 66 functions in the three lifts with local registers, and none in the two wi
 Not covered by the sequences: memory, calls (a function is a leaf), the stack, `pushf` and `popf`, `rcl` and `rcr`
 (not lifted in 64-bit code), MXCSR's other modes (no `ldmxcsr`), x87 and MMX; the float arithmetic of two sources,
 DPPS and DPPD, FMA, RCP and RSQRT; `LIFTER_PART_BYTES` (not for a Linux program's functions) and soft entries;
-32-bit code. No CBMC proof of a sequence was made.
+32-bit code (now [below](#32-bit-sequences-2026-12-12), with memory, the stack, `pushfd`, `rcl`, the x87 and
+`LIFTER_PART_BYTES`). No CBMC proof of a sequence was made.
+
+## 32-bit sequences (2026-12-12)
+
+`insn32` runs each 32-bit form alone, and `insnseq` runs sequences of 64-bit code. Neither shows the x87's state
+carried from one instruction to the next: a compare's condition codes read several instructions later through
+`fnstsw ax` and `sahf` or `test ah`; the stack's depth and TOP across branches and loops; the control word changed
+around a loop. Nor do they show AGAIN and the parts of a long body in 32-bit code, where every loop that counts keeps
+its flags (`AGAIN_F`), or memory operands among x87 code. `tests/run.sh insnseq32` (`tools/proofs/x86/seq32.py`,
+`seq32.c`, `seq32w.c`, `seq32.h`, `seq32.sh`, a default step) tests these against the CPU, in a PE32 and in a DOS
+program's LE.
+
+- **The functions.** `seq32.py` writes random functions from a fixed seed, as `seq.py` does: 5 to 30 units at the
+  top, if/else diamonds, and loops in `seq.py`'s five shapes, nested two deep. One loop in five at the top runs 257
+  to 700 rounds. A unit is one of these:
+  - one of gen32.py's integer forms, with its registers renamed and its address registers put into the data by
+    guards (run32.h's kinds). Left out: what `known32.txt` lists, and the two forms whose result is undefined;
+  - a flag reader;
+  - x87 code shaped like the games' hot functions (`docs/speed.md`, `fixtures/perf32`).
+
+  The x87 code:
+  - loads from tables that `seq32.c` fills for each state: floats, doubles of 24 and of 53 bits, and 16- and 32-bit
+    integers;
+  - dot products of two to four terms (`fld`, `fmul`, `faddp` or `fsubrp`, `fxch`);
+  - arithmetic from memory and between registers; `fchs`, `fabs`, `fsqrt`, `frndint`;
+  - stores to scratch memory (`fst`, `fstp`, `fist`, `fistp`, `fisttp`), read back by integer code;
+  - compares (`fcom`, `fucom`, `ficom`, `ftst`, `fxam`, popping 0 to 2), read through `fnstsw ax` and then
+    `test ah, imm`, `sahf`, or `and ah`/`cmp ah`/`movzx`, or through `fnstsw m16`. Now and then integer code sits
+    between the compare and its `fnstsw`;
+  - `fcomi` and `fcmovcc`;
+  - `_ftol2` (the C runtime's, as `perf32` has it) and Visual C++ 6's `_ftol`, called, and `_ftol` inline;
+  - the control word set to truncate around a loop of `fistp` and put back (the filter's), or to another precision
+    or rounding;
+  - `ffree` of each register in place of pops (the matrix's).
+
+  A function starts at 0x27F or 0x07F (Direct3D 9's), with 0 to 3 registers holding values. Half of the loops start
+  with a reader of the flags the last round left (`setcc`, `cmovcc`, `adc`, `sbb`, `lahf`, `pushfd`), summed into
+  memory each round; a `cmp` before the loop defines those flags for the first round. Four fixed cases run every
+  time. Three are the games' idioms by hand: `perf32`'s cull test, the matrix product's column, and `_ftol2`, `_ftol`
+  and the filter's truncation. The fourth, `rounding`, rounds down and up at 53 and at 24 bits (`fist`, `fistp`,
+  `frndint` of the tables' floats) and reads `fxam`'s C1 of the tables' zeros, -0 among them. The random functions
+  reach those modes only now and then: seed 1's 150 never round down and round up in 8; seed 2's 500 round down in
+  17.
+- **What keeps the comparison exact.** One analysis reads every function and follows each path to a fixed point.
+  The generator keeps a unit only when the analysis takes it. The minimizer keeps a cut only when the function still
+  passes. The analysis tracks four things.
+  - **EFLAGS.** `seq.py`'s table, with the 32-bit forms and the x87 (`fcomi` writes ZF, PF and CF, `fcmovcc` reads
+    them, `sahf` writes five). No reader reads a flag that is undefined on some path. The flags undefined at the end
+    are masked. A call leaves every flag undefined. That is the lifter's rule for a Windows program (`flags_live_at`:
+    no compiler reads the flags a call leaves). The first difference the step found was this rule, not a fault: an
+    `sbb` after `call s32_ftol`.
+  - **C0 to C3.** A compare defines C0, C2 and C3, `fcomi` keeps them, and anything else leaves them undefined. C1 is
+    defined only after `fxam`; the lifted C keeps no other C1. AX after `fnstsw` is read only for its defined bits,
+    and then cleaned.
+  - **The stack.** A register is read only when it holds a value. A value is pushed only when there is room
+    (`_ftol2` needs one more slot, for its `fld st(0)`). The depth is the same on every way into a label.
+  - **The values.** For each register and scratch slot: bounds of the magnitude, whether it may be zero, its sign,
+    and its number of significant bits. Every value stays a double in range. No NaN, infinity or denormal; no
+    division by what may be zero; no square root of what may be negative. Results stay within 2^-125 to 2^126 at
+    24 bits and within 2^-1000 to 2^1000 at 53. `fst` m32 runs only within a float's normals, and `fist` only on
+    values that fit.
+- **24-bit precision and the rounding control.** At 0x07F the lifted C computes a double and rounds it to a float
+  (`fprec`), where the CPU rounds once, to 24 bits. That is `known32.txt`'s double rounding. Here an operation whose
+  result is rounded must meet one of two conditions:
+  - its operands have at most 24 significant bits. Figueroa ("When is double rounding innocuous?", 1995) shows that
+    +, -, *, / and the square root of p-bit operands, rounded to q >= 2p + 2 bits and then to p bits, give the
+    correctly rounded result; here q = 53 >= 50;
+  - or its exact result fits in 53 bits. Then the double is exact, and the cast to float is the only rounding.
+
+  Either way the lifted C's float is the CPU's. So that class cannot occur, and every bit is compared, with no
+  tolerance and no accepted difference.
+
+  The lifted C's arithmetic rounds to nearest whatever RC says (`known32.txt`'s class). So with RC other than to
+  nearest, only exact operations run. `fist`, `fistp` and `frndint` honour RC and are compared under every mode: in
+  the `rounding` case on every run of the step, and in random functions at the nightly's size.
+  When rounding down, no sum or difference that may be zero is allowed: an exact zero sum is -0 in that mode alone
+  (finding 15).
+- **The runs.** `seq32.c` runs each function from 60 random states on the CPU in 32-bit mode (`call32.s`) and as
+  the lifted C. It compares:
+  - EAX to EDI;
+  - the flags the end leaves in AH and AL, except those undefined there;
+  - the 8 KiB window, byte for byte: the stack, the integer forms' data, the x87's tables and scratch;
+  - the control word, and the status word's defined bits (TOP and the defined condition codes);
+  - each register that holds a value, all 80 bits.
+
+  A CPU run that leaves the analysis's model is reported apart as `MODEL`: the generator's fault. Leaving the model
+  means an exception flag other than PE, a register that is not a double in range, or another depth.
+
+  The program is lifted as a PE32 three ways: the defaults, `LIFTER_AGAIN=0`, and `LIFTER_PART_BYTES=256` (every
+  body cut into parts). Its LE is lifted with the defaults; `LIFTER_AGAIN=0` writes the same C there, because a DOS
+  program's loops do not count. Each lift is built for this machine and as wasm (`seq32w.c`, in Node).
+  `known32seq.txt` lists what was found and not fixed, each minimized to a case. The step runs each case and fails
+  when one agrees with the CPU. `seq32.sh min` minimizes, as `seq.sh`'s does.
+
+Measured 2026-12-12 on the same Xeon (4 cores, shared).
+
+- **The default step.** 154 functions (150 random and the 4 cases, 16,544 instructions), 9,240 runs per build, four
+  lifts, each built natively and as wasm. It takes 46 s.
+- **AGAIN and the parts.** In the PE's default lift, 254 loops count their rounds, in 111 functions, all with
+  `AGAIN_F`. The parts lift cuts 156 functions into 1,253 parts.
+- **The hunt.** Seeds 2 to 9, with 500 functions each and the generator as merged: 4,024 functions (the cases in
+  each seed), 483,866 instructions, and 241,440 runs per build in each of the four lifts, natively and as wasm.
+  About 3 minutes a seed. No difference, and no `MODEL`.
+- **The nightly's size.** 2,000 functions from the date's seed, 20261212: 2,003 functions, 242,575 instructions,
+  and 120,180 runs per build. No difference. It took 685 s with two builds at a time. The largest process, a clang
+  (the parts lift is 20 MB of C), reached 2.7 GiB.
+- **Earlier versions of the generator** ran seeds 2 to 11, with 400 functions each. They found findings 14 and 15,
+  and the two faults of the generator below.
+
+Found:
+
+14. **`xadd` of a register with itself** (new). It was found in seeds 2 and 3, with 400 functions each, where
+    renaming gave a form's two registers the same one. Minimized to `xadd ecx, ecx`, and confirmed on the CPU:
+    - The CPU computes TEMP = SRC + DEST, then SRC = DEST, then DEST = TEMP. The register ends with the sum: ECX
+      0xfffffffe becomes 0xfffffffc.
+    - The lifted C writes the destination, then the source (`extra` in `crates/lifter/src/main.rs`). The register
+      ends with its old value.
+    - The flags agree. `xadd dl, dl` (DX 0x1234: the CPU 0x1268, the lifted C 0x1234) and `xadd cx, cx` differ too.
+    - The emitter is the one 64-bit code's `xadd` goes through. 64-bit code was not run here.
+
+    No compiler is known to write it. Writing the source before the destination would give the CPU's result. Not
+    fixed: this work is tests only. It is listed in `tools/proofs/x86/known32seq.txt`, which the step runs each
+    time, and the generator leaves it out.
+15. **-0 when rounding down** (seed 4, 400 functions, before the analysis left it out). At 0x67F (RC down, 53 bits),
+    `fld1; fld st(0); fsub st(1), st(0)` gives ST(1) = -0 on the CPU and +0 in the lifted C. IEEE 754 gives an exact
+    zero sum the sign - when rounding toward minus infinity, and + in every other mode; the lifted C rounds to
+    nearest. This is `known32.txt`'s class "RC ignored", in an instance the analysis had missed: it took an exact
+    operation to be safe under any RC. The analysis now forbids, when rounding down, a sum or difference that may be
+    zero. Only a program that computes with RC down and then tests a zero's sign (`fxam`, `1/x`, a store's sign bit)
+    can see it. The games set RC only to truncate around `fistp`.
+
+The model check (`MODEL`) also caught the generator's own faults while it was written. Each is now a rule of the
+analysis:
+- `fistp` of a value past its integer's range (the invalid-operation flag);
+- `_ftol2` called with eight registers in use, so that its `fld st(0)` overflows (a stack fault; seed 7, before the
+  rule).
+
+Nothing else differed. That covers:
+- the condition codes read through `fnstsw` and `sahf` or `test ah`, far from the compare, with integer code
+  between;
+- `fcomi` and `fcmovcc`;
+- TOP in the status word after branches and loops;
+- `_ftol` and `_ftol2` at both control words;
+- the control word loaded from scratch around a loop, at 24 bits as at 53;
+- the x87 registers across AGAIN's new entry and across the parts;
+- the integer forms with their memory operands among x87 code;
+- the LE's lift.
+
+Faults planted in the lifter, one at a time, on the default seed (each lifter built in its own target directory;
+the source put back after):
+- **TOP moved by `fxch`.** `fxch st(i)` with i >= 2, `c->ftop` moved by one after the exchange: 15 functions in each
+  of the four lifts, natively and as wasm.
+- **`fxch` exchanging the wrong register.** `fxch st(i)` with i >= 2, exchanging with ST(i-1): 10 functions in each.
+- **The lazy flags kept across `fnstsw` and `sahf`.** The line that drops `Lazy` when an instruction writes a flag,
+  skipped for those two: 6 functions in each lift. It caught none before the generator put integer code between a
+  compare and its `fnstsw`. Kept across `sahf` alone, the lifted C is the same byte for byte: `fcom` and `fnstsw`
+  already drop `Lazy` (iced-x86 counts the condition codes among the flags they write).
+- **`AGAIN` in place of `AGAIN_F`.** A loop's flags are zeroed where it enters its function again: 4 functions in
+  the PE's default lift, natively and as wasm, and none in the other lifts, which have no AGAIN. It caught none
+  before the loops summed their readers into memory: a reader's register was overwritten before the end.
+
+Faults planted in `rt/cpu.h`, one at a time, built for this machine, in all four lifts:
+- **`fround` truncating where RC says down.** On the default seed only the `rounding` case fails: none of the
+  random functions rounds down. Seed 2 with 500 functions: 9 random functions fail.
+- **`fround` truncating where RC says up.** The `rounding` case and 5 random functions fail on the default seed; 3
+  random functions at seed 2.
+- **`fxam`'s C1 from `v < 0` in place of the sign bit** (wrong for -0). On the default seed only the `rounding`
+  case fails; 4 random functions at seed 2.
+
+Not covered by the 32-bit sequences:
+- Calls other than the two helpers. The flags across a call are taken as the lifter's rule; a DOS program passes
+  them, and that is not tested.
+- What `known32.txt` lists for the x87. By construction it cannot occur here, so it is not tested: RC in rounded
+  arithmetic, double rounding at 24 bits, values outside a double's range, NaNs, infinities and denormals.
+- `fist` out of range, unmasked exceptions, stack overflow and underflow, the tag word, and C1 except after `fxam`.
+- The transcendentals, `fprem`, `fscale`, `fxtract`, packed BCD, and the environment and save forms in a sequence.
+  MMX and SSE in 32-bit code.
+- Memory outside the 8 KiB window. Atomics that are not aligned (listed). Threads.
+- A DOS program's code that it writes over, and its divide-error handler. Both are in `insn32`'s forms.
+- No proof of a sequence.
+
+This work changes no lifted code: tests only (rule 9).
 
 ## Triage (2026-12-09)
 
@@ -1135,7 +1317,8 @@ Not covered:
   80-bit arithmetic is its own project.
 - Proofs of sequences. Each proved form is one instruction, or two for the conditions; the lazy flags are proved for
   the pairs listed. Random functions of the forms, with branches and loops, run against the CPU only
-  ([above](#sequences)), without memory or calls.
+  ([above](#sequences)): 64-bit ones without memory or calls, 32-bit ones with memory, the x87 and two helpers
+  called ([above](#32-bit-sequences-2026-12-12)).
 - Control-flow recovery, the loader, the system calls.
 - clang and the wasm engine: the proof is about the C. clang could still miscompile it, more so where the C has
   undefined behaviour, which is why those findings are listed.

@@ -233,6 +233,10 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   timeline semaphores, events; pipelines from SPIR-V, descriptor sets, render passes, draws, dispatches, queries,
   blits (VK2); the surface and the swapchain on the page (VK3). `tests/run.sh vulkan`: the four fixtures print in
   Node and Chrome what MoltenVK and SwiftShader print, and Chrome's shots are their pictures.
+- **vkQuake** ([vkquake.md](vkquake.md)): a public Vulkan game (SDL3, MSVC, the UCRT) from its recipe plays its three
+  demos in Node, strict, windowed or full screen. In Chrome it shows the first demo's world (67 of its 77 SPIR-V
+  modules translate; the other 10 need features the device does not report): about 110 frames a second on the
+  Mac's GPU.
 - **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
   digest), and the runtime reports them (`host_mtime`; GetFileAttributesExW, FindFirstFile,
   GetFileInformationByHandle, `_stat64`). MeshRenderSample's shader cache stores its sources' times: with every
@@ -399,7 +403,10 @@ reasoning and the measurements that chose it: [folded](folded.md#kernel-as-an-ap
   arithmetic, and FMA, which rounds twice, differ (listed). `tests/run.sh insnseq` runs random functions of those
   forms, with diamonds, loops past AGAIN's 256 rounds and conditions read far from their flags, lifted under the
   defaults, `LIFTER_AGAIN=0` and `LIFTER_LOCAL_REGS`, against the CPU natively and as wasm: a rotate by CL of 0
-  was taken as a write of CF, and a loop's carry was lost when it entered its function again (fixed). The same
+  was taken as a write of CF, and a loop's carry was lost when it entered its function again (fixed).
+  `tests/run.sh insnseq32` does the same for 32-bit code with the games' x87 code (compares read through `fnstsw`
+  and `sahf`, the stack across branches and loops, `_ftol`, 24-bit precision compared exactly), as a PE32 and an LE:
+  `xadd` of a register with itself keeps the old value (listed, not fixed). The same
   facts in Lean 4 and Rocq, `mulhu64` proved where the solvers give no answer, and the GPU ring model-checked in
   TLA+: it holds without its timeouts. The same process on the RV64 and AArch64 front ends (#216), with Unicorn
   (QEMU's cores) where the CPU stood: the integer forms proved but the multiplies and divides (RV64 298, AArch64
@@ -411,8 +418,8 @@ reasoning and the measurements that chose it: [folded](folded.md#kernel-as-an-ap
   `fjcvtzs`, LSE, CRC32, FlagM, Darwin's registers; then (2026-12-11) FEAT_FP16, AES, PMULL, SHA-1/256/512, SHA-3,
   SM3, SM4 and the NEON forms Apple's compilers emit (98 Homebrew arm64 programs: 29,278 words refused, now 2,340,
   all SVE or data), MTE with tag access off, FCMA, FHM, FRINTTS, I8MM, the ID registers. Every word of iDroid's ISA
-  census classes is lifted, and its probes, its commpage's features and its emulated registers. 1,394 + 1,507 forms
-  run in Unicorn's max CPU, 0 differ. Not lifted: SVE, SME (iDroid tells iOS it has neither); not run: iOS itself
+  census classes is lifted, and its probes, its commpage's features and its emulated registers. 1,403 + 1,507 forms
+  run in Unicorn's max CPU, 0 differ; 16 have undefined behaviour in C (tools/proofs/a64/known.txt). Not lifted: SVE, SME (iDroid tells iOS it has neither); not run: iOS itself
   (Darwin's system calls, Mach-O).
 - **Research, upstream's x86-64 as the base** (x86-paths.md, section 11): unkernel's `x86-exp` runs x86-64 programs as
   tasks beside arm64 ones on one kernel; merged into Yhozen/unkernel's `poc2` it is the base now, with an "x86-64"

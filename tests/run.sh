@@ -72,6 +72,20 @@
 #            but its exception flags, and the flags at the end but those the manual leaves undefined there (a flow
 #            analysis of each function). PROOFS_SEQ_SEED, PROOFS_SEQ_COUNT, PROOFS_SEQ_STATES run others. 36 s.
 #            Skipped as insn is
+#   insnseq32 tools/proofs/x86/seq32.sh: the same for 32-bit code, with the x87 the games compute with. 154
+#            functions (tools/proofs/x86/seq32.py: 150 from seed 1, and the fixed cases, one of them rounding down and
+#            up) of insn32's integer forms and x87 code shaped like the games' hot code: loads of floats, doubles and
+#            integers, dot products, compares read through fnstsw ax and test ah or sahf, fcomi, fcmov, _ftol and
+#            _ftol2, the control word set to truncate around a loop, ffree in place of pops; with diamonds and counted
+#            loops (some past 256 rounds, the flags read at their top summed in memory). Assembled as a PE32 and as an
+#            LE, lifted with the defaults, LIFTER_AGAIN=0 and (the PE32) LIFTER_PART_BYTES=256, and run on this
+#            machine's CPU in 32-bit mode from 60 states each against the lifted C built for this machine and as wasm.
+#            Compared: the registers, the flags at the end but those undefined there, an 8 KiB memory window, the
+#            x87's control word, its status word (TOP, and C0 to C3 where a compare defined them) and each register
+#            that holds a value, bit for bit. seq32.py's analysis keeps every x87 value a double in range and every
+#            rounding at 24 bits a single one, so known32.txt's x87 classes cannot occur. Then known32seq.txt's cases,
+#            each of which must still differ. PROOFS_SEQ_SEED, PROOFS_SEQ_COUNT, PROOFS_SEQ_STATES run others. 50 s.
+#            Skipped as insn32 is
 #   cost     tools/perf/cost.py: the cost table, a tripwire for the lifted code's speed (docs/speed.md#the-speed-gate):
 #            insn's 2,909 forms (at -O2) and insn32's 2,092 (as a Windows program, at -O1 and -O2) lifted and compiled
 #            with an app's flags; each form's count of wasm instructions and the hash of its opcodes must be its line
@@ -86,14 +100,19 @@
 #            tools/proofs/rv64/known.txt (none). Before that rounding.c: rv64.h's rounding modes other than to
 #            nearest against this machine's. 40 s. Skipped without llvm-mc, clang, the built lifter, or Unicorn's C
 #            library (pip install unicorn==2.1.4; PROOFS_PYTHON names the python3 it is in)
-#   a64insn  tools/proofs/a64/check.sh: 1,394 AArch64 integer, load, store and system forms (tools/proofs/a64/gen.py)
+#   a64insn  tools/proofs/a64/check.sh: 1,403 AArch64 integer, load, store and system forms (tools/proofs/a64/gen.py)
 #            assembled (llvm-mc), lifted one word at a time (`lifter --a64-one`), and run in Unicorn (QEMU's AArch64
 #            core: this step's CPU) from 2,000 states each, against the lifted C with the real rt/linux-a64/a64.h and
 #            against a64spec.h, written from the Arm ARM; then 1,507 floating-point, vector and SIMD&FP load and
 #            store forms (fpgen.py) the same way, against a64fspec.h for the scalar floating point, and their lifted
 #            C again as wasm (wasi-sdk, Node); the integer forms' C linked as wasm (intlink.c). About 4 minutes. No
-#            prover (`tools/proofs/run.sh a64` proves the integer forms). Skipped without llvm-mc, clang, the built
+#            prover (`tools/proofs/run.sh a64` proves the integer forms). Built with UBSan's checks (ubcheck.h); fails
+#            on a form whose lifted C differs, is not lifted, is compared with nothing or has undefined behaviour in C,
+#            unless tools/proofs/a64/known.txt lists it with that kind. Skipped without llvm-mc, clang, the built
 #            lifter, or a python3 that imports unicorn (PROOFS_PYTHON)
+#   a64svc   tests/a64svc/run.sh: rt/linux-a64/sys.c's svc #0x80 against xnu's platform call (codes 2 and 3 set and
+#            read the thread pointer TPIDRRO_EL0, other codes change nothing, other calls stop the program), built with
+#            this machine's clang; the cases that differ are tests/a64svc/known.txt's. a2c-rt.c's copy has the same lines
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again)
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
@@ -305,7 +324,9 @@
 #   vulkan   tests/gfx/vulkan.sh: the Vulkan fixtures (fixtures/vulkan: buffer copies, fills and updates, fences, an
 #            image cleared and copied through buffers with rows not 256 bytes long; a triangle from a vertex buffer
 #            with push constants, again with a viewport of negative height; a compute shader with storage and
-#            uniform buffers, push constants and a specialization constant; three levels of two images sampled
+#            uniform buffers, push constants and a specialization constant, then its device-local storage buffer
+#            read and written by copies that go through memory (offsets not multiples of 4, a fill, an image's rows
+#            of 7 and 6 bytes); three levels of two images sampled
 #            through a combined image sampler and a separate sampler), their GLSL compiled by glslangValidator. The
 #            same C built for this machine is the oracle: on its Vulkan (MoltenVK on a Mac) and on Chrome's
 #            SwiftShader it must print fixtures/vulkan/expected.txt. Then the Windows programs lifted (vulkan-1.dll:
@@ -338,8 +359,10 @@
 #            screen: the window from a pisco:// link, isolation and WebGPU, a second instance's link, Doom's first
 #            frame (the official image, pulled), the server it starts stopped on quit. Skipped without
 #            launcher/shell/node_modules (npm ci there). Not a default step
-# Default: build layout gen pagebuild spec store node bench loops cost win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog. Needs tools/setup-toolchain.sh to have run. Exit status 1 if a step fails.
+# Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
+# Exit status 1 if a step fails.
 set -uo pipefail
+default="build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv folded"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -794,7 +817,7 @@ WINSDK=${WINSDK:-$HOME/winsdk}
 SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.zip}
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
-for s in ${*:-build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq cost rv64insn a64insn win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv folded}; do case $s in
+for s in ${*:-$default}; do case $s in
   build)  step build build ;;
   layout) step layout tests/layout.sh ;;
   gen)    step gen tests/gen.sh ;;
@@ -808,10 +831,12 @@ for s in ${*:-build layout gen pagebuild spec store relay node bench loops insn 
   insn)   if why=$(tools/proofs/x86/native.sh can); then step insn tools/proofs/x86/native.sh test out/insn; else echo "skip  insn: $why"; fi ;;
   insn32) if why=$(tools/proofs/x86/native32.sh can); then LINES_SHOWN=4 step insn32 tools/proofs/x86/native32.sh test out/insn32; else echo "skip  insn32: $why"; fi ;;
   insnseq) if why=$(tools/proofs/x86/seq.sh can); then step insnseq tools/proofs/x86/seq.sh test out/insnseq; else echo "skip  insnseq: $why"; fi ;;
+  insnseq32) if why=$(tools/proofs/x86/seq32.sh can); then step insnseq32 tools/proofs/x86/seq32.sh test out/insnseq32; else echo "skip  insnseq32: $why"; fi ;;
   cost)   if why=$(python3 tools/perf/cost.py can); then step cost python3 tools/perf/cost.py; else echo "skip  cost: $why"; fi ;;
   perf)   LINES_SHOWN=16 step perf tools/perf/ab.sh "${PERF_REF:-$(git merge-base HEAD origin/main 2> /dev/null || echo baseline)}" ${PERF_WHAT:-} ;;
   rv64insn) if why=$(tools/proofs/rv64/check.sh can); then step rv64insn tools/proofs/rv64/check.sh test out/rv64insn; else echo "skip  rv64insn: $why"; fi ;;
   a64insn) if why=$(tools/proofs/a64/check.sh can); then step a64insn tools/proofs/a64/check.sh test out/a64insn; else echo "skip  a64insn: $why"; fi ;;
+  a64svc) if command -v clang > /dev/null; then LINES_SHOWN=2 step a64svc tests/a64svc/run.sh; else echo "skip  a64svc: no clang"; fi ;;
   win32)  LINES_SHOWN=4 step win32 win32 ;;
   win64)  step win64 win64 ;;
   ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;

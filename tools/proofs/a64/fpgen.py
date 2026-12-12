@@ -226,7 +226,7 @@ for t in ('aese v3.16b, v4.16b', 'aesd v3.16b, v4.16b', 'aesmc v3.16b, v4.16b', 
           'sm3tt2a v3.4s, v4.4s, v5.s[1]', 'sm3tt2b v3.4s, v4.4s, v5.s[2]', 'sm3partw1 v3.4s, v4.4s, v5.4s', 'sm3partw2 v3.4s, v4.4s, v5.4s',
           'sm4e v3.4s, v4.4s', 'sm4ekey v3.4s, v4.4s, v5.4s', 'sm4e v3.4s, v3.4s', 'sm3tt1a v3.4s, v3.4s, v3.s[2]'):
     form('crypto', t)
-# saturating and rounding integer lanes, pairwise and across lanes, I8MM, lane moves
+# saturating and rounding integer lanes, pairwise and across lanes, lane moves
 for t in ('sqadd v3.16b, v4.16b, v5.16b', 'sqadd v3.4s, v4.4s, v5.4s', 'sqadd s3, s4, s5', 'sqadd d3, d4, d5', 'sqadd b3, b4, b5', 'uqadd v3.8h, v4.8h, v5.8h',
           'uqadd d3, d4, d5', 'sqsub v3.8h, v4.8h, v5.8h', 'sqsub d3, d4, d5', 'uqsub v3.2d, v4.2d, v5.2d', 'uqsub h3, h4, h5',
           'sshl v3.4s, v4.4s, v5.4s', 'sshl d3, d4, d5', 'ushl v3.8h, v4.8h, v5.8h', 'srshl v3.16b, v4.16b, v5.16b', 'urshl v3.2d, v4.2d, v5.2d', 'srshl d3, d4, d5',
@@ -242,10 +242,13 @@ for t in ('sqadd v3.16b, v4.16b, v5.16b', 'sqadd v3.4s, v4.4s, v5.4s', 'sqadd s3
           'sqrdmlah v3.8h, v4.8h, v5.8h', 'sqrdmlsh v3.4s, v4.4s, v5.4s', 'sqrdmlah v3.4s, v4.4s, v5.s[2]',
           'smlsl v3.4s, v4.4h, v5.4h', 'smlsl2 v3.2d, v4.4s, v5.4s', 'umlsl v3.8h, v4.8b, v5.8b', 'umlsl2 v3.4s, v4.8h, v5.8h', 'smlsl v3.4s, v4.4h, v5.h[3]',
           'uaddlp v3.8h, v4.16b', 'saddlp v3.2d, v4.4s', 'uadalp v3.4s, v4.8h', 'sadalp v3.4h, v4.8b', 'uaddlv h3, v4.16b', 'uaddlv s3, v4.8h',
-          'saddlv d3, v4.4s', 'saddlv h3, v4.8b', 'rbit v3.16b, v4.16b', 'rbit v3.8b, v4.8b', 'smov x3, v4.b[13]', 'smov w3, v4.h[2]', 'smov x3, v4.s[3]',
-          'usdot v3.4s, v4.16b, v5.16b', 'usdot v3.2s, v4.8b, v5.4b[1]', 'sudot v3.4s, v4.16b, v5.4b[3]', 'smmla v3.4s, v4.16b, v5.16b',
-          'ummla v3.4s, v4.16b, v5.16b', 'usmmla v3.4s, v4.16b, v5.16b'):
+          'saddlv d3, v4.4s', 'saddlv h3, v4.8b', 'rbit v3.16b, v4.16b', 'rbit v3.8b, v4.8b', 'smov x3, v4.b[13]', 'smov w3, v4.h[2]', 'smov x3, v4.s[3]'):
     form('sat', t)
+# I8MM: Unicorn 2.1.4 stops on these in every vector, so fpemu.c compares the lifted C with the statements
+for t, spec in (('usdot v3.4s, v4.16b, v5.16b', 'v_dot8(s,3,4,5,4,1,0,-1);'), ('usdot v3.2s, v4.8b, v5.4b[1]', 'v_dot8(s,3,4,5,2,1,0,1);'),
+                ('sudot v3.4s, v4.16b, v5.4b[3]', 'v_dot8(s,3,4,5,4,0,1,3);'), ('smmla v3.4s, v4.16b, v5.16b', 'v_mmla(s,3,4,5,0,0);'),
+                ('ummla v3.4s, v4.16b, v5.16b', 'v_mmla(s,3,4,5,1,1);'), ('usmmla v3.4s, v4.16b, v5.16b', 'v_mmla(s,3,4,5,1,0);')):
+    form('sat', t, spec)
 # FP lanes: pairwise, across, square root, estimates and steps, conversions
 for a in ('2s', '4s', '2d'):
     for op in ('faddp', 'fmaxp', 'fminp', 'fmaxnmp', 'fminnmp', 'frecps', 'frsqrts'):

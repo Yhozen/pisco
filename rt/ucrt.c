@@ -175,8 +175,12 @@ IMP(ucrtbase, _wrename) { char *a = rt_narrow(GWSTR(ARG(0))), *b = rt_narrow(GWS
 // sscanf: each conversion of the format is done by the host's sscanf on the rest of the input, then stored
 // through the guest pointer from the argument list (pointer-sized slots)
 int rt_vsscanf(Cpu *c, const char *in, const char *f, u64 va); // msvcrt's sscanf too (rt/windows-x86/msvcrt32.c)
+int rt_vsscanf_n(Cpu *c, const char *in, const char *f, u64 va, int *consumed);   // and how many characters it read
+int rt_msvcrt_scan(Cpu *c, u64 file, u64 fmt, u64 va);   // fscanf: the same on a stream's next bytes (rt/msvcrt.c)
 IMP(ucrtbase, __stdio_common_vsscanf) { RET((s64)rt_vsscanf(c, GSTR(OA(1)), GSTR(OA(3)), OA(5))); } // (options, buffer, count, format, locale, va_list)
-int rt_vsscanf(Cpu *c, const char *in, const char *f, u64 va) {
+IMP(ucrtbase, __stdio_common_vfscanf) { RET((s64)rt_msvcrt_scan(c, OA(1), OA(2), OA(4))); }   // (options, FILE *, format, locale, va_list)
+int rt_vsscanf(Cpu *c, const char *in, const char *f, u64 va) { int n; return rt_vsscanf_n(c, in, f, va, &n); }
+int rt_vsscanf_n(Cpu *c, const char *in, const char *f, u64 va, int *consumed) {
   const char *start = in; int assigned = 0;
   while (*f) {
     if (isspace((u8)*f)) { while (isspace((u8)*in)) in++; f++; continue; }
@@ -204,6 +208,7 @@ int rt_vsscanf(Cpu *c, const char *in, const char *f, u64 va) {
     else { if (sscanf(in, fmt2, GSTR(p), &used) < 1 || used < 0) break; }
     in += used; assigned++; f = end;
   }
+  *consumed = (int)(in - start);
   (void)c; return assigned;
 }
 IMP(user32, MessageBoxW) { char *t = rt_narrow(GWSTR(ARG(1))), *cap = ARG(2) ? rt_narrow(GWSTR(ARG(2))) : 0; rt_log("message box: %s%s%s", cap ? cap : "", cap ? ": " : "", t); free(t); free(cap); RET(1); }
@@ -324,10 +329,15 @@ IMP(ucrtbase, __strncnt) { const char *s = GSTR(ARG(0)); u64 n = ARG(1), i = 0; 
 IMP(ucrtbase, wcsncmp) { const wchar16 *a = GWSTR(ARG(0)), *b = GWSTR(ARG(1)); u64 n = ARG(2); for (u64 i = 0; i < n; i++) { if (a[i] != b[i]) { RET(a[i] < b[i] ? (u64)-1 : 1); return; } if (!a[i]) break; } RET(0); }
 IMP(ucrtbase, _wcsdup) { if (!ARG(0)) { RET(0); return; } u64 n = (rt_wcslen(GWSTR(ARG(0))) + 1) * 2; void *p = malloc(n); if (p) memcpy(p, GWSTR(ARG(0)), n); RET((uptr)p); }
 // the C99 names of msvcrt's _strtoi64 and _strtoui64; a locale object that is never looked into (the "C" locale's
-// functions below ignore it); setjmp as msvcrt's 64-bit one (a setjmp that only ever returns once)
+// functions below ignore it); setjmp as msvcrt's (rt/msvcrt.c)
 IMP(ucrtbase, strtoll) { char *e; long long v = strtoll(GSTR(ARG(0)), &e, (int)ARG(2)); if (ARG(1)) MP(ARG(1)) = ARG(0) + (u64)(e - GSTR(ARG(0))); RET(v); }
 IMP(ucrtbase, strtoull) { char *e; unsigned long long v = strtoull(GSTR(ARG(0)), &e, (int)ARG(2)); if (ARG(1)) MP(ARG(1)) = ARG(0) + (u64)(e - GSTR(ARG(0))); RET(v); }
 IMP(ucrtbase, _create_locale) { RET((uptr)calloc(1, 64)); }
 IMP(ucrtbase, _free_locale) { if (ARG(0)) free((void *)GP(ARG(0))); }
 IMP(ucrtbase, _mbtowc_l) { if (!ARG(1)) { RET(0); return; } if (!ARG(2)) { RET((u64)-1); return; } u8 b = M8(ARG(1)); if (ARG(0)) M16(ARG(0)) = b; RET(b ? 1 : 0); }
+#if GUEST_BITS == 64
+void rt_save_jmp(Cpu *c, u64 b);   // rt/msvcrt.c
+IMP(ucrtbase, __intrinsic_setjmp) { rt_save_jmp(c, ARG(0)); RET(0); }   // (jmp_buf, frame)
+#else
 IMP(ucrtbase, __intrinsic_setjmp) { RET(0); }
+#endif

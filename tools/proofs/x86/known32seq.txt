@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# tools/proofs/x86/known32seq.txt: where seq32.sh found the lifted C and the CPU to differ, not fixed, each minimized
+# to a function of its own: seq32.py's case format (`= <name> <control word> <depth>`, then its lines). seq32.sh test
+# runs each from its states (the PE32 lifted with the defaults, built for this machine) and fails when one agrees
+# with the CPU: then it is fixed, and its lines go from here to the research page. The generator leaves each out.
+#
+# xadd of a register with itself (seq32.py's renaming gave a form's two registers the same one: seed 2's s_146 and
+# seed 3's s_164, 400 functions each, before the generator left it out). The CPU computes TEMP = SRC + DEST, then
+# SRC = DEST, DEST = TEMP: the register ends with the sum. crates/lifter/src/main.rs's register `xadd` writes the
+# destination, then the source: the register ends with its old value. The flags agree. `xadd dl, dl` and
+# `xadd cx, cx` differ too; the emitter (`extra`) is the one 64-bit code's xadd goes through. No compiler writes it.
+= xadd_same 0x27f 0
+xadd ecx, ecx

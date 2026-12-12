@@ -480,11 +480,16 @@ static s32 bind_buffer(VBuffer *b, VMemory *m, u64 offset) {
   u64 base;
   if (!b || !m || !(base = memory_bytes(m))) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
   if (b->id) { u32 w = b->id; rt_gpu_rec_words(GPU_R_DESTROY, &w, 1); }
-  b->id = vk_new_id(); b->addr = base + offset;
+  b->id = vk_new_id(); b->addr = base + offset; b->host = m->type == TYPE_HOST;
   u64 a = b->addr;
   // (a uniform buffer gets 64 KiB past its end on the GPU: a shader's uniform block may be declared longer than the
   // buffer's rest from the descriptor's offset, and WebGPU checks the bound range against the declaration)
   u32 flags = b->usage & VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT ? GPU_RESOURCE_CBV_TAIL : 0;
+  // Memory the app cannot map: only the queue's work writes it, so what the GPU writes there is not read back but held
+  // on the GPU. A read back waits for the GPU: vkQuake's compute writes its indirect draws' indices every frame, and
+  // the frame's draws waited for them to come back (held, twice the frames a second on the Mac's GPU: docs/vkquake.md).
+  // The commands that take such a buffer's bytes through guest memory have them read back first (vulkan_cmd.c home()).
+  if (!b->host) flags |= GPU_RESOURCE_WRITE_ONLY;
   u32 w[15] = {b->id, 0, 0, (u32)b->size, (u32)(b->size >> 32), 1, 1, 1, 1, flags, 1, (u32)a, (u32)a, (u32)(a >> 32), (u32)(a >> 32)};
   rt_gpu_rec_words(GPU_R_RESOURCE, w, 15);
   if (traced()) rt_log("vulkan: buffer %u, %llu bytes at 0x%llx", b->id, (unsigned long long)b->size, (unsigned long long)a);
@@ -955,6 +960,7 @@ static VPipeline *graphics_pipeline(u64 ci) {
     u64 b = M64(vi + VKO_VkPipelineVertexInputStateCreateInfo_pVertexBindingDescriptions) + (u64)VKS_VkVertexInputBindingDescription * k;
     u32 slot = M32(b + VKO_VkVertexInputBindingDescription_binding); if (slot >= 16) continue;
     p->stride[slot] = M32(b + VKO_VkVertexInputBindingDescription_stride); if (slot + 1 > p->n_vb) p->n_vb = slot + 1;
+    if (M32(b + VKO_VkVertexInputBindingDescription_inputRate) == VK_VERTEX_INPUT_RATE_INSTANCE) p->inst |= 1u << slot;
   }
   for (u32 k = 0; k < ne; k++) {
     u64 a = M64(vi + VKO_VkPipelineVertexInputStateCreateInfo_pVertexAttributeDescriptions) + (u64)VKS_VkVertexInputAttributeDescription * k;

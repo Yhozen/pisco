@@ -51,6 +51,7 @@ IMP(dxgi, Factory_CreateSwapChain) {
   if (!dev || !d || !ARG(3)) { RET(E_INVALIDARG); return; }
   if (rt_d3d11_is_device(dev)) { M64(ARG(3)) = rt_dxgi_swapchain_d3d11(dev, d); RET(S_OK); return; }
   u32 w = M32(d), h = M32(d + 4); if (!w || !h) rt_window_size(M64(d + 48), &w, &h);
+  if (!w) w = 1; if (!h) h = 1;   // a window of no size (SetWindowPos to 0x0): one pixel
   u32 *d1 = calloc(1, 48); d1[0] = w; d1[1] = h; d1[2] = M32(d + 16); d1[4] = M32(d + 28); d1[5] = M32(d + 32); d1[6] = M32(d + 36); d1[7] = M32(d + 40); d1[9] = M32(d + 60); d1[11] = M32(d + 64);
   M64(ARG(3)) = rt_dxgi_swapchain(dev, (uptr)d1, w, h); free(d1); RET(S_OK);
 }
@@ -105,6 +106,7 @@ u64 rt_dxgi_swapchain_d3d11(u64 device, u64 d) {
   SwapChain *s = calloc(1, sizeof *s); s->vtbl = vt; s->magic = SMAGIC; s->refs = 1; s->d3d11 = device;
   s->w = M32(d); s->h = M32(d + 4); s->format = M32(d + 16); s->count = M32(d + 40); s->flags = M32(d + 64);
   if (!s->w || !s->h) rt_window_size(M64(d + 48), &s->w, &s->h);
+  if (!s->w) s->w = 1; if (!s->h) s->h = 1;
   if (!s->count) s->count = 1; if (s->count > 16) s->count = 16;
   make_buffers(s);
   rt_log("dxgi: swap chain %ux%u format %u, %u buffers, for Direct3D 11", s->w, s->h, s->format, s->count);
