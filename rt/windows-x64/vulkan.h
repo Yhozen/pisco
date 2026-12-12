@@ -30,8 +30,10 @@ typedef struct { VHdr h; VImage *image; u32 w[8]; u32 aspect, type; } VImageView
 typedef struct { VHdr h; VBuffer *buffer; u32 w[8]; } VBufferView;
 typedef struct VCmd VCmd;
 typedef struct { VHdr h; VCmd *first; } VPool;
-// a command buffer: its words (GPU_L_ ops), and the bytes vkCmdUpdateBuffer gave (guest memory, freed when it resets)
-struct VCmd { VHdr h; VPool *pool; VCmd *next; u32 *w; u32 n, cap; void **stash; u32 n_stash, cap_stash; };
+// a command buffer: its words (GPU_L_ ops), and the bytes vkCmdUpdateBuffer gave and the copies of descriptor sets with
+// dynamic offsets (guest memory, freed when it resets); st: what it has bound (vulkan_cmd.c)
+typedef struct VState VState;
+struct VCmd { VHdr h; VPool *pool; VCmd *next; u32 *w; u32 n, cap; void **stash; u32 n_stash, cap_stash; VState *st; };
 // fences, semaphores and events: the back end writes `completed` (GPU_FENCE_VALUE bytes in). A fence is signalled
 // once completed >= want; a submission with it signals `next` and makes that the value wanted. A timeline
 // semaphore's value is `completed`. An event's state is `status` (VK_EVENT_SET or VK_EVENT_RESET), written by the
@@ -39,6 +41,40 @@ struct VCmd { VHdr h; VPool *pool; VCmd *next; u32 *w; u32 n, cap; void **stash;
 typedef struct { VHdr h; u32 timeline, status; u64 next, want; u64 completed; } VSync;
 _Static_assert(__builtin_offsetof(VSync, completed) == GPU_FENCE_VALUE, "sync layout");
 struct VQueue { VHdr h; u32 id; VDevice *device; VSync *idle; };
+
+// ---- shaders, descriptors, pipelines, passes, queries (vulkan.c makes them; vulkan_cmd.c records with them) ----
+enum { VO_SHADER = 0x200, VO_SAMPLER, VO_SET_LAYOUT, VO_PIPE_LAYOUT, VO_DESC_POOL, VO_SET, VO_PIPELINE, VO_RENDER_PASS, VO_FRAMEBUFFER,
+  VO_QUERY_POOL, VO_PIPE_CACHE };
+typedef struct { VHdr h; u32 size; u8 *code; } VShader;        // a SPIR-V module's bytes, as the app gave them
+typedef struct { VHdr h; u32 w[8]; } VSampler;                 // its GPU_D_SAMPLER descriptor words
+// A descriptor set is guest memory of 32-byte descriptors (rt/d3d12_cmd.h): first the CBV/SRV/UAV table, n_res of them,
+// then the sampler table, n_smp. A binding's descriptors are at slot `res` of the first and `smp` of the second (~0:
+// none there; a combined image sampler has both); `dyn`: the index of its first dynamic offset. Immutable samplers are
+// in the sampler table from the set's allocation on.
+typedef struct { u32 binding, type, count, res, smp, dyn; u32 (*immutable)[8]; } VBinding;
+typedef struct { VHdr h; u32 refs, n, n_res, n_smp, n_dyn; VBinding *b; } VSetLayout;
+// A pipeline layout is a root signature (GPU_R_ROOTSIG): parameter 0 the push constants (root constants at space
+// GPU_PUSH_SPACE), then for set s the CBV/SRV/UAV table (parameter 1 + 2s) and the sampler table (2 + 2s)
+#define VSETS_MAX 8
+typedef struct { VHdr h; u32 root, n_sets, push_words; } VPipeLayout;
+typedef struct VSet VSet;
+typedef struct { VHdr h; VSet *first; } VDescPool;
+struct VSet { VHdr h; VSetLayout *layout; VDescPool *pool; VSet *next; u32 *words; };
+u32 vk_binding_at(VSetLayout *l, u32 binding);   // the index of a binding in the layout's list (l->n: none)
+// a render pass: its attachments (`first`: the subpass that uses it first, where a CLEAR load clears it) and subpasses
+// (attachment indices; VK_ATTACHMENT_UNUSED: none)
+typedef struct { u32 vk, dxgi, samples, load, stencil_load, first; } VAttach;
+typedef struct { u32 n_color, color[8], resolve[8], depth; } VSubpass;
+typedef struct { VHdr h; u32 n_att, n_sub; VAttach *att; VSubpass *sub; } VRenderPass;
+typedef struct { VHdr h; u32 n, width, height, layers; VImageView **views; } VFramebuffer;
+// a pipeline: its GPU_R_PSO's id, and what a command buffer says about it when it is bound or draws (bind 0 graphics, 1
+// compute; topology GPU_L_TOPOLOGY's; dyn: which states are dynamic, by bit (VkDynamicState); the static viewport,
+// scissor, blend constants and stencil reference; strides of its vertex buffers; nodraw: rasterizer discard)
+typedef struct { VHdr h; u32 id, bind, root, n_sets, push_words, topo, nodraw, dyn, n_vb, stride[16], bias_on, stencil_ref, has_vp, has_sc;
+  float vp[6], blend[4]; s32 sc[4]; } VPipeline;
+// a query pool: a guest buffer of results (u64 each; a GPU_R_RESOURCE buffer for occlusion, which the queue resolves
+// into) and after them a u64 for each, nonzero when the result is there
+typedef struct { VHdr h; u32 type, count, id; u64 words; } VQueryPool;
 
 #define VOBJ(T, kind_, a) ((T *)vk_obj(a, kind_))
 void *vk_obj(u64 a, u32 kind);                 // the structure at guest address a if it is of that kind, else 0
@@ -51,3 +87,13 @@ enum { F_S = 1, F_F = 2, F_R = 4, F_B = 8, F_D = 16, F_U = 32, F_V = 64, F_INT =
 u32 vk_format_caps(u32 vk);
 void vk_signal_rec(u32 op, VSync *s, u64 value);   // GPU_R_SIGNAL or GPU_R_WAIT on a fence or timeline semaphore
 void vk_queue_idle(VQueue *q);                     // returns once the work submitted to q so far has run
+// for the surface and swap chain (vulkan_wsi.c): a new structure of a kind (zeroed, its header set) and its end; an
+// image bound (its GPU_R_RESOURCE texture made, as vkBindImageMemory makes it)
+void *vk_new(u32 kind, size_t size);
+void vk_free(void *p);
+s32 vk_bind_image(VImage *im, VMemory *m);
+// the window's surfaces and swap chains, and VK_EXT_debug_utils' messengers (kinds apart from the enum above's)
+enum { VO_SURFACE = 0x100, VO_SWAPCHAIN, VO_MESSENGER };
+// rt/windows-x64/dxgi_swapchain.c: a desktop app's frame shown (rt_gpu_present, SW_EXIT_FRAMES, input, the session,
+// the frame's time)
+void rt_desktop_present(u32 resource, u64 frame, u32 interval);
