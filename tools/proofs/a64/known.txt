@@ -1,7 +1,32 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The A64 forms `tools/proofs/run.sh a64` does not prove today, each with its kinds of failure (prove.py: result,
-# stop, ub; in that order), and the forms `check.sh test` lets differ from Unicorn or not be lifted. The leg fails when
-# a run finds another list: a new failure, or one of these gone, and then its line goes too.
+# stop, ub; in that order), and the forms `check.sh test` lets differ from Unicorn, not be lifted, or have undefined
+# behaviour in C. The leg fails when a run finds another list: a new failure, or one of these gone, and then its line
+# goes too.
+
+# check.sh test's floating-point and SIMD forms whose lifted C has undefined behaviour in C (ubcheck.h; UBSan's
+# signed-integer checks), with the vectors fpemu.c draws. Each gives Unicorn's result at -O1 today, but clang may
+# assume the overflow never happens. 16-bit lanes: u16 * u16 is int * int in C, which overflows past 2^31 - 1
+mul_v34h_v44h_v54h ub
+mla_v34h_v44h_v54h ub
+mls_v34h_v44h_v54h ub
+mul_v38h_v48h_v58h ub
+mla_v38h_v48h_v58h ub
+mls_v38h_v48h_v58h ub
+mla_v38h_v48h_v5h_3 ub
+# ABS .2d: VGETS's i64 negated, which overflows for INT64_MIN
+abs_v32d_v42d ub
+# SMLAL and SMLAL2: the accumulator is i32 or i64, and its sum overflows
+smlal_v34s_v44h_v54h ub
+smlal2_v34s_v48h_v58h ub
+smlal_v32d_v42s_v52s ub
+smlal2_v32d_v44s_v54s ub
+# SSUBW2 .2d: VGETS's i64 minus the widened lane (SADDW's sum too, with other vectors)
+ssubw2_v32d_v42d_v54s ub
+# SQRDMLAH and SQRDMLSH: a64.h's LQDMULH shifts the accumulator, a negative i128, left
+sqrdmlah_v38h_v48h_v58h ub
+sqrdmlsh_v34s_v44s_v54s ub
+sqrdmlah_v34s_v44s_v5s_2 ub
 
 # (no form since 2026-12-08: the 36 forms of docs/research/formal-verification.md's AArch64 section were fixed in
 # crates/lifter/src/a64.rs and tools/multiisa/a2c/a2c.py)

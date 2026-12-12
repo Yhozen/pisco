@@ -414,6 +414,17 @@ for w, size in ((64, 8), (32, 4)):
     for op in ('ldaxp', 'ldxp'):
         form('atomic', f'lse_{op}{w}', f'{op} {r(3, w)}, {r(6, w)}, [x4]',
              f'{{uint64_t a_=a_aligned(s,{g(4, 64)},{2 * size});{put(3, w, f"a_load(s,a_,{size})")}{put(6, w, f"a_load(s,a_+{size},{size})")}}}')
+# The exclusive stores, as the lifter has them: one thread, so a store always happens and its status is 0. Unicorn's
+# monitor fails a store with no exclusive load before it (status 1, nothing stored), so the specification stands in for
+# it here (UNICORN_WRONG); the prover checks the lifted C against the specification as for any form.
+for op, size, w in (('stxr', 8, 64), ('stlxr', 4, 32), ('stxrb', 1, 32), ('stlxrb', 1, 32), ('stxrh', 2, 32), ('stlxrh', 2, 32)):
+    form('atomic', f'lse_{op}{w}', f'{op} w5, {r(3, w)}, [x4]',
+         f'{{uint64_t a_=a_aligned(s,{g(4, 64)},{size});a_store(s,a_,{size},{g(3, w)}&{u(2 ** (8 * size) - 1)});{put(5, 32, "0")}}}')
+    UNICORN_WRONG.add(f'lse_{op}{w}')
+for op, size, w in (('stxp', 8, 64), ('stlxp', 4, 32)):
+    form('atomic', f'lse_{op}{w}', f'{op} w5, {r(3, w)}, {r(6, w)}, [x4]',
+         f'{{uint64_t a_=a_aligned(s,{g(4, 64)},{2 * size});a_store(s,a_,{size},{g(3, w)});a_store(s,a_+{size},{size},{g(6, w)});{put(5, 32, "0")}}}')
+    UNICORN_WRONG.add(f'lse_{op}{w}')
 for c, poly in (('', 0xedb88320), ('c', 0x82f63b78)):
     for sfx, n, w in (('b', 1, 32), ('h', 2, 32), ('w', 4, 32), ('x', 8, 64)):
         form('crc', f'crc32{c}{sfx}', f'crc32{c}{sfx} w3, w4, {r(5, w)}',
@@ -453,6 +464,8 @@ form('ibranch', 'ret_x4', 'ret x4', f's->next={g(4, 64)};')
 
 # ---- TPIDRRO_EL0: Darwin's thread pointer, which a program only reads; 0 here, as on Linux and in Unicorn ----
 form('sysreg', 'mrs_tpidrro', 'mrs x3, tpidrro_el0', put(3, 64, '0'))
+form('sysreg', 'mrs_cntfrq', 'mrs x3, cntfrq_el0', put(3, 64, '24000000'))   # (Apple's 24 MHz, as the runtimes' CNTVCT; QEMU has its own)
+UNICORN_WRONG.add('mrs_cntfrq')
 # PSTATE's DIT and SSBS: 0 when a form starts, as Unicorn's; MSR changes no register
 form('sysreg', 'mrs_dit', 'mrs x3, dit', put(3, 64, '0'))
 form('sysreg', 'mrs_ssbs', 'mrs x3, ssbs', put(3, 64, '0'))

@@ -404,7 +404,7 @@ reasoning and the measurements that chose it: [folded](folded.md#kernel-as-an-ap
   `fjcvtzs`, LSE, CRC32, FlagM, Darwin's registers; then (2026-12-11) FEAT_FP16, AES, PMULL, SHA-1/256/512, SHA-3,
   SM3, SM4 and the NEON forms Apple's compilers emit (98 Homebrew arm64 programs: 29,278 words refused, now 2,340,
   all SVE or data), MTE with tag access off, FCMA, FHM, FRINTTS, I8MM, the ID registers. Every word of iDroid's ISA
-  census classes is lifted, and its probes, its commpage's features and its emulated registers. 1,394 + 1,507 forms
+  census classes is lifted, and its probes, its commpage's features and its emulated registers. 1,403 + 1,507 forms
   run in Unicorn's max CPU, 0 differ. Not lifted: SVE, SME (iDroid tells iOS it has neither); not run: iOS itself
   (Darwin's system calls, Mach-O).
 - **Research, upstream's x86-64 as the base** (x86-paths.md, section 11): unkernel's `x86-exp` runs x86-64 programs as

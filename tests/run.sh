@@ -86,7 +86,7 @@
 #            tools/proofs/rv64/known.txt (none). Before that rounding.c: rv64.h's rounding modes other than to
 #            nearest against this machine's. 40 s. Skipped without llvm-mc, clang, the built lifter, or Unicorn's C
 #            library (pip install unicorn==2.1.4; PROOFS_PYTHON names the python3 it is in)
-#   a64insn  tools/proofs/a64/check.sh: 1,394 AArch64 integer, load, store and system forms (tools/proofs/a64/gen.py)
+#   a64insn  tools/proofs/a64/check.sh: 1,403 AArch64 integer, load, store and system forms (tools/proofs/a64/gen.py)
 #            assembled (llvm-mc), lifted one word at a time (`lifter --a64-one`), and run in Unicorn (QEMU's AArch64
 #            core: this step's CPU) from 2,000 states each, against the lifted C with the real rt/linux-a64/a64.h and
 #            against a64spec.h, written from the Arm ARM; then 1,507 floating-point, vector and SIMD&FP load and
