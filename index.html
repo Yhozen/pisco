@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>The speed gate's limit on GitHub's runners is 5 %, from their measured noise <span class="d">2026-12-12</span><span class="tag">PR #306</span></h3>
+<p><code>tools/perf/ab.sh</code> failed a workload in CI only when it was 10 % slower (or twice its noise), a number set before the
+runners' noise was known. 22 runs of the speed jobs (66 workload results, most from pull requests that did not
+change the games' code) moved Narbacular Drop's level by at most +4.1 % and Tag's level 2 by at most 2.3 %;
+Narbacular Drop's tutorial, a window of 0.1 ms a frame, by +5.3 %. The floor in CI is now 5 %, and 10 % for the
+tutorial. A new variable, <code>PERF_LIMITS</code>, gives a workload a floor of its own (<code>nd:tutorial=10</code>).</p>
+<ul>
+<li><b>Checked</b>: with these floors none of the 66 would have failed (at 3 % for all, 4 would have). A test on made-up times: +4.5 % passes at 5 %; +8 % on the tutorial passes at 10 % and fails without <code>PERF_LIMITS</code>.</li>
+</ul>
+
 <h3>xadd of a register with itself ends with the sum <span class="d">2026-12-12</span><span class="tag">PR #305</span></h3>
 <p><code>xadd ecx, ecx</code> left ECX as it was; the CPU leaves the sum (it writes the source, then the destination). The lifter
 wrote them the other way round. insnseq32 found it (finding 14 on the research page), and <code>known32seq.txt</code> listed it.
@@ -24,6 +34,17 @@ The lifter now writes the source first. The fixed case <code>xadd_same</code> (3
 one.</p>
 <ul>
 <li><b>Cost</b>: none. The cost table's 5,001 forms give the same wasm. Neither game has a register <code>xadd</code>: Narbacular Drop has no <code>xadd</code>, and Tag.exe and its <code>d3dx9_35.dll</code> have 83, all with memory, which another emitter writes.</li>
+</ul>
+
+<h3>The speed gate runs when what the games are built from changes <span class="d">2026-12-12</span><span class="tag">PR #304</span></h3>
+<p><code>proofs.yml</code> ran on a pull request only when <code>rt/cpu.h</code>, <code>rt/avx.h</code>, the lifter or the proof and speed tools
+changed. #278 changed <code>rt/process.c</code> and <code>rt/kernel32.c</code>, which the two games compile, and Tag's recorded trace moved
+on <code>main</code> with no job to see it; the next pull requests that did start the workflow failed <code>speed (tag)</code> on their
+base side. The list now also names the runtime's core (<code>rt/*.c</code>, <code>rt/*.h</code>), <code>rt/windows/</code>, <code>rt/windows-x86/</code>,
+<code>bases/windows-x86/</code>, <code>crates/pisco/</code>, the two games' recipes, <code>fixtures/perf32/</code>, <code>fixtures/bench/</code> and
+<code>packaging/toolchain.lock</code>. Another platform's runtime (<code>rt/windows-x64/</code>, the Vulkan work) does not start it.</p>
+<ul>
+<li><b>Cost</b>: on such a pull request, the four prove legs (1 to 8 minutes each when their store is warm), Narbacular Drop's speed job (about 5 minutes) and Tag's (about 32).</li>
 </ul>
 
 <h3>Why Tag's work depends on its heap's addresses <span class="d">2026-12-12</span><span class="tag">PR #295</span></h3>
