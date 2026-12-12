@@ -57,6 +57,7 @@ const rangesPart = (l, a, e, inside) => {
   if (!inside && a < e) out.push([a, e]);
   return out;
 };
+const RGB32 = { 6: 12, 7: 12, 8: 12 };   // (the texel bytes of formats WebGPU has no texture of: a SPIR-V texel buffer's)
 const SRGB = { rgba8unorm: 'rgba8unorm-srgb', 'rgba8unorm-srgb': 'rgba8unorm', bgra8unorm: 'bgra8unorm-srgb', 'bgra8unorm-srgb': 'bgra8unorm' };
 const BLEND = [null, 'zero', 'one', 'src', 'one-minus-src', 'src-alpha', 'one-minus-src-alpha', 'dst-alpha', 'one-minus-dst-alpha', 'dst', 'one-minus-dst', 'src-alpha-saturated', null, null, 'constant', 'one-minus-constant', 'src1', 'one-minus-src1', 'src1-alpha', 'one-minus-src1-alpha'];
 const BLEND_OP = [null, 'add', 'subtract', 'reverse-subtract', 'min', 'max'];
@@ -151,7 +152,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // each made one, at hundreds of draws a frame; resources are not destroyed inside a segment)
   const layouts = new WeakMap(), ids = new WeakMap(); let nextId = 1;
   const idOf = (o) => { let i = ids.get(o); if (!i) ids.set(o, i = nextId++); return i; };
-  const skip = (why) => { stats.skipped[why] = (stats.skipped[why] || 0) + 1; };
+  // (shader: the digests a pipeline without a translation lacks: stats.skippedBy counts its draws and dispatches by them)
+  const skip = (why, shader) => {
+    stats.skipped[why] = (stats.skipped[why] || 0) + 1;
+    if (shader) { stats.skippedBy ??= {}; stats.skippedBy[shader] = (stats.skippedBy[shader] || 0) + 1; }
+  };
   const warned = {};   // what is said once a run
 
   const findVA = (va) => {
@@ -349,10 +354,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // SPIR-V one's is the one the pipeline state's trailer names (its WGSL name, from the JSON's entries), and its
   // overrides are the trailer's specialization constants that the translation kept (@id(n): by "n"; one frozen at build
   // time to another value is said once), and in a vertex shader pisco_ysign.
-  // (slot: the desc's shader field, GPU_PSO_TRAILER's; ysign: -1, or +1 for a negative-height viewport)
+  // A SPIR-V texel buffer's format is an override of its translation (spirv-prep.js texelBuffers), set from the bound
+  // view's.
+  // (slot: the desc's shader field, GPU_PSO_TRAILER's; ysign: -1, or +1 for a negative-height viewport; texels: the
+  // texel buffers' formats, "<slot>.<override>=<DXGI format>,...")
   const said = new Set();
   const once = (k, text) => { if (!said.has(k)) { said.add(k); log(text); } };
-  const programmable = (p, sh, slot, stage, ysign = -1) => {
+  const programmable = (p, sh, slot, stage, ysign = -1, texels = '') => {
     const out = { module: sh.module, entryPoint: 'main' };
     if (!sh.info.spirv) return out;
     const t = p.trailer?.[slot], e = t?.entry ? sh.info.entries?.find((x) => x.name === t.entry && x.stage === stage) : null;
@@ -366,16 +374,17 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (f && f.bits !== bits) once(`frozen|${sh.digest}|${id}|${bits}`, `gpu: shader ${sh.digest}: specialization constant ${id} is ${bits >>> 0} here, frozen at ${f.bits} when it was translated`);
     }
     if (stage === 'vertex' && sh.info.ysign) constants[sh.info.ysign] = ysign;
+    for (const kv of texels ? texels.split(',') : []) { const [k, f] = kv.split('='), [s, name] = k.split('.'); if (+s === slot) constants[name] = +f; }
     if (Object.keys(constants).length) out.constants = constants;
     return out;
   };
   // a compute pipeline state's WebGPU pipeline, once (and once for each set of storage formats it is bound with)
-  const computePipeline = async (p, formats = '') => {
-    const key = `c${p.id}|${formats}`; let pl = pipelineCache.get(key);
+  const computePipeline = async (p, formats = '', texels = '') => {
+    const key = `c${p.id}|${formats}|${texels}`; let pl = pipelineCache.get(key);
     if (pl !== undefined) return pl;
     let cs = p.cs ? await p.cs : null; if (!cs) { pipelineCache.set(key, null); return null; }
     if (formats) cs = storageAs(cs, formats);
-    try { pl = await device.createComputePipelineAsync({ layout: 'auto', compute: programmable(p, cs, 0, 'compute') }); } catch (e) { log(`gpu: compute pipeline ${p.id}: ${e.message}`); pl = null; }
+    try { pl = await device.createComputePipelineAsync({ layout: 'auto', compute: programmable(p, cs, 0, 'compute', -1, texels) }); } catch (e) { log(`gpu: compute pipeline ${p.id}: ${e.message}`); pl = null; }
     pl && (pl.stages = [cs], pl.visibility = [0]);
     pipelineCache.set(key, pl);
     return pl;
@@ -388,10 +397,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // a DXIL container is translated; a console one (RDNA2 code) is not: its pipeline draws nothing
     const digestOf = shaderDigest;
     const p = { id, rootId, kind };
-    if (kind === 1) { const cs = blob(8); p.cs = cs && shader(digestOf(cs), cs); p.csBlob = cs; if (isSpirv(cs)) { p.spirv = true; p.trailer = psoTrailer(g, at, n, d + GPU.PSO_TRAILER_COMPUTE); } psos.set(id, p); return; }
+    if (kind === 1) { const cs = blob(8); p.cs = cs && shader(p.csDigest = digestOf(cs), cs); p.csBlob = cs; if (isSpirv(cs)) { p.spirv = true; p.trailer = psoTrailer(g, at, n, d + GPU.PSO_TRAILER_COMPUTE); } psos.set(id, p); return; }
     const vs = blob(8), ps = blob(24);
     if (isSpirv(vs)) { p.spirv = true; p.trailer = psoTrailer(g, at, n, d + GPU.PSO_TRAILER_GRAPHICS); }
-    p.vsBlob = vs; p.vs = vs && shader(digestOf(vs), vs); p.ps = ps && shader(digestOf(ps), ps);
+    p.vsBlob = vs; p.vs = vs && shader(p.vsDigest = digestOf(vs), vs); p.ps = ps && shader(p.psDigest = digestOf(ps), ps);
     p.blend = { a2c: r32(120), independent: r32(124), rt: [] };
     for (let i = 0; i < 8; i++) { const o = 128 + 40 * i; p.blend.rt.push({ enable: r32(o), src: r32(o + 8), dst: r32(o + 12), op: r32(o + 16), srcA: r32(o + 20), dstA: r32(o + 24), opA: r32(o + 28), mask: dv.getUint8(d + o + 36) }); }
     p.sampleMask = r32(448);
@@ -407,11 +416,17 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     p.dsv = r32(612); p.samples = r32(616) || 1;
     psos.set(id, p);
   }
-  async function renderPipeline(p, st, colorFormats, depthFormat, samples, ibFormat, alias = '') {
+  // the stages of a pipeline state that have no translation, by digest ('' when they all have one)
+  const missing = async (p) => {
+    const out = [];
+    for (const [sh, d] of [[p.cs, p.csDigest], [p.vs, p.vsDigest], [p.ps, p.psDigest]]) if (sh && !(await sh)) out.push(d);
+    return out.join('+');
+  };
+  async function renderPipeline(p, st, colorFormats, depthFormat, samples, ibFormat, alias = '', texels = '') {
     const strides = p.elements.map((e) => st.vbs[e.slot]?.stride ?? 0).join(',');
     const bias = st.bias ? st.bias.join('/') : '';
     const ysign = p.spirv && st.vp && st.vp[3] < 0 ? 1 : -1;   // (a SPIR-V pipeline drawn with a negative-height viewport)
-    const key = `${p.id}|${st.topo}|${strides}|${ibFormat ?? ''}|${colorFormats.join(',')}|${depthFormat}|${samples}|${bias}|${alias}${p.spirv ? `|${ysign}` : ''}`;
+    const key = `${p.id}|${st.topo}|${strides}|${ibFormat ?? ''}|${colorFormats.join(',')}|${depthFormat}|${samples}|${bias}|${alias}${p.spirv ? `|${ysign}|${texels}` : ''}`;
     let pl = pipelineCache.get(key);
     if (pl !== undefined) return pl;
     const vs = await p.vs; let ps = p.ps ? await p.ps : null;
@@ -445,12 +460,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const topology = TOPOLOGY[st.topo] || 'triangle-list';
     const desc = {
       layout: 'auto',
-      vertex: { ...programmable(p, vs, 0, 'vertex', ysign), buffers },
+      vertex: { ...programmable(p, vs, 0, 'vertex', ysign, texels), buffers },
       primitive: { topology, cullMode: [null, 'none', 'front', 'back'][p.raster.cull] || 'none', frontFace: p.raster.ccw ? 'ccw' : 'cw', unclippedDepth: false },
       multisample: { count: samples, mask: p.sampleMask >>> 0, alphaToCoverageEnabled: !!p.blend.a2c },
     };
     if (topology.endsWith('strip') && ibFormat) desc.primitive.stripIndexFormat = ibFormat;
-    if (ps) desc.fragment = { ...programmable(p, ps, 1, 'pixel'), targets };
+    if (ps) desc.fragment = { ...programmable(p, ps, 1, 'pixel', -1, texels), targets };
     if (depthFormat) {
       const face = (f) => ({ compare: COMPARE[f.func] || 'always', failOp: STENCIL_OP[f.fail] || 'keep', depthFailOp: STENCIL_OP[f.depthFail] || 'keep', passOp: STENCIL_OP[f.pass] || 'keep' });
       desc.depthStencil = { format: depthFormat, depthWriteEnabled: !!(p.depth.enable && p.depth.write), depthCompare: p.depth.enable ? COMPARE[p.depth.func] || 'less' : 'always' };
@@ -605,6 +620,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         const gkey = `${b.group}/${b.binding}`;
         groups[b.group] ??= new Map();
         if (groups[b.group].has(b.binding)) continue;
+        // (writes: a UAV some stage may write; a SPIR-V storage buffer every stage reads only is not read back)
+        const writes = b.kind === 'uav' && !pl.stages.every((s2) => { const o = s2.info.resources.find((q) => q.group === b.group && q.binding === b.binding); return !o || o.readonly; });
         const kind = b.kind, type = stg.types[gkey] || '', isBuffer = type.startsWith('array') || type.startsWith('ptr') || !!stg.buffers?.has(gkey);
         let rr = resolve(bp, kind, b.space, b.register, pl.visibility?.[si] ?? 0);
         // a descriptor of another kind is no view of this one: null (a Direct3D 11 table shorter than the registers the
@@ -632,16 +649,16 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
               const c = depthAsFloat(r, enc, () => { endPass(); flushClears(); });
               resource = view(c, { format: c.format, dim: dimension, mip: d[4], mips: Math.min(d[5] === 0xFFFFFFFF || !d[5] ? r.mips - d[4] : d[5], r.mips - d[4]), slice: d[6], slices: dimension === '2d' || dimension === '3d' ? 1 : Math.max(1, Math.min(d[7] || r.depth, r.depth - d[6])) });
             } else resource = view(r, { format: f, dim: dimension, mip: d[4], mips: kind === 'uav' ? 1 : Math.min(d[5] === 0xFFFFFFFF || !d[5] ? r.mips - d[4] : d[5], r.mips - d[4]), slice: d[6], slices: dimension === '2d' || dimension === '3d' ? 1 : Math.max(1, Math.min(d[7] || r.depth, r.depth - d[6])), aspect: isDepth(r.format) ? 'depth-only' : 'all' });
-          } else if (r) { useBuffer(r); if (kind === 'uav') wrote(r); resource = { buffer: r.gpu }; }
+          } else if (r) { useBuffer(r); if (writes) wrote(r); resource = { buffer: r.gpu }; }
         } else if (rr?.desc && rr.desc[0] && (rr.desc[3] === 1 || rr.desc[3] === 11)) { // a buffer's view in a table: words first element, count, stride (0: 4 bytes); 11: Direct3D 11's BufferEx (images built before d3d11.c sent it as 1)
           // (a typed view's elements, stride 0: a SPIR-V texel buffer's are texels of its format; DXBC's translations
           // read 4-byte words)
-          const r = res.get(rr.desc[1]), e = rr.desc[6] || (stg.info.spirv && FORMATS[rr.desc[2]] ? texelBytes(FORMATS[rr.desc[2]]) : 4), off = rr.desc[4] * e, size = rr.desc[5] * e;
+          const r = res.get(rr.desc[1]), e = rr.desc[6] || (stg.info.spirv ? RGB32[rr.desc[2]] ?? (FORMATS[rr.desc[2]] ? texelBytes(FORMATS[rr.desc[2]]) : 4) : 4), off = rr.desc[4] * e, size = rr.desc[5] * e;
           if (r && r.dim === 0 && off % 256 === 0 && off < r.size) {
-            useBuffer(r, off, size || undefined); if (kind === 'uav') wrote(r, off, size || undefined);
+            useBuffer(r, off, size || undefined); if (writes) wrote(r, off, size || undefined);
             resource = { buffer: r.gpu, offset: off, size: Math.ceil(Math.min(size || r.size - off, r.size - off) / 4) * 4 };
           }
-        } else if (rr?.va) { const f = bufferAt(rr.va); if (f) { if (kind === 'uav') wrote(f.r); resource = { buffer: f.r.gpu, offset: f.offset }; } }
+        } else if (rr?.va) { const f = bufferAt(rr.va); if (f) { if (writes) wrote(f.r); resource = { buffer: f.r.gpu, offset: f.offset }; } }
         // a null view (a slot Direct3D 11 left empty, a null descriptor) reads zeros: a texture or buffer of zeros
         if (!resource && kind !== 'sampler' && rr && (rr.desc ? !rr.desc[0] : !rr.va)) resource = nullResource(kind, isBuffer ? 'array' : type);
         // a buffer's view where the shader reads a texture, or the other way round: what an empty slot reads
@@ -695,6 +712,19 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       }
       return out.join(',');
     };
+    // a SPIR-V pipeline's texel buffers: the formats of the views bound, as programmable() takes them
+    const texelFormats = async (p, bp) => {
+      const out = [];
+      for (const [slot, sp] of bp ? [[0, p.cs]] : [[0, p.vs], [1, p.ps]]) {
+        const sh = sp && await sp; if (!sh) continue;
+        for (const r of sh.info.resources) {
+          if (!r.texel) continue;
+          const d = resolve(bp, 'srv', r.space, r.register)?.desc;
+          if (d && d[0] === GPU.D_SRV) out.push(`${slot}.${r.texel}=${d[2]}`);
+        }
+      }
+      return out.join(',');
+    };
     // (indirect: [buffer resource, offset]: the arguments are the GPU's, at that offset; args is then unused)
     const draw = async (indexed, args, ibOverride, indirect) => {
       const p = psos.get(st.pso); if (!p || p.kind !== 0) return skip('no graphics pipeline state');
@@ -703,7 +733,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (!beginPass()) return skip('no render target');
       let ib = null;
       if (indexed) { ib = ibOverride ?? (st.ib && { ...st.ib, at: bufferAt(st.ib.va, st.ib.size) }); if (!ib?.at) return skip('no index buffer'); }
-      const pl = await renderPipeline(p, st, passFormats, passDepth, passSamples, ib?.format, await sharedViews(p)); if (!pl) return skip('no pipeline');
+      const pl = await renderPipeline(p, st, passFormats, passDepth, passSamples, ib?.format, await sharedViews(p), p.spirv ? await texelFormats(p, 0) : ''); if (!pl) return skip('no pipeline', await missing(p));
       const bgs = bindGroups(pl, 0); if (!bgs) return skip('a binding is missing');
       if (!pass) beginPass(); // (awaiting the pipeline never ends a pass; kept for safety)
       pass.setPipeline(pl);
@@ -748,7 +778,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const dispatch = async (a, indirect) => {
       const p = psos.get(st.pso); if (!p || p.kind !== 1) return skip('no compute pipeline state');
       if (indirect && !argsBuffer(indirect, 12)) return skip('an indirect dispatch without its buffer');
-      const pl = await computePipeline(p, await storageFormats(p)); if (!pl) return skip('no compute pipeline');
+      const pl = await computePipeline(p, await storageFormats(p), p.spirv ? await texelFormats(p, 1) : ''); if (!pl) return skip('no compute pipeline', await missing(p));
       endPass(); flushClears();
       const bgs = bindGroups(pl, 1); if (!bgs) return skip('a binding is missing');
       const cp = enc.beginComputePass(); cp.setPipeline(pl);

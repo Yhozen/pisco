@@ -107,7 +107,11 @@ each stage's entry point by name and its specialization constants (constant id, 
 translation's overrides by `@id`. Its push constants are root constants at space `GPU_PUSH_SPACE` (9), register 0,
 which the translation reads at `@group(0) @binding(900)`. A SPIR-V pipeline drawn with a negative-height viewport
 (`GPU_L_VIEWPORTS`, Vulkan's flipped viewport) is drawn with the viewport made positive and the vertex shader's
-override `pisco_ysign` at +1 (-1 otherwise).
+override `pisco_ysign` at +1 (-1 otherwise). A SPIR-V translation's uniform texel buffer (a resource of its JSON with
+`texel`) is a storage buffer of words that the shader decodes itself: a host sets the override `texel` names to the
+DXGI format of the view bound there (the descriptor's word 2) when it makes the pipeline. A storage buffer whose
+resource says `readonly` in every stage of the pipeline is not copied back to the guest after the work: the guest may
+have written that memory since (vkQuake's visibility buffer, which `indirect.comp` reads).
 
 ## `SW_*` variables
 

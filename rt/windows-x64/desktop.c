@@ -28,6 +28,8 @@ IMP(user32, GetSystemMetrics) {
   }
 }
 IMP(user32, GetSystemMetricsForDpi) { imp_user32_GetSystemMetrics(c); }
+// The screen, for rt/gdk/window.c: where a window is maximised, and the largest a framed window becomes
+void rt_window_screen(s32 *w, s32 *h) { *w = SCREEN_W; *h = SCREEN_H; }
 // (hdc, clip rect, procedure, data): the procedure is called once, for the one monitor (its rectangle in guest memory)
 IMP(user32, EnumDisplayMonitors) {
   static u64 r; if (!r) { r = (uptr)calloc(1, 16); M32(r + 8) = SCREEN_W; M32(r + 12) = SCREEN_H; }
@@ -74,7 +76,10 @@ IMP(user32, EnumDisplaySettingsW) {
   RET(1);
 }
 IMP(user32, EnumDisplaySettingsExW) { imp_user32_EnumDisplaySettingsW(c); }
-IMP(user32, ChangeDisplaySettingsW) { RET(0); }     // DISP_CHANGE_SUCCESSFUL: the mode stays what it is
+// (DEVMODEW * or 0, flags) and (device, DEVMODEW * or 0, window, flags, parameter): DISP_CHANGE_SUCCESSFUL (0) for any
+// mode, and the display keeps its one mode (the canvas takes the frame's size). Windows answers a mode the display
+// lacks with DISP_CHANGE_BADMODE; here a title that asks for another mode goes on as it did before the one display.
+IMP(user32, ChangeDisplaySettingsW) { RET(0); }
 IMP(user32, ChangeDisplaySettingsExW) { RET(0); }
 // The display configuration API (monitor names): not there (ERROR_NOT_SUPPORTED); callers fall back to EnumDisplayDevices
 IMP(user32, GetDisplayConfigBufferSizes) { RET(50); }
