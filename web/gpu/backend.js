@@ -5,6 +5,9 @@
 // a present draws the frame into the canvas. Shaders come translated ahead of time (tools/shader-prep.mjs):
 // <title folder>/shaders/<container digest>.wgsl + .json, bindings by register (dxil2spv.cpp's scheme). A DXBC
 // shader that has none (one the app compiled at run time) is translated here, from the bytes its pipeline state carries.
+// A SPIR-V one (Vulkan's) is named by the SHA-256 of its bytes (spirv.js); its pipeline state's trailer gives each
+// stage's entry point and specialization constants (WGSL overrides by @id), and a negative-height viewport draws it
+// with y not flipped (the override pisco_ysign, rt/d3d12_cmd.h).
 // A front end that is not Direct3D 12 (Direct3D 9) sends explicit records instead: explicit.js runs those, on
 // the same resources and with the same present.
 import { GPU } from './cmd.gen.js';
@@ -13,6 +16,7 @@ import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { startExplicit } from './explicit.js';
 import { isExplicit } from './records.js';
 import { translate, isDxbc } from './dxbc2wgsl.js';
+import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
 import { passProbe as makePassProbe } from './probe.js';
 
 const FORMATS = {
@@ -241,8 +245,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       } else { log(`gpu: shader ${digest} has no translation (tools/shader-prep.mjs)`); return null; }
       const module = device.createShaderModule({ code });
       const types = {};
-      for (const m of code.matchAll(/@group\((\d+)\) @binding\((\d+)\)\s*var(?:<[^>]*>)?\s+\w+\s*:\s*([^;]+);/g)) types[`${m[1]}/${m[2]}`] = m[3].trim();
-      return { digest, module, info, types, code };
+      // (a SPIR-V translation's buffers are structs: which bindings are buffers is said by their address space)
+      const buffers = new Set();
+      for (const m of code.matchAll(/@group\((\d+)\) @binding\((\d+)\)\s*var(<[^>]*>)?\s+\w+\s*:\s*([^;]+);/g)) { types[`${m[1]}/${m[2]}`] = m[4].trim(); if (info.spirv && /^<(storage|uniform)/.test(m[3] || '')) buffers.add(`${m[1]}/${m[2]}`); }
+      return { digest, module, info, types, code, buffers };
     })());
     return shaders.get(digest);
   };
@@ -252,7 +258,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // 128; WebGPU's limit is 1000): its own module, its resources' bindings and its types' keys.
   const STAGE_SHIFT = 500;
   const shifted = (sh) => sh.shifted ??= {
-    digest: sh.digest, code: sh.code, info: { ...sh.info, resources: sh.info.resources.map((b) => ({ ...b, binding: b.binding + STAGE_SHIFT })) },
+    digest: sh.digest, code: sh.code, buffers: sh.buffers, info: { ...sh.info, resources: sh.info.resources.map((b) => ({ ...b, binding: b.binding + STAGE_SHIFT })) },
     module: device.createShaderModule({ code: sh.code.replace(/@binding\((\d+)\)/g, (m, b) => `@binding(${+b + STAGE_SHIFT})`) }),
     types: Object.fromEntries(Object.entries(sh.types).map(([k, v]) => { const [g, b] = k.split('/'); return [`${g}/${+b + STAGE_SHIFT}`, v]; })),
   };
@@ -266,7 +272,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const code = sh.code.replace(/^@group\(1\) @binding\((\d+)\) var t\d+:[^;]*;\n?/gm, (x, b) => (to.has(+b) ? '' : x))
         .replace(/\bt(\d+)\b/g, (x, r) => (to.has(+r) ? `t${to.get(+r)}` : x));
       const gone = (b) => b.group === 1 && to.has(b.binding);
-      v = { digest: sh.digest, code, info: { ...sh.info, resources: sh.info.resources.filter((b) => !gone(b)) }, module: device.createShaderModule({ code }),
+      v = { digest: sh.digest, code, buffers: sh.buffers, info: { ...sh.info, resources: sh.info.resources.filter((b) => !gone(b)) }, module: device.createShaderModule({ code }),
         types: Object.fromEntries(Object.entries(sh.types).filter(([k]) => { const [g, b] = k.split('/'); return !gone({ group: +g, binding: +b }); })) };
       m.set(alias, v);
       if (m.size <= 4) log(`gpu: shader ${sh.digest}: ${[...to].map(([x, y]) => `t${x} as t${y}`).join(', ')} (bound to the same view; the stage's textures are too many)`);
@@ -334,10 +340,34 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     if (!v) {
       const to = new Map(formats.split(',').map((x) => x.split('=')));
       const code = sh.code.replace(/^(@group\(3\) @binding\((\d+)\) var u\d+: texture_storage_\w+<)\w+(, \w+>;)/gm, (x, a, b, z) => (to.has(b) ? a + to.get(b) + z : x));
-      v = { digest: sh.digest, code, info: sh.info, module: device.createShaderModule({ code }), types: sh.types };
+      v = { digest: sh.digest, code, info: sh.info, module: device.createShaderModule({ code }), types: sh.types, buffers: sh.buffers };
       m.set(formats, v);
     }
     return v;
+  };
+  // A stage of a pipeline: its module, entry point and overrides. A DXBC or DXIL translation's entry point is `main`. A
+  // SPIR-V one's is the one the pipeline state's trailer names (its WGSL name, from the JSON's entries), and its
+  // overrides are the trailer's specialization constants that the translation kept (@id(n): by "n"; one frozen at build
+  // time to another value is said once), and in a vertex shader pisco_ysign.
+  // (slot: the desc's shader field, GPU_PSO_TRAILER's; ysign: -1, or +1 for a negative-height viewport)
+  const said = new Set();
+  const once = (k, text) => { if (!said.has(k)) { said.add(k); log(text); } };
+  const programmable = (p, sh, slot, stage, ysign = -1) => {
+    const out = { module: sh.module, entryPoint: 'main' };
+    if (!sh.info.spirv) return out;
+    const t = p.trailer?.[slot], e = t?.entry ? sh.info.entries?.find((x) => x.name === t.entry && x.stage === stage) : null;
+    if (t?.entry && !e) once(`entry|${sh.digest}|${t.entry}`, `gpu: shader ${sh.digest} has no ${stage} entry point "${t.entry}"; using its first`);
+    out.entryPoint = e?.wgsl ?? sh.info.entries?.find((x) => x.stage === stage)?.wgsl ?? sh.info.entry ?? 'main';
+    const constants = {};
+    for (const [id, bits] of t?.spec || []) {
+      const s = sh.info.specs?.find((x) => x.id === id);
+      if (s) { constants[String(id)] = specValue(s.type, bits); continue; }
+      const f = sh.info.frozen?.find((x) => x.id === id);
+      if (f && f.bits !== bits) once(`frozen|${sh.digest}|${id}|${bits}`, `gpu: shader ${sh.digest}: specialization constant ${id} is ${bits >>> 0} here, frozen at ${f.bits} when it was translated`);
+    }
+    if (stage === 'vertex' && sh.info.ysign) constants[sh.info.ysign] = ysign;
+    if (Object.keys(constants).length) out.constants = constants;
+    return out;
   };
   // a compute pipeline state's WebGPU pipeline, once (and once for each set of storage formats it is bound with)
   const computePipeline = async (p, formats = '') => {
@@ -345,7 +375,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     if (pl !== undefined) return pl;
     let cs = p.cs ? await p.cs : null; if (!cs) { pipelineCache.set(key, null); return null; }
     if (formats) cs = storageAs(cs, formats);
-    try { pl = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: cs.module, entryPoint: 'main' } }); } catch (e) { log(`gpu: compute pipeline ${p.id}: ${e.message}`); pl = null; }
+    try { pl = await device.createComputePipelineAsync({ layout: 'auto', compute: programmable(p, cs, 0, 'compute') }); } catch (e) { log(`gpu: compute pipeline ${p.id}: ${e.message}`); pl = null; }
     pl && (pl.stages = [cs], pl.visibility = [0]);
     pipelineCache.set(key, pl);
     return pl;
@@ -356,10 +386,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const d = at + 16, dv = new DataView(g.buf), r32 = (o) => dv.getUint32(d + o, true), f32 = (o) => dv.getFloat32(d + o, true);
     const blob = (o) => { const off = Number(dv.getBigUint64(d + o, true)), size = Number(dv.getBigUint64(d + o + 8, true)); return off && size ? g.copy(at + off, size) : null; };
     // a DXIL container is translated; a console one (RDNA2 code) is not: its pipeline draws nothing
-    const digestOf = (b) => Array.from(b.subarray(4, 20), (x) => x.toString(16).padStart(2, '0')).join('');
+    const digestOf = shaderDigest;
     const p = { id, rootId, kind };
-    if (kind === 1) { const cs = blob(8); p.cs = cs && shader(digestOf(cs), cs); p.csBlob = cs; psos.set(id, p); return; }
+    if (kind === 1) { const cs = blob(8); p.cs = cs && shader(digestOf(cs), cs); p.csBlob = cs; if (isSpirv(cs)) { p.spirv = true; p.trailer = psoTrailer(g, at, n, d + GPU.PSO_TRAILER_COMPUTE); } psos.set(id, p); return; }
     const vs = blob(8), ps = blob(24);
+    if (isSpirv(vs)) { p.spirv = true; p.trailer = psoTrailer(g, at, n, d + GPU.PSO_TRAILER_GRAPHICS); }
     p.vsBlob = vs; p.vs = vs && shader(digestOf(vs), vs); p.ps = ps && shader(digestOf(ps), ps);
     p.blend = { a2c: r32(120), independent: r32(124), rt: [] };
     for (let i = 0; i < 8; i++) { const o = 128 + 40 * i; p.blend.rt.push({ enable: r32(o), src: r32(o + 8), dst: r32(o + 12), op: r32(o + 16), srcA: r32(o + 20), dstA: r32(o + 24), opA: r32(o + 28), mask: dv.getUint8(d + o + 36) }); }
@@ -379,14 +410,15 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   async function renderPipeline(p, st, colorFormats, depthFormat, samples, ibFormat, alias = '') {
     const strides = p.elements.map((e) => st.vbs[e.slot]?.stride ?? 0).join(',');
     const bias = st.bias ? st.bias.join('/') : '';
-    const key = `${p.id}|${st.topo}|${strides}|${ibFormat ?? ''}|${colorFormats.join(',')}|${depthFormat}|${samples}|${bias}|${alias}`;
+    const ysign = p.spirv && st.vp && st.vp[3] < 0 ? 1 : -1;   // (a SPIR-V pipeline drawn with a negative-height viewport)
+    const key = `${p.id}|${st.topo}|${strides}|${ibFormat ?? ''}|${colorFormats.join(',')}|${depthFormat}|${samples}|${bias}|${alias}${p.spirv ? `|${ysign}` : ''}`;
     let pl = pipelineCache.get(key);
     if (pl !== undefined) return pl;
     const vs = await p.vs; let ps = p.ps ? await p.ps : null;
     if (!vs || (p.ps && !ps)) { pipelineCache.set(key, null); return null; }
     if (ps && alias) ps = aliased(ps, alias);
     const rs = rootsigs.get(p.rootId);
-    if (ps && rs?.params.some((q) => q.vis !== 0)) {
+    if (ps && !p.spirv && rs?.params.some((q) => q.vis !== 0)) {   // (Vulkan's stages share a set's descriptors: never shifted)
       const vsKeys = new Set(vs.info.resources.map((b) => `${b.group}/${b.binding}`));
       if (ps.info.resources.some((b) => vsKeys.has(`${b.group}/${b.binding}`))) ps = shifted(ps);
     }
@@ -413,12 +445,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const topology = TOPOLOGY[st.topo] || 'triangle-list';
     const desc = {
       layout: 'auto',
-      vertex: { module: vs.module, entryPoint: 'main', buffers },
+      vertex: { ...programmable(p, vs, 0, 'vertex', ysign), buffers },
       primitive: { topology, cullMode: [null, 'none', 'front', 'back'][p.raster.cull] || 'none', frontFace: p.raster.ccw ? 'ccw' : 'cw', unclippedDepth: false },
       multisample: { count: samples, mask: p.sampleMask >>> 0, alphaToCoverageEnabled: !!p.blend.a2c },
     };
     if (topology.endsWith('strip') && ibFormat) desc.primitive.stripIndexFormat = ibFormat;
-    if (ps) desc.fragment = { module: ps.module, entryPoint: 'main', targets };
+    if (ps) desc.fragment = { ...programmable(p, ps, 1, 'pixel'), targets };
     if (depthFormat) {
       const face = (f) => ({ compare: COMPARE[f.func] || 'always', failOp: STENCIL_OP[f.fail] || 'keep', depthFailOp: STENCIL_OP[f.depthFail] || 'keep', passOp: STENCIL_OP[f.pass] || 'keep' });
       desc.depthStencil = { format: depthFormat, depthWriteEnabled: !!(p.depth.enable && p.depth.write), depthCompare: p.depth.enable ? COMPARE[p.depth.func] || 'less' : 'always' };
@@ -458,7 +490,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       groupCache = new Map();
       enc = device.createCommandEncoder(); uniforms = []; uploads = new Map(); written = new Map(); holding = new Map(); temps = [];
       pass = null; passKey = ''; passSize = null; passFormats = null; passDepth = null; passSamples = 1; qs = null; qn = 0; drawQueries = []; resolves = [];
-      st.uniformBuffer = device.createBuffer({ size: 256 * 1024, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      // (root constants: a uniform block, or a SPIR-V shader's push constants, which it reads as a storage buffer)
+      st.uniformBuffer = device.createBuffer({ size: 256 * 1024, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     };
     begin();
     const endPass = () => { if (pass) { pass.end(); pass = null; passKey = ''; } };
@@ -572,7 +605,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         const gkey = `${b.group}/${b.binding}`;
         groups[b.group] ??= new Map();
         if (groups[b.group].has(b.binding)) continue;
-        const kind = b.kind, type = stg.types[gkey] || '';
+        const kind = b.kind, type = stg.types[gkey] || '', isBuffer = type.startsWith('array') || type.startsWith('ptr') || !!stg.buffers?.has(gkey);
         let rr = resolve(bp, kind, b.space, b.register, pl.visibility?.[si] ?? 0);
         // a descriptor of another kind is no view of this one: null (a Direct3D 11 table shorter than the registers the
         // shader reads, before rt/windows-x64/d3d11.c wrote rows up to them, ended in the sampler table)
@@ -588,7 +621,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
             const va = rr?.va ?? (rr?.desc ? u64(rr.desc[2], rr.desc[3]) : 0), size = rr?.desc ? rr.desc[4] : 65536, f = va && bufferAt(va, size || 65536);
             if (f) resource = { buffer: f.r.gpu, offset: f.offset, size: Math.min(65536, f.r.gpu.size - f.offset) };
           }
-        } else if (rr?.desc && rr.desc[0] && !type.startsWith('array') && !type.startsWith('ptr')) {
+        } else if (rr?.desc && rr.desc[0] && !isBuffer) {
           const r = res.get(rr.desc[1]);
           if (r && r.dim !== 0) {
             syncTitleTexture(r);
@@ -608,10 +641,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           }
         } else if (rr?.va) { const f = bufferAt(rr.va); if (f) { if (kind === 'uav') wrote(f.r); resource = { buffer: f.r.gpu, offset: f.offset }; } }
         // a null view (a slot Direct3D 11 left empty, a null descriptor) reads zeros: a texture or buffer of zeros
-        if (!resource && kind !== 'sampler' && rr && (rr.desc ? !rr.desc[0] : !rr.va)) resource = nullResource(kind, type);
+        if (!resource && kind !== 'sampler' && rr && (rr.desc ? !rr.desc[0] : !rr.va)) resource = nullResource(kind, isBuffer ? 'array' : type);
         // a buffer's view where the shader reads a texture, or the other way round: what an empty slot reads
-        if (resource && (kind === 'srv' || kind === 'uav') && (type.startsWith('array') || type.startsWith('ptr')) !== !!resource.buffer) {
-          resource = nullResource(kind, type);
+        if (resource && (kind === 'srv' || kind === 'uav') && isBuffer !== !!resource.buffer) {
+          resource = nullResource(kind, isBuffer ? 'array' : type);
         }
         groups[b.group].set(b.binding, resource);
       }
@@ -678,7 +711,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const vbSet = [];
       for (let s = 0; s < st.vbs.length; s++) { const vb = st.vbs[s]; if (!vb) continue; const f = bufferAt(vb.va, vb.size); if (f) { pass.setVertexBuffer(s, f.r.gpu, f.offset, Math.min(vb.size, f.r.gpu.size - f.offset)); vbSet[s] = true; } }
       for (let s = 0; s < pl.vertexBuffers; s++) if (!vbSet[s]) pass.setVertexBuffer(s, nullResource('vertex', '').buffer);
-      if (st.vp) { const [x, y, ww, hh, mn, mx] = st.vp; pass.setViewport(x, y, Math.max(0, ww), Math.max(0, hh), Math.max(0, Math.min(1, mn)), Math.max(0, Math.min(1, mx))); }
+      if (st.vp) {
+        let [x, y, ww, hh, mn, mx] = st.vp;
+        if (p.spirv && hh < 0) { y += hh; hh = -hh; }   // (Vulkan's flipped viewport: its pipeline does not flip y, renderPipeline)
+        pass.setViewport(x, y, Math.max(0, ww), Math.max(0, hh), Math.max(0, Math.min(1, mn)), Math.max(0, Math.min(1, mx)));
+      }
       const [pw, ph] = passSize;
       if (st.sc) { const [l, t, r, b] = st.sc, x0 = Math.max(0, Math.min(pw, l)), y0 = Math.max(0, Math.min(ph, t)); pass.setScissorRect(x0, y0, Math.max(0, Math.min(pw, r) - x0), Math.max(0, Math.min(ph, b) - y0)); }
       else pass.setScissorRect(0, 0, pw, ph);
@@ -1010,7 +1047,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     case GPU.R_RESOURCE: createResource(words(g, at, Math.min(n >> 2, 15))); break;
     case GPU.R_DESTROY: { const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); const k = vas.findIndex((e) => e[2] === r); if (k >= 0) vas.splice(k, 1); const gpu = r.gpu; if (!explicit.retire(r)) device.queue.onSubmittedWorkDone().then(() => gpu.destroy()); } break; }
     case GPU.R_ROOTSIG: { const id = g.u32[at / 4], len = g.u32[at / 4 + 1]; rootsigs.set(id, parseRootSignature(g.copy(at + 8, len))); break; }
-    case GPU.R_PSO: createPSO(at, n); { const p = psos.get(g.u32[at / 4]); if (p && !rootsigs.get(p.rootId) && p.vsBlob) { p.rootId = -p.id; rootsigs.set(p.rootId, parseRootSignature(p.vsBlob)); } } break;
+    case GPU.R_PSO: createPSO(at, n); { const p = psos.get(g.u32[at / 4]); if (p && !rootsigs.get(p.rootId) && p.vsBlob && !p.spirv) { p.rootId = -p.id; rootsigs.set(p.rootId, parseRootSignature(p.vsBlob)); } } break;
     case GPU.R_EXECUTE: await execute(at + 4, n - 4); break;
     case GPU.R_SIGNAL: {
       const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n, wait = pending; pending = [];
