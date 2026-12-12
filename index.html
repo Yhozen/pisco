@@ -24,6 +24,17 @@ stay (before, any chain into <code>gl_PerVertex</code> that ended in index 1 los
 VK_KHR_maintenance1 says: each layer to or from its own depth slice, as many as the 2D side's layer count. Before, a
 3D image's whole box went into one layer, and layers went to the same slice.</p>
 
+<h3>The Vulkan test passes only when it checked something <span class="d">2026-12-12</span><span class="tag">PR #288</span></h3>
+<p><code>tests/gfx/vulkan.sh</code> (<code>tests/run.sh vulkan</code>) said PASS in cases where it had checked nothing, or where a step had
+failed without the comparison seeing it. Now:</p>
+<ul>
+<li>An unknown part in <code>VULKAN_PARTS</code> is an error, and a run in which no part ran fails.</li>
+<li>The oracle: the native programs are built again each run (with <code>NATIVE=0</code>, or with no Vulkan loader, the oracle is skipped rather than run from an old build); each program's exit code counts; <code>VK_DRIVER_FILES</code> is set with <code>VK_ICD_FILENAMES</code>, and a second driver that reports the first one's device fails; old pictures are removed first, and a missing picture fails.</li>
+<li>Chrome: old translations are removed before <code>tools/shader-prep.mjs</code>, and its failure fails the program; a non-zero exit of <code>tools/run-chrome.mjs</code> fails; a shot passes on the largest difference of any pixel (at most 2), not on a rounded share of differing pixels.</li>
+</ul>
+<p>Checked: 16 of 16 on main as it is (oracle on MoltenVK and SwiftShader, Node, Chrome); <code>VULKAN_PARTS=bogus</code> and
+<code>NATIVE=0 VULKAN_PARTS=oracle</code> now fail; a native program changed to exit 3 fails the oracle part.</p>
+
 <h3>Tests for the point-size rewrite and for copies between array and 3D images <span class="d">2026-12-12</span><span class="tag">PR #285</span></h3>
 <p><code>tests/spirv.mjs</code> (a default step, <code>tests/run.sh spirv</code>) builds vertex shaders that write every member of
 <code>gl_PerVertex</code>, plainly and through <code>gl_out[]</code>, and checks that <code>web/gpu/spirv-prep.js</code> removes the point size's write
