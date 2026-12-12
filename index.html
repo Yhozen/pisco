@@ -28,6 +28,14 @@ them.</p>
 <li><b><code>tests.yml</code> fails</b> when a workflow uses <code>actions/cache@</code> again (it saves from any ref).</li>
 </ul>
 
+<h3>AArch64 tests: the integer forms' lifted C linked as wasm <span class="d">2026-12-11</span><span class="tag">PR #270</span></h3>
+<p><code>tests/run.sh a64insn</code> (<code>tools/proofs/a64/check.sh test</code>) now also links the lifted C of its 1,284 integer, load and
+store forms as an app's is built (<code>tools/proofs/a64/intlink.c</code>: wasi-sdk, wasm32 with threads, <code>-matomics</code>). It ran
+them only on this machine before, and only the floating-point forms as wasm.</p>
+<ul>
+<li><b>Found:</b> the LSE <code>cas</code>, <code>swp</code>, <code>ldsmax</code>, <code>ldsmin</code>, <code>ldumax</code> and <code>ldumin</code> do not link. clang takes the alignment of <code>G</code> (1) for the address <code>MP</code> gives in <code>rt/linux-a64/a64.h</code>, and calls <code>__atomic_compare_exchange</code>, <code>__atomic_load</code> and <code>__atomic_exchange</code>, which wasm has not got. Listed in <code>tools/proofs/a64/known.txt</code> (its <code>intlink</code> line) until the fix.</li>
+</ul>
+
 <h3>AArch64: arm64e pointer authentication, RCpc, FJCVTZS, LSE atomics, CRC32, FlagM and Darwin's system registers <span class="d">2026-12-10</span><span class="tag">PR #268</span></h3>
 <p>The AArch64 front end (<code>crates/lifter/src/a64.rs</code>, and <code>tools/multiisa/a2c/a2c.py</code> with it) now lifts what an
 arm64e program has beyond the HINT space, run as kwemu runs one: with the pointer authentication keys off. Before
