@@ -23,7 +23,7 @@ extern u8 G[];
 #define ACAS(t, a, e, v) __atomic_compare_exchange_n(MP(t, a), &(e), (t)(v), 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)
 #define UNLIKELY(x) __builtin_expect(!!(x), 0)
 struct a_seg { u64 va; const unsigned char *data; u64 filesz, memsz; };
-// the guest's registers: x0-x30, sp, NZCV, TPIDR_EL0, TPIDRRO_EL0 (Darwin's thread pointer, set by its kernel), v0-v31
+// the guest's registers: x0-x30, sp, NZCV, TPIDR_EL0, TPIDRRO_EL0 (Darwin's thread pointer: SVC80's platform call sets it), v0-v31
 extern u64 X[32], SP, TPIDR, TPIDRRO; extern u32 N, Z, C, V; extern u8 VR[32][16];
 // PSTATE's DIT (bit 24), SSBS (bit 12) and TCO (bit 25), as MRS reads them
 extern u64 PSX;
@@ -318,7 +318,7 @@ static inline u64 LSHL(int es, int oes, int sg, int rnd, int sat, u64 xb, int s)
 // SQDMULH, SQRDMULH, SQRDMLAH, SQRDMLSH on lanes of es bytes (signed): (acc<<b +- 2*a*m (+ the rounding)) >> b, saturated
 static inline u64 LQDMULH(int es, int rnd, int acc, u64 db, u64 ab, u64 mb) {
   int b = 8 * es; i128 p = 2 * LEXT(ab, es, 1) * LEXT(mb, es, 1);
-  if (acc) p = (LEXT(db, es, 1) << b) + (acc > 0 ? p : -p);
+  if (acc) p = LEXT(db, es, 1) * ((i128)1 << b) + (acc > 0 ? p : -p);   // (a multiply: a negative value shifted left is undefined in C)
   if (rnd) p += (i128)1 << (b - 1);
   return SSAT(p >> b, es);
 }

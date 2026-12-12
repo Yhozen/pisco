@@ -29,8 +29,20 @@ _Noreturn void trap(u64 pc, const char *why) {
 	if (getenv("A2C_ABORT")) __builtin_trap(); // a wasm trap: the engine prints the call stack
 	exit(127);
 }
-// svc #0x80 is Darwin's system call: a Linux program has none
-void SVC80(u64 pc) { trap(pc, "svc #0x80: a Darwin system call (this runtime is Linux's)"); }
+// svc #0x80 is Darwin's system call: a Linux program has none. One is kept, Darwin's platform call (X16's low 32 bits
+// 0x80000000, xnu's PLATFORM_SYSCALL_TRAP_NO), as xnu's platform_syscall has it: the code is X3's low 32 bits, code 2
+// stores X0 as the thread pointer TPIDRRO_EL0 (libpthread's _pthread_set_self; machine_thread_set_tsd_base stores any
+// base since xnu-8019, macOS 12 and iOS 15, and clamps none here: there is no vm_map_max), code 3 reads it back, and
+// any other code changes nothing. With no kernel, nothing else sets it. Every other call stops the program
+// (tests/a64svc)
+void SVC80(u64 pc) {
+	if ((u32)X[16] == 0x80000000u) {
+		if ((u32)X[3] == 2) TPIDRRO = X[0];
+		else if ((u32)X[3] == 3) X[0] = TPIDRRO;
+		return;
+	}
+	trap(pc, "svc #0x80: a Darwin system call (this runtime is Linux's)");
+}
 // RNDR, RNDRRS: the host's random numbers (getentropy, the source getrandom(2) reads)
 u64 RNDR(void) { u64 r = 0; if (getentropy(&r, sizeof r)) r = CNTVCT() * 0x9e3779b97f4a7c15ULL; return r; }
 static char *cstr(u64 a) { return (char *)G + (u32)a; }

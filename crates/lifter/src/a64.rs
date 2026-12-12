@@ -398,13 +398,13 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     }
     if mm == "mul" && vec!(0) {
         let (es, n) = vas(cx.op(0)?.vas)?; let t = ut(es)?;
-        return cx.vlane(n, es, t, "a_*b_", cx.op(2)?.vi as i64);
+        return cx.vlane(n, es, t, "(u32)a_*b_", cx.op(2)?.vi as i64);   // ((u32): u16 * u16 would be int * int, which overflows)
     }
     if matches!(mm, "mla" | "mls") && vec!(0) {
         let (es, n) = vas(cx.op(0)?.vas)?; let t = ut(es)?; let d = vr!(0);
         let vi = cx.op(2)?.vi as i64;
         let boff = if vi >= 0 { format!("{}", vi * es) } else { format!("i*{es}") };
-        return Ok(format!("{{u8 r_[16]={{0}};for(int i=0;i<{};i++){{{t} a_,b_,d_;memcpy(&a_,VR[{}]+i*{es},{es});memcpy(&b_,VR[{}]+{boff},{es});memcpy(&d_,VR[{d}]+i*{es},{es});d_=({t})(d_{}a_*b_);memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{d}],r_,16);}}",
+        return Ok(format!("{{u8 r_[16]={{0}};for(int i=0;i<{};i++){{{t} a_,b_,d_;memcpy(&a_,VR[{}]+i*{es},{es});memcpy(&b_,VR[{}]+{boff},{es});memcpy(&d_,VR[{d}]+i*{es},{es});d_=({t})(d_{}(u32)a_*b_);memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{d}],r_,16);}}",
             n / es, vr!(1), vr!(2), if mm == "mla" { "+" } else { "-" }));
     }
     if matches!(mm, "add" | "sub") && c0!(0) == 'd' {   // (a scalar of the SIMD&FP registers)
@@ -437,7 +437,7 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     }
     if matches!(mm, "neg" | "abs") && vec!(0) {
         let (es, n) = vas(cx.op(0)?.vas)?; let x = vr!(1);
-        let e = if mm == "neg" { format!("0-VGET({x},{es},i)") } else { format!("(u64)(VGETS({x},{es},i)<0?-VGETS({x},{es},i):VGETS({x},{es},i))") };
+        let e = if mm == "neg" { format!("0-VGET({x},{es},i)") } else { format!("(VGETS({x},{es},i)<0?0-VGET({x},{es},i):VGET({x},{es},i))") };
         return Ok(vgen(vr!(0), n / es, es, &e));
     }
     if mm == "mvn" { return setr(&rn!(0), &format!("({tt})~{}", V!(1))); }
@@ -714,10 +714,12 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
         let st = match (sg, hs) { (true, 1) => "i8", (true, 2) => "i16", (true, 4) => "i32", (false, 1) => "u8", (false, 2) => "u16", (false, 4) => "u32", _ => return Err(()) };
         let dt = match (sg, es) { (true, 2) => "i16", (true, 4) => "i32", (true, 8) => "i64", (false, 2) => "u16", (false, 4) => "u32", (false, 8) => "u64", _ => return Err(()) };
         let acc = mm.contains("mlal");
+        let ut = format!("u{}", 8 * es);   // (the sum unsigned: a signed one overflows)
         let vi = cx.op(2)?.vi as i64;
         let boff = if vi >= 0 { format!("{}", vi * hs) } else { format!("{half}+i*{hs}") };
-        return Ok(format!("{{u8 r_[16];memcpy(r_,VR[{}],16);for(int i=0;i<{};i++){{{st} a_,b_;{dt} d_;memcpy(&a_,VR[{}]+{half}+i*{hs},{hs});memcpy(&b_,VR[{}]+{boff},{hs});memcpy(&d_,r_+i*{es},{es});d_={}({dt})(({dt})a_*({dt})b_);memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{}],r_,16);}}",
-            vr!(0), 16 / es, vr!(1), vr!(2), if acc { "d_+" } else { "" }, vr!(0)));
+        return Ok(format!("{{u8 r_[16];memcpy(r_,VR[{}],16);for(int i=0;i<{};i++){{{st} a_,b_;{dt} d_;memcpy(&a_,VR[{}]+{half}+i*{hs},{hs});memcpy(&b_,VR[{}]+{boff},{hs});memcpy(&d_,r_+i*{es},{es});d_={};memcpy(r_+i*{es},&d_,{es});}}memcpy(VR[{}],r_,16);}}",
+            vr!(0), 16 / es, vr!(1), vr!(2),
+            if acc { format!("({dt})(({ut})d_+({ut})(({dt})a_*({dt})b_))") } else { format!("({dt})(({dt})a_*({dt})b_)") }, vr!(0)));
     }
     if matches!(mm, "addv" | "umaxv" | "uminv") {
         let (es, n) = vas(cx.op(1)?.vas)?; let t = match es { 1 => "u8", 2 => "u16", 4 => "u32", _ => return Err(()) };
@@ -1034,7 +1036,7 @@ fn simd(cx: &Cx, mm: &str, a: u64) -> R<Option<String>> {
         let wide = base.ends_with('w');
         let xa = if wide { format!("{g}({x},{es},i)") } else { format!("{g}({x},{hs},i+{off})") };
         let ya = format!("{g}({y},{hs},i+{off})");
-        let e = match &base[1..4] { "add" => format!("(u64)({xa}+{ya})"), "sub" => format!("(u64)({xa}-{ya})"),
+        let e = match &base[1..4] { "add" => format!("(u64){xa}+(u64){ya}"), "sub" => format!("(u64){xa}-(u64){ya}"),
             _ => { let ab = format!("(u64)({xa}>{ya}?{xa}-{ya}:{ya}-{xa})"); if base.ends_with("al") { format!("VGET({d},{es},i)+{ab}") } else { ab } } };
         return Ok(Some(vgen(d, 16 / es, es, &e)));
     }
