@@ -333,9 +333,33 @@ IMP(msvcrt, longjmp) {
   longjmp(*(jmp_buf *)l->jb, 1);
 }
 #else
-IMP(msvcrt, _setjmp3) { RET(0); } // 64-bit: longjmp is not supported yet, a setjmp that only ever returns once
-IMP(msvcrt, _setjmp) { RET(0); }
-IMP(msvcrt, longjmp) { rt_fatal("longjmp is not implemented yet (from 0x%llx)", (u64)MP(R[RSP])); }
+// setjmp / longjmp for 64-bit code, as for 32-bit code above. MSVC's _JUMP_BUFFER: Frame, Rbx, Rsp, Rbp, Rsi, Rdi,
+// R12 to R15, Rip, MxCsr, FpCsr, Spare, Xmm6 to Xmm15 (16 bytes each). Frame is where Windows' longjmp unwinds to
+// (running the __finally blocks and destructors on the way); here it keeps the entry stack pointer of the lifted
+// function the setjmp is in, whose landing (the lifter makes the return address of a call to a setjmp import a
+// landing pad) the longjmp resumes at. No frame's unwind handler runs. The innermost landing at setjmp is its
+// caller's own only because of those pads: code lifted before them (crates/lifter SETJMP64) must be lifted again.
+void rt_save_jmp(Cpu *c, u64 b) {   // (rt/ucrt.c's __intrinsic_setjmp too)
+  M64(b) = c->landing ? c->landing->entry_rsp : 0; M64(b + 8) = R[RBX]; M64(b + 16) = R[RSP] + 8; M64(b + 24) = R[RBP];
+  M64(b + 32) = R[RSI]; M64(b + 40) = R[RDI]; for (int i = 0; i < 4; i++) M64(b + 48 + 8 * i) = R[12 + i];
+  M64(b + 80) = M64(R[RSP]); M32(b + 88) = c->mxcsr; M16(b + 92) = c->fcw; M16(b + 94) = 0;   // where it returns
+  for (int i = 0; i < 10; i++) memcpy((void *)GP(b + 96 + 16 * i), &c->x[6 + i], 16);
+}
+IMP(msvcrt, _setjmp3) { rt_save_jmp(c, ARG(0)); RET(0); }
+IMP(msvcrt, _setjmp) { rt_save_jmp(c, ARG(0)); RET(0); }   // (jmp_buf, frame)
+IMP(msvcrt, longjmp) {
+  u64 b = ARG(0), want = M64(b), at = M64(b + 80); u32 v = (u32)ARG(1) ? (u32)ARG(1) : 1;
+  Landing *l = c->landing;
+  while (l && l->entry_rsp != want) l = l->prev;
+  if (!want || !l) rt_fatal("longjmp to 0x%llx: the frame its setjmp was called in (entry RSP 0x%llx) has no landing", (unsigned long long)at, (unsigned long long)want);
+  R[RBX] = M64(b + 8); R[RSP] = M64(b + 16); R[RBP] = M64(b + 24); R[RSI] = M64(b + 32); R[RDI] = M64(b + 40);
+  for (int i = 0; i < 4; i++) R[12 + i] = M64(b + 48 + 8 * i);
+  c->mxcsr = M32(b + 88); for (int i = 0; i < 10; i++) memcpy(&c->x[6 + i], (void *)GP(b + 96 + 16 * i), 16);
+  R[RAX] = v;
+  c->landing = l; l->resume = at;
+  if (rt_trace) rt_log("longjmp to 0x%llx (%u)", (unsigned long long)at, v);
+  longjmp(*(jmp_buf *)l->jb, 1);
+}
 #endif
 
 // ---- memory ----
