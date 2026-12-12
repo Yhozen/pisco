@@ -547,10 +547,23 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // until the app writes them again (GPU_L_BUFFER_HOME, or a memory operation at their address).
     const wrote = (r, off = 0, size) => { if (!r || !r.backing || r.dim !== 0) return; const m = r.flags & 0x40000000 ? holding : written, l = m.get(r) || []; l.push([off, size ?? r.size - off]); m.set(r, l); };
     const word4 = (r, off, n) => [Math.floor(off / 4) * 4, Math.min(Math.ceil(r.size / 4) * 4, Math.ceil((off + n) / 4) * 4)];
-    const upload = (r, a, e) => { for (const [x, y] of r.held?.length ? rangesPart(r.held, a, e, false) : [[a, e]]) writeBuf(r.gpu, x, guestBytes(r.backing + x, y - x)); };
+    // A Vulkan buffer in memory the app cannot map (a resource id from 0x60000000, rt/windows-x64/vulkan.c) changes in
+    // guest memory only by the queue's work: memory operations at its address, which home it. So what was uploaded
+    // of it stays current on the GPU (r.sent) until then, and is not sent again. vkQuake's world is copied into such
+    // buffers through guest memory once, at load, and was uploaded again in every segment that drew it: 2.5 MB a
+    // frame. (Direct3D's resources keep the rule above: their bytes are sent each segment that reads them.)
+    const sends = (r) => (r.flags & 0x40000000) && r.id >= 0x60000000;
+    const upload = (r, a, e) => {
+      for (const [x, y] of r.held?.length ? rangesPart(r.held, a, e, false) : [[a, e]])
+        for (const [u, v] of r.sent?.length ? rangesPart(r.sent, x, y, false) : [[x, y]]) writeBuf(r.gpu, u, guestBytes(r.backing + u, v - u));
+      if (sends(r)) r.sent = rangesWith(r.sent || [], a, e);
+    };
+    // guest bytes of a buffer written here, not on the GPU: its GPU copy is older
+    const stale = (r, off, n) => { if (r.sent?.length) { const [a, e] = word4(r, off, n); r.sent = rangesWithout(r.sent, a, e); } };
     // [off, off + n) of a buffer is the backing's again; keep: with what the GPU wrote of it read back first
     const home = async (r, off, n, keep) => {
       if (holding.has(r)) await flush();   // (the segment's writes are held, or not, before this)
+      stale(r, off, n);
       if (!r.held?.length) return;
       const [a, e] = word4(r, off, n), parts = keep ? rangesPart(r.held, a, e, true) : [];
       if (parts.length) {
@@ -566,7 +579,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       }
       r.held = rangesWithout(r.held, a, e);
     };
-    const homeAt = async (va, n) => { const f = findVA(va); if (f && (f.r.held?.length || holding.has(f.r))) await home(f.r, f.offset, n, 0); };
+    const homeAt = async (va, n) => { const f = findVA(va); if (f && (f.r.held?.length || f.r.sent?.length || holding.has(f.r))) await home(f.r, f.offset, n, 0); };
     // bytes of guest memory no resource holds (an index buffer at an app address): a buffer for this segment
     const guestBuffer = (va, size) => {
       const n4 = Math.max(4, Math.ceil(size / 4) * 4), b = device.createBuffer({ size: n4, usage: GPUBufferUsage.INDEX | GPUBufferUsage.VERTEX | GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
@@ -937,6 +950,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         const got = new Uint8Array(staging.getMappedRange());
         // (the GPU's copy of these bytes is older now: work that reads them uploads them from the backing)
         for (let k = 0; k < dep; k++) for (let r = 0; r < f.rows; r++) guestBytes(d.backing + dl.offset + f.at(k, r), f.rowBytes).set(got.subarray((k * f.rows + r) * ap, (k * f.rows + r) * ap + f.rowBytes));
+        stale(d, dl.offset, f.span);
         staging.unmap(); staging.destroy();
       } else skip('a copy from a texture to rows that are not 4-byte aligned in a buffer only the GPU has');
     }
@@ -992,6 +1006,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       for (const v of resolves) {
         const r = res.get(v.dst); if (!r?.backing) continue; g.refresh();
         for (let i = 0; i < v.count; i++) { let x = sums.get(`${v.heap}/${v.first + i}`) ?? 0n; if (v.type === 1 && x) x = 1n; g.dv.setBigUint64(r.backing + v.offset + 8 * i, x, true); }
+        stale(r, v.offset, 8 * v.count);
       }
       begin();
     };
