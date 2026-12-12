@@ -16,6 +16,14 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>The point-size rewrite keeps clip distances, and image copies between array and 3D images take every layer <span class="d">2026-12-12</span><span class="tag">PR #286</span></h3>
+<p><code>web/gpu/spirv-prep.js</code> now takes an access chain for <code>gl_PointSize</code> only when the index after its arrays' indices is
+the point size's member and nothing follows it, so a shader's writes of <code>gl_ClipDistance[1]</code> and <code>gl_CullDistance[1]</code>
+stay (before, any chain into <code>gl_PerVertex</code> that ended in index 1 lost its store).</p>
+<p><code>vkCmdCopyImage</code> in <code>rt/windows-x64/vulkan_cmd.c</code> copies between a 2D array image and a 3D image as
+VK_KHR_maintenance1 says: each layer to or from its own depth slice, as many as the 2D side's layer count. Before, a
+3D image's whole box went into one layer, and layers went to the same slice.</p>
+
 <h3>Tests for the point-size rewrite and for copies between array and 3D images <span class="d">2026-12-12</span><span class="tag">PR #285</span></h3>
 <p><code>tests/spirv.mjs</code> (a default step, <code>tests/run.sh spirv</code>) builds vertex shaders that write every member of
 <code>gl_PerVertex</code>, plainly and through <code>gl_out[]</code>, and checks that <code>web/gpu/spirv-prep.js</code> removes the point size's write
