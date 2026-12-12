@@ -324,10 +324,15 @@ IMP(ucrtbase, __strncnt) { const char *s = GSTR(ARG(0)); u64 n = ARG(1), i = 0; 
 IMP(ucrtbase, wcsncmp) { const wchar16 *a = GWSTR(ARG(0)), *b = GWSTR(ARG(1)); u64 n = ARG(2); for (u64 i = 0; i < n; i++) { if (a[i] != b[i]) { RET(a[i] < b[i] ? (u64)-1 : 1); return; } if (!a[i]) break; } RET(0); }
 IMP(ucrtbase, _wcsdup) { if (!ARG(0)) { RET(0); return; } u64 n = (rt_wcslen(GWSTR(ARG(0))) + 1) * 2; void *p = malloc(n); if (p) memcpy(p, GWSTR(ARG(0)), n); RET((uptr)p); }
 // the C99 names of msvcrt's _strtoi64 and _strtoui64; a locale object that is never looked into (the "C" locale's
-// functions below ignore it); setjmp as msvcrt's 64-bit one (a setjmp that only ever returns once)
+// functions below ignore it); setjmp as msvcrt's (rt/msvcrt.c)
 IMP(ucrtbase, strtoll) { char *e; long long v = strtoll(GSTR(ARG(0)), &e, (int)ARG(2)); if (ARG(1)) MP(ARG(1)) = ARG(0) + (u64)(e - GSTR(ARG(0))); RET(v); }
 IMP(ucrtbase, strtoull) { char *e; unsigned long long v = strtoull(GSTR(ARG(0)), &e, (int)ARG(2)); if (ARG(1)) MP(ARG(1)) = ARG(0) + (u64)(e - GSTR(ARG(0))); RET(v); }
 IMP(ucrtbase, _create_locale) { RET((uptr)calloc(1, 64)); }
 IMP(ucrtbase, _free_locale) { if (ARG(0)) free((void *)GP(ARG(0))); }
 IMP(ucrtbase, _mbtowc_l) { if (!ARG(1)) { RET(0); return; } if (!ARG(2)) { RET((u64)-1); return; } u8 b = M8(ARG(1)); if (ARG(0)) M16(ARG(0)) = b; RET(b ? 1 : 0); }
+#if GUEST_BITS == 64
+void rt_save_jmp(Cpu *c, u64 b);   // rt/msvcrt.c
+IMP(ucrtbase, __intrinsic_setjmp) { rt_save_jmp(c, ARG(0)); RET(0); }   // (jmp_buf, frame)
+#else
 IMP(ucrtbase, __intrinsic_setjmp) { RET(0); }
+#endif
