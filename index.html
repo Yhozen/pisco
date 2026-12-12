@@ -16,6 +16,19 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>vulkan-1.dll's core, on the Windows x64 runtime <span class="d">2026-12-12</span><span class="tag">PR #278</span></h3>
+<p>The Windows x64 runtime answers for <code>vulkan-1.dll</code> now: the loader and the device at once, on the same GPU ring as
+Direct3D 11 and 12. This is Vulkan's core; pipelines, descriptor sets, render passes and the swapchain come next.</p>
+<ul>
+<li><b>Instance and device</b>: Vulkan 1.1, one physical device ("PISCO on WebGPU") with one queue family that draws, computes and copies; properties, features, memory and format properties, and their <code>2</code> forms; <code>vkGetInstanceProcAddr</code> and <code>vkGetDeviceProcAddr</code> answer only what is implemented (a promoted command's KHR name finds its core one).</li>
+<li><b>Memory, buffers and images</b>: two memory types on one heap, one of them mapped (guest memory, allocated when first used); a buffer is a range of its memory, an image a texture of the ring, both made when bound.</li>
+<li><b>Commands</b>: command pools and buffers, secondary ones through <code>vkCmdExecuteCommands</code>; buffer copies, fills and updates, buffer and image copies, colour and depth clears; barriers as nothing (WebGPU orders a queue's work).</li>
+<li><b>Synchronization</b>: fences, binary and timeline semaphores, events; <code>vkQueueSubmit</code> and <code>vkQueueSubmit2</code>.</li>
+<li><b>The name</b>: <code>vulkan-1.dll</code> is not a C name, so its functions are <code>IMP(vulkan_1, ...)</code> and the import, the base's <code>provides</code>, the census and the progress map read one as the other. A Vulkan command not implemented never answers <code>VK_SUCCESS</code>.</li>
+<li><b>Khronos' headers are not copied</b>: <code>tools/gen-vulkan-layout.py</code> writes the structs' Win64 offsets and the enumerants the runtime uses from <code>vk.xml</code> (taken under MIT); 698 offsets and 148 values checked against <code>vulkan_core.h</code>.</li>
+<li>Checked: <code>fixtures/vulkan</code>'s <code>vkcopy</code>, lifted and strict in Node, prints what it prints on MoltenVK; the same as wasm64 with its memory past 4 GiB.</li>
+</ul>
+
 <h3>SPIR-V to WGSL, for Vulkan's shaders <span class="d">2026-12-12</span><span class="tag">PR #277</span></h3>
 <p><code>tools/shader-prep.mjs</code> now translates Vulkan's shaders as it does Direct3D's, and the GPU back ends run them: the
 shader half of Vulkan on the Windows x64 runtime.</p>
