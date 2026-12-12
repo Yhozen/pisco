@@ -26,6 +26,18 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <li><b>The default steps</b> of <code>tests/run.sh</code> are now one list, <code>default</code>, right after its header. The header's copy lacked eight steps (<code>relay</code>, <code>insn</code>, <code>insn32</code>, <code>insnseq</code>, <code>rv64insn</code>, <code>a64insn</code>, <code>spirv</code>, <code>folded</code>). The copy in the comment of <code>.github/workflows/tests.yml</code> lacked more, and that comment now points to the list. <code>tools/boat.sh test</code> said its default groups were every step that needs no game or SDK; they are seven groups, and its help now says so.</li>
 </ul>
 
+<h3>AArch64 tests: exclusive stores, I8MM and undefined behaviour in the lifted C <span class="d">2026-12-12</span><span class="tag">PR #280</span></h3>
+<p><code>tests/run.sh a64insn</code> (<code>tools/proofs/a64/check.sh test</code>) and <code>tools/proofs/run.sh a64</code> check more of what
+<code>crates/lifter/src/a64.rs</code> and <code>tools/multiisa/a2c/a2c.py</code> write. Tests only: nothing in <code>rt/</code> or the lifters changes.</p>
+<ul>
+<li><b>Exclusive stores:</b> <code>stxr</code>, <code>stlxr</code>, <code>stxrb</code>, <code>stlxrb</code>, <code>stxrh</code>, <code>stlxrh</code>, <code>stxp</code> and <code>stlxp</code> are new forms of the <code>atomic</code> group, proved by CBMC and run against their statement (Unicorn's monitor fails a store with no exclusive load before it, so the statement stands in for it). <code>mrs x3, cntfrq_el0</code> is new too (24 MHz). 1,403 integer forms (9 more).</li>
+<li><b>I8MM:</b> <code>usdot</code>, <code>sudot</code>, <code>smmla</code>, <code>ummla</code> and <code>usmmla</code> were compared with nothing: Unicorn 2.1.4 stops on them in every vector, and <code>fpemu.c</code> skipped every vector it stops on. They now have the Arm ARM's statements (<code>a64fspec.h</code>), which stand in for Unicorn there, and a form compared with nothing fails the leg.</li>
+<li><b>Undefined behaviour in C:</b> <code>emu</code> and <code>fpemu</code> are built with UBSan's checks (<code>tools/proofs/a64/ubcheck.h</code> in place of its runtime), and a form whose lifted C overflows a signed integer or shifts out of range fails the leg.</li>
+<li><b>Found:</b> 16 floating-point and SIMD forms, listed in <code>tools/proofs/a64/known.txt</code> with their reasons until the fix: <code>mul</code>, <code>mla</code> and <code>mls</code> on 16-bit lanes (<code>u16 * u16</code> is <code>int * int</code> in C), <code>abs .2d</code>, <code>smlal</code> and <code>smlal2</code>, <code>ssubw2 .2d</code>, and <code>sqrdmlah</code> and <code>sqrdmlsh</code> (<code>a64.h</code>'s <code>LQDMULH</code> shifts a negative value left). Each gives the right answer at <code>-O1</code> today; clang may assume the overflow never happens.</li>
+<li><b>known.txt's kinds:</b> a form listed as <code>ub</code> is excused only for undefined behaviour; a wrong result, an unlifted word or a form compared with nothing still fails it (<code>check.sh</code>'s <code>verdict</code>). Before, any line excused all four.</li>
+<li><b>Darwin's platform call:</b> <code>tests/run.sh a64svc</code> (<code>tests/a64svc/</code>) runs <code>rt/linux-a64/sys.c</code>'s <code>svc #0x80</code> against xnu's <code>platform_syscall</code>: codes 2 and 3 set and read the thread pointer TPIDRRO_EL0 (any value, as xnu stores it), other codes change nothing, other calls stop the program. 9 of its 10 cases differ today, all listed in <code>tests/a64svc/known.txt</code> (the runtime stops on every <code>svc #0x80</code>), until the fix.</li>
+</ul>
+
 <h3>A 32-bit app's heap starts at a fixed boundary, and Tag's trace holds again <span class="d">2026-12-12</span><span class="tag">PR #294</span></h3>
 <p>Tag's speed check failed on main since #278 with a few Direct3D 9 calls more or fewer at each checkpoint, on both
 sides of every run. The cause: a 32-bit app's blocks are the runtime's malloc's, which begin right after the
@@ -35,6 +47,19 @@ draws, methods and frames did not. An <code>SW_</code> variable 200 bytes longer
 <p><code>rt/process.c</code>'s <code>main</code> now starts a 32-bit app's blocks at the next 1 MiB boundary after the runtime's data, the
 environment and the command line. Tag's trace is recorded again: it is the same with 48 bytes less of the runtime's
 data and with 777 bytes more of <code>SW_</code> variables. Narbacular Drop's trace is unchanged; 64-bit apps are not touched.</p>
+
+<h3>vkQuake shows its picture, and runs full screen <span class="d">2026-12-12</span><span class="tag">PR #293</span></h3>
+<p>vkQuake's first demo now shows in Chrome: walls, monsters and items, at about 110 frames a second on the Mac's GPU
+(Apple Metal) and 12 to 20 with SwiftShader. 67 of its 77 SPIR-V modules translate (39 before); the other 10 need
+buffer device addresses, ray queries or subgroups, which the device does not report, and vkQuake makes no pipeline
+with them.</p>
+<ul>
+<li><b>SPIR-V before naga</b> (<code>web/gpu/spirv-prep.js</code>): - input attachments are 2D images read at the pixel's own coordinates; - a struct whose first member is not at offset 0 gets filler members in front (naga laid it out from 0: every model was flat red, its fog read from the wrong bytes); - uniform texel buffers are read-only word buffers, each texel decoded by the bound view's format (an override the back end sets); - arrays of images or samplers are one binding per element (past the first at <code>@binding(901)</code> and up), picked by the index; - an <code>OpSpecConstantOp</code> of 32-bit scalars stays an override, computed from the others; - a workgroup atomic load whose value decides whether a barrier runs is a <code>workgroupUniformLoad</code>.</li>
+<li><b>The back end</b> (<code>web/gpu/backend.js</code>) does not read back storage buffers every stage of a pipeline only reads. Before, a buffer the CPU had already written for a later frame (vkQuake's visibility buffer) was overwritten by the GPU's older copy, and the world drew with too few indices.</li>
+<li><b>Windows' window messages</b> (<code>rt/gdk/window.c</code>): <code>SetWindowPos</code>, <code>MoveWindow</code>, <code>ShowWindow</code> and style changes send <code>WM_WINDOWPOSCHANGING</code>, <code>WM_WINDOWPOSCHANGED</code>, <code>WM_STYLECHANGING</code>/<code>WM_STYLECHANGED</code>, <code>WM_SHOWWINDOW</code>, and <code>DefWindowProc</code> answers with <code>WM_GETMINMAXINFO</code>, <code>WM_MOVE</code> and <code>WM_SIZE</code>, in Windows' order. SDL3 learns the size it asked for, so vkQuake's full-screen swap chain (1920x1080) matches its surface: it presents through its three demos in Node, strict, where it stopped after 8 frames.</li>
+<li>The spec: <code>docs/spec/recipe.md#shaders</code> (the new rewrites, the JSON's <code>readonly</code> and <code>texel</code>) and the host's duties in <code>docs/spec/host.md</code>.</li>
+<li>Checked: <code>tests/run.sh vulkan</code> 16 of 16; Direct3D 12's <code>copy</code> fixture in Node and Chrome; <code>cargo test -p pisco-shaders</code>; vkQuake in Chrome (20 shots, no WebGPU error, nothing skipped) and in Node, windowed and full screen. Independent reviews found an over-broad <code>workgroupUniformLoad</code> rewrite and a broken <code>spec</code> step, both fixed.</li>
+</ul>
 
 <h3>The point-size rewrite keeps clip distances, and image copies between array and 3D images take every layer <span class="d">2026-12-12</span><span class="tag">PR #286</span></h3>
 <p><code>web/gpu/spirv-prep.js</code> now takes an access chain for <code>gl_PointSize</code> only when the index after its arrays' indices is
@@ -55,6 +80,17 @@ failed without the comparison seeing it. Now:</p>
 <p>Checked: 16 of 16 on main as it is (oracle on MoltenVK and SwiftShader, Node, Chrome); <code>VULKAN_PARTS=bogus</code> and
 <code>NATIVE=0 VULKAN_PARTS=oracle</code> now fail; a native program changed to exit 3 fails the oracle part.</p>
 
+<h3>vkQuake plays its demos on the Windows x64 runtime <span class="d">2026-12-12</span><span class="tag">PR #292</span></h3>
+<p>vkQuake 1.37 (Quake's engine on Vulkan, through SDL3) has a recipe, and the image it makes plays its three demos in
+Node with no stub called. It is the public Vulkan game that stands in for a commercial one (docs/vkquake.md).</p>
+<ul>
+<li><b>The recipe</b> (<code>recipes/vkquake</code>): the release zip by its url and sha256, LibreQuake's lite <code>id1</code> as a folder input checked by its tree digest, a 1280x720 window.</li>
+<li><b>What SDL3's start calls</b> (<code>rt/windows-x64/desktop.c</code>): - window properties, <code>CallWindowProcW</code>, registered messages and clipboard formats, <code>SetClassLongPtrA</code>; - cursor clipping; the screen's DC, <code>GetDeviceCaps</code>, compatible bitmaps, <code>GetDIBits</code>; - raw input read by SDL's own thread (<code>GetRawInputBuffer</code>, <code>MsgWaitForMultipleObjects</code>, <code>GetQueueStatus</code>); - the keyboard's layout and state (<code>MapVirtualKeyW</code>, <code>ToUnicode</code>, <code>GetKeyboardState</code>); - version checks, the error mode, the execution state, OLE's start, drag and drop registration.</li>
+<li><code>imm32.dll</code> answers as a system with no input method editor; <code>setupapi.dll</code> as a machine whose devices are not listed (both new in the base's <code>provides</code>).</li>
+<li>The C runtime: <code>fscanf</code> on files (<code>__stdio_common_vfscanf</code>), <code>_putenv</code>, the 64-bit <code>_lock</code>, <code>_unlock</code> and <code>__dllonexit</code> of MinGW DLLs, <code>GetModuleHandleExA</code>, <code>CheckRemoteDebuggerPresent</code>, <code>RtlAddFunctionTable</code>.</li>
+<li>Checked: <code>pisco build recipes/vkquake</code> (45 s with the lift cached, a 69 MB image), then <code>pisco run</code> with <code>SW_STRICT=1 SW_EXIT_FRAMES=9000</code>: demo1, demo2 and demo3 play, exit 0. In Chrome the demos run but the picture is black: 37 of vkQuake's 90 SPIR-V modules have no translation yet.</li>
+</ul>
+
 <h3>Tests for the point-size rewrite and for copies between array and 3D images <span class="d">2026-12-12</span><span class="tag">PR #285</span></h3>
 <p><code>tests/spirv.mjs</code> (a default step, <code>tests/run.sh spirv</code>) builds vertex shaders that write every member of
 <code>gl_PerVertex</code>, plainly and through <code>gl_out[]</code>, and checks that <code>web/gpu/spirv-prep.js</code> removes the point size's write
@@ -64,6 +100,15 @@ and nothing else. Two cases are listed in <code>tests/spirv-known.txt</code>: to
 (VK_KHR_maintenance1), and <code>fixtures/vulkan/expected.txt</code> has the line a Vulkan driver prints for it (Mesa's lavapipe).
 Today <code>rt/windows-x64/vulkan_cmd.c</code> copies one layer or one box, so the Chrome part of <code>tests/gfx/vulkan.sh</code> prints
 "no" there until the fix that follows; the Node part leaves the line out, as it does every line with checksums.</p>
+
+<h3>setjmp and longjmp for 64-bit Windows programs <span class="d">2026-12-12</span><span class="tag">PR #283</span></h3>
+<p>A 64-bit program's <code>longjmp</code> now resumes after its <code>setjmp</code>, as a 32-bit program's already did. Before, <code>setjmp</code>
+only ever returned once and <code>longjmp</code> stopped the program.</p>
+<ul>
+<li>The lifter makes the return address of each 64-bit call to <code>__intrinsic_setjmp</code>, <code>_setjmp</code>, <code>setjmp</code> or <code>_setjmpex</code> a landing pad of its function, through a thunk or through <code>call [rip+slot]</code>. Only functions that call a setjmp change.</li>
+<li><code>rt/msvcrt.c</code>: <code>setjmp</code> fills MSVC's <code>_JUMP_BUFFER</code>: the nonvolatile registers, the return address, MXCSR, the x87 control word, XMM6 to XMM15, and in <code>Frame</code> the entry stack pointer of the lifted function. <code>longjmp</code> restores them and resumes at that function's landing. No <code>__finally</code> block or destructor runs on the way, as with the 32-bit runtime. ucrtbase's <code>__intrinsic_setjmp</code> is the same.</li>
+<li>Checked: a MinGW program that longjmps out of a recursion three times and once into its own frame prints what it should in Node (strict). vkQuake 1.37 ends a demo with a longjmp: with this change it plays its three demos in a loop (docs/vkquake.md).</li>
+</ul>
 
 <h3>Vulkan draws and presents on the Windows x64 runtime <span class="d">2026-12-12</span><span class="tag">PR #282</span></h3>
 <p><code>vulkan-1.dll</code> now draws, computes and presents: the four Vulkan fixtures print in Chrome what MoltenVK and
