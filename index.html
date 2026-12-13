@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>GPU back end: a group found by its root constants' slot written into the last draw's memo <span class="d">2026-12-13</span><span class="tag">PR #349</span></h3>
+<ul>
+<li><code>web/gpu/backend.js</code>: when a draw's bind group differs from the last draw's only in its root constants' slot and is found by that slot, the memo of the last draw's group gets the new slot and group written in, not a new object and array. vkdraws: 447.1-453.6 frames a second, was 436.1-443.4.</li>
+</ul>
+
 <h3>docs/vkquake.md: a frame's trip with three frames in flight <span class="d">2026-12-13</span><span class="tag">PR #348</span></h3>
 <ul>
 <li><code>docs/vkquake.md</code>: with the present count fixed, the time from a present's submit to its <code>onSubmittedWorkDone</code> (2.73 ms on average) sets vkQuake's pace; carrying the empty clear passes and one submit for the last command buffer and the present's measured the same.</li>
