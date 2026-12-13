@@ -137,7 +137,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const vas = []; // buffers by address: [va, end, r]
   // (resEpoch: counts resources made, destroyed and renamed, so what was worked out from them can tell it is old;
   // rec: while a draw's binding is worked out, what it did that a draw must do again, bindGroups)
-  let resEpoch = 0, rec = null;
+  let resEpoch = 0, rec = null, submits = 0;   // (submits: GPU_R_SUBMIT records seen, `changed`)
   const errors = { count: 0 };
   const probe = passProbe ? makePassProbe(passProbe, { device, log }) : null, viewOf = new WeakMap(); // (?passprobe: probe.js)
   // (the first 20, then each other first line once: a later kind of error is not hidden behind an early one's repeats)
@@ -594,7 +594,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // (r.held, ranges): there the GPU's bytes are the truth and the backing's are old, so an upload leaves them out
     // (Asteroids copies each object's data into such a buffer on the GPU; uploaded over, no ship or rock was drawn),
     // until the app writes them again (GPU_L_BUFFER_HOME, or a memory operation at their address).
-    const wrote = (r, off = 0, size) => { if (rec) rec.push(1, r, off, size); if (!r || !r.backing || r.dim !== 0) return; const m = r.flags & 0x40000000 ? holding : written, l = m.get(r) || []; l.push([off, size ?? r.size - off]); m.set(r, l); };
+    const wrote = (r, off = 0, size) => { if (rec) rec.push(1, r, off, size); if (!r || !r.backing || r.dim !== 0) return; r.cmpAt = 0; const m = r.flags & 0x40000000 ? holding : written, l = m.get(r) || []; l.push([off, size ?? r.size - off]); m.set(r, l); };
     const word4 = (r, off, n) => [Math.floor(off / 4) * 4, Math.min(Math.ceil(r.size / 4) * 4, Math.ceil((off + n) / 4) * 4)];
     // A Vulkan buffer in memory the app cannot map (a resource id from 0x60000000, rt/windows-x64/vulkan.c) changes in
     // guest memory only by the queue's work: memory operations at its address, which home it. So what was uploaded
@@ -618,18 +618,24 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const sendKept = (r, a, e) => { copies.keep(r.shadow, g.gp(r.backing), a, e); writeBuf(r.gpu, a, copies.bytes(r.shadow, a, e)); };
     const send = (r, u, v) => (r.shadow ? sendKept(r, ...word4(r, u, v - u)) : sendRaw(r, u, v));
     const compares = (r) => !(r.flags & 0x40000000) && r.id >= 0x60000000 && r.backing % 4 === 0 && r.size % 4 === 0;
+    // A range compared since the submission began (GPU_R_SUBMIT; an app that sends none: every time) is not compared
+    // again while nothing here wrote the buffer: what the app writes after a submit is not for its lists. vkQuake's
+    // one submit a frame has three lists, and compared its 1 MiB buffer in the first and the third.
     const changed = (r, u, v) => {
       g.refresh();
-      if (!r.shadow) { r.shadow = copies.alloc(r.size); sendKept(r, 0, r.size); return; }
+      if (!r.shadow) { r.shadow = copies.alloc(r.size); sendKept(r, 0, r.size); r.cmpAt = submits; r.cmpU = 0; r.cmpV = r.size; return; }
       [u, v] = word4(r, u, v - u);
+      if (submits && r.cmpAt === submits && r.cmpU <= u && v <= r.cmpV) return;
       const sh = r.shadow, ga = g.gp(r.backing);
       for (let p = u; p < v;) {   // each run of pages that differ, found in the module (shadow.js scan)
         const a = copies.scan(sh, ga, p, v, true); if (a >= v) break;
         p = copies.scan(sh, ga, a, v, false); sendKept(r, a, p);
       }
+      if (r.cmpAt === submits && u <= r.cmpV && r.cmpU <= v) { r.cmpU = Math.min(r.cmpU, u); r.cmpV = Math.max(r.cmpV, v); }
+      else { r.cmpAt = submits; r.cmpU = u; r.cmpV = v; }
     };
     // guest bytes of a buffer written here, not on the GPU: its GPU copy is older
-    const stale = (r, off, n) => { if (r.sent?.length) { const [a, e] = word4(r, off, n); r.sent = rangesWithout(r.sent, a, e); } };
+    const stale = (r, off, n) => { r.cmpAt = 0; if (r.sent?.length) { const [a, e] = word4(r, off, n); r.sent = rangesWithout(r.sent, a, e); } };
     // [off, off + n) of a buffer is the backing's again; keep: with what the GPU wrote of it read back first
     const home = async (r, off, n, keep) => {
       if (holding.has(r)) await flush();   // (the segment's writes are held, or not, before this)
@@ -1436,6 +1442,7 @@ struct B { dst: vec4f, src: vec4f, size: vec2f, pad: vec2f };
     case GPU.R_ROOTSIG: { const id = g.u32[at / 4], len = g.u32[at / 4 + 1]; rootsigs.set(id, parseRootSignature(g.copy(at + 8, len))); break; }
     case GPU.R_PSO: createPSO(at, n); { const p = psos.get(g.u32[at / 4]); if (p && !rootsigs.get(p.rootId) && p.vsBlob && !p.spirv) { p.rootId = -p.id; rootsigs.set(p.rootId, parseRootSignature(p.vsBlob)); } } break;
     case GPU.R_EXECUTE: await execute(at + 4, n - 4); break;
+    case GPU.R_SUBMIT: submits++; break;
     case GPU.R_SIGNAL: {
       const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n, wait = pending; pending = [];
       const done = device.queue.onSubmittedWorkDone(), set = () => { g.refresh(); g.dv.setBigUint64(fence + GPU.FENCE_VALUE, v, true); ring.bump(); };

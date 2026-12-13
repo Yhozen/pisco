@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // vulkan-1.dll's command pools and buffers (vulkan.h): a command buffer records GPU_L_ words (rt/d3d12_cmd.h), and
-// vkQueueSubmit sends them as GPU_R_EXECUTE records between the waits and signals of its semaphores and fence.
+// vkQueueSubmit sends them as GPU_R_EXECUTE records between the waits and signals of its semaphores and fence, after a
+// GPU_R_SUBMIT that says a submission begins.
 // - Copies between buffers are GPU_L_COPY_BUFFER (GPU_L_MEM_COPY on the guest bytes when an offset or the size is not
 //   a multiple of 4, which WebGPU's copies need); between buffers and images GPU_L_COPY_TEXTURE with a placed
 //   footprint, one array layer each; between images GPU_L_COPY_TEXTURE of subresources.
@@ -294,6 +295,7 @@ static void fence_signal(u64 handle) {
 IMP(vulkan_1, vkQueueSubmit) { // (queue, count, submits, fence)
   VQueue *q = VOBJ(VQueue, VO_QUEUE, ARG(0)); if (!q) { RES(VK_ERROR_DEVICE_LOST); return; }
   rt_gpu_open();
+  { u8 *p = rt_gpu_rec_begin(GPU_R_SUBMIT, 4); *(u32 *)p = q->id; rt_gpu_rec_end(); }
   for (u32 k = 0; k < (u32)ARG(1); k++) {
     u64 s = ARG(2) + (u64)VKS_VkSubmitInfo * k, t = 0;
     for (u64 p = M64(s + VKO_VkSubmitInfo_pNext); p; p = M64(p + VKO_VkBaseInStructure_pNext)) if (M32(p) == VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO) t = p;
@@ -323,6 +325,7 @@ IMP(vulkan_1, vkQueueBindSparse) { // (queue, count, infos, fence)
 IMP(vulkan_1, vkQueueSubmit2) { // (queue, count, submits, fence)
   VQueue *q = VOBJ(VQueue, VO_QUEUE, ARG(0)); if (!q) { RES(VK_ERROR_DEVICE_LOST); return; }
   rt_gpu_open();
+  { u8 *p = rt_gpu_rec_begin(GPU_R_SUBMIT, 4); *(u32 *)p = q->id; rt_gpu_rec_end(); }
   for (u32 k = 0; k < (u32)ARG(1); k++) {
     u64 s = ARG(2) + (u64)VKS_VkSubmitInfo2 * k;
     for (u32 i = 0; i < M32(s + VKO_VkSubmitInfo2_waitSemaphoreInfoCount); i++) {
