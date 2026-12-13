@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>GPU back end: root constants without a typed array each <span class="d">2026-12-13</span><span class="tag">PR #331</span></h3>
+<ul>
+<li><code>web/gpu/backend.js</code>: the root constants' values a list sets are blocks of 64 words in one array kept for the run; each <code>L_CONSTANTS</code> record made a typed array of 256 bytes, a quarter of the page's time at 4,000 draws a frame. That program: 187-189 frames a second, was 150-152.</li>
+</ul>
+
 <h3>GPU back end: draws whose root constants change <span class="d">2026-12-13</span><span class="tag">PR #330</span></h3>
 <ul>
 <li><code>web/gpu/backend.js</code>: a root constants binding is its values' slot, without the rest of a binding's work, and the slot's binding object is made once. A group that differs from the last draw's only in that slot is found by the slot, without a key. The values are written from one array kept across segments. A program of 4,000 draws a frame, each with its own push constants: 147-151 frames a second, was 125-127.</li>
