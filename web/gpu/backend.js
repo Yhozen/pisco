@@ -798,6 +798,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       return out.join(',');
     };
     // (indirect: [buffer resource, offset]: the arguments are the GPU's, at that offset; args is then unused)
+    // What the pass has set (WebGPU keeps it for the pass): a draw sets only what differs from it. vkQuake's frame is
+    // about 110 draws, and each set its pipeline, groups, vertex buffers, viewport and scissor again.
+    let bound = { pass: null };
+    const boundOf = () => (bound.pass === pass ? bound : (bound = { pass, pl: null, bg: [], vb: [], ib: null, vp: null, sc: null }));
+    const same = (a, b) => { if (!a || a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
+    const kept = (did) => { stats.passState ??= { set: 0, kept: 0 }; stats.passState[did ? 'set' : 'kept']++; return did; };
+    const setVertex = (bd, s, buf, off, size) => { const v = [buf, off, size]; if (kept(!same(bd.vb[s], v))) { pass.setVertexBuffer(s, buf, off, size); bd.vb[s] = v; } };
     const draw = async (indexed, args, ibOverride, indirect) => {
       const p = psos.get(st.pso); if (!p || p.kind !== 0) return skip('no graphics pipeline state');
       if (indirect && !argsBuffer(indirect, indexed ? 20 : 16)) return skip('an indirect draw without its buffer');
@@ -808,28 +815,32 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const pl = await renderPipeline(p, st, passFormats, passDepth, passSamples, ib?.format, await sharedViews(p), p.spirv ? await texelFormats(p, 0) : ''); if (!pl) return skip('no pipeline', await missing(p));
       const bgs = bindGroups(pl, 0); if (!bgs) return skip('a binding is missing');
       if (!pass) beginPass(); // (awaiting the pipeline never ends a pass; kept for safety)
-      pass.setPipeline(pl);
-      for (const [i, bg] of bgs) pass.setBindGroup(i, bg);
+      const bd = boundOf();
+      if (kept(bd.pl !== pl)) { pass.setPipeline(pl); bd.pl = pl; }
+      for (const [i, bg] of bgs) if (kept(bd.bg[i] !== bg)) { pass.setBindGroup(i, bg); bd.bg[i] = bg; }
       // (a slot of the pipeline's nothing is bound to reads zeros: Direct3D 11's rule; one the shader reads nothing
       // from, below one it does, is still a slot WebGPU wants set)
       const vbSet = [];
-      for (let s = 0; s < st.vbs.length; s++) { const vb = st.vbs[s]; if (!vb) continue; const f = bufferAt(vb.va, vb.size); if (f) { pass.setVertexBuffer(s, f.r.gpu, f.offset, Math.min(vb.size, f.r.gpu.size - f.offset)); vbSet[s] = true; } }
-      for (let s = 0; s < pl.vertexBuffers; s++) if (!vbSet[s]) pass.setVertexBuffer(s, nullResource('vertex', '').buffer);
+      for (let s = 0; s < st.vbs.length; s++) { const vb = st.vbs[s]; if (!vb) continue; const f = bufferAt(vb.va, vb.size); if (f) { setVertex(bd, s, f.r.gpu, f.offset, Math.min(vb.size, f.r.gpu.size - f.offset)); vbSet[s] = true; } }
+      for (let s = 0; s < pl.vertexBuffers; s++) if (!vbSet[s]) setVertex(bd, s, nullResource('vertex', '').buffer, 0, undefined);
       if (st.vp) {
         let [x, y, ww, hh, mn, mx] = st.vp;
         if (p.spirv && hh < 0) { y += hh; hh = -hh; }   // (Vulkan's flipped viewport: its pipeline does not flip y, renderPipeline)
-        pass.setViewport(x, y, Math.max(0, ww), Math.max(0, hh), Math.max(0, Math.min(1, mn)), Math.max(0, Math.min(1, mx)));
+        const v = [x, y, Math.max(0, ww), Math.max(0, hh), Math.max(0, Math.min(1, mn)), Math.max(0, Math.min(1, mx))];
+        if (kept(!same(bd.vp, v))) { pass.setViewport(...v); bd.vp = v; }
       }
       const [pw, ph] = passSize;
-      if (st.sc) { const [l, t, r, b] = st.sc, x0 = Math.max(0, Math.min(pw, l)), y0 = Math.max(0, Math.min(ph, t)); pass.setScissorRect(x0, y0, Math.max(0, Math.min(pw, r) - x0), Math.max(0, Math.min(ph, b) - y0)); }
-      else pass.setScissorRect(0, 0, pw, ph);
+      let sc = [0, 0, pw, ph];
+      if (st.sc) { const [l, t, r, b] = st.sc, x0 = Math.max(0, Math.min(pw, l)), y0 = Math.max(0, Math.min(ph, t)); sc = [x0, y0, Math.max(0, Math.min(pw, r) - x0), Math.max(0, Math.min(ph, b) - y0)]; }
+      if (kept(!same(bd.sc, sc))) { pass.setScissorRect(...sc); bd.sc = sc; }
       stats.draws++;
       if (passDepth && ((p.depth.enable && p.depth.write) || (p.depth.stencil && p.depth.writeMask))) wroteDepth(res.get(st.dsv[1]));
       // occlusion queries: each draw inside any gets its own WebGPU query (D3D12 nests them, WebGPU does not)
       const q = st.active.size && qs && qn < 4096 ? qn++ : -1;
       if (q >= 0) { pass.beginOcclusionQuery(q); drawQueries.push([q, [...st.active]]); }
       if (indexed) {
-        pass.setIndexBuffer(ib.at.r.gpu, ib.format, ib.at.offset, Math.min(ib.size, ib.at.r.gpu.size - ib.at.offset));
+        const ix = [ib.at.r.gpu, ib.format, ib.at.offset, Math.min(ib.size, ib.at.r.gpu.size - ib.at.offset)];
+        if (kept(!same(bd.ib, ix))) { pass.setIndexBuffer(...ix); bd.ib = ix; }
         if (indirect) pass.drawIndexedIndirect(indirect[0].gpu, indirect[1]); else pass.drawIndexed(args[0], args[1], args[2], args[3] | 0, args[4]);
       } else if (indirect) pass.drawIndirect(indirect[0].gpu, indirect[1]);
       else pass.draw(args[0], args[1], args[2], args[3]);
