@@ -291,7 +291,8 @@ as two runs of the same build do.
    and only the pages that differ are sent (a 1 MiB storage buffer bound whole in each draw was 2 MB a frame; a few
    pages of it change): 342.2, 322.4, 319.4 frames a second before, 392.0, 374.5, 386.9 after (load 7 to 10). Next, from a trace at about 340 frames a second (4 s of the page's main thread, `GPU=host`):
    the compare itself (`changed`) is 19 % of the page's main thread, a loop over 32-bit words of about 2 MB a
-   frame; `bindGroups` 8.7 %, `draw` 6.3 %, `execute` 5.7 %, idle 21 %. A compare in wasm with SIMD, or one per
-   frame instead of one per segment, would take most of it. Then pipelining, so the page runs frame N while the
-   app records frame N+1.
+   frame; `bindGroups` 8.7 %, `draw` 6.3 %, `execute` 5.7 %, idle 21 %. The compare is now a small wasm module with
+   SIMD that reads guest memory and a memory of its own holding the copies (web/gpu/shadow.js; 0.029 ms a MiB in
+   Node 26 where the JS loop took 0.15 to 0.33): 394.9, 400.8, 406.3 frames a second before, 478.4, 480.4, 481.7
+   after (interleaved, load 4). Next, pipelining, so the page runs frame N while the app records frame N+1.
 3. A fixture for the window messages of `SetWindowPos`, `ShowWindow` and style changes, its expected lines from Wine.
