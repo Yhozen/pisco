@@ -338,6 +338,17 @@ as two runs of the same build do.
    after, 3 runs each): the page has time to spare. The app waits on its fences and on the present cap
    (`rt_gpu_present`), and the back end raises the present count when `onSubmittedWorkDone` says the GPU has run the
    frame, so the frame's time is the trip through the GPU process and back.
-   So the limit is no longer one thread's work of ours but the page and the GPU process together. What is left to
-   try is fewer WebGPU calls a frame (writes, bind groups, passes, submits), each of which the GPU process handles.
+   So the limit is no longer one thread's work of ours but the page and the GPU process together.
+   After the last row (three frames, 24 fences ahead), the GPU's own time: every pass given timestamps
+   (`timestamp-query`) sums to 1.68 ms a frame at about 660 frames a second (passes overlap, so the GPU is busy
+   nearly all the time). By where the pass began: 2 of the app's colour passes 0.49 ms, its depth pass 0.21 ms, the
+   present's copy to the canvas 0.19 ms, 3.4 compute passes 0.11 ms, and 1.57 blits 0.69 ms: vkQuake's mip chain of
+   a 512 x 512 texture (4 levels, in 39 % of frames). Without the blits (pictures wrong) 769 against 712 frames a
+   second; the blit's uniforms and bind group made once instead of each time, 734.7 against 734.7; the four levels
+   made by compute passes (a 2 x 2 average, the same pictures), 746 against 769. Also measured the same: the blend
+   constant and stencil reference set only when they change (749.9, 748.3), one `onSubmittedWorkDone` shared by
+   every caller until the queue's next work (742, 750). Chrome with Dawn's validation off
+   (`--enable-dawn-features=skip_validation`): 765 against 739. Inside the GPU process, Dawn's `Queue::Submit`
+   (encoding the commands for Metal) is 459 ms of the 1,024 its commands take. What is left is the GPU's work:
+   fewer passes (the blits; the present's copy, which a canvas the app draws into directly would not need).
 3. A fixture for the window messages of `SetWindowPos`, `ShowWindow` and style changes, its expected lines from Wine.
