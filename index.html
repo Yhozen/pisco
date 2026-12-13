@@ -26,6 +26,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <li><code>web/gpu/backend.js</code>: <code>execute</code> reads a list's words through a view of the ring, not a copy. The ring's room is reused only once the record is handled, after <code>execute</code>, and no record keeps a view of its words past itself. The copy was 4.6 % of vkdraws' page; vkdraws: 373.0-376.4 frames a second against 355.4-365.8 in interleaved runs.</li>
 </ul>
 
+<h3>GPU back end: a root constants record's words copied by a loop <span class="d">2026-12-13</span><span class="tag">PR #344</span></h3>
+<ul>
+<li><code>web/gpu/backend.js</code>: a root constants record takes the words it does not set from the block before by a plain loop, not <code>copyWithin</code> (whose cost to start was 4 % of vkdraws' page for a few words). vkdraws: 448.4-450.9 frames a second, was 436.6-448.1.</li>
+</ul>
+
 <h3>GPU back end: a draw's viewport and scissor worked out once for each record <span class="d">2026-12-13</span><span class="tag">PR #343</span></h3>
 <ul>
 <li><code>web/gpu/backend.js</code>: a draw works out the viewport and scissor it sets only when the records gave new ones (<code>st.vp</code> and <code>st.sc</code> are new arrays at each, and a pass's size is the same for its draws); the viewport's destructuring was 7 % of the page's samples in vkdraws. vkdraws: 430.5-433.7 frames a second, was 401.1-405.7.</li>
