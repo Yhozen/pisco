@@ -6,8 +6,8 @@
 //   60 Hz frame), MAILBOX and IMMEDIATE (no wait). 2 or 3 images.
 // - A swap chain's images are textures made as vkCreateImage and vkBindImageMemory make them (vulkan.c), so every
 //   command takes them as it takes an image of the app's.
-// - vkAcquireNextImageKHR hands out the images in turn and never waits (rt_gpu_present keeps at most two frames in
-//   flight). Its semaphore is nothing (one queue, in order); its fence is signalled by the queue (GPU_R_SIGNAL after
+// - vkAcquireNextImageKHR hands out the images in turn and never waits (rt_gpu_present keeps at most three frames in
+//   flight; the next frame's writes to an image come after the present that reads it, on the one queue). Its semaphore is nothing (one queue, in order); its fence is signalled by the queue (GPU_R_SIGNAL after
 //   the work submitted so far).
 // - vkQueuePresentKHR is DXGI's Present (rt/windows-x64/dxgi_swapchain.c rt_desktop_present): the image's texture
 //   presented, then SW_EXIT_FRAMES, the page's input, the session's steps (SW_SESSION's shots), the frame's time.

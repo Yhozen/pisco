@@ -63,10 +63,12 @@ static u32 presents;
 void rt_gpu_present(u32 resource, u64 token, u32 interval) { // D3D12's PresentX, DXGI's Present (rt/windows-x64/dxgi_swapchain.c), Direct3D 9's Present
   u32 w[4] = {resource, (u32)token, (u32)(token >> 32), interval}; rt_gpu_rec_words(GPU_R_PRESENT, w, 4);
   presents++;
-  // two frames in flight at most: wait until the back end shows the one before last
-  while (__atomic_load_n(&ring[GPU_H_PRESENTS], __ATOMIC_ACQUIRE) + 2 < presents) {
+  // three frames in flight at most (DXGI's default maximum frame latency): wait until the GPU has run the frame three
+  // before this one. vkQuake: 2 frames, 653 frames a second; 3, with web/gpu/backend.js's EARLY 24, 746 (1 measured as
+  // 2, and 3 with EARLY 8 slower: most of its fences then waited for the GPU)
+  while (__atomic_load_n(&ring[GPU_H_PRESENTS], __ATOMIC_ACQUIRE) + 3 < presents) {
     u32 e = __atomic_load_n(&ring[GPU_H_EPOCH], __ATOMIC_ACQUIRE);
-    if (__atomic_load_n(&ring[GPU_H_PRESENTS], __ATOMIC_ACQUIRE) + 2 >= presents) break;
+    if (__atomic_load_n(&ring[GPU_H_PRESENTS], __ATOMIC_ACQUIRE) + 3 >= presents) break;
     __builtin_wasm_memory_atomic_wait32((int *)&ring[GPU_H_EPOCH], (int)e, 100000000);
   }
 }

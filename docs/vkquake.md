@@ -304,9 +304,14 @@ as two runs of the same build do.
    | a fence signalled once the page has handled the work before it (at most 8 ahead of the GPU) | 479.4-493.5 | 596.2-602.6 |
    | a draw reuses its last bind groups, pipeline and pass when their inputs are the same objects | 600.8-604.3 | 645.8-668.1 |
    | a binding taken again when its descriptor words are the same (73 % of them) | 647.0-655.2 | 664.9-691.1 |
+   | three frames in flight, not two (rt/gpu_ring.c), and up to 24 fences signalled ahead of the GPU, not 8 | 617.0-696.0 | 729.5-755.6 |
 
-   Then the page's main thread looked like the limit: in a trace, its tasks take 90 % of the time (2,652 ms of
-   2,952), the compare (`js-to-wasm`) is 11 % of its samples (0.156 ms a frame by `performance.now`, about 2.8 MB),
+   Four frames in flight with 32 fences ahead measured 773.1-777.2 against three's 737.3-752.0, but would keep a frame
+   more of the player's input queued than DXGI's default (33 ms more at 30 frames a second), so three were kept.
+
+   Before the last row, the page's main thread looked like the limit: in a trace, its tasks take 90 % of the time
+   (2,652 ms of 2,952), the compare (`js-to-wasm`) is 11 % of its samples (0.156 ms a frame by `performance.now`,
+   about 2.8 MB),
    `bindGroups` 9.6 %, `execute` 9.4 %. The GPU process's main thread is busy 60 %. Five changes that took work off
    the page's main thread measured the same as before (4 interleaved runs each, means):
    - A batch compare, one wasm call for a whole range writing a flag a page, instead of one call a page: 671 and
@@ -322,7 +327,7 @@ as two runs of the same build do.
    Also measured: the memory type the app maps offered not coherent too, so the app would say what it wrote
    (`vkFlushMappedMemoryRanges`): vkQuake prefers it, then flushes all 5 MB of its mapped memory every frame, and ran
    at 555 against about 670. Chrome with its baseline wasm compiler off (`--js-flags=--no-liftoff`): 669 and 656.
-   With quarter the pixels: 7 % more. Frames in flight (rt/gpu_ring.c `rt_gpu_present`, 2): with 3, 589.2, 558.1, 572.1 against 701.8, 656.5, 698.5; with 1, 692.5, 646.1, 630.1 against 661.1, 659.1, 697.6. vkQuake built as wasm64 with the heap above
+   With quarter the pixels: 7 % more. Frames in flight (rt/gpu_ring.c `rt_gpu_present`, 2 then), with 8 fences ahead: with 3, 589.2, 558.1, 572.1 against 701.8, 656.5, 698.5; with 1, 692.5, 646.1, 630.1 against 661.1, 659.1, 697.6. vkQuake built as wasm64 with the heap above
    4 GiB: the same (705.2, 687.3 against 707.4, 690.0).
    A draw without an await when its shaders and pipeline are there (the three helpers it awaited return what they
    have): 683 before, 685 after (8 runs each, interleaved, both orders). In a trace of 2,950 ms (about 1,950 frames),

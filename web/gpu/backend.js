@@ -1206,12 +1206,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // its render thread, the page's main thread idle 23 %). What the app can see of the work is in guest memory by then:
   // a segment's read backs, a memory operation's and a copy to guest memory finish inside execute; the GPU reads no
   // guest memory later (writeBuffer and writeTexture take their bytes when called); a resource destroyed is destroyed
-  // when the GPU is done (R_DESTROY). At most 8 such signals wait for their work on the GPU (vkQuake signals about 3 a
-  // frame; 2 gave less than half the gain); past that a signal waits for the GPU, so an app pacing itself by its fences
-  // cannot queue more. Fences and semaphores are written in the ring's order, all of them: once one waits, those after
+  // when the GPU is done (R_DESTROY). At most 24 such signals wait for their work on the GPU (vkQuake signals about 1 a
+  // frame; 2 gave less than half the gain; with three frames in flight, rt/gpu_ring.c, 8 let only 671 of 2,723 be
+  // early, and 16 measured 735 frames a second against 24's 746, all early); past that a signal waits for the GPU, so
+  // an app pacing itself by its fences cannot queue more. Fences and semaphores are written in the ring's order, all of them: once one waits, those after
   // it wait behind it (vkDeviceWaitIdle's fence must not read as signalled before an earlier fence; a fence the app
   // frees after it must have had its last write).
-  const early = new Set(), EARLY = 8; let waiting = 0, behind = Promise.resolve();   // (behind: the last write that waits)
+  const early = new Set(), EARLY = 24; let waiting = 0, behind = Promise.resolve();   // (behind: the last write that waits)
   // ---- GenerateMips: a texel of a level is the average of the 2 x 2 texels above it (an odd edge repeats its last) ----
   const mipModule = device.createShaderModule({ code: `
 @group(0) @binding(0) var t: texture_2d<f32>;
