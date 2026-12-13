@@ -102,3 +102,6 @@ which naga already turns into WGSL in `tools/shader-prep.mjs`'s DXIL route. The 
   boundaries and its blends are means of even levels, so its picture is exact; MoltenVK and SwiftShader print the same
   lines, depths included, and Chrome prints them too, its shot the oracle's picture, in wasm32 and wasm64. It passed the
   first time: the runtime needed nothing.
+- **VKPUSH** (2026-12-13): `vkpush`, 4800 draws in one command buffer, each with its own push constants. The back end
+  kept 1024 sets of them a segment, and nothing checked: past them WebGPU refused the command buffer and the picture
+  was empty. Now it keeps as many as a segment has (#327); the fixture's 4800 cells are the oracle's.
