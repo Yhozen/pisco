@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# tests/gfx/vulkan.sh: the Vulkan fixtures (fixtures/vulkan: vkcopy, vktriangle, vkcompute, vktextures), built by
+# tests/gfx/vulkan.sh: the Vulkan fixtures (fixtures/vulkan: vkcopy, vktriangle, vkcompute, vktextures, vkdepth), built by
 # fixtures/vulkan/build.sh (Windows programs, and the same C for this machine), then in three parts, each said per
 # program as PASS or FAIL:
 # oracle  the programs built for this machine, run with --save on its Vulkan loader's own driver (MoltenVK on a Mac,
@@ -17,15 +17,15 @@
 #         memory there), and the frame counts.
 # chrome  their SPIR-V made WGSL (tools/shader-prep.mjs over the exes; SHADER_PREP=<path> another), each played in
 #         headless Chrome (WebGPU on SwiftShader): all they print must be expected.txt, checksums and pixels
-#         included (but the frame count: they run with --frames 60), and end with exit 0; vktriangle and
-#         vktextures also run with a session (fixtures/vulkan/sessions/<name>.json), and the frame presented, shot,
-#         is set against the oracle's picture (tools/oracle-wine/shot-compare.py): no pixel more than 2 levels apart
+#         included (but the frame count: they run with --frames 60), and end with exit 0; vktriangle, vktextures
+#         and vkdepth also run with a session (fixtures/vulkan/sessions/<name>.json), and the frame presented, shot, is
+#         set against the oracle's picture (tools/oracle-wine/shot-compare.py): no pixel more than 2 levels apart
 #         (its largest difference, not the share it prints rounded). The WGSL is made again each time: a
 #         shader-prep that fails is a FAIL, not the last run's WGSL.
 # VULKAN_PARTS=oracle,node,chrome chooses the parts (default all three; another name is an error). A run where no
 # part ran (each skipped: no native programs, no Chrome) is a FAIL. Environment: MINGW (see build.sh), JOBS
 # (compiles, default 2), CHROME.
-# VULKAN_WIDTH=wasm64 (tests/run.sh vulkanw64): node and chrome with the four built as wasm64 with the high heap
+# VULKAN_WIDTH=wasm64 (tests/run.sh vulkanw64): node and chrome with the five built as wasm64 with the high heap
 # (tools/build-app.sh WIDTH=wasm64 HIGH_HEAP=1), so that the memory they allocate, the GPU ring and the fences sit
 # above 4 GiB: what they print and draw must be the same, and Node's GPU trace must show each one's buffers' guest
 # memory above 4 GiB.
@@ -33,16 +33,16 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; fi
 d=out/vulkan; o=out/oracle/vulkan; fail=0
-progs="vkcopy vktriangle vkcompute vktextures"; drawn="vktriangle vktextures"   # (drawn: a picture with --save)
+progs="vkcopy vktriangle vkcompute vktextures vkdepth"; drawn="vktriangle vktextures vkdepth"   # (drawn: a picture with --save)
 parts=${VULKAN_PARTS:-oracle,node,chrome}
 want() { case ",$parts," in *",$1,"*) return 0;; esac; return 1; }
 for x in ${parts//,/ }; do case $x in oracle|node|chrome) ;; *) echo "VULKAN_PARTS: no part $x (oracle, node, chrome)"; echo FAIL; exit 1;; esac; done
-passed=""   # "<part> <n of 4>" for the last line
+passed=""   # "<part> <n of 5>" for the last line
 width=${VULKAN_WIDTH:-wasm32}; ww=wasm; x=; build=   # (the wasm32 build's folders and files keep their names)
 case $width in wasm32) ;; wasm64) ww=wasm64; x=-wasm64; build="WIDTH=wasm64 HIGH_HEAP=1" ;; *) echo "VULKAN_WIDTH: wasm32 or wasm64, not $width"; echo FAIL; exit 1;; esac
 # result <part> <prog> PASS|FAIL [why]
 result() { printf '%-6s %-10s %s%s\n' "$1" "$2" "$3" "${4:+ ($4)}"; [ "$3" = PASS ] || fail=1; }
-tally() { passed="$passed${passed:+, }$1 $2/4"; }
+tally() { passed="$passed${passed:+, }$1 $2/5"; }
 lines() { grep "^$1: " | tr -d '\r'; }   # a program's lines
 nofr() { grep -v ' frames$'; }
 # same <output> <prog> [filter]: the program's lines in the output, through the filter, are expected.txt's (which has some)
@@ -129,7 +129,7 @@ if want chrome; then
     for p in $progs; do
       [ -f $d/$ww-$p/app.wasm ] || { result chrome $p FAIL "did not lift or compile: $d/build$x-$p.log"; continue; }
       case $p in
-        vktriangle|vktextures)
+        vktriangle|vktextures|vkdepth)
           rm -f $d/$ww-$p/shots/$p.png
           CHROME="$chrome" SW_SESSION=fixtures/vulkan/sessions/$p.json SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $d/$ww-$p/app.wasm $d/game/$p.exe --frames 60 --save > $d/chrome$x-$p.txt 2>&1; rc=$?
           [ $rc = 0 ] || { result chrome $p FAIL "exit $rc: $d/chrome$x-$p.txt"; continue; }
