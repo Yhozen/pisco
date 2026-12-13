@@ -189,6 +189,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // segments submitted before
   const UNIFORMS = 1024, uniformBuffers = [];
   const uniformBuffer = (k) => uniformBuffers[k] ??= device.createBuffer({ size: 256 * UNIFORMS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  // (the binding of the n-th set, made once; uniformWords: what a segment writes, kept for the next)
+  const uniformSlots = [], uniformSlot = (n) => uniformSlots[n] ??= { buffer: uniformBuffer(Math.floor(n / UNIFORMS)), offset: (n % UNIFORMS) * 256, size: 256, slot: true };
+  let uniformWords = new Uint32Array(64 * UNIFORMS);
   stats.groups = { asked: 0, made: 0, again: 0 }; stats.bindings = { again: 0, worked: 0 };
   // (shader: the digests a pipeline without a translation lacks: stats.skippedBy counts its draws and dispatches by them)
   const skip = (why, shader) => {
@@ -745,6 +748,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       }
       return true;
     };
+    const constantsSlot = (values) => {
+      let n = uniformAt.get(values);
+      if (n === undefined) { n = uniforms.length; uniforms.push(values); uniformAt.set(values, n); }
+      return uniformSlot(n);
+    };
+    const noConstants = new Map();   // (a root constants parameter not set: zeros, one array a size)
     const bindGroups = (pl, bp) => {
       const plan = bindingsOf(pl), list = plan.list, got = new Array(list.length);
       const rs = rootsigs.get(st.root[bp]), locs = plan.locs ??= new Map();
@@ -753,6 +762,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const memo = plan.memo ??= []; rec = null;
       for (let k = 0; k < list.length; k++) {
         const w = at ? at[k] : null, m = memo[k];
+        // root constants: their values' slot (no more to work out, and nothing to keep: they change draw to draw)
+        if (w && w.constants !== undefined) {
+          const values = st.args[bp][w.i]?.values;
+          got[k] = constantsSlot(values ?? (noConstants.get(w.constants) ?? (noConstants.set(w.constants, new Uint32Array(w.constants)), noConstants.get(w.constants))));
+          stats.bindings.worked++; continue;
+        }
         if (m && m.epoch === resEpoch && m.rs === rs && m.bp === bp && sameSource(m, w, bp)) { again(m.fx); got[k] = m.resource; stats.bindings.again++; continue; }
         const { b, stg, type, isBuffer, writes, vis, descKind, dimension } = list[k], kind = b.kind;
         rec = []; stats.bindings.worked++;
@@ -768,9 +783,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           resource = sampler(s);
         } else if (kind === 'cbv') {
           if (rr?.constants) {
-            let n = uniformAt.get(rr.constants);
-            if (n === undefined) { n = uniforms.length; uniforms.push(rr.constants); uniformAt.set(rr.constants, n); }
-            resource = { buffer: uniformBuffer(Math.floor(n / UNIFORMS)), offset: (n % UNIFORMS) * 256, size: 256 };
+            resource = constantsSlot(rr.constants);
           }
           else {
             const va = rr?.va ?? (rr?.desc ? u64(rr.desc[2], rr.desc[3]) : 0), size = rr?.desc ? rr.desc[4] : 65536, f = va && bufferAt(va, size || 65536);
@@ -815,6 +828,15 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         // offset and size): no key made
         const was = last[gi];
         if (was && sameBindings(was.got, ks, got)) { stats.groups.asked++; stats.groups.again++; out.push([i, was.bg]); continue; }
+        // a group whose only change from the last draw's is its root constants' slot: the groups of those other
+        // bindings, by slot (no key made)
+        let slotAt = -1;
+        if (was) for (let j = 0; j < ks.length; j++) { const x = got[ks[j]]; if (x?.slot) { if (slotAt >= 0 || was.got[j]?.slot !== true) { slotAt = -2; break; } slotAt = j; } else if (x !== was.got[j]) { slotAt = -2; break; } }
+        const bySlot = slotAt >= 0 ? (was.bySlot ??= new Map()) : null;
+        if (bySlot) {
+          const bg = bySlot.get(got[ks[slotAt]]);
+          if (bg) { stats.groups.asked++; stats.groups.again++; last[gi] = { got: ks.map((k) => got[k]), bg, bySlot }; out.push([i, bg]); continue; }
+        }
         let key = '' + idOf(layout);
         for (const k of ks) { const x = got[k]; if (!x) return null; key += x.buffer ? `${list[k].prefix}${idOf(x.buffer)}@${x.offset ?? 0}/${x.size ?? ''}` : list[k].prefix + idOf(x); }
         stats.groups.asked++;
@@ -829,7 +851,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           groupCache.set(key, bg);
           if (groupCache.size > 16384) nextGroups();   // (an app that never presents)
         }
-        last[gi] = { got: ks.map((k) => got[k]), bg };
+        if (bySlot) bySlot.set(got[ks[slotAt]], bg);
+        last[gi] = { got: ks.map((k) => got[k]), bg, bySlot: bySlot ?? undefined };
         out.push([i, bg]);
       }
       if (probe) { out.groups = []; list.forEach(({ b }, k) => (out.groups[b.group] ??= new Map()).set(b.binding, got[k])); }
@@ -1091,9 +1114,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // the segment so far goes to the GPU; what it wrote of guest memory comes back before this returns
     const flush = async () => {
       endPass(); flushClears();
-      for (let b = 0; b * UNIFORMS < uniforms.length; b++) {
-        const part = uniforms.slice(b * UNIFORMS, (b + 1) * UNIFORMS), u = new Uint32Array(part.length * 64);
-        part.forEach((v, k) => u.set(v.subarray(0, 64), k * 64)); device.queue.writeBuffer(uniformBuffer(b), 0, u);
+      if (uniforms.length) {
+        if (uniformWords.length < uniforms.length * 64) uniformWords = new Uint32Array(Math.ceil(uniforms.length / UNIFORMS) * UNIFORMS * 64);
+        const u = uniformWords;
+        for (let k = 0; k < uniforms.length; k++) { const v = uniforms[k]; u.set(v.length > 64 ? v.subarray(0, 64) : v, k * 64); if (v.length < 64) u.fill(0, k * 64 + v.length, k * 64 + 64); }
+        for (let b = 0; b * UNIFORMS < uniforms.length; b++) device.queue.writeBuffer(uniformBuffer(b), 0, u, b * UNIFORMS * 64, Math.min(UNIFORMS, uniforms.length - b * UNIFORMS) * 64);
       }
       // each buffer's ranges merged first: they all read guest memory now, so overlaps carry the same bytes (a root
       // CBV has no size and reads 64 KiB from its offset; one draw each into a constant ring made that 48 MB a frame)

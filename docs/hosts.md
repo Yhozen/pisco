@@ -47,7 +47,10 @@ contents), and pipelining, so the page runs frame N while the app records frame 
 
 The first of those is done: bind groups are kept across segments and frames (two generations, a present starts the
 next), the root constants have buffers for the run (1024 sets of values each, as many as a segment needs) instead of
-one a segment, and draws that changed no constants share their slot.
+one a segment, and draws that changed no constants share their slot. A draw whose constants changed and nothing
+else takes its group from a map by the constants' slot (no key made). A program of 4,000 draws a frame, each with its
+own push constants, went from 125.3-126.9 frames a second to 147.3-150.9 with that and the constants' binding worked
+out without the rest of a binding's checks.
 vkQuake on an M1 (GPU=host, with its device-local memory not read back: [vkquake.md](vkquake.md)): 400 groups asked a frame,
 8 made, where 170 were made before; `bindGroups` 0.65 ms a frame instead of 1.2–1.4, and 213–222 frames a second
 instead of 174–198 (a busy machine, runs interleaved).
