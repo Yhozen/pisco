@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>tests/shadow.mjs: scan <span class="d">2026-12-13</span><span class="tag">PR #336</span></h3>
+<ul>
+<li><code>tests/shadow.mjs</code> checks <code>scan</code> (web/gpu/shadow.js) against a loop of <code>same</code> over each page: 600 ranges for each of the module and the JS loop, 32-bit and 64-bit guest memory, starting and ending inside pages, with changes at pages' edges among them; and an empty range.</li>
+</ul>
+
 <h3>GPU back end: a mapped buffer's changed pages found in one call <span class="d">2026-12-13</span><span class="tag">PR #335</span></h3>
 <ul>
 <li><code>web/gpu/shadow.js</code>: <code>scan</code>, in the compare module, finds where the next page that differs (or is equal) begins, so <code>backend.js</code> <code>changed</code> calls it twice for each run of changed pages instead of once for each 4 KiB page. vkQuake compares 2.8 MB a frame in about 20 calls, was 690; the compare is 6 % faster, vkQuake about 0.5 %.</li>
