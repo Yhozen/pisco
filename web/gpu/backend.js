@@ -182,7 +182,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // bytes each in one buffer for the run, so the groups that hold it are kept too. A segment writes it before its
   // submit (queue.writeBuffer), and the queue runs that after the work of the segments submitted before
   const uniformBuffer = device.createBuffer({ size: 256 * 1024, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-  stats.groups = { asked: 0, made: 0 };
+  stats.groups = { asked: 0, made: 0, again: 0 };
   // (shader: the digests a pipeline without a translation lacks: stats.skippedBy counts its draws and dispatches by them)
   const skip = (why, shader) => {
     stats.skipped[why] = (stats.skipped[why] || 0) + 1;
@@ -454,12 +454,15 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     return out.join('+');
   };
   async function renderPipeline(p, st, colorFormats, depthFormat, samples, ibFormat, alias = '', texels = '') {
-    const strides = p.elements.map((e) => st.vbs[e.slot]?.stride ?? 0).join(',');
-    const bias = st.bias ? st.bias.join('/') : '';
     const ysign = p.spirv && st.vp && st.vp[3] < 0 ? 1 : -1;   // (a SPIR-V pipeline drawn with a negative-height viewport)
-    const key = `${p.id}|${st.topo}|${strides}|${ibFormat ?? ''}|${colorFormats.join(',')}|${depthFormat}|${samples}|${bias}|${alias}${p.spirv ? `|${ysign}|${texels}` : ''}`;
+    // the pipeline this one's last draw had, when what its key is made of is the same (no key made)
+    const m = p.lastPipeline;
+    if (m && m.topo === st.topo && m.colorFormats === colorFormats && m.depthFormat === depthFormat && m.samples === samples && m.ibFormat === ibFormat && m.alias === alias && m.texels === texels && m.bias === st.bias && m.ysign === ysign && p.elements.every((e, k) => (st.vbs[e.slot]?.stride ?? 0) === m.strides[k])) return m.pl;
+    const strides = p.elements.map((e) => st.vbs[e.slot]?.stride ?? 0);
+    const bias = st.bias ? st.bias.join('/') : '';
+    const key = `${p.id}|${st.topo}|${strides.join(',')}|${ibFormat ?? ''}|${colorFormats.join(',')}|${depthFormat}|${samples}|${bias}|${alias}${p.spirv ? `|${ysign}|${texels}` : ''}`;
     let pl = pipelineCache.get(key);
-    if (pl !== undefined) return pl;
+    if (pl !== undefined) { if (pl) p.lastPipeline = { topo: st.topo, colorFormats, depthFormat, samples, ibFormat, alias, texels, bias: st.bias, ysign, strides, pl }; return pl; }
     const vs = await p.vs; let ps = p.ps ? await p.ps : null;
     if (!vs || (p.ps && !ps)) { pipelineCache.set(key, null); return null; }
     if (ps && alias) ps = aliased(ps, alias);
@@ -628,10 +631,14 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       return { r, key: `${d[1]}/${d[4]}/${d[6]}/${f}`, v: view(r, { format: f, dim: is3 ? '3d' : '2d', mip: d[4], slice: is3 ? 0 : d[6] }), f, mip: d[4], depthSlice: is3 ? d[6] : undefined };
     };
     const dsView = (d) => { const r = res.get(d[1]); if (!r) return null; return { r, key: `d${d[1]}/${d[4]}/${d[6]}`, v: view(r, { format: r.format, dim: '2d', mip: d[4], slice: d[6] }), f: r.format, mip: d[4] }; };
+    // (st.rts and st.dsv are new arrays at each change of targets, and resources do not change inside a segment: the
+    // same arrays as the open pass's are its targets)
+    let passRts = null, passDsv = null;
     const beginPass = () => {
+      if (pass && st.rts === passRts && st.dsv === passDsv) return true;
       const colors = st.rts.map(rtView), depth = st.dsv && st.dsv[0] ? dsView(st.dsv) : null;
       const key = colors.map((c) => c?.key).join(',') + '|' + (depth?.key ?? '');
-      if (pass && key === passKey) return true;
+      if (pass && key === passKey) { passRts = st.rts; passDsv = st.dsv; return true; }
       endPass();
       const any = colors.find(Boolean) || depth; if (!any) return false;
       const desc = { colorAttachments: colors.map((c) => c && (clears.has(c.key) ? { view: c.v, depthSlice: c.depthSlice, loadOp: 'clear', clearValue: clears.get(c.key), storeOp: 'store' } : { view: c.v, depthSlice: c.depthSlice, loadOp: 'load', storeOp: 'store' })) };
@@ -643,7 +650,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (qs) desc.occlusionQuerySet = qs;
       for (const c of colors) if (c) clears.delete(c.key);
       if (depth) { clears.delete(depth.key); if (desc.depthStencilAttachment.depthLoadOp === 'clear' || desc.depthStencilAttachment.stencilLoadOp === 'clear') wroteDepth(depth.r); }
-      pass = enc.beginRenderPass(desc); passKey = key;
+      pass = enc.beginRenderPass(desc); passKey = key; passRts = st.rts; passDsv = st.dsv;
       const sz = any.r; passSize = [Math.max(1, sz.width >> any.mip), Math.max(1, sz.height >> any.mip)];
       passFormats = colors.map((c) => c?.f ?? null); passDepth = depth?.f ?? null; passSamples = any.r.samples || 1;
       pass.setBlendConstant(st.blend); pass.setStencilReference(st.stencil);
@@ -679,6 +686,14 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         }
       }
       return null;
+    };
+    const sameBindings = (was, ks, got) => {
+      for (let j = 0; j < ks.length; j++) {
+        const a = was[j], b = got[ks[j]];
+        if (a === b) continue;
+        if (!a || !b || !a.buffer || a.buffer !== b.buffer || (a.offset ?? 0) !== (b.offset ?? 0) || a.size !== b.size) return false;
+      }
+      return true;
     };
     const bindGroups = (pl, bp) => {
       const plan = bindingsOf(pl), list = plan.list, got = new Array(list.length);
@@ -732,9 +747,14 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         got[k] = resource;
       }
       // (the key: the layout's id, then each binding's number and objects; a buffer's with its offset and size)
-      const out = [];
-      for (const [i, ks] of plan.groups) {
+      const out = [], last = plan.last ??= [];
+      for (let gi = 0; gi < plan.groups.length; gi++) {
+        const [i, ks] = plan.groups[gi];
         const layout = plan.layouts[i] ??= pl.getBindGroupLayout(i);
+        // the group this pipeline's last draw had, when its bindings are the same objects (a buffer's: the same buffer,
+        // offset and size): no key made
+        const was = last[gi];
+        if (was && sameBindings(was.got, ks, got)) { stats.groups.asked++; stats.groups.again++; out.push([i, was.bg]); continue; }
         let key = '' + idOf(layout);
         for (const k of ks) { const x = got[k]; if (!x) return null; key += x.buffer ? `${list[k].prefix}${idOf(x.buffer)}@${x.offset ?? 0}/${x.size ?? ''}` : list[k].prefix + idOf(x); }
         stats.groups.asked++;
@@ -749,6 +769,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           groupCache.set(key, bg);
           if (groupCache.size > 16384) nextGroups();   // (an app that never presents)
         }
+        last[gi] = { got: ks.map((k) => got[k]), bg };
         out.push([i, bg]);
       }
       if (probe) { out.groups = []; list.forEach(({ b }, k) => (out.groups[b.group] ??= new Map()).set(b.binding, got[k])); }
