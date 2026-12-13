@@ -16,6 +16,12 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>docs: the afternoon's frame rates, and where vkQuake's time goes <span class="d">2026-12-13</span><span class="tag">PR #342</span></h3>
+<ul>
+<li><code>docs/vkquake.md</code>: a row for #333, #335, #337, #338 and #339 measured together against main after #332 (six runs each, 847.2-896.8 against 810.0-855.8), why the rounds of three said more, and where the time goes now: the page, the app's thread and the GPU process each waiting for another part of the time.</li>
+<li><code>docs/hosts.md</code>: vksets after #339 and #340, and a memo for the whole draw that halved it.</li>
+</ul>
+
 <h3>GPU back end: a binding's memo read without refreshing the memory's views <span class="d">2026-12-13</span><span class="tag">PR #340</span></h3>
 <ul>
 <li><code>web/gpu/backend.js</code>: <code>sameSource</code> and the hash of a descriptor's words read guest memory through the view <code>execute</code> made, not refreshing it each time (the getter of the memory's buffer was 8 % of the page's samples in vksets); the hash is a 30-bit integer, a faster key, looked for first in an array of 8,192 slots by its low bits. vksets (with #339): 259.2-261.3 frames a second, was 223.8-230.8; the slots then 264.1-271.8, was 255.9-259.7.</li>
