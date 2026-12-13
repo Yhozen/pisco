@@ -31,7 +31,7 @@
 //   printed (where a machine's worker spends its time)
 //   CHROME_ARGS=<flags> more for Chrome (`--disable-extensions`: a browser whose installed extensions get in the way of
 //   the workers' synchronous requests, which then fail with a NetworkError); CHROME_LOG=1 Chrome's own log on stderr
-import { spawn } from 'node:child_process'; import path from 'node:path'; import fs from 'node:fs'; import os from 'node:os';
+import { spawn } from 'node:child_process'; import path from 'node:path'; import fs from 'node:fs'; import os from 'node:os'; import net from 'node:net';
 import { sessionEnv, sessionSteps } from '../web/session.mjs';
 import { isImageDir } from '../web/image.mjs';
 const argv = process.argv.slice(2), image = (await isImageDir(argv[0])) ? path.resolve(argv[0]) : null;
@@ -39,12 +39,18 @@ const tree = !image && fs.existsSync(path.join(argv[0], 'play')) ? path.resolve(
 const version = tree && (process.env.VERSION || fs.readdirSync(path.join(tree, 'play'))[0]), app = tree && argv[1];
 const [wasm, exe, ...args] = image ? [null, null, ...argv.slice(1)] : tree ? [null, null, ...argv.slice(2)] : argv;
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-const port = +(process.env.PORT || 8000 + Math.floor(Math.random() * 1000)), dbg = port + 1000;
+// the server's port and Chrome's debugging port (1000 above it): the first pair from 8000 to 8999, from a random one on,
+// where both are free (a server still holding a port answered with its own app)
+const free = (p) => new Promise((ok) => { const s = net.createServer(); s.once('error', () => ok(false)); s.listen(p, '127.0.0.1', () => s.close(() => ok(true))); });
+let port = +(process.env.PORT || 0);
+for (let i = 0, at = Math.floor(Math.random() * 1000); !port && i < 1000; i++) { const p = 8000 + (at + i) % 1000; if (await free(p) && await free(p + 1000)) port = p; }
+if (!port) { console.error('run-chrome: no free port pair from 8000 to 8999 (and 1000 above)'); process.exit(1); }
+const dbg = port + 1000;
 const capture = process.env.CAPTURE ? path.resolve(process.env.CAPTURE) : null;
 const dirs = image ? [image] : tree ? [] : [path.dirname(path.resolve(wasm)), path.dirname(path.resolve(exe))];
 const shots = image ? `${image}-shots` : tree ? path.join(tree, `${app}-shots`) : path.join(path.dirname(path.resolve(wasm)), 'shots');
 const server = spawn(process.execPath, [path.join(root, 'tools/serve.mjs'), port, tree || path.join(root, 'web'), ...dirs, ...(capture ? ['--capture', capture] : []),
-  '--shots', shots], { stdio: 'inherit' });
+  '--shots', shots, '--parent', String(process.pid)], { stdio: 'inherit' });
 // the runtime's settings for the page: every SW_* of the environment (SW_TRACE has its own, older, page option), the session as its steps
 const settings = Object.entries(process.env).filter(([k]) => k.startsWith('SW_') && k !== 'SW_TRACE' && k !== 'SW_SESSION');
 if (process.env.SW_SESSION) {

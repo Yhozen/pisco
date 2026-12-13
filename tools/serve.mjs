@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // A static server with the headers shared memory needs (cross-origin isolation).
-// node tools/serve.mjs <port> <dir>... [--capture <out.mp4>] [--shots <dir>] — the first dir is the root;
+// node tools/serve.mjs <port> <dir>... [--capture <out.mp4>] [--shots <dir>] [--parent <pid>] — the first dir is the root;
 // /files/<n>/ maps to the n-th extra dir. With --capture, the page's presented frames (POST /capture/frame) go to
 // ffmpeg at a fixed frame rate by their timestamps (a frame is repeated or dropped so the video runs in real
 // time; a frame smaller than 640 wide is doubled; one of another size than the first is dropped), the audio (POST
@@ -15,6 +15,8 @@
 // Such a file that is a WebAssembly module (its first four bytes) is sent as application/wasm.
 // /npm/ is out/npm, when the root has none of its own: the page's AgentFS bundle (&state=, web/browser/state.js;
 // tools/setup-agentfs.sh page), found from web/browser/ as ../npm/.
+// With --parent, the server ends once that process is gone (tools/run-chrome.mjs's: killed by a timeout, it would
+// leave the server holding its port, and a later run that drew the same port got this server's app).
 import { isImageDir, openImageDir } from '../web/image.mjs';
 import { attachRelay, relayLookup } from './net-relay.mjs';
 import { directBackend, socksBackend } from '../web/net-node.mjs';
@@ -22,6 +24,8 @@ import http from 'node:http'; import fs from 'node:fs'; import path from 'node:p
 const argv = process.argv.slice(2);
 const ci = argv.indexOf('--capture'); const captureOut = ci >= 0 ? argv.splice(ci, 2)[1] : null;
 const si = argv.indexOf('--shots'); const shotsDir = si >= 0 ? argv.splice(si, 2)[1] : null;
+const pi = argv.indexOf('--parent'); const parent = pi >= 0 ? +argv.splice(pi, 2)[1] : 0;
+if (parent) setInterval(() => { try { process.kill(parent, 0); } catch (e) { if (e.code === 'ESRCH') process.exit(0); } }, 1000).unref();
 const [port, root, ...extra] = argv;
 const npmDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../out/npm');
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json', '.wgsl': 'text/plain',
