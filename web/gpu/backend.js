@@ -978,16 +978,27 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       for (let s = 0; s < st.vbs.length; s++) { const vb = st.vbs[s]; if (!vb) continue; let f;
         if (vb.epoch === resEpoch && vb.f) { f = vb.f; useBuffer(f.r, f.offset, vb.size); } else { f = bufferAt(vb.va, vb.size); vb.f = f && findVA(vb.va) ? f : null; vb.epoch = resEpoch; } if (f) { setVertex(bd, s, f.r.gpu, f.offset, Math.min(vb.size, f.r.gpu.size - f.offset)); vbSet[s] = true; } }
       for (let s = 0; s < pl.vertexBuffers; s++) if (!vbSet[s]) setVertex(bd, s, nullResource('vertex', '').buffer, 0, undefined);
+      // (the viewport and scissor worked out again only when the records gave new ones: st.vp and st.sc are new arrays
+      // at each, and the pass's size is the same for its draws. vkdraws: the viewport's 7 % of the page's samples)
       if (st.vp) {
-        let [x, y, ww, hh, mn, mx] = st.vp;
-        if (p.spirv && hh < 0) { y += hh; hh = -hh; }   // (Vulkan's flipped viewport: its pipeline does not flip y, renderPipeline)
-        const v = [x, y, Math.max(0, ww), Math.max(0, hh), Math.max(0, Math.min(1, mn)), Math.max(0, Math.min(1, mx))];
-        if (kept(!same(bd.vp, v))) { pass.setViewport(...v); bd.vp = v; }
+        const flip = !!(p.spirv && st.vp[3] < 0);   // (Vulkan's flipped viewport: its pipeline does not flip y, renderPipeline)
+        if (bd.vpFrom === st.vp && bd.vpFlip === flip) kept(false);
+        else {
+          let [x, y, ww, hh, mn, mx] = st.vp;
+          if (flip) { y += hh; hh = -hh; }
+          const v = [x, y, Math.max(0, ww), Math.max(0, hh), Math.max(0, Math.min(1, mn)), Math.max(0, Math.min(1, mx))];
+          if (kept(!same(bd.vp, v))) { pass.setViewport(...v); bd.vp = v; }
+          bd.vpFrom = st.vp; bd.vpFlip = flip;
+        }
       }
-      const [pw, ph] = passSize;
-      let sc = [0, 0, pw, ph];
-      if (st.sc) { const [l, t, r, b] = st.sc, x0 = Math.max(0, Math.min(pw, l)), y0 = Math.max(0, Math.min(ph, t)); sc = [x0, y0, Math.max(0, Math.min(pw, r) - x0), Math.max(0, Math.min(ph, b) - y0)]; }
-      if (kept(!same(bd.sc, sc))) { pass.setScissorRect(...sc); bd.sc = sc; }
+      if (bd.scFrom === st.sc) kept(false);
+      else {
+        const [pw, ph] = passSize;
+        let sc = [0, 0, pw, ph];
+        if (st.sc) { const [l, t, r, b] = st.sc, x0 = Math.max(0, Math.min(pw, l)), y0 = Math.max(0, Math.min(ph, t)); sc = [x0, y0, Math.max(0, Math.min(pw, r) - x0), Math.max(0, Math.min(ph, b) - y0)]; }
+        if (kept(!same(bd.sc, sc))) { pass.setScissorRect(...sc); bd.sc = sc; }
+        bd.scFrom = st.sc;
+      }
       stats.draws++;
       if (passDepth && ((p.depth.enable && p.depth.write) || (p.depth.stencil && p.depth.writeMask))) wroteDepth(res.get(st.dsv[1]));
       // occlusion queries: each draw inside any gets its own WebGPU query (D3D12 nests them, WebGPU does not)
