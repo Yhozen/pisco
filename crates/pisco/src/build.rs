@@ -1335,7 +1335,7 @@ fn shader_tree(dir: &Path, folder: &str) -> R<Tree> {
 }
 
 /// [warmup]: the image run once in Node (SW_HLSL_CAPTURE: D3DCompile logs each source it has no shader for and
-/// answers with a placeholder; SW_EXIT_FRAMES: the run ends after that many presents), the logged sources compiled
+/// answers with a placeholder; SW_SPIRV_CAPTURE: vkCreateShaderModule logs each SPIR-V module; SW_EXIT_FRAMES: the run ends after that many presents), the logged sources compiled
 /// by tools/hlsl-prep.mjs (dxc, then tools/shader-prep.mjs: dxil2spv and naga) into <cache>/shaders/<key>, once per
 /// image and session; returned as a layer: the files under the folder of the app's exe, `shaders/`
 #[allow(clippy::too_many_arguments)]
@@ -1351,10 +1351,10 @@ fn shaders_layer(root: &Path, r: &Recipe, sh: &recipe::Shaders, image: &Path, im
         let tmp = tmp_name(&dir); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let log = tmp.join("capture.log");
-        let mut cmd = Job::new("pisco", &exe, "[warmup]").arg("run").arg(image).env("SW_HLSL_CAPTURE", "1").env("SW_EXIT_FRAMES", sh.frames.to_string()).env("SW_PACE", "off").env_remove("SW_STRICT").log(&log);
+        let mut cmd = Job::new("pisco", &exe, "[warmup]").arg("run").arg(image).env("SW_HLSL_CAPTURE", "1").env("SW_SPIRV_CAPTURE", "1").env("SW_EXIT_FRAMES", sh.frames.to_string()).env("SW_PACE", "off").env_remove("SW_STRICT").log(&log);
         if let Some(s) = &session { cmd = cmd.arg("--session").arg(s); }
         let o = run.run(cmd)?;
-        let sources = String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).matches("d3dcompile-source ").count();
+        let sources = String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).matches("d3dcompile-source ").count() + String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).matches("vulkan-spirv ").count();
         if !o.ok && sources == 0 { return Err(format!("[warmup]: the run ended with {} and compiled nothing: see {}", o.code.map(|c| format!("exit status {c}")).unwrap_or("a signal".into()), log.display())); }
         let app = tmp.join("app");
         let o = run.run(Job::new("node", Path::new("node"), "tools/hlsl-prep.mjs").arg(root.join("tools/hlsl-prep.mjs")).arg(&log).arg("--app").arg(&app).log(&tmp.join("prep.log")))?;

@@ -3,7 +3,8 @@
 // compiled ahead of time. A run logs every source it found no shader for ("d3dcompile-source <key> <target>
 // <entry> <base64> [<base64 of the defines, NAME=VALUE;...>]", rt/gdk/d3dcompiler.c); this compiles each with dxc to DXIL (shader model 6.0 for 4.x/5.x targets)
 // into <app folder>/shaders/hlsl/<key>.cso, the file D3DCompile looks up, then translates them for the GPU
-// back end (tools/shader-prep.mjs). Environment: DXC (default ~/winsdk/dxc/dxc-docker, which needs paths
+// back end (tools/shader-prep.mjs). A Vulkan app's run logs each SPIR-V module it made instead ("vulkan-spirv <key>
+// <base64>", rt/windows-x64/vulkan.c with SW_SPIRV_CAPTURE=1): those are translated along with them. Environment: DXC (default ~/winsdk/dxc/dxc-docker, which needs paths
 // under $HOME, or else ~/tools/dxc/dxc: Microsoft's dxc under Wine, tools/setup-toolchain.sh dxc).
 import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -15,6 +16,9 @@ const out = path.resolve(app, 'shaders/hlsl'); fs.mkdirSync(out, { recursive: tr
 const tmp = fs.mkdtempSync(path.join(root, 'out', 'hlsl-prep-'));
 const seen = new Map();
 for (const log of logs) for (const m of fs.readFileSync(log, 'utf8').matchAll(/d3dcompile-source ([0-9a-f]{16}) (\S+) (\S+) ([A-Za-z0-9+/=]+)(?: ([A-Za-z0-9+/=]+))?$/gm)) seen.set(m[1], { target: m[2], entry: m[3], source: Buffer.from(m[4], 'base64'), defines: m[5] ? Buffer.from(m[5], 'base64').toString().split(';').filter(Boolean) : [] });
+const spirv = new Map();
+for (const log of logs) for (const m of fs.readFileSync(log, 'utf8').matchAll(/vulkan-spirv ([0-9a-f]{16}) ([A-Za-z0-9+/=]+)$/gm)) spirv.set(m[1], m[2]);
+const spvs = [...spirv].map(([key, b]) => { const f = path.join(tmp, `${key}.spv`); fs.writeFileSync(f, Buffer.from(b, 'base64')); return f; });
 let made = 0, failed = 0;
 for (const [key, s] of seen) {
   const dst = path.join(out, `${key}.cso`);
@@ -24,8 +28,8 @@ for (const [key, s] of seen) {
   try { execFileSync(dxc, ['-T', target, '-E', s.entry, ...s.defines.flatMap((d) => ['-D', d]), src, '-Fo', dst], { stdio: ['ignore', 'ignore', 'pipe'] }); made++; }
   catch (e) { failed++; console.error(`hlsl-prep: ${key} (${s.target} ${s.entry}): ${String(e.stderr || e).trim().split('\n').slice(0, 3).join(' | ')}`); }
 }
-fs.rmSync(tmp, { recursive: true, force: true });
-console.log(`hlsl-prep: ${seen.size} sources, ${made} compiled now, ${failed} failed -> ${out}`);
+console.log(`hlsl-prep: ${seen.size} sources, ${made} compiled now, ${failed} failed -> ${out}; ${spirv.size} SPIR-V modules`);
 const csos = fs.readdirSync(out).filter((f) => f.endsWith('.cso')).map((f) => path.join(out, f));
-if (csos.length) execFileSync(process.execPath, [path.join(root, 'tools/shader-prep.mjs'), ...csos, '--out', path.resolve(app, 'shaders')], { stdio: 'inherit' });
+try { if (csos.length || spvs.length) execFileSync(process.execPath, [path.join(root, 'tools/shader-prep.mjs'), ...csos, ...spvs, '--out', path.resolve(app, 'shaders')], { stdio: 'inherit' }); }
+finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 process.exit(failed ? 1 : 0);
