@@ -379,7 +379,7 @@ static void *keep_bytes(VCmd *cm, size_t n, size_t align) {   // guest memory th
   cm->stash[cm->n_stash++] = p;
   return p;
 }
-static void said_once(const char *what) { static const char *said[32]; static u32 n; for (u32 i = 0; i < n; i++) if (said[i] == what) return; if (n < 32) said[n++] = what; rt_log("vulkan: %s", what); }
+void vk_said_once(const char *what) { static const char *said[32]; static u32 n; for (u32 i = 0; i < n; i++) if (said[i] == what) return; if (n < 32) said[n++] = what; rt_log("vulkan: %s", what); }
 
 IMP(vulkan_1, vkCmdBindPipeline) { // (cb, bind point, pipeline): its static viewport, scissor, blend constants and stencil reference
   VCmd *cm = CMD(ARG(0)); VPipeline *p = VOBJ(VPipeline, VO_PIPELINE, ARG(2)); u32 bp = (u32)ARG(1);
@@ -435,7 +435,7 @@ IMP(vulkan_1, vkCmdBindVertexBuffers) { // (cb, first, count, buffers, offsets)
 IMP(vulkan_1, vkCmdBindIndexBuffer) { // (cb, buffer, offset, type): said at the next indexed draw
   VCmd *cm = CMD(ARG(0)); VBuffer *b = VOBJ(VBuffer, VO_BUFFER, ARG(1)); u64 off = ARG(2); u32 type = (u32)ARG(3);
   if (!cm) return;
-  if (type != VK_INDEX_TYPE_UINT16 && type != VK_INDEX_TYPE_UINT32) { said_once("an index buffer of 8-bit indices, which the device does not have"); return; }
+  if (type != VK_INDEX_TYPE_UINT16 && type != VK_INDEX_TYPE_UINT32) { vk_said_once("an index buffer of 8-bit indices, which the device does not have"); return; }
   VState *s = state(cm);
   s->ib = b && b->id ? b->addr + off : 0; s->ib_size = s->ib && b->size > off ? b->size - off : 0;
   s->ib_format = type == VK_INDEX_TYPE_UINT16 ? 57 : 42; s->ib_dirty = 1;
@@ -456,14 +456,14 @@ IMP(vulkan_1, vkCmdSetBlendConstants) { VCmd *cm = CMD(ARG(0)); if (cm) memcpy(e
 IMP(vulkan_1, vkCmdSetStencilReference) { VCmd *cm = CMD(ARG(0)); if (cm && (ARG(1) & VK_STENCIL_FACE_FRONT_BIT)) emit(cm, GPU_L_STENCIL_REF, 1)[0] = (u32)ARG(2); } // (cb, faces, reference)
 IMP(vulkan_1, vkCmdSetLineWidth) {}   // (WebGPU's lines are 1 wide; the device's lineWidthRange is 1 to 1)
 IMP(vulkan_1, vkCmdSetDeviceMask) {}   // (one device in the group: the mask is 1)
-IMP(vulkan_1, vkCmdSetDepthBounds) { said_once("vkCmdSetDepthBounds: the device has no depth bounds test"); }
-IMP(vulkan_1, vkCmdSetStencilCompareMask) { said_once("dynamic stencil masks: the pipeline's are used"); }
-IMP(vulkan_1, vkCmdSetStencilWriteMask) { said_once("dynamic stencil masks: the pipeline's are used"); }
+IMP(vulkan_1, vkCmdSetDepthBounds) { vk_said_once("vkCmdSetDepthBounds: the device has no depth bounds test"); }
+IMP(vulkan_1, vkCmdSetStencilCompareMask) { vk_said_once("dynamic stencil masks: the pipeline's are used"); }
+IMP(vulkan_1, vkCmdSetStencilWriteMask) { vk_said_once("dynamic stencil masks: the pipeline's are used"); }
 
 // the binds a draw (bind point 0) or a dispatch (1) needs said: 0 when it cannot run
 static int prepare(VCmd *cm, u32 bp) {
   VState *s = state(cm); VPipeline *p = s->pipe[bp];
-  if (!p) { said_once(bp ? "a dispatch without a compute pipeline: skipped" : "a draw without a graphics pipeline: skipped"); return 0; }
+  if (!p) { vk_said_once(bp ? "a dispatch without a compute pipeline: skipped" : "a draw without a graphics pipeline: skipped"); return 0; }
   if (!bp && (p->nodraw || !p->topo)) return 0;
   if (s->sent_pso != p->id) { emit(cm, GPU_L_PSO, 1)[0] = p->id; s->sent_pso = p->id; }
   if (s->sent_root[bp] != p->root) {
@@ -557,7 +557,7 @@ IMP(vulkan_1, vkCmdDispatch) { // (cb, x, y, z)
 }
 IMP(vulkan_1, vkCmdDispatchBase) { // (cb, base x, y, z, x, y, z): a base other than 0 is not there
   VCmd *cm = CMD(ARG(0)); if (!cm) return;
-  if (ARG(1) || ARG(2) || ARG(3)) { said_once("vkCmdDispatchBase with a base group other than 0: skipped"); return; }
+  if (ARG(1) || ARG(2) || ARG(3)) { vk_said_once("vkCmdDispatchBase with a base group other than 0: skipped"); return; }
   if (!prepare(cm, 1)) return;
   u32 *p = emit(cm, GPU_L_DISPATCH, 3); p[0] = (u32)ARG(4); p[1] = (u32)ARG(5); p[2] = (u32)ARG(6);
 }
@@ -600,25 +600,33 @@ static void subpass_end(VCmd *cm) {
     u32 *p = emit(cm, GPU_L_RESOLVE, 5); p[0] = dst->image->id; p[1] = view_sub(dst); p[2] = src->image->id; p[3] = view_sub(src); p[4] = src->w[2];
   }
 }
-IMP(vulkan_1, vkCmdBeginRenderPass) { // (cb, {pass, framebuffer, area, clear count, clear values}, contents)
-  VCmd *cm = CMD(ARG(0)); u64 b = ARG(1); if (!cm) return;
+static void begin_render_pass(VCmd *cm, u64 b) {
+  if (!cm) return;
   VState *s = state(cm);
   s->rp = VOBJ(VRenderPass, VO_RENDER_PASS, M64(b + VKO_VkRenderPassBeginInfo_renderPass)); s->fb = VOBJ(VFramebuffer, VO_FRAMEBUFFER, M64(b + VKO_VkRenderPassBeginInfo_framebuffer));
   s->subpass = 0;
   if (!s->rp || !s->fb || !s->rp->n_sub) { s->rp = 0; return; }
   u64 area = b + VKO_VkRenderPassBeginInfo_renderArea;
-  if (M32(area) || M32(area + 4) || M32(area + 8) < s->fb->width || M32(area + 12) < s->fb->height) said_once("a render pass on part of its framebuffer: its clears clear all of it");
+  if (M32(area) || M32(area + 4) || M32(area + 8) < s->fb->width || M32(area + 12) < s->fb->height) vk_said_once("a render pass on part of its framebuffer: its clears clear all of it");
   memset(s->clears, 0, sizeof s->clears);
   u32 nc = M32(b + VKO_VkRenderPassBeginInfo_clearValueCount); if (nc > 16) nc = 16;
   if (nc) memcpy(s->clears, (void *)GP(M64(b + VKO_VkRenderPassBeginInfo_pClearValues)), 16ull * nc);
   subpass_begin(cm);
 }
-IMP(vulkan_1, vkCmdNextSubpass) { // (cb, contents)
-  VCmd *cm = CMD(ARG(0)); if (!cm || !cm->st || !cm->st->rp) return;
+static void next_subpass(VCmd *cm) {
+  if (!cm || !cm->st || !cm->st->rp) return;
   subpass_end(cm);
   if (cm->st->subpass + 1 < cm->st->rp->n_sub) { cm->st->subpass++; subpass_begin(cm); }
 }
-IMP(vulkan_1, vkCmdEndRenderPass) { VCmd *cm = CMD(ARG(0)); if (!cm || !cm->st || !cm->st->rp) return; subpass_end(cm); cm->st->rp = 0; cm->st->fb = 0; }
+static void end_render_pass(VCmd *cm) { if (!cm || !cm->st || !cm->st->rp) return; subpass_end(cm); cm->st->rp = 0; cm->st->fb = 0; }
+IMP(vulkan_1, vkCmdBeginRenderPass) { begin_render_pass(CMD(ARG(0)), ARG(1)); } // (cb, {pass, framebuffer, area, clear count, clear values}, contents)
+IMP(vulkan_1, vkCmdNextSubpass) { next_subpass(CMD(ARG(0))); }                  // (cb, contents)
+IMP(vulkan_1, vkCmdEndRenderPass) { end_render_pass(CMD(ARG(0))); }
+// Vulkan 1.2's (VK_KHR_create_renderpass2): the contents move into a structure, and the end takes one (nothing in either
+// changes what is drawn)
+IMP(vulkan_1, vkCmdBeginRenderPass2) { begin_render_pass(CMD(ARG(0)), ARG(1)); } // (cb, begin info, {contents})
+IMP(vulkan_1, vkCmdNextSubpass2) { next_subpass(CMD(ARG(0))); }                  // (cb, {contents}, {})
+IMP(vulkan_1, vkCmdEndRenderPass2) { end_render_pass(CMD(ARG(0))); }             // (cb, {})
 // a clear of attachments of the subpass: the whole of each (the back end clears views); a rectangle that is not all of
 // the framebuffer is said once
 IMP(vulkan_1, vkCmdClearAttachments) { // (cb, count, attachments {aspect, colour attachment, value}, rectangle count, rectangles)
@@ -626,7 +634,7 @@ IMP(vulkan_1, vkCmdClearAttachments) { // (cb, count, attachments {aspect, colou
   VState *s = cm->st; VSubpass *sp = &s->rp->sub[s->subpass];
   for (u32 k = 0; k < (u32)ARG(3); k++) {
     u64 r = ARG(4) + (u64)VKS_VkClearRect * k + VKO_VkClearRect_rect;
-    if (M32(r) || M32(r + 4) || M32(r + 8) < s->fb->width || M32(r + 12) < s->fb->height) { said_once("vkCmdClearAttachments on part of the framebuffer: all of it is cleared"); break; }
+    if (M32(r) || M32(r + 4) || M32(r + 8) < s->fb->width || M32(r + 12) < s->fb->height) { vk_said_once("vkCmdClearAttachments on part of the framebuffer: all of it is cleared"); break; }
   }
   for (u32 k = 0; k < (u32)ARG(1); k++) {
     u64 a = ARG(2) + (u64)VKS_VkClearAttachment * k; u32 aspect = M32(a + VKO_VkClearAttachment_aspectMask);
@@ -652,7 +660,7 @@ IMP(vulkan_1, vkCmdBlitImage) { // (cb, src, layout, dst, layout, count, regions
     s32 sx0 = (s32)M32(so), sy0 = (s32)M32(so + 4), sx1 = (s32)M32(so + 12), sy1 = (s32)M32(so + 16);
     s32 dx0 = (s32)M32(dof), dy0 = (s32)M32(dof + 4), dx1 = (s32)M32(dof + 12), dy1 = (s32)M32(dof + 16);
     u32 n = M32(ss + VKO_VkImageSubresourceLayers_layerCount); if (n == VK_REMAINING_ARRAY_LAYERS) n = s->layers - M32(ss + VKO_VkImageSubresourceLayers_baseArrayLayer);
-    if (s->type == VK_IMAGE_TYPE_3D || d->type == VK_IMAGE_TYPE_3D) { said_once("vkCmdBlitImage of a 3D image: skipped"); continue; }
+    if (s->type == VK_IMAGE_TYPE_3D || d->type == VK_IMAGE_TYPE_3D) { vk_said_once("vkCmdBlitImage of a 3D image: skipped"); continue; }
     int copy = s->dxgi == d->dxgi && sx1 - sx0 == dx1 - dx0 && sy1 - sy0 == dy1 - dy0 && sx1 > sx0 && sy1 > sy0;
     for (u32 l = 0; l < n; l++) {
       u32 ssub = subresource(s, M32(ss + VKO_VkImageSubresourceLayers_mipLevel), M32(ss + VKO_VkImageSubresourceLayers_baseArrayLayer) + l);

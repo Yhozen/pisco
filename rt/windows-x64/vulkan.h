@@ -86,6 +86,7 @@ typedef struct { VHdr h; u32 type, count, id; u64 words; } VQueryPool;
 void *vk_obj(u64 a, u32 kind);                 // the structure at guest address a if it is of that kind, else 0
 // a VkFormat: the ring's DXGI format (0: none), its texel block's side (1, or 4 compressed) and bytes
 u32 vk_dxgi(u32 vk, u32 *block, u32 *bytes);
+void vk_said_once(const char *what);         // logs "vulkan: <what>" the first time it is given that text
 u32 vk_new_id(void);                           // a resource id on the ring, apart from the other front ends'
 // what WebGPU lets a texture of a format do without optional features (texture-compression-bc aside: desktop GPUs and
 // SwiftShader have it): sampled, filtered, drawn into, blended, depth, storage, a vertex attribute; integer, signed
