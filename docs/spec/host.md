@@ -182,6 +182,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_SNAPSHOT_AT` | run | the machine in Node, with SW_STATE: the snapshot to go on from, by its id (default: the last taken) |
 | `SW_SNAPSHOT_CHUNK` | debug | the machine in Node: a snapshot's chunks in KiB, a power of two from 4 to 64 (default 16) |
 | `SW_SNAPSHOT_ON` | run | the machine in Node, with SW_STATE: a snapshot when the console prints this text, then the end of the run |
+| `SW_SPIRV_CAPTURE` | debug | vkCreateShaderModule logs each SPIR-V module once (pisco's warm-up uses it) |
 | `SW_STATE` | run | Node: the app's state file, an AgentFS database (web/state-node.mjs): what the app writes is kept there, in `/saves/<app>/`; a machine goes on from its last snapshot, and Ctrl-] takes one |
 | `SW_STRICT` | run | stop at the first call the runtime does not answer, instead of going on |
 | `SW_TRACE` | debug | trace system calls, the machine's events, side modules |

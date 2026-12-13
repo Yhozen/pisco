@@ -642,10 +642,32 @@ IMP(vulkan_1, vkGetInstanceProcAddr) { RET(ARG(1) ? proc(GSTR(ARG(1))) : 0); } /
 IMP(vulkan_1, vkGetDeviceProcAddr) { RET(ARG(1) ? proc(GSTR(ARG(1))) : 0); }   // (device, name)
 
 // ---- shader modules: the SPIR-V bytes, which a pipeline state record carries (its translation is named by them) ----
+// With SW_SPIRV_CAPTURE=1 (pisco build's warm-up) each module the app makes is logged once, "vulkan-spirv <key>
+// <base64>": tools/hlsl-prep.mjs translates them ahead of time, as it does the HLSL D3DCompile logs. For an app whose
+// SPIR-V is not in its exe or files as they are (packed, compressed) but made at run time.
+static void capture_spirv(const u8 *p, size_t n) {
+  static int on = -1; if (on < 0) { const char *e = getenv("SW_SPIRV_CAPTURE"); on = e && *e == '1'; }
+  if (!on || !n) return;
+  static u64 *seen; static u32 n_seen, cap;
+  u64 h = 0xcbf29ce484222325ull; for (size_t k = 0; k < n; k++) { h ^= p[k]; h *= 0x100000001b3ull; }
+  for (u32 k = 0; k < n_seen; k++) if (seen[k] == h) return;
+  if (n_seen == cap) { cap = cap ? 2 * cap : 64; seen = realloc(seen, sizeof *seen * cap); }
+  seen[n_seen++] = h;
+  static const char t[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  char *out = malloc((n + 2) / 3 * 4 + 1); size_t o = 0;
+  for (size_t k = 0; k < n; k += 3) {
+    u32 v = (u32)p[k] << 16 | (k + 1 < n ? (u32)p[k + 1] << 8 : 0) | (k + 2 < n ? p[k + 2] : 0);
+    out[o++] = t[v >> 18 & 63]; out[o++] = t[v >> 12 & 63]; out[o++] = k + 1 < n ? t[v >> 6 & 63] : '='; out[o++] = k + 2 < n ? t[v & 63] : '=';
+  }
+  out[o] = 0;
+  rt_log("vulkan-spirv %016llx %s", (unsigned long long)h, out);
+  free(out);
+}
 IMP(vulkan_1, vkCreateShaderModule) { // (device, {flags, code size, code}, allocator, &module)
   u64 i = ARG(1); u64 size = M64(i + VKO_VkShaderModuleCreateInfo_codeSize);
   VShader *s = vnew(VO_SHADER, sizeof *s);
   s->size = (u32)size; s->code = malloc(size ? size : 4); memcpy(s->code, (void *)GP(M64(i + VKO_VkShaderModuleCreateInfo_pCode)), size);
+  capture_spirv(s->code, size);
   M64(ARG(3)) = (uptr)s; RES(VK_SUCCESS);
 }
 IMP(vulkan_1, vkDestroyShaderModule) { VShader *s = VOBJ(VShader, VO_SHADER, ARG(1)); if (!s) return; free(s->code); vfree(s); }

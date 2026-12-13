@@ -86,3 +86,7 @@ which naga already turns into WGSL in `tools/shader-prep.mjs`'s DXIL route. The 
   queue has no sparse binding: its waits and signals); and for what the device does not have, one device in its group,
   no external handles and no Y'CbCr conversion, the commands that say so. `vkcompute` writes its set through a
   template.
+- **VKCAP** (2026-12-13): the game's SPIR-V is in its packed archives, where `shader-prep.mjs` cannot find it.
+  A recipe's `[warmup]` run now logs each module `vkCreateShaderModule` gets (`SW_SPIRV_CAPTURE=1`), and
+  `tools/hlsl-prep.mjs` translates them with the HLSL. vkQuake, 60 frames in Node: 52 modules, each translated to the
+  same WGSL and JSON as the copy `shader-prep.mjs` finds in its exe.

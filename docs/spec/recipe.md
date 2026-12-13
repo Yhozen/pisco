@@ -290,7 +290,8 @@ files = 572
 ## Warm-up
 
 `[warmup]` lets a builder run the app once, for `frames` frames (with `session`), and keep what it compiled then:
-`pisco` compiles the HLSL a Direct3D app compiles at run time (D3DCompile) into WGSL. The result is a layer of its
+`pisco` compiles the HLSL a Direct3D app compiles at run time (D3DCompile) into WGSL, and translates the SPIR-V
+modules a Vulkan app makes (vkCreateShaderModule). The result is a layer of its
 own (`shaders`), never part of the tree digest. A builder may skip the warm-up; the app must then work without it
 (more slowly the first time, or not at all on a host that cannot compile shaders).
 

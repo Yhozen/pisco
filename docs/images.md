@@ -123,8 +123,9 @@ an outside tool, on every machine a release is made for:
 - `copy`: from a folder input (`--input <id>=<folder>`, or the environment variable `<ID>`), into the app's folder
   or below it, where the lifter finds the DLLs beside the exe.
 - `[warmup]`: the image is run in Node until `frames` presents (SW_EXIT_FRAMES), D3DCompile logging each source
-  (SW_HLSL_CAPTURE=1); `tools/hlsl-prep.mjs` compiles them (dxc: DXC, or ~/tools/dxc/dxc under Wine) and translates
-  them (dxil2spv, naga): the image's `shaders` layer, in the app's folder.
+  (SW_HLSL_CAPTURE=1) and vkCreateShaderModule each SPIR-V module (SW_SPIRV_CAPTURE=1); `tools/hlsl-prep.mjs`
+  compiles the sources (dxc: DXC, or ~/tools/dxc/dxc under Wine) and translates them and the modules (dxil2spv,
+  spirv-opt, naga): the image's `shaders` layer, in the app's folder.
 
 ## Bases and libraries
 

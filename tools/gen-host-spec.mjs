@@ -79,6 +79,7 @@ const SW = {
   SW_GPU_TRACE: ['debug', 'the null GPU back end: every record'],
   SW_GPU_TRACE_FRAME: ['debug', 'the null GPU back end: the records of this frame'],
   SW_HLSL_CAPTURE: ['debug', 'D3DCompile logs each source it has no shader for (pisco\'s warm-up uses it)'],
+  SW_SPIRV_CAPTURE: ['debug', 'vkCreateShaderModule logs each SPIR-V module once (pisco\'s warm-up uses it)'],
   SW_SHOT_EVERY: ['debug', 'the page saves every nth flip'],
   SW_TRACE: ['debug', 'trace system calls, the machine\'s events, side modules'],
   SW_FAULT_ADDR: ['debug', 'the machine: say the instruction of each page fault at this address (hex)'],
