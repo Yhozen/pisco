@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>GPU back end: less made a draw <span class="d">2026-12-13</span><span class="tag">PR #332</span></h3>
+<ul>
+<li><code>web/gpu/backend.js</code>: the root constants' blocks are their uniform slots, uploaded as they are; root constants, draws, scissors and viewports are read from the list's words without a view each; a shader's sampled textures and texel buffers are listed once; a vertex buffer's place is found once while no resource changes; a range asked for again is not listed again; <code>draw</code> has no closure. A program of 4,000 draws a frame: 398-403 frames a second, was 274-282; vkQuake 836-854, was 783-819.</li>
+</ul>
+
 <h3>GPU back end: root constants without a typed array each <span class="d">2026-12-13</span><span class="tag">PR #331</span></h3>
 <ul>
 <li><code>web/gpu/backend.js</code>: the root constants' values a list sets are blocks of 64 words in one array kept for the run; each <code>L_CONSTANTS</code> record made a typed array of 256 bytes, a quarter of the page's time at 4,000 draws a frame. That program: 187-189 frames a second, was 150-152.</li>
