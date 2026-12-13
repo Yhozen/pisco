@@ -284,7 +284,14 @@ as two runs of the same build do.
 
 ### Next
 
-1. The picture against the oracle's: a native run of the same demo frames, the status bar, demo2 and demo3.
+1. The picture against the oracle's: a native run of the same demo frames, the status bar, demo2 and demo3. A
+   native build is quick: vkQuake 1.37.0's source, meson and ninja (in a Python virtualenv), Homebrew's SDL3,
+   Vulkan loader, MoltenVK, glslang and spirv-opt, the four optional codecs off (`-Duse_codec_mp3=disabled`, and
+   flac, vorbis, opus), with a few lines in `gl_vidsdl.c` that run `screenshot` every N presents. Run from a
+   terminal with `+host_framerate 0.0166667` and LibreQuake's `id1`, its window presented about 20 frames in 5
+   minutes (11 % of a CPU; macOS throttles a window it does not show), and that one shot is of `lq_e0m1` with the
+   gun and crosshair, while PISCO's first second is another demo's camera. So the run needs its window in front,
+   and the demo the game starts with must be the same in both.
 2. The frame rate in Chrome (`GPU=host`, the M1, frames 600 to 4,200 of one session, runs interleaved). Each
    change, frames a second before and after:
 
@@ -317,6 +324,11 @@ as two runs of the same build do.
    at 555 against about 670. Chrome with its baseline wasm compiler off (`--js-flags=--no-liftoff`): 669 and 656.
    With quarter the pixels: 7 % more. Frames in flight (rt/gpu_ring.c `rt_gpu_present`, 2): with 3, 589.2, 558.1, 572.1 against 701.8, 656.5, 698.5; with 1, 692.5, 646.1, 630.1 against 661.1, 659.1, 697.6. vkQuake built as wasm64 with the heap above
    4 GiB: the same (705.2, 687.3 against 707.4, 690.0).
+   A draw without an await when its shaders and pipeline are there (the three helpers it awaited return what they
+   have): 683 before, 685 after (8 runs each, interleaved, both orders). In a trace of 2,950 ms (about 1,950 frames),
+   the page flushed WebGPU's commands 17,236 times, about 9 a frame (its tasks, three of them the fences' callbacks),
+   and the GPU process spent 1,554 ms on those flushes, 0.089 ms each: nearly all of its time. Its 174 presents there
+   are Chrome's compositor at 60 Hz, not the app's frames.
    So the limit is no longer one thread's work of ours but the page and the GPU process together. What is left to
    try is fewer WebGPU calls a frame (writes, bind groups, passes, submits), each of which the GPU process handles.
 3. A fixture for the window messages of `SetWindowPos`, `ShowWindow` and style changes, its expected lines from Wine.
