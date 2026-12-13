@@ -52,7 +52,13 @@ else takes its group from a map by the constants' slot (no key made). A program 
 own push constants, went from 125.3-126.9 frames a second to 147.3-150.9 with that and the constants' binding worked
 out without the rest of a binding's checks. The values themselves are blocks of 64 words in one array kept for the run, not a
 typed array of 256 bytes a record, which V8 keeps outside its heap: in a profile with line ticks, that one line
-(`L_CONSTANTS`) was a quarter of the page's samples. 187.2-189.3 frames a second then.
+(`L_CONSTANTS`) was a quarter of the page's samples. 187.2-189.3 frames a second then. With what follows, 397.5-402.8
+against 274.4-281.9: a block is its own slot, so the segment uploads the block array as it is; the most frequent
+records (root constants, draws, scissors, viewports) are read from the list's words with no view made of each; a
+shader's sampled textures and texel buffers are listed once; a vertex buffer's place is found once while no resource
+changes; a range asked for again is not listed again; and `draw` has no closure (its waiting part is a function of its
+own). The upload of the constants, 256 bytes a draw (the adapter's least offset alignment here), is the largest cost
+left: 13 % of the page's samples.
 vkQuake on an M1 (GPU=host, with its device-local memory not read back: [vkquake.md](vkquake.md)): 400 groups asked a frame,
 8 made, where 170 were made before; `bindGroups` 0.65 ms a frame instead of 1.2–1.4, and 213–222 frames a second
 instead of 174–198 (a busy machine, runs interleaved).
