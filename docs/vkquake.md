@@ -298,5 +298,9 @@ as two runs of the same build do.
    load 4 to 6). A trace then: the compare (`js-to-wasm`) 6 % of the page's main thread, idle 24 %, the app's render
    thread 83 % in `vkWaitForFences`.
    A draw sets only the pass state that differs from what the pass has (2.8 calls a draw where it was 9.3): 475.6 to
-   479.3 frames a second before, 489.9 to 493.1 after. Next, pipelining, so the page runs frame N while the app records frame N+1.
+   479.3 frames a second before, 489.9 to 493.1 after.
+   A fence is signalled once the page has handled the work before it, not when the GPU has run it (at most 8 ahead
+   of the GPU, in the ring's order): the app records frame N+1 while the page handles frame N. 479.4 to 493.5 frames
+   a second before, 596.2 to 602.6 after; the page's main thread is then idle 7 %, and `bindGroups` with `resolve`,
+   `view` and `descriptor` is a quarter of it. Next, pipelining, so the page runs frame N while the app records frame N+1.
 3. A fixture for the window messages of `SetWindowPos`, `ShowWindow` and style changes, its expected lines from Wine.
