@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>GPU back end: draws that take turns among descriptor sets <span class="d">2026-12-13</span><span class="tag">PR #333</span></h3>
+<ul>
+<li><code>web/gpu/backend.js</code>: bind groups are found by a tree of maps keyed by their objects (a string key was made and hashed each draw), kept while asked for in the last 64 presents; a binding is found again by a hash of its descriptor's words, not only when it is the last draw's. 4,000 draws a frame among 16 sets with dynamic offsets: 160-161 frames a second, was 131-132.</li>
+</ul>
+
 <h3>GPU back end: less made a draw <span class="d">2026-12-13</span><span class="tag">PR #332</span></h3>
 <ul>
 <li><code>web/gpu/backend.js</code>: the root constants' blocks are their uniform slots, uploaded as they are; root constants, draws, scissors and viewports are read from the list's words without a view each; a shader's sampled textures and texel buffers are listed once; a vertex buffer's place is found once while no resource changes; a range asked for again is not listed again; <code>draw</code> has no closure. A program of 4,000 draws a frame: 398-403 frames a second, was 274-282; vkQuake 836-854, was 783-819.</li>
