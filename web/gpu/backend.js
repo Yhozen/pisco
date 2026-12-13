@@ -614,13 +614,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (!r.shadow) { r.shadow = copies.alloc(r.size); sendKept(r, 0, r.size); return; }
       [u, v] = word4(r, u, v - u);
       const sh = r.shadow, ga = g.gp(r.backing);
-      let run = -1;
-      for (let p = u - u % 4096; p < v; p += 4096) {
-        const a = Math.max(u, p), e = Math.min(v, p + 4096);
-        if (!copies.same(sh, ga, a, e)) { if (run < 0) run = a; }
-        else if (run >= 0) { sendKept(r, run, a); run = -1; }
+      for (let p = u; p < v;) {   // each run of pages that differ, found in the module (shadow.js scan)
+        const a = copies.scan(sh, ga, p, v, true); if (a >= v) break;
+        p = copies.scan(sh, ga, a, v, false); sendKept(r, a, p);
       }
-      if (run >= 0) sendKept(r, run, v);
     };
     // guest bytes of a buffer written here, not on the GPU: its GPU copy is older
     const stale = (r, off, n) => { if (r.sent?.length) { const [a, e] = word4(r, off, n); r.sent = rangesWithout(r.sent, a, e); } };
