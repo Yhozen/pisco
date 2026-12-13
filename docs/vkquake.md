@@ -329,6 +329,10 @@ as two runs of the same build do.
    the page flushed WebGPU's commands 17,236 times, about 9 a frame (its tasks, three of them the fences' callbacks),
    and the GPU process spent 1,554 ms on those flushes, 0.089 ms each: nearly all of its time. Its 174 presents there
    are Chrome's compositor at 60 Hz, not the app's frames.
+   0.15 ms of busy work added to the page each frame (a tenth of a frame) measured the same (661.6 before, 657.4
+   after, 3 runs each): the page has time to spare. The app waits on its fences and on the present cap
+   (`rt_gpu_present`), and the back end raises the present count when `onSubmittedWorkDone` says the GPU has run the
+   frame, so the frame's time is the trip through the GPU process and back.
    So the limit is no longer one thread's work of ours but the page and the GPU process together. What is left to
    try is fewer WebGPU calls a frame (writes, bind groups, passes, submits), each of which the GPU process handles.
 3. A fixture for the window messages of `SetWindowPos`, `ShowWindow` and style changes, its expected lines from Wine.
