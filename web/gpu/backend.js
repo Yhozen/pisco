@@ -13,6 +13,7 @@
 import { GPU } from './cmd.gen.js';
 import { Ring, words } from './ring.js';
 import { memWrite, memFill, memCopy, memWait } from './memops.js';
+import { shadows } from './shadow.js';
 import { startExplicit } from './explicit.js';
 import { isExplicit } from './records.js';
 import { translate, isDxbc } from './dxbc2wgsl.js';
@@ -126,6 +127,7 @@ export function titleLayout(r) {
 
 export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch, passProbe = null }) {
   const ring = new Ring(memory, ringAddr, wide), g = ring.g;
+  const copies = shadows(memory, wide, log);   // what was sent of large mapped buffers (`changed`)
   const res = new Map(), rootsigs = new Map(), psos = new Map(), shaders = new Map(), queryHeaps = new Map();
   // the formats this device can have a storage texture of, and of those the ones a shader may read and write
   const storable = (f) => STORAGE.has(f) || (f === 'bgra8unorm' && device.features.has('bgra8unorm-storage')) || (STORAGE_TIER1.has(f) && device.features.has('texture-formats-tier1'));
@@ -559,24 +561,28 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (sends(r)) r.sent = rangesWith(r.sent || [], a, e);
     };
     // A Vulkan buffer the app maps, sent in large ranges: vkQuake binds a 1 MiB storage buffer whole in each draw and
-    // changes a few 4 KiB pages of it a frame. A copy of what was sent (r.shadow) is compared page by page, and only
-    // the pages that differ are sent. (The GPU's writes to such a buffer are read back into guest memory at the end of
-    // the segment, so they differ from the copy and are sent again: the GPU's bytes and the copy never disagree
-    // unseen.)
-    const send = (r, u, v) => writeBuf(r.gpu, u, guestBytes(r.backing + u, v - u));
+    // changes a few 4 KiB pages of it a frame. A copy of what the GPU has of it (r.shadow, web/gpu/shadow.js: compared
+    // there with SIMD) is compared page by page with guest memory, and only the pages that differ are sent. The copy is
+    // kept equal to the GPU's bytes: once the buffer is first sent in a large range, whatever is sent of it is sent
+    // from the copy (the app's thread may store meanwhile: what the GPU gets is what the copy holds), the first time all
+    // of it (the GPU may have bytes sent before in smaller ranges), and what its work writes goes into the copy as it is
+    // read back. So a page whose guest bytes equal the copy's is on the GPU.
+    const sendRaw = (r, u, v) => writeBuf(r.gpu, u, guestBytes(r.backing + u, v - u));
+    const sendKept = (r, a, e) => { copies.keep(r.shadow, g.gp(r.backing), a, e); writeBuf(r.gpu, a, copies.bytes(r.shadow, a, e)); };
+    const send = (r, u, v) => (r.shadow ? sendKept(r, ...word4(r, u, v - u)) : sendRaw(r, u, v));
     const compares = (r) => !(r.flags & 0x40000000) && r.id >= 0x60000000 && r.backing % 4 === 0 && r.size % 4 === 0;
     const changed = (r, u, v) => {
       g.refresh();
-      const fresh = !r.shadow; if (fresh) r.shadow = new Uint32Array(Math.ceil(r.size / 4));
-      const sh = r.shadow, gw = new Uint32Array(g.buf, g.gp(r.backing), sh.length);
+      if (!r.shadow) { r.shadow = copies.alloc(r.size); sendKept(r, 0, r.size); return; }
+      [u, v] = word4(r, u, v - u);
+      const sh = r.shadow, ga = g.gp(r.backing);
       let run = -1;
-      for (let p = u & ~4095; p < v; p += 4096) {
-        const a = Math.max(u, p) >> 2, e = Math.min(v, p + 4096) + 3 >> 2;
-        let diff = fresh; if (!diff) for (let k = a; k < e; k++) if (gw[k] !== sh[k]) { diff = true; break; }
-        if (diff) { if (run < 0) run = Math.max(u, p); sh.set(gw.subarray(a, e), a); }
-        else if (run >= 0) { send(r, run, p); run = -1; }
+      for (let p = u - u % 4096; p < v; p += 4096) {
+        const a = Math.max(u, p), e = Math.min(v, p + 4096);
+        if (!copies.same(sh, ga, a, e)) { if (run < 0) run = a; }
+        else if (run >= 0) { sendKept(r, run, a); run = -1; }
       }
-      if (run >= 0) send(r, run, v);
+      if (run >= 0) sendKept(r, run, v);
     };
     // guest bytes of a buffer written here, not on the GPU: its GPU copy is older
     const stale = (r, off, n) => { if (r.sent?.length) { const [a, e] = word4(r, off, n); r.sent = rangesWithout(r.sent, a, e); } };
@@ -1015,7 +1021,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (staging) {
         await staging.mapAsync(GPUMapMode.READ); stats.readbacks++;
         const src = new Uint8Array(staging.getMappedRange()); g.refresh();
-        for (const [r, a, s, to] of back) if (r.backing) new Uint8Array(g.buf, r.backing + a, s).set(src.subarray(to, to + s));
+        for (const [r, a, s, to] of back) if (r.backing) { new Uint8Array(g.buf, r.backing + a, s).set(src.subarray(to, to + s)); if (r.shadow) copies.put(r.shadow, a, src.subarray(to, to + s)); }
         if (qAt >= 0) {
           const counts = new BigUint64Array(src.buffer.slice(qAt, qAt + 8 * qn));
           for (const [q, keys] of drawQueries) for (const k of keys) sums.set(k, (sums.get(k) ?? 0n) + counts[q]);
@@ -1230,7 +1236,7 @@ struct B { dst: vec4f, src: vec4f, size: vec2f, pad: vec2f };
   ring.run(async (op, at, n) => {
     switch (op) {
     case GPU.R_RESOURCE: createResource(words(g, at, Math.min(n >> 2, 15))); break;
-    case GPU.R_DESTROY: { const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); const k = vas.findIndex((e) => e[2] === r); if (k >= 0) vas.splice(k, 1); const gpu = r.gpu; if (!explicit.retire(r)) device.queue.onSubmittedWorkDone().then(() => gpu.destroy()); } break; }
+    case GPU.R_DESTROY: { const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); if (r.shadow) { copies.free(r.shadow); r.shadow = null; } const k = vas.findIndex((e) => e[2] === r); if (k >= 0) vas.splice(k, 1); const gpu = r.gpu; if (!explicit.retire(r)) device.queue.onSubmittedWorkDone().then(() => gpu.destroy()); } break; }
     case GPU.R_ROOTSIG: { const id = g.u32[at / 4], len = g.u32[at / 4 + 1]; rootsigs.set(id, parseRootSignature(g.copy(at + 8, len))); break; }
     case GPU.R_PSO: createPSO(at, n); { const p = psos.get(g.u32[at / 4]); if (p && !rootsigs.get(p.rootId) && p.vsBlob && !p.spirv) { p.rootId = -p.id; rootsigs.set(p.rootId, parseRootSignature(p.vsBlob)); } } break;
     case GPU.R_EXECUTE: await execute(at + 4, n - 4); break;
