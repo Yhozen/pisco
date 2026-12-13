@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>GPU back end: a present's count written when the GPU has run that frame <span class="d">2026-12-13</span><span class="tag">PR #347</span></h3>
+<ul>
+<li><code>web/gpu/backend.js</code>: when the GPU has run a present's frame, the back end writes that frame's count (<code>GPU_H_PRESENTS</code>), not the page's count at that time. The page was about 6 presents ahead by then, so <code>rt_gpu_present</code>'s three frames in flight were about 7 against the GPU, and the 24 early fences were the only limit for a game the GPU holds back. vkQuake: 804.6-837.9 frames a second, was 879.0-898.6.</li>
+</ul>
+
 <h3>docs/vkquake.md: the afternoon's later measurements <span class="d">2026-12-13</span><span class="tag">PR #346</span></h3>
 <ul>
 <li><code>docs/vkquake.md</code>: what #343, #344 and #345 measured, and what measured nothing and was dropped: the empty clear passes carried into the next list, <code>bindGroups</code>' arrays used again, the root constants sent packed or through mapped buffers; vkQuake at a quarter of the pixels. The 4,000-draw program is <code>fixtures/vulkan/vkdraws.c</code> now.</li>
