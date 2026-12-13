@@ -50,7 +50,9 @@ next), the root constants have buffers for the run (1024 sets of values each, as
 one a segment, and draws that changed no constants share their slot. A draw whose constants changed and nothing
 else takes its group from a map by the constants' slot (no key made). A program of 4,000 draws a frame, each with its
 own push constants, went from 125.3-126.9 frames a second to 147.3-150.9 with that and the constants' binding worked
-out without the rest of a binding's checks.
+out without the rest of a binding's checks. The values themselves are blocks of 64 words in one array kept for the run, not a
+typed array of 256 bytes a record, which V8 keeps outside its heap: in a profile with line ticks, that one line
+(`L_CONSTANTS`) was a quarter of the page's samples. 187.2-189.3 frames a second then.
 vkQuake on an M1 (GPU=host, with its device-local memory not read back: [vkquake.md](vkquake.md)): 400 groups asked a frame,
 8 made, where 170 were made before; `bindGroups` 0.65 ms a frame instead of 1.2–1.4, and 213–222 frames a second
 instead of 174–198 (a busy machine, runs interleaved).

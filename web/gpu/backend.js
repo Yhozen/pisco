@@ -192,6 +192,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // (the binding of the n-th set, made once; uniformWords: what a segment writes, kept for the next)
   const uniformSlots = [], uniformSlot = (n) => uniformSlots[n] ??= { buffer: uniformBuffer(Math.floor(n / UNIFORMS)), offset: (n % UNIFORMS) * 256, size: 256, slot: true };
   let uniformWords = new Uint32Array(64 * UNIFORMS);
+  // the root constants' values as a list's records set them: blocks of 64 words in one array kept for the run (block 0
+  // all zeros: a parameter not set), made again by each list. A record that sets some words makes a new block, so a
+  // block a draw has is never changed. (A typed array of 256 bytes each record was a quarter of the page's time at
+  // 4000 draws a frame: V8 keeps that size outside its heap.)
+  let cWords = new Uint32Array(64 * 1024), cTop = 1;
+  const cBlock = () => { if ((cTop + 1) * 64 > cWords.length) { const n = new Uint32Array(cWords.length * 2); n.set(cWords); cWords = n; } return cTop++; };
   stats.groups = { asked: 0, made: 0, again: 0 }; stats.bindings = { again: 0, worked: 0 };
   // (shader: the digests a pipeline without a translation lacks: stats.skippedBy counts its draws and dispatches by them)
   const skip = (why, shader) => {
@@ -546,7 +552,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const w = words(g, at, n >> 2);
     const st = { pso: null, root: [null, null], args: [[], []], rts: [], dsv: null, vp: null, sc: null, topo: 4, vbs: [], ib: null, blend: [1, 1, 1, 1], stencil: 0, bias: null, active: new Set() };
     const clears = new Map(), clearAt = new Map(); // a clear's values and its view, by the key of its target
-    // (uniformAt: where in uniformBuffers this segment put a root constants' values; a draw that changed none since the
+    cTop = 1; cWords.fill(0, 0, 64);
+    // (uniformAt: where in uniformBuffers this segment put a root constants' block; a draw that changed none since the
     // one before reads the same, so its groups can be the same)
     let enc, uniforms, uniformAt, uploads, written, holding, temps, pass, passKey, passSize, passFormats, passDepth, passSamples, qs, qn, drawQueries, resolves;
     const begin = () => {
@@ -706,7 +713,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (w.sampler) return { sampler: w.sampler };
       const a = st.args[bp][w.i];
       if (w.view) return a ? { va: a.va } : null;
-      if (w.constants !== undefined) return { constants: a?.values ?? new Uint32Array(w.constants), num: w.constants };
+      if (w.constants !== undefined) return { constants: a?.block ?? 0, num: w.constants };
       return a ? { desc: descriptor(a.handle + GPU.DESC_BYTES * w.table) } : null;
     };
     // (vis: the stage asking, as D3D12_SHADER_VISIBILITY; a parameter visible to another stage only is not its)
@@ -738,12 +745,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       }
       return true;
     };
-    const constantsSlot = (values) => {
-      let n = uniformAt.get(values);
-      if (n === undefined) { n = uniforms.length; uniforms.push(values); uniformAt.set(values, n); }
+    const constantsSlot = (block) => {
+      let n = uniformAt.get(block);
+      if (n === undefined) { n = uniforms.length; uniforms.push(block); uniformAt.set(block, n); }
       return uniformSlot(n);
     };
-    const noConstants = new Map();   // (a root constants parameter not set: zeros, one array a size)
     const bindGroups = (pl, bp) => {
       const plan = bindingsOf(pl), list = plan.list, got = new Array(list.length);
       const rs = rootsigs.get(st.root[bp]), locs = plan.locs ??= new Map();
@@ -754,8 +760,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         const w = at ? at[k] : null, m = memo[k];
         // root constants: their values' slot (no more to work out, and nothing to keep: they change draw to draw)
         if (w && w.constants !== undefined) {
-          const values = st.args[bp][w.i]?.values;
-          got[k] = constantsSlot(values ?? (noConstants.get(w.constants) ?? (noConstants.set(w.constants, new Uint32Array(w.constants)), noConstants.get(w.constants))));
+          got[k] = constantsSlot(st.args[bp][w.i]?.block ?? 0);
           stats.bindings.worked++; continue;
         }
         if (m && m.epoch === resEpoch && m.rs === rs && m.bp === bp && sameSource(m, w, bp)) { again(m.fx); got[k] = m.resource; stats.bindings.again++; continue; }
@@ -772,7 +777,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           const s = rr?.sampler ?? (rr?.desc && !rr.desc[0] ? { filter: 0x15, u: 3, v: 3, w: 3 } : rr?.desc ? { filter: rr.desc[1], u: rr.desc[2], v: rr.desc[3], w: rr.desc[4], aniso: rr.desc[5], compare: rr.desc[6] } : { filter: 0x15, u: 1, v: 1, w: 1 });
           resource = sampler(s);
         } else if (kind === 'cbv') {
-          if (rr?.constants) {
+          if (rr?.constants !== undefined) {
             resource = constantsSlot(rr.constants);
           }
           else {
@@ -1091,7 +1096,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (uniforms.length) {
         if (uniformWords.length < uniforms.length * 64) uniformWords = new Uint32Array(Math.ceil(uniforms.length / UNIFORMS) * UNIFORMS * 64);
         const u = uniformWords;
-        for (let k = 0; k < uniforms.length; k++) { const v = uniforms[k]; u.set(v.length > 64 ? v.subarray(0, 64) : v, k * 64); if (v.length < 64) u.fill(0, k * 64 + v.length, k * 64 + 64); }
+        for (let k = 0; k < uniforms.length; k++) { const b = uniforms[k] * 64; u.set(cWords.subarray(b, b + 64), k * 64); }
         for (let b = 0; b * UNIFORMS < uniforms.length; b++) device.queue.writeBuffer(uniformBuffer(b), 0, u, b * UNIFORMS * 64, Math.min(UNIFORMS, uniforms.length - b * UNIFORMS) * 64);
       }
       // each buffer's ranges merged first: they all read guest memory now, so overlaps carry the same bytes (a root
@@ -1157,7 +1162,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       case GPU.L_TOPOLOGY: st.topo = a[0]; break;
       case GPU.L_ROOTSIG: st.root[a[0]] = a[1]; st.args[a[0]] = []; break;
       case GPU.L_TABLE: st.args[a[0]][a[1]] = { handle: u64(a[2], a[3]) }; break;
-      case GPU.L_CONSTANTS: { const cur = st.args[a[0]][a[1]]?.values ?? new Uint32Array(64); const v = new Uint32Array(cur); v.set(a.subarray(4, 4 + a[3]), a[2]); st.args[a[0]][a[1]] = { values: v }; break; }
+      case GPU.L_CONSTANTS: {   // (bind point, parameter, first word, count, words)
+        const was = st.args[a[0]][a[1]]?.block ?? 0, b = cBlock(), to = b * 64, n = Math.min(a[3], 64 - a[2]);
+        cWords.copyWithin(to, was * 64, was * 64 + 64); for (let k = 0; k < n; k++) cWords[to + a[2] + k] = a[4 + k];
+        st.args[a[0]][a[1]] = { block: b }; break;
+      }
       case GPU.L_ROOT_VIEW: st.args[a[0]][a[1]] = { va: u64(a[3], a[4]) }; break;
       case GPU.L_VB: for (let k = 0; k < a[1]; k++) { const o = 2 + 4 * k; st.vbs[a[0] + k] = a[o + 2] ? { va: u64(a[o], a[o + 1]), size: a[o + 2], stride: a[o + 3] } : null; } break;
       case GPU.L_IB: st.ib = a[2] ? { va: u64(a[0], a[1]), size: a[2], format: a[3] === 57 ? 'uint16' : 'uint32' } : null; break;
