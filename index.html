@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Vulkan: a mapped buffer compared once a submission <span class="d">2026-12-13</span><span class="tag">PR #338</span></h3>
+<ul>
+<li><code>rt/d3d12_cmd.h</code>: <code>GPU_R_SUBMIT</code>, sent by <code>vkQueueSubmit</code> and <code>vkQueueSubmit2</code> before their lists. What the app writes after a submit is not for its lists, so <code>web/gpu/backend.js</code> does not compare a large mapped buffer with its copy again in the same submission while nothing on the page wrote it. vkQuake's one submit a frame has three lists and compared its 1 MiB buffer in two: 846.3-880.4 frames a second, was 783.6-839.3. An app built before the record compares as it did.</li>
+</ul>
+
 <h3>GPU back end: tables, blend factors and stencil references read without a view <span class="d">2026-12-13</span><span class="tag">PR #337</span></h3>
 <ul>
 <li><code>web/gpu/backend.js</code> reads <code>L_TABLE</code>, <code>L_BLEND_FACTOR</code> and <code>L_STENCIL_REF</code> from the list's words, before the view other records get. A table that names the handle it had keeps its object; a blend factor or stencil reference equal to the one set is not set on the pass again. vkQuake sends 367 tables and 58 of each of the others a frame, the blend factor changed once: 884.8-901.2 frames a second, was 855.1-867.6.</li>
