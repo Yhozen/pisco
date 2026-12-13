@@ -96,3 +96,9 @@ which naga already turns into WGSL in `tools/shader-prep.mjs`'s DXIL route. The 
   commands, 5 are still missing: the draws whose count is in a buffer (WebGPU has none; a compute pass that writes
   zeros past the count would do, but neither oracle device, MoltenVK or SwiftShader, has `drawIndirectCount`), and the
   buffer device addresses (WGSL has no pointers into a buffer).
+- **VKDEPTH** (2026-12-13): a fifth fixture, `vkdepth`, for what a game's frame has that the first four did not: a
+  depth attachment (cleared, tested LESS, written, then read back), an index buffer, two instances, a vertex offset,
+  an indexed indirect draw and a blended pipeline that tests the depth without writing it. Its edges are on pixel
+  boundaries and its blends are means of even levels, so its picture is exact; MoltenVK and SwiftShader print the same
+  lines, depths included, and Chrome prints them too, its shot the oracle's picture, in wasm32 and wasm64. It passed the
+  first time: the runtime needed nothing.
