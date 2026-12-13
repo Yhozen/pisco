@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>GPU back end: more than 1024 sets of root constants in a segment <span class="d">2026-12-13</span><span class="tag">PR #327</span></h3>
+<ul>
+<li><code>web/gpu/backend.js</code>: a segment's root constants (Direct3D 12's, and Vulkan's push constants) go into buffers of 1024 sets of 256 bytes, as many as the segment needs. There was one buffer: a command buffer of 4000 draws, each with its own push constants, bound past its end, and WebGPU refused those draws.</li>
+</ul>
+
 <h3>Vulkan fixtures: vkdepth <span class="d">2026-12-13</span><span class="tag">PR #326</span></h3>
 <ul>
 <li><code>fixtures/vulkan/vkdepth.c</code>: a depth attachment cleared, tested and read back, an index buffer, instances, a vertex offset, an indexed indirect draw and a blended pipeline that does not write the depth. Its picture is exact; it prints the oracle's lines in Node and Chrome, its shot the oracle's picture, as wasm32 and wasm64.</li>
