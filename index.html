@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>vkquake.md: the GPU's time by pass <span class="d">2026-12-13</span><span class="tag">PR #325</span></h3>
+<ul>
+<li><code>docs/vkquake.md</code>: with three frames in flight, vkQuake's frame is the GPU's own time (timestamps on every pass: 1.68 ms a frame). Its blits (a mip chain of four levels) take 0.69 ms of it; four ways of making the blits or the pass state cheaper, and Dawn's validation off, with what each measured.</li>
+</ul>
+
 <h3>Three frames in flight, and 24 fences ahead of the GPU <span class="d">2026-12-13</span><span class="tag">PR #324</span></h3>
 <ul>
 <li><code>rt_gpu_present</code> (rt/gpu_ring.c) lets the app run three frames ahead of the GPU, not two: DXGI's default maximum frame latency. The back end signals up to 24 fences before the GPU has run their work, not 8 (web/gpu/backend.js <code>EARLY</code>).</li>
