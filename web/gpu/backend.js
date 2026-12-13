@@ -1443,7 +1443,9 @@ struct B { dst: vec4f, src: vec4f, size: vec2f, pad: vec2f };
     }
     presents++; stats.presents = presents; probe?.present(presents);
     if (onPresent && r && r.dim !== 0) onPresent({ index: presents - 1, width: r.width, height: r.height });   // (the page's first-frame and size)
-    device.queue.onSubmittedWorkDone().then(() => { ring.set(GPU.H_PRESENTS, presents); ring.bump(); });
+    // (the count this frame had, not the page's when the GPU is done: the page is ahead by then, about 6 presents in
+    // vkQuake, and rt/gpu_ring.c's three frames in flight were about 7 against the GPU)
+    const n = presents; device.queue.onSubmittedWorkDone().then(() => { ring.set(GPU.H_PRESENTS, n); ring.bump(); });
   }
   // "shot <name>" (GPU_R_MARK): the frame presented last, read back and handed to onShot (the page saves it)
   async function mark(text) {
