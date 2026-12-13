@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>GPU back end: a list's root signature object taken when the list sets it <span class="d">2026-12-13</span><span class="tag">PR #351</span></h3>
+<ul>
+<li><code>web/gpu/backend.js</code>: the root signature record of a list also keeps the root signature's object in the list's state, so <code>bindGroups</code> and <code>resolve</code> make no lookup by its id each draw (no root signature is made while a list is handled). vkdraws: about 1 % (465.1 to 470.6 frames a second, the means of 8 interleaved runs).</li>
+</ul>
+
 <h3>GPU back end: a pipeline's binding locations kept for the root signature its last draw had <span class="d">2026-12-13</span><span class="tag">PR #350</span></h3>
 <ul>
 <li><code>web/gpu/backend.js</code>: <code>bindGroups</code> keeps, on the pipeline's plan, the root signature its last draw had and where each binding is in it, so a draw with the same root signature makes no lookup by it. vkdraws: 450.0-461.7 frames a second, was 445.7-449.6; vksets 276.0-277.7, was 262.1-278.6.</li>
