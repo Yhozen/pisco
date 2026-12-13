@@ -306,6 +306,9 @@ as two runs of the same build do.
    | a binding taken again when its descriptor words are the same (73 % of them) | 647.0-655.2 | 664.9-691.1 |
    | three frames in flight, not two (rt/gpu_ring.c), and up to 24 fences signalled ahead of the GPU, not 8 | 617.0-696.0 | 729.5-755.6 |
 
+   Four frames in flight with 32 fences ahead measured 773.1-777.2 against three's 737.3-752.0, but would keep a frame
+   more of the player's input queued than DXGI's default (33 ms more at 30 frames a second), so three were kept.
+
    Then the page's main thread looked like the limit: in a trace, its tasks take 90 % of the time (2,652 ms of
    2,952), the compare (`js-to-wasm`) is 11 % of its samples (0.156 ms a frame by `performance.now`, about 2.8 MB),
    `bindGroups` 9.6 %, `execute` 9.4 %. The GPU process's main thread is busy 60 %. Five changes that took work off
