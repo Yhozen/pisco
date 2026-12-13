@@ -1156,8 +1156,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         const end = Math.ceil(r.size / 4) * 4, spans = [];
         for (const [o, s] of list) { const a = Math.floor(o / 4) * 4, e = Math.min(end, Math.ceil((o + s) / 4) * 4); if (e > a) spans.push([a, e]); }
         spans.sort((x, y) => x[0] - y[0]);
+        // (a buffer compared with its copy: ranges less than a page apart merged too, so that many small ones are
+        // compared rather than each sent: 4,000 draws reading 32 bytes each at their own offset sent 4,000 a frame)
+        const gap = compares(r) ? 4096 : 0;
         let cur = null;
-        for (const sp of spans) { if (cur && sp[0] <= cur[1]) cur[1] = Math.max(cur[1], sp[1]); else { if (cur) upload(r, cur[0], cur[1]); cur = sp; } }
+        for (const sp of spans) { if (cur && sp[0] <= cur[1] + gap) cur[1] = Math.max(cur[1], sp[1]); else { if (cur) upload(r, cur[0], cur[1]); cur = sp; } }
         if (cur) upload(r, cur[0], cur[1]);
       }
       // (what this segment writes of a buffer that is not read back is held from here on)
