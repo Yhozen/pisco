@@ -46,8 +46,9 @@ more, the next steps are ours again: bind groups cached across segments (or keye
 contents), and pipelining, so the page runs frame N while the app records frame N+1 (the fence wait).
 
 The first of those is done: bind groups are kept across segments and frames (those not asked for in 64 presents are
-dropped; until 2026-12-13 two generations, a present starting the next), the root constants have buffers for the run (1024 sets of values each, as many as a segment needs) instead of
-one a segment, and draws that changed no constants share their slot. A draw whose constants changed and nothing
+dropped; until 2026-12-13 two generations, a present starting the next), the root constants have buffers for the
+run (1024 sets of values each, as many as a segment needs) instead of one a segment, and draws that changed no
+constants share their slot. A draw whose constants changed and nothing
 else takes its group from a map by the constants' slot (no key made). A program of 4,000 draws a frame, each with its
 own push constants, went from 125.3-126.9 frames a second to 147.3-150.9 with that and the constants' binding worked
 out without the rest of a binding's checks. The values themselves are blocks of 64 words in one array kept for the run, not a
