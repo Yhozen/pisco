@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>GPU back end: a binding's memo read without refreshing the memory's views <span class="d">2026-12-13</span><span class="tag">PR #340</span></h3>
+<ul>
+<li><code>web/gpu/backend.js</code>: <code>sameSource</code> and the hash of a descriptor's words read guest memory through the view <code>execute</code> made, not refreshing it each time (the getter of the memory's buffer was 8 % of the page's samples in vksets); the hash is a 30-bit integer, a faster key, looked for first in an array of 8,192 slots by its low bits. vksets (with #339): 259.2-261.3 frames a second, was 223.8-230.8; the slots then 264.1-271.8, was 255.9-259.7.</li>
+</ul>
+
 <h3>GPU back end: a compared buffer's small ranges merged <span class="d">2026-12-13</span><span class="tag">PR #339</span></h3>
 <ul>
 <li><code>web/gpu/backend.js</code> merges ranges of a buffer compared with its copy (a mapped Vulkan buffer) that are less than a page apart before uploading them, so many small ones are compared rather than each sent. vksets (4,000 draws each reading 32 bytes at their own offset) sent 4,000 ranges a frame: 228.2-228.5 frames a second, was 146.6-149.5.</li>
