@@ -71,6 +71,7 @@ const isDepth = (f) => f && f.startsWith('depth');
 const renderable = (f) => f && !isDepth(f) && !/snorm|^bc|rg11b10|rgb9e5|16unorm/.test(f);
 const blockOf = (f) => (f && f.startsWith('bc') ? 4 : 1);
 const L_CONSTANTS = GPU.L_CONSTANTS, L_DRAW = GPU.L_DRAW, L_DRAW_INDEXED = GPU.L_DRAW_INDEXED, L_SCISSORS = GPU.L_SCISSORS, L_VIEWPORTS = GPU.L_VIEWPORTS;
+const L_TABLE = GPU.L_TABLE, L_BLEND_FACTOR = GPU.L_BLEND_FACTOR, L_STENCIL_REF = GPU.L_STENCIL_REF;
 const u64 = (lo, hi) => hi * 4294967296 + lo; // GPU addresses fit a double
 
 // ---- root signatures (RTS0, versions 1.0 and 1.1) ----
@@ -1208,6 +1209,19 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         cWords.copyWithin(b * 64, was * 64, was * 64 + cMax); for (let k = 0; k < n; k++) cWords[to + k] = w[o + 4 + k];
         args[w[o + 1]] = { block: b }; replay -= 1 + len; i += 1 + len; continue;
       }
+      // (vkQuake, a frame: 367 tables, mostly the handle each had; 58 blend factors and stencil references, as a pipeline
+      // is bound, the same values but once: kept as they are, no view made)
+      if (op === L_TABLE) {
+        const args = st.args[w[i + 1]], cur = args[w[i + 2]], h = u64(w[i + 3], w[i + 4]);
+        if (!cur || cur.handle !== h) args[w[i + 2]] = { handle: h };
+        replay -= 1 + len; i += 1 + len; continue;
+      }
+      if (op === L_BLEND_FACTOR) {
+        const b = st.blend;
+        if (f32[i + 1] !== b[0] || f32[i + 2] !== b[1] || f32[i + 3] !== b[2] || f32[i + 4] !== b[3]) { st.blend = [f32[i + 1], f32[i + 2], f32[i + 3], f32[i + 4]]; if (pass) pass.setBlendConstant(st.blend); }
+        replay -= 1 + len; i += 1 + len; continue;
+      }
+      if (op === L_STENCIL_REF) { if (w[i + 1] !== st.stencil) { st.stencil = w[i + 1]; if (pass) pass.setStencilReference(w[i + 1]); } replay -= 1 + len; i += 1 + len; continue; }
       if (op === L_SCISSORS) { if (w[i + 1]) st.sc = [w32[i + 2], w32[i + 3], w32[i + 4], w32[i + 5]]; replay -= 1 + len; i += 1 + len; continue; }
       if (op === L_VIEWPORTS) { if (w[i + 1]) st.vp = [f32[i + 2], f32[i + 3], f32[i + 4], f32[i + 5], f32[i + 6], f32[i + 7]]; replay -= 1 + len; i += 1 + len; continue; }
       if (op === L_DRAW || op === L_DRAW_INDEXED) {   // (the next most frequent: no view made either)
@@ -1223,14 +1237,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       case GPU.L_PSO: st.pso = a[0]; break;
       case GPU.L_TOPOLOGY: st.topo = a[0]; break;
       case GPU.L_ROOTSIG: st.root[a[0]] = a[1]; st.args[a[0]] = []; break;
-      case GPU.L_TABLE: st.args[a[0]][a[1]] = { handle: u64(a[2], a[3]) }; break;
       case GPU.L_ROOT_VIEW: st.args[a[0]][a[1]] = { va: u64(a[3], a[4]) }; break;
       case GPU.L_VB: for (let k = 0; k < a[1]; k++) { const o = 2 + 4 * k; st.vbs[a[0] + k] = a[o + 2] ? { va: u64(a[o], a[o + 1]), size: a[o + 2], stride: a[o + 3] } : null; } break;
       case GPU.L_IB: st.ib = a[2] ? { va: u64(a[0], a[1]), size: a[2], format: a[3] === 57 ? 'uint16' : 'uint32' } : null; break;
       case GPU.L_VIEWPORTS: if (a[0]) st.vp = Array.from(new Float32Array(a.buffer, a.byteOffset + 4, 6)); break;
       case GPU.L_SCISSORS: if (a[0]) st.sc = Array.from(new Int32Array(a.buffer, a.byteOffset + 4, 4)); break;
-      case GPU.L_BLEND_FACTOR: st.blend = Array.from(new Float32Array(a.buffer, a.byteOffset, 4)); if (pass) pass.setBlendConstant(st.blend); break;
-      case GPU.L_STENCIL_REF: st.stencil = a[0]; if (pass) pass.setStencilReference(a[0]); break;
       case GPU.L_DEPTH_BIAS: { const f = Array.from(new Float32Array(a.buffer, a.byteOffset, 3)); st.bias = f.some((x) => x !== 0) ? f : null; break; }
       case GPU.L_SET_RTS: {
         const nrt = a[0]; st.rts = []; for (let k = 0; k < nrt; k++) { const d = a.slice(1 + 8 * k, 9 + 8 * k); st.rts.push(d[0] ? d : null); }
