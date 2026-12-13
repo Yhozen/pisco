@@ -16,6 +16,12 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Vulkan fixtures: vkdepth <span class="d">2026-12-13</span><span class="tag">PR #326</span></h3>
+<ul>
+<li><code>fixtures/vulkan/vkdepth.c</code>: a depth attachment cleared, tested and read back, an index buffer, instances, a vertex offset, an indexed indirect draw and a blended pipeline that does not write the depth. Its picture is exact; it prints the oracle's lines in Node and Chrome, its shot the oracle's picture, as wasm32 and wasm64.</li>
+<li><code>tests/gfx/vulkan.sh</code> runs five programs.</li>
+</ul>
+
 <h3>vkquake.md: the GPU's time by pass <span class="d">2026-12-13</span><span class="tag">PR #325</span></h3>
 <ul>
 <li><code>docs/vkquake.md</code>: with three frames in flight, vkQuake's frame is the GPU's own time (timestamps on every pass: 1.68 ms a frame). Its blits (a mip chain of four levels) take 0.69 ms of it; four ways of making the blits or the pass state cheaper, and Dawn's validation off, with what each measured.</li>
