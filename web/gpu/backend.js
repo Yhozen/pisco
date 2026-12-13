@@ -133,6 +133,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const storable = (f) => STORAGE.has(f) || (f === 'bgra8unorm' && device.features.has('bgra8unorm-storage')) || (STORAGE_TIER1.has(f) && device.features.has('texture-formats-tier1'));
   const readWritable = (f) => STORAGE_RW.has(f) || (STORAGE_RW_TIER2.has(f) && device.features.has('texture-formats-tier2'));
   const vas = []; // buffers by address: [va, end, r]
+  // (resEpoch: counts resources made, destroyed and renamed, so what was worked out from them can tell it is old;
+  // rec: while a draw's binding is worked out, what it did that a draw must do again, bindGroups)
+  let resEpoch = 0, rec = null;
   const errors = { count: 0 };
   const probe = passProbe ? makePassProbe(passProbe, { device, log }) : null, viewOf = new WeakMap(); // (?passprobe: probe.js)
   // (the first 20, then each other first line once: a later kind of error is not hidden behind an early one's repeats)
@@ -182,7 +185,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // bytes each in one buffer for the run, so the groups that hold it are kept too. A segment writes it before its
   // submit (queue.writeBuffer), and the queue runs that after the work of the segments submitted before
   const uniformBuffer = device.createBuffer({ size: 256 * 1024, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-  stats.groups = { asked: 0, made: 0, again: 0 };
+  stats.groups = { asked: 0, made: 0, again: 0 }; stats.bindings = { again: 0, worked: 0 };
   // (shader: the digests a pipeline without a translation lacks: stats.skippedBy counts its draws and dispatches by them)
   const skip = (why, shader) => {
     stats.skipped[why] = (stats.skipped[why] || 0) + 1;
@@ -232,7 +235,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       r.gpu = device.createTexture({ size, format: f, usage, mipLevelCount: mips, sampleCount: samples, dimension: dim === 3 ? '3d' : dim === 1 ? '1d' : '2d', viewFormats });
       if (backing) { r.app = titleLayout(r); r.hash = -1; } // texels in app memory: the GPU follows them
     }
-    res.set(id, r);
+    res.set(id, r); resEpoch++;
   }
   const view = (r, { format, dim, mip = 0, mips = 1, slice = 0, slices = 1, aspect = 'all' }) => {
     const key = `${format}|${dim}|${mip}|${mips}|${slice}|${slices}|${aspect}`;
@@ -252,6 +255,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // a texture in app memory: uploaded again when its bytes changed (no write protection in wasm: a hash)
   const hashGuest = (a, n) => { g.refresh(); const w = new Uint32Array(g.buf, g.gp(a), n >>> 2); let h = 2166136261; for (let i = 0; i < w.length; i++) h = Math.imul(h ^ w[i], 16777619); return h >>> 0; };
   const syncTitleTexture = (r) => {
+    if (rec) rec.push(2, r, 0, 0);
     if (!r?.app) return;
     const h = hashGuest(r.backing, r.app.size); if (h === r.hash) return;
     r.hash = h;
@@ -263,7 +267,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     }
   };
 
-  const explicit = startExplicit({ device, g, res, view, writeBuf, log, stats, tables: { FORMATS, VERTEX_FORMATS, BLEND, BLEND_OP, COMPARE, TOPOLOGY, ADDRESS }, texelBytes });
+  const explicit = startExplicit({ device, g, res, view, writeBuf, log, stats, renamed: () => resEpoch++, tables: { FORMATS, VERTEX_FORMATS, BLEND, BLEND_OP, COMPARE, TOPOLOGY, ADDRESS }, texelBytes });
 
   // ---- shaders and pipelines ----
   // (bytes: the container, which the pipeline state carries; a DXBC one without files is translated here)
@@ -349,6 +353,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   let depthCopyPipe = null;
   // (the copy as a resource-like object, for view(); before(): ends the pass the copy is recorded outside of)
   const depthAsFloat = (r, enc, before) => {
+    if (rec) rec.no = true;
     if (!r.asFloat) {
       const dim = r.dim === 3 ? '3d' : '2d';
       r.asFloat = { gpu: device.createTexture({ size: { width: r.width, height: r.height, depthOrArrayLayers: r.depth }, format: floatOfDepth, mipLevelCount: r.mips, dimension: dim, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT }), views: new Map(), format: floatOfDepth, gen: -1 };
@@ -544,13 +549,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     begin();
     const endPass = () => { if (pass) { pass.end(); pass = null; passKey = ''; } };
     // what the segment reads of a buffer in guest memory (offset, bytes; undefined: all of it)
-    const useBuffer = (r, off = 0, size) => { if (!r || !r.backing || r.dim !== 0) return; const l = uploads.get(r) || []; l.push([off, size ?? r.size - off]); uploads.set(r, l); };
+    const useBuffer = (r, off = 0, size) => { if (rec) rec.push(0, r, off, size); if (!r || !r.backing || r.dim !== 0) return; const l = uploads.get(r) || []; l.push([off, size ?? r.size - off]); uploads.set(r, l); };
     // A buffer the app cannot read (GPU_RESOURCE_WRITE_ONLY) is not read back: a read back waits for the GPU, and
     // Testing Chambers binds such buffers for writing in most segments of a frame. What the GPU wrote of it is held
     // (r.held, ranges): there the GPU's bytes are the truth and the backing's are old, so an upload leaves them out
     // (Asteroids copies each object's data into such a buffer on the GPU; uploaded over, no ship or rock was drawn),
     // until the app writes them again (GPU_L_BUFFER_HOME, or a memory operation at their address).
-    const wrote = (r, off = 0, size) => { if (!r || !r.backing || r.dim !== 0) return; const m = r.flags & 0x40000000 ? holding : written, l = m.get(r) || []; l.push([off, size ?? r.size - off]); m.set(r, l); };
+    const wrote = (r, off = 0, size) => { if (rec) rec.push(1, r, off, size); if (!r || !r.backing || r.dim !== 0) return; const m = r.flags & 0x40000000 ? holding : written, l = m.get(r) || []; l.push([off, size ?? r.size - off]); m.set(r, l); };
     const word4 = (r, off, n) => [Math.floor(off / 4) * 4, Math.min(Math.ceil(r.size / 4) * 4, Math.ceil((off + n) / 4) * 4)];
     // A Vulkan buffer in memory the app cannot map (a resource id from 0x60000000, rt/windows-x64/vulkan.c) changes in
     // guest memory only by the queue's work: memory operations at its address, which home it. So what was uploaded
@@ -611,6 +616,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const homeAt = async (va, n) => { const f = findVA(va); if (f && (f.r.held?.length || f.r.sent?.length || holding.has(f.r))) await home(f.r, f.offset, n, 0); };
     // bytes of guest memory no resource holds (an index buffer at an app address): a buffer for this segment
     const guestBuffer = (va, size) => {
+      if (rec) rec.no = true;
       const n4 = Math.max(4, Math.ceil(size / 4) * 4), b = device.createBuffer({ size: n4, usage: GPUBufferUsage.INDEX | GPUBufferUsage.VERTEX | GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
       writeBuf(b, 0, guestBytes(va, n4)); temps.push(b); return { r: { gpu: b, size: n4 }, offset: 0 };
     };
@@ -670,23 +676,53 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     };
     // the root arguments of a binding, resolved against the root signature
     // (vis: the stage asking, as D3D12_SHADER_VISIBILITY; a parameter visible to another stage only is not its)
-    const resolve = (bp, kind, space, reg, vis = 0) => {
-      const rs = rootsigs.get(st.root[bp]); if (!rs) return null;
+    // where a binding's root argument is in a root signature: a static sampler, a root view, root constants, or a
+    // table and the descriptor's place in it (null: none). Worked out once a pipeline and root signature (bindGroups).
+    const locate = (rs, kind, space, reg, vis = 0) => {
       const want = WANT[kind];
       if (kind === 'sampler') { const s = rs.samplers.find((s) => s.reg === reg && s.space === space); if (s) return { sampler: s }; }
       for (let i = 0; i < rs.params.length; i++) {
-        const p = rs.params[i], a = st.args[bp][i];
+        const p = rs.params[i];
         if (vis && p.vis && p.vis !== vis) continue;
-        if (p.type === want[0] && p.reg === reg && p.space === space) return a ? { va: a.va } : null;
-        if (kind === 'cbv' && p.type === 1 && p.reg === reg && p.space === space) return { constants: a?.values ?? new Uint32Array(p.num), num: p.num };
+        if (p.type === want[0] && p.reg === reg && p.space === space) return { i, view: true };
+        if (kind === 'cbv' && p.type === 1 && p.reg === reg && p.space === space) return { i, constants: p.num };
         if (p.type === 0) for (const rg of p.ranges) {
           if (rg.type !== want[1] || rg.space !== space || reg < rg.base || (rg.count !== 0xFFFFFFFF && reg >= rg.base + rg.count)) continue;
-          if (!a) return null;
-          return { desc: descriptor(a.handle + GPU.DESC_BYTES * (rg.offset + reg - rg.base)) };
+          return { i, table: rg.offset + reg - rg.base };
         }
       }
       return null;
     };
+    // the root arguments of a binding found there
+    const fetch = (w, bp) => {
+      if (!w) return null;
+      if (w.sampler) return { sampler: w.sampler };
+      const a = st.args[bp][w.i];
+      if (w.view) return a ? { va: a.va } : null;
+      if (w.constants !== undefined) return { constants: a?.values ?? new Uint32Array(w.constants), num: w.constants };
+      return a ? { desc: descriptor(a.handle + GPU.DESC_BYTES * w.table) } : null;
+    };
+    // (vis: the stage asking, as D3D12_SHADER_VISIBILITY; a parameter visible to another stage only is not its)
+    const resolve = (bp, kind, space, reg, vis = 0) => { const rs = rootsigs.get(st.root[bp]); return rs ? fetch(locate(rs, kind, space, reg, vis), bp) : null; };
+    // A binding as a draw before had it is taken again, with what working it out did that a draw must do again (the
+    // uploads and read backs it asks for, a title's texture brought up to date), when it was worked out from the same
+    // root signature, the same root view or the same descriptor words (wherever the table is: a set with dynamic
+    // offsets is copied at each bind), and no resource was made, destroyed or renamed since. vkQuake's draws mostly bind the sets the draw before bound.
+    const sameSource = (m, w, bp) => {
+      if (!w || w.sampler) return true;
+      const a = st.args[bp][w.i];
+      if (w.view) return (a ? a.va : null) === m.va;
+      if (!a || !m.desc) return !a && !m.desc;
+      g.refresh(); const u = g.u32, i = g.gp(a.handle + GPU.DESC_BYTES * w.table) / 4, d = m.desc;
+      return u[i] === d[0] && u[i + 1] === d[1] && u[i + 2] === d[2] && u[i + 3] === d[3] && u[i + 4] === d[4] && u[i + 5] === d[5] && u[i + 6] === d[6] && u[i + 7] === d[7];
+    };
+    const sourceOf = (w, bp, rr) => {
+      if (!w || w.sampler) return { va: null, desc: null };
+      const a = st.args[bp][w.i];
+      if (w.view) return { va: a ? a.va : null, desc: null };
+      return { va: null, desc: a && rr?.desc ? rr.desc.slice() : null };
+    };
+    const again = (fx) => { for (let j = 0; j < fx.length; j += 4) { const t = fx[j]; if (t === 0) useBuffer(fx[j + 1], fx[j + 2], fx[j + 3]); else if (t === 1) wrote(fx[j + 1], fx[j + 2], fx[j + 3]); else syncTitleTexture(fx[j + 1]); } };
     const sameBindings = (was, ks, got) => {
       for (let j = 0; j < ks.length; j++) {
         const a = was[j], b = got[ks[j]];
@@ -697,9 +733,17 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     };
     const bindGroups = (pl, bp) => {
       const plan = bindingsOf(pl), list = plan.list, got = new Array(list.length);
+      const rs = rootsigs.get(st.root[bp]), locs = plan.locs ??= new Map();
+      let at = rs ? locs.get(rs) : null;
+      if (rs && !at) { at = list.map(({ b, vis }) => locate(rs, b.kind, b.space, b.register, vis)); locs.set(rs, at); }
+      const memo = plan.memo ??= []; rec = null;
       for (let k = 0; k < list.length; k++) {
+        const w = at ? at[k] : null, m = memo[k];
+        if (m && m.epoch === resEpoch && m.rs === rs && m.bp === bp && sameSource(m, w, bp)) { again(m.fx); got[k] = m.resource; stats.bindings.again++; continue; }
         const { b, stg, type, isBuffer, writes, vis, descKind, dimension } = list[k], kind = b.kind;
-        let rr = resolve(bp, kind, b.space, b.register, vis);
+        rec = []; stats.bindings.worked++;
+        let rr = fetch(w, bp);
+        const src = sourceOf(w, bp, rr);
         // a descriptor of another kind is no view of this one: null (a Direct3D 11 table shorter than the registers the
         // shader reads, before rt/windows-x64/d3d11.c wrote rows up to them, ended in the sampler table)
         if (rr?.desc && rr.desc[0] && rr.desc[0] !== descKind) rr = { desc: new Uint32Array(8) };
@@ -745,6 +789,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           resource = nullResource(kind, isBuffer ? 'array' : type);
         }
         got[k] = resource;
+        const fx = rec; rec = null;
+        memo[k] = fx.no || w?.constants !== undefined ? null : { epoch: resEpoch, rs, bp, ...src, resource, fx };
       }
       // (the key: the layout's id, then each binding's number and objects; a buffer's with its offset and size)
       const out = [], last = plan.last ??= [];
@@ -1279,7 +1325,7 @@ struct B { dst: vec4f, src: vec4f, size: vec2f, pad: vec2f };
   ring.run(async (op, at, n) => {
     switch (op) {
     case GPU.R_RESOURCE: createResource(words(g, at, Math.min(n >> 2, 15))); break;
-    case GPU.R_DESTROY: { const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); if (r.shadow) { copies.free(r.shadow); r.shadow = null; } const k = vas.findIndex((e) => e[2] === r); if (k >= 0) vas.splice(k, 1); const gpu = r.gpu; if (!explicit.retire(r)) device.queue.onSubmittedWorkDone().then(() => gpu.destroy()); } break; }
+    case GPU.R_DESTROY: { const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); resEpoch++; if (r.shadow) { copies.free(r.shadow); r.shadow = null; } const k = vas.findIndex((e) => e[2] === r); if (k >= 0) vas.splice(k, 1); const gpu = r.gpu; if (!explicit.retire(r)) device.queue.onSubmittedWorkDone().then(() => gpu.destroy()); } break; }
     case GPU.R_ROOTSIG: { const id = g.u32[at / 4], len = g.u32[at / 4 + 1]; rootsigs.set(id, parseRootSignature(g.copy(at + 8, len))); break; }
     case GPU.R_PSO: createPSO(at, n); { const p = psos.get(g.u32[at / 4]); if (p && !rootsigs.get(p.rootId) && p.vsBlob && !p.spirv) { p.rootId = -p.id; rootsigs.set(p.rootId, parseRootSignature(p.vsBlob)); } } break;
     case GPU.R_EXECUTE: await execute(at + 4, n - 4); break;

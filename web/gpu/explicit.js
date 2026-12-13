@@ -13,7 +13,7 @@
 import { GPU } from './cmd.gen.js';
 import { readShader, readSampler, readPipeline, readPass, readViewport, readDraw } from './records.js';
 
-export function startExplicit({ device, g, res, view, writeBuf, log, stats, tables, texelBytes }) {
+export function startExplicit({ device, g, res, view, writeBuf, log, stats, tables, texelBytes, renamed = () => {} }) {
   const { FORMATS, VERTEX_FORMATS, BLEND, BLEND_OP, COMPARE, TOPOLOGY, ADDRESS } = tables;
   const shaders = new Map(), samplers = new Map(), pipelines = new Map(), layouts = new Map();
   const align = device.limits.minUniformBufferOffsetAlignment;
@@ -140,7 +140,7 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, tabl
     const w = g.u32, i = at / 4, r = res.get(w[i]), offset = w[i + 1], bytes = w[i + 2], mode = w[i + 3];
     if (!r || r.dim !== 0) return skip('a write to a buffer that does not exist');
     if (used.has(r)) {
-      if (mode === GPU.WRITE_DISCARD) { retired.push(r.gpu); r.gpu = device.createBuffer({ size: r.gpu.size, usage: r.gpu.usage }); used.delete(r); n.renames++; }
+      if (mode === GPU.WRITE_DISCARD) { retired.push(r.gpu); r.gpu = device.createBuffer({ size: r.gpu.size, usage: r.gpu.usage }); used.delete(r); n.renames++; renamed(); }
       else if (mode === GPU.WRITE_ORDERED) { flush(); n.orderedFlushes++; }
     }
     writeBuf(r.gpu, offset, new Uint8Array(g.buf, at + 16, bytes)); n.bufferWrites++;

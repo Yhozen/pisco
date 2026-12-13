@@ -304,5 +304,7 @@ as two runs of the same build do.
    a second before, 596.2 to 602.6 after; the page's main thread is then idle 7 %, and `bindGroups` with `resolve`,
    `view` and `descriptor` is a quarter of it. A draw then reuses its pipeline's last bind groups, its
    pipeline and its pass when their inputs are the same objects (no string key made): 600.8 to 604.3 frames a
-   second before, 645.8 to 668.1 after. Next, pipelining, so the page runs frame N while the app records frame N+1.
+   second before, 645.8 to 668.1 after. A binding is taken again when its descriptor words are the same (73 % of them): 647.0 to
+   655.2 before, 664.9 to 691.1 after. Left: about 2.2 MB a frame compared to find a page or two (one call for a
+   whole range instead of one a page measured the same), the records' decoding, and the page's own WebGPU calls. Next, pipelining, so the page runs frame N while the app records frame N+1.
 3. A fixture for the window messages of `SetWindowPos`, `ShowWindow` and style changes, its expected lines from Wine.
