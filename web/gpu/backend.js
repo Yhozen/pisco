@@ -1230,7 +1230,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (op === L_CONSTANTS) {   // (bind point, parameter, first word, count, words: the most frequent record, no view made)
         const o = i + 1, args = st.args[w[o]], was = args[w[o + 1]]?.block ?? 0, b = cBlock(), to = b * 64 + w[o + 2], n = Math.min(w[o + 3], 64 - w[o + 2]);
         if (w[o + 2] + n > cMax) cMax = w[o + 2] + n;
-        cWords.copyWithin(b * 64, was * 64, was * 64 + cMax); for (let k = 0; k < n; k++) cWords[to + k] = w[o + 4 + k];
+        // (the words it does not set from the block before, by a loop: copyWithin's cost to start was 4 % of vkdraws' page)
+        const cw = cWords, f = b * 64, fw = was * 64, first = w[o + 2];
+        for (let k = 0, e = Math.min(first, cMax); k < e; k++) cw[f + k] = cw[fw + k];
+        for (let k = first + n; k < cMax; k++) cw[f + k] = cw[fw + k];
+        for (let k = 0; k < n; k++) cw[to + k] = w[o + 4 + k];
         args[w[o + 1]] = { block: b }; replay -= 1 + len; i += 1 + len; continue;
       }
       // (vkQuake, a frame: 367 tables, mostly the handle each had; 58 blend factors and stencil references, as a pipeline
