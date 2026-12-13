@@ -312,6 +312,13 @@ as two runs of the same build do.
    Four frames in flight with 32 fences ahead measured 773.1-777.2 against three's 737.3-752.0, but would keep a frame
    more of the player's input queued than DXGI's default (33 ms more at 30 frames a second), so three were kept.
 
+   Those rows' frames in flight were more than they said. The back end wrote the page's present count when the GPU
+   had run a frame, not that frame's: by then the page was about 6 presents ahead (the sum over a run, 23,965 for
+   3,959 presents), so `rt_gpu_present`'s three frames were about 7 against the GPU, and in a game the GPU holds back
+   only the 24 early fences would have limited them. Written as the frame's own count (2026-12-13), the page is about
+   2.5 ahead when the GPU is done, and vkQuake runs 804.6-837.9 frames a second against 879.0-898.6: the cost of the
+   three frames chosen above.
+
    The last row's changes were measured one at a time too, in rounds of three runs: 0.5 % to 5 % each, more in sum
    than the row. Two of them had measured nothing before (below: one compare a submit, the records without a view).
    With three runs a side and rounds that differ by 5 %, only the row's six runs a side say much: about 4 %.
