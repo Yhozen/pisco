@@ -307,9 +307,26 @@ as two runs of the same build do.
    | three frames in flight, not two (rt/gpu_ring.c), and up to 24 fences signalled ahead of the GPU, not 8 | 617.0-696.0 | 729.5-755.6 |
    | a draw does not await when its shaders and pipeline were made before (it returns no promise) | 758.6-761.2 | 784.1-807.0 |
    | root constants in one array, and less made a draw ([hosts.md](hosts.md)) | 783.4-818.8 | 836.0-853.8 |
+   | bind groups by a tree of maps; a mapped buffer's changed pages found in one call; tables, blend factors and stencil references read without a view; a mapped buffer compared once a submission (`GPU_R_SUBMIT`); a compared buffer's ranges less than a page apart merged (six runs each, main after each) | 810.0-855.8 | 847.2-896.8 |
 
    Four frames in flight with 32 fences ahead measured 773.1-777.2 against three's 737.3-752.0, but would keep a frame
    more of the player's input queued than DXGI's default (33 ms more at 30 frames a second), so three were kept.
+
+   The last row's changes were measured one at a time too, in rounds of three runs: 0.5 % to 5 % each, more in sum
+   than the row. Two of them had measured nothing before (below: one compare a submit, the records without a view).
+   With three runs a side and rounds that differ by 5 %, only the row's six runs a side say much: about 4 %.
+
+   Where the time goes after the last row (2026-12-13):
+   - The page's main thread waits for the next record 48 % of the time (1,452 ms of 3 s, 1,052 waits, about 1.4 ms
+     each, by `performance.now` around the ring's `waitAsync`), and handles records the rest. Its own profile:
+     the compare 10.4 %, `bindGroups` 7.5 %, `execute` 4.9 %.
+   - The app's main thread (a worker's CPU profile): busy 99.7 %, of which waiting in `rt_gpu_present` 31.8 % and in
+     `vkWaitForFences` 29.6 %. The same app with Node's null back end runs frames 600 to 4,200 in 0.95 s (3,800 a
+     second), so its own work is not the limit.
+   - The GPU process's main thread: 1,298 ms of 1,943 in tasks, 12,234 WebGPU flushes (about 7 a frame) of 0.092 ms.
+   - Frames in flight (`rt_gpu_present`) 4 or 6 instead of 3: 819.9-889.5 and 826.5-852.0 against 867.2-887.8.
+   So the page, the app and the GPU process each wait for another part of the time: what is left is the trip of a
+   frame through all three.
 
    The last row matters more where the page is the limit: a Vulkan program of 4,000 small draws a frame, each with its
    own push constants (not in the repository), 162.1-164.6 frames a second against 125.4-128.1, the same picture. Its
