@@ -571,7 +571,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // (a view of the ring, not a copy: the ring's room is reused only once the record is handled, after execute; no
     // record keeps a view of its words past itself. The copy was 4.6 % of vkdraws' page)
     g.refresh(); const w = g.u32.subarray(at / 4, at / 4 + (n >> 2));
-    const st = { pso: null, root: [null, null], args: [[], []], rts: [], dsv: null, vp: null, sc: null, topo: 4, vbs: [], ib: null, blend: [1, 1, 1, 1], stencil: 0, bias: null, active: new Set() };
+    const st = { pso: null, root: [null, null], rs: [undefined, undefined], args: [[], []], rts: [], dsv: null, vp: null, sc: null, topo: 4, vbs: [], ib: null, blend: [1, 1, 1, 1], stencil: 0, bias: null, active: new Set() };
     const clears = new Map(), clearAt = new Map(); // a clear's values and its view, by the key of its target
     cTop = 1; cWords.fill(0, 0, 64);
     // (uniformAt: where in uniformBuffers this segment put a root constants' block; a draw that changed none since the
@@ -747,7 +747,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       return a ? { desc: descriptor(a.handle + GPU.DESC_BYTES * w.table) } : null;
     };
     // (vis: the stage asking, as D3D12_SHADER_VISIBILITY; a parameter visible to another stage only is not its)
-    const resolve = (bp, kind, space, reg, vis = 0) => { const rs = rootsigs.get(st.root[bp]); return rs ? fetch(locate(rs, kind, space, reg, vis), bp) : null; };
+    const resolve = (bp, kind, space, reg, vis = 0) => { const rs = st.rs[bp]; return rs ? fetch(locate(rs, kind, space, reg, vis), bp) : null; };
     // A binding as a draw before had it is taken again, with what working it out did that a draw must do again (the
     // uploads and read backs it asks for, a title's texture brought up to date), when it was worked out from the same
     // root signature, the same root view or the same descriptor words (wherever the table is: a set with dynamic
@@ -782,7 +782,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const constantsSlot = (block) => { uniforms = true; return uniformSlot(block); };
     const bindGroups = (pl, bp) => {
       const plan = bindingsOf(pl), list = plan.list, got = new Array(list.length);
-      const rs = rootsigs.get(st.root[bp]);
+      const rs = st.rs[bp];
       let at = null;
       if (rs) {
         if (plan.atRs === rs) at = plan.atOf;   // (the root signature the last draw had: its locations, no lookup)
@@ -1268,7 +1268,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       case GPU.L_REPLAY: replay = a[0]; break;
       case GPU.L_PSO: st.pso = a[0]; break;
       case GPU.L_TOPOLOGY: st.topo = a[0]; break;
-      case GPU.L_ROOTSIG: st.root[a[0]] = a[1]; st.args[a[0]] = []; break;
+      // (the root signature's object too: no R_ROOTSIG is handled while a list is)
+      case GPU.L_ROOTSIG: st.root[a[0]] = a[1]; st.rs[a[0]] = rootsigs.get(a[1]); st.args[a[0]] = []; break;
       case GPU.L_ROOT_VIEW: st.args[a[0]][a[1]] = { va: u64(a[3], a[4]) }; break;
       case GPU.L_VB: for (let k = 0; k < a[1]; k++) { const o = 2 + 4 * k; st.vbs[a[0] + k] = a[o + 2] ? { va: u64(a[o], a[o + 1]), size: a[o + 2], stride: a[o + 3] } : null; } break;
       case GPU.L_IB: st.ib = a[2] ? { va: u64(a[0], a[1]), size: a[2], format: a[3] === 57 ? 'uint16' : 'uint32' } : null; break;
