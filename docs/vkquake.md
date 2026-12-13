@@ -285,26 +285,38 @@ as two runs of the same build do.
 ### Next
 
 1. The picture against the oracle's: a native run of the same demo frames, the status bar, demo2 and demo3.
-2. The frame rate in Chrome: the page's main thread is still the limit. Device-local buffers are sent once
-   (web/gpu/backend.js `sent`: 256.5-262.2 frames a second before, 279.5-280.9 after, interleaved, load 15 to 20).
-   Large ranges of host-visible memory the app maps are compared with a copy of what was sent, 4 KiB at a time,
-   and only the pages that differ are sent (a 1 MiB storage buffer bound whole in each draw was 2 MB a frame; a few
-   pages of it change): 342.2, 322.4, 319.4 frames a second before, 392.0, 374.5, 386.9 after (load 7 to 10). Next, from a trace at about 340 frames a second (4 s of the page's main thread, `GPU=host`):
-   the compare itself (`changed`) is 19 % of the page's main thread, a loop over 32-bit words of about 2 MB a
-   frame; `bindGroups` 8.7 %, `draw` 6.3 %, `execute` 5.7 %, idle 21 %. The compare is now a small wasm module with
-   SIMD that reads guest memory and a memory of its own holding the copies (web/gpu/shadow.js; 0.029 ms a MiB in
-   Node 26 where the JS loop took 0.15 to 0.33), and the copy is kept equal to the GPU's bytes (sent from the copy,
-   read backs put into it): 403.0, 398.8, 400.9 frames a second before, 477.2, 470.0, 483.0 after (interleaved,
-   load 4 to 6). A trace then: the compare (`js-to-wasm`) 6 % of the page's main thread, idle 24 %, the app's render
-   thread 83 % in `vkWaitForFences`.
-   A draw sets only the pass state that differs from what the pass has (2.8 calls a draw where it was 9.3): 475.6 to
-   479.3 frames a second before, 489.9 to 493.1 after.
-   A fence is signalled once the page has handled the work before it, not when the GPU has run it (at most 8 ahead
-   of the GPU, in the ring's order): the app records frame N+1 while the page handles frame N. 479.4 to 493.5 frames
-   a second before, 596.2 to 602.6 after; the page's main thread is then idle 7 %, and `bindGroups` with `resolve`,
-   `view` and `descriptor` is a quarter of it. A draw then reuses its pipeline's last bind groups, its
-   pipeline and its pass when their inputs are the same objects (no string key made): 600.8 to 604.3 frames a
-   second before, 645.8 to 668.1 after. A binding is taken again when its descriptor words are the same (73 % of them): 647.0 to
-   655.2 before, 664.9 to 691.1 after. Left: about 2.2 MB a frame compared to find a page or two (one call for a
-   whole range instead of one a page measured the same), the records' decoding, and the page's own WebGPU calls. Next, pipelining, so the page runs frame N while the app records frame N+1.
+2. The frame rate in Chrome (`GPU=host`, the M1, frames 600 to 4,200 of one session, runs interleaved). Each
+   change, frames a second before and after:
+
+   | change | before | after |
+   |---|---|---|
+   | device-local buffers sent once (web/gpu/backend.js `sent`; load 15 to 20) | 256.5-262.2 | 279.5-280.9 |
+   | large mapped ranges compared with a copy of what was sent, 4 KiB at a time, only the pages that differ sent (load 7 to 10) | 319.4-342.2 | 374.5-392.0 |
+   | the compare a wasm module with SIMD (web/gpu/shadow.js), the copy kept equal to the GPU's bytes | 398.8-403.0 | 470.0-483.0 |
+   | a draw sets only the pass state that differs (2.8 calls a draw, was 9.3) | 475.6-479.3 | 489.9-493.1 |
+   | a fence signalled once the page has handled the work before it (at most 8 ahead of the GPU) | 479.4-493.5 | 596.2-602.6 |
+   | a draw reuses its last bind groups, pipeline and pass when their inputs are the same objects | 600.8-604.3 | 645.8-668.1 |
+   | a binding taken again when its descriptor words are the same (73 % of them) | 647.0-655.2 | 664.9-691.1 |
+
+   Then the page's main thread looked like the limit: in a trace, its tasks take 90 % of the time (2,652 ms of
+   2,952), the compare (`js-to-wasm`) is 11 % of its samples (0.156 ms a frame by `performance.now`, about 2.8 MB),
+   `bindGroups` 9.6 %, `execute` 9.4 %. The GPU process's main thread is busy 60 %. Five changes that took work off
+   the page's main thread measured the same as before (4 interleaved runs each, means):
+   - A batch compare, one wasm call for a whole range writing a flag a page, instead of one call a page: 671 and
+     674 (medians).
+   - The compare loop unrolled to 128, 256 or 512 bytes a turn: the same speed in Node (36 GB/s each input).
+   - A range compared once a submit, not once for each of the two command buffers that bind it (a third of the
+     bytes; the second compare read cached bytes): 692 before, 683 after.
+   - The commonest records (tables, 386 of 839 a frame) decoded without a view of their words, and the blend
+     constant and stencil reference set only when they change: 695 before, 699 after.
+   - The compare on a worker of its own, started as an execute begins (its page flags served 9,662 of about 9,700
+     compares): 672.6 before, 676.8 after. The page's tasks then take 2,489 ms of 2,955 and the GPU process's
+     1,918 (was 1,767).
+   Also measured: the memory type the app maps offered not coherent too, so the app would say what it wrote
+   (`vkFlushMappedMemoryRanges`): vkQuake prefers it, then flushes all 5 MB of its mapped memory every frame, and ran
+   at 555 against about 670. Chrome with its baseline wasm compiler off (`--js-flags=--no-liftoff`): 669 and 656.
+   With quarter the pixels: 7 % more. Frames in flight (rt/gpu_ring.c `rt_gpu_present`, 2): with 3, 589.2, 558.1, 572.1 against 701.8, 656.5, 698.5; with 1, 692.5, 646.1, 630.1 against 661.1, 659.1, 697.6. vkQuake built as wasm64 with the heap above
+   4 GiB: the same (705.2, 687.3 against 707.4, 690.0).
+   So the limit is no longer one thread's work of ours but the page and the GPU process together. What is left to
+   try is fewer WebGPU calls a frame (writes, bind groups, passes, submits), each of which the GPU process handles.
 3. A fixture for the window messages of `SetWindowPos`, `ShowWindow` and style changes, its expected lines from Wine.
