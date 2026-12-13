@@ -182,9 +182,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // what a binding of a kind takes of a root signature: [root parameter type, descriptor range type]
   const WANT = { cbv: [2, 2], srv: [3, 0], uav: [4, 1], sampler: [-1, 3] };
   // Root constants (a uniform block, or a SPIR-V shader's push constants, which it reads as a storage buffer): 256
-  // bytes each in one buffer for the run, so the groups that hold it are kept too. A segment writes it before its
-  // submit (queue.writeBuffer), and the queue runs that after the work of the segments submitted before
-  const uniformBuffer = device.createBuffer({ size: 256 * 1024, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  // bytes each in buffers of 1024 kept for the run, so the groups that hold them are kept too. A segment's n-th set of
+  // values is the (n % 1024)-th of the (n / 1024)-th buffer, made when a segment first has that many (a draw each
+  // with its own push constants, 4000 a segment, bound past the end of one buffer: WebGPU errors and nothing drawn).
+  // A segment writes them before its submit (queue.writeBuffer), and the queue runs that after the work of the
+  // segments submitted before
+  const UNIFORMS = 1024, uniformBuffers = [];
+  const uniformBuffer = (k) => uniformBuffers[k] ??= device.createBuffer({ size: 256 * UNIFORMS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   stats.groups = { asked: 0, made: 0, again: 0 }; stats.bindings = { again: 0, worked: 0 };
   // (shader: the digests a pipeline without a translation lacks: stats.skippedBy counts its draws and dispatches by them)
   const skip = (why, shader) => {
@@ -539,7 +543,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const w = words(g, at, n >> 2);
     const st = { pso: null, root: [null, null], args: [[], []], rts: [], dsv: null, vp: null, sc: null, topo: 4, vbs: [], ib: null, blend: [1, 1, 1, 1], stencil: 0, bias: null, active: new Set() };
     const clears = new Map(), clearAt = new Map(); // a clear's values and its view, by the key of its target
-    // (uniformAt: where in uniformBuffer this segment put a root constants' values; a draw that changed none since the
+    // (uniformAt: where in uniformBuffers this segment put a root constants' values; a draw that changed none since the
     // one before reads the same, so its groups can be the same)
     let enc, uniforms, uniformAt, uploads, written, holding, temps, pass, passKey, passSize, passFormats, passDepth, passSamples, qs, qn, drawQueries, resolves;
     const begin = () => {
@@ -754,9 +758,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           resource = sampler(s);
         } else if (kind === 'cbv') {
           if (rr?.constants) {
-            let off = uniformAt.get(rr.constants);
-            if (off === undefined) { off = uniforms.length * 256; uniforms.push(rr.constants); uniformAt.set(rr.constants, off); }
-            resource = { buffer: uniformBuffer, offset: off, size: 256 };
+            let n = uniformAt.get(rr.constants);
+            if (n === undefined) { n = uniforms.length; uniforms.push(rr.constants); uniformAt.set(rr.constants, n); }
+            resource = { buffer: uniformBuffer(Math.floor(n / UNIFORMS)), offset: (n % UNIFORMS) * 256, size: 256 };
           }
           else {
             const va = rr?.va ?? (rr?.desc ? u64(rr.desc[2], rr.desc[3]) : 0), size = rr?.desc ? rr.desc[4] : 65536, f = va && bufferAt(va, size || 65536);
@@ -1061,7 +1065,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // the segment so far goes to the GPU; what it wrote of guest memory comes back before this returns
     const flush = async () => {
       endPass(); flushClears();
-      if (uniforms.length) { const u = new Uint32Array(uniforms.length * 64); uniforms.forEach((v, k) => u.set(v.subarray(0, 64), k * 64)); device.queue.writeBuffer(uniformBuffer, 0, u); }
+      for (let b = 0; b * UNIFORMS < uniforms.length; b++) {
+        const part = uniforms.slice(b * UNIFORMS, (b + 1) * UNIFORMS), u = new Uint32Array(part.length * 64);
+        part.forEach((v, k) => u.set(v.subarray(0, 64), k * 64)); device.queue.writeBuffer(uniformBuffer(b), 0, u);
+      }
       // each buffer's ranges merged first: they all read guest memory now, so overlaps carry the same bytes (a root
       // CBV has no size and reads 64 KiB from its offset; one draw each into a constant ring made that 48 MB a frame)
       for (const [r, list] of uploads) {

@@ -46,8 +46,9 @@ more, the next steps are ours again: bind groups cached across segments (or keye
 contents), and pipelining, so the page runs frame N while the app records frame N+1 (the fence wait).
 
 The first of those is done: bind groups are kept across segments and frames (two generations, a present starts the
-next), the root constants have one buffer for the run instead of one a segment, and draws that changed no constants
-share their slot. vkQuake on an M1 (GPU=host, with its device-local memory not read back: [vkquake.md](vkquake.md)): 400 groups asked a frame,
+next), the root constants have buffers for the run (1024 sets of values each, as many as a segment needs) instead of
+one a segment, and draws that changed no constants share their slot.
+vkQuake on an M1 (GPU=host, with its device-local memory not read back: [vkquake.md](vkquake.md)): 400 groups asked a frame,
 8 made, where 170 were made before; `bindGroups` 0.65 ms a frame instead of 1.2–1.4, and 213–222 frames a second
 instead of 174–198 (a busy machine, runs interleaved).
 
