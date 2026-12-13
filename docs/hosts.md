@@ -59,6 +59,13 @@ shader's sampled textures and texel buffers are listed once; a vertex buffer's p
 changes; a range asked for again is not listed again; and `draw` has no closure (its waiting part is a function of its
 own). The upload of the constants, 256 bytes a draw (the adapter's least offset alignment here), is the largest cost
 left: 13 % of the page's samples.
+
+Draws that change their descriptor set each time, 4,000 a frame taking turns among 16 sets, each with a dynamic
+uniform offset (a second program, not in the repository; the runtime copies a set with dynamic offsets at each bind,
+so the last binding's memo never matched): 130.9-132.0 frames a second. Bind groups found by a tree of maps keyed by
+their objects, instead of a key string made and hashed each draw: 138.8-142.8. A binding found again by a hash of its
+descriptor's words (then compared word by word), not only when it is the last one's: 160.1-161.0, every binding found
+again. vkQuake 839.5-880.6 against 836.3-846.7.
 vkQuake on an M1 (GPU=host, with its device-local memory not read back: [vkquake.md](vkquake.md)): 400 groups asked a frame,
 8 made, where 170 were made before; `bindGroups` 0.65 ms a frame instead of 1.2–1.4, and 213–222 frames a second
 instead of 174–198 (a busy machine, runs interleaved).

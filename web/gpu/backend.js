@@ -158,8 +158,17 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // hundreds of draws a frame). Kept across segments and frames: a group is keyed by its objects, and a destroyed
   // resource's are never bound again (a new resource has new ones). Two generations: a present starts a new one, and
   // the groups the frame before did not ask for are dropped with the old one (a destroyed buffer's among them)
-  let groupCache = new Map(), groupsOld = new Map();
-  const nextGroups = () => { groupsOld = groupCache; groupCache = new Map(); };
+  // (a tree of maps: the layout, then each binding's object, a buffer's as the buffer, its offset and its size; at its
+  // end {bg, used}, used the frame it was last asked for. Every 64 presents the groups not asked for in them are
+  // dropped, a destroyed resource's among them, and the maps left empty. A key string made and hashed each draw was
+  // the largest cost of a draw whose set changed from the last)
+  const groupTree = new Map(), GROUP = Symbol('group'); let groupFrame = 0, groupLeaves = 0;
+  const groupStep = (m, k) => { let n = m.get(k); if (!n) m.set(k, n = new Map()); return n; };
+  const sweepGroups = (all) => {
+    const walk = (m) => { for (const [k, v] of m) { if (k === GROUP) { if (all || v.used < groupFrame - 64) { m.delete(k); groupLeaves--; } } else { walk(v); if (!v.size) m.delete(k); } } };
+    walk(groupTree);
+  };
+  const nextGroups = () => { if (++groupFrame % 64 === 0) sweepGroups(false); };
   const ID = Symbol('id'); let nextId = 1;
   const idOf = (o) => o[ID] ??= nextId++;
   // a pipeline's bindings, worked out once: each group and binding as the first stage that has it, what kind of
@@ -777,6 +786,18 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           stats.bindings.worked++; continue;
         }
         if (m && m.epoch === resEpoch && m.rs === rs && m.bp === bp && sameSource(m, w, bp)) { again(m.fx); got[k] = m.resource; stats.bindings.again++; continue; }
+        // a table's descriptor worked out before, not the last one (draws that take turns among sets, a set with
+        // dynamic offsets copied at each bind): found by a hash of its words, then compared word by word
+        let hk = -1;
+        if (w && w.table !== undefined) {
+          const a = st.args[bp][w.i];
+          if (a) {
+            g.refresh(); const u = g.u32, i0 = g.gp(a.handle + GPU.DESC_BYTES * w.table) / 4;
+            let h = 0; for (let j = 0; j < 8; j++) h = Math.imul(h ^ u[i0 + j], 0x9E3779B1); hk = h >>> 0;
+            const mm = plan.byDesc?.[k]?.get(hk);
+            if (mm && mm.epoch === resEpoch && mm.rs === rs && mm.bp === bp && sameSource(mm, w, bp)) { again(mm.fx); got[k] = mm.resource; memo[k] = mm; stats.bindings.again++; continue; }
+          }
+        }
         const { b, stg, type, isBuffer, writes, vis, descKind, dimension } = list[k], kind = b.kind;
         rec = []; stats.bindings.worked++;
         let rr = fetch(w, bp);
@@ -825,7 +846,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         }
         got[k] = resource;
         const fx = rec; rec = null;
-        memo[k] = fx.no || w?.constants !== undefined ? null : { epoch: resEpoch, rs, bp, ...src, resource, fx };
+        memo[k] = fx.no || w?.constants !== undefined ? null : { epoch: resEpoch, rs, bp, va: src.va, desc: src.desc, resource, fx };
+        if (memo[k] && hk >= 0) { const byDesc = plan.byDesc ??= [], mp = byDesc[k] ??= new Map(); if (mp.size >= 8192) mp.clear(); mp.set(hk, memo[k]); }
       }
       // (the key: the layout's id, then each binding's number and objects; a buffer's with its offset and size)
       const out = [], last = plan.last ??= [];
@@ -845,20 +867,18 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           const bg = bySlot[got[ks[slotAt]].n];
           if (bg) { stats.groups.asked++; stats.groups.again++; last[gi] = { got: ks.map((k) => got[k]), bg, bySlot }; out.push([i, bg]); continue; }
         }
-        let key = '' + idOf(layout);
-        for (const k of ks) { const x = got[k]; if (!x) return null; key += x.buffer ? `${list[k].prefix}${idOf(x.buffer)}@${x.offset ?? 0}/${x.size ?? ''}` : list[k].prefix + idOf(x); }
+        let node = groupStep(groupTree, layout);
+        for (const k of ks) { const x = got[k]; if (!x) return null; if (x.buffer) node = groupStep(groupStep(groupStep(node, x.buffer), x.offset ?? 0), x.size ?? -1); else node = groupStep(node, x); }
         stats.groups.asked++;
-        let bg = groupCache.get(key);
-        if (!bg) {
-          bg = groupsOld.get(key);
-          if (!bg) {
-            const entries = ks.map((k) => ({ binding: list[k].b.binding, resource: got[k] }));
-            try { bg = device.createBindGroup({ layout, entries }); } catch (e) { log(`gpu: bind group ${i}: ${e.message}`); return null; }
-            stats.groups.made++;
-          }
-          groupCache.set(key, bg);
-          if (groupCache.size > 16384) nextGroups();   // (an app that never presents)
+        let leaf = node.get(GROUP);
+        if (!leaf) {
+          const entries = ks.map((k) => ({ binding: list[k].b.binding, resource: got[k] }));
+          let made; try { made = device.createBindGroup({ layout, entries }); } catch (e) { log(`gpu: bind group ${i}: ${e.message}`); return null; }
+          stats.groups.made++;
+          if (++groupLeaves > 65536) sweepGroups(true);   // (an app that never presents)
+          node.set(GROUP, leaf = { bg: made, used: groupFrame });
         }
+        leaf.used = groupFrame; const bg = leaf.bg;
         if (bySlot) bySlot[got[ks[slotAt]].n] = bg;
         last[gi] = { got: ks.map((k) => got[k]), bg, bySlot: bySlot ?? undefined };
         out.push([i, bg]);
