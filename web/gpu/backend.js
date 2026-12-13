@@ -782,9 +782,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const constantsSlot = (block) => { uniforms = true; return uniformSlot(block); };
     const bindGroups = (pl, bp) => {
       const plan = bindingsOf(pl), list = plan.list, got = new Array(list.length);
-      const rs = rootsigs.get(st.root[bp]), locs = plan.locs ??= new Map();
-      let at = rs ? locs.get(rs) : null;
-      if (rs && !at) { at = list.map(({ b, vis }) => locate(rs, b.kind, b.space, b.register, vis)); locs.set(rs, at); }
+      const rs = rootsigs.get(st.root[bp]);
+      let at = null;
+      if (rs) {
+        if (plan.atRs === rs) at = plan.atOf;   // (the root signature the last draw had: its locations, no lookup)
+        else { const locs = plan.locs ??= new Map(); at = locs.get(rs); if (!at) { at = list.map(({ b, vis }) => locate(rs, b.kind, b.space, b.register, vis)); locs.set(rs, at); } plan.atRs = rs; plan.atOf = at; }
+      }
       const memo = plan.memo ??= []; rec = null;
       for (let k = 0; k < list.length; k++) {
         const w = at ? at[k] : null, m = memo[k];
