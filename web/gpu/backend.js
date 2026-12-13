@@ -755,7 +755,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const a = st.args[bp][w.i];
       if (w.view) return (a ? a.va : null) === m.va;
       if (!a || !m.desc) return !a && !m.desc;
-      g.refresh(); const u = g.u32, i = g.gp(a.handle + GPU.DESC_BYTES * w.table) / 4, d = m.desc;
+      // (g.u32 as execute's words() refreshed it, not again: the getter of the memory's buffer was 8 % of a draw. Grown
+      // since, the view still holds the bytes it had, and a word past its end reads undefined: a difference, never a
+      // match)
+      const u = g.u32, i = g.gp(a.handle + GPU.DESC_BYTES * w.table) / 4, d = m.desc;
       return u[i] === d[0] && u[i + 1] === d[1] && u[i + 2] === d[2] && u[i + 3] === d[3] && u[i + 4] === d[4] && u[i + 5] === d[5] && u[i + 6] === d[6] && u[i + 7] === d[7];
     };
     const sourceOf = (w, bp, rr) => {
@@ -795,10 +798,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         if (w && w.table !== undefined) {
           const a = st.args[bp][w.i];
           if (a) {
-            g.refresh(); const u = g.u32, i0 = g.gp(a.handle + GPU.DESC_BYTES * w.table) / 4;
-            let h = 0; for (let j = 0; j < 8; j++) h = Math.imul(h ^ u[i0 + j], 0x9E3779B1); hk = h >>> 0;
-            const mm = plan.byDesc?.[k]?.get(hk);
-            if (mm && mm.epoch === resEpoch && mm.rs === rs && mm.bp === bp && sameSource(mm, w, bp)) { again(mm.fx); got[k] = mm.resource; memo[k] = mm; stats.bindings.again++; continue; }
+            const u = g.u32, i0 = g.gp(a.handle + GPU.DESC_BYTES * w.table) / 4;   // (as in sameSource: no refresh)
+            let h = 0; for (let j = 0; j < 8; j++) h = Math.imul(h ^ u[i0 + j], 0x9E3779B1); hk = h & 0x3FFFFFFF;   // (a small integer: a faster key)
+            // (first a slot of an array by the hash's low bits, no hashing of the key: then the Map)
+            const slot = plan.descSlots?.[k]?.[hk & 8191];
+            const mm = slot && slot.hk === hk ? slot : plan.byDesc?.[k]?.get(hk);
+            if (mm && mm.epoch === resEpoch && mm.rs === rs && mm.bp === bp && sameSource(mm, w, bp)) { if (mm !== slot) ((plan.descSlots ??= [])[k] ??= new Array(8192))[hk & 8191] = mm; again(mm.fx); got[k] = mm.resource; memo[k] = mm; stats.bindings.again++; continue; }
           }
         }
         const { b, stg, type, isBuffer, writes, vis, descKind, dimension } = list[k], kind = b.kind;
@@ -850,7 +855,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         got[k] = resource;
         const fx = rec; rec = null;
         memo[k] = fx.no || w?.constants !== undefined ? null : { epoch: resEpoch, rs, bp, va: src.va, desc: src.desc, resource, fx };
-        if (memo[k] && hk >= 0) { const byDesc = plan.byDesc ??= [], mp = byDesc[k] ??= new Map(); if (mp.size >= 8192) mp.clear(); mp.set(hk, memo[k]); }
+        if (memo[k] && hk >= 0) { const byDesc = plan.byDesc ??= [], mp = byDesc[k] ??= new Map(); if (mp.size >= 8192) mp.clear(); mp.set(hk, memo[k]); memo[k].hk = hk; ((plan.descSlots ??= [])[k] ??= new Array(8192))[hk & 8191] = memo[k]; }
       }
       // (the key: the layout's id, then each binding's number and objects; a buffer's with its offset and size)
       const out = [], last = plan.last ??= [];
