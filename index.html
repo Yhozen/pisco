@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>GPU back end: tables, blend factors and stencil references read without a view <span class="d">2026-12-13</span><span class="tag">PR #337</span></h3>
+<ul>
+<li><code>web/gpu/backend.js</code> reads <code>L_TABLE</code>, <code>L_BLEND_FACTOR</code> and <code>L_STENCIL_REF</code> from the list's words, before the view other records get. A table that names the handle it had keeps its object; a blend factor or stencil reference equal to the one set is not set on the pass again. vkQuake sends 367 tables and 58 of each of the others a frame, the blend factor changed once: 884.8-901.2 frames a second, was 855.1-867.6.</li>
+</ul>
+
 <h3>tests/shadow.mjs: scan <span class="d">2026-12-13</span><span class="tag">PR #336</span></h3>
 <ul>
 <li><code>tests/shadow.mjs</code> checks <code>scan</code> (web/gpu/shadow.js) against a loop of <code>same</code> over each page: 600 ranges for each of the module and the JS loop, 32-bit and 64-bit guest memory, starting and ending inside pages, with changes at pages' edges among them; and an empty range.</li>
