@@ -6,6 +6,8 @@
 //   - a byte changed anywhere in a 4 KiB page (its first and last, the 64-byte turns' edges, the words after them) is
 //     seen, and only in the ranges that hold it; -0 against +0 is a difference
 //   - put and bytes write and read the copy itself; keeping one copy leaves the others alone
+//   - scan finds the same runs of pages that differ as a loop of same over each page (backend.js `changed` before
+//     it), over ranges that start and end inside a page, with no change, one, or several, at a page's edges among them
 //   - copies freed and made again (wasm): zeros again, never overlapping a live one, the room joined again
 const { shadows, sameModule } = await import(new URL('../web/gpu/shadow.js', import.meta.url));
 if (!WebAssembly.validate(sameModule(false)) || !WebAssembly.validate(sameModule(true))) { console.log(`skip  shadow: Node ${process.version} lacks wasm multi-memory or Memory64 (24 has both)`); process.exit(0); }
@@ -38,6 +40,30 @@ for (const wide of [false, true]) {
       sh.keep(c, ga, p, e);
       check(sh.same(c, ga, p, e), `${name}: a byte at ${at}, kept again`);
     }
+    // scan against a loop of same over each page
+    const runsScan = (a, e) => { const o = []; for (let p = a; p < e;) { const x = sh.scan(c, ga, p, e, true); if (x >= e) break; p = sh.scan(c, ga, x, e, false); o.push([x, p]); } return o; };
+    const runsSame = (a, e) => {
+      const o = []; let run = -1;
+      for (let p = a - a % 4096; p < e; p += 4096) {
+        const x = Math.max(a, p), y = Math.min(e, p + 4096);
+        if (!sh.same(c, ga, x, y)) { if (run < 0) run = x; } else if (run >= 0) { o.push([run, x]); run = -1; }
+      }
+      if (run >= 0) o.push([run, e]);
+      return o;
+    };
+    let scans = 0, changedRuns = 0, scanBad = 0;
+    for (let t = 0; t < 600; t++) {
+      sh.keep(c, ga, 0, N);
+      const edges = [0, 4092, 4096, 8188, 8192, N - 4];
+      for (let j = 0; j < t % 5; j++) G[ga + (t % 3 ? (t * 7919 + j * 104729) % N : edges[(t + j) % edges.length])] ^= 1 + j;
+      const a = ((t * 3001) % N) & ~3, e = Math.max(a, (N - (t * 1709) % 90000) & ~3);
+      const x = JSON.stringify(runsScan(a, e)), y = JSON.stringify(runsSame(a, e));
+      scans++; if (y !== '[]') changedRuns++;
+      if (x !== y && ++scanBad <= 3) console.log(`  [${a}, ${e}): scan ${x}, same ${y}`);
+    }
+    check(!scanBad && changedRuns > 100, `${name}: scan, the runs of a loop of same (${scans} ranges, ${changedRuns} with changes, ${scanBad} differ)`);
+    check(sh.scan(c, ga, 100, 100, true) === 100 && sh.scan(c, ga, 100, 100, false) === 100, `${name}: scan of an empty range: its end`);
+    sh.keep(c, ga, 0, N);
     new Float32Array(memory.buffer, ga, 1)[0] = -0; sh.put(c, 0, new Uint8Array(new Float32Array([0]).buffer));
     check(!sh.same(c, ga, 0, 4), `${name}: -0 against +0 differs`);
     sh.put(c, 8, new Uint8Array([1, 2, 3, 4]));
