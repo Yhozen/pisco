@@ -329,9 +329,30 @@ as two runs of the same build do.
    frame through all three.
 
    The last row matters more where the page is the limit: a Vulkan program of 4,000 small draws a frame, each with its
-   own push constants (not in the repository), 162.1-164.6 frames a second against 125.4-128.1, the same picture. Its
+   own push constants (now `fixtures/vulkan/vkdraws.c`), 162.1-164.6 frames a second against 125.4-128.1, the same picture. Its
    trace before: the page's main thread busy 1,923 ms of 1,975, about 2 µs a draw, of which `draw` 259 ms and
    `texelFormats` 97 (both awaited each draw), `bindGroups` 267 and the loop over the records 460.
+
+   Later the same day, by vkdraws' page profile (interleaved runs; the absolute numbers move by up to 20 % between
+   batches, with the machine's state):
+   - A draw's viewport and scissor worked out only when the records gave new ones (#343): 430.5-433.7 against
+     401.1-405.7. A root constants record's words copied by a loop, not `copyWithin` (#344): 448.4-450.9 against
+     436.6-448.1. A list read through a view of the ring, not a copy (#345): 373.0-376.4 against 355.4-365.8.
+     vkQuake measured the same with each.
+   - Measured nothing or worse, and dropped:
+     - vkQuake's two empty clear passes a frame (the clear recorded at the end of one command list, drawn into in
+       the next) carried into the next list's pass: 825-885 against 845-909; carried across the present too:
+       862-889 against 866-893.
+     - `bindGroups`' arrays and memo objects used again instead of made each draw: vksets 252-269 against 273-281,
+       vkdraws 415-440 against 457-464. Only the memo objects: 254-274 against 276-278.
+     - vkdraws without its root constants' upload (pictures wrong): 522-527 against 437-439, so the 1 MB a frame
+       (4,000 blocks of 256 bytes, 16 bytes used in each) is worth 19 %. Sent packed, 4 words a block, and spread
+       into the blocks by a compute pass: 424-513 against 452-465, no clear gain. Sent through a pool of mapped
+       buffers and `copyBufferToBuffer`: in two batches 504-510 against 431-439, in two others 385-448 against
+       449-467, and vkQuake 5 % slower unless only large uploads take that path. The binding's 256-byte step
+       is WebGPU's `minUniformBufferOffsetAlignment`. A dynamic offset would let one bind group serve every block,
+       but the pipelines' layouts are `'auto'`, which has none.
+   - vkQuake at 640 x 360: 1,015.6-1,029.2 against 882.4-900.5 at 1280 x 720 (14 %).
 
    Before the last row, the page's main thread looked like the limit: in a trace, its tasks take 90 % of the time
    (2,652 ms of 2,952), the compare (`js-to-wasm`) is 11 % of its samples (0.156 ms a frame by `performance.now`,
