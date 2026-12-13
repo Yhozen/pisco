@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>GPU back end: a compared buffer's small ranges merged <span class="d">2026-12-13</span><span class="tag">PR #339</span></h3>
+<ul>
+<li><code>web/gpu/backend.js</code> merges ranges of a buffer compared with its copy (a mapped Vulkan buffer) that are less than a page apart before uploading them, so many small ones are compared rather than each sent. vksets (4,000 draws each reading 32 bytes at their own offset) sent 4,000 ranges a frame: 228.2-228.5 frames a second, was 146.6-149.5.</li>
+</ul>
+
 <h3>Vulkan: a mapped buffer compared once a submission <span class="d">2026-12-13</span><span class="tag">PR #338</span></h3>
 <ul>
 <li><code>rt/d3d12_cmd.h</code>: <code>GPU_R_SUBMIT</code>, sent by <code>vkQueueSubmit</code> and <code>vkQueueSubmit2</code> before their lists. What the app writes after a submit is not for its lists, so <code>web/gpu/backend.js</code> does not compare a large mapped buffer with its copy again in the same submission while nothing on the page wrote it. vkQuake's one submit a frame has three lists and compared its 1 MiB buffer in two: 846.3-880.4 frames a second, was 783.6-839.3. An app built before the record compares as it did.</li>
