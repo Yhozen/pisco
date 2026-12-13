@@ -319,6 +319,12 @@ as two runs of the same build do.
    2.5 ahead when the GPU is done, and vkQuake runs 804.6-837.9 frames a second against 879.0-898.6: the cost of the
    three frames chosen above.
 
+   With the three frames held, a frame's trip is the limit: from the present's submit to its `onSubmittedWorkDone`,
+   2.73 ms on average (3,633 frames: 1,049 under 2 ms, 1,775 from 2 to 3, 809 longer), about 1,100 frames a second
+   for three in flight against the 829 measured. Measured the same after the fix: the empty clear passes carried
+   into the next list (806.2-831.6 against 801.3-841.5), and an execute's last command buffer held and submitted
+   with the present's (one submit for both in every frame: 792.2-801.3 against 786.9-815.7).
+
    The last row's changes were measured one at a time too, in rounds of three runs: 0.5 % to 5 % each, more in sum
    than the row. Two of them had measured nothing before (below: one compare a submit, the records without a view).
    With three runs a side and rounds that differ by 5 %, only the row's six runs a side say much: about 4 %.
