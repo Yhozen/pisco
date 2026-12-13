@@ -16,6 +16,12 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Vulkan: render passes of VK_KHR_create_renderpass2 <span class="d">2026-12-13</span><span class="tag">PR #321</span></h3>
+<ul>
+<li><code>vulkan-1.dll</code> offers <code>VK_KHR_create_renderpass2</code> and has its four commands, which Vulkan 1.2 made core: <code>vkCreateRenderPass2</code> reads the same members as <code>vkCreateRenderPass</code> from its larger structures, and <code>vkCmdBeginRenderPass2</code>, <code>vkCmdNextSubpass2</code> and <code>vkCmdEndRenderPass2</code> are the first versions'. A subpass with a view mask (multiview) or a depth and stencil resolve is said once: neither is done.</li>
+<li>Of Vulkan 1.2's other commands, the two draws whose count is in a buffer and the three of buffer device addresses are still missing; the device reports 1.1.</li>
+</ul>
+
 <h3>The warm-up translates the SPIR-V a Vulkan app makes <span class="d">2026-12-13</span><span class="tag">PR #320</span></h3>
 <ul>
 <li>A recipe's <code>[warmup]</code> run sets <code>SW_SPIRV_CAPTURE=1</code>: <code>vkCreateShaderModule</code> logs each SPIR-V module it gets once ("vulkan-spirv &lt;key&gt; &lt;base64&gt;"), and <code>tools/hlsl-prep.mjs</code> translates them with the HLSL D3DCompile logs. This is for an app whose SPIR-V is packed or compressed in its files (No Man's Sky's archives), which <code>[shaders] translate</code> cannot scan.</li>
