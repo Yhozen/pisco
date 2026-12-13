@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>docs/vkquake.md: a frame's trip with three frames in flight <span class="d">2026-12-13</span><span class="tag">PR #348</span></h3>
+<ul>
+<li><code>docs/vkquake.md</code>: with the present count fixed, the time from a present's submit to its <code>onSubmittedWorkDone</code> (2.73 ms on average) sets vkQuake's pace; carrying the empty clear passes and one submit for the last command buffer and the present's measured the same.</li>
+</ul>
+
 <h3>GPU back end: a present's count written when the GPU has run that frame <span class="d">2026-12-13</span><span class="tag">PR #347</span></h3>
 <ul>
 <li><code>web/gpu/backend.js</code>: when the GPU has run a present's frame, the back end writes that frame's count (<code>GPU_H_PRESENTS</code>), not the page's count at that time. The page was about 6 presents ahead by then, so <code>rt_gpu_present</code>'s three frames in flight were about 7 against the GPU, and the 24 early fences were the only limit for a game the GPU holds back. vkQuake: 804.6-837.9 frames a second, was 879.0-898.6.</li>
