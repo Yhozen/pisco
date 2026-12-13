@@ -458,7 +458,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     for (const [sh, d] of [[p.cs, p.csDigest], [p.vs, p.vsDigest], [p.ps, p.psDigest]]) if (sh && !(await sh)) out.push(d);
     return out.join('+');
   };
-  async function renderPipeline(p, st, colorFormats, depthFormat, samples, ibFormat, alias = '', texels = '') {
+  // the pipeline renderPipeline made before for these, without waiting (undefined: not made yet; null: it failed)
+  function knownPipeline(p, st, colorFormats, depthFormat, samples, ibFormat, alias = '', texels = '') {
     const ysign = p.spirv && st.vp && st.vp[3] < 0 ? 1 : -1;   // (a SPIR-V pipeline drawn with a negative-height viewport)
     // the pipeline this one's last draw had, when what its key is made of is the same (no key made)
     const m = p.lastPipeline;
@@ -466,8 +467,17 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const strides = p.elements.map((e) => st.vbs[e.slot]?.stride ?? 0);
     const bias = st.bias ? st.bias.join('/') : '';
     const key = `${p.id}|${st.topo}|${strides.join(',')}|${ibFormat ?? ''}|${colorFormats.join(',')}|${depthFormat}|${samples}|${bias}|${alias}${p.spirv ? `|${ysign}|${texels}` : ''}`;
-    let pl = pipelineCache.get(key);
-    if (pl !== undefined) { if (pl) p.lastPipeline = { topo: st.topo, colorFormats, depthFormat, samples, ibFormat, alias, texels, bias: st.bias, ysign, strides, pl }; return pl; }
+    const pl = pipelineCache.get(key);
+    if (pl) p.lastPipeline = { topo: st.topo, colorFormats, depthFormat, samples, ibFormat, alias, texels, bias: st.bias, ysign, strides, pl };
+    return pl;
+  }
+  async function renderPipeline(p, st, colorFormats, depthFormat, samples, ibFormat, alias = '', texels = '') {
+    let pl = knownPipeline(p, st, colorFormats, depthFormat, samples, ibFormat, alias, texels);
+    if (pl !== undefined) return pl;
+    const ysign = p.spirv && st.vp && st.vp[3] < 0 ? 1 : -1;
+    const strides = p.elements.map((e) => st.vbs[e.slot]?.stride ?? 0);
+    const bias = st.bias ? st.bias.join('/') : '';
+    const key = `${p.id}|${st.topo}|${strides.join(',')}|${ibFormat ?? ''}|${colorFormats.join(',')}|${depthFormat}|${samples}|${bias}|${alias}${p.spirv ? `|${ysign}|${texels}` : ''}`;
     const vs = await p.vs; let ps = p.ps ? await p.ps : null;
     if (!vs || (p.ps && !ps)) { pipelineCache.set(key, null); return null; }
     if (ps && alias) ps = aliased(ps, alias);
@@ -824,8 +834,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // a pixel shader with more sampled textures than the stage may have: the registers bound to the same view as an
     // earlier one, as aliased() takes them ('' when it fits)
     const maxTextures = device.limits.maxSampledTexturesPerShaderStage;
-    const sharedViews = async (p) => {
-      const ps = p.ps && await p.ps; if (!ps) return '';
+    const sharedViews = async (p) => sharedViewsOf(p.ps && await p.ps);
+    const sharedViewsOf = (ps) => {
+      if (!ps) return '';
       const tex = sampledTextures(ps); if (tex.length <= maxTextures) return '';
       const first = new Map(), alias = [];
       for (const b of tex) {
@@ -852,10 +863,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       return out.join(',');
     };
     // a SPIR-V pipeline's texel buffers: the formats of the views bound, as programmable() takes them
-    const texelFormats = async (p, bp) => {
+    const texelFormats = async (p, bp) => texelFormatsOf(bp, bp ? [p.cs && await p.cs] : [p.vs && await p.vs, p.ps && await p.ps]);
+    const texelFormatsOf = (bp, shaders) => {
       const out = [];
-      for (const [slot, sp] of bp ? [[0, p.cs]] : [[0, p.vs], [1, p.ps]]) {
-        const sh = sp && await sp; if (!sh) continue;
+      for (let slot = 0; slot < shaders.length; slot++) {
+        const sh = shaders[slot]; if (!sh) continue;
         for (const r of sh.info.resources) {
           if (!r.texel) continue;
           const d = resolve(bp, 'srv', r.space, r.register)?.desc;
@@ -872,14 +884,28 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const same = (a, b) => { if (!a || a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
     const kept = (did) => { stats.passState ??= { set: 0, kept: 0 }; stats.passState[did ? 'set' : 'kept']++; return did; };
     const setVertex = (bd, s, buf, off, size) => { const v = [buf, off, size]; if (kept(!same(bd.vb[s], v))) { pass.setVertexBuffer(s, buf, off, size); bd.vb[s] = v; } };
-    const draw = async (indexed, args, ibOverride, indirect) => {
+    // A draw returns nothing when it is done, or a promise when it had to wait (the first draws of a pipeline: its
+    // shaders and the pipeline are made). A frame of thousands of draws spent much of the page's time in the awaits.
+    const draw = (indexed, args, ibOverride, indirect) => {
       const p = psos.get(st.pso); if (!p || p.kind !== 0) return skip('no graphics pipeline state');
       if (indirect && !argsBuffer(indirect, indexed ? 20 : 16)) return skip('an indirect draw without its buffer');
       if (st.active.size && !qs) { endPass(); qs = device.createQuerySet({ type: 'occlusion', count: 4096 }); temps.push(qs); } // passes need it from their start
       if (!beginPass()) return skip('no render target');
       let ib = null;
       if (indexed) { ib = ibOverride ?? (st.ib && { ...st.ib, at: bufferAt(st.ib.va, st.ib.size) }); if (!ib?.at) return skip('no index buffer'); }
-      const pl = await renderPipeline(p, st, passFormats, passDepth, passSamples, ib?.format, await sharedViews(p), p.spirv ? await texelFormats(p, 0) : ''); if (!pl) return skip('no pipeline', await missing(p));
+      const sh = p.shaders;   // (the stages' shaders, once they are made)
+      if (sh) {
+        const pl = knownPipeline(p, st, passFormats, passDepth, passSamples, ib?.format, sharedViewsOf(sh[1]), p.spirv ? texelFormatsOf(0, sh) : '');
+        if (pl) return drawWith(p, pl, indexed, args, ib, indirect);
+      }
+      return (async () => {
+        const pl = await renderPipeline(p, st, passFormats, passDepth, passSamples, ib?.format, await sharedViews(p), p.spirv ? await texelFormats(p, 0) : '');
+        p.shaders ??= [await p.vs, p.ps ? await p.ps : null];
+        if (!pl) return skip('no pipeline', await missing(p));
+        return drawWith(p, pl, indexed, args, ib, indirect);
+      })();
+    };
+    const drawWith = (p, pl, indexed, args, ib, indirect) => {
       const bgs = bindGroups(pl, 0); if (!bgs) return skip('a binding is missing');
       if (!pass) beginPass(); // (awaiting the pipeline never ends a pass; kept for safety)
       const bd = boundOf();
@@ -1148,11 +1174,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         case GPU.L_GENERATE_MIPS: endPass(); flushClears(); generateMips(a); break;
         case GPU.L_CLEAR_UAV: endPass(); flushClears(); clearUAV(a); break;
         case GPU.L_BLIT: endPass(); flushClears(); blitRegion(a); break;
-        case GPU.L_DRAW: await draw(false, a); break;
+        case GPU.L_DRAW: { const w = draw(false, a); if (w) await w; } break;
         case GPU.L_DISPATCH: await dispatch(a); break;
-        case GPU.L_DRAW_INDEXED: await draw(true, [a[0], a[1], a[2], a[3] | 0, a[4]]); break;
-        case GPU.L_DRAW_INDIRECT: await draw(false, null, null, [res.get(a[0]), u64(a[1], a[2])]); break;
-        case GPU.L_DRAW_INDEXED_INDIRECT: await draw(true, null, null, [res.get(a[0]), u64(a[1], a[2])]); break;
+        case GPU.L_DRAW_INDEXED: { const w = draw(true, [a[0], a[1], a[2], a[3] | 0, a[4]]); if (w) await w; } break;
+        case GPU.L_DRAW_INDIRECT: { const w = draw(false, null, null, [res.get(a[0]), u64(a[1], a[2])]); if (w) await w; } break;
+        case GPU.L_DRAW_INDEXED_INDIRECT: { const w = draw(true, null, null, [res.get(a[0]), u64(a[1], a[2])]); if (w) await w; } break;
         case GPU.L_DISPATCH_INDIRECT: await dispatch(null, [res.get(a[0]), u64(a[1], a[2])]); break;
         case GPU.L_DRAW_INDEXED_X: { const format = a[2] === 57 ? 'uint16' : 'uint32', size = a[3] * (format === 'uint16' ? 2 : 4), va = u64(a[0], a[1]); await draw(true, [a[3], 1, 0, 0, 0], { va, size, format, at: bufferAt(va, size) }); break; }
         case GPU.L_COPY_BUFFER: {

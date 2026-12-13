@@ -305,9 +305,15 @@ as two runs of the same build do.
    | a draw reuses its last bind groups, pipeline and pass when their inputs are the same objects | 600.8-604.3 | 645.8-668.1 |
    | a binding taken again when its descriptor words are the same (73 % of them) | 647.0-655.2 | 664.9-691.1 |
    | three frames in flight, not two (rt/gpu_ring.c), and up to 24 fences signalled ahead of the GPU, not 8 | 617.0-696.0 | 729.5-755.6 |
+   | a draw does not await when its shaders and pipeline were made before (it returns no promise) | 758.6-761.2 | 784.1-807.0 |
 
    Four frames in flight with 32 fences ahead measured 773.1-777.2 against three's 737.3-752.0, but would keep a frame
    more of the player's input queued than DXGI's default (33 ms more at 30 frames a second), so three were kept.
+
+   The last row matters more where the page is the limit: a Vulkan program of 4,000 small draws a frame, each with its
+   own push constants (not in the repository), 162.1-164.6 frames a second against 125.4-128.1, the same picture. Its
+   trace before: the page's main thread busy 1,923 ms of 1,975, about 2 µs a draw, of which `draw` 259 ms and
+   `texelFormats` 97 (both awaited each draw), `bindGroups` 267 and the loop over the records 460.
 
    Before the last row, the page's main thread looked like the limit: in a trace, its tasks take 90 % of the time
    (2,652 ms of 2,952), the compare (`js-to-wasm`) is 11 % of its samples (0.156 ms a frame by `performance.now`,
