@@ -16,6 +16,12 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>docs/vkquake.md: the frame rate's changes in a table, and what measured the same <span class="d">2026-12-13</span><span class="tag">PR #319</span></h3>
+<ul>
+<li>The "Next" item on vkQuake's frame rate in Chrome lists each change with its frames a second before and after (256.5 at first, 664.9 to 691.1 now). It then lists what measured the same, so that nobody tries it again: a batch compare, an unrolled compare loop, one compare a submit, decoding without views, and the compare on a worker. Each took work off the page's main thread (the compare is 0.156 ms of about 1.4 a frame). Also a memory type that is not coherent (vkQuake then flushed all 5 MB of its mapped memory every frame: 555 against about 670), Chrome without its baseline wasm compiler, a wasm64 build, and one or three frames in flight instead of two (three: about 573 against 685).</li>
+<li>The limit now: the page's main thread runs tasks 90 % of the time and the GPU process's 60 %, and less work on the first did not raise the frame rate. Next to try: fewer WebGPU calls a frame.</li>
+</ul>
+
 <h3>run-chrome takes a free port, and its server ends with it <span class="d">2026-12-13</span><span class="tag">PR #318</span></h3>
 <ul>
 <li><code>tools/run-chrome.mjs</code> drew its server's port at random from 8000 to 8999, with Chrome's debugging port 1000 above it, without looking whether either was free. A <code>tools/serve.mjs</code> left from an earlier run, whose <code>run-chrome</code> a <code>timeout</code> had killed, still held its port. A run that drew that port then got the old server's app: <code>tests/gfx/vulkan.sh</code> saw vktextures print vkcopy's lines. It now takes the first pair from a random one on where both ports are free (<code>PORT</code> still chooses its own).</li>
