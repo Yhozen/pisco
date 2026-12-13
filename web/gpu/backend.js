@@ -981,7 +981,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (!pass) beginPass(); // (awaiting the pipeline never ends a pass; kept for safety)
       const bd = boundOf();
       if (kept(bd.pl !== pl)) { pass.setPipeline(pl); bd.pl = pl; }
-      for (const [i, bg] of bgs) if (kept(bd.bg[i] !== bg)) { pass.setBindGroup(i, bg); bd.bg[i] = bg; }
+      // (an indexed loop: for-of with a destructured pair was 1.9 % of vkdraws' page)
+      for (let j = 0; j < bgs.length; j++) { const e = bgs[j], i = e[0], bg = e[1]; if (kept(bd.bg[i] !== bg)) { pass.setBindGroup(i, bg); bd.bg[i] = bg; } }
       // (a slot of the pipeline's nothing is bound to reads zeros: Direct3D 11's rule; one the shader reads nothing
       // from, below one it does, is still a slot WebGPU wants set)
       const vbSet = [];
@@ -1042,7 +1043,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       endPass(); flushClears();
       const bgs = bindGroups(pl, 1); if (!bgs) return skip('a binding is missing');
       const cp = enc.beginComputePass(); cp.setPipeline(pl);
-      for (const [i, bg] of bgs) cp.setBindGroup(i, bg);
+      for (let j = 0; j < bgs.length; j++) cp.setBindGroup(bgs[j][0], bgs[j][1]);
       if (indirect) cp.dispatchWorkgroupsIndirect(indirect[0].gpu, indirect[1]); else cp.dispatchWorkgroups(a[0], a[1], a[2]);
       cp.end(); stats.dispatches = (stats.dispatches || 0) + 1;
     };
