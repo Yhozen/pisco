@@ -156,8 +156,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const stats = { executes: 0, draws: 0, presents: 0, segments: 0, readbacks: 0, errors, skipped: {}, settled: () => Promise.all([...inflight]) };
   // bind groups: each pipeline's layouts kept, and a group of the same objects made once (a draw each made one, at
   // hundreds of draws a frame). Kept across segments and frames: a group is keyed by its objects, and a destroyed
-  // resource's are never bound again (a new resource has new ones). Two generations: a present starts a new one, and
-  // the groups the frame before did not ask for are dropped with the old one (a destroyed buffer's among them)
+  // resource's are never bound again (a new resource has new ones); the groups not asked for in 64 presents are dropped
   // (a tree of maps: the layout, then each binding's object, a buffer's as the buffer, its offset and its size; at its
   // end {bg, used}, used the frame it was last asked for. Every 64 presents the groups not asked for in them are
   // dropped, a destroyed resource's among them, and the maps left empty. A key string made and hashed each draw was

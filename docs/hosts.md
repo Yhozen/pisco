@@ -45,8 +45,8 @@ the game. The page's main thread is 43 % idle; inclusive, `draw` 25 %, `bindGrou
 more, the next steps are ours again: bind groups cached across segments (or keyed by the descriptor heap's
 contents), and pipelining, so the page runs frame N while the app records frame N+1 (the fence wait).
 
-The first of those is done: bind groups are kept across segments and frames (two generations, a present starts the
-next), the root constants have buffers for the run (1024 sets of values each, as many as a segment needs) instead of
+The first of those is done: bind groups are kept across segments and frames (those not asked for in 64 presents are
+dropped; until 2026-12-13 two generations, a present starting the next), the root constants have buffers for the run (1024 sets of values each, as many as a segment needs) instead of
 one a segment, and draws that changed no constants share their slot. A draw whose constants changed and nothing
 else takes its group from a map by the constants' slot (no key made). A program of 4,000 draws a frame, each with its
 own push constants, went from 125.3-126.9 frames a second to 147.3-150.9 with that and the constants' binding worked
