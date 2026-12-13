@@ -19,7 +19,8 @@
 // - vkGetInstanceProcAddr and vkGetDeviceProcAddr answer with the commands this file and vulkan_cmd.c implement (a
 //   KHR or EXT name by its core command when there is one), and NULL for the rest. A command the app imports that is
 //   not implemented returns VK_ERROR_INITIALIZATION_FAILED (rt/process.c), never VK_SUCCESS.
-// - Every command of Vulkan 1.0 and 1.1 is here (for what the device lacks, the answer that says so).
+// - Every command of Vulkan 1.0 and 1.1 is here (for what the device lacks, the answer that says so); of 1.2, the
+//   render pass commands of VK_KHR_create_renderpass2.
 // The structures' layouts come from Khronos' vk.xml (vulkan_layout.gen.h, tools/gen-vulkan-layout.py).
 #include "vulkan.h"
 
@@ -124,7 +125,7 @@ static void put_format(u64 p, u32 vk) {
 static const char *const instance_extensions[][2] = {{"VK_KHR_get_physical_device_properties2", "2"}, {"VK_KHR_surface", "25"}, {"VK_KHR_win32_surface", "6"},
   {"VK_KHR_get_surface_capabilities2", "1"}, {"VK_EXT_debug_utils", "2"}};   // (the last four: vulkan_wsi.c)
 static const char *const device_extensions[][2] = {{"VK_KHR_bind_memory2", "1"}, {"VK_KHR_dedicated_allocation", "3"}, {"VK_KHR_get_memory_requirements2", "1"},
-  {"VK_KHR_maintenance1", "2"}, {"VK_KHR_timeline_semaphore", "2"}, {"VK_KHR_swapchain", "70"}};
+  {"VK_KHR_maintenance1", "2"}, {"VK_KHR_timeline_semaphore", "2"}, {"VK_KHR_create_renderpass2", "1"}, {"VK_KHR_swapchain", "70"}};
 #define N_INSTANCE_EXT (sizeof instance_extensions / sizeof instance_extensions[0])
 #define N_DEVICE_EXT (sizeof device_extensions / sizeof device_extensions[0])
 static void put_instance_ext(u64 at, u32 i) { put_name(at, VKS_VkExtensionProperties - 4, instance_extensions[i][0]); M32(at + VKO_VkExtensionProperties_specVersion) = (u32)atoi(instance_extensions[i][1]); }
@@ -1138,34 +1139,67 @@ IMP(vulkan_1, vkCreateComputePipelines) {
 IMP(vulkan_1, vkDestroyPipeline) { vfree(VOBJ(VPipeline, VO_PIPELINE, ARG(1))); }   // (its record stays: the back end keeps pipeline states)
 
 // ---- render passes and framebuffers ----
-IMP(vulkan_1, vkCreateRenderPass) { // (device, {flags, attachments, subpasses, dependencies}, allocator, &pass)
-  u64 i = ARG(1);
+// vkCreateRenderPass and vkCreateRenderPass2 (Vulkan 1.2, VK_KHR_create_renderpass2) read the same members from
+// structures laid out differently: the offsets of each, as a row of this table
+typedef struct {
+  u32 n_att, att, n_sub, sub;                                     // the create info's
+  u32 ad, ad_format, ad_samples, ad_load, ad_stencil_load;        // an attachment description's size and members
+  u32 sd, sd_n_input, sd_inputs, sd_n_color, sd_colors, sd_resolves, sd_depth;  // a subpass description's
+  u32 ar, ar_attachment;                                          // an attachment reference's
+} RPLayout;
+static const RPLayout rp_v1 = {
+  VKO_VkRenderPassCreateInfo_attachmentCount, VKO_VkRenderPassCreateInfo_pAttachments, VKO_VkRenderPassCreateInfo_subpassCount, VKO_VkRenderPassCreateInfo_pSubpasses,
+  VKS_VkAttachmentDescription, VKO_VkAttachmentDescription_format, VKO_VkAttachmentDescription_samples, VKO_VkAttachmentDescription_loadOp, VKO_VkAttachmentDescription_stencilLoadOp,
+  VKS_VkSubpassDescription, VKO_VkSubpassDescription_inputAttachmentCount, VKO_VkSubpassDescription_pInputAttachments, VKO_VkSubpassDescription_colorAttachmentCount,
+  VKO_VkSubpassDescription_pColorAttachments, VKO_VkSubpassDescription_pResolveAttachments, VKO_VkSubpassDescription_pDepthStencilAttachment,
+  VKS_VkAttachmentReference, VKO_VkAttachmentReference_attachment};
+static const RPLayout rp_v2 = {
+  VKO_VkRenderPassCreateInfo2_attachmentCount, VKO_VkRenderPassCreateInfo2_pAttachments, VKO_VkRenderPassCreateInfo2_subpassCount, VKO_VkRenderPassCreateInfo2_pSubpasses,
+  VKS_VkAttachmentDescription2, VKO_VkAttachmentDescription2_format, VKO_VkAttachmentDescription2_samples, VKO_VkAttachmentDescription2_loadOp, VKO_VkAttachmentDescription2_stencilLoadOp,
+  VKS_VkSubpassDescription2, VKO_VkSubpassDescription2_inputAttachmentCount, VKO_VkSubpassDescription2_pInputAttachments, VKO_VkSubpassDescription2_colorAttachmentCount,
+  VKO_VkSubpassDescription2_pColorAttachments, VKO_VkSubpassDescription2_pResolveAttachments, VKO_VkSubpassDescription2_pDepthStencilAttachment,
+  VKS_VkAttachmentReference2, VKO_VkAttachmentReference2_attachment};
+static VRenderPass *render_pass(u64 i, const RPLayout *L) {
   VRenderPass *rp = vnew(VO_RENDER_PASS, sizeof *rp);
-  rp->n_att = M32(i + VKO_VkRenderPassCreateInfo_attachmentCount); rp->n_sub = M32(i + VKO_VkRenderPassCreateInfo_subpassCount);
+  rp->n_att = M32(i + L->n_att); rp->n_sub = M32(i + L->n_sub);
   rp->att = calloc(rp->n_att + 1, sizeof *rp->att); rp->sub = calloc(rp->n_sub + 1, sizeof *rp->sub);
   for (u32 k = 0; k < rp->n_att; k++) {
-    u64 a = M64(i + VKO_VkRenderPassCreateInfo_pAttachments) + (u64)VKS_VkAttachmentDescription * k; VAttach *t = &rp->att[k];
-    t->vk = M32(a + VKO_VkAttachmentDescription_format); t->dxgi = vk_dxgi(t->vk, 0, 0); t->samples = M32(a + VKO_VkAttachmentDescription_samples);
-    t->load = M32(a + VKO_VkAttachmentDescription_loadOp); t->stencil_load = M32(a + VKO_VkAttachmentDescription_stencilLoadOp); t->first = ~0u;
+    u64 a = M64(i + L->att) + (u64)L->ad * k; VAttach *t = &rp->att[k];
+    t->vk = M32(a + L->ad_format); t->dxgi = vk_dxgi(t->vk, 0, 0); t->samples = M32(a + L->ad_samples);
+    t->load = M32(a + L->ad_load); t->stencil_load = M32(a + L->ad_stencil_load); t->first = ~0u;
   }
   for (u32 s = 0; s < rp->n_sub; s++) {
-    u64 d = M64(i + VKO_VkRenderPassCreateInfo_pSubpasses) + (u64)VKS_VkSubpassDescription * s; VSubpass *v = &rp->sub[s];
-    u64 colors = M64(d + VKO_VkSubpassDescription_pColorAttachments), resolves = M64(d + VKO_VkSubpassDescription_pResolveAttachments), depth = M64(d + VKO_VkSubpassDescription_pDepthStencilAttachment);
-    v->n_color = M32(d + VKO_VkSubpassDescription_colorAttachmentCount); if (v->n_color > 8) v->n_color = 8;
+    u64 d = M64(i + L->sub) + (u64)L->sd * s; VSubpass *v = &rp->sub[s];
+    u64 colors = M64(d + L->sd_colors), resolves = M64(d + L->sd_resolves), depth = M64(d + L->sd_depth);
+    v->n_color = M32(d + L->sd_n_color); if (v->n_color > 8) v->n_color = 8;
     for (u32 k = 0; k < v->n_color; k++) {
-      v->color[k] = M32(colors + (u64)VKS_VkAttachmentReference * k + VKO_VkAttachmentReference_attachment);
-      v->resolve[k] = resolves ? M32(resolves + (u64)VKS_VkAttachmentReference * k + VKO_VkAttachmentReference_attachment) : VK_ATTACHMENT_UNUSED;
+      v->color[k] = M32(colors + (u64)L->ar * k + L->ar_attachment);
+      v->resolve[k] = resolves ? M32(resolves + (u64)L->ar * k + L->ar_attachment) : VK_ATTACHMENT_UNUSED;
     }
-    v->depth = depth ? M32(depth + VKO_VkAttachmentReference_attachment) : VK_ATTACHMENT_UNUSED;
+    v->depth = depth ? M32(depth + L->ar_attachment) : VK_ATTACHMENT_UNUSED;
     // (an attachment is cleared at the first subpass that uses it: as a target, a resolve target or an input)
-    u64 inputs = M64(d + VKO_VkSubpassDescription_pInputAttachments);
+    u64 inputs = M64(d + L->sd_inputs);
     u32 used[8 + 8 + 1 + 16], n = 0;
     for (u32 k = 0; k < v->n_color; k++) { used[n++] = v->color[k]; used[n++] = v->resolve[k]; }
     used[n++] = v->depth;
-    for (u32 k = 0; k < M32(d + VKO_VkSubpassDescription_inputAttachmentCount) && k < 16; k++) used[n++] = M32(inputs + (u64)VKS_VkAttachmentReference * k + VKO_VkAttachmentReference_attachment);
+    for (u32 k = 0; k < M32(d + L->sd_n_input) && k < 16; k++) used[n++] = M32(inputs + (u64)L->ar * k + L->ar_attachment);
     for (u32 k = 0; k < n; k++) if (used[k] < rp->n_att && rp->att[used[k]].first == ~0u) rp->att[used[k]].first = s;
   }
-  M64(ARG(3)) = (uptr)rp; RES(VK_SUCCESS);
+  return rp;
+}
+IMP(vulkan_1, vkCreateRenderPass) { M64(ARG(3)) = (uptr)render_pass(ARG(1), &rp_v1); RES(VK_SUCCESS); } // (device, {flags, attachments, subpasses, dependencies}, allocator, &pass)
+// Vulkan 1.2's: the same, with what its structures add not there: a subpass's view mask (multiview), a depth and
+// stencil resolve (VkSubpassDescriptionDepthStencilResolve), each said once; an attachment reference's aspect mask
+// (the aspects an input attachment reads: the runtime reads an input attachment's view whole)
+IMP(vulkan_1, vkCreateRenderPass2) { // (device, {flags, attachments, subpasses, dependencies, correlated view masks}, allocator, &pass)
+  u64 i = ARG(1);
+  for (u32 s = 0; s < M32(i + VKO_VkRenderPassCreateInfo2_subpassCount); s++) {
+    u64 d = M64(i + VKO_VkRenderPassCreateInfo2_pSubpasses) + (u64)VKS_VkSubpassDescription2 * s;
+    if (M32(d + VKO_VkSubpassDescription2_viewMask)) vk_said_once("vkCreateRenderPass2: a subpass with a view mask (multiview): drawn once, to the first view");
+    u64 r = chain(d, VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_DEPTH_STENCIL_RESOLVE);
+    if (r && M64(r + VKO_VkSubpassDescriptionDepthStencilResolve_pDepthStencilResolveAttachment)) vk_said_once("vkCreateRenderPass2: a depth and stencil resolve: not done");
+  }
+  M64(ARG(3)) = (uptr)render_pass(i, &rp_v2); RES(VK_SUCCESS);
 }
 IMP(vulkan_1, vkDestroyRenderPass) { VRenderPass *rp = VOBJ(VRenderPass, VO_RENDER_PASS, ARG(1)); if (!rp) return; free(rp->att); free(rp->sub); vfree(rp); }
 IMP(vulkan_1, vkGetRenderAreaGranularity) { M32(ARG(2)) = 1; M32(ARG(2) + 4) = 1; } // (device, pass, &extent)
