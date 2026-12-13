@@ -1,0 +1,2 @@
+{"schema": 1, "app": "vksets", "about": "a benchmark: shots at frames 121 and 1321, the frames a second between them printed with the second",
+ "steps": [{"wait": 2000}, {"shot": "a"}, {"wait": 20000}, {"shot": "b"}, {"wait": 100}]}
