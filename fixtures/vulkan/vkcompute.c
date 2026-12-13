@@ -3,11 +3,13 @@
 // filled from and read back through host-visible buffers), a uniform buffer, push constants and a specialization
 // constant (MUL = 3, a plain OpSpecConstant used as a multiplier). Two dispatches of 4 groups of 16 with other push
 // constants and a barrier between them; the 64 integers and their sum printed.
+// The set is written through a descriptor update template (Vulkan 1.1): the two buffers' infos in a structure.
 // Then, in another submit, the storage buffer is read and written by the copies that may go through its bytes in
 // memory rather than on the GPU (PISCO keeps what the GPU wrote to memory the app cannot map on the GPU): bytes
 // copied out of it and into it at offsets that are not multiples of 4, a fill, an image filled from rows of 7 bytes
 // of it, and an image's rows of 5 bytes copied into it 6 bytes apart. Each result is read back through host-visible
 // memory and printed as bytes.
+#include <stddef.h>
 #include "common.h"
 #include "compute_comp.h"
 
@@ -42,10 +44,14 @@ int main(int argc, char **argv) {
   VkDescriptorPool pool; check(vkCreateDescriptorPool(vk.dev, &dpc, 0, &pool), "vkCreateDescriptorPool");
   VkDescriptorSetAllocateInfo dsa = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, 0, pool, 1, &dsl};
   VkDescriptorSet set; check(vkAllocateDescriptorSets(vk.dev, &dsa, &set), "vkAllocateDescriptorSets");
-  VkDescriptorBufferInfo bi[2] = {{data.buf, 0, VK_WHOLE_SIZE}, {params.buf, 0, 16}};
-  VkWriteDescriptorSet wr[2] = {{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, 0, set, 0, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 0, &bi[0], 0},
-                                {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, 0, set, 1, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 0, &bi[1], 0}};
-  vkUpdateDescriptorSets(vk.dev, 2, wr, 0, 0);
+  struct { uint32_t tag; VkDescriptorBufferInfo uniform, storage; } infos = {7, {params.buf, 0, 16}, {data.buf, 0, VK_WHOLE_SIZE}};
+  VkDescriptorUpdateTemplateEntry te[2] = {{0, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, offsetof(__typeof__(infos), storage), sizeof(VkDescriptorBufferInfo)},
+                                           {1, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, offsetof(__typeof__(infos), uniform), 0}};
+  VkDescriptorUpdateTemplateCreateInfo tc = {VK_STRUCTURE_TYPE_DESCRIPTOR_UPDATE_TEMPLATE_CREATE_INFO, 0, 0, 2, te,
+    VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET, dsl, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0};
+  VkDescriptorUpdateTemplate tmpl; check(vkCreateDescriptorUpdateTemplate(vk.dev, &tc, 0, &tmpl), "vkCreateDescriptorUpdateTemplate");
+  vkUpdateDescriptorSetWithTemplate(vk.dev, set, tmpl, &infos);
+  vkDestroyDescriptorUpdateTemplate(vk.dev, tmpl, 0);
 
   VkCommandBuffer cb = cmd_once();
   VkBufferCopy whole = {0, 0, 256};
