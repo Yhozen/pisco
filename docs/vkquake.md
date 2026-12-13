@@ -315,7 +315,7 @@ as two runs of the same build do.
    Also measured: the memory type the app maps offered not coherent too, so the app would say what it wrote
    (`vkFlushMappedMemoryRanges`): vkQuake prefers it, then flushes all 5 MB of its mapped memory every frame, and ran
    at 555 against about 670. Chrome with its baseline wasm compiler off (`--js-flags=--no-liftoff`): 669 and 656.
-   With quarter the pixels: 7 % more. A third frame in flight: the same. vkQuake built as wasm64 with the heap above
+   With quarter the pixels: 7 % more. Frames in flight (rt/gpu_ring.c `rt_gpu_present`, 2): with 3, 589.2, 558.1, 572.1 against 701.8, 656.5, 698.5; with 1, 692.5, 646.1, 630.1 against 661.1, 659.1, 697.6. vkQuake built as wasm64 with the heap above
    4 GiB: the same (705.2, 687.3 against 707.4, 690.0).
    So the limit is no longer one thread's work of ours but the page and the GPU process together. What is left to
    try is fewer WebGPU calls a frame (writes, bind groups, passes, submits), each of which the GPU process handles.
