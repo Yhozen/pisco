@@ -16,6 +16,12 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>vkquake.md: a draw without an await, WebGPU's flushes, and a native build <span class="d">2026-12-13</span><span class="tag">PR #323</span></h3>
+<ul>
+<li><code>docs/vkquake.md</code>: a draw that does not await its helpers when they have what it needs measured the same as before (683 and 685 frames a second); a trace counts about 9 WebGPU flushes a frame, which take nearly all of the GPU process's time (0.089 ms each); 0.15 ms of busy work added to the page each frame changed nothing, so the page has time to spare. How to build vkQuake natively on a Mac as the picture's oracle, and why the first run of it gave one shot: macOS throttles the window of a run from a terminal.</li>
+<li><code>docs/no-mans-sky.md</code>: the warm-up's SPIR-V capture run end to end, <code>pisco build</code> of vkQuake's recipe with a <code>[warmup]</code> added.</li>
+</ul>
+
 <h3>Vulkan: render passes of VK_KHR_create_renderpass2 <span class="d">2026-12-13</span><span class="tag">PR #321</span></h3>
 <ul>
 <li><code>vulkan-1.dll</code> offers <code>VK_KHR_create_renderpass2</code> and has its four commands, which Vulkan 1.2 made core: <code>vkCreateRenderPass2</code> reads the same members as <code>vkCreateRenderPass</code> from its larger structures, and <code>vkCmdBeginRenderPass2</code>, <code>vkCmdNextSubpass2</code> and <code>vkCmdEndRenderPass2</code> are the first versions'. A subpass with a view mask (multiview) or a depth and stencil resolve is said once: neither is done.</li>
