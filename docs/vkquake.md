@@ -302,5 +302,7 @@ as two runs of the same build do.
    A fence is signalled once the page has handled the work before it, not when the GPU has run it (at most 8 ahead
    of the GPU, in the ring's order): the app records frame N+1 while the page handles frame N. 479.4 to 493.5 frames
    a second before, 596.2 to 602.6 after; the page's main thread is then idle 7 %, and `bindGroups` with `resolve`,
-   `view` and `descriptor` is a quarter of it. Next, pipelining, so the page runs frame N while the app records frame N+1.
+   `view` and `descriptor` is a quarter of it. A draw then reuses its pipeline's last bind groups, its
+   pipeline and its pass when their inputs are the same objects (no string key made): 600.8 to 604.3 frames a
+   second before, 645.8 to 668.1 after. Next, pipelining, so the page runs frame N while the app records frame N+1.
 3. A fixture for the window messages of `SetWindowPos`, `ShowWindow` and style changes, its expected lines from Wine.
