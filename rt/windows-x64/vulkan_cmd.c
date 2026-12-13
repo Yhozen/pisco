@@ -306,6 +306,20 @@ IMP(vulkan_1, vkQueueSubmit) { // (queue, count, submits, fence)
   __atomic_fetch_add(&rt_gpu_ring[GPU_H_SUBMITTED], 1, __ATOMIC_RELAXED);
   RES(VK_SUCCESS);
 }
+// The queue has no sparse binding (VK_QUEUE_SPARSE_BINDING_BIT is not in its flags): a bind's waits and signals only
+IMP(vulkan_1, vkQueueBindSparse) { // (queue, count, infos, fence)
+  VQueue *q = VOBJ(VQueue, VO_QUEUE, ARG(0)); if (!q) { RES(VK_ERROR_DEVICE_LOST); return; }
+  rt_gpu_open();
+  for (u32 k = 0; k < (u32)ARG(1); k++) {
+    u64 s = ARG(2) + (u64)VKS_VkBindSparseInfo * k, t = 0;
+    for (u64 p = M64(s + VKO_VkBindSparseInfo_pNext); p; p = M64(p + VKO_VkBaseInStructure_pNext)) if (M32(p) == VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO) t = p;
+    u64 waits = t ? M64(t + VKO_VkTimelineSemaphoreSubmitInfo_pWaitSemaphoreValues) : 0, signals = t ? M64(t + VKO_VkTimelineSemaphoreSubmitInfo_pSignalSemaphoreValues) : 0;
+    for (u32 i = 0; i < M32(s + VKO_VkBindSparseInfo_waitSemaphoreCount); i++) semaphore(GPU_R_WAIT, M64(M64(s + VKO_VkBindSparseInfo_pWaitSemaphores) + 8ull * i), waits ? M64(waits + 8ull * i) : 0);
+    for (u32 i = 0; i < M32(s + VKO_VkBindSparseInfo_signalSemaphoreCount); i++) semaphore(GPU_R_SIGNAL, M64(M64(s + VKO_VkBindSparseInfo_pSignalSemaphores) + 8ull * i), signals ? M64(signals + 8ull * i) : 0);
+  }
+  fence_signal(ARG(3));
+  RES(VK_SUCCESS);
+}
 IMP(vulkan_1, vkQueueSubmit2) { // (queue, count, submits, fence)
   VQueue *q = VOBJ(VQueue, VO_QUEUE, ARG(0)); if (!q) { RES(VK_ERROR_DEVICE_LOST); return; }
   rt_gpu_open();
@@ -441,6 +455,7 @@ IMP(vulkan_1, vkCmdSetDepthBias) { VCmd *cm = CMD(ARG(0)); if (!cm) return; VSta
 IMP(vulkan_1, vkCmdSetBlendConstants) { VCmd *cm = CMD(ARG(0)); if (cm) memcpy(emit(cm, GPU_L_BLEND_FACTOR, 4), (void *)GP(ARG(1)), 16); }
 IMP(vulkan_1, vkCmdSetStencilReference) { VCmd *cm = CMD(ARG(0)); if (cm && (ARG(1) & VK_STENCIL_FACE_FRONT_BIT)) emit(cm, GPU_L_STENCIL_REF, 1)[0] = (u32)ARG(2); } // (cb, faces, reference)
 IMP(vulkan_1, vkCmdSetLineWidth) {}   // (WebGPU's lines are 1 wide; the device's lineWidthRange is 1 to 1)
+IMP(vulkan_1, vkCmdSetDeviceMask) {}   // (one device in the group: the mask is 1)
 IMP(vulkan_1, vkCmdSetDepthBounds) { said_once("vkCmdSetDepthBounds: the device has no depth bounds test"); }
 IMP(vulkan_1, vkCmdSetStencilCompareMask) { said_once("dynamic stencil masks: the pipeline's are used"); }
 IMP(vulkan_1, vkCmdSetStencilWriteMask) { said_once("dynamic stencil masks: the pipeline's are used"); }

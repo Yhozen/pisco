@@ -19,6 +19,7 @@
 // - vkGetInstanceProcAddr and vkGetDeviceProcAddr answer with the commands this file and vulkan_cmd.c implement (a
 //   KHR or EXT name by its core command when there is one), and NULL for the rest. A command the app imports that is
 //   not implemented returns VK_ERROR_INITIALIZATION_FAILED (rt/process.c), never VK_SUCCESS.
+// - Every command of Vulkan 1.0 and 1.1 is here (for what the device lacks, the answer that says so).
 // The structures' layouts come from Khronos' vk.xml (vulkan_layout.gen.h, tools/gen-vulkan-layout.py).
 #include "vulkan.h"
 
@@ -783,6 +784,36 @@ static int next_slot(VSetLayout *l, u32 *k, u32 *elem) {
   while (*k < l->n && *elem >= l->b[*k].count) { *elem -= l->b[*k].count; ++*k; }
   return *k < l->n;
 }
+// A descriptor update template (Vulkan 1.1): writes whose infos are in a structure of the app's, each entry at an offset
+// of it with a stride. Only the kind that updates a set (VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET); push
+// descriptors are not offered.
+typedef struct { u32 binding, elem, count, type; u64 offset, stride; } VTemplateEntry;
+typedef struct { VHdr h; u32 n; VTemplateEntry e[]; } VTemplate;
+IMP(vulkan_1, vkCreateDescriptorUpdateTemplate) { // (device, info, allocator, &template)
+  u64 i = ARG(1), es = M64(i + VKO_VkDescriptorUpdateTemplateCreateInfo_pDescriptorUpdateEntries);
+  u32 n = M32(i + VKO_VkDescriptorUpdateTemplateCreateInfo_descriptorUpdateEntryCount);
+  VTemplate *t = vnew(VO_UPDATE_TEMPLATE, sizeof *t + sizeof(VTemplateEntry) * n); t->n = n;
+  for (u32 k = 0; k < n; k++) {
+    u64 e = es + (u64)VKS_VkDescriptorUpdateTemplateEntry * k;
+    t->e[k] = (VTemplateEntry){M32(e + VKO_VkDescriptorUpdateTemplateEntry_dstBinding), M32(e + VKO_VkDescriptorUpdateTemplateEntry_dstArrayElement),
+      M32(e + VKO_VkDescriptorUpdateTemplateEntry_descriptorCount), M32(e + VKO_VkDescriptorUpdateTemplateEntry_descriptorType),
+      M64(e + VKO_VkDescriptorUpdateTemplateEntry_offset), M64(e + VKO_VkDescriptorUpdateTemplateEntry_stride)};
+  }
+  M64(ARG(3)) = (uptr)t; RES(VK_SUCCESS);
+}
+IMP(vulkan_1, vkDestroyDescriptorUpdateTemplate) { vfree(VOBJ(VTemplate, VO_UPDATE_TEMPLATE, ARG(1))); }
+IMP(vulkan_1, vkUpdateDescriptorSetWithTemplate) { // (device, set, template, data)
+  VSet *s = VOBJ(VSet, VO_SET, ARG(1)); VTemplate *t = VOBJ(VTemplate, VO_UPDATE_TEMPLATE, ARG(2));
+  if (!s || !t) return;
+  for (u32 x = 0; x < t->n; x++) {
+    VTemplateEntry *e = &t->e[x]; u32 k = vk_binding_at(s->layout, e->binding), elem = e->elem;
+    for (u32 j = 0; j < e->count; j++, elem++) {
+      if (!next_slot(s->layout, &k, &elem)) break;
+      u64 info = ARG(3) + e->offset + e->stride * j;   // (a texel buffer's: the VkBufferView itself)
+      write_one(s, k, elem, e->type, e->type == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER || e->type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER ? M64(info) : info);
+    }
+  }
+}
 IMP(vulkan_1, vkUpdateDescriptorSets) { // (device, write count, writes, copy count, copies)
   for (u32 w = 0; w < (u32)ARG(1); w++) {
     u64 x = ARG(2) + (u64)VKS_VkWriteDescriptorSet * w;
@@ -857,6 +888,21 @@ IMP(vulkan_1, vkCreatePipelineLayout) { // (device, {flags, set count, sets, pus
 IMP(vulkan_1, vkDestroyPipelineLayout) { vfree(VOBJ(VPipeLayout, VO_PIPE_LAYOUT, ARG(1))); }
 
 // ---- pipeline caches: nothing is kept (the back end's pipelines are made from the records); the data is a header ----
+// Vulkan 1.1's commands for what this device does not have: one device in its group, no external handles, no Y'CbCr
+// conversion (samplerYcbcrConversion is 0; a conversion made anyway is nothing)
+IMP(vulkan_1, vkGetDeviceGroupPeerMemoryFeatures) { M32(ARG(4)) = VK_PEER_MEMORY_FEATURE_COPY_SRC_BIT | VK_PEER_MEMORY_FEATURE_COPY_DST_BIT | VK_PEER_MEMORY_FEATURE_GENERIC_SRC_BIT | VK_PEER_MEMORY_FEATURE_GENERIC_DST_BIT; }
+IMP(vulkan_1, vkGetPhysicalDeviceExternalBufferProperties) { // (physical, info, &properties)
+  u64 p = ARG(2) + VKO_VkExternalBufferProperties_externalMemoryProperties;
+  M32(p + VKO_VkExternalMemoryProperties_externalMemoryFeatures) = 0; M32(p + VKO_VkExternalMemoryProperties_exportFromImportedHandleTypes) = 0; M32(p + VKO_VkExternalMemoryProperties_compatibleHandleTypes) = 0;
+}
+IMP(vulkan_1, vkGetPhysicalDeviceExternalFenceProperties) {
+  u64 p = ARG(2); M32(p + VKO_VkExternalFenceProperties_exportFromImportedHandleTypes) = 0; M32(p + VKO_VkExternalFenceProperties_compatibleHandleTypes) = 0; M32(p + VKO_VkExternalFenceProperties_externalFenceFeatures) = 0;
+}
+IMP(vulkan_1, vkGetPhysicalDeviceExternalSemaphoreProperties) {
+  u64 p = ARG(2); M32(p + VKO_VkExternalSemaphoreProperties_exportFromImportedHandleTypes) = 0; M32(p + VKO_VkExternalSemaphoreProperties_compatibleHandleTypes) = 0; M32(p + VKO_VkExternalSemaphoreProperties_externalSemaphoreFeatures) = 0;
+}
+IMP(vulkan_1, vkCreateSamplerYcbcrConversion) { M64(ARG(3)) = (uptr)vnew(VO_YCBCR, sizeof(VHdr)); RES(VK_SUCCESS); }
+IMP(vulkan_1, vkDestroySamplerYcbcrConversion) { vfree(VOBJ(VHdr, VO_YCBCR, ARG(1))); }
 IMP(vulkan_1, vkCreatePipelineCache) { M64(ARG(3)) = (uptr)vnew(VO_PIPE_CACHE, sizeof(VHdr)); RES(VK_SUCCESS); }
 IMP(vulkan_1, vkDestroyPipelineCache) { vfree(VOBJ(VHdr, VO_PIPE_CACHE, ARG(1))); }
 IMP(vulkan_1, vkMergePipelineCaches) { RES(VK_SUCCESS); }

@@ -49,7 +49,7 @@ struct VQueue { VHdr h; u32 id; VDevice *device; VSync *idle; };
 
 // ---- shaders, descriptors, pipelines, passes, queries (vulkan.c makes them; vulkan_cmd.c records with them) ----
 enum { VO_SHADER = 0x200, VO_SAMPLER, VO_SET_LAYOUT, VO_PIPE_LAYOUT, VO_DESC_POOL, VO_SET, VO_PIPELINE, VO_RENDER_PASS, VO_FRAMEBUFFER,
-  VO_QUERY_POOL, VO_PIPE_CACHE };
+  VO_QUERY_POOL, VO_PIPE_CACHE, VO_UPDATE_TEMPLATE, VO_YCBCR };
 typedef struct { VHdr h; u32 size; u8 *code; } VShader;        // a SPIR-V module's bytes, as the app gave them
 typedef struct { VHdr h; u32 w[8]; } VSampler;                 // its GPU_D_SAMPLER descriptor words
 // A descriptor set is guest memory of 32-byte descriptors (rt/d3d12_cmd.h): first the CBV/SRV/UAV table, n_res of them,

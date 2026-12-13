@@ -81,3 +81,8 @@ which naga already turns into WGSL in `tools/shader-prep.mjs`'s DXIL route. The 
   there: the fixtures built as wasm64 with the high heap pass in Node and Chrome (`tests/run.sh vulkanw64`), and
   vkQuake built so plays in Chrome with the same pictures and frame rate as its wasm32 build
   ([memory.md](memory.md)).
+- **VK1.1** (2026-12-13): every command of Vulkan 1.0 and 1.1, the version the runtime reports (vk.xml, header
+  version 363): descriptor update templates, which large engines use to write their sets; `vkQueueBindSparse` (the
+  queue has no sparse binding: its waits and signals); and for what the device does not have, one device in its group,
+  no external handles and no Y'CbCr conversion, the commands that say so. `vkcompute` writes its set through a
+  template.
