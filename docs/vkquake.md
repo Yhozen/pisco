@@ -349,6 +349,6 @@ as two runs of the same build do.
    constant and stencil reference set only when they change (749.9, 748.3), one `onSubmittedWorkDone` shared by
    every caller until the queue's next work (742, 750). Chrome with Dawn's validation off
    (`--enable-dawn-features=skip_validation`): 765 against 739. Inside the GPU process, Dawn's `Queue::Submit`
-   (encoding the commands for Metal) is 459 ms of the 1,024 its commands take. What is left to
-   try is fewer WebGPU calls a frame (writes, bind groups, passes, submits), each of which the GPU process handles.
+   (encoding the commands for Metal) is 459 ms of the 1,024 its commands take. What is left is the GPU's work:
+   fewer passes (the blits; the present's copy, which a canvas the app draws into directly would not need).
 3. A fixture for the window messages of `SetWindowPos`, `ShowWindow` and style changes, its expected lines from Wine.
