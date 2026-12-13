@@ -65,7 +65,7 @@ void rt_gpu_present(u32 resource, u64 token, u32 interval) { // D3D12's PresentX
   presents++;
   // three frames in flight at most (DXGI's default maximum frame latency): wait until the GPU has run the frame three
   // before this one. vkQuake: 2 frames, 653 frames a second; 3, with web/gpu/backend.js's EARLY 24, 746 (1 measured as
-  // 2, and 3 with EARLY 8 slower: its fences then waited for the GPU)
+  // 2, and 3 with EARLY 8 slower: most of its fences then waited for the GPU)
   while (__atomic_load_n(&ring[GPU_H_PRESENTS], __ATOMIC_ACQUIRE) + 3 < presents) {
     u32 e = __atomic_load_n(&ring[GPU_H_EPOCH], __ATOMIC_ACQUIRE);
     if (__atomic_load_n(&ring[GPU_H_PRESENTS], __ATOMIC_ACQUIRE) + 3 >= presents) break;
