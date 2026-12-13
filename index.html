@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>GPU back end: a draw's bind groups set by an indexed loop <span class="d">2026-12-13</span><span class="tag">PR #352</span></h3>
+<ul>
+<li><code>web/gpu/backend.js</code>: a draw and a dispatch go through their bind groups by an indexed loop, not <code>for-of</code> with a destructured pair (1.9 % of vkdraws' page). vkdraws: 477.4-484.7 frames a second, was 462.7-465.4.</li>
+</ul>
+
 <h3>GPU back end: a list's root signature object taken when the list sets it <span class="d">2026-12-13</span><span class="tag">PR #351</span></h3>
 <ul>
 <li><code>web/gpu/backend.js</code>: the root signature record of a list also keeps the root signature's object in the list's state, so <code>bindGroups</code> and <code>resolve</code> make no lookup by its id each draw (no root signature is made while a list is handled). vkdraws: about 1 % (465.1 to 470.6 frames a second, the means of 8 interleaved runs).</li>
