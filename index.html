@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>tests: the copies of mapped Vulkan buffers and their compare (tests/run.sh shadow) <span class="d">2026-12-13</span><span class="tag">PR #311</span></h3>
+<ul>
+<li><code>tests/shadow.mjs</code>, a default step: web/gpu/shadow.js with a 32-bit and a 64-bit shared memory, through its wasm module and through the JS loop it falls back to. A new copy is zeros; a kept one equals the guest's bytes over any range of words; a byte changed at each edge of a page and of the module's 64-byte turns is seen, only where it is; -0 against +0 differs; put, bytes, and copies freed and made again (zeros, never overlapping, room joined). 282 checks, under a second. Skipped where Node lacks wasm multi-memory or Memory64 (22 does; CI's 24 has both).</li>
+</ul>
+
 <h3>WebGPU: a draw sets only the pass state that differs <span class="d">2026-12-13</span><span class="tag">PR #310</span></h3>
 <ul>
 <li><code>web/gpu/backend.js</code> draw: what the render pass has set (pipeline, bind groups, vertex and index buffers, viewport, scissor) is kept for the pass, and a draw sets only what differs from it. WebGPU keeps that state for the pass; a new pass starts with nothing kept. The gpu stats line counts them (<code>passState</code>: set, kept).</li>
