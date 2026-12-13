@@ -25,6 +25,10 @@
 # VULKAN_PARTS=oracle,node,chrome chooses the parts (default all three; another name is an error). A run where no
 # part ran (each skipped: no native programs, no Chrome) is a FAIL. Environment: MINGW (see build.sh), JOBS
 # (compiles, default 2), CHROME.
+# VULKAN_WIDTH=wasm64 (tests/run.sh vulkanw64): node and chrome with the four built as wasm64 with the high heap
+# (tools/build-app.sh WIDTH=wasm64 HIGH_HEAP=1), so that the memory they allocate, the GPU ring and the fences sit
+# above 4 GiB: what they print and draw must be the same, and Node's GPU trace must show each one's buffers' guest
+# memory above 4 GiB.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; fi
@@ -34,6 +38,8 @@ parts=${VULKAN_PARTS:-oracle,node,chrome}
 want() { case ",$parts," in *",$1,"*) return 0;; esac; return 1; }
 for x in ${parts//,/ }; do case $x in oracle|node|chrome) ;; *) echo "VULKAN_PARTS: no part $x (oracle, node, chrome)"; echo FAIL; exit 1;; esac; done
 passed=""   # "<part> <n of 4>" for the last line
+width=${VULKAN_WIDTH:-wasm32}; ww=wasm; x=; build=   # (the wasm32 build's folders and files keep their names)
+case $width in wasm32) ;; wasm64) ww=wasm64; x=-wasm64; build="WIDTH=wasm64 HIGH_HEAP=1" ;; *) echo "VULKAN_WIDTH: wasm32 or wasm64, not $width"; echo FAIL; exit 1;; esac
 # result <part> <prog> PASS|FAIL [why]
 result() { printf '%-6s %-10s %s%s\n' "$1" "$2" "$3" "${4:+ ($4)}"; [ "$3" = PASS ] || fail=1; }
 tally() { passed="$passed${passed:+, }$1 $2/4"; }
@@ -90,18 +96,22 @@ fi
 drop() { grep -v -e checksum -e '[0-9]:-\{0,1\}[0-9]' -e sum -e ' gpu '; }
 if want node || want chrome; then
   for p in $progs; do
-    w=$d/wasm-$p/app.wasm
+    w=$d/$ww-$p/app.wasm
     if [ -f $w ] && [ $w -nt $d/game/$p.exe ] && [ -z "$(find rt bases/windows-x64 tools/build-app.sh target/release/lifter -newer $w -print 2>/dev/null | head -1)" ]; then continue; fi
-    env JOBS=${JOBS:-2} BASE=windows-x64 tools/build-app.sh $d/game/$p.exe $d/wasm-$p > $d/build-$p.log 2>&1 || rm -f $w
+    env JOBS=${JOBS:-2} BASE=windows-x64 $build tools/build-app.sh $d/game/$p.exe $d/$ww-$p > $d/build$x-$p.log 2>&1 || rm -f $w
   done
 fi
 if want node; then
   ok=0
   for p in $progs; do
-    [ -f $d/wasm-$p/app.wasm ] || { result node $p FAIL "did not lift or compile: $d/build-$p.log"; continue; }
-    SW_GPU_TRACE=$d/node-$p.trace SW_STRICT=1 SW_CLOCK=16667 timeout 300 node web/run-node.mjs $d/wasm-$p/app.wasm $d/game/$p.exe > $d/node-$p.txt 2>&1; rc=$?
-    if [ $rc = 0 ] && same $d/node-$p.txt $p drop; then result node $p PASS; ok=$((ok + 1))
-    else result node $p FAIL "exit $rc: $d/node-$p.txt"; diff <(lines $p < $d/node-$p.txt | drop) <(lines $p < fixtures/vulkan/expected.txt | drop) | head -4; grep -v "^$p: " $d/node-$p.txt | tail -2; fi
+    [ -f $d/$ww-$p/app.wasm ] || { result node $p FAIL "did not lift or compile: $d/build$x-$p.log"; continue; }
+    SW_GPU_TRACE=$d/node$x-$p.trace SW_STRICT=1 SW_CLOCK=16667 timeout 300 node web/run-node.mjs $d/$ww-$p/app.wasm $d/game/$p.exe > $d/node$x-$p.txt 2>&1; rc=$?
+    if [ $rc = 0 ] && same $d/node$x-$p.txt $p drop; then result node $p PASS; ok=$((ok + 1))
+    else result node $p FAIL "exit $rc: $d/node$x-$p.txt"; diff <(lines $p < $d/node$x-$p.txt | drop) <(lines $p < fixtures/vulkan/expected.txt | drop) | head -4; grep -v "^$p: " $d/node$x-$p.txt | tail -2; fi
+    # (wasm64 with the high heap: the trace's resources with guest memory are above 4 GiB, 9 hex digits or more)
+    if [ "$width" = wasm64 ] && [ $rc = 0 ] && ! { grep -q ' backing 0x[0-9a-f]\{9,\}$' $d/node$x-$p.trace && ! grep -q ' backing 0x[0-9a-f]\{1,8\}$' $d/node$x-$p.trace; }; then
+      result node $p FAIL "a buffer's guest memory below 4 GiB, or none: $d/node$x-$p.trace"; ok=$((ok - 1))
+    fi
   done
   tally node $ok
 fi
@@ -117,32 +127,32 @@ if want chrome; then
     node "$prep" $d/game/*.exe --out $d/game/shaders > $d/shader-prep.log 2>&1 || result chrome shaders FAIL "shader-prep failed: $d/shader-prep.log: $(tail -1 $d/shader-prep.log)"
     ok=0
     for p in $progs; do
-      [ -f $d/wasm-$p/app.wasm ] || { result chrome $p FAIL "did not lift or compile: $d/build-$p.log"; continue; }
+      [ -f $d/$ww-$p/app.wasm ] || { result chrome $p FAIL "did not lift or compile: $d/build$x-$p.log"; continue; }
       case $p in
         vktriangle|vktextures)
-          rm -f $d/wasm-$p/shots/$p.png
-          CHROME="$chrome" SW_SESSION=fixtures/vulkan/sessions/$p.json SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $d/wasm-$p/app.wasm $d/game/$p.exe --frames 60 --save > $d/chrome-$p.txt 2>&1; rc=$?
-          [ $rc = 0 ] || { result chrome $p FAIL "exit $rc: $d/chrome-$p.txt"; continue; }
-          if ! same $d/chrome-$p.txt $p nofr; then
-            result chrome $p FAIL "prints otherwise: $d/chrome-$p.txt"; diff <(lines $p < $d/chrome-$p.txt | nofr) <(lines $p < fixtures/vulkan/expected.txt | nofr) | head -4; continue
+          rm -f $d/$ww-$p/shots/$p.png
+          CHROME="$chrome" SW_SESSION=fixtures/vulkan/sessions/$p.json SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $d/$ww-$p/app.wasm $d/game/$p.exe --frames 60 --save > $d/chrome$x-$p.txt 2>&1; rc=$?
+          [ $rc = 0 ] || { result chrome $p FAIL "exit $rc: $d/chrome$x-$p.txt"; continue; }
+          if ! same $d/chrome$x-$p.txt $p nofr; then
+            result chrome $p FAIL "prints otherwise: $d/chrome$x-$p.txt"; diff <(lines $p < $d/chrome$x-$p.txt | nofr) <(lines $p < fixtures/vulkan/expected.txt | nofr) | head -4; continue
           fi
-          [ -f $d/wasm-$p/shots/$p.png ] || { result chrome $p FAIL "no shot: $d/chrome-$p.txt"; continue; }
+          [ -f $d/$ww-$p/shots/$p.png ] || { result chrome $p FAIL "no shot: $d/chrome$x-$p.txt"; continue; }
           [ -f $o/$p.png ] || { result chrome $p FAIL "no oracle picture $o/$p.png (VULKAN_PARTS=oracle first)"; continue; }
-          line=$(python3 tools/oracle-wine/shot-compare.py $d/wasm-$p/shots/$p.png $o/$p.png --threshold 2 --diff $d/$p-diff.png | tail -1)
+          line=$(python3 tools/oracle-wine/shot-compare.py $d/$ww-$p/shots/$p.png $o/$p.png --threshold 2 --diff $d/$p$x-diff.png | tail -1)
           # (the largest difference: the share is printed rounded to 0.01 %, and 3 pixels of 76800 are 0.00 %)
           largest=$(echo "$line" | awk '{print $6}')
           if [ -n "$largest" ] && [ "$largest" -le 2 ]; then result chrome $p PASS "prints the oracle's lines; its shot is the oracle's picture"; ok=$((ok + 1))
-          else result chrome $p FAIL "the shot against the oracle's picture: $(echo $line) (mean R G B, share over 2, largest): $d/$p-diff.png"; fi ;;
+          else result chrome $p FAIL "the shot against the oracle's picture: $(echo $line) (mean R G B, share over 2, largest): $d/$p$x-diff.png"; fi ;;
         *)
-          CHROME="$chrome" SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $d/wasm-$p/app.wasm $d/game/$p.exe > $d/chrome-$p.txt 2>&1; rc=$?
-          if [ $rc != 0 ]; then result chrome $p FAIL "exit $rc: $d/chrome-$p.txt"
-          elif same $d/chrome-$p.txt $p; then result chrome $p PASS; ok=$((ok + 1))
-          else result chrome $p FAIL "prints otherwise: $d/chrome-$p.txt"; diff <(lines $p < $d/chrome-$p.txt) <(lines $p < fixtures/vulkan/expected.txt) | head -4; fi ;;
+          CHROME="$chrome" SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $d/$ww-$p/app.wasm $d/game/$p.exe > $d/chrome$x-$p.txt 2>&1; rc=$?
+          if [ $rc != 0 ]; then result chrome $p FAIL "exit $rc: $d/chrome$x-$p.txt"
+          elif same $d/chrome$x-$p.txt $p; then result chrome $p PASS; ok=$((ok + 1))
+          else result chrome $p FAIL "prints otherwise: $d/chrome$x-$p.txt"; diff <(lines $p < $d/chrome$x-$p.txt) <(lines $p < fixtures/vulkan/expected.txt) | head -4; fi ;;
       esac
     done
     tally chrome $ok
   fi
 fi
-echo "vulkan: passed ${passed:-nothing (no part ran)}"
+echo "vulkan ($width): passed ${passed:-nothing (no part ran)}"
 [ -n "$passed" ] || fail=1
 [ $fail = 0 ] && echo PASS || echo FAIL; exit $fail

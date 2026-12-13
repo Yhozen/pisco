@@ -77,3 +77,7 @@ which naga already turns into WGSL in `tools/shader-prep.mjs`'s DXIL route. The 
 - **VKQ2** (2026-12-12): 67 of vkQuake's 77 SPIR-V modules translate (39 before); Chrome shows the first demo's world
   at about 110 frames a second on the Mac's GPU, 12 to 20 on SwiftShader. Without `-window` the game is full screen at
   1920x1080 and presents in Node, strict, through its three demos.
+- **VK64** (2026-12-13): the game needs 8 GB, so its build will be wasm64. The Vulkan runtime and the back end work
+  there: the fixtures built as wasm64 with the high heap pass in Node and Chrome (`tests/run.sh vulkanw64`), and
+  vkQuake built so plays in Chrome with the same pictures and frame rate as its wasm32 build
+  ([memory.md](memory.md)).
