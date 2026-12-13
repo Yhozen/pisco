@@ -306,6 +306,7 @@ as two runs of the same build do.
    | a binding taken again when its descriptor words are the same (73 % of them) | 647.0-655.2 | 664.9-691.1 |
    | three frames in flight, not two (rt/gpu_ring.c), and up to 24 fences signalled ahead of the GPU, not 8 | 617.0-696.0 | 729.5-755.6 |
    | a draw does not await when its shaders and pipeline were made before (it returns no promise) | 758.6-761.2 | 784.1-807.0 |
+   | root constants in one array, and less made a draw ([hosts.md](hosts.md)) | 783.4-818.8 | 836.0-853.8 |
 
    Four frames in flight with 32 fences ahead measured 773.1-777.2 against three's 737.3-752.0, but would keep a frame
    more of the player's input queued than DXGI's default (33 ms more at 30 frames a second), so three were kept.
