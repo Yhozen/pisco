@@ -568,7 +568,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // ranges it reads before it runs and reads back the ranges it writes before anything later runs. A segment
   // ends where a memory operation (Write/Fill/Copy/Wait...X) has to see the work before it.
   async function execute(at, n) {
-    const w = words(g, at, n >> 2);
+    // (a view of the ring, not a copy: the ring's room is reused only once the record is handled, after execute; no
+    // record keeps a view of its words past itself. The copy was 4.6 % of vkdraws' page)
+    g.refresh(); const w = g.u32.subarray(at / 4, at / 4 + (n >> 2));
     const st = { pso: null, root: [null, null], args: [[], []], rts: [], dsv: null, vp: null, sc: null, topo: 4, vbs: [], ib: null, blend: [1, 1, 1, 1], stencil: 0, bias: null, active: new Set() };
     const clears = new Map(), clearAt = new Map(); // a clear's values and its view, by the key of its target
     cTop = 1; cWords.fill(0, 0, 64);
