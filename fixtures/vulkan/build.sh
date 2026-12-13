@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# fixtures/vulkan/build.sh [out dir, default out/vulkan]: the five Vulkan programs of our own (vkcopy, vktriangle,
-# vkcompute, vktextures, vkdepth), each from one portable C file:
+# fixtures/vulkan/build.sh [out dir, default out/vulkan]: the six Vulkan programs of our own (vkcopy, vktriangle,
+# vkcompute, vktextures, vkdepth, vkpush), each from one portable C file:
 # - as Windows programs into <out>/game (llvm-mingw; Vulkan's headers from Khronos's Vulkan-Headers, by default
 #   Homebrew's vulkan-headers, VULKAN_HEADERS=<include dir> other ones; the import library libvulkan-1.a made from
 #   vulkan-1.def by llvm-dlltool into <out>/lib);
@@ -15,7 +15,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
 out=$(mkdir -p "${1:-$root/out/vulkan}" && cd "${1:-$root/out/vulkan}" && pwd)
 MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}; CC=$MINGW/bin/x86_64-w64-mingw32-clang
-progs="vkcopy vktriangle vkcompute vktextures vkdepth"
+progs="vkcopy vktriangle vkcompute vktextures vkdepth vkpush"
 headers=${VULKAN_HEADERS:-}
 if [ -z "$headers" ]; then
   for h in /opt/homebrew/opt/vulkan-headers/include /usr/local/opt/vulkan-headers/include /usr/include; do
@@ -30,7 +30,8 @@ mkdir -p "$out/gen" "$out/game" "$out/lib" "$out/include"
 for d in vulkan vk_video; do [ -d "$headers/$d" ] && ln -sfn "$headers/$d" "$out/include/$d"; done
 
 # the shaders: a header is made again only when its source changed
-for s in triangle.vert triangle.frag compute.comp textures.vert textures.frag depth.vert depth.frag; do
+for s in triangle.vert triangle.frag compute.comp textures.vert textures.frag depth.vert depth.frag push.vert \
+         push.frag; do
   name=${s%.*}_${s##*.}
   if [ ! -f "$out/gen/$name.h" ] || [ "$here/$s" -nt "$out/gen/$name.h" ]; then
     glslangValidator -V --target-env vulkan1.1 -o "$out/gen/$name.spv" "$here/$s" > "$out/gen/$name.log" 2>&1 \
