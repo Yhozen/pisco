@@ -296,5 +296,7 @@ as two runs of the same build do.
    Node 26 where the JS loop took 0.15 to 0.33), and the copy is kept equal to the GPU's bytes (sent from the copy,
    read backs put into it): 403.0, 398.8, 400.9 frames a second before, 477.2, 470.0, 483.0 after (interleaved,
    load 4 to 6). A trace then: the compare (`js-to-wasm`) 6 % of the page's main thread, idle 24 %, the app's render
-   thread 83 % in `vkWaitForFences`. Next, pipelining, so the page runs frame N while the app records frame N+1.
+   thread 83 % in `vkWaitForFences`.
+   A draw sets only the pass state that differs from what the pass has (2.8 calls a draw where it was 9.3): 475.6 to
+   479.3 frames a second before, 489.9 to 493.1 after. Next, pipelining, so the page runs frame N while the app records frame N+1.
 3. A fixture for the window messages of `SetWindowPos`, `ShowWindow` and style changes, its expected lines from Wine.
