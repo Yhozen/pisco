@@ -875,7 +875,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         const bySlot = slotAt >= 0 ? (was.bySlot ??= []) : null;
         if (bySlot) {
           const bg = bySlot[got[ks[slotAt]].n];
-          if (bg) { stats.groups.asked++; stats.groups.again++; last[gi] = { got: ks.map((k) => got[k]), bg, bySlot }; out.push([i, bg]); continue; }
+          // (only the slot differs from the last draw's: that entry written, no object made)
+          if (bg) { stats.groups.asked++; stats.groups.again++; was.got[slotAt] = got[ks[slotAt]]; was.bg = bg; out.push([i, bg]); continue; }
         }
         let node = groupStep(groupTree, layout);
         for (const k of ks) { const x = got[k]; if (!x) return null; if (x.buffer) node = groupStep(groupStep(groupStep(node, x.buffer), x.offset ?? 0), x.size ?? -1); else node = groupStep(node, x); }
