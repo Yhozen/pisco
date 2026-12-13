@@ -148,6 +148,11 @@
 // leaves the bytes as they are.
 #define GPU_R_READ_TEXTURE 18
 
+// queue id: a queue submission begins (Vulkan's vkQueueSubmit). The command lists up to the next read what the app
+// wrote before it: a write after it is not for them (Vulkan's host writes are made visible by the submit). The back
+// end compares a large mapped buffer with its copy once in a submission, not once in each of its lists.
+#define GPU_R_SUBMIT 19
+
 // ---- command list words: [u16 op | u16 words of payload << 16][payload] ----
 #define GPU_L_CLEAR_RTV 1
 #define GPU_L_CLEAR_DSV 2
