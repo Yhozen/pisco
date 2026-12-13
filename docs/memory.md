@@ -211,6 +211,13 @@ back end's trace every buffer's guest memory is above 4 GiB (the lowest at `0x10
 | compute | the same / the same | its 64 items, sum and checksum Wine's, both |
 | copy (D3D12) | Wine's lines / the same | Wine's lines, both |
 
+`tests/run.sh vulkanw64` does the same for the Vulkan fixtures (`fixtures/vulkan`, `rt/windows-x64/vulkan*.c`): built
+as wasm64 with the high heap, the four print the oracle's lines strict in Node and in Chrome, and `vktriangle`'s and
+`vktextures`' shots are the oracle's pictures (no pixel more than 2 levels apart), as in wasm32; every buffer's guest
+memory is above 4 GiB (the lowest at `0x1001db300`). vkQuake built the same way plays in Chrome (`GPU=host`, an M1):
+its 40 shots of one a second differ from the wasm32 build's by at most 3 pixels of 2 levels, as two runs of one build
+do, at the same frame rate (705.2 and 687.3 frames a second, wasm32 707.4 and 690.0, interleaved).
+
 ## Measured (2026-11-24, Node 24 / V8, this VM, `fixtures/bench`, ms, best of 3)
 
 | workload | native x86-64 | wasm32 | wasm64 | wasm64, memory above 5 GiB |
