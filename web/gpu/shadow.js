@@ -5,9 +5,10 @@
 // equal bytes in 4 KiB pages: 0.029 ms (0.035 with a 64-bit guest), where a loop over 32-bit words in JS took 0.15
 // to 0.33 (0.58). Where the engine has no multi-memory or SIMD, the copies are Uint32Arrays and the loop is JS.
 //
-// shadows(memory, wide) -> { alloc(size), free(c), same(c, ga, a, e), keep(c, ga, a, e) }: a copy of `size` bytes,
-// zeros (a GPU buffer starts as zeros); whether guest bytes [ga + a, ga + e) equal the copy's [a, e); copy them in.
-// a and e are multiples of 4, ga is a guest address as g.gp() gives it.
+// shadows(memory, wide) -> { alloc(size), free(c), same(c, ga, a, e), keep(c, ga, a, e), put(c, a, bytes), bytes(c, a, e) }:
+// a copy of `size` bytes, zeros; whether guest bytes [ga + a, ga + e) equal the copy's [a, e); copy them in; put other
+// bytes in at a; the copy's [a, e) (a view, for writeBuffer). a and e are multiples of 4, ga a guest address as g.gp()
+// gives it.
 
 // the module's bytes: same(g, s, n) -> 1 if guest [g, g + n) equals [s, s + n) of memory 1, n a multiple of 4
 export function sameModule(wide) {
@@ -57,6 +58,8 @@ export function shadows(memory, wide, log = () => {}) {
       free() {},
       same(c, ga, a, e) { const w = new Uint32Array(memory.buffer, ga, c.length); for (let k = a >> 2; k < e >> 2; k++) if (w[k] !== c[k]) return false; return true; },
       keep(c, ga, a, e) { c.set(new Uint32Array(memory.buffer, ga + a, (e - a) >> 2), a >> 2); },
+      put(c, a, b) { new Uint8Array(c.buffer, c.byteOffset + a, b.length).set(b); },
+      bytes: (c, a, e) => new Uint8Array(c.buffer, c.byteOffset + a, e - a),
     };
   }
   const { same, s: own } = inst.exports;
@@ -86,5 +89,7 @@ export function shadows(memory, wide, log = () => {}) {
     alloc, free,
     same: (c, ga, a, e) => same(wide ? BigInt(ga + a) : ga + a, c.at + a, e - a) === 1,
     keep(c, ga, a, e) { new Uint8Array(own.buffer, c.at + a, e - a).set(new Uint8Array(memory.buffer, ga + a, e - a)); },
+    put(c, a, b) { new Uint8Array(own.buffer, c.at + a, b.length).set(b); },
+    bytes: (c, a, e) => new Uint8Array(own.buffer, c.at + a, e - a),
   };
 }

@@ -561,31 +561,29 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (sends(r)) r.sent = rangesWith(r.sent || [], a, e);
     };
     // A Vulkan buffer the app maps, sent in large ranges: vkQuake binds a 1 MiB storage buffer whole in each draw and
-    // changes a few 4 KiB pages of it a frame. A copy of what was sent (r.shadow) is compared page by page, and only
-    // the pages that differ are sent. (The GPU's writes to such a buffer are read back into guest memory at the end of
-    // the segment, so they differ from the copy and are sent again: the GPU's bytes and the copy never disagree
-    // unseen.)
-    // (The copies live in a wasm memory of their own and are compared there with SIMD, web/gpu/shadow.js. What is sent
-    // of such a buffer in a smaller range goes into its copy too: else the copy keeps bytes the GPU no longer has, and
-    // the app writing them back would not be seen.)
-    const send = (r, u, v) => {
-      writeBuf(r.gpu, u, guestBytes(r.backing + u, v - u));
-      if (r.shadow) { const a = u & ~3, e = Math.min(r.size, v + 3 & ~3); copies.keep(r.shadow, g.gp(r.backing), a, e); }
-    };
+    // changes a few 4 KiB pages of it a frame. A copy of what the GPU has of it (r.shadow, web/gpu/shadow.js: compared
+    // there with SIMD) is compared page by page with guest memory, and only the pages that differ are sent. The copy is
+    // kept equal to the GPU's bytes: once the buffer is first sent in a large range, whatever is sent of it is sent
+    // from the copy (the app's thread may store meanwhile: what the GPU gets is what the copy holds), the first time all
+    // of it (the GPU may have bytes sent before in smaller ranges), and what its work writes goes into the copy as it is
+    // read back. So a page whose guest bytes equal the copy's is on the GPU.
+    const sendRaw = (r, u, v) => writeBuf(r.gpu, u, guestBytes(r.backing + u, v - u));
+    const sendKept = (r, a, e) => { copies.keep(r.shadow, g.gp(r.backing), a, e); writeBuf(r.gpu, a, copies.bytes(r.shadow, a, e)); };
+    const send = (r, u, v) => (r.shadow ? sendKept(r, ...word4(r, u, v - u)) : sendRaw(r, u, v));
     const compares = (r) => !(r.flags & 0x40000000) && r.id >= 0x60000000 && r.backing % 4 === 0 && r.size % 4 === 0;
     const changed = (r, u, v) => {
       g.refresh();
-      const fresh = !r.shadow; if (fresh) r.shadow = copies.alloc(r.size);
+      if (!r.shadow) { r.shadow = copies.alloc(r.size); sendKept(r, 0, r.size); return; }
+      [u, v] = word4(r, u, v - u);
       const sh = r.shadow, ga = g.gp(r.backing);
       let run = -1;
-      for (let p = u & ~4095; p < v; p += 4096) {
-        const a = Math.max(u, p) & ~3, e = Math.min(v, p + 4096) + 3 & ~3;
-        if (fresh || !copies.same(sh, ga, a, e)) { if (run < 0) run = Math.max(u, p); copies.keep(sh, ga, a, e); }
-        else if (run >= 0) { sendRaw(r, run, p); run = -1; }
+      for (let p = u - u % 4096; p < v; p += 4096) {
+        const a = Math.max(u, p), e = Math.min(v, p + 4096);
+        if (!copies.same(sh, ga, a, e)) { if (run < 0) run = a; }
+        else if (run >= 0) { sendKept(r, run, a); run = -1; }
       }
-      if (run >= 0) sendRaw(r, run, v);
+      if (run >= 0) sendKept(r, run, v);
     };
-    const sendRaw = (r, u, v) => writeBuf(r.gpu, u, guestBytes(r.backing + u, v - u));
     // guest bytes of a buffer written here, not on the GPU: its GPU copy is older
     const stale = (r, off, n) => { if (r.sent?.length) { const [a, e] = word4(r, off, n); r.sent = rangesWithout(r.sent, a, e); } };
     // [off, off + n) of a buffer is the backing's again; keep: with what the GPU wrote of it read back first
@@ -1023,7 +1021,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (staging) {
         await staging.mapAsync(GPUMapMode.READ); stats.readbacks++;
         const src = new Uint8Array(staging.getMappedRange()); g.refresh();
-        for (const [r, a, s, to] of back) if (r.backing) new Uint8Array(g.buf, r.backing + a, s).set(src.subarray(to, to + s));
+        for (const [r, a, s, to] of back) if (r.backing) { new Uint8Array(g.buf, r.backing + a, s).set(src.subarray(to, to + s)); if (r.shadow) copies.put(r.shadow, a, src.subarray(to, to + s)); }
         if (qAt >= 0) {
           const counts = new BigUint64Array(src.buffer.slice(qAt, qAt + 8 * qn));
           for (const [q, keys] of drawQueries) for (const k of keys) sums.set(k, (sums.get(k) ?? 0n) + counts[q]);

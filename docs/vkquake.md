@@ -293,6 +293,8 @@ as two runs of the same build do.
    the compare itself (`changed`) is 19 % of the page's main thread, a loop over 32-bit words of about 2 MB a
    frame; `bindGroups` 8.7 %, `draw` 6.3 %, `execute` 5.7 %, idle 21 %. The compare is now a small wasm module with
    SIMD that reads guest memory and a memory of its own holding the copies (web/gpu/shadow.js; 0.029 ms a MiB in
-   Node 26 where the JS loop took 0.15 to 0.33): 394.9, 400.8, 406.3 frames a second before, 478.4, 480.4, 481.7
-   after (interleaved, load 4). Next, pipelining, so the page runs frame N while the app records frame N+1.
+   Node 26 where the JS loop took 0.15 to 0.33), and the copy is kept equal to the GPU's bytes (sent from the copy,
+   read backs put into it): 403.0, 398.8, 400.9 frames a second before, 477.2, 470.0, 483.0 after (interleaved,
+   load 4 to 6). A trace then: the compare (`js-to-wasm`) 6 % of the page's main thread, idle 24 %, the app's render
+   thread 83 % in `vkWaitForFences`. Next, pipelining, so the page runs frame N while the app records frame N+1.
 3. A fixture for the window messages of `SetWindowPos`, `ShowWindow` and style changes, its expected lines from Wine.
