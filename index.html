@@ -21,6 +21,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <li><code>web/gpu/backend.js</code>: a draw whose shaders and pipeline were made before runs without an <code>await</code> (four before: the pipeline, the shared views, the texel formats and each stage's shader). vkQuake on an M1: 784-807 frames a second, was 759-761. A program of 4,000 draws a frame: 162-165, was 125-128.</li>
 </ul>
 
+<h3>Vulkan fixtures: vkpush <span class="d">2026-12-13</span><span class="tag">PR #329</span></h3>
+<ul>
+<li><code>fixtures/vulkan/vkpush.c</code>: 4800 draws in one command buffer, each with its own push constants, a cell of the picture each. Its picture is exact. Before the back end kept more than 1024 sets of root constants a segment, the picture in Chrome was empty.</li>
+</ul>
+
 <h3>GPU back end: more than 1024 sets of root constants in a segment <span class="d">2026-12-13</span><span class="tag">PR #327</span></h3>
 <ul>
 <li><code>web/gpu/backend.js</code>: a segment's root constants (Direct3D 12's, and Vulkan's push constants) go into buffers of 1024 sets of 256 bytes, as many as the segment needs. There was one buffer: a command buffer of 4000 draws, each with its own push constants, bound past its end, and WebGPU refused those draws.</li>
