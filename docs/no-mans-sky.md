@@ -89,7 +89,10 @@ which naga already turns into WGSL in `tools/shader-prep.mjs`'s DXIL route. The 
 - **VKCAP** (2026-12-13): the game's SPIR-V is in its packed archives, where `shader-prep.mjs` cannot find it.
   A recipe's `[warmup]` run now logs each module `vkCreateShaderModule` gets (`SW_SPIRV_CAPTURE=1`), and
   `tools/hlsl-prep.mjs` translates them with the HLSL. vkQuake, 60 frames in Node: 52 modules, each translated to the
-  same WGSL and JSON as the copy `shader-prep.mjs` finds in its exe.
+  same WGSL and JSON as the copy `shader-prep.mjs` finds in its exe. `pisco build` of vkQuake's recipe with
+  `[warmup] frames = 60` added: "52 sources compiled and translated", a `shaders` layer of 376,320 bytes (71 s in
+  all).
 - **VKRP2** (2026-12-13): `VK_KHR_create_renderpass2`, whose four commands Vulkan 1.2 made core. Of 1.2's 17
   commands, 5 are still missing: the draws whose count is in a buffer (WebGPU has none; a compute pass that writes
-  zeros past the count would do), and the buffer device addresses (WGSL has no pointers into a buffer).
+  zeros past the count would do, but neither oracle device, MoltenVK or SwiftShader, has `drawIndirectCount`), and the
+  buffer device addresses (WGSL has no pointers into a buffer).
