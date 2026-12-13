@@ -16,6 +16,12 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>run-chrome takes a free port, and its server ends with it <span class="d">2026-12-13</span><span class="tag">PR #318</span></h3>
+<ul>
+<li><code>tools/run-chrome.mjs</code> drew its server's port at random from 8000 to 8999, with Chrome's debugging port 1000 above it, without looking whether either was free. A <code>tools/serve.mjs</code> left from an earlier run, whose <code>run-chrome</code> a <code>timeout</code> had killed, still held its port. A run that drew that port then got the old server's app: <code>tests/gfx/vulkan.sh</code> saw vktextures print vkcopy's lines. It now takes the first pair from a random one on where both ports are free (<code>PORT</code> still chooses its own).</li>
+<li><code>tools/serve.mjs --parent &lt;pid&gt;</code> ends the server once that process is gone; <code>run-chrome</code> passes its own pid. Killed with <code>kill -9</code>, its server was gone 3 s later. With 1,998 of the 2,000 ports held by another process, it found the free pair and vkcopy printed its lines.</li>
+</ul>
+
 <h3>The Vulkan fixtures built as wasm64: tests/run.sh vulkanw64 <span class="d">2026-12-13</span><span class="tag">PR #315</span></h3>
 <ul>
 <li><code>tests/gfx/vulkan.sh</code> takes <code>VULKAN_WIDTH=wasm64</code>: the four fixtures built as wasm64 with the high heap (<code>WIDTH=wasm64 HIGH_HEAP=1</code>), into their own folders and logs (the wasm32 ones keep their names), and in Node each one's buffers must have their guest memory above 4 GiB (its GPU trace). <code>tests/run.sh vulkanw64</code> runs it (not a default step; it also needs the wasm64 C library).</li>
