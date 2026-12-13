@@ -37,6 +37,7 @@ typedef struct {
   VkInstance inst; VkPhysicalDevice pd; VkDevice dev; VkQueue q; uint32_t family; VkCommandPool pool;
   VkPhysicalDeviceMemoryProperties mem;
   int v11;   // the loader and the device have Vulkan 1.1
+  int rp2;   // the device has VK_KHR_create_renderpass2, enabled
   int windowed;
 #ifdef _WIN32
   HWND hwnd; VkSurfaceKHR surface;
@@ -120,6 +121,7 @@ static void vk_init(const char *name, int window) {
   const char *dext[4]; uint32_t nd = 0;
   if (has_extension(de, ne, "VK_KHR_portability_subset")) dext[nd++] = "VK_KHR_portability_subset";
   if (vk.windowed) dext[nd++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+  if ((vk.rp2 = vk.v11 && has_extension(de, ne, VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME))) dext[nd++] = VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME;
   free(de);
   float priority = 1;
   VkDeviceQueueCreateInfo qc = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, 0, 0, vk.family, 1, &priority};
