@@ -9,7 +9,9 @@
 # last), quickly first and then optimized (live.mjs's QUICK); its frame-sized virtual calls with 64 targets, whose
 # targets the profile had no room for must be lifted in a second module (live.mjs's re-tier) once the lifted code keeps
 # calling the JIT for them; with CACHE, a second start of the frame-sized sends must load the lifted module before its
-# first frame, with no tier-up; and fixtures/a64interp's bytecode interpreter, whose switch is a br through a jump table
+# first frame, with no tier-up; tools/aotjit/bigprog.py's program of 1,500 functions, where the lift of its few hot
+# chunks must leave the rest out (each chunk left in takes a slot of the table, and live.mjs keeps only a few for
+# each lift); and fixtures/a64interp's bytecode interpreter, whose switch is a br through a jump table
 # in the JIT and the lift
 set -euo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd); o=$(mktemp -d); trap 'rm -rf "$o"' EXIT
@@ -28,6 +30,9 @@ for i in 1 2; do CACHE="$o/cache" FRAMES=1 KS=5 OUT="$o/c" "$R/tools/aotjit/live
   { cat "$o/cache$i"; echo "a64live: a run with CACHE failed"; exit 1; }; done
 grep -q '^  cached: ' "$o/cache2" && ! grep -q 'tier-up:' "$o/cache2" ||
   { cat "$o/cache2"; echo "a64live: the second start did not load the module the first one lifted"; exit 1; }
+FIXTURE=big BIG=1500 MIN=100 OUT="$o/w" "$R/tools/aotjit/live.sh" 12 10 > "$o/wide" ||
+  { cat "$o/wide"; echo "a64live: the tier-up in a framework-sized program failed"; exit 1; }
+grep -q '^  tier-up: ' "$o/wide" || { cat "$o/wide"; echo "a64live: bigprog.py's program did not tier up"; exit 1; }
 FIXTURE=a64interp KS=1 OUT="$o/i" "$R/tools/aotjit/live.sh" 3 1 > "$o/interp" || { cat "$o/interp"; echo "a64live: a64interp's tier-up failed"; exit 1; }
 grep -q '^  tier-up: 1 chunks' "$o/interp" || { cat "$o/interp"; echo "a64live: a64interp's interpreter did not tier up"; exit 1; }
 echo "fib, objc and virt tier up from a2w.py's JIT to pisco's lifted code while they run, in one wasm process: same checksums; a64mega's site with 64 targets: $t kept; its frames tier up in the background: $(sed -n 's/^  median: //p' "$o/frames"); the virtual calls' targets the JIT kept no room for are lifted after: $(sed -n 's/^  median after the re-tier: \([0-9.]* ms\).*/\1/p' "$o/virt") a frame; a second start loads the first one's module: $(sed -n 's/^  first run: \([0-9.]* ms\).*/\1/p' "$o/cache2") the first frame; a64interp's interpreter tiers up"
