@@ -16,7 +16,8 @@ status: research; tools/aotjit and the lifter options it uses (LIFTER_A64_JIT, L
   LIFTER_A64_SERVE, a lift of a few chunks of a big program; live.mjs's SHARED and tools/aotjit/shared.sh, a
   framework's lifted code kept for the next program; live-glue.c's CROSS, the callers that keep crossing into lifted
   code lifted too, LIFTER_A64_NORET, a function's re-entry after a call left to the JIT, a2w.py's CALLS, a caller's
-  calls counted as work, and live-lift.sh's LIVE_CG, no MachineLICM (branch a64-cross)
+  calls counted as work, and live-lift.sh's LIVE_CG, no MachineLICM (branch a64-cross); LIFTER_A64_MAXT, a site's
+  targets past 1,000 found by lookup, and no SLP vectorizer (branch a64-megasite)
 ---
 
 # iOS in a tab with a JIT: what pisco's lifted code adds
@@ -97,6 +98,10 @@ compiles it.
 - **That leaves lifted frames within 1.3 to 2.2 times C compiled straight to wasm.** a64mega's frames and the sends
   to 512 classes, 6 to 7 ms in the JIT, ran in 1.0 to 2.7 ms after the second lift, against 0.73 to 1.8 for the same C
   compiled for wasm (*Against C compiled straight to wasm*, below).
+- **And with thousands of classes.** With 2,048 classes behind `objc_msgSend`, the compares for each method ran
+  slower than a lookup: a site with more than 1,000 targets now finds them in a bigger cache, and with clang's SLP
+  vectorizer off the first lift of a frame of 2,048 calls compiles in 6.6 s instead of 18 to 22. Frames 26 to 30 ms
+  against 43 to 51 in the JIT and 10.8 in C (*Thousands of classes*, below).
 - **The JIT makes the lifted code simpler.** A lifted function had to be enterable again after each of its calls (for
   a call that does not come back where it was made from), which made every loop with a call in it a loop with many
   entries; with a JIT beside it, the JIT can run the rest of the function in that rare case instead. Lifted loops
@@ -701,6 +706,27 @@ rough. What is left is the guest's registers in memory across calls and the comp
 a lookup by table instead of compares past 16 targets compiled faster but ran no faster, and the registers as wasm
 globals of their own (`LIFTER_A64_XREGS=scalar`) gained nothing here.
 
+### Thousands of classes
+
+UIKit sends to thousands of methods through the one `br` of `objc_msgSend`. The same frame with 1,024 and 2,048
+classes (`FIXTURE=sites CLASSES=n`, 600 frames) showed two limits. With 2,049 targets, the compares the lift makes
+for each target the JIT saw ran slower than a lookup, and the frames after the re-tier were no faster than in the
+JIT (42 to 58 ms against 43 to 51). The first lift, a frame of 2,048 calls, took 18 to 22 s to compile, 11 s of it
+in clang's SLP vectorizer. Now a site with more than 1,000 targets gets no compares (`LIFTER_A64_MAXT`, 1000 in
+`live.mjs`): the lifted code finds the target in its cache of chunks, which with a JIT is 16,384 entries with a
+multiplicative hash instead of 1,024 by the address's low bits. And `live-lift.sh` turns the SLP vectorizer off
+(`LIVE_CG`), with frames as fast. With 513 targets the compares stay: they ran faster than the lookup there (2.4 to 2.5
+ms against 3.2 to 3.4). Node, ms a frame, one run each:
+
+| classes | C straight to wasm | in the JIT | after the re-tier, before | after the re-tier, now | first lift, before / now | re-tier, before / now |
+|---|---|---|---|---|---|---|
+| 512 | 1.17 to 1.24 | 6.4 to 7.6 | 2.4 to 2.7 | 2.4 to 2.5 | 1.4 to 1.6 s / 1.3 to 1.4 s | 1.9 to 2.5 s / 2.1 s |
+| 1,024 | 4.82 | 14.4 to 17.9 | 9.4 | 8.4 | 4.1 to 4.4 s / 1.9 s | 4.5 to 5.2 s / 2.3 s |
+| 2,048 | 10.8 | 42.8 to 50.7 | 42.4 to 58.1 | 26.6 to 30.2 | 18 to 22 s / 6.6 to 6.7 s | 19 to 22 s / 8.5 s |
+
+The per-send cost of C rises with the classes too (11 to 26 ns: 2,048 classes' caches and objects no longer fit the
+CPU's caches), and the lifted frames stay within 1.7 to 2.8 times it, the JIT's at 3 to 6.5.
+
 ## Running it
 
 Needs clang 18 with its AArch64 and wasm32 targets, ld.lld, wasm-ld, Node 22 or later, python3 with capstone (and
@@ -725,7 +751,7 @@ another). Nothing here fetches or runs Apple's code.
 (targets a site, 64), `ASYNC` (lift in the background; on with `FRAMES`), `QUICK` (a first lift without LTO; on with
 `ASYNC`), `RETIER` and `RETIERMIN` (the second lift, and the calls into the JIT that make a target worth it, 1,000),
 `LTOMAX` (the re-tier's size past which it has no LTO, 256 chunks), `CACHE` (a directory for the kept module), `SERVE` (the lifter started with the program; on), and `live-lift.sh`'s
-`LIVE_LTO`, `LIVE_OPT` and `LIVE_CG` (clang's code generation flags, `-mllvm -disable-machine-licm`); `a2w.py`'s `CALLS` (each call counts as work; on); the lifter's `LIFTER_A64_NORET` (on; `0`: off); `SHARED` and `SHARED_AT` (the framework's module, above). `OUT` keeps `live.sh`'s files.
+`LIVE_LTO`, `LIVE_OPT` and `LIVE_CG` (clang's code generation flags, `-mllvm -disable-machine-licm -mllvm -vectorize-slp=false`); `LIFTER_A64_MAXT` (the most targets a site gets compares for, 1000; empty: no limit); `a2w.py`'s `CALLS` (each call counts as work; on); the lifter's `LIFTER_A64_NORET` (on; `0`: off); `SHARED` and `SHARED_AT` (the framework's module, above). `OUT` keeps `live.sh`'s files.
 
 ## How the two would work together in unkernel
 
