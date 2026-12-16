@@ -11,7 +11,7 @@ status: research; tools/aotjit and the lifter options it uses (LIFTER_A64_JIT, L
   the two in one wasm process; tools/aotjit/live.sh, the tier-up from one to the other while the program runs;
   LIFTER_A64_LOCALS, the registers of chunks that call nothing in locals; live.mjs's RETIER, a second lift, QUICK, a
   quick first one, and CACHE, the lift kept; tools/aotjit/compilecost.sh, what a framework's worth costs to lift,
-  compile and load
+  compile and load; LIFTER_A64_NOSEGS and LIFTER_A64_SERVE, a lift of a few chunks of a big program
 ---
 
 # iOS in a tab with a JIT: what pisco's lifted code adds
@@ -68,6 +68,13 @@ compiles it.
   compiles the 5.3 MB module in 25 ms with Liftoff, 0.6 s with TurboFan on four threads. So only hot code is worth
   lifting, in the background, and the module is worth keeping in the browser once compiled (*A framework's worth*,
   below).
+- **A lift in a big program costs what its hot code costs.** Lifting 16 hot chunks of a 1,500-function program
+  took 1.9 to 2.8 s, most of it for the rest of the program; with only those chunks in the module and the lifter's
+  analysis of the program done once at the start, 0.83 to 0.95 s. A function with 2,000 calls had made clang take
+  162 s for wasm; now 3 s, with lifted code as fast as before (*A lift in a framework-sized program*, below).
+- **Code that is wide rather than hot is for the JIT.** A frame that enters 2,000 functions a few times each ran
+  about as fast lifted as in the JIT once V8 had compiled it (about 7 ms), after a minute of four cores' compiling.
+  A kept module made its first frame 67 ms instead of 137 to 176 (*A frame that is wide, not hot*, below).
 - **Float and NEON stay slow in wasm**: the float transform at 4 to 5 times the same C compiled straight to wasm.
   Exact AArch64 results (NaNs, fused multiply-adds, which wasm has not got) cost most of it.
 
@@ -401,6 +408,57 @@ is for the hot set only, in a worker. Once compiled, a module loads in tens of m
 browser's storage, keyed by a hash of the code) makes the next session's tier-up immediate, the same kind of saving
 as the demo's restored snapshot. And a wasm-writing JIT costs V8 about the same to compile as lifted code of the same
 size, so what the tier-up buys is the C compiler's work, not V8's.
+
+### A lift in a framework-sized program
+
+The lifts above were of small programs. In `bigprog.py`'s program of 1,500 functions (`tools/aotjit/live.sh
+FIXTURE=big`), a tier-up of 16 hot chunks failed: the lift still held a function for every other chunk of the
+program, each a stub that called the JIT, with a slot in the dispatch tables and in wasm's table, and 3 MB of C that
+copied the program's bytes. Its module needed more of the table than live.mjs had kept for it. Three changes fixed it
+and made the lift cost what its hot code costs:
+
+- **Only the lifted chunks.** With `LIFTER_A64_ONLY`, a call into a chunk that is not lifted now calls `a_jit`
+  itself, and the dispatch tables hold the lifted chunks with `c_none` between them. Without `LIFTER_A64_ONLY` the
+  output is byte for byte what it was.
+- **No copy of the program** (`LIFTER_A64_NOSEGS`): its bytes are in the JIT's memory already. live.mjs keeps 1,024
+  slots of the table and four a chunk for each lift, reads what the module needs from its table import, and fails
+  rather than let it take another module's slots.
+- **The lifter's analysis once, at the start.** Decoding every word of the program and finding its functions costs
+  what the whole program does: 0.55 to 0.7 s here, most of a small lift. `LIFTER_A64_SERVE=1` does it once and then
+  lifts each request in a child forked where the analysis ended; live.mjs starts it with the program (`SERVE=0` does
+  not), so it runs while the first frames run in the JIT.
+
+The 16 chunks' lift and compile, from the profile to a module: 1.9 to 2.8 s before, 1.1 to 1.5 s with the first two
+changes, 0.83 to 0.95 s with the analysis done at the start (the tier-up after 800 runs; 1.35 to 1.47 s with
+`SERVE=0`).
+
+### A function with 2,000 calls
+
+`bigprog.py N wide` adds a frame of a UI's shape: every function called directly in turn, four times over, as a UI
+goes over its views. Lifting it found a function clang could hardly compile: `wide()`, with its 2,000 calls, took
+clang `-O2` 162 s for wasm (6.7 s for x86-64). Each call checked that it came back to the instruction after it, and
+jumped to the chunk's dispatch switch when it had not (a `longjmp`): 2,000 edges into one block, which wasm's
+backend handles badly. The chunk now returns that address instead, and `a_finish` comes into it again through the
+same switch, so nothing else changes: it compiles in 3 s (1.5 s for x86-64), and `fixtures/a64bench` runs as fast as
+before (`tools/perf/a64/ab.sh`, 7 rounds, within noise). iOS has functions of that size: generated code, and long
+methods that set up a view.
+
+### A frame that is wide, not hot
+
+That frame enters each of 2,000 functions a few times and none 10,000, so the tier-up above finds nothing hot. With
+everything it enters lifted (`MIN=1`; 2,003 chunks, the quick lift without LTO, in the background):
+
+| | ms a frame (medians) |
+|---|---|
+| in the JIT, once V8 has compiled it | 6.7 to 7.4 |
+| lifted | 6.0 to 10.3 (three starts; 7.3 to 7.4 with the module kept) |
+| the first frame: JIT, lifted from the kept module | 137 to 176, 67 |
+
+The lift and compile took 55 to 57 s of four cores, with the frames going on beside it. So code that is wide rather
+than hot gains nothing from the lift once V8 has compiled the JIT's code: what pisco adds is in calls through `blr`
+and `br`, which this frame has none of, and in the first frames when the module is kept (V8 compiles less, and
+lazily). Such code is for the JIT; a module kept from an earlier session helps its first frames, if it was lifted at
+all.
 
 ## How the two would work together in unkernel
 
