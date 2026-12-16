@@ -8,11 +8,11 @@ measured:
   host: the 4-core x86-64 test VM, nothing else running
 status: research; tools/aotjit and the lifter options it uses (LIFTER_A64_JIT, LIFTER_A64_ONLY, LIFTER_A64_TARGETS);
   the overnight branches a64-fma-test, a64-relaxed-fma, a64-hle, a64-flags, a64-xregs, a64-hybrid, a64-live,
-  a64-interp, a64-retier and a64-cache; tools/aotjit/a2w.py and vsjit.sh, a simple AArch64-to-wasm translator to
-  measure against; tools/aotjit/hybrid.sh, the two in one wasm process; tools/aotjit/live.sh, the tier-up from one
-  to the other while the program runs; LIFTER_A64_LOCALS, the registers of chunks that call nothing in locals;
-  live.mjs's RETIER, a second lift, and CACHE, the lift kept; tools/aotjit/compilecost.sh, what a framework's worth
-  costs to lift, compile and load
+  a64-interp, a64-retier, a64-cache and a64-fastlift; tools/aotjit/a2w.py and vsjit.sh, a simple AArch64-to-wasm
+  translator to measure against; tools/aotjit/hybrid.sh, the two in one wasm process; tools/aotjit/live.sh, the
+  tier-up from one to the other while the program runs; LIFTER_A64_LOCALS, the registers of chunks that call nothing
+  in locals; live.mjs's RETIER, a second lift, QUICK, a quick first one, and CACHE, the lift kept;
+  tools/aotjit/compilecost.sh, what a framework's worth costs to lift, compile and load
 ---
 
 # iOS in a tab with a JIT: what pisco's lifted code adds
@@ -168,6 +168,8 @@ the x86 VM, median of 5 to 11, ms; all checksums the host build's:
   still goes back to the JIT*, below).
 - **`a64-cache`**: `live.mjs`'s `CACHE`, the lifted module kept for the next start (*Keeping the lifted module for
   the next start*, below).
+- **`a64-fastlift`**: `live-lift.sh` compiling each file on a core of its own, and `live.mjs`'s `QUICK`, a quick
+  lift with no LTO before the optimized one (*A quick lift first, an optimized one after*, below).
 
 The relaxed fused multiply-add with the JIT's call targets and LTO, against main (median of 7; the benchmark has no
 big copies, and the flags are left off):
@@ -380,6 +382,17 @@ The second lift took 0.8 s, as the first, and added 6 to 8 chunks; the four-targ
 and are not lifted again. An app's message send site sees many more targets than the profile's 64 slots hold, so a
 tier-up in steps, each from what the last one still sent back, is the shape it would take in unkernel too.
 `tests/run.sh a64live` checks that the virtual calls are lifted a second time.
+
+### A quick lift first, an optimized one after
+
+Most of a lift's half second is clang's optimizer and code generator on about 120 KB of C (the lift itself took 12
+ms, a parse alone 65 ms). `live-lift.sh` now compiles each file on a core of its own before the link, and the code
+of a chunk is no longer copied into its `h_` entry under LTO (which doubled it): 700 to 770 ms became 550 to 650 for
+a64mega's 61 chunks. With no LTO at all it is 340 to 390 ms, for frames up to a fifth slower. So with `ASYNC`,
+`live.mjs` lifts quickly first, with no LTO, and then always lifts again with it (the second lift above): three
+tiers, the JIT, a quick lift and an optimized one. Frames left the JIT after about 40 runs instead of 60 to 80. `-Os`
+compiled a third faster than `-O2` but left virtual calls slower, and one file with everything in it was no faster
+than LTO; neither is used.
 
 ### Keeping the lifted module for the next start
 
