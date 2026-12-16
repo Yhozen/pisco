@@ -533,6 +533,30 @@ and `br`, which this frame has none of, and in the first frames when the module 
 lazily). Such code is for the JIT; a module kept from an earlier session helps its first frames, if it was lifted at
 all.
 
+## Running it
+
+Needs clang 18 with its AArch64 and wasm32 targets, ld.lld, wasm-ld, Node 22 or later, python3 with capstone (and
+Unicorn 2.1.4 for `tools/aotjit/run.sh`), and the lifter built (`cargo build --release --bin lifter`; `LIFTER` names
+another). Nothing here fetches or runs Apple's code.
+
+| command | what it shows |
+|---|---|
+| `tests/a64live/run.sh` | every part below, checked, in about a minute |
+| `FRAMES=1 KS=5 tools/aotjit/live.sh` | a64mega's frames (sends, 64 targets): the JIT, the quick lift in the background, the optimized second lift; the medians of each |
+| `FRAMES=1 KS=7 tools/aotjit/live.sh` | the same with virtual calls, where the second lift adds the targets the profile had no room for |
+| `CACHE=/tmp/c FRAMES=1 KS=5 tools/aotjit/live.sh 40 10`, twice | the second start loads the first one's module before its first frame |
+| `FIXTURE=a64interp KS=1 tools/aotjit/live.sh 3 1` | a bytecode interpreter's switch, tiered up |
+| `FIXTURE=big MIN=100 tools/aotjit/live.sh 820 800` | 16 hot chunks of a 2,000-function program, with the lifter's analysis done at the start (`SERVE=0`: without) |
+| `FIXTURE=big KS=2 MIN=1 ASYNC=1 QUIET=1 RETIER=0 tools/aotjit/live.sh 300 10` | the wide frame, everything it enters lifted (about a minute of four cores) |
+| `tools/aotjit/compilecost.sh` (`RUN=1`) | what a framework's worth costs to lift, compile and load |
+| `tools/perf/a64/ab.sh <lifter> <lifter>` | `fixtures/a64bench` lifted by two lifters, timed |
+
+`live.mjs`'s knobs, as environment variables: `MIN` (entries in a run that make a function hot, 10,000), `NTARGETS`
+(targets a site, 64), `ASYNC` (lift in the background; on with `FRAMES`), `QUICK` (a first lift without LTO; on with
+`ASYNC`), `RETIER` and `RETIERMIN` (the second lift, and the calls into the JIT that make a target worth it, 1,000),
+`CACHE` (a directory for the kept module), `SERVE` (the lifter started with the program; on), and `live-lift.sh`'s
+`LIVE_LTO` and `LIVE_OPT`. `OUT` keeps `live.sh`'s files.
+
 ## How the two would work together in unkernel
 
 1. **kwemu's JIT stays the first tier.** It runs every instruction of iOS from the start, as now.
