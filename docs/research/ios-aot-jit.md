@@ -695,7 +695,7 @@ the first lift). Node, ms a frame, medians; the C module's of 50 runs in one ins
 | virtual calls, 64 targets | 1.45 to 1.78 | 6.0 | 5.1 | 2.6 |
 | sends to 512 classes (`FIXTURE=sites`) | 1.24 | 6.1 to 7.0 | 5.4 to 5.5 | 2.4 to 2.7 |
 
-So the frames ran within 1.3 to 2.2 times C once the second lift was in, from 4 to 9 times in the JIT. The two
+So the frames ran within 1.3 to 2.2 times C once the second lift was in, from 3 to 8 times in the JIT. The two
 harnesses differ (`live.sh` puts the guest's memory back before each frame, outside the time), so the ratios are
 rough. What is left is the guest's registers in memory across calls and the compare chains of the indirect branches:
 a lookup by table instead of compares past 16 targets compiled faster but ran no faster, and the registers as wasm
