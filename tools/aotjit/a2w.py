@@ -347,22 +347,27 @@ def translate(fstart, fend):
     def ldst(i, store, regs, mo, size_override=None, signed=False, post=None, pre=False):
         # pre: the base moves by its disp first, then the access at the new base; post: the access, then the base moves
         # regs: list of register operands; consecutive at size each
+        # (the address once, before the first load: ldp x0, x1, [x0] loads both from x0 as it was)
+        m = mo.mem
+        bk, _, bn = regkind(i, m.base)
+        f.get(LSP if bk == 'sp' else NX + bn)
+        if m.index:
+            ik = regkind(i, m.index)
+            f.get(NX + ik[2])
+            if mo.ext == 3: f.i64c(0xffffffff); f.op(I64['and_'])
+            elif mo.ext == 7: f.op(0xc4)
+            if mo.shift.type and mo.shift.value: f.i64c(mo.shift.value); f.op(I64['shl'])
+            f.op(I64['add'])
+        d = 0 if (post is not None or pre) else m.disp
+        if d: f.i64c(d); f.op(I64['add'])
+        if len(regs) > 1: f.set(T64[3])
         for k, ro in enumerate(regs):
             kind, rw, n = regkind(i, ro.reg)
             sz = size_override or rw // 8
             off = k * sz
-            m = mo.mem
-            bk, _, bn = regkind(i, m.base)
-            f.get(LSP if bk == 'sp' else NX + bn)
-            if m.index:
-                ik = regkind(i, m.index)
-                f.get(NX + ik[2])
-                if mo.ext == 3: f.i64c(0xffffffff); f.op(I64['and_'])
-                elif mo.ext == 7: f.op(0xc4)
-                if mo.shift.type and mo.shift.value: f.i64c(mo.shift.value); f.op(I64['shl'])
-                f.op(I64['add'])
-            d = (0 if (post is not None or pre) else m.disp) + off
-            if d: f.i64c(d); f.op(I64['add'])
+            if len(regs) > 1:
+                f.get(T64[3])
+                if off: f.i64c(off); f.op(I64['add'])
             f.op(0xa7)
             if kind == 'v':
                 if store:
@@ -469,7 +474,9 @@ def translate(fstart, fend):
                         f.simd({('add', 1): 0x6e, ('sub', 1): 0x71, ('add', 9): 0xae, ('sub', 9): 0xb1, ('mul', 9): 0xb5, ('add', 12): 0xce, ('sub', 12): 0xd1, ('mul', 12): 0xd5}[(m, vas)])
                     f.set(LVR + dn)
                 elif m == 'movi' and ops[0].vas in (1, 9) and ops[1].type == A.ARM64_OP_IMM:
-                    vn = regkind(i, ops[0].reg)[2]; v = ops[1].imm << (ops[1].shift.value if ops[1].shift.type == 1 else 0)
+                    vn = regkind(i, ops[0].reg)[2]; v = ops[1].imm; sh = ops[1].shift.value
+                    if ops[1].shift.type == A.ARM64_SFT_LSL: v <<= sh
+                    elif ops[1].shift.type == A.ARM64_SFT_MSL: v = (v << sh) | ((1 << sh) - 1)   # (msl shifts ones in)
                     if ops[0].vas == 1: f.i32c(v & 0xff); f.simd(0x0f)
                     else: f.i32c(v); f.simd(0x11)
                     f.set(LVR + vn)
@@ -479,8 +486,14 @@ def translate(fstart, fend):
                     d = ops[0]; w = width(i, d.reg)
                     if regkind(i, d.reg)[0] == 'v':
                         s = ops[1]
-                        if s.type == A.ARM64_OP_REG and regkind(i, s.reg)[0] == 'v' and d.vector_index == -1:
+                        if s.type == A.ARM64_OP_REG and regkind(i, s.reg)[0] == 'v' and d.vector_index == -1 and s.vector_index == -1:
                             f.get(LVR + regkind(i, s.reg)[2]); f.set(LVR + regkind(i, d.reg)[2])
+                        elif s.type == A.ARM64_OP_REG and regkind(i, s.reg)[0] == 'v' and d.vector_index == -1 and width(i, d.reg) in (32, 64):
+                            # (mov d0, v1.d[1]: the lane into a scalar, the rest of the register zero)
+                            w64 = width(i, d.reg) == 64
+                            const(64 if w64 else 32, 0); f.simd(18 if w64 else 17)
+                            f.get(LVR + regkind(i, s.reg)[2]); f.simd(29 if w64 else 27); f.b += bytes([s.vector_index])
+                            f.simd(30 if w64 else 28); f.b += bytes([0]); f.set(LVR + regkind(i, d.reg)[2])
                         elif s.type == A.ARM64_OP_REG and d.vector_index != -1 and regkind(i, s.reg)[:2] == ('x', 64):
                             vn = regkind(i, d.reg)[2]
                             f.get(LVR + vn); rget(i, s.reg, 64); f.simd(30); f.b += bytes([d.vector_index]); f.set(LVR + vn)
