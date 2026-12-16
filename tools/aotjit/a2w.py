@@ -178,6 +178,19 @@ def translate(fstart, fend):
             if m != 'bl':
                 for o in i.operands:
                     if o.type == A.ARM64_OP_IMM and fstart <= o.imm < fend and m != 'brk': leaders.add(o.imm)
+    # a switch's jump table: clang's br x follows (within a few instructions) x = the table's base + an entry << 2
+    def jtab(a):
+        i = insns.get(a)
+        if i is None or i.mnemonic != 'br': return False
+        for b in range(a - 4, max(fstart, a - 16) - 4, -4):
+            p = insns.get(b)
+            if p is not None and p.mnemonic == 'add' and len(p.operands) == 3 and p.operands[0].reg == i.operands[0].reg \
+                    and p.operands[2].type == A.ARM64_OP_REG and p.operands[2].shift.type == 1 and p.operands[2].shift.value == 2:
+                return True
+        return False
+    if any(jtab(a) for a in addrs):
+        leaders |= {a for a in addrs if a in insns}; inbr = True
+    else: inbr = False
     bbs = sorted(leaders); bbi = {a: k for k, a in enumerate(bbs)}; nb = len(bbs)
     # registers the function names
     used = set(); written = set()
@@ -522,8 +535,22 @@ def translate(fstart, fend):
                     rget(i, d.reg, w); const(w, ~mask); f.op(T(w)['and_'])
                     rget(i, ops[1].reg, w); const(w, lsb); f.op(T(w)['shl']); const(w, mask); f.op(T(w)['and_']); f.op(T(w)['or_'])
                     rset_end(i, d.reg, w)
-                elif m in ('ubfx', 'sbfx', 'ubfiz', 'sxtw', 'uxtw', 'sxtb', 'uxtb', 'sxth', 'uxth'):
-                    raise Unsupported(m)
+                elif m in ('sxtw', 'sxtb', 'sxth'):
+                    d = ops[0]; w = width(i, d.reg)
+                    rget(i, ops[1].reg, 64); f.op({'sxtb': 0xc2, 'sxth': 0xc3, 'sxtw': 0xc4}[m])
+                    if w == 32: f.op(0xa7)
+                    rset_end(i, d.reg, w)
+                elif m in ('uxtw', 'uxtb', 'uxth'):
+                    d = ops[0]; w = width(i, d.reg)
+                    rget(i, ops[1].reg, w); const(w, {'uxtb': 0xff, 'uxth': 0xffff, 'uxtw': 0xffffffff}[m]); f.op(T(w)['and_'])
+                    rset_end(i, d.reg, w)
+                elif m in ('ubfx', 'sbfx', 'ubfiz'):
+                    d = ops[0]; w = width(i, d.reg); lsb, wd = ops[2].imm, ops[3].imm
+                    rget(i, ops[1].reg, w)
+                    if m == 'ubfx': const(w, lsb); f.op(T(w)['shr_u']); const(w, (1 << wd) - 1); f.op(T(w)['and_'])
+                    elif m == 'sbfx': const(w, w - lsb - wd); f.op(T(w)['shl']); const(w, w - wd); f.op(T(w)['shr_s'])
+                    else: const(w, (1 << wd) - 1); f.op(T(w)['and_']); const(w, lsb); f.op(T(w)['shl'])
+                    rset_end(i, d.reg, w)
                 elif m in ('csel', 'csinc', 'csinv', 'csneg'):
                     d = ops[0]; w = width(i, d.reg)
                     rget(i, ops[1].reg, w); rget(i, ops[2].reg, w)
@@ -596,6 +623,12 @@ def translate(fstart, fend):
                     f.i64c(a + 4); f.set(NX + 30); call_known(ops[0].imm, False)
                 elif m == 'blr':
                     call_reg(i, ops[0].reg, False, a + 4)
+                elif m == 'br' and inbr and jtab(a):   # inside the function: its block (every address leads one); else a tail call
+                    n = regkind(i, ops[0].reg)[2]
+                    f.get(NX + n); f.i64c(fstart); f.op(I64['sub']); f.i64c(fend - fstart); f.op(I64['lt_u']); f.op(0x04, 0x40)
+                    count(); f.get(NX + n); f.i64c(fstart); f.op(I64['sub']); f.i64c(2); f.op(I64['shr_u']); f.op(0xa7); f.set(LBB)
+                    f.op(0x0c); f.b += uleb(nb - 1 - k + 1); f.op(0x0b)
+                    call_reg(i, ops[0].reg, True); ended = True
                 elif m == 'br':
                     call_reg(i, ops[0].reg, True); ended = True
                 elif m == 'ret':
