@@ -7,9 +7,11 @@ measured:
   node: 24.22.3 (*What was measured*); 22.23.5 for the overnight branches and from *Against a JIT that writes wasm* on
   host: the 4-core x86-64 test VM, nothing else running
 status: research; tools/aotjit and the lifter options it uses (LIFTER_A64_JIT, LIFTER_A64_ONLY, LIFTER_A64_TARGETS);
-  the overnight branches a64-fma-test, a64-relaxed-fma, a64-hle, a64-flags, a64-xregs, a64-hybrid and a64-live;
+  the overnight branches a64-fma-test, a64-relaxed-fma, a64-hle, a64-flags, a64-xregs, a64-hybrid, a64-live and
+  a64-interp;
   tools/aotjit/a2w.py and vsjit.sh, a simple AArch64-to-wasm translator to measure against; tools/aotjit/hybrid.sh,
-  the two in one wasm process; tools/aotjit/live.sh, the tier-up from one to the other while the program runs
+  the two in one wasm process; tools/aotjit/live.sh, the tier-up from one to the other while the program runs;
+  LIFTER_A64_LOCALS, the registers of chunks that call nothing in locals
 ---
 
 # iOS in a tab with a JIT: what pisco's lifted code adds
@@ -50,6 +52,10 @@ compiles it.
   and the module loads into the running process in about 1 ms. The runs after it were within about a fifth of
   everything lifted, message sends and virtual calls 4 to 5 times faster than the first, with no restart and no
   profile made beforehand (*Tiering up while it runs*, below).
+- **An interpreter's switch tiers up too.** A bytecode interpreter (a jump table, as a script engine without its
+  JIT is) ran 1.7 times the translator's speed lifted, and twice as fast again once the lifted code kept the guest's
+  registers in wasm locals inside chunks that call nothing: a frame's worth went from 5.0 to 2.5 ms after the
+  tier-up (*An interpreter's switch, and registers in locals*, below).
 - **The cost is compiling.** clang `-O2` took 0.4 s for the benchmark's 773 instructions (about 2,000 instructions
   a second, natively). So only hot code is worth lifting, in the background, and kept once compiled.
 - **Float in wasm can be nearly twice as fast** where the browser fuses multiply-adds: wasm's relaxed SIMD
@@ -143,6 +149,9 @@ the x86 VM, median of 5 to 11, ms; all checksums the host build's:
 - **`a64-live`**: `tools/aotjit/live.sh`, the tier-up from a2w.py to pisco while the program runs, on the JIT's own
   profile (*Tiering up while it runs*, below), with up to 64 call targets a site (*Many targets a site*, and
   `fixtures/a64mega`); `A_FIXED` in `rt/linux-a64/a64.h`; `tests/a64live`.
+- **`a64-interp`**: `fixtures/a64interp`, a bytecode interpreter's switch through the live tier-up; a2w.py's jump
+  tables; `LIFTER_A64_LOCALS=1`, the registers of a chunk that calls nothing in locals (*An interpreter's switch, and
+  registers in locals*, below). Off with `LIFTER_A64_XREGS`, which keeps them as scalars already.
 
 The relaxed fused multiply-add with the JIT's call targets and LTO, against main (median of 7; the benchmark has no
 big copies, and the flags are left off):
@@ -335,6 +344,36 @@ calls 7.0 to 16.7): each method ran 3,000 times a frame, under the 10,000 that m
 stayed in the translator, and every call to one from the lifted loop crossed and copied the registers both ways.
 `live.mjs` now lifts the targets the hot code's call sites saw as well, however few times each was called: the
 lifted code calls them directly, and clang inlines them.
+
+## An interpreter's switch, and registers in locals
+
+Much of what an app runs is a `switch`, and a script engine without its JIT (JavaScriptCore on iOS without JIT
+entitlements) is one large switch run millions of times. clang compiles one to a jump table: a `br` through a
+register to a block of the same function. `fixtures/a64interp` is such an interpreter (17 bytecodes; work 0 runs a
+36-bytecode loop 3 million times, work 1 30,000 times, a frame's worth), and `FIXTURE=a64interp tools/aotjit/live.sh`
+runs it. a2w.py follows clang's jump table now: a `br` whose register was just set to a table's base plus an entry
+shifted by two goes to its block through the function's loop head, every address of such a function leading a block
+(what a JIT that recovers the table would do). pisco's lift goes back to its chunk's `dispatch` switch.
+
+The lift was 1.7 times the JIT, not more: its registers are the global `X`, and every bytecode's block loads and
+stores the ones it uses, where a2w.py's are wasm locals. `LIFTER_A64_LOCALS=1` gives a chunk that calls no other code
+a local copy of the registers it names (it shadows `X`), loaded at its entry and stored back before each return, so
+clang keeps them in registers across the dispatch. `tools/aotjit/live-lift.sh` turns it on. Node, ms:
+
+| work | a2w.py alone | pisco | pisco, registers in locals | tier-up, before | tier-up, after |
+|---|---|---|---|---|---|
+| interpreter, 3 million loops | 637 | 367 | 310 | 480 | 258 to 366 |
+| interpreter, a frame | 7.3 | 3.8 | 3.2 | 5.0 | 2.5 |
+
+The first three columns are medians of 9 with `hyb.mjs`, the last two medians of runs 3 to 8 of two `live.sh`
+rounds each, without and with the locals (the first run is in the translator). Three ideas did not pay:
+
+- **Locals in every chunk**, stored back before each call and loaded after it: objc 235 to 491 ms and virt 355 to
+  534 in fixtures/a64bench, because every call moved every register the chunk names. Only chunks that call nothing
+  get them; with that, fixtures/a64bench and a64mega's frames are the same within noise.
+- **The flags in locals too** (the flag helpers of `a64.h` as macros): the interpreter went from 286 to 377 ms.
+- **A dense dispatch**, a table of the chunk's addresses and one `br_table` in place of a switch on sparse addresses:
+  no faster natively (250 and 270 ms), so not tried in wasm.
 
 ## How the two would work together in unkernel
 

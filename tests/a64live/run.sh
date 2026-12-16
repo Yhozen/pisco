@@ -5,7 +5,8 @@
 # process, and the runs after the tier-up give the same checksums with the tiered functions entered at most a tenth
 # as often from the JIT (live.mjs fails otherwise). Three runs of the workloads that cross (fib, objc, virt), then
 # fixtures/a64mega's call site with 64 targets: the JIT's profile must have kept most of them; and its frame-sized
-# sends, lifted in the background while 200 frames go on (live.mjs fails when the tier-up has not come by the last)
+# sends, lifted in the background while 200 frames go on (live.mjs fails when the tier-up has not come by the last);
+# and fixtures/a64interp's bytecode interpreter, whose switch is a br through a jump table in the JIT and the lift
 set -euo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd); o=$(mktemp -d); trap 'rm -rf "$o"' EXIT
 KS="0 5 6" OUT="$o/b" "$R/tools/aotjit/live.sh" 3 1 > "$o/out" || { cat "$o/out"; echo "a64live: the tier-up failed"; exit 1; }
@@ -15,4 +16,6 @@ t=$(sed -n 's/^  tier-up: .* chunks, \([0-9]*\) call targets.*/\1/p' "$o/mega")
 [ "${t:-0}" -ge 40 ] || { cat "$o/mega"; echo "a64live: the JIT kept ${t:-no} call targets for a64mega's 64"; exit 1; }
 FRAMES=1 KS=5 OUT="$o/f" "$R/tools/aotjit/live.sh" 200 10 > "$o/frames" || { cat "$o/frames"; echo "a64live: the tier-up in the background failed"; exit 1; }
 grep -q 'after the tier-up' "$o/frames" || { cat "$o/frames"; exit 1; }
-echo "fib, objc and virt tier up from a2w.py's JIT to pisco's lifted code while they run, in one wasm process: same checksums; a64mega's site with 64 targets: $t kept; its frames tier up in the background: $(sed -n 's/^  median: //p' "$o/frames")"
+FIXTURE=a64interp KS=1 OUT="$o/i" "$R/tools/aotjit/live.sh" 3 1 > "$o/interp" || { cat "$o/interp"; echo "a64live: a64interp's tier-up failed"; exit 1; }
+grep -q '^  tier-up: 1 chunks' "$o/interp" || { cat "$o/interp"; echo "a64live: a64interp's interpreter did not tier up"; exit 1; }
+echo "fib, objc and virt tier up from a2w.py's JIT to pisco's lifted code while they run, in one wasm process: same checksums; a64mega's site with 64 targets: $t kept; its frames tier up in the background: $(sed -n 's/^  median: //p' "$o/frames"); a64interp's interpreter tiers up"
