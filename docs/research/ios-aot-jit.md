@@ -634,7 +634,11 @@ Most of those 7 s were the frame's chunk alone, and most of that was the irreduc
 entered again after each of its 512 calls, so its loop had 513 entries. That entry is for a call that does not come
 back where it was made from (a `longjmp`, an exception), which a function with only the lifter to run it needs. With
 the JIT beside it, `LIFTER_A64_NORET=1` drops those entries, and when such a call happens the JIT runs the rest of
-the function (`a_jit`), as it runs any code that is not lifted. A chunk with no calls keeps its old form, as it is the
+the function (`a_jit`), as it runs any code that is not lifted. That asks of the JIT that it can start in the
+middle of a function, at the address after a call: a JIT of blocks, as QEMU's and most are, starts anywhere, while
+`a2w.py`, which translates whole functions and follows the guest's calls with wasm's own, cannot run a `longjmp` at
+all, lifted code or not (a fixture that tried trapped in its first run, in the JIT), so nothing here exercises that
+path. A chunk with no calls keeps its old form, as it is the
 kind whose registers stay in locals (with the `a_jit` fallback there too, the interpreter ran in 5 ms instead of
 2.6). The lift without the option is byte for byte the same. Frames after the re-tier, ms, two runs each,
 alternating:
