@@ -1927,8 +1927,16 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
             if n.len() != 1 { return None; }
             let mem_ok = !text.contains("LD(") || (loads.contains(&m) && !ins.wb);
             let bad = ["ST(", "return", "goto", "a_finish", "a_chunk", "a_jit", "a_run", "trap(", "SYS(", "SVC80(", "VR[", "TPIDR", "memcpy", "dispatch"];
-            let sp = text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|w| w == "SP");
-            if !mem_ok || sp || bad.iter().any(|b| text.contains(b)) { return None; }
+            // (what a miss would leave behind for the call to do again: a write to memory by an atomic, which is not ST,
+            // or to a SIMD&FP register, which are not the copy's own; the copy names X alone, and the flags, by
+            // A_FLAGS_ABI's macros. A SIMD&FP register as the first operand is one written, but for the compares)
+            let words: Vec<&str> = text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).collect();
+            let sp = words.contains(&"SP");
+            let atomic = words.iter().any(|w| matches!(*w, "ARMW" | "ACAS") || w.starts_with("__atomic") || w.starts_with("__sync"));
+            let simd_w = !matches!(m, "fcmp" | "fcmpe" | "fccmp" | "fccmpe") && ins.ops.first().is_some_and(|o| {
+                rname(o.reg).is_some_and(|r| matches!(r.as_bytes(), [b'b' | b'h' | b's' | b'd' | b'q' | b'v', d, ..] if d.is_ascii_digit()))
+            });
+            if !mem_ok || sp || atomic || simd_w || bad.iter().any(|b| text.contains(b)) { return None; }
             out += &text; a = n[0];
         }
     };
@@ -2147,13 +2155,14 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
 // and a store at every use that crosses a block. A chunk that indexes X with anything but a constant is left alone
 // LIFTER_A64_IC's functions keep the flags in locals of their own: A_FLAGS_ABI's macros, which write whichever N, Z, C
 // and V are in scope, in place of the runtime's own for the function (whichever they are), and its own back after it
-const IC_FLAGS_IN: &str = "#pragma push_macro(\"ADDC64\")\n#pragma push_macro(\"ADDC32\")\n#pragma push_macro(\"LOG64\")\n#pragma push_macro(\"LOG32\")\n#pragma push_macro(\"NZCVI\")\n#undef ADDC64\n#undef ADDC32\n#undef LOG64\n#undef LOG32\n#undef NZCVI\n\
+const IC_FLAGS_IN: &str = "#pragma push_macro(\"ADDC64\")\n#pragma push_macro(\"ADDC32\")\n#pragma push_macro(\"LOG64\")\n#pragma push_macro(\"LOG32\")\n#pragma push_macro(\"NZCVI\")\n#pragma push_macro(\"FCMP\")\n#undef ADDC64\n#undef ADDC32\n#undef LOG64\n#undef LOG32\n#undef NZCVI\n#undef FCMP\n\
 #define ADDC64(x_, y_, c_) ({ u64 F_a = (x_), F_b = (y_); u32 F_c = (c_); u64 F_r = F_a + F_b + F_c; u128 F_w = (u128)F_a + F_b + F_c; N = F_r >> 63; Z = F_r == 0; C = (u32)(F_w >> 64); V = (((F_a ^ F_r) & (F_b ^ F_r)) >> 63) & 1; F_r; })\n\
 #define ADDC32(x_, y_, c_) ({ u32 F_a = (x_), F_b = (y_); u32 F_c = (c_); u32 F_r = F_a + F_b + F_c; u64 F_w = (u64)F_a + F_b + F_c; N = F_r >> 31; Z = F_r == 0; C = (u32)(F_w >> 32); V = (((F_a ^ F_r) & (F_b ^ F_r)) >> 31) & 1; F_r; })\n\
 #define LOG64(x_) ({ u64 F_r = (x_); N = F_r >> 63; Z = F_r == 0; C = 0; V = 0; F_r; })\n\
 #define LOG32(x_) ({ u32 F_r = (x_); N = F_r >> 31; Z = F_r == 0; C = 0; V = 0; F_r; })\n\
-#define NZCVI(x_) do { u32 F_f = (x_); N = (F_f >> 3) & 1; Z = (F_f >> 2) & 1; C = (F_f >> 1) & 1; V = F_f & 1; } while (0)";
-const IC_FLAGS_OUT: &str = "#undef ADDC64\n#undef ADDC32\n#undef LOG64\n#undef LOG32\n#undef NZCVI\n#pragma pop_macro(\"ADDC64\")\n#pragma pop_macro(\"ADDC32\")\n#pragma pop_macro(\"LOG64\")\n#pragma pop_macro(\"LOG32\")\n#pragma pop_macro(\"NZCVI\")";
+#define NZCVI(x_) do { u32 F_f = (x_); N = (F_f >> 3) & 1; Z = (F_f >> 2) & 1; C = (F_f >> 1) & 1; V = F_f & 1; } while (0)\n\
+#define FCMP(x_, y_) do { double F_x = (x_), F_y = (y_); if (F_x != F_x || F_y != F_y) NZCVI(3); else if (F_x == F_y) NZCVI(6); else if (F_x < F_y) NZCVI(8); else NZCVI(2); } while (0)";
+const IC_FLAGS_OUT: &str = "#undef ADDC64\n#undef ADDC32\n#undef LOG64\n#undef LOG32\n#undef NZCVI\n#undef FCMP\n#pragma pop_macro(\"ADDC64\")\n#pragma pop_macro(\"ADDC32\")\n#pragma pop_macro(\"LOG64\")\n#pragma pop_macro(\"LOG32\")\n#pragma pop_macro(\"NZCVI\")\n#pragma pop_macro(\"FCMP\")";
 
 fn localize(out: &mut Vec<String>) {
     let mut regs: BTreeSet<usize> = BTreeSet::new();
