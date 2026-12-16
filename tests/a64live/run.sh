@@ -66,9 +66,10 @@ FIXTURE=sites ASYNC=1 QUIET=1 OUT="$o/st" "$R/tools/aotjit/live.sh" 200 10 > "$o
 sj=$(sed -n 's/^  median: \([0-9.]*\) ms in the JIT.*/\1/p' "$o/sites"); sr=$(sed -n 's/^  median after the re-tier: \([0-9.]*\) ms.*/\1/p' "$o/sites")
 [ -n "$sr" ] && awk -v j="$sj" -v r="$sr" 'BEGIN { exit !(r < j) }' ||
   { cat "$o/sites"; echo "a64live: the frames of sends to 512 classes were not faster lifted (${sr:-none} ms) than in the JIT ($sj ms)"; exit 1; }
-# and that re-tier, 515 chunks, a frame of 512 calls among them, must lift and compile in under 15 s (it took 22 to 28)
+# and that re-tier, 515 chunks, a frame of 512 calls in a loop among them, must lift and compile in under 5 s (it took
+# 22 to 28 with LTO, 7 to 8 without)
 sc=$(sed -n 's/^  re-tier: .* lift and compile \([0-9]*\) ms.*/\1/p' "$o/sites")
-[ -n "$sc" ] && [ "$sc" -lt 15000 ] ||
+[ -n "$sc" ] && [ "$sc" -lt 5000 ] ||
   { cat "$o/sites"; echo "a64live: the re-tier of the frame of sends to 512 classes took ${sc:-?} ms to lift and compile"; exit 1; }
 FIXTURE=a64interp KS=1 OUT="$o/i" "$R/tools/aotjit/live.sh" 3 1 > "$o/interp" || { cat "$o/interp"; echo "a64live: a64interp's tier-up failed"; exit 1; }
 grep -q '^  tier-up: 1 chunks' "$o/interp" || { cat "$o/interp"; echo "a64live: a64interp's interpreter did not tier up"; exit 1; }
