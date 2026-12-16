@@ -15,7 +15,8 @@ status: research; tools/aotjit and the lifter options it uses (LIFTER_A64_JIT, L
   tools/aotjit/compilecost.sh, what a framework's worth costs to lift, compile and load; LIFTER_A64_NOSEGS and
   LIFTER_A64_SERVE, a lift of a few chunks of a big program; live.mjs's SHARED and tools/aotjit/shared.sh, a
   framework's lifted code kept for the next program; live-glue.c's CROSS, the callers that keep crossing into lifted
-  code lifted too, and LIFTER_A64_NORET, a function's re-entry after a call left to the JIT (branch a64-cross)
+  code lifted too, LIFTER_A64_NORET, a function's re-entry after a call left to the JIT, a2w.py's CALLS, a caller's
+  calls counted as work, and live-lift.sh's LIVE_CG, no MachineLICM (branch a64-cross)
 ---
 
 # iOS in a tab with a JIT: what pisco's lifted code adds
@@ -90,7 +91,9 @@ compiles it.
   counts; once `objc_msgSend` was lifted, each of its 102,400 sends crossed from the JIT and back, and the frame ran
   slower (about 10 ms) than in the JIT (6 to 7). Counting the return address of each entry into lifted code and
   lifting the code that keeps crossing made it 3.5 to 3.7 ms, and 2.3 to 2.4 once the JIT, not the lifted code,
-  resumes a function after a call that went wrong (*One objc_msgSend, 512 classes*, below).
+  resumes a function after a call that went wrong. Counting each call as work lifts the frame in the first tier-up,
+  so no frame runs slower than in the JIT in between (5.4 to 5.5 ms); a clang flag that keeps one optimization off
+  made that lift 1.4 s instead of 4.8 (*One objc_msgSend, 512 classes*, below).
 - **The JIT makes the lifted code simpler.** A lifted function had to be enterable again after each of its calls (for
   a call that does not come back where it was made from), which made every loop with a call in it a loop with many
   entries; with a JIT beside it, the JIT can run the rest of the function in that rare case instead. Lifted loops
@@ -651,6 +654,27 @@ alternating:
 
 The interpreter (2.6 to 2.8 ms) and `fixtures/a64bench` through `live.sh` were the same within noise.
 
+That left the time between the two lifts: after the first tier-up the frame stayed in the JIT and crossed into the
+lifted `objc_msgSend` at each send, so the frames ran slower (9.8 to 11.5 ms) than before it (6.6 to 7.1), until
+the re-tier. `a2w.py` now counts each call a function makes as work, as it counts each entry and each loop
+(`CALLS`, on; `0`: off), so the frame, entered once a frame and making 512 calls, is hot with the code it calls and
+goes into the first lift. That first lift then took 4.6 to 5.2 s instead of 0.3, nearly all of it clang's
+WebAssembly Register Stackify pass on the frame's chunk: every load and store of a global (the registers) uses the same
+`i32.const 0` as its base, MachineLICM hoists that constant out of the loops into one value with thousands of uses,
+and Stackify puts a copy back at each use, shrinking the value's live interval each time, which is quadratic.
+Without MachineLICM (`live-lift.sh`'s `LIVE_CG`, default `-mllvm -disable-machine-licm`) that chunk compiled in 1.3
+s, the re-tier in 1.9 to 2.0 s instead of 2.7 to 2.8, and a64mega's frames, `fixtures/a64bench` and the framework of
+2,000 small functions (`compilecost.sh`, no gain there) ran as fast. Frames, ms, two runs each:
+
+| sends to 512 classes | in the JIT | after the first tier-up | after the re-tier | first lift | re-tier |
+|---|---|---|---|---|---|
+| calls not counted | 6.6 to 7.1 | 9.8 to 11.5 | 2.3 to 2.6 | 0.3 s | 1.9 to 2.8 s |
+| calls counted, with MachineLICM | 5.0 to 5.2 | 5.4 to 5.5 | 2.4 to 2.5 | 4.8 to 4.9 s | 2.8 s |
+| calls counted, without (now) | 6.4 to 6.5 | 5.4 to 5.5 | 2.5 to 2.6 | 1.4 s | 1.9 to 2.0 s |
+
+So no frame is slower after a tier-up than before it, and the frames are at their fastest about 3.5 s after the
+first lift starts.
+
 In an app this is the case of a view's drawing code, run once a frame and calling `objc_msgSend` many times from many
 places: it has to be lifted with what it calls, or every send pays for two crossings.
 
@@ -669,7 +693,7 @@ another). Nothing here fetches or runs Apple's code.
 | `FIXTURE=a64interp KS=1 tools/aotjit/live.sh 3 1` | a bytecode interpreter's switch, tiered up |
 | `FIXTURE=big MIN=100 tools/aotjit/live.sh 820 800` | 16 hot chunks of a 2,000-function program, with the lifter's analysis done at the start (`SERVE=0`: without) |
 | `FIXTURE=big KS=2 MIN=1 ASYNC=1 QUIET=1 RETIER=0 tools/aotjit/live.sh 300 10` | the wide frame, everything it enters lifted (about a minute of four cores) |
-| `FIXTURE=sites ASYNC=1 QUIET=1 tools/aotjit/live.sh 200 10` | a frame of sends to 512 classes through one `objc_msgSend`, its callers lifted in the re-tier (`CLASSES` sets the count) |
+| `FIXTURE=sites ASYNC=1 QUIET=1 tools/aotjit/live.sh 200 10` | a frame of sends to 512 classes through one `objc_msgSend`, lifted with what it calls (`CLASSES` sets the count) |
 | `tools/aotjit/shared.sh 40 10` (`FW=mega`) | a framework lifted in one program and loaded by the next, against that program on its own (message sends as the framework) |
 | `tools/aotjit/compilecost.sh` (`RUN=1`) | what a framework's worth costs to lift, compile and load |
 | `tools/perf/a64/ab.sh <lifter> <lifter>` | `fixtures/a64bench` lifted by two lifters, timed |
@@ -678,7 +702,7 @@ another). Nothing here fetches or runs Apple's code.
 (targets a site, 64), `ASYNC` (lift in the background; on with `FRAMES`), `QUICK` (a first lift without LTO; on with
 `ASYNC`), `RETIER` and `RETIERMIN` (the second lift, and the calls into the JIT that make a target worth it, 1,000),
 `LTOMAX` (the re-tier's size past which it has no LTO, 256 chunks), `CACHE` (a directory for the kept module), `SERVE` (the lifter started with the program; on), and `live-lift.sh`'s
-`LIVE_LTO` and `LIVE_OPT`; the lifter's `LIFTER_A64_NORET` (on; `0`: off); `SHARED` and `SHARED_AT` (the framework's module, above). `OUT` keeps `live.sh`'s files.
+`LIVE_LTO`, `LIVE_OPT` and `LIVE_CG` (clang's code generation flags, `-mllvm -disable-machine-licm`); `a2w.py`'s `CALLS` (each call counts as work; on); the lifter's `LIFTER_A64_NORET` (on; `0`: off); `SHARED` and `SHARED_AT` (the framework's module, above). `OUT` keeps `live.sh`'s files.
 
 ## How the two would work together in unkernel
 
