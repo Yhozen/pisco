@@ -625,9 +625,12 @@ fn normal(p: &Path) -> PathBuf {
 /// without them is what it was. All of them on every platform: the lifter picks its front end by the program's
 /// machine (main.rs: `is_aarch64_elf`, `is_riscv64_elf`), not by the recipe, so a variable another front end reads
 /// costs a lift again, never a wrong cache.
-const LIFT_ENV: [&str; 14] = ["LIFTER_AGAIN", "LIFTER_AGAIN_ALL", "LIFTER_MUSTTAIL", "LIFTER_PART_BYTES", "LIFTER_LOCAL_REGS",
+const LIFT_ENV: [&str; 17] = ["LIFTER_AGAIN", "LIFTER_AGAIN_ALL", "LIFTER_MUSTTAIL", "LIFTER_PART_BYTES", "LIFTER_LOCAL_REGS",
     "RV2C_CHUNK", "RV2C_LEAF", "RV2C_INLINE", "RV2C_BUDGET", "RV2C_EXPERIMENT_NORET", "RV2C_CALLX", "LIFTER_RV2C_NAMES",
-    "A2C_NO_PFUNCS", "LIFTER_A2C_NAMES"];
+    "A2C_NO_PFUNCS", "LIFTER_A2C_NAMES", "LIFTER_A64_JIT", "LIFTER_A64_ONLY", "LIFTER_A64_TARGETS"];
+/// The ones of LIFT_ENV whose value names a file the lifter reads (a JIT's profile): its line in the key has the
+/// file's sha256 too, so another profile at the same path is another lift
+const LIFT_ENV_FILES: [&str; 2] = ["LIFTER_A64_ONLY", "LIFTER_A64_TARGETS"];
 /// The ones it reads that change only what it says on stderr, or write a file of their own: not in the key. A unit
 /// test reads the lifter's sources and fails on a variable it reads that is in neither list (which list is a reading
 /// of the lifter's code: the test cannot tell).
@@ -635,7 +638,12 @@ const LIFT_ENV: [&str; 14] = ["LIFTER_AGAIN", "LIFTER_AGAIN_ALL", "LIFTER_MUSTTA
 const LIFT_ENV_NOT: [&str; 6] = ["LIFTER_DEBUG", "LIFTER_DEBUG_JMP", "LIFTER_LIST_JMP", "LIFTER_LIST_CHUNKS", "LIFTER_LIST_FLAGS", "PISCO_DOS_SPANS"];
 /// The lift key's lines for LIFT_ENV, `var` reading the environment (std::env::var_os)
 fn lift_env_key(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> String {
-    LIFT_ENV.iter().filter_map(|v| var(v).map(|x| format!("env {v}={}\n", x.to_string_lossy()))).collect()
+    LIFT_ENV.iter().filter_map(|v| var(v).map(|x| {
+        let file = if LIFT_ENV_FILES.contains(v) && !x.is_empty() {
+            match std::fs::read(&x) { Ok(d) => format!(" sha256 {}", oci::sha256(&d)), Err(_) => " unreadable".into() }
+        } else { String::new() };
+        format!("env {v}={}{file}\n", x.to_string_lossy())
+    })).collect()
 }
 
 /// `user`: a machine's program (lifter --user <name>), lifted on its own under that name
@@ -1428,6 +1436,12 @@ mod tests {
         assert_eq!(super::lift_env_key(|v| (v == "LIFTER_AGAIN").then(|| OsString::from("0"))), "env LIFTER_AGAIN=0\n");
         assert_eq!(super::lift_env_key(|v| (v == "LIFTER_LOCAL_REGS").then(|| OsString::from("1"))), "env LIFTER_LOCAL_REGS=1\n");
         assert_eq!(super::lift_env_key(|v| (v == "RV2C_CALLX").then(OsString::new)), "env RV2C_CALLX=\n");   // set but empty: RV2C_CALLX's loads change
+        // a profile's line has its file's sha256 (of "1000 2000\n" here), so a new profile at the same path is a new lift
+        let f = std::env::temp_dir().join(format!("pisco-lift-env-{}.txt", std::process::id()));
+        std::fs::write(&f, "1000 2000\n").unwrap();
+        let k = super::lift_env_key(|v| (v == "LIFTER_A64_TARGETS").then(|| f.clone().into_os_string()));
+        std::fs::remove_file(&f).unwrap();
+        assert_eq!(k, format!("env LIFTER_A64_TARGETS={} sha256 {}\n", f.display(), super::oci::sha256(b"1000 2000\n")));
         let both = |v: &str| matches!(v, "LIFTER_MUSTTAIL" | "LIFTER_AGAIN").then(|| OsString::from("2"));
         assert_eq!(super::lift_env_key(both), "env LIFTER_AGAIN=2\nenv LIFTER_MUSTTAIL=2\n");
     }
