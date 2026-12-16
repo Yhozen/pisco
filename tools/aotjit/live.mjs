@@ -107,7 +107,7 @@ const srv = process.env.SERVE == '0' ? null : (() => {
   return { ask: (only, tg, out) => new Promise(ok => { if (dead) return ok(false); waiting.push(ok); p.stdin.write(`${only} ${tg} ${out}\n`); }),
     end: () => { p.removeAllListeners('exit'); p.stdin.end(); } };
 })();
-function lift(set, base, what, extra = new Map(), lto = 'full', fixed) {
+function lift(set, base, what, extra = new Map(), lto = 'full', fixed, nocross) {
   const d = mkdtempSync(dir + '/l-');
   writeFileSync(d + '/hot.txt', [...set].map(x => x.toString(16)).join('\n') + '\n');
   writeFileSync(d + '/targets.txt', process.env.NOTARGETS ? '' : sites.map((s, i) => [s, ...seen(i), ...(extra.get(i) || [])]).filter(l => l.length > 1)
@@ -120,7 +120,7 @@ function lift(set, base, what, extra = new Map(), lto = 'full', fixed) {
   // loaded, and the hot functions pointed at it, between two runs
   const c = srv && (mkdirSync(d + '/c'), srv.ask(d + '/hot.txt', d + '/targets.txt', d + '/c'));
   return Promise.resolve(c).then(served => new Promise((ok, no) => execFile(here + 'live-lift.sh', [elf, d + '/hot.txt', d + '/targets.txt',
-    d + '/lifted.wasm', String(base), String(tb)], { env: { ...process.env, LIVE_LTO: process.env.LIVE_LTO || lto, ...(served ? { LIVE_C: d + '/c' } : {}) } }, (e, out, err) => { process.stderr.write(err); e ? no(e) : ok(() => {
+    d + '/lifted.wasm', String(base), String(tb)], { env: { ...process.env, LIVE_LTO: process.env.LIVE_LTO || lto, ...(nocross ? { LIVE_CROSS: '0' } : {}), ...(served ? { LIVE_C: d + '/c' } : {}) } }, (e, out, err) => { process.stderr.write(err); e ? no(e) : ok(() => {
     const t2 = performance.now(); if (!fixed) load(d + '/lifted.wasm', set, tb, end);
     if (fixed) { copyFileSync(d + '/lifted.wasm', SHKEY + '.wasm');
       writeFileSync(SHKEY + '.json', JSON.stringify({ set: [...set], entries: funcs.filter(f => set.has(chunkOf(f))).map(f => [f, chunkOf(f)]) })); }
@@ -148,7 +148,10 @@ function retier() {
   const ent = new Set(funcs), add = [];
   for (let i = 0; i < 65536; i++) if (m[2 * i + 1] >= BigInt(process.env.RETIERMIN || 1000) && ent.has(Number(m[2 * i]))) add.push(Number(m[2 * i]));
   const extra = new Map(); sites.forEach((s, i) => { if (hot.has(chunkOf(s)) && seen(i).length * 4 >= nt * 3) extra.set(i, add); });
-  retiered = 'lifting'; const p = lift(more, BASE + (8 << 20), 're-tier', extra), fin = f => { f(); hot = more; retiered = 'done'; };
+  // with LTO unless it is big (LTOMAX chunks, default 256): 515 chunks, a frame of 512 sends among them, took 22 to 28 s
+  // with it, 8 without, and the frame ran in 3.5 ms against 4.6 to 5.3; and with no count of the crossings into it
+  // (live-glue.c's CROSS), as nothing is lifted after it
+  retiered = 'lifting'; const p = lift(more, BASE + (8 << 20), 're-tier', extra, more.size > +(process.env.LTOMAX || 256) ? 'none' : 'full', false, true), fin = f => { f(); hot = more; retiered = 'done'; };
   if (process.env.ASYNC) p.then(f => { ready = () => fin(f); }, e => fail(e.message));
   else return p.then(fin);
 }

@@ -20,7 +20,9 @@ e=$1 h=$2 tg=$3 o=$4 mb=$5 tb=$6; d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
 # LIVE_C=dir: the lift is there already (live.mjs's lifter, which analysed the program at the start)
 if [ -n "${LIVE_C:-}" ]; then cp "$LIVE_C"/l*.c "$LIVE_C"/l_a64.h "$d"/
 else LIFTER_A64_LOCALS=${LIFTER_A64_LOCALS:-1} LIFTER_A64_NOSEGS=1 LIFTER_A64_JIT=1 LIFTER_A64_ONLY="$h" LIFTER_A64_TARGETS="$tg" "$L" "$e" "$d/l.c" > /dev/null 2>&1; fi
-{ echo '#include "l_a64.h"'; echo 'u64 a_run(u64 pc); void live_in(void), live_out(void), live_cross(void);'; for a in $(cat "$h"); do echo "u64 h_$a(u64 pc) { live_in(); live_cross(); u64 r; [[clang::noinline]] r = c_$a(pc); if (!(r & 1)) r = a_run(r); live_out(); return r; }"; done; } > "$d/h.c"
+# LIVE_CROSS=0: the entries do not count where they came from (live-glue.c's CROSS: no lift will come after this one)
+cross='live_cross();'; [ "${LIVE_CROSS:-1}" = 0 ] && cross=
+{ echo '#include "l_a64.h"'; echo 'u64 a_run(u64 pc); void live_in(void), live_out(void), live_cross(void);'; for a in $(cat "$h"); do echo "u64 h_$a(u64 pc) { live_in(); $cross u64 r; [[clang::noinline]] r = c_$a(pc); if (!(r & 1)) r = a_run(r); live_out(); return r; }"; done; } > "$d/h.c"
 # each file compiled on a core of its own, then linked
 case ${LIVE_LTO:-full} in full) lto=-flto ;; thin) lto="-flto=thin" ;; none) lto= ;; *) echo "live-lift.sh: LIVE_LTO is full, thin or none" >&2; exit 2 ;; esac
 cf=(--target=wasm32 ${LIVE_OPT:--O2} $lto -ffreestanding -nostdlib -I"$P/winc" -w -msimd128 -mbulk-memory -I"$d" -I"$R/rt"
