@@ -94,6 +94,9 @@ compiles it.
   resumes a function after a call that went wrong. Counting each call as work lifts the frame in the first tier-up,
   so no frame runs slower than in the JIT in between (5.4 to 5.5 ms); a clang flag that keeps one optimization off
   made that lift 1.4 s instead of 4.8 (*One objc_msgSend, 512 classes*, below).
+- **That leaves lifted frames within 1.3 to 1.8 times C compiled straight to wasm.** a64mega's frames, 5 to 7 ms in
+  the JIT, ran in 1.0 to 2.6 ms after the second lift, against 0.73 to 1.8 for the same C compiled for wasm (*Against
+  C compiled straight to wasm*, below).
 - **The JIT makes the lifted code simpler.** A lifted function had to be enterable again after each of its calls (for
   a call that does not come back where it was made from), which made every loop with a call in it a loop with many
   entries; with a JIT beside it, the JIT can run the rest of the function in that rare case instead. Lifted loops
@@ -677,6 +680,25 @@ first lift starts.
 
 In an app this is the case of a view's drawing code, run once a frame and calling `objc_msgSend` many times from many
 places: it has to be lifted with what it calls, or every send pays for two crossings.
+
+### Against C compiled straight to wasm
+
+How much is left above the tier-up: `fixtures/a64mega`'s frames as C compiled straight to wasm (with `fixtures/a64bench/direct.c`'s
+send in C, as `vsjit.sh` builds it), against the same frames in `live.sh` (`FRAMES=1`, 120 frames, the re-tier after
+the first lift). Node, ms a frame, medians; the C module's of 50 runs in one instance:
+
+| frame | C straight to wasm | in the JIT | after the tier-up | after the re-tier |
+|---|---|---|---|---|
+| sends, 4 targets | 0.73 to 0.79 | 6.1 | 1.3 | 1.0 |
+| sends, 64 targets | 0.88 to 0.92 | 7.3 | 2.4 | 1.3 |
+| virtual calls, 4 targets | 1.51 | 6.4 | 2.3 | 2.3 |
+| virtual calls, 64 targets | 1.45 to 1.78 | 6.0 | 5.1 | 2.6 |
+
+So the frames ran within 1.3 to 1.8 times C once the second lift was in, from 5 to 6 times in the JIT. The two
+harnesses differ (`live.sh` puts the guest's memory back before each frame, outside the time), so the ratios are
+rough. What is left is the guest's registers in memory across calls and the compare chains of the indirect branches:
+a lookup by table instead of compares past 16 targets compiled faster but ran no faster, and the registers as wasm
+globals of their own (`LIFTER_A64_XREGS=scalar`) gained nothing here.
 
 ## Running it
 
