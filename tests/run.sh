@@ -117,7 +117,7 @@
 #            this machine's clang; the cases that differ are tests/a64svc/known.txt's. a2c-rt.c's copy has the same lines
 #   a64bench tests/a64bench/run.sh: fixtures/a64bench (seven workloads, among them Objective-C-shaped message sends
 #            and C++-shaped virtual calls) built for aarch64 Linux, lifted, compiled for this machine and run; each
-#            checksum must be the host's. Then, with Unicorn, tools/aotjit/run.sh: a JIT's profile, the mix of JIT
+#            checksum must be the host's, also lifted with LIFTER_A64_LOCALS=1. Then, with Unicorn, tools/aotjit/run.sh: a JIT's profile, the mix of JIT
 #            and lifted code, the lift with the call targets the JIT saw; the same checksums. About 40 s, 5 without
 #            Unicorn. Skipped without clang's AArch64 target or ld.lld. Their times in wasm: tools/perf/a64/ab.sh
 #   a64a2w   tests/a64a2w/run.sh: tools/aotjit/a2w.py (a simple AArch64-to-wasm translator, the JIT tools/aotjit/vsjit.sh
@@ -132,7 +132,8 @@
 #            code while each runs, in one wasm process, on the JIT's own profile: the checksums must stay the same and
 #            the tiered functions must leave the JIT; and fixtures/a64mega's call site with 64 targets, of which the
 #            JIT's profile must keep at least 40; and its frame-sized sends, lifted in the background while 200 frames
-#            go on. About 15 s. Skipped as a64a2w is
+#            go on; and fixtures/a64interp's bytecode interpreter (a switch's jump table). About 20 s. Skipped as
+#            a64a2w is
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again)
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
