@@ -625,12 +625,12 @@ fn normal(p: &Path) -> PathBuf {
 /// without them is what it was. All of them on every platform: the lifter picks its front end by the program's
 /// machine (main.rs: `is_aarch64_elf`, `is_riscv64_elf`), not by the recipe, so a variable another front end reads
 /// costs a lift again, never a wrong cache.
-const LIFT_ENV: [&str; 18] = ["LIFTER_AGAIN", "LIFTER_AGAIN_ALL", "LIFTER_MUSTTAIL", "LIFTER_PART_BYTES", "LIFTER_LOCAL_REGS",
+const LIFT_ENV: [&str; 19] = ["LIFTER_AGAIN", "LIFTER_AGAIN_ALL", "LIFTER_MUSTTAIL", "LIFTER_PART_BYTES", "LIFTER_LOCAL_REGS",
     "RV2C_CHUNK", "RV2C_LEAF", "RV2C_INLINE", "RV2C_BUDGET", "RV2C_EXPERIMENT_NORET", "RV2C_CALLX", "LIFTER_RV2C_NAMES",
-    "A2C_NO_PFUNCS", "LIFTER_A2C_NAMES", "LIFTER_A64_JIT", "LIFTER_A64_ONLY", "LIFTER_A64_TARGETS", "LIFTER_A64_HLE"];
+    "A2C_NO_PFUNCS", "LIFTER_A2C_NAMES", "LIFTER_A64_JIT", "LIFTER_A64_ONLY", "LIFTER_A64_TARGETS", "LIFTER_A64_HLE", "LIFTER_A64_FLAGS"];
 /// The ones of LIFT_ENV whose value names a file the lifter reads (a JIT's profile, the routines the host does): its
 /// line in the key has the file's sha256 too, so another file at the same path is another lift
-const LIFT_ENV_FILES: [&str; 3] = ["LIFTER_A64_ONLY", "LIFTER_A64_TARGETS", "LIFTER_A64_HLE"];
+const LIFT_ENV_FILES: [&str; 3] = ["LIFTER_A64_ONLY", "LIFTER_A64_TARGETS", "LIFTER_A64_HLE", "LIFTER_A64_FLAGS"];
 /// The ones it reads that change only what it says on stderr, or write a file of their own: not in the key. A unit
 /// test reads the lifter's sources and fails on a variable it reads that is in neither list (which list is a reading
 /// of the lifter's code: the test cannot tell).
