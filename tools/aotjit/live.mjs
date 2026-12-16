@@ -7,7 +7,9 @@
 // and checksum, and the tier-up's own cost. Fails when a checksum differs from the first run's, when nothing is hot,
 // or when the tiered functions are still entered about as often after the tier-up (their callers would still be in
 // the JIT). MIN is the count that makes a function hot (default 10000); NOTARGETS=1 lifts without the targets;
-// NTARGETS is the targets a site a2w.py was built to keep (default 64, as its own default). ASYNC=1 lifts and
+// NTARGETS is the targets a site a2w.py was built to keep (default 64, as its own default). LIFTER_A64_MAXT (default
+// 1000; empty: no limit) is the most targets a site gets compares for in the lift: past that the lifted code finds the
+// target in its cache of chunks (objc_msgSend's br with 2,049 methods: frames 42 to 30 ms; with 513, compares are faster). ASYNC=1 lifts and
 // compiles in the background while the runs go on, as a browser would in a worker, and switches between two runs;
 // the runs then go on past `runs` until 20 have run lifted.
 // RETIER (on unless RETIER=0): 5 runs after the tier-up, what the lifted code went on calling the JIT for, at least
@@ -96,7 +98,7 @@ if (SH) {
 const srv = process.env.SERVE == '0' ? null : (() => {
   const p = spawn(process.env.LIFTER || here + '../../target/release/lifter', [elf, dir + '/l.c'], {
     env: { ...process.env, LIFTER_A64_SERVE: '1', LIFTER_A64_JIT: '1', LIFTER_A64_NOSEGS: '1', LIFTER_A64_LOCALS: process.env.LIFTER_A64_LOCALS || '1',
-      LIFTER_A64_NORET: process.env.LIFTER_A64_NORET || '1' },
+      LIFTER_A64_NORET: process.env.LIFTER_A64_NORET || '1', LIFTER_A64_MAXT: process.env.LIFTER_A64_MAXT ?? '1000' },
     stdio: ['pipe', 'pipe', 'ignore'] });
   const waiting = []; let dead = false;
   createInterface({ input: p.stdout }).on('line', l => {

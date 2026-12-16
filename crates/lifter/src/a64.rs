@@ -1834,6 +1834,7 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
     // took 88% of the compile of a frame's chunk with 512 calls in its loop
     let noret = jit && std::env::var("LIFTER_A64_NORET").ok().as_deref() == Some("1");
     let locals = std::env::var("LIFTER_A64_LOCALS").ok().as_deref() == Some("1");
+    let maxt: Option<usize> = std::env::var("LIFTER_A64_MAXT").ok().and_then(|v| v.parse().ok());
     // LIFTER_A64_TARGETS=<file>: lines of hex words, a call or jump site then the targets seen there (a JIT's profile):
     // blr and br at those sites call the targets' functions directly when the register holds one of them, so that
     // the C compiler can inline them; any other target goes the usual way
@@ -1925,11 +1926,11 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
                 if m == "bl" {
                     let t = ops.first().ok_or(())?.imm as i128;
                     Ok(format!("X[30]=0x{nx:x}ULL;{{u64 r_=a_finish({}(0x{}ULL));if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}", cn(chunk_of(t)), hx(t)))
-                } else if m == "blr" && targets.contains_key(&a) {
+                } else if m == "blr" && targets.get(&a).is_some_and(|t| maxt.is_none_or(|x| t.len() <= x)) {
                     let mut e = String::from("a_finish(a_chunk(t_)(t_))");
                     for &t in targets[&a].iter().rev() { if (starts.binary_search(&t).is_ok() || entries.contains(&t)) && lifted(chunk_of(t as i128)) { e = format!("(t_==0x{t:x}ULL?a_finish(c_{:x}(0x{t:x}ULL)):{e})", chunk_of(t as i128)); } }
                     Ok(format!("{{u64 t_={};X[30]=0x{nx:x}ULL;u64 r_={e};if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}", rr(&rname(ops.first().ok_or(())?.reg))?))
-                } else if m == "br" && targets.contains_key(&a) {
+                } else if m == "br" && targets.get(&a).is_some_and(|t| maxt.is_none_or(|x| t.len() <= x)) {
                     let mut e = String::new();
                     for &t in &targets[&a] { if (t < st || t >= en) && (starts.binary_search(&t).is_ok() || entries.contains(&t)) && lifted(chunk_of(t as i128)) { e += &format!("if(t_==0x{t:x}ULL)return c_{:x}(0x{t:x}ULL);", chunk_of(t as i128)); } }
                     Ok(format!("{{u64 t_={};{e}pc=t_;goto dispatch;}}", rr(&rname(ops.first().ok_or(())?.reg))?))
@@ -1975,7 +1976,11 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
     let first = e.loads.iter().min_by_key(|s| s.0).ok_or("no PT_LOAD")?;
     hdr.push(format!("const u64 a_entry = 0x{:x}ULL, a_phdr = 0x{:x}ULL; const int a_phnum = {}, a_phent = {};", e.entry, first.0 + e.phoff, e.phnum, e.phentsize));
     let decl: String = starts.iter().filter(|&&st| lifted(st)).map(|st| format!("u64 c_{st:x}(u64);\n")).collect();
-    let header = format!("{}#include \"{rt_header}\"\n{decl}{}typedef u64 (*a_fn)(u64);\nextern u64 a_ck[1024]; extern a_fn a_cf[1024];\na_fn a_chunk_slow(u64 pc);\nstatic inline a_fn a_chunk(u64 pc) {{ unsigned h = (unsigned)(pc >> 2) & 1023; return UNLIKELY(a_ck[h] != pc) ? a_chunk_slow(pc) : a_cf[h]; }}\nstatic inline u64 a_finish(u64 r) {{ while (!(r & 1)) r = a_chunk(r)(r); return r & ~1ULL; }}\n", format!("{}{}", if flags_abi { "#define A_FLAGS_ABI 1\n" } else { "" }, if xregs { "#define A_XREGS_SCALAR 1\n" } else { "" }), if jit { "u64 a_jit(u64 pc);\n" } else { "" });
+    // LIFTER_A64_MAXT=n: an indirect branch with more than n targets in LIFTER_A64_TARGETS gets none of them as compares
+    // (objc_msgSend's one br sees every method), only the cache of chunks by address. With a JIT (LIFTER_A64_JIT) that
+    // cache is 16,384 entries with a multiplicative hash instead of 1,024 by the address's low bits
+    let (nck, ckh) = if jit { (16384, "(unsigned)((pc * 0x9E3779B97F4A7C15ULL) >> 50)") } else { (1024, "(unsigned)(pc >> 2) & 1023") };
+    let header = format!("{}#include \"{rt_header}\"\n{decl}{}typedef u64 (*a_fn)(u64);\nextern u64 a_ck[{nck}]; extern a_fn a_cf[{nck}];\na_fn a_chunk_slow(u64 pc);\nstatic inline a_fn a_chunk(u64 pc) {{ unsigned h = {ckh}; return UNLIKELY(a_ck[h] != pc) ? a_chunk_slow(pc) : a_cf[h]; }}\nstatic inline u64 a_finish(u64 r) {{ while (!(r & 1)) r = a_chunk(r)(r); return r & ~1ULL; }}\n", format!("{}{}", if flags_abi { "#define A_FLAGS_ABI 1\n" } else { "" }, if xregs { "#define A_XREGS_SCALAR 1\n" } else { "" }), if jit { "u64 a_jit(u64 pc);\n" } else { "" });
     let mut main_c = vec![format!("#include \"{prog_header}\"")];
     main_c.extend(hdr);
     // the dispatch table: where each chunk starts, and its function; with LIFTER_A64_ONLY, the lifted chunks' and,
@@ -1988,8 +1993,8 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
     main_c.push(format!("static const u64 a_starts[] = {{{}}};", tbl.iter().map(|s| format!("0x{:x}ULL", s.0)).collect::<Vec<_>>().join(",")));
     main_c.push(format!("static const a_fn a_fns[] = {{{}}};", tbl.iter().map(|s| s.1.clone()).collect::<Vec<_>>().join(",")));
     if !prune { main_c.push(if jit { format!("static u64 c_none(u64 pc) {{ {to_jit} }}") } else { "static u64 c_none(u64 pc) { trap(pc, \"no translated code at this address\"); }".to_string() }); }
-    main_c.push("u64 a_ck[1024] = {[0 ... 1023] = 1}; a_fn a_cf[1024];".into());
-    main_c.push(format!("a_fn a_chunk_slow(u64 pc) {{ unsigned h = (unsigned)(pc >> 2) & 1023; int lo = 0; if (pc < 0x{:x}ULL || pc >= 0x{hi:x}ULL) return c_none; int n = {}; while (n - lo > 1) {{ int m = (lo + n) / 2; if (a_starts[m] <= pc) lo = m; else n = m; }} a_ck[h] = pc; a_cf[h] = a_fns[lo]; return a_fns[lo]; }}", starts[0], tbl.len()));
+    main_c.push(format!("u64 a_ck[{nck}] = {{[0 ... {}] = 1}}; a_fn a_cf[{nck}];", nck - 1));
+    main_c.push(format!("a_fn a_chunk_slow(u64 pc) {{ unsigned h = {ckh}; int lo = 0; if (pc < 0x{:x}ULL || pc >= 0x{hi:x}ULL) return c_none; int n = {}; while (n - lo > 1) {{ int m = (lo + n) / 2; if (a_starts[m] <= pc) lo = m; else n = m; }} a_ck[h] = pc; a_cf[h] = a_fns[lo]; return a_fns[lo]; }}", starts[0], tbl.len()));
     main_c.push(if xregs { "A_X32(A_XDEF)\nu64 a_run(u64 pc) { a_xload(); u64 r = a_finish(a_chunk(pc)(pc)); a_xsave(); return r; }".into() } else { "u64 a_run(u64 pc) { u64 r = a_finish(a_chunk(pc)(pc)); return r; }".into() });
     let main = main_c.join("\n") + "\n";
     let total: usize = chunks.iter().map(|c| c.1).sum();
