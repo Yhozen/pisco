@@ -8,10 +8,11 @@ measured:
   host: the 4-core x86-64 test VM, nothing else running
 status: research; tools/aotjit and the lifter options it uses (LIFTER_A64_JIT, LIFTER_A64_ONLY, LIFTER_A64_TARGETS);
   the overnight branches a64-fma-test, a64-relaxed-fma, a64-hle, a64-flags, a64-xregs, a64-hybrid, a64-live,
-  a64-interp and a64-retier; tools/aotjit/a2w.py and vsjit.sh, a simple AArch64-to-wasm translator to measure
-  against; tools/aotjit/hybrid.sh, the two in one wasm process; tools/aotjit/live.sh, the tier-up from one to the other while the program runs;
-  LIFTER_A64_LOCALS, the registers of chunks that call nothing in locals; live.mjs's RETIER, a second lift;
-  tools/aotjit/compilecost.sh, what a framework's worth costs to lift, compile and load
+  a64-interp, a64-retier and a64-cache; tools/aotjit/a2w.py and vsjit.sh, a simple AArch64-to-wasm translator to
+  measure against; tools/aotjit/hybrid.sh, the two in one wasm process; tools/aotjit/live.sh, the tier-up from one
+  to the other while the program runs; LIFTER_A64_LOCALS, the registers of chunks that call nothing in locals;
+  live.mjs's RETIER, a second lift, and CACHE, the lift kept; tools/aotjit/compilecost.sh, what a framework's worth
+  costs to lift, compile and load
 ---
 
 # iOS in a tab with a JIT: what pisco's lifted code adds
@@ -55,6 +56,10 @@ compiles it.
 - **And a second lift catches what the first missed.** Targets the JIT's profile had no room for kept crossing back
   into the JIT; lifting what the lifted code still calls the JIT for, in the background again, took frames of
   virtual calls with 64 targets from 5.4 to 3.1 ms and sends from 2.5 to about 1.8 (*A second lift*, below).
+- **And the lift can be kept for the next start.** With the module kept, as a browser would keep it, a second start
+  loaded it in 2.5 ms and ran frames lifted from the first: sends with 64 targets at 2.0 ms from the second frame,
+  where a start without it spent its first 60 to 100 frames in the JIT at about 7 (*Keeping the lifted module*,
+  below).
 - **An interpreter's switch tiers up too.** A bytecode interpreter (a jump table, as a script engine without its
   JIT is) ran 1.7 times the translator's speed lifted, and twice as fast again once the lifted code kept the guest's
   registers in wasm locals inside chunks that call nothing: a frame's worth went from 5.0 to 2.5 ms after the
@@ -161,6 +166,8 @@ the x86 VM, median of 5 to 11, ms; all checksums the host build's:
   `tools/aotjit/compilecost.sh`, what a framework's worth costs to lift, compile and load (*A framework's worth*).
 - **`a64-retier`**: `live.mjs`'s second lift of what the lifted code still calls the JIT for (*A second lift for what
   still goes back to the JIT*, below).
+- **`a64-cache`**: `live.mjs`'s `CACHE`, the lifted module kept for the next start (*Keeping the lifted module for
+  the next start*, below).
 
 The relaxed fused multiply-add with the JIT's call targets and LTO, against main (median of 7; the benchmark has no
 big copies, and the flags are left off):
@@ -373,6 +380,23 @@ The second lift took 0.8 s, as the first, and added 6 to 8 chunks; the four-targ
 and are not lifted again. An app's message send site sees many more targets than the profile's 64 slots hold, so a
 tier-up in steps, each from what the last one still sent back, is the shape it would take in unkernel too.
 `tests/run.sh a64live` checks that the virtual calls are lifted a second time.
+
+### Keeping the lifted module for the next start
+
+The demo restores a saved machine to reach Home in seconds; the lifted module can be kept the same way. With
+`CACHE=dir`, `live.mjs` keeps the last module it lifted (the first lift's or the second's), keyed by a hash of the
+program, the JIT's module and the workload, with the chunks it holds and where its functions go in the table, as a
+browser would keep it in its storage. A later start with the same key loads it before the first frame: no profile,
+no lift, no compile. `FRAMES=1 live.sh 30`, Node, ms a frame:
+
+| workload | first frame, JIT | frames until the lift is in | first frame, cached | from the second, cached |
+|---|---|---|---|---|
+| sends, 64 targets | 9 to 12 | 60 to 100 at about 7 | 5.9 to 6.3 | 1.9 to 2.0 |
+| virtual calls, 64 targets | 16 to 27 | 60 to 100 at about 7.5 | 5.9 to 10 | 3.1 to 4.3 |
+
+Loading the module took 2 to 2.5 ms. The first frame is V8 compiling the lifted functions as they are first called
+(Liftoff, lazily). `tests/run.sh a64live` checks that a second start loads the first one's module. In unkernel the
+key would be the code's own hash (a dyld shared cache's, or an app's binary), so one visit's lift serves the next.
 
 ## An interpreter's switch, and registers in locals
 
