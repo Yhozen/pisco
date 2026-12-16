@@ -141,7 +141,8 @@ the x86 VM, median of 5 to 11, ms; all checksums the host build's:
 - **`a64-hybrid`**: `tools/aotjit/hybrid.sh`, a2w.py's code and pisco's lifted code in one wasm process (*Both in
   one wasm process*, below); `tests/a64hyb`.
 - **`a64-live`**: `tools/aotjit/live.sh`, the tier-up from a2w.py to pisco while the program runs, on the JIT's own
-  profile (*Tiering up while it runs*, below); `A_FIXED` in `rt/linux-a64/a64.h`; `tests/a64live`.
+  profile (*Tiering up while it runs*, below), with up to 64 call targets a site (*Many targets a site*, and
+  `fixtures/a64mega`); `A_FIXED` in `rt/linux-a64/a64.h`; `tests/a64live`.
 
 The relaxed fused multiply-add with the JIT's call targets and LTO, against main (median of 7; the benchmark has no
 big copies, and the flags are left off):
