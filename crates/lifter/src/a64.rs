@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The AArch64 front end: tools/multiisa/a2c/a2c.py ported to Rust, decoding by Capstone (capstone-sys, the
-// C library built into the lifter). It writes the same C as a2c.py, byte for byte (LIFTER_A2C_NAMES=1 writes
-// a2c's file names, for diffing). One C function per chunk (a range that starts at a function); direct
-// branches are gotos, a call (bl/blr) is a nested run until the callee returns, indirect jumps go through a
-// switch over the addresses that may be jumped to (adr/adrp constants, code addresses in data, jump tables,
-// call targets). Errors where a2c.py raises (Unsupported, KeyError, IndexError, TypeError, ValueError,
+// The AArch64 front end: tools/multiisa/a2c/a2c.py ported to Rust, decoding by Capstone (capstone-sys, the C
+// library built into the lifter). It writes the same C as a2c.py, byte for byte, without the LIFTER_A64_* options
+// (LIFTER_A2C_NAMES=1 writes a2c's file names, for diffing). One C function per chunk (a range that starts at a
+// function); direct branches are gotos, a call (bl/blr) is a nested run until the callee returns, indirect jumps
+// go through a switch over the addresses that may be jumped to (adr/adrp constants, code addresses in data, jump
+// tables, call targets). Errors where a2c.py raises (Unsupported, KeyError, IndexError, TypeError, ValueError,
 // AttributeError) are Err(()) here, and become the same trap ("not translated: ...").
 use capstone_sys as cs;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -1813,9 +1813,34 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
     let mut bounds = starts.clone(); bounds.push(hi);
     let mut chunks: Vec<(u64, usize, String)> = Vec::new();
     let mut unsup: Vec<(String, usize)> = Vec::new();
+    // A chunk's function returns where the guest goes next: with bit 0 set when a ret got there (a_finish stops),
+    // clear when a branch left the chunk (a_finish looks up the code there and goes on). Code is 4-aligned.
+    // LIFTER_A64_JIT=1: code with no translation is handed to a_jit (an emulator's, which runs it until the function
+    // returns, and returns that address with bit 0 set: tools/aotjit) instead of trapping; LIFTER_A64_ONLY=<file of hex addresses>: only the functions that
+    // start there are translated (the hot ones, from a profile), every other one goes to a_jit as it is
+    let jit = std::env::var("LIFTER_A64_JIT").ok().as_deref() == Some("1");
+    // LIFTER_A64_TARGETS=<file>: lines of hex words, a call or jump site then the targets seen there (a JIT's profile):
+    // blr and br at those sites call the targets' functions directly when the register holds one of them, so that
+    // the C compiler can inline them; any other target goes the usual way
+    let targets: std::collections::BTreeMap<u64, Vec<u64>> = match std::env::var("LIFTER_A64_TARGETS") {
+        Ok(f) if !f.is_empty() => std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}"))?.lines().filter_map(|l| {
+            let w: Vec<u64> = l.split_whitespace().filter_map(|x| u64::from_str_radix(x.trim_start_matches("0x"), 16).ok()).collect();
+            if w.len() >= 2 { Some((w[0], w[1..].to_vec())) } else { None } }).collect(),
+        _ => Default::default(),
+    };
+    let only: Option<BTreeSet<u64>> = match std::env::var("LIFTER_A64_ONLY") {
+        Ok(f) if !f.is_empty() => Some(std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}"))?.split_whitespace()
+            .map(|w| u64::from_str_radix(w.trim_start_matches("0x"), 16).map_err(|e| format!("{f}: {w}: {e}"))).collect::<Result<_, _>>()?),
+        _ => None,
+    };
+    if only.is_some() && !jit { return Err("LIFTER_A64_ONLY needs LIFTER_A64_JIT=1 (the functions left out run in a_jit)".into()); }
     for (k, &st) in starts.iter().enumerate() {
         let en = bounds[k + 1];
         let mut out: Vec<String> = Vec::new();
+        if only.as_ref().is_some_and(|o| !o.contains(&st)) {
+            chunks.push((st, 0, format!("u64 c_{st:x}(u64 pc) {{ return a_jit(pc); }}")));
+            continue;
+        }
         out.push(format!("u64 c_{st:x}(u64 pc) {{"));
         out.push(format!("if(pc==0x{st:x}ULL)goto L{st:x};"));
         let mut sw = String::from("dispatch: switch(pc){");
@@ -1839,10 +1864,18 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
                 if m == "bl" {
                     let t = ops.first().ok_or(())?.imm as i128;
                     Ok(format!("X[30]=0x{nx:x}ULL;{{u64 r_=a_finish(c_{:x}(0x{}ULL));if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}", chunk_of(t), hx(t)))
+                } else if m == "blr" && targets.contains_key(&a) {
+                    let mut e = String::from("a_finish(a_chunk(t_)(t_))");
+                    for &t in targets[&a].iter().rev() { if starts.binary_search(&t).is_ok() || entries.contains(&t) { e = format!("(t_==0x{t:x}ULL?a_finish(c_{:x}(0x{t:x}ULL)):{e})", chunk_of(t as i128)); } }
+                    Ok(format!("{{u64 t_={};X[30]=0x{nx:x}ULL;u64 r_={e};if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}", rr(&rname(ops.first().ok_or(())?.reg))?))
+                } else if m == "br" && targets.contains_key(&a) {
+                    let mut e = String::new();
+                    for &t in &targets[&a] { if (t < st || t >= en) && (starts.binary_search(&t).is_ok() || entries.contains(&t)) { e += &format!("if(t_==0x{t:x}ULL)return c_{:x}(0x{t:x}ULL);", chunk_of(t as i128)); } }
+                    Ok(format!("{{u64 t_={};{e}pc=t_;goto dispatch;}}", rr(&rname(ops.first().ok_or(())?.reg))?))
                 } else if m == "blr" {
                     Ok(format!("{{u64 t_={};X[30]=0x{nx:x}ULL;u64 r_=a_finish(a_chunk(t_)(t_));if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}", rr(&rname(ops.first().ok_or(())?.reg))?))
                 } else if m == "ret" {
-                    Ok(format!("A_RET=1;return {};", if !ops.is_empty() { rr(&rname(ops[0].reg))? } else { "X[30]".into() }))
+                    Ok(format!("return ({})|1;", if !ops.is_empty() { rr(&rname(ops[0].reg))? } else { "X[30]".into() }))
                 } else { one(&mut cx, m, a, nx) }
             })();
             let body = match body {
@@ -1873,14 +1906,14 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
     let first = e.loads.iter().min_by_key(|s| s.0).ok_or("no PT_LOAD")?;
     hdr.push(format!("const u64 a_entry = 0x{:x}ULL, a_phdr = 0x{:x}ULL; const int a_phnum = {}, a_phent = {};", e.entry, first.0 + e.phoff, e.phnum, e.phentsize));
     let decl: String = starts.iter().map(|st| format!("u64 c_{st:x}(u64);\n")).collect();
-    let header = format!("#include \"{rt_header}\"\n{decl}typedef u64 (*a_fn)(u64);\nextern int A_RET;\na_fn a_chunk(u64 pc);\nstatic inline u64 a_finish(u64 r) {{ while (!A_RET) r = a_chunk(r)(r); A_RET = 0; return r; }}\n");
+    let header = format!("#include \"{rt_header}\"\n{decl}{}typedef u64 (*a_fn)(u64);\nextern u64 a_ck[1024]; extern a_fn a_cf[1024];\na_fn a_chunk_slow(u64 pc);\nstatic inline a_fn a_chunk(u64 pc) {{ unsigned h = (unsigned)(pc >> 2) & 1023; return UNLIKELY(a_ck[h] != pc) ? a_chunk_slow(pc) : a_cf[h]; }}\nstatic inline u64 a_finish(u64 r) {{ while (!(r & 1)) r = a_chunk(r)(r); return r & ~1ULL; }}\n", if jit { "u64 a_jit(u64 pc);\n" } else { "" });
     let mut main_c = vec![format!("#include \"{prog_header}\"")];
     main_c.extend(hdr);
     main_c.push(format!("static const u64 a_starts[] = {{{}}};", starts.iter().map(|s| format!("0x{s:x}ULL")).collect::<Vec<_>>().join(",")));
     main_c.push(format!("static const a_fn a_fns[] = {{{}}};", starts.iter().map(|s| format!("c_{s:x}")).collect::<Vec<_>>().join(",")));
-    main_c.push("static u64 c_none(u64 pc) { trap(pc, \"no translated code at this address\"); }".into());
-    main_c.push("static u64 a_ck[1024]; static a_fn a_cf[1024];".into());
-    main_c.push(format!("a_fn a_chunk(u64 pc) {{ unsigned h = (unsigned)(pc >> 2) & 1023; if (a_ck[h] == pc && a_cf[h]) return a_cf[h]; int lo = 0; if (pc < 0x{:x}ULL || pc >= 0x{hi:x}ULL) return c_none; int n = {}; while (n - lo > 1) {{ int m = (lo + n) / 2; if (a_starts[m] <= pc) lo = m; else n = m; }} a_ck[h] = pc; a_cf[h] = a_fns[lo]; return a_fns[lo]; }}", starts[0], starts.len()));
+    main_c.push(if jit { "static u64 c_none(u64 pc) { return a_jit(pc); }".into() } else { "static u64 c_none(u64 pc) { trap(pc, \"no translated code at this address\"); }".to_string() });
+    main_c.push("u64 a_ck[1024] = {[0 ... 1023] = 1}; a_fn a_cf[1024];".into());
+    main_c.push(format!("a_fn a_chunk_slow(u64 pc) {{ unsigned h = (unsigned)(pc >> 2) & 1023; int lo = 0; if (pc < 0x{:x}ULL || pc >= 0x{hi:x}ULL) return c_none; int n = {}; while (n - lo > 1) {{ int m = (lo + n) / 2; if (a_starts[m] <= pc) lo = m; else n = m; }} a_ck[h] = pc; a_cf[h] = a_fns[lo]; return a_fns[lo]; }}", starts[0], starts.len()));
     main_c.push("u64 a_run(u64 pc) { u64 r = a_finish(a_chunk(pc)(pc)); return r; }".into());
     let main = main_c.join("\n") + "\n";
     let total: usize = chunks.iter().map(|c| c.1).sum();

@@ -277,7 +277,7 @@ def main():
                 elif m == 'blr':
                     body = f'{{u64 t_={R(ins.reg_name(ops[0].reg))};X[30]=0x{nx:x}ULL;u64 r_=a_finish(a_chunk(t_)(t_));if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}'
                 elif m == 'ret':
-                    body = f'A_RET=1;return {R(ins.reg_name(ops[0].reg)) if ops else "X[30]"};'
+                    body = f'return ({R(ins.reg_name(ops[0].reg)) if ops else "X[30]"})|1;'
                 else:
                     body = one(ins, m, ops, a, nx, opv, ea, lab, adrp_target)
             except (Unsupported, KeyError, IndexError, AttributeError, ValueError, TypeError) as ex:
@@ -299,15 +299,16 @@ def main():
     hdr.append(f'const u64 a_entry = 0x{e.entry:x}ULL, a_phdr = 0x{first[0] + e.phoff:x}ULL; const int a_phnum = {e.phnum}, a_phent = {e.phentsize};')
     os.makedirs(dst, exist_ok=True)
     decl = ''.join(f'u64 c_{st:x}(u64);\n' for st in starts)
-    open(f'{dst}/prog.h', 'w').write('#include "a2c-rt.h"\n' + decl + 'typedef u64 (*a_fn)(u64);\nextern int A_RET;\na_fn a_chunk(u64 pc);\n'
-        'static inline u64 a_finish(u64 r) { while (!A_RET) r = a_chunk(r)(r); A_RET = 0; return r; }\n')
+    open(f'{dst}/prog.h', 'w').write('#include "a2c-rt.h"\n' + decl + 'typedef u64 (*a_fn)(u64);\nextern u64 a_ck[1024]; extern a_fn a_cf[1024];\na_fn a_chunk_slow(u64 pc);\n'
+        'static inline a_fn a_chunk(u64 pc) { unsigned h = (unsigned)(pc >> 2) & 1023; return UNLIKELY(a_ck[h] != pc) ? a_chunk_slow(pc) : a_cf[h]; }\n'
+        'static inline u64 a_finish(u64 r) { while (!(r & 1)) r = a_chunk(r)(r); return r & ~1ULL; }\n')
     main_c = ['#include "prog.h"'] + hdr[1:]
     main_c.append('static const u64 a_starts[] = {' + ','.join(f'0x{st:x}ULL' for st in starts) + '};')
     main_c.append('static const a_fn a_fns[] = {' + ','.join(f'c_{st:x}' for st in starts) + '};')
     main_c.append(f'static u64 c_none(u64 pc) {{ trap(pc, "no translated code at this address"); }}')
     # a direct-mapped cache in front of the binary search (indirect calls, branches into another function)
-    main_c.append('static u64 a_ck[1024]; static a_fn a_cf[1024];')
-    main_c.append(f'a_fn a_chunk(u64 pc) {{ unsigned h = (unsigned)(pc >> 2) & 1023; if (a_ck[h] == pc && a_cf[h]) return a_cf[h]; int lo = 0; if (pc < 0x{starts[0]:x}ULL || pc >= 0x{hi:x}ULL) return c_none; int n = {len(starts)}; while (n - lo > 1) {{ int m = (lo + n) / 2; if (a_starts[m] <= pc) lo = m; else n = m; }} a_ck[h] = pc; a_cf[h] = a_fns[lo]; return a_fns[lo]; }}')
+    main_c.append('u64 a_ck[1024] = {[0 ... 1023] = 1}; a_fn a_cf[1024];')
+    main_c.append(f'a_fn a_chunk_slow(u64 pc) {{ unsigned h = (unsigned)(pc >> 2) & 1023; int lo = 0; if (pc < 0x{starts[0]:x}ULL || pc >= 0x{hi:x}ULL) return c_none; int n = {len(starts)}; while (n - lo > 1) {{ int m = (lo + n) / 2; if (a_starts[m] <= pc) lo = m; else n = m; }} a_ck[h] = pc; a_cf[h] = a_fns[lo]; return a_fns[lo]; }}')
     main_c.append('u64 a_run(u64 pc) { u64 r = a_finish(a_chunk(pc)(pc)); return r; }')
     open(f'{dst}/prog.c', 'w').write('\n'.join(main_c) + '\n')
     nfiles = max(1, min(32, sum(c[1] for c in chunks) // 2500))
