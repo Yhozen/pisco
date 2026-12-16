@@ -35,10 +35,10 @@ const med = a => a.slice().sort((x, y) => x - y)[a.length >> 1];
 // that loads it and points those chunks' functions at it
 const nt = +(process.env.NTARGETS || 64), q = () => new BigUint64Array(j.memory.buffer, TGT, sites.length * nt);
 const seen = i => [...Array(nt).keys()].map(x => Number(q()[nt * i + x])).filter(Boolean);
-function lift(set, base, what) {
+function lift(set, base, what, extra = new Map()) {
   const d = mkdtempSync(dir + '/l-');
   writeFileSync(d + '/hot.txt', [...set].map(x => x.toString(16)).join('\n') + '\n');
-  writeFileSync(d + '/targets.txt', process.env.NOTARGETS ? '' : sites.map((s, i) => [s, ...seen(i)]).filter(l => l.length > 1)
+  writeFileSync(d + '/targets.txt', process.env.NOTARGETS ? '' : sites.map((s, i) => [s, ...seen(i), ...(extra.get(i) || [])]).filter(l => l.length > 1)
     .map(l => l.map(x => x.toString(16)).join(' ')).join('\n') + '\n');
   const t1 = performance.now(), tbl = j.__indirect_function_table, tb = tbl.length; tbl.grow(1024);
   // the lift and clang run in another process while the runs go on (ASYNC), or before the next run; the module is
@@ -61,7 +61,12 @@ function retier() {
   for (let i = 0; i < 65536; i++) if (m[2 * i] && m[2 * i + 1] >= BigInt(process.env.RETIERMIN || 1000) &&
     Number(m[2 * i]) >= chunks[0]) more.add(chunkOf(Number(m[2 * i])));
   if (more.size == hot.size) { retiered = 'nothing to add'; return; }
-  retiered = 'lifting'; const p = lift(more, BASE + (8 << 20), 're-tier'), fin = f => { f(); hot = more; retiered = 'done'; };
+  // the targets go to the hot sites whose profile filled up (three quarters of its slots or more): the lifted code
+  // calls them directly there, as the others
+  const ent = new Set(funcs), add = [];
+  for (let i = 0; i < 65536; i++) if (m[2 * i + 1] >= BigInt(process.env.RETIERMIN || 1000) && ent.has(Number(m[2 * i]))) add.push(Number(m[2 * i]));
+  const extra = new Map(); sites.forEach((s, i) => { if (hot.has(chunkOf(s)) && seen(i).length * 4 >= nt * 3) extra.set(i, add); });
+  retiered = 'lifting'; const p = lift(more, BASE + (8 << 20), 're-tier', extra), fin = f => { f(); hot = more; retiered = 'done'; };
   if (process.env.ASYNC) p.then(f => { ready = () => fin(f); }, e => fail(e.message));
   else return p.then(fin);
 }
