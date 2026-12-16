@@ -4,12 +4,12 @@ measured:
   pisco: this branch, on main at 7d99bdb with #353 (fixtures/a64bench, tools/perf/a64)
   jit: Unicorn 2.1.4 (QEMU's TCG), its C library from the unicorn Python package
   clang: 18.1.3 (Ubuntu), the AArch64, x86-64 and wasm32 targets
-  node: 24.22.3
+  node: 24.22.3 (*What was measured*); 22.23.5 for the overnight branches and from *Against a JIT that writes wasm* on
   host: the 4-core x86-64 test VM, nothing else running
 status: research; tools/aotjit and the lifter options it uses (LIFTER_A64_JIT, LIFTER_A64_ONLY, LIFTER_A64_TARGETS);
-  the overnight branches a64-fma-test, a64-relaxed-fma, a64-hle, a64-flags, a64-xregs and a64-hybrid;
+  the overnight branches a64-fma-test, a64-relaxed-fma, a64-hle, a64-flags, a64-xregs, a64-hybrid and a64-live;
   tools/aotjit/a2w.py and vsjit.sh, a simple AArch64-to-wasm translator to measure against; tools/aotjit/hybrid.sh,
-  the two in one wasm process
+  the two in one wasm process; tools/aotjit/live.sh, the tier-up from one to the other while the program runs
 ---
 
 # iOS in a tab with a JIT: what pisco's lifted code adds
@@ -45,6 +45,10 @@ compiles it.
   lifted code for the hot chunks, calling each other wasm to wasm, the mix was as fast as everything lifted (message
   sends 3.4 times the translator's speed, virtual calls 3.6 times) (*Both in one wasm process*, below). Two things
   decide it: the hot set has to take the loops with the functions they call, and the flags must not be shared.
+- **And the tier-up can happen while the program runs, on the JIT's own profile.** The translator counts entries,
+  loops and call targets as it goes; after one run pisco lifts what turned out hot, in about a third of a second,
+  and the module loads into the running process in about 1 ms. The next runs were 3 to 4 times faster on message
+  sends and virtual calls, with no restart and no profile made beforehand (*Tiering up while it runs*, below).
 - **The cost is compiling.** clang `-O2` took 0.4 s for the benchmark's 773 instructions (about 2,000 instructions
   a second, natively). So only hot code is worth lifting, in the background, and kept once compiled.
 - **Float in wasm can be nearly twice as fast** where the browser fuses multiply-adds: wasm's relaxed SIMD
@@ -135,6 +139,8 @@ the x86 VM, median of 5 to 11, ms; all checksums the host build's:
 - **`a64-jit-baseline`**: `tools/aotjit/a2w.py` and `vsjit.sh` (*Against a JIT that writes wasm*, below).
 - **`a64-hybrid`**: `tools/aotjit/hybrid.sh`, a2w.py's code and pisco's lifted code in one wasm process (*Both in
   one wasm process*, below); `tests/a64hyb`.
+- **`a64-live`**: `tools/aotjit/live.sh`, the tier-up from a2w.py to pisco while the program runs, on the JIT's own
+  profile (*Tiering up while it runs*, below); `A_FIXED` in `rt/linux-a64/a64.h`; `tests/a64live`.
 
 The relaxed fused multiply-add with the JIT's call targets and LTO, against main (median of 7; the benchmark has no
 big copies, and the flags are left off):
@@ -220,6 +226,44 @@ Three things showed up on the way there:
 - **A crossing costs about a call.** The first version went through `a_run`'s lookup each time and made virtual
   calls 2 times slower than the translator alone; a direct export a chunk (`h_<hex>`) brought it to the same.
 
+## Tiering up while it runs
+
+`tools/aotjit/live.sh` does what a browser would do with no profile made beforehand. Each workload starts in the
+translator alone (`a2w.py` with `LIVE=1`), which keeps its own profile in memory: a count a function of its entries
+and backward branches, and the first four targets of each `blr` and `br`. After the first run `live.mjs` takes the
+functions entered or looped 10,000 times or more, lifts their chunks with the targets the translator saw
+(`live-lift.sh`), and instantiates the module on the running process's memory and table. Each translated function
+looks at a word of its own at its entry; for a hot one that word is now the table slot of its chunk's export, and
+it calls that instead. Nothing restarts and nothing is rebuilt but the lifted module.
+
+The lifted module is not position-independent: it is linked at a fixed place in the shared memory and table, and it
+finds the guest's memory and registers where the translator keeps them, as constants (`A_FIXED` in
+`rt/linux-a64/a64.h`; the default build is the same as before, byte for byte). The first version was a
+position-independent module, as Emscripten's dynamic linking makes, and it ran about half as fast: every access to
+a register went through the GOT. Node, ms, one run of each; the checksums the same on every run (`tests/run.sh
+a64live` checks that, and that the tiered functions leave the translator):
+
+| workload | run 1 (translator, counting) | lift, compile and load | run 2 | runs 3 to 6, median | everything lifted, from the table above |
+|---|---|---|---|---|---|
+| fib | 26.0 | 215 | 29.0 | 29 | 30.5 |
+| fnv | 263 | 413 | 216 | 150 | 109 |
+| sort | 927 | 493 | 813 | 714 | 579 |
+| gather | 207 | 424 | 185 | 176 | 171 |
+| objc | 719 | 351 | 170 | 180 | 153 |
+| virt | 951 | 288 | 433 | 248 | 189 |
+
+Lifting and compiling is the lifter and clang run natively from Node; loading the module took about 1 ms each
+time. Three things to know:
+
+- **Counting costs while it counts.** The translator with the counters took up to 1.8 times as long as without them
+  (fnv 263 against 146 ms, sort 927 against 560; fib was no slower). The code that stays translated keeps counting after the tier-up, which is most of
+  why fnv and sort stay slower than everything lifted; a translator would stop counting a function once it is hot,
+  or translate it again without the counters.
+- **Run 2 is still warming up.** V8 compiles the new module with its baseline compiler first and optimizes it a
+  moment later; virt's second run took 433 ms and the ones after it about 250.
+- **The JIT's targets matter here too.** Lifted without them, objc's steady runs took about 309 ms instead of 180.
+  The targets the translator saw were the ones Unicorn's profile found.
+
 ## How the two would work together in unkernel
 
 1. **kwemu's JIT stays the first tier.** It runs every instruction of iOS from the start, as now.
@@ -233,7 +277,8 @@ Three things showed up on the way there:
 4. **The hand-off is a function's entry.** kwemu checks a table when it enters a function (as tabc-pisco's
    `kw_run` hook and the multiisa demo's `kwaot` do for a whole program); lifted code that reaches code it has not
    got calls back into the JIT (`a_jit`, here Unicorn) until that function returns. `tools/aotjit/hybrid.sh` does
-   this in wasm, with a2w.py as the JIT: what a lifted module exports and imports is there.
+   this in wasm, with a2w.py as the JIT: what a lifted module exports and imports is there, and
+   `tools/aotjit/live.sh` does it while the program runs, from the JIT's own counters.
 
 What the lifter needs for that, and has not got: a lift from a range of memory or a Mach-O image (the dyld shared
 cache's) instead of an ELF; the registers in kwemu's CPU structure instead of globals, and one set a thread.

@@ -70,7 +70,18 @@ def hot_chunk(a):
     c = max([x for x in CHUNKS if x <= a], default=None)
     return c if c in HOT else None
 NIMP = 2 + len(HOTL) if HYB else 1
-GB = HYB.get('G', 0)
+# LIVE=1: tiering up while the program runs (tools/aotjit/live.sh). The guest's memory is at 16 MB and the
+# registers at STATE, where a lifted module built with A_FIXED (rt/linux-a64/a64.h) finds them. Each function counts
+# its entries and backward branches in CNT (an i32 each, in the order of <out>.funcs), and each blr and br keeps the
+# first four targets it sees in TGT (four u64 a site, in the order of <out>.sites): the profile. At its entry each
+# function looks at TIER (an i32 each, as CNT): when that is not 0 it is a slot in the module's table (exported as
+# __indirect_function_table, growable) that holds a lifted module's entry for the function, (pc) -> where it
+# returned, and that runs instead, with the registers in memory. The module exports jit(pc) as with HYBRID, the
+# lifted module's a_jit
+LIVE = os.environ.get('LIVE') == '1'
+CNT, TIER, TGT = 280 << 20, 281 << 20, 279 << 20   # TGT: four targets an indirect call site (SITES: <out>.sites)
+SITES = []
+GB = HYB.get('G', 16 << 20 if LIVE else 0)   # LIVE: the guest's memory at 16 MB, where the lifted modules have it
 fidx = {f: k + NIMP for k, f in enumerate(fl[:-1])}  # wasm function index: the imports (trap; hot) first; then one per guest function
 
 # --- wasm encoding -------------------------------------------------------------------------------------------------
@@ -217,6 +228,12 @@ def translate(fstart, fend):
             elif r[0] == 'v': f.simd(11); f.b += uleb(4) + uleb(0)
             else: f.mem(0x37, 3)
     used |= written
+    kf = fl.index(fstart)
+    def count():
+        if LIVE: f.i32c(CNT + 4 * kf); f.i32c(CNT + 4 * kf); f.mem(0x28, 2); f.i32c(1); f.op(I32['add']); f.mem(0x36, 2)
+    if LIVE:
+        count(); f.i32c(TIER + 4 * kf); f.mem(0x28, 2); f.op(0x22); f.b += uleb(T32[0]); f.op(0x04, 0x40)
+        f.i64c(fstart); f.get(T32[0]); f.op(0x11); f.b += uleb(2) + uleb(0); f.op(0x1a, 0x0f, 0x0b)
     load_regs(used)
 
     # register reads/writes. get(i, op, w): the operand's value as i64 (w=64) or i32 (w=32)
@@ -356,7 +373,7 @@ def translate(fstart, fend):
         if j > cur:
             f.op(0x0c); f.b += uleb(j - cur - 1 + extra[0])
         else:
-            f.i32c(j); f.set(LBB); f.op(0x0c); f.b += uleb(nb - 1 - cur + extra[0])
+            count(); f.i32c(j); f.set(LBB); f.op(0x0c); f.b += uleb(nb - 1 - cur + extra[0])
     def exit_store(): store_regs(written)
     def call_known(t, tail):
         if t not in fidx: f.i64c(t); f.op(0x10, 0); return
@@ -367,6 +384,12 @@ def translate(fstart, fend):
         kind, rw, n = regkind(i, reg)
         f.get(NX + n); f.set(T64[2]); f.get(NX + n); f.i64c(CB); f.op(I64['sub']); f.set(T64[3])
         if link is not None: f.i64c(link); f.set(NX + 30)
+        if LIVE:   # the profile's targets: the first four this site sees, each kept once
+            base = TGT + 32 * len(SITES); SITES.append(i.address); f.op(0x02, 0x40)
+            for k in range(4):
+                f.i32c(base + 8 * k); f.mem(0x29, 3); f.tee(T64[0]); f.get(T64[2]); f.op(I64['eq']); f.op(0x0d, 0)
+                f.get(T64[0]); f.op(I64['eqz']); f.op(0x04, 0x40); f.i32c(base + 8 * k); f.get(T64[2]); f.mem(0x37, 3); f.op(0x0c, 1); f.op(0x0b)
+            f.op(0x0b)
         exit_store()
         # TARGETS: the targets a profile saw at this site, called directly when the address is one of them (a
         # JIT's inline cache, decided at translation time); anything else goes through the table
@@ -610,11 +633,12 @@ if HYB:
 imports = vec(imports)
 nguest = len(bodies)
 # functions: guest ones (type 0), then run (type 2), setup (type 0), trapstub (type 0, table slot 0)
-funcs_sec = vec([uleb(0)] * nguest + [uleb(2), uleb(0), uleb(0)] + ([uleb(2)] if HYB else []))
+funcs_sec = vec([uleb(0)] * nguest + [uleb(2), uleb(0), uleb(0)] + ([uleb(2)] if HYB or LIVE else []))
 RUN, SETUP, TRAPSTUB, JIT = nguest + NIMP, nguest + NIMP + 1, nguest + NIMP + 2, nguest + NIMP + 3
 table = vec([b'\x70\x00' + uleb(nguest + 1)])
 memory = vec([] if HYB else [b'\x00' + uleb(300 * 16)])
-exports = vec([b'\x03run\x00' + uleb(RUN), b'\x05setup\x00' + uleb(SETUP), b'\x06memory\x02' + uleb(0)] + ([b'\x03jit\x00' + uleb(JIT)] if HYB else []))
+exports = vec([b'\x03run\x00' + uleb(RUN), b'\x05setup\x00' + uleb(SETUP), b'\x06memory\x02' + uleb(0)] + ([b'\x03jit\x00' + uleb(JIT)] if HYB or LIVE else [])
+               + ([b'\x19__indirect_function_table\x01\x00'] if LIVE else []))
 elem = vec([b'\x00' + b'\x41\x00\x0b' + vec([uleb(TRAPSTUB)] + [uleb(fidx[a]) for a in fl[:-1]])])
 # table index of guest function k is k+1; FMAP[(a - CB)/4] = that index
 fmap = bytearray(4 * (len(CODE) // 4))
@@ -633,7 +657,7 @@ codes.append(code_body([], bytes(run.b)))
 codes.append(code_body([], b'\x0b'))
 ts = Fn(); ts.i64c(0); ts.op(0x10, 0); ts.op(0x00, 0x0b)
 codes.append(code_body([], bytes(ts.b)))
-if HYB:  # jit(pc): the guest function at pc, through the table; then x30 (where it returned to) with bit 0 set
+if HYB or LIVE:  # jit(pc): the guest function at pc, through the table; then x30 (where it returned to) with bit 0 set
     j = Fn()
     j.i32c(0); j.get(0); j.i64c(CB); j.op(I64['sub']); j.i64c(len(CODE)); j.op(I64['lt_u'])
     j.op(0x04, 0x7f); j.get(0); j.i64c(CB); j.op(I64['sub']); j.i64c(2); j.op(I64['shr_u']); j.op(0xa7); j.i32c(2); j.op(I32['shl']); j.mem(0x28, 2, FMAP)
@@ -641,8 +665,11 @@ if HYB:  # jit(pc): the guest function at pc, through the table; then x30 (where
     j.op(0x11); j.b += uleb(0) + uleb(0)
     j.i32c(XA + 240); j.mem(0x29, 3); j.i64c(1); j.op(I64['or_']); j.op(0x0b)
     codes.append(code_body([], bytes(j.b)))
-datas = [] if HYB else [b'\x00\x41' + sleb(s32(va)) + b'\x0b' + uleb(len(b)) + b for va, b, ms, fl_ in loads if b]
+datas = [] if HYB else [b'\x00\x41' + sleb(s32(va + GB)) + b'\x0b' + uleb(len(b)) + b for va, b, ms, fl_ in loads if b]
 datas.append(b'\x00\x41' + sleb(FMAP) + b'\x0b' + uleb(len(fmap)) + bytes(fmap))
 mod = b'\x00asm\x01\x00\x00\x00' + sec(1, types) + sec(2, imports) + sec(3, funcs_sec) + sec(4, table) + sec(5, memory) + sec(7, exports) + sec(9, elem) + sec(10, vec(codes)) + sec(11, vec(datas))
 open(OUT, 'wb').write(mod)
+if LIVE:
+    open(OUT + '.sites', 'w').write(''.join('%x\n' % a for a in SITES))
+    open(OUT + '.funcs', 'w').write(''.join('%x\n' % a for a in fl[:-1]))
 print('%d functions, %d bytes' % (nguest, len(mod)), file=sys.stderr)
