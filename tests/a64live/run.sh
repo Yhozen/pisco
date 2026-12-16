@@ -7,7 +7,8 @@
 # fixtures/a64mega's call site with 64 targets: the JIT's profile must have kept most of them; and its frame-sized
 # sends, lifted in the background while 200 frames go on (live.mjs fails when the tier-up has not come by the last);
 # its frame-sized virtual calls with 64 targets, whose targets the profile had no room for must be lifted in a second
-# module (live.mjs's re-tier) once the lifted code keeps calling the JIT for them; and fixtures/a64interp's bytecode interpreter, whose switch is a br through a jump table in the JIT and the lift
+# module (live.mjs's re-tier) once the lifted code keeps calling the JIT for them; with CACHE, a second start of the
+# frame-sized sends must load the lifted module before its first frame, with no tier-up; and fixtures/a64interp's bytecode interpreter, whose switch is a br through a jump table in the JIT and the lift
 set -euo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd); o=$(mktemp -d); trap 'rm -rf "$o"' EXIT
 KS="0 5 6" OUT="$o/b" "$R/tools/aotjit/live.sh" 3 1 > "$o/out" || { cat "$o/out"; echo "a64live: the tier-up failed"; exit 1; }
@@ -20,6 +21,10 @@ grep -q 'after the tier-up' "$o/frames" || { cat "$o/frames"; exit 1; }
 FRAMES=1 KS=7 OUT="$o/v" "$R/tools/aotjit/live.sh" 200 10 > "$o/virt" || { cat "$o/virt"; echo "a64live: the virtual calls' tier-up failed"; exit 1; }
 grep -q '^  re-tier: ' "$o/virt" && grep -q 'median after the re-tier' "$o/virt" ||
   { cat "$o/virt"; echo "a64live: the targets a64mega's virtual calls went to the JIT for were not lifted"; exit 1; }
+for i in 1 2; do CACHE="$o/cache" FRAMES=1 KS=5 OUT="$o/c" "$R/tools/aotjit/live.sh" 40 10 > "$o/cache$i" ||
+  { cat "$o/cache$i"; echo "a64live: a run with CACHE failed"; exit 1; }; done
+grep -q '^  cached: ' "$o/cache2" && ! grep -q 'tier-up:' "$o/cache2" ||
+  { cat "$o/cache2"; echo "a64live: the second start did not load the module the first one lifted"; exit 1; }
 FIXTURE=a64interp KS=1 OUT="$o/i" "$R/tools/aotjit/live.sh" 3 1 > "$o/interp" || { cat "$o/interp"; echo "a64live: a64interp's tier-up failed"; exit 1; }
 grep -q '^  tier-up: 1 chunks' "$o/interp" || { cat "$o/interp"; echo "a64live: a64interp's interpreter did not tier up"; exit 1; }
-echo "fib, objc and virt tier up from a2w.py's JIT to pisco's lifted code while they run, in one wasm process: same checksums; a64mega's site with 64 targets: $t kept; its frames tier up in the background: $(sed -n 's/^  median: //p' "$o/frames"); the virtual calls' targets the JIT kept no room for are lifted after: $(sed -n 's/^  median after the re-tier: \([0-9.]* ms\).*/\1/p' "$o/virt") a frame; a64interp's interpreter tiers up"
+echo "fib, objc and virt tier up from a2w.py's JIT to pisco's lifted code while they run, in one wasm process: same checksums; a64mega's site with 64 targets: $t kept; its frames tier up in the background: $(sed -n 's/^  median: //p' "$o/frames"); the virtual calls' targets the JIT kept no room for are lifted after: $(sed -n 's/^  median after the re-tier: \([0-9.]* ms\).*/\1/p' "$o/virt") a frame; a second start loads the first one's module: $(sed -n 's/^  first run: //p' "$o/cache2") the first frame; a64interp's interpreter tiers up"
