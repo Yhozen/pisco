@@ -8,7 +8,8 @@
 // or when the tiered functions are still entered about as often after the tier-up (their callers would still be in
 // the JIT). MIN is the count that makes a function hot (default 10000); NOTARGETS=1 lifts without the targets;
 // NTARGETS is the targets a site a2w.py was built to keep (default 64, as its own default). ASYNC=1 lifts and
-// compiles in the background while the runs go on, as a browser would in a worker, and switches between two runs.
+// compiles in the background while the runs go on, as a browser would in a worker, and switches between two runs;
+// the runs then go on past `runs` until 20 have run lifted.
 // QUIET=1 prints only the tier-up and the medians: of the runs in the JIT after the first, and of the last half
 import { readFileSync, writeFileSync, mkdtempSync } from 'fs';
 import { execFile } from 'child_process';
@@ -27,7 +28,8 @@ j.setup(); const u32 = () => new Uint32Array(j.memory.buffer), cnt = i => u32()[
 const image = new Uint8Array(j.memory.buffer, GB, 16 << 20).slice();
 let sum0, hot, before, done = false, ready = null; const ms = [[], []];
 const med = a => a.slice().sort((x, y) => x - y)[a.length >> 1];
-for (let r = 0; r < +runs; r++) {
+let last = +runs;   // with ASYNC, the runs go on past `runs` until 20 have run lifted (a slow machine's compiler)
+for (let r = 0; r < last; r++) {
   if (ready) { ready(); ready = null; done = true; }
   u32().fill(0, CNT >> 2, (CNT >> 2) + funcs.length);
   new Uint8Array(j.memory.buffer, GB, 16 << 20).set(image);
@@ -36,8 +38,9 @@ for (let r = 0; r < +runs; r++) {
   if (r) ms[+done].push(d);
   if (r == 0) sum0 = sum; else if (sum != sum0) fail(`run ${r + 1}'s checksum differs`);
   const tiered = hot ? funcs.reduce((s, f, i) => s + (hot.has(chunkOf(f)) ? cnt(i) : 0), 0) : 0;
-  if (r + 1 == +runs && !done) fail('the tier-up did not finish before the last run');
-  if (done && r + 1 == +runs && tiered * 10 > before) fail(`the tiered functions were entered ${tiered} times, ${before} before`);
+  if (process.env.ASYNC && r + 1 == last && (!done || ms[1].length < 20) && last < 10 * runs) last++;
+  if (r + 1 == last && !done) fail('the tier-up did not finish before the last run');
+  if (done && r + 1 == last && tiered * 10 > before) fail(`the tiered functions were entered ${tiered} times, ${before} before`);
   if (process.env.ASYNC) await new Promise(setImmediate);   // lets the lift's end come in between runs
   if (r + 1 != +tierat) continue;
   const min = +(process.env.MIN || 10000);
