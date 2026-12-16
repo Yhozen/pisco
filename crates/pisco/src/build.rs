@@ -630,7 +630,7 @@ const LIFT_ENV: [&str; 19] = ["LIFTER_AGAIN", "LIFTER_AGAIN_ALL", "LIFTER_MUSTTA
     "A2C_NO_PFUNCS", "LIFTER_A2C_NAMES", "LIFTER_A64_JIT", "LIFTER_A64_ONLY", "LIFTER_A64_TARGETS", "LIFTER_A64_HLE", "LIFTER_A64_FLAGS"];
 /// The ones of LIFT_ENV whose value names a file the lifter reads (a JIT's profile, the routines the host does): its
 /// line in the key has the file's sha256 too, so another file at the same path is another lift
-const LIFT_ENV_FILES: [&str; 3] = ["LIFTER_A64_ONLY", "LIFTER_A64_TARGETS", "LIFTER_A64_HLE", "LIFTER_A64_FLAGS"];
+const LIFT_ENV_FILES: [&str; 3] = ["LIFTER_A64_ONLY", "LIFTER_A64_TARGETS", "LIFTER_A64_HLE"];
 /// The ones it reads that change only what it says on stderr, or write a file of their own: not in the key. A unit
 /// test reads the lifter's sources and fails on a variable it reads that is in neither list (which list is a reading
 /// of the lifter's code: the test cannot tell).
