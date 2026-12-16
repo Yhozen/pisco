@@ -8,14 +8,14 @@ measured:
   host: the 4-core x86-64 test VM, nothing else running
 status: research; tools/aotjit and the lifter options it uses (LIFTER_A64_JIT, LIFTER_A64_ONLY, LIFTER_A64_TARGETS);
   the overnight branches a64-fma-test, a64-relaxed-fma, a64-hle, a64-flags, a64-xregs, a64-hybrid, a64-live,
-  a64-interp, a64-retier, a64-cache, a64-fastlift, a64-wide, a64-bigfn and a64-shared; tools/aotjit/a2w.py and vsjit.sh, a
+  a64-interp, a64-retier, a64-cache, a64-fastlift, a64-wide, a64-bigfn, a64-shared and a64-cross; tools/aotjit/a2w.py and vsjit.sh, a
   simple AArch64-to-wasm translator to measure against; tools/aotjit/hybrid.sh, the two in one wasm process; tools/aotjit/live.sh, the
   tier-up from one to the other while the program runs; LIFTER_A64_LOCALS, the registers of chunks that call nothing
   in locals; live.mjs's RETIER, a second lift, QUICK, a quick first one, and CACHE, the lift kept;
   tools/aotjit/compilecost.sh, what a framework's worth costs to lift, compile and load; LIFTER_A64_NOSEGS and
   LIFTER_A64_SERVE, a lift of a few chunks of a big program; live.mjs's SHARED and tools/aotjit/shared.sh, a
   framework's lifted code kept for the next program; live-glue.c's CROSS, the callers that keep crossing into lifted
-  code lifted too (branch a64-cross)
+  code lifted too, and LIFTER_A64_NORET, a function's re-entry after a call left to the JIT (branch a64-cross)
 ---
 
 # iOS in a tab with a JIT: what pisco's lifted code adds
@@ -89,7 +89,13 @@ compiles it.
   call sites, all through `objc_msgSend`'s one indirect branch, is entered once a frame and so never hot by the JIT's
   counts; once `objc_msgSend` was lifted, each of its 102,400 sends crossed from the JIT and back, and the frame ran
   slower (about 10 ms) than in the JIT (6 to 7). Counting the return address of each entry into lifted code and
-  lifting the code that keeps crossing made it 3.5 to 3.7 ms (*One objc_msgSend, 512 classes*, below).
+  lifting the code that keeps crossing made it 3.5 to 3.7 ms, and 2.3 to 2.4 once the JIT, not the lifted code,
+  resumes a function after a call that went wrong (*One objc_msgSend, 512 classes*, below).
+- **The JIT makes the lifted code simpler.** A lifted function had to be enterable again after each of its calls (for
+  a call that does not come back where it was made from), which made every loop with a call in it a loop with many
+  entries; with a JIT beside it, the JIT can run the rest of the function in that rare case instead. Lifted loops
+  with calls then ran 10 to 20% faster (a64mega's frames) and the frame with 512 calls compiled in 2.6 s instead of 7
+  (`LIFTER_A64_NORET`, on in the live tier-up).
 - **Float in wasm can be nearly twice as fast** where the browser fuses multiply-adds: wasm's relaxed SIMD
   `relaxed_madd` is one fused instruction in V8 on x86 with FMA3 and on arm64, so `A64_WASM_RELAXED_FMA` (branch
   `a64-relaxed-fma`) makes AArch64's `fmadd` and `fmla` one instruction there instead of a call to an exact `fmaf`:
@@ -201,8 +207,8 @@ the x86 VM, median of 5 to 11, ms; all checksums the host build's:
   kept for the next program that maps the same bytes at the same addresses (*A framework's lifted code for the next
   app*, below).
 - **`a64-cross`** (on `a64-shared`): `live-glue.c` counts the return address of each entry into lifted code, the
-  re-tier lifts the code that keeps crossing, and a re-tier of more than `LTOMAX` chunks has no LTO (*One
-  objc_msgSend, 512 classes*, below).
+  re-tier lifts the code that keeps crossing, a re-tier of more than `LTOMAX` chunks has no LTO, and
+  `LIFTER_A64_NORET` leaves a function's re-entry after a call to the JIT (*One objc_msgSend, 512 classes*, below).
 
 The relaxed fused multiply-add with the JIT's call targets and LTO, against main (median of 7; the benchmark has no
 big copies, and the flags are left off):
@@ -622,6 +628,23 @@ Frames, ms (the medians of each run; runs alternated):
 | before (no crossing count) | 6.9 | 11 | 9 to 10 | |
 | crossings counted, full LTO (4 runs) | 6.1 to 6.6 | 10.1 to 12.9 | 4.6 to 5.3 | 22 to 28 s |
 | crossings counted, no LTO (3 runs) | 6.0 to 8.7 | 10.1 to 10.2 | 3.4 to 3.5 | 7 to 8 s |
+| and `LIFTER_A64_NORET` (2 runs) | 6.2 to 7.4 | 11.0 to 11.8 | 2.3 to 2.4 | 2.6 s |
+
+Most of those 7 s were the frame's chunk alone, and most of that was the irreducible loop: the chunk could be
+entered again after each of its 512 calls, so its loop had 513 entries. That entry is for a call that does not come
+back where it was made from (a `longjmp`, an exception), which a function with only the lifter to run it needs. With
+the JIT beside it, `LIFTER_A64_NORET=1` drops those entries, and when such a call happens the JIT runs the rest of
+the function (`a_jit`), as it runs any code that is not lifted. A chunk with no calls keeps its old form, as it is the
+kind whose registers stay in locals (with the `a_jit` fallback there too, the interpreter ran in 5 ms instead of
+2.6). The lift without the option is byte for byte the same. Frames after the re-tier, ms, two runs each,
+alternating:
+
+| a64mega's frames | sends, 4 classes | sends, 64 | virtual calls, 4 targets | virtual, 64 |
+|---|---|---|---|---|
+| re-entered after each call | 1.4 | 1.9 | 2.6 to 2.7 | 2.9 to 3.0 |
+| `LIFTER_A64_NORET` | 1.3 | 1.7 | 2.1 to 2.2 | 2.5 |
+
+The interpreter (2.6 to 2.8 ms) and `fixtures/a64bench` through `live.sh` were the same within noise.
 
 In an app this is the case of a view's drawing code, run once a frame and calling `objc_msgSend` many times from many
 places: it has to be lifted with what it calls, or every send pays for two crossings.
@@ -650,7 +673,7 @@ another). Nothing here fetches or runs Apple's code.
 (targets a site, 64), `ASYNC` (lift in the background; on with `FRAMES`), `QUICK` (a first lift without LTO; on with
 `ASYNC`), `RETIER` and `RETIERMIN` (the second lift, and the calls into the JIT that make a target worth it, 1,000),
 `LTOMAX` (the re-tier's size past which it has no LTO, 256 chunks), `CACHE` (a directory for the kept module), `SERVE` (the lifter started with the program; on), and `live-lift.sh`'s
-`LIVE_LTO` and `LIVE_OPT`; `SHARED` and `SHARED_AT` (the framework's module, above). `OUT` keeps `live.sh`'s files.
+`LIVE_LTO` and `LIVE_OPT`; the lifter's `LIFTER_A64_NORET` (on; `0`: off); `SHARED` and `SHARED_AT` (the framework's module, above). `OUT` keeps `live.sh`'s files.
 
 ## How the two would work together in unkernel
 
