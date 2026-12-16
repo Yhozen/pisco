@@ -128,9 +128,8 @@
 #            compiled for this machine; the results must be the fixture's and the host's. About 3 s. Skipped like a64bench
 #   a64fma   tests/a64fma/run.sh: rt/linux-a64/a64.h's FMLA and FMADD (one rounding, Arm's NaNs) built for wasm
 #            against the same built for this machine, on 2 million cases; again built with relaxed SIMD
-#            (-DA64_WASM_RELAXED_FMA), single and double precision, when this Node's relaxed multiply-add is fused.
-#            About 2 s. Skipped without
-#            clang's wasm32 target, wasm-ld or node
+#            (-DA64_WASM_RELAXED_FMA), single and double precision, when this Node's relaxed multiply-add is fused
+#            and this clang has it (16 or later). About 2 s. Skipped without clang's wasm32 target, wasm-ld or node
 #   a64xregs tests/a64xregs/run.sh: LIFTER_A64_XREGS=scalar (x0-x30 as 32 globals, not the array X): fixtures/a64xregs
 #            (svc #0x80 between register writes and reads), fixtures/a64copy with the host's memcpy and memset, and
 #            fixtures/a64bench, with the flags local too, compiled for this machine; then the JIT's mix where Unicorn
@@ -152,8 +151,9 @@
 #            code while each runs, in one wasm process, on the JIT's own profile: the checksums must stay the same and
 #            the tiered functions must leave the JIT; and fixtures/a64mega's call site with 64 targets, of which the
 #            JIT's profile must keep at least 40; and its frame-sized sends, lifted in the background while 200 frames
-#            go on; and fixtures/a64interp's bytecode interpreter (a switch's jump table). About 20 s. Skipped as
-#            a64a2w is
+#            go on; and fixtures/a64interp's bytecode interpreter (a switch's jump table). Its limits on a lift's
+#            time are in this machine's time to compile a function of 2,000 calls. About 2.5 min. Skipped as a64a2w
+#            is, or where clang has no [[clang::noinline]] on a statement or wasm-ld no --table-base
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again)
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
@@ -892,7 +892,9 @@ for s in ${*:-$default}; do case $s in
   a64ic) if clang -print-targets 2> /dev/null | grep -q aarch64 && command -v ld.lld > /dev/null && command -v llvm-nm > /dev/null && command -v llvm-objdump > /dev/null; then step a64ic tests/a64ic/run.sh; else echo "skip  a64ic: no clang with its AArch64 target, ld.lld, llvm-nm or llvm-objdump"; fi ;;
   a64a2w) if clang -print-targets 2> /dev/null | grep -q aarch64 && clang -print-targets 2> /dev/null | grep -q wasm32 && command -v ld.lld > /dev/null && command -v wasm-ld > /dev/null && command -v "${NODE:-node}" > /dev/null && python3 -c 'import capstone' 2> /dev/null; then step a64a2w tests/a64a2w/run.sh; else echo "skip  a64a2w: no clang with its AArch64 and wasm32 targets, ld.lld, wasm-ld, node or python3's capstone"; fi ;;
   a64hyb) if clang -print-targets 2> /dev/null | grep -q aarch64 && clang -print-targets 2> /dev/null | grep -q wasm32 && command -v ld.lld > /dev/null && command -v wasm-ld > /dev/null && command -v llvm-nm > /dev/null && command -v "${NODE:-node}" > /dev/null && python3 -c 'import capstone' 2> /dev/null; then step a64hyb tests/a64hyb/run.sh; else echo "skip  a64hyb: no clang with its AArch64 and wasm32 targets, ld.lld, wasm-ld, llvm-nm, node or python3's capstone"; fi ;;
-  a64live) if clang -print-targets 2> /dev/null | grep -q aarch64 && clang -print-targets 2> /dev/null | grep -q wasm32 && command -v ld.lld > /dev/null && command -v wasm-ld > /dev/null && command -v "${NODE:-node}" > /dev/null && python3 -c 'import capstone' 2> /dev/null; then step a64live tests/a64live/run.sh; else echo "skip  a64live: no clang with its AArch64 and wasm32 targets, ld.lld, wasm-ld, node or python3's capstone"; fi ;;
+  a64live) if clang -print-targets 2> /dev/null | grep -q aarch64 && clang -print-targets 2> /dev/null | grep -q wasm32 && command -v ld.lld > /dev/null && command -v wasm-ld > /dev/null && command -v "${NODE:-node}" > /dev/null && python3 -c 'import capstone' 2> /dev/null; then
+    if why=$(tests/a64live/run.sh can); then step a64live tests/a64live/run.sh; else echo "skip  a64live: $why"; fi
+  else echo "skip  a64live: no clang with its AArch64 and wasm32 targets, ld.lld, wasm-ld, node or python3's capstone"; fi ;;
   win32)  LINES_SHOWN=4 step win32 win32 ;;
   win64)  step win64 win64 ;;
   ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;

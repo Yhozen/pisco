@@ -17,6 +17,16 @@
 # in the JIT and the lift; and a framework two programs share (tools/aotjit/shared.sh), whose hot code the first lifts
 # for both
 set -euo pipefail
+# `run.sh can`: whether this clang and wasm-ld can build tools/aotjit/live-lift.sh's modules ([[clang::noinline]] on a
+# statement; wasm-ld's --table-base); if not, why, for tests/run.sh's skip line
+if [ "${1:-}" = can ]; then
+  d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+  printf 'unsigned long long f(void);\nunsigned long long g(void) { unsigned long long r; [[clang::noinline]] r = f(); return r; }\n' > "$d/p.c"
+  clang --target=wasm32 -O2 -nostdlib -Werror -c "$d/p.c" -o "$d/p.o" 2> /dev/null || { echo "this clang has no [[clang::noinline]] on a statement"; exit 1; }
+  clang --target=wasm32 -nostdlib -Wl,--no-entry -Wl,--import-undefined -Wl,--export=g -Wl,--table-base=64 -o "$d/p.wasm" "$d/p.o" 2> /dev/null ||
+    { echo "this wasm-ld has no --table-base"; exit 1; }
+  exit 0
+fi
 R=$(cd "$(dirname "$0")/../.." && pwd); o=$(mktemp -d); trap 'rm -rf "$o"' EXIT
 # the temporary files of live.sh (without OUT) and live.mjs (a lift's C, objects and module each time) go under
 # $o/tmp, and must be gone at their end
@@ -47,9 +57,13 @@ A="-target aarch64-linux-gnu -O2 -ffreestanding -fno-builtin -fno-stack-protecto
 clang $A -c "$o/bf/big.c" -o "$o/bf/big.o" && clang $A -c "$R/fixtures/a64bench/msgsend.S" -o "$o/bf/msgsend.o" &&
   ld.lld -static -e _start -o "$o/bf/big.a64" "$o/bf/big.o" "$o/bf/msgsend.o" && "${LIFTER:-$R/target/release/lifter}" "$o/bf/big.a64" "$o/bf/l.c" > /dev/null 2>&1
 w=$(llvm-nm "$o/bf/big.a64" | sed -n 's/^0*\([0-9a-f]*\) T wide$/\1/p'); f=$(grep -l "^u64 c_$w(" "$o"/bf/l_*.c)
-s=$(date +%s); timeout 60 clang --target=wasm32 -O2 -ffreestanding -nostdlib -I"$R/tools/perf/a64/winc" -w -msimd128 -mbulk-memory \
+s=$(date +%s%N); timeout 60 clang --target=wasm32 -O2 -ffreestanding -nostdlib -I"$R/tools/perf/a64/winc" -w -msimd128 -mbulk-memory \
   -I"$R/rt" -I"$o/bf" -c "$f" -o "$o/bf/wide.o" || { echo "a64live: clang took more than a minute on the lift of a function with 2,000 calls"; exit 1; }
-bf=$(( $(date +%s) - s ))
+bfms=$(( ($(date +%s%N) - s) / 1000000 )); bf=$(awk -v m="$bfms" 'BEGIN { printf "%.1f", m / 1000 }')
+# (the limits on a lift's time below are in that compile's time on this machine, which is about 3 s on 4 cores of an
+# x86-64 VM, and grow where there are fewer than 4 cores, as a lift compiles its files on all of them: a machine
+# half as fast has twice the time)
+lim() { awk -v m="$bfms" -v k="$1" -v n="$(nproc 2> /dev/null || echo 4)" 'BEGIN { printf "%d", m * k * (n < 4 ? 4 / n : 1) }'; }
 # two programs that map the same framework at the same addresses: the second loads the module of the framework's hot
 # code that the first one lifted before its first run, and gives the checksums it gives without it
 OUT="$o/s" "$R/tools/aotjit/shared.sh" > "$o/shared" || { cat "$o/shared"; echo "a64live: the shared framework's module failed"; exit 1; }
@@ -77,13 +91,13 @@ sa=$(sed -n 's/^  median: .* ms in the JIT .*, \([0-9.]*\) ms after the tier-up.
 [ -n "$sa" ] && awk -v j="$sj" -v a="$sa" 'BEGIN { exit !(a < 1.25 * j) }' ||
   { cat "$o/sites"; echo "a64live: the frames of sends to 512 classes were slower after the first tier-up (${sa:-none} ms) than in the JIT ($sj ms)"; exit 1; }
 s1=$(sed -n 's/^  tier-up: .* lift and compile \([0-9]*\) ms.*/\1/p' "$o/sites")
-[ -n "$s1" ] && [ "$s1" -lt 3000 ] ||
-  { cat "$o/sites"; echo "a64live: the first lift of the frame of sends to 512 classes took ${s1:-?} ms to lift and compile"; exit 1; }
+[ -n "$s1" ] && [ "$s1" -lt "$(lim 1)" ] ||
+  { cat "$o/sites"; echo "a64live: the first lift of the frame of sends to 512 classes took ${s1:-?} ms to lift and compile (the limit here: $(lim 1) ms)"; exit 1; }
 # and that re-tier, 515 chunks, a frame of 512 calls in a loop among them, must lift and compile in under 5 s (it took
 # 22 to 28 with LTO, 7 to 8 without)
 sc=$(sed -n 's/^  re-tier: .* lift and compile \([0-9]*\) ms.*/\1/p' "$o/sites")
-[ -n "$sc" ] && [ "$sc" -lt 5000 ] ||
-  { cat "$o/sites"; echo "a64live: the re-tier of the frame of sends to 512 classes took ${sc:-?} ms to lift and compile"; exit 1; }
+[ -n "$sc" ] && [ "$sc" -lt "$(lim 1.7)" ] ||
+  { cat "$o/sites"; echo "a64live: the re-tier of the frame of sends to 512 classes took ${sc:-?} ms to lift and compile (the limit here: $(lim 1.7) ms)"; exit 1; }
 # with inline caches (live.mjs's IC=1): the first tier keeps, at objc_msgSend's br, the method each call site's send
 # went to, by its return address, and the re-tier copies the lookup into each site and calls that method directly
 # when it finds it: the frames after that re-tier must run in under 0.8 of the re-tier's without them, above
@@ -102,8 +116,8 @@ tj=$(sed -n 's/^  median: \([0-9.]*\) ms in the JIT.*/\1/p' "$o/sites2"); tq=$(s
 [ -n "$tq" ] && awk -v j="$tj" -v r="$tq" 'BEGIN { exit !(r < 0.8 * j) }' ||
   { cat "$o/sites2"; echo "a64live: the frames of sends to 2,048 classes after the re-tier (${tq:-none} ms) were not under 0.8 of the JIT's ($tj ms)"; exit 1; }
 t1=$(sed -n 's/^  tier-up: .* lift and compile \([0-9]*\) ms.*/\1/p' "$o/sites2")
-[ -n "$t1" ] && [ "$t1" -lt 12000 ] ||
-  { cat "$o/sites2"; echo "a64live: the first lift of the frame of sends to 2,048 classes took ${t1:-?} ms to lift and compile"; exit 1; }
+[ -n "$t1" ] && [ "$t1" -lt "$(lim 4)" ] ||
+  { cat "$o/sites2"; echo "a64live: the first lift of the frame of sends to 2,048 classes took ${t1:-?} ms to lift and compile (the limit here: $(lim 4) ms)"; exit 1; }
 FIXTURE=a64interp KS=1 OUT="$o/i" "$R/tools/aotjit/live.sh" 3 1 > "$o/interp" || { cat "$o/interp"; echo "a64live: a64interp's tier-up failed"; exit 1; }
 grep -q '^  tier-up: 1 chunks' "$o/interp" || { cat "$o/interp"; echo "a64live: a64interp's interpreter did not tier up"; exit 1; }
 # and live.sh without OUT leaves nothing either

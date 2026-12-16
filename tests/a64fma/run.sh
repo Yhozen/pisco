@@ -5,7 +5,7 @@
 # numbers near 1, subnormals, zeros, infinities, NaNs, sums that cancel or land on a halfway point). Twice when this
 # Node's relaxed multiply-add is fused (probe.mjs): as built by default, and with -mrelaxed-simd
 # -DA64_WASM_RELAXED_FMA, the build a page picks after that probe. Needs clang with its wasm32 target, wasm-ld and
-# Node 22 or later (NODE names one); N and SEED change the cases
+# Node 22 or later (NODE names one); the relaxed build also clang 16 or later. N and SEED change the cases
 set -uo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd); T=$R/tests/a64fma; P=$R/tools/perf/a64; o=$(mktemp -d); trap 'rm -rf "$o"' EXIT
 node=${NODE:-node}
@@ -14,8 +14,9 @@ W="--target=wasm32 -O2 -ffreestanding -nostdlib -I$P/winc -I$R/rt -w -Wl,--no-en
   -Wl,--export=first -Wl,--import-undefined"
 clang $W -o "$o/default.wasm" "$T/check.c" "$P/wlibc.c" || exit 1
 m="$o/default.wasm"
-clang --target=wasm32 -O2 -msimd128 -mrelaxed-simd -nostdlib -Wl,--no-entry -Wl,--export=probe -o "$o/probe.wasm" "$T/probe.c" || exit 1
-p=$("$node" "$T/probe.mjs" "$o/probe.wasm")
+# (a clang without relaxed SIMD's multiply-add, before 16, builds the default alone)
+if clang --target=wasm32 -O2 -msimd128 -mrelaxed-simd -nostdlib -Wl,--no-entry -Wl,--export=probe -o "$o/probe.wasm" "$T/probe.c" 2> /dev/null
+then p=$("$node" "$T/probe.mjs" "$o/probe.wasm"); else p="not built: this clang has no __builtin_wasm_relaxed_madd_f32x4"; fi
 if [ "$p" = fused ]; then
   clang $W -msimd128 -mrelaxed-simd -DA64_WASM_RELAXED_FMA -o "$o/relaxed.wasm" "$T/check.c" "$P/wlibc.c" || exit 1
   m="$m $o/relaxed.wasm"
