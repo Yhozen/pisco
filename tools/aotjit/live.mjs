@@ -12,7 +12,8 @@
 // the runs then go on past `runs` until 20 have run lifted.
 // RETIER (on unless RETIER=0): 5 runs after the tier-up, what the lifted code went on calling the JIT for, at least
 // RETIERMIN times (default 1000; live-glue.c counts each pc), is lifted with the hot chunks into a second module that
-// takes their place: a site's call targets the profile had no room for, and the code they return to.
+// takes their place: a site's call targets the profile had no room for, and the code they return to; and so is the
+// code that kept calling into the lifted code through the JIT that often (by its return address).
 // CACHE=dir keeps the last module lifted, and a later start with the same program, JIT and workload loads it before
 // its first run (below).
 // SHARED=dir with SHARED_AT=lo-hi (hex): the code in that range is a framework's, mapped at the same addresses in
@@ -25,7 +26,7 @@ import { execFile, spawn } from 'child_process';
 import { createInterface } from 'readline';
 import { tmpdir } from 'os';
 const [elf, jf, cf, k, runs, tierat] = process.argv.slice(2);
-const CNT = 280 << 20, TIER = 281 << 20, TGT = 279 << 20, BASE = 282 << 20, GB = 16 << 20, MISS = 278 << 20;
+const CNT = 280 << 20, TIER = 281 << 20, TGT = 279 << 20, BASE = 282 << 20, GB = 16 << 20, MISS = 278 << 20, CROSS = 276 << 20;
 const here = new URL('.', import.meta.url).pathname, dir = mkdtempSync(tmpdir() + '/live-');
 const fail = m => { console.error('live.mjs: ' + m); process.exit(1); };
 const trap = pc => { throw new Error('trap ' + pc.toString(16)); };
@@ -137,6 +138,10 @@ function retier() {
   const m = new BigUint64Array(j.memory.buffer, MISS, 2 * 65536), more = new Set(hot);
   for (let i = 0; i < 65536; i++) if (m[2 * i] && m[2 * i + 1] >= BigInt(process.env.RETIERMIN || 1000) &&
     Number(m[2 * i]) >= chunks[0]) more.add(chunkOf(Number(m[2 * i])));
+  // and the code that kept calling into the lifted code through the JIT (live-glue.c's CROSS: by return address)
+  const x = new BigUint64Array(j.memory.buffer, CROSS, 2 * 65536);
+  for (let i = 0; i < 65536; i++) if (x[2 * i] && x[2 * i + 1] >= BigInt(process.env.RETIERMIN || 1000) &&
+    Number(x[2 * i]) >= chunks[0]) more.add(chunkOf(Number(x[2 * i])));
   if (more.size == hot.size && !QUICK) { retiered = 'nothing to add'; return; }
   // the targets go to the hot sites whose profile filled up (three quarters of its slots or more): the lifted code
   // calls them directly there, as the others

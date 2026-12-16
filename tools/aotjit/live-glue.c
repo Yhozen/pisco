@@ -19,6 +19,16 @@ static void miss(u64 pc) {
   }
 }
 u64 a_jit(u64 pc) { miss(pc); live_out(); u64 r = js_jit(pc); live_in(); return r; }
+// And each entry from the JIT, by where it was called from (x30, the return address: a pc in the caller), in CROSS
+// (as MISS, at 276 MB): live.mjs lifts the code that keeps calling into lifted code through the JIT (RETIER), as a
+// frame of a few loops round with a send in every line, which the JIT's counts do not make hot
+#define CROSS ((u64 *)(276u << 20))
+void live_cross(void) {
+  u64 pc = X[30];
+  for (unsigned h = (unsigned)(pc >> 2) & 65535, i = 0; i < 8; i++, h = (h + 1) & 65535) {
+    u64 *e = CROSS + 2 * h; if (e[0] == pc) { e[1]++; return; } if (!e[0]) { e[0] = pc; e[1] = 1; return; }
+  }
+}
 __attribute__((import_module("env"), import_name("trap"))) _Noreturn void js_trap(u64 pc);
 _Noreturn void trap(u64 pc, const char *why) { live_out(); js_trap(pc); }
 u64 SYS(u64 n, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5) { live_out(); js_trap(n); }
