@@ -1859,9 +1859,23 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
             if w.len() == 2 { Some((w[0], w[1])) } else { None } }).collect(),
         _ => Default::default(),
     };
+    // LIFTER_A64_ICPROF=<hex address>: the profile for LIFTER_A64_IC, kept by the lifted code itself at that address:
+    // 32,768 slots of a return address and a target, filled at each br with two or more targets outside its chunk (or
+    // none known) by x30 when it is reached: the target the first time, 1 (more than one) once another comes
+    let icprof: Option<u64> = std::env::var("LIFTER_A64_ICPROF").ok().and_then(|v| u64::from_str_radix(v.trim_start_matches("0x"), 16).ok());
+    let prof = |a: u64, st: u64, en: u64| -> String {
+        match icprof {
+            Some(q) if targets.get(&a).is_none_or(|v| v.iter().filter(|&&t| t < st || t >= en).count() >= 2) => format!(
+                "{{u64 k_=X[30];u64 *q_=(u64 *)(__SIZE_TYPE__)(0x{q:x}ULL+(((k_*0x9E3779B97F4A7C15ULL)>>49)<<4));if(q_[0]==k_){{if(q_[1]!=t_)q_[1]=1;}}else if(!q_[0]){{q_[0]=k_;q_[1]=t_;}}}}"),
+            _ => String::new(),
+        }
+    };
+    // LIFTER_A64_ICIN=n (default 512): a chunk with up to n inline caches has them in its own code, one with more calls a
+    // function of its own for each
+    let icin: usize = std::env::var("LIFTER_A64_ICIN").ok().and_then(|v| v.parse().ok()).unwrap_or(512);
     // (the code from t on to a br that may go to p, as the inline cache runs it; None if there is no such way, or the
     // code on it does anything but read memory and set registers and flags)
-    let ic_trace = |t: u64, p: u64, nx: u64| -> Option<String> {
+    let ic_trace = |t: u64, p: u64| -> Option<String> {
         let ins_at = |a: u64| code.get(&a).and_then(|x| x.as_ref());
         // where control goes from a, and whether a is a br that may go to p
         let succ = |a: u64| -> (Vec<u64>, bool) {
@@ -1872,7 +1886,7 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
                 _ if m.starts_with("b.") => (vec![a + 4, o[0].imm as u64], false),
                 "cbz" | "cbnz" => (vec![a + 4, o[1].imm as u64], false),
                 "tbz" | "tbnz" => (vec![a + 4, o[2].imm as u64], false),
-                "br" => match targets.get(&a) { Some(v) if v.contains(&p) => (vec![], true), Some(v) if v.len() == 1 => (vec![v[0]], false), _ => (vec![], false) },
+                "br" => match targets.get(&a) { Some(v) if v.len() == 1 && v[0] != p => (vec![v[0]], false), _ => (vec![], true) },
                 "bl" | "blr" | "ret" | "svc" | "brk" | "hlt" | "udf" => (vec![], false),
                 _ => (vec![a + 4], false),
             }
@@ -1889,7 +1903,7 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
         };
         let loads = ["ldr", "ldrb", "ldrh", "ldrsb", "ldrsh", "ldrsw", "ldp", "ldpsw", "ldur", "ldurb", "ldurh", "ldursb", "ldursh", "ldursw"];
         let mut out = String::new(); let mut a = t; let mut seen = HashSet::new();
-        let miss = format!("goto ic_m_{nx:x};");
+        let miss = "break;";
         loop {
             if !seen.insert(a) || seen.len() > 48 { return None; }
             let ins = ins_at(a)?; let m = ins.m.as_str();
@@ -1907,7 +1921,7 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
                 let ret = cx.lab(n[1] as i64);
                 if !text.ends_with(&ret) { return None; }
                 let head = &text[..text.len() - ret.len()];
-                if go_j { out += &format!("{head}goto ic_j_{nx:x}_{a:x};{miss}ic_j_{nx:x}_{a:x}:;"); a = n[1]; } else { out += &format!("{head}{miss}"); a = n[0]; }
+                if go_j { out += &format!("{head}{{}}else {miss}"); a = n[1]; } else { out += &format!("{head}{miss}"); a = n[0]; }
                 continue;
             }
             if n.len() != 1 { return None; }
@@ -1987,6 +2001,9 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
         out.push("return pc;".into());
         let mut nins = 0;
         let mut a = st;
+        let helpers: std::cell::RefCell<Vec<String>> = Default::default();
+        // (the chunk's call sites with an inline cache)
+        let nic = if ics.is_empty() { 0 } else { (st..en).step_by(4).filter(|&a| ics.contains_key(&(a + 4)) && code.get(&a).and_then(|x| x.as_ref()).is_some_and(|i| i.m == "bl")).count() };
         while a < en {
             let ins = code.get(&a).and_then(|x| x.as_ref());
             if labels.contains(&a) || a == st { out.push(format!("L{a:x}:")); }
@@ -1999,17 +2016,37 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
             let body: R<String> = (|| {
                 if m == "bl" && !xregs && ics.get(&nx).is_some_and(|&p| (starts.binary_search(&p).is_ok() || entries.contains(&p)) && lifted(chunk_of(p as i128))) {
                     let t = ops.first().ok_or(())?.imm as u64; let p = ics[&nx];
-                    let generic = format!("a_finish({}(0x{t:x}ULL))", cn(chunk_of(t as i128)));
-                    match ic_trace(t, p, nx) {
+                    let generic = format!("{}(0x{t:x}ULL)", cn(chunk_of(t as i128)));
+                    match ic_trace(t, p) {
                         Some(tr) => {
-                            // (the copy's registers: every one it names, in and, if it reaches the call, out)
-                            let mut regs = BTreeSet::new(); let mut i = 0;
-                            while let Some(k) = tr[i..].find("X[") { let j = i + k + 2; let e = j + tr[j..].find(']').ok_or(())?; regs.insert(tr[j..e].parse::<usize>().map_err(|_| ())?); i = e; }
-                            let cin: String = regs.iter().map(|r| format!("X[{r}]=Xi_[{r}];")).collect();
-                            let cout: String = regs.iter().map(|r| format!("Xi_[{r}]=X[{r}];")).collect();
-                            Ok(format!("X[30]=0x{nx:x}ULL;{{u64 r_;u32 fN_=N,fZ_=Z,fC_=C,fV_=V;{{u64 *const Xi_=X;{{u64 X[32];{cin}{tr}{cout}}}}}r_=a_finish(c_{:x}(0x{p:x}ULL));goto ic_d_{nx:x};ic_m_{nx:x}:N=fN_;Z=fZ_;C=fC_;V=fV_;r_={generic};ic_d_{nx:x}:if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}", chunk_of(p as i128)))
+                            // (the copy's registers, as scalars of its own (an array of them a site took the C
+                            // compiler's SROA 8 of 12 s for a frame of 1,024 sites): every one it names, in and, if it
+                            // reaches the call, out)
+                            let mut regs = BTreeSet::new(); let mut t2 = String::new(); let mut i = 0;
+                            while let Some(k) = tr[i..].find("X[") {
+                                let j = i + k + 2; let e = j + tr[j..].find(']').ok_or(())?; let r = tr[j..e].parse::<usize>().map_err(|_| ())?;
+                                regs.insert(r); t2 += &tr[i..i + k]; t2 += &format!("x{r}_"); i = e + 1;
+                            }
+                            t2 += &tr[i..]; let tr = t2;
+                            let cin: String = regs.iter().map(|r| format!("u64 x{r}_=X[{r}];")).collect();
+                            let cout: String = regs.iter().map(|r| format!("X[{r}]=x{r}_;")).collect();
+                            // (its flags its own as well, by A_FLAGS_ABI's macros, which write the N, Z, C and V in scope: as the
+                            // functions of rt/linux-a64/a64.h, which write the globals, each site's compare was a call; they go
+                            // to the globals only when the copy reaches the call)
+                            let core = format!("u32 fN_=N,fZ_=Z,fC_=C,fV_=V;int h_=0;\n{IC_FLAGS_IN}\n{{u32 N=fN_,Z=fZ_,C=fC_,V=fV_;{cin}do{{{tr}{cout}fN_=N;fZ_=Z;fC_=C;fV_=V;h_=1;}}while(0);}}\n{IC_FLAGS_OUT}\n");
+                            let p_ = format!("c_{:x}(0x{p:x}ULL)", chunk_of(p as i128));
+                            if nic <= icin {
+                                Ok(format!("X[30]=0x{nx:x}ULL;{{u64 r_;{core}if(__builtin_expect(h_,1)){{N=fN_;Z=fZ_;C=fC_;V=fV_;r_={p_};}}else r_={generic};r_=a_finish(r_);if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}"))
+                            } else {
+                                // (past LIFTER_A64_ICIN sites a chunk, each in a function of its own, which the site calls as it
+                                // would the callee: in the caller, a frame of 1,024 took the C compiler 30 s, not 6, most of it in
+                                // SROA and WebAssembly's FixIrreducibleControlFlow, which grow with the blocks of the frame's
+                                // loop; and it ran in 2.9 ms, not 5.2. A frame of 512, inline: 1.2 ms, not 1.8 to 2.1)
+                                helpers.borrow_mut().push(format!("__attribute__((noinline)) static u64 ic_{nx:x}(void) {{{core}if(__builtin_expect(h_,1)){{N=fN_;Z=fZ_;C=fC_;V=fV_;u64 r_;[[clang::always_inline]] r_={p_};return r_;}}return {generic};}}"));
+                                Ok(format!("X[30]=0x{nx:x}ULL;{{u64 r_=a_finish(ic_{nx:x}());if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}"))
+                            }
                         }
-                        None => Ok(format!("X[30]=0x{nx:x}ULL;{{u64 r_={generic};if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}")),
+                        None => Ok(format!("X[30]=0x{nx:x}ULL;{{u64 r_=a_finish({generic});if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}")),
                     }
                 } else if m == "bl" {
                     let t = ops.first().ok_or(())?.imm as i128;
@@ -2021,7 +2058,9 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
                 } else if m == "br" && targets.get(&a).is_some_and(|t| maxt.is_none_or(|x| t.len() <= x)) {
                     let mut e = String::new();
                     for &t in &targets[&a] { if (t < st || t >= en) && (starts.binary_search(&t).is_ok() || entries.contains(&t)) && lifted(chunk_of(t as i128)) { e += &format!("if(t_==0x{t:x}ULL)return c_{:x}(0x{t:x}ULL);", chunk_of(t as i128)); } }
-                    Ok(format!("{{u64 t_={};{e}pc=t_;goto dispatch;}}", rr(&rname(ops.first().ok_or(())?.reg))?))
+                    Ok(format!("{{u64 t_={};{}{e}pc=t_;goto dispatch;}}", rr(&rname(ops.first().ok_or(())?.reg))?, prof(a, st, en)))
+                } else if m == "br" && icprof.is_some() {
+                    Ok(format!("{{u64 t_={};{}pc=t_;goto dispatch;}}", rr(&rname(ops.first().ok_or(())?.reg))?, prof(a, st, en)))
                 } else if m == "blr" {
                     Ok(format!("{{u64 t_={};X[30]=0x{nx:x}ULL;u64 r_=a_finish(a_chunk(t_)(t_));if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}", rr(&rname(ops.first().ok_or(())?.reg))?))
                 } else if m == "ret" {
@@ -2044,7 +2083,9 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
         // (LIFTER_A64_XREGS keeps the registers as scalars of their own already: the locals are for the array)
         if locals && !xregs { localize(&mut out); }
         let text = out.join("\n");
-        chunks.push((st, nins, fin(text)));
+        // (LIFTER_A64_IC's functions, ahead of the chunk that calls them)
+        let mut h = helpers.into_inner().join("\n"); if !h.is_empty() { h.push('\n'); }
+        chunks.push((st, nins, h + &fin(text)));
     }
     // the program's segments and the dispatch tables
     let mut hdr: Vec<String> = Vec::new();
@@ -2104,6 +2145,16 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
 // (and trap). clang can then keep
 // them in machine registers (wasm locals) across the chunk's blocks and its dispatch, where a global X costs a load
 // and a store at every use that crosses a block. A chunk that indexes X with anything but a constant is left alone
+// LIFTER_A64_IC's functions keep the flags in locals of their own: A_FLAGS_ABI's macros, which write whichever N, Z, C
+// and V are in scope, in place of the runtime's own for the function (whichever they are), and its own back after it
+const IC_FLAGS_IN: &str = "#pragma push_macro(\"ADDC64\")\n#pragma push_macro(\"ADDC32\")\n#pragma push_macro(\"LOG64\")\n#pragma push_macro(\"LOG32\")\n#pragma push_macro(\"NZCVI\")\n#undef ADDC64\n#undef ADDC32\n#undef LOG64\n#undef LOG32\n#undef NZCVI\n\
+#define ADDC64(x_, y_, c_) ({ u64 F_a = (x_), F_b = (y_); u32 F_c = (c_); u64 F_r = F_a + F_b + F_c; u128 F_w = (u128)F_a + F_b + F_c; N = F_r >> 63; Z = F_r == 0; C = (u32)(F_w >> 64); V = (((F_a ^ F_r) & (F_b ^ F_r)) >> 63) & 1; F_r; })\n\
+#define ADDC32(x_, y_, c_) ({ u32 F_a = (x_), F_b = (y_); u32 F_c = (c_); u32 F_r = F_a + F_b + F_c; u64 F_w = (u64)F_a + F_b + F_c; N = F_r >> 31; Z = F_r == 0; C = (u32)(F_w >> 32); V = (((F_a ^ F_r) & (F_b ^ F_r)) >> 31) & 1; F_r; })\n\
+#define LOG64(x_) ({ u64 F_r = (x_); N = F_r >> 63; Z = F_r == 0; C = 0; V = 0; F_r; })\n\
+#define LOG32(x_) ({ u32 F_r = (x_); N = F_r >> 31; Z = F_r == 0; C = 0; V = 0; F_r; })\n\
+#define NZCVI(x_) do { u32 F_f = (x_); N = (F_f >> 3) & 1; Z = (F_f >> 2) & 1; C = (F_f >> 1) & 1; V = F_f & 1; } while (0)";
+const IC_FLAGS_OUT: &str = "#undef ADDC64\n#undef ADDC32\n#undef LOG64\n#undef LOG32\n#undef NZCVI\n#pragma pop_macro(\"ADDC64\")\n#pragma pop_macro(\"ADDC32\")\n#pragma pop_macro(\"LOG64\")\n#pragma pop_macro(\"LOG32\")\n#pragma pop_macro(\"NZCVI\")";
+
 fn localize(out: &mut Vec<String>) {
     let mut regs: BTreeSet<usize> = BTreeSet::new();
     for l in out.iter() {
@@ -2154,7 +2205,7 @@ fn localize(out: &mut Vec<String>) {
 }
 // LIFTER_A64_SERVE=1: the program is decoded and its functions found once, and then lifted as many times as asked,
 // from what comes after that: a line on stdin, `<only> <targets> <dir>` (LIFTER_A64_ONLY's and LIFTER_A64_TARGETS's
-// files; - for none), lifts into <dir> (named as the output given) in a child that starts where the analysis ended,
+// files; - for none; and after them, optionally, LIFTER_A64_IC's file and LIFTER_A64_ICPROF's address, - for none), lifts into <dir> (named as the output given) in a child that starts where the analysis ended,
 // and `lifted <status>` on stdout says it is done (`ready <ms>` first, once the analysis is). For a JIT that lifts what turns hot while the program runs
 // (tools/aotjit/live.mjs): the analysis, which costs what the whole program does (most of a lift of a few chunks of a
 // framework-sized one), runs once, before anything is hot
@@ -2168,12 +2219,13 @@ fn serve() {
     for l in std::io::stdin().lock().lines() {
         let Ok(l) = l else { break };
         let w: Vec<&str> = l.split_whitespace().collect();
-        if w.len() != 3 { let _ = writeln!(std::io::stdout(), "lifted 2"); let _ = std::io::stdout().flush(); continue; }
+        if w.len() != 3 && w.len() != 5 { let _ = writeln!(std::io::stdout(), "lifted 2"); let _ = std::io::stdout().flush(); continue; }
         let pid = unsafe { fork() };
         if pid == 0 {
             // the child: the lift's own output goes to stderr, stdout is the requests' answers
             unsafe { dup2(2, 1); }
-            for (k, v) in [("LIFTER_A64_ONLY", w[0]), ("LIFTER_A64_TARGETS", w[1])] { if v == "-" { std::env::remove_var(k) } else { std::env::set_var(k, v) } }
+            for (k, v) in [("LIFTER_A64_ONLY", w[0]), ("LIFTER_A64_TARGETS", w[1]), ("LIFTER_A64_IC", w.get(3).copied().unwrap_or("-")),
+                           ("LIFTER_A64_ICPROF", w.get(4).copied().unwrap_or("-"))] { if v == "-" { std::env::remove_var(k) } else { std::env::set_var(k, v) } }
             std::env::set_var("LIFTER_A64_OUT", w[2]);
             return;
         }

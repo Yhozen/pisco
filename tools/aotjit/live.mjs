@@ -28,7 +28,7 @@ import { execFile, spawn } from 'child_process';
 import { createInterface } from 'readline';
 import { tmpdir } from 'os';
 const [elf, jf, cf, k, runs, tierat] = process.argv.slice(2);
-const CNT = 280 << 20, TIER = 281 << 20, TGT = 279 << 20, BASE = 282 << 20, GB = 16 << 20, MISS = 278 << 20, CROSS = 276 << 20;
+const CNT = 280 << 20, TIER = 281 << 20, TGT = 279 << 20, BASE = 282 << 20, GB = 16 << 20, MISS = 278 << 20, CROSS = 276 << 20, ICP = 277 << 20;
 const here = new URL('.', import.meta.url).pathname, dir = mkdtempSync(tmpdir() + '/live-');
 process.on('exit', () => rmSync(dir, { recursive: true, force: true }));   // the lifts' files, gone at the end
 const fail = m => { console.error('live.mjs: ' + m); process.exit(1); };
@@ -108,11 +108,25 @@ const srv = process.env.SERVE == '0' ? null : (() => {
   // a lifter that is not there, or stopped: each lift runs its own (live-lift.sh)
   const gone = () => { dead = true; waiting.splice(0).forEach(ok => ok(false)); };
   p.on('error', gone); p.on('exit', gone); p.stdin.on('error', () => {});
-  return { ask: (only, tg, out) => new Promise(ok => { if (dead) return ok(false); waiting.push(ok); p.stdin.write(`${only} ${tg} ${out}\n`); }),
+  return { ask: (only, tg, out, ic, icp) => new Promise(ok => { if (dead) return ok(false); waiting.push(ok); p.stdin.write(`${only} ${tg} ${out} ${ic} ${icp}\n`); }),
     end: () => { p.removeAllListeners('exit'); p.stdin.end(); } };
 })();
-function lift(set, base, what, extra = new Map(), lto = 'full', fixed, nocross) {
+// IC=1 (with a re-tier): the tier-up's code keeps, at each br with two or more targets, the one it took by the return
+// address of the call it is in (LIFTER_A64_ICPROF, at ICP), and the re-tier gets each call site whose br went to one
+// target as an inline cache (LIFTER_A64_IC): the callee's lookup copied in and the method called directly, with LTO
+// (below). Sends to 512 classes from 512 sites: frames of 1.8 ms after the re-tier, not 3.0, and a re-tier of 10 s,
+// not 2; to 1,024, 5.2 ms, not 7.5, in 13 s, not 2.4; to 2,048, 35 ms, not 27 to 30, in 30 s, not 8.5. Off unless
+// IC=1, for that compile
+const IC = process.env.IC == '1';
+function icsites() {
+  const t = new BigUint64Array(j.memory.buffer, ICP, 2 * 32768), l = [];
+  for (let i = 0; i < 32768; i++) if (t[2 * i] && t[2 * i + 1] > 1n) l.push(t[2 * i].toString(16) + ' ' + t[2 * i + 1].toString(16));
+  return l;
+}
+function icfile(d) { const l = icsites(); writeFileSync(d + '/ic.txt', l.join('\n') + '\n'); return l.length; }
+function lift(set, base, what, extra = new Map(), lto = 'full', fixed, nocross, ic) {
   const d = mkdtempSync(dir + '/l-');
+  const icn = ic == 'use' ? icfile(d) : 0, icenv = ic == 'use' ? { LIFTER_A64_IC: d + '/ic.txt' } : ic == 'prof' ? { LIFTER_A64_ICPROF: ICP.toString(16) } : {};
   writeFileSync(d + '/hot.txt', [...set].map(x => x.toString(16)).join('\n') + '\n');
   writeFileSync(d + '/targets.txt', process.env.NOTARGETS ? '' : sites.map((s, i) => [s, ...seen(i), ...(extra.get(i) || [])]).filter(l => l.length > 1)
     .map(l => l.map(x => x.toString(16)).join(' ')).join('\n') + '\n');
@@ -122,15 +136,15 @@ function lift(set, base, what, extra = new Map(), lto = 'full', fixed, nocross) 
   if (!fixed) tbl.grow(end - tb);
   // the lift and clang run in another process while the runs go on (ASYNC), or before the next run; the module is
   // loaded, and the hot functions pointed at it, between two runs
-  const c = srv && (mkdirSync(d + '/c'), srv.ask(d + '/hot.txt', d + '/targets.txt', d + '/c'));
+  const c = srv && (mkdirSync(d + '/c'), srv.ask(d + '/hot.txt', d + '/targets.txt', d + '/c', icenv.LIFTER_A64_IC || '-', icenv.LIFTER_A64_ICPROF || '-'));
   return Promise.resolve(c).then(served => new Promise((ok, no) => execFile(here + 'live-lift.sh', [elf, d + '/hot.txt', d + '/targets.txt',
-    d + '/lifted.wasm', String(base), String(tb)], { env: { ...process.env, LIVE_LTO: process.env.LIVE_LTO || lto, ...(nocross ? { LIVE_CROSS: '0' } : {}), ...(served ? { LIVE_C: d + '/c' } : {}) } }, (e, out, err) => { process.stderr.write(err); e ? no(e) : ok(() => {
+    d + '/lifted.wasm', String(base), String(tb)], { env: { ...process.env, ...icenv, LIVE_LTO: process.env.LIVE_LTO || lto, ...(nocross ? { LIVE_CROSS: '0' } : {}), ...(served ? { LIVE_C: d + '/c' } : {}) } }, (e, out, err) => { process.stderr.write(err); e ? no(e) : ok(() => {
     const t2 = performance.now(); if (!fixed) load(d + '/lifted.wasm', set, tb, end);
     if (fixed) { copyFileSync(d + '/lifted.wasm', SHKEY + '.wasm');
       writeFileSync(SHKEY + '.json', JSON.stringify({ set: [...set], entries: funcs.filter(f => set.has(chunkOf(f))).map(f => [f, chunkOf(f)]) })); }
     else if (CACHE) { copyFileSync(d + '/lifted.wasm', CACHE + '.wasm'); writeFileSync(CACHE + '.json', JSON.stringify({ set: [...set], tb })); }
     const tl = readFileSync(d + '/targets.txt', 'utf8').split('\n').filter(Boolean);
-    console.log(`${what}: ${set.size} chunks, ${tl.reduce((n, l) => n + l.split(' ').length - 1, 0)} call targets at ${tl.length} sites, lift and compile ${(t2 - t1).toFixed(0)} ms, load ${(performance.now() - t2).toFixed(1)} ms`);
+    console.log(`${what}: ${set.size} chunks, ${tl.reduce((n, l) => n + l.split(' ').length - 1, 0)} call targets at ${tl.length} sites${icn ? `, ${icn} inline caches` : ''}, lift and compile ${(t2 - t1).toFixed(0)} ms, load ${(performance.now() - t2).toFixed(1)} ms`);
   }); })));
 }
 // QUICK (on with ASYNC unless QUICK=0): the first lift compiles each file on its own, with no LTO (about half the
@@ -155,7 +169,10 @@ function retier() {
   // with LTO unless it is big (LTOMAX chunks, default 256): 515 chunks, a frame of 512 sends among them, took 22 to 28 s
   // with it, 8 without, and the frame ran in 3.5 ms against 4.6 to 5.3; and with no count of the crossings into it
   // (live-glue.c's CROSS), as nothing is lifted after it
-  retiered = 'lifting'; const p = lift(more, BASE + (8 << 20), 're-tier', extra, more.size > +(process.env.LTOMAX || 256) ? 'none' : 'full', false, true), fin = f => { f(); hot = more; retiered = 'done'; };
+  // with inline caches, with LTO up to LTOMAXIC chunks (default 4096): it inlines the methods they call, which are in
+  // other files (a frame of 512 sends: 1.8 ms with it, 2.7 without)
+  const lto = more.size <= (IC && icsites().length ? +(process.env.LTOMAXIC || 4096) : +(process.env.LTOMAX || 256)) ? 'full' : 'none';
+  retiered = 'lifting'; const p = lift(more, BASE + (8 << 20), 're-tier', extra, lto, false, true, IC && 'use'), fin = f => { f(); hot = more; retiered = 'done'; };
   if (process.env.ASYNC) p.then(f => { ready = () => fin(f); }, e => fail(e.message));
   else return p.then(fin);
 }
@@ -196,7 +213,7 @@ for (let r = 0; r < last; r++) {
   // hot code (a call from one module to another goes through the JIT)
   for (const c of shared) if (chunks.includes(c)) hot.add(c);
   before = funcs.reduce((s, f, i) => s + (hot.has(chunkOf(f)) ? cnt(i) : 0), 0);
-  const lifted = lift(hot, BASE, 'tier-up', new Map(), QUICK ? 'none' : 'full'), t1 = performance.now();
+  const lifted = lift(hot, BASE, 'tier-up', new Map(), QUICK ? 'none' : 'full', undefined, undefined, IC && retiered != 'off' && 'prof'), t1 = performance.now();
   // SHARED: what is hot in the framework's range, with what the framework's module had, is also lifted into a module for the next program, in the background, and kept, not loaded here
   const sh = new Set([...shared, ...hot].filter(c => inSh(c) && chunks.includes(c)));   // this program's chunks
   if ([...sh].some(c => !shared.has(c))) lift(sh, SHBASE, 'the framework, for the next program', new Map(), 'full', true)
