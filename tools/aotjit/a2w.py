@@ -1,0 +1,598 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# tools/aotjit/a2w.py <aarch64 ELF> <out.wasm>: a deliberately simple AArch64-to-wasm translator, the yardstick for
+# what pisco's lifting ahead of time gains over a JIT that writes wasm itself and leaves the optimizing to the engine
+# (docs/research/ios-aot-jit.md). It translates each guest function on its own, as a JIT sees it: one wasm function
+# each, the guest registers in wasm locals (loaded at the entry, stored round every call and return; MEMREGS=1 keeps
+# them in memory at every use instead, the way a block JIT does), forward branches as `br`, backward ones through a
+# `br_table` dispatch loop, a compare fused with the conditional branch after it, calls to known functions direct
+# and the others through a table (TARGETS=<file>, tools/aotjit/run.sh's targets.txt: the targets a profile saw at a
+# site called directly when the address is one of them, an inline cache). Functions are the ELF's symbols. Only what
+# fixtures/a64bench's integer workloads use (not float's NEON arithmetic): anything else calls env.trap when reached.
+# The module has tools/perf/a64/aotrt.c's exports, run(k) and setup(), for tools/perf/a64/ab.mjs. Needs Python 3
+# and the capstone module (5.x)
+import sys, struct, capstone as cs
+from capstone import arm64 as A
+
+import os
+ELF, OUT = sys.argv[1], sys.argv[2]
+TARGETS = {}
+if os.environ.get('TARGETS'):
+    for ln in open(os.environ['TARGETS']):
+        w = ln.split()
+        if w: TARGETS[int(w[0], 16)] = [int(x, 16) for x in w[1:]]
+data = open(ELF, 'rb').read()
+
+# --- ELF: program headers and symbols ---------------------------------------------------------------------------
+e_phoff, = struct.unpack_from('<Q', data, 0x20); e_shoff, = struct.unpack_from('<Q', data, 0x28)
+e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx = struct.unpack_from('<HHHHH', data, 0x36)
+loads = []
+for i in range(e_phnum):
+    p_type, p_flags, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align = struct.unpack_from('<IIQQQQQQ', data, e_phoff + i * e_phentsize)
+    if p_type == 1: loads.append((p_vaddr, data[p_offset:p_offset + p_filesz], p_memsz, p_flags))
+secs = [struct.unpack_from('<IIQQQQIIQQ', data, e_shoff + i * e_shentsize) for i in range(e_shnum)]
+funcs = set()
+for s in secs:
+    if s[1] == 2:  # SYMTAB
+        strtab = secs[s[6]]
+        for k in range(s[5] // 24):
+            st_name, st_info, st_other, st_shndx, st_value, st_size = struct.unpack_from('<IBBHQQ', data, s[4] + k * 24)
+            nm = data[strtab[4] + st_name:data.index(b'\0', strtab[4] + st_name)]
+            if (st_info & 0xf == 2 or (st_info & 0xf == 0 and nm and not nm.startswith(b'$'))) and st_shndx: funcs.add(st_value)
+entry, = struct.unpack_from('<Q', data, 0x18)
+funcs = {x for x in funcs if any(l[0] <= x < l[0] + len(l[1]) and l[3] & 1 for l in loads)} | {entry}
+code_seg = [l for l in loads if l[3] & 1][0]
+CB, CODE = code_seg[0], code_seg[1]
+md = cs.Cs(cs.CS_ARCH_ARM64, cs.CS_MODE_ARM); md.detail = True
+insns = {i.address: i for i in md.disasm(CODE, CB)}
+fl = sorted(funcs) + [CB + len(CODE)]
+fidx = {f: k + 1 for k, f in enumerate(fl[:-1])}  # wasm function index: 0 is the import (trap); then one per guest function
+
+# --- wasm encoding -------------------------------------------------------------------------------------------------
+def uleb(n):
+    o = bytearray()
+    while True:
+        b = n & 0x7f; n >>= 7
+        if n: o.append(b | 0x80)
+        else: o.append(b); return bytes(o)
+def sleb(n):
+    o = bytearray()
+    while True:
+        b = n & 0x7f; n >>= 7
+        if (n == 0 and not b & 0x40) or (n == -1 and b & 0x40): o.append(b); return bytes(o)
+        o.append(b | 0x80)
+def s64(v): v &= (1 << 64) - 1; return v - (1 << 64) if v >> 63 else v
+def s32(v): v &= (1 << 32) - 1; return v - (1 << 32) if v >> 31 else v
+
+STATE = 0x1000          # X0..X30 at +8i, SP at +248, N Z C V at +256.., V0..V31 at +512+16i
+FMAP = 0x10000          # i32 table index per code word
+NX, LSP, LN, LZ, LC, LV, LVR, LBB = 0, 31, 32, 33, 34, 35, 36, 68
+T64 = [69, 70, 71, 72]; T32 = [73, 74, 75]; TV = 76; FA64, FB64, FR64, FA32, FB32, FR32 = 77, 78, 79, 80, 81, 82
+FLAG_LOC = {'n': LN, 'z': LZ, 'c': LC, 'v': LV}
+
+MEMREGS = os.environ.get('MEMREGS') == '1'   # the guest registers in memory at every use, the way a block JIT keeps them
+S64, S32, SV = 83, 84, 85
+def reg_home(l):  # (address, kind) of a guest register's local, or None
+    if l < 31: return STATE + 8 * l, 'i64'
+    if l == 31: return STATE + 248, 'i64'
+    if 32 <= l < 36: return STATE + 256 + 4 * (l - 32), 'i32'
+    if 36 <= l < 68: return STATE + 512 + 16 * (l - 36), 'v128'
+    return None
+class Fn:
+    def __init__(s, memregs=False): s.b = bytearray(); s.depth = 0; s.mr = memregs
+    def op(s, *bs): s.b += bytes(bs)
+    def get(s, l):
+        h = reg_home(l) if s.mr else None
+        if not h: s.b += b'\x20' + uleb(l); return
+        s.i32c(h[0])
+        s.b += {'i64': b'\x29\x03\x00', 'i32': b'\x28\x02\x00', 'v128': b'\xfd\x00\x04\x00'}[h[1]]
+    def set(s, l):
+        h = reg_home(l) if s.mr else None
+        if not h: s.b += b'\x21' + uleb(l); return
+        t = {'i64': S64, 'i32': S32, 'v128': SV}[h[1]]
+        s.b += b'\x21' + uleb(t); s.i32c(h[0]); s.b += b'\x20' + uleb(t)
+        s.b += {'i64': b'\x37\x03\x00', 'i32': b'\x36\x02\x00', 'v128': b'\xfd\x0b\x04\x00'}[h[1]]
+    def tee(s, l):
+        if s.mr and reg_home(l): raise Exception('tee of a register')
+        s.b += b'\x22' + uleb(l)
+    def i64c(s, v): s.b += b'\x42' + sleb(s64(v))
+    def i32c(s, v): s.b += b'\x41' + sleb(s32(v))
+    def mem(s, opc, align, off=0): s.b += bytes([opc]) + uleb(align) + uleb(off)
+    def simd(s, n): s.b += b'\xfd' + uleb(n)
+
+I64 = dict(add=0x7c, sub=0x7d, mul=0x7e, and_=0x83, or_=0x84, xor=0x85, shl=0x86, shr_s=0x87, shr_u=0x88, rotl=0x89, rotr=0x8a,
+           eqz=0x50, eq=0x51, ne=0x52, lt_s=0x53, lt_u=0x54, gt_s=0x55, gt_u=0x56, le_s=0x57, le_u=0x58, ge_s=0x59, ge_u=0x5a, clz=0x79)
+I32 = dict(add=0x6a, sub=0x6b, mul=0x6c, and_=0x71, or_=0x72, xor=0x73, shl=0x74, shr_s=0x75, shr_u=0x76, rotl=0x77, rotr=0x78,
+           eqz=0x45, eq=0x46, ne=0x47, lt_s=0x48, lt_u=0x49, gt_s=0x4a, gt_u=0x4b, le_s=0x4c, le_u=0x4d, ge_s=0x4e, ge_u=0x4f, clz=0x67)
+
+class Unsupported(Exception): pass
+
+def regkind(i, r):
+    n = i.reg_name(r)
+    if n in ('sp', 'wsp'): return ('sp', 64 if n == 'sp' else 32, None)
+    if n in ('xzr', 'wzr'): return ('zr', 64 if n == 'xzr' else 32, None)
+    if n == 'fp': return ('x', 64, 29)
+    if n == 'lr': return ('x', 64, 30)
+    if n[0] in 'xw' and n[1:].isdigit(): return ('x', 64 if n[0] == 'x' else 32, int(n[1:]))
+    if n[0] in 'vqdsbh' and n[1:].isdigit(): return ('v', {'v': 128, 'q': 128, 'd': 64, 's': 32, 'h': 16, 'b': 8}[n[0]], int(n[1:]))
+    raise Unsupported('reg ' + n)
+
+def translate(fstart, fend):
+    f = Fn(MEMREGS)
+    addrs = [a for a in range(fstart, fend, 4)]
+    # basic blocks: starts at the function's start, at in-function branch targets and after branches
+    leaders = {fstart}
+    for a in addrs:
+        i = insns.get(a)
+        if not i: continue
+        m = i.mnemonic
+        if m in ('b', 'bl', 'cbz', 'cbnz', 'tbz', 'tbnz') or m.startswith('b.') or m in ('ret', 'br', 'blr', 'brk'):
+            if a + 4 < fend: leaders.add(a + 4)
+            if m != 'bl':
+                for o in i.operands:
+                    if o.type == A.ARM64_OP_IMM and fstart <= o.imm < fend and m != 'brk': leaders.add(o.imm)
+    bbs = sorted(leaders); bbi = {a: k for k, a in enumerate(bbs)}; nb = len(bbs)
+    # registers the function names
+    used = set(); written = set()
+    for a in addrs:
+        i = insns.get(a)
+        if not i: continue
+        try: rr, ww = i.regs_access()
+        except cs.CsError: rr, ww = [], []
+        for r in list(rr) + list(ww):
+            try: k = regkind(i, r)
+            except Unsupported: continue
+            if k[0] == 'x': used.add(('x', k[2]))
+            elif k[0] == 'sp': used.add(('sp', 0))
+            elif k[0] == 'v': used.add(('v', k[2]))
+        for r in ww:
+            try: k = regkind(i, r)
+            except Unsupported: continue
+            if k[0] == 'x': written.add(('x', k[2]))
+            elif k[0] == 'sp': written.add(('sp', 0))
+            elif k[0] == 'v': written.add(('v', k[2]))
+        if i.mnemonic in ('cmp', 'cmn', 'tst') or i.mnemonic in ('adds', 'subs', 'ands', 'bics', 'adcs', 'sbcs', 'ccmp', 'ccmn') or i.mnemonic.startswith('b.') or i.mnemonic in ('csel', 'csinc', 'csinv', 'csneg', 'cset', 'csetm', 'cinc', 'cinv', 'cneg'):
+            for k in 'nzcv': used.add(('f', k))
+            if i.mnemonic in ('cmp', 'cmn', 'tst', 'adds', 'subs', 'ands', 'bics', 'adcs', 'sbcs', 'ccmp', 'ccmn'):
+                for k in 'nzcv': written.add(('f', k))
+        if i.mnemonic in ('bl', 'blr', 'ret', 'br', 'b'):
+            used.add(('x', 30))
+        if i.mnemonic in ('bl', 'blr'): written.add(('x', 30))
+    def addr_of(r):
+        if r[0] == 'x': return STATE + 8 * r[1]
+        if r[0] == 'sp': return STATE + 248
+        if r[0] == 'f': return STATE + 256 + 4 * 'nzcv'.index(r[1])
+        return STATE + 512 + 16 * r[1]
+    def loc_of(r):
+        if r[0] == 'x': return NX + r[1]
+        if r[0] == 'sp': return LSP
+        if r[0] == 'f': return FLAG_LOC[r[1]]
+        return LVR + r[1]
+    def load_regs(rs):
+        if MEMREGS: return
+        for r in sorted(rs):
+            f.i32c(addr_of(r))
+            if r[0] == 'f': f.mem(0x28, 2)
+            elif r[0] == 'v': f.simd(0); f.b += uleb(4) + uleb(0)
+            else: f.mem(0x29, 3)
+            f.set(loc_of(r))
+    def store_regs(rs):
+        if MEMREGS: return
+        for r in sorted(rs):
+            f.i32c(addr_of(r)); f.get(loc_of(r))
+            if r[0] == 'f': f.mem(0x36, 2)
+            elif r[0] == 'v': f.simd(11); f.b += uleb(4) + uleb(0)
+            else: f.mem(0x37, 3)
+    used |= written
+    load_regs(used)
+
+    # register reads/writes. get(i, op, w): the operand's value as i64 (w=64) or i32 (w=32)
+    def rget(i, reg, w):
+        kind, rw, n = regkind(i, reg)
+        if kind == 'zr':
+            f.i64c(0) if w == 64 else f.i32c(0); return
+        f.get(LSP if kind == 'sp' else NX + n)
+        if w == 32: f.op(0xa7)
+    def rset_end(i, reg, w):  # value on stack (i64 when w == 64, i32 when 32: zero-extended)
+        kind, rw, n = regkind(i, reg)
+        if w == 32: f.op(0xad)
+        if kind == 'zr': f.op(0x1a); return  # drop
+        f.set(LSP if kind == 'sp' else NX + n)
+    def width(i, reg): return regkind(i, reg)[1]
+    def T(w): return I64 if w == 64 else I32
+    def const(w, v): f.i64c(v) if w == 64 else f.i32c(v)
+    def extended(i, o, w):  # a register operand with an extend (UXTB 1 UXTH 2 UXTW 3 UXTX 4 SXTB 5 SXTH 6 SXTW 7 SXTX 8)
+        rget(i, o.reg, 64)
+        e = o.ext
+        if e in (1, 2, 3): f.i64c({1: 0xff, 2: 0xffff, 3: 0xffffffff}[e]); f.op(I64['and_'])
+        elif e in (5, 6, 7): f.op({5: 0xc2, 6: 0xc3, 7: 0xc4}[e])  # i64.extend8_s, extend16_s, extend32_s
+        if o.shift.type and o.shift.value: f.i64c(o.shift.value); f.op(I64['shl'])
+        if w == 32: f.op(0xa7)
+    # capstone shift types: LSL 1, MSL 2, LSR 3, ASR 4, ROR 5
+    def shifted(i, o, w):
+        if o.ext: return extended(i, o, w)
+        rget(i, o.reg, w)
+        if o.shift.type and o.shift.value:
+            const(w, o.shift.value)
+            f.op(T(w)[{1: 'shl', 3: 'shr_u', 4: 'shr_s', 5: 'rotr'}[o.shift.type]])
+    def operand(i, o, w):
+        if o.type == A.ARM64_OP_REG: shifted(i, o, w)
+        elif o.type == A.ARM64_OP_IMM:
+            v = o.imm
+            if o.shift.type == 1: v <<= o.shift.value
+            const(w, v)
+        else: raise Unsupported('operand')
+    def flags_nz(w, tmp):  # result in tmp
+        f.get(tmp); const(w, 0); f.op(T(w)['lt_s']); f.set(LN)
+        f.get(tmp); f.op(T(w)['eqz']); f.set(LZ)
+    def addsub(i, w, sub, setflags, dst, a_op, b_op):
+        if not setflags:
+            operand(i, a_op, w); operand(i, b_op, w); f.op(T(w)['sub' if sub else 'add']); rset_end(i, dst.reg, w); return
+        ta, tb, r = (FA64, FB64, FR64) if w == 64 else (FA32, FB32, FR32)
+        operand(i, a_op, w); f.set(ta); operand(i, b_op, w); f.set(tb)
+        f.get(ta); f.get(tb); f.op(T(w)['sub' if sub else 'add']); f.set(r)
+        flags_nz(w, r)
+        if sub:
+            f.get(ta); f.get(tb); f.op(T(w)['ge_u']); f.set(LC)
+            f.get(ta); f.get(tb); f.op(T(w)['xor']); f.get(ta); f.get(r); f.op(T(w)['xor']); f.op(T(w)['and_']); const(w, 0); f.op(T(w)['lt_s']); f.set(LV)
+        else:
+            f.get(r); f.get(ta); f.op(T(w)['lt_u']); f.set(LC)
+            f.get(ta); f.get(tb); f.op(T(w)['xor']); const(w, -1); f.op(T(w)['xor']); f.get(ta); f.get(r); f.op(T(w)['xor']); f.op(T(w)['and_']); const(w, 0); f.op(T(w)['lt_s']); f.set(LV)
+        if dst is not None: f.get(r); rset_end(i, dst.reg, w)
+        last_cmp[0] = (w, ta, tb, 'sub' if sub else 'add')
+    def cond(cc):  # pushes an i32 0/1
+        lc = last_cmp[0]
+        if lc and lc[3] == 'sub' and cc in (1, 2, 3, 4, 9, 10, 11, 12, 13, 14):
+            w, ta, tb, _ = lc
+            f.get(ta); f.get(tb)
+            f.op(T(w)[{1: 'eq', 2: 'ne', 3: 'ge_u', 4: 'lt_u', 9: 'gt_u', 10: 'le_u', 11: 'ge_s', 12: 'lt_s', 13: 'gt_s', 14: 'le_s'}[cc]])
+            return
+        if lc and lc[3] == 'logic' and cc in (1, 2):
+            w, tr, _, _ = lc
+            f.get(tr); f.op(T(w)['eqz'])
+            if cc == 2: f.op(I32['eqz'])
+            return
+        g = f.get
+        if cc == 1: g(LZ)
+        elif cc == 2: g(LZ); f.op(I32['eqz'])
+        elif cc == 3: g(LC)
+        elif cc == 4: g(LC); f.op(I32['eqz'])
+        elif cc == 5: g(LN)
+        elif cc == 6: g(LN); f.op(I32['eqz'])
+        elif cc == 7: g(LV)
+        elif cc == 8: g(LV); f.op(I32['eqz'])
+        elif cc == 9: g(LC); g(LZ); f.op(I32['eqz']); f.op(I32['and_'])
+        elif cc == 10: g(LC); f.op(I32['eqz']); g(LZ); f.op(I32['or_'])
+        elif cc == 11: g(LN); g(LV); f.op(I32['eq'])
+        elif cc == 12: g(LN); g(LV); f.op(I32['ne'])
+        elif cc == 13: g(LZ); f.op(I32['eqz']); g(LN); g(LV); f.op(I32['eq']); f.op(I32['and_'])
+        elif cc == 14: g(LZ); g(LN); g(LV); f.op(I32['ne']); f.op(I32['or_'])
+        else: f.i32c(1)
+
+    def base_wb(i, mo, delta):
+        kind, rw, n = regkind(i, mo.mem.base)
+        l = LSP if kind == 'sp' else NX + n
+        f.get(l); f.i64c(delta); f.op(I64['add']); f.set(l)
+    def ldst(i, store, regs, mo, size_override=None, signed=False, post=None, pre=False):
+        # pre: the base moves by its disp first, then the access at the new base; post: the access, then the base moves
+        # regs: list of register operands; consecutive at size each
+        for k, ro in enumerate(regs):
+            kind, rw, n = regkind(i, ro.reg)
+            sz = size_override or rw // 8
+            off = k * sz
+            m = mo.mem
+            bk, _, bn = regkind(i, m.base)
+            f.get(LSP if bk == 'sp' else NX + bn)
+            if m.index:
+                ik = regkind(i, m.index)
+                f.get(NX + ik[2])
+                if mo.ext == 3: f.i64c(0xffffffff); f.op(I64['and_'])
+                elif mo.ext == 7: f.op(0xc4)
+                if mo.shift.type and mo.shift.value: f.i64c(mo.shift.value); f.op(I64['shl'])
+                f.op(I64['add'])
+            d = (0 if (post is not None or pre) else m.disp) + off
+            if d: f.i64c(d); f.op(I64['add'])
+            f.op(0xa7)
+            if kind == 'v':
+                if store:
+                    f.get(LVR + n)
+                    if sz == 16: f.simd(11); f.b += uleb(0) + uleb(0)
+                    elif sz == 8: f.simd(91); f.b += uleb(0) + uleb(0) + bytes([0])   # v128.store64_lane 0
+                    elif sz == 4: f.simd(90); f.b += uleb(0) + uleb(0) + bytes([0])
+                    else: raise Unsupported('vstore size')
+                else:
+                    if sz == 16: f.simd(0); f.b += uleb(0) + uleb(0)
+                    elif sz == 8: f.simd(93); f.b += uleb(0) + uleb(0)   # v128.load64_zero
+                    elif sz == 4: f.simd(92); f.b += uleb(0) + uleb(0)
+                    else: raise Unsupported('vload size')
+                    f.set(LVR + n)
+                continue
+            if store:
+                if kind == 'zr': f.i64c(0)
+                else: f.get(NX + n)
+                f.mem({1: 0x3c, 2: 0x3d, 4: 0x3e, 8: 0x37}[sz], 0)
+            else:
+                f.mem({(1, 0): 0x31, (2, 0): 0x33, (4, 0): 0x35, (8, 0): 0x29, (1, 1): 0x30, (2, 1): 0x32, (4, 1): 0x34}[(sz, int(signed))], 0)
+                if signed and rw == 32: f.i64c(0xffffffff); f.op(I64['and_'])
+                if kind == 'zr': f.op(0x1a)
+                else: f.set(NX + n)
+        if post is not None: base_wb(i, mo, post)
+    # control flow helpers: depth of the label for basic block j, seen from inside block k's code
+    extra = [0]
+    def br_to(cur, j):
+        if j > cur:
+            f.op(0x0c); f.b += uleb(j - cur - 1 + extra[0])
+        else:
+            f.i32c(j); f.set(LBB); f.op(0x0c); f.b += uleb(nb - 1 - cur + extra[0])
+    def exit_store(): store_regs(written)
+    def call_known(t, tail):
+        if t not in fidx: f.i64c(t); f.op(0x10, 0); return
+        exit_store()
+        if tail: f.op(0x12); f.b += uleb(fidx[t]); return
+        f.op(0x10); f.b += uleb(fidx[t]); load_regs(used)
+    def call_reg(i, reg, tail, link=None):
+        kind, rw, n = regkind(i, reg)
+        f.get(NX + n); f.set(T64[2]); f.get(NX + n); f.i64c(CB); f.op(I64['sub']); f.set(T64[3])
+        if link is not None: f.i64c(link); f.set(NX + 30)
+        exit_store()
+        # TARGETS: the targets a profile saw at this site, called directly when the address is one of them (a
+        # JIT's inline cache, decided at translation time); anything else goes through the table
+        tg = [t for t in TARGETS.get(i.address, []) if t in fidx]
+        for t in tg:
+            f.get(T64[2]); f.i64c(t); f.op(I64['eq']); f.op(0x04, 0x40)
+            if tail: f.op(0x12); f.b += uleb(fidx[t]); f.op(0x05)
+            else: f.op(0x10); f.b += uleb(fidx[t]); f.op(0x05)
+        f.i32c(0)  # call_indirect's table index: FMAP[(x - CB) >> 2], 0 out of range (the trap)
+        f.get(T64[3]); f.i64c(len(CODE)); f.op(I64['lt_u'])
+        f.op(0x04, 0x7f)  # if (result i32)
+        f.get(T64[3]); f.i64c(2); f.op(I64['shr_u']); f.op(0xa7); f.i32c(2); f.op(I32['shl']); f.mem(0x28, 2, FMAP)
+        f.op(0x05); f.i32c(0); f.op(0x0b)
+        f.op(I32['add'])
+        if tail:
+            f.op(0x13); f.b += uleb(0) + uleb(0)
+            for t in tg: f.op(0x0b)
+            return
+        f.op(0x11); f.b += uleb(0) + uleb(0)
+        for t in tg: f.op(0x0b)
+        load_regs(used)
+
+    # the dispatch loop and the nested blocks
+    f.op(0x03, 0x40)            # loop
+    for _ in range(nb): f.op(0x02, 0x40)   # nb blocks
+    f.get(LBB); f.op(0x0e); f.b += uleb(nb) + b''.join(uleb(k) for k in range(nb)) + uleb(nb - 1)
+    unsupported = {}
+    for k, a0 in enumerate(bbs):
+        f.op(0x0b)  # end of block k: block k's code follows
+        a1 = bbs[k + 1] if k + 1 < nb else fend
+        last_cmp = [None]
+        a = a0; ended = False
+        while a < a1:
+            i = insns.get(a)
+            if i is None:
+                f.i64c(a); f.op(0x10, 0); ended = True; a += 4; continue
+            m = i.mnemonic; ops = i.operands
+            start_len = len(f.b)
+            try:
+                isv = any(o.type == A.ARM64_OP_REG and regkind(i, o.reg)[0] == 'v' for o in ops)
+                if isv and m in ('add', 'sub', 'mul') and ops[0].vas in (1, 9, 12):
+                    vas = ops[0].vas; dn, an, bn = (regkind(i, o.reg)[2] for o in ops[:3])
+                    if m == 'mul' and vas == 1:   # no i8x16.mul: the even bytes from i16x8.mul, the odd ones shifted down and back
+                        f.get(LVR + an); f.get(LVR + bn); f.simd(0x95); f.b += b'\xfd\x0c' + bytes([0xff, 0] * 8); f.simd(0x4e)
+                        f.get(LVR + an); f.i32c(8); f.simd(0x8d); f.get(LVR + bn); f.i32c(8); f.simd(0x8d); f.simd(0x95); f.i32c(8); f.simd(0x8b)
+                        f.simd(0x50)
+                    else:
+                        f.get(LVR + an); f.get(LVR + bn)
+                        f.simd({('add', 1): 0x6e, ('sub', 1): 0x71, ('add', 9): 0xae, ('sub', 9): 0xb1, ('mul', 9): 0xb5, ('add', 12): 0xce, ('sub', 12): 0xd1, ('mul', 12): 0xd5}[(m, vas)])
+                    f.set(LVR + dn)
+                elif m == 'movi' and ops[0].vas in (1, 9) and ops[1].type == A.ARM64_OP_IMM:
+                    vn = regkind(i, ops[0].reg)[2]; v = ops[1].imm << (ops[1].shift.value if ops[1].shift.type == 1 else 0)
+                    if ops[0].vas == 1: f.i32c(v & 0xff); f.simd(0x0f)
+                    else: f.i32c(v); f.simd(0x11)
+                    f.set(LVR + vn)
+                elif isv and m not in ('mov', 'dup', 'movi', 'ldr', 'str', 'ldp', 'stp', 'ldur', 'stur'): raise Unsupported(m)
+                elif m == 'nop': pass
+                elif m in ('mov', 'movz', 'movn'):
+                    d = ops[0]; w = width(i, d.reg)
+                    if regkind(i, d.reg)[0] == 'v':
+                        s = ops[1]
+                        if s.type == A.ARM64_OP_REG and regkind(i, s.reg)[0] == 'v' and d.vector_index == -1:
+                            f.get(LVR + regkind(i, s.reg)[2]); f.set(LVR + regkind(i, d.reg)[2])
+                        elif s.type == A.ARM64_OP_REG and d.vector_index != -1 and regkind(i, s.reg)[:2] == ('x', 64):
+                            vn = regkind(i, d.reg)[2]
+                            f.get(LVR + vn); rget(i, s.reg, 64); f.simd(30); f.b += bytes([d.vector_index]); f.set(LVR + vn)
+                        else: raise Unsupported('vmov')
+                    elif ops[1].type == A.ARM64_OP_IMM:
+                        v = ops[1].imm
+                        if ops[1].shift.type == 1: v <<= ops[1].shift.value
+                        if m == 'movn': v = ~v
+                        const(w, v); rset_end(i, d.reg, w)
+                    else:
+                        if regkind(i, ops[1].reg)[0] == 'v': raise Unsupported('mov from v')
+                        rget(i, ops[1].reg, w); rset_end(i, d.reg, w)
+                elif m == 'movk':
+                    d = ops[0]; w = width(i, d.reg); sh = ops[1].shift.value if ops[1].shift.type else 0
+                    rget(i, d.reg, w); const(w, ~(0xffff << sh)); f.op(T(w)['and_']); const(w, ops[1].imm << sh); f.op(T(w)['or_']); rset_end(i, d.reg, w)
+                elif m in ('add', 'sub', 'adds', 'subs') and regkind(i, ops[0].reg)[0] != 'v':
+                    w = width(i, ops[0].reg)
+                    addsub(i, w, m.startswith('sub'), m.endswith('s'), ops[0], ops[1], ops[2])
+                elif m in ('cmp', 'cmn'):
+                    w = width(i, ops[0].reg)
+                    addsub(i, w, m == 'cmp', True, None, ops[0], ops[1])
+                elif m in ('and', 'orr', 'eor', 'ands', 'tst', 'bic', 'orn', 'eon') and regkind(i, ops[0].reg)[0] != 'v':
+                    if m == 'tst': d, a_, b_ = None, ops[0], ops[1]
+                    else: d, a_, b_ = ops
+                    w = width(i, a_.reg if d is None else d.reg)
+                    operand(i, a_, w); operand(i, b_, w)
+                    if m in ('bic', 'orn', 'eon'): const(w, -1); f.op(T(w)['xor'])
+                    f.op(T(w)[{'and': 'and_', 'ands': 'and_', 'tst': 'and_', 'bic': 'and_', 'orr': 'or_', 'orn': 'or_', 'eor': 'xor', 'eon': 'xor'}[m]])
+                    if m in ('ands', 'tst'):
+                        tr = FR64 if w == 64 else FR32; f.set(tr); flags_nz(w, tr); f.i32c(0); f.set(LC); f.i32c(0); f.set(LV)
+                        last_cmp[0] = (w, tr, None, 'logic')
+                        if d is not None: f.get(tr); rset_end(i, d.reg, w)
+                    else: rset_end(i, d.reg, w)
+                elif m in ('lsl', 'lsr', 'asr', 'ror'):
+                    d = ops[0]; w = width(i, d.reg)
+                    rget(i, ops[1].reg, w)
+                    if ops[2].type == A.ARM64_OP_IMM: const(w, ops[2].imm)
+                    else: rget(i, ops[2].reg, w)
+                    f.op(T(w)[{'lsl': 'shl', 'lsr': 'shr_u', 'asr': 'shr_s', 'ror': 'rotr'}[m]]); rset_end(i, d.reg, w)
+                elif m in ('mul', 'madd', 'msub', 'mneg'):
+                    d = ops[0]; w = width(i, d.reg)
+                    if m in ('madd', 'msub'): rget(i, ops[3].reg, w)
+                    rget(i, ops[1].reg, w); rget(i, ops[2].reg, w); f.op(T(w)['mul'])
+                    if m == 'madd': f.op(T(w)['add'])
+                    if m == 'msub': f.op(T(w)['sub'])
+                    if m == 'mneg': raise Unsupported('mneg')
+                    rset_end(i, d.reg, w)
+                elif m in ('umaddl', 'smaddl', 'umull', 'smull'):
+                    d = ops[0]
+                    if m in ('umaddl', 'smaddl'): rget(i, ops[3].reg, 64)
+                    for o in ops[1:3]:
+                        rget(i, o.reg, 32); f.op(0xad if m[0] == 'u' else 0xac)
+                    f.op(I64['mul'])
+                    if m in ('umaddl', 'smaddl'): f.op(I64['add'])
+                    rset_end(i, d.reg, 64)
+                elif m == 'bfi':
+                    d = ops[0]; w = width(i, d.reg); lsb, wd = ops[2].imm, ops[3].imm
+                    mask = ((1 << wd) - 1) << lsb
+                    rget(i, d.reg, w); const(w, ~mask); f.op(T(w)['and_'])
+                    rget(i, ops[1].reg, w); const(w, lsb); f.op(T(w)['shl']); const(w, mask); f.op(T(w)['and_']); f.op(T(w)['or_'])
+                    rset_end(i, d.reg, w)
+                elif m in ('ubfx', 'sbfx', 'ubfiz', 'sxtw', 'uxtw', 'sxtb', 'uxtb', 'sxth', 'uxth'):
+                    raise Unsupported(m)
+                elif m in ('csel', 'csinc', 'csinv', 'csneg'):
+                    d = ops[0]; w = width(i, d.reg)
+                    rget(i, ops[1].reg, w); rget(i, ops[2].reg, w)
+                    if m == 'csinc': const(w, 1); f.op(T(w)['add'])
+                    if m == 'csinv': const(w, -1); f.op(T(w)['xor'])
+                    if m == 'csneg': raise Unsupported('csneg')
+                    cond(i.cc); f.op(0x1b); rset_end(i, d.reg, w)
+                elif m in ('cset', 'csetm', 'cinc'):
+                    d = ops[0]; w = width(i, d.reg)
+                    if m == 'cinc':
+                        rget(i, ops[1].reg, w); cond(i.cc)
+                        if w == 64: f.op(0xad)
+                        f.op(T(w)['add'])
+                    else:
+                        cond(i.cc)
+                        if w == 64: f.op(0xad)
+                        if m == 'csetm': raise Unsupported('csetm')
+                    rset_end(i, d.reg, w)
+                elif m in ('adrp', 'adr'):
+                    f.i64c(ops[1].imm); rset_end(i, ops[0].reg, 64)
+                elif m in ('ldr', 'str', 'ldur', 'stur', 'ldrb', 'strb', 'ldrh', 'strh', 'ldrsw', 'ldrsb', 'ldrsh', 'ldurb', 'sturb'):
+                    store = m.startswith('st')
+                    if ops[1].type != A.ARM64_OP_MEM: raise Unsupported('ldr literal')
+                    sz = {'b': 1, 'h': 2}.get(m.rstrip('w')[-1]) if m not in ('ldr', 'str', 'ldur', 'stur') else None
+                    if m == 'ldrsw': sz = 4
+                    if m in ('ldrsb',): sz = 1
+                    if m in ('ldrsh',): sz = 2
+                    signed = m.startswith('ldrs')
+                    post = ops[2].imm if len(ops) > 2 and ops[2].type == A.ARM64_OP_IMM else None
+                    pre = i.writeback and post is None
+                    if pre: base_wb(i, ops[1], ops[1].mem.disp)
+                    ldst(i, store, [ops[0]], ops[1], sz, signed, post, pre)
+                elif m in ('ldp', 'stp'):
+                    store = m == 'stp'
+                    post = ops[3].imm if len(ops) > 3 and ops[3].type == A.ARM64_OP_IMM else None
+                    pre = i.writeback and post is None
+                    mo = ops[2]
+                    if pre: base_wb(i, mo, mo.mem.disp)
+                    ldst(i, store, [ops[0], ops[1]], mo, None, False, post, pre)
+                elif m == 'dup' and ops[1].type == A.ARM64_OP_REG and regkind(i, ops[1].reg)[0] == 'x':
+                    vn = regkind(i, ops[0].reg)[2]
+                    if ops[0].vas == 12: rget(i, ops[1].reg, 64); f.simd(18)
+                    elif ops[0].vas == 9: rget(i, ops[1].reg, 32); f.simd(17)
+                    else: raise Unsupported('dup vas')
+                    f.set(LVR + vn)
+                elif m == 'movi' and ops[0].vas in (12, 0) and ops[1].imm == 0:
+                    vn = regkind(i, ops[0].reg)[2]; f.i64c(0); f.simd(18); f.set(LVR + vn)
+                elif m == 'b':
+                    t = ops[0].imm
+                    if fstart <= t < fend: br_to(k, bbi[t])
+                    else: call_known(t, True)
+                    ended = True
+                elif m.startswith('b.'):
+                    t = ops[0].imm
+                    cond(i.cc)
+                    if fstart <= t < fend:
+                        j = bbi[t]
+                        if j > k: f.op(0x0d); f.b += uleb(j - k - 1)
+                        else:
+                            f.op(0x04, 0x40); extra[0] = 1; br_to(k, j); extra[0] = 0; f.op(0x0b)
+                    else:
+                        f.op(0x04, 0x40); call_known(t, True); f.op(0x0b)
+                elif m in ('cbz', 'cbnz'):
+                    w = width(i, ops[0].reg); rget(i, ops[0].reg, w); f.op(T(w)['eqz'])
+                    if m == 'cbnz': f.op(I32['eqz'])
+                    t = ops[1].imm; j = bbi[t]
+                    if j > k: f.op(0x0d); f.b += uleb(j - k - 1)
+                    else: f.op(0x04, 0x40); extra[0] = 1; br_to(k, j); extra[0] = 0; f.op(0x0b)
+                elif m == 'bl':
+                    f.i64c(a + 4); f.set(NX + 30); call_known(ops[0].imm, False)
+                elif m == 'blr':
+                    call_reg(i, ops[0].reg, False, a + 4)
+                elif m == 'br':
+                    call_reg(i, ops[0].reg, True); ended = True
+                elif m == 'ret':
+                    exit_store(); f.op(0x0f); ended = True
+                elif m == 'brk':
+                    f.i64c(a); f.op(0x10, 0); ended = True
+                else:
+                    raise Unsupported(m)
+            except Unsupported as ex:
+                del f.b[start_len:]
+                unsupported[m] = unsupported.get(m, 0) + 1
+                f.i64c(a); f.op(0x10, 0)
+            a += 4
+        if not ended and k + 1 == nb:
+            call_known(fend, True)  # falls through into the next function
+    f.op(0x0b)   # end loop
+    f.op(0x0b)   # end function
+    return f.b, unsupported
+
+bodies = []; allun = {}
+for k in range(len(fl) - 1):
+    body, un = translate(fl[k], fl[k + 1])
+    for m, n in un.items(): allun[m] = allun.get(m, 0) + n
+    bodies.append(body)
+print('unsupported (trap if reached):', ' '.join('%s:%d' % kv for kv in sorted(allun.items())), file=sys.stderr)
+
+# --- module ---------------------------------------------------------------------------------------------------------
+def sec(n, b): return bytes([n]) + uleb(len(b)) + b
+def vec(items): return uleb(len(items)) + b''.join(items)
+types = vec([b'\x60' + vec([]) + vec([]),                 # 0: () -> ()
+             b'\x60' + vec([b'\x7e']) + vec([]),          # 1: (i64) -> ()   trap
+             b'\x60' + vec([b'\x7e']) + vec([b'\x7e']),   # 2: (i64) -> i64  run
+             ])
+imports = vec([b'\x03env' + b'\x04trap' + b'\x00' + uleb(1)])
+nguest = len(bodies)
+# functions: guest ones (type 0), then run (type 2), setup (type 0), trapstub (type 0, table slot 0)
+funcs_sec = vec([uleb(0)] * nguest + [uleb(2), uleb(0), uleb(0)])
+RUN, SETUP, TRAPSTUB = nguest + 1, nguest + 2, nguest + 3
+table = vec([b'\x70\x00' + uleb(nguest + 1)])
+memory = vec([b'\x00' + uleb(300 * 16)])
+exports = vec([b'\x03run\x00' + uleb(RUN), b'\x05setup\x00' + uleb(SETUP), b'\x06memory\x02' + uleb(0)])
+elem = vec([b'\x00' + b'\x41\x00\x0b' + vec([uleb(TRAPSTUB)] + [uleb(fidx[a]) for a in fl[:-1]])])
+# table index of guest function k is k+1; FMAP[(a - CB)/4] = that index
+fmap = bytearray(4 * (len(CODE) // 4))
+for k, a in enumerate(fl[:-1]): struct.pack_into('<I', fmap, 4 * ((a - CB) // 4), k + 1)
+def code_body(locals_, body): b = vec(locals_) + body; return uleb(len(b)) + b
+LOCALS = [uleb(32) + b'\x7e', uleb(4) + b'\x7f', uleb(32) + b'\x7b', uleb(1) + b'\x7f', uleb(4) + b'\x7e', uleb(3) + b'\x7f', uleb(1) + b'\x7b', uleb(3) + b'\x7e', uleb(3) + b'\x7f', uleb(1) + b'\x7e', uleb(1) + b'\x7f', uleb(1) + b'\x7b']
+codes = [code_body(LOCALS, b) for b in bodies]
+MEM_MB = 256
+run = Fn()
+for r in range(31): run.i32c(STATE + 8 * r); run.i64c(0); run.mem(0x37, 3)
+run.i32c(STATE); run.get(0); run.mem(0x37, 3)
+run.i32c(STATE + 248); run.i64c((MEM_MB << 20) - 4096); run.mem(0x37, 3)
+run.op(0x10); run.b += uleb(fidx[entry])
+run.i32c(STATE); run.mem(0x29, 3); run.op(0x0b)
+codes.append(code_body([], bytes(run.b)))
+codes.append(code_body([], b'\x0b'))
+ts = Fn(); ts.i64c(0); ts.op(0x10, 0); ts.op(0x00, 0x0b)
+codes.append(code_body([], bytes(ts.b)))
+datas = [b'\x00\x41' + sleb(s32(va)) + b'\x0b' + uleb(len(b)) + b for va, b, ms, fl_ in loads if b]
+datas.append(b'\x00\x41' + sleb(FMAP) + b'\x0b' + uleb(len(fmap)) + bytes(fmap))
+mod = b'\x00asm\x01\x00\x00\x00' + sec(1, types) + sec(2, imports) + sec(3, funcs_sec) + sec(4, table) + sec(5, memory) + sec(7, exports) + sec(9, elem) + sec(10, vec(codes)) + sec(11, vec(datas))
+open(OUT, 'wb').write(mod)
+print('%d functions, %d bytes' % (nguest, len(mod)), file=sys.stderr)

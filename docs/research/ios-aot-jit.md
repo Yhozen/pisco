@@ -7,7 +7,8 @@ measured:
   node: 24.22.3
   host: the 4-core x86-64 test VM, nothing else running
 status: research; tools/aotjit and the lifter options it uses (LIFTER_A64_JIT, LIFTER_A64_ONLY, LIFTER_A64_TARGETS);
-  the overnight branches a64-fma-test, a64-relaxed-fma, a64-hle and a64-flags
+  the overnight branches a64-fma-test, a64-relaxed-fma, a64-hle, a64-flags and a64-xregs;
+  tools/aotjit/a2w.py and vsjit.sh, a simple AArch64-to-wasm translator to measure against
 ---
 
 # iOS in a tab with a JIT: what pisco's lifted code adds
@@ -34,6 +35,11 @@ compiles it.
 - **The JIT's call targets make lifted code faster too.** With them, pisco calls the common targets of an indirect
   call directly, where the C compiler can inline them: in wasm, message sends 1.7 times faster and virtual calls
   2.1 times. With the two other changes of this branch (below) and LTO, 2.3 and 2.25 times main's.
+- **Against a JIT that writes wasm, pisco's gain is in calls.** A simple translator that writes one wasm function
+  per guest function and leaves the optimizing to V8 (`tools/aotjit/a2w.py`) ran the loops about as fast as pisco's
+  lifted code; message sends and virtual calls ran 1.8 to 1.9 times faster lifted with the JIT's targets and LTO
+  than the best of its three variants (*Against a JIT that writes wasm*, below). iOS's UI code is mostly the second
+  kind: `objc_msgSend` on every method call.
 - **The cost is compiling.** clang `-O2` took 0.4 s for the benchmark's 773 instructions (about 2,000 instructions
   a second, natively). So only hot code is worth lifting, in the background, and kept once compiled.
 - **Float in wasm can be nearly twice as fast** where the browser fuses multiply-adds: wasm's relaxed SIMD
@@ -116,6 +122,12 @@ the x86 VM, median of 5 to 11, ms; all checksums the host build's:
 - **`a64-flags`**: `LIFTER_A64_FLAGS=abi`, N, Z, C and V in each chunk's locals (the AAPCS64 does not keep them
   across calls). Natively fib 27 to 24, objc 177 to 163, virt 257 to 209; in V8 mixed (fib 36 to 32, virt 424 to
   405, sort 578 to 597, objc with the JIT's targets and LTO 155 to 187), so off unless asked for.
+- **`a64-xregs`**: `LIFTER_A64_XREGS=scalar`, x0-x30 as 32 globals of their own instead of the array `X`, so clang
+  need not fear that a store to one register changes another. In V8 fib 35.7 to 31.4, the rest within 5 %; with the
+  targets and LTO, sort and objc move by up to 10 % either way between builds that differ only in where the 32 are
+  defined, so read that as noise. Natively slower (fib 26.5 to 32.2: each global's address is loaded first), so off
+  unless asked for.
+- **`a64-jit-baseline`**: `tools/aotjit/a2w.py` and `vsjit.sh` (*Against a JIT that writes wasm*, below).
 
 The relaxed fused multiply-add with the JIT's call targets and LTO, against main (median of 7; the benchmark has no
 big copies, and the flags are left off):
@@ -138,6 +150,36 @@ from the double product and a check of the halfway case, in one lane (457, slowe
 `-O2` about 1,750 instructions a second, `-O1` 27 % faster; the lifter 20 ms for the benchmark; V8 compiles the
 lifted module in under 1 ms.
 
+## Against a JIT that writes wasm
+
+The table above sets pisco against QEMU's TCG, natively. The demo's JIT writes wasm, which V8 then optimizes, so
+`tools/aotjit/a2w.py` stands in for it: each guest function translated on its own into one wasm function, as a
+JIT sees it, with a compare fused into the branch after it, forward branches as `br` and backward ones through a
+`br_table` loop. Three variants: the guest registers in wasm locals (stored round every call and loaded again),
+in memory at every use (a block JIT's way), and in locals with the call targets the profile saw called directly
+(an inline cache). It translates the integer workloads only, not float's NEON arithmetic. `tools/aotjit/vsjit.sh 7`,
+Node, median of 7, ms (the checksums the same on every column; `tests/run.sh a64a2w` checks them):
+
+| workload | the C straight to wasm | JIT, registers in memory | JIT, in locals | JIT, locals and targets | pisco | pisco, targets and LTO |
+|---|---|---|---|---|---|---|
+| fib | 10.0 | 37.5 | 29.6 | 29.7 | 35.2 | 30.5 |
+| fnv | 129 | 190 | 150 | 148 | 109 | 109 |
+| sort | 389 | 800 | 596 | 595 | 571 | 579 |
+| gather | 174 | 190 | 189 | 192 | 172 | 171 |
+| objc | 95.7 | 297 | 389 | 384 | 316 | 154 |
+| virt | 160 | 339 | 634 | 637 | 402 | 191 |
+
+V8 does well with simple code in a loop: fib, sort and gather are within 5 % of pisco's (sort is pisco's own
+weakness: 1.5 times the straight C). The gap is in calls. Keeping registers in locals costs a store and a load of
+each round every call, so the memory variant is the faster one there; neither inlines across guest functions, and
+pisco's lift, with the targets and LTO, lets clang do that: message sends 1.9 times and virtual calls 1.8 times the
+best variant's speed. Between two sets of these runs the JIT's message sends moved from 297 to 493 ms (in memory)
+and 384 to 521 (in locals); pisco's from 154 to 157.
+
+So a JIT that writes wasm should stay the first tier, and it is good enough for loops; what pisco adds is the
+second tier for call-heavy code, and the profile it needs (which functions, and where each `blr` and `br` goes) is
+the same one the JIT keeps for its own inline caches.
+
 ## How the two would work together in unkernel
 
 1. **kwemu's JIT stays the first tier.** It runs every instruction of iOS from the start, as now.
@@ -157,7 +199,8 @@ cache's) instead of an ELF; the registers in kwemu's CPU structure instead of gl
 
 ## Not measured
 
-- **kwemu's own JIT.** Measuring it needs unkernel's npm package and wasi-sdk, which this machine has not got;
+- **kwemu's own JIT.** `a2w.py` is a stand-in, written for this comparison; kwemu's JIT may keep registers,
+  compile blocks or link them differently. Measuring it needs unkernel's npm package and wasi-sdk, which this machine has not got;
   unkernel's README says its JIT is 1.6 to 2.3 times its interpreter, and the multiisa demo's notes say pisco's
   lifted CoreMark ran about 5 times kwemu's JIT. The comparison here is with QEMU's TCG, natively.
 - **iOS itself.** Nothing here ran Apple's code. How much of iOS's time is in few enough functions to lift is the
