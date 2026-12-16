@@ -14,7 +14,8 @@ status: research; tools/aotjit and the lifter options it uses (LIFTER_A64_JIT, L
   in locals; live.mjs's RETIER, a second lift, QUICK, a quick first one, and CACHE, the lift kept;
   tools/aotjit/compilecost.sh, what a framework's worth costs to lift, compile and load; LIFTER_A64_NOSEGS and
   LIFTER_A64_SERVE, a lift of a few chunks of a big program; live.mjs's SHARED and tools/aotjit/shared.sh, a
-  framework's lifted code kept for the next program
+  framework's lifted code kept for the next program; live-glue.c's CROSS, the callers that keep crossing into lifted
+  code lifted too (branch a64-cross)
 ---
 
 # iOS in a tab with a JIT: what pisco's lifted code adds
@@ -84,6 +85,11 @@ compiles it.
   With message sends as the framework, its frames ran lifted from the second, 2.1 to 2.2 ms against about 9 in the
   JIT, with no profile, lift or compile of its own; on light code that lifts little faster, the gain was small
   (*A framework's lifted code for the next app*, below).
+- **One `objc_msgSend` for many classes needs its callers lifted.** A frame that sends to 512 classes from 512
+  call sites, all through `objc_msgSend`'s one indirect branch, is entered once a frame and so never hot by the JIT's
+  counts; once `objc_msgSend` was lifted, each of its 102,400 sends crossed from the JIT and back, and the frame ran
+  slower (about 10 ms) than in the JIT (6 to 7). Counting the return address of each entry into lifted code and
+  lifting the code that keeps crossing made it 3.5 to 3.7 ms (*One objc_msgSend, 512 classes*, below).
 - **Float in wasm can be nearly twice as fast** where the browser fuses multiply-adds: wasm's relaxed SIMD
   `relaxed_madd` is one fused instruction in V8 on x86 with FMA3 and on arm64, so `A64_WASM_RELAXED_FMA` (branch
   `a64-relaxed-fma`) makes AArch64's `fmadd` and `fmla` one instruction there instead of a call to an exact `fmaf`:
@@ -194,6 +200,9 @@ the x86 VM, median of 5 to 11, ms; all checksums the host build's:
 - **`a64-shared`** (on `a64-bigfn`, with *Running it*): a framework's hot code lifted into a module of its own and
   kept for the next program that maps the same bytes at the same addresses (*A framework's lifted code for the next
   app*, below).
+- **`a64-cross`** (on `a64-shared`): `live-glue.c` counts the return address of each entry into lifted code, the
+  re-tier lifts the code that keeps crossing, and a re-tier of more than `LTOMAX` chunks has no LTO (*One
+  objc_msgSend, 512 classes*, below).
 
 The relaxed fused multiply-add with the JIT's call targets and LTO, against main (median of 7; the benchmark has no
 big copies, and the flags are left off):
@@ -585,6 +594,38 @@ That is the cache of *Keeping the lifted module* across apps, not only across st
 launch would find the frameworks it shares with the apps before it already lifted, and the lift and compile (0.5 s
 here, a minute for a wide frame's worth) would be paid once for all of them.
 
+### One objc_msgSend, 512 classes
+
+`objc_msgSend` is one function with one indirect branch for every message an app sends, so its targets are as many as
+the methods it reaches, and the code that calls it is everywhere. `tools/aotjit/sitesprog.py` writes 512 classes with
+a method each and a frame that sends to each of them from a call site of its own, 200 times (102,400 sends a frame,
+`live.sh FIXTURE=sites`). The frame is entered once a frame, so the JIT never counts it hot; it lifted
+`objc_msgSend`, its compare chain and the methods, and from then on each send went from the JIT into lifted code and
+back, which made the frames slower than in the JIT.
+
+The fix counts, in each entry into lifted code (`live-glue.c`'s `live_cross`), the return address the guest left in
+`x30`, in a table of 65,536 pairs at 276 MB; the re-tier (*A second lift*, above) lifts the chunks that made at least
+`RETIERMIN` entries, as it lifts the targets that kept going to the JIT. The re-tier's own module does not count, as
+nothing is lifted after it.
+
+That re-tier, 515 chunks with 513 call targets at the branch, took 22 to 28 s to lift and compile with full LTO. The
+frame's chunk has an entry after each of its 512 calls (a callee that does not come back through the JIT comes into
+the chunk again there), and clang's WebAssembly Fix Irreducible Control Flow pass took 88% of the 6.5 s that chunk
+alone takes; with LTO it all ran in one codegen unit, on one core. Compiled file by file with no LTO, it took 7 to
+8 s, and the frame ran faster too. LTO stays for the small re-tiers, where it is faster (a64mega's frames: 1.5 against
+1.9 ms with sends to 4 classes, 2.5 against 3.0 with 64); past `LTOMAX` chunks (256) the re-tier has none.
+
+Frames, ms (the medians of each run; runs alternated):
+
+| | in the JIT | after the tier-up | after the re-tier | the re-tier's lift and compile |
+|---|---|---|---|---|
+| before (no crossing count) | 6.9 | 11 | 9 to 10 | |
+| crossings counted, full LTO (4 runs) | 6.1 to 6.6 | 10.1 to 12.9 | 4.6 to 5.3 | 22 to 28 s |
+| crossings counted, no LTO (3 runs) | 6.0 to 8.7 | 10.1 to 10.2 | 3.4 to 3.5 | 7 to 8 s |
+
+In an app this is the case of a view's drawing code, run once a frame and calling `objc_msgSend` many times from many
+places: it has to be lifted with what it calls, or every send pays for two crossings.
+
 ## Running it
 
 Needs clang 18 with its AArch64 and wasm32 targets, ld.lld, wasm-ld, Node 22 or later, python3 with capstone (and
@@ -600,6 +641,7 @@ another). Nothing here fetches or runs Apple's code.
 | `FIXTURE=a64interp KS=1 tools/aotjit/live.sh 3 1` | a bytecode interpreter's switch, tiered up |
 | `FIXTURE=big MIN=100 tools/aotjit/live.sh 820 800` | 16 hot chunks of a 2,000-function program, with the lifter's analysis done at the start (`SERVE=0`: without) |
 | `FIXTURE=big KS=2 MIN=1 ASYNC=1 QUIET=1 RETIER=0 tools/aotjit/live.sh 300 10` | the wide frame, everything it enters lifted (about a minute of four cores) |
+| `FIXTURE=sites ASYNC=1 QUIET=1 tools/aotjit/live.sh 200 10` | a frame of sends to 512 classes through one `objc_msgSend`, its callers lifted in the re-tier (`CLASSES` sets the count) |
 | `tools/aotjit/shared.sh 40 10` (`FW=mega`) | a framework lifted in one program and loaded by the next, against that program on its own (message sends as the framework) |
 | `tools/aotjit/compilecost.sh` (`RUN=1`) | what a framework's worth costs to lift, compile and load |
 | `tools/perf/a64/ab.sh <lifter> <lifter>` | `fixtures/a64bench` lifted by two lifters, timed |
@@ -607,7 +649,7 @@ another). Nothing here fetches or runs Apple's code.
 `live.mjs`'s knobs, as environment variables: `MIN` (entries in a run that make a function hot, 10,000), `NTARGETS`
 (targets a site, 64), `ASYNC` (lift in the background; on with `FRAMES`), `QUICK` (a first lift without LTO; on with
 `ASYNC`), `RETIER` and `RETIERMIN` (the second lift, and the calls into the JIT that make a target worth it, 1,000),
-`CACHE` (a directory for the kept module), `SERVE` (the lifter started with the program; on), and `live-lift.sh`'s
+`LTOMAX` (the re-tier's size past which it has no LTO, 256 chunks), `CACHE` (a directory for the kept module), `SERVE` (the lifter started with the program; on), and `live-lift.sh`'s
 `LIVE_LTO` and `LIVE_OPT`; `SHARED` and `SHARED_AT` (the framework's module, above). `OUT` keeps `live.sh`'s files.
 
 ## How the two would work together in unkernel
