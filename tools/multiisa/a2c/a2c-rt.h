@@ -99,14 +99,18 @@ static inline double FOPD(double r, double a, double b) { return r == r ? r : NA
 // A64_WASM_RELAXED_FMA (wasm built with -mrelaxed-simd): the engine's relaxed multiply-add, which is the host's
 // fused one where it has one (x86 with FMA3, every arm64) and a multiply and an add where not, so a page loads that
 // build only once it has checked (tests/a64fma/probe.mjs; else the default build). wasm has no fma of its own: the
-// default calls libm's fmaf, in software (the float workload of fixtures/a64bench: 282 ms default, 157 relaxed)
+// default calls libm's fmaf and fma, in software (the float workload of fixtures/a64bench: 282 ms default, 157
+// relaxed); FMAS and FMAD, the FMLA and FMADD forms of single and double precision
 #if defined(A64_WASM_RELAXED_FMA) && defined(__wasm_relaxed_simd__)
 typedef float a_v4f __attribute__((vector_size(16)));
+typedef double a_v2d __attribute__((vector_size(16)));
 static inline float A_FMAF(float n, float m, float a) { a_v4f N = {n}, M = {m}, A = {a}; return __builtin_wasm_relaxed_madd_f32x4(N, M, A)[0]; }
+static inline double A_FMA(double n, double m, double a) { a_v2d N = {n}, M = {m}, A = {a}; return __builtin_wasm_relaxed_madd_f64x2(N, M, A)[0]; }
 #elif defined(A64_WASM_RELAXED_FMA)
 #error "A64_WASM_RELAXED_FMA needs wasm with relaxed SIMD (-msimd128 -mrelaxed-simd)"
 #else
 #define A_FMAF __builtin_fmaf
+#define A_FMA __builtin_fma
 #endif
 static inline float FMAS(float a, float n, float m) {
   float r = A_FMAF(n, m, a); if (r == r) return r;
@@ -114,7 +118,7 @@ static inline float FMAS(float a, float n, float m) {
   return NANS(3, a, n, m);
 }
 static inline double FMAD(double a, double n, double m) {
-  double r = __builtin_fma(n, m, a); if (r == r) return r;
+  double r = A_FMA(n, m, a); if (r == r) return r;
   if (a != a && (FB64(a) & 0x8000000000000ULL) && ((__builtin_isinf(n) && m == 0) || (n == 0 && __builtin_isinf(m)))) return BF64(0x7ff8000000000000ULL);
   return NAND(3, a, n, m);
 }

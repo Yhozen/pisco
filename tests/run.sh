@@ -119,9 +119,10 @@
 #            and C++-shaped virtual calls) built for aarch64 Linux, lifted, compiled for this machine and run; each
 #            checksum must be the host's. About 5 s. Skipped without clang's AArch64 target or ld.lld. Their times in
 #            wasm, one lifter against another: tools/perf/a64/ab.sh
-#   a64fma   tests/a64fma/run.sh: rt/linux-a64/a64.h's single-precision FMLA and FMADD (one rounding, Arm's NaNs)
-#            built for wasm against the same built for this machine, on 2 million cases; again built with relaxed SIMD
-#            (-DA64_WASM_RELAXED_FMA) when this Node's relaxed multiply-add is fused. About 1 s. Skipped without
+#   a64fma   tests/a64fma/run.sh: rt/linux-a64/a64.h's FMLA and FMADD (one rounding, Arm's NaNs) built for wasm
+#            against the same built for this machine, on 2 million cases; again built with relaxed SIMD
+#            (-DA64_WASM_RELAXED_FMA), single and double precision, when this Node's relaxed multiply-add is fused.
+#            About 2 s. Skipped without
 #            clang's wasm32 target, wasm-ld or node
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again)
