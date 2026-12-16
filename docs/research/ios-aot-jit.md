@@ -221,6 +221,39 @@ time. Three things to know:
 - **The JIT's targets matter here too.** Lifted without them, objc's steady runs took about 309 ms instead of 180.
   The targets the translator saw were the ones Unicorn's profile found.
 
+## Many targets a site
+
+The benchmark's send and virtual call sites see four targets at most; `objc_msgSend`'s `br x17` in an app sees as
+many as there are methods. `fixtures/a64mega` has one send site and one virtual call site that see 4 or 64
+targets (64 methods and 64 virtual functions, each a little different). Everything lifted against a2w.py alone,
+Node, median of 5, ms:
+
+| workload | a2w.py | lifted | lifted with all 64 targets (LTO) |
+|---|---|---|---|
+| sends, 4 targets | 551 | 272 | 155 |
+| sends, 64 targets | 596 | 261 | 157 |
+| virtual calls, 4 targets | 592 | 379 | 193 |
+| virtual calls, 64 targets | 660 | 409 | 251 |
+
+(The 64 targets for the last column came from the symbols, not from a profile.) So the lifted code stays 2.6 to 3.8
+times as fast as the translator with the 64 targets known, and 1.6 to 2.3 times with none: a call to a target it
+does not know goes through `a_chunk`'s cache and an indirect call, as the translator's goes through its map, and the
+code around the call still gains. With the targets known, clang turns the compares into a search and inlines the
+methods.
+
+The translator's profile used to keep the first four targets a site, with a compare for each on every call. It
+now keeps up to 64 (`NTARGETS`): a target goes in the first free one of four slots from its hash, so a call costs
+the same however many targets the site has seen. With `tools/aotjit/live.sh` (`FIXTURE=a64mega`), median of runs 3
+to 10, two rounds each, ms:
+
+| workload | first run (translator, counting) | after the tier-up, 4 targets kept | after the tier-up, 64 kept |
+|---|---|---|---|
+| sends, 64 targets | 610 to 780 | 224 to 230 | 171 to 221 |
+| virtual calls, 64 targets | 905 to 1030 | 410 to 420 | 295 to 309 |
+
+The four-target workloads were the same either way, within the noise. The profile kept 56 of the 64 (a slot's four
+places from the hash were taken for the rest), and `tests/run.sh a64live` checks that it keeps at least 40.
+
 ## How the two would work together in unkernel
 
 1. **kwemu's JIT stays the first tier.** It runs every instruction of iOS from the start, as now.

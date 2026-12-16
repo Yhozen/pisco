@@ -5,18 +5,24 @@
 # Unicorn, no profile file. After run `tierat` (default 1) live.mjs lifts the chunks that turned out hot, with the
 # call targets the JIT saw, and loads them into the same process; the runs after it are lifted where it counts.
 # Prints each run's ms (default 6 runs) and the tier-up's cost; fails when a checksum changes. KS picks the workloads
-# (default all but float, whose NEON arithmetic is not a2w.py's); OUT keeps the files. Needs clang with its AArch64
+# (default all but float, whose NEON arithmetic is not a2w.py's); FIXTURE=a64mega runs fixtures/a64mega's (sends and
+# virtual calls with 4 and 64 targets a site) instead; NTARGETS is the targets the JIT keeps a site (default 64).
+# OUT keeps the files. Needs clang with its AArch64
 # and wasm32 targets, ld.lld, wasm-ld, Node 22 or later (NODE), the built lifter (LIFTER) and python3 with capstone
 set -euo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd); T=$R/tools/aotjit; F=$R/fixtures/a64bench
 L=${LIFTER:-$R/target/release/lifter}; export LIFTER=$L
 o=${OUT:-$(mktemp -d)}; mkdir -p "$o"; cd "$o"
 A="-target aarch64-linux-gnu -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -mno-outline-atomics -march=armv8-a"
-clang $A -c "$F/bench.c" -o bench.o; clang $A -c "$F/msgsend.S" -o msgsend.o; ld.lld -static -e _start -o bench.a64 bench.o msgsend.o
+case ${FIXTURE:-a64bench} in
+  a64bench) src=$F/bench.c; names=(fib fnv sort float gather objc virt); ks=${KS:-0 1 2 4 5 6} ;;
+  a64mega) src=$R/fixtures/a64mega/mega.c; names=(sends-4 sends-64 virtual-4 virtual-64); ks=${KS:-0 1 2 3} ;;
+  *) echo "live.sh: FIXTURE is a64bench or a64mega" >&2; exit 2 ;;
+esac
+clang $A -c "$src" -o bench.o; clang $A -c "$F/msgsend.S" -o msgsend.o; ld.lld -static -e _start -o bench.a64 bench.o msgsend.o
 # pisco's chunks: a hot function tiers up with the whole chunk it is in
 rm -rf full; mkdir full; "$L" bench.a64 full/bench.c > /dev/null 2>&1; grep -ho '^u64 c_[0-9a-f]*' full/bench*.c | sed 's/u64 c_//' | sort > chunks.txt
 LIVE=1 python3 "$T/a2w.py" bench.a64 jit.wasm 2> /dev/null
-names=(fib fnv sort float gather objc virt)
-for k in ${KS:-0 1 2 4 5 6}; do
+for k in $ks; do
   echo "${names[$k]}:"; "${NODE:-node}" "$T/live.mjs" bench.a64 jit.wasm chunks.txt "$k" "${1:-6}" "${2:-1}" | sed 's/^/  /'
 done
