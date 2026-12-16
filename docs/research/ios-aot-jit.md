@@ -8,12 +8,13 @@ measured:
   host: the 4-core x86-64 test VM, nothing else running
 status: research; tools/aotjit and the lifter options it uses (LIFTER_A64_JIT, LIFTER_A64_ONLY, LIFTER_A64_TARGETS);
   the overnight branches a64-fma-test, a64-relaxed-fma, a64-hle, a64-flags, a64-xregs, a64-hybrid, a64-live,
-  a64-interp, a64-retier, a64-cache, a64-fastlift, a64-wide and a64-bigfn; tools/aotjit/a2w.py and vsjit.sh, a
+  a64-interp, a64-retier, a64-cache, a64-fastlift, a64-wide, a64-bigfn and a64-shared; tools/aotjit/a2w.py and vsjit.sh, a
   simple AArch64-to-wasm translator to measure against; tools/aotjit/hybrid.sh, the two in one wasm process; tools/aotjit/live.sh, the
   tier-up from one to the other while the program runs; LIFTER_A64_LOCALS, the registers of chunks that call nothing
   in locals; live.mjs's RETIER, a second lift, QUICK, a quick first one, and CACHE, the lift kept;
   tools/aotjit/compilecost.sh, what a framework's worth costs to lift, compile and load; LIFTER_A64_NOSEGS and
-  LIFTER_A64_SERVE, a lift of a few chunks of a big program
+  LIFTER_A64_SERVE, a lift of a few chunks of a big program; live.mjs's SHARED and tools/aotjit/shared.sh, a
+  framework's lifted code kept for the next program
 ---
 
 # iOS in a tab with a JIT: what pisco's lifted code adds
@@ -190,6 +191,9 @@ the x86 VM, median of 5 to 11, ms; all checksums the host build's:
 - **`a64-bigfn`** (on `a64-wide`): a call that does not come back where it was made from returns instead of jumping
   to the dispatch switch, so that clang compiles a function with 2,000 calls for wasm in seconds (*A function with
   2,000 calls*, below).
+- **`a64-shared`** (on `a64-bigfn`, with *Running it*): a framework's hot code lifted into a module of its own and
+  kept for the next program that maps the same bytes at the same addresses (*A framework's lifted code for the next
+  app*, below).
 
 The relaxed fused multiply-add with the JIT's call targets and LTO, against main (median of 7; the benchmark has no
 big copies, and the flags are left off):
