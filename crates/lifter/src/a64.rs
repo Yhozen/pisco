@@ -1655,6 +1655,7 @@ pub fn one_lines(input: &str) -> Result<String, String> {
 }
 
 pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Output, String> {
+    START.get_or_init(std::time::Instant::now);
     let e = parse_elf(data)?;
     cs_init()?;
     // decode every word of the executable sections (or segments, without section headers)
@@ -1818,6 +1819,7 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
     // LIFTER_A64_JIT=1: code with no translation is handed to a_jit (an emulator's, which runs it until the function
     // returns, and returns that address with bit 0 set: tools/aotjit) instead of trapping; LIFTER_A64_ONLY=<file of hex addresses>: only the functions that
     // start there are translated (the hot ones, from a profile), every other one goes to a_jit as it is
+    serve();
     let jit = std::env::var("LIFTER_A64_JIT").ok().as_deref() == Some("1");
     let locals = std::env::var("LIFTER_A64_LOCALS").ok().as_deref() == Some("1");
     // LIFTER_A64_TARGETS=<file>: lines of hex words, a call or jump site then the targets seen there (a JIT's profile):
@@ -1998,6 +2000,37 @@ fn localize(out: &mut Vec<String>) {
     for k in 1..out.len() { out[k] = wrap(&out[k]); }
     out[0] = format!("{}u64 *const Xg_=X;u64 X[32];{sync_in}", out[0]);
 }
+// LIFTER_A64_SERVE=1: the program is decoded and its functions found once, and then lifted as many times as asked,
+// from what comes after that: a line on stdin, `<only> <targets> <dir>` (LIFTER_A64_ONLY's and LIFTER_A64_TARGETS's
+// files; - for none), lifts into <dir> (named as the output given) in a child that starts where the analysis ended,
+// and `lifted <status>` on stdout says it is done (`ready <ms>` first, once the analysis is). For a JIT that lifts what turns hot while the program runs
+// (tools/aotjit/live.mjs): the analysis, which costs what the whole program does (most of a lift of a few chunks of a
+// framework-sized one), runs once, before anything is hot
+static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+fn serve() {
+    if std::env::var("LIFTER_A64_SERVE").ok().as_deref() != Some("1") { return; }
+    extern "C" { fn fork() -> i32; fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32; fn dup2(a: i32, b: i32) -> i32; }
+    use std::io::{BufRead, Write};
+    std::env::remove_var("LIFTER_A64_SERVE");
+    let _ = writeln!(std::io::stdout(), "ready {}", START.get().map_or(0, |t| t.elapsed().as_millis())); let _ = std::io::stdout().flush();
+    for l in std::io::stdin().lock().lines() {
+        let Ok(l) = l else { break };
+        let w: Vec<&str> = l.split_whitespace().collect();
+        if w.len() != 3 { let _ = writeln!(std::io::stdout(), "lifted 2"); let _ = std::io::stdout().flush(); continue; }
+        let pid = unsafe { fork() };
+        if pid == 0 {
+            // the child: the lift's own output goes to stderr, stdout is the requests' answers
+            unsafe { dup2(2, 1); }
+            for (k, v) in [("LIFTER_A64_ONLY", w[0]), ("LIFTER_A64_TARGETS", w[1])] { if v == "-" { std::env::remove_var(k) } else { std::env::set_var(k, v) } }
+            std::env::set_var("LIFTER_A64_OUT", w[2]);
+            return;
+        }
+        let mut st = 0; if pid > 0 { unsafe { waitpid(pid, &mut st, 0); } }
+        let _ = writeln!(std::io::stdout(), "lifted {}", if pid > 0 { st } else { -1 }); let _ = std::io::stdout().flush();
+    }
+    std::process::exit(0);
+}
+
 pub fn lift(exe: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
     let data = std::fs::read(exe).map_err(|e| format!("{}: {e}", exe.display()))?;
     let dir = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
@@ -2012,6 +2045,10 @@ pub fn lift(exe: &std::path::Path, out: &std::path::Path) -> Result<(), String> 
     }
     let h = format!("{stem}_a64.h");
     let o = translate(&data, "linux-a64/a64.h", &h)?;
+    // a lift that LIFTER_A64_SERVE asked for: into the directory the request named
+    let served = std::env::var("LIFTER_A64_OUT").ok().map(std::path::PathBuf::from);
+    let dir = served.as_deref().unwrap_or(dir); let o_main = served.as_ref().map(|d| d.join(format!("{stem}.c")));
+    let out = o_main.as_deref().unwrap_or(out);
     w(dir.join(&h), &o.header)?;
     w(out.to_path_buf(), &o.main)?;
     if let Ok(rd) = std::fs::read_dir(dir) {

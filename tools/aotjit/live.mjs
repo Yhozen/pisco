@@ -18,7 +18,8 @@
 // QUIET=1 prints only the first run, the tier-up and the medians: of the runs in the JIT after the first, and of the last half
 import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, copyFileSync, existsSync } from 'fs';
 import { createHash } from 'crypto';
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
+import { createInterface } from 'readline';
 import { tmpdir } from 'os';
 const [elf, jf, cf, k, runs, tierat] = process.argv.slice(2);
 const CNT = 280 << 20, TIER = 281 << 20, TGT = 279 << 20, BASE = 282 << 20, GB = 16 << 20, MISS = 278 << 20;
@@ -65,6 +66,24 @@ function load(f, set, tb, end) {
 // is lifted where it was hot last time, with no profile, lift or compile
 const CACHE = process.env.CACHE && (mkdirSync(process.env.CACHE, { recursive: true }), process.env.CACHE + '/' +
   createHash('sha256').update(readFileSync(elf)).update(readFileSync(jf)).update(k + ' ' + (process.env.NOTARGETS || '')).digest('hex').slice(0, 16));
+// the lifter, started now (SERVE=0 leaves it out): it decodes the program and finds its functions while the first
+// runs go on in the JIT, and then lifts what each tier-up asks for from there (its LIFTER_A64_SERVE), where a lifter
+// started for each lift would do all of that again: most of the lift of a few chunks of a framework-sized program
+const srv = process.env.SERVE == '0' ? null : (() => {
+  const p = spawn(process.env.LIFTER || here + '../../target/release/lifter', [elf, dir + '/l.c'], {
+    env: { ...process.env, LIFTER_A64_SERVE: '1', LIFTER_A64_JIT: '1', LIFTER_A64_NOSEGS: '1', LIFTER_A64_LOCALS: process.env.LIFTER_A64_LOCALS || '1' },
+    stdio: ['pipe', 'pipe', 'ignore'] });
+  const waiting = []; let dead = false;
+  createInterface({ input: p.stdout }).on('line', l => {
+    if (l.startsWith('ready ')) return console.log(`lifter: analysed the program in ${l.slice(6)} ms, at the start`);
+    if (l.startsWith('lifted ')) waiting.shift()(l == 'lifted 0');
+  });
+  // a lifter that is not there, or stopped: each lift runs its own (live-lift.sh)
+  const gone = () => { dead = true; waiting.splice(0).forEach(ok => ok(false)); };
+  p.on('error', gone); p.on('exit', gone); p.stdin.on('error', () => {});
+  return { ask: (only, tg, out) => new Promise(ok => { if (dead) return ok(false); waiting.push(ok); p.stdin.write(`${only} ${tg} ${out}\n`); }),
+    end: () => { p.removeAllListeners('exit'); p.stdin.end(); } };
+})();
 function lift(set, base, what, extra = new Map(), lto = 'full') {
   const d = mkdtempSync(dir + '/l-');
   writeFileSync(d + '/hot.txt', [...set].map(x => x.toString(16)).join('\n') + '\n');
@@ -76,13 +95,14 @@ function lift(set, base, what, extra = new Map(), lto = 'full') {
   tbl.grow(end - tb);
   // the lift and clang run in another process while the runs go on (ASYNC), or before the next run; the module is
   // loaded, and the hot functions pointed at it, between two runs
-  return new Promise((ok, no) => execFile(here + 'live-lift.sh', [elf, d + '/hot.txt', d + '/targets.txt',
-    d + '/lifted.wasm', String(base), String(tb)], { env: { ...process.env, LIVE_LTO: process.env.LIVE_LTO || lto } }, (e, out, err) => { process.stderr.write(err); e ? no(e) : ok(() => {
+  const c = srv && (mkdirSync(d + '/c'), srv.ask(d + '/hot.txt', d + '/targets.txt', d + '/c'));
+  return Promise.resolve(c).then(served => new Promise((ok, no) => execFile(here + 'live-lift.sh', [elf, d + '/hot.txt', d + '/targets.txt',
+    d + '/lifted.wasm', String(base), String(tb)], { env: { ...process.env, LIVE_LTO: process.env.LIVE_LTO || lto, ...(served ? { LIVE_C: d + '/c' } : {}) } }, (e, out, err) => { process.stderr.write(err); e ? no(e) : ok(() => {
     const t2 = performance.now(); load(d + '/lifted.wasm', set, tb, end);
     if (CACHE) { copyFileSync(d + '/lifted.wasm', CACHE + '.wasm'); writeFileSync(CACHE + '.json', JSON.stringify({ set: [...set], tb })); }
     const tl = readFileSync(d + '/targets.txt', 'utf8').split('\n').filter(Boolean);
     console.log(`${what}: ${set.size} chunks, ${tl.reduce((n, l) => n + l.split(' ').length - 1, 0)} call targets at ${tl.length} sites, lift and compile ${(t2 - t1).toFixed(0)} ms, load ${(performance.now() - t2).toFixed(1)} ms`);
-  }); }));
+  }); })));
 }
 // QUICK (on with ASYNC unless QUICK=0): the first lift compiles each file on its own, with no LTO (about half the
 // time: the lift is in sooner), and the re-tier, which then always comes, with LTO, as fast as a first lift with it
@@ -143,3 +163,4 @@ if (!ms[0].length && ms[1].length > 1) console.log(`median: ${med(ms[1].slice(0,
 if (ms[0].length && ms[1].length > 1) console.log(`median: ${med(ms[0]).toFixed(1)} ms in the JIT (runs 2 to ${ms[0].length + 1}), ` +
   `${med(ms[1].slice(ms[1].length >> 1)).toFixed(1)} ms after the tier-up (the last ${ms[1].length - (ms[1].length >> 1)} runs)`);
 if (retiered == 'done' && after.length > 1) console.log(`median after the re-tier: ${med(after.slice(after.length >> 1)).toFixed(1)} ms (the last ${after.length - (after.length >> 1)} runs)`);
+srv?.end();
