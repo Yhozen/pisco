@@ -51,11 +51,13 @@ FIXTURE=big BIG=1500 MIN=100 OUT="$o/w" "$R/tools/aotjit/live.sh" 12 10 > "$o/wi
 grep -q '^  tier-up: ' "$o/wide" || { cat "$o/wide"; echo "a64live: bigprog.py's program did not tier up"; exit 1; }
 grep -q '^  lifter: analysed the program' "$o/wide" ||
   { cat "$o/wide"; echo "a64live: the lifter did not analyse the program at the start, before the tier-up"; exit 1; }
-# a function that makes 2,000 calls (bigprog.py's wide frame): its chunk compiled for wasm in a minute at most
+# a function that makes 2,000 calls (bigprog.py's wide frame), lifted as live-lift.sh does (LIFTER_A64_JIT=1: a call that
+# comes back elsewhere returns from the chunk, where the default lift jumps to its switch from each of 2,000 calls): its
+# chunk compiled for wasm in a minute at most
 mkdir "$o/bf" && python3 "$R/tools/aotjit/bigprog.py" 2000 wide > "$o/bf/big.c"
 A="-target aarch64-linux-gnu -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -mno-outline-atomics -march=armv8-a"
 clang $A -c "$o/bf/big.c" -o "$o/bf/big.o" && clang $A -c "$R/fixtures/a64bench/msgsend.S" -o "$o/bf/msgsend.o" &&
-  ld.lld -static -e _start -o "$o/bf/big.a64" "$o/bf/big.o" "$o/bf/msgsend.o" && "${LIFTER:-$R/target/release/lifter}" "$o/bf/big.a64" "$o/bf/l.c" > /dev/null 2>&1
+  ld.lld -static -e _start -o "$o/bf/big.a64" "$o/bf/big.o" "$o/bf/msgsend.o" && LIFTER_A64_JIT=1 "${LIFTER:-$R/target/release/lifter}" "$o/bf/big.a64" "$o/bf/l.c" > /dev/null 2>&1
 w=$(llvm-nm "$o/bf/big.a64" | sed -n 's/^0*\([0-9a-f]*\) T wide$/\1/p'); f=$(grep -l "^u64 c_$w(" "$o"/bf/l_*.c)
 s=$(date +%s%N); timeout 60 clang --target=wasm32 -O2 -ffreestanding -nostdlib -I"$R/tools/perf/a64/winc" -w -msimd128 -mbulk-memory \
   -I"$R/rt" -I"$o/bf" -c "$f" -o "$o/bf/wide.o" || { echo "a64live: clang took more than a minute on the lift of a function with 2,000 calls"; exit 1; }
