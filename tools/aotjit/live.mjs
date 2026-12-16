@@ -20,7 +20,7 @@
 // other programs (as iOS maps the dyld shared cache); its hot chunks are lifted into a module of their own (below),
 // kept in dir for the next program, which loads it before its first run (tools/aotjit/shared.sh).
 // QUIET=1 prints only the first run, the tier-up and the medians: of the runs in the JIT after the first, and of the last half
-import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, copyFileSync, existsSync } from 'fs';
+import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, copyFileSync, existsSync, rmSync } from 'fs';
 import { createHash } from 'crypto';
 import { execFile, spawn } from 'child_process';
 import { createInterface } from 'readline';
@@ -28,6 +28,7 @@ import { tmpdir } from 'os';
 const [elf, jf, cf, k, runs, tierat] = process.argv.slice(2);
 const CNT = 280 << 20, TIER = 281 << 20, TGT = 279 << 20, BASE = 282 << 20, GB = 16 << 20, MISS = 278 << 20, CROSS = 276 << 20;
 const here = new URL('.', import.meta.url).pathname, dir = mkdtempSync(tmpdir() + '/live-');
+process.on('exit', () => rmSync(dir, { recursive: true, force: true }));   // the lifts' files, gone at the end
 const fail = m => { console.error('live.mjs: ' + m); process.exit(1); };
 const trap = pc => { throw new Error('trap ' + pc.toString(16)); };
 const j = (await WebAssembly.instantiate(readFileSync(jf), { env: { trap } })).instance.exports;

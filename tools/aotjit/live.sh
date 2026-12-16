@@ -17,7 +17,7 @@
 set -euo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd); T=$R/tools/aotjit; F=$R/fixtures/a64bench
 L=${LIFTER:-$R/target/release/lifter}; export LIFTER=$L
-o=${OUT:-$(mktemp -d)}; mkdir -p "$o"; cd "$o"
+o=${OUT:-$(mktemp -d)}; mkdir -p "$o"; cd "$o"; [ -n "${OUT:-}" ] || trap 'rm -rf "$o"' EXIT
 A="-target aarch64-linux-gnu -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -mno-outline-atomics -march=armv8-a"
 [ -n "${FRAMES:-}" ] && { FIXTURE=a64mega; KS=${KS:-4 5 6 7}; export ASYNC=1 QUIET=1; set -- "${1:-300}" "${2:-10}"; }
 case ${FIXTURE:-a64bench} in
