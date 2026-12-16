@@ -39,10 +39,23 @@ const med = a => a.slice().sort((x, y) => x - y)[a.length >> 1];
 const nt = +(process.env.NTARGETS || 64), q = () => new BigUint64Array(j.memory.buffer, TGT, sites.length * nt);
 const seen = i => [...Array(nt).keys()].map(x => Number(q()[nt * i + x])).filter(Boolean);
 // loads a lifted module (its functions at `tb` of the table) and points the functions of the chunks of `set` at it
-function load(f, set, tb) {
-  const tbl = j.__indirect_function_table; if (tbl.length < tb) tbl.grow(tb - tbl.length);
-  if (tbl.length == tb) tbl.grow(1024);
-  const l = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(f)),
+// a module's table import's minimum: its own functions end there (wasm-ld puts them from --table-base up)
+function tableMin(b) {
+  let p = 8; const u = () => { let r = 0, s = 0, c; do { c = b[p++]; r += (c & 127) * 2 ** s; s += 7; } while (c & 128); return r; };
+  const name = () => { const n = u(); p += n; };
+  while (p < b.length) { const id = b[p++], n = u(), e = p + n; if (id != 2) { p = e; continue; }
+    for (let c = u(); c--;) { name(); name(); const kind = b[p++];
+      if (kind == 0) u(); else if (kind == 2 || kind == 1) { if (kind == 1) p++; const fl = b[p++], min = u(); if (fl & 1) u(); if (kind == 1) return min; }
+      else if (kind == 3) p += 2; else { p++; u(); } }
+    p = e; }
+  return 0;
+}
+// `end`, when given, is where the table space kept for the module ends: the slots after it are others'
+function load(f, set, tb, end) {
+  const b = readFileSync(f), need = tableMin(b), tbl = j.__indirect_function_table;
+  if (end !== undefined && need > end) fail(`the lifted module needs the table up to ${need}, ${end - tb} slots were kept for it`);
+  if (tbl.length < need) tbl.grow(need - tbl.length);
+  const l = new WebAssembly.Instance(new WebAssembly.Module(b),
     { env: { memory: j.memory, __indirect_function_table: tbl, a_jit: j.jit, trap } }).exports;
   const slot = {}; for (const h of set) { const i = tbl.grow(1); tbl.set(i, l['h_' + h.toString(16)]); slot[h] = i; }
   funcs.forEach((f, i) => { if (set.has(chunkOf(f))) u32()[(TIER >> 2) + i] = slot[chunkOf(f)]; });
@@ -57,12 +70,15 @@ function lift(set, base, what, extra = new Map(), lto = 'full') {
   writeFileSync(d + '/hot.txt', [...set].map(x => x.toString(16)).join('\n') + '\n');
   writeFileSync(d + '/targets.txt', process.env.NOTARGETS ? '' : sites.map((s, i) => [s, ...seen(i), ...(extra.get(i) || [])]).filter(l => l.length > 1)
     .map(l => l.map(x => x.toString(16)).join(' ')).join('\n') + '\n');
-  const t1 = performance.now(), tbl = j.__indirect_function_table, tb = tbl.length; tbl.grow(1024);
+  // the table space for its functions, kept now: another module's slots may be taken while it compiles. About a
+  // function a chunk, and the runtime's
+  const t1 = performance.now(), tbl = j.__indirect_function_table, tb = tbl.length, end = tb + 1024 + 4 * set.size;
+  tbl.grow(end - tb);
   // the lift and clang run in another process while the runs go on (ASYNC), or before the next run; the module is
   // loaded, and the hot functions pointed at it, between two runs
   return new Promise((ok, no) => execFile(here + 'live-lift.sh', [elf, d + '/hot.txt', d + '/targets.txt',
     d + '/lifted.wasm', String(base), String(tb)], { env: { ...process.env, LIVE_LTO: process.env.LIVE_LTO || lto } }, (e, out, err) => { process.stderr.write(err); e ? no(e) : ok(() => {
-    const t2 = performance.now(); load(d + '/lifted.wasm', set, tb);
+    const t2 = performance.now(); load(d + '/lifted.wasm', set, tb, end);
     if (CACHE) { copyFileSync(d + '/lifted.wasm', CACHE + '.wasm'); writeFileSync(CACHE + '.json', JSON.stringify({ set: [...set], tb })); }
     const tl = readFileSync(d + '/targets.txt', 'utf8').split('\n').filter(Boolean);
     console.log(`${what}: ${set.size} chunks, ${tl.reduce((n, l) => n + l.split(' ').length - 1, 0)} call targets at ${tl.length} sites, lift and compile ${(t2 - t1).toFixed(0)} ms, load ${(performance.now() - t2).toFixed(1)} ms`);

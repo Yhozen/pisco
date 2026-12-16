@@ -1835,13 +1835,14 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
         _ => None,
     };
     if only.is_some() && !jit { return Err("LIFTER_A64_ONLY needs LIFTER_A64_JIT=1 (the functions left out run in a_jit)".into()); }
+    // with LIFTER_A64_ONLY, a chunk left out gets no function at all: a call into it is a_jit's, and the dispatch
+    // tables hold the lifted chunks alone, so that a lift costs what its hot code costs, not what the program's does
+    let lifted = |c: u64| only.as_ref().is_none_or(|o| o.contains(&c));
+    let cn = |c: u64| if lifted(c) { format!("c_{c:x}") } else { "a_jit".to_string() };
     for (k, &st) in starts.iter().enumerate() {
         let en = bounds[k + 1];
         let mut out: Vec<String> = Vec::new();
-        if only.as_ref().is_some_and(|o| !o.contains(&st)) {
-            chunks.push((st, 0, format!("u64 c_{st:x}(u64 pc) {{ return a_jit(pc); }}")));
-            continue;
-        }
+        if !lifted(st) { continue; }
         out.push(format!("u64 c_{st:x}(u64 pc) {{"));
         out.push(format!("if(pc==0x{st:x}ULL)goto L{st:x};"));
         let mut sw = String::from("dispatch: switch(pc){");
@@ -1864,14 +1865,14 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
             let body: R<String> = (|| {
                 if m == "bl" {
                     let t = ops.first().ok_or(())?.imm as i128;
-                    Ok(format!("X[30]=0x{nx:x}ULL;{{u64 r_=a_finish(c_{:x}(0x{}ULL));if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}", chunk_of(t), hx(t)))
+                    Ok(format!("X[30]=0x{nx:x}ULL;{{u64 r_=a_finish({}(0x{}ULL));if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}", cn(chunk_of(t)), hx(t)))
                 } else if m == "blr" && targets.contains_key(&a) {
                     let mut e = String::from("a_finish(a_chunk(t_)(t_))");
-                    for &t in targets[&a].iter().rev() { if starts.binary_search(&t).is_ok() || entries.contains(&t) { e = format!("(t_==0x{t:x}ULL?a_finish(c_{:x}(0x{t:x}ULL)):{e})", chunk_of(t as i128)); } }
+                    for &t in targets[&a].iter().rev() { if (starts.binary_search(&t).is_ok() || entries.contains(&t)) && lifted(chunk_of(t as i128)) { e = format!("(t_==0x{t:x}ULL?a_finish(c_{:x}(0x{t:x}ULL)):{e})", chunk_of(t as i128)); } }
                     Ok(format!("{{u64 t_={};X[30]=0x{nx:x}ULL;u64 r_={e};if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}", rr(&rname(ops.first().ok_or(())?.reg))?))
                 } else if m == "br" && targets.contains_key(&a) {
                     let mut e = String::new();
-                    for &t in &targets[&a] { if (t < st || t >= en) && (starts.binary_search(&t).is_ok() || entries.contains(&t)) { e += &format!("if(t_==0x{t:x}ULL)return c_{:x}(0x{t:x}ULL);", chunk_of(t as i128)); } }
+                    for &t in &targets[&a] { if (t < st || t >= en) && (starts.binary_search(&t).is_ok() || entries.contains(&t)) && lifted(chunk_of(t as i128)) { e += &format!("if(t_==0x{t:x}ULL)return c_{:x}(0x{t:x}ULL);", chunk_of(t as i128)); } }
                     Ok(format!("{{u64 t_={};{e}pc=t_;goto dispatch;}}", rr(&rname(ops.first().ok_or(())?.reg))?))
                 } else if m == "blr" {
                     Ok(format!("{{u64 t_={};X[30]=0x{nx:x}ULL;u64 r_=a_finish(a_chunk(t_)(t_));if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}", rr(&rname(ops.first().ok_or(())?.reg))?))
@@ -1897,25 +1898,37 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
     }
     // the program's segments and the dispatch tables
     let mut hdr: Vec<String> = Vec::new();
+    // LIFTER_A64_NOSEGS=1: no copy of the program's bytes, for code that runs on memory the program is already in
+    // (tools/aotjit/live-lift.sh: the JIT's)
+    let nosegs = std::env::var("LIFTER_A64_NOSEGS").ok().as_deref() == Some("1");
     for (i, (_va, b, _ms, _fl)) in e.loads.iter().enumerate() {
+        if nosegs { break; }
         let mut s = format!("static const unsigned char seg{i}[] = {{");
         let mut first = true;
         for x in b { if !first { s.push(','); } first = false; s += &x.to_string(); }
         hdr.push(s + "};");
     }
+    if nosegs { hdr.push("const struct a_seg a_segs[1]; const int a_nsegs = 0;".into()); } else {
     hdr.push(format!("const struct a_seg a_segs[] = {{{}}};", e.loads.iter().enumerate().map(|(i, (va, b, ms, _))| format!("{{0x{va:x}ULL,seg{i},{},{ms}}}", b.len())).collect::<Vec<_>>().join(",")));
-    hdr.push(format!("const int a_nsegs = {};", e.loads.len()));
+    hdr.push(format!("const int a_nsegs = {};", e.loads.len())); }
     let first = e.loads.iter().min_by_key(|s| s.0).ok_or("no PT_LOAD")?;
     hdr.push(format!("const u64 a_entry = 0x{:x}ULL, a_phdr = 0x{:x}ULL; const int a_phnum = {}, a_phent = {};", e.entry, first.0 + e.phoff, e.phnum, e.phentsize));
-    let decl: String = starts.iter().map(|st| format!("u64 c_{st:x}(u64);\n")).collect();
+    let decl: String = starts.iter().filter(|&&st| lifted(st)).map(|st| format!("u64 c_{st:x}(u64);\n")).collect();
     let header = format!("#include \"{rt_header}\"\n{decl}{}typedef u64 (*a_fn)(u64);\nextern u64 a_ck[1024]; extern a_fn a_cf[1024];\na_fn a_chunk_slow(u64 pc);\nstatic inline a_fn a_chunk(u64 pc) {{ unsigned h = (unsigned)(pc >> 2) & 1023; return UNLIKELY(a_ck[h] != pc) ? a_chunk_slow(pc) : a_cf[h]; }}\nstatic inline u64 a_finish(u64 r) {{ while (!(r & 1)) r = a_chunk(r)(r); return r & ~1ULL; }}\n", if jit { "u64 a_jit(u64 pc);\n" } else { "" });
     let mut main_c = vec![format!("#include \"{prog_header}\"")];
     main_c.extend(hdr);
-    main_c.push(format!("static const u64 a_starts[] = {{{}}};", starts.iter().map(|s| format!("0x{s:x}ULL")).collect::<Vec<_>>().join(",")));
-    main_c.push(format!("static const a_fn a_fns[] = {{{}}};", starts.iter().map(|s| format!("c_{s:x}")).collect::<Vec<_>>().join(",")));
-    main_c.push(if jit { "static u64 c_none(u64 pc) { return a_jit(pc); }".into() } else { "static u64 c_none(u64 pc) { trap(pc, \"no translated code at this address\"); }".to_string() });
+    // the dispatch table: where each chunk starts, and its function; with LIFTER_A64_ONLY, the lifted chunks' and,
+    // where code that is not lifted follows one, c_none from there on
+    let mut tbl: Vec<(u64, String)> = Vec::new();
+    for &st in &starts {
+        if lifted(st) { tbl.push((st, format!("c_{st:x}"))); } else if tbl.last().is_none_or(|l| l.1 != "c_none") { tbl.push((st, "c_none".into())); }
+    }
+    if only.is_some() { main_c.push("static u64 c_none(u64 pc) { return a_jit(pc); }".into()); }
+    main_c.push(format!("static const u64 a_starts[] = {{{}}};", tbl.iter().map(|s| format!("0x{:x}ULL", s.0)).collect::<Vec<_>>().join(",")));
+    main_c.push(format!("static const a_fn a_fns[] = {{{}}};", tbl.iter().map(|s| s.1.clone()).collect::<Vec<_>>().join(",")));
+    if only.is_none() { main_c.push(if jit { "static u64 c_none(u64 pc) { return a_jit(pc); }".into() } else { "static u64 c_none(u64 pc) { trap(pc, \"no translated code at this address\"); }".to_string() }); }
     main_c.push("u64 a_ck[1024] = {[0 ... 1023] = 1}; a_fn a_cf[1024];".into());
-    main_c.push(format!("a_fn a_chunk_slow(u64 pc) {{ unsigned h = (unsigned)(pc >> 2) & 1023; int lo = 0; if (pc < 0x{:x}ULL || pc >= 0x{hi:x}ULL) return c_none; int n = {}; while (n - lo > 1) {{ int m = (lo + n) / 2; if (a_starts[m] <= pc) lo = m; else n = m; }} a_ck[h] = pc; a_cf[h] = a_fns[lo]; return a_fns[lo]; }}", starts[0], starts.len()));
+    main_c.push(format!("a_fn a_chunk_slow(u64 pc) {{ unsigned h = (unsigned)(pc >> 2) & 1023; int lo = 0; if (pc < 0x{:x}ULL || pc >= 0x{hi:x}ULL) return c_none; int n = {}; while (n - lo > 1) {{ int m = (lo + n) / 2; if (a_starts[m] <= pc) lo = m; else n = m; }} a_ck[h] = pc; a_cf[h] = a_fns[lo]; return a_fns[lo]; }}", starts[0], tbl.len()));
     main_c.push("u64 a_run(u64 pc) { u64 r = a_finish(a_chunk(pc)(pc)); return r; }".into());
     let main = main_c.join("\n") + "\n";
     let total: usize = chunks.iter().map(|c| c.1).sum();
