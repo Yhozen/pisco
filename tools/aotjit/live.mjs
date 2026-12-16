@@ -94,7 +94,8 @@ if (SH) {
 // started for each lift would do all of that again: most of the lift of a few chunks of a framework-sized program
 const srv = process.env.SERVE == '0' ? null : (() => {
   const p = spawn(process.env.LIFTER || here + '../../target/release/lifter', [elf, dir + '/l.c'], {
-    env: { ...process.env, LIFTER_A64_SERVE: '1', LIFTER_A64_JIT: '1', LIFTER_A64_NOSEGS: '1', LIFTER_A64_LOCALS: process.env.LIFTER_A64_LOCALS || '1' },
+    env: { ...process.env, LIFTER_A64_SERVE: '1', LIFTER_A64_JIT: '1', LIFTER_A64_NOSEGS: '1', LIFTER_A64_LOCALS: process.env.LIFTER_A64_LOCALS || '1',
+      LIFTER_A64_NORET: process.env.LIFTER_A64_NORET || '1' },
     stdio: ['pipe', 'pipe', 'ignore'] });
   const waiting = []; let dead = false;
   createInterface({ input: p.stdout }).on('line', l => {

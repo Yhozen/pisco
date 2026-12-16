@@ -1801,6 +1801,7 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
     let starts: Vec<u64> = funcs.iter().copied().filter(|&f| incode(f as i128)).collect();
     let chunk_of = |t: i128| -> u64 { let k = starts.partition_point(|&s| (s as i128) <= t); starts[k.max(1) - 1] };
     let mut entries: BTreeSet<u64> = disp.clone();
+    let mut rets: BTreeSet<u64> = BTreeSet::new();
     for &a in &order {
         let Some(ins) = code[&a].as_ref() else { continue };
         let m = ins.m.as_str();
@@ -1808,8 +1809,11 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
             let t = ins.ops.last().unwrap().imm;
             if chunk_of(t as i128) != chunk_of(a as i128) { entries.insert(t as u64); }
         }
-        if matches!(m, "bl" | "blr") { entries.insert(a + 4); }
+        if matches!(m, "bl" | "blr") { rets.insert(a + 4); }
     }
+    // the return addresses that are entries for nothing else (a jump table's or another chunk's branch target)
+    let rets: BTreeSet<u64> = rets.difference(&entries).copied().collect();
+    entries.extend(rets.iter().copied());
     labels.extend(entries.iter().copied());
     let mut bounds = starts.clone(); bounds.push(hi);
     let mut chunks: Vec<(u64, usize, String)> = Vec::new();
@@ -1824,6 +1828,11 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
     // start there are translated (the hot ones, from a profile), every other one goes to a_jit as it is
     serve();
     let jit = std::env::var("LIFTER_A64_JIT").ok().as_deref() == Some("1");
+    // LIFTER_A64_NORET=1 (with LIFTER_A64_JIT=1): a chunk is not entered again after one of its calls (where a call
+    // that did not come back where it was made from comes back in): the JIT runs the rest of that function instead.
+    // Each such entry into a loop made the loop irreducible, and clang's WebAssembly Fix Irreducible Control Flow
+    // took 88% of the compile of a frame's chunk with 512 calls in its loop
+    let noret = jit && std::env::var("LIFTER_A64_NORET").ok().as_deref() == Some("1");
     let locals = std::env::var("LIFTER_A64_LOCALS").ok().as_deref() == Some("1");
     // LIFTER_A64_TARGETS=<file>: lines of hex words, a call or jump site then the targets seen there (a JIT's profile):
     // blr and br at those sites call the targets' functions directly when the register holds one of them, so that
@@ -1894,10 +1903,12 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
         if flags_abi { out.push("A_FLAGS_LOCAL;".into()); }
         out.push(format!("if(pc==0x{st:x}ULL)goto L{st:x};"));
         let mut sw = String::from("dispatch: switch(pc){");
-        let mut ents: BTreeSet<u64> = entries.range(st..en).copied().collect(); ents.insert(st);
+        let mut ents: BTreeSet<u64> = entries.range(st..en).filter(|t| !noret || !rets.contains(t)).copied().collect(); ents.insert(st);
         for t in &ents { sw += &format!("case 0x{t:x}ULL:goto L{t:x};"); }
         out.push(sw + "}");
-        out.push(format!("if(pc>=0x{st:x}ULL&&pc<0x{en:x}ULL)trap(pc,\"no translated code at this address\");"));
+        // (a chunk with no calls keeps its trap: it is one whose registers can stay in locals, LIFTER_A64_LOCALS)
+        if noret && rets.range(st..en).next().is_some() { out.push(format!("if(pc>=0x{st:x}ULL&&pc<0x{en:x}ULL){to_jit}")); }
+        else { out.push(format!("if(pc>=0x{st:x}ULL&&pc<0x{en:x}ULL)trap(pc,\"no translated code at this address\");")); }
         out.push("return pc;".into());
         let mut nins = 0;
         let mut a = st;
