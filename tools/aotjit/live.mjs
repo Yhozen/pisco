@@ -52,7 +52,7 @@ function load(f, set, tb) {
 // is lifted where it was hot last time, with no profile, lift or compile
 const CACHE = process.env.CACHE && (mkdirSync(process.env.CACHE, { recursive: true }), process.env.CACHE + '/' +
   createHash('sha256').update(readFileSync(elf)).update(readFileSync(jf)).update(k + ' ' + (process.env.NOTARGETS || '')).digest('hex').slice(0, 16));
-function lift(set, base, what, extra = new Map()) {
+function lift(set, base, what, extra = new Map(), lto = 'full') {
   const d = mkdtempSync(dir + '/l-');
   writeFileSync(d + '/hot.txt', [...set].map(x => x.toString(16)).join('\n') + '\n');
   writeFileSync(d + '/targets.txt', process.env.NOTARGETS ? '' : sites.map((s, i) => [s, ...seen(i), ...(extra.get(i) || [])]).filter(l => l.length > 1)
@@ -61,20 +61,23 @@ function lift(set, base, what, extra = new Map()) {
   // the lift and clang run in another process while the runs go on (ASYNC), or before the next run; the module is
   // loaded, and the hot functions pointed at it, between two runs
   return new Promise((ok, no) => execFile(here + 'live-lift.sh', [elf, d + '/hot.txt', d + '/targets.txt',
-    d + '/lifted.wasm', String(base), String(tb)], (e, out, err) => { process.stderr.write(err); e ? no(e) : ok(() => {
+    d + '/lifted.wasm', String(base), String(tb)], { env: { ...process.env, LIVE_LTO: process.env.LIVE_LTO || lto } }, (e, out, err) => { process.stderr.write(err); e ? no(e) : ok(() => {
     const t2 = performance.now(); load(d + '/lifted.wasm', set, tb);
     if (CACHE) { copyFileSync(d + '/lifted.wasm', CACHE + '.wasm'); writeFileSync(CACHE + '.json', JSON.stringify({ set: [...set], tb })); }
     const tl = readFileSync(d + '/targets.txt', 'utf8').split('\n').filter(Boolean);
     console.log(`${what}: ${set.size} chunks, ${tl.reduce((n, l) => n + l.split(' ').length - 1, 0)} call targets at ${tl.length} sites, lift and compile ${(t2 - t1).toFixed(0)} ms, load ${(performance.now() - t2).toFixed(1)} ms`);
   }); }));
 }
+// QUICK (on with ASYNC unless QUICK=0): the first lift compiles each file on its own, with no LTO (about half the
+// time: the lift is in sooner), and the re-tier, which then always comes, with LTO, as fast as a first lift with it
+const QUICK = !!process.env.ASYNC && (process.env.QUICK ?? '1') != '0' && !!(process.env.RETIER ?? '1').match(/^[1-9]/);
 // the re-tier (RETIER, above), its data 8 MB past the first module's
 let retiered = !(process.env.RETIER ?? '1').match(/^[1-9]/) ? 'off' : '', after = [];
 function retier() {
   const m = new BigUint64Array(j.memory.buffer, MISS, 2 * 65536), more = new Set(hot);
   for (let i = 0; i < 65536; i++) if (m[2 * i] && m[2 * i + 1] >= BigInt(process.env.RETIERMIN || 1000) &&
     Number(m[2 * i]) >= chunks[0]) more.add(chunkOf(Number(m[2 * i])));
-  if (more.size == hot.size) { retiered = 'nothing to add'; return; }
+  if (more.size == hot.size && !QUICK) { retiered = 'nothing to add'; return; }
   // the targets go to the hot sites whose profile filled up (three quarters of its slots or more): the lifted code
   // calls them directly there, as the others
   const ent = new Set(funcs), add = [];
@@ -115,7 +118,7 @@ for (let r = 0; r < last; r++) {
   if (!process.env.NOTARGETS) for (let n = 0; n != hot.size;) { n = hot.size;
     sites.forEach((s, i) => { if (hot.has(chunkOf(s))) for (const t of seen(i)) if (t >= chunks[0]) hot.add(chunkOf(t)); }); }
   before = funcs.reduce((s, f, i) => s + (hot.has(chunkOf(f)) ? cnt(i) : 0), 0);
-  const lifted = lift(hot, BASE, 'tier-up'), t1 = performance.now();
+  const lifted = lift(hot, BASE, 'tier-up', new Map(), QUICK ? 'none' : 'full'), t1 = performance.now();
   if (process.env.ASYNC) lifted.then(f => { ready = f; }, e => fail(e.message));
   else { (await lifted)(); done = true; }
 }
