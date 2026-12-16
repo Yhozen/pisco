@@ -116,14 +116,14 @@
 #            read the thread pointer TPIDRRO_EL0, other codes change nothing, other calls stop the program), built with
 #            this machine's clang; the cases that differ are tests/a64svc/known.txt's. a2c-rt.c's copy has the same lines
 #   a64bench tests/a64bench/run.sh: fixtures/a64bench (seven workloads, among them Objective-C-shaped message sends
-#   a64a2w   tests/a64a2w/run.sh: tools/aotjit/a2w.py (a simple AArch64-to-wasm translator, the JIT tools/aotjit/vsjit.sh
-#            measures pisco against) on fixtures/a64bench, its registers in locals and in memory: the integer
-#            workloads' checksums in Node must be the straight C's. About 8 s. Skipped without clang's AArch64 and
-#            wasm32 targets, ld.lld, wasm-ld, node or python3's capstone
 #            and C++-shaped virtual calls) built for aarch64 Linux, lifted, compiled for this machine and run; each
 #            checksum must be the host's. Then, with Unicorn, tools/aotjit/run.sh: a JIT's profile, the mix of JIT
 #            and lifted code, the lift with the call targets the JIT saw; the same checksums. About 40 s, 5 without
 #            Unicorn. Skipped without clang's AArch64 target or ld.lld. Their times in wasm: tools/perf/a64/ab.sh
+#   a64a2w   tests/a64a2w/run.sh: tools/aotjit/a2w.py (a simple AArch64-to-wasm translator, the JIT tools/aotjit/vsjit.sh
+#            measures pisco against) on fixtures/a64bench, its registers in locals and in memory: the integer
+#            workloads' checksums in Node must be the straight C's. About 8 s. Skipped without clang's AArch64 and
+#            wasm32 targets, ld.lld, wasm-ld, node or python3's capstone
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again)
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
