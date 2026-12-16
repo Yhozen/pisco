@@ -158,7 +158,7 @@ for (let r = 0; r < last; r++) {
   u32().fill(0, CNT >> 2, (CNT >> 2) + funcs.length);
   new Uint8Array(j.memory.buffer, GB, 16 << 20).set(image);
   const t0 = performance.now(), sum = BigInt.asUintN(64, j.run(BigInt(k))), d = performance.now() - t0;
-  if (!process.env.QUIET) console.log(`run ${r + 1}: ${d.toFixed(1)} ms ${sum.toString(16)}` + (done ? '' : ' (JIT)'));
+  if (!process.env.QUIET) console.log(`run ${r + 1}: ${d.toFixed(1)} ms ${sum.toString(16)}` + (done ? '' : shared.size ? ' (JIT and the framework\'s module)' : ' (JIT)'));
   if (r) ms[+done].push(d); else if (process.env.QUIET) console.log(`first run: ${d.toFixed(1)} ms, ${done ? 'lifted' : 'in the JIT'}`);
   if (retiered == 'done') after.push(d);
   if (done && !retiered && ms[1].length == 5) await retier();
@@ -172,6 +172,9 @@ for (let r = 0; r < last; r++) {
   if (r + 1 != +tierat || retiered == 'cached') continue;
   const min = +(process.env.MIN || 10000);
   hot = new Set(funcs.filter((f, i) => cnt(i) >= min).map(chunkOf));
+  // SHARED: when what is hot is all in the framework's module already, there is nothing to lift
+  if (![...hot].some(c => !shared.has(c)) && shared.size) { console.log("tier-up: nothing hot beyond the framework's module");
+    hot = new Set([...shared].filter(c => chunks.includes(c))); before = Infinity; done = true; continue; }
   if (!hot.size) fail('nothing is hot');
   // and what the hot code calls through a blr or br, by the targets the JIT saw, however few times each was called:
   // the lifted code calls them directly, and each call into the JIT from lifted code copies the registers both ways
@@ -191,7 +194,7 @@ for (let r = 0; r < last; r++) {
 }
 if (!ms[0].length && ms[1].length > 1) console.log(`median: ${med(ms[1].slice(0, 20)).toFixed(1)} ms lifted from the start (runs 2 to ${Math.min(21, ms[1].length + 1)}), ` +
   `${med(ms[1].slice(ms[1].length >> 1)).toFixed(1)} ms the last ${ms[1].length - (ms[1].length >> 1)} runs`);
-if (ms[0].length && ms[1].length > 1) console.log(`median: ${med(ms[0]).toFixed(1)} ms in the JIT (runs 2 to ${ms[0].length + 1}), ` +
+if (ms[0].length && ms[1].length > 1) console.log(`median: ${med(ms[0]).toFixed(1)} ms ${shared.size ? 'with the framework\'s module' : 'in the JIT'} (runs 2 to ${ms[0].length + 1}), ` +
   `${med(ms[1].slice(ms[1].length >> 1)).toFixed(1)} ms after the tier-up (the last ${ms[1].length - (ms[1].length >> 1)} runs)`);
 if (retiered == 'done' && after.length > 1) console.log(`median after the re-tier: ${med(after.slice(after.length >> 1)).toFixed(1)} ms (the last ${after.length - (after.length >> 1)} runs)`);
 srv?.end();
