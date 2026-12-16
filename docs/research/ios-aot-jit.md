@@ -9,8 +9,9 @@ measured:
 status: research; tools/aotjit and the lifter options it uses (LIFTER_A64_JIT, LIFTER_A64_ONLY, LIFTER_A64_TARGETS);
   tools/aotjit/a2w.py and vsjit.sh, a simple AArch64-to-wasm translator to measure against; tools/aotjit/hybrid.sh,
   the two in one wasm process; tools/aotjit/live.sh, the tier-up from one to the other while the program runs;
-  LIFTER_A64_LOCALS, the registers of chunks that call nothing in locals; live.mjs's RETIER, a second lift, and
-  CACHE, the lift kept; tools/aotjit/compilecost.sh, what a framework's worth costs to lift, compile and load
+  LIFTER_A64_LOCALS, the registers of chunks that call nothing in locals; live.mjs's RETIER, a second lift, QUICK, a
+  quick first one, and CACHE, the lift kept; tools/aotjit/compilecost.sh, what a framework's worth costs to lift,
+  compile and load
 ---
 
 # iOS in a tab with a JIT: what pisco's lifted code adds
@@ -315,6 +316,17 @@ The second lift took 0.8 s, as the first, and added 6 to 8 chunks; the four-targ
 and are not lifted again. An app's message send site sees many more targets than the profile's 64 slots hold, so a
 tier-up in steps, each from what the last one still sent back, is the shape it would take in unkernel too.
 `tests/run.sh a64live` checks that the virtual calls are lifted a second time.
+
+### A quick lift first, an optimized one after
+
+Most of a lift's half second is clang's optimizer and code generator on about 120 KB of C (the lift itself took 12
+ms, a parse alone 65 ms). `live-lift.sh` now compiles each file on a core of its own before the link, and the code
+of a chunk is no longer copied into its `h_` entry under LTO (which doubled it): 700 to 770 ms became 550 to 650 for
+a64mega's 61 chunks. With no LTO at all it is 340 to 390 ms, for frames up to a fifth slower. So with `ASYNC`,
+`live.mjs` lifts quickly first, with no LTO, and then always lifts again with it (the second lift above): three
+tiers, the JIT, a quick lift and an optimized one. Frames left the JIT after about 40 runs instead of 60 to 80. `-Os`
+compiled a third faster than `-O2` but left virtual calls slower, and one file with everything in it was no faster
+than LTO; neither is used.
 
 ### Keeping the lifted module for the next start
 
