@@ -375,6 +375,17 @@ objc 177 to 163, virt 257 to 209, the rest the same. In Node 24 it is mixed (the
 virt 424 to 405, sort 578 to 597, and with `LIFTER_A64_TARGETS` and `-flto` objc 155 to 187), so it is off unless
 asked for. `tests/run.sh a64flags` checks it.
 
+The registers: the lifted code keeps x0-x30 in one array, `X[32]`, so the C compiler may take a store to one element
+for a store to any other only where it can see both indexes. `LIFTER_A64_XREGS=scalar` makes them 32 globals of their
+own, `X_0` to `X_31` (`rt/linux-a64/a64.h`'s `A_XREGS_SCALAR`); the runtime still reads `X`, so `a_run` and the
+lifted calls into `a_jit` and `SVC80` copy the 32 across. In Node 24 (`fixtures/a64bench`, `-msimd128
+-mbulk-memory`, the median of 9) fib goes from 35.7 to 31.4 ms and the rest stay within 5%; with `LIFTER_A64_TARGETS`
+and `-flto`, fib 30.4 to 25.7 ms, and sort and objc move by up to 10% either way between builds that differ only in
+where `X_0` to `X_31` are defined and whether `a_run` copies them (how LTO inlines the entry), so read those as noise.
+For this machine it is slower (fib 26.5 to 32.2 ms: in a position-independent binary each global is a load of its
+address first), so it is off unless asked for, and meant for wasm. `tests/run.sh a64xregs` checks it, with the
+platform call, the host's `memcpy` and the JIT's mix.
+
 ## How to measure
 
 ```sh

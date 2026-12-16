@@ -36,6 +36,25 @@ extern u64 PSX;
 void SVC80(u64 pc);
 u64 SYS(u64 n, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5);
 _Noreturn void trap(u64 pc, const char *why);
+// LIFTER_A64_XREGS=scalar (crates/lifter/src/a64.rs): the lifted code keeps x0-x30 and xzr's slot in 32 globals, X_0 to
+// X_31, instead of the array X, so the C compiler need not count on a store to one register leaving the others as they
+// were. On wasm each becomes a global of its own, which the engine keeps out of linear memory (fixtures/a64bench:
+// docs/speed.md). X stays what the runtime reads: a_run loads the 32 from it and stores them back, and so does the
+// lifted code round a_jit and SVC80, which read and write X
+#define A_X32(m) m(0) m(1) m(2) m(3) m(4) m(5) m(6) m(7) m(8) m(9) m(10) m(11) m(12) m(13) m(14) m(15) m(16) m(17) m(18) m(19) m(20) m(21) m(22) m(23) m(24) m(25) m(26) m(27) m(28) m(29) m(30) m(31)
+#ifdef A_XREGS_SCALAR
+#define A_XR(n) X_##n
+#define A_XDECL(n) extern u64 X_##n;
+#define A_XDEF(n) u64 X_##n;
+#define A_XSAVE1(n) X[n] = X_##n;
+#define A_XLOAD1(n) X_##n = X[n];
+A_X32(A_XDECL)
+static inline void a_xsave(void) { A_X32(A_XSAVE1) }
+static inline void a_xload(void) { A_X32(A_XLOAD1) }
+#define SVC80(pc) (a_xsave(), SVC80(pc), a_xload())
+#else
+#define A_XR(n) X[n]
+#endif
 #ifndef A_FLAGS_ABI
 static inline u64 ADDC64(u64 a, u64 b, u32 cin) { u64 r = a + b + cin; u128 w = (u128)a + b + cin; N = r >> 63; Z = r == 0; C = (u32)(w >> 64); V = (((a ^ r) & (b ^ r)) >> 63) & 1; return r; }
 static inline u32 ADDC32(u32 a, u32 b, u32 cin) { u32 r = a + b + cin; u64 w = (u64)a + b + cin; N = r >> 31; Z = r == 0; C = (u32)(w >> 32); V = (((a ^ r) & (b ^ r)) >> 31) & 1; return r; }
@@ -155,10 +174,10 @@ static inline u32 FCVTZS32(double d) { if (d != d) return 0; if (d >= 2147483647
 // LIFTER_A64_HLE: guest library routines the host does (crates/lifter/src/a64.rs): x0, x1, x2 as the AAPCS64 passes
 // them; x0 is left as it came, the routines' result. On wasm, -mbulk-memory makes these memory.copy and memory.fill
 // (fixtures/a64copy, 1 MB copies: 62.6 ms lifted, 30.5 with these; docs/speed.md)
-static inline void A_HLE_memmove(void) { __builtin_memmove(G + (u32)X[0], G + (u32)X[1], X[2]); }
+static inline void A_HLE_memmove(void) { __builtin_memmove(G + (u32)A_XR(0), G + (u32)A_XR(1), A_XR(2)); }
 static inline void A_HLE_memcpy(void) { A_HLE_memmove(); }
-static inline void A_HLE_memset(void) { memset(G + (u32)X[0], (int)(u8)X[1], X[2]); }
-static inline void A_HLE_bzero(void) { memset(G + (u32)X[0], 0, X[1]); }
+static inline void A_HLE_memset(void) { memset(G + (u32)A_XR(0), (int)(u8)A_XR(1), A_XR(2)); }
+static inline void A_HLE_bzero(void) { memset(G + (u32)A_XR(0), 0, A_XR(1)); }
 // CNTVCT_EL0, the virtual counter, at Apple's 24 MHz (CNTFRQ_EL0), from the host's monotonic clock
 static inline u64 CNTVCT(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (u64)t.tv_sec * 24000000ULL + (u64)t.tv_nsec * 3 / 125; }
 // PACGA with the key 0 (kwemu runs with the pointer authentication keys off): ComputePAC, QARMA-64, as the Arm ARM
