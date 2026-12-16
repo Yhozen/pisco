@@ -18,6 +18,9 @@
 # for both
 set -euo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd); o=$(mktemp -d); trap 'rm -rf "$o"' EXIT
+# the temporary files of live.sh (without OUT) and live.mjs (a lift's C, objects and module each time) go under
+# $o/tmp, and must be gone at their end
+mkdir "$o/tmp"; export TMPDIR="$o/tmp"
 KS="0 5 6" OUT="$o/b" "$R/tools/aotjit/live.sh" 3 1 > "$o/out" || { cat "$o/out"; echo "a64live: the tier-up failed"; exit 1; }
 [ "$(grep -c '^  tier-up:' "$o/out")" = 3 ] || { cat "$o/out"; echo "a64live: a workload did not tier up"; exit 1; }
 FIXTURE=a64mega KS=3 OUT="$o/m" "$R/tools/aotjit/live.sh" 3 1 > "$o/mega" || { cat "$o/mega"; echo "a64live: a64mega's tier-up failed"; exit 1; }
@@ -83,4 +86,8 @@ sc=$(sed -n 's/^  re-tier: .* lift and compile \([0-9]*\) ms.*/\1/p' "$o/sites")
   { cat "$o/sites"; echo "a64live: the re-tier of the frame of sends to 512 classes took ${sc:-?} ms to lift and compile"; exit 1; }
 FIXTURE=a64interp KS=1 OUT="$o/i" "$R/tools/aotjit/live.sh" 3 1 > "$o/interp" || { cat "$o/interp"; echo "a64live: a64interp's tier-up failed"; exit 1; }
 grep -q '^  tier-up: 1 chunks' "$o/interp" || { cat "$o/interp"; echo "a64live: a64interp's interpreter did not tier up"; exit 1; }
+# and live.sh without OUT leaves nothing either
+KS=0 "$R/tools/aotjit/live.sh" 2 1 > "$o/noout" || { cat "$o/noout"; echo "a64live: live.sh without OUT failed"; exit 1; }
+left=$(find "$o/tmp" -mindepth 1 -maxdepth 1 | wc -l)
+[ "$left" = 0 ] || { ls "$o/tmp"; echo "a64live: live.sh and live.mjs left $left temporary files or directories"; exit 1; }
 echo "fib, objc and virt tier up from a2w.py's JIT to pisco's lifted code while they run, in one wasm process: same checksums; a64mega's site with 64 targets: $t kept; its frames tier up in the background: $(sed -n 's/^  median: //p' "$o/frames"); the virtual calls' targets the JIT kept no room for are lifted after: $(sed -n 's/^  median after the re-tier: \([0-9.]* ms\).*/\1/p' "$o/virt") a frame; a second start loads the first one's module: $(sed -n 's/^  first run: \([0-9.]* ms\).*/\1/p' "$o/cache2") the first frame; a function with 2,000 calls compiles in ${bf} s; a64interp's interpreter tiers up; a second program loads a shared framework's module from the first: $(sed -n 's/^shared: //p' "$o/shared"); with message sends: $(sed -n 's/^shared: //p' "$o/sharedm"); sends to 512 classes: $sj ms a frame in the JIT, $sa after the first tier-up (lifted and compiled in $s1 ms), $sr after the re-tier (lifted and compiled in $sc ms)"
