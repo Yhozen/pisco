@@ -8,7 +8,8 @@
 # crossing (live-glue.c), and a chunk that calls nothing keeps them in locals (LIFTER_A64_LOCALS, on unless
 # LIFTER_A64_LOCALS=0: an interpreter's switch ran twice as fast in fixtures/a64interp). Each hot
 # chunk gets an export h_<hex> (pc) -> where it returned, and the functions that are not lifted call a_jit, the JIT's
-# own. A position-independent module would do the same at about half the speed: its every global goes through the GOT.
+# own; the chunks that are not hot get no function and no slot in its table, and the program's bytes are not in it
+# (LIFTER_A64_NOSEGS: they are in the JIT's memory), so that a lift costs what its hot code does. A position-independent module would do the same at about half the speed: its every global goes through the GOT.
 # Each file is compiled on a core of its own and linked with LTO (LIVE_LTO=full, the default; thin, or none: about half
 # the time, as live.mjs's QUICK first lift has it, and slower code); LIVE_OPT is clang's level (default -O2). h_<hex>
 # does not take its chunk's code inline (that doubled every chunk under LTO)
@@ -16,7 +17,9 @@ set -euo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd); T=$R/tools/aotjit; P=$R/tools/perf/a64; L=${LIFTER:-$R/target/release/lifter}
 [ $# = 6 ] || { echo "usage: live-lift.sh elf hot.txt targets.txt out.wasm memory_base table_base" >&2; exit 2; }
 e=$1 h=$2 tg=$3 o=$4 mb=$5 tb=$6; d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
-LIFTER_A64_LOCALS=${LIFTER_A64_LOCALS:-1} LIFTER_A64_JIT=1 LIFTER_A64_ONLY="$h" LIFTER_A64_TARGETS="$tg" "$L" "$e" "$d/l.c" > /dev/null 2>&1
+# LIVE_C=dir: the lift is there already (live.mjs's lifter, which analysed the program at the start)
+if [ -n "${LIVE_C:-}" ]; then cp "$LIVE_C"/l*.c "$LIVE_C"/l_a64.h "$d"/
+else LIFTER_A64_LOCALS=${LIFTER_A64_LOCALS:-1} LIFTER_A64_NOSEGS=1 LIFTER_A64_JIT=1 LIFTER_A64_ONLY="$h" LIFTER_A64_TARGETS="$tg" "$L" "$e" "$d/l.c" > /dev/null 2>&1; fi
 { echo '#include "l_a64.h"'; echo 'u64 a_run(u64 pc); void live_in(void), live_out(void);'; for a in $(cat "$h"); do echo "u64 h_$a(u64 pc) { live_in(); u64 r; [[clang::noinline]] r = c_$a(pc); if (!(r & 1)) r = a_run(r); live_out(); return r; }"; done; } > "$d/h.c"
 # each file compiled on a core of its own, then linked
 case ${LIVE_LTO:-full} in full) lto=-flto ;; thin) lto="-flto=thin" ;; none) lto= ;; *) echo "live-lift.sh: LIVE_LTO is full, thin or none" >&2; exit 2 ;; esac

@@ -18,7 +18,8 @@
 // QUIET=1 prints only the first run, the tier-up and the medians: of the runs in the JIT after the first, and of the last half
 import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, copyFileSync, existsSync } from 'fs';
 import { createHash } from 'crypto';
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
+import { createInterface } from 'readline';
 import { tmpdir } from 'os';
 const [elf, jf, cf, k, runs, tierat] = process.argv.slice(2);
 const CNT = 280 << 20, TIER = 281 << 20, TGT = 279 << 20, BASE = 282 << 20, GB = 16 << 20, MISS = 278 << 20;
@@ -39,10 +40,23 @@ const med = a => a.slice().sort((x, y) => x - y)[a.length >> 1];
 const nt = +(process.env.NTARGETS || 64), q = () => new BigUint64Array(j.memory.buffer, TGT, sites.length * nt);
 const seen = i => [...Array(nt).keys()].map(x => Number(q()[nt * i + x])).filter(Boolean);
 // loads a lifted module (its functions at `tb` of the table) and points the functions of the chunks of `set` at it
-function load(f, set, tb) {
-  const tbl = j.__indirect_function_table; if (tbl.length < tb) tbl.grow(tb - tbl.length);
-  if (tbl.length == tb) tbl.grow(1024);
-  const l = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(f)),
+// a module's table import's minimum: its own functions end there (wasm-ld puts them from --table-base up)
+function tableMin(b) {
+  let p = 8; const u = () => { let r = 0, s = 0, c; do { c = b[p++]; r += (c & 127) * 2 ** s; s += 7; } while (c & 128); return r; };
+  const name = () => { const n = u(); p += n; };
+  while (p < b.length) { const id = b[p++], n = u(), e = p + n; if (id != 2) { p = e; continue; }
+    for (let c = u(); c--;) { name(); name(); const kind = b[p++];
+      if (kind == 0) u(); else if (kind == 2 || kind == 1) { if (kind == 1) p++; const fl = b[p++], min = u(); if (fl & 1) u(); if (kind == 1) return min; }
+      else if (kind == 3) p += 2; else { p++; u(); } }
+    p = e; }
+  return 0;
+}
+// `end`, when given, is where the table space kept for the module ends: the slots after it are others'
+function load(f, set, tb, end) {
+  const b = readFileSync(f), need = tableMin(b), tbl = j.__indirect_function_table;
+  if (end !== undefined && need > end) fail(`the lifted module needs the table up to ${need}, ${end - tb} slots were kept for it`);
+  if (tbl.length < need) tbl.grow(need - tbl.length);
+  const l = new WebAssembly.Instance(new WebAssembly.Module(b),
     { env: { memory: j.memory, __indirect_function_table: tbl, a_jit: j.jit, trap } }).exports;
   const slot = {}; for (const h of set) { const i = tbl.grow(1); tbl.set(i, l['h_' + h.toString(16)]); slot[h] = i; }
   funcs.forEach((f, i) => { if (set.has(chunkOf(f))) u32()[(TIER >> 2) + i] = slot[chunkOf(f)]; });
@@ -52,21 +66,43 @@ function load(f, set, tb) {
 // is lifted where it was hot last time, with no profile, lift or compile
 const CACHE = process.env.CACHE && (mkdirSync(process.env.CACHE, { recursive: true }), process.env.CACHE + '/' +
   createHash('sha256').update(readFileSync(elf)).update(readFileSync(jf)).update(k + ' ' + (process.env.NOTARGETS || '')).digest('hex').slice(0, 16));
+// the lifter, started now (SERVE=0 leaves it out): it decodes the program and finds its functions while the first
+// runs go on in the JIT, and then lifts what each tier-up asks for from there (its LIFTER_A64_SERVE), where a lifter
+// started for each lift would do all of that again: most of the lift of a few chunks of a framework-sized program
+const srv = process.env.SERVE == '0' ? null : (() => {
+  const p = spawn(process.env.LIFTER || here + '../../target/release/lifter', [elf, dir + '/l.c'], {
+    env: { ...process.env, LIFTER_A64_SERVE: '1', LIFTER_A64_JIT: '1', LIFTER_A64_NOSEGS: '1', LIFTER_A64_LOCALS: process.env.LIFTER_A64_LOCALS || '1' },
+    stdio: ['pipe', 'pipe', 'ignore'] });
+  const waiting = []; let dead = false;
+  createInterface({ input: p.stdout }).on('line', l => {
+    if (l.startsWith('ready ')) return console.log(`lifter: analysed the program in ${l.slice(6)} ms, at the start`);
+    if (l.startsWith('lifted ')) waiting.shift()(l == 'lifted 0');
+  });
+  // a lifter that is not there, or stopped: each lift runs its own (live-lift.sh)
+  const gone = () => { dead = true; waiting.splice(0).forEach(ok => ok(false)); };
+  p.on('error', gone); p.on('exit', gone); p.stdin.on('error', () => {});
+  return { ask: (only, tg, out) => new Promise(ok => { if (dead) return ok(false); waiting.push(ok); p.stdin.write(`${only} ${tg} ${out}\n`); }),
+    end: () => { p.removeAllListeners('exit'); p.stdin.end(); } };
+})();
 function lift(set, base, what, extra = new Map(), lto = 'full') {
   const d = mkdtempSync(dir + '/l-');
   writeFileSync(d + '/hot.txt', [...set].map(x => x.toString(16)).join('\n') + '\n');
   writeFileSync(d + '/targets.txt', process.env.NOTARGETS ? '' : sites.map((s, i) => [s, ...seen(i), ...(extra.get(i) || [])]).filter(l => l.length > 1)
     .map(l => l.map(x => x.toString(16)).join(' ')).join('\n') + '\n');
-  const t1 = performance.now(), tbl = j.__indirect_function_table, tb = tbl.length; tbl.grow(1024);
+  // the table space for its functions, kept now: another module's slots may be taken while it compiles. About a
+  // function a chunk, and the runtime's
+  const t1 = performance.now(), tbl = j.__indirect_function_table, tb = tbl.length, end = tb + 1024 + 4 * set.size;
+  tbl.grow(end - tb);
   // the lift and clang run in another process while the runs go on (ASYNC), or before the next run; the module is
   // loaded, and the hot functions pointed at it, between two runs
-  return new Promise((ok, no) => execFile(here + 'live-lift.sh', [elf, d + '/hot.txt', d + '/targets.txt',
-    d + '/lifted.wasm', String(base), String(tb)], { env: { ...process.env, LIVE_LTO: process.env.LIVE_LTO || lto } }, (e, out, err) => { process.stderr.write(err); e ? no(e) : ok(() => {
-    const t2 = performance.now(); load(d + '/lifted.wasm', set, tb);
+  const c = srv && (mkdirSync(d + '/c'), srv.ask(d + '/hot.txt', d + '/targets.txt', d + '/c'));
+  return Promise.resolve(c).then(served => new Promise((ok, no) => execFile(here + 'live-lift.sh', [elf, d + '/hot.txt', d + '/targets.txt',
+    d + '/lifted.wasm', String(base), String(tb)], { env: { ...process.env, LIVE_LTO: process.env.LIVE_LTO || lto, ...(served ? { LIVE_C: d + '/c' } : {}) } }, (e, out, err) => { process.stderr.write(err); e ? no(e) : ok(() => {
+    const t2 = performance.now(); load(d + '/lifted.wasm', set, tb, end);
     if (CACHE) { copyFileSync(d + '/lifted.wasm', CACHE + '.wasm'); writeFileSync(CACHE + '.json', JSON.stringify({ set: [...set], tb })); }
     const tl = readFileSync(d + '/targets.txt', 'utf8').split('\n').filter(Boolean);
     console.log(`${what}: ${set.size} chunks, ${tl.reduce((n, l) => n + l.split(' ').length - 1, 0)} call targets at ${tl.length} sites, lift and compile ${(t2 - t1).toFixed(0)} ms, load ${(performance.now() - t2).toFixed(1)} ms`);
-  }); }));
+  }); })));
 }
 // QUICK (on with ASYNC unless QUICK=0): the first lift compiles each file on its own, with no LTO (about half the
 // time: the lift is in sooner), and the re-tier, which then always comes, with LTO, as fast as a first lift with it
@@ -127,3 +163,4 @@ if (!ms[0].length && ms[1].length > 1) console.log(`median: ${med(ms[1].slice(0,
 if (ms[0].length && ms[1].length > 1) console.log(`median: ${med(ms[0]).toFixed(1)} ms in the JIT (runs 2 to ${ms[0].length + 1}), ` +
   `${med(ms[1].slice(ms[1].length >> 1)).toFixed(1)} ms after the tier-up (the last ${ms[1].length - (ms[1].length >> 1)} runs)`);
 if (retiered == 'done' && after.length > 1) console.log(`median after the re-tier: ${med(after.slice(after.length >> 1)).toFixed(1)} ms (the last ${after.length - (after.length >> 1)} runs)`);
+srv?.end();

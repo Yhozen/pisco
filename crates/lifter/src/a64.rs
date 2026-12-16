@@ -548,8 +548,8 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     if matches!(mm, "tbz" | "tbnz") {
         return Ok(format!("if(((({})>>{})&1){}){}", rr(&rn!(0))?, cx.op(1)?.imm, if mm == "tbz" { "==0" } else { "!=0" }, cx.lab(cx.op(2)?.imm)));
     }
-    if mm == "bl" { return Ok(format!("X[30]=0x{nx:x}ULL;{{u64 r_=a_run(0x{}ULL);if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}", hx(cx.op(0)?.imm as i128))); }
-    if mm == "blr" { return Ok(format!("{{u64 t_={};X[30]=0x{nx:x}ULL;u64 r_=a_run(t_);if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}", rr(&rn!(0))?)); }
+    if mm == "bl" { return Ok(format!("X[30]=0x{nx:x}ULL;{{u64 r_=a_run(0x{}ULL);if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}", hx(cx.op(0)?.imm as i128))); }
+    if mm == "blr" { return Ok(format!("{{u64 t_={};X[30]=0x{nx:x}ULL;u64 r_=a_run(t_);if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}", rr(&rn!(0))?)); }
     if mm == "br" { return Ok(format!("pc={};goto dispatch;", rr(&rn!(0))?)); }
     if mm == "ret" { return Ok(format!("return {};", if !cx.ops.is_empty() { rr(&rn!(0))? } else { "X[30]".into() })); }
     // (svc #0x80: Darwin's system call, its number in X16; the runtime's SVC80 has the registers. Any other: Linux's,
@@ -1655,6 +1655,7 @@ pub fn one_lines(input: &str) -> Result<String, String> {
 }
 
 pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Output, String> {
+    START.get_or_init(std::time::Instant::now);
     let e = parse_elf(data)?;
     cs_init()?;
     // decode every word of the executable sections (or segments, without section headers)
@@ -1814,10 +1815,14 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
     let mut chunks: Vec<(u64, usize, String)> = Vec::new();
     let mut unsup: Vec<(String, usize)> = Vec::new();
     // A chunk's function returns where the guest goes next: with bit 0 set when a ret got there (a_finish stops),
-    // clear when a branch left the chunk (a_finish looks up the code there and goes on). Code is 4-aligned.
+    // clear when a branch left the chunk (a_finish looks up the code there and goes on). Code is 4-aligned. A call
+    // that does not come back where it was made from (a longjmp) returns where it came back to, and a_finish comes
+    // into the chunk again through its dispatch switch: a jump to the switch from each call would give a function
+    // with 2,000 calls 2,000 edges into one block, which clang compiles for wasm in minutes.
     // LIFTER_A64_JIT=1: code with no translation is handed to a_jit (an emulator's, which runs it until the function
     // returns, and returns that address with bit 0 set: tools/aotjit) instead of trapping; LIFTER_A64_ONLY=<file of hex addresses>: only the functions that
     // start there are translated (the hot ones, from a profile), every other one goes to a_jit as it is
+    serve();
     let jit = std::env::var("LIFTER_A64_JIT").ok().as_deref() == Some("1");
     let locals = std::env::var("LIFTER_A64_LOCALS").ok().as_deref() == Some("1");
     // LIFTER_A64_TARGETS=<file>: lines of hex words, a call or jump site then the targets seen there (a JIT's profile):
@@ -1868,6 +1873,12 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
     };
     let to_jit = if xregs { "{a_xsave();u64 r_=a_jit(pc);a_xload();return r_;}" } else { "return a_jit(pc);" };
     let fin = |t: String| { let t = if flags_abi { flags_out(&t) } else { t }; if xregs { xregs_out(&t) } else { t } };
+    // with LIFTER_A64_ONLY, a chunk left out gets no function at all: a call into it is a_jit's, and the dispatch
+    // tables hold the lifted chunks alone, so that a lift costs what its hot code costs, not what the program's does
+    // (with LIFTER_A64_XREGS=scalar each still gets a function, which saves and loads the registers around a_jit)
+    let prune = only.is_some() && !xregs;
+    let lifted = |c: u64| !prune || only.as_ref().is_none_or(|o| o.contains(&c));
+    let cn = |c: u64| if lifted(c) { format!("c_{c:x}") } else { "a_jit".to_string() };
     for (k, &st) in starts.iter().enumerate() {
         let en = bounds[k + 1];
         let mut out: Vec<String> = Vec::new();
@@ -1876,7 +1887,7 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
             continue;
         }
         if only.as_ref().is_some_and(|o| !o.contains(&st)) {
-            chunks.push((st, 0, format!("u64 c_{st:x}(u64 pc) {{ {to_jit} }}")));
+            if !prune { chunks.push((st, 0, format!("u64 c_{st:x}(u64 pc) {{ {to_jit} }}"))); }
             continue;
         }
         out.push(format!("u64 c_{st:x}(u64 pc) {{"));
@@ -1902,17 +1913,17 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
             let body: R<String> = (|| {
                 if m == "bl" {
                     let t = ops.first().ok_or(())?.imm as i128;
-                    Ok(format!("X[30]=0x{nx:x}ULL;{{u64 r_=a_finish(c_{:x}(0x{}ULL));if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}", chunk_of(t), hx(t)))
+                    Ok(format!("X[30]=0x{nx:x}ULL;{{u64 r_=a_finish({}(0x{}ULL));if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}", cn(chunk_of(t)), hx(t)))
                 } else if m == "blr" && targets.contains_key(&a) {
                     let mut e = String::from("a_finish(a_chunk(t_)(t_))");
-                    for &t in targets[&a].iter().rev() { if starts.binary_search(&t).is_ok() || entries.contains(&t) { e = format!("(t_==0x{t:x}ULL?a_finish(c_{:x}(0x{t:x}ULL)):{e})", chunk_of(t as i128)); } }
-                    Ok(format!("{{u64 t_={};X[30]=0x{nx:x}ULL;u64 r_={e};if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}", rr(&rname(ops.first().ok_or(())?.reg))?))
+                    for &t in targets[&a].iter().rev() { if (starts.binary_search(&t).is_ok() || entries.contains(&t)) && lifted(chunk_of(t as i128)) { e = format!("(t_==0x{t:x}ULL?a_finish(c_{:x}(0x{t:x}ULL)):{e})", chunk_of(t as i128)); } }
+                    Ok(format!("{{u64 t_={};X[30]=0x{nx:x}ULL;u64 r_={e};if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}", rr(&rname(ops.first().ok_or(())?.reg))?))
                 } else if m == "br" && targets.contains_key(&a) {
                     let mut e = String::new();
-                    for &t in &targets[&a] { if (t < st || t >= en) && (starts.binary_search(&t).is_ok() || entries.contains(&t)) { e += &format!("if(t_==0x{t:x}ULL)return c_{:x}(0x{t:x}ULL);", chunk_of(t as i128)); } }
+                    for &t in &targets[&a] { if (t < st || t >= en) && (starts.binary_search(&t).is_ok() || entries.contains(&t)) && lifted(chunk_of(t as i128)) { e += &format!("if(t_==0x{t:x}ULL)return c_{:x}(0x{t:x}ULL);", chunk_of(t as i128)); } }
                     Ok(format!("{{u64 t_={};{e}pc=t_;goto dispatch;}}", rr(&rname(ops.first().ok_or(())?.reg))?))
                 } else if m == "blr" {
-                    Ok(format!("{{u64 t_={};X[30]=0x{nx:x}ULL;u64 r_=a_finish(a_chunk(t_)(t_));if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}", rr(&rname(ops.first().ok_or(())?.reg))?))
+                    Ok(format!("{{u64 t_={};X[30]=0x{nx:x}ULL;u64 r_=a_finish(a_chunk(t_)(t_));if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}", rr(&rname(ops.first().ok_or(())?.reg))?))
                 } else if m == "ret" {
                     Ok(format!("return ({})|1;", if !ops.is_empty() { rr(&rname(ops[0].reg))? } else { "X[30]".into() }))
                 } else { one(&mut cx, m, a, nx) }
@@ -1937,25 +1948,37 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
     }
     // the program's segments and the dispatch tables
     let mut hdr: Vec<String> = Vec::new();
+    // LIFTER_A64_NOSEGS=1: no copy of the program's bytes, for code that runs on memory the program is already in
+    // (tools/aotjit/live-lift.sh: the JIT's)
+    let nosegs = std::env::var("LIFTER_A64_NOSEGS").ok().as_deref() == Some("1");
     for (i, (_va, b, _ms, _fl)) in e.loads.iter().enumerate() {
+        if nosegs { break; }
         let mut s = format!("static const unsigned char seg{i}[] = {{");
         let mut first = true;
         for x in b { if !first { s.push(','); } first = false; s += &x.to_string(); }
         hdr.push(s + "};");
     }
+    if nosegs { hdr.push("const struct a_seg a_segs[1]; const int a_nsegs = 0;".into()); } else {
     hdr.push(format!("const struct a_seg a_segs[] = {{{}}};", e.loads.iter().enumerate().map(|(i, (va, b, ms, _))| format!("{{0x{va:x}ULL,seg{i},{},{ms}}}", b.len())).collect::<Vec<_>>().join(",")));
-    hdr.push(format!("const int a_nsegs = {};", e.loads.len()));
+    hdr.push(format!("const int a_nsegs = {};", e.loads.len())); }
     let first = e.loads.iter().min_by_key(|s| s.0).ok_or("no PT_LOAD")?;
     hdr.push(format!("const u64 a_entry = 0x{:x}ULL, a_phdr = 0x{:x}ULL; const int a_phnum = {}, a_phent = {};", e.entry, first.0 + e.phoff, e.phnum, e.phentsize));
-    let decl: String = starts.iter().map(|st| format!("u64 c_{st:x}(u64);\n")).collect();
+    let decl: String = starts.iter().filter(|&&st| lifted(st)).map(|st| format!("u64 c_{st:x}(u64);\n")).collect();
     let header = format!("{}#include \"{rt_header}\"\n{decl}{}typedef u64 (*a_fn)(u64);\nextern u64 a_ck[1024]; extern a_fn a_cf[1024];\na_fn a_chunk_slow(u64 pc);\nstatic inline a_fn a_chunk(u64 pc) {{ unsigned h = (unsigned)(pc >> 2) & 1023; return UNLIKELY(a_ck[h] != pc) ? a_chunk_slow(pc) : a_cf[h]; }}\nstatic inline u64 a_finish(u64 r) {{ while (!(r & 1)) r = a_chunk(r)(r); return r & ~1ULL; }}\n", format!("{}{}", if flags_abi { "#define A_FLAGS_ABI 1\n" } else { "" }, if xregs { "#define A_XREGS_SCALAR 1\n" } else { "" }), if jit { "u64 a_jit(u64 pc);\n" } else { "" });
     let mut main_c = vec![format!("#include \"{prog_header}\"")];
     main_c.extend(hdr);
-    main_c.push(format!("static const u64 a_starts[] = {{{}}};", starts.iter().map(|s| format!("0x{s:x}ULL")).collect::<Vec<_>>().join(",")));
-    main_c.push(format!("static const a_fn a_fns[] = {{{}}};", starts.iter().map(|s| format!("c_{s:x}")).collect::<Vec<_>>().join(",")));
-    main_c.push(if jit { format!("static u64 c_none(u64 pc) {{ {to_jit} }}") } else { "static u64 c_none(u64 pc) { trap(pc, \"no translated code at this address\"); }".to_string() });
+    // the dispatch table: where each chunk starts, and its function; with LIFTER_A64_ONLY, the lifted chunks' and,
+    // where code that is not lifted follows one, c_none from there on
+    let mut tbl: Vec<(u64, String)> = Vec::new();
+    for &st in &starts {
+        if lifted(st) { tbl.push((st, format!("c_{st:x}"))); } else if tbl.last().is_none_or(|l| l.1 != "c_none") { tbl.push((st, "c_none".into())); }
+    }
+    if prune { main_c.push(format!("static u64 c_none(u64 pc) {{ {to_jit} }}")); }
+    main_c.push(format!("static const u64 a_starts[] = {{{}}};", tbl.iter().map(|s| format!("0x{:x}ULL", s.0)).collect::<Vec<_>>().join(",")));
+    main_c.push(format!("static const a_fn a_fns[] = {{{}}};", tbl.iter().map(|s| s.1.clone()).collect::<Vec<_>>().join(",")));
+    if !prune { main_c.push(if jit { format!("static u64 c_none(u64 pc) {{ {to_jit} }}") } else { "static u64 c_none(u64 pc) { trap(pc, \"no translated code at this address\"); }".to_string() }); }
     main_c.push("u64 a_ck[1024] = {[0 ... 1023] = 1}; a_fn a_cf[1024];".into());
-    main_c.push(format!("a_fn a_chunk_slow(u64 pc) {{ unsigned h = (unsigned)(pc >> 2) & 1023; int lo = 0; if (pc < 0x{:x}ULL || pc >= 0x{hi:x}ULL) return c_none; int n = {}; while (n - lo > 1) {{ int m = (lo + n) / 2; if (a_starts[m] <= pc) lo = m; else n = m; }} a_ck[h] = pc; a_cf[h] = a_fns[lo]; return a_fns[lo]; }}", starts[0], starts.len()));
+    main_c.push(format!("a_fn a_chunk_slow(u64 pc) {{ unsigned h = (unsigned)(pc >> 2) & 1023; int lo = 0; if (pc < 0x{:x}ULL || pc >= 0x{hi:x}ULL) return c_none; int n = {}; while (n - lo > 1) {{ int m = (lo + n) / 2; if (a_starts[m] <= pc) lo = m; else n = m; }} a_ck[h] = pc; a_cf[h] = a_fns[lo]; return a_fns[lo]; }}", starts[0], tbl.len()));
     main_c.push(if xregs { "A_X32(A_XDEF)\nu64 a_run(u64 pc) { a_xload(); u64 r = a_finish(a_chunk(pc)(pc)); a_xsave(); return r; }".into() } else { "u64 a_run(u64 pc) { u64 r = a_finish(a_chunk(pc)(pc)); return r; }".into() });
     let main = main_c.join("\n") + "\n";
     let total: usize = chunks.iter().map(|c| c.1).sum();
@@ -2025,6 +2048,37 @@ fn localize(out: &mut Vec<String>) {
     for k in 1..out.len() { out[k] = wrap(&out[k]); }
     out[0] = format!("{}u64 *const Xg_=X;u64 X[32];{sync_in}", out[0]);
 }
+// LIFTER_A64_SERVE=1: the program is decoded and its functions found once, and then lifted as many times as asked,
+// from what comes after that: a line on stdin, `<only> <targets> <dir>` (LIFTER_A64_ONLY's and LIFTER_A64_TARGETS's
+// files; - for none), lifts into <dir> (named as the output given) in a child that starts where the analysis ended,
+// and `lifted <status>` on stdout says it is done (`ready <ms>` first, once the analysis is). For a JIT that lifts what turns hot while the program runs
+// (tools/aotjit/live.mjs): the analysis, which costs what the whole program does (most of a lift of a few chunks of a
+// framework-sized one), runs once, before anything is hot
+static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+fn serve() {
+    if std::env::var("LIFTER_A64_SERVE").ok().as_deref() != Some("1") { return; }
+    extern "C" { fn fork() -> i32; fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32; fn dup2(a: i32, b: i32) -> i32; }
+    use std::io::{BufRead, Write};
+    std::env::remove_var("LIFTER_A64_SERVE");
+    let _ = writeln!(std::io::stdout(), "ready {}", START.get().map_or(0, |t| t.elapsed().as_millis())); let _ = std::io::stdout().flush();
+    for l in std::io::stdin().lock().lines() {
+        let Ok(l) = l else { break };
+        let w: Vec<&str> = l.split_whitespace().collect();
+        if w.len() != 3 { let _ = writeln!(std::io::stdout(), "lifted 2"); let _ = std::io::stdout().flush(); continue; }
+        let pid = unsafe { fork() };
+        if pid == 0 {
+            // the child: the lift's own output goes to stderr, stdout is the requests' answers
+            unsafe { dup2(2, 1); }
+            for (k, v) in [("LIFTER_A64_ONLY", w[0]), ("LIFTER_A64_TARGETS", w[1])] { if v == "-" { std::env::remove_var(k) } else { std::env::set_var(k, v) } }
+            std::env::set_var("LIFTER_A64_OUT", w[2]);
+            return;
+        }
+        let mut st = 0; if pid > 0 { unsafe { waitpid(pid, &mut st, 0); } }
+        let _ = writeln!(std::io::stdout(), "lifted {}", if pid > 0 { st } else { -1 }); let _ = std::io::stdout().flush();
+    }
+    std::process::exit(0);
+}
+
 pub fn lift(exe: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
     let data = std::fs::read(exe).map_err(|e| format!("{}: {e}", exe.display()))?;
     let dir = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
@@ -2039,6 +2093,10 @@ pub fn lift(exe: &std::path::Path, out: &std::path::Path) -> Result<(), String> 
     }
     let h = format!("{stem}_a64.h");
     let o = translate(&data, "linux-a64/a64.h", &h)?;
+    // a lift that LIFTER_A64_SERVE asked for: into the directory the request named
+    let served = std::env::var("LIFTER_A64_OUT").ok().map(std::path::PathBuf::from);
+    let dir = served.as_deref().unwrap_or(dir); let o_main = served.as_ref().map(|d| d.join(format!("{stem}.c")));
+    let out = o_main.as_deref().unwrap_or(out);
     w(dir.join(&h), &o.header)?;
     w(out.to_path_buf(), &o.main)?;
     if let Ok(rd) = std::fs::read_dir(dir) {
