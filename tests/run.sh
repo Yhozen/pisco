@@ -146,7 +146,8 @@
 #   a64live  tests/a64live/run.sh: tools/aotjit/live.sh tiers fib, objc and virt up from a2w.py's JIT to pisco's lifted
 #            code while each runs, in one wasm process, on the JIT's own profile: the checksums must stay the same and
 #            the tiered functions must leave the JIT; and fixtures/a64mega's call site with 64 targets, of which the
-#            JIT's profile must keep at least 40. About 10 s. Skipped as a64a2w is
+#            JIT's profile must keep at least 40; and its frame-sized sends, lifted in the background while 200 frames
+#            go on. About 15 s. Skipped as a64a2w is
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again)
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's

@@ -7,6 +7,8 @@
 # Prints each run's ms (default 6 runs) and the tier-up's cost; fails when a checksum changes. KS picks the workloads
 # (default all but float, whose NEON arithmetic is not a2w.py's); FIXTURE=a64mega runs fixtures/a64mega's (sends and
 # virtual calls with 4 and 64 targets a site) instead; NTARGETS is the targets the JIT keeps a site (default 64).
+# FRAMES=1 runs a64mega's frame-sized workloads 300 times (the runs and tierat default to 300 and 10), lifting
+# in the background while they go on (live.mjs ASYNC), and prints the medians: a UI's frames before and after.
 # OUT keeps the files. Needs clang with its AArch64
 # and wasm32 targets, ld.lld, wasm-ld, Node 22 or later (NODE), the built lifter (LIFTER) and python3 with capstone
 set -euo pipefail
@@ -14,9 +16,11 @@ R=$(cd "$(dirname "$0")/../.." && pwd); T=$R/tools/aotjit; F=$R/fixtures/a64benc
 L=${LIFTER:-$R/target/release/lifter}; export LIFTER=$L
 o=${OUT:-$(mktemp -d)}; mkdir -p "$o"; cd "$o"
 A="-target aarch64-linux-gnu -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -mno-outline-atomics -march=armv8-a"
+[ -n "${FRAMES:-}" ] && { FIXTURE=a64mega; KS=${KS:-4 5 6 7}; export ASYNC=1 QUIET=1; set -- "${1:-300}" "${2:-10}"; }
 case ${FIXTURE:-a64bench} in
   a64bench) src=$F/bench.c; names=(fib fnv sort float gather objc virt); ks=${KS:-0 1 2 4 5 6} ;;
-  a64mega) src=$R/fixtures/a64mega/mega.c; names=(sends-4 sends-64 virtual-4 virtual-64); ks=${KS:-0 1 2 3} ;;
+  a64mega) src=$R/fixtures/a64mega/mega.c; names=(sends-4 sends-64 virtual-4 virtual-64 frame-sends-4 frame-sends-64 frame-virtual-4 frame-virtual-64)
+    ks=${KS:-0 1 2 3} ;;
   *) echo "live.sh: FIXTURE is a64bench or a64mega" >&2; exit 2 ;;
 esac
 clang $A -c "$src" -o bench.o; clang $A -c "$F/msgsend.S" -o msgsend.o; ld.lld -static -e _start -o bench.a64 bench.o msgsend.o
