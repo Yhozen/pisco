@@ -358,6 +358,14 @@ one `memory.copy` or `memory.fill`. `fixtures/a64copy`, 300 rounds of 1 MB copie
 of 7: 62.6 ms lifted, 42.1 lifted with `-msimd128`, 30.5 with both routines by the host (and 152.8 without
 `-mbulk-memory`, where `memmove` is a byte loop: the option wants it). `tests/run.sh a64hle` checks the checksums.
 
+The condition flags: the lifted code keeps N, Z, C and V in globals, which the C compiler must store at every compare.
+`LIFTER_A64_FLAGS=abi` keeps them in each chunk's locals instead, which the AAPCS64 allows (no function may count on
+them after a call or at its entry); a chunk writes them back only where a branch leaves it, since a guest function
+can span chunks (`fixtures/a64flags`). `fixtures/a64bench` for this machine (x86, the median of 7): fib 27 to 24 ms,
+objc 177 to 163, virt 257 to 209, the rest the same. In Node 24 it is mixed (the median of 11: fib 35.8 to 31.6 ms,
+virt 424 to 405, sort 578 to 597, and with `LIFTER_A64_TARGETS` and `-flto` objc 155 to 187), so it is off unless
+asked for. `tests/run.sh a64flags` checks it.
+
 ## How to measure
 
 ```sh

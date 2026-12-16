@@ -36,16 +36,37 @@ extern u64 PSX;
 void SVC80(u64 pc);
 u64 SYS(u64 n, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5);
 _Noreturn void trap(u64 pc, const char *why);
+#ifndef A_FLAGS_ABI
 static inline u64 ADDC64(u64 a, u64 b, u32 cin) { u64 r = a + b + cin; u128 w = (u128)a + b + cin; N = r >> 63; Z = r == 0; C = (u32)(w >> 64); V = (((a ^ r) & (b ^ r)) >> 63) & 1; return r; }
 static inline u32 ADDC32(u32 a, u32 b, u32 cin) { u32 r = a + b + cin; u64 w = (u64)a + b + cin; N = r >> 31; Z = r == 0; C = (u32)(w >> 32); V = (((a ^ r) & (b ^ r)) >> 31) & 1; return r; }
+#else
+// LIFTER_A64_FLAGS=abi (crates/lifter/src/a64.rs) keeps the flags in each function's own copies (A_FLAGS_LOCAL), which the
+// AAPCS64 allows: NZCV are not kept across a call, and no function may count on them at its entry. Such a function
+// writes them back (A_FLAGS_OUT) when a branch leaves it for another chunk, which may be the same guest function's next
+// part. The flags are then set by macros, which write whichever N, Z, C and V are in scope
+static inline u32 a_gN(void) { return N; } static inline u32 a_gZ(void) { return Z; }
+static inline u32 a_gC(void) { return C; } static inline u32 a_gV(void) { return V; }
+#define A_FLAGS_LOCAL u32 N = a_gN(), Z = a_gZ(), C = a_gC(), V = a_gV(); (void)N; (void)Z; (void)C; (void)V
+static inline void a_sF(u32 n, u32 z, u32 c, u32 v) { N = n; Z = z; C = c; V = v; }
+#define A_FLAGS_OUT a_sF(N, Z, C, V)
+#define ADDC64(x_, y_, c_) ({ u64 F_a = (x_), F_b = (y_); u32 F_c = (c_); u64 F_r = F_a + F_b + F_c; u128 F_w = (u128)F_a + F_b + F_c; N = F_r >> 63; Z = F_r == 0; C = (u32)(F_w >> 64); V = (((F_a ^ F_r) & (F_b ^ F_r)) >> 63) & 1; F_r; })
+#define ADDC32(x_, y_, c_) ({ u32 F_a = (x_), F_b = (y_); u32 F_c = (c_); u32 F_r = F_a + F_b + F_c; u64 F_w = (u64)F_a + F_b + F_c; N = F_r >> 31; Z = F_r == 0; C = (u32)(F_w >> 32); V = (((F_a ^ F_r) & (F_b ^ F_r)) >> 31) & 1; F_r; })
+#endif
 #define ADDS64(a, b) ADDC64((a), (b), 0)
 #define ADDS32(a, b) ADDC32((a), (b), 0)
 #define SUBS64(a, b) ADDC64((a), ~(u64)(b), 1)
 #define SUBS32(a, b) ADDC32((a), ~(u32)(b), 1)
+#ifndef A_FLAGS_ABI
 static inline u64 LOG64(u64 r) { N = r >> 63; Z = r == 0; C = 0; V = 0; return r; }
 static inline u32 LOG32(u32 r) { N = r >> 31; Z = r == 0; C = 0; V = 0; return r; }
 static inline void NZCVI(u32 f) { N = (f >> 3) & 1; Z = (f >> 2) & 1; C = (f >> 1) & 1; V = f & 1; }
 static inline void FCMP(double a, double b) { if (a != a || b != b) NZCVI(3); else if (a == b) NZCVI(6); else if (a < b) NZCVI(8); else NZCVI(2); }
+#else
+#define LOG64(x_) ({ u64 F_r = (x_); N = F_r >> 63; Z = F_r == 0; C = 0; V = 0; F_r; })
+#define LOG32(x_) ({ u32 F_r = (x_); N = F_r >> 31; Z = F_r == 0; C = 0; V = 0; F_r; })
+#define NZCVI(x_) do { u32 F_f = (x_); N = (F_f >> 3) & 1; Z = (F_f >> 2) & 1; C = (F_f >> 1) & 1; V = F_f & 1; } while (0)
+#define FCMP(x_, y_) do { double F_x = (x_), F_y = (y_); if (F_x != F_x || F_y != F_y) NZCVI(3); else if (F_x == F_y) NZCVI(6); else if (F_x < F_y) NZCVI(8); else NZCVI(2); } while (0)
+#endif
 #define C_EQ (Z) 
 #define C_NE (!Z)
 #define C_HS (C)

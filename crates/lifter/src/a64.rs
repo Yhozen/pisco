@@ -1848,6 +1848,15 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
         _ => Default::default(),
     };
     for a in hle.keys() { if !starts.contains(a) { return Err(format!("LIFTER_A64_HLE: {a:#x} is not where a function starts")); } }
+    // LIFTER_A64_FLAGS=abi: each chunk keeps N, Z, C and V in locals (rt/linux-a64/a64.h's A_FLAGS_LOCAL), which the C
+    // compiler can keep in registers, instead of the globals. The AAPCS64 lets it: the flags are not kept across a
+    // call or a return, so code may not count on them after one. They go back to the globals (A_FLAGS_OUT) wherever a
+    // branch leaves the chunk, because a guest function can span more than one chunk; a ret does not write them back
+    let flags_abi = match std::env::var("LIFTER_A64_FLAGS").as_deref() {
+        Ok("abi") => true,
+        Ok("") | Err(_) => false,
+        Ok(v) => return Err(format!("LIFTER_A64_FLAGS={v}: the one value is abi")),
+    };
     for (k, &st) in starts.iter().enumerate() {
         let en = bounds[k + 1];
         let mut out: Vec<String> = Vec::new();
@@ -1860,6 +1869,7 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
             continue;
         }
         out.push(format!("u64 c_{st:x}(u64 pc) {{"));
+        if flags_abi { out.push("A_FLAGS_LOCAL;".into()); }
         out.push(format!("if(pc==0x{st:x}ULL)goto L{st:x};"));
         let mut sw = String::from("dispatch: switch(pc){");
         let mut ents: BTreeSet<u64> = entries.range(st..en).copied().collect(); ents.insert(st);
@@ -1909,7 +1919,8 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
         }
         out.push(format!("return 0x{en:x}ULL;"));
         out.push("}".into());
-        chunks.push((st, nins, out.join("\n")));
+        let text = out.join("\n");
+        chunks.push((st, nins, if flags_abi { flags_out(&text) } else { text }));
     }
     // the program's segments and the dispatch tables
     let mut hdr: Vec<String> = Vec::new();
@@ -1924,7 +1935,7 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
     let first = e.loads.iter().min_by_key(|s| s.0).ok_or("no PT_LOAD")?;
     hdr.push(format!("const u64 a_entry = 0x{:x}ULL, a_phdr = 0x{:x}ULL; const int a_phnum = {}, a_phent = {};", e.entry, first.0 + e.phoff, e.phnum, e.phentsize));
     let decl: String = starts.iter().map(|st| format!("u64 c_{st:x}(u64);\n")).collect();
-    let header = format!("#include \"{rt_header}\"\n{decl}{}typedef u64 (*a_fn)(u64);\nextern u64 a_ck[1024]; extern a_fn a_cf[1024];\na_fn a_chunk_slow(u64 pc);\nstatic inline a_fn a_chunk(u64 pc) {{ unsigned h = (unsigned)(pc >> 2) & 1023; return UNLIKELY(a_ck[h] != pc) ? a_chunk_slow(pc) : a_cf[h]; }}\nstatic inline u64 a_finish(u64 r) {{ while (!(r & 1)) r = a_chunk(r)(r); return r & ~1ULL; }}\n", if jit { "u64 a_jit(u64 pc);\n" } else { "" });
+    let header = format!("{}#include \"{rt_header}\"\n{decl}{}typedef u64 (*a_fn)(u64);\nextern u64 a_ck[1024]; extern a_fn a_cf[1024];\na_fn a_chunk_slow(u64 pc);\nstatic inline a_fn a_chunk(u64 pc) {{ unsigned h = (unsigned)(pc >> 2) & 1023; return UNLIKELY(a_ck[h] != pc) ? a_chunk_slow(pc) : a_cf[h]; }}\nstatic inline u64 a_finish(u64 r) {{ while (!(r & 1)) r = a_chunk(r)(r); return r & ~1ULL; }}\n", if flags_abi { "#define A_FLAGS_ABI 1\n" } else { "" }, if jit { "u64 a_jit(u64 pc);\n" } else { "" });
     let mut main_c = vec![format!("#include \"{prog_header}\"")];
     main_c.extend(hdr);
     main_c.push(format!("static const u64 a_starts[] = {{{}}};", starts.iter().map(|s| format!("0x{s:x}ULL")).collect::<Vec<_>>().join(",")));
@@ -1989,4 +2000,24 @@ mod tests {
         assert_eq!(half_bits(1.0), Ok(0x3c00)); assert_eq!(half_bits(-0.125), Ok(0xb000)); assert_eq!(half_bits(31.0), Ok(0x4fc0));
         assert!(half_bits(0.1).is_err()); assert!(half_bits(65536.0).is_err());
     }
+}
+
+// LIFTER_A64_FLAGS=abi: every return in a chunk but a ret's (`return (x)|1;`) and the bodies' comments writes the flags
+// back first: `return e;` becomes `{A_FLAGS_OUT;return e;}`, which is still one statement after an if
+fn flags_out(c: &str) -> String {
+    let mut o = String::with_capacity(c.len() + c.len() / 8);
+    for line in c.split_inclusive('\n') {
+        let (code, cmt) = match line.strip_prefix("/*").and_then(|r| r.find("*/").map(|k| k + 4)) { Some(k) => line.split_at(k), None => ("", line) };
+        o.push_str(code);
+        let mut rest = cmt;
+        while let Some(k) = rest.find("return ") {
+            let after = &rest[k + 7..];
+            if after.starts_with('(') { o.push_str(&rest[..k + 7]); rest = after; continue; }
+            let e = after.find(';').map(|e| e + 1).unwrap_or(after.len());
+            o.push_str(&rest[..k]); o.push_str("{A_FLAGS_OUT;return "); o.push_str(&after[..e]); o.push('}');
+            rest = &after[e..];
+        }
+        o.push_str(rest);
+    }
+    o
 }
