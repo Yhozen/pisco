@@ -1819,6 +1819,7 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
     // returns, and returns that address with bit 0 set: tools/aotjit) instead of trapping; LIFTER_A64_ONLY=<file of hex addresses>: only the functions that
     // start there are translated (the hot ones, from a profile), every other one goes to a_jit as it is
     let jit = std::env::var("LIFTER_A64_JIT").ok().as_deref() == Some("1");
+    let locals = std::env::var("LIFTER_A64_LOCALS").ok().as_deref() == Some("1");
     // LIFTER_A64_TARGETS=<file>: lines of hex words, a call or jump site then the targets seen there (a JIT's profile):
     // blr and br at those sites call the targets' functions directly when the register holds one of them, so that
     // the C compiler can inline them; any other target goes the usual way
@@ -1891,6 +1892,7 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
         }
         out.push(format!("return 0x{en:x}ULL;"));
         out.push("}".into());
+        if locals { localize(&mut out); }
         chunks.push((st, nins, out.join("\n")));
     }
     // the program's segments and the dispatch tables
@@ -1930,6 +1932,59 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
     Ok(Output { header, main, chunks: chunks_c })
 }
 
+// LIFTER_A64_LOCALS=1: a chunk that calls no other code keeps the guest's general registers it names in a local
+// array (X shadowed inside the function), loaded from the global X at its entry, stored back before every return
+// (and trap). clang can then keep
+// them in machine registers (wasm locals) across the chunk's blocks and its dispatch, where a global X costs a load
+// and a store at every use that crosses a block. A chunk that indexes X with anything but a constant is left alone
+fn localize(out: &mut Vec<String>) {
+    let mut regs: BTreeSet<usize> = BTreeSet::new();
+    for l in out.iter() {
+        let b = l.as_bytes(); let mut i = 0;
+        while let Some(k) = l[i..].find("X[") {
+            let j = i + k;
+            if j > 0 && (b[j - 1].is_ascii_alphanumeric() || b[j - 1] == b'_') { i = j + 2; continue; }
+            let e = match l[j + 2..].find(']') { Some(e) => j + 2 + e, None => return };
+            match l[j + 2..e].parse::<usize>() { Ok(n) if n < 32 => { regs.insert(n); } _ => return }
+            i = e;
+        }
+    }
+    if regs.is_empty() { return; }
+    // only a chunk that calls nothing (but trap, which ends the run): at a call every register the chunk names would
+    // go back to X and come back after it, and the copies cost calls more than the locals save (objc and virt in
+    // fixtures/a64bench ran half as fast)
+    if out.iter().any(|l| ["a_finish(", "a_jit(", "SYS(", "SVC80("].iter().any(|c| l.contains(c))) { return; }
+    let sync_out: String = regs.iter().map(|k| format!("Xg_[{k}]=X[{k}];")).collect();
+    let sync_in: String = regs.iter().map(|k| format!("X[{k}]=Xg_[{k}];")).collect();
+    let calls: [(&str, bool); 5] = [("a_finish(", true), ("a_jit(", true), ("SYS(", true), ("trap(", false), ("SVC80(", false)];
+    let wrap = |l: &str| -> String {
+        let mut r = String::new(); let mut i = 0; let b = l.as_bytes();
+        'outer: while i < l.len() {
+            if l[i..].starts_with("/*") { if let Some(e) = l[i..].find("*/") { r += &l[i..i + e + 2]; i += e + 2; continue; } }
+            if l[i..].starts_with('"') { let e = l[i + 1..].find('"').map(|e| i + e + 2).unwrap_or(l.len()); r += &l[i..e]; i = e; continue; }
+            let word = i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
+            if word {
+                for (c, val) in calls {
+                    if l[i..].starts_with(c) {
+                        let mut d = 0; let mut e = i + c.len() - 1;
+                        while e < l.len() { match b[e] { b'(' => d += 1, b')' => { d -= 1; if d == 0 { break; } } _ => {} } e += 1; }
+                        let call = &l[i..=e.min(l.len() - 1)];
+                        r += &if val { format!("({{{sync_out}u64 r__={call};{sync_in}r__;}})") } else { format!("({{{sync_out}{call};{sync_in}}})") };
+                        i = e + 1; continue 'outer;
+                    }
+                }
+                if l[i..].starts_with("return ") || l[i..].starts_with("return(") {
+                    let e = l[i..].find(';').map(|e| i + e).unwrap_or(l.len() - 1);
+                    r += &format!("{{{sync_out}{}}}", &l[i..=e]); i = e + 1; continue;
+                }
+            }
+            let ch = l[i..].chars().next().unwrap(); r.push(ch); i += ch.len_utf8();
+        }
+        r
+    };
+    for k in 1..out.len() { out[k] = wrap(&out[k]); }
+    out[0] = format!("{}u64 *const Xg_=X;u64 X[32];{sync_in}", out[0]);
+}
 pub fn lift(exe: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
     let data = std::fs::read(exe).map_err(|e| format!("{}: {e}", exe.display()))?;
     let dir = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
