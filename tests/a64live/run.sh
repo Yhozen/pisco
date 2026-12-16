@@ -84,6 +84,14 @@ s1=$(sed -n 's/^  tier-up: .* lift and compile \([0-9]*\) ms.*/\1/p' "$o/sites")
 sc=$(sed -n 's/^  re-tier: .* lift and compile \([0-9]*\) ms.*/\1/p' "$o/sites")
 [ -n "$sc" ] && [ "$sc" -lt 5000 ] ||
   { cat "$o/sites"; echo "a64live: the re-tier of the frame of sends to 512 classes took ${sc:-?} ms to lift and compile"; exit 1; }
+# with inline caches (live.mjs's IC=1): the first tier keeps, at objc_msgSend's br, the method each call site's send
+# went to, by its return address, and the re-tier copies the lookup into each site and calls that method directly
+# when it finds it: the frames after that re-tier must run in under 0.8 of the re-tier's without them, above
+IC=1 FIXTURE=sites ASYNC=1 QUIET=1 OUT="$o/sti" "$R/tools/aotjit/live.sh" 200 10 > "$o/sitesi" ||
+  { cat "$o/sitesi"; echo "a64live: the frame of sends to 512 classes with inline caches failed"; exit 1; }
+si=$(sed -n 's/^  median after the re-tier: \([0-9.]*\) ms.*/\1/p' "$o/sitesi")
+[ -n "$si" ] && awk -v i="$si" -v r="$sr" 'BEGIN { exit !(i < 0.8 * r) }' ||
+  { cat "$o/sitesi"; echo "a64live: the frames of sends to 512 classes with inline caches (${si:-none} ms) were not under 0.8 of those without ($sr ms)"; exit 1; }
 # 2,048 classes: objc_msgSend's br then has 2,049 targets, more than compares pay for (live.mjs's LIFTER_A64_MAXT:
 # the lifted code finds the method in its cache of chunks), so the frames after the re-tier must run in under 0.8 of
 # the JIT's time (0.84 to 0.9 with the compares); and the first lift, a frame of 2,048 calls, in under 12 s (19 to 22
@@ -102,4 +110,4 @@ grep -q '^  tier-up: 1 chunks' "$o/interp" || { cat "$o/interp"; echo "a64live: 
 KS=0 "$R/tools/aotjit/live.sh" 2 1 > "$o/noout" || { cat "$o/noout"; echo "a64live: live.sh without OUT failed"; exit 1; }
 left=$(find "$o/tmp" -mindepth 1 -maxdepth 1 | wc -l)
 [ "$left" = 0 ] || { ls "$o/tmp"; echo "a64live: live.sh and live.mjs left $left temporary files or directories"; exit 1; }
-echo "fib, objc and virt tier up from a2w.py's JIT to pisco's lifted code while they run, in one wasm process: same checksums; a64mega's site with 64 targets: $t kept; its frames tier up in the background: $(sed -n 's/^  median: //p' "$o/frames"); the virtual calls' targets the JIT kept no room for are lifted after: $(sed -n 's/^  median after the re-tier: \([0-9.]* ms\).*/\1/p' "$o/virt") a frame; a second start loads the first one's module: $(sed -n 's/^  first run: \([0-9.]* ms\).*/\1/p' "$o/cache2") the first frame; a function with 2,000 calls compiles in ${bf} s; a64interp's interpreter tiers up; a second program loads a shared framework's module from the first: $(sed -n 's/^shared: //p' "$o/shared"); with message sends: $(sed -n 's/^shared: //p' "$o/sharedm"); sends to 512 classes: $sj ms a frame in the JIT, $sa after the first tier-up (lifted and compiled in $s1 ms), $sr after the re-tier (lifted and compiled in $sc ms); to 2,048 classes: $tj ms in the JIT, $tq after the re-tier (the first lift $t1 ms)"
+echo "fib, objc and virt tier up from a2w.py's JIT to pisco's lifted code while they run, in one wasm process: same checksums; a64mega's site with 64 targets: $t kept; its frames tier up in the background: $(sed -n 's/^  median: //p' "$o/frames"); the virtual calls' targets the JIT kept no room for are lifted after: $(sed -n 's/^  median after the re-tier: \([0-9.]* ms\).*/\1/p' "$o/virt") a frame; a second start loads the first one's module: $(sed -n 's/^  first run: \([0-9.]* ms\).*/\1/p' "$o/cache2") the first frame; a function with 2,000 calls compiles in ${bf} s; a64interp's interpreter tiers up; a second program loads a shared framework's module from the first: $(sed -n 's/^shared: //p' "$o/shared"); with message sends: $(sed -n 's/^shared: //p' "$o/sharedm"); sends to 512 classes: $sj ms a frame in the JIT, $sa after the first tier-up (lifted and compiled in $s1 ms), $sr after the re-tier (lifted and compiled in $sc ms); to 2,048 classes: $tj ms in the JIT, $tq after the re-tier (the first lift $t1 ms); to 512 classes with inline caches: $si ms after the re-tier, $sr without"
