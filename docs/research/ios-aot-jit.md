@@ -560,7 +560,9 @@ clang `-O2` 162 s for wasm (6.7 s for x86-64). Each call checked that it came ba
 jumped to the chunk's dispatch switch when it had not (a `longjmp`): 2,000 edges into one block, which wasm's
 backend handles badly. The chunk now returns that address instead, and `a_finish` comes into it again through the
 same switch, so nothing else changes: it compiles in 3 s (1.5 s for x86-64), and `fixtures/a64bench` runs as fast as
-before (`tools/perf/a64/ab.sh`, 7 rounds, within noise). iOS has functions of that size: generated code, and long
+before (`tools/perf/a64/ab.sh`, 7 rounds, within noise). On this branch the return is written with
+`LIFTER_A64_JIT=1`, which every live lift uses; the lift without options is main's. The default lift changes in a
+pull request of its own, #357, with `tools/multiisa/a2c/a2c.py` changed to match. iOS has functions of that size: generated code, and long
 methods that set up a view.
 
 ### A frame that is wide, not hot
