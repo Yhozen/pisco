@@ -7,9 +7,9 @@ measured:
   node: 24.22.3 (*What was measured*); 22.23.5 for the overnight branches and from *Against a JIT that writes wasm* on
   host: the 4-core x86-64 test VM, nothing else running
 status: research; tools/aotjit and the lifter options it uses (LIFTER_A64_JIT, LIFTER_A64_ONLY, LIFTER_A64_TARGETS);
-  the overnight branches a64-fma-test, a64-relaxed-fma, a64-hle, a64-flags, a64-xregs, a64-hybrid, a64-live and
-  a64-interp; tools/aotjit/a2w.py and vsjit.sh, a simple AArch64-to-wasm translator to measure against; tools/aotjit/hybrid.sh,
-  the two in one wasm process; tools/aotjit/live.sh, the tier-up from one to the other while the program runs;
+  the overnight branches a64-fma-test, a64-relaxed-fma, a64-hle, a64-flags, a64-xregs, a64-hybrid, a64-live,
+  a64-interp and a64-retier; tools/aotjit/a2w.py and vsjit.sh, a simple AArch64-to-wasm translator to measure
+  against; tools/aotjit/hybrid.sh, the two in one wasm process; tools/aotjit/live.sh, the tier-up from one to the other while the program runs;
   LIFTER_A64_LOCALS, the registers of chunks that call nothing in locals; live.mjs's RETIER, a second lift;
   tools/aotjit/compilecost.sh, what a framework's worth costs to lift, compile and load
 ---
@@ -158,6 +158,9 @@ the x86 VM, median of 5 to 11, ms; all checksums the host build's:
 - **`a64-interp`**: `fixtures/a64interp`, a bytecode interpreter's switch through the live tier-up; a2w.py's jump
   tables; `LIFTER_A64_LOCALS=1`, the registers of a chunk that calls nothing in locals (*An interpreter's switch, and
   registers in locals*, below). Off with `LIFTER_A64_XREGS`, which keeps them as scalars already.
+  `tools/aotjit/compilecost.sh`, what a framework's worth costs to lift, compile and load (*A framework's worth*).
+- **`a64-retier`**: `live.mjs`'s second lift of what the lifted code still calls the JIT for (*A second lift for what
+  still goes back to the JIT*, below).
 
 The relaxed fused multiply-add with the JIT's call targets and LTO, against main (median of 7; the benchmark has no
 big copies, and the flags are left off):
