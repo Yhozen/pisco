@@ -619,6 +619,12 @@ def translate(fstart, fend):
                     t = ops[1].imm; j = bbi[t]
                     if j > k: f.op(0x0d); f.b += uleb(j - k - 1)
                     else: f.op(0x04, 0x40); extra[0] = 1; br_to(k, j); extra[0] = 0; f.op(0x0b)
+                elif m in ('tbz', 'tbnz'):
+                    rget(i, ops[0].reg, 64); f.i64c(ops[1].imm); f.op(I64['shr_u']); f.i64c(1); f.op(I64['and_']); f.op(0xa7)
+                    if m == 'tbz': f.op(I32['eqz'])
+                    t = ops[2].imm; j = bbi[t]
+                    if j > k: f.op(0x0d); f.b += uleb(j - k - 1)
+                    else: f.op(0x04, 0x40); extra[0] = 1; br_to(k, j); extra[0] = 0; f.op(0x0b)
                 elif m == 'bl':
                     f.i64c(a + 4); f.set(NX + 30); call_known(ops[0].imm, False)
                 elif m == 'blr':
