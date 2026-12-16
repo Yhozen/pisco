@@ -14,7 +14,8 @@
 # each lift), and whose analysis by the lifter, which costs what the whole program does, must run at the start, once
 # (lifter's LIFTER_A64_SERVE); a function of that program that makes 2,000 calls, whose lift clang must compile for
 # wasm in a minute at most; and fixtures/a64interp's bytecode interpreter, whose switch is a br through a jump table
-# in the JIT and the lift
+# in the JIT and the lift; and a framework two programs share (tools/aotjit/shared.sh), whose hot code the first lifts
+# for both
 set -euo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd); o=$(mktemp -d); trap 'rm -rf "$o"' EXIT
 KS="0 5 6" OUT="$o/b" "$R/tools/aotjit/live.sh" 3 1 > "$o/out" || { cat "$o/out"; echo "a64live: the tier-up failed"; exit 1; }
@@ -46,6 +47,11 @@ w=$(llvm-nm "$o/bf/big.a64" | sed -n 's/^0*\([0-9a-f]*\) T wide$/\1/p'); f=$(gre
 s=$(date +%s); timeout 60 clang --target=wasm32 -O2 -ffreestanding -nostdlib -I"$R/tools/perf/a64/winc" -w -msimd128 -mbulk-memory \
   -I"$R/rt" -I"$o/bf" -c "$f" -o "$o/bf/wide.o" || { echo "a64live: clang took more than a minute on the lift of a function with 2,000 calls"; exit 1; }
 bf=$(( $(date +%s) - s ))
+# two programs that map the same framework at the same addresses: the second loads the module of the framework's hot
+# code that the first one lifted before its first run, and gives the checksums it gives without it
+OUT="$o/s" "$R/tools/aotjit/shared.sh" > "$o/shared" || { cat "$o/shared"; echo "a64live: the shared framework's module failed"; exit 1; }
+grep -q '^  shared: .* lifted by another program' "$o/shared" ||
+  { cat "$o/shared"; echo "a64live: the second program did not load the framework's module the first one lifted"; exit 1; }
 FIXTURE=a64interp KS=1 OUT="$o/i" "$R/tools/aotjit/live.sh" 3 1 > "$o/interp" || { cat "$o/interp"; echo "a64live: a64interp's tier-up failed"; exit 1; }
 grep -q '^  tier-up: 1 chunks' "$o/interp" || { cat "$o/interp"; echo "a64live: a64interp's interpreter did not tier up"; exit 1; }
-echo "fib, objc and virt tier up from a2w.py's JIT to pisco's lifted code while they run, in one wasm process: same checksums; a64mega's site with 64 targets: $t kept; its frames tier up in the background: $(sed -n 's/^  median: //p' "$o/frames"); the virtual calls' targets the JIT kept no room for are lifted after: $(sed -n 's/^  median after the re-tier: \([0-9.]* ms\).*/\1/p' "$o/virt") a frame; a second start loads the first one's module: $(sed -n 's/^  first run: \([0-9.]* ms\).*/\1/p' "$o/cache2") the first frame; a function with 2,000 calls compiles in ${bf} s; a64interp's interpreter tiers up"
+echo "fib, objc and virt tier up from a2w.py's JIT to pisco's lifted code while they run, in one wasm process: same checksums; a64mega's site with 64 targets: $t kept; its frames tier up in the background: $(sed -n 's/^  median: //p' "$o/frames"); the virtual calls' targets the JIT kept no room for are lifted after: $(sed -n 's/^  median after the re-tier: \([0-9.]* ms\).*/\1/p' "$o/virt") a frame; a second start loads the first one's module: $(sed -n 's/^  first run: \([0-9.]* ms\).*/\1/p' "$o/cache2") the first frame; a function with 2,000 calls compiles in ${bf} s; a64interp's interpreter tiers up; a second program loads a shared framework's module from the first: $(sed -n 's/^shared: //p' "$o/shared")"
