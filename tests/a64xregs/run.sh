@@ -45,6 +45,13 @@ for v in bench benchf; do
   [ "$(awk '{print $1, $2}' "$o/$v.txt")" = "$(cat "$o/host.txt")" ] ||
     { echo "a64xregs: a64bench lifted with $x ($v) is not the host's (workload, checksum):"; paste "$o/host.txt" "$o/$v.txt"; exit 1; }
 done
+# with the JIT (LIFTER_A64_JIT, LIFTER_A64_NORET) and the flags local too, the flags go to the globals before a_jit
+# runs, and are not written over with the chunk's after it: a_jit's code sets them, and may branch on into lifted code
+lift benchj "$o/bench.a64" bench $x LIFTER_A64_FLAGS=abi LIFTER_A64_JIT=1 LIFTER_A64_NORET=1
+grep -q 'a_jit(pc)' "$o"/benchj/bench*.c || { echo "a64xregs: the lift with the JIT and NORET has no a_jit call"; exit 1; }
+if grep -q 'a_jit(pc);a_xload();{A_FLAGS_OUT' "$o"/benchj/bench*.c || grep 'a_jit(pc)' "$o"/benchj/bench*.c | grep -vq 'A_FLAGS_OUT;a_xsave();u64 r_=a_jit(pc)'; then
+  echo "a64xregs: with $x, the flags local and the JIT, a chunk writes its flags back after a_jit, not before:"; grep -oh '.\{0,40\}a_jit(pc).\{0,40\}' "$o"/benchj/bench*.c | head -3; exit 1
+fi
 echo "work(k) through svc #0x80 lifted and with $x; a64copy with the host's memcpy and a64bench (also with the flags local) as the host's: $(awk 'BEGIN { split("fib fnv sort float gather objc virt", w) } {printf "%s %s ms\n", w[$1 + 1], $3}' "$o/bench.txt" | paste -sd, | sed 's/,/, /g')"
 if python3 -c 'import unicorn' 2> /dev/null; then
   LIFTER_A64_XREGS=scalar ROUNDS=1 "$R/tools/aotjit/run.sh" 0 5 6 > "$o/aotjit.txt" 2>&1 || { cat "$o/aotjit.txt"; exit 1; }
