@@ -73,13 +73,16 @@ NIMP = 2 + len(HOTL) if HYB else 1
 # LIVE=1: tiering up while the program runs (tools/aotjit/live.sh). The guest's memory is at 16 MB and the
 # registers at STATE, where a lifted module built with A_FIXED (rt/linux-a64/a64.h) finds them. Each function counts
 # its entries and backward branches in CNT (an i32 each, in the order of <out>.funcs), and each blr and br keeps the
-# first four targets it sees in TGT (four u64 a site, in the order of <out>.sites): the profile. At its entry each
+# targets it sees in TGT (NTARGETS u64 slots a site, default 64, in the order of <out>.sites; a target goes in the
+# first free one of four slots from its hash, so a call costs the same however many it has seen): the profile. At its entry each
 # function looks at TIER (an i32 each, as CNT): when that is not 0 it is a slot in the module's table (exported as
 # __indirect_function_table, growable) that holds a lifted module's entry for the function, (pc) -> where it
 # returned, and that runs instead, with the registers in memory. The module exports jit(pc) as with HYBRID, the
 # lifted module's a_jit
 LIVE = os.environ.get('LIVE') == '1'
-CNT, TIER, TGT = 280 << 20, 281 << 20, 279 << 20   # TGT: four targets an indirect call site (SITES: <out>.sites)
+CNT, TIER, TGT = 280 << 20, 281 << 20, 279 << 20   # TGT: NTARGETS targets an indirect call site (SITES: <out>.sites)
+NTARGETS = int(os.environ.get('NTARGETS', '64'))
+assert NTARGETS >= 2 and NTARGETS & (NTARGETS - 1) == 0, 'NTARGETS: a power of 2'
 SITES = []
 GB = HYB.get('G', 16 << 20 if LIVE else 0)   # LIVE: the guest's memory at 16 MB, where the lifted modules have it
 fidx = {f: k + NIMP for k, f in enumerate(fl[:-1])}  # wasm function index: the imports (trap; hot) first; then one per guest function
@@ -384,11 +387,16 @@ def translate(fstart, fend):
         kind, rw, n = regkind(i, reg)
         f.get(NX + n); f.set(T64[2]); f.get(NX + n); f.i64c(CB); f.op(I64['sub']); f.set(T64[3])
         if link is not None: f.i64c(link); f.set(NX + 30)
-        if LIVE:   # the profile's targets: the first four this site sees, each kept once
-            base = TGT + 32 * len(SITES); SITES.append(i.address); f.op(0x02, 0x40)
+        if LIVE:   # the profile's targets: NTARGETS slots a site, a target in the first free one of four from its hash
+            base = TGT + 8 * NTARGETS * len(SITES); SITES.append(i.address); m = 8 * NTARGETS - 1
+            f.get(T64[2]); f.i64c(2); f.op(I64['shr_u']); f.op(0xa7); f.i32c(0x9e3779b1); f.op(I32['mul'])
+            f.i32c(32 - NTARGETS.bit_length() + 1); f.op(I32['shr_u']); f.i32c(3); f.op(I32['shl']); f.set(T32[2])
+            f.op(0x02, 0x40)
             for k in range(4):
-                f.i32c(base + 8 * k); f.mem(0x29, 3); f.tee(T64[0]); f.get(T64[2]); f.op(I64['eq']); f.op(0x0d, 0)
-                f.get(T64[0]); f.op(I64['eqz']); f.op(0x04, 0x40); f.i32c(base + 8 * k); f.get(T64[2]); f.mem(0x37, 3); f.op(0x0c, 1); f.op(0x0b)
+                for _ in range(2):   # the slot's address: once to look, once to store
+                    f.get(T32[2]); f.i32c(8 * k); f.op(I32['add']); f.i32c(m); f.op(I32['and_'])
+                    if _ == 0: f.mem(0x29, 3, base); f.tee(T64[0]); f.get(T64[2]); f.op(I64['eq']); f.op(0x0d, 0); f.get(T64[0]); f.op(I64['eqz']); f.op(0x04, 0x40)
+                f.get(T64[2]); f.mem(0x37, 3, base); f.op(0x0c, 1); f.op(0x0b)
             f.op(0x0b)
         exit_store()
         # TARGETS: the targets a profile saw at this site, called directly when the address is one of them (a
@@ -670,6 +678,7 @@ datas.append(b'\x00\x41' + sleb(FMAP) + b'\x0b' + uleb(len(fmap)) + bytes(fmap))
 mod = b'\x00asm\x01\x00\x00\x00' + sec(1, types) + sec(2, imports) + sec(3, funcs_sec) + sec(4, table) + sec(5, memory) + sec(7, exports) + sec(9, elem) + sec(10, vec(codes)) + sec(11, vec(datas))
 open(OUT, 'wb').write(mod)
 if LIVE:
+    assert 8 * NTARGETS * len(SITES) <= CNT - TGT, 'too many call sites for TGT: a smaller NTARGETS'
     open(OUT + '.sites', 'w').write(''.join('%x\n' % a for a in SITES))
     open(OUT + '.funcs', 'w').write(''.join('%x\n' % a for a in fl[:-1]))
 print('%d functions, %d bytes' % (nguest, len(mod)), file=sys.stderr)

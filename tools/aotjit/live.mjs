@@ -6,7 +6,8 @@
 // functions' TIER words at its exports: the next run is lifted where it is hot, with no restart. Prints each run's ms
 // and checksum, and the tier-up's own cost. Fails when a checksum differs from the first run's, when nothing is hot,
 // or when the tiered functions are still entered about as often after the tier-up (their callers would still be in
-// the JIT). MIN is the count that makes a function hot (default 10000); NOTARGETS=1 lifts without the targets
+// the JIT). MIN is the count that makes a function hot (default 10000); NOTARGETS=1 lifts without the targets;
+// NTARGETS is the targets a site a2w.py was built to keep (default 64, as its own default)
 import { readFileSync, writeFileSync, mkdtempSync } from 'fs';
 import { execFileSync } from 'child_process';
 import { tmpdir } from 'os';
@@ -37,8 +38,8 @@ for (let r = 0; r < +runs; r++) {
   if (!hot.size) fail('nothing is hot');
   before = funcs.reduce((s, f, i) => s + (hot.has(chunkOf(f)) ? cnt(i) : 0), 0);
   writeFileSync(dir + '/hot.txt', [...hot].map(x => x.toString(16)).join('\n') + '\n');
-  const q = new BigUint64Array(j.memory.buffer, TGT, sites.length * 4);
-  writeFileSync(dir + '/targets.txt', process.env.NOTARGETS ? '' : sites.map((s, i) => [s, ...[0, 1, 2, 3].map(x => q[4 * i + x])
+  const nt = +(process.env.NTARGETS || 64), q = new BigUint64Array(j.memory.buffer, TGT, sites.length * nt);
+  writeFileSync(dir + '/targets.txt', process.env.NOTARGETS ? '' : sites.map((s, i) => [s, ...[...Array(nt).keys()].map(x => q[nt * i + x])
     .filter(Boolean)]).filter(l => l.length > 1).map(l => l.map(x => x.toString(16)).join(' ')).join('\n') + '\n');
   const t1 = performance.now(), tbl = j.__indirect_function_table, tb = tbl.length; tbl.grow(1024);
   execFileSync(here + 'live-lift.sh', [elf, dir + '/hot.txt', dir + '/targets.txt', dir + '/lifted.wasm', String(BASE), String(tb)], { stdio: 'inherit' });
@@ -47,5 +48,6 @@ for (let r = 0; r < +runs; r++) {
     { env: { memory: j.memory, __indirect_function_table: tbl, a_jit: j.jit, trap } })).instance.exports;
   const slot = {}; for (const h of hot) { const i = tbl.grow(1); tbl.set(i, l['h_' + h.toString(16)]); slot[h] = i; }
   funcs.forEach((f, i) => { if (hot.has(chunkOf(f))) u32()[(TIER >> 2) + i] = slot[chunkOf(f)]; });
-  console.log(`tier-up: ${hot.size} chunks, lift and compile ${(t2 - t1).toFixed(0)} ms, load ${(performance.now() - t2).toFixed(1)} ms`);
+  const tl = readFileSync(dir + '/targets.txt', 'utf8').split('\n').filter(Boolean);
+  console.log(`tier-up: ${hot.size} chunks, ${tl.reduce((n, l) => n + l.split(' ').length - 1, 0)} call targets at ${tl.length} sites, lift and compile ${(t2 - t1).toFixed(0)} ms, load ${(performance.now() - t2).toFixed(1)} ms`);
 }
