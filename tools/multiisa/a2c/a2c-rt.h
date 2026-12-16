@@ -96,8 +96,20 @@ static inline double FOP1D(double r, double a) { return r == r ? r : NAND(1, a, 
 static inline float FOPS(float r, float a, float b) { return r == r ? r : NANS(2, a, b, b); }
 static inline double FOPD(double r, double a, double b) { return r == r ? r : NAND(2, a, b, b); }
 // FPMulAdd(addend, op1, op2): its NaNs in that order; a quiet NaN addend with an infinity times a zero is the default NaN
+// A64_WASM_RELAXED_FMA (wasm built with -mrelaxed-simd): the engine's relaxed multiply-add, which is the host's
+// fused one where it has one (x86 with FMA3, every arm64) and a multiply and an add where not, so a page loads that
+// build only once it has checked (tests/a64fma/probe.mjs; else the default build). wasm has no fma of its own: the
+// default calls libm's fmaf, in software (the float workload of fixtures/a64bench: 282 ms default, 157 relaxed)
+#if defined(A64_WASM_RELAXED_FMA) && defined(__wasm_relaxed_simd__)
+typedef float a_v4f __attribute__((vector_size(16)));
+static inline float A_FMAF(float n, float m, float a) { a_v4f N = {n}, M = {m}, A = {a}; return __builtin_wasm_relaxed_madd_f32x4(N, M, A)[0]; }
+#elif defined(A64_WASM_RELAXED_FMA)
+#error "A64_WASM_RELAXED_FMA needs wasm with relaxed SIMD (-msimd128 -mrelaxed-simd)"
+#else
+#define A_FMAF __builtin_fmaf
+#endif
 static inline float FMAS(float a, float n, float m) {
-  float r = __builtin_fmaf(n, m, a); if (r == r) return r;
+  float r = A_FMAF(n, m, a); if (r == r) return r;
   if (a != a && (FB32(a) & 0x400000u) && ((__builtin_isinf(n) && m == 0) || (n == 0 && __builtin_isinf(m)))) return BF32(0x7fc00000u);
   return NANS(3, a, n, m);
 }

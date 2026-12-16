@@ -351,6 +351,14 @@ virtual calls. `tests/run.sh a64bench` checks the lifted checksums against the h
 <lifter> <lifter>` times two lifters' code in Node beside the same C compiled straight to wasm (`direct.wasm`, the
 most the lifted code could be). A change to the C the AArch64 front end writes says its numbers from there.
 
+wasm has no fused multiply-add, and Arm's FMLA and FMADD round once, so by default each single-precision lane calls
+libm's `fmaf`, in software. Built with `-msimd128 -mrelaxed-simd -DA64_WASM_RELAXED_FMA` (`CFLAGS` to `ab.sh`),
+`rt/linux-a64/a64.h` uses the engine's relaxed multiply-add instead, which is the host's fused one where it has one
+(x86 with FMA3, every arm64) and not where it has not, so a page loads that build only after it has checked
+(`tests/a64fma/probe.mjs`), and the default one otherwise; Safari has no relaxed SIMD and gets the default.
+`tests/run.sh a64fma` checks both builds against this machine's `fmaf` on 2 million cases. The float workload, Node
+24 on x86 with FMA3, the median of 7: 280 ms by default, 155 relaxed (`direct.wasm` 55); the other six the same.
+
 ## How to measure
 
 ```sh
