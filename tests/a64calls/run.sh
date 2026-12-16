@@ -6,7 +6,7 @@
 # from the chunk rather than jump to its dispatch switch (2,000 edges into one block, which clang compiles for wasm in
 # minutes); and the chunk compiled for wasm32 within a minute. Then, where python3 imports capstone, tools/multiisa/a2c/a2c.py
 # must write the same C as the lifter (LIFTER_A2C_NAMES=1) for that program and for fixtures/a64bench. Needs clang
-# with its AArch64 and wasm32 targets, ld.lld, llvm-nm and the built lifter (LIFTER names another)
+# with its AArch64 and wasm32 targets, ld.lld and the built lifter (LIFTER names another)
 set -uo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd); L=${LIFTER:-$R/target/release/lifter}; o=$(mktemp -d); trap 'rm -rf "$o"' EXIT
 A="-target aarch64-linux-gnu -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -mno-outline-atomics -march=armv8-a"
@@ -23,9 +23,10 @@ clang -O2 -I"$R/rt" -I"$o/lift" -w -o "$o/lifted" "$R/tools/perf/a64/aotrt.c" "$
 if [ "$(awk '{print $1, $2}' "$o/host.txt")" != "$(awk '{print $1, $2}' "$o/lifted.txt")" ]; then
   echo "a64calls: the lifted checksums are not the host's:"; paste "$o/host.txt" "$o/lifted.txt"; exit 1
 fi
-w=$(llvm-nm "$o/calls.a64" | sed -n 's/^0*\([0-9a-f]*\) T wide$/\1/p'); f=$(grep -l "^u64 c_$w(" "$o"/lift/calls_*.c)
-[ -n "$f" ] || { echo "a64calls: no chunk for wide (0x$w)"; exit 1; }
-n=$(grep -o 'if(UNLIKELY(r_!=0x[0-9a-f]*ULL)){pc=r_;goto dispatch;}' "$f" | wc -l)
+# the lifted file with the most calls holds wide's chunk; no call in any file may jump to its chunk's switch
+f=$(grep -c 'if(UNLIKELY(r_!=' "$o"/lift/calls_*.c | sort -t: -k2 -n | tail -1 | cut -d: -f1)
+[ -n "$f" ] || { echo "a64calls: no lifted file with calls"; exit 1; }
+n=$(cat "$o"/lift/calls_*.c | grep -o 'if(UNLIKELY(r_!=0x[0-9a-f]*ULL)){pc=r_;goto dispatch;}' | wc -l)
 [ "$n" = 0 ] || { echo "a64calls: $n calls jump to the chunk's dispatch switch when they come back elsewhere, rather than return"; exit 1; }
 s=$(date +%s%N); timeout 60 clang --target=wasm32 -O2 -ffreestanding -nostdlib -I"$R/tools/perf/a64/winc" -w -msimd128 -mbulk-memory \
   -I"$R/rt" -I"$o/lift" -c "$f" -o "$o/wide.o" || { echo "a64calls: clang took more than a minute on the lift of a function with 2,000 calls"; exit 1; }
