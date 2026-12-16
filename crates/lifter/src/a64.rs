@@ -548,8 +548,8 @@ fn one(cx: &mut Cx, m0: &str, a: u64, nx: u64) -> R<String> {
     if matches!(mm, "tbz" | "tbnz") {
         return Ok(format!("if(((({})>>{})&1){}){}", rr(&rn!(0))?, cx.op(1)?.imm, if mm == "tbz" { "==0" } else { "!=0" }, cx.lab(cx.op(2)?.imm)));
     }
-    if mm == "bl" { return Ok(format!("X[30]=0x{nx:x}ULL;{{u64 r_=a_run(0x{}ULL);if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}", hx(cx.op(0)?.imm as i128))); }
-    if mm == "blr" { return Ok(format!("{{u64 t_={};X[30]=0x{nx:x}ULL;u64 r_=a_run(t_);if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}", rr(&rn!(0))?)); }
+    if mm == "bl" { return Ok(format!("X[30]=0x{nx:x}ULL;{{u64 r_=a_run(0x{}ULL);if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}", hx(cx.op(0)?.imm as i128))); }
+    if mm == "blr" { return Ok(format!("{{u64 t_={};X[30]=0x{nx:x}ULL;u64 r_=a_run(t_);if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}", rr(&rn!(0))?)); }
     if mm == "br" { return Ok(format!("pc={};goto dispatch;", rr(&rn!(0))?)); }
     if mm == "ret" { return Ok(format!("return {};", if !cx.ops.is_empty() { rr(&rn!(0))? } else { "X[30]".into() })); }
     // (svc #0x80: Darwin's system call, its number in X16; the runtime's SVC80 has the registers. Any other: Linux's,
@@ -1815,7 +1815,10 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
     let mut chunks: Vec<(u64, usize, String)> = Vec::new();
     let mut unsup: Vec<(String, usize)> = Vec::new();
     // A chunk's function returns where the guest goes next: with bit 0 set when a ret got there (a_finish stops),
-    // clear when a branch left the chunk (a_finish looks up the code there and goes on). Code is 4-aligned.
+    // clear when a branch left the chunk (a_finish looks up the code there and goes on). Code is 4-aligned. A call
+    // that does not come back where it was made from (a longjmp) returns where it came back to, and a_finish comes
+    // into the chunk again through its dispatch switch: a jump to the switch from each call would give a function
+    // with 2,000 calls 2,000 edges into one block, which clang compiles for wasm in minutes.
     // LIFTER_A64_JIT=1: code with no translation is handed to a_jit (an emulator's, which runs it until the function
     // returns, and returns that address with bit 0 set: tools/aotjit) instead of trapping; LIFTER_A64_ONLY=<file of hex addresses>: only the functions that
     // start there are translated (the hot ones, from a profile), every other one goes to a_jit as it is
@@ -1867,17 +1870,17 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
             let body: R<String> = (|| {
                 if m == "bl" {
                     let t = ops.first().ok_or(())?.imm as i128;
-                    Ok(format!("X[30]=0x{nx:x}ULL;{{u64 r_=a_finish({}(0x{}ULL));if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}", cn(chunk_of(t)), hx(t)))
+                    Ok(format!("X[30]=0x{nx:x}ULL;{{u64 r_=a_finish({}(0x{}ULL));if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}", cn(chunk_of(t)), hx(t)))
                 } else if m == "blr" && targets.contains_key(&a) {
                     let mut e = String::from("a_finish(a_chunk(t_)(t_))");
                     for &t in targets[&a].iter().rev() { if (starts.binary_search(&t).is_ok() || entries.contains(&t)) && lifted(chunk_of(t as i128)) { e = format!("(t_==0x{t:x}ULL?a_finish(c_{:x}(0x{t:x}ULL)):{e})", chunk_of(t as i128)); } }
-                    Ok(format!("{{u64 t_={};X[30]=0x{nx:x}ULL;u64 r_={e};if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}", rr(&rname(ops.first().ok_or(())?.reg))?))
+                    Ok(format!("{{u64 t_={};X[30]=0x{nx:x}ULL;u64 r_={e};if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}", rr(&rname(ops.first().ok_or(())?.reg))?))
                 } else if m == "br" && targets.contains_key(&a) {
                     let mut e = String::new();
                     for &t in &targets[&a] { if (t < st || t >= en) && (starts.binary_search(&t).is_ok() || entries.contains(&t)) && lifted(chunk_of(t as i128)) { e += &format!("if(t_==0x{t:x}ULL)return c_{:x}(0x{t:x}ULL);", chunk_of(t as i128)); } }
                     Ok(format!("{{u64 t_={};{e}pc=t_;goto dispatch;}}", rr(&rname(ops.first().ok_or(())?.reg))?))
                 } else if m == "blr" {
-                    Ok(format!("{{u64 t_={};X[30]=0x{nx:x}ULL;u64 r_=a_finish(a_chunk(t_)(t_));if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}", rr(&rname(ops.first().ok_or(())?.reg))?))
+                    Ok(format!("{{u64 t_={};X[30]=0x{nx:x}ULL;u64 r_=a_finish(a_chunk(t_)(t_));if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}", rr(&rname(ops.first().ok_or(())?.reg))?))
                 } else if m == "ret" {
                     Ok(format!("return ({})|1;", if !ops.is_empty() { rr(&rname(ops[0].reg))? } else { "X[30]".into() }))
                 } else { one(&mut cx, m, a, nx) }
