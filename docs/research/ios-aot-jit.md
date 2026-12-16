@@ -560,7 +560,7 @@ shared chunks left out of `b`'s own module its frames were slower after its tier
 | | first run | runs 2 to 10 | after its tier-up |
 |---|---|---|---|
 | on its own | 4.8 | 1.8 | 1.2 |
-| with `a`'s module (30 chunks, load 4.6 to 5.9 ms) | 4.1 | 1.7 | 1.2 |
+| with `a`'s module (30 chunks, load 4.2 to 5.9 ms) | 4.1 | 1.8 | 1.2 |
 
 Same checksums. The gain is small here because this code runs only about a fifth faster lifted than in the JIT, and
 because `a`'s module covers `f1`'s calls and not `f2`'s: between the two, each call from the JIT to the module and
