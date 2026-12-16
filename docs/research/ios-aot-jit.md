@@ -47,8 +47,9 @@ compiles it.
   decide it: the hot set has to take the loops with the functions they call, and the flags must not be shared.
 - **And the tier-up can happen while the program runs, on the JIT's own profile.** The translator counts entries,
   loops and call targets as it goes; after one run pisco lifts what turned out hot, in about a third of a second,
-  and the module loads into the running process in about 1 ms. The next runs were 3 to 4 times faster on message
-  sends and virtual calls, with no restart and no profile made beforehand (*Tiering up while it runs*, below).
+  and the module loads into the running process in about 1 ms. The runs after it were within about a fifth of
+  everything lifted, message sends and virtual calls 4 to 5 times faster than the first, with no restart and no
+  profile made beforehand (*Tiering up while it runs*, below).
 - **The cost is compiling.** clang `-O2` took 0.4 s for the benchmark's 773 instructions (about 2,000 instructions
   a second, natively). So only hot code is worth lifting, in the background, and kept once compiled.
 - **Float in wasm can be nearly twice as fast** where the browser fuses multiply-adds: wasm's relaxed SIMD
@@ -237,30 +238,41 @@ looks at a word of its own at its entry; for a hot one that word is now the tabl
 it calls that instead. Nothing restarts and nothing is rebuilt but the lifted module.
 
 The lifted module is not position-independent: it is linked at a fixed place in the shared memory and table, and it
-finds the guest's memory and registers where the translator keeps them, as constants (`A_FIXED` in
-`rt/linux-a64/a64.h`; the default build is the same as before, byte for byte). The first version was a
-position-independent module, as Emscripten's dynamic linking makes, and it ran about half as fast: every access to
-a register went through the GOT. Node, ms, one run of each; the checksums the same on every run (`tests/run.sh
+finds the guest's memory where the translator keeps it, as a constant (`A_FIXED` in `rt/linux-a64/a64.h`; the
+default build is the same as before, byte for byte). Its registers are its own symbols, copied in from the
+translator's at each lifted chunk's entry and back at its return, and around each call back into the translator
+(`tools/aotjit/live-glue.c`). Node, ms, one run of each; the checksums the same on every run (`tests/run.sh
 a64live` checks that, and that the tiered functions leave the translator):
 
-| workload | run 1 (translator, counting) | lift, compile and load | run 2 | runs 3 to 6, median | everything lifted, from the table above |
+| workload | run 1 (translator, counting) | lift, compile and load | run 2 | runs 3 to 8, median | everything lifted, from the table above |
 |---|---|---|---|---|---|
-| fib | 26.0 | 215 | 29.0 | 29 | 30.5 |
-| fnv | 263 | 413 | 216 | 150 | 109 |
-| sort | 927 | 493 | 813 | 714 | 579 |
-| gather | 207 | 424 | 185 | 176 | 171 |
-| objc | 719 | 351 | 170 | 180 | 153 |
-| virt | 951 | 288 | 433 | 248 | 189 |
+| fib | 33.4 | 232 | 26.4 | 23.9 | 30.5 |
+| fnv | 274 | 464 | 172 | 120 | 109 |
+| sort | 898 | 455 | 701 | 631 | 579 |
+| gather | 214 | 481 | 170 | 176 | 171 |
+| objc | 776 | 340 | 211 | 182 | 153 |
+| virt | 1030 | 294 | 393 | 210 | 189 |
+
+The machine is noisy: from one such run to the next, objc's steady runs were 135 to 185 ms and virt's 160 to 210.
+Two versions before this one were slower, both for want of knowing what can alias what:
+
+- **A position-independent module**, as Emscripten's dynamic linking makes, ran about half as fast: every access to
+  a register went through the GOT.
+- **The registers at the translator's fixed addresses too**, as constants, cost a quarter to two fifths: with
+  everything lifted and nothing else changed, virt 185 to 247 ms, objc 153 to 189, fnv 109 to 153 (median of 9).
+  Two pointers made from integers can be anywhere, so clang could no longer tell a guest store from a register's and
+  reloaded the registers after each one. A symbol of the module's own that it copies in and out cannot be the
+  guest's memory, and a crossing is a call or a return, rare once the loops are lifted.
 
 Lifting and compiling is the lifter and clang run natively from Node; loading the module took about 1 ms each
 time. Three things to know:
 
-- **Counting costs while it counts.** The translator with the counters took up to 1.8 times as long as without them
-  (fnv 263 against 146 ms, sort 927 against 560; fib was no slower). The code that stays translated keeps counting after the tier-up, which is most of
-  why fnv and sort stay slower than everything lifted; a translator would stop counting a function once it is hot,
-  or translate it again without the counters.
+- **Counting costs while it counts.** The translator with the counters took up to 1.9 times as long as without them
+  (fnv 274 against 146 ms, sort 898 against 560; fib was no slower). The code that stays translated keeps counting
+  after the tier-up; a translator would stop counting a function once it is hot, or translate it again without the
+  counters.
 - **Run 2 is still warming up.** V8 compiles the new module with its baseline compiler first and optimizes it a
-  moment later; virt's second run took 433 ms and the ones after it about 250.
+  moment later; virt's second run took 393 ms and the ones after it about 210.
 - **The JIT's targets matter here too.** Lifted without them, objc's steady runs took about 309 ms instead of 180.
   The targets the translator saw were the ones Unicorn's profile found.
 

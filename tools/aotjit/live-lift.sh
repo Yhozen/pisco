@@ -12,7 +12,7 @@ R=$(cd "$(dirname "$0")/../.." && pwd); T=$R/tools/aotjit; P=$R/tools/perf/a64; 
 [ $# = 6 ] || { echo "usage: live-lift.sh elf hot.txt targets.txt out.wasm memory_base table_base" >&2; exit 2; }
 e=$1 h=$2 tg=$3 o=$4 mb=$5 tb=$6; d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
 LIFTER_A64_JIT=1 LIFTER_A64_ONLY="$h" LIFTER_A64_TARGETS="$tg" "$L" "$e" "$d/l.c" > /dev/null 2>&1
-{ echo '#include "l_a64.h"'; echo 'u64 a_run(u64 pc);'; for a in $(cat "$h"); do echo "u64 h_$a(u64 pc) { u64 r = c_$a(pc); return (r & 1) ? r : a_run(r); }"; done; } > "$d/h.c"
+{ echo '#include "l_a64.h"'; echo 'u64 a_run(u64 pc); void live_in(void), live_out(void);'; for a in $(cat "$h"); do echo "u64 h_$a(u64 pc) { live_in(); u64 r = c_$a(pc); if (!(r & 1)) r = a_run(r); live_out(); return r; }"; done; } > "$d/h.c"
 clang --target=wasm32 -O2 -flto -ffreestanding -nostdlib -I"$P/winc" -w -msimd128 -mbulk-memory -I"$d" -I"$R/rt" \
   -DA_FIXED -DA_FIXED_G=0x1000000 -DA_FIXED_X=0x1000 -DA_FIXED_VR=0x1200 -Wl,--no-entry -Wl,--import-memory \
   -Wl,--import-table -Wl,--import-undefined -Wl,--global-base="$mb" -Wl,--table-base="$tb" -Wl,-z,stack-size=65536 \
