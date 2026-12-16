@@ -1978,6 +1978,10 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
         Ok(v) => return Err(format!("LIFTER_A64_XREGS={v}: the one value is scalar")),
     };
     let to_jit = if xregs { "{a_xsave();u64 r_=a_jit(pc);a_xload();return r_;}" } else { "return a_jit(pc);" };
+    // (in a chunk with the flags local, they go to the globals before a_jit, whose code may branch on into lifted code
+    // with flags of its own: so `return (r_)`, which flags_out leaves be, not `return r_`, which it would write them back
+    // before)
+    let to_jit_in = if xregs && flags_abi { "{A_FLAGS_OUT;a_xsave();u64 r_=a_jit(pc);a_xload();return (r_);}" } else { to_jit };
     let fin = |t: String| { let t = if flags_abi { flags_out(&t) } else { t }; if xregs { xregs_out(&t) } else { t } };
     // with LIFTER_A64_ONLY, a chunk left out gets no function at all: a call into it is a_jit's, and the dispatch
     // tables hold the lifted chunks alone, so that a lift costs what its hot code costs, not what the program's does
@@ -2004,7 +2008,7 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
         for t in &ents { sw += &format!("case 0x{t:x}ULL:goto L{t:x};"); }
         out.push(sw + "}");
         // (a chunk with no calls keeps its trap: it is one whose registers can stay in locals, LIFTER_A64_LOCALS)
-        if noret && rets.range(st..en).next().is_some() { out.push(format!("if(pc>=0x{st:x}ULL&&pc<0x{en:x}ULL){to_jit}")); }
+        if noret && rets.range(st..en).next().is_some() { out.push(format!("if(pc>=0x{st:x}ULL&&pc<0x{en:x}ULL){to_jit_in}")); }
         else { out.push(format!("if(pc>=0x{st:x}ULL&&pc<0x{en:x}ULL)trap(pc,\"no translated code at this address\");")); }
         out.push("return pc;".into());
         let mut nins = 0;
