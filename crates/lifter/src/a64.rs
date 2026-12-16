@@ -1857,15 +1857,25 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
         Ok("") | Err(_) => false,
         Ok(v) => return Err(format!("LIFTER_A64_FLAGS={v}: the one value is abi")),
     };
+    // LIFTER_A64_XREGS=scalar: x0-x30 (and xzr's slot) as 32 globals, X_0 to X_31, not the array X (rt/linux-a64/a64.h's
+    // A_XREGS_SCALAR). Each chunk's X[n] becomes X_n; the runtime still reads X, so a_run and the calls into a_jit and
+    // SVC80 copy the 32 between the two
+    let xregs = match std::env::var("LIFTER_A64_XREGS").as_deref() {
+        Ok("scalar") => true,
+        Ok("") | Err(_) => false,
+        Ok(v) => return Err(format!("LIFTER_A64_XREGS={v}: the one value is scalar")),
+    };
+    let to_jit = if xregs { "{a_xsave();u64 r_=a_jit(pc);a_xload();return r_;}" } else { "return a_jit(pc);" };
+    let fin = |t: String| { let t = if flags_abi { flags_out(&t) } else { t }; if xregs { xregs_out(&t) } else { t } };
     for (k, &st) in starts.iter().enumerate() {
         let en = bounds[k + 1];
         let mut out: Vec<String> = Vec::new();
         if let Some(n) = hle.get(&st) {
-            chunks.push((st, 0, format!("u64 c_{st:x}(u64 pc) {{ if(pc!=0x{st:x}ULL)trap(pc,\"into the middle of a routine the host does\"); A_HLE_{n}(); return (X[30])|1; }}")));
+            chunks.push((st, 0, fin(format!("u64 c_{st:x}(u64 pc) {{ if(pc!=0x{st:x}ULL)trap(pc,\"into the middle of a routine the host does\"); A_HLE_{n}(); return (X[30])|1; }}"))));
             continue;
         }
         if only.as_ref().is_some_and(|o| !o.contains(&st)) {
-            chunks.push((st, 0, format!("u64 c_{st:x}(u64 pc) {{ return a_jit(pc); }}")));
+            chunks.push((st, 0, format!("u64 c_{st:x}(u64 pc) {{ {to_jit} }}")));
             continue;
         }
         out.push(format!("u64 c_{st:x}(u64 pc) {{"));
@@ -1920,7 +1930,7 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
         out.push(format!("return 0x{en:x}ULL;"));
         out.push("}".into());
         let text = out.join("\n");
-        chunks.push((st, nins, if flags_abi { flags_out(&text) } else { text }));
+        chunks.push((st, nins, fin(text)));
     }
     // the program's segments and the dispatch tables
     let mut hdr: Vec<String> = Vec::new();
@@ -1935,15 +1945,15 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
     let first = e.loads.iter().min_by_key(|s| s.0).ok_or("no PT_LOAD")?;
     hdr.push(format!("const u64 a_entry = 0x{:x}ULL, a_phdr = 0x{:x}ULL; const int a_phnum = {}, a_phent = {};", e.entry, first.0 + e.phoff, e.phnum, e.phentsize));
     let decl: String = starts.iter().map(|st| format!("u64 c_{st:x}(u64);\n")).collect();
-    let header = format!("{}#include \"{rt_header}\"\n{decl}{}typedef u64 (*a_fn)(u64);\nextern u64 a_ck[1024]; extern a_fn a_cf[1024];\na_fn a_chunk_slow(u64 pc);\nstatic inline a_fn a_chunk(u64 pc) {{ unsigned h = (unsigned)(pc >> 2) & 1023; return UNLIKELY(a_ck[h] != pc) ? a_chunk_slow(pc) : a_cf[h]; }}\nstatic inline u64 a_finish(u64 r) {{ while (!(r & 1)) r = a_chunk(r)(r); return r & ~1ULL; }}\n", if flags_abi { "#define A_FLAGS_ABI 1\n" } else { "" }, if jit { "u64 a_jit(u64 pc);\n" } else { "" });
+    let header = format!("{}#include \"{rt_header}\"\n{decl}{}typedef u64 (*a_fn)(u64);\nextern u64 a_ck[1024]; extern a_fn a_cf[1024];\na_fn a_chunk_slow(u64 pc);\nstatic inline a_fn a_chunk(u64 pc) {{ unsigned h = (unsigned)(pc >> 2) & 1023; return UNLIKELY(a_ck[h] != pc) ? a_chunk_slow(pc) : a_cf[h]; }}\nstatic inline u64 a_finish(u64 r) {{ while (!(r & 1)) r = a_chunk(r)(r); return r & ~1ULL; }}\n", format!("{}{}", if flags_abi { "#define A_FLAGS_ABI 1\n" } else { "" }, if xregs { "#define A_XREGS_SCALAR 1\n" } else { "" }), if jit { "u64 a_jit(u64 pc);\n" } else { "" });
     let mut main_c = vec![format!("#include \"{prog_header}\"")];
     main_c.extend(hdr);
     main_c.push(format!("static const u64 a_starts[] = {{{}}};", starts.iter().map(|s| format!("0x{s:x}ULL")).collect::<Vec<_>>().join(",")));
     main_c.push(format!("static const a_fn a_fns[] = {{{}}};", starts.iter().map(|s| format!("c_{s:x}")).collect::<Vec<_>>().join(",")));
-    main_c.push(if jit { "static u64 c_none(u64 pc) { return a_jit(pc); }".into() } else { "static u64 c_none(u64 pc) { trap(pc, \"no translated code at this address\"); }".to_string() });
+    main_c.push(if jit { format!("static u64 c_none(u64 pc) {{ {to_jit} }}") } else { "static u64 c_none(u64 pc) { trap(pc, \"no translated code at this address\"); }".to_string() });
     main_c.push("u64 a_ck[1024] = {[0 ... 1023] = 1}; a_fn a_cf[1024];".into());
     main_c.push(format!("a_fn a_chunk_slow(u64 pc) {{ unsigned h = (unsigned)(pc >> 2) & 1023; int lo = 0; if (pc < 0x{:x}ULL || pc >= 0x{hi:x}ULL) return c_none; int n = {}; while (n - lo > 1) {{ int m = (lo + n) / 2; if (a_starts[m] <= pc) lo = m; else n = m; }} a_ck[h] = pc; a_cf[h] = a_fns[lo]; return a_fns[lo]; }}", starts[0], starts.len()));
-    main_c.push("u64 a_run(u64 pc) { u64 r = a_finish(a_chunk(pc)(pc)); return r; }".into());
+    main_c.push(if xregs { "A_X32(A_XDEF)\nu64 a_run(u64 pc) { a_xload(); u64 r = a_finish(a_chunk(pc)(pc)); a_xsave(); return r; }".into() } else { "u64 a_run(u64 pc) { u64 r = a_finish(a_chunk(pc)(pc)); return r; }".into() });
     let main = main_c.join("\n") + "\n";
     let total: usize = chunks.iter().map(|c| c.1).sum();
     let nfiles = (total / 2500).clamp(1, 32);
@@ -2004,6 +2014,25 @@ mod tests {
 
 // LIFTER_A64_FLAGS=abi: every return in a chunk but a ret's (`return (x)|1;`) and the bodies' comments writes the flags
 // back first: `return e;` becomes `{A_FLAGS_OUT;return e;}`, which is still one statement after an if
+// LIFTER_A64_XREGS=scalar: X[n] (n a number) as X_n, outside each line's leading /*...*/ (the instruction's text)
+fn xregs_out(c: &str) -> String {
+    let mut o = String::with_capacity(c.len());
+    for line in c.split_inclusive('\n') {
+        let (cmt, code) = match line.strip_prefix("/*").and_then(|r| r.find("*/").map(|k| k + 4)) { Some(k) => line.split_at(k), None => ("", line) };
+        o.push_str(cmt);
+        let b = code.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'X' && b.get(i + 1) == Some(&b'[') && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_')) {
+                let d = b[i + 2..].iter().take_while(|c| c.is_ascii_digit()).count();
+                if d > 0 && b.get(i + 2 + d) == Some(&b']') { o.push_str("X_"); o.push_str(&code[i + 2..i + 2 + d]); i += 3 + d; continue; }
+            }
+            let ch = code[i..].chars().next().unwrap(); o.push(ch); i += ch.len_utf8();
+        }
+    }
+    o
+}
+
 fn flags_out(c: &str) -> String {
     let mut o = String::with_capacity(c.len() + c.len() / 8);
     for line in c.split_inclusive('\n') {
