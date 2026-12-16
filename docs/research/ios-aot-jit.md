@@ -77,6 +77,11 @@ compiles it.
 - **Code that is wide rather than hot is for the JIT.** A frame that enters 2,000 functions a few times each ran
   about as fast lifted as in the JIT once V8 had compiled it (about 7 ms), after a minute of four cores' compiling.
   A kept module made its first frame 67 ms instead of 137 to 176 (*A frame that is wide, not hot*, below).
+- **A framework's lifted code can serve the next app.** iOS maps its frameworks at the same addresses in every app
+  of a boot, so a module lifted from one app's hot framework code is right for the next one with the same bytes. A
+  second program loaded the first one's module in about 5 ms before its first run, with the same checksums; on this
+  light code its first run was about a sixth faster (4.1 against 4.8 ms, the medians of five), and nothing more
+  before its own tier-up (*A framework's lifted code for the next app*, below).
 - **Float in wasm can be nearly twice as fast** where the browser fuses multiply-adds: wasm's relaxed SIMD
   `relaxed_madd` is one fused instruction in V8 on x86 with FMA3 and on arm64, so `A64_WASM_RELAXED_FMA` (branch
   `a64-relaxed-fma`) makes AArch64's `fmadd` and `fmla` one instruction there instead of a call to an exact `fmaf`:
@@ -533,6 +538,36 @@ and `br`, which this frame has none of, and in the first frames when the module 
 lazily). Such code is for the JIT; a module kept from an earlier session helps its first frames, if it was lifted at
 all.
 
+### A framework's lifted code for the next app
+
+An app spends much of its time in the frameworks (UIKit, Core Animation, `objc_msgSend`), and iOS maps them, the dyld
+shared cache, at the same addresses in every app of one boot. So what one app's tier-up lifted of a framework's code
+is right for the next app too, wherever its bytes are the same, and the next app need not wait for its own profile
+and lift for it. `tools/aotjit/shared.sh` links `bigprog.py`'s 1,500 functions (its `lib` mode) as a framework at
+8 MB into two programs of their own (`fixtures/a64shared`): `a` calls into it at `f0` and `f1`, `b` at `f1` and `f2`.
+With `SHARED=dir` and `SHARED_AT` (the framework's range), `live.mjs` lifts the hot chunks in that range into a module
+of its own, in the background, at a fixed place in the table and memory, and keeps it under a hash of the range's
+bytes; a program whose range has the same bytes loads it before its first run.
+
+Two things it needs. The lifter's chunks differ between programs: `f0` is a chunk in `a` and not in `b`, which never
+calls it, so the module keeps the entries the program that lifted it had, with the chunk each was in, and the next
+program enters it only there. And the JIT no longer counts what the shared module runs, so the program's own tier-up
+takes the shared chunks with its hot code: a call from one module to another goes through the JIT, and with the
+shared chunks left out of `b`'s own module its frames were slower after its tier-up (1.5 against 1.2 ms).
+
+`b`, 40 runs, its own tier-up after the tenth, MIN=100, five starts each (ms, the medians of the five):
+
+| | first run | runs 2 to 10 | after its tier-up |
+|---|---|---|---|
+| on its own | 4.8 | 1.8 | 1.2 |
+| with `a`'s module (30 chunks, load 4.6 to 5.9 ms) | 4.1 | 1.7 | 1.2 |
+
+Same checksums. The gain is small here because this code runs only about a fifth faster lifted than in the JIT, and
+because `a`'s module covers `f1`'s calls and not `f2`'s: between the two, each call from the JIT to the module and
+back crosses. With code that lifts the way sends and virtual calls do (2.5 to 4 times the JIT, above) and more of
+the frameworks in common, it would be that gain from an app's first frame, with the lift and compile (1.6 to 1.9 s
+here, a minute for a wide frame's worth) done once for all apps.
+
 ## Running it
 
 Needs clang 18 with its AArch64 and wasm32 targets, ld.lld, wasm-ld, Node 22 or later, python3 with capstone (and
@@ -548,6 +583,7 @@ another). Nothing here fetches or runs Apple's code.
 | `FIXTURE=a64interp KS=1 tools/aotjit/live.sh 3 1` | a bytecode interpreter's switch, tiered up |
 | `FIXTURE=big MIN=100 tools/aotjit/live.sh 820 800` | 16 hot chunks of a 2,000-function program, with the lifter's analysis done at the start (`SERVE=0`: without) |
 | `FIXTURE=big KS=2 MIN=1 ASYNC=1 QUIET=1 RETIER=0 tools/aotjit/live.sh 300 10` | the wide frame, everything it enters lifted (about a minute of four cores) |
+| `tools/aotjit/shared.sh 40 10` | a framework lifted in one program and loaded by the next, against that program on its own |
 | `tools/aotjit/compilecost.sh` (`RUN=1`) | what a framework's worth costs to lift, compile and load |
 | `tools/perf/a64/ab.sh <lifter> <lifter>` | `fixtures/a64bench` lifted by two lifters, timed |
 
@@ -555,7 +591,7 @@ another). Nothing here fetches or runs Apple's code.
 (targets a site, 64), `ASYNC` (lift in the background; on with `FRAMES`), `QUICK` (a first lift without LTO; on with
 `ASYNC`), `RETIER` and `RETIERMIN` (the second lift, and the calls into the JIT that make a target worth it, 1,000),
 `CACHE` (a directory for the kept module), `SERVE` (the lifter started with the program; on), and `live-lift.sh`'s
-`LIVE_LTO` and `LIVE_OPT`. `OUT` keeps `live.sh`'s files.
+`LIVE_LTO` and `LIVE_OPT`; `SHARED` and `SHARED_AT` (the framework's module, above). `OUT` keeps `live.sh`'s files.
 
 ## How the two would work together in unkernel
 
@@ -593,7 +629,7 @@ cache's) instead of an ELF; the registers in kwemu's CPU structure instead of gl
 - The lift from memory or a Mach-O image, and the hand-off at a function's entry in kwemu.
 - Float and NEON in wasm where relaxed SIMD does not fuse: lanes kept as wasm SIMD values instead of bytes. (The
   exact fused multiply-add from the double product was tried: slower than the call, above.)
-- A translation cache for the shared frameworks: the dyld shared cache is the same on every visitor's machine of one
-  iOS build, so its hot functions' lifted modules could be compiled once a visitor and kept in the browser's storage
-  (OPFS), keyed by the code's hash, never sent anywhere.
+- The framework's module kept in the browser's storage (OPFS), as `SHARED` keeps it in a directory: the dyld shared
+  cache is the same in every app of one iOS build, so each visitor would lift its hot code once, for all apps, and
+  never send it anywhere. A cheaper crossing between the JIT and a module would make a partly covered app gain more.
 - Lifting in workers: clang per function, several at once, so the second tier catches up sooner after a launch.
