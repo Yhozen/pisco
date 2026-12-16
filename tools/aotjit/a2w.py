@@ -9,8 +9,9 @@
 # and the others through a table (TARGETS=<file>, tools/aotjit/run.sh's targets.txt: the targets a profile saw at a
 # site called directly when the address is one of them, an inline cache). Functions are the ELF's symbols. Only what
 # fixtures/a64bench's integer workloads use (not float's NEON arithmetic): anything else calls env.trap when reached.
-# The module has tools/perf/a64/aotrt.c's exports, run(k) and setup(), for tools/perf/a64/ab.mjs. Needs Python 3
-# and the capstone module (5.x)
+# The module has tools/perf/a64/aotrt.c's exports, run(k) and setup(), for tools/perf/a64/ab.mjs; with HYBRID it is
+# the JIT half of tools/aotjit/hybrid.sh's mix with pisco's lifted code instead (below). Needs Python 3 and the
+# capstone module (5.x)
 import sys, struct, capstone as cs
 from capstone import arm64 as A
 
@@ -46,7 +47,31 @@ CB, CODE = code_seg[0], code_seg[1]
 md = cs.Cs(cs.CS_ARCH_ARM64, cs.CS_MODE_ARM); md.detail = True
 insns = {i.address: i for i in md.disasm(CODE, CB)}
 fl = sorted(funcs) + [CB + len(CODE)]
-fidx = {f: k + 1 for k, f in enumerate(fl[:-1])}  # wasm function index: 0 is the import (trap); then one per guest function
+# HYBRID=<file>: the JIT half of a mix with pisco's lifted code in one wasm process (tools/aotjit/hybrid.sh): lines of
+# a name and an address in the lifted module's memory, which this module imports (env.memory): G (the guest's memory:
+# guest address a is G + a), X, SP and VR (the registers, where the lifted code keeps them) and FMAP (a free area for
+# this module's table map and flags). HOT=<file of hex addresses>: the chunks the lifted module has (CHUNKS below);
+# a function in one of them is a stub here that calls the chunk's own import, env.h_<hex>, with the registers in
+# memory, and env.hot (the lifted a_run) when the chunk left by a branch. The module exports jit(pc), the lifted
+# module's a_jit: it runs the guest function at pc and returns where it returned to, with bit 0 set
+HYB = {}
+if os.environ.get('HYBRID'):
+    for ln in open(os.environ['HYBRID']):
+        w = ln.split()
+        if w: HYB[w[0]] = int(w[1], 0)
+HOT = set()
+if os.environ.get('HOT'): HOT = {int(w, 16) for w in open(os.environ['HOT']).read().split()}
+HOTL = sorted(HOT)   # each hot chunk's own import, env.h_<hex> (the lifted module's chunk c_<hex>)
+# CHUNKS=<file of hex addresses>: where the lifted module's chunks start (a chunk can hold more than one function);
+# a function is hot when the chunk it is in is. By default each function is a chunk of its own
+CHUNKS = sorted({int(w, 16) for w in open(os.environ['CHUNKS']).read().split()}) if os.environ.get('CHUNKS') else None
+def hot_chunk(a):
+    if CHUNKS is None: return a if a in HOT else None
+    c = max([x for x in CHUNKS if x <= a], default=None)
+    return c if c in HOT else None
+NIMP = 2 + len(HOTL) if HYB else 1
+GB = HYB.get('G', 0)
+fidx = {f: k + NIMP for k, f in enumerate(fl[:-1])}  # wasm function index: the imports (trap; hot) first; then one per guest function
 
 # --- wasm encoding -------------------------------------------------------------------------------------------------
 def uleb(n):
@@ -65,7 +90,7 @@ def s64(v): v &= (1 << 64) - 1; return v - (1 << 64) if v >> 63 else v
 def s32(v): v &= (1 << 32) - 1; return v - (1 << 32) if v >> 31 else v
 
 STATE = 0x1000          # X0..X30 at +8i, SP at +248, N Z C V at +256.., V0..V31 at +512+16i
-FMAP = 0x10000          # i32 table index per code word
+FMAP = HYB.get('FMAP', 0x10000)   # i32 table index per code word
 NX, LSP, LN, LZ, LC, LV, LVR, LBB = 0, 31, 32, 33, 34, 35, 36, 68
 T64 = [69, 70, 71, 72]; T32 = [73, 74, 75]; TV = 76; FA64, FB64, FR64, FA32, FB32, FR32 = 77, 78, 79, 80, 81, 82
 FLAG_LOC = {'n': LN, 'z': LZ, 'c': LC, 'v': LV}
@@ -73,6 +98,14 @@ FLAG_LOC = {'n': LN, 'z': LZ, 'c': LC, 'v': LV}
 MEMREGS = os.environ.get('MEMREGS') == '1'   # the guest registers in memory at every use, the way a block JIT keeps them
 S64, S32, SV = 83, 84, 85
 def reg_home(l):  # (address, kind) of a guest register's local, or None
+    if HYB:
+        if l < 31: return HYB['X'] + 8 * l, 'i64'
+        if l == 31: return HYB['SP'], 'i64'
+        if 32 <= l < 36:  # the AAPCS64 keeps no flags across a call or a return, where the two modules meet: so this
+            # module's own (after its table map) unless the layout names the lifted module's
+            return HYB.get('NZCV'[l - 32], (HYB['FMAP'] + len(CODE) + 15 & ~15) + 4 * (l - 32)), 'i32'
+        if 36 <= l < 68: return HYB['VR'] + 16 * (l - 36), 'v128'
+        return None
     if l < 31: return STATE + 8 * l, 'i64'
     if l == 31: return STATE + 248, 'i64'
     if 32 <= l < 36: return STATE + 256 + 4 * (l - 32), 'i32'
@@ -159,10 +192,10 @@ def translate(fstart, fend):
             used.add(('x', 30))
         if i.mnemonic in ('bl', 'blr'): written.add(('x', 30))
     def addr_of(r):
-        if r[0] == 'x': return STATE + 8 * r[1]
-        if r[0] == 'sp': return STATE + 248
-        if r[0] == 'f': return STATE + 256 + 4 * 'nzcv'.index(r[1])
-        return STATE + 512 + 16 * r[1]
+        if r[0] == 'x': return reg_home(NX + r[1])[0]
+        if r[0] == 'sp': return reg_home(LSP)[0]
+        if r[0] == 'f': return reg_home(FLAG_LOC[r[1]])[0]
+        return reg_home(LVR + r[1])[0]
     def loc_of(r):
         if r[0] == 'x': return NX + r[1]
         if r[0] == 'sp': return LSP
@@ -296,23 +329,23 @@ def translate(fstart, fend):
             if kind == 'v':
                 if store:
                     f.get(LVR + n)
-                    if sz == 16: f.simd(11); f.b += uleb(0) + uleb(0)
-                    elif sz == 8: f.simd(91); f.b += uleb(0) + uleb(0) + bytes([0])   # v128.store64_lane 0
-                    elif sz == 4: f.simd(90); f.b += uleb(0) + uleb(0) + bytes([0])
+                    if sz == 16: f.simd(11); f.b += uleb(0) + uleb(GB)
+                    elif sz == 8: f.simd(91); f.b += uleb(0) + uleb(GB) + bytes([0])   # v128.store64_lane 0
+                    elif sz == 4: f.simd(90); f.b += uleb(0) + uleb(GB) + bytes([0])
                     else: raise Unsupported('vstore size')
                 else:
-                    if sz == 16: f.simd(0); f.b += uleb(0) + uleb(0)
-                    elif sz == 8: f.simd(93); f.b += uleb(0) + uleb(0)   # v128.load64_zero
-                    elif sz == 4: f.simd(92); f.b += uleb(0) + uleb(0)
+                    if sz == 16: f.simd(0); f.b += uleb(0) + uleb(GB)
+                    elif sz == 8: f.simd(93); f.b += uleb(0) + uleb(GB)   # v128.load64_zero
+                    elif sz == 4: f.simd(92); f.b += uleb(0) + uleb(GB)
                     else: raise Unsupported('vload size')
                     f.set(LVR + n)
                 continue
             if store:
                 if kind == 'zr': f.i64c(0)
                 else: f.get(NX + n)
-                f.mem({1: 0x3c, 2: 0x3d, 4: 0x3e, 8: 0x37}[sz], 0)
+                f.mem({1: 0x3c, 2: 0x3d, 4: 0x3e, 8: 0x37}[sz], 0, GB)
             else:
-                f.mem({(1, 0): 0x31, (2, 0): 0x33, (4, 0): 0x35, (8, 0): 0x29, (1, 1): 0x30, (2, 1): 0x32, (4, 1): 0x34}[(sz, int(signed))], 0)
+                f.mem({(1, 0): 0x31, (2, 0): 0x33, (4, 0): 0x35, (8, 0): 0x29, (1, 1): 0x30, (2, 1): 0x32, (4, 1): 0x34}[(sz, int(signed))], 0, GB)
                 if signed and rw == 32: f.i64c(0xffffffff); f.op(I64['and_'])
                 if kind == 'zr': f.op(0x1a)
                 else: f.set(NX + n)
@@ -552,8 +585,12 @@ def translate(fstart, fend):
     return f.b, unsupported
 
 bodies = []; allun = {}
+def hot_stub(a):  # the lifted module has this function: hand it over with the registers in memory
+    # the chunk straight (no lookup); when it left by a branch rather than a ret (bit 0 clear), a_run goes on there
+    f = Fn(); f.i64c(a); f.op(0x10); f.b += uleb(2 + HOTL.index(hot_chunk(a))); f.tee(T64[0]); f.i64c(1); f.op(I64['and_']); f.op(I64['eqz'])
+    f.op(0x04, 0x40); f.get(T64[0]); f.op(0x10, 1); f.op(0x1a, 0x0b); f.op(0x0b); return f.b, {}
 for k in range(len(fl) - 1):
-    body, un = translate(fl[k], fl[k + 1])
+    body, un = hot_stub(fl[k]) if HYB and hot_chunk(fl[k]) is not None else translate(fl[k], fl[k + 1])
     for m, n in un.items(): allun[m] = allun.get(m, 0) + n
     bodies.append(body)
 print('unsupported (trap if reached):', ' '.join('%s:%d' % kv for kv in sorted(allun.items())), file=sys.stderr)
@@ -565,14 +602,19 @@ types = vec([b'\x60' + vec([]) + vec([]),                 # 0: () -> ()
              b'\x60' + vec([b'\x7e']) + vec([]),          # 1: (i64) -> ()   trap
              b'\x60' + vec([b'\x7e']) + vec([b'\x7e']),   # 2: (i64) -> i64  run
              ])
-imports = vec([b'\x03env' + b'\x04trap' + b'\x00' + uleb(1)])
+imports = [b'\x03env' + b'\x04trap' + b'\x00' + uleb(1)]
+if HYB:
+    imports += [b'\x03env' + b'\x03hot' + b'\x00' + uleb(2)]
+    imports += [b'\x03env' + uleb(len(b'h_%x' % a)) + b'h_%x' % a + b'\x00' + uleb(2) for a in HOTL]
+    imports += [b'\x03env' + b'\x06memory' + b'\x02\x00' + uleb(300 * 16)]
+imports = vec(imports)
 nguest = len(bodies)
 # functions: guest ones (type 0), then run (type 2), setup (type 0), trapstub (type 0, table slot 0)
-funcs_sec = vec([uleb(0)] * nguest + [uleb(2), uleb(0), uleb(0)])
-RUN, SETUP, TRAPSTUB = nguest + 1, nguest + 2, nguest + 3
+funcs_sec = vec([uleb(0)] * nguest + [uleb(2), uleb(0), uleb(0)] + ([uleb(2)] if HYB else []))
+RUN, SETUP, TRAPSTUB, JIT = nguest + NIMP, nguest + NIMP + 1, nguest + NIMP + 2, nguest + NIMP + 3
 table = vec([b'\x70\x00' + uleb(nguest + 1)])
-memory = vec([b'\x00' + uleb(300 * 16)])
-exports = vec([b'\x03run\x00' + uleb(RUN), b'\x05setup\x00' + uleb(SETUP), b'\x06memory\x02' + uleb(0)])
+memory = vec([] if HYB else [b'\x00' + uleb(300 * 16)])
+exports = vec([b'\x03run\x00' + uleb(RUN), b'\x05setup\x00' + uleb(SETUP), b'\x06memory\x02' + uleb(0)] + ([b'\x03jit\x00' + uleb(JIT)] if HYB else []))
 elem = vec([b'\x00' + b'\x41\x00\x0b' + vec([uleb(TRAPSTUB)] + [uleb(fidx[a]) for a in fl[:-1]])])
 # table index of guest function k is k+1; FMAP[(a - CB)/4] = that index
 fmap = bytearray(4 * (len(CODE) // 4))
@@ -581,17 +623,25 @@ def code_body(locals_, body): b = vec(locals_) + body; return uleb(len(b)) + b
 LOCALS = [uleb(32) + b'\x7e', uleb(4) + b'\x7f', uleb(32) + b'\x7b', uleb(1) + b'\x7f', uleb(4) + b'\x7e', uleb(3) + b'\x7f', uleb(1) + b'\x7b', uleb(3) + b'\x7e', uleb(3) + b'\x7f', uleb(1) + b'\x7e', uleb(1) + b'\x7f', uleb(1) + b'\x7b']
 codes = [code_body(LOCALS, b) for b in bodies]
 MEM_MB = 256
-run = Fn()
-for r in range(31): run.i32c(STATE + 8 * r); run.i64c(0); run.mem(0x37, 3)
-run.i32c(STATE); run.get(0); run.mem(0x37, 3)
-run.i32c(STATE + 248); run.i64c((MEM_MB << 20) - 4096); run.mem(0x37, 3)
+run = Fn(); XA = reg_home(0)[0]
+for r in range(31): run.i32c(XA + 8 * r); run.i64c(0); run.mem(0x37, 3)
+run.i32c(XA); run.get(0); run.mem(0x37, 3)
+run.i32c(reg_home(LSP)[0]); run.i64c((MEM_MB << 20) - 4096); run.mem(0x37, 3)
 run.op(0x10); run.b += uleb(fidx[entry])
-run.i32c(STATE); run.mem(0x29, 3); run.op(0x0b)
+run.i32c(XA); run.mem(0x29, 3); run.op(0x0b)
 codes.append(code_body([], bytes(run.b)))
 codes.append(code_body([], b'\x0b'))
 ts = Fn(); ts.i64c(0); ts.op(0x10, 0); ts.op(0x00, 0x0b)
 codes.append(code_body([], bytes(ts.b)))
-datas = [b'\x00\x41' + sleb(s32(va)) + b'\x0b' + uleb(len(b)) + b for va, b, ms, fl_ in loads if b]
+if HYB:  # jit(pc): the guest function at pc, through the table; then x30 (where it returned to) with bit 0 set
+    j = Fn()
+    j.i32c(0); j.get(0); j.i64c(CB); j.op(I64['sub']); j.i64c(len(CODE)); j.op(I64['lt_u'])
+    j.op(0x04, 0x7f); j.get(0); j.i64c(CB); j.op(I64['sub']); j.i64c(2); j.op(I64['shr_u']); j.op(0xa7); j.i32c(2); j.op(I32['shl']); j.mem(0x28, 2, FMAP)
+    j.op(0x05); j.i32c(0); j.op(0x0b); j.op(I32['add'])
+    j.op(0x11); j.b += uleb(0) + uleb(0)
+    j.i32c(XA + 240); j.mem(0x29, 3); j.i64c(1); j.op(I64['or_']); j.op(0x0b)
+    codes.append(code_body([], bytes(j.b)))
+datas = [] if HYB else [b'\x00\x41' + sleb(s32(va)) + b'\x0b' + uleb(len(b)) + b for va, b, ms, fl_ in loads if b]
 datas.append(b'\x00\x41' + sleb(FMAP) + b'\x0b' + uleb(len(fmap)) + bytes(fmap))
 mod = b'\x00asm\x01\x00\x00\x00' + sec(1, types) + sec(2, imports) + sec(3, funcs_sec) + sec(4, table) + sec(5, memory) + sec(7, exports) + sec(9, elem) + sec(10, vec(codes)) + sec(11, vec(datas))
 open(OUT, 'wb').write(mod)

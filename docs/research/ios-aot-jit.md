@@ -7,7 +7,8 @@ measured:
   node: 24.22.3
   host: the 4-core x86-64 test VM, nothing else running
 status: research; tools/aotjit and the lifter options it uses (LIFTER_A64_JIT, LIFTER_A64_ONLY, LIFTER_A64_TARGETS);
-  tools/aotjit/a2w.py and vsjit.sh, a simple AArch64-to-wasm translator to measure against
+  tools/aotjit/a2w.py and vsjit.sh, a simple AArch64-to-wasm translator to measure against; tools/aotjit/hybrid.sh,
+  the two in one wasm process
 ---
 
 # iOS in a tab with a JIT: what pisco's lifted code adds
@@ -39,6 +40,10 @@ compiles it.
   lifted code; message sends and virtual calls ran 1.8 to 1.9 times faster lifted with the JIT's targets and LTO
   than the best of its three variants (*Against a JIT that writes wasm*, below). iOS's UI code is mostly the second
   kind: `objc_msgSend` on every method call.
+- **The two run together in one wasm process at lifted speed.** With the translator running everything and pisco's
+  lifted code for the hot chunks, calling each other wasm to wasm, the mix was as fast as everything lifted (message
+  sends 3.4 times the translator's speed, virtual calls 3.6 times) (*Both in one wasm process*, below). Two things
+  decide it: the hot set has to take the loops with the functions they call, and the flags must not be shared.
 - **The cost is compiling.** clang `-O2` took 0.4 s for the benchmark's 773 instructions (about 2,000 instructions
   a second, natively). So only hot code is worth lifting, in the background, and kept once compiled.
 - **Float and NEON stay slow in wasm**: the float transform at 4 to 5 times the same C compiled straight to wasm.
@@ -129,6 +134,39 @@ So a JIT that writes wasm should stay the first tier, and it is good enough for 
 second tier for call-heavy code, and the profile it needs (which functions, and where each `blr` and `br` goes) is
 the same one the JIT keeps for its own inline caches.
 
+## Both in one wasm process
+
+`tools/aotjit/hybrid.sh` runs the two together the way a browser would: a2w.py translates every function, pisco
+lifts the hot chunks only (`LIFTER_A64_JIT=1 LIFTER_A64_ONLY`, with the profile's call targets and `-flto`), and the
+two modules share one memory. The lifted module owns the memory and the registers; the translator's module
+(`a2w.py` with `HYBRID`) uses its guest memory and its `X`, `SP` and vector registers, calls a hot function through
+that chunk's own export, and is called back through a slot in the lifted module's table (`tools/aotjit/hy.c`,
+`hyb.mjs`). Both ways are wasm to wasm, with no JavaScript between. Node, median of 7, ms; the hot chunks from
+`tools/aotjit/run.sh`'s profile; the checksums the same on every column (`tests/run.sh a64hyb` checks four hot sets):
+
+| workload | translator alone | everything lifted (targets, LTO) | the mix |
+|---|---|---|---|
+| fib | 29.6 | 30.5 | 30.4 |
+| fnv | 146 | 109 | 108 |
+| sort | 560 | 579 | 573 |
+| gather | 189 | 171 | 168 |
+| objc | 520 | 153 | 154 |
+| virt | 683 | 189 | 188 |
+
+Three things showed up on the way there:
+
+- **The flags stay each module's own.** With the lifted module's N, Z, C and V exported for the translator to use,
+  the lifted code was a quarter to a half slower (objc 159 to 200 ms, virt 190 to 279): exported, they escape, and
+  clang has to keep every flag store that LTO otherwise drops. The two modules meet only at calls and returns, where
+  the AAPCS64 keeps no flags, so nothing needs them shared. The registers in `X` cost nothing exported.
+- **The hot set has to take the loop with what it calls.** With only `msg` and `objc_msgSend` lifted (a system
+  library lifted, the app's code in the translator), each message send crosses twice, and message sends were no
+  faster than the translator alone (474 against 384 to 520 ms; virtual calls 670 against 671). With the hot set
+  by function rather than by pisco's chunk, objc's and virt's loops stayed in the translator and the mix took 2.3
+  and 3.8 times as long as everything lifted (357 and 707 ms); by chunk, as now, the same.
+- **A crossing costs about a call.** The first version went through `a_run`'s lookup each time and made virtual
+  calls 2 times slower than the translator alone; a direct export a chunk (`h_<hex>`) brought it to the same.
+
 ## How the two would work together in unkernel
 
 1. **kwemu's JIT stays the first tier.** It runs every instruction of iOS from the start, as now.
@@ -141,7 +179,8 @@ the same one the JIT keeps for its own inline caches.
    hosted; a profile is a list of addresses.
 4. **The hand-off is a function's entry.** kwemu checks a table when it enters a function (as tabc-pisco's
    `kw_run` hook and the multiisa demo's `kwaot` do for a whole program); lifted code that reaches code it has not
-   got calls back into the JIT (`a_jit`, here Unicorn) until that function returns.
+   got calls back into the JIT (`a_jit`, here Unicorn) until that function returns. `tools/aotjit/hybrid.sh` does
+   this in wasm, with a2w.py as the JIT: what a lifted module exports and imports is there.
 
 What the lifter needs for that, and has not got: a lift from a range of memory or a Mach-O image (the dyld shared
 cache's) instead of an ELF; the registers in kwemu's CPU structure instead of globals, and one set a thread.
