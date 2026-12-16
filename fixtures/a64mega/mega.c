@@ -154,6 +154,11 @@ u64 work(u64 k) {
   case 1: return sends(20000000, 64);
   case 2: return vcalls(50000000, 4);
   case 3: return vcalls(50000000, 64);
+  // a frame's worth of the same: about 2 to 10 ms each in wasm (tools/aotjit/live.sh's frames)
+  case 4: return sends(200000, 4);
+  case 5: return sends(200000, 64);
+  case 6: return vcalls(500000, 4);
+  case 7: return vcalls(500000, 64);
   }
   return ~0ull;
 }

@@ -254,6 +254,32 @@ to 10, two rounds each, ms:
 The four-target workloads were the same either way, within the noise. The profile kept 56 of the 64 (a slot's four
 places from the hash were taken for the rest), and `tests/run.sh a64live` checks that it keeps at least 40.
 
+## Frames: the tier-up without a pause
+
+A UI calls the same code once a frame, so a function is entered again and again and can switch at its next entry,
+where V8 cannot switch a running loop. `fixtures/a64mega` also has a frame's worth of each workload (200,000 sends
+or 500,000 virtual calls), and `FRAMES=1 tools/aotjit/live.sh` runs each 300 times: after frame 10, the lift and
+clang run in another process while the frames go on in the translator (`live.mjs` with `ASYNC`, as a worker
+would in a browser), and the module is loaded between two frames once it is ready. Node, ms a frame:
+
+| workload | a2w.py alone | the translator, counting | lift and compile, frames meanwhile | after the tier-up | everything lifted, no targets |
+|---|---|---|---|---|---|
+| sends, 4 targets | 5.8 | 6.4 | 387 ms, 43 frames | 1.5 | 2.8 |
+| sends, 64 targets | 8.3 | 6.4 | 643 ms, 76 frames | 2.5 | 3.4 |
+| virtual calls, 4 targets | 5.8 | 6.5 | 409 ms, 48 frames | 1.9 | 3.7 |
+| virtual calls, 64 targets | 8.3 | 7.4 | 810 ms, 73 frames | 5.3 | 4.6 |
+
+The second and the last columns are medians of 21 with `tools/aotjit/hybrid.sh`'s `hyb.mjs` (a fresh instance
+each frame), the rest medians of one `live.sh` run: frames after the first in the translator, and the last half of
+those after the tier-up. No frame waited for the compiler, and loading the module took 1 to 2 ms. In frames a second
+of the CPU's part, sends went from about 150 to 400 to 650, virtual calls from about 150 to 190 to 520.
+
+The first version made frames slower after the tier-up, not faster (sends with 64 targets 6.8 to 8.7 ms, virtual
+calls 7.0 to 16.7): each method ran 3,000 times a frame, under the 10,000 that made a function hot, so the methods
+stayed in the translator, and every call to one from the lifted loop crossed and copied the registers both ways.
+`live.mjs` now lifts the targets the hot code's call sites saw as well, however few times each was called: the
+lifted code calls them directly, and clang inlines them.
+
 ## How the two would work together in unkernel
 
 1. **kwemu's JIT stays the first tier.** It runs every instruction of iOS from the start, as now.

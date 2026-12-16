@@ -7,9 +7,11 @@
 // and checksum, and the tier-up's own cost. Fails when a checksum differs from the first run's, when nothing is hot,
 // or when the tiered functions are still entered about as often after the tier-up (their callers would still be in
 // the JIT). MIN is the count that makes a function hot (default 10000); NOTARGETS=1 lifts without the targets;
-// NTARGETS is the targets a site a2w.py was built to keep (default 64, as its own default)
+// NTARGETS is the targets a site a2w.py was built to keep (default 64, as its own default). ASYNC=1 lifts and
+// compiles in the background while the runs go on, as a browser would in a worker, and switches between two runs.
+// QUIET=1 prints only the tier-up and the medians: of the runs in the JIT after the first, and of the last half
 import { readFileSync, writeFileSync, mkdtempSync } from 'fs';
-import { execFileSync } from 'child_process';
+import { execFile } from 'child_process';
 import { tmpdir } from 'os';
 const [elf, jf, cf, k, runs, tierat] = process.argv.slice(2);
 const CNT = 280 << 20, TIER = 281 << 20, TGT = 279 << 20, BASE = 282 << 20, GB = 16 << 20;
@@ -23,31 +25,50 @@ const chunkOf = a => chunks.filter(c => c <= a).pop();
 j.setup(); const u32 = () => new Uint32Array(j.memory.buffer), cnt = i => u32()[(CNT >> 2) + i];
 // the workloads change their own data (objc's method caches fill up): each run starts from the program as loaded
 const image = new Uint8Array(j.memory.buffer, GB, 16 << 20).slice();
-let sum0, hot, before;
+let sum0, hot, before, done = false, ready = null; const ms = [[], []];
+const med = a => a.slice().sort((x, y) => x - y)[a.length >> 1];
 for (let r = 0; r < +runs; r++) {
+  if (ready) { ready(); ready = null; done = true; }
   u32().fill(0, CNT >> 2, (CNT >> 2) + funcs.length);
   new Uint8Array(j.memory.buffer, GB, 16 << 20).set(image);
   const t0 = performance.now(), sum = BigInt.asUintN(64, j.run(BigInt(k))), d = performance.now() - t0;
-  console.log(`run ${r + 1}: ${d.toFixed(1)} ms ${sum.toString(16)}` + (r < +tierat ? ' (JIT)' : ''));
+  if (!process.env.QUIET) console.log(`run ${r + 1}: ${d.toFixed(1)} ms ${sum.toString(16)}` + (done ? '' : ' (JIT)'));
+  if (r) ms[+done].push(d);
   if (r == 0) sum0 = sum; else if (sum != sum0) fail(`run ${r + 1}'s checksum differs`);
   const tiered = hot ? funcs.reduce((s, f, i) => s + (hot.has(chunkOf(f)) ? cnt(i) : 0), 0) : 0;
-  if (hot && r + 1 == +runs && tiered * 10 > before) fail(`the tiered functions were entered ${tiered} times, ${before} before`);
+  if (r + 1 == +runs && !done) fail('the tier-up did not finish before the last run');
+  if (done && r + 1 == +runs && tiered * 10 > before) fail(`the tiered functions were entered ${tiered} times, ${before} before`);
+  if (process.env.ASYNC) await new Promise(setImmediate);   // lets the lift's end come in between runs
   if (r + 1 != +tierat) continue;
   const min = +(process.env.MIN || 10000);
   hot = new Set(funcs.filter((f, i) => cnt(i) >= min).map(chunkOf));
   if (!hot.size) fail('nothing is hot');
+  // and what the hot code calls through a blr or br, by the targets the JIT saw, however few times each was called:
+  // the lifted code calls them directly, and each call into the JIT from lifted code copies the registers both ways
+  const nt = +(process.env.NTARGETS || 64), q = new BigUint64Array(j.memory.buffer, TGT, sites.length * nt);
+  const seen = i => [...Array(nt).keys()].map(x => Number(q[nt * i + x])).filter(Boolean);
+  if (!process.env.NOTARGETS) for (let n = 0; n != hot.size;) { n = hot.size;
+    sites.forEach((s, i) => { if (hot.has(chunkOf(s))) for (const t of seen(i)) if (t >= chunks[0]) hot.add(chunkOf(t)); }); }
   before = funcs.reduce((s, f, i) => s + (hot.has(chunkOf(f)) ? cnt(i) : 0), 0);
   writeFileSync(dir + '/hot.txt', [...hot].map(x => x.toString(16)).join('\n') + '\n');
-  const nt = +(process.env.NTARGETS || 64), q = new BigUint64Array(j.memory.buffer, TGT, sites.length * nt);
   writeFileSync(dir + '/targets.txt', process.env.NOTARGETS ? '' : sites.map((s, i) => [s, ...[...Array(nt).keys()].map(x => q[nt * i + x])
     .filter(Boolean)]).filter(l => l.length > 1).map(l => l.map(x => x.toString(16)).join(' ')).join('\n') + '\n');
   const t1 = performance.now(), tbl = j.__indirect_function_table, tb = tbl.length; tbl.grow(1024);
-  execFileSync(here + 'live-lift.sh', [elf, dir + '/hot.txt', dir + '/targets.txt', dir + '/lifted.wasm', String(BASE), String(tb)], { stdio: 'inherit' });
-  const t2 = performance.now();
-  const l = (await WebAssembly.instantiate(readFileSync(dir + '/lifted.wasm'),
-    { env: { memory: j.memory, __indirect_function_table: tbl, a_jit: j.jit, trap } })).instance.exports;
-  const slot = {}; for (const h of hot) { const i = tbl.grow(1); tbl.set(i, l['h_' + h.toString(16)]); slot[h] = i; }
-  funcs.forEach((f, i) => { if (hot.has(chunkOf(f))) u32()[(TIER >> 2) + i] = slot[chunkOf(f)]; });
-  const tl = readFileSync(dir + '/targets.txt', 'utf8').split('\n').filter(Boolean);
-  console.log(`tier-up: ${hot.size} chunks, ${tl.reduce((n, l) => n + l.split(' ').length - 1, 0)} call targets at ${tl.length} sites, lift and compile ${(t2 - t1).toFixed(0)} ms, load ${(performance.now() - t2).toFixed(1)} ms`);
+  // the lift and clang run in another process while the runs go on (ASYNC), or before the next run; the module is
+  // loaded, and the hot functions pointed at it, between two runs
+  const lifted = new Promise((ok, no) => execFile(here + 'live-lift.sh', [elf, dir + '/hot.txt', dir + '/targets.txt',
+    dir + '/lifted.wasm', String(BASE), String(tb)], (e, out, err) => { process.stderr.write(err); e ? no(e) : ok(); }));
+  const install = () => {
+    const t2 = performance.now();
+    const l = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(dir + '/lifted.wasm')),
+      { env: { memory: j.memory, __indirect_function_table: tbl, a_jit: j.jit, trap } }).exports;
+    const slot = {}; for (const h of hot) { const i = tbl.grow(1); tbl.set(i, l['h_' + h.toString(16)]); slot[h] = i; }
+    funcs.forEach((f, i) => { if (hot.has(chunkOf(f))) u32()[(TIER >> 2) + i] = slot[chunkOf(f)]; });
+    const tl = readFileSync(dir + '/targets.txt', 'utf8').split('\n').filter(Boolean);
+    console.log(`tier-up: ${hot.size} chunks, ${tl.reduce((n, l) => n + l.split(' ').length - 1, 0)} call targets at ${tl.length} sites, lift and compile ${(t2 - t1).toFixed(0)} ms, load ${(performance.now() - t2).toFixed(1)} ms`);
+  };
+  if (process.env.ASYNC) lifted.then(() => { ready = install; }, e => fail(e.message));
+  else { await lifted; install(); done = true; }
 }
+if (ms[0].length && ms[1].length > 1) console.log(`median: ${med(ms[0]).toFixed(1)} ms in the JIT (runs 2 to ${ms[0].length + 1}), ` +
+  `${med(ms[1].slice(ms[1].length >> 1)).toFixed(1)} ms after the tier-up (the last ${ms[1].length - (ms[1].length >> 1)} runs)`);
