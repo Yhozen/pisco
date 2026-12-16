@@ -13,8 +13,11 @@
 // RETIER (on unless RETIER=0): 5 runs after the tier-up, what the lifted code went on calling the JIT for, at least
 // RETIERMIN times (default 1000; live-glue.c counts each pc), is lifted with the hot chunks into a second module that
 // takes their place: a site's call targets the profile had no room for, and the code they return to.
-// QUIET=1 prints only the tier-up and the medians: of the runs in the JIT after the first, and of the last half
-import { readFileSync, writeFileSync, mkdtempSync } from 'fs';
+// CACHE=dir keeps the last module lifted, and a later start with the same program, JIT and workload loads it before
+// its first run (below).
+// QUIET=1 prints only the first run, the tier-up and the medians: of the runs in the JIT after the first, and of the last half
+import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, copyFileSync, existsSync } from 'fs';
+import { createHash } from 'crypto';
 import { execFile } from 'child_process';
 import { tmpdir } from 'os';
 const [elf, jf, cf, k, runs, tierat] = process.argv.slice(2);
@@ -35,6 +38,20 @@ const med = a => a.slice().sort((x, y) => x - y)[a.length >> 1];
 // that loads it and points those chunks' functions at it
 const nt = +(process.env.NTARGETS || 64), q = () => new BigUint64Array(j.memory.buffer, TGT, sites.length * nt);
 const seen = i => [...Array(nt).keys()].map(x => Number(q()[nt * i + x])).filter(Boolean);
+// loads a lifted module (its functions at `tb` of the table) and points the functions of the chunks of `set` at it
+function load(f, set, tb) {
+  const tbl = j.__indirect_function_table; if (tbl.length < tb) tbl.grow(tb - tbl.length);
+  if (tbl.length == tb) tbl.grow(1024);
+  const l = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(f)),
+    { env: { memory: j.memory, __indirect_function_table: tbl, a_jit: j.jit, trap } }).exports;
+  const slot = {}; for (const h of set) { const i = tbl.grow(1); tbl.set(i, l['h_' + h.toString(16)]); slot[h] = i; }
+  funcs.forEach((f, i) => { if (set.has(chunkOf(f))) u32()[(TIER >> 2) + i] = slot[chunkOf(f)]; });
+}
+// CACHE=dir keeps the last module lifted, keyed by a hash of the program, the JIT's module and the workload, as a
+// browser would keep it in its storage: a later start with the same key loads it before the first run, and every run
+// is lifted where it was hot last time, with no profile, lift or compile
+const CACHE = process.env.CACHE && (mkdirSync(process.env.CACHE, { recursive: true }), process.env.CACHE + '/' +
+  createHash('sha256').update(readFileSync(elf)).update(readFileSync(jf)).update(k + ' ' + (process.env.NOTARGETS || '')).digest('hex').slice(0, 16));
 function lift(set, base, what, extra = new Map()) {
   const d = mkdtempSync(dir + '/l-');
   writeFileSync(d + '/hot.txt', [...set].map(x => x.toString(16)).join('\n') + '\n');
@@ -45,11 +62,8 @@ function lift(set, base, what, extra = new Map()) {
   // loaded, and the hot functions pointed at it, between two runs
   return new Promise((ok, no) => execFile(here + 'live-lift.sh', [elf, d + '/hot.txt', d + '/targets.txt',
     d + '/lifted.wasm', String(base), String(tb)], (e, out, err) => { process.stderr.write(err); e ? no(e) : ok(() => {
-    const t2 = performance.now();
-    const l = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(d + '/lifted.wasm')),
-      { env: { memory: j.memory, __indirect_function_table: tbl, a_jit: j.jit, trap } }).exports;
-    const slot = {}; for (const h of set) { const i = tbl.grow(1); tbl.set(i, l['h_' + h.toString(16)]); slot[h] = i; }
-    funcs.forEach((f, i) => { if (set.has(chunkOf(f))) u32()[(TIER >> 2) + i] = slot[chunkOf(f)]; });
+    const t2 = performance.now(); load(d + '/lifted.wasm', set, tb);
+    if (CACHE) { copyFileSync(d + '/lifted.wasm', CACHE + '.wasm'); writeFileSync(CACHE + '.json', JSON.stringify({ set: [...set], tb })); }
     const tl = readFileSync(d + '/targets.txt', 'utf8').split('\n').filter(Boolean);
     console.log(`${what}: ${set.size} chunks, ${tl.reduce((n, l) => n + l.split(' ').length - 1, 0)} call targets at ${tl.length} sites, lift and compile ${(t2 - t1).toFixed(0)} ms, load ${(performance.now() - t2).toFixed(1)} ms`);
   }); }));
@@ -70,6 +84,11 @@ function retier() {
   if (process.env.ASYNC) p.then(f => { ready = () => fin(f); }, e => fail(e.message));
   else return p.then(fin);
 }
+if (CACHE && existsSync(CACHE + '.json')) {
+  const c = JSON.parse(readFileSync(CACHE + '.json', 'utf8')), t = performance.now(); hot = new Set(c.set);
+  load(CACHE + '.wasm', hot, c.tb); done = true; retiered = 'cached';
+  console.log(`cached: ${hot.size} chunks, load ${(performance.now() - t).toFixed(1)} ms`);
+}
 let last = +runs;   // with ASYNC, the runs go on past `runs` until 20 have run lifted (a slow machine's compiler)
 for (let r = 0; r < last; r++) {
   if (ready) { ready(); ready = null; done = true; }
@@ -77,7 +96,7 @@ for (let r = 0; r < last; r++) {
   new Uint8Array(j.memory.buffer, GB, 16 << 20).set(image);
   const t0 = performance.now(), sum = BigInt.asUintN(64, j.run(BigInt(k))), d = performance.now() - t0;
   if (!process.env.QUIET) console.log(`run ${r + 1}: ${d.toFixed(1)} ms ${sum.toString(16)}` + (done ? '' : ' (JIT)'));
-  if (r) ms[+done].push(d);
+  if (r) ms[+done].push(d); else if (process.env.QUIET) console.log(`first run: ${d.toFixed(1)} ms, ${done ? 'lifted' : 'in the JIT'}`);
   if (retiered == 'done') after.push(d);
   if (done && !retiered && ms[1].length == 5) await retier();
   if (r == 0) sum0 = sum; else if (sum != sum0) fail(`run ${r + 1}'s checksum differs`);
@@ -87,7 +106,7 @@ for (let r = 0; r < last; r++) {
   if (r + 1 == last && !done) fail('the tier-up did not finish before the last run');
   if (done && r + 1 == last && tiered * 10 > before) fail(`the tiered functions were entered ${tiered} times, ${before} before`);
   if (process.env.ASYNC) await new Promise(setImmediate);   // lets the lift's end come in between runs
-  if (r + 1 != +tierat) continue;
+  if (r + 1 != +tierat || retiered == 'cached') continue;
   const min = +(process.env.MIN || 10000);
   hot = new Set(funcs.filter((f, i) => cnt(i) >= min).map(chunkOf));
   if (!hot.size) fail('nothing is hot');
@@ -100,6 +119,8 @@ for (let r = 0; r < last; r++) {
   if (process.env.ASYNC) lifted.then(f => { ready = f; }, e => fail(e.message));
   else { (await lifted)(); done = true; }
 }
+if (!ms[0].length && ms[1].length > 1) console.log(`median: ${med(ms[1].slice(0, 20)).toFixed(1)} ms lifted from the start (runs 2 to ${Math.min(21, ms[1].length + 1)}), ` +
+  `${med(ms[1].slice(ms[1].length >> 1)).toFixed(1)} ms the last ${ms[1].length - (ms[1].length >> 1)} runs`);
 if (ms[0].length && ms[1].length > 1) console.log(`median: ${med(ms[0]).toFixed(1)} ms in the JIT (runs 2 to ${ms[0].length + 1}), ` +
   `${med(ms[1].slice(ms[1].length >> 1)).toFixed(1)} ms after the tier-up (the last ${ms[1].length - (ms[1].length >> 1)} runs)`);
 if (retiered == 'done' && after.length > 1) console.log(`median after the re-tier: ${med(after.slice(after.length >> 1)).toFixed(1)} ms (the last ${after.length - (after.length >> 1)} runs)`);
