@@ -1844,6 +1844,80 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
             if w.len() >= 2 { Some((w[0], w[1..].to_vec())) } else { None } }).collect(),
         _ => Default::default(),
     };
+    // LIFTER_A64_IC=<file>: lines of two hex words, a call's return address and the target that the indirect branch
+    // after the call took there (a JIT's profile keyed by x30: one site of objc_msgSend, or of a stub that jumps into
+    // it, sees every method, and each call site of it sees one). At a bl whose return address is in the file the
+    // callee's code is copied in up to that branch (an inline cache): loads and register arithmetic on registers of
+    // its own, unconditional branches followed, a br with one target in LIFTER_A64_TARGETS checked and followed, and
+    // each conditional branch kept on the way that leads soonest to a br with the predicted target. Where the run
+    // leaves that way, or the last br's target is another, the copy is dropped (the registers it wrote were its own,
+    // the flags go back as they were, memory was only read) and the call goes the usual way; else the registers go back
+    // to X and the predicted function is called directly, so that the C compiler can inline it
+    let ics: std::collections::BTreeMap<u64, u64> = match std::env::var("LIFTER_A64_IC") {
+        Ok(f) if !f.is_empty() => std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}"))?.lines().filter_map(|l| {
+            let w: Vec<u64> = l.split_whitespace().filter_map(|x| u64::from_str_radix(x.trim_start_matches("0x"), 16).ok()).collect();
+            if w.len() == 2 { Some((w[0], w[1])) } else { None } }).collect(),
+        _ => Default::default(),
+    };
+    // (the code from t on to a br that may go to p, as the inline cache runs it; None if there is no such way, or the
+    // code on it does anything but read memory and set registers and flags)
+    let ic_trace = |t: u64, p: u64, nx: u64| -> Option<String> {
+        let ins_at = |a: u64| code.get(&a).and_then(|x| x.as_ref());
+        // where control goes from a, and whether a is a br that may go to p
+        let succ = |a: u64| -> (Vec<u64>, bool) {
+            let Some(i) = ins_at(a) else { return (vec![], false) };
+            let (m, o) = (i.m.as_str(), &i.ops);
+            match m {
+                "b" => (vec![o[0].imm as u64], false),
+                _ if m.starts_with("b.") => (vec![a + 4, o[0].imm as u64], false),
+                "cbz" | "cbnz" => (vec![a + 4, o[1].imm as u64], false),
+                "tbz" | "tbnz" => (vec![a + 4, o[2].imm as u64], false),
+                "br" => match targets.get(&a) { Some(v) if v.contains(&p) => (vec![], true), Some(v) if v.len() == 1 => (vec![v[0]], false), _ => (vec![], false) },
+                "bl" | "blr" | "ret" | "svc" | "brk" | "hlt" | "udf" => (vec![], false),
+                _ => (vec![a + 4], false),
+            }
+        };
+        // steps from a to such a br
+        let dist = |a: u64| -> Option<usize> {
+            let mut seen = HashSet::new(); let mut q = std::collections::VecDeque::from([(a, 0usize)]);
+            while let Some((x, d)) = q.pop_front() {
+                if d > 48 || !seen.insert(x) { continue; }
+                let (n, done) = succ(x); if done { return Some(d); }
+                for y in n { q.push_back((y, d + 1)); }
+            }
+            None
+        };
+        let loads = ["ldr", "ldrb", "ldrh", "ldrsb", "ldrsh", "ldrsw", "ldp", "ldpsw", "ldur", "ldurb", "ldurh", "ldursb", "ldursh", "ldursw"];
+        let mut out = String::new(); let mut a = t; let mut seen = HashSet::new();
+        let miss = format!("goto ic_m_{nx:x};");
+        loop {
+            if !seen.insert(a) || seen.len() > 48 { return None; }
+            let ins = ins_at(a)?; let m = ins.m.as_str();
+            let (n, done) = succ(a);
+            let reg = |k: usize| rr(&rname(ins.ops.get(k)?.reg)).ok();
+            if done { out += &format!("if({}!=0x{p:x}ULL){miss}", reg(0)?); return Some(out); }
+            if m == "br" { out += &format!("if({}!=0x{:x}ULL){miss}", reg(0)?, n[0]); a = n[0]; continue; }
+            if m == "b" { a = n[0]; continue; }
+            let mut cx = Cx { ins, ops: ins.ops.clone(), labels: &labels, cur: (0, 0) };
+            let text = one(&mut cx, m, a, a + 4).ok()?;
+            if n.len() == 2 {
+                // (a conditional branch: the way on is the one nearer the br; the other is a miss)
+                let (f, j) = (dist(n[0]), dist(n[1]));
+                let go_j = match (f, j) { (Some(f), Some(j)) => j < f, (None, Some(_)) => true, (Some(_), None) => false, (None, None) => return None };
+                let ret = cx.lab(n[1] as i64);
+                if !text.ends_with(&ret) { return None; }
+                let head = &text[..text.len() - ret.len()];
+                if go_j { out += &format!("{head}goto ic_j_{nx:x}_{a:x};{miss}ic_j_{nx:x}_{a:x}:;"); a = n[1]; } else { out += &format!("{head}{miss}"); a = n[0]; }
+                continue;
+            }
+            if n.len() != 1 { return None; }
+            let mem_ok = !text.contains("LD(") || (loads.contains(&m) && !ins.wb);
+            let bad = ["ST(", "return", "goto", "a_finish", "a_chunk", "a_jit", "a_run", "trap(", "SYS(", "SVC80(", "VR[", "TPIDR", "memcpy", "dispatch"];
+            let sp = text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|w| w == "SP");
+            if !mem_ok || sp || bad.iter().any(|b| text.contains(b)) { return None; }
+            out += &text; a = n[0];
+        }
+    };
     let only: Option<BTreeSet<u64>> = match std::env::var("LIFTER_A64_ONLY") {
         Ok(f) if !f.is_empty() => Some(std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}"))?.split_whitespace()
             .map(|w| u64::from_str_radix(w.trim_start_matches("0x"), 16).map_err(|e| format!("{f}: {w}: {e}"))).collect::<Result<_, _>>()?),
@@ -1923,7 +1997,21 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
             let m = ins.m.as_str(); let ops = &ins.ops; let nx = a + 4; nins += 1;
             let mut cx = Cx { ins, ops: ops.clone(), labels: &labels, cur: (st, en) };
             let body: R<String> = (|| {
-                if m == "bl" {
+                if m == "bl" && !xregs && ics.get(&nx).is_some_and(|&p| (starts.binary_search(&p).is_ok() || entries.contains(&p)) && lifted(chunk_of(p as i128))) {
+                    let t = ops.first().ok_or(())?.imm as u64; let p = ics[&nx];
+                    let generic = format!("a_finish({}(0x{t:x}ULL))", cn(chunk_of(t as i128)));
+                    match ic_trace(t, p, nx) {
+                        Some(tr) => {
+                            // (the copy's registers: every one it names, in and, if it reaches the call, out)
+                            let mut regs = BTreeSet::new(); let mut i = 0;
+                            while let Some(k) = tr[i..].find("X[") { let j = i + k + 2; let e = j + tr[j..].find(']').ok_or(())?; regs.insert(tr[j..e].parse::<usize>().map_err(|_| ())?); i = e; }
+                            let cin: String = regs.iter().map(|r| format!("X[{r}]=Xi_[{r}];")).collect();
+                            let cout: String = regs.iter().map(|r| format!("Xi_[{r}]=X[{r}];")).collect();
+                            Ok(format!("X[30]=0x{nx:x}ULL;{{u64 r_;u32 fN_=N,fZ_=Z,fC_=C,fV_=V;{{u64 *const Xi_=X;{{u64 X[32];{cin}{tr}{cout}}}}}r_=a_finish(c_{:x}(0x{p:x}ULL));goto ic_d_{nx:x};ic_m_{nx:x}:N=fN_;Z=fZ_;C=fC_;V=fV_;r_={generic};ic_d_{nx:x}:if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}", chunk_of(p as i128)))
+                        }
+                        None => Ok(format!("X[30]=0x{nx:x}ULL;{{u64 r_={generic};if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}")),
+                    }
+                } else if m == "bl" {
                     let t = ops.first().ok_or(())?.imm as i128;
                     Ok(format!("X[30]=0x{nx:x}ULL;{{u64 r_=a_finish({}(0x{}ULL));if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}", cn(chunk_of(t)), hx(t)))
                 } else if m == "blr" && targets.get(&a).is_some_and(|t| maxt.is_none_or(|x| t.len() <= x)) {
