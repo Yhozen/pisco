@@ -79,9 +79,10 @@ compiles it.
   A kept module made its first frame 67 ms instead of 137 to 176 (*A frame that is wide, not hot*, below).
 - **A framework's lifted code can serve the next app.** iOS maps its frameworks at the same addresses in every app
   of a boot, so a module lifted from one app's hot framework code is right for the next one with the same bytes. A
-  second program loaded the first one's module in about 5 ms before its first run, with the same checksums; on this
-  light code its first run was about a sixth faster (4.1 against 4.8 ms, the medians of five), and nothing more
-  before its own tier-up (*A framework's lifted code for the next app*, below).
+  second program loaded the first one's module in about 4 to 6 ms before its first run, with the same checksums.
+  With message sends as the framework, its frames ran lifted from the second, 2.1 to 2.2 ms against about 9 in the
+  JIT, with no profile, lift or compile of its own; on light code that lifts little faster, the gain was small
+  (*A framework's lifted code for the next app*, below).
 - **Float in wasm can be nearly twice as fast** where the browser fuses multiply-adds: wasm's relaxed SIMD
   `relaxed_madd` is one fused instruction in V8 on x86 with FMA3 and on arm64, so `A64_WASM_RELAXED_FMA` (branch
   `a64-relaxed-fma`) makes AArch64's `fmadd` and `fmla` one instruction there instead of a call to an exact `fmaf`:
@@ -564,9 +565,21 @@ shared chunks left out of `b`'s own module its frames were slower after its tier
 
 Same checksums. The gain is small here because this code runs only about a fifth faster lifted than in the JIT, and
 because `a`'s module covers `f1`'s calls and not `f2`'s: between the two, each call from the JIT to the module and
-back crosses. With code that lifts the way sends and virtual calls do (2.5 to 4 times the JIT, above) and more of
-the frameworks in common, it would be that gain from an app's first frame, with the lift and compile (1.6 to 1.9 s
-here, a minute for a wide frame's worth) done once for all apps.
+back crosses.
+
+With message sends as the framework (`FW=mega`: `fixtures/a64mega`'s sends to 64 classes through
+`fixtures/a64bench`'s `objc_msgSend`), `c` sends 200,000 messages a frame and `d` four times 50,000 with work of its
+own around them. All of `d`'s hot code was in `c`'s module (67 chunks), so `d` lifted nothing (`tier-up: nothing hot
+beyond the framework's module`) and ran on it from its first frame; five starts each, the medians:
+
+| `d`, ms | first run | second | runs 2 to 10 | after the tier-up |
+|---|---|---|---|---|
+| on its own (its tier-up's lift and compile 0.5 s) | 12.8 | 10.4 | 9.0 | 2.1 |
+| with `c`'s module (load 3.8 to 4.8 ms) | 5.9 | 2.1 | 2.2 | 2.2 |
+
+That is the cache of *Keeping the lifted module* across apps, not only across starts of one app: an app's first
+launch would find the frameworks it shares with the apps before it already lifted, and the lift and compile (0.5 s
+here, a minute for a wide frame's worth) would be paid once for all of them.
 
 ## Running it
 
@@ -583,7 +596,7 @@ another). Nothing here fetches or runs Apple's code.
 | `FIXTURE=a64interp KS=1 tools/aotjit/live.sh 3 1` | a bytecode interpreter's switch, tiered up |
 | `FIXTURE=big MIN=100 tools/aotjit/live.sh 820 800` | 16 hot chunks of a 2,000-function program, with the lifter's analysis done at the start (`SERVE=0`: without) |
 | `FIXTURE=big KS=2 MIN=1 ASYNC=1 QUIET=1 RETIER=0 tools/aotjit/live.sh 300 10` | the wide frame, everything it enters lifted (about a minute of four cores) |
-| `tools/aotjit/shared.sh 40 10` | a framework lifted in one program and loaded by the next, against that program on its own |
+| `tools/aotjit/shared.sh 40 10` (`FW=mega`) | a framework lifted in one program and loaded by the next, against that program on its own (message sends as the framework) |
 | `tools/aotjit/compilecost.sh` (`RUN=1`) | what a framework's worth costs to lift, compile and load |
 | `tools/perf/a64/ab.sh <lifter> <lifter>` | `fixtures/a64bench` lifted by two lifters, timed |
 
