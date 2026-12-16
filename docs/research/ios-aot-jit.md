@@ -10,8 +10,8 @@ status: research; tools/aotjit and the lifter options it uses (LIFTER_A64_JIT, L
   the overnight branches a64-fma-test, a64-relaxed-fma, a64-hle, a64-flags, a64-xregs, a64-hybrid, a64-live and
   a64-interp; tools/aotjit/a2w.py and vsjit.sh, a simple AArch64-to-wasm translator to measure against; tools/aotjit/hybrid.sh,
   the two in one wasm process; tools/aotjit/live.sh, the tier-up from one to the other while the program runs;
-  LIFTER_A64_LOCALS, the registers of chunks that call nothing in locals; tools/aotjit/compilecost.sh, what a
-  framework's worth costs to lift, compile and load
+  LIFTER_A64_LOCALS, the registers of chunks that call nothing in locals; live.mjs's RETIER, a second lift;
+  tools/aotjit/compilecost.sh, what a framework's worth costs to lift, compile and load
 ---
 
 # iOS in a tab with a JIT: what pisco's lifted code adds
@@ -52,6 +52,9 @@ compiles it.
   and the module loads into the running process in about 1 ms. The runs after it were within about a fifth of
   everything lifted, message sends and virtual calls 4 to 5 times faster than the first, with no restart and no
   profile made beforehand (*Tiering up while it runs*, below).
+- **And a second lift catches what the first missed.** Targets the JIT's profile had no room for kept crossing back
+  into the JIT; lifting what the lifted code still calls the JIT for, in the background again, took frames of
+  virtual calls with 64 targets from 5.4 to 3.1 ms and sends from 2.5 to about 1.8 (*A second lift*, below).
 - **An interpreter's switch tiers up too.** A bytecode interpreter (a jump table, as a script engine without its
   JIT is) ran 1.7 times the translator's speed lifted, and twice as fast again once the lifted code kept the guest's
   registers in wasm locals inside chunks that call nothing: a frame's worth went from 5.0 to 2.5 ms after the
@@ -347,6 +350,26 @@ calls 7.0 to 16.7): each method ran 3,000 times a frame, under the 10,000 that m
 stayed in the translator, and every call to one from the lifted loop crossed and copied the registers both ways.
 `live.mjs` now lifts the targets the hot code's call sites saw as well, however few times each was called: the
 lifted code calls them directly, and clang inlines them.
+
+### A second lift for what still goes back to the JIT
+
+The profile keeps 56 of the 64 targets of a64mega's virtual call site, and every call to the other 8 from lifted code
+crossed into the JIT and back: frames with 64 targets stayed at 5.4 ms after the tier-up. `live-glue.c` now counts
+each call back into the JIT by its address, and five runs after the tier-up `live.mjs` lifts the hot chunks again
+with everything the lifted code called the JIT for 1,000 times or more (`RETIER`, on by default), into a second
+module that takes the first one's place, in the background as the first. Those functions are also added to the
+targets of each hot call site whose profile filled up, so the lifted code calls them directly there. Node, ms a
+frame, two `FRAMES=1 live.sh` runs:
+
+| workload | in the JIT | after the tier-up | after the second lift |
+|---|---|---|---|
+| sends, 64 targets | 6.3 to 6.8 | 2.2 to 2.9 | 1.6 to 1.9 |
+| virtual calls, 64 targets | 7.2 to 7.4 | 3.2 to 5.4 | 3.1 |
+
+The second lift took 0.8 s, as the first, and added 6 to 8 chunks; the four-target workloads have nothing to add
+and are not lifted again. An app's message send site sees many more targets than the profile's 64 slots hold, so a
+tier-up in steps, each from what the last one still sent back, is the shape it would take in unkernel too.
+`tests/run.sh a64live` checks that the virtual calls are lifted a second time.
 
 ## An interpreter's switch, and registers in locals
 
