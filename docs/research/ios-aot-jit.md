@@ -95,7 +95,8 @@ compiles it.
   a call that does not come back where it was made from), which made every loop with a call in it a loop with many
   entries; with a JIT beside it, the JIT can run the rest of the function in that rare case instead. Lifted loops
   with calls then ran 10 to 20% faster (a64mega's frames) and the frame with 512 calls compiled in 2.6 s instead of 7
-  (`LIFTER_A64_NORET`, on in the live tier-up).
+  (`LIFTER_A64_NORET`, on in the live tier-up). It needs a JIT that can start in the middle of a function, as a JIT
+  of blocks does; the stand-in here could not, and no workload here made that call.
 - **Float in wasm can be nearly twice as fast** where the browser fuses multiply-adds: wasm's relaxed SIMD
   `relaxed_madd` is one fused instruction in V8 on x86 with FMA3 and on arm64, so `A64_WASM_RELAXED_FMA` (branch
   `a64-relaxed-fma`) makes AArch64's `fmadd` and `fmla` one instruction there instead of a call to an exact `fmaf`:
