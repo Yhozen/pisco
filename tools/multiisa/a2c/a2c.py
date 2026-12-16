@@ -273,9 +273,9 @@ def main():
             try:
                 if m == 'bl':
                     t = ops[0].imm
-                    body = f'X[30]=0x{nx:x}ULL;{{u64 r_=a_finish(c_{chunk_of(t):x}(0x{t:x}ULL));if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}'
+                    body = f'X[30]=0x{nx:x}ULL;{{u64 r_=a_finish(c_{chunk_of(t):x}(0x{t:x}ULL));if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}'
                 elif m == 'blr':
-                    body = f'{{u64 t_={R(ins.reg_name(ops[0].reg))};X[30]=0x{nx:x}ULL;u64 r_=a_finish(a_chunk(t_)(t_));if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}'
+                    body = f'{{u64 t_={R(ins.reg_name(ops[0].reg))};X[30]=0x{nx:x}ULL;u64 r_=a_finish(a_chunk(t_)(t_));if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}'
                 elif m == 'ret':
                     body = f'return ({R(ins.reg_name(ops[0].reg)) if ops else "X[30]"})|1;'
                 else:
@@ -580,8 +580,8 @@ def one(ins, m, ops, a, nx, opv, ea, lab, adrp_target):
     if m in ('cbz', 'cbnz'): return f'if({R(rn(0))}{"==" if m == "cbz" else "!="}0){lab(ops[1].imm)}'
     if m in ('tbz', 'tbnz'):
         return f'if(((({R(rn(0))})>>{ops[1].imm})&1){"==0" if m == "tbz" else "!=0"}){lab(ops[2].imm)}'
-    if m == 'bl': return f'X[30]=0x{nx:x}ULL;{{u64 r_=a_run(0x{ops[0].imm:x}ULL);if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}'
-    if m == 'blr': return f'{{u64 t_={R(rn(0))};X[30]=0x{nx:x}ULL;u64 r_=a_run(t_);if(UNLIKELY(r_!=0x{nx:x}ULL)){{pc=r_;goto dispatch;}}}}'
+    if m == 'bl': return f'X[30]=0x{nx:x}ULL;{{u64 r_=a_run(0x{ops[0].imm:x}ULL);if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}'
+    if m == 'blr': return f'{{u64 t_={R(rn(0))};X[30]=0x{nx:x}ULL;u64 r_=a_run(t_);if(UNLIKELY(r_!=0x{nx:x}ULL))return r_;}}'
     if m == 'br': return f'pc={R(rn(0))};goto dispatch;'
     if m == 'ret': return f'return {R(rn(0)) if ops else "X[30]"};'
     # (svc #0x80: Darwin's system call, its number in X16; the runtime's SVC80 has the registers. Any other: Linux's,
