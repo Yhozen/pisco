@@ -1,14 +1,41 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/a64ic/run.sh: the lifter's inline caches (LIFTER_A64_IC: a return address and the target the indirect branch
-# after its call took). tools/aotjit/sitesprog.py's frame sends to 512 classes from 512 call sites, all through
+# after its call took). First that they keep the guest's behaviour: fixtures/a64ic, lifted with mA predicted at each
+# call and without, compiled for this machine with tools/perf/a64/aotrt.c: work(k) must be the fixture's for each k
+# (a copy that takes its branch on fcmp's flags, and copies that write memory atomically or a SIMD register before
+# their br goes elsewhere), and the fcmp's call must keep its inline cache. Then, with clang's wasm32 target, wasm-ld
+# and node: tools/aotjit/sitesprog.py's frame sends to 512 classes from 512 call sites, all through
 # fixtures/a64bench's objc_msgSend and its one br; with each site's method in the file (and two sites given a wrong
 # one, which must still run the right method), the lifted frame must give the checksum of the same C compiled
-# straight to wasm and of the lift without the file, and run in under 0.6 of the lift without it
+# straight to wasm and of the lift without the file, and run in under 0.6 of the lift without it. Needs clang with its
+# AArch64 target, ld.lld, llvm-nm, llvm-objdump and the built lifter (LIFTER names another)
 set -euo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd); o=$(mktemp -d); trap 'rm -rf "$o"' EXIT
 A="-target aarch64-linux-gnu -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -mno-outline-atomics -march=armv8-a"
 F=$R/fixtures/a64bench; P=$R/tools/perf/a64; L=${LIFTER:-$R/target/release/lifter}
+clang $A -c "$R/fixtures/a64ic/ic.S" -o "$o/ic.o"; ld.lld -static -e work -o "$o/ic.a64" "$o/ic.o"
+llvm-objdump -d --no-show-raw-insn "$o/ic.a64" > "$o/icdis"
+isym() { llvm-nm "$o/ic.a64" | awk -v s="$1" '$3 == s { sub(/^0+/, "", $1); print $1 }'; }
+mA=$(isym mA); mB=$(isym mB); fcd=$(isym fcd)
+awk -v a="$mA" -v b="$mB" '$2 == "br" && $3 == "x16" { sub(":", "", $1); print $1, a, b }' "$o/icdis" > "$o/ictargets"
+awk '$2 == "bl" { sub(":", "", $1); print $1, $3 }' "$o/icdis" | while read -r c t; do printf '%x %s %s\n' $((0x$c + 4)) "$mA" "$t"; done > "$o/iccalls"
+cut -d' ' -f1,2 "$o/iccalls" > "$o/icmap"; fcdret=$(awk -v t="0x$fcd" '$3 == t { print $1 }' "$o/iccalls")
+for v in plain ic; do
+  mkdir "$o/f$v"; ic=; [ $v = ic ] && ic="$o/icmap"
+  LIFTER_A64_TARGETS="$o/ictargets" LIFTER_A64_IC=$ic "$L" "$o/ic.a64" "$o/f$v/ic.c" > "$o/f$v/lift.txt" 2>&1 || { cat "$o/f$v/lift.txt"; exit 1; }
+  clang -O2 -I"$R/rt" -I"$o/f$v" -w -o "$o/f$v.bin" "$P/aotrt.c" "$o/f$v"/ic*.c -lm
+  got=$(for k in 0 1 2; do "$o/f$v.bin" $k; done | awk '{print $1, $2}')
+  want="0 000000000000004d
+1 0000000000000001
+2 0000000000000002"
+  [ "$got" = "$want" ] || { echo "a64ic: fixtures/a64ic lifted ($v) is not the fixture's work(k) (k, result):"; paste <(echo "$want") <(echo "$got"); exit 1; }
+done
+grep -q "X\[30\]=0x${fcdret}ULL;{u64 r_;u32 fN_" "$o"/fic/ic*.c || { echo "a64ic: fcd's call (its fcmp) got no inline cache"; exit 1; }
+fix="fixtures/a64ic's work(k) with and without inline caches"
+if ! { clang -print-targets 2> /dev/null | grep -q wasm32 && command -v wasm-ld > /dev/null && command -v node > /dev/null; }; then
+  echo "$fix; no clang with its wasm32 target, wasm-ld or node: the frame of 512 sites not timed"; exit 0
+fi
 python3 "$R/tools/aotjit/sitesprog.py" 512 > "$o/sites.c"
 clang $A -c "$o/sites.c" -o "$o/sites.o"; clang $A -c "$F/msgsend.S" -o "$o/msgsend.o"
 ld.lld -static -e _start -o "$o/sites.a64" "$o/sites.o" "$o/msgsend.o"
@@ -48,4 +75,4 @@ node "$o/run.mjs" "$o/direct.wasm" "$o/plain.wasm" "$o/ic.wasm" > "$o/res"
 read -r cd td < <(sed -n 1p "$o/res"); read -r cp tp < <(sed -n 2p "$o/res"); read -r ci ti < <(sed -n 3p "$o/res")
 [ "$cd" = "$cp" ] && [ "$cd" = "$ci" ] || { cat "$o/res"; echo "a64ic: checksums differ: C $cd, lifted $cp, with inline caches $ci"; exit 1; }
 awk -v a="$ti" -v b="$tp" 'BEGIN { exit !(a < 0.6 * b) }' || { echo "a64ic: the frame with inline caches ran $ti ms, without $tp ms (C: $td ms)"; exit 1; }
-echo "sends to 512 classes from 512 sites, each through objc_msgSend's one br: $ti ms a frame with inline caches (two of them wrong), $tp ms without, $td ms in C compiled straight to wasm; the same checksum"
+echo "$fix; sends to 512 classes from 512 sites, each through objc_msgSend's one br: $ti ms a frame with inline caches (two of them wrong), $tp ms without, $td ms in C compiled straight to wasm; the same checksum"

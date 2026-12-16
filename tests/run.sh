@@ -135,6 +135,11 @@
 #            (svc #0x80 between register writes and reads), fixtures/a64copy with the host's memcpy and memset, and
 #            fixtures/a64bench, with the flags local too, compiled for this machine; then the JIT's mix where Unicorn
 #            is. The results must be the fixture's and the host's. About 25 s. Skipped like a64bench
+#   a64ic    tests/a64ic/run.sh: the lifter's inline caches (LIFTER_A64_IC): fixtures/a64ic (a copy that branches on
+#            fcmp's flags; copies that write memory atomically or a SIMD register, then miss) with and without them,
+#            compiled for this machine, must give the fixture's results; then, with clang's wasm32 target, wasm-ld and
+#            node, a frame of 512 call sites must give C's checksum and run in under 0.6 of the lift without them. About
+#            15 s. Skipped without clang's AArch64 target, ld.lld, llvm-nm or llvm-objdump
 #   a64a2w   tests/a64a2w/run.sh: tools/aotjit/a2w.py (a simple AArch64-to-wasm translator, the JIT tools/aotjit/vsjit.sh
 #            measures pisco against) on fixtures/a64bench, its registers in locals and in memory: the integer
 #            workloads' checksums in Node must be the straight C's. About 8 s. Skipped without clang's AArch64 and
@@ -404,7 +409,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv shadow folded"
+default="build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv shadow folded"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -884,6 +889,7 @@ for s in ${*:-$default}; do case $s in
   a64flags) if clang -print-targets 2> /dev/null | grep -q aarch64 && command -v ld.lld > /dev/null; then step a64flags tests/a64flags/run.sh; else echo "skip  a64flags: no clang with its AArch64 target, or no ld.lld"; fi ;;
   a64fma) if clang -print-targets 2> /dev/null | grep -q wasm32 && command -v wasm-ld > /dev/null && command -v "${NODE:-node}" > /dev/null; then step a64fma tests/a64fma/run.sh; else echo "skip  a64fma: no clang with its wasm32 target, no wasm-ld or no node"; fi ;;
   a64xregs) if clang -print-targets 2> /dev/null | grep -q aarch64 && command -v ld.lld > /dev/null; then step a64xregs tests/a64xregs/run.sh; else echo "skip  a64xregs: no clang with its AArch64 target, or no ld.lld"; fi ;;
+  a64ic) if clang -print-targets 2> /dev/null | grep -q aarch64 && command -v ld.lld > /dev/null && command -v llvm-nm > /dev/null && command -v llvm-objdump > /dev/null; then step a64ic tests/a64ic/run.sh; else echo "skip  a64ic: no clang with its AArch64 target, ld.lld, llvm-nm or llvm-objdump"; fi ;;
   a64a2w) if clang -print-targets 2> /dev/null | grep -q aarch64 && clang -print-targets 2> /dev/null | grep -q wasm32 && command -v ld.lld > /dev/null && command -v wasm-ld > /dev/null && command -v "${NODE:-node}" > /dev/null && python3 -c 'import capstone' 2> /dev/null; then step a64a2w tests/a64a2w/run.sh; else echo "skip  a64a2w: no clang with its AArch64 and wasm32 targets, ld.lld, wasm-ld, node or python3's capstone"; fi ;;
   a64hyb) if clang -print-targets 2> /dev/null | grep -q aarch64 && clang -print-targets 2> /dev/null | grep -q wasm32 && command -v ld.lld > /dev/null && command -v wasm-ld > /dev/null && command -v llvm-nm > /dev/null && command -v "${NODE:-node}" > /dev/null && python3 -c 'import capstone' 2> /dev/null; then step a64hyb tests/a64hyb/run.sh; else echo "skip  a64hyb: no clang with its AArch64 and wasm32 targets, ld.lld, wasm-ld, llvm-nm, node or python3's capstone"; fi ;;
   a64live) if clang -print-targets 2> /dev/null | grep -q aarch64 && clang -print-targets 2> /dev/null | grep -q wasm32 && command -v ld.lld > /dev/null && command -v wasm-ld > /dev/null && command -v "${NODE:-node}" > /dev/null && python3 -c 'import capstone' 2> /dev/null; then step a64live tests/a64live/run.sh; else echo "skip  a64live: no clang with its AArch64 and wasm32 targets, ld.lld, wasm-ld, node or python3's capstone"; fi ;;
