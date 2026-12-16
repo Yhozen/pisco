@@ -6,7 +6,8 @@
 #define MEM_MB 256
 #endif
 u8 G[(u64)MEM_MB << 20] __attribute__((aligned(4096)));
-u64 X[32], SP, TPIDR, TPIDRRO, PSX; u32 N, Z, C, V; u8 VR[32][16]; int A_RET;
+u64 X[32], SP, TPIDR, TPIDRRO, PSX; u32 N, Z, C, V; u8 VR[32][16];
+int A_RET; // what lifts before the return flag (bit 0 of a chunk's result) use: ab.sh times them too
 extern const struct a_seg a_segs[]; extern const int a_nsegs; extern const u64 a_entry;
 u64 a_run(u64 pc);
 #ifdef __wasm__

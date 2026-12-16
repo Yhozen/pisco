@@ -13,7 +13,7 @@
 #endif
 #define MEM ((u64)A_MEM_MB << 20)
 u8 G[MEM] __attribute__((aligned(4096)));
-u64 X[32], SP, TPIDR, TPIDRRO, PSX; u32 N, Z, C, V; u8 VR[32][16]; int A_RET;
+u64 X[32], SP, TPIDR, TPIDRRO, PSX; u32 N, Z, C, V; u8 VR[32][16];
 extern const struct a_seg a_segs[]; extern const int a_nsegs;
 extern const u64 a_entry, a_phdr; extern const int a_phnum, a_phent;
 u64 a_run(u64 pc);
