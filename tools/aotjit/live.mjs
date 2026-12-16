@@ -115,8 +115,9 @@ const srv = process.env.SERVE == '0' ? null : (() => {
 // address of the call it is in (LIFTER_A64_ICPROF, at ICP), and the re-tier gets each call site whose br went to one
 // target as an inline cache (LIFTER_A64_IC): the callee's lookup copied in and the method called directly, with LTO
 // (below). Sends to 512 classes from 512 sites: frames of 1.8 ms after the re-tier, not 3.0, and a re-tier of 10 s,
-// not 2; to 1,024, 5.2 ms, not 7.5, in 13 s, not 2.4; to 2,048, 35 ms, not 27 to 30, in 30 s, not 8.5. Off unless
-// IC=1, for that compile
+// not 2; to 1,024, 4.1 to 6.6 ms, not 7.5 to 8.8, in 11 to 13 s, not 2.4 to 6.6; to 2,048, 10.3 to 14.5 ms, not 28
+// to 29, in 32 s, not 18 to 21 (once V8 has optimized the frame, 5 to 10 s after the load). Off unless IC=1, for that
+// compile
 const IC = process.env.IC == '1';
 function icsites() {
   const t = new BigUint64Array(j.memory.buffer, ICP, 2 * 32768), l = [];

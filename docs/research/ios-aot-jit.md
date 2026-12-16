@@ -107,8 +107,10 @@ compiles it.
   profile by return address), the lift copies `objc_msgSend`'s lookup into the site and calls that method directly
   when the lookup finds it: a frame of 512 sends ran in 1.2 to 1.5 ms against 2.4 to 4.5 without, and from the
   running program (`IC=1`) 1.4 to 1.5 ms against 2.7 to 3.0 after the second lift; with 1,024 classes, 4.1 ms against
-  7.5, under C's 4.8. It costs compile time (11 to 13 s for the second lift, not 2), and at 2,048 classes it did not
-  pay, so it is off unless asked for (*Inline caches at the call sites*, below).
+  7.5, under C's 4.8; with 2,048 classes, 10.3 to 14.5 ms against 28 to 29, and the JIT's 48, once V8 has optimized
+  the big frame (5 to 10 s after it loads: shorter runs caught it unoptimized and showed no gain). It costs compile
+  time (11 to 13 s for the second lift, not 2; 32 s, not 18 to 21, at 2,048), so it is off unless asked for
+  (*Inline caches at the call sites*, below).
 - **The JIT makes the lifted code simpler.** A lifted function had to be enterable again after each of its calls (for
   a call that does not come back where it was made from), which made every loop with a call in it a loop with many
   entries; with a JIT beside it, the JIT can run the rest of the function in that rare case instead. Lifted loops
@@ -757,13 +759,19 @@ frame:
 |---|---|---|---|
 | C straight to wasm | 0.76 to 1.24 | 1.5 to 4.8 | 10.8 |
 | lifted from a file (`tests/a64ic`), without / with | 2.4 to 4.5 / 1.2 to 1.5 | 11.3 to 15.0 / 3.0 to 3.6 (an earlier version, in the caller) | |
-| after the second lift, without / `IC=1` | 2.7 to 3.0 / 1.4 to 1.5 | 7.5 / 4.1 (2.9 in the caller, an earlier version) | 26.6 to 35.2 / 34.7 to 45.9 (the JIT: 43 to 64) |
-| that second lift's compile, without / `IC=1` | 2.1 to 2.2 s / 11.1 s | 2.4 s / 12.9 s (36 s in the caller) | 8.5 s / 30 to 38 s |
+| after the second lift, without / `IC=1` | 2.7 to 3.0 / 1.4 to 1.5 | 7.5 to 8.8 / 4.1 to 6.6 (2.9 in the caller, an earlier version) | 28 to 29 / 10.3 to 14.5 (the JIT: 48, over 1,300 runs) |
+| that second lift's compile, without / `IC=1` | 2.1 to 2.2 s / 11.1 s | 2.4 to 6.6 s / 11.3 to 12.9 s (36 s in the caller) | 18 to 21 s / 32 s |
 
-The first lift's code, which keeps the profile, ran as fast (5.6 against 5.7 ms). At 2,048 classes the frames were
-slower with the caches, and the compile is the cost everywhere, so `IC` is off unless set. A hand-made version of the
-same, with the lookup in the frame itself, ran in 0.82 to 1.04 ms against C's 1.05 to 1.26: C pays for the lookup at
-every send, the cache only for its check.
+The first lift's code, which keeps the profile, ran as fast (5.6 against 5.7 ms). At 2,048 classes the frame is one
+wasm function with 2,048 copies of the lookup, and V8 takes 5 to 10 s to optimize it after it loads: runs of 300
+frames (`live.sh 300 10`) measured it before that and showed the caches slower (35 to 46 ms against 27 to 35), runs of
+1,500 (`live.sh 1500 10`) 10.3 to 14.5 ms against 28 to 29. Loaded on its own and timed for a minute, that frame ran
+23 ms for the first 5 s and 6.3 ms after, against 24 ms without the caches and 6 to 10 ms for C straight to wasm; with
+V8's baseline compiler off (`--no-liftoff`), 7.2 ms from the start. The same caches written in C (a check of the
+class, or the copied lookup, before a direct call) ran 1.2 and 1.7 ms against C's 5.1 there, so most of what remains
+is the lift's. The compile is the cost everywhere, so `IC` is off unless set. A hand-made version of the same, with
+the lookup in the frame itself, ran in 0.82 to 1.04 ms against C's 1.05 to 1.26: C pays for the lookup at every send,
+the cache only for its check.
 
 ## Running it
 
