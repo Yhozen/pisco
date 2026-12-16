@@ -1834,9 +1834,27 @@ pub fn translate(data: &[u8], rt_header: &str, prog_header: &str) -> Result<Outp
         _ => None,
     };
     if only.is_some() && !jit { return Err("LIFTER_A64_ONLY needs LIFTER_A64_JIT=1 (the functions left out run in a_jit)".into()); }
+    // LIFTER_A64_HLE=<file>: lines of a hex address and a name, a guest library routine that starts there and that the
+    // host does instead (rt/linux-a64/a64.h's A_HLE_<name>: memcpy, memmove, memset, bzero; on wasm, memory.copy and
+    // memory.fill with -mbulk-memory). The routine's own code is not translated: its function is entered only at its
+    // start, and it leaves the registers as the AAPCS64 lets a callee (x0 its result; x1 to x17 and the flags as the
+    // host's routine leaves them, not as the guest's would)
+    let hle: std::collections::BTreeMap<u64, String> = match std::env::var("LIFTER_A64_HLE") {
+        Ok(f) if !f.is_empty() => std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}"))?.lines().filter(|l| !l.trim().is_empty()).map(|l| {
+            let w: Vec<&str> = l.split_whitespace().collect();
+            let a = w.first().and_then(|x| u64::from_str_radix(x.trim_start_matches("0x"), 16).ok()).ok_or_else(|| format!("{f}: {l}: not an address"))?;
+            match w.get(1).copied() { Some(n @ ("memcpy" | "memmove" | "memset" | "bzero")) if w.len() == 2 => Ok((a, n.to_string())),
+                _ => Err(format!("{f}: {l}: the name is one of memcpy, memmove, memset and bzero")) } }).collect::<Result<_, String>>()?,
+        _ => Default::default(),
+    };
+    for a in hle.keys() { if !starts.contains(a) { return Err(format!("LIFTER_A64_HLE: {a:#x} is not where a function starts")); } }
     for (k, &st) in starts.iter().enumerate() {
         let en = bounds[k + 1];
         let mut out: Vec<String> = Vec::new();
+        if let Some(n) = hle.get(&st) {
+            chunks.push((st, 0, format!("u64 c_{st:x}(u64 pc) {{ if(pc!=0x{st:x}ULL)trap(pc,\"into the middle of a routine the host does\"); A_HLE_{n}(); return (X[30])|1; }}")));
+            continue;
+        }
         if only.as_ref().is_some_and(|o| !o.contains(&st)) {
             chunks.push((st, 0, format!("u64 c_{st:x}(u64 pc) {{ return a_jit(pc); }}")));
             continue;

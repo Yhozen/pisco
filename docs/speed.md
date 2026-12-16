@@ -351,6 +351,13 @@ virtual calls. `tests/run.sh a64bench` checks the lifted checksums against the h
 <lifter> <lifter>` times two lifters' code in Node beside the same C compiled straight to wasm (`direct.wasm`, the
 most the lifted code could be). A change to the C the AArch64 front end writes says its numbers from there.
 
+Big copies and fills: libsystem_platform's memmove and memset move 64 bytes a turn through q registers, which the
+lifted code does lane by lane. `LIFTER_A64_HLE=<file>` (lines of an address and memcpy, memmove, memset or bzero)
+leaves such a routine to the host (`rt/linux-a64/a64.h`'s `A_HLE_*`), which in wasm built with `-mbulk-memory` is
+one `memory.copy` or `memory.fill`. `fixtures/a64copy`, 300 rounds of 1 MB copies and 4 KB fills, Node 24, the median
+of 7: 62.6 ms lifted, 42.1 lifted with `-msimd128`, 30.5 with both routines by the host (and 152.8 without
+`-mbulk-memory`, where `memmove` is a byte loop: the option wants it). `tests/run.sh a64hle` checks the checksums.
+
 ## How to measure
 
 ```sh

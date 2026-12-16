@@ -115,6 +115,13 @@ static inline double FMAD(double a, double n, double m) {
 static inline double FCVTDS(float f) { u32 a = FB32(f); if ((a & 0x7fffffffu) > 0x7f800000u) return BF64((u64)(a >> 31) << 63 | 0x7ff8000000000000ULL | (u64)(a & 0x3fffffu) << 29); return (double)f; }
 static inline float FCVTSD(double d) { u64 a = FB64(d); if ((a & 0x7fffffffffffffffULL) > 0x7ff0000000000000ULL) return BF32((u32)(a >> 63) << 31 | 0x7fc00000u | (u32)(a >> 29 & 0x3fffffu)); return (float)d; }
 static inline u32 FCVTZS32(double d) { if (d != d) return 0; if (d >= 2147483647.0) return 0x7fffffff; if (d <= -2147483648.0) return 0x80000000u; return (u32)(i32)d; }
+// LIFTER_A64_HLE: guest library routines the host does (crates/lifter/src/a64.rs): x0, x1, x2 as the AAPCS64 passes
+// them; x0 is left as it came, the routines' result. On wasm, -mbulk-memory makes these memory.copy and memory.fill
+// (fixtures/a64copy, 1 MB copies: 62.6 ms lifted, 30.5 with these; docs/speed.md)
+static inline void A_HLE_memmove(void) { __builtin_memmove(G + (u32)X[0], G + (u32)X[1], X[2]); }
+static inline void A_HLE_memcpy(void) { A_HLE_memmove(); }
+static inline void A_HLE_memset(void) { memset(G + (u32)X[0], (int)(u8)X[1], X[2]); }
+static inline void A_HLE_bzero(void) { memset(G + (u32)X[0], 0, X[1]); }
 // CNTVCT_EL0, the virtual counter, at Apple's 24 MHz (CNTFRQ_EL0), from the host's monotonic clock
 static inline u64 CNTVCT(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (u64)t.tv_sec * 24000000ULL + (u64)t.tv_nsec * 3 / 125; }
 // PACGA with the key 0 (kwemu runs with the pointer authentication keys off): ComputePAC, QARMA-64, as the Arm ARM
