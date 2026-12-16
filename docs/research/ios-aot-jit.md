@@ -8,10 +8,10 @@ measured:
   host: the 4-core x86-64 test VM, nothing else running
 status: research; tools/aotjit and the lifter options it uses (LIFTER_A64_JIT, LIFTER_A64_ONLY, LIFTER_A64_TARGETS);
   the overnight branches a64-fma-test, a64-relaxed-fma, a64-hle, a64-flags, a64-xregs, a64-hybrid, a64-live and
-  a64-interp;
-  tools/aotjit/a2w.py and vsjit.sh, a simple AArch64-to-wasm translator to measure against; tools/aotjit/hybrid.sh,
+  a64-interp; tools/aotjit/a2w.py and vsjit.sh, a simple AArch64-to-wasm translator to measure against; tools/aotjit/hybrid.sh,
   the two in one wasm process; tools/aotjit/live.sh, the tier-up from one to the other while the program runs;
-  LIFTER_A64_LOCALS, the registers of chunks that call nothing in locals
+  LIFTER_A64_LOCALS, the registers of chunks that call nothing in locals; tools/aotjit/compilecost.sh, what a
+  framework's worth costs to lift, compile and load
 ---
 
 # iOS in a tab with a JIT: what pisco's lifted code adds
@@ -56,8 +56,11 @@ compiles it.
   JIT is) ran 1.7 times the translator's speed lifted, and twice as fast again once the lifted code kept the guest's
   registers in wasm locals inside chunks that call nothing: a frame's worth went from 5.0 to 2.5 ms after the
   tier-up (*An interpreter's switch, and registers in locals*, below).
-- **The cost is compiling.** clang `-O2` took 0.4 s for the benchmark's 773 instructions (about 2,000 instructions
-  a second, natively). So only hot code is worth lifting, in the background, and kept once compiled.
+- **The cost is compiling, and loading is cheap.** clang `-O2` took 52 CPU-seconds for a framework's worth of code
+  (234,000 instructions, about 4,500 a CPU-second, natively), 14 s on four cores; the lift itself 1.5 s. V8 then
+  compiles the 5.3 MB module in 25 ms with Liftoff, 0.6 s with TurboFan on four threads. So only hot code is worth
+  lifting, in the background, and the module is worth keeping in the browser once compiled (*A framework's worth*,
+  below).
 - **Float in wasm can be nearly twice as fast** where the browser fuses multiply-adds: wasm's relaxed SIMD
   `relaxed_madd` is one fused instruction in V8 on x86 with FMA3 and on arm64, so `A64_WASM_RELAXED_FMA` (branch
   `a64-relaxed-fma`) makes AArch64's `fmadd` and `fmla` one instruction there instead of a call to an exact `fmaf`:
@@ -375,6 +378,33 @@ rounds each, without and with the locals (the first run is in the translator). T
 - **A dense dispatch**, a table of the chunk's addresses and one `br_table` in place of a switch on sparse addresses:
   no faster natively (250 and 270 ms), so not tried in wasm.
 
+## A framework's worth
+
+`tools/aotjit/compilecost.sh` times each step on a program the size of an app's or a framework's code
+(`tools/aotjit/bigprog.py`: 2,000 functions with loops, switches and calls, 234,000 instructions at `-O2`). Natively,
+on the four-core machine:
+
+| step | time |
+|---|---|
+| lift (pisco) | 1.5 s; 33 files, 21 MB of C |
+| clang `-O2`, every file | 14 s on four cores, 52 CPU-s |
+| link (wasm-ld) | 0.06 s |
+| a2w.py (Python) | 14 s |
+| V8, the lifted module (5.3 MB): lazily / Liftoff / TurboFan / TurboFan on one thread | 7 ms / 25 ms / 0.6 s / 2.1 s |
+| V8, a2w.py's module (7.6 MB), the same | 17 ms / 51 ms / 0.7 s / 2.2 s |
+
+`work(1)` ran in 76 ms lifted and 93 ms translated (medians of 5, `RUN=1`). Other levels (`OPT`, measured once):
+`-O1` 13.1 s on four cores (50 CPU-s) for 99 ms a run, no cheaper; `-O0` 3.1 s (12 CPU-s) but 216 ms a run, more than
+twice the translator's, and a 17 MB module. clang's time is spread over its passes: in one file's report the front and
+middle end took 0.68 s and the back end 0.55 s, with InstCombine (0.23 s) and instruction selection (0.33 s) the
+largest; a parse alone of all 33 files took 1.35 s.
+
+Three things follow. A lift of everything that runs is a minute of a core's time natively, more in a tab, so the lift
+is for the hot set only, in a worker. Once compiled, a module loads in tens of milliseconds, so keeping it (in the
+browser's storage, keyed by a hash of the code) makes the next session's tier-up immediate, the same kind of saving
+as the demo's restored snapshot. And a wasm-writing JIT costs V8 about the same to compile as lifted code of the same
+size, so what the tier-up buys is the C compiler's work, not V8's.
+
 ## How the two would work together in unkernel
 
 1. **kwemu's JIT stays the first tier.** It runs every instruction of iOS from the start, as now.
@@ -402,7 +432,7 @@ cache's) instead of an ELF; the registers in kwemu's CPU structure instead of gl
   lifted CoreMark ran about 5 times kwemu's JIT. The comparison here is with QEMU's TCG, natively.
 - **iOS itself.** Nothing here ran Apple's code. How much of iOS's time is in few enough functions to lift is the
   first thing to measure in unkernel, with the profile above.
-- **Compiling in the tab.** The 2,000 instructions a second are native clang; clang in wasm is slower.
+- **Compiling in the tab.** The 4,500 instructions a CPU-second are native clang; clang in wasm is slower.
 
 ## Next
 
