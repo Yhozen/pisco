@@ -15,7 +15,13 @@ typedef u8 u8_ua __attribute__((aligned(1))); typedef u16 u16_ua __attribute__((
 typedef u32 u32_ua __attribute__((aligned(1))); typedef u64 u64_ua __attribute__((aligned(1)));
 typedef i8 i8_ua __attribute__((aligned(1))); typedef i16 i16_ua __attribute__((aligned(1)));
 typedef i32 i32_ua __attribute__((aligned(1))); typedef i64 i64_ua __attribute__((aligned(1)));
+// A_FIXED: the guest's memory and its registers at fixed addresses, not as symbols: a lifted module loaded into a
+// running JIT that already keeps them there (tools/aotjit/live.sh). Its own flags and the rest stay its own
+#ifdef A_FIXED
+#define G ((u8 *)A_FIXED_G)
+#else
 extern u8 G[];
+#endif
 #define LD(t, a) (*(t##_ua *)(G + (u32)(a)))
 #define ST(t, a, v) (*(t##_ua *)(G + (u32)(a)) = (t)(v))
 // LSE atomics: the memory at a as a t; a read-modify-write of it (o gets the old value; e, of o, is the new one), a
@@ -29,7 +35,14 @@ extern u8 G[];
 #define UNLIKELY(x) __builtin_expect(!!(x), 0)
 struct a_seg { u64 va; const unsigned char *data; u64 filesz, memsz; };
 // the guest's registers: x0-x30, sp, NZCV, TPIDR_EL0, TPIDRRO_EL0 (Darwin's thread pointer: SVC80's platform call sets it), v0-v31
+#ifdef A_FIXED
+#define X (*(u64 (*)[32])A_FIXED_X)
+#define SP (*(u64 *)(A_FIXED_X + 248))
+#define VR (*(u8 (*)[32][16])A_FIXED_VR)
+extern u64 TPIDR, TPIDRRO; extern u32 N, Z, C, V;
+#else
 extern u64 X[32], SP, TPIDR, TPIDRRO; extern u32 N, Z, C, V; extern u8 VR[32][16];
+#endif
 // PSTATE's DIT (bit 24), SSBS (bit 12) and TCO (bit 25), as MRS reads them
 extern u64 PSX;
 // svc #0x80: a Darwin system call, its number in X16 (this runtime is Linux's: sys.c stops the program)
