@@ -10,7 +10,15 @@ u64 X[32], SP, TPIDR, TPIDRRO, PSX; u32 N, Z, C, V; u8 VR[32][16]; int A_RET;
 void live_in(void) { __builtin_memcpy(X, JX, 248); __builtin_memcpy(&SP, JX + 248, 8); __builtin_memcpy(VR, JVR, 512); }
 void live_out(void) { __builtin_memcpy(JX, X, 248); __builtin_memcpy(JX + 248, &SP, 8); __builtin_memcpy(JVR, VR, 512); }
 __attribute__((import_module("env"), import_name("a_jit"))) u64 js_jit(u64 pc);
-u64 a_jit(u64 pc) { live_out(); u64 r = js_jit(pc); live_in(); return r; }
+// Each call back into the JIT is counted by its pc in MISS (pc and count pairs, 65,536 of them, at 278 MB, between the
+// guest's memory and a2w.py's TGT): live.mjs lifts the functions lifted code keeps calling the JIT for (RETIER)
+#define MISS ((u64 *)(278u << 20))
+static void miss(u64 pc) {
+  for (unsigned h = (unsigned)(pc >> 2) & 65535, i = 0; i < 8; i++, h = (h + 1) & 65535) {
+    u64 *e = MISS + 2 * h; if (e[0] == pc) { e[1]++; return; } if (!e[0]) { e[0] = pc; e[1] = 1; return; }
+  }
+}
+u64 a_jit(u64 pc) { miss(pc); live_out(); u64 r = js_jit(pc); live_in(); return r; }
 __attribute__((import_module("env"), import_name("trap"))) _Noreturn void js_trap(u64 pc);
 _Noreturn void trap(u64 pc, const char *why) { live_out(); js_trap(pc); }
 u64 SYS(u64 n, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5) { live_out(); js_trap(n); }
