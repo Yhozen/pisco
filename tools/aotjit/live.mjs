@@ -15,6 +15,9 @@
 // takes their place: a site's call targets the profile had no room for, and the code they return to.
 // CACHE=dir keeps the last module lifted, and a later start with the same program, JIT and workload loads it before
 // its first run (below).
+// SHARED=dir with SHARED_AT=lo-hi (hex): the code in that range is a framework's, mapped at the same addresses in
+// other programs (as iOS maps the dyld shared cache); its hot chunks are lifted into a module of their own (below),
+// kept in dir for the next program, which loads it before its first run (tools/aotjit/shared.sh).
 // QUIET=1 prints only the first run, the tier-up and the medians: of the runs in the JIT after the first, and of the last half
 import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, copyFileSync, existsSync } from 'fs';
 import { createHash } from 'crypto';
@@ -52,20 +55,39 @@ function tableMin(b) {
   return 0;
 }
 // `end`, when given, is where the table space kept for the module ends: the slots after it are others'
-function load(f, set, tb, end) {
+function load(f, set, tb, end, entries) {
   const b = readFileSync(f), need = tableMin(b), tbl = j.__indirect_function_table;
   if (end !== undefined && need > end) fail(`the lifted module needs the table up to ${need}, ${end - tb} slots were kept for it`);
   if (tbl.length < need) tbl.grow(need - tbl.length);
   const l = new WebAssembly.Instance(new WebAssembly.Module(b),
     { env: { memory: j.memory, __indirect_function_table: tbl, a_jit: j.jit, trap } }).exports;
   const slot = {}; for (const h of set) { const i = tbl.grow(1); tbl.set(i, l['h_' + h.toString(16)]); slot[h] = i; }
-  funcs.forEach((f, i) => { if (set.has(chunkOf(f))) u32()[(TIER >> 2) + i] = slot[chunkOf(f)]; });
+  // entries (a framework's module): the program that lifted it, its functions' entries and the chunk each is in there
+  funcs.forEach((f, i) => { const c = entries ? entries.get(f) : chunkOf(f); if (set.has(c)) u32()[(TIER >> 2) + i] = slot[c]; });
 }
 // CACHE=dir keeps the last module lifted, keyed by a hash of the program, the JIT's module and the workload, as a
 // browser would keep it in its storage: a later start with the same key loads it before the first run, and every run
 // is lifted where it was hot last time, with no profile, lift or compile
 const CACHE = process.env.CACHE && (mkdirSync(process.env.CACHE, { recursive: true }), process.env.CACHE + '/' +
   createHash('sha256').update(readFileSync(elf)).update(readFileSync(jf)).update(k + ' ' + (process.env.NOTARGETS || '')).digest('hex').slice(0, 16));
+// SHARED: the framework's module has its functions at a fixed place in the table and its data at a fixed address, both
+// kept for it in every program, so that it loads into the next one as it is; it is the next program's when the bytes
+// of the framework's range are the same (a hash of them names it), and its functions are entered only at the entries
+// the program that lifted it had in them
+const SH = process.env.SHARED && process.env.SHARED_AT && process.env.SHARED_AT.split('-').map(x => parseInt(x, 16));
+const SHTB = 1 << 15, SHEND = SHTB + 16384, SHBASE = BASE + (12 << 20), inSh = c => SH && c >= SH[0] && c < SH[1];
+const SHKEY = SH && (mkdirSync(process.env.SHARED, { recursive: true }), process.env.SHARED + '/' + createHash('sha256')
+  .update(image.subarray(SH[0], SH[1])).update(SH.join('-') + ' ' + nt + ' ' + (process.env.NOTARGETS || '')).digest('hex').slice(0, 16));
+let shared = new Set();
+if (SH) {
+  const tbl = j.__indirect_function_table; if (tbl.length > SHTB) fail(`the JIT's table already reaches ${tbl.length}`);
+  tbl.grow(SHEND - tbl.length);
+  if (existsSync(SHKEY + '.json')) {
+    const c = JSON.parse(readFileSync(SHKEY + '.json', 'utf8')), t = performance.now(); shared = new Set(c.set);
+    load(SHKEY + '.wasm', shared, SHTB, SHEND, new Map(c.entries));
+    console.log(`shared: ${shared.size} chunks of the framework, lifted by another program, load ${(performance.now() - t).toFixed(1)} ms`);
+  }
+}
 // the lifter, started now (SERVE=0 leaves it out): it decodes the program and finds its functions while the first
 // runs go on in the JIT, and then lifts what each tier-up asks for from there (its LIFTER_A64_SERVE), where a lifter
 // started for each lift would do all of that again: most of the lift of a few chunks of a framework-sized program
@@ -84,22 +106,24 @@ const srv = process.env.SERVE == '0' ? null : (() => {
   return { ask: (only, tg, out) => new Promise(ok => { if (dead) return ok(false); waiting.push(ok); p.stdin.write(`${only} ${tg} ${out}\n`); }),
     end: () => { p.removeAllListeners('exit'); p.stdin.end(); } };
 })();
-function lift(set, base, what, extra = new Map(), lto = 'full') {
+function lift(set, base, what, extra = new Map(), lto = 'full', fixed) {
   const d = mkdtempSync(dir + '/l-');
   writeFileSync(d + '/hot.txt', [...set].map(x => x.toString(16)).join('\n') + '\n');
   writeFileSync(d + '/targets.txt', process.env.NOTARGETS ? '' : sites.map((s, i) => [s, ...seen(i), ...(extra.get(i) || [])]).filter(l => l.length > 1)
     .map(l => l.map(x => x.toString(16)).join(' ')).join('\n') + '\n');
   // the table space for its functions, kept now: another module's slots may be taken while it compiles. About a
   // function a chunk, and the runtime's
-  const t1 = performance.now(), tbl = j.__indirect_function_table, tb = tbl.length, end = tb + 1024 + 4 * set.size;
-  tbl.grow(end - tb);
+  const t1 = performance.now(), tbl = j.__indirect_function_table, tb = fixed ? SHTB : tbl.length, end = fixed ? SHEND : tb + 1024 + 4 * set.size;
+  if (!fixed) tbl.grow(end - tb);
   // the lift and clang run in another process while the runs go on (ASYNC), or before the next run; the module is
   // loaded, and the hot functions pointed at it, between two runs
   const c = srv && (mkdirSync(d + '/c'), srv.ask(d + '/hot.txt', d + '/targets.txt', d + '/c'));
   return Promise.resolve(c).then(served => new Promise((ok, no) => execFile(here + 'live-lift.sh', [elf, d + '/hot.txt', d + '/targets.txt',
     d + '/lifted.wasm', String(base), String(tb)], { env: { ...process.env, LIVE_LTO: process.env.LIVE_LTO || lto, ...(served ? { LIVE_C: d + '/c' } : {}) } }, (e, out, err) => { process.stderr.write(err); e ? no(e) : ok(() => {
-    const t2 = performance.now(); load(d + '/lifted.wasm', set, tb, end);
-    if (CACHE) { copyFileSync(d + '/lifted.wasm', CACHE + '.wasm'); writeFileSync(CACHE + '.json', JSON.stringify({ set: [...set], tb })); }
+    const t2 = performance.now(); if (!fixed) load(d + '/lifted.wasm', set, tb, end);
+    if (fixed) { copyFileSync(d + '/lifted.wasm', SHKEY + '.wasm');
+      writeFileSync(SHKEY + '.json', JSON.stringify({ set: [...set], entries: funcs.filter(f => set.has(chunkOf(f))).map(f => [f, chunkOf(f)]) })); }
+    else if (CACHE) { copyFileSync(d + '/lifted.wasm', CACHE + '.wasm'); writeFileSync(CACHE + '.json', JSON.stringify({ set: [...set], tb })); }
     const tl = readFileSync(d + '/targets.txt', 'utf8').split('\n').filter(Boolean);
     console.log(`${what}: ${set.size} chunks, ${tl.reduce((n, l) => n + l.split(' ').length - 1, 0)} call targets at ${tl.length} sites, lift and compile ${(t2 - t1).toFixed(0)} ms, load ${(performance.now() - t2).toFixed(1)} ms`);
   }); })));
@@ -153,8 +177,15 @@ for (let r = 0; r < last; r++) {
   // the lifted code calls them directly, and each call into the JIT from lifted code copies the registers both ways
   if (!process.env.NOTARGETS) for (let n = 0; n != hot.size;) { n = hot.size;
     sites.forEach((s, i) => { if (hot.has(chunkOf(s))) for (const t of seen(i)) if (t >= chunks[0]) hot.add(chunkOf(t)); }); }
+  // SHARED: the framework's module's chunks, which the JIT no longer counts, go into the program's own module with its
+  // hot code (a call from one module to another goes through the JIT)
+  for (const c of shared) if (chunks.includes(c)) hot.add(c);
   before = funcs.reduce((s, f, i) => s + (hot.has(chunkOf(f)) ? cnt(i) : 0), 0);
   const lifted = lift(hot, BASE, 'tier-up', new Map(), QUICK ? 'none' : 'full'), t1 = performance.now();
+  // SHARED: what is hot in the framework's range, with what the framework's module had, is also lifted into a module for the next program, in the background, and kept, not loaded here
+  const sh = new Set([...shared, ...hot].filter(c => inSh(c) && chunks.includes(c)));   // this program's chunks
+  if ([...sh].some(c => !shared.has(c))) lift(sh, SHBASE, 'the framework, for the next program', new Map(), 'full', true)
+    .then(f => f(), e => fail(e.message));
   if (process.env.ASYNC) lifted.then(f => { ready = f; }, e => fail(e.message));
   else { (await lifted)(); done = true; }
 }

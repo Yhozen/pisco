@@ -5,9 +5,10 @@
 # runs a short loop on a shared table, a switch and two calls to others, a fixed pseudo-random graph three deep;
 # work(0) calls the first 2,000 times, work(1) 300,000. The same functions every time (a fixed seed). With `wide`
 # after the count, work(2) is a frame of a UI's shape: every function called directly in turn, four times over, so
-# that each is entered a few times a frame and none is hot by itself
+# that each is entered a few times a frame and none is hot by itself. With `lib`, the functions alone, with no work(): a
+# framework for programs of their own (fixtures/a64shared)
 import random, sys
-n = int(sys.argv[1]) if len(sys.argv) > 1 else 2000; wide = sys.argv[2:] == ['wide']
+n = int(sys.argv[1]) if len(sys.argv) > 1 else 2000; wide = sys.argv[2:] == ['wide']; lib = sys.argv[2:] == ['lib']
 r = random.Random(1)
 p = ['typedef unsigned long long u64; typedef unsigned int u32;', 'static u64 tab[256];']
 p += ['u64 f%d(u64 x, u64 y, int d);' % i for i in range(n)]
@@ -25,6 +26,6 @@ if wide:
     p.append('__attribute__((noinline)) u64 wide(u64 r) {\n' + ''.join('  r += f%d(r, %d, 1);\n' % (i, i) for i in range(n)) + '  return r;\n}')
     p.append('u64 work(u64 k) { u64 r = 0; if (k == 2) { for (int j = 0; j < 4; j++) r += wide(r + j); return r; }'
              ' for (int i = 0; i < (k ? 300000 : 2000); i++) r += f0(r + i, k + i, 3); return r; }')
-else:
+elif not lib:
     p.append('u64 work(u64 k) { u64 r = 0; for (int i = 0; i < (k ? 300000 : 2000); i++) r += f0(r + i, k + i, 3); return r; }')
 print('\n'.join(p))
