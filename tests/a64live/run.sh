@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/a64live/run.sh: tools/aotjit/live.sh tiers fixtures/a64bench up from a2w.py's JIT to pisco's lifted code while
 # it runs, in one wasm process: the JIT's own profile finds hot chunks, the lifted module loads into the running
-# process, and the runs after the tier-up give the same checksums with the tiered functions entered at most a tenth
-# as often from the JIT (live.mjs fails otherwise). Three runs of the workloads that cross (fib, objc, virt), then
-# fixtures/a64mega's call site with 64 targets: the JIT's profile must have kept most of them; and its frame-sized
-# sends, lifted in the background while 200 frames go on (live.mjs fails when the tier-up has not come by the last);
-# its frame-sized virtual calls with 64 targets, whose targets the profile had no room for must be lifted in a second
-# module (live.mjs's re-tier) once the lifted code keeps calling the JIT for them; with CACHE, a second start of the
-# frame-sized sends must load the lifted module before its first frame, with no tier-up; and fixtures/a64interp's bytecode interpreter, whose switch is a br through a jump table in the JIT and the lift
+# process, and the runs after the tier-up give the same checksums with the tiered functions entered at most a tenth as
+# often from the JIT (live.mjs fails otherwise). Three runs of the workloads that cross (fib, objc, virt), then
+# fixtures/a64mega's call site with 64 targets: the JIT's profile must have kept most of them; its frame-sized sends
+# with 4 targets, lifted in the background while 200 frames go on (live.mjs fails when the tier-up has not come by the
+# last), quickly first and then optimized (live.mjs's QUICK); its frame-sized virtual calls with 64 targets, whose
+# targets the profile had no room for must be lifted in a second module (live.mjs's re-tier) once the lifted code keeps
+# calling the JIT for them; with CACHE, a second start of the frame-sized sends must load the lifted module before its
+# first frame, with no tier-up; and fixtures/a64interp's bytecode interpreter, whose switch is a br through a jump table
+# in the JIT and the lift
 set -euo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd); o=$(mktemp -d); trap 'rm -rf "$o"' EXIT
 KS="0 5 6" OUT="$o/b" "$R/tools/aotjit/live.sh" 3 1 > "$o/out" || { cat "$o/out"; echo "a64live: the tier-up failed"; exit 1; }
@@ -16,8 +18,9 @@ KS="0 5 6" OUT="$o/b" "$R/tools/aotjit/live.sh" 3 1 > "$o/out" || { cat "$o/out"
 FIXTURE=a64mega KS=3 OUT="$o/m" "$R/tools/aotjit/live.sh" 3 1 > "$o/mega" || { cat "$o/mega"; echo "a64live: a64mega's tier-up failed"; exit 1; }
 t=$(sed -n 's/^  tier-up: .* chunks, \([0-9]*\) call targets.*/\1/p' "$o/mega")
 [ "${t:-0}" -ge 40 ] || { cat "$o/mega"; echo "a64live: the JIT kept ${t:-no} call targets for a64mega's 64"; exit 1; }
-FRAMES=1 KS=5 OUT="$o/f" "$R/tools/aotjit/live.sh" 200 10 > "$o/frames" || { cat "$o/frames"; echo "a64live: the tier-up in the background failed"; exit 1; }
+FRAMES=1 KS=4 OUT="$o/f" "$R/tools/aotjit/live.sh" 200 10 > "$o/frames" || { cat "$o/frames"; echo "a64live: the tier-up in the background failed"; exit 1; }
 grep -q 'after the tier-up' "$o/frames" || { cat "$o/frames"; exit 1; }
+grep -q '^  re-tier: ' "$o/frames" || { cat "$o/frames"; echo "a64live: the quick first lift of the frames was not followed by an optimized one"; exit 1; }
 FRAMES=1 KS=7 OUT="$o/v" "$R/tools/aotjit/live.sh" 200 10 > "$o/virt" || { cat "$o/virt"; echo "a64live: the virtual calls' tier-up failed"; exit 1; }
 grep -q '^  re-tier: ' "$o/virt" && grep -q 'median after the re-tier' "$o/virt" ||
   { cat "$o/virt"; echo "a64live: the targets a64mega's virtual calls went to the JIT for were not lifted"; exit 1; }
