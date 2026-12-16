@@ -8,7 +8,8 @@
 # (default all but float, whose NEON arithmetic is not a2w.py's); FIXTURE=a64mega runs fixtures/a64mega's (sends and
 # virtual calls with 4 and 64 targets a site), FIXTURE=a64interp a bytecode interpreter's and FIXTURE=big
 # tools/aotjit/bigprog.py's program (BIG functions, default 2,000: a framework's worth of code) with its wide frame
-# (KS=2: every function a few times, none ten thousand); NTARGETS is the targets the JIT keeps a site (default 64).
+# (KS=2: every function a few times, none ten thousand), FIXTURE=sites tools/aotjit/sitesprog.py's (CLASSES classes,
+# default 512, each sent to from a call site of its own, all through one objc_msgSend); NTARGETS is the targets the JIT keeps a site (default 64).
 # FRAMES=1 runs a64mega's frame-sized workloads 300 times (the runs and tierat default to 300 and 10), lifting
 # in the background while they go on (live.mjs ASYNC), and prints the medians: a UI's frames before and after.
 # OUT keeps the files. Needs clang with its AArch64
@@ -25,7 +26,8 @@ case ${FIXTURE:-a64bench} in
     ks=${KS:-0 1 2 3} ;;
   a64interp) src=$R/fixtures/a64interp/interp.c; names=(interp frame-interp); ks=${KS:-0 1} ;;
   big) python3 "$T/bigprog.py" "${BIG:-2000}" wide > big.c; src=big.c; names=(frame work wide-frame); ks=${KS:-0} ;;
-  *) echo "live.sh: FIXTURE is a64bench, a64mega, a64interp or big" >&2; exit 2 ;;
+  sites) python3 "$T/sitesprog.py" "${CLASSES:-512}" > sites.c; src=sites.c; names=(sites frame-sites); ks=${KS:-1} ;;
+  *) echo "live.sh: FIXTURE is a64bench, a64mega, a64interp, big or sites" >&2; exit 2 ;;
 esac
 clang $A -c "$src" -o bench.o; clang $A -c "$F/msgsend.S" -o msgsend.o; ld.lld -static -e _start -o bench.a64 bench.o msgsend.o
 # pisco's chunks: a hot function tiers up with the whole chunk it is in

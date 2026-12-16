@@ -57,6 +57,15 @@ grep -q '^  shared: .* lifted by another program' "$o/shared" ||
 FW=mega OUT="$o/sm" "$R/tools/aotjit/shared.sh" 20 10 > "$o/sharedm" || { cat "$o/sharedm"; echo "a64live: the shared sends' module failed"; exit 1; }
 grep -q "^  tier-up: nothing hot beyond the framework's module" "$o/sharedm" ||
   { cat "$o/sharedm"; echo "a64live: the second program lifted again what the first one's module had"; exit 1; }
+# a frame of monomorphic sends to 512 classes, all through objc_msgSend's one br: the frame itself, entered once, is
+# not hot by the JIT's counts, and each of its sends would cross from the JIT into the lifted objc_msgSend and back;
+# the code that keeps calling into the lifted code through the JIT must be lifted too (live.mjs's re-tier), and the
+# frames must then be faster than in the JIT
+FIXTURE=sites ASYNC=1 QUIET=1 OUT="$o/st" "$R/tools/aotjit/live.sh" 200 10 > "$o/sites" ||
+  { cat "$o/sites"; echo "a64live: the frame of sends to 512 classes failed"; exit 1; }
+sj=$(sed -n 's/^  median: \([0-9.]*\) ms in the JIT.*/\1/p' "$o/sites"); sr=$(sed -n 's/^  median after the re-tier: \([0-9.]*\) ms.*/\1/p' "$o/sites")
+[ -n "$sr" ] && awk -v j="$sj" -v r="$sr" 'BEGIN { exit !(r < j) }' ||
+  { cat "$o/sites"; echo "a64live: the frames of sends to 512 classes were not faster lifted (${sr:-none} ms) than in the JIT ($sj ms)"; exit 1; }
 FIXTURE=a64interp KS=1 OUT="$o/i" "$R/tools/aotjit/live.sh" 3 1 > "$o/interp" || { cat "$o/interp"; echo "a64live: a64interp's tier-up failed"; exit 1; }
 grep -q '^  tier-up: 1 chunks' "$o/interp" || { cat "$o/interp"; echo "a64live: a64interp's interpreter did not tier up"; exit 1; }
-echo "fib, objc and virt tier up from a2w.py's JIT to pisco's lifted code while they run, in one wasm process: same checksums; a64mega's site with 64 targets: $t kept; its frames tier up in the background: $(sed -n 's/^  median: //p' "$o/frames"); the virtual calls' targets the JIT kept no room for are lifted after: $(sed -n 's/^  median after the re-tier: \([0-9.]* ms\).*/\1/p' "$o/virt") a frame; a second start loads the first one's module: $(sed -n 's/^  first run: \([0-9.]* ms\).*/\1/p' "$o/cache2") the first frame; a function with 2,000 calls compiles in ${bf} s; a64interp's interpreter tiers up; a second program loads a shared framework's module from the first: $(sed -n 's/^shared: //p' "$o/shared"); with message sends: $(sed -n 's/^shared: //p' "$o/sharedm")"
+echo "fib, objc and virt tier up from a2w.py's JIT to pisco's lifted code while they run, in one wasm process: same checksums; a64mega's site with 64 targets: $t kept; its frames tier up in the background: $(sed -n 's/^  median: //p' "$o/frames"); the virtual calls' targets the JIT kept no room for are lifted after: $(sed -n 's/^  median after the re-tier: \([0-9.]* ms\).*/\1/p' "$o/virt") a frame; a second start loads the first one's module: $(sed -n 's/^  first run: \([0-9.]* ms\).*/\1/p' "$o/cache2") the first frame; a function with 2,000 calls compiles in ${bf} s; a64interp's interpreter tiers up; a second program loads a shared framework's module from the first: $(sed -n 's/^shared: //p' "$o/shared"); with message sends: $(sed -n 's/^shared: //p' "$o/sharedm"); sends to 512 classes: $sj ms a frame in the JIT, $sr after the re-tier"
