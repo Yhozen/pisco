@@ -24,14 +24,19 @@ else LIFTER_A64_LOCALS=${LIFTER_A64_LOCALS:-1} LIFTER_A64_NORET=${LIFTER_A64_NOR
 # LIVE_CROSS=0: the entries do not count where they came from (live-glue.c's CROSS: no lift will come after this one)
 cross='live_cross();'; [ "${LIVE_CROSS:-1}" = 0 ] && cross=
 { echo '#include "l_a64.h"'; echo 'u64 a_run(u64 pc); void live_in(void), live_out(void), live_cross(void);'; for a in $(cat "$h"); do echo "u64 h_$a(u64 pc) { live_in(); $cross u64 r; [[clang::noinline]] r = c_$a(pc); if (!(r & 1)) r = a_run(r); live_out(); return r; }"; done; } > "$d/h.c"
-# each file compiled on a core of its own, then linked
+# each file compiled on a core of its own, then linked. LIVE_CG, clang's code generation flags (the link's too, under
+# LTO), default -mllvm -disable-machine-licm: MachineLICM hoists the i32.const 0 that every global's load and store
+# shares out of the loops, and WebAssembly Register Stackify then puts it back at each of thousands of uses, shrinking
+# its live interval each time (quadratic): a frame chunk of 512 calls took 4.6 s to compile, 1.3 without, and the code
+# ran as fast (fixtures/a64mega's frames, fixtures/a64bench). LIVE_CG= (empty) keeps clang's default
+cg=${LIVE_CG--mllvm -disable-machine-licm}
 case ${LIVE_LTO:-full} in full) lto=-flto ;; thin) lto="-flto=thin" ;; none) lto= ;; *) echo "live-lift.sh: LIVE_LTO is full, thin or none" >&2; exit 2 ;; esac
 cf=(--target=wasm32 ${LIVE_OPT:--O2} $lto -ffreestanding -nostdlib -I"$P/winc" -w -msimd128 -mbulk-memory -I"$d" -I"$R/rt"
-  -DA_FIXED -DA_FIXED_G=0x1000000 -DA_FIXED_X=0x1000 -DA_FIXED_VR=0x1200)
+  -DA_FIXED -DA_FIXED_G=0x1000000 -DA_FIXED_X=0x1000 -DA_FIXED_VR=0x1200 $cg)
 cp "$T/live-glue.c" "$d/glue.c"; src=("$d"/l*.c "$d/h.c" "$d/glue.c")
 for c in "${src[@]}"; do clang "${cf[@]}" -c "$c" -o "${c%.c}.o" & done
 for j in $(jobs -p); do wait "$j"; done
-clang "${cf[@]}" -Wl,--thinlto-jobs=0 -Wl,--no-entry -Wl,--import-memory \
+clang "${cf[@]}" $(for f in $cg; do [ "$f" = -mllvm ] || printf -- "-Wl,-mllvm,%s " "$f"; done) -Wl,--thinlto-jobs=0 -Wl,--no-entry -Wl,--import-memory \
   -Wl,--import-table -Wl,--import-undefined -Wl,--global-base="$mb" -Wl,--table-base="$tb" -Wl,-z,stack-size=65536 \
   -Wl,--initial-memory=$((300 << 20)) $(for a in $(cat "$h"); do printf -- '-Wl,--export=h_%s ' "$a"; done) \
   -o "$o" "${src[@]/%.c/.o}"

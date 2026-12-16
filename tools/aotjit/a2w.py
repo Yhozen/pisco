@@ -82,6 +82,11 @@ NIMP = 2 + len(HOTL) if HYB else 1
 LIVE = os.environ.get('LIVE') == '1'
 CNT, TIER, TGT = 280 << 20, 281 << 20, 279 << 20   # TGT: NTARGETS targets an indirect call site (SITES: <out>.sites)
 NTARGETS = int(os.environ.get('NTARGETS', '64'))
+# each call a function makes counts in its CNT too (CALLS=0: only its entries and loops), so that a caller entered
+# once that makes many calls (a frame's drawing code, a message sent from each line) is as hot as the code it calls,
+# and lifted with it: left in the JIT, it crosses into the lifted code and back at each call (tools/aotjit/sitesprog.py:
+# frames 9.8-11.5 ms after the first tier-up against 6.6-7.1 in the JIT; lifted with it, 5.4-5.5)
+CALLS = LIVE and os.environ.get('CALLS', '1') != '0'
 assert NTARGETS >= 2 and NTARGETS & (NTARGETS - 1) == 0, 'NTARGETS: a power of 2'
 SITES = []
 GB = HYB.get('G', 16 << 20 if LIVE else 0)   # LIVE: the guest's memory at 16 MB, where the lifted modules have it
@@ -393,11 +398,13 @@ def translate(fstart, fend):
     def exit_store(): store_regs(written)
     def call_known(t, tail):
         if t not in fidx: f.i64c(t); f.op(0x10, 0); return
+        if CALLS and not tail: count()
         exit_store()
         if tail: f.op(0x12); f.b += uleb(fidx[t]); return
         f.op(0x10); f.b += uleb(fidx[t]); load_regs(used)
     def call_reg(i, reg, tail, link=None):
         kind, rw, n = regkind(i, reg)
+        if CALLS and not tail: count()
         f.get(NX + n); f.set(T64[2]); f.get(NX + n); f.i64c(CB); f.op(I64['sub']); f.set(T64[3])
         if link is not None: f.i64c(link); f.set(NX + 30)
         if LIVE:   # the profile's targets: NTARGETS slots a site, a target in the first free one of four from its hash
