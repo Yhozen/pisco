@@ -126,6 +126,11 @@
 #   a64flags tests/a64flags/run.sh: fixtures/a64flags (a compare whose flags fall through into another function's
 #            code) and fixtures/a64bench lifted with LIFTER_A64_FLAGS=abi (the flags in each chunk's locals) and
 #            compiled for this machine; the results must be the fixture's and the host's. About 3 s. Skipped like a64bench
+#   a64fma   tests/a64fma/run.sh: rt/linux-a64/a64.h's FMLA and FMADD (one rounding, Arm's NaNs) built for wasm
+#            against the same built for this machine, on 2 million cases; again built with relaxed SIMD
+#            (-DA64_WASM_RELAXED_FMA), single and double precision, when this Node's relaxed multiply-add is fused.
+#            About 2 s. Skipped without
+#            clang's wasm32 target, wasm-ld or node
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again)
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
@@ -381,7 +386,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64hle a64flags win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv shadow folded"
+default="build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64hle a64flags a64fma win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv shadow folded"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -859,6 +864,7 @@ for s in ${*:-$default}; do case $s in
   a64bench) if clang -print-targets 2> /dev/null | grep -q aarch64 && command -v ld.lld > /dev/null; then step a64bench tests/a64bench/run.sh; else echo "skip  a64bench: no clang with its AArch64 target, or no ld.lld"; fi ;;
   a64hle) if clang -print-targets 2> /dev/null | grep -q aarch64 && command -v ld.lld > /dev/null; then step a64hle tests/a64hle/run.sh; else echo "skip  a64hle: no clang with its AArch64 target, or no ld.lld"; fi ;;
   a64flags) if clang -print-targets 2> /dev/null | grep -q aarch64 && command -v ld.lld > /dev/null; then step a64flags tests/a64flags/run.sh; else echo "skip  a64flags: no clang with its AArch64 target, or no ld.lld"; fi ;;
+  a64fma) if clang -print-targets 2> /dev/null | grep -q wasm32 && command -v wasm-ld > /dev/null && command -v "${NODE:-node}" > /dev/null; then step a64fma tests/a64fma/run.sh; else echo "skip  a64fma: no clang with its wasm32 target, no wasm-ld or no node"; fi ;;
   win32)  LINES_SHOWN=4 step win32 win32 ;;
   win64)  step win64 win64 ;;
   ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
