@@ -342,6 +342,15 @@ time for the games):
   against 1,322,640 (2.3 % more) in other scenes. Its +9.8 % is not the lifted code alone: the second comparison is the one for
   the fixes.
 
+### AArch64
+
+The gate's programs are x86 ones, so they say nothing of the AArch64 front end (`crates/lifter/src/a64.rs`, which
+`tools/multiisa` uses). `fixtures/a64bench` is its own: fib, FNV, a heapsort, a float transform that clang turns
+into NEON, random loads, and two shapes iOS code has, Objective-C message sends through a dyld-style stub and C++
+virtual calls. `tests/run.sh a64bench` checks the lifted checksums against the host's; `tools/perf/a64/ab.sh
+<lifter> <lifter>` times two lifters' code in Node beside the same C compiled straight to wasm (`direct.wasm`, the
+most the lifted code could be). A change to the C the AArch64 front end writes says its numbers from there.
+
 ## How to measure
 
 ```sh
