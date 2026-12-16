@@ -6,7 +6,8 @@ measured:
   clang: 18.1.3 (Ubuntu), the AArch64, x86-64 and wasm32 targets
   node: 24.22.3
   host: the 4-core x86-64 test VM, nothing else running
-status: research; tools/aotjit and the lifter options it uses (LIFTER_A64_JIT, LIFTER_A64_ONLY, LIFTER_A64_TARGETS)
+status: research; tools/aotjit and the lifter options it uses (LIFTER_A64_JIT, LIFTER_A64_ONLY, LIFTER_A64_TARGETS);
+  the overnight branches a64-fma-test, a64-relaxed-fma, a64-hle and a64-flags
 ---
 
 # iOS in a tab with a JIT: what pisco's lifted code adds
@@ -35,8 +36,13 @@ compiles it.
   2.1 times. With the two other changes of this branch (below) and LTO, 2.3 and 2.25 times main's.
 - **The cost is compiling.** clang `-O2` took 0.4 s for the benchmark's 773 instructions (about 2,000 instructions
   a second, natively). So only hot code is worth lifting, in the background, and kept once compiled.
-- **Float and NEON stay slow in wasm**: the float transform at 4 to 5 times the same C compiled straight to wasm.
-  Exact AArch64 results (NaNs, fused multiply-adds, which wasm has not got) cost most of it.
+- **Float in wasm can be nearly twice as fast** where the browser fuses multiply-adds: wasm's relaxed SIMD
+  `relaxed_madd` is one fused instruction in V8 on x86 with FMA3 and on arm64, so `A64_WASM_RELAXED_FMA` (branch
+  `a64-relaxed-fma`) makes AArch64's `fmadd` and `fmla` one instruction there instead of a call to an exact `fmaf`:
+  the float transform 280 to 155 ms, the same checksum. Where relaxed SIMD does not fuse (or is missing: Safari),
+  the results would differ in the last bit, so a page has to test it first (`tests/a64fma/probe.c`).
+- **Big copies by the host**: `LIFTER_A64_HLE` (branch `a64-hle`) leaves memcpy, memmove, memset and bzero to the
+  host, one `memory.copy` or `memory.fill` in wasm: copies and fills 2 times faster than lifted.
 
 ## What was measured
 
@@ -93,6 +99,45 @@ Tried and dropped: wasm tail calls for a branch out of a chunk (`musttail`; no c
 common case (slower in V8, the function's size), `restrict` on guest memory (no change: clang already tells the
 guest's memory from the registers), `-msimd128` (no clear change).
 
+## The overnight branches
+
+Each is one commit or a few on top of the last, each with a test in `tests/run.sh`, none merged. In wasm, Node 24 on
+the x86 VM, median of 5 to 11, ms; all checksums the host build's:
+
+- **`a64-fma-test`**: `tests/a64fma`, 2 million single-precision fused multiply-adds (edge cases and random) run
+  in wasm against a64.h's `FMAS` built for this machine. It finds an unfused build (22,232 of 2 million differ).
+- **`a64-relaxed-fma`**: `A64_WASM_RELAXED_FMA` (needs `-msimd128 -mrelaxed-simd`): `FMAS` and `FMAD` through
+  `relaxed_madd`. 2 million cases each in single and double the same as the exact build's in Node 22 and 24, and
+  100 million random single-precision ones. Float 280 to 155, fnv 134 to 117, the rest the same. Off, the
+  compiled code is as before.
+- **`a64-hle`**: `LIFTER_A64_HLE=<file>`, `fixtures/a64copy` (ldp/stp loops of q registers, as
+  libsystem_platform's): 62.6 lifted, 42.1 with `-msimd128`, 30.5 with the host's `memory.copy` and `memory.fill`
+  (152.8 without `-mbulk-memory`).
+- **`a64-flags`**: `LIFTER_A64_FLAGS=abi`, N, Z, C and V in each chunk's locals (the AAPCS64 does not keep them
+  across calls). Natively fib 27 to 24, objc 177 to 163, virt 257 to 209; in V8 mixed (fib 36 to 32, virt 424 to
+  405, sort 578 to 597, objc with the JIT's targets and LTO 155 to 187), so off unless asked for.
+
+The relaxed fused multiply-add with the JIT's call targets and LTO, against main (median of 7; the benchmark has no
+big copies, and the flags are left off):
+
+| workload | the C straight to wasm | main | relaxed FMA, targets, LTO |
+|---|---|---|---|
+| fib | 4.4 | 33 | 31 |
+| fnv | 128 | 134 | 109 |
+| sort | 393 | 557 | 581 |
+| float | 52 | 292 | 162 |
+| gather | 207 | 176 | 193 |
+| objc | 84 | 351 | 154 |
+| virt | 149 | 574 | 260 |
+
+Tried and dropped tonight, each with the same checksums: the registers as a chunk's locals with stores before calls
+(sort 551 to 544, noise); the flags as locals with saves around calls (objc 342 to 400); an exact fused multiply-add
+from the double product and a check of the halfway case, in one lane (457, slower than the call) and four (290 to
+395); `fmla` as an f32x4 fused multiply-add with the NaN check (213) and without (143, but not exact); `-O1` and
+`-Os` (float 485 and 571); V8's `--wasm-inlining-call-indirect` and `--wasm-deopt` (no change). Compiling: clang
+`-O2` about 1,750 instructions a second, `-O1` 27 % faster; the lifter 20 ms for the benchmark; V8 compiles the
+lifted module in under 1 ms.
+
 ## How the two would work together in unkernel
 
 1. **kwemu's JIT stays the first tier.** It runs every instruction of iOS from the start, as now.
@@ -124,5 +169,9 @@ cache's) instead of an ELF; the registers in kwemu's CPU structure instead of gl
 - A profile in kwemu (instructions and entries a function, indirect targets), and a dump of it from a session of
   the iOS demo: the size of the hot set, and how often it changes.
 - The lift from memory or a Mach-O image, and the hand-off at a function's entry in kwemu.
-- Float and NEON in wasm: an exact single-precision fused multiply-add on four lanes at once (the product is exact
-  in double), and lanes kept as wasm SIMD values instead of bytes.
+- Float and NEON in wasm where relaxed SIMD does not fuse: lanes kept as wasm SIMD values instead of bytes. (The
+  exact fused multiply-add from the double product was tried: slower than the call, above.)
+- A translation cache for the shared frameworks: the dyld shared cache is the same on every visitor's machine of one
+  iOS build, so its hot functions' lifted modules could be compiled once a visitor and kept in the browser's storage
+  (OPFS), keyed by the code's hash, never sent anywhere.
+- Lifting in workers: clang per function, several at once, so the second tier catches up sooner after a launch.
