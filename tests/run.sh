@@ -116,10 +116,6 @@
 #            read the thread pointer TPIDRRO_EL0, other codes change nothing, other calls stop the program), built with
 #            this machine's clang; the cases that differ are tests/a64svc/known.txt's. a2c-rt.c's copy has the same lines
 #   a64bench tests/a64bench/run.sh: fixtures/a64bench (seven workloads, among them Objective-C-shaped message sends
-#   a64a2w   tests/a64a2w/run.sh: tools/aotjit/a2w.py (a simple AArch64-to-wasm translator, the JIT tools/aotjit/vsjit.sh
-#            measures pisco against) on fixtures/a64bench, its registers in locals and in memory: the integer
-#            workloads' checksums in Node must be the straight C's. About 8 s. Skipped without clang's AArch64 and
-#            wasm32 targets, ld.lld, wasm-ld, node or python3's capstone
 #            and C++-shaped virtual calls) built for aarch64 Linux, lifted, compiled for this machine and run; each
 #            checksum must be the host's. Then, with Unicorn, tools/aotjit/run.sh: a JIT's profile, the mix of JIT
 #            and lifted code, the lift with the call targets the JIT saw; the same checksums. About 40 s, 5 without
@@ -139,6 +135,14 @@
 #            (svc #0x80 between register writes and reads), fixtures/a64copy with the host's memcpy and memset, and
 #            fixtures/a64bench, with the flags local too, compiled for this machine; then the JIT's mix where Unicorn
 #            is. The results must be the fixture's and the host's. About 25 s. Skipped like a64bench
+#   a64a2w   tests/a64a2w/run.sh: tools/aotjit/a2w.py (a simple AArch64-to-wasm translator, the JIT tools/aotjit/vsjit.sh
+#            measures pisco against) on fixtures/a64bench, its registers in locals and in memory: the integer
+#            workloads' checksums in Node must be the straight C's. About 8 s. Skipped without clang's AArch64 and
+#            wasm32 targets, ld.lld, wasm-ld, node or python3's capstone
+#   a64hyb   tests/a64hyb/run.sh: tools/aotjit/hybrid.sh's mix of a2w.py's code and pisco's lifted code in one wasm
+#            process, with four sets of hot chunks (the send, some methods, the loops, nearly all): fib's, objc's and
+#            virt's checksums must be the JIT's and the lifted code's. About 25 s. Skipped as a64a2w is, or without
+#            llvm-nm
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again)
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
@@ -394,7 +398,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64a2w a64hle a64flags a64fma a64xregs win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv shadow folded"
+default="build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64a2w a64hyb a64hle a64flags a64fma a64xregs win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv shadow folded"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -875,6 +879,7 @@ for s in ${*:-$default}; do case $s in
   a64fma) if clang -print-targets 2> /dev/null | grep -q wasm32 && command -v wasm-ld > /dev/null && command -v "${NODE:-node}" > /dev/null; then step a64fma tests/a64fma/run.sh; else echo "skip  a64fma: no clang with its wasm32 target, no wasm-ld or no node"; fi ;;
   a64xregs) if clang -print-targets 2> /dev/null | grep -q aarch64 && command -v ld.lld > /dev/null; then step a64xregs tests/a64xregs/run.sh; else echo "skip  a64xregs: no clang with its AArch64 target, or no ld.lld"; fi ;;
   a64a2w) if clang -print-targets 2> /dev/null | grep -q aarch64 && clang -print-targets 2> /dev/null | grep -q wasm32 && command -v ld.lld > /dev/null && command -v wasm-ld > /dev/null && command -v "${NODE:-node}" > /dev/null && python3 -c 'import capstone' 2> /dev/null; then step a64a2w tests/a64a2w/run.sh; else echo "skip  a64a2w: no clang with its AArch64 and wasm32 targets, ld.lld, wasm-ld, node or python3's capstone"; fi ;;
+  a64hyb) if clang -print-targets 2> /dev/null | grep -q aarch64 && clang -print-targets 2> /dev/null | grep -q wasm32 && command -v ld.lld > /dev/null && command -v wasm-ld > /dev/null && command -v llvm-nm > /dev/null && command -v "${NODE:-node}" > /dev/null && python3 -c 'import capstone' 2> /dev/null; then step a64hyb tests/a64hyb/run.sh; else echo "skip  a64hyb: no clang with its AArch64 and wasm32 targets, ld.lld, wasm-ld, llvm-nm, node or python3's capstone"; fi ;;
   win32)  LINES_SHOWN=4 step win32 win32 ;;
   win64)  step win64 win64 ;;
   ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
