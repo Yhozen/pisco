@@ -39,6 +39,9 @@ jobs:
       - name: setup
         run: |
           sudo apt-get install -y -q lld   # lld-link: the Rust fixtures' linker
+          # the AArch64 steps a64a2w, a64hyb, a64live (python3's capstone) and a64ic, a64hyb (llvm-nm, llvm-objdump)
+          sudo apt-get install -y -q llvm
+          python3 -m pip install -q --user --break-system-packages capstone==5.0.6
           tools/setup-toolchain.sh wasi mingw rust naga reuse musl
       - name: toolchains saved (main)
         if: env.SAVE == 'true' && steps.toolchain.outputs.cache-hit != 'true'
