@@ -527,8 +527,8 @@ what they were. The profile of the
 draw path, taken before anything was changed, said the opposite of what was expected: the software GPU, not our
 code, is the limit on that machine. The page thread's share was halved all the same, since a real GPU leaves it as
 the cost; that it helps there is not measured.
-The speed gate on that busy machine failed once and passed once, within its noise, so the new draw and ring reader
-were merged behind a switch: `SW_GPU_DRAWS=before` takes the old ones, and the fixture checks both give the same
+The speed gate on that busy machine failed once and passed once, within its noise (on GitHub's runner it passed:
+-0.8 % in Narbacular Drop's level), and the new draw and ring reader were merged behind a switch: `SW_GPU_DRAWS=before` takes the old ones, and the fixture checks both give the same
 pixels.
 
 A fixture found a fault in a checker: the null back end compared a depth buffer with level 0 of a texture when the

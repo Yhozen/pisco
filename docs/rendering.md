@@ -218,7 +218,8 @@ on a 4-core VM that was not quiet: the same base code moved 13 % from one run to
 window failed once (+4.0 % of CPU time, +0.5 % of wall time) and passed once (+2.6 %). The fixtures failed once on
 `bench float` (33 ms against 32, a clock of 1 ms) and passed once. The ring's two readers were then alternated on one
 image, eight sessions each: the least time is the same (1.90 ms a frame in the level before, 1.88 after; 7,532 ms of
-CPU for the session both). It has not been run on a quiet machine.
+CPU for the session both). On GitHub's runner (the pull request's `proofs` run) the gate passed: Narbacular Drop's
+level 1.386 ms a frame before, 1.375 after (-0.8 %), its tutorial +1.4 % (limit 10), Tag's gun window -0.7 %.
 
 ## Not done
 
@@ -229,7 +230,6 @@ CPU for the session both). It has not been run on a quiet machine.
   checked by the fixture only.
 - **Direct3D 11, Direct3D 12, Vulkan**: no render scale (above). Their forced anisotropy is written and not run.
 - **The fixture under Wine.** Its expected lines were computed, not recorded from the oracle.
-- **The speed gate on a quiet machine** (above): one run of two failed here, within this machine's noise.
 - **A default for an app.** The options are the player's. A recipe or a listing cannot ask for them yet; that would
   be a key in the spec.
 - **Anything that guesses.** No temporal filter, no sharpening, no upscaler: each trades the app's pixels for
