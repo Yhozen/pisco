@@ -10,9 +10,13 @@ sha2 = "0.10"
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 serde_json = "1"
 miniz_oxide = "0.9"
-# the extractors a recipe's steps need, read inside pisco (no outside tool on any machine): Inno Setup, cabinets
-inno = { version = "0.7", features = ["extract"] }
+# the extractors a recipe's steps need, read inside pisco (no outside tool on any machine): Inno Setup, cabinets.
+# inno is crates.io's 0.7.6 carried here with one change, a file entry's condition kept (crates/third_party/inno)
+inno = { path = "../third_party/inno", features = ["extract"] }
 cab = "0.6"
+# a GOG Galaxy installer's file parts: each a zlib stream, each file checked by its MD5 (both already the inno crate's)
+flate2 = "1"
+md5 = { package = "md-5", version = "0.11", default-features = false }
 # kill(2), for a stopped build's leftovers and `pisco serve`'s jobs (none under WASI)
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/spec.sh: the specification (docs/spec/) and what pisco does are the same lists.
-#   1. the keys of a recipe, pisco's hints, the extract kinds, CPU features, DLL choices, quirks and [input.steam]'s keys: the rows between
+#   1. the keys of a recipe, pisco's hints, the extract kinds, CPU features, DLL choices, quirks, [input.steam]'s and [[input.beside]]'s keys: the rows between
 #      the markers of docs/spec/recipe.md, and what `pisco recipe --keys` prints, the same in both directions
 #   2. the config's fields and the layer roles of docs/spec/image.md: the schema's (config.schema.json) and pisco's;
 #      drive.json's fields (an image over HTTP), web/image.mjs's
@@ -31,6 +31,7 @@ same "CPU features" "$(marked docs/spec/recipe.md cpu-features words)" "$(of cpu
 same "DLL choices" "$(marked docs/spec/recipe.md dll-choices)" "$(of dll-choice)"
 same "quirks" "$(marked docs/spec/recipe.md quirks)" "$(of quirk)"
 same "steam keys" "$(marked docs/spec/recipe.md steam)" "$(of steam-key)"
+same "beside keys" "$(marked docs/spec/recipe.md beside)" "$(of beside-key)"
 same "base keys" "$(marked docs/spec/base.md base-keys)" "$(of base-key)"
 # PISCO on this computer (docs/spec/local.md): the API's routes, the events and the steps are pisco serve's
 local=$($P serve --list)
@@ -61,6 +62,10 @@ node tools/gen-host-spec.mjs --check > $T/host.txt || { cat $T/host.txt; fail=1;
 # every recipe is read, and is in the folder of its name (docs/spec/distribution.md#sources)
 n=0; for r in recipes/*/; do $P recipe "$r" --json > $T/r.json 2> $T/err || { echo "$r: $(cat $T/err)"; fail=1; }; n=$((n + 1))
   [ "$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).name' $T/r.json 2>/dev/null)" = "$(basename $r)" ] || { echo "$r: not the folder of its name"; fail=1; }; done
+# accepted: an input with files beside it ([[input.beside]]) and an innosetup step's language, as --json gives them
+sed 's/^where = .*/&\n[[input.beside]]\nfile = "Tag_setup-1.bin"\nsize = 5\nsha256 = "bb69d916e788c6a658e4b75e945efd6960ce4ddef1f5cc0ce6db86efccbe8113"/; s/^input = "installer"/&\nlanguage = "fr-FR"\nmap = { commonappdata = "-" }/' recipes/tag/recipe.toml > $T/recipe.toml
+$P recipe $T --json > $T/r.json 2> $T/err || { echo "an input with files beside it: $(cat $T/err)"; fail=1; }
+[ "$(node -p 'const r = JSON.parse(require("fs").readFileSync(process.argv[1])); JSON.stringify(r.inputs[0].beside)' $T/r.json 2>/dev/null)" = '[{"file":"Tag_setup-1.bin","sha256":"bb69d916e788c6a658e4b75e945efd6960ce4ddef1f5cc0ce6db86efccbe8113","size":5}]' ] || { echo "pisco recipe --json: not the input's beside: $(head -c 300 $T/r.json)"; fail=1; }
 # refused: each line a change made to recipes/tag/recipe.toml (sed), and a word the error must have
 bad=0
 while IFS='|' read -r change want; do
@@ -107,6 +112,13 @@ s/^where = .*/&\nsteam = { app = 1, manifest = "12" }/|manifest is a depot's
 s/^where = .*/&\nsteam = { app = 1, depot = 2, manifest = 12 }/|a string of digits
 s/^where = .*/&\nsteam = { app = 1, path = "..\/x" }/|below the app's folder
 s/^where = .*/&\nsteam = 1812390/|a table
+s/^where = .*/&\nbeside = [{ file = "Tag_setup-1.bin", size = 1 }]/|sha256, one sha256
+s/^where = .*/&\nbeside = [{ file = "..\/x.bin", size = 1, sha256 = "bb69d916e788c6a658e4b75e945efd6960ce4ddef1f5cc0ce6db86efccbe8113" }]/|a name in the input's folder
+s/^where = .*/&\nbeside = [{ file = "x.bin", size = 1, sha = "x" }]/|sha is not a key of it
+s/^where = .*/&\nbeside = { file = "x.bin" }/|a list of tables
+/^url = /d;/^size = /d;s/^sha256 = .*/unpinned = "any"\nbeside = [{ file = "x.bin", size = 1, sha256 = "bb69d916e788c6a658e4b75e945efd6960ce4ddef1f5cc0ce6db86efccbe8113" }]/|beside is for a file input pinned
+s/^input = "installer"/&\nlanguage = "en US"/|language: a language as the installer names it
+s/^input = "installer"/&\nlanguage = 1/|language: a language as the installer names it
 EOF
 [ $fail = 0 ] && echo "the spec's lists are pisco's ($(echo "$keys" | wc -l) names); $n recipes read; $bad wrong recipes refused, each saying why; $sessions sessions read"
 exit $fail
