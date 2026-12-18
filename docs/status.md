@@ -78,6 +78,14 @@ are locked with `pisco build --lock` from the user's own copies; desire's C++ ru
   (headless Chrome on Linux decodes no HEVC). The page's modules: nearly all lifted whole, since the page's runs take
   paths no training run took, 1,442 MB (`tools/android/page-lift.mjs`); there its login screen's username field is
   tapped and typed into (AR4).
+- **The picture** ([rendering.md](rendering.md), experimental options of the player): `scale=<1..4>` draws a
+  Direct3D 9 or OpenGL app's targets with that many texels a pixel while the app keeps the size it asked for;
+  `aniso=<2..16>` filters anisotropically where the app filters linearly; `present=display` draws the frame by area
+  into the screen's own pixels (the default only with a scale: the pass costs a software GPU 9 to 22 ms a frame and
+  is not measured on a real one). With no option Narbacular Drop's 13 shots are the same bytes as before; at `scale=2` they are
+  1280x960 and, averaged, the plain ones within 2 of 255. A draw on the explicit records costs the page's thread half
+  of what it did (2,000 draws a frame: 13.2 ms to 6.5 ms); `SW_GPU_DRAWS=before` takes the old draw and ring reader. Checked by `tests/run.sh picture` on a Direct3D 9 program
+  of our own. Measured on SwiftShader only: no frame rate of a real GPU; OpenGL and Tag not run with a scale.
 - **App images**: `pisco build` makes an image FROM one base per runtime (`bases/`), the only list of the
   runtime's files; one app of each base is built twice with empty caches to equal digests (`tests/run.sh images`).
 

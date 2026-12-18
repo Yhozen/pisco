@@ -30,6 +30,9 @@ event on its own window (for a page that opens it in a window of its own); it ta
 | `mute=1`, `volume=<0..1>` | the sound at the start |
 | `state=<name>` | keep the app's state in a file in this browser ([below](#the-apps-state-version-2)); the player then speaks version 2 |
 | `touch=<controls>` | experimental ([below](#touch)): the gamepad's controls to draw over the picture on a touchscreen, as the catalogue's `play` link gives them from the app's listing |
+| `scale=<1..4>` | experimental ([rendering.md](rendering.md)): a Direct3D 9 or OpenGL app's frame drawn with that many texels a pixel each way, then averaged into the screen's pixels. The app sees the size it asked for. Other apps ignore it |
+| `aniso=<2..16>` | experimental ([rendering.md](rendering.md#anisotropy)): anisotropic filtering of that degree wherever the app filters a texture linearly |
+| `present=display` or `present=frame` | experimental ([rendering.md](rendering.md#the-frame-into-the-displays-pixels)): `display`, the canvas has the screen's own pixels and the frame is drawn into them by area (the default with `scale`); `frame`, the canvas has the frame's size and the page stretches it (the default without, as before) |
 
 The developer's options (`pace`, `hash`, `probe`, `capture`, `SW_*`) are in the header of `web/browser/main.js`.
 
@@ -207,6 +210,9 @@ With `STATE_IMAGE=<a machine's image>` (and `STATE_MORE`, more options for it), 
 from in the page loaded again. Not checked there:
 `isolation` (the test's server always sends the headers), full screen and the keyboard lock (headless Chrome), a
 gamepad.
+
+The picture's options (`scale`, `aniso`, `present`) are checked by `tests/gfx/picture.sh` (`tests/run.sh picture`), on a
+Direct3D 9 program of our own ([rendering.md](rendering.md#checked-by)).
 
 Touch is checked by `tests/gfx/doomtouch-chrome.mjs` (in `tests/run.sh doominput`): Doom with its listing's controls
 on a phone's screen in headless Chrome (844 by 390, touch emulation), touched with DevTools touch events, and what

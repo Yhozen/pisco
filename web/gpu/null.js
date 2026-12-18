@@ -127,7 +127,8 @@ export function startNull(memory, addr, { dir, log, wide = false }) {
       const p = readPass(g, at), c = res.get(p.color), d = p.depth ? res.get(p.depth) : null; count.passes++; target = null;
       trace(`pass colour ${p.color} level ${p.mip} depth ${p.depth}${p.clearColor ? ' clear colour' : ''}${p.clearDepth != null ? ' clear depth' : ''}`);
       if (!c || c.dim === 0 || !(c.flags & 1)) { wrong(`a pass on ${p.color}, which is no render target`); break; }
-      if (p.depth && (!d || !(d.flags & 2) || d.width !== c.width || d.height !== c.height)) { wrong(`a pass with depth buffer ${p.depth}, which is none or of another size`); break; }
+      // (the depth buffer has the size of the level drawn into: level 1 of a 32x32 texture takes a 16x16 one)
+      if (p.depth && (!d || !(d.flags & 2) || d.width !== Math.max(1, c.width >> p.mip) || d.height !== Math.max(1, c.height >> p.mip))) { wrong(`a pass with depth buffer ${p.depth}, which is none or of another size`); break; }
       target = { color: c, depth: d, colorId: p.color }; break;
     }
     case GPU.R_VIEWPORT: trace(`viewport ${Array.from(g.f32.subarray(at / 4, at / 4 + 6)).join(' ')}`); break;
@@ -152,6 +153,7 @@ export function startNull(memory, addr, { dir, log, wide = false }) {
     default: break;
     }
   }
+  // (SW_GPU_DRAWS=before: the ring read as before, ring.js runBefore; docs/rendering.md#the-switch)
   ring.run(async (op, at, n) => {
     const w = words(g, at, isExplicit(op) ? Math.min(n >> 2, 16) : n >> 2);   // an explicit record's first words: its bytes (a texture's) are not copied
     switch (op) {
@@ -200,7 +202,7 @@ export function startNull(memory, addr, { dir, log, wide = false }) {
     case GPU.R_PRESENT: trace(`present ${w[0]} token ${w[1]}`); presents++; ring.set(GPU.H_PRESENTS, presents); ring.bump(); break;
     default: if (isExplicit(op)) explicit(op, at, w); else trace(`record ${R[op] || op} (${n} bytes)`);
     }
-  });
+  }, process.env.SW_GPU_DRAWS === 'before');
   return { get presents() { return presents; }, get missing() { return missing; }, get errors() { return count.errors; },
     // one line about the explicit records, or '' if there were none
     summary: () => (count.records ? `gpu (null back end): ${count.shaders} shaders, ${count.pipelines} pipelines, ${count.samplers} samplers, ${count.passes} passes, ${count.draws} draws (${count.indices} vertices), `

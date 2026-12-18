@@ -13,14 +13,20 @@
 import { GPU } from './cmd.gen.js';
 import { readShader, readSampler, readPipeline, readPass, readViewport, readDraw } from './records.js';
 
-export function startExplicit({ device, g, res, view, writeBuf, log, stats, tables, texelBytes, renamed = () => {} }) {
+export function startExplicit({ device, g, res, view, writeBuf, log, stats, tables, texelBytes, renamed = () => {}, aniso = 0, before = false }) {
   const { FORMATS, VERTEX_FORMATS, BLEND, BLEND_OP, COMPARE, TOPOLOGY, ADDRESS } = tables;
   const shaders = new Map(), samplers = new Map(), pipelines = new Map(), layouts = new Map();
   const align = device.limits.minUniformBufferOffsetAlignment;
-  const arena = { size: 4 << 20, used: 0, cpu: null, gpu: null };
+  const arena = { size: 4 << 20, used: 0, cpu: null, u32: null, gpu: null };
   const n = stats.explicit = { shaders: 0, pipelines: 0, passes: 0, draws: 0, submits: 0, renames: 0, orderedFlushes: 0, bufferWrites: 0, textureWrites: 0, readbacks: 0, bindGroups: 0, skipped: {} };
+  const said = new Set(), once = (text) => { if (!said.has(text)) { said.add(text); log(text); } };
   const skip = (why) => { n.skipped[why] = (n.skipped[why] || 0) + 1; };
   let enc = null, pass = null, target = null, viewport = null, current = null, retired = [];
+  // what the open pass has set (a draw sets only what differs): the pipeline (`current`), each slot's vertex buffer
+  // and offset, the index buffer; and two counts a bind group found again is checked by: resources that went (`gone`)
+  // and encoders submitted (`flushes`: `used` is empty after each)
+  const vbSet = [], vbOff = [], vbs = [], dyn = new Uint32Array(1);
+  let ibSet = null, ibOff = -1, ib32 = false, gone = 0, flushes = 0;
   const used = new Set();   // what the open encoder's passes read or draw into: not to be written or destroyed under it
 
   // ---- objects ----
@@ -34,7 +40,12 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, tabl
     const s = readSampler(g, at), lin = (b) => (b ? 'linear' : 'nearest');
     const d = { addressModeU: ADDRESS[s.u] || 'clamp-to-edge', addressModeV: ADDRESS[s.v] || 'clamp-to-edge', addressModeW: ADDRESS[s.w] || 'clamp-to-edge',
       magFilter: lin(s.mag), minFilter: lin(s.min), mipmapFilter: lin(s.mip), lodMaxClamp: s.maxLod };
-    if (s.anisotropy > 1 && s.mag && s.min && s.mip) d.maxAnisotropy = Math.min(16, s.anisotropy);
+    // (the host's anisotropy, backend.js `aniso`: where the app filters linearly both ways; WebGPU wants the mip filter
+    // linear with it, and the levels the sampler may read stay the app's, lodMaxClamp)
+    const forced = aniso > 1 && s.mag && s.min, most = Math.max(forced ? aniso : 1, s.anisotropy > 1 && s.mag && s.min && s.mip ? s.anisotropy : 1);
+    if (forced) d.mipmapFilter = 'linear';
+    if (most > 1) d.maxAnisotropy = Math.min(16, most);
+    if (samplers.has(s.id)) gone++;   // (an id given again: no bind group found by it is the same)
     samplers.set(s.id, { id: s.id, gpu: device.createSampler(d) });
   }
   // a bind layout, shared by the pipelines that list the same bindings; its bind groups hang off it (and off textures)
@@ -47,7 +58,7 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, tabl
         : b.kind === GPU.BIND_SAMPLER ? { binding: b.binding, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } }
         : { binding: b.binding, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float', viewDimension: viewDim(b.kind) } }));
       const group = device.createBindGroupLayout({ entries });
-      l = { sig, bindings, group, pipeline: device.createPipelineLayout({ bindGroupLayouts: [group] }), plain: null };
+      l = { sig, bindings, group, pipeline: device.createPipelineLayout({ bindGroupLayouts: [group] }), plain: null, kinds: bindings.map((b) => b.kind), table: new Array(64) };
       layouts.set(sig, l);
     }
     return l;
@@ -87,7 +98,7 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, tabl
     const key = tex ? `${l.sig}|${items.map((x) => x?.id ?? '').join(',')}` : '';
     let bg = tex ? cache.get(key) : l.plain;
     if (bg) return bg;
-    if (!arena.gpu) { arena.cpu = new Uint8Array(arena.size); arena.gpu = device.createBuffer({ size: arena.size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); }
+    if (!arena.gpu) { arena.cpu = new Uint8Array(arena.size); arena.u32 = new Uint32Array(arena.cpu.buffer); arena.gpu = device.createBuffer({ size: arena.size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); }
     const entries = l.bindings.map((b, i) => ({ binding: b.binding, resource: b.kind === GPU.BIND_UNIFORM ? { buffer: arena.gpu, offset: 0, size: b.size }
       : b.kind === GPU.BIND_SAMPLER ? items[i].gpu : view(items[i], { format: items[i].format, dim: viewDim(b.kind), mip: 0, mips: items[i].mips }) }));
     bg = device.createBindGroup({ layout: l.group, entries }); n.bindGroups++;
@@ -99,11 +110,12 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, tabl
   const endPass = () => { if (pass) { pass.end(); pass = null; } };
   function applyViewport() {
     if (!pass || !viewport || !target) return;
-    const W = Math.max(1, target.color.width >> target.mip), H = Math.max(1, target.color.height >> target.mip), v = viewport, clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
-    const x = clamp(v.x, 0, W), y = clamp(v.y, 0, H), lo = clamp(v.minDepth, 0, 1);
-    pass.setViewport(x, y, clamp(v.width, 0, W - x), clamp(v.height, 0, H - y), lo, clamp(v.maxDepth, lo, 1));
-    const sx = clamp(v.scissor[0], 0, W), sy = clamp(v.scissor[1], 0, H);
-    pass.setScissorRect(sx, sy, clamp(v.scissor[2], 0, W - sx), clamp(v.scissor[3], 0, H - sy));
+    // (k: the target's scale, backend.js createResource: the records' rectangles are in the app's pixels)
+    const k = target.color.scale || 1, W = Math.max(1, (target.color.width * k) >> target.mip), H = Math.max(1, (target.color.height * k) >> target.mip), v = viewport, clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+    const x = clamp(v.x * k, 0, W), y = clamp(v.y * k, 0, H), lo = clamp(v.minDepth, 0, 1);
+    pass.setViewport(x, y, clamp(v.width * k, 0, W - x), clamp(v.height * k, 0, H - y), lo, clamp(v.maxDepth, lo, 1));
+    const sx = clamp(v.scissor[0] * k, 0, W), sy = clamp(v.scissor[1] * k, 0, H);
+    pass.setScissorRect(sx, sy, clamp(v.scissor[2] * k, 0, W - sx), clamp(v.scissor[3] * k, 0, H - sy));
   }
   // begins the pass on `target`: with the clears a GPU_R_PASS asked for, or (again, after a submit) loading everything
   function open(clear = {}) {
@@ -114,15 +126,30 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, tabl
       desc.depthStencilAttachment = { view: view(d, { format: d.format, dim: '2d' }), depthLoadOp: clear.clearDepth != null ? 'clear' : 'load', depthClearValue: Math.min(1, Math.max(0, clear.clearDepth ?? 1)), depthStoreOp: 'store' };
       if (d.format.includes('stencil')) Object.assign(desc.depthStencilAttachment, { stencilLoadOp: clear.clearStencil != null ? 'clear' : 'load', stencilClearValue: clear.clearStencil ?? 0, stencilStoreOp: 'store' });
     }
-    pass = enc.beginRenderPass(desc); current = null;
+    pass = enc.beginRenderPass(desc); current = null; vbSet.length = 0; ibSet = null;
     used.add(c); if (d) used.add(d);
     applyViewport();
   }
+  // A depth buffer drawn at another scale than the pass's target (a target that is not scaled, a level of a texture
+  // with more, with the device's scaled depth buffer): WebGPU wants the two of one size, so the pass draws with a depth
+  // texture of the buffer's own at the target's scale (d.alts). That is the same as long as what is drawn there starts
+  // from a depth clear or does not test depth, as rt/windows-x86/d3d9_gpu.c's own part of a larger depth buffer is
+  const depthAt = (d, k) => {
+    if ((d.scale || 1) === k) return d;
+    const m = d.alts ??= new Map(); let a = m.get(k);
+    if (!a) {
+      a = { id: d.id, dim: 2, format: d.format, width: d.width, height: d.height, depth: 1, mips: 1, samples: 1, scale: k, views: new Map(),
+        gpu: device.createTexture({ size: { width: d.width * k, height: d.height * k }, format: d.format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }) };
+      m.set(k, a); stats.scaled.depthAlts++;
+      once(`gpu: depth buffer ${d.id} (drawn ${d.scale || 1}x) with a target drawn ${k}x: that target gets a depth texture of its own`);
+    }
+    return a;
+  };
   function beginPass(at) {
     const p = readPass(g, at), c = res.get(p.color), d = p.depth ? res.get(p.depth) : null;
     endPass(); n.passes++;
     if (!c || c.dim === 0 || (p.depth && !d)) { target = null; skip('a pass on a target that does not exist'); return; }
-    target = { color: c, mip: p.mip, depth: d };
+    target = { color: c, mip: p.mip, depth: d && depthAt(d, c.scale || 1), depthOf: d };
     open(p);
   }
   // what was recorded goes to the GPU; the pass, if one was open, is begun again by the next draw
@@ -131,7 +158,7 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, tabl
     if (!enc) return;
     if (arena.used) device.queue.writeBuffer(arena.gpu, 0, arena.cpu, 0, Math.ceil(arena.used / 4) * 4);
     device.queue.submit([enc.finish()]); n.submits++;
-    enc = null; arena.used = 0; used.clear(); current = null;
+    enc = null; arena.used = 0; used.clear(); current = null; flushes++;
     if (retired.length) { const list = retired; retired = []; device.queue.onSubmittedWorkDone().then(() => { for (const b of list) b.destroy(); }); }
   }
 
@@ -149,24 +176,66 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, tabl
   function writeTexture(at) {
     const w = g.u32, i = at / 4, r = res.get(w[i]);
     if (!r || r.dim === 0) return skip('a write to a texture that does not exist');
-    if (used.has(r)) { flush(); n.orderedFlushes++; }
     const width = w[i + 5], height = w[i + 6], depth = w[i + 7], pitch = w[i + 8];
+    if ((r.scale || 1) > 1) return writeScaled(r, w[i + 2], w[i + 3], width, height, pitch, new Uint8Array(g.buf, at + 36, pitch * height));
+    if (used.has(r)) { flush(); n.orderedFlushes++; }
     const dst = { texture: r.gpu, mipLevel: w[i + 1], origin: { x: w[i + 2], y: w[i + 3], z: w[i + 4] } }, layout = { bytesPerRow: pitch, rowsPerImage: height }, size = { width, height, depthOrArrayLayers: depth };
     const src = new Uint8Array(g.buf, at + 36, pitch * height * depth); n.textureWrites++;
     if (shared) { try { device.queue.writeTexture(dst, src, layout, size); return; } catch { shared = false; } }
     device.queue.writeTexture(dst, src.slice(), layout, size);
   }
 
+  // ---- a target drawn larger than the app made it (r.scale): its writes and read-backs are in the app's pixels ----
+  // up: a texel the app wrote fills its scale x scale texels; down: a pixel read back is the average of its texels
+  const scaleModule = device.createShaderModule({ code: `
+struct S { origin: vec2f, scale: f32, pad: f32 };
+@group(0) @binding(0) var t: texture_2d<f32>;
+@group(0) @binding(1) var<uniform> s: S;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); return vec4f(p * vec2f(2, -2) + vec2f(-1, 1), 0, 1); }
+@fragment fn up(@builtin(position) p: vec4f) -> @location(0) vec4f { return textureLoad(t, vec2i((p.xy - s.origin) / s.scale), 0); }
+@fragment fn down(@builtin(position) p: vec4f) -> @location(0) vec4f {
+  let k = i32(s.scale); let q = vec2i(p.xy) * k; var sum = vec4f(0);
+  for (var y = 0; y < k; y++) { for (var x = 0; x < k; x++) { sum += textureLoad(t, q + vec2i(x, y), 0); } }
+  return sum / f32(k * k);
+}` });
+  const scalePipes = new Map();
+  const scalePipe = (entry, format) => { const key = `${entry}|${format}`; let p = scalePipes.get(key); if (!p) scalePipes.set(key, p = device.createRenderPipeline({ layout: 'auto', vertex: { module: scaleModule, entryPoint: 'vs' }, fragment: { module: scaleModule, entryPoint: entry, targets: [{ format }] }, primitive: { topology: 'triangle-list' } })); return p; };
+  const scaleGroup = (pl, source, x, y, k) => {
+    const ub = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(ub, 0, new Float32Array([x, y, k, 0])); retired.push(ub);
+    return device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: [{ binding: 0, resource: source }, { binding: 1, resource: { buffer: ub } }] });
+  };
+  // A write of the app's pixels (UpdateSurface, a locked back buffer, glDrawPixels' texture is not a target): into a
+  // texture of their own size, then drawn into the target, in order with the passes recorded (no submit needed)
+  function writeScaled(r, x, y, width, height, pitch, src) {
+    if (r.format.startsWith('depth')) return skip('a write to a depth buffer drawn larger');
+    const k = r.scale, st = device.createTexture({ size: { width, height }, format: r.format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    const dst = { texture: st }, layout = { bytesPerRow: pitch, rowsPerImage: height }, size = { width, height }; n.textureWrites++;
+    if (shared) { try { device.queue.writeTexture(dst, src, layout, size); } catch { shared = false; } }
+    if (!shared) device.queue.writeTexture(dst, src.slice(), layout, size);
+    endPass(); enc ??= device.createCommandEncoder();
+    const pl = scalePipe('up', r.format), p = enc.beginRenderPass({ colorAttachments: [{ view: view(r, { format: r.format, dim: '2d' }), loadOp: 'load', storeOp: 'store' }] });
+    p.setPipeline(pl); p.setBindGroup(0, scaleGroup(pl, st.createView(), x * k, y * k, k)); p.setScissorRect(x * k, y * k, width * k, height * k); p.draw(3); p.end();
+    used.add(r); retired.push(st); stats.scaled.writes++;
+  }
+
   // a level of a texture back into guest memory: what was recorded runs first; the ring moves on once the bytes are there
   async function readTexture(at) {
     const w = g.u32, i = at / 4, r = res.get(w[i]), mip = w[i + 1], layer = w[i + 2], width = w[i + 3], height = w[i + 4], dstPitch = w[i + 5], dst = g.addr(w[i + 6], w[i + 7]);
     if (!r || r.dim !== 2) return skip('a read of a texture that does not exist');
+    if ((r.scale || 1) > 1 && r.format.startsWith('depth')) return skip('a read of a depth buffer drawn larger');
     flush();
     const bpp = texelBytes(r.format), row = width * bpp, pitch = Math.ceil(row / 256) * 256;
     const rb = device.createBuffer({ size: pitch * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), e = device.createCommandEncoder();
-    e.copyTextureToBuffer({ texture: r.gpu, mipLevel: mip, origin: { x: 0, y: 0, z: layer } }, { buffer: rb, bytesPerRow: pitch }, { width, height });
+    let from = { texture: r.gpu, mipLevel: mip, origin: { x: 0, y: 0, z: layer } }, small = null;
+    if ((r.scale || 1) > 1) {   // (a target drawn larger: its pixels as the app has them, each the average of its texels)
+      small = device.createTexture({ size: { width: r.width, height: r.height }, format: r.format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+      const pl = scalePipe('down', r.format), p = e.beginRenderPass({ colorAttachments: [{ view: small.createView(), loadOp: 'clear', clearValue: [0, 0, 0, 0], storeOp: 'store' }] });
+      p.setPipeline(pl); p.setBindGroup(0, scaleGroup(pl, view(r, { format: r.format, dim: '2d' }), 0, 0, r.scale)); p.draw(3); p.end();
+      from = { texture: small }; stats.scaled.reads++;
+    }
+    e.copyTextureToBuffer(from, { buffer: rb, bytesPerRow: pitch }, { width, height });
     device.queue.submit([e.finish()]); n.submits++;
-    await rb.mapAsync(GPUMapMode.READ); n.readbacks++;
+    await rb.mapAsync(GPUMapMode.READ); n.readbacks++; small?.destroy();
     const src = new Uint8Array(rb.getMappedRange()); g.refresh();
     const n8 = Math.min(row, dstPitch);
     for (let y = 0; y < height; y++) new Uint8Array(g.buf, dst + y * dstPitch, n8).set(src.subarray(y * pitch, y * pitch + n8));
@@ -174,7 +243,62 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, tabl
   }
 
   // ---- draws ----
+  // A draw is read from the ring's words where they are, and nothing is made for it that the draws before left: its
+  // bind group is found by the ids of its bindings in a table on the pipeline's layout (bindEntry checks them and
+  // makes the group when it is not there, or when a resource went since), its uniform block is copied word by word,
+  // and what the pass already has (the pipeline, a vertex buffer at its offset, the index buffer) is not set again.
+  function bindEntry(p, w, bAt) {
+    const kinds = p.layout.kinds, ids = [], items = [], textures = [];
+    for (let j = 0; j < kinds.length; j++) {
+      const kind = kinds[j], id = w[bAt + j], x = kind === GPU.BIND_UNIFORM ? null : kind === GPU.BIND_SAMPLER ? samplers.get(id) : res.get(id);
+      if (kind !== GPU.BIND_UNIFORM && (!x || (kind !== GPU.BIND_SAMPLER && x.dim === 0))) { skip('a binding is missing'); return null; }
+      ids.push(id); items.push(x); if (x && kind !== GPU.BIND_SAMPLER) textures.push(x);
+    }
+    return { gone, ids, bg: bindGroup(p, items), textures, usedAt: -1 };
+  }
   function draw(at) {
+    const w = g.u32, i = at / 4, p = pipelines.get(w[i]);
+    if (!p?.gpu) return skip('no pipeline');
+    if (!target) return skip('no pass');
+    if (p.color !== target.color.format || p.depth !== (target.depth?.format ?? null)) return skip('the pipeline is for other target formats');
+    const flags = w[i + 1], nvb = w[i + 9], nb = w[i + 10], uniformBytes = w[i + 11], l = p.layout, nk = l.kinds.length;
+    const vbAt = i + GPU.DRAW_WORDS, bAt = vbAt + 2 * nvb, uniforms = bAt + nb;   // (words: the buffers, the bindings, the uniform block)
+    if (nb < nk) return skip('a binding is missing');
+    let h = 0; for (let j = 0; j < nk; j++) h = (Math.imul(h, 31) + w[bAt + j]) | 0;
+    let e = l.table[h & 63], hit = e !== undefined && e.gone === gone;
+    for (let j = 0; hit && j < nk; j++) hit = e.ids[j] === w[bAt + j];
+    if (!hit) { e = bindEntry(p, w, bAt); if (!e) return undefined; l.table[h & 63] = e; }
+    for (let j = 0; j < e.textures.length; j++) if (e.textures[j] === target.color || e.textures[j] === target.depthOf) return skip('a draw samples its own target');
+    if (nvb !== p.buffers.length) return skip('a buffer is missing');
+    for (let s = 0; s < nvb; s++) { const b = vbs[s] = res.get(w[vbAt + 2 * s]); if (!b || b.dim !== 0) return skip('a buffer is missing'); }
+    const ib = flags & GPU.DRAW_INDEXED ? res.get(w[i + 7]) : null;
+    if ((flags & GPU.DRAW_INDEXED) && (!ib || ib.dim !== 0)) return skip('a buffer is missing');
+    const size = Math.max(uniformBytes, p.uniformSize);
+    let off = Math.ceil(arena.used / align) * align;
+    if (off + size > arena.size) { flush(); off = 0; }
+    if (!pass) open();
+    const a32 = arena.u32, o = off >> 2, nw = uniformBytes >> 2;
+    for (let j = 0; j < nw; j++) a32[o + j] = w[uniforms + j];
+    if (uniformBytes & 3) arena.cpu.set(g.u8.subarray(4 * (uniforms + nw), 4 * uniforms + uniformBytes), off + 4 * nw);
+    arena.used = off + size;
+    if (current !== p) { pass.setPipeline(p.gpu); current = p; }
+    dyn[0] = off; pass.setBindGroup(0, e.bg, dyn, 0, 1);
+    if (e.usedAt !== flushes) { for (let j = 0; j < e.textures.length; j++) used.add(e.textures[j]); e.usedAt = flushes; }
+    for (let s = 0; s < nvb; s++) {
+      const b = vbs[s], bo = w[vbAt + 2 * s + 1];
+      if (vbSet[s] !== b.gpu || vbOff[s] !== bo) { pass.setVertexBuffer(s, b.gpu, bo); vbSet[s] = b.gpu; vbOff[s] = bo; used.add(b); }
+    }
+    n.draws++;
+    if (ib) {
+      const io = w[i + 8], wide = (flags & GPU.DRAW_INDEX32) !== 0;
+      if (ibSet !== ib.gpu || ibOff !== io || ib32 !== wide) { pass.setIndexBuffer(ib.gpu, wide ? 'uint32' : 'uint16', io); ibSet = ib.gpu; ibOff = io; ib32 = wide; used.add(ib); }
+      pass.drawIndexed(w[i + 2], w[i + 3], w[i + 4], w[i + 5] | 0, w[i + 6]);
+    } else pass.draw(w[i + 2], w[i + 3], w[i + 4], w[i + 6]);
+    return undefined;
+  }
+  // The draw as it was before (`before`: SW_GPU_DRAWS=before, docs/rendering.md#the-switch): the record read into an
+  // object, the bind group found by a string key, the bytes copied, and everything set again for each draw
+  function drawBefore(at) {
     const d = readDraw(g, at), p = pipelines.get(d.pipeline);
     if (!p?.gpu) return skip('no pipeline');
     if (!target) return skip('no pass');
@@ -184,7 +308,7 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, tabl
       const kind = p.bindings[i].kind;
       if (kind === GPU.BIND_UNIFORM) continue;
       if (!items[i] || (kind !== GPU.BIND_SAMPLER && items[i].dim === 0)) return skip('a binding is missing');
-      if (kind !== GPU.BIND_SAMPLER && (items[i] === target.color || items[i] === target.depth)) return skip('a draw samples its own target');
+      if (kind !== GPU.BIND_SAMPLER && (items[i] === target.color || items[i] === target.depthOf)) return skip('a draw samples its own target');
     }
     const buffers = d.vertexBuffers.map(([id]) => res.get(id)), ib = d.indexed ? res.get(d.indexBuffer) : null;
     if (buffers.length !== p.buffers.length || buffers.some((b) => !b || b.dim !== 0) || (d.indexed && (!ib || ib.dim !== 0))) return skip('a buffer is missing');
@@ -201,6 +325,7 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, tabl
     n.draws++;
     if (d.indexed) { pass.setIndexBuffer(ib.gpu, d.index32 ? 'uint32' : 'uint16', d.indexOffset); used.add(ib); pass.drawIndexed(d.count, d.instances, d.first, d.baseVertex, d.firstInstance); }
     else pass.draw(d.count, d.instances, d.first, d.firstInstance);
+    return undefined;
   }
 
   return {
@@ -214,7 +339,7 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, tabl
       case GPU.R_WRITE_TEXTURE: writeTexture(at); break;
       case GPU.R_PASS: beginPass(at); break;
       case GPU.R_VIEWPORT: viewport = readViewport(g, at); applyViewport(); break;
-      case GPU.R_DRAW: draw(at); break;
+      case GPU.R_DRAW: if (before) drawBefore(at); else draw(at); break;
       case GPU.R_READ_TEXTURE: return readTexture(at);
       default: break;
       }
@@ -223,7 +348,9 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, tabl
     flush,
     // a resource is being destroyed: true if what was recorded still needs it (it then goes once that is submitted)
     retire(r) {
-      if (target && (target.color === r || target.depth === r)) { endPass(); target = null; }
+      if (r.dim !== 0) gone++;   // (a texture: a bind group found by its id is no longer right; a buffer is in none)
+      if (target && (target.color === r || target.depthOf === r)) { endPass(); target = null; }
+      if (r.alts) { for (const a of r.alts.values()) retired.push(a.gpu); r.alts = null; }   // (gone once what was recorded is submitted)
       if (!used.has(r)) return false;
       retired.push(r.gpu); used.delete(r); return true;
     },

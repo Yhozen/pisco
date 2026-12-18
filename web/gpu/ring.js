@@ -35,7 +35,32 @@ export class Ring {
   // the epoch wakes every thread that waits on a fence or a present
   bump() { this.g.refresh(); Atomics.add(this.g.i32, this.h + GPU.H_EPOCH, 1); Atomics.notify(this.g.i32, this.h + GPU.H_EPOCH); }
   async waitEpoch(ms = 50) { const e = Atomics.load(this.g.i32, this.h + GPU.H_EPOCH); const r = Atomics.waitAsync(this.g.i32, this.h + GPU.H_EPOCH, e, ms); if (r.async) await r.value; }
-  async run(handle) {
+  // `handle` gives a promise only for a record that must finish before the next (a present, a read-back, a shader):
+  // the others cost no promise. The tail moves after each record; the writer is woken (it waits on the tail for room,
+  // or for the ring to be empty: rt/gpu_ring.c, 50 ms at most each time) when the ring is empty, when an eighth of it
+  // was read since the last time, and before a record that takes its time: not once a record, which is a draw.
+  // `before` (SW_GPU_DRAWS=before, docs/rendering.md#the-switch): the reader as it was, runBefore.
+  async run(handle, before = false) {
+    if (before) return this.runBefore(handle);
+    const tailAt = this.h + GPU.H_TAIL, headAt = this.h + GPU.H_HEAD, chunk = this.size >> 3;
+    let quiet = 0;   // bytes read since the writer was last woken
+    for (;;) {
+      this.g.refresh();
+      const i32 = this.g.i32, head = Atomics.load(i32, headAt) >>> 0; let tail = Atomics.load(i32, tailAt) >>> 0;
+      if (head === tail) { const r = Atomics.waitAsync(i32, headAt, head | 0, 1000); if (r.async) await r.value; continue; }
+      const pos = tail % this.size, at = this.data + pos;
+      const op = this.g.u32[at / 4], bytes = this.g.u32[at / 4 + 1];
+      if (op !== GPU.R_WRAP) {
+        const r = handle(op, at + 8, bytes - 8);
+        if (r) { if (quiet) { Atomics.notify(i32, tailAt); quiet = 0; } await r; }
+      }
+      tail = (tail + bytes) >>> 0; quiet += bytes;
+      this.g.refresh(); Atomics.store(this.g.i32, tailAt, tail | 0);
+      if (quiet >= chunk || (Atomics.load(this.g.i32, headAt) >>> 0) === tail) { Atomics.notify(this.g.i32, tailAt); quiet = 0; }
+    }
+  }
+  // the reader before: it waits on every record's `handle` and wakes the writer after each one
+  async runBefore(handle) {
     for (;;) {
       const head = this.word(GPU.H_HEAD); let tail = this.word(GPU.H_TAIL);
       if (head === tail) { const r = Atomics.waitAsync(this.g.i32, this.h + GPU.H_HEAD, head | 0, 1000); if (r.async) await r.value; continue; }

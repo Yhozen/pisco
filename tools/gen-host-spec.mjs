@@ -76,6 +76,7 @@ const SW = {
   SW_FILES: ['debug', 'every file the app opens'],
   SW_FMOD_TRACE: ['debug', 'every FMOD call, to set against Wine\'s +snoop'],
   SW_GL_STATS: ['debug', 'OpenGL\'s calls between checkpoints'],
+  SW_GPU_DRAWS: ['debug', '`before`: Direct3D 9\'s and OpenGL\'s draws and the GPU ring\'s reader as they were before their rework, in the page and in Node ([rendering.md](../rendering.md#the-switch))'],
   SW_GPU_TRACE: ['debug', 'the null GPU back end: every record'],
   SW_GPU_TRACE_FRAME: ['debug', 'the null GPU back end: the records of this frame'],
   SW_HLSL_CAPTURE: ['debug', 'D3DCompile logs each source it has no shader for (pisco\'s warm-up uses it)'],
@@ -200,6 +201,14 @@ override \`pisco_ysign\` at +1 (-1 otherwise). A SPIR-V translation's uniform te
 DXGI format of the view bound there (the descriptor's word 2) when it makes the pipeline. A storage buffer whose
 resource says \`readonly\` in every stage of the pipeline is not copied back to the guest after the work: the guest may
 have written that memory since (vkQuake's visibility buffer, which \`indirect.comp\` reads).
+
+A resource record (\`GPU_R_RESOURCE\`) may carry \`GPU_RESOURCE_SCALABLE\` in its flags: a 2D render target or depth
+buffer of one level and one layer that a host may make larger than the record says, to draw it with more texels a pixel
+([rendering.md](../rendering.md)). Every record still names its pixels in the size the resource was created with, so a
+host that does so scales a pass's viewport and scissor, replicates what a write record brings and averages what a read
+record takes. A host may ignore the flag (Node's null back end does). A front end sets it only where nothing its
+shaders do depends on a target's size in texels: Direct3D 9's and OpenGL's targets have it; Direct3D 11's, Direct3D
+12's and Vulkan's do not.
 
 ## \`SW_*\` variables
 
