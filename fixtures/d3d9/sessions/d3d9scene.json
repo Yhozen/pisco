@@ -1,0 +1,2 @@
+{"schema": 1, "app": "d3d9scene", "about": "the frame after half a second (the program presents 60 frames: the session lasts longer than the run, so the program prints before it ends)",
+ "steps": [{"wait": 500}, {"shot": "d3d9scene"}, {"wait": 1000}]}

@@ -350,6 +350,15 @@
 #            at run time (web/gpu/dxbc2wgsl.js): fixtures/d3d11-runtime draws with three DXBC shaders of ezEngine's
 #            release (its zip, EZ_ZIP); in Node the null back end translates them, in Chrome the page does, and the frame
 #            is the same, byte for byte, as with their WGSL made ahead of time. Needs no Wine. Not a default step
+#   picture  tests/gfx/picture.sh: the host's picture options (docs/rendering.md) on fixtures/d3d9's scene, a Direct3D
+#            9 program of our own (fixed function: no shader compiler, no game files). Strict in Node, every record
+#            consistent; then in Chrome plain, with scale=2 and 4, aniso=16, both, and present=display: what the app
+#            wrote into a target and drew on whole pixels reads back the same each time (fixtures/d3d9/expected.txt),
+#            a render scale puts pixels between two colours on a slanted edge and in a target read back, its shot is
+#            that many times the size and, averaged, the plain one but for the edges, anisotropy shows level 0 of
+#            the ground's texture on more pixels, and the display-pixel present leaves the frame as it was. The old
+#            draw and ring reader (SW_GPU_DRAWS=before) give the same lines in Node and the same shots, plain and at
+#            scale=2. Skipped without llvm-mingw. Not a default step
 #   audio    tests/audio/run.sh: the XMA2 / Opus decoders (builds FFmpeg's the first time)
 #   wasapi   tests/audio/wasapi.sh: fixtures/wasapi (WASAPI's shared mode, polled and event-driven) in Node, strict:
 #            what it prints Wine's (fixtures/wasapi/expected.txt) on the virtual and the host's clock, its two tones
@@ -938,6 +947,8 @@ for s in ${*:-$default}; do case $s in
   rtshaders) if [ ! -f "${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}" ]; then echo "skip  rtshaders: no ezEngine release at EZ_ZIP=${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}"
           elif [ ! -x "${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  rtshaders: no llvm-mingw (tools/setup-toolchain.sh mingw)"
           else LINES_SHOWN=4 step rtshaders tests/gfx/runtime-shaders.sh; fi ;;
+  picture) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  picture: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW LINES_SHOWN=2 step picture tests/gfx/picture.sh; fi ;;
   audio)  step audio tests/audio/run.sh ;;
   wasapi) LINES_SHOWN=3 step wasapi tests/audio/wasapi.sh ;;
   rawinput) step rawinput tests/rawinput.sh ;;

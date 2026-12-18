@@ -148,7 +148,7 @@ ws.onopen = () => {
   for (const tap of (process.env.TAPS || '').split(';').filter(Boolean)) {
     const [t, xy] = tap.split(':'), [x, y] = xy.split(',').map(Number);
     setTimeout(async () => {
-      const r = await ask('Runtime.evaluate', { expression: `(() => { const c = document.getElementById('screen'), r = c.getBoundingClientRect(); return JSON.stringify([r.left + ${x} * r.width / c.width, r.top + ${y} * r.height / c.height]); })()`, returnByValue: true });
+      const r = await ask('Runtime.evaluate', { expression: `(() => { const c = document.getElementById('screen'), r = c.getBoundingClientRect(), [fw, fh] = (c.dataset.frame || c.width + 'x' + c.height).split('x').map(Number); return JSON.stringify([r.left + ${x} * r.width / fw, r.top + ${y} * r.height / fh]); })()`, returnByValue: true });
       const [cx, cy] = JSON.parse(r.result.result.value);
       for (const type of ['mousePressed', 'mouseReleased']) await ask('Input.dispatchMouseEvent', { type, x: cx, y: cy, button: 'left', clickCount: 1 });
     }, +t * 1000);

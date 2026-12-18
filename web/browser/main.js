@@ -23,6 +23,13 @@
 //          loaded only then)
 //          &touch=<controls> (experimental, docs/player.md#touch: the app's gamepad drawn over the picture where there
 //          is a touchscreen and no gamepad; touch.js, loaded only then)
+//          The picture (docs/rendering.md): &scale=<1..4> (a Direct3D 9 or OpenGL app's targets drawn with that many
+//          texels a pixel each way), &aniso=<2..16> (anisotropic filtering where the app filters linearly),
+//          &present=display (the canvas has the display's pixels and the back end draws the frame into them by
+//          area: the default with a render scale) or &present=frame (the canvas has the frame's own size and the
+//          page stretches it: the default without one, as before; the pass by area is not measured on a real GPU
+//          yet, and costs a software one 9 to 22 ms a frame); &SW_GPU_DRAWS=before: Direct3D 9's and OpenGL's
+//          draws and the GPU ring's reader as they were before that work (docs/rendering.md#the-switch)
 import { startBackend } from '../gpu/backend.js';
 import { readImage, httpSource, opfsSource, fileUrl, Drive, driveName } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
@@ -129,6 +136,29 @@ const log = (s) => { console.log(s); print(s + '\n'); player.recent.push(s); }; 
 const startPooled = (slot) => { const w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' }); workers.push(w); w.postMessage({ ...boot, pool: { ctl, slot } }); };
 const capture = q.get('capture') === '1', hashFrames = q.get('hash') === '1', clockStep = +(q.get('SW_CLOCK') || 0), probe = q.get('probe');
 const post = (path, body, headers = {}) => fetch(path, { method: 'POST', body, headers }).catch(() => {});
+
+// ---- the canvas in the display's pixels (docs/rendering.md) ----
+// The canvas's box, in device pixels, as the browser lays it out (a ResizeObserver's device-pixel-content-box where it
+// has one: the box times devicePixelRatio is off by a pixel at some zooms). The back end asks at each present what size
+// the canvas should have for a frame: the box's width and the frame's aspect, or, where the box is the whole frame and
+// the picture is fitted into it (embed=1: object-fit contain), the largest size of that aspect inside the box. The
+// canvas then has one texel for each pixel it covers, and nothing is stretched by the page.
+let canvasBox = null, canvasFits = false;
+if (typeof ResizeObserver === 'function') {
+  const seen = (es) => {
+    const e = es[es.length - 1], d = e.devicePixelContentBoxSize?.[0];
+    canvasBox = d ? [d.inlineSize, d.blockSize] : [Math.round(e.contentRect.width * devicePixelRatio), Math.round(e.contentRect.height * devicePixelRatio)];
+    canvasFits = getComputedStyle(canvas).objectFit === 'contain';
+  };
+  const ro = new ResizeObserver(seen);
+  try { ro.observe(canvas, { box: 'device-pixel-content-box' }); } catch { ro.observe(canvas); }
+}
+function displaySize(w, h) {
+  if (!canvasBox || !(canvasBox[0] > 0)) return null;
+  let W = canvasBox[0], H = Math.max(1, Math.round(W * h / w));
+  if (canvasFits && H > canvasBox[1] && canvasBox[1] > 0) { H = canvasBox[1]; W = Math.max(1, Math.round(H * w / h)); }
+  return [Math.min(W, 16384), Math.min(H, 16384)];
+}
 
 // ---- presented frames: hashes for tests, frames for recordings ----
 function onFrame(f) {
@@ -299,7 +329,8 @@ function startAndroidInput(addr) {
     const t = new Uint8Array(memory.buffer, at + 24, 64); t.fill(0); if (text) t.set(enc.encode(text).subarray(0, 63));
     Atomics.store(i32, 0, w + 1); Atomics.notify(i32, 0);
   };
-  const at = (e) => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) * canvas.width / r.width, (e.clientY - r.top) * canvas.height / r.height]; };
+  // (the frame's own pixels, canvas.dataset.frame: the canvas has the display's)
+  const at = (e) => { const r = canvas.getBoundingClientRect(), [fw, fh] = (canvas.dataset.frame || `${canvas.width}x${canvas.height}`).split('x').map(Number); return [(e.clientX - r.left) * fw / r.width, (e.clientY - r.top) * fh / r.height]; };
   let down = false;
   canvas.addEventListener('pointerdown', (e) => { down = true; canvas.setPointerCapture(e.pointerId); push(1, 0, ...at(e)); e.preventDefault(); });
   canvas.addEventListener('pointermove', (e) => { if (down) push(1, 2, ...at(e)); });
@@ -445,7 +476,8 @@ bus.onmessage = (e) => {
     if (!device) { log('gpu: no WebGPU device: the app cannot draw'); return; }
     drawn = true;
     startBackend({ memory, ring: m.gpu, wide, device, canvas, dir, log, passProbe: q.get('passprobe'), onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
-      fetchFile, onPresent: (f) => { screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
+      scale: q.get('scale') || 1, aniso: q.get('aniso') || 0, displaySize: (q.get('present') || (+q.get('scale') > 1 ? 'display' : 'frame')) === 'display' ? displaySize : null, before: q.get('SW_GPU_DRAWS') === 'before',
+      fetchFile, onPresent: (f) => { const size = `${f.width}x${f.height}`; if (canvas.dataset.frame !== size) canvas.dataset.frame = size; screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
       window.swGpu = s;
       if (q.get('stats') === '1') setInterval(() => console.log(`gpu stats: ${JSON.stringify({ ...s, errors: s.errors.count })}`), 3000);
     });
@@ -464,6 +496,9 @@ bus.onmessage = (e) => {
   if (m.exit !== undefined && !player.ended) {
     status.textContent = `exit ${m.exit}`; document.title = `exit ${m.exit}`;
     if (line) { console.log(line); printed(line); }
+    // the picture's options, when one is not the default (docs/rendering.md): what the back end did with them
+    { const s = window.swGpu, p = s?.present;
+      if (s && (s.scale > 1 || s.aniso > 1 || p)) console.log(`gpu picture: scale ${s.scale} (${s.scaled.targets} targets drawn larger, ${s.scaled.writes} writes and ${s.scaled.reads} read-backs in the app's pixels, ${s.scaled.depthAlts} depth textures added), anisotropy ${s.aniso || 'the app\'s'}, ${p ? `the frame ${p.frame.join('x')} into ${p.canvas.join('x')} by area (${p.samples.join('x')} samples a pixel${p.light ? ', as light' : ''})` : 'the frame as it is'}`); }
     // an app drawn through the explicit records (Direct3D 9): what the back end made of them, in one line
     if (window.swGpu?.explicit?.draws) console.log(`gpu explicit records: ${JSON.stringify(window.swGpu.explicit)}, ${window.swGpu.presents} presents, ${window.swGpu.errors.count} WebGPU errors`);
     // what the app stored last is written to OPFS first (an app that saves as it quits: Narbacular Drop's system.opt)

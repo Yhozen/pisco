@@ -137,6 +137,10 @@ SW_STRICT=1 SW_CLOCK=16667 SW_SESSION=$S node tools/run-chrome.mjs out/nd/app.wa
 python3 tools/oracle-wine/shot-compare.py --table out/nd/shots out/oracle/narbacular-drop/d3d9                       # tests/run.sh ndgfx does both
 ```
 
+With `PAGE='scale=2'` before the first line the same session draws 1280x960 while the game still sees 640x480
+([rendering.md](rendering.md#measured)): its 13 shots, averaged 2x2 (`shot-compare.py --scale 2`), are the plain ones
+within 2 of 255. `aniso=16` changes nothing here: the game asks for 16 itself where it filters with levels.
+
 In headless Chrome (WebGPU on SwiftShader: this machine has no GPU) the session plays to its end on the virtual
 clock, in strict mode, and the frame presented at each checkpoint is saved. Everything the game draws on the way
 is drawn: 529,685 draws in 8,650 passes over 6,256 frames, none left out, no WebGPU error.

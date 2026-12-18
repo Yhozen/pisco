@@ -45,6 +45,12 @@
 // to read): what the GPU writes to it is not read back into its backing. The back end holds those bytes: it does not
 // take them from the backing again until the app writes them (GPU_L_BUFFER_HOME, or a GPU_L_MEM_ operation there)
 #define GPU_RESOURCE_WRITE_ONLY 0x40000000u
+// a 2D render target or depth buffer (one level, one layer) the back end may make larger than it is told: the host's
+// render scale (docs/rendering.md) draws it with that many texels a pixel each way. Every record still names its
+// pixels in the size the resource was created with (a pass's viewport and scissor, a write's rectangle, a read-back's
+// rows), and a draw reads it only through normalized coordinates. Direct3D 9's and OpenGL's targets have it; a front
+// end whose shaders read a target by its pixels (Direct3D 11 and 12, Vulkan) does not set it
+#define GPU_RESOURCE_SCALABLE 0x20000000u
 // id
 #define GPU_R_DESTROY 2
 // id, bytes, the serialized root signature (RTS0 part or a whole container holding one)
