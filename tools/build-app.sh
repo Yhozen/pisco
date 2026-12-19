@@ -93,6 +93,9 @@ if [ "$GUEST_BITS" = 32 ] || { [ "$OS" = linux ] && [ $((IMAGE_LOW)) -lt $((0x10
   [ $((IMAGE_LOW)) -ge $((0x100000)) ] || { echo "build-app.sh: an image at $IMAGE_LOW leaves no room for the runtime's stack below it" >&2; exit 1; }
   stack=$(( IMAGE_LOW < 0x800000 ? IMAGE_LOW : 0x800000 )); stack=$(( stack & ~0xFFFF ))
   LAYOUT="--stack-first,-z,stack-size=$stack,--global-base=$(( (IMAGE_HIGH + 0xFFFFF) & ~0xFFFFF ))"
+  # images that end high (BioShock Remastered's exe is linked at 0x10900000): the memory starts with room for the
+  # runtime's data above them. Below 48 MiB the 64 MiB every app starts with holds it
+  if [ $(( ((IMAGE_HIGH + 0xFFFFF) & ~0xFFFFF) + (16 << 20) )) -gt $INITIAL_MEMORY ]; then INITIAL_MEMORY=$(( ((IMAGE_HIGH + 0xFFFFF) & ~0xFFFFF) + (64 << 20) )); fi
 fi
 # a DOS program owns the first megabyte too (the interrupt table, the BIOS's data, DOS memory, the VGA at 0xA0000):
 # the runtime's stack goes after its data instead of below the image

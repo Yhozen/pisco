@@ -136,6 +136,12 @@
 #            Unicorn. Skipped without clang's AArch64 target or ld.lld. Their times in wasm: tools/perf/a64/ab.sh
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again)
+#   win32api fixtures/win32api, a 32-bit program (llvm-mingw) that calls the Windows functions BioShock Remastered's
+#            start needed (docs/bioshock.md): the version of Windows, lstr*, atoms, names and folders, the wide window
+#            functions, a bitmap from a DIB, XInput 1.3 by ordinal, DirectInput's Unicode interface, the UCRT's
+#            start-up tables with 4-byte entries, GOG Galaxy's SDK with no client. What it prints in Node, strict,
+#            must be fixtures/win32api/expected.txt (Windows' documented answers, checked by hand; not run under
+#            Wine), and built with a recipe whose registry says Windows 7 SP1 its version lines must say 6.1.7601
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
 #            printf family with its arguments in the call, more than four and doubles among them, and its qsort
 #   ucrt     fixtures/ucrt, a 64-bit program (llvm-mingw) that calls the Universal C runtime's API sets: the wide file
@@ -332,6 +338,9 @@
 #   mohaa    tests/gfx/mohaa.sh: Medal of Honor: Allied Assault's demo (Windows x86, OpenGL) from the user's download
 #            (MOHAA_ZIP), in Node, strict, on the virtual clock: the logos to the menu, then into the level; its console
 #            log and its sound against Wine's
+#   bioshock tests/gfx/bioshock.sh: BioShock Remastered (Windows x86, Direct3D 11) from the user's installed game
+#            (BIOSHOCK_DIR) and its redistributables, built from a folder and started in Node, strict: Galaxy's
+#            sign-in fails as without a client, its windows are made, and it stops at D3D11CreateDevice (15 minutes)
 #   mohaagfx tests/gfx/mohaa-chrome.sh: the menu and level sessions in headless Chrome, the still screens against the
 #            oracle's screenshots (needs out/img-mohaa: the mohaa step; about an hour)
 #   glffp    tests/gfx/gl-ffp.sh: OpenGL's fixed-function shader generator, every key validated by naga
@@ -426,7 +435,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard build layout gen pagebuild spec store bigapp relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench win32 win64 ucrt wasapi winaudio rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv shadow folded d3d11many"
+default="guard build layout gen pagebuild spec store bigapp relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench win32 win32api win64 ucrt wasapi winaudio rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv shadow folded d3d11many"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -508,6 +517,19 @@ win32() {
   if cmp -s out/crt32/got.txt fixtures/crt32/expected.txt; then echo "crt32: $(wc -l < fixtures/crt32/expected.txt) lines (msvcrt.dll maths and printf, SList) equal what it prints under Wine"
   else echo "crt32: differs from what it prints under Wine (< ours, > Wine):"; diff out/crt32/got.txt fixtures/crt32/expected.txt | head -12; ok=1; fi
   return $ok
+}
+win32api() {
+  local d=out/win32api
+  fixtures/win32api/build.sh $d > /dev/null || { echo "win32api: does not compile"; return 1; }
+  RECIPE=fixtures/win32api/recipe.toml tools/build-app.sh $d/win32api.exe $d/wasm > out/win32api.build.log 2>&1 || { echo "win32api: build failed (out/win32api.build.log)"; return 1; }
+  SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win32api.exe > $d/got.txt 2>&1
+  if cmp -s $d/got.txt fixtures/win32api/expected.txt; then echo "win32api: $(wc -l < fixtures/win32api/expected.txt) lines (version, lstr*, atoms, folders, wide windows, XInput 1.3, DirectInput W, UCRT tables, Galaxy with no client) as expected"
+  else echo "win32api: differs from fixtures/win32api/expected.txt (< ours, > expected):"; diff $d/got.txt fixtures/win32api/expected.txt | head -12; return 1; fi
+  # the same program where the recipe's registry says Windows 7 SP1
+  RECIPE=fixtures/win32api/windows7/recipe.toml tools/build-app.sh $d/win32api.exe $d/wasm7 > out/win32api7.build.log 2>&1 || { echo "win32api: build failed (out/win32api7.build.log)"; return 1; }
+  SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm7/app.wasm $d/win32api.exe > $d/got7.txt 2>&1
+  if head -14 $d/got7.txt | cmp -s - fixtures/win32api/expected-windows7.txt; then echo "win32api: with a registry that says Windows 7 SP1, the version functions say 6.1.7601"
+  else echo "win32api: its version lines differ from fixtures/win32api/expected-windows7.txt (< ours, > expected):"; head -14 $d/got7.txt | diff - fixtures/win32api/expected-windows7.txt | head -12; return 1; fi
 }
 ucrt() {
   local d=out/ucrt
@@ -912,6 +934,7 @@ for s in ${*:-$default}; do case $s in
   a64svc) if command -v clang > /dev/null; then LINES_SHOWN=2 step a64svc tests/a64svc/run.sh; else echo "skip  a64svc: no clang"; fi ;;
   a64bench) if clang -print-targets 2> /dev/null | grep -q aarch64 && command -v ld.lld > /dev/null; then step a64bench tests/a64bench/run.sh; else echo "skip  a64bench: no clang with its AArch64 target, or no ld.lld"; fi ;;
   win32)  LINES_SHOWN=4 step win32 win32 ;;
+  win32api) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=2 step win32api win32api; else echo "skip  win32api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   win64)  step win64 win64 ;;
   ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   dos)    step dos bash tests/dos.sh ;;
@@ -975,6 +998,7 @@ for s in ${*:-$default}; do case $s in
           else LINES_SHOWN=3 step pbr tests/gfx/pbr.sh; fi ;;
   images) LINES_SHOWN=9 step images tests/images.sh ;;
   demo)   if [ -f out/images/linux-demo/index.json ]; then step demo tests/demo.sh; else echo "skip  demo: out/images/linux-demo is not built (tools/build-linux-demo.sh, then pisco build recipes/linux-demo)"; fi ;;
+  bioshock) if [ -f "${BIOSHOCK_DIR:-$HOME/games/bioshock-remastered}/Build/Final/BioshockHD.exe" ]; then LINES_SHOWN=3 step bioshock tests/gfx/bioshock.sh; else echo "skip  bioshock: no installed game at BIOSHOCK_DIR=${BIOSHOCK_DIR:-$HOME/games/bioshock-remastered}"; fi ;;
   mohaa)  if [ -f "${MOHAA_ZIP:-$HOME/games/mohaaspdemo.zip}" ]; then LINES_SHOWN=4 step mohaa tests/gfx/mohaa.sh; else echo "skip  mohaa: no download at MOHAA_ZIP=${MOHAA_ZIP:-$HOME/games/mohaaspdemo.zip}"; fi ;;
   mohaagfx) if [ -f out/img-mohaa/index.json ]; then LINES_SHOWN=5 step mohaagfx tests/gfx/mohaa-chrome.sh; else echo "skip  mohaagfx: out/img-mohaa is not built (the mohaa step builds it)"; fi ;;
   glffp)  if command -v naga > /dev/null; then step glffp tests/gfx/gl-ffp.sh; else echo "skip  glffp: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;

@@ -46,6 +46,14 @@ static void init_stock(void) { // GetStockObject's: brushes 0..5, pens 6..8, fon
   for (unsigned i = 0; i < 32; i++) { stock[i].stock = 1; stock[i].handle = STOCK + i; }
 }
 IMP(gdi32, GetStockObject) { init_stock(); u32 n = (u32)ARG(0); RET(n < 20 && stock[n].type ? STOCK + n : 0); }
+// user32's GetSysColorBrush: a brush of that colour that is never deleted (as a stock object), one for each colour asked
+u32 gdi_system_brush(u32 color) {
+  static u32 colors[32], handles[32]; static unsigned n;
+  for (unsigned i = 0; i < n; i++) if (colors[i] == color) return handles[i];
+  Gdi *o = make(T_BRUSH); o->color = color & 0xFFFFFF; o->stock = 1;
+  if (n < 32) { colors[n] = color; handles[n++] = o->handle; }
+  return o->handle;
+}
 IMP(gdi32, CreateSolidBrush) { Gdi *o = make(T_BRUSH); o->color = (u32)ARG(0) & 0xFFFFFF; RET(o->handle); }
 IMP(gdi32, DeleteObject) {
   Gdi *o = get(ARG(0), 0);
@@ -100,6 +108,40 @@ IMP(gdi32, CreateDIBSection) {
   else if (bpp == 16) { b->masks[0] = 0x7C00; b->masks[1] = 0x3E0; b->masks[2] = 0x1F; }
   else if (bpp >= 24) { b->masks[0] = 0xFF0000; b->masks[1] = 0xFF00; b->masks[2] = 0xFF; }
   if (out) M32(out) = (u32)(uptr)b->bits;
+  RET(b->handle);
+}
+// CreateDIBitmap(dc, BITMAPINFOHEADER *, CBM_INIT (4) or 0, bits, BITMAPINFO *, DIB_RGB_COLORS): a bitmap of the
+// screen's format (32 bits a pixel, bottom-up) of the header's size, holding the DIB's picture when CBM_INIT gives
+// one: uncompressed, 1, 4 or 8 bits with a colour table, or 16 (5-5-5), 24 or 32 bits. A compressed DIB (RLE) or
+// a palette of indices (DIB_PAL_COLORS) is not read: no bitmap.
+IMP(gdi32, CreateDIBitmap) {
+  u64 hd = ARG(1), src = ARG(3), bi = ARG(4); int init = ((u32)ARG(2) & 4) && src && bi;
+  if (!hd || M32(hd) < 40) { RET(0); return; }
+  s32 w = (s32)M32(hd + 4), h = (s32)M32(hd + 8); if (h < 0) h = -h;
+  if (w <= 0 || !h || w > 16384 || h > 16384) { RET(0); return; }
+  u32 sbpp = 0, spitch = 0; s32 sw = 0, sh = 0; int sdown = 0;
+  if (init) {
+    sw = (s32)M32(bi + 4); sh = (s32)M32(bi + 8); sdown = sh < 0; if (sdown) sh = -sh; sbpp = M16(bi + 14);
+    if (M32(bi) < 40 || M32(bi + 16) != 0 || (u32)ARG(5) != 0 || sw <= 0 || (sbpp != 1 && sbpp != 4 && sbpp != 8 && sbpp != 16 && sbpp != 24 && sbpp != 32)) { RET(0); return; }
+    spitch = (((u32)sw * sbpp + 31) / 32) * 4;
+  }
+  Gdi *b = make(T_BITMAP);
+  b->width = w; b->height = h; b->bits_per_pixel = 32; b->pitch = 4 * (u32)w; b->bits = calloc(b->pitch, (size_t)h);
+  b->masks[0] = 0xFF0000; b->masks[1] = 0xFF00; b->masks[2] = 0xFF;
+  if (init) {
+    u64 pal = bi + M32(bi);   // RGBQUAD: blue, green, red, reserved
+    for (s32 y = 0; y < h && y < sh; y++) {
+      // row y from the top of both pictures
+      const u8 *in = (const u8 *)GP(src) + (size_t)spitch * (size_t)(sdown ? y : sh - 1 - y); u8 *out = b->bits + (size_t)b->pitch * (size_t)(h - 1 - y);
+      for (s32 x = 0; x < w && x < sw; x++) {
+        u32 px;
+        if (sbpp <= 8) { u32 i = sbpp == 8 ? in[x] : sbpp == 4 ? (in[x / 2] >> (x & 1 ? 0 : 4)) & 15 : (in[x / 8] >> (7 - (x & 7))) & 1; px = M32(pal + 4 * i) & 0xFFFFFF; }
+        else if (sbpp == 16) { u32 v = (u32)in[2 * x] | (u32)in[2 * x + 1] << 8; u32 r = v >> 10 & 31, g = v >> 5 & 31, bl = v & 31; px = (r << 3 | r >> 2) << 16 | (g << 3 | g >> 2) << 8 | (bl << 3 | bl >> 2); }
+        else px = (u32)in[(sbpp / 8) * x] | (u32)in[(sbpp / 8) * x + 1] << 8 | (u32)in[(sbpp / 8) * x + 2] << 16;
+        memcpy(out + 4 * x, &px, 4);
+      }
+    }
+  }
   RET(b->handle);
 }
 // A solid rectangle in the bitmap a DC holds (FillRect). COLORREF is 0x00bbggrr; a 32- or 24-bit DIB pixel is b, g, r.
@@ -174,6 +216,13 @@ IMP(gdi32, CreateFontA) { // the fields of a LOGFONTA, one argument each
   for (unsigned i = 0; i < 5; i++) { v = (u32)ARG(i); memcpy(lf + 4 * i, &v, 4); }
   for (unsigned i = 0; i < 8; i++) lf[20 + i] = (u8)ARG(5 + i);
   if (ARG(13)) strncpy((char *)lf + 28, GSTR(ARG(13)), 31);
+  RET(font_new(lf));
+}
+IMP(gdi32, CreateFontW) { // the same, the face name in UTF-16
+  u8 lf[60] = {0}; u32 v;
+  for (unsigned i = 0; i < 5; i++) { v = (u32)ARG(i); memcpy(lf + 4 * i, &v, 4); }
+  for (unsigned i = 0; i < 8; i++) lf[20 + i] = (u8)ARG(5 + i);
+  if (ARG(13)) { const wchar16 *face = GWSTR(ARG(13)); for (unsigned i = 0; i < 31 && face[i]; i++) lf[28 + i] = face[i] < 0x100 ? (u8)face[i] : '?'; }
   RET(font_new(lf));
 }
 static Gdi *font_of(u64 hdc) { init_stock(); Gdi *d = get(hdc, T_DC); return d ? get(d->font, T_FONT) : 0; }

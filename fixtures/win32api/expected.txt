@@ -1,0 +1,105 @@
+GetVersionExA(156) 1: 5.1.2600 platform 2 "Service Pack 3" sp 3.0 product 1
+GetVersionExA(148) 1: 5.1.2600, after the structure 0x7777
+GetVersionExA(100) 0 error 122
+GetVersionExW(284) 1: 5.1.2600 platform 2 "Service Pack 3" sp 3.0
+GetVersion: 5.1 build 2600
+VerSetConditionMask: a mask 1
+at least Windows XP: 1 error 0
+at least Windows XP SP3: 1 error 0
+at least Windows Vista: 0 error 1150
+at least Windows 7: 0 error 1150
+at least Windows 7 SP1: 0 error 1150
+at least Windows 8: 0 error 1150
+at least Windows 10: 0 error 1150
+an NT workstation: 1
+lstrlenA 7 0 0, lstrlenW 9 0
+lstrcmpA a:a=0 a:b=-1 b:a=1 a:A=-1 A:a=1 a:B=-1 B:a=1 abc:abd=-1 abc:ab=1 :a=-1 Adam:adam=1 adam:Atlas=-1 10:9=-1
+lstrcmpW 0 -1 1 1
+atoms: the same name twice 1, another differs 1, in the string range 1, an integer atom 42
+GlobalDeleteAtom 0 0 0, then gone: 1
+InterlockedExchangeAdd: 40 then 42
+GetSystemDefaultLangID 0x0409
+SystemTimeToFileTime 1601-01-01: 1 0x0000000000000000 error 0
+SystemTimeToFileTime 1970-01-01: 1 0x019db1ded53e8000 error 0
+SystemTimeToFileTime 2016-09-15: 1 0x01d20f4cfb4993c0 error 0
+SystemTimeToFileTime 2000-02-29: 1 0x01bf8311163618f0 error 0
+SystemTimeToFileTime 2001-02-29: 0 0x0000000000000000 error 87
+SystemTimeToFileTime 2016-13-01: 0 0x0000000000000000 error 87
+LocalFileTimeToFileTime (the zone is UTC): 1
+GetComputerNameA 1 "PISCO" 5
+GetComputerNameW 1 "PISCO" 5
+GetComputerNameA in 3 bytes: 0, needs 6, error 111
+GetUserNameW 1 "player" 7
+GetUserNameW in 2 characters: 0, needs 7, error 122
+GetSystemDirectoryW 19 "C:\WINDOWS\system32"
+GetWindowsDirectoryW 10 "C:\WINDOWS", in 4 characters 11
+SHGetFolderPathW APPDATA: 0x00000000 "C:\Documents and Settings\player\Application Data"
+SHGetFolderPathW LOCAL_APPDATA: 0x00000000 "C:\Documents and Settings\player\Local Settings\Application Data"
+SHGetFolderPathW PERSONAL: 0x00000000 "C:\Documents and Settings\player\My Documents"
+SHGetFolderPathW COMMON_APPDATA: 0x00000000 "C:\Documents and Settings\All Users\Application Data"
+SHGetFolderPathW PROFILE: 0x00000000 "C:\Documents and Settings\player"
+SHGetFolderPathW (none): 0x80070057 ""
+SHGetFolderPathA APPDATA: 0x00000000, there: 1
+GetFileAttributesExA of it: 1, a folder 1
+GetFileAttributesExA of nothing: 0 error 2
+FindFirstFileExA finds it by a pattern: 1, a folder 1
+GetDriveTypeW C: 3
+CLSIDFromString 0x00000000: 318079bf 3a48 a24d aa99...00
+CLSIDFromString of a word: 0x800401f3
+CoCreateGuid: version 4, variant 2, two differ 1
+waveOutGetNumDevs 1, waveInGetNumDevs 0
+RegisterClassExW: an atom 1, again 0 error 1410
+GetClassInfoExW: 1 style 3, our procedure 1, extra 8
+GetClassInfoExW of no class: 0 error 1411
+CreateWindowExW of no class: 0 error 1407
+CreateWindowExW: 1, Unicode 1, saw WM_NCCREATE then WM_CREATE: 1
+GetWindowTextW 18 "Welcome to Rapture"
+after SetWindowTextW, in 6 characters: 5 "Would"
+FindWindowExW by class 1, by title 1, by another title 0; FindWindowExA by class 1; after it 0
+SetPropW 1 1, GetPropW 20000 7, GetPropA 20000, none 0
+RemovePropW 20000, then 0
+GetClassLongW: style 3, extra 8, atom 1, procedure 1
+SetClassLongW cursor: was 0, is 0x10011
+window extra bytes: were 0 0, are 1234 -5; past them 0 error 1413
+GWL_USERDATA 0x5ea, GWL_STYLE 0x00cf0000
+RegisterWindowMessage: in the registered range 1, the same name the same 1, another differs 1
+SendMessageW 42
+SendMessageTimeoutW 1 result 3
+PostMessageW 1, PeekMessageW 1: our message 1, 11 22
+the procedure saw 3 messages, the last ours: 1; nothing more: 1
+PostMessageW to no window: 0 error 1400
+ClientToScreen moves a point by the frame: 1; and back: 10,20
+MapWindowPoints to the screen: the same distance 1, both points 1
+GetParent 0, IsWindowEnabled 1, EnableWindow(0) 0, then 0, EnableWindow(1) 1
+before it is shown, GetUpdateRect 0; shown 1 (634,448); BeginPaint a DC 1, to paint 634,448; after EndPaint 0
+GetFocus is it: 1; SetActiveWindow gives the one before: 1
+GetSysColor: window 0xffffff, window text 0x000000, button face 0xc8d0d4, past the last 0; a brush 1, the same again 1
+SystemParametersInfoW: the work area starts at 0,0 and is the screen 1; 3 lines a wheel notch
+CreateDialogParamA: 0 error 1814
+_TrackMouseEvent 1
+DestroyWindow 1, then FindWindowExW 0
+CreateDIBitmap: 1; GetObject 24: 3x2, 32 bits a pixel
+CreateDIBitmap of an RLE DIB: 0
+DeleteObject 1
+CreateFontW: 1; GetObject 60: height -13 weight 700 face "Tahoma"
+XInputGetState: pad 0 1167, pad 3 1167, pad 4 160; XInputSetState pad 0 1167
+DirectInput8Create (IDirectInput8W): 0x00000000, an object 1
+its QueryInterface for IDirectInput8W: 0x00000000, itself 1
+CreateDevice (the mouse): 0x00000000, an object 1
+its QueryInterface for IDirectInputDevice8W: 0x00000000, itself 1; Release 0
+Release 0
+_initterm_e: 0, called "ac"
+_initterm_e with a failure: 7, called "ab"
+_initterm: called "xy"
+_initialize_onexit_table: 0, empty 1
+_register_onexit_function: 0 0 0, 23 entries of 4 bytes: 1
+_execute_onexit_table: 0, called 23, the last three "321"
+before Init: User 0, Apps 0, ListenerRegistrar 0
+after Init: five interfaces 1
+SignedIn 0
+after SignIn, before ProcessData: failures 0
+after ProcessData: successes 0, failures 2 (once to each listener 1), reason 1; SignedIn 0
+GetGalaxyID: no id 1, the result's own address back 1
+GetCurrentGameLanguage: "english"
+a sign-in with no listener left: failures still 2
+after Shutdown: User 0
