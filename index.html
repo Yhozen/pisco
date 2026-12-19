@@ -16,6 +16,17 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>FMOD Ex's own DLL plays through the runtime's sound <span class="d">2026-12-18</span><span class="tag">PR #366</span></h3>
+<p>BioShock Remastered keeps its sound in 65 FSB5 banks (36 hours, 10,882 sounds), all Vorbis with the codec's setup
+headers left out: only FMOD Ex's own <code>fmodex.dll</code> can decode them. That DLL is now lifted with the game and plays
+through the devices of <code>base/windows-x86</code>:</p>
+<ul>
+<li><b>winmm's wave output</b>: one device on the runtime's mixer, PCM and float of 1 to 8 channels, headers queued and played in order, callbacks as a function (from a thread of the device's), an event, a window's or a thread's messages, loops, pause, reset and the position. FMOD's WinMM output plays one looped header and reads the position.</li>
+<li><b>DirectSound 8</b>: <code>DirectSoundCreate8</code>, the <code>IDirectSound8</code> and <code>IDirectSoundBuffer8</code> interfaces, wider formats, position notifications that a virtual clock waits for, dsound.dll's ordinals, and CoCreateInstance of its class.</li>
+<li><b>msacm32</b> answers as a system without codecs, and there is no capture device.</li>
+<li><code>fixtures/winaudio</code> checks all of it in Node (<code>tests/run.sh winaudio</code>). <code>fixtures/fmodex</code>, a program of ours with the user's DLL, plays tones, a bank's music and a reverb (<code>tests/run.sh fmodex</code>): through DirectSound and WinMM the recording holds the same samples as FMOD's own WAV writer output.</li>
+</ul>
+
 <h3>cvtpi2ps from memory <span class="d">2026-12-18</span><span class="tag">PR #365</span></h3>
 <p>The lifter turned <code>cvtpi2ps xmm, mm</code> into C but stopped on <code>cvtpi2ps xmm, m64</code>, the same conversion with its two
 integers read from memory. FMOD Ex 4.44's resamplers use the memory form (15 places in BioShock Remastered's
