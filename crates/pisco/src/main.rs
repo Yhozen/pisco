@@ -499,10 +499,10 @@ fn inspect(a: &Args) -> R<()> {
         let role = l["annotations"][oci::ROLE].as_str().unwrap_or("");
         let mut extra = String::new();
         if l["mediaType"] == oci::LAYER {
-            let data = oci::blob(&img.dir, d)?;
-            let list = oci::tar_list(&data);
-            extra = format!(", {} files", list.iter().filter(|e| !e.3).count());
-            if a.flag("files") { for (n, _, size, dir) in &list { if !dir { extra.push_str(&format!("\n      {size:>10}  {n}")); } } }
+            // (its headers only: a layer of gigabytes is listed without reading its files)
+            let list = crate::web::parse_tar_file(&oci::blob_file(&img.dir, d, crate::web::CHECK_LAYER)?)?;
+            extra = format!(", {} files", list.iter().filter(|e| !e.dir).count());
+            if a.flag("files") { for e in &list { if !e.dir { extra.push_str(&format!("\n      {:>10}  {}", e.size, e.name)); } } }
         }
         println!("  {role:7} {d} {:>10} bytes  {}{extra}", l["size"], l["annotations"][oci::TITLE].as_str().unwrap_or(""));
     }
