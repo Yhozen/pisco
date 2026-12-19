@@ -566,12 +566,15 @@ static u64 new_teb(Thread *t) {
   return teb;
 }
 
-// every thread there has been, by its id (OpenThread): a Thread and its object are never freed
-static Thread **all_threads; static unsigned all_thread_count;
+// every thread there has been, by its id (OpenThread): a Thread and its object are never freed. The first 64 are
+// listed in the runtime's own data: a block for the list, made with the main thread, moved every block of a 32-bit
+// app after it (Tag's recorded trace differed, docs/speed.md)
+static Thread *first_threads[64], **more_threads; static unsigned all_thread_count;
+static Thread *thread_at(unsigned i) { return i < 64 ? first_threads[i] : more_threads[i - 64]; }
 Object *rt_thread_object(u32 id) {
   Object *o = 0;
   pthread_mutex_lock(&rt_wait_lock);
-  for (unsigned i = 0; i < all_thread_count; i++) if (all_threads[i]->id == id) { o = all_threads[i]->handle; break; }
+  for (unsigned i = 0; i < all_thread_count; i++) if (thread_at(i)->id == id) { o = thread_at(i)->handle; break; }
   pthread_mutex_unlock(&rt_wait_lock);
   return o;
 }
@@ -595,8 +598,12 @@ Thread *rt_thread_new(u64 stack_size) {
   t->handle = rt_object_new(OBJ_THREAD);
   t->handle->thread = t;
   pthread_mutex_lock(&rt_wait_lock);
-  if (all_thread_count % 16 == 0) all_threads = realloc(all_threads, (all_thread_count + 16) * sizeof *all_threads);
-  all_threads[all_thread_count++] = t;
+  if (all_thread_count < 64) first_threads[all_thread_count] = t;
+  else {
+    if (all_thread_count % 64 == 0) more_threads = realloc(more_threads, all_thread_count * sizeof *more_threads);   // (64 more than are in it)
+    more_threads[all_thread_count - 64] = t;
+  }
+  all_thread_count++;
   pthread_mutex_unlock(&rt_wait_lock);
   return t;
 }

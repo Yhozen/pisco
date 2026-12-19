@@ -92,6 +92,7 @@ Release 0
 VirtualAlloc, 512 MiB reserved at a time: four or more 0, one of them above 2 GiB 0
 OpenThread (this thread): a handle 1, its thread this one 1, closed 1
 OpenThread (no such thread): 0 error 87
+70 threads: made 70, ended 70; OpenThread finds the first 1 and the last 1
 DirectSoundCreate8: 0x00000000, an object 1
 its QueryInterface for IDirectSound8: 0x00000000, itself 1; for IDirectSound: 0x00000000, itself 1
 SetCooperativeLevel (normal): 0x00000000; VerifyCertification: 0x00000000, 1

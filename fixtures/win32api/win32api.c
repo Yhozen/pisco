@@ -61,6 +61,7 @@ W32(void *) CreateFontW(int, int, int, int, int, u32, u32, u32, u32, u32, u32, u
 W32(u32) XInputGetState(u32, void *); W32(u32) XInputSetState(u32, void *);
 W32(s32) DirectInput8Create(void *, u32, const u8 *, void **, void *);
 W32(void *) VirtualAlloc(void *, u32, u32, u32); W32(int) VirtualFree(void *, u32, u32);
+W32(void *) CreateThread(void *, u32, u32 (__stdcall *)(void *), void *, u32, u32 *); W32(u32) WaitForSingleObject(void *, u32);
 W32(void *) OpenThread(u32, int, u32); W32(u32) GetCurrentThreadId(void); W32(u32) GetThreadId(void *); W32(int) CloseHandle(void *);
 // DirectSound 8, by ordinal 11
 W32(s32) DirectSoundCreate8(const u8 *, void **, void *);
@@ -250,10 +251,18 @@ static void regions(void) {
 }
 
 // ---- a handle of its own to a thread, by the thread's id (Bink asks for its own thread's) ----
+static u32 __stdcall thread_body(void *p) { return (u32)p; }
 static void threads(void) {
   u32 me = GetCurrentThreadId(); void *h = OpenThread(0x1F03FF, 0, me);
   P("OpenThread (this thread): a handle %d, its thread this one %d, closed %d\n", h != 0 && h != (void *)-2, GetThreadId(h) == me, CloseHandle(h));
   SetLastError(0); h = OpenThread(0x1F03FF, 0, 0x7FFFFFF0); P("OpenThread (no such thread): %u error %u\n", (u32)h, GetLastError());
+  // more threads than the runtime lists in its own data (64): the last is found by its id as the first is
+  void *t[70]; u32 id[70]; int made = 0, waited = 0;
+  for (int i = 0; i < 70; i++) { t[i] = CreateThread(0, 0, thread_body, (void *)i, 0, &id[i]); made += t[i] != 0; }
+  for (int i = 0; i < 70; i++) waited += WaitForSingleObject(t[i], 10000) == 0;
+  void *first = OpenThread(0x1F03FF, 0, id[0]), *last = OpenThread(0x1F03FF, 0, id[69]);
+  P("70 threads: made %d, ended %d; OpenThread finds the first %d and the last %d\n", made, waited, first && GetThreadId(first) == id[0], last && GetThreadId(last) == id[69]);
+  CloseHandle(first); CloseHandle(last); for (int i = 0; i < 70; i++) CloseHandle(t[i]);
 }
 
 // ---- DirectSound 8: the device an app hands to its video or sound library ----
