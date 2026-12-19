@@ -39,7 +39,7 @@ same() { # what, file a, file b
 
 # 1. the recipes
 # what recipe.gen.c has gained since the scripts: run.display's size (rt_display_w, rt_display_h) and cpu.processors
-SINCE='^const int (rt_display_w = [0-9]+, rt_display_h|rt_processors) = [0-9]+;$'
+SINCE='^const int (rt_display_w = [0-9]+, rt_display_h|rt_processors|rt_longest_frame) = [0-9]+;$'
 python3 -I $T/root/tools/recipe-gen.py | sed '1s|tools/recipe-gen.py|pisco gen recipe|' > $T/none.py.c
 $P gen recipe | grep -v -E "$SINCE" > $T/none.rs.c
 same "recipe.gen.c without a recipe" $T/none.py.c $T/none.rs.c

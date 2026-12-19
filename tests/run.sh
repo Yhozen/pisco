@@ -453,6 +453,13 @@
 #   d3d11formatsgfx  the same in headless Chrome (WebGPU): all the lines (six pixels of the frame read back), no
 #            WebGPU error, the large file read by pieces (fewer than 200 requests). GPU=host: on the machine's GPU.
 #            Not a default step
+#   longestframe  tests/longest-frame.sh: a recipe's [quirks] longest_frame, on fixtures/longest-frame: a 32-bit
+#            program of our own that presents frames with Direct3D 11 and reads four clocks around five long ones,
+#            strict in Node on the host's clock. Built without a recipe every clock moves by all of each. Built with
+#            a recipe that says 50 ms, the frame in which the frame thread waits (no time-out) for a thread that
+#            sleeps 300 ms is 50 ms on the four clocks and for that thread; what the frame thread sleeps, waits out
+#            or reads the clock through passes in full; no clock goes back. The same as a 64-bit program. On a
+#            virtual clock the quirk does nothing
 #   d3d11draws  tests/gfx/d3d11-draws.sh: draws of a Direct3D 11 game's first level that WebGPU refused as the back
 #            end gave them, and their neighbours, on fixtures/d3d11-draws (a 32-bit program of our own): depth drawn
 #            with a target bound and no pixel shader, pixel shaders with fewer or more outputs than targets, a write
@@ -556,7 +563,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard build layout gen pagebuild spec store bigapp relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic win32 win32api win64 seh32 seh32dll ucrt wasapi winaudio rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats d3d11draws pipelines d3d11pipes d3d11pipesgfx"
+default="guard build layout gen pagebuild spec store bigapp relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic win32 win32api win64 seh32 seh32dll ucrt wasapi winaudio rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws pipelines d3d11pipes d3d11pipesgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1246,6 +1253,8 @@ for s in ${*:-$default}; do case $s in
           else LINES_SHOWN=4 MINGW=$MINGW FMODEX_DLL=$FMODEX_DLL step fmodex tests/audio/fmodex.sh; fi ;;
   rawinput) step rawinput tests/rawinput.sh ;;
   clockthreads) step clockthreads tests/clockthreads.sh ;;
+  longestframe) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  longestframe: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW LINES_SHOWN=4 step longestframe tests/longest-frame.sh; fi ;;
   memory64) LINES_SHOWN=8 step memory64 bash tests/memory64/run.sh ;;
   x64)    if [ -x "${MUSL:-$HOME/tools/musl-1.2.5}/bin/musl-gcc" ]; then LINES_SHOWN=14 step x64 tests/x64.sh; else echo "skip  x64: no musl (tools/setup-toolchain.sh musl)"; fi ;;
   xcl)    if [ -f out/xcltitle-game/xcl_testtitle.exe ]; then LINES_SHOWN=3 step xcl tests/gfx/xcl.sh; else echo "skip  xcl: out/xcltitle-game/xcl_testtitle.exe is not built"; fi ;;

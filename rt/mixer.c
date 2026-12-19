@@ -15,6 +15,7 @@ HOST("audio_open") void host_audio_open(uptr ring);
 HOST("audio_dump") void host_audio_dump(const float *frames, u32 n);
 u64 rt_spawn_native(void (*fn)(Cpu *, void *), void *arg);
 u64 rt_clock_virtual_us(void);   // clock.c
+u64 rt_clock_mono_us(void);      // clock.c: the host's monotonic clock, held as the app's clock is ([quirks] longest_frame)
 #define RING_FRAMES 16384
 #define LEAD 2400 // frames mixed ahead of the wall clock (50 ms)
 #define BLOCK 1024
@@ -40,10 +41,11 @@ static void mix_block(Cpu *c, u32 w, u32 n) {
 }
 static void mixer_main(Cpu *c, void *arg) {
   (void)arg;
-  struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0);
+  // (the app's clock when a recipe holds it: while it stands nothing is mixed, the host plays what it has and then
+  // silence, and the sound goes on from where it was: it stays in step with what the app times by its clock)
+  u64 t0 = rt_clock_mono_us();
   for (;;) {
-    struct timespec now; clock_gettime(CLOCK_MONOTONIC, &now);
-    u64 target = (u64)(((double)(now.tv_sec - t0.tv_sec) + (now.tv_nsec - t0.tv_nsec) / 1e9) * MIXER_RATE) + LEAD;
+    u64 target = (u64)((double)(rt_clock_mono_us() - t0) / 1e6 * MIXER_RATE) + LEAD;
     u32 w = __atomic_load_n(&ring[0], __ATOMIC_ACQUIRE);
     while ((u64)w < target) {
       u32 n = (u32)(target - w); if (n > BLOCK) n = BLOCK;

@@ -104,6 +104,7 @@ s#^sha256 = .*#unpinned = "any"#|url is for a file input pinned
 s#^size = .*#size = "58 MB"#|its size in bytes
 s/^\[registry\]/[quirks]\nheap_fil = 1\n[registry]/|heap_fil: not a quirk
 s/^\[registry\]/[quirks]\nvsync = "on"\n[registry]/|quirks.vsync: "forced"
+s/^\[registry\]/[quirks]\nlongest_frame = 0\n[registry]/|quirks.longest_frame: milliseconds, 1 to 1000
 s/^display = "1024x768"/display = "1024x768@0"/|a refresh of 1 to 1000 Hz
 s/^display = "1024x768"/display = "1024x768 60Hz"/|<width>x<height>@<hz>
 s/^where = .*/&\nsteam = { ap = 1 }/|ap is not a key of it

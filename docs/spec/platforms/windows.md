@@ -53,6 +53,42 @@ An app made for several processors may not work on one. BioShock Remastered star
 it is told of more than one, hands a task to them all the same when its first level starts, and waits for that task
 for ever: its recipe says four.
 
+## The time between two frames
+
+On the host's clock an app's time is the host's: a frame that took 300 ms took 300 ms, whoever was slow, the app or
+the host (a pipeline being made, a page that is not shown, a slow disk). A recipe's `[quirks] longest_frame = <ms>`
+holds the clock instead:
+
+- From a presented frame on, the clock runs as the host's for `<ms>`, then stands until the next frame is
+  presented. What the frame took beyond `<ms>` is time that did not pass. A frame is a present of any kind
+  (DXGI's, Direct3D 9's, OpenGL's), by any thread; the thread that presented last is the **frame thread**.
+- It is one clock: `QueryPerformanceCounter`, `GetTickCount`, `GetTickCount64`, `timeGetTime`,
+  `GetSystemTimeAsFileTime` and what reads it (`GetSystemTime`, `GetLocalTime`, the C runtime's `time` and `clock`),
+  and `rdtsc` move by the same time, on every thread, and never go back. The date is the host's when the clock is
+  first read, and falls behind it by what did not pass.
+- The sound is mixed up to this clock. While it stands nothing more is mixed: the host plays what it has (50 ms),
+  then silence, and the sound goes on from where it was. So what an app times by its sound's position (a film's
+  picture) stays in step with what it times by the clock.
+- Time the frame thread asks for passes: its `Sleep`, and a wait of its own that ends by its time-out, add their
+  time to what may pass in that frame. An app that shows a picture and sleeps two seconds gets its two seconds.
+- An app that waits for time by reading the clock: once the frame thread has read the standing clock 16,384 times
+  in a frame, the time between its reads passes (a millisecond a read at most).
+- Sleeps and time-outs are the host's, on every thread: a thread that sleeps 10 ms while the clock stands wakes
+  10 ms later and reads that no time passed.
+- Before the first frame, and from the frame thread's end until another thread presents, the clock is not held: it
+  is the host's less what did not pass so far.
+
+It is a quirk: without it nothing changes, and on a virtual clock (`SW_CLOCK`) it does nothing, a frame there being
+its time already. Not held: a thread other than the frame thread that sleeps or waits while the clock stands is not
+given its time (an app whose frame thread waits, with no time-out, for a thread that waits for the clock to move on
+would wait for ever; none was met). A window's timers (`SetTimer`) are due by this clock.
+`fixtures/longest-frame` reads four clocks around five long frames, with the quirk and without
+(`tests/run.sh longestframe`).
+
+BioShock Remastered counts no more than 67 ms of its own time for a frame, and its opening's camera follows the
+real clock: after frames longer than that, 2.5 s in all, the player has not risen as far as the picture and drowns.
+Its recipe says 50.
+
 ## The address space of a 32-bit app
 
 `base/windows-x86` gives an app the regions it asks for (`VirtualAlloc`) below 2 GiB. An exe whose header is marked

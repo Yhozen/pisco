@@ -239,6 +239,7 @@ void rt_desktop_present(u32 resource, u64 frame, u32 interval) {
     if (next > now) { struct timespec ts = {(time_t)((next - now) / 1000000), (long)((next - now) % 1000000) * 1000}; nanosleep(&ts, 0); }
     else next = now;
   }
+  rt_clock_advance_frame();   // (a clock held by the recipe's [quirks] longest_frame: the frame ends here)
 }
 IMP(dxgi, SwapChain_Present) {
   SC; u32 interval = (u32)ARG(1);

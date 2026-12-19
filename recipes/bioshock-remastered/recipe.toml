@@ -88,6 +88,12 @@ display = "1280x720"
 # when its first level starts whatever it was told, and waits for it for ever (docs/bioshock.md). A PC of 2016 has four.
 processors = 4
 
+[quirks]
+# The game counts no more than 67 ms of its own time for a frame, while its opening's camera follows the real clock:
+# after some longer frames the player has not risen as far as the picture, and drowns (docs/bioshock.md). With this
+# a long frame is 50 ms on every clock the game reads, and on the sound's.
+longest_frame = 50
+
 [dll]
 # GOG's SDK, which common.dll (the game's own stand-in for Steam's API) wraps. The runtime answers as the SDK does
 # where the GOG Galaxy client is not installed (rt/windows-x86/galaxy.c): the game's supported DRM-free way to run
