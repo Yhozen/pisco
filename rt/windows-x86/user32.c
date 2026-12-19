@@ -199,9 +199,12 @@ static pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
 static s32 cursor_x = 512, cursor_y = 384;                 // the cursor, in screen coordinates
 static void post(u32 hwnd, u32 msg, u32 wp, u32 lp) {
   if (rt_trace > 2) rt_log("post 0x%x to 0x%x: 0x%x 0x%x", msg, hwnd, wp, lp);
-  if (q_tail - q_head == QUEUE) return;   // full: Windows drops input too when a queue is not read
-  queue[q_tail++ % QUEUE] = (Msg){hwnd, msg, wp, lp, (u32)(rt_uptime_us() / 1000), cursor_x, cursor_y};
+  pthread_mutex_lock(&q_lock);
+  if (q_tail - q_head < QUEUE) queue[q_tail++ % QUEUE] = (Msg){hwnd, msg, wp, lp, (u32)(rt_uptime_us() / 1000), cursor_x, cursor_y};   // full: Windows drops input too when a queue is not read
+  pthread_mutex_unlock(&q_lock);
 }
+// a message posted from elsewhere in the runtime (winmm's MM_WOM_DONE); a window of 0 is the thread's queue, which is this one
+void rt_window_post(u64 hwnd, u32 msg, u64 wp, u64 lp) { post((u32)hwnd, msg, (u32)wp, (u32)lp); }
 static Window *focus_window(void) {
   Window *w = window_of(focus_hwnd);
   if (!w) for (unsigned i = 0; i < window_count; i++) if (windows[i].alive && windows[i].visible) { w = &windows[i]; break; }
