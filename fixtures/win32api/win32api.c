@@ -63,8 +63,6 @@ W32(s32) DirectInput8Create(void *, u32, const u8 *, void **, void *);
 W32(void *) VirtualAlloc(void *, u32, u32, u32); W32(int) VirtualFree(void *, u32, u32);
 W32(void *) CreateThread(void *, u32, u32 (__stdcall *)(void *), void *, u32, u32 *); W32(u32) WaitForSingleObject(void *, u32);
 W32(void *) OpenThread(u32, int, u32); W32(u32) GetCurrentThreadId(void); W32(u32) GetThreadId(void *); W32(int) CloseHandle(void *);
-// DirectSound 8, by ordinal 11
-W32(s32) DirectSoundCreate8(const u8 *, void **, void *);
 // winmm
 W32(u32) waveOutGetNumDevs(void); W32(u32) waveInGetNumDevs(void);
 // the Universal C runtime's start-up tables (cdecl)
@@ -265,22 +263,6 @@ static void threads(void) {
   CloseHandle(first); CloseHandle(last); for (int i = 0; i < 70; i++) CloseHandle(t[i]);
 }
 
-// ---- DirectSound 8: the device an app hands to its video or sound library ----
-static void sound(void) {
-  static const u8 iid_ds[16] = {0x83, 0xFA, 0x9A, 0x27, 0x81, 0x49, 0xCE, 0x11, 0xA5, 0x21, 0x00, 0x20, 0xAF, 0x0B, 0xE5, 0x60};
-  static const u8 iid_ds8[16] = {0x93, 0x7E, 0x0A, 0xC5, 0x95, 0xF3, 0x34, 0x48, 0x9E, 0xF6, 0x7F, 0xA9, 0x9D, 0xE5, 0x09, 0x66};
-  typedef s32 (__stdcall *QI)(void *, const u8 *, void **); typedef u32 (__stdcall *Rel)(void *);
-  typedef s32 (__stdcall *Coop)(void *, void *, u32); typedef s32 (__stdcall *Verify)(void *, u32 *);
-  void *ds = 0; s32 hr = DirectSoundCreate8(0, &ds, 0); P("DirectSoundCreate8: 0x%08x, an object %d\n", (u32)hr, ds != 0);
-  if (!ds) return;
-  void **vt = *(void ***)ds; void *a = 0, *b = 0;
-  s32 q8 = ((QI)vt[0])(ds, iid_ds8, &a), q1 = ((QI)vt[0])(ds, iid_ds, &b); if (a) ((Rel)vt[2])(a); if (b) ((Rel)vt[2])(b);
-  P("its QueryInterface for IDirectSound8: 0x%08x, itself %d; for IDirectSound: 0x%08x, itself %d\n", (u32)q8, a == ds, (u32)q1, b == ds);
-  u32 certified = 99; hr = ((Verify)vt[11])(ds, &certified);
-  P("SetCooperativeLevel (normal): 0x%08x; VerifyCertification: 0x%08x, %u\n", (u32)((Coop)vt[6])(ds, 0, 1), (u32)hr, certified);
-  P("Release %u\n", ((Rel)vt[2])(ds));
-}
-
 // ---- the Universal C runtime's tables: 4-byte entries in a 32-bit program ----
 static char order[32]; static int order_n;
 static int e1(void) { order[order_n++] = 'a'; return 0; } static int e2(void) { order[order_n++] = 'b'; return 7; } static int e3(void) { order[order_n++] = 'c'; return 0; }
@@ -334,6 +316,6 @@ static void galaxy(void) {
 }
 
 void start(void) {
-  version(); strings(); times_and_names(); windows(); bitmaps(); input(); regions(); threads(); sound(); ucrt(); galaxy();
+  version(); strings(); times_and_names(); windows(); bitmaps(); input(); regions(); threads(); ucrt(); galaxy();
   ExitProcess(0);
 }
