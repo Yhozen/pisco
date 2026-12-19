@@ -8,6 +8,7 @@
 // while listed fails the step, so the list is kept to what still differs (docs/plan.md, rule 9).
 import { readFileSync } from 'node:fs';
 import { rewrite } from '../web/gpu/spirv-prep.js';
+import { leave } from '../web/leave.mjs';
 
 const known = new Map(readFileSync(new URL('./spirv-known.txt', import.meta.url), 'utf8').split('\n')
   .filter((l) => l.trim() && !l.startsWith('#')).map((l) => { const [n, ...r] = l.trim().split(/\s+/); return [n, r.join(' ')]; }));
@@ -81,4 +82,4 @@ for (const [name, run] of cases) {
 }
 for (const n of known.keys()) if (!cases.some(([c]) => c === n)) { fail = 1; console.log(`FAIL  tests/spirv-known.txt lists ${n}, which is no case`); }
 console.log(`spirv: ${cases.length} cases, ${passed} as expected, ${listed} known to differ (tests/spirv-known.txt)`);
-process.exit(fail);
+leave(fail);

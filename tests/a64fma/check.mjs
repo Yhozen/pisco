@@ -3,6 +3,7 @@
 // single-precision case, and on every double one where it has check64, 1 MB at a time; prints "<wasm> <single or
 // double> <cases> <differ>" a line and exits 1 if any differ
 import { readFileSync } from 'fs';
+import { leave } from '../../web/leave.mjs';
 const [f32, f64, ...mods] = process.argv.slice(2); let bad = 0;
 for (const m of mods) {
   const { instance: { exports: e } } = await WebAssembly.instantiate(readFileSync(m), { env: { now: () => 0 } });
@@ -18,4 +19,4 @@ for (const m of mods) {
     console.log(`${m} ${kind} ${n} ${d}`); bad += d;
   }
 }
-process.exit(bad ? 1 : 0);
+leave(bad ? 1 : 0);

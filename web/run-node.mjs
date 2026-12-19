@@ -80,7 +80,7 @@ if (isMainThread) {
   // an exit from any of the app's threads: a flag in shared memory ([0] set, [1] the code) that this thread waits on.
   // (Not a BroadcastChannel: with one open in a blocked worker, Node took about 50 ms more to end the process.)
   const exitFlag = new Int32Array(new SharedArrayBuffer(8));
-  Atomics.waitAsync(exitFlag, 0, 0).value.then(() => { cap?.end(); const s = gpu?.summary(); if (s) say(s); const t = gpu?.sent?.(); if (t) say(t); const pl = gpu?.pipelinesLine?.(); if (pl) say(pl); const code = exitFlag[1] || (gpu?.errors ? 119 : 0); if (state) state.end(code); else process.exit(code); });
+  Atomics.waitAsync(exitFlag, 0, 0).value.then(async () => { cap?.end(); const s = gpu?.summary(); if (s) say(s); const t = gpu?.sent?.(); if (t) say(t); const pl = gpu?.pipelinesLine?.(); if (pl) say(pl); const code = exitFlag[1] || (gpu?.errors ? 119 : 0); if (state) state.end(code); else (await import('./leave.mjs')).leave(code); });
   // SW_SESSION=<session.json>: the runtime's session player gets its steps (rt/windows-x86/input.c)
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('SW_')));
   // the image's settings for the runtime (its registry values: SW_REGISTRY), with the environment's after them

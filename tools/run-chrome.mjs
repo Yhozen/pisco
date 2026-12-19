@@ -43,6 +43,7 @@ import { spawn } from 'node:child_process'; import path from 'node:path'; import
 import { sessionEnv, sessionSteps } from '../web/session.mjs';
 import { isImageDir } from '../web/image.mjs';
 import { captureFolder } from '../web/gpu/capture-node.mjs';
+import { leave } from '../web/leave.mjs';
 const given = process.env.URL, argv = process.argv.slice(2), image = !given && (await isImageDir(argv[0])) ? path.resolve(argv[0]) : null;
 const tree = !given && !image && fs.existsSync(path.join(argv[0], 'play')) ? path.resolve(argv[0]) : null;
 const replayDir = !given && !image && !tree && argv[0] && fs.existsSync(path.join(argv[0], 'capture.json')) ? path.resolve(argv[0]) : null;
@@ -87,7 +88,7 @@ const done = async (code) => {
   chrome.kill(); server?.kill();
   if (keepProfile) await new Promise((r) => (chrome.exitCode !== null ? r() : chrome.on('exit', r)));   // the profile is written when Chrome ends
   else try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
-  process.exit(code);
+  leave(code);
 };
 setTimeout(() => { console.error('timed out'); done(124); }, +(process.env.TIMEOUT || 600) * 1000);
 // ended from outside (a test that has seen enough, Ctrl-C): Chrome and the server end with it, not after it

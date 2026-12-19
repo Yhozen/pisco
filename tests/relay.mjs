@@ -5,6 +5,7 @@
 // and back, a half-close both ways; a WebSocket from another origin refused; a name looked up, and one that is not.
 //   node tests/relay.mjs [pisco binary]   (default target/release/pisco; skipped when it is not built)
 import net from 'node:net'; import { spawn } from 'node:child_process'; import crypto from 'node:crypto'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { leave } from '../web/leave.mjs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const pisco = process.argv[2] || path.join(root, 'target/release/pisco');
 let fail = 0; const ok = (what, good, got) => { console.log(`${good ? 'ok  ' : 'FAIL'} ${what}${good ? '' : `: ${got}`}`); if (!good) fail = 1; };
@@ -60,4 +61,4 @@ if (fs.existsSync(pisco)) {
   await until(p2); await check('pisco serve', p2); ps.kill(); fs.rmSync(home, { recursive: true, force: true });
 } else console.log(`skip pisco serve: ${pisco} is not built`);
 echo.close();
-process.exit(fail);
+leave(fail);

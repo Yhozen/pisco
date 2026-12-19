@@ -19,6 +19,7 @@
 //      page): it is exported into the tree with the bundle, an app's save goes into the file, and a snapshot asked, listed, and gone on from in a page
 //      loaded again (STATE_MORE: more of the player's options for it, as SW_CMDLINE=<a command line with a shell>)
 import { spawn } from 'node:child_process'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import crypto from 'node:crypto';
+import { leave } from '../web/leave.mjs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const [tree, drawApp = 'doom', textApp = 'fastfetch'] = process.argv.slice(2).map((a, i) => (i === 0 ? path.resolve(a) : a));
 const version = process.env.VERSION || fs.readdirSync(path.join(tree, 'play'))[0];
@@ -231,4 +232,4 @@ const c = await chrome(gpuFlags);
 }
 c.close(); server.kill(); clearTimeout(timeout);
 console.log(failed ? `${failed} failed` : 'every state and message as docs/player.md says');
-process.exit(failed ? 1 : 0);
+leave(failed ? 1 : 0);

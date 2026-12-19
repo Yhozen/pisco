@@ -7,6 +7,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, normalize } from 'node:path';
+import { leave } from '../web/leave.mjs';
 
 const root = join(dirname(new URL(import.meta.url).pathname), '..');
 process.chdir(root);
@@ -66,4 +67,4 @@ for (const file of files) {
 
 for (const p of problems) console.log(p);
 console.log(`${ids.size} records, ${sourcesChecked} sources found at their commit, ${links} links to them${problems.length ? `; ${problems.length} problems` : ''}`);
-process.exit(problems.length ? 1 : 0);
+leave(problems.length ? 1 : 0);

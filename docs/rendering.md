@@ -215,6 +215,30 @@ What is in it (`web/gpu/capture.js`):
 - **Waits** (`GPU_R_WAIT`) are not replayed: the records come in an order that was already right. A memory wait
   (`GPU_L_MEM_WAIT`) gets the bytes it waited for.
 
+**A replay that stops** says so: when the back end is at one record for 60 s (in the page 200), the replay ends with
+an error that names the record, the ring's tail and head, and how far into the capture it is (`web/gpu/replay.js`,
+checked by `tests/replay.mjs`).
+
+**The replay's end in Node** (2026-12-19). In two CI runs `many64.exe`'s replay was ended by its time limit of 600 s
+after it had said all its results. It had not stopped in the ring. Processes sampled while they hung had their main
+thread in `process.exit`, which joins V8's worker threads, and a worker in a compile (Sparkplug in one, Maglev in
+another) that waited for the main thread to make a garbage collection
+([nodejs/node#67596](https://github.com/nodejs/node/issues/67596)). Ending without `process.exit` hangs too, less
+often: Node first waits for the tasks of the same workers. Any Node program of ours could end so, so they have one way
+to end now, `leave(code)` (`web/leave.mjs`): it makes that collection, then calls `process.exit`. The output and the
+exit codes are the same; it takes about 10 ms. The Node host, the tools and the tests that end after real work use it;
+`tools/guard.mjs`, which is copied alone into other folders, does not. The replay of `many64.exe`'s capture on an M1
+that was busy with other work, 8 at a time:
+
+| how it ends | V8's worker threads | runs | hung |
+|---|---|---|---|
+| `process.exit` (before) | 1 | 240 | 8 |
+| `process.exitCode`, without `process.exit` | 1 | 480 | 3 |
+| `leave(code)` | 1 | 1,200 | 0 |
+| `leave(code)` | 4 (Node's own) | 3,000 | 0 |
+
+With Node's four workers the old end hung about once in 500 to 1,000 runs.
+
 Measured on `fixtures/d3d11-many` (`tests/run.sh gpureplay`, and `gpureplaygfx` in Chrome), 3 frames each:
 
 | | `many64.exe`, after 30 frames | `pools32.exe`, after 8 frames |
@@ -379,7 +403,9 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   that frame, and from what later passes read of it (a shadow map, a G-buffer). It is off by default for that.
 - **A recipe's default**: `[shaders] pipeline_wait = <ms>` ([spec](spec/recipe.md#shaders)) goes into the image's
   config (`run.pipeline_wait`), and the page takes it as `&pipelines=<ms>` unless the query says another. An app
-  that must keep its frames short (a game that counts its own time a frame, below) says so in its recipe.
+  that must keep its frames short says so in its recipe. An app that only counts its own time a frame need not: a
+  recipe can hold its clock instead (`[quirks] longest_frame`), and then waiting costs it nothing but the wait.
+  BioShock Remastered's recipe does that, and waits ([bioshock.md](bioshock.md#pipelines-waiting-or-leaving-draws-out)).
 - **The counters**, in both back ends' stats: `stats.pipes` in the page (`made`, `asked` at a draw, `scouted` ahead
   of their draws, `compute`, `failed`, `waits`, `waited` ms, `longest`, `skipped`, shader `modules`, `translated`
   here, `stored`, and the warm-up's), and `stats.frameGaps` (the longest time between two presents, how many over 50
