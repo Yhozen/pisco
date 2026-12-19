@@ -16,6 +16,17 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Windows programs see video memory, and BioShock's flames are sharp <span class="d">2026-12-19</span><span class="tag">PR #387</span></h3>
+<p>DXGI told every program that the graphics card has no memory of its own, which is right for a console only. A game may
+size its texture streaming by that figure: BioShock Remastered takes three quarters of it, so its budget was 0 and
+nearly every texture of its first level stayed at 64 texels. The flames near the player were soft squares. A desktop
+program is now told 1 GiB if it is a 32-bit one and 4 GiB if it is a 64-bit one, by <code>GetDesc</code> and by
+<code>QueryVideoMemoryInfo</code>.</p>
+<ul>
+<li>In one run up to the surface the game opened 23 of its files of larger mips and replaced 24 textures, where it had replaced none: 30 block-compressed textures have a short side over 64, where 6 had. That is 35 MiB more on the GPU.</li>
+<li><code>fixtures/d3d11-many</code> checks the figure and that the budget is the same, for both widths.</li>
+</ul>
+
 <h3>A block-compressed texture's write read at its own length; a capture that a session's shot starts <span class="d">2026-12-19</span><span class="tag">PR #386</span></h3>
 <ul>
 <li><b>The page's back end read a block-compressed texture's write as four times its bytes</b> (<code>web/gpu/explicit.js</code>): the record's height is in texels and its pitch is a row of 4 x 4 blocks. In a run it read past the record and counted four times the bytes in <code>sent ... textures</code>. In a replay of a capture (<code>tools/gpu-replay.mjs --chrome</code>), whose memory ends where the GPU ring ends, it stopped the page with a <code>RangeError</code>: a capture of a Direct3D 11 game's level could not be drawn again. Only Direct3D 11's runtime writes such textures. The other places that multiply a pitch by a height were read: the null back end, the capture and Direct3D 12's textures count rows of blocks already, and a texture is read back only when its texels are not compressed.</li>
