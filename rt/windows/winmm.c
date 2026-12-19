@@ -51,3 +51,14 @@ IMP(winmm, waveOutReset) { RET(MMSYSERR_BADDEVICEID); }
 IMP(winmm, waveOutWrite) { RET(MMSYSERR_BADDEVICEID); }
 IMP(winmm, waveOutPrepareHeader) { RET(MMSYSERR_BADDEVICEID); }
 IMP(winmm, waveOutUnprepareHeader) { RET(MMSYSERR_BADDEVICEID); }
+// (the counts an app reads first, and the wave functions FMOD Ex's and Bink's own code import)
+IMP(winmm, waveOutGetNumDevs) { RET(0); }
+IMP(winmm, waveInGetNumDevs) { RET(0); }
+IMP(winmm, waveOutGetDevCapsW) { RET(MMSYSERR_BADDEVICEID); }
+IMP(winmm, waveInGetDevCapsA) { RET(MMSYSERR_BADDEVICEID); }
+IMP(winmm, waveInGetDevCapsW) { RET(MMSYSERR_BADDEVICEID); }
+IMP(winmm, waveOutGetPosition) { RET(MMSYSERR_BADDEVICEID); }
+IMP(winmm, waveOutPause) { RET(MMSYSERR_BADDEVICEID); }
+IMP(winmm, waveOutRestart) { RET(MMSYSERR_BADDEVICEID); }
+IMP(winmm, waveOutSetVolume) { RET(MMSYSERR_BADDEVICEID); }
+

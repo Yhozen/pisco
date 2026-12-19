@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The recipe for BioShock Remastered (2016, 2K; Unreal Engine 2.5, Direct3D 11), GOG's build 1.0.122872. What is
+# known of the game on PISCO, and how to build and run it from an unpacked folder meanwhile: docs/bioshock.md.
+#
+# PROVISIONAL (milestone BS1): `pisco build` cannot make this image yet. GOG's installer keeps the game in four
+# `.bin` files beside the `.exe`, each file in parts, Microsoft's C++ runtimes are in WiX Burn bundles, and the
+# image is 22 GB: reading those is other pull requests' work. The input and the steps below are written with
+# today's keys, so the recipe reads and its code can be censused; the `.bin` files get named here when an input can
+# name them. Until then the game is built from an installed folder (docs/bioshock.md#build-and-run-from-a-folder).
+schema = 1
+name = "bioshock-remastered"
+from = "base/windows-x86:1"
+# d3d9: the exe imports Direct3DCreate9 beside D3D11CreateDevice. galaxy: answers for Galaxy.dll, below
+libraries = ["d3d9", "dinput8", "dsound", "galaxy"]
+
+[about]
+display_name = "BioShock Remastered"
+version = "1.0.122872"
+revision = 1
+notes = "GOG's DRM-free build. It runs as on a PC without the GOG Galaxy client: nobody is signed in, no achievements."
+
+[[input]]
+# the user's own installer from GOG: never stored in the repository, nor in any image that leaves the machine.
+# PROVISIONAL: its four .bin files (15.7 GB) lie beside it and are not named here yet
+id = "installer"
+file = "setup_bioshock_remastered_1.0.122872_(25715).exe"
+sha256 = "6a88a9663dfeac1e310fcfdd8c864affc9bd845f45ce1972227f62fa82eed274"
+size = 1095008
+where = "GOG's offline installer of BioShock Remastered (the game's page in the buyer's GOG library, 'Offline backup game installers'): the .exe and its four .bin files, in one folder"
+
+[[extract]]
+kind = "innosetup"
+input = "installer"
+app = 'C:\GOG Games\BioShock Remastered'
+
+[[extract]]
+kind = "cab"
+# Microsoft's HLSL compiler, which the installer leaves to DXSETUP: taken out of its cabinet into system32. The
+# exe imports D3DCompile, D3DPreprocess and D3DReflect from it
+from = 'C:\GOG Games\BioShock Remastered\__redist\DirectX\Jun2010_D3DCompiler_43_x86.cab'
+files = ["D3DCompiler_43.dll"]
+to = 'C:\WINDOWS\system32'
+
+# PROVISIONAL (a `cab` step does not read a WiX Burn bundle yet): the exe's C and C++ runtime, and common.dll's,
+# out of the Visual C++ redistributables the installer carries, into system32. They are lifted with the game
+[[extract]]
+kind = "cab"
+from = 'C:\GOG Games\BioShock Remastered\__redist\MSVC2012\vcredist_x86.exe'
+files = ["msvcr110.dll", "msvcp110.dll"]
+to = 'C:\WINDOWS\system32'
+
+[[extract]]
+kind = "cab"
+from = 'C:\GOG Games\BioShock Remastered\__redist\MSVC2017\vcredist_x86.exe'
+files = ["vcruntime140.dll", "msvcp140.dll"]
+to = 'C:\WINDOWS\system32'
+
+[run]
+# the working directory is the exe's folder (Startup.ini's paths are ..\..\ContentBaked\PC from there)
+exe = 'C:\GOG Games\BioShock Remastered\Build\Final\BioshockHD.exe'
+display = "1280x720"
+
+[dll]
+# GOG's SDK, which common.dll (the game's own stand-in for Steam's API) wraps. The runtime answers as the SDK does
+# where the GOG Galaxy client is not installed (rt/windows-x86/galaxy.c): the game's supported DRM-free way to run
+"galaxy.dll" = "builtin"
+
+[hints.pisco]
+# 4.7 million instructions lifted: the C in 32 files of about 11.5 MB
+split = 32
+# without GVN's search for the store a load depends on (docs/ezengine.md, With main's lifter)
+opt = "-O2 -mllvm -enable-gvn-memdep=false"
+
+[registry]
+# The exe is built for Windows Vista and later (subsystem version 6.0) and uses Direct3D 11; the base's system is
+# Windows XP SP3. The 32-bit runtime reports the version this key names (GetVersionEx, GetVersion,
+# VerifyVersionInfo; docs/spec/platforms/windows.md): Windows 7 SP1, 6.1.7601. The game's start also reads
+# CurrentBuildNumber from this key itself
+'HKLM\Software\Microsoft\Windows NT\CurrentVersion' = { ProductName = "Windows 7 Professional", CurrentVersion = "6.1", CurrentBuildNumber = "7601", CSDVersion = "Service Pack 1" }

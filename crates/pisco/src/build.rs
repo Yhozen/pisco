@@ -1034,6 +1034,12 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     // a 64-bit memory's maximum: 16 GiB, what the JS API allows. The high heap: the runtime's data at 4 GiB and its heap
     // after it, the images in the gap below (a 32-bit app's layout); the memory starts 64 MiB past 4 GiB
     let (mut initial, max): (u64, u64) = (64 << 20, if t.wasm64.is_some() { 16 << 30 } else { 4 << 30 });
+    // images that end high (BioShock Remastered's exe is linked at 0x10900000): the memory starts with room for the
+    // runtime's data above them. Below 48 MiB the 64 MiB every app starts with holds it
+    if lifted.bits == 32 || (lifted.linux && lifted.low < 0x1000_0000) {
+        let global_base = (lifted.high + 0xFFFFF) & !0xFFFFF;
+        if global_base + (16 << 20) > initial { initial = global_base + (64 << 20); }
+    }
     if high_heap { layout_flags = "--stack-first,-z,stack-size=8388608,--global-base=4294967296".into(); initial = (4 << 30) + (64 << 20); }
     let mut link: Vec<String> = target(&t);
     link.push("-pthread".into());

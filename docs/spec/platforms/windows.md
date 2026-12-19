@@ -29,3 +29,14 @@ GDK's console build, whose kernel is a Windows one).
 matched without regard to case. A key exists when a value is in it or below it, and its subkeys are the keys of
 the values below it, listed by name; every other key is missing. `base/windows-x86` and `base/windows-x64` read the
 same registry.
+
+## The version of Windows
+
+`base/windows-x86` tells an app the version of Windows that the registry key
+`HKLM\Software\Microsoft\Windows NT\CurrentVersion` names: `CurrentVersion` (`"<major>.<minor>"`),
+`CurrentBuildNumber` and `CSDVersion` (the service pack: its text, and its number from the first digits in it).
+`GetVersionEx`, `GetVersion` and `VerifyVersionInfo` answer from those values, so an app that reads the key and an
+app that asks the functions are told the same. The base's values are Windows XP SP3 (5.1, build 2600); a recipe for
+an app that needs a later Windows sets the key in its `[registry]`. Without the key the answer is Windows XP SP3.
+
+`base/windows-x64` and `base/xbox-series` do not read the key for this: their functions answer Windows 10.

@@ -37,6 +37,19 @@ static void load(void) {
   if (rt_trace) rt_log("registry: %u values", nvalues);
 }
 
+// A value, for the runtime itself (the version of Windows a 32-bit app is told: rt/windows-x86/kernel32_desktop.c):
+// 1 with its text in `text` (a number's as decimal digits), or 0 when the key has no such value
+int rt_registry_value(const char *key, const char *name, char *text, size_t cap) {
+  int found = 0;
+  pthread_mutex_lock(&reg_lock); load();
+  for (u32 i = 0; i < nvalues && !found; i++) if (ieq(values[i].key, key) && ieq(values[i].name, name)) {
+    if (values[i].string) snprintf(text, cap, "%s", values[i].string); else snprintf(text, cap, "%u", values[i].number);
+    found = 1;
+  }
+  pthread_mutex_unlock(&reg_lock);
+  return found;
+}
+
 // keys: the predefined roots, and the handles RegOpenKey hands out (their full paths)
 static const char *root_name(u32 h) {
   switch (h) { case 0x80000000u: return "HKEY_CLASSES_ROOT"; case 0x80000001u: return "HKEY_CURRENT_USER"; case 0x80000002u: return "HKEY_LOCAL_MACHINE";
