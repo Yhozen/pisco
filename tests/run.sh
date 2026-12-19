@@ -181,7 +181,9 @@
 #            functions, a bitmap from a DIB, XInput 1.3 by ordinal, DirectInput's Unicode interface, the UCRT's
 #            start-up tables with 4-byte entries, GOG Galaxy's SDK with no client. What it prints in Node, strict,
 #            must be fixtures/win32api/expected.txt (Windows' documented answers, checked by hand; not run under
-#            Wine), and built with a recipe whose registry says Windows 7 SP1 its version lines must say 6.1.7601
+#            Wine), and built with a recipe whose registry says Windows 7 SP1 its version lines must say 6.1.7601.
+#            And high.exe, linked at 0x10900000 as BioShock Remastered's exe is: its regions and heap blocks must lie
+#            in the 257 MiB below the image as well as above it, none on it (fixtures/win32api/expected-high.txt)
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
 #            printf family with its arguments in the call, more than four and doubles among them, and its qsort
 #   ucrt     fixtures/ucrt, a 64-bit program (llvm-mingw) that calls the Universal C runtime's API sets: the wide file
@@ -651,6 +653,11 @@ win32api() {
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm-laa/app.wasm $d/win32api-laa.exe > $d/got-laa.txt 2>&1
   if grep -qx 'VirtualAlloc, 512 MiB reserved at a time: four or more 1, one of them above 2 GiB 1' $d/got-laa.txt && [ "$(diff $d/got.txt $d/got-laa.txt | grep -c '^[<>]')" = 2 ]; then echo "win32api: marked large-address-aware, it is given regions above 2 GiB, and nothing else differs"
   else echo "win32api: marked large-address-aware (< as it is, > marked):"; diff $d/got.txt $d/got-laa.txt | head -12; return 1; fi
+  # a program linked high (0x10900000): the addresses below its image are malloc's too (rt/process.c, sbrk)
+  BASE=windows-x86 tools/build-app.sh $d/high.exe $d/high > out/win32api-high.build.log 2>&1 || { echo "win32api: build failed (out/win32api-high.build.log)"; return 1; }
+  SW_STRICT=1 timeout 120 node web/run-node.mjs $d/high/app.wasm $d/high.exe > $d/got-high.txt 2>&1
+  if cmp -s $d/got-high.txt fixtures/win32api/expected-high.txt; then echo "win32api: linked at 0x10900000, its regions and heap blocks lie below the image and above it, none on it, every byte right"
+  else echo "win32api: linked high, differs from fixtures/win32api/expected-high.txt (< ours, > expected):"; diff $d/got-high.txt fixtures/win32api/expected-high.txt | head -12; return 1; fi
 }
 # fixtures/seh32 (exceptions of 32-bit Windows programs): seh.exe and eh.exe built for the C runtime DLL $2, lifted
 # in $1 (with the DLLs put there, if any) and run; what they print must be expected-*.txt, and each way to end must

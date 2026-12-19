@@ -269,6 +269,14 @@ next 1 MiB boundary ..    its heap, which the guest's memory comes from (below)
 that is not large-address-aware expects. Addresses below `0x10000` are not a trap in wasm: a null pointer
 read returns the runtime's stack bytes (a known limit, as for 64-bit apps).
 
+**Below an image linked high** (2026-12-19). BioShock Remastered's exe is linked at `0x10900000`, and the runtime's
+stack ends at 8 MiB, so 257 MiB of addresses lay between them and held nothing, out of the 4 GiB a module has. Such a
+range is now `malloc`'s: when the memory the program starts with is full, `malloc` grows into it first, and into new
+memory after that (`rt/process.c`, `sbrk`). `fixtures/win32api/high.c`, linked at the same address, takes 48 regions
+of 8 MiB and 400,000 heap blocks in two threads and checks their bytes, that some lie below the image and that none
+touches it (`tests/run.sh win32api`). An exe at `0x400000` starts where the runtime's stack ends: it has no such
+range, and its blocks lie where they did.
+
 **Where the heap starts** (2026-12-12, #294). The runtime's `malloc` is the app's heap: `HeapAlloc`, `VirtualAlloc`,
 the COM objects, the threads' stacks. Its addresses are the ones the app sees, and an app can depend on them: Tag
 keeps the paint it draws each frame in a `std::map` keyed by object address, and when two of those objects swap
@@ -282,3 +290,30 @@ runtime's own `HeapSize` table (`rt/kernel32.c`, `asked_slot`) is hashed on abso
 depend on them, and takes its arrays from the same heap (the finding's second check). A 64-bit app's blocks still
 move with the runtime's data: `fixtures/bench`'s `calls` took 23 and 24 ms by turns as 0, 1, 2 and 3 KiB were added
 to it.
+
+### What fills it: BioShock Remastered's first level (2026-12-19)
+
+`SW_D3D11_STATS=1` says it for a 32-bit app, at the end and each 1,000 frames: it walks `malloc`'s chunks and tells
+the app's blocks (the heap functions') from the runtime's and the free ones, with the sizes that hold the most.
+Nothing is counted between two reports. The game in Node, strict, on the virtual clock, in the level (the report is
+the same at each 1,000 frames from 14,000 on, to a few MiB):
+
+| MiB | before | now |
+|---|---|---|
+| the module's memory | 2,370 | 2,113 |
+| the runtime's stack | 8 | 8 |
+| below the images | 257, nothing in it | 257, all `malloc`'s |
+| the images (the exe and nine DLLs) | 35 | 35 |
+| the runtime's data | 12 | 12 |
+| above them, `malloc`'s | 2,057 | 1,800 |
+
+`malloc`'s 2,057 MiB are:
+
+| MiB | |
+|---|---|
+| 1,711 | **the game's own blocks**, 674,843. 1,345 of it is in 150 blocks above 1 MiB: 49 of 16 MiB, five of 31.6 |
+| 220 | **the runtime's**: 120 the slabs of buffers' slots and the draws' tables, 39 the threads' stacks, 24 the table of the game's blocks (`HeapSize`), 16 the GPU ring, 21 everything else (objects, 5.6 of shaders' bytecode) |
+| 126 | **free**, 116 of it one piece: the game's blocks were 1,869 MiB at most, while the level loaded |
+
+Direct3D 11 keeps no copy of a texture in guest memory (they are on the GPU only, 166 MiB), no staging copy and no
+initial data once it is sent: 0.0 MiB each. @@BITMAPS@@

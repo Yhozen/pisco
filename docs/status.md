@@ -378,7 +378,9 @@ to 1 MiB for each. GOG Galaxy is answered as on a PC without the Galaxy client: 
 What it brought to the runtime so far:
 
 - **The process**: a DLL starts after the DLLs it imports from; the Universal C runtime's start-up tables read at
-  the guest's pointer size; an image placed high (the exe sits at `0x10900000`) gets the initial memory it needs.
+  the guest's pointer size; an image placed high (the exe sits at `0x10900000`) gets the initial memory it needs. The
+  257 MiB of addresses below it are the heap's ([memory.md](memory.md#32-bit-apps-an-image-that-must-load-low)): the
+  level takes 2,113 MiB of the 4 GiB where it took 2,370.
 - **The version of Windows** an app is told is the registry's
   ([spec](spec/platforms/windows.md#the-version-of-windows)); the recipe says Windows 7 SP1.
 - **user32**: the wide forms of the window functions, 64 window classes, class and window data, properties, the

@@ -110,6 +110,7 @@ void rt_zero_pages(u64 at, u64 size); // whole pages, writing only those that ar
 // for, now and at most), VirtualAlloc's regions (reserved, committed), file mappings (a mapped file is a copy)
 typedef struct { u64 heap, heap_most, heap_blocks, regions, reserved, committed, mappings, mapped; } RtMemCensus;
 void rt_memory_census(RtMemCensus *m);
+void rt_memory_report(void);   // logs what fills the module's memory (kernel32.c)
 // the console's GPU-visible region (gdk.c): zeroed blocks whose addresses carry a tag above 4 GiB (window 0..3)
 u64 rt_gfx_alloc(u64 size, u64 align, u32 window);
 int rt_gfx_free(u64 addr);   // 1 when addr starts a block (or an address-space-only reservation)

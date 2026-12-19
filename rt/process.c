@@ -855,6 +855,36 @@ static void load_modules(void) {
   }
 }
 
+#if GUEST_BITS == 32
+// The C library's sbrk, which malloc grows its heap with (memory.grow, 64 KiB pages), but for images that are linked
+// high: BioShock Remastered's exe is at 0x10900000, so 257 MiB between the runtime's stack and the images would hold
+// nothing, out of the 4 GiB a module has. malloc gets that range first, when the memory the program starts with is
+// full, and then new memory. It takes a range that does not follow its last one as a segment of its own; it may ask
+// for the rest of a request in a second call and expects that to follow the first, so once a request did not fit, the
+// range is left for good. (An exe at 0x400000 starts where the runtime's stack ends: no such range, and the heap's
+// addresses are the library's.)
+#include <errno.h>
+u32 rt_low_heap[3];   // where that range starts, how far malloc took it, its end (rt_memory_report)
+void *sbrk(intptr_t n) {   // under malloc's lock
+  static u32 at, end; static int looked;
+  if (!n) return (void *)(__builtin_wasm_memory_size(0) * 65536ul);
+  if (n < 0 || n & 0xFFFF) abort();   // (as the library's)
+  if (!looked) {
+    extern char __global_base, __stack_high;
+    u64 low = ~0ull, top = 0; looked = 1;
+    for (unsigned k = 0; k < rt_module_count; k++) { const ModuleDef *m = &rt_modules[k]; if (m->base < low) low = m->base; if (m->base + m->size > top) top = m->base + m->size; }
+    if (rt_module_count && top <= (u64)(uptr)&__global_base) { at = ((u32)(uptr)&__stack_high + 0xFFFF) & ~0xFFFFu; end = (u32)low & ~0xFFFFu; }
+    if (at < end) { rt_low_heap[0] = rt_low_heap[1] = at; rt_low_heap[2] = end; }
+  }
+  if (at < end) {
+    if ((u32)n <= end - at) { u32 p = at; rt_low_heap[1] = at += (u32)n; return (void *)(uptr)p; }
+    at = end;
+  }
+  size_t old = __builtin_wasm_memory_grow(0, (size_t)n >> 16);
+  if (old == (size_t)-1) { errno = ENOMEM; return (void *)-1; }
+  return (void *)(old << 16);
+}
+#endif
 extern void rt_crt_init(void);
 extern const char *rt_command_line;
 int main(int argc, char **argv) {
