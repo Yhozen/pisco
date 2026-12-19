@@ -462,8 +462,13 @@ In those two runs no 3 s after the film had fewer than 89 frames a second: since
 are far fewer than in the six runs above, which all had the trial's rings. A run in Chrome with the code as it is
 and without the quirk was not made, so how often the game would still drown there is not known.
 
-Not done: a hidden tab (frames stop there as in the fixture's frame that waits with no time-out, but it was not
-tried in a browser), and listening to what the sound does when the clock stands.
+A page that stops: frozen for 15 s on the loading screen (Chrome's lifecycle state `frozen`, set through the
+DevTools protocol; it is what Chrome does to a tab left hidden), the page presented 14 frames and the mixer wrote
+0.60 s of sound in those 15 s, and went on at 3.00 s every 3 s afterwards, 25 frames a second as before: the
+game's time stood with its frames and did not jump. A tab that is only hidden was not tried: the back end does not
+wait for the browser's frames, so it may well go on drawing there.
+
+Not done: listening to what the sound does when the clock stands.
 
 ### Pipelines: waiting, or leaving draws out
 
