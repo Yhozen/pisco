@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // tests/pipelines.mjs: web/gpu/pipelines.js, without a GPU (docs/rendering.md#pipelines):
 //   - the policies: wait (the default, and what an unknown one is), skip, a budget in milliseconds
-//   - a frame's budget: a wait that ends in time, one cut at what is left of the frame's budget, none left, a new
-//     frame's budget; the counters of waits and of the time waited
+//   - a frame's budget: a wait that ends in time, the frame's own work counted, one cut at what is left of the
+//     frame's time, none left, a new frame's; the counters of waits and of the time waited
 //   - the record: a pipeline drawn with in a frame is counted once a frame, the text is the header and a line each,
 //     most used first (then the first met first), at most `max` lines; read back the same; a line that is not a
 //     record's is left out, and so is a text of another kind; two records added up
@@ -26,23 +26,24 @@ check(same(P.pipelinePolicy('8'), { name: '8 ms', budget: 8 }), 'a budget of 8 m
 check(P.pipelinePolicy('soon').name === 'wait' && P.pipelinePolicy('soon').unknown === 'soon', 'an unknown policy: wait, and said');
 check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
 
-// ---- a frame's budget (a clock of our own) ----
+// ---- a frame's budget (a clock of our own): until 10 ms after the last present, its own work counted ----
 {
   let now = 0; const clock = () => now;
   const s = P.pipelineStats(), b = new P.FrameBudget(P.pipelinePolicy('10'), s, clock);
   const after = (ms, v) => new Promise((r) => setTimeout(() => { now += ms; r(v); }, 1));
   check(b.waits(), 'a frame starts with its budget');
   check(await b.wait(after(4, 'a')) === true && s.waits === 1 && s.waited === 4 && s.longest === 4, 'a wait in time: counted, 4 ms');
-  check(b.waits(), '6 ms left');
-  // a wait longer than what is left: cut when the timer of 6 ms fires (the clock is moved as it would be)
+  now += 3;   // (the frame's own work)
+  check(b.waits() && b.left() === 3, "3 ms left: the frame's own work counts");
+  // a wait longer than what is left: cut when the timer of 3 ms fires (the clock is moved as it would be)
   const slow = new Promise(() => {});
-  const t0 = Date.now(); const timed = b.wait(slow); setTimeout(() => { now += 6; }, 0);
-  check(await timed === false && Date.now() - t0 < 1000, 'a wait past the budget is cut');
-  check(!b.waits() && s.waits === 2 && s.waited === 10 && s.longest === 6, 'no budget left; 2 waits, 10 ms');
+  const t0 = Date.now(); const timed = b.wait(slow); setTimeout(() => { now += 3; }, 0);
+  check(await timed === false && Date.now() - t0 < 1000, "a wait past the frame's time is cut");
+  check(!b.waits() && s.waits === 2 && s.waited === 7 && s.longest === 4, 'no time left; 2 waits, 7 ms');
   b.present();
-  check(b.waits(), 'a new frame, a new budget');
+  check(b.waits() && b.left() === 10, 'a new frame: 10 ms');
   const w = new P.FrameBudget(P.pipelinePolicy('wait'), P.pipelineStats(), clock);
-  check(await w.wait(after(500, 1)) === true && w.waits(), 'wait: no budget to spend');
+  check(await w.wait(after(500, 1)) === true && w.waits(), 'wait: no limit');
   const k = new P.FrameBudget(P.pipelinePolicy('skip'), P.pipelineStats(), clock);
   check(!k.waits(), 'skip: never waits');
 }

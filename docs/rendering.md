@@ -298,12 +298,15 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   own time.
 - **Holding only the draws that need a missing pipeline was not done.** The draws after one share its pass, its
   targets and its blending order; drawing them first changes the picture, and keeping them back until the pipeline
-  comes is waiting with more code. A per-frame budget and skipping are the options below.
+  comes is waiting with more code. A frame's time and skipping are the options below.
 - **`&pipelines=`** (the page's query; `PAGE=pipelines=skip` with `tools/run-chrome.mjs`): `wait`, the default;
   `skip`: a draw whose pipeline is not made is not drawn (the pipeline is made meanwhile, and drawn with when it is
-  there); `<ms>`: a frame waits for pipelines that long in all, then skips. Skipping changes the picture: what a
-  skipped draw would have drawn is missing from that frame, and from what later passes read of it (a shadow map, a
-  G-buffer). It is off by default for that.
+  there); `<ms>`: a frame waits for pipelines only until that many milliseconds after the last frame was shown (its
+  own work counts), then skips. Skipping changes the picture: what a skipped draw would have drawn is missing from
+  that frame, and from what later passes read of it (a shadow map, a G-buffer). It is off by default for that.
+- **A recipe's default**: `[shaders] pipeline_wait = <ms>` ([spec](spec/recipe.md#shaders)) goes into the image's
+  config (`run.pipeline_wait`), and the page takes it as `&pipelines=<ms>` unless the query says another. An app
+  that must keep its frames short (a game that counts its own time a frame, below) says so in its recipe.
 - **The counters**, in both back ends' stats: `stats.pipes` in the page (`made`, `asked` at a draw, `scouted` ahead
   of their draws, `compute`, `failed`, `waits`, `waited` ms, `longest`, `skipped`, shader `modules`, `translated`
   here, `stored`, and the warm-up's), and `stats.frameGaps` (the longest time between two presents, how many over 50
@@ -358,8 +361,17 @@ shaders in files beside the app as an image's are:
 | before | 15.8 s | 32 ms | 56 ms | 0 |
 | asked together (`wait`) | 9.7 s | 19.4 ms | 37 ms | 0 |
 | `wait`, with a record shipped (its 3,000 pipelines, made from the start) | 8.8 s | 16.8 ms | 36 ms | 0 |
-| `pipelines=4` | 8.5 s | 16.1 ms | 30 ms | 4,725 |
 | `pipelines=skip` | 8.5 s | 16.3 ms | 38 ms | 8,643 |
+
+The same, the shaders translated by the page (none beside the app), two runs each, alternated:
+
+| | the run | a frame, median | the longest | draws skipped |
+|---|---|---|---|---|
+| `wait` | 11.2 to 11.5 s | 22.1 to 22.2 ms | 38 to 47 ms | 0 |
+| `pipelines=20` (a frame waits until 20 ms after the last) | 10.7 to 10.9 s | 21.1 to 21.4 ms | 32 to 33 ms | 2,328 to 2,544 |
+| `pipelines=skip` | 8.5 s | 15.9 ms | 33 ms | 5,720 to 5,805 |
+
+With `pipelines=20` no wait was longer than 23 ms; a frame took up to 13 ms more than its 20 for its own draws.
 
 With the record the ring waited 1.1 s in all, against 8.5 s without. Memory, 3,000 pipelines (the app not held):
 the GPU process's largest RSS 1,081 MiB before, 724 MiB after (759 shader modules made, where there were 1,509). The

@@ -17,7 +17,8 @@ export const RECORD = 'pisco pipelines 1';
 // The policy (the page's &pipelines=): what a draw whose pipeline is not made does.
 //   wait   (default) the frame waits for it, and for every other pipeline its list will need, asked for together
 //   skip   the draw is not drawn; the pipeline is made meanwhile and drawn with when it is there (the picture changes)
-//   <ms>   the frame waits for pipelines up to that many milliseconds in all, then skips as `skip` does
+//   <ms>   the frame waits for pipelines only until that many milliseconds after the last frame was shown (its own
+//          work counts too), then skips as `skip` does. A recipe's `[shaders] pipeline_wait` is the image's default
 export function pipelinePolicy(v) {
   const s = String(v ?? '').trim().toLowerCase();
   if (s === '' || s === 'wait') return { name: 'wait', budget: Infinity };
@@ -83,20 +84,23 @@ export class PipelineRecord {
   }
 }
 
-// A frame's wait: how long the ring may still wait for pipelines in this frame (the policy's budget), and the counters
+// A frame's wait: whether the ring may still wait for pipelines in this frame, and for how long: until the policy's
+// milliseconds after the last present (begun: the back end's start). And the counters of the waits
 export class FrameBudget {
-  constructor(policy, stats, now = () => performance.now()) { this.policy = policy; this.stats = stats; this.now = now; this.spent = 0; }
-  present() { this.spent = 0; }
+  constructor(policy, stats, now = () => performance.now()) { this.policy = policy; this.stats = stats; this.now = now; this.start = now(); }
+  present() { this.start = this.now(); }
+  // how long the frame may still wait (Infinity: wait)
+  left() { return Number.isFinite(this.policy.budget) ? this.policy.budget - (this.now() - this.start) : Infinity; }
   // whether a draw whose pipeline is not ready waits for it (or is skipped)
-  waits() { return this.spent < this.policy.budget; }
-  // the ring waits for `promise`, at most what is left of the frame's budget; true when it came in time
+  waits() { return this.left() > 0; }
+  // the ring waits for `promise`, at most what is left of the frame; true when it came in time
   async wait(promise) {
-    const t0 = this.now(), left = this.policy.budget - this.spent;
+    const t0 = this.now(), left = this.left();
     let timer = null, late = false;
     const capped = Number.isFinite(left) ? Promise.race([promise, new Promise((r) => { timer = setTimeout(() => { late = true; r(); }, Math.max(0, left)); })]) : promise;
     try { await capped; } finally { if (timer) clearTimeout(timer); }
     const ms = this.now() - t0;
-    this.spent += ms; this.stats.waits++; this.stats.waited += ms; if (ms > this.stats.longest) this.stats.longest = ms;
+    this.stats.waits++; this.stats.waited += ms; if (ms > this.stats.longest) this.stats.longest = ms;
     return !late;
   }
 }

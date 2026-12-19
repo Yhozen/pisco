@@ -132,7 +132,7 @@ export function titleLayout(r) {
 // (explicit.js drawBefore, ring.js runBefore), to tell a fault or a slowdown of the new path from one of the rest;
 // `verify` (SW_GPU_VERIFY): what was sent of a buffer is checked against guest memory at each use (sent.js).
 // Pipelines (pipelines.js, docs/rendering.md#pipelines): `pipelines` the policy for a draw whose pipeline is not made
-// (wait, skip or a budget in ms a frame); `records` texts (or a promise of them) of pipeline records whose pipelines are made at the start, in
+// (wait, skip, or a frame's time in ms: pipelines.js); `records` texts (or a promise of them) of pipeline records whose pipelines are made at the start, in
 // the background (with the image's shaders/pipelines.txt, unless `warm` is false); `savePipelines(text)`, called now
 // and then with this run's record, the given records' pipelines with it (the page keeps it in its own storage);
 // `shaderStore` { get(digest), put(digest, { code, info }) }: where the shaders translated here are kept for later runs
@@ -710,7 +710,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // The policy for a draw whose pipeline is not made, and each frame's budget for waiting (pipelines.js)
   const policy = pipelinePolicy(pipelines), budget = new FrameBudget(policy, pipeStats); pipeStats.policy = policy.name;
   if (policy.unknown) log(`gpu: pipelines=${policy.unknown} is not a policy (wait, skip, or milliseconds): waiting`);
-  else if (policy.name !== 'wait') log(`gpu: a draw whose pipeline is not made ${policy.budget ? `is waited for up to ${policy.budget} ms a frame, then skipped` : 'is skipped'} until it is (pipelines=${policy.name})`);
+  else if (policy.name !== 'wait') log(`gpu: a draw whose pipeline is not made ${policy.budget ? `is waited for until ${policy.budget} ms after the last frame, then skipped` : 'is skipped'} until it is (pipelines=${policy.name})`);
   // The warm-up: the pipelines of the records given (the page's, from its storage) and of the image's own
   // (shaders/pipelines.txt, a recipe's `[shaders] pipelines`), made in the background from the start, most used first
   const given = new PipelineRecord();
@@ -1130,7 +1130,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       return drawWaiting(p, indexed, args, ib, indirect);
     };
     // A draw whose pipeline is not made: it is asked for, and so are the pipelines the rest of the list needs (scout);
-    // then the ring waits for it, or, past the frame's budget for waiting (&pipelines=), the draw is skipped
+    // then the ring waits for it, or, past the frame's time for waiting (&pipelines=), the draw is skipped
     const notReady = () => { pipeStats.skipped++; return skip('its pipeline not made yet'); };
     const drawWaiting = async (p, indexed, args, ib, indirect) => {
       const k = drawKeys(p, st), from = cursor;

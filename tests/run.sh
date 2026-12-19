@@ -416,8 +416,8 @@
 #            104 shaders translated, and the null back end's count of 400 different pipelines
 #   d3d11pipesgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): the frame read back, 400
 #            pipelines made, most asked for ahead of their draws, none skipped; then a second run with the page's
-#            storage kept (the record warmed up, the shaders from the page's store, the same frame) and one with
-#            &pipelines=skip (draws skipped, the program ends)
+#            storage kept (the record warmed up, the shaders from the page's store, the same frame), and one of an
+#            image pisco build made from a recipe with [shaders] pipelines and pipeline_wait (both read by the page)
 #   d3d11w64 the same, the seven built as wasm64 with the high heap (D3D11_WIDTH=wasm64): their resources, the GPU ring
 #            and the fences above 4 GiB. Needs the wasm64 C library (tools/setup-toolchain.sh wasm64). Not a default step
 #   vulkan   tests/gfx/vulkan.sh: the Vulkan fixtures (fixtures/vulkan: buffer copies, fills and updates, fences, an
