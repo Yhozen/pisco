@@ -481,7 +481,12 @@ bus.onmessage = (e) => {
       scale: q.get('scale') || 1, aniso: q.get('aniso') || 0, displaySize: (q.get('present') || (+q.get('scale') > 1 ? 'display' : 'frame')) === 'display' ? displaySize : null, before: q.get('SW_GPU_DRAWS') === 'before',
       fetchFile, onPresent: (f) => { const size = `${f.width}x${f.height}`; if (canvas.dataset.frame !== size) canvas.dataset.frame = size; screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
       window.swGpu = s;
-      if (q.get('stats') === '1') setInterval(() => console.log(`gpu stats: ${JSON.stringify({ ...s, errors: s.errors.count })}`), 3000);
+      // (and the WebGPU errors by kind, when there are new ones)
+      let errorsSaid = 0;
+      if (q.get('stats') === '1') setInterval(() => {
+        console.log(`gpu stats: ${JSON.stringify({ ...s, errors: s.errors.count })}`);
+        if (s.errors.count !== errorsSaid) { errorsSaid = s.errors.count; console.log(`gpu errors: ${JSON.stringify(s.errors.kinds)}`); }
+      }, 3000);
     });
   }
   if (m.audio !== undefined) startAudio(m.audio);

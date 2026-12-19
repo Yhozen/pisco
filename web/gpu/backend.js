@@ -155,14 +155,14 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // (resEpoch: counts resources made, destroyed and renamed, so what was worked out from them can tell it is old;
   // rec: while a draw's binding is worked out, what it did that a draw must do again, bindGroups)
   let resEpoch = 0, rec = null, submits = 0;   // (submits: GPU_R_SUBMIT records seen, `changed`)
-  const errors = { count: 0 };
+  const errors = { count: 0, kinds: {} };   // (kinds: how many of each, by its first line with its numbers as #; 50 kinds at most)
   const probe = passProbe ? makePassProbe(passProbe, { device, log }) : null, viewOf = new WeakMap(); // (?passprobe: probe.js)
   // (the first 20, then each other first line once: a later kind of error is not hidden behind an early one's repeats)
-  const errorKinds = new Set();
+  let errorKinds = 0;
   device.onuncapturederror = (e) => {
-    const m = e.error.message, k = m.split('\n')[0].replace(/\d+/g, '#');
-    if (errors.count++ < 20 || (!errorKinds.has(k) && errorKinds.size < 50)) log(`gpu: WebGPU error: ${m}`);
-    errorKinds.add(k);
+    const m = e.error.message, k = m.split('\n')[0].replace(/\d+/g, '#'), known = k in errors.kinds;
+    if (errors.count++ < 20 || (!known && errorKinds < 50)) log(`gpu: WebGPU error: ${m}`);
+    if (known || errorKinds++ < 50) errors.kinds[k] = (errors.kinds[k] ?? 0) + 1;
   };
   const ctx = canvas.getContext('webgpu'), canvasFormat = navigator.gpu.getPreferredCanvasFormat();
   // (the canvas's sRGB view: what present writes through when it averages a frame as light)
