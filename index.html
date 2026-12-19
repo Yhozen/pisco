@@ -235,6 +235,17 @@ reading it first.</p>
 <li>With no option the frames are the same bytes as before. A Direct3D 9 program of our own checks all of it (<code>tests/run.sh picture</code>). Measured on a software GPU only: no frame rate of a real GPU yet.</li>
 </ul>
 
+<h3>AArch64 lifter: a call that comes back elsewhere returns from its chunk <span class="d">2026-12-16</span><span class="tag">PR #357</span></h3>
+<p>A call's check that it came back to the instruction after it (it did not after a <code>longjmp</code>) jumped to the chunk's
+dispatch switch. In a function with 2,000 calls that is 2,000 edges into one block, and clang took minutes on it for
+wasm. The chunk now returns the address it came back to, and <code>a_finish</code> enters the chunk again through the same
+switch, as before.</p>
+<ul>
+<li><b>Compile time:</b> <code>tests/a64calls</code>' function with 2,000 calls compiles for wasm32 in 2.4 s, was 17.6 s; <code>tools/aotjit/bigprog.py</code>'s wide frame (2,000 larger calls) in 3 s, was 162 s (4-core x86-64 VM, clang 18).</li>
+<li><b>Speed:</b> <code>fixtures/a64bench</code> through <code>tools/perf/a64/ab.sh</code> is the same within noise (objc 287.5/316.6, 337.3/329.3 and 312.8/307.4 ms over three runs, before and after).</li>
+<li><b><code>tools/multiisa/a2c/a2c.py</code></b> writes the same C, so it and the Rust lifter still agree byte for byte; <code>tests/a64calls</code> now checks that on its program and on <code>fixtures/a64bench</code>, where python3 has capstone.</li>
+</ul>
+
 <h3>GPU back end: a draw's bind groups set by an indexed loop <span class="d">2026-12-13</span><span class="tag">PR #352</span></h3>
 <ul>
 <li><code>web/gpu/backend.js</code>: a draw and a dispatch go through their bind groups by an indexed loop, not <code>for-of</code> with a destructured pair (1.9 % of vkdraws' page). vkdraws: 477.4-484.7 frames a second, was 462.7-465.4.</li>
