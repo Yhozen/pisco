@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>The Visual C++ runtime out of the installer's own redistributable <span class="d">2026-12-18</span><span class="tag">PR #360</span></h3>
+<p>A <code>cab</code> step can now take files out of a WiX Burn bundle, the form of the Visual C++ redistributables since 2012
+(<code>vcredist_x86.exe</code>). An installer often carries one, as GOG's do in <code>__redist\MSVC2012\</code>. The step names the DLLs
+as they install, and <code>pisco</code> finds them through the bundle (<code>docs/spec/recipe.md#a-burn-bundles-files</code>):</p>
+<ul>
+<li><b>Containers</b>: the engine's <code>.wixburn</code> section says where its cabinets are. The first holds the manifest, which names each payload.</li>
+<li><b>Packages</b>: each <code>.msi</code> is read inside <code>pisco</code> (<code>crates/pisco/src/msi.rs</code>: the compound file, its string pool, its tables). <code>File</code> gives each file's name, size and sequence; <code>Media</code> gives the cabinet that holds it. The file is taken from that cabinet and checked against its size.</li>
+<li>Measured: <code>msvcr110.dll</code> and <code>msvcp110.dll</code> from BioShock Remastered's <code>vcredist_x86.exe</code> (2012, 6.5 MB), and <code>msvcp140.dll</code> and <code>vcruntime140.dll</code> from its 2017 one. Each has the size and sha256 that <code>cabextract</code> gives for the same file of the inner cabinet. A bundle, a package and a cabinet built in the unit tests check the rest.</li>
+</ul>
+
 <h3>GOG Galaxy installers, read and checked <span class="d">2026-12-18</span><span class="tag">PR #359</span></h3>
 <p><code>innosetup</code> reads GOG's offline installers of the Galaxy kind, where each of the game's files is kept as parts of
 10 MiB (most of them), each a zlib stream (<code>docs/spec/recipe.md#gog-galaxy-installers</code>):</p>
