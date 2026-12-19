@@ -69,7 +69,7 @@ const sets = (w) => ({ ROOTSIG: 1, PSO: 1, TOPOLOGY: 1, IB: 1, SET_RTS: 1, VIEWP
   : w[0] === 'TABLE' ? `TABLE ${w[1]} ${w[2]}` : w[0] === 'VB' ? `VB ${w[1]}` : null);
 const norm = (file) => {
   const res = [], out = [], arenas = []; let state = new Map();
-  // a table's place in its arena of 4 MiB (rt/windows/d3d11.c arena_room: which arena follows when the GPU was done
+  // where a table is in its arena of 4 MiB (rt/windows/d3d11.c arena_room: which arena follows when the GPU was done
   // with one; the first table of each is at its beginning)
   const tableAt = (a) => { let b = arenas.find((x) => a >= x && a < x + 4194304); if (b === undefined) arenas.push(b = a); return `+${a - b}`; };
   const where = (a) => { if (!a) return '0'; const r = res.find((x) => a >= x.base && a < x.base + x.size); return r ? `${r.id}+${a - r.base}` : `?${a}`; };
