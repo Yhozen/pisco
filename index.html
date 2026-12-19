@@ -16,6 +16,13 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A block-compressed texture's write read at its own length; a capture that a session's shot starts <span class="d">2026-12-19</span><span class="tag">PR #386</span></h3>
+<ul>
+<li><b>The page's back end read a block-compressed texture's write as four times its bytes</b> (<code>web/gpu/explicit.js</code>): the record's height is in texels and its pitch is a row of 4 x 4 blocks. In a run it read past the record and counted four times the bytes in <code>sent ... textures</code>. In a replay of a capture (<code>tools/gpu-replay.mjs --chrome</code>), whose memory ends where the GPU ring ends, it stopped the page with a <code>RangeError</code>: a capture of a Direct3D 11 game's level could not be drawn again. Only Direct3D 11's runtime writes such textures. The other places that multiply a pitch by a height were read: the null back end, the capture and Direct3D 12's textures count rows of blocks already, and a texture is read back only when its texels are not compressed.</li>
+<li><b><code>SW_GPU_CAPTURE_AT=&lt;name&gt;</code></b>: with <code>SW_GPU_CAPTURE</code>, the frames after a session's <code>shot</code> of that name are captured, in place of a count of presents (<code>SW_GPU_CAPTURE_FROM</code>), which is not the same twice on the host's clock. In Node and in the page.</li>
+<li><b><code>fixtures/d3d11-formats</code></b> has a BC3 texture of 2048 x 4096 (8 MiB, two records) and shows it; its test draws a capture of two frames again in Chrome (<code>tests/run.sh d3d11formatsgfx</code>: fails without the fix), and in Node a capture started by a shot (<code>tests/run.sh d3d11formats</code>).</li>
+</ul>
+
 <h3>Direct3D 11: an object let go on another thread no longer costs a draw <span class="d">2026-12-19</span><span class="tag">PR #380</span></h3>
 <p>When an app let go of a Direct3D 11 resource, the runtime flushed the immediate context's words, from whichever
 thread let go. A draw being said on the drawing thread at that moment was split: its pipeline state and tables went
