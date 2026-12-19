@@ -73,6 +73,9 @@ const norm = (file) => {
   for (let l of fs.readFileSync(file, 'utf8').split('\n')) {
     let m;
     if (l.startsWith('execute ')) { state = new Map(); continue; }
+    // (what the back end would send, and the reports of writes: they follow where batches end, and slots renamed
+    // when the GPU was still busy with them)
+    if (l.startsWith('sent ') || /^ +BUFFER_HOME /.test(l)) continue;
     if ((m = /^(resource (\d+) dim \d+ format \d+ (\d+)x.*) backing 0x([0-9a-f]+)$/.exec(l))) { res.push({ id: m[2], base: parseInt(m[4], 16), size: +m[3] }); out.push(`${m[1]} backing *`); continue; }
     if ((m = /^( +TABLE \d+ \d+) (\d+) (\d+)$/.exec(l))) { const a = +m[2] + 2 ** 32 * +m[3]; if (table === null) table = a; l = `${m[1]} +${a - table}`; }
     else if ((m = /^( +VB \d+ \d+) (\d+) (\d+) (.*)$/.exec(l))) l = `${m[1]} ${where(+m[2] + 2 ** 32 * +m[3])} ${m[4]}`;

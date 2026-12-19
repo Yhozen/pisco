@@ -29,7 +29,8 @@
 //          area: the default with a render scale) or &present=frame (the canvas has the frame's own size and the
 //          page stretches it: the default without one, as before; the pass by area is not measured on a real GPU
 //          yet, and costs a software one 9 to 22 ms a frame); &SW_GPU_DRAWS=before: Direct3D 9's and OpenGL's
-//          draws and the GPU ring's reader as they were before that work (docs/rendering.md#the-switch)
+//          draws and the GPU ring's reader as they were before that work (docs/rendering.md#the-switch);
+//          &SW_GPU_VERIFY=1: what was sent of a buffer checked against guest memory at each use (web/gpu/sent.js)
 import { startBackend } from '../gpu/backend.js';
 import { readImage, httpSource, opfsSource, fileUrl, Drive, driveName } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
@@ -477,7 +478,7 @@ bus.onmessage = (e) => {
     drawn = true;
     startBackend({ memory, ring: m.gpu, wide, device, canvas, dir, log, passProbe: q.get('passprobe'), onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
       scale: q.get('scale') || 1, aniso: q.get('aniso') || 0, displaySize: (q.get('present') || (+q.get('scale') > 1 ? 'display' : 'frame')) === 'display' ? displaySize : null, before: q.get('SW_GPU_DRAWS') === 'before',
-      fetchFile, onPresent: (f) => { const size = `${f.width}x${f.height}`; if (canvas.dataset.frame !== size) canvas.dataset.frame = size; screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
+      verify: !!q.get('SW_GPU_VERIFY') && q.get('SW_GPU_VERIFY') !== '0', fetchFile, onPresent: (f) => { const size = `${f.width}x${f.height}`; if (canvas.dataset.frame !== size) canvas.dataset.frame = size; screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
       window.swGpu = s;
       if (q.get('stats') === '1') setInterval(() => console.log(`gpu stats: ${JSON.stringify({ ...s, errors: s.errors.count })}`), 3000);
     });
@@ -501,6 +502,8 @@ bus.onmessage = (e) => {
       if (s && (s.scale > 1 || s.aniso > 1 || p)) console.log(`gpu picture: scale ${s.scale} (${s.scaled.targets} targets drawn larger, ${s.scaled.writes} writes and ${s.scaled.reads} read-backs in the app's pixels, ${s.scaled.depthAlts} depth textures added), anisotropy ${s.aniso || 'the app\'s'}, ${p ? `the frame ${p.frame.join('x')} into ${p.canvas.join('x')} by area (${p.samples.join('x')} samples a pixel${p.light ? ', as light' : ''})` : 'the frame as it is'}`); }
     // an app drawn through the explicit records (Direct3D 9): what the back end made of them, in one line
     if (window.swGpu?.explicit?.draws) console.log(`gpu explicit records: ${JSON.stringify(window.swGpu.explicit)}, ${window.swGpu.presents} presents, ${window.swGpu.errors.count} WebGPU errors`);
+    // what was sent to the GPU, a frame (web/gpu/sent.js)
+    if (window.swGpu?.sent?.frames) console.log(window.swGpu.sentLine());
     // what the app stored last is written to OPFS first (an app that saves as it quits: Narbacular Drop's system.opt)
     // (and the frames still being read back are given to the page first: hash=1, capture=1)
     storeQueue.then(() => pageState?.settled()).then(() => window.swGpu?.settled?.()).catch(() => {}).then(() => { ended(m.exit, m.crash); console.log(`pisco exit ${m.exit}`); bus.postMessage({ stop: true }); });

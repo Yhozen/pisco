@@ -10,7 +10,9 @@
 //   visibility. A draw whose stage's bindings changed writes that stage's table into an arena of guest memory.
 // - Buffers live in guest memory (the back end uploads what a submission reads and reads back what it writes). A
 //   buffer the CPU writes again while the GPU may still read it (Map with DISCARD, UpdateSubresource) moves to its
-//   next slot: dynamic and constant buffers have several, each at a 256-byte boundary.
+//   next slot: dynamic and constant buffers have several, each at a 256-byte boundary. Every write of the CPU to a
+//   buffer but a staging one is reported to the back end (GPU_RESOURCE_REPORTED: Unmap, UpdateSubresource), which
+//   keeps what it sent of a buffer on the GPU until then.
 // - Textures live on the GPU only: initial data, UpdateSubresource and a mapped dynamic texture's Unmap are
 //   GPU_R_WRITE_TEXTURE records; a staging texture mapped for reading is read back by GPU_R_READ_TEXTURE.
 // - The context holds a reference to everything bound, as Direct3D 11 does; an object whose last reference goes
@@ -49,6 +51,9 @@ typedef struct Res {
   u8 *held;                                                // ... and a slot's: the GPU wrote it, and its bytes are not in guest memory (gpu_wrote)
   u64 *maps;                                               // a texture: each subresource's mapped memory
   u32 last;                                                // the batch that last used it (a texture)
+  u32 *reads;                                              // a texture: each subresource's read back asked for (ask_read)
+  u8 wmapped;                                              // a buffer: mapped for writing, which Unmap reports
+  u8 polled;                                               // a texture: mapped without waiting, so a copy into it asks for its read back
   u32 asked, quality;                                      // the sample count and quality the app asked for (samples: WebGPU's, 1 or 4)
 } Res;
 typedef struct { D11 o; Res *res; u32 w[8]; u32 format, dim; u64 first, count; } View; // w: the descriptor's words (rt/d3d12_cmd.h)
@@ -171,7 +176,7 @@ static void destroy(D11 *o) {
     Res *r = (Res *)o; u32 id = o->id; rec_words(GPU_R_DESTROY, &id, 1);
     if (r->mem) bury((void *)(uptr)r->mem);
     if (r->maps) { for (u32 i = 0; i < r->mips * (r->dim == 3 ? 1 : r->depth); i++) if (r->maps[i]) bury((void *)(uptr)r->maps[i]); bury(r->maps); }
-    bury(r->busy); bury(r->held);
+    bury(r->busy); bury(r->held); bury(r->reads);
   } else if (o->kind >= K_SRV && o->kind <= K_UAV) unref(&((View *)o)->res->o);
   else if (o->kind >= K_VS && o->kind <= K_CS) bury(((Shader *)o)->code);
   else if (o->kind == K_IL) bury(((Layout *)o)->elems);
@@ -331,10 +336,17 @@ IMP(d3d11, ClassLinkage_CreateClassInstance) { refuse(c, "CreateClassInstance", 
 IMP(d3d11, CommandList_GetContextFlags) { RET(0); }
 
 // ---- resources ----
+// A buffer whose writes the CPU makes are all reported (GPU_RESOURCE_REPORTED): all but a staging one (usage 3),
+// whose bytes the back end takes from guest memory each time work reads them. One the app cannot read (no
+// D3D11_CPU_ACCESS_READ: GPU_RESOURCE_WRITE_ONLY) keeps what the GPU writes to it on the GPU; a dynamic one (usage 2)
+// is not written by the GPU (no copy, view or target writes it), so it is not one: the back end may then compare a
+// large range of it with what it sent, page by page, and send only the pages the app changed
+static int reported(Res *r) { return r->dim == 0 && r->usage != 3; }
+static int write_only(Res *r) { return r->dim == 0 && !(r->cpu & 0x20000) && r->usage != 2; }
 static void res_record(Res *r) {
   u32 dim = r->dim == 0 ? 0 : r->dim;   // the ring's: 0 buffer, 1 tex1d, 2 tex2d, 3 tex3d
   u32 flags = (r->bind & 0x20 ? 1 : 0) | (r->bind & 0x40 ? 2 : 0) | (r->bind & 0x80 ? 4 : 0) | (r->dim == 0 ? GPU_RESOURCE_CBV_TAIL : 0)
-    | (r->dim == 0 && !(r->cpu & 0x20000) ? GPU_RESOURCE_WRITE_ONLY : 0);   // (no D3D11_CPU_ACCESS_READ)
+    | (write_only(r) ? GPU_RESOURCE_WRITE_ONLY : 0) | (reported(r) ? GPU_RESOURCE_REPORTED : 0);
   u64 size = r->dim == 0 ? (u64)r->slot_bytes * r->slots : r->width;
   u32 w[15] = {r->o.id, dim, r->format, (u32)size, (u32)(size >> 32), r->height, r->depth, r->mips, r->samples, flags, r->dim == 0 ? 2 : 1, (u32)r->mem, (u32)r->mem, (u32)(r->mem >> 32), (u32)(r->mem >> 32)};
   rec_words(GPU_R_RESOURCE, w, 15);
@@ -896,7 +908,7 @@ static int cbs_moved(Stage *st, View **uav, u32 uavs) { for (u32 i = 0; i < 14; 
 static void use_buffer(Ctx *x, Res *r) { if (r && r->dim == 0) r->busy[r->cur] = x->batch; else if (r) r->last = x->batch; }
 // What the GPU writes to a buffer the app cannot read (GPU_RESOURCE_WRITE_ONLY) stays on the GPU: the back end holds
 // those bytes, and guest memory has them no more. gpu_wrote(): the GPU writes the buffer's current slot.
-static void gpu_wrote(Res *r) { if (r && r->dim == 0 && r->held && !(r->cpu & 0x20000)) r->held[r->cur] = 1; }
+static void gpu_wrote(Res *r) { if (r && r->dim == 0 && r->held && write_only(r)) r->held[r->cur] = 1; }
 
 // pipeline states: one for each set of shaders, layout, states, targets and topology type
 typedef struct { void *vs, *ps, *il, *blend, *rast, *depth; u32 topo_type, rtv[8], dsv, samples, sample_mask; } PsoKey;
@@ -1144,15 +1156,18 @@ IMP(d3d11, Context_RSGetScissorRects) {
 }
 
 // ---- copies and the CPU's writes ----
-// buffer_home(): the app writes [lo, hi) of a buffer's slot that the GPU wrote (gpu_wrote), so the back end takes them
-// from guest memory again (GPU_L_BUFFER_HOME); with `keep` the app writes only some of them, and what the GPU wrote
-// comes back into guest memory first.
+// buffer_home(): the app wrote [lo, hi) of a buffer's current slot, so the back end takes them from guest memory again
+// (GPU_L_BUFFER_HOME): a buffer whose writes are reported (what the back end sent of them is old), or a slot the GPU
+// wrote (gpu_wrote: what the back end holds of them is old). With `keep` the app is about to write only some of the
+// bytes of a slot the GPU wrote, and what the GPU wrote comes back into guest memory first (the report of the write
+// itself comes after it, without keep: Unmap).
 static void buffer_home(Ctx *x, Res *r, u32 lo, u32 hi, int keep) {
-  if (!r->held || !r->held[r->cur]) return;
+  int held = r->held && r->held[r->cur];
+  if (!held && (keep || !reported(r))) return;
   u64 a = slot_va(r) - r->mem + lo;
-  u32 *p = emit(x, GPU_L_BUFFER_HOME, 6); p[0] = r->o.id; p[1] = (u32)a; p[2] = (u32)(a >> 32); p[3] = hi - lo; p[4] = 0; p[5] = keep;
-  if (keep) ctx_finish(x);
-  if (keep || (!lo && hi >= r->bytes)) r->held[r->cur] = 0;
+  u32 *p = emit(x, GPU_L_BUFFER_HOME, 6); p[0] = r->o.id; p[1] = (u32)a; p[2] = (u32)(a >> 32); p[3] = hi - lo; p[4] = 0; p[5] = keep && held;
+  if (keep && held) ctx_finish(x);
+  if (held && (keep || (!lo && hi >= r->bytes))) r->held[r->cur] = 0;
 }
 // the buffer's next slot, free of the GPU; `keep`: with the current slot's bytes
 static u64 rename_buffer(Ctx *x, Res *r, int keep) {
@@ -1170,9 +1185,10 @@ IMP(d3d11, Context_UpdateSubresource) {
     u32 lo = box ? M32(box) : 0, hi = box ? M32(box + 12) : r->bytes; if (hi > r->bytes) hi = r->bytes; if (lo >= hi) return;
     u64 at = slot_va(r);
     int whole = !lo && hi >= r->bytes, stay = r->slots < 2 || (!whole && r->held && r->held[r->cur]);   // (a held slot's other bytes are on the GPU: no other slot has them)
-    if (batch_busy(x, r->busy[r->cur])) at = stay ? (ctx_finish(x), slot_va(r)) : rename_buffer(x, r, !whole);
+    int moved = 0;   // (a slot moved to with the old one's bytes: all of it is written)
+    if (batch_busy(x, r->busy[r->cur])) { if (stay) ctx_finish(x); else { at = rename_buffer(x, r, !whole); moved = 1; } }
     memcpy((void *)GP(at + lo), (void *)GP(src), hi - lo);
-    buffer_home(x, r, lo, hi, 0);
+    if (moved) buffer_home(x, r, 0, r->bytes, 0); else buffer_home(x, r, lo, hi, 0);
     return;
   }
   ctx_flush(x); // the words before see the old texels
@@ -1183,6 +1199,7 @@ IMP(d3d11, Context_UpdateSubresource) {
   write_texture(r, mip, layer, x0, y0, z0, w, h, d, src, (u32)ARG(5), (u32)ARG(6));
 }
 IMP(d3d11, Context_UpdateSubresource1) { imp_d3d11_Context_UpdateSubresource(c); } // (..., copy flags): DISCARD and NO_OVERWRITE are hints
+static void copied_into(Ctx *x, Res *r, int sub);   // (a texture polled without waiting: its read back asked for)
 IMP(d3d11, Context_CopyResource) { // (dst, src)
   CTX; Res *d = res_of(ARG(1)), *s = res_of(ARG(2)); if (!d || !s) return;
   if (d->dim == 0 && s->dim == 0) {
@@ -1192,6 +1209,7 @@ IMP(d3d11, Context_CopyResource) { // (dst, src)
     p[0] = d->o.id; p[1] = (u32)a; p[2] = (u32)(a >> 32); p[3] = s->o.id; p[4] = (u32)b; p[5] = (u32)(b >> 32); p[6] = (u32)n; p[7] = 0;
   } else { u32 *p = emit(x, GPU_L_COPY_RESOURCE, 2); p[0] = d->o.id; p[1] = s->o.id; }
   use_buffer(x, d); use_buffer(x, s);
+  copied_into(x, d, -1);
 }
 // (dst, dst subresource, x, y, z, src, src subresource, box)
 IMP(d3d11, Context_CopySubresourceRegion) {
@@ -1208,6 +1226,7 @@ IMP(d3d11, Context_CopySubresourceRegion) {
     if (box) { p[23] = 1; for (int i = 0; i < 6; i++) p[24 + i] = M32(box + 4 * i); }
   }
   use_buffer(x, d); use_buffer(x, s);
+  if (d->dim) copied_into(x, d, (int)(u32)ARG(2));
 }
 IMP(d3d11, Context_CopySubresourceRegion1) { imp_d3d11_Context_CopySubresourceRegion(c); }
 // (dst, dst subresource, src, src subresource, format): the back end resolves in a render pass (WebGPU's resolve target)
@@ -1274,6 +1293,45 @@ IMP(d3d11, Context_ClearView) {
   else if (v->o.kind == K_UAV) clear_uav(x, v, ARG(2), 1);
 }
 
+// A texture's subresource: its level, slice and size, and its memory of its own (made at the first Map)
+typedef struct { u32 mip, layer, w, h, d, pitch, rows, block; } Sub;
+static Sub sub_of(Res *r, u32 sub) {
+  Sub s; u32 bpe = fmt_bytes(r->format, &s.block);
+  s.mip = sub % r->mips; s.layer = sub / r->mips;
+  s.w = mip_size(r->width, s.mip); s.h = mip_size(r->height, s.mip); s.d = r->dim == 3 ? mip_size(r->depth, s.mip) : 1;
+  s.pitch = ((s.w + s.block - 1) / s.block * bpe + 15) & ~15u; s.rows = (s.h + s.block - 1) / s.block;
+  if (!r->maps[sub]) { size_t n = (size_t)s.pitch * s.rows * s.d; r->maps[sub] = (uptr)aligned_alloc(256, n); memset((void *)(uptr)r->maps[sub], 0, n); }
+  return s;
+}
+static u32 subs_of(Res *r) { return r->mips * (r->dim == 3 ? 1 : r->depth); }
+// A subresource read back into its memory (GPU_R_READ_TEXTURE: a 2D one of uncompressed texels), after the work
+// recorded so far: it is there once the back end has moved past the record. Its place in the ring and the batch after
+// it are kept (r->reads: head, batch, asked), so a Map can tell whether it is done and whether work since used the
+// texture (r->last: then it asks again).
+static void ask_read(Ctx *x, Res *r, u32 sub) {
+  Sub s = sub_of(r, sub);
+  if (!r->reads) r->reads = calloc(subs_of(r), 12);
+  ctx_flush(x);
+  if (r->dim == 2 && s.block == 1) { u32 wd[8] = {r->o.id, s.mip, s.layer, s.w, s.h, s.pitch, (u32)r->maps[sub], (u32)(r->maps[sub] >> 32)}; rec_words(GPU_R_READ_TEXTURE, wd, 8); }
+  u32 *rd = r->reads + 3 * sub; rd[0] = __atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE); rd[1] = x->batch; rd[2] = 1;
+}
+// Map for reading: the read asked for before, if no work used the texture since, else one asked now. Waiting: until
+// the back end has done it. Without waiting (D3D11_MAP_FLAG_DO_NOT_WAIT, as a game polls a measurement of a frame
+// before): 1 (DXGI_ERROR_WAS_STILL_DRAWING) until then. A texture mapped so once has its read asked for at each copy
+// into it (copied_into): a game that copies a frame's measurement and maps it a frame later finds it there.
+static int texture_read(Ctx *x, Res *r, u32 sub, int no_wait) {
+  u32 *rd = r->reads ? r->reads + 3 * sub : 0;
+  if (!rd || !rd[2] || (s32)(r->last - rd[1]) >= 0) { ask_read(x, r, sub); rd = r->reads + 3 * sub; }
+  if (no_wait) r->polled = 1;
+  if ((s32)(__atomic_load_n(&ring[GPU_H_TAIL], __ATOMIC_ACQUIRE) - rd[0]) >= 0) return 0;
+  if (no_wait) { rt_clock_host_busy(); return 1; }
+  rt_gpu_drain();
+  return 0;
+}
+static void copied_into(Ctx *x, Res *r, int sub) {
+  if (!r || r->dim == 0 || !r->polled) return;
+  if (sub >= 0) ask_read(x, r, (u32)sub); else for (u32 i = 0; i < subs_of(r); i++) ask_read(x, r, i);
+}
 // (resource, subresource, type, flags, D3D11_MAPPED_SUBRESOURCE {data, row pitch, depth pitch}): types 1 read, 2 write,
 // 3 read and write, 4 write with DISCARD, 5 write with NO_OVERWRITE
 IMP(d3d11, Context_Map) {
@@ -1281,31 +1339,27 @@ IMP(d3d11, Context_Map) {
   if (!r) { RET(E_INVALIDARG); return; }
   if (r->dim == 0) {
     u64 at = slot_va(r);
-    if (type == 4) { at = r->slots > 1 ? rename_buffer(x, r, 0) : (batch_busy(x, r->busy[r->cur]) ? (ctx_finish(x), at) : at); buffer_home(x, r, 0, r->bytes, 0); }
+    if (type == 4) at = r->slots > 1 ? rename_buffer(x, r, 0) : (batch_busy(x, r->busy[r->cur]) ? (ctx_finish(x), at) : at);
     else if (type != 1 && r->held && r->held[r->cur]) buffer_home(x, r, 0, r->bytes, 1);   // (it writes some bytes, which ones is not known: all of them are in guest memory first)
     else if (type != 5 && (batch_busy(x, r->busy[r->cur]) || type != 2)) { // the GPU's writes are there, its reads done
-      if (ARG(4) & 0x100000 && batch_busy(x, r->busy[r->cur])) { ctx_flush(x); RET(DXGI_ERROR_WAS_STILL_DRAWING); return; } // D3D11_MAP_FLAG_DO_NOT_WAIT
+      if (ARG(4) & 0x100000 && batch_busy(x, r->busy[r->cur])) { ctx_flush(x); rt_clock_host_busy(); RET(DXGI_ERROR_WAS_STILL_DRAWING); return; } // D3D11_MAP_FLAG_DO_NOT_WAIT
       ctx_finish(x);
     }
+    if (type != 1) r->wmapped = 1;   // (what it writes is reported at Unmap, once it is written)
     if (out) { MP(out) = at; M32(out + PTR_SIZE) = r->bytes; M32(out + PTR_SIZE + 4) = r->bytes; }
     RET(S_OK); return;
   }
   // a texture: memory of its own for the subresource; reading it back from the GPU first
-  u32 mip = sub % r->mips, layer = sub / r->mips, block, bpe = fmt_bytes(r->format, &block);
-  u32 w = mip_size(r->width, mip), h = mip_size(r->height, mip), d = r->dim == 3 ? mip_size(r->depth, mip) : 1;
-  u32 pitch = ((w + block - 1) / block * bpe + 15) & ~15u, rows = (h + block - 1) / block;
-  if (!r->maps[sub]) { r->maps[sub] = (uptr)aligned_alloc(256, (size_t)pitch * rows * d); memset((void *)(uptr)r->maps[sub], 0, (size_t)pitch * rows * d); }
-  if (type == 1 || type == 3) {
-    ctx_flush(x);
-    if (r->dim == 2 && block == 1) { u32 wd[8] = {r->o.id, mip, layer, w, h, pitch, (u32)r->maps[sub], (u32)(r->maps[sub] >> 32)}; rec_words(GPU_R_READ_TEXTURE, wd, 8); }
-    rt_gpu_drain();
-  }
-  if (out) { MP(out) = r->maps[sub]; M32(out + PTR_SIZE) = pitch; M32(out + PTR_SIZE + 4) = pitch * rows; }
+  if (sub >= subs_of(r)) { RET(E_INVALIDARG); return; }
+  Sub s = sub_of(r, sub);
+  if ((type == 1 || type == 3) && texture_read(x, r, sub, ARG(4) & 0x100000)) { RET(DXGI_ERROR_WAS_STILL_DRAWING); return; }
+  if (out) { MP(out) = r->maps[sub]; M32(out + PTR_SIZE) = s.pitch; M32(out + PTR_SIZE + 4) = s.pitch * s.rows; }
   RET(S_OK);
 }
-IMP(d3d11, Context_Unmap) { // (resource, subresource): a texture's written memory goes to the GPU
+IMP(d3d11, Context_Unmap) { // (resource, subresource): a buffer's write is reported; a texture's written memory goes to the GPU
   CTX; Res *r = res_of(ARG(1)); u32 sub = (u32)ARG(2);
-  if (!r || r->dim == 0 || !r->maps[sub] || !(r->cpu & 0x10000)) return; // D3D11_CPU_ACCESS_WRITE
+  if (r && r->dim == 0) { if (r->wmapped) { r->wmapped = 0; buffer_home(x, r, 0, r->bytes, 0); } return; }
+  if (!r || !r->maps[sub] || !(r->cpu & 0x10000)) return; // D3D11_CPU_ACCESS_WRITE
   ctx_flush(x);
   u32 mip = sub % r->mips, layer = sub / r->mips, block, bpe = fmt_bytes(r->format, &block);
   u32 w = mip_size(r->width, mip), h = mip_size(r->height, mip), d = r->dim == 3 ? mip_size(r->depth, mip) : 1;

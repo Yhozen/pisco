@@ -121,6 +121,14 @@ record takes. A host may ignore the flag (Node's null back end does). A front en
 shaders do depends on a target's size in texels: Direct3D 9's and OpenGL's targets have it; Direct3D 11's, Direct3D
 12's and Vulkan's do not.
 
+A buffer's record may carry `GPU_RESOURCE_REPORTED`: every write of guest memory to its bytes is reported before work
+reads them, a write of the CPU's by `GPU_L_BUFFER_HOME` after it (keep 0), one by the GPU's work by that work. A host
+may then keep what it sent of the buffer on the GPU and send only what a report names again; without the flag a host
+takes a buffer's bytes from guest memory each time work reads them, as Direct3D 12's (an app maps and writes them with
+no call). Direct3D 11's buffers have it but staging ones (`rt/windows/d3d11.c`: at `Unmap` and
+`UpdateSubresource`); a dynamic one is not `GPU_RESOURCE_WRITE_ONLY` (the GPU never writes it). A host that keeps
+bytes may check the reports (`SW_GPU_VERIFY`).
+
 ## `SW_*` variables
 
 Settings reach the runtime as environment variables. Their kinds: **config** (the host sets it from the image's
@@ -164,6 +172,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_GPU_DRAWS` | debug | `before`: Direct3D 9's and OpenGL's draws and the GPU ring's reader as they were before their rework, in the page and in Node ([rendering.md](../rendering.md#the-switch)) |
 | `SW_GPU_TRACE` | debug | the null GPU back end: every record |
 | `SW_GPU_TRACE_FRAME` | debug | the null GPU back end: the records of this frame |
+| `SW_GPU_VERIFY` | debug | `1`: what a GPU back end keeps of a buffer on the GPU is compared with guest memory at each use, and a write no record reported is said (`web/gpu/sent.js`), in the page and in Node |
 | `SW_HLSL_CAPTURE` | debug | D3DCompile logs each source it has no shader for (pisco's warm-up uses it) |
 | `SW_INITRD` | config | the machine: the kernel's initramfs, from `run.initrd` |
 | `SW_INPUT` | test | the Android runtime in Node: a file of input lines (`tap X Y`, `key CODE`, `text ...`) read as it grows |

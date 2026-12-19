@@ -79,6 +79,16 @@ vkQuake on an M1 (GPU=host, with its device-local memory not read back: [vkquake
 8 made, where 170 were made before; `bindGroups` 0.65 ms a frame instead of 1.2–1.4, and 213–222 frames a second
 instead of 174–198 (a busy machine, runs interleaved).
 
+## The third case: a level's buffers (Direct3D 11)
+
+A Direct3D 11 game draws a level from large buffers made once. The back end sent a buffer's bytes in each segment
+that read them, a vertex buffer's from its offset to its end: a program of our own that draws 3,072 times a frame
+from a pool of 5.5 MiB sent 21 MiB a frame in 6,155 `writeBuffer`s, 2.2 s of the page's 12 on an M1's GPU. **Fixed in
+`rt/windows/d3d11.c` and `web/gpu/sent.js`**: the front end reports each write of the CPU's, and the back end keeps
+what it sent until then (1.4 MiB a frame in 14 writes; the page's thread 11.9 ms a frame for 15.5, 58 frames a
+second for 49: [ezengine.md](ezengine.md#what-a-frame-sends-of-direct3d-11s-buffers)). What is left there is ours
+again: a bind group made for each draw, as its constant buffers move from slot to slot (4.6 ms of the 11.9).
+
 ## What in the browser is a real limit
 
 | Limit | What it costs | Who it hits |

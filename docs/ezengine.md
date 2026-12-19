@@ -256,9 +256,13 @@ Direct3D 11 shader's register bindings would have to be worked out in the runtim
   are written into a 4 MiB arena in guest memory when a stage's bindings change.
 - **Buffers.** In guest memory. A dynamic or constant buffer has several copies (slots; up to 1 MiB in all):
   `Map` with `DISCARD` and `UpdateSubresource` move to a slot the GPU is not reading (known from the ring's tail
-  against each batch), so they do not wait. `NO_OVERWRITE` writes in place; `READ` waits for the GPU.
+  against each batch), so they do not wait. `NO_OVERWRITE` writes in place; `READ` waits for the GPU. Every write
+  of the CPU's to a buffer but a staging one is reported (`GPU_RESOURCE_REPORTED`: `Unmap`, `UpdateSubresource`),
+  and the back end keeps what it sent of the buffer until a report
+  ([below](#what-a-frame-sends-of-direct3d-11s-buffers)).
 - **Textures.** On the GPU only: `R_WRITE_TEXTURE` for initial data, `UpdateSubresource` and a written `Map`;
-  `R_READ_TEXTURE` for a staging texture's `Map` with `READ`.
+  `R_READ_TEXTURE` for a staging texture's `Map` with `READ`, which with `D3D11_MAP_FLAG_DO_NOT_WAIT` answers
+  `DXGI_ERROR_WAS_STILL_DRAWING` until the bytes are there.
 - **Batches.** The context sends its words at `Present`, at a `Map` that waits, at `Flush`, and when its buffer
   fills. The back end starts each batch afresh, so each batch begins with the root signature and all state.
 - **Lifetimes.** The context holds every object bound to it; a released object's memory is freed two presents
@@ -486,6 +490,69 @@ as fast as it goes); that is one run, not a benchmark.
   with stand-in bytes for their shaders, all seven run in Node on `base/windows-x86` and print the 21 lines of
   `fixtures/d3d11/expected.txt` that Node can print.
 - **Speed with thousands of shaders**: each is translated when the app makes it; nothing was measured beyond the 309.
+
+## What a frame sends of Direct3D 11's buffers
+
+A game draws a level from a few large buffers made once, with a constant buffer or two written for each draw and
+some vertices written each frame. The back end took a Direct3D 11 buffer's bytes from guest memory in every segment
+that read them, from the vertex buffer's offset to its end: the whole pool, each segment. Measured on
+`fixtures/d3d11-many/pools.c`, a program of our own that draws so (3,072 draws a frame: 2,816 from an immutable pool
+of 65,536 squares, 4 MiB of vertices and 1.5 MiB of indices; 128 from a default buffer of 1,024 squares, one
+rewritten a frame by `UpdateSubresource`; 127 from a dynamic ring mapped with `NO_OVERWRITE` and `DISCARD`; one from a
+dynamic buffer mapped once; each draw's vertex shader constants by `Map` with `DISCARD`, its pixel shader's by
+`UpdateSubresource`), 32-bit, 12 frames:
+
+- **Reported writes.** `d3d11.c` marks every buffer but a staging one `GPU_RESOURCE_REPORTED` (`rt/d3d12_cmd.h`) and
+  reports each write of the CPU's with `GPU_L_BUFFER_HOME` after it: at `Unmap` of a buffer mapped for writing (all
+  of the slot: which bytes the app wrote is not known), and after `UpdateSubresource` (its box; all of the new slot
+  when the buffer moved to it with the old one's bytes). A dynamic buffer is no longer `GPU_RESOURCE_WRITE_ONLY`: the
+  GPU never writes one, so its bytes may be compared.
+- **What the back end keeps** (`web/gpu/sent.js`, for both back ends): what it sent of such a buffer is current until
+  a report touches it, by blocks of 256 bytes (a byte each). A range read is widened to whole blocks; the blocks not
+  current are sent, runs of them up to 4 KiB apart in one write. A buffer the app has written is compared page by page
+  with a copy of what the GPU has (`shadow.js`, as vkQuake's mapped buffers were), so a dynamic ring bound from an
+  offset to its end sends the pages written. Bytes the GPU wrote stay held, as before. Direct3D 12's buffers, which an
+  app writes with no call, are sent each time as before; Vulkan's kept ones are kept by the same blocks now.
+- **The account.** Both back ends count what they send, a frame each, by kind (static, dynamic, mapped, guest memory,
+  root constants, textures, explicit records' writes): `stats.sent` in the page (`&stats=1`), a `gpu sent:` line at
+  the end of a run in the page and in Node, and a `sent` line at each present of Node's trace. Node's null back end
+  counts what the page's would send: each segment's vertex and index buffers, the constant buffers and buffer views of
+  its tables, root views, indirect arguments, copies' sources.
+- **`SW_GPU_VERIFY=1`** (a debug variable): every kept buffer gets its copy at creation, all it is sent goes through
+  the copy, and at each use the blocks counted as current are compared with guest memory. A page that differs is said
+  once it is still different and unreported 6 presents later (the app may be up to three frames ahead, writing bytes a
+  later report covers): the buffer, its kind, the byte and its two values, the call that should have reported it, and
+  the buffer's last report. `pools.c --late` writes a vertex of the buffer mapped once with no `Map`; it is said.
+- **`DO_NOT_WAIT` on a staging texture.** `Map` for reading waited for the GPU in every case. Now a read back is asked
+  for (`GPU_R_READ_TEXTURE`) and the place in the ring after it kept; without waiting, `Map` answers
+  `DXGI_ERROR_WAS_STILL_DRAWING` until the back end has passed it. A texture mapped so once has its read back asked for
+  at each copy into it, so a game that copies a frame's measurement and maps it a frame later finds it there; one that
+  maps it right after the copy waits, as on Windows.
+
+| `pools32.exe`, 12 frames | before (`main`) | after |
+|---|---|---|
+| sent, the first frame (Node's count; the page counts the same) | 17,616 KiB | 7,842 KiB (6,502 with `SW_GPU_VERIFY`) |
+| sent, each frame after it | 21,491 KiB in 6,155 writes | 1,454 KiB in 14 writes (673 static: the pixel constants' ring; 781 dynamic) |
+| the page's thread, working, a frame: SwiftShader | 14.5 ms (6.5 frames a second) | 10.7 ms (6.9) |
+| the same on an M1's GPU (`GPU=host`) | 15.5 ms (49 frames a second) | 11.9 ms (58) |
+| of that, `writeBuffer` (`GPU=host`, 12 s) | 2,198 ms | 373 ms |
+| the frame read back in Chrome, its 10 cells | checksum `14ffc285` | the same |
+| a `Map` without waiting | always the bytes, after a wait | `DXGI_ERROR_WAS_STILL_DRAWING` until they are there; 9 of 11 there when first asked for in Node |
+
+The page's times are one 12 s trace each (`TRACE=<file> node tools/run-chrome.mjs ...`, `tools/trace-top.mjs`: the
+page's main thread less its idle samples, over the presents counted in that window), on a machine other builds kept
+busy. `fixtures/d3d11-many`'s `many64.exe` sends 131 KiB a frame in 5 writes where it sent 44 KiB in 438: more bytes
+(whole blocks and pages), far fewer calls. Its GPU trace is the same as before, each of its 21,900 draws with all its
+state; so is `pools32.exe`'s, all 36,864 draws, once the tables' places in the arena and the order of the read backs
+are left out (both follow when the GPU was done).
+
+What a frame costs the page now, on the M1's GPU, is the bind groups: `bindGroups` and `createBindGroup` are 4.6 ms
+of the 11.9, because each draw's constant buffers are at another slot, so each draw's group is a new one. Dynamic
+offsets for constant buffers (one group a buffer, the offset given at `setBindGroup`) would take that away; not done.
+Not done either: the copy of a whole slot when `UpdateSubresource` writes part of a buffer the GPU is still reading
+(it is then sent whole, compared page by page), and the wait when a constant ring's 1,024 slots are all in flight
+(three times a frame here). `tests/run.sh d3d11pools` (Node, a default step) and `d3d11poolsgfx` (Chrome) check it;
+`tests/run.sh sent` checks `sent.js` alone.
 
 ## The shaders (SH)
 
