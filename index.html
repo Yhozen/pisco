@@ -30,6 +30,17 @@ main menu over a film; the menu answers the keyboard and the mouse; a new game g
 <li><code>tools/run-chrome.mjs</code> says when the page's process ends, and stops, where it waited for its time-out.</li>
 </ul>
 
+<h3>Exceptions in 32-bit Windows programs <span class="d">2026-12-18</span><span class="tag">PR #361</span></h3>
+<p>A 32-bit Windows program can now raise, catch and unwind exceptions (<code>docs/how-it-works.md</code>, "Exceptions in 32-bit
+code"). Until now a raise stopped the app.</p>
+<ul>
+<li><b>The system's part</b>, as ntdll does it: <code>RaiseException</code> calls the handlers registered at <code>fs:[0]</code>, <code>RtlUnwind</code> unwinds to a frame. The handlers are the app's own code, or Microsoft's: with <code>msvcr110.dll</code> lifted beside a program, its <code>__try</code>, its C++ <code>throw</code> and <code>catch</code>, and its <code>setjmp</code> and <code>longjmp</code> run through that DLL's code. For a program on the runtime's own <code>msvcrt.dll</code> the runtime has the handlers itself.</li>
+<li><b>Checked</b> with two programs of our own, built by clang as Visual C++ builds them (<code>fixtures/seh32</code>, <code>tests/run.sh seh32 seh32dll</code>): 43 and 76 lines of output, the same three ways: on the runtime's <code>msvcrt.dll</code>, on Microsoft's <code>msvcr110.dll</code> and <code>msvcp110.dll</code> lifted, and from the same exe files run on Windows by a GitHub runner.</li>
+<li><b>llvm-mingw's 32-bit C++ exceptions</b> work as well: its DWARF unwinder runs as lifted code. Two fixtures that stopped at their first throw pass (<code>tests/run.sh win32</code>: 7 of 7 each).</li>
+<li><b>Cost</b>: only a function that can be resumed in changes, 33 of Tag's 7,364. Each call of one costs under 1 ns more in Node.</li>
+<li><b>Not done</b>: a fault of the CPU (an access violation, a division by zero) is still not an exception the app can catch; <code>docs/status.md</code>, Known limits, has the rest.</li>
+</ul>
+
 <h3>Direct3D 11 shaders checked against a reference <span class="d">2026-12-18</span><span class="tag">PR #369</span></h3>
 <p>The DXBC translator (<code>web/gpu/dxbc2wgsl.js</code>) is now checked for what its WGSL computes, not only for WGSL that
 compiles. <code>tools/dxbc-wgsl/dxbc-ref.mjs</code> interprets the bytecode as the Direct3D 11 specification says, with how far a
