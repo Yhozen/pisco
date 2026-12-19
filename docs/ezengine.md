@@ -630,6 +630,14 @@ and as much again in GPU buffers. The module's memory reached 3,677 MiB of the 4
   its dynamic buffers in the slabs too, it ran out of memory at frame 1,380. Now a position is behind the tail when it
   is not within the ring's size (16 MiB) ahead of it, and the context keeps the last batch known run, so a batch once
   seen run stays so. A staging texture's read back is checked the same way.
+- **What is current, a group of blocks at a time** (`web/gpu/sent.js`). A dynamic buffer is reported whole at each
+  `Unmap` (which bytes the app wrote is not known) and a draw reads it from its offset to its end, so each report
+  made every block of 256 bytes of it not current, one at a time, and each draw made them current again: in a Chrome
+  trace of the game's first level, `stale` alone was 11 % of the page's thread. The back end now also counts the
+  current blocks of each group of 64 (16 KiB): a group wholly in a range is set at once, and one already so is
+  passed. On a bench of that pattern (four dynamic buffers of 1 MiB, 120 reports and 360 reads a frame, Node, four
+  runs each) the account took 4.6 to 6.7 ms a frame where it took 7.6 to 11.9, `stale` 0.20 to 0.24 ms where it took
+  0.50 to 0.72. What is left there is the comparison, page by page, of the range a draw reads after each report.
 - **The account.** `SW_D3D11_STATS=1` now also says where the program's memory is: the heap functions' blocks (now,
   at most), `VirtualAlloc`'s regions, file mappings, and Direct3D 11's own by kind (buffers by usage, the bytes of
   their slots for the bytes asked for; slabs; constant buffers' initial data; tables; shaders' bytecode; input
