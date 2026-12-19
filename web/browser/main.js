@@ -17,6 +17,9 @@
 //          sent to the server (POST /capture/shot), which saves it as a PNG.
 //          &probe=<n> (log presented frame n's size, centre and corner pixels, and how many pixels differ from the
 //          corner: a check that needs no image file)
+//          &without=<feature>,... (WebGPU features the page does not ask the device for though the adapter has them:
+//          what a device without them draws)
+//          &stats=1 (the GPU back end's counters every 3 s, and the WebGPU errors by kind when there are new ones)
 //          &passprobe=<s>@<u>,<v>;... (log the full-screen passes of the first frame begun <s> seconds in: each
 //          draw's targets, textures and constant buffers at those points; web/gpu/probe.js)
 //          &state=<name> (the app's state in a file in OPFS: a machine's snapshots, an app's saves; web/browser/state.js,
@@ -547,7 +550,12 @@ bus.onmessage = (e) => {
       pipelines: q.get('pipelines') || imagePipelines || 'wait', records: pipelinesText.then((t) => [t]), warm: q.get('warmup') !== '0', savePipelines: q.get('warmup') === '0' ? null : savePipelines, shaderStore,
       verify: !!q.get('SW_GPU_VERIFY') && q.get('SW_GPU_VERIFY') !== '0', fetchFile, onPresent: (f) => { const size = `${f.width}x${f.height}`; if (canvas.dataset.frame !== size) canvas.dataset.frame = size; screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
       window.swGpu = s; window.swPipelines = s.pipelineRecord;
-      if (q.get('stats') === '1') setInterval(() => console.log(`gpu stats: ${JSON.stringify({ ...s, errors: s.errors.count })}`), 3000);
+      // (and the WebGPU errors by kind, when there are new ones)
+      let errorsSaid = 0;
+      if (q.get('stats') === '1') setInterval(() => {
+        console.log(`gpu stats: ${JSON.stringify({ ...s, errors: s.errors.count })}`);
+        if (s.errors.count !== errorsSaid) { errorsSaid = s.errors.count; console.log(`gpu errors: ${JSON.stringify(s.errors.kinds)}`); }
+      }, 3000);
     });
   }
   if (m.audio !== undefined) startAudio(m.audio);
@@ -567,6 +575,8 @@ bus.onmessage = (e) => {
     // the picture's options, when one is not the default (docs/rendering.md): what the back end did with them
     { const s = window.swGpu, p = s?.present;
       if (s && (s.scale > 1 || s.aniso > 1 || p)) console.log(`gpu picture: scale ${s.scale} (${s.scaled.targets} targets drawn larger, ${s.scaled.writes} writes and ${s.scaled.reads} read-backs in the app's pixels, ${s.scaled.depthAlts} depth textures added), anisotropy ${s.aniso || 'the app\'s'}, ${p ? `the frame ${p.frame.join('x')} into ${p.canvas.join('x')} by area (${p.samples.join('x')} samples a pixel${p.light ? ', as light' : ''})` : 'the frame as it is'}`); }
+    // draws and dispatches the back end did not make, by why (stats.skipped), when there were any
+    if (window.swGpu && Object.keys(window.swGpu.skipped).length) console.log(`gpu skipped: ${JSON.stringify(window.swGpu.skipped)}`);
     // the pipelines a Direct3D 11 or 12 app's draws needed: made, waited for, skipped, warmed up (web/gpu/pipelines.js)
     if (window.swGpu?.pipes?.made || window.swGpu?.pipes?.warm.records) console.log(`gpu pipelines: ${statsLine(window.swGpu.pipes)}; frames: the longest gap ${Math.round(window.swGpu.frameGaps.longest)} ms, ${window.swGpu.frameGaps.over50} over 50 ms`);
     // an app drawn through the explicit records (Direct3D 9): what the back end made of them, in one line
@@ -656,7 +666,8 @@ async function run(image) {
   // the GPU: what it can do is known before the app asks
   if (adapter) {
     try {
-      const opened = await openDevice(adapter), want = opened.features; device = opened.device;
+      // (without=: features the device is made without, as on a device that lacks them)
+      const opened = await openDevice(adapter, (q.get('without') || '').split(',')), want = opened.features; device = opened.device;
       device.lost.then((i) => log(`gpu: device lost: ${i.message}`));
       console.log(`gpu: ${gpuName} features: ${want.join(' ') || 'none'}; ${device.limits.maxSampledTexturesPerShaderStage} sampled textures a stage`);
     } catch (err) { log(`gpu: ${err.message}`); }

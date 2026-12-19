@@ -269,6 +269,13 @@ pub fn recipe_c(recipe: Option<&Value>, from: Option<&str>) -> R<String> {
     let vsync = match &r["quirks"]["vsync"] { Value::Null => false, Value::String(s) if s == "forced" => true, v => return Err(format!("pisco gen recipe: quirks.vsync is \"forced\", not {v}")) };
     c.push_str(&format!("const int rt_display_hz = {hz};\nconst int rt_vsync_forced = {};\n", vsync as i32));
     c.push_str(&format!("const int rt_display_w = {dw}, rt_display_h = {dh};\n"));
+    // [quirks] longest_frame = <ms>: the most of the host's clock that passes for the app between two presented frames
+    // (rt/clock.c); 0 without it
+    let longest = match &r["quirks"]["longest_frame"] {
+        Value::Null => 0,
+        v => v.as_i64().filter(|n| (1..=1000).contains(n)).ok_or(format!("pisco gen recipe: quirks.longest_frame is 1 to 1000 milliseconds, not {v}"))?,
+    };
+    c.push_str(&format!("const int rt_longest_frame = {longest};\n"));
     Ok(c)
 }
 fn py_list(v: &[&str]) -> String { format!("[{}]", v.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(", ")) }
@@ -339,6 +346,14 @@ mod tests {
         assert!(c.contains("rt_processors = 4;"), "{c}");
         assert!(recipe_c(Some(&serde_json::json!({ "cpu": { "processors": 0 } })), None).is_err());
         assert!(recipe_c(Some(&serde_json::json!({ "cpu": { "processors": 33 } })), None).is_err());
+    }
+    #[test]
+    fn recipe_longest_frame() {
+        let c = recipe_c(Some(&serde_json::json!({ "quirks": { "longest_frame": 50 } })), None).unwrap();
+        assert!(c.contains("rt_longest_frame = 50;"), "{c}");
+        assert!(recipe_c(None, None).unwrap().contains("rt_longest_frame = 0;"));
+        assert!(recipe_c(Some(&serde_json::json!({ "quirks": { "longest_frame": 0 } })), None).is_err());
+        assert!(recipe_c(Some(&serde_json::json!({ "quirks": { "longest_frame": 1001 } })), None).is_err());
     }
     #[test]
     fn recipe_display() {

@@ -529,7 +529,7 @@ u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
       if (ms == 0 || pthread_cond_timedwait(&rt_wait_cond, &rt_wait_lock, &until) == ETIMEDOUT) {
         // a last look after the timeout
         int any = 0; for (u32 i = 0; i < n && !any; i++) any = ready(os[i], me);
-        if (!any || all) { pthread_mutex_unlock(&rt_wait_lock); return 0x102; }
+        if (!any || all) { pthread_mutex_unlock(&rt_wait_lock); if (ms) rt_clock_slept(1000ull * ms); return 0x102; }   // (a held clock: the frame thread's time-out passes)
       }
     } else if (virt) rt_clock_wait(&cw, &rt_wait_lock, &rt_wait_cond, &rt_wait_cond, due);
     else pthread_cond_wait(&rt_wait_cond, &rt_wait_lock);
@@ -685,6 +685,7 @@ static void *thread_main(void *p) {
     run_guest(t, t->start, t->param);
     if (rt_trace) rt_log("thread %u ends, code %u", t->id, t->exit_code);
   }
+  rt_clock_thread_ends();   // (a held clock: the frame thread's end)
   pthread_mutex_lock(&rt_wait_lock);
   t->handle->signaled = 1;
   rt_signal();

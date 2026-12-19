@@ -100,6 +100,9 @@ pub struct Recipe {
     /// [quirks] vsync = "forced": every present waits for the display's next vertical blank, whatever interval the app
     /// asked for (base/windows-x86's Direct3D 9); the display's refresh is run.display's `@<hz>`
     pub vsync_forced: bool,
+    /// [quirks] longest_frame = <ms>: on the host's clock no more than that much of the app's time passes between two
+    /// presented frames (the Windows bases; rt/clock.c)
+    pub longest_frame: Option<u32>,
     pub shaders: Option<Shaders>,
     /// [shaders] translate: the app's own shader bytecode (an engine's shader cache), by its place on the drive: each
     /// file, or every file below each folder, translated to WGSL when the image is built (docs/spec/recipe.md#shaders)
@@ -223,7 +226,7 @@ pub const STEAM_KEYS: &[&str] = &["app", "depot", "manifest", "path"];
 pub const BESIDE_KEYS: &[&str] = &["file", "size", "sha256"];
 pub const EXTRACT_KINDS: &[&str] = &["innosetup", "zip", "wise", "installshield", "file", "folder", "cab", "copy"];
 pub const DLL_CHOICES: &[&str] = &["native", "builtin"];
-pub const QUIRKS: &[&str] = &["heap_fill", "vsync"];
+pub const QUIRKS: &[&str] = &["heap_fill", "longest_frame", "vsync"];
 /// The CPU features a recipe may name (crates/pisco/src/gen.rs has their bits)
 pub const CPU_FEATURES: &[&str] = &["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "sse3", "ssse3", "sse4.1", "sse4.2", "popcnt", "cx16", "pclmul"];
 
@@ -469,6 +472,13 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
                 true
             }
             Some(_) => return Err(format!("{at}: quirks.vsync: \"forced\" (every present waits for the display's refresh)")),
+        },
+        longest_frame: match quirks.get("longest_frame") {
+            None => None,
+            Some(v) => {
+                if !platform.starts_with("windows-") { return Err(format!("{at}: [quirks] longest_frame: for the Windows bases")); }
+                Some(v.as_integer().filter(|n| (1..=1000).contains(n)).ok_or(format!("{at}: quirks.longest_frame: milliseconds, 1 to 1000"))? as u32)
+            }
         },
         heap_fill: match quirks.get("heap_fill") {
             None => None,

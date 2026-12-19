@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# fixtures/longest-frame built with a recipe that holds the clock: no more than 50 ms of the app's time pass between
+# two presented frames (tests/run.sh longestframe).
+schema = 1
+name = "longest-frame-held"
+from = "base/windows-x86:1"
+libraries = ["d3d11"]
+
+[about]
+display_name = "longest-frame, with a clock held at 50 ms a frame"
+revision = 1
+
+[[input]]
+# built from source in this repository, so no sha256
+id = "program"
+file = "../../../out/longest-frame/frames.exe"
+built_by = "fixtures/longest-frame/build.sh"
+
+[[extract]]
+kind = "file"
+input = "program"
+
+[run]
+exe = 'C:\Program Files\frames\frames.exe'
+
+[quirks]
+longest_frame = 50
