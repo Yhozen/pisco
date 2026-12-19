@@ -142,12 +142,15 @@ static int batch_busy(Ctx *x, u32 b) {
   if (x->batch - b >= 4096) return 0;
   return (s32)(__atomic_load_n(&ring[GPU_H_TAIL], __ATOMIC_ACQUIRE) - x->batch_head[b & 4095]) < 0;
 }
+static void send_ended(void);
 static void ctx_flush(Ctx *x) {
-  if (!x || !x->words.n) return;
-  words_send(x->words.w, x->words.n);
-  x->batch_head[x->batch & 4095] = __atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE);
-  __atomic_fetch_add(&ring[GPU_H_SUBMITTED], 1, __ATOMIC_RELAXED);
-  x->batch++; x->words.n = 0; x->fresh = 1;
+  if (x && x->words.n) {
+    words_send(x->words.w, x->words.n);
+    x->batch_head[x->batch & 4095] = __atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE);
+    __atomic_fetch_add(&ring[GPU_H_SUBMITTED], 1, __ATOMIC_RELAXED);
+    x->batch++; x->words.n = 0; x->fresh = 1;
+  }
+  send_ended();
 }
 // everything sent so far has run (and what it wrote of guest memory is there)
 static u64 waits, write_waits;   // (SW_D3D11_STATS) the context waited for the GPU; to write a buffer
@@ -165,6 +168,24 @@ static void free_buried(void) { // memory the GPU cannot read any more: two pres
   for (Dead **pd = &dead; *pd;) { Dead *d = *pd; if (shown > d->frame + 1) { *pd = d->next; free(d->p); free(d); } else pd = &d->next; }
   pthread_mutex_unlock(&d11_lock);
 }
+// An object ends on whichever thread lets go of it last; the immediate context's words are the thread's that draws
+// with it. A resource's end goes on the ring after the words that may still use it, at the context's next flush (a
+// present flushes): ended. (It flushed the context from the thread that let go: a draw being said on the other one
+// then lost its pipeline state and tables to the batch before, and the back end skipped it)
+static u32 *ended, n_ended, cap_ended;   // (resources' ids; under d11_lock)
+static void end_after_words(u32 id) {
+  pthread_mutex_lock(&d11_lock);
+  if (n_ended == cap_ended) { cap_ended = cap_ended ? 2 * cap_ended : 256; ended = realloc(ended, 4ull * cap_ended); }
+  ended[n_ended++] = id;
+  pthread_mutex_unlock(&d11_lock);
+}
+static void send_ended(void) {
+  if (!__atomic_load_n(&n_ended, __ATOMIC_RELAXED)) return;
+  pthread_mutex_lock(&d11_lock);
+  for (u32 i = 0; i < n_ended; i++) rec_words(GPU_R_DESTROY, &ended[i], 1);
+  n_ended = 0;
+  pthread_mutex_unlock(&d11_lock);
+}
 static void ref(D11 *o) { if (o) __atomic_fetch_add(&o->refs, 1, __ATOMIC_RELAXED); }
 static void destroy(D11 *o);
 static s32 unref(D11 *o) {
@@ -176,11 +197,10 @@ static s32 unref(D11 *o) {
 static void slot_gone(struct Res *r); static void own_less(u64 n);
 static void destroy(D11 *o) {
   if (o->kind == K_DEVICE || o->kind == K_CONTEXT) { o->refs = 1; return; } // kept: one device for the process
-  ctx_flush(the_ctx); // words that use it go first
   o->magic = 0;
   if (o->kind >= K_BUFFER && o->kind <= K_TEX3D) {
-    Res *r = (Res *)o; u32 id = o->id;
-    if (r->dim || (!r->pooled && r->mem)) rec_words(GPU_R_DESTROY, &id, 1);   // (a buffer with no memory yet is not on the ring)
+    Res *r = (Res *)o;
+    if (r->dim || (!r->pooled && r->mem)) end_after_words(o->id);   // (a buffer with no memory yet is not on the ring)
     if (r->pooled) slot_gone(r); else if (r->mem) { bury((void *)(uptr)r->mem); own_less((u64)r->slot_bytes * r->slots); }
     if (r->init) bury(r->init);
     if (r->maps) { for (u32 i = 0; i < r->mips * (r->dim == 3 ? 1 : r->depth); i++) if (r->maps[i]) bury((void *)(uptr)r->maps[i]); bury(r->maps); }

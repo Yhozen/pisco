@@ -17,6 +17,9 @@
 //          sent to the server (POST /capture/shot), which saves it as a PNG.
 //          &probe=<n> (log presented frame n's size, centre and corner pixels, and how many pixels differ from the
 //          corner: a check that needs no image file)
+//          &without=<feature>,... (WebGPU features the page does not ask the device for though the adapter has them:
+//          what a device without them draws)
+//          &stats=1 (the GPU back end's counters every 3 s, and the WebGPU errors by kind when there are new ones)
 //          &passprobe=<s>@<u>,<v>;... (log the full-screen passes of the first frame begun <s> seconds in: each
 //          draw's targets, textures and constant buffers at those points; web/gpu/probe.js)
 //          &state=<name> (the app's state in a file in OPFS: a machine's snapshots, an app's saves; web/browser/state.js,
@@ -527,7 +530,12 @@ bus.onmessage = (e) => {
       pipelines: q.get('pipelines') || imagePipelines || 'wait', records: pipelinesText.then((t) => [t]), warm: q.get('warmup') !== '0', savePipelines: q.get('warmup') === '0' ? null : savePipelines, shaderStore,
       verify: !!q.get('SW_GPU_VERIFY') && q.get('SW_GPU_VERIFY') !== '0', fetchFile, onPresent: (f) => { const size = `${f.width}x${f.height}`; if (canvas.dataset.frame !== size) canvas.dataset.frame = size; screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
       window.swGpu = s; window.swPipelines = s.pipelineRecord;
-      if (q.get('stats') === '1') setInterval(() => console.log(`gpu stats: ${JSON.stringify({ ...s, errors: s.errors.count })}`), 3000);
+      // (and the WebGPU errors by kind, when there are new ones)
+      let errorsSaid = 0;
+      if (q.get('stats') === '1') setInterval(() => {
+        console.log(`gpu stats: ${JSON.stringify({ ...s, errors: s.errors.count })}`);
+        if (s.errors.count !== errorsSaid) { errorsSaid = s.errors.count; console.log(`gpu errors: ${JSON.stringify(s.errors.kinds)}`); }
+      }, 3000);
     });
   }
   if (m.audio !== undefined) startAudio(m.audio);
@@ -547,6 +555,8 @@ bus.onmessage = (e) => {
     // the picture's options, when one is not the default (docs/rendering.md): what the back end did with them
     { const s = window.swGpu, p = s?.present;
       if (s && (s.scale > 1 || s.aniso > 1 || p)) console.log(`gpu picture: scale ${s.scale} (${s.scaled.targets} targets drawn larger, ${s.scaled.writes} writes and ${s.scaled.reads} read-backs in the app's pixels, ${s.scaled.depthAlts} depth textures added), anisotropy ${s.aniso || 'the app\'s'}, ${p ? `the frame ${p.frame.join('x')} into ${p.canvas.join('x')} by area (${p.samples.join('x')} samples a pixel${p.light ? ', as light' : ''})` : 'the frame as it is'}`); }
+    // draws and dispatches the back end did not make, by why (stats.skipped), when there were any
+    if (window.swGpu && Object.keys(window.swGpu.skipped).length) console.log(`gpu skipped: ${JSON.stringify(window.swGpu.skipped)}`);
     // the pipelines a Direct3D 11 or 12 app's draws needed: made, waited for, skipped, warmed up (web/gpu/pipelines.js)
     if (window.swGpu?.pipes?.made || window.swGpu?.pipes?.warm.records) console.log(`gpu pipelines: ${statsLine(window.swGpu.pipes)}; frames: the longest gap ${Math.round(window.swGpu.frameGaps.longest)} ms, ${window.swGpu.frameGaps.over50} over 50 ms`);
     // an app drawn through the explicit records (Direct3D 9): what the back end made of them, in one line
@@ -636,7 +646,8 @@ async function run(image) {
   // the GPU: what it can do is known before the app asks
   if (adapter) {
     try {
-      const want = ['texture-compression-bc', 'rg11b10ufloat-renderable', 'float32-filterable', 'depth32float-stencil8', 'bgra8unorm-storage', 'indirect-first-instance', 'texture-formats-tier1', 'texture-formats-tier2', 'texture-component-swizzle', 'clip-distances'].filter((f) => adapter.features.has(f));
+      const without = (q.get('without') || '').split(',');
+      const want = ['texture-compression-bc', 'rg11b10ufloat-renderable', 'float32-filterable', 'float32-blendable', 'depth32float-stencil8', 'bgra8unorm-storage', 'indirect-first-instance', 'texture-formats-tier1', 'texture-formats-tier2', 'texture-component-swizzle', 'clip-distances'].filter((f) => adapter.features.has(f) && !without.includes(f));
       // as many bindings a stage as the adapter has: a Direct3D 11 shader may use 128 textures and 16 samplers, and
       // WebGPU's defaults (16 sampled textures a stage) are below what Asteroids' shaders use (17)
       const limits = {};

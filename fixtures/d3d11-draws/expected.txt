@@ -1,0 +1,24 @@
+draws: 18 pixel shaders made; targets of R11G11B10_FLOAT, R32_FLOAT, R16_FLOAT, R16G16_FLOAT, R32G32_FLOAT, R32G32B32A32_FLOAT, R16_UNORM; depth buffers of R24G8_TYPELESS, R32_TYPELESS, R16_TYPELESS
+draws: gpu targets: no pixel shader, an R11G11B10_FLOAT target bound: 0.250 0.500 0.750, 0.000 1.000 0.000
+draws: gpu targets: no pixel shader, an R8G8B8A8_UNORM target bound: 51 102 153 255, 0 255 0 255
+draws: gpu targets: no pixel shader and no target: 51 102 153 255, 0 255 0 255
+draws: gpu targets: a pixel shader with no output: 51 102 153 255, 0 255 0 255
+draws: gpu targets: a pixel shader that writes red, write mask 0: 51 102 153 255, 0 255 0 255
+draws: gpu targets: two targets, a pixel shader that writes the first: 255 0 0 255, 0 255 0 255; 51 102 153 255, 51 102 153 255
+draws: gpu targets: one target, a pixel shader that writes two: 255 0 0 255, 0 255 0 255
+draws: gpu targets: three targets of three formats: 255 0 0 255, 0 255 0 255; 0.750, 0.200; 0.500 0.250, 0.200 0.400
+draws: gpu targets: targets 0 and 2, 1 empty: 255 0 0 255, 0 255 0 255; 0 0 255 255, 51 102 153 255
+draws: gpu targets: target 0 empty, a pixel shader that writes red: 51 102 153 255, 0 255 0 255
+draws: gpu compared: R32_FLOAT target: 0.000 1.000 0.500 0.250 0.500 0.750
+draws: gpu compared: R32_TYPELESS target: 0.000 1.000 0.500 0.250 0.500 0.750
+draws: gpu compared: R16_UNORM target: 0.000 1.000 0.500 0.250 0.500 0.750
+draws: gpu compared: R32_FLOAT written: 0.000 1.000 0.500 0.250 0.500 0.750
+draws: gpu compared: R24G8_TYPELESS depth: 0.000 1.000 0.500 0.250 0.500 0.750
+draws: gpu compared: R32_TYPELESS depth: 0.000 1.000 0.500 0.250 0.500 0.750
+draws: gpu compared: R16_TYPELESS depth: 0.000 1.000 0.500 0.250 0.500 0.750
+draws: gpu blended: R32_FLOAT: 0.750
+draws: gpu blended: R16_FLOAT: 0.750
+draws: gpu blended: R32G32_FLOAT: 0.750 0.750
+draws: gpu blended: R32G32B32A32_FLOAT: 0.750 0.750 0.875 1.500
+draws: gpu 2000 draws while another thread lets go of buffers: 2000.0
+draws: 4 frames
