@@ -25,6 +25,7 @@ mod backend;
 use backend::{has_loop, local_regs, local_regs_fn, machine_stores, part_bytes, split_body, PIECE};
 mod avx;
 mod dos;
+mod eh32;
 mod ps5;
 
 /// Guest addresses handed out for imports (the IAT slots hold these).
@@ -1131,6 +1132,7 @@ struct Values<'a> {
     budget: u32,
     seen: BTreeSet<(u64, Loc)>,
     data: Vec<(u64, u64)>, // index tables read on the way
+    cut: bool,             // a way in was left out: seen already (a loop), too deep, or out of budget
 }
 
 impl Values<'_> {
@@ -1143,6 +1145,7 @@ impl Values<'_> {
             return Some(s.clone());
         }
         if depth > 12 || self.budget == 0 || !self.seen.insert((ip, loc)) {
+            self.cut = true;
             return None;
         }
         let f = self.f;
@@ -1430,7 +1433,7 @@ fn jump_tables32(img: &Image, f: &Func, pending: &[u64]) -> Vec<(u64, Vec<u64>, 
     let mut out = Vec::new();
     for &ip in pending {
         let jmp = &f.insns[&ip];
-        let mut v = Values { img, f, sources: &sources, info: InstructionInfoFactory::new(), budget: 3000, seen: BTreeSet::new(), data: Vec::new() };
+        let mut v = Values { img, f, sources: &sources, info: InstructionInfoFactory::new(), budget: 3000, seen: BTreeSet::new(), data: Vec::new(), cut: false };
         let mut targets: Vec<u64> = Vec::new();
         if jmp.op0_kind() == OpKind::Register {
             let Some(s) = v.before(ip, Loc::Reg(jmp.op0_register().full_register()), &Vec::new(), 0) else { continue };
@@ -1448,6 +1451,22 @@ fn jump_tables32(img: &Image, f: &Func, pending: &[u64]) -> Vec<(u64, Vec<u64>, 
                 if debug { eprintln!("table at 0x{ip:x}: bound {n} by address order"); }
                 Some((0..n.min(MAX_VALUES as u64) as i64).collect())
             });
+            // The index counts the rounds of a loop (libunwind's stepWithDwarf: `xor edi,edi`, then each round
+            // `cmp edi,8; je`, the jump, `inc edi; cmp edi,9; je`): the way round the loop was left out, and what is
+            // left says "0". Then the compare before the jump in address order bounds it, as in 64-bit code.
+            let set = match set {
+                Some(s) if v.cut && s.iter().all(|&k| k >= 0) => {
+                    let prev: Vec<&Instruction> = f.insns.range(..=ip).rev().take(65).map(|(_, i)| i).collect();
+                    match table_bound(&prev, ip, index) {
+                        Some(n) if n as usize > s.len() && s.iter().all(|&k| (k as u64) < n) => {
+                            if debug { eprintln!("table at 0x{ip:x}: {} values found with a way in left out; bound {n} by address order", s.len()); }
+                            Some((0..n.min(MAX_VALUES as u64) as i64).collect())
+                        }
+                        _ => Some(s),
+                    }
+                }
+                s => s,
+            };
             let Some(set) = set.filter(|s| !s.is_empty()) else {
                 if debug { eprintln!("table without bound: jmp at 0x{ip:x}"); }
                 continue;
@@ -1512,6 +1531,7 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
     let mut shared: BTreeMap<u64, Vec<u64>> = BTreeMap::new(); // a table's address -> the jumps through it
     let mut work = vec![entry];
     f.leaders.insert(entry);
+    let eh = eh32::eh32(img);
     // 64-bit `jmp reg` whose table was not found when it was decoded: what bounds it may be on a path decoded later
     // (zlib's inflate: `cmp eax,0x3f3f; jne A; mov eax,12; jmp B` decoded first, then A: `add eax,-0x3f34; cmp eax,
     // 0x1f; ja default`, falling into B)
@@ -1593,8 +1613,21 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                         if ins.op_kind(n) == OpKind::Immediate32 && img.is_code(u64::from(ins.immediate32())) {
                             refs.insert(u64::from(ins.immediate32()));
                         }
+                        // the function's handler thunk (`push offset __ehhandler`) or its scope table
+                        // (`mov [ebp-18h], offset table`): where its catch blocks and __except blocks go on is part of
+                        // its body though no jump may lead there, and a landing pad (eh32.rs)
+                        if ins.op_kind(n) == OpKind::Immediate32 {
+                            for t in eh.roots(img, u64::from(ins.immediate32())) {
+                                if outside(t) { continue; }
+                                f.pads.insert(t);
+                                f.leaders.insert(t);
+                                work.push(t);
+                            }
+                        }
                     }
                 }
+                // a MinGW function with DWARF landing pads (eh32.rs): the unwinder jumps to them, nothing else does
+                if m32 { if let Some(p) = eh.dwarf.get(&ip) { for &t in p { if !outside(t) { f.pads.insert(t); f.leaders.insert(t); work.push(t); } } } }
                 let next = ins.next_ip();
                 match ins.flow_control() {
                     FlowControl::Next => {}
@@ -1764,6 +1797,13 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
     // code is decoded as this one's too, and a pointer to it (`lea rax,[rip+f]`, a callback) would find no entry
     // (libharfbuzz's hb_ot_layout_lookup_collect_glyphs)
     calls.extend(taken);
+    // 32-bit: a setjmp called through a register (`mov edi, [__imp___setjmp3]` hoisted out of a loop, then `call edi`).
+    // In a function that loads a setjmp's import slot into a register, every call through a register may be one.
+    if m32 && f.insns.values().any(|i| i.mnemonic() == Mnemonic::Mov && i.op0_kind() == OpKind::Register && i.op1_kind() == OpKind::Memory
+        && i.memory_base() == Register::None && i.memory_index() == Register::None && is_setjmp_slot(img, i.memory_displacement64())) {
+        let after: Vec<u64> = f.insns.values().filter(|i| i.flow_control() == FlowControl::IndirectCall && i.op0_kind() == OpKind::Register).map(|i| i.next_ip()).collect();
+        f.pads.extend(after.into_iter().filter(|a| f.insns.contains_key(a)));
+    }
     (f, calls, refs)
 }
 
@@ -2810,7 +2850,7 @@ impl Emit<'_> {
             // nothing decodes there (a code-looking value in data): reached only by mistake
             return format!("void f_{entry:x}(Cpu*__restrict c){{rt_trap(0x{entry:x}ull);}}\n");
         }
-        let mut s = if !f.alts.is_empty() {
+        let mut s = if !f.alts.is_empty() && f.pads.is_empty() {
             // soft entries inside this function: one body, entered at the function's start or at one of them
             let mut w = format!("static void b_{entry:x}(Cpu*__restrict c,u64 at);\nvoid f_{entry:x}(Cpu*__restrict c){{b_{entry:x}(c,0);}}\n");
             for a in &f.alts {
@@ -2839,13 +2879,20 @@ impl Emit<'_> {
         } else {
             // the landing: an exception resumes here (rt_restore_context); the body starts at the landing pad
             let mut w = format!("static void b_{entry:x}(Cpu*__restrict c,u64 resume);\nvoid f_{entry:x}(Cpu*__restrict c){{LANDING(b_{entry:x});}}\n");
+            // (32-bit code: the soft entries inside it, a catch block the C++ runtime calls among them, are more
+            // ways into the body; each call has a landing of its own, since what it calls may resume in it)
+            for a in &f.alts {
+                writeln!(w, "void f_{a:x}(Cpu*__restrict c){{LANDING_AT(b_{entry:x},0x{a:x}ull);}}").unwrap();
+            }
             write!(w, "static void b_{entry:x}(Cpu*__restrict c,u64 resume){{Flags f={{0}};(void)f;if(resume){{switch(resume){{").unwrap();
-            for p in &f.pads {
+            for p in f.pads.union(&f.alts) {
                 if f.insns.contains_key(p) && f.leaders.contains(p) { // (a pad lifted as an entry of its own goes to the default)
                     write!(w, "case 0x{p:x}ull:goto L_{p:x};").unwrap();
                 }
             }
-            w.push_str("default:rt_call(c,resume);return;}}\n");
+            // (32-bit code: a pad's address is a stub that looks for the frame to resume in, so one that is not
+            // this function's would look again: rt_land_miss stops)
+            w.push_str(if self.img.bits == 32 { "default:rt_land_miss(c,resume);}}\n" } else { "default:rt_call(c,resume);return;}}\n" });
             write!(w, "goto L_{entry:x};\n").unwrap();
             w
         };
@@ -3249,6 +3296,8 @@ struct Found {
     not_code: usize,
     /// soft entries found by their first bytes in code nothing referred to
     by_pattern: usize,
+    /// the landing pads of the exception tables (eh32.rs): no functions, places a function goes on at
+    pads: BTreeSet<u64>,
 }
 
 /// Function discovery without an exception table (32-bit code). Flags are local to a lifted function and a branch
@@ -3289,7 +3338,11 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
         }
     }
     let in_data = cand.clone();
+    // what the exception tables name (eh32.rs): the funclets are entries whatever their first bytes look like
+    let eh = eh32::eh32(img);
+    let forced = &forced.union(&eh.funclets).copied().collect::<BTreeSet<u64>>();
     cand.extend(forced.iter().copied());
+    cand.extend(eh.pads.iter().copied());
     let mut soft: BTreeSet<u64> = BTreeSet::new();
     let mut rejected: BTreeMap<u64, bool> = BTreeMap::new(); // -> it is inside an instruction
     let mut patterns: BTreeSet<u64> = BTreeSet::new();
@@ -3400,6 +3453,17 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
             eprintln!("no entry 0x{s:x}: {}{by}", if *inside { "inside an instruction" } else { "does not decode as code" });
         }
     }
+    // a landing pad is no function: the functions whose code holds it go on there after an exception (the function
+    // that names the table took it into its body, decode_func; so does any other body its code is part of), and
+    // its address in the table of functions is a stub that finds the frame to go on in (rt_land32)
+    let pads: BTreeSet<u64> = eh.pads.iter().copied().filter(|p| !hard.contains(p)).collect();
+    for p in &pads { funcs.remove(p); soft.insert(*p); }
+    for f in funcs.values_mut() {
+        let (Some((&lo, _)), Some((&hi, _))) = (f.insns.first_key_value(), f.insns.last_key_value()) else { continue };
+        for &p in pads.range(lo..=hi) {
+            if f.insns.contains_key(&p) { f.pads.insert(p); f.leaders.insert(p); }
+        }
+    }
     // a soft entry inside another function's code is one more way into that function's body, not a copy of its
     // code: first the hard functions, then the soft ones, the largest first (one that holds another comes before it)
     let mut owner: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
@@ -3408,7 +3472,7 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
             owner.entry(a).or_insert(e);
         }
     }
-    let mut order: Vec<u64> = soft.iter().copied().collect();
+    let mut order: Vec<u64> = soft.iter().copied().filter(|s| !pads.contains(s)).collect();
     order.sort_by_key(|s| (std::cmp::Reverse(funcs[s].insns.len()), *s));
     for s in order {
         match owner.get(&s).copied() {
@@ -3432,6 +3496,7 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
         hard,
         soft,
         funcs,
+        pads,
     }
 }
 
@@ -3866,7 +3931,13 @@ fn lift() {
     let stable = user.is_some() && parts > 1;
     let mut decls = String::new();
     if user.is_some() { decls.push_str("extern u64 pic_delta;\n"); }
-    for e in &entries {
+    // (32-bit code's landing pads: stubs, below)
+    let stubs: BTreeSet<u64> = if bits == 32 && !img.dos {
+        let own: BTreeSet<u64> = funcs.iter().flat_map(|(e, f)| std::iter::once(*e).chain(f.alts.iter().copied())).collect();
+        funcs.values().flat_map(|f| f.pads.iter().copied()).chain(found32.iter().flat_map(|f| f.pads.iter().copied())).filter(|p| !own.contains(p) && !cut.contains(p)).collect()
+    } else { BTreeSet::new() };
+    let table: BTreeSet<u64> = entries.union(&stubs).copied().collect();
+    for e in &table {
         writeln!(decls, "void f_{e:x}(Cpu*c);").unwrap();
     }
     let decls_name = format!("{}_decls.h", std::path::Path::new(&args[2]).file_stem().unwrap().to_string_lossy());
@@ -3892,6 +3963,27 @@ fn lift() {
             bodies[k].push_str(piece);
         }
     }
+    // 32-bit code's landing pads (eh32.rs, and where a setjmp returns): a jump to one, from the C runtime's code
+    // that ends a catch or a longjmp, finds the lifted function to go on in by the stack (rt_land32: the innermost
+    // landing whose frame holds the address given, ESP, or what an `__except` block is about to load into ESP)
+    for p in &stubs {
+        let at_frame = img.bytes(*p).map(|b| Decoder::with_ip(32, &b[..b.len().min(16)], *p, DecoderOptions::NONE).decode())
+            .filter(|i| i.mnemonic() == Mnemonic::Mov && i.op0_kind() == OpKind::Register && i.op0_register() == Register::ESP && i.op1_kind() == OpKind::Memory && i.memory_base() == Register::EBP && i.memory_index() == Register::None)
+            .map(|i| i.memory_displacement32() as i32);
+        let x = match at_frame { Some(d) => format!("M32((u32)(R[RBP]+({d})))"), None => "(u32)R[RSP]".into() };
+        writeln!(bodies[0], "void f_{p:x}(Cpu*__restrict c){{rt_land32(c,0x{p:x}u,{x});}}").unwrap();
+    }
+    if bits == 32 && !img.dos {
+        let eh = eh32::eh32(&img);
+        if !eh.infos.is_empty() || !eh.scopes.is_empty() || !stubs.is_empty() {
+            let held: BTreeSet<u64> = funcs.values().flat_map(|f| f.pads.iter().copied()).collect();
+            eprintln!("exceptions: {} C++ function tables of MSVC ({} try blocks, {} catch blocks; {} handler thunks), {} scope tables of __try ({} of _except_handler4; {} __except blocks), {} calls of _CxxThrowException, {} functions with DWARF landing pads (MinGW)",
+                eh.infos.len(), eh.infos.values().map(|f| f.tries).sum::<usize>(), eh.infos.values().map(|f| f.handlers.len()).sum::<usize>(), eh.thunks,
+                eh.scopes.len(), eh.scopes.values().filter(|s| s.eh4).count(), eh.scopes.values().map(|s| s.pads.len()).sum::<usize>(), eh.throws, eh.dwarf.len());
+            eprintln!("  {} landing pads (where a catch, an __except or a longjmp goes on) in {} functions, which register a landing each time they are entered; {} more in no lifted function (resuming at one stops the app)",
+                held.len(), funcs.values().filter(|f| !f.pads.is_empty()).count(), eh.pads.difference(&held).count());
+        }
+    }
     // a machine's program: its code wherever the process maps the image (a library's address differs from run to run,
     // and a lift is kept for the next): each of the image's addresses in a body is moved by the module's pic_delta (0
     // where it was lifted; rt/microvm-x64/run.c sets it), and a switch on an address (a resume point, a jump table's
@@ -3901,9 +3993,9 @@ fn lift() {
     }
     let mut out = std::mem::take(&mut bodies[0]);
     // dispatch table for indirect calls, sorted by guest address
-    writeln!(out, "const unsigned fn_count={};", entries.len()).unwrap();
-    writeln!(out, "const u64 fn_addrs[]={{{}}};", entries.iter().map(|e| format!("0x{e:x}ull")).collect::<Vec<_>>().join(",")).unwrap();
-    writeln!(out, "void(*const fn_ptrs[])(Cpu*)={{{}}};", entries.iter().map(|e| format!("f_{e:x}")).collect::<Vec<_>>().join(",")).unwrap();
+    writeln!(out, "const unsigned fn_count={};", table.len()).unwrap();
+    writeln!(out, "const u64 fn_addrs[]={{{}}};", table.iter().map(|e| format!("0x{e:x}ull")).collect::<Vec<_>>().join(",")).unwrap();
+    writeln!(out, "void(*const fn_ptrs[])(Cpu*)={{{}}};", table.iter().map(|e| format!("f_{e:x}")).collect::<Vec<_>>().join(",")).unwrap();
     if img.elf {
         // a Linux app: every return address, and the function (its index above) that can be entered there
         let index: BTreeMap<u64, usize> = entries.iter().enumerate().map(|(k, e)| (*e, k)).collect();

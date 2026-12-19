@@ -329,22 +329,32 @@ IMP(msvcrt, _endthreadex) { rt_thread_exit(c, (u32)ARG(0)); }
 // a cookie ("VC20"), UnwindFunc, UnwindData[6]; the last word of UnwindData keeps the entry stack pointer of the
 // lifted function the setjmp is in. The lifter makes the return address of each call to a setjmp a landing pad
 // of that function, so its frame has a landing (rt/cpu.h LANDING): longjmp restores the registers and resumes
-// there, as an exception resumes at a pad (rt/seh.c), with setjmp's result in EAX.
-static void save_jmp(Cpu *c, u64 b) {
+// there, as an exception resumes at a pad (rt/windows-x86/seh32.c), with setjmp's result in EAX.
+// _setjmp3(jmp_buf, count, unwind function, try level, ...): what MSVC passes for a function with __try or C++
+// objects, so that longjmp can run the function's own __finally blocks and destructors above the setjmp.
+static void save_jmp(Cpu *c, u64 b, u32 count) {
+  u32 reg = M32(THREAD(c)->teb + TEB_SEH);
   M32(b) = (u32)R[RBP]; M32(b + 4) = (u32)R[RBX]; M32(b + 8) = (u32)R[RDI]; M32(b + 12) = (u32)R[RSI];
   M32(b + 16) = (u32)R[RSP] + 4; M32(b + 20) = M32(R[RSP]);          // the caller's ESP after the call, and where it returns
-  M32(b + 24) = M32(THREAD(c)->teb + TEB_SEH); M32(b + 28) = 0; M32(b + 32) = 0x56433230u; M32(b + 36) = 0;
+  M32(b + 24) = reg; M32(b + 28) = 0xFFFFFFFFu; M32(b + 32) = 0x56433230u; M32(b + 36) = 0;
+  if (count > 7) count = 7;
+  if (count) M32(b + 36) = (u32)ARG(2);
+  for (u32 k = 1; k < count; k++) M32(b + 28 + (k == 1 ? 0 : 4 * k + 4)) = (u32)ARG(2 + k);   // the try level, then UnwindData
   M32(b + 60) = c->landing ? (u32)c->landing->entry_rsp : 0;
 }
-IMP(msvcrt, _setjmp3) { save_jmp(c, ARG(0)); RET(0); }   // (jmp_buf, count, ...): the extra arguments are for SEH unwinding
-IMP(msvcrt, _setjmp) { save_jmp(c, ARG(0)); RET(0); }
+IMP(msvcrt, _setjmp3) { save_jmp(c, ARG(0), (u32)ARG(1)); RET(0); }
+IMP(msvcrt, _setjmp) { save_jmp(c, ARG(0), 0); RET(0); }
+void rt_seh32_unwind(Cpu *c, u32 target, u32 rec, u32 from);
+// As Windows' longjmp: the frames between here and the setjmp's are unwound first (their handlers are called with
+// the unwinding flag: __finally blocks and destructors run), then the setjmp's own function by its unwind function.
 IMP(msvcrt, longjmp) {
-  u64 b = ARG(0); u32 v = (u32)ARG(1) ? (u32)ARG(1) : 1, want = M32(b + 60);
+  u32 b = (u32)ARG(0), v = (u32)ARG(1) ? (u32)ARG(1) : 1, want = M32(b + 60), from = M32(R[RSP]);
   Landing *l = c->landing;
   while (l && (u32)l->entry_rsp != want) l = l->prev;
   if (!want || !l) rt_fatal("longjmp to 0x%x: the frame its setjmp was called in (entry ESP 0x%x) has no landing", M32(b + 20), want);
+  if (M32(b + 24) != M32(THREAD(c)->teb + TEB_SEH)) rt_seh32_unwind(c, M32(b + 24), 0, from);
+  if (M32(b + 32) == 0x56433230u && M32(b + 36)) rt_guest_call(c, M32(b + 36), b, 0, 0, 0);
   R[RBP] = M32(b); R[RBX] = M32(b + 4); R[RDI] = M32(b + 8); R[RSI] = M32(b + 12); R[RSP] = M32(b + 16); R[RAX] = v;
-  M32(THREAD(c)->teb + TEB_SEH) = M32(b + 24);   // handlers registered since the setjmp are gone with their frames
   c->landing = l; l->resume = M32(b + 20);
   if (rt_trace) rt_log("longjmp to 0x%x (%u)", M32(b + 20), v);
   longjmp(*(jmp_buf *)l->jb, 1);
