@@ -130,14 +130,15 @@ export function titleLayout(r) {
 //                frame is then drawn into the canvas by area (present), not stretched by the page
 // and a switch: `before` (SW_GPU_DRAWS=before) draws an explicit record and reads the ring as before this work
 // (explicit.js drawBefore, ring.js runBefore), to tell a fault or a slowdown of the new path from one of the rest;
-// `verify` (SW_GPU_VERIFY): what was sent of a buffer is checked against guest memory at each use (sent.js).
+// `verify` (SW_GPU_VERIFY): what was sent of a buffer is checked against guest memory at each use (sent.js);
+// `capture`: a GPU capture (capture.js, SW_GPU_CAPTURE) that sees each record before it is handled
 // Pipelines (pipelines.js, docs/rendering.md#pipelines): `pipelines` the policy for a draw whose pipeline is not made
 // (wait, skip, or a frame's time in ms: pipelines.js); `records` texts (or a promise of them) of pipeline records whose pipelines are made at the start, in
 // the background (with the image's shaders/pipelines.txt, unless `warm` is false); `foresight` false: no pipeline
 // guessed for a pixel shader when the app makes it (GPU_R_SHADER_MADE); `savePipelines(text)`, called now
 // and then with this run's record, the given records' pipelines with it (the page keeps it in its own storage);
 // `shaderStore` { get(digest), put(digest, { code, info }) }: where the shaders translated here are kept for later runs
-export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch, passProbe = null, scale = 1, aniso = 0, displaySize = null, before = false, verify = false,
+export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch, passProbe = null, scale = 1, aniso = 0, displaySize = null, before = false, verify = false, capture = null,
   pipelines = 'wait', records = [], warm = true, foresight = true, savePipelines = null, shaderStore = null }) {
   scale = Math.max(1, Math.min(4, Math.floor(+scale || 1))); aniso = Math.max(0, Math.min(16, Math.floor(+aniso || 0)));
   const ring = new Ring(memory, ringAddr, wide), g = ring.g;
@@ -178,7 +179,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const inflight = new Set();
   const stats = { executes: 0, draws: 0, presents: 0, segments: 0, readbacks: 0, errors, skipped: {}, settled: () => Promise.all([...inflight, saveRecord(true)]), scale, aniso, frameGaps: { longest: 0, over50: 0, over250: 0 },
     scaled: { targets: 0, depthAlts: 0, writes: 0, reads: 0 },   // (the render scale: targets drawn larger, and what was done for them)
-    sent: book.stats, sentLine: () => book.line() };   // (what was sent to the GPU, sent.js)
+    sent: book.stats, sentLine: () => book.line(),   // (what was sent to the GPU, sent.js)
+    get pipelines() { return this.pipes?.made ?? 0; }, shot: (name) => mark(`shot ${name}`) };   // (pipelines made, pipelines.js; the frame presented last, to onShot)
   // bind groups: each pipeline's layouts kept, and a group of the same objects made once (a draw each made one, at
   // hundreds of draws a frame). Kept across segments and frames: a group is keyed by its objects, and a destroyed
   // resource's are never bound again (a new resource has new ones); the groups not asked for in 64 presents are dropped
@@ -1841,6 +1843,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
   // before the next, so a draw costs no promise)
   if (before) log('gpu: the draws and the ring\'s reader as before (SW_GPU_DRAWS=before)');
   const handle = (op, at, n) => (isExplicit(op) ? explicit.handle(op, at) : record(op, at, n));
-  ring.run(before ? async (op, at, n) => { await handle(op, at, n); } : handle, before);
+  const handler = before ? async (op, at, n) => { await handle(op, at, n); } : handle;
+  ring.run(capture ? capture.wrap(handler) : handler, before);
   return stats;
 }

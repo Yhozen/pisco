@@ -5,7 +5,8 @@
 // ffmpeg at a fixed frame rate by their timestamps (a frame is repeated or dropped so the video runs in real
 // time; a frame smaller than 640 wide is doubled; one of another size than the first is dropped), the audio (POST
 // /capture/audio, stereo float) is kept beside it, and POST /capture/end writes <out.mp4> with both. With --shots, a frame the page sends under a name (POST /capture/shot: a session's checkpoint)
-// is saved as <dir>/<name>.png.
+// is saved as <dir>/<name>.png. With --gpu-capture <dir>, a page's GPU capture (web/gpu/capture.js: POST
+// /gpu-capture/begin, /data in order, /end with its capture.json) is written there as gpu.cap and capture.json.
 // An extra dir that is an app image (web/image.mjs) is served as it is (index.json, blobs/...), and its C: drive, the
 // file layers stacked, below /files/<n>/c/ (with ?stat, ?mtime and ?list as for a folder; a Range is read from the layer).
 // A plain file is sent with its type, answers a Range, and is compressed (br or gzip, as the browser asks) when that
@@ -24,6 +25,7 @@ import http from 'node:http'; import fs from 'node:fs'; import path from 'node:p
 const argv = process.argv.slice(2);
 const ci = argv.indexOf('--capture'); const captureOut = ci >= 0 ? argv.splice(ci, 2)[1] : null;
 const si = argv.indexOf('--shots'); const shotsDir = si >= 0 ? argv.splice(si, 2)[1] : null;
+const gi = argv.indexOf('--gpu-capture'); const gpuCaptureDir = gi >= 0 ? argv.splice(gi, 2)[1] : null; let gpuCaptureFd = -1;
 const pi = argv.indexOf('--parent'); const parent = pi >= 0 ? +argv.splice(pi, 2)[1] : 0;
 if (parent) setInterval(() => { try { process.kill(parent, 0); } catch (e) { if (e.code === 'ESRCH') process.exit(0); } }, 1000).unref();
 const [port, root, ...extra] = argv;
@@ -154,6 +156,19 @@ const server = http.createServer(async (req, res) => {
       else if (p === '/capture/audio') audioChunks.push({ ...JSON.parse(req.headers['x-audio']), data: body });
       else if (p === '/capture/mark') marks.push(JSON.parse(body.toString()));
       else if (p === '/capture/end') reply = await captureEnd();
+      res.writeHead(200, head).end(reply);
+    });
+    return;
+  }
+  if (req.method === 'POST' && p.startsWith('/gpu-capture/')) {
+    const parts = []; req.on('data', (d) => parts.push(d));
+    req.on('end', () => {
+      let reply = 'ok';
+      if (!gpuCaptureDir) reply = 'not written (the server has no --gpu-capture folder)';
+      else if (p === '/gpu-capture/begin') { fs.mkdirSync(gpuCaptureDir, { recursive: true }); if (gpuCaptureFd >= 0) fs.closeSync(gpuCaptureFd); gpuCaptureFd = fs.openSync(path.join(gpuCaptureDir, 'gpu.cap'), 'w'); }
+      else if (gpuCaptureFd < 0) reply = 'not written (no capture begun)';
+      else if (p === '/gpu-capture/data') fs.writeSync(gpuCaptureFd, Buffer.concat(parts));
+      else if (p === '/gpu-capture/end') { fs.closeSync(gpuCaptureFd); gpuCaptureFd = -1; fs.writeFileSync(path.join(gpuCaptureDir, 'capture.json'), Buffer.concat(parts)); reply = `written to ${path.relative(process.cwd(), gpuCaptureDir)} (node tools/gpu-replay.mjs ${path.relative(process.cwd(), gpuCaptureDir)})`; }
       res.writeHead(200, head).end(reply);
     });
     return;

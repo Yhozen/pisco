@@ -30,13 +30,18 @@
 //          page stretches it: the default without one, as before; the pass by area is not measured on a real GPU
 //          yet, and costs a software one 9 to 22 ms a frame); &SW_GPU_DRAWS=before: Direct3D 9's and OpenGL's
 //          draws and the GPU ring's reader as they were before that work (docs/rendering.md#the-switch);
-//          &SW_GPU_VERIFY=1: what was sent of a buffer checked against guest memory at each use (web/gpu/sent.js)
+//          &SW_GPU_VERIFY=1: what was sent of a buffer checked against guest memory at each use (web/gpu/sent.js);
+//          &SW_GPU_CAPTURE=<folder>: the GPU ring's records of some frames and the bytes they read (web/gpu/capture.js;
+//          SW_GPU_CAPTURE_FROM, SW_GPU_CAPTURE_FRAMES), sent to the server, which writes them into its --gpu-capture
+//          folder (tools/run-chrome.mjs: SW_GPU_CAPTURE=<folder under out/>), with the last frame as the shot gpu-capture
 //          Pipelines (docs/rendering.md#pipelines): &pipelines=skip (a draw whose pipeline is not made yet is not drawn,
 //          rather than the frame waiting for it), &pipelines=<ms> (a frame waits until <ms> after the last, then skips),
 //          &pipelines=wait (the default, or the image's: its recipe's [shaders] pipeline_wait); &warmup=0 (a run as the first: the pipelines of earlier runs, kept in OPFS,
 //          not made at the start, and the shaders translated in earlier runs, in the Cache API, not read; none kept);
 //          &foresight=0 (no pipeline guessed for a pixel shader as the app makes it, to compile the shader ahead)
 import { startBackend } from '../gpu/backend.js';
+import { startCapture } from '../gpu/capture.js';
+import { openDevice } from './gpu-device.js';
 import { statsLine } from '../gpu/pipelines.js';
 import { readImage, httpSource, opfsSource, fileUrl, Drive, driveName } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
@@ -184,6 +189,20 @@ function onFrame(f) {
   // frame) the app's: frame n shows from (n + 1) frames on, and the sound is placed on the same clock (startAudio)
   const time = clockStep ? performance.timeOrigin + (f.index + 1) * clockStep / 1000 : performance.timeOrigin + f.time;
   if (capture) post('/capture/frame', f.pixels, { 'x-frame': JSON.stringify({ index: f.index, time, width: f.width, height: f.height, format: f.format }) });
+}
+// SW_GPU_CAPTURE: the GPU capture (web/gpu/capture.js), sent to the server in parts of 16 MiB, in order
+let gpuCapture = null;
+function startGpuCapture() {
+  let parts = [], size = 0, chain = fetch('/gpu-capture/begin', { method: 'POST' }).then((r) => r.text()).then((t) => { if (t !== 'ok') console.log(`gpu capture: ${t}`); });
+  const send = () => {
+    if (!size) return;
+    const body = new Uint8Array(size); let o = 0; for (const p of parts) { body.set(p, o); o += p.length; } parts = []; size = 0;
+    chain = chain.then(() => fetch('/gpu-capture/data', { method: 'POST', body }));
+  };
+  const sink = { write(b) { parts.push(b); size += b.length; if (size >= 16 << 20) send(); },
+    end(meta) { send(); chain = chain.then(() => fetch('/gpu-capture/end', { method: 'POST', body: JSON.stringify(meta, null, 1) })).then((r) => r.text()).then((t) => console.log(`gpu capture: ${t}`)); return chain; } };
+  const cap = startCapture({ memory, wide, from: +(q.get('SW_GPU_CAPTURE_FROM') || 0), frames: +(q.get('SW_GPU_CAPTURE_FRAMES') || 1), sink, log, host: 'page', onEnd: () => window.swGpu?.shot('gpu-capture') });
+  return Object.assign(cap, { sent: () => chain });
 }
 // a session's checkpoint: the frame it names, to the server; and how fast frames came since the one before
 let lastShot = { index: 0, time: performance.now() };
@@ -523,7 +542,8 @@ bus.onmessage = (e) => {
   if (m.gpu !== undefined) {
     if (!device) { log('gpu: no WebGPU device: the app cannot draw'); return; }
     drawn = true;
-    startBackend({ memory, ring: m.gpu, wide, device, canvas, dir, log, passProbe: q.get('passprobe'), onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
+    if (q.get('SW_GPU_CAPTURE')) gpuCapture = startGpuCapture();
+    startBackend({ memory, ring: m.gpu, wide, device, canvas, dir, log, capture: gpuCapture, passProbe: q.get('passprobe'), onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
       scale: q.get('scale') || 1, aniso: q.get('aniso') || 0, displaySize: (q.get('present') || (+q.get('scale') > 1 ? 'display' : 'frame')) === 'display' ? displaySize : null, before: q.get('SW_GPU_DRAWS') === 'before',
       pipelines: q.get('pipelines') || imagePipelines || 'wait', records: pipelinesText.then((t) => [t]), warm: q.get('warmup') !== '0', foresight: q.get('foresight') !== '0', savePipelines: q.get('warmup') === '0' ? null : savePipelines, shaderStore,
       verify: !!q.get('SW_GPU_VERIFY') && q.get('SW_GPU_VERIFY') !== '0', fetchFile, onPresent: (f) => { const size = `${f.width}x${f.height}`; if (canvas.dataset.frame !== size) canvas.dataset.frame = size; screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
@@ -556,7 +576,7 @@ bus.onmessage = (e) => {
     if (window.swGpu?.sent?.frames) console.log(window.swGpu.sentLine());
     // what the app stored last is written to OPFS first (an app that saves as it quits: Narbacular Drop's system.opt)
     // (and the frames still being read back are given to the page first: hash=1, capture=1)
-    storeQueue.then(() => pageState?.settled()).then(() => window.swGpu?.settled?.()).catch(() => {}).then(() => { ended(m.exit, m.crash); console.log(`pisco exit ${m.exit}`); bus.postMessage({ stop: true }); });
+    storeQueue.then(() => pageState?.settled()).then(() => window.swGpu?.settled?.()).then(() => { gpuCapture?.end(); return gpuCapture?.sent(); }).catch(() => {}).then(() => { ended(m.exit, m.crash); console.log(`pisco exit ${m.exit}`); bus.postMessage({ stop: true }); });
   }
 };
 
@@ -637,12 +657,7 @@ async function run(image) {
   // the GPU: what it can do is known before the app asks
   if (adapter) {
     try {
-      const want = ['texture-compression-bc', 'rg11b10ufloat-renderable', 'float32-filterable', 'depth32float-stencil8', 'bgra8unorm-storage', 'indirect-first-instance', 'texture-formats-tier1', 'texture-formats-tier2', 'texture-component-swizzle', 'clip-distances'].filter((f) => adapter.features.has(f));
-      // as many bindings a stage as the adapter has: a Direct3D 11 shader may use 128 textures and 16 samplers, and
-      // WebGPU's defaults (16 sampled textures a stage) are below what Asteroids' shaders use (17)
-      const limits = {};
-      for (const k of ['maxSampledTexturesPerShaderStage', 'maxSamplersPerShaderStage', 'maxStorageBuffersPerShaderStage', 'maxStorageTexturesPerShaderStage', 'maxUniformBuffersPerShaderStage', 'maxBindingsPerBindGroup']) if (adapter.limits[k] !== undefined) limits[k] = adapter.limits[k];
-      device = await adapter.requestDevice({ requiredFeatures: want, requiredLimits: limits });
+      const opened = await openDevice(adapter), want = opened.features; device = opened.device;
       device.lost.then((i) => log(`gpu: device lost: ${i.message}`));
       console.log(`gpu: ${gpuName} features: ${want.join(' ') || 'none'}; ${device.limits.maxSampledTexturesPerShaderStage} sampled textures a stage`);
     } catch (err) { log(`gpu: ${err.message}`); }
