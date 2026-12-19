@@ -638,7 +638,8 @@ async function run(image) {
   }
   else dir = new URL(q.get('exe'), location.href).href.replace(/[^/]*$/, ''); // the app's folder
   const memInfo = image ? checkMemory(image.config, memoryImport(wasm)) : memoryImport(wasm);   // (an image's config says which)
-  memory = sharedMemory(1024, memInfo); wide = !!memInfo?.memory64;
+  // (64 MiB at first, or what the module declares when that is more: an app whose images end high, tools/build-app.sh)
+  memory = sharedMemory(Math.max(1024, Number(memInfo?.initial ?? 0n)), memInfo); wide = !!memInfo?.memory64;
   const tids = new Int32Array(new SharedArrayBuffer(4)); tids[0] = 1;
   const argText = nextArgs ?? q.get('args') ?? '';
   const given = argText.split(' ').filter(Boolean), args = given.length || !image ? given : image.settings.args;   // (arguments given replace the image's)

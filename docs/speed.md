@@ -217,7 +217,10 @@ anyone seeing it (rule 9 of [plan.md](plan.md)). Two checks see it:
     were the heap: Tag draws its paint in the order of its objects' addresses (the triage, *Found*), and a change
     to the lifted code makes the data before the heap longer or shorter. The heap now starts at a 1 MiB boundary
     after them (`rt/process.c`'s `main`): with 48 bytes less of the runtime's data, or 777 bytes more of `SW_`
-    variables, the trace is the same. A moved Tag trace now says the app did other work, or that the data and the
+    variables, the trace is the same. It moved once more with the same cause (#364): `GetVersion` read the
+    version from the registry, whose values are malloc's blocks, so they were made at the C runtime's first call
+    and not at D3DX's first registry call, later. The version is now read without loading the registry
+    (`rt/windows/registry.c`), and the trace is the recorded one. A moved Tag trace now says the app did other work, or that the data and the
     environment crossed the next 1 MiB boundary ([memory.md](memory.md#32-bit-apps-an-image-that-must-load-low): the
     runtime's `HeapSize` table depends on absolute addresses), and stops a fix until that is understood.
     In CI the gate runs (`.github/workflows/proofs.yml`, the `speed` jobs) on a pull request that touches any file

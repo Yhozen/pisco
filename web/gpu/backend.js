@@ -16,7 +16,7 @@ import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { sentBook, rangesWith, rangesWithout, rangesPart, word4, WRITE_ONLY } from './sent.js';
 import { startExplicit } from './explicit.js';
 import { isExplicit } from './records.js';
-import { translate, isDxbc } from './dxbc2wgsl.js';
+import { translate, isDxbc, withoutClipDistances } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
 import { passProbe as makePassProbe } from './probe.js';
 
@@ -134,6 +134,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // large buffers compared page by page
   const book = sentBook({ memory, wide, g, log, verify, write: (r, off, b) => writeBuf(r.gpu, off, b) }), copies = book.copies;
   const res = new Map(), rootsigs = new Map(), psos = new Map(), shaders = new Map(), queryHeaps = new Map();
+  const clipDistances = device.features.has('clip-distances');   // (SV_ClipDistance; requested by the page)
   // the formats this device can have a storage texture of, and of those the ones a shader may read and write
   const storable = (f) => STORAGE.has(f) || (f === 'bgra8unorm' && device.features.has('bgra8unorm-storage')) || (STORAGE_TIER1.has(f) && device.features.has('texture-formats-tier1'));
   const readWritable = (f) => STORAGE_RW.has(f) || (STORAGE_RW_TIER2.has(f) && device.features.has('texture-formats-tier2'));
@@ -317,9 +318,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (w.ok && j.ok) { code = await w.text(); info = await j.json(); }
       else if (isDxbc(bytes)) {
         const t0 = performance.now();
-        try { ({ wgsl: code, info } = translate(bytes)); } catch (e) { log(`gpu: shader ${digest} has no translation, and translating it at run time failed: ${e.message}`); return null; }
+        try { ({ wgsl: code, info } = translate(bytes, { clipDistances })); } catch (e) { log(`gpu: shader ${digest} has no translation, and translating it at run time failed: ${e.message}`); return null; }
         log(`gpu: shader ${digest} translated at run time (${(performance.now() - t0).toFixed(1)} ms)`);
       } else { log(`gpu: shader ${digest} has no translation (tools/shader-prep.mjs)`); return null; }
+      // a vertex shader's clip distances need the device's 'clip-distances'; without it they are dropped
+      if (!clipDistances && info.clipDistances && code.includes('enable clip_distances;')) { code = withoutClipDistances(code); once('noclip', `gpu: the device has no clip-distances: SV_ClipDistance is dropped (shader ${digest} and others)`); }
       const module = device.createShaderModule({ code });
       const types = {};
       // (a SPIR-V translation's buffers are structs: which bindings are buffers is said by their address space)

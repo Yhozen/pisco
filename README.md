@@ -83,7 +83,8 @@ A game is built the same way from its recipe and your own installer
   measured and learned.
 - [How it works](docs/how-it-works.md) · [app images and `pisco`](docs/images.md) ·
   [wasm32 or wasm64](docs/memory.md) · [hosts: the browser, its limits and a native host](docs/hosts.md)
-- Apps: [Daggerfall](docs/daggerfall.md) · [Narbacular Drop](docs/narbacular-drop.md) · [Tag](docs/tag.md) · [Desire](docs/desire.md) · [MOHAA's demo](docs/mohaa.md) · [Montezuma's Revenge (2600, 800XL)](docs/montezumas-revenge.md) ·
+- Apps: [Daggerfall](docs/daggerfall.md) · [Narbacular Drop](docs/narbacular-drop.md) · [Tag](docs/tag.md) · [Desire](docs/desire.md) · [MOHAA's demo](docs/mohaa.md) · [BioShock Remastered](docs/bioshock.md) ·
+  [Montezuma's Revenge (2600, 800XL)](docs/montezumas-revenge.md) ·
   [fastfetch](docs/fastfetch.md) · [neofetch](docs/neofetch.md) · [cowsay](docs/cowsay.md) ·
   [the PS5 demo](docs/ps5.md) · [first run of a console app](docs/first-run.md)
 - [Developing on boat.dev sandboxes](docs/dev-machines.md) · [writing a changelog entry](changelog/README.md)
