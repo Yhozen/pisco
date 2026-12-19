@@ -336,8 +336,14 @@ Seen, on the M1's GPU and the same on SwiftShader:
 - **WebGPU refuses three things in the level**, 21,000 errors in 140 s: a pipeline without colour targets used in
   a pass that has one (`RG11B10Ufloat` and a depth buffer), a texture of `R32Float` bound where the shader samples
   a depth texture, and blending into `R32Float`. The draws they belong to are lost: what is missing of the scene.
-- With two processors, a trial before the recipe said four, one run was at the main menu again 100 s into the
-  level. With four it was not, in the one run made.
+- **Back at the menu.** In two of three runs in Chrome the game left the level seconds after the surface: a
+  loading screen, then its main menu, which answered the keys. One of the two had two processors (a trial before
+  the recipe said four) and no key pressed; the other four, and W held from under water. The third, with four and
+  no key, stayed at the hint for the 2 min it was watched. In Node, where nothing is drawn, three runs of the same
+  sessions never left the level. Not explained.
+- **Where the page's thread goes** (a trace of 8 s over the loading screen and the menu that followed, 44 frames a
+  second): busy 77 % of the time; 34 % of its samples are in `writeBuffer`, 11 % in `writeTexture` (the film), 12 %
+  in the back end's own code. The GPU process's main thread is busy 19 % of the time.
 - **The size.** At its first start the game takes the largest mode the DXGI output offers. That was 1920x1200,
   whatever the recipe's `display` said: its films, 1920x1080, had black bars above and below. The output now offers
   the modes that fit the recipe's display ([spec](spec/platforms/windows.md)), and the game makes its swap chain at
@@ -368,7 +374,8 @@ functions say, with a recipe that says nothing and with one that says four (`tes
 
 - **Buffers that cost what the app asked for** ([the constant buffers](#the-constant-buffers)): the stop today.
 - **Two pixel shaders** with `dcl_indexRange`, which the host does not translate.
-- **The level**: the three things WebGPU refuses there, and playing it: moving, the lighthouse, the bathysphere.
+- **The level**: the three things WebGPU refuses there, why the game goes back to its menu in Chrome, and playing
+  it: moving, the lighthouse, the bathysphere.
 - **Exceptions in 32-bit code.** No C++ exception was thrown up to the frames, and no structured one but those
   that name a thread (above; a fourth names the "Renderer" thread), which must go on returning to the code after `RaiseException`. The exe imports
   `_CxxThrowException` and `__CxxFrameHandler3` from `msvcr110.dll`, which is lifted, so a throw will run
