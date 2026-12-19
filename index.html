@@ -16,6 +16,12 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>cvtpi2ps from memory <span class="d">2026-12-18</span><span class="tag">PR #365</span></h3>
+<p>The lifter turned <code>cvtpi2ps xmm, mm</code> into C but stopped on <code>cvtpi2ps xmm, m64</code>, the same conversion with its two
+integers read from memory. FMOD Ex 4.44's resamplers use the memory form (15 places in BioShock Remastered's
+<code>fmodex.dll</code>), so a sound at another rate than the output's stopped the app. Both forms are now lifted;
+<code>fixtures/mmx</code> prints each (<code>tests/run.sh win32</code>).</p>
+
 <h3>Direct3D 11 for 32-bit Windows programs <span class="d">2026-12-18</span><span class="tag">PR #362</span></h3>
 <p>A 32-bit Windows program now gets Direct3D 11 and DXGI: <code>base/windows-x86</code> has them as the library <code>d3d11</code>
 (<code>libraries = ["d3d11"]</code> in a recipe), from the same sources the 64-bit base links.</p>
@@ -36,6 +42,16 @@ as they install, and <code>pisco</code> finds them through the bundle (<code>doc
 <li><b>Containers</b>: the engine's <code>.wixburn</code> section says where its cabinets are. The first holds the manifest, which names each payload.</li>
 <li><b>Packages</b>: each <code>.msi</code> is read inside <code>pisco</code> (<code>crates/pisco/src/msi.rs</code>: the compound file, its string pool, its tables). <code>File</code> gives each file's name, size and sequence; <code>Media</code> gives the cabinet that holds it. The file is taken from that cabinet and checked against its size.</li>
 <li>Measured: <code>msvcr110.dll</code> and <code>msvcp110.dll</code> from BioShock Remastered's <code>vcredist_x86.exe</code> (2012, 6.5 MB), and <code>msvcp140.dll</code> and <code>vcruntime140.dll</code> from its 2017 one. Each has the size and sha256 that <code>cabextract</code> gives for the same file of the inner cabinet. A bundle, a package and a cabinet built in the unit tests check the rest.</li>
+</ul>
+
+<h3>Apps of gigabytes <span class="d">2026-12-18</span><span class="tag">PR #363</span></h3>
+<p><code>pisco build</code> makes an image of an app of 22 GB on a machine with 16 GB of memory, and the hosts start it without
+reading it first.</p>
+<ul>
+<li><b>The build reads each file a MiB at a time</b>: the tree digest, and the <code>app</code> layer's tar, written straight to its blob. The bytes are the same as before: the same recipes give the same digests.</li>
+<li><b>No second copy on the disk</b>: a <code>folder</code> input's extraction is hard links to its files, an extraction of more than 2 GiB goes into the layer as it is written, and a layer made before is linked from the image it replaces, not written again.</li>
+<li><b>The hosts read files when the app asks</b>: Node and <code>pisco open</code> read a layer of more than 1 GiB by its files' offsets, <code>pisco open</code> makes <code>drive.json</code> from what the build kept, and a page's worker keeps at most 256 MiB of files.</li>
+<li><code>tests/run.sh bigapp</code>: an app of 3 GiB made on the fly, built, then read back whole and by ranges in Node and in Chrome.</li>
 </ul>
 
 <h3>GOG Galaxy installers, read and checked <span class="d">2026-12-18</span><span class="tag">PR #359</span></h3>
