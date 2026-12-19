@@ -12,7 +12,7 @@ keyboard and the mouse** ([In Chrome](#in-chrome)). The game makes 50,176 consta
 module's memory until a constant buffer cost nothing before it is written
 ([below](#the-constant-buffers)). A new game loads its first
 level, plays its opening (the film in the plane, the title, the sea seen from under water) and gives the player the
-game: at the surface, "Press W, S, A and D to MOVE". Much of that scene is not drawn yet. In four of six runs in
+game: at the surface, "Press W, S, A and D to MOVE", with the fire, the plane's tail, the lighthouse and the moon. In four of six runs in
 Chrome the player drowned before it, as on some Windows PCs: the game's own fault when frames are long, which the
 recipe's `longest_frame` keeps from it ([The opening and long frames](#the-opening-and-long-frames)). The recipe
 names the installer and its steps, but `pisco build` has not made its image yet.
@@ -369,7 +369,8 @@ Seen, on the M1's GPU and the same on SwiftShader:
 - **The first level** (M1's GPU, the host's clock): a film of the plane's cabin, a hand with a cigarette; the title;
   then the game's own picture, the sea from under water with bubbles and a wreck going down; then the surface at
   night, where the game is the player's: black water with orange and white glints, orange smoke, and the hint
-  "Press W, S, A and D to MOVE". The fire, the plane's tail and the lighthouse of that scene are not drawn. 86
+  "Press W, S, A and D to MOVE". The fire, the plane's tail and the lighthouse of that scene were not drawn then
+  ([now they are](#in-the-level)). 86
   draws a frame in the film, 160 to 190 under water, 340 to 390 at the surface; 60 to 70 frames a second at the
   surface. No key was pressed there yet.
 - **WebGPU refused three things in the level** ([below](#the-levels-draws)), 21,000 errors in 140 s, and the
@@ -426,8 +427,9 @@ water, the menu again; 1.2 to 1.4 million draws a run):
 | pipelines not made (blending into `R32Float`) | 1 | 0 |
 | draws skipped: no pipeline | 85 | 0 |
 
-The surface, with the fire, the plane's tail and the lighthouse, was not reached in these runs (back at the menu,
-above), so what the three kinds of draws add to it has not been seen yet.
+The surface was not reached in these runs (back at the menu, above). With the clock held it is
+([in the level](#in-the-level)): the fire, the plane's tail, the lighthouse and the sky are drawn, and WebGPU
+refuses nothing there.
 
 One of four later runs skipped 3 draws for "no graphics pipeline state", in the frames in which the game leaves the
 level. A run with a trial log showed the cause at the same moment: the game let go of a buffer on another thread,
@@ -553,9 +555,16 @@ At the surface, a session's keys and mouse (run in Chrome on the M1's GPU, a sho
   the MOUSE to LOOK around."
 - The mouse moved right by 3,200 pixels in eight parts: the view turns, most in the first two.
 - W again for 20 s, then D, A, S and the space bar: the picture changes with each.
-- The lighthouse was not found. Much of the scene is not drawn (WebGPU refuses the draws, above): the water with
-  the fire's light on it, smoke, flames and sparks are there, the sky in one direction is a plain bright yellow,
-  and neither the wreck above water nor the lighthouse is seen. So walking to it waits for those draws.
+- That run was before [the level's draws](#the-levels-draws) were fixed: the sky in one direction was a plain
+  bright yellow and neither the wreck above water nor the lighthouse was seen.
+
+The same session after those fixes (no WebGPU error in the run): fire on the water in several places with its
+light on the waves, pieces of the wreck lit orange, the plane's tail standing out of the water, the lighthouse (a
+dark tower with lit windows at its foot) to the right of the tail, and a night sky with clouds and the moon. The
+lighthouse is about 1,200 pixels of the mouse to the right of the heading the player surfaces with. Two things
+look wrong and are not explained: swimming straight on from where the player surfaces leads into the flames, and
+there most of the picture is one bright yellow or white for as long as the player stays (the game may mean a
+glare, but not a white screen); and one flame is drawn in coarse blocks in two shots.
 
 Sound, measured, not listened to (headless Chrome plays to no device):
 
@@ -603,4 +612,4 @@ Memory and frames in the level are in [the constant buffers](#the-constant-buffe
 | BS1 | builds: the recipe, its code lifted and compiled | from an installed folder (`tests/run.sh bioshock`); the recipe's image not yet made by `pisco build` |
 | BS2 | starts in Node, strict | as far as the Direct3D 11 device and swap chain; then the memory is full |
 | BS3 | the first frame in Node (the null GPU), then in Chrome | frames in Node, and in Chrome the logos' films and the menu, drawn as they should be: first with the buffers' rings cut to 16 KiB by hand, and with the code as it is since #373 |
-| BS4 | the menu, sound, a level | the menu answers the keyboard and the mouse; a new game loads its first level, plays its opening and shows the hint to move, with much of the scene not drawn; the recipe holds the clock at 50 ms a frame, without which the game drowns its player after long frames. Sound not listened to |
+| BS4 | the menu, sound, a level | the menu answers the keyboard and the mouse; a new game loads its first level, plays its opening and shows the hint to move, with the fire, the plane's tail, the lighthouse and the sky drawn; the recipe holds the clock at 50 ms a frame, without which the game drowns its player after long frames. Sound not listened to |
