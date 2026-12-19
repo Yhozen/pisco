@@ -20,7 +20,14 @@ clang -O2 -I"$R/rt" -I"$o/lift" -w -o "$o/lifted" "$R/tools/perf/a64/aotrt.c" "$
 if [ "$(awk '{print $1, $2}' "$o/host.txt")" != "$(awk '{print $1, $2}' "$o/lifted.txt")" ]; then
   echo "a64bench: the lifted checksums are not the host's (workload, checksum, ms):"; paste "$o/host.txt" "$o/lifted.txt"; exit 1
 fi
-echo "7 of 7 workloads as the host's, lifted: $(awk 'BEGIN { split("fib fnv sort float gather objc virt", w) } {printf "%s %s ms\n", w[$1 + 1], $3}' "$o/lifted.txt" | paste -sd, | sed 's/,/, /g')"
+# the same lift with the registers of the chunks that call nothing in locals (LIFTER_A64_LOCALS)
+mkdir "$o/liftl" && LIFTER_A64_LOCALS=1 "${LIFTER:-$R/target/release/lifter}" "$o/bench.a64" "$o/liftl/bench.c" > /dev/null || exit 1
+clang -O2 -I"$R/rt" -I"$o/liftl" -w -o "$o/liftedl" "$R/tools/perf/a64/aotrt.c" "$o"/liftl/bench*.c -lm || exit 1
+"$o/liftedl" 0 1 2 3 4 5 6 > "$o/liftedl.txt" || { cat "$o/liftedl.txt"; exit 1; }
+if [ "$(awk '{print $1, $2}' "$o/host.txt")" != "$(awk '{print $1, $2}' "$o/liftedl.txt")" ]; then
+  echo "a64bench: with LIFTER_A64_LOCALS=1 the lifted checksums are not the host's:"; paste "$o/host.txt" "$o/liftedl.txt"; exit 1
+fi
+echo "7 of 7 workloads as the host's, lifted (and with LIFTER_A64_LOCALS=1): $(awk 'BEGIN { split("fib fnv sort float gather objc virt", w) } {printf "%s %s ms\n", w[$1 + 1], $3}' "$o/lifted.txt" | paste -sd, | sed 's/,/, /g')"
 if python3 -c 'import unicorn' 2> /dev/null; then
   "$R/tools/aotjit/run.sh" > "$o/aotjit.txt" 2>&1 || { cat "$o/aotjit.txt"; exit 1; }
   echo "the JIT's mix and the lift with its targets as the host's: $(head -1 "$o/aotjit.txt")"

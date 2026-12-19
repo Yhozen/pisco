@@ -707,17 +707,21 @@ fn normal(p: &Path) -> PathBuf {
 /// without them is what it was. All of them on every platform: the lifter picks its front end by the program's
 /// machine (main.rs: `is_aarch64_elf`, `is_riscv64_elf`), not by the recipe, so a variable another front end reads
 /// costs a lift again, never a wrong cache.
-const LIFT_ENV: [&str; 17] = ["LIFTER_AGAIN", "LIFTER_AGAIN_ALL", "LIFTER_MUSTTAIL", "LIFTER_PART_BYTES", "LIFTER_LOCAL_REGS",
+const LIFT_ENV: [&str; 27] = ["LIFTER_AGAIN", "LIFTER_AGAIN_ALL", "LIFTER_MUSTTAIL", "LIFTER_PART_BYTES", "LIFTER_LOCAL_REGS",
     "RV2C_CHUNK", "RV2C_LEAF", "RV2C_INLINE", "RV2C_BUDGET", "RV2C_EXPERIMENT_NORET", "RV2C_CALLX", "LIFTER_RV2C_NAMES",
-    "A2C_NO_PFUNCS", "LIFTER_A2C_NAMES", "LIFTER_A64_JIT", "LIFTER_A64_ONLY", "LIFTER_A64_TARGETS"];
-/// The ones of LIFT_ENV whose value names a file the lifter reads (a JIT's profile): its line in the key has the
-/// file's sha256 too, so another profile at the same path is another lift
-const LIFT_ENV_FILES: [&str; 2] = ["LIFTER_A64_ONLY", "LIFTER_A64_TARGETS"];
-/// The ones it reads that change only what it says on stderr, or write a file of their own: not in the key. A unit
+    "A2C_NO_PFUNCS", "LIFTER_A2C_NAMES", "LIFTER_A64_JIT", "LIFTER_A64_ONLY", "LIFTER_A64_TARGETS", "LIFTER_A64_HLE", "LIFTER_A64_FLAGS",
+    "LIFTER_A64_XREGS", "LIFTER_A64_IC", "LIFTER_A64_ICPROF", "LIFTER_A64_ICIN", "LIFTER_A64_NORET", "LIFTER_A64_LOCALS",
+    "LIFTER_A64_MAXT", "LIFTER_A64_NOSEGS"];
+/// The ones of LIFT_ENV whose value names a file the lifter reads (a JIT's profile, the routines the host does): its
+/// line in the key has the file's sha256 too, so another file at the same path is another lift
+const LIFT_ENV_FILES: [&str; 4] = ["LIFTER_A64_ONLY", "LIFTER_A64_TARGETS", "LIFTER_A64_HLE", "LIFTER_A64_IC"];
+/// The ones it reads that change only what it says on stderr, write a file of their own, or change where (and how
+/// often, LIFTER_A64_SERVE) it writes the same C: not in the key. A unit
 /// test reads the lifter's sources and fails on a variable it reads that is in neither list (which list is a reading
 /// of the lifter's code: the test cannot tell).
 #[cfg_attr(not(test), allow(dead_code))]
-const LIFT_ENV_NOT: [&str; 6] = ["LIFTER_DEBUG", "LIFTER_DEBUG_JMP", "LIFTER_LIST_JMP", "LIFTER_LIST_CHUNKS", "LIFTER_LIST_FLAGS", "PISCO_DOS_SPANS"];
+const LIFT_ENV_NOT: [&str; 8] = ["LIFTER_DEBUG", "LIFTER_DEBUG_JMP", "LIFTER_LIST_JMP", "LIFTER_LIST_CHUNKS", "LIFTER_LIST_FLAGS", "PISCO_DOS_SPANS",
+    "LIFTER_A64_SERVE", "LIFTER_A64_OUT"];
 /// The lift key's lines for LIFT_ENV, `var` reading the environment (std::env::var_os)
 fn lift_env_key(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> String {
     LIFT_ENV.iter().filter_map(|v| var(v).map(|x| {
