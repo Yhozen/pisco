@@ -38,6 +38,7 @@ same registry.
 `GetVersionEx`, `GetVersion` and `VerifyVersionInfo` answer from those values, so an app that reads the key and an
 app that asks the functions are told the same. The base's values are Windows XP SP3 (5.1, build 2600); a recipe for
 an app that needs a later Windows sets the key in its `[registry]`. Without the key the answer is Windows XP SP3.
+The functions take no memory from the app's heap: a C runtime asks for the version before its first block.
 
 `base/windows-x64` and `base/xbox-series` do not read the key for this: their functions answer Windows 10.
 ## Direct3D 11 and DXGI

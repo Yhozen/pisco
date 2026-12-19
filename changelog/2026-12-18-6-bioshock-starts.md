@@ -16,9 +16,10 @@ the runtime keeps up to 1 MiB for (`docs/bioshock.md`).
   makes its Direct3D 11 device and a swap chain of 1920x1200. Nine causes were fixed on the way; the page lists
   them.
 - **For every 32-bit app:** a DLL starts after the DLLs it imports from; the Universal C runtime's start-up tables
-  are read at the app's pointer size; the version of Windows an app is told is the registry's, so a recipe can
-  say Windows 7; an image placed high gets the memory it needs. About 130 Windows functions are new or were only
-  placeholders (wide windows, class and window data, the system's colours, properties, atoms, the user's folders,
-  XInput 1.3, DirectInput's Unicode interface), checked by a program of our own (`tests/run.sh win32api`).
+  are read at the app's pointer size; the version of Windows an app is told is the registry's, so a recipe can say
+  Windows 7 (read without a block of the app's heap: Tag's recorded trace moved until it was); an image placed high
+  gets the memory it needs. About 130 Windows functions are new or were only placeholders (wide windows, class and
+  window data, the system's colours, properties, atoms, the user's folders, XInput 1.3, DirectInput's Unicode
+  interface), checked by a program of our own (`tests/run.sh win32api`).
 - The recipe names GOG's installer and takes Microsoft's DLLs out of the redistributables it carries. `pisco build`
   has not made its 22 GB image yet: the game is built from an installed folder (`tests/run.sh bioshock`).

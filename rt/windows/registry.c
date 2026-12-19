@@ -20,8 +20,9 @@ static void add(const char *key, const char *name, const char *string, u32 numbe
   values = realloc(values, sizeof *values * (nvalues + 1));
   values[nvalues++] = (Value){strdup(key), strdup(name), string ? strdup(string) : 0, number};
 }
+static int loaded;
 static void load(void) {
-  static int loaded; if (loaded) return; loaded = 1;
+  if (loaded) return; loaded = 1;
   for (u32 i = 0; i < rt_registry_count; i++) add(rt_registry[i].key, rt_registry[i].name, rt_registry[i].string, rt_registry[i].number);
   const char *e = getenv("SW_REGISTRY"); if (!e) return;
   char *text = strdup(e);
@@ -38,13 +39,35 @@ static void load(void) {
 }
 
 // A value, for the runtime itself (the version of Windows a 32-bit app is told: rt/windows-x86/kernel32_desktop.c):
-// 1 with its text in `text` (a number's as decimal digits), or 0 when the key has no such value
+// 1 with its text in `text` (a number's as decimal digits), or 0 when the key has no such value. Before the app's
+// own first registry call the value is read where the values come from, the last of its name, and nothing is
+// loaded: a 32-bit app's blocks are malloc's, as the registry's are, and its C runtime asks for the version before
+// its first block. Loading there moved every block of an app that reads the registry later (Tag draws in the order
+// of its objects' addresses, and its recorded trace moved: docs/speed.md)
+static int field_is(const char *s, const char *end, const char *want) { size_t n = strlen(want); return (size_t)(end - s) == n && !strncasecmp(s, want, n); }
 int rt_registry_value(const char *key, const char *name, char *text, size_t cap) {
   int found = 0;
-  pthread_mutex_lock(&reg_lock); load();
-  for (u32 i = 0; i < nvalues && !found; i++) if (ieq(values[i].key, key) && ieq(values[i].name, name)) {
-    if (values[i].string) snprintf(text, cap, "%s", values[i].string); else snprintf(text, cap, "%u", values[i].number);
-    found = 1;
+  pthread_mutex_lock(&reg_lock);
+  if (loaded) {
+    for (u32 i = 0; i < nvalues && !found; i++) if (ieq(values[i].key, key) && ieq(values[i].name, name)) {
+      if (values[i].string) snprintf(text, cap, "%s", values[i].string); else snprintf(text, cap, "%u", values[i].number);
+      found = 1;
+    }
+  } else {
+    for (u32 i = 0; i < rt_registry_count; i++) if (ieq(rt_registry[i].key, key) && ieq(rt_registry[i].name, name)) {
+      if (rt_registry[i].string) snprintf(text, cap, "%s", rt_registry[i].string); else snprintf(text, cap, "%u", rt_registry[i].number);
+      found = 1;
+    }
+    for (const char *l = getenv("SW_REGISTRY"); l && *l;) {   // (the lines load() takes; the others it reports)
+      const char *end = strchr(l, '\n'); if (!end) end = l + strlen(l);
+      const char *f[4] = {l, 0, 0, 0}; int k = 1;
+      for (const char *t = l; t < end && k < 4; t++) if (*t == '\t') f[k++] = t + 1;
+      if (k == 4 && field_is(f[0], f[1] - 1, key) && field_is(f[1], f[2] - 1, name)) {
+        if (field_is(f[2], f[3] - 1, "dword")) { snprintf(text, cap, "%u", (u32)strtoul(f[3], 0, 0)); found = 1; }
+        else if (field_is(f[2], f[3] - 1, "sz")) { snprintf(text, cap, "%.*s", (int)(end - f[3]), f[3]); found = 1; }
+      }
+      l = *end ? end + 1 : end;
+    }
   }
   pthread_mutex_unlock(&reg_lock);
   return found;
