@@ -299,7 +299,7 @@ The WGSL came from the SH line's translator, which is not on `main` yet; until i
 The hull, domain and geometry stages, stream output, deferred contexts, `GenerateMips`, multisampling
 (`ResolveSubresource` is a plain copy for now), texture arrays and cubes as render targets: DX2 and later. Queries
 are answered by waiting for the GPU. (DX2's second part, below, did all but the stages, stream output and deferred
-contexts.)
+contexts; deferred contexts came on 2026-12-18, [below](#deferred-contexts).)
 
 ## Compute and structured buffers (DX2, first part)
 
@@ -356,8 +356,7 @@ there are zeros and are not compared.
 - **Refused.** `CreateGeometryShaderWithStreamOutput`, `CreateHullShader` and `CreateDomainShader` answer
   `E_NOTIMPL` (WebGPU has no such stages). `CreateGeometryShader` makes the shader since 2026-12-08, and a draw with
   one bound is skipped ([below](#the-geometry-shaders); ezEngine's cache has 2).
-  `CreateDeferredContext` answers `E_NOTIMPL` too: replaying a recorded list needs buffer renaming, texture writes
-  and the ring kept in the list's order from other threads, not done yet.
+  `CreateDeferredContext` answered `E_NOTIMPL` too, until 2026-12-18 ([deferred contexts](#deferred-contexts)).
 
 Two fixtures more (`tests/run.sh d3d11`):
 
@@ -484,7 +483,6 @@ as fast as it goes); that is one run, not a benchmark.
 
 ### Not yet
 
-- **Deferred contexts.** `CreateDeferredContext` still answers `E_NOTIMPL` and gives no context.
 - **The seven fixtures of `fixtures/d3d11` as 32-bit programs** (`tests/run.sh d3d11x86`, `D3D11_ARCH=i686`) have
   not run against Wine: the machine this was written on has neither Wine nor `d3dcompiler_47.dll`. Built for i686
   with stand-in bytes for their shaders, all seven run in Node on `base/windows-x86` and print the 21 lines of
@@ -613,6 +611,53 @@ the GPU.
 Not done: a buffer that is not a constant buffer keeps a ring of its own (up to 1 MiB, at least two slots), and a
 write that comes back to a slot the GPU may still read waits, as `pools.c`'s default pool does. Its ring could grow
 with the writes it sees, as a constant buffer's slots do now.
+
+A frame of a game can be captured and drawn again without the game (`SW_GPU_CAPTURE`, `tools/gpu-replay.mjs`:
+[rendering.md](rendering.md#a-frame-captured-and-drawn-again)), in Node and in the page, to measure what it costs each
+back end. A capture holds the game's data: it stays in `out/`.
+
+## Deferred contexts
+
+`CreateDeferredContext` (and `CreateDeferredContext1` to `3`) makes a deferred context since 2026-12-18, where it
+answered `E_NOTIMPL`. Any thread may record on one. Nothing it records reaches the GPU ring until the immediate
+context executes the list (`rt/windows/d3d11.c`, at the end).
+
+- **Recording.** Each method that draws, dispatches, copies, clears, updates, begins or ends a query, or sets state is
+  written down with its arguments as the method reads them, and copies of the memory they point at: the arrays of
+  buffers, views and samplers, viewports, rectangles, colours, boxes and `UpdateSubresource`'s bytes. Each object a
+  call names is held until the list is released. A setter also changes the deferred context's own state, which its
+  `Get` methods answer. A deferred context has a vtable of its own: `Deferred_<method>` where there is one, else the
+  immediate context's method. The immediate context's methods are the same as before.
+- **Map.** `Map` with `WRITE_DISCARD` gives memory of the list's own, and `WRITE_NO_OVERWRITE` after it in the same
+  list gives the same memory. When the list is executed, what that memory holds is written as a `Map` with `DISCARD`
+  and an `Unmap` of the immediate context would write it, so a buffer's write is reported as before
+  ([above](#what-a-frame-sends-of-direct3d-11s-buffers)). `NO_OVERWRITE` with no `DISCARD` before it in the list, and
+  any other map, answer `E_INVALIDARG`. `GetData` answers `DXGI_ERROR_INVALID_CALL`.
+- **`FinishCommandList`** hands the calls over in a command list. With `RestoreDeferredContextState` the next list
+  begins with the deferred context's state; without it, the state is cleared.
+- **`ExecuteCommandList`** makes the list's calls on the immediate context, through the same methods, on the thread
+  that calls it. The immediate context's state is cleared before and after, or kept when `RestoreContextState` asks.
+  A list executed on a deferred context is written down like any other call.
+- **A driver without command lists.** `CheckFeatureSupport(D3D11_FEATURE_THREADING)` still says `DriverCommandLists`
+  false: the lists are made again on the immediate context, as Direct3D 11's runtime does for such a driver. So
+  `UpdateSubresource` with a box, on a deferred context, reads its data moved by the box's place, as that runtime
+  does. Its documentation tells apps to move the pointer back by as much; `pools.c` does.
+
+The fixture is `pools.c --deferred` (`tests/run.sh d3d11pools`, `d3d11poolsgfx`). A second thread records each
+frame's 3,072 squares on a deferred context, one list a frame, while the immediate context executes the frame
+before. The ring is mapped with `DISCARD` first in each list. The immediate context's state is kept on odd frames
+and cleared on even ones. Measured:
+
+| | Immediate | Deferred |
+|---|---|---|
+| The frame read back in Chrome (SwiftShader), both widths | `14ffc285` | `14ffc285` |
+| Sent the first frame, then a frame (`SW_GPU_VERIFY=1`, 0 writes missed) | 6,502 KiB, then 1,453.7 KiB | 6,498 KiB, then 1,443.5 KiB |
+| Node, null back end, 60 frames of `pools32.exe`, two runs | 35.2 and 36.3 ms a frame | 36.1 and 36.4 ms a frame |
+
+Not done: the calls are made again one by one on the thread that executes the list, as a runtime without driver
+command lists does, so recording on other threads saves the immediate thread only the app's own work.
+`ClearView` with rectangles, the hull, domain and stream output stages, and tiled resources do what the immediate
+context does with them (nothing, or a line in the log).
 
 ## The shaders (SH)
 
