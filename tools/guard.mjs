@@ -371,7 +371,7 @@ if (range) {
     checkFile(o.path, b, o.size);
     if (problems.length === before) return;
     // the commit that added it, looked for only when there is something to say
-    const c = tryGit(['log', '--reverse', '--format=%h', `--find-object=${o.id}`, ...range])?.split('\n')[0] || '?';
+    const c = tryGit(['log', '--reverse', '--format=%H', `--find-object=${o.id}`, ...range])?.split('\n')[0]?.slice(0, 10) || '?';
     for (const pr of problems.slice(before)) { pr.where = `${pr.where} (commit ${c}; not in the tree)`; pr.commit = true; }
   };
   const byId = new Map(added.map((o) => [o.id, o]));
@@ -398,7 +398,7 @@ if (range) {
     const inTree = new Set(tree.map((f) => f.path));
     for (const p of run(['ls-files', '-i', '-c', '-z', '--exclude-per-directory=.gitignore']).split('\0').filter(Boolean)) {
       if (allowed('ignored', p)) continue;
-      const c = inTree.has(p) ? null : tryGit(['log', '--reverse', '--format=%h', ...range, '--', p])?.split('\n')[0];
+      const c = inTree.has(p) ? null : tryGit(['log', '--reverse', '--format=%H', ...range, '--', p])?.split('\n')[0]?.slice(0, 10);
       problems.push({ rule: 'ignored', path: p, where: inTree.has(p) ? p : `${p} (commit ${c || '?'}; not in the tree)`, what: 'ignored by .gitignore, added with git add -f', commit: !inTree.has(p) });
     }
   } finally { fs.rmSync(path.dirname(idx), { recursive: true, force: true }); }
