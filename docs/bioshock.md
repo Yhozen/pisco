@@ -463,7 +463,7 @@ are far fewer than in the six runs above, which all had the trial's rings. A run
 and without the quirk was not made, so how often the game would still drown there is not known.
 
 A page that stops: frozen for 15 s on the loading screen (Chrome's lifecycle state `frozen`, set through the
-DevTools protocol; it is what Chrome does to a tab left hidden), the page presented 14 frames and the mixer wrote
+DevTools protocol; Chrome may put a tab left hidden into it), the page presented 14 frames and the mixer wrote
 0.60 s of sound in those 15 s, and went on at 3.00 s every 3 s afterwards, 25 frames a second as before: the
 game's time stood with its frames and did not jump. A tab that is only hidden was not tried: the back end does not
 wait for the browser's frames, so it may well go on drawing there.
