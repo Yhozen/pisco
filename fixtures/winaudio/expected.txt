@@ -1,0 +1,67 @@
+waveOut devices: 1
+waveOutGetDevCapsA: 0, 2 channels
+waveIn devices: 0
+waveInGetDevCapsA: 2
+waveInOpen: 2
+query 48000 Hz 16 bits stereo: 0
+query 11025 Hz 8 bits mono: 0
+query 44100 Hz float stereo: 0
+query WAVEFORMATEXTENSIBLE 16 bits stereo: 0
+query ADPCM on device 0: 32
+function: open 0, WOM_OPEN 1
+function: done; WOM_DONE 4 times, for headers 0 1 2 3, 4 of them on another thread
+time: function: done after 400 ms
+function: position 19200 samples, 76800 bytes, 400 ms
+function: close 0, WOM_CLOSE 1
+event: open 0, the event set
+event: header 0 queued: WHDR_INQUEUE
+event: the 3 headers done; header 0 WHDR_DONE
+time: event: done after 300 ms, 3 waits
+event: position 14400 samples
+event: set on close: yes
+window: open 0, messages OPEN DONE(10) DONE(11) CLOSE
+thread: open 0, messages OPEN DONE(10) DONE(11) CLOSE
+loop of 3: position 14400 samples
+time: loop of 3: done after 300 ms
+time: loop broken at 150 ms: done after 200 ms, position 24000 samples
+unprepare while queued: 33
+pause: the position holds
+time: paused at 4800 samples
+close while queued: 33
+reset: header done, position 0
+close: 0
+time: Sleep(50) took 50 ms of timeGetTime
+DirectSoundEnumerateA: 0, 2 entries, the first the primary driver (no GUID)
+DirectSoundCaptureEnumerateA: 0, 0 devices
+DirectSoundCaptureCreate8: 0x88780078
+DirectSoundCreate8: 0x0
+SetCooperativeLevel: 0x0
+GetCaps: 0x0
+primary buffer: 0x0
+primary SetFormat: 0x0
+primary format: 48000 Hz, 16 bits, 2 channels
+secondary buffer: 0x0
+QueryInterface IDirectSoundBuffer8: 0x0
+QueryInterface IDirectSoundNotify: 0x0
+QueryInterface IDirectSound3DBuffer: 0x80004002
+buffer caps: 192000 bytes, in software
+SetNotificationPositions: 0x0
+Lock across the end: 0x0, 48000 + 48000 bytes, the second at the start: yes
+Lock the entire buffer: 0x0, 192000 + 0 bytes
+status before Play: 0
+Play looping: 0x0
+status: playing, looping
+notifications: half end half end
+time: notifications at 500 1000 1500 2000 ms, the play cursor at 96000 0 96000 0
+Stop: 0x0, the stop notification set
+status after Stop: 0
+played once: the stop notification set, status 0
+time: played once: stopped after 100 ms
+last Release of the buffer: 0
+last Release of the device: 0
+CoCreateInstance(CLSID_DirectSound8): 0x0
+Initialize: 0x0
+CoCreateInstance(CLSID_MMDeviceEnumerator): 0x80040154
+acmFormatSuggest(IMA ADPCM to PCM): 512
+acmStreamOpen(IMA ADPCM to PCM): 512, no handle
+time: the end at 3970 ms
