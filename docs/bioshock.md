@@ -165,10 +165,9 @@ log's lines `galaxy: Init` and `galaxy: OnAuthFailure`). Not done: the SDK reads
 
 The game's `fmodex.dll` is lifted. The runtime's own FMOD Ex (`rt/windows-x86/fmodex.c`, written for Tag) has 23
 functions; the game imports 61, among them `DSP`, `ChannelGroup` and `Geometry` methods, `getSubSound` and
-`getOpenState`, and reads sound banks. In the start FMOD asks for the wave devices (`waveOutGetNumDevs`,
-`waveInGetNumDevs`: none) and loads `dsound.dll`. The exe itself imports `DirectSoundCreate8` (ordinal 11), and the
-runtime's DirectSound has `DirectSoundCreate` only. Whether FMOD then makes sound through the runtime's DirectSound
-is not measured yet.
+`getOpenState`, and reads sound banks. In the start FMOD asks for the wave devices (`waveOutGetNumDevs`:
+one, since #366; `waveInGetNumDevs`: none) and loads `dsound.dll`. The exe itself imports `DirectSoundCreate8` (ordinal 11), which
+the runtime's DirectSound answers since #366. Whether the game's sound is then heard is not measured yet.
 
 ### Bink and `mss32.dll`
 
@@ -273,7 +272,7 @@ After the device the game makes 50,176 dynamic constant buffers (`D3D11_USAGE_DY
 
 The runtime keeps a ring of copies for a buffer the app writes again while the GPU still reads it: up to 1,024
 copies, 1 MiB at most, in the module's memory (`rt/windows/d3d11.c`), and the back end makes a GPU buffer of the
-same size with 64 KiB after it. So each of these buffers takes about 1 MiB. The module's 4 GiB are full after 3,715
+same size with 64 KiB after it. So each of these buffers takes about 1 MiB. The module's 4 GiB are full after 3,685
 of them; all of them would take 50 GiB, and as much again on the GPU.
 
 Tried, not kept: with rings of 16 KiB the start goes on to its frames (the table above). Counted in that run, over

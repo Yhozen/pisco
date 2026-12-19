@@ -230,6 +230,16 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   FMOD Studio and miniaudio, which ezEngine's samples play through. `fixtures/wasapi` (two tones, polled and
   event-driven) prints Wine's 73 lines in Node, strict, on the virtual and the host's clock, and its sound is the
   same samples on every run (`tests/run.sh wasapi`).
+- **Sound on 32-bit Windows through FMOD Ex lifted** (for BioShock Remastered, whose 65 sound banks are FSB5 files
+  of Vorbis that only FMOD's own DLL decodes): winmm's wave output (the four kinds of callback, loops, pause, reset,
+  the position), DirectSound 8 (`IDirectSound8`, `IDirectSoundBuffer8`, position notifications, dsound.dll's
+  ordinals, COM's class), msacm32 as a system without codecs, no capture device. `fixtures/winaudio` prints 67
+  lines in Node on both clocks and its recording holds its 11 tones, the same samples twice (`tests/run.sh
+  winaudio`). `fixtures/fmodex` drives the game's own `fmodex.dll` (FMOD Ex 4.44.53) lifted with it (`tests/run.sh
+  fmodex`, with the game): through DirectSound and through WinMM its 2D sine, 0.8 s of a bank's Vorbis music and a
+  sine through FMOD's reverb are the samples FMOD's own WAV writer output writes, 92 ms (DirectSound) and 71 ms
+  (WinMM) behind the program's clock; its WASAPI output finds no Core Audio, as on Windows XP. FMOD picks
+  DirectSound itself. Its SSE resampler needed `cvtpi2ps` from memory in the lifter (#365).
 - **Memory past 4 GiB** ([memory.md](memory.md#memory-past-4-gib-mem0-2026-12-06)): a 64-bit app can be built as
   wasm64 (`WIDTH=wasm64`); `fixtures/memory64` checks up to 12 GiB in Node and Chrome and prints what it prints under Wine
   (MEM0, MEM1); `VirtualAlloc` reserves, commits and decommits by the page, and a 12 GiB reservation committed in

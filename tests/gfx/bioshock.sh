@@ -65,7 +65,7 @@ need 'Direct3DCreate9' "the display adapter's query (Direct3D 9)"
 need 'class BioshockUnrealWWindowsViewportWindow ' "the game's window"
 need 'dxgi: swap chain [0-9x]* format 28, 1 buffers, for Direct3D 11' "the Direct3D 11 device and its swap chain"
 # where it stops today: the game makes 50,176 small dynamic constant buffers, and the runtime keeps up to 1 MiB of
-# the module's memory for each, so its 4 GiB are full after 3,715 of them (docs/bioshock.md#progress)
+# the module's memory for each, so its 4 GiB are full after 3,685 of them (docs/bioshock.md#progress)
 stop=$(grep 'import not implemented: \|indirect call or jump\|HeapAlloc: .* refused\|is not lifted yet' $out/start.log | head -1)
 case $stop in
   *'HeapAlloc: '*' refused, with 4096 MiB of memory'*) ;;

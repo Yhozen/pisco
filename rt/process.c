@@ -680,7 +680,11 @@ static void *thread_main(void *p) {
   if (s->resume) { u64 h = rt_handle_new(s->resume); rt_wait(&t->cpu, 1, &h, 0, 0xFFFFFFFF); rt_handle_close(h); }
   free(s);
   if (t->native) { jmp_buf jb; t->exit_jmp = &jb; if (!setjmp(jb)) t->native(&t->cpu, t->native_arg); t->exit_jmp = 0; }
-  else run_guest(t, t->start, t->param);
+  else {
+    if (rt_trace) rt_log("thread %u starts at 0x%llx", t->id, (unsigned long long)t->start);
+    run_guest(t, t->start, t->param);
+    if (rt_trace) rt_log("thread %u ends, code %u", t->id, t->exit_code);
+  }
   pthread_mutex_lock(&rt_wait_lock);
   t->handle->signaled = 1;
   rt_signal();
