@@ -325,7 +325,13 @@ buffers, 81 MiB by their own sizes, 1,327 of them in one second. Each still gets
 the module's memory after loading and 1,246 MiB at the surface, 15 times their size. The back end's GPU buffers go
 from 19 of 48 MiB to 1,346 of 1,213 MiB in that second. That is why the module's memory more than doubles when a new
 game starts, and why the level takes 330 MiB more than with the trial, whose 16 KiB a constant buffer were 784 MiB.
-579 MiB of the module's 4 GiB are free in the first level; a larger level may not fit.
+579 MiB of the module's 4 GiB were free in the first level.
+
+**They take slots from the slabs too now (#381,
+[ezengine.md](ezengine.md#what-direct3d-11s-dynamic-buffers-cost)).** A run in Chrome on the M1's GPU to the
+surface: the module's memory is 1,488 MiB at the menu and 2,372 MiB in the level, where it was 3,517; the buffers
+have 0.5 MiB of their own and 116 MiB in 29 slabs, for 51,539 buffers made; the back end has 2,029 GPU buffers of
+118 MiB, where it had 3,368 of 1,266 MiB; and still no wait for the GPU.
 
 ## In Chrome
 
@@ -567,9 +573,6 @@ Memory and frames in the level are in [the constant buffers](#the-constant-buffe
 
 ## What it needs next
 
-- **Dynamic vertex and index buffers that cost what the app asked for** ([the constant
-  buffers](#the-constant-buffers)): 81 MiB of them take 1,246 MiB of the module's memory and as much on the GPU.
-  The first level fits, with 579 MiB to spare.
 - **The level**: the lighthouse and the bathysphere; pipelines made before their draws, so that a first run has
   no frames of 0.2 s in which the sound stops ([above](#pipelines-waiting-or-leaving-draws-out)); the sound
   listened to by a person.
