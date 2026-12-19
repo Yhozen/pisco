@@ -41,6 +41,18 @@ an app that needs a later Windows sets the key in its `[registry]`. Without the 
 The functions take no memory from the app's heap: a C runtime asks for the version before its first block.
 
 `base/windows-x64` and `base/xbox-series` do not read the key for this: their functions answer Windows 10.
+## The processors
+
+An app is told it runs on the processors its recipe says, `cpu.processors`, one when the recipe says nothing; never
+the host's own count, so that an app does the same on every host. `GetSystemInfo` and `GetNativeSystemInfo` (the
+number and the mask), `GetProcessAffinityMask`, `SetThreadAffinityMask` (the mask before; a mask with none of these
+processors is refused) and `GetActiveProcessorCount` say it. The number changes what the app is told and nothing of
+how it runs: each thread of the app is a thread of the host, on whatever processor the host gives it.
+
+An app made for several processors may not work on one. BioShock Remastered starts its four task threads only when
+it is told of more than one, hands a task to them all the same when its first level starts, and waits for that task
+for ever: its recipe says four.
+
 ## The address space of a 32-bit app
 
 `base/windows-x86` gives an app the regions it asks for (`VirtualAlloc`) below 2 GiB. An exe whose header is marked

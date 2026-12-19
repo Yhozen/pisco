@@ -41,17 +41,21 @@ IMP(kernel32, GetExitCodeThread) {
 IMP(kernel32, GetThreadPriority) { RET(0); }
 IMP(kernel32, SetThreadPriority) { RET(1); }
 IMP(kernel32, SetThreadGroupAffinity) { if (ARG(2)) memset((void *)GP(ARG(2)), 0, 16); RET(1); }
-IMP(kernel32, GetProcessAffinityMask) { u64 m = (1ull << sysconf(_SC_NPROCESSORS_ONLN)) - 1; if (ARG(1)) MP(ARG(1)) = m; if (ARG(2)) MP(ARG(2)) = m; RET(1); }
+// The processors Windows reports are the recipe's (cpu.processors; one when it says nothing), whatever the host has:
+// an app's threads run where the host puts them. BioShock Remastered starts its task threads only on more than one,
+// and waits for them for ever on one.
+#define PROCESSORS ((u32)rt_processors)
+IMP(kernel32, GetProcessAffinityMask) { u64 m = (1ull << PROCESSORS) - 1; if (ARG(1)) MP(ARG(1)) = m; if (ARG(2)) MP(ARG(2)) = m; RET(1); }
 IMP(kernel32, SetProcessAffinityMask) { RET(1); }
 // (thread, mask): the mask before, which is the process's (threads run where the host puts them); a mask with no
 // processor of the process's is ERROR_INVALID_PARAMETER
 IMP(kernel32, SetThreadAffinityMask) {
-  u64 m = (1ull << sysconf(_SC_NPROCESSORS_ONLN)) - 1;
+  u64 m = (1ull << PROCESSORS) - 1;
   if (!(ARG(1) & m)) { SET_LAST_ERROR(87); RET(0); return; }
   RET(m);
 }
 IMP(kernel32, GetProcessGroupAffinity) { u64 n = ARG(1); if (n && M16(n) >= 1) { M16(n) = 1; if (ARG(2)) M16(ARG(2)) = 0; RET(1); } else { if (n) M16(n) = 1; SET_LAST_ERROR(122); RET(0); } }
-IMP(kernel32, GetActiveProcessorCount) { RET(sysconf(_SC_NPROCESSORS_ONLN)); }
+IMP(kernel32, GetActiveProcessorCount) { RET(PROCESSORS); }
 IMP(kernel32, GetActiveProcessorGroupCount) { RET(1); }
 IMP(kernel32, GetLogicalProcessorInformationEx) { SET_LAST_ERROR(50); RET(0); }
 IMP(kernel32, GetNumaProcessorNodeEx) { if (ARG(1)) M16(ARG(1)) = 0; RET(1); }
@@ -68,7 +72,7 @@ IMP(kernel32, SleepEx) { imp_kernel32_Sleep(c); RET(0); }
 // SYSTEM_INFO: 48 bytes for a 64-bit guest, 36 for a 32-bit one (whose pointers and mask are 4 bytes: writing the
 // 64-bit layout into a 32-bit caller's frame overwrote its saved EBP)
 IMP(kernel32, GetSystemInfo) {
-  u64 p = ARG(0); u32 cpus = (u32)sysconf(_SC_NPROCESSORS_ONLN);
+  u64 p = ARG(0); u32 cpus = PROCESSORS;
 #if GUEST_BITS == 32
   memset((void *)GP(p), 0, 36);
   M16(p) = 0; M32(p + 4) = 4096; M32(p + 8) = 0x10000; M32(p + 12) = 0x7FFEFFFF;   // PROCESSOR_ARCHITECTURE_INTEL

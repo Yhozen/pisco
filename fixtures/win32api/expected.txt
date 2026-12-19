@@ -12,6 +12,7 @@ at least Windows 7 SP1: 0 error 1150
 at least Windows 8: 0 error 1150
 at least Windows 10: 0 error 1150
 an NT workstation: 1
+processors: GetSystemInfo 1 with mask 0x1, GetProcessAffinityMask 1 0x1 0x1, GetActiveProcessorCount 1, a thread's mask was 0x1, and one with no processor is refused: 1
 lstrlenA 7 0 0, lstrlenW 9 0
 lstrcmpA a:a=0 a:b=-1 b:a=1 a:A=-1 A:a=1 a:B=-1 B:a=1 abc:abd=-1 abc:ab=1 :a=-1 Adam:adam=1 adam:Atlas=-1 10:9=-1
 lstrcmpW 0 -1 1 1

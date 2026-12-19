@@ -38,16 +38,16 @@ same() { # what, file a, file b
 }
 
 # 1. the recipes
-# what recipe.gen.c has gained since the scripts: run.display's size (rt_display_w, rt_display_h)
-SINCE='^const int rt_display_w = [0-9]*, rt_display_h = [0-9]*;$'
+# what recipe.gen.c has gained since the scripts: run.display's size (rt_display_w, rt_display_h) and cpu.processors
+SINCE='^const int (rt_display_w = [0-9]+, rt_display_h|rt_processors) = [0-9]+;$'
 python3 -I $T/root/tools/recipe-gen.py | sed '1s|tools/recipe-gen.py|pisco gen recipe|' > $T/none.py.c
-$P gen recipe | grep -v "$SINCE" > $T/none.rs.c
+$P gen recipe | grep -v -E "$SINCE" > $T/none.rs.c
 same "recipe.gen.c without a recipe" $T/none.py.c $T/none.rs.c
 for d in recipes/*/; do
   a=$(basename $d); j=$T/$a.json
   $P recipe $d --json > $j 2> /dev/null || { echo "pisco recipe $d failed"; fail=1; continue; }
   python3 -I $T/root/tools/recipe-gen.py $j 2>&1 | sed '1s|tools/recipe-gen.py|pisco gen recipe|' > $T/$a.py.c
-  $P gen recipe $j 2>&1 | grep -v "$SINCE" > $T/$a.rs.c
+  $P gen recipe $j 2>&1 | grep -v -E "$SINCE" > $T/$a.rs.c
   same "recipe.gen.c of $a" $T/$a.py.c $T/$a.rs.c
   python3 -I $T/root/tools/recipe-gen.py --lifter-options $j > $T/$a.py.opt
   $P gen lifter-options $j > $T/$a.rs.opt
