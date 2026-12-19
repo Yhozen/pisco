@@ -17,9 +17,13 @@ export function replayMemory(meta) {
   return { memory, ring };
 }
 
+const R = Object.fromEntries(Object.entries(GPU).filter(([k]) => k.startsWith('R_')).map(([k, v]) => [v, k.slice(2)]));
+
 // onWindow(): once the prologue is handled; onPresent(window): once a present is handled (window: it is one of the
-// capture's frames); shot: the name of a frame read back after the last (GPU_R_MARK "shot <name>")
-export async function replay({ memory, ring: at, data, onWindow = async () => {}, onPresent = async () => {}, shot = null }) {
+// capture's frames); shot: the name of a frame read back after the last (GPU_R_MARK "shot <name>"); limit: the seconds
+// the back end may take over one record (onWindow, onPresent over one call): past it the replay throws, and says where
+// it stands in the ring and in the capture
+export async function replay({ memory, ring: at, data, onWindow = async () => {}, onPresent = async () => {}, shot = null, limit = 200 }) {
   const g = new Guest(memory, false), H = at / 4, base = at + 4 * GPU.H_WORDS, SIZE = GPU.RING_BYTES;
   let head = 0;
   const tail = () => { g.refresh(); return Atomics.load(g.i32, H + GPU.H_TAIL) >>> 0; };
@@ -33,15 +37,32 @@ export async function replay({ memory, ring: at, data, onWindow = async () => {}
     const p = base + head % SIZE; g.u32[p / 4] = op; g.u32[p / 4 + 1] = n; g.u8.set(body, p + 8);
     head += n; Atomics.store(g.i32, H + GPU.H_HEAD, head | 0); Atomics.notify(g.i32, H + GPU.H_HEAD);
   };
-  let inWindow = false, bytes = [];
-  for (const e of entries(data)) {
-    if (e.kind === KIND.WINDOW) { await drain(); inWindow = true; await onWindow(); continue; }
-    if (e.kind === KIND.BYTES) { bytes.push(e); continue; }
-    if (e.op === GPU.R_WAIT) continue;
-    if (bytes.length) { await drain(); g.refresh(); for (const b of bytes) g.u8.set(b.bytes, b.at); bytes = []; }
-    await put(e.op, e.body);
-    if (e.op === GPU.R_PRESENT) { await drain(); await onPresent(inWindow); }
-  }
-  if (shot) await put(GPU.R_MARK, new TextEncoder().encode(`shot ${shot}\0`));
-  await drain();
+  let inWindow = false, bytes = [], written = 0, presents = 0, calls = 0, inCall = '';
+  const call = async (name, f) => { inCall = name; calls++; await f(); inCall = ''; };
+  const run = async () => {
+    for (const e of entries(data)) {
+      if (e.kind === KIND.WINDOW) { await drain(); inWindow = true; await call('onWindow', onWindow); continue; }
+      if (e.kind === KIND.BYTES) { bytes.push(e); continue; }
+      if (e.op === GPU.R_WAIT) continue;
+      if (bytes.length) { await drain(); g.refresh(); for (const b of bytes) g.u8.set(b.bytes, b.at); bytes = []; }
+      await put(e.op, e.body); written++;
+      if (e.op === GPU.R_PRESENT) { await drain(); presents++; await call('onPresent', () => onPresent(inWindow)); }
+    }
+    if (shot) await put(GPU.R_MARK, new TextEncoder().encode(`shot ${shot}\0`));
+    await drain();
+  };
+  // the watch: nothing read from the ring, nothing written to it and no call begun for `limit` seconds. (Its timer also
+  // keeps Node's event loop going: Atomics.waitAsync alone does not, nor would its own time limit then pass.)
+  let watch, last = '', since = performance.now();
+  const stopped = new Promise((_, no) => {
+    watch = setInterval(() => {
+      const t = tail(), now = performance.now(), state = `${t} ${head} ${calls}`;
+      if (state !== last) { last = state; since = now; return; }
+      if (now - since < limit * 1000) return;
+      const p = (base + t % SIZE) / 4;
+      no(new Error(`the replay stands still for ${limit} s: ${inCall ? `in ${inCall}` : t === head ? 'the ring is empty' : `the back end is at a record ${R[g.u32[p]] ?? g.u32[p]} of ${g.u32[p + 1]} bytes`}; `
+        + `tail ${t}, head ${head}; ${written} of the capture's records written, ${presents} presents handled, ${inWindow ? 'in the window' : 'before the window'}`));
+    }, Math.min(1000, limit * 250));
+  });
+  try { await Promise.race([run(), stopped]); } finally { clearInterval(watch); }
 }

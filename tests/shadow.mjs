@@ -10,6 +10,7 @@
 //     it), over ranges that start and end inside a page, with no change, one, or several, at a page's edges among them
 //   - copies freed and made again (wasm): zeros again, never overlapping a live one, the room joined again
 const { shadows, sameModule } = await import(new URL('../web/gpu/shadow.js', import.meta.url));
+const { leave } = await import(new URL('../web/leave.mjs', import.meta.url));
 if (!WebAssembly.validate(sameModule(false)) || !WebAssembly.validate(sameModule(true))) { console.log(`skip  shadow: Node ${process.version} lacks wasm multi-memory or Memory64 (24 has both)`); process.exit(0); }
 let fails = 0, checks = 0;
 const check = (ok, what) => { checks++; if (!ok) { fails++; if (fails <= 20) console.log(`FAIL ${what}`); } };
@@ -81,4 +82,4 @@ for (const wide of [false, true]) {
   }
 }
 console.log(fails ? `shadow: ${fails} of ${checks} checks failed` : `shadow: ${checks} checks passed`);
-process.exit(fails ? 1 : 0);
+leave(fails ? 1 : 0);

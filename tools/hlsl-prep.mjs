@@ -7,6 +7,7 @@
 // <base64>", rt/windows-x64/vulkan.c with SW_SPIRV_CAPTURE=1): those are translated along with them. Environment: DXC (default ~/winsdk/dxc/dxc-docker, which needs paths
 // under $HOME, or else ~/tools/dxc/dxc: Microsoft's dxc under Wine, tools/setup-toolchain.sh dxc).
 import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process';
+import { leave } from '../web/leave.mjs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const argv = process.argv.slice(2); let app = null; const logs = [];
 for (let i = 0; i < argv.length; i++) if (argv[i] === '--app') app = argv[++i]; else logs.push(argv[i]);
@@ -32,4 +33,4 @@ console.log(`hlsl-prep: ${seen.size} sources, ${made} compiled now, ${failed} fa
 const csos = fs.readdirSync(out).filter((f) => f.endsWith('.cso')).map((f) => path.join(out, f));
 try { if (csos.length || spvs.length) execFileSync(process.execPath, [path.join(root, 'tools/shader-prep.mjs'), ...csos, ...spvs, '--out', path.resolve(app, 'shaders')], { stdio: 'inherit' }); }
 finally { fs.rmSync(tmp, { recursive: true, force: true }); }
-process.exit(failed ? 1 : 0);
+leave(failed ? 1 : 0);
