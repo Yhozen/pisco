@@ -22,6 +22,11 @@ HOST("now_us") double host_now_us(void);
 u64 rt_now_us(void);
 u64 rt_uptime_us(void);
 int rt_clock_virtual(void);
+int rt_clock_held(void);             // a recipe's [quirks] longest_frame on the host's clock: no more passes between two frames (clock.c)
+void rt_clock_slept(u64 us);         // ... this thread slept or waited to its time-out by its own asking: on the frame thread that time passes
+void rt_clock_thread_ends(void);     // ... this thread ends: without a frame thread the clock is not held
+u64 rt_clock_mono_us(void);          // the host's monotonic clock, held as the app's clock is: what the sound is mixed by
+u64 rt_clock_held_lost_us(void);     // ... the microseconds that did not pass for the app so far
 void rt_clock_advance(u64 us);       // nothing unless the clock is virtual
 void rt_clock_advance_frame(void);   // a frame was presented
 void rt_clock_vblank_wait(u32 hz);   // a present waits for the display's next vertical blank (host clock; none on a virtual one)

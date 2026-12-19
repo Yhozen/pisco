@@ -1,0 +1,7 @@
+frames: before the first frame, a wait of 300 ms for another thread: QueryPerformanceCounter all 300 ms, GetTickCount all 300 ms, timeGetTime all 300 ms, GetSystemTimeAsFileTime all 300 ms
+frames: a frame in which the frame thread waits, with no time-out, for a thread that sleeps 300 ms: QueryPerformanceCounter 50 ms, GetTickCount 50 ms, timeGetTime 50 ms, GetSystemTimeAsFileTime 50 ms
+frames: ... and the thread that slept the 300 ms read 50 ms or a little less around them
+frames: a frame in which the frame thread sleeps 200 ms: QueryPerformanceCounter all 200 ms, GetTickCount all 200 ms, timeGetTime all 200 ms, GetSystemTimeAsFileTime all 200 ms
+frames: a frame in which it waits 200 ms for an event that never comes: QueryPerformanceCounter all 200 ms, GetTickCount all 200 ms, timeGetTime all 200 ms, GetSystemTimeAsFileTime all 200 ms
+frames: a frame in which it reads the clock in a loop until 120 ms have passed: QueryPerformanceCounter all 120 ms, GetTickCount all 120 ms, timeGetTime all 120 ms, GetSystemTimeAsFileTime all 120 ms
+frames: over the run the four clocks moved by the same time, to 3 ms: yes; a clock went back: no

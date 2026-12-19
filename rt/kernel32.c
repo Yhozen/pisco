@@ -67,6 +67,7 @@ IMP(kernel32, Sleep) {
   if (!ms) { sched_yield(); return; }
   struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000};
   nanosleep(&ts, 0);
+  rt_clock_slept(1000ull * ms);   // (a held clock: what the frame thread sleeps passes)
 }
 IMP(kernel32, SleepEx) { imp_kernel32_Sleep(c); RET(0); }
 // SYSTEM_INFO: 48 bytes for a 64-bit guest, 36 for a 32-bit one (whose pointers and mask are 4 bytes: writing the
@@ -538,12 +539,15 @@ IMP(kernel32, GetTickCount) { rt_clock_polled(); RET((u32)(rt_uptime_us() / 1000
 IMP(kernel32, GetTickCount64) { RET64(rt_uptime_us() / 1000); }
 static u64 filetime_now(void) { return rt_now_us() * 10 + 116444736000000000ull; }
 #else
-// 64-bit apps: the host's clocks, or with SW_CLOCK the app's (a Windows x64 desktop app's sessions)
+// 64-bit apps: the host's clocks, or the app's with SW_CLOCK (a Windows x64 desktop app's sessions) and with a
+// recipe's [quirks] longest_frame (a held clock is one clock: every function reads the same)
+#define rt_clock_virtual() (rt_clock_virtual() || rt_clock_held())
 static u64 filetime_now(void) { if (rt_clock_virtual()) return rt_now_us() * 10 + 116444736000000000ull; struct timespec t; clock_gettime(CLOCK_REALTIME, &t); return (u64)t.tv_sec * 10000000 + (u64)t.tv_nsec / 100 + 116444736000000000ull; }
 IMP(kernel32, QueryPerformanceCounter) { if (rt_clock_virtual()) { rt_clock_polled(); M64(ARG(0)) = rt_uptime_us(); } else M64(ARG(0)) = (u64)host_now_us(); RET(1); }
 IMP(kernel32, QueryPerformanceFrequency) { M64(ARG(0)) = 1000000; RET(1); }
 IMP(kernel32, GetTickCount) { if (rt_clock_virtual()) { rt_clock_polled(); RET((u32)(rt_uptime_us() / 1000)); } else RET((u32)(host_now_us() / 1000)); }
 IMP(kernel32, GetTickCount64) { RET(rt_clock_virtual() ? rt_uptime_us() / 1000 : (u64)(host_now_us() / 1000)); }
+#undef rt_clock_virtual
 #endif
 IMP(kernel32, GetSystemTimeAsFileTime) { M64(ARG(0)) = filetime_now(); }
 IMP(kernel32, GetSystemTimePreciseAsFileTime) { M64(ARG(0)) = filetime_now(); }
