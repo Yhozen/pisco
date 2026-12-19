@@ -1,0 +1,11 @@
+formats: memory: 512 MiB reserved at a time until a region is above 2 GiB: there is one, and its first MiB can be written: 1
+formats: memory: a thread: its stack is above 2 GiB; a sleep of 20 ms and a wait of 30 ms that ends by its time-out (it did) took 50 ms or more: 1
+formats: memory: a file of the system drive read above 2 GiB: 26 bytes, "a file of the system drive"
+formats: memory: a file of 65 MiB read in four places: 8 "thestart", 16 "one MiB|and more", 8 "past 64M", 4 "end."
+formats: memory: and 1,000 reads of 64 bytes in a row: 64000 bytes, 16 of them not zero
+formats: memory: the thread ended with 7
+formats: display: 16 sizes: 640x480 800x600 1024x768 1152x864 1280x720 1280x800 1280x960 1280x1024 1360x768 1366x768 1440x900 1600x900 1600x1200 1680x1050 1920x1080 1920x1200; the closest to 1920x1200 is 1920x1200
+formats: a render target of R8G8B8A8_SNORM (format 31) and a texture of A8_UNORM are made
+formats: gpu the signed target: drawn 63 224 31 0 (63 224 31 0), cleared 31 192 0 255 (31 192 0 255)
+formats: gpu the alpha-only texture over 51 102 153: 51 102 153 0, 51 102 153 85, 51 102 153 170, 51 102 153 255
+formats: 8 frames

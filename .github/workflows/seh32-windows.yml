@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The oracle of fixtures/seh32 (exceptions of 32-bit Windows programs). Its two programs, built on Linux as
+# `tests/run.sh seh32` builds them (clang for i686-pc-windows-msvc, importing msvcrt.dll and kernel32.dll alone), are
+# run on Windows itself, and what they print there must be fixtures/seh32/expected-*.txt: the files our own runs are
+# compared with, on the runtime's msvcrt.dll and on Microsoft's msvcr110.dll lifted. So the expected text is
+# Windows' own, not what we reasoned it to be. Runs when the fixture or this file changes; no game file, no SDK.
+name: seh32 on Windows
+on:
+  pull_request:
+    paths: ['fixtures/seh32/**', '.github/workflows/seh32-windows.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: { group: "seh32-windows-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: llvm-mingw (packaging/toolchain.lock's, fetched; this runs only when the fixture changes)
+        run: tools/setup-toolchain.sh mingw
+      - name: fixtures/seh32/build.sh
+        run: fixtures/seh32/build.sh out/seh32
+      - uses: actions/upload-artifact@v4
+        with: { name: seh32-exe, path: "out/seh32/*.exe", retention-days: 7 }
+  windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run: { shell: bash }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: seh32-exe, path: exe }
+      - name: seh.exe and eh.exe on Windows against fixtures/seh32/expected-*.txt
+        run: |
+          fail=0
+          for e in seh eh; do
+            ./exe/$e.exe | tr -d '\r' > $e.got.txt; echo "$e.exe: exit status ${PIPESTATUS[0]}, $(wc -l < $e.got.txt) lines"
+            # (the checkout may have given the expected file Windows' line ends)
+            if tr -d '\r' < fixtures/seh32/expected-$e.txt | diff $e.got.txt -; then echo "ok    $e.exe prints fixtures/seh32/expected-$e.txt on Windows"
+            else echo "FAIL  $e.exe: Windows (<) against fixtures/seh32/expected-$e.txt (>)"; fail=1; fi
+          done
+          # an unhandled exception filter that answers "continue": the raise returns (tests/run.sh seh32 checks ours)
+          ./exe/seh.exe filter | tr -d '\r' > filter.got.txt; cat filter.got.txt
+          grep -q 'the raise returned' filter.got.txt || { echo "FAIL  seh.exe filter: the raise did not return"; fail=1; }
+          exit $fail
+      - name: what Windows printed
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: seh32-windows-output, path: "*.got.txt", if-no-files-found: ignore, retention-days: 7 }

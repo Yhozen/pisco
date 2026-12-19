@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# fixtures/d3d11-formats built with a recipe that names its display: 1300x760, which is none of the sizes the DXGI
+# output lists by itself. The output then offers the listed sizes that fit it and its own size last
+# (tests/run.sh d3d11formats).
+schema = 1
+name = "d3d11-formats-display"
+from = "base/windows-x86:1"
+libraries = ["d3d11"]
+
+[about]
+display_name = "d3d11-formats, on a display of 1300x760"
+revision = 1
+
+[[input]]
+# built from source in this repository, so no sha256
+id = "program"
+file = "../../../out/d3d11-formats/formats.exe"
+built_by = "fixtures/d3d11-formats/build.sh"
+
+[[extract]]
+kind = "file"
+input = "program"
+
+[run]
+exe = 'C:\Program Files\formats\formats.exe'
+display = "1300x760"

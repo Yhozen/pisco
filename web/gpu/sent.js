@@ -22,7 +22,8 @@
 //   constants root constants (Direct3D 12's, Vulkan's push constants)
 //   textures  texels: a texture in guest memory, an explicit record's write (Direct3D 9's, Direct3D 11's)
 //   records   an explicit record's write of a buffer (Direct3D 9's)
-// and the writes (writeBuffer and writeTexture calls) that carried them.
+// and the writes (writeBuffer and writeTexture calls) that carried them; and the GPU buffers the page makes for buffers
+// (now and at most, with the 64 KiB a buffer that holds constant buffers gets past its end: GPU_RESOURCE_CBV_TAIL).
 //
 // SW_GPU_VERIFY=1: every buffer whose sent bytes are kept (sends) gets its copy from its creation, all it is sent goes
 // through that copy, and each time work reads a range of it the bytes counted as on the GPU (sent, not since
@@ -32,7 +33,7 @@
 // account's line.
 import { shadows } from './shadow.js';
 
-export const WRITE_ONLY = 0x40000000, REPORTED = 0x10000000;
+export const WRITE_ONLY = 0x40000000, REPORTED = 0x10000000, CBV_TAIL = 0x80000000;
 // ranges [a, e) of a buffer's bytes, sorted and apart: with one more, without one, and the parts of one that are in
 // the list (inside) or in none of it
 export const rangesWith = (l, a, e) => { const out = []; for (const [x, y] of l) { if (y < a || x > e) out.push([x, y]); else { a = Math.min(a, x); e = Math.max(e, y); } } out.push([a, e]); return out.sort((p, q) => p[0] - q[0]); };
@@ -53,7 +54,7 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
   let submits = 0;   // GPU_R_SUBMIT records seen (`changed`)
   // the account: this frame's, the sums, the first frame's and the most a frame
   const zero = () => Object.fromEntries([['bytes', 0], ['writes', 0], ...KINDS.map((k) => [k, 0])]);
-  const stats = { frames: 0, frame: zero(), sum: zero(), first: null, most: 0, verify: verify ? { compared: 0, missed: 0 } : null };
+  const stats = { frames: 0, frame: zero(), sum: zero(), first: null, most: 0, verify: verify ? { compared: 0, missed: 0 } : null, buffers: { n: 0, bytes: 0, most: 0 } };
   const count = (kind, n) => { const f = stats.frame; f.bytes += n; f.writes++; f[kind] += n; };
   const kindOf = (r) => (r.flags & REPORTED ? (r.flags & WRITE_ONLY ? 'static' : 'dynamic') : 'mapped');
   // what was sent of it stays current until a report: a reported buffer, a Vulkan buffer the app cannot map
@@ -123,8 +124,12 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
     copies, stats, sends, compares, count, send, changed,
     submit() { submits++; },
     // a buffer is made: with SW_GPU_VERIFY, the copy of what the GPU has of it (zeros, as a new GPU buffer is)
-    created(r) { if (verify && r.dim === 0 && r.backing && sends(r) && r.backing % 4 === 0 && r.size % 4 === 0) r.shadow = copies.alloc(r.size); },
-    destroyed(r) { if (r.shadow) { copies.free(r.shadow); r.shadow = null; } noted.delete(r); },
+    created(r) {
+      if (r.dim === 0) { const b = stats.buffers; r.gpuBytes = Math.ceil(r.size / 4) * 4 + (r.flags & CBV_TAIL ? 65536 : 0); b.n++; b.bytes += r.gpuBytes; b.most = Math.max(b.most, b.bytes); }
+      if (verify && r.dim === 0 && r.backing && sends(r) && r.backing % 4 === 0 && r.size % 4 === 0) r.shadow = copies.alloc(r.size); },
+    destroyed(r) {
+      if (r.gpuBytes) { stats.buffers.n--; stats.buffers.bytes -= r.gpuBytes; r.gpuBytes = 0; }
+      if (r.shadow) { copies.free(r.shadow); r.shadow = null; } noted.delete(r); },
     // [a, e) of r is read by work (a, e multiples of 4): what of it is not on the GPU is sent. A buffer whose sent
     // bytes are kept: by whole blocks, the runs of blocks not current, runs up to GAP blocks apart in one write (the
     // blocks between them are sent again as they are: a write costs more than a few KiB of bytes, and a ring of
@@ -177,7 +182,9 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
       const n = stats.frames, f = stats.first, s = stats.sum, rest = n > 1 ? n - 1 : 0, kb = (x) => (x / 1024).toFixed(1);
       const mean = (k) => (rest ? (s[k] - f[k]) / rest : 0);
       const kinds = KINDS.filter((k) => s[k]).map((k) => `${k} ${kb(mean(k))}`).join(', ');
+      const b = stats.buffers, mb = (x) => (x / 1048576).toFixed(1);
       return `gpu sent: ${n} frames; the first ${f ? kb(f.bytes) : 0} KiB, then ${kb(mean('bytes'))} KiB a frame (${kinds || 'nothing'}; most ${kb(stats.most)}) in ${mean('writes').toFixed(1)} writes`
+        + `; GPU buffers: ${b.n}, ${mb(b.bytes)} MiB (at most ${mb(b.most)})`
         + (stats.verify ? `; SW_GPU_VERIFY compared ${(stats.verify.compared / 1048576).toFixed(1)} MiB, ${stats.verify.missed} writes not reported` : '');
     },
   };

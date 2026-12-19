@@ -279,12 +279,24 @@ IMP(dxgi, SwapChain_GetHwnd) { SC; if (!ARG(1)) { RET(E_INVALIDARG); return; } M
 
 // ---- the display as an output, where the window layer has one (rt_screen_size) ----
 // One output: the display's modes at 60 Hz, progressive, for the formats a display shows; the desktop is the mode the
-// window layer is in. The list is what a display of 2016 offers; the page's canvas shows any of them.
+// window layer is in. The list is what a display of 2016 offers; the page's canvas shows any of them. A recipe that
+// names its display (run.display) has that display's modes: the listed ones that fit it, and its own size last when
+// that is none of them. An app that takes the largest mode it is offered (BioShock Remastered at its first start)
+// then draws at the size the recipe chose, not at 1920x1200.
 static const u16 modes[][2] = {{640, 480}, {800, 600}, {1024, 768}, {1152, 864}, {1280, 720}, {1280, 800}, {1280, 960}, {1280, 1024}, {1360, 768}, {1366, 768}, {1440, 900},
                                {1600, 900}, {1600, 1200}, {1680, 1050}, {1920, 1080}, {1920, 1200}};
-#define MODES (sizeof modes / sizeof modes[0])
+#define ALL_MODES (sizeof modes / sizeof modes[0])
+static u16 offered[ALL_MODES + 1][2]; static u32 MODES;
+static void list_modes(void) {
+  if (MODES) return;
+  u32 has = 0;
+  for (u32 i = 0; i < ALL_MODES; i++) if (!rt_display_w || (modes[i][0] <= rt_display_w && modes[i][1] <= rt_display_h)) {
+    offered[MODES][0] = modes[i][0]; offered[MODES][1] = modes[i][1]; MODES++; has |= modes[i][0] == rt_display_w && modes[i][1] == rt_display_h;
+  }
+  if (rt_display_w && !has) { offered[MODES][0] = (u16)rt_display_w; offered[MODES][1] = (u16)rt_display_h; MODES++; }
+}
 static int scanout_format(u32 f) { return f == 28 || f == 29 || f == 87 || f == 91 || f == 24 || f == 10; }   // R8G8B8A8, B8G8R8A8 (and sRGB), R10G10B10A2, R16G16B16A16_FLOAT
-static void put_mode(u64 d, u32 i, u32 format) { M32(d) = modes[i][0]; M32(d + 4) = modes[i][1]; M32(d + 8) = 60; M32(d + 12) = 1; M32(d + 16) = format; M32(d + 20) = 1; M32(d + 24) = 0; }   // DXGI_MODE_DESC, 28 bytes
+static void put_mode(u64 d, u32 i, u32 format) { M32(d) = offered[i][0]; M32(d + 4) = offered[i][1]; M32(d + 8) = 60; M32(d + 12) = 1; M32(d + 16) = format; M32(d + 20) = 1; M32(d + 24) = 0; }   // DXGI_MODE_DESC, 28 bytes
 static DxgiObj *output_obj;
 u64 rt_dxgi_output(u32 i) {   // IDXGIAdapter::EnumOutputs (rt/dxgi.c), with a reference added
   if (i || !rt_screen_size) return 0;
@@ -312,6 +324,7 @@ IMP(dxgi, Output_GetDesc) {
 // (format, flags, &count, modes): without `modes` the count; with it, the list when *count holds it (else DXGI_ERROR_MORE_DATA)
 IMP(dxgi, Output_GetDisplayModeList) {
   u32 format = (u32)ARG(1); u64 pn = ARG(3), out = ARG(4); if (!pn) { RET(E_INVALIDARG); return; }
+  list_modes();
   u32 n = scanout_format(format) ? MODES : 0;
   if (!out) { M32(pn) = n; RET(S_OK); return; }
   if (M32(pn) < n) { RET(0x887A0003u); return; }
@@ -325,9 +338,10 @@ IMP(dxgi, Output_FindClosestMatchingMode) {
   u32 w = M32(m), h = M32(m + 4), format = M32(m + 16) ? M32(m + 16) : 28;
   if (!scanout_format(format)) { RET(DXGI_ERROR_NOT_FOUND); return; }
   if (!w || !h) rt_screen_size(&w, &h);
+  list_modes();
   u32 best = MODES - 1;
-  for (u32 i = MODES; i-- > 0;) if (modes[i][0] >= w && modes[i][1] >= h) best = i;
-  for (u32 i = 0; i < MODES; i++) if (modes[i][0] == w && modes[i][1] == h) best = i;
+  for (u32 i = MODES; i-- > 0;) if (offered[i][0] >= w && offered[i][1] >= h) best = i;
+  for (u32 i = 0; i < MODES; i++) if (offered[i][0] == w && offered[i][1] == h) best = i;
   put_mode(out, best, format); RET(S_OK);
 }
 IMP(dxgi, Output_WaitForVBlank) { rt_clock_vblank_wait((u32)rt_display_hz); RET(S_OK); }

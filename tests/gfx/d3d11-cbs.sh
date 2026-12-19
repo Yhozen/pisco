@@ -1,0 +1,82 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# tests/gfx/d3d11-cbs.sh: what Direct3D 11's constant buffers cost, on fixtures/d3d11-many/cbs.c: a program of our own
+# that makes 50,000 constant buffers (as BioShock Remastered makes 50,176), writes a fifth of them (Map with DISCARD,
+# UpdateSubresource) 3,072 times a frame, two of them 32 times a frame each, and draws with immutable ones never
+# written and one never written at all. fixtures/d3d11-many/build.sh builds it for both widths, tools/build-app.sh lifts
+# cbs64.exe on base/windows-x64 and cbs32.exe on base/windows-x86. Then, each said as PASS or FAIL:
+# node    both, strict, in Node (the null GPU back end, which counts what the page's would make and send:
+#         web/gpu/sent.js), 12 frames, with SW_GPU_VERIFY=1 and SW_D3D11_STATS=1: exit 0, the lines of
+#         fixtures/d3d11-many/expected-cbs.txt without those of the GPU (" gpu "), no write the front end did not
+#         report, and the cost: the buffers' guest memory (their own and the slabs of constant buffers' slots) at most
+#         MIB_MAX MiB, all the program's (the module's memory) at most 512 MiB, the GPU buffers the page would make at
+#         most MIB_MAX MiB, no wait for the GPU to write a buffer and none in any frame. (Before, each constant buffer had up to 1 MiB of slots of its own and 64 KiB more on
+#         the GPU: the 32-bit program ran out of memory at its 4,096th buffer.)
+# chrome  both in headless Chrome (WebGPU), 12 frames, SW_GPU_VERIFY=1: all of expected-cbs.txt's lines (every cell of
+#         the frame read back right, its checksum), no WebGPU error, no write not reported.
+# D3D11CBS_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
+# Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
+if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; fi
+d=out/d3d11-many; fail=0; ran=0; want=fixtures/d3d11-many/expected-cbs.txt; MIB_MAX=24
+parts=${D3D11CBS_PARTS:-node,chrome}
+has() { case ",$parts," in *",$1,"*) return 0;; esac; return 1; }
+for x in ${parts//,/ }; do case $x in node|chrome) ;; *) echo "D3D11CBS_PARTS: no part $x (node, chrome)"; echo FAIL; exit 1;; esac; done
+result() { printf '%-6s %-6s %s%s\n' "$1" "$2" "$3" "${4:+ ($4)}"; [ "$3" = PASS ] || fail=1; }
+mkdir -p $d
+fixtures/d3d11-many/build.sh $d > $d.fixture.log 2>&1 || { tail -5 $d.fixture.log; echo "the fixture did not build ($d.fixture.log)"; echo FAIL; exit 1; }
+for w in 64:windows-x64 32:windows-x86; do
+  n=${w%%:*}; app=$d/cbs$n/app.wasm
+  if [ ! -f $app ] || [ ! $app -nt $d/cbs$n.exe ] || [ -n "$(find rt bases/${w##*:} tools/build-app.sh target/release/lifter -newer $app -print 2>/dev/null | head -1)" ]; then
+    env JOBS=${JOBS:-2} BASE=${w##*:} tools/build-app.sh $d/cbs$n.exe $d/cbs$n > $d/build-cbs$n.log 2>&1 || { tail -5 $d/build-cbs$n.log; echo "cbs$n.exe did not lift or compile ($d/build-cbs$n.log)"; echo FAIL; exit 1; }
+  fi
+done
+lines() { grep '^cbs: ' "$1" | tr -d '\r'; }
+same() { local out=$1; shift; local drop=(-e '^$'); for p in "$@"; do drop+=(-e "$p"); done; cmp -s <(lines "$out" | grep -v "${drop[@]}") <(grep -v "${drop[@]}" $want); }
+differ() { local out=$1; shift; local drop=(-e '^$'); for p in "$@"; do drop+=(-e "$p"); done; diff <(lines "$out" | grep -v "${drop[@]}") <(grep -v "${drop[@]}" $want) | head -4; }
+missed() { sed -n 's/.*SW_GPU_VERIFY compared .*, \([0-9]*\) writes not reported.*/\1/p' "$1" | head -1; }
+# the runtime's line (SW_D3D11_STATS): "d3d11: memory: <MiB> MiB; buffers: <MiB> MiB of guest memory of their own (<MiB> at most);
+# constant buffers: ... <MiB> MiB in <n> slabs; waits for the GPU: <n> (<n> to write a buffer) in <n> frames, <n> in the most"
+stat() { grep 'd3d11: memory: ' "$1" | tail -1 | sed -n "s/.*$2.*/\\1/p"; }
+mem() { stat "$1" 'd3d11: memory: \([0-9.]*\) MiB'; }
+own() { stat "$1" '(\([0-9.]*\) at most)'; }
+slabs() { stat "$1" ': \([0-9.]*\) MiB in [0-9]* slabs'; }
+wwaits() { stat "$1" '(\([0-9]*\) to write a buffer)'; }
+fwaits() { stat "$1" ' frames, \([0-9]*\) in the most'; }
+gpumib() { sed -n 's/.*GPU buffers: [0-9]*, [0-9.]* MiB (at most \([0-9.]*\)).*/\1/p' "$1" | head -1; }
+
+if has node; then
+  for n in 64 32; do
+    o=$d/node-cbs$n.txt
+    SW_STRICT=1 SW_CLOCK=16667 SW_GPU_VERIFY=1 SW_D3D11_STATS=1 timeout 600 node web/run-node.mjs $d/cbs$n/app.wasm $d/cbs$n.exe --frames 12 > $o 2>&1; rc=$?
+    m=$(missed $o); a=$(own $o); s=$(slabs $o); ww=$(wwaits $o); fw=$(fwaits $o); g=$(gpumib $o); mm=$(mem $o)
+    if [ $rc != 0 ]; then result node cbs$n FAIL "exit $rc: $(grep -m1 -e 'failed' -e 'out of memory' $o | cut -c1-160) ($o)"
+    elif ! same $o ' gpu '; then result node cbs$n FAIL "prints otherwise than $want: $o"; differ $o ' gpu '
+    elif [ "$m" != 0 ]; then result node cbs$n FAIL "SW_GPU_VERIFY found ${m:-no account of} writes not reported: $(grep -m1 'SW_GPU_VERIFY:' $o | cut -c1-200) ($o)"
+    elif [ -z "$a" ] || [ -z "$s" ] || [ -z "$g" ] || [ -z "$mm" ] || ! awk -v a="$a" -v s="$s" -v g="$g" -v m="$mm" -v x=$MIB_MAX 'BEGIN { exit !(a + s <= x && g <= x && m <= 512) }'; then result node cbs$n FAIL "the buffers took ${a:-?} + ${s:-?} MiB of guest memory (all of it ${mm:-?} MiB) and ${g:-?} MiB on the GPU, more than $MIB_MAX (512) ($o)"
+    elif [ "$ww" != 0 ] || [ "$fw" != 0 ]; then result node cbs$n FAIL "the runtime waited for the GPU ${ww:-?} times to write a buffer, ${fw:-?} times in a frame ($o)"
+    else result node cbs$n PASS "guest memory $a MiB of buffers' own and $s MiB of slabs ($mm MiB in all), $g MiB of GPU buffers; no wait for the GPU; no write not reported"; fi
+  done
+  ran=1
+fi
+
+if has chrome; then
+  chrome=${CHROME:-}; [ -n "$chrome" ] || { [ "$(uname)" = Darwin ] && chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || chrome=google-chrome; }
+  if [ ! -x "$chrome" ] && ! command -v "$chrome" > /dev/null; then echo "chrome: skipped (no $chrome)"
+  else
+    for n in 64 32; do
+      o=$d/chrome-cbs$n.txt
+      CHROME="$chrome" SW_STRICT=1 SW_CLOCK=16667 SW_GPU_VERIFY=1 TIMEOUT=540 timeout 600 node tools/run-chrome.mjs $d/cbs$n/app.wasm $d/cbs$n.exe --frames 12 > $o 2>&1; rc=$?
+      m=$(missed $o)
+      if [ $rc != 0 ]; then result chrome cbs$n FAIL "exit $rc: $o"
+      elif grep -q -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: pipeline ' -e '^page exception' $o; then result chrome cbs$n FAIL "WebGPU refused something: $(grep -e '^gpu: WebGPU' -e 'no translation' -e '^gpu: pipeline' -e '^page exception' $o | head -1 | cut -c1-200)"
+      elif ! same $o; then result chrome cbs$n FAIL "prints otherwise than $want: $o"; differ $o
+      elif [ "$m" != 0 ]; then result chrome cbs$n FAIL "SW_GPU_VERIFY found ${m:-no account of} writes not reported ($o)"
+      else result chrome cbs$n PASS "$(lines $o | sed -n 's/^cbs: gpu cells: \(.*\)/cells \1/p'), $(lines $o | sed -n 's/^cbs: gpu frame \(.*\)/the frame \1/p'); $(gpumib $o) MiB of GPU buffers"; fi
+    done
+    ran=1
+  fi
+fi
+[ $ran = 1 ] || { echo "no part ran"; fail=1; }
+[ $fail = 0 ] && echo PASS || echo FAIL
