@@ -16,6 +16,17 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>GOG Galaxy installers, read and checked <span class="d">2026-12-18</span><span class="tag">PR #359</span></h3>
+<p><code>innosetup</code> reads GOG's offline installers of the Galaxy kind, where each of the game's files is kept as parts of
+10 MiB (most of them), each a zlib stream (<code>docs/spec/recipe.md#gog-galaxy-installers</code>):</p>
+<ul>
+<li><b>Parts rejoined</b>: in order, each inflated and its sizes checked, each whole file checked by its MD5. A part missing, out of order or of another size, or a file of another MD5, stops the build. Files go below <code>{app}</code>, the installer's dependencies too (<code>app/__redist/...</code>); a path that would leave the folder is refused.</li>
+<li><b>One language</b>: <code>language</code> in the step (default <code>en-US</code>) chooses the files that differ by language.</li>
+<li><b><code>.bin</code> files beside the installer</b>: <code>[[input.beside]]</code> names each with its size and sha256. <code>pisco build</code> finds them in the installer's folder, or in the store's inputs, and checks them before it reads any.</li>
+<li><b>Streamed</b>: no file is held whole, for every Inno Setup installer. BioShock Remastered's (22 GB, 916 files) in 145 s with 18 MB of memory at most; its 913 Galaxy files have the MD5s and sizes of GOG's own install (<code>tests/run.sh galaxy</code>). Tag's and Narbacular Drop's extractions are the same bytes as before.</li>
+<li>The inno crate 0.7.6 is carried in <code>crates/third_party/inno</code> with one change: a file entry keeps its condition (<code>Check</code>, <code>BeforeInstall</code>, <code>AfterInstall</code>), which no released version gives.</li>
+</ul>
+
 <h3>The picture: render scale, anisotropy, the screen's own pixels <span class="d">2026-12-18</span><span class="tag">PR #358</span></h3>
 <p>Three options of the player that leave the app as it is (<code>docs/rendering.md</code>), experimental:</p>
 <ul>
