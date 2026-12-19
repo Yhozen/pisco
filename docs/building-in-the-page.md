@@ -64,7 +64,7 @@ The contract: what is kept in OPFS, `builder.json` and `/files/sha256/` are in
   image ends the player with 125.
 - **The player reads an image from OPFS** with `?app=<n>&from=opfs`.
 - **The apps it builds:** a recipe of pinned, dropped files on a base the bundle has, with no `[warmup]`, no
-  `[shaders] translate`, no `width = "wasm64"`, no `copy` steps and no folder or Steam-only input
+  `[shaders] translate` or `pipelines`, no `width = "wasm64"`, no `copy` steps and no folder or Steam-only input
   (`tools/in-tab.mjs`): Narbacular Drop, Tag, MOHAA's demo, Stockfish, both Montezuma's Revenges and the PS5 demo.
   The catalogue derives it as a top-level `in_tab` per app. hello32 is built by the tests as a fixture, its input
   given by the test, outside this rule.
@@ -110,7 +110,7 @@ with the same arguments and runs the wasm-ld line it prints. `pack` writes the i
 `next` null. Each phase does again what the earlier ones did, finding it in the cache (the extraction, the lift, the
 objects): asking for a phase whose earlier jobs have not run is an error. A phase may give jobs of a later one (a
 stopped build's lifted C is compiled from the lift on); `cwd` and every path are the request's. The page refuses
-what it does not build (above): `[warmup]`, `[shaders] translate`, wasm64, copy steps, folder inputs, a machine's or
+what it does not build (above): `[warmup]`, `[shaders] translate` and `pipelines`, wasm64, copy steps, folder inputs, a machine's or
 React Native's base, and under WASI a Linux base (its drive has links; WASI's `symlink` is not in the shim).
 
 - `progress`: for each batch of a step's jobs, the pieces already done (kept) and of how many, as natively the step's

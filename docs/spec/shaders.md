@@ -122,3 +122,22 @@ does as Direct3D does in the first three):
   compiled.
 - A coarse derivative may be taken from either row or column of the quad, and an input's derivative from its plane:
   the reference allows both.
+
+## The pipelines' record
+
+A host's record of the pipelines an app drew with, which it can make again before the app asks for them the next
+time (`web/gpu/pipelines.js`; [rendering.md](../rendering.md#pipelines)). A recipe can ship one
+([recipe.md](recipe.md#shaders)): `shaders/pipelines.txt` in the folder of the app's exe. It is text, in UTF-8:
+
+- The first line is `pisco pipelines 1`.
+- Then a line a pipeline: `<frames> <first> <key>`. `frames` is how many frames drew with it (summed over the runs
+  the record was kept for), `first` the first of them, and `key` the pipeline as WebGPU's `GPURenderPipelineDescriptor`
+  in JSON, on one line, with each stage's `module` given by its shader's name: the digest of its translation
+  (`<digest>.wgsl`), then `|s` when its bindings were moved up by 500 (a pixel shader whose root signature gives the
+  stages parameters of their own), `|a=<register>=<register>,...` when registers of its textures were read through
+  another's (more sampled textures than a stage takes).
+- The lines are most used first, then first met first. A host keeps at most 16,384.
+
+It holds no shader and nothing of the app but its shaders' digests and the state its draws were made with (formats,
+blending, depth, the vertex layout). A host must skip a line it cannot read, and a pipeline whose shaders it does not
+have.
