@@ -191,6 +191,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_FRESH` | run | the machine in Node, with SW_STATE: `1`, boot whatever the file holds |
 | `SW_GL_STATS` | debug | OpenGL's calls between checkpoints |
 | `SW_GPU_CAPTURE` | debug | a folder under `out/`: the GPU ring's records of some frames and the guest bytes they read are written there, for `tools/gpu-replay.mjs` (`web/gpu/capture.js`), in Node and in the page (`tools/run-chrome.mjs`). It holds the app's data: never committed |
+| `SW_GPU_CAPTURE_AT` | debug | with `SW_GPU_CAPTURE`: the frames after a session's `shot` of this name are captured, in place of `SW_GPU_CAPTURE_FROM`: a moment of a run whose count of presents is not the same twice (the host's clock) |
 | `SW_GPU_CAPTURE_FRAMES` | debug | with `SW_GPU_CAPTURE`: the frames captured (default 1) |
 | `SW_GPU_CAPTURE_FROM` | debug | with `SW_GPU_CAPTURE`: the presents before them (default 0); what makes and fills objects before is kept |
 | `SW_GPU_DRAWS` | debug | `before`: Direct3D 9's and OpenGL's draws and the GPU ring's reader as they were before their rework, in the page and in Node ([rendering.md](../rendering.md#the-switch)) |

@@ -394,6 +394,12 @@ their draws were skipped. They are translated now (#369); the menu's picture was
 `fixtures/d3d11-formats` is a program of our own with the same four faults in it (`tests/run.sh d3d11formats`,
 `d3d11formatsgfx`).
 
+A fifth showed when a frame of the level was captured and drawn again (`SW_GPU_CAPTURE`): the page's back end read
+a block-compressed texture's write as four times its bytes (its height in texels times a row of blocks). In a run
+it only read past the record, and counted four times the bytes as sent in textures; in a replay, whose memory ends
+where the GPU ring ends, it stopped the page. No number of this page comes from that counter. The fixture has such
+a texture now, of two records, and its test draws a capture of it again.
+
 ### The level's draws
 
 WebGPU refused three kinds of the level's draws. Each is now in `fixtures/d3d11-draws`, a program of our own,
@@ -565,9 +571,9 @@ The same session after those fixes (no WebGPU error in the run): fire on the wat
 light on the waves, pieces of the wreck lit orange, the plane's tail standing out of the water, the lighthouse (a
 dark tower with lit windows at its foot) to the right of the tail, and a night sky with clouds and the moon. The
 lighthouse is about 1,200 pixels of the mouse to the right of the heading the player surfaces with. Two things
-look wrong and are not explained: swimming straight on from where the player surfaces leads into the flames, and
-there most of the picture is one bright yellow or white for as long as the player stays (the game may mean a
-glare, but not a white screen); and one flame is drawn in coarse blocks in two shots.
+looked wrong, and are explained now: a flame in coarse blocks ([The textures' size](#the-textures-size)), which was
+ours; and a picture almost all bright yellow or white where the player swims into the flames
+([Inside the flames](#inside-the-flames)), in which no fault was found.
 
 Sound, measured, not listened to (headless Chrome plays to no device):
 
@@ -592,6 +598,50 @@ With `-windowed` on the command line the game makes a swap chain of 1024x768 ins
 drawn in it, with black bars above and below as the game lays it out; the keys and the mouse work there too.
 
 Memory and frames in the level are in [the constant buffers](#the-constant-buffers).
+
+### The textures' size
+
+The flames near the player were drawn as soft squares. The flame's texture was right, but small: 64x64 for a
+flipbook of 4x4 pictures, so 16 texels for a flame that fills the screen. 485 of the level's 498 block-compressed
+textures had a short side of 64. The game keeps each texture's larger mips in files of their own
+(`BulkChunk0_<n>.blk`) and loads them on a thread, within a budget: the smaller of 1,500 MB and three quarters of
+the adapter's `DedicatedVideoMemory` (`IDXGIAdapter::GetDesc`). That was 0 here, as on the console the same file
+serves, so the budget was 0, and no texture was replaced by a larger one up to the surface. A desktop's adapter now
+has 1 GiB of its own for a 32-bit program and 4 GiB for a 64-bit one
+([spec](spec/base.md#the-video-memory-a-windows-program-sees)).
+
+One run in Chrome with 1 GiB, up to the surface and 12 s of swimming, next to a captured frame from the same place
+without it:
+
+| | none | 1 GiB |
+|---|---|---|
+| textures replaced by a larger one | 0 | 24 |
+| block-compressed textures with a short side over 64 | 6 | 30 |
+| their memory on the GPU (all block-compressed ones) | 8 MiB | 43 MiB |
+| all textures and buffers on the GPU | 284 MiB | 319 MiB |
+| the module's memory | 2,388 MiB | 2,372 MiB |
+
+The flames have their edges and tongues then. The larger mips come slowly: 23 files opened in 200 s, about one in
+6 s in the level, so the first flames the player sees at the surface are still soft. Why is not known.
+
+### Inside the flames
+
+Straight on from where the player surfaces, the picture is almost all yellow and white. It is still so with the
+large textures, where the flames' shapes can be seen in it. A frame captured there, before the fix, was replayed
+(`tools/run-chrome.mjs <capture folder>`) and its targets read between its draws, by a change to the page that is
+not kept:
+
+- No value is a NaN, an infinity or negative. The brightness is there before the bloom: the flames are sprites added
+  to each other in a float target, the nearest at 8 times their texture's colour, and those the camera is in
+  cover the screen. Two of the draws raise the target's mean red from 5.0 to 8.3.
+- The shaders of the flames, the bloom and the tone mapping give what the reference interpreter gives
+  (`tools/dxbc-wgsl/diffcheck.mjs`, three seeds), but after a NaN, an infinity or a value near the float's range.
+- Such a frame has 226 draws, one looking 40 degrees to the side 869. Occlusion queries are not the reason: they
+  hide 2 or 3 of 15 objects in the first (48 or 49 of about 142 in the second). The game takes an object as hidden
+  when its count is 0 and waits for each answer, so the 0 or 1 that WebGPU gives is enough. The view is over open
+  sea; that the game leaves the rest out itself was not followed in its code.
+
+So it is taken as the game's own look. There was no picture from a Windows PC to compare with.
 
 ## What it needs next
 

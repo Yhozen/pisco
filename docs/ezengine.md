@@ -517,7 +517,7 @@ dynamic buffer mapped once; each draw's vertex shader constants by `Map` with `D
   counts what the page's would send: each segment's vertex and index buffers, the constant buffers and buffer views of
   its tables, root views, indirect arguments, copies' sources.
 - **`SW_GPU_VERIFY=1`** (a debug variable): every kept buffer gets its copy at creation, all it is sent goes through
-  the copy, and at each use the blocks counted as current are compared with guest memory. A page that differs is said
+  the copy, and at each use the blocks counted as current are compared with guest memory. A block that differs is said
   once it is still different and unreported 6 presents later (the app may be up to three frames ahead, writing bytes a
   later report covers): the buffer, its kind, the byte and its two values, the call that should have reported it, and
   the buffer's last report. `pools.c --late` writes a vertex of the buffer mapped once with no `Map`; it is said.

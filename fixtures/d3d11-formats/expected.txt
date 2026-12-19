@@ -6,6 +6,8 @@ formats: memory: and 1,000 reads of 64 bytes in a row: 64000 bytes, 16 of them n
 formats: memory: the thread ended with 7
 formats: display: 16 sizes: 640x480 800x600 1024x768 1152x864 1280x720 1280x800 1280x960 1280x1024 1360x768 1366x768 1440x900 1600x900 1600x1200 1680x1050 1920x1080 1920x1200; the closest to 1920x1200 is 1920x1200
 formats: a render target of R8G8B8A8_SNORM (format 31) and a texture of A8_UNORM are made
+formats: a block-compressed texture of 2048x4096 (BC3_UNORM, format 77) is made from 8 MiB
 formats: gpu the signed target: drawn 63 224 31 0 (63 224 31 0), cleared 31 192 0 255 (31 192 0 255)
 formats: gpu the alpha-only texture over 51 102 153: 51 102 153 0, 51 102 153 85, 51 102 153 170, 51 102 153 255
+formats: gpu the block-compressed texture over 51 102 153: 255 102 153 200, 51 102 255 200, 255 102 153 100, 51 102 255 100
 formats: 8 frames

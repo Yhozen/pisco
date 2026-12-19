@@ -448,12 +448,14 @@
 #            menu being drawn in a page, on fixtures/d3d11-formats: a 32-bit program of our own, marked
 #            large-address-aware and run from a folder. It reserves memory until a region is above 2 GiB, starts a
 #            thread that sleeps, waits and reads files there (one of WINDOWS/system32 below the folder, one of
-#            65 MiB), draws into a render target of signed bytes and shows it and a texture of alpha only. Strict in
-#            Node: fixtures/d3d11-formats/expected.txt's lines but the GPU's, 4 shaders translated, no record
-#            inconsistent. And built with a recipe that names a display of 1300x760: the sizes its DXGI output offers
+#            65 MiB), draws into a render target of signed bytes and shows it, a texture of alpha only and a
+#            block-compressed one of 8 MiB. Strict in Node: fixtures/d3d11-formats/expected.txt's lines but the
+#            GPU's, 4 shaders translated, no record inconsistent; and a capture that a session's shot starts
+#            (SW_GPU_CAPTURE_AT) drawn again by the null back end. And built with a recipe that names a display of 1300x760: the sizes its DXGI output offers
 #            are the listed ones that fit it and its own
-#   d3d11formatsgfx  the same in headless Chrome (WebGPU): all the lines (six pixels of the frame read back), no
-#            WebGPU error, the large file read by pieces (fewer than 200 requests). GPU=host: on the machine's GPU.
+#   d3d11formatsgfx  the same in headless Chrome (WebGPU): all the lines (ten pixels of the frame read back), no
+#            WebGPU error, the large file read by pieces (fewer than 200 requests); and two frames captured there
+#            (SW_GPU_CAPTURE) drawn again in Chrome: no exception, the same picture. GPU=host: on the machine's GPU.
 #            Not a default step
 #   longestframe  tests/longest-frame.sh: a recipe's [quirks] longest_frame, on fixtures/longest-frame: a 32-bit
 #            program of our own that presents frames with Direct3D 11 and reads four clocks around five long ones,
@@ -1071,7 +1073,15 @@ pagebuild() {
   # (the builder's compiler, COMPILER: clang-wasm, fetched by packaging/toolchain.lock, unless CLANG_WASM says one; or yowasp)
   if [ "${COMPILER:-clang-wasm}" = clang-wasm ] && [ -z "${CLANG_WASM:-}" ]; then tools/setup-toolchain.sh clang-wasm > /dev/null || return 1; fi
   tools/builder-bundle.sh out/pagebuild/bundle hello32 stockfish ps5-raymarch > /dev/null || return 1
-  node --no-warnings tests/pagebuild-builder.mjs
+  # Node 24 now and then ends with a V8 fatal error while many wasm modules come and go (nodejs/node#67556: about one
+  # run in 100 for others, more here): run again then, once, and say it. Any other failure is the step's
+  local o=out/pagebuild/builder.log rc
+  node --no-warnings tests/pagebuild-builder.mjs > $o 2>&1; rc=$?
+  if [ $rc != 0 ] && grep -q 'Check failed: jit_page' $o; then
+    echo "(Node ended with V8's jit_page error, nodejs/node#67556: run again)"
+    node --no-warnings tests/pagebuild-builder.mjs > $o 2>&1; rc=$?
+  fi
+  cat $o; return $rc
 }
 gdi() {
   mkdir -p out/gdi

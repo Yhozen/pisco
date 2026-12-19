@@ -5,16 +5,21 @@
 # folder (no image). It reserves memory until a region is above 2 GiB and starts a thread, which sleeps, waits and
 # reads files there: one of the system drive (WINDOWS/system32 below the folder), and one of 65 MiB in four places
 # and then 1,000 times in a row.
-# Then it draws into a render target of signed bytes (R8G8B8A8_SNORM), shows that and a texture of alpha only
-# (A8_UNORM), and reads the frame back. No game file, no shader compiler: fixtures/d3d11-formats/build.sh builds it,
+# Then it draws into a render target of signed bytes (R8G8B8A8_SNORM), shows that, a texture of alpha only
+# (A8_UNORM) and a block-compressed one of 2048 x 4096 (BC3_UNORM, 8 MiB), and reads the frame back. No game file, no shader compiler: fixtures/d3d11-formats/build.sh builds it,
 # tools/build-app.sh lifts it on base/windows-x86. Each part is said as PASS or FAIL:
 # node    strict in Node (the null GPU back end): exit 0, the lines of fixtures/d3d11-formats/expected.txt without
 #         those of the GPU (" gpu "), its four shaders translated at run time, no record inconsistent.
+#         With a session of one shot (fixtures/d3d11-formats/shot.json) and SW_GPU_CAPTURE_AT=here: the two frames
+#         after the shot's are captured, and the null back end draws them again: 8 draws, no record inconsistent.
 #         And built with fixtures/d3d11-formats/display/recipe.toml, which names a display of 1300x760: the DXGI
 #         output offers the listed sizes that fit it and its own last, and nothing else it prints differs.
-# chrome  in headless Chrome (WebGPU): all of expected.txt's lines (the six pixels read back), no WebGPU error, no
+# chrome  in headless Chrome (WebGPU): all of expected.txt's lines (the ten pixels read back), no WebGPU error, no
 #         exception in the page, and the large file read by pieces, not a request a read: fewer than 200 requests
 #         in all (NET=1; the program reads it 1,004 times).
+#         And two of its frames, captured in that run (SW_GPU_CAPTURE), drawn again by tools/gpu-replay.mjs --chrome:
+#         no exception, the same picture. A replay's memory ends where the GPU ring ends, so a back end that reads
+#         past a record is caught there (the block-compressed texture's write was read as four times its bytes).
 #         With GPU=host the machine's own GPU draws: one that can draw into signed bytes does (texture-formats-tier1),
 #         the others draw into 16-bit floats; the pixels are the same.
 # D3D11FORMATS_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
@@ -44,6 +49,15 @@ if has node; then
   elif [ "$t" != 4 ] || grep -q 'no translation' $o; then result node formats FAIL "$t of its 4 shaders translated at run time: $o"
   elif ! grep -q '^pisco: gpu (null back end): .* 8 presents; 0 of the records were inconsistent$' $o; then result node formats FAIL "$(grep '^pisco: gpu (null' $o | head -1)"
   else result node formats PASS "$(lines $o | grep -vc ' gpu ') lines: memory above 2 GiB, a thread there, files read into it; 4 shaders translated, 8 presents, all records consistent"; fi
+  # a capture that a session's shot starts (SW_GPU_CAPTURE_AT), drawn again by the null back end
+  c=$d/capture-at; o=$d/node-at.txt; rm -rf $c
+  SW_STRICT=1 SW_CLOCK=16667 SW_SESSION=fixtures/d3d11-formats/shot.json SW_GPU_CAPTURE=$c SW_GPU_CAPTURE_AT=here SW_GPU_CAPTURE_FRAMES=2 timeout 300 node web/run-node.mjs $app $d/formats.exe > $o 2>&1; rc=$?
+  timeout 300 node tools/gpu-replay.mjs $c > $d/replay-at.txt 2>&1; rr=$?
+  at=$(sed -n 's/^pisco: checkpoint here frame \([0-9]*\).*/\1/p' $o | head -1)
+  if [ $rc != 0 ] || [ -z "$at" ]; then result node "shot" FAIL "exit $rc, no checkpoint: $o"
+  elif ! grep -q "^pisco: gpu capture: the window begins after present $at:" $o || ! grep -q '"shot": "here"' $c/capture.json || ! grep -q '"complete": true' $c/capture.json; then result node "shot" FAIL "the window did not begin after the shot's frame $at: $o, $c/capture.json"
+  elif [ $rr != 0 ] || ! grep -q '^replay: 2 frames, .* 8 draws; 0 records inconsistent' $d/replay-at.txt; then result node "shot" FAIL "exit $rr: $d/replay-at.txt"
+  else result node "shot" PASS "SW_GPU_CAPTURE_AT: the two frames after a session's shot (its frame $at) captured and drawn again: 8 draws"; fi
   # the same program where the recipe names a display
   app2=$d/app-display/app.wasm; o=$d/node-display.txt; sizes='formats: display: 4 sizes: 640x480 800x600 1280x720 1300x760; the closest to 1920x1200 is 1300x760'
   if [ ! -f $app2 ] || [ ! $app2 -nt $d/formats.exe ] || [ ! $app2 -nt fixtures/d3d11-formats/display/recipe.toml ] || [ -n "$(find rt bases/windows-x86 tools/build-app.sh target/release/lifter target/release/pisco -newer $app2 -print 2>/dev/null | head -1)" ]; then
@@ -61,14 +75,22 @@ if has chrome; then
   chrome=${CHROME:-}; [ -n "$chrome" ] || { [ "$(uname)" = Darwin ] && chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || chrome=google-chrome; }
   if [ ! -x "$chrome" ] && ! command -v "$chrome" > /dev/null; then echo "chrome: skipped (no $chrome)"
   else
-    o=$d/chrome.txt
-    CHROME="$chrome" NET=1 SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $app $d/formats.exe > $o 2>&1; rc=$?
+    o=$d/chrome.txt; c=$d/capture; shot=$d/app/shots/gpu-capture.png
+    rm -rf $c $shot
+    CHROME="$chrome" NET=1 SW_STRICT=1 SW_CLOCK=16667 SW_GPU_CAPTURE=$c SW_GPU_CAPTURE_FROM=4 SW_GPU_CAPTURE_FRAMES=2 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $app $d/formats.exe > $o 2>&1; rc=$?
     reqs=$(sed -n 's/^network: \([0-9]*\) requests.*/\1/p' $o)
     if [ $rc != 0 ]; then result chrome formats FAIL "exit $rc: $o"; grep -e '^pisco: [A-Za-z]*Error' -e '^pisco: fatal' $o | head -2 | cut -c1-200
     elif grep -q -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: pipeline ' -e '^page exception' $o; then result chrome formats FAIL "WebGPU refused something: $(grep -e '^gpu: WebGPU' -e 'no translation' -e '^gpu: pipeline' -e '^page exception' $o | head -1 | cut -c1-200)"
     elif ! cmp -s <(lines $o) $want; then result chrome formats FAIL "prints otherwise than $want: $o"; diff <(lines $o) $want | head -4
     elif [ -z "$reqs" ] || [ "$reqs" -ge 200 ]; then result chrome formats FAIL "${reqs:-no count of} requests: the file of 65 MiB is not read by pieces ($o)"
     else result chrome formats PASS "$(lines $o | sed -n 's/^formats: gpu the signed target: drawn \([0-9 ]*\) (.*cleared \([0-9 ]*\) (.*/signed bytes drawn \1 and cleared \2/p'); alpha only $(lines $o | sed -n 's/^formats: gpu the alpha-only texture over 51 102 153: //p'); $reqs requests; $(grep -q 'made as rgba16float' $o && echo 'the target made as rgba16float' || echo 'the target as rgba8snorm')"; fi
+    if [ $rc = 0 ]; then
+      CHROME="$chrome" TIMEOUT=240 timeout 300 node tools/gpu-replay.mjs --chrome $c > $d/replay.txt 2>&1; rr=$?
+      if [ ! -f $c/gpu.cap ] || [ ! -f $shot ]; then result chrome replay FAIL "no capture or no picture of it: $o"
+      elif [ $rr != 0 ] || grep -q -e '^page exception' -e '^gpu: WebGPU error' $d/replay.txt || [ ! -f $c/shots/gpu-replay.png ]; then result chrome replay FAIL "exit $rr: $(grep -m1 -e '^page exception' -e '^gpu: WebGPU error' $d/replay.txt | cut -c1-160) ($d/replay.txt)"
+      elif ! cmp -s $shot $c/shots/gpu-replay.png; then result chrome replay FAIL "its picture is not the live run's: $shot, $c/shots/gpu-replay.png"
+      else result chrome replay PASS "frames 5 and 6 drawn again from their capture: the same picture, $(grep -m1 '^replay: 2 frames, ' $d/replay.txt | sed 's/^replay: 2 frames, //; s/; 0 WebGPU.*//')"; fi
+    fi
     ran=1
   fi
 fi

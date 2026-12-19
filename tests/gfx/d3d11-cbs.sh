@@ -88,4 +88,4 @@ if has chrome; then
   fi
 fi
 [ $ran = 1 ] || { echo "no part ran"; fail=1; }
-[ $fail = 0 ] && echo PASS || echo FAIL
+[ $fail = 0 ] && echo PASS || echo FAIL; exit $fail
