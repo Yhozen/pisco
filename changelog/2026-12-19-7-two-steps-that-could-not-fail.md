@@ -10,3 +10,5 @@ found. They end with their verdict now, as the other Direct3D 11 steps do.
   one was depended on which slots came free, so the check failed in some CI runs and never on a Mac.
 - **It notes by the block of 256 bytes now**, as writes are reported. `tests/sent.mjs` has the case, with no timing in
   it: a write with no report beside 15 slots written every frame.
+- **`pagebuild` runs its builder again, once, when Node itself stops** with V8's "Check failed: jit_page", a known
+  defect of Node 24 (nodejs/node#67556) that ended three of our CI runs in a day. Any other failure fails the step.
