@@ -80,7 +80,8 @@ up, where a GPU that reorders float operations may overflow and the instructions
   last place: a GPU's compiler may fuse and reorder float operations across instructions, as a Direct3D driver may.
   A value after one of the events is counted apart ("differ only after a NaN, an infinity, a denormal or the like");
   `min`, `max`, `saturate`, `ftoi` and `ftou` of a NaN are not such events, as the WGSL promises Direct3D's results
-  there. Any other difference, a discard one side made and not the other, or a pixel not drawn, fails the check.
+  there. A discard one side made and not the other is counted the same way, by the events its condition came
+  after. Any other difference, or a pixel not drawn, fails the check.
 - A shader whose run gives no answer in two minutes is a failure, and Chrome is started again (a GPU that runs a
   shader forever stops answering).
 - `tests/run.sh dxbcdiff`: our shaders (`fixtures/dxbc/diff.asm`, written by hand in the assembly of
@@ -97,7 +98,10 @@ like"):
 - BioShock Remastered's `ShaderCache.pcs11` (20,419 containers, 18,460 different: 508 vertex and 17,952 pixel
   shaders): all translated, in 2.3 s in Node (a shader's median 0.11 ms, the longest 9.5 ms), to WGSL and JSON of
   9,849 bytes a shader on average (its DXBC 4,522); naga validates all. On an Apple GPU, 17,834 agree on every value
-  (7.6 million compared) and 626 differ only after an event; none otherwise, none failed.
+  (7.6 million compared) and 626 differ only after an event; none otherwise, none failed (24 minutes). On
+  SwiftShader, 16,876 agree and 1,584 differ only after an event; none otherwise (107 minutes; one of them is a
+  discard whose condition came after a NaN, which the check counted as a failure until it took a discard's events
+  as a branch's).
 
 What the check found that is the GPU's, not the translator's (Chrome 159 on an Apple GPU under Metal; SwiftShader
 does as Direct3D does in the first three):

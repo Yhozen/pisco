@@ -420,7 +420,8 @@ export function run(p, setup) {
       case 0x07: case 0x08: { const m = op === 0x07 ? active : test(i.ops[0], active, i.nz), j = loopAt(); stack[j].cnt |= m; leave(m, j); active = (active & ~m) >>> 0; break; }
       case 0x3e: case 0x3f: { const m = op === 0x3e ? active : test(i.ops[0], active, i.nz); lanes(m, (l) => { done[l] = 1; }); leave(m, -1); active = (active & ~m) >>> 0; break; }
       case 0x0d: { // discard: the lane goes on as a helper (as WGSL's demote), its outputs dropped
-        lanes(active, (l) => { fetchInto(i.ops[0], l, 0); const b = sb[0], u = sf[0] & UNKNOWN || (se[0] && Math.abs(asF(b)) <= 2 * se[0]); if (u) discU[l] = 1; else if ((b !== 0) === i.nz) disc[l] = 1; });
+        // (the events its condition came after are the lane's, as a branch's are)
+        lanes(active, (l) => { fetchInto(i.ops[0], l, 0); const b = sb[0], u = sf[0] & UNKNOWN || (se[0] && Math.abs(asF(b)) <= 2 * se[0]); flow[l] |= sf[0] & ~UNKNOWN; if (u) discU[l] = 1; else if ((b !== 0) === i.nz) disc[l] = 1; });
         break;
       }
       case 0x4c: { // switch: each lane to its case
