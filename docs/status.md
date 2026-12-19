@@ -165,7 +165,10 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   Deferred contexts answer `E_NOTIMPL`; a geometry shader is made and a draw with one bound is skipped. Its shaders translate to WGSL (SH0): 183 of the 185
   different ones, the other two geometry shaders. The image carries them, translated at build time from a recipe's
   `[shaders] translate` (SH1). A DXBC shader the app compiles at run time is translated by the GPU back end, in the
-  page and in Node, when it is first used (SH2). EZ1: MeshRenderSample runs in Node, strict, through Tracy's start
+  page and in Node, when it is first used (SH2). What the WGSL computes is checked against a reference interpreter
+  of the bytecode on random inputs (`tests/run.sh dxbcdiff`, docs/spec/shaders.md); BioShock Remastered's shader
+  cache: all 18,460 different shaders translate, naga validates them, and on an Apple GPU 17,834 agree on every value
+  and 626 differ only after a NaN, an infinity or the like. EZ1: MeshRenderSample runs in Node, strict, through Tracy's start
   and ezFoundation's first lines, to its reservation of the address space below 4 GiB, which a wasm32 build cannot
   give it; it is built as wasm64. EZ2: as wasm64 it draws its first frames in headless Chrome, the torus and sphere
   of Wine's picture, its own two shaders compiled by Microsoft's `d3dcompiler_47.dll` lifted with it and translated
