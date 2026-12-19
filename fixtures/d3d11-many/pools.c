@@ -17,10 +17,9 @@
 // immediate context executes (the measurement and Present stay on the immediate one). The thread records frame f + 1
 // while the immediate context executes frame f. The ring is mapped with DISCARD first in each list, as Direct3D 11
 // asks of a deferred context. The picture is the same; the lines with " deferred:" are printed with it only.
-// --frames N (default 12); --late (a check of the checker, SW_GPU_VERIFY): at frame 5 the buffer mapped once is
+// --frames N (default 12); --late (a check of the checker, SW_GPU_VERIFY): at frame 2 the buffer mapped once is
 // written again with the pointer its Map gave, without a Map, which Direct3D 11 does not allow and the runtime
-// cannot see. (Not sooner: the back end may be 3 frames behind, and a write made before it has sent the buffer goes
-// with it, with nothing to say.)
+// cannot see.
 // The lines with " gpu " are what the GPU made (Node's null back end draws nothing).
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
@@ -161,7 +160,7 @@ static void squares(int f) {
   // the dynamic buffer: a square each, written before it is drawn; the last cell's square mapped once
   ID3D11DeviceContext_IASetVertexBuffers(rc, 0, 1, &ring, &stride, &zero);
   for (int i = 46 * COLS; i < ROWS * COLS - 1; i++) { cell(i, tint); ID3D11DeviceContext_Draw(rc, 4, ring_square(i % 2)); }
-  if (late && f == 5) once_at[2] = 0.5f;   // (--late: its first vertex's weight, with no Map)
+  if (late && f == 2) once_at[2] = 0.5f;   // (--late: its first vertex's weight, with no Map)
   ID3D11DeviceContext_IASetVertexBuffers(rc, 0, 1, &once, &stride, &zero);
   cell(ROWS * COLS - 1, none); ID3D11DeviceContext_Draw(rc, 4, 0);
 }

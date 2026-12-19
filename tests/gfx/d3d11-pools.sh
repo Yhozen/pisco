@@ -59,7 +59,7 @@ if has node; then
     else result node pools$n PASS "the pools sent once: $f KiB the first frame, $t KiB a frame after it; $(lines $o | grep -c .) lines, DO_NOT_WAIT answered DXGI_ERROR_WAS_STILL_DRAWING, no write not reported"; fi
   done
   o=$d/node-pools32-late.txt
-  SW_STRICT=1 SW_CLOCK=16667 SW_GPU_VERIFY=1 timeout 600 node web/run-node.mjs $d/pools32/app.wasm $d/pools32.exe --frames 20 --late > $o 2>&1; rc=$?
+  SW_STRICT=1 SW_CLOCK=16667 SW_GPU_VERIFY=1 timeout 600 node web/run-node.mjs $d/pools32/app.wasm $d/pools32.exe --frames 12 --late > $o 2>&1; rc=$?
   m=$(missed $o)
   if [ $rc != 0 ]; then result node "pools32 --late" FAIL "exit $rc: $o"
   elif [ "${m:-0}" = 0 ] || ! grep -q 'SW_GPU_VERIFY: buffer [0-9]* (dynamic), byte [0-9]*: .* no write of it reported (Unmap)' $o; then result node "pools32 --late" FAIL "SW_GPU_VERIFY did not say the write made with no Map ($o)"
