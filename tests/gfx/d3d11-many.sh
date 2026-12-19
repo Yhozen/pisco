@@ -68,13 +68,19 @@ const fs = require('fs');
 const sets = (w) => ({ ROOTSIG: 1, PSO: 1, TOPOLOGY: 1, IB: 1, SET_RTS: 1, VIEWPORTS: 1, SCISSORS: 1, BLEND_FACTOR: 1, STENCIL_REF: 1 }[w[0]] ? w[0]
   : w[0] === 'TABLE' ? `TABLE ${w[1]} ${w[2]}` : w[0] === 'VB' ? `VB ${w[1]}` : null);
 const norm = (file) => {
-  const res = [], out = []; let table = null, state = new Map();
+  const res = [], out = [], arenas = []; let state = new Map();
+  // where a table is in its arena of 4 MiB (rt/windows/d3d11.c arena_room: which arena follows when the GPU was done
+  // with one; the first table of each is at its beginning)
+  const tableAt = (a) => { let b = arenas.find((x) => a >= x && a < x + 4194304); if (b === undefined) arenas.push(b = a); return `+${a - b}`; };
   const where = (a) => { if (!a) return '0'; const r = res.find((x) => a >= x.base && a < x.base + x.size); return r ? `${r.id}+${a - r.base}` : `?${a}`; };
   for (let l of fs.readFileSync(file, 'utf8').split('\n')) {
     let m;
     if (l.startsWith('execute ')) { state = new Map(); continue; }
+    // (what the back end would send, and the reports of writes: they follow where batches end, and slots renamed
+    // when the GPU was still busy with them)
+    if (l.startsWith('sent ') || /^ +BUFFER_HOME /.test(l)) continue;
     if ((m = /^(resource (\d+) dim \d+ format \d+ (\d+)x.*) backing 0x([0-9a-f]+)$/.exec(l))) { res.push({ id: m[2], base: parseInt(m[4], 16), size: +m[3] }); out.push(`${m[1]} backing *`); continue; }
-    if ((m = /^( +TABLE \d+ \d+) (\d+) (\d+)$/.exec(l))) { const a = +m[2] + 2 ** 32 * +m[3]; if (table === null) table = a; l = `${m[1]} +${a - table}`; }
+    if ((m = /^( +TABLE \d+ \d+) (\d+) (\d+)$/.exec(l))) l = `${m[1]} ${tableAt(+m[2] + 2 ** 32 * +m[3])}`;
     else if ((m = /^( +VB \d+ \d+) (\d+) (\d+) (.*)$/.exec(l))) l = `${m[1]} ${where(+m[2] + 2 ** 32 * +m[3])} ${m[4]}`;
     else if ((m = /^( +IB) (\d+) (\d+) (.*)$/.exec(l))) l = `${m[1]} ${where(+m[2] + 2 ** 32 * +m[3])} ${m[4]}`;
     const key = l.startsWith(' ') ? sets(l.trim().split(' ')) : null;

@@ -29,7 +29,8 @@
 //          area: the default with a render scale) or &present=frame (the canvas has the frame's own size and the
 //          page stretches it: the default without one, as before; the pass by area is not measured on a real GPU
 //          yet, and costs a software one 9 to 22 ms a frame); &SW_GPU_DRAWS=before: Direct3D 9's and OpenGL's
-//          draws and the GPU ring's reader as they were before that work (docs/rendering.md#the-switch)
+//          draws and the GPU ring's reader as they were before that work (docs/rendering.md#the-switch);
+//          &SW_GPU_VERIFY=1: what was sent of a buffer checked against guest memory at each use (web/gpu/sent.js)
 //          Pipelines (docs/rendering.md#pipelines): &pipelines=skip (a draw whose pipeline is not made yet is not drawn,
 //          rather than the frame waiting for it), &pipelines=<ms> (a frame waits that long in all, then skips),
 //          &pipelines=wait (the default); &warmup=0 (a run as the first: the pipelines of earlier runs, kept in OPFS,
@@ -523,7 +524,7 @@ bus.onmessage = (e) => {
     startBackend({ memory, ring: m.gpu, wide, device, canvas, dir, log, passProbe: q.get('passprobe'), onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
       scale: q.get('scale') || 1, aniso: q.get('aniso') || 0, displaySize: (q.get('present') || (+q.get('scale') > 1 ? 'display' : 'frame')) === 'display' ? displaySize : null, before: q.get('SW_GPU_DRAWS') === 'before',
       pipelines: q.get('pipelines') || 'wait', records: pipelinesText.then((t) => [t]), warm: q.get('warmup') !== '0', savePipelines: q.get('warmup') === '0' ? null : savePipelines, shaderStore,
-      fetchFile, onPresent: (f) => { const size = `${f.width}x${f.height}`; if (canvas.dataset.frame !== size) canvas.dataset.frame = size; screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
+      verify: !!q.get('SW_GPU_VERIFY') && q.get('SW_GPU_VERIFY') !== '0', fetchFile, onPresent: (f) => { const size = `${f.width}x${f.height}`; if (canvas.dataset.frame !== size) canvas.dataset.frame = size; screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
       window.swGpu = s; window.swPipelines = s.pipelineRecord;
       if (q.get('stats') === '1') setInterval(() => console.log(`gpu stats: ${JSON.stringify({ ...s, errors: s.errors.count })}`), 3000);
     });
@@ -549,6 +550,8 @@ bus.onmessage = (e) => {
     if (window.swGpu?.pipes?.made || window.swGpu?.pipes?.warm.records) console.log(`gpu pipelines: ${statsLine(window.swGpu.pipes)}; frames: the longest gap ${Math.round(window.swGpu.frameGaps.longest)} ms, ${window.swGpu.frameGaps.over50} over 50 ms`);
     // an app drawn through the explicit records (Direct3D 9): what the back end made of them, in one line
     if (window.swGpu?.explicit?.draws) console.log(`gpu explicit records: ${JSON.stringify(window.swGpu.explicit)}, ${window.swGpu.presents} presents, ${window.swGpu.errors.count} WebGPU errors`);
+    // what was sent to the GPU, a frame (web/gpu/sent.js)
+    if (window.swGpu?.sent?.frames) console.log(window.swGpu.sentLine());
     // what the app stored last is written to OPFS first (an app that saves as it quits: Narbacular Drop's system.opt)
     // (and the frames still being read back are given to the page first: hash=1, capture=1)
     storeQueue.then(() => pageState?.settled()).then(() => window.swGpu?.settled?.()).catch(() => {}).then(() => { ended(m.exit, m.crash); console.log(`pisco exit ${m.exit}`); bus.postMessage({ stop: true }); });

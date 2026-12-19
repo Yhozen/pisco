@@ -164,6 +164,17 @@ slowdown of the new path from one of the rest; it goes once the new path has bee
 games. `tests/run.sh picture` runs the fixture with it too. Narbacular Drop's session with it: the same records, and
 its 13 shots the same bytes as the new path's.
 
+### What a frame sends
+
+Both back ends count what they send to the GPU, a frame each, by kind (`web/gpu/sent.js`): `stats.sent` in the page
+(`&stats=1`), a `gpu sent:` line at the end of a run (the page's console, and Node's, where the null back end counts
+what the page's would send), and a `sent` line at each present of Node's trace (`SW_GPU_TRACE`). An explicit record's
+writes (Direct3D 9's) are counted as `records` and `textures`, its uniform blocks as `constants`; nothing else of
+those draws changed. Direct3D 11's buffers are sent once and then where a write was reported, and `SW_GPU_VERIFY=1`
+checks that no write went unreported ([ezengine.md](ezengine.md#what-a-frame-sends-of-direct3d-11s-buffers)). The
+line ends with the GPU buffers the page makes for buffers, now and at most: Direct3D 11's constant buffers share slabs
+of 4 MiB, one GPU buffer each ([ezengine.md](ezengine.md#what-direct3d-11s-constant-buffers-cost)).
+
 ## Measured
 
 **Narbacular Drop** (`recipes/narbacular-drop/sessions/menu-to-level.json`, 6,256 frames, 13 shots; SwiftShader):
