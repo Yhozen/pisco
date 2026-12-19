@@ -18,38 +18,52 @@ const CASE_SENSITIVE: &[&str] = &["linux", "microvm", "ps5"];
 pub struct TarEntry { pub name: String, pub offset: u64, pub size: u64, pub dir: bool, pub exec: bool, pub link: Option<String>, pub mtime: u64 }
 
 /// A tar's entries: plain ustar, pax `path`, `linkpath` and `mtime`, GNU long names; files, folders and symbolic links
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn parse_tar(t: &[u8]) -> Vec<TarEntry> {
+    parse_tar_with(&mut |at, n| { let a = (at as usize).min(t.len()); Some(t[a..(a + n).min(t.len())].to_vec()) }, t.len() as u64)
+}
+/// The same of a layer's blob on disk, reading its headers only (and a pax record's few bytes): a layer of gigabytes
+/// is listed without its files being read
+pub fn parse_tar_file(p: &Path) -> R<Vec<TarEntry>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    let size = f.metadata().map_err(|e| format!("{}: {e}", p.display()))?.len();
+    Ok(parse_tar_with(&mut |at, n| { let mut b = vec![0u8; n.min(size.saturating_sub(at) as usize)]; f.seek(SeekFrom::Start(at)).ok()?; f.read_exact(&mut b).ok()?; Some(b) }, size))
+}
+/// `read(at, n)`: n bytes of the tar at `at` (fewer at its end), or None when they cannot be read
+fn parse_tar_with(read: &mut dyn FnMut(u64, usize) -> Option<Vec<u8>>, size: u64) -> Vec<TarEntry> {
     let field = |h: &[u8], a: usize, n: usize| -> String { let s = &h[a..a + n]; let z = s.iter().position(|&b| b == 0).unwrap_or(n); String::from_utf8_lossy(&s[..z]).into_owned() };
     let mut out = Vec::new();
-    let (mut at, mut long, mut long_link, mut long_time): (usize, Option<String>, Option<String>, Option<u64>) = (0, None, None, None);
-    while at + 512 <= t.len() {
-        let h = &t[at..at + 512];
+    let (mut at, mut long, mut long_link, mut long_time): (u64, Option<String>, Option<String>, Option<u64>) = (0, None, None, None);
+    while at + 512 <= size {
+        let Some(h) = read(at, 512).filter(|h| h.len() == 512) else { break };
         if h.iter().all(|&b| b == 0) { break; }
-        let len = u64::from_str_radix(field(h, 124, 12).trim(), 8).unwrap_or(0) as usize;
+        let len = u64::from_str_radix(field(&h, 124, 12).trim(), 8).unwrap_or(0);
         let kind = if h[156] == 0 { b'0' } else { h[156] };
-        let mut name = field(h, 0, 100);
-        let prefix = field(h, 345, 155);
+        let mut name = field(&h, 0, 100);
+        let prefix = field(&h, 345, 155);
         if !prefix.is_empty() { name = format!("{prefix}/{name}"); }
         let body = at + 512;
-        let data = &t[body.min(t.len())..(body + len).min(t.len())];
+        // (a record's bytes are read: a pax header's, a GNU long name's; a file's are not)
+        let data = if matches!(kind, b'x' | b'L') { read(body, len as usize).unwrap_or_default() } else { Vec::new() };
         match kind {
             b'x' => {
-                let rec = String::from_utf8_lossy(data);
+                let rec = String::from_utf8_lossy(&data);
                 let rec_of = |k: &str| rec.lines().find_map(|l| l.split_once(' ').and_then(|(_, kv)| kv.strip_prefix(k)).map(String::from));
                 long = rec_of("path="); long_link = rec_of("linkpath=");
                 long_time = rec_of("mtime=").and_then(|t| t.split('.').next().and_then(|s| s.parse().ok()));
             }
-            b'L' => { let s = String::from_utf8_lossy(data); long = Some(s.split('\0').next().unwrap_or("").to_string()); }
+            b'L' => { let s = String::from_utf8_lossy(&data); long = Some(s.split('\0').next().unwrap_or("").to_string()); }
             _ => {
                 if let Some(l) = long.take() { name = l; }
-                let mode = u32::from_str_radix(field(h, 100, 8).trim(), 8).unwrap_or(0);
-                let mtime = long_time.take().unwrap_or_else(|| u64::from_str_radix(field(h, 136, 12).trim(), 8).unwrap_or(0));
+                let mode = u32::from_str_radix(field(&h, 100, 8).trim(), 8).unwrap_or(0);
+                let mtime = long_time.take().unwrap_or_else(|| u64::from_str_radix(field(&h, 136, 12).trim(), 8).unwrap_or(0));
                 let name = name.trim_end_matches('/').to_string();
                 if kind == b'0' || kind == b'5' {
-                    out.push(TarEntry { name, offset: body as u64, size: len as u64, dir: kind == b'5', exec: kind != b'5' && mode & 0o100 != 0, link: None, mtime });
+                    out.push(TarEntry { name, offset: body, size: len, dir: kind == b'5', exec: kind != b'5' && mode & 0o100 != 0, link: None, mtime });
                 } else if kind == b'2' {
-                    let target = long_link.clone().unwrap_or_else(|| field(h, 157, 100));
-                    out.push(TarEntry { name, offset: body as u64, size: 0, dir: false, exec: false, link: Some(target), mtime });
+                    let target = long_link.clone().unwrap_or_else(|| field(&h, 157, 100));
+                    out.push(TarEntry { name, offset: body, size: 0, dir: false, exec: false, link: Some(target), mtime });
                 }
                 long_link = None;
             }
@@ -116,21 +130,51 @@ pub struct Place { pub blob: PathBuf, pub offset: u64, pub size: u64 }
 /// An image made ready to be served: its drive.json (the bytes), and its files by sha256
 pub struct Served { pub drive_json: Vec<u8>, pub files: HashMap<String, Place> }
 
-/// A file larger than this has its pieces' hashes in drive.json, each piece this long (web/image.mjs's)
-const LARGE_FILE: u64 = 64 << 20;
-const PIECE: usize = 1 << 20;
+// a file larger than LARGE_FILE has its pieces' hashes in drive.json, each piece PIECE bytes long (web/image.mjs's)
+use crate::oci::{LARGE_FILE, PIECE};
+/// A file layer larger than this is not read through to be checked against its digest when it is served: the build
+/// wrote it, and the page checks each file it reads against its sha256 in drive.json (docs/images.md#large-apps;
+/// web/image.mjs CHECK_LAYER, the same for Node)
+pub const CHECK_LAYER: u64 = 1 << 30;
 
-/// An image's drive.json and the places of its files (every layer blob read and checked against its digest)
-pub fn serve_image(img: &oci::Image) -> R<Served> {
+/// An image's drive.json and the places of its files. Each layer is listed by its headers; each file's sha256 (and a
+/// large one's pieces') comes from what the build kept of the layer (oci::load_layer_record, in `cache`), else the file
+/// is read for it, a MiB at a time, and that is kept for next time. A layer of at most CHECK_LAYER bytes is checked
+/// against its digest first; none is ever held in memory
+pub fn serve_image(img: &oci::Image, cache: &Path) -> R<Served> {
+    use sha2::Digest;
+    use std::io::{Read, Seek, SeekFrom};
     let cs = CASE_SENSITIVE.contains(&img.config["os"].as_str().unwrap_or(""));
     let mut drive = Drive::new(cs);
-    let mut blobs: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    let mut blobs: Vec<(PathBuf, oci::LayerRecord)> = Vec::new();
     for l in img.manifest["layers"].as_array().into_iter().flatten().filter(|l| l["mediaType"] == oci::LAYER) {
         let d = l["digest"].as_str().ok_or("a layer without a digest")?;
-        let data = oci::blob(&img.dir, d)?;
+        let file = oci::blob_file(&img.dir, d, CHECK_LAYER)?;
         let k = blobs.len();
-        for e in parse_tar(&data) { drive.add(&e, k); }
-        blobs.push((img.dir.join("blobs/sha256").join(d.trim_start_matches("sha256:")), data));
+        let entries = parse_tar_file(&file)?;
+        for e in &entries { drive.add(e, k); }
+        let mut known = oci::load_layer_record(cache, d).unwrap_or_default();
+        // the files the build kept nothing of: read for their hashes, and kept
+        let missing: Vec<&TarEntry> = entries.iter().filter(|e| !e.dir && e.link.is_none() && known.get(&e.offset).is_none_or(|x| x.0 != e.size)).collect();
+        if !missing.is_empty() {
+            let mut f = std::fs::File::open(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            let mut buf = vec![0u8; PIECE];
+            for e in missing {
+                f.seek(SeekFrom::Start(e.offset)).map_err(|x| format!("{}: {x}", file.display()))?;
+                let (mut whole, mut pieces, mut left) = (sha2::Sha256::new(), Vec::new(), e.size);
+                while left > 0 {
+                    let n = (left as usize).min(PIECE);
+                    f.read_exact(&mut buf[..n]).map_err(|x| format!("{}: {x}", file.display()))?;
+                    whole.update(&buf[..n]);
+                    if e.size > LARGE_FILE { pieces.push(oci::sha256(&buf[..n])); }
+                    left -= n as u64;
+                }
+                known.insert(e.offset, (e.size, oci::hex(&whole.finalize()), (e.size > LARGE_FILE).then_some(pieces)));
+            }
+            let files: Vec<oci::InLayer> = entries.iter().filter_map(|e| known.get(&e.offset).filter(|x| !e.dir && e.link.is_none() && x.0 == e.size).map(|x| oci::InLayer { offset: e.offset, size: x.0, sha256: x.1.clone(), pieces: x.2.clone() })).collect();
+            let _ = oci::save_layer_record(cache, d, &files);
+        }
+        blobs.push((file, known));
     }
     let mut walk = Vec::new();
     drive.walk(0, "", &mut walk);
@@ -141,13 +185,12 @@ pub fn serve_image(img: &oci::Image) -> R<Served> {
         let v = if n.dir { json!({ "path": path, "type": "d" }) }
             else if let Some(t) = &n.link { json!({ "path": path, "type": "l", "target": t }) }
             else {
-                let (blob, data) = &blobs[n.layer];
-                let bytes_of = &data[n.offset as usize..(n.offset + n.size) as usize];
-                let hex = oci::sha256(bytes_of);
+                let (blob, known) = &blobs[n.layer];
+                let (_, hex, pieces) = known.get(&n.offset).ok_or_else(|| format!("{}: no hash of {path}", blob.display()))?;
                 files.insert(hex.clone(), Place { blob: blob.clone(), offset: n.offset, size: n.size });
                 let mut v = json!({ "path": path, "type": if cs && n.exec { "x" } else { "f" }, "sha256": hex, "size": n.size, "mtime": n.mtime });
                 // a large file's pieces by their hashes (web/image.mjs LARGE_FILE, PIECE): a host reads it by ranges
-                if n.size > LARGE_FILE { v["pieces"] = json!(bytes_of.chunks(PIECE).map(oci::sha256).collect::<Vec<_>>()); }
+                if let Some(p) = pieces.as_ref().filter(|_| n.size > LARGE_FILE) { v["pieces"] = json!(p); }
                 v
             };
         entries.push((path, v));

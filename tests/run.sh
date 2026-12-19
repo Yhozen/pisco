@@ -24,6 +24,10 @@
 #   spec     tests/spec.sh: the specification (docs/spec/) lists what pisco knows, and pisco refuses what it does not
 #   store    tests/store.sh: hello32 installed by name into a store of its own, run from another folder, a base's
 #            layer shared by two apps, and removed without what the other uses
+#   bigapp   tests/bigapp.sh: an app of gigabytes (docs/images.md#large-apps; BIGAPP_MB, 3072 MiB), made on the fly in
+#            $TMPDIR and removed: built (its tree digest, the builder's peak memory and disk, its layer taken again
+#            unchanged), read back whole and by ranges by fixtures/bigread in Node and, with Chrome, in pisco open's page
+#            and web-export's; config.ini written and read back. Skipped without llvm-mingw or 3 times its size free
 #   relay    tests/relay.mjs: the relay a page's machine makes its network through, in tools/serve.mjs and `pisco serve`
 #            (a WebSocket to a TCP echo server and back, another origin refused, names looked up)
 #   node     tests/regress.sh: every app in Node (XCL's app and Stockfish too when their files are there)
@@ -413,7 +417,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools"
+default="build layout gen pagebuild spec store bigapp relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -875,6 +879,7 @@ for s in ${*:-$default}; do case $s in
   pagebuild) if rustup target list --installed 2> /dev/null | grep -qx wasm32-wasip1; then LINES_SHOWN=7 step pagebuild pagebuild; else echo "skip  pagebuild: no wasm32-wasip1 target (tools/setup-toolchain.sh rust)"; fi ;;
   spec) step spec tests/spec.sh ;;
   store) step store tests/store.sh ;;
+  bigapp) LINES_SHOWN=3 step bigapp tests/bigapp.sh ;;
   relay) step relay node tests/relay.mjs ;;
   node)   LINES_SHOWN=8 step node tests/regress.sh ;;
   bench)  step bench bench ;;

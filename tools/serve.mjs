@@ -168,18 +168,24 @@ const server = http.createServer(async (req, res) => {
     if (query === '?list') { const l = d.list(name); res.writeHead(l === null ? 404 : 200, head).end(l ?? ''); return; }
     if (query === '?link') { const t = d.link(name); res.writeHead(t === null ? 404 : 200, head).end(t ?? ''); return; }
     if (query === '?exec') { res.writeHead(200, head).end(String(d.exec(name))); return; }
-    // a Range is read from the layer as asked: a machine's disk (a gigabyte) is read 64 KB at a time
+    // a Range is read from the layer as asked: a machine's disk (a gigabyte) is read 64 KB at a time. A file's bytes
+    // are streamed from the layer's blob, not held: a game's movie is 400 MB
     const size = d.stat(name), type = { ...head, 'Content-Type': types[path.extname(name)] || 'application/octet-stream', 'Accept-Ranges': 'bytes' };
+    const n = size >= 0 ? d.node(name) : null;
+    if (!n || n.dir) { res.writeHead(404, head).end(); return; }
+    const send = (status, h, a, b) => {
+      res.writeHead(status, { ...type, ...h, 'Content-Length': b - a + 1 });
+      if (req.method === 'HEAD' || b < a) { res.end(); return; }
+      fs.createReadStream(n.file, { start: n.offset + a, end: n.offset + b }).on('error', () => res.destroy()).pipe(res);
+    };
     const range = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
-    if (size >= 0 && range && (range[1] || range[2])) {
+    if (range && (range[1] || range[2])) {
       const a = range[1] ? +range[1] : Math.max(0, size - +range[2]), b = range[1] && range[2] ? Math.min(+range[2], size - 1) : size - 1;
       if (a >= size || a > b) { res.writeHead(416, { ...type, 'Content-Range': `bytes */${size}` }).end(); return; }
-      const part = d.read(name, a, b - a + 1); res.sent = `${part.length} of ${size}`;
-      res.writeHead(206, { ...type, 'Content-Range': `bytes ${a}-${b}/${size}`, 'Content-Length': part.length }).end(req.method === 'HEAD' ? undefined : part);
+      res.sent = `${b - a + 1} of ${size}`; send(206, { 'Content-Range': `bytes ${a}-${b}/${size}` }, a, b);
       return;
     }
-    const data = d.read(name); if (!data) { res.writeHead(404, head).end(); return; }
-    res.writeHead(200, { ...type, 'Content-Length': data.length }).end(data);
+    res.sent = `${size}`; send(200, {}, 0, size - 1);
     return;
   }
   // file names are matched without regard to case, as the app expects of Windows (when the name as written is not there)
