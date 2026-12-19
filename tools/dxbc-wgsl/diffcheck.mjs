@@ -126,7 +126,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function launch() {
   const dbg = 9300 + Math.floor(Math.random() * 500), profile = fs.mkdtempSync(path.join(os.tmpdir(), 'diffcheck-'));
   const chrome = spawn(bin, ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-sandbox', ...gpuFlags, 'about:blank'], { stdio: 'ignore' });
-  const close = () => new Promise((r) => { chrome.on('exit', () => { try { fs.rmSync(profile, { recursive: true, force: true }); } catch {} r(); }); chrome.kill('SIGKILL'); setTimeout(r, 3000); });
+  // (the profile removed a second after Chrome's end: its GPU process may still write its caches there; 200 MB each)
+  const rm = () => { try { fs.rmSync(profile, { recursive: true, force: true }); } catch {} };
+  const close = () => new Promise((r) => { const done = () => setTimeout(() => { rm(); r(); }, 1000); chrome.on('exit', done); chrome.kill('SIGKILL'); setTimeout(done, 3000); });
   let target;
   for (let i = 0; i < 100 && !target; i++) { await sleep(200); try { target = (await (await fetch(`http://127.0.0.1:${dbg}/json/list`)).json()).find((t) => t.type === 'page'); } catch {} }
   if (!target) { await close(); return null; }
