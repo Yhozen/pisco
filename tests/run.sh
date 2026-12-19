@@ -1,6 +1,16 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/run.sh [step...]: the one entry point. Builds the test apps from their sources, then runs the checks.
+#   guard    tools/guard.mjs: nothing of an app and nothing private in the repository (docs/plan.md, rule 4). The
+#            tracked files, and with a base (GUARD_BASE: CI gives the pull request's; else where HEAD left origin/main)
+#            the blobs the commits since it added and their messages, so a file added and removed again is found:
+#            an app's binaries and data by their bytes (PE, DXBC, Bink, FMOD's banks, Unreal packages, Inno Setup,
+#            cabinets, ELF, Mach-O, wasm, archives, pictures, sound, video, fonts, any file with a zero byte), files
+#            over 1 MiB, lifted output and build products, force-added ignored files, home folders and e-mail
+#            addresses. What the repository holds on purpose is listed in guard.toml, each with its reason. With
+#            patterns of your own (git config pisco.private, .git/pisco-private), those too: tools/pre-push-guard.sh
+#            is a hook to copy into .git/hooks. First tests/guard.mjs: the check's cases in temporary repositories.
+#            A few seconds
 #   build    pisco's unit tests; hello, threads, bench (cargo) and cxx, dll, switch (llvm-mingw), where tests/regress.sh looks for them;
 #            the 32-bit apps: hello again for i686, and fixtures/x87; fixtures/crt64 (64-bit, its C from msvcrt.dll alone)
 #   layout   tests/layout.sh: the runtime's files are listed only by the bases, and every one is in some base
@@ -413,7 +423,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="build layout gen pagebuild spec store bigapp relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow folded d3d11many"
+default="guard build layout gen pagebuild spec store bigapp relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow folded d3d11many"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -451,6 +461,12 @@ build() {
   # the MSVC-ABI exceptions app, when clang-cl is there (tests/gfx/st.sh runs it)
   local msvc=""; if command -v clang-cl > /dev/null && command -v lld-link > /dev/null; then fixtures/msvc/build.sh || return 1; msvc=", msvc's eh"; fi
   echo "built hello threads bench cxx dll switch crt64$msvc, and hello, dll, x87 and crt32 as 32-bit programs"
+}
+guard() { # the check's own cases, then the check on this checkout (and the commits since GUARD_BASE)
+  local ok=0
+  node tests/guard.mjs || ok=1
+  node tools/guard.mjs --personal || ok=1
+  return $ok
 }
 win64() {
   tools/build-app.sh out/crt64/crt64.exe out/crt64/wasm > out/crt64.build.log 2>&1 || { echo "crt64: build failed (out/crt64.build.log)"; return 1; }
@@ -869,6 +885,7 @@ SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
 for s in ${*:-$default}; do case $s in
+  guard)  LINES_SHOWN=2 step guard guard ;;
   build)  step build build ;;
   layout) step layout tests/layout.sh ;;
   gen)    step gen tests/gen.sh ;;
