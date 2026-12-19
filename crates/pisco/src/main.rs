@@ -32,6 +32,7 @@ mod events;
 mod gen;
 mod installers;
 mod kit;
+mod msi;
 mod native;
 mod oci;
 mod page;

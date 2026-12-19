@@ -542,9 +542,10 @@ fn join_part(r: &mut impl std::io::Read, w: &mut impl std::io::Write, sum: &mut 
 }
 
 /// [[extract]] cab: the named files of a Microsoft cabinet (MSZIP, LZX or stored) into `to`, each found without
-/// regard to case, as cabextract -F gives them. Returns how many
+/// regard to case, as cabextract -F gives them; or of a WiX Burn bundle's packages (burn, below). Returns how many
 pub fn cab(src: &std::path::Path, files: &[String], to: &std::path::Path) -> R<usize> {
     let io = |e: std::io::Error, p: &std::path::Path| format!("{}: {e}", p.display());
+    if let Some(n) = burn(src, files, to)? { return Ok(n); }
     let f = std::fs::File::open(src).map_err(|e| io(e, src))?;
     let mut c = cab::Cabinet::new(std::io::BufReader::new(f)).map_err(|e| format!("{}: not a cabinet that can be read: {e}", src.display()))?;
     let names: Vec<String> = c.folder_entries().flat_map(|f| f.file_entries().map(|e| e.name().to_string()).collect::<Vec<_>>()).collect();
@@ -563,6 +564,286 @@ pub fn cab(src: &std::path::Path, files: &[String], to: &std::path::Path) -> R<u
         n += 1;
     }
     Ok(n)
+}
+
+// ---- WiX Burn bundles: an exe with cabinets after it, holding Windows Installer packages ----
+// A bundle made by WiX's Burn (the Visual C++ redistributables since 2012, vcredist_x86.exe) is its engine, a PE
+// whose .wixburn section says where its containers are, each a cabinet: the first (the UX container) holds the
+// bundle's manifest as its file `0`; the attached ones hold its payloads, each named by the manifest's SourcePath
+// (a0, a1, ...). A payload may be a Windows Installer package (.msi), whose File table names each file it installs
+// (FileName: `short|long`) and its Sequence, and whose Media table says which cabinet holds that sequence (a payload
+// beside the .msi, or a stream in it, `#name`); in the cabinet the file is named by its File key. Written from WiX's
+// burn/engine/section.cpp (the header and where the containers start) and from the bundles as they are found.
+
+/// A part of a file, read as a file of its own
+struct Window<F> { f: F, start: u64, len: u64, pos: u64 }
+impl<F: std::io::Read + std::io::Seek> std::io::Read for Window<F> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.pos >= self.len { return Ok(0); }
+        let n = buf.len().min((self.len - self.pos) as usize);
+        self.f.seek(std::io::SeekFrom::Start(self.start + self.pos))?;
+        let k = self.f.read(&mut buf[..n])?;
+        self.pos += k as u64;
+        Ok(k)
+    }
+}
+impl<F> std::io::Seek for Window<F> {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        let p = match to { std::io::SeekFrom::Start(p) => p as i128, std::io::SeekFrom::End(d) => self.len as i128 + d as i128, std::io::SeekFrom::Current(d) => self.pos as i128 + d as i128 };
+        if p < 0 { return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "before the start")); }
+        self.pos = p as u64;
+        Ok(self.pos)
+    }
+}
+
+/// Where a bundle's containers are in its file (offset, size), the UX container first: None when the file is not a
+/// Burn bundle (a PE with a .wixburn section)
+pub fn burn_containers(head: &[u8], file_len: u64) -> R<Option<Vec<(u64, u64)>>> {
+    let u16_at = |o: usize| head.get(o..o + 2).map(|x| u16::from_le_bytes([x[0], x[1]]) as usize);
+    let u32_at = |o: usize| head.get(o..o + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as u64);
+    if !head.starts_with(b"MZ") { return Ok(None); }
+    let Some(pe) = u32_at(0x3C).map(|x| x as usize) else { return Ok(None) };
+    if head.get(pe..pe + 4) != Some(b"PE\0\0") { return Ok(None); }
+    let (Some(sections), Some(opt)) = (u16_at(pe + 6), u16_at(pe + 20)) else { return Ok(None) };
+    // the certificate table (data directory 4): where a signature added after the bundle was made starts
+    let dirs = pe + 24 + match u16_at(pe + 24) { Some(0x20B) => 112, _ => 96 };
+    let signed = if opt >= dirs - pe - 24 + 40 { u32_at(dirs + 32).unwrap_or(0) } else { 0 };
+    let Some(wixburn) = (0..sections).map(|k| pe + 24 + opt + 40 * k).find(|&s| head.get(s..s + 8) == Some(b".wixburn")) else { return Ok(None) };
+    let raw = u32_at(wixburn + 20).ok_or("a .wixburn section past the end of the file's start")? as usize;
+    let bad = |why: &str| format!("a WiX Burn bundle that cannot be read: {why}");
+    let h = |o: usize| u32_at(raw + o).ok_or(bad("its .wixburn section is past the end of the file's start"));
+    if h(0)? != 0x00F1_4300 { return Err(bad("its .wixburn section does not start with Burn's mark")); }
+    if h(4)? != 2 { return Err(bad(&format!("its .wixburn section is version {}, 2 is read", h(4)?))); }
+    let (stub, original_sig, original_sig_size, format, count) = (h(24)?, h(32)?, h(36)?, h(40)?, h(44)?);
+    if format != 1 { return Err(bad(&format!("its containers are of format {format}, not cabinets (1)"))); }
+    if count == 0 || count > 64 { return Err(bad(&format!("{count} containers"))); }
+    let sizes: Vec<u64> = (0..count as usize).map(|k| h(48 + 4 * k)).collect::<R<_>>()?;
+    // the UX container right after the engine's stub; the others after the whole engine: up to its first signature,
+    // or the one it has now, or (unsigned) its UX container (section.cpp)
+    let engine = if original_sig != 0 { original_sig + original_sig_size } else if signed != 0 { signed } else { stub + sizes[0] };
+    let mut at = vec![(stub, sizes[0])];
+    let mut o = engine;
+    for &s in &sizes[1..] { at.push((o, s)); o += s; }
+    if at.iter().any(|&(o, s)| o + s > file_len) { return Err(bad("a container past the end of the file")); }
+    Ok(Some(at))
+}
+
+/// An element's attributes in XML: each `name="value"` (or '...') of every `<tag ...>`, entities replaced
+fn xml_elements(xml: &str, tag: &str) -> Vec<BTreeMap<String, String>> {
+    let mut out = Vec::new();
+    let open = format!("<{tag}");
+    let mut rest = xml;
+    while let Some(i) = rest.find(&open) {
+        rest = &rest[i + open.len()..];
+        if !rest.starts_with(|c: char| c.is_whitespace() || c == '>' || c == '/') { continue; }
+        let end = rest.find('>').unwrap_or(rest.len());
+        let (mut a, mut attrs) = (&rest[..end], BTreeMap::new());
+        while let Some(eq) = a.find('=') {
+            let name = a[..eq].trim().to_string();
+            let v = a[eq + 1..].trim_start();
+            let Some(q) = v.chars().next().filter(|q| *q == '"' || *q == '\'') else { break };
+            let Some(close) = v[1..].find(q) else { break };
+            let value = v[1..1 + close].replace("&quot;", "\"").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
+            attrs.insert(name, value);
+            a = &v[close + 2..];
+        }
+        out.push(attrs);
+        rest = &rest[end..];
+    }
+    out
+}
+
+/// A file of a cabinet, by its name (without regard to case), read whole
+fn cab_file<F: std::io::Read + std::io::Seek>(c: &mut cab::Cabinet<F>, name: &str) -> R<Option<Vec<u8>>> {
+    let names: Vec<String> = c.folder_entries().flat_map(|f| f.file_entries().map(|e| e.name().to_string()).collect::<Vec<_>>()).collect();
+    let Some(n) = names.iter().find(|x| x.eq_ignore_ascii_case(name)) else { return Ok(None) };
+    let mut data = Vec::new();
+    std::io::Read::read_to_end(&mut c.read_file(n).map_err(|e| format!("{n}: {e}"))?, &mut data).map_err(|e| format!("{n}: {e}"))?;
+    Ok(Some(data))
+}
+
+/// [[extract]] cab of a WiX Burn bundle: the named files of its Windows Installer packages, each found by the name it
+/// installs as (without regard to case), into `to` under that name. A name two packages install with different
+/// bytes is refused. None when `src` is not a bundle
+fn burn(src: &std::path::Path, files: &[String], to: &std::path::Path) -> R<Option<usize>> {
+    use std::io::Read;
+    let io = |e: std::io::Error, p: &std::path::Path| format!("{}: {e}", p.display());
+    let mut f = std::fs::File::open(src).map_err(|e| io(e, src))?;
+    let len = f.metadata().map_err(|e| io(e, src))?.len();
+    let mut head = vec![0u8; len.min(1 << 20) as usize];
+    f.read_exact(&mut head).map_err(|e| io(e, src))?;
+    let Some(containers) = burn_containers(&head, len)? else { return Ok(None) };
+    let open = |k: usize| -> R<cab::Cabinet<std::io::BufReader<Window<std::fs::File>>>> {
+        let (start, len) = containers[k];
+        let f = std::fs::File::try_clone(&f).map_err(|e| io(e, src))?;
+        cab::Cabinet::new(std::io::BufReader::new(Window { f, start, len, pos: 0 })).map_err(|e| format!("container {k} of the bundle is not a cabinet that can be read: {e}"))
+    };
+    let manifest = cab_file(&mut open(0)?, "0")?.ok_or("its UX container has no manifest (0)")?;
+    let manifest = String::from_utf8_lossy(&manifest);
+    let index: BTreeMap<String, usize> = xml_elements(&manifest, "Container").into_iter()
+        .filter_map(|c| Some((c.get("Id")?.clone(), c.get("AttachedIndex")?.parse().ok()?))).collect();
+    // each payload in an attached container: its path in the bundle, its container and its name there
+    let payloads: Vec<(String, usize, String)> = xml_elements(&manifest, "Payload").into_iter().filter_map(|p| {
+        let k = *index.get(p.get("Container")?)?;
+        Some((p.get("FilePath")?.replace('/', "\\"), k, p.get("SourcePath")?.clone()))
+    }).collect();
+    let mut cabs: BTreeMap<usize, cab::Cabinet<std::io::BufReader<Window<std::fs::File>>>> = BTreeMap::new();
+    let mut payload = |path: &str| -> R<Vec<u8>> {
+        let (p, k, name) = payloads.iter().find(|(p, ..)| p.eq_ignore_ascii_case(path)).ok_or(format!("{path}: not among the bundle's payloads"))?;
+        if *k >= containers.len() { return Err(format!("{p}: in container {k}, which the bundle does not have")); }
+        if let std::collections::btree_map::Entry::Vacant(e) = cabs.entry(*k) { e.insert(open(*k)?); }
+        cab_file(cabs.get_mut(k).unwrap(), name)?.ok_or(format!("{p}: {name} is not in container {k}"))
+    };
+    // each file asked for, as each package installs it
+    struct Found { msi: String, long: String, key: String, size: i32, cabinet: String }
+    let mut found: BTreeMap<String, Vec<Found>> = BTreeMap::new();
+    let msis: Vec<String> = payloads.iter().filter(|(p, ..)| p.to_ascii_lowercase().ends_with(".msi")).map(|(p, ..)| p.clone()).collect();
+    let mut dbs = BTreeMap::new();
+    for m in &msis {
+        let db = crate::msi::Msi::read(payload(m)?).map_err(|e| format!("{m}: {e}"))?;
+        let (ft, mt) = (db.table("File").map_err(|e| format!("{m}: {e}"))?, db.table("Media").map_err(|e| format!("{m}: {e}"))?);
+        let mut media: Vec<(i32, String)> = mt.rows.iter().filter_map(|r| Some((mt.int(r, "LastSequence")?, mt.str(r, "Cabinet")?.to_string()))).collect();
+        media.sort();
+        for r in &ft.rows {
+            let (Some(key), Some(name), Some(size), Some(seq)) = (ft.str(r, "File"), ft.str(r, "FileName"), ft.int(r, "FileSize"), ft.int(r, "Sequence")) else { continue };
+            let long = name.rsplit('|').next().unwrap_or(name);
+            let Some(want) = files.iter().find(|w| w.eq_ignore_ascii_case(long)) else { continue };
+            let cabinet = media.iter().find(|(last, _)| *last >= seq).map(|x| x.1.clone()).ok_or(format!("{m}: {long}: no cabinet in its Media table holds sequence {seq}"))?;
+            found.entry(want.to_lowercase()).or_default().push(Found { msi: m.clone(), long: long.to_string(), key: key.to_string(), size, cabinet });
+        }
+        dbs.insert(m.clone(), db);
+    }
+    let mut n = 0;
+    for (want, at) in &found {
+        let mut first: Option<(Vec<u8>, String)> = None;
+        for Found { msi: m, long, key, size, cabinet } in at {
+            let cab_bytes = if let Some(stream) = cabinet.strip_prefix('#') {
+                dbs[m].cfb.stream(stream).ok_or(format!("{m}: its cabinet {stream} is not a stream in it"))??
+            } else {
+                payload(&format!("{}{cabinet}", m.rfind('\\').map(|i| &m[..=i]).unwrap_or("")))?
+            };
+            let mut c = cab::Cabinet::new(std::io::Cursor::new(cab_bytes)).map_err(|e| format!("{m}: {cabinet}: not a cabinet that can be read: {e}"))?;
+            let data = cab_file(&mut c, key)?.ok_or(format!("{m}: {long}: {key} is not in {cabinet}"))?;
+            if data.len() as i64 != *size as i64 { return Err(format!("{m}: {long}: {} bytes in {cabinet}, its File table says {size}", data.len())); }
+            match &first {
+                Some((d, other)) if *d != data => return Err(format!("{want}: two of the bundle's packages install it with different bytes ({other}, {m}): which one is not decided here")),
+                Some(_) => {}
+                None => first = Some((data, m.clone())),
+            }
+        }
+        let (data, _) = first.unwrap();
+        let name = &at[0].long;
+        if name.contains(['/', '\\']) || name == ".." || name == "." { return Err(format!("{name}: a name that leaves the folder")); }
+        let dst = to.join(name);
+        std::fs::write(&dst, data).map_err(|e| io(e, &dst))?;
+        n += 1;
+    }
+    Ok(Some(n))
+}
+
+#[cfg(test)]
+mod burn_tests {
+    use super::*;
+    use crate::msi::tests::{msi, I2, I4, S, SN};
+    use crate::msi::Cell;
+    /// A cabinet holding these files, stored
+    fn cabinet(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        let mut b = cab::CabinetBuilder::new();
+        let folder = b.add_folder(cab::CompressionType::None);
+        for (n, _) in files { folder.add_file(*n); }
+        let mut w = b.build(std::io::Cursor::new(Vec::new())).unwrap();
+        while let Some(mut f) = w.next_file().unwrap() {
+            let data = &files.iter().find(|(n, _)| *n == f.file_name()).unwrap().1;
+            std::io::Write::write_all(&mut f, data).unwrap();
+        }
+        w.finish().unwrap().into_inner()
+    }
+    /// A PE of no code with a .wixburn section, its two containers after it: unsigned, or with the engine's
+    /// signature (`signature` bytes) between them, as the header says when the engine was signed before they were put
+    fn bundle(ux: &[u8], attached: &[u8], signature: usize) -> Vec<u8> {
+        let mut b = vec![0u8; 0x400];
+        b[..2].copy_from_slice(b"MZ");
+        b[0x3C..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+        b[0x40..0x44].copy_from_slice(b"PE\0\0");
+        b[0x44..0x46].copy_from_slice(&0x14Cu16.to_le_bytes());
+        b[0x46..0x48].copy_from_slice(&1u16.to_le_bytes());
+        b[0x54..0x56].copy_from_slice(&224u16.to_le_bytes());
+        b[0x58..0x5A].copy_from_slice(&0x10Bu16.to_le_bytes());
+        let sig_at = if signature > 0 { (0x400 + ux.len()) as u32 } else { 0 };
+        let sec = 0x58 + 224;
+        b[sec..sec + 8].copy_from_slice(b".wixburn");
+        b[sec + 16..sec + 20].copy_from_slice(&0x200u32.to_le_bytes());
+        b[sec + 20..sec + 24].copy_from_slice(&0x200u32.to_le_bytes());
+        let mut h = Vec::new();
+        for x in [0x00F1_4300u32, 2, 0, 0, 0, 0, 0x400, 0, sig_at, signature as u32, 1, 2, ux.len() as u32, attached.len() as u32] { h.extend(x.to_le_bytes()); }
+        b[0x200..0x200 + h.len()].copy_from_slice(&h);
+        b.extend(ux);
+        b.extend(vec![0xEEu8; signature]);
+        b.extend(attached);
+        b
+    }
+    fn two_files() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        let (x, y) = (b"the x DLL".to_vec(), b"the y DLL, from a cabinet in the package".to_vec());
+        let file = vec![("File", S), ("Component_", S), ("FileName", S), ("FileSize", I4), ("Sequence", I2)];
+        let rows = vec![
+            vec![Cell::Str("F_CENTRAL_x".into()), Cell::Str("C".into()), Cell::Str("X~1.DLL|x.dll".into()), Cell::Int(x.len() as i32), Cell::Int(1)],
+            vec![Cell::Str("F_y".into()), Cell::Str("C".into()), Cell::Str("y.dll".into()), Cell::Int(y.len() as i32), Cell::Int(2)],
+        ];
+        let media = vec![("DiskId", I2), ("LastSequence", I4), ("Cabinet", SN)];
+        let mrows = vec![vec![Cell::Int(1), Cell::Int(1), Cell::Str("cab1.cab".into())], vec![Cell::Int(2), Cell::Int(2), Cell::Str("#inner.cab".into())]];
+        let package = msi(&[("File", file, rows), ("Media", media, mrows)], false, &[("inner.cab", cabinet(&[("F_y", y.clone())]))]);
+        let manifest = r#"<?xml version="1.0"?><BurnManifest><Container Id="WixAttachedContainer" Attached="yes" AttachedIndex="1" />
+            <Payload Id="ux" FilePath="wixstdba.dll" Packaging="embedded" SourcePath="u0" />
+            <Payload Id="pkg" FilePath="packages\pkg\pkg.msi" Packaging="embedded" SourcePath="a0" Container="WixAttachedContainer" />
+            <Payload Id="cab" FilePath="packages\pkg\cab1.cab" Packaging="embedded" SourcePath="a1" Container="WixAttachedContainer" /></BurnManifest>"#;
+        let ux = cabinet(&[("0", manifest.as_bytes().to_vec()), ("u0", b"MZ".to_vec())]);
+        let attached = cabinet(&[("a0", package), ("a1", cabinet(&[("F_CENTRAL_x", x.clone())]))]);
+        (ux, attached, [x, y].concat())
+    }
+    #[test]
+    fn a_bundles_files_by_the_names_they_install_as() {
+        let (ux, attached, xy) = two_files();
+        let d = std::env::temp_dir().join(format!("pisco-test-burn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("out")).unwrap();
+        // unsigned, and signed before its containers were put after it
+        for signature in [0, 100] {
+            let b = bundle(&ux, &attached, signature);
+            let c = burn_containers(&b, b.len() as u64).unwrap().unwrap();
+            assert_eq!(c, [(0x400, ux.len() as u64), ((0x400 + ux.len() + signature) as u64, attached.len() as u64)]);
+            std::fs::write(d.join("vcredist_x86.exe"), &b).unwrap();
+            let n = cab(&d.join("vcredist_x86.exe"), &["X.DLL".into(), "y.dll".into(), "z.dll".into()], &d.join("out")).unwrap();
+            assert_eq!(n, 2);
+            assert_eq!([std::fs::read(d.join("out/x.dll")).unwrap(), std::fs::read(d.join("out/y.dll")).unwrap()].concat(), xy);
+        }
+        // a cabinet is still read as one; an exe that is not a bundle is not one
+        std::fs::write(d.join("plain.cab"), &ux).unwrap();
+        assert_eq!(cab(&d.join("plain.cab"), &["0".into()], &d.join("out")).unwrap(), 1);
+        let mut pe = bundle(&ux, &attached, 0);
+        pe[0x58 + 224..0x58 + 232].copy_from_slice(b".text\0\0\0");
+        assert_eq!(burn_containers(&pe, pe.len() as u64).unwrap(), None);
+        // a bundle cut short
+        let b = bundle(&ux, &attached, 0);
+        assert!(burn_containers(&b[..b.len() - 1], b.len() as u64 - 1).unwrap_err().contains("past the end"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    /// tests/galaxy.sh: the named files (PISCO_BURN_FILES, `,` between) of a bundle (PISCO_BURN) into PISCO_BURN_OUT
+    #[test]
+    #[ignore = "tests/galaxy.sh runs it, with a bundle"]
+    fn burn_bundle() {
+        let src = std::path::PathBuf::from(std::env::var("PISCO_BURN").expect("PISCO_BURN"));
+        let to = std::path::PathBuf::from(std::env::var("PISCO_BURN_OUT").expect("PISCO_BURN_OUT"));
+        let files: Vec<String> = std::env::var("PISCO_BURN_FILES").expect("PISCO_BURN_FILES").split(',').map(String::from).collect();
+        std::fs::create_dir_all(&to).unwrap();
+        assert_eq!(cab(&src, &files, &to).unwrap(), files.len());
+    }
+    #[test]
+    fn manifest_elements() {
+        let e = xml_elements(r#"<a><Payload Id="1" FilePath='p\x &amp; y.msi'/><PayloadGroup Id="no"/><Payload
+            Id="2" SourcePath="a1">"#, "Payload");
+        assert_eq!(e.len(), 2);
+        assert_eq!((e[0]["FilePath"].as_str(), e[1]["Id"].as_str(), e[1]["SourcePath"].as_str()), ("p\\x & y.msi", "2", "a1"));
+    }
 }
 
 #[cfg(test)]
