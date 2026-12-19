@@ -26,7 +26,7 @@ fixtures/fmodex/build.sh $d "$dll" > $d/build.log 2>&1 || fail "fixtures/fmodex 
 BASE=windows-x86 tools/build-app.sh $d/fmodex.exe $d/wasm > $d/lift.log 2>&1 || fail "fixtures/fmodex did not build ($d/lift.log)"
 ln -sfn "$(cd "$banks" && pwd)" $d/Sounds   # the banks in the program's folder
 left=$(sed -n 's/^not lifted, each stops the app if reached: \([0-9]*\) instructions.*/\1/p' $d/lift.log)
-echo "lifted: ${left:-?} instructions not lifted (3DNow!'s, which the virtual CPU does not report)"
+echo "lifted: ${left:-?} instructions not lifted (3DNow!'s, which the virtual CPU does not report, and stores of a segment register on the /GS check's failure path)"
 samples() { python3 -I -c 'import hashlib, sys; d = open(sys.argv[1], "rb").read(); print(hashlib.sha256(d[d.find(b"data") + 8:]).hexdigest()[:16])' "$1"; }
 run() { # output, name of the run
   rm -rf $d/saves-$2; mkdir -p $d/saves-$2
