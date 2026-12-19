@@ -12,12 +12,13 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 /// What a page may build (docs/building-in-the-page.md#what-is-decided): pinned, dropped files on a base the bundle
-/// has; no [warmup], no [shaders] translate, no wasm64, no copy steps, no folder input
+/// has; no [warmup], no [shaders] translate or pipelines, no wasm64, no copy steps, no folder input
 fn check(root: &Path, r: &recipe::Recipe) -> R<()> {
     let base = recipe::load_base(root, &r.from)?;
     let no = |why: &str| Err(format!("{}: {why}: not built in a page", r.name));
     if r.shaders.is_some() { return no("[warmup] runs the app"); }
     if !r.translate.is_empty() { return no("[shaders] translate runs node"); }
+    if r.pipelines.is_some() { return no("[shaders] pipelines is not tried in a page"); }
     if r.width != "wasm32" { return no("width = \"wasm64\""); }
     if !r.source.adds.is_empty() { return no("a copy step takes a folder"); }
     if r.inputs.iter().any(|i| i.folder) { return no("a folder input"); }
