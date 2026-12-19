@@ -6,14 +6,16 @@ what it draws in Chrome (BS3): what it is made of, what it asks of Windows, the 
 the start's progress one fix at a time. The game's files, Microsoft's DLLs, lifted code, logs and pictures stay outside the repository: this page
 holds names, counts, sizes and hashes only.
 
-Where it stands: its code builds from an installed folder, and it starts in Node in strict mode as far as its
-Direct3D 11 device and swap chain. Then the module's memory is full: the game makes 50,176 constant buffers, and the
-runtime keeps up to 1 MiB for each ([below](#the-constant-buffers)). With the buffers' rings cut to 16 KiB by hand, a
-trial that is not in the code, it goes on, and in Chrome on an Apple M1's GPU **it plays its logos' films and draws
-its main menu, which answers the keyboard and the mouse** ([In Chrome](#in-chrome)). A new game loads its first
+Where it stands: its code builds from an installed folder, and it starts in Node in strict mode. In Chrome on an
+Apple M1's GPU, with the code as it is, **it plays its logos' films and draws its main menu, which answers the
+keyboard and the mouse** ([In Chrome](#in-chrome)). The game makes 50,176 constant buffers, which filled the
+module's memory until a constant buffer cost nothing before it is written
+([below](#the-constant-buffers)). A new game loads its first
 level, plays its opening (the film in the plane, the title, the sea seen from under water) and gives the player the
-game: at the surface, "Press W, S, A and D to MOVE". Much of that scene is not drawn yet. The recipe names the
-installer and its steps, but `pisco build` has not made its image yet.
+game: at the surface, "Press W, S, A and D to MOVE". Much of that scene is not drawn yet. In four of six runs in
+Chrome the player drowned before it, as on some Windows PCs: the game's own fault when frames are long, which the
+recipe's `longest_frame` keeps from it ([The opening and long frames](#the-opening-and-long-frames)). The recipe
+names the installer and its steps, but `pisco build` has not made its image yet.
 
 ## The files
 
@@ -270,8 +272,8 @@ device.
 | 9 | `IMM32` | `D3D11CreateDevice`: the game's window is made (1030x800, a client area of 1024x768), AMD's and NVIDIA's libraries are looked for, and the device is asked for. Nothing answered for Direct3D 11 in a 32-bit app |
 | 10 | Direct3D 11 and DXGI for 32-bit apps (the library `d3d11`) | **the memory is full.** The device is made (feature level 11_0), then a swap chain of 1920x1200 through `CreateSwapChainForHwnd`, and deferred contexts are asked for and refused. Then the game makes its pools of constant buffers. `HeapAlloc` refuses 2,067 bytes with the module's 4 GiB in use, `operator new` throws `std::bad_alloc`, and nothing catches it |
 
-Past that stop, with the rings of the buffers cut to 16 KiB, a trial that is not in the code ([the constant
-buffers](#the-constant-buffers)):
+Past that stop, first with the rings of the buffers cut to 16 KiB by hand, a trial that was never in the code, and
+since #373 with the code as it is ([the constant buffers](#the-constant-buffers)):
 
 | # | Fixed | Then the start stops at |
 |---|---|---|
@@ -281,8 +283,9 @@ buffers](#the-constant-buffers)):
 | 14 | `OpenThread` | a call to address 0 at 0x10deabcf. The "Renderer" thread starts, pipeline states are made, and the exe compiles the Flash interface's vertex shader from source (`D3DCompile`, `vs_4_0`). The lifted compiler answers `E_OUTOFMEMORY` and the exe uses the blob it did not get. The runtime gave regions (`VirtualAlloc`) below 2 GiB only, to every 32-bit app |
 | 15 | a large-address-aware exe (this one is) is given regions up to 4 GiB | **nothing: the game shows frames.** 74,517 frames presented in the 6 minutes 45 s the run was left on, each the same work: 383 buffer writes, Bink decoding on the game's thread, the picture's texture written, draws. What the picture is has not been seen: the run has the null GPU |
 
-Two pixel shaders of those frames are not translated by the host: `dcl_indexRange` (hashes
-069c35f6948d6f69fb52cdb1a819c698 and 6f3c7c4038ba963e49396f47d98ee6df).
+Two pixel shaders of those frames were not translated by the host then: `dcl_indexRange` (hashes
+069c35f6948d6f69fb52cdb1a819c698 and 6f3c7c4038ba963e49396f47d98ee6df). The translator has had them since #369:
+no shader of the menu or of the level's opening is left untranslated.
 
 ### The constant buffers
 
@@ -303,10 +306,32 @@ constant buffer is written once in 38 frames on average; the buffer written most
 to make a buffer cost what it is used for: nothing until it is written, and copies as the writes ask for them. The
 same holds for the back end's GPU buffers, 64 KiB longer than the ring each.
 
+**That fix is in the code (#373)**: a constant buffer has no memory until it is first written or bound, then a slot
+of its size in slabs shared by all ([ezengine.md](ezengine.md#what-direct3d-11s-constant-buffers-cost)). The game
+runs from the code as it is. Two runs in Chrome on the M1's GPU, a new game up to the surface (2026-12-19), beside
+a run with the trial:
+
+| | The code as it is | The trial (rings of 16 KiB) |
+|---|---|---|
+| The module's memory at the main menu | 1,327 MiB | 2,077 MiB |
+| in the level | 3,517 MiB of the 4,096 | 3,190 MiB |
+| Constant buffers | 50,176 made, 12,288 given a slot: 20 MiB in 5 slabs | 16 KiB each |
+| Waits for the GPU | none in 30,276 frames | 12 a frame (in Node) |
+| Frames a second at the surface, 340 to 360 draws a frame | 92 to 114 | 60 to 70 |
+| Sent to the GPU a frame at the surface | 0.96 MiB in about 120 writes | not counted |
+
+**What is left is the other dynamic buffers.** Loading the level, the game makes 1,363 dynamic vertex and index
+buffers, 81 MiB by their own sizes, 1,327 of them in one second. Each still gets copies up to 1 MiB: 1,197 MiB of
+the module's memory after loading and 1,246 MiB at the surface, 15 times their size. The back end's GPU buffers go
+from 19 of 48 MiB to 1,346 of 1,213 MiB in that second. That is why the module's memory more than doubles when a new
+game starts, and why the level takes 330 MiB more than with the trial, whose 16 KiB a constant buffer were 784 MiB.
+579 MiB of the module's 4 GiB are free in the first level; a larger level may not fit.
+
 ## In Chrome
 
-All of this is with the buffers' rings cut to 16 KiB by hand, from a folder, in headless Chrome 159 on an Apple M1
-(`GPU=host`: WebGPU on Metal) and on SwiftShader. Pictures are described, not kept.
+All of this is from a folder, in headless Chrome 159 on an Apple M1 (`GPU=host`: WebGPU on Metal) and on
+SwiftShader. It was first seen with the buffers' rings cut to 16 KiB by hand; the code as it is gives the same
+pictures since #373. Pictures are described, not kept.
 
 What stopped it between "frames are presented" in Node and a picture, in order:
 
@@ -343,13 +368,11 @@ Seen, on the M1's GPU and the same on SwiftShader:
   surface. No key was pressed there yet.
 - **WebGPU refused three things in the level** ([below](#the-levels-draws)), 21,000 errors in 140 s, and the
   draws they belonged to were lost. It refuses none of them now.
-- **Back at the menu.** In two of three runs in Chrome the game left the level seconds after the surface: a
-  loading screen, then its main menu, which answered the keys. One of the two had two processors (a trial before
-  the recipe said four) and no key pressed; the other four, and W held from under water. The third, with four and
-  no key, stayed at the hint for the 2 min it was watched. In Node, where nothing is drawn, three runs of the same
-  sessions never left the level. Not explained. Four more runs with four processors and no key, one without the
-  fixes below and three with them, all left it where the swim ends: the sea from below with the fire's orange
-  light on its surface, a white picture for about a second, the loading screen, the menu.
+- **Back at the menu.** In four of six runs in Chrome the game left the level about when the surface was reached: a
+  loading screen, then its main menu, which answered the keys. The player had drowned:
+  [the opening and long frames](#the-opening-and-long-frames). Four more runs, one without the draws' fixes below
+  and three with them, left it the same way: the sea from below with the fire's orange light on its surface, a
+  white picture for about a second, the loading screen, the menu.
 - **New pipelines, a first run.** The game makes 1,388 pixel and 651 vertex shaders (about 430 and 120 different) on
   its loading screen, and 5 input layouts before them; the 31 s after the plane's film meet most of the 389
   pipelines of a run. With every draw waiting for its pipeline (`pipelines=wait`), the longest frame there was 2.3 to
@@ -364,8 +387,8 @@ Seen, on the M1's GPU and the same on SwiftShader:
   the modes that fit the recipe's display ([spec](spec/platforms/windows.md)), and the game makes its swap chain at
   1280x720: the films fill it.
 
-Two pixel shaders of the menu's frames are not translated (`dcl_indexRange`, below): their draws are skipped, and
-what they would add to the picture is not known.
+Two pixel shaders of the menu's frames were not translated when these pictures were looked at (`dcl_indexRange`):
+their draws were skipped. They are translated now (#369); the menu's picture was not compared again.
 
 `fixtures/d3d11-formats` is a program of our own with the same four faults in it (`tests/run.sh d3d11formats`,
 `d3d11formatsgfx`).
@@ -406,6 +429,16 @@ water, the menu again; 1.2 to 1.4 million draws a run):
 The surface, with the fire, the plane's tail and the lighthouse, was not reached in these runs (back at the menu,
 above), so what the three kinds of draws add to it has not been seen yet.
 
+One of four later runs skipped 3 draws for "no graphics pipeline state", in the frames in which the game leaves the
+level. A run with a trial log showed the cause at the same moment: the game let go of a buffer on another thread,
+and the runtime flushed the immediate context's words from that thread, in the middle of a draw being said on the
+drawing thread (its pipeline state and tables went with the batch before). A resource's end now waits for the
+context's next flush on its own thread. `fixtures/d3d11-draws` draws 2,000 times while another thread makes
+buffers and lets go of them: before, 757 of its draws were skipped; the null back end (Node) now counts such a draw
+as inconsistent. With main of 2026-12-19 (the constant buffers' slabs, four processors) and this, three runs of
+the same session in one Chrome profile made 3.3 million draws each: no WebGPU error, no draw skipped. All three left
+the level at the end of the swim (the machine busy with other builds: a load of 7 to 24).
+
 ### The task threads
 
 The game has a task manager with four threads (`TaskManagerThread`), made the first time a task is handed over, and
@@ -421,16 +454,81 @@ processors its recipe names, `cpu.processors`, and of one when the recipe names 
 ([spec](spec/platforms/windows.md#the-processors)). This recipe says four. `fixtures/win32api` prints what the five
 functions say, with a recipe that says nothing and with one that says four (`tests/run.sh win32api`).
 
+### The opening and long frames
+
+After the film in the plane the picture rises through the water for 31 s. In four of six runs in Chrome it then
+reached the surface, dropped back under water, and 37 to 38 s after the film's end the game opened its entry level:
+a loading screen, then the main menu. The game's script package has a death screen followed by `open entry`.
+Players report the same of this release on Windows PCs, "the drowning glitch", and got past it with a lower
+resolution. It is the game's fault, and it shows when frames are long.
+
+What decides it was measured in Node, where nothing is drawn and a frame takes 4 to 7 ms. A local trial, not in the
+code, made every present sleep after the film's end:
+
+| Frames after the film | The game |
+|---|---|
+| 4 to 7 ms (no sleep), 4 runs | stays in the level; the surface's sounds start 31.1 s after the film |
+| 43 ms for 30 s | stays |
+| 59 ms for 30 s | stays |
+| 80 ms for 30 s | leaves at 37.8 s |
+| 143 ms for 30 s | leaves at 37.4 s |
+| 275 ms for 28 s, 2 runs (one with W held) | leaves at 37.2 s |
+| 4 frames of 255 ms | stays |
+| 7 frames of 400 ms | leaves at 37.9 s |
+
+The game counts no more than about 67 ms (1/15 s) of its own time for a frame: what a longer frame took beyond
+that is lost to the player's rise, while the opening's camera and its end follow the real clock. A sound the game
+starts 7.8 s after the film in a fast run starts 9.6 s after it at 80 ms a frame, 15.9 s at 143 ms and 26 s at
+275 ms. 0.75 s lost is survived, 2.5 s is not. On a virtual clock (`SW_CLOCK`), where every frame is 16.7 ms
+whatever it took, a run in Chrome reached the surface and stayed.
+
+In Chrome the long frames are those in which pipelines are made: the level asks for 583 pipeline states in its
+first 32 s, 326 of them in the first 10 s. The three runs that left by themselves had 1 to 39 frames a second for
+6 to 20 s after the film; the run that stayed never fell under 49.
+
+**The recipe now says `[quirks] longest_frame = 50`** ([spec](spec/platforms/windows.md#the-time-between-two-frames)):
+between two frames no more than 50 ms pass on any clock the game reads, and the sound is mixed by the same clock.
+A frame of 275 ms is then 50 ms for the camera as for the player, and the opening only takes longer. With it, in
+Node:
+
+| Frames after the film | The game |
+|---|---|
+| no sleep | stays; the surface's sounds start 31.2 s after the film |
+| 80 ms for 30 s | stays; 41.1 s |
+| 143 ms for 30 s | stays; 50.0 s |
+| 275 ms for 30 s | stays; 55.8 s |
+
+Each run was left on for two minutes or more after the film. The film itself keeps its length: with 143 ms a frame
+for its first 25 s it took 68.0 s of the host's time, of which 15.5 s did not pass, so 52.5 s for the game, as in a
+run that is not slowed. Its sound is mixed by the same clock. In a run that is not slowed 3.3 s do not pass up to
+the film: frames of the loading screen and the change to the level.
+
+In Chrome on the M1's GPU with the quirk, each run on a new profile, so with no pipeline made before:
+
+| Run | The game |
+|---|---|
+| the same trial: 3 to 5 frames a second for 28 s after the film | stays; the surface's sounds 57.5 s after the film; no entry level in the 107 s it was watched |
+| the code as it is, 2 runs | stays, the hint to move on screen; the surface's sounds 32.5 s after the film in the run that logged them |
+
+In those two runs no 3 s after the film had fewer than 89 frames a second: since the buffers' fixes the long frames
+are far fewer than in the six runs above, which all had the trial's rings. A run in Chrome with the code as it is
+and without the quirk was not made, so how often the game would still drown there is not known.
+
+Not done: a hidden tab (frames stop there as in the fixture's frame that waits with no time-out, but it was not
+tried in a browser), and listening to what the sound does when the clock stands.
+
 ## What it needs next
 
-- **Buffers that cost what the app asked for** ([the constant buffers](#the-constant-buffers)): the stop today.
-- **Two pixel shaders** with `dcl_indexRange`, which the host does not translate.
-- **The level**: why the game goes back to its menu in Chrome, and playing it: moving, the lighthouse, the
-  bathysphere.
-- **Exceptions in 32-bit code.** No C++ exception was thrown up to the frames, and no structured one but those
-  that name a thread (above; a fourth names the "Renderer" thread), which must go on returning to the code after `RaiseException`. The exe imports
-  `_CxxThrowException` and `__CxxFrameHandler3` from `msvcr110.dll`, which is lifted, so a throw will run
-  Microsoft's own unwinder over the lifted frames.
+- **Dynamic vertex and index buffers that cost what the app asked for** ([the constant
+  buffers](#the-constant-buffers)): 81 MiB of them take 1,246 MiB of the module's memory and as much on the GPU.
+  The first level fits, with 579 MiB to spare.
+- **The level**: pipelines made without long frames (the sound stops for what a frame takes beyond 50 ms), and
+  playing it: moving, the lighthouse, the bathysphere.
+- **CPU faults as exceptions.** Exceptions of 32-bit code work now (`tests/run.sh seh32`): the `fs:[0]` chain,
+  `RaiseException`, `RtlUnwind`, C++ exceptions through the lifted `msvcr110.dll`, `__try`. None was thrown up to
+  the level but those that name a thread. An access violation, a division by zero or an illegal instruction is not
+  raised as an exception yet and stops the app; one of the game's `__except` blocks tests for an illegal
+  instruction after a `cpuid` probe. It was not reached.
 - **`pisco build` of the recipe**: an image of 22 GB. The recipe has not been built that way yet; its lift from
   the image's own files should be the one measured here, since the files are the same by sha256.
 - Not looked at yet: whether sound is heard, input in the game, saves, and how fast it is.
@@ -442,5 +540,5 @@ functions say, with a recipe that says nothing and with one that says four (`tes
 | BS0 | the census: this page | done |
 | BS1 | builds: the recipe, its code lifted and compiled | from an installed folder (`tests/run.sh bioshock`); the recipe's image not yet made by `pisco build` |
 | BS2 | starts in Node, strict | as far as the Direct3D 11 device and swap chain; then the memory is full |
-| BS3 | the first frame in Node (the null GPU), then in Chrome | with the buffers' rings cut to 16 KiB by hand: frames in Node, and in Chrome the logos' films and the menu, drawn as they should be. In the code as it is, the memory is full first |
-| BS4 | the menu, sound, a level | the menu answers the keyboard and the mouse (with the same trial); a new game loads its first level, plays its opening and shows the hint to move, with much of the scene not drawn. Sound not listened to |
+| BS3 | the first frame in Node (the null GPU), then in Chrome | frames in Node, and in Chrome the logos' films and the menu, drawn as they should be: first with the buffers' rings cut to 16 KiB by hand, and with the code as it is since #373 |
+| BS4 | the menu, sound, a level | the menu answers the keyboard and the mouse; a new game loads its first level, plays its opening and shows the hint to move, with much of the scene not drawn; the recipe holds the clock at 50 ms a frame, without which the game drowns its player after long frames. Sound not listened to |

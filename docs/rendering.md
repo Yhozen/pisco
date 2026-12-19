@@ -514,8 +514,8 @@ module the page made was given a branch no run takes, with a constant of that ru
 | `pipelines=40`, foresight, as above (1 run) | 4 | 43 ms | 86 ms | 4.6 s | 1,584 |
 | `pipelines=40`, translations and record shipped (1 run) | 0 | 0 | 54 ms | 0.45 s | 1,209 |
 
-The loading screen kept 24.0 to 24.9 frames a second with foresight and without. The game makes its shaders in about
-3 s when it starts; foresight compiled the 550 different ones in about 29 s, before the film. A shipped record is by
+The loading screen kept 24.0 to 24.9 frames a second with foresight and without. The game makes its shaders in
+about 3 s when that screen starts; foresight compiled the 550 different ones in about 29 s, before the film. A shipped record is by
 far the better first run: the warm-up makes the very pipelines the draws ask for, where foresight makes their shaders.
 
 ### Not done
