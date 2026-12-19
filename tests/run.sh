@@ -131,9 +131,48 @@
 #            this machine's clang; the cases that differ are tests/a64svc/known.txt's. a2c-rt.c's copy has the same lines
 #   a64bench tests/a64bench/run.sh: fixtures/a64bench (seven workloads, among them Objective-C-shaped message sends
 #            and C++-shaped virtual calls) built for aarch64 Linux, lifted, compiled for this machine and run; each
-#            checksum must be the host's. Then, with Unicorn, tools/aotjit/run.sh: a JIT's profile, the mix of JIT
+#            checksum must be the host's, also lifted with LIFTER_A64_LOCALS=1. Then, with Unicorn, tools/aotjit/run.sh: a JIT's profile, the mix of JIT
 #            and lifted code, the lift with the call targets the JIT saw; the same checksums. About 40 s, 5 without
 #            Unicorn. Skipped without clang's AArch64 target or ld.lld. Their times in wasm: tools/perf/a64/ab.sh
+#   a64calls tests/a64calls/run.sh: a function that makes 2,000 calls, lifted without options: its checksums the host's,
+#            each call's check returns from the chunk when the call comes back elsewhere (not a jump to its dispatch
+#            switch), its chunk compiled for wasm32 within a minute; with capstone for python3, tools/multiisa/a2c/a2c.py
+#            writes the lifter's C for it and for fixtures/a64bench. About 20 s. Skipped without clang's AArch64 and
+#            wasm32 targets or ld.lld
+#   a64hle   tests/a64hle/run.sh: fixtures/a64copy (copies and fills through ldp/stp loops of q registers) lifted as
+#            it is and with LIFTER_A64_HLE (its two routines done by the host as memcpy and memset), compiled for this
+#            machine; both checksums must be the host's. About 1 s. Skipped like a64bench
+#   a64flags tests/a64flags/run.sh: fixtures/a64flags (a compare whose flags fall through into another function's
+#            code) and fixtures/a64bench lifted with LIFTER_A64_FLAGS=abi (the flags in each chunk's locals) and
+#            compiled for this machine; the results must be the fixture's and the host's. About 3 s. Skipped like a64bench
+#   a64fma   tests/a64fma/run.sh: rt/linux-a64/a64.h's FMLA and FMADD (one rounding, Arm's NaNs) built for wasm
+#            against the same built for this machine, on 2 million cases; again built with relaxed SIMD
+#            (-DA64_WASM_RELAXED_FMA), single and double precision, when this Node's relaxed multiply-add is fused
+#            and this clang has it (16 or later). About 2 s. Skipped without clang's wasm32 target, wasm-ld or node
+#   a64xregs tests/a64xregs/run.sh: LIFTER_A64_XREGS=scalar (x0-x30 as 32 globals, not the array X): fixtures/a64xregs
+#            (svc #0x80 between register writes and reads), fixtures/a64copy with the host's memcpy and memset, and
+#            fixtures/a64bench, with the flags local too, compiled for this machine; then the JIT's mix where Unicorn
+#            is. The results must be the fixture's and the host's. About 25 s. Skipped like a64bench
+#   a64ic    tests/a64ic/run.sh: the lifter's inline caches (LIFTER_A64_IC): fixtures/a64ic (a copy that branches on
+#            fcmp's flags; copies that write memory atomically or a SIMD register, then miss) with and without them,
+#            compiled for this machine, must give the fixture's results; then, with clang's wasm32 target, wasm-ld and
+#            node, a frame of 512 call sites must give C's checksum and run in under 0.6 of the lift without them. About
+#            15 s. Skipped without clang's AArch64 target, ld.lld, llvm-nm or llvm-objdump
+#   a64a2w   tests/a64a2w/run.sh: tools/aotjit/a2w.py (a simple AArch64-to-wasm translator, the JIT tools/aotjit/vsjit.sh
+#            measures pisco against) on fixtures/a64bench, its registers in locals and in memory: the integer
+#            workloads' checksums in Node must be the straight C's. About 8 s. Skipped without clang's AArch64 and
+#            wasm32 targets, ld.lld, wasm-ld, node or python3's capstone
+#   a64hyb   tests/a64hyb/run.sh: tools/aotjit/hybrid.sh's mix of a2w.py's code and pisco's lifted code in one wasm
+#            process, with four sets of hot chunks (the send, some methods, the loops, nearly all): fib's, objc's and
+#            virt's checksums must be the JIT's and the lifted code's. About 25 s. Skipped as a64a2w is, or without
+#            llvm-nm
+#   a64live  tests/a64live/run.sh: tools/aotjit/live.sh tiers fib, objc and virt up from a2w.py's JIT to pisco's lifted
+#            code while each runs, in one wasm process, on the JIT's own profile: the checksums must stay the same and
+#            the tiered functions must leave the JIT; and fixtures/a64mega's call site with 64 targets, of which the
+#            JIT's profile must keep at least 40; and its frame-sized sends, lifted in the background while 200 frames
+#            go on; and fixtures/a64interp's bytecode interpreter (a switch's jump table). Its limits on a lift's
+#            time are in this machine's time to compile a function of 2,000 calls. About 2.5 min. Skipped as a64a2w
+#            is, or where clang has no [[clang::noinline]] on a statement or wasm-ld no --table-base
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again); the exe with its DLL and
 #            fixtures/cxx as 32-bit llvm-mingw programs, C++ exceptions through their DWARF unwinder included
@@ -394,11 +433,13 @@
 #            context (the lists' state kept and cleared as asked)
 #   d3d11poolsgfx  the same in headless Chrome (WebGPU): the frame read back (its checksum, 10 cells) and the
 #            measurements are expected-pools.txt's for both. Not a default step
-#   d3d11cbs tests/gfx/d3d11-cbs.sh: what Direct3D 11's constant buffers cost, on fixtures/d3d11-many/cbs.c: 50,000
-#            constant buffers made, a fifth of them written (3,072 writes a frame, two buffers 32 times a frame each),
-#            immutable ones and one never written drawn with. Both widths, strict in Node with SW_GPU_VERIFY=1 and
-#            SW_D3D11_STATS=1: expected-cbs.txt's lines, no write not reported, the buffers' guest memory and the GPU
-#            buffers the page would make at most 24 MiB each, no wait for the GPU in a frame
+#   d3d11cbs tests/gfx/d3d11-cbs.sh: what Direct3D 11's buffers with slots from the slabs cost, on
+#            fixtures/d3d11-many/cbs.c (50,000 constant buffers made, a fifth of them written: 3,072 writes a frame,
+#            two buffers 32 times a frame each; immutable ones and one never written drawn with) and dyn.c (1,400
+#            dynamic vertex and index buffers, 83 MiB, written once; 64 written twice a frame with DISCARD, one a
+#            square at a time with NO_OVERWRITE). Both widths, strict in Node with SW_GPU_VERIFY=1 and
+#            SW_D3D11_STATS=1: expected-<program>.txt's lines, no write not reported, the buffers' guest memory and the
+#            GPU buffers the page would make at most 24 MiB each for cbs, 128 for dyn, no wait for the GPU in a frame
 #   d3d11cbsgfx  the same in headless Chrome (WebGPU): every cell of the frame read back right, its checksum. Not a
 #            default step
 #   d3d11formats  tests/gfx/d3d11-formats.sh: what a Direct3D 11 game needed between presenting frames and its
@@ -516,7 +557,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard build layout gen pagebuild spec store bigapp relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench win32 win32api win64 seh32 seh32dll ucrt wasapi winaudio rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats d3d11draws pipelines d3d11pipes d3d11pipesgfx"
+default="guard build layout gen pagebuild spec store bigapp relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic win32 win32api win64 seh32 seh32dll ucrt wasapi winaudio rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats d3d11draws pipelines d3d11pipes d3d11pipesgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1058,6 +1099,17 @@ for s in ${*:-$default}; do case $s in
   a64insn) if why=$(tools/proofs/a64/check.sh can); then step a64insn tools/proofs/a64/check.sh test out/a64insn; else echo "skip  a64insn: $why"; fi ;;
   a64svc) if command -v clang > /dev/null; then LINES_SHOWN=2 step a64svc tests/a64svc/run.sh; else echo "skip  a64svc: no clang"; fi ;;
   a64bench) if clang -print-targets 2> /dev/null | grep -q aarch64 && command -v ld.lld > /dev/null; then step a64bench tests/a64bench/run.sh; else echo "skip  a64bench: no clang with its AArch64 target, or no ld.lld"; fi ;;
+  a64calls) if clang -print-targets 2> /dev/null | grep -q aarch64 && clang -print-targets 2> /dev/null | grep -q wasm32 && command -v ld.lld > /dev/null; then step a64calls tests/a64calls/run.sh; else echo "skip  a64calls: no clang with its AArch64 and wasm32 targets, or no ld.lld"; fi ;;
+  a64hle) if clang -print-targets 2> /dev/null | grep -q aarch64 && command -v ld.lld > /dev/null; then step a64hle tests/a64hle/run.sh; else echo "skip  a64hle: no clang with its AArch64 target, or no ld.lld"; fi ;;
+  a64flags) if clang -print-targets 2> /dev/null | grep -q aarch64 && command -v ld.lld > /dev/null; then step a64flags tests/a64flags/run.sh; else echo "skip  a64flags: no clang with its AArch64 target, or no ld.lld"; fi ;;
+  a64fma) if clang -print-targets 2> /dev/null | grep -q wasm32 && command -v wasm-ld > /dev/null && command -v "${NODE:-node}" > /dev/null; then step a64fma tests/a64fma/run.sh; else echo "skip  a64fma: no clang with its wasm32 target, no wasm-ld or no node"; fi ;;
+  a64xregs) if clang -print-targets 2> /dev/null | grep -q aarch64 && command -v ld.lld > /dev/null; then step a64xregs tests/a64xregs/run.sh; else echo "skip  a64xregs: no clang with its AArch64 target, or no ld.lld"; fi ;;
+  a64ic) if clang -print-targets 2> /dev/null | grep -q aarch64 && command -v ld.lld > /dev/null && command -v llvm-nm > /dev/null && command -v llvm-objdump > /dev/null; then step a64ic tests/a64ic/run.sh; else echo "skip  a64ic: no clang with its AArch64 target, ld.lld, llvm-nm or llvm-objdump"; fi ;;
+  a64a2w) if clang -print-targets 2> /dev/null | grep -q aarch64 && clang -print-targets 2> /dev/null | grep -q wasm32 && command -v ld.lld > /dev/null && command -v wasm-ld > /dev/null && command -v "${NODE:-node}" > /dev/null && python3 -c 'import capstone' 2> /dev/null; then step a64a2w tests/a64a2w/run.sh; else echo "skip  a64a2w: no clang with its AArch64 and wasm32 targets, ld.lld, wasm-ld, node or python3's capstone"; fi ;;
+  a64hyb) if clang -print-targets 2> /dev/null | grep -q aarch64 && clang -print-targets 2> /dev/null | grep -q wasm32 && command -v ld.lld > /dev/null && command -v wasm-ld > /dev/null && command -v llvm-nm > /dev/null && command -v "${NODE:-node}" > /dev/null && python3 -c 'import capstone' 2> /dev/null; then step a64hyb tests/a64hyb/run.sh; else echo "skip  a64hyb: no clang with its AArch64 and wasm32 targets, ld.lld, wasm-ld, llvm-nm, node or python3's capstone"; fi ;;
+  a64live) if clang -print-targets 2> /dev/null | grep -q aarch64 && clang -print-targets 2> /dev/null | grep -q wasm32 && command -v ld.lld > /dev/null && command -v wasm-ld > /dev/null && command -v "${NODE:-node}" > /dev/null && python3 -c 'import capstone' 2> /dev/null; then
+    if why=$(tests/a64live/run.sh can); then step a64live tests/a64live/run.sh; else echo "skip  a64live: $why"; fi
+  else echo "skip  a64live: no clang with its AArch64 and wasm32 targets, ld.lld, wasm-ld, node or python3's capstone"; fi ;;
   win32)  LINES_SHOWN=6 step win32 win32 ;;
   win32api) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=3 step win32api win32api; else echo "skip  win32api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   win64)  step win64 win64 ;;
