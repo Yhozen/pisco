@@ -866,7 +866,7 @@ IMP(vulkan_1, vkUpdateDescriptorSets) { // (device, write count, writes, copy co
   }
 }
 
-// ---- pipeline layouts: root signatures (RTS0 version 1.0, as rt/windows-x64/d3d11.c writes them) ----
+// ---- pipeline layouts: root signatures (RTS0 version 1.0, as rt/windows/d3d11.c writes them) ----
 // parameter 0: the push constants, 32-bit root constants at (space GPU_PUSH_SPACE, register 0); then for each set s its
 // CBV/SRV/UAV table and its sampler table, a range for each binding at (space s, register = binding), its offset the
 // binding's slot. Every parameter is visible to every stage.

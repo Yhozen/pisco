@@ -29,3 +29,30 @@ GDK's console build, whose kernel is a Windows one).
 matched without regard to case. A key exists when a value is in it or below it, and its subkeys are the keys of
 the values below it, listed by name; every other key is missing. `base/windows-x86` and `base/windows-x64` read the
 same registry.
+
+## Direct3D 11 and DXGI
+
+`base/windows-x64` answers for `d3d11.dll` and `dxgi.dll` itself. `base/windows-x86` has them as the library
+`d3d11`: a recipe of a 32-bit Direct3D 11 app names it (`libraries = ["d3d11"]`), and an app that loads `dxgi.dll`
+by name finds it then. Both give the same Direct3D 11:
+
+- One adapter, a hardware one. `D3D11CreateDevice` takes the first of the app's feature levels from 9_1 to 11_1
+  (11_0 when it names none).
+- The device is an `IDXGIDevice`; its adapter's parent is the factory (`IDXGIFactory` to `IDXGIFactory2`), and
+  `CreateSwapChain` and `CreateSwapChainForHwnd` take the device. A swap chain of size 0 takes its window's client
+  area, at creation and in `ResizeBuffers`.
+- Shaders are DXBC (shader models 4 and 5). An image may carry their translation ([recipe.md](../recipe.md#shaders));
+  a host translates the others when the app makes them.
+- Deferred contexts are refused: `CreateDeferredContext` fails with `E_NOTIMPL` and gives no context.
+
+Direct3D 12 is `base/windows-x64`'s only: on `base/windows-x86` a swap chain is made for a Direct3D 11 device.
+
+The display differs, as the bases' windows do:
+
+| | `base/windows-x86` | `base/windows-x64` |
+|---|---|---|
+| `IDXGIAdapter::EnumOutputs` | one output, `\\.\DISPLAY1`, whose desktop is the screen (`run.display`) | none (`DXGI_ERROR_NOT_FOUND`) |
+| `GetDisplayModeList` | 16 sizes from 640x480 to 1920x1200, at 60 Hz, for the formats a display shows | |
+| `SetFullscreenState` | the window fills the screen at the swap chain's size, and goes back to its place | accepted; the state stays windowed |
+| `ResizeTarget` | the window's client area takes the size (`WM_SIZE`) | not answered (`E_NOTIMPL`) |
+

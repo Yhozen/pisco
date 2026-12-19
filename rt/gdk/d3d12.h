@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The D3D12 front end's objects (rt/gdk/d3d12.c), for the files that add methods to them: the console's
-// (rt/xbox-series/d3d12x.c, xg.c) and the PC's swap chains (rt/windows-x64/dxgi_swapchain.c).
+// (rt/xbox-series/d3d12x.c, xg.c) and the PC's swap chains (rt/windows/dxgi_swapchain.c).
 #pragma once
 #include <time.h>
 #include "rt.h"

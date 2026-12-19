@@ -263,16 +263,16 @@ u64 rt_msvcrt_argv(int *out_argc) {
   // argv from the command line, split on spaces (quotes keep spaces)
   int argc = 0;
   if (!argv_g) {
-    char *cl = strdup(rt_command_line), *p = cl; u64 *v = calloc(64, 8);
+    char *cl = strdup(rt_command_line), *p = cl; u64 v = (uptr)calloc(64, 8);   // (an array of the guest's pointers: 4 bytes each for a 32-bit one)
     while (*p && argc < 63) {
       while (*p == ' ') p++;
       if (!*p) break;
       char *start = p, *o = p; int q = 0;
       while (*p && (q || *p != ' ')) { if (*p == '"') q = !q; else *o++ = *p; p++; }
       if (*p) p++;
-      *o = 0; v[argc++] = (uptr)strdup(start);
+      *o = 0; MP(v + (u64)PTR_SIZE * (u64)argc++) = (uptr)strdup(start);
     }
-    argv_g = (uptr)v; free(cl); argc_n = argc;
+    argv_g = v; free(cl); argc_n = argc;
   }
   *out_argc = argc_n;
   return argv_g;

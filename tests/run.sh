@@ -331,8 +331,22 @@
 #            compiled by Microsoft's d3dcompiler_47.dll under Wine (D3DCOMPILER: ezEngine's release has it; skipped
 #            without it or without Wine), run under Wine: what they print, their frames' checksums and the compute
 #            shader's numbers, must be fixtures/d3d11/expected.txt; their pictures go to out/oracle/d3d11. Then the
-#            seven lifted (rt/windows-x64/d3d11.c), strict in Node, and with tools/shader-prep.mjs and Chrome
+#            seven lifted (rt/windows/d3d11.c), strict in Node, and with tools/shader-prep.mjs and Chrome
 #            played against Wine's pictures and what they print
+#   d3d11x86 the same seven as 32-bit programs (D3D11_ARCH=i686: llvm-mingw's i686 compiler, base/windows-x86): what
+#            they print under 32-bit Wine and lifted must be the same expected.txt, their shots the same pictures.
+#            Not a default step
+#   d3d11many  tests/gfx/d3d11-many.sh: Direct3D 11 and DXGI for a 32-bit and for a 64-bit program from the same
+#            sources, on fixtures/d3d11-many: a program of our own that starts as a game of 2016 does (dxgi.dll by
+#            name, D3D11CreateDevice, the factory by way of the device's adapter, CreateSwapChain and
+#            CreateSwapChainForHwnd), makes 309 shaders from bytecode it writes itself (no compiler, no Wine) and
+#            draws 365 times a frame with them. Lifted on base/windows-x64 and on base/windows-x86, strict in Node:
+#            both print fixtures/d3d11-many/expected.txt's lines, translate the 309 shaders at run time, and their
+#            GPU traces show the same draws, each with the same state; the 32-bit one's display (an output, its
+#            modes, ResizeTarget, full screen and back) prints its lines too. And swap12.c, a 64-bit Direct3D 12
+#            program: three swap chains of a command queue, which the same file serves (expected-swap12.txt)
+#   d3d11manygfx  the same in headless Chrome (WebGPU): the frame read back (its checksum, 52 pixels) is
+#            expected.txt's for both, their shots are the same byte for byte. Not a default step
 #   d3d11w64 the same, the seven built as wasm64 with the high heap (D3D11_WIDTH=wasm64): their resources, the GPU ring
 #            and the fences above 4 GiB. Needs the wasm64 C library (tools/setup-toolchain.sh wasm64). Not a default step
 #   vulkan   tests/gfx/vulkan.sh: the Vulkan fixtures (fixtures/vulkan: buffer copies, fills and updates, fences, an
@@ -388,7 +402,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv shadow folded"
+default="build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv shadow folded d3d11many"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -942,6 +956,13 @@ for s in ${*:-$default}; do case $s in
           elif [ ! -x "${WINE_HOME:-$HOME/opt/wine-11.22-amd64-wow64}/bin/wine" ]; then echo "skip  d3d11w64: no Wine (tools/oracle-wine/setup.sh)"
           elif [ ! -d "${WASM64_SYSROOT:-$HOME/tools/wasm64-sysroot-34.1}" ]; then echo "skip  d3d11w64: no wasm64 C library (tools/setup-toolchain.sh wasm64)"
           else export D3DCOMPILER; D3D11_WIDTH=wasm64 LINES_SHOWN=5 step d3d11w64 tests/gfx/d3d11.sh; fi ;;
+  d3d11x86) if [ ! -f "${D3DCOMPILER:=$HOME/oracle/ez/ezEngine.Release.26.9.0/Output/Bin/WinVs2026Dev64/d3dcompiler_47.dll}" ]; then echo "skip  d3d11x86: no d3dcompiler_47.dll at D3DCOMPILER=$D3DCOMPILER (ezEngine's release has it)"
+          elif [ ! -x "${WINE_HOME:-$HOME/opt/wine-11.22-amd64-wow64}/bin/wine" ]; then echo "skip  d3d11x86: no Wine (tools/oracle-wine/setup.sh)"
+          else export D3DCOMPILER; D3D11_ARCH=i686 LINES_SHOWN=4 step d3d11x86 tests/gfx/d3d11.sh; fi ;;
+  d3d11many) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11many: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11MANY_PARTS=node LINES_SHOWN=5 step d3d11many tests/gfx/d3d11-many.sh; fi ;;
+  d3d11manygfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11manygfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11MANY_PARTS=chrome LINES_SHOWN=5 step d3d11manygfx tests/gfx/d3d11-many.sh; fi ;;
   vulkan) if ! command -v glslangValidator > /dev/null; then echo "skip  vulkan: no glslangValidator (glslang)"
           elif [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  vulkan: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=2 step vulkan tests/gfx/vulkan.sh; fi ;;
