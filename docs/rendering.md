@@ -176,6 +176,59 @@ line ends with the GPU buffers the page makes for buffers, now and at most: Dire
 vertex and index buffers share slabs of 4 MiB, one GPU buffer each
 ([ezengine.md](ezengine.md#what-direct3d-11s-dynamic-buffers-cost)).
 
+### A frame captured and drawn again
+
+A game's frame can be measured and looked at without running the game: the host writes what the GPU ring carried
+for some frames, and a replay hands the same records to a back end.
+
+```sh
+# Node (the null back end) or the page (tools/run-chrome.mjs): 3 frames after 600 presents
+SW_GPU_CAPTURE=out/captures/level SW_GPU_CAPTURE_FROM=600 SW_GPU_CAPTURE_FRAMES=3 node web/run-node.mjs <app.wasm> <exe>
+SW_GPU_CAPTURE=out/captures/level SW_GPU_CAPTURE_FROM=600 SW_GPU_CAPTURE_FRAMES=3 node tools/run-chrome.mjs <app.wasm> <exe>
+node tools/gpu-replay.mjs out/captures/level              # the null back end, in Node
+node tools/gpu-replay.mjs --chrome out/captures/level     # the page's, on SwiftShader
+GPU=host node tools/gpu-replay.mjs --chrome out/captures/level   # the page's, on the machine's GPU
+```
+
+For each frame the replay says the time the back end took (in the page, until the GPU is done with the frame), what
+it sent to the GPU (as [above](#what-a-frame-sends)), the pipelines made and the draws. The page's replay saves the
+last frame as `<capture>/shots/gpu-replay.png`, and a capture made in the page saves the frame it ends on as the shot
+`gpu-capture`, so the two can be compared byte for byte. `SW_GPU_TRACE` and `SW_GPU_VERIFY` work on a replay as on
+the app.
+
+**A capture holds the app's data**: its vertices, textures and shaders, as the game made them. It is written only
+under `out/` (the hosts refuse another folder), which git leaves out. It never goes into a commit, a pull request, an
+issue or a web service; what may be said of one is its counts and sizes.
+
+What is in it (`web/gpu/capture.js`):
+
+- **The window**: each record, and before it the guest pages it reads that changed since the capture last had them
+  (tables and the descriptors in them, the buffers they and the vertex, index and root views name, indirect
+  arguments, copies' sources, textures with backing). The pages are put into a memory of the capture's size at the
+  same addresses, once the back end has handled the records before, so it reads what the app's back end read.
+- **Before the window**, only what makes and fills objects: resources, root signatures, pipeline states, explicit
+  shaders, samplers and pipelines, texture and buffer writes, and the copies, resolves, mip chains, blits and clears
+  of the command lists. Work is let go once what it wrote is written again whole or destroyed, unless work kept after
+  it reads that. What draws and dispatches wrote before the window is not there: a target drawn once, before the
+  window, and only read in it, has its last clear or nothing. Nor are the GPU's writes to a buffer the app cannot read
+  (`GPU_RESOURCE_WRITE_ONLY`) other than by a copy.
+- **Waits** (`GPU_R_WAIT`) are not replayed: the records come in an order that was already right. A memory wait
+  (`GPU_L_MEM_WAIT`) gets the bytes it waited for.
+
+Measured on `fixtures/d3d11-many` (`tests/run.sh gpureplay`, and `gpureplaygfx` in Chrome), 3 frames each:
+
+| | `many64.exe`, after 30 frames | `pools32.exe`, after 8 frames |
+|---|---|---|
+| the capture | 2.5 MiB; 352 of 527 records before the window kept | 23.5 MiB |
+| null back end: the window's trace | the live run's, line for line (10,713 lines), but for what was sent | 9,216 draws, nothing inconsistent |
+| SwiftShader: the last frame | the live run's, byte for byte; from Node's capture too | the live run's, byte for byte |
+| SwiftShader: ms a frame (median) | 64 (303 pipelines made in the first) | 86 |
+| an M1's GPU (`GPU=host`): the last frame, ms a frame | the live run's there, byte for byte; 11 | 22 |
+| sent a frame, the same in every back end | 188.5 KiB | 3,638 KiB (the first frame sends the pools) |
+
+What a back end sends of a buffer it compares page by page can differ from the live run's by a few pages: the app's
+thread writes the buffer while the live back end reads it.
+
 ## Measured
 
 **Narbacular Drop** (`recipes/narbacular-drop/sessions/menu-to-level.json`, 6,256 frames, 13 shots; SwiftShader):

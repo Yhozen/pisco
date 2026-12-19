@@ -162,7 +162,8 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   and runs the compute one with Wine's numbers (DX2). DX2's second part adds `GenerateMips`, cleared unordered access
   views, slices of arrays and cubes as targets, 4-sample multisampling with a real resolve, queries that do not wait
   (occlusion counted), and the context's `Get` methods: two fixtures more, both within 2 levels of Wine's pictures.
-  Deferred contexts answer `E_NOTIMPL`; a geometry shader is made and a draw with one bound is skipped. Its shaders translate to WGSL (SH0): 183 of the 185
+  Deferred contexts record on any thread and are executed on the immediate context (since 2026-12-18); a geometry
+  shader is made and a draw with one bound is skipped. Its shaders translate to WGSL (SH0): 183 of the 185
   different ones, the other two geometry shaders. The image carries them, translated at build time from a recipe's
   `[shaders] translate` (SH1). A DXBC shader the app compiles at run time is translated by the GPU back end, in the
   page and in Node, when it is first used (SH2). What the WGSL computes is checked against a reference interpreter
@@ -341,7 +342,8 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
   modes, `ResizeTarget` and full screen. A program of our own (`fixtures/d3d11-many`: 309 shaders made at run
   time, 365 draws a frame) built for both widths prints the same lines, and its GPU traces show the same draws, each
   with the same state (`tests/run.sh d3d11many`); in Chrome the two shots are the same bytes (`d3d11manygfx`). Deferred contexts
-  answer `E_NOTIMPL` ([ezengine.md](ezengine.md#direct3d-11-for-a-32-bit-program-dx5)). A buffer is sent to the GPU
+  record on any thread: 3,072 squares a frame recorded by a second thread and executed by the immediate context
+  give the same picture ([ezengine.md](ezengine.md#deferred-contexts)). A buffer is sent to the GPU
   once and then where a reported write changed it (`GPU_RESOURCE_REPORTED`; `SW_GPU_VERIFY=1` checks the reports):
   3,072 draws a frame from a 5.5 MiB pool send 1.4 MiB a frame, where they sent 21 MiB; `Map` with `DO_NOT_WAIT` on a
   staging texture answers `DXGI_ERROR_WAS_STILL_DRAWING` (`tests/run.sh d3d11pools`;
@@ -352,6 +354,9 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
   Dynamic vertex and index buffers take their slots from the slabs too: BioShock Remastered's 1,363 took 1,245 MiB
   for 81 MiB asked, and its module's memory at the level's surface is 2,370 MiB where it was 3,677; the batches the
   GPU has run are no longer misjudged after 2 GiB of the ring ([ezengine.md](ezengine.md#what-direct3d-11s-dynamic-buffers-cost)).
+  Some frames of an app can be captured in Node or the page and drawn again by either back end (`SW_GPU_CAPTURE`,
+  `tools/gpu-replay.mjs`: the fixture's replayed frame is the live one, byte for byte;
+  [rendering.md](rendering.md#a-frame-captured-and-drawn-again)).
 
 | # | Milestone | State |
 |---|---|---|
