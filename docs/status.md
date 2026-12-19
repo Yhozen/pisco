@@ -445,8 +445,18 @@ reasoning and the measurements that chose it: [folded](folded.md#kernel-as-an-ap
 
 - 64-bit exceptions resume at the landing pads the lifter finds: GCC / LLVM LSDA, C scope tables, MSVC FH3 catch
   and cleanup funclets and catch continuations, and FH4's compressed tables (handlers named by a local
-  `__GSHandlerCheck_EH4` too). 32-bit apps have no exception
-  dispatch yet.
+  `__GSHandlerCheck_EH4` too).
+- 32-bit exceptions ([how-it-works.md](how-it-works.md), "Exceptions in 32-bit code"; `tests/run.sh seh32 seh32dll`):
+  - A fault of the CPU (an access violation, a division by zero, an illegal instruction) is not raised as an
+    exception: it stops the app, as before. Only what the app raises itself is dispatched (`RaiseException`, `throw`).
+  - A handler that continues at another address than the raise's can only continue at a landing pad.
+  - A `longjmp` of the lifted C runtime finds its function by the stack pointer and the place to resume at. If a
+    function calls itself and the inner call was entered above the `setjmp`'s stack pointer (after the caller dropped
+    a call's arguments), the inner one is taken. Not seen; the fixtures do not build such a case.
+  - The runtime's own `msvcrt.dll` has no `_except_handler4_common` (an exe built by Visual C++ 2005 or later calls
+    it): such an app takes Microsoft's C runtime DLL, lifted.
+  - A program built by GCC's MinGW (its unwinder returns to the landing pad) does not unwind. llvm-mingw's does.
+  - Vectored handlers are not called for a 32-bit app.
 - 32-bit apps: 3DNow is not lifted (the virtual CPU does not report it, so apps take other paths). Direct3D 9 has no
   device loss and no `Reset`, and `CreateQuery` answers `D3DERR_NOTAVAILABLE`. It draws without the stencil test and
   user clip planes, table fog as vertex fog, and a `Clear` of part of a target clears all of it; its fixed-function
