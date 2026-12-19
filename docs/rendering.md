@@ -445,8 +445,8 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   ```
   gpu pipelines: 400 made (20 at a draw, 380 ahead of their draws, 0 compute), 142 waits of 75607 ms in all (the
   longest 6673 ms), 0 draws skipped (wait), 104 shader modules (104 shaders translated here, 0 from the page's store);
-  warm-up: 0 of 0 recorded made (0 then used by a draw), 0 drawn with before; foresight: 37 of 100 pixel shaders
-  compiled ahead (2 then drawn with), 63 passed over; frames: the longest gap 6755 ms, ...
+  warm-up: 0 of 0 recorded made (0 then used by a draw), 0 drawn with before; foresight: <n> of 100 pixel shaders
+  compiled ahead (<n> then drawn with), <n> passed over; frames: the longest gap 6755 ms, ...
   ```
   (the fixture on SwiftShader, on a machine busy with other builds.) Node's null back end counts the different
   pipelines the lists' draws need, as the page keys them, and the shaders it was told of (`pisco: gpu pipelines
@@ -536,15 +536,31 @@ module the page made was given a branch no run takes, with a constant of that ru
 | every shader compiled nowhere before | frames over 67 ms | time past 67 ms | the longest | waited by its end | draws skipped |
 |---|---|---|---|---|---|
 | `wait`, `foresight=0` (3 runs) | 31 to 32 | 10.6 to 13.7 s | 2.3 to 2.8 s | 13.5 to 17.0 s | 0 |
-| `wait`, foresight, vertex buffers guessed without the input layout (2 runs) | 22 to 23 | 5.7 to 6.3 s | 1.6 s | 8.6 to 8.8 s | 0 |
+| `wait`, foresight (1 run) | 21 | 5.8 s | 1.8 s | 8.5 s | 0 |
 | `wait`, the shaders' translations and a record of 389 pipelines shipped (1 run) | 1 | 155 ms | 222 ms | 1.2 s | 0 |
 | `pipelines=40`, `foresight=0` (2 runs) | 3 to 4 | 26 to 39 ms | 83 ms | 6.3 to 6.9 s | 2,155 to 2,350 |
-| `pipelines=40`, foresight, as above (1 run) | 4 | 43 ms | 86 ms | 4.6 s | 1,584 |
+| `pipelines=40`, foresight (1 run) | 2 | 10 ms | 72 ms | 4.3 s | 1,522 |
 | `pipelines=40`, translations and record shipped (1 run) | 0 | 0 | 54 ms | 0.45 s | 1,209 |
 
-The loading screen kept 24.0 to 24.9 frames a second with foresight and without. The game makes its shaders in
-about 3 s when that screen starts; foresight compiled the 550 different ones in about 29 s, before the film. A shipped record is by
-far the better first run: the warm-up makes the very pipelines the draws ask for, where foresight makes their shaders.
+The loading screen kept 24 to 25 frames a second with foresight and without. The game makes its shaders in about 3 s
+when that screen starts; a foresight that did vertex shaders too compiled the 550 different ones in about 29 s, before
+the film. A shipped record is by far the better first run: the warm-up makes the very pipelines the draws ask for,
+where foresight makes their pixel shaders. The other work on the machine in those runs was not noted.
+
+The same again, with and without foresight in turn, on a machine busy with other builds (the load average of its 8
+processors as the level opened). These foresights compiled vertex shaders too, for the input layouts known then:
+
+| `wait`, every shader compiled nowhere before | waited in the 31 s | the longest wait | the longest frame | load |
+|---|---|---|---|---|
+| foresight | 14.7 s | 0.89 s | 5.1 s | 94 |
+| `foresight=0` | 21.3 s | 0.91 s | 7.5 s | 67 |
+| foresight | 20.4 s | 1.03 s | 4.9 s | 84 |
+| foresight | 16.7 s | 1.11 s | 3.9 s | 101 |
+| `foresight=0` | 25.1 s | 1.11 s | 6.5 s | 117 |
+| foresight as it is now, pixel shaders only, without a run beside it | 11.6 s | 0.50 s | 2.7 s | 58 to 87 |
+
+So about a third less waiting in two pairs, and no shorter longest wait. The seconds themselves say more of the load
+than of the game.
 
 ### Not done
 
@@ -553,7 +569,8 @@ far the better first run: the warm-up makes the very pipelines the draws ask for
 - **A guess with the vertex shader the draws use.** A pixel shader compiled with its own vertex shader left its first
   real pipeline 14 ms, against 30 with a made-up one. Direct3D 11 does not say which two belong together before a
   draw binds them.
-- **A wait told from a slow machine.** The waits in the tables include the work of everything else the machine did.
+- **A quiet machine.** Foresight as it is now against `foresight=0`, in pairs, with nothing else running; and whether
+  three or four shaders at a time, or the level's own targets in the guess, do better than two.
 - **One fetch a shader** for the image's translations: they stay two files. One file would change every image's
   `shaders` layer and the spec of the translation; the browser's HTTP cache serves the second run.
 - **Pipeline states by digest.** A Direct3D 11 pipeline state record still carries its two containers
