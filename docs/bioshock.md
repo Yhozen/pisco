@@ -509,6 +509,18 @@ Sound, measured, not listened to (headless Chrome plays to no device):
   in the level, the highest sample at -4 dB, so nothing clips. Times in that file are not the game's: sleeps move a
   virtual clock at once.
 
+What the page's main thread does at the surface, from a Chrome Performance trace of 8 s (342 to 362 draws a frame,
+73 to 85 frames a second while traced, 92 to 114 without): it is busy 88 % of the time, about 11 ms a frame. Of the
+thread's time: 35 % outside JavaScript (the browser's own code under WebGPU's calls), 19 % in the back end's
+`drawWith`, 11 % in `stale` of `web/gpu/sent.js` (it walks a buffer's lists of pages at every reported write),
+4 % in a WebAssembly module of the page's own, 3 % making bind groups, 2 % in `writeBuffer`, 0.4 % collecting garbage. The
+GPU process's main thread is busy 27 %. A frame sends 0.92 to 0.96 MiB to the GPU in about 120 writes, all of it
+dynamic buffers, no texture. The game's renderer thread waits 23 % of the time and spends 9 % in `GetData`, a
+query's answer; the page's thread, with 12 % to spare, is the nearer limit.
+
+With `-windowed` on the command line the game makes a swap chain of 1024x768 instead of 1920x1200 and its menu is
+drawn in it, with black bars above and below as the game lays it out; the keys and the mouse work there too.
+
 Memory and frames in the level are in [the constant buffers](#the-constant-buffers).
 
 ## What it needs next
@@ -526,7 +538,7 @@ Memory and frames in the level are in [the constant buffers](#the-constant-buffe
   instruction after a `cpuid` probe. It was not reached.
 - **`pisco build` of the recipe**: an image of 22 GB. The recipe has not been built that way yet; its lift from
   the image's own files should be the one measured here, since the files are the same by sha256.
-- Not looked at yet: saves, `-windowed`, and what the page's main thread spends a frame on in the level.
+- Not looked at yet: saves.
 
 ## Milestones
 
