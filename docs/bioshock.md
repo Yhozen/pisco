@@ -450,7 +450,8 @@ for its first 25 s it took 68.0 s of the host's time, of which 15.5 s did not pa
 run that is not slowed. Its sound is mixed by the same clock. In a run that is not slowed 3.3 s do not pass up to
 the film: frames of the loading screen and the change to the level.
 
-In Chrome on the M1's GPU with the quirk, each run on a new profile, so with no pipeline made before:
+In Chrome on the M1's GPU with the quirk, each run on a new profile (the page has no record of pipelines; macOS
+keeps a Metal cache for the app across profiles, so these are not cold runs):
 
 | Run | The game |
 |---|---|
@@ -464,13 +465,60 @@ and without the quirk was not made, so how often the game would still drown ther
 Not done: a hidden tab (frames stop there as in the fixture's frame that waits with no time-out, but it was not
 tried in a browser), and listening to what the sound does when the clock stands.
 
+### Pipelines: waiting, or leaving draws out
+
+A draw whose pipeline is not made yet can be waited for, or left out until the pipeline is there
+(`[shaders] pipeline_wait`, [rendering.md](rendering.md#pipelines)). The recipe said 40 ms for a while, to keep
+frames short enough for the player not to drown. With the clock held that reason is gone, so the two were looked
+at again: two runs each in Chrome on the M1's GPU, a new profile each, a shot every second from the film in the
+plane on (the shots themselves make a frame long once a second).
+
+| | Waiting | 40 ms |
+|---|---|---|
+| Draws left out in the 36 s after the film | none | 742 and 475 |
+| Frames over 50 ms in those 36 s; over 250 ms | 51 and 80; 1 and 3 | 77 and 63; none |
+| Waits for pipelines in the whole run | 343 of 3.7 s in all and 354 of 6.3 s; the longest 190 and 205 ms | 265 of 3.3 s and 287 of 2.8 s; the longest 72 and 111 ms |
+| The picture 9 to 19 s after the film | the cloud of the crash, chains of bubbles, in one run the luggage that sinks | the wreck's outline on plain green water: no cloud, few bubbles, no luggage |
+
+With 40 ms the scene under water is poorer for about ten seconds in both runs, also in seconds in which the count
+of draws left out does not move; why it stays so after the pipelines are made was not found. Waiting costs frames
+of up to 0.2 s while the level's first pipelines are made, in which the game's time stands and the sound stops;
+the picture is whole and the player rises as far as the camera. **The recipe has no `pipeline_wait` now: the page
+waits.** In one of the waiting runs, rectangles darker than the rest lay over the picture under water for 12 s;
+that is one of the scene's faults, not looked into.
+
+### In the level
+
+At the surface, a session's keys and mouse (run in Chrome on the M1's GPU, a shot every two seconds):
+
+- W held for 12 s: the view moves over the water, and the hint changes from "Press W, S, A and D to MOVE" to "Use
+  the MOUSE to LOOK around."
+- The mouse moved right by 3,200 pixels in eight parts: the view turns, most in the first two.
+- W again for 20 s, then D, A, S and the space bar: the picture changes with each.
+- The lighthouse was not found. Much of the scene is not drawn (WebGPU refuses the draws, above): the water with
+  the fire's light on it, smoke, flames and sparks are there, the sky in one direction is a plain bright yellow,
+  and neither the wreck above water nor the lighthouse is seen. So walking to it waits for those draws.
+
+Sound, measured, not listened to (headless Chrome plays to no device):
+
+- In Chrome on the host's clock the page's audio context is `running` and the mixer writes sound at the clock's
+  rate. Its level over each 3 s, in dB of full scale (RMS): the main menu -32, the loading screen -31 to -57, the
+  film in the plane -37 to -20, the level -19 to -24. No 3 s were silent. In the 27 s after the film 0.6 s were not
+  mixed, the time the held clock stood.
+- In Node on a virtual clock, where the mix can be written to a file (`SW_AUDIO_WAV`): -34 dB at the menu, -21 dB
+  in the level, the highest sample at -4 dB, so nothing clips. Times in that file are not the game's: sleeps move a
+  virtual clock at once.
+
+Memory and frames in the level are in [the constant buffers](#the-constant-buffers).
+
 ## What it needs next
 
 - **Dynamic vertex and index buffers that cost what the app asked for** ([the constant
   buffers](#the-constant-buffers)): 81 MiB of them take 1,246 MiB of the module's memory and as much on the GPU.
   The first level fits, with 579 MiB to spare.
-- **The level**: the three things WebGPU refuses there, pipelines made without long frames (the sound stops for
-  what a frame takes beyond 50 ms), and playing it: moving, the lighthouse, the bathysphere.
+- **The level**: the three things WebGPU refuses there, then the lighthouse and the bathysphere; pipelines made
+  before their draws, so that a first run has no frames of 0.2 s in which the sound stops
+  ([above](#pipelines-waiting-or-leaving-draws-out)); the sound listened to by a person.
 - **CPU faults as exceptions.** Exceptions of 32-bit code work now (`tests/run.sh seh32`): the `fs:[0]` chain,
   `RaiseException`, `RtlUnwind`, C++ exceptions through the lifted `msvcr110.dll`, `__try`. None was thrown up to
   the level but those that name a thread. An access violation, a division by zero or an illegal instruction is not
@@ -478,7 +526,7 @@ tried in a browser), and listening to what the sound does when the clock stands.
   instruction after a `cpuid` probe. It was not reached.
 - **`pisco build` of the recipe**: an image of 22 GB. The recipe has not been built that way yet; its lift from
   the image's own files should be the one measured here, since the files are the same by sha256.
-- Not looked at yet: whether sound is heard, input in the game, saves, and how fast it is.
+- Not looked at yet: saves, `-windowed`, and what the page's main thread spends a frame on in the level.
 
 ## Milestones
 
