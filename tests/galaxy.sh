@@ -6,7 +6,9 @@
 # the repository (below GALAXY_TMP, default TMPDIR), each of its 913 files rejoined from its parts and checked by its MD5.
 # Then every file there is listed with its MD5 and size, and the list's count, bytes and sha256 must be these; the
 # folder is removed, whatever happens. The run's time and its peak memory are said; the memory must stay under 100 MB
-# (its largest file is 417 MB: none is held whole). `can`: why it cannot run (no installer, or under 25 GB free), else
+# (its largest file is 417 MB: none is held whole). Then a cab step's reading of a Burn bundle
+# (docs/spec/recipe.md#a-burn-bundles-files): the Visual C++ runtimes out of its two redistributables, each DLL of
+# the size and sha256 cabextract gives for it. `can`: why it cannot run (no installer, or under 25 GB free), else
 # nothing. About 3 minutes, 22 GB written.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -59,4 +61,20 @@ fail=0
 [ "$got_bytes" = $bytes ] || { echo "galaxy: $got_bytes bytes, $bytes expected"; fail=1; }
 [ "$got_list" = $list ] || { echo "galaxy: the list of MD5s, sizes and paths has sha256 $got_list, $list expected"; fail=1; }
 [ -z "$mb" ] || [ "$mb" -lt $max_mb ] || { echo "galaxy: $mb MB of memory, under $max_mb expected"; fail=1; }
+
+# the Visual C++ runtimes out of the installer's own redistributables (WiX Burn bundles)
+burn() { # bundle below app/__redist, then each DLL's name, size and sha256
+  local bundle=$1 files="" want="" got; shift
+  while [ $# -gt 0 ]; do files="$files${files:+,}$1"; want="$want$1 $2 $3"$'\n'; shift 3; done
+  rm -rf "$dir/burn"
+  PISCO_BURN="$dir/x/app/__redist/$bundle" PISCO_BURN_FILES=$files PISCO_BURN_OUT=$dir/burn "$bin" --ignored --exact installers::burn_tests::burn_bundle > "$dir/burn.log" 2>&1 \
+    || { tail -5 "$dir/burn.log"; echo "galaxy: $bundle: the cab step failed"; fail=1; return; }
+  got=$(for f in ${files//,/ }; do echo "$f $(wc -c < "$dir/burn/$f" | tr -d ' ') $(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$dir/burn/$f")"; done)
+  [ "$got"$'\n' = "$want" ] || { echo "galaxy: $bundle gave"; echo "$got"; fail=1; return; }
+  echo "galaxy: $bundle: ${files//,/, } as cabextract gives them"
+}
+burn MSVC2012/vcredist_x86.exe msvcr110.dll 875472 b30160e759115e24425b9bcdf606ef6ebce4657487525ede7f1ac40b90ff7e49 \
+  msvcp110.dll 535008 c8d5572ca8d7624871188f0acabc3ae60d4c5a4f6782d952b9038de3bc28b39a
+burn MSVC2017/vcredist_x86.exe msvcp140.dll 462120 742605a79dc9eddbdca5224d3e26c321eab5f48290dbefdb6f11ebdadcf717b6 \
+  vcruntime140.dll 87360 f7ab3e530de4233c09ba669875d9d8f577582d01cb2c6b24f04a2309c88573c4
 exit $fail

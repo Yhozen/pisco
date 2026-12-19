@@ -93,8 +93,8 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `extract.language` | string | no | `innosetup`: which language's files a GOG Galaxy installer gives, as it names them (default `en-US`; [below](#gog-galaxy-installers)) |
 | `extract.root` | string | no | `zip`: only the files under this folder of the archive, without it |
 | `extract.groups` | table of strings | `installshield` | where each file group goes, below `{app}` (`''` the folder itself, `'-'` not installed) |
-| `extract.from` | string | `cab` | the cabinet, a file an earlier step placed |
-| `extract.files` | list of strings | `cab`; no for `zip` | `cab`: the files taken out of it. `zip`: only these files and folders of the archive (paths below `root`, `/` between names; a folder takes everything below it), each where the archive has it; one that is not in the archive is an error |
+| `extract.from` | string | `cab` | the cabinet, or a [WiX Burn bundle](#a-burn-bundles-files), a file an earlier step placed |
+| `extract.files` | list of strings | `cab`; no for `zip` | `cab`: the files taken out of it (of a bundle: by the names its packages install them as). `zip`: only these files and folders of the archive (paths below `root`, `/` between names; a folder takes everything below it), each where the archive has it; one that is not in the archive is an error |
 | `extract.to` | string | `cab`, `copy` | the folder the files go to |
 | `run.exe` | string | windows, linux | the program the app starts with |
 | `run.display` | string | no | windows: the screen, `<width>x<height>` or `<width>x<height>@<hz>`: its size, and its refresh rate in Hz (1 to 1000; 60 when not said), which a forced vertical sync waits for ([quirks](#quirks)) |
@@ -254,7 +254,7 @@ steps placed. What the steps place, with `[files]` after them, is the app's file
 | `installshield` | the InstallShield 5 or 6 setup a `wise` step just unpacked (`data1.hdr`, `data<N>.cab`) | instead of those files, its file groups, each where `groups` says. Every group must be placed |
 | `file` | a file | the file, as `run.exe` (or `run.kernel`) |
 | `folder` | a folder | its files, as they are, at `app` (`app = "/"`: the drive's root) |
-| `cab` | a cabinet placed by an earlier step | `files` of it, in `to` |
+| `cab` | a cabinet placed by an earlier step, or a [WiX Burn bundle](#a-burn-bundles-files) (a Visual C++ redistributable since 2012, `vcredist_x86.exe`) | `files` of it, in `to` |
 | `copy` | a folder input | its `files`, in `to` |
 <!-- /extract-kinds -->
 
@@ -293,6 +293,39 @@ is read so (innoextract's rule). A builder:
 - places the rest of the installer's files as any `innosetup` step does: its temporary helpers (`{tmp}`, its
   `deleteafterinstall` pictures and DLLs) are left out, and one in another folder (`{commonappdata}`: GOG's
   `uninstall.dll`) goes where `map` says, `'-'` when it is not wanted.
+
+### A Burn bundle's files
+
+A `cab` step's `from` may be a bundle made by WiX's Burn: the Visual C++ redistributables since 2012
+(`vcredist_x86.exe`, `vc_redist.x64.exe`), which installers carry for their games (a GOG installer in
+`__redist\MSVC2012\`). Such a file is an exe, Burn's engine, with cabinets after it. Its `files` are the files its
+Windows Installer packages install, each named as it installs, and they go into `to` under those names:
+
+```toml
+[[extract]]
+kind = "cab"
+from = 'C:\Games\X\__redist\MSVC2012\vcredist_x86.exe'
+files = ["msvcr110.dll", "msvcp110.dll"]
+to = 'C:\WINDOWS\system32'
+```
+
+A builder reads it as Burn does (WiX's `burn/engine/section.cpp`):
+
+- The engine's `.wixburn` section says where its containers are. The first, the UX container, comes right after the
+  engine's stub. The others come after the whole engine: up to the end of the engine's signature when the header
+  names one, else up to the file's own signature, else after the UX container.
+- The UX container's file `0` is the bundle's manifest. Each `<Payload>` with a `Container` is in that container
+  (its `AttachedIndex`) under its `SourcePath` (`a0`, `a1`, ...), and is the file at its `FilePath` in the bundle.
+- For each package (a payload ending in `.msi`), its `File` table gives each file's name (`short|long`: the long
+  one), its size and its `Sequence`. Its `Media` table gives the cabinet that holds that sequence: the first row whose
+  `LastSequence` is not less. The cabinet is a payload beside the `.msi`, or a stream of the `.msi` when its name
+  starts with `#`. In that cabinet the file is named by its `File` key.
+- A file's size must be its `File` table's. A name two packages install with different bytes is an error. A name the
+  packages do not install is an error, as one a cabinet does not hold is.
+
+The `.msi` is read as Windows Installer writes it: a compound file ([MS-CFB](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cfb/)); its tables are streams named as
+Windows Installer encodes them, written column by column (`_Columns` gives each column's type), their strings in
+`_StringPool` and `_StringData`.
 
 ## CPU features
 

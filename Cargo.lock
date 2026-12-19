@@ -460,6 +460,8 @@ name = "pisco"
 version = "0.4.0"
 dependencies = [
  "cab",
+ "codepage",
+ "encoding_rs",
  "flate2",
  "inno",
  "libc",

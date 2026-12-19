@@ -124,7 +124,9 @@ an outside tool, on every machine a release is made for:
   with one change: a file entry keeps its condition, which tells a Galaxy installer's parts.
 - `zip`: stored or deflated; `wise` and `installshield`: read from their formats.
 - `cab`: read with the [cab](https://crates.io/crates/cab) crate (stored, MSZIP and LZX), as `cabextract -F`
-  gives the named files.
+  gives the named files. Its `from` may be a WiX Burn bundle (the Visual C++ redistributables since 2012): the files
+  its Windows Installer packages install, by those names, read from its containers, packages and cabinets
+  ([spec/recipe.md](spec/recipe.md#a-burn-bundles-files); `crates/pisco/src/msi.rs` reads the `.msi`).
 - `copy`: from a folder input (`--input <id>=<folder>`, or the environment variable `<ID>`), into the app's folder
   or below it, where the lifter finds the DLLs beside the exe.
 - `[warmup]`: the image is run in Node until `frames` presents (SW_EXIT_FRAMES), D3DCompile logging each source

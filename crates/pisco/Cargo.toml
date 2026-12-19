@@ -17,6 +17,9 @@ cab = "0.6"
 # a GOG Galaxy installer's file parts: each a zlib stream, each file checked by its MD5 (both already the inno crate's)
 flate2 = "1"
 md5 = { package = "md-5", version = "0.11", default-features = false }
+# a Windows Installer database's strings, in its code page (both already the inno crate's)
+codepage = "0.1"
+encoding_rs = "0.8"
 # kill(2), for a stopped build's leftovers and `pisco serve`'s jobs (none under WASI)
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
