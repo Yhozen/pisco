@@ -414,7 +414,7 @@ the SHA-256 of its bytes, in hex), in `shaders/` in the folder of the app's exe.
 `shaders`, with what the [warm-up](#warm-up) compiled, never part of the tree digest. A place that holds none of the
 app's files is an error; a container of a stage WebGPU does not have (a geometry, hull or domain shader) is left out.
 `pisco` translates with `tools/shader-prep.mjs` (docs/ezengine.md#the-shaders-sh), and keeps the result by the
-files' sha256 and the tools'.
+files' sha256 and the tools'. What a DXBC shader's translation is: [shaders.md](shaders.md).
 
 A shader with no translation in the image (one the app compiles at run time) is not an error. A host translates a
 DXBC one itself, from the bytes the pipeline state record carries ([host.md](host.md#rings)); the result must be what

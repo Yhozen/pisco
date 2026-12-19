@@ -152,11 +152,19 @@ IMP(kernel32, GetFileAttributesExW) {
   if (!k) { SET_LAST_ERROR(2); RET(0); return; }
   attr_data(ARG(2), k, s, t); RET(1);
 }
+IMP(kernel32, GetFileAttributesExA) { // (name, level, WIN32_FILE_ATTRIBUTE_DATA *)
+  const char *n = GSTR(ARG(0)); u64 s = 0; u32 k = vfs_stat(n, &s); u64 t = k == 1 ? vfs_time(n) : 0;
+  if (!k) { SET_LAST_ERROR(2); RET(0); return; }
+  attr_data(ARG(2), k, s, t); RET(1);
+}
+// attributes are not kept (a file is normal, a folder a folder): accepted for a name that exists
 IMP(kernel32, SetFileAttributesW) { RET(1); }
+IMP(kernel32, SetFileAttributesA) { if (!vfs_stat(GSTR(ARG(0)), 0)) { SET_LAST_ERROR(2); RET(0); return; } RET(1); }
 static void result(Cpu *c, u32 e) { if (e && e != 183) { SET_LAST_ERROR(e); RET(0); } else if (e == 183) { SET_LAST_ERROR(183); RET(0); } else RET(1); }
 IMP(kernel32, CreateDirectoryW) { char *n = name_w(ARG(0)); result(c, vfs_mkdir(n)); free(n); }
 IMP(kernel32, CreateDirectoryA) { result(c, vfs_mkdir(GSTR(ARG(0)))); }
 IMP(kernel32, RemoveDirectoryW) { char *n = name_w(ARG(0)); result(c, vfs_remove(n, 1)); free(n); }
+IMP(kernel32, RemoveDirectoryA) { result(c, vfs_remove(GSTR(ARG(0)), 1)); }
 IMP(kernel32, DeleteFileW) { char *n = name_w(ARG(0)); result(c, vfs_remove(n, 0)); free(n); }
 IMP(kernel32, DeleteFileA) { result(c, vfs_remove(GSTR(ARG(0)), 0)); }
 IMP(kernel32, MoveFileExW) { char *a = name_w(ARG(0)), *b = name_w(ARG(1)); result(c, vfs_rename(a, b, (ARG(2) & 1) != 0)); free(a); free(b); }
@@ -261,12 +269,15 @@ static void fill_a(u64 b, const Entry *e) {
   M32(b + 28) = (u32)(e->size >> 32); M32(b + 32) = (u32)e->size;
   strncpy(GSTR(b + 44), e->name, 259);
 }
-IMP(kernel32, FindFirstFileA) {
-  u64 out = ARG(1); u64 tmp = (uptr)malloc(592);
-  u64 h = find_first(c, GSTR(ARG(0)), tmp);
+static void find_first_a(Cpu *c, u64 name, u64 out) {
+  u64 tmp = (uptr)malloc(592);
+  u64 h = find_first(c, GSTR(name), tmp);
   if (h != INVALID) { Object *o = rt_handle_get(h); Find *f = (Find *)GP(o->view); fill_a(out, &f->e[f->at - 1]); }
   free((void *)GP(tmp)); RET(h);
 }
+IMP(kernel32, FindFirstFileA) { find_first_a(c, ARG(0), ARG(1)); }
+// (name, info level, data, search op, filter, flags): the standard level's data; folders are not filtered apart
+IMP(kernel32, FindFirstFileExA) { find_first_a(c, ARG(0), ARG(2)); }
 IMP(kernel32, FindNextFileA) {
   Object *o = rt_handle_get(ARG(0)); Find *f = o ? (Find *)GP(o->view) : 0;
   if (!f || f->at >= f->n) { SET_LAST_ERROR(18); RET(0); return; } // ERROR_NO_MORE_FILES

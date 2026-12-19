@@ -1,0 +1,321 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// A 32-bit program that calls the Windows functions a 2016 game's start needed and the 32-bit runtime lacked
+// (BioShock Remastered, docs/bioshock.md): the version of Windows three ways, kernel32's lstr* and atoms, times,
+// names and folders, the wide (W) window functions with class longs, properties and messages, a device-dependent
+// bitmap from a DIB, XInput 1.3 by ordinal, DirectInput's Unicode interface, the Universal C runtime's start-up
+// tables with 4-byte entries, and GOG Galaxy's SDK as it answers with no client installed.
+// It prints one line per check. expected.txt is what each function is documented to answer on Windows for the
+// machine the runtime describes (Windows XP SP3 unless a recipe's registry says another; the user "player", the
+// computer "PISCO", a classic frame of 3 pixels and a caption of 26); each line was checked by hand against the
+// documentation, and it was not run under Wine (there was none on the machine it was written on). Where the
+// runtime answers less than Windows the check is left out and the runtime's file says so (DirectInput's ANSI
+// interface from a Unicode object, lstrcmp's word sort beyond ASCII letters). No C runtime of its own (build.sh).
+typedef unsigned int u32; typedef int s32; typedef unsigned short u16; typedef unsigned char u8; typedef unsigned long long u64;
+#define W32(ret) __declspec(dllimport) ret __stdcall
+W32(void *) GetStdHandle(u32); W32(int) WriteFile(void *, const void *, u32, u32 *, void *); W32(void) ExitProcess(u32);
+W32(u32) GetLastError(void); W32(void) SetLastError(u32);
+__declspec(dllimport) int sprintf(char *, const char *, ...);
+// the version
+W32(int) GetVersionExA(void *); W32(int) GetVersionExW(void *); W32(u32) GetVersion(void);
+W32(u64) VerSetConditionMask(u64, u32, u8); W32(int) VerifyVersionInfoW(void *, u32, u64);
+// strings, atoms, times, names
+W32(int) lstrlenA(const char *); W32(int) lstrlenW(const u16 *); W32(int) lstrcmpA(const char *, const char *); W32(int) lstrcmpW(const u16 *, const u16 *);
+W32(u16) GlobalAddAtomW(const u16 *); W32(u16) GlobalAddAtomA(const char *); W32(u16) GlobalDeleteAtom(u16);
+W32(int) SystemTimeToFileTime(const u16 *, u64 *); W32(int) LocalFileTimeToFileTime(const u64 *, u64 *);
+W32(int) GetComputerNameA(char *, u32 *); W32(int) GetComputerNameW(u16 *, u32 *);
+W32(int) GetUserNameW(u16 *, u32 *);
+W32(u32) GetSystemDirectoryW(u16 *, u32); W32(u32) GetWindowsDirectoryW(u16 *, u32);
+W32(s32) InterlockedExchangeAdd(s32 *, s32); W32(u16) GetSystemDefaultLangID(void);
+W32(s32) SHGetFolderPathW(void *, int, void *, u32, u16 *); W32(s32) SHGetFolderPathA(void *, int, void *, u32, char *);
+W32(u32) GetFileAttributesA(const char *); W32(int) GetFileAttributesExA(const char *, int, void *);
+W32(void *) FindFirstFileExA(const char *, int, void *, int, void *, u32); W32(int) FindClose(void *);
+W32(u32) GetDriveTypeW(const u16 *);
+// ole32
+W32(s32) CLSIDFromString(const u16 *, u8 *); W32(s32) CoCreateGuid(u8 *); W32(void) CoTaskMemFree(void *);
+// windows
+typedef s32 (__stdcall *WndProc)(void *, u32, u32, s32);
+typedef struct { u32 size, style; WndProc proc; s32 cls_extra, wnd_extra; void *instance, *icon, *cursor, *brush; const u16 *menu, *name; void *icon_sm; } WndClassExW;
+typedef struct { void *hwnd; u32 message, wparam; s32 lparam; u32 time; s32 x, y; } Msg;
+W32(u16) RegisterClassExW(const WndClassExW *); W32(int) GetClassInfoExW(void *, const u16 *, WndClassExW *);
+W32(void *) CreateWindowExW(u32, const u16 *, const u16 *, u32, s32, s32, s32, s32, void *, void *, void *, void *);
+W32(s32) DefWindowProcW(void *, u32, u32, s32); W32(int) IsWindowUnicode(void *); W32(int) DestroyWindow(void *);
+W32(int) SetPropW(void *, const u16 *, void *); W32(void *) GetPropW(void *, const u16 *); W32(void *) GetPropA(void *, const char *); W32(void *) RemovePropW(void *, const u16 *);
+W32(u32) GetClassLongW(void *, int); W32(u32) SetClassLongW(void *, int, u32);
+W32(s32) GetWindowLongW(void *, int); W32(s32) SetWindowLongW(void *, int, s32);
+W32(void *) FindWindowExW(void *, void *, const u16 *, const u16 *); W32(void *) FindWindowExA(void *, void *, const char *, const char *);
+W32(int) PostMessageW(void *, u32, u32, s32); W32(int) PeekMessageW(Msg *, void *, u32, u32, u32); W32(s32) DispatchMessageW(const Msg *);
+W32(s32) SendMessageW(void *, u32, u32, s32); W32(int) SendMessageTimeoutW(void *, u32, u32, s32, u32, u32, u32 *);
+W32(u32) RegisterWindowMessageW(const u16 *); W32(u32) RegisterWindowMessageA(const char *);
+W32(int) ClientToScreen(void *, s32 *); W32(int) ScreenToClient(void *, s32 *); W32(int) MapWindowPoints(void *, void *, s32 *, u32);
+W32(void *) GetFocus(void); W32(void *) SetActiveWindow(void *); W32(void *) GetParent(void *); W32(int) IsWindowEnabled(void *); W32(int) EnableWindow(void *, int);
+W32(int) GetWindowTextW(void *, u16 *, int); W32(int) SetWindowTextW(void *, const u16 *);
+W32(u32) GetSysColor(int); W32(void *) GetSysColorBrush(int); W32(int) SystemParametersInfoW(u32, u32, void *, u32);
+W32(void *) BeginPaint(void *, void *); W32(int) EndPaint(void *, const void *); W32(int) GetUpdateRect(void *, s32 *, int); W32(int) ShowWindow(void *, int);
+W32(void *) CreateDialogParamA(void *, const char *, void *, void *, s32);
+W32(void) InitCommonControls(void); W32(int) _TrackMouseEvent(void *);
+W32(void *) GetMenu(void *); W32(int) SetMenu(void *, void *);
+// gdi32
+W32(void *) CreateDIBitmap(void *, const void *, u32, const void *, const void *, u32); W32(int) GetObjectA(void *, int, void *); W32(int) DeleteObject(void *);
+W32(void *) CreateFontW(int, int, int, int, int, u32, u32, u32, u32, u32, u32, u32, u32, const u16 *);
+// XInput 1.3, DirectInput 8
+W32(u32) XInputGetState(u32, void *); W32(u32) XInputSetState(u32, void *);
+W32(s32) DirectInput8Create(void *, u32, const u8 *, void **, void *);
+W32(void *) VirtualAlloc(void *, u32, u32, u32); W32(int) VirtualFree(void *, u32, u32);
+W32(void *) CreateThread(void *, u32, u32 (__stdcall *)(void *), void *, u32, u32 *); W32(u32) WaitForSingleObject(void *, u32);
+W32(void *) OpenThread(u32, int, u32); W32(u32) GetCurrentThreadId(void); W32(u32) GetThreadId(void *); W32(int) CloseHandle(void *);
+// winmm
+W32(u32) waveOutGetNumDevs(void); W32(u32) waveInGetNumDevs(void);
+// the Universal C runtime's start-up tables (cdecl)
+typedef int (*InitE)(void); typedef void (*Fn)(void);
+__declspec(dllimport) int _initterm_e(InitE *, InitE *); __declspec(dllimport) void _initterm(Fn *, Fn *);
+__declspec(dllimport) int _initialize_onexit_table(void *); __declspec(dllimport) int _register_onexit_function(void *, int (*)(void)); __declspec(dllimport) int _execute_onexit_table(void *);
+// GOG Galaxy's SDK: cdecl functions with C++ names; interfaces whose methods are thiscall
+__declspec(dllimport) void GalaxyInit(const void *) __asm__("?Init@api@galaxy@@YAXABUInitOptions@12@@Z");
+__declspec(dllimport) void GalaxyShutdown(void) __asm__("?Shutdown@api@galaxy@@YAXXZ");
+__declspec(dllimport) void GalaxyProcessData(void) __asm__("?ProcessData@api@galaxy@@YAXXZ");
+__declspec(dllimport) void *GalaxyUser(void) __asm__("?User@api@galaxy@@YAPAVIUser@12@XZ");
+__declspec(dllimport) void *GalaxyFriends(void) __asm__("?Friends@api@galaxy@@YAPAVIFriends@12@XZ");
+__declspec(dllimport) void *GalaxyStats(void) __asm__("?Stats@api@galaxy@@YAPAVIStats@12@XZ");
+__declspec(dllimport) void *GalaxyApps(void) __asm__("?Apps@api@galaxy@@YAPAVIApps@12@XZ");
+__declspec(dllimport) void *GalaxyListenerRegistrar(void) __asm__("?ListenerRegistrar@api@galaxy@@YAPAVIListenerRegistrar@12@XZ");
+
+static void out(const char *s) { u32 n = 0, w; while (s[n]) n++; WriteFile(GetStdHandle((u32)-11), s, n, &w, 0); }
+static char buf[1024];
+#define P(...) do { sprintf(buf, __VA_ARGS__); out(buf); } while (0)
+static char nb[4][300];
+static const char *narrow(const u16 *w) { static int k; char *b = nb[k++ & 3]; int i = 0; for (; w[i] && i < 299; i++) b[i] = (char)w[i]; b[i] = 0; return b; }
+static void zero(void *p, u32 n) { volatile u8 *b = p; while (n--) *b++ = 0; }
+
+static void version(void) {
+  struct { u32 size, major, minor, build, platform; char sp[128]; u16 spmajor, spminor, suite; u8 product, reserved; } a;
+  struct { u32 size, major, minor, build, platform; u16 sp[128]; u16 spmajor, spminor, suite; u8 product, reserved; } w;
+  zero(&a, sizeof a); a.size = 156; int ok = GetVersionExA(&a);
+  P("GetVersionExA(156) %d: %u.%u.%u platform %u \"%s\" sp %u.%u product %u\n", ok, a.major, a.minor, a.build, a.platform, a.sp, a.spmajor, a.spminor, a.product);
+  zero(&a, sizeof a); a.size = 148; a.spmajor = 0x7777; ok = GetVersionExA(&a);
+  P("GetVersionExA(148) %d: %u.%u.%u, after the structure 0x%x\n", ok, a.major, a.minor, a.build, a.spmajor);
+  zero(&a, sizeof a); a.size = 100; SetLastError(0); ok = GetVersionExA(&a); P("GetVersionExA(100) %d error %u\n", ok, GetLastError());
+  zero(&w, sizeof w); w.size = 284; ok = GetVersionExW(&w);
+  P("GetVersionExW(284) %d: %u.%u.%u platform %u \"%s\" sp %u.%u\n", ok, w.major, w.minor, w.build, w.platform, narrow(w.sp), w.spmajor, w.spminor);
+  u32 v = GetVersion(); P("GetVersion: %u.%u build %u\n", v & 0xFF, v >> 8 & 0xFF, v >> 16);
+  // at least this version (major, minor, service pack major: VER_GREATER_EQUAL 3), as VersionHelpers.h asks
+  u64 m = VerSetConditionMask(VerSetConditionMask(VerSetConditionMask(0, 2, 3), 1, 3), 0x20, 3);
+  P("VerSetConditionMask: a mask %d\n", m != 0);
+  static const struct { u32 major, minor; u16 sp; const char *name; } at[] = {{5, 1, 0, "XP"}, {5, 1, 3, "XP SP3"}, {6, 0, 0, "Vista"}, {6, 1, 0, "7"}, {6, 1, 1, "7 SP1"}, {6, 2, 0, "8"}, {10, 0, 0, "10"}};
+  for (u32 i = 0; i < sizeof at / sizeof at[0]; i++) {
+    zero(&w, sizeof w); w.size = 284; w.major = at[i].major; w.minor = at[i].minor; w.spmajor = at[i].sp; SetLastError(0);
+    ok = VerifyVersionInfoW(&w, 2 | 1 | 0x20, m); P("at least Windows %s: %d error %u\n", at[i].name, ok, ok ? 0 : GetLastError());
+  }
+  zero(&w, sizeof w); w.size = 284; w.platform = 2; w.product = 1;   // VER_PLATFORMID 8 and VER_PRODUCT_TYPE 0x80, equal: an NT workstation
+  P("an NT workstation: %d\n", VerifyVersionInfoW(&w, 8 | 0x80, VerSetConditionMask(VerSetConditionMask(0, 8, 1), 0x80, 1)));
+}
+
+static void strings(void) {
+  P("lstrlenA %d %d %d, lstrlenW %d %d\n", lstrlenA("rapture"), lstrlenA(""), lstrlenA(0), lstrlenW(L"big daddy"), lstrlenW(0));
+  static const char *pairs[][2] = {{"a", "a"}, {"a", "b"}, {"b", "a"}, {"a", "A"}, {"A", "a"}, {"a", "B"}, {"B", "a"}, {"abc", "abd"}, {"abc", "ab"}, {"", "a"}, {"Adam", "adam"}, {"adam", "Atlas"}, {"10", "9"}};
+  char *o = buf; o += sprintf(o, "lstrcmpA");
+  for (u32 i = 0; i < sizeof pairs / sizeof pairs[0]; i++) o += sprintf(o, " %s:%s=%d", pairs[i][0], pairs[i][1], lstrcmpA(pairs[i][0], pairs[i][1]));
+  sprintf(o, "\n"); out(buf);
+  P("lstrcmpW %d %d %d %d\n", lstrcmpW(L"plasmid", L"plasmid"), lstrcmpW(L"plasmid", L"Plasmid"), lstrcmpW(L"Plasmid", L"plasmid"), lstrcmpW(L"eve", L"Adam"));
+  u16 a = GlobalAddAtomW(L"BioshockViewport"), b = GlobalAddAtomA("bioshockVIEWPORT"), d = GlobalAddAtomW(L"Other");
+  P("atoms: the same name twice %d, another differs %d, in the string range %d, an integer atom %u\n", a == b, a != d, a >= 0xC000, GlobalAddAtomW((const u16 *)42));
+  P("GlobalDeleteAtom %u %u %u, then gone: %d\n", GlobalDeleteAtom(a), GlobalDeleteAtom(b), GlobalDeleteAtom(d), GlobalDeleteAtom(a) == a);
+  s32 n = 40; s32 before = InterlockedExchangeAdd(&n, 2); P("InterlockedExchangeAdd: %d then %d\n", before, n);
+  P("GetSystemDefaultLangID 0x%04x\n", GetSystemDefaultLangID());
+}
+
+static void times_and_names(void) {
+  static const u16 st[][8] = {{1601, 1, 1, 1, 0, 0, 0, 0}, {1970, 1, 4, 1, 0, 0, 0, 0}, {2016, 9, 4, 15, 12, 30, 45, 500}, {2000, 2, 2, 29, 23, 59, 59, 999}, {2001, 2, 4, 29, 0, 0, 0, 0}, {2016, 13, 0, 1, 0, 0, 0, 0}};
+  for (u32 i = 0; i < 6; i++) { u64 ft = 0; SetLastError(0); int ok = SystemTimeToFileTime(st[i], &ft); P("SystemTimeToFileTime %u-%02u-%02u: %d 0x%08x%08x error %u\n", st[i][0], st[i][1], st[i][3], ok, (u32)(ft >> 32), (u32)ft, GetLastError()); }
+  u64 l = 0x01D20F5E12345678ull, u = 0; LocalFileTimeToFileTime(&l, &u); P("LocalFileTimeToFileTime (the zone is UTC): %d\n", u == l);
+  char a[64]; u16 w[64]; u32 n = 64;
+  int ok = GetComputerNameA(a, &n); P("GetComputerNameA %d \"%s\" %u\n", ok, a, n);
+  n = 64; ok = GetComputerNameW(w, &n); P("GetComputerNameW %d \"%s\" %u\n", ok, narrow(w), n);
+  n = 3; SetLastError(0); ok = GetComputerNameA(a, &n); P("GetComputerNameA in 3 bytes: %d, needs %u, error %u\n", ok, n, GetLastError());
+  n = 64; ok = GetUserNameW(w, &n); P("GetUserNameW %d \"%s\" %u\n", ok, narrow(w), n);
+  n = 2; SetLastError(0); ok = GetUserNameW(w, &n); P("GetUserNameW in 2 characters: %d, needs %u, error %u\n", ok, n, GetLastError());
+  u32 r = GetSystemDirectoryW(w, 64); P("GetSystemDirectoryW %u \"%s\"\n", r, narrow(w));
+  r = GetWindowsDirectoryW(w, 64); P("GetWindowsDirectoryW %u \"%s\", in 4 characters %u\n", r, narrow(w), GetWindowsDirectoryW(w, 4));
+  static const struct { int id; const char *name; } f[] = {{0x1A, "APPDATA"}, {0x1C, "LOCAL_APPDATA"}, {0x05, "PERSONAL"}, {0x23, "COMMON_APPDATA"}, {0x28, "PROFILE"}, {0x7F, "(none)"}};
+  for (u32 i = 0; i < 6; i++) { u16 p[260]; s32 hr = SHGetFolderPathW(0, f[i].id, 0, 0, p); P("SHGetFolderPathW %s: 0x%08x \"%s\"\n", f[i].name, (u32)hr, narrow(p)); }
+  char p[260]; s32 hr = SHGetFolderPathA(0, 0x1A, 0, 0, p); P("SHGetFolderPathA APPDATA: 0x%08x, there: %d\n", (u32)hr, GetFileAttributesA(p) == 0x10);
+  u32 data[9]; ok = GetFileAttributesExA(p, 0, data); P("GetFileAttributesExA of it: %d, a folder %d\n", ok, data[0] == 0x10);
+  SetLastError(0); ok = GetFileAttributesExA("C:\\no such file", 0, data); P("GetFileAttributesExA of nothing: %d error %u\n", ok, GetLastError());
+  u8 fd[320]; void *h = FindFirstFileExA("C:\\Documents and Settings\\player\\Applic*", 0, fd, 0, 0, 0); P("FindFirstFileExA finds it by a pattern: %d, a folder %d\n", h != (void *)-1, h != (void *)-1 && (*(u32 *)fd & 0x10) != 0); if (h != (void *)-1) FindClose(h);
+  P("GetDriveTypeW C: %u\n", GetDriveTypeW(L"C:\\"));
+  u8 g[16], g2[16]; hr = CLSIDFromString(L"{BF798031-483A-4DA2-AA99-5D64ED369700}", g);
+  P("CLSIDFromString 0x%08x: %02x%02x%02x%02x %02x%02x %02x%02x %02x%02x...%02x\n", (u32)hr, g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8], g[9], g[15]);
+  P("CLSIDFromString of a word: 0x%08x\n", (u32)CLSIDFromString(L"Rapture", g));
+  CoCreateGuid(g); CoCreateGuid(g2); int same = 1; for (int i = 0; i < 16; i++) if (g[i] != g2[i]) same = 0;
+  P("CoCreateGuid: version %u, variant %u, two differ %d\n", g[7] >> 4, g[8] >> 6, !same);
+  P("waveOutGetNumDevs %u, waveInGetNumDevs %u\n", waveOutGetNumDevs(), waveInGetNumDevs());
+}
+
+static u32 seen[16], seen_n, user_message;
+static s32 __stdcall proc(void *hwnd, u32 msg, u32 wp, s32 lp) {
+  if (seen_n < 16 && (msg == 0x81 || msg == 1 || msg == 0x400 || msg == user_message || msg == 0x0A)) seen[seen_n++] = msg;
+  if (msg == 0x400) return (s32)(wp + (u32)lp);
+  return DefWindowProcW(hwnd, msg, wp, lp);
+}
+static void windows(void) {
+  WndClassExW k, got; zero(&k, sizeof k); k.size = sizeof k; k.style = 3; k.proc = proc; k.wnd_extra = 8; k.name = L"Win32ApiWindow"; k.instance = (void *)0x400000;
+  u16 atom = RegisterClassExW(&k); SetLastError(0);
+  u16 again = RegisterClassExW(&k); P("RegisterClassExW: an atom %d, again %u error %u\n", atom >= 0xC000, again, GetLastError());
+  zero(&got, sizeof got); got.size = sizeof got;
+  int ok = GetClassInfoExW((void *)0x400000, L"win32apiwindow", &got); P("GetClassInfoExW: %d style %u, our procedure %d, extra %d\n", ok != 0, got.style, got.proc == proc, got.wnd_extra);
+  SetLastError(0); ok = GetClassInfoExW(0, L"NoSuchClass", &got); P("GetClassInfoExW of no class: %d error %u\n", ok, GetLastError());
+  SetLastError(0); void *none = CreateWindowExW(0, L"NoSuchClass", L"x", 0, 0, 0, 10, 10, 0, 0, 0, 0); P("CreateWindowExW of no class: %d error %u\n", none != 0, GetLastError());
+  void *w = CreateWindowExW(0, L"Win32ApiWindow", L"Welcome to Rapture", 0x00CF0000, 100, 50, 640, 480, 0, 0, (void *)0x400000, 0);
+  P("CreateWindowExW: %d, Unicode %d, saw WM_NCCREATE then WM_CREATE: %d\n", w != 0, IsWindowUnicode(w), seen_n == 2 && seen[0] == 0x81 && seen[1] == 1);
+  u16 title[64]; int n = GetWindowTextW(w, title, 64); P("GetWindowTextW %d \"%s\"\n", n, narrow(title));
+  SetWindowTextW(w, L"Would you kindly"); n = GetWindowTextW(w, title, 6); P("after SetWindowTextW, in 6 characters: %d \"%s\"\n", n, narrow(title));
+  P("FindWindowExW by class %d, by title %d, by another title %d; FindWindowExA by class %d; after it %d\n", FindWindowExW(0, 0, L"Win32ApiWindow", 0) == w, FindWindowExW(0, 0, 0, L"Would you kindly") == w,
+    FindWindowExW(0, 0, 0, L"A man chooses") != 0, FindWindowExA(0, 0, "WIN32APIWINDOW", 0) == w, FindWindowExW(0, w, L"Win32ApiWindow", 0) != 0);
+  P("SetPropW %d %d, GetPropW %u %u, GetPropA %u, none %u\n", SetPropW(w, L"Depth", (void *)20000), SetPropW(w, (const u16 *)0xC123, (void *)7), (u32)GetPropW(w, L"depth"), (u32)GetPropW(w, (const u16 *)0xC123), (u32)GetPropA(w, "Depth"), (u32)GetPropW(w, L"Height"));
+  P("RemovePropW %u, then %u\n", (u32)RemovePropW(w, L"Depth"), (u32)GetPropW(w, L"Depth"));
+  P("GetClassLongW: style %u, extra %u, atom %d, procedure %d\n", GetClassLongW(w, -26), GetClassLongW(w, -18), GetClassLongW(w, -32) == atom, GetClassLongW(w, -24) == (u32)proc);
+  u32 old = SetClassLongW(w, -12, 0x10011); P("SetClassLongW cursor: was %u, is 0x%x\n", old, GetClassLongW(w, -12));
+  s32 o0 = SetWindowLongW(w, 0, 1234), o4 = SetWindowLongW(w, 4, -5); SetLastError(0); s32 o8 = SetWindowLongW(w, 8, 1); u32 e8 = GetLastError();
+  P("window extra bytes: were %d %d, are %d %d; past them %d error %u\n", o0, o4, GetWindowLongW(w, 0), GetWindowLongW(w, 4), o8, e8);
+  SetWindowLongW(w, -21, 0x5EA); P("GWL_USERDATA 0x%x, GWL_STYLE 0x%08x\n", (u32)GetWindowLongW(w, -21), (u32)GetWindowLongW(w, -16));
+  u32 ma = RegisterWindowMessageW(L"WM_BIOSHOCK_TEST"), mb = RegisterWindowMessageA("wm_bioshock_test"), mc = RegisterWindowMessageW(L"WM_ANOTHER");
+  P("RegisterWindowMessage: in the registered range %d, the same name the same %d, another differs %d\n", ma >= 0xC000 && ma <= 0xFFFF, ma == mb, mc != ma);
+  user_message = ma; seen_n = 0;
+  P("SendMessageW %d\n", SendMessageW(w, 0x400, 40, 2));
+  u32 res = 0; ok = SendMessageTimeoutW(w, 0x400, 1, 2, 2, 1000, &res); P("SendMessageTimeoutW %d result %u\n", ok, res);
+  ok = PostMessageW(w, ma, 11, 22); Msg m; zero(&m, sizeof m);
+  int got_one = PeekMessageW(&m, w, ma, ma, 1); P("PostMessageW %d, PeekMessageW %d: our message %d, %u %d\n", ok, got_one, m.message == ma, m.wparam, m.lparam);
+  DispatchMessageW(&m); P("the procedure saw %u messages, the last ours: %d; nothing more: %d\n", seen_n, seen_n == 3 && seen[2] == ma, PeekMessageW(&m, w, ma, ma, 1) == 0);
+  SetLastError(0); ok = PostMessageW((void *)0x12345, 0x400, 0, 0); P("PostMessageW to no window: %d error %u\n", ok, GetLastError());
+  s32 pt[2] = {10, 20}; ClientToScreen(w, pt); s32 sx = pt[0], sy = pt[1]; ScreenToClient(w, pt);
+  P("ClientToScreen moves a point by the frame: %d; and back: %d,%d\n", sx > 110 && sy > 70, pt[0], pt[1]);
+  s32 two[4] = {0, 0, 5, 5}; int d = MapWindowPoints(w, 0, two, 2); P("MapWindowPoints to the screen: the same distance %d, both points %d\n", (d & 0xFFFF) == sx - 10 && (d >> 16 & 0xFFFF) == sy - 20, two[2] - two[0] == 5 && two[0] == sx - 10);
+  P("GetParent %u, IsWindowEnabled %d, EnableWindow(0) %d, then %d, EnableWindow(1) %d\n", (u32)GetParent(w), IsWindowEnabled(w), EnableWindow(w, 0), IsWindowEnabled(w), EnableWindow(w, 1) != 0);
+  s32 r[4]; P("before it is shown, GetUpdateRect %d", GetUpdateRect(w, r, 0)); ShowWindow(w, 5);
+  ok = GetUpdateRect(w, r, 0); u8 ps[64]; void *dc = BeginPaint(w, ps); s32 *pr = (s32 *)(ps + 8);
+  P("; shown %d (%d,%d); BeginPaint a DC %d, to paint %d,%d; after EndPaint %d\n", ok, r[2], r[3], dc != 0 && *(void **)ps == dc, pr[2], pr[3], (EndPaint(w, ps), GetUpdateRect(w, r, 0)));
+  P("GetFocus is it: %d; SetActiveWindow gives the one before: %d\n", GetFocus() == w, SetActiveWindow(w) == w);
+  P("GetSysColor: window 0x%06x, window text 0x%06x, button face 0x%06x, past the last %u; a brush %d, the same again %d\n", GetSysColor(5), GetSysColor(8), GetSysColor(15), GetSysColor(99), GetSysColorBrush(5) != 0, GetSysColorBrush(5) == GetSysColorBrush(5));
+  s32 area[4] = {-1, -1, -1, -1}; u32 lines = 0; SystemParametersInfoW(0x30, 0, area, 0); SystemParametersInfoW(0x68, 0, &lines, 0);
+  P("SystemParametersInfoW: the work area starts at %d,%d and is the screen %d; %u lines a wheel notch\n", area[0], area[1], area[2] >= 640 && area[3] >= 480, lines);
+  SetLastError(0); void *dlg = CreateDialogParamA((void *)0x400000, (const char *)119, 0, 0, 0); P("CreateDialogParamA: %u error %u\n", (u32)dlg, GetLastError());
+  InitCommonControls(); u32 tme[4] = {16, 2, (u32)w, 0}; P("_TrackMouseEvent %d\n", _TrackMouseEvent(tme));
+  SetLastError(0); int menu = SetMenu(w, (void *)0x1234); u32 menu_error = GetLastError();
+  P("GetMenu: %u; SetMenu to none %d, to a handle that is no menu %d error %u\n", (u32)GetMenu(w), SetMenu(w, 0), menu, menu_error);
+  P("DestroyWindow %d, then FindWindowExW %u\n", DestroyWindow(w), (u32)FindWindowExW(0, 0, L"Win32ApiWindow", 0));
+}
+
+static void bitmaps(void) {
+  // a 3x2 8-bit DIB, bottom-up, with a 4-colour table: rows are padded to 4 bytes
+  struct { u32 size; s32 w, h; u16 planes, bpp; u32 comp, image, xppm, yppm, used, important; u32 pal[4]; } bi;
+  zero(&bi, sizeof bi); bi.size = 40; bi.w = 3; bi.h = 2; bi.planes = 1; bi.bpp = 8; bi.pal[1] = 0xFF0000; bi.pal[2] = 0x00FF00; bi.pal[3] = 0x0000FF;
+  static const u8 bits[8] = {1, 2, 3, 0, 3, 2, 1, 0};
+  void *b = CreateDIBitmap(0, &bi, 4, bits, &bi, 0);
+  struct { s32 type, w, h, pitch; u16 planes, bpp; void *bits; } bm; zero(&bm, sizeof bm);
+  int n = GetObjectA(b, sizeof bm, &bm); P("CreateDIBitmap: %d; GetObject %d: %dx%d, %u bits a pixel\n", b != 0, n, bm.w, bm.h, bm.bpp);
+  bi.comp = 1; P("CreateDIBitmap of an RLE DIB: %u\n", (u32)CreateDIBitmap(0, &bi, 4, bits, &bi, 0));
+  P("DeleteObject %d\n", DeleteObject(b));
+  void *f = CreateFontW(-13, 0, 0, 0, 700, 0, 0, 0, 0, 0, 0, 0, 0, L"Tahoma"); u8 lf[60]; zero(lf, 60);
+  n = GetObjectA(f, 60, lf); P("CreateFontW: %d; GetObject %d: height %d weight %d face \"%s\"\n", f != 0, n, *(s32 *)lf, *(s32 *)(lf + 16), (char *)lf + 28); DeleteObject(f);
+}
+
+static void input(void) {
+  u8 state[16]; u16 vib[2] = {0, 0};
+  P("XInputGetState: pad 0 %u, pad 3 %u, pad 4 %u; XInputSetState pad 0 %u\n", XInputGetState(0, state), XInputGetState(3, state), XInputGetState(4, state), XInputSetState(0, vib));
+  static const u8 iid_w[16] = {0x31, 0x80, 0x79, 0xBF, 0x3A, 0x48, 0xA2, 0x4D, 0xAA, 0x99, 0x5D, 0x64, 0xED, 0x36, 0x97, 0x00};
+  static const u8 mouse[16] = {0x60, 0x2B, 0x1D, 0x6F, 0xA0, 0xD5, 0xCF, 0x11, 0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00};
+  static const u8 dev_w[16] = {0x81, 0x10, 0xD4, 0x54, 0x15, 0xDC, 0x33, 0x48, 0xA4, 0x1B, 0x74, 0x8F, 0x73, 0xA3, 0x81, 0x79};
+  typedef s32 (__stdcall *QI)(void *, const u8 *, void **); typedef u32 (__stdcall *Rel)(void *); typedef s32 (__stdcall *Create)(void *, const u8 *, void **, void *);
+  void *di = 0; s32 hr = DirectInput8Create((void *)0x400000, 0x0800, iid_w, &di, 0); P("DirectInput8Create (IDirectInput8W): 0x%08x, an object %d\n", (u32)hr, di != 0);
+  if (!di) return;
+  void **vt = *(void ***)di; void *o = 0;
+  s32 qw = ((QI)vt[0])(di, iid_w, &o); if (o) ((Rel)vt[2])(o);
+  P("its QueryInterface for IDirectInput8W: 0x%08x, itself %d\n", (u32)qw, o == di);
+  void *dev = 0; hr = ((Create)vt[3])(di, mouse, &dev, 0); P("CreateDevice (the mouse): 0x%08x, an object %d\n", (u32)hr, dev != 0);
+  if (dev) { void **dv = *(void ***)dev; o = 0; qw = ((QI)dv[0])(dev, dev_w, &o); if (o) ((Rel)dv[2])(o);
+    P("its QueryInterface for IDirectInputDevice8W: 0x%08x, itself %d; Release %u\n", (u32)qw, o == dev, ((Rel)dv[2])(dev)); }
+  P("Release %u\n", ((Rel)vt[2])(di));
+}
+
+// ---- address space: 2 GiB for a 32-bit program, 4 GiB when its exe is large-address-aware (build.sh links this
+// source both ways) ----
+static void regions(void) {
+  void *b[7]; int n = 0, above = 0;
+  for (; n < 7; n++) {   // reserved only: nothing is written
+    b[n] = VirtualAlloc(0, 512u << 20, 0x2000, 4); if (!b[n]) break;
+    if ((u32)b[n] + ((512u << 20) - 1) >= 0x80000000u) above = 1;
+  }
+  for (int i = 0; i < n; i++) VirtualFree(b[i], 0, 0x8000);
+  P("VirtualAlloc, 512 MiB reserved at a time: four or more %d, one of them above 2 GiB %d\n", n >= 4, above);
+}
+
+// ---- a handle of its own to a thread, by the thread's id (Bink asks for its own thread's) ----
+static u32 __stdcall thread_body(void *p) { return (u32)p; }
+static void threads(void) {
+  u32 me = GetCurrentThreadId(); void *h = OpenThread(0x1F03FF, 0, me);
+  P("OpenThread (this thread): a handle %d, its thread this one %d, closed %d\n", h != 0 && h != (void *)-2, GetThreadId(h) == me, CloseHandle(h));
+  SetLastError(0); h = OpenThread(0x1F03FF, 0, 0x7FFFFFF0); P("OpenThread (no such thread): %u error %u\n", (u32)h, GetLastError());
+  // more threads than the runtime lists in its own data (64): the last is found by its id as the first is
+  void *t[70]; u32 id[70]; int made = 0, waited = 0;
+  for (int i = 0; i < 70; i++) { t[i] = CreateThread(0, 0, thread_body, (void *)i, 0, &id[i]); made += t[i] != 0; }
+  for (int i = 0; i < 70; i++) waited += WaitForSingleObject(t[i], 10000) == 0;
+  void *first = OpenThread(0x1F03FF, 0, id[0]), *last = OpenThread(0x1F03FF, 0, id[69]);
+  P("70 threads: made %d, ended %d; OpenThread finds the first %d and the last %d\n", made, waited, first && GetThreadId(first) == id[0], last && GetThreadId(last) == id[69]);
+  CloseHandle(first); CloseHandle(last); for (int i = 0; i < 70; i++) CloseHandle(t[i]);
+}
+
+// ---- the Universal C runtime's tables: 4-byte entries in a 32-bit program ----
+static char order[32]; static int order_n;
+static int e1(void) { order[order_n++] = 'a'; return 0; } static int e2(void) { order[order_n++] = 'b'; return 7; } static int e3(void) { order[order_n++] = 'c'; return 0; }
+static void v1(void) { order[order_n++] = 'x'; } static void v2(void) { order[order_n++] = 'y'; }
+static int x1(void) { order[order_n++] = '1'; return 0; } static int x2(void) { order[order_n++] = '2'; return 0; } static int x3(void) { order[order_n++] = '3'; return 0; }
+static void ucrt(void) {
+  static InitE ok_table[] = {0, e1, 0, e3, 0}, stop_table[] = {e1, e2, e3};
+  static Fn fns[] = {0, v1, v2, 0};
+  int r = _initterm_e(ok_table, ok_table + 5); order[order_n] = 0; P("_initterm_e: %d, called \"%s\"\n", r, order);
+  order_n = 0; r = _initterm_e(stop_table, stop_table + 3); order[order_n] = 0; P("_initterm_e with a failure: %d, called \"%s\"\n", r, order);
+  order_n = 0; _initterm(fns, fns + 4); order[order_n] = 0; P("_initterm: called \"%s\"\n", order);
+  void *table[3] = {(void *)1, (void *)1, (void *)1}; r = _initialize_onexit_table(table);
+  P("_initialize_onexit_table: %d, empty %d\n", r, !table[0] && !table[1] && !table[2]);
+  order_n = 0; int a = _register_onexit_function(table, x1), b = _register_onexit_function(table, x2), cc = _register_onexit_function(table, x3);
+  for (int i = 0; i < 20; i++) _register_onexit_function(table, x1);   // past the first block
+  P("_register_onexit_function: %d %d %d, 23 entries of 4 bytes: %d\n", a, b, cc, (char *)table[1] - (char *)table[0] == 23 * 4);
+  r = _execute_onexit_table(table); order[order_n] = 0; P("_execute_onexit_table: %d, called %d, the last three \"%s\"\n", r, order_n, order + order_n - 3);
+}
+
+// ---- GOG Galaxy's SDK with no client: nobody is signed in, and a sign-in fails ----
+static int failures, failure_reason, successes;
+// a thiscall method of ours: `this` arrives in ECX (fastcall with an unused second register argument)
+static void __fastcall on_success(void *self, void *edx) { (void)self; (void)edx; successes++; }
+static void __fastcall on_failure(void *self, void *edx, int reason) { (void)self; (void)edx; failures++; failure_reason = reason; }
+static void __fastcall on_lost(void *self, void *edx) { (void)self; (void)edx; }
+static void __fastcall dtor(void *self, void *edx, int flags) { (void)self; (void)edx; (void)flags; }
+static void *auth_vtable[4] = {dtor, on_success, on_failure, on_lost};
+#define SLOT(o, n) ((*(void ***)(o))[n])
+static void galaxy(void) {
+  P("before Init: User %u, Apps %u, ListenerRegistrar %u\n", (u32)GalaxyUser(), (u32)GalaxyApps(), (u32)GalaxyListenerRegistrar());
+  struct { const char *client_id, *client_secret, *config_path; void *allocator, *thread_factory; const char *storage_path, *host; u16 port; } options;
+  zero(&options, sizeof options); options.client_id = "12345678901234567"; options.client_secret = "not a secret"; options.config_path = ".";
+  GalaxyInit(&options);
+  void *user = GalaxyUser(), *friends = GalaxyFriends(), *stats = GalaxyStats(), *apps = GalaxyApps(), *reg = GalaxyListenerRegistrar();
+  P("after Init: five interfaces %d\n", user && friends && stats && apps && reg);
+  struct { void **vt; } listener = {auth_vtable}, second = {auth_vtable};
+  typedef void (__fastcall *Reg)(void *, void *, int, void *); typedef int (__fastcall *Bool0)(void *, void *);
+  typedef void (__fastcall *SignIn)(void *, void *, int, void *); typedef const char *(__fastcall *Lang)(void *, void *, u64);
+  typedef u64 *(__fastcall *GetID)(void *, void *, u64 *);
+  ((Reg)SLOT(reg, 1))(reg, 0, 7, &listener);   // LISTENER_TYPE AUTH
+  P("SignedIn %d\n", ((Bool0)SLOT(user, 1))(user, 0) & 0xFF);
+  ((SignIn)SLOT(user, 6))(user, 0, 0, &second);
+  P("after SignIn, before ProcessData: failures %d\n", failures);
+  GalaxyProcessData(); int first = failures; GalaxyProcessData();
+  P("after ProcessData: successes %d, failures %d (once to each listener %d), reason %d; SignedIn %d\n", successes, failures, first == 2 && failures == 2, failure_reason, ((Bool0)SLOT(user, 1))(user, 0) & 0xFF);
+  u64 id = 0x1111111111111111ull; u64 *back = ((GetID)SLOT(user, 2))(user, 0, &id); P("GetGalaxyID: no id %d, the result's own address back %d\n", id == 0, back == &id);
+  P("GetCurrentGameLanguage: \"%s\"\n", ((Lang)SLOT(apps, 2))(apps, 0, 0));
+  ((Reg)SLOT(reg, 2))(reg, 0, 7, &listener);   // Unregister
+  ((SignIn)SLOT(user, 6))(user, 0, 0, 0); GalaxyProcessData(); P("a sign-in with no listener left: failures still %d\n", failures);
+  GalaxyShutdown(); P("after Shutdown: User %u\n", (u32)GalaxyUser());
+}
+
+void start(void) {
+  version(); strings(); times_and_names(); windows(); bitmaps(); input(); regions(); threads(); ucrt(); galaxy();
+  ExitProcess(0);
+}
