@@ -822,16 +822,6 @@ IMP(d3d11, Device_CreateInputLayout) {
     memcpy(l->elems + 32 * i + 8, (void *)GP(g + PTR_SIZE), 24);
     size_t len = strlen(GSTR(MP(g))) + 1; memcpy(at, GSTR(MP(g)), len); *(u64 *)(l->elems + 32 * i) = (uptr)at; at += len;
   }
-  // the back end is told of it too: with it, it can compile the vertex shaders of that signature as they will be drawn
-  // with (a pipeline's vertex buffers are part of its vertex shader's code on Metal)
-  if (ARG(3) && ARG(4)) {
-    u32 size = (u32)ARG(4), at = 16 + ((l->bytes + 7) & ~7u);
-    u32 *p = (u32 *)rec_begin(GPU_R_LAYOUT_MADE, at + ((size + 3) & ~3u)); u8 *els = (u8 *)(p + 4);
-    p[0] = n; p[1] = 0; p[2] = at; p[3] = size; memcpy(els, l->elems, 32ull * n + names);
-    for (u32 i = 0; i < n; i++) *(u64 *)(els + 32 * i) -= (uptr)l->elems - 16;
-    memcpy((u8 *)p + at, (void *)GP(ARG(3)), size);
-    rec_end();
-  }
   MP(ARG(5)) = (uptr)l; RET(S_OK);
 }
 

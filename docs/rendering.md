@@ -389,7 +389,7 @@ compiled them, one pipeline at a time, the machine busy, which makes all of them
 
 So the targets' format does not matter, and the vertex buffers do, down to the stride: Metal compiles the fetching
 of vertices into the vertex shader. In the game's record every slot's vertices are as far apart as its elements end
-(180 of 180), so the stride can be guessed from the input layout.
+(180 of 180); which input layout a vertex shader will be drawn with is not known before its draws (below).
 
 ### What the back end did
 
@@ -427,15 +427,17 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   recipe can hold its clock instead (`[quirks] longest_frame`), and then waiting costs it nothing but the wait.
   BioShock Remastered's recipe does that, and waits ([bioshock.md](bioshock.md#pipelines-waiting-or-leaving-draws-out)).
 - **Foresight.** Direct3D 11's front end tells the page of each vertex and pixel shader as the app makes it
-  (`GPU_R_SHADER_MADE`, [host.md](spec/host.md#rings)), with its bytes. The page compiles each new one once, in the
-  background, on a pipeline it guesses. A pixel shader's: a vertex shader made to give exactly what it takes, and
-  the targets, depth and primitive most drawn with in the records (a plain target of the output's kind where none
-  fits). A vertex shader's: the vertex buffers of the first input layout the app made for its signature
-  (`GPU_R_LAYOUT_MADE`; a slot's vertices as far apart as its elements end), a depth buffer, no pixel stage; until
-  there is such a layout it is held. In the order the shaders were made, two at a time, none while draws have four
-  or more pipelines being made; no draw waits for one. A shader made again, one already drawn with, or one a record has a pipeline of (the warm-up makes that one) is passed over.
-  Metal keeps what it compiled of the shader, so the first pipeline a draw then asks for costs less (what carries
-  over, and the game, below). `&foresight=0` turns it off.
+  (`GPU_R_SHADER_MADE`, [host.md](spec/host.md#rings)), with its bytes. The page compiles each new pixel shader once,
+  in the background, on a pipeline it guesses: a vertex shader made to give exactly what it takes, and the targets,
+  depth and primitive most drawn with in the records (a plain target of the output's kind where none fits). In the
+  order the shaders were made, two at a time, none while draws have four or more pipelines being made; no draw waits
+  for one. A shader made again, one already drawn with, or one a record has a pipeline of (the warm-up makes that
+  one) is passed over. Metal keeps what it compiled of the shader, so the first pipeline a draw then asks for costs
+  less (what carries over, and the game, below). `&foresight=0` turns it off.
+- **No guess for a vertex shader.** It was tried, with a plain buffer for its inputs and with the first input layout
+  the app made for its signature. The first gained nothing in the game's runs; the second was right for 10 of the
+  39 vertex shaders a run guessed for and then drew with. The game's vertex shaders all take the same 13 inputs, and
+  which buffers they come from depends on the mesh: it makes 18 of its 23 input layouts as its first draws come.
 - **The counters**, in both back ends' stats: `stats.pipes` in the page (`made`, `asked` at a draw, `scouted` ahead
   of their draws, `compute`, `failed`, `waits`, `waited` ms, `longest`, `skipped`, shader `modules`, `translated`
   here, `stored`, and the warm-up's), and `stats.frameGaps` (the longest time between two presents, how many over 50
@@ -443,13 +445,12 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   ```
   gpu pipelines: 400 made (20 at a draw, 380 ahead of their draws, 0 compute), 142 waits of 75607 ms in all (the
   longest 6673 ms), 0 draws skipped (wait), 104 shader modules (104 shaders translated here, 0 from the page's store);
-  warm-up: 0 of 0 recorded made (0 then used by a draw), 0 drawn with before; foresight: 37 of 100 pixel and 2 of 4
-  vertex shaders compiled ahead (2 then drawn with), 65 passed over; frames: the longest gap 6755 ms, ...
+  warm-up: 0 of 0 recorded made (0 then used by a draw), 0 drawn with before; foresight: 37 of 100 pixel shaders
+  compiled ahead (2 then drawn with), 63 passed over; frames: the longest gap 6755 ms, ...
   ```
   (the fixture on SwiftShader, on a machine busy with other builds.) Node's null back end counts the different
-  pipelines the lists' draws need, as the page keys them, and the shaders and layouts it was told of (`pisco: gpu
-  pipelines (null back end): 400 different pipelines drawn with; 4 vertex and 100 pixel shaders and 1 input layouts
-  made before their pipelines`).
+  pipelines the lists' draws need, as the page keys them, and the shaders it was told of (`pisco: gpu pipelines
+  (null back end): 400 different pipelines drawn with; 4 vertex and 100 pixel shaders made before their pipelines`).
 - **The record and the warm-up.** The page records every pipeline drawn with (its key: the WebGPU descriptor with
   each module named by its shader's digest; [the format](spec/shaders.md#the-pipelines-record)) and how many frames
   used it. It keeps the record in its own storage, OPFS (`pisco-pipelines/<app>.txt.gz`, gzipped: 16,384 pipelines

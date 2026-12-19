@@ -19,7 +19,7 @@ import { isExplicit } from './records.js';
 import { translate, isDxbc, withoutClipDistances } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
 import { passProbe as makePassProbe } from './probe.js';
-import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, PipelineRecord, FrameBudget, warmUp, pixelIo, vertexFor, commonState, guessDescriptor, vertexBuffers, inputSignature, guessVertexDescriptor } from './pipelines.js';
+import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, PipelineRecord, FrameBudget, warmUp, pixelIo, vertexFor, commonState, guessDescriptor } from './pipelines.js';
 // (the name of the fragment stage that has no output: no shader's digest)
 const NO_OUTPUT = 'none';
 
@@ -40,7 +40,6 @@ const VERTEX_FORMATS = { 2: 'float32x4', 3: 'uint32x4', 4: 'sint32x4', 6: 'float
   16: 'float32x2', 17: 'uint32x2', 18: 'sint32x2', 24: 'unorm10-10-10-2', 28: 'unorm8x4', 30: 'uint8x4', 31: 'snorm8x4', 32: 'sint8x4', 34: 'float16x2', 35: 'unorm16x2', 36: 'uint16x2', 37: 'snorm16x2', 38: 'sint16x2',
   41: 'float32', 42: 'uint32', 43: 'sint32', 87: 'unorm8x4-bgra' };
 const VERTEX_SIZE = { float32x4: 16, uint32x4: 16, sint32x4: 16, float32x3: 12, uint32x3: 12, sint32x3: 12, float32x2: 8, uint32x2: 8, sint32x2: 8, float16x4: 8, unorm16x4: 8, uint16x4: 8, snorm16x4: 8, sint16x4: 8 };
-const vertexFormat = (f) => { const name = VERTEX_FORMATS[f] || 'float32x4'; return [name, VERTEX_SIZE[name] || 4]; };   // (a DXGI format's)
 // the formats WebGPU lets a texture be bound as storage (its core list; bgra8unorm with a feature): Direct3D 11 lets
 // an unordered access view have others (Asteroids' r8unorm), which are then only sampled and drawn into
 const STORAGE = new Set(['rgba8unorm', 'rgba8snorm', 'rgba8uint', 'rgba8sint', 'rgba16uint', 'rgba16sint', 'rgba16float',
@@ -138,7 +137,7 @@ export function titleLayout(r) {
 // Pipelines (pipelines.js, docs/rendering.md#pipelines): `pipelines` the policy for a draw whose pipeline is not made
 // (wait, skip, or a frame's time in ms: pipelines.js); `records` texts (or a promise of them) of pipeline records whose pipelines are made at the start, in
 // the background (with the image's shaders/pipelines.txt, unless `warm` is false); `foresight` false: no pipeline
-// guessed for a vertex or pixel shader when the app makes it (GPU_R_SHADER_MADE); `savePipelines(text)`, called now
+// guessed for a pixel shader when the app makes it (GPU_R_SHADER_MADE); `savePipelines(text)`, called now
 // and then with this run's record, the given records' pipelines with it (the page keeps it in its own storage);
 // `shaderStore` { get(digest), put(digest, { code, info }) }: where the shaders translated here are kept for later runs
 export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch, passProbe = null, scale = 1, aniso = 0, displaySize = null, before = false, verify = false, capture = null,
@@ -571,15 +570,6 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     pipelineCache.set(key, pl);
     return pl;
   };
-  // n D3D12_INPUT_ELEMENT_DESCs at `els`, their names at places in the record at `at`
-  const elementsAt = (at, els, n) => {
-    const dv = new DataView(g.buf), out = [];
-    for (let i = 0; i < n; i++) {
-      const e = els + 32 * i;
-      out.push({ name: g.str(at + Number(dv.getBigUint64(e, true))), index: dv.getUint32(e + 8, true), format: dv.getUint32(e + 12, true), slot: dv.getUint32(e + 16, true), offset: dv.getUint32(e + 20, true), instance: dv.getUint32(e + 24, true) === 1, step: dv.getUint32(e + 28, true) });
-    }
-    return out;
-  };
   function createPSO(at, n) {
     g.refresh(); startWarm();
     const w = g.u32, h = at / 4, id = w[h], rootId = w[h + 1], kind = w[h + 2], ne = w[h + 3];
@@ -602,7 +592,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     p.raster = { fill: r32(452), cull: r32(456), ccw: r32(460), bias: dv.getInt32(d + 464, true), biasClamp: f32(468), slope: f32(472), clip: r32(476) };
     const face = (o) => ({ fail: r32(o), depthFail: r32(o + 4), pass: r32(o + 8), func: r32(o + 12) });
     p.depth = { enable: r32(496), write: r32(500), func: r32(504), stencil: r32(508), readMask: dv.getUint8(d + 512), writeMask: dv.getUint8(d + 513), front: face(516), back: face(532) };
-    p.elements = elementsAt(at, at + 16 + 656, ne);
+    p.elements = [];
+    for (let i = 0; i < ne; i++) {
+      const e = at + 16 + 656 + 32 * i;
+      p.elements.push({ name: g.str(at + Number(dv.getBigUint64(e, true))), index: dv.getUint32(e + 8, true), format: dv.getUint32(e + 12, true), slot: dv.getUint32(e + 16, true), offset: dv.getUint32(e + 20, true), instance: dv.getUint32(e + 24, true) === 1, step: dv.getUint32(e + 28, true) });
+    }
     p.topologyType = r32(572); p.numRT = r32(576); p.rtv = []; for (let i = 0; i < 8; i++) p.rtv.push(r32(580 + 4 * i));
     p.dsv = r32(612); p.samples = r32(616) || 1;
     psos.set(id, p);
@@ -670,7 +664,17 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     if (ps && alias) ps = aliased(ps, alias);
     if (shift) ps = shifted(ps);
     // vertex buffers: the input layout matched to the shader's inputs by semantic
-    const buffers = vertexBuffers(p.elements, vs.info.inputs, vertexFormat, k.strides);
+    const buffers = [], running = {};
+    for (let i = 0; i < p.elements.length; i++) {
+      const e = p.elements[i], loc = vs.info.inputs.find((x) => x.semantic.toUpperCase() === e.name.toUpperCase() && x.index === e.index);
+      const format = VERTEX_FORMATS[e.format] || 'float32x4', size = VERTEX_SIZE[format] || 4;
+      const off = e.offset === 0xFFFFFFFF ? (running[e.slot] ?? 0) : e.offset;
+      running[e.slot] = off + size;
+      if (!loc) continue;
+      buffers[e.slot] ??= { arrayStride: k.strides[i], stepMode: e.instance ? 'instance' : 'vertex', attributes: [] };
+      buffers[e.slot].attributes.push({ shaderLocation: loc.location, offset: off, format });
+    }
+    for (let i = 0; i < buffers.length; i++) buffers[i] ??= { arrayStride: 0, attributes: [] };
     // A target the pixel shader has no output for is not written (WebGPU wants its write mask 0), nor is any without a
     // pixel shader: the pipeline then has an empty fragment stage, as WebGPU draws a pipeline only in a pass whose
     // targets are its own (Direct3D 11 draws depth alone with a target bound)
@@ -779,47 +783,28 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     used.changed = false; used.fresh = 0; savedAt = performance.now();
     return Promise.resolve(savePipelines(new PipelineRecord().add(given).add(used).text())).catch((e) => log(`gpu: the pipelines' record was not kept: ${e.message}`));
   };
-  // Foresight (pipelines.js): each vertex and pixel shader the app makes (GPU_R_SHADER_MADE) compiled once, on a guessed
-  // pipeline, in the background: in the order made, FORESIGHT at a time and none while draws have 4 or more pipelines
-  // being made, so that a loading screen's frames go on and a draw's own pipeline is not held behind them. Not with
-  // foresight false (&foresight=0). A shader a record has a pipeline of is the warm-up's; one drawn with is passed over.
-  // A vertex shader waits for an input layout of its signature (GPU_R_LAYOUT_MADE), the first made: with other vertex
-  // buffers than its draws' it would be compiled again
+  // Foresight (pipelines.js): each pixel shader the app makes (GPU_R_SHADER_MADE) compiled once, on a guessed pipeline,
+  // in the background: in the order made, FORESIGHT at a time and none while draws have 4 or more pipelines being made,
+  // so that a loading screen's frames go on and a draw's own pipeline is not held behind them. Not with foresight false
+  // (&foresight=0). A shader a record has a pipeline of is the warm-up's; one drawn with is passed over. A vertex
+  // shader is only counted: Metal compiles it again for other vertex buffers than the guess's (docs/rendering.md)
   const FORESIGHT = 2, fore = pipeStats.foresight, foreQueue = [], foreQueued = new Set(), foreMade = new Set(), foreVertex = new Map();
   let foreBusy = 0, foreT0 = 0, foreSaid = 0, recorded = null, common = null, commonAt = -1;
-  const foreLayouts = new Map(), foreHeld = new Map();   // input signature -> the first layout's elements; the vertex shaders that wait for one
-  const layoutMade = (at) => {
-    const h = at / 4, n = g.u32[h], from = g.u32[h + 2], size = g.u32[h + 3]; fore.layouts++;
-    if (!foresight) return;
-    const sig = inputSignature(g.bytes(at + from, size)); if (foreLayouts.has(sig)) return;
-    foreLayouts.set(sig, elementsAt(at, at + 16, n));
-    const held = foreHeld.get(sig); if (!held) return;
-    foreHeld.delete(sig); fore.held -= held.length; foreQueue.push(...held); foresee();
-  };
   const shaderMade = (at) => {
     const h = at / 4, stage = g.u32[h], flags = g.u32[h + 1], size = g.u32[h + 2];
-    if (stage === 1) fore.pixel++; else if (stage === 0) fore.vertex++; else return;
-    if (!foresight) return;
+    if (stage === 0) fore.vertex++; else if (stage === 1) fore.pixel++;
+    if (stage !== 1 || !foresight) return;
     const bytes = g.bytes(at + 12, size), digest = shaderDigest(bytes);
     if (shaders.has(digest) || foreQueued.has(digest)) { fore.passed++; return; }   // (met before)
     foreQueued.add(digest);
-    foreQueue.push({ digest, bytes: bytes.slice(), stage, apart: !!(flags & GPU.SHADER_STAGES_APART) });
+    foreQueue.push({ digest, bytes: bytes.slice(), apart: !!(flags & GPU.SHADER_STAGES_APART) });
     readRecords(); foresee();
   };
-  const guess = async ({ digest, bytes, stage, apart }) => {
+  const guess = async ({ digest, bytes, apart }) => {
     await readRecords();
     recorded ??= new Set(Array.from(given.map.keys(), (k) => stageNames(k).map((n) => parseName(n)[0])).flat());
     let sh = await (shaders.get(digest) ?? shader(digest, bytes));
     if (!sh || recorded.has(digest) || sh.made || sh.shifted?.made || sh.aliases || (sh.code == null && !(await reload(sh)))) { fore.passed++; return; }
-    if (stage === 0) {
-      const sig = inputSignature(bytes), elements = foreLayouts.get(sig);
-      if (!elements && sh.info.inputs.length) { foreHeld.set(sig, [...foreHeld.get(sig) ?? [], { digest, bytes, stage, apart }]); fore.held++; return; }
-      const desc = guessVertexDescriptor(vertexBuffers(elements ?? [], sh.info.inputs, vertexFormat)); desc.vertex.module = sh.module;
-      fore.asked++;
-      try { await device.createRenderPipelineAsync(desc); fore.vertexMade++; foreMade.add(digest); }
-      catch (e) { fore.failed++; if (fore.failed <= 3) log(`gpu: foresight: a pipeline for vertex shader ${digest}: ${e.message}`); }
-      return;
-    }
     const io = pixelIo(sh.code);
     if (apart && sh.info.resources.every((b) => b.binding < STAGE_SHIFT)) sh = shifted(sh);
     const n = given.size + used.size;   // (the common state again when the records have grown much, or had none)
@@ -838,7 +823,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         foreBusy--; foresee();
         if (foreBusy || foreQueue.length) return;
         fore.ms = performance.now() - foreT0;
-        if (fore.made + fore.vertexMade - foreSaid >= 8) { foreSaid = fore.made + fore.vertexMade; log(`gpu: foresight: ${fore.made} pixel and ${fore.vertexMade} vertex shaders compiled ahead in ${(fore.ms / 1000).toFixed(1)} s (${fore.passed} passed over${fore.failed ? `, ${fore.failed} failed` : ''})`); }
+        if (fore.made - foreSaid >= 8) { foreSaid = fore.made; log(`gpu: foresight: ${fore.made} pixel shaders compiled ahead in ${(fore.ms / 1000).toFixed(1)} s (${fore.passed} passed over${fore.failed ? `, ${fore.failed} failed` : ''})`); }
       });
     }
   };
@@ -1884,7 +1869,6 @@ ${body}  let sum = ${taps.join('\n    + ')};
     case GPU.R_EXECUTE: await execute(at + 4, n - 4); break;
     case GPU.R_SUBMIT: book.submit(); break;
     case GPU.R_SHADER_MADE: shaderMade(at); break;
-    case GPU.R_LAYOUT_MADE: layoutMade(at); break;
     case GPU.R_SIGNAL: {
       const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n, wait = pending; pending = [];
       const done = device.queue.onSubmittedWorkDone(), set = () => { g.refresh(); g.dv.setBigUint64(fence + GPU.FENCE_VALUE, v, true); ring.bump(); };

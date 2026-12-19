@@ -41,7 +41,7 @@
 //          rather than the frame waiting for it), &pipelines=<ms> (a frame waits until <ms> after the last, then skips),
 //          &pipelines=wait (the default, or the image's: its recipe's [shaders] pipeline_wait); &warmup=0 (a run as the first: the pipelines of earlier runs, kept in OPFS,
 //          not made at the start, and the shaders translated in earlier runs, in the Cache API, not read; none kept);
-//          &foresight=0 (no pipeline guessed for a vertex or pixel shader as the app makes it, to compile it ahead)
+//          &foresight=0 (no pipeline guessed for a pixel shader as the app makes it, to compile it ahead)
 import { startBackend } from '../gpu/backend.js';
 import { startCapture } from '../gpu/capture.js';
 import { openDevice } from './gpu-device.js';

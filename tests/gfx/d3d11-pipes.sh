@@ -13,13 +13,13 @@
 # chrome  both in headless Chrome (WebGPU): all of expected.txt's lines (the frame's checksum and 8 cells), no WebGPU
 #         error, and the back end's counters: 400 pipelines made, most of them asked for ahead of their draws (a
 #         list's pipelines asked for together when a draw meets one not made), none failed, no draw skipped; each of
-#         the 100 pixel and 4 vertex shaders compiled ahead on a guessed pipeline as it was made, or passed over
-#         (drawn with before its turn), none failed (how many were compiled ahead is said: it depends on timing).
+#         the 100 pixel shaders compiled ahead on a guessed pipeline as it was made, or passed over (drawn with
+#         before its turn), none failed (how many were compiled ahead is said: it depends on timing).
 #         Then the 64-bit one twice more in one browser profile:
 #         - a second run (the page's storage kept): the 400 pipelines of the first in the record (PIPELINES= writes
 #           it out), warmed up from it at the start (how many of them by the end is said), its 104 shaders from the
-#           page's store (none translated again), its 104 shaders passed over by foresight (the record has
-#           pipelines of them), the same picture;
+#           page's store (none translated again), its 100 pixel shaders passed over by foresight (the record
+#           has pipelines of them), the same picture;
 #         - as an image `pisco build` made, in a new profile: its recipe ships that record (`[shaders] pipelines`) and
 #           says `pipeline_wait = 5`: the page reads both from the image. The record's pipelines are passed over (the
 #           image has no translations of the shaders: the program makes them at run time), draws whose pipeline is
@@ -48,9 +48,8 @@ for w in 64:windows-x64 32:windows-x86; do
   fi
 done
 lines() { grep '^pipes: ' "$1" | tr -d '\r'; }
-# foresight's counters: pixel shaders compiled ahead, of how many; vertex shaders compiled ahead, of how many; then
-# drawn with; passed over (failed: none, or nothing)
-foresight() { grep '^gpu pipelines:' "$1" | grep -v 'foresight: .*failed' | sed -n 's/.*foresight: \([0-9]*\) of \([0-9]*\) pixel and \([0-9]*\) of \([0-9]*\) vertex shaders compiled ahead (\([0-9]*\) then drawn with), \([0-9]*\) passed over.*/\1 \2 \3 \4 \5 \6/p' | head -1; }
+# foresight's counters: pixel shaders compiled ahead, of how many; then drawn with; passed over (failed: none, or nothing)
+foresight() { grep '^gpu pipelines:' "$1" | grep -v 'foresight: .*failed' | sed -n 's/.*foresight: \([0-9]*\) of \([0-9]*\) pixel shaders compiled ahead (\([0-9]*\) then drawn with), \([0-9]*\) passed over.*/\1 \2 \3 \4/p' | head -1; }
 f() { echo "$fore" | cut -d' ' -f$1; }
 # the back end's counters, from its line at the end ("gpu pipelines: ..."): one by its words
 count() { sed -n "s/^gpu pipelines:.*[ (]\([0-9][0-9]*\) $2.*/\1/p" "$1" | head -1; }
@@ -63,7 +62,7 @@ if has node; then
     if [ $rc != 0 ]; then result node pipes$n FAIL "exit $rc: $o"
     elif ! cmp -s <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want); then result node pipes$n FAIL "prints otherwise than $want: $o"; diff <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want) | head -4
     elif [ "$t" != 104 ] || grep -q 'no translation' $o; then result node pipes$n FAIL "$t of its 104 shaders translated at run time: $o"
-    elif ! grep -q '^pisco: gpu pipelines (null back end): 400 different pipelines drawn with; 4 vertex and 100 pixel shaders and 1 input layouts made before their pipelines$' $o; then result node pipes$n FAIL "the null back end's count: $(grep 'gpu pipelines' $o | head -1) ($o)"
+    elif ! grep -q '^pisco: gpu pipelines (null back end): 400 different pipelines drawn with; 4 vertex and 100 pixel shaders made before their pipelines$' $o; then result node pipes$n FAIL "the null back end's count: $(grep 'gpu pipelines' $o | head -1) ($o)"
     else result node pipes$n PASS "$(lines $o | grep -vc ' gpu ') lines, 104 shaders translated at run time, 400 different pipelines drawn with, 104 shaders told of when made"; fi
   done
   ran=1
@@ -85,8 +84,8 @@ if has chrome; then
       elif [ -n "$(refused $o)" ]; then result chrome pipes$n FAIL "WebGPU refused something: $(refused $o)"
       elif ! cmp -s <(lines $o) $want; then result chrome pipes$n FAIL "prints otherwise than $want: $o"; diff <(lines $o) $want | head -4
       elif [ "$made" != 400 ] || [ "${ahead:-0}" -lt 200 ] || [ "$skipped" != 0 ] || grep -q '^gpu pipelines: .* failed' $o; then result chrome pipes$n FAIL "the counters: $(grep '^gpu pipelines' $o | cut -c1-200) ($o)"
-      elif [ -z "$fore" ] || [ "$(f 2)" != 100 ] || [ "$(f 4)" != 4 ] || [ $(($(f 1) + $(f 3) + $(f 6))) != 104 ]; then result chrome pipes$n FAIL "foresight: $(grep -o 'foresight: .*' $o | tail -1) ($o)"
-      else result chrome pipes$n PASS "the picture; 400 pipelines made, $ahead ahead of their draws; $(sed -n 's/^gpu pipelines: .*), \([0-9]* waits of [0-9]* ms\).*the longest gap \([0-9]* ms\).*/\1, the longest gap between frames \2/p' $o); foresight: $(f 1) of the 100 pixel and $(f 3) of the 4 vertex shaders compiled ahead ($(f 5) then drawn with)"; fi
+      elif [ -z "$fore" ] || [ "$(f 2)" != 100 ] || [ $(($(f 1) + $(f 4))) != 100 ]; then result chrome pipes$n FAIL "foresight: $(grep -o 'foresight: .*' $o | tail -1) ($o)"
+      else result chrome pipes$n PASS "the picture; 400 pipelines made, $ahead ahead of their draws; $(sed -n 's/^gpu pipelines: .*), \([0-9]* waits of [0-9]* ms\).*the longest gap \([0-9]* ms\).*/\1, the longest gap between frames \2/p' $o); foresight: $(f 1) of the 100 pixel shaders compiled ahead ($(f 3) then drawn with)"; fi
     done
     o=$d/chrome-again.txt; run 64 CHROME_PROFILE=$prof PORT=$port PIPELINES=$d/pipelines.txt > $o 2>&1; rc=$?
     rec=$(grep -c '^[0-9]* [0-9]* {' $d/pipelines.txt 2>/dev/null); warm=$(sed -n 's/^gpu pipelines: .*warm-up: \([0-9]*\) of \([0-9]*\) recorded made.*, \([0-9]*\) drawn with before.*/\1+\3 of \2/p' $o)
@@ -96,7 +95,7 @@ if has chrome; then
     elif ! cmp -s <(lines $o) $want; then result chrome again FAIL "prints otherwise than $want: $o"; diff <(lines $o) $want | head -4
     elif [ "$rec" != 400 ] || [ "${warm##* of }" != 400 ] || [ "$((${warm%% *}))" = 0 ]; then result chrome again FAIL "the record: ${rec:-no} pipelines in it ($d/pipelines.txt), the warm-up: ${warm:-not said} ($o)"
     elif [ "$stored" != 104 ] || [ "$translated" != 0 ]; then result chrome again FAIL "$stored shaders from the page's store, $translated translated again ($o)"
-    elif [ "$fore" != "0 100 0 4 0 104" ]; then result chrome again FAIL "foresight: $(grep -o 'foresight: .*' $o | tail -1), not all 104 shaders passed over for the record's pipelines ($o)"
+    elif [ "$fore" != "0 100 0 100" ]; then result chrome again FAIL "foresight: $(grep -o 'foresight: .*' $o | tail -1), not all 100 pixel shaders passed over for the record's pipelines ($o)"
     else result chrome again PASS "the picture; the record's 400 pipelines warmed up (${warm% of *} of them made or drawn with first by the end), 104 shaders from the page's store"; fi
     # the image: the record of the run before, and a frame's time for pipelines, from its recipe
     o=$d/chrome-image.txt; ir=$d/image-recipe; rm -rf $ir $d/image-app $d/image; mkdir -p $ir $d/image-app

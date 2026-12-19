@@ -13,8 +13,7 @@
 //   - the record's count of keys new since it was last saved
 //   - foresight: a translation's pixel inputs and outputs read from its WGSL, a vertex shader that gives those inputs,
 //     the state most drawn with in a record, and a guessed descriptor: the common state's targets where an output's
-//     kind fits, plain ones where not (and one sample), a depth buffer where the shader writes depth or has no target;
-//     a vertex shader's inputs, and its guessed descriptor: an attribute of each input's kind, a depth buffer
+//     kind fits, plain ones where not (and one sample), a depth buffer where the shader writes depth or has no target
 //   - the null back end's count: a pipeline each different (state, topology, strides of the slots read, a strip's
 //     index format, targets, depth bias), a draw replayed as state only not counted
 const P = await import(new URL('../web/gpu/pipelines.js', import.meta.url));
@@ -167,30 +166,6 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(none.fragment.targets.length === 0 && none.depthStencil?.format === 'depth32float', 'guessDescriptor: no output, a depth buffer to draw into');
   const gap = P.guessDescriptor({ inputs: [], outputs: [{ location: 2, type: 'vec4<f32>' }], depth: false }, null);
   check(same(gap.fragment.targets.map((t) => t && t.format), [null, null, 'rgba16float']) && !gap.depthStencil, 'guessDescriptor: no target where there is no output');
-  // the vertex buffers: an input layout's elements matched by semantic, with the draw's strides and without them
-  const fmt = (f) => ({ 6: ['float32x3', 12], 16: ['float32x2', 8], 28: ['unorm8x4', 4], 10: ['float16x4', 8] })[f];
-  const el = (name, index, format, slot, offset, instance = false) => ({ name, index, format, slot, offset, instance });
-  const els = [el('POSITION', 0, 6, 0, 0), el('TexCoord', 0, 16, 0, 0xFFFFFFFF), el('COLOR', 0, 28, 0, 20), el('WORLD', 1, 10, 2, 0, true)];
-  const ins = [{ semantic: 'Position', index: 0, location: 0 }, { semantic: 'TEXCOORD', index: 0, location: 2 }, { semantic: 'WORLD', index: 1, location: 5 }];
-  const bufs = (strides) => P.vertexBuffers(els, ins, fmt, strides);
-  const attrs = [[{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 2, offset: 12, format: 'float32x2' }], [], [{ shaderLocation: 5, offset: 0, format: 'float16x4' }]];
-  check(same(bufs([32, 32, 32, 64]), [{ arrayStride: 32, stepMode: 'vertex', attributes: attrs[0] }, { arrayStride: 0, attributes: [] }, { arrayStride: 64, stepMode: 'instance', attributes: attrs[2] }]), "vertexBuffers: the draw's strides, an offset after the element before, an empty slot between, an element the shader does not take left out");
-  check(same(bufs(null).map((b) => b.arrayStride), [24, 0, 8]), "vertexBuffers without strides: a slot's end (with the element the shader does not take)");
-  check(same(P.vertexBuffers([], [], fmt), []), 'vertexBuffers: no elements, no buffers');
-  const vd = P.guessVertexDescriptor(bufs(null));
-  check(same(vd.vertex.buffers, bufs(null)) && !vd.fragment && vd.depthStencil.format === 'depth32float', 'guessVertexDescriptor: those buffers, a depth buffer, no pixel stage');
-  // the input signature of a container: a layout's and the shaders' it fits
-  const dxbc = (tag, entries) => {
-    const v1 = tag === 'ISG1', step = v1 ? 32 : 24, names = entries.map(([n]) => n + '\0').join(''), size = 8 + step * entries.length + names.length, b = new Uint8Array(36 + 8 + size), dv = new DataView(b.buffer);
-    const put = (o, t) => { for (let i = 0; i < t.length; i++) b[o + i] = t.charCodeAt(i); };
-    put(0, 'DXBC'); dv.setUint32(28, 1, true); dv.setUint32(32, 36, true); put(36, tag); dv.setUint32(40, size, true); dv.setUint32(44, entries.length, true); dv.setUint32(48, 8, true);
-    let at = 8 + step * entries.length;
-    entries.forEach(([n, ix, reg], i) => { const e = 52 + step * i + (v1 ? 4 : 0); dv.setUint32(e, at, true); dv.setUint32(e + 4, ix, true); dv.setUint32(e + 16, reg, true); put(44 + at, n); at += n.length + 1; });
-    return b;
-  };
-  const sig = [['POSITION', 0, 0], ['TEXCOORD', 3, 1]];
-  check(P.inputSignature(dxbc('ISGN', sig)) === 'POSITION0,TEXCOORD3' && P.inputSignature(dxbc('ISG1', sig)) === 'POSITION0,TEXCOORD3', 'inputSignature: semantics and indices, of ISGN and ISG1');
-  check(P.inputSignature(dxbc('OSGN', sig)) === '' && P.inputSignature(new Uint8Array(8)) === '', 'inputSignature: none without the chunk, or in too short a container');
 }
 
 console.log(`${fails ? 'FAIL' : 'PASS'} pipelines: ${checks - fails} of ${checks} checks`);
