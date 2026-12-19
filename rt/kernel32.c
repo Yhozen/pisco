@@ -315,7 +315,7 @@ IMP(kernel32, VirtualAlloc) {
     if (rt_trace) rt_log("VirtualAlloc at a fixed address 0x%llx (+0x%llx): placed elsewhere", addr, size);
   }
   u64 p = rt_valloc(size, 65536);
-  if (!p) { SET_LAST_ERROR(8); RET(0); return; }
+  if (!p) { if (rt_trace) rt_log("VirtualAlloc: %llu bytes refused, with %llu MiB of memory (called from 0x%llx)", (unsigned long long)size, (unsigned long long)__builtin_wasm_memory_size(0) / 16, (unsigned long long)MP(R[RSP])); SET_LAST_ERROR(8); RET(0); return; }
   u64 pages = (size + 4095) >> 12;
   Region *r = malloc(sizeof *r); r->base = p; r->size = pages << 12; r->protect = r->cprotect = prot;
   r->committed = calloc(1, (pages + 7) >> 3); r->dirty = calloc(1, (pages + 7) >> 3);
@@ -444,7 +444,12 @@ static u64 asked_size(void *p) {   // a block the heap functions did not hand ou
   pthread_mutex_unlock(&asked_lock);
   return n;
 }
-IMP(kernel32, HeapAlloc) { u64 n = ARG(2); void *p = (ARG(1) & 8) ? calloc(1, n ? n : 1) : malloc(n ? n : 1); if (!(ARG(1) & 8)) heap_fresh(p, 0, n); asked_put(p, n); RET((uptr)p); }
+IMP(kernel32, HeapAlloc) { u64 n = ARG(2); void *p = (ARG(1) & 8) ? calloc(1, n ? n : 1) : malloc(n ? n : 1);
+  if (!p) {   // said: an app's own "out of memory" comes far from its cause
+    rt_log("HeapAlloc: %llu bytes refused, with %llu MiB of memory (called from 0x%llx)", (unsigned long long)n, (unsigned long long)__builtin_wasm_memory_size(0) / 16, (unsigned long long)MP(R[RSP]));
+    SET_LAST_ERROR(8); RET(0); return;   // ERROR_NOT_ENOUGH_MEMORY
+  }
+  if (!(ARG(1) & 8)) heap_fresh(p, 0, n); asked_put(p, n); RET((uptr)p); }
 // The global heap of 16-bit Windows: a handle is the block itself (GMEM_MOVEABLE blocks never move), locked or not
 IMP(kernel32, GlobalAlloc) { u64 n = ARG(1); void *p = (ARG(0) & 0x40) ? calloc(1, n ? n : 1) : malloc(n ? n : 1); if (!(ARG(0) & 0x40)) heap_fresh(p, 0, n); asked_put(p, n); RET((uptr)p); }
 IMP(kernel32, GlobalFree) { void *p = (void *)GP(ARG(0)); asked_drop(p); free(p); RET(0); }

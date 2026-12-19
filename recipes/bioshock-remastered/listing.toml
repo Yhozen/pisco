@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "BioShock"
+subtitle = "Remastered"
+year = 2016
+maker = "2K Boston and 2K Australia; remastered by Blind Squirrel Games"
+publisher = "2K"
+blurb = "A 2007 shooter set in a city under the sea, in its 2016 edition. It is built here; it does not play yet."
+about = """
+A first-person shooter of 2007 in its remastered edition of 2016, a 32-bit Windows game on Direct3D 11.
+
+PISCO builds its code from your own copy and starts it: it loads its settings and makes its window, then stops where
+it would start drawing. Playing it is not there yet.
+
+We may not give it to you. If you own it on GOG, PISCO checks your installer on your computer and builds it there.
+The files never leave your computer, and PISCO never says you are signed in to GOG Galaxy: the game runs as it does
+on a PC without the Galaxy client.
+"""
+devices = ["keyboard", "mouse"]
+
+[get.installer]
+how = "Your own copy from GOG: the offline installer of BioShock Remastered, version 1.0.122872 (an .exe and four .bin files)."
+page = "https://www.gog.com/game/bioshock_remastered"
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#0e2a33", "#061114"]
+ink = "#d9c48a"
+motif = "stripes"
+face = "wide"

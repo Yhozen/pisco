@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What fixtures/win32api needs said for it: the runtime answers for galaxy.dll (there is no such file beside the
+# program). windows7/recipe.toml is the same with a registry that says Windows 7 SP1.
+schema = 1
+name = "win32api"
+from = "base/windows-x86:1"
+libraries = ["dinput8", "galaxy"]
+
+[about]
+display_name = "win32api"
+revision = 1
+
+[[input]]
+# built from source in this repository, so no sha256
+id = "program"
+file = "../../out/win32api/win32api.exe"
+built_by = "fixtures/win32api/build.sh"
+
+[[extract]]
+kind = "file"
+input = "program"
+
+[run]
+exe = 'C:\Program Files\win32api\win32api.exe'
+
+[dll]
+"galaxy.dll" = "builtin"

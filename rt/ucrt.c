@@ -17,8 +17,8 @@ static void init_globals(void) {
   if (argc_g) return;
   int argc; u64 argv = rt_msvcrt_argv(&argc);
   argc_g = (uptr)calloc(1, 8); M32(argc_g) = (u32)argc;
-  argv_g = (uptr)calloc(1, 8); M64(argv_g) = argv;
-  environ_g = (uptr)calloc(1, 8); M64(environ_g) = rt_msvcrt_environ();
+  argv_g = (uptr)calloc(1, 8); MP(argv_g) = argv;
+  environ_g = (uptr)calloc(1, 8); MP(environ_g) = rt_msvcrt_environ();
   commode = (uptr)calloc(1, 8); fmode = (uptr)calloc(1, 8);
 }
 IMP(ucrtbase, __acrt_iob_func) { RET(rt_msvcrt_iob((int)ARG(0))); }
@@ -31,7 +31,7 @@ IMP(ucrtbase, _configure_narrow_argv) { init_globals(); RET(0); }
 IMP(ucrtbase, _configure_wide_argv) { RET(0); }
 IMP(ucrtbase, _initialize_narrow_environment) { init_globals(); RET(0); }
 IMP(ucrtbase, _initialize_wide_environment) { RET(0); }
-IMP(ucrtbase, _get_initial_narrow_environment) { init_globals(); RET(M64(environ_g)); }
+IMP(ucrtbase, _get_initial_narrow_environment) { init_globals(); RET(MP(environ_g)); }
 IMP(ucrtbase, _set_app_type) {}
 IMP(ucrtbase, _set_invalid_parameter_handler) { RET(0); }
 IMP(ucrtbase, _set_new_mode) { RET(0); }
@@ -51,22 +51,22 @@ IMP(ucrtbase, rand) {
   RET((n >> 16) & 0x7FFF);
 }
 IMP(ucrtbase, _register_onexit_function) {
-  // an _onexit_table_t: first / last / end pointers into a malloc'd array
+  // an _onexit_table_t: first / last / end pointers into a malloc'd array (the guest's pointers: 4 bytes in a 32-bit app)
   u64 t = ARG(0), fn = ARG(1);
-  u64 first = M64(t), last = M64(t + 8), end = M64(t + 16);
-  if (last == end) { u64 n = first ? (end - first) / 8 : 0, cap = n ? 2 * n : 8;
-    u64 p = (uptr)realloc((void *)GP(first), cap * 8); last = p + 8 * n; first = p; end = p + 8 * cap; }
-  M64(last) = fn; M64(t) = first; M64(t + 8) = last + 8; M64(t + 16) = end;
+  u64 first = MP(t), last = MP(t + PTR_SIZE), end = MP(t + 2 * PTR_SIZE);
+  if (last == end) { u64 n = first ? (end - first) / PTR_SIZE : 0, cap = n ? 2 * n : 8;
+    u64 p = (uptr)realloc((void *)GP(first), cap * PTR_SIZE); last = p + PTR_SIZE * n; first = p; end = p + PTR_SIZE * cap; }
+  MP(last) = fn; MP(t) = first; MP(t + PTR_SIZE) = last + PTR_SIZE; MP(t + 2 * PTR_SIZE) = end;
   RET(0);
 }
-IMP(ucrtbase, _initialize_onexit_table) { memset((void *)GP(ARG(0)), 0, 24); RET(0); }
+IMP(ucrtbase, _initialize_onexit_table) { memset((void *)GP(ARG(0)), 0, 3 * PTR_SIZE); RET(0); }
 IMP(ucrtbase, _execute_onexit_table) {
-  u64 t = ARG(0), first = M64(t), last = M64(t + 8);
-  while (last > first) { last -= 8; u64 f = M64(last); if (f) rt_guest_call(c, f, 0, 0, 0, 0); }
+  u64 t = ARG(0), first = MP(t), last = MP(t + PTR_SIZE);
+  while (last > first) { last -= PTR_SIZE; u64 f = MP(last); if (f) rt_guest_call(c, f, 0, 0, 0, 0); }
   RET(0);
 }
 IMP(ucrtbase, _initterm_e) {
-  for (u64 p = ARG(0), e = ARG(1); p < e; p += 8) { u64 f = M64(p); if (f) { u32 r = (u32)rt_guest_call(c, f, 0, 0, 0, 0); if (r) { RET(r); return; } } }
+  for (u64 p = ARG(0), e = ARG(1); p < e; p += PTR_SIZE) { u64 f = MP(p); if (f) { u32 r = (u32)rt_guest_call(c, f, 0, 0, 0, 0); if (r) { RET(r); return; } } }
   RET(0);
 }
 IMP(ucrtbase, strnlen) { RET(strnlen(GSTR(ARG(0)), ARG(1))); }
@@ -267,12 +267,12 @@ IMP(ucrtbase, _wsplitpath_s) {
   size_t drive = n >= 2 && p[1] == ':' ? 2 : 0, last = drive, dot = n;
   for (size_t i = drive; i < n; i++) if (p[i] == '\\' || p[i] == '/') last = i + 1;
   for (size_t i = n; i > last; i--) if (p[i - 1] == '.') { dot = i - 1; break; }
-  int e = wput(ARG(1), ARG(2), p, drive) | wput(ARG(3), M64(R[RSP] + 0x28), p + drive, last - drive)
-        | wput(M64(R[RSP] + 0x30), M64(R[RSP] + 0x38), p + last, dot - last) | wput(M64(R[RSP] + 0x40), M64(R[RSP] + 0x48), p + dot, n - dot);
+  int e = wput(ARG(1), ARG(2), p, drive) | wput(ARG(3), ARG(4), p + drive, last - drive)
+        | wput(ARG(5), ARG(6), p + last, dot - last) | wput(ARG(7), ARG(8), p + dot, n - dot);
   (void)at; RET(e ? 34 : 0);
 }
 IMP(ucrtbase, _wmakepath_s) {
-  u64 out = ARG(0), cap = ARG(1); u64 parts[4] = {ARG(2), ARG(3), M64(R[RSP] + 0x28), M64(R[RSP] + 0x30)};
+  u64 out = ARG(0), cap = ARG(1); u64 parts[4] = {ARG(2), ARG(3), ARG(4), ARG(5)};
   wchar16 buf[1024]; size_t k = 0;
   for (int i = 0; i < 4; i++) {
     if (!parts[i]) continue; const wchar16 *s = GWSTR(parts[i]); size_t l = rt_wcslen(s); if (!l) continue;
@@ -319,10 +319,10 @@ IMP(ucrtbase, _c_exit) {}
 IMP(ucrtbase, _seh_filter_dll) { RET(0); } // EXCEPTION_CONTINUE_SEARCH
 IMP(ucrtbase, _set_new_handler) { RET(0); }
 IMP(ucrtbase, _callnewh) { RET(0); } // no new handler: operator new fails
-IMP(ucrtbase, _invoke_watson) { rt_fatal("_invoke_watson: the C runtime found an invalid parameter (called from 0x%llx)", (unsigned long long)M64(R[RSP])); }
+IMP(ucrtbase, _invoke_watson) { rt_fatal("_invoke_watson: the C runtime found an invalid parameter (called from 0x%llx)", (unsigned long long)MP(R[RSP])); }
 IMP(ucrtbase, ___lc_collate_cp_func) { RET(GUEST_BITS == 32 ? 1252 : 65001); }
 IMP(ucrtbase, atol) { RET((u64)(s64)(s32)atol(GSTR(ARG(0)))); }
-IMP(ucrtbase, strtof) { const char *s = GSTR(ARG(0)); char *e; float v = strtof(s, &e); if (ARG(1)) M64(ARG(1)) = ARG(0) + (u64)(e - s); FRET(v); }
+IMP(ucrtbase, strtof) { const char *s = GSTR(ARG(0)); char *e; float v = strtof(s, &e); if (ARG(1)) MP(ARG(1)) = ARG(0) + (u64)(e - s); FRET(v); }
 IMP(ucrtbase, btowc) { s32 ch = (s32)ARG(0); RET(ch < 0 || ch > 255 ? 0xffff : (u16)ch); }
 IMP(ucrtbase, strcspn) { RET(strcspn(GSTR(ARG(0)), GSTR(ARG(1)))); }
 IMP(ucrtbase, __strncnt) { const char *s = GSTR(ARG(0)); u64 n = ARG(1), i = 0; while (i < n && s[i]) i++; RET(i); }
@@ -330,8 +330,8 @@ IMP(ucrtbase, wcsncmp) { const wchar16 *a = GWSTR(ARG(0)), *b = GWSTR(ARG(1)); u
 IMP(ucrtbase, _wcsdup) { if (!ARG(0)) { RET(0); return; } u64 n = (rt_wcslen(GWSTR(ARG(0))) + 1) * 2; void *p = malloc(n); if (p) memcpy(p, GWSTR(ARG(0)), n); RET((uptr)p); }
 // the C99 names of msvcrt's _strtoi64 and _strtoui64; a locale object that is never looked into (the "C" locale's
 // functions below ignore it); setjmp as msvcrt's (rt/msvcrt.c)
-IMP(ucrtbase, strtoll) { char *e; long long v = strtoll(GSTR(ARG(0)), &e, (int)ARG(2)); if (ARG(1)) MP(ARG(1)) = ARG(0) + (u64)(e - GSTR(ARG(0))); RET(v); }
-IMP(ucrtbase, strtoull) { char *e; unsigned long long v = strtoull(GSTR(ARG(0)), &e, (int)ARG(2)); if (ARG(1)) MP(ARG(1)) = ARG(0) + (u64)(e - GSTR(ARG(0))); RET(v); }
+IMP(ucrtbase, strtoll) { char *e; long long v = strtoll(GSTR(ARG(0)), &e, (int)ARG(2)); if (ARG(1)) MP(ARG(1)) = ARG(0) + (u64)(e - GSTR(ARG(0))); RET64(v); }
+IMP(ucrtbase, strtoull) { char *e; unsigned long long v = strtoull(GSTR(ARG(0)), &e, (int)ARG(2)); if (ARG(1)) MP(ARG(1)) = ARG(0) + (u64)(e - GSTR(ARG(0))); RET64(v); }
 IMP(ucrtbase, _create_locale) { RET((uptr)calloc(1, 64)); }
 IMP(ucrtbase, _free_locale) { if (ARG(0)) free((void *)GP(ARG(0))); }
 IMP(ucrtbase, _mbtowc_l) { if (!ARG(1)) { RET(0); return; } if (!ARG(2)) { RET((u64)-1); return; } u8 b = M8(ARG(1)); if (ARG(0)) M16(ARG(0)) = b; RET(b ? 1 : 0); }

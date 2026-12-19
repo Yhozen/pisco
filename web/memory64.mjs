@@ -28,14 +28,15 @@ export function memoryImport(bytes) {
   return null;
 }
 
-// the memory to give such a module: wasm32's as before (`maximum32` pages, 4 GiB unless a phone's browser asks
-// for less); wasm64's of the module's own maximum, its pages counted as BigInts as the JS API wants for an i64 memory
+// the memory to give such a module: wasm32's of 64 MiB at first, or the module's own initial size when that is more
+// (`maximum32` pages at most, 4 GiB unless a phone's browser asks for less); wasm64's of the module's own maximum, its pages counted as BigInts as the JS API wants for an i64 memory
 export function appMemory(info, maximum32 = 65536) {
   if (info?.memory64) {
     const maximum = info.maximum ?? 262144n;
     return new WebAssembly.Memory({ initial: info.initial > 1024n ? info.initial : 1024n, maximum, shared: true, address: 'i64' });
   }
-  return new WebAssembly.Memory({ initial: 1024, maximum: maximum32, shared: true });
+  // (64 MiB, or what the module declares when that is more: an app whose images end high, tools/build-app.sh)
+  return new WebAssembly.Memory({ initial: Math.max(1024, Number(info?.initial ?? 0n)), maximum: maximum32, shared: true });
 }
 
 // An image's config says which memory its module wants (docs/spec/image.md: `guest.memory64`); a host gives that one,
