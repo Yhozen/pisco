@@ -1,0 +1,37 @@
+many: dxgi.dll loaded and CreateDXGIFactory1 found by name: it lists adapters, the first with a name; after the last: 887a0002
+many: device at feature level b000 (asked for b000, a100, a000; the device says b000)
+many: IDXGIDevice and IDXGIDevice1 (frame latency 1), the device back from it the same; its adapter the same by GetAdapter and GetParent, with a name and some video memory; the adapter's factory as IDXGIFactory, 1 and 2
+many: display: output 0: the desktop 1024x768 at 0,0, attached; output 1: 887a0002
+many: display: 16 modes of R8G8B8A8_UNORM (16 read), 1280x720 at 60 Hz among them, 0 of BC1_UNORM; the closest to 1300x700 is 1360x768 at 60/1
+many: CreateSwapChain: 320x240 format 28, 1 buffer, 1 sample, our window, windowed, flags 2
+many: CreateSwapChainForHwnd: 320x240 (the window's) format 28, 1 buffer, 1 sample, flags 2, windowed, our window; the window associated is ours; its factory is the adapter's
+many: 309 shaders made from bytecode (7 vertex, 302 pixel), 309 of them different
+many: 14 textures (the one with 4 levels), 4 samples of R8G8B8A8_UNORM at 1 quality level, D24_UNORM_S8_UINT is a depth buffer
+many: display: ResizeTarget 400x300: WM_SIZE 400x300, the client area 400x300, the back buffer 400x300
+many: frame 20: the back buffer is 400x300
+many: display: full screen: state 1 with its output, GetDesc and GetFullscreenDesc say full screen and full screen, the desktop is 400x300, the client area 400x300
+many: display: and back: state 0 with no output, the desktop is 1024x768, the client area 400x300, the back buffer 400x300
+many: frame 40: the back buffer is 320x240
+many: 60 frames presented (the swap chain counts 60), 365 draws each; the vertex buffer was mapped 681 times with DISCARD and 21099 with NO_OVERWRITE
+many: display: 4 WM_SIZE since the first frame
+many: the event query is done
+many: gpu queries: of the hidden square no sample passed, of the visible one samples
+many: gpu frame 320x240 checksum ab34abbd
+many: gpu cell 0: 5,0,0,255 5,0,0,255 5,0,0,255
+many: gpu cell 1: 8,3,4,255 200,160,240,255 8,3,4,255
+many: gpu cell 2: 70,3,0,255 10,3,0,255 130,3,0,255
+many: gpu cell 3: 16,32,82,255 16,32,82,255 16,32,82,255
+many: gpu cell 4: 100,0,48,255 100,0,48,255 100,0,48,255
+many: gpu cell 6: 77,3,62,255 77,3,62,255 77,3,62,255
+many: gpu cell 8: 0,75,0,255 16,32,48,255 16,32,48,255
+many: gpu cell 9: 45,60,0,255 200,160,240,255 45,60,0,255
+many: gpu cell 10: 24,32,142,255 24,32,142,255 24,32,142,255
+many: gpu cell 11: 16,32,48,255 137,0,97,255 137,0,97,255
+many: gpu cell 25: 65,0,195,255 16,32,48,255 16,32,48,255
+many: gpu cell 27: 16,32,48,255 16,32,48,255 16,32,48,255
+many: gpu cell 104: 16,32,48,255 200,160,240,255 16,32,48,255
+many: gpu cell 150: 16,32,118,255 16,32,118,255 16,32,118,255
+many: gpu cell 213: 16,32,91,255 16,32,91,255 16,32,91,255
+many: gpu cell 299: 16,32,48,255 200,160,240,255 0,227,113,255
+many: gpu resolved: 40,80,120,255 120,120,180,255 200,160,240,255 120,120,180,255
+many: done

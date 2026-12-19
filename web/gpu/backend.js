@@ -835,7 +835,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         let rr = fetch(w, bp);
         const src = sourceOf(w, bp, rr);
         // a descriptor of another kind is no view of this one: null (a Direct3D 11 table shorter than the registers the
-        // shader reads, before rt/windows-x64/d3d11.c wrote rows up to them, ended in the sampler table)
+        // shader reads, before rt/windows/d3d11.c wrote rows up to them, ended in the sampler table)
         if (rr?.desc && rr.desc[0] && rr.desc[0] !== descKind) rr = { desc: new Uint32Array(8) };
         let resource = null;
         if (kind === 'sampler') {

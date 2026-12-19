@@ -157,7 +157,7 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   functions the base does not answer, `D3D11CreateDevice` among them; under Wine on llvmpipe the samples draw on
   Direct3D 11 from the release's precompiled shaders. Direct3D 11's fixtures of our own (DX0, `fixtures/d3d11`) run
   under Wine with real shader model 5.0 bytecode; what they print is recorded. Direct3D 11 itself (DX1,
-  `rt/windows-x64/d3d11.c`) draws three of them in Chrome within 2 levels of Wine's pictures but for edge pixels,
+  `rt/windows/d3d11.c`) draws three of them in Chrome within 2 levels of Wine's pictures but for edge pixels,
   and runs the compute one with Wine's numbers (DX2). DX2's second part adds `GenerateMips`, cleared unordered access
   views, slices of arrays and cubes as targets, 4-sample multisampling with a real resolve, queries that do not wait
   (occlusion counted), and the context's `Get` methods: two fixtures more, both within 2 levels of Wine's pictures.
@@ -332,6 +332,12 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
   formats and `SwapBuffers` in gdi32. Not yet: lighting, texture coordinate generation, stencil, display lists,
   `glCopyTexSubImage2D`.
 - **DirectSound** (`[libraries.dsound]`): software buffers on the runtime's mixer (no hardware buffers, no 3D).
+- **Direct3D 11 and DXGI** (`[libraries.d3d11]`): the 64-bit base's, from the same sources
+  (`rt/windows/d3d11.c`, `rt/windows/dxgi_swapchain.c`, `rt/dxgi.c`), with the display as one DXGI output, its
+  modes, `ResizeTarget` and full screen. A program of our own (`fixtures/d3d11-many`: 309 shaders made at run
+  time, 365 draws a frame) built for both widths prints the same lines, and its GPU traces show the same draws, each
+  with the same state (`tests/run.sh d3d11many`); in Chrome the two shots are the same bytes (`d3d11manygfx`). Deferred contexts
+  answer `E_NOTIMPL` ([ezengine.md](ezengine.md#direct3d-11-for-a-32-bit-program-dx5)).
 
 | # | Milestone | State |
 |---|---|---|
