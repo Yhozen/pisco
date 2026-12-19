@@ -127,6 +127,15 @@ integers read from memory. FMOD Ex 4.44's resamplers use the memory form (15 pla
 <code>fmodex.dll</code>), so a sound at another rate than the output's stopped the app. Both forms are now lifted;
 <code>fixtures/mmx</code> prints each (<code>tests/run.sh win32</code>).</p>
 
+<h3>Direct3D 11's deferred contexts <span class="d">2026-12-18</span><span class="tag">PR #372</span></h3>
+<p>A Direct3D 11 program can now record its draws on deferred contexts, on any thread, and execute the command lists
+on the immediate context. Before, <code>CreateDeferredContext</code> answered <code>E_NOTIMPL</code>.</p>
+<ul>
+<li><b>Recording.</b> Each call is written down with its arguments and copies of what they point at, and holds the objects it names until the list is released. <code>Map</code> with <code>DISCARD</code>, and <code>NO_OVERWRITE</code> after it, give the list memory of its own. The deferred context's <code>Get</code> methods answer its own state.</li>
+<li><b>Executing.</b> <code>ExecuteCommandList</code> makes the calls again on the immediate context, as Direct3D 11's runtime does for a driver without command lists. The state is cleared before and after, or kept when asked.</li>
+<li><b>Checked on a program of our own</b>: a second thread records 3,072 squares a frame, one list a frame, while the immediate context executes the frame before. In Chrome the frame read back is the same as when it is drawn on the immediate context, for a 32-bit and a 64-bit build.</li>
+</ul>
+
 <h3>BioShock Remastered: its code builds, and starts as far as its Direct3D 11 device <span class="d">2026-12-18</span><span class="tag">PR #364</span></h3>
 <p>A 32-bit Windows game of 2016 (Unreal Engine 2.5, Direct3D 11), from GOG's build. It does not play: its start gets
 its Direct3D 11 device and swap chain, and then fills the module's memory with 50,176 constant buffers, each of which
@@ -137,6 +146,16 @@ the runtime keeps up to 1 MiB for (<code>docs/bioshock.md</code>).</p>
 <li><b>The start</b>, in Node with every missing function a stop: the C++ runtimes and Galaxy start, the engine reads its settings, makes its 46 window classes, its log windows and its own window, starts FMOD and DirectInput, and makes its Direct3D 11 device and a swap chain of 1920x1200. Nine causes were fixed on the way; the page lists them.</li>
 <li><b>For every 32-bit app:</b> a DLL starts after the DLLs it imports from; the Universal C runtime's start-up tables are read at the app's pointer size; the version of Windows an app is told is the registry's, so a recipe can say Windows 7 (read without a block of the app's heap: Tag's recorded trace moved until it was); an image placed high gets the memory it needs. About 130 Windows functions are new or were only placeholders (wide windows, class and window data, the system's colours, properties, atoms, the user's folders, XInput 1.3, DirectInput's Unicode interface), checked by a program of our own (<code>tests/run.sh win32api</code>).</li>
 <li>The recipe names GOG's installer and takes Microsoft's DLLs out of the redistributables it carries. <code>pisco build</code> has not made its 22 GB image yet: the game is built from an installed folder (<code>tests/run.sh bioshock</code>).</li>
+</ul>
+
+<h3>A frame captured and drawn again <span class="d">2026-12-18</span><span class="tag">PR #372</span></h3>
+<p>Some frames of an app can now be captured and drawn again without the app, to measure what they cost the GPU back
+ends and to look at them.</p>
+<ul>
+<li><b>The capture.</b> <code>SW_GPU_CAPTURE=&lt;folder under out/&gt;</code> writes what the GPU ring carried for those frames (<code>SW_GPU_CAPTURE_FROM</code>, <code>SW_GPU_CAPTURE_FRAMES</code>), with the bytes of the app's memory each record read. Before the frames it keeps only what makes and fills objects. Node's host and the page both write one.</li>
+<li><b>The replay.</b> <code>node tools/gpu-replay.mjs &lt;capture&gt;</code> hands the records to the null back end in Node; with <code>--chrome</code> to the page's, on a software GPU or (<code>GPU=host</code>) the machine's. For each frame it says the time, the bytes sent to the GPU, the pipelines made and the draws, and the page saves the last frame.</li>
+<li><b>Checked on programs of our own</b>: three frames of each, replayed in Chrome, give the live run's picture byte for byte, on a software GPU and an Apple M1's; in Node the replayed frames' trace is the live run's, line for line.</li>
+<li><b>A capture holds the app's data.</b> It is written only under <code>out/</code> and is never committed or shared.</li>
 </ul>
 
 <h3>Direct3D 11's buffers stay on the GPU <span class="d">2026-12-18</span><span class="tag">PR #373</span></h3>
