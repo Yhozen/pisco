@@ -71,6 +71,7 @@ const SW = {
   SW_D3D9_FRAMES: ['debug', 'Direct3D 9\'s calls of every frame'],
   SW_D3D9_SHADERS: ['debug', 'each Direct3D 9 shader bytecode\'s length and hash'],
   SW_D3D9_STATS: ['debug', 'Direct3D 9\'s calls between checkpoints'],
+  SW_D3D11_STATS: ['debug', '`1`: what Direct3D 11\'s buffers take of guest memory (their own, the slabs of constant buffers\' slots) and how often the context waited for the GPU, at the end and each 1,000 frames'],
   SW_DEBUG_READ: ['debug', 'Node: every file read that finds nothing or less than asked'],
   SW_DUMP_RAW: ['debug', 'Node: every presented frame as packed RGBA, to this file'],
   SW_FILES: ['debug', 'every file the app opens'],
