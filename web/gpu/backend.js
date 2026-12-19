@@ -143,9 +143,10 @@ export function titleLayout(r) {
 // Pipelines (pipelines.js, docs/rendering.md#pipelines): `pipelines` the policy for a draw whose pipeline is not made
 // (wait, skip or a budget in ms a frame); `records` texts (or a promise of them) of pipeline records whose pipelines are made at the start, in
 // the background (with the image's shaders/pipelines.txt, unless `warm` is false); `savePipelines(text)`, called now
-// and then with this run's record, the given records' pipelines with it (the page keeps it in its own storage)
+// and then with this run's record, the given records' pipelines with it (the page keeps it in its own storage);
+// `shaderStore` { get(digest), put(digest, { code, info }) }: where the shaders translated here are kept for later runs
 export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch, passProbe = null, scale = 1, aniso = 0, displaySize = null, before = false,
-  pipelines = 'wait', records = [], warm = true, savePipelines = null }) {
+  pipelines = 'wait', records = [], warm = true, savePipelines = null, shaderStore = null }) {
   scale = Math.max(1, Math.min(4, Math.floor(+scale || 1))); aniso = Math.max(0, Math.min(16, Math.floor(+aniso || 0)));
   const ring = new Ring(memory, ringAddr, wide), g = ring.g;
   const copies = shadows(memory, wide, log);   // what was sent of large mapped buffers (`changed`)
@@ -334,48 +335,73 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
 
   // ---- shaders and pipelines ----
   const pipeStats = stats.pipes = pipelineStats();   // (pipelines.js: what was made, waited for and skipped)
-  // a shader's module, made when a pipeline first needs it: a Direct3D 11 pixel shader's own is never needed, its
-  // pipelines take the one with its bindings moved up (shifted). code(): its WGSL
-  const withModule = (o, code) => { let m = null; Object.defineProperty(o, 'module', { get: () => (m ??= (pipeStats.modules++, device.createShaderModule({ code: code() }))) }); return o; };
-  // (bytes: the container, which the pipeline state carries; a DXBC one without files is translated here. name: the
-  // shader's name in a pipeline's key, its digest and what was done to its translation, pipelines.js)
-  // A shader's translation from the image's files, or null when the image has none (the warm-up's: nothing is kept
-  // of one that is not there, so that a pipeline state's bytes still translate it)
+  // A shader's module, made when a pipeline first needs it (a Direct3D 11 pixel shader's own never is: its pipelines
+  // take the one with its bindings moved up, shifted). code(): its WGSL. Once a module of a shader is made, the
+  // shader's WGSL is let go (a game's are 8 KB each, of thousands) unless a form of it may still be made that cannot
+  // be had again (reload): one translated here and not kept by the page, or one whose textures are aliased per draw
+  const withModule = (o, code, base = o) => {
+    let m = null;
+    Object.defineProperty(o, 'module', { get: () => { if (!m) { pipeStats.modules++; m = device.createShaderModule({ code: code() }); o.made = true; if (base.again && !base.aliases) base.code = null; } return m; } });
+    return o;
+  };
   // (dir: the app's folder's URL, or a function from a name in it to a URL, null when it has none: a drive.json's)
   const fileAt = async (rel) => { const u = typeof dir === 'function' ? dir(rel) : dir + rel; return u ? fetchFile(u).catch(() => ({ ok: false })) : { ok: false }; };
+  // A shader's translation: from the page's store when it keeps one (shaderStore: what earlier runs translated here,
+  // by this translator, docs/rendering.md#pipelines), else from the image's files, or null when there are none (the
+  // warm-up's: nothing is kept of one that is not there, so that a pipeline state's bytes still translate it)
   const fromFiles = async (digest) => {
+    const kept = shaderStore && await shaderStore.get(digest).catch(() => null); if (kept) { pipeStats.stored++; return kept; }
     const [w, j] = await Promise.all([fileAt(`shaders/${digest}.wgsl`), fileAt(`shaders/${digest}.json`)]);
     return w.ok && j.ok ? { code: await w.text(), info: await j.json() } : null;
   };
-  const made = (digest, code, info) => {
-    // a vertex shader's clip distances need the device's 'clip-distances'; without it they are dropped
+  // (once a shader, for a pipeline state's and the warm-up's at the same time: let go when it is made)
+  const fetching = new Map();
+  const fetchOnce = (digest) => { let f = fetching.get(digest); if (!f) { fetching.set(digest, f = fromFiles(digest)); f.finally(() => fetching.delete(digest)); } return f; };
+  // a vertex shader's clip distances need the device's 'clip-distances'; without it they are dropped
+  const prepared = (digest, code, info) => {
     if (!clipDistances && info.clipDistances && code.includes('enable clip_distances;')) { code = withoutClipDistances(code); once('noclip', `gpu: the device has no clip-distances: SV_ClipDistance is dropped (shader ${digest} and others)`); }
+    return code;
+  };
+  // (again: its WGSL can be had again, from the store or the image's files)
+  const made = (digest, code, info, again) => {
+    code = prepared(digest, code, info);
     const types = {};
     // (a SPIR-V translation's buffers are structs: which bindings are buffers is said by their address space)
     const buffers = new Set();
     for (const m of code.matchAll(/@group\((\d+)\) @binding\((\d+)\)\s*var(<[^>]*>)?\s+\w+\s*:\s*([^;]+);/g)) { types[`${m[1]}/${m[2]}`] = m[4].trim(); if (info.spirv && /^<(storage|uniform)/.test(m[3] || '')) buffers.add(`${m[1]}/${m[2]}`); }
-    const sh = { digest, name: digest, info, types, code, buffers };
+    const sh = { digest, name: digest, info, types, code, buffers, again };
+    sh.aliases = (sh.sampled = sampledTextures(sh)).length > device.limits.maxSampledTexturesPerShaderStage;
     return withModule(sh, () => sh.code);
   };
+  // a shader's WGSL again, for a form of it not made yet (false: it cannot be had)
+  const reload = async (sh) => {
+    if (sh.code != null) return true;
+    const f = await fromFiles(sh.digest);
+    if (f) sh.code ??= prepared(sh.digest, f.code, f.info); else log(`gpu: shader ${sh.digest}: its translation is gone`);
+    return sh.code != null;
+  };
+  // (bytes: the container, which the pipeline state carries; a DXBC one without files is translated here, and kept
+  // in the page's store. name: the shader's name in a pipeline's key, its digest and what was done to its
+  // translation, pipelines.js)
   const shader = (digest, bytes) => {
     if (!shaders.has(digest)) shaders.set(digest, (async () => {
-      const f = await fromFiles(digest);
-      let code, info;
-      if (f) ({ code, info } = f);
-      else if (isDxbc(bytes)) {
-        const t0 = performance.now();
-        try { ({ wgsl: code, info } = translate(bytes, { clipDistances })); } catch (e) { log(`gpu: shader ${digest} has no translation, and translating it at run time failed: ${e.message}`); return null; }
-        log(`gpu: shader ${digest} translated at run time (${(performance.now() - t0).toFixed(1)} ms)`);
-      } else { log(`gpu: shader ${digest} has no translation (tools/shader-prep.mjs)`); return null; }
-      return made(digest, code, info);
+      const f = await fetchOnce(digest);
+      if (f) return made(digest, f.code, f.info, true);
+      if (!isDxbc(bytes)) { log(`gpu: shader ${digest} has no translation (tools/shader-prep.mjs)`); return null; }
+      const t0 = performance.now(); let code, info;
+      try { ({ wgsl: code, info } = translate(bytes, { clipDistances: true })); } catch (e) { log(`gpu: shader ${digest} has no translation, and translating it at run time failed: ${e.message}`); return null; }
+      pipeStats.translated++;
+      log(`gpu: shader ${digest} translated at run time (${(performance.now() - t0).toFixed(1)} ms)`);
+      const again = !!shaderStore && await shaderStore.put(digest, { code, info }).then(() => true, () => false);
+      return made(digest, code, info, again);
     })());
     return shaders.get(digest);
   };
-  // the warm-up's: a shader by its digest, from the image's files (null: none there)
+  // the warm-up's: a shader by its digest, from the store or the image's files (null: none there)
   const shaderByDigest = async (digest) => {
     if (shaders.has(digest)) return shaders.get(digest);
-    const f = await fromFiles(digest); if (!f) return null;
-    if (!shaders.has(digest)) shaders.set(digest, Promise.resolve(made(digest, f.code, f.info)));
+    const f = await fetchOnce(digest); if (!f) return null;
+    if (!shaders.has(digest)) shaders.set(digest, Promise.resolve(made(digest, f.code, f.info, true)));
     return shaders.get(digest);
   };
   // A root signature that gives the vertex and the pixel stage parameters of their own (Direct3D 11's, rt/windows-x64/
@@ -384,9 +410,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // 128; WebGPU's limit is 1000): its own module, its resources' bindings and its types' keys.
   const STAGE_SHIFT = 500;
   const shifted = (sh) => sh.shifted ??= withModule({
-    digest: sh.digest, name: `${sh.name}|s`, code: sh.code, buffers: sh.buffers, info: { ...sh.info, resources: sh.info.resources.map((b) => ({ ...b, binding: b.binding + STAGE_SHIFT })) },
+    digest: sh.digest, name: `${sh.name}|s`, buffers: sh.buffers, info: { ...sh.info, resources: sh.info.resources.map((b) => ({ ...b, binding: b.binding + STAGE_SHIFT })) },
     types: Object.fromEntries(Object.entries(sh.types).map(([k, v]) => { const [g, b] = k.split('/'); return [`${g}/${+b + STAGE_SHIFT}`, v]; })),
-  }, () => sh.code.replace(/@binding\((\d+)\)/g, (m, b) => `@binding(${+b + STAGE_SHIFT})`));
+  }, () => sh.code.replace(/@binding\((\d+)\)/g, (m, b) => `@binding(${+b + STAGE_SHIFT})`), sh);
   // A shader that declares more sampled textures than the stage may have (WebGPU's 16, SwiftShader's and many GPUs':
   // an ezEngine forward pixel shader declares and reads 17) is made again, per draw, with the registers bound to the
   // same view as an earlier register reading that one: their declarations go. alias: "17=8,20=8" (register=register)
@@ -397,7 +423,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const code = sh.code.replace(/^@group\(1\) @binding\((\d+)\) var t\d+:[^;]*;\n?/gm, (x, b) => (to.has(+b) ? '' : x))
         .replace(/\bt(\d+)\b/g, (x, r) => (to.has(+r) ? `t${to.get(+r)}` : x));
       const gone = (b) => b.group === 1 && to.has(b.binding);
-      v = withModule({ digest: sh.digest, name: `${sh.name}|a=${alias}`, code, buffers: sh.buffers, info: { ...sh.info, resources: sh.info.resources.filter((b) => !gone(b)) },
+      v = withModule({ digest: sh.digest, name: `${sh.name}|a=${alias}`, code, buffers: sh.buffers, aliases: true, info: { ...sh.info, resources: sh.info.resources.filter((b) => !gone(b)) },
         types: Object.fromEntries(Object.entries(sh.types).filter(([k]) => { const [g, b] = k.split('/'); return !gone({ group: +g, binding: +b }); })) }, () => code);
       m.set(alias, v);
       if (m.size <= 4) log(`gpu: shader ${sh.digest}: ${[...to].map(([x, y]) => `t${x} as t${y}`).join(', ')} (bound to the same view; the stage's textures are too many)`);
@@ -504,6 +530,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const key = `c${p.id}|${formats}|${texels}`; let pl = pipelineCache.get(key);
     if (pl !== undefined) return pl;
     let cs = p.cs ? await p.cs : null; if (!cs) { pipelineCache.set(key, null); return null; }
+    if (formats && !cs.storage?.get(formats) && !(await reload(cs))) { pipelineCache.set(key, null); return null; }
     if (formats) cs = storageAs(cs, formats);
     pipeStats.made++; pipeStats.compute++;
     try { pl = await device.createComputePipelineAsync({ layout: 'auto', compute: programmable(p, cs, 0, 'compute', -1, texels) }); } catch (e) { pipeStats.failed++; log(`gpu: compute pipeline ${p.id}: ${e.message}`); pl = null; }
@@ -585,17 +612,21 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   };
   // whether a pipeline state's key depends on the views bound at its draw: a pixel shader with more sampled textures
   // than a stage takes (aliased), a SPIR-V one's texel buffers. Such a pipeline is not asked for ahead of its draw
-  const maxTextures = device.limits.maxSampledTexturesPerShaderStage;
-  const needsViews = (p) => { const ps = p.shaders?.[1]; return !!(ps && (ps.sampled ??= sampledTextures(ps)).length > maxTextures) || (p.spirv && !(p.texelFree ??= !p.shaders.some((x) => x && x.info.resources.some((r) => r.texel)))); };
+  const needsViews = (p) => !!p.shaders?.[1]?.aliases || (p.spirv && !(p.texelFree ??= !p.shaders.some((x) => x && x.info.resources.some((r) => r.texel))));
   // A draw's pipeline, its descriptor worked out from the pipeline state, the draw's keys (k: drawKeys) and its
   // shaders: the entry of its key (byKey), made or being made
+  // (a promise of it when a shader's WGSL must be had again first, for a form of it not made yet)
   function keyed(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels, vs, ps, ahead) {
-    if (ps && alias) ps = aliased(ps, alias);
+    // A pixel shader's bindings move up when the root signature gives the stages parameters of their own (Vulkan's
+    // stages share a set's descriptors: never). Always then, not only where the vertex shader's bindings meet its: the
+    // same pixel shader is then one module, whichever vertex shader it is drawn with
     const rs = rootsigs.get(p.rootId);
-    if (ps && !p.spirv && rs?.params.some((q) => q.vis !== 0)) {   // (Vulkan's stages share a set's descriptors: never shifted)
-      const vsKeys = new Set(vs.info.resources.map((b) => `${b.group}/${b.binding}`));
-      if (ps.info.resources.some((b) => vsKeys.has(`${b.group}/${b.binding}`))) ps = shifted(ps);
+    const shift = !!ps && !p.spirv && !!rs?.params.some((q) => q.vis !== 0) && ps.info.resources.every((b) => b.binding < STAGE_SHIFT);
+    if ((vs.code == null && !vs.made) || (ps && !alias && ps.code == null && !(shift ? ps.shifted?.made : ps.made))) {
+      return Promise.all([reload(vs), ps && reload(ps)]).then(([a, b]) => (a && (!ps || b) ? keyed(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels, vs, ps, ahead) : { promise: Promise.resolve(null), pl: null }));
     }
+    if (ps && alias) ps = aliased(ps, alias);
+    if (shift) ps = shifted(ps);
     // vertex buffers: the input layout matched to the shader's inputs by semantic
     const buffers = [], running = {};
     for (let i = 0; i < p.elements.length; i++) {
@@ -650,14 +681,14 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     if (sh) {
       if (!sh[0] || (p.ps && !sh[1])) { pipelineCache.set(key, null); return null; }
       const e = keyed(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels, sh[0], sh[1], ahead);
-      if (e.pl !== undefined) { pipelineCache.set(key, e.pl); return e.pl; }
-      m = e.promise;
+      if (!(e instanceof Promise) && e.pl !== undefined) { pipelineCache.set(key, e.pl); return e.pl; }
+      m = e instanceof Promise ? e.then((x) => x.promise) : e.promise;
     } else {
       m = (async () => {
         const vs = await p.vs, ps = p.ps ? await p.ps : null; p.shaders ??= [vs, ps];
         if (!vs || (p.ps && !ps)) return null;
         if (ahead && needsViews(p)) return undefined;
-        return keyed(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels, vs, ps, ahead).promise;
+        return (await keyed(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels, vs, ps, ahead)).promise;
       })();
     }
     m = m.then((pl) => { if (pl !== undefined) pipelineCache.set(key, pl); making.delete(key); return pl; });
@@ -665,17 +696,19 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     return m;
   }
   // The warm-up: a pipeline of the record, made from its key (null: a shader of it is not in the image)
+  // (true: it was there already, asked for by a draw; null: a shader of it is not in the image)
   const warmPipeline = async (key) => {
-    if (byKey.has(key)) return byKey.get(key).promise;
+    if (byKey.has(key)) return true;
     const stages = [];
     for (const n of stageNames(key)) {
       const [digest, v] = parseName(n); let sh = await shaderByDigest(digest); if (!sh) return null;
+      if (!(v.shift ? sh.shifted?.made : sh.made) && !(v.alias && sh.aliased?.get(v.alias)?.made) && !(await reload(sh))) return null;
       if (v.alias) sh = aliased(sh, v.alias);
       if (v.shift) sh = shifted(sh);
       if (sh.name !== n) return undefined;   // (a name this back end would not make)
       stages.push(sh);
     }
-    if (byKey.has(key)) return byKey.get(key).promise;
+    if (byKey.has(key)) return true;
     return makeKeyed(key, JSON.parse(key), stages, true).promise;
   };
   // The policy for a draw whose pipeline is not made, and each frame's budget for waiting (pipelines.js)
@@ -692,12 +725,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     for (const t of [...await records, shipped]) given.add(PipelineRecord.parse(t));
     if (given.size) await warmUp(given, { make: warmPipeline, stats: pipeStats.warm, log });
   })());
-  stats.pipelineRecord = () => new PipelineRecord().add(given).add(used).text();
+  stats.pipelineRecord = () => new PipelineRecord().add(given).add(used).text(); stats.saveRecord = () => saveRecord(true);
   // This run's record, with the given records' pipelines: handed to savePipelines when it has new pipelines, at most
-  // every 10 s, and when the page asks (settled)
-  let savedAt = 0;
+  // every 30 s (its text, 16,384 pipelines at most, takes the page about 30 ms), and when the page asks (settled, and
+  // stats.saveRecord when it is closed)
+  let savedAt = performance.now();
   const saveRecord = (now = false) => {
-    if (!savePipelines || !used.changed || (!now && performance.now() - savedAt < 10000)) return;
+    if (!savePipelines || !used.changed || (!now && performance.now() - savedAt < 30000)) return;
     used.changed = false; savedAt = performance.now();
     return Promise.resolve(savePipelines(new PipelineRecord().add(given).add(used).text())).catch((e) => log(`gpu: the pipelines' record was not kept: ${e.message}`));
   };

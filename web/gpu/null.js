@@ -19,6 +19,7 @@ import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { isExplicit, readShader, readSampler, readPipeline, readPass, readDraw, shaderInterface } from './records.js';
 import { translate, isDxbc } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer } from './spirv.js';
+import { nullPipelines } from './pipelines.js';
 
 const R = Object.fromEntries(Object.entries(GPU).filter(([k]) => k.startsWith('R_')).map(([k, v]) => [v, k.slice(2)]));
 const L = Object.fromEntries(Object.entries(GPU).filter(([k]) => k.startsWith('L_')).map(([k, v]) => [v, k.slice(2)]));
@@ -47,10 +48,12 @@ export function startNull(memory, addr, { dir, log, wide = false }) {
   const fences = new Map(), res = new Map();
   const u64 = (lo, hi) => hi * 4294967296 + lo;
   const copy = (d, doff, s, soff, n) => { if (!d?.backing || !s?.backing) return; g.refresh(); g.u8.copyWithin(d.backing + doff, s.backing + soff, s.backing + soff + n); };
+  const pipes = nullPipelines(GPU);   // (the pipelines the page's back end would make for the lists' draws, pipelines.js)
   async function execute(w) {
-    let replay = 0;
+    let replay = 0; pipes.begin();
     for (let i = 1; i < w.length;) {
       const op = w[i] & 0xFFFF, len = w[i] >>> 16, a = w.subarray(i + 1, i + 1 + len), work = replay <= 0;
+      pipes.word(op, a, work);
       trace(`  ${L[op] || op} ${Array.from(a.subarray(0, Math.min(len, 12))).join(' ')}${len > 12 ? ' …' : ''}`);
       replay -= 1 + len; i += 1 + len;
       if (op === GPU.L_REPLAY) { replay = a[0]; continue; }
@@ -157,11 +160,12 @@ export function startNull(memory, addr, { dir, log, wide = false }) {
   ring.run(async (op, at, n) => {
     const w = words(g, at, isExplicit(op) ? Math.min(n >> 2, 16) : n >> 2);   // an explicit record's first words: its bytes (a texture's) are not copied
     switch (op) {
-    case GPU.R_RESOURCE: res.set(w[0], { dim: w[1], format: w[2], size: u64(w[3], w[4]), width: w[3], height: w[5], depth: w[6], mips: w[7], flags: w[9], backing: g.addr(w[11], w[14] ?? 0) }); trace(`resource ${w[0]} dim ${w[1]} format ${w[2]} ${w[3]}x${w[5]}x${w[6]} mips ${w[7]} flags ${w[9]} heap ${w[10]}${res.get(w[0]).backing ? ` backing 0x${res.get(w[0]).backing.toString(16)}` : ''}`); break;
+    case GPU.R_RESOURCE: pipes.resource(w[0], w[2], w[8]); res.set(w[0], { dim: w[1], format: w[2], size: u64(w[3], w[4]), width: w[3], height: w[5], depth: w[6], mips: w[7], flags: w[9], backing: g.addr(w[11], w[14] ?? 0) }); trace(`resource ${w[0]} dim ${w[1]} format ${w[2]} ${w[3]}x${w[5]}x${w[6]} mips ${w[7]} flags ${w[9]} heap ${w[10]}${res.get(w[0]).backing ? ` backing 0x${res.get(w[0]).backing.toString(16)}` : ''}`); break;
     case GPU.R_DESTROY: res.delete(w[0]); trace(`destroy ${w[0]}`); break;
     case GPU.R_ROOTSIG: trace(`root signature ${w[0]} (${w[1]} bytes)`); break;
     case GPU.R_PSO: {
       const kind = w[2], base = at + 16, shaders = [];
+      pipes.pso(w[0], Array.from({ length: kind === 1 ? 0 : w[3] }, (_, i) => g.u32[(at + 16 + 656 + 32 * i + 16) / 4]), kind);
       const stages = kind === 1 ? [[8, 'cs']] : [[8, 'vs'], [24, 'ps'], [40, 'ds'], [56, 'hs'], [72, 'gs']];
       let trailer;
       for (const [o, name] of stages) {
@@ -203,8 +207,10 @@ export function startNull(memory, addr, { dir, log, wide = false }) {
     default: if (isExplicit(op)) explicit(op, at, w); else trace(`record ${R[op] || op} (${n} bytes)`);
     }
   }, process.env.SW_GPU_DRAWS === 'before');
-  return { get presents() { return presents; }, get missing() { return missing; }, get errors() { return count.errors; },
+  return { get presents() { return presents; }, get missing() { return missing; }, get errors() { return count.errors; }, pipes: pipes.stats,
     // one line about the explicit records, or '' if there were none
     summary: () => (count.records ? `gpu (null back end): ${count.shaders} shaders, ${count.pipelines} pipelines, ${count.samplers} samplers, ${count.passes} passes, ${count.draws} draws (${count.indices} vertices), `
-      + `${count.bufferWrites} buffer and ${count.textureWrites} texture writes (${count.bytes} bytes), ${presents} presents; ${count.errors} of the records were inconsistent` : '') };
+      + `${count.bufferWrites} buffer and ${count.textureWrites} texture writes (${count.bytes} bytes), ${presents} presents; ${count.errors} of the records were inconsistent` : ''),
+    // one line about the pipelines the lists' draws need (pipelines.js nullPipelines), or '' if there were none
+    pipelinesLine: () => (pipes.stats.made ? `gpu pipelines (null back end): ${pipes.stats.made} different pipelines drawn with` : '') };
 }

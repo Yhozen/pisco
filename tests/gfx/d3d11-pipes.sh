@@ -1,0 +1,97 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# tests/gfx/d3d11-pipes.sh: a Direct3D 11 program that keeps meeting new pipeline states, as a game does while it
+# plays (docs/rendering.md#pipelines), on fixtures/d3d11-pipes: a program of our own for both widths, with shaders
+# it writes itself (no game file, no shader compiler, no Wine). Run with --pipelines 400 --new 20: 400 pipelines of
+# WebGPU (200 pipeline states of Direct3D 11, each drawn with two topologies), 20 new in each of 30 frames.
+# fixtures/d3d11-pipes/build.sh builds it, tools/build-app.sh lifts pipes64.exe on base/windows-x64 and pipes32.exe
+# on base/windows-x86. Each part is said as PASS or FAIL:
+# node    both, strict, in Node (the null GPU back end): exit 0, the lines of fixtures/d3d11-pipes/expected.txt
+#         without the GPU's (" gpu "), its 104 shaders translated at run time, and the null back end's count: 400
+#         different pipelines drawn with.
+# chrome  both in headless Chrome (WebGPU): all of expected.txt's lines (the frame's checksum and 8 cells), no WebGPU
+#         error, and the back end's counters: 400 pipelines made, most of them asked for ahead of their draws (a
+#         list's pipelines asked for together when a draw meets one not made), none failed, no draw skipped. Then the
+#         64-bit one twice more in one browser profile:
+#         - a second run (the page's storage kept): the 400 pipelines of the first in the record (PIPELINES= writes
+#           it out), warmed up from it at the start (how many of them by the end is said), its 104 shaders from the
+#           page's store (none translated again), the same picture;
+#         - with &pipelines=skip: draws whose pipeline is not made are skipped (some are: the count is said), the
+#           program still ends as it should (the picture is not compared: what is skipped depends on timing).
+#         With GPU=host the machine's own GPU draws; the numbers (waits, the longest gap between frames) are said,
+#         not checked.
+# D3D11PIPES_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
+# Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME, GPU.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
+if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; fi
+d=out/d3d11-pipes; fail=0; ran=0; want=fixtures/d3d11-pipes/expected.txt; args=(--pipelines 400 --new 20)
+parts=${D3D11PIPES_PARTS:-node,chrome}
+has() { case ",$parts," in *",$1,"*) return 0;; esac; return 1; }
+for x in ${parts//,/ }; do case $x in node|chrome) ;; *) echo "D3D11PIPES_PARTS: no part $x (node, chrome)"; echo FAIL; exit 1;; esac; done
+result() { printf '%-6s %-12s %s%s\n' "$1" "$2" "$3" "${4:+ ($4)}"; [ "$3" = PASS ] || fail=1; }
+mkdir -p $d; rm -rf $d/shaders   # (its shaders are translated at run time: none beside it, nor a record)
+fixtures/d3d11-pipes/build.sh $d > $d.fixture.log 2>&1 || { tail -5 $d.fixture.log; echo "the fixture did not build ($d.fixture.log)"; echo FAIL; exit 1; }
+for w in 64:windows-x64 32:windows-x86; do
+  n=${w%%:*}; app=$d/app$n/app.wasm
+  if [ ! -f $app ] || [ ! $app -nt $d/pipes$n.exe ] || [ -n "$(find rt bases/${w##*:} tools/build-app.sh target/release/lifter -newer $app -print 2>/dev/null | head -1)" ]; then
+    env JOBS=${JOBS:-2} BASE=${w##*:} tools/build-app.sh $d/pipes$n.exe $d/app$n > $d/build$n.log 2>&1 || { tail -5 $d/build$n.log; echo "pipes$n.exe did not lift or compile ($d/build$n.log)"; echo FAIL; exit 1; }
+  fi
+done
+lines() { grep '^pipes: ' "$1" | tr -d '\r'; }
+# the back end's counters, from its line at the end ("gpu pipelines: ..."): one by its words
+count() { sed -n "s/^gpu pipelines:.*[ (]\([0-9][0-9]*\) $2.*/\1/p" "$1" | head -1; }
+
+if has node; then
+  for n in 64 32; do
+    o=$d/node$n.txt
+    SW_STRICT=1 SW_CLOCK=16667 timeout 300 node web/run-node.mjs $d/app$n/app.wasm $d/pipes$n.exe "${args[@]}" > $o 2>&1; rc=$?
+    t=$(grep -c 'translated at run time' $o)
+    if [ $rc != 0 ]; then result node pipes$n FAIL "exit $rc: $o"
+    elif ! cmp -s <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want); then result node pipes$n FAIL "prints otherwise than $want: $o"; diff <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want) | head -4
+    elif [ "$t" != 104 ] || grep -q 'no translation' $o; then result node pipes$n FAIL "$t of its 104 shaders translated at run time: $o"
+    elif ! grep -q '^pisco: gpu pipelines (null back end): 400 different pipelines drawn with$' $o; then result node pipes$n FAIL "the null back end's count: $(grep 'gpu pipelines' $o | head -1) ($o)"
+    else result node pipes$n PASS "$(lines $o | grep -vc ' gpu ') lines, 104 shaders translated at run time, 400 different pipelines drawn with"; fi
+  done
+  ran=1
+fi
+
+if has chrome; then
+  chrome=${CHROME:-}; [ -n "$chrome" ] || { [ "$(uname)" = Darwin ] && chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || chrome=google-chrome; }
+  if [ ! -x "$chrome" ] && ! command -v "$chrome" > /dev/null; then echo "chrome: skipped (no $chrome)"
+  else
+    refused() { grep -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: pipeline ' -e '^page exception' "$1" | head -1 | cut -c1-200; }
+    # (the 64-bit one in a profile of its own, kept for the two runs after it: the page's storage, OPFS and the Cache API)
+    prof=$d/profile; rm -rf $prof; port=$((8000 + RANDOM % 1000))
+    run() { local n=$1; shift; env CHROME="$chrome" SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=240 "$@" timeout 300 node tools/run-chrome.mjs $d/app$n/app.wasm $d/pipes$n.exe "${args[@]}"; }
+    for n in 64 32; do
+      o=$d/chrome$n.txt
+      if [ $n = 64 ]; then run $n CHROME_PROFILE=$prof PORT=$port > $o 2>&1; else run $n > $o 2>&1; fi; rc=$?
+      made=$(count $o made); ahead=$(count $o 'ahead of'); skipped=$(count $o 'draws skipped')
+      if [ $rc != 0 ]; then result chrome pipes$n FAIL "exit $rc: $o"
+      elif [ -n "$(refused $o)" ]; then result chrome pipes$n FAIL "WebGPU refused something: $(refused $o)"
+      elif ! cmp -s <(lines $o) $want; then result chrome pipes$n FAIL "prints otherwise than $want: $o"; diff <(lines $o) $want | head -4
+      elif [ "$made" != 400 ] || [ "${ahead:-0}" -lt 200 ] || [ "$skipped" != 0 ] || grep -q '^gpu pipelines: .* failed' $o; then result chrome pipes$n FAIL "the counters: $(grep '^gpu pipelines' $o | cut -c1-200) ($o)"
+      else result chrome pipes$n PASS "the picture; 400 pipelines made, $ahead ahead of their draws; $(sed -n 's/^gpu pipelines: .*), \([0-9]* waits of [0-9]* ms\).*the longest gap \([0-9]* ms\).*/\1, the longest gap between frames \2/p' $o)"; fi
+    done
+    o=$d/chrome-again.txt; run 64 CHROME_PROFILE=$prof PORT=$port PIPELINES=$d/pipelines.txt > $o 2>&1; rc=$?
+    rec=$(grep -c '^[0-9]* [0-9]* {' $d/pipelines.txt 2>/dev/null); warm=$(sed -n 's/^gpu pipelines: .*warm-up: \([0-9]*\) of \([0-9]*\) recorded made.*, \([0-9]*\) drawn with before.*/\1+\3 of \2/p' $o)
+    stored=$(count $o "from the page's store"); translated=$(count $o 'shaders translated here')
+    if [ $rc != 0 ]; then result chrome again FAIL "exit $rc: $o"
+    elif [ -n "$(refused $o)" ]; then result chrome again FAIL "WebGPU refused something: $(refused $o)"
+    elif ! cmp -s <(lines $o) $want; then result chrome again FAIL "prints otherwise than $want: $o"; diff <(lines $o) $want | head -4
+    elif [ "$rec" != 400 ] || [ "${warm##* of }" != 400 ] || [ "$((${warm%% *}))" = 0 ]; then result chrome again FAIL "the record: ${rec:-no} pipelines in it ($d/pipelines.txt), the warm-up: ${warm:-not said} ($o)"
+    elif [ "$stored" != 104 ] || [ "$translated" != 0 ]; then result chrome again FAIL "$stored shaders from the page's store, $translated translated again ($o)"
+    else result chrome again PASS "the picture; the record's 400 pipelines warmed up (${warm% of *} of them made or drawn with first by the end), 104 shaders from the page's store"; fi
+    o=$d/chrome-skip.txt; run 64 CHROME_PROFILE=$prof PORT=$port PAGE=pipelines=skip > $o 2>&1; rc=$?
+    skipped=$(count $o 'draws skipped')
+    if [ $rc != 0 ] || ! grep -q '^pipes: done' $o; then result chrome skip FAIL "exit $rc: $o"
+    elif [ -n "$(refused $o)" ]; then result chrome skip FAIL "WebGPU refused something: $(refused $o)"
+    elif ! grep -q '^gpu: a draw whose pipeline is not made is skipped' $o || [ -z "$skipped" ]; then result chrome skip FAIL "the policy not said, or no count of skipped draws ($o)"
+    else result chrome skip PASS "$skipped of 6900 draws skipped (their pipelines not made yet), $(count $o 'waits of') waits"; fi
+    rm -rf $prof
+    ran=1
+  fi
+fi
+[ $ran = 1 ] || { echo "no part ran"; fail=1; }
+[ $fail = 0 ] && echo PASS || echo FAIL; exit $fail

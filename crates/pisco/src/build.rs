@@ -1257,7 +1257,12 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     Ok(man.digest.clone())
     };
     let folder = exe_guest.rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default();
-    let translated = translated.map(|d| shader_tree(&d, &folder)).transpose()?;
+    let mut translated = translated.map(|d| shader_tree(&d, &folder)).transpose()?;
+    // [shaders] pipelines: the record shipped beside the translations, `shaders/pipelines.txt` (web/gpu/pipelines.js)
+    if let Some(p) = &r.pipelines {
+        let t = translated.get_or_insert_with(|| shader_tree(Path::new(""), &folder).unwrap_or_default());
+        t.host_file(&if folder.is_empty() { "shaders/pipelines.txt".to_string() } else { format!("{folder}/shaders/pipelines.txt") }, &r.dir.join(p), false, 0)?;
+    }
     let digest = match &r.shaders {
         None => { let d = write(translated.as_ref())?; pack.done(); d }
         Some(sh) => {
