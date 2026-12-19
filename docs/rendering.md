@@ -295,8 +295,7 @@ pipelines asked for at once (three runs of different shaders):
 So the time is the pixel shader's first compilation, once, in whatever pipeline it first comes: not the module, and
 not the pipeline's state. Making modules earlier gains about nothing. A pipeline made of each pixel shader as soon
 as the app makes the shader (BioShock Remastered makes its shaders on its loading screen, long before its draws)
-would leave each later pipeline of it 2 to 5 ms. The page does not see a shader until a pipeline state carries it
-([host.md](spec/host.md#rings)): that would take a record of its own from the runtime, not done.
+leaves each later pipeline of it 2 to 5 ms: foresight, below.
 
 ### What the back end did
 
@@ -326,6 +325,15 @@ containers copied, the vertex shader's kept; nothing was ever let go.
 - **A recipe's default**: `[shaders] pipeline_wait = <ms>` ([spec](spec/recipe.md#shaders)) goes into the image's
   config (`run.pipeline_wait`), and the page takes it as `&pipelines=<ms>` unless the query says another. An app
   that must keep its frames short (a game that counts its own time a frame, below) says so in its recipe.
+- **Foresight.** Direct3D 11's front end tells the page of each vertex and pixel shader as the app makes it
+  (`GPU_R_SHADER_MADE`, [host.md](spec/host.md#rings)), with its bytes. The page compiles each new one once, in the
+  background, on a pipeline it guesses. A pixel shader's: a vertex shader made to give exactly what it takes, and
+  the targets, depth and primitive most drawn with in the records (a plain target of the output's kind where none
+  fits). A vertex shader's: a vertex buffer for its inputs, a depth buffer, no pixel stage. In the order the shaders
+  were made, two at a time, none while draws have four or more pipelines being made; no draw waits for one. A shader
+  made again, one already drawn with, or one a record has a pipeline of (the warm-up makes that one) is passed over.
+  Metal keeps what it compiled of the shader, so the first pipeline a draw then asks for costs less (the game,
+  below). `&foresight=0` turns it off.
 - **The counters**, in both back ends' stats: `stats.pipes` in the page (`made`, `asked` at a draw, `scouted` ahead
   of their draws, `compute`, `failed`, `waits`, `waited` ms, `longest`, `skipped`, shader `modules`, `translated`
   here, `stored`, and the warm-up's), and `stats.frameGaps` (the longest time between two presents, how many over 50
@@ -333,15 +341,18 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   ```
   gpu pipelines: 400 made (20 at a draw, 380 ahead of their draws, 0 compute), 146 waits of 12472 ms in all (the
   longest 697 ms), 0 draws skipped (wait), 104 shader modules (104 shaders translated here, 0 from the page's store);
-  warm-up: 0 of 0 recorded made (0 then used by a draw), 0 drawn with before; frames: the longest gap 710 ms, ...
+  warm-up: 0 of 0 recorded made (0 then used by a draw), 0 drawn with before; foresight: 40 of 100 pixel shaders
+  compiled ahead (12 then drawn with), 60 passed over; frames: the longest gap 710 ms, ...
   ```
-  Node's null back end counts the different pipelines the lists' draws need, as the page keys them
-  (`pisco: gpu pipelines (null back end): 400 different pipelines drawn with`).
+  Node's null back end counts the different pipelines the lists' draws need, as the page keys them, and the shaders
+  it was told of (`pisco: gpu pipelines (null back end): 400 different pipelines drawn with; 4 vertex and 100 pixel
+  shaders made before their pipelines`).
 - **The record and the warm-up.** The page records every pipeline drawn with (its key: the WebGPU descriptor with
   each module named by its shader's digest; [the format](spec/shaders.md#the-pipelines-record)) and how many frames
   used it. It keeps the record in its own storage, OPFS (`pisco-pipelines/<app>.txt.gz`, gzipped: 16,384 pipelines
-  are about 10 MB of text and 150 KB stored), every 30 s while new pipelines come and when the app ends; it is sent
-  nowhere. When the next run's first pipeline state comes, the page makes the record's pipelines in the background,
+  are about 10 MB of text and 150 KB stored), every 30 s while new pipelines come, every 5 s while they come fast (16
+  or more since it was last kept: a run that ends without closing its page keeps them), and when the page is closed;
+  it is sent nowhere. When the next run's first pipeline state comes, the page makes the record's pipelines in the background,
   most used first, six at a time, the first frame not waiting: a draw that meets one finds it made. Only the shaders
   the record names are fetched and only their modules made. `&warmup=0`: neither read nor kept (a run as the first).
   A recipe can ship a record as `[shaders] pipelines` ([spec](spec/recipe.md#shaders)); `PIPELINES=<file> node

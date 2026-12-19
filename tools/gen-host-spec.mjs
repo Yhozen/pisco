@@ -201,6 +201,11 @@ and the container is DXBC (an \`SHDR\` or \`SHEX\` part), the host translates it
 builds (\`web/gpu/dxbc2wgsl.js\` in the page and in Node). What a translation is, and what a host does with a vertex
 shader's clip distances when its device has no \`clip-distances\`: [shaders.md](shaders.md).
 
+A shader record (\`GPU_R_SHADER_MADE\`) says that the app made a vertex or a pixel shader, with its container, before
+any pipeline state carries it (Direct3D 11's front end sends one at each \`CreateVertexShader\` and
+\`CreatePixelShader\`). A host may compile the shader ahead of its first draw, on a pipeline it guesses; it draws
+nothing with it, and may pass over the record.
+
 A shader of a pipeline state may be a SPIR-V module (Vulkan's), whose translation is named by the first 16 bytes of the
 SHA-256 of its bytes ([recipe.md](recipe.md#shaders); \`web/gpu/spirv.js\`). Its record has a trailer, which the
 desc's \`CachedPSO\` field names (\`GPU_PSO_TRAILER_GRAPHICS\`, \`GPU_PSO_TRAILER_COMPUTE\`, \`GPU_PSO_SPIRV_MAGIC\`):
