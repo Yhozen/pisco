@@ -1,6 +1,7 @@
 many: dxgi.dll loaded and CreateDXGIFactory1 found by name: it lists adapters, the first with a name; after the last: 887a0002
 many: device at feature level b000 (asked for b000, a100, a000; the device says b000)
 many: IDXGIDevice and IDXGIDevice1 (frame latency 1), the device back from it the same; its adapter the same by GetAdapter and GetParent, with a name and some video memory; the adapter's factory as IDXGIFactory, 1 and 2
+many: the adapter's own video memory: 1 GiB or more, its budget the same
 many: display: output 0: the desktop 1024x768 at 0,0, attached; output 1: 887a0002
 many: display: 16 modes of R8G8B8A8_UNORM (16 read), 1280x720 at 60 Hz among them, 0 of BC1_UNORM; the closest to 1300x700 is 1360x768 at 60/1
 many: CreateSwapChain: 320x240 format 28, 1 buffer, 1 sample, our window, windowed, flags 2

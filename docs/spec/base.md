@@ -94,3 +94,17 @@ When a base gets a new version, the old one stays (its folder in `bases/`) until
 | `base/atari-2600:1` | `atari-2600` | experimental | an Atari 2600: a cartridge's 6507 code lifted, its banks, the RIOT and the TIA |
 | `base/atari-800xl:1` | `atari-800xl` | experimental | an Atari 800XL: a 16 KB cartridge's 6502 code lifted, ANTIC, GTIA, POKEY, the PIA and what the OS does for it |
 | `base/react-native:1` | `react-native` | experimental | React Native 0.88's native side for an app's JavaScript (Hermes bytecode): its views, texts and touches |
+
+### The video memory a Windows program sees
+
+WebGPU does not tell how much memory the GPU has, so each base answers a fixed figure. Programs size their texture
+streaming by it.
+
+| Base | `DedicatedVideoMemory` (`IDXGIAdapter::GetDesc` to `GetDesc3`) | budget (`IDXGIAdapter3::QueryVideoMemoryInfo`) |
+|---|---|---|
+| `base/windows-x86` | 1 GiB (positive where a program keeps it as a signed number) | 1 GiB |
+| `base/windows-x64` | 4 GiB | 4 GiB |
+| `base/xbox-series` | 0: the console's memory is shared | 4 GiB |
+
+`SharedSystemMemory` is the console's 13.5 GiB on all three (a 32-bit program gets 4 GiB less one byte). Direct3D 9's
+`GetAvailableTextureMem` is not part of this: it answers what the Direct3D 9 oracle's machine answered (4 GiB less one byte).

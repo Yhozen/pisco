@@ -112,6 +112,11 @@ IMP(dxgi, Adapter_EnumOutputs) {
   if (ARG(2)) MP(ARG(2)) = o;
   RET(o && ARG(2) ? S_OK : DXGI_ERROR_NOT_FOUND);
 }
+// The adapter's own video memory. A desktop's (a runtime with rt_dxgi_output) has a fixed figure, as WebGPU tells none:
+// 1 GiB for a 32-bit program, which may keep it as a signed number, 4 GiB for a 64-bit one. A game sizes its texture
+// streaming by it: with none, BioShock Remastered's budget is 0 and its textures stay at 64 texels. The console's: none,
+// its memory is shared
+static u64 own_memory(void) { return !rt_dxgi_output ? 0 : PTR_SIZE == 4 ? 1ull << 30 : 4ull << 30; }
 // DXGI_ADAPTER_DESC(1): description (128 UTF-16 units), four ids, three memory sizes (SIZE_T: the guest's width), the
 // LUID (the device's), then DESC1's flags. Returns where the flags are.
 static u64 adapter_desc(Cpu *c) {
@@ -120,9 +125,9 @@ static u64 adapter_desc(Cpu *c) {
   memset((void *)GP(d), 0, (size_t)(luid + 8 - d));
   const char *name = "pisco WebGPU (D3D12.X)";
   for (int i = 0; name[i]; i++) M16(d + 2 * i) = (u8)name[i];
-  // dedicated video and system memory: none; shared system memory: the console's (all a 32-bit SIZE_T holds, there)
+  // dedicated video memory; dedicated system memory: none; shared system memory: the console's (all a 32-bit SIZE_T holds, there)
   u64 shared = 13824ull << 20;
-  MP(d + 272) = 0; MP(d + 272 + PTR_SIZE) = 0; MP(d + 272 + 2 * PTR_SIZE) = PTR_SIZE == 4 && shared > 0xFFFFFFFFu ? 0xFFFFFFFFu : shared;
+  MP(d + 272) = own_memory(); MP(d + 272 + PTR_SIZE) = 0; MP(d + 272 + 2 * PTR_SIZE) = PTR_SIZE == 4 && shared > 0xFFFFFFFFu ? 0xFFFFFFFFu : shared;
   M32(luid) = 0x5357; M32(luid + 4) = 0;                            // Device_GetAdapterLuid's LUID
   RET(S_OK);
   return luid + 8;
@@ -131,7 +136,10 @@ IMP(dxgi, Adapter_GetDesc) { adapter_desc(c); }
 IMP(dxgi, Adapter_GetDesc1) { u64 f = adapter_desc(c); if (f) M32(f) = 0; } // flags: a hardware adapter
 IMP(dxgi, Adapter_GetDesc2) { u64 f = adapter_desc(c); if (f) { M32(f) = 0; M32(f + 4) = 0; M32(f + 8) = 0; } }
 IMP(dxgi, Adapter_GetDesc3) { u64 f = adapter_desc(c); if (f) { M32(f) = 0; M32(f + 4) = 0; M32(f + 8) = 0; } }
-IMP(dxgi, Adapter_QueryVideoMemoryInfo) { u64 o = ARG(3); if (!o) { RET(E_INVALIDARG); return; } M64(o) = 4ull << 30; M64(o + 8) = 0; M64(o + 16) = 4ull << 30; M64(o + 24) = 0; RET(S_OK); } // budget, usage, available, reserved
+IMP(dxgi, Adapter_QueryVideoMemoryInfo) {   // (node, segment group, &info): budget (the adapter's own memory; the console's 4 GiB), usage, available, reserved
+  u64 o = ARG(3), n = own_memory() ? own_memory() : 4ull << 30; if (!o) { RET(E_INVALIDARG); return; }
+  M64(o) = n; M64(o + 8) = 0; M64(o + 16) = n; M64(o + 24) = 0; RET(S_OK);
+}
 IMP(dxgi, Adapter_SetVideoMemoryReservation) { RET(S_OK); }
 
 IMP(dxgi, Adapter_CheckInterfaceSupport) { RET(0x887A0004u); }
