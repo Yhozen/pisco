@@ -933,7 +933,7 @@ use.
   end does it at bind time instead: where a translated shader has `texture_2d<f32>` and the view is of a depth
   texture, it binds an `r32float` copy (`r16float` without `float32-filterable`). A small render pass makes the copy
   from the depth aspect, again only when the depth was written since. Draws that write depth, clears and copies
-  count the writes (`depthGen`). Asteroids makes about 1.5 copies a frame. The copy also leaves the depth free to
+  count the writes (`gen`). Asteroids makes about 1.5 copies a frame. The copy also leaves the depth free to
   be the pass's attachment while it is read.
 - **17 sampled textures in a pixel shader.** SwiftShader's adapter allows 16 a stage, as do many real GPUs in Chrome.
   Of the release's 189 different shaders (`tools/shader-prep.mjs` on its cache), 7 pixel shaders declare 17 sampled

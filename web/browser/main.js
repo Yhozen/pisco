@@ -19,6 +19,7 @@
 //          corner: a check that needs no image file)
 //          &without=<feature>,... (WebGPU features the page does not ask the device for though the adapter has them:
 //          what a device without them draws)
+//          &stats=1 (the GPU back end's counters every 3 s, and the WebGPU errors by kind when there are new ones)
 //          &passprobe=<s>@<u>,<v>;... (log the full-screen passes of the first frame begun <s> seconds in: each
 //          draw's targets, textures and constant buffers at those points; web/gpu/probe.js)
 //          &state=<name> (the app's state in a file in OPFS: a machine's snapshots, an app's saves; web/browser/state.js,

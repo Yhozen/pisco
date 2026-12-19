@@ -17,9 +17,10 @@ this page's.
   inputs are at their register too, one `vec4` each: `f32`, or `u32` or `i32` and `@interpolate(flat)` when an
   element of the register is an integer.
 - Its JSON (`<digest>.json`) has `stage`, `resources` (each one's `kind`, `space`, `register`, `count`,
-  `resourceKind`, `group`, `binding`), `inputs`, a vertex shader's `outputs`, a pixel shader's `varyings` (with
-  their `interpolation`), a compute shader's `workgroup`, `clipDistances` (below) and `notes`: what was approximated,
-  in words.
+  `resourceKind`, `group`, `binding`), `inputs`, `outputs` (a vertex shader's; a pixel shader's are the targets it
+  writes, each its `location`: a target it has none for is not written), a pixel shader's `varyings` (with their
+  `interpolation`), a compute shader's `workgroup`, `clipDistances` (below) and `notes`: what was approximated, in
+  words.
 
 ## Inputs and outputs addressed by a register
 
