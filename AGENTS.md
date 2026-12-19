@@ -12,6 +12,12 @@ code.
 
 Working in `cloud/` (the site on Cloudflare, a pnpm workspace of its own)? Read [cloud/AGENTS.md](cloud/AGENTS.md).
 
+The repository is public. Nothing of an app (a game's files, lifted output, shader dumps, screenshots) and nothing
+private (a home folder, an address) goes into a commit, even one a later commit undoes: `tests/run.sh guard` checks
+the tree and every commit of the branch (rule 4). A new binary or a file over 1 MiB needs a line in `guard.toml`, with
+its reason. Patterns of your own (a name, a folder) go in `git config pisco.private`; `tools/pre-push-guard.sh` is a
+hook that checks them before a push.
+
 Write in the project's plain style: short sentences, what was measured, no marketing.
 
 ## Commands
@@ -27,6 +33,7 @@ target/release/pisco run out/images/<app>
 node tools/web-export.mjs <out> <image>...          # an image as plain files for a web server: <out>/play/<v>/?app=<app>
 tests/run.sh [step ...]                               # default steps need no game files; see the header of tests/run.sh
 tests/run.sh layout spec                              # quick checks for base/spec changes
+tests/run.sh guard                                    # nothing of an app or private: the tree, the commits
 ```
 
 ## Troubleshooting
