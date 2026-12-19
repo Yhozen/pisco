@@ -1066,7 +1066,15 @@ pagebuild() {
   # (the builder's compiler, COMPILER: clang-wasm, fetched by packaging/toolchain.lock, unless CLANG_WASM says one; or yowasp)
   if [ "${COMPILER:-clang-wasm}" = clang-wasm ] && [ -z "${CLANG_WASM:-}" ]; then tools/setup-toolchain.sh clang-wasm > /dev/null || return 1; fi
   tools/builder-bundle.sh out/pagebuild/bundle hello32 stockfish ps5-raymarch > /dev/null || return 1
-  node --no-warnings tests/pagebuild-builder.mjs
+  # Node 24 now and then ends with a V8 fatal error while many wasm modules come and go (nodejs/node#67556: about one
+  # run in 100 for others, more here): run again then, once, and say it. Any other failure is the step's
+  local o=out/pagebuild/builder.log rc
+  node --no-warnings tests/pagebuild-builder.mjs > $o 2>&1; rc=$?
+  if [ $rc != 0 ] && grep -q 'Check failed: jit_page' $o; then
+    echo "(Node ended with V8's jit_page error, nodejs/node#67556: run again)"
+    node --no-warnings tests/pagebuild-builder.mjs > $o 2>&1; rc=$?
+  fi
+  cat $o; return $rc
 }
 gdi() {
   mkdir -p out/gdi

@@ -9,7 +9,8 @@
 //     compared page by page and only the pages that differ are sent
 //   - the account: bytes and writes by kind, a frame each, the first frame apart
 //   - SW_GPU_VERIFY: a write with no report is said once it is still there 6 presents later; a write reported is not,
-//     nor one the front end may still report (the app ahead of the back end by a few frames)
+//     nor one the front end may still report (the app ahead of the back end by a few frames); a write with no report
+//     is said too when another slot of the same 4 KiB is written and reported every frame (Direct3D 11's slabs)
 const { sentBook, rangesWith, REPORTED, WRITE_ONLY } = await import(new URL('../web/gpu/sent.js', import.meta.url));
 const { sameModule } = await import(new URL('../web/gpu/shadow.js', import.meta.url));
 const { leave } = await import(new URL('../web/leave.mjs', import.meta.url));
@@ -23,6 +24,18 @@ const g = { buf: memory.buffer, refresh() { this.buf = memory.buffer; }, gp: (a)
 const G = new Uint8Array(memory.buffer);
 const fill = (r, a, e, seed) => { for (let i = a; i < e; i++) G[r.backing + i] = (i * 2654435761 + seed * 97) >>> 24; };
 const make = (book, id, size, flags, backing) => { const r = { id, dim: 0, size, flags, backing, gpu: new Uint8Array(size), writes: 0 }; book.created(r); return r; };
+
+// two buffers' slots of 256 bytes in one slab: one written with no report at frame 2, its neighbours with one each frame
+{
+  const logged = [], book = sentBook({ memory, wide: false, g, log: (m) => logged.push(m), verify: true, write: (r, off, b) => { r.gpu.set(b, off); } });
+  const slab = make(book, 0x40000010, 65536, REPORTED, 12 << 20); fill(slab, 0, 65536, 21); book.reported(slab, 0, 65536);
+  for (let f = 0; f < 12; f++) {
+    if (f === 2) G[slab.backing + 10] ^= 0x80;
+    for (let k = 1; k < 16; k++) { fill(slab, k * 256, k * 256 + 32, 30 + f + k); book.reported(slab, k * 256, 256); }
+    book.upload(slab, 0, 4096); book.present();
+  }
+  check(book.stats.verify.missed === 1 && logged.length === 1 && /byte 10:/.test(logged[0]), `a write with no report beside slots written every frame is said once (${book.stats.verify.missed}: ${logged[0]})`);
+}
 
 for (const verify of [false, true]) {
   const name = verify ? 'with SW_GPU_VERIFY' : 'plain';
