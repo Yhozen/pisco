@@ -89,6 +89,7 @@ its QueryInterface for IDirectInput8W: 0x00000000, itself 1
 CreateDevice (the mouse): 0x00000000, an object 1
 its QueryInterface for IDirectInputDevice8W: 0x00000000, itself 1; Release 0
 Release 0
+VirtualAlloc, 512 MiB reserved at a time: four or more 0, one of them above 2 GiB 0
 OpenThread (this thread): a handle 1, its thread this one 1, closed 1
 OpenThread (no such thread): 0 error 87
 DirectSoundCreate8: 0x00000000, an object 1

@@ -886,6 +886,12 @@ int main(int argc, char **argv) {
   }
   rt_crt_init(); // before the imports are bound: data imports point into it
   load_modules();
+#if GUEST_BITS == 32
+  { // an exe marked IMAGE_FILE_LARGE_ADDRESS_AWARE takes addresses above 2 GiB, as it does on 64-bit Windows
+    extern u64 rt_valloc_limit;   // core.c
+    u32 pe = M32(image_base + 0x3C);
+    if (pe && pe < 0x1000 && M32(image_base + pe) == 0x4550 && (M16(image_base + pe + 22) & 0x20)) rt_valloc_limit = 0x100000000ull; }
+#endif
   rt_peb = rt_valloc(0x1000, 4096);
   MP(rt_peb + PEB_IMAGE_BASE) = image_base;
   Thread *t = rt_main_thread = rt_thread_new(image_stack_reserve);

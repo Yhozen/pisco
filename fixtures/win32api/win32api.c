@@ -60,6 +60,7 @@ W32(void *) CreateFontW(int, int, int, int, int, u32, u32, u32, u32, u32, u32, u
 // XInput 1.3, DirectInput 8
 W32(u32) XInputGetState(u32, void *); W32(u32) XInputSetState(u32, void *);
 W32(s32) DirectInput8Create(void *, u32, const u8 *, void **, void *);
+W32(void *) VirtualAlloc(void *, u32, u32, u32); W32(int) VirtualFree(void *, u32, u32);
 W32(void *) OpenThread(u32, int, u32); W32(u32) GetCurrentThreadId(void); W32(u32) GetThreadId(void *); W32(int) CloseHandle(void *);
 // DirectSound 8, by ordinal 11
 W32(s32) DirectSoundCreate8(const u8 *, void **, void *);
@@ -236,6 +237,18 @@ static void input(void) {
   P("Release %u\n", ((Rel)vt[2])(di));
 }
 
+// ---- address space: 2 GiB for a 32-bit program, 4 GiB when its exe is large-address-aware (build.sh links this
+// source both ways) ----
+static void regions(void) {
+  void *b[7]; int n = 0, above = 0;
+  for (; n < 7; n++) {   // reserved only: nothing is written
+    b[n] = VirtualAlloc(0, 512u << 20, 0x2000, 4); if (!b[n]) break;
+    if ((u32)b[n] + ((512u << 20) - 1) >= 0x80000000u) above = 1;
+  }
+  for (int i = 0; i < n; i++) VirtualFree(b[i], 0, 0x8000);
+  P("VirtualAlloc, 512 MiB reserved at a time: four or more %d, one of them above 2 GiB %d\n", n >= 4, above);
+}
+
 // ---- a handle of its own to a thread, by the thread's id (Bink asks for its own thread's) ----
 static void threads(void) {
   u32 me = GetCurrentThreadId(); void *h = OpenThread(0x1F03FF, 0, me);
@@ -312,6 +325,6 @@ static void galaxy(void) {
 }
 
 void start(void) {
-  version(); strings(); times_and_names(); windows(); bitmaps(); input(); threads(); sound(); ucrt(); galaxy();
+  version(); strings(); times_and_names(); windows(); bitmaps(); input(); regions(); threads(); sound(); ucrt(); galaxy();
   ExitProcess(0);
 }

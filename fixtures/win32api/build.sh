@@ -11,7 +11,9 @@ MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}; CC=$MI
 "$MINGW/bin/llvm-dlltool" -m i386 -k -d "$here/xinput1_3.def" -l "$out/libxinput13.a"
 "$MINGW/bin/llvm-dlltool" -m i386 -k -d "$here/comctl32.def" -l "$out/libcomctl.a"
 "$MINGW/bin/llvm-dlltool" -m i386 -k -d "$here/dsound.def" -l "$out/libdsound8.a"
-"$CC" -O1 -ffreestanding -fno-stack-protector -fno-builtin -nostdlib -Wl,--entry=_start -Wl,--subsystem,console \
-  "$here/win32api.c" -o "$out/win32api.exe" -L"$out" -lgalaxy -lkernel32 -luser32 -lgdi32 -ladvapi32 -lshell32 -lole32 \
-  -lcomctl -lwinmm -lxinput13 -ldinput8 -ldsound8 -lucrtbase -lmsvcrt-os "$("$CC" -print-libgcc-file-name)"
+for laa in "" -laa; do   # the same program twice: as it is, and marked large-address-aware
+  "$CC" -O1 -ffreestanding -fno-stack-protector -fno-builtin -nostdlib -Wl,--entry=_start -Wl,--subsystem,console ${laa:+-Wl,--large-address-aware} \
+    "$here/win32api.c" -o "$out/win32api$laa.exe" -L"$out" -lgalaxy -lkernel32 -luser32 -lgdi32 -ladvapi32 -lshell32 -lole32 \
+    -lcomctl -lwinmm -lxinput13 -ldinput8 -ldsound8 -lucrtbase -lmsvcrt-os "$("$CC" -print-libgcc-file-name)"
+done
 echo "$out/win32api.exe"
