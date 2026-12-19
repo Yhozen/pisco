@@ -104,6 +104,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `run.cmdline` | string | no | microvm: the kernel's command line |
 | `run.memory` | integer | no | microvm: the machine's RAM in MiB, 32 to 3072 (default 256) |
 | `cpu.features` | list of strings | no | the virtual CPU's features: [the list](#cpu-features). Default: the base's |
+| `cpu.processors` | integer | no | windows: the processors the system reports to the app, 1 to 32 (default 1): [Windows](platforms/windows.md#the-processors) |
 | `dll` | table of strings | no | a shipped DLL (lower-case name) and the [choice](#dll-choices) for it |
 | `registry` | table of tables | no | `'HKLM\Key' = { Name = value }`: a number is a REG_DWORD (0 to 4294967295), a string a REG_SZ. Added to the base's; the recipe's wins |
 | `files` | table of strings | no | small text files a setup step would write: `'<path>' = "<text>"`. A file of the same path is replaced |

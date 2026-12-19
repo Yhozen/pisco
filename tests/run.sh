@@ -563,8 +563,8 @@ win32api() {
   # the same program where the recipe's registry says Windows 7 SP1
   RECIPE=fixtures/win32api/windows7/recipe.toml tools/build-app.sh $d/win32api.exe $d/wasm7 > out/win32api7.build.log 2>&1 || { echo "win32api: build failed (out/win32api7.build.log)"; return 1; }
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm7/app.wasm $d/win32api.exe > $d/got7.txt 2>&1
-  if head -14 $d/got7.txt | cmp -s - fixtures/win32api/expected-windows7.txt; then echo "win32api: with a registry that says Windows 7 SP1, the version functions say 6.1.7601"
-  else echo "win32api: its version lines differ from fixtures/win32api/expected-windows7.txt (< ours, > expected):"; head -14 $d/got7.txt | diff - fixtures/win32api/expected-windows7.txt | head -12; return 1; fi
+  if head -15 $d/got7.txt | cmp -s - fixtures/win32api/expected-windows7.txt; then echo "win32api: with a registry that says Windows 7 SP1 and four processors, the version functions say 6.1.7601 and the system's say four"
+  else echo "win32api: its version lines differ from fixtures/win32api/expected-windows7.txt (< ours, > expected):"; head -15 $d/got7.txt | diff - fixtures/win32api/expected-windows7.txt | head -12; return 1; fi
   # the same program marked large-address-aware: its regions go above 2 GiB
   RECIPE=fixtures/win32api/recipe.toml tools/build-app.sh $d/win32api-laa.exe $d/wasm-laa > out/win32api-laa.build.log 2>&1 || { echo "win32api: build failed (out/win32api-laa.build.log)"; return 1; }
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm-laa/app.wasm $d/win32api-laa.exe > $d/got-laa.txt 2>&1

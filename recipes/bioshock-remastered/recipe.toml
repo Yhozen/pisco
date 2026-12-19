@@ -83,6 +83,11 @@ to = 'C:\WINDOWS\system32'
 exe = 'C:\GOG Games\BioShock Remastered\Build\Final\BioshockHD.exe'
 display = "1280x720"
 
+[cpu]
+# The game starts its four task threads only when Windows reports more than one processor, but hands them a task
+# when its first level starts whatever it was told, and waits for it for ever (docs/bioshock.md). A PC of 2016 has four.
+processors = 4
+
 [dll]
 # GOG's SDK, which common.dll (the game's own stand-in for Steam's API) wraps. The runtime answers as the SDK does
 # where the GOG Galaxy client is not installed (rt/windows-x86/galaxy.c): the game's supported DRM-free way to run

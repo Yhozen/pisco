@@ -10,9 +10,10 @@ Where it stands: its code builds from an installed folder, and it starts in Node
 Direct3D 11 device and swap chain. Then the module's memory is full: the game makes 50,176 constant buffers, and the
 runtime keeps up to 1 MiB for each ([below](#the-constant-buffers)). With the buffers' rings cut to 16 KiB by hand, a
 trial that is not in the code, it goes on, and in Chrome on an Apple M1's GPU **it plays its logos' films and draws
-its main menu, which answers the keyboard and the mouse** ([In Chrome](#in-chrome)). A new game gets to its loading
-screen and stops presenting frames there. The recipe names the installer and its steps, but `pisco build` has not
-made its image yet.
+its main menu, which answers the keyboard and the mouse** ([In Chrome](#in-chrome)). A new game loads its first
+level, plays its opening (the film in the plane, the title, the sea seen from under water) and gives the player the
+game: at the surface, "Press W, S, A and D to MOVE". Much of that scene is not drawn yet. The recipe names the
+installer and its steps, but `pisco build` has not made its image yet.
 
 ## The files
 
@@ -308,6 +309,8 @@ What stopped it between "frames are presented" in Node and a picture, in order:
 | 18 | the page takes every address as unsigned | WebGPU refuses a texture: the game draws into one of signed bytes (`R8G8B8A8_SNORM`, the size of the screen), which WebGPU draws into only with `texture-formats-tier1` (the M1 has it, SwiftShader does not) |
 | 19 | such a target is drawn into where the device can, else made of 16-bit floats | **the first picture: the main menu**, over a film of a lighthouse at night. Its eight entries and the version are filled rectangles |
 | 20 | a texture of alpha only (`A8_UNORM`: the interface's text) reads as (0, 0, 0, alpha), not as red | the menu is drawn as it should be: NEW GAME, LOAD GAME, CREDITS, DIRECTOR'S COMMENTARY, MUSEUM, ADDITIONAL CONTENT, OPTIONS, EXIT, and "VERSION 1.0.122872" |
+| 21 | (NEW GAME, on the host's clock) | the loading screen is drawn for 20 s, then no frame is presented, in Node as in Chrome: every thread waits and none works ([the task threads](#the-task-threads)) |
+| 22 | the recipe says four processors (`cpu.processors`) | the first level starts and its opening plays |
 
 The start took 200 s in the page, 39 s in Node. The page read a folder's file of more than 64 MiB with one request a
 read, and the game reads its shader cache (88 MB) a few bytes at a time: 141,353 requests. Read by pieces of 1 MiB,
@@ -322,10 +325,25 @@ Seen, on the M1's GPU and the same on SwiftShader:
   opens the Challenge Rooms' page with its BACK and CONTINUE buttons, then the list of three rooms with a tool tip.
   Esc goes back, and Esc at the menu asks "Exit to Windows?" with YES and NO.
 - **NEW GAME**: the brightness page (a picture, a slider, two buttons), "Select A Difficulty" with its four
-  choices, then the loading screen: a green frame, pictures of the game that change, a quotation under each. On a
-  virtual clock the loading screen was drawn for 3,700 frames. On the host's clock it is drawn for about 20 s, then
-  no frame is presented any more, in Node as in Chrome; the page's process ended some 100 s later. Not found out
-  yet: what the game waits for.
+  choices, then the loading screen: a green frame, pictures of the game that change, a quotation under each, for
+  30 s.
+- **The first level** (M1's GPU, the host's clock): a film of the plane's cabin, a hand with a cigarette; the title;
+  then the game's own picture, the sea from under water with bubbles and a wreck going down; then the surface at
+  night, where the game is the player's: black water with orange and white glints, orange smoke, and the hint
+  "Press W, S, A and D to MOVE". The fire, the plane's tail and the lighthouse of that scene are not drawn. 86
+  draws a frame in the film, 160 to 190 under water, 340 to 390 at the surface; 60 to 70 frames a second at the
+  surface. No key was pressed there yet.
+- **WebGPU refuses three things in the level**, 21,000 errors in 140 s: a pipeline without colour targets used in
+  a pass that has one (`RG11B10Ufloat` and a depth buffer), a texture of `R32Float` bound where the shader samples
+  a depth texture, and blending into `R32Float`. The draws they belong to are lost: what is missing of the scene.
+- **Back at the menu.** In two of three runs in Chrome the game left the level seconds after the surface: a
+  loading screen, then its main menu, which answered the keys. One of the two had two processors (a trial before
+  the recipe said four) and no key pressed; the other four, and W held from under water. The third, with four and
+  no key, stayed at the hint for the 2 min it was watched. In Node, where nothing is drawn, three runs of the same
+  sessions never left the level. Not explained.
+- **Where the page's thread goes** (a trace of 8 s over the loading screen and the menu that followed, 44 frames a
+  second): busy 77 % of the time; 34 % of its samples are in `writeBuffer`, 11 % in `writeTexture` (the film), 12 %
+  in the back end's own code. The GPU process's main thread is busy 19 % of the time.
 - **The size.** At its first start the game takes the largest mode the DXGI output offers. That was 1920x1200,
   whatever the recipe's `display` said: its films, 1920x1080, had black bars above and below. The output now offers
   the modes that fit the recipe's display ([spec](spec/platforms/windows.md)), and the game makes its swap chain at
@@ -337,11 +355,27 @@ what they would add to the picture is not known.
 `fixtures/d3d11-formats` is a program of our own with the same four faults in it (`tests/run.sh d3d11formats`,
 `d3d11formatsgfx`).
 
+### The task threads
+
+The game has a task manager with four threads (`TaskManagerThread`), made the first time a task is handed over, and
+only when Windows reports more than one processor (`GetSystemInfo`'s number, divided by a number from `cpuid`).
+The code that hands a task over reads the manager's mode before the manager is made: the first time, it takes the
+path for several processors whatever Windows said. On one processor the task is put in a queue no thread reads, and
+the main thread waits for it without a time-out at the end of that tick. That is the stop at the end of the loading
+screen: every thread waiting (a profile of each in Node), the main thread on an event that is made once and never
+set.
+
+The runtime told every app of one processor, which is what WASI's `sysconf` says. It now tells an app of the
+processors its recipe names, `cpu.processors`, and of one when the recipe names none
+([spec](spec/platforms/windows.md#the-processors)). This recipe says four. `fixtures/win32api` prints what the five
+functions say, with a recipe that says nothing and with one that says four (`tests/run.sh win32api`).
+
 ## What it needs next
 
 - **Buffers that cost what the app asked for** ([the constant buffers](#the-constant-buffers)): the stop today.
 - **Two pixel shaders** with `dcl_indexRange`, which the host does not translate.
-- **The level**: what stops the frames after the loading screen.
+- **The level**: the three things WebGPU refuses there, why the game goes back to its menu in Chrome, and playing
+  it: moving, the lighthouse, the bathysphere.
 - **Exceptions in 32-bit code.** No C++ exception was thrown up to the frames, and no structured one but those
   that name a thread (above; a fourth names the "Renderer" thread), which must go on returning to the code after `RaiseException`. The exe imports
   `_CxxThrowException` and `__CxxFrameHandler3` from `msvcr110.dll`, which is lifted, so a throw will run
@@ -358,4 +392,4 @@ what they would add to the picture is not known.
 | BS1 | builds: the recipe, its code lifted and compiled | from an installed folder (`tests/run.sh bioshock`); the recipe's image not yet made by `pisco build` |
 | BS2 | starts in Node, strict | as far as the Direct3D 11 device and swap chain; then the memory is full |
 | BS3 | the first frame in Node (the null GPU), then in Chrome | with the buffers' rings cut to 16 KiB by hand: frames in Node, and in Chrome the logos' films and the menu, drawn as they should be. In the code as it is, the memory is full first |
-| BS4 | the menu, sound, a level | the menu answers the keyboard and the mouse (with the same trial); a new game stops presenting frames after its loading screen. Sound not listened to |
+| BS4 | the menu, sound, a level | the menu answers the keyboard and the mouse (with the same trial); a new game loads its first level, plays its opening and shows the hint to move, with much of the scene not drawn. Sound not listened to |
