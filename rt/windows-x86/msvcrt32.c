@@ -48,13 +48,7 @@ IMP(msvcrt, op_delete) { free((void *)GP(ARG(0))); }                     // oper
 IMP(msvcrt, type_info_dtor) {}                                           // type_info::~type_info (thiscall: this in ECX)
 IMP(msvcrt, terminate) { rt_fatal("terminate() called from 0x%x", M32(R[RSP])); }
 IMP(msvcrt, _purecall) { rt_fatal("a pure virtual function was called (from 0x%x)", M32(R[RSP])); }
-// The census of Tag found no exception thrown in normal play (docs/tag.md): a throw stops the run with what it is
-IMP(msvcrt, _CxxThrowException) { // (object, ThrowInfo*): the first catchable type's name
-  u64 ti = ARG(1), cta = ti ? M32(ti + 12) : 0, ct = cta ? M32(cta + 4) : 0, td = ct ? M32(ct + 4) : 0;
-  rt_fatal("a C++ exception was thrown (%s) from 0x%x: 32-bit exception dispatch is not implemented", td ? GSTR(td + 8) : "?", M32(R[RSP]));
-}
-// __CxxFrameHandler(record, frame, context, dispatcher): only an exception's dispatch would call it
-IMP(msvcrt, __CxxFrameHandler) { RET(1); }   // ExceptionContinueSearch
+// (_CxxThrowException and __CxxFrameHandler, the frame handler of the fs:[0] chain: seh32.c)
 IMP(msvcrt, _XcptFilter) { RET(0); }         // (code, pointers): EXCEPTION_CONTINUE_SEARCH
 IMP(msvcrt, __dllonexit) { RET(ARG(0)); }    // (function, &begin, &end): a lifted DLL is never unloaded
 ALIAS(msvcrt, "??2@YAPAXI@Z", op_new, 0);

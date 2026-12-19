@@ -53,12 +53,21 @@ typedef struct Cpu {
 typedef struct Landing { void *jb; u64 entry_rsp; u64 resume; struct Landing *prev; } Landing;
 #if __has_include(<setjmp.h>)
 #include <setjmp.h>
-#define LANDING(body) do { jmp_buf jb; Landing L = {&jb, c->r[4], 0, c->landing}; c->landing = &L; \
-    u64 resume_at = 0; if (setjmp(jb)) resume_at = L.resume; body(c, resume_at); c->landing = L.prev; } while (0)
+// LANDING_AT: the body entered at `at` (32-bit code: a soft entry inside a function with pads, as a catch block the
+// C++ runtime calls; what the block calls may resume in this call of it).
+#define LANDING_AT(body, at) do { jmp_buf jb; Landing L = {&jb, c->r[4], 0, c->landing}; c->landing = &L; \
+    u64 resume_at = (at); if (setjmp(jb)) resume_at = L.resume; body(c, resume_at); c->landing = L.prev; } while (0)
+#define LANDING(body) LANDING_AT(body, 0)
 #else
 // A freestanding lift can run without libc if none of its functions has a landing pad.
 #define LANDING(body) _Static_assert(0, "lifted landing pads require setjmp.h")
+#define LANDING_AT(body, at) _Static_assert(0, "lifted landing pads require setjmp.h")
 #endif
+// 32-bit Windows code (rt/windows-x86/seh32.c): a landing pad's own entry is a stub that resumes at the pad in the
+// innermost landing whose function was entered at or above `x`, an address inside the frame to resume in
+struct Cpu;
+void rt_land32(struct Cpu *c, u32 pad, u32 x) __attribute__((noreturn));
+void rt_land_miss(struct Cpu *c, u64 pad) __attribute__((noreturn));
 // A helper that takes the function's flags is always inlined. Left to the compiler's judgement, a few thousand calls
 // to add64 and sub64 stayed calls in Stockfish (4,540 in one eighth of it), and one such call in a function is enough
 // for its flags to stop being values the compiler follows: they become bytes in memory, written by every instruction

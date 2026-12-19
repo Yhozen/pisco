@@ -18,6 +18,9 @@ __declspec(dllimport) int sprintf(char *, const char *, ...);
 // the version
 W32(int) GetVersionExA(void *); W32(int) GetVersionExW(void *); W32(u32) GetVersion(void);
 W32(u64) VerSetConditionMask(u64, u32, u8); W32(int) VerifyVersionInfoW(void *, u32, u64);
+// the processors
+W32(void) GetSystemInfo(void *); W32(void *) GetCurrentProcess(void); W32(void *) GetCurrentThread(void); W32(int) GetProcessAffinityMask(void *, u32 *, u32 *);
+W32(u32) SetThreadAffinityMask(void *, u32); W32(u32) GetActiveProcessorCount(u16);
 // strings, atoms, times, names
 W32(int) lstrlenA(const char *); W32(int) lstrlenW(const u16 *); W32(int) lstrcmpA(const char *, const char *); W32(int) lstrcmpW(const u16 *, const u16 *);
 W32(u16) GlobalAddAtomW(const u16 *); W32(u16) GlobalAddAtomA(const char *); W32(u16) GlobalDeleteAtom(u16);
@@ -107,6 +110,12 @@ static void version(void) {
   }
   zero(&w, sizeof w); w.size = 284; w.platform = 2; w.product = 1;   // VER_PLATFORMID 8 and VER_PRODUCT_TYPE 0x80, equal: an NT workstation
   P("an NT workstation: %d\n", VerifyVersionInfoW(&w, 8 | 0x80, VerSetConditionMask(VerSetConditionMask(0, 8, 1), 0x80, 1)));
+  // the processors the system reports: the recipe's cpu.processors (one when it says nothing), in each function's own form
+  u32 si[9]; zero(si, sizeof si); GetSystemInfo(si);   // SYSTEM_INFO: dwActiveProcessorMask at 16, dwNumberOfProcessors at 20
+  u32 pm = 0, sm = 0; int got = GetProcessAffinityMask(GetCurrentProcess(), &pm, &sm);
+  u32 was = SetThreadAffinityMask(GetCurrentThread(), 1), none = SetThreadAffinityMask(GetCurrentThread(), 0x80000000u);
+  P("processors: GetSystemInfo %u with mask 0x%x, GetProcessAffinityMask %d 0x%x 0x%x, GetActiveProcessorCount %u, a thread's mask was 0x%x, and one with no processor is refused: %d\n",
+    si[5], si[4], got, pm, sm, GetActiveProcessorCount(0xFFFF), was, none == 0);
 }
 
 static void strings(void) {

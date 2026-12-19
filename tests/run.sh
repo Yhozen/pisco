@@ -135,7 +135,8 @@
 #            and lifted code, the lift with the call targets the JIT saw; the same checksums. About 40 s, 5 without
 #            Unicorn. Skipped without clang's AArch64 target or ld.lld. Their times in wasm: tools/perf/a64/ab.sh
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
-#            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again)
+#            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again); the exe with its DLL and
+#            fixtures/cxx as 32-bit llvm-mingw programs, C++ exceptions through their DWARF unwinder included
 #   win32api fixtures/win32api, a 32-bit program (llvm-mingw) that calls the Windows functions BioShock Remastered's
 #            start needed (docs/bioshock.md): the version of Windows, lstr*, atoms, names and folders, the wide window
 #            functions, a bitmap from a DIB, XInput 1.3 by ordinal, DirectInput's Unicode interface, the UCRT's
@@ -386,7 +387,8 @@
 #            thread that sleeps, waits and reads files there (one of WINDOWS/system32 below the folder, one of
 #            65 MiB), draws into a render target of signed bytes and shows it and a texture of alpha only. Strict in
 #            Node: fixtures/d3d11-formats/expected.txt's lines but the GPU's, 4 shaders translated, no record
-#            inconsistent
+#            inconsistent. And built with a recipe that names a display of 1300x760: the sizes its DXGI output offers
+#            are the listed ones that fit it and its own
 #   d3d11formatsgfx  the same in headless Chrome (WebGPU): all the lines (six pixels of the frame read back), no
 #            WebGPU error, the large file read by pieces (fewer than 200 requests). GPU=host: on the machine's GPU.
 #            Not a default step
@@ -456,6 +458,17 @@
 #            fixtures/memory64 built as wasm64 (tools/build-app.sh WIDTH=wasm64), in Node, at 3.9 to 12 GiB touched
 #            sparsely: what it prints must be what it prints under Wine (fixtures/memory64/expected.txt). Skipped
 #            without the wasm64 C library (tools/setup-toolchain.sh wasm64). Not a default step
+#   seh32    fixtures/seh32 on the runtime's own msvcrt.dll: seh.exe (the fs:[0] chain by hand, a raise inside a
+#            handler, __try with __except and __finally through _except_handler3, setjmp and longjmp) and eh.exe (C++
+#            exceptions with the MSVC ABI through __CxxFrameHandler3: by value, by reference, base classes, throw;,
+#            destructors over several frames, in a catch block, through qsort, std::exception, a thread), built by
+#            clang for i686-pc-windows-msvc; what they print must be fixtures/seh32/expected-*.txt, which is what
+#            the same exe files print on Windows (.github/workflows/seh32-windows.yml runs them there); then the
+#            ways to end (no handler, an uncaught C++ exception) must say what was raised
+#   seh32dll the same two programs importing Microsoft's msvcr110.dll, which is lifted beside them: its
+#            _except_handler3, __CxxFrameHandler3, _CxxThrowException, _setjmp3 and longjmp run as lifted code over
+#            the runtime's RaiseException and RtlUnwind, and must print the same; and eh.exe catches what
+#            msvcp110.dll's code throws. Skipped without the two DLLs in VC110 (default ~/games/vc110)
 #   launcher launcher/shell/test/smoke.mjs: PISCO Play (Electron) in a window, under Xvfb with metacity when there is no
 #            screen: the window from a pisco:// link, isolation and WebGPU, a second instance's link, Doom's first
 #            frame (the official image, pulled), the server it starts stopped on quit. Skipped without
@@ -463,7 +476,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard build layout gen pagebuild spec store bigapp relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench win32 win32api win64 ucrt wasapi winaudio rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow folded d3d11many d3d11formats pipelines d3d11pipes d3d11pipesgfx"
+default="guard build layout gen pagebuild spec store bigapp relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench win32 win32api win64 seh32 seh32dll ucrt wasapi winaudio rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow folded d3d11many d3d11formats pipelines d3d11pipes d3d11pipesgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -493,6 +506,7 @@ build() {
   local CXX32=$MINGW/bin/i686-w64-mingw32-clang++; mkdir -p fixtures/dll/game32
   "$CXX32" -O2 -static -shared fixtures/dll/lib.cpp -o fixtures/dll/game32/gamelib.dll -Wl,--out-implib,fixtures/dll/game32/libgamelib.a || return 1
   "$CXX32" -O2 -static fixtures/dll/main.cpp -o fixtures/dll/game32/title.exe -Lfixtures/dll/game32 -lgamelib || return 1
+  mkdir -p out/cxx32; "$CXX32" -O2 -static fixtures/cxx/eh.cpp -o out/cxx32/eh.exe || return 1   # (C++ exceptions with DWARF unwinding)
   fixtures/x87/build.sh out/x87 > /dev/null || return 1
   fixtures/crt32/build.sh out/crt32 > /dev/null || return 1
   fixtures/mmx/build.sh out/mmx > /dev/null || return 1
@@ -531,11 +545,15 @@ win32() {
   SW_STRICT=1 node web/run-node.mjs out/x87/wasm/app.wasm out/x87/x87.exe > out/x87/got.txt 2>&1
   if cmp -s out/x87/got.txt fixtures/x87/expected.txt; then echo "x87: $(wc -l < fixtures/x87/expected.txt) lines equal what it prints under Wine"
   else echo "x87: differs from what it prints under Wine (< ours, > Wine):"; diff out/x87/got.txt fixtures/x87/expected.txt | head -12; ok=1; fi
-  # the 32-bit exe and its DLL: all but the last check (a C++ exception thrown in the DLL: mingw's DWARF unwinding
-  # for 32-bit code is not dispatched yet; MSVC's, which Windows games use, is T1's)
+  # the 32-bit exe and its DLL, the last check a C++ exception thrown in the DLL and caught in the exe: llvm-mingw's
+  # DWARF unwinder (libunwind, linked into each image) runs as lifted code and jumps to the landing pad, which the
+  # lifter found in .eh_frame (crates/lifter/src/eh32.rs). Then fixtures/cxx as a 32-bit program, the same way
   tools/build-app.sh fixtures/dll/game32/title.exe out/dll32 > out/dll32.build.log 2>&1 || { echo "dll32: build failed (out/dll32.build.log)"; return 1; }
   out=$(SW_STRICT=1 timeout 120 node web/run-node.mjs out/dll32/app.wasm fixtures/dll/game32/title.exe 2>&1); pass=$(grep -c '^\[PASS\]' <<<"$out")
-  echo "dll32: $pass passed, the exception across the DLL not yet (32-bit DWARF unwinding)"; [ "$pass" = 6 ] || { tail -3 <<<"$out"; ok=1; }
+  echo "dll32: $pass passed, the last an exception thrown in the DLL and caught in the exe (DWARF unwinding)"; [ "$pass" = 7 ] || { tail -3 <<<"$out"; ok=1; }
+  tools/build-app.sh out/cxx32/eh.exe out/cxx32/wasm > out/cxx32.build.log 2>&1 || { echo "cxx32: build failed (out/cxx32.build.log)"; return 1; }
+  out=$(SW_STRICT=1 timeout 120 node web/run-node.mjs out/cxx32/wasm/app.wasm out/cxx32/eh.exe 2>&1); pass=$(grep -c '^\[PASS\]' <<<"$out")
+  echo "cxx32: $pass passed (C++ exceptions of a 32-bit llvm-mingw program)"; [ "$pass" = 7 ] || { tail -3 <<<"$out"; ok=1; }
   tools/build-app.sh out/mmx/mmx.exe out/mmx/wasm > out/mmx.build.log 2>&1 || { echo "mmx: build failed (out/mmx.build.log)"; return 1; }
   SW_STRICT=1 node web/run-node.mjs out/mmx/wasm/app.wasm out/mmx/mmx.exe > out/mmx/got.txt 2>&1
   if cmp -s out/mmx/got.txt fixtures/mmx/expected.txt; then echo "mmx: $(wc -l < fixtures/mmx/expected.txt) lines (MMX, and SSE on MMX registers) equal what it prints under Wine"
@@ -556,13 +574,46 @@ win32api() {
   # the same program where the recipe's registry says Windows 7 SP1
   RECIPE=fixtures/win32api/windows7/recipe.toml tools/build-app.sh $d/win32api.exe $d/wasm7 > out/win32api7.build.log 2>&1 || { echo "win32api: build failed (out/win32api7.build.log)"; return 1; }
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm7/app.wasm $d/win32api.exe > $d/got7.txt 2>&1
-  if head -14 $d/got7.txt | cmp -s - fixtures/win32api/expected-windows7.txt; then echo "win32api: with a registry that says Windows 7 SP1, the version functions say 6.1.7601"
-  else echo "win32api: its version lines differ from fixtures/win32api/expected-windows7.txt (< ours, > expected):"; head -14 $d/got7.txt | diff - fixtures/win32api/expected-windows7.txt | head -12; return 1; fi
+  if head -15 $d/got7.txt | cmp -s - fixtures/win32api/expected-windows7.txt; then echo "win32api: with a registry that says Windows 7 SP1 and four processors, the version functions say 6.1.7601 and the system's say four"
+  else echo "win32api: its version lines differ from fixtures/win32api/expected-windows7.txt (< ours, > expected):"; head -15 $d/got7.txt | diff - fixtures/win32api/expected-windows7.txt | head -12; return 1; fi
   # the same program marked large-address-aware: its regions go above 2 GiB
   RECIPE=fixtures/win32api/recipe.toml tools/build-app.sh $d/win32api-laa.exe $d/wasm-laa > out/win32api-laa.build.log 2>&1 || { echo "win32api: build failed (out/win32api-laa.build.log)"; return 1; }
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm-laa/app.wasm $d/win32api-laa.exe > $d/got-laa.txt 2>&1
   if grep -qx 'VirtualAlloc, 512 MiB reserved at a time: four or more 1, one of them above 2 GiB 1' $d/got-laa.txt && [ "$(diff $d/got.txt $d/got-laa.txt | grep -c '^[<>]')" = 2 ]; then echo "win32api: marked large-address-aware, it is given regions above 2 GiB, and nothing else differs"
   else echo "win32api: marked large-address-aware (< as it is, > marked):"; diff $d/got.txt $d/got-laa.txt | head -12; return 1; fi
+}
+# fixtures/seh32 (exceptions of 32-bit Windows programs): seh.exe and eh.exe built for the C runtime DLL $2, lifted
+# in $1 (with the DLLs put there, if any) and run; what they print must be expected-*.txt, and each way to end must
+# say what was raised
+seh32_run() {
+  local d=$1 crt=$2 ok=0 e m want out
+  fixtures/seh32/build.sh "$d" "$crt" > /dev/null || { echo "seh32: does not compile"; return 1; }
+  for e in seh eh; do
+    BASE=windows-x86 tools/build-app.sh "$d/$e.exe" "$d/$e" > "$d/$e.build.log" 2>&1 || { echo "$e.exe: build failed ($d/$e.build.log)"; return 1; }
+    SW_STRICT=1 timeout 300 node web/run-node.mjs "$d/$e/app.wasm" "$d/$e.exe" 2>&1 | tr -d '\r' > "$d/$e.got.txt"
+    if cmp -s "$d/$e.got.txt" "fixtures/seh32/expected-$e.txt"; then echo "$e.exe with $crt: $(wc -l < "fixtures/seh32/expected-$e.txt" | tr -d ' ') lines equal fixtures/seh32/expected-$e.txt"
+    else echo "$e.exe with $crt: differs from fixtures/seh32/expected-$e.txt (< ours, > expected):"; diff "$d/$e.got.txt" "fixtures/seh32/expected-$e.txt" | head -12; ok=1; fi
+  done
+  while IFS='|' read -r e m want; do
+    out=$(SW_STRICT=1 timeout 120 node web/run-node.mjs "$d/$e/app.wasm" "$d/$e.exe" "$m" 2>&1 | tr -d '\r')
+    if grep -qF "$want" <<<"$out" && ! grep -q 'not reached' <<<"$out"; then :; else echo "$e.exe $m with $crt: no \"$want\" in:"; tail -4 <<<"$out"; ok=1; fi
+  done <<'ENDS'
+seh|unhandled|unhandled exception 0xe0000042 at 0x
+seh|filter|the raise returned
+seh|noncontinuable|a handler continued the noncontinuable exception 0xe0000044
+eh|unhandled|unhandled C++ exception (.?AUValue@@) thrown at 0x
+eh|rethrow|unhandled C++ `throw;` with no exception being handled
+ENDS
+  [ $ok = 0 ] && echo "the 5 ways to end (no handler, a top filter that continues, a noncontinuable exception continued, an uncaught C++ exception, a rethrow with nothing thrown) say what was raised"
+  return $ok
+}
+seh32() { seh32_run out/seh32 msvcrt.dll; }
+seh32dll() { # the same programs importing Microsoft's msvcr110.dll, lifted beside them with msvcp110.dll ($VC110: never in the repository)
+  local d=out/seh32dll out; mkdir -p $d; cp "$VC110/msvcr110.dll" "$VC110/msvcp110.dll" $d/ || return 1
+  seh32_run $d msvcr110.dll || return 1
+  out=$(SW_STRICT=1 timeout 120 node web/run-node.mjs $d/eh/app.wasm $d/eh.exe library 2>&1 | tr -d '\r')
+  if [ "$out" = "$(cat fixtures/seh32/expected-library.txt)" ]; then echo "eh.exe library: what msvcp110.dll's code throws is caught in the program"
+  else echo "eh.exe library: differs from fixtures/seh32/expected-library.txt:"; tail -6 <<<"$out"; return 1; fi
 }
 ucrt() {
   local d=out/ucrt
@@ -943,6 +994,7 @@ WINSDK=${WINSDK:-$HOME/winsdk}
 SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.zip}
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
+VC110=${VC110:-$HOME/games/vc110}
 for s in ${*:-$default}; do case $s in
   guard)  LINES_SHOWN=2 step guard guard ;;
   build)  step build build ;;
@@ -966,9 +1018,11 @@ for s in ${*:-$default}; do case $s in
   a64insn) if why=$(tools/proofs/a64/check.sh can); then step a64insn tools/proofs/a64/check.sh test out/a64insn; else echo "skip  a64insn: $why"; fi ;;
   a64svc) if command -v clang > /dev/null; then LINES_SHOWN=2 step a64svc tests/a64svc/run.sh; else echo "skip  a64svc: no clang"; fi ;;
   a64bench) if clang -print-targets 2> /dev/null | grep -q aarch64 && command -v ld.lld > /dev/null; then step a64bench tests/a64bench/run.sh; else echo "skip  a64bench: no clang with its AArch64 target, or no ld.lld"; fi ;;
-  win32)  LINES_SHOWN=4 step win32 win32 ;;
+  win32)  LINES_SHOWN=6 step win32 win32 ;;
   win32api) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=3 step win32api win32api; else echo "skip  win32api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   win64)  step win64 win64 ;;
+  seh32)  if [ -x "$MINGW/bin/clang" ] && [ -x "$MINGW/bin/lld-link" ]; then LINES_SHOWN=3 step seh32 seh32; else echo "skip  seh32: no llvm-mingw in MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
+  seh32dll) if [ -f "$VC110/msvcr110.dll" ] && [ -f "$VC110/msvcp110.dll" ]; then LINES_SHOWN=4 step seh32dll seh32dll; else echo "skip  seh32dll: no msvcr110.dll and msvcp110.dll in VC110=$VC110 (the x86 files of Microsoft's Visual C++ 2012 redistributable: not ours to ship)"; fi ;;
   ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   dos)    step dos bash tests/dos.sh ;;
   atari2600) step atari2600 bash tests/atari2600.sh ;;

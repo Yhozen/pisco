@@ -14,6 +14,8 @@
 //   - a texture of alpha only (A8_UNORM), four texels, shown in the right half added to a colour: a pixel shader
 //     reads it as (0, 0, 0, alpha)
 // The back buffer is read back and six of its pixels are printed (" gpu ": Node's null back end draws nothing).
+// The display: the sizes the DXGI output offers. Built with display/recipe.toml, which names a display of 1300x760,
+// they are the listed sizes that fit it and its own (" display:").
 // --frames N (default 8).
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
@@ -152,6 +154,18 @@ int main(int argc, char **argv) {
   check(ID3D11Device_QueryInterface(dev, &IID_IDXGIDevice, (void **)&xdev), "QueryInterface (IDXGIDevice)");
   check(IDXGIDevice_GetAdapter(xdev, &adapter), "GetAdapter");
   check(IDXGIAdapter_GetParent(adapter, &IID_IDXGIFactory2, (void **)&factory), "GetParent (IDXGIFactory2)");
+  // the display: the sizes the output offers, and the closest to 1920x1200 (the largest, where none is as large)
+  IDXGIOutput *output; UINT modes = 0;
+  if (SUCCEEDED(IDXGIAdapter_EnumOutputs(adapter, 0, &output))) {
+    check(IDXGIOutput_GetDisplayModeList(output, DXGI_FORMAT_R8G8B8A8_UNORM, 0, &modes, 0), "GetDisplayModeList (the count)");
+    DXGI_MODE_DESC *list = calloc(modes, sizeof *list), ask = {0}, closest = {0}; char sizes[400]; int o = 0;
+    check(IDXGIOutput_GetDisplayModeList(output, DXGI_FORMAT_R8G8B8A8_UNORM, 0, &modes, list), "GetDisplayModeList");
+    for (UINT i = 0; i < modes; i++) o += snprintf(sizes + o, sizeof sizes - (size_t)o, " %ux%u", list[i].Width, list[i].Height);
+    ask.Width = 1920; ask.Height = 1200; ask.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    check(IDXGIOutput_FindClosestMatchingMode(output, &ask, &closest, 0), "FindClosestMatchingMode");
+    printf("formats: display: %u sizes:%s; the closest to 1920x1200 is %ux%u\n", modes, sizes, closest.Width, closest.Height);
+    free(list); IDXGIOutput_Release(output);
+  }
   DXGI_SWAP_CHAIN_DESC1 sd = {0}; sd.Width = W; sd.Height = H; sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM; sd.SampleDesc.Count = 1; sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; sd.BufferCount = 1;
   check(IDXGIFactory2_CreateSwapChainForHwnd(factory, (IUnknown *)dev, hwnd, &sd, 0, 0, &swap), "CreateSwapChainForHwnd");
   ID3D11Texture2D *back; ID3D11RenderTargetView *back_rtv, *signed_rtv; ID3D11ShaderResourceView *signed_srv, *alpha_srv;
