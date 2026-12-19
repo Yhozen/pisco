@@ -387,6 +387,12 @@ their draws were skipped. They are translated now (#369); the menu's picture was
 `fixtures/d3d11-formats` is a program of our own with the same four faults in it (`tests/run.sh d3d11formats`,
 `d3d11formatsgfx`).
 
+A fifth showed when a frame of the level was captured and drawn again (`SW_GPU_CAPTURE`): the page's back end read
+a block-compressed texture's write as four times its bytes (its height in texels times a row of blocks). In a run
+it only read past the record, and counted four times the bytes as sent in textures; in a replay, whose memory ends
+where the GPU ring ends, it stopped the page. No number of this page comes from that counter. The fixture has such
+a texture now, of two records, and its test draws a capture of it again.
+
 ### The level's draws
 
 WebGPU refused three kinds of the level's draws. Each is now in `fixtures/d3d11-draws`, a program of our own,

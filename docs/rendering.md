@@ -188,6 +188,8 @@ SW_GPU_CAPTURE=out/captures/level SW_GPU_CAPTURE_FROM=600 SW_GPU_CAPTURE_FRAMES=
 node tools/gpu-replay.mjs out/captures/level              # the null back end, in Node
 node tools/gpu-replay.mjs --chrome out/captures/level     # the page's, on SwiftShader
 GPU=host node tools/gpu-replay.mjs --chrome out/captures/level   # the page's, on the machine's GPU
+# the 3 frames after a session's shot named "here", where a count of presents is not the same twice (the host's clock)
+SW_SESSION=<session.json> SW_GPU_CAPTURE=out/captures/here SW_GPU_CAPTURE_AT=here SW_GPU_CAPTURE_FRAMES=3 node tools/run-chrome.mjs <app.wasm> <exe>
 ```
 
 For each frame the replay says the time the back end took (in the page, until the GPU is done with the frame), what

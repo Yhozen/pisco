@@ -6,7 +6,9 @@
 // shaders): it stays under out/, and never goes into a commit, an issue or a web service.
 //
 // The window: the frames after the `from`-th present (SW_GPU_CAPTURE_FROM, default 0: from the first record), for
-// `frames` presents (SW_GPU_CAPTURE_FRAMES, default 1). In it every record is kept, and before each the guest pages
+// `frames` presents (SW_GPU_CAPTURE_FRAMES, default 1); or, with SW_GPU_CAPTURE_AT=<name>, the frames after a
+// session's shot of that name (the GPU_R_MARK "shot <name>" a `shot` step puts after its frame's present), for a
+// moment a count of presents does not find twice. In it every record is kept, and before each the guest pages
 // it reads (tables, the buffers they name, vertex and index buffers, root views, indirect arguments, copies'
 // sources, textures with backing) that differ from what the capture has of those pages.
 // Before the window (the prologue) only what makes and fills objects is kept: resources, root signatures, pipeline
@@ -68,7 +70,8 @@ export function* entries(data) {
 }
 
 // sink: { write(Uint8Array), end(meta) }; onEnd: called once the window's last present is handled
-export function startCapture({ memory, wide = false, from = 0, frames = 1, sink, log = () => {}, onEnd = null, host = '' }) {
+export function startCapture({ memory, wide = false, from = 0, frames = 1, shot = null, sink, log = () => {}, onEnd = null, host = '' }) {
+  if (shot) from = Infinity;   // (until the session's shot of that name)
   const g = new Guest(memory, wide);
   const res = new Map(), vas = [], rootsigs = new Map(), titles = new Set();   // (titles: textures with backing)
   const count = { records: 0, prologue: 0, patches: 0, patchBytes: 0, recordBytes: 0 };
@@ -76,7 +79,7 @@ export function startCapture({ memory, wide = false, from = 0, frames = 1, sink,
   const write = (b) => { sink.write(b); if (b.length >= 8 && b[0] === KIND.RECORD) count.recordBytes += b.length; };
   sink.write(new Uint8Array([...new TextEncoder().encode(MAGIC), VERSION, 0, 0, 0]));
   if (state === 'window') write(entry(KIND.WINDOW, [0]));
-  log(`gpu capture: ${frames} frame${frames === 1 ? '' : 's'} after present ${from}`);
+  log(`gpu capture: ${frames} frame${frames === 1 ? '' : 's'} after ${shot ? `the session's shot "${shot}"` : `present ${from}`}`);
 
   const findVA = (va) => {
     let lo = 0, hi = vas.length;
@@ -299,7 +302,7 @@ export function startCapture({ memory, wide = false, from = 0, frames = 1, sink,
   function end(complete) {
     if (state === 'done') return null;
     const was = state; state = 'done'; image = null;
-    const meta = { version: VERSION, host, wide, from, frames, complete, captured: complete ? frames : Math.max(0, presents - from), window: was === 'window',
+    const meta = { version: VERSION, host, wide, from: Number.isFinite(from) ? from : null, ...(shot ? { shot } : {}), frames, complete, captured: complete ? frames : Math.max(0, presents - from), window: was === 'window',
       memoryBytes: memory.buffer.byteLength, records: count.records, prologueKept: count.prologue, patches: count.patches, patchBytes: count.patchBytes,
       note: 'This capture holds the app\'s data (its buffers, textures and shaders): keep it under out/, never commit or share it.' };
     log(`gpu capture: ${complete ? 'done' : 'ended early'}: ${count.records} records, ${(count.patchBytes / 1048576).toFixed(1)} MiB of guest memory in ${count.patches} parts`);
@@ -313,6 +316,7 @@ export function startCapture({ memory, wide = false, from = 0, frames = 1, sink,
       return (op, at, n) => {
         if (state === 'done') return handle(op, at, n);
         if (state === 'prologue' && presents >= from) beginWindow();
+        if (shot && from === Infinity && op === GPU.R_MARK && new TextDecoder().decode(g.copy(at, n)).replace(/\0+$/, '') === `shot ${shot}`) from = presents;   // (the next record begins the window)
         g.refresh();
         if (op !== GPU.R_DESTROY) follow(op, at, n);
         let out = null, late = null;

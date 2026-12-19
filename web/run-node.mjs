@@ -97,7 +97,7 @@ if (isMainThread) {
     const { startNull } = await import('./gpu/null.js');
     if (capDir && !cap) {
       const { startCapture } = await import('./gpu/capture.js');
-      cap = startCapture({ memory, wide, from: +(process.env.SW_GPU_CAPTURE_FROM || 0), frames: +(process.env.SW_GPU_CAPTURE_FRAMES || 1), sink: fileSink(capDir), log: say, host: 'node',
+      cap = startCapture({ memory, wide, from: +(process.env.SW_GPU_CAPTURE_FROM || 0), frames: +(process.env.SW_GPU_CAPTURE_FRAMES || 1), shot: process.env.SW_GPU_CAPTURE_AT || null, sink: fileSink(capDir), log: say, host: 'node',
         onEnd: () => say(`gpu capture: written to ${path.relative(process.cwd(), capDir) || '.'} (node tools/gpu-replay.mjs ${path.relative(process.cwd(), capDir)})`) });
     }
     gpu = startNull(memory, e.data, { dir, log: say, wide, capture: cap });
