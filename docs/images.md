@@ -550,8 +550,9 @@ files being held in memory, and a build needs the disk for one more copy of them
   (`build.rs` `KEEP_EXTRACTION`), each file is removed from the cache once it is in the `app` layer, and the folder
   after the image is made. A `.consumed` file in the folder says a build began to; a later build then extracts again.
   So an installer's 22 GB is on the disk once while the build runs (the extraction shrinks as the layer grows), not
-  twice; the cost is that a build of the same installer extracts it again. `--files-only` removes it too. `[files]`
-  and a cabinet's files stay.
+  twice; the cost is that a build of the same installer extracts it again: with its image still there (its layer
+  then taken, below), that build needs the disk for the extraction a while, one more copy of the app. A `folder`
+  input needs none (links). `--files-only` removes it too. `[files]` and a cabinet's files stay.
 - **A layer made before is taken, not written.** `<cache>/layers/tree-<key>.json` names the blob a tree's tar was,
   by a key of each entry's path, kind, mode, time and sha256 (`Tree::layer_key`). When the image being replaced
   (`--out`) or the store holds that blob, it is linked into the new image: a build after a change of the runtime or
