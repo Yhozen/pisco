@@ -47,14 +47,18 @@ export function startNull(memory, addr, { dir, log, wide = false }) {
   const fences = new Map(), res = new Map();
   const u64 = (lo, hi) => hi * 4294967296 + lo;
   const copy = (d, doff, s, soff, n) => { if (!d?.backing || !s?.backing) return; g.refresh(); g.u8.copyWithin(d.backing + doff, s.backing + soff, s.backing + soff + n); };
+  // (a draw or dispatch with no pipeline state said before it in its list: the page's back end skips it)
+  const DRAWS = new Set([GPU.L_DRAW, GPU.L_DRAW_INDEXED, GPU.L_DRAW_INDEXED_X, GPU.L_DRAW_INDIRECT, GPU.L_DRAW_INDEXED_INDIRECT, GPU.L_DISPATCH, GPU.L_DISPATCH_INDIRECT]);
   async function execute(w) {
-    let replay = 0;
+    let replay = 0, pso = false;
     for (let i = 1; i < w.length;) {
       const op = w[i] & 0xFFFF, len = w[i] >>> 16, a = w.subarray(i + 1, i + 1 + len), work = replay <= 0;
       trace(`  ${L[op] || op} ${Array.from(a.subarray(0, Math.min(len, 12))).join(' ')}${len > 12 ? ' …' : ''}`);
       replay -= 1 + len; i += 1 + len;
       if (op === GPU.L_REPLAY) { replay = a[0]; continue; }
+      if (op === GPU.L_PSO) pso = true;
       if (!work) continue;
+      if (!pso && DRAWS.has(op)) wrong(`a ${L[op]} with no pipeline state before it in its command list`);
       switch (op) {
       case GPU.L_COPY_BUFFER: copy(res.get(a[0]), u64(a[1], a[2]), res.get(a[3]), u64(a[4], a[5]), u64(a[6], a[7])); break;
       case GPU.L_COPY_RESOURCE: { const d = res.get(a[0]), s = res.get(a[1]); if (d?.dim === 0 && s?.dim === 0) copy(d, 0, s, 0, Math.min(d.size, s.size)); break; }
