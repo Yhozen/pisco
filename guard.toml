@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# guard.toml: what the repository holds on purpose that tools/guard.mjs would refuse, each once with its reason
+# (docs/plan.md, rule 4; tests/run.sh guard). A new binary, a file over the limit or an example home folder needs a
+# line here, which a reviewer sees.
+#   size_limit   bytes; a larger file needs an entry of rule "size"
+#   [[allow]]    rule: "binary" (with kinds: what its bytes are, by tools/guard.mjs's names), "size" (with max, in
+#                bytes), "built", "ignored", "email" (each with a path: a file, or a glob: * within a folder, **
+#                across folders), or "home" (with name: a home folder's name that is an example and names no one);
+#                and reason
+# An entry that matches nothing is refused: when its file goes, its line goes.
+schema = 1
+# Measured on main at 57019830 (1,915 files): half are under 3 KB, 99 % under 210 KB; the largest text file is LLVM's
+# test vectors (tests/data/llvm-amdgpu/gfx10_vop3.txt, 964,212 bytes). Above 1 MiB there is one file, a video.
+size_limit = 1048576
+
+# ---- binaries
+
+[[allow]]
+rule = "binary"
+path = "rt/windows-x86/fonts/*.ttf"
+kinds = ["ttf"]
+reason = "Liberation Sans (OFL-1.1, rt/windows-x86/fonts/LICENSE): the fonts of gdi32 in base/windows-x86"
+
+[[allow]]
+rule = "binary"
+path = "docs/img/*.png"
+kinds = ["png"]
+reason = "the docs' pictures: PISCO's logo, and Linux desktops and GTK programs as the x86-64 fork drew them"
+
+[[allow]]
+rule = "binary"
+path = "cloud/apps/site/public/pisco.png"
+kinds = ["png"]
+reason = "the site's logo"
+
+[[allow]]
+rule = "binary"
+path = "docs/design/*/shots/**/*.webp"
+kinds = ["webp"]
+reason = "the store's and PISCO Play's mocks as drawn: our pages, with Freedoom's frames (docs/design/REUSE.toml)"
+
+[[allow]]
+rule = "binary"
+path = "docs/design/store/media/doom-frame.png"
+kinds = ["png"]
+reason = "the store mock's poster of Doom: a frame of Freedoom (BSD-3-Clause) drawn by PISCO"
+
+[[allow]]
+rule = "binary"
+path = "docs/design/store/media/doom-loop.mp4"
+kinds = ["mp4"]
+reason = "the store mock's recording of Doom: Freedoom (BSD-3-Clause) played in PISCO"
+
+[[allow]]
+rule = "size"
+path = "docs/design/store/media/doom-loop.mp4"
+max = 1579294
+reason = "the store mock's recording of Doom (above); a new video goes in a release instead (changelog/README.md)"
+
+# ---- home folders that are examples
+
+[[allow]]
+rule = "home"
+name = "player"
+reason = "the user the runtimes give an app: its home folder on Windows (Users, Documents and Settings) and Linux"
+
+[[allow]]
+rule = "home"
+name = "a"
+reason = "the home folder of a test of the store's library and of a test of Steam's library folders"
+
+[[allow]]
+rule = "home"
+name = "linuxbrew"
+reason = "Homebrew's own user on Linux, in its prefix, not a person"
+
+# ---- addresses
+
+[[allow]]
+rule = "email"
+path = "launcher/shell/package-lock.json"
+reason = "npm's registry metadata: a package's deprecation notice names its maintainer's address"
