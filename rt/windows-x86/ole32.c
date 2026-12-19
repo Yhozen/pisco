@@ -1,9 +1,27 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// ole32 for Windows desktop apps: COM starts and stops, and no class is registered (the DirectX SDK's check for
-// XInput pads asks WMI, which is not there: the caller's fallback runs, as on a machine without WMI).
+// ole32 for Windows desktop apps: COM starts and stops, and the only classes registered are DirectSound's, when the
+// app has that library (dsound.c): CoCreateInstance makes its device, which the app then initialises
+// (IDirectSound8::Initialize). Every other class is not registered: the caller's fallback runs, as on a machine
+// without it (the DirectX SDK's check for XInput pads asks WMI; an app that asks for Core Audio's device enumerator
+// finds none, as on Windows XP).
 #include "../rt.h"
 
-IMP(ole32, CoInitialize) { RET(0); }            // S_OK
-IMP(ole32, CoInitializeEx) { RET(0); }
+#define S_OK 0u
+#define E_POINTER 0x80004003u
+#define CO_E_CLASSSTRING 0x800401F3u
+#define REGDB_E_CLASSNOTREG 0x80040154u
+IMP(ole32, CoInitialize) { RET(S_OK); }
+IMP(ole32, CoInitializeEx) { RET(S_OK); }
 IMP(ole32, CoUninitialize) {}
-IMP(ole32, CoCreateInstance) { if (ARG(4)) MP(ARG(4)) = 0; RET(0x80040154u); } // (clsid, outer, context, iid, &object): REGDB_E_CLASSNOTREG
+// dsound.c, in an app that has it: the object for CLSID_DirectSound or CLSID_DirectSound8 and the interface asked for
+__attribute__((weak)) u32 rt_dsound_class(Cpu *c, u64 clsid, u64 iid, u64 out);
+IMP(ole32, CoCreateInstance) { // (clsid, outer, context, iid, &object)
+  if (!ARG(4)) { RET(E_POINTER); return; }
+  MP(ARG(4)) = 0;
+  if (rt_dsound_class && ARG(0)) { u32 hr = rt_dsound_class(c, ARG(0), ARG(3), ARG(4)); if (hr != REGDB_E_CLASSNOTREG) { RET(hr); return; } }
+  if (rt_trace && ARG(0)) { const u8 *g = (const u8 *)GP(ARG(0)); rt_log("ole32: CoCreateInstance of a class not registered here ({%08x-...})", g[0] | g[1] << 8 | g[2] << 16 | (u32)g[3] << 24); }
+  RET(REGDB_E_CLASSNOTREG);
+}
+// The memory COM hands out (CoTaskMemAlloc, CoTaskMemFree), PropVariantClear and CLSIDFromString are the shared file's
+// (rt/windows/ole32.c: the 64-bit runtime answers them the same way)
+IMP(ole32, CoTaskMemRealloc) { RET((uptr)realloc(ARG(0) ? (void *)GP(ARG(0)) : 0, ARG(1) ? ARG(1) : 1)); }

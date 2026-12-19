@@ -47,7 +47,7 @@ GetDriveTypeW C: 3
 CLSIDFromString 0x00000000: 318079bf 3a48 a24d aa99...00
 CLSIDFromString of a word: 0x800401f3
 CoCreateGuid: version 4, variant 2, two differ 1
-waveOutGetNumDevs 0, waveInGetNumDevs 0
+waveOutGetNumDevs 1, waveInGetNumDevs 0
 RegisterClassExW: an atom 1, again 0 error 1410
 GetClassInfoExW: 1 style 3, our procedure 1, extra 8
 GetClassInfoExW of no class: 0 error 1411
