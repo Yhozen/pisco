@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A DXGI output offers the modes of the recipe's display <span class="d">2026-12-19</span><span class="tag">PR #375</span></h3>
+<p>BioShock Remastered takes the largest mode its DXGI output offers when it first starts. The output listed 16 sizes
+up to 1920x1200 whatever the recipe said, so the game drew at 1920x1200 on a display the recipe calls 1280x720.</p>
+<ul>
+<li><b><code>GetDisplayModeList</code> and <code>FindClosestMatchingMode</code></b> of <code>base/windows-x86</code> offer the listed sizes that fit <code>run.display</code>, and the display's own size last when it is none of them. A recipe without a display gets all 16, as before. The game now makes its swap chain at 1280x720 and its films fill the picture.</li>
+<li>The recipe's size reaches the runtime as <code>rt_display_w</code> and <code>rt_display_h</code>, beside the refresh rate that was there.</li>
+<li><code>fixtures/d3d11-formats</code> prints the sizes it is offered, without a recipe and with one that names a display of 1300x760 (<code>tests/run.sh d3d11formats</code>): 640x480, 800x600, 1280x720 and 1300x760, the last the closest to 1920x1200.</li>
+<li>The desktop of a 32-bit app still starts at 1024x768 whatever the recipe's display is, as the oracle's does.</li>
+</ul>
+
 <h3>BioShock Remastered's first pictures in Chrome: its logos and its main menu <span class="d">2026-12-19</span><span class="tag">PR #374</span></h3>
 <p>With the buffers' rings still cut by hand (the fix for the game's 50,176 constant buffers is another pull request's),
 the game was run in headless Chrome on an Apple M1's GPU and on SwiftShader. It plays its logos' films and draws its
