@@ -23,7 +23,25 @@
 //          loaded only then)
 //          &touch=<controls> (experimental, docs/player.md#touch: the app's gamepad drawn over the picture where there
 //          is a touchscreen and no gamepad; touch.js, loaded only then)
+//          The picture (docs/rendering.md): &scale=<1..4> (a Direct3D 9 or OpenGL app's targets drawn with that many
+//          texels a pixel each way), &aniso=<2..16> (anisotropic filtering where the app filters linearly),
+//          &present=display (the canvas has the display's pixels and the back end draws the frame into them by
+//          area: the default with a render scale) or &present=frame (the canvas has the frame's own size and the
+//          page stretches it: the default without one, as before; the pass by area is not measured on a real GPU
+//          yet, and costs a software one 9 to 22 ms a frame); &SW_GPU_DRAWS=before: Direct3D 9's and OpenGL's
+//          draws and the GPU ring's reader as they were before that work (docs/rendering.md#the-switch);
+//          &SW_GPU_VERIFY=1: what was sent of a buffer checked against guest memory at each use (web/gpu/sent.js);
+//          &SW_GPU_CAPTURE=<folder>: the GPU ring's records of some frames and the bytes they read (web/gpu/capture.js;
+//          SW_GPU_CAPTURE_FROM, SW_GPU_CAPTURE_FRAMES), sent to the server, which writes them into its --gpu-capture
+//          folder (tools/run-chrome.mjs: SW_GPU_CAPTURE=<folder under out/>), with the last frame as the shot gpu-capture
+//          Pipelines (docs/rendering.md#pipelines): &pipelines=skip (a draw whose pipeline is not made yet is not drawn,
+//          rather than the frame waiting for it), &pipelines=<ms> (a frame waits until <ms> after the last, then skips),
+//          &pipelines=wait (the default, or the image's: its recipe's [shaders] pipeline_wait); &warmup=0 (a run as the first: the pipelines of earlier runs, kept in OPFS,
+//          not made at the start, and the shaders translated in earlier runs, in the Cache API, not read; none kept)
 import { startBackend } from '../gpu/backend.js';
+import { startCapture } from '../gpu/capture.js';
+import { openDevice } from './gpu-device.js';
+import { statsLine } from '../gpu/pipelines.js';
 import { readImage, httpSource, opfsSource, fileUrl, Drive, driveName } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
 import { memoryImport, appMemory, checkMemory } from '../memory64.mjs';
@@ -130,6 +148,29 @@ const startPooled = (slot) => { const w = new Worker(new URL('worker.js', import
 const capture = q.get('capture') === '1', hashFrames = q.get('hash') === '1', clockStep = +(q.get('SW_CLOCK') || 0), probe = q.get('probe');
 const post = (path, body, headers = {}) => fetch(path, { method: 'POST', body, headers }).catch(() => {});
 
+// ---- the canvas in the display's pixels (docs/rendering.md) ----
+// The canvas's box, in device pixels, as the browser lays it out (a ResizeObserver's device-pixel-content-box where it
+// has one: the box times devicePixelRatio is off by a pixel at some zooms). The back end asks at each present what size
+// the canvas should have for a frame: the box's width and the frame's aspect, or, where the box is the whole frame and
+// the picture is fitted into it (embed=1: object-fit contain), the largest size of that aspect inside the box. The
+// canvas then has one texel for each pixel it covers, and nothing is stretched by the page.
+let canvasBox = null, canvasFits = false;
+if (typeof ResizeObserver === 'function') {
+  const seen = (es) => {
+    const e = es[es.length - 1], d = e.devicePixelContentBoxSize?.[0];
+    canvasBox = d ? [d.inlineSize, d.blockSize] : [Math.round(e.contentRect.width * devicePixelRatio), Math.round(e.contentRect.height * devicePixelRatio)];
+    canvasFits = getComputedStyle(canvas).objectFit === 'contain';
+  };
+  const ro = new ResizeObserver(seen);
+  try { ro.observe(canvas, { box: 'device-pixel-content-box' }); } catch { ro.observe(canvas); }
+}
+function displaySize(w, h) {
+  if (!canvasBox || !(canvasBox[0] > 0)) return null;
+  let W = canvasBox[0], H = Math.max(1, Math.round(W * h / w));
+  if (canvasFits && H > canvasBox[1] && canvasBox[1] > 0) { H = canvasBox[1]; W = Math.max(1, Math.round(H * w / h)); }
+  return [Math.min(W, 16384), Math.min(H, 16384)];
+}
+
 // ---- presented frames: hashes for tests, frames for recordings ----
 function onFrame(f) {
   if (probe !== null && String(f.index) === probe) {
@@ -147,6 +188,20 @@ function onFrame(f) {
   // frame) the app's: frame n shows from (n + 1) frames on, and the sound is placed on the same clock (startAudio)
   const time = clockStep ? performance.timeOrigin + (f.index + 1) * clockStep / 1000 : performance.timeOrigin + f.time;
   if (capture) post('/capture/frame', f.pixels, { 'x-frame': JSON.stringify({ index: f.index, time, width: f.width, height: f.height, format: f.format }) });
+}
+// SW_GPU_CAPTURE: the GPU capture (web/gpu/capture.js), sent to the server in parts of 16 MiB, in order
+let gpuCapture = null;
+function startGpuCapture() {
+  let parts = [], size = 0, chain = fetch('/gpu-capture/begin', { method: 'POST' }).then((r) => r.text()).then((t) => { if (t !== 'ok') console.log(`gpu capture: ${t}`); });
+  const send = () => {
+    if (!size) return;
+    const body = new Uint8Array(size); let o = 0; for (const p of parts) { body.set(p, o); o += p.length; } parts = []; size = 0;
+    chain = chain.then(() => fetch('/gpu-capture/data', { method: 'POST', body }));
+  };
+  const sink = { write(b) { parts.push(b); size += b.length; if (size >= 16 << 20) send(); },
+    end(meta) { send(); chain = chain.then(() => fetch('/gpu-capture/end', { method: 'POST', body: JSON.stringify(meta, null, 1) })).then((r) => r.text()).then((t) => console.log(`gpu capture: ${t}`)); return chain; } };
+  const cap = startCapture({ memory, wide, from: +(q.get('SW_GPU_CAPTURE_FROM') || 0), frames: +(q.get('SW_GPU_CAPTURE_FRAMES') || 1), sink, log, host: 'page', onEnd: () => window.swGpu?.shot('gpu-capture') });
+  return Object.assign(cap, { sent: () => chain });
 }
 // a session's checkpoint: the frame it names, to the server; and how fast frames came since the one before
 let lastShot = { index: 0, time: performance.now() };
@@ -299,7 +354,8 @@ function startAndroidInput(addr) {
     const t = new Uint8Array(memory.buffer, at + 24, 64); t.fill(0); if (text) t.set(enc.encode(text).subarray(0, 63));
     Atomics.store(i32, 0, w + 1); Atomics.notify(i32, 0);
   };
-  const at = (e) => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) * canvas.width / r.width, (e.clientY - r.top) * canvas.height / r.height]; };
+  // (the frame's own pixels, canvas.dataset.frame: the canvas has the display's)
+  const at = (e) => { const r = canvas.getBoundingClientRect(), [fw, fh] = (canvas.dataset.frame || `${canvas.width}x${canvas.height}`).split('x').map(Number); return [(e.clientX - r.left) * fw / r.width, (e.clientY - r.top) * fh / r.height]; };
   let down = false;
   canvas.addEventListener('pointerdown', (e) => { down = true; canvas.setPointerCapture(e.pointerId); push(1, 0, ...at(e)); e.preventDefault(); });
   canvas.addEventListener('pointermove', (e) => { if (down) push(1, 2, ...at(e)); });
@@ -337,6 +393,46 @@ function persist(m) {
   }).catch((e) => log(`storage: ${e.message}`));
 }
 
+// ---- the pipelines' record (docs/rendering.md#pipelines): the GPU back end's pipeline keys of the runs so far, kept
+// in this origin's OPFS (pisco-pipelines/<the app's storage key>.txt.gz, gzipped: 16,384 pipelines are about 10 MB
+// of text, 150 KB of it), never sent anywhere; its pipelines are made at the next start, in the background.
+// &warmup=0: not read (a run as the first), and not kept either ----
+let pipelinesFile = null, pipelinesText = Promise.resolve('');
+function pipelinesOf(key) {
+  if (q.get('warmup') === '0') return;
+  pipelinesText = (async () => {
+    const top = await (await navigator.storage.getDirectory()).getDirectoryHandle('pisco-pipelines', { create: true });
+    pipelinesFile = await top.getFileHandle(`${encodeURIComponent(key)}.txt.gz`, { create: true });
+    const f = await pipelinesFile.getFile();
+    return f.size ? new Response(f.stream().pipeThrough(new DecompressionStream('gzip'))).text() : '';
+  })().catch((e) => { log(`gpu: the pipelines' record: ${e.message}`); return ''; });
+}
+const savePipelines = async (text) => {
+  if (!pipelinesFile) return;
+  const gz = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+  const w = await pipelinesFile.createWritable(); await w.write(gz); await w.close();
+};
+addEventListener('pagehide', () => window.swGpu?.saveRecord?.());
+// The shaders the back end translates itself (a Direct3D app's shaders that the image has no translation of), kept in
+// this origin's Cache API by their digest, so that the next run neither fetches nor translates them again: under the
+// translator's own digest (a new translator, a new store; the old ones are deleted), at most 32768 (more, and the
+// store starts again), and the browser may drop them when it is short of space. &warmup=0: none read or kept
+const shaderStore = q.get('warmup') === '0' || typeof caches === 'undefined' ? null : (() => {
+  const open = (async () => {
+    const src = new Uint8Array(await (await fetch(new URL('../gpu/dxbc2wgsl.js', import.meta.url))).arrayBuffer());
+    const name = `pisco-shaders-${[...new Uint8Array(await crypto.subtle.digest('SHA-256', src))].slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+    for (const k of await caches.keys()) if (k.startsWith('pisco-shaders-') && k !== name) await caches.delete(k);
+    let c = await caches.open(name);
+    if ((await c.keys()).length > 32768) { await caches.delete(name); c = await caches.open(name); }
+    return c;
+  })();
+  const url = (digest) => new URL(`/pisco-shaders/${digest}`, location.href).href;
+  return {
+    get: async (digest) => { const r = await (await open).match(url(digest)); return r ? r.json() : null; },
+    put: async (digest, t) => (await open).put(url(digest), new Response(JSON.stringify(t), { headers: { 'content-type': 'application/json' } })),
+  };
+})();
+
 // ---- the player: what it tells the page around it, and takes from it (docs/player.md). Messages go to the parent
 // frame of the same origin (and as a `pisco` event on this window), each { player: 1, type, ... }; with &state=,
 // version 2: version 1's and the state's ----
@@ -368,6 +464,7 @@ function screenSize(width, height) {
 function printed(l) { player.recent.push(l); if (player.recent.length > 40) player.recent.shift(); if (!drawn && l.trim() && player.state === 'starting') firstFrame({ line: l }); }
 let netRing = null;   // (the machine's network: web/net-ring.mjs)
 let drawn = false;   // (an app that draws, web/image.mjs's settings: its first frame is its first picture, not a line)
+let imagePipelines = null;   // (the image's policy for pipelines not made yet, web/image.mjs's settings: &pipelines= is the page's)
 function report(code, why) {
   return [`pisco ${version || '(a development page)'}: ${q.get('app') || q.get('image') || q.get('wasm') || ''} stopped${code !== undefined ? `, exit ${code}` : ''}${why ? `: ${why}` : ''}`,
     `after ${((performance.now() - player.t0) / 1000).toFixed(1)} s; ${navigator.userAgent}`, `gpu: ${gpuName || 'none'}`, '', ...player.recent.slice(-20)].join('\n');
@@ -444,9 +541,12 @@ bus.onmessage = (e) => {
   if (m.gpu !== undefined) {
     if (!device) { log('gpu: no WebGPU device: the app cannot draw'); return; }
     drawn = true;
-    startBackend({ memory, ring: m.gpu, wide, device, canvas, dir, log, passProbe: q.get('passprobe'), onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
-      fetchFile, onPresent: (f) => { screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
-      window.swGpu = s;
+    if (q.get('SW_GPU_CAPTURE')) gpuCapture = startGpuCapture();
+    startBackend({ memory, ring: m.gpu, wide, device, canvas, dir, log, capture: gpuCapture, passProbe: q.get('passprobe'), onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
+      scale: q.get('scale') || 1, aniso: q.get('aniso') || 0, displaySize: (q.get('present') || (+q.get('scale') > 1 ? 'display' : 'frame')) === 'display' ? displaySize : null, before: q.get('SW_GPU_DRAWS') === 'before',
+      pipelines: q.get('pipelines') || imagePipelines || 'wait', records: pipelinesText.then((t) => [t]), warm: q.get('warmup') !== '0', savePipelines: q.get('warmup') === '0' ? null : savePipelines, shaderStore,
+      verify: !!q.get('SW_GPU_VERIFY') && q.get('SW_GPU_VERIFY') !== '0', fetchFile, onPresent: (f) => { const size = `${f.width}x${f.height}`; if (canvas.dataset.frame !== size) canvas.dataset.frame = size; screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
+      window.swGpu = s; window.swPipelines = s.pipelineRecord;
       if (q.get('stats') === '1') setInterval(() => console.log(`gpu stats: ${JSON.stringify({ ...s, errors: s.errors.count })}`), 3000);
     });
   }
@@ -464,11 +564,18 @@ bus.onmessage = (e) => {
   if (m.exit !== undefined && !player.ended) {
     status.textContent = `exit ${m.exit}`; document.title = `exit ${m.exit}`;
     if (line) { console.log(line); printed(line); }
+    // the picture's options, when one is not the default (docs/rendering.md): what the back end did with them
+    { const s = window.swGpu, p = s?.present;
+      if (s && (s.scale > 1 || s.aniso > 1 || p)) console.log(`gpu picture: scale ${s.scale} (${s.scaled.targets} targets drawn larger, ${s.scaled.writes} writes and ${s.scaled.reads} read-backs in the app's pixels, ${s.scaled.depthAlts} depth textures added), anisotropy ${s.aniso || 'the app\'s'}, ${p ? `the frame ${p.frame.join('x')} into ${p.canvas.join('x')} by area (${p.samples.join('x')} samples a pixel${p.light ? ', as light' : ''})` : 'the frame as it is'}`); }
+    // the pipelines a Direct3D 11 or 12 app's draws needed: made, waited for, skipped, warmed up (web/gpu/pipelines.js)
+    if (window.swGpu?.pipes?.made || window.swGpu?.pipes?.warm.records) console.log(`gpu pipelines: ${statsLine(window.swGpu.pipes)}; frames: the longest gap ${Math.round(window.swGpu.frameGaps.longest)} ms, ${window.swGpu.frameGaps.over50} over 50 ms`);
     // an app drawn through the explicit records (Direct3D 9): what the back end made of them, in one line
     if (window.swGpu?.explicit?.draws) console.log(`gpu explicit records: ${JSON.stringify(window.swGpu.explicit)}, ${window.swGpu.presents} presents, ${window.swGpu.errors.count} WebGPU errors`);
+    // what was sent to the GPU, a frame (web/gpu/sent.js)
+    if (window.swGpu?.sent?.frames) console.log(window.swGpu.sentLine());
     // what the app stored last is written to OPFS first (an app that saves as it quits: Narbacular Drop's system.opt)
     // (and the frames still being read back are given to the page first: hash=1, capture=1)
-    storeQueue.then(() => pageState?.settled()).then(() => window.swGpu?.settled?.()).catch(() => {}).then(() => { ended(m.exit, m.crash); console.log(`pisco exit ${m.exit}`); bus.postMessage({ stop: true }); });
+    storeQueue.then(() => pageState?.settled()).then(() => window.swGpu?.settled?.()).then(() => { gpuCapture?.end(); return gpuCapture?.sent(); }).catch(() => {}).then(() => { ended(m.exit, m.crash); console.log(`pisco exit ${m.exit}`); bus.postMessage({ stop: true }); });
   }
 };
 
@@ -549,12 +656,7 @@ async function run(image) {
   // the GPU: what it can do is known before the app asks
   if (adapter) {
     try {
-      const want = ['texture-compression-bc', 'rg11b10ufloat-renderable', 'float32-filterable', 'depth32float-stencil8', 'bgra8unorm-storage', 'indirect-first-instance', 'texture-formats-tier1', 'texture-formats-tier2'].filter((f) => adapter.features.has(f));
-      // as many bindings a stage as the adapter has: a Direct3D 11 shader may use 128 textures and 16 samplers, and
-      // WebGPU's defaults (16 sampled textures a stage) are below what Asteroids' shaders use (17)
-      const limits = {};
-      for (const k of ['maxSampledTexturesPerShaderStage', 'maxSamplersPerShaderStage', 'maxStorageBuffersPerShaderStage', 'maxStorageTexturesPerShaderStage', 'maxUniformBuffersPerShaderStage', 'maxBindingsPerBindGroup']) if (adapter.limits[k] !== undefined) limits[k] = adapter.limits[k];
-      device = await adapter.requestDevice({ requiredFeatures: want, requiredLimits: limits });
+      const opened = await openDevice(adapter), want = opened.features; device = opened.device;
       device.lost.then((i) => log(`gpu: device lost: ${i.message}`));
       console.log(`gpu: ${gpuName} features: ${want.join(' ') || 'none'}; ${device.limits.maxSampledTexturesPerShaderStage} sampled textures a stage`);
     } catch (err) { log(`gpu: ${err.message}`); }
@@ -574,7 +676,7 @@ async function run(image) {
   setState('compiling');
   const [module, compiledLifted] = await Promise.all([WebAssembly.compile(wasm), Promise.all(lifted.map(async ([sha, b]) => [sha, await WebAssembly.compile(b)]))]);
   setState('starting');
-  drawn = !!image?.settings.draws;
+  drawn = !!image?.settings.draws; imagePipelines = image?.settings.pipelines ?? null;
   if (image) {
     drive = image.drive; folder = image.settings.folder;
     // the GPU back end's own reads (shaders) by URL: below <image>/c/, or for a drive.json a file by its hash (a blob
@@ -585,7 +687,8 @@ async function run(image) {
   }
   else dir = new URL(q.get('exe'), location.href).href.replace(/[^/]*$/, ''); // the app's folder
   const memInfo = image ? checkMemory(image.config, memoryImport(wasm)) : memoryImport(wasm);   // (an image's config says which)
-  memory = sharedMemory(1024, memInfo); wide = !!memInfo?.memory64;
+  // (64 MiB at first, or what the module declares when that is more: an app whose images end high, tools/build-app.sh)
+  memory = sharedMemory(Math.max(1024, Number(memInfo?.initial ?? 0n)), memInfo); wide = !!memInfo?.memory64;
   const tids = new Int32Array(new SharedArrayBuffer(4)); tids[0] = 1;
   const argText = nextArgs ?? q.get('args') ?? '';
   const given = argText.split(' ').filter(Boolean), args = given.length || !image ? given : image.settings.args;   // (arguments given replace the image's)
@@ -613,6 +716,7 @@ async function run(image) {
   if (env.SW_CONSOLE === undefined) env.SW_CONSOLE = 'tty';   // a machine's console: someone may type (rt/microvm-x64)
   if (q.get('state')) pageState = await (await import('./state.js')).openState({ q, image, module, app: image ? image.settings.name : q.get('exe'), log, tell, print });
   let store = [];
+  pipelinesOf(image ? `image:${image.settings.name}` : new URL(q.get('exe'), location.href).pathname);
   try { store = pageState?.saves ? await pageState.readSaves() : await openStore(image ? `image:${image.settings.name}` : new URL(q.get('exe'), location.href).pathname); if (store.length) console.log(`storage: ${store.length} file(s) from earlier sessions`); } catch (e) { log(`storage: ${e.message} (saves will not survive a reload)`); }
   // a Linux app: its processes (web/kernel.mjs), each a worker this page starts (the first, a fork's, an execve's)
   const kernel = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_fork_resume') ? createKernel() : null, programs = image?.config.programs || null;

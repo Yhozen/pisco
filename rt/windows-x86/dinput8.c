@@ -5,6 +5,10 @@
 // browser the page's keyboard and the mouse under Pointer Lock feed that state (input_poll, before each read).
 // The title's window always has the focus, so a device is never lost. No game controller is attached.
 // The data formats understood are the three standard ones (by their size); others are refused.
+// The Unicode interfaces (IDirectInput8W, IDirectInputDevice8W) are the ANSI ones' objects: the two differ only
+// in the methods that carry text (device and object names), none of which is implemented for either, so an
+// object remembers which it was asked as and answers QueryInterface for that one. (A method that is not
+// implemented is named by its ANSI interface in the log.)
 #include "com.h"
 #include "win32.h"
 #include "dinput8_layout.gen.h"
@@ -25,10 +29,11 @@
 #define IID_IDirectInput8A_text "bf798030-483a-4da2-aa99-5d64ed369700"
 #define IID_IDirectInput8W_text "bf798031-483a-4da2-aa99-5d64ed369700"
 #define IID_IDirectInputDevice8A_text "54d41080-dc15-4833-a41b-748f73a38179"
+#define IID_IDirectInputDevice8W_text "54d41081-dc15-4833-a41b-748f73a38179"
 #define GUID_SysMouse_text "6f1d2b60-d5a0-11cf-bfc7-444553540000"
 #define GUID_SysKeyboard_text "6f1d2b61-d5a0-11cf-bfc7-444553540000"
 
-typedef struct { u32 vtable; s32 refs; } DirectInput;
+typedef struct { u32 vtable; s32 refs; int wide; } DirectInput;
 enum { MOUSE = 1, KEYBOARD = 2 };
 typedef struct {
   u32 vtable; s32 refs; int kind;
@@ -39,6 +44,7 @@ typedef struct {
   int acquired;
   s32 x, y, wheel;                        // the mouse's position at the last GetDeviceState, for relative data
   u32 next_event;                         // the first event GetDeviceData has not returned yet
+  int wide;                               // made by an IDirectInput8W
 } Device;
 
 // DirectInput8Create(instance, version, riid, void **, outer)
@@ -47,15 +53,15 @@ IMP(dinput8, DirectInput8Create) {
   if (!out) { RET(E_POINTER); return; }
   M32(out) = 0;
   if ((u32)ARG(1) != 0x0800) { com_unsure("DirectInput8Create: version 0x%x is not DirectInput 8's", (u32)ARG(1)); RET(DIERR_OLDDIRECTINPUTVERSION); return; }
-  if (com_is_iid(ARG(2), IID_IDirectInput8W_text)) { com_unsure("DirectInput: the Unicode interface (IDirectInput8W) is not implemented"); RET(E_NOINTERFACE); return; }
-  if (!com_is_iid(ARG(2), IID_IDirectInput8A_text) && !com_is_iid(ARG(2), IID_IUnknown_text)) { RET(E_NOINTERFACE); return; }
+  int wide = com_is_iid(ARG(2), IID_IDirectInput8W_text);
+  if (!wide && !com_is_iid(ARG(2), IID_IDirectInput8A_text) && !com_is_iid(ARG(2), IID_IUnknown_text)) { RET(E_NOINTERFACE); return; }
   DirectInput *d = (DirectInput *)GP(com_new("dinput8", &IDirectInput8A_interface, sizeof(DirectInput)));
-  d->refs = 1; M32(out) = (u32)(uptr)d; RET(DI_OK);
+  d->refs = 1; d->wide = wide; M32(out) = (u32)(uptr)d; RET(DI_OK);
 }
 #define DI ((DirectInput *)GP(ARG(0)))
 IMP(dinput8, IDirectInput8A_QueryInterface) {
   if (!ARG(2)) { RET(E_POINTER); return; }
-  if (com_is_iid(ARG(1), IID_IDirectInput8A_text) || com_is_iid(ARG(1), IID_IUnknown_text)) { DI->refs++; M32(ARG(2)) = (u32)ARG(0); RET(DI_OK); return; }
+  if (com_is_iid(ARG(1), DI->wide ? IID_IDirectInput8W_text : IID_IDirectInput8A_text) || com_is_iid(ARG(1), IID_IUnknown_text)) { DI->refs++; M32(ARG(2)) = (u32)ARG(0); RET(DI_OK); return; }
   M32(ARG(2)) = 0; RET(E_NOINTERFACE);
 }
 IMP(dinput8, IDirectInput8A_AddRef) { RET(++DI->refs); }
@@ -69,7 +75,7 @@ IMP(dinput8, IDirectInput8A_CreateDevice) {
   int kind = com_is_iid(ARG(1), GUID_SysMouse_text) ? MOUSE : com_is_iid(ARG(1), GUID_SysKeyboard_text) ? KEYBOARD : 0;
   if (!kind) { RET(DIERR_DEVICENOTREG); return; }   // no other device exists
   Device *d = (Device *)GP(com_new("dinput8", &IDirectInputDevice8A_interface, sizeof(Device)));
-  d->refs = 1; d->kind = kind; d->relative = kind == MOUSE;
+  d->refs = 1; d->kind = kind; d->relative = kind == MOUSE; d->wide = DI->wide;
   M32(out) = (u32)(uptr)d; RET(DI_OK);
 }
 // EnumDevices(type, callback, context, flags): there are no game controllers (DI8DEVCLASS_GAMECTRL 4, or the
@@ -84,7 +90,7 @@ IMP(dinput8, IDirectInput8A_GetDeviceStatus) { RET(com_is_iid(ARG(1), GUID_SysMo
 #define DEV ((Device *)GP(ARG(0)))
 IMP(dinput8, IDirectInputDevice8A_QueryInterface) {
   if (!ARG(2)) { RET(E_POINTER); return; }
-  if (com_is_iid(ARG(1), IID_IDirectInputDevice8A_text) || com_is_iid(ARG(1), IID_IUnknown_text)) { DEV->refs++; M32(ARG(2)) = (u32)ARG(0); RET(DI_OK); return; }
+  if (com_is_iid(ARG(1), DEV->wide ? IID_IDirectInputDevice8W_text : IID_IDirectInputDevice8A_text) || com_is_iid(ARG(1), IID_IUnknown_text)) { DEV->refs++; M32(ARG(2)) = (u32)ARG(0); RET(DI_OK); return; }
   M32(ARG(2)) = 0; RET(E_NOINTERFACE);
 }
 IMP(dinput8, IDirectInputDevice8A_AddRef) { RET(++DEV->refs); }

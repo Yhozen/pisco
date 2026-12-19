@@ -24,6 +24,15 @@ a WASI `iovec` is two u64s (address, length), `args_get`'s and `environ_get`'s a
 WASI function writes back (`args_sizes_get`, `fd_write`'s count, `poll_oneoff`'s) is a u64; `wasi_thread_start`
 takes its start argument as an i64. The other arguments are as listed below.
 
+A 32-bit module may have more than 2 GiB (a large-address-aware Windows exe is given 4 GiB). An address or a size
+above 2 GiB reaches a JavaScript host as a negative number: a host takes every pointer and size of the WASI
+functions and the `host` functions as unsigned.
+
+A file's name (`read_file`, `stat`, `mtime`, `list`) is a path in the app's folder, or `c:/...`: a path on the
+image's C: drive. An app run from a folder, with no image, has no drive: a host reads `c:/...` below that folder
+(`c:/WINDOWS/system32/x.dll` is `WINDOWS/system32/x.dll` there), the page as Node. A file larger than 64 MiB is read by
+pieces of 1 MiB, an image's and a folder's alike: a host must not make a request for each read.
+
 ## `host` functions
 
 49 functions, by the runtime that imports them (a module imports only its base's).
@@ -98,7 +107,8 @@ records, at their ends: a record without one has 0 there).
 A pipeline state record (`GPU_R_PSO`) carries each of its shaders' whole containers, at offsets in the record. A host
 finds a shader's WGSL in the image by the container's digest ([recipe.md](recipe.md#shaders)); when the image has none
 and the container is DXBC (an `SHDR` or `SHEX` part), the host translates it from those bytes, as `pisco` does when it
-builds (`web/gpu/dxbc2wgsl.js` in the page and in Node).
+builds (`web/gpu/dxbc2wgsl.js` in the page and in Node). What a translation is, and what a host does with a vertex
+shader's clip distances when its device has no `clip-distances`: [shaders.md](shaders.md).
 
 A shader of a pipeline state may be a SPIR-V module (Vulkan's), whose translation is named by the first 16 bytes of the
 SHA-256 of its bytes ([recipe.md](recipe.md#shaders); `web/gpu/spirv.js`). Its record has a trailer, which the
@@ -112,6 +122,32 @@ override `pisco_ysign` at +1 (-1 otherwise). A SPIR-V translation's uniform texe
 DXGI format of the view bound there (the descriptor's word 2) when it makes the pipeline. A storage buffer whose
 resource says `readonly` in every stage of the pipeline is not copied back to the guest after the work: the guest may
 have written that memory since (vkQuake's visibility buffer, which `indirect.comp` reads).
+
+A resource record (`GPU_R_RESOURCE`) may carry `GPU_RESOURCE_SCALABLE` in its flags: a 2D render target or depth
+buffer of one level and one layer that a host may make larger than the record says, to draw it with more texels a pixel
+([rendering.md](../rendering.md)). Every record still names its pixels in the size the resource was created with, so a
+host that does so scales a pass's viewport and scissor, replicates what a write record brings and averages what a read
+record takes. A host may ignore the flag (Node's null back end does). A front end sets it only where nothing its
+shaders do depends on a target's size in texels: Direct3D 9's and OpenGL's targets have it; Direct3D 11's, Direct3D
+12's and Vulkan's do not.
+
+A buffer's record may carry `GPU_RESOURCE_REPORTED`: every write of guest memory to its bytes is reported before work
+reads them, a write of the CPU's by `GPU_L_BUFFER_HOME` after it (keep 0), one by the GPU's work by that work. A host
+may then keep what it sent of the buffer on the GPU and send only what a report names again; without the flag a host
+takes a buffer's bytes from guest memory each time work reads them, as Direct3D 12's (an app maps and writes them with
+no call). Direct3D 11's buffers have it but staging ones (`rt/windows/d3d11.c`: at `Unmap` and
+`UpdateSubresource`); a dynamic one is not `GPU_RESOURCE_WRITE_ONLY` (the GPU never writes it). A host that keeps
+bytes may check the reports (`SW_GPU_VERIFY`).
+
+Two DXGI formats WebGPU does not have as they are, and what a host does:
+
+- `DXGI_FORMAT_A8_UNORM` (65), alpha only: a shader reads it as (0, 0, 0, alpha). The texture is `r8unorm`, and a
+  view of it that is sampled gives red as alpha and zeros elsewhere (WebGPU's `texture-component-swizzle`, which the
+  page asks for). On a device without it the texture reads as red, and the host says so once.
+- A render target of signed bytes or of 16-bit normalized numbers (`R8G8B8A8_SNORM`, `R16G16B16A16_UNORM` and their
+  kin with fewer channels): drawn into as it is where the device can (`texture-formats-tier1`), else made as the
+  16-bit float format with the same channels, which holds every value of it but does not clamp to its range. The
+  host says so once. A pipeline's target format is the view's, so the app's shaders draw into either.
 
 ## `SW_*` variables
 
@@ -134,6 +170,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_CMDLINE` | config | the machine: the kernel's command line, from `run.cmdline` |
 | `SW_CONSOLE` | run | the machine: `tty` when someone may type into its console |
 | `SW_CWD` | process | the working folder of the program an execve starts |
+| `SW_D3D11_STATS` | debug | `1`: what Direct3D 11's buffers take of guest memory (their own, the slabs of constant buffers' slots) and how often the context waited for the GPU, at the end and each 1,000 frames |
 | `SW_D3D9_FRAMES` | debug | Direct3D 9's calls of every frame |
 | `SW_D3D9_SHADERS` | debug | each Direct3D 9 shader bytecode's length and hash |
 | `SW_D3D9_STATS` | debug | Direct3D 9's calls between checkpoints |
@@ -153,8 +190,13 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_FMOD_TRACE` | debug | every FMOD call, to set against Wine's +snoop |
 | `SW_FRESH` | run | the machine in Node, with SW_STATE: `1`, boot whatever the file holds |
 | `SW_GL_STATS` | debug | OpenGL's calls between checkpoints |
+| `SW_GPU_CAPTURE` | debug | a folder under `out/`: the GPU ring's records of some frames and the guest bytes they read are written there, for `tools/gpu-replay.mjs` (`web/gpu/capture.js`), in Node and in the page (`tools/run-chrome.mjs`). It holds the app's data: never committed |
+| `SW_GPU_CAPTURE_FRAMES` | debug | with `SW_GPU_CAPTURE`: the frames captured (default 1) |
+| `SW_GPU_CAPTURE_FROM` | debug | with `SW_GPU_CAPTURE`: the presents before them (default 0); what makes and fills objects before is kept |
+| `SW_GPU_DRAWS` | debug | `before`: Direct3D 9's and OpenGL's draws and the GPU ring's reader as they were before their rework, in the page and in Node ([rendering.md](../rendering.md#the-switch)) |
 | `SW_GPU_TRACE` | debug | the null GPU back end: every record |
 | `SW_GPU_TRACE_FRAME` | debug | the null GPU back end: the records of this frame |
+| `SW_GPU_VERIFY` | debug | `1`: what a GPU back end keeps of a buffer on the GPU is compared with guest memory at each use, and a write no record reported is said (`web/gpu/sent.js`), in the page and in Node |
 | `SW_HLSL_CAPTURE` | debug | D3DCompile logs each source it has no shader for (pisco's warm-up uses it) |
 | `SW_INITRD` | config | the machine: the kernel's initramfs, from `run.initrd` |
 | `SW_INPUT` | test | the Android runtime in Node: a file of input lines (`tap X Y`, `key CODE`, `text ...`) read as it grows |

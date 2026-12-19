@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// tests/sent.mjs: web/gpu/sent.js, what a GPU back end sends of buffers in guest memory, with a GPU that is a copy
+// of each buffer's bytes as they were written to it (the bytes a write sent, where it sent them):
+//   - a buffer not reported (Direct3D 12's) is sent each time work reads it, all of the range read
+//   - a reported one (GPU_RESOURCE_REPORTED, Direct3D 11's) is sent once; after a report of a write only the blocks
+//     the report touched are sent again, and runs of them a few KiB apart go in one write; after any upload the GPU's
+//     bytes in the range read are guest memory's
+//   - bytes the GPU wrote (held) are never sent over; a dynamic buffer (not write-only) the app has written is
+//     compared page by page and only the pages that differ are sent
+//   - the account: bytes and writes by kind, a frame each, the first frame apart
+//   - SW_GPU_VERIFY: a write with no report is said once it is still there 6 presents later; a write reported is not,
+//     nor one the front end may still report (the app ahead of the back end by a few frames)
+const { sentBook, rangesWith, REPORTED, WRITE_ONLY } = await import(new URL('../web/gpu/sent.js', import.meta.url));
+const { sameModule } = await import(new URL('../web/gpu/shadow.js', import.meta.url));
+if (!WebAssembly.validate(sameModule(false))) { console.log(`skip  sent: Node ${process.version} lacks wasm multi-memory (24 has it)`); process.exit(0); }
+let fails = 0, checks = 0;
+const check = (ok, what) => { checks++; if (!ok) { fails++; if (fails <= 20) console.log(`FAIL ${what}`); } };
+
+const memory = new WebAssembly.Memory({ initial: 256, maximum: 65536, shared: true });
+// the guest's memory as ring.js gives it to the back ends
+const g = { buf: memory.buffer, refresh() { this.buf = memory.buffer; }, gp: (a) => a >>> 0 };
+const G = new Uint8Array(memory.buffer);
+const fill = (r, a, e, seed) => { for (let i = a; i < e; i++) G[r.backing + i] = (i * 2654435761 + seed * 97) >>> 24; };
+const make = (book, id, size, flags, backing) => { const r = { id, dim: 0, size, flags, backing, gpu: new Uint8Array(size), writes: 0 }; book.created(r); return r; };
+
+for (const verify of [false, true]) {
+  const name = verify ? 'with SW_GPU_VERIFY' : 'plain';
+  const logged = [], writes = [];
+  const book = sentBook({ memory, wide: false, g, log: (m) => logged.push(m), verify, write: (r, off, b) => { r.gpu.set(b, off); r.writes++; writes.push([r.id, off, b.length]); } });
+  const gpuIs = (r, a, e) => { for (let i = a; i < e; i++) if (r.gpu[i] !== G[r.backing + i]) return false; return true; };
+
+  // Direct3D 12's: sent each time
+  const d12 = make(book, 1, 8192, 0, 65536); fill(d12, 0, 8192, 1);
+  book.upload(d12, 0, 4096); book.upload(d12, 0, 4096);
+  check(d12.writes === 2 && gpuIs(d12, 0, 4096), `${name}: a buffer not reported is sent each time it is read (${d12.writes} writes)`);
+
+  // an immutable pool: once
+  const pool = make(book, 0x40000001, 1 << 20, REPORTED | WRITE_ONLY, 1 << 20); fill(pool, 0, 1 << 20, 2);
+  book.upload(pool, 4096, 1 << 20); const once = pool.writes;
+  for (let k = 0; k < 10; k++) book.upload(pool, k * 1000 * 4, 1 << 20);
+  check(gpuIs(pool, 0, 1 << 20), `${name}: the pool's bytes are on the GPU`);
+  check(pool.writes === once + 1, `${name}: the pool is sent once, and the part read later once (${pool.writes - once} writes after the first)`);
+  for (let k = 0; k < 10; k++) book.upload(pool, 0, 1 << 20);
+  check(pool.writes === once + 1, `${name}: read again, nothing sent`);
+
+  // a default buffer, a constant ring: written 16 bytes a slot, each reported
+  const ring = make(book, 0x40000002, 256 * 1024, REPORTED | WRITE_ONLY, 4 << 20); fill(ring, 0, 256 * 1024, 3);
+  book.upload(ring, 0, 256 * 1024); const before = ring.writes;
+  for (let s = 0; s < 1024; s += 1) { fill(ring, s * 256, s * 256 + 16, 4 + s); book.reported(ring, s * 256, 16); }
+  for (let s = 0; s < 1024; s += 1) book.upload(ring, s * 256, s * 256 + 16);   // (a draw each, merged at a flush as backend.js does: one range here)
+  check(gpuIs(ring, 0, 256 * 1024), `${name}: every slot written and reported is on the GPU`);
+  check(ring.writes - before <= 1024, `${name}: the ring's slots in ${ring.writes - before} writes`);
+  const w0 = ring.writes; book.upload(ring, 0, 256 * 1024);
+  check(ring.writes === w0, `${name}: read whole after that: nothing sent`);
+  for (let s = 0; s < 1024; s += 2) { fill(ring, s * 256, s * 256 + 16, 9 + s); book.reported(ring, s * 256, 16); }
+  const w1 = ring.writes; book.upload(ring, 0, 256 * 1024);
+  check(gpuIs(ring, 0, 256 * 1024) && ring.writes - w1 <= 2, `${name}: every other slot written, read whole: in ${ring.writes - w1} writes (runs a few KiB apart in one)`);
+
+  // what the GPU wrote (held) is not sent over
+  const uav = make(book, 0x40000003, 16384, REPORTED | WRITE_ONLY, 6 << 20); fill(uav, 0, 16384, 5);
+  book.gpuWrote(uav); uav.held = rangesWith([], 4096, 8192); uav.gpu.fill(0xEE, 4096, 8192);
+  book.upload(uav, 0, 16384);
+  check(gpuIs(uav, 0, 4096) && gpuIs(uav, 8192, 16384) && uav.gpu.subarray(4096, 8192).every((b) => b === 0xEE), `${name}: the GPU's bytes (held) are not sent over, the others are`);
+
+  // a dynamic buffer: compared page by page once written
+  const dyn = make(book, 0x40000004, 1 << 20, REPORTED, 8 << 20); fill(dyn, 0, 1 << 20, 6);
+  book.upload(dyn, 0, 1 << 20);
+  fill(dyn, 5000, 5064, 7); fill(dyn, 700000, 700064, 8); book.reported(dyn, 0, 1 << 20);
+  const sentBefore = book.stats.frame.dynamic; book.upload(dyn, 0, 1 << 20);
+  check(gpuIs(dyn, 0, 1 << 20), `${name}: the dynamic buffer's bytes are on the GPU after its report`);
+  check(book.stats.frame.dynamic - sentBefore <= 2 * 4096, `${name}: two pages written of 256: ${book.stats.frame.dynamic - sentBefore} bytes sent`);
+
+  // the account
+  const f = book.stats.frame; book.present();
+  check(book.stats.frames === 1 && book.stats.first === f && f.mapped === 8192 && f.static > 0 && f.dynamic > 0 && f.writes === writes.length, `${name}: the first frame's account (${JSON.stringify(f)})`);
+  book.upload(d12, 0, 8192); book.present();
+  check(book.stats.last.bytes === 8192 && book.stats.last.writes === 1 && /gpu sent: 2 frames; the first .* KiB, then 8\.0 KiB a frame \(.*mapped 8\.0/.test(book.line()), `${name}: the second frame's account: ${book.line()}`);
+
+  // SW_GPU_VERIFY
+  if (verify) {
+    const once = make(book, 0x40000005, 4096, REPORTED, 10 << 20); fill(once, 0, 4096, 11);
+    book.upload(once, 0, 4096);
+    G[once.backing + 100] ^= 0xFF;   // (written with no Map)
+    for (let k = 0; k < 8; k++) { book.upload(once, 0, 4096); book.present(); }
+    check(book.stats.verify.missed === 1 && logged.some((m) => /SW_GPU_VERIFY: buffer 1073741829 \(dynamic\), byte 100: .* no write of it reported \(Unmap\)/.test(m)), `${name}: a write with no report is said (${logged.join('; ')})`);
+    // written, then reported within a few presents (the app ahead): not said
+    const ahead = make(book, 0x40000006, 4096, REPORTED, 12 << 20); fill(ahead, 0, 4096, 12);
+    book.upload(ahead, 0, 4096); G[ahead.backing + 200] ^= 0xFF;
+    for (let k = 0; k < 3; k++) { book.upload(ahead, 0, 4096); book.present(); }
+    book.reported(ahead, 0, 4096);
+    for (let k = 0; k < 8; k++) { book.upload(ahead, 0, 4096); book.present(); }
+    check(book.stats.verify.missed === 1, `${name}: a write reported 3 presents later is not said (${book.stats.verify.missed} said)`);
+    check(gpuIs(ahead, 0, 4096), `${name}: and is on the GPU after its report`);
+  } else check(!logged.some((m) => /SW_GPU_VERIFY/.test(m)), `${name}: nothing said`);
+}
+console.log(`${checks - fails} of ${checks} checks`);
+console.log(fails ? 'FAIL' : 'PASS');
+process.exit(fails ? 1 : 0);

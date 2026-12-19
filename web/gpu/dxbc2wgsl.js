@@ -8,8 +8,11 @@
 // at @group(0) @binding(r), shader resource t<r> at group 1, sampler s<r> at group 2, unordered access u<r> at group 3;
 // vertex inputs at their signature register as location, listed by semantic in the JSON; a vertex shader's outputs and
 // a pixel shader's inputs at their signature register too, so the two link by location.
-// Registers are kept as vec4<u32> and read as f32, i32 or u32 by bitcast, as the bytecode is typeless. What WebGPU
-// has no counterpart for is approximated and named in the JSON's `notes`; what cannot be approximated throws.
+// Registers are kept as vec4<u32> and read as f32, i32 or u32 by bitcast, as the bytecode is typeless. Input or output
+// registers addressed by a register (dcl_indexRange, v[r0.x + 1]) are one array, vreg or oreg. What WebGPU has no
+// counterpart for is approximated and named in the JSON's `notes`; what cannot be approximated throws.
+// A vertex shader's SV_ClipDistance is WebGPU's clip_distances (the device needs the feature 'clip-distances'): with
+// { clipDistances: false }, or withoutClipDistances() on the WGSL, it is dropped instead.
 const STAGES = ['pixel', 'vertex', 'geometry', 'hull', 'domain', 'compute'];
 const SWZ = 'xyzw';
 // DXIL's resource kinds (the numbers dxil2spv writes as `resourceKind`)
@@ -93,9 +96,13 @@ function fmtF(bits, used) {
   for (let p = 1; p <= 9; p++) { const s = f.toPrecision(p); if (Math.fround(+s) === f) return `${s.includes('e') || s.includes('.') ? s : s + '.0'}f`.replace('e+', 'e'); }
   return `${f}f`;
 }
+// instructions whose result WGSL may refuse to compute from constants: float arithmetic that overflows or has no value,
+// integer arithmetic that overflows, divides by zero or shifts too far, packing of floats out of half's range
+const MAY_FAIL = new Set([0x00, 0x0e, 0x0f, 0x10, 0x11, 0x19, 0x2f, 0x32, 0x38, 0x44, 0x4b, 0x81, 0x1e, 0x23, 0x26, 0x28, 0x29, 0x2a, 0x55, 0x4e, 0x51, 0x52, 0x84, 0x85, 0x82, 0x4d, 0x1b, 0x1c]);
+const TWO_DST = new Set([0x4d, 0x4e, 0x26, 0x51, 0x84, 0x85, 0x8e]);   // sincos, udiv, imul, umul, uaddc, usubb, swapc
 const lit = (ty, bits, used) => ty === 'f' ? fmtF(bits, used) : ty === 'u' ? hex(bits) : `bitcast<i32>(${hex(bits)})`;
 
-export function translate(bytes) {
+export function translate(bytes, { clipDistances = true } = {}) {
   const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   const c = chunks(b), code = c.SHEX || c.SHDR;
   if (!code) throw new Error(c.DXIL ? 'a DXIL container (tools/dxil-wgsl)' : 'no SHDR or SHEX chunk');
@@ -106,6 +113,8 @@ export function translate(bytes) {
   const osg = signature(c.OSGN || c.OSG1 || c.OSG5, c.OSGN ? 'OSGN' : c.OSG1 ? 'OSG1' : 'OSG5');
   const used = {}, notes = new Set(), info = { stage, inputs: [], resources: [], workgroup: [0, 0, 0] };
   const decl = { temps: 0, x: {}, cb: {}, t: {}, s: {}, u: {}, g: {}, icb: null, psIn: {}, sysIn: {}, outs: new Set() };
+  // input and output registers as arrays (n: how many), when one is addressed by a register
+  const arr = { 1: { on: false, n: 0 }, 2: { on: false, n: 0 } };
   const atomicRes = new Set(), cmpTex = new Set(), plainTex = new Set(), cmpSamp = new Set(), plainSamp = new Set(), uavRead = new Set();
   // first pass: declarations, and how resources are used
   for (const ins of prog.insts) {
@@ -126,10 +135,15 @@ export function translate(bytes) {
       case 0x9b: info.workgroup = [w[1], w[2], w[3]]; break;
       case 0x35: if (((t >> 11) & 0xf) === 3) decl.icb = Array.from(w.subarray(2)); break;
       case 0x62: case 0x63: case 0x64: { const o = o0(); decl.psIn[o.idx[0].imm] = (t >> 11) & 0xf; break; }
-      case 0x5b: throw new Error('dcl_indexRange: indexed inputs or outputs are not translated');
+      case 0x5b: { // dcl_indexRange: the first register, then how many
+        const [o, q] = operand(w, ins.q), a = arr[o.type];
+        if (!a || o.idx.length !== 1) throw new Error(`dcl_indexRange of operand type ${o.type} (${o.idx.length} indices) is not translated`);
+        a.on = true; a.n = Math.max(a.n, o.idx[0].imm + w[q]); break;
+      }
       case 0xb2: case 0xb3: throw new Error('UAV counters (Append/Consume buffers, IncrementCounter) are not translated');
       case 0x04: case 0x05: case 0x2c: case 0x78: throw new Error('subroutines (call, label, fcall) are not translated');
     }
+    for (const o of ops) if (arr[o.type] && o.idx.some((ix) => ix.rel)) arr[o.type].on = true;
     if (opc >= 0xa9 && opc <= 0xbd) { const r = ops[opc >= 0xb4 ? 1 : 0]; atomicRes.add(`${r.type}/${r.idx[0].imm}`); }
     if (opc === 0xa3) uavRead.add(ops[2].idx[0].imm);
     if ([0x46, 0x47, 0x7e, 0x80].includes(opc)) { const r = ops[opc === 0x80 ? 3 : 2], s = ops[opc === 0x80 ? 4 : 3]; cmpTex.add(r.idx[0].imm); cmpSamp.add(s.idx[0].imm); }
@@ -190,12 +204,17 @@ export function translate(bytes) {
   const scalarReg = new Set([11, 35, 36, 37, 12, 15, 38, 39]);
   const special = { 11: 'vPrim', 12: 'oDepth', 15: 'oMask', 32: 'vThreadID', 33: 'vThreadGroupID', 34: 'vThreadIDInGroup', 35: 'vCoverage', 36: 'vThreadIDInGroupFlattened', 37: 'vGSInstanceID', 38: 'oDepth', 39: 'oDepth' };
   const usedSpecial = new Set(), vRegs = new Set(), oRegs = new Set();
+  // an input or output register by its number (an expression when it is addressed by a register)
+  const V = (r) => (arr[1].on ? `vreg[${r}]` : `v${r}`), O = (r) => (arr[2].on ? `oreg[${r}]` : `o${r}`);
   const index = (ix) => { if (!ix.rel) return `${ix.imm}`; const r = rd(ix.rel, 'u', 1); return ix.imm ? `(${r} + ${ix.imm}u)` : r; };
   const reg = (op) => {
     switch (op.type) {
       case 0: return `r${op.idx[0].imm}`;
-      case 1: if (op.idx.length > 1 || op.idx[0].rel) throw new Error('indexed input registers'); vRegs.add(op.idx[0].imm); return `v${op.idx[0].imm}`;
-      case 2: if (op.idx[0].rel) throw new Error('indexed output registers'); oRegs.add(op.idx[0].imm); return `o${op.idx[0].imm}`;
+      case 1: case 2: {
+        if (op.idx.length > 1) throw new Error(`${op.type === 1 ? 'input' : 'output'} registers of more than one index`);
+        const ix = op.idx[0]; if (!ix.rel) (op.type === 1 ? vRegs : oRegs).add(ix.imm);
+        return (op.type === 1 ? V : O)(index(ix));
+      }
       case 3: return `x${op.idx[0].imm}[${index(op.idx[1])}]`;
       case 8: return `cb${op.idx[0].imm}[${index(op.idx[1])}]`;
       case 9: return `icb[${index(op.idx[0])}]`;
@@ -209,7 +228,11 @@ export function translate(bytes) {
     let e;
     if (op.type === 4) {
       const vals = swz.map((s) => op.imm[op.imm.length === 1 ? 0 : s]);
-      if (op.mod) { e = vals.length === 1 ? lit('u', vals[0], used) : `vec${n}<u32>(${vals.map(hex).join(', ')})`; if (ty !== 'u') e = `bitcast<${vt(ty, n)}>(${e})`; }
+      if (hideLit) {
+        if (ty === 'f') used.bf = true; else used.bu = true;
+        const one = (v) => (ty === 'f' ? `_bf(${hex(v)})` : ty === 'u' ? `_bu(${hex(v)})` : `bitcast<i32>(_bu(${hex(v)}))`);
+        e = n === 1 ? one(vals[0]) : `${vt(ty, n)}(${vals.map(one).join(', ')})`;
+      } else if (op.mod) { e = vals.length === 1 ? lit('u', vals[0], used) : `vec${n}<u32>(${vals.map(hex).join(', ')})`; if (ty !== 'u') e = `bitcast<${vt(ty, n)}>(${e})`; }
       else e = n === 1 ? lit(ty, vals[0], used) : vals.every((v) => v === vals[0]) ? `${vt(ty, n)}(${lit(ty, vals[0], used)})` : `${vt(ty, n)}(${vals.map((v) => lit(ty, v, used)).join(', ')})`;
       if (!op.mod) return e;
     } else {
@@ -222,13 +245,13 @@ export function translate(bytes) {
     if (op.mod & 1) e = ty === 'u' ? `(${n === 1 ? '0u' : `vec${n}<u32>(0u)`} - ${e})` : `(-${e})`;
     return e;
   }
-  let depth = 1, tmp = 0;
+  let depth = 1, tmp = 0, hideLit = false;
   const emit = (s) => body.push('  '.repeat(depth) + s);
   const maskOf = (op) => (op.comps === 4 ? op.mask : 1);
   // write v (n = 4: per component; n = 1: one value to every written component) of type ty to dst
   function wr(dst, v, ty, sat, n = 4) {
     if (dst.type === 13) return;
-    if (sat && ty === 'f') v = `saturate(${v})`;
+    if (sat && ty === 'f') { used.nan = used.sat = true; v = `_sat${n === 1 ? '1' : ''}(${v})`; }
     if (ty !== 'u') v = `bitcast<${vt('u', n)}>(${v})`;
     const target = reg(dst);
     if (scalarReg.has(dst.type)) { emit(`${target} = ${n === 1 ? v : `(${v}).x`};`); return; }
@@ -252,7 +275,7 @@ export function translate(bytes) {
       const s = (x) => ((x & 8) ? x - 16 : x), u = s((e >> 9) & 0xf), v = s((e >> 13) & 0xf), w2 = s((e >> 17) & 0xf);
       if (!u && !v && !w2) return '';
       if (dim === 6 || dim === 10) throw new Error('offsets on a cube texture');
-      return dim === 5 ? `, vec3<i32>(${u}, ${v}, ${w2})` : dim === 2 || dim === 7 ? `, ${u}` : `, vec2<i32>(${u}, ${v})`;
+      return dim === 5 ? `, vec3<i32>(${u}, ${v}, ${w2})` : dim === 2 || dim === 7 ? `, ${u}i` : `, vec2<i32>(${u}, ${v})`;
     }
     return '';
   };
@@ -283,22 +306,29 @@ export function translate(bytes) {
   const sw = [];
   for (const ins of prog.insts) {
     const { opc, ops } = ins;
+    // literals that WGSL would compute while compiling (where an overflow, a division by zero or a logarithm of a
+    // negative number is an error, and Direct3D gives an infinity, a NaN or a wrapped integer): read through a function
+    // (when its first source, and its second if it has one, are literals: what WGSL computes first is then constant)
+    const src = ops.slice(TWO_DST.has(opc) ? 2 : 1), isLit = (o) => o && o.type === 4;
+    hideLit = MAY_FAIL.has(opc) && isLit(src[0]) && (src.length === 1 || isLit(src[1]));
     const top = sw[sw.length - 1];
     if (top && top.labels && opc !== 0x06 && opc !== 0x0a && opc !== 0x17) { emit(`case ${top.labels.join(', ')}: {`); depth++; top.labels = null; top.open = true; }
     const F = (i, n = 4) => rd(ops[i], 'f', n), I = (i, n = 4) => rd(ops[i], 'i', n), U = (i, n = 4) => rd(ops[i], 'u', n);
+    const M = (i) => (ops[i].mod ? `bitcast<vec4<u32>>(${F(i)})` : U(i));
     const W = (v, ty, n = 4, d = ops[0]) => wr(d, v, ty, sat(ins), n);
     const cmp = (ty, o) => W(`select(${ZEROS}, ${ONES}, ${rd(ops[1], ty)} ${o} ${rd(ops[2], ty)})`, 'u');
     switch (opc) {
       // declarations (read above)
       case 0x58: case 0x59: case 0x5a: case 0x5f: case 0x60: case 0x61: case 0x62: case 0x63: case 0x64: case 0x65: case 0x66: case 0x67:
-      case 0x68: case 0x69: case 0x6a: case 0x9b: case 0x9c: case 0x9d: case 0x9e: case 0x9f: case 0xa0: case 0xa1: case 0xa2: case 0x35: case 0x3a: break;
+      case 0x68: case 0x69: case 0x6a: case 0x9b: case 0x9c: case 0x9d: case 0x9e: case 0x9f: case 0xa0: case 0xa1: case 0xa2: case 0x35: case 0x3a: case 0x5b: break;
       // float arithmetic
       case 0x00: W(`${F(1)} + ${F(2)}`, 'f'); break;
       case 0x38: W(`${F(1)} * ${F(2)}`, 'f'); break;
       case 0x0e: W(`${F(1)} / ${F(2)}`, 'f'); break;
       case 0x32: W(`${F(1)} * ${F(2)} + ${F(3)}`, 'f'); break;
-      case 0x33: W(`min(${F(1)}, ${F(2)})`, 'f'); break;
-      case 0x34: W(`max(${F(1)}, ${F(2)})`, 'f'); break;
+      // (Direct3D's min and max of a NaN and a number give the number; WGSL's give either)
+      case 0x33: used.nan = used.minmax = true; W(`_min(${F(1)}, ${F(2)})`, 'f'); break;
+      case 0x34: used.nan = used.minmax = true; W(`_max(${F(1)}, ${F(2)})`, 'f'); break;
       case 0x0f: W(`dot(${F(1, 2)}, ${F(2, 2)})`, 'f', 1); break;
       case 0x10: W(`dot(${F(1, 3)}, ${F(2, 3)})`, 'f', 1); break;
       case 0x11: W(`dot(${F(1)}, ${F(2)})`, 'f', 1); break;
@@ -312,7 +342,8 @@ export function translate(bytes) {
       case 0x41: W(`floor(${F(1)})`, 'f'); break;
       case 0x42: W(`ceil(${F(1)})`, 'f'); break;
       case 0x43: W(`trunc(${F(1)})`, 'f'); break;
-      case 0x4d: if (ops[0].type !== 13) W(`sin(${F(2)})`, 'f'); if (ops[1].type !== 13) W(`cos(${F(2)})`, 'f', 4, ops[1]); break;
+      // (two destinations: the sources read before either is written, as one may be the other's source)
+      case 0x4d: { const t = `q${tmp++}`; emit(`{ let ${t} = ${F(2)};`); depth++; if (ops[0].type !== 13) W(`sin(${t})`, 'f'); if (ops[1].type !== 13) W(`cos(${t})`, 'f', 4, ops[1]); depth--; emit('}'); break; }
       case 0x0b: W(`dpdx(${F(1)})`, 'f'); break;
       case 0x0c: W(`dpdy(${F(1)})`, 'f'); break;
       case 0x7a: W(`dpdxCoarse(${F(1)})`, 'f'); break;
@@ -325,12 +356,13 @@ export function translate(bytes) {
       case 0x39: cmp('f', '!='); break;
       // moves
       case 0x36: if (ops[1].mod || sat(ins)) W(F(1), 'f'); else W(U(1), 'u'); break;
-      case 0x37: if (sat(ins)) W(`select(${F(3)}, ${F(2)}, ${U(1)} != ${ZEROS})`, 'f'); else W(`select(${U(3)}, ${U(2)}, ${U(1)} != ${ZEROS})`, 'u'); break;
-      case 0x8e: { const t = `q${tmp++}`; emit(`{ let ${t}c = ${U(2)} != ${ZEROS}; let ${t}a = ${U(3)}; let ${t}b = ${U(4)};`); depth++;
+      // (movc and swapc move bits, but a modifier on what they move is a float's: -x is a float negated)
+      case 0x37: if (sat(ins)) W(`select(${F(3)}, ${F(2)}, ${U(1)} != ${ZEROS})`, 'f'); else W(`select(${M(3)}, ${M(2)}, ${U(1)} != ${ZEROS})`, 'u'); break;
+      case 0x8e: { const t = `q${tmp++}`; emit(`{ let ${t}c = ${U(2)} != ${ZEROS}; let ${t}a = ${M(3)}; let ${t}b = ${M(4)};`); depth++;
         wr(ops[0], `select(${t}a, ${t}b, ${t}c)`, 'u', false); wr(ops[1], `select(${t}b, ${t}a, ${t}c)`, 'u', false); depth--; emit('}'); break; }
       // conversions
-      case 0x1b: used.ftoi = true; W(`_ftoi(${F(1)})`, 'i'); break;
-      case 0x1c: used.ftou = true; W(`_ftou(${F(1)})`, 'u'); break;
+      case 0x1b: used.nan = used.ftoi = true; W(`_ftoi(${F(1)})`, 'i'); break;
+      case 0x1c: used.nan = used.ftou = true; W(`_ftou(${F(1)})`, 'u'); break;
       case 0x2b: W(`vec4<f32>(${I(1)})`, 'f'); break;
       case 0x56: W(`vec4<f32>(${U(1)})`, 'f'); break;
       case 0x82: used.f32tof16 = true; W(`_f32tof16(${F(1)})`, 'u'); break;
@@ -338,10 +370,11 @@ export function translate(bytes) {
       // integers
       case 0x1e: W(`${U(1)} + ${U(2)}`, 'u'); break;
       case 0x26: case 0x51: { // imul / umul: hi, lo
-        const s = opc === 0x26 ? 'i' : 'u';
-        if (ops[0].type !== 13) { used[`mulhi_${s}`] = true; W(`_mulhi_${s}(${rd(ops[2], s)}, ${rd(ops[3], s)})`, s); }
-        if (ops[1].type !== 13) W(`${U(2)} * ${U(3)}`, 'u', 4, ops[1]);
-        break;
+        const s = opc === 0x26 ? 'i' : 'u', t = `q${tmp++}`;
+        emit(`{ let ${t}a = ${U(2)}; let ${t}b = ${U(3)};`); depth++;
+        if (ops[0].type !== 13) { used[`mulhi_${s}`] = true; W(s === 'i' ? `_mulhi_i(bitcast<vec4<i32>>(${t}a), bitcast<vec4<i32>>(${t}b))` : `_mulhi_u(${t}a, ${t}b)`, s); }
+        if (ops[1].type !== 13) W(`${t}a * ${t}b`, 'u', 4, ops[1]);
+        depth--; emit('}'); break;
       }
       case 0x23: case 0x52: W(`${U(1)} * ${U(2)} + ${U(3)}`, 'u'); break;
       case 0x4e: { const t = `q${tmp++}`; emit(`{ let ${t}a = ${U(2)}; let ${t}b = ${U(3)}; let ${t}z = ${t}b == ${ZEROS}; let ${t}d = select(${t}b, vec4<u32>(1u), ${t}z);`); depth++;
@@ -373,7 +406,9 @@ export function translate(bytes) {
       case 0x8a: case 0x8b: { // ubfe / ibfe: width, offset, value
         const t = `q${tmp++}`, s = opc === 0x8a ? 'u' : 'i';
         emit(`{ let ${t}w = ${U(1)} & vec4<u32>(31u); let ${t}o = ${U(2)} & vec4<u32>(31u); let ${t}v = ${rd(ops[3], s)};`); depth++;
-        wr(ops[0], `vec4<${vt(s, 1)}>(${[0, 1, 2, 3].map((i) => `extractBits(${t}v.${SWZ[i]}, ${t}o.${SWZ[i]}, ${t}w.${SWZ[i]})`).join(', ')})`, s, false); depth--; emit('}'); break;
+        const x = `vec4<${vt(s, 1)}>(${[0, 1, 2, 3].map((i) => `extractBits(${t}v.${SWZ[i]}, ${t}o.${SWZ[i]}, ${t}w.${SWZ[i]})`).join(', ')})`;
+        // (a width of 0 gives 0, in WGSL as in Direct3D; Chrome on Metal gives the sign of the bit below the offset)
+        wr(ops[0], s === 'i' ? `select(${x}, vec4<i32>(0), ${t}w == vec4<u32>(0u))` : x, s, false); depth--; emit('}'); break;
       }
       case 0x8c: { // bfi: width, offset, insert, base
         const t = `q${tmp++}`; emit(`{ let ${t}w = ${U(1)} & vec4<u32>(31u); let ${t}o = ${U(2)} & vec4<u32>(31u); let ${t}i = ${U(3)}; let ${t}b = ${U(4)};`); depth++;
@@ -404,12 +439,15 @@ export function translate(bytes) {
       case 0x17: { const s = sw.pop(); if (s.labels) { emit(`case ${s.labels.join(', ')}: {}`); if (s.labels.includes('default')) s.def = true; } if (s.open) { depth--; emit('}'); } if (!s.def) emit('default: {}'); depth--; emit('}'); break; }
       // textures
       case 0x45: case 0x4a: case 0x48: case 0x49: case 0x46: case 0x47: {
-        const r = ops[2], s = ops[3], d = tex(r), tn = `t${r.idx[0].imm}`, sn = `s${s.idx[0].imm}`, c = coords(ops[1], d.dim), o = offs(ins, d.dim);
+        const r = ops[2], s = ops[3], d = tex(r), tn = `t${r.idx[0].imm}`, sn = `s${s.idx[0].imm}`;
+        let c = coords(ops[1], d.dim), o = offs(ins, d.dim);
         if (d.dim === 4 || d.dim === 9 || d.dim === 1) throw new Error(`sampling a texture of dimension ${d.dim}`);
+        // (WGSL has no offset for 1D textures: added to the coordinate, in texels of the first level)
+        if (d.dim === 2 && o) { c = `${c} + f32(${o.slice(2)}) / f32(textureDimensions(${tn}, 0))`; o = ''; notes.add('a texel offset on a 1D texture is added to the coordinate in texels of level 0'); }
         let e;
         if (opc === 0x45) { if (stage !== 'pixel') throw new Error('sample outside a pixel shader'); e = `textureSample(${tn}, ${sn}, ${c}${o})`; }
         else if (opc === 0x4a) e = `textureSampleBias(${tn}, ${sn}, ${c}, ${F(4, 1)}${o})`;
-        else if (opc === 0x48) e = d.depth ? `textureSampleLevel(${tn}, ${sn}, ${c}, i32(${F(4, 1)})${o})` : `textureSampleLevel(${tn}, ${sn}, ${c}, ${F(4, 1)}${o})`;
+        else if (opc === 0x48) e = d.depth ? `textureSampleLevel(${tn}, ${sn}, ${c}, max(i32(floor(${F(4, 1)} + 0.5f)), 0)${o})` : `textureSampleLevel(${tn}, ${sn}, ${c}, ${F(4, 1)}${o})`;
         else if (opc === 0x49) { const n = coordN[d.dim]; e = `textureSampleGrad(${tn}, ${sn}, ${c}, ${rd(ops[4], 'f', n)}, ${rd(ops[5], 'f', n)}${o})`; }
         else { e = `${opc === 0x46 ? 'textureSampleCompare' : 'textureSampleCompareLevel'}(${tn}, ${sn}, ${c}, ${F(4, 1)}${o})`; W(e, 'f', 1); break; }
         if (d.dim === 2 && opc !== 0x45) throw new Error('only plain sampling of 1D textures');
@@ -428,7 +466,7 @@ export function translate(bytes) {
         if (d.dim === 1) { e = [0, 1, 2, 3].map((i) => `${tn}[u32(${rd(ops[1], 'i', 1)}) * 4u + ${i}u]`); e = `vec4<u32>(${e.join(', ')})`; W(resSwz(e, r), 'u'); break; }
         const add = (x, n) => (o ? `${x} + ${o.slice(2)}` : x);
         if (d.dim === 4 || d.dim === 9) e = `textureLoad(${tn}, ${add(`(${a}).xy`)}, ${rd(ops[3], 'i', 1)})`;
-        else if (d.dim === 2) e = `textureLoad(${tn}, ${add(`(${a}).x`)}, (${a}).y)`;
+        else if (d.dim === 2) e = `textureLoad(${tn}, ${add(`(${a}).x`)}, (${a}).w)`;   // (the level is in .w for every dimension)
         else if (d.dim === 3) e = `textureLoad(${tn}, ${add(`(${a}).xy`)}, (${a}).w)`;
         else if (d.dim === 8) e = `textureLoad(${tn}, ${add(`(${a}).xy`)}, (${a}).z, (${a}).w)`;
         else if (d.dim === 5) e = `textureLoad(${tn}, ${add(`(${a}).xyz`)}, (${a}).w)`;
@@ -437,13 +475,14 @@ export function translate(bytes) {
       }
       case 0x3d: { // resinfo: mip, resource
         const r = ops[2], d = tex(r), tn = `t${r.idx[0].imm}`, mode = (ins.t >> 11) & 3, t = `q${tmp++}`, ms = d.dim === 4 || d.dim === 9;
-        const lv = ms ? '' : `, ${t}l`, n = { 2: 1, 7: 1 }[d.dim] ?? (d.dim === 5 ? 3 : 2);
-        emit(`{ let ${t}l = ${U(1, 1)};`); depth++;
+        // (a level past the last: Direct3D's sizes are 0, WGSL's are not known; the levels are counted either way)
+        const lv = ms ? '' : `, min(${t}l, ${t}n - 1u)`, n = { 2: 1, 7: 1 }[d.dim] ?? (d.dim === 5 ? 3 : 2);
+        emit(ms ? `{` : `{ let ${t}l = ${U(1, 1)}; let ${t}n = textureNumLevels(${tn});`); depth++;
         const dims = `textureDimensions(${tn}${lv})`, size = n === 1 ? [dims] : [0, 1, 2].slice(0, n).map((i) => `${dims}.${SWZ[i]}`);
         if (arrayed(d.dim)) size.push(`textureNumLayers(${tn})`);
         while (size.length < 3) size.push('0u');
-        size.push(ms ? '1u' : `textureNumLevels(${tn})`);
-        const v = `vec4<u32>(${size.join(', ')})`;
+        size.push(ms ? '1u' : `${t}n`);
+        const v = ms ? `vec4<u32>(${size.join(', ')})` : `select(vec4<u32>(0u, 0u, 0u, ${t}n), vec4<u32>(${size.join(', ')}), ${t}l < ${t}n)`;
         if (mode === 2) wr(ops[0], resSwz(v, r), 'u', sat(ins));
         else if (mode === 1) wr(ops[0], resSwz(`vec4<f32>(1.0f / vec3<f32>(${v}.xyz), f32(${v}.w))`, r), 'f', sat(ins));
         else wr(ops[0], resSwz(`vec4<f32>(${v})`, r), 'f', sat(ins));
@@ -514,14 +553,26 @@ export function translate(bytes) {
   const privs = [];
   for (let i = 0; i < decl.temps; i++) privs.push(`r${i}`);
   const inRegs = regs(isg), outRegs = regs(osg);
-  for (const r of new Set([...inRegs.keys(), ...vRegs])) privs.push(`v${r}`);
-  if (stage !== 'compute') for (const r of new Set([...[...outRegs].filter(([, es]) => es.some((e) => stage !== 'pixel' || e.sysval === 0 || e.sysval === 64)).map(([r]) => r), ...oRegs])) privs.push(`o${r}`);
+  const vs = [...new Set([...inRegs.keys(), ...vRegs])];
+  const os = stage === 'compute' ? [] : [...new Set([...[...outRegs].filter(([, es]) => es.some((e) => stage !== 'pixel' || e.sysval === 0 || e.sysval === 64)).map(([r]) => r), ...oRegs])];
+  for (const [k, list, name] of [[1, vs, 'v'], [2, os, 'o']]) {
+    if (arr[k].on) out.push(`var<private> ${name}reg: array<vec4<u32>, ${Math.max(arr[k].n, ...list.map((r) => r + 1))}>;`);
+    else for (const r of list) privs.push(`${name}${r}`);
+  }
   for (const p of privs) out.push(`var<private> ${p}: vec4<u32>;`);
   for (const sp of usedSpecial) out.push(`var<private> ${special[sp]}: ${scalarReg.has(sp) ? 'u32' : 'vec4<u32>'};`);
   if (used.bf) out.push('fn _bf(b: u32) -> f32 { return bitcast<f32>(b); }');
+  if (used.bu) out.push('fn _bu(b: u32) -> u32 { return b; }');
   // Direct3D's conversions: NaN to 0, out of range to the ends (WGSL's stop at the last float below them)
-  if (used.ftoi) out.push('fn _ftoi(v: vec4<f32>) -> vec4<i32> { return select(select(select(vec4<i32>(v), vec4<i32>(i32(-2147483647) - 1), v <= vec4<f32>(-2147483648.0f)), vec4<i32>(2147483647), v >= vec4<f32>(2147483648.0f)), vec4<i32>(0), v != v); }');
-  if (used.ftou) out.push('fn _ftou(v: vec4<f32>) -> vec4<u32> { return select(select(vec4<u32>(v), vec4<u32>(0xffffffffu), v >= vec4<f32>(4294967296.0f)), vec4<u32>(0u), v != v); }');
+  // (NaN told by its bits: a compiler that takes floats to be numbers may drop v != v)
+  if (used.nan) out.push('fn _nan(v: vec4<f32>) -> vec4<bool> { return (bitcast<vec4<u32>>(v) & vec4<u32>(0x7fffffffu)) > vec4<u32>(0x7f800000u); }');
+  if (used.ftoi) out.push('fn _ftoi(v: vec4<f32>) -> vec4<i32> { return select(select(select(vec4<i32>(v), vec4<i32>(i32(-2147483647) - 1), v <= vec4<f32>(-2147483648.0f)), vec4<i32>(2147483647), v >= vec4<f32>(2147483648.0f)), vec4<i32>(0), _nan(v)); }');
+  if (used.ftou) out.push('fn _ftou(v: vec4<f32>) -> vec4<u32> { return select(select(vec4<u32>(v), vec4<u32>(0xffffffffu), v >= vec4<f32>(4294967296.0f)), vec4<u32>(0u), _nan(v)); }');
+  // (Direct3D's saturate of a NaN is 0, its min and max of a NaN and a number the number)
+  if (used.sat) out.push('fn _sat(v: vec4<f32>) -> vec4<f32> { return select(saturate(v), vec4<f32>(0.0f), _nan(v)); }',
+    'fn _sat1(v: f32) -> f32 { return select(saturate(v), 0.0f, (bitcast<u32>(v) & 0x7fffffffu) > 0x7f800000u); }');
+  if (used.minmax) out.push('fn _min(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> { return select(select(min(a, b), a, _nan(b)), b, _nan(a)); }',
+    'fn _max(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> { return select(select(max(a, b), a, _nan(b)), b, _nan(a)); }');
   if (used.f32tof16) out.push('fn _f32tof16(v: vec4<f32>) -> vec4<u32> { return vec4<u32>(pack2x16float(vec2<f32>(v.x, 0.0f)), pack2x16float(vec2<f32>(v.y, 0.0f)), pack2x16float(vec2<f32>(v.z, 0.0f)), pack2x16float(vec2<f32>(v.w, 0.0f))); }');
   if (used.f16tof32) out.push('fn _f16tof32(v: vec4<u32>) -> vec4<f32> { return vec4<f32>(unpack2x16float(v.x & 0xffffu).x, unpack2x16float(v.y & 0xffffu).x, unpack2x16float(v.z & 0xffffu).x, unpack2x16float(v.w & 0xffffu).x); }');
   for (const s of ['u', 'i']) if (used[`mulhi_${s}`]) {
@@ -544,23 +595,34 @@ export function translate(bytes) {
   const asU = (e, ty, n = 4) => (ty === 'u' ? e : `bitcast<${vt('u', n)}>(${e})`);
   if (stage === 'vertex') {
     for (const [r, es] of inRegs) for (const e of es) {
-      if (e.sysval === 6) { ins.push(`@builtin(vertex_index) vid: u32`); copySys.push(`v${r}.${comp(e)} = vid;`); notes.add('SV_VertexID is WebGPU\'s vertex_index, which counts the base vertex'); }
-      else if (e.sysval === 8) { ins.push(`@builtin(instance_index) iid: u32`); copySys.push(`v${r}.${comp(e)} = iid;`); notes.add('SV_InstanceID is WebGPU\'s instance_index, which counts the first instance'); }
+      if (e.sysval === 6) { ins.push(`@builtin(vertex_index) vid: u32`); copySys.push(`${V(r)}.${comp(e)} = vid;`); notes.add('SV_VertexID is WebGPU\'s vertex_index, which counts the base vertex'); }
+      else if (e.sysval === 8) { ins.push(`@builtin(instance_index) iid: u32`); copySys.push(`${V(r)}.${comp(e)} = iid;`); notes.add('SV_InstanceID is WebGPU\'s instance_index, which counts the first instance'); }
       else if (e.sysval === 0) {
-        if (!ins.some((s) => s.startsWith(`@location(${r}) `))) { ins.push(`@location(${r}) a${r}: ${vt(e.type, 4)}`); copyIn.push(`v${r} = ${asU(`a${r}`, e.type)};`); }
+        if (!ins.some((s) => s.startsWith(`@location(${r}) `))) { ins.push(`@location(${r}) a${r}: ${vt(e.type, 4)}`); copyIn.push(`${V(r)} = ${asU(`a${r}`, e.type)};`); }
         info.inputs.push({ semantic: e.name, index: e.index, location: r });
       } else throw new Error(`a vertex input of system value ${e.sysval}`);
     }
     info.outputs = [];
+    const clips = [];
     for (const [r, es] of outRegs) {
       const pos = es.find((e) => e.sysval === 1);
-      if (pos) { outs.push(`@builtin(position) pos: vec4<f32>`); copyOut.push(`o.pos = bitcast<vec4<f32>>(o${r});`); continue; }
-      if (es.some((e) => e.sysval === 2 || e.sysval === 3)) { notes.add('SV_ClipDistance and SV_CullDistance are dropped'); continue; }
-      if (es.some((e) => e.sysval !== 0)) { notes.add(`output o${r}'s system value ${es[0].sysval} is dropped`); continue; }
+      if (pos) { outs.push(`@builtin(position) pos: vec4<f32>`); copyOut.push(`o.pos = bitcast<vec4<f32>>(${O(r)});`); continue; }
+      // a clip distance is a varying too, at its register, which a pixel shader that reads it links to
+      for (const e of es) if (e.sysval === 2) for (let c = 0; c < 4; c++) if (e.mask & (1 << c)) clips.push({ index: e.index, at: `${O(r)}.${SWZ[c]}` });
+      if (es.some((e) => e.sysval === 3)) notes.add('SV_CullDistance is dropped: WebGPU has no cull distances');
+      if (es.some((e) => e.sysval !== 0 && e.sysval !== 2 && e.sysval !== 3)) { notes.add(`output o${r}'s system value ${es[0].sysval} is dropped`); continue; }
       const ty = regTy(es);
       outs.push(`@location(${r}) ${ty === 'f' ? '@interpolate(perspective, center) ' : '@interpolate(flat) '}l${r}: ${vt(ty, 4)}`);
-      copyOut.push(`o.l${r} = ${ty === 'u' ? `o${r}` : `bitcast<${vt(ty, 4)}>(o${r})`};`);
+      copyOut.push(`o.l${r} = ${ty === 'u' ? O(r) : `bitcast<${vt(ty, 4)}>(${O(r)})`};`);
       for (const e of es) info.outputs.push({ semantic: e.name, index: e.index, location: r });
+    }
+    if (clips.length > 8) throw new Error(`${clips.length} clip distances: WebGPU has at most 8`);
+    if (clips.length) {
+      clips.sort((a, b) => a.index - b.index);   // (stable: by semantic index, then register and component)
+      info.clipDistances = clips.length;
+      // (each on a line of its own, which withoutClipDistances takes out)
+      if (clipDistances) { outs.push(`@builtin(clip_distances) clip: array<f32, ${clips.length}>`); copyOut.push(`o.clip = array<f32, ${clips.length}>(${clips.map((c) => `bitcast<f32>(${c.at})`).join(', ')});`); }
+      else notes.add(CLIP_DROPPED);
     }
   } else if (stage === 'pixel') {
     info.varyings = [];
@@ -568,24 +630,25 @@ export function translate(bytes) {
     for (const [r, es] of inRegs) {
       for (const e of es.filter((e) => e.sysval !== 0)) {
         const c = comp(e);
-        if (e.sysval === 1) { ins.push('@builtin(position) pos: vec4<f32>'); copyIn.push(`v${r} = bitcast<vec4<u32>>(vec4<f32>(pos.xyz, 1.0f / pos.w));`); }
-        else if (e.sysval === 9) { ins.push('@builtin(front_facing) ff: bool'); copySys.push(`v${r}.${c} = select(0u, 0xffffffffu, ff);`); }
-        else if (e.sysval === 10) { ins.push('@builtin(sample_index) si: u32'); copySys.push(`v${r}.${c} = si;`); }
-        else if (e.sysval === 7) { copySys.push(`v${r}.${c} = 0u;`); notes.add('SV_PrimitiveID reads 0'); }
-        else if (e.sysval === 4 || e.sysval === 5) { copySys.push(`v${r}.${c} = 0u;`); notes.add('SV_RenderTargetArrayIndex and SV_ViewportArrayIndex read 0'); }
+        if (e.sysval === 1) { ins.push('@builtin(position) pos: vec4<f32>'); copyIn.push(`${V(r)} = bitcast<vec4<u32>>(vec4<f32>(pos.xyz, 1.0f / pos.w));`); }
+        else if (e.sysval === 9) { ins.push('@builtin(front_facing) ff: bool'); copySys.push(`${V(r)}.${c} = select(0u, 0xffffffffu, ff);`); }
+        else if (e.sysval === 10) { ins.push('@builtin(sample_index) si: u32'); copySys.push(`${V(r)}.${c} = si;`); }
+        else if (e.sysval === 7) { copySys.push(`${V(r)}.${c} = 0u;`); notes.add('SV_PrimitiveID reads 0'); }
+        else if (e.sysval === 4 || e.sysval === 5) { copySys.push(`${V(r)}.${c} = 0u;`); notes.add('SV_RenderTargetArrayIndex and SV_ViewportArrayIndex read 0'); }
+        else if (e.sysval === 2 || e.sysval === 3) continue;   // (a clip or cull distance: the vertex shader's varying, below)
         else throw new Error(`a pixel input of system value ${e.sysval}`);
       }
-      const user = es.filter((e) => e.sysval === 0);
+      const user = es.filter((e) => e.sysval === 0 || e.sysval === 2 || e.sysval === 3);
       if (!user.length || !(r in decl.psIn)) continue;
       const ty = regTy(user), mode = ty === 'f' ? modes[decl.psIn[r]] || 'perspective, center' : 'flat';
       ins.push(`@location(${r}) @interpolate(${mode}) l${r}: ${vt(ty, 4)}`);
-      copyIn.push(`v${r} = ${asU(`l${r}`, ty)};`);
+      copyIn.push(`${V(r)} = ${asU(`l${r}`, ty)};`);
       for (const e of user) info.varyings.push({ semantic: e.name, index: e.index, location: r, interpolation: mode });
     }
     if (usedSpecial.has(35)) { ins.push('@builtin(sample_mask) cov: u32'); copyIn.push('vCoverage = cov;'); }
     for (const [r, es] of outRegs) {
       const e = es[0];
-      if (e.sysval === 64 || e.sysval === 0) { outs.push(`@location(${r}) t${r}: ${vt(e.type, 4)}`); copyOut.push(`o.t${r} = ${e.type === 'u' ? `o${r}` : `bitcast<${vt(e.type, 4)}>(o${r})`};`); }
+      if (e.sysval === 64 || e.sysval === 0) { outs.push(`@location(${r}) t${r}: ${vt(e.type, 4)}`); copyOut.push(`o.t${r} = ${e.type === 'u' ? O(r) : `bitcast<${vt(e.type, 4)}>(${O(r)})`};`); }
     }
     if (usedSpecial.has(12) || usedSpecial.has(38) || usedSpecial.has(39)) { outs.push('@builtin(frag_depth) depth: f32'); copyOut.push('o.depth = bitcast<f32>(oDepth);'); }
     if (usedSpecial.has(15)) { outs.push('@builtin(sample_mask) mask: u32'); copyOut.push('o.mask = oMask;'); }
@@ -606,8 +669,16 @@ export function translate(bytes) {
     if (outs.length) out.push(`  var o: ${io[1]};`, ...copyOut.map((s) => '  ' + s), '  return o;');
     out.push('}');
   }
+  if (stage === 'vertex' && clipDistances && info.clipDistances) out.splice(1, 0, 'enable clip_distances;');
   if (notes.size) info.notes = [...notes];
   return { wgsl: out.join('\n') + '\n', info };
+}
+
+// The WGSL of a vertex shader that writes clip distances, without them (for a device without 'clip-distances'): the
+// three lines translate() wrote for them go, and Direct3D's clipping with them
+const CLIP_DROPPED = 'SV_ClipDistance is dropped: the device has no clip-distances';
+export function withoutClipDistances(wgsl) {
+  return wgsl.replace(/^enable clip_distances;\n/m, '').replace(/^  @builtin\(clip_distances\) clip: [^\n]*\n/m, '').replace(/^  o\.clip = [^\n]*\n/m, '');
 }
 
 // a container translate() takes: DXBC with an SHDR or SHEX chunk (not DXIL, which is translated ahead of time)

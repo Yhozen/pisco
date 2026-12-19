@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# fixtures/win32api again with a registry that says Windows 7 SP1, on four processors: the version functions answer
+# from the registry and the system's functions report four (tests/run.sh win32api builds the program with each of the
+# two recipes).
+schema = 1
+name = "win32api-windows7"
+from = "base/windows-x86:1"
+libraries = ["dinput8", "galaxy"]
+
+[about]
+display_name = "win32api-windows7"
+revision = 1
+
+[[input]]
+# built from source in this repository, so no sha256
+id = "program"
+file = "../../../out/win32api/win32api.exe"
+built_by = "fixtures/win32api/build.sh"
+
+[[extract]]
+kind = "file"
+input = "program"
+
+[run]
+exe = 'C:\Program Files\win32api\win32api.exe'
+
+[cpu]
+processors = 4
+
+[dll]
+"galaxy.dll" = "builtin"
+
+[registry]
+'HKLM\Software\Microsoft\Windows NT\CurrentVersion' = { ProductName = "Windows 7 Professional", CurrentVersion = "6.1", CurrentBuildNumber = "7601", CSDVersion = "Service Pack 1" }

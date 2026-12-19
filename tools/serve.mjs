@@ -5,7 +5,8 @@
 // ffmpeg at a fixed frame rate by their timestamps (a frame is repeated or dropped so the video runs in real
 // time; a frame smaller than 640 wide is doubled; one of another size than the first is dropped), the audio (POST
 // /capture/audio, stereo float) is kept beside it, and POST /capture/end writes <out.mp4> with both. With --shots, a frame the page sends under a name (POST /capture/shot: a session's checkpoint)
-// is saved as <dir>/<name>.png.
+// is saved as <dir>/<name>.png. With --gpu-capture <dir>, a page's GPU capture (web/gpu/capture.js: POST
+// /gpu-capture/begin, /data in order, /end with its capture.json) is written there as gpu.cap and capture.json.
 // An extra dir that is an app image (web/image.mjs) is served as it is (index.json, blobs/...), and its C: drive, the
 // file layers stacked, below /files/<n>/c/ (with ?stat, ?mtime and ?list as for a folder; a Range is read from the layer).
 // A plain file is sent with its type, answers a Range, and is compressed (br or gzip, as the browser asks) when that
@@ -24,6 +25,7 @@ import http from 'node:http'; import fs from 'node:fs'; import path from 'node:p
 const argv = process.argv.slice(2);
 const ci = argv.indexOf('--capture'); const captureOut = ci >= 0 ? argv.splice(ci, 2)[1] : null;
 const si = argv.indexOf('--shots'); const shotsDir = si >= 0 ? argv.splice(si, 2)[1] : null;
+const gi = argv.indexOf('--gpu-capture'); const gpuCaptureDir = gi >= 0 ? argv.splice(gi, 2)[1] : null; let gpuCaptureFd = -1;
 const pi = argv.indexOf('--parent'); const parent = pi >= 0 ? +argv.splice(pi, 2)[1] : 0;
 if (parent) setInterval(() => { try { process.kill(parent, 0); } catch (e) { if (e.code === 'ESRCH') process.exit(0); } }, 1000).unref();
 const [port, root, ...extra] = argv;
@@ -158,6 +160,19 @@ const server = http.createServer(async (req, res) => {
     });
     return;
   }
+  if (req.method === 'POST' && p.startsWith('/gpu-capture/')) {
+    const parts = []; req.on('data', (d) => parts.push(d));
+    req.on('end', () => {
+      let reply = 'ok';
+      if (!gpuCaptureDir) reply = 'not written (the server has no --gpu-capture folder)';
+      else if (p === '/gpu-capture/begin') { fs.mkdirSync(gpuCaptureDir, { recursive: true }); if (gpuCaptureFd >= 0) fs.closeSync(gpuCaptureFd); gpuCaptureFd = fs.openSync(path.join(gpuCaptureDir, 'gpu.cap'), 'w'); }
+      else if (gpuCaptureFd < 0) reply = 'not written (no capture begun)';
+      else if (p === '/gpu-capture/data') fs.writeSync(gpuCaptureFd, Buffer.concat(parts));
+      else if (p === '/gpu-capture/end') { fs.closeSync(gpuCaptureFd); gpuCaptureFd = -1; fs.writeFileSync(path.join(gpuCaptureDir, 'capture.json'), Buffer.concat(parts)); reply = `written to ${path.relative(process.cwd(), gpuCaptureDir)} (node tools/gpu-replay.mjs ${path.relative(process.cwd(), gpuCaptureDir)})`; }
+      res.writeHead(200, head).end(reply);
+    });
+    return;
+  }
   const m = p.match(/^\/files\/(\d+)(\/.*)$/); if (m) { base = extra[+m[1]]; p = m[2]; }
   if (p.startsWith('/npm/') && !fs.existsSync(path.join(root, 'npm'))) { base = npmDir; p = p.slice(4); }
   const image = m && /^\/c(\/|$)/.test(p) ? await imageOf(+m[1]).catch((e) => { console.error(`serve: ${e.message}`); return null; }) : null;
@@ -168,18 +183,24 @@ const server = http.createServer(async (req, res) => {
     if (query === '?list') { const l = d.list(name); res.writeHead(l === null ? 404 : 200, head).end(l ?? ''); return; }
     if (query === '?link') { const t = d.link(name); res.writeHead(t === null ? 404 : 200, head).end(t ?? ''); return; }
     if (query === '?exec') { res.writeHead(200, head).end(String(d.exec(name))); return; }
-    // a Range is read from the layer as asked: a machine's disk (a gigabyte) is read 64 KB at a time
+    // a Range is read from the layer as asked: a machine's disk (a gigabyte) is read 64 KB at a time. A file's bytes
+    // are streamed from the layer's blob, not held: a game's movie is 400 MB
     const size = d.stat(name), type = { ...head, 'Content-Type': types[path.extname(name)] || 'application/octet-stream', 'Accept-Ranges': 'bytes' };
+    const n = size >= 0 ? d.node(name) : null;
+    if (!n || n.dir) { res.writeHead(404, head).end(); return; }
+    const send = (status, h, a, b) => {
+      res.writeHead(status, { ...type, ...h, 'Content-Length': b - a + 1 });
+      if (req.method === 'HEAD' || b < a) { res.end(); return; }
+      fs.createReadStream(n.file, { start: n.offset + a, end: n.offset + b }).on('error', () => res.destroy()).pipe(res);
+    };
     const range = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
-    if (size >= 0 && range && (range[1] || range[2])) {
+    if (range && (range[1] || range[2])) {
       const a = range[1] ? +range[1] : Math.max(0, size - +range[2]), b = range[1] && range[2] ? Math.min(+range[2], size - 1) : size - 1;
       if (a >= size || a > b) { res.writeHead(416, { ...type, 'Content-Range': `bytes */${size}` }).end(); return; }
-      const part = d.read(name, a, b - a + 1); res.sent = `${part.length} of ${size}`;
-      res.writeHead(206, { ...type, 'Content-Range': `bytes ${a}-${b}/${size}`, 'Content-Length': part.length }).end(req.method === 'HEAD' ? undefined : part);
+      res.sent = `${b - a + 1} of ${size}`; send(206, { 'Content-Range': `bytes ${a}-${b}/${size}` }, a, b);
       return;
     }
-    const data = d.read(name); if (!data) { res.writeHead(404, head).end(); return; }
-    res.writeHead(200, { ...type, 'Content-Length': data.length }).end(data);
+    res.sent = `${size}`; send(200, {}, 0, size - 1);
     return;
   }
   // file names are matched without regard to case, as the app expects of Windows (when the name as written is not there)

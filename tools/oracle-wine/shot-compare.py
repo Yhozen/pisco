@@ -2,14 +2,16 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Sets a screenshot of ours against the oracle's of the same checkpoint, in numbers.
 
-  shot-compare.py <ours.png> <wine.png> [--threshold N] [--diff out.png] [--box x0,y0,x1,y1]
-  shot-compare.py --table <our folder> <wine's folder> [--threshold N] [--diff <folder>]
+  shot-compare.py <ours.png> <wine.png> [--threshold N] [--diff out.png] [--box x0,y0,x1,y1] [--scale K]
+  shot-compare.py --table <our folder> <wine's folder> [--threshold N] [--diff <folder>] [--scale K]
 
 One pair prints one line: the mean absolute difference of each channel (0 to 255), the share of pixels where
 any channel differs by more than the threshold (default 16), and the largest difference. --table does it for
 every <name>.png of our folder that the oracle's folder has too, in the order ours were written (a session's
 order). --diff writes the differences as pictures (four times amplified). --box compares only the pixels of
-that rectangle (x1, y1 excluded): the text of a checkpoint, say. Only the standard library: PNGs are
+that rectangle (x1, y1 excluded): the text of a checkpoint, say. --scale K: ours was drawn K times as large each way
+(the host's render scale, docs/rendering.md) and is averaged down, K x K pixels into one, before it is compared.
+Only the standard library: PNGs are
 read with zlib (8-bit RGB or RGBA, not interlaced: what play.py and tools/serve.mjs write, and more).
 """
 import os, struct, sys, zlib
@@ -58,9 +60,22 @@ def crop(w, h, rgb, box):
     return x1 - x0, y1 - y0, b''.join(rgb[3 * (y * w + x0):3 * (y * w + x1)] for y in range(y0, y1))
 
 
-def compare(ours, wine, threshold, diff=None, box=None):
+def average(w, h, rgb, k):
+    """a picture k times as large each way as it should be -> (w / k, h / k, each pixel the mean of its k x k)"""
+    W, H, n = w // k, h // k, k * k; out = bytearray(3 * W * H)
+    for y in range(H):
+        rows = [rgb[3 * (y * k + j) * w:3 * (y * k + j + 1) * w] for j in range(k)]
+        for x in range(W):
+            for c in range(3):
+                at = 3 * x * k + c
+                out[3 * (y * W + x) + c] = (sum(sum(r[at:at + 3 * k:3]) for r in rows) + n // 2) // n
+    return W, H, bytes(out)
+
+
+def compare(ours, wine, threshold, diff=None, box=None, scale=1):
     """-> None if the sizes differ, else (mean R, mean G, mean B, share of pixels over the threshold, largest difference)"""
     (w, h, a), (w2, h2, b) = read_png(ours), read_png(wine)
+    if scale > 1: w, h, a = average(w, h, a, scale)
     if (w, h) != (w2, h2): return None
     if box: (w, h, a), (_, _, b) = crop(w, h, a, box), crop(w2, h2, b, box)
     d = bytes(abs(x - y) for x, y in zip(a, b))
@@ -76,25 +91,26 @@ def line(r): return 'sizes differ' if r is None else f'{r[0]:6.2f} {r[1]:6.2f} {
 
 
 def main():
-    args = sys.argv[1:]; threshold, diff, table, box = 16, None, False, None
-    for flag in ('--threshold', '--diff', '--box'):
+    args = sys.argv[1:]; threshold, diff, table, box, scale = 16, None, False, None, 1
+    for flag in ('--threshold', '--diff', '--box', '--scale'):
         if flag in args:
             i = args.index(flag); value = args[i + 1]; del args[i:i + 2]
             if flag == '--threshold': threshold = int(value)
+            elif flag == '--scale': scale = int(value)
             elif flag == '--box': box = tuple(int(v) for v in value.split(','))
             else: diff = value
     if '--table' in args: args.remove('--table'); table = True
     if len(args) != 2: raise SystemExit(__doc__)
     head = f'mean |difference| R, G, B     pixels over {threshold}   largest'
     if not table:
-        print(head); print(line(compare(args[0], args[1], threshold, diff, box))); return
+        print(head); print(line(compare(args[0], args[1], threshold, diff, box, scale))); return
     names = [f[:-4] for f in sorted(os.listdir(args[0]), key=lambda f: os.path.getmtime(os.path.join(args[0], f))) if f.endswith('.png') and os.path.exists(os.path.join(args[1], f))]
     if not names: raise SystemExit(f'no <name>.png of {args[0]} is in {args[1]} too')
     if diff: os.makedirs(diff, exist_ok=True)
     width = max(len(n) for n in names)
     print(f'{"checkpoint":{width}}   {head}')
     for n in names:
-        print(f'{n:{width}}   {line(compare(os.path.join(args[0], n + ".png"), os.path.join(args[1], n + ".png"), threshold, diff and os.path.join(diff, n + ".png")))}')
+        print(f'{n:{width}}   {line(compare(os.path.join(args[0], n + ".png"), os.path.join(args[1], n + ".png"), threshold, diff and os.path.join(diff, n + ".png"), None, scale))}')
 
 
 if __name__ == '__main__': main()

@@ -1,6 +1,16 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/run.sh [step...]: the one entry point. Builds the test apps from their sources, then runs the checks.
+#   guard    tools/guard.mjs: nothing of an app and nothing private in the repository (docs/plan.md, rule 4). The
+#            tracked files, and with a base (GUARD_BASE: CI gives the pull request's; else where HEAD left origin/main)
+#            the blobs the commits since it added and their messages, so a file added and removed again is found:
+#            an app's binaries and data by their bytes (PE, DXBC, Bink, FMOD's banks, Unreal packages, Inno Setup,
+#            cabinets, ELF, Mach-O, wasm, archives, pictures, sound, video, fonts, any file with a zero byte), files
+#            over 1 MiB, lifted output and build products, force-added ignored files, home folders and e-mail
+#            addresses. What the repository holds on purpose is listed in guard.toml, each with its reason. With
+#            patterns of your own (git config pisco.private, .git/pisco-private), those too: tools/pre-push-guard.sh
+#            is a hook to copy into .git/hooks. First tests/guard.mjs: the check's cases in temporary repositories.
+#            A few seconds
 #   build    pisco's unit tests; hello, threads, bench (cargo) and cxx, dll, switch (llvm-mingw), where tests/regress.sh looks for them;
 #            the 32-bit apps: hello again for i686, and fixtures/x87; fixtures/crt64 (64-bit, its C from msvcrt.dll alone)
 #   layout   tests/layout.sh: the runtime's files are listed only by the bases, and every one is in some base
@@ -24,6 +34,10 @@
 #   spec     tests/spec.sh: the specification (docs/spec/) lists what pisco knows, and pisco refuses what it does not
 #   store    tests/store.sh: hello32 installed by name into a store of its own, run from another folder, a base's
 #            layer shared by two apps, and removed without what the other uses
+#   bigapp   tests/bigapp.sh: an app of gigabytes (docs/images.md#large-apps; BIGAPP_MB, 3072 MiB), made on the fly in
+#            $TMPDIR and removed: built (its tree digest, the builder's peak memory and disk, its layer taken again
+#            unchanged), read back whole and by ranges by fixtures/bigread in Node and, with Chrome, in pisco open's page
+#            and web-export's; config.ini written and read back. Skipped without llvm-mingw or 3 times its size free
 #   relay    tests/relay.mjs: the relay a page's machine makes its network through, in tools/serve.mjs and `pisco serve`
 #            (a WebSocket to a TCP echo server and back, another origin refused, names looked up)
 #   node     tests/regress.sh: every app in Node (XCL's app and Stockfish too when their files are there)
@@ -126,7 +140,14 @@
 #            writes the lifter's C for it and for fixtures/a64bench. About 20 s. Skipped without clang's AArch64 and
 #            wasm32 targets or ld.lld
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
-#            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again)
+#            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again); the exe with its DLL and
+#            fixtures/cxx as 32-bit llvm-mingw programs, C++ exceptions through their DWARF unwinder included
+#   win32api fixtures/win32api, a 32-bit program (llvm-mingw) that calls the Windows functions BioShock Remastered's
+#            start needed (docs/bioshock.md): the version of Windows, lstr*, atoms, names and folders, the wide window
+#            functions, a bitmap from a DIB, XInput 1.3 by ordinal, DirectInput's Unicode interface, the UCRT's
+#            start-up tables with 4-byte entries, GOG Galaxy's SDK with no client. What it prints in Node, strict,
+#            must be fixtures/win32api/expected.txt (Windows' documented answers, checked by hand; not run under
+#            Wine), and built with a recipe whose registry says Windows 7 SP1 its version lines must say 6.1.7601
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
 #            printf family with its arguments in the call, more than four and doubles among them, and its qsort
 #   ucrt     fixtures/ucrt, a 64-bit program (llvm-mingw) that calls the Universal C runtime's API sets: the wide file
@@ -223,6 +244,12 @@
 #   shadow   tests/shadow.mjs: web/gpu/shadow.js, the copies of large mapped Vulkan buffers and their compare with guest
 #            memory (wasm SIMD, and the JS loop it falls back to), with 32- and 64-bit memories; skipped without wasm
 #            multi-memory and Memory64 (Node 24 has both)
+#   sent     tests/sent.mjs: web/gpu/sent.js, what a GPU back end sends of buffers in guest memory: a reported buffer
+#            once and then what reports name, by blocks, a buffer not reported each time; held bytes never sent over;
+#            the account by kind and frame; SW_GPU_VERIFY says a write with no report, and not one reported late
+#   pipelines  tests/pipelines.mjs: web/gpu/pipelines.js without a GPU: the policies for a draw whose pipeline is not
+#            made (wait, skip, a budget a frame), a frame's budget, the pipelines' record (written, read back, added
+#            up, most used first), the warm-up's order, concurrency and counters, the null back end's count
 #   folded   tests/folded.mjs: every record in docs/folded.md names its full text at a commit (found there when the
 #            commit is in this clone), every link to a record finds one, and no Markdown link points to a missing page
 #   chrome   hello, threads and cxx again in headless Chrome (WebGPU on SwiftShader), the 32-bit apps and linux-hello
@@ -275,6 +302,13 @@
 #            234 cached shaders, translated and validated by naga; then made into pipelines by Chrome's WebGPU, and
 #            fixtures/dxbc/cs_ops.hlsl run there: its results must be Direct3D 11's under Wine (cs_ops.expected).
 #            Skipped without the release's zip (EZ_ZIP, default ~/games/ezEngine.Release.26.9.0.zip)
+#   dxbcdiff tests/dxbcdiff.sh: the DXBC translator against a reference interpreter of the bytecode (docs/spec/shaders.md):
+#            fixtures/dxbc/diff.asm and 300 random shaders (DXBCDIFF_RANDOM) translated, validated by naga, run in
+#            headless Chrome (SwiftShader) on random inputs, and every value compared with the reference's. Without
+#            Chrome (CHROME), the translation and naga only
+#   dxbcgame tests/dxbcgame.sh: the same with a game's own shaders (DXBC_GAME: files that hold DXBC containers, such as
+#            BioShock Remastered's ShaderCache.pcs11), on the machine's GPU (DXBCDIFF_GPU=swiftshader for SwiftShader;
+#            minutes to hours). Skipped without DXBC_GAME
 #   d3dreflect  tests/d3dreflect.c: D3DReflect's reading of DXBC (rt/windows-x64/dxbc_reflect.h), built natively: a
 #            container made by the test read back; with the release's zip (EZ_ZIP), its 234 cached shaders, whose
 #            reflection as ezShaderCompilerHLSL kept it from Microsoft's D3DReflect must be what the same steps make
@@ -288,6 +322,10 @@
 #            and the glyph pixels' differences are printed
 #   ndgfx    tests/gfx/nd.sh: Narbacular Drop's session in headless Chrome, drawn (WebGPU on SwiftShader): a PNG at
 #            every checkpoint, and the still screens close to the oracle's screenshots when those are there (minutes)
+#   galaxy   tests/galaxy.sh: a GOG Galaxy installer (BIOSHOCK_SETUP: BioShock Remastered's, its .bin files beside it)
+#            read by pisco's innosetup into a folder outside the repository, and removed: its 916 files' MD5s,
+#            sizes and paths, its peak memory under 100 MB; then the Visual C++ runtimes out of its two Burn bundles
+#            (a cab step), as cabextract gives them. Skipped without the installer or 25 GB free. Not a default step
 #   tag      tests/gfx/tag.sh: Tag: The Power of Paint from the user's installer (TAG_SETUP), its session in headless
 #            Chrome in strict mode: a PNG at every checkpoint, the menu close to the oracle's screenshot (an hour)
 #   tagplay  tests/gfx/tagplay.sh: Tag played (T5) in Node: level2-paint in strict mode, its FMOD Ex calls against the
@@ -319,6 +357,9 @@
 #   mohaa    tests/gfx/mohaa.sh: Medal of Honor: Allied Assault's demo (Windows x86, OpenGL) from the user's download
 #            (MOHAA_ZIP), in Node, strict, on the virtual clock: the logos to the menu, then into the level; its console
 #            log and its sound against Wine's
+#   bioshock tests/gfx/bioshock.sh: BioShock Remastered (Windows x86, Direct3D 11) from the user's installed game
+#            (BIOSHOCK_DIR) and its redistributables, built from a folder and started in Node, strict: Galaxy's
+#            sign-in fails as without a client, its windows are made, and it stops at D3D11CreateDevice (15 minutes)
 #   mohaagfx tests/gfx/mohaa-chrome.sh: the menu and level sessions in headless Chrome, the still screens against the
 #            oracle's screenshots (needs out/img-mohaa: the mohaa step; about an hour)
 #   glffp    tests/gfx/gl-ffp.sh: OpenGL's fixed-function shader generator, every key validated by naga
@@ -332,8 +373,67 @@
 #            compiled by Microsoft's d3dcompiler_47.dll under Wine (D3DCOMPILER: ezEngine's release has it; skipped
 #            without it or without Wine), run under Wine: what they print, their frames' checksums and the compute
 #            shader's numbers, must be fixtures/d3d11/expected.txt; their pictures go to out/oracle/d3d11. Then the
-#            seven lifted (rt/windows-x64/d3d11.c), strict in Node, and with tools/shader-prep.mjs and Chrome
+#            seven lifted (rt/windows/d3d11.c), strict in Node, and with tools/shader-prep.mjs and Chrome
 #            played against Wine's pictures and what they print
+#   d3d11x86 the same seven as 32-bit programs (D3D11_ARCH=i686: llvm-mingw's i686 compiler, base/windows-x86): what
+#            they print under 32-bit Wine and lifted must be the same expected.txt, their shots the same pictures.
+#            Not a default step
+#   d3d11many  tests/gfx/d3d11-many.sh: Direct3D 11 and DXGI for a 32-bit and for a 64-bit program from the same
+#            sources, on fixtures/d3d11-many: a program of our own that starts as a game of 2016 does (dxgi.dll by
+#            name, D3D11CreateDevice, the factory by way of the device's adapter, CreateSwapChain and
+#            CreateSwapChainForHwnd), makes 309 shaders from bytecode it writes itself (no compiler, no Wine) and
+#            draws 365 times a frame with them. Lifted on base/windows-x64 and on base/windows-x86, strict in Node:
+#            both print fixtures/d3d11-many/expected.txt's lines, translate the 309 shaders at run time, and their
+#            GPU traces show the same draws, each with the same state; the 32-bit one's display (an output, its
+#            modes, ResizeTarget, full screen and back) prints its lines too. And swap12.c, a 64-bit Direct3D 12
+#            program: three swap chains of a command queue, which the same file serves (expected-swap12.txt)
+#   d3d11manygfx  the same in headless Chrome (WebGPU): the frame read back (its checksum, 52 pixels) is
+#            expected.txt's for both, their shots are the same byte for byte. Not a default step
+#   d3d11pools tests/gfx/d3d11-pools.sh: what the back ends send of Direct3D 11's buffers (web/gpu/sent.js), on
+#            fixtures/d3d11-many/pools.c: 3,072 draws a frame from an immutable pool of 5.5 MiB, a default buffer
+#            written a square a frame, a dynamic ring, constant buffers written each draw, and a staging texture
+#            mapped without waiting each frame. Both widths, strict in Node with SW_GPU_VERIFY=1: expected-pools.txt's
+#            lines, DXGI_ERROR_WAS_STILL_DRAWING answered, no write not reported, the pools sent in the first frame
+#            only (the null back end counts what the page's would send); and --late, a write with no Map, said;
+#            and --deferred: the squares recorded on a deferred context by a second thread, executed by the immediate
+#            context (the lists' state kept and cleared as asked)
+#   d3d11poolsgfx  the same in headless Chrome (WebGPU): the frame read back (its checksum, 10 cells) and the
+#            measurements are expected-pools.txt's for both. Not a default step
+#   d3d11cbs tests/gfx/d3d11-cbs.sh: what Direct3D 11's constant buffers cost, on fixtures/d3d11-many/cbs.c: 50,000
+#            constant buffers made, a fifth of them written (3,072 writes a frame, two buffers 32 times a frame each),
+#            immutable ones and one never written drawn with. Both widths, strict in Node with SW_GPU_VERIFY=1 and
+#            SW_D3D11_STATS=1: expected-cbs.txt's lines, no write not reported, the buffers' guest memory and the GPU
+#            buffers the page would make at most 24 MiB each, no wait for the GPU in a frame
+#   d3d11cbsgfx  the same in headless Chrome (WebGPU): every cell of the frame read back right, its checksum. Not a
+#            default step
+#   d3d11formats  tests/gfx/d3d11-formats.sh: what a Direct3D 11 game needed between presenting frames and its
+#            menu being drawn in a page, on fixtures/d3d11-formats: a 32-bit program of our own, marked
+#            large-address-aware and run from a folder. It reserves memory until a region is above 2 GiB, starts a
+#            thread that sleeps, waits and reads files there (one of WINDOWS/system32 below the folder, one of
+#            65 MiB), draws into a render target of signed bytes and shows it and a texture of alpha only. Strict in
+#            Node: fixtures/d3d11-formats/expected.txt's lines but the GPU's, 4 shaders translated, no record
+#            inconsistent. And built with a recipe that names a display of 1300x760: the sizes its DXGI output offers
+#            are the listed ones that fit it and its own
+#   d3d11formatsgfx  the same in headless Chrome (WebGPU): all the lines (six pixels of the frame read back), no
+#            WebGPU error, the large file read by pieces (fewer than 200 requests). GPU=host: on the machine's GPU.
+#            Not a default step
+#   d3d11pipes  tests/gfx/d3d11-pipes.sh: a Direct3D 11 program that keeps meeting new pipeline states, as a game does
+#            while it plays (docs/rendering.md#pipelines), on fixtures/d3d11-pipes, for both widths: 400 pipelines
+#            of WebGPU, 20 new a frame. Strict in Node: fixtures/d3d11-pipes/expected.txt's lines but the GPU's, its
+#            104 shaders translated, and the null back end's count of 400 different pipelines
+#   d3d11pipesgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): the frame read back, 400
+#            pipelines made, most asked for ahead of their draws, none skipped; then a second run with the page's
+#            storage kept (the record warmed up, the shaders from the page's store, the same frame), and one of an
+#            image pisco build made from a recipe with [shaders] pipelines and pipeline_wait (both read by the page)
+#            measurements are expected-pools.txt's for both, drawn on the immediate context and from deferred
+#            contexts' lists. Not a default step
+#   gpureplay tests/gfx/gpu-replay.sh: GPU captures (SW_GPU_CAPTURE, web/gpu/capture.js) of 3 frames of
+#            fixtures/d3d11-many's many64.exe and pools32.exe, after 30 and 8, replayed by the null back end
+#            (tools/gpu-replay.mjs): many64.exe's window has the live run's trace, line for line but for what was sent;
+#            pools32.exe's 9,216 draws, nothing inconsistent; a capture folder outside out/ refused
+#   gpureplaygfx  the same captured in headless Chrome and replayed there (tools/gpu-replay.mjs --chrome): the
+#            replay's last frame is the live run's, byte for byte; and the Node capture draws the page's. Not a
+#            default step
 #   d3d11w64 the same, the seven built as wasm64 with the high heap (D3D11_WIDTH=wasm64): their resources, the GPU ring
 #            and the fences above 4 GiB. Needs the wasm64 C library (tools/setup-toolchain.sh wasm64). Not a default step
 #   vulkan   tests/gfx/vulkan.sh: the Vulkan fixtures (fixtures/vulkan: buffer copies, fills and updates, fences, an
@@ -355,12 +455,31 @@
 #            at run time (web/gpu/dxbc2wgsl.js): fixtures/d3d11-runtime draws with three DXBC shaders of ezEngine's
 #            release (its zip, EZ_ZIP); in Node the null back end translates them, in Chrome the page does, and the frame
 #            is the same, byte for byte, as with their WGSL made ahead of time. Needs no Wine. Not a default step
+#   picture  tests/gfx/picture.sh: the host's picture options (docs/rendering.md) on fixtures/d3d9's scene, a Direct3D
+#            9 program of our own (fixed function: no shader compiler, no game files). Strict in Node, every record
+#            consistent; then in Chrome plain, with scale=2 and 4, aniso=16, both, and present=display: what the app
+#            wrote into a target and drew on whole pixels reads back the same each time (fixtures/d3d9/expected.txt),
+#            a render scale puts pixels between two colours on a slanted edge and in a target read back, its shot is
+#            that many times the size and, averaged, the plain one but for the edges, anisotropy shows level 0 of
+#            the ground's texture on more pixels, and the display-pixel present leaves the frame as it was. The old
+#            draw and ring reader (SW_GPU_DRAWS=before) give the same lines in Node and the same shots, plain and at
+#            scale=2. Skipped without llvm-mingw. Not a default step
 #   audio    tests/audio/run.sh: the XMA2 / Opus decoders (builds FFmpeg's the first time)
 #   wasapi   tests/audio/wasapi.sh: fixtures/wasapi (WASAPI's shared mode, polled and event-driven) in Node, strict:
 #            what it prints Wine's (fixtures/wasapi/expected.txt) on the virtual and the host's clock, its two tones
 #            the same samples on two runs, their course Wine's recording's when the oracle's is there; with --threads
 #            (each tone on a thread of its own) the same lines, and the recording several threads wrote (SW_AUDIO_WAV)
 #            the same two seconds and the same samples, twice
+#   winaudio tests/audio/winaudio.sh: fixtures/winaudio (winmm's wave output with its four kinds of callback, loops,
+#            pause and reset; DirectSound 8's buffers, Lock across the end, notifications and a buffer refilled by
+#            halves; COM's DirectSound class; msacm32; capture devices: none) as a 32-bit program in Node, strict: its
+#            lines fixtures/winaudio/expected.txt on the virtual clock (the host's: but the times), the tones of its
+#            recording fixtures/winaudio/tones.txt (tests/audio/tones.py), the same samples on two runs
+#   fmodex   tests/audio/fmodex.sh: fixtures/fmodex, a program of ours driving the user's own fmodex.dll (FMOD Ex
+#            4.44, from BioShock Remastered: FMODEX_DLL, its sound banks FMODEX_BANKS) lifted with it, in Node,
+#            strict, on the virtual clock, with each output FMOD has (DirectSound, WinMM, its own WAV writer, none,
+#            the one it picks, WASAPI: not there, as on Windows XP): what FMOD says, and the tones, the bank's sound
+#            and the reverb's tail in the recording at the times the program says. Skipped without the DLL
 #   rawinput tests/rawinput.sh: fixtures/rawinput (raw input as ezEngine reads it) in Node, strict, playing its
 #            session: each key and mouse event as WM_INPUT and as the legacy message (and TranslateMessage's
 #            WM_CHAR), then with RIDEV_NOLEGACY and
@@ -373,6 +492,17 @@
 #            fixtures/memory64 built as wasm64 (tools/build-app.sh WIDTH=wasm64), in Node, at 3.9 to 12 GiB touched
 #            sparsely: what it prints must be what it prints under Wine (fixtures/memory64/expected.txt). Skipped
 #            without the wasm64 C library (tools/setup-toolchain.sh wasm64). Not a default step
+#   seh32    fixtures/seh32 on the runtime's own msvcrt.dll: seh.exe (the fs:[0] chain by hand, a raise inside a
+#            handler, __try with __except and __finally through _except_handler3, setjmp and longjmp) and eh.exe (C++
+#            exceptions with the MSVC ABI through __CxxFrameHandler3: by value, by reference, base classes, throw;,
+#            destructors over several frames, in a catch block, through qsort, std::exception, a thread), built by
+#            clang for i686-pc-windows-msvc; what they print must be fixtures/seh32/expected-*.txt, which is what
+#            the same exe files print on Windows (.github/workflows/seh32-windows.yml runs them there); then the
+#            ways to end (no handler, an uncaught C++ exception) must say what was raised
+#   seh32dll the same two programs importing Microsoft's msvcr110.dll, which is lifted beside them: its
+#            _except_handler3, __CxxFrameHandler3, _CxxThrowException, _setjmp3 and longjmp run as lifted code over
+#            the runtime's RaiseException and RtlUnwind, and must print the same; and eh.exe catches what
+#            msvcp110.dll's code throws. Skipped without the two DLLs in VC110 (default ~/games/vc110)
 #   launcher launcher/shell/test/smoke.mjs: PISCO Play (Electron) in a window, under Xvfb with metacity when there is no
 #            screen: the window from a pisco:// link, isolation and WebGPU, a second instance's link, Doom's first
 #            frame (the official image, pulled), the server it starts stopped on quit. Skipped without
@@ -380,7 +510,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls win32 win64 ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv shadow folded"
+default="guard build layout gen pagebuild spec store bigapp relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls win32 win32api win64 seh32 seh32dll ucrt wasapi winaudio rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats pipelines d3d11pipes d3d11pipesgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -410,6 +540,7 @@ build() {
   local CXX32=$MINGW/bin/i686-w64-mingw32-clang++; mkdir -p fixtures/dll/game32
   "$CXX32" -O2 -static -shared fixtures/dll/lib.cpp -o fixtures/dll/game32/gamelib.dll -Wl,--out-implib,fixtures/dll/game32/libgamelib.a || return 1
   "$CXX32" -O2 -static fixtures/dll/main.cpp -o fixtures/dll/game32/title.exe -Lfixtures/dll/game32 -lgamelib || return 1
+  mkdir -p out/cxx32; "$CXX32" -O2 -static fixtures/cxx/eh.cpp -o out/cxx32/eh.exe || return 1   # (C++ exceptions with DWARF unwinding)
   fixtures/x87/build.sh out/x87 > /dev/null || return 1
   fixtures/crt32/build.sh out/crt32 > /dev/null || return 1
   fixtures/mmx/build.sh out/mmx > /dev/null || return 1
@@ -418,6 +549,12 @@ build() {
   # the MSVC-ABI exceptions app, when clang-cl is there (tests/gfx/st.sh runs it)
   local msvc=""; if command -v clang-cl > /dev/null && command -v lld-link > /dev/null; then fixtures/msvc/build.sh || return 1; msvc=", msvc's eh"; fi
   echo "built hello threads bench cxx dll switch crt64$msvc, and hello, dll, x87 and crt32 as 32-bit programs"
+}
+guard() { # the check's own cases, then the check on this checkout (and the commits since GUARD_BASE)
+  local ok=0
+  node tests/guard.mjs || ok=1
+  node tools/guard.mjs --personal || ok=1
+  return $ok
 }
 win64() {
   tools/build-app.sh out/crt64/crt64.exe out/crt64/wasm > out/crt64.build.log 2>&1 || { echo "crt64: build failed (out/crt64.build.log)"; return 1; }
@@ -442,11 +579,15 @@ win32() {
   SW_STRICT=1 node web/run-node.mjs out/x87/wasm/app.wasm out/x87/x87.exe > out/x87/got.txt 2>&1
   if cmp -s out/x87/got.txt fixtures/x87/expected.txt; then echo "x87: $(wc -l < fixtures/x87/expected.txt) lines equal what it prints under Wine"
   else echo "x87: differs from what it prints under Wine (< ours, > Wine):"; diff out/x87/got.txt fixtures/x87/expected.txt | head -12; ok=1; fi
-  # the 32-bit exe and its DLL: all but the last check (a C++ exception thrown in the DLL: mingw's DWARF unwinding
-  # for 32-bit code is not dispatched yet; MSVC's, which Windows games use, is T1's)
+  # the 32-bit exe and its DLL, the last check a C++ exception thrown in the DLL and caught in the exe: llvm-mingw's
+  # DWARF unwinder (libunwind, linked into each image) runs as lifted code and jumps to the landing pad, which the
+  # lifter found in .eh_frame (crates/lifter/src/eh32.rs). Then fixtures/cxx as a 32-bit program, the same way
   tools/build-app.sh fixtures/dll/game32/title.exe out/dll32 > out/dll32.build.log 2>&1 || { echo "dll32: build failed (out/dll32.build.log)"; return 1; }
   out=$(SW_STRICT=1 timeout 120 node web/run-node.mjs out/dll32/app.wasm fixtures/dll/game32/title.exe 2>&1); pass=$(grep -c '^\[PASS\]' <<<"$out")
-  echo "dll32: $pass passed, the exception across the DLL not yet (32-bit DWARF unwinding)"; [ "$pass" = 6 ] || { tail -3 <<<"$out"; ok=1; }
+  echo "dll32: $pass passed, the last an exception thrown in the DLL and caught in the exe (DWARF unwinding)"; [ "$pass" = 7 ] || { tail -3 <<<"$out"; ok=1; }
+  tools/build-app.sh out/cxx32/eh.exe out/cxx32/wasm > out/cxx32.build.log 2>&1 || { echo "cxx32: build failed (out/cxx32.build.log)"; return 1; }
+  out=$(SW_STRICT=1 timeout 120 node web/run-node.mjs out/cxx32/wasm/app.wasm out/cxx32/eh.exe 2>&1); pass=$(grep -c '^\[PASS\]' <<<"$out")
+  echo "cxx32: $pass passed (C++ exceptions of a 32-bit llvm-mingw program)"; [ "$pass" = 7 ] || { tail -3 <<<"$out"; ok=1; }
   tools/build-app.sh out/mmx/mmx.exe out/mmx/wasm > out/mmx.build.log 2>&1 || { echo "mmx: build failed (out/mmx.build.log)"; return 1; }
   SW_STRICT=1 node web/run-node.mjs out/mmx/wasm/app.wasm out/mmx/mmx.exe > out/mmx/got.txt 2>&1
   if cmp -s out/mmx/got.txt fixtures/mmx/expected.txt; then echo "mmx: $(wc -l < fixtures/mmx/expected.txt) lines (MMX, and SSE on MMX registers) equal what it prints under Wine"
@@ -456,6 +597,57 @@ win32() {
   if cmp -s out/crt32/got.txt fixtures/crt32/expected.txt; then echo "crt32: $(wc -l < fixtures/crt32/expected.txt) lines (msvcrt.dll maths and printf, SList) equal what it prints under Wine"
   else echo "crt32: differs from what it prints under Wine (< ours, > Wine):"; diff out/crt32/got.txt fixtures/crt32/expected.txt | head -12; ok=1; fi
   return $ok
+}
+win32api() {
+  local d=out/win32api
+  fixtures/win32api/build.sh $d > /dev/null || { echo "win32api: does not compile"; return 1; }
+  RECIPE=fixtures/win32api/recipe.toml tools/build-app.sh $d/win32api.exe $d/wasm > out/win32api.build.log 2>&1 || { echo "win32api: build failed (out/win32api.build.log)"; return 1; }
+  SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win32api.exe > $d/got.txt 2>&1
+  if cmp -s $d/got.txt fixtures/win32api/expected.txt; then echo "win32api: $(wc -l < fixtures/win32api/expected.txt) lines (version, lstr*, atoms, folders, wide windows, XInput 1.3, DirectInput W, UCRT tables, Galaxy with no client) as expected"
+  else echo "win32api: differs from fixtures/win32api/expected.txt (< ours, > expected):"; diff $d/got.txt fixtures/win32api/expected.txt | head -12; return 1; fi
+  # the same program where the recipe's registry says Windows 7 SP1
+  RECIPE=fixtures/win32api/windows7/recipe.toml tools/build-app.sh $d/win32api.exe $d/wasm7 > out/win32api7.build.log 2>&1 || { echo "win32api: build failed (out/win32api7.build.log)"; return 1; }
+  SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm7/app.wasm $d/win32api.exe > $d/got7.txt 2>&1
+  if head -15 $d/got7.txt | cmp -s - fixtures/win32api/expected-windows7.txt; then echo "win32api: with a registry that says Windows 7 SP1 and four processors, the version functions say 6.1.7601 and the system's say four"
+  else echo "win32api: its version lines differ from fixtures/win32api/expected-windows7.txt (< ours, > expected):"; head -15 $d/got7.txt | diff - fixtures/win32api/expected-windows7.txt | head -12; return 1; fi
+  # the same program marked large-address-aware: its regions go above 2 GiB
+  RECIPE=fixtures/win32api/recipe.toml tools/build-app.sh $d/win32api-laa.exe $d/wasm-laa > out/win32api-laa.build.log 2>&1 || { echo "win32api: build failed (out/win32api-laa.build.log)"; return 1; }
+  SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm-laa/app.wasm $d/win32api-laa.exe > $d/got-laa.txt 2>&1
+  if grep -qx 'VirtualAlloc, 512 MiB reserved at a time: four or more 1, one of them above 2 GiB 1' $d/got-laa.txt && [ "$(diff $d/got.txt $d/got-laa.txt | grep -c '^[<>]')" = 2 ]; then echo "win32api: marked large-address-aware, it is given regions above 2 GiB, and nothing else differs"
+  else echo "win32api: marked large-address-aware (< as it is, > marked):"; diff $d/got.txt $d/got-laa.txt | head -12; return 1; fi
+}
+# fixtures/seh32 (exceptions of 32-bit Windows programs): seh.exe and eh.exe built for the C runtime DLL $2, lifted
+# in $1 (with the DLLs put there, if any) and run; what they print must be expected-*.txt, and each way to end must
+# say what was raised
+seh32_run() {
+  local d=$1 crt=$2 ok=0 e m want out
+  fixtures/seh32/build.sh "$d" "$crt" > /dev/null || { echo "seh32: does not compile"; return 1; }
+  for e in seh eh; do
+    BASE=windows-x86 tools/build-app.sh "$d/$e.exe" "$d/$e" > "$d/$e.build.log" 2>&1 || { echo "$e.exe: build failed ($d/$e.build.log)"; return 1; }
+    SW_STRICT=1 timeout 300 node web/run-node.mjs "$d/$e/app.wasm" "$d/$e.exe" 2>&1 | tr -d '\r' > "$d/$e.got.txt"
+    if cmp -s "$d/$e.got.txt" "fixtures/seh32/expected-$e.txt"; then echo "$e.exe with $crt: $(wc -l < "fixtures/seh32/expected-$e.txt" | tr -d ' ') lines equal fixtures/seh32/expected-$e.txt"
+    else echo "$e.exe with $crt: differs from fixtures/seh32/expected-$e.txt (< ours, > expected):"; diff "$d/$e.got.txt" "fixtures/seh32/expected-$e.txt" | head -12; ok=1; fi
+  done
+  while IFS='|' read -r e m want; do
+    out=$(SW_STRICT=1 timeout 120 node web/run-node.mjs "$d/$e/app.wasm" "$d/$e.exe" "$m" 2>&1 | tr -d '\r')
+    if grep -qF "$want" <<<"$out" && ! grep -q 'not reached' <<<"$out"; then :; else echo "$e.exe $m with $crt: no \"$want\" in:"; tail -4 <<<"$out"; ok=1; fi
+  done <<'ENDS'
+seh|unhandled|unhandled exception 0xe0000042 at 0x
+seh|filter|the raise returned
+seh|noncontinuable|a handler continued the noncontinuable exception 0xe0000044
+eh|unhandled|unhandled C++ exception (.?AUValue@@) thrown at 0x
+eh|rethrow|unhandled C++ `throw;` with no exception being handled
+ENDS
+  [ $ok = 0 ] && echo "the 5 ways to end (no handler, a top filter that continues, a noncontinuable exception continued, an uncaught C++ exception, a rethrow with nothing thrown) say what was raised"
+  return $ok
+}
+seh32() { seh32_run out/seh32 msvcrt.dll; }
+seh32dll() { # the same programs importing Microsoft's msvcr110.dll, lifted beside them with msvcp110.dll ($VC110: never in the repository)
+  local d=out/seh32dll out; mkdir -p $d; cp "$VC110/msvcr110.dll" "$VC110/msvcp110.dll" $d/ || return 1
+  seh32_run $d msvcr110.dll || return 1
+  out=$(SW_STRICT=1 timeout 120 node web/run-node.mjs $d/eh/app.wasm $d/eh.exe library 2>&1 | tr -d '\r')
+  if [ "$out" = "$(cat fixtures/seh32/expected-library.txt)" ]; then echo "eh.exe library: what msvcp110.dll's code throws is caught in the program"
+  else echo "eh.exe library: differs from fixtures/seh32/expected-library.txt:"; tail -6 <<<"$out"; return 1; fi
 }
 ucrt() {
   local d=out/ucrt
@@ -830,18 +1022,22 @@ gdi() {
 nd_session() { SW_STRICT=1 SW_CLOCK=16667 SW_D3D9_STATS=1 SW_SESSION=recipes/narbacular-drop/sessions/menu-to-level.json timeout 600 node web/run-node.mjs out/nd/app.wasm "$ND/Narbacular Drop.exe"; }
 ND=${ND:-$HOME/.pisco/oracle/prefix-narbacular-drop/drive_c/Program Files (x86)/Narbacular Drop}
 D3DX_DLL=${D3DX_DLL:-$HOME/untrusted/tag/cab/d3dx9_35.dll}
+FMODEX_DLL=${FMODEX_DLL:-$HOME/games/bioshock-remastered/Build/Final/fmodex.dll}
 REDIST=${REDIST:-$HOME/untrusted/vcredist/x/Contents/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT}; export REDIST
 WINSDK=${WINSDK:-$HOME/winsdk}
 SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.zip}
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
+VC110=${VC110:-$HOME/games/vc110}
 for s in ${*:-$default}; do case $s in
+  guard)  LINES_SHOWN=2 step guard guard ;;
   build)  step build build ;;
   layout) step layout tests/layout.sh ;;
   gen)    step gen tests/gen.sh ;;
   pagebuild) if rustup target list --installed 2> /dev/null | grep -qx wasm32-wasip1; then LINES_SHOWN=7 step pagebuild pagebuild; else echo "skip  pagebuild: no wasm32-wasip1 target (tools/setup-toolchain.sh rust)"; fi ;;
   spec) step spec tests/spec.sh ;;
   store) step store tests/store.sh ;;
+  bigapp) LINES_SHOWN=3 step bigapp tests/bigapp.sh ;;
   relay) step relay node tests/relay.mjs ;;
   node)   LINES_SHOWN=8 step node tests/regress.sh ;;
   bench)  step bench bench ;;
@@ -857,8 +1053,11 @@ for s in ${*:-$default}; do case $s in
   a64svc) if command -v clang > /dev/null; then LINES_SHOWN=2 step a64svc tests/a64svc/run.sh; else echo "skip  a64svc: no clang"; fi ;;
   a64bench) if clang -print-targets 2> /dev/null | grep -q aarch64 && command -v ld.lld > /dev/null; then step a64bench tests/a64bench/run.sh; else echo "skip  a64bench: no clang with its AArch64 target, or no ld.lld"; fi ;;
   a64calls) if clang -print-targets 2> /dev/null | grep -q aarch64 && clang -print-targets 2> /dev/null | grep -q wasm32 && command -v ld.lld > /dev/null; then step a64calls tests/a64calls/run.sh; else echo "skip  a64calls: no clang with its AArch64 and wasm32 targets, or no ld.lld"; fi ;;
-  win32)  LINES_SHOWN=4 step win32 win32 ;;
+  win32)  LINES_SHOWN=6 step win32 win32 ;;
+  win32api) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=3 step win32api win32api; else echo "skip  win32api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   win64)  step win64 win64 ;;
+  seh32)  if [ -x "$MINGW/bin/clang" ] && [ -x "$MINGW/bin/lld-link" ]; then LINES_SHOWN=3 step seh32 seh32; else echo "skip  seh32: no llvm-mingw in MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
+  seh32dll) if [ -f "$VC110/msvcr110.dll" ] && [ -f "$VC110/msvcp110.dll" ]; then LINES_SHOWN=4 step seh32dll seh32dll; else echo "skip  seh32dll: no msvcr110.dll and msvcp110.dll in VC110=$VC110 (the x86 files of Microsoft's Visual C++ 2012 redistributable: not ours to ship)"; fi ;;
   ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   dos)    step dos bash tests/dos.sh ;;
   atari2600) step atari2600 bash tests/atari2600.sh ;;
@@ -896,6 +1095,8 @@ for s in ${*:-$default}; do case $s in
           elif ! command -v naga > /dev/null; then echo "skip  dxbc: naga is not installed (tools/setup-toolchain.sh naga)"
           elif [ ! -x "${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  dxbc: no llvm-mingw (tools/setup-toolchain.sh mingw)"
           else LINES_SHOWN=5 step dxbc tests/dxbc.sh; fi ;;
+  dxbcdiff) LINES_SHOWN=2 step dxbcdiff tests/dxbcdiff.sh ;;
+  dxbcgame) if [ -n "${DXBC_GAME:-}" ] && [ -e "$DXBC_GAME" ]; then LINES_SHOWN=2 step dxbcgame tests/dxbcgame.sh "$DXBC_GAME"; else echo "skip  dxbcgame: no game shaders at DXBC_GAME=${DXBC_GAME:-}"; fi ;;
   sm)     if command -v naga > /dev/null; then step sm tests/gfx/d3d9-sm.sh ${SM_CAPTURED:+$SM_CAPTURED/*}; else echo "skip  sm: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
   gdi)    LINES_SHOWN=5 step gdi gdi ;;
   d3dreflect) step d3dreflect d3dreflect ;;
@@ -903,10 +1104,13 @@ for s in ${*:-$default}; do case $s in
   proofs) if [ -d "${PROOFS_TOOLS:-$HOME/tools/proofs}" ]; then LINES_SHOWN=8 step proofs tools/proofs/run.sh; else echo "skip  proofs: no provers in ${PROOFS_TOOLS:-$HOME/tools/proofs} (tools/proofs/setup.sh)"; fi ;;
   spirv)  LINES_SHOWN=2 step spirv node tests/spirv.mjs ;;
   shadow) step shadow node tests/shadow.mjs ;;
+  sent) step sent node tests/sent.mjs ;;
+  pipelines) step pipelines node tests/pipelines.mjs ;;
   folded) step folded node tests/folded.mjs ;;
   d3dx)   if [ -f "$D3DX_DLL" ]; then step d3dx d3dx; else echo "skip  d3dx: no d3dx9_35.dll in D3DX_DLL=$D3DX_DLL (Tag's installer has one)"; fi ;;
   ndgfx)  if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=16 ND=$ND step ndgfx tests/gfx/nd.sh; else echo "skip  ndgfx: the game is not installed (ND=$ND)"; fi ;;
   ndplay) if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=16 ND=$ND step ndplay tests/gfx/ndplay.sh; else echo "skip  ndplay: the game is not installed (ND=$ND)"; fi ;;
+  galaxy) if why=$(tests/galaxy.sh can); then LINES_SHOWN=5 step galaxy tests/galaxy.sh; else echo "skip  galaxy: $why"; fi ;;
   tag)    if [ -f "${TAG_SETUP:-$HOME/games/Tag_setup.exe}" ]; then LINES_SHOWN=10 step tag tests/gfx/tag.sh; else echo "skip  tag: no installer at TAG_SETUP=${TAG_SETUP:-$HOME/games/Tag_setup.exe}"; fi ;;
   tagplay) if [ -f out/img-tag/index.json ]; then LINES_SHOWN=4 step tagplay tests/gfx/tagplay.sh; else echo "skip  tagplay: out/img-tag is not built (the tag step builds it)"; fi ;;
   doom)   LINES_SHOWN=4 step doom tests/gfx/doom.sh ;;
@@ -920,6 +1124,7 @@ for s in ${*:-$default}; do case $s in
           else LINES_SHOWN=3 step pbr tests/gfx/pbr.sh; fi ;;
   images) LINES_SHOWN=9 step images tests/images.sh ;;
   demo)   if [ -f out/images/linux-demo/index.json ]; then step demo tests/demo.sh; else echo "skip  demo: out/images/linux-demo is not built (tools/build-linux-demo.sh, then pisco build recipes/linux-demo)"; fi ;;
+  bioshock) if [ -f "${BIOSHOCK_DIR:-$HOME/games/bioshock-remastered}/Build/Final/BioshockHD.exe" ]; then LINES_SHOWN=3 step bioshock tests/gfx/bioshock.sh; else echo "skip  bioshock: no installed game at BIOSHOCK_DIR=${BIOSHOCK_DIR:-$HOME/games/bioshock-remastered}"; fi ;;
   mohaa)  if [ -f "${MOHAA_ZIP:-$HOME/games/mohaaspdemo.zip}" ]; then LINES_SHOWN=4 step mohaa tests/gfx/mohaa.sh; else echo "skip  mohaa: no download at MOHAA_ZIP=${MOHAA_ZIP:-$HOME/games/mohaaspdemo.zip}"; fi ;;
   mohaagfx) if [ -f out/img-mohaa/index.json ]; then LINES_SHOWN=5 step mohaagfx tests/gfx/mohaa-chrome.sh; else echo "skip  mohaagfx: out/img-mohaa is not built (the mohaa step builds it)"; fi ;;
   glffp)  if command -v naga > /dev/null; then step glffp tests/gfx/gl-ffp.sh; else echo "skip  glffp: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
@@ -934,6 +1139,33 @@ for s in ${*:-$default}; do case $s in
           elif [ ! -x "${WINE_HOME:-$HOME/opt/wine-11.22-amd64-wow64}/bin/wine" ]; then echo "skip  d3d11w64: no Wine (tools/oracle-wine/setup.sh)"
           elif [ ! -d "${WASM64_SYSROOT:-$HOME/tools/wasm64-sysroot-34.1}" ]; then echo "skip  d3d11w64: no wasm64 C library (tools/setup-toolchain.sh wasm64)"
           else export D3DCOMPILER; D3D11_WIDTH=wasm64 LINES_SHOWN=5 step d3d11w64 tests/gfx/d3d11.sh; fi ;;
+  d3d11x86) if [ ! -f "${D3DCOMPILER:=$HOME/oracle/ez/ezEngine.Release.26.9.0/Output/Bin/WinVs2026Dev64/d3dcompiler_47.dll}" ]; then echo "skip  d3d11x86: no d3dcompiler_47.dll at D3DCOMPILER=$D3DCOMPILER (ezEngine's release has it)"
+          elif [ ! -x "${WINE_HOME:-$HOME/opt/wine-11.22-amd64-wow64}/bin/wine" ]; then echo "skip  d3d11x86: no Wine (tools/oracle-wine/setup.sh)"
+          else export D3DCOMPILER; D3D11_ARCH=i686 LINES_SHOWN=4 step d3d11x86 tests/gfx/d3d11.sh; fi ;;
+  d3d11many) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11many: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11MANY_PARTS=node LINES_SHOWN=5 step d3d11many tests/gfx/d3d11-many.sh; fi ;;
+  d3d11formats) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11formats: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11FORMATS_PARTS=node LINES_SHOWN=3 step d3d11formats tests/gfx/d3d11-formats.sh; fi ;;
+  d3d11formatsgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11formatsgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11FORMATS_PARTS=chrome LINES_SHOWN=3 step d3d11formatsgfx tests/gfx/d3d11-formats.sh; fi ;;
+  d3d11manygfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11manygfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11MANY_PARTS=chrome LINES_SHOWN=5 step d3d11manygfx tests/gfx/d3d11-many.sh; fi ;;
+  d3d11pools) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11pools: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11POOLS_PARTS=node LINES_SHOWN=5 step d3d11pools tests/gfx/d3d11-pools.sh; fi ;;
+  d3d11poolsgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11poolsgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11POOLS_PARTS=chrome LINES_SHOWN=5 step d3d11poolsgfx tests/gfx/d3d11-pools.sh; fi ;;
+  d3d11cbs) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11cbs: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11CBS_PARTS=node LINES_SHOWN=5 step d3d11cbs tests/gfx/d3d11-cbs.sh; fi ;;
+  d3d11cbsgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11cbsgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11CBS_PARTS=chrome LINES_SHOWN=5 step d3d11cbsgfx tests/gfx/d3d11-cbs.sh; fi ;;
+  d3d11pipes) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11pipes: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11PIPES_PARTS=node LINES_SHOWN=2 step d3d11pipes tests/gfx/d3d11-pipes.sh; fi ;;
+  d3d11pipesgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11pipesgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11PIPES_PARTS=chrome LINES_SHOWN=4 step d3d11pipesgfx tests/gfx/d3d11-pipes.sh; fi ;;
+  gpureplay) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  gpureplay: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW GPU_REPLAY_PARTS=node LINES_SHOWN=5 step gpureplay tests/gfx/gpu-replay.sh; fi ;;
+  gpureplaygfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  gpureplaygfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW GPU_REPLAY_PARTS=chrome LINES_SHOWN=5 step gpureplaygfx tests/gfx/gpu-replay.sh; fi ;;
   vulkan) if ! command -v glslangValidator > /dev/null; then echo "skip  vulkan: no glslangValidator (glslang)"
           elif [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  vulkan: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=2 step vulkan tests/gfx/vulkan.sh; fi ;;
@@ -944,8 +1176,14 @@ for s in ${*:-$default}; do case $s in
   rtshaders) if [ ! -f "${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}" ]; then echo "skip  rtshaders: no ezEngine release at EZ_ZIP=${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}"
           elif [ ! -x "${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  rtshaders: no llvm-mingw (tools/setup-toolchain.sh mingw)"
           else LINES_SHOWN=4 step rtshaders tests/gfx/runtime-shaders.sh; fi ;;
+  picture) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  picture: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW LINES_SHOWN=2 step picture tests/gfx/picture.sh; fi ;;
   audio)  step audio tests/audio/run.sh ;;
   wasapi) LINES_SHOWN=3 step wasapi tests/audio/wasapi.sh ;;
+  winaudio) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=3 MINGW=$MINGW step winaudio tests/audio/winaudio.sh; else echo "skip  winaudio: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
+  fmodex) if [ ! -f "$FMODEX_DLL" ]; then echo "skip  fmodex: no fmodex.dll at FMODEX_DLL=$FMODEX_DLL (BioShock Remastered's Build/Final has one)"
+          elif [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  fmodex: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else LINES_SHOWN=4 MINGW=$MINGW FMODEX_DLL=$FMODEX_DLL step fmodex tests/audio/fmodex.sh; fi ;;
   rawinput) step rawinput tests/rawinput.sh ;;
   clockthreads) step clockthreads tests/clockthreads.sh ;;
   memory64) LINES_SHOWN=8 step memory64 bash tests/memory64/run.sh ;;

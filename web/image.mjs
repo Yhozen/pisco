@@ -73,7 +73,10 @@ export function settings(config) {
   // (Hermes without its concurrent collector), and 32 workers starting beside it on 4 cores put its first frame
   // 0.45 s later in Chrome)
   const pool = config.os === 'react-native' ? 2 : undefined;
-  return { name: config.name, text: linux && !android, draws, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], display: config.run.display || null, env, pool };
+  // (pipelines: the recipe's [shaders] pipeline_wait, the GPU back end's policy unless the page's &pipelines= says
+  // another: web/gpu/pipelines.js)
+  const pipelines = config.run.pipeline_wait == null ? null : String(config.run.pipeline_wait);
+  return { name: config.name, text: linux && !android, draws, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], display: config.run.display || null, env, pool, pipelines };
 }
 // A name the runtime asks its host for (rt/vfs.c): "c:/<path>" is on the drive, anything else is in the app's folder
 export function driveName(name, folder) {
@@ -136,7 +139,7 @@ export class Drive {
     const parent = this.#parent(e.name), old = this.nodes.get(lower);
     if (e.dir && old?.dir) return;
     const node = e.dir ? { dir: true, name: base, children: new Map() } : e.link !== undefined ? { dir: false, name: base, size: 0, link: e.link }
-      : { dir: false, name: base, size: e.size, offset: e.offset, layer: k, read: layer?.read, exec: !!e.exec, sha256: e.sha256, mtime: e.mtime || 0, pieces: e.pieces };
+      : { dir: false, name: base, size: e.size, offset: e.offset, layer: k, read: layer?.read, file: layer?.file, exec: !!e.exec, sha256: e.sha256, mtime: e.mtime || 0, pieces: e.pieces };
     if (e.link !== undefined) this.links = true;
     this.nodes.set(lower, node); parent.children.set(this.#key(base), node);
   }
@@ -206,7 +209,12 @@ export function driveIndex(drive, hashOf, piecesOf = null) {
 
 // ---- Node: an image in a folder ----
 // { config, manifest, digest, settings, drive, wasm (bytes; with { wasm: false } not read) }. Every blob is checked
-// against its digest unless { verify: false } (the workers of a process that has checked them).
+// against its digest unless { verify: false } (the workers of a process that has checked them), but a file layer
+// larger than CHECK_LAYER: the app reads its files by their offsets, when it asks for them, and the layer is not read
+// through first (22 GB took 20 s and filled the page cache: docs/images.md#large-apps). Its headers are read; the
+// builder hashed it as it wrote it, and a server that sends its files gives each one's sha256 (drive.json), which the
+// page checks. Each layer's `file` is its blob's path (tools/serve.mjs sends a file's bytes from there)
+export const CHECK_LAYER = 1 << 30;
 export async function openImageDir(dir, { verify = true, wasm = true } = {}) {
   const fs = await import('node:fs'), path = await import('node:path'), crypto = await import('node:crypto');
   const file = (rel) => path.join(dir, rel);
@@ -223,10 +231,10 @@ export async function openImageDir(dir, { verify = true, wasm = true } = {}) {
   const { layers, module } = checkManifest(manifest);
   const config = checkConfig(json(manifest.config.digest));
   const drive = new Drive(layers.map((l) => {
-    check(l.digest);
-    const fd = fs.openSync(file(blobPath(l.digest)), 'r');
+    if (l.size <= CHECK_LAYER) check(l.digest);
+    const f = file(blobPath(l.digest)), fd = fs.openSync(f, 'r');
     const read = (offset, length) => { const b = Buffer.alloc(length); fs.readSync(fd, b, 0, length, offset); return new Uint8Array(b.buffer, b.byteOffset, length); };
-    return { entries: parseTar(read, l.size), read };
+    return { entries: parseTar(read, l.size), read, file: f };
   }), { caseSensitive: CASE_SENSITIVE.has(config.os) });
   let bytes = null;
   if (wasm) { check(module.digest); bytes = fs.readFileSync(file(blobPath(module.digest))); }

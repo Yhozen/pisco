@@ -35,13 +35,14 @@ pub struct Opts { pub recipe: PathBuf, pub source: Option<PathBuf>, pub out: Opt
     /// inputs named on the command line: --input <id>=<path> (and --with <ID>=<folder>), matched without regard to case
     pub with: Vec<(String, PathBuf)> }
 /// What a file of the builder's machine is on a drive with modes and links (`modes`: a Linux drive) or without:
-/// its target if it is a link, else its bytes and whether it is executable
-pub enum Found { Link(String), File(Vec<u8>, bool) }
+/// its target if it is a link, else a file and whether it is executable (its bytes are read when they are needed,
+/// a MiB at a time: oci::file_sha256, the layer's tar)
+pub enum Found { Link(String), File(bool) }
 pub fn found(p: &Path, modes: bool) -> R<Found> {
     let m = io(std::fs::symlink_metadata(p), p)?;
     if modes && m.file_type().is_symlink() { return Ok(Found::Link(io(std::fs::read_link(p), p)?.to_string_lossy().into_owned())); }
     let exec = modes && executable(&io(std::fs::metadata(p), p)?);
-    Ok(Found::File(io(std::fs::read(p), p)?, exec))
+    Ok(Found::File(exec))
 }
 /// Whether the owner may run a file (WASI's files have no modes: none is)
 #[cfg(unix)]
@@ -62,7 +63,7 @@ pub fn ended(p: i32) -> bool { p as u32 != pid() && unsafe { libc::kill(p, 0) } 
 #[cfg(not(unix))]
 pub fn ended(_: i32) -> bool { false }
 fn digest_line(rel: &str, p: &Path, modes: bool) -> R<(String, char, String)> {
-    Ok(match found(p, modes)? { Found::Link(t) => (rel.to_string(), 'l', t), Found::File(d, x) => (rel.to_string(), if x { 'x' } else { 'f' }, oci::sha256(&d)) })
+    Ok(match found(p, modes)? { Found::Link(t) => (rel.to_string(), 'l', t), Found::File(x) => (rel.to_string(), if x { 'x' } else { 'f' }, oci::file_sha256(p)?) })
 }
 /// A folder's tree digest (docs/spec/image.md#the-tree-digest), over `only` of its files when they are named; with
 /// `modes`, its links and executable bits count (a Linux drive)
@@ -176,6 +177,30 @@ fn keep_input(src: &Path, sha: &str) -> R<()> {
     if std::fs::hard_link(src, &tmp).is_err() { io(std::fs::copy(src, &tmp), &tmp)?; }
     io(std::fs::rename(&tmp, &dst), &dst)
 }
+/// [[input.beside]]: the files an input reads beside it (an installer's .bin slices: docs/spec/recipe.md#files-beside-an-input),
+/// each found in the input's folder by its name (without regard to case), else in the store's inputs by its sha256; its
+/// size checked, then its sha256 (and kept in the store's inputs with `keep`). Each one's name (the recipe's) and place
+fn beside_files(i: &recipe::Input, src: &Path, keep: bool) -> R<Vec<(String, PathBuf)>> {
+    if i.beside.is_empty() { return Ok(Vec::new()); }
+    let dir = src.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let here: Vec<std::fs::DirEntry> = io(std::fs::read_dir(dir), dir)?.filter_map(|e| e.ok()).collect();
+    let names = i.beside.iter().map(|b| b.file.as_str()).collect::<Vec<_>>().join(", ");
+    let mut out = Vec::new();
+    for b in &i.beside {
+        let p = here.iter().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(&b.file)).map(|e| e.path())
+            .or_else(|| Some(input_cache().join(&b.sha256)).filter(|p| p.is_file()))
+            .ok_or(format!("input {}: {} is not beside {} (in {}), nor in the store's inputs: it reads its data from the files beside it ({names}); put them in its folder",
+                i.id, b.file, src.display(), dir.display()))?;
+        let size = io(std::fs::metadata(&p), &p)?.len();
+        if size != b.size { return Err(format!("input {}: {}: {size} bytes, the recipe says {}: {}", i.id, p.display(), b.size, if size < b.size { "cut short (a download that did not finish?)" } else { "not the file the recipe is for" })); }
+        let sha = crate::toolchain::sha256_file(&p)?;
+        if sha != b.sha256 { return Err(format!("input {}: {}: sha256 {sha}, the recipe wants {}: not the file the recipe is for", i.id, p.display(), b.sha256)); }
+        if keep { keep_input(&p, &sha)?; }
+        out.push((b.file.clone(), p));
+    }
+    say(&format!("input {}: the files beside it ({names}) have the recipe's sizes and sha256s", i.id));
+    Ok(out)
+}
 /// Whether the app's drive has modes and links (a Linux drive: docs/spec/image.md#files)
 fn modes(r: &Recipe) -> bool { matches!(r.platform.as_str(), "linux-x64" | "microvm-x64" | "android-x64" | "ps5") }
 fn bound<'a>(with: &'a [(String, PathBuf)], id: &str) -> Option<&'a PathBuf> { with.iter().find(|(n, _)| n.eq_ignore_ascii_case(id)).map(|x| &x.1) }
@@ -217,8 +242,9 @@ fn tmp_name(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(
 pub fn partial_name(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(".partial"); PathBuf::from(s) }
 
 // ---- 1. the source ----
-/// `times`: a zip step's files' modification times (seconds since 1970), by their path here; any other file has none
-pub struct Extracted { pub files: BTreeMap<String, PathBuf>, pub dirs: Vec<String>, pub app_guest: String, pub added: Vec<String>, pub times: BTreeMap<PathBuf, u64> }
+/// `times`: a zip step's files' modification times (seconds since 1970), by their path here; any other file has none.
+/// `dir`: the extraction's folder in the cache
+pub struct Extracted { pub files: BTreeMap<String, PathBuf>, pub dirs: Vec<String>, pub app_guest: String, pub added: Vec<String>, pub times: BTreeMap<PathBuf, u64>, pub dir: PathBuf }
 fn walk(dir: &Path, rel: &str, files: &mut Vec<(String, PathBuf)>, dirs: &mut Vec<String>) -> R<()> { walk_as(dir, rel, files, dirs, false) }
 /// With `links`, a symbolic link is an entry of its own (a Linux drive's), not what it points to
 fn walk_as(dir: &Path, rel: &str, files: &mut Vec<(String, PathBuf)>, dirs: &mut Vec<String>, links: bool) -> R<()> {
@@ -274,15 +300,32 @@ fn zip_time(z: &[u8], o: usize) -> u64 {
 /// extract = "zip": the archive's files (stored or deflated) into `to`; with `root`, only those under that folder of
 /// the archive, without it; with `only`, only those files and folders (paths below `root`: a folder takes everything
 /// below it), each where the archive has it. A name that leaves the folder (absolute, or with ..) is refused.
-/// Returns each file's modification time (zip_time), by its path below `to`.
+/// Returns each file's modification time (zip_time), by its path below `to`. The archive is read where it is: its
+/// central directory, then each entry (one file's bytes in memory at a time, not the archive's). Zip64 (an archive or
+/// an entry of 4 GiB and more) is refused.
 fn unzip(src: &Path, root: Option<&str>, only: &[String], to: &Path) -> R<Vec<(String, u64)>> {
-    let z = io(std::fs::read(src), src)?;
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = io(std::fs::File::open(src), src)?;
+    let len = io(file.metadata(), src)?.len();
+    let mut read_at = |at: u64, n: usize| -> R<Vec<u8>> {
+        let mut b = vec![0u8; n];
+        io(file.seek(SeekFrom::Start(at)), src)?;
+        file.read_exact(&mut b).map_err(|_| format!("{}: not a zip archive (cut short)", src.display()))?;
+        Ok(b)
+    };
+    // the end of central directory record: in the last 64 KiB + 22 bytes
+    let lo = len.saturating_sub(65557);
+    let tail = read_at(lo, (len - lo) as usize)?;
+    let e = (0..tail.len().saturating_sub(21)).rev().find(|&o| tail[o..o + 4] == [0x50, 0x4b, 5, 6]).ok_or(format!("{}: not a zip archive", src.display()))?;
+    let t16 = |o: usize| u16::from_le_bytes([tail[o], tail[o + 1]]) as usize;
+    let t32 = |o: usize| u32::from_le_bytes([tail[o], tail[o + 1], tail[o + 2], tail[o + 3]]) as u64;
+    let (count, cd_size, cd_at) = (t16(e + 10), t32(e + 12), t32(e + 16));
+    if count == 0xffff || cd_size == 0xffff_ffff || cd_at == 0xffff_ffff { return Err(format!("{}: a zip64 archive (4 GiB or more, or 65,535 entries or more): not read", src.display())); }
+    // the central directory, whole (its records only: a few hundred bytes a file)
+    let z = read_at(cd_at, cd_size as usize)?;
     let u16at = |o: usize| -> R<usize> { z.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize).ok_or(format!("{}: not a zip archive (cut short)", src.display())) };
     let u32at = |o: usize| -> R<usize> { z.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize).ok_or(format!("{}: not a zip archive (cut short)", src.display())) };
-    // the end of central directory record: in the last 64 KiB + 22 bytes
-    let lo = z.len().saturating_sub(65557);
-    let eocd = (lo..z.len().saturating_sub(21)).rev().find(|&o| z[o..o + 4] == [0x50, 0x4b, 5, 6]).ok_or(format!("{}: not a zip archive", src.display()))?;
-    let (count, mut o) = (u16at(eocd + 10)?, u32at(eocd + 16)?);
+    let mut o = 0;
     let mut n = 0; let mut times = Vec::new();
     for _ in 0..count {
         let rec = o;
@@ -292,17 +335,20 @@ fn unzip(src: &Path, root: Option<&str>, only: &[String], to: &Path) -> R<Vec<(S
         let name = String::from_utf8_lossy(z.get(o + 46..o + 46 + nlen).ok_or("zip: cut short")?).replace('\\', "/");
         o += 46 + nlen + xlen + clen;
         if flags & 1 != 0 { return Err(format!("{}: {name} is encrypted", src.display())); }
+        if csize == 0xffff_ffff || size == 0xffff_ffff || local == 0xffff_ffff { return Err(format!("{}: {name}: a zip64 entry (4 GiB or more): not read", src.display())); }
         let rel = match root { Some(r) => match name.strip_prefix(r).and_then(|x| x.strip_prefix('/')) { Some(x) => x.to_string(), None => continue }, None => name.clone() };
         if rel.is_empty() { continue; }
         if !only.is_empty() && !only.iter().any(|o| rel.trim_end_matches('/') == o || rel.starts_with(&format!("{o}/"))) { continue; }
         if rel.starts_with('/') || rel.split('/').any(|p| p == ".." || p.contains(':')) { return Err(format!("{}: {name} leaves the folder", src.display())); }
         let dst = to.join(rel.trim_end_matches('/'));
         if name.ends_with('/') { io(std::fs::create_dir_all(&dst), &dst)?; continue; }
-        let data_at = local + 30 + u16at(local + 26)? + u16at(local + 28)?;
-        let raw = z.get(data_at..data_at + csize).ok_or(format!("{}: {name} cut short", src.display()))?;
+        let lh = read_at(local as u64, 30).map_err(|_| format!("{}: {name} cut short", src.display()))?;
+        let data_at = local as u64 + 30 + u16::from_le_bytes([lh[26], lh[27]]) as u64 + u16::from_le_bytes([lh[28], lh[29]]) as u64;
+        if data_at + csize as u64 > len { return Err(format!("{}: {name} cut short", src.display())); }
+        let raw = read_at(data_at, csize)?;
         let data = match method {
-            0 => raw.to_vec(),
-            8 => miniz_oxide::inflate::decompress_to_vec(raw).map_err(|e| format!("{}: {name}: {e:?}", src.display()))?,
+            0 => raw,
+            8 => miniz_oxide::inflate::decompress_to_vec(&raw).map_err(|e| format!("{}: {name}: {e:?}", src.display()))?,
             m => return Err(format!("{}: {name}: compression method {m} (only stored and deflate are read)", src.display())),
         };
         if data.len() != size { return Err(format!("{}: {name}: {} bytes, the archive says {size}", src.display(), data.len())); }
@@ -384,13 +430,13 @@ fn added(r: &Recipe, with: &[(String, PathBuf)]) -> R<(Vec<(String, PathBuf)>, S
         let list: Vec<_> = io(std::fs::read_dir(&dir), &dir)?.filter_map(|e| e.ok()).collect();
         for f in &a.files {
             let p = list.iter().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(f)).map(|e| e.path()).ok_or(format!("[[extract]] copy {f}: not in {} (input {})", dir.display(), a.from))?;
-            key.push_str(&format!("{to}/{f} {}\n", oci::sha256(&io(std::fs::read(&p), &p)?)));
+            key.push_str(&format!("{to}/{f} {}\n", oci::file_sha256(&p)?));
             out.push((format!("{to}/{f}"), p));
         }
     }
     Ok((out, key))
 }
-fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, PathBuf)]) -> R<Extracted> {
+fn extract(r: &Recipe, src: &Path, beside: &[(String, PathBuf)], sha: &str, cache: &Path, with: &[(String, PathBuf)]) -> R<Extracted> {
     let exe_guest = recipe::drive_path(&r.exe)?;
     let app_guest = match &r.source.app { Some(a) => recipe::drive_path(a)?, None => exe_guest.rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default() };
     // added files go into the extraction (the lifter takes the DLLs it finds beside the exe): its key says which
@@ -398,19 +444,25 @@ fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, Pat
     let suffix = if adds.is_empty() { String::new() } else { format!("-add-{}", &oci::sha256(add_key.as_bytes())[..16]) };
     // a zip step's root and files choose what is taken: they are in the folder's name, as the added files are
     let only = if r.source.only.is_empty() { String::new() } else { format!("-only-{}", &oci::sha256(format!("{:?}\n{}", r.source.root, r.source.only.join("\n")).as_bytes())[..16]) };
-    let dir = cache.join("extract").join(format!("{sha}-{}{only}{suffix}", r.source.extract));
+    // an innosetup step's language chooses a GOG Galaxy installer's files: it is in the folder's name too
+    let language = r.source.language.as_deref().unwrap_or(crate::installers::LANGUAGE);
+    let lang = if r.source.extract == "innosetup" { format!("-{language}") } else { String::new() };
+    let dir = cache.join("extract").join(format!("{sha}-{}{lang}{only}{suffix}", r.source.extract));
     let t = Instant::now();
     let step = crate::events::step("unpack", json!({ "kind": r.source.extract }));
     // a zip's files' times are kept beside them, in TIMES ("<seconds>\t<path>" a line); an extraction made before
     // pisco kept them is made again
     let zip = r.source.extract == "zip";
     if dir.is_dir() && zip && !dir.join(TIMES).is_file() { io(std::fs::remove_dir_all(&dir), &dir)?; }
+    // an extraction a build took into a layer (a large app's: KEEP_EXTRACTION) is made again; so is a folder's whose
+    // links are no longer the folder's files
+    if dir.join(CONSUMED).exists() || (dir.is_dir() && r.source.extract == "folder" && !links_current(&dir.join("app"), src)) { io(std::fs::remove_dir_all(&dir), &dir)?; }
     if dir.is_dir() { say(&format!("extract: cached ({})", dir.display())); step.cached(); } else {
         let tmp = tmp_name(&dir); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
         let mut times = Vec::new();
         match r.source.extract.as_str() {
             // read inside pisco, as innoextract 1.9 gives it (crates/pisco/src/installers.rs): no outside tool
-            "innosetup" => { crate::installers::innosetup(src, &tmp).map_err(|e| format!("{}: {e}", src.display()))?; }
+            "innosetup" => { crate::installers::innosetup(src, &r.primary.file, beside, &tmp, language).map_err(|e| format!("{}: {e}", src.display()))?; }
             "file" => {
                 let name = exe_guest.rsplit('/').next().unwrap();
                 io(std::fs::create_dir_all(tmp.join("app")), &tmp)?;
@@ -421,11 +473,14 @@ fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, Pat
                 let (mut fs, mut ds) = (Vec::new(), Vec::new()); walk_as(src, "", &mut fs, &mut ds, modes(r))?;
                 for d in ds { io(std::fs::create_dir_all(tmp.join("app").join(&d)), &tmp)?; }
                 io(std::fs::create_dir_all(tmp.join("app")), &tmp)?;
+                let mut copied = 0;
                 for (rel, p) in fs {
                     let dst = tmp.join("app").join(&rel);
-                    // a link stays a link on a Linux drive (its target as written); a file keeps its mode (std::fs::copy)
-                    match found(&p, modes(r))? { Found::Link(t) => io(symlink(&t, &dst), &dst)?, Found::File(..) => { io(std::fs::copy(&p, &dst), &p)?; } }
+                    // a link stays a link on a Linux drive (its target as written); a file is linked where the cache is on
+                    // the folder's disk (no second copy of an app of gigabytes: links_current), else copied with its mode
+                    match found(&p, modes(r))? { Found::Link(t) => io(symlink(&t, &dst), &dst)?, Found::File(..) => { if std::fs::hard_link(&p, &dst).is_err() { io(std::fs::copy(&p, &dst), &p)?; copied += 1; } } }
                 }
+                if copied > 0 { say(&format!("extract: {copied} files copied (the cache is not on the folder's disk, so they could not be linked)")); }
             }
             "zip" => { times = unzip(src, r.source.root.as_deref(), &r.source.only, &tmp.join("app"))?; }
             "wise" => unwise(r, src, &tmp)?,
@@ -435,6 +490,8 @@ fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, Pat
             let rel = if guest.eq_ignore_ascii_case(&app_guest) { "" } else { match guest.get(..app_guest.len() + 1) { Some(p) if p.eq_ignore_ascii_case(&format!("{app_guest}/")) => &guest[app_guest.len() + 1..], _ => return Err(format!("[[source.add]] {guest}: files are added in the app's folder ({app_guest}) or under it")) } };
             let dst = tmp.join("app").join(rel);
             if let Some(p) = dst.parent() { io(std::fs::create_dir_all(p), p)?; }
+            // (a folder's file there is a link to the user's own: replaced, never written through)
+            let _ = std::fs::remove_file(&dst);
             io(std::fs::copy(host, &dst), host)?;
             times.retain(|(t, _)| t != rel);   // a file the user adds has no time of its own
         }
@@ -452,9 +509,9 @@ fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, Pat
     }
     for e in io(std::fs::read_dir(&dir), &dir)?.filter_map(|e| e.ok()) {
         let top = e.file_name().to_string_lossy().into_owned();
-        if top == TIMES { continue; }
+        if top == TIMES || top == CONSUMED { continue; }
         let guest = if top == "app" { app_guest.clone() } else {
-            match r.source.map.get(&top) { Some(p) => recipe::drive_path(p)?, None => return Err(format!("the installer has files in {{{top}}}: say where they go in the first step's map = {{ {top} = 'C:\\...' }}")) }
+            match r.source.map.get(&top) { Some(p) if p == "-" => continue, Some(p) => recipe::drive_path(p)?, None => return Err(format!("the installer has files in {{{top}}}: say where they go in the first step's map = {{ {top} = 'C:\\...' }}")) }
         };
         let (mut fs, mut ds) = (Vec::new(), Vec::new());
         walk_as(&e.path(), "", &mut fs, &mut ds, modes(r))?;
@@ -463,10 +520,35 @@ fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, Pat
         for (rel, host) in fs { files.insert(join(&rel), host); }
     }
     for c in &r.source.cabs { uncab(c, &mut files, &mut dirs, &dir)?; }
-    Ok(Extracted { files, dirs, app_guest, added: add_key.lines().map(String::from).collect(), times })
+    Ok(Extracted { files, dirs, app_guest, added: add_key.lines().map(String::from).collect(), times, dir })
 }
 /// The file beside a zip's extraction that keeps its files' times
 const TIMES: &str = ".times";
+/// A large app's extraction (more files than this, in bytes) does not stay in the cache: its files are removed as its
+/// layer's tar is written, so that the disk holds one copy of the app and not two (docs/images.md#large-apps). A
+/// build then extracts it again; a folder's extraction is links, made again at once
+pub const KEEP_EXTRACTION: u64 = 2 << 30;
+/// In an extraction a build has begun to take into a layer: another build extracts again rather than find it short
+const CONSUMED: &str = ".consumed";
+/// The bytes of the files that are the extraction's own (not [files]' nor a cabinet's, kept beside it)
+fn extraction_bytes(ex: &Extracted) -> u64 {
+    ex.files.values().filter(|h| h.starts_with(&ex.dir)).filter_map(|h| std::fs::symlink_metadata(h).ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()
+}
+/// Whether a folder's extraction made of links (extract = "folder") is still the folder's: each file that is a link
+/// there is the same file as the folder's (its device and inode). A copy (the cache on another disk) is not checked
+#[cfg(unix)]
+fn links_current(app: &Path, src: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let (mut fs, mut ds) = (Vec::new(), Vec::new());
+    if walk_as(app, "", &mut fs, &mut ds, true).is_err() { return false; }
+    fs.iter().all(|(rel, p)| match std::fs::symlink_metadata(p) {
+        Ok(m) if m.is_file() && m.nlink() > 1 => std::fs::symlink_metadata(src.join(rel)).is_ok_and(|o| o.dev() == m.dev() && o.ino() == m.ino()),
+        Ok(_) => true,
+        Err(_) => false,
+    })
+}
+#[cfg(not(unix))]
+fn links_current(_: &Path, _: &Path) -> bool { true }
 /// What read this recipe's installers (the config's build.tools: provenance, not identity): the readers inside pisco
 fn tool_versions(r: &Recipe) -> serde_json::Value {
     let mut m = serde_json::Map::new();
@@ -529,7 +611,7 @@ fn compare(ex: &Extracted, other: &Path) -> R<()> {
     for (rel, h) in &ours {
         match theirs.iter().find(|(r, _)| r == rel) {
             None => lines.push(format!("only in the installer: {rel}")),
-            Some((_, p)) => { if io(std::fs::read(h), h)? == io(std::fs::read(p), p)? { same += 1 } else { lines.push(format!("differs: {rel} ({} bytes here, {} there)", h.metadata().map(|m| m.len()).unwrap_or(0), p.metadata().map(|m| m.len()).unwrap_or(0))) } }
+            Some((_, p)) => { if oci::file_sha256(h)? == oci::file_sha256(p)? { same += 1 } else { lines.push(format!("differs: {rel} ({} bytes here, {} there)", h.metadata().map(|m| m.len()).unwrap_or(0), p.metadata().map(|m| m.len()).unwrap_or(0))) } }
         }
     }
     for (rel, _) in &theirs { if !ours.contains_key(rel) { lines.push(format!("only in {}: {rel}", other.display())); } }
@@ -677,7 +759,7 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
     }
     images.sort(); images.dedup_by(|a, b| a.0 == b.0);
     let mut key = format!("lifter {}\n", t.lifter_hash);
-    for (n, p) in &images { key.push_str(&format!("image {n} {}\n", oci::sha256(&io(std::fs::read(p), p)?))); }
+    for (n, p) in &images { key.push_str(&format!("image {n} {}\n", oci::file_sha256(p)?)); }
     let mut args: Vec<String> = vec!["--split".into(), r.split.to_string()];
     // a cartridge has no header to know it by: the platform says what it is (crates/lifter/src/atari2600.rs)
     if r.platform == "atari-2600" || r.platform == "atari-800xl" { args.extend(["--platform".into(), r.platform.clone()]); }
@@ -865,9 +947,10 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
         folder_digest(&src, r.primary.files.as_deref(), modes(&r))?
     } else { crate::toolchain::sha256_file(&src)? };
     check_pin(&r.primary.pin, &sha, &format!("{} ({})", src.display(), r.primary.id))?;
+    let beside = beside_files(&r.primary, &src, o.keep_inputs)?;
     check.done();
     if o.keep_inputs && !r.primary.folder && matches!(r.primary.pin, Pin::Sha256(_)) { keep_input(&src, &sha)?; }
-    let mut ex = extract(&r, &src, &sha, &cache, &o.with)?;
+    let mut ex = extract(&r, &src, &beside, &sha, &cache, &o.with)?;
     if let Some(c) = &o.compare { compare(&ex, c)?; }
     // [files]: settings a setup step would write, put in the app's files (a file the installer has is replaced)
     for (place, text) in &r.files {
@@ -880,16 +963,20 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     // the app's files: its layer, and their tree digest against the recipe's lock (docs/spec/recipe.md#the-lock)
     let mut game = Tree::default();
     for d in &ex.dirs { if !d.is_empty() { game.dir(d); } }
-    for (g, h) in &ex.files { match found(h, modes(&r))? { Found::Link(t) => game.link(g, &t), Found::File(d, x) => game.file_time(g, d, x, ex.times.get(h).copied().unwrap_or(0)) } }
+    // (its files are read when they are hashed and when the layer is written, a MiB at a time: never held whole)
+    for (g, h) in &ex.files { match found(h, modes(&r))? { Found::Link(t) => game.link(g, &t), Found::File(x) => game.host_file(g, h, x, ex.times.get(h).copied().unwrap_or(0))? } }
     if base.os != "linux" && base.os != "microvm" {   // a Windows drive: names are one without regard to case
         let mut seen: BTreeMap<String, &String> = BTreeMap::new();
         for p in game.entries.keys() { if let Some(o) = seen.insert(p.to_ascii_lowercase(), p) { say(&format!("warning: the app's files have {o} and {p}, one name on a drive that does not tell case apart: the host finds one of them")); } }
     }
-    let (tree, tree_files) = game.digest();
+    let (tree, tree_files) = game.digest()?;
     lock(&r, &tree, tree_files, o.lock)?;
+    // a large app's extraction does not stay in the cache once its layer is written (KEEP_EXTRACTION)
+    let take = (extraction_bytes(&ex) > KEEP_EXTRACTION).then(|| ex.dir.clone());
     // [shaders]: the app's own shader bytecode, translated (a layer with the warm-up's, below)
     let translated = translate_shaders(root, &r, &ex, &cache, run)?;
     if o.files_only {
+        if let Some(d) = &take { io(std::fs::remove_dir_all(d), d)?; say(&format!("extract: {} removed from the cache (more than {} GiB of files: docs/images.md#large-apps)", d.display(), KEEP_EXTRACTION >> 30)); }
         say(&format!("{}: its files, {tree_files}, tree sha256:{tree}{} (--files-only: nothing compiled{})", r.name, if r.dir.join("recipe.lock").is_file() { ", the lock's" } else { "" }, if translated.is_some() { ", its shaders translated" } else { "" }));
         if crate::events::json() { crate::events::emit(json!({ "event": "built", "app": r.name, "tree": format!("sha256:{tree}"), "files": tree_files, "seconds": (start.elapsed().as_secs_f64() * 10.0).round() / 10.0 })); }
         else { println!("sha256:{tree}"); }
@@ -913,7 +1000,7 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     if programs.is_empty() { return Err(format!("{}: no program among the app's files", r.exe)); }
     let mut lifts: Vec<Option<Lifted>> = Vec::new(); let mut lift_of: BTreeMap<String, usize> = BTreeMap::new(); let mut by_sha: BTreeMap<String, usize> = BTreeMap::new();
     for (g, h) in &programs {
-        let sha = oci::sha256(&io(std::fs::read(h), h)?);
+        let sha = oci::file_sha256(h)?;
         let k = match by_sha.get(&sha) { Some(&k) => k, None => { if programs.len() > 1 { say(&format!("program /{g}")); } lifts.push(lift(&t, &r, h, &ex, &cache, None, run)?); by_sha.insert(sha, lifts.len() - 1); lifts.len() - 1 } };
         lift_of.insert(g.clone(), k);
     }
@@ -980,7 +1067,7 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     let (_, imports_c) = crate::gen::imports_of(root, lifted.bits, &lifted.dir, &source_paths, &|dll| run.api_table(root, dll))?;
     let features = r.cpu.clone().unwrap_or(base.cpu.clone());
     // (the registry is not built in: it reaches the runtime from the config)
-    let cpu_json = json!({ "cpu": { "features": features }, "quirks": { "heap_fill": r.heap_fill, "vsync": r.vsync_forced.then_some("forced") }, "run": { "display": r.display }, "registry": [] });
+    let cpu_json = json!({ "cpu": { "features": features, "processors": r.processors }, "quirks": { "heap_fill": r.heap_fill, "vsync": r.vsync_forced.then_some("forced") }, "run": { "display": r.display }, "registry": [] });
     let mut gen_files = vec![("imports.gen.c", imports_c), ("recipe.gen.c", crate::gen::recipe_c(Some(&cpu_json), Some("recipe.json"))?)];
     if !user_lifts.is_empty() {
         let decl: String = user_lifts.iter().map(|(n, _)| format!("extern const ProgramDef {n}_program;\n")).collect();
@@ -1034,6 +1121,12 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     // a 64-bit memory's maximum: 16 GiB, what the JS API allows. The high heap: the runtime's data at 4 GiB and its heap
     // after it, the images in the gap below (a 32-bit app's layout); the memory starts 64 MiB past 4 GiB
     let (mut initial, max): (u64, u64) = (64 << 20, if t.wasm64.is_some() { 16 << 30 } else { 4 << 30 });
+    // images that end high (BioShock Remastered's exe is linked at 0x10900000): the memory starts with room for the
+    // runtime's data above them. Below 48 MiB the 64 MiB every app starts with holds it
+    if lifted.bits == 32 || (lifted.linux && lifted.low < 0x1000_0000) {
+        let global_base = (lifted.high + 0xFFFFF) & !0xFFFFF;
+        if global_base + (16 << 20) > initial { initial = global_base + (64 << 20); }
+    }
     if high_heap { layout_flags = "--stack-first,-z,stack-size=8388608,--global-base=4294967296".into(); initial = (4 << 30) + (64 << 20); }
     let mut link: Vec<String> = target(&t);
     link.push("-pthread".into());
@@ -1075,18 +1168,19 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     let lay = Layout::create(&tmp_out)?;
     let mut layers = Vec::new();
     let base_tree = base_layer(root, &base, &cen)?;
-    layers.push(lay.put(LAYER, &base_tree.tar(), &[(ROLE, "base"), (TITLE, &base.reference())])?);
+    layers.push(file_layer(&lay, &base_tree, &cache, &out, &[(ROLE, "base"), (TITLE, &base.reference())], None)?);
     for l in &r.libraries {
         let mut tree = Tree::default();
         placeholders(&mut tree, &base, &cen.dlls_of(l), &format!("library {l} of {}", base.reference()));
-        layers.push(lay.put(LAYER, &tree.tar(), &[(ROLE, "library"), (TITLE, &format!("{}/{l}", base.reference()))])?);
+        layers.push(file_layer(&lay, &tree, &cache, &out, &[(ROLE, "library"), (TITLE, &format!("{}/{l}", base.reference()))], None)?);
     }
     // what is made of the user's files is theirs alone (docs/spec/distribution.md#what-may-be-published): every layer
     // of the app, unless each of its inputs is made here from this repository's sources (built_by)
     let own = |role: &'static str, title: String| -> Vec<(&'static str, String)> { let mut a = vec![(ROLE, role.to_string()), (TITLE, title)]; if local { a.push((LOCAL, "true".into())); } a };
     let put = |media: &str, data: &[u8], a: Vec<(&'static str, String)>| { let v: Vec<(&str, &str)> = a.iter().map(|(k, v)| (*k, v.as_str())).collect(); lay.put(media, data, &v) };
-    layers.push(put(LAYER, &game.tar(), own("app", r.name.clone()))?);
-    if let Some(t) = extra { layers.push(put(LAYER, &t.tar(), own("shaders", format!("{} shaders", r.name)))?); }
+    let put_tree = |tree: &Tree, a: Vec<(&'static str, String)>, take: Option<&Path>| { let v: Vec<(&str, &str)> = a.iter().map(|(k, v)| (*k, v.as_str())).collect(); file_layer(&lay, tree, &cache, &out, &v, take) };
+    layers.push(put_tree(&game, own("app", r.name.clone()), take.as_deref())?);
+    if let Some(t) = extra { layers.push(put_tree(t, own("shaders", format!("{} shaders", r.name)), None)?); }
     let module = put(MODULE, &io(std::fs::read(&wasm), &wasm)?, own("module", "app.wasm".into()))?;
     // a Linux app's other programs: a module each (the first module above is the one its first process starts in)
     let mut program_layers = Vec::new(); let mut digest_of: BTreeMap<usize, String> = BTreeMap::new();
@@ -1125,7 +1219,7 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
         "about": { "display_name": r.display_name, "version": r.version, "revision": r.revision },
         "architecture": base.architecture, "os": base.os, "base": base.reference(),
         "tree": { "digest": format!("sha256:{tree}"), "files": tree_files },
-        "run": { "exe": r.exe, "display": r.display, "args": r.args, "initrd": r.initrd, "cmdline": r.cmdline },
+        "run": { "exe": r.exe, "display": r.display, "args": r.args, "initrd": r.initrd, "cmdline": r.cmdline, "pipeline_wait": r.pipeline_wait },
         "guest": { "bits": lifted.bits, "image": [format!("0x{:x}", lifted.low), format!("0x{:x}", lifted.high)] },
         "cpu": { "features": features },
         "dll": r.dll, "libraries": r.libraries,
@@ -1163,7 +1257,12 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     Ok(man.digest.clone())
     };
     let folder = exe_guest.rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default();
-    let translated = translated.map(|d| shader_tree(&d, &folder)).transpose()?;
+    let mut translated = translated.map(|d| shader_tree(&d, &folder)).transpose()?;
+    // [shaders] pipelines: the record shipped beside the translations, `shaders/pipelines.txt` (web/gpu/pipelines.js)
+    if let Some(p) = &r.pipelines {
+        let t = translated.get_or_insert_with(|| shader_tree(Path::new(""), &folder).unwrap_or_default());
+        t.host_file(&if folder.is_empty() { "shaders/pipelines.txt".to_string() } else { format!("{folder}/shaders/pipelines.txt") }, &r.dir.join(p), false, 0)?;
+    }
     let digest = match &r.shaders {
         None => { let d = write(translated.as_ref())?; pack.done(); d }
         Some(sh) => {
@@ -1179,10 +1278,40 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
             d
         }
     };
+    if let Some(d) = &take { io(std::fs::remove_dir_all(d), d)?; say(&format!("extract: {} removed from the cache, its files in the app's layer (more than {} GiB of files: docs/images.md#large-apps)", d.display(), KEEP_EXTRACTION >> 30)); }
     say(&format!("image {}: manifest sha256:{} ({:.1} s)", out.display(), digest, start.elapsed().as_secs_f64()));
     if crate::events::json() { crate::events::emit(json!({ "event": "built", "app": r.name, "image": out, "manifest": format!("sha256:{digest}"), "seconds": (start.elapsed().as_secs_f64() * 10.0).round() / 10.0 })); }
     else if !page { println!("sha256:{digest}"); }
     Ok(Some(digest))
+}
+
+/// A file layer: the blob a build of the same tree made before (Tree::layer_key's record) when the image being
+/// replaced at `out`, or the store, has it: linked, nothing written (a 22 GB app built again after a change to its
+/// runtime). Else its tar is written to its blob as it is made, and the build keeps where each file is in it, for
+/// `pisco open` (oci::save_layer_record). `take`: a large app's extraction, whose files are removed as they go in
+fn file_layer(lay: &Layout, tree: &Tree, cache: &Path, out: &Path, annotations: &[(&str, &str)], take: Option<&Path>) -> R<oci::Blob> {
+    let key = tree.layer_key()?;
+    let rec = oci::tree_record(cache, &key);
+    let was = std::fs::read(&rec).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).and_then(|v| Some((v["digest"].as_str()?.to_string(), v["size"].as_u64()?)));
+    if let Some((d, size)) = was {
+        let places = [out.join("blobs/sha256").join(&d), crate::store::home().join("blobs/sha256").join(&d)];
+        if let Some(p) = places.iter().find(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() == size)) {
+            if size > 64 << 20 { say(&format!("layer: the same files as {}: that blob taken, sha256:{}", p.display(), &d[..16])); }
+            return lay.put_file(LAYER, p, &d, size, annotations);
+        }
+    }
+    // a large layer written anew: the image it replaces goes first, so that the disk holds one more copy of the app
+    // (this one), not two (the old image's too). Its other layers this build took are links, and stay
+    if tree.bytes() > KEEP_EXTRACTION && out.join("index.json").is_file() {
+        say(&format!("{}: the image there removed before the new one's app layer is written ({} GiB: docs/images.md#large-apps)", out.display(), tree.bytes() >> 30));
+        io(std::fs::remove_dir_all(out), out)?;
+    }
+    if let Some(dir) = take { io(std::fs::write(dir.join(CONSUMED), b""), dir)?; }
+    let mut done = |p: &Path| { if let Some(dir) = take { if p.starts_with(dir) { let _ = std::fs::remove_file(p); } } };
+    let (b, files) = lay.put_tree(LAYER, tree, annotations, &mut done)?;
+    oci::save_layer_record(cache, &b.digest, &files)?;
+    oci::write_atomic(&rec, json!({ "digest": b.digest, "size": b.size }).to_string().as_bytes())?;
+    Ok(b)
 }
 
 /// A React Native app (base/react-native, docs/react-native.md): nothing of it is lifted. Its module is the base's
@@ -1267,10 +1396,10 @@ fn react_native(root: &Path, r: &Recipe, base: &Base, t: &Tools, cache: &Path, o
     let tmp_out = tmp_name(out);
     let lay = Layout::create(&tmp_out)?;
     let base_tree = base_layer(root, base, &Census::new(root, base, &[], &[])?)?;
-    let base_blob = lay.put(LAYER, &base_tree.tar(), &[(ROLE, "base"), (TITLE, &base.reference())])?;
+    let base_blob = file_layer(&lay, &base_tree, cache, out, &[(ROLE, "base"), (TITLE, &base.reference())], None)?;
     let own = |role: &'static str, title: String| -> Vec<(&'static str, String)> { let mut a = vec![(ROLE, role.to_string()), (TITLE, title)]; if local { a.push((LOCAL, "true".into())); } a };
     let put = |media: &str, data: &[u8], a: Vec<(&'static str, String)>| { let v: Vec<(&str, &str)> = a.iter().map(|(k, v)| (*k, v.as_str())).collect(); lay.put(media, data, &v) };
-    let app = put(LAYER, &game.tar(), own("app", r.name.clone()))?;
+    let app = { let a = own("app", r.name.clone()); let v: Vec<(&str, &str)> = a.iter().map(|(k, v)| (*k, v.as_str())).collect(); file_layer(&lay, game, cache, out, &v, None)? };
     let module = put(MODULE, &io(std::fs::read(&wasm), &wasm)?, own("module", "app.wasm".into()))?;
     let config = json!({
         "schema": 1, "name": r.name, "platform": r.platform, "abi": oci::ABI,
@@ -1317,7 +1446,7 @@ fn translate_shaders(root: &Path, r: &Recipe, ex: &Extracted, cache: &Path, run:
     files.sort(); files.dedup();
     let mut key = String::from("shaders.translate\n");
     for f in ["tools/shader-prep.mjs", "tools/dxbc-wgsl/dxbc2wgsl.mjs", "web/gpu/dxbc2wgsl.js", "target/dxil2spv", "web/gpu/spirv.js", "web/gpu/spirv-prep.js", "web/sha256.mjs", "packaging/toolchain.lock"] { if let Ok(d) = std::fs::read(root.join(f)) { key.push_str(&format!("{f} {}\n", oci::sha256(&d))); } }
-    for (g, h) in &files { key.push_str(&format!("{g} {}\n", oci::sha256(&io(std::fs::read(h), h)?))); }
+    for (g, h) in &files { key.push_str(&format!("{g} {}\n", oci::file_sha256(h)?)); }
     let key = oci::sha256(key.as_bytes());
     let dir = cache.join("shaders").join(format!("files-{}", &key[..32]));
     let t = Instant::now();
@@ -1338,7 +1467,7 @@ fn shader_tree(dir: &Path, folder: &str) -> R<Tree> {
     let mut tree = Tree::default();
     let at = |rel: &str| if folder.is_empty() { format!("shaders/{rel}") } else { format!("{folder}/shaders/{rel}") };
     tree.dir(&at("").trim_end_matches('/').to_string());
-    for (rel, h) in fs { tree.file(&at(&rel), io(std::fs::read(&h), &h)?); }
+    for (rel, h) in fs { tree.host_file(&at(&rel), &h, false, 0)?; }
     Ok(tree)
 }
 
@@ -1376,7 +1505,7 @@ fn shaders_layer(root: &Path, r: &Recipe, sh: &recipe::Shaders, image: &Path, im
     let mut tree = Tree::default();
     let join = |rel: &str| if app_guest.is_empty() { rel.to_string() } else { format!("{app_guest}/{rel}") };
     for d in ds { tree.dir(&join(&d)); }
-    for (rel, h) in fs { tree.file(&join(&rel), io(std::fs::read(&h), &h)?); }
+    for (rel, h) in fs { tree.host_file(&join(&rel), &h, false, 0)?; }
     Ok(tree)
 }
 
@@ -1549,6 +1678,41 @@ mod tests {
         assert!(!d.join("app/Bin/editor.dll").exists() && !d.join("app/Data/Basement").exists() && !d.join("app/Code").exists());
         let missing = unzip(&d.join("a.zip"), Some("R"), &["Data/Nope".to_string()], &d.join("app2")).unwrap_err();
         assert!(missing.contains("Data/Nope is not in the archive"), "{missing}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn a_layer_of_files_on_disk_is_the_layer_of_their_bytes() {
+        use crate::oci::{Layout, Tree, LAYER};
+        let d = tmp("hostlayer");
+        // a file over LARGE_FILE (its pieces), a small one, and a name too long for ustar (a pax record)
+        let big: Vec<u8> = (0..(65u32 << 20) + 12345).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+        std::fs::write(d.join("big.bin"), &big).unwrap(); std::fs::write(d.join("s.txt"), b"small").unwrap();
+        let long = "a/".repeat(60) + "name.txt";
+        let (mut held, mut host) = (Tree::default(), Tree::default());
+        held.file("Game/big.bin", big.clone()); held.file_time("Game/s.txt", b"small".to_vec(), true, 7); held.file(&long, b"small".to_vec());
+        host.host_file("Game/big.bin", &d.join("big.bin"), false, 0).unwrap(); host.host_file("Game/s.txt", &d.join("s.txt"), true, 7).unwrap(); host.host_file(&long, &d.join("s.txt"), false, 0).unwrap();
+        assert_eq!(held.digest(), host.digest());
+        assert_eq!(held.layer_key(), host.layer_key());
+        let tar = held.tar();
+        let lay = Layout::create(&d.join("img")).unwrap();
+        let mut done = Vec::new();
+        let (b, files) = lay.put_tree(LAYER, &host, &[], &mut |p| done.push(p.to_path_buf())).unwrap();
+        assert!(std::fs::read(lay.dir.join("blobs/sha256").join(&b.digest)).unwrap() == tar && b.digest == crate::oci::sha256(&tar) && b.size == tar.len());
+        assert_eq!(done, [d.join("big.bin"), d.join("s.txt"), d.join("s.txt")]);
+        // where each file is, as a reader of the tar finds it (from memory and from the file), with its hashes
+        let listed: Vec<_> = crate::web::parse_tar(&tar).into_iter().filter(|e| !e.dir).collect();
+        let from_file: Vec<_> = crate::web::parse_tar_file(&lay.dir.join("blobs/sha256").join(&b.digest)).unwrap().into_iter().filter(|e| !e.dir).collect();
+        assert_eq!(listed.iter().map(|e| (&e.name, e.offset, e.size)).collect::<Vec<_>>(), from_file.iter().map(|e| (&e.name, e.offset, e.size)).collect::<Vec<_>>());
+        assert_eq!(files.len(), 3);
+        for (f, e) in files.iter().zip(&listed) {
+            let bytes = &tar[f.offset as usize..(f.offset + f.size) as usize];
+            assert!(f.offset == e.offset && f.size == e.size && f.sha256 == crate::oci::sha256(bytes));
+            assert_eq!(f.pieces.as_ref().map(|p| p.len()), (f.size > crate::oci::LARGE_FILE).then(|| bytes.chunks(crate::oci::PIECE).count()));
+        }
+        assert_eq!(files[0].pieces.as_ref().unwrap()[65], crate::oci::sha256(&big[65 << 20..]));
+        // a file changed after it was added is refused, not written as it is now
+        std::fs::write(d.join("s.txt"), b"smaller").unwrap();
+        assert!(lay.put_tree(LAYER, &host, &[], &mut |_| {}).err().unwrap().contains("changed while the build ran"));
         std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]

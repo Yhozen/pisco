@@ -17,7 +17,7 @@
 // version. Every blob is checked against its digest as it is read. Files already in <out> are not written again (they
 // are named by their hash), so several images, and several runs, share one tree; the same image gives the same bytes.
 import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto';
-import { openImageDir, manifestOf, blobPath, driveIndex, pieceHashes, MEDIA } from '../web/image.mjs';
+import { openImageDir, manifestOf, blobPath, driveIndex, LARGE_FILE, PIECE, MEDIA } from '../web/image.mjs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const argv = process.argv.slice(2);
 const flag = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv.splice(i, 2)[1] : null; };
@@ -44,14 +44,26 @@ for (const dir of images) {
     if (`sha256:${sha(data)}` !== d) throw new Error(`web-export: ${dir}: blob ${d} does not have that digest`);
     const file = path.join(at, blobPath(d)); if (!fs.existsSync(file)) write(file, data);
   }
-  // the drive: each file once, by its hash
+  // the drive: each file once, by its hash. A file is read from its layer a piece (a MiB) at a time, hashed (and a
+  // large one's pieces) and written as it goes: a layer of gigabytes, or a file of 400 MB, is never held whole
   let files = 0, bytes = 0, fresh = 0;
-  const drive = driveIndex(image.drive, (node) => {
-    const data = Buffer.from(node.read(node.offset, node.size)), h = sha(data), file = path.join(out, 'files/sha256', h);
-    files++; bytes += data.length;
-    if (!fs.existsSync(file)) { write(file, data); fresh++; }
-    return h;
-  }, (node) => pieceHashes(node.read(node.offset, node.size), sha));   // (a large file's pieces)
+  const seen = new Map();   // node -> { sha256, pieces }
+  const copy = (node) => {
+    if (seen.has(node)) return seen.get(node);
+    const tmp = path.join(out, 'files/sha256', `.${process.pid}.tmp`); fs.mkdirSync(path.dirname(tmp), { recursive: true });
+    const fd = fs.openSync(tmp, 'w'), whole = crypto.createHash('sha256'), pieces = [];
+    for (let at = 0; at < node.size; at += PIECE) {
+      const b = node.read(node.offset + at, Math.min(PIECE, node.size - at));
+      whole.update(b); if (node.size > LARGE_FILE) pieces.push(sha(b));
+      fs.writeSync(fd, b);
+    }
+    fs.closeSync(fd);
+    const h = whole.digest('hex'), file = path.join(out, 'files/sha256', h);
+    files++; bytes += node.size;
+    if (fs.existsSync(file)) fs.rmSync(tmp); else { fs.renameSync(tmp, file); fresh++; }
+    const r = { sha256: h, pieces }; seen.set(node, r); return r;
+  };
+  const drive = driveIndex(image.drive, (node) => copy(node).sha256, (node) => copy(node).pieces);
   write(path.join(at, 'drive.json'), JSON.stringify(drive));
   // the index last: an image is there once its index is
   write(path.join(at, 'index.json'), fs.readFileSync(path.join(dir, 'index.json')));

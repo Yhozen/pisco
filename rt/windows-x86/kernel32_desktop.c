@@ -1,22 +1,98 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // kernel32 for Windows desktop apps: what an old program's own C runtime asks for when it starts (the
 // system's version, start-up information, the environment, character tables of the ANSI code page) and the
-// ANSI functions the core runtime does not have. The system we describe is Windows XP SP3, Western European
-// (code page 1252): what a 2005 app was written for.
+// ANSI functions the core runtime does not have. The system we describe is Windows XP SP3 unless the registry names
+// another (the version of Windows, below), Western European (code page 1252): what a 2005 app was written for.
 #include <ctype.h>
 #include "../rt.h"
 #include "../vfs.h"
 
+// OpenThread(access, inherit, thread id): a handle of its own to a thread that runs, or that has ended and still has a
+// handle. (The 64-bit runtime refuses it: rt/windows-x64/desktop.c)
+IMP(kernel32, OpenThread) {
+  extern Object *rt_thread_object(u32 id);   // process.c
+  Object *o = rt_thread_object((u32)ARG(2));
+  if (!o || (o->signaled && !o->refs)) { SET_LAST_ERROR(87); RET(0); return; }   // ERROR_INVALID_PARAMETER: no such thread
+  RET(rt_handle_new(o));
+}
+
+// ---- the version of Windows ----
+// The one the registry names, as on Windows itself, where HKLM\Software\Microsoft\Windows NT\CurrentVersion and
+// GetVersionEx describe the same system: CurrentVersion ("5.1"), CurrentBuildNumber ("2600") and CSDVersion
+// ("Service Pack 3"). The base's is Windows XP SP3; a recipe's [registry] names another for an app that asks for a
+// later one (BioShock Remastered: Windows 7 SP1, 6.1.7601). A workstation, one user.
+int rt_registry_value(const char *key, const char *name, char *text, size_t cap);   // rt/windows/registry.c
+typedef struct { u32 major, minor, build, sp; char csd[64]; } WinVer;
+static const WinVer *winver(void) {
+  static WinVer v; static int done;
+  if (!done) {
+    static const char key[] = "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows NT\\CurrentVersion";
+    char t[64];
+    if (rt_registry_value(key, "CurrentVersion", t, sizeof t)) {
+      char *dot = strchr(t, '.'); v.major = (u32)atoi(t); v.minor = dot ? (u32)atoi(dot + 1) : 0;
+      if (rt_registry_value(key, "CurrentBuildNumber", t, sizeof t)) v.build = (u32)atoi(t);
+      if (rt_registry_value(key, "CSDVersion", v.csd, sizeof v.csd)) v.sp = (u32)atoi(v.csd + strcspn(v.csd, "0123456789"));
+    } else { v.major = 5; v.minor = 1; v.build = 2600; v.sp = 3; strcpy(v.csd, "Service Pack 3"); }   // (a module run without its base's registry)
+    done = 1;
+  }
+  return &v;
+}
+// (OSVERSIONINFOA *, or OSVERSIONINFOEXA * by its size): 148 or 156 bytes
 IMP(kernel32, GetVersionExA) {
-  u64 p = ARG(0); u32 size = M32(p);
+  u64 p = ARG(0); u32 size = M32(p); const WinVer *v = winver();
   if (size < 148) { SET_LAST_ERROR(122); RET(0); return; }
   memset((void *)GP(p + 4), 0, size - 4);
-  M32(p + 4) = 5; M32(p + 8) = 1; M32(p + 12) = 2600; M32(p + 16) = 2; // 5.1.2600, VER_PLATFORM_WIN32_NT
-  strcpy(GSTR(p + 20), "Service Pack 3");
-  if (size >= 156) { M16(p + 148) = 3; M16(p + 152) = 0x100; M8(p + 154) = 1; } // SP 3, single-user terminal services, a workstation
+  M32(p + 4) = v->major; M32(p + 8) = v->minor; M32(p + 12) = v->build; M32(p + 16) = 2; // VER_PLATFORM_WIN32_NT
+  strcpy(GSTR(p + 20), v->csd);
+  if (size >= 156) { M16(p + 148) = (u16)v->sp; M16(p + 152) = 0x100; M8(p + 154) = 1; } // the service pack, single-user terminal services, a workstation
   RET(1);
 }
-IMP(kernel32, GetVersion) { RET(0x0A280105u); }
+// (OSVERSIONINFOW *, or OSVERSIONINFOEXW *): 276 or 284 bytes, the service pack's name as UTF-16
+IMP(kernel32, GetVersionExW) {
+  u64 p = ARG(0); u32 size = M32(p); const WinVer *v = winver();
+  if (size < 276) { SET_LAST_ERROR(122); RET(0); return; }
+  memset((void *)GP(p + 4), 0, size - 4);
+  M32(p + 4) = v->major; M32(p + 8) = v->minor; M32(p + 12) = v->build; M32(p + 16) = 2;
+  for (u32 i = 0; v->csd[i]; i++) M16(p + 20 + 2 * i) = (u8)v->csd[i];
+  if (size >= 284) { M16(p + 276) = (u16)v->sp; M16(p + 280) = 0x100; M8(p + 282) = 1; }
+  RET(1);
+}
+// the major and minor versions in the low word, the build in the high one
+IMP(kernel32, GetVersion) { const WinVer *v = winver(); RET(v->major | v->minor << 8 | v->build << 16); }
+// VerSetConditionMask(ULONGLONG mask, DWORD type bit, BYTE condition): the condition in the type's three bits (the
+// highest type given); the mask comes back in EDX:EAX
+IMP(kernel32, VerSetConditionMask) {
+  u64 mask = ARG(0) | ARG(1) << 32; u32 type = (u32)ARG(2); u64 cond = (u8)ARG(3) & 7;
+  if (type && cond) { int k = 7; while (k > 0 && !(type & (1u << k))) k--; mask |= cond << (3 * k); }
+  RET64(mask);
+}
+static int version_holds(u32 have, u32 want, u32 cond) { // VER_EQUAL 1, GREATER 2, GREATER_EQUAL 3, LESS 4, LESS_EQUAL 5
+  switch (cond) { case 1: return have == want; case 2: return have > want; case 3: return have >= want; case 4: return have < want; case 5: return have <= want; default: return 0; }
+}
+// (OSVERSIONINFOEXW *, type mask, ULONGLONG condition mask), as the 64-bit runtime's (rt/windows-x64/desktop.c): the
+// version is compared as one number (major, minor, service pack major and minor), its parts after the first that
+// differs not looked at; the build, the platform and the product type each by its own condition; the suites all
+// (VER_AND, 6) or any (VER_OR, 7). ERROR_OLD_WIN_VERSION (1150) when it does not hold
+IMP(kernel32, VerifyVersionInfoW) {
+  u64 p = ARG(0), cm = ARG(2) | ARG(3) << 32; u32 tm = (u32)ARG(1); const WinVer *v = winver();
+  if (!tm || !cm) { SET_LAST_ERROR(160); RET(0); return; }   // ERROR_BAD_ARGUMENTS
+  const u32 have[8] = {v->minor, v->major, v->build, 2, 0, v->sp, 0x100, 1};   // the type bits' order: minor, major, build, platform, SP minor, SP major, suites, product type
+  const u32 want[8] = {M32(p + 8), M32(p + 4), M32(p + 12), M32(p + 16), M16(p + 278), M16(p + 276), M16(p + 280), M8(p + 282)};
+  int ok = 1;
+  static const int order[4] = {1, 0, 5, 4};
+  for (int i = 0; i < 4 && ok; i++) {
+    int k = order[i]; if (!(tm & (1u << k))) continue;
+    u32 cond = (u32)(cm >> (3 * k)) & 7;
+    ok = version_holds(have[k], want[k], cond);
+    if (have[k] != want[k] && cond != 1) break;   // decided by this part
+  }
+  for (int k = 2; k < 8 && ok; k++) if ((k == 2 || k == 3 || k >= 6) && (tm & (1u << k))) {
+    u32 cond = (u32)(cm >> (3 * k)) & 7;
+    ok = k == 6 ? (cond == 6 ? (have[6] & want[6]) == want[6] : (have[6] & want[6]) != 0) : version_holds(have[k], want[k], cond);
+  }
+  if (!ok) SET_LAST_ERROR(1150);
+  RET(ok);
+}
 
 // One heap: a private heap is the process heap under another handle (the handle is a block of its own)
 IMP(kernel32, SetHandleCount) { RET(ARG(0)); }
@@ -51,6 +127,7 @@ IMP(kernel32, IsBadCodePtr) { RET(!ARG(0)); }
 IMP(kernel32, InterlockedIncrement) { RET(__atomic_add_fetch((u32 *)GP(ARG(0)), 1, __ATOMIC_SEQ_CST)); }
 IMP(kernel32, InterlockedDecrement) { RET(__atomic_sub_fetch((u32 *)GP(ARG(0)), 1, __ATOMIC_SEQ_CST)); }
 IMP(kernel32, InterlockedExchange) { RET(__atomic_exchange_n((u32 *)GP(ARG(0)), (u32)ARG(1), __ATOMIC_SEQ_CST)); }
+IMP(kernel32, InterlockedExchangeAdd) { RET(__atomic_fetch_add((u32 *)GP(ARG(0)), (u32)ARG(1), __ATOMIC_SEQ_CST)); }   // the value before
 
 IMP(kernel32, GetConsoleCP) { RET(437); }
 
@@ -160,6 +237,14 @@ static u32 copy_out(Cpu *c, const char *s, u64 buf, u32 cap) { u32 n = (u32)strl
 IMP(kernel32, GetCurrentDirectoryA) { RET(copy_out(c, "C:\\title", ARG(1), (u32)ARG(0))); }   // (size, buffer)
 IMP(kernel32, GetSystemDirectoryA) { RET(copy_out(c, "C:\\WINDOWS\\system32", ARG(0), (u32)ARG(1))); }
 IMP(kernel32, GetWindowsDirectoryA) { RET(copy_out(c, "C:\\WINDOWS", ARG(0), (u32)ARG(1))); }
+// the wide forms: the length without the zero, or the size needed with it when the buffer is too small
+static u32 copy_out_w(const char *s, u64 buf, u32 cap) {
+  u32 n = (u32)strlen(s); if (!buf || cap < n + 1) return n + 1;
+  for (u32 i = 0; i <= n; i++) M16(buf + 2 * i) = (u8)s[i];
+  return n;
+}
+IMP(kernel32, GetSystemDirectoryW) { RET(copy_out_w("C:\\WINDOWS\\system32", ARG(0), (u32)ARG(1))); }
+IMP(kernel32, GetWindowsDirectoryW) { RET(copy_out_w("C:\\WINDOWS", ARG(0), (u32)ARG(1))); }
 IMP(kernel32, GetDriveTypeA) { // DRIVE_FIXED for C:, DRIVE_NO_ROOT_DIR for the others
   const char *p = ARG(0) ? GSTR(ARG(0)) : "C:"; RET((p[0] == 'C' || p[0] == 'c') ? 3 : 1);
 }

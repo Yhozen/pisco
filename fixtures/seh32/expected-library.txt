@@ -1,0 +1,6 @@
+thrown by the C++ library DLL
+  + around the call
+  - around the call
+  caught std::exception&: out of range, says the library
+  caught std::exception&: bad allocation
+done

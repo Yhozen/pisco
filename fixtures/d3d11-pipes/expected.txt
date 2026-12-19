@@ -1,0 +1,5 @@
+pipes: 104 shaders made from bytecode (4 vertex, 100 pixel), 188528 bytes
+pipes: 400 pipelines (200 pipeline states of Direct3D 11) met over 30 frames, 20 new a frame; 6900 draws
+pipes: gpu frame 320x240 checksum 44db99c5
+pipes: gpu cells: 0=120,170,115,255 1=136,202,163,255 2=120,170,115,255 3=136,202,163,255 17=48,190,89,255 150=56,174,153,255 298=92,118,86,255 299=108,150,134,255
+pipes: done

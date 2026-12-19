@@ -13,12 +13,13 @@
 import { GPU } from './cmd.gen.js';
 import { Ring, words } from './ring.js';
 import { memWrite, memFill, memCopy, memWait } from './memops.js';
-import { shadows } from './shadow.js';
+import { sentBook, rangesWith, rangesWithout, rangesPart, word4, WRITE_ONLY } from './sent.js';
 import { startExplicit } from './explicit.js';
 import { isExplicit } from './records.js';
-import { translate, isDxbc } from './dxbc2wgsl.js';
+import { translate, isDxbc, withoutClipDistances } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
 import { passProbe as makePassProbe } from './probe.js';
+import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, PipelineRecord, FrameBudget, warmUp } from './pipelines.js';
 
 const FORMATS = {
   1: 'rgba32float', 2: 'rgba32float', 3: 'rgba32uint', 4: 'rgba32sint', 9: 'rgba16float', 10: 'rgba16float', 11: 'rgba16unorm', 12: 'rgba16uint', 13: 'rgba16snorm', 14: 'rgba16sint',
@@ -48,16 +49,6 @@ const STORAGE_TIER1 = new Set(['r8unorm', 'r8snorm', 'r8uint', 'r8sint', 'rg8uno
 const STORAGE_RW = new Set(['r32float', 'r32uint', 'r32sint']);
 const STORAGE_RW_TIER2 = new Set(['r8unorm', 'r8uint', 'r8sint', 'rgba8unorm', 'rgba8uint', 'rgba8sint', 'r16uint', 'r16sint', 'r16float', 'rgba16uint', 'rgba16sint', 'rgba16float',
   'rgba32uint', 'rgba32sint', 'rgba32float']);
-// ranges [a, e) of a buffer's bytes, sorted and apart: with one more, without one, and the parts of one that are in
-// the list (inside) or in none of it
-const rangesWith = (l, a, e) => { const out = []; for (const [x, y] of l) { if (y < a || x > e) out.push([x, y]); else { a = Math.min(a, x); e = Math.max(e, y); } } out.push([a, e]); return out.sort((p, q) => p[0] - q[0]); };
-const rangesWithout = (l, a, e) => { const out = []; for (const [x, y] of l) { if (y <= a || x >= e) out.push([x, y]); else { if (x < a) out.push([x, a]); if (y > e) out.push([e, y]); } } return out; };
-const rangesPart = (l, a, e, inside) => {
-  const out = [];
-  for (const [x, y] of l) { if (y <= a) continue; if (x >= e) break; if (inside) out.push([Math.max(a, x), Math.min(e, y)]); else if (x > a) out.push([a, x]); a = Math.max(a, y); }
-  if (!inside && a < e) out.push([a, e]);
-  return out;
-};
 const RGB32 = { 6: 12, 7: 12, 8: 12 };   // (the texel bytes of formats WebGPU has no texture of: a SPIR-V texel buffer's)
 const SRGB = { rgba8unorm: 'rgba8unorm-srgb', 'rgba8unorm-srgb': 'rgba8unorm', bgra8unorm: 'bgra8unorm-srgb', 'bgra8unorm-srgb': 'bgra8unorm' };
 const BLEND = [null, 'zero', 'one', 'src', 'one-minus-src', 'src-alpha', 'one-minus-src-alpha', 'dst-alpha', 'one-minus-dst-alpha', 'dst', 'one-minus-dst', 'src-alpha-saturated', null, null, 'constant', 'one-minus-constant', 'src1', 'one-minus-src1', 'src1-alpha', 'one-minus-src1-alpha'];
@@ -68,7 +59,11 @@ const TOPOLOGY = { 1: 'point-list', 2: 'line-list', 3: 'line-strip', 4: 'triangl
 const ADDRESS = [null, 'repeat', 'mirror-repeat', 'clamp-to-edge', 'clamp-to-edge', 'clamp-to-edge'];
 const isDepth = (f) => f && f.startsWith('depth');
 // colour formats WebGPU can render to without optional features
-const renderable = (f) => f && !isDepth(f) && !/snorm|^bc|rg11b10|rgb9e5|16unorm/.test(f);
+const renderableAlways = (f) => f && !isDepth(f) && !/snorm|^bc|rg11b10|rgb9e5|16unorm/.test(f);
+// a render target of a signed or 16-bit normalized format, where the device cannot draw into those: the float
+// format with the same channels, which holds every value of it (not clamped to the format's range)
+const DRAWN_AS = { rgba8snorm: 'rgba16float', rg8snorm: 'rg16float', r8snorm: 'r16float', rgba16snorm: 'rgba16float', rg16snorm: 'rg16float', r16snorm: 'r16float',
+  rgba16unorm: 'rgba16float', rg16unorm: 'rg16float', r16unorm: 'r16float' };
 const blockOf = (f) => (f && f.startsWith('bc') ? 4 : 1);
 const L_CONSTANTS = GPU.L_CONSTANTS, L_DRAW = GPU.L_DRAW, L_DRAW_INDEXED = GPU.L_DRAW_INDEXED, L_SCISSORS = GPU.L_SCISSORS, L_VIEWPORTS = GPU.L_VIEWPORTS;
 const L_TABLE = GPU.L_TABLE, L_BLEND_FACTOR = GPU.L_BLEND_FACTOR, L_STENCIL_REF = GPU.L_STENCIL_REF;
@@ -127,17 +122,40 @@ export function titleLayout(r) {
   return { subs: out, size: off };
 }
 
-export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch, passProbe = null }) {
+// The host's picture options (docs/rendering.md), none of them the app's doing:
+//   scale        the render scale, 1 to 4: a target a front end says may be drawn larger (GPU_RESOURCE_SCALABLE:
+//                Direct3D 9's and OpenGL's) has that many texels a pixel each way. Records keep the app's pixels
+//   aniso        anisotropic filtering, 2 to 16, for every sampler the app filters linearly (0: the app's own)
+//   displaySize  (frame width, height) -> the canvas's size in the display's pixels, or null: the frame's own. The
+//                frame is then drawn into the canvas by area (present), not stretched by the page
+// and a switch: `before` (SW_GPU_DRAWS=before) draws an explicit record and reads the ring as before this work
+// (explicit.js drawBefore, ring.js runBefore), to tell a fault or a slowdown of the new path from one of the rest;
+// `verify` (SW_GPU_VERIFY): what was sent of a buffer is checked against guest memory at each use (sent.js);
+// `capture`: a GPU capture (capture.js, SW_GPU_CAPTURE) that sees each record before it is handled
+// Pipelines (pipelines.js, docs/rendering.md#pipelines): `pipelines` the policy for a draw whose pipeline is not made
+// (wait, skip, or a frame's time in ms: pipelines.js); `records` texts (or a promise of them) of pipeline records whose pipelines are made at the start, in
+// the background (with the image's shaders/pipelines.txt, unless `warm` is false); `savePipelines(text)`, called now
+// and then with this run's record, the given records' pipelines with it (the page keeps it in its own storage);
+// `shaderStore` { get(digest), put(digest, { code, info }) }: where the shaders translated here are kept for later runs
+export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch, passProbe = null, scale = 1, aniso = 0, displaySize = null, before = false, verify = false, capture = null,
+  pipelines = 'wait', records = [], warm = true, savePipelines = null, shaderStore = null }) {
+  scale = Math.max(1, Math.min(4, Math.floor(+scale || 1))); aniso = Math.max(0, Math.min(16, Math.floor(+aniso || 0)));
   const ring = new Ring(memory, ringAddr, wide), g = ring.g;
-  const copies = shadows(memory, wide, log);   // what was sent of large mapped buffers (`changed`)
+  // what is sent of buffers in guest memory, and the account of all that is sent (sent.js); copies: what was sent of
+  // large buffers compared page by page
+  const book = sentBook({ memory, wide, g, log, verify, write: (r, off, b) => writeBuf(r.gpu, off, b) }), copies = book.copies;
   const res = new Map(), rootsigs = new Map(), psos = new Map(), shaders = new Map(), queryHeaps = new Map();
+  const clipDistances = device.features.has('clip-distances');   // (SV_ClipDistance; requested by the page)
   // the formats this device can have a storage texture of, and of those the ones a shader may read and write
   const storable = (f) => STORAGE.has(f) || (f === 'bgra8unorm' && device.features.has('bgra8unorm-storage')) || (STORAGE_TIER1.has(f) && device.features.has('texture-formats-tier1'));
+  // the colour formats this device can draw into: texture-formats-tier1 adds the signed and the 16-bit normalized ones
+  const tier1 = device.features.has('texture-formats-tier1');
+  const renderable = (f) => renderableAlways(f) || (tier1 && f && !isDepth(f) && /snorm|16unorm/.test(f));
   const readWritable = (f) => STORAGE_RW.has(f) || (STORAGE_RW_TIER2.has(f) && device.features.has('texture-formats-tier2'));
   const vas = []; // buffers by address: [va, end, r]
   // (resEpoch: counts resources made, destroyed and renamed, so what was worked out from them can tell it is old;
   // rec: while a draw's binding is worked out, what it did that a draw must do again, bindGroups)
-  let resEpoch = 0, rec = null, submits = 0;   // (submits: GPU_R_SUBMIT records seen, `changed`)
+  let resEpoch = 0, rec = null;
   const errors = { count: 0 };
   const probe = passProbe ? makePassProbe(passProbe, { device, log }) : null, viewOf = new WeakMap(); // (?passprobe: probe.js)
   // (the first 20, then each other first line once: a later kind of error is not hidden behind an early one's repeats)
@@ -148,13 +166,20 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     errorKinds.add(k);
   };
   const ctx = canvas.getContext('webgpu'), canvasFormat = navigator.gpu.getPreferredCanvasFormat();
-  ctx.configure({ device, format: canvasFormat, alphaMode: 'opaque' });
-  let samplerCache = new Map(), pipelineCache = new Map(), presents = 0;
+  // (the canvas's sRGB view: what present writes through when it averages a frame as light)
+  // (a browser that takes no view format for a canvas: the averages are then of the colours as they are)
+  let canvasLight = SRGB[canvasFormat] && displaySize ? SRGB[canvasFormat] : null;
+  try { ctx.configure({ device, format: canvasFormat, alphaMode: 'opaque', viewFormats: canvasLight ? [canvasLight] : [] }); }
+  catch (e) { if (!canvasLight) throw e; canvasLight = null; ctx.configure({ device, format: canvasFormat, alphaMode: 'opaque' }); }
+  let samplerCache = new Map(), pipelineCache = new Map(), presents = 0, lastPresent = 0;
   const sums = new Map(); // occlusion: query key -> samples since its begin (a query may count across submissions)
   // settled(): when the frames read back for onFrame so far have been given to it (the page waits for it before it
   // says the app ended: an app that ends at a frame, SW_EXIT_FRAMES, would lose its last one)
   const inflight = new Set();
-  const stats = { executes: 0, draws: 0, presents: 0, segments: 0, readbacks: 0, errors, skipped: {}, settled: () => Promise.all([...inflight]) };
+  const stats = { executes: 0, draws: 0, presents: 0, segments: 0, readbacks: 0, errors, skipped: {}, settled: () => Promise.all([...inflight, saveRecord(true)]), scale, aniso, frameGaps: { longest: 0, over50: 0, over250: 0 },
+    scaled: { targets: 0, depthAlts: 0, writes: 0, reads: 0 },   // (the render scale: targets drawn larger, and what was done for them)
+    sent: book.stats, sentLine: () => book.line(),   // (what was sent to the GPU, sent.js)
+    get pipelines() { return this.pipes?.made ?? 0; }, shot: (name) => mark(`shot ${name}`) };   // (pipelines made, pipelines.js; the frame presented last, to onShot)
   // bind groups: each pipeline's layouts kept, and a group of the same objects made once (a draw each made one, at
   // hundreds of draws a frame). Kept across segments and frames: a group is keyed by its objects, and a destroyed
   // resource's are never bound again (a new resource has new ones); the groups not asked for in 64 presents are dropped
@@ -243,16 +268,24 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       // Direct3D 9's buffers are their own size. Only the real size is ever uploaded.
       r.gpu = device.createBuffer({ size: Math.ceil(r.size / 4) * 4 + (flags & 0x80000000 ? 65536 : 0), usage });
       const at = vas.findIndex((e) => e[0] > r.va); vas.splice(at < 0 ? vas.length : at, 0, [r.va, r.va + r.size, r]);
+      book.created(r);
     } else {
       let f = r.format;
       if (!f) { log(`gpu: texture ${id}: DXGI format ${fmt} has no WebGPU format; using rgba8unorm`); f = 'rgba8unorm'; }
       if ((flags & 2) && !isDepth(f)) f = fmt === 39 || fmt === 41 ? 'depth32float' : 'depth24plus-stencil8';
+      if ((flags & 1) && DRAWN_AS[f] && !renderable(f)) {
+        if (!warned.drawnAs) { warned.drawnAs = true; log(`gpu: a render target of ${f}, which this device cannot draw into: made as ${DRAWN_AS[f]}`); }
+        f = DRAWN_AS[f];
+      }
       r.format = f;
       let usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC;
       // render targets, multisampled textures, and unordered access views (cleared in a render pass, GPU_L_CLEAR_UAV)
       if ((flags & 3) || samples > 1 || ((flags & 4) && renderable(f))) usage |= GPUTextureUsage.RENDER_ATTACHMENT;
       if ((flags & 4) && samples <= 1 && storable(f)) usage |= GPUTextureUsage.STORAGE_BINDING;
-      const size = { width: r.width, height: dim === 1 ? 1 : height, depthOrArrayLayers: depth };
+      // a target the front end lets the host draw larger (GPU_RESOURCE_SCALABLE): r.scale texels a pixel each way, as
+      // many as the device's largest texture allows. r.width and r.height stay the app's: the records' pixels
+      if (scale > 1 && dim === 2 && (flags & 0x20000000) && (flags & 3) && depth === 1 && mips === 1 && samples <= 1) { r.scale = Math.max(1, Math.min(scale, Math.floor(device.limits.maxTextureDimension2D / Math.max(r.width, height)))); if (r.scale > 1) stats.scaled.targets++; }
+      const k = r.scale || 1, size = { width: r.width * k, height: dim === 1 ? 1 : height * k, depthOrArrayLayers: depth };
       const viewFormats = SRGB[f] ? [SRGB[f]] : [];
       r.gpu = device.createTexture({ size, format: f, usage, mipLevelCount: mips, sampleCount: samples, dimension: dim === 3 ? '3d' : dim === 1 ? '1d' : '2d', viewFormats });
       if (backing) { r.app = titleLayout(r); r.hash = -1; } // texels in app memory: the GPU follows them
@@ -268,6 +301,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       else if (aspect === 'stencil-only' && format.includes('stencil8')) format = 'stencil8';
       const d = { format, dimension: dim, baseMipLevel: mip, mipLevelCount: mips, baseArrayLayer: slice, arrayLayerCount: dim === '3d' ? 1 : slices, aspect };
       if (dim === 'cube') d.arrayLayerCount = 6;
+      // DXGI_FORMAT_A8_UNORM reads as (0, 0, 0, a). WebGPU has no such format: the texture is r8unorm, and a view of
+      // it gives its red as alpha where the device can (texture-component-swizzle). Without that it reads as red
+      if (r.dxgi === 65 && !(r.gpu.usage & GPUTextureUsage.RENDER_ATTACHMENT)) {
+        if (device.features.has('texture-component-swizzle')) d.swizzle = '000r';
+        else if (!warned.a8) { warned.a8 = true; log('gpu: a texture of alpha only (A8_UNORM) on a device without texture-component-swizzle: it reads as red'); }
+      }
       v = r.gpu.createView(d); r.views.set(key, v); viewOf.set(v, { r, mip, slice });
     }
     return v;
@@ -282,36 +321,85 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const h = hashGuest(r.backing, r.app.size); if (h === r.hash) return;
     r.hash = h;
     for (const s of r.app.subs) {
-      const src = guestBytes(r.backing + s.offset, s.pitch * s.rows * s.depth), dst = { texture: r.gpu, mipLevel: s.mip, origin: { x: 0, y: 0, z: r.dim === 3 ? 0 : s.layer } };
+      const src = guestBytes(r.backing + s.offset, s.pitch * s.rows * s.depth); book.count('textures', src.length);
+      const dst = { texture: r.gpu, mipLevel: s.mip, origin: { x: 0, y: 0, z: r.dim === 3 ? 0 : s.layer } };
       const layout = { bytesPerRow: s.pitch, rowsPerImage: s.rows }, size = { width: s.width, height: s.height, depthOrArrayLayers: s.depth };
       if (writeShared) { try { device.queue.writeTexture(dst, src, layout, size); continue; } catch (e) { writeShared = false; } }
       device.queue.writeTexture(dst, src.slice(), layout, size);
     }
   };
 
-  const explicit = startExplicit({ device, g, res, view, writeBuf, log, stats, renamed: () => resEpoch++, tables: { FORMATS, VERTEX_FORMATS, BLEND, BLEND_OP, COMPARE, TOPOLOGY, ADDRESS }, texelBytes });
+  const explicit = startExplicit({ device, g, res, view, writeBuf, log, stats, sent: book.count, renamed: () => resEpoch++, tables: { FORMATS, VERTEX_FORMATS, BLEND, BLEND_OP, COMPARE, TOPOLOGY, ADDRESS }, texelBytes, aniso, before });
 
   // ---- shaders and pipelines ----
-  // (bytes: the container, which the pipeline state carries; a DXBC one without files is translated here)
+  const pipeStats = stats.pipes = pipelineStats();   // (pipelines.js: what was made, waited for and skipped)
+  // A shader's module, made when a pipeline first needs it (a Direct3D 11 pixel shader's own never is: its pipelines
+  // take the one with its bindings moved up, shifted). code(): its WGSL. Once a module of a shader is made, the
+  // shader's WGSL is let go (a game's are 8 KB each, of thousands) unless a form of it may still be made that cannot
+  // be had again (reload): one translated here and not kept by the page, or one whose textures are aliased per draw
+  const withModule = (o, code, base = o) => {
+    let m = null;
+    Object.defineProperty(o, 'module', { get: () => { if (!m) { pipeStats.modules++; m = device.createShaderModule({ code: code() }); o.made = true; if (base.again && !base.aliases) base.code = null; } return m; } });
+    return o;
+  };
+  // (dir: the app's folder's URL, or a function from a name in it to a URL, null when it has none: a drive.json's)
+  const fileAt = async (rel) => { const u = typeof dir === 'function' ? dir(rel) : dir + rel; return u ? fetchFile(u).catch(() => ({ ok: false })) : { ok: false }; };
+  // A shader's translation: from the page's store when it keeps one (shaderStore: what earlier runs translated here,
+  // by this translator, docs/rendering.md#pipelines), else from the image's files, or null when there are none (the
+  // warm-up's: nothing is kept of one that is not there, so that a pipeline state's bytes still translate it)
+  const fromFiles = async (digest) => {
+    const kept = shaderStore && await shaderStore.get(digest).catch(() => null); if (kept) { pipeStats.stored++; return kept; }
+    const [w, j] = await Promise.all([fileAt(`shaders/${digest}.wgsl`), fileAt(`shaders/${digest}.json`)]);
+    return w.ok && j.ok ? { code: await w.text(), info: await j.json() } : null;
+  };
+  // (once a shader, for a pipeline state's and the warm-up's at the same time: let go when it is made)
+  const fetching = new Map();
+  const fetchOnce = (digest) => { let f = fetching.get(digest); if (!f) { fetching.set(digest, f = fromFiles(digest)); f.finally(() => fetching.delete(digest)); } return f; };
+  // a vertex shader's clip distances need the device's 'clip-distances'; without it they are dropped
+  const prepared = (digest, code, info) => {
+    if (!clipDistances && info.clipDistances && code.includes('enable clip_distances;')) { code = withoutClipDistances(code); once('noclip', `gpu: the device has no clip-distances: SV_ClipDistance is dropped (shader ${digest} and others)`); }
+    return code;
+  };
+  // (again: its WGSL can be had again, from the store or the image's files)
+  const made = (digest, code, info, again) => {
+    code = prepared(digest, code, info);
+    const types = {};
+    // (a SPIR-V translation's buffers are structs: which bindings are buffers is said by their address space)
+    const buffers = new Set();
+    for (const m of code.matchAll(/@group\((\d+)\) @binding\((\d+)\)\s*var(<[^>]*>)?\s+\w+\s*:\s*([^;]+);/g)) { types[`${m[1]}/${m[2]}`] = m[4].trim(); if (info.spirv && /^<(storage|uniform)/.test(m[3] || '')) buffers.add(`${m[1]}/${m[2]}`); }
+    const sh = { digest, name: digest, info, types, code, buffers, again };
+    sh.aliases = (sh.sampled = sampledTextures(sh)).length > device.limits.maxSampledTexturesPerShaderStage;
+    return withModule(sh, () => sh.code);
+  };
+  // a shader's WGSL again, for a form of it not made yet (false: it cannot be had)
+  const reload = async (sh) => {
+    if (sh.code != null) return true;
+    const f = await fromFiles(sh.digest);
+    if (f) sh.code ??= prepared(sh.digest, f.code, f.info); else log(`gpu: shader ${sh.digest}: its translation is gone`);
+    return sh.code != null;
+  };
+  // (bytes: the container, which the pipeline state carries; a DXBC one without files is translated here, and kept
+  // in the page's store. name: the shader's name in a pipeline's key, its digest and what was done to its
+  // translation, pipelines.js)
   const shader = (digest, bytes) => {
     if (!shaders.has(digest)) shaders.set(digest, (async () => {
-      // (dir: the app's folder's URL, or a function from a name in it to a URL, null when it has none: a drive.json's)
-      const at = (rel) => { const u = typeof dir === 'function' ? dir(rel) : dir + rel; return u ? fetchFile(u) : { ok: false }; };
-      const [w, j] = await Promise.all([at(`shaders/${digest}.wgsl`), at(`shaders/${digest}.json`)]);
-      let code, info;
-      if (w.ok && j.ok) { code = await w.text(); info = await j.json(); }
-      else if (isDxbc(bytes)) {
-        const t0 = performance.now();
-        try { ({ wgsl: code, info } = translate(bytes)); } catch (e) { log(`gpu: shader ${digest} has no translation, and translating it at run time failed: ${e.message}`); return null; }
-        log(`gpu: shader ${digest} translated at run time (${(performance.now() - t0).toFixed(1)} ms)`);
-      } else { log(`gpu: shader ${digest} has no translation (tools/shader-prep.mjs)`); return null; }
-      const module = device.createShaderModule({ code });
-      const types = {};
-      // (a SPIR-V translation's buffers are structs: which bindings are buffers is said by their address space)
-      const buffers = new Set();
-      for (const m of code.matchAll(/@group\((\d+)\) @binding\((\d+)\)\s*var(<[^>]*>)?\s+\w+\s*:\s*([^;]+);/g)) { types[`${m[1]}/${m[2]}`] = m[4].trim(); if (info.spirv && /^<(storage|uniform)/.test(m[3] || '')) buffers.add(`${m[1]}/${m[2]}`); }
-      return { digest, module, info, types, code, buffers };
+      const f = await fetchOnce(digest);
+      if (f) return made(digest, f.code, f.info, true);
+      if (!isDxbc(bytes)) { log(`gpu: shader ${digest} has no translation (tools/shader-prep.mjs)`); return null; }
+      const t0 = performance.now(); let code, info;
+      try { ({ wgsl: code, info } = translate(bytes, { clipDistances: true })); } catch (e) { log(`gpu: shader ${digest} has no translation, and translating it at run time failed: ${e.message}`); return null; }
+      pipeStats.translated++;
+      log(`gpu: shader ${digest} translated at run time (${(performance.now() - t0).toFixed(1)} ms)`);
+      const again = !!shaderStore && await shaderStore.put(digest, { code, info }).then(() => true, () => false);
+      return made(digest, code, info, again);
     })());
+    return shaders.get(digest);
+  };
+  // the warm-up's: a shader by its digest, from the store or the image's files (null: none there)
+  const shaderByDigest = async (digest) => {
+    if (shaders.has(digest)) return shaders.get(digest);
+    const f = await fetchOnce(digest); if (!f) return null;
+    if (!shaders.has(digest)) shaders.set(digest, Promise.resolve(made(digest, f.code, f.info, true)));
     return shaders.get(digest);
   };
   // A root signature that gives the vertex and the pixel stage parameters of their own (Direct3D 11's, rt/windows-x64/
@@ -319,11 +407,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // same @group/@binding. The pixel shader's bindings then move up by 500 (shader model 5.0's registers are below
   // 128; WebGPU's limit is 1000): its own module, its resources' bindings and its types' keys.
   const STAGE_SHIFT = 500;
-  const shifted = (sh) => sh.shifted ??= {
-    digest: sh.digest, code: sh.code, buffers: sh.buffers, info: { ...sh.info, resources: sh.info.resources.map((b) => ({ ...b, binding: b.binding + STAGE_SHIFT })) },
-    module: device.createShaderModule({ code: sh.code.replace(/@binding\((\d+)\)/g, (m, b) => `@binding(${+b + STAGE_SHIFT})`) }),
+  const shifted = (sh) => sh.shifted ??= withModule({
+    digest: sh.digest, name: `${sh.name}|s`, buffers: sh.buffers, info: { ...sh.info, resources: sh.info.resources.map((b) => ({ ...b, binding: b.binding + STAGE_SHIFT })) },
     types: Object.fromEntries(Object.entries(sh.types).map(([k, v]) => { const [g, b] = k.split('/'); return [`${g}/${+b + STAGE_SHIFT}`, v]; })),
-  };
+  }, () => sh.code.replace(/@binding\((\d+)\)/g, (m, b) => `@binding(${+b + STAGE_SHIFT})`), sh);
   // A shader that declares more sampled textures than the stage may have (WebGPU's 16, SwiftShader's and many GPUs':
   // an ezEngine forward pixel shader declares and reads 17) is made again, per draw, with the registers bound to the
   // same view as an earlier register reading that one: their declarations go. alias: "17=8,20=8" (register=register)
@@ -334,8 +421,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const code = sh.code.replace(/^@group\(1\) @binding\((\d+)\) var t\d+:[^;]*;\n?/gm, (x, b) => (to.has(+b) ? '' : x))
         .replace(/\bt(\d+)\b/g, (x, r) => (to.has(+r) ? `t${to.get(+r)}` : x));
       const gone = (b) => b.group === 1 && to.has(b.binding);
-      v = { digest: sh.digest, code, buffers: sh.buffers, info: { ...sh.info, resources: sh.info.resources.filter((b) => !gone(b)) }, module: device.createShaderModule({ code }),
-        types: Object.fromEntries(Object.entries(sh.types).filter(([k]) => { const [g, b] = k.split('/'); return !gone({ group: +g, binding: +b }); })) };
+      v = withModule({ digest: sh.digest, name: `${sh.name}|a=${alias}`, code, buffers: sh.buffers, aliases: true, info: { ...sh.info, resources: sh.info.resources.filter((b) => !gone(b)) },
+        types: Object.fromEntries(Object.entries(sh.types).filter(([k]) => { const [g, b] = k.split('/'); return !gone({ group: +g, binding: +b }); })) }, () => code);
       m.set(alias, v);
       if (m.size <= 4) log(`gpu: shader ${sh.digest}: ${[...to].map(([x, y]) => `t${x} as t${y}`).join(', ')} (bound to the same view; the stage's textures are too many)`);
     }
@@ -403,7 +490,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     if (!v) {
       const to = new Map(formats.split(',').map((x) => x.split('=')));
       const code = sh.code.replace(/^(@group\(3\) @binding\((\d+)\) var u\d+: texture_storage_\w+<)\w+(, \w+>;)/gm, (x, a, b, z) => (to.has(b) ? a + to.get(b) + z : x));
-      v = { digest: sh.digest, code, info: sh.info, module: device.createShaderModule({ code }), types: sh.types, buffers: sh.buffers };
+      v = withModule({ digest: sh.digest, name: `${sh.name}|f=${formats}`, code, info: sh.info, types: sh.types, buffers: sh.buffers }, () => code);
       m.set(formats, v);
     }
     return v;
@@ -441,24 +528,30 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const key = `c${p.id}|${formats}|${texels}`; let pl = pipelineCache.get(key);
     if (pl !== undefined) return pl;
     let cs = p.cs ? await p.cs : null; if (!cs) { pipelineCache.set(key, null); return null; }
+    if (formats && !cs.storage?.get(formats) && !(await reload(cs))) { pipelineCache.set(key, null); return null; }
     if (formats) cs = storageAs(cs, formats);
-    try { pl = await device.createComputePipelineAsync({ layout: 'auto', compute: programmable(p, cs, 0, 'compute', -1, texels) }); } catch (e) { log(`gpu: compute pipeline ${p.id}: ${e.message}`); pl = null; }
+    pipeStats.made++; pipeStats.compute++;
+    try { pl = await device.createComputePipelineAsync({ layout: 'auto', compute: programmable(p, cs, 0, 'compute', -1, texels) }); } catch (e) { pipeStats.failed++; log(`gpu: compute pipeline ${p.id}: ${e.message}`); pl = null; }
     pl && (pl.stages = [cs], pl.visibility = [0]);
     pipelineCache.set(key, pl);
     return pl;
   };
   function createPSO(at, n) {
-    g.refresh();
+    g.refresh(); startWarm();
     const w = g.u32, h = at / 4, id = w[h], rootId = w[h + 1], kind = w[h + 2], ne = w[h + 3];
     const d = at + 16, dv = new DataView(g.buf), r32 = (o) => dv.getUint32(d + o, true), f32 = (o) => dv.getFloat32(d + o, true);
-    const blob = (o) => { const off = Number(dv.getBigUint64(d + o, true)), size = Number(dv.getBigUint64(d + o + 8, true)); return off && size ? g.copy(at + off, size) : null; };
+    // (a container where the record has it, not copied: a shader met before is known by its digest, and only a new
+    // one's bytes are copied, for its translation here when the image has none. The record's bytes are kept by nothing
+    // after: the vertex shader's are read for its root signature at once, R_PSO)
+    const blob = (o) => { const off = Number(dv.getBigUint64(d + o, true)), size = Number(dv.getBigUint64(d + o + 8, true)); return off && size ? g.bytes(at + off, size) : null; };
+    const stage = (b, digest) => shaders.get(digest) ?? shader(digest, b.slice());
     // a DXIL container is translated; a console one (RDNA2 code) is not: its pipeline draws nothing
     const digestOf = shaderDigest;
     const p = { id, rootId, kind };
-    if (kind === 1) { const cs = blob(8); p.cs = cs && shader(p.csDigest = digestOf(cs), cs); p.csBlob = cs; if (isSpirv(cs)) { p.spirv = true; p.trailer = psoTrailer(g, at, n, d + GPU.PSO_TRAILER_COMPUTE); } psos.set(id, p); return; }
+    if (kind === 1) { const cs = blob(8); p.cs = cs && stage(cs, p.csDigest = digestOf(cs)); if (isSpirv(cs)) { p.spirv = true; p.trailer = psoTrailer(g, at, n, d + GPU.PSO_TRAILER_COMPUTE); } psos.set(id, p); return; }
     const vs = blob(8), ps = blob(24);
     if (isSpirv(vs)) { p.spirv = true; p.trailer = psoTrailer(g, at, n, d + GPU.PSO_TRAILER_GRAPHICS); }
-    p.vsBlob = vs; p.vs = vs && shader(p.vsDigest = digestOf(vs), vs); p.ps = ps && shader(p.psDigest = digestOf(ps), ps);
+    p.vsBytes = vs; p.vs = vs && stage(vs, p.vsDigest = digestOf(vs)); p.ps = ps && stage(ps, p.psDigest = digestOf(ps));
     p.blend = { a2c: r32(120), independent: r32(124), rt: [] };
     for (let i = 0; i < 8; i++) { const o = 128 + 40 * i; p.blend.rt.push({ enable: r32(o), src: r32(o + 8), dst: r32(o + 12), op: r32(o + 16), srcA: r32(o + 20), dstA: r32(o + 24), opA: r32(o + 28), mask: dv.getUint8(d + o + 36) }); }
     p.sampleMask = r32(448);
@@ -480,43 +573,67 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     for (const [sh, d] of [[p.cs, p.csDigest], [p.vs, p.vsDigest], [p.ps, p.psDigest]]) if (sh && !(await sh)) out.push(d);
     return out.join('+');
   };
+  // What a draw's pipeline is keyed by besides its pipeline state, the pass and its index buffer: the topology, the
+  // vertex buffers' strides, the depth bias, and for SPIR-V the viewport's direction. Taken when the draw is met (the
+  // records after it go on changing st while its pipeline is made). s: st, or the state a scout keeps (execute)
+  const drawKeys = (p, s) => ({ topo: s.topo, strides: p.elements.map((e) => s.vbs[e.slot]?.stride ?? 0), bias: s.bias, ysign: p.spirv && s.vp && s.vp[3] < 0 ? 1 : -1 });
+  const keyIn = (p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels) =>
+    `${p.id}|${k.topo}|${k.strides.join(',')}|${ibFormat ?? ''}|${colorFormats.join(',')}|${depthFormat}|${samples}|${k.bias ? k.bias.join('/') : ''}|${alias}${p.spirv ? `|${k.ysign}|${texels}` : ''}`;
   // the pipeline renderPipeline made before for these, without waiting (undefined: not made yet; null: it failed)
   function knownPipeline(p, st, colorFormats, depthFormat, samples, ibFormat, alias = '', texels = '') {
     const ysign = p.spirv && st.vp && st.vp[3] < 0 ? 1 : -1;   // (a SPIR-V pipeline drawn with a negative-height viewport)
     // the pipeline this one's last draw had, when what its key is made of is the same (no key made)
     const m = p.lastPipeline;
     if (m && m.topo === st.topo && m.colorFormats === colorFormats && m.depthFormat === depthFormat && m.samples === samples && m.ibFormat === ibFormat && m.alias === alias && m.texels === texels && m.bias === st.bias && m.ysign === ysign && p.elements.every((e, k) => (st.vbs[e.slot]?.stride ?? 0) === m.strides[k])) return m.pl;
-    const strides = p.elements.map((e) => st.vbs[e.slot]?.stride ?? 0);
-    const bias = st.bias ? st.bias.join('/') : '';
-    const key = `${p.id}|${st.topo}|${strides.join(',')}|${ibFormat ?? ''}|${colorFormats.join(',')}|${depthFormat}|${samples}|${bias}|${alias}${p.spirv ? `|${ysign}|${texels}` : ''}`;
-    const pl = pipelineCache.get(key);
-    if (pl) p.lastPipeline = { topo: st.topo, colorFormats, depthFormat, samples, ibFormat, alias, texels, bias: st.bias, ysign, strides, pl };
+    const k = drawKeys(p, st);
+    const pl = pipelineCache.get(keyIn(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels));
+    if (pl) p.lastPipeline = { topo: st.topo, colorFormats, depthFormat, samples, ibFormat, alias, texels, bias: st.bias, ysign, strides: k.strides, pl };
     return pl;
   }
-  async function renderPipeline(p, st, colorFormats, depthFormat, samples, ibFormat, alias = '', texels = '') {
-    let pl = knownPipeline(p, st, colorFormats, depthFormat, samples, ibFormat, alias, texels);
-    if (pl !== undefined) return pl;
-    const ysign = p.spirv && st.vp && st.vp[3] < 0 ? 1 : -1;
-    const strides = p.elements.map((e) => st.vbs[e.slot]?.stride ?? 0);
-    const bias = st.bias ? st.bias.join('/') : '';
-    const key = `${p.id}|${st.topo}|${strides.join(',')}|${ibFormat ?? ''}|${colorFormats.join(',')}|${depthFormat}|${samples}|${bias}|${alias}${p.spirv ? `|${ysign}|${texels}` : ''}`;
-    const vs = await p.vs; let ps = p.ps ? await p.ps : null;
-    if (!vs || (p.ps && !ps)) { pipelineCache.set(key, null); return null; }
-    if (ps && alias) ps = aliased(ps, alias);
+  // Pipelines by their key (pipelines.js): made once, for a draw, ahead of the draws of a list, or from the record at
+  // the start. key -> { promise, warm (from the record), hit (a draw has used it) }
+  const byKey = new Map(), making = new Map();   // (making: knownPipeline's key -> the promise of a pipeline being made)
+  const used = new PipelineRecord();   // (this run's: each pipeline drawn with, and the frames it was drawn in)
+  // a pipeline asked of the device. desc: its descriptor, each stage's module by name; stages: the shaders. Its entry
+  // has the pipeline (pl) once it is made, null if it failed
+  const makeKeyed = (key, desc, stages, warm) => {
+    const e = { promise: null, pl: undefined, warm, hit: false };
+    byKey.set(key, e);
+    desc.vertex.module = stages[0].module; if (desc.fragment) desc.fragment.module = stages[1].module;
+    pipeStats.made++;
+    e.promise = device.createRenderPipelineAsync(desc).then((pl) => {
+      pl.stages = stages; pl.visibility = stages.length > 1 ? [1, 5] : [1]; pl.vertexBuffers = desc.vertex.buffers.length;   // (D3D12_SHADER_VISIBILITY: vertex, pixel)
+      pl.key = key; pl.frame = -1;
+      return (e.pl = pl);
+    }, (err) => { pipeStats.failed++; log(`gpu: pipeline (shaders ${stages.map((x) => x.name).join(' ')}): ${err.message}`); return (e.pl = null); });
+    return e;
+  };
+  // whether a pipeline state's key depends on the views bound at its draw: a pixel shader with more sampled textures
+  // than a stage takes (aliased), a SPIR-V one's texel buffers. Such a pipeline is not asked for ahead of its draw
+  const needsViews = (p) => !!p.shaders?.[1]?.aliases || (p.spirv && !(p.texelFree ??= !p.shaders.some((x) => x && x.info.resources.some((r) => r.texel))));
+  // A draw's pipeline, its descriptor worked out from the pipeline state, the draw's keys (k: drawKeys) and its
+  // shaders: the entry of its key (byKey), made or being made
+  // (a promise of it when a shader's WGSL must be had again first, for a form of it not made yet)
+  function keyed(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels, vs, ps, ahead) {
+    // A pixel shader's bindings move up when the root signature gives the stages parameters of their own (Vulkan's
+    // stages share a set's descriptors: never). Always then, not only where the vertex shader's bindings meet its: the
+    // same pixel shader is then one module, whichever vertex shader it is drawn with
     const rs = rootsigs.get(p.rootId);
-    if (ps && !p.spirv && rs?.params.some((q) => q.vis !== 0)) {   // (Vulkan's stages share a set's descriptors: never shifted)
-      const vsKeys = new Set(vs.info.resources.map((b) => `${b.group}/${b.binding}`));
-      if (ps.info.resources.some((b) => vsKeys.has(`${b.group}/${b.binding}`))) ps = shifted(ps);
+    const shift = !!ps && !p.spirv && !!rs?.params.some((q) => q.vis !== 0) && ps.info.resources.every((b) => b.binding < STAGE_SHIFT);
+    if ((vs.code == null && !vs.made) || (ps && !alias && ps.code == null && !(shift ? ps.shifted?.made : ps.made))) {
+      return Promise.all([reload(vs), ps && reload(ps)]).then(([a, b]) => (a && (!ps || b) ? keyed(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels, vs, ps, ahead) : { promise: Promise.resolve(null), pl: null }));
     }
+    if (ps && alias) ps = aliased(ps, alias);
+    if (shift) ps = shifted(ps);
     // vertex buffers: the input layout matched to the shader's inputs by semantic
     const buffers = [], running = {};
-    for (const e of p.elements) {
-      const loc = vs.info.inputs.find((i) => i.semantic.toUpperCase() === e.name.toUpperCase() && i.index === e.index);
+    for (let i = 0; i < p.elements.length; i++) {
+      const e = p.elements[i], loc = vs.info.inputs.find((x) => x.semantic.toUpperCase() === e.name.toUpperCase() && x.index === e.index);
       const format = VERTEX_FORMATS[e.format] || 'float32x4', size = VERTEX_SIZE[format] || 4;
       const off = e.offset === 0xFFFFFFFF ? (running[e.slot] ?? 0) : e.offset;
       running[e.slot] = off + size;
       if (!loc) continue;
-      buffers[e.slot] ??= { arrayStride: st.vbs[e.slot]?.stride ?? 0, stepMode: e.instance ? 'instance' : 'vertex', attributes: [] };
+      buffers[e.slot] ??= { arrayStride: k.strides[i], stepMode: e.instance ? 'instance' : 'vertex', attributes: [] };
       buffers[e.slot].attributes.push({ shaderLocation: loc.location, offset: off, format });
     }
     for (let i = 0; i < buffers.length; i++) buffers[i] ??= { arrayStride: 0, attributes: [] };
@@ -528,35 +645,104 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (t.blend) for (const c of [t.blend.color, t.blend.alpha]) if (c.operation === 'min' || c.operation === 'max') { c.srcFactor = 'one'; c.dstFactor = 'one'; }
       return t;
     });
-    const topology = TOPOLOGY[st.topo] || 'triangle-list';
+    const topology = TOPOLOGY[k.topo] || 'triangle-list';
+    // (each stage's module by its name: the key is the descriptor as JSON, pipelines.js)
+    const named = (sh) => ({ module: sh.name, info: sh.info, digest: sh.digest });
     const desc = {
       layout: 'auto',
-      vertex: { ...programmable(p, vs, 0, 'vertex', ysign, texels), buffers },
+      vertex: { ...programmable(p, named(vs), 0, 'vertex', k.ysign, texels), buffers },
       primitive: { topology, cullMode: [null, 'none', 'front', 'back'][p.raster.cull] || 'none', frontFace: p.raster.ccw ? 'ccw' : 'cw', unclippedDepth: false },
       multisample: { count: samples, mask: p.sampleMask >>> 0, alphaToCoverageEnabled: !!p.blend.a2c },
     };
     if (topology.endsWith('strip') && ibFormat) desc.primitive.stripIndexFormat = ibFormat;
-    if (ps) desc.fragment = { ...programmable(p, ps, 1, 'pixel', -1, texels), targets };
+    if (ps) desc.fragment = { ...programmable(p, named(ps), 1, 'pixel', -1, texels), targets };
     if (depthFormat) {
       const face = (f) => ({ compare: COMPARE[f.func] || 'always', failOp: STENCIL_OP[f.fail] || 'keep', depthFailOp: STENCIL_OP[f.depthFail] || 'keep', passOp: STENCIL_OP[f.pass] || 'keep' });
       desc.depthStencil = { format: depthFormat, depthWriteEnabled: !!(p.depth.enable && p.depth.write), depthCompare: p.depth.enable ? COMPARE[p.depth.func] || 'less' : 'always' };
       if (p.depth.stencil && depthFormat.includes('stencil')) Object.assign(desc.depthStencil, { stencilFront: face(p.depth.front), stencilBack: face(p.depth.back), stencilReadMask: p.depth.readMask, stencilWriteMask: p.depth.writeMask });
       // RSSetDepthBiasX overrides the pipeline's own bias; WebGPU's constant bias is an integer
-      if (topology.startsWith('triangle')) Object.assign(desc.depthStencil, st.bias ? { depthBias: Math.round(st.bias[0]), depthBiasClamp: st.bias[1], depthBiasSlopeScale: st.bias[2] } : { depthBias: p.raster.bias, depthBiasSlopeScale: p.raster.slope, depthBiasClamp: p.raster.biasClamp });
+      if (topology.startsWith('triangle')) Object.assign(desc.depthStencil, k.bias ? { depthBias: Math.round(k.bias[0]), depthBiasClamp: k.bias[1], depthBiasSlopeScale: k.bias[2] } : { depthBias: p.raster.bias, depthBiasSlopeScale: p.raster.slope, depthBiasClamp: p.raster.biasClamp });
     }
-    try { pl = await device.createRenderPipelineAsync(desc); } catch (e) { log(`gpu: pipeline ${p.id} (shaders ${vs.digest}${ps ? ' ' + ps.digest : ''}): ${e.message}`); pl = null; }
-    pl && (pl.stages = ps ? [vs, ps] : [vs], pl.visibility = ps ? [1, 5] : [1], pl.vertexBuffers = buffers.length);   // (D3D12_SHADER_VISIBILITY: vertex, pixel)
-    pipelineCache.set(key, pl);
-    return pl;
+    const pk = keyOf(desc);
+    let e = byKey.get(pk);
+    if (e) { if (e.warm && !e.hit) { e.hit = true; pipeStats.warm.hit++; } }
+    else { e = makeKeyed(pk, desc, ps ? [vs, ps] : [vs], false); if (ahead) pipeStats.scouted++; else pipeStats.asked++; }
+    return e;
   }
+  // A draw's pipeline: the pipeline when it is made (null: none can be), else a promise of it (undefined when it was
+  // asked for ahead and turned out to depend on the views bound). Its shaders are fetched first when they are not yet
+  function renderPipeline(p, k, colorFormats, depthFormat, samples, ibFormat, alias = '', texels = '', ahead = false) {
+    const key = keyIn(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels);
+    const known = pipelineCache.get(key); if (known !== undefined) return known;
+    let m = making.get(key); if (m) return m;
+    const sh = p.shaders;
+    if (sh) {
+      if (!sh[0] || (p.ps && !sh[1])) { pipelineCache.set(key, null); return null; }
+      const e = keyed(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels, sh[0], sh[1], ahead);
+      if (!(e instanceof Promise) && e.pl !== undefined) { pipelineCache.set(key, e.pl); return e.pl; }
+      m = e instanceof Promise ? e.then((x) => x.promise) : e.promise;
+    } else {
+      m = (async () => {
+        const vs = await p.vs, ps = p.ps ? await p.ps : null; p.shaders ??= [vs, ps];
+        if (!vs || (p.ps && !ps)) return null;
+        if (ahead && needsViews(p)) return undefined;
+        return (await keyed(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels, vs, ps, ahead)).promise;
+      })();
+    }
+    m = m.then((pl) => { if (pl !== undefined) pipelineCache.set(key, pl); making.delete(key); return pl; });
+    making.set(key, m);
+    return m;
+  }
+  // The warm-up: a pipeline of the record, made from its key (null: a shader of it is not in the image)
+  // (true: it was there already, asked for by a draw; null: a shader of it is not in the image)
+  const warmPipeline = async (key) => {
+    if (byKey.has(key)) return true;
+    const stages = [];
+    for (const n of stageNames(key)) {
+      const [digest, v] = parseName(n); let sh = await shaderByDigest(digest); if (!sh) return null;
+      if (!(v.shift ? sh.shifted?.made : sh.made) && !(v.alias && sh.aliased?.get(v.alias)?.made) && !(await reload(sh))) return null;
+      if (v.alias) sh = aliased(sh, v.alias);
+      if (v.shift) sh = shifted(sh);
+      if (sh.name !== n) return undefined;   // (a name this back end would not make)
+      stages.push(sh);
+    }
+    if (byKey.has(key)) return true;
+    return makeKeyed(key, JSON.parse(key), stages, true).promise;
+  };
+  // The policy for a draw whose pipeline is not made, and each frame's budget for waiting (pipelines.js)
+  const policy = pipelinePolicy(pipelines), budget = new FrameBudget(policy, pipeStats); pipeStats.policy = policy.name;
+  if (policy.unknown) log(`gpu: pipelines=${policy.unknown} is not a policy (wait, skip, or milliseconds): waiting`);
+  else if (policy.name !== 'wait') log(`gpu: a draw whose pipeline is not made ${policy.budget ? `is waited for until ${policy.budget} ms after the last frame, then skipped` : 'is skipped'} until it is (pipelines=${policy.name})`);
+  // The warm-up: the pipelines of the records given (the page's, from its storage) and of the image's own
+  // (shaders/pipelines.txt, a recipe's `[shaders] pipelines`), made in the background from the start, most used first
+  const given = new PipelineRecord();
+  // (begun at the first pipeline state: an app drawn through the explicit records, Direct3D 9's, never has one)
+  let warming = null;
+  const startWarm = () => (warming ??= !warm ? Promise.resolve() : (async () => {
+    const shipped = await fileAt('shaders/pipelines.txt').then((r) => (r.ok ? r.text() : ''), () => '');
+    for (const t of [...await records, shipped]) given.add(PipelineRecord.parse(t));
+    if (given.size) await warmUp(given, { make: warmPipeline, stats: pipeStats.warm, log });
+  })());
+  stats.pipelineRecord = () => new PipelineRecord().add(given).add(used).text(); stats.saveRecord = () => saveRecord(true);
+  // This run's record, with the given records' pipelines: handed to savePipelines when it has new pipelines, at most
+  // every 30 s (its text, 16,384 pipelines at most, takes the page about 30 ms), and when the page asks (settled, and
+  // stats.saveRecord when it is closed)
+  let savedAt = performance.now();
+  const saveRecord = (now = false) => {
+    if (!savePipelines || !used.changed || (!now && performance.now() - savedAt < 30000)) return;
+    used.changed = false; savedAt = performance.now();
+    return Promise.resolve(savePipelines(new PipelineRecord().add(given).add(used).text())).catch((e) => log(`gpu: the pipelines' record was not kept: ${e.message}`));
+  };
   const sampler = (s) => {
     const key = `${s.filter}|${s.u}|${s.v}|${s.w}|${s.aniso}|${s.compare}`;
     let v = samplerCache.get(key);
     if (!v) {
-      const f = s.filter, aniso = (f & 0x55) === 0x55, lin = (b) => (b ? 'linear' : 'nearest');
+      // (the host's anisotropy, startBackend's `aniso`: where the app filters linearly both ways and does not compare)
+      const f = s.filter, forced = aniso > 1 && (f & 0x14) === 0x14 && !(f & 0x80), an = (f & 0x55) === 0x55 || forced, lin = (b) => (b ? 'linear' : 'nearest');
       const d = { addressModeU: ADDRESS[s.u] || 'repeat', addressModeV: ADDRESS[s.v] || 'repeat', addressModeW: ADDRESS[s.w] || 'repeat',
-        minFilter: lin(aniso || f & 0x10), magFilter: lin(aniso || f & 0x4), mipmapFilter: lin(aniso || f & 0x1) };
-      if (aniso && s.aniso > 1) d.maxAnisotropy = Math.min(16, s.aniso);
+        minFilter: lin(an || f & 0x10), magFilter: lin(an || f & 0x4), mipmapFilter: lin(an || f & 0x1) };
+      const most = Math.max(forced ? aniso : 1, (f & 0x55) === 0x55 ? s.aniso || 1 : 1);
+      if (most > 1) d.maxAnisotropy = Math.min(16, most);
       if (f & 0x80) d.compare = COMPARE[s.compare] || 'less';
       v = device.createSampler(d); samplerCache.set(key, v);
     }
@@ -596,52 +782,27 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // (r.held, ranges): there the GPU's bytes are the truth and the backing's are old, so an upload leaves them out
     // (Asteroids copies each object's data into such a buffer on the GPU; uploaded over, no ship or rock was drawn),
     // until the app writes them again (GPU_L_BUFFER_HOME, or a memory operation at their address).
-    const wrote = (r, off = 0, size) => { if (rec) rec.push(1, r, off, size); if (!r || !r.backing || r.dim !== 0) return; r.cmpAt = 0; const m = r.flags & 0x40000000 ? holding : written, l = m.get(r) || []; l.push([off, size ?? r.size - off]); m.set(r, l); };
-    const word4 = (r, off, n) => [Math.floor(off / 4) * 4, Math.min(Math.ceil(r.size / 4) * 4, Math.ceil((off + n) / 4) * 4)];
-    // A Vulkan buffer in memory the app cannot map (a resource id from 0x60000000, rt/windows-x64/vulkan.c) changes in
-    // guest memory only by the queue's work: memory operations at its address, which home it. So what was uploaded
-    // of it stays current on the GPU (r.sent) until then, and is not sent again. vkQuake's world is copied into such
-    // buffers through guest memory once, at load, and was uploaded again in every segment that drew it: 2.5 MB a
-    // frame. (Direct3D's resources keep the rule above: their bytes are sent each segment that reads them.)
-    const sends = (r) => (r.flags & 0x40000000) && r.id >= 0x60000000;
-    const upload = (r, a, e) => {
-      for (const [x, y] of r.held?.length ? rangesPart(r.held, a, e, false) : [[a, e]])
-        for (const [u, v] of r.sent?.length ? rangesPart(r.sent, x, y, false) : [[x, y]]) (v - u >= 65536 && compares(r) ? changed : send)(r, u, v);
-      if (sends(r)) r.sent = rangesWith(r.sent || [], a, e);
-    };
+    const wrote = (r, off = 0, size) => { if (rec) rec.push(1, r, off, size); if (!r || !r.backing || r.dim !== 0) return; r.cmpAt = 0; if (r.flags & WRITE_ONLY) book.gpuWrote(r); const m = r.flags & WRITE_ONLY ? holding : written, l = m.get(r) || []; l.push([off, size ?? r.size - off]); m.set(r, l); };
+    // What was uploaded of a buffer whose every write is reported stays current on the GPU (r.sentMap) until a report,
+    // and is not sent again (sent.js): a Vulkan buffer in memory the app cannot map (a resource id from 0x60000000,
+    // rt/windows-x64/vulkan.c), which changes in guest memory only by the queue's work, memory operations at its
+    // address; a Direct3D 11 buffer (GPU_RESOURCE_REPORTED), reported at Unmap and UpdateSubresource. vkQuake's world
+    // is copied into such buffers through guest memory once, at load, and was uploaded again in every segment that
+    // drew it: 2.5 MB a frame. (Direct3D 12's resources keep the rule above: their bytes are sent each segment that
+    // reads them.)
     // A Vulkan buffer the app maps, sent in large ranges: vkQuake binds a 1 MiB storage buffer whole in each draw and
     // changes a few 4 KiB pages of it a frame. A copy of what the GPU has of it (r.shadow, web/gpu/shadow.js: compared
-    // there with SIMD) is compared page by page with guest memory, and only the pages that differ are sent. The copy is
-    // kept equal to the GPU's bytes: once the buffer is first sent in a large range, whatever is sent of it is sent
-    // from the copy (the app's thread may store meanwhile: what the GPU gets is what the copy holds), the first time all
-    // of it (the GPU may have bytes sent before in smaller ranges), and what its work writes goes into the copy as it is
-    // read back. So a page whose guest bytes equal the copy's is on the GPU.
-    const sendRaw = (r, u, v) => writeBuf(r.gpu, u, guestBytes(r.backing + u, v - u));
-    const sendKept = (r, a, e) => { copies.keep(r.shadow, g.gp(r.backing), a, e); writeBuf(r.gpu, a, copies.bytes(r.shadow, a, e)); };
-    const send = (r, u, v) => (r.shadow ? sendKept(r, ...word4(r, u, v - u)) : sendRaw(r, u, v));
-    const compares = (r) => !(r.flags & 0x40000000) && r.id >= 0x60000000 && r.backing % 4 === 0 && r.size % 4 === 0;
-    // A range compared since the submission began (GPU_R_SUBMIT; an app that sends none: every time) is not compared
-    // again while nothing here wrote the buffer: what the app writes after a submit is not for its lists. vkQuake's
-    // one submit a frame has three lists, and compared its 1 MiB buffer in the first and the third.
-    const changed = (r, u, v) => {
-      g.refresh();
-      if (!r.shadow) { r.shadow = copies.alloc(r.size); sendKept(r, 0, r.size); r.cmpAt = submits; r.cmpU = 0; r.cmpV = r.size; return; }
-      [u, v] = word4(r, u, v - u);
-      if (submits && r.cmpAt === submits && r.cmpU <= u && v <= r.cmpV) return;
-      const sh = r.shadow, ga = g.gp(r.backing);
-      for (let p = u; p < v;) {   // each run of pages that differ, found in the module (shadow.js scan)
-        const a = copies.scan(sh, ga, p, v, true); if (a >= v) break;
-        p = copies.scan(sh, ga, a, v, false); sendKept(r, a, p);
-      }
-      if (r.cmpAt === submits && u <= r.cmpV && r.cmpU <= v) { r.cmpU = Math.min(r.cmpU, u); r.cmpV = Math.max(r.cmpV, v); }
-      else { r.cmpAt = submits; r.cmpU = u; r.cmpV = v; }
-    };
-    // guest bytes of a buffer written here, not on the GPU: its GPU copy is older
-    const stale = (r, off, n) => { r.cmpAt = 0; if (r.sent?.length) { const [a, e] = word4(r, off, n); r.sent = rangesWithout(r.sent, a, e); } };
+    // there with SIMD) is compared page by page with guest memory, and only the pages that differ are sent (book.changed).
+    // The copy is kept equal to the GPU's bytes: once the buffer is first sent in a large range, whatever is sent of it
+    // is sent from the copy (the app's thread may store meanwhile: what the GPU gets is what the copy holds), the first
+    // time all of it (the GPU may have bytes sent before in smaller ranges), and what its work writes goes into the copy
+    // as it is read back. So a page whose guest bytes equal the copy's is on the GPU. A Direct3D 11 buffer the app has
+    // written is compared so too (a dynamic one, bound from an offset to its end, is written a few bytes at a time).
+    const upload = book.upload, compares = book.compares, stale = book.stale;
     // [off, off + n) of a buffer is the backing's again; keep: with what the GPU wrote of it read back first
     const home = async (r, off, n, keep) => {
       if (holding.has(r)) await flush();   // (the segment's writes are held, or not, before this)
-      stale(r, off, n);
+      book.reported(r, off, n);
       if (!r.held?.length) return;
       const [a, e] = word4(r, off, n), parts = keep ? rangesPart(r.held, a, e, true) : [];
       if (parts.length) {
@@ -657,12 +818,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       }
       r.held = rangesWithout(r.held, a, e);
     };
-    const homeAt = async (va, n) => { const f = findVA(va); if (f && (f.r.held?.length || f.r.sent?.length || holding.has(f.r))) await home(f.r, f.offset, n, 0); };
+    const homeAt = async (va, n) => { const f = findVA(va); if (f && (f.r.held?.length || f.r.sentMap || holding.has(f.r))) await home(f.r, f.offset, n, 0); };
     // bytes of guest memory no resource holds (an index buffer at an app address): a buffer for this segment
     const guestBuffer = (va, size) => {
       if (rec) rec.no = true;
       const n4 = Math.max(4, Math.ceil(size / 4) * 4), b = device.createBuffer({ size: n4, usage: GPUBufferUsage.INDEX | GPUBufferUsage.VERTEX | GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
-      writeBuf(b, 0, guestBytes(va, n4)); temps.push(b); return { r: { gpu: b, size: n4 }, offset: 0 };
+      writeBuf(b, 0, guestBytes(va, n4)); book.count('guest', n4); temps.push(b); return { r: { gpu: b, size: n4 }, offset: 0 };
     };
     // an indirect call's arguments: read by the GPU where they are (uploaded from guest memory first, as any buffer a
     // segment reads; a compute shader's writes before it in the segment land after that upload). A first instance
@@ -816,7 +977,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         let rr = fetch(w, bp);
         const src = sourceOf(w, bp, rr);
         // a descriptor of another kind is no view of this one: null (a Direct3D 11 table shorter than the registers the
-        // shader reads, before rt/windows-x64/d3d11.c wrote rows up to them, ended in the sampler table)
+        // shader reads, before rt/windows/d3d11.c wrote rows up to them, ended in the sampler table)
         if (rr?.desc && rr.desc[0] && rr.desc[0] !== descKind) rr = { desc: new Uint32Array(8) };
         let resource = null;
         if (kind === 'sampler') {
@@ -970,14 +1131,72 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       }
       return drawWaiting(p, indexed, args, ib, indirect);
     };
+    // A draw whose pipeline is not made: it is asked for, and so are the pipelines the rest of the list needs (scout);
+    // then the ring waits for it, or, past the frame's time for waiting (&pipelines=), the draw is skipped
+    const notReady = () => { pipeStats.skipped++; return skip('its pipeline not made yet'); };
     const drawWaiting = async (p, indexed, args, ib, indirect) => {
-      const pl = await renderPipeline(p, st, passFormats, passDepth, passSamples, ib?.format, await sharedViews(p), p.spirv ? await texelFormats(p, 0) : '');
-      p.shaders ??= [await p.vs, p.ps ? await p.ps : null];
+      const k = drawKeys(p, st), from = cursor;
+      if (!p.shaders) {
+        const ready = Promise.all([p.vs, p.ps]).then(([vs, ps]) => (p.shaders ??= [vs, ps ?? null]));
+        scout(from);
+        if (!budget.waits() || !(await budget.wait(ready))) return notReady();
+      }
+      const sh = p.shaders;
+      p.texelFree ??= !sh.some((x) => x && x.info.resources.some((r) => r.texel));
+      const ask = () => renderPipeline(p, k, passFormats, passDepth, passSamples, ib?.format, sharedViewsOf(sh[1]), p.spirv && !p.texelFree ? texelFormatsOf(0, sh) : '');
+      let pl = ask();
+      if (pl instanceof Promise) {
+        scout(from);
+        if (!budget.waits() || !(await budget.wait(pl))) return notReady();
+        pl = await pl;
+        if (pl === undefined) pl = await ask();   // (asked for ahead, and then left: its key depends on views)
+      }
       if (!pl) return skip('no pipeline', await missing(p));
       return drawWith(p, pl, indexed, args, ib, indirect);
     };
+    // The scout: the pipelines the rest of the list's draws will need, asked for at once when a draw meets one not
+    // made, so that the ring waits about as long as the slowest of them takes rather than the sum (docs/rendering.md
+    // #pipelines). From word `from` on, with a copy of the state a pipeline's key is made of. A draw whose pipeline
+    // depends on the views bound (renderPipeline's ahead) is left to its own time.
+    let scoutedTo = -1;
+    const scout = (from) => {
+      if (from <= scoutedTo) return; scoutedTo = w.length;
+      const s = { pso: st.pso, topo: st.topo, vbs: st.vbs.slice(), ib: st.ib, bias: st.bias, vp: st.vp, rts: st.rts, dsv: st.dsv };
+      const f32 = new Float32Array(w.buffer, w.byteOffset, w.length);
+      let targets, rep = replay, n = 0;
+      for (let i = from; i < w.length;) {
+        const op = w[i] & 0xFFFF, len = w[i] >>> 16, a = i + 1, work = rep <= 0; rep -= 1 + len; i += 1 + len;
+        switch (op) {
+        case GPU.L_REPLAY: rep = w[a]; break;
+        case GPU.L_PSO: s.pso = w[a]; break;
+        case GPU.L_TOPOLOGY: s.topo = w[a]; break;
+        case GPU.L_VB: for (let k = 0; k < w[a + 1]; k++) { const o = a + 2 + 4 * k; s.vbs[w[a] + k] = w[o + 2] ? { stride: w[o + 3] } : null; } break;
+        case GPU.L_IB: s.ib = w[a + 2] ? { format: w[a + 3] === 57 ? 'uint16' : 'uint32' } : null; break;
+        case GPU.L_VIEWPORTS: if (w[a]) s.vp = [0, 0, 0, f32[a + 4]]; break;
+        case GPU.L_DEPTH_BIAS: { const b = [f32[a], f32[a + 1], f32[a + 2]]; s.bias = b.some((x) => x !== 0) ? b : null; break; }
+        case GPU.L_SET_RTS: {
+          const nrt = w[a]; s.rts = []; for (let k = 0; k < nrt; k++) { const d = w.slice(a + 1 + 8 * k, a + 9 + 8 * k); s.rts.push(d[0] ? d : null); }
+          const ds = w.slice(a + 1 + 8 * nrt, a + 9 + 8 * nrt); s.dsv = ds[0] ? ds : null; targets = undefined; break;
+        }
+        case GPU.L_DRAW: case GPU.L_DRAW_INDEXED: case GPU.L_DRAW_INDIRECT: case GPU.L_DRAW_INDEXED_INDIRECT: case GPU.L_DRAW_INDEXED_X: {
+          if (!work) break;
+          const p = psos.get(s.pso); if (!p || p.kind !== 0 || (p.shaders && needsViews(p))) break;
+          if (targets === undefined) {
+            const colors = s.rts.map(rtView), depth = s.dsv && s.dsv[0] ? dsView(s.dsv) : null, any = colors.find(Boolean) || depth;
+            targets = any ? [colors.map((c) => c?.f ?? null), depth?.f ?? null, any.r.samples || 1] : null;
+          }
+          if (!targets) break;
+          const ibf = op === GPU.L_DRAW_INDEXED_X ? (w[a + 2] === 57 ? 'uint16' : 'uint32') : op === GPU.L_DRAW_INDEXED || op === GPU.L_DRAW_INDEXED_INDIRECT ? s.ib?.format : undefined;
+          renderPipeline(p, drawKeys(p, s), targets[0], targets[1], targets[2], ibf, '', '', true); n++;
+          break;
+        }
+        }
+      }
+      return n;
+    };
     const drawWith = (p, pl, indexed, args, ib, indirect) => {
       const bgs = bindGroups(pl, 0); if (!bgs) return skip('a binding is missing');
+      if (pl.frame !== presents) { pl.frame = presents; used.use(pl.key, presents); }   // (this run's record: the frames it was drawn in)
       if (!pass) beginPass(); // (awaiting the pipeline never ends a pass; kept for safety)
       const bd = boundOf();
       if (kept(bd.pl !== pl)) { pass.setPipeline(pl); bd.pl = pl; }
@@ -1172,7 +1391,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // the segment so far goes to the GPU; what it wrote of guest memory comes back before this returns
     const flush = async () => {
       endPass(); flushClears();
-      if (uniforms) for (let b = 0; b * UNIFORMS < cTop; b++) device.queue.writeBuffer(uniformBuffer(b), 0, cWords, b * UNIFORMS * 64, Math.min(UNIFORMS, cTop - b * UNIFORMS) * 64);
+      if (uniforms) for (let b = 0; b * UNIFORMS < cTop; b++) { const n = Math.min(UNIFORMS, cTop - b * UNIFORMS) * 64; device.queue.writeBuffer(uniformBuffer(b), 0, cWords, b * UNIFORMS * 64, n); book.count('constants', 4 * n); }
       // each buffer's ranges merged first: they all read guest memory now, so overlaps carry the same bytes (a root
       // CBV has no size and reads 64 KiB from its offset; one draw each into a constant ring made that 48 MB a frame)
       for (const [r, list] of uploads) {
@@ -1229,6 +1448,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       begin();
     };
     let replay = 0; // words still to replay as state only (KickoffX ran them)
+    let cursor = 0; // (the word after the record being run: where a scout starts)
     const w32 = new Int32Array(w.buffer, w.byteOffset, w.length), f32 = new Float32Array(w.buffer, w.byteOffset, w.length);   // (the words as signed and as floats)
     for (let i = 0; i < w.length;) { // the list's words (the queue id is not part of them)
       const op = w[i] & 0xFFFF, len = w[i] >>> 16;
@@ -1259,12 +1479,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (op === L_VIEWPORTS) { if (w[i + 1]) st.vp = [f32[i + 2], f32[i + 3], f32[i + 4], f32[i + 5], f32[i + 6], f32[i + 7]]; replay -= 1 + len; i += 1 + len; continue; }
       if (op === L_DRAW || op === L_DRAW_INDEXED) {   // (the next most frequent: no view made either)
         const o = i + 1, work = replay <= 0; replay -= 1 + len; i += 1 + len;
-        if (work) { const d = op === L_DRAW ? draw(false, [w[o], w[o + 1], w[o + 2], w[o + 3]]) : draw(true, [w[o], w[o + 1], w[o + 2], w[o + 3] | 0, w[o + 4]]); if (d) await d; }
+        if (work) { cursor = i; const d = op === L_DRAW ? draw(false, [w[o], w[o + 1], w[o + 2], w[o + 3]]) : draw(true, [w[o], w[o + 1], w[o + 2], w[o + 3] | 0, w[o + 4]]); if (d) await d; }
         continue;
       }
       const a = w.subarray(i + 1, i + 1 + len);
       const work = replay <= 0;
-      replay -= 1 + len; i += 1 + len;
+      replay -= 1 + len; i += 1 + len; cursor = i;
       switch (op) {
       case GPU.L_REPLAY: replay = a[0]; break;
       case GPU.L_PSO: st.pso = a[0]; break;
@@ -1334,7 +1554,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         case GPU.L_MEM_WRITE: await flush(); memWrite(g, a); await homeAt(u64(a[0], a[1]), a[4]); break;
         case GPU.L_MEM_FILL: await flush(); memFill(g, a); await homeAt(u64(a[0], a[1]), u64(a[2], a[3])); break;
         case GPU.L_MEM_COPY: await flush(); memCopy(g, a); await homeAt(u64(a[0], a[1]), u64(a[4], a[5])); break;
-        case GPU.L_BUFFER_HOME: { const r = res.get(a[0]); if (r) await home(r, u64(a[1], a[2]), u64(a[3], a[4]), a[5]); break; }
+        case GPU.L_BUFFER_HOME: {   // (a report of a write with nothing held: no promise, at thousands a frame)
+          const r = res.get(a[0]); if (!r) break;
+          if (holding.has(r) || r.held?.length) await home(r, u64(a[1], a[2]), u64(a[3], a[4]), a[5]); else book.reported(r, u64(a[1], a[2]), u64(a[3], a[4]));
+          break;
+        }
         case GPU.L_MEM_WAIT: await flush(); await memWait(g, a, log); break;
         default: break;
         }
@@ -1403,52 +1627,122 @@ struct B { dst: vec4f, src: vec4f, size: vec2f, pad: vec2f };
   const blit = device.createRenderPipeline({ layout: 'auto', vertex: { module: blitModule, entryPoint: 'vs' }, fragment: { module: blitModule, entryPoint: 'fs', targets: [{ format: canvasFormat }] }, primitive: { topology: 'triangle-list' } });
   // read-backs are 8-bit RGBA: a back buffer in another format (R10G10B10A2, half floats) is drawn into one first
   const blit8 = device.createRenderPipeline({ layout: 'auto', vertex: { module: blitModule, entryPoint: 'vs' }, fragment: { module: blitModule, entryPoint: 'fs', targets: [{ format: 'rgba8unorm' }] }, primitive: { topology: 'triangle-list' } });
-  let capturing = 0, shown = null;
+  // A frame of another size than the canvas (displaySize: the canvas has the display's pixels): each pixel of the
+  // canvas is the average of the part of the frame it covers, by area, exactly. A frame drawn larger (a render scale)
+  // comes down as a box filter over all its texels; a smaller one goes up with its texels' edges kept sharp (no texel
+  // wider than another, as the page's nearest stretch made them). The texels a pixel covers along an axis are taken two
+  // at a time, each pair by one bilinear sample placed between the two by their shares: 1 sample when the frame is no
+  // larger than the canvas, 2 an axis up to three texels a pixel, 3 up to five. An 8-bit frame holds display-encoded
+  // colours: it is read through its sRGB view and written through the canvas's, so the averages are of light and an
+  // edge between a bright and a dark texel is not drawn too dark.
+  // On a software GPU this pass is what a frame costs most (SwiftShader, a 640x480 frame into 672x504: 9 ms a frame
+  // more than the 1:1 blit, 22 ms with the sRGB views), and it is not measured on a real one: the page gives a
+  // displaySize only when asked, or with a render scale (main.js).
+  // u.size: the frame's size, the canvas's
+  // (the samples written out, TX by TY of them: no loop, which a software GPU runs for every pixel)
+  const areaModules = new Map();
+  const areaModule = (tx, ty) => {
+    const key = `${tx}x${ty}`; let m = areaModules.get(key); if (m) return m;
+    let body = '';
+    for (let x = 0; x < tx; x++) body += `  let x${x} = pair(i0.x + ${2 * x}.0, a.x, b.x);\n`;
+    for (let y = 0; y < ty; y++) body += `  let y${y} = pair(i0.y + ${2 * y}.0, a.y, b.y);\n`;
+    const taps = [];
+    for (let y = 0; y < ty; y++) for (let x = 0; x < tx; x++) taps.push(tx * ty === 1 ? 'textureSampleLevel(t, s, vec2f(x0.x, y0.x) / u.size.xy, 0.0)' : `textureSampleLevel(t, s, vec2f(x${x}.x, y${y}.x) / u.size.xy, 0.0) * (x${x}.y * y${y}.y)`);
+    const total = tx * ty === 1 ? '1.0' : `((${Array.from({ length: tx }, (_, x) => `x${x}.y`).join(' + ')}) * (${Array.from({ length: ty }, (_, y) => `y${y}.y`).join(' + ')}))`;
+    areaModules.set(key, m = device.createShaderModule({ code: `
+struct P { size: vec4f };
+@group(0) @binding(0) var t: texture_2d<f32>;
+@group(0) @binding(1) var s: sampler;
+@group(0) @binding(2) var<uniform> u: P;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); return vec4f(p * vec2f(2, -2) + vec2f(-1, 1), 0, 1); }
+// the share of texel i in [a, b]
+fn share(i: f32, a: f32, b: f32) -> f32 { return clamp(min(i + 1.0, b) - max(i, a), 0.0, 1.0); }
+// texels j and j + 1 of [a, b] as one sample: where it is taken (x), and what it weighs (y)
+fn pair(j: f32, a: f32, b: f32) -> vec2f { let w0 = share(j, a, b); let w1 = share(j + 1.0, a, b); let w = w0 + w1; return vec2f(j + 0.5 + select(0.0, w1 / w, w > 0.0), w); }
+@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+  let r = u.size.xy / u.size.zw;
+  let a = (p.xy - vec2f(0.5)) * r; let b = (p.xy + vec2f(0.5)) * r; let i0 = floor(a);
+${body}  let sum = ${taps.join('\n    + ')};
+  return vec4f(sum.rgb / max(${total}, 0.000001), 1);
+}` }));
+    return m;
+  };
+  const areaSampler = device.createSampler({ minFilter: 'linear', magFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
+  // (the samples an axis takes: a pixel covers at most floor(r) + 2 texels of it, r texels a pixel)
+  const areaTaps = (r) => (r <= 1.0005 ? 1 : Math.min(4, Math.ceil((Math.floor(r) + 2) / 2)));
+  const areaPipes = new Map();   // by "<TX>x<TY>/<the canvas's view format>"
+  let areaUniform = null, areaKey = '';
+  const presentGroups = new WeakMap(), areaGroups = new WeakMap();   // a frame's view -> its bind group (1:1), or its groups by pipeline (by area)
+  let capturing = 0, shown = null, aspectOf = '';
   async function present(w) {
     const r = res.get(w[0]);
     shown = r;
     if (r && r.dim !== 0) {
+      // (W, H: the frame as it is drawn, r.scale texels a pixel of the app's; cw, ch: the canvas, the frame's own size
+      // or, with displaySize, the display's pixels it covers)
+      // (a frame whose format no sampler filters, an integer one or 32-bit floats: the canvas has its size, as without displaySize)
+      const k = r.scale || 1, W = r.width * k, H = r.height * k, want = displaySize && !/32float|int$/.test(r.format) ? displaySize(W, H) : null, cw = want ? want[0] : W, ch = want ? want[1] : H;
+      if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
       // (the page fits the canvas to the window by the frame's aspect: a phone's portrait frame is as tall as a landscape
-      // one, and shown smaller than drawn, so smoothed rather than pixelated)
-      if (canvas.width !== r.width || canvas.height !== r.height) { canvas.width = r.width; canvas.height = r.height; canvas.style?.setProperty('--aspect', String(r.width / r.height)); if (canvas.style) canvas.style.imageRendering = r.height > r.width ? 'auto' : ''; }
+      // one, and shown smaller than drawn, so smoothed rather than pixelated when it is the page that stretches it)
+      if (aspectOf !== `${W}x${H}`) { aspectOf = `${W}x${H}`; canvas.style?.setProperty('--aspect', String(W / H)); if (canvas.style) canvas.style.imageRendering = !want && H > W ? 'auto' : ''; }
       const enc = device.createCommandEncoder();
-      const pass = enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', clearValue: [0, 0, 0, 1], storeOp: 'store' }] });
-      pass.setPipeline(blit);
       // an sRGB back buffer holds its colours encoded already (its render target views encode): it is read through
       // its plain view, as bytes, for the canvas, which is not sRGB. Read as sRGB it would be decoded to linear
       // values and shown too dark (ezEngine's MeshRenderSample, format 29)
-      const raw = r.format.endsWith('-srgb') && SRGB[r.format] ? SRGB[r.format] : r.format;
-      pass.setBindGroup(0, device.createBindGroup({ layout: blit.getBindGroupLayout(0), entries: [{ binding: 0, resource: view(r, { format: raw, dim: '2d' }) }] }));
-      pass.draw(3); pass.end();
+      const raw = r.format.endsWith('-srgb') && SRGB[r.format] ? SRGB[r.format] : r.format, v = view(r, { format: raw, dim: '2d' });
+      if (cw === W && ch === H) {
+        const pass = enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', clearValue: [0, 0, 0, 1], storeOp: 'store' }] });
+        pass.setPipeline(blit);
+        pass.setBindGroup(0, presentGroups.get(v) ?? (() => { const bg = device.createBindGroup({ layout: blit.getBindGroupLayout(0), entries: [{ binding: 0, resource: v }] }); presentGroups.set(v, bg); return bg; })());
+        pass.draw(3); pass.end();
+      } else {
+        // (as light: both sRGB views, where the frame's format and the canvas's have one)
+        const light = !!(SRGB[raw] && canvasLight), from = light ? view(r, { format: SRGB[raw], dim: '2d' }) : v, to = light ? canvasLight : canvasFormat;
+        const tx = areaTaps(W / cw), ty = areaTaps(H / ch), pk = `${tx}x${ty}/${to}`;
+        let pl = areaPipes.get(pk);
+        if (!pl) { const m = areaModule(tx, ty); areaPipes.set(pk, pl = device.createRenderPipeline({ layout: 'auto', vertex: { module: m, entryPoint: 'vs' }, fragment: { module: m, entryPoint: 'fs', targets: [{ format: to }] }, primitive: { topology: 'triangle-list' } })); }
+        areaUniform ??= device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        const key = `${W}x${H}>${cw}x${ch}`;
+        if (key !== areaKey) { areaKey = key; device.queue.writeBuffer(areaUniform, 0, new Float32Array([W, H, cw, ch])); stats.present = { frame: [W, H], canvas: [cw, ch], samples: [tx, ty], light }; }
+        let groups = areaGroups.get(from); if (!groups) areaGroups.set(from, groups = new Map());
+        let bg = groups.get(pl); if (!bg) groups.set(pl, bg = device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: [{ binding: 0, resource: from }, { binding: 1, resource: areaSampler }, { binding: 2, resource: { buffer: areaUniform } }] }));
+        const pass = enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(light ? { format: canvasLight } : undefined), loadOp: 'clear', clearValue: [0, 0, 0, 1], storeOp: 'store' }] });
+        pass.setPipeline(pl); pass.setBindGroup(0, bg); pass.draw(3); pass.end();
+      }
       let rb = null, pitch = 0;
       let rbFormat = r.format;
       if (onFrame && (keepAll || capturing < 3) && !r.format.startsWith('bc')) {
-        pitch = Math.ceil(r.width * 4 / 256) * 256;
-        rb = device.createBuffer({ size: pitch * r.height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        pitch = Math.ceil(W * 4 / 256) * 256;
+        rb = device.createBuffer({ size: pitch * H, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
         let src = r.gpu;
         if (!/^(rgba8|bgra8)unorm/.test(r.format)) {
-          src = device.createTexture({ size: { width: r.width, height: r.height }, format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+          src = device.createTexture({ size: { width: W, height: H }, format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
           const p8 = enc.beginRenderPass({ colorAttachments: [{ view: src.createView(), loadOp: 'clear', clearValue: [0, 0, 0, 1], storeOp: 'store' }] });
           p8.setPipeline(blit8); p8.setBindGroup(0, device.createBindGroup({ layout: blit8.getBindGroupLayout(0), entries: [{ binding: 0, resource: view(r, { format: r.format, dim: '2d' }) }] })); p8.draw(3); p8.end();
           rbFormat = 'rgba8unorm'; const t = src; device.queue.onSubmittedWorkDone().then(() => t.destroy());
         }
-        enc.copyTextureToBuffer({ texture: src }, { buffer: rb, bytesPerRow: pitch }, { width: r.width, height: r.height });
+        enc.copyTextureToBuffer({ texture: src }, { buffer: rb, bytesPerRow: pitch }, { width: W, height: H });
       }
       device.queue.submit([enc.finish()]);
       if (rb) {
         capturing++;
         const t = performance.now(), n = presents;
         const read = rb.mapAsync(GPUMapMode.READ).then(() => {
-          const src = new Uint8Array(rb.getMappedRange()), px = new Uint8Array(r.width * r.height * 4);
-          for (let y = 0; y < r.height; y++) px.set(src.subarray(y * pitch, y * pitch + r.width * 4), y * r.width * 4);
+          const src = new Uint8Array(rb.getMappedRange()), px = new Uint8Array(W * H * 4);
+          for (let y = 0; y < H; y++) px.set(src.subarray(y * pitch, y * pitch + W * 4), y * W * 4);
           rb.unmap(); rb.destroy(); capturing--;
-          onFrame({ index: n, time: t, width: r.width, height: r.height, format: rbFormat, pixels: px });
+          onFrame({ index: n, time: t, width: W, height: H, format: rbFormat, pixels: px });
         }).finally(() => inflight.delete(read));
         inflight.add(read);
       }
     }
-    presents++; stats.presents = presents; probe?.present(presents);
-    if (onPresent && r && r.dim !== 0) onPresent({ index: presents - 1, width: r.width, height: r.height });   // (the page's first-frame and size)
+    presents++; stats.presents = presents; probe?.present(presents); book.present();
+    // (the time between presents, as the page sees it: how long a frame stalled while its pipelines were made)
+    { const t = performance.now(), gap = lastPresent ? t - lastPresent : 0; lastPresent = t; const fg = stats.frameGaps;
+      if (gap > fg.longest) fg.longest = gap; if (gap > 50) fg.over50++; if (gap > 250) fg.over250++; }
+    budget.present(); saveRecord();
+    if (onPresent && r && r.dim !== 0) onPresent({ index: presents - 1, width: r.width, height: r.height, scale: r.scale || 1 });   // (the page's first-frame and size: the app's own pixels)
     // (the count this frame had, not the page's when the GPU is done: the page is ahead by then, about 6 presents in
     // vkQuake, and rt/gpu_ring.c's three frames in flight were about 7 against the GPU)
     const n = presents; device.queue.onSubmittedWorkDone().then(() => { ring.set(GPU.H_PRESENTS, n); ring.bump(); });
@@ -1457,25 +1751,27 @@ struct B { dst: vec4f, src: vec4f, size: vec2f, pad: vec2f };
   async function mark(text) {
     const r = shown, name = text.startsWith('shot ') ? text.slice(5) : null;
     if (!name || !onShot || !r || r.dim === 0) return;
-    const pitch = Math.ceil(r.width * 4 / 256) * 256, rb = device.createBuffer({ size: pitch * r.height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), enc = device.createCommandEncoder();
-    enc.copyTextureToBuffer({ texture: r.gpu }, { buffer: rb, bytesPerRow: pitch }, { width: r.width, height: r.height });
+    // (the frame as it was drawn: with a render scale, that many times the app's size each way)
+    const k = r.scale || 1, W = r.width * k, H = r.height * k;
+    const pitch = Math.ceil(W * 4 / 256) * 256, rb = device.createBuffer({ size: pitch * H, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), enc = device.createCommandEncoder();
+    enc.copyTextureToBuffer({ texture: r.gpu }, { buffer: rb, bytesPerRow: pitch }, { width: W, height: H });
     device.queue.submit([enc.finish()]);
     await rb.mapAsync(GPUMapMode.READ);
-    const src = new Uint8Array(rb.getMappedRange()), px = new Uint8Array(r.width * r.height * 4);
-    for (let y = 0; y < r.height; y++) px.set(src.subarray(y * pitch, y * pitch + r.width * 4), y * r.width * 4);
+    const src = new Uint8Array(rb.getMappedRange()), px = new Uint8Array(W * H * 4);
+    for (let y = 0; y < H; y++) px.set(src.subarray(y * pitch, y * pitch + W * 4), y * W * 4);
     rb.unmap(); rb.destroy();
-    await onShot({ name, index: presents - 1, width: r.width, height: r.height, format: r.format, pixels: px });
+    await onShot({ name, index: presents - 1, width: W, height: H, format: r.format, pixels: px });
   }
 
   // ---- the ring ----
-  ring.run(async (op, at, n) => {
+  const record = async (op, at, n) => {
     switch (op) {
     case GPU.R_RESOURCE: createResource(words(g, at, Math.min(n >> 2, 15))); break;
-    case GPU.R_DESTROY: { const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); resEpoch++; if (r.shadow) { copies.free(r.shadow); r.shadow = null; } const k = vas.findIndex((e) => e[2] === r); if (k >= 0) vas.splice(k, 1); const gpu = r.gpu; if (!explicit.retire(r)) device.queue.onSubmittedWorkDone().then(() => gpu.destroy()); } break; }
+    case GPU.R_DESTROY: { const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); resEpoch++; book.destroyed(r); const k = vas.findIndex((e) => e[2] === r); if (k >= 0) vas.splice(k, 1); const gpu = r.gpu; if (!explicit.retire(r)) device.queue.onSubmittedWorkDone().then(() => gpu.destroy()); } break; }
     case GPU.R_ROOTSIG: { const id = g.u32[at / 4], len = g.u32[at / 4 + 1]; rootsigs.set(id, parseRootSignature(g.copy(at + 8, len))); break; }
-    case GPU.R_PSO: createPSO(at, n); { const p = psos.get(g.u32[at / 4]); if (p && !rootsigs.get(p.rootId) && p.vsBlob && !p.spirv) { p.rootId = -p.id; rootsigs.set(p.rootId, parseRootSignature(p.vsBlob)); } } break;
+    case GPU.R_PSO: createPSO(at, n); { const p = psos.get(g.u32[at / 4]); if (p && !rootsigs.get(p.rootId) && p.vsBytes && !p.spirv) { p.rootId = -p.id; rootsigs.set(p.rootId, parseRootSignature(p.vsBytes)); } if (p) delete p.vsBytes; } break;
     case GPU.R_EXECUTE: await execute(at + 4, n - 4); break;
-    case GPU.R_SUBMIT: submits++; break;
+    case GPU.R_SUBMIT: book.submit(); break;
     case GPU.R_SIGNAL: {
       const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n, wait = pending; pending = [];
       const done = device.queue.onSubmittedWorkDone(), set = () => { g.refresh(); g.dv.setBigUint64(fence + GPU.FENCE_VALUE, v, true); ring.bump(); };
@@ -1486,8 +1782,14 @@ struct B { dst: vec4f, src: vec4f, size: vec2f, pad: vec2f };
     case GPU.R_WAIT: { const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n; while (g.u64(fence + GPU.FENCE_VALUE) < v) await ring.waitEpoch(); break; }
     case GPU.R_PRESENT: explicit.flush(); nextGroups(); await present(words(g, at, 4)); break;
     case GPU.R_MARK: explicit.flush(); await mark(new TextDecoder().decode(g.copy(at, n)).replace(/\0+$/, '')); break;
-    default: if (isExplicit(op)) await explicit.handle(op, at); break;
+    default: break;
     }
-  });
+  };
+  // (an explicit record, a draw above all, goes straight to explicit.js: it gives a promise only when it must finish
+  // before the next, so a draw costs no promise)
+  if (before) log('gpu: the draws and the ring\'s reader as before (SW_GPU_DRAWS=before)');
+  const handle = (op, at, n) => (isExplicit(op) ? explicit.handle(op, at) : record(op, at, n));
+  const handler = before ? async (op, at, n) => { await handle(op, at, n); } : handle;
+  ring.run(capture ? capture.wrap(handler) : handler, before);
   return stats;
 }
