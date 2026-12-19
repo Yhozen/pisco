@@ -27,13 +27,6 @@ IMP(kernel32, CreateThread) {
   if (ARG(5)) M32(ARG(5)) = tid;
   RET(h);
 }
-// (access, inherit, thread id): a handle of its own to a thread that runs, or that has ended and still has a handle
-IMP(kernel32, OpenThread) {
-  extern Object *rt_thread_object(u32 id);   // process.c
-  Object *o = rt_thread_object((u32)ARG(2));
-  if (!o || (o->signaled && !o->refs)) { SET_LAST_ERROR(87); RET(0); return; }   // ERROR_INVALID_PARAMETER: no such thread
-  RET(rt_handle_new(o));
-}
 IMP(kernel32, ExitThread) { rt_thread_exit(c, (u32)ARG(0)); }
 IMP(kernel32, ResumeThread) { RET(rt_resume_thread(ARG(0)) < 0 ? 0xFFFFFFFF : 1); }
 IMP(kernel32, SuspendThread) { SET_LAST_ERROR(50); RET(0xFFFFFFFF); }
