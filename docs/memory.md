@@ -316,4 +316,11 @@ the same at each 1,000 frames from 14,000 on, to a few MiB):
 | 126 | **free**, 116 of it one piece: the game's blocks were 1,869 MiB at most, while the level loaded |
 
 Direct3D 11 keeps no copy of a texture in guest memory (they are on the GPU only, 166 MiB), no staging copy and no
-initial data once it is sent: 0.0 MiB each. @@BITMAPS@@
+initial data once it is sent: 0.0 MiB each.
+
+What the game's large blocks are was read from a build that logged who asked for each block of 1 MiB or more. Most
+are the pictures of its interface, which is made in Flash (the class is `FGameswfBitmap`), decoded to four bytes a
+pixel. Each is there twice: the bitmap's own pixels, and the decoded image they were copied from. The game's code
+frees that image's 16-byte header and not its pixels. Counted by size, at least 516 MiB of the level's 1,345 are such
+second copies. That is the game's own code, so Windows should show the same; it was not measured there. Nothing of it
+is the runtime's to drop.
