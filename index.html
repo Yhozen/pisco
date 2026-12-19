@@ -16,6 +16,20 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Direct3D 11 shaders checked against a reference <span class="d">2026-12-18</span><span class="tag">PR #369</span></h3>
+<p>The DXBC translator (<code>web/gpu/dxbc2wgsl.js</code>) is now checked for what its WGSL computes, not only for WGSL that
+compiles. <code>tools/dxbc-wgsl/dxbc-ref.mjs</code> interprets the bytecode as the Direct3D 11 specification says, with how far a
+GPU may be from each value; <code>tools/dxbc-wgsl/diffcheck.mjs</code> runs each translation in headless Chrome on random inputs
+and compares every output. The contract is a page of its own: <code>docs/spec/shaders.md</code>.</p>
+<ul>
+<li><b>Translated now</b>: inputs and outputs addressed by a register (<code>dcl_indexRange</code>), and <code>SV_ClipDistance</code> as WebGPU's <code>clip_distances</code> (the page asks for <code>clip-distances</code>; without it the distances are dropped, as before). A pixel shader that reads a clip distance links. <code>SV_CullDistance</code> is still dropped: WebGPU has none.</li>
+<li><b>Fixed by the check</b>: <code>movc</code> and <code>swapc</code> with a negated source, <code>sincos</code>, <code>imul</code> and <code>umul</code> whose destination is their source, <code>resinfo</code> past the last level, <code>ld</code> on a 1D texture, a 1D texture's offset, <code>sample_l</code>'s level on a depth texture, <code>ibfe</code> of width 0 on Metal, and literals that WGSL refused to compute while compiling (1/0, the root of a negative). <code>min</code>, <code>max</code>, <code>saturate</code>, <code>ftoi</code> and <code>ftou</code> of a NaN are now Direct3D's.</li>
+<li><b>BioShock Remastered</b>: its 18,460 different shaders (<code>ShaderCache.pcs11</code>) all translate (2.3 s in Node), naga validates all of them, and on an Apple GPU 17,834 agree with the reference on every value; the other 626 differ only after a NaN, an infinity, a denormal or a value near the float range, none otherwise.</li>
+<li><code>tests/run.sh dxbcdiff</code> (a default step): 8 shaders written by hand and 300 random ones, on SwiftShader. <code>tests/run.sh dxbcgame</code> does the same with a game's own shaders (<code>DXBC_GAME</code>), on the machine's GPU.</li>
+<li><b>Found on the way</b>, Chrome on an Apple GPU: a texel offset is ignored when the sampler repeats or mirrors; <code>0xfffffffcu / b</code> is wrong for constants from <code>0xfffffff0</code> up; a signed <code>extractBits</code> of count 0 is not 0; float products are reordered (<code>(0 * x) * 3e38</code> gives a NaN). The spec page lists them.</li>
+<li><b>What 18,460 shaders cost a page</b> (measured, nothing changed yet): translating is not it (0.11 ms a shader); a pipeline is: 147 ms each made one after the other on Metal, 20 ms each when 2,000 are asked for at once, and a draw waits for its pipeline. The pull request has the numbers and the next step.</li>
+</ul>
+
 <h3>BioShock Remastered past its device: what stops it next, and the three causes fixed <span class="d">2026-12-18</span><span class="tag">PR #371</span></h3>
 <p>The game still stops where it did, with the memory full of its 50,176 constant buffers. With the buffers' rings cut
 to 16 KiB by hand, a trial that is not in the code, its start was followed to the end: it shows frames, 74,517 of
